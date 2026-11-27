@@ -156,6 +156,17 @@ export interface Kernel {
 
   /** Apply a 3x4 transform matrix to a shape. */
   transform(shape: ShapeHandle, matrix: number[]): ShapeHandle;
+  /** Re-tag a shape with a TopLoc_Location from a 3x4 matrix
+   * (same 12-double layout as transform). Shares the
+   * underlying topology instead of deep-copying it — a pure
+   * move is O(1), and (unlike transform's copy rebuild) the
+   * wire traversal direction is preserved, exactly like
+   * Python's build123d moved() (V4.5: the copy rebuild
+   * reverses the outer wire, which the DXF signature
+   * records). A single composed matrix only: located
+   * REPLACES the location, so a multi-step move must compose
+   * its matrices first. */
+  located(shape: ShapeHandle, matrix: number[]): ShapeHandle;
   /** Export a shape to STEP text. Silent on stdout: createKernel
    * injects a no-op `print` into the Emscripten module, so the
    * OCCT transfer statistics never reach fd 1 (V4.5). */
@@ -231,6 +242,7 @@ export async function createKernel(options?: KernelOptions): Promise<Kernel> {
     getFaceCylinderData: (face) => raw.getFaceCylinderData(face),
     outerWire: (face) => raw.outerWire(face),
     transform: (shape, matrix) => raw.transform(shape, matrix),
+    located: (shape, matrix) => raw.located(shape, matrix),
     exportStep: (shape, options) => raw.exportStep(shape, options),
     release: (shape) => raw.release(shape),
     releaseAll: () => raw.releaseAll(),

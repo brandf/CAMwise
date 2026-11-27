@@ -687,7 +687,10 @@ export function runMultiPart(
       dy = margin + placement.y - bb.ymin;
     }
     if (dx !== 0 || dy !== 0 || dz !== 0) {
-      s = kernel.transform(s, translationMatrix(dx, dy, dz));
+      // A location move (Python's moved), not a copy-transform:
+      // the copy rebuild reverses the outer wire (see
+      // rotateAboutCentre), and the DXF signature records it.
+      s = kernel.located(s, translationMatrix(dx, dy, dz));
     }
 
     const partStep = join(partsDir, `${p.prefix}.step`);

@@ -225,8 +225,16 @@ export function translationMatrix(dx: number, dy: number, dz: number): number[] 
  * recomputed from the solid as given — orient_solid's
  * rot_about_centre recomputes the bbox per rotation, so a
  * second rotation centres on the already-rotated part).
- * Three kernel.transform calls, mirroring Python's
- * moved(-ctr) / rotate / moved(+ctr) exactly. */
+ * Three kernel.located calls, mirroring Python's
+ * moved(-ctr) / rotate / moved(+ctr) exactly. located, not
+ * transform: build123d's moved/rotate are location changes
+ * (TopLoc_Location, topology shared), while transform deep-
+ * copies the geometry — and OCCT's copy rebuild reverses the
+ * outer wire's traversal direction, which the DXF signature
+ * records (V4.5: machined's PROFILE_THRU lines came out
+ * reversed under transform, identical under located). The
+ * geometry is identical either way; the wire direction is
+ * what differs. */
 export function rotateAboutCentre(
   kernel: Kernel,
   solid: ShapeHandle,
@@ -234,12 +242,12 @@ export function rotateAboutCentre(
   angleDeg: number,
 ): ShapeHandle {
   const ctr = bboxCentre(solidBoundingBox(kernel, solid));
-  const moved = kernel.transform(solid, translationMatrix(-ctr.x, -ctr.y, -ctr.z));
-  const rotated = kernel.transform(
+  const moved = kernel.located(solid, translationMatrix(-ctr.x, -ctr.y, -ctr.z));
+  const rotated = kernel.located(
     moved,
     matrix4(rotationMatrix(axis, (angleDeg * Math.PI) / 180), 0, 0, 0),
   );
-  return kernel.transform(rotated, translationMatrix(ctr.x, ctr.y, ctr.z));
+  return kernel.located(rotated, translationMatrix(ctr.x, ctr.y, ctr.z));
 }
 
 /** Rotate the solid so the orientation's source axis is +Z
