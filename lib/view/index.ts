@@ -10,16 +10,14 @@
 // ViewJobData shape: the frontend (server/public/, V3.3's
 // ts/view3d/) renders from this, not from the raw job.json —
 // so the job model can move without the frontend chasing it.
-// The shape is derived from the job (V4.7 / V4.10 port the
-// derivation); this file fixes what the frontend is allowed to
-// depend on.
+// viewJobData() (below, V4.10 slice E) derives it from the job.
 
 import type { Job, JobLayer, LayoutPlacement, Move, Plan, SimSection, ToolpathSet, Workholding } from "../model/index.ts";
+import { stockTopMm } from "../execution/index.ts";
 
 /** The 3D view data for one job: the layer loops as line/arc
- * segments in the job frame, plus the stock box. Built by
- * build-view3d (ts/geometry.ts + ts/view3d/, V3.3); the
- * derivation lands in V4.10. */
+ * segments in the job frame, plus the stock box (the sheet the
+ * job was laid out on). */
 export interface View3dData {
   layers: JobLayer[];
   layout: LayoutPlacement[];
@@ -27,8 +25,11 @@ export interface View3dData {
 }
 
 /** The sim playback data for one job: the moves in cut order
- * plus the sim's pitch and checkpoints. Derived by the sim
- * port (V4.12). */
+ * plus the sim's pitch and checkpoints. The moves are the
+ * toolpaths' own moves (the operations array is in cut order —
+ * the same order flattenToolpaths reads); the pitch and
+ * checkpoints come from the job's sim section. The sim ENGINE
+ * port is V4.12; the data it recorded is already in the job. */
 export interface ViewSimData {
   moves: Move[];
   pitchMm: number;
@@ -37,20 +38,51 @@ export interface ViewSimData {
 
 /** Everything the frontend reads for one job, in one place.
  * The frontend never reaches past this type into the job
- * model — if the UI needs a field, it is added here first. */
+ * model — if the UI needs a field, it is added here first.
+ * workholding is null until guides() runs (the frontend
+ * already says "not yet available" for that case); plan is
+ * null when planning failed (the job's tool_plan carries the
+ * ranked plans + the chosen id, not a single plan — the
+ * chosen one is picked out here, or null when there is none). */
 export interface ViewJobData {
   job: Job;
-  plan: Plan;
+  plan: Plan | null;
   toolpaths: ToolpathSet | null;
-  workholding: Workholding;
+  workholding: Workholding | null;
   view3d: View3dData;
   sim: ViewSimData | null;
 }
 
-/** Derive the view data for a job. Lands in V4.10 (unify the
- * TS stages) — until then the frontend reads the job directly,
- * as it does today. */
+/** Derive the view data for a job (V4.10 slice E). The stock
+ * box is the sheet the job was laid out on (suggested material
+ * first, else the named material); its top is the B1 rule
+ * (stockTopMm: material/suggested thickness, max-guarded with
+ * the tallest part). A job with neither material has not been
+ * laid out yet — that is a caller error, not a sheet to guess.
+ * sim is null until the job has both a sim section and
+ * toolpaths (a job that never ran the sim has no playback). */
 export function viewJobData(job: Job): ViewJobData {
-  void job;
-  throw new Error("viewJobData lands in V4.10 (unify TS stages)");
+  const sheet = job.suggested_material ?? job.material;
+  if (!sheet) {
+    throw new Error("viewJobData: job has no material or suggested_material — run layout first");
+  }
+  return {
+    job,
+    plan: job.tool_plan.plans.find((p) => p.id === job.tool_plan.chosen) ?? null,
+    toolpaths: job.toolpaths,
+    workholding: job.workholding,
+    view3d: {
+      layers: job.layers,
+      layout: job.layout,
+      stock: { xMm: sheet.x, yMm: sheet.y, topMm: stockTopMm(job as unknown as Record<string, unknown>) },
+    },
+    sim:
+      job.sim && job.toolpaths
+        ? {
+            moves: job.toolpaths.operations.flatMap((op) => op.moves),
+            pitchMm: job.sim.pitch_mm,
+            checkpoints: job.sim.checkpoints,
+          }
+        : null,
+  };
 }

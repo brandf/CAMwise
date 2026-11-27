@@ -73,10 +73,10 @@ import {
 import { countSolids, runCheck, runPlan, type PlanArgs, type PlanMode } from "./plan.ts";
 import { progress, runWithProgressSink } from "../model/index.ts";
 export { progress, runWithProgressSink } from "../model/index.ts";
+import { ensureView3dBundle, type View3dBuildResult } from "./view_build.ts";
 import {
   bunExecutable,
   repoRoot,
-  runChild,
 } from "./subprocess.ts";
 
 // ---------------------------------------------------------------- context
@@ -436,37 +436,45 @@ function gcodeBodyOrThrow(
   );
 }
 
-/** The V3.3 view bundler (ts/view3d/build.ts, Bun).
- * Returns [exit code, body] — body is null when it produced
- * no JSON. A failed build is a CliError (the caller decides
- * whether that is fatal). */
+/** The V3.3 view bundler (lib/app/view_build.ts, in-process since
+ * V4.10 slice E — the old spawn of `bun ts/view3d/build.ts`
+ * is gone). Returns [exit code, body] — body is null when it
+ * produced no JSON. A failed build is a CliError (the caller
+ * decides whether that is fatal). An unexpected build failure
+ * maps to internal_error (exit 2), as the old script's exit 2
+ * did — so `serve` keeps treating it as a warning, not a
+ * fatal error. */
 export async function runView3dBuild(
   force: boolean,
 ): Promise<[number, Record<string, unknown> | null]> {
-  const bun = bunExecutableWithDevFallback("bun_missing");
-  const argv = [bun, join(repoRoot(), "ts", "view3d", "build.ts"), "--json"];
-  if (force) argv.push("--force");
-  const res = await runChild(argv, { cwd: repoRoot() });
-  let body: Record<string, unknown> | null = null;
+  let result: View3dBuildResult;
   try {
-    const parsed: unknown = JSON.parse(res.stdout.trim());
-    if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
-      body = parsed as Record<string, unknown>;
-    }
-  } catch {
-    body = null;
-  }
-  if (res.code !== 0) {
-    const detail = body !== null && typeof body["message"] === "string" ? body["message"] : null;
-    const name =
-      body !== null && typeof body["error"] === "string" ? body["error"] : "view3d_build_failed";
+    result = await ensureView3dBundle({ force });
+  } catch (e) {
+    const err = e as Error;
     throw new CamwiseError(
-      name as CamwiseError["errorName"],
-      detail ?? `ts/view3d/build.ts failed (exit ${res.code})`,
-      res.code === 2 ? 2 : 1,
+      "internal_error",
+      `${err?.name ?? "Error"}: ${err?.message ?? String(e)}`,
+      2,
     );
   }
-  return [res.code, body];
+  const body: Record<string, unknown> = {
+    ok: result.ok,
+    built: result.built,
+    bundle: result.bundle,
+    ...(result.reason !== undefined ? { reason: result.reason } : {}),
+    ...(result.error !== undefined ? { error: result.error } : {}),
+    ...(result.message !== undefined ? { message: result.message } : {}),
+  };
+  if (!result.ok) {
+    const name = result.error ?? "view3d_build_failed";
+    throw new CamwiseError(
+      name as CamwiseError["errorName"],
+      result.message ?? "view3d build failed",
+      result.error === "internal_error" ? 2 : 1,
+    );
+  }
+  return [0, body];
 }
 
 /** Post selection (mldxf.py _resolve_post_id, V3.6 hardened
