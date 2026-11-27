@@ -88,6 +88,9 @@ export const GPU_PROFILE_FLAT = 0;
 export const GPU_PROFILE_BALL = 1;
 export const GPU_PROFILE_VBIT = 2;
 export const GPU_PROFILE_BULL = 3;
+/** Re-entrant tools (T-slot): the kernel reads the cross-section
+ * (§4.6), not a profile table — kind 4 (V4.20, new). */
+export const GPU_PROFILE_TSLOT = 4;
 
 export function gpuProfileKind(profile: ToolProfile): number {
   switch (profile.kind) {

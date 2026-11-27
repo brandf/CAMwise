@@ -35,31 +35,76 @@
 // spec §7.4); this interface is the backend boundary, not the
 // sim's API.
 //
-// V4.11 bridge: the full ComputeJob/ComputeResult shape (slice
-// list, grid, seed tiers, tool table — spec §9.1) is V4.20's
-// interface, not this one. Until V4.12 defines the sim port,
-// run() takes a prepared sim (`job.prepared`, from
-// lib/execution/sim.ts prepareSim) and returns its heights —
-// that is how the container proof runs through this interface
-// without inventing the V4.20 shape early. run() without a
-// prepared sim throws a clear error, never zeros.
+// V4.20 interface (spec §9.1): ComputeJob/ComputeResult carry the
+// full shape now (slice list, grid desc, seed tiers, tool table +
+// profile tables, segment buffer, bins; per-slice outcomes, final
+// tier table, delta-log bytes, GPU/readback split, backend label).
+// The values are produced by the pre-pass (§5.1) + slice manager
+// (§9.4). run() still takes the V4.11 bridge (`prepared`) — the
+// v2 GPU path for the full shape lands in Slice 3 with the v2
+// kernel; a job with the full shape but no `prepared` throws a
+// clear error until then.
 
 import type { Move } from "../model/index.ts";
 import type { PreparedSim } from "./sim.ts";
 import { requestGpuDevice, simulateGpu } from "./sim_gpu.ts";
+import type { PackedSegments } from "./sim_gpu.ts";
 import type { DawnHandle } from "./dawn.ts";
 import { acquireDawn } from "./dawn.ts";
+import type { PrepassSlice, SeedReason } from "./sim_prepass.ts";
+import type { SliceOutcome } from "./sim_slices.ts";
 
 /** The compute backend kinds. "cpu" remains in the union for the
  * test tree only — detectBackend() never returns it at runtime and
  * createComputeBackend("cpu") throws. */
 export type ComputeBackendKind = "browser-webgpu" | "dawn" | "cpu";
 
+/** The backend label recorded in the job (`sim.backend`, §7.4):
+ * "lavapipe" when the adapter is the llvmpipe software driver,
+ * else the backend kind. Derived from the adapter description —
+ * the kind alone cannot tell Dawn-on-llvmpipe from Dawn-on-a-real-GPU. */
+export type ComputeBackendLabel = "browser-webgpu" | "dawn" | "lavapipe";
+
+/** Derive the §7.4 backend label from an adapter description. */
+export function backendLabelForAdapter(adapter: string, kind: ComputeBackendKind): ComputeBackendLabel {
+  if (/llvmpipe/i.test(adapter)) return "lavapipe";
+  return kind === "cpu" ? "dawn" : kind;
+}
+
+/** The sim grid's shape (§9.1 — dims, pitch, origin, topMm,
+ * chunk size, chunk index). The live planes are NOT in the job —
+ * the slice manager owns them; the job carries the shape + the
+ * seed tiers. */
+export interface ComputeGridDesc {
+  nx: number;
+  ny: number;
+  pitchMm: number;
+  x0: number;
+  y0: number;
+  topMm: number;
+  chunksX: number;
+  chunksY: number;
+}
+
+/** One tool-table entry (§9.1): the re-entrant flag + tier
+ * requirement per tool, with the §4.5 profile table attached
+ * (absent for flat + re-entrant tools). */
+export interface ComputeToolEntry {
+  toolId: string;
+  kind: string;
+  radiusMm: number;
+  reentrant: boolean;
+  tierRequirement: number;
+  /** The §4.5 profile table (256 f32). */
+  profileTable?: Float32Array;
+}
+
 /** One compute job: the dexel sim's input. The sim runs the same
  * passes on every backend; the backend only changes where they
- * execute. (The full sim input shape — stock, moves, pitch — is
- * defined by the sim port, V4.12; this is the backend boundary,
- * not the sim's API.) */
+ * execute. The V4.11 bridge (`prepared`) still works — run()
+ * takes it until Slice 3 wires the v2 GPU path for the full
+ * shape below (slices + gridDesc + seedTiers + tools + segments
+ * + bins, all produced by the pre-pass, §5.1). */
 export interface ComputeJob {
   /** The moves to simulate, in cut order. (V4.11: unused — run()
    * uses `prepared`; kept for the V4.12 shape.) */
@@ -71,16 +116,36 @@ export interface ComputeJob {
    * uses `prepared`.) */
   stock?: { xMin: number; yMin: number; xMm: number; yMm: number; topMm: number };
   /** V4.11 bridge: the prepared sim to run (prepareSim). run()
-   * throws without it. V4.12 replaces this with the full job
-   * shape (spec §9.1); V4.20's interface carries the slice list,
-   * grid, seed tiers, and tool table. */
+   * throws without it. Slice 3 replaces this with the full job
+   * shape (§9.1); until then the new fields below are the
+   * contract the pre-pass + slice manager build against. */
   prepared?: PreparedSim;
+  /** The slice list (per slice: move range, dispatch set) — the
+   * pre-pass's output (§5.1, §9.4). */
+  slices?: PrepassSlice[];
+  /** The grid shape (dims, pitch, origin, topMm, chunk size). */
+  gridDesc?: ComputeGridDesc;
+  /** The per-chunk seed tiers + seed reasons (§5.1). */
+  seedTiers?: { tiers: Uint8Array; reasons: SeedReason[] };
+  /** The tool table (re-entrant flags + tier requirements +
+   * profile tables, §4.5/§9.1). */
+  tools?: ComputeToolEntry[];
+  /** The packed segment buffer (64 B/segment, v2 fields filled —
+   * tier requirement, side, move index). The bins' indices refer
+   * to this buffer's order. */
+  segments?: PackedSegments;
+  /** The segment bins (§4.3): key = chunkIdx * 256 + tileIdx →
+   * the segment indices whose inflated bbox intersects that
+   * tile, in cut order. */
+  bins?: Map<number, Uint32Array>;
 }
 
 /** The result of a compute job. The shape is deliberately minimal
  * here — V4.12 defines the sim's full result. The optional fields
  * are the V4.11 bridge: run() returns the simmed heights and the
- * run stats alongside the minimal bytes/moves. */
+ * run stats alongside the minimal bytes/moves. The §9.1 fields
+ * (sliceOutcomes, finalTiers, deltaLogBytes, gpuMs, readbackMs,
+ * backendLabel) are filled by the v2 path (Slice 3). */
 export interface ComputeResult {
   /** Bytes of result data produced (V4.11: the heights buffer;
    * the delta-log accounting lands with the V4.12 sim port). */
@@ -97,6 +162,18 @@ export interface ComputeResult {
   dispatches?: number;
   /** Adapter description for the report. */
   adapter?: string;
+  /** The §7.4 backend label ("lavapipe" on llvmpipe, else the kind). */
+  backendLabel?: ComputeBackendLabel;
+  /** Per-slice outcomes (bails, entries — §9.1). */
+  sliceOutcomes?: SliceOutcome[];
+  /** Per-chunk final tier table (§6.4). */
+  finalTiers?: Record<string, number>;
+  /** Delta-log bytes (entries × 16 B, §6.3). */
+  deltaLogBytes?: number;
+  /** GPU dispatch wall time (ms), excluding readback (§8.2). */
+  gpuMs?: number;
+  /** Readback wall time (ms), excluding dispatches (§8.2). */
+  readbackMs?: number;
 }
 
 /** A compute backend: compile the WGSL once, run jobs. The device
@@ -170,7 +247,9 @@ function makeGpuBackend(kind: "dawn" | "browser-webgpu"): ComputeBackend {
     run: async (job: ComputeJob): Promise<ComputeResult> => {
       if (!job.prepared) {
         throw new Error(
-          "ComputeJob has no prepared sim — pass `prepared` (prepareSim). V4.12 will define the full job shape (V4_SIM_SPEC.md §9.1).",
+          "ComputeJob has no prepared sim — pass `prepared` (prepareSim). " +
+            "The v2 GPU path for the full §9.1 shape (slices + gridDesc + seedTiers + tools + segments + bins) " +
+            "lands in Slice 3 with the v2 kernel (V4_SIM_SPEC.md §9.1).",
         );
       }
       const dev = await ensureDevice();
@@ -183,6 +262,7 @@ function makeGpuBackend(kind: "dawn" | "browser-webgpu"): ComputeBackend {
         segments: res.segments,
         dispatches: res.dispatches,
         adapter: res.adapter,
+        backendLabel: backendLabelForAdapter(res.adapter ?? "", kind),
       };
     },
     dispose: () => {

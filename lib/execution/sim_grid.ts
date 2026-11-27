@@ -268,6 +268,27 @@ export function gridColumnInterval(
   return [chunk.planes[2 * slot][localCol], chunk.planes[2 * slot + 1][localCol]];
 }
 
+/** Read one plane value at a global column: endpoint is the
+ * PLANE index (2×interval + (0 lo, 1 hi), §6.3). An unallocated
+ * chunk reads as solid stock (endpoint 0 → 0, endpoint 1 →
+ * topMm; any higher endpoint → the empty-slot convention, lo
+ * topMm / hi 0). A plane past the chunk's depth reads the same
+ * empty convention. */
+export function gridEndpointValue(grid: SimGrid, gridCol: number, endpoint: number): number {
+  const i = gridCol % grid.nx;
+  const j = (gridCol / grid.nx) | 0;
+  const { cx, cy, localCol } = chunkOfColumn(grid, i, j);
+  const chunk = grid.chunks[chunkIndex(grid, cx, cy)];
+  if (!chunk) {
+    if (endpoint === 0) return 0;
+    if (endpoint === 1) return grid.topMm;
+    return endpoint % 2 === 0 ? grid.topMm : 0;
+  }
+  const plane = chunk.planes[endpoint];
+  if (!plane) return endpoint % 2 === 0 ? grid.topMm : 0;
+  return plane[localCol];
+}
+
 /** The topmost live interval's hi at a grid column — the column's
  * current top height (unallocated: topMm). */
 export function gridColumnTop(grid: SimGrid, col: number): number {

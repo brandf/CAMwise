@@ -1,0 +1,245 @@
+// execution/sim_slices.ts — V4.20 §9.4: the slice manager (host).
+//
+// One manager per sim owns: the grid (pre-allocated at the seeded
+// tiers by the pre-pass, §5.1), the slice list, the per-chunk
+// tiers (seeded by the pre-pass, upgraded by bails §5.2), the
+// segment bins (§4.3), the staging buffer (Slice 6), and the
+// delta-log builder (Slice 6 — the per-slice entries are
+// accumulated here from the recorder, §6.2/§6.3). It drives the
+// slice loop (dispatch the slice's chunks → read staging → bail?
+// upgrade+redo the bailed chunks : append log → next slice) and
+// yields between slices (the steppable structure of buildSeekData
+// — createSeekBuilder / stepSeekBuilder — is kept, with the step
+// now a slice dispatch instead of a CPU simulateRange).
+//
+// The slice ENGINE is pluggable: the CPU interval oracle (§10)
+// is the first engine (it never bails — lazy promotion — so the
+// bail path is unreachable through it and the manager asserts
+// that; Slice 4 wires the bail-and-redo loop and the GPU engine).
+// The GPU engine (Slice 3) runs the same slice list through the
+// v2 kernel; the manager, the tiers, and the delta log do not
+// change between engines.
+
+import { beginIntervalSlice, createIntervalRecorder, simulateRangeIntervals } from "./sim.ts";
+import type { PreparedSim, IntervalRecorder } from "./sim.ts";
+import { gridEndpointValue, tierSummary } from "./sim_grid.ts";
+import type { PrepassResult, PrepassSlice } from "./sim_prepass.ts";
+import { isReentrant, tierRequirement } from "../model/index.ts";
+import type { ToolProfile } from "../model/index.ts";
+import { buildProfileTable } from "./sim_tables.ts";
+
+/** One delta-log entry (v2, §6.3): the endpoint's value before
+ * the slice (old) and after it (new). The entry is 16 B on disk
+ * (u32 col, u32 endpoint, f32 old, f32 new). */
+export interface DeltaEntry {
+  col: number;
+  endpoint: number;
+  old: number;
+  new: number;
+}
+
+/** A chunk the kernel bailed on (§5.2): the tier it needs and the
+ * move that triggered the bail. */
+export interface SliceBail {
+  chunkIdx: number;
+  requiredTier: number;
+  moveIndex: number;
+}
+
+/** One slice's outcome (the ComputeResult's per-slice outcome,
+ * §9.1). */
+export interface SliceOutcome {
+  sliceIndex: number;
+  moves: number;
+  /** Columns whose intervals changed in the slice. */
+  changed: number;
+  /** Delta-log entries recorded for the slice. */
+  entries: number;
+  /** Bails (empty for the CPU engine — Slice 4). */
+  bails: SliceBail[];
+}
+
+/** A slice engine: runs one slice's dispatch set on a grid. The
+ * manager owns the loop; the engine owns the per-slice work. */
+export interface SliceEngine {
+  runSlice(manager: SliceManager, slice: PrepassSlice): Promise<SliceOutcome> | SliceOutcome;
+}
+
+/** One sim's slice manager (§9.4). */
+export interface SliceManager {
+  prep: PreparedSim;
+  prepass: PrepassResult;
+  /** The live grid (the pre-pass's grid, mutated in place). */
+  grid: PrepassResult["grid"];
+  /** The live per-chunk tiers (a copy of the seed tiers —
+   * upgraded by bails, §5.2). */
+  tiers: Uint8Array;
+  /** The next slice to run. */
+  nextSlice: number;
+  /** The per-slice delta entries, in slice order. */
+  deltaEntries: DeltaEntry[][];
+  /** Per-slice outcomes, in slice order. */
+  sliceOutcomes: SliceOutcome[];
+  /** The interval recorder (one per manager; reset per slice). */
+  recorder: IntervalRecorder;
+  engine: SliceEngine;
+}
+
+/** Create a slice manager for a prepared sim + its pre-pass. */
+export function createSliceManager(
+  prep: PreparedSim,
+  prepass: PrepassResult,
+  engine: SliceEngine = createCpuSliceEngine(),
+): SliceManager {
+  return {
+    prep,
+    prepass,
+    grid: prepass.grid,
+    tiers: new Uint8Array(prepass.seedTiers),
+    nextSlice: 0,
+    deltaEntries: [],
+    sliceOutcomes: [],
+    recorder: createIntervalRecorder(),
+    engine,
+  };
+}
+
+/** The CPU slice engine (§10 oracle): runs the slice's moves
+ * through simulateRangeIntervals on the manager's grid. It never
+ * bails — the oracle promotes lazily (§5.4) — and it records the
+ * slice's writes into the manager's recorder (beginIntervalSlice
+ * first, so the marks are per-slice). */
+export function createCpuSliceEngine(): SliceEngine {
+  return {
+    runSlice(manager: SliceManager, slice: PrepassSlice): SliceOutcome {
+      const { grid, prep, recorder } = manager;
+      beginIntervalSlice(recorder, slice.index);
+      const stats = simulateRangeIntervals(
+        grid, prep.flat, prep.tools, slice.startMove, slice.endMove, recorder,
+      );
+      return {
+        sliceIndex: slice.index,
+        moves: slice.endMove - slice.startMove,
+        changed: stats.loweredWrites,
+        entries: recorder.cols.length,
+        bails: [],
+      };
+    },
+  };
+}
+
+/** Run the next slice (or null when all slices are done). After
+ * the engine returns, the per-slice delta entries are gathered:
+ * for each recorded (col, endpoint, old), the new value is read
+ * from the grid — the entry is (col, endpoint, old, new). A bail
+ * is an error until Slice 4 wires bail-and-redo (§5.2): the CPU
+ * engine never bails, so a bail here means an engine bug. */
+export function stepSlice(manager: SliceManager): SliceOutcome | null {
+  const slice = manager.prepass.slices[manager.nextSlice];
+  if (!slice) return null;
+  const outcome = manager.engine.runSlice(manager, slice);
+  if (outcome instanceof Promise) {
+    throw new Error("stepSlice is synchronous — use stepSliceAsync for an async engine");
+  }
+  return finishSlice(manager, outcome);
+}
+
+/** Run the next slice with an async engine (the GPU engine,
+ * Slice 3). Same gathering as stepSlice. */
+export async function stepSliceAsync(manager: SliceManager): Promise<SliceOutcome | null> {
+  const slice = manager.prepass.slices[manager.nextSlice];
+  if (!slice) return null;
+  const outcome = await manager.engine.runSlice(manager, slice);
+  return finishSlice(manager, outcome);
+}
+
+/** Shared post-slice work: bail check + delta-entry gathering. */
+function finishSlice(manager: SliceManager, outcome: SliceOutcome): SliceOutcome {
+  if (outcome.bails.length > 0) {
+    throw new Error(
+      `slice ${outcome.sliceIndex} bailed on ${outcome.bails.length} chunk(s) — ` +
+        "bail-and-redo (§5.2) lands in Slice 4; the CPU engine never bails, so this is an engine bug",
+    );
+  }
+  const { recorder, grid } = manager;
+  const entries: DeltaEntry[] = [];
+  for (let k = 0; k < recorder.cols.length; k++) {
+    entries.push({
+      col: recorder.cols[k],
+      endpoint: recorder.endpoints[k],
+      old: recorder.olds[k],
+      new: gridEndpointValue(grid, recorder.cols[k], recorder.endpoints[k]),
+    });
+  }
+  manager.deltaEntries.push(entries);
+  manager.sliceOutcomes.push(outcome);
+  manager.nextSlice++;
+  return outcome;
+}
+
+/** The full slice run (§9.1 ComputeResult fields). */
+export interface SliceRunResult {
+  sliceOutcomes: SliceOutcome[];
+  /** Per-chunk final tier table (§6.4). */
+  finalTiers: Record<string, number>;
+  /** Delta-log bytes (entries × 16 B, §6.3). */
+  deltaLogBytes: number;
+  totalMoves: number;
+  totalChanged: number;
+  totalEntries: number;
+}
+
+/** Run all slices to completion (synchronous engine). */
+export function runAllSlices(manager: SliceManager): SliceRunResult {
+  let outcome: SliceOutcome | null;
+  while ((outcome = stepSlice(manager)) !== null) {
+    // The loop is the work; outcomes accumulate on the manager.
+  }
+  return sliceRunResult(manager);
+}
+
+/** Run all slices to completion (async engine). */
+export async function runAllSlicesAsync(manager: SliceManager): Promise<SliceRunResult> {
+  let outcome: SliceOutcome | null;
+  while ((outcome = await stepSliceAsync(manager)) !== null) {
+    // The loop is the work; outcomes accumulate on the manager.
+  }
+  return sliceRunResult(manager);
+}
+
+function sliceRunResult(manager: SliceManager): SliceRunResult {
+  const totalEntries = manager.deltaEntries.reduce((n, e) => n + e.length, 0);
+  return {
+    sliceOutcomes: manager.sliceOutcomes,
+    finalTiers: tierSummary(manager.grid),
+    deltaLogBytes: totalEntries * 16,
+    totalMoves: manager.sliceOutcomes.reduce((n, o) => n + o.moves, 0),
+    totalChanged: manager.sliceOutcomes.reduce((n, o) => n + o.changed, 0),
+    totalEntries,
+  };
+}
+
+/** Build the §9.1 tool table from a prepared sim's tools: the
+ * re-entrant flag + tier requirement per tool, with the §4.5
+ * profile table attached (absent for flat + re-entrant tools —
+ * flat needs no table, re-entrant tools use the cross-section). */
+export function toolTableForCompute(
+  tools: Map<string, ToolProfile>,
+): { toolId: string; kind: string; radiusMm: number; reentrant: boolean; tierRequirement: number; profileTable?: Float32Array }[] {
+  return [...tools.entries()].map(([toolId, tool]) => {
+    const entry: {
+      toolId: string; kind: string; radiusMm: number; reentrant: boolean;
+      tierRequirement: number; profileTable?: Float32Array;
+    } = {
+      toolId,
+      kind: tool.kind,
+      radiusMm: tool.radiusMm,
+      reentrant: isReentrant(tool),
+      tierRequirement: tierRequirement(tool),
+    };
+    if (!isReentrant(tool) && tool.kind !== "flat") {
+      entry.profileTable = buildProfileTable(tool);
+    }
+    return entry;
+  });
+}
