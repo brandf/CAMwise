@@ -22,7 +22,10 @@
 // Three pure helpers live here temporarily and are re-homed by
 // the stage that owns them — they are the classifier's input,
 // not its logic:
-//   suggestMaterial  -> layout (V4.6)
+//   suggestMaterial  -> layout (V4.5, DONE: the classifier
+//                      imports it from layout.ts — the same
+//                      formula; only the caller differs, raw
+//                      bounds here vs required extents there)
 //   parseMaterial / pruneReason -> orient search (V4.5, DONE:
 //                      lib/pipeline/orient.ts)
 //   orderEntries     -> toolplan (V4.5, DONE: the classifier
@@ -76,6 +79,7 @@ import {
 import { writeDxf, type DxfEntity } from "../geometry/index.ts";
 import { parseMaterial, pruneReason } from "./orient.ts";
 import { orderEntries } from "./toolplan.ts";
+import { suggestMaterial } from "./layout.ts";
 import type {
   Job,
   JobLayer,
@@ -190,28 +194,6 @@ export interface ClassifyResult {
 // ---------------------------------------------------------------------
 // Re-homed pure helpers (see the header: each names its owner)
 // ---------------------------------------------------------------------
-
-/** Ceil to a multiple, with the 1e-9 nudge that keeps an exact
- * multiple from rounding up (layout.py _ceil_to). */
-function ceilTo(value: number, step: number): number {
-  return Math.ceil(value / step - 1e-9) * step;
-}
-
-/** Suggested material size when none was given (layout.py
- * suggest_material). RE-HOME: V4.6 moves this into the layout
- * port; the classifier calls it only for the per-part manifest. */
-export function suggestMaterial(
-  packedW: number,
-  packedD: number,
-  maxHeight: number,
-  margin: number,
-): SuggestedMaterial {
-  return {
-    x: ceilTo(packedW + 2 * margin, 10),
-    y: ceilTo(packedD + 2 * margin, 10),
-    thickness: ceilTo(maxHeight, 1),
-  };
-}
 
 /** Python's f"{diff:.0%}" — a percentage with 0 decimals,
  * round-half-even. */

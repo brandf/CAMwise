@@ -1,0 +1,698 @@
+// pipeline/layout.ts — 2D layout for multi-part jobs (V4.5).
+//
+// Ports layout.py (BRA-16): shelf packing, a clamp margin,
+// fit-or-error against a given material size, a suggested
+// size when none is given, and the registration-pin
+// interface for two-sided jobs (BRA-13 consumes it; this
+// module only defines the positions).
+//
+// Rules (BRA-16 + Brandon 2026-11-08 / Nov 25, 2026):
+// - Packing: shelf/row packing — fill rows left-to-right,
+//   wrap when full. A part may be rotated 90 deg in Z to fit
+//   (recorded as rotate_z). Gap between parts is gap_mm.
+// - Clamping: a clamp margin (default 15 mm) is reserved
+//   around the material edge; parts are placed only inside
+//   the usable area (material minus margin). The margin is
+//   clamp space only — it carries no tool diameter — and it
+//   is the web on the outside.
+// - Tool-dependent spacing (BRA-16 spacing rule): a profile
+//   cut eats one tool diameter outside the part outline, so
+//   the gap between two parts is max(gap_mm, D_A + D_B +
+//   web_min), where D_A/D_B are the parts' profile endmill
+//   diameters (toolplan.profileToolDiameter, computed BEFORE
+//   packing) and web_min is the remaining web for the tabs
+//   (default 5 mm). The same rule sets the gap between rows
+//   and the edge inset: every part outline sits D_p inside
+//   the usable-area boundary (its own profile tool — the kerf
+//   only), so the kerf runs up to the usable boundary and the
+//   margin band itself is the web on the outside; the clamp
+//   margin must be bigger than web_min.
+// - Registration pins (two-sided): two pin positions outside
+//   the parts but inside the material, in the clamp-safe zone,
+//   recorded so side B mirrors them about the flip axis.
+//
+// A layout that does not fit raises PackError (the message
+// names the part and by how much — it is the user-facing
+// error). The pipeline boundary maps it to the named
+// CamwiseError "fit_error" (V4.3 error policy: the
+// translation happens at the boundary, not here).
+import { pyRound, pyFormatFixed, fmt } from "../geometry/index.ts";
+import { pyFormatG } from "./toolplan.ts";
+import type { ClampEntry, MaterialSpec } from "../model/index.ts";
+
+export const DEFAULT_CLAMP_MARGIN_MM = 15.0;
+/** Floor for the clamp margin (Brandon, Nov 25, 2026): the
+ * margin band must fit the clamp body, so the margin is at
+ * least the largest across-slot clamp footprint in the
+ * recorded inventory — the clamp's long side runs along its
+ * slot, so the across-slot width is min(footprint). Recorded
+ * inventory: test-tt-clamp 20 x 12 mm -> 12 mm across. The
+ * default 15 mm leaves 3 mm slack. Enforced at guide time
+ * (mldxf_guides.compute_guides), where the inventory is
+ * known — the headless pipeline never reads the home, so it
+ * cannot enforce this itself. */
+export const MIN_CLAMP_MARGIN_MM = 12.0;
+export const DEFAULT_PIN_DIAMETER_MM = 6.0;
+/** Extra clearance around a pin hole. */
+export const DEFAULT_PIN_KEEP_OUT_MM = 1.0;
+/** Minimum remaining web between profile cuts. */
+export const DEFAULT_WEB_MIN_MM = 5.0;
+/** Pin centre to kerf edge. */
+export const DEFAULT_PIN_CLEARANCE_MM = 3.0;
+export const TOL_MM = 0.05;
+
+/** The layout does not fit the material. The message names
+ * the part(s) and by how much — it is the user-facing error. */
+export class PackError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "PackError";
+  }
+}
+
+/** The clamp-margin / web / pin-clearance sources: a
+ * parts.json entry wins, then the resolved config, then the
+ * default (layout.py clamp_margin_mm / web_min_mm /
+ * pin_clearance_mm). */
+export interface LayoutTuning {
+  clamp_margin_mm?: number | null;
+  web_min_mm?: number | null;
+  pin_clearance_mm?: number | null;
+}
+
+/** Clamp margin in mm: parts.json wins, then config, then 15
+ * (the default). */
+export function clampMarginMm(config: number | null | undefined, partsCfg?: LayoutTuning | null): number {
+  if (partsCfg?.clamp_margin_mm !== null && partsCfg?.clamp_margin_mm !== undefined) {
+    return partsCfg.clamp_margin_mm;
+  }
+  if (config !== null && config !== undefined) return config;
+  return DEFAULT_CLAMP_MARGIN_MM;
+}
+
+/** Minimum remaining web between profile cuts (BRA-16
+ * spacing rule): parts.json wins, then config, then 5 mm. */
+export function webMinMm(config: number | null | undefined, partsCfg?: LayoutTuning | null): number {
+  if (partsCfg?.web_min_mm !== null && partsCfg?.web_min_mm !== undefined) {
+    return partsCfg.web_min_mm;
+  }
+  if (config !== null && config !== undefined) return config;
+  return DEFAULT_WEB_MIN_MM;
+}
+
+/** Clearance from a registration-pin centre to the kerf edge
+ * (BRA-16 spacing rule): parts.json wins, then config, then
+ * 3 mm. */
+export function pinClearanceMm(config: number | null | undefined, partsCfg?: LayoutTuning | null): number {
+  if (partsCfg?.pin_clearance_mm !== null && partsCfg?.pin_clearance_mm !== undefined) {
+    return partsCfg.pin_clearance_mm;
+  }
+  if (config !== null && config !== undefined) return config;
+  return DEFAULT_PIN_CLEARANCE_MM;
+}
+
+/** Minimum gap between two part outlines (BRA-16 spacing
+ * rule): max(gap_mm, D_A + D_B + web_min). Each profile cut
+ * eats one tool diameter outside the outline, so the
+ * remaining web is gap - D_A - D_B and the tabs have nothing
+ * to hold onto if it vanishes. A part with no profile tool
+ * (null — e.g. --only filtered the profiles out) contributes
+ * no kerf. The gap_mm floor still applies. */
+export function pairGap(
+  dA: number | null | undefined,
+  dB: number | null | undefined,
+  gapMm: number,
+  webMin: number = DEFAULT_WEB_MIN_MM,
+): number {
+  return Math.max(gapMm, (dA ?? 0.0) + (dB ?? 0.0) + webMin);
+}
+
+/** (usable W, usable D) inside the clamp margin, or null
+ * when no material is given (unbounded layout). */
+export function usableArea(material: MaterialSpec | null, margin: number): [number, number] | null {
+  if (material === null) return null;
+  return [material.x - 2 * margin, material.y - 2 * margin];
+}
+
+/** Suggested material size when none was given: the REQUIRED
+ * usable extents (packed layout bounds plus the far-side kerf
+ * insets — see requiredUsableExtents) + clamp margin on every
+ * side, W/D rounded up to the next 10 mm; thickness is the
+ * tallest part, rounded up to the next 1 mm. The caller
+ * passes the required extents, not the raw packed bounds, so
+ * the sheet covers parts + kerf + margin (the margin band is
+ * the web on the outside). */
+export function suggestMaterial(
+  packedW: number,
+  packedD: number,
+  maxHeight: number,
+  margin: number,
+): MaterialSpec {
+  return {
+    x: ceilTo(packedW + 2 * margin, 10),
+    y: ceilTo(packedD + 2 * margin, 10),
+    thickness: ceilTo(maxHeight, 1),
+  };
+}
+
+/** Ceil to a multiple, with the 1e-9 nudge that keeps an exact
+ * multiple from rounding up (layout.py _ceil_to). */
+export function ceilTo(value: number, step: number): number {
+  return Math.ceil(value / step - 1e-9) * step;
+}
+
+/** A single part's footprint must fit the usable area in
+ * either in-plane spin. Raises PackError naming the part and
+ * the shortfall. With dia given, the fit also reserves the
+ * part's own edge inset (dia — the kerf only) on every side:
+ * the kerf runs up to the usable boundary and the margin band
+ * is the web on the outside. With dia null (the prepare-phase
+ * call, before the profile tools are known) it checks the bare
+ * footprint only; packShelf enforces the insets once the tools
+ * are known. */
+export function checkFitsUsable(
+  name: string,
+  w: number,
+  d: number,
+  maxW: number | null,
+  maxD: number | null,
+  dia: number | null = null,
+  _webMin: number = DEFAULT_WEB_MIN_MM,
+): void {
+  if (maxW === null) return;
+  // Callers pass maxW/maxD together (both from usable_area or
+  // both null); a null maxD here would be a caller bug — Python
+  // raises TypeError on it, this raises the fit error instead.
+  const md = maxD ?? maxW;
+  const inset = dia !== null ? dia : 0.0;
+  const fits =
+    (w + 2 * inset <= maxW + TOL_MM && d + 2 * inset <= md + TOL_MM) ||
+    (d + 2 * inset <= maxW + TOL_MM && w + 2 * inset <= md + TOL_MM);
+  if (!fits) {
+    const over0 = Math.max(0.0, w + 2 * inset - maxW) + Math.max(0.0, d + 2 * inset - md);
+    const over1 = Math.max(0.0, d + 2 * inset - maxW) + Math.max(0.0, w + 2 * inset - md);
+    throw new PackError(
+      `part ${name} footprint ${fmt(w)} x ${fmt(d)} mm does not fit ` +
+        `usable area ${fmt(maxW)} x ${fmt(md)} mm in either spin ` +
+        `(short by ${fmt(Math.min(over0, over1))} mm in the best spin)` +
+        (inset ? ` (includes ${fmt(inset)} mm kerf inset per side)` : ""),
+    );
+  }
+}
+
+/** One rect to pack: the part's footprint in pack order
+ * (caller sorts largest-first) and its profile endmill
+ * diameter (BRA-16 spacing rule) or null when unknown. */
+export interface PackRect {
+  name: string;
+  w: number;
+  d: number;
+  tool_dia?: number | null;
+}
+
+/** One placed rect, in usable-area coordinates: x/y are the
+ * lower-left corner of the placed rect. */
+export interface PackPlacement {
+  name: string;
+  x: number;
+  y: number;
+  w: number;
+  d: number;
+  rotate_z: number;
+}
+
+interface PackRow {
+  items: { rect: PackRect; x: number; w: number; d: number; rot: number }[];
+  height: number;
+  maxDia: number;
+}
+
+/** Shelf packing. rects in pack order (caller sorts
+ * largest-first); tool_dia is the part's profile endmill
+ * diameter (BRA-16 spacing rule) or null when unknown.
+ * Returns placements with x/y the lower-left corner of the
+ * placed rect, in usable-area coordinates.
+ *
+ * Edge inset (Brandon, Nov 25, 2026): every part outline sits
+ * (its own tool_dia — the kerf only) inside the usable-area
+ * boundary, so the kerf runs up to the usable boundary and the
+ * margin band itself is the web on the outside; the clamp
+ * margin must be bigger than web_min (see checkMarginWeb).
+ * The first part in a row starts at its own inset, the first
+ * row starts at the largest inset in the row, and a part only
+ * fits a row when its outline plus its own inset fits the
+ * usable width — the inset is per part, not a single max. With
+ * every tool_dia null the insets are all zero — exactly the old
+ * behaviour. The gap between two adjacent parts is
+ * pair_gap(D_A, D_B) and the gap between two rows is max(gap,
+ * max tool in the row above + max tool in the row below +
+ * web_min). With every tool_dia null the gaps are all gap_mm —
+ * exactly the old behaviour. A rect is tried unrotated first,
+ * then rotated 90 deg, in the current row; if neither fits the
+ * row it starts a new row. With max_w/max_d null the layout is
+ * unbounded: a single row, but placements still start at the
+ * edge inset. Raises PackError naming the part and the overshoot
+ * when a rect cannot fit the usable width in either spin, or the
+ * rows exceed the usable depth. */
+export function packShelf(
+  rects: PackRect[],
+  gap: number,
+  maxW: number | null = null,
+  maxD: number | null = null,
+  webMin: number = DEFAULT_WEB_MIN_MM,
+): PackPlacement[] {
+  const rows: PackRow[] = [];
+  let cur: PackRow = { items: [], height: 0.0, maxDia: 0.0 };
+  let x = 0.0;
+  for (const r of rects) {
+    const w = r.w;
+    const d = r.d;
+    const name = r.name;
+    const dia = r.tool_dia ?? null;
+    const inset = dia !== null ? dia : 0.0;
+    if (maxW !== null) {
+      checkFitsUsable(name, w, d, maxW, maxD, dia, webMin);
+    }
+    // gap to the previous part in this row (the first part in a
+    // row starts at its own edge inset, not at the usable edge)
+    const prevDia = cur.items.length > 0 ? (cur.items[cur.items.length - 1]!.rect.tool_dia ?? null) : null;
+    let placed: [number, number, number, number] | null = null;
+    for (const [rot, rw, rd] of [
+      [0, w, d],
+      [90, d, w],
+    ] as const) {
+      const gx = cur.items.length > 0 ? pairGap(prevDia, dia, gap, webMin) : inset;
+      if (maxW === null || x + gx + rw + inset <= maxW + TOL_MM) {
+        placed = [x + gx, rw, rd, rot];
+        break;
+      }
+    }
+    if (placed === null) {
+      // new row (unbounded layout never wraps: max_w null
+      // always placed above, so this is the bounded case)
+      rows.push(cur);
+      cur = { items: [], height: 0.0, maxDia: 0.0 };
+      x = 0.0;
+      for (const [rot, rw, rd] of [
+        [0, w, d],
+        [90, d, w],
+      ] as const) {
+        if (maxW === null || rw + 2 * inset <= maxW + TOL_MM) {
+          placed = [inset, rw, rd, rot];
+          break;
+        }
+      }
+      if (placed === null) {
+        throw new PackError(
+          `part ${name} footprint ${fmt(w)} x ${fmt(d)} mm does not fit ` +
+            `usable width ${fmt(maxW ?? 0)} mm in either spin` +
+            (inset ? ` (needs ${fmt(inset)} mm kerf inset per side)` : ""),
+        );
+      }
+    }
+    const [px, pw, pd, rot] = placed;
+    cur.items.push({ rect: r, x: px, w: pw, d: pd, rot });
+    cur.height = Math.max(cur.height, pd);
+    if (dia !== null) cur.maxDia = Math.max(cur.maxDia, dia);
+    x = px + pw;
+  }
+  rows.push(cur);
+  // Row y offsets: the gap between two rows is the same rule,
+  // with each row's largest profile tool.
+  const placements: PackPlacement[] = [];
+  let y = 0.0;
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i]!;
+    // First row starts at its largest edge inset; later rows
+    // stack on the previous row's height + the row gap.
+    const rowInset =
+      row.items.length > 0
+        ? Math.max(...row.items.map((it) => it.rect.tool_dia ?? 0.0))
+        : 0.0;
+    if (i === 0) {
+      y = rowInset;
+    } else {
+      const prev = rows[i - 1]!;
+      const rowGap = Math.max(gap, prev.maxDia + row.maxDia + webMin);
+      y += prev.height + rowGap;
+    }
+    for (const it of row.items) {
+      placements.push({
+        name: it.rect.name,
+        x: pyRound(it.x, 3),
+        y: pyRound(y, 3),
+        w: pyRound(it.w, 3),
+        d: pyRound(it.d, 3),
+        rotate_z: it.rot,
+      });
+    }
+  }
+  if (maxD !== null) {
+    // Top edge: every part in the last row needs its own kerf
+    // inset above its top edge.
+    const lastRow = rows[rows.length - 1]!;
+    const topNeed =
+      lastRow.items.length > 0
+        ? Math.max(
+            ...lastRow.items.map((it) =>
+              it.rect.tool_dia !== null && it.rect.tool_dia !== undefined
+                ? it.d + it.rect.tool_dia
+                : it.d,
+            ),
+          )
+        : 0.0;
+    if (y + topNeed > maxD + TOL_MM) {
+      const [pw] = packedBounds(placements);
+      throw new PackError(
+        `packed layout ${fmt(pw)} x ${fmt(y + topNeed)} mm exceeds usable area ` +
+          `${fmt(maxW ?? 0)} x ${fmt(maxD)} mm (depth overshoot ${fmt(y + topNeed - maxD)} mm ` +
+          `including each part's kerf inset above its top edge; ` +
+          `${rects.length} parts, gaps per the tool-spacing rule ` +
+          `(D_A + D_B + ${pyFormatG(webMin, 3)} mm web) — a larger sheet, a smaller ` +
+          `clamp margin, or smaller profile tools would fit; clamp margin already removed)`,
+      );
+    }
+  }
+  return placements;
+}
+
+/** Check the packed gaps against the tool-spacing rule, using
+ * the ACTUAL profile tools (e.g. from the chosen merged plan —
+ * BRA-16 item 6: switching plans changes the spacing, so the
+ * fit is re-checked). placements in usable-area coordinates;
+ * tool_dias: {name: dia_mm or null}. Returns a list of
+ * violation strings (empty = every gap holds the required web).
+ * Rows are grouped by their shared y; horizontal gaps are
+ * checked between consecutive parts in a row, vertical gaps
+ * between parts in adjacent rows whose x-ranges overlap. */
+export function verifySpacing(
+  placements: PackPlacement[],
+  toolDias: Record<string, number | null | undefined>,
+  gapMm: number,
+  webMin: number = DEFAULT_WEB_MIN_MM,
+): string[] {
+  const violations: string[] = [];
+  const rows = new Map<number, PackPlacement[]>();
+  for (const p of placements) {
+    const key = pyRound(p.y, 3);
+    const g = rows.get(key) ?? [];
+    g.push(p);
+    rows.set(key, g);
+  }
+  const rowYs = [...rows.keys()].sort((a, b) => a - b);
+  for (let yi = 0; yi < rowYs.length; yi++) {
+    const y = rowYs[yi]!;
+    const row = [...rows.get(y)!].sort((a, b) => a.x - b.x);
+    for (let i = 0; i + 1 < row.length; i++) {
+      const a = row[i]!;
+      const b = row[i + 1]!;
+      const gap = b.x - (a.x + a.w);
+      const req = pairGap(toolDias[a.name], toolDias[b.name], gapMm, webMin);
+      if (gap + TOL_MM < req) {
+        violations.push(
+          `${a.name}–${b.name} horizontal gap ${fmt(gap)} mm < ${fmt(req)} mm required ` +
+            `(${toolDias[a.name]} + ${toolDias[b.name]} + ${pyFormatG(webMin, 3)} mm web)`,
+        );
+      }
+    }
+    if (yi + 1 < rowYs.length) {
+      const below = rows.get(rowYs[yi + 1]!)!;
+      for (const a of row) {
+        for (const b of below) {
+          if (a.x + a.w <= b.x + TOL_MM || b.x + b.w <= a.x + TOL_MM) {
+            continue; // x-ranges do not overlap: not adjacent
+          }
+          const gap = b.y - (a.y + a.d);
+          const req = pairGap(toolDias[a.name], toolDias[b.name], gapMm, webMin);
+          if (gap + TOL_MM < req) {
+            violations.push(
+              `${a.name}–${b.name} vertical gap ${fmt(gap)} mm < ${fmt(req)} mm required ` +
+                `(${toolDias[a.name]} + ${toolDias[b.name]} + ${pyFormatG(webMin, 3)} mm web)`,
+            );
+          }
+        }
+      }
+    }
+  }
+  return violations;
+}
+
+/** Check the packed edge insets against the tool-spacing rule,
+ * using the ACTUAL profile tools. Returns a list of violation
+ * strings (empty = every part outline sits its own dia (the
+ * kerf) inside the usable-area boundary, so its kerf runs up
+ * to the usable boundary and the margin band is the web on the
+ * outside). A part with no profile tool (null) has no kerf and
+ * needs no inset. */
+export function verifyEdgeInsets(
+  placements: PackPlacement[],
+  toolDias: Record<string, number | null | undefined>,
+  maxW: number | null,
+  maxD: number | null,
+  _webMin: number = DEFAULT_WEB_MIN_MM,
+): string[] {
+  const violations: string[] = [];
+  if (maxW === null || maxD === null) return violations;
+  for (const p of placements) {
+    const dia = toolDias[p.name];
+    if (dia === null || dia === undefined) continue;
+    const inset = dia;
+    if (p.x + TOL_MM < inset) {
+      violations.push(
+        `${p.name} left edge ${fmt(p.x)} mm < ${fmt(inset)} mm inset (${fmt(dia)} mm profile tool — the kerf)`,
+      );
+    }
+    if (p.y + TOL_MM < inset) {
+      violations.push(
+        `${p.name} bottom edge ${fmt(p.y)} mm < ${fmt(inset)} mm inset (${fmt(dia)} mm profile tool — the kerf)`,
+      );
+    }
+    if (p.x + p.w + inset > maxW + TOL_MM) {
+      violations.push(
+        `${p.name} right edge ${fmt(p.x + p.w)} mm + ${fmt(inset)} mm inset > usable width ${fmt(maxW)} mm`,
+      );
+    }
+    if (p.y + p.d + inset > maxD + TOL_MM) {
+      violations.push(
+        `${p.name} top edge ${fmt(p.y + p.d)} mm + ${fmt(inset)} mm inset > usable depth ${fmt(maxD)} mm`,
+      );
+    }
+  }
+  return violations;
+}
+
+/** (required usable W, required usable D) for a packing: the
+ * packed bounds plus each edge part's own kerf inset on the
+ * far sides. The near-side insets are already in the
+ * placements (the first part in a row starts at its own
+ * inset, the first row starts at its largest inset); the far
+ * sides need the trailing inset added: max over parts of
+ * (x + w + dia) and (y + d + dia). A part with no profile
+ * tool (null) contributes no inset. Feed the result to
+ * suggestMaterial so the suggested sheet covers parts + kerf
+ * + margin (the margin band is the web on the outside). */
+export function requiredUsableExtents(
+  placements: PackPlacement[],
+  toolDias: Record<string, number | null | undefined>,
+  _webMin: number = DEFAULT_WEB_MIN_MM,
+): [number, number] {
+  if (placements.length === 0) return [0.0, 0.0];
+  let reqW = 0.0;
+  let reqD = 0.0;
+  for (const p of placements) {
+    const dia = toolDias[p.name];
+    const inset = dia !== null && dia !== undefined ? dia : 0.0;
+    reqW = Math.max(reqW, p.x + p.w + inset);
+    reqD = Math.max(reqD, p.y + p.d + inset);
+  }
+  return [reqW, reqD];
+}
+
+/** The clamp margin IS the web on the outside (Brandon, Nov 25,
+ * 2026): the kerf runs up to the usable-area boundary, so the
+ * material holding the sheet edge is the margin band itself —
+ * and it must be bigger than web_min. Returns a violation
+ * string, or null when the margin holds. A configured margin
+ * at or below web_min refuses here rather than silently leaving
+ * too little web on the outside. */
+export function checkMarginWeb(margin: number, webMin: number = DEFAULT_WEB_MIN_MM): string | null {
+  if (margin <= webMin) {
+    return (
+      `clamp margin ${pyFormatFixed(margin, 1)} mm must be bigger than the ` +
+      `web_min ${pyFormatFixed(webMin, 1)} mm — the margin band is the web ` +
+      `on the outside; increase clamp_margin_mm (or lower web_min_mm)`
+    );
+  }
+  return null;
+}
+
+/** The clamp margin must fit the clamp body: the margin band
+ * is clamp space only, so the margin is at least the largest
+ * across-slot clamp footprint in the inventory — the clamp's
+ * long side runs along its slot, so the across-slot width is
+ * min(footprint). Only clamps that actually sit in the band
+ * count: slot-mounted ones (t_track: true) the operator owns
+ * (count > 0). Off-slot methods (tape, glue, screw, pin) never
+ * sit in the band, and a count-0 template entry is a method the
+ * operator does not own, so neither sets the floor. Returns a
+ * violation string, or null when the margin holds. Enforced at
+ * guide time (mldxf_guides.compute_guides), where the inventory
+ * is known. */
+export function checkMarginForClamps(margin: number, clamps: ClampEntry[] | null | undefined): string | null {
+  let worst: [number, string] | null = null;
+  for (const c of clamps ?? []) {
+    if (typeof c !== "object" || c === null) continue;
+    if (!c.t_track) continue;
+    let owned: number;
+    try {
+      owned = Math.trunc(Number(c.count ?? 0));
+      if (!Number.isFinite(owned)) owned = 0;
+    } catch {
+      owned = 0;
+    }
+    if (owned <= 0) continue;
+    const fp = c.footprint_mm;
+    if (!fp || fp.length < 2) continue;
+    const across = Math.min(fp[0]!, fp[1]!);
+    if (worst === null || across > worst[0]) worst = [across, c.id ?? "?"];
+  }
+  if (worst === null) return null;
+  if (margin + TOL_MM < worst[0]) {
+    return (
+      `clamp margin ${pyFormatFixed(margin, 1)} mm cannot fit the ` +
+      `${worst[1]} clamp (${pyFormatFixed(worst[0], 1)} mm across its slot) — ` +
+      `increase clamp_margin_mm to at least ${pyFormatFixed(worst[0], 1)} mm`
+    );
+  }
+  return null;
+}
+
+/** (width, depth) of the packed layout from its placements. */
+export function packedBounds(placements: PackPlacement[]): [number, number] {
+  if (placements.length === 0) return [0.0, 0.0];
+  return [
+    Math.max(...placements.map((p) => p.x + p.w)),
+    Math.max(...placements.map((p) => p.y + p.d)),
+  ];
+}
+
+/** One registration-pin position (sheet coordinates). */
+export interface PinPosition {
+  x: number;
+  y: number;
+  diameter_mm: number;
+  keep_out_radius_mm: number;
+}
+
+/** Two registration-pin positions for a two-sided job, or an
+ * error reason. Candidate spots sit just inside the usable
+ * area (inset by pin radius + keep-out from its edges): the
+ * four corners plus the four edge midpoints. A spot is usable
+ * when it is clear of every placed part rect expanded by the
+ * pin keep-out: with tool diameters given, the clearance from
+ * a pin centre to a part outline is D_p + pin radius +
+ * pin_clearance (the profile kerf must not reach the pin
+ * hole); without them it is the old pin radius + keep-out.
+ * The returned pair is the clear pair with the greatest
+ * separation (a wide diagonal registers the flip best), which
+ * must span at least 35% of the usable diagonal — two pins
+ * next to each other do not locate a flip. The pins carry
+ * keep_out_radius_mm = max D_p + pin radius + pin_clearance
+ * (or radius + keep-out when no tools are given). Returns the
+ * pins, or an empty list + the reason when no such pair
+ * exists — the caller records the reason as a flag instead of
+ * failing the run (pins are a reservation for BRA-13, not a
+ * cut feature yet). */
+export function pinPositions(
+  material: MaterialSpec | null,
+  margin: number,
+  placements: PackPlacement[],
+  pinDia: number = DEFAULT_PIN_DIAMETER_MM,
+  keepOut: number = DEFAULT_PIN_KEEP_OUT_MM,
+  toolDias: Record<string, number | null | undefined> | null = null,
+  pinClearance: number = DEFAULT_PIN_CLEARANCE_MM,
+): { pins: PinPosition[]; error: string | null } {
+  if (material === null) {
+    return { pins: [], error: "no material size given — pin positions need a material sheet to sit on" };
+  }
+  const uw = material.x - 2 * margin;
+  const ud = material.y - 2 * margin;
+  const r = pinDia / 2.0;
+  const inset = margin + r + keepOut;
+  const x0 = inset;
+  const x1 = material.x - inset;
+  const y0 = inset;
+  const y1 = material.y - inset;
+  const xm = (x0 + x1) / 2;
+  const ym = (y0 + y1) / 2;
+  const candidates: [number, number][] = [
+    [x0, y0],
+    [x1, y1],
+    [x1, y0],
+    [x0, y1],
+    [xm, y0],
+    [xm, y1],
+    [x0, ym],
+    [x1, ym],
+  ];
+
+  const clear = (px: number, py: number): boolean => {
+    // Candidates are sheet coordinates; placements are
+    // usable-area coordinates (usable origin = one clamp margin
+    // in from the sheet edge), so shift the part rects by the
+    // margin. A pin centre must stay D_p + pin radius +
+    // clearance from a part outline (the kerf eats D_p beyond
+    // the outline); with no tool diameters the old radius +
+    // keep-out applies.
+    for (const p of placements) {
+      const dia = (toolDias ?? {})[p.name];
+      const exp =
+        dia !== null && dia !== undefined ? dia + r + pinClearance : r + keepOut;
+      if (
+        margin + p.x - exp <= px &&
+        px <= margin + p.x + p.w + exp &&
+        margin + p.y - exp <= py &&
+        py <= margin + p.y + p.d + exp
+      ) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const clearSpots = candidates.filter(([px, py]) => clear(px, py));
+  let best: [number, number][] | null = null;
+  let bestD = 0.0;
+  for (let i = 0; i < clearSpots.length; i++) {
+    for (let j = i + 1; j < clearSpots.length; j++) {
+      const a = clearSpots[i]!;
+      const b = clearSpots[j]!;
+      const d = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (d > bestD) {
+        bestD = d;
+        best = [a, b];
+      }
+    }
+  }
+  const minSpan = 0.35 * Math.hypot(uw, ud);
+  if (best !== null && bestD >= minSpan) {
+    const dias = Object.values(toolDias ?? {}).filter(
+      (d): d is number => d !== null && d !== undefined,
+    );
+    const ko = dias.length > 0 ? Math.max(...dias) + r + pinClearance : r + keepOut;
+    const pins: PinPosition[] = best.map(([px, py]) => ({
+      x: pyRound(px, 3),
+      y: pyRound(py, 3),
+      diameter_mm: pinDia,
+      keep_out_radius_mm: pyRound(ko, 3),
+    }));
+    return { pins, error: null };
+  }
+  return {
+    pins: [],
+    error:
+      `no well-separated pin positions inside the usable area ` +
+      `(${pyFormatFixed(uw, 1)} x ${pyFormatFixed(ud, 1)} mm) — parts cover the corners/edges; ` +
+      `place pins manually for the two-sided flip (BRA-13)`,
+  };
+}

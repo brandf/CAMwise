@@ -180,6 +180,7 @@ export interface RunConfig {
   tol_mm?: number;
   toolplan?: Partial<ToolplanConfig>;
   vcarve?: { z_zero?: ZZero };
+  web_min_mm?: number;
 }
 
 /** The resolved (effective) config a stage runs with: code
@@ -198,6 +199,10 @@ export interface ResolvedConfig {
   pin_diameter_mm: number;
   tol_mm: number;
   toolplan: ToolplanConfig;
+  /** Minimum remaining web between profile cuts (layout.py
+   * web_min_mm, default 5). The clamp margin must be bigger
+   * than this — the margin band is the web on the outside. */
+  web_min_mm: number;
   z_zero: ZZero;
   /** Where the effective z_zero came from: "--config file" |
    * "home preferences" | "default". Recorded in the job. */

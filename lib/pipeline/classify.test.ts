@@ -63,6 +63,7 @@ const CONFIG: ResolvedConfig = {
     standard_endmills_in: [],
     standard_endmills_mm: [],
   },
+  web_min_mm: 5,
   z_zero: "top",
   z_zero_source: "default",
 };
