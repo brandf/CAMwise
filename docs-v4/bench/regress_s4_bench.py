@@ -116,11 +116,19 @@ def run(argv, cwd=REPO):
         so = out_f.read().decode("utf-8", "replace")
         se = err_f.read().decode("utf-8", "replace")
     wall = time.monotonic() - t0
-    TIMINGS.append({"step": CURRENT_STEP[0],
-                    "argv": [str(a) for a in argv],
-                    "wall_s": round(wall, 3),
-                    "peak_rss_mb": round(ru.ru_maxrss / 1024, 1),
-                    "rc": p.returncode})
+    rec = {"step": CURRENT_STEP[0],
+           "argv": [str(a) for a in argv],
+           "wall_s": round(wall, 3),
+           "peak_rss_mb": round(ru.ru_maxrss / 1024, 1),
+           "rc": p.returncode}
+    TIMINGS.append(rec)
+    # Incremental record: if this run is SIGTERM'd (the ~1000 s
+    # background-exec cap), the per-step timings up to the kill
+    # survive in timings.jsonl and a `suite-from` resume picks them
+    # up (main() preloads them) instead of losing the whole run.
+    BASE.mkdir(parents=True, exist_ok=True)
+    with open(BASE / "timings.jsonl", "a") as f:
+        f.write(json.dumps(rec) + "\n")
     return p.returncode, so, se
 
 
@@ -976,6 +984,21 @@ def main():
         start_fn = matches[0]
         print(f"RESUMED SUITE — steps from {want} onward "
               f"(earlier steps already in this log)", flush=True)
+        # Preload the incremental timings from the killed run so the
+        # final timings.json covers every step, not just the resumed
+        # ones.
+        jl = BASE / "timings.jsonl"
+        if jl.is_file():
+            for line in jl.read_text().splitlines():
+                if line.strip():
+                    TIMINGS.append(json.loads(line))
+            print(f"preloaded {len(TIMINGS)} timed invocations from "
+                  f"the earlier run", flush=True)
+    else:
+        # Fresh run: drop any stale incremental record.
+        jl = BASE / "timings.jsonl"
+        if jl.is_file():
+            jl.unlink()
     diff_ok = True
     if only in ("all", "diff"):
         print("== byte-diff: direct v1 vs mldxf plan ==", flush=True)
