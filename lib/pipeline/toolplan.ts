@@ -1,0 +1,1741 @@
+// pipeline/toolplan.ts — tool planning (V4.5).
+//
+// Ports toolplan.py (BRA-12): the planner that recommends
+// tools from standard sizes, ranks tool-set plans, and prices
+// each layer with the estimators that mirror the toolpath
+// generator move for move (ts/toolpaths.ts). The manifest
+// holds more than one plan: Plan A (fastest), Plan B/C
+// (fallbacks), plus the fastest finish variant when one
+// exists — the finish plan buys sharp pocket corners at the
+// cost of an extra tool change.
+//
+// A plan is a TOOL SET: endmills (0-2 sizes) plus, per
+// distinct hole diameter, "drill it" or "bore it with an
+// endmill". Enumerating tool sets (<= 46 sets x <= 4 drill
+// modes) is cheap and exact — no per-layer combinatorial
+// search. Cut order is dependency-aware (BRA-14) and the
+// profile is ALWAYS last.
+//
+// The settings the planner reads are resolved once by the
+// caller (toolplanSettings over the Python DEFAULTS) and
+// passed in — planTools does not re-resolve. total_seconds
+// is DERIVED (cutting + change), never stored — see
+// planTotalSeconds (model/job.ts), the V4.3 rule.
+import { pyRound, pyFormatFixed, fmt } from "../geometry/index.ts";
+import {
+  planTotalSeconds,
+  type LayerEstimate,
+  type LayerOperation,
+  type Plan,
+  type PlanLayer,
+  type PlanLayerTabs,
+  type PlanTool,
+} from "../model/index.ts";
+import type { ToolplanConfig, ToolplanTabs } from "../model/index.ts";
+import type { PocketNotch } from "../geometry/index.ts";
+
+const INCH_TO_MM = 25.4;
+
+/** The simulator's rapid rate (ts/view3d/model.ts). */
+export const RAPID_MM_S = 50.0;
+/** Nominal horizontal traverse per approach rapid. */
+const APPROACH_MM = 10.0;
+/** Bore rapid-down approach (V3.14 follow-up, item 1):
+ * the standoff above the pocket floor at which a
+ * rapid-down ends and the 1 mm plunge feed begins. Keep
+ * in lockstep with ts/toolpaths.ts BORE_RAPID_APPROACH_MM. */
+const BORE_RAPID_APPROACH_MM = 1.0;
+
+/** The planner's resolved settings (toolplan.py settings()
+ * over DEFAULTS). The _-prefixed keys are plan_tools'
+ * private injections (part z-tops, the plan's layer set) —
+ * set by planTools on its own copy, never by the caller. */
+export interface ToolplanSettings {
+  tool_change_seconds: number;
+  standard_endmills_in: number[];
+  standard_endmills_mm: number[];
+  feed_mm_s: number | null;
+  plunge_mm_s: number | null;
+  spindle_rpm: number;
+  stepdown_mm: number;
+  stepover_pct: number;
+  tabs: ToolplanTabs;
+  max_plans: number;
+  max_endmill_ratio: number | null;
+  max_endmill_floor_mm: number | null;
+  finish_corners: boolean;
+  finish_allowance_mm: number;
+  max_corner_radius_mm: number | null;
+  _part_z_top?: Record<string, number>;
+  _layer_names?: Set<string>;
+  _layer_op?: Record<string, string>;
+}
+
+/** The Python DEFAULTS (toolplan.py): the settings a run
+ * gets when the config names nothing. */
+export const TOOLPLAN_DEFAULTS: ToolplanSettings = {
+  tool_change_seconds: 120,
+  standard_endmills_in: [0.5, 0.375, 0.25, 0.1875, 0.125, 0.0625],
+  standard_endmills_mm: [1.0, 0.8, 0.5],
+  feed_mm_s: null,
+  plunge_mm_s: null,
+  spindle_rpm: 20000,
+  stepdown_mm: 3.0,
+  stepover_pct: 40,
+  tabs: { enabled: true, count: 4, length_mm: 5.0, thickness_mm: 1.0 },
+  max_plans: 3,
+  max_endmill_ratio: 1.0 / 6.0,
+  max_endmill_floor_mm: 6.35,
+  finish_corners: true,
+  finish_allowance_mm: 0.5,
+  max_corner_radius_mm: null,
+};
+
+/** Merge a config's toolplan over DEFAULTS (toolplan.py
+ * settings(): shallow + the tabs sub-dict merged
+ * separately). An explicit null overrides the default
+ * with null (the cap fields); an absent field keeps the
+ * default. */
+export function toolplanSettings(cfg: ToolplanConfig): ToolplanSettings {
+  const st: ToolplanSettings = { ...TOOLPLAN_DEFAULTS, tabs: { ...TOOLPLAN_DEFAULTS.tabs } };
+  if (cfg.feed_mm_s !== undefined) st.feed_mm_s = cfg.feed_mm_s;
+  if (cfg.finish_allowance_mm !== undefined) st.finish_allowance_mm = cfg.finish_allowance_mm;
+  if (cfg.finish_corners !== undefined) st.finish_corners = cfg.finish_corners;
+  if (cfg.max_corner_radius_mm !== undefined) st.max_corner_radius_mm = cfg.max_corner_radius_mm;
+  if (cfg.max_plans !== undefined) st.max_plans = cfg.max_plans;
+  if (cfg.plunge_mm_s !== undefined) st.plunge_mm_s = cfg.plunge_mm_s;
+  if (cfg.spindle_rpm !== undefined) st.spindle_rpm = cfg.spindle_rpm;
+  if (cfg.standard_endmills_in !== undefined) st.standard_endmills_in = cfg.standard_endmills_in;
+  if (cfg.standard_endmills_mm !== undefined) st.standard_endmills_mm = cfg.standard_endmills_mm;
+  if (cfg.stepdown_mm !== undefined) st.stepdown_mm = cfg.stepdown_mm;
+  if (cfg.stepover_pct !== undefined) st.stepover_pct = cfg.stepover_pct;
+  if (cfg.tool_change_seconds !== undefined) st.tool_change_seconds = cfg.tool_change_seconds;
+  if (cfg.tabs !== undefined) st.tabs = { ...st.tabs, ...cfg.tabs };
+  if (cfg.max_endmill_ratio !== undefined) st.max_endmill_ratio = cfg.max_endmill_ratio;
+  if (cfg.max_endmill_floor_mm !== undefined) st.max_endmill_floor_mm = cfg.max_endmill_floor_mm;
+  return st;
+}
+
+/** One layer as the planner reads it: the fields plan_tools
+ * touches. PartManifestLayer and JobLayer both satisfy it
+ * (JobLayer adds part; a per-part manifest layer has none —
+ * then the tool-size cap does not apply, exactly as in
+ * Python, where the dict lookup misses). */
+export interface PlanInputLayer {
+  layer: string;
+  operation: LayerOperation;
+  part?: string;
+  start_depth: number;
+  cut_depth: number;
+  centres?: [number, number][];
+  diameter?: number;
+  depends_on?: string;
+  est: LayerEstimate;
+}
+
+// ---------------------------------------------------------------------
+// Python formatting the report / manifest.txt need
+// ---------------------------------------------------------------------
+
+/** Python's str(float): shortest round-trip, ".0" for
+ * integral values ("30.0", "12.7", "0.5"). JS String()
+ * drops the ".0" and writes 1-digit exponents ("1e-5"
+ * vs Python's "1e-05") — both fixed here. */
+export function pyStrFloat(x: number): string {
+  if (!Number.isFinite(x)) return String(x);
+  if (Object.is(x, -0)) return "-0.0";
+  const s = String(x);
+  const m = /^([\-0-9.]+)e([+-]?\d+)$/.exec(s);
+  if (m) {
+    const exp = Number(m[2]);
+    const sign = exp < 0 ? "-" : "+";
+    return `${m[1]}e${sign}${String(Math.abs(exp)).padStart(2, "0")}`;
+  }
+  if (s.includes(".")) return s;
+  return `${s}.0`;
+}
+
+/** Python's f"{x:.{sig}g}" (significant digits, trailing
+ * zeros stripped). Exact for the small values it formats
+ * here (the tool-cap ratio, the wall allowance); the
+ * exponent form for very large/small values is not
+ * reproduced. */
+export function pyFormatG(x: number, sig: number): string {
+  if (x === 0) return "0";
+  return String(Number(x.toPrecision(sig)));
+}
+
+/** 0.25 -> "1/4", 0.1875 -> "3/16" (toolplan.py inch_name:
+ * Fraction(dia_in).limit_denominator(16)). */
+export function inchName(diaIn: number): string {
+  let bestP = 0;
+  let bestQ = 1;
+  let bestErr = Infinity;
+  for (let q = 1; q <= 16; q++) {
+    const p = Math.round(diaIn * q);
+    const err = Math.abs(diaIn - p / q);
+    if (err < bestErr - 1e-12) {
+      bestErr = err;
+      bestP = p;
+      bestQ = q;
+    }
+  }
+  const g = gcd(bestP, bestQ);
+  return `${bestP / g}/${bestQ / g}`;
+}
+
+function gcd(a: number, b: number): number {
+  let x = Math.abs(a);
+  let y = Math.abs(b);
+  while (y !== 0) {
+    const t = x % y;
+    x = y;
+    y = t;
+  }
+  return x === 0 ? 1 : x;
+}
+
+/** itertools.combinations, in order: the index tuples in
+ * lexicographic order. The enumeration order matters —
+ * plan_tools dedupes and ranks stably, so an exact total
+ * tie keeps the first-enumerated candidate. */
+export function combinations<T>(arr: readonly T[], r: number): T[][] {
+  if (r === 0) return [[]];
+  if (r > arr.length) return [];
+  const out: T[][] = [];
+  const idx: number[] = Array.from({ length: r }, (_, i) => i);
+  for (;;) {
+    out.push(idx.map((i) => arr[i]!));
+    let i = r - 1;
+    while (i >= 0 && idx[i]! === arr.length - r + i) i--;
+    if (i < 0) break;
+    idx[i]!++;
+    for (let j = i + 1; j < r; j++) idx[j]! = idx[j - 1]! + 1;
+  }
+  return out;
+}
+
+/** math.ceil(x - 1e-9): the nudge that keeps a
+ * just-above-integer quotient (2.0000000001) from costing
+ * an extra pass / peck / revolution. */
+function ceilEps(x: number): number {
+  return Math.ceil(x - 1e-9);
+}
+
+// ---------------------------------------------------------------------
+// Tools
+// ---------------------------------------------------------------------
+
+/** All standard endmill diameters in mm (BRA-18): the
+ * imperial set plus the fine-work metric set, merged,
+ * deduped, sorted. */
+export function standardEndmillSizesMm(st: ToolplanSettings): number[] {
+  const sizes = new Set<number>();
+  for (const i of st.standard_endmills_in) sizes.add(pyRound(i * INCH_TO_MM, 4));
+  for (const d of st.standard_endmills_mm ?? []) sizes.add(pyRound(d, 4));
+  return [...sizes].sort((a, b) => a - b);
+}
+
+export function makeEndmill(diaMm: number, st: ToolplanSettings): PlanTool {
+  const diaIn = diaMm / INCH_TO_MM;
+  let feed = st.feed_mm_s;
+  if (feed === null) feed = Math.min(30.0, Math.max(8.0, 5.0 * diaMm));
+  let plunge = st.plunge_mm_s;
+  if (plunge === null) plunge = feed / 3.0;
+  const stepdown = Math.min(st.stepdown_mm, 0.5 * diaMm);
+  // Tool labels use the tool's native designation, compact:
+  // an imperial endmill is "1/4in" — not "6.35 mm", not
+  // "quarter-inch". Metric fine sizes are named in mm —
+  // forcing 1.00 mm through the imperial fraction would
+  // mislabel it 1/16" (1.59 mm). (Brandon, Nov 22.)
+  const inchSizes = new Set(st.standard_endmills_in.map((i) => pyRound(i * INCH_TO_MM, 4)));
+  const name = inchSizes.has(pyRound(diaMm, 4))
+    ? `End Mill ${inchName(diaIn)}in`
+    : `End Mill ${pyFormatFixed(diaMm, 2)} mm`;
+  return {
+    id: `EM${pyFormatFixed(diaMm, 2)}`,
+    kind: "endmill",
+    dia_mm: pyRound(diaMm, 4),
+    name,
+    feed_mm_s: pyRound(feed, 2),
+    plunge_mm_s: pyRound(plunge, 2),
+    spindle_rpm: Math.trunc(st.spindle_rpm),
+    stepdown_mm: pyRound(stepdown, 3),
+    stepover_mm: pyRound((diaMm * st.stepover_pct) / 100.0, 3),
+    tool_number: 0,
+  };
+}
+
+export function makeDrill(diaMm: number, st: ToolplanSettings): PlanTool {
+  let plunge = st.plunge_mm_s;
+  if (plunge === null) plunge = Math.min(10.0, Math.max(4.0, 1.5 * diaMm));
+  const stepdown = Math.min(st.stepdown_mm, 0.5 * diaMm);
+  return {
+    id: `D${pyFormatFixed(diaMm, 2)}`,
+    kind: "drill",
+    dia_mm: pyRound(diaMm, 4),
+    name: `Drill ${pyFormatFixed(diaMm, 2)} mm`,
+    feed_mm_s: pyRound(plunge, 2),
+    plunge_mm_s: pyRound(plunge, 2),
+    spindle_rpm: Math.trunc(st.spindle_rpm),
+    stepdown_mm: pyRound(stepdown, 3),
+    stepover_mm: 0.0,
+    tool_number: 0,
+    peck: true,
+  };
+}
+
+/** Passes to cut cut_mm at stepdown_mm (at least 1). */
+function passes(cutMm: number, stepdownMm: number): number {
+  return Math.max(1, Math.ceil(cutMm / Math.max(stepdownMm, 0.1)));
+}
+
+// ---------------------------------------------------------------------
+// Estimators (mirror ts/toolpaths.ts move for move)
+// ---------------------------------------------------------------------
+
+/** Vertical air gap between this layer's part top and
+ * clearance: the generator's clearance is max part z_top +
+ * 5 mm, so the gap is 5 mm on a single-part job and
+ * (max_z_top + 5) - z_top(part) on a multi-part job.
+ * Without part z-tops the gap defaults to 5 mm (exact
+ * for single-part jobs). */
+function clearanceGapMm(layer: PlanInputLayer, st: ToolplanSettings): number {
+  const zt = st._part_z_top ?? {};
+  const part = layer.part;
+  if (Object.keys(zt).length === 0 || part === undefined || !(part in zt)) {
+    return 5.0;
+  }
+  return Math.max(...Object.values(zt)) + 5.0 - zt[part]!;
+}
+
+/** Closed contours in this layer (the classifier counts
+ * merged profile loops in est["loop_count"]; 1 when
+ * absent). */
+function loopCount(layer: PlanInputLayer): number {
+  try {
+    return Math.max(1, Math.trunc(layer.est.loop_count ?? 1));
+  } catch {
+    return 1;
+  }
+}
+
+function isThroughCut(layer: PlanInputLayer): boolean {
+  return layer.layer.includes("THROUGH_CUT");
+}
+
+/** Hole centres in the generator's order (sorted by x,
+ * then y). */
+function sortedCentres(layer: PlanInputLayer): [number, number][] {
+  return [...(layer.centres ?? [])].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+}
+
+/** Peck drill, as generated: the tool pecks by its own
+ * diameter from the stock top (full depth = start_depth +
+ * cut_depth, not the cut depth alone), and every peck
+ * re-plunges from clearance — the feed covers the air gap
+ * plus the depth reached by that peck — then retracts to
+ * clearance. Inter-hole traverses at clearance, in the
+ * generator's centre order. When the drill opens on a
+ * pocket floor that is in the plan (depends_on names a
+ * pocket layer), the pecks start at the pocket floor
+ * instead: each peck rapids down the cleared column to
+ * one approach above the floor, feeds the peck depth,
+ * and retracts — the air above the floor is never pecked
+ * at feed rate. */
+function estDrill(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings): number {
+  const e = layer.est;
+  const centres = sortedCentres(layer);
+  const n = centres.length > 0 ? centres.length : Math.trunc(e.hole_count ?? 1);
+  const startDepth = layer.start_depth ?? 0.0;
+  const cutDepth = e.depth_mm ?? layer.cut_depth;
+  const fullDepth = startDepth + cutDepth;
+  const peck = Math.max(tool.dia_mm, 0.1);
+  const gap = clearanceGapMm(layer, st);
+  const plunge = Math.max(tool.plunge_mm_s, 0.1);
+  const dep = layer.depends_on;
+  const rapidDown =
+    dep !== undefined &&
+    dep !== null &&
+    st._layer_names !== undefined &&
+    st._layer_names.has(dep) &&
+    st._layer_op !== undefined &&
+    st._layer_op[dep] === "pocket";
+  let feedS = 0.0;
+  let rapidS = 0.0;
+  if (rapidDown) {
+    const nPecks = Math.max(1, ceilEps(cutDepth / peck));
+    for (let k = 1; k <= nPecks; k++) {
+      const depthK = k === nPecks ? cutDepth : k * peck;
+      feedS += (BORE_RAPID_APPROACH_MM + depthK) / plunge;
+      rapidS += (gap + startDepth - BORE_RAPID_APPROACH_MM) / RAPID_MM_S;
+      rapidS += (gap + startDepth + depthK) / RAPID_MM_S;
+    }
+  } else {
+    const nPecks = Math.max(1, ceilEps(fullDepth / peck));
+    for (let k = 1; k <= nPecks; k++) {
+      const depthK = k === nPecks ? fullDepth : k * peck;
+      feedS += (gap + depthK) / plunge;
+      rapidS += (gap + depthK) / RAPID_MM_S;
+    }
+  }
+  let total = n * (feedS + rapidS);
+  for (let i = 0; i + 1 < centres.length; i++) {
+    const a = centres[i]!;
+    const b = centres[i + 1]!;
+    total += Math.hypot(b[0] - a[0], b[1] - a[1]) / RAPID_MM_S;
+  }
+  return total;
+}
+
+/** Helical bore, as generated. When the bore opens on a
+ * pocket floor that is in the plan, the generator rapids
+ * down the cleared column to one approach above the floor
+ * and helices only the CUT depth — the old full-depth
+ * helix through the pocket void at feed rate is kept only
+ * when the bore has no pocket dependency. Pitch =
+ * stepdown per revolution, then one full circle at the
+ * bottom; when the orbit radius exceeds the tool radius
+ * the central pillar is cleared by further helices at
+ * tiled radii (each over the same depth as the main
+ * helix). Plus one entry per helix and the rapids between
+ * holes (generator centre order). Known limit: the
+ * planner cannot see the generator's geometric gate, so
+ * if the bore's opening disc is not inside the
+ * depended-on pocket's cut region the generator falls
+ * back to the full-depth helix and runs slower than
+ * estimated (safe direction, bounded by the void depth). */
+function estBore(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings): number {
+  const e = layer.est;
+  const centres = sortedCentres(layer);
+  const n = centres.length > 0 ? centres.length : Math.trunc(e.hole_count ?? 1);
+  const dia = e.hole_dia_mm ?? layer.diameter ?? 0;
+  const startDepth = layer.start_depth ?? 0.0;
+  const cutDepth = e.depth_mm ?? layer.cut_depth;
+  const fullDepth = startDepth + cutDepth;
+  const stepdown = Math.max(tool.stepdown_mm, 0.1);
+  const dep = layer.depends_on;
+  const rapidDown =
+    dep !== undefined &&
+    dep !== null &&
+    st._layer_names !== undefined &&
+    st._layer_names.has(dep) &&
+    st._layer_op !== undefined &&
+    st._layer_op[dep] === "pocket";
+  const helixDepth = rapidDown ? cutDepth : fullDepth;
+  const revs = Math.max(1, ceilEps(helixDepth / stepdown));
+  const rh = (dia - tool.dia_mm) / 2.0;
+  if (!(rh > 0.05)) {
+    // No room for a helix: the planner never assigns such a
+    // tool (the bore fitting gate requires tool dia <= 0.8 *
+    // hole dia), but stay total rather than crash if it ever
+    // happens.
+    const p = passes(e.depth_mm ?? layer.cut_depth, stepdown);
+    const perHole =
+      (Math.PI * dia * p) / Math.max(tool.feed_mm_s, 0.1) +
+      (e.depth_mm ?? layer.cut_depth) / Math.max(tool.plunge_mm_s, 0.1) +
+      0.5;
+    return n * perHole;
+  }
+  const toolR = tool.dia_mm / 2.0;
+  const radii: number[] = [rh];
+  if (rh > toolR) {
+    const pillarR = rh - toolR;
+    const step = tool.dia_mm * 0.8;
+    const kMax = Math.max(0, ceilEps((pillarR - 2 * toolR) / step));
+    for (let k = 0; k <= kMax; k++) radii.push(toolR + k * step);
+  }
+  const feed = Math.max(tool.feed_mm_s, 0.1);
+  const plunge = Math.max(tool.plunge_mm_s, 0.1);
+  const gap = clearanceGapMm(layer, st);
+  // one full circle per revolution plus the bottom circle, per helix
+  const arcS = radii.reduce((s, r) => s + ((revs + 1) * 2 * Math.PI * r) / feed, 0);
+  // one entry per helix: rapid down the cleared column to one
+  // approach above the floor + a 1 mm plunge feed (rapid-down),
+  // or an air feed-down at plunge from clearance (full-depth)
+  const entryS = rapidDown
+    ? radii.length * ((gap + startDepth - BORE_RAPID_APPROACH_MM) / RAPID_MM_S + BORE_RAPID_APPROACH_MM / plunge)
+    : radii.length * (gap / plunge);
+  // traverses between successive helix radii inside one hole
+  let traverseS = 0;
+  for (let i = 0; i + 1 < radii.length; i++) {
+    traverseS += Math.hypot(Math.abs(radii[i + 1]! - radii[i]!), gap + fullDepth) / RAPID_MM_S;
+  }
+  const retractS = (gap + fullDepth) / RAPID_MM_S;
+  let total = n * (arcS + entryS + traverseS + retractS);
+  for (let i = 0; i + 1 < centres.length; i++) {
+    const a = centres[i]!;
+    const b = centres[i + 1]!;
+    total += Math.hypot(b[0] - a[0], b[1] - a[1]) / RAPID_MM_S;
+  }
+  return total;
+}
+
+interface FilledBand {
+  isH: boolean;
+  c0: number;
+  c1: number;
+  gaps: [number, number][];
+}
+
+interface FilledRing {
+  runs: number;
+  clipped: number;
+  chord: number;
+  type: "closed" | "straddle" | "near";
+  a_lo: number;
+  a_hi: number;
+  cross_lo: number;
+  cross_hi: number;
+  first_start: [number, number];
+  last_end: [number, number];
+  clip?: number;
+  clip_top?: number;
+  clip_bot?: number;
+  frag?: number;
+  gap_c?: number;
+  edge?: number;
+}
+
+/** One band from a group of ledges sharing a cross-range:
+ * (is_horizontal, cross0, cross1, gaps) where the gaps are
+ * the along-intervals between consecutive ledges in the band. */
+function filledBand(ledges: PocketNotch[], isH: boolean): FilledBand {
+  let c0: number;
+  let c1: number;
+  let xs: [number, number][];
+  if (isH) {
+    c0 = Math.min(...ledges.map((n) => n.bbox_mm[1]));
+    c1 = Math.max(...ledges.map((n) => n.bbox_mm[3]));
+    xs = ledges.map((n) => [n.bbox_mm[0], n.bbox_mm[2]] as [number, number]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  } else {
+    c0 = Math.min(...ledges.map((n) => n.bbox_mm[0]));
+    c1 = Math.max(...ledges.map((n) => n.bbox_mm[2]));
+    xs = ledges.map((n) => [n.bbox_mm[1], n.bbox_mm[3]] as [number, number]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  }
+  const gaps: [number, number][] = [];
+  for (let i = 0; i + 1 < xs.length; i++) {
+    if (xs[i + 1]![0] > xs[i]![1] + 1e-9) gaps.push([xs[i]![1], xs[i + 1]![0]]);
+  }
+  return { isH, c0, c1, gaps };
+}
+
+/** Filled pocket, as generated (V3.14 leftovers, item 1):
+ * the pocket outline carries narrow notches (a child
+ * pocket's opening) that the generator fills as ledges,
+ * then splits each ring into the runs outside the ledges.
+ * Each run is traversed TWICE per level (ramp + flat) with
+ * a clearance entry per run, and the flat traversal
+ * re-enters from the run's end to its start across the
+ * chord — so the cutting length per level is 2*sum(runLen)
+ * + sum(chord), not the ring length, and the entries scale
+ * with the run count. Rings shrink by the filled outline's
+ * shrink factor S (P_filled - S*d), not 2*pi. */
+function estPocketFilled(
+  layer: PlanInputLayer,
+  tool: PlanTool,
+  st: ToolplanSettings,
+  ledges: PocketNotch[],
+  bbox: [number, number, number, number],
+  shrink: number,
+  allowance: number,
+): number {
+  const e = layer.est;
+  const perim = e.perimeter_mm ?? 0;
+  const depth = e.depth_mm ?? layer.cut_depth;
+  const feed = Math.max(tool.feed_mm_s, 0.1);
+  const plunge = Math.max(tool.plunge_mm_s, 0.1);
+  const stepdown = Math.max(tool.stepdown_mm, 0.1);
+  const stepover = Math.max(tool.stepover_mm, 0.1);
+  const toolR = tool.dia_mm / 2.0;
+  const gap = clearanceGapMm(layer, st);
+  const wallOff = toolR + allowance;
+  const nPasses = passes(depth, stepdown);
+  const pFilled = perim - ledges.reduce((s, n) => s + (n.orig_mm - n.mouth_mm), 0);
+  const [x0, y0, x1, y1] = bbox;
+  const W = x1 - x0;
+  const H = y1 - y0;
+  // Bands: merge ledges by overlapping range on the band's
+  // cross axis (a horizontal slot's ledges share a y-range;
+  // a vertical slot's share an x-range). Work in (along,
+  // cross) coordinates so one code path covers both.
+  const bands: FilledBand[] = [];
+  const horiz = ledges.filter((n) => n.bbox_mm[2] - n.bbox_mm[0] >= n.bbox_mm[3] - n.bbox_mm[1]);
+  const vert = ledges.filter((n) => !horiz.includes(n));
+  for (const [group, isH] of [
+    [horiz, true],
+    [vert, false],
+  ] as const) {
+    const sorted = [...group].sort((a, b) => a.bbox_mm[isH ? 1 : 0] - b.bbox_mm[isH ? 1 : 0]);
+    let cur: PocketNotch[] = [];
+    for (const n of sorted) {
+      const lo = n.bbox_mm[isH ? 1 : 0];
+      if (
+        cur.length > 0 &&
+        lo <= Math.max(...cur.map((c) => c.bbox_mm[isH ? 3 : 2])) + 1e-9
+      ) {
+        cur.push(n);
+      } else {
+        if (cur.length > 0) bands.push(filledBand(cur, isH));
+        cur = [n];
+      }
+    }
+    if (cur.length > 0) bands.push(filledBand(cur, isH));
+  }
+  const rings = Math.max(1, Math.floor((Math.min(W, H) / 2.0 - wallOff) / stepover) + 1);
+  const ringData: FilledRing[] = [];
+  for (let k = 0; k < rings; k++) {
+    const d = wallOff + k * stepover;
+    if (bands.length === 0) {
+      const alongLen = W - 2 * d;
+      const crossLo = y0 + d;
+      const crossHi = y1 - d;
+      const aLo = x0 + d;
+      const aHi = x1 - d;
+      ringData.push({
+        runs: 1, clipped: 0.0, chord: 0.0, type: "closed",
+        a_lo: aLo, a_hi: aHi, cross_lo: crossLo, cross_hi: crossHi,
+        first_start: [aLo, crossLo], last_end: [aLo, crossLo],
+      });
+    } else {
+      const isH = bands[0]!.isH;
+      const alongLen = (isH ? W : H) - 2 * d;
+      const crossLo = (isH ? y0 : x0) + d;
+      const crossHi = (isH ? y1 : x1) - d;
+      const aLo = (isH ? x0 : y0) + d;
+      const aHi = (isH ? x1 : y1) - d;
+      const rec: FilledRing = {
+        runs: 1, clipped: 0.0, chord: 0.0, type: "closed",
+        a_lo: aLo, a_hi: aHi, cross_lo: crossLo, cross_hi: crossHi,
+        first_start: [aLo, crossLo], last_end: [aLo, crossLo],
+      };
+      for (const band of bands) {
+        const { isH: bH, c0, c1, gaps } = band;
+        const thick = c1 - c0;
+        const clip = thick + 2 * toolR;
+        const clipTop = c1 + toolR;
+        const clipBot = c0 - toolR;
+        if (crossLo > clipTop || crossHi < clipBot) continue; // ring clear of this band
+        if (crossHi > clipTop && crossLo < clipBot) {
+          // straddles: the side edges cross the band; the ring
+          // splits into a top arc and a bottom arc, joined across
+          // the blocked side-edge segment (clip) on the left side
+          rec.runs += 1;
+          rec.clipped += 2 * clip;
+          rec.chord += 2 * alongLen;
+          rec.type = "straddle";
+          rec.clip = clip;
+          rec.clip_top = clipTop;
+          rec.clip_bot = clipBot;
+          rec.first_start = [aHi, clipTop];
+          rec.last_end = [aHi, clipBot];
+        } else {
+          // near the band on the top and/or bottom edge: a
+          // fragment survives in each gap between the ledges;
+          // the runs are [fragment, main] (fragment first)
+          for (const [edge, _isTop] of [
+            [crossHi, true],
+            [crossLo, false],
+          ] as const) {
+            if (!(clipBot <= edge && edge <= clipTop)) continue;
+            const dy = c0 <= edge && edge <= c1 ? 0.0 : Math.min(Math.abs(edge - c0), Math.abs(edge - c1));
+            let frag = 0.0;
+            let gapC: number | null = null;
+            for (const [gx0, gx1] of gaps) {
+              const gw = gx1 - gx0;
+              const f = Math.max(0.0, gw - 2 * Math.sqrt(Math.max(0.0, toolR ** 2 - dy ** 2)));
+              frag += f;
+              if (gapC === null) gapC = (gx0 + gx1) / 2;
+            }
+            if (frag <= 0 || gapC === null) continue;
+            rec.runs += 1;
+            const sideClip = Math.max(0.0, Math.min(crossHi, clipTop) - Math.max(crossLo, clipBot));
+            rec.clipped += alongLen - frag + 2 * sideClip;
+            rec.chord += alongLen + frag;
+            rec.type = "near";
+            rec.clip_top = clipTop;
+            rec.clip_bot = clipBot;
+            rec.frag = frag;
+            rec.gap_c = gapC;
+            rec.edge = edge;
+            rec.first_start = [gapC + frag / 2, edge];
+            rec.last_end = [aHi, clipBot];
+          }
+        }
+      }
+      ringData.push(rec);
+    }
+  }
+  let totalCut = 0.0;
+  let totalRuns = 0;
+  for (let k = 0; k < ringData.length; k++) {
+    const rec = ringData[k]!;
+    const d = wallOff + k * stepover;
+    const ringLen = Math.max(0.0, pFilled - shrink * d);
+    totalCut += 2 * Math.max(0.0, ringLen - rec.clipped) + rec.chord;
+    totalRuns += rec.runs;
+  }
+  // Horizontal rapids between consecutive runs, in traversal
+  // order (ring 0's runs, ring 1's runs, ...).
+  let totalHoriz = 0.0;
+  for (let k = 0; k < ringData.length; k++) {
+    const rec = ringData[k]!;
+    if (rec.type === "straddle") {
+      totalHoriz += rec.clip!;
+    } else if (rec.type === "near") {
+      totalHoriz += Math.hypot(
+        Math.abs(rec.gap_c! - rec.frag! / 2 - rec.a_lo),
+        Math.abs(rec.edge! - rec.clip_bot!),
+      );
+    }
+    if (k < ringData.length - 1) {
+      const nxt = ringData[k + 1]!;
+      const end = rec.last_end;
+      const start = nxt.first_start;
+      totalHoriz += Math.hypot(start[0] - end[0], start[1] - end[1]);
+    }
+  }
+  // cutting: the runs are traversed twice per level (ramp + flat)
+  const cutT = nPasses * totalCut / feed;
+  // entry plunges: one feed-down per run per level, exact per
+  // level (the partial last step feeds less than a full stepdown)
+  let plungeS = 0.0;
+  for (let li = 0; li < nPasses; li++) {
+    const levelDepth = Math.min((li + 1) * stepdown, depth);
+    const prevDepth = li === 0 ? 0.0 : Math.min(li * stepdown, depth);
+    const entryDepth = Math.min(prevDepth, Math.max(0.0, levelDepth - stepdown));
+    plungeS += (gap + entryDepth) / plunge;
+  }
+  let total = cutT + totalRuns * plungeS;
+  // rapids: per run per level a vertical retract (gap + level
+  // depth) plus the horizontal rapid between consecutive runs
+  let rapidS = 0.0;
+  for (let li = 0; li < nPasses; li++) {
+    const levelDepth = Math.min((li + 1) * stepdown, depth);
+    rapidS += (gap + levelDepth) / RAPID_MM_S;
+  }
+  total += totalRuns * rapidS + (nPasses * totalHoriz) / RAPID_MM_S;
+  // inter-level rapid: from the last ring's end (its start
+  // corner) to the first ring's first run, once per level boundary
+  if (nPasses > 1 && ringData.length > 0) {
+    const firstStart = ringData[0]!.first_start;
+    const lastEnd = ringData[ringData.length - 1]!.last_end;
+    total += ((nPasses - 1) * Math.hypot(firstStart[0] - lastEnd[0], firstStart[1] - lastEnd[1])) / RAPID_MM_S;
+  }
+  return total;
+}
+
+/** Pocket, as generated: the cutting time is the ring length,
+ * not just the MRR volume — and for a narrow slot-like pocket
+ * the rings are the whole story — plus one entry plunge from
+ * clearance at every level per loop and the rapids that go
+ * with it, mirroring the profile estimator.
+ *
+ * Two cutting regimes (V3.14 follow-up, item 2):
+ * - Broad pocket: the rings tile the area, so the cutting
+ *   length per level is area/stepover (the MRR term, kept).
+ * - Narrow slot-like pocket: the cutting length per level is
+ *   the sum of its concentric rings, not area/stepover.
+ * The estimate takes the smaller of the two cutting times. */
+function estPocket(
+  layer: PlanInputLayer,
+  tool: PlanTool,
+  st: ToolplanSettings,
+  area: number | null = null,
+  allowance = 0.0,
+): number {
+  const e = layer.est;
+  if (area === null) area = e.area_mm2 ?? 0;
+  const fullArea = e.area_mm2 ?? 0;
+  const perim = e.perimeter_mm ?? 0;
+  const minWidth = e.min_width_mm ?? 0;
+  const depth = e.depth_mm ?? layer.cut_depth;
+  const feed = Math.max(tool.feed_mm_s, 0.1);
+  const plunge = Math.max(tool.plunge_mm_s, 0.1);
+  const stepdown = Math.max(tool.stepdown_mm, 0.1);
+  const stepover = Math.max(tool.stepover_mm, 0.1);
+  const toolR = tool.dia_mm / 2.0;
+  const gap = clearanceGapMm(layer, st);
+  const contours = loopCount(layer);
+  const nPasses = passes(depth, stepdown);
+  // Filled pocket (V3.14 leftovers, item 1): the outline
+  // carries narrow notches that the generator fills as ledges
+  // per tool (width and mouth < 2*toolR). Single-pocket layers
+  // only — a merged layer's bbox/shrink span several pockets,
+  // and the filled branch's single-outline model does not apply.
+  const notches = e.notches ?? [];
+  const ledges = notches.filter(
+    (n) => n.width_mm < 2 * toolR && n.mouth_mm <= 2 * toolR,
+  );
+  const bbox = e.bbox_mm ?? null;
+  const shrink = e.shrink ?? null;
+  if (ledges.length > 0 && bbox !== null && shrink !== null && shrink !== undefined && contours === 1) {
+    return estPocketFilled(layer, tool, st, ledges, bbox, shrink, allowance);
+  }
+  // cutting time: MRR, or the ring sum for a slot-like pocket
+  const mrrT = (area * depth) / Math.max(feed * stepover * stepdown, 0.01);
+  const slotR = perim > 0 && minWidth > 0 ? fullArea / ((perim * minWidth) / 2.0) : 0.0;
+  let cutT: number;
+  if (slotR >= 0.7 && slotR <= 1.3 && perim > 0 && minWidth > 0) {
+    const rings = Math.max(1, Math.floor((minWidth / 2.0 - toolR) / stepover) + 1);
+    let ringLen = 0.0;
+    for (let k = 0; k < rings; k++) {
+      ringLen += Math.max(0.0, perim - 2 * Math.PI * (toolR + k * stepover));
+    }
+    const ringT = (ringLen * nPasses) / feed;
+    cutT = Math.min(mrrT, ringT);
+  } else {
+    cutT = mrrT;
+  }
+  // entry plunges: one plunge feed per level per loop, from
+  // clearance to the previous level (gap + li*stepdown at plunge)
+  let plungeS = 0.0;
+  for (let li = 0; li < nPasses; li++) {
+    plungeS += (gap + li * stepdown) / plunge;
+  }
+  let total = cutT + contours * plungeS;
+  // rapids: per level per loop, one vertical retract (gap +
+  // level_depth) and one nominal horizontal approach
+  for (let li = 0; li < nPasses; li++) {
+    const levelDepth = Math.min((li + 1) * stepdown, depth);
+    total += (contours * (gap + levelDepth)) / RAPID_MM_S;
+    total += (contours * APPROACH_MM) / RAPID_MM_S;
+  }
+  // Bottom-level outer-ring traversal (V3.14 leftovers, item 2,
+  // corner shadow): the generator traverses rings[0] flat at the
+  // floor on the bottom level for every ring count, so the floor
+  // is flat to the wall. Add one ring-0 traversal at feed (the
+  // filled branch already traverses every run flat per level, so
+  // this is unfilled only). Ring 0 sits toolR + allowance inside
+  // the outline; its length uses the classifier's shrink factor
+  // (Steiner 2*pi when the classifier did not emit one). One
+  // traversal per loop, on the bottom level only.
+  const sFactor = shrink !== null && shrink !== undefined ? shrink : 2 * Math.PI;
+  const ring0Len = Math.max(0.0, perim - sFactor * (toolR + allowance));
+  total += (contours * ring0Len) / feed;
+  return total;
+}
+
+/** Profile, as generated: one contour traversal per level per
+ * closed loop, plus an entry plunge from clearance at every
+ * level, the rapids that go with it, the level-0 lead-in ramp
+ * on outer profiles (through-cuts ramp along the slot itself,
+ * so no extra length there), and the tabbed bottom traversal
+ * when the layer takes tabs. */
+function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings): number {
+  const e = layer.est;
+  const perim = e.perimeter_mm ?? 0;
+  const depth = e.depth_mm ?? layer.cut_depth;
+  const feed = Math.max(tool.feed_mm_s, 0.1);
+  const plunge = Math.max(tool.plunge_mm_s, 0.1);
+  const stepdown = Math.max(tool.stepdown_mm, 0.1);
+  const gap = clearanceGapMm(layer, st);
+  const contours = loopCount(layer);
+  const tabs = tabsForLayer(layer, st);
+  const useTabs = tabs !== null && tabs.thickness_mm < depth;
+  const tabThick = useTabs ? tabs!.thickness_mm : 0.0;
+  const levels = useTabs ? passes(depth - tabThick, stepdown) : passes(depth, stepdown);
+  // the contour the generator cuts is the loop offset outward
+  // by the tool radius (outer profiles only — through-cuts are
+  // centred), and an outward offset grows a closed loop's
+  // perimeter by 2*pi*toolR (Steiner) whatever its shape
+  const contourPerim = isThroughCut(layer)
+    ? perim
+    : perim + 2 * Math.PI * (tool.dia_mm / 2.0);
+  // one contour traversal per level per loop (the old term, kept)
+  let total = (contourPerim * levels) / feed;
+  // entry plunges: level 0 feeds to zTop + 0.5, later levels to
+  // the previous level (gap + li * stepdown of plunge-rate feed)
+  let plungeS = (gap - 0.5) / plunge;
+  for (let li = 1; li < levels; li++) {
+    plungeS += (gap + li * stepdown) / plunge;
+  }
+  total += contours * plungeS;
+  // rapids: per level, one vertical retract per loop (the
+  // inter-loop retracts plus the final one) and one horizontal
+  // approach per loop (nominal — the planner cannot see where
+  // the loops start)
+  for (let li = 0; li < levels; li++) {
+    const levelDepth = Math.min((li + 1) * stepdown, depth - tabThick);
+    total += (contours * (gap + levelDepth)) / RAPID_MM_S;
+    total += (contours * APPROACH_MM) / RAPID_MM_S;
+  }
+  // level-0 lead-in ramp on outer profiles (from outside the part
+  // to the contour start; through-cuts ramp along the slot)
+  if (!isThroughCut(layer)) {
+    total += (contours * Math.max(2 * tool.dia_mm, 10.0)) / feed;
+  }
+  // tabbed bottom traversal: one more full contour, the lifts
+  // over the tab spans, and a reposition per loop (none when the
+  // layer is a single loop — the tool already ends at its start)
+  if (useTabs) {
+    total += contourPerim / feed;
+    total += (2 * tabs!.count * tabThick) / plunge;
+    if (contours > 1) {
+      total += contours * ((gap + depth) / RAPID_MM_S + APPROACH_MM / RAPID_MM_S + (gap + depth) / plunge);
+    }
+  }
+  return total;
+}
+
+/** A finish pass removes only the thin wall allowance left by
+ * the rough pass: it is a profile-like cut around the pocket
+ * perimeter (plus the corner crescents the rough tool could
+ * not reach), not an area clear — so it is priced like a
+ * profile, not a pocket. As generated it is one helical
+ * descent over the full contour plus one planar revolution at
+ * the bottom (two contour traversals, not one per stepdown
+ * as the old formula charged), entered from clearance once
+ * per loop. */
+function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings): number {
+  const e = layer.est;
+  const perim = e.perimeter_mm ?? 0;
+  const depth = e.depth_mm ?? layer.cut_depth;
+  const feed = Math.max(tool.feed_mm_s, 0.1);
+  const plunge = Math.max(tool.plunge_mm_s, 0.1);
+  const gap = clearanceGapMm(layer, st);
+  const contours = loopCount(layer);
+  // the finish contour is the wall contour: the loop offset by
+  // exactly the tool radius — outward for an outer profile
+  // (+2*pi*toolR), inward for a pocket wall (-2*pi*toolR),
+  // centred for a through-cut
+  const toolR = tool.dia_mm / 2.0;
+  let contourPerim: number;
+  if (layer.operation === "pocket") {
+    contourPerim = perim - 2 * Math.PI * toolR;
+  } else if (isThroughCut(layer)) {
+    contourPerim = perim;
+  } else {
+    contourPerim = perim + 2 * Math.PI * toolR;
+  }
+  let total = (2 * contourPerim) / feed;
+  total += (contours * gap) / plunge; // air feed-down per loop
+  // approach rapids: the first from clearance (horizontal),
+  // later ones from the previous loop's bottom (diagonal,
+  // mostly vertical)
+  total += APPROACH_MM / RAPID_MM_S;
+  total += ((contours - 1) * (gap + depth + APPROACH_MM)) / RAPID_MM_S;
+  // final retract (V3.14 leftovers, item 2 — the gouge fix):
+  // the generator retracts to clearance at the end of the
+  // finish entry, so the next operation's first rapid does not
+  // cut a diagonal from the finish depth. One vertical retract
+  // per entry.
+  total += (gap + depth) / RAPID_MM_S;
+  return total;
+}
+
+// ---------------------------------------------------------------------
+// Cut order (BRA-14, BRA-15)
+// ---------------------------------------------------------------------
+
+/** Operation rank for cut order (toolplan.py OP_RANK). */
+const OP_RANK: Record<string, number> = { drill: 0, pocket: 1, profile: 2 };
+
+/** One assigned entry inside plan_tools: a layer + its tool
+ * + the priced kind. _L is the source layer (tabs and the
+ * estimators read it). */
+export interface AssignedEntry {
+  layer: string;
+  operation: LayerOperation;
+  tool: PlanTool;
+  tool_id: string;
+  kind: "endmill" | "drill" | "bore" | "rough" | "finish";
+  note: string;
+  seconds: number;
+  allowance_mm: number;
+  depends_on?: string;
+  depends_on_entry: number | null;
+  _L: PlanInputLayer;
+}
+
+/** Dependency-aware cut order (BRA-14).
+ *
+ * entries carry "layer" (name), "operation", optional
+ * "depends_on" (a layer NAME — the entry depends on that
+ * layer being fully cut) and optional "depends_on_entry"
+ * (an index into entries — a finish pass depends on its own
+ * rough pass). A layer name resolves to its LAST entry: the
+ * layer is done when its last pass finishes. A dependency on
+ * a layer that is not in this plan (e.g. --only filtered the
+ * facing pocket out) is reported, not fatal. Order:
+ * dependencies first, then tool-grouped (BRA-15) — continue
+ * with the current tool when possible, else start with the
+ * tool that has the most work available — so tool changes are
+ * minimised. Profiles are ALWAYS last: after the profile cut
+ * the part hangs on its tabs, so nothing may follow it.
+ * Returns [ordered entries, warnings]. Re-homed from
+ * classify.ts in V4.5 — the classifier uses it for the
+ * no-plan ordering; the planner uses it for every plan. */
+export function orderEntries<T extends { layer: string; operation: string; depends_on?: string; depends_on_entry?: number | null }>(
+  entries: T[],
+  toolKey: (e: T) => string,
+): [T[], string[]] {
+  const n = entries.length;
+  const lastIdx = new Map<string, number>();
+  for (let i = 0; i < n; i++) lastIdx.set(entries[i]!.layer, i);
+  const deps: Set<number>[] = Array.from({ length: n }, () => new Set<number>());
+  const warnings: string[] = [];
+  for (let i = 0; i < n; i++) {
+    const e = entries[i]!;
+    const d = e.depends_on;
+    if (d) {
+      if (lastIdx.has(d) && lastIdx.get(d) !== i) {
+        deps[i]!.add(lastIdx.get(d)!);
+      } else if (!lastIdx.has(d)) {
+        warnings.push(
+          `${e.layer} depends on ${d}, which is not in this plan (facing cut missing — run without --only?)`,
+        );
+      }
+    }
+    const j = e.depends_on_entry;
+    if (j !== undefined && j !== null && j >= 0 && j < n && j !== i) deps[i]!.add(j);
+  }
+  const indeg = deps.map((s) => s.size);
+  const dependents: number[][] = Array.from({ length: n }, () => []);
+  for (let i = 0; i < n; i++) {
+    for (const d of deps[i]!) dependents[d]!.push(i);
+  }
+  const keyOf = (i: number): (number | string)[] => {
+    const e = entries[i]!;
+    return [e.operation === "profile" ? 1 : 0, OP_RANK[e.operation] ?? 99, toolKey(e), i];
+  };
+  /** The within-tool pick key: (operation rank, tool, index). */
+  const toolKeyOf = (i: number): (number | string)[] => {
+    const e = entries[i]!;
+    return [OP_RANK[e.operation] ?? 99, toolKey(e), i];
+  };
+  const cmpTuple = (a: (number | string)[], b: (number | string)[]): number => {
+    const len = Math.max(a.length, b.length);
+    for (let k = 0; k < len; k++) {
+      const av = a[k]!;
+      const bv = b[k]!;
+      if (av < bv) return -1;
+      if (av > bv) return 1;
+    }
+    return 0;
+  };
+  const minBy = (pool: number[], key: (i: number) => (number | string)[]): number =>
+    pool.reduce((a, b) => (cmpTuple(key(a), key(b)) <= 0 ? a : b));
+  const ordered: T[] = [];
+  const placed: boolean[] = new Array(n).fill(false);
+  let lastTool: string | null = null;
+  const pick = (pool: number[]): number => {
+    if (lastTool !== null) {
+      const same = pool.filter((i) => toolKey(entries[i]!) === lastTool);
+      if (same.length) return minBy(same, toolKeyOf);
+    }
+    if (entries[pool[0]!]!.operation === "profile") {
+      return minBy(pool, keyOf);
+    }
+    const byTool = new Map<string, number[]>();
+    for (const i of pool) {
+      const tk = toolKey(entries[i]!);
+      const g = byTool.get(tk) ?? [];
+      g.push(i);
+      byTool.set(tk, g);
+    }
+    const poolSet = new Set(pool);
+    const canFinish = (tk: string): boolean => {
+      for (let j = 0; j < n; j++) {
+        if (placed[j] || entries[j]!.operation === "profile") continue;
+        if (toolKey(entries[j]!) === tk && !poolSet.has(j)) return false;
+      }
+      return true;
+    };
+    const finishable = [...byTool.keys()].filter(canFinish);
+    let best: string;
+    if (finishable.length) {
+      // Smallest available group first; ties by tool name.
+      best = finishable.reduce((a, b) =>
+        byTool.get(a)!.length !== byTool.get(b)!.length
+          ? byTool.get(a)!.length < byTool.get(b)!.length
+            ? a
+            : b
+          : a < b
+            ? a
+            : b,
+      );
+    } else {
+      // Most work available; ties by tool name.
+      best = [...byTool.entries()].reduce((a, b) =>
+        a[1].length !== b[1].length ? (a[1].length > b[1].length ? a : b) : a[0] < b[0] ? a : b,
+      )[0]!;
+    }
+    return minBy(byTool.get(best)!, keyOf);
+  };
+  while (ordered.length < n) {
+    const avail = [...Array(n).keys()].filter((i) => !placed[i] && indeg[i] === 0);
+    if (!avail.length) break;
+    const nonprof = avail.filter((i) => entries[i]!.operation !== "profile");
+    const pool = nonprof.length ? nonprof : avail;
+    const i = pick(pool);
+    ordered.push(entries[i]!);
+    placed[i] = true;
+    lastTool = toolKey(entries[i]!);
+    for (const j of dependents[i]!) indeg[j]! -= 1;
+  }
+  if (ordered.length < n) {
+    warnings.push("dependency cycle in cut order — fell back to key order");
+    const rest = entries.filter((_, i) => !placed[i]);
+    rest.sort((a, b) => cmpTuple(keyOf(entries.indexOf(a)), keyOf(entries.indexOf(b))));
+    ordered.push(...rest);
+  }
+  // Profile-last invariant, enforced even if the sort ever slips.
+  const prof = ordered.filter((e) => e.operation === "profile");
+  const rest = ordered.filter((e) => e.operation !== "profile");
+  return [rest.concat(prof), warnings];
+}
+
+/** Two-pass variant of an assigned entry list (BRA-14):
+ * every pocket whose corners the roughing tool would round
+ * beyond their design radius gets a rough pass (with a wall
+ * allowance) plus a finish pass with the smallest smaller
+ * endmill in the set. Returns the new entry list, or null
+ * if no pocket benefits or no finish tool exists in the set. */
+function finishVariant(
+  entries: AssignedEntry[],
+  emSet: Set<number>,
+  emTools: Map<number, PlanTool>,
+  st: ToolplanSettings,
+): AssignedEntry[] | null {
+  const allow = st.finish_allowance_mm ?? 0.5;
+  const out: AssignedEntry[] = [];
+  let anyFinish = false;
+  for (const e of entries) {
+    if (e.operation !== "pocket") {
+      out.push(e);
+      continue;
+    }
+    const L = e._L;
+    const corner = L.est.corner_radius_mm ?? null;
+    const roughR = e.tool.dia_mm / 2.0;
+    if (corner === null || corner === undefined || corner >= roughR) {
+      out.push(e); // round pocket, or the rough tool already fits the corner
+      continue;
+    }
+    const smaller = [...emSet].sort((a, b) => a - b).filter((d) => d < e.tool.dia_mm);
+    if (smaller.length === 0) {
+      return null; // set has no smaller tool to finish with
+    }
+    const ftool = emTools.get(smaller[0]!)!;
+    // The rough pass leaves `allow` mm on the walls, so its
+    // rings sit roughR + allow from the wall: they fit only if
+    // the pocket's narrowest width exceeds twice that offset.
+    // A slot the rough tool only just fits takes no rough pass
+    // at all — the generator would emit empty level entries
+    // that fail job-model validation — so the pocket stays a
+    // single pass and the finish variant skips it.
+    const minWidth = L.est.min_width_mm ?? null;
+    if (minWidth !== null && minWidth !== undefined && minWidth <= 2 * (roughR + allow)) {
+      out.push(e);
+      continue;
+    }
+    // Rough: same tool, but it leaves `allow` mm on the walls.
+    const area = L.est.area_mm2 ?? 0;
+    const perim = L.est.perimeter_mm ?? 0;
+    const rough: AssignedEntry = {
+      ...e,
+      kind: "rough",
+      allowance_mm: allow,
+      note: `rough, ${pyFormatG(allow, 6)} mm wall allowance (corners left R${pyFormatFixed(roughR, 2)} mm)`,
+      seconds: estPocket(L, e.tool, st, Math.max(0.0, area - perim * allow), allow),
+    };
+    out.push(rough);
+    const finish: AssignedEntry = {
+      ...e,
+      tool: ftool,
+      tool_id: ftool.id,
+      kind: "finish",
+      allowance_mm: 0.0,
+      note: `finish pass — corners to R${pyFormatFixed(ftool.dia_mm / 2, 2)} mm`,
+      seconds: estFinish(L, ftool, st),
+      depends_on_entry: out.length - 1, // after its rough pass
+      depends_on: undefined,
+    };
+    out.push(finish);
+    anyFinish = true;
+  }
+  return anyFinish ? out : null;
+}
+
+/** Every pocket whose corners the FINAL tool would round
+ * beyond max_corner_radius_mm fails the gate. The design
+ * corner radius is not gated (a round pocket's radius is
+ * the design, not a tool artefact) — only the tool-imposed
+ * radius counts. */
+function cornerGateOk(entries: AssignedEntry[], maxCorner: number): boolean {
+  const byLayer = new Map<string, AssignedEntry[]>();
+  for (const e of entries) {
+    if (e.operation !== "pocket") continue;
+    const g = byLayer.get(e.layer) ?? [];
+    g.push(e);
+    byLayer.set(e.layer, g);
+  }
+  for (const es of byLayer.values()) {
+    const corner = es[0]!._L.est.corner_radius_mm ?? null;
+    if (corner === null || corner === undefined) continue;
+    const finalR = Math.min(...es.map((e) => e.tool.dia_mm / 2.0));
+    if (finalR > corner && finalR > maxCorner) return false;
+  }
+  return true;
+}
+
+function isOuterProfile(layer: PlanInputLayer): boolean {
+  return layer.layer === "PROFILE_THRU" || layer.layer.endsWith("__PROFILE_THRU");
+}
+
+/** Tabs for EVERY profile layer, not just the outer one.
+ * A profile cut is a closed loop, and whatever is inside
+ * the loop is a separate piece when the cut finishes: the
+ * part itself on the outer profile, a slug on a through cut
+ * (a doughnut hole is the clear case — its centre is a solid
+ * disc, not sawdust, and it goes flying without tabs).
+ * Drilled/bored holes need no tabs — the material leaves as
+ * chips. Through-cut slots are closed loops too, so they get
+ * tabs as well. Count scales with perimeter: a small slug
+ * does not need (or fit) 4 tabs; config count is the maximum. */
+export function tabsForLayer(layer: PlanInputLayer, st: ToolplanSettings): PlanLayerTabs | null {
+  const t = st.tabs;
+  if (!t.enabled) return null;
+  if (layer.operation !== "profile") return null;
+  const perim = layer.est.perimeter_mm ?? 0;
+  let length = t.length_mm ?? 5.0;
+  if (perim > 0) {
+    // A tab must be a small fraction of the profile, not longer
+    // than the part itself. Floor at 2 mm so it still holds.
+    length = Math.min(length, Math.max(2.0, perim / 10.0));
+  }
+  let count = t.count ?? 4;
+  if (perim > 0) {
+    count = Math.min(count, perim < 80 ? 2 : perim < 150 ? 3 : 4);
+  }
+  return { count, length_mm: pyRound(length, 2), thickness_mm: t.thickness_mm ?? 1.0 };
+}
+
+/** Largest endmill this layer's part allows (Brandon Nov 21):
+ * max_endmill_ratio of the part's smallest footprint
+ * dimension. part_min_dim is a float (one part) or
+ * {part_prefix: min_dim}; layers in a merged job carry
+ * "part". Null when the part size is unknown — then there
+ * is no cap. The cap never goes below
+ * max_endmill_floor_mm (1/4 in). */
+function toolCapMm(
+  layer: PlanInputLayer,
+  partMinDim: Record<string, number> | number | null | undefined,
+  st: ToolplanSettings,
+): number | null {
+  const ratio = st.max_endmill_ratio;
+  if (ratio === null || ratio === undefined) return null;
+  let dim: number | null | undefined;
+  if (partMinDim !== null && partMinDim !== undefined && typeof partMinDim === "object") {
+    dim = layer.part !== undefined ? partMinDim[layer.part] : undefined;
+  } else {
+    dim = partMinDim ?? null;
+  }
+  if (dim === null || dim === undefined) return null;
+  const floor = st.max_endmill_floor_mm;
+  let cap = dim * ratio;
+  if (floor !== null && floor !== undefined) cap = Math.max(cap, floor);
+  return cap;
+}
+
+/** An endmill needs clearance to move inside a pocket/slot.
+ * BRA-22: the clearance is proportional to the tool — half
+ * its diameter — capped at the old flat 0.5 mm. */
+export function fits(toolDia: number, minWidthMm: number): boolean {
+  return toolDia <= minWidthMm - Math.min(0.5, 0.5 * toolDia);
+}
+
+/** The profile-cutting endmill diameter for one part (BRA-16
+ * spacing rule): the largest standard endmill that cuts the
+ * part's profile / through-cut layers, by the same fit rule
+ * the planner uses — an outer profile takes the largest in
+ * the set, a through-cut slot takes the largest that fits
+ * the slot. The kerf eats one diameter outside the outline,
+ * so this is the number the layout spaces by (gap = D_A +
+ * D_B + web_min). Returns null when the part has no profile
+ * layers or no standard tool fits a through-cut slot — then
+ * the packer falls back to gap_mm and the tool plan reports
+ * the missing tool (BRA-18). The tool-size cap applies here
+ * too (same rule as plan_tools). */
+export function profileToolDiameter(
+  layers: PlanInputLayer[],
+  settings: ToolplanSettings,
+  partMinDim?: Record<string, number> | number | null,
+): number | null {
+  const emSizes = standardEndmillSizesMm(settings);
+  let best: number | null = null;
+  for (const L of layers) {
+    if (L.operation !== "profile") continue;
+    const cap = toolCapMm(L, partMinDim, settings);
+    let fitting: number[];
+    if (isOuterProfile(L)) {
+      fitting = emSizes;
+    } else {
+      // through-cut slot: the tool must fit the slot
+      const mw = L.est.min_width_mm ?? 0;
+      fitting = emSizes.filter((d) => fits(d, mw));
+    }
+    if (cap !== null) fitting = fitting.filter((d) => d <= cap + 1e-9);
+    if (fitting.length === 0) return null;
+    const d = Math.max(...fitting);
+    best = best === null ? d : Math.max(best, d);
+  }
+  return best;
+}
+
+/** Per-part profile endmill diameters from a CHOSEN merged
+ * plan (BRA-20): {part_prefix: max profile tool dia in mm}.
+ * The plan's layers carry prefixed names (P01_...__PROFILE_
+ * THRU), so the part is the text before the first "__". A
+ * part with no profile layers in the plan gets no entry (the
+ * packer treats it as null — no kerf, gap_mm floor only).
+ * This is what the layout spaces by after BRA-20: the tool
+ * that actually cuts, not the fit-rule maximum
+ * (profileToolDiameter), which bounds every plan from above
+ * and reserves wider gaps than the chosen plan needs. */
+export function planProfileTools(plan: Plan): Record<string, number> {
+  const tools = new Map(plan.tools.map((t) => [t.id, t]));
+  const perPart: Record<string, number> = {};
+  for (const e of plan.layers) {
+    if (e.operation !== "profile") continue;
+    const part = e.layer.split("__", 1)[0]!;
+    const d = tools.get(e.tool_id)!.dia_mm;
+    perPart[part] = Math.max(perPart[part] ?? 0.0, d);
+  }
+  return perPart;
+}
+
+/** Rank tool-set plans for these layers. Returns {"plans":
+ * [best, ...up to max_plans], "error": null} or {"plans":
+ * [], "error": "..."} when no standard tool can cut a layer.
+ * part_min_dim is the smallest footprint dimension per part
+ * (float for one part, {prefix: min_dim} for a merged job) —
+ * each layer's endmill is capped at max_endmill_ratio of its
+ * own part's size. part_z_top is {prefix: z_top} for a merged
+ * job (V3.14): the estimators need each part's top to get the
+ * clearance air gap right. Single-part callers omit it and
+ * the gap defaults to 5 mm, which is exact there. */
+export function planTools(
+  layers: PlanInputLayer[],
+  settings: ToolplanSettings,
+  partMinDim?: Record<string, number> | number | null,
+  partZTop?: Record<string, number> | null,
+): { plans: Plan[]; error: string | null } {
+  // plan_tools injects its private keys into its own fresh
+  // settings copy — the caller's settings are never mutated.
+  const st: ToolplanSettings = { ...settings, tabs: { ...settings.tabs } };
+  if (partZTop) st._part_z_top = { ...partZTop };
+  // The bore estimator needs the plan's layer set: a bore
+  // rapids down only when its depends_on names a pocket layer
+  // in the plan. The generator's emitted-set gate is stricter
+  // (the pocket must have actually emitted moves in this run);
+  // the planner cannot see that, so the estimate is the
+  // rapid-down model whenever the dependency is a planned pocket.
+  st._layer_names = new Set(layers.map((L) => L.layer));
+  st._layer_op = Object.fromEntries(layers.map((L) => [L.layer, L.operation]));
+  if (layers.length === 0) {
+    return { plans: [], error: "no layers to plan" };
+  }
+
+  const emSizes = standardEndmillSizesMm(st);
+  const emTools = new Map(emSizes.map((d) => [d, makeEndmill(d, st)]));
+  const holeDias = [...new Set(
+    layers
+      .filter((L) => L.operation === "drill" && L.est.hole_dia_mm)
+      .map((L) => pyRound(L.est.hole_dia_mm!, 3)),
+  )].sort((a, b) => a - b);
+  const drillTools = new Map(holeDias.map((d) => [d, makeDrill(d, st)]));
+
+  const hasCutting = layers.some((L) => L.operation === "pocket" || L.operation === "profile");
+  // Endmill subsets of size 0..2 (0 only valid when nothing needs one).
+  const emSets: Set<number>[] = [];
+  for (const r of [0, 1, 2] as const) {
+    for (const combo of combinations([...emSizes].sort((a, b) => b - a), r)) {
+      if (r === 0 && hasCutting) continue;
+      emSets.push(new Set(combo));
+    }
+  }
+  // Per hole diameter: drill it, or bore it. Cap the combinations.
+  let drillModes: Set<number>[];
+  if (holeDias.length > 4) {
+    drillModes = [new Set(holeDias), new Set()];
+  } else {
+    drillModes = [];
+    for (let r = 0; r <= holeDias.length; r++) {
+      for (const combo of combinations(holeDias, r)) drillModes.push(new Set(combo));
+    }
+  }
+
+  const maxCorner = st.max_corner_radius_mm ?? null;
+  const wantFinish = st.finish_corners ?? true;
+  const candidates: Plan[] = [];
+  const capBlocked: string[] = []; // layers the tool-size cap alone ruled out
+  for (const emSet of emSets) {
+    for (const drillSet of drillModes) {
+      const assigned: AssignedEntry[] = [];
+      let ok = true;
+      for (const L of layers) {
+        const op = L.operation;
+        const e = L.est;
+        const entry = (tool: PlanTool, kind: AssignedEntry["kind"], note: string, seconds: number): AssignedEntry => ({
+          layer: L.layer,
+          operation: op,
+          tool,
+          tool_id: tool.id,
+          kind,
+          note,
+          seconds,
+          allowance_mm: 0.0,
+          depends_on: L.depends_on,
+          depends_on_entry: null,
+          _L: L,
+        });
+
+        if (op === "drill") {
+          const dia = e.hole_dia_mm ?? L.diameter ?? 0;
+          if (drillSet.has(dia)) {
+            const tool = drillTools.get(dia)!;
+            assigned.push(entry(tool, "drill", "drill", estDrill(L, tool, st)));
+          } else {
+            // Bore with the largest endmill in the set that fits
+            // inside the hole (needs room to orbit).
+            let fitting = [...emSet].sort((a, b) => b - a).filter((d) => d <= 0.8 * dia);
+            const cap = toolCapMm(L, partMinDim, st);
+            if (cap !== null) {
+              const capped = fitting.filter((d) => d <= cap + 1e-9);
+              if (capped.length === 0 && fitting.length > 0) capBlocked.push(L.layer);
+              fitting = capped;
+            }
+            if (fitting.length === 0) {
+              ok = false;
+              break;
+            }
+            const tool = emTools.get(fitting[0]!)!;
+            assigned.push(entry(
+              tool,
+              "bore",
+              `bore with ${tool.name} (no drill in this plan)`,
+              estBore(L, tool, st),
+            ));
+          }
+        } else if (op === "pocket") {
+          const mw = e.min_width_mm ?? 0;
+          let fitting = [...emSet].sort((a, b) => b - a).filter((d) => fits(d, mw));
+          const cap = toolCapMm(L, partMinDim, st);
+          if (cap !== null) {
+            const capped = fitting.filter((d) => d <= cap + 1e-9);
+            if (capped.length === 0 && fitting.length > 0) capBlocked.push(L.layer);
+            fitting = capped;
+          }
+          if (fitting.length === 0) {
+            ok = false;
+            break;
+          }
+          const tool = emTools.get(fitting[0]!)!;
+          assigned.push(entry(tool, "endmill", "largest endmill that fits", estPocket(L, tool, st)));
+        } else if (op === "profile") {
+          let fitting: number[];
+          if (isOuterProfile(L)) {
+            fitting = [...emSet].sort((a, b) => b - a);
+          } else {
+            // through-cut slot: the tool must fit the slot
+            const mw = e.min_width_mm ?? 0;
+            fitting = [...emSet].sort((a, b) => b - a).filter((d) => fits(d, mw));
+          }
+          const cap = toolCapMm(L, partMinDim, st);
+          if (cap !== null) {
+            const capped = fitting.filter((d) => d <= cap + 1e-9);
+            if (capped.length === 0 && fitting.length > 0) capBlocked.push(L.layer);
+            fitting = capped;
+          }
+          if (fitting.length === 0) {
+            ok = false;
+            break;
+          }
+          const tool = emTools.get(fitting[0]!)!;
+          assigned.push(entry(tool, "endmill", "largest endmill that fits", estProfile(L, tool, st)));
+        } else {
+          ok = false;
+          break;
+        }
+      }
+      if (!ok) continue;
+      const variants: ["single" | "finish", AssignedEntry[]][] = [["single", assigned]];
+      if (wantFinish) {
+        const fin = finishVariant(assigned, emSet, emTools, st);
+        if (fin !== null) variants.push(["finish", fin]);
+      }
+      for (const [variant, entries] of variants) {
+        if (maxCorner !== null && maxCorner !== undefined && !cornerGateOk(entries, maxCorner)) {
+          continue;
+        }
+        const [ordered, depWarnings] = orderEntries(entries, (e) => e.tool_id);
+        const cutting = ordered.reduce((s, e) => s + e.seconds, 0);
+        let changes = 0;
+        let prev: string | null = null;
+        const toolsInOrder: PlanTool[] = [];
+        for (const e of ordered) {
+          const tool = e.tool;
+          if (!toolsInOrder.some((t) => t.id === tool.id)) toolsInOrder.push(tool);
+          if (prev !== null && tool.id !== prev) changes += 1;
+          prev = tool.id;
+        }
+        candidates.push({
+          id: "",
+          variant,
+          change_seconds: pyRound(changes * st.tool_change_seconds, 1),
+          cutting_seconds: pyRound(cutting, 1),
+          dependency_warnings: depWarnings,
+          finish_pockets: ordered.filter((e) => e.kind === "finish").length,
+          layers: ordered.map((e) => ({
+            layer: e.layer,
+            operation: e.operation,
+            kind: e.kind,
+            tool_id: e.tool_id,
+            seconds: pyRound(e.seconds, 1),
+            allowance_mm: e.allowance_mm ?? 0.0,
+            tabs: tabsForLayer(e._L, st),
+            note: e.note,
+          })),
+          tool_changes: changes,
+          tools: toolsInOrder.map((t, i) => ({ ...t, tool_number: i + 1 })),
+        });
+      }
+    }
+  }
+  if (candidates.length === 0) {
+    const bad: string[] = [];
+    if (capBlocked.length > 0) {
+      const ratio = st.max_endmill_ratio;
+      bad.push(
+        `tool cap (no endmill over ${pyFormatG(ratio ?? 0, 3)} x the part's smallest side) blocks a tool for: ` +
+          [...new Set(capBlocked)].sort().join(", "),
+      );
+    }
+    for (const L of layers) {
+      if (L.operation === "pocket") {
+        const mw = L.est.min_width_mm ?? 0;
+        if (!emSizes.some((d) => fits(d, mw))) {
+          bad.push(
+            `${L.layer} (pocket only ${pyFormatFixed(mw, 2)} mm wide — smallest standard endmill is ${pyFormatFixed(Math.min(...emSizes), 2)} mm)`,
+          );
+        }
+      }
+      if (L.operation === "profile" && !isOuterProfile(L)) {
+        const mw = L.est.min_width_mm ?? 0;
+        if (!emSizes.some((d) => fits(d, mw))) {
+          bad.push(`${L.layer} (slot only ${pyFormatFixed(mw, 2)} mm wide)`);
+        }
+      }
+    }
+    return {
+      plans: [],
+      error: bad.length > 0 ? `no standard tool fits: ${bad.join("; ")}` : "no valid tool plan for these layers",
+    };
+  }
+  // Dedupe by (tool complement, variant), keep the fastest of
+  // each; rank by total. A two-pass plan is never the fastest
+  // (extra tool change), so without the guarantee below it
+  // would be crowded out by single-pass plans — but it is the
+  // plan that buys sharp corners, so the fastest finish variant
+  // is always visible.
+  const byTools = new Map<string, Plan>();
+  for (const c of candidates) {
+    const key = JSON.stringify([[...c.tools.map((t) => t.id)].sort(), c.variant]);
+    const prev = byTools.get(key);
+    // Rank by planTotalSeconds (cutting + change): the change
+    // term is an exact multiple of 120 s, so this equals
+    // Python's round(total, 1) exactly — ranking and dedupe
+    // match, with no stored total.
+    if (prev === undefined || planTotalSeconds(c) < planTotalSeconds(prev)) byTools.set(key, c);
+  }
+  const ranked = [...byTools.values()].sort((a, b) => planTotalSeconds(a) - planTotalSeconds(b));
+  const plans: Plan[] = [];
+  for (let i = 0; i < Math.min(ranked.length, Math.trunc(st.max_plans)); i++) {
+    const c = ranked[i]!;
+    c.id = String.fromCharCode("A".charCodeAt(0) + i);
+    plans.push(c);
+  }
+  if (plans.length > 0 && !plans.some((p) => p.variant === "finish")) {
+    const fin = ranked.find((c) => c.variant === "finish");
+    if (fin !== undefined) {
+      fin.id = String.fromCharCode("A".charCodeAt(0) + plans.length);
+      plans.push(fin);
+    }
+  }
+  return { plans, error: null };
+}
+
+/** The chosen plan: the wanted id (uppercased), else the
+ * fastest (plans[0]). Null when there are no plans. */
+export function choosePlan(plans: Plan[], wantedId?: string | null): Plan | null {
+  if (plans.length === 0) return null;
+  if (wantedId) {
+    for (const p of plans) {
+      if (p.id === wantedId.toUpperCase()) return p;
+    }
+  }
+  return plans[0]!;
+}
+
+/** Post-processing steps for manifest.txt, from the
+ * POST-PROCESS flags: "[PART] POST-PROCESS [method]:
+ * <detail> — <step>". Groups identical (method, step)
+ * pairs across parts, so the same roundover on two parts is
+ * one line with both parts listed. Returns a list of
+ * "# post: [method] step (parts)" lines, in first-seen order. */
+export function postStepsFromFlags(flags: string[] | null | undefined): string[] {
+  const grouped = new Map<string, string[]>();
+  const order: [string, string][] = [];
+  for (const f of flags ?? []) {
+    if (!f.includes("POST-PROCESS [")) continue;
+    let part = "";
+    if (f.startsWith("[")) part = f.slice(1, f.indexOf("]"));
+    const rest = f.split("POST-PROCESS [", 2)[1]!;
+    const sep = rest.indexOf("]: ");
+    const method = rest.slice(0, sep);
+    const detail = rest.slice(sep + 3);
+    const dash = detail.indexOf(" — ");
+    const step = (dash >= 0 ? detail.slice(dash + 3) : detail).trim();
+    if (!step) continue;
+    const key = `${method} ${step}`;
+    if (!grouped.has(key)) {
+      grouped.set(key, []);
+      order.push([method, step]);
+    }
+    const parts = grouped.get(key)!;
+    if (part && !parts.includes(part)) parts.push(part);
+  }
+  const lines: string[] = [];
+  for (const [method, step] of order) {
+    const parts = grouped.get(`${method} ${step}`)!;
+    const suffix = parts.length > 0 ? ` (${parts.join(", ")})` : "";
+    lines.push(`# post: [${method}] ${step}${suffix}`);
+  }
+  return lines;
+}
+
+/** manifest.txt v2: # tool / # tabs / # plan comment lines,
+ * then layer|operation|start|cut|part|tool_id|allowance|kind
+ * per layer, in cut order. Old gadgets ignore the extra
+ * fields (they read fields 1-4; v0.3 reads field 6). Field 7
+ * is the wall allowance in mm (rough passes), field 8 the
+ * pass kind (rough/finish — the gadget names the two
+ * toolpaths on one layer differently). Tabs ride on
+ * `# tabs: <layer>|<count>|<length_mm>|<thickness_mm>` lines,
+ * one per tabbed profile layer. Post-processing steps ride on
+ * `# post: [method] step (parts)` lines, one per unique step. */
+export function manifestTxt(
+  plan: Plan,
+  layers: PlanInputLayer[],
+  dxfName: string,
+  st: ToolplanSettings,
+  flags?: string[] | null,
+): string {
+  const byName = new Map(layers.map((L) => [L.layer, L]));
+  const lines: string[] = [`# dxf: ${dxfName}`];
+  const mins = planTotalSeconds(plan) / 60.0;
+  lines.push(
+    `# plan: ${plan.id} — ${plan.tools.length} tool(s), ${plan.tool_changes} change(s), ` +
+      `est ${pyFormatFixed(mins, 1)} min (cutting ${pyFormatFixed(plan.cutting_seconds / 60.0, 1)} + ` +
+      `changes ${pyFormatFixed(plan.change_seconds / 60.0, 1)})`,
+  );
+  for (const t of plan.tools) {
+    lines.push(
+      `# tool: ${t.id}|${t.kind}|${pyFormatFixed(t.dia_mm, 4)}|${t.tool_number}|` +
+        `${pyStrFloat(t.feed_mm_s)}|${pyStrFloat(t.plunge_mm_s)}|${t.spindle_rpm}|` +
+        `${pyStrFloat(t.stepdown_mm)}|${pyStrFloat(t.stepover_mm)}`,
+    );
+  }
+  for (const entry of plan.layers) {
+    const L = byName.get(entry.layer)!;
+    const tabs = entry.tabs ?? tabsForLayer(L, st);
+    if (tabs) {
+      lines.push(
+        `# tabs: ${L.layer}|${tabs.count}|${pyStrFloat(tabs.length_mm)}|${pyStrFloat(tabs.thickness_mm)}`,
+      );
+    }
+  }
+  lines.push(...postStepsFromFlags(flags));
+  for (const entry of plan.layers) {
+    const L = byName.get(entry.layer)!;
+    const part = L.part ?? "";
+    lines.push(
+      `${L.layer}|${L.operation}|${pyFormatFixed(L.start_depth, 3)}|` +
+        `${pyFormatFixed(L.cut_depth, 3)}|${part}|${entry.tool_id}|` +
+        `${pyStrFloat(entry.allowance_mm ?? 0.0)}|${entry.kind ?? ""}`,
+    );
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+/** Markdown lines for report.md: chosen plan, tools, order,
+ * and the fallback plans with their time cost. */
+export function formatToolPlanReport(toolPlan: { plans: Plan[]; error: string | null }): string[] {
+  const out: string[] = [];
+  const plans = toolPlan.plans ?? [];
+  if (plans.length === 0) {
+    out.push(`Tool plan: none — ${toolPlan.error ?? "no plan"}`);
+    return out;
+  }
+  const chosen = plans[0]!;
+  let variantNote = "";
+  if (chosen.variant === "finish") {
+    variantNote =
+      ` — two-pass finish on ${chosen.finish_pockets ?? 0} pocket(s) ` +
+      `(rough with wall allowance + finish pass)`;
+  }
+  out.push(
+    `Tool plan ${chosen.id} (chosen, fastest estimate): ${chosen.tools.length} tool(s), ` +
+      `${chosen.tool_changes} manual change(s), est ${pyFormatFixed(planTotalSeconds(chosen) / 60, 1)} min total ` +
+      `(cutting ${pyFormatFixed(chosen.cutting_seconds / 60, 1)} + changes ${pyFormatFixed(chosen.change_seconds / 60, 1)}). ` +
+      `Times are estimates, not promises.${variantNote}`,
+  );
+  for (const w of chosen.dependency_warnings ?? []) {
+    out.push(`Cut-order warning: ${w}`);
+  }
+  for (const t of chosen.tools) {
+    out.push(
+      `- T${t.tool_number}: ${t.name} — feed ${pyStrFloat(t.feed_mm_s)} mm/s, ` +
+        `plunge ${pyStrFloat(t.plunge_mm_s)} mm/s, ${t.spindle_rpm} rpm, ` +
+        `stepdown ${pyStrFloat(t.stepdown_mm)} mm` +
+        (t.kind === "endmill" ? `, stepover ${pyStrFloat(t.stepover_mm)} mm` : ", peck drilling"),
+    );
+  }
+  out.push("Cut order (tool changes marked):");
+  let prev: string | null = null;
+  for (const e of chosen.layers) {
+    if (prev !== null && e.tool_id !== prev) {
+      const t = chosen.tools.find((t) => t.id === e.tool_id)!;
+      out.push(`  — change to T${t.tool_number} (${t.name}) —`);
+    }
+    const tabs = e.tabs;
+    const tabsTxt =
+      tabs !== null && tabs !== undefined
+        ? ` — tabs x${tabs.count} (${pyStrFloat(tabs.length_mm)} x ${pyStrFloat(tabs.thickness_mm)} mm)`
+        : "";
+    out.push(
+      `- ${e.layer} (${e.operation}, ${e.kind}): est ${pyFormatFixed(e.seconds, 0)} s — ${e.note}${tabsTxt}`,
+    );
+    prev = e.tool_id;
+  }
+  if (plans.length > 1) {
+    out.push("Fallback plans (same DXF, run manifest_plan_<id>.txt instead):");
+    for (const p of plans.slice(1)) {
+      const tools = p.tools.map((t) => `T${t.tool_number} ${t.name}`).join(", ");
+      const variantTxt =
+        p.variant === "finish" ? " (two-pass finish — sharper pocket corners)" : "";
+      out.push(
+        `- Plan ${p.id}${variantTxt}: ${p.tools.length} tool(s), ${p.tool_changes} change(s), ` +
+          `est ${pyFormatFixed(planTotalSeconds(p) / 60, 1)} min — ${tools}`,
+      );
+    }
+  }
+  out.push(
+    "Review the tools against your VCarve library before cutting — " +
+      "the gadget asks you to pick each one from the library, or " +
+      "uses the recommendation above if you cancel.",
+  );
+  return out;
+}

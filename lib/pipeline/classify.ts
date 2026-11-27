@@ -23,9 +23,10 @@
 // the stage that owns them — they are the classifier's input,
 // not its logic:
 //   suggestMaterial  -> layout (V4.6)
-//   parseMaterial / pruneReason -> orient search (V4.5)
-//   orderEntries     -> toolplan (V4.6; the classifier needs
-//                      only the no-plan ordering)
+//   parseMaterial / pruneReason -> orient search (V4.5, DONE:
+//                      lib/pipeline/orient.ts)
+//   orderEntries     -> toolplan (V4.5, DONE: the classifier
+//                      imports it from toolplan.ts)
 // Each is marked with its re-home target. Moving one is a
 // cut-and-paste; the parity suite proves the move.
 //
@@ -67,11 +68,14 @@ import {
   loopShrink,
   pocketNotches,
   sharesEdge,
+  unionBoundingBoxes,
   type ClassSeg,
   type Pt,
   type PocketNotch,
 } from "../geometry/index.ts";
 import { writeDxf, type DxfEntity } from "../geometry/index.ts";
+import { parseMaterial, pruneReason } from "./orient.ts";
+import { orderEntries } from "./toolplan.ts";
 import type {
   Job,
   JobLayer,
@@ -209,79 +213,6 @@ export function suggestMaterial(
   };
 }
 
-/** Material size in (orient_search.py parse_material). Accepts
- * "WxDxT" ("150x100x10"), a dict {x,y,thickness}, or a list
- * [W, D, T]. Returns the material or null. Throws Error on bad
- * input (the caller maps it to a usage error / exit 2).
- * RE-HOME: V4.5 moves this into the orient-search port. */
-export function parseMaterial(
-  spec: string | { x: number; y: number; thickness: number } | [number, number, number] | null,
-): MaterialSpec | null {
-  if (spec === null || spec === undefined) return null;
-  if (typeof spec === "object" && !Array.isArray(spec)) {
-    const d = spec as { x: unknown; y: unknown; thickness: unknown };
-    if (typeof d.x !== "number" || typeof d.y !== "number" || typeof d.thickness !== "number") {
-      throw new Error(`bad material dict (need x/y/thickness): ${JSON.stringify(spec)}`);
-    }
-    return { x: d.x, y: d.y, thickness: d.thickness };
-  }
-  if (Array.isArray(spec)) {
-    if (spec.length !== 3) {
-      throw new Error(`bad material list (need [W, D, T]): ${JSON.stringify(spec)}`);
-    }
-    return { x: spec[0]!, y: spec[1]!, thickness: spec[2]! };
-  }
-  if (typeof spec === "string") {
-    const parts = spec.toLowerCase().replace(/mm/g, "").split("x");
-    if (parts.length !== 3) {
-      throw new Error(`bad material spec (want WxDxT, e.g. 150x100x10): ${JSON.stringify(spec)}`);
-    }
-    const nums = parts.map((p) => Number(p.trim()));
-    if (nums.some((n) => !Number.isFinite(n))) {
-      throw new Error(`bad material spec (want WxDxT, e.g. 150x100x10): ${JSON.stringify(spec)}`);
-    }
-    return { x: nums[0]!, y: nums[1]!, thickness: nums[2]! };
-  }
-  throw new Error(`bad material spec: ${JSON.stringify(spec)}`);
-}
-
-/** Material from a config dict: cfg["material"] (any form
- * parseMaterial takes) or cfg["stock_size_mm"] ([W, D, T]).
- * RE-HOME: V4.5, with parseMaterial. */
-export function materialFromCfg(
-  cfg: Record<string, unknown> | null | undefined,
-): MaterialSpec | null {
-  if (!cfg) return null;
-  if (cfg["material"] !== null && cfg["material"] !== undefined) {
-    return parseMaterial(cfg["material"] as never);
-  }
-  if (cfg["stock_size_mm"] !== null && cfg["stock_size_mm"] !== undefined) {
-    return parseMaterial(cfg["stock_size_mm"] as never);
-  }
-  return null;
-}
-
-/** None if this oriented bbox fits the material, else the
- * reason string (orient_search.py prune_reason). Height must
- * fit the thickness; the footprint must fit W x D in either
- * in-plane spin. RE-HOME: V4.5, with parseMaterial. */
-export function pruneReason(bb: BoundingBox, material: MaterialSpec | null): string | null {
-  if (material === null) return null;
-  const height = bb.zmax - bb.zmin;
-  const fx = bb.xmax - bb.xmin;
-  const fy = bb.ymax - bb.ymin;
-  const tol = 0.05;
-  if (height > material.thickness + tol) {
-    return `height ${fmt(height)} mm > material thickness ${fmt(material.thickness)} mm`;
-  }
-  const w = material.x;
-  const d = material.y;
-  if (!((fx <= w + tol && fy <= d + tol) || (fx <= d + tol && fy <= w + tol))) {
-    return `footprint ${fmt(fx)} x ${fmt(fy)} mm does not fit material ${fmt(w)} x ${fmt(d)} mm`;
-  }
-  return null;
-}
-
 /** Python's f"{diff:.0%}" — a percentage with 0 decimals,
  * round-half-even. */
 function fmtPct(x: number): string {
@@ -324,137 +255,6 @@ function geomAbsName(kind: SurfaceKind): string {
 // ---------------------------------------------------------------------
 // Dependency-aware cut order (toolplan.py order_entries)
 // ---------------------------------------------------------------------
-
-/** Operation rank for cut order (toolplan.py OP_RANK). */
-const OP_RANK: Record<string, number> = { drill: 0, pocket: 1, profile: 2 };
-
-/** Dependency-aware cut order (toolplan.py order_entries,
- * BRA-14/15). Entries carry "layer", "operation", optional
- * "depends_on" (a layer NAME — the entry depends on that layer
- * being fully cut) and optional "depends_on_entry" (an index).
- * Order: dependencies first, then tool-grouped — continue with
- * the current tool when possible, else start with the tool that
- * has the most work available. Profiles are ALWAYS last: after
- * the profile cut the part hangs on its tabs, so nothing may
- * follow it. Returns (ordered_entries, warnings).
- * RE-HOME: V4.6 moves this into the toolplan port; the
- * classifier calls it only for the no-plan ordering. */
-export function orderEntries<T extends { layer: string; operation: string; depends_on?: string; depends_on_entry?: number }>(
-  entries: T[],
-  toolKey: (e: T) => string,
-): [T[], string[]] {
-  const n = entries.length;
-  const lastIdx = new Map<string, number>();
-  for (let i = 0; i < n; i++) lastIdx.set(entries[i]!.layer, i);
-  const deps: Set<number>[] = Array.from({ length: n }, () => new Set<number>());
-  const warnings: string[] = [];
-  for (let i = 0; i < n; i++) {
-    const e = entries[i]!;
-    const d = e.depends_on;
-    if (d) {
-      if (lastIdx.has(d) && lastIdx.get(d) !== i) deps[i]!.add(lastIdx.get(d)!);
-      else if (!lastIdx.has(d)) {
-        warnings.push(
-          `${e.layer} depends on ${d}, which is not in this plan (facing cut missing — run without --only?)`,
-        );
-      }
-    }
-    const j = e.depends_on_entry;
-    if (j !== undefined && j !== null && j >= 0 && j < n && j !== i) deps[i]!.add(j);
-  }
-  const indeg = deps.map((s) => s.size);
-  const dependents: number[][] = Array.from({ length: n }, () => []);
-  for (let i = 0; i < n; i++) for (const d of deps[i]!) dependents[d]!.push(i);
-  const keyOf = (i: number): (number | string)[] => {
-    const e = entries[i]!;
-    return [e.operation === "profile" ? 1 : 0, OP_RANK[e.operation] ?? 99, toolKey(e), i];
-  };
-  /** The within-tool pick key: (operation rank, tool, index). */
-  const toolKeyOf = (i: number): (number | string)[] => {
-    const e = entries[i]!;
-    return [OP_RANK[e.operation] ?? 99, toolKey(e), i];
-  };
-  const cmpTuple = (a: (number | string)[], b: (number | string)[]): number => {
-    const len = Math.max(a.length, b.length);
-    for (let k = 0; k < len; k++) {
-      const av = a[k]!;
-      const bv = b[k]!;
-      if (av < bv) return -1;
-      if (av > bv) return 1;
-    }
-    return 0;
-  };
-  const minBy = (pool: number[], key: (i: number) => (number | string)[]): number =>
-    pool.reduce((a, b) => (cmpTuple(key(a), key(b)) <= 0 ? a : b));
-  const ordered: T[] = [];
-  const placed: boolean[] = new Array(n).fill(false);
-  let lastTool: string | null = null;
-  const pick = (pool: number[]): number => {
-    if (lastTool !== null) {
-      const same = pool.filter((i) => toolKey(entries[i]!) === lastTool);
-      if (same.length) return minBy(same, toolKeyOf);
-    }
-    if (entries[pool[0]!]!.operation === "profile") {
-      return minBy(pool, keyOf);
-    }
-    const byTool = new Map<string, number[]>();
-    for (const i of pool) {
-      const tk = toolKey(entries[i]!);
-      const g = byTool.get(tk) ?? [];
-      g.push(i);
-      byTool.set(tk, g);
-    }
-    const poolSet = new Set(pool);
-    const canFinish = (tk: string): boolean => {
-      for (let j = 0; j < n; j++) {
-        if (placed[j] || entries[j]!.operation === "profile") continue;
-        if (toolKey(entries[j]!) === tk && !poolSet.has(j)) return false;
-      }
-      return true;
-    };
-    const finishable = [...byTool.keys()].filter(canFinish);
-    let best: string;
-    if (finishable.length) {
-      // Smallest available group first; ties by tool name.
-      best = finishable.reduce((a, b) =>
-        byTool.get(a)!.length !== byTool.get(b)!.length
-          ? byTool.get(a)!.length < byTool.get(b)!.length
-            ? a
-            : b
-          : a < b
-            ? a
-            : b,
-      );
-    } else {
-      // Most work available; ties by tool name.
-      best = [...byTool.entries()].reduce((a, b) =>
-        a[1].length !== b[1].length ? (a[1].length > b[1].length ? a : b) : a[0] < b[0] ? a : b,
-      )[0]!;
-    }
-    return minBy(byTool.get(best)!, keyOf);
-  };
-  while (ordered.length < n) {
-    const avail = [...Array(n).keys()].filter((i) => !placed[i] && indeg[i] === 0);
-    if (!avail.length) break;
-    const nonprof = avail.filter((i) => entries[i]!.operation !== "profile");
-    const pool = nonprof.length ? nonprof : avail;
-    const i = pick(pool);
-    ordered.push(entries[i]!);
-    placed[i] = true;
-    lastTool = toolKey(entries[i]!);
-    for (const j of dependents[i]!) indeg[j]! -= 1;
-  }
-  if (ordered.length < n) {
-    warnings.push("dependency cycle in cut order — fell back to key order");
-    const rest = entries.filter((_, i) => !placed[i]);
-    rest.sort((a, b) => cmpTuple(keyOf(entries.indexOf(a)), keyOf(entries.indexOf(b))));
-    ordered.push(...rest);
-  }
-  // Profile-last invariant, enforced even if the sort ever slips.
-  const prof = ordered.filter((e) => e.operation === "profile");
-  const rest = ordered.filter((e) => e.operation !== "profile");
-  return [rest.concat(prof), warnings];
-}
 
 // ---------------------------------------------------------------------
 // Kernel-touching extraction (the OCP edge/face reading, ported
@@ -1052,24 +852,7 @@ function classifySolid(
   // (-60,-40,0)..(60,40,14.0000001), Python's solid bbox
   // exactly). The union also supplies the zmax the counterbore
   // fixup writes into a hole's z1 (14.0000001, not 14.0).
-  const bb: BoundingBox = faces.reduce(
-    (u, f) => ({
-      xmin: Math.min(u.xmin, f.bbox.xmin),
-      ymin: Math.min(u.ymin, f.bbox.ymin),
-      zmin: Math.min(u.zmin, f.bbox.zmin),
-      xmax: Math.max(u.xmax, f.bbox.xmax),
-      ymax: Math.max(u.ymax, f.bbox.ymax),
-      zmax: Math.max(u.zmax, f.bbox.zmax),
-    }),
-    {
-      xmin: Infinity,
-      ymin: Infinity,
-      zmin: Infinity,
-      xmax: -Infinity,
-      ymax: -Infinity,
-      zmax: -Infinity,
-    },
-  );
+  const bb: BoundingBox = unionBoundingBoxes(faces.map((f) => f.bbox));
   const zmin = bb.zmin;
   const zmax = bb.zmax;
   const thickness = zmax - zmin;

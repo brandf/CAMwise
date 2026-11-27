@@ -5,6 +5,7 @@
 // enforces it). Within the layer, modules import each other
 // directly.
 
+export * from "./bbox.ts";
 export * from "./loops.ts";
 export * from "./segments.ts";
 export * from "./dxf.ts";

@@ -214,11 +214,16 @@ export interface PlanLayerTabs {
   thickness_mm: number;
 }
 
-/** One layer's assignment inside a plan. */
+/** One layer's assignment inside a plan. kind is the tool
+ * the layer runs with: "endmill" for profile / pocket cuts,
+ * "drill" for drilled holes, "bore" for holes bored with an
+ * endmill, "rough" / "finish" for the two passes of a finish
+ * variant (the finish layer re-runs the profile with the
+ * smallest smaller endmill and a wall allowance). */
 export interface PlanLayer {
   layer: string;
   operation: LayerOperation;
-  kind: "endmill" | "drill";
+  kind: "endmill" | "drill" | "bore" | "rough" | "finish";
   tool_id: string;
   seconds: number;
   allowance_mm: number;
@@ -226,15 +231,38 @@ export interface PlanLayer {
   note: string;
 }
 
+/** One tool in a plan's complement. `peck` is drill-only
+ * (true when the drill pecks — the peck depth is the drill's
+ * own diameter, see the estimator). */
+export interface PlanTool {
+  id: string;
+  kind: "endmill" | "drill";
+  dia_mm: number;
+  name: string;
+  feed_mm_s: number;
+  plunge_mm_s: number;
+  spindle_rpm: number;
+  stepdown_mm: number;
+  stepover_mm: number;
+  tool_number: number;
+  peck?: boolean;
+}
+
 /** One candidate plan. total_seconds is DERIVED (cutting +
- * change), never stored — see planTotalSeconds. */
+ * change), never stored — see planTotalSeconds. variant is
+ * "single" (one pass per layer) or "finish" (rough + finish
+ * pass on the profile layers); tool_changes counts the
+ * changes in the ordered layer list. */
 export interface Plan {
   id: string;
+  variant: "single" | "finish";
   change_seconds: number;
   cutting_seconds: number;
   dependency_warnings: string[];
   finish_pockets: number;
   layers: PlanLayer[];
+  tool_changes: number;
+  tools: PlanTool[];
 }
 
 /** A plan's total time in seconds: cutting + tool changes. */

@@ -129,7 +129,24 @@ export interface OrientationPenalties {
   post_router_table: number;
 }
 
-/** The planner's tunables (config.example.json toolplan). */
+/** Tabs on a profile cut (config.example.json toolplan.tabs).
+ * A config file may give a partial dict — the planner merges
+ * it over the defaults (toolplan.py settings()). */
+export interface ToolplanTabs {
+  enabled: boolean;
+  count: number;
+  length_mm: number;
+  thickness_mm: number;
+}
+
+/** The planner's tunables (config.example.json toolplan).
+ * The optional fields are the V4.5 additions the planner
+ * reads (toolplan.py settings()); absent means the Python
+ * DEFAULTS apply — the planner resolves them, the config
+ * does not carry defaults. max_endmill_ratio / floor are
+ * nullable: null disables the tool-size cap (Python's
+ * st.get returns None). Known V4.7 gaps (do not expand
+ * here): no max_drill_mm, no post_method_overrides. */
 export interface ToolplanConfig {
   feed_mm_s: number | null;
   finish_allowance_mm: number;
@@ -140,6 +157,12 @@ export interface ToolplanConfig {
   spindle_rpm: number;
   standard_endmills_in: number[];
   standard_endmills_mm: number[];
+  stepdown_mm?: number;
+  stepover_pct?: number;
+  tool_change_seconds?: number;
+  tabs?: Partial<ToolplanTabs>;
+  max_endmill_ratio?: number | null;
+  max_endmill_floor_mm?: number | null;
 }
 
 /** The --config file (mldxf_config.py). Every field is optional:
