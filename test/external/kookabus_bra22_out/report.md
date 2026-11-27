@@ -1,0 +1,231 @@
+# kookabus-03-enclosure — multi-part VCarve report
+
+Material: none given — suggested 470 x 150 x 22 mm (packed layout + 20 mm clamp margin, rounded up to 10 mm).
+Spacing (BRA-16 tool rule, BRA-20 plan-aware): gaps are max(10.0 mm, D_A + D_B + 5.0 mm web); profile tools from plan A: P01_P01 9.53 mm, P02_P02 9.53 mm, P03_P03 9.53 mm. verified against plan A (profile tools P01_P01 9.53 mm, P02_P02 9.53 mm, P03_P03 9.53 mm).
+- P01_P01: stock 139.0 x 105.5 x 21.8 mm, flip_x=False rot_z=0.0, layers 8, at (20.0, 20.0)
+- P02_P02: stock 139.0 x 105.5 x 11.9 mm, flip_x=False rot_z=0.0, layers 7, at (183.1, 20.0)
+- P03_P03: stock 100.0 x 64.0 x 9.0 mm, flip_x=False rot_z=0.0, layers 5, at (346.1, 20.0)
+
+Tool plan (recommendations from standard sizes — review against your VCarve library):
+Tool plan A (chosen, fastest estimate): 2 tool(s), 2 manual change(s), est 215.1 min total (cutting 211.1 + changes 4.0). Times are estimates, not promises.
+- T1: End Mill 3/8 in (9.53 mm) — feed 30.0 mm/s, plunge 10.0 mm/s, 20000 rpm, stepdown 3.0 mm, stepover 3.81 mm
+- T2: End Mill 0.50 mm — feed 8.0 mm/s, plunge 2.67 mm/s, 20000 rpm, stepdown 0.25 mm, stepover 0.2 mm
+Cut order (tool changes marked):
+- P01_P01__POCKET_D18.80 (pocket, endmill): est 722 s — largest endmill that fits
+  — change to T2 (End Mill 0.50 mm) —
+- P01_P01__DRILL_D2.90_D0.80_START18.80 (drill, bore): est 32 s — bore with End Mill 0.50 mm (no drill in this plan)
+- P02_P02__DRILL_D3.40_THRU (drill, bore): est 138 s — bore with End Mill 0.50 mm (no drill in this plan)
+- P03_P03__DRILL_D3.40_D0.40 (drill, bore): est 13 s — bore with End Mill 0.50 mm (no drill in this plan)
+- P03_P03__DRILL_D5.00_D3.00 (drill, bore): est 76 s — bore with End Mill 0.50 mm (no drill in this plan)
+- P01_P01__POCKET_D11.30 (pocket, endmill): est 1520 s — largest endmill that fits
+- P01_P01__POCKET_D12.20 (pocket, endmill): est 642 s — largest endmill that fits
+- P01_P01__POCKET_D13.80 (pocket, endmill): est 6712 s — largest endmill that fits
+- P01_P01__POCKET_D2.40 (pocket, endmill): est 234 s — largest endmill that fits
+- P01_P01__POCKET_D9.70 (pocket, endmill): est 329 s — largest endmill that fits
+- P02_P02__POCKET_D0.60 (pocket, endmill): est 32 s — largest endmill that fits
+- P02_P02__DRILL_D2.60_D1.40_START0.60 (drill, bore): est 14 s — bore with End Mill 0.50 mm (no drill in this plan)
+- P02_P02__DRILL_D4.40_D1.40_START0.60 (drill, bore): est 11 s — bore with End Mill 0.50 mm (no drill in this plan)
+- P02_P02__POCKET_D2.80 (pocket, endmill): est 249 s — largest endmill that fits
+- P03_P03__POCKET_D4.20 (pocket, endmill): est 676 s — largest endmill that fits
+- P02_P02__THROUGH_CUT (profile, endmill): est 548 s — largest endmill that fits — tabs x3 (5.0 x 1.0 mm)
+- P03_P03__THROUGH_CUT (profile, endmill): est 477 s — largest endmill that fits — tabs x3 (5.0 x 1.0 mm)
+  — change to T1 (End Mill 3/8 in (9.53 mm)) —
+- P01_P01__PROFILE_THRU (profile, endmill): est 135 s — largest endmill that fits — tabs x4 (5.0 x 1.0 mm)
+- P02_P02__PROFILE_THRU (profile, endmill): est 69 s — largest endmill that fits — tabs x4 (5.0 x 1.0 mm)
+- P03_P03__PROFILE_THRU (profile, endmill): est 35 s — largest endmill that fits — tabs x4 (5.0 x 1.0 mm)
+Fallback plans (same DXF, run manifest_plan_<id>.txt instead):
+- Plan B: 2 tool(s), 2 change(s), est 221.0 min — T1 End Mill 1/4 in (6.35 mm), T2 End Mill 0.50 mm
+- Plan C: 7 tool(s), 8 change(s), est 222.8 min — T1 Drill 5.00 mm, T2 End Mill 3/8 in (9.53 mm), T3 Drill 2.90 mm, T4 Drill 3.40 mm, T5 End Mill 0.50 mm, T6 Drill 2.60 mm, T7 Drill 4.40 mm
+Review the tools against your VCarve library before cutting — the gadget asks you to pick each one from the library, or uses the recommendation above if you cancel.
+
+Flags — read before cutting:
+- [P01_P01] PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (24.00,24.00) r=1.00 span=90deg Z 3.00..21.80
+- [P01_P01] PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (24.00,24.00) r=4.00 span=90deg Z 1.00..21.80
+- [P01_P01] PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (24.00,121.50) r=1.00 span=90deg Z 3.00..21.80
+- [P01_P01] PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (24.00,121.50) r=4.00 span=90deg Z 1.00..21.80
+- [P01_P01] PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (155.00,24.00) r=1.00 span=90deg Z 3.00..21.80
+- [P01_P01] PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (155.00,24.00) r=4.00 span=90deg Z 1.00..21.80
+- [P01_P01] PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (155.00,121.50) r=1.00 span=90deg Z 3.00..21.80
+- [P01_P01] PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (155.00,121.50) r=4.00 span=90deg Z 1.00..21.80
+- [P01_P01] POCKET NOT FROM TOP (cavity opens downward): floor Z 2.20, depth 2.20 from the bottom face — no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing
+- [P01_P01] POCKET NOT FROM TOP (cavity opens downward): floor Z 2.20, depth 2.20 from the bottom face — no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing
+- [P01_P01] POCKET NOT FROM TOP (cavity opens downward): floor Z 2.20, depth 2.20 from the bottom face — no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing
+- [P01_P01] POCKET NOT FROM TOP (cavity opens downward): floor Z 2.20, depth 2.20 from the bottom face — no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing
+- [P01_P01] POCKET NOT FROM TOP (cavity opens downward): floor Z 2.20, depth 2.20 from the bottom face — no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing
+- [P01_P01] POCKET NOT FROM TOP (cavity opens downward): floor Z 2.20, depth 2.20 from the bottom face — no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing
+- [P01_P01] POCKET NOT FROM TOP (cavity opens downward): floor Z 15.00, depth 15.00 from the bottom face — no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing
+- [P01_P01] POCKET NOT FROM TOP (cavity opens downward): floor Z 17.50, depth 17.50 from the bottom face — no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing
+- [P01_P01] POCKET NOT FROM TOP (cavity opens downward): floor Z 21.20, depth 21.20 from the bottom face — no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing
+- [P01_P01] PROFILE OUTLINE DIFFERS top vs bottom by 90% (top 1365 mm2, bottom 14172 mm2) — profile taken from Z 0.00 face; an edge fillet/chamfer is in the post-processing plan, not in the DXF
+- [P01_P01] VERTICAL WALLS EXTEND 1.00 mm BEYOND PROFILE — edge fillet/chamfer on both top and bottom, profile may be undersized; check the wall footprint before cutting
+- [P01_P01] POST-PROCESS [router_table]: fillet R1.00 mm at outer bottom edge (x8 faces) — Round over the bottom outer edge on the router table (flip the part over) after the CNC cut.
+- [P01_P01] POST-PROCESS [cnc_3d]: chamfer 90 deg, 2.20 mm tall at pocket floor (Z 3.00) (x24 faces) — Cut the pocket-floor chamfer on the CNC (chamfer tool / ball-nose) — a router table cannot reach it.
+- [P01_P01] POST-PROCESS [cnc_3d]: chamfer 45 deg, 1.55 mm tall at pocket floor (Z 3.00) (x4 faces) — Cut the pocket-floor chamfer on the CNC (chamfer tool / ball-nose) — a router table cannot reach it.
+- [P01_P01] HOLE NOT FROM TOP (blind_bottom): dia 3.40 at (45.50,46.75) Z 0.00..1.45 — no toolpath emitted
+- [P01_P01] HOLE NOT FROM TOP (blind_bottom): dia 3.40 at (45.50,98.75) Z 0.00..1.45 — no toolpath emitted
+- [P01_P01] HOLE NOT FROM TOP (blind_bottom): dia 3.40 at (133.50,46.75) Z 0.00..1.45 — no toolpath emitted
+- [P01_P01] HOLE NOT FROM TOP (blind_bottom): dia 3.40 at (133.50,98.75) Z 0.00..1.45 — no toolpath emitted
+- [P01_P01] DRILL FROM SURFACE: dia 2.90 at (52.50,26.50) opens on the Z 3.00 face — POCKET_D18.80 faces it down first (start depth 18.80 mm), then drill 0.80 mm from there
+- [P01_P01] HOLE NOT FROM TOP (internal): dia 4.00 at (111.00,33.50) Z 3.00..10.20 — no toolpath emitted
+- [P01_P01] HOLE NOT FROM TOP (internal): dia 4.00 at (111.00,76.50) Z 3.00..10.20 — no toolpath emitted
+- [P01_P01] HOLE NOT FROM TOP (internal): dia 4.00 at (152.00,33.50) Z 3.00..10.20 — no toolpath emitted
+- [P01_P01] HOLE NOT FROM TOP (internal): dia 4.00 at (152.00,76.50) Z 3.00..10.20 — no toolpath emitted
+- [P01_P01] HOLE NOT FROM TOP (internal): dia 7.00 at (111.00,33.50) Z 3.00..10.20 — no toolpath emitted
+- [P01_P01] HOLE NOT FROM TOP (internal): dia 7.00 at (111.00,76.50) Z 3.00..10.20 — no toolpath emitted
+- [P01_P01] HOLE NOT FROM TOP (internal): dia 7.00 at (152.00,33.50) Z 3.00..10.20 — no toolpath emitted
+- [P01_P01] HOLE NOT FROM TOP (internal): dia 7.00 at (152.00,76.50) Z 3.00..10.20 — no toolpath emitted
+- [P01_P01] POCKET INNER WIRE at floor Z 3.00 (island / hole through floor) — check report, inner wire not auto-tooled
+- [P01_P01] POCKET INNER WIRE at floor Z 3.00 (island / hole through floor) — check report, inner wire not auto-tooled
+- [P01_P01] POCKET INNER WIRE at floor Z 3.00 (island / hole through floor) — check report, inner wire not auto-tooled
+- [P01_P01] POCKET INNER WIRE at floor Z 3.00 (island / hole through floor) — check report, inner wire not auto-tooled
+- [P02_P02] PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (187.05,24.00) r=4.00 span=90deg Z 9.90..10.90
+- [P02_P02] PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (187.05,121.50) r=4.00 span=90deg Z 9.90..10.90
+- [P02_P02] PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (187.25,24.20) r=1.00 span=90deg Z 7.40..9.90
+- [P02_P02] PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (187.25,121.30) r=1.00 span=90deg Z 7.40..9.90
+- [P02_P02] PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (187.95,24.90) r=0.50 span=90deg Z 7.40..9.90
+- [P02_P02] PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (187.95,120.60) r=0.50 span=90deg Z 7.40..9.90
+- [P02_P02] PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (317.15,120.60) r=0.50 span=90deg Z 7.40..9.90
+- [P02_P02] PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (317.85,24.20) r=1.00 span=78deg Z 7.40..9.90
+- [P02_P02] PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (317.85,121.30) r=1.00 span=90deg Z 7.40..9.90
+- [P02_P02] PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (318.05,24.00) r=4.00 span=90deg Z 9.90..10.90
+- [P02_P02] PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (318.05,121.50) r=4.00 span=90deg Z 9.90..10.90
+- [P02_P02] COUNTERSUNK THRU HOLE: dia 3.40 at (315.05,33.50) under a 45 deg countersink — treated as thru
+- [P02_P02] COUNTERSUNK THRU HOLE: dia 3.40 at (315.05,76.50) under a 45 deg countersink — treated as thru
+- [P02_P02] POCKET NOT FROM TOP (cavity opens downward): floor Z 7.40, depth 7.40 from the bottom face — no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing
+- [P02_P02] POCKET NOT FROM TOP (cavity opens downward): floor Z 7.40, depth 7.40 from the bottom face — no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing
+- [P02_P02] POCKET NOT FROM TOP (cavity opens downward): floor Z 7.40, depth 7.40 from the bottom face — no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing
+- [P02_P02] POCKET NOT FROM TOP (cavity opens downward): floor Z 7.40, depth 7.40 from the bottom face — no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing
+- [P02_P02] POCKET NOT FROM TOP (cavity opens downward): floor Z 7.40, depth 7.40 from the bottom face — no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing
+- [P02_P02] POCKET NOT FROM TOP (cavity opens downward): floor Z 7.40, depth 7.40 from the bottom face — no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing
+- [P02_P02] POCKET NOT FROM TOP (cavity opens downward): floor Z 7.40, depth 7.40 from the bottom face — no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing
+- [P02_P02] POCKET NOT FROM TOP (cavity opens downward): floor Z 7.70, depth 7.70 from the bottom face — no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing
+- [P02_P02] POCKET NOT FROM TOP (cavity opens downward): floor Z 9.90, depth 9.90 from the bottom face — no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing
+- [P02_P02] POCKET NOT FROM TOP (cavity opens downward): floor Z 10.12, depth 10.12 from the bottom face — no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing
+- [P02_P02] POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — freeform wall, Z span 0.60 mm
+- [P02_P02] POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — chamfer wall, Z span 0.60 mm
+- [P02_P02] POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — freeform wall, Z span 0.60 mm
+- [P02_P02] POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — chamfer wall, Z span 0.60 mm
+- [P02_P02] POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — chamfer wall, Z span 0.60 mm
+- [P02_P02] POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — chamfer wall, Z span 0.60 mm
+- [P02_P02] POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — chamfer wall, Z span 0.60 mm
+- [P02_P02] POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — freeform wall, Z span 0.60 mm
+- [P02_P02] POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — chamfer wall, Z span 0.60 mm
+- [P02_P02] POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — chamfer wall, Z span 0.60 mm
+- [P02_P02] POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — chamfer wall, Z span 0.60 mm
+- [P02_P02] POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — chamfer wall, Z span 0.60 mm
+- [P02_P02] POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — chamfer wall, Z span 0.60 mm
+- [P02_P02] POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — freeform wall, Z span 0.60 mm
+- [P02_P02] POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — chamfer wall, Z span 0.60 mm
+- [P02_P02] POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — chamfer wall, Z span 0.60 mm
+- [P02_P02] POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — freeform wall, Z span 0.60 mm
+- [P02_P02] POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — freeform wall, Z span 0.60 mm
+- [P02_P02] POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — freeform wall, Z span 0.60 mm
+- [P02_P02] POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — freeform wall, Z span 0.60 mm
+- [P02_P02] POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — freeform wall, Z span 0.60 mm
+- [P02_P02] POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — freeform wall, Z span 0.60 mm
+- [P02_P02] POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — freeform wall, Z span 0.60 mm
+- [P02_P02] POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — freeform wall, Z span 0.60 mm
+- [P02_P02] POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — freeform wall, Z span 0.60 mm
+- [P02_P02] POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — freeform wall, Z span 0.60 mm
+- [P02_P02] POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — freeform wall, Z span 0.60 mm
+- [P02_P02] POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — freeform wall, Z span 0.60 mm
+- [P02_P02] POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — chamfer wall, Z span 0.60 mm
+- [P02_P02] POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — freeform wall, Z span 0.60 mm
+- [P02_P02] POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — chamfer wall, Z span 0.60 mm
+- [P02_P02] POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — chamfer wall, Z span 0.60 mm
+- [P02_P02] POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — chamfer wall, Z span 0.60 mm
+- [P02_P02] POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — chamfer wall, Z span 0.60 mm
+- [P02_P02] POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — freeform wall, Z span 0.60 mm
+- [P02_P02] POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — freeform wall, Z span 0.60 mm
+- [P02_P02] POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — chamfer wall, Z span 0.60 mm
+- [P02_P02] POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — chamfer wall, Z span 0.60 mm
+- [P02_P02] POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — chamfer wall, Z span 0.60 mm
+- [P02_P02] POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — chamfer wall, Z span 0.60 mm
+- [P02_P02] POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — chamfer wall, Z span 0.60 mm
+- [P02_P02] POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — chamfer wall, Z span 0.60 mm
+- [P02_P02] PROFILE OUTLINE DIFFERS top vs bottom by 100% (top 14167 mm2, bottom 32 mm2) — profile taken from Z 9.90 face; an edge fillet/chamfer is in the post-processing plan, not in the DXF
+- [P02_P02] POST-PROCESS [router_table]: fillet R1.00 mm at outer top edge (x8 faces) — Round over the top outer edge on the router table after the CNC cut.
+- [P02_P02] POST-PROCESS [router_table]: sculpted surface GeomAbs_SurfaceType.GeomAbs_SurfaceOfExtrusion at outer top edge (x33 faces) — Round over the outer edge on the router table after the CNC cut — pick a roundover bit close to the modelled profile; it does not have to match exactly.
+- [P02_P02] POST-PROCESS [cnc_3d]: tapered wall non-vertical wall at pocket floor (Z 11.30) (x391 faces) — Tapered pocket wall: cut with a 3D finishing pass on the CNC (ball-nose), or redesign the pocket as vertical + a post chamfer.
+- [P02_P02] POST-PROCESS [cnc_3d]: chamfer 90 deg, 0.60 mm tall at pocket floor (Z 11.30) (x127 faces) — Cut the pocket-floor chamfer on the CNC (chamfer tool / ball-nose) — a router table cannot reach it.
+- [P02_P02] POST-PROCESS [drill_press]: countersink semi-angle 45.0 deg at hole D3.40 at (315.05,33.50) — Countersink the hole on the drill press after drilling.
+- [P02_P02] POST-PROCESS [drill_press]: countersink semi-angle 45.0 deg at hole D2.60 at (308.55,64.50) — Countersink the hole on the drill press after drilling.
+- [P02_P02] POST-PROCESS [drill_press]: countersink semi-angle 45.0 deg at hole D2.60 at (308.55,68.50) — Countersink the hole on the drill press after drilling.
+- [P02_P02] POST-PROCESS [drill_press]: countersink semi-angle 45.0 deg at hole D4.40 at (302.55,74.50) — Countersink the hole on the drill press after drilling.
+- [P02_P02] POST-PROCESS [drill_press]: countersink semi-angle 45.0 deg at hole D3.40 at (315.05,76.50) — Countersink the hole on the drill press after drilling.
+- [P02_P02] POST-PROCESS [router_table]: chamfer 90 deg, 0.60 mm tall at outer top edge — Chamfer the top outer edge on the router table after the CNC cut.
+- [P02_P02] DRILL FROM SURFACE: dia 2.60 at (308.55,64.50) opens on the Z 11.30 face — POCKET_D0.60 faces it down first (start depth 0.60 mm), then drill 1.40 mm from there
+- [P02_P02] DRILL FROM SURFACE: dia 4.40 at (302.55,74.50) opens on the Z 11.30 face — POCKET_D0.60 faces it down first (start depth 0.60 mm), then drill 1.40 mm from there
+- [P02_P02] THROUGH CUT (slot / through opening with no pocket floor) emitted as THROUGH_CUT — verify it is not a pocket opening
+- [P02_P02] THROUGH CUT (slot / through opening with no pocket floor) emitted as THROUGH_CUT — verify it is not a pocket opening
+- [P02_P02] THROUGH CUT (slot / through opening with no pocket floor) emitted as THROUGH_CUT — verify it is not a pocket opening
+- [P02_P02] THROUGH CUT (slot / through opening with no pocket floor) emitted as THROUGH_CUT — verify it is not a pocket opening
+- [P02_P02] SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- [P02_P02] SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- [P02_P02] SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- [P02_P02] SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- [P02_P02] SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- [P02_P02] SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- [P02_P02] SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- [P02_P02] SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- [P02_P02] SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- [P02_P02] SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- [P02_P02] SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- [P02_P02] SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- [P02_P02] SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- [P02_P02] SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- [P02_P02] SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- [P02_P02] SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- [P02_P02] SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- [P02_P02] SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- [P02_P02] SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- [P02_P02] SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- [P02_P02] SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- [P02_P02] SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- [P02_P02] SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- [P02_P02] SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- [P02_P02] SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- [P02_P02] SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- [P02_P02] SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- [P02_P02] SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- [P02_P02] SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- [P02_P02] SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- [P02_P02] SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- [P02_P02] SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- [P02_P02] SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- [P02_P02] SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- [P02_P02] SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- [P02_P02] SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- [P02_P02] SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- [P02_P02] SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- [P02_P02] SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- [P02_P02] SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- [P03_P03] PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (350.10,24.00) r=4.00 span=90deg Z 6.00..9.00
+- [P03_P03] PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (350.10,80.00) r=4.00 span=90deg Z 6.00..9.00
+- [P03_P03] PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (442.10,24.00) r=4.00 span=90deg Z 6.00..9.00
+- [P03_P03] PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (442.10,80.00) r=4.00 span=90deg Z 6.00..9.00
+- [P03_P03] POCKET NOT FROM TOP (cavity opens downward): floor Z 3.30, depth 3.30 from the bottom face — no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing
+- [P03_P03] POCKET NOT FROM TOP (cavity opens downward): floor Z 6.00, depth 6.00 from the bottom face — no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing
+- [P03_P03] POCKET NOT FROM TOP (cavity opens downward): floor Z 8.60, depth 8.60 from the bottom face — no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing
+- [P03_P03] POCKET NOT FROM TOP (cavity opens downward): floor Z 8.60, depth 8.60 from the bottom face — no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing
+- [P03_P03] POCKET NOT FROM TOP (cavity opens downward): floor Z 8.60, depth 8.60 from the bottom face — no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing
+- [P03_P03] POCKET NOT FROM TOP (cavity opens downward): floor Z 8.60, depth 8.60 from the bottom face — no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing
+- [P03_P03] PROFILE OUTLINE DIFFERS top vs bottom by 99% (top 6386 mm2, bottom 69 mm2) — profile taken from Z 6.00 face; an edge fillet/chamfer is in the post-processing plan, not in the DXF
+- [P03_P03] POST-PROCESS [decision_needed]: chamfer 90 deg, 2.60 mm tall at face at (349.6,27.4), Z 7.30 — No automatic call — decide CNC vs post-process by hand for this feature.
+- [P03_P03] POST-PROCESS [decision_needed]: chamfer 90 deg, 2.60 mm tall at face at (354.6,27.4), Z 7.30 — No automatic call — decide CNC vs post-process by hand for this feature.
+- [P03_P03] POST-PROCESS [decision_needed]: chamfer 90 deg, 2.60 mm tall at face at (349.6,24.6), Z 7.30 — No automatic call — decide CNC vs post-process by hand for this feature.
+- [P03_P03] POST-PROCESS [decision_needed]: chamfer 90 deg, 2.60 mm tall at face at (354.6,24.6), Z 7.30 — No automatic call — decide CNC vs post-process by hand for this feature.
+- [P03_P03] POST-PROCESS [decision_needed]: chamfer 90 deg, 2.60 mm tall at face at (437.6,27.4), Z 7.30 — No automatic call — decide CNC vs post-process by hand for this feature.
+- [P03_P03] POST-PROCESS [decision_needed]: chamfer 90 deg, 2.60 mm tall at face at (442.6,27.4), Z 7.30 — No automatic call — decide CNC vs post-process by hand for this feature.
+- [P03_P03] POST-PROCESS [decision_needed]: chamfer 90 deg, 2.60 mm tall at face at (437.6,24.6), Z 7.30 — No automatic call — decide CNC vs post-process by hand for this feature.
+- [P03_P03] POST-PROCESS [decision_needed]: chamfer 90 deg, 2.60 mm tall at face at (442.6,24.6), Z 7.30 — No automatic call — decide CNC vs post-process by hand for this feature.
+- [P03_P03] POST-PROCESS [decision_needed]: chamfer 90 deg, 2.60 mm tall at face at (349.6,79.4), Z 7.30 — No automatic call — decide CNC vs post-process by hand for this feature.
+- [P03_P03] POST-PROCESS [decision_needed]: chamfer 90 deg, 2.60 mm tall at face at (354.6,79.4), Z 7.30 — No automatic call — decide CNC vs post-process by hand for this feature.
+- [P03_P03] POST-PROCESS [decision_needed]: chamfer 90 deg, 2.60 mm tall at face at (349.6,76.6), Z 7.30 — No automatic call — decide CNC vs post-process by hand for this feature.
+- [P03_P03] POST-PROCESS [decision_needed]: chamfer 90 deg, 2.60 mm tall at face at (354.6,76.6), Z 7.30 — No automatic call — decide CNC vs post-process by hand for this feature.
+- [P03_P03] POST-PROCESS [decision_needed]: chamfer 90 deg, 2.60 mm tall at face at (437.6,79.4), Z 7.30 — No automatic call — decide CNC vs post-process by hand for this feature.
+- [P03_P03] POST-PROCESS [decision_needed]: chamfer 90 deg, 2.60 mm tall at face at (442.6,79.4), Z 7.30 — No automatic call — decide CNC vs post-process by hand for this feature.
+- [P03_P03] POST-PROCESS [decision_needed]: chamfer 90 deg, 2.60 mm tall at face at (437.6,76.6), Z 7.30 — No automatic call — decide CNC vs post-process by hand for this feature.
+- [P03_P03] POST-PROCESS [decision_needed]: chamfer 90 deg, 2.60 mm tall at face at (442.6,76.6), Z 7.30 — No automatic call — decide CNC vs post-process by hand for this feature.
+- [P03_P03] POST-PROCESS [cnc_3d]: chamfer 45 deg, 1.50 mm tall at pocket floor (Z 4.80) — Cut the pocket-floor chamfer on the CNC (chamfer tool / ball-nose) — a router table cannot reach it.
+- [P03_P03] THROUGH CUT (slot / through opening with no pocket floor) emitted as THROUGH_CUT — verify it is not a pocket opening

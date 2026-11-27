@@ -1,0 +1,417 @@
+{
+  "source_step": "test/external/kookabus_full_bra18/parts/P02_P02.step",
+  "units": "mm",
+  "material": null,
+  "suggested_material": {
+    "x": 140,
+    "y": 110,
+    "thickness": 12
+  },
+  "stock": {
+    "x_min": 169.4,
+    "y_min": 0.0,
+    "x_max": 308.4,
+    "y_max": 105.5,
+    "z_min": 0.0,
+    "z_max": 11.9,
+    "thickness": 11.9
+  },
+  "z_top": 11.9,
+  "cut_order": [
+    "drill",
+    "pocket",
+    "profile"
+  ],
+  "layers": [
+    {
+      "layer": "DRILL_D2.60_D1.40_START0.60",
+      "operation": "drill",
+      "start_depth": 0.6,
+      "cut_depth": 1.4,
+      "segment_count": 2,
+      "centres": [
+        [
+          294.9,
+          44.5
+        ],
+        [
+          294.9,
+          48.5
+        ]
+      ],
+      "diameter": 2.6,
+      "depends_on": "POCKET_D0.60",
+      "est": {
+        "hole_count": 2,
+        "hole_dia_mm": 2.6,
+        "depth_mm": 1.4
+      }
+    },
+    {
+      "layer": "DRILL_D4.40_D1.40_START0.60",
+      "operation": "drill",
+      "start_depth": 0.6,
+      "cut_depth": 1.4,
+      "segment_count": 1,
+      "centres": [
+        [
+          288.9,
+          54.5
+        ]
+      ],
+      "diameter": 4.4,
+      "depends_on": "POCKET_D0.60",
+      "est": {
+        "hole_count": 1,
+        "hole_dia_mm": 4.4,
+        "depth_mm": 1.4
+      }
+    },
+    {
+      "layer": "DRILL_D3.40_THRU",
+      "operation": "drill",
+      "start_depth": 0.0,
+      "cut_depth": 11.9,
+      "segment_count": 2,
+      "centres": [
+        [
+          301.4,
+          13.5
+        ],
+        [
+          301.4,
+          56.5
+        ]
+      ],
+      "diameter": 3.4,
+      "est": {
+        "hole_count": 2,
+        "hole_dia_mm": 3.4,
+        "depth_mm": 11.9
+      }
+    },
+    {
+      "layer": "POCKET_D0.60",
+      "operation": "pocket",
+      "start_depth": 0.0,
+      "cut_depth": 0.6,
+      "segment_count": 86,
+      "floor_z": 11.3,
+      "depth_total": 0.6,
+      "est": {
+        "area_mm2": 19.385,
+        "min_width_mm": 0.913,
+        "depth_mm": 0.6,
+        "perimeter_mm": 88.777,
+        "corner_radius_mm": 0.0
+      }
+    },
+    {
+      "layer": "POCKET_D2.80",
+      "operation": "pocket",
+      "start_depth": 0.0,
+      "cut_depth": 2.8,
+      "segment_count": 4,
+      "floor_z": 9.1,
+      "depth_total": 2.8,
+      "est": {
+        "area_mm2": 33.882,
+        "min_width_mm": 1.7,
+        "depth_mm": 2.8,
+        "perimeter_mm": 43.4,
+        "corner_radius_mm": 0.0
+      }
+    },
+    {
+      "layer": "THROUGH_CUT",
+      "operation": "profile",
+      "start_depth": 0.0,
+      "cut_depth": 11.9,
+      "segment_count": 63,
+      "est": {
+        "perimeter_mm": 83.294,
+        "min_width_mm": 1.438,
+        "depth_mm": 11.9
+      }
+    },
+    {
+      "layer": "PROFILE_THRU",
+      "operation": "profile",
+      "start_depth": 0.0,
+      "cut_depth": 11.9,
+      "segment_count": 12,
+      "est": {
+        "perimeter_mm": 490.133,
+        "depth_mm": 11.9
+      }
+    }
+  ],
+  "holes": [
+    {
+      "cx": 288.9,
+      "cy": 54.5,
+      "dia": 4.4,
+      "z0": 9.9,
+      "z1": 11.299999999999999,
+      "kind": "internal"
+    },
+    {
+      "cx": 294.9,
+      "cy": 44.5,
+      "dia": 2.6,
+      "z0": 9.9,
+      "z1": 11.299999999999999,
+      "kind": "internal"
+    },
+    {
+      "cx": 294.9,
+      "cy": 48.5,
+      "dia": 2.6,
+      "z0": 9.9,
+      "z1": 11.299999999999999,
+      "kind": "internal"
+    },
+    {
+      "cx": 301.4,
+      "cy": 13.5,
+      "dia": 3.4,
+      "z0": 0.0,
+      "z1": 11.9000001,
+      "kind": "thru"
+    },
+    {
+      "cx": 301.4,
+      "cy": 56.5,
+      "dia": 3.4,
+      "z0": 0.0,
+      "z1": 11.9000001,
+      "kind": "thru"
+    }
+  ],
+  "pocket_count": 54,
+  "post_process": [
+    {
+      "feature": "fillet",
+      "location": "outer top edge",
+      "params": "R1.00 mm",
+      "method": "router_table",
+      "tool": "roundover bit R1.00 mm",
+      "step": "Round over the top outer edge on the router table after the CNC cut.",
+      "cnc_alternative": "CNC: roundover bit in the spindle, or a ball-nose 3D finish pass.",
+      "count": 8
+    },
+    {
+      "feature": "sculpted surface",
+      "location": "outer top edge",
+      "params": "GeomAbs_SurfaceType.GeomAbs_SurfaceOfExtrusion",
+      "method": "router_table",
+      "tool": "ball-nose endmill, 3D rough + finish from STL",
+      "step": "Round over the outer edge on the router table after the CNC cut \u2014 pick a roundover bit close to the modelled profile; it does not have to match exactly.",
+      "cnc_alternative": "CNC 3D instead: 3D rough + finish from an STL in VCarve.",
+      "count": 33
+    },
+    {
+      "feature": "tapered wall",
+      "location": "pocket floor (Z 11.30)",
+      "params": "non-vertical wall",
+      "method": "cnc_3d",
+      "tool": "ball-nose endmill, 3D finish pass",
+      "step": "Tapered pocket wall: cut with a 3D finishing pass on the CNC (ball-nose), or redesign the pocket as vertical + a post chamfer.",
+      "cnc_alternative": null,
+      "count": 391
+    },
+    {
+      "feature": "chamfer",
+      "location": "pocket floor (Z 11.30)",
+      "params": "90 deg, 0.60 mm tall",
+      "method": "cnc_3d",
+      "tool": "chamfer bit 90 deg",
+      "step": "Cut the pocket-floor chamfer on the CNC (chamfer tool / ball-nose) \u2014 a router table cannot reach it.",
+      "cnc_alternative": null,
+      "count": 127
+    },
+    {
+      "feature": "countersink",
+      "location": "hole D3.40 at (301.40,13.50)",
+      "params": "semi-angle 45.0 deg",
+      "method": "drill_press",
+      "tool": "countersink bit 45.0 deg",
+      "step": "Countersink the hole on the drill press after drilling.",
+      "cnc_alternative": "CNC: chamfer tool."
+    },
+    {
+      "feature": "countersink",
+      "location": "hole D2.60 at (294.90,44.50)",
+      "params": "semi-angle 45.0 deg",
+      "method": "drill_press",
+      "tool": "countersink bit 45.0 deg",
+      "step": "Countersink the hole on the drill press after drilling.",
+      "cnc_alternative": "CNC: chamfer tool."
+    },
+    {
+      "feature": "countersink",
+      "location": "hole D2.60 at (294.90,48.50)",
+      "params": "semi-angle 45.0 deg",
+      "method": "drill_press",
+      "tool": "countersink bit 45.0 deg",
+      "step": "Countersink the hole on the drill press after drilling.",
+      "cnc_alternative": "CNC: chamfer tool."
+    },
+    {
+      "feature": "countersink",
+      "location": "hole D4.40 at (288.90,54.50)",
+      "params": "semi-angle 45.0 deg",
+      "method": "drill_press",
+      "tool": "countersink bit 45.0 deg",
+      "step": "Countersink the hole on the drill press after drilling.",
+      "cnc_alternative": "CNC: chamfer tool."
+    },
+    {
+      "feature": "countersink",
+      "location": "hole D3.40 at (301.40,56.50)",
+      "params": "semi-angle 45.0 deg",
+      "method": "drill_press",
+      "tool": "countersink bit 45.0 deg",
+      "step": "Countersink the hole on the drill press after drilling.",
+      "cnc_alternative": "CNC: chamfer tool."
+    },
+    {
+      "feature": "chamfer",
+      "location": "outer top edge",
+      "params": "90 deg, 0.60 mm tall",
+      "method": "router_table",
+      "tool": "chamfer bit 90 deg",
+      "step": "Chamfer the top outer edge on the router table after the CNC cut.",
+      "cnc_alternative": "CNC: chamfer tool / V-bit."
+    }
+  ],
+  "flags": [
+    "PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (173.40,4.00) r=4.00 span=90deg Z 9.90..10.90",
+    "PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (173.40,101.50) r=4.00 span=90deg Z 9.90..10.90",
+    "PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (173.60,4.20) r=1.00 span=90deg Z 7.40..9.90",
+    "PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (173.60,101.30) r=1.00 span=90deg Z 7.40..9.90",
+    "PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (174.30,4.90) r=0.50 span=90deg Z 7.40..9.90",
+    "PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (174.30,100.60) r=0.50 span=90deg Z 7.40..9.90",
+    "PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (303.50,100.60) r=0.50 span=90deg Z 7.40..9.90",
+    "PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (304.20,4.20) r=1.00 span=78deg Z 7.40..9.90",
+    "PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (304.20,101.30) r=1.00 span=90deg Z 7.40..9.90",
+    "PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (304.40,4.00) r=4.00 span=90deg Z 9.90..10.90",
+    "PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (304.40,101.50) r=4.00 span=90deg Z 9.90..10.90",
+    "COUNTERSUNK THRU HOLE: dia 3.40 at (301.40,13.50) under a 45 deg countersink \u2014 treated as thru",
+    "COUNTERSUNK THRU HOLE: dia 3.40 at (301.40,56.50) under a 45 deg countersink \u2014 treated as thru",
+    "POCKET NOT FROM TOP (cavity opens downward): floor Z 7.40, depth 7.40 from the bottom face \u2014 no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing",
+    "POCKET NOT FROM TOP (cavity opens downward): floor Z 7.40, depth 7.40 from the bottom face \u2014 no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing",
+    "POCKET NOT FROM TOP (cavity opens downward): floor Z 7.40, depth 7.40 from the bottom face \u2014 no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing",
+    "POCKET NOT FROM TOP (cavity opens downward): floor Z 7.40, depth 7.40 from the bottom face \u2014 no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing",
+    "POCKET NOT FROM TOP (cavity opens downward): floor Z 7.40, depth 7.40 from the bottom face \u2014 no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing",
+    "POCKET NOT FROM TOP (cavity opens downward): floor Z 7.40, depth 7.40 from the bottom face \u2014 no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing",
+    "POCKET NOT FROM TOP (cavity opens downward): floor Z 7.40, depth 7.40 from the bottom face \u2014 no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing",
+    "POCKET NOT FROM TOP (cavity opens downward): floor Z 7.70, depth 7.70 from the bottom face \u2014 no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing",
+    "POCKET NOT FROM TOP (cavity opens downward): floor Z 9.90, depth 9.90 from the bottom face \u2014 no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing",
+    "POCKET NOT FROM TOP (cavity opens downward): floor Z 10.12, depth 10.12 from the bottom face \u2014 no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing",
+    "POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 \u2014 freeform wall, Z span 0.60 mm",
+    "POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 \u2014 chamfer wall, Z span 0.60 mm",
+    "POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 \u2014 freeform wall, Z span 0.60 mm",
+    "POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 \u2014 chamfer wall, Z span 0.60 mm",
+    "POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 \u2014 chamfer wall, Z span 0.60 mm",
+    "POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 \u2014 chamfer wall, Z span 0.60 mm",
+    "POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 \u2014 chamfer wall, Z span 0.60 mm",
+    "POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 \u2014 freeform wall, Z span 0.60 mm",
+    "POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 \u2014 chamfer wall, Z span 0.60 mm",
+    "POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 \u2014 chamfer wall, Z span 0.60 mm",
+    "POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 \u2014 chamfer wall, Z span 0.60 mm",
+    "POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 \u2014 chamfer wall, Z span 0.60 mm",
+    "POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 \u2014 chamfer wall, Z span 0.60 mm",
+    "POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 \u2014 freeform wall, Z span 0.60 mm",
+    "POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 \u2014 chamfer wall, Z span 0.60 mm",
+    "POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 \u2014 chamfer wall, Z span 0.60 mm",
+    "POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 \u2014 freeform wall, Z span 0.60 mm",
+    "POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 \u2014 freeform wall, Z span 0.60 mm",
+    "POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 \u2014 freeform wall, Z span 0.60 mm",
+    "POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 \u2014 freeform wall, Z span 0.60 mm",
+    "POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 \u2014 freeform wall, Z span 0.60 mm",
+    "POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 \u2014 freeform wall, Z span 0.60 mm",
+    "POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 \u2014 freeform wall, Z span 0.60 mm",
+    "POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 \u2014 freeform wall, Z span 0.60 mm",
+    "POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 \u2014 freeform wall, Z span 0.60 mm",
+    "POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 \u2014 freeform wall, Z span 0.60 mm",
+    "POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 \u2014 freeform wall, Z span 0.60 mm",
+    "POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 \u2014 freeform wall, Z span 0.60 mm",
+    "POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 \u2014 chamfer wall, Z span 0.60 mm",
+    "POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 \u2014 freeform wall, Z span 0.60 mm",
+    "POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 \u2014 chamfer wall, Z span 0.60 mm",
+    "POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 \u2014 chamfer wall, Z span 0.60 mm",
+    "POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 \u2014 chamfer wall, Z span 0.60 mm",
+    "POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 \u2014 chamfer wall, Z span 0.60 mm",
+    "POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 \u2014 freeform wall, Z span 0.60 mm",
+    "POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 \u2014 freeform wall, Z span 0.60 mm",
+    "POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 \u2014 chamfer wall, Z span 0.60 mm",
+    "POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 \u2014 chamfer wall, Z span 0.60 mm",
+    "POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 \u2014 chamfer wall, Z span 0.60 mm",
+    "POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 \u2014 chamfer wall, Z span 0.60 mm",
+    "POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 \u2014 chamfer wall, Z span 0.60 mm",
+    "POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 \u2014 chamfer wall, Z span 0.60 mm",
+    "PROFILE OUTLINE DIFFERS top vs bottom by 100% (top 14167 mm2, bottom 32 mm2) \u2014 profile taken from Z 9.90 face; an edge fillet/chamfer is in the post-processing plan, not in the DXF",
+    "POST-PROCESS [router_table]: fillet R1.00 mm at outer top edge (x8 faces) \u2014 Round over the top outer edge on the router table after the CNC cut.",
+    "POST-PROCESS [router_table]: sculpted surface GeomAbs_SurfaceType.GeomAbs_SurfaceOfExtrusion at outer top edge (x33 faces) \u2014 Round over the outer edge on the router table after the CNC cut \u2014 pick a roundover bit close to the modelled profile; it does not have to match exactly.",
+    "POST-PROCESS [cnc_3d]: tapered wall non-vertical wall at pocket floor (Z 11.30) (x391 faces) \u2014 Tapered pocket wall: cut with a 3D finishing pass on the CNC (ball-nose), or redesign the pocket as vertical + a post chamfer.",
+    "POST-PROCESS [cnc_3d]: chamfer 90 deg, 0.60 mm tall at pocket floor (Z 11.30) (x127 faces) \u2014 Cut the pocket-floor chamfer on the CNC (chamfer tool / ball-nose) \u2014 a router table cannot reach it.",
+    "POST-PROCESS [drill_press]: countersink semi-angle 45.0 deg at hole D3.40 at (301.40,13.50) \u2014 Countersink the hole on the drill press after drilling.",
+    "POST-PROCESS [drill_press]: countersink semi-angle 45.0 deg at hole D2.60 at (294.90,44.50) \u2014 Countersink the hole on the drill press after drilling.",
+    "POST-PROCESS [drill_press]: countersink semi-angle 45.0 deg at hole D2.60 at (294.90,48.50) \u2014 Countersink the hole on the drill press after drilling.",
+    "POST-PROCESS [drill_press]: countersink semi-angle 45.0 deg at hole D4.40 at (288.90,54.50) \u2014 Countersink the hole on the drill press after drilling.",
+    "POST-PROCESS [drill_press]: countersink semi-angle 45.0 deg at hole D3.40 at (301.40,56.50) \u2014 Countersink the hole on the drill press after drilling.",
+    "POST-PROCESS [router_table]: chamfer 90 deg, 0.60 mm tall at outer top edge \u2014 Chamfer the top outer edge on the router table after the CNC cut.",
+    "DRILL FROM SURFACE: dia 2.60 at (294.90,44.50) opens on the Z 11.30 face \u2014 POCKET_D0.60 faces it down first (start depth 0.60 mm), then drill 1.40 mm from there",
+    "DRILL FROM SURFACE: dia 4.40 at (288.90,54.50) opens on the Z 11.30 face \u2014 POCKET_D0.60 faces it down first (start depth 0.60 mm), then drill 1.40 mm from there",
+    "THROUGH CUT (slot / through opening with no pocket floor) emitted as THROUGH_CUT \u2014 verify it is not a pocket opening",
+    "THROUGH CUT (slot / through opening with no pocket floor) emitted as THROUGH_CUT \u2014 verify it is not a pocket opening",
+    "THROUGH CUT (slot / through opening with no pocket floor) emitted as THROUGH_CUT \u2014 verify it is not a pocket opening",
+    "THROUGH CUT (slot / through opening with no pocket floor) emitted as THROUGH_CUT \u2014 verify it is not a pocket opening",
+    "TOOL PLAN: no standard tool fits: POCKET_D0.60 (pocket only 0.91 mm wide \u2014 smallest standard endmill is 0.50 mm) \u2014 no tool recommendations; gadget falls back to its TOOLS table",
+    "SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT",
+    "SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT",
+    "SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT",
+    "SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT",
+    "SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT",
+    "SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT",
+    "SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT",
+    "SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT",
+    "SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT",
+    "SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT",
+    "SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT",
+    "SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT",
+    "SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT",
+    "SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT",
+    "SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT",
+    "SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT",
+    "SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT",
+    "SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT",
+    "SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT",
+    "SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT",
+    "SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT",
+    "SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT",
+    "SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT",
+    "SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT",
+    "SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT",
+    "SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT",
+    "SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT",
+    "SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT",
+    "SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT",
+    "SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT",
+    "SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT",
+    "SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT",
+    "SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT",
+    "SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT",
+    "SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT",
+    "SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT",
+    "SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT",
+    "SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT",
+    "SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT",
+    "SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT"
+  ],
+  "tool_plan": {
+    "plans": [],
+    "error": "no standard tool fits: POCKET_D0.60 (pocket only 0.91 mm wide \u2014 smallest standard endmill is 0.50 mm)"
+  }
+}

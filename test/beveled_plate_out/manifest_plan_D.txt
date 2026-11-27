@@ -1,0 +1,12 @@
+# dxf: beveled_plate.dxf
+# plan: D — 2 tool(s), 2 change(s), est 5.0 min (cutting 1.0 + changes 4.0)
+# tool: EM9.53|endmill|9.5250|1|30.0|10.0|20000|3.0|3.81
+# tool: EM6.35|endmill|6.3500|2|30.0|10.0|20000|3.0|2.54
+# tabs: PROFILE_THRU|4|5.0|1.0
+# post: [cnc_3d] Cut the pocket-floor fillet on the CNC with a ball-nose 3D finish pass — a router table cannot reach a floor fillet. Or leave the corner sharp.
+# post: [router_table] Chamfer the top outer edge on the router table after the CNC cut.
+# post: [drill_press] Countersink the hole on the drill press after drilling.
+POCKET_D4.00|pocket|0.000|4.000||EM9.53|0.5|rough
+DRILL_D8.00_THRU|drill|0.000|10.000||EM6.35|0.0|bore
+POCKET_D4.00|pocket|0.000|4.000||EM6.35|0.0|finish
+PROFILE_THRU|profile|0.000|10.000||EM9.53|0.0|endmill

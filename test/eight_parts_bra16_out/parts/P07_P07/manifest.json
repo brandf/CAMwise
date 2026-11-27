@@ -1,0 +1,99 @@
+{
+  "source_step": "test/eight_parts_bra16_out/parts/P07_P07.step",
+  "units": "mm",
+  "material": null,
+  "suggested_material": {
+    "x": 40,
+    "y": 40,
+    "thickness": 12
+  },
+  "stock": {
+    "x_min": 20.0,
+    "y_min": 97.7,
+    "x_max": 60.0,
+    "y_max": 137.7,
+    "z_min": 0.0,
+    "z_max": 12.0,
+    "thickness": 12.0
+  },
+  "z_top": 12.0,
+  "cut_order": [
+    "drill",
+    "pocket",
+    "profile"
+  ],
+  "layers": [
+    {
+      "layer": "DRILL_D12.00_D4.00",
+      "operation": "drill",
+      "start_depth": 0.0,
+      "cut_depth": 4.0,
+      "segment_count": 1,
+      "centres": [
+        [
+          40.0,
+          117.7
+        ]
+      ],
+      "diameter": 12.0,
+      "est": {
+        "hole_count": 1,
+        "hole_dia_mm": 12.0,
+        "depth_mm": 4.0
+      }
+    },
+    {
+      "layer": "DRILL_D6.00_THRU",
+      "operation": "drill",
+      "start_depth": 0.0,
+      "cut_depth": 12.0,
+      "segment_count": 1,
+      "centres": [
+        [
+          40.0,
+          117.7
+        ]
+      ],
+      "diameter": 6.0,
+      "est": {
+        "hole_count": 1,
+        "hole_dia_mm": 6.0,
+        "depth_mm": 12.0
+      }
+    },
+    {
+      "layer": "PROFILE_THRU",
+      "operation": "profile",
+      "start_depth": 0.0,
+      "cut_depth": 12.0,
+      "segment_count": 4,
+      "est": {
+        "perimeter_mm": 160.0,
+        "depth_mm": 12.0
+      }
+    }
+  ],
+  "holes": [
+    {
+      "cx": 40.0,
+      "cy": 117.7,
+      "dia": 6.0,
+      "z0": 0.0,
+      "z1": 12.0,
+      "kind": "thru"
+    },
+    {
+      "cx": 40.0,
+      "cy": 117.7,
+      "dia": 12.0,
+      "z0": 8.0,
+      "z1": 12.0,
+      "kind": "blind_top"
+    }
+  ],
+  "pocket_count": 0,
+  "post_process": [],
+  "flags": [
+    "COUNTERBORE THRU HOLE: dia 6.00 at (40.00,117.70) under D12.00 counterbore \u2014 treated as thru"
+  ]
+}

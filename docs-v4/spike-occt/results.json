@@ -1,0 +1,3813 @@
+{
+ "initMs": 1408.934,
+ "parts": {
+  "container.step": {
+   "fileBytes": 50947,
+   "importMs": 881.937,
+   "shapeType": "compound",
+   "solids": 2,
+   "faces": 18,
+   "edges": 36,
+   "wires": 36,
+   "vertices": 24,
+   "bbox": {
+    "xmin": -50,
+    "ymin": -50,
+    "zmin": 0,
+    "xmax": 50,
+    "ymax": 50,
+    "zmax": 22
+   },
+   "volume": 139800.873,
+   "kindCount": {
+    "cylinder": 12,
+    "plane": 6
+   },
+   "planarZFaces": 6,
+   "cylZFaces": 12,
+   "otherFaces": 0,
+   "zLevels": [
+    0,
+    6,
+    12,
+    17,
+    22
+   ],
+   "edgeKinds": {
+    "circle": 24,
+    "line": 12
+   },
+   "chain": {
+    "closed": false,
+    "maxGap": 12,
+    "n": 3
+   },
+   "splineSample": null,
+   "tessellateMs": 224.2,
+   "verts": 1864,
+   "tris": 1864,
+   "meshShapeMs": 8.022,
+   "meshShapeFaces": 18,
+   "containsPoint": {
+    "bboxCentreMidZ": false,
+    "bboxCentreNearBottom": true,
+    "bboxCentreNearTop": false,
+    "aboveTop": false,
+    "belowBottom": false,
+    "outsideXY": false
+   },
+   "faceClass": {
+    "centreUV": "out",
+    "outsideUV": "out",
+    "centreUVValue": [
+     0,
+     0
+    ]
+   },
+   "exportMs": 389.341,
+   "exportBytes": 51103,
+   "roundTrip": {
+    "faces2": 18,
+    "ok": true
+   },
+   "rotateX90": {
+    "ok": true,
+    "bbox": {
+     "ymin": -22,
+     "ymax": 0,
+     "zmin": -50,
+     "zmax": 50
+    }
+   },
+   "facesDetail": [
+    {
+     "kind": "cylinder",
+     "orientation": "forward",
+     "area": 3769.911,
+     "center": [
+      0,
+      0,
+      6
+     ],
+     "bbox": {
+      "xmin": -50,
+      "ymin": -50,
+      "zmin": 0,
+      "xmax": 50,
+      "ymax": 50,
+      "zmax": 12
+     },
+     "uSpan": 6.283,
+     "vSpan": 12,
+     "wires": 1,
+     "cylinder": {
+      "radius": 50,
+      "axis": [
+       0,
+       0,
+       1
+      ],
+      "loc": [
+       0,
+       0,
+       0
+      ],
+      "spanDeg": 360
+     }
+    },
+    {
+     "kind": "plane",
+     "orientation": "forward",
+     "area": 4869.469,
+     "center": [
+      0,
+      0,
+      12
+     ],
+     "bbox": {
+      "xmin": -50,
+      "ymin": -50,
+      "zmin": 12,
+      "xmax": 50,
+      "ymax": 50,
+      "zmax": 12
+     },
+     "uSpan": 100,
+     "vSpan": 100,
+     "wires": 10,
+     "planeNormal": [
+      0,
+      0,
+      1
+     ],
+     "orientedNormalZ": 1
+    },
+    {
+     "kind": "plane",
+     "orientation": "reversed",
+     "area": 7696.902,
+     "center": [
+      0,
+      0,
+      0
+     ],
+     "bbox": {
+      "xmin": -50,
+      "ymin": -50,
+      "zmin": 0,
+      "xmax": 50,
+      "ymax": 50,
+      "zmax": 0
+     },
+     "uSpan": 100,
+     "vSpan": 100,
+     "wires": 9,
+     "planeNormal": [
+      0,
+      0,
+      1
+     ],
+     "orientedNormalZ": -1
+    },
+    {
+     "kind": "cylinder",
+     "orientation": "reversed",
+     "area": 188.496,
+     "center": [
+      -29.698,
+      -29.698,
+      6
+     ],
+     "bbox": {
+      "xmin": -32.198,
+      "ymin": -32.198,
+      "zmin": 0,
+      "xmax": -27.198,
+      "ymax": -27.198,
+      "zmax": 12
+     },
+     "uSpan": 6.283,
+     "vSpan": 12,
+     "wires": 1,
+     "cylinder": {
+      "radius": 2.5,
+      "axis": [
+       0,
+       0,
+       1
+      ],
+      "loc": [
+       -29.698,
+       -29.698,
+       -1
+      ],
+      "spanDeg": 360
+     }
+    },
+    {
+     "kind": "cylinder",
+     "orientation": "reversed",
+     "area": 188.496,
+     "center": [
+      0,
+      -42,
+      6
+     ],
+     "bbox": {
+      "xmin": -2.5,
+      "ymin": -44.5,
+      "zmin": 0,
+      "xmax": 2.5,
+      "ymax": -39.5,
+      "zmax": 12
+     },
+     "uSpan": 6.283,
+     "vSpan": 12,
+     "wires": 1,
+     "cylinder": {
+      "radius": 2.5,
+      "axis": [
+       0,
+       0,
+       1
+      ],
+      "loc": [
+       0,
+       -42,
+       -1
+      ],
+      "spanDeg": 360
+     }
+    },
+    {
+     "kind": "cylinder",
+     "orientation": "reversed",
+     "area": 188.496,
+     "center": [
+      29.698,
+      -29.698,
+      6
+     ],
+     "bbox": {
+      "xmin": 27.198,
+      "ymin": -32.198,
+      "zmin": 0,
+      "xmax": 32.198,
+      "ymax": -27.198,
+      "zmax": 12
+     },
+     "uSpan": 6.283,
+     "vSpan": 12,
+     "wires": 1,
+     "cylinder": {
+      "radius": 2.5,
+      "axis": [
+       0,
+       0,
+       1
+      ],
+      "loc": [
+       29.698,
+       -29.698,
+       -1
+      ],
+      "spanDeg": 360
+     }
+    },
+    {
+     "kind": "cylinder",
+     "orientation": "reversed",
+     "area": 188.496,
+     "center": [
+      -42,
+      0,
+      6
+     ],
+     "bbox": {
+      "xmin": -44.5,
+      "ymin": -2.5,
+      "zmin": 0,
+      "xmax": -39.5,
+      "ymax": 2.5,
+      "zmax": 12
+     },
+     "uSpan": 6.283,
+     "vSpan": 12,
+     "wires": 1,
+     "cylinder": {
+      "radius": 2.5,
+      "axis": [
+       0,
+       0,
+       1
+      ],
+      "loc": [
+       -42,
+       0,
+       -1
+      ],
+      "spanDeg": 360
+     }
+    },
+    {
+     "kind": "cylinder",
+     "orientation": "reversed",
+     "area": 188.496,
+     "center": [
+      -29.698,
+      29.698,
+      6
+     ],
+     "bbox": {
+      "xmin": -32.198,
+      "ymin": 27.198,
+      "zmin": 0,
+      "xmax": -27.198,
+      "ymax": 32.198,
+      "zmax": 12
+     },
+     "uSpan": 6.283,
+     "vSpan": 12,
+     "wires": 1,
+     "cylinder": {
+      "radius": 2.5,
+      "axis": [
+       0,
+       0,
+       1
+      ],
+      "loc": [
+       -29.698,
+       29.698,
+       -1
+      ],
+      "spanDeg": 360
+     }
+    },
+    {
+     "kind": "cylinder",
+     "orientation": "reversed",
+     "area": 1130.973,
+     "center": [
+      0,
+      0,
+      9
+     ],
+     "bbox": {
+      "xmin": -30,
+      "ymin": -30,
+      "zmin": 6,
+      "xmax": 30,
+      "ymax": 30,
+      "zmax": 12
+     },
+     "uSpan": 6.283,
+     "vSpan": 6,
+     "wires": 1,
+     "cylinder": {
+      "radius": 30,
+      "axis": [
+       0,
+       0,
+       1
+      ],
+      "loc": [
+       0,
+       0,
+       6
+      ],
+      "spanDeg": 360
+     }
+    },
+    {
+     "kind": "cylinder",
+     "orientation": "reversed",
+     "area": 188.496,
+     "center": [
+      42,
+      0,
+      6
+     ],
+     "bbox": {
+      "xmin": 39.5,
+      "ymin": -2.5,
+      "zmin": 0,
+      "xmax": 44.5,
+      "ymax": 2.5,
+      "zmax": 12
+     },
+     "uSpan": 6.283,
+     "vSpan": 12,
+     "wires": 1,
+     "cylinder": {
+      "radius": 2.5,
+      "axis": [
+       0,
+       0,
+       1
+      ],
+      "loc": [
+       42,
+       0,
+       -1
+      ],
+      "spanDeg": 360
+     }
+    },
+    {
+     "kind": "cylinder",
+     "orientation": "reversed",
+     "area": 188.496,
+     "center": [
+      0,
+      42,
+      6
+     ],
+     "bbox": {
+      "xmin": -2.5,
+      "ymin": 39.5,
+      "zmin": 0,
+      "xmax": 2.5,
+      "ymax": 44.5,
+      "zmax": 12
+     },
+     "uSpan": 6.283,
+     "vSpan": 12,
+     "wires": 1,
+     "cylinder": {
+      "radius": 2.5,
+      "axis": [
+       0,
+       0,
+       1
+      ],
+      "loc": [
+       0,
+       42,
+       -1
+      ],
+      "spanDeg": 360
+     }
+    },
+    {
+     "kind": "cylinder",
+     "orientation": "reversed",
+     "area": 188.496,
+     "center": [
+      29.698,
+      29.698,
+      6
+     ],
+     "bbox": {
+      "xmin": 27.198,
+      "ymin": 27.198,
+      "zmin": 0,
+      "xmax": 32.198,
+      "ymax": 32.198,
+      "zmax": 12
+     },
+     "uSpan": 6.283,
+     "vSpan": 12,
+     "wires": 1,
+     "cylinder": {
+      "radius": 2.5,
+      "axis": [
+       0,
+       0,
+       1
+      ],
+      "loc": [
+       29.698,
+       29.698,
+       -1
+      ],
+      "spanDeg": 360
+     }
+    },
+    {
+     "kind": "plane",
+     "orientation": "forward",
+     "area": 2827.433,
+     "center": [
+      0,
+      0,
+      6
+     ],
+     "bbox": {
+      "xmin": -30,
+      "ymin": -30,
+      "zmin": 6,
+      "xmax": 30,
+      "ymax": 30,
+      "zmax": 6
+     },
+     "uSpan": 60,
+     "vSpan": 60,
+     "wires": 1,
+     "planeNormal": [
+      0,
+      0,
+      1
+     ],
+     "orientedNormalZ": 1
+    },
+    {
+     "kind": "cylinder",
+     "orientation": "forward",
+     "area": 3141.593,
+     "center": [
+      0,
+      0,
+      17
+     ],
+     "bbox": {
+      "xmin": -50,
+      "ymin": -50,
+      "zmin": 12,
+      "xmax": 50,
+      "ymax": 50,
+      "zmax": 22
+     },
+     "uSpan": 6.283,
+     "vSpan": 10,
+     "wires": 1,
+     "cylinder": {
+      "radius": 50,
+      "axis": [
+       0,
+       0,
+       1
+      ],
+      "loc": [
+       0,
+       0,
+       12
+      ],
+      "spanDeg": 360
+     }
+    },
+    {
+     "kind": "plane",
+     "orientation": "forward",
+     "area": 7853.982,
+     "center": [
+      0,
+      0,
+      22
+     ],
+     "bbox": {
+      "xmin": -50,
+      "ymin": -50,
+      "zmin": 22,
+      "xmax": 50,
+      "ymax": 50,
+      "zmax": 22
+     },
+     "uSpan": 100,
+     "vSpan": 100,
+     "wires": 1,
+     "planeNormal": [
+      0,
+      0,
+      1
+     ],
+     "orientedNormalZ": 1
+    },
+    {
+     "kind": "plane",
+     "orientation": "reversed",
+     "area": 5026.548,
+     "center": [
+      0,
+      0,
+      12
+     ],
+     "bbox": {
+      "xmin": -50,
+      "ymin": -50,
+      "zmin": 12,
+      "xmax": 50,
+      "ymax": 50,
+      "zmax": 12
+     },
+     "uSpan": 100,
+     "vSpan": 100,
+     "wires": 2,
+     "planeNormal": [
+      0,
+      0,
+      1
+     ],
+     "orientedNormalZ": -1
+    },
+    {
+     "kind": "cylinder",
+     "orientation": "reversed",
+     "area": 942.478,
+     "center": [
+      0,
+      0,
+      14.5
+     ],
+     "bbox": {
+      "xmin": -30,
+      "ymin": -30,
+      "zmin": 12,
+      "xmax": 30,
+      "ymax": 30,
+      "zmax": 17
+     },
+     "uSpan": 6.283,
+     "vSpan": 5,
+     "wires": 1,
+     "cylinder": {
+      "radius": 30,
+      "axis": [
+       0,
+       0,
+       1
+      ],
+      "loc": [
+       0,
+       0,
+       12
+      ],
+      "spanDeg": 360
+     }
+    },
+    {
+     "kind": "plane",
+     "orientation": "reversed",
+     "area": 2827.433,
+     "center": [
+      0,
+      0,
+      17
+     ],
+     "bbox": {
+      "xmin": -30,
+      "ymin": -30,
+      "zmin": 17,
+      "xmax": 30,
+      "ymax": 30,
+      "zmax": 17
+     },
+     "uSpan": 60,
+     "vSpan": 60,
+     "wires": 1,
+     "planeNormal": [
+      0,
+      0,
+      1
+     ],
+     "orientedNormalZ": -1
+    }
+   ]
+  },
+  "real_container.step": {
+   "fileBytes": 155237,
+   "importMs": 799.455,
+   "shapeType": "compound",
+   "solids": 2,
+   "faces": 48,
+   "edges": 84,
+   "wires": 68,
+   "vertices": 60,
+   "bbox": {
+    "xmin": -23,
+    "ymin": -23,
+    "zmin": 0,
+    "xmax": 23,
+    "ymax": 23,
+    "zmax": 16
+   },
+   "volume": 17804.438,
+   "kindCount": {
+    "cylinder": 22,
+    "plane": 24,
+    "bspline": 2
+   },
+   "planarZFaces": 24,
+   "cylZFaces": 22,
+   "otherFaces": 2,
+   "zLevels": [
+    0,
+    3,
+    6.45,
+    8,
+    9.5,
+    9.55,
+    13,
+    16
+   ],
+   "edgeKinds": {
+    "bspline": 28,
+    "circle": 56
+   },
+   "chain": {
+    "closed": false,
+    "maxGap": 0,
+    "n": 3
+   },
+   "splineSample": {
+    "kind": "bspline",
+    "n": 1,
+    "first": [
+     23,
+     0,
+     10
+    ],
+    "mid": [
+     -23,
+     0,
+     10
+    ]
+   },
+   "tessellateMs": 388.986,
+   "verts": 4230,
+   "tris": 5392,
+   "meshShapeMs": 13.098,
+   "meshShapeFaces": 48,
+   "containsPoint": {
+    "bboxCentreMidZ": false,
+    "bboxCentreNearBottom": false,
+    "bboxCentreNearTop": true,
+    "aboveTop": false,
+    "belowBottom": false,
+    "outsideXY": false
+   },
+   "faceClass": {
+    "centreUV": "in",
+    "outsideUV": "out",
+    "centreUVValue": [
+     0,
+     0
+    ]
+   },
+   "exportMs": 31.402,
+   "exportBytes": 242904,
+   "roundTrip": {
+    "faces2": 48,
+    "ok": true
+   },
+   "rotateX90": {
+    "ok": true,
+    "bbox": {
+     "ymin": -16,
+     "ymax": 0,
+     "zmin": -23,
+     "zmax": 23
+    }
+   },
+   "facesDetail": [
+    {
+     "kind": "cylinder",
+     "orientation": "forward",
+     "area": 289.027,
+     "center": [
+      0,
+      0,
+      9
+     ],
+     "bbox": {
+      "xmin": -23,
+      "ymin": -23,
+      "zmin": 8,
+      "xmax": 23,
+      "ymax": 23,
+      "zmax": 10
+     },
+     "uSpan": 6.283,
+     "vSpan": 2,
+     "wires": 1,
+     "cylinder": {
+      "radius": 23,
+      "axis": [
+       0,
+       0,
+       -1
+      ],
+      "loc": [
+       0,
+       0,
+       16
+      ],
+      "spanDeg": 360
+     }
+    },
+    {
+     "kind": "plane",
+     "orientation": "forward",
+     "area": 907.858,
+     "center": [
+      0,
+      0,
+      16
+     ],
+     "bbox": {
+      "xmin": -17,
+      "ymin": -17,
+      "zmin": 16,
+      "xmax": 17,
+      "ymax": 17,
+      "zmax": 16
+     },
+     "uSpan": 34.22,
+     "vSpan": 34.219,
+     "wires": 1,
+     "planeNormal": [
+      0,
+      0,
+      1
+     ],
+     "orientedNormalZ": 1
+    },
+    {
+     "kind": "plane",
+     "orientation": "reversed",
+     "area": 612.218,
+     "center": [
+      0,
+      0,
+      8
+     ],
+     "bbox": {
+      "xmin": -23,
+      "ymin": -23,
+      "zmin": 8,
+      "xmax": 23,
+      "ymax": 23,
+      "zmax": 8
+     },
+     "uSpan": 46,
+     "vSpan": 46,
+     "wires": 10,
+     "planeNormal": [
+      0,
+      0,
+      1
+     ],
+     "orientedNormalZ": -1
+    },
+    {
+     "kind": "cylinder",
+     "orientation": "reversed",
+     "area": 169.646,
+     "center": [
+      0,
+      0,
+      8.75
+     ],
+     "bbox": {
+      "xmin": -18,
+      "ymin": -18,
+      "zmin": 8,
+      "xmax": 18,
+      "ymax": 18,
+      "zmax": 9.5
+     },
+     "uSpan": 6.283,
+     "vSpan": 1.5,
+     "wires": 1,
+     "cylinder": {
+      "radius": 18,
+      "axis": [
+       0,
+       0,
+       -1
+      ],
+      "loc": [
+       0,
+       0,
+       9.5
+      ],
+      "spanDeg": 360
+     }
+    },
+    {
+     "kind": "plane",
+     "orientation": "reversed",
+     "area": 311.018,
+     "center": [
+      0,
+      0,
+      9.5
+     ],
+     "bbox": {
+      "xmin": -18,
+      "ymin": -18,
+      "zmin": 9.5,
+      "xmax": 18,
+      "ymax": 18,
+      "zmax": 9.5
+     },
+     "uSpan": 36,
+     "vSpan": 36,
+     "wires": 2,
+     "planeNormal": [
+      0,
+      0,
+      1
+     ],
+     "orientedNormalZ": -1
+    },
+    {
+     "kind": "cylinder",
+     "orientation": "reversed",
+     "area": 329.867,
+     "center": [
+      0,
+      0,
+      11.25
+     ],
+     "bbox": {
+      "xmin": -15,
+      "ymin": -15,
+      "zmin": 9.5,
+      "xmax": 15,
+      "ymax": 15,
+      "zmax": 13
+     },
+     "uSpan": 6.283,
+     "vSpan": 3.5,
+     "wires": 1,
+     "cylinder": {
+      "radius": 15,
+      "axis": [
+       0,
+       0,
+       -1
+      ],
+      "loc": [
+       0,
+       0,
+       13
+      ],
+      "spanDeg": 360
+     }
+    },
+    {
+     "kind": "plane",
+     "orientation": "reversed",
+     "area": 706.858,
+     "center": [
+      0,
+      0,
+      13
+     ],
+     "bbox": {
+      "xmin": -15,
+      "ymin": -15,
+      "zmin": 13,
+      "xmax": 15,
+      "ymax": 15,
+      "zmax": 13
+     },
+     "uSpan": 30,
+     "vSpan": 30,
+     "wires": 1,
+     "planeNormal": [
+      0,
+      0,
+      1
+     ],
+     "orientedNormalZ": -1
+    },
+    {
+     "kind": "cylinder",
+     "orientation": "reversed",
+     "area": 10.956,
+     "center": [
+      14.496,
+      14.496,
+      8.775
+     ],
+     "bbox": {
+      "xmin": 13.371,
+      "ymin": 13.371,
+      "zmin": 8,
+      "xmax": 15.621,
+      "ymax": 15.621,
+      "zmax": 9.55
+     },
+     "uSpan": 6.283,
+     "vSpan": 1.55,
+     "wires": 1,
+     "cylinder": {
+      "radius": 1.125,
+      "axis": [
+       0,
+       0,
+       1
+      ],
+      "loc": [
+       14.496,
+       14.496,
+       6.45
+      ],
+      "spanDeg": 360
+     }
+    },
+    {
+     "kind": "plane",
+     "orientation": "reversed",
+     "area": 3.976,
+     "center": [
+      14.496,
+      14.496,
+      9.55
+     ],
+     "bbox": {
+      "xmin": 13.371,
+      "ymin": 13.371,
+      "zmin": 9.55,
+      "xmax": 15.621,
+      "ymax": 15.621,
+      "zmax": 9.55
+     },
+     "uSpan": 2.25,
+     "vSpan": 2.25,
+     "wires": 1,
+     "planeNormal": [
+      0,
+      0,
+      1
+     ],
+     "orientedNormalZ": -1
+    },
+    {
+     "kind": "cylinder",
+     "orientation": "reversed",
+     "area": 10.956,
+     "center": [
+      20.5,
+      0,
+      8.775
+     ],
+     "bbox": {
+      "xmin": 19.375,
+      "ymin": -1.125,
+      "zmin": 8,
+      "xmax": 21.625,
+      "ymax": 1.125,
+      "zmax": 9.55
+     },
+     "uSpan": 6.283,
+     "vSpan": 1.55,
+     "wires": 1,
+     "cylinder": {
+      "radius": 1.125,
+      "axis": [
+       0,
+       0,
+       1
+      ],
+      "loc": [
+       20.5,
+       0,
+       6.45
+      ],
+      "spanDeg": 360
+     }
+    },
+    {
+     "kind": "plane",
+     "orientation": "reversed",
+     "area": 3.976,
+     "center": [
+      20.5,
+      0,
+      9.55
+     ],
+     "bbox": {
+      "xmin": 19.375,
+      "ymin": -1.125,
+      "zmin": 9.55,
+      "xmax": 21.625,
+      "ymax": 1.125,
+      "zmax": 9.55
+     },
+     "uSpan": 2.25,
+     "vSpan": 2.25,
+     "wires": 1,
+     "planeNormal": [
+      0,
+      0,
+      1
+     ],
+     "orientedNormalZ": -1
+    },
+    {
+     "kind": "cylinder",
+     "orientation": "reversed",
+     "area": 10.956,
+     "center": [
+      14.496,
+      -14.496,
+      8.775
+     ],
+     "bbox": {
+      "xmin": 13.371,
+      "ymin": -15.621,
+      "zmin": 8,
+      "xmax": 15.621,
+      "ymax": -13.371,
+      "zmax": 9.55
+     },
+     "uSpan": 6.283,
+     "vSpan": 1.55,
+     "wires": 1,
+     "cylinder": {
+      "radius": 1.125,
+      "axis": [
+       0,
+       0,
+       1
+      ],
+      "loc": [
+       14.496,
+       -14.496,
+       6.45
+      ],
+      "spanDeg": 360
+     }
+    },
+    {
+     "kind": "plane",
+     "orientation": "reversed",
+     "area": 3.976,
+     "center": [
+      14.496,
+      -14.496,
+      9.55
+     ],
+     "bbox": {
+      "xmin": 13.371,
+      "ymin": -15.621,
+      "zmin": 9.55,
+      "xmax": 15.621,
+      "ymax": -13.371,
+      "zmax": 9.55
+     },
+     "uSpan": 2.25,
+     "vSpan": 2.25,
+     "wires": 1,
+     "planeNormal": [
+      0,
+      0,
+      1
+     ],
+     "orientedNormalZ": -1
+    },
+    {
+     "kind": "cylinder",
+     "orientation": "reversed",
+     "area": 10.956,
+     "center": [
+      0,
+      -20.5,
+      8.775
+     ],
+     "bbox": {
+      "xmin": -1.125,
+      "ymin": -21.625,
+      "zmin": 8,
+      "xmax": 1.125,
+      "ymax": -19.375,
+      "zmax": 9.55
+     },
+     "uSpan": 6.283,
+     "vSpan": 1.55,
+     "wires": 1,
+     "cylinder": {
+      "radius": 1.125,
+      "axis": [
+       0,
+       0,
+       1
+      ],
+      "loc": [
+       0,
+       -20.5,
+       6.45
+      ],
+      "spanDeg": 360
+     }
+    },
+    {
+     "kind": "plane",
+     "orientation": "reversed",
+     "area": 3.976,
+     "center": [
+      0,
+      -20.5,
+      9.55
+     ],
+     "bbox": {
+      "xmin": -1.125,
+      "ymin": -21.625,
+      "zmin": 9.55,
+      "xmax": 1.125,
+      "ymax": -19.375,
+      "zmax": 9.55
+     },
+     "uSpan": 2.25,
+     "vSpan": 2.25,
+     "wires": 1,
+     "planeNormal": [
+      0,
+      0,
+      1
+     ],
+     "orientedNormalZ": -1
+    },
+    {
+     "kind": "cylinder",
+     "orientation": "reversed",
+     "area": 10.956,
+     "center": [
+      -14.496,
+      -14.496,
+      8.775
+     ],
+     "bbox": {
+      "xmin": -15.621,
+      "ymin": -15.621,
+      "zmin": 8,
+      "xmax": -13.371,
+      "ymax": -13.371,
+      "zmax": 9.55
+     },
+     "uSpan": 6.283,
+     "vSpan": 1.55,
+     "wires": 1,
+     "cylinder": {
+      "radius": 1.125,
+      "axis": [
+       0,
+       0,
+       1
+      ],
+      "loc": [
+       -14.496,
+       -14.496,
+       6.45
+      ],
+      "spanDeg": 360
+     }
+    },
+    {
+     "kind": "plane",
+     "orientation": "reversed",
+     "area": 3.976,
+     "center": [
+      -14.496,
+      -14.496,
+      9.55
+     ],
+     "bbox": {
+      "xmin": -15.621,
+      "ymin": -15.621,
+      "zmin": 9.55,
+      "xmax": -13.371,
+      "ymax": -13.371,
+      "zmax": 9.55
+     },
+     "uSpan": 2.25,
+     "vSpan": 2.25,
+     "wires": 1,
+     "planeNormal": [
+      0,
+      0,
+      1
+     ],
+     "orientedNormalZ": -1
+    },
+    {
+     "kind": "cylinder",
+     "orientation": "reversed",
+     "area": 10.956,
+     "center": [
+      -20.5,
+      0,
+      8.775
+     ],
+     "bbox": {
+      "xmin": -21.625,
+      "ymin": -1.125,
+      "zmin": 8,
+      "xmax": -19.375,
+      "ymax": 1.125,
+      "zmax": 9.55
+     },
+     "uSpan": 6.283,
+     "vSpan": 1.55,
+     "wires": 1,
+     "cylinder": {
+      "radius": 1.125,
+      "axis": [
+       0,
+       0,
+       1
+      ],
+      "loc": [
+       -20.5,
+       0,
+       6.45
+      ],
+      "spanDeg": 360
+     }
+    },
+    {
+     "kind": "plane",
+     "orientation": "reversed",
+     "area": 3.976,
+     "center": [
+      -20.5,
+      0,
+      9.55
+     ],
+     "bbox": {
+      "xmin": -21.625,
+      "ymin": -1.125,
+      "zmin": 9.55,
+      "xmax": -19.375,
+      "ymax": 1.125,
+      "zmax": 9.55
+     },
+     "uSpan": 2.25,
+     "vSpan": 2.25,
+     "wires": 1,
+     "planeNormal": [
+      0,
+      0,
+      1
+     ],
+     "orientedNormalZ": -1
+    },
+    {
+     "kind": "cylinder",
+     "orientation": "reversed",
+     "area": 10.956,
+     "center": [
+      -14.496,
+      14.496,
+      8.775
+     ],
+     "bbox": {
+      "xmin": -15.621,
+      "ymin": 13.371,
+      "zmin": 8,
+      "xmax": -13.371,
+      "ymax": 15.621,
+      "zmax": 9.55
+     },
+     "uSpan": 6.283,
+     "vSpan": 1.55,
+     "wires": 1,
+     "cylinder": {
+      "radius": 1.125,
+      "axis": [
+       0,
+       0,
+       1
+      ],
+      "loc": [
+       -14.496,
+       14.496,
+       6.45
+      ],
+      "spanDeg": 360
+     }
+    },
+    {
+     "kind": "plane",
+     "orientation": "reversed",
+     "area": 3.976,
+     "center": [
+      -14.496,
+      14.496,
+      9.55
+     ],
+     "bbox": {
+      "xmin": -15.621,
+      "ymin": 13.371,
+      "zmin": 9.55,
+      "xmax": -13.371,
+      "ymax": 15.621,
+      "zmax": 9.55
+     },
+     "uSpan": 2.25,
+     "vSpan": 2.25,
+     "wires": 1,
+     "planeNormal": [
+      0,
+      0,
+      1
+     ],
+     "orientedNormalZ": -1
+    },
+    {
+     "kind": "cylinder",
+     "orientation": "reversed",
+     "area": 10.956,
+     "center": [
+      0,
+      20.5,
+      8.775
+     ],
+     "bbox": {
+      "xmin": -1.125,
+      "ymin": 19.375,
+      "zmin": 8,
+      "xmax": 1.125,
+      "ymax": 21.625,
+      "zmax": 9.55
+     },
+     "uSpan": 6.283,
+     "vSpan": 1.55,
+     "wires": 1,
+     "cylinder": {
+      "radius": 1.125,
+      "axis": [
+       0,
+       0,
+       1
+      ],
+      "loc": [
+       0,
+       20.5,
+       6.45
+      ],
+      "spanDeg": 360
+     }
+    },
+    {
+     "kind": "plane",
+     "orientation": "reversed",
+     "area": 3.976,
+     "center": [
+      0,
+      20.5,
+      9.55
+     ],
+     "bbox": {
+      "xmin": -1.125,
+      "ymin": 19.375,
+      "zmin": 9.55,
+      "xmax": 1.125,
+      "ymax": 21.625,
+      "zmax": 9.55
+     },
+     "uSpan": 2.25,
+     "vSpan": 2.25,
+     "wires": 1,
+     "planeNormal": [
+      0,
+      0,
+      1
+     ],
+     "orientedNormalZ": -1
+    },
+    {
+     "kind": "bspline",
+     "orientation": "forward",
+     "area": 1284.811,
+     "center": [
+      0,
+      0,
+      13.81
+     ],
+     "bbox": {
+      "xmin": -23,
+      "ymin": -23,
+      "zmin": 10,
+      "xmax": 23,
+      "ymax": 23,
+      "zmax": 16
+     },
+     "uSpan": 1,
+     "vSpan": 6.283,
+     "wires": 1
+    },
+    {
+     "kind": "cylinder",
+     "orientation": "forward",
+     "area": 289.027,
+     "center": [
+      0,
+      0,
+      7
+     ],
+     "bbox": {
+      "xmin": -23,
+      "ymin": -23,
+      "zmin": 6,
+      "xmax": 23,
+      "ymax": 23,
+      "zmax": 8
+     },
+     "uSpan": 6.283,
+     "vSpan": 2,
+     "wires": 1,
+     "cylinder": {
+      "radius": 23,
+      "axis": [
+       0,
+       0,
+       -1
+      ],
+      "loc": [
+       0,
+       0,
+       8
+      ],
+      "spanDeg": 360
+     }
+    },
+    {
+     "kind": "plane",
+     "orientation": "forward",
+     "area": 615.608,
+     "center": [
+      0,
+      0,
+      8
+     ],
+     "bbox": {
+      "xmin": -23,
+      "ymin": -23,
+      "zmin": 8,
+      "xmax": 23,
+      "ymax": 23,
+      "zmax": 8
+     },
+     "uSpan": 46,
+     "vSpan": 46,
+     "wires": 10,
+     "planeNormal": [
+      0,
+      0,
+      1
+     ],
+     "orientedNormalZ": 1
+    },
+    {
+     "kind": "plane",
+     "orientation": "reversed",
+     "area": 907.858,
+     "center": [
+      0,
+      0,
+      0
+     ],
+     "bbox": {
+      "xmin": -17,
+      "ymin": -17,
+      "zmin": 0,
+      "xmax": 17,
+      "ymax": 17,
+      "zmax": 0
+     },
+     "uSpan": 34.22,
+     "vSpan": 34.219,
+     "wires": 1,
+     "planeNormal": [
+      0,
+      0,
+      1
+     ],
+     "orientedNormalZ": -1
+    },
+    {
+     "kind": "cylinder",
+     "orientation": "reversed",
+     "area": 612.611,
+     "center": [
+      0,
+      0,
+      6.25
+     ],
+     "bbox": {
+      "xmin": -15,
+      "ymin": -15,
+      "zmin": 3,
+      "xmax": 15,
+      "ymax": 15,
+      "zmax": 9.5
+     },
+     "uSpan": 6.283,
+     "vSpan": 6.5,
+     "wires": 1,
+     "cylinder": {
+      "radius": 15,
+      "axis": [
+       0,
+       0,
+       -1
+      ],
+      "loc": [
+       0,
+       0,
+       9.5
+      ],
+      "spanDeg": 360
+     }
+    },
+    {
+     "kind": "cylinder",
+     "orientation": "forward",
+     "area": 169.363,
+     "center": [
+      0,
+      0,
+      8.75
+     ],
+     "bbox": {
+      "xmin": -17.97,
+      "ymin": -17.97,
+      "zmin": 8,
+      "xmax": 17.97,
+      "ymax": 17.97,
+      "zmax": 9.5
+     },
+     "uSpan": 6.283,
+     "vSpan": 1.5,
+     "wires": 1,
+     "cylinder": {
+      "radius": 17.97,
+      "axis": [
+       0,
+       0,
+       -1
+      ],
+      "loc": [
+       0,
+       0,
+       9.5
+      ],
+      "spanDeg": 360
+     }
+    },
+    {
+     "kind": "plane",
+     "orientation": "forward",
+     "area": 307.628,
+     "center": [
+      0,
+      0,
+      9.5
+     ],
+     "bbox": {
+      "xmin": -17.97,
+      "ymin": -17.97,
+      "zmin": 9.5,
+      "xmax": 17.97,
+      "ymax": 17.97,
+      "zmax": 9.5
+     },
+     "uSpan": 35.94,
+     "vSpan": 35.94,
+     "wires": 2,
+     "planeNormal": [
+      0,
+      0,
+      1
+     ],
+     "orientedNormalZ": 1
+    },
+    {
+     "kind": "plane",
+     "orientation": "forward",
+     "area": 706.858,
+     "center": [
+      0,
+      0,
+      3
+     ],
+     "bbox": {
+      "xmin": -15,
+      "ymin": -15,
+      "zmin": 3,
+      "xmax": 15,
+      "ymax": 15,
+      "zmax": 3
+     },
+     "uSpan": 30,
+     "vSpan": 30,
+     "wires": 1,
+     "planeNormal": [
+      0,
+      0,
+      1
+     ],
+     "orientedNormalZ": 1
+    },
+    {
+     "kind": "cylinder",
+     "orientation": "reversed",
+     "area": 10.956,
+     "center": [
+      14.496,
+      14.496,
+      7.225
+     ],
+     "bbox": {
+      "xmin": 13.371,
+      "ymin": 13.371,
+      "zmin": 6.45,
+      "xmax": 15.621,
+      "ymax": 15.621,
+      "zmax": 8
+     },
+     "uSpan": 6.283,
+     "vSpan": 1.55,
+     "wires": 1,
+     "cylinder": {
+      "radius": 1.125,
+      "axis": [
+       0,
+       0,
+       1
+      ],
+      "loc": [
+       14.496,
+       14.496,
+       6.45
+      ],
+      "spanDeg": 360
+     }
+    },
+    {
+     "kind": "plane",
+     "orientation": "forward",
+     "area": 3.976,
+     "center": [
+      14.496,
+      14.496,
+      6.45
+     ],
+     "bbox": {
+      "xmin": 13.371,
+      "ymin": 13.371,
+      "zmin": 6.45,
+      "xmax": 15.621,
+      "ymax": 15.621,
+      "zmax": 6.45
+     },
+     "uSpan": 2.25,
+     "vSpan": 2.25,
+     "wires": 1,
+     "planeNormal": [
+      0,
+      0,
+      1
+     ],
+     "orientedNormalZ": 1
+    },
+    {
+     "kind": "cylinder",
+     "orientation": "reversed",
+     "area": 10.956,
+     "center": [
+      20.5,
+      0,
+      7.225
+     ],
+     "bbox": {
+      "xmin": 19.375,
+      "ymin": -1.125,
+      "zmin": 6.45,
+      "xmax": 21.625,
+      "ymax": 1.125,
+      "zmax": 8
+     },
+     "uSpan": 6.283,
+     "vSpan": 1.55,
+     "wires": 1,
+     "cylinder": {
+      "radius": 1.125,
+      "axis": [
+       0,
+       0,
+       1
+      ],
+      "loc": [
+       20.5,
+       0,
+       6.45
+      ],
+      "spanDeg": 360
+     }
+    },
+    {
+     "kind": "plane",
+     "orientation": "forward",
+     "area": 3.976,
+     "center": [
+      20.5,
+      0,
+      6.45
+     ],
+     "bbox": {
+      "xmin": 19.375,
+      "ymin": -1.125,
+      "zmin": 6.45,
+      "xmax": 21.625,
+      "ymax": 1.125,
+      "zmax": 6.45
+     },
+     "uSpan": 2.25,
+     "vSpan": 2.25,
+     "wires": 1,
+     "planeNormal": [
+      0,
+      0,
+      1
+     ],
+     "orientedNormalZ": 1
+    },
+    {
+     "kind": "cylinder",
+     "orientation": "reversed",
+     "area": 10.956,
+     "center": [
+      14.496,
+      -14.496,
+      7.225
+     ],
+     "bbox": {
+      "xmin": 13.371,
+      "ymin": -15.621,
+      "zmin": 6.45,
+      "xmax": 15.621,
+      "ymax": -13.371,
+      "zmax": 8
+     },
+     "uSpan": 6.283,
+     "vSpan": 1.55,
+     "wires": 1,
+     "cylinder": {
+      "radius": 1.125,
+      "axis": [
+       0,
+       0,
+       1
+      ],
+      "loc": [
+       14.496,
+       -14.496,
+       6.45
+      ],
+      "spanDeg": 360
+     }
+    },
+    {
+     "kind": "plane",
+     "orientation": "forward",
+     "area": 3.976,
+     "center": [
+      14.496,
+      -14.496,
+      6.45
+     ],
+     "bbox": {
+      "xmin": 13.371,
+      "ymin": -15.621,
+      "zmin": 6.45,
+      "xmax": 15.621,
+      "ymax": -13.371,
+      "zmax": 6.45
+     },
+     "uSpan": 2.25,
+     "vSpan": 2.25,
+     "wires": 1,
+     "planeNormal": [
+      0,
+      0,
+      1
+     ],
+     "orientedNormalZ": 1
+    },
+    {
+     "kind": "cylinder",
+     "orientation": "reversed",
+     "area": 10.956,
+     "center": [
+      0,
+      -20.5,
+      7.225
+     ],
+     "bbox": {
+      "xmin": -1.125,
+      "ymin": -21.625,
+      "zmin": 6.45,
+      "xmax": 1.125,
+      "ymax": -19.375,
+      "zmax": 8
+     },
+     "uSpan": 6.283,
+     "vSpan": 1.55,
+     "wires": 1,
+     "cylinder": {
+      "radius": 1.125,
+      "axis": [
+       0,
+       0,
+       1
+      ],
+      "loc": [
+       0,
+       -20.5,
+       6.45
+      ],
+      "spanDeg": 360
+     }
+    },
+    {
+     "kind": "plane",
+     "orientation": "forward",
+     "area": 3.976,
+     "center": [
+      0,
+      -20.5,
+      6.45
+     ],
+     "bbox": {
+      "xmin": -1.125,
+      "ymin": -21.625,
+      "zmin": 6.45,
+      "xmax": 1.125,
+      "ymax": -19.375,
+      "zmax": 6.45
+     },
+     "uSpan": 2.25,
+     "vSpan": 2.25,
+     "wires": 1,
+     "planeNormal": [
+      0,
+      0,
+      1
+     ],
+     "orientedNormalZ": 1
+    },
+    {
+     "kind": "cylinder",
+     "orientation": "reversed",
+     "area": 10.956,
+     "center": [
+      -14.496,
+      -14.496,
+      7.225
+     ],
+     "bbox": {
+      "xmin": -15.621,
+      "ymin": -15.621,
+      "zmin": 6.45,
+      "xmax": -13.371,
+      "ymax": -13.371,
+      "zmax": 8
+     },
+     "uSpan": 6.283,
+     "vSpan": 1.55,
+     "wires": 1,
+     "cylinder": {
+      "radius": 1.125,
+      "axis": [
+       0,
+       0,
+       1
+      ],
+      "loc": [
+       -14.496,
+       -14.496,
+       6.45
+      ],
+      "spanDeg": 360
+     }
+    },
+    {
+     "kind": "plane",
+     "orientation": "forward",
+     "area": 3.976,
+     "center": [
+      -14.496,
+      -14.496,
+      6.45
+     ],
+     "bbox": {
+      "xmin": -15.621,
+      "ymin": -15.621,
+      "zmin": 6.45,
+      "xmax": -13.371,
+      "ymax": -13.371,
+      "zmax": 6.45
+     },
+     "uSpan": 2.25,
+     "vSpan": 2.25,
+     "wires": 1,
+     "planeNormal": [
+      0,
+      0,
+      1
+     ],
+     "orientedNormalZ": 1
+    },
+    {
+     "kind": "cylinder",
+     "orientation": "reversed",
+     "area": 10.956,
+     "center": [
+      -20.5,
+      0,
+      7.225
+     ],
+     "bbox": {
+      "xmin": -21.625,
+      "ymin": -1.125,
+      "zmin": 6.45,
+      "xmax": -19.375,
+      "ymax": 1.125,
+      "zmax": 8
+     },
+     "uSpan": 6.283,
+     "vSpan": 1.55,
+     "wires": 1,
+     "cylinder": {
+      "radius": 1.125,
+      "axis": [
+       0,
+       0,
+       1
+      ],
+      "loc": [
+       -20.5,
+       0,
+       6.45
+      ],
+      "spanDeg": 360
+     }
+    },
+    {
+     "kind": "plane",
+     "orientation": "forward",
+     "area": 3.976,
+     "center": [
+      -20.5,
+      0,
+      6.45
+     ],
+     "bbox": {
+      "xmin": -21.625,
+      "ymin": -1.125,
+      "zmin": 6.45,
+      "xmax": -19.375,
+      "ymax": 1.125,
+      "zmax": 6.45
+     },
+     "uSpan": 2.25,
+     "vSpan": 2.25,
+     "wires": 1,
+     "planeNormal": [
+      0,
+      0,
+      1
+     ],
+     "orientedNormalZ": 1
+    },
+    {
+     "kind": "cylinder",
+     "orientation": "reversed",
+     "area": 10.956,
+     "center": [
+      -14.496,
+      14.496,
+      7.225
+     ],
+     "bbox": {
+      "xmin": -15.621,
+      "ymin": 13.371,
+      "zmin": 6.45,
+      "xmax": -13.371,
+      "ymax": 15.621,
+      "zmax": 8
+     },
+     "uSpan": 6.283,
+     "vSpan": 1.55,
+     "wires": 1,
+     "cylinder": {
+      "radius": 1.125,
+      "axis": [
+       0,
+       0,
+       1
+      ],
+      "loc": [
+       -14.496,
+       14.496,
+       6.45
+      ],
+      "spanDeg": 360
+     }
+    },
+    {
+     "kind": "plane",
+     "orientation": "forward",
+     "area": 3.976,
+     "center": [
+      -14.496,
+      14.496,
+      6.45
+     ],
+     "bbox": {
+      "xmin": -15.621,
+      "ymin": 13.371,
+      "zmin": 6.45,
+      "xmax": -13.371,
+      "ymax": 15.621,
+      "zmax": 6.45
+     },
+     "uSpan": 2.25,
+     "vSpan": 2.25,
+     "wires": 1,
+     "planeNormal": [
+      0,
+      0,
+      1
+     ],
+     "orientedNormalZ": 1
+    },
+    {
+     "kind": "cylinder",
+     "orientation": "reversed",
+     "area": 10.956,
+     "center": [
+      0,
+      20.5,
+      7.225
+     ],
+     "bbox": {
+      "xmin": -1.125,
+      "ymin": 19.375,
+      "zmin": 6.45,
+      "xmax": 1.125,
+      "ymax": 21.625,
+      "zmax": 8
+     },
+     "uSpan": 6.283,
+     "vSpan": 1.55,
+     "wires": 1,
+     "cylinder": {
+      "radius": 1.125,
+      "axis": [
+       0,
+       0,
+       1
+      ],
+      "loc": [
+       0,
+       20.5,
+       6.45
+      ],
+      "spanDeg": 360
+     }
+    },
+    {
+     "kind": "plane",
+     "orientation": "forward",
+     "area": 3.976,
+     "center": [
+      0,
+      20.5,
+      6.45
+     ],
+     "bbox": {
+      "xmin": -1.125,
+      "ymin": 19.375,
+      "zmin": 6.45,
+      "xmax": 1.125,
+      "ymax": 21.625,
+      "zmax": 6.45
+     },
+     "uSpan": 2.25,
+     "vSpan": 2.25,
+     "wires": 1,
+     "planeNormal": [
+      0,
+      0,
+      1
+     ],
+     "orientedNormalZ": 1
+    },
+    {
+     "kind": "bspline",
+     "orientation": "forward",
+     "area": 1284.811,
+     "center": [
+      0,
+      0,
+      2.19
+     ],
+     "bbox": {
+      "xmin": -23,
+      "ymin": -23,
+      "zmin": 0,
+      "xmax": 23,
+      "ymax": 23,
+      "zmax": 6
+     },
+     "uSpan": 1,
+     "vSpan": 6.283,
+     "wires": 1
+    }
+   ]
+  },
+  "machined.step": {
+   "fileBytes": 140638,
+   "importMs": 187.431,
+   "shapeType": "solid",
+   "solids": 1,
+   "faces": 45,
+   "edges": 112,
+   "wires": 62,
+   "vertices": 74,
+   "bbox": {
+    "xmin": -60,
+    "ymin": -40,
+    "zmin": 0,
+    "xmax": 60,
+    "ymax": 40,
+    "zmax": 14
+   },
+   "volume": 111210.089,
+   "kindCount": {
+    "plane": 29,
+    "cylinder": 12,
+    "bspline": 4
+   },
+   "planarZFaces": 9,
+   "cylZFaces": 12,
+   "otherFaces": 24,
+   "zLevels": [
+    0,
+    4,
+    5,
+    8,
+    9,
+    11,
+    14
+   ],
+   "edgeKinds": {
+    "line": 84,
+    "circle": 24,
+    "bspline": 4
+   },
+   "chain": {
+    "closed": false,
+    "maxGap": 65.513,
+    "n": 4
+   },
+   "splineSample": {
+    "kind": "bspline",
+    "n": 1,
+    "first": [
+     22,
+     20,
+     14
+    ],
+    "mid": [
+     21.471,
+     20.529,
+     11
+    ]
+   },
+   "tessellateMs": 87.321,
+   "verts": 1141,
+   "tris": 1090,
+   "meshShapeMs": 18.006,
+   "meshShapeFaces": 45,
+   "containsPoint": {
+    "bboxCentreMidZ": true,
+    "bboxCentreNearBottom": true,
+    "bboxCentreNearTop": false,
+    "aboveTop": false,
+    "belowBottom": false,
+    "outsideXY": false
+   },
+   "faceClass": {
+    "centreUV": "in",
+    "outsideUV": "out",
+    "centreUVValue": [
+     7,
+     -40
+    ]
+   },
+   "exportMs": 18.309,
+   "exportBytes": 140262,
+   "roundTrip": {
+    "faces2": 45,
+    "ok": true
+   },
+   "rotateX90": {
+    "ok": true,
+    "bbox": {
+     "ymin": -14,
+     "ymax": 0,
+     "zmin": -40,
+     "zmax": 40
+    }
+   },
+   "facesDetail": [
+    {
+     "kind": "plane",
+     "orientation": "reversed",
+     "area": 896,
+     "center": [
+      -60,
+      0,
+      7
+     ],
+     "bbox": {
+      "xmin": -60,
+      "ymin": -32,
+      "zmin": 0,
+      "xmax": -60,
+      "ymax": 32,
+      "zmax": 14
+     },
+     "uSpan": 14,
+     "vSpan": 64,
+     "wires": 1,
+     "planeNormal": [
+      1,
+      0,
+      0
+     ],
+     "orientedNormalZ": 0
+    },
+    {
+     "kind": "plane",
+     "orientation": "forward",
+     "area": 5957.159,
+     "center": [
+      3.347,
+      -2.818,
+      14
+     ],
+     "bbox": {
+      "xmin": -60,
+      "ymin": -40,
+      "zmin": 14,
+      "xmax": 60,
+      "ymax": 40,
+      "zmax": 14
+     },
+     "uSpan": 120,
+     "vSpan": 80,
+     "wires": 9,
+     "planeNormal": [
+      0,
+      0,
+      1
+     ],
+     "orientedNormalZ": 1
+    },
+    {
+     "kind": "cylinder",
+     "orientation": "forward",
+     "area": 175.929,
+     "center": [
+      -57.093,
+      -37.093,
+      7
+     ],
+     "bbox": {
+      "xmin": -60,
+      "ymin": -40,
+      "zmin": 0,
+      "xmax": -52,
+      "ymax": -32,
+      "zmax": 14
+     },
+     "uSpan": 1.571,
+     "vSpan": 14,
+     "wires": 1,
+     "cylinder": {
+      "radius": 8,
+      "axis": [
+       0,
+       0,
+       1
+      ],
+      "loc": [
+       -52,
+       -32,
+       0
+      ],
+      "spanDeg": 90
+     }
+    },
+    {
+     "kind": "cylinder",
+     "orientation": "forward",
+     "area": 175.929,
+     "center": [
+      -57.093,
+      37.093,
+      7
+     ],
+     "bbox": {
+      "xmin": -60,
+      "ymin": 32,
+      "zmin": 0,
+      "xmax": -52,
+      "ymax": 40,
+      "zmax": 14
+     },
+     "uSpan": 1.571,
+     "vSpan": 14,
+     "wires": 1,
+     "cylinder": {
+      "radius": 8,
+      "axis": [
+       0,
+       0,
+       1
+      ],
+      "loc": [
+       -52,
+       32,
+       0
+      ],
+      "spanDeg": 90
+     }
+    },
+    {
+     "kind": "plane",
+     "orientation": "reversed",
+     "area": 9210.613,
+     "center": [
+      0.779,
+      -0.376,
+      0
+     ],
+     "bbox": {
+      "xmin": -60,
+      "ymin": -40,
+      "zmin": 0,
+      "xmax": 60,
+      "ymax": 40,
+      "zmax": 0
+     },
+     "uSpan": 120,
+     "vSpan": 80,
+     "wires": 8,
+     "planeNormal": [
+      0,
+      0,
+      1
+     ],
+     "orientedNormalZ": -1
+    },
+    {
+     "kind": "plane",
+     "orientation": "reversed",
+     "area": 1456,
+     "center": [
+      0,
+      -40,
+      7
+     ],
+     "bbox": {
+      "xmin": -52,
+      "ymin": -40,
+      "zmin": 0,
+      "xmax": 52,
+      "ymax": -40,
+      "zmax": 14
+     },
+     "uSpan": 14,
+     "vSpan": 104,
+     "wires": 1,
+     "planeNormal": [
+      0,
+      1,
+      0
+     ],
+     "orientedNormalZ": 0
+    },
+    {
+     "kind": "plane",
+     "orientation": "forward",
+     "area": 1456,
+     "center": [
+      0,
+      40,
+      7
+     ],
+     "bbox": {
+      "xmin": -52,
+      "ymin": 40,
+      "zmin": 0,
+      "xmax": 52,
+      "ymax": 40,
+      "zmax": 14
+     },
+     "uSpan": 14,
+     "vSpan": 104,
+     "wires": 1,
+     "planeNormal": [
+      0,
+      1,
+      0
+     ],
+     "orientedNormalZ": 0
+    },
+    {
+     "kind": "cylinder",
+     "orientation": "forward",
+     "area": 175.929,
+     "center": [
+      57.093,
+      -37.093,
+      7
+     ],
+     "bbox": {
+      "xmin": 52,
+      "ymin": -40,
+      "zmin": 0,
+      "xmax": 60,
+      "ymax": -32,
+      "zmax": 14
+     },
+     "uSpan": 1.571,
+     "vSpan": 14,
+     "wires": 1,
+     "cylinder": {
+      "radius": 8,
+      "axis": [
+       0,
+       0,
+       1
+      ],
+      "loc": [
+       52,
+       -32,
+       0
+      ],
+      "spanDeg": 90
+     }
+    },
+    {
+     "kind": "cylinder",
+     "orientation": "forward",
+     "area": 175.929,
+     "center": [
+      57.093,
+      37.093,
+      7
+     ],
+     "bbox": {
+      "xmin": 52,
+      "ymin": 32,
+      "zmin": 0,
+      "xmax": 60,
+      "ymax": 40,
+      "zmax": 14
+     },
+     "uSpan": 1.571,
+     "vSpan": 14,
+     "wires": 1,
+     "cylinder": {
+      "radius": 8,
+      "axis": [
+       0,
+       0,
+       1
+      ],
+      "loc": [
+       52,
+       32,
+       0
+      ],
+      "spanDeg": 90
+     }
+    },
+    {
+     "kind": "plane",
+     "orientation": "forward",
+     "area": 896,
+     "center": [
+      60,
+      0,
+      7
+     ],
+     "bbox": {
+      "xmin": 60,
+      "ymin": -32,
+      "zmin": 0,
+      "xmax": 60,
+      "ymax": 32,
+      "zmax": 14
+     },
+     "uSpan": 14,
+     "vSpan": 64,
+     "wires": 1,
+     "planeNormal": [
+      1,
+      0,
+      0
+     ],
+     "orientedNormalZ": 0
+    },
+    {
+     "kind": "cylinder",
+     "orientation": "reversed",
+     "area": 219.911,
+     "center": [
+      -50,
+      -30,
+      7
+     ],
+     "bbox": {
+      "xmin": -52.5,
+      "ymin": -32.5,
+      "zmin": 0,
+      "xmax": -47.5,
+      "ymax": -27.5,
+      "zmax": 14
+     },
+     "uSpan": 6.283,
+     "vSpan": 14,
+     "wires": 1,
+     "cylinder": {
+      "radius": 2.5,
+      "axis": [
+       0,
+       0,
+       1
+      ],
+      "loc": [
+       -50,
+       -30,
+       14
+      ],
+      "spanDeg": 360
+     }
+    },
+    {
+     "kind": "cylinder",
+     "orientation": "reversed",
+     "area": 125.664,
+     "center": [
+      0,
+      -28,
+      11.5
+     ],
+     "bbox": {
+      "xmin": -4,
+      "ymin": -32,
+      "zmin": 9,
+      "xmax": 4,
+      "ymax": -24,
+      "zmax": 14
+     },
+     "uSpan": 6.283,
+     "vSpan": 5,
+     "wires": 1,
+     "cylinder": {
+      "radius": 4,
+      "axis": [
+       0,
+       0,
+       1
+      ],
+      "loc": [
+       0,
+       -28,
+       14
+      ],
+      "spanDeg": 360
+     }
+    },
+    {
+     "kind": "cylinder",
+     "orientation": "reversed",
+     "area": 219.911,
+     "center": [
+      50,
+      -30,
+      7
+     ],
+     "bbox": {
+      "xmin": 47.5,
+      "ymin": -32.5,
+      "zmin": 0,
+      "xmax": 52.5,
+      "ymax": -27.5,
+      "zmax": 14
+     },
+     "uSpan": 6.283,
+     "vSpan": 14,
+     "wires": 1,
+     "cylinder": {
+      "radius": 2.5,
+      "axis": [
+       0,
+       0,
+       1
+      ],
+      "loc": [
+       50,
+       -30,
+       14
+      ],
+      "spanDeg": 360
+     }
+    },
+    {
+     "kind": "cylinder",
+     "orientation": "reversed",
+     "area": 113.097,
+     "center": [
+      35,
+      -20,
+      12.5
+     ],
+     "bbox": {
+      "xmin": 29,
+      "ymin": -26,
+      "zmin": 11,
+      "xmax": 41,
+      "ymax": -14,
+      "zmax": 14
+     },
+     "uSpan": 6.283,
+     "vSpan": 3,
+     "wires": 1,
+     "cylinder": {
+      "radius": 6,
+      "axis": [
+       0,
+       0,
+       1
+      ],
+      "loc": [
+       35,
+       -20,
+       14
+      ],
+      "spanDeg": 360
+     }
+    },
+    {
+     "kind": "plane",
+     "orientation": "reversed",
+     "area": 300,
+     "center": [
+      -15,
+      -20,
+      11.5
+     ],
+     "bbox": {
+      "xmin": -45,
+      "ymin": -20,
+      "zmin": 9,
+      "xmax": 15,
+      "ymax": -20,
+      "zmax": 14
+     },
+     "uSpan": 60,
+     "vSpan": 5,
+     "wires": 1,
+     "planeNormal": [
+      0,
+      -1,
+      0
+     ],
+     "orientedNormalZ": 0
+    },
+    {
+     "kind": "plane",
+     "orientation": "reversed",
+     "area": 200,
+     "center": [
+      15,
+      0,
+      11.5
+     ],
+     "bbox": {
+      "xmin": 15,
+      "ymin": -20,
+      "zmin": 9,
+      "xmax": 15,
+      "ymax": 20,
+      "zmax": 14
+     },
+     "uSpan": 40,
+     "vSpan": 5,
+     "wires": 1,
+     "planeNormal": [
+      1,
+      0,
+      0
+     ],
+     "orientedNormalZ": 0
+    },
+    {
+     "kind": "bspline",
+     "orientation": "forward",
+     "area": 139.776,
+     "center": [
+      10,
+      20.521,
+      11.046
+     ],
+     "bbox": {
+      "xmin": -2,
+      "ymin": 20,
+      "zmin": 8,
+      "xmax": 22,
+      "ymax": 21.058,
+      "zmax": 14
+     },
+     "uSpan": 24,
+     "vSpan": 1,
+     "wires": 1
+    },
+    {
+     "kind": "bspline",
+     "orientation": "forward",
+     "area": 91.035,
+     "center": [
+      21.484,
+      28,
+      11.071
+     ],
+     "bbox": {
+      "xmin": 20.942,
+      "ymin": 20,
+      "zmin": 8,
+      "xmax": 22,
+      "ymax": 36,
+      "zmax": 14
+     },
+     "uSpan": 16,
+     "vSpan": 1,
+     "wires": 1
+    },
+    {
+     "kind": "bspline",
+     "orientation": "forward",
+     "area": 139.776,
+     "center": [
+      10,
+      35.479,
+      11.046
+     ],
+     "bbox": {
+      "xmin": -2,
+      "ymin": 34.942,
+      "zmin": 8,
+      "xmax": 22,
+      "ymax": 36,
+      "zmax": 14
+     },
+     "uSpan": 24,
+     "vSpan": 1,
+     "wires": 1
+    },
+    {
+     "kind": "bspline",
+     "orientation": "forward",
+     "area": 91.035,
+     "center": [
+      -1.484,
+      28,
+      11.071
+     ],
+     "bbox": {
+      "xmin": -2,
+      "ymin": 20,
+      "zmin": 8,
+      "xmax": -0.942,
+      "ymax": 36,
+      "zmax": 14
+     },
+     "uSpan": 16,
+     "vSpan": 1,
+     "wires": 1
+    },
+    {
+     "kind": "plane",
+     "orientation": "forward",
+     "area": 185,
+     "center": [
+      -3.5,
+      20,
+      11.5
+     ],
+     "bbox": {
+      "xmin": -22,
+      "ymin": 20,
+      "zmin": 9,
+      "xmax": 15,
+      "ymax": 20,
+      "zmax": 14
+     },
+     "uSpan": 37,
+     "vSpan": 5,
+     "wires": 1,
+     "planeNormal": [
+      0,
+      -1,
+      0
+     ],
+     "orientedNormalZ": 0
+    },
+    {
+     "kind": "plane",
+     "orientation": "reversed",
+     "area": 102,
+     "center": [
+      -22,
+      22.294,
+      6.559
+     ],
+     "bbox": {
+      "xmin": -22,
+      "ymin": 18,
+      "zmin": 0,
+      "xmax": -22,
+      "ymax": 26,
+      "zmax": 14
+     },
+     "uSpan": 8,
+     "vSpan": 14,
+     "wires": 1,
+     "planeNormal": [
+      1,
+      0,
+      0
+     ],
+     "orientedNormalZ": 0
+    },
+    {
+     "kind": "plane",
+     "orientation": "forward",
+     "area": 364,
+     "center": [
+      -35,
+      26,
+      7
+     ],
+     "bbox": {
+      "xmin": -48,
+      "ymin": 26,
+      "zmin": 0,
+      "xmax": -22,
+      "ymax": 26,
+      "zmax": 14
+     },
+     "uSpan": 26,
+     "vSpan": 14,
+     "wires": 1,
+     "planeNormal": [
+      0,
+      -1,
+      0
+     ],
+     "orientedNormalZ": 0
+    },
+    {
+     "kind": "plane",
+     "orientation": "forward",
+     "area": 112,
+     "center": [
+      -48,
+      22,
+      7
+     ],
+     "bbox": {
+      "xmin": -48,
+      "ymin": 18,
+      "zmin": 0,
+      "xmax": -48,
+      "ymax": 26,
+      "zmax": 14
+     },
+     "uSpan": 8,
+     "vSpan": 14,
+     "wires": 1,
+     "planeNormal": [
+      1,
+      0,
+      0
+     ],
+     "orientedNormalZ": 0
+    },
+    {
+     "kind": "plane",
+     "orientation": "reversed",
+     "area": 249,
+     "center": [
+      -35.693,
+      18,
+      4.922
+     ],
+     "bbox": {
+      "xmin": -48,
+      "ymin": 18,
+      "zmin": 0,
+      "xmax": -22,
+      "ymax": 18,
+      "zmax": 14
+     },
+     "uSpan": 26,
+     "vSpan": 14,
+     "wires": 1,
+     "planeNormal": [
+      0,
+      -1,
+      0
+     ],
+     "orientedNormalZ": 0
+    },
+    {
+     "kind": "plane",
+     "orientation": "forward",
+     "area": 190,
+     "center": [
+      -45,
+      -1,
+      11.5
+     ],
+     "bbox": {
+      "xmin": -45,
+      "ymin": -20,
+      "zmin": 9,
+      "xmax": -45,
+      "ymax": 18,
+      "zmax": 14
+     },
+     "uSpan": 38,
+     "vSpan": 5,
+     "wires": 1,
+     "planeNormal": [
+      1,
+      0,
+      0
+     ],
+     "orientedNormalZ": 0
+    },
+    {
+     "kind": "cylinder",
+     "orientation": "reversed",
+     "area": 219.911,
+     "center": [
+      -50,
+      30,
+      7
+     ],
+     "bbox": {
+      "xmin": -52.5,
+      "ymin": 27.5,
+      "zmin": 0,
+      "xmax": -47.5,
+      "ymax": 32.5,
+      "zmax": 14
+     },
+     "uSpan": 6.283,
+     "vSpan": 14,
+     "wires": 1,
+     "cylinder": {
+      "radius": 2.5,
+      "axis": [
+       0,
+       0,
+       1
+      ],
+      "loc": [
+       -50,
+       30,
+       14
+      ],
+      "spanDeg": 360
+     }
+    },
+    {
+     "kind": "plane",
+     "orientation": "reversed",
+     "area": 60,
+     "center": [
+      35,
+      5,
+      12.5
+     ],
+     "bbox": {
+      "xmin": 25,
+      "ymin": 5,
+      "zmin": 11,
+      "xmax": 45,
+      "ymax": 5,
+      "zmax": 14
+     },
+     "uSpan": 20,
+     "vSpan": 3,
+     "wires": 1,
+     "planeNormal": [
+      0,
+      -1,
+      0
+     ],
+     "orientedNormalZ": 0
+    },
+    {
+     "kind": "plane",
+     "orientation": "forward",
+     "area": 60,
+     "center": [
+      25,
+      15,
+      12.5
+     ],
+     "bbox": {
+      "xmin": 25,
+      "ymin": 5,
+      "zmin": 11,
+      "xmax": 25,
+      "ymax": 25,
+      "zmax": 14
+     },
+     "uSpan": 20,
+     "vSpan": 3,
+     "wires": 1,
+     "planeNormal": [
+      1,
+      0,
+      0
+     ],
+     "orientedNormalZ": 0
+    },
+    {
+     "kind": "plane",
+     "orientation": "reversed",
+     "area": 60,
+     "center": [
+      45,
+      15,
+      12.5
+     ],
+     "bbox": {
+      "xmin": 45,
+      "ymin": 5,
+      "zmin": 11,
+      "xmax": 45,
+      "ymax": 25,
+      "zmax": 14
+     },
+     "uSpan": 20,
+     "vSpan": 3,
+     "wires": 1,
+     "planeNormal": [
+      1,
+      0,
+      0
+     ],
+     "orientedNormalZ": 0
+    },
+    {
+     "kind": "plane",
+     "orientation": "forward",
+     "area": 60,
+     "center": [
+      35,
+      25,
+      12.5
+     ],
+     "bbox": {
+      "xmin": 25,
+      "ymin": 25,
+      "zmin": 11,
+      "xmax": 45,
+      "ymax": 25,
+      "zmax": 14
+     },
+     "uSpan": 20,
+     "vSpan": 3,
+     "wires": 1,
+     "planeNormal": [
+      0,
+      -1,
+      0
+     ],
+     "orientedNormalZ": 0
+    },
+    {
+     "kind": "cylinder",
+     "orientation": "reversed",
+     "area": 219.911,
+     "center": [
+      50,
+      30,
+      7
+     ],
+     "bbox": {
+      "xmin": 47.5,
+      "ymin": 27.5,
+      "zmin": 0,
+      "xmax": 52.5,
+      "ymax": 32.5,
+      "zmax": 14
+     },
+     "uSpan": 6.283,
+     "vSpan": 14,
+     "wires": 1,
+     "cylinder": {
+      "radius": 2.5,
+      "axis": [
+       0,
+       0,
+       1
+      ],
+      "loc": [
+       50,
+       30,
+       14
+      ],
+      "spanDeg": 360
+     }
+    },
+    {
+     "kind": "cylinder",
+     "orientation": "reversed",
+     "area": 62.832,
+     "center": [
+      -45,
+      -28,
+      2
+     ],
+     "bbox": {
+      "xmin": -47.5,
+      "ymin": -30.5,
+      "zmin": 0,
+      "xmax": -42.5,
+      "ymax": -25.5,
+      "zmax": 4
+     },
+     "uSpan": 6.283,
+     "vSpan": 4,
+     "wires": 1,
+     "cylinder": {
+      "radius": 2.5,
+      "axis": [
+       0,
+       0,
+       -1
+      ],
+      "loc": [
+       -45,
+       -28,
+       0
+      ],
+      "spanDeg": 360
+     }
+    },
+    {
+     "kind": "cylinder",
+     "orientation": "reversed",
+     "area": 207.345,
+     "center": [
+      35,
+      -20,
+      5.5
+     ],
+     "bbox": {
+      "xmin": 32,
+      "ymin": -23,
+      "zmin": 0,
+      "xmax": 38,
+      "ymax": -17,
+      "zmax": 11
+     },
+     "uSpan": 6.283,
+     "vSpan": 11,
+     "wires": 1,
+     "cylinder": {
+      "radius": 3,
+      "axis": [
+       0,
+       0,
+       1
+      ],
+      "loc": [
+       35,
+       -20,
+       14
+      ],
+      "spanDeg": 360
+     }
+    },
+    {
+     "kind": "plane",
+     "orientation": "forward",
+     "area": 50.265,
+     "center": [
+      0,
+      -28,
+      9
+     ],
+     "bbox": {
+      "xmin": -4,
+      "ymin": -32,
+      "zmin": 9,
+      "xmax": 4,
+      "ymax": -24,
+      "zmax": 9
+     },
+     "uSpan": 8,
+     "vSpan": 8,
+     "wires": 1,
+     "planeNormal": [
+      0,
+      0,
+      1
+     ],
+     "orientedNormalZ": 1
+    },
+    {
+     "kind": "plane",
+     "orientation": "forward",
+     "area": 84.823,
+     "center": [
+      35,
+      -20,
+      11
+     ],
+     "bbox": {
+      "xmin": 29,
+      "ymin": -26,
+      "zmin": 11,
+      "xmax": 41,
+      "ymax": -14,
+      "zmax": 11
+     },
+     "uSpan": 12,
+     "vSpan": 12,
+     "wires": 2,
+     "planeNormal": [
+      0,
+      0,
+      1
+     ],
+     "orientedNormalZ": 1
+    },
+    {
+     "kind": "plane",
+     "orientation": "forward",
+     "area": 1754,
+     "center": [
+      -14.515,
+      -0.498,
+      9
+     ],
+     "bbox": {
+      "xmin": -45,
+      "ymin": -20,
+      "zmin": 9,
+      "xmax": 15,
+      "ymax": 20,
+      "zmax": 9
+     },
+     "uSpan": 60,
+     "vSpan": 40,
+     "wires": 2,
+     "planeNormal": [
+      0,
+      0,
+      1
+     ],
+     "orientedNormalZ": 1
+    },
+    {
+     "kind": "plane",
+     "orientation": "forward",
+     "area": 303.84,
+     "center": [
+      10,
+      28,
+      8
+     ],
+     "bbox": {
+      "xmin": -0.942,
+      "ymin": 21.058,
+      "zmin": 8,
+      "xmax": 20.942,
+      "ymax": 34.942,
+      "zmax": 8
+     },
+     "uSpan": 25.917,
+     "vSpan": 23.447,
+     "wires": 1,
+     "planeNormal": [
+      0,
+      0,
+      1
+     ],
+     "orientedNormalZ": 1
+    },
+    {
+     "kind": "plane",
+     "orientation": "forward",
+     "area": 400,
+     "center": [
+      35,
+      15,
+      11
+     ],
+     "bbox": {
+      "xmin": 25,
+      "ymin": 5,
+      "zmin": 11,
+      "xmax": 45,
+      "ymax": 25,
+      "zmax": 11
+     },
+     "uSpan": 20,
+     "vSpan": 20,
+     "wires": 1,
+     "planeNormal": [
+      0,
+      0,
+      1
+     ],
+     "orientedNormalZ": 1
+    },
+    {
+     "kind": "plane",
+     "orientation": "reversed",
+     "area": 19.635,
+     "center": [
+      -45,
+      -28,
+      4
+     ],
+     "bbox": {
+      "xmin": -47.5,
+      "ymin": -30.5,
+      "zmin": 4,
+      "xmax": -42.5,
+      "ymax": -25.5,
+      "zmax": 4
+     },
+     "uSpan": 5,
+     "vSpan": 5,
+     "wires": 1,
+     "planeNormal": [
+      0,
+      0,
+      1
+     ],
+     "orientedNormalZ": -1
+    },
+    {
+     "kind": "plane",
+     "orientation": "reversed",
+     "area": 120,
+     "center": [
+      -15,
+      -10,
+      7
+     ],
+     "bbox": {
+      "xmin": -30,
+      "ymin": -10,
+      "zmin": 5,
+      "xmax": 0,
+      "ymax": -10,
+      "zmax": 9
+     },
+     "uSpan": 30,
+     "vSpan": 4,
+     "wires": 1,
+     "planeNormal": [
+      0,
+      -1,
+      0
+     ],
+     "orientedNormalZ": 0
+    },
+    {
+     "kind": "plane",
+     "orientation": "forward",
+     "area": 80,
+     "center": [
+      -30,
+      0,
+      7
+     ],
+     "bbox": {
+      "xmin": -30,
+      "ymin": -10,
+      "zmin": 5,
+      "xmax": -30,
+      "ymax": 10,
+      "zmax": 9
+     },
+     "uSpan": 20,
+     "vSpan": 4,
+     "wires": 1,
+     "planeNormal": [
+      1,
+      0,
+      0
+     ],
+     "orientedNormalZ": 0
+    },
+    {
+     "kind": "plane",
+     "orientation": "reversed",
+     "area": 80,
+     "center": [
+      0,
+      0,
+      7
+     ],
+     "bbox": {
+      "xmin": 0,
+      "ymin": -10,
+      "zmin": 5,
+      "xmax": 0,
+      "ymax": 10,
+      "zmax": 9
+     },
+     "uSpan": 20,
+     "vSpan": 4,
+     "wires": 1,
+     "planeNormal": [
+      1,
+      0,
+      0
+     ],
+     "orientedNormalZ": 0
+    },
+    {
+     "kind": "plane",
+     "orientation": "forward",
+     "area": 120,
+     "center": [
+      -15,
+      10,
+      7
+     ],
+     "bbox": {
+      "xmin": -30,
+      "ymin": 10,
+      "zmin": 5,
+      "xmax": 0,
+      "ymax": 10,
+      "zmax": 9
+     },
+     "uSpan": 30,
+     "vSpan": 4,
+     "wires": 1,
+     "planeNormal": [
+      0,
+      -1,
+      0
+     ],
+     "orientedNormalZ": 0
+    },
+    {
+     "kind": "plane",
+     "orientation": "forward",
+     "area": 600,
+     "center": [
+      -15,
+      0,
+      5
+     ],
+     "bbox": {
+      "xmin": -30,
+      "ymin": -10,
+      "zmin": 5,
+      "xmax": 0,
+      "ymax": 10,
+      "zmax": 5
+     },
+     "uSpan": 30,
+     "vSpan": 20,
+     "wires": 1,
+     "planeNormal": [
+      0,
+      0,
+      1
+     ],
+     "orientedNormalZ": 1
+    }
+   ]
+  },
+  "donut.step": {
+   "fileBytes": 9250,
+   "importMs": 132.965,
+   "shapeType": "solid",
+   "solids": 1,
+   "faces": 4,
+   "edges": 6,
+   "wires": 6,
+   "vertices": 4,
+   "bbox": {
+    "xmin": -50,
+    "ymin": -50,
+    "zmin": 0,
+    "xmax": 50,
+    "ymax": 50,
+    "zmax": 10
+   },
+   "volume": 50265.482,
+   "kindCount": {
+    "cylinder": 2,
+    "plane": 2
+   },
+   "planarZFaces": 2,
+   "cylZFaces": 2,
+   "otherFaces": 0,
+   "zLevels": [
+    0,
+    10
+   ],
+   "edgeKinds": {
+    "circle": 4,
+    "line": 2
+   },
+   "chain": {
+    "closed": false,
+    "maxGap": 10,
+    "n": 3
+   },
+   "splineSample": null,
+   "tessellateMs": 28.034,
+   "verts": 508,
+   "tris": 504,
+   "meshShapeMs": 1.594,
+   "meshShapeFaces": 4,
+   "containsPoint": {
+    "bboxCentreMidZ": false,
+    "bboxCentreNearBottom": false,
+    "bboxCentreNearTop": false,
+    "aboveTop": false,
+    "belowBottom": false,
+    "outsideXY": false
+   },
+   "faceClass": {
+    "centreUV": "out",
+    "outsideUV": "out",
+    "centreUVValue": [
+     0,
+     0
+    ]
+   },
+   "exportMs": 51.438,
+   "exportBytes": 9318,
+   "roundTrip": {
+    "faces2": 4,
+    "ok": true
+   },
+   "rotateX90": {
+    "ok": true,
+    "bbox": {
+     "ymin": -10,
+     "ymax": 0,
+     "zmin": -50,
+     "zmax": 50
+    }
+   },
+   "facesDetail": [
+    {
+     "kind": "cylinder",
+     "orientation": "forward",
+     "area": 3141.593,
+     "center": [
+      0,
+      0,
+      5
+     ],
+     "bbox": {
+      "xmin": -50,
+      "ymin": -50,
+      "zmin": 0,
+      "xmax": 50,
+      "ymax": 50,
+      "zmax": 10
+     },
+     "uSpan": 6.283,
+     "vSpan": 10,
+     "wires": 1,
+     "cylinder": {
+      "radius": 50,
+      "axis": [
+       0,
+       0,
+       1
+      ],
+      "loc": [
+       0,
+       0,
+       0
+      ],
+      "spanDeg": 360
+     }
+    },
+    {
+     "kind": "plane",
+     "orientation": "forward",
+     "area": 5026.548,
+     "center": [
+      0,
+      0,
+      10
+     ],
+     "bbox": {
+      "xmin": -50,
+      "ymin": -50,
+      "zmin": 10,
+      "xmax": 50,
+      "ymax": 50,
+      "zmax": 10
+     },
+     "uSpan": 100,
+     "vSpan": 100,
+     "wires": 2,
+     "planeNormal": [
+      0,
+      0,
+      1
+     ],
+     "orientedNormalZ": 1
+    },
+    {
+     "kind": "plane",
+     "orientation": "reversed",
+     "area": 5026.548,
+     "center": [
+      0,
+      0,
+      0
+     ],
+     "bbox": {
+      "xmin": -50,
+      "ymin": -50,
+      "zmin": 0,
+      "xmax": 50,
+      "ymax": 50,
+      "zmax": 0
+     },
+     "uSpan": 100,
+     "vSpan": 100,
+     "wires": 2,
+     "planeNormal": [
+      0,
+      0,
+      1
+     ],
+     "orientedNormalZ": -1
+    },
+    {
+     "kind": "cylinder",
+     "orientation": "reversed",
+     "area": 1884.956,
+     "center": [
+      0,
+      0,
+      5
+     ],
+     "bbox": {
+      "xmin": -30,
+      "ymin": -30,
+      "zmin": 0,
+      "xmax": 30,
+      "ymax": 30,
+      "zmax": 10
+     },
+     "uSpan": 6.283,
+     "vSpan": 10,
+     "wires": 1,
+     "cylinder": {
+      "radius": 30,
+      "axis": [
+       0,
+       0,
+       1
+      ],
+      "loc": [
+       0,
+       0,
+       0
+      ],
+      "spanDeg": 360
+     }
+    }
+   ]
+  }
+ }
+}

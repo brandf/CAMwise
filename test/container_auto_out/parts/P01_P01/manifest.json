@@ -1,0 +1,170 @@
+{
+  "source_step": "test/container_auto_out/parts/P01_P01.step",
+  "units": "mm",
+  "material": null,
+  "suggested_material": {
+    "x": 100,
+    "y": 100,
+    "thickness": 12
+  },
+  "stock": {
+    "x_min": 20.0,
+    "y_min": 20.0,
+    "x_max": 120.0,
+    "y_max": 120.0,
+    "z_min": 0.0,
+    "z_max": 12.0,
+    "thickness": 12.0
+  },
+  "z_top": 12.0,
+  "cut_order": [
+    "drill",
+    "pocket",
+    "profile"
+  ],
+  "layers": [
+    {
+      "layer": "DRILL_D5.00_THRU",
+      "operation": "drill",
+      "start_depth": 0.0,
+      "cut_depth": 12.0,
+      "segment_count": 8,
+      "centres": [
+        [
+          28.0,
+          70.0
+        ],
+        [
+          40.3,
+          40.3
+        ],
+        [
+          40.3,
+          99.7
+        ],
+        [
+          70.0,
+          28.0
+        ],
+        [
+          70.0,
+          112.0
+        ],
+        [
+          99.7,
+          40.3
+        ],
+        [
+          99.7,
+          99.7
+        ],
+        [
+          112.0,
+          70.0
+        ]
+      ],
+      "diameter": 5.0,
+      "est": {
+        "hole_count": 8,
+        "hole_dia_mm": 5.0,
+        "depth_mm": 12.0
+      }
+    },
+    {
+      "layer": "POCKET_D6.00",
+      "operation": "pocket",
+      "start_depth": 0.0,
+      "cut_depth": 6.0,
+      "segment_count": 1,
+      "floor_z": 6.0,
+      "depth_total": 6.0,
+      "est": {
+        "area_mm2": 2700.0,
+        "min_width_mm": 60.0,
+        "depth_mm": 6.0,
+        "perimeter_mm": 188.496,
+        "corner_radius_mm": 30.0
+      }
+    },
+    {
+      "layer": "PROFILE_THRU",
+      "operation": "profile",
+      "start_depth": 0.0,
+      "cut_depth": 12.0,
+      "segment_count": 1,
+      "est": {
+        "perimeter_mm": 314.159,
+        "depth_mm": 12.0
+      }
+    }
+  ],
+  "holes": [
+    {
+      "cx": 28.0,
+      "cy": 70.0,
+      "dia": 5.0,
+      "z0": 0.0,
+      "z1": 12.0,
+      "kind": "thru"
+    },
+    {
+      "cx": 40.3,
+      "cy": 40.3,
+      "dia": 5.0,
+      "z0": 0.0,
+      "z1": 12.0,
+      "kind": "thru"
+    },
+    {
+      "cx": 40.3,
+      "cy": 99.7,
+      "dia": 5.0,
+      "z0": 0.0,
+      "z1": 12.0,
+      "kind": "thru"
+    },
+    {
+      "cx": 70.0,
+      "cy": 28.0,
+      "dia": 5.0,
+      "z0": 0.0,
+      "z1": 12.0,
+      "kind": "thru"
+    },
+    {
+      "cx": 70.0,
+      "cy": 112.0,
+      "dia": 5.0,
+      "z0": 0.0,
+      "z1": 12.0,
+      "kind": "thru"
+    },
+    {
+      "cx": 99.7,
+      "cy": 40.3,
+      "dia": 5.0,
+      "z0": 0.0,
+      "z1": 12.0,
+      "kind": "thru"
+    },
+    {
+      "cx": 99.7,
+      "cy": 99.7,
+      "dia": 5.0,
+      "z0": 0.0,
+      "z1": 12.0,
+      "kind": "thru"
+    },
+    {
+      "cx": 112.0,
+      "cy": 70.0,
+      "dia": 5.0,
+      "z0": 0.0,
+      "z1": 12.0,
+      "kind": "thru"
+    }
+  ],
+  "pocket_count": 1,
+  "post_process": [],
+  "flags": []
+}

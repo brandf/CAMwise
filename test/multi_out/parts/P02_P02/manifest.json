@@ -1,0 +1,72 @@
+{
+  "source_step": "test/multi_out/parts/P02_P02.step",
+  "units": "mm",
+  "material": null,
+  "suggested_material": {
+    "x": 60,
+    "y": 40,
+    "thickness": 8
+  },
+  "stock": {
+    "x_min": 94.525,
+    "y_min": 20.0,
+    "x_max": 154.525,
+    "y_max": 60.0,
+    "z_min": 0.0,
+    "z_max": 8.0,
+    "thickness": 8.0
+  },
+  "z_top": 8.0,
+  "cut_order": [
+    "drill",
+    "pocket",
+    "profile"
+  ],
+  "layers": [
+    {
+      "layer": "DRILL_D8.00_THRU",
+      "operation": "drill",
+      "start_depth": 0.0,
+      "cut_depth": 8.0,
+      "segment_count": 1,
+      "centres": [
+        [
+          144.53,
+          40.0
+        ]
+      ],
+      "diameter": 8.0,
+      "est": {
+        "hole_count": 1,
+        "hole_dia_mm": 8.0,
+        "depth_mm": 8.0
+      }
+    },
+    {
+      "layer": "PROFILE_THRU",
+      "operation": "profile",
+      "start_depth": 0.0,
+      "cut_depth": 8.0,
+      "segment_count": 4,
+      "est": {
+        "perimeter_mm": 200.0,
+        "depth_mm": 8.0
+      }
+    }
+  ],
+  "holes": [
+    {
+      "cx": 144.53,
+      "cy": 40.0,
+      "dia": 8.0,
+      "z0": 0.0,
+      "z1": 8.0,
+      "kind": "thru"
+    }
+  ],
+  "pocket_count": 0,
+  "post_process": [],
+  "flags": [
+    "POCKET NOT FROM TOP (cavity opens downward): floor Z 3.00, depth 3.00 from the bottom face \u2014 no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing"
+  ]
+}

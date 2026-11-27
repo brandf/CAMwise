@@ -1,0 +1,70 @@
+{
+  "source_step": "test/eight_parts_bra20_out/parts/P05_P05.step",
+  "units": "mm",
+  "material": null,
+  "suggested_material": {
+    "x": 40,
+    "y": 40,
+    "thickness": 6
+  },
+  "stock": {
+    "x_min": 330.8,
+    "y_min": 20.0,
+    "x_max": 370.8,
+    "y_max": 60.0,
+    "z_min": 0.0,
+    "z_max": 6.0,
+    "thickness": 6.0
+  },
+  "z_top": 6.0,
+  "cut_order": [
+    "drill",
+    "pocket",
+    "profile"
+  ],
+  "layers": [
+    {
+      "layer": "DRILL_D12.00_THRU",
+      "operation": "drill",
+      "start_depth": 0.0,
+      "cut_depth": 6.0,
+      "segment_count": 1,
+      "centres": [
+        [
+          350.8,
+          40.0
+        ]
+      ],
+      "diameter": 12.0,
+      "est": {
+        "hole_count": 1,
+        "hole_dia_mm": 12.0,
+        "depth_mm": 6.0
+      }
+    },
+    {
+      "layer": "PROFILE_THRU",
+      "operation": "profile",
+      "start_depth": 0.0,
+      "cut_depth": 6.0,
+      "segment_count": 1,
+      "est": {
+        "perimeter_mm": 125.664,
+        "depth_mm": 6.0
+      }
+    }
+  ],
+  "holes": [
+    {
+      "cx": 350.8,
+      "cy": 40.0,
+      "dia": 12.0,
+      "z0": 0.0,
+      "z1": 6.0,
+      "kind": "thru"
+    }
+  ],
+  "pocket_count": 0,
+  "post_process": [],
+  "flags": []
+}
