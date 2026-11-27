@@ -179,6 +179,79 @@ def blank_step(data: bytes):
     return "\n".join(lines).encode()
 
 
+def blank_nc(data: bytes):
+    """Blank the G-code header's job line: the .nc header embeds
+    the job dir's basename (`(Job: container — plan A, ...)`), so
+    two runs into differently-named dirs differ in exactly that
+    line. It is an output-path value (§12.1), blanked before the
+    byte compare."""
+    lines = data.decode("utf-8", "replace").splitlines()
+    lines = [re.sub(r"^\(Job:.*$", "(Job: <job>)", ln) for ln in lines]
+    return "\n".join(lines).encode()
+
+
+def nc_post(name, basename):
+    """The post a .nc file belongs to: `gcode/<basename>-<post>.nc`
+    -> <post>. Falls back to the file name when the prefix does not
+    match (a job dir whose name is not the file prefix)."""
+    base = Path(name).name
+    prefix = basename + "-"
+    if base.startswith(prefix) and base.endswith(".nc"):
+        return base[len(prefix):-3]
+    return base
+
+
+def norm_output_refs(job, basename):
+    """Normalise the file references inside job.json so two runs into
+    differently-named dirs compare:
+      - `gcode` section: rewrite `gcode/<basename>-<post>` to
+        `gcode/<post>` and drop the sha256 (the .nc content is
+        asserted by the per-file compare, which blanks the Job
+        header; the sha covers the unblanked header and cannot
+        match across job names).
+      - `outputs` manifest: drop the sha256 from every entry and
+        rewrite .nc file names by post. The sha is a raw-byte hash,
+        and several outputs are non-deterministic at the byte level
+        (DXF header timestamps/GUIDs, STEP FILE_NAME time, a part
+        manifest.json that embeds its DXF's sha) — so the sha cannot
+        match run to run. `outputs` is then the file inventory;
+        every file's content is asserted by the per-file compares
+        (DXF by signature, STEP modulo FILE_NAME time, JSON modulo
+        run fields, .nc by post, .txt/.md modulo timestamps/paths).
+    """
+    job = dict(job)
+    gcode = job.get("gcode")
+    if isinstance(gcode, list):
+        out = []
+        for e in gcode:
+            if isinstance(e, dict) and isinstance(e.get("file"), str):
+                f = e["file"]
+                prefix = f"gcode/{basename}-"
+                if f.startswith(prefix) and f.endswith(".nc"):
+                    ee = {k: v for k, v in e.items() if k != "sha256"}
+                    ee["file"] = "gcode/" + f[len(prefix):]
+                    out.append(ee)
+                    continue
+            out.append(e)
+        job["gcode"] = out
+    outputs = job.get("outputs")
+    if isinstance(outputs, list):
+        out = []
+        for e in outputs:
+            if not isinstance(e, dict):
+                out.append(e)
+                continue
+            ee = {k: v for k, v in e.items() if k != "sha256"}
+            f = ee.get("file")
+            if isinstance(f, str):
+                prefix = f"gcode/{basename}-"
+                if f.startswith(prefix) and f.endswith(".nc"):
+                    ee["file"] = "gcode/" + f[len(prefix):]
+            out.append(ee)
+        job["outputs"] = out
+    return job
+
+
 def compare_files(ref_dir, cand_dir, scope="full"):
     """Per-file comparison by kind; returns (failures, skips).
 
@@ -196,6 +269,33 @@ def compare_files(ref_dir, cand_dir, scope="full"):
     skip_names = {"job.json", "manifest.json"}
     if scope == "plan":
         skip_names |= {"report.md", "sim/delta.bin"}
+    # .nc files are compared BY POST, not by relative path: the file
+    # name embeds the job dir basename (`container-masso-mm.nc` vs
+    # `b-masso-mm.nc`), so same-post files in differently-named dirs
+    # would never meet in the path-keyed loop below. Pair them by
+    # post, blank the Job header line, and compare bytes.
+    nc_names = {n for n in (ref_files | cand_files)
+                if Path(n).suffix.lower() == ".nc"}
+    ref_nc = {nc_post(n, ref_dir.name): n for n in nc_names
+              if n in ref_files}
+    cand_nc = {nc_post(n, cand_dir.name): n for n in nc_names
+               if n in cand_files}
+    for post in sorted(set(ref_nc) | set(cand_nc)):
+        if post not in ref_nc:
+            check(f"file:gcode/{post}.nc", "G-code byte-identical",
+                  "fail", "only in candidate")
+            continue
+        if post not in cand_nc:
+            check(f"file:gcode/{post}.nc", "G-code byte-identical",
+                  "fail", "only in reference")
+            continue
+        rb = blank_nc((ref_dir / ref_nc[post]).read_bytes())
+        cb = blank_nc((cand_dir / cand_nc[post]).read_bytes())
+        check(f"file:gcode/{post}.nc",
+              "G-code byte-identical modulo (Job:) header",
+              "pass" if rb == cb else "fail",
+              "identical" if rb == cb else "blanked bytes differ")
+    skip_names |= nc_names
     for name in sorted(ref_files | cand_files):
         if name in skip_names:
             if scope == "plan" and name not in {"job.json",
@@ -320,6 +420,11 @@ def main():
                      ("machine_profile", "post_processor")):
             rj = _without(rj, keys)
             cj = _without(cj, keys)
+    # File references inside job.json name the job dir; normalise
+    # them by post / to the file inventory (see norm_output_refs)
+    # so runs into differently-named dirs compare.
+    rj = norm_output_refs(rj, ref_dir.name)
+    cj = norm_output_refs(cj, cand_dir.name)
     # Split out the tolerance-governed subtrees, compare the rest
     # exactly, then compare those subtrees with the tolerance.
     tol_paths = [("tool_plan",), ("toolpaths", "motion_time_s")]
