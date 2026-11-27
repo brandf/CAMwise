@@ -160,12 +160,186 @@
  *     decimal — the same formatting as `mldxf plan_summary`.
  */
 
+import type {
+  GcodeStamp,
+  Job,
+  JobOutput,
+  Plan,
+  PlanTool,
+  PlacedClamp,
+  ToolPlan,
+  ToolpathOperation,
+  ToolpathSet,
+  ToolpathSkipped,
+  ToolpathStats,
+  Workholding,
+  WorkholdingBalance,
+  WorkholdingForceCheck,
+} from "../../lib/model/index.ts";
+import type { JobPrepTab, UiMachine } from "./ui-types.ts";
+
+/** The API error object { error, message } carried in state. */
+interface ApiError {
+  error: string;
+  message: string;
+}
+
+/** The plan options a run is started with (the form's shape). */
+interface PlanOptions {
+  material?: string;
+  plan?: string;
+  mode?: string;
+  only?: string;
+  min_tool?: number;
+  auto?: boolean;
+}
+
+/** One tool in a plan as the wire carries it: the lib PlanTool
+ * plus the inventory annotation the API adds (`owned` — absent
+ * on v1 / pre-inventory jobs). */
+interface UiPlanTool extends PlanTool {
+  owned?: boolean;
+}
+
+/** One candidate plan as the wire carries it: the lib Plan plus
+ * the derived total the API records (`total_seconds`) and the
+ * inventory-annotated tools. */
+interface UiPlan extends Omit<Plan, "tools"> {
+  total_seconds?: number;
+  tools?: UiPlanTool[];
+}
+
+/** The tool plan as the wire carries it: the lib ToolPlan, but
+ * a job may carry {} (no plan) and its plans carry UiPlan. */
+interface UiToolPlan extends Omit<ToolPlan, "plans" | "chosen" | "error"> {
+  chosen?: string;
+  error?: string | null;
+  plans?: UiPlan[];
+}
+
+/** One toolpath operation as the wire carries it: the lib
+ * ToolpathOperation plus the pass the generator records (kind +
+ * stepdown index), which the lib type omits. */
+interface UiToolpathOperation extends ToolpathOperation {
+  pass?: { kind?: string; stepdown_index?: number };
+}
+
+/** One skipped loop as the wire carries it: the lib
+ * ToolpathSkipped plus the loop index and detail the generator
+ * records, which the lib type omits. */
+interface UiToolpathSkipped extends ToolpathSkipped {
+  loop?: number;
+  detail?: string;
+}
+
+/** The toolpaths section as the wire carries it: the lib
+ * ToolpathSet with the wire's operation / skipped shapes. */
+interface UiToolpathSet extends Omit<ToolpathSet, "operations" | "skipped"> {
+  operations?: UiToolpathOperation[];
+  skipped?: UiToolpathSkipped[];
+}
+
+/** The workholding section as the wire carries it: the lib
+ * Workholding, but the balance may be absent, the force model
+ * may be partial, and older jobs carry `summary` / `positions`
+ * / `restraint` instead of the current shapes. */
+interface UiWorkholding extends Omit<Workholding, "clamps" | "balance" | "force_model"> {
+  summary?: string;
+  positions?: PlacedClamp[];
+  clamps?: PlacedClamp[];
+  balance?: WorkholdingBalance | null;
+  force_model?: Partial<Workholding["force_model"]>;
+  restraint?: { note?: string } | null;
+}
+
+/** The job as the API returns it — looser than the lib Job: v1
+ * jobs carry no job_version, check-mode jobs carry `command` /
+ * `totals`, the tool plan may be {}, workholding may be a
+ * string, and the toolpaths / machine / outputs shapes carry
+ * the wire extras above. Every field is optional: the tab
+ * renders what the job carries and says so when it does not. */
+interface UiJob extends Omit<Partial<Job>, "job_version" | "tool_plan" | "toolpaths" | "workholding" | "machine_profile" | "outputs" | "gcode"> {
+  job_version?: number | null;
+  command?: string;
+  mode?: string;
+  totals?: { layers?: number; holes?: number; pockets?: number; flags?: number };
+  post_process?: { method?: string; feature?: string; params?: string; step?: string }[];
+  tool_plan?: UiToolPlan;
+  toolpaths?: UiToolpathSet | null;
+  workholding?: UiWorkholding | string | null;
+  machine_profile?: UiMachine | null;
+  outputs?: (JobOutput | string)[];
+  gcode?: GcodeStamp[];
+}
+
+/** One in-flight run being followed (SSE or poll). */
+interface CurrentRun {
+  jobId: string;
+  sse: EventSource | null;
+  pollTimer: ReturnType<typeof setInterval> | null;
+}
+
+/** The tab's module state (see the `state` literal). */
+interface JobPrepState {
+  rootEl: HTMLElement | null;
+  jobId: string | null;
+  loadSeq: number;
+  status: string | null;
+  cancelled: boolean;
+  job: UiJob | null;
+  jobError: ApiError | null;
+  progress: string[];
+  sseFailed: boolean;
+  lastError: ApiError | null;
+  guidesError: ApiError | null;
+  toolpathsError: ApiError | null;
+  gcodeError: ApiError | null;
+  selectedFile: File | null;
+  lastOptions: PlanOptions | null;
+  lastStepPath: string;
+  currentRun: CurrentRun | null;
+  runStarted: boolean;
+  runStartedAt: number | null;
+  stageDoneAt: Record<string, number>;
+  finishedAt: number | null;
+  elapsedTimer: ReturnType<typeof setInterval> | null;
+  formExpanded: boolean;
+  scrollToResult: boolean;
+  pendingScrollTo: string | null;
+  restoreAttempted: boolean;
+  subTab: string;
+  view3dWrap: HTMLElement | null;
+  view3dJobId: string | null;
+}
+
+/** One pipeline stage's state (see stageStates). */
+interface StageState {
+  key: string;
+  label: string;
+  n: number;
+  state: string;
+}
+
+/** One plan card (see buildPlans). */
+interface PlanCard {
+  plan: UiPlan;
+  chosen: boolean;
+  node: HTMLElement;
+}
+
+/** The options loadJob / openJob accept (see openJob). */
+interface LoadOptions {
+  silent?: boolean;
+  subTab?: string;
+  scrollTo?: string;
+}
+
 (function () {
   'use strict';
 
   // ---------------------------------------------------------------- helpers
 
-  function esc(s) {
+  function esc(s: unknown): string {
     return String(s == null ? '' : s)
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
@@ -173,7 +347,13 @@
       .replace(/"/g, '&quot;');
   }
 
-  function el(tag, cls, html) {
+  // The tag is a literal at every call site, so the generic keeps
+  // the precise element type (a 'button' el has .type/.disabled).
+  function el<K extends keyof HTMLElementTagNameMap>(
+    tag: K,
+    cls: string | { class?: string; text?: string } | null,
+    html?: string | (string | Node)[] | null,
+  ): HTMLElementTagNameMap[K] {
     var n = document.createElement(tag);
     if (cls) {
       if (typeof cls === 'string') n.className = cls;
@@ -196,7 +376,7 @@
     return n;
   }
 
-  function textEl(tag, cls, s) {
+  function textEl(tag: string, cls: string, s: unknown): HTMLElement {
     var n = document.createElement(tag);
     if (cls) n.className = cls;
     n.textContent = s == null ? '' : String(s);
@@ -204,17 +384,17 @@
   }
 
   /** Minutes, one decimal — the CLI's plan_summary formatting. */
-  function minutes(seconds) {
+  function minutes(seconds: unknown): string {
     if (typeof seconds !== 'number' || !isFinite(seconds)) return '?';
     return (seconds / 60).toFixed(1);
   }
 
-  function mm(v) {
+  function mm(v: unknown): string {
     if (typeof v !== 'number' || !isFinite(v)) return '?';
     return String(Math.round(v * 100) / 100);
   }
 
-  function toolLabel(t) {
+  function toolLabel(t: UiPlanTool): string {
     return t.name || t.id || '?';
   }
 
@@ -225,7 +405,7 @@
    * segment; the diameter comes from the tool id's trailing
    * number (EM3.17, D2.25). Without one, the layer's own tail is
    * humanised the way the 3D view's layer rows do it. */
-  function humanOpLabel(op) {
+  function humanOpLabel(op: UiToolpathOperation): string {
     var layer = op.layer || '';
     var part = layer.split('_')[0] || '';
     var opName = op.operation || '';
@@ -244,14 +424,14 @@
   }
 
   /** File name only — never an absolute server path in the UI. */
-  function basename(p) {
+  function basename(p: unknown): string {
     var s = String(p == null ? '' : p);
     var parts = s.split(/[\\/]/);
     return parts[parts.length - 1] || s;
   }
 
   /** "12.4 KB" — for download sizes. */
-  function formatBytes(n) {
+  function formatBytes(n: unknown): string {
     if (typeof n !== 'number' || !isFinite(n) || n < 0) return '';
     if (n < 1024) return n + ' B';
     var units = ['KB', 'MB', 'GB'];
@@ -263,7 +443,7 @@
   /** Raw OCC enum names ("GeomAbs_SurfaceType.GeomAbs_BSplineSurface")
    * become human words ("B-spline surface"). Display transform only —
    * the flag data underneath is untouched. */
-  var SURFACE_WORDS = {
+  var SURFACE_WORDS: Record<string, string> = {
     BSplineSurface: 'B-spline surface', BSplineCurve: 'B-spline curve',
     BezierSurface: 'Bézier surface', BezierCurve: 'Bézier curve',
     Plane: 'flat plane', Cylinder: 'cylinder', Cone: 'cone',
@@ -271,7 +451,7 @@
     Line: 'straight line', SurfaceOfRevolution: 'surface of revolution',
     SurfaceOfExtrusion: 'extruded surface', OffsetSurface: 'offset surface',
   };
-  function humanizeFlagText(s) {
+  function humanizeFlagText(s: unknown): string {
     var out = String(s == null ? '' : s).replace(
       /GeomAbs_(?:SurfaceType|CurveType)\.GeomAbs_([A-Za-z0-9_]+)|GeomAbs_([A-Za-z0-9_]+)/g,
       function (m, named, bare, offset, str) {
@@ -300,18 +480,18 @@
    * the words after the colon, ALL-CAPS words lowercased (a lone
    * letter like Z stays capital). The detail is the rest after
    * the " — ". */
-  function normalCase(s) {
+  function normalCase(s: unknown): string {
     var lower = String(s == null ? '' : s).toLowerCase();
     var titled = lower.charAt(0).toUpperCase() + lower.slice(1);
     return titled.replace(/\bz\b/g, 'Z');
   }
-  function flagTitle(text) {
+  function flagTitle(text: unknown): string {
     var first = String(text == null ? '' : text).split(' — ')[0];
     var colon = first.indexOf(': ');
     if (colon !== -1) first = first.slice(colon + 2);
     return normalCase(first);
   }
-  function flagDetail(text) {
+  function flagDetail(text: unknown): string {
     var parts = String(text == null ? '' : text).split(' — ');
     if (parts.length < 2) return '';
     return parts.slice(1).join(' — ');
@@ -328,11 +508,11 @@
    * shared dia 2.25 and Z range) and replaces only the numbers
    * that differ with "…". Display transform only — the flag data
    * underneath is untouched. */
-  function groupNearIdenticalFlags(items) {
-    function tokens(s) {
+  function groupNearIdenticalFlags(items: string[]): { text: string; count: number; variants: string[] | null }[] {
+    function tokens(s: string): string[] {
       return String(s).split(/(\d+\.?\d*)/g);
     }
-    var groups = [];
+    var groups: { key: string; items: string[] }[] = [];
     items.forEach(function (text) {
       var t = tokens(text);
       // The key is the non-number segments in order: identical
@@ -360,7 +540,7 @@
   }
 
   /** Split a flag into its part (leading "[PART] ") and its text. */
-  function parseFlag(flag) {
+  function parseFlag(flag: unknown): { part: string | null; text: string } {
     var f = String(flag == null ? '' : flag);
     var m = /^\[([^\]]+)\]\s+/.exec(f);
     if (m) return { part: m[1], text: f.slice(m[0].length) };
@@ -371,7 +551,7 @@
    * must-read when something was not cut, needs a decision, needs
    * hand work after the cut, or changes the setup. */
   var MUST_READ_RE = /POST-PROCESS|POCKET ISLAND|HOLE NOT FROM TOP|NO PLAN|AMBIGUOUS|NON-PRISMATIC|TOOL PLAN|REGISTRATION PINS|DECISION NEEDED|ERROR|DOES NOT FIT|FAILED/i;
-  function flagSeverity(text) {
+  function flagSeverity(text: string): "must" | "info" {
     return MUST_READ_RE.test(text) ? 'must' : 'info';
   }
 
@@ -379,13 +559,13 @@
    * then unknown (no `owned` field). Stable otherwise, by tool
    * number — the display order never hides the cut order, which
    * stays visible as the tool number on every row. */
-  function ownedRank(t) {
+  function ownedRank(t: UiPlanTool): number {
     if (t.owned === true) return 0;
     if (t.owned === false) return 1;
     return 2;
   }
 
-  function displayTools(tools) {
+  function displayTools(tools: UiPlanTool[] | undefined): UiPlanTool[] {
     return (tools || []).slice().sort(function (a, b) {
       var d = ownedRank(a) - ownedRank(b);
       if (d) return d;
@@ -394,7 +574,7 @@
   }
 
   /** "Nov 24, 1:19 AM" — never a raw ISO timestamp. */
-  function humanDate(iso) {
+  function humanDate(iso: string | null | undefined): string {
     if (!iso) return '—';
     var d = new Date(iso);
     if (isNaN(d.getTime())) return String(iso);
@@ -406,7 +586,7 @@
 
   /** The job's readable name: the STEP stem slug in the id
    * ("20261124-011624-real-container" -> "real-container"). */
-  function jobStem(id) {
+  function jobStem(id: string | null | undefined): string {
     var s = String(id || '');
     var m = /^\d{8}-\d{6}-(.+)$/.exec(s);
     return m ? m[1] : (s || 'job');
@@ -420,10 +600,10 @@
    * the form falls back to its defaults for them. A job with no
    * recorded options (v1, or a hand-built job.json) returns null
    * — the caller keeps whatever options it already had. */
-  function jobOptions(job) {
+  function jobOptions(job: UiJob): PlanOptions | null {
     var flags = job && job.config_snapshot && job.config_snapshot.cli_flags;
     if (!flags || typeof flags !== 'object') return null;
-    var opts = {};
+    var opts: PlanOptions = {};
     if (typeof flags.material === 'string' && flags.material) opts.material = flags.material;
     if (typeof flags.plan === 'string' && flags.plan) opts.plan = flags.plan;
     if (typeof flags.mode === 'string' && flags.mode) opts.mode = flags.mode;
@@ -440,12 +620,12 @@
    * … — Round over the outer edge …" -> method Router table,
    * feature "sculpted surface …", action "Round over …". Display
    * transform only — the step data underneath is untouched. */
-  var POST_METHOD_WORDS = {
+  var POST_METHOD_WORDS: Record<string, string> = {
     router_table: 'Router table', hand_router: 'Hand router',
     drill_press: 'Drill press', cnc_3d: '3D CNC',
     decision_needed: 'Decision needed',
   };
-  function parsePostStep(text) {
+  function parsePostStep(text: string): { method: string | null; methodLabel: string | null; feature: string; action: string } {
     var s = humanizeFlagText(text);
     var method = null;
     var m = /\[([a-z_]+)\]/.exec(s);
@@ -470,9 +650,9 @@
    * output only. One entry per distinct action: the same step
    * needed by several parts is listed once, with the parts it
    * applies to. Returns [{text, parts[]}] in first-seen order. */
-  function postProcessStepsGrouped(job) {
-    var groups = [];
-    function add(text, part) {
+  function postProcessStepsGrouped(job: UiJob): { text: string; parts: string[] }[] {
+    var groups: { text: string; parts: string[] }[] = [];
+    function add(text: string, part: string | null): void {
       for (var i = 0; i < groups.length; i++) {
         if (groups[i].text === text) {
           if (part && groups[i].parts.indexOf(part) === -1) groups[i].parts.push(part);
@@ -513,11 +693,13 @@
    * { dxf, manifestTxt, reportMd, manifestJson } filenames (or
    * null when the job does not carry that file). The server serves
    * exactly these names — the UI never invents a download. */
-  function downloadNames(job) {
-    var names = { dxf: null, manifestTxt: null, reportMd: null, manifestJson: null };
+  function downloadNames(job: UiJob): { dxf: string | null; manifestTxt: string | null; reportMd: string | null; manifestJson: string | null } {
+    var names: { dxf: string | null; manifestTxt: string | null; reportMd: string | null; manifestJson: string | null } =
+      { dxf: null, manifestTxt: null, reportMd: null, manifestJson: null };
     var outs = job.outputs || [];
     for (var i = 0; i < outs.length; i++) {
-      var f = typeof outs[i] === 'string' ? outs[i] : (outs[i] && outs[i].file);
+      var out = outs[i];
+      var f = typeof out === 'string' ? out : (out && out.file);
       if (!f || f.indexOf('/') !== -1) continue; // top-level files only
       if (/\.dxf$/i.test(f)) names.dxf = f;
       else if (f === 'manifest.txt') names.manifestTxt = f;
@@ -526,7 +708,8 @@
     }
     if (!names.dxf && job.source_step) {
       // v1 job (no outputs list): the DXF is named after the STEP stem.
-      var stem = String(job.source_step).split(/[\\/]/).pop().replace(/\.step$/i, '');
+      // split() always returns at least one element, so pop() is never undefined here.
+      var stem = String(job.source_step).split(/[\\/]/).pop()!.replace(/\.step$/i, '');
       if (stem) names.dxf = stem + '.dxf';
     }
     if (!names.manifestTxt) names.manifestTxt = 'manifest.txt';
@@ -538,7 +721,7 @@
 
   // Module-level: survives the shell re-calling render(el) when the
   // tab is re-selected, so an in-flight run is not lost.
-  var state = {
+  var state: JobPrepState = {
     rootEl: null,
     jobId: null,
     loadSeq: 0, // increments per loadJob call — a load's late
@@ -605,7 +788,7 @@
    * sessionStorage was empty there. sessionStorage still wins
    * when both hold an id (same-session restore first). */
   var LAST_JOB_KEY = 'mldxf:lastJobId';
-  function rememberLastJob(jobId) {
+  function rememberLastJob(jobId: string): void {
     try { if (window.sessionStorage) sessionStorage.setItem(LAST_JOB_KEY, jobId); } catch (e) { /* storage unavailable; the tab still works */ }
     try { if (window.localStorage) localStorage.setItem(LAST_JOB_KEY, jobId); } catch (e) { /* storage unavailable; the tab still works */ }
   }
@@ -613,7 +796,7 @@
     try { if (window.sessionStorage) sessionStorage.removeItem(LAST_JOB_KEY); } catch (e) { /* ignore */ }
     try { if (window.localStorage) localStorage.removeItem(LAST_JOB_KEY); } catch (e) { /* ignore */ }
   }
-  function readLastJob() {
+  function readLastJob(): string | null {
     try {
       if (window.sessionStorage) {
         var s = sessionStorage.getItem(LAST_JOB_KEY);
@@ -640,7 +823,7 @@
 
   /** "0:42" / "12:05" from a start timestamp to an end timestamp
    * (default: now — live while running). */
-  function elapsedText(endAt) {
+  function elapsedText(endAt?: number): string {
     if (!state.runStartedAt) return '';
     var end = endAt || Date.now();
     var s = Math.max(0, Math.floor((end - state.runStartedAt) / 1000));
@@ -667,7 +850,7 @@
   }
 
   /** The latest stage stamp, or 0 when no stage was ever stamped. */
-  function lastStageDoneAt() {
+  function lastStageDoneAt(): number {
     var last = 0;
     for (var k in state.stageDoneAt) {
       if (state.stageDoneAt[k] > last) last = state.stageDoneAt[k];
@@ -676,14 +859,14 @@
   }
 
   /** "0:42" from a millisecond duration (stage elapsed times). */
-  function fmtDur(ms) {
+  function fmtDur(ms: number | null | undefined): string {
     if (ms == null || !isFinite(ms) || ms < 0) return '';
     var s = Math.floor(ms / 1000);
     var m = Math.floor(s / 60);
     return m + ':' + (s % 60 < 10 ? '0' : '') + (s % 60);
   }
 
-  function updateElapsed() {
+  function updateElapsed(): void {
     var root = state.rootEl;
     if (!root) return;
     var e = root.querySelector('[data-role="elapsed"]');
@@ -701,7 +884,7 @@
     if (stages) stages.innerHTML = stageItemsHtml();
   }
 
-  function stopFollowing() {
+  function stopFollowing(): void {
     var run = state.currentRun;
     if (!run) return;
     if (run.sse) { try { run.sse.close(); } catch (e) { /* already closed */ } }
@@ -712,14 +895,16 @@
 
   // ---------------------------------------------------------------- API
 
-  function apiErrorText(body, fallback) {
+  // The body is untyped API JSON (resp.json() is any); the
+  // fallback is the caller's message when the body carries none.
+  function apiErrorText(body: any, fallback?: string): string {
     if (body && body.error) {
       return body.error + (body.message ? ': ' + body.message : '');
     }
     return fallback || 'request failed';
   }
 
-  function postJson(path, body) {
+  function postJson(path: string, body: unknown): Promise<{ status: number; body: any }> {
     return fetch(path, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -731,7 +916,7 @@
     });
   }
 
-  function getJson(path) {
+  function getJson(path: string): Promise<{ status: number; body: any }> {
     return fetch(path).then(function (resp) {
       return resp.json().catch(function () { return {}; }).then(function (b) {
         return { status: resp.status, body: b };
@@ -746,21 +931,26 @@
    * placeholders — …", which reads as a leaked internal code.
    * The code stays in the error object (and in the banner's
    * data-error-code attribute) for anything machine-readable. */
-  function humanErrorText(err) {
+  function humanErrorText(err: ApiError | null): string {
     if (!err) return 'request failed';
     var msg = err.message ? String(err.message) : '';
+    // Declared outside the if below: the fallthrough return reads
+    // it, and a var declared only inside the if would be used
+    // before assignment when msg is empty (TS2454). It stays ''
+    // there, so the fallthrough still reads 'request failed'.
+    var code = '';
     if (msg) {
       // The message itself may already carry a "code: " prefix
       // (apiErrorText builds "error: message"): strip a leading
       // prefix that matches this error's own code.
-      var code = err.error ? String(err.error) : '';
+      code = err.error ? String(err.error) : '';
       if (code && msg.indexOf(code + ': ') === 0) msg = msg.slice(code.length + 2);
       return msg;
     }
     return code || 'request failed';
   }
 
-  function errorBanner(err) {
+  function errorBanner(err: ApiError | null): HTMLElement {
     var div = el('div', 'jp-error', '');
     div.setAttribute('role', 'alert');
     if (err && err.error) div.setAttribute('data-error-code', String(err.error));
@@ -772,12 +962,12 @@
 
   /** Read the plan options from the form (the §5.2 plan options).
    * Empty fields are omitted, so the server/CLI defaults apply. */
-  function readOptions(form) {
-    var q = function (name) {
-      var n = form.querySelector('[name="' + name + '"]');
+  function readOptions(form: HTMLFormElement): PlanOptions {
+    var q = function (name: string): string {
+      var n = form.querySelector<HTMLInputElement | HTMLSelectElement>('[name="' + name + '"]');
       return n ? n.value : '';
     };
-    var opts = {};
+    var opts: PlanOptions = {};
     var material = (q('material') || '').trim();
     if (material) opts.material = material;
     var plan = (q('plan') || '').trim();
@@ -788,14 +978,17 @@
     if (only) opts.only = only;
     var minTool = (q('min_tool') || '').trim();
     if (minTool !== '' && isFinite(Number(minTool))) opts.min_tool = Number(minTool);
-    var auto = form.querySelector('[name="auto"]');
+    var auto = form.querySelector<HTMLInputElement>('[name="auto"]');
     if (auto && auto.checked) opts.auto = true;
     return opts;
   }
 
-  function startRun(form, file) {
+  function startRun(form: HTMLFormElement, file: File | null): void {
     var opts = readOptions(form);
-    var diskPath = (form.querySelector('[name="step_path"]') || {}).value || '';
+    // The input is in the static form markup; a missing one reads
+    // as an empty path, the same as the old `|| {}` read.
+    var diskInput = form.querySelector<HTMLInputElement>('[name="step_path"]');
+    var diskPath = diskInput ? diskInput.value : '';
     diskPath = String(diskPath).trim();
     startRunWith(opts, file, diskPath);
   }
@@ -806,7 +999,7 @@
    * (round 10 — after a completed job, Run is the re-run action,
    * not a two-step "Run again, then Run" with the gating only
    * hinted at by a button label). */
-  function startRunWith(opts, file, diskPath) {
+  function startRunWith(opts: PlanOptions, file: File | null, diskPath: string): void {
     state.lastOptions = opts || {};
     state.lastStepPath = diskPath || '';
     state.lastError = null;
@@ -829,7 +1022,7 @@
           });
         });
     } else if (diskPath) {
-      var body = { step_path: diskPath };
+      var body: PlanOptions & { step_path: string } = { step_path: diskPath };
       if (opts.material) body.material = opts.material;
       if (opts.plan) body.plan = opts.plan;
       if (opts.mode) body.mode = opts.mode;
@@ -861,7 +1054,7 @@
   /** Deep-link the current job in the URL (m11): the job id rides
    * in #job= so a reload, a bookmark, or a pasted link re-opens
    * it. replaceState, never a navigation — the page does not reload. */
-  function deepLinkJob(jobId) {
+  function deepLinkJob(jobId: string): void {
     try {
       if (window.history && window.history.replaceState) {
         window.history.replaceState(null, '',
@@ -871,7 +1064,7 @@
     } catch (e) { /* history unavailable; the tab still works */ }
   }
 
-  function beginRun(jobId) {
+  function beginRun(jobId: string): void {
     stopFollowing();
     destroyView3d();
     state.jobId = jobId;
@@ -908,12 +1101,12 @@
    * after the `status` event, so the log is reset on each status
    * event and refilled by the replay — a reconnect never
    * duplicates lines. */
-  function followRun(jobId) {
+  function followRun(jobId: string): void {
     stopFollowing();
-    var run = { jobId: jobId, sse: null, pollTimer: null };
+    var run: CurrentRun = { jobId: jobId, sse: null, pollTimer: null };
     state.currentRun = run;
 
-    function onTerminal(status, job, error) {
+    function onTerminal(status: string, job: UiJob | null, error: ApiError | null): void {
       stopFollowing();
       state.status = status;
       // Freeze the elapsed readout at the moment the run ends.
@@ -937,7 +1130,7 @@
       }
     }
 
-    function startPolling() {
+    function startPolling(): void {
       if (state.sseFailed) return;
       state.sseFailed = true;
       if (run.pollTimer) return;
@@ -996,7 +1189,7 @@
     });
   }
 
-  function loadJob(jobId, opts) {
+  function loadJob(jobId: string, opts?: LoadOptions): void {
     var silent = !!(opts && opts.silent);
     // A load is identified by its sequence: a newer load (the user
     // opened another job, a run started, a refresh re-loaded) makes
@@ -1081,7 +1274,7 @@
       });
   }
 
-  function cancelRun() {
+  function cancelRun(): void {
     if (!state.jobId || state.status !== 'running') return;
     postJson('/api/jobs/' + encodeURIComponent(state.jobId) + '/cancel', {})
       .then(function (r) {
@@ -1103,7 +1296,7 @@
 
   // ---------------------------------------------------------------- rendering
 
-  function rerender() {
+  function rerender(): void {
     if (!isCurrentTab()) return;
     if (state.rootEl) renderInto(state.rootEl);
   }
@@ -1113,7 +1306,7 @@
    * shared #tab-main with this tab's content (round 9 — the same
    * unguarded pattern as the Jobs tab's loadList/loadJob). Without
    * a shell (the DOM harness loads this module standalone), render. */
-  function isCurrentTab() {
+  function isCurrentTab(): boolean {
     if (typeof window !== 'undefined' && window.App &&
         typeof window.App.isCurrentTab === 'function') {
       return window.App.isCurrentTab('job-prep');
@@ -1124,7 +1317,7 @@
   /** Re-render only the progress list + status line during a run,
    * so the form (and a file the user just picked) is not rebuilt
    * under them on every streamed line. */
-  function rerenderProgress() {
+  function rerenderProgress(): void {
     if (!isCurrentTab()) return;
     var root = state.rootEl;
     if (!root) return;
@@ -1142,7 +1335,7 @@
     }
     var stages = root.querySelector('[data-role="stage-list"]');
     if (stages) stages.innerHTML = stageItemsHtml();
-    var fill = root.querySelector('[data-role="progress-fill"]');
+    var fill = root.querySelector<HTMLElement>('[data-role="progress-fill"]');
     if (fill) fill.style.width = progressPct() + '%';
     var pct = root.querySelector('[data-role="progress-pct"]');
     if (pct) pct.textContent = progressPctText();
@@ -1163,8 +1356,8 @@
     { key: 'plans', label: 'Plans', re: /tool plan|profile tools|wrote .*\.dxf|parts: \d+.*layers:/i },
   ];
 
-  function stageStates() {
-    var done = {};
+  function stageStates(): StageState[] {
+    var done: Record<string, boolean> = {};
     state.progress.forEach(function (ln) {
       RUN_STAGES.forEach(function (s) { if (s.re.test(ln)) done[s.key] = true; });
     });
@@ -1176,7 +1369,7 @@
     RUN_STAGES.forEach(function (s) {
       if (done[s.key] && state.stageDoneAt[s.key] == null) state.stageDoneAt[s.key] = now;
     });
-    var current = null;
+    var current: string | null = null;
     if (state.status === 'running') {
       for (var i = 0; i < RUN_STAGES.length; i++) {
         if (!done[RUN_STAGES[i].key]) { current = RUN_STAGES[i].key; break; }
@@ -1194,7 +1387,7 @@
    * it took (its stamp minus the previous stage's stamp, or the run
    * start); the current stage shows its live elapsed, ticking on
    * the 1 s timer. A stage with no stamp yet shows nothing. */
-  function stageTimeText(states, i) {
+  function stageTimeText(states: StageState[], i: number): string {
     if (!state.runStartedAt) return '';
     var s = states[i];
     if (s.state === 'done') {
@@ -1215,7 +1408,7 @@
    * been running ("Orientation · 4:12 in stage"), read off the
    * streamed stage stamps — the same honest per-stage times the
    * stage pills show. Empty once the run is over. */
-  function currentStageHeadline() {
+  function currentStageHeadline(): string {
     if (state.status !== 'running') return '';
     var states = stageStates();
     for (var i = 0; i < states.length; i++) {
@@ -1227,7 +1420,7 @@
     return '';
   }
 
-  function stageItemsHtml() {
+  function stageItemsHtml(): string {
     var states = stageStates();
     return states.map(function (s, i) {
       var mark = s.state === 'done' ? '✓' : String(s.n);
@@ -1239,7 +1432,7 @@
     }).join('');
   }
 
-  function statusText() {
+  function statusText(): string {
     if (state.status === 'running') return 'Running…';
     if (state.status === 'complete') return 'Complete';
     if (state.status === 'failed') return 'Failed';
@@ -1249,7 +1442,7 @@
 
   /** Progress-bar fill: the share of the four pipeline stages done
    * (100% once the run is complete). */
-  function progressPct() {
+  function progressPct(): number {
     if (state.status === 'complete') return 100;
     var done = stageStates().filter(function (s) { return s.state === 'done'; }).length;
     return Math.round((done / RUN_STAGES.length) * 100);
@@ -1261,13 +1454,14 @@
    * ("stage 1 of 4"); once a stage is done the percent returns
    * ("25% of stages complete"). The bar fill stays the share
    * done — the stage headline already carries the live elapsed. */
-  function progressPctText() {
+  function progressPctText(): string {
     if (state.status === 'complete') return '100% of stages complete';
     var states = stageStates();
     var done = states.filter(function (s) { return s.state === 'done'; }).length;
     if (done === 0) {
-      var current = null;
-      states.forEach(function (s) { if (s.state === 'current') current = s; });
+      // At most one stage is 'current' (stageStates picks the first
+      // not-done one), so find reads the same stage the loop found.
+      var current = states.find(function (s) { return s.state === 'current'; });
       if (current) return 'stage ' + current.n + ' of ' + RUN_STAGES.length;
     }
     return progressPct() + '% of stages complete';
@@ -1277,13 +1471,13 @@
    * exist; "Run log — waiting for output…" until the first line
    * arrives (7) — "Run log (0 lines)" early in a run reads as a
    * finished empty log, not a run that has just started. */
-  function runLogSummaryText() {
+  function runLogSummaryText(): string {
     if (!state.progress.length) return 'Run log — waiting for output…';
     return 'Run log (' + state.progress.length +
       (state.progress.length === 1 ? ' line' : ' lines') + ')';
   }
 
-  function renderInto(root) {
+  function renderInto(root: HTMLElement): void {
     state.rootEl = root;
     root.innerHTML = '';
     root.appendChild(el('h2', 'jp-title', 'Job prep'));
@@ -1340,7 +1534,7 @@
     { id: 'downloads', label: 'Downloads' },
   ];
 
-  function buildSubTabs() {
+  function buildSubTabs(): HTMLElement {
     var nav = el('div', 'jp-subtabs', '');
     nav.setAttribute('role', 'tablist');
     nav.setAttribute('aria-label', 'Job prep stages');
@@ -1393,12 +1587,12 @@
    * module state and in the cached 3D view node, so it survives
    * the rebuild — switching tabs never re-runs or re-mounts
    * anything. */
-  function selectSubTab(id, focus) {
+  function selectSubTab(id: string, focus: boolean): void {
     if (state.subTab === id) return;
     captureFormInputs();
     state.subTab = id;
     rerender();
-    var btn = state.rootEl ? state.rootEl.querySelector('#jp-subtab-' + id) : null;
+    var btn = state.rootEl ? state.rootEl.querySelector<HTMLElement>('#jp-subtab-' + id) : null;
     if (btn) {
       // Round 14 (m2) — the selected stage's button scrolls into
       // view inside the horizontally scrolling sub-tab bar, so
@@ -1413,12 +1607,14 @@
    * (sub-tab switch, or any rerender that rebuilds the form): the
    * disk path and the plan options the user typed stay put. The
    * selected file already lives in state.selectedFile. */
-  function captureFormInputs() {
+  function captureFormInputs(): void {
     var root = state.rootEl;
     if (!root) return;
-    var form = root.querySelector('[data-role="run-form"]');
+    // The run form is a <form> (built by buildForm), so the
+    // query is typed as one; its step_path field is an <input>.
+    var form = root.querySelector<HTMLFormElement>('[data-role="run-form"]');
     if (!form) return;
-    var disk = form.querySelector('[name="step_path"]');
+    var disk = form.querySelector<HTMLInputElement>('[name="step_path"]');
     if (disk) state.lastStepPath = String(disk.value).trim();
     try { state.lastOptions = readOptions(form); } catch (e) { /* keep previous options */ }
   }
@@ -1428,7 +1624,7 @@
    * the 3D view mounts even while Preview is hidden, so its
    * state is live the moment the stage is shown, and the
    * harnesses can read any panel's DOM without driving the tabs. */
-  function panelShell(id) {
+  function panelShell(id: string): HTMLElement {
     var panel = el('div', 'jp-panel', '');
     panel.id = 'jp-panel-' + id;
     panel.setAttribute('data-role', 'jp-panel-' + id);
@@ -1438,14 +1634,14 @@
     return panel;
   }
 
-  function emptyPanel(text) {
+  function emptyPanel(text: string): HTMLElement {
     return textEl('p', 'jp-panel-empty', text);
   }
 
   /** Setup: the run form (or the completed run's summary bar) +
    * the progress block while a run is in flight + the run log
    * for a reopened job. */
-  function buildSetupPanel() {
+  function buildSetupPanel(): HTMLElement {
     var panel = panelShell('setup');
     panel.appendChild(buildForm());
     // The progress block appears only once a run has started —
@@ -1473,7 +1669,7 @@
   /** Plan: the job summary, the tool-plan selection, and the
    * flags to read before cutting. Check-mode jobs carry no tool
    * plan — the check summary is the plan stage for them. */
-  function buildPlanPanel() {
+  function buildPlanPanel(): HTMLElement {
     var panel = panelShell('plan');
     var job = state.job;
     if (!job) {
@@ -1484,7 +1680,7 @@
       panel.appendChild(buildCheckSummary(job));
       return panel;
     }
-    var toolPlan = job.tool_plan || {};
+    var toolPlan: UiToolPlan = job.tool_plan || {};
     var plans = toolPlan.plans || [];
     if (!plans.length) {
       panel.appendChild(el('div', 'jp-note',
@@ -1502,13 +1698,11 @@
    * stage: "Plan A · 7.0 min · 3 tools", the same numbers the Plan
    * stage shows for the chosen plan. Check-mode jobs carry no tool
    * plan and get no line. */
-  function previewPlanSummary(job) {
-    var toolPlan = job.tool_plan || {};
+  function previewPlanSummary(job: UiJob): HTMLElement | null {
+    var toolPlan: UiToolPlan = job.tool_plan || {};
     var plans = toolPlan.plans || [];
     if (!plans.length) return null;
-    var chosen = null;
-    plans.forEach(function (p) { if (p.id === toolPlan.chosen) chosen = p; });
-    if (!chosen) chosen = plans[0];
+    var chosen = plans.find(function (p) { return p.id === toolPlan.chosen; }) || plans[0];
     var line = textEl('p', 'jp-preview-plan',
       'Plan ' + (chosen.id || '?') + ' · ' + minutes(chosen.total_seconds) +
       ' min · ' + (chosen.tools ? chosen.tools.length : 0) + ' tools');
@@ -1518,7 +1712,7 @@
 
   /** Preview: the 2D layout preview, the workholding guides, and
    * the toolpaths section with the one 3D view + sim. */
-  function buildPreviewPanel() {
+  function buildPreviewPanel(): HTMLElement {
     var panel = panelShell('preview');
     var job = state.job;
     if (!job) {
@@ -1551,6 +1745,10 @@
     // (2D · 3D · Workholding · Toolpaths) jumps to each section.
     // The sections are all on this panel, so no stage switch is
     // needed — a click scrolls the section into view.
+    // Read here, before the nav callback below: it closes over
+    // `job` (a var), and the null-check narrowing does not survive
+    // into it.
+    var hasToolpaths = !!job.toolpaths;
     var nav = el('nav', 'jp-preview-nav', '');
     nav.setAttribute('aria-label', 'Preview sections');
     nav.setAttribute('data-role', 'preview-nav');
@@ -1559,8 +1757,8 @@
       { label: '3D view', target: 'jp-view3d', needsToolpaths: true },
       { label: 'Workholding', target: 'jp-preview-workholding' },
       { label: 'Toolpaths', target: 'jp-preview-toolpaths' },
-    ].forEach(function (s) {
-      if (s.needsToolpaths && !job.toolpaths) return;
+    ].forEach(function (s: { label: string; target: string; needsToolpaths?: boolean }) {
+      if (s.needsToolpaths && !hasToolpaths) return;
       var a = document.createElement('a');
       a.href = '#' + s.target;
       a.textContent = s.label;
@@ -1596,7 +1794,7 @@
 
   /** Downloads: the download links, the G-code posting, and the
    * post-processing steps. */
-  function buildDownloadsPanel() {
+  function buildDownloadsPanel(): HTMLElement {
     var panel = panelShell('downloads');
     var job = state.job;
     if (!job) {
@@ -1615,7 +1813,7 @@
    * no raw ISO timestamp, no job-version metadata here (that
    * lives in the About dialog). A v1 job is read-only — the tab
    * says so here, where every stage can see it. */
-  function buildResultHeader(job) {
+  function buildResultHeader(job: UiJob): HTMLElement {
     var sec = el('div', 'jp-result-header', '');
     sec.setAttribute('data-role', 'jp-result-header');
     var version = job.job_version == null ? 1 : job.job_version;
@@ -1641,7 +1839,7 @@
    * the job's own recorded options. With no step source left
    * (e.g. a restored job whose source STEP is gone), the form
    * opens instead with the instruction — never silence. */
-  function rerunSameInput() {
+  function rerunSameInput(): void {
     if (state.status === 'running') return;
     if (state.selectedFile) {
       startRunWith(state.lastOptions || {}, state.selectedFile, '');
@@ -1665,10 +1863,10 @@
    * actually chosen (round 9): the explicit plan letter when the
    * run was started with one, else the result's chosen plan —
    * never a bare "auto" while the result shows a specific plan. */
-  function buildSummaryBar() {
+  function buildSummaryBar(): HTMLElement {
     var bar = el('div', 'jp-summary-bar', '');
     bar.setAttribute('data-role', 'form-summary');
-    var job = state.job || {};
+    var job: UiJob = state.job || {};
     var lo = state.lastOptions || {};
     var src = basename(job.source_step || state.lastStepPath || '?');
     var mat = lo.material || '';
@@ -1711,7 +1909,7 @@
     return bar;
   }
 
-  function buildForm() {
+  function buildForm(): HTMLElement {
     // A completed run collapses the form to its summary bar, so
     // the result is reachable without scrolling past the drop zone,
     // the disk-path field, and the options fieldset.
@@ -1740,7 +1938,9 @@
       '<p data-role="file-name">' +
       (state.selectedFile ? esc(state.selectedFile.name) + ' (' + Math.round(state.selectedFile.size / 1024) + ' KB)' : esc(sourceLineText())) +
       '</p>';
-    var fileInput = drop.querySelector('[data-role="file-input"]');
+    // The input is in the static innerHTML set just above, so
+    // it is always present.
+    var fileInput = drop.querySelector<HTMLInputElement>('[data-role="file-input"]')!;
     // The selected-file line, with a Clear control: clearing resets
     // the file input and the displayed name, and re-disables Run
     // until a STEP is chosen again.
@@ -1796,7 +1996,9 @@
       '<label>Or a STEP already on disk<br>' +
       '<input type="text" name="step_path" placeholder="/path/to/part.step" size="48" value="' + esc(state.lastStepPath) + '"></label>' +
       '<p class="jp-hint">Either the dropped file or the disk path is used — the file wins if both are given.</p>';
-    var diskInput = disk.querySelector('[name="step_path"]');
+    // The input is in the static innerHTML set just above, so
+    // it is always present.
+    var diskInput = disk.querySelector<HTMLInputElement>('[name="step_path"]')!;
     diskInput.addEventListener('input', function () { updateRunState(form); });
     form.appendChild(disk);
 
@@ -1806,7 +2008,7 @@
     var opts = el('fieldset', 'jp-options', '');
     opts.appendChild(el('legend', '', 'Plan options'));
     var optsGrid = el('div', 'jp-options-grid', '');
-    function optRow(labelText, control) {
+    function optRow(labelText: string, control: HTMLElement): HTMLElement {
       var row = el('div', 'jp-opt-row', '');
       var lab = document.createElement('label');
       lab.textContent = labelText;
@@ -1815,7 +2017,7 @@
       optsGrid.appendChild(row);
       return row;
     }
-    function optInput(tag, attrs) {
+    function optInput(tag: string, attrs: Record<string, string>): HTMLElement {
       var n = document.createElement(tag);
       for (var k in attrs) {
         if (k === 'text') n.textContent = attrs[k];
@@ -1825,7 +2027,7 @@
     }
     // Round 18 (round-7 minor 8) — a hint line under an option
     // row, spanning both grid columns.
-    function optHint(text) {
+    function optHint(text: string): HTMLElement {
       var p = textEl('p', 'jp-hint jp-opt-hint', text);
       optsGrid.appendChild(p);
       return p;
@@ -1859,7 +2061,8 @@
     // the true meaning; the placeholder shows the form.
     optHint('Only these operations are emitted (drill, pocket, profile) — leave blank for all of them.');
     var autoInput = optInput('input', { type: 'checkbox', name: 'auto' });
-    if ((state.lastOptions ? lo.auto : true)) autoInput.checked = true;
+    // autoInput is the checkbox created just above.
+    if ((state.lastOptions ? lo.auto : true)) (autoInput as HTMLInputElement).checked = true;
     var autoRow = el('div', 'jp-opt-row jp-opt-check', '');
     autoRow.appendChild(autoInput);
     var autoLab = document.createElement('label');
@@ -1912,7 +2115,9 @@
       // material, plan and mode fields used to stay editable
       // mid-run. (The Cancel button lives in the progress section,
       // outside this form, so it stays live.)
-      form.querySelectorAll('input, select, textarea, button').forEach(function (c) {
+      // The selector matches only form controls, which all carry
+      // .disabled; the query is typed as inputs for that access.
+      form.querySelectorAll<HTMLInputElement>('input, select, textarea, button').forEach(function (c) {
         c.disabled = true;
       });
     }
@@ -1921,15 +2126,15 @@
 
   /** Run stays disabled until a STEP source is present (a chosen
    * file, or a non-blank disk path). */
-  function hasStepSource(form) {
+  function hasStepSource(form: HTMLFormElement): boolean {
     if (state.selectedFile) return true;
-    var disk = form.querySelector('[name="step_path"]');
+    var disk = form.querySelector<HTMLInputElement>('[name="step_path"]');
     return !!(disk && String(disk.value).trim());
   }
 
-  function updateRunState(form) {
-    var btn = form.querySelector('.jp-run');
-    var hint = form.querySelector('[data-role="run-hint"]');
+  function updateRunState(form: HTMLFormElement): void {
+    var btn = form.querySelector<HTMLButtonElement>('.jp-run');
+    var hint = form.querySelector<HTMLElement>('[data-role="run-hint"]');
     if (!btn) return;
     var enabled = state.status !== 'running' && hasStepSource(form);
     btn.disabled = !enabled;
@@ -1949,15 +2154,15 @@
   /** The Run hint's text: the chosen input once one is valid, the
    * instruction until then. Never the file's full server path —
    * the file name (or the disk path's file name) is enough. */
-  function runHintText(form) {
+  function runHintText(form: HTMLFormElement): string {
     if (state.selectedFile) return 'Ready to run: ' + state.selectedFile.name;
-    var disk = form.querySelector('[name="step_path"]');
+    var disk = form.querySelector<HTMLInputElement>('[name="step_path"]');
     var p = disk ? String(disk.value).trim() : '';
     if (p) return 'Ready to run: ' + basename(p);
     return 'Choose a STEP file or enter a disk path to run.';
   }
 
-  function buildProgress() {
+  function buildProgress(): HTMLElement {
     var box = el('section', 'jp-progress', '');
     box.setAttribute('data-role', 'progress');
     // Once the run is over the block stops being sticky: a stuck
@@ -1977,7 +2182,7 @@
     // 0:01 elapsed · job …". The percent names what it is a
     // percent of (the four pipeline stages), so it no longer reads
     // as overall progress sitting near 0% through a long stage.
-    function sep() {
+    function sep(): HTMLElement {
       var s = textEl('span', 'jp-progress-sep', '·');
       s.setAttribute('aria-hidden', 'true');
       return s;
@@ -2061,7 +2266,7 @@
    * opened from the Jobs tab is not missing the progress record
    * the result view shows. When the server no longer holds the
    * run, the block stays and says so honestly instead of vanishing. */
-  function buildRunLog() {
+  function buildRunLog(): HTMLElement {
     var box = el('section', 'jp-run-log', '');
     box.setAttribute('data-role', 'run-log');
     box.appendChild(textEl('strong', '', 'Run log: '));
@@ -2089,7 +2294,7 @@
    * though the disk path was still in the field below it, so the
    * source looked forgotten. The full path stays in the disk-path
    * field; this line names the file it points at. */
-  function sourceLineText() {
+  function sourceLineText(): string {
     if (state.lastStepPath) {
       return 'Using disk path: ' + basename(state.lastStepPath) + ' — no file chosen.';
     }
@@ -2112,9 +2317,11 @@
    * When the Jobs module is not loaded (the DOM harness loads
    * job-prep.js standalone), the fallback is a prominent
    * "View layout →" link that opens the job's detail instead. */
-  function buildResultPreview(job) {
+  function buildResultPreview(job: UiJob): HTMLElement {
     if (window.MldxfJobs && typeof window.MldxfJobs.buildLayoutPreview === 'function') {
-      var box = window.MldxfJobs.buildLayoutPreview(job);
+      // The Jobs tab takes the lib Job; the wire job this tab
+      // reads is that same job.json, in this tab's looser read shape.
+      var box = window.MldxfJobs.buildLayoutPreview(job as Job);
       var callout = box.querySelector('.jobs-note');
       if (callout) callout.remove();
       return box;
@@ -2124,7 +2331,9 @@
     viewBtn.type = 'button';
     viewBtn.setAttribute('data-role', 'view-layout');
     viewBtn.addEventListener('click', function () {
-      var id = job.job_id || state.jobId;
+      // A job on screen always has state.jobId set (openJob /
+      // beginRun / loadJob set it before state.job).
+      var id = (job.job_id || state.jobId)!;
       if (window.MldxfJobs && typeof window.MldxfJobs.openJob === 'function') {
         window.MldxfJobs.openJob(id);
       }
@@ -2136,7 +2345,7 @@
     return linkBox;
   }
 
-  function buildCheckSummary(job) {
+  function buildCheckSummary(job: UiJob): HTMLElement {
     var box = el('div', 'jp-check', '');
     box.appendChild(el('h4', '', 'Check complete — no job was written (check mode classifies only).'));
     var totals = job.totals || {};
@@ -2148,13 +2357,13 @@
     return box;
   }
 
-  function buildSummary(job) {
+  function buildSummary(job: UiJob): HTMLElement {
     var box = el('div', 'jp-summary', '');
     box.appendChild(el('h4', '', 'Job'));
     // A 4-up stat strip, not four undifferentiated text lines.
     // The exact harness substrings survive as the stat values.
     var strip = el('div', 'stat-strip', '');
-    function stat(label, value) {
+    function stat(label: string, value: string): void {
       var s = el('div', 'stat', '');
       s.appendChild(textEl('span', 'stat-label', label));
       s.appendChild(textEl('span', 'stat-value', value));
@@ -2188,9 +2397,9 @@
    * endmill genuinely re-loads for profiles-last). Read off the
    * plan's own layers; a plan with no layers (canned fixture)
    * shows no sequence rather than an invented one. */
-  function planToolSequence(plan) {
+  function planToolSequence(plan: UiPlan): string[] {
     var layers = (plan && plan.layers) || [];
-    var seq = [];
+    var seq: string[] = [];
     layers.forEach(function (L) {
       var t = L && L.tool_id;
       if (t && (seq.length === 0 || seq[seq.length - 1] !== t)) seq.push(t);
@@ -2198,11 +2407,11 @@
     return seq;
   }
 
-  function buildPlans(job, toolPlan, plans) {
+  function buildPlans(job: UiJob, toolPlan: UiToolPlan, plans: UiPlan[]): HTMLElement {
     var box = el('div', 'jp-plans', '');
     box.appendChild(el('h4', '', 'Tool plan'));
     var chosen = toolPlan.chosen || (plans[0] && plans[0].id);
-    var cards = [];
+    var cards: PlanCard[] = [];
     plans.forEach(function (plan) {
       var isChosen = plan.id === chosen;
       var pbox = el('article', 'jp-plan plan-card' + (isChosen ? ' plan-chosen' : ''), '');
@@ -2233,7 +2442,7 @@
         // re-loads for profiles-last, and the bare repeat took
         // a beat to parse. Plans with no repeat read exactly as
         // before ("EM3.17 → D2.25 → EM6.35").
-        var seenTools = {};
+        var seenTools: Record<string, boolean> = {};
         var seqText = seq.map(function (t) {
           var shown = seenTools[t] ? t + ' (re-loaded)' : t;
           seenTools[t] = true;
@@ -2259,7 +2468,7 @@
       ]));
       tools.forEach(function (t) {
         var row = document.createElement('tr');
-        function cell(text, cls, label) {
+        function cell(text: string, cls: string, label: string): HTMLTableCellElement {
           var td = document.createElement('td');
           if (cls) td.className = cls;
           if (label) td.setAttribute('data-label', label);
@@ -2313,8 +2522,10 @@
     // "Other plans (B, C) — not chosen", so the stage is not three
     // full tool tables long. Closed by default; the cards stay in
     // the DOM, so a text search still finds them.
-    var chosenCard = null, otherCards = [];
-    cards.forEach(function (c) { if (c.chosen) chosenCard = c; else otherCards.push(c); });
+    // At most one card is chosen (plan ids are unique), so find /
+    // filter read the same cards the forEach loop collected.
+    var chosenCard = cards.find(function (c) { return c.chosen; }) || null;
+    var otherCards = cards.filter(function (c) { return !c.chosen; });
     if (chosenCard) box.appendChild(chosenCard.node);
     if (otherCards.length) {
       var det = document.createElement('details');
@@ -2329,7 +2540,7 @@
     return box;
   }
 
-  function buildFlags(job) {
+  function buildFlags(job: UiJob): HTMLElement {
     var box = el('div', 'jp-flags', '');
     var flags = job.flags || [];
     box.appendChild(el('h4', '', 'Flags (' + flags.length + ') — read before cutting'));
@@ -2341,8 +2552,8 @@
     // with no part go under "General". Enum names become human
     // words; severity is styled, never dropped. Display transform
     // only — the flag data is unchanged.
-    var groups = [];
-    var byPart = {};
+    var groups: { part: string; items: string[] }[] = [];
+    var byPart: Record<string, { part: string; items: string[] }> = {};
     flags.forEach(function (f) {
       var parsed = parseFlag(f);
       var key = parsed.part || 'General';
@@ -2428,7 +2639,7 @@
     return box;
   }
 
-  function buildPostProcess(job) {
+  function buildPostProcess(job: UiJob): HTMLElement {
     var box = el('div', 'jp-post', '');
     box.setAttribute('id', 'jp-post');
     var steps = postProcessStepsGrouped(job);
@@ -2474,7 +2685,7 @@
    * failures, not for a refusal at the point of action. */
   var guidesRunning = false;
 
-  function runGuides() {
+  function runGuides(): void {
     if (!state.jobId || guidesRunning) return;
     guidesRunning = true;
     state.lastError = null;
@@ -2485,7 +2696,8 @@
         guidesRunning = false;
         if (r.body && r.body.ok) {
           state.guidesError = null;
-          loadJob(state.jobId);
+          // The ! only asserts the type — the value read is unchanged.
+          loadJob(state.jobId!);
         } else if (r.body && r.body.error) {
           state.guidesError = { error: r.body.error, message: r.body.message || '' };
           rerender();
@@ -2515,9 +2727,9 @@
    * state.toolpathsError, rendered inline in the Toolpaths
    * section — the same pattern as guidesError. */
   var toolpathsRunning = false;
-  var toolpathsPollTimer = null;
+  var toolpathsPollTimer: ReturnType<typeof setTimeout> | null = null;
 
-  function runToolpaths() {
+  function runToolpaths(): void {
     if (!state.jobId || toolpathsRunning) return;
     toolpathsRunning = true;
     state.lastError = null;
@@ -2547,9 +2759,9 @@
       });
   }
 
-  function pollToolpathsStatus() {
+  function pollToolpathsStatus(): void {
     if (toolpathsPollTimer) { clearTimeout(toolpathsPollTimer); toolpathsPollTimer = null; }
-    getJson('/api/jobs/' + encodeURIComponent(state.jobId) + '/status')
+    getJson('/api/jobs/' + encodeURIComponent(state.jobId!) + '/status')
       .then(function (s) {
         if (!s.body || !s.body.ok) {
           toolpathsRunning = false;
@@ -2571,7 +2783,8 @@
           // fresh. (G-code completion keeps the cache — the
           // toolpaths are unchanged there, and that is the m1 fix.)
           destroyView3d();
-          loadJob(state.jobId);
+          // The ! only asserts the type — the value read is unchanged.
+          loadJob(state.jobId!);
         } else if (s.body.error) {
           state.toolpathsError = { error: s.body.error.error, message: s.body.error.message || '' };
           rerender();
@@ -2590,7 +2803,7 @@
       });
   }
 
-  function scrollToolpathsErrorIntoView() {
+  function scrollToolpathsErrorIntoView(): void {
     var root = state.rootEl;
     if (!root) return;
     var n = root.querySelector('[data-role="toolpaths-error"]');
@@ -2601,7 +2814,7 @@
    * same human-readable banner as the tab-level one (same error
    * object, same data-error-code), rendered where the button is.
    * The message is the CLI's, left unchanged. */
-  function toolpathsErrorEl() {
+  function toolpathsErrorEl(): HTMLElement | null {
     if (!state.toolpathsError) return null;
     var b = errorBanner(state.toolpathsError);
     b.setAttribute('data-role', 'toolpaths-error');
@@ -2622,11 +2835,11 @@
    * well, and the UNVERIFIED entry is visible next to the
    * error. */
   var gcodeRunning = false;
-  var gcodePollTimer = null;
+  var gcodePollTimer: ReturnType<typeof setTimeout> | null = null;
   // Round 14 (m5) — the G-code run's own clock: when it started,
   // and the 500 ms ticker that keeps its status line live.
   var gcodeStartAt = 0;
-  var gcodeTickTimer = null;
+  var gcodeTickTimer: ReturnType<typeof setInterval> | null = null;
 
   /** Round 14 (m5) — the G-code status line's ticker: every
    * 500 ms it rewrites "Posting… 0:07 elapsed" in place, so the
@@ -2634,7 +2847,7 @@
    * indeterminate spinner. It re-queries the node each tick
    * (rerender rebuilds the section) and clears itself the first
    * tick after the run ends. */
-  function startGcodeTicker() {
+  function startGcodeTicker(): void {
     stopGcodeTicker();
     gcodeTickTimer = setInterval(function () {
       if (!gcodeRunning) { stopGcodeTicker(); return; }
@@ -2643,11 +2856,11 @@
       if (n) n.textContent = 'Posting… ' + fmtDur(Date.now() - gcodeStartAt) + ' elapsed';
     }, 500);
   }
-  function stopGcodeTicker() {
+  function stopGcodeTicker(): void {
     if (gcodeTickTimer) { clearInterval(gcodeTickTimer); gcodeTickTimer = null; }
   }
 
-  function runGcode() {
+  function runGcode(): void {
     if (!state.jobId || gcodeRunning) return;
     // Read the selected post BEFORE rerendering: rerender
     // rebuilds the section from the job (defaulting the selector
@@ -2655,7 +2868,7 @@
     // user-changed selection.
     var post = 'masso-mm';
     var root = state.rootEl;
-    var sel = root ? root.querySelector('[data-role="gcode-post"]') : null;
+    var sel = root ? root.querySelector<HTMLSelectElement>('[data-role="gcode-post"]') : null;
     if (sel && sel.value) post = sel.value;
     gcodeRunning = true;
     gcodeStartAt = Date.now();
@@ -2687,9 +2900,9 @@
       });
   }
 
-  function pollGcodeStatus() {
+  function pollGcodeStatus(): void {
     if (gcodePollTimer) { clearTimeout(gcodePollTimer); gcodePollTimer = null; }
-    getJson('/api/jobs/' + encodeURIComponent(state.jobId) + '/status')
+    getJson('/api/jobs/' + encodeURIComponent(state.jobId!) + '/status')
       .then(function (s) {
         if (!s.body || !s.body.ok) {
           gcodeRunning = false;
@@ -2706,14 +2919,16 @@
         gcodeRunning = false;
         if (st === 'complete') {
           state.gcodeError = null;
-          loadJob(state.jobId);
+          // The ! only asserts the type — the value read is unchanged.
+          loadJob(state.jobId!);
         } else if (s.body.error) {
           state.gcodeError = { error: s.body.error.error, message: s.body.error.message || '' };
           // The entry may be recorded even on failure (an
           // unverified round-trip records verified: false), so
           // reload the job as well — the entry shows next to
           // the error.
-          loadJob(state.jobId);
+          // The ! only asserts the type — the value read is unchanged.
+          loadJob(state.jobId!);
           rerender();
           scrollGcodeErrorIntoView();
         } else {
@@ -2730,7 +2945,7 @@
       });
   }
 
-  function scrollGcodeErrorIntoView() {
+  function scrollGcodeErrorIntoView(): void {
     var root = state.rootEl;
     if (!root) return;
     var n = root.querySelector('[data-role="gcode-error"]');
@@ -2741,7 +2956,7 @@
    * human-readable banner as the tab-level one (same error
    * object, same data-error-code), rendered where the button is.
    * The message is the CLI's, left unchanged. */
-  function gcodeErrorEl() {
+  function gcodeErrorEl(): HTMLElement | null {
     if (!state.gcodeError) return null;
     var b = errorBanner(state.gcodeError);
     b.setAttribute('data-role', 'gcode-error');
@@ -2751,7 +2966,7 @@
   /** Bring the inline guides refusal into view (block: 'nearest'
    * moves the page only when the error is off-screen — the section
    * is usually already in view, since the user just clicked there). */
-  function scrollGuidesErrorIntoView() {
+  function scrollGuidesErrorIntoView(): void {
     var root = state.rootEl;
     if (!root) return;
     var n = root.querySelector('[data-role="guides-error"]');
@@ -2767,7 +2982,7 @@
    * unmountable clamp), a button to that tab sits in the banner,
    * at the point of action. The message itself is the CLI's,
    * left unchanged. */
-  function guidesErrorEl() {
+  function guidesErrorEl(): HTMLElement | null {
     if (!state.guidesError) return null;
     var b = errorBanner(state.guidesError);
     b.setAttribute('data-role', 'guides-error');
@@ -2797,7 +3012,7 @@
     return b;
   }
 
-  function buildWorkholding(job) {
+  function buildWorkholding(job: UiJob): HTMLElement {
     var box = el('div', 'jp-workholding', '');
     box.appendChild(el('h4', '', 'Workholding'));
     var wh = job.workholding;
@@ -2836,12 +3051,12 @@
     }
     var rec = wh.recommendation || wh.summary;
     var clamps = wh.clamps || wh.positions || [];
-    var fm = wh.force_model || {};
+    var fm: Partial<Workholding["force_model"]> = wh.force_model || {};
     if (clamps.length) {
       // One summary line, then a compact table — the recommendation
       // paragraph, the per-clamp bullets and the force note used to
       // state the same facts three times over.
-      var ids = [];
+      var ids: string[] = [];
       clamps.forEach(function (c) {
         var id = c.clamp_id || c.method || 'clamp';
         if (ids.indexOf(id) === -1) ids.push(id);
@@ -2871,8 +3086,8 @@
       // clamp carries the same check it is one summary line above
       // the table, not the identical text repeated in every row —
       // the column stays only when the values differ per clamp.
-      function forceText(c) {
-        var fc = c.force_check || {};
+      function forceText(c: PlacedClamp): string {
+        var fc: Partial<WorkholdingForceCheck> = c.force_check || {};
         if (fc.note) return fc.note;
         return 'Unknown — verify by hand';
       }
@@ -2892,7 +3107,7 @@
       table.appendChild(el('tr', {}, headerCells));
       clamps.forEach(function (c, ci) {
         var row = document.createElement('tr');
-        function cell(text, cls, label) {
+        function cell(text: string, cls: string, label: string): HTMLTableCellElement {
           var td = document.createElement('td');
           if (cls) td.className = cls;
           if (label) td.setAttribute('data-label', label);
@@ -2988,8 +3203,8 @@
    * the toolpath list); a re-render retries nothing, it just
    * re-mounts against the same state. */
   var view3dBundleState = 'missing';
-  var view3dPendingMounts = [];
-  function ensureView3dBundle(cb) {
+  var view3dPendingMounts: ((ok: boolean) => void)[] = [];
+  function ensureView3dBundle(cb: (ok: boolean) => void): void {
     if (window.MldxfView3d) {
       view3dBundleState = 'ready';
       cb(true);
@@ -3031,21 +3246,25 @@
    * mount, or a new run drops the old result): the bundle's
    * destroy() disposes the renderer and the mount's DOM, so no
    * WebGL context or animation frame leaks past the job. */
-  function destroyView3d() {
+  function destroyView3d(): void {
     var wrap = state.view3dWrap;
     state.view3dWrap = null;
     state.view3dJobId = null;
     if (!wrap) return;
     var host = wrap.querySelector('.view3d-mount');
-    var api = host && host._view3d;
+    // The bundle stores its API on the mount element — a custom
+    // property the DOM type does not know about.
+    var api = host && (host as any)._view3d;
     if (api && typeof api.destroy === 'function') {
       try { api.destroy(); } catch (e) { /* already dead */ }
     }
     if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
   }
 
-  function mountView3d(box, job) {
-    var id = job.job_id || state.jobId;
+  function mountView3d(box: HTMLElement, job: UiJob): void {
+    // A job on screen always has state.jobId set (openJob /
+    // beginRun / loadJob set it before state.job).
+    var id = (job.job_id || state.jobId)!;
     // Reuse the mounted view for the same job (m1): a re-render
     // — generating G-code, switching sub-tabs, reloading the job
     // — must not remount the view. Remounting discards the simmed
@@ -3076,12 +3295,15 @@
     // rebuilt on every render): the operations table is resolved
     // from the live root on each move event, so the highlight
     // follows the rebuilt table.
-    wrap.addEventListener('view3d:move', function (ev) {
+    wrap.addEventListener('view3d:move', function (ev: Event) {
       var root = state.rootEl;
       if (!root) return;
       var rows = root.querySelectorAll('.tp-table tr');
-      var opIndex = ev.detail ? ev.detail.opIndex : -1;
-      Array.prototype.forEach.call(rows, function (row, i) {
+      // The view dispatches a CustomEvent; the DOM type for a
+      // named event is plain Event, so the detail is read via a cast.
+      var detail = (ev as CustomEvent<{ opIndex: number }>).detail;
+      var opIndex = detail ? detail.opIndex : -1;
+      Array.prototype.forEach.call(rows, function (row: Element, i: number) {
         // Row 0 is the header; row i+1 is operation i.
         row.classList.toggle('tp-row-current', i - 1 === opIndex);
       });
@@ -3095,7 +3317,8 @@
         return;
       }
       try {
-        window.MldxfView3d.mount(host, {
+        // The ensureView3dBundle ok path guarantees the global exists.
+        window.MldxfView3d!.mount(host, {
           jobId: id,
           job: job,
           geometryUrl: '/api/jobs/' + encodeURIComponent(id) + '/geometry',
@@ -3103,13 +3326,17 @@
         wrap.setAttribute('data-view3d-state', 'mounted');
       } catch (e) {
         wrap.setAttribute('data-view3d-state', 'error');
+        // e is unknown under strict mode; the cast only types the
+        // message read — the value concatenated is the original
+        // `e && e.message || e`, wrapped in String().
+        var thrown = e as { message?: unknown } | null | undefined;
         host.appendChild(textEl('p', '',
-          '3D view could not start: ' + (e && e.message || e)));
+          '3D view could not start: ' + String((thrown && thrown.message) || e)));
       }
     });
   }
 
-  function buildToolpaths(job) {
+  function buildToolpaths(job: UiJob): HTMLElement {
     var box = el('div', 'jp-toolpaths', '');
     box.appendChild(el('h4', '', 'Toolpaths'));
     var tp = job.toolpaths;
@@ -3143,7 +3370,7 @@
       if (te2) box.appendChild(te2);
       return box;
     }
-    var stats = tp.stats || {};
+    var stats: Partial<ToolpathStats> = tp.stats || {};
     var ops = tp.operations || [];
     var summary = (stats.operations != null ? stats.operations : ops.length) + ' operations, ' +
       (stats.moves != null ? stats.moves : 0) + ' moves' +
@@ -3185,7 +3412,7 @@
       ]));
       ops.forEach(function (op) {
         var row = document.createElement('tr');
-        function cell(text, cls, label) {
+        function cell(text: string, cls: string, label: string): HTMLTableCellElement {
           var td = document.createElement('td');
           if (cls) td.className = cls;
           if (label) td.setAttribute('data-label', label);
@@ -3199,7 +3426,7 @@
           else if (m.t === 'feed') nFeed++;
           else if (m.t === 'arc') nArc++;
         });
-        var pass = op.pass || {};
+        var pass: { kind?: string; stepdown_index?: number } = op.pass || {};
         var passText = pass.kind || '?';
         if (pass.stepdown_index != null) passText += ' #' + pass.stepdown_index;
         row.appendChild(cell(op.operation || '?', '', 'Operation'));
@@ -3269,7 +3496,7 @@
     { id: 'template', label: 'Template (example post)' },
   ];
 
-  function buildGcode(job) {
+  function buildGcode(job: UiJob): HTMLElement {
     var box = el('div', 'jp-gcode', '');
     box.setAttribute('data-role', 'jp-gcode');
     box.appendChild(el('h4', '', 'G-code'));
@@ -3290,8 +3517,10 @@
       if (ge1) box.appendChild(ge1);
       return box;
     }
-    var mp = job.machine_profile || {};
-    var selected = mp.post_processor;
+    var mp: UiMachine | { post_processor?: string | null } = job.machine_profile || {};
+    // A null/empty post reads as the default here: the indexOf
+    // check below would miss it and fall back to 'masso-mm' anyway.
+    var selected: string = mp.post_processor || 'masso-mm';
     if (GCODE_POSTS.map(function (p) { return p.id; }).indexOf(selected) < 0) selected = 'masso-mm';
     var sel = document.createElement('select');
     sel.setAttribute('data-role', 'gcode-post');
@@ -3338,7 +3567,7 @@
         // Per-segment encoding: encodeURIComponent on the whole
         // path turns gcode/x.nc into gcode%2Fx.nc and the server
         // route never matches.
-        a.href = '/api/jobs/' + encodeURIComponent(job.job_id || state.jobId) + '/download/' +
+        a.href = '/api/jobs/' + encodeURIComponent((job.job_id || state.jobId)!) + '/download/' +
           String(e.file || '').split('/').map(encodeURIComponent).join('/');
         a.setAttribute('download', e.file || '');
         var labelSpan = document.createElement('span');
@@ -3369,14 +3598,16 @@
     return box;
   }
 
-  function buildDownloads(job) {
+  function buildDownloads(job: UiJob): HTMLElement {
     var box = el('div', 'jp-downloads', '');
     box.appendChild(el('h4', '', 'Downloads'));
-    var id = job.job_id || state.jobId;
+    // A job on screen always has state.jobId set (openJob /
+    // beginRun / loadJob set it before state.job).
+    var id = (job.job_id || state.jobId)!;
     var names = downloadNames(job);
     box.appendChild(textEl('p', 'jp-hint', 'Served exactly from this job’s outputs on disk.'));
     var list = el('ul', 'download-list', '');
-    function link(file, label) {
+    function link(file: string, label: string): HTMLLIElement {
       var li = document.createElement('li');
       var a = document.createElement('a');
       a.className = 'jp-download download-btn';
@@ -3413,7 +3644,7 @@
 
   // ---------------------------------------------------------------- public API
 
-  function render(el, opts) {
+  function render(el: HTMLElement, opts?: { jobId?: string }): void {
     if (!el) throw new Error('MldxfJobPrep.render needs a container element');
     if (opts && opts.jobId && opts.jobId !== state.jobId) {
       // Opening an existing job (e.g. from the Jobs tab): load it
@@ -3478,7 +3709,7 @@
    * the button lands where its label says; `opts.scrollTo` names
    * a data-role to scroll into view once rendered ('jp-gcode').
    * Without them an opened job lands on Preview, as before. */
-  function openJob(jobId, opts) {
+  function openJob(jobId: string, opts?: LoadOptions): void {
     if (!jobId) return;
     stopFollowing();
     destroyView3d();
@@ -3506,7 +3737,7 @@
     loadJob(jobId, opts);
   }
 
-  window.MldxfJobPrep = {
+  var tab: JobPrepTab & { _state: JobPrepState } = {
     id: 'job-prep',
     label: 'Job prep',
     render: render,
@@ -3515,4 +3746,5 @@
     // shell contract): the live run state.
     _state: state,
   };
+  window.MldxfJobPrep = tab;
 })();

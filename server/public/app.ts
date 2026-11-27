@@ -11,17 +11,24 @@
  * with App.registerTab({id, label, render(el)}); render(el) is
  * called with the tab's container element whenever the tab is shown.
  * The shell renders the nav from the registered tabs.
+ *
+ * TypeScript (V4.10 slice D): mechanical typing, no behavior
+ * change. Shared types live in ./ui-types.ts (type-only — the
+ * import is stripped by the Bun transpiler, so the runtime shape
+ * of this IIFE-wrapped file is unchanged).
  */
 "use strict";
 
+import type { Tab, ToolEntry, ToolFeeds, ToolsFile, UiClampEntry, UiClampsFile, UiMachine, UiPreferences, UiToolFeeds, FieldSpec, MachineSlot, OrientationPenalties, TTrack } from "./ui-types.ts";
+
 const App = (() => {
-  const tabs = [];
-  let currentId = null;
-  const navEl = document.getElementById("tab-nav");
-  const mainEl = document.getElementById("tab-main");
+  const tabs: Tab[] = [];
+  let currentId: string | null = null;
+  const navEl = document.getElementById("tab-nav")!;
+  const mainEl = document.getElementById("tab-main")!;
   mainEl.setAttribute("role", "tabpanel");
 
-  function registerTab(tab) {
+  function registerTab(tab: Tab): void {
     if (!tab || typeof tab.id !== "string" || !tab.id ||
         typeof tab.label !== "string" || !tab.label ||
         typeof tab.render !== "function") {
@@ -35,7 +42,7 @@ const App = (() => {
     if (currentId === null) showTab(tab.id);
   }
 
-  function renderNav() {
+  function renderNav(): void {
     navEl.setAttribute("role", "tablist");
     navEl.replaceChildren();
     tabs.forEach((tab, i) => {
@@ -59,7 +66,7 @@ const App = (() => {
       b.setAttribute("tabindex", tab.id === currentId ? "0" : "-1");
       b.addEventListener("click", () => showTab(tab.id));
       b.addEventListener("keydown", (ev) => {
-        let next = null;
+        let next: Tab | null = null;
         if (ev.key === "ArrowRight") next = tabs[(i + 1) % tabs.length];
         else if (ev.key === "ArrowLeft") next = tabs[(i - 1 + tabs.length) % tabs.length];
         else if (ev.key === "Home") next = tabs[0];
@@ -67,7 +74,7 @@ const App = (() => {
         if (!next) return;
         ev.preventDefault();
         showTab(next.id);
-        const btn = navEl.querySelector(`[role="tab"][aria-selected="true"]`);
+        const btn = navEl.querySelector(`[role="tab"][aria-selected="true"]`) as HTMLElement | null;
         if (btn) btn.focus();
       });
       navEl.appendChild(b);
@@ -83,9 +90,9 @@ const App = (() => {
   // .has-more-right on the header. The scroll listener keeps it
   // honest as the bar is scrolled; resize re-checks after a
   // viewport change. At wide widths the cue is display: none.
-  let cueEl = null;
+  let cueEl: HTMLSpanElement | null = null;
   let cueWired = false;
-  function updateTabScrollCue() {
+  function updateTabScrollCue(): void {
     const header = navEl.parentElement;
     if (!header) return;
     // Round 11 — at narrow widths the tab bar wraps to two rows,
@@ -118,7 +125,7 @@ const App = (() => {
     }
   }
 
-  function showTab(id) {
+  function showTab(id: string): void {
     const tab = tabs.find((t) => t.id === id);
     if (!tab) return;
     currentId = id;
@@ -129,7 +136,7 @@ const App = (() => {
     // At narrow widths the tab bar scrolls: bring the selected tab
     // into view, so a tab reached by arrow keys or programmatically
     // is never selected-but-off-screen (round 9).
-    const btn = navEl.querySelector(`[role="tab"][aria-selected="true"]`);
+    const btn = navEl.querySelector(`[role="tab"][aria-selected="true"]`) as HTMLElement | null;
     if (btn && btn.scrollIntoView) btn.scrollIntoView({ block: "nearest", inline: "nearest" });
     // The selected tab scrolling into view can change the bar's
     // scroll position — re-check the scroll cue after it.
@@ -142,11 +149,11 @@ const App = (() => {
   // to clobber the new tab's content with the old tab's. Tabs ask
   // App.isCurrentTab(their id) before re-rendering; render(el)
   // itself is synchronous at show time and needs no check.
-  function currentTab() {
+  function currentTab(): string | null {
     return currentId;
   }
 
-  function isCurrentTab(id) {
+  function isCurrentTab(id: string): boolean {
     return currentId === id;
   }
 
@@ -154,7 +161,7 @@ const App = (() => {
 })();
 
 // One inline-SVG icon per tab: same 16×16 stroke style, currentColor.
-const TAB_ICONS = {
+const TAB_ICONS: Record<string, string> = {
   "job-prep":
     '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 1.5h4l3 3v10h-7z"/><path d="M8.5 1.5v3h3"/><path d="M6.5 8h3M6.5 10.5h3"/></svg>',
   jobs:
@@ -182,7 +189,7 @@ const NATIVE_POSTS = [
   { id: "template", label: "Template (example post)" },
 ];
 /** Label for a post id (the id itself for an unknown value). */
-function postLabel(id) {
+function postLabel(id: string): string {
   const found = NATIVE_POSTS.find((p) => p.id === id);
   return found ? found.label : id;
 }
@@ -191,10 +198,11 @@ function postLabel(id) {
 
 /** Call the server API. Throws an Error carrying the API's named
  * error and message (e.g. "config_error: ...") on failure. */
-async function api(method, path, body) {
-  const init = { method, headers: {} };
+async function api(method: string, path: string, body?: unknown): Promise<any> {
+  const headers: Record<string, string> = {};
+  const init: RequestInit = { method, headers };
   if (body !== undefined) {
-    init.headers["Content-Type"] = "application/json";
+    headers["Content-Type"] = "application/json";
     init.body = JSON.stringify(body);
   }
   const resp = await fetch(path, init);
@@ -207,7 +215,11 @@ async function api(method, path, body) {
   return data;
 }
 
-function el(tag, attrs, children) {
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  attrs?: Record<string, string> | null,
+  children?: (Node | string)[] | null,
+): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
   if (attrs) {
     for (const [k, v] of Object.entries(attrs)) {
@@ -225,39 +237,44 @@ function el(tag, attrs, children) {
 }
 
 /** "5 tools" / "1 tool" — proper singular/plural, never "5 tool(s)". */
-function countText(n, singular, plural) {
+function countText(n: number, singular: string, plural: string): string {
   return `${n} ${n === 1 ? singular : plural}`;
 }
 
-function msgBox(kind) {
+function msgBox(kind?: string): HTMLDivElement {
   return el("div", { class: `msg ${kind || ""}`, role: "status" });
 }
 
 /** Set a message box's text (empty string clears it). */
-function say(box, kind, text) {
+function say(box: HTMLElement, kind: string, text: string): void {
   box.className = `msg ${kind || ""}`;
   box.textContent = text || "";
 }
 
-function numInput(value) {
+function numInput(value?: number | null): HTMLInputElement {
   const input = el("input", { type: "number", step: "any" });
   if (value !== undefined && value !== null) input.value = String(value);
   return input;
 }
 
-function textInput(value) {
+function textInput(value?: string | number | null): HTMLInputElement {
   const input = el("input", { type: "text" });
   if (value !== undefined && value !== null) input.value = String(value);
   return input;
 }
 
-function checkInput(checked) {
+function checkInput(checked?: boolean): HTMLInputElement {
   const input = el("input", { type: "checkbox" });
   input.checked = Boolean(checked);
   return input;
 }
 
-function labeled(labelText, input, hint, desc) {
+function labeled(
+  labelText: string,
+  input: HTMLElement,
+  hint?: string | null,
+  desc?: string | null,
+): HTMLDivElement {
   const wrap = el("div");
   const label = el("label", { text: labelText });
   if (hint) label.appendChild(el("span", { class: "hint", text: ` — ${hint}` }));
@@ -270,7 +287,12 @@ function labeled(labelText, input, hint, desc) {
   return wrap;
 }
 
-function parseNum(input, { required = false, integer = false } = {}) {
+function parseNum(input: HTMLInputElement, opts: { required: true; integer?: boolean }): number;
+function parseNum(input: HTMLInputElement, opts?: { required?: boolean; integer?: boolean }): number | undefined;
+function parseNum(
+  input: HTMLInputElement,
+  { required = false, integer = false }: { required?: boolean; integer?: boolean } = {},
+): number | undefined {
   const raw = input.value.trim();
   if (raw === "") {
     if (required) throw new Error(`"${input.name || "field"}" is required`);
@@ -287,23 +309,23 @@ function parseNum(input, { required = false, integer = false } = {}) {
  * 9.525 mm -> EM9.53, not EM9.52 — a bare toFixed(2) on the raw
  * float (9.524999...) rounds the wrong way, so the standard-sizes
  * list could never match the EM9.53 the inventory holds. */
-function toolIdForDia(diaMm, prefix) {
+function toolIdForDia(diaMm: number, prefix: string): string {
   const rounded = Number(diaMm.toFixed(4));
   return `${prefix}${rounded.toFixed(2)}`;
 }
 
 /** Parse a manifest tool id ("EM6.35" / "D2.25") into {prefix, dia}. */
-function parseToolId(id) {
+function parseToolId(id: string): { prefix: string; dia: number } | null {
   const m = /^(EM|D)(\d+\.\d+)$/.exec((id || "").trim());
   return m ? { prefix: m[1], dia: parseFloat(m[2]) } : null;
 }
 
 /** A feeds override as human words, not a code dump: "feed 30 mm/s ·
  * plunge 10 · spindle 20,000 rpm". Unknown keys fall back to key=value. */
-function formatFeedsParts(feeds) {
+function formatFeedsParts(feeds: UiToolFeeds | null | undefined): string[] {
   if (!feeds) return [];
-  const parts = [];
-  const labels = {
+  const parts: string[] = [];
+  const labels: Record<string, (v: unknown) => string> = {
     feed_mm_s: (v) => `feed ${v} mm/s`,
     plunge_mm_s: (v) => `plunge ${v}`,
     spindle_rpm: (v) => `spindle ${Number(v).toLocaleString("en-US")} rpm`,
@@ -315,7 +337,7 @@ function formatFeedsParts(feeds) {
   }
   return parts;
 }
-function formatFeeds(feeds) {
+function formatFeeds(feeds: UiToolFeeds | null | undefined): string {
   if (!feeds) return "planner defaults";
   const parts = formatFeedsParts(feeds);
   return parts.length ? parts.join(" · ") : "planner defaults";
@@ -325,7 +347,7 @@ function formatFeeds(feeds) {
  * stays on one line (code.clamp-id is no-wrap) — a break after a
  * hyphen reads as two ids ("test-tt / -clamp"), so no <wbr> is
  * inserted; the Id column is wide enough instead. */
-function codeWithHyphenBreaks(text) {
+function codeWithHyphenBreaks(text: string): HTMLElement {
   const code = el("code", { class: "clamp-id" });
   code.textContent = String(text || "");
   return code;
@@ -333,7 +355,7 @@ function codeWithHyphenBreaks(text) {
 
 // ---------------------------------------------------------------- Tools tab
 
-function renderToolsTab(container) {
+function renderToolsTab(container: HTMLElement): void {
   container.appendChild(el("h2", { text: "Tools" }));
   container.appendChild(el("p", {
     class: "muted",
@@ -347,11 +369,11 @@ function renderToolsTab(container) {
   const body = el("div", { text: "Loading…" });
   container.appendChild(body);
 
-  let doc = null;      // {version, tools:[...]} from GET /api/tools
-  let prefs = null;    // preferences, for the standard sizes
-  let editingId = null;
+  let doc!: ToolsFile; // {version, tools:[...]} from GET /api/tools
+  let prefs: UiPreferences | null = null; // preferences, for the standard sizes
+  let editingId: string | null = null;
 
-  async function load() {
+  async function load(): Promise<void> {
     const [t, p] = await Promise.all([api("GET", "/api/tools"), api("GET", "/api/preferences")]);
     doc = t.tools;
     prefs = p.preferences;
@@ -359,7 +381,7 @@ function renderToolsTab(container) {
     draw();
   }
 
-  async function save(nextTools, what) {
+  async function save(nextTools: ToolEntry[], what: string): Promise<void> {
     say(box, "", "Saving…");
     try {
       const saved = await api("PUT", "/api/tools", { version: doc.version, tools: nextTools });
@@ -370,16 +392,16 @@ function renderToolsTab(container) {
     } catch (e) {
       // Refused by the API: the file on disk is unchanged. Re-read
       // so the UI shows the saved state, not the rejected edit.
-      say(box, "err", `Not saved — the API refused it:\n${e.message}`);
+      say(box, "err", `Not saved — the API refused it:\n${(e as Error).message}`);
       try { doc = (await api("GET", "/api/tools")).tools; } catch { /* keep stale doc */ }
       editingId = null;
       draw();
     }
   }
 
-  function standardSizes() {
+  function standardSizes(): { label: string; diaMm: number; id: string }[] {
     const tp = (prefs && prefs.toolplan) || {};
-    const out = [];
+    const out: { label: string; diaMm: number; id: string }[] = [];
     for (const inch of tp.standard_endmills_in || []) {
       out.push({ label: `${inch}in`, diaMm: inch * 25.4, id: toolIdForDia(inch * 25.4, "EM") });
     }
@@ -389,7 +411,7 @@ function renderToolsTab(container) {
     return out;
   }
 
-  function draw() {
+  function draw(): void {
     body.replaceChildren();
     // File/version metadata lives in the About dialog (footer),
     // not as UI copy — only the count stays here.
@@ -531,13 +553,13 @@ function renderToolsTab(container) {
     const feedsFs = el("fieldset");
     feedsFs.appendChild(el("legend", { text: "Feeds override (optional)" }));
     const feedsGrid = el("div", { class: "form-grid" });
-    const feedInputs = {};
+    const feedInputs: Record<string, HTMLInputElement> = {};
     for (const [key, label, hint] of [
       ["feed_mm_s", "Feed", "mm/s"], ["plunge_mm_s", "Plunge", "mm/s"],
       ["spindle_rpm", "Spindle speed", "rpm"],
       ["stepdown_mm", "Stepdown", "mm"], ["stepover_pct", "Stepover", "%"],
     ]) {
-      const input = numInput(editing && editing.feeds ? editing.feeds[key] : undefined);
+      const input = numInput(editing && editing.feeds ? editing.feeds[key as keyof ToolFeeds] : undefined);
       input.name = key;
       feedInputs[key] = input;
       feedsGrid.appendChild(labeled(label, input, hint));
@@ -550,7 +572,7 @@ function renderToolsTab(container) {
       text: editing ? "Save changes" : "Add tool",
     });
     saveBtn.addEventListener("click", () => {
-      let entry;
+      let entry!: ToolEntry;
       try {
         const id = idInput.value.trim();
         if (!id) throw new Error('"id" is required');
@@ -561,20 +583,22 @@ function renderToolsTab(container) {
         if (!label) throw new Error('"native_label" is required');
         entry = {
           id,
-          kind: kindSelect.value,
+          kind: kindSelect.value as ToolEntry["kind"],
           dia_mm: dia,
           native_label: label,
         };
-        const feeds = {};
+        const feeds: UiToolFeeds = {};
         for (const [key, input] of Object.entries(feedInputs)) {
           const v = parseNum(input, { integer: key === "spindle_rpm" });
-          if (v !== undefined) feeds[key] = v;
+          if (v !== undefined) feeds[key as keyof UiToolFeeds] = v;
         }
-        if (Object.keys(feeds).length) entry.feeds = feeds;
+        // The wire accepts a partial feeds dict; the lib ToolFeeds
+        // type requires all three fields (see UiToolFeeds).
+        if (Object.keys(feeds).length) entry.feeds = feeds as ToolFeeds;
         const notes = notesInput.value.trim();
         if (notes) entry.notes = notes;
       } catch (e) {
-        say(box, "err", e.message);
+        say(box, "err", (e as Error).message);
         return;
       }
       const next = doc.tools.filter((t) => t.id !== entry.id);
@@ -598,13 +622,13 @@ function renderToolsTab(container) {
 
   load().catch((e) => {
     body.replaceChildren();
-    say(box, "err", `Could not load the tool inventory:\n${e.message}`);
+    say(box, "err", `Could not load the tool inventory:\n${(e as Error).message}`);
   });
 }
 
 // ---------------------------------------------------------------- Clamps & machine tab
 
-function renderClampsMachineTab(container) {
+function renderClampsMachineTab(container: HTMLElement): void {
   container.appendChild(el("h2", { text: "Clamps & machine" }));
   container.appendChild(el("p", {
     class: "muted",
@@ -618,11 +642,11 @@ function renderClampsMachineTab(container) {
   const body = el("div", { text: "Loading…" });
   container.appendChild(body);
 
-  let machine = null;   // working copy of machine.json
-  let clampsDoc = null; // {version, clamps:[...]} from GET /api/clamps
-  let editingClampId = null;
+  let machine!: UiMachine; // working copy of machine.json
+  let clampsDoc!: UiClampsFile; // {version, clamps:[...]} from GET /api/clamps
+  let editingClampId: string | null = null;
 
-  async function load() {
+  async function load(): Promise<void> {
     const [m, c] = await Promise.all([api("GET", "/api/machine"), api("GET", "/api/clamps")]);
     machine = structuredClone(m.machine);
     clampsDoc = c.clamps;
@@ -630,11 +654,11 @@ function renderClampsMachineTab(container) {
     draw();
   }
 
-  function machineSaveError(e) {
-    say(box, "err", `Machine profile not saved — the API refused it:\n${e.message}`);
+  function machineSaveError(e: unknown): void {
+    say(box, "err", `Machine profile not saved — the API refused it:\n${(e as Error).message}`);
   }
 
-  async function saveMachine() {
+  async function saveMachine(): Promise<void> {
     say(box, "", "Saving machine profile…");
     try {
       const saved = await api("PUT", "/api/machine", machine);
@@ -648,7 +672,7 @@ function renderClampsMachineTab(container) {
     }
   }
 
-  async function saveClamps(nextClamps, what) {
+  async function saveClamps(nextClamps: UiClampEntry[], what: string): Promise<void> {
     say(box, "", "Saving…");
     try {
       const saved = await api("PUT", "/api/clamps", { version: clampsDoc.version, clamps: nextClamps });
@@ -657,7 +681,7 @@ function renderClampsMachineTab(container) {
       say(box, "ok", `${what} saved — clamps.json is now version ${clampsDoc.version}.`);
       draw();
     } catch (e) {
-      say(box, "err", `Not saved — the API refused it:\n${e.message}`);
+      say(box, "err", `Not saved — the API refused it:\n${(e as Error).message}`);
       try { clampsDoc = (await api("GET", "/api/clamps")).clamps; } catch { /* keep */ }
       editingClampId = null;
       draw();
@@ -666,7 +690,7 @@ function renderClampsMachineTab(container) {
 
   /** Normalize a slot to only its own axis's keys (the validator
    * rejects extra keys). */
-  function normalizeSlot(slot) {
+  function normalizeSlot(slot: MachineSlot): MachineSlot {
     if (slot.axis === "x") {
       return {
         axis: "x", at_y_mm: slot.at_y_mm, from_x_mm: slot.from_x_mm, to_x_mm: slot.to_x_mm,
@@ -681,7 +705,7 @@ function renderClampsMachineTab(container) {
     };
   }
 
-  function draw() {
+  function draw(): void {
     body.replaceChildren();
     // File/version metadata lives in the About dialog (footer),
     // not as UI copy — only the count stays here.
@@ -731,7 +755,7 @@ function renderClampsMachineTab(container) {
 
     // ---- T-track ----
     body.appendChild(el("h3", { text: "T-track layout" }));
-    const tt = machine.t_track || { slot_width_mm: 8, slots: [] };
+    const tt: TTrack = machine.t_track || { placeholder: false, slot_width_mm: 8, slots: [] };
     const anyPlaceholder = tt.placeholder === true ||
       (tt.slots || []).some((s) => s.placeholder === true);
     if (anyPlaceholder) {
@@ -805,7 +829,7 @@ function renderClampsMachineTab(container) {
         const at = slot.axis === "x" ? slot.at_y_mm : slot.at_x_mm;
         const from = slot.axis === "x" ? slot.from_x_mm : slot.from_y_mm;
         const to = slot.axis === "x" ? slot.to_x_mm : slot.to_y_mm;
-        const next = axisSel.value === "x"
+        const next: MachineSlot = axisSel.value === "x"
           ? { axis: "x", at_y_mm: at, from_x_mm: from, to_x_mm: to }
           : { axis: "y", at_x_mm: at, from_y_mm: from, to_y_mm: to };
         if (slot.placeholder) next.placeholder = true;
@@ -840,7 +864,7 @@ function renderClampsMachineTab(container) {
           const at = parseNum(atInput, { required: true });
           const from = parseNum(fromInput, { required: true });
           const to = parseNum(toInput, { required: true });
-          const next = slot.axis === "x"
+          const next: MachineSlot = slot.axis === "x"
             ? { axis: "x", at_y_mm: at, from_x_mm: from, to_x_mm: to }
             : { axis: "y", at_x_mm: at, from_y_mm: from, to_y_mm: to };
           if (phInput.checked) next.placeholder = true;
@@ -848,7 +872,7 @@ function renderClampsMachineTab(container) {
           if (comment) next.comment = comment;
           machine.t_track.slots[i] = normalizeSlot(next);
         } catch (e) {
-          say(box, "err", e.message);
+          say(box, "err", (e as Error).message);
         }
       };
       for (const inp of [atInput, fromInput, toInput, phInput, commentInput]) {
@@ -892,13 +916,13 @@ function renderClampsMachineTab(container) {
         // but not yet blurred has not fired its change listener, so
         // machine.t_track.slots may not hold it yet.
         [...slotsTable.querySelectorAll("[data-slot-row]")].forEach((row, i) => {
-          const sel = row.querySelector("select");
-          const nums = [...row.querySelectorAll('input[type="number"]')];
-          const ph = row.querySelector('input[type="checkbox"]');
-          const commentEl = row.querySelector('textarea, input[type="text"]');
+          const sel = row.querySelector("select") as HTMLSelectElement;
+          const nums = [...row.querySelectorAll('input[type="number"]')] as HTMLInputElement[];
+          const ph = row.querySelector('input[type="checkbox"]') as HTMLInputElement;
+          const commentEl = row.querySelector('textarea, input[type="text"]') as HTMLTextAreaElement | HTMLInputElement;
           const axis = sel.value;
           const [at, from, to] = nums.map((n) => parseNum(n, { required: true }));
-          const next = axis === "x"
+          const next: MachineSlot = axis === "x"
             ? { axis: "x", at_y_mm: at, from_x_mm: from, to_x_mm: to }
             : { axis: "y", at_x_mm: at, from_y_mm: from, to_y_mm: to };
           if (ph.checked) next.placeholder = true;
@@ -929,7 +953,7 @@ function renderClampsMachineTab(container) {
         else delete machine.t_track.comment;
         machine.t_track.slots = (machine.t_track.slots || []).map(normalizeSlot);
       } catch (e) {
-        say(box, "err", e.message);
+        say(box, "err", (e as Error).message);
         return;
       }
       void saveMachine();
@@ -1040,7 +1064,7 @@ function renderClampsMachineTab(container) {
       text: editing ? "Save changes" : "Add clamp",
     });
     cSave.addEventListener("click", () => {
-      let entry;
+      let entry!: UiClampEntry;
       try {
         const id = cId.value.trim();
         if (!id) throw new Error('"id" is required');
@@ -1050,7 +1074,7 @@ function renderClampsMachineTab(container) {
         const ct = parseNum(count, { required: true, integer: true });
         entry = {
           id,
-          method: methodSel.value,
+          method: methodSel.value as UiClampEntry["method"],
           footprint_mm: [w, d],
           keep_out_mm: ko,
           t_track: tTrack.checked,
@@ -1061,7 +1085,7 @@ function renderClampsMachineTab(container) {
         const notes = cNotes.value.trim();
         if (notes) entry.notes = notes;
       } catch (e) {
-        say(box, "err", e.message);
+        say(box, "err", (e as Error).message);
         return;
       }
       const next = clampsDoc.clamps.filter((c) => c.id !== entry.id);
@@ -1084,13 +1108,13 @@ function renderClampsMachineTab(container) {
 
   load().catch((e) => {
     body.replaceChildren();
-    say(box, "err", `Could not load the machine profile / clamp inventory:\n${e.message}`);
+    say(box, "err", `Could not load the machine profile / clamp inventory:\n${(e as Error).message}`);
   });
 }
 
 // ---------------------------------------------------------------- Preferences tab
 
-function renderPreferencesTab(container) {
+function renderPreferencesTab(container: HTMLElement): void {
   container.appendChild(el("h2", { text: "Preferences" }));
   container.appendChild(el("p", {
     class: "muted",
@@ -1107,7 +1131,7 @@ function renderPreferencesTab(container) {
   const saveBar = el("div", { class: "prefs-savebar" });
   const barSave = el("button", { type: "button", class: "primary", text: "Save preferences" });
   barSave.addEventListener("click", () => {
-    const bottom = body.querySelector('[data-role="save-prefs"]');
+    const bottom = body.querySelector('[data-role="save-prefs"]') as HTMLElement | null;
     if (bottom) bottom.click();
   });
   saveBar.appendChild(barSave);
@@ -1122,7 +1146,7 @@ function renderPreferencesTab(container) {
     const link = el("a", { href: `#${id}`, text: label });
     link.addEventListener("click", () => {
       const target = document.getElementById(id);
-      if (target && "open" in target) target.open = true;
+      if (target && "open" in target) (target as HTMLDetailsElement).open = true;
     });
     jumpNav.appendChild(link);
   }
@@ -1131,19 +1155,23 @@ function renderPreferencesTab(container) {
   const body = el("div", { text: "Loading…" });
   container.appendChild(body);
 
-  let prefs = null; // working copy, deep-cloned from GET
-  const bound = []; // {get()} — each returns a setter fn applied on save
+  let prefs!: UiPreferences; // working copy, deep-cloned from GET
+  const bound: Array<() => void> = []; // {get()} — each returns a setter fn applied on save
 
-  function field(parent, { label, kind, get, set, hint, options, disabled, desc, wide, sentinel }) {
+  function field(
+    parent: HTMLElement,
+    { label, kind, get, set, hint, options, disabled, desc, wide, sentinel }: FieldSpec,
+  ): HTMLInputElement | HTMLSelectElement {
     const wrap = el("div");
     if (disabled) wrap.classList.add("field-fixed");
-    let input;
+    let input: HTMLInputElement | HTMLSelectElement;
     if (kind === "bool") {
-      input = checkInput(get());
-      input.addEventListener("change", () => set(input.checked));
+      const boolInput = checkInput(get());
+      boolInput.addEventListener("change", () => set(boolInput.checked));
+      input = boolInput;
     } else if (kind === "select") {
-      input = el("select");
-      for (const o of options) {
+      const sel = el("select");
+      for (const o of options ?? []) {
         // An option is a bare string (value == label) or a
         // [value, label] pair (the V3.8 post dropdown shows labels
         // and stores ids).
@@ -1151,13 +1179,14 @@ function renderPreferencesTab(container) {
         const label = Array.isArray(o) ? o[1] : o;
         const opt = el("option", { value, text: label });
         if (get() === value) opt.selected = true;
-        input.appendChild(opt);
+        sel.appendChild(opt);
       }
-      input.addEventListener("change", () => set(input.value));
+      sel.addEventListener("change", () => set(sel.value));
+      input = sel;
     } else if (kind === "numlist") {
-      input = textInput((get() || []).join(", "));
-      input.addEventListener("change", () => {
-        const raw = input.value.trim();
+      const listInput = textInput((get() || []).join(", "));
+      listInput.addEventListener("change", () => {
+        const raw = listInput.value.trim();
         if (!raw) { set([]); return; }
         const vals = raw.split(",").map((s) => Number.parseFloat(s.trim()));
         if (vals.some((v) => !Number.isFinite(v) || v <= 0)) {
@@ -1165,28 +1194,32 @@ function renderPreferencesTab(container) {
         }
         set(vals);
       });
+      input = listInput;
     } else if (kind === "int" || kind === "num") {
-      input = numInput(get());
-      input.addEventListener("change", () => {
+      const num = numInput(get());
+      num.addEventListener("change", () => {
         // A value the file already carries cannot be blanked away —
         // blank means "omit the key", which only makes sense for a
         // key the file does not have.
         const required = get() !== undefined && get() !== null;
-        const v = parseNum(input, { integer: kind === "int", required });
+        const v = parseNum(num, { integer: kind === "int", required });
         set(v);
       });
+      input = num;
     } else if (kind === "nullable-num") {
-      input = numInput(get());
-      input.addEventListener("change", () => {
-        const v = parseNum(input);
+      const num = numInput(get());
+      num.addEventListener("change", () => {
+        const v = parseNum(num);
         set(v === undefined ? null : v);
       });
+      input = num;
     } else { // text / nullable-text
-      input = textInput(get() ?? "");
-      input.addEventListener("change", () => {
-        const v = input.value.trim();
+      const text = textInput(get() ?? "");
+      text.addEventListener("change", () => {
+        const v = text.value.trim();
         set(kind === "nullable-text" ? (v || null) : v);
       });
+      input = text;
     }
     // Record the input so a save re-reads it even if no change event
     // fired (e.g. the user typed and clicked Save without blurring).
@@ -1198,12 +1231,13 @@ function renderPreferencesTab(container) {
     // value replaces it — so the round-trip works from any state,
     // not just when the sentinel was stored at render time.
     if (sentinel && kind === "text") {
+      const textEl = input as HTMLInputElement;
       if (get() === sentinel) {
-        input.value = "";
-        input.placeholder = sentinel;
+        textEl.value = "";
+        textEl.placeholder = sentinel;
       }
-      input.addEventListener("change", () => {
-        if (!input.value.trim()) set(sentinel);
+      textEl.addEventListener("change", () => {
+        if (!textEl.value.trim()) set(sentinel);
       });
     }
     if (wide) {
@@ -1224,7 +1258,7 @@ function renderPreferencesTab(container) {
   // A <summary> with a one-line summary of the section's current
   // values — the line reads even while the section is closed, so
   // the first screen says what each section holds.
-  function summaryWithLine(title, line) {
+  function summaryWithLine(title: string, line?: string | null): HTMLElement {
     const s = el("summary", { text: title });
     if (line) s.appendChild(el("span", { class: "prefs-summary-line", text: line }));
     return s;
@@ -1235,7 +1269,7 @@ function renderPreferencesTab(container) {
   // sections. The jump links open the section they point at.
   // General opens by default, so the first screen is not a wall of
   // closed accordions that says nothing.
-  function section(title, id, summaryLine) {
+  function section(title: string, id: string, summaryLine?: string): HTMLDivElement {
     const details = el("details", { class: "prefs-section" });
     if (id) details.id = id;
     if (id === "prefs-general") details.open = true;
@@ -1246,7 +1280,7 @@ function renderPreferencesTab(container) {
     return grid;
   }
 
-  function draw() {
+  function draw(): void {
     body.replaceChildren();
     bound.length = 0;
     const p = prefs;
@@ -1289,7 +1323,7 @@ function renderPreferencesTab(container) {
       text: "Tick the operations to run; leave all unticked to run everything.",
     }));
     const onlyGrid = el("div", { class: "form-grid" });
-    const onlyChecks = {};
+    const onlyChecks: Record<string, HTMLInputElement> = {};
     for (const [op, what] of [["drill", "holes"], ["pocket", "shallow cutouts"], ["profile", "outer outlines"]]) {
       const input = checkInput((p.only || []).includes(op));
       onlyChecks[op] = input;
@@ -1329,7 +1363,7 @@ function renderPreferencesTab(container) {
       if (filled > 0 && filled < 3) {
         throw new Error("stock size needs all three of W, D, T — or none of them");
       }
-      p.stock_size_mm = filled === 3 ? vals : null;
+      p.stock_size_mm = filled === 3 ? (vals as [number, number, number]) : null;
     });
     stockDetails.appendChild(stockGrid);
     body.appendChild(stockDetails);
@@ -1362,7 +1396,7 @@ function renderPreferencesTab(container) {
       ["post_hand_router", "Needs a hand router", "An edge must be finished with the hand router."],
       ["post_router_table", "Needs a router table", "An edge must be finished on the router table."],
     ]) {
-      field(grid, { label, kind: "num", get: () => pens[key], set: (v) => { pens[key] = v; }, desc });
+      field(grid, { label, kind: "num", get: () => pens[key as keyof OrientationPenalties], set: (v) => { pens[key as keyof OrientationPenalties] = v; }, desc });
     }
 
     // A blank feed/plunge is "not set", never a bare unit with no
@@ -1406,7 +1440,7 @@ function renderPreferencesTab(container) {
     // nothing reads it as code; see docs-v3/post_config.md.)
     const pp = vc.post_processor;
     const ppKnown = NATIVE_POSTS.some((p) => p.id === pp);
-    const ppText = ppKnown ? postLabel(pp) : "not set — pick a post";
+    const ppText = ppKnown ? postLabel(pp!) : "not set — pick a post";
     grid = section("VCarve", "prefs-vcarve",
       `Mode ${vc.gadget_mode} · Z zero ${vc.z_zero} · post processor ${ppText}`);
     field(grid, { label: "Gadget mode", kind: "select", options: ["full", "check", "dxf", "manifest"], get: () => vc.gadget_mode, set: (v) => { vc.gadget_mode = v; }, desc: "What the VCarve gadget does: build everything, check only, write the DXF, or write the manifest." });
@@ -1427,8 +1461,8 @@ function renderPreferencesTab(container) {
     }));
     const ovWrap = el("div");
     const overrides = p.post_method_overrides || {};
-    const ovRows = [];
-    function ovRow(key, value) {
+    const ovRows: HTMLDivElement[] = [];
+    function ovRow(key: string, value: string): HTMLDivElement {
       const row = el("div", { class: "form-grid" });
       const keyInput = textInput(key);
       const valSel = el("select");
@@ -1453,10 +1487,10 @@ function renderPreferencesTab(container) {
     const ovAdd = el("button", { type: "button", text: "Add override" });
     ovAdd.addEventListener("click", () => ovWrap.appendChild(ovRow("", "router_table")));
     bound.push(() => {
-      const next = {};
+      const next: Record<string, string> = {};
       for (const row of ovRows) {
         const inputs = row.querySelectorAll("input");
-        const sel = row.querySelector("select");
+        const sel = row.querySelector("select") as HTMLSelectElement;
         const key = inputs[0].value.trim();
         if (key) next[key] = sel.value;
       }
@@ -1475,7 +1509,7 @@ function renderPreferencesTab(container) {
         // A form-side problem (bad number, partial stock size) — the
         // API was never called, so nothing was refused and nothing
         // needs re-reading.
-        say(box, "err", e.message);
+        say(box, "err", (e as Error).message);
         return;
       }
       try {
@@ -1486,7 +1520,7 @@ function renderPreferencesTab(container) {
         say(box, "ok", "Preferences saved.");
         draw();
       } catch (e) {
-        say(box, "err", `Not saved — the API refused it:\n${e.message}`);
+        say(box, "err", `Not saved — the API refused it:\n${(e as Error).message}`);
         try { prefs = structuredClone((await api("GET", "/api/preferences")).preferences); } catch { /* keep */ }
         draw();
       }
@@ -1506,7 +1540,7 @@ function renderPreferencesTab(container) {
     draw();
   }).catch((e) => {
     body.replaceChildren();
-    say(box, "err", `Could not load preferences:\n${e.message}`);
+    say(box, "err", `Could not load preferences:\n${(e as Error).message}`);
   });
 }
 
@@ -1521,12 +1555,12 @@ App.registerTab({ id: "preferences", label: "Preferences", render: renderPrefere
 // The footer's "About this app" link opens a dialog (same content
 // on every tab — the footer is shell-level, not tab-level). The
 // dialog carries the file/version metadata the tabs no longer show.
-async function openAboutDialog() {
-  const dialog = document.getElementById("about-dialog");
+async function openAboutDialog(): Promise<void> {
+  const dialog = document.getElementById("about-dialog") as HTMLDialogElement | null;
   const list = document.getElementById("about-versions");
   if (!dialog || !list) return;
   list.replaceChildren();
-  const rows = [];
+  const rows: [string, string][] = [];
   try {
     const [t, m, c] = await Promise.all([
       api("GET", "/api/tools"), api("GET", "/api/machine"), api("GET", "/api/clamps"),
@@ -1544,7 +1578,7 @@ async function openAboutDialog() {
   if (typeof dialog.showModal === "function") dialog.showModal();
   else dialog.setAttribute("open", "");
 }
-document.getElementById("about-link").addEventListener("click", (ev) => {
+document.getElementById("about-link")!.addEventListener("click", (ev) => {
   ev.preventDefault();
   void openAboutDialog();
 });

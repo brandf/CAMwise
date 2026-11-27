@@ -83,12 +83,160 @@
  *     decimal — the same formatting as `mldxf plan_summary`.
  */
 
+import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool, WorkholdingBalance } from "./ui-types.ts";
+
 (function () {
   'use strict';
 
+  // ---------------------------------------------------------------- types
+  // Wire shapes this tab reads (V4.10 slice D — mechanical typing,
+  // no behavior change). The lib types in ./ui-types.ts are the
+  // canonical model; the Ui* types below are what the server API
+  // actually returns, which differs from the lib in the places
+  // noted — the wire names are kept as-is (see ui-types.ts).
+
+  /** One entry of GET /api/jobs (newest first). */
+  interface JobListSummaryPlan {
+    id?: string;
+    tools?: string[];
+    tool_changes?: number;
+    total_seconds?: number;
+    minutes?: number;
+  }
+  interface JobListSummary {
+    parts: number;
+    layers: number;
+    flags?: number;
+    plan?: JobListSummaryPlan | null;
+  }
+  interface JobListEntry {
+    id: string;
+    created?: string;
+    status?: string;
+    cancelled?: boolean;
+    job_version?: number;
+    summary?: JobListSummary | null;
+    can_rerun_from_inputs?: boolean;
+  }
+
+  /** An API error object { error, message } (list / detail / guides / rerun). */
+  interface ApiError {
+    error: string;
+    message: string;
+  }
+
+  /** One post-processing step as the job records it. */
+  interface UiJobPostProcessEntry {
+    method?: string;
+    feature?: string;
+    params?: string;
+    step?: string;
+  }
+
+  /** One clamp as placed by guides, as this tab reads it: the lib
+   * PlacedClamp's fields this tab uses. The placement list may sit
+   * under `clamps` or `positions` (see UiWorkholding). */
+  interface UiPlacedClamp {
+    clamp_id: string;
+    method: string;
+    footprint_mm: [number, number];
+    x_mm: number;
+    y_mm: number;
+    slot: string;
+    roles: string[];
+    reason: string;
+    force_check: { note?: string };
+  }
+
+  /** A job's workholding section as this tab reads it: the lib
+   * Workholding's fields this tab uses, plus the wire's `summary`
+   * (an alternative to `recommendation`), the alternate `positions`
+   * list key, and the superseded edge-model `restraint`. */
+  interface UiWorkholding {
+    clamps?: UiPlacedClamp[];
+    positions?: UiPlacedClamp[];
+    recommendation?: string;
+    summary?: string;
+    balance?: WorkholdingBalance | null;
+    restraint?: { note?: string } | null;
+    force_model?: {
+      formula?: string;
+      note?: string;
+      worst_force_n?: number | null;
+      worst_layer?: string | null;
+    };
+  }
+
+  /** One tool in a plan as this tab reads it: the lib PlanTool,
+   * plus the wire's `owned` flag (absent on v1 jobs). */
+  interface UiPlanTool extends PlanTool {
+    owned?: boolean;
+  }
+
+  /** One candidate plan as this tab reads it: the lib Plan, plus
+   * the `total_seconds` the wire carries (the lib derives the
+   * total from cutting + change seconds instead). */
+  interface UiPlan extends Omit<Plan, "tools" | "layers"> {
+    total_seconds?: number;
+    tools?: UiPlanTool[];
+    layers?: PlanLayer[];
+  }
+
+  /** The planner's output as this tab reads it. */
+  interface UiToolPlan {
+    chosen?: string;
+    error?: string | null;
+    plans?: UiPlan[];
+  }
+
+  /** A job as this tab reads it: the lib Job, plus the fields the
+   * wire carries that the lib model omits (`command`, `mode`,
+   * `totals`, `post_process`), the wire's looser `outputs` (top-
+   * level file names as strings, or { file } objects), the
+   * workholding section (which the wire may carry as a string on
+   * old jobs), and `job_version` optional (a v1 job carries 1 or
+   * omits it — versionOf defaults to 1). */
+  interface UiJob extends Omit<Job, "job_version" | "outputs" | "workholding" | "tool_plan"> {
+    job_version?: number;
+    command?: string;
+    mode?: string;
+    totals?: { layers?: number; holes?: number; pockets?: number; flags?: number };
+    post_process?: UiJobPostProcessEntry[];
+    outputs?: Array<string | { file?: string }>;
+    workholding?: UiWorkholding | string | null;
+    tool_plan?: UiToolPlan;
+  }
+
+  /** Module state (survives the shell re-calling render(el)). */
+  interface JobsState {
+    rootEl: HTMLElement | null;
+    view: "list" | "detail";
+    jobs: JobListEntry[] | null;
+    listError: ApiError | null;
+    selectedId: string | null;
+    job: UiJob | null;
+    detailStatus: string | null;
+    detailCancelled: boolean;
+    canRerunFromInputs: boolean;
+    jobError: ApiError | null;
+    rerunState: "running" | "done" | "error" | null;
+    rerunMsg: string;
+    rerunPollTimer: ReturnType<typeof setInterval> | null;
+    guidesRunning: boolean;
+    guidesError: ApiError | null;
+    notice: string;
+  }
+
+  /** One grouped flag cluster (see groupNearIdenticalFlags). */
+  interface FlagCluster {
+    text: string;
+    count: number;
+    variants: string[] | null;
+  }
+
   // ---------------------------------------------------------------- helpers
 
-  function esc(s) {
+  function esc(s: unknown): string {
     return String(s == null ? '' : s)
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
@@ -96,7 +244,16 @@
       .replace(/"/g, '&quot;');
   }
 
-  function el(tag, cls, html) {
+  // This file's el(tag, cls, html) differs from app.ts's
+  // el(tag, attrs, children): cls is a class string or a
+  // { class, text } attrs object, html a string / array of nodes
+  // / null. The "button" overload narrows the return so .type /
+  // .disabled type-check on the buttons this file builds.
+  type ElCls = string | { class?: string; text?: string | null } | null | undefined;
+  type ElHtml = string | (Node | string)[] | null | undefined;
+  function el(tag: "button", cls?: ElCls, html?: ElHtml): HTMLButtonElement;
+  function el(tag: string, cls?: ElCls, html?: ElHtml): HTMLElement;
+  function el(tag: string, cls?: ElCls, html?: ElHtml): HTMLElement {
     var n = document.createElement(tag);
     if (cls) {
       if (typeof cls === 'string') n.className = cls;
@@ -119,7 +276,7 @@
     return n;
   }
 
-  function textEl(tag, cls, s) {
+  function textEl(tag: string, cls: string, s: unknown): HTMLElement {
     var n = document.createElement(tag);
     if (cls) n.className = cls;
     n.textContent = s == null ? '' : String(s);
@@ -127,29 +284,29 @@
   }
 
   /** Minutes, one decimal — the CLI's plan_summary formatting. */
-  function minutes(seconds) {
+  function minutes(seconds: number | null | undefined): string {
     if (typeof seconds !== 'number' || !isFinite(seconds)) return '?';
     return (seconds / 60).toFixed(1);
   }
 
-  function mm(v) {
+  function mm(v: number): string {
     if (typeof v !== 'number' || !isFinite(v)) return '?';
     return String(Math.round(v * 100) / 100);
   }
 
-  function toolLabel(t) {
+  function toolLabel(t: UiPlanTool): string {
     return t.name || t.id || '?';
   }
 
   /** File name only — never an absolute server path in the UI. */
-  function basename(p) {
+  function basename(p: string | null | undefined): string {
     var s = String(p == null ? '' : p);
     var parts = s.split(/[\\/]/);
     return parts[parts.length - 1] || s;
   }
 
   /** "12.4 KB" — for download sizes. */
-  function formatBytes(n) {
+  function formatBytes(n: number): string {
     if (typeof n !== 'number' || !isFinite(n) || n < 0) return '';
     if (n < 1024) return n + ' B';
     var units = ['KB', 'MB', 'GB'];
@@ -161,7 +318,7 @@
   /** Raw OCC enum names ("GeomAbs_SurfaceType.GeomAbs_BSplineSurface")
    * become human words ("B-spline surface"). Display transform only —
    * the flag data underneath is untouched. */
-  var SURFACE_WORDS = {
+  var SURFACE_WORDS: Record<string, string> = {
     BSplineSurface: 'B-spline surface', BSplineCurve: 'B-spline curve',
     BezierSurface: 'Bézier surface', BezierCurve: 'Bézier curve',
     Plane: 'flat plane', Cylinder: 'cylinder', Cone: 'cone',
@@ -169,7 +326,7 @@
     Line: 'straight line', SurfaceOfRevolution: 'surface of revolution',
     SurfaceOfExtrusion: 'extruded surface', OffsetSurface: 'offset surface',
   };
-  function humanizeFlagText(s) {
+  function humanizeFlagText(s: string): string {
     var out = String(s == null ? '' : s).replace(
       /GeomAbs_(?:SurfaceType|CurveType)\.GeomAbs_([A-Za-z0-9_]+)|GeomAbs_([A-Za-z0-9_]+)/g,
       function (m, named, bare, offset, str) {
@@ -181,7 +338,7 @@
         // ("sculpted surface B-spline surface"): drop the repeat
         // when the text before the enum already ends in it.
         // Confirmation-judge minor 3.
-        var tail = word.split(' ').pop();
+        var tail = word.split(' ').pop() || ''; // split() always yields ≥1 element, so pop() is never undefined
         if ((tail === 'surface' || tail === 'curve') &&
             new RegExp(tail + '\\s*$', 'i').test(str.slice(0, offset))) {
           word = word.slice(0, word.length - tail.length).replace(/\s+$/, '');
@@ -198,18 +355,18 @@
    * the words after the colon, ALL-CAPS words lowercased (a lone
    * letter like Z stays capital). The detail is the rest after
    * the " — ". */
-  function normalCase(s) {
+  function normalCase(s: string): string {
     var lower = String(s == null ? '' : s).toLowerCase();
     var titled = lower.charAt(0).toUpperCase() + lower.slice(1);
     return titled.replace(/\bz\b/g, 'Z');
   }
-  function flagTitle(text) {
+  function flagTitle(text: string): string {
     var first = String(text == null ? '' : text).split(' — ')[0];
     var colon = first.indexOf(': ');
     if (colon !== -1) first = first.slice(colon + 2);
     return normalCase(first);
   }
-  function flagDetail(text) {
+  function flagDetail(text: string): string {
     var parts = String(text == null ? '' : text).split(' — ');
     if (parts.length < 2) return '';
     return parts.slice(1).join(' — ');
@@ -226,11 +383,11 @@
    * shared dia 2.25 and Z range) and replaces only the numbers
    * that differ with "…". Display transform only — the flag data
    * underneath is untouched. */
-  function groupNearIdenticalFlags(items) {
-    function tokens(s) {
+  function groupNearIdenticalFlags(items: string[]): FlagCluster[] {
+    function tokens(s: string): string[] {
       return String(s).split(/(\d+\.?\d*)/g);
     }
-    var groups = [];
+    var groups: { key: string; items: string[] }[] = [];
     items.forEach(function (text) {
       var t = tokens(text);
       // The key is the non-number segments in order: identical
@@ -258,7 +415,7 @@
   }
 
   /** Split a flag into its part (leading "[PART] ") and its text. */
-  function parseFlag(flag) {
+  function parseFlag(flag: string): { part: string | null; text: string } {
     var f = String(flag == null ? '' : flag);
     var m = /^\[([^\]]+)\]\s+/.exec(f);
     if (m) return { part: m[1], text: f.slice(m[0].length) };
@@ -269,12 +426,12 @@
    * must-read when something was not cut, needs a decision, needs
    * hand work after the cut, or changes the setup. */
   var MUST_READ_RE = /POST-PROCESS|POCKET ISLAND|HOLE NOT FROM TOP|NO PLAN|AMBIGUOUS|NON-PRISMATIC|TOOL PLAN|REGISTRATION PINS|DECISION NEEDED|ERROR|DOES NOT FIT|FAILED/i;
-  function flagSeverity(text) {
+  function flagSeverity(text: string): "must" | "info" {
     return MUST_READ_RE.test(text) ? 'must' : 'info';
   }
 
   /** "Nov 23, 2:10 PM" — never a raw ISO timestamp with milliseconds. */
-  function humanDate(iso) {
+  function humanDate(iso: string | null | undefined): string {
     if (!iso) return '—';
     var d = new Date(iso);
     if (isNaN(d.getTime())) return String(iso);
@@ -288,13 +445,13 @@
    * then unknown (no `owned` field). Stable otherwise, by tool
    * number — the display order never hides the cut order, which
    * stays visible as the tool number on every row. */
-  function ownedRank(t) {
+  function ownedRank(t: UiPlanTool): number {
     if (t.owned === true) return 0;
     if (t.owned === false) return 1;
     return 2;
   }
 
-  function displayTools(tools) {
+  function displayTools(tools: UiPlanTool[]): UiPlanTool[] {
     return (tools || []).slice().sort(function (a, b) {
       var d = ownedRank(a) - ownedRank(b);
       if (d) return d;
@@ -308,9 +465,9 @@
    * output only. One entry per distinct action: the same step
    * needed by several parts is listed once, with the parts it
    * applies to. Returns [{text, parts[]}] in first-seen order. */
-  function postProcessStepsGrouped(job) {
-    var groups = [];
-    function add(text, part) {
+  function postProcessStepsGrouped(job: UiJob): { text: string; parts: string[] }[] {
+    var groups: { text: string; parts: string[] }[] = [];
+    function add(text: string, part: string | null): void {
       for (var i = 0; i < groups.length; i++) {
         if (groups[i].text === text) {
           if (part && groups[i].parts.indexOf(part) === -1) groups[i].parts.push(part);
@@ -321,7 +478,7 @@
     }
     var pp = job.post_process || [];
     for (var i = 0; i < pp.length; i++) {
-      var e = pp[i] || {};
+      var e = pp[i] || ({} as UiJobPostProcessEntry); // {} stands in for a missing wire entry
       var parts = [e.method ? '[' + e.method + ']' : '', e.feature || '',
         e.params || '', e.step ? '— ' + e.step : '']
         .filter(function (x) { return x; }).join(' ');
@@ -350,12 +507,12 @@
    * feature and action sentence — see job-prep.js parsePostStep
    * (same display transform, duplicated: the two tabs are
    * self-contained modules). */
-  var POST_METHOD_WORDS = {
+  var POST_METHOD_WORDS: Record<string, string> = {
     router_table: 'Router table', hand_router: 'Hand router',
     drill_press: 'Drill press', cnc_3d: '3D CNC',
     decision_needed: 'Decision needed',
   };
-  function parsePostStep(text) {
+  function parsePostStep(text: string): { method: string | null; methodLabel: string | null; feature: string; action: string } {
     var s = humanizeFlagText(text);
     var method = null;
     var m = /\[([a-z_]+)\]/.exec(s);
@@ -379,11 +536,12 @@
    * { dxf, manifestTxt, reportMd } filenames (or null when the job
    * does not carry that file). The server serves exactly these
    * names — the UI never invents a download. */
-  function downloadNames(job) {
-    var names = { dxf: null, manifestTxt: null, reportMd: null };
+  function downloadNames(job: UiJob): { dxf: string | null; manifestTxt: string | null; reportMd: string | null } {
+    var names: { dxf: string | null; manifestTxt: string | null; reportMd: string | null } = { dxf: null, manifestTxt: null, reportMd: null };
     var outs = job.outputs || [];
     for (var i = 0; i < outs.length; i++) {
-      var f = typeof outs[i] === 'string' ? outs[i] : (outs[i] && outs[i].file);
+      var o = outs[i];
+      var f = typeof o === 'string' ? o : (o && o.file);
       if (!f || f.indexOf('/') !== -1) continue; // top-level files only
       if (/\.dxf$/i.test(f)) names.dxf = f;
       else if (f === 'manifest.txt') names.manifestTxt = f;
@@ -391,7 +549,7 @@
     }
     if (!names.dxf && job.source_step) {
       // v1 job (no outputs list): the DXF is named after the STEP stem.
-      var stem = String(job.source_step).split(/[\\/]/).pop().replace(/\.step$/i, '');
+      var stem = String(job.source_step).split(/[\\/]/).pop()!.replace(/\.step$/i, ''); // split() always yields ≥1 element, so pop() is never undefined
       if (stem) names.dxf = stem + '.dxf';
     }
     if (!names.manifestTxt) names.manifestTxt = 'manifest.txt';
@@ -399,7 +557,7 @@
     return names;
   }
 
-  function getJson(path) {
+  function getJson(path: string): Promise<{ status: number; body: any }> {
     return fetch(path).then(function (resp) {
       return resp.json().catch(function () { return {}; }).then(function (b) {
         return { status: resp.status, body: b };
@@ -407,7 +565,7 @@
     });
   }
 
-  function postJson(path, body) {
+  function postJson(path: string, body: unknown): Promise<{ status: number; body: any }> {
     return fetch(path, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -419,7 +577,7 @@
     });
   }
 
-  function apiErrorText(body, fallback) {
+  function apiErrorText(body: any, fallback?: string): string {
     if (body && body.error) {
       return body.error + (body.message ? ': ' + body.message : '');
     }
@@ -430,7 +588,7 @@
    * the message only — never the raw error code (same rule as
    * job-prep.js humanErrorText: the code stays machine-readable
    * in the banner's data-error-code attribute). */
-  function humanErrorText(err) {
+  function humanErrorText(err: ApiError | null | undefined): string {
     if (!err) return 'request failed';
     var msg = err.message ? String(err.message) : '';
     if (msg) {
@@ -446,7 +604,7 @@
    * & machine tab fixes (placeholder slots, no clamps, an
    * unmountable clamp), a button to that tab at the point of
    * action — the same shape as Job prep's inline refusal. */
-  function guidesErrorEl() {
+  function guidesErrorEl(): HTMLElement | null {
     if (!state.guidesError) return null;
     var div = el('div', 'jobs-error', '');
     div.setAttribute('role', 'alert');
@@ -483,7 +641,7 @@
    * on disk. A refusal lands ONLY in state.guidesError, rendered
    * inline in the callout where the button was clicked — never
    * as a silent empty result, never as a navigation away. */
-  function runGuides(jobId) {
+  function runGuides(jobId: string | null | undefined): void {
     if (!jobId || state.guidesRunning) return;
     state.guidesRunning = true;
     state.guidesError = null;
@@ -509,12 +667,12 @@
       });
   }
 
-  function versionOf(jobOrEntry) {
+  function versionOf(jobOrEntry: { job_version?: number } | null | undefined): number {
     var v = jobOrEntry && jobOrEntry.job_version;
     return (typeof v === 'number') ? v : 1;
   }
 
-  function statusText(status, cancelled) {
+  function statusText(status: string | null | undefined, cancelled?: boolean): string {
     if (status === 'running') return 'Running…';
     if (status === 'complete') return 'Complete';
     if (status === 'failed') return 'Failed';
@@ -527,14 +685,14 @@
    * ("20261124-120000-real-container" -> "real-container"). The
    * list API carries no source filename, and the slug is the id's
    * own record of it — the full id sits beneath it in the list. */
-  function jobStem(id) {
+  function jobStem(id: string | null | undefined): string {
     var s = String(id || '');
     var m = /^\d{8}-\d{6}-(.+)$/.exec(s);
     return m ? m[1] : (s || 'job');
   }
 
   /** "3 tools" / "1 tool" — proper singular/plural, never "3 tool(s)". */
-  function plural(n, one, many) {
+  function plural(n: number, one: string, many: string): string {
     return n + ' ' + (n === 1 ? one : many);
   }
 
@@ -542,7 +700,7 @@
    * summary (fields read off the CLI's job object — no computation
    * here). Returns { tools, facts }: two lines, not one run-on
    * sentence. */
-  function listPlanSummary(entry) {
+  function listPlanSummary(entry: JobListEntry): { tools: string; facts: string } {
     var s = entry.summary;
     if (!s) return { tools: '—', facts: '' };
     var toolsLine, factsLine;
@@ -566,7 +724,7 @@
 
   // Module-level: survives the shell re-calling render(el) when the
   // tab is re-selected.
-  var state = {
+  var state: JobsState = {
     rootEl: null,
     view: 'list', // 'list' | 'detail'
     jobs: null, // list from GET /api/jobs
@@ -588,14 +746,14 @@
     notice: '', // one-line notice shown above the list (e.g. rerun done)
   };
 
-  function stopRerunPoll() {
+  function stopRerunPoll(): void {
     if (state.rerunPollTimer) {
       clearInterval(state.rerunPollTimer);
       state.rerunPollTimer = null;
     }
   }
 
-  function rerender() {
+  function rerender(): void {
     if (!isCurrentTab()) return;
     if (state.rootEl) renderInto(state.rootEl);
   }
@@ -605,7 +763,7 @@
    * shared #tab-main with this tab's content (round 9 — the
    * stale Jobs list used to clobber the Job prep tab). Without a
    * shell (the DOM harness loads this module standalone), render. */
-  function isCurrentTab() {
+  function isCurrentTab(): boolean {
     if (typeof window !== 'undefined' && window.App &&
         typeof window.App.isCurrentTab === 'function') {
       return window.App.isCurrentTab('jobs');
@@ -615,7 +773,7 @@
 
   // ---------------------------------------------------------------- API
 
-  function loadList() {
+  function loadList(): void {
     state.listError = null;
     getJson('/api/jobs').then(function (r) {
       if (r.body && r.body.ok && Array.isArray(r.body.jobs)) {
@@ -635,7 +793,7 @@
     });
   }
 
-  function loadJob(jobId) {
+  function loadJob(jobId: string): void {
     state.jobError = null;
     getJson('/api/jobs/' + encodeURIComponent(jobId)).then(function (r) {
       if (r.body && r.body.ok) {
@@ -665,7 +823,7 @@
    * it in place, or 202 with a NEW job id when it re-plans from
    * retained inputs. `after` runs once the rerun has finished (or
    * failed) so the caller can refresh its view. */
-  function doRerun(jobId, after) {
+  function doRerun(jobId: string, after?: (doneId: string | null) => void): void {
     stopRerunPoll();
     state.rerunState = 'running';
     state.rerunMsg = 'Rerunning ' + jobId + '… (the CLI replays the job from its embedded inputs and config snapshot; this takes as long as the original run.)';
@@ -713,7 +871,7 @@
 
   /** Poll GET /api/jobs/:id/status until a rerun-from-inputs job
    * finishes, then load the finished job. */
-  function pollRerun(jobId, after) {
+  function pollRerun(jobId: string, after?: (doneId: string | null) => void): void {
     stopRerunPoll();
     state.rerunPollTimer = setInterval(function () {
       getJson('/api/jobs/' + encodeURIComponent(jobId) + '/status').then(function (r) {
@@ -739,8 +897,9 @@
 
   var SVGNS = 'http://www.w3.org/2000/svg';
 
-  function svgEl(tag, attrs) {
-    var n = document.createElementNS(SVGNS, tag);
+  function svgEl(tag: string, attrs?: Record<string, string>): SVGElement {
+    // createElementNS with the SVG namespace always yields an SVG element.
+    var n = document.createElementNS(SVGNS, tag) as SVGElement;
     if (attrs) {
       for (var k in attrs) n.setAttribute(k, attrs[k]);
     }
@@ -752,7 +911,7 @@
    * back to the layout bounding box plus the clamp margin on each
    * side, so a job with no recorded sheet size still previews —
    * the fallback is display sizing only, and the caption says so. */
-  function sheetSize(job) {
+  function sheetSize(job: UiJob): { w: number; h: number; source: string } | null {
     var m = job.material || job.suggested_material;
     if (m && isFinite(m.x) && isFinite(m.y) && m.x > 0 && m.y > 0) {
       return { w: m.x, h: m.y, source: job.material ? 'material' : 'suggested material' };
@@ -761,16 +920,16 @@
     var margin = finiteMargin(job);
     var maxX = 0, maxY = 0;
     for (var i = 0; i < layout.length; i++) {
-      var e = layout[i] || {};
+      var e = layout[i] || ({} as LayoutPlacement); // {} stands in for a missing wire entry
       if (isFinite(e.x_mm) && isFinite(e.w_mm)) maxX = Math.max(maxX, e.x_mm + e.w_mm);
       if (isFinite(e.y_mm) && isFinite(e.d_mm)) maxY = Math.max(maxY, e.y_mm + e.d_mm);
     }
     if (maxX <= 0 || maxY <= 0) return null;
-    var pad = isFinite(margin) ? margin : 0;
+    var pad = (margin !== null && isFinite(margin)) ? margin : 0; // isFinite(null) is true — null adds as 0, so this is the same sum
     return { w: maxX + pad, h: maxY + pad, source: 'layout bounding box (no sheet size recorded)' };
   }
 
-  function finiteMargin(job) {
+  function finiteMargin(job: UiJob): number | null {
     var m = job.clamp_margin_mm;
     return (typeof m === 'number' && isFinite(m) && m >= 0) ? m : null;
   }
@@ -779,7 +938,7 @@
    * { clamps: [{ clamp_id, method, slot, x_mm, y_mm, reason }] },
    * accepting `positions` as the list key too). Returns [] when the
    * job carries no workholding — null until V2.9. */
-  function workholdingClamps(job) {
+  function workholdingClamps(job: UiJob): UiPlacedClamp[] {
     var wh = job.workholding;
     if (!wh || typeof wh !== 'object') return [];
     var list = wh.clamps || wh.positions || [];
@@ -803,25 +962,26 @@
    * perimeter is π·Ø. No PROFILE or pocket evidence → rectangle
    * (the honest fallback — a circle must be derived from the
    * job's own numbers, never guessed from a square box). */
-  function partIsRound(job, entry) {
+  function partIsRound(job: UiJob, entry: LayoutPlacement): boolean {
     var w = entry.w_mm, d = entry.d_mm;
     if (!isFinite(w) || !isFinite(d) || w <= 0 || w !== d) return false;
     var layers = job.layers || [];
     var target = Math.PI * w;
-    var i, L, est;
+    var i: number, L: JobLayer, est: JobLayer["est"];
     for (i = 0; i < layers.length; i++) {
-      L = layers[i] || {};
+      L = layers[i] || ({} as JobLayer); // {} stands in for a missing wire entry
       if (L.part !== entry.name) continue;
-      est = L.est || {};
-      if (L.operation === 'profile' && isFinite(est.perimeter_mm)) {
+      est = L.est || ({} as JobLayer["est"]); // {} stands in for a missing wire entry
+      if (L.operation === 'profile' && est.perimeter_mm != null && isFinite(est.perimeter_mm)) {
         return Math.abs(est.perimeter_mm - target) / target < 0.01;
       }
     }
     for (i = 0; i < layers.length; i++) {
-      L = layers[i] || {};
+      L = layers[i] || ({} as JobLayer); // {} stands in for a missing wire entry
       if (L.part !== entry.name) continue;
-      est = L.est || {};
-      if (isFinite(est.corner_radius_mm) && isFinite(est.perimeter_mm) &&
+      est = L.est || ({} as JobLayer["est"]); // {} stands in for a missing wire entry
+      if (est.corner_radius_mm != null && isFinite(est.corner_radius_mm) &&
+          est.perimeter_mm != null && isFinite(est.perimeter_mm) &&
           Math.abs(est.corner_radius_mm - w / 2) < 0.01 &&
           Math.abs(est.perimeter_mm - target) / target < 0.01) return true;
     }
@@ -831,7 +991,7 @@
   // Round 14 (M1) — per-preview clipPath ids (the detail view and
   // Job prep can both render a preview on the same page).
   var previewSeq = 0;
-  function buildLayoutPreview(job) {
+  function buildLayoutPreview(job: UiJob): HTMLElement {
     var box = el('div', 'jobs-preview', '');
     // The heading names what is actually drawn now: the layout
     // stays schematic (round parts as circles, the rest as
@@ -865,7 +1025,7 @@
     // recorded profile tool gets no kerf outline (an invented
     // kerf would be worse than a missing one); the canned harness
     // job carries none, the real container job carries 6.35 mm.
-    function kerfDia(entry) {
+    function kerfDia(entry: LayoutPlacement | null): number | null {
       var k = entry && entry.profile_tool_dia_mm;
       return (typeof k === 'number' && isFinite(k) && k > 0) ? k : null;
     }
@@ -882,8 +1042,8 @@
     svg.setAttribute('class', 'jobs-svg');
     // Sheet coords (origin bottom-left) -> SVG coords (origin
     // top-left): sx = PAD + x, sy = PAD + (H - y).
-    function sx(x) { return PAD + x; }
-    function syTop(y, d) { return PAD + (H - (y + d)); }
+    function sx(x: number): number { return PAD + x; }
+    function syTop(y: number, d: number): number { return PAD + (H - (y + d)); }
 
     // Sheet outline.
     svg.appendChild(svgEl('rect', {
@@ -906,7 +1066,7 @@
       x: String(PAD), y: String(PAD), width: String(W), height: String(H),
     }));
     defs.appendChild(clip);
-    function gridPattern(id, step, cls) {
+    function gridPattern(id: string, step: number, cls: string): SVGElement {
       var pat = svgEl('pattern', {
         id: id, width: String(step), height: String(step),
         patternUnits: 'userSpaceOnUse',
@@ -967,7 +1127,7 @@
     // the outside.
     // usableRect: the usable area's geometry, kept for the
     // re-draw over the parts below (round 7).
-    var usableRect = null;
+    var usableRect: { x: number; y: number; w: number; h: number } | null = null;
     if (margin !== null && 2 * margin < W && 2 * margin < H) {
       var ix = sx(margin), iy = PAD + margin,
         iw = W - 2 * margin, ih = H - 2 * margin;
@@ -1003,7 +1163,7 @@
     // circle is rotation-invariant, so no rotate transform applies.
     var anyRound = false;
     layout.forEach(function (entry) {
-      var e = entry || {};
+      var e = entry || ({} as LayoutPlacement); // {} stands in for a missing wire entry
       if (!isFinite(e.x_mm) || !isFinite(e.y_mm) ||
           !isFinite(e.w_mm) || !isFinite(e.d_mm)) return;
       var cx = sx(e.x_mm + e.w_mm / 2);
@@ -1069,7 +1229,7 @@
     // still holds; data-x/data-y/data-w/data-d are the kerf
     // outline's own bounding box.
     layout.forEach(function (entry) {
-      var e = entry || {};
+      var e = entry || ({} as LayoutPlacement); // {} stands in for a missing wire entry
       var kerf = kerfDia(e);
       if (kerf === null) return;
       if (!isFinite(e.x_mm) || !isFinite(e.y_mm) ||
@@ -1111,18 +1271,18 @@
     // clampRects collects every clamp rect in SVG coords, for the
     // axis labels below (round 13, M3): a label that would sit on
     // a clamp rect is nudged above it instead of overlapping it.
-    var clampRects = [];
+    var clampRects: { x0: number; y0: number; x1: number; y1: number }[] = [];
     // Round 14 (M1) — the sheet clip (defined up front with the
     // other defs): no clamp rect or label can paint outside the
     // sheet outline, however the placement was computed.
     // Overhangs, collected per clamp for the explicit warning
     // below the drawing (never silent hiding); shortLabels maps a
     // "C<n>" marker back to its full clamp id in the key line.
-    var overhangs = [];
-    var shortLabels = [];
+    var overhangs: { id: string; over: number; dir: string }[] = [];
+    var shortLabels: { marker: string; id: string }[] = [];
     var clamps = workholdingClamps(job);
     clamps.forEach(function (c, i) {
-      var entry = c || {};
+      var entry = c || ({} as UiPlacedClamp); // {} stands in for a missing wire entry
       if (!isFinite(entry.x_mm) || !isFinite(entry.y_mm)) return;
       var id = entry.clamp_id || entry.method || ('clamp ' + (i + 1));
       var g = svgEl('g', {
@@ -1244,7 +1404,7 @@
     // extension lines and arrowheads — replacing the cryptic
     // in-drawing "Y 90" / "X 150" / "0" axis labels. Clamps are
     // clipped to the sheet, so they can never reach these lines.
-    function dimLine(x1, y1, x2, y2) {
+    function dimLine(x1: number, y1: number, x2: number, y2: number): void {
       svg.appendChild(svgEl('line', {
         x1: String(x1), y1: String(y1), x2: String(x2), y2: String(y2),
         'class': 'jobs-dim-line',
@@ -1252,13 +1412,13 @@
         'marker-end': 'url(#' + arrowId + ')',
       }));
     }
-    function extLine(x1, y1, x2, y2) {
+    function extLine(x1: number, y1: number, x2: number, y2: number): void {
       svg.appendChild(svgEl('line', {
         x1: String(x1), y1: String(y1), x2: String(x2), y2: String(y2),
         'class': 'jobs-dim-line',
       }));
     }
-    function dimText(x, y, anchor, text, rotate) {
+    function dimText(x: number, y: number, anchor: string, text: string, rotate?: number | null): void {
       var t = svgEl('text', {
         x: String(x), y: String(y), 'text-anchor': anchor,
         'dominant-baseline': 'middle', 'class': 'jobs-dim',
@@ -1464,7 +1624,7 @@
       // the same type used to print "2 clamps shown
       // (test-tt-clamp, test-tt-clamp)" — the same dedupe the
       // Workholding summary uses.
-      var drawnIds = [];
+      var drawnIds: string[] = [];
       drawnWithCoords.forEach(function (c) {
         var id = c.clamp_id || c.method || 'clamp';
         if (drawnIds.indexOf(id) === -1) drawnIds.push(id);
@@ -1473,7 +1633,7 @@
         box.appendChild(textEl('p', 'jobs-caption',
           drawnWithCoords.length + ' clamp' + (drawnWithCoords.length === 1 ? '' : 's') +
           ' shown (' + drawnIds.join(', ') + ') — positions in the Workholding section below.'));
-      } else if (job.workholding.recommendation || job.workholding.summary) {
+      } else if (typeof job.workholding !== 'string' && (job.workholding.recommendation || job.workholding.summary)) {
         // Round 16 (M1) — the full recommendation lives ONLY in
         // the Workholding section below: the preview used to repeat
         // it verbatim here, so the same paragraph showed twice on
@@ -1503,11 +1663,11 @@
 
   // ---------------------------------------------------------------- rendering
 
-  function rerenderDetailOnly() {
+  function rerenderDetailOnly(): void {
     rerender();
   }
 
-  function renderInto(root) {
+  function renderInto(root: HTMLElement): void {
     state.rootEl = root;
     root.innerHTML = '';
     root.appendChild(el('h2', 'jobs-title', 'Jobs'));
@@ -1515,7 +1675,7 @@
     else renderList(root);
   }
 
-  function renderList(root) {
+  function renderList(root: HTMLElement): void {
     root.appendChild(textEl('p', 'jobs-intro',
       'Every job you have run from this home, newest first. Open one ' +
       'to review its plan and layout, download its files, or run it again.'));
@@ -1559,7 +1719,7 @@
     jobs.forEach(function (entry) {
       var version = entry.job_version;
       var row = document.createElement('tr');
-      function cell(text) {
+      function cell(text: string): HTMLTableCellElement {
         var td = document.createElement('td');
         td.textContent = text;
         return td;
@@ -1649,8 +1809,8 @@
     }
   }
 
-  function renderDetail(root) {
-    var id = state.selectedId;
+  function renderDetail(root: HTMLElement): void {
+    var id = state.selectedId!; // openJob always sets selectedId before the view becomes 'detail'
     var back = el('button', '', '← Back to jobs');
     back.type = 'button';
     back.setAttribute('data-role', 'back-to-jobs');
@@ -1698,6 +1858,7 @@
     }
 
     var version = versionOf(job);
+    var detailJobId = job.job_id || id; // the id the action buttons re-run / open (captured: the closures below lose the narrowing on job)
     // The readable name leads; the machine id sits in muted small
     // text beneath it, and the date reads in local human form —
     // no raw ISO timestamp, no job-version metadata here (that
@@ -1727,10 +1888,10 @@
       var rerunBtn = el('button', 'primary', 'Rerun this job');
       rerunBtn.type = 'button';
       rerunBtn.setAttribute('data-role', 'rerun-job');
-      rerunBtn.setAttribute('data-job-id', job.job_id || id);
+      rerunBtn.setAttribute('data-job-id', detailJobId);
       rerunBtn.disabled = state.rerunState === 'running' || state.detailStatus === 'running';
       rerunBtn.addEventListener('click', function () {
-        doRerun(job.job_id || id, function (doneId) {
+        doRerun(detailJobId, function (doneId) {
           if (doneId) loadJob(doneId);
         });
       });
@@ -1742,7 +1903,7 @@
       prepBtn.type = 'button';
       prepBtn.setAttribute('data-role', 'open-in-job-prep');
       prepBtn.addEventListener('click', function () {
-        window.MldxfJobPrep.openJob(job.job_id || id);
+        window.MldxfJobPrep.openJob(detailJobId);
         window.App.showTab('job-prep');
       });
       actions.appendChild(prepBtn);
@@ -1781,7 +1942,7 @@
     return box;
   }
 
-  function buildCheckSummary(job) {
+  function buildCheckSummary(job: UiJob): HTMLElement {
     var box = el('div', 'jobs-check', '');
     box.appendChild(el('h4', '', 'Check complete — no job was written (check mode classifies only).'));
     var totals = job.totals || {};
@@ -1793,13 +1954,13 @@
     return box;
   }
 
-  function buildSummary(job) {
+  function buildSummary(job: UiJob): HTMLElement {
     var box = el('div', 'jobs-summary', '');
     box.appendChild(el('h4', '', 'Job'));
     // A 4-up stat strip, not four undifferentiated text lines —
     // the same shared shape as job prep.
     var strip = el('div', 'stat-strip', '');
-    function stat(label, value) {
+    function stat(label: string, value: string): void {
       var s = el('div', 'stat', '');
       s.appendChild(textEl('span', 'stat-label', label));
       s.appendChild(textEl('span', 'stat-value', value));
@@ -1830,9 +1991,9 @@
    * endmill genuinely re-loads for profiles-last). Read off the
    * plan's own layers; a plan with no layers (canned fixture)
    * shows no sequence rather than an invented one. */
-  function planToolSequence(plan) {
+  function planToolSequence(plan: UiPlan): string[] {
     var layers = (plan && plan.layers) || [];
-    var seq = [];
+    var seq: string[] = [];
     layers.forEach(function (L) {
       var t = L && L.tool_id;
       if (t && (seq.length === 0 || seq[seq.length - 1] !== t)) seq.push(t);
@@ -1840,7 +2001,7 @@
     return seq;
   }
 
-  function buildPlans(job, toolPlan, plans) {
+  function buildPlans(job: UiJob, toolPlan: UiToolPlan, plans: UiPlan[]): HTMLElement {
     var box = el('div', 'jobs-plans', '');
     box.appendChild(el('h4', '', 'Tool plan'));
     var chosen = toolPlan.chosen || (plans[0] && plans[0].id);
@@ -1848,7 +2009,7 @@
     // detail view repeated all three plans + Downloads as one
     // very long page. The other plans sit behind a collapsed
     // disclosure, one click away, nothing dropped.
-    var otherPlans = [];
+    var otherPlans: { plan: UiPlan; box: HTMLElement }[] = [];
     plans.forEach(function (plan) {
       var isChosen = plan.id === chosen;
       var pbox = el('article', 'jobs-plan plan-card' + (isChosen ? ' plan-chosen' : ''), '');
@@ -1893,7 +2054,7 @@
       ]));
       tools.forEach(function (t) {
         var row = document.createElement('tr');
-        function cell(text, cls, label) {
+        function cell(text: string, cls: string, label: string): HTMLTableCellElement {
           var td = document.createElement('td');
           if (cls) td.className = cls;
           if (label) td.setAttribute('data-label', label);
@@ -1954,7 +2115,7 @@
     return box;
   }
 
-  function buildFlags(job) {
+  function buildFlags(job: UiJob): HTMLElement {
     var box = el('div', 'jobs-flags', '');
     var flags = job.flags || [];
     box.appendChild(el('h4', '', 'Flags (' + flags.length + ') — read before cutting'));
@@ -1966,8 +2127,8 @@
     // with no part go under "General". Enum names become human
     // words; severity is styled, never dropped. Display transform
     // only — the flag data is unchanged.
-    var groups = [];
-    var byPart = {};
+    var groups: { part: string; items: string[] }[] = [];
+    var byPart: Record<string, { part: string; items: string[] }> = {};
     flags.forEach(function (f) {
       var parsed = parseFlag(f);
       var key = parsed.part || 'General';
@@ -2040,7 +2201,7 @@
     return box;
   }
 
-  function buildPostProcess(job) {
+  function buildPostProcess(job: UiJob): HTMLElement {
     var box = el('div', 'jobs-post', '');
     box.setAttribute('id', 'jobs-post');
     var steps = postProcessStepsGrouped(job);
@@ -2075,7 +2236,7 @@
     return box;
   }
 
-  function buildWorkholding(job) {
+  function buildWorkholding(job: UiJob): HTMLElement {
     var box = el('div', 'jobs-workholding', '');
     box.appendChild(el('h4', '', 'Workholding'));
     var wh = job.workholding;
@@ -2109,7 +2270,7 @@
       // One summary line, then a compact table — the recommendation
       // paragraph and the per-clamp bullets used to state the same
       // facts twice (a third time in the preview caption).
-      var ids = [];
+      var ids: string[] = [];
       clamps.forEach(function (c) {
         var id = c.clamp_id || c.method || 'clamp';
         if (ids.indexOf(id) === -1) ids.push(id);
@@ -2139,7 +2300,7 @@
       // clamp carries the same check it is one summary line above
       // the table, not the identical text repeated in every row —
       // the column stays only when the values differ per clamp.
-      function forceText(c) {
+      function forceText(c: UiPlacedClamp): string {
         var fc = c.force_check || {};
         if (fc.note) return fc.note;
         return 'Unknown — verify by hand';
@@ -2160,7 +2321,7 @@
       table.appendChild(el('tr', {}, headerCells));
       clamps.forEach(function (c, ci) {
         var row = document.createElement('tr');
-        function cell(text, cls, label) {
+        function cell(text: string, cls: string, label: string): HTMLTableCellElement {
           var td = document.createElement('td');
           if (cls) td.className = cls;
           if (label) td.setAttribute('data-label', label);
@@ -2235,11 +2396,11 @@
    * yet says so and points at Job prep → Downloads, with a
    * button that opens the job there. The data is the job's own
    * `gcode` section (GET /api/jobs/:id returns the full job). */
-  function buildGcode(job) {
+  function buildGcode(job: UiJob): HTMLElement {
     var box = el('div', 'jobs-gcode', '');
     box.appendChild(el('h4', '', 'G-code'));
-    var id = job.job_id || state.selectedId;
-    var entries = Array.isArray(job.gcode) ? job.gcode : [];
+    var id = job.job_id || state.selectedId || ''; // a job in the detail view always carries its id
+    var entries: Job["gcode"] = Array.isArray(job.gcode) ? job.gcode : [];
     if (entries.length) {
       var list = el('ul', 'download-list', '');
       entries.forEach(function (e) {
@@ -2277,8 +2438,10 @@
           // ('downloads') and the section to scroll to ('jp-gcode').
           // It used to land on Preview and leave the user to find
           // Downloads themselves.
-          window.MldxfJobPrep.openJob(job.job_id || id,
-            { subTab: 'downloads', scrollTo: 'jp-gcode' });
+          // job-prep's openJob takes a second opts arg ({subTab,
+          // scrollTo}) — declared on JobPrepTab in ui-types.ts.
+          window.MldxfJobPrep.openJob(
+            job.job_id || id, { subTab: 'downloads', scrollTo: 'jp-gcode' });
           window.App.showTab('job-prep');
         });
         box.appendChild(prepBtn);
@@ -2287,14 +2450,14 @@
     return box;
   }
 
-  function buildDownloads(job) {
+  function buildDownloads(job: UiJob): HTMLElement {
     var box = el('div', 'jobs-downloads', '');
     box.appendChild(el('h4', '', 'Downloads'));
-    var id = job.job_id || state.selectedId;
+    var id = job.job_id || state.selectedId || ''; // a job in the detail view always carries its id
     var names = downloadNames(job);
     box.appendChild(textEl('p', 'jobs-hint', 'Served exactly from this job’s outputs on disk.'));
     var list = el('ul', 'download-list', '');
-    function link(file, label) {
+    function link(file: string, label: string): HTMLLIElement {
       var li = document.createElement('li');
       var a = document.createElement('a');
       a.className = 'jobs-download download-btn';
@@ -2330,7 +2493,7 @@
 
   // ---------------------------------------------------------------- public API
 
-  function render(el, opts) {
+  function render(el: HTMLElement, opts?: { jobId?: string }): void {
     if (!el) throw new Error('MldxfJobs.render needs a container element');
     if (opts && opts.jobId) {
       openJob(opts.jobId);
@@ -2353,7 +2516,7 @@
 
   /** Open one job's detail view. Loads GET /api/jobs/:id and
    * displays it — v1 jobs read-only, no rerun offered. */
-  function openJob(jobId) {
+  function openJob(jobId: string): void {
     if (!jobId) return;
     stopRerunPoll();
     state.view = 'detail';
@@ -2375,7 +2538,11 @@
     loadJob(jobId);
   }
 
-  window.MldxfJobs = {
+  // The tab object, plus the live view state for the
+  // verification harness only (not part of the shell contract):
+  // JobsTab does not declare _state, so the object is built as
+  // the wider shape and then assigned.
+  var jobsTab: JobsTab & { _state: JobsState } = {
     id: 'jobs',
     label: 'Jobs',
     render: render,
@@ -2388,8 +2555,7 @@
     // callout's Run guides button to its own runGuides after
     // building, so the button acts in the tab it is shown in.
     buildLayoutPreview: buildLayoutPreview,
-    // Exposed for the verification harness only (not part of the
-    // shell contract): the live view state.
     _state: state,
   };
+  window.MldxfJobs = jobsTab;
 })();

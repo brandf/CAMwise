@@ -55,7 +55,7 @@
  * V3.3: GET /api/jobs/:id/geometry serves the job's layer geometry
  * (1:1 with `camwise geometry --json`) for the three.js 3D view, and
  * the server ensures the view bundle (server/public/vendor/
- * view3d.js, built by ts/view3d/build.ts) exists and is fresh at
+ * view3d.js, built by lib/app/view_build.ts) exists and is fresh at
  * startup — a failed build never blocks the server; the view falls
  * back to the toolpath list. The server still computes nothing
  * about a job itself.
@@ -63,7 +63,7 @@
 
 import { homedir, tmpdir } from "node:os";
 import { basename, join, resolve, sep } from "node:path";
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 // V3.8: the native post registry is the authority for the known
 // post ids (the Preferences -> machine.json mirror only ever
 // writes one of these). The posts live in the library now
@@ -73,6 +73,9 @@ import { listPosts } from "../lib/execution/index.ts";
 // below is one invokeCli call with the endpoint's argv, never
 // a spawned process.
 import { invokeCli } from "../lib/app/cli.ts";
+// The 3D view bundle build, in-process (V4.10 slice E): the
+// server ensures the bundle at startup without spawning.
+import { ensureView3dBundle } from "../lib/app/view_build.ts";
 
 // ---------------------------------------------------------------- paths
 
@@ -1608,15 +1611,39 @@ const STATIC_TYPES: Record<string, string> = {
 /** Serve a file from server/public/ (V2.6). GET / serves
  * public/index.html; GET /public/* serves the file under it. The
  * resolved path must stay inside PUBLIC_DIR — no traversal. The
- * UI is plain HTML + vanilla JS + one CSS file, no build step, no
- * external resources (localhost, offline-safe). */
+ * UI is plain HTML + TypeScript + one CSS file, no build step, no
+ * external resources (localhost, offline-safe). The .ts sources
+ * are transpiled to JS on request (V4.10 slice D) so the browser
+ * keeps loading the same /public/*.js URLs as before — the
+ * transpiler strips the type-only imports, so the served script
+ * is the same IIFE the .js files used to carry. */
+const UI_TRANSPILER = new Bun.Transpiler({ loader: "ts" });
+const UI_TRANSPILE_CACHE = new Map<string, { mtimeMs: number; code: string }>();
+
 async function serveStatic(pathname: string): Promise<Response | null> {
   const rel =
     pathname === "/" ? "index.html" : pathname.replace(/^\/public\//, "");
   if (rel.includes("..")) return null;
   const path = resolve(PUBLIC_DIR, rel);
   if (path !== PUBLIC_DIR && !path.startsWith(PUBLIC_DIR + sep)) return null;
-  if (!existsSync(path)) return null;
+  if (!existsSync(path)) {
+    // A /public/*.js URL whose .js file is gone is served from its
+    // .ts source, transpiled on request (cached by mtime).
+    if (!rel.endsWith(".js")) return null;
+    const tsPath = path.slice(0, -".js".length) + ".ts";
+    if (!existsSync(tsPath)) return null;
+    const mtimeMs = statSync(tsPath).mtimeMs;
+    const cached = UI_TRANSPILE_CACHE.get(tsPath);
+    const code = cached && cached.mtimeMs === mtimeMs
+      ? cached.code
+      : UI_TRANSPILER.transformSync(await Bun.file(tsPath).text());
+    if (!cached || cached.mtimeMs !== mtimeMs) {
+      UI_TRANSPILE_CACHE.set(tsPath, { mtimeMs, code });
+    }
+    return new Response(code, {
+      headers: { "content-type": "text/javascript; charset=utf-8" },
+    });
+  }
   const ext = path.slice(path.lastIndexOf("."));
   const type = STATIC_TYPES[ext] ?? "application/octet-stream";
   return new Response(await Bun.file(path).arrayBuffer(), {
@@ -1731,18 +1758,14 @@ const interrupted = scanned.filter((j) => j.status === "interrupted").length;
 // server.ts` (the path the test drivers use) — serves a working
 // view. Best-effort and synchronous at startup: a failed build
 // never blocks the server (the view falls back to the toolpath
-// list), and an up-to-date bundle is a no-op.
+// list), and an up-to-date bundle is a no-op. In-process since
+// V4.10 slice E (lib/app/view_build.ts) — no spawned build.
 try {
-  const built = Bun.spawnSync(
-    [process.execPath, join(REPO_ROOT, "ts", "view3d", "build.ts"), "--json"],
-    { cwd: REPO_ROOT, timeout: 120000 },
-  );
-  const out = built.stdout ? built.stdout.toString().trim() : "";
-  const body = out ? JSON.parse(out) : null;
-  if (built.exitCode === 0 && body?.ok) {
-    log(`3D view bundle: ${body.built ? "built" : "up to date"} (${body.bundle})`);
+  const result = await ensureView3dBundle();
+  if (result.ok) {
+    log(`3D view bundle: ${result.built ? "built" : "up to date"} (${result.bundle})`);
   } else {
-    log(`3D view bundle: build did not run cleanly (${body?.error ?? "exit " + built.exitCode}) — the view will fall back to the toolpath list`);
+    log(`3D view bundle: build did not run cleanly (${result.error ?? "unknown error"}) — the view will fall back to the toolpath list`);
   }
 } catch (e: any) {
   log(`3D view bundle: ensure-build failed (${e?.message ?? e}) — the view will fall back to the toolpath list`);
