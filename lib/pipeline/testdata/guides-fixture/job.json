@@ -1,0 +1,3564 @@
+{
+  "clamp_margin_mm": 15.0,
+  "cli_version": "2.0.0",
+  "config_snapshot": {
+    "cli_flags": {
+      "auto": true,
+      "material": null,
+      "min_tool": 0.0,
+      "mode": "full",
+      "only": "",
+      "parts": null,
+      "path": "multi",
+      "plan": ""
+    },
+    "config_file": null,
+    "home": "/home/hatch/workspace/v310r-home",
+    "libraries": {
+      "clamps": {
+        "contents": {
+          "clamps": [
+            {
+              "count": 4,
+              "footprint_mm": [
+                20,
+                12
+              ],
+              "id": "test-tt-clamp",
+              "keep_out_mm": 5,
+              "method": "t_track_clamp",
+              "notes": "SCRATCH TEST FIXTURE ONLY \u2014 not a real clamp measurement.",
+              "t_track": true,
+              "type": "top_down"
+            }
+          ],
+          "version": 1
+        },
+        "sha256": "d63d26b06d0669b01ffc78a1e4242742828e6036741e1d1b0c8163e818abe73a",
+        "status": "loaded",
+        "version": 1
+      },
+      "machine": {
+        "contents": {
+          "bed": {
+            "depth_mm": 1222.4,
+            "width_mm": 1222.4
+          },
+          "controller": "masso",
+          "default_material": null,
+          "id": "onefinity-elite-foreman",
+          "name": "Onefinity Elite (Masso) Foreman",
+          "t_track": {
+            "placeholder": false,
+            "slot_width_mm": 8.0,
+            "slots": [
+              {
+                "at_y_mm": 6.0,
+                "axis": "x",
+                "from_x_mm": 0.0,
+                "placeholder": false,
+                "to_x_mm": 1222.4
+              },
+              {
+                "at_y_mm": 84.0,
+                "axis": "x",
+                "from_x_mm": 0.0,
+                "placeholder": false,
+                "to_x_mm": 1222.4
+              },
+              {
+                "at_x_mm": 144.0,
+                "axis": "y",
+                "from_y_mm": 0.0,
+                "placeholder": false,
+                "to_y_mm": 1222.4
+              }
+            ]
+          },
+          "version": 1
+        },
+        "sha256": "ffe60f3bd78950cc2eb6b04173a7dbb70ae4bf9c981a709ed5e9abed1b80d3e6",
+        "status": "loaded",
+        "version": 1
+      },
+      "preferences": {
+        "contents": {
+          "clamp_margin_mm": 20,
+          "inventory_mode": "advisory",
+          "material": null,
+          "min_tool_mm": 3.0,
+          "only": null,
+          "orientation_penalties": {
+            "flip": 25.0,
+            "hole_not_from_top": 0.5,
+            "no_plan": 60.0,
+            "pocket_not_from_top": 5.0,
+            "post_cnc_3d": 30.0,
+            "post_decision_needed": 5.0,
+            "post_drill_press": 3.0,
+            "post_hand_router": 3.0,
+            "post_router_table": 2.0
+          },
+          "orientation_tie_minutes": 0.5,
+          "pin_clearance_mm": 3,
+          "pin_diameter_mm": 6,
+          "tol_mm": 0.01,
+          "toolplan": {
+            "feed_mm_s": null,
+            "finish_allowance_mm": 0.5,
+            "finish_corners": true,
+            "max_corner_radius_mm": null,
+            "max_plans": 3,
+            "plunge_mm_s": null,
+            "spindle_rpm": 20000,
+            "standard_endmills_in": [
+              0.5,
+              0.375,
+              0.25,
+              0.1875,
+              0.125,
+              0.0625
+            ],
+            "standard_endmills_mm": [
+              1.0,
+              0.8,
+              0.5
+            ],
+            "stepdown_mm": 3.0,
+            "stepover_pct": 40,
+            "tabs": {
+              "count": 4,
+              "enabled": true,
+              "length_mm": 5.0,
+              "thickness_mm": 1.0
+            },
+            "tool_change_seconds": 120
+          },
+          "two_sided": false,
+          "units": "mm",
+          "vcarve": {
+            "gadget_mode": "full",
+            "material_thickness_from_step": true,
+            "post_processor": "CHANGE_ME \u2014 e.g. GRBL (mm) / Mach3 / ShopBot",
+            "z_zero": "top"
+          },
+          "web_min_mm": 5
+        },
+        "sha256": "3785a6a431fee22f5e1c73e3629095a013f2efdfd0a51083414189f78ee05909",
+        "status": "loaded",
+        "version": null
+      },
+      "tools": {
+        "contents": {
+          "tools": [
+            {
+              "dia_mm": 6.35,
+              "feeds": {
+                "feed_mm_s": 30.0,
+                "plunge_mm_s": 10.0,
+                "spindle_rpm": 20000
+              },
+              "id": "EM6.35",
+              "kind": "endmill",
+              "native_label": "1/4in",
+              "notes": "1/4 in endmill. The feeds here are the planner defaults, shown as an example override \u2014 delete the feeds block to use defaults."
+            },
+            {
+              "dia_mm": 3.175,
+              "id": "EM3.17",
+              "kind": "endmill",
+              "native_label": "1/8in",
+              "notes": "1/8 in endmill (true diameter 3.175 mm; the id carries two decimals, EM3.17)."
+            },
+            {
+              "dia_mm": 9.525,
+              "id": "EM9.53",
+              "kind": "endmill",
+              "native_label": "3/8in",
+              "notes": "3/8 in endmill (true diameter 9.525 mm; the id carries two decimals, EM9.53)."
+            },
+            {
+              "dia_mm": 0.5,
+              "id": "EM0.50",
+              "kind": "endmill",
+              "native_label": "0.50 mm",
+              "notes": "0.50 mm metric fine endmill, for pockets narrower than 1/16 in can cut."
+            },
+            {
+              "dia_mm": 2.25,
+              "id": "D2.25",
+              "kind": "drill",
+              "native_label": "2.25 mm",
+              "notes": "2.25 mm drill \u2014 the real container's magnet holes."
+            }
+          ],
+          "version": 1
+        },
+        "sha256": "fee50cd668fa2fe457fd80afd013dd77482c7f346ef0898eaa42b7500eef3519",
+        "status": "loaded",
+        "version": 1
+      }
+    },
+    "notes": [
+      "preferences.json is recorded for provenance and supplies the Z-zero fallback (docs-v3/z_zero.md); nothing else in it affects the run \u2014 the run's effective config is code defaults + the --config file + CLI flags."
+    ],
+    "precedence": [
+      "code defaults (step_to_vcarve.py / toolplan.py)",
+      "config file (--config)",
+      "CLI flags"
+    ],
+    "z_zero": "top",
+    "z_zero_source": "home preferences"
+  },
+  "created_at": "2026-11-26T18:03:03+00:00",
+  "cut_order": [
+    "drill",
+    "pocket",
+    "profile"
+  ],
+  "flags": [
+    "[P01_P01] PROFILE OUTLINE DIFFERS top vs bottom by 11% (top 969 mm2, bottom 867 mm2) \u2014 profile taken from Z 8.00 face; an edge fillet/chamfer is in the post-processing plan, not in the DXF",
+    "[P01_P01] POST-PROCESS [router_table]: sculpted surface GeomAbs_SurfaceType.GeomAbs_BSplineSurface at outer bottom edge \u2014 Round over the outer edge on the router table after the CNC cut \u2014 pick a roundover bit close to the modelled profile; it does not have to match exactly.",
+    "[P01_P01] DRILL FROM SURFACE: dia 2.25 at (23.85,44.35) opens on the Z 8.00 face \u2014 POCKET_D1.50 faces it down first (start depth 1.50 mm), then drill 1.55 mm from there",
+    "[P01_P01] POCKET ISLAND at floor Z 8.00 \u2014 a rib/boss rises above the floor inside the pocket outline; its outline is in the DXF as an island and the pocket clears around it (verify the island in VCarve)",
+    "[P02_P02] PROFILE OUTLINE DIFFERS top vs bottom by 45% (top 1587 mm2, bottom 867 mm2) \u2014 profile taken from Z 8.00 face; an edge fillet/chamfer is in the post-processing plan, not in the DXF",
+    "[P02_P02] POST-PROCESS [router_table]: sculpted surface GeomAbs_SurfaceType.GeomAbs_BSplineSurface at outer bottom edge \u2014 Round over the outer edge on the router table after the CNC cut \u2014 pick a roundover bit close to the modelled profile; it does not have to match exactly."
+  ],
+  "gcode": [
+    {
+      "file": "gcode/20261126-175634-real-container-masso-mm.nc",
+      "generated_at": "2026-11-26T18:04:04+00:00",
+      "post_id": "masso-mm",
+      "sha256": "4cff6b844e5d4926272065e76f1bc77c2ba662fc51a56aaf48de7578e65aa70a",
+      "verified": true
+    },
+    {
+      "file": "gcode/20261126-175634-real-container-masso-inch.nc",
+      "generated_at": "2026-11-26T18:04:18+00:00",
+      "post_id": "masso-inch",
+      "sha256": "201f5b1b04632583275f97b640e57098c1a9d30a581ce3d22a3df5a1e220cbff",
+      "verified": true
+    },
+    {
+      "file": "gcode/20261126-175634-real-container-grbl.nc",
+      "generated_at": "2026-11-26T18:04:31+00:00",
+      "post_id": "grbl",
+      "sha256": "e7f53fe8dd40d2b86c4af7f7b954f37b1a90f802861ac0e773274673d703639d",
+      "verified": true
+    }
+  ],
+  "inputs_embedded": true,
+  "job_id": "20261126-175634-real-container",
+  "job_version": 3,
+  "layers": [
+    {
+      "cut_depth": 1.5,
+      "depth_total": 1.5,
+      "est": {
+        "area_mm2": 1587.0,
+        "corner_radius_mm": 23.0,
+        "depth_mm": 1.5,
+        "min_width_mm": 5.03,
+        "perimeter_mm": 144.513
+      },
+      "floor_z": 8.0,
+      "layer": "P01_P01__POCKET_D1.50",
+      "operation": "pocket",
+      "part": "P01_P01",
+      "segment_count": 3,
+      "start_depth": 0.0
+    },
+    {
+      "centres": [
+        [
+          23.85,
+          44.35
+        ],
+        [
+          29.85,
+          29.85
+        ],
+        [
+          29.85,
+          58.85
+        ],
+        [
+          44.35,
+          23.85
+        ],
+        [
+          44.35,
+          64.85
+        ],
+        [
+          58.85,
+          29.85
+        ],
+        [
+          58.85,
+          58.85
+        ],
+        [
+          64.85,
+          44.35
+        ]
+      ],
+      "cut_depth": 1.55,
+      "depends_on": "P01_P01__POCKET_D1.50",
+      "diameter": 2.25,
+      "est": {
+        "depth_mm": 1.55,
+        "hole_count": 8,
+        "hole_dia_mm": 2.25
+      },
+      "layer": "P01_P01__DRILL_D2.25_D1.55_START1.50",
+      "operation": "drill",
+      "part": "P01_P01",
+      "segment_count": 8,
+      "start_depth": 1.5
+    },
+    {
+      "centres": [
+        [
+          87.55,
+          44.35
+        ],
+        [
+          93.55,
+          29.85
+        ],
+        [
+          93.55,
+          58.85
+        ],
+        [
+          108.05,
+          23.85
+        ],
+        [
+          108.05,
+          64.85
+        ],
+        [
+          122.55,
+          29.85
+        ],
+        [
+          122.55,
+          58.85
+        ],
+        [
+          128.55,
+          44.35
+        ]
+      ],
+      "cut_depth": 1.55,
+      "diameter": 2.25,
+      "est": {
+        "depth_mm": 1.55,
+        "hole_count": 8,
+        "hole_dia_mm": 2.25
+      },
+      "layer": "P02_P02__DRILL_D2.25_D1.55",
+      "operation": "drill",
+      "part": "P02_P02",
+      "segment_count": 8,
+      "start_depth": 0.0
+    },
+    {
+      "cut_depth": 5.0,
+      "depends_on": "P01_P01__POCKET_D1.50",
+      "depth_total": 6.5,
+      "est": {
+        "area_mm2": 675.0,
+        "corner_radius_mm": 15.0,
+        "depth_mm": 5.0,
+        "min_width_mm": 30.0,
+        "perimeter_mm": 94.248
+      },
+      "floor_z": 3.0,
+      "layer": "P01_P01__POCKET_D6.50_START1.50",
+      "operation": "pocket",
+      "part": "P01_P01",
+      "segment_count": 1,
+      "start_depth": 1.5
+    },
+    {
+      "cut_depth": 1.5,
+      "depth_total": 1.5,
+      "est": {
+        "area_mm2": 972.0,
+        "corner_radius_mm": 18.0,
+        "depth_mm": 1.5,
+        "min_width_mm": 36.0,
+        "perimeter_mm": 113.097
+      },
+      "floor_z": 6.5,
+      "layer": "P02_P02__POCKET_D1.50",
+      "operation": "pocket",
+      "part": "P02_P02",
+      "segment_count": 1,
+      "start_depth": 0.0
+    },
+    {
+      "cut_depth": 3.5,
+      "depends_on": "P02_P02__POCKET_D1.50",
+      "depth_total": 5.0,
+      "est": {
+        "area_mm2": 675.0,
+        "corner_radius_mm": 15.0,
+        "depth_mm": 3.5,
+        "min_width_mm": 30.0,
+        "perimeter_mm": 94.248
+      },
+      "floor_z": 3.0,
+      "layer": "P02_P02__POCKET_D5.00_START1.50",
+      "operation": "pocket",
+      "part": "P02_P02",
+      "segment_count": 1,
+      "start_depth": 1.5
+    },
+    {
+      "cut_depth": 9.5,
+      "est": {
+        "depth_mm": 9.5,
+        "loop_count": 1,
+        "perimeter_mm": 144.513
+      },
+      "layer": "P01_P01__PROFILE_THRU",
+      "operation": "profile",
+      "part": "P01_P01",
+      "segment_count": 1,
+      "start_depth": 0.0
+    },
+    {
+      "cut_depth": 8.0,
+      "est": {
+        "depth_mm": 8.0,
+        "loop_count": 1,
+        "perimeter_mm": 144.513
+      },
+      "layer": "P02_P02__PROFILE_THRU",
+      "operation": "profile",
+      "part": "P02_P02",
+      "segment_count": 1,
+      "start_depth": 0.0
+    }
+  ],
+  "layout": [
+    {
+      "d_mm": 46.0,
+      "name": "P01_P01",
+      "profile_tool_dia_mm": 6.35,
+      "rotate_z_deg": 0,
+      "w_mm": 46.0,
+      "x_mm": 21.35,
+      "y_mm": 21.35
+    },
+    {
+      "d_mm": 46.0,
+      "name": "P02_P02",
+      "profile_tool_dia_mm": 6.35,
+      "rotate_z_deg": 0,
+      "w_mm": 46.0,
+      "x_mm": 85.05,
+      "y_mm": 21.35
+    }
+  ],
+  "machine_profile": {
+    "bed": {
+      "depth_mm": 1222.4,
+      "width_mm": 1222.4
+    },
+    "controller": "masso",
+    "default_material": null,
+    "id": "onefinity-elite-foreman",
+    "name": "Onefinity Elite (Masso) Foreman",
+    "post_processor": "grbl",
+    "t_track": {
+      "placeholder": false,
+      "slot_width_mm": 8.0,
+      "slots": [
+        {
+          "at_y_mm": 6.0,
+          "axis": "x",
+          "from_x_mm": 0.0,
+          "placeholder": false,
+          "to_x_mm": 1222.4
+        },
+        {
+          "at_y_mm": 84.0,
+          "axis": "x",
+          "from_x_mm": 0.0,
+          "placeholder": false,
+          "to_x_mm": 1222.4
+        },
+        {
+          "at_x_mm": 144.0,
+          "axis": "y",
+          "from_y_mm": 0.0,
+          "placeholder": false,
+          "to_y_mm": 1222.4
+        }
+      ]
+    },
+    "version": 1
+  },
+  "material": null,
+  "outputs": [
+    {
+      "file": "inputs/config.json",
+      "sha256": "4a812b9e694702f7b97d73ecaab02e4f1bfbbec2bd1669b2d3c537f15493dd40"
+    },
+    {
+      "file": "inputs/input.step",
+      "sha256": "f5df05323db05a85778862e79f75df1b53d45071e08c97613a0cf4623a539b43"
+    },
+    {
+      "file": "manifest.txt",
+      "sha256": "f88d1a837af1d8a22e93f4575424f9954f55ba1b5467460311b619e6ddb12bcc"
+    },
+    {
+      "file": "manifest_plan_B.txt",
+      "sha256": "20cfc9f8a0f12e79f5c4daded9aa64a0d313a82a80e0aec5f3eb43dffec3065d"
+    },
+    {
+      "file": "manifest_plan_C.txt",
+      "sha256": "80114ca619a2f5cdc5be5a7a5ae77e689185fe0092299c72aaf9de3e12dda5d8"
+    },
+    {
+      "file": "parts/P01_P01/P01_P01.dxf",
+      "sha256": "da418a392a01e844d50a81f974754cb4846a8c540351e2d19df36757b1bc6a14"
+    },
+    {
+      "file": "parts/P01_P01/manifest.json",
+      "sha256": "5e84d6b082ccf1290582971eb872bfd2b2b4a382c1c866b714e8145de162a8c7"
+    },
+    {
+      "file": "parts/P01_P01/manifest.txt",
+      "sha256": "c7ddd7a64344a0877a47643b7387b2a5b2a1ab5aa45e652e019f39fd60f11d0f"
+    },
+    {
+      "file": "parts/P01_P01/report.md",
+      "sha256": "6cb7191b600b3f96450703eb429caed280c72ee21863d50607f7f712d8f23058"
+    },
+    {
+      "file": "parts/P01_P01.step",
+      "sha256": "2054088d14307973e9bdda83f496225b9aef58f977078e018f041c444223c45f"
+    },
+    {
+      "file": "parts/P02_P02/P02_P02.dxf",
+      "sha256": "bfd2ce366cba5bcca640ec2ce4142bc0e8e754de9aaa3c442980af9a5ef123d2"
+    },
+    {
+      "file": "parts/P02_P02/manifest.json",
+      "sha256": "e5648b82da1268a2a5c34b9ba79d816eba83eb7cc1b79ed182179c88297c5377"
+    },
+    {
+      "file": "parts/P02_P02/manifest.txt",
+      "sha256": "12cebe5c9b6960852d8017e001d840a7eccf61db182c49ace23561dc0dc2a494"
+    },
+    {
+      "file": "parts/P02_P02/report.md",
+      "sha256": "8097d1e754f3fb016511a970736d36180913fc8073203b5282568b91c0d21c88"
+    },
+    {
+      "file": "parts/P02_P02.step",
+      "sha256": "4f66accc6002b90c707153ce8ef53cab901b6dbf941a5d4aa2f54b6527a11c69"
+    },
+    {
+      "file": "real_container.dxf",
+      "sha256": "08451922e3fa3397e1994e5a2f4efa55e5268964f0121a6f0fc109e1f78ba109"
+    },
+    {
+      "file": "report.md",
+      "sha256": "9b409a55bcd271c25f7443a5c7556149dc7e9cac4fa022866803c2a74109780b"
+    },
+    {
+      "file": "gcode/20261126-175634-real-container-masso-mm.nc",
+      "sha256": "4cff6b844e5d4926272065e76f1bc77c2ba662fc51a56aaf48de7578e65aa70a"
+    },
+    {
+      "file": "gcode/20261126-175634-real-container-masso-inch.nc",
+      "sha256": "201f5b1b04632583275f97b640e57098c1a9d30a581ce3d22a3df5a1e220cbff"
+    },
+    {
+      "file": "gcode/20261126-175634-real-container-grbl.nc",
+      "sha256": "e7f53fe8dd40d2b86c4af7f7b954f37b1a90f802861ac0e773274673d703639d"
+    }
+  ],
+  "parts": [
+    {
+      "flip_x": false,
+      "flip_y": false,
+      "footprint_mm": [
+        46.0,
+        46.0
+      ],
+      "height_mm": 9.5,
+      "holes": [
+        {
+          "cx": 23.85,
+          "cy": 44.35,
+          "dia": 2.25,
+          "kind": "internal",
+          "z0": 6.45,
+          "z1": 8.000000199999999
+        },
+        {
+          "cx": 29.85,
+          "cy": 29.85,
+          "dia": 2.25,
+          "kind": "internal",
+          "z0": 6.45,
+          "z1": 8.000000199999999
+        },
+        {
+          "cx": 29.85,
+          "cy": 58.85,
+          "dia": 2.25,
+          "kind": "internal",
+          "z0": 6.45,
+          "z1": 8.000000199999999
+        },
+        {
+          "cx": 44.35,
+          "cy": 23.85,
+          "dia": 2.25,
+          "kind": "internal",
+          "z0": 6.45,
+          "z1": 8.000000199999999
+        },
+        {
+          "cx": 44.35,
+          "cy": 64.85,
+          "dia": 2.25,
+          "kind": "internal",
+          "z0": 6.45,
+          "z1": 8.000000199999999
+        },
+        {
+          "cx": 58.85,
+          "cy": 29.85,
+          "dia": 2.25,
+          "kind": "internal",
+          "z0": 6.45,
+          "z1": 8.000000199999999
+        },
+        {
+          "cx": 58.85,
+          "cy": 58.85,
+          "dia": 2.25,
+          "kind": "internal",
+          "z0": 6.45,
+          "z1": 8.000000199999999
+        },
+        {
+          "cx": 64.85,
+          "cy": 44.35,
+          "dia": 2.25,
+          "kind": "internal",
+          "z0": 6.45,
+          "z1": 8.000000199999999
+        }
+      ],
+      "label": "P01",
+      "layers": [
+        "POCKET_D1.50",
+        "DRILL_D2.25_D1.55_START1.50",
+        "POCKET_D6.50_START1.50",
+        "PROFILE_THRU"
+      ],
+      "name": "P01_P01",
+      "orientation_search": {
+        "best": "+Z",
+        "best_score": 8.6,
+        "pruned": [],
+        "ranked": [
+          {
+            "cut_minutes": 6.6,
+            "flags": 4,
+            "flip": false,
+            "holes_not_from_top": 0,
+            "layers": 4,
+            "orientation": "+Z",
+            "pockets_not_from_top": 0,
+            "post": {
+              "router_table": 1
+            },
+            "score": 8.6
+          },
+          {
+            "cut_minutes": 0.44,
+            "flags": 12,
+            "flip": true,
+            "holes_not_from_top": 8,
+            "layers": 1,
+            "orientation": "-Z",
+            "pockets_not_from_top": 2,
+            "post": {
+              "router_table": 1
+            },
+            "score": 41.44
+          },
+          {
+            "cut_minutes": 0.0,
+            "flags": 13,
+            "flip": false,
+            "holes_not_from_top": 0,
+            "layers": 0,
+            "orientation": "+X",
+            "pockets_not_from_top": 0,
+            "post": {
+              "cnc_3d": 1,
+              "decision_needed": 11
+            },
+            "score": 145.0
+          },
+          {
+            "cut_minutes": 0.0,
+            "flags": 13,
+            "flip": false,
+            "holes_not_from_top": 0,
+            "layers": 0,
+            "orientation": "-X",
+            "pockets_not_from_top": 0,
+            "post": {
+              "cnc_3d": 1,
+              "decision_needed": 11
+            },
+            "score": 145.0
+          },
+          {
+            "cut_minutes": 0.0,
+            "flags": 13,
+            "flip": false,
+            "holes_not_from_top": 0,
+            "layers": 0,
+            "orientation": "+Y",
+            "pockets_not_from_top": 0,
+            "post": {
+              "cnc_3d": 1,
+              "decision_needed": 11
+            },
+            "score": 145.0
+          },
+          {
+            "cut_minutes": 0.0,
+            "flags": 13,
+            "flip": false,
+            "holes_not_from_top": 0,
+            "layers": 0,
+            "orientation": "-Y",
+            "pockets_not_from_top": 0,
+            "post": {
+              "cnc_3d": 1,
+              "decision_needed": 11
+            },
+            "score": 145.0
+          }
+        ]
+      },
+      "pack_rotate_z_deg": 0,
+      "pocket_count": 2,
+      "profile_tool_dia_mm": 6.35,
+      "rotate_z_deg": 0.0,
+      "stock": {
+        "thickness": 9.5,
+        "x_max": 67.35,
+        "x_min": 21.35,
+        "y_max": 67.35,
+        "y_min": 21.35,
+        "z_max": 9.5,
+        "z_min": 0.0
+      },
+      "x_mm": 21.35,
+      "y_mm": 21.35,
+      "z_top": 9.5
+    },
+    {
+      "flip_x": false,
+      "flip_y": false,
+      "footprint_mm": [
+        46.0,
+        46.0
+      ],
+      "height_mm": 8.0,
+      "holes": [
+        {
+          "cx": 87.55,
+          "cy": 44.35,
+          "dia": 2.25,
+          "kind": "blind_top",
+          "z0": 6.45,
+          "z1": 8.0000002
+        },
+        {
+          "cx": 93.55,
+          "cy": 29.85,
+          "dia": 2.25,
+          "kind": "blind_top",
+          "z0": 6.450000000000002,
+          "z1": 8.000000200000002
+        },
+        {
+          "cx": 93.55,
+          "cy": 58.85,
+          "dia": 2.25,
+          "kind": "blind_top",
+          "z0": 6.449999999999998,
+          "z1": 8.000000199999999
+        },
+        {
+          "cx": 108.05,
+          "cy": 23.85,
+          "dia": 2.25,
+          "kind": "blind_top",
+          "z0": 6.450000000000002,
+          "z1": 8.000000200000004
+        },
+        {
+          "cx": 108.05,
+          "cy": 64.85,
+          "dia": 2.25,
+          "kind": "blind_top",
+          "z0": 6.449999999999998,
+          "z1": 8.000000199999999
+        },
+        {
+          "cx": 122.55,
+          "cy": 29.85,
+          "dia": 2.25,
+          "kind": "blind_top",
+          "z0": 6.450000000000002,
+          "z1": 8.000000200000002
+        },
+        {
+          "cx": 122.55,
+          "cy": 58.85,
+          "dia": 2.25,
+          "kind": "blind_top",
+          "z0": 6.449999999999998,
+          "z1": 8.000000199999999
+        },
+        {
+          "cx": 128.55,
+          "cy": 44.35,
+          "dia": 2.25,
+          "kind": "blind_top",
+          "z0": 6.45,
+          "z1": 8.0000002
+        }
+      ],
+      "label": "P02",
+      "layers": [
+        "DRILL_D2.25_D1.55",
+        "POCKET_D1.50",
+        "POCKET_D5.00_START1.50",
+        "PROFILE_THRU"
+      ],
+      "name": "P02_P02",
+      "orientation_search": {
+        "best": "-Z",
+        "best_score": 5.08,
+        "pruned": [],
+        "ranked": [
+          {
+            "cut_minutes": 3.08,
+            "flags": 2,
+            "flip": false,
+            "holes_not_from_top": 0,
+            "layers": 4,
+            "orientation": "-Z",
+            "pockets_not_from_top": 0,
+            "post": {
+              "router_table": 1
+            },
+            "score": 5.08
+          },
+          {
+            "cut_minutes": 0.44,
+            "flags": 12,
+            "flip": true,
+            "holes_not_from_top": 8,
+            "layers": 1,
+            "orientation": "+Z",
+            "pockets_not_from_top": 2,
+            "post": {
+              "router_table": 1
+            },
+            "score": 41.44
+          },
+          {
+            "cut_minutes": 0.0,
+            "flags": 13,
+            "flip": false,
+            "holes_not_from_top": 0,
+            "layers": 0,
+            "orientation": "+X",
+            "pockets_not_from_top": 0,
+            "post": {
+              "cnc_3d": 1,
+              "decision_needed": 11
+            },
+            "score": 145.0
+          },
+          {
+            "cut_minutes": 0.0,
+            "flags": 13,
+            "flip": false,
+            "holes_not_from_top": 0,
+            "layers": 0,
+            "orientation": "-X",
+            "pockets_not_from_top": 0,
+            "post": {
+              "cnc_3d": 1,
+              "decision_needed": 11
+            },
+            "score": 145.0
+          },
+          {
+            "cut_minutes": 0.0,
+            "flags": 13,
+            "flip": false,
+            "holes_not_from_top": 0,
+            "layers": 0,
+            "orientation": "+Y",
+            "pockets_not_from_top": 0,
+            "post": {
+              "cnc_3d": 1,
+              "decision_needed": 11
+            },
+            "score": 145.0
+          },
+          {
+            "cut_minutes": 0.0,
+            "flags": 13,
+            "flip": false,
+            "holes_not_from_top": 0,
+            "layers": 0,
+            "orientation": "-Y",
+            "pockets_not_from_top": 0,
+            "post": {
+              "cnc_3d": 1,
+              "decision_needed": 11
+            },
+            "score": 145.0
+          }
+        ]
+      },
+      "pack_rotate_z_deg": 0,
+      "pocket_count": 2,
+      "profile_tool_dia_mm": 6.35,
+      "rotate_z_deg": 0.0,
+      "stock": {
+        "thickness": 8.0,
+        "x_max": 131.05,
+        "x_min": 85.05,
+        "y_max": 67.35,
+        "y_min": 21.35,
+        "z_max": 8.0,
+        "z_min": -0.0
+      },
+      "x_mm": 85.05,
+      "y_mm": 21.35,
+      "z_top": 8.0
+    }
+  ],
+  "registration_pins": null,
+  "sim": {
+    "checkpoints": {
+      "bytes": 39528444,
+      "checkpoint_cut_seconds": 300,
+      "checkpoints": [
+        {
+          "chunk": -1,
+          "move": 0,
+          "time_s": 0
+        },
+        {
+          "chunk": 7,
+          "move": 220,
+          "time_s": 222.341819113929
+        }
+      ],
+      "chunk_cut_seconds": 30,
+      "chunks": 8,
+      "file": "sim/delta.bin",
+      "format": 1,
+      "moves": 220
+    },
+    "coarse_reason": null,
+    "pitch_coarse": false,
+    "pitch_mm": 0.05,
+    "stock": {
+      "suggested_thickness_mm": 10,
+      "top_mm": 9.5,
+      "x_min": 0,
+      "x_mm": 160,
+      "y_min": 0,
+      "y_mm": 90
+    }
+  },
+  "source_step": "test/real_container.step",
+  "source_step_sha256": "f5df05323db05a85778862e79f75df1b53d45071e08c97613a0cf4623a539b43",
+  "spacing": {
+    "check": "verified against plan A (profile tools P01_P01 6.35 mm, P02_P02 6.35 mm)",
+    "edge_inset": "each part outline sits its own profile tool dia (the kerf) inside the usable-area boundary (the kerf runs up to the usable boundary; the margin band is the web on the outside; clamp margin carries no tool diameter)",
+    "gap_mm": 10.0,
+    "pin_clearance_mm": 3.0,
+    "profile_tools_from": "plan A",
+    "rule": "max(gap_mm, D_A + D_B + web_min_mm)",
+    "web_min_mm": 5.0
+  },
+  "suggested_material": {
+    "thickness": 10,
+    "x": 160,
+    "y": 90
+  },
+  "tool_plan": {
+    "chosen": "A",
+    "error": null,
+    "plans": [
+      {
+        "change_seconds": 240.0,
+        "cutting_seconds": 224.1,
+        "dependency_warnings": [],
+        "finish_pockets": 0,
+        "id": "A",
+        "layers": [
+          {
+            "allowance_mm": 0.0,
+            "kind": "endmill",
+            "layer": "P01_P01__POCKET_D1.50",
+            "note": "largest endmill that fits",
+            "operation": "pocket",
+            "seconds": 75.4,
+            "tabs": null,
+            "tool_id": "EM3.17"
+          },
+          {
+            "allowance_mm": 0.0,
+            "kind": "drill",
+            "layer": "P01_P01__DRILL_D2.25_D1.55_START1.50",
+            "note": "drill",
+            "operation": "drill",
+            "seconds": 37.2,
+            "tabs": null,
+            "tool_id": "D2.25"
+          },
+          {
+            "allowance_mm": 0.0,
+            "kind": "drill",
+            "layer": "P02_P02__DRILL_D2.25_D1.55",
+            "note": "drill",
+            "operation": "drill",
+            "seconds": 21.5,
+            "tabs": null,
+            "tool_id": "D2.25"
+          },
+          {
+            "allowance_mm": 0.0,
+            "kind": "endmill",
+            "layer": "P01_P01__POCKET_D6.50_START1.50",
+            "note": "largest endmill that fits",
+            "operation": "pocket",
+            "seconds": 16.8,
+            "tabs": null,
+            "tool_id": "EM6.35"
+          },
+          {
+            "allowance_mm": 0.0,
+            "kind": "endmill",
+            "layer": "P02_P02__POCKET_D1.50",
+            "note": "largest endmill that fits",
+            "operation": "pocket",
+            "seconds": 7.4,
+            "tabs": null,
+            "tool_id": "EM6.35"
+          },
+          {
+            "allowance_mm": 0.0,
+            "kind": "endmill",
+            "layer": "P02_P02__POCKET_D5.00_START1.50",
+            "note": "largest endmill that fits",
+            "operation": "pocket",
+            "seconds": 12.3,
+            "tabs": null,
+            "tool_id": "EM6.35"
+          },
+          {
+            "allowance_mm": 0.0,
+            "kind": "endmill",
+            "layer": "P01_P01__PROFILE_THRU",
+            "note": "largest endmill that fits",
+            "operation": "profile",
+            "seconds": 26.6,
+            "tabs": {
+              "count": 3,
+              "length_mm": 5.0,
+              "thickness_mm": 1.0
+            },
+            "tool_id": "EM6.35"
+          },
+          {
+            "allowance_mm": 0.0,
+            "kind": "endmill",
+            "layer": "P02_P02__PROFILE_THRU",
+            "note": "largest endmill that fits",
+            "operation": "profile",
+            "seconds": 27.1,
+            "tabs": {
+              "count": 3,
+              "length_mm": 5.0,
+              "thickness_mm": 1.0
+            },
+            "tool_id": "EM6.35"
+          }
+        ],
+        "tool_changes": 2,
+        "tools": [
+          {
+            "dia_mm": 3.175,
+            "feed_mm_s": 15.88,
+            "id": "EM3.17",
+            "kind": "endmill",
+            "name": "End Mill 1/8in",
+            "owned": true,
+            "plunge_mm_s": 5.29,
+            "spindle_rpm": 20000,
+            "stepdown_mm": 1.587,
+            "stepover_mm": 1.27,
+            "tool_number": 1
+          },
+          {
+            "dia_mm": 2.25,
+            "feed_mm_s": 4.0,
+            "id": "D2.25",
+            "kind": "drill",
+            "name": "Drill 2.25 mm",
+            "owned": true,
+            "peck": true,
+            "plunge_mm_s": 4.0,
+            "spindle_rpm": 20000,
+            "stepdown_mm": 1.125,
+            "stepover_mm": 0.0,
+            "tool_number": 2
+          },
+          {
+            "dia_mm": 6.35,
+            "feed_mm_s": 30.0,
+            "id": "EM6.35",
+            "kind": "endmill",
+            "name": "End Mill 1/4in",
+            "owned": true,
+            "plunge_mm_s": 10.0,
+            "spindle_rpm": 20000,
+            "stepdown_mm": 3.0,
+            "stepover_mm": 2.54,
+            "tool_number": 3
+          }
+        ],
+        "total_seconds": 464.1,
+        "variant": "single"
+      },
+      {
+        "change_seconds": 240.0,
+        "cutting_seconds": 279.8,
+        "dependency_warnings": [],
+        "finish_pockets": 0,
+        "id": "B",
+        "layers": [
+          {
+            "allowance_mm": 0.0,
+            "kind": "endmill",
+            "layer": "P01_P01__POCKET_D1.50",
+            "note": "largest endmill that fits",
+            "operation": "pocket",
+            "seconds": 75.4,
+            "tabs": null,
+            "tool_id": "EM3.17"
+          },
+          {
+            "allowance_mm": 0.0,
+            "kind": "drill",
+            "layer": "P01_P01__DRILL_D2.25_D1.55_START1.50",
+            "note": "drill",
+            "operation": "drill",
+            "seconds": 37.2,
+            "tabs": null,
+            "tool_id": "D2.25"
+          },
+          {
+            "allowance_mm": 0.0,
+            "kind": "drill",
+            "layer": "P02_P02__DRILL_D2.25_D1.55",
+            "note": "drill",
+            "operation": "drill",
+            "seconds": 21.5,
+            "tabs": null,
+            "tool_id": "D2.25"
+          },
+          {
+            "allowance_mm": 0.0,
+            "kind": "endmill",
+            "layer": "P01_P01__POCKET_D6.50_START1.50",
+            "note": "largest endmill that fits",
+            "operation": "pocket",
+            "seconds": 34.3,
+            "tabs": null,
+            "tool_id": "EM4.76"
+          },
+          {
+            "allowance_mm": 0.0,
+            "kind": "endmill",
+            "layer": "P02_P02__POCKET_D1.50",
+            "note": "largest endmill that fits",
+            "operation": "pocket",
+            "seconds": 14.5,
+            "tabs": null,
+            "tool_id": "EM4.76"
+          },
+          {
+            "allowance_mm": 0.0,
+            "kind": "endmill",
+            "layer": "P02_P02__POCKET_D5.00_START1.50",
+            "note": "largest endmill that fits",
+            "operation": "pocket",
+            "seconds": 23.9,
+            "tabs": null,
+            "tool_id": "EM4.76"
+          },
+          {
+            "allowance_mm": 0.0,
+            "kind": "endmill",
+            "layer": "P01_P01__PROFILE_THRU",
+            "note": "largest endmill that fits",
+            "operation": "profile",
+            "seconds": 40.6,
+            "tabs": {
+              "count": 3,
+              "length_mm": 5.0,
+              "thickness_mm": 1.0
+            },
+            "tool_id": "EM4.76"
+          },
+          {
+            "allowance_mm": 0.0,
+            "kind": "endmill",
+            "layer": "P02_P02__PROFILE_THRU",
+            "note": "largest endmill that fits",
+            "operation": "profile",
+            "seconds": 32.5,
+            "tabs": {
+              "count": 3,
+              "length_mm": 5.0,
+              "thickness_mm": 1.0
+            },
+            "tool_id": "EM4.76"
+          }
+        ],
+        "tool_changes": 2,
+        "tools": [
+          {
+            "dia_mm": 3.175,
+            "feed_mm_s": 15.88,
+            "id": "EM3.17",
+            "kind": "endmill",
+            "name": "End Mill 1/8in",
+            "owned": true,
+            "plunge_mm_s": 5.29,
+            "spindle_rpm": 20000,
+            "stepdown_mm": 1.587,
+            "stepover_mm": 1.27,
+            "tool_number": 1
+          },
+          {
+            "dia_mm": 2.25,
+            "feed_mm_s": 4.0,
+            "id": "D2.25",
+            "kind": "drill",
+            "name": "Drill 2.25 mm",
+            "owned": true,
+            "peck": true,
+            "plunge_mm_s": 4.0,
+            "spindle_rpm": 20000,
+            "stepdown_mm": 1.125,
+            "stepover_mm": 0.0,
+            "tool_number": 2
+          },
+          {
+            "dia_mm": 4.7625,
+            "feed_mm_s": 23.81,
+            "id": "EM4.76",
+            "kind": "endmill",
+            "name": "End Mill 3/16in",
+            "owned": false,
+            "plunge_mm_s": 7.94,
+            "spindle_rpm": 20000,
+            "stepdown_mm": 2.381,
+            "stepover_mm": 1.905,
+            "tool_number": 3
+          }
+        ],
+        "total_seconds": 519.8,
+        "variant": "single"
+      },
+      {
+        "change_seconds": 240.0,
+        "cutting_seconds": 520.6,
+        "dependency_warnings": [],
+        "finish_pockets": 0,
+        "id": "C",
+        "layers": [
+          {
+            "allowance_mm": 0.0,
+            "kind": "endmill",
+            "layer": "P01_P01__POCKET_D1.50",
+            "note": "largest endmill that fits",
+            "operation": "pocket",
+            "seconds": 75.4,
+            "tabs": null,
+            "tool_id": "EM3.17"
+          },
+          {
+            "allowance_mm": 0.0,
+            "kind": "endmill",
+            "layer": "P01_P01__POCKET_D6.50_START1.50",
+            "note": "largest endmill that fits",
+            "operation": "pocket",
+            "seconds": 109.4,
+            "tabs": null,
+            "tool_id": "EM3.17"
+          },
+          {
+            "allowance_mm": 0.0,
+            "kind": "endmill",
+            "layer": "P02_P02__POCKET_D1.50",
+            "note": "largest endmill that fits",
+            "operation": "pocket",
+            "seconds": 46.6,
+            "tabs": null,
+            "tool_id": "EM3.17"
+          },
+          {
+            "allowance_mm": 0.0,
+            "kind": "endmill",
+            "layer": "P02_P02__POCKET_D5.00_START1.50",
+            "note": "largest endmill that fits",
+            "operation": "pocket",
+            "seconds": 76.8,
+            "tabs": null,
+            "tool_id": "EM3.17"
+          },
+          {
+            "allowance_mm": 0.0,
+            "kind": "drill",
+            "layer": "P01_P01__DRILL_D2.25_D1.55_START1.50",
+            "note": "drill",
+            "operation": "drill",
+            "seconds": 37.2,
+            "tabs": null,
+            "tool_id": "D2.25"
+          },
+          {
+            "allowance_mm": 0.0,
+            "kind": "drill",
+            "layer": "P02_P02__DRILL_D2.25_D1.55",
+            "note": "drill",
+            "operation": "drill",
+            "seconds": 21.5,
+            "tabs": null,
+            "tool_id": "D2.25"
+          },
+          {
+            "allowance_mm": 0.0,
+            "kind": "endmill",
+            "layer": "P01_P01__PROFILE_THRU",
+            "note": "largest endmill that fits",
+            "operation": "profile",
+            "seconds": 82.4,
+            "tabs": {
+              "count": 3,
+              "length_mm": 5.0,
+              "thickness_mm": 1.0
+            },
+            "tool_id": "EM3.17"
+          },
+          {
+            "allowance_mm": 0.0,
+            "kind": "endmill",
+            "layer": "P02_P02__PROFILE_THRU",
+            "note": "largest endmill that fits",
+            "operation": "profile",
+            "seconds": 71.3,
+            "tabs": {
+              "count": 3,
+              "length_mm": 5.0,
+              "thickness_mm": 1.0
+            },
+            "tool_id": "EM3.17"
+          }
+        ],
+        "tool_changes": 2,
+        "tools": [
+          {
+            "dia_mm": 3.175,
+            "feed_mm_s": 15.88,
+            "id": "EM3.17",
+            "kind": "endmill",
+            "name": "End Mill 1/8in",
+            "owned": true,
+            "plunge_mm_s": 5.29,
+            "spindle_rpm": 20000,
+            "stepdown_mm": 1.587,
+            "stepover_mm": 1.27,
+            "tool_number": 1
+          },
+          {
+            "dia_mm": 2.25,
+            "feed_mm_s": 4.0,
+            "id": "D2.25",
+            "kind": "drill",
+            "name": "Drill 2.25 mm",
+            "owned": true,
+            "peck": true,
+            "plunge_mm_s": 4.0,
+            "spindle_rpm": 20000,
+            "stepdown_mm": 1.125,
+            "stepover_mm": 0.0,
+            "tool_number": 2
+          }
+        ],
+        "total_seconds": 760.6,
+        "variant": "single"
+      }
+    ]
+  },
+  "toolpaths": {
+    "clearance_z_mm": 14.5,
+    "cut_order": [
+      "drill",
+      "pocket",
+      "profile"
+    ],
+    "generator": "ts/toolpaths.ts",
+    "motion_by_operation": {
+      "drill": 59.1,
+      "pocket": 107.6,
+      "profile": 55.6
+    },
+    "motion_by_tool": {
+      "D2.25": 59.1,
+      "EM3.17": 59.4,
+      "EM6.35": 103.8
+    },
+    "motion_time_s": 222.3,
+    "operations": [
+      {
+        "feed_mm_s": 4,
+        "layer": "P01_P01__DRILL_D2.25_D1.55_START1.50",
+        "moves": [
+          {
+            "t": "rapid",
+            "x": 23.85,
+            "y": 44.35,
+            "z": 14.5
+          },
+          {
+            "t": "feed",
+            "x": 23.85,
+            "y": 44.35,
+            "z": 7.25
+          },
+          {
+            "t": "rapid",
+            "x": 23.85,
+            "y": 44.35,
+            "z": 14.5
+          },
+          {
+            "t": "feed",
+            "x": 23.85,
+            "y": 44.35,
+            "z": 6.45
+          },
+          {
+            "t": "rapid",
+            "x": 23.85,
+            "y": 44.35,
+            "z": 14.5
+          },
+          {
+            "t": "rapid",
+            "x": 29.85,
+            "y": 29.85,
+            "z": 14.5
+          },
+          {
+            "t": "feed",
+            "x": 29.85,
+            "y": 29.85,
+            "z": 7.25
+          },
+          {
+            "t": "rapid",
+            "x": 29.85,
+            "y": 29.85,
+            "z": 14.5
+          },
+          {
+            "t": "feed",
+            "x": 29.85,
+            "y": 29.85,
+            "z": 6.45
+          },
+          {
+            "t": "rapid",
+            "x": 29.85,
+            "y": 29.85,
+            "z": 14.5
+          },
+          {
+            "t": "rapid",
+            "x": 29.85,
+            "y": 58.85,
+            "z": 14.5
+          },
+          {
+            "t": "feed",
+            "x": 29.85,
+            "y": 58.85,
+            "z": 7.25
+          },
+          {
+            "t": "rapid",
+            "x": 29.85,
+            "y": 58.85,
+            "z": 14.5
+          },
+          {
+            "t": "feed",
+            "x": 29.85,
+            "y": 58.85,
+            "z": 6.45
+          },
+          {
+            "t": "rapid",
+            "x": 29.85,
+            "y": 58.85,
+            "z": 14.5
+          },
+          {
+            "t": "rapid",
+            "x": 44.35,
+            "y": 23.85,
+            "z": 14.5
+          },
+          {
+            "t": "feed",
+            "x": 44.35,
+            "y": 23.85,
+            "z": 7.25
+          },
+          {
+            "t": "rapid",
+            "x": 44.35,
+            "y": 23.85,
+            "z": 14.5
+          },
+          {
+            "t": "feed",
+            "x": 44.35,
+            "y": 23.85,
+            "z": 6.45
+          },
+          {
+            "t": "rapid",
+            "x": 44.35,
+            "y": 23.85,
+            "z": 14.5
+          },
+          {
+            "t": "rapid",
+            "x": 44.35,
+            "y": 64.85,
+            "z": 14.5
+          },
+          {
+            "t": "feed",
+            "x": 44.35,
+            "y": 64.85,
+            "z": 7.25
+          },
+          {
+            "t": "rapid",
+            "x": 44.35,
+            "y": 64.85,
+            "z": 14.5
+          },
+          {
+            "t": "feed",
+            "x": 44.35,
+            "y": 64.85,
+            "z": 6.45
+          },
+          {
+            "t": "rapid",
+            "x": 44.35,
+            "y": 64.85,
+            "z": 14.5
+          },
+          {
+            "t": "rapid",
+            "x": 58.85,
+            "y": 29.85,
+            "z": 14.5
+          },
+          {
+            "t": "feed",
+            "x": 58.85,
+            "y": 29.85,
+            "z": 7.25
+          },
+          {
+            "t": "rapid",
+            "x": 58.85,
+            "y": 29.85,
+            "z": 14.5
+          },
+          {
+            "t": "feed",
+            "x": 58.85,
+            "y": 29.85,
+            "z": 6.45
+          },
+          {
+            "t": "rapid",
+            "x": 58.85,
+            "y": 29.85,
+            "z": 14.5
+          },
+          {
+            "t": "rapid",
+            "x": 58.85,
+            "y": 58.85,
+            "z": 14.5
+          },
+          {
+            "t": "feed",
+            "x": 58.85,
+            "y": 58.85,
+            "z": 7.25
+          },
+          {
+            "t": "rapid",
+            "x": 58.85,
+            "y": 58.85,
+            "z": 14.5
+          },
+          {
+            "t": "feed",
+            "x": 58.85,
+            "y": 58.85,
+            "z": 6.45
+          },
+          {
+            "t": "rapid",
+            "x": 58.85,
+            "y": 58.85,
+            "z": 14.5
+          },
+          {
+            "t": "rapid",
+            "x": 64.85,
+            "y": 44.35,
+            "z": 14.5
+          },
+          {
+            "t": "feed",
+            "x": 64.85,
+            "y": 44.35,
+            "z": 7.25
+          },
+          {
+            "t": "rapid",
+            "x": 64.85,
+            "y": 44.35,
+            "z": 14.5
+          },
+          {
+            "t": "feed",
+            "x": 64.85,
+            "y": 44.35,
+            "z": 6.45
+          },
+          {
+            "t": "rapid",
+            "x": 64.85,
+            "y": 44.35,
+            "z": 14.5
+          }
+        ],
+        "notes": [],
+        "operation": "drill",
+        "pass": {
+          "kind": "rough",
+          "stepdown_index": null
+        },
+        "plunge_mm_s": 4,
+        "skipped": [],
+        "spindle_rpm": 20000,
+        "tabs": null,
+        "tool_id": "D2.25",
+        "z_bottom_mm": 6.45,
+        "z_mm": 6.45,
+        "z_top_mm": 9.5
+      },
+      {
+        "feed_mm_s": 4,
+        "layer": "P02_P02__DRILL_D2.25_D1.55",
+        "moves": [
+          {
+            "t": "rapid",
+            "x": 87.55,
+            "y": 44.35,
+            "z": 14.5
+          },
+          {
+            "t": "feed",
+            "x": 87.55,
+            "y": 44.35,
+            "z": 6.45
+          },
+          {
+            "t": "rapid",
+            "x": 87.55,
+            "y": 44.35,
+            "z": 14.5
+          },
+          {
+            "t": "rapid",
+            "x": 93.55,
+            "y": 29.85,
+            "z": 14.5
+          },
+          {
+            "t": "feed",
+            "x": 93.55,
+            "y": 29.85,
+            "z": 6.45
+          },
+          {
+            "t": "rapid",
+            "x": 93.55,
+            "y": 29.85,
+            "z": 14.5
+          },
+          {
+            "t": "rapid",
+            "x": 93.55,
+            "y": 58.85,
+            "z": 14.5
+          },
+          {
+            "t": "feed",
+            "x": 93.55,
+            "y": 58.85,
+            "z": 6.45
+          },
+          {
+            "t": "rapid",
+            "x": 93.55,
+            "y": 58.85,
+            "z": 14.5
+          },
+          {
+            "t": "rapid",
+            "x": 108.05,
+            "y": 23.85,
+            "z": 14.5
+          },
+          {
+            "t": "feed",
+            "x": 108.05,
+            "y": 23.85,
+            "z": 6.45
+          },
+          {
+            "t": "rapid",
+            "x": 108.05,
+            "y": 23.85,
+            "z": 14.5
+          },
+          {
+            "t": "rapid",
+            "x": 108.05,
+            "y": 64.85,
+            "z": 14.5
+          },
+          {
+            "t": "feed",
+            "x": 108.05,
+            "y": 64.85,
+            "z": 6.45
+          },
+          {
+            "t": "rapid",
+            "x": 108.05,
+            "y": 64.85,
+            "z": 14.5
+          },
+          {
+            "t": "rapid",
+            "x": 122.55,
+            "y": 29.85,
+            "z": 14.5
+          },
+          {
+            "t": "feed",
+            "x": 122.55,
+            "y": 29.85,
+            "z": 6.45
+          },
+          {
+            "t": "rapid",
+            "x": 122.55,
+            "y": 29.85,
+            "z": 14.5
+          },
+          {
+            "t": "rapid",
+            "x": 122.55,
+            "y": 58.85,
+            "z": 14.5
+          },
+          {
+            "t": "feed",
+            "x": 122.55,
+            "y": 58.85,
+            "z": 6.45
+          },
+          {
+            "t": "rapid",
+            "x": 122.55,
+            "y": 58.85,
+            "z": 14.5
+          },
+          {
+            "t": "rapid",
+            "x": 128.55,
+            "y": 44.35,
+            "z": 14.5
+          },
+          {
+            "t": "feed",
+            "x": 128.55,
+            "y": 44.35,
+            "z": 6.45
+          },
+          {
+            "t": "rapid",
+            "x": 128.55,
+            "y": 44.35,
+            "z": 14.5
+          }
+        ],
+        "notes": [],
+        "operation": "drill",
+        "pass": {
+          "kind": "rough",
+          "stepdown_index": null
+        },
+        "plunge_mm_s": 4,
+        "skipped": [],
+        "spindle_rpm": 20000,
+        "tabs": null,
+        "tool_id": "D2.25",
+        "z_bottom_mm": 6.45,
+        "z_mm": 6.45,
+        "z_top_mm": 8
+      },
+      {
+        "feed_mm_s": 15.88,
+        "layer": "P01_P01__POCKET_D1.50",
+        "moves": [
+          {
+            "t": "rapid",
+            "x": 65.763,
+            "y": 44.35,
+            "z": 14.5
+          },
+          {
+            "t": "feed",
+            "x": 65.763,
+            "y": 44.35,
+            "z": 9.5
+          },
+          {
+            "cw": false,
+            "i": -21.413,
+            "j": 0,
+            "t": "arc",
+            "x": 65.763,
+            "y": 44.35,
+            "z": 8
+          },
+          {
+            "t": "feed",
+            "x": 64.493,
+            "y": 44.35,
+            "z": 8
+          },
+          {
+            "cw": false,
+            "i": -20.142,
+            "j": 0,
+            "t": "arc",
+            "x": 64.493,
+            "y": 44.35,
+            "z": 8
+          },
+          {
+            "t": "feed",
+            "x": 63.908,
+            "y": 44.35,
+            "z": 8
+          },
+          {
+            "cw": true,
+            "i": -19.557,
+            "j": 0,
+            "t": "arc",
+            "x": 63.908,
+            "y": 44.35,
+            "z": 8
+          },
+          {
+            "t": "rapid",
+            "x": 63.908,
+            "y": 44.35,
+            "z": 14.5
+          },
+          {
+            "t": "rapid",
+            "x": 57.763,
+            "y": 44.35,
+            "z": 14.5
+          },
+          {
+            "t": "feed",
+            "x": 57.763,
+            "y": 44.35,
+            "z": 9.5
+          },
+          {
+            "cw": false,
+            "i": -13.413,
+            "j": 0,
+            "t": "arc",
+            "x": 57.763,
+            "y": 44.35,
+            "z": 8
+          },
+          {
+            "t": "feed",
+            "x": 56.493,
+            "y": 44.35,
+            "z": 8
+          },
+          {
+            "cw": false,
+            "i": -12.142,
+            "j": 0,
+            "t": "arc",
+            "x": 56.493,
+            "y": 44.35,
+            "z": 8
+          },
+          {
+            "t": "feed",
+            "x": 55.223,
+            "y": 44.35,
+            "z": 8
+          },
+          {
+            "cw": false,
+            "i": -10.873,
+            "j": 0,
+            "t": "arc",
+            "x": 55.223,
+            "y": 44.35,
+            "z": 8
+          },
+          {
+            "t": "feed",
+            "x": 53.953,
+            "y": 44.35,
+            "z": 8
+          },
+          {
+            "cw": false,
+            "i": -9.602,
+            "j": 0,
+            "t": "arc",
+            "x": 53.953,
+            "y": 44.35,
+            "z": 8
+          },
+          {
+            "t": "feed",
+            "x": 52.683,
+            "y": 44.35,
+            "z": 8
+          },
+          {
+            "cw": false,
+            "i": -8.332,
+            "j": 0,
+            "t": "arc",
+            "x": 52.683,
+            "y": 44.35,
+            "z": 8
+          },
+          {
+            "t": "feed",
+            "x": 51.413,
+            "y": 44.35,
+            "z": 8
+          },
+          {
+            "cw": false,
+            "i": -7.062,
+            "j": 0,
+            "t": "arc",
+            "x": 51.413,
+            "y": 44.35,
+            "z": 8
+          },
+          {
+            "t": "feed",
+            "x": 50.143,
+            "y": 44.35,
+            "z": 8
+          },
+          {
+            "cw": false,
+            "i": -5.793,
+            "j": 0,
+            "t": "arc",
+            "x": 50.143,
+            "y": 44.35,
+            "z": 8
+          },
+          {
+            "t": "feed",
+            "x": 48.873,
+            "y": 44.35,
+            "z": 8
+          },
+          {
+            "cw": false,
+            "i": -4.523,
+            "j": 0,
+            "t": "arc",
+            "x": 48.873,
+            "y": 44.35,
+            "z": 8
+          },
+          {
+            "t": "feed",
+            "x": 47.603,
+            "y": 44.35,
+            "z": 8
+          },
+          {
+            "cw": false,
+            "i": -3.252,
+            "j": 0,
+            "t": "arc",
+            "x": 47.603,
+            "y": 44.35,
+            "z": 8
+          },
+          {
+            "t": "feed",
+            "x": 46.333,
+            "y": 44.35,
+            "z": 8
+          },
+          {
+            "cw": false,
+            "i": -1.983,
+            "j": 0,
+            "t": "arc",
+            "x": 46.333,
+            "y": 44.35,
+            "z": 8
+          },
+          {
+            "t": "feed",
+            "x": 45.063,
+            "y": 44.35,
+            "z": 8
+          },
+          {
+            "cw": false,
+            "i": -0.712,
+            "j": 0,
+            "t": "arc",
+            "x": 45.063,
+            "y": 44.35,
+            "z": 8
+          },
+          {
+            "t": "rapid",
+            "x": 45.063,
+            "y": 44.35,
+            "z": 14.5
+          }
+        ],
+        "notes": [],
+        "operation": "pocket",
+        "pass": {
+          "kind": "rough",
+          "stepdown_index": 0
+        },
+        "plunge_mm_s": 5.29,
+        "skipped": [],
+        "spindle_rpm": 20000,
+        "tabs": null,
+        "tool_id": "EM3.17",
+        "z_bottom_mm": 8,
+        "z_mm": 8,
+        "z_top_mm": 9.5
+      },
+      {
+        "feed_mm_s": 30,
+        "layer": "P01_P01__POCKET_D6.50_START1.50",
+        "moves": [
+          {
+            "t": "rapid",
+            "x": 56.175,
+            "y": 44.35,
+            "z": 14.5
+          },
+          {
+            "t": "feed",
+            "x": 56.175,
+            "y": 44.35,
+            "z": 8
+          },
+          {
+            "cw": false,
+            "i": -11.825,
+            "j": 0,
+            "t": "arc",
+            "x": 56.175,
+            "y": 44.35,
+            "z": 5
+          },
+          {
+            "t": "feed",
+            "x": 53.635,
+            "y": 44.35,
+            "z": 5
+          },
+          {
+            "cw": false,
+            "i": -9.285,
+            "j": 0,
+            "t": "arc",
+            "x": 53.635,
+            "y": 44.35,
+            "z": 5
+          },
+          {
+            "t": "feed",
+            "x": 51.095,
+            "y": 44.35,
+            "z": 5
+          },
+          {
+            "cw": false,
+            "i": -6.745,
+            "j": 0,
+            "t": "arc",
+            "x": 51.095,
+            "y": 44.35,
+            "z": 5
+          },
+          {
+            "t": "feed",
+            "x": 48.555,
+            "y": 44.35,
+            "z": 5
+          },
+          {
+            "cw": false,
+            "i": -4.205,
+            "j": 0,
+            "t": "arc",
+            "x": 48.555,
+            "y": 44.35,
+            "z": 5
+          },
+          {
+            "t": "feed",
+            "x": 46.015,
+            "y": 44.35,
+            "z": 5
+          },
+          {
+            "cw": false,
+            "i": -1.665,
+            "j": 0,
+            "t": "arc",
+            "x": 46.015,
+            "y": 44.35,
+            "z": 5
+          },
+          {
+            "t": "rapid",
+            "x": 46.015,
+            "y": 44.35,
+            "z": 14.5
+          }
+        ],
+        "notes": [],
+        "operation": "pocket",
+        "pass": {
+          "kind": "rough",
+          "stepdown_index": 0
+        },
+        "plunge_mm_s": 10,
+        "skipped": [],
+        "spindle_rpm": 20000,
+        "tabs": null,
+        "tool_id": "EM6.35",
+        "z_bottom_mm": 3,
+        "z_mm": 5,
+        "z_top_mm": 8
+      },
+      {
+        "feed_mm_s": 30,
+        "layer": "P01_P01__POCKET_D6.50_START1.50",
+        "moves": [
+          {
+            "t": "rapid",
+            "x": 56.175,
+            "y": 44.35,
+            "z": 14.5
+          },
+          {
+            "t": "feed",
+            "x": 56.175,
+            "y": 44.35,
+            "z": 5
+          },
+          {
+            "cw": false,
+            "i": -11.825,
+            "j": 0,
+            "t": "arc",
+            "x": 56.175,
+            "y": 44.35,
+            "z": 3
+          },
+          {
+            "t": "feed",
+            "x": 53.635,
+            "y": 44.35,
+            "z": 3
+          },
+          {
+            "cw": false,
+            "i": -9.285,
+            "j": 0,
+            "t": "arc",
+            "x": 53.635,
+            "y": 44.35,
+            "z": 3
+          },
+          {
+            "t": "feed",
+            "x": 51.095,
+            "y": 44.35,
+            "z": 3
+          },
+          {
+            "cw": false,
+            "i": -6.745,
+            "j": 0,
+            "t": "arc",
+            "x": 51.095,
+            "y": 44.35,
+            "z": 3
+          },
+          {
+            "t": "feed",
+            "x": 48.555,
+            "y": 44.35,
+            "z": 3
+          },
+          {
+            "cw": false,
+            "i": -4.205,
+            "j": 0,
+            "t": "arc",
+            "x": 48.555,
+            "y": 44.35,
+            "z": 3
+          },
+          {
+            "t": "feed",
+            "x": 46.015,
+            "y": 44.35,
+            "z": 3
+          },
+          {
+            "cw": false,
+            "i": -1.665,
+            "j": 0,
+            "t": "arc",
+            "x": 46.015,
+            "y": 44.35,
+            "z": 3
+          },
+          {
+            "t": "rapid",
+            "x": 46.015,
+            "y": 44.35,
+            "z": 14.5
+          }
+        ],
+        "notes": [],
+        "operation": "pocket",
+        "pass": {
+          "kind": "rough",
+          "stepdown_index": 1
+        },
+        "plunge_mm_s": 10,
+        "skipped": [],
+        "spindle_rpm": 20000,
+        "tabs": null,
+        "tool_id": "EM6.35",
+        "z_bottom_mm": 3,
+        "z_mm": 3,
+        "z_top_mm": 8
+      },
+      {
+        "feed_mm_s": 30,
+        "layer": "P02_P02__POCKET_D1.50",
+        "moves": [
+          {
+            "t": "rapid",
+            "x": 122.875,
+            "y": 44.35,
+            "z": 14.5
+          },
+          {
+            "t": "feed",
+            "x": 122.875,
+            "y": 44.35,
+            "z": 8
+          },
+          {
+            "cw": false,
+            "i": -14.825,
+            "j": 0,
+            "t": "arc",
+            "x": 122.875,
+            "y": 44.35,
+            "z": 6.5
+          },
+          {
+            "t": "feed",
+            "x": 120.335,
+            "y": 44.35,
+            "z": 6.5
+          },
+          {
+            "cw": false,
+            "i": -12.285,
+            "j": 0,
+            "t": "arc",
+            "x": 120.335,
+            "y": 44.35,
+            "z": 6.5
+          },
+          {
+            "t": "feed",
+            "x": 117.795,
+            "y": 44.35,
+            "z": 6.5
+          },
+          {
+            "cw": false,
+            "i": -9.745,
+            "j": 0,
+            "t": "arc",
+            "x": 117.795,
+            "y": 44.35,
+            "z": 6.5
+          },
+          {
+            "t": "feed",
+            "x": 115.255,
+            "y": 44.35,
+            "z": 6.5
+          },
+          {
+            "cw": false,
+            "i": -7.205,
+            "j": 0,
+            "t": "arc",
+            "x": 115.255,
+            "y": 44.35,
+            "z": 6.5
+          },
+          {
+            "t": "feed",
+            "x": 112.715,
+            "y": 44.35,
+            "z": 6.5
+          },
+          {
+            "cw": false,
+            "i": -4.665,
+            "j": 0,
+            "t": "arc",
+            "x": 112.715,
+            "y": 44.35,
+            "z": 6.5
+          },
+          {
+            "t": "feed",
+            "x": 110.175,
+            "y": 44.35,
+            "z": 6.5
+          },
+          {
+            "cw": false,
+            "i": -2.125,
+            "j": 0,
+            "t": "arc",
+            "x": 110.175,
+            "y": 44.35,
+            "z": 6.5
+          },
+          {
+            "t": "rapid",
+            "x": 110.175,
+            "y": 44.35,
+            "z": 14.5
+          }
+        ],
+        "notes": [],
+        "operation": "pocket",
+        "pass": {
+          "kind": "rough",
+          "stepdown_index": 0
+        },
+        "plunge_mm_s": 10,
+        "skipped": [],
+        "spindle_rpm": 20000,
+        "tabs": null,
+        "tool_id": "EM6.35",
+        "z_bottom_mm": 6.5,
+        "z_mm": 6.5,
+        "z_top_mm": 8
+      },
+      {
+        "feed_mm_s": 30,
+        "layer": "P02_P02__POCKET_D5.00_START1.50",
+        "moves": [
+          {
+            "t": "rapid",
+            "x": 119.875,
+            "y": 44.35,
+            "z": 14.5
+          },
+          {
+            "t": "feed",
+            "x": 119.875,
+            "y": 44.35,
+            "z": 6.5
+          },
+          {
+            "cw": false,
+            "i": -11.825,
+            "j": 0,
+            "t": "arc",
+            "x": 119.875,
+            "y": 44.35,
+            "z": 3.5
+          },
+          {
+            "t": "feed",
+            "x": 117.335,
+            "y": 44.35,
+            "z": 3.5
+          },
+          {
+            "cw": false,
+            "i": -9.285,
+            "j": 0,
+            "t": "arc",
+            "x": 117.335,
+            "y": 44.35,
+            "z": 3.5
+          },
+          {
+            "t": "feed",
+            "x": 114.795,
+            "y": 44.35,
+            "z": 3.5
+          },
+          {
+            "cw": false,
+            "i": -6.745,
+            "j": 0,
+            "t": "arc",
+            "x": 114.795,
+            "y": 44.35,
+            "z": 3.5
+          },
+          {
+            "t": "feed",
+            "x": 112.255,
+            "y": 44.35,
+            "z": 3.5
+          },
+          {
+            "cw": false,
+            "i": -4.205,
+            "j": 0,
+            "t": "arc",
+            "x": 112.255,
+            "y": 44.35,
+            "z": 3.5
+          },
+          {
+            "t": "feed",
+            "x": 109.715,
+            "y": 44.35,
+            "z": 3.5
+          },
+          {
+            "cw": false,
+            "i": -1.665,
+            "j": 0,
+            "t": "arc",
+            "x": 109.715,
+            "y": 44.35,
+            "z": 3.5
+          },
+          {
+            "t": "rapid",
+            "x": 109.715,
+            "y": 44.35,
+            "z": 14.5
+          }
+        ],
+        "notes": [],
+        "operation": "pocket",
+        "pass": {
+          "kind": "rough",
+          "stepdown_index": 0
+        },
+        "plunge_mm_s": 10,
+        "skipped": [],
+        "spindle_rpm": 20000,
+        "tabs": null,
+        "tool_id": "EM6.35",
+        "z_bottom_mm": 3,
+        "z_mm": 3.5,
+        "z_top_mm": 6.5
+      },
+      {
+        "feed_mm_s": 30,
+        "layer": "P02_P02__POCKET_D5.00_START1.50",
+        "moves": [
+          {
+            "t": "rapid",
+            "x": 119.875,
+            "y": 44.35,
+            "z": 14.5
+          },
+          {
+            "t": "feed",
+            "x": 119.875,
+            "y": 44.35,
+            "z": 3.5
+          },
+          {
+            "cw": false,
+            "i": -11.825,
+            "j": 0,
+            "t": "arc",
+            "x": 119.875,
+            "y": 44.35,
+            "z": 3
+          },
+          {
+            "t": "feed",
+            "x": 117.335,
+            "y": 44.35,
+            "z": 3
+          },
+          {
+            "cw": false,
+            "i": -9.285,
+            "j": 0,
+            "t": "arc",
+            "x": 117.335,
+            "y": 44.35,
+            "z": 3
+          },
+          {
+            "t": "feed",
+            "x": 114.795,
+            "y": 44.35,
+            "z": 3
+          },
+          {
+            "cw": false,
+            "i": -6.745,
+            "j": 0,
+            "t": "arc",
+            "x": 114.795,
+            "y": 44.35,
+            "z": 3
+          },
+          {
+            "t": "feed",
+            "x": 112.255,
+            "y": 44.35,
+            "z": 3
+          },
+          {
+            "cw": false,
+            "i": -4.205,
+            "j": 0,
+            "t": "arc",
+            "x": 112.255,
+            "y": 44.35,
+            "z": 3
+          },
+          {
+            "t": "feed",
+            "x": 109.715,
+            "y": 44.35,
+            "z": 3
+          },
+          {
+            "cw": false,
+            "i": -1.665,
+            "j": 0,
+            "t": "arc",
+            "x": 109.715,
+            "y": 44.35,
+            "z": 3
+          },
+          {
+            "t": "rapid",
+            "x": 109.715,
+            "y": 44.35,
+            "z": 14.5
+          }
+        ],
+        "notes": [],
+        "operation": "pocket",
+        "pass": {
+          "kind": "rough",
+          "stepdown_index": 1
+        },
+        "plunge_mm_s": 10,
+        "skipped": [],
+        "spindle_rpm": 20000,
+        "tabs": null,
+        "tool_id": "EM6.35",
+        "z_bottom_mm": 3,
+        "z_mm": 3,
+        "z_top_mm": 6.5
+      },
+      {
+        "feed_mm_s": 30,
+        "layer": "P01_P01__PROFILE_THRU",
+        "moves": [
+          {
+            "t": "rapid",
+            "x": 24.966,
+            "y": 10.652,
+            "z": 14.5
+          },
+          {
+            "t": "feed",
+            "x": 24.966,
+            "y": 10.652,
+            "z": 10
+          },
+          {
+            "t": "feed",
+            "x": 31.263,
+            "y": 21.682,
+            "z": 6.5
+          },
+          {
+            "cw": true,
+            "i": 13.087,
+            "j": 22.668,
+            "t": "arc",
+            "x": 70.525,
+            "y": 44.35,
+            "z": 6.5
+          },
+          {
+            "cw": true,
+            "i": -26.175,
+            "j": 0,
+            "t": "arc",
+            "x": 31.263,
+            "y": 21.682,
+            "z": 6.5
+          },
+          {
+            "t": "rapid",
+            "x": 31.263,
+            "y": 21.682,
+            "z": 14.5
+          }
+        ],
+        "notes": [],
+        "operation": "profile",
+        "pass": {
+          "kind": "rough",
+          "stepdown_index": 0
+        },
+        "plunge_mm_s": 10,
+        "skipped": [],
+        "spindle_rpm": 20000,
+        "tabs": null,
+        "tool_id": "EM6.35",
+        "z_bottom_mm": 0,
+        "z_mm": 6.5,
+        "z_top_mm": 9.5
+      },
+      {
+        "feed_mm_s": 30,
+        "layer": "P01_P01__PROFILE_THRU",
+        "moves": [
+          {
+            "t": "rapid",
+            "x": 31.263,
+            "y": 21.682,
+            "z": 14.5
+          },
+          {
+            "t": "feed",
+            "x": 31.263,
+            "y": 21.682,
+            "z": 6.5
+          },
+          {
+            "cw": true,
+            "i": 13.087,
+            "j": 22.668,
+            "t": "arc",
+            "x": 70.525,
+            "y": 44.35,
+            "z": 4.5
+          },
+          {
+            "cw": true,
+            "i": -26.175,
+            "j": 0,
+            "t": "arc",
+            "x": 31.263,
+            "y": 21.682,
+            "z": 3.5
+          },
+          {
+            "t": "rapid",
+            "x": 31.263,
+            "y": 21.682,
+            "z": 14.5
+          }
+        ],
+        "notes": [],
+        "operation": "profile",
+        "pass": {
+          "kind": "rough",
+          "stepdown_index": 1
+        },
+        "plunge_mm_s": 10,
+        "skipped": [],
+        "spindle_rpm": 20000,
+        "tabs": null,
+        "tool_id": "EM6.35",
+        "z_bottom_mm": 0,
+        "z_mm": 3.5,
+        "z_top_mm": 9.5
+      },
+      {
+        "feed_mm_s": 30,
+        "layer": "P01_P01__PROFILE_THRU",
+        "moves": [
+          {
+            "t": "rapid",
+            "x": 31.263,
+            "y": 21.682,
+            "z": 14.5
+          },
+          {
+            "t": "feed",
+            "x": 31.263,
+            "y": 21.682,
+            "z": 3.5
+          },
+          {
+            "cw": true,
+            "i": 13.087,
+            "j": 22.668,
+            "t": "arc",
+            "x": 70.525,
+            "y": 44.35,
+            "z": 1.833
+          },
+          {
+            "cw": true,
+            "i": -26.175,
+            "j": 0,
+            "t": "arc",
+            "x": 31.263,
+            "y": 21.682,
+            "z": 1
+          },
+          {
+            "t": "feed",
+            "x": 31.263,
+            "y": 21.682,
+            "z": 0
+          },
+          {
+            "cw": true,
+            "i": 13.087,
+            "j": 22.668,
+            "t": "arc",
+            "x": 18.788,
+            "y": 38.719,
+            "z": 0
+          },
+          {
+            "t": "feed",
+            "x": 18.788,
+            "y": 38.719,
+            "z": 1
+          },
+          {
+            "cw": true,
+            "i": 25.562,
+            "j": 5.631,
+            "t": "arc",
+            "x": 18.788,
+            "y": 49.981,
+            "z": 1
+          },
+          {
+            "t": "feed",
+            "x": 18.788,
+            "y": 49.981,
+            "z": 0
+          },
+          {
+            "cw": true,
+            "i": 25.562,
+            "j": -5.631,
+            "t": "arc",
+            "x": 52.255,
+            "y": 69.303,
+            "z": 0
+          },
+          {
+            "t": "feed",
+            "x": 52.255,
+            "y": 69.303,
+            "z": 1
+          },
+          {
+            "cw": true,
+            "i": -7.905,
+            "j": -24.953,
+            "t": "arc",
+            "x": 62.007,
+            "y": 63.672,
+            "z": 1
+          },
+          {
+            "t": "feed",
+            "x": 62.007,
+            "y": 63.672,
+            "z": 0
+          },
+          {
+            "cw": true,
+            "i": -17.657,
+            "j": -19.322,
+            "t": "arc",
+            "x": 70.525,
+            "y": 44.35,
+            "z": 0
+          },
+          {
+            "cw": true,
+            "i": -26.175,
+            "j": 0,
+            "t": "arc",
+            "x": 62.007,
+            "y": 25.028,
+            "z": 0
+          },
+          {
+            "t": "feed",
+            "x": 62.007,
+            "y": 25.028,
+            "z": 1
+          },
+          {
+            "cw": true,
+            "i": -17.657,
+            "j": 19.322,
+            "t": "arc",
+            "x": 52.255,
+            "y": 19.397,
+            "z": 1
+          },
+          {
+            "t": "feed",
+            "x": 52.255,
+            "y": 19.397,
+            "z": 0
+          },
+          {
+            "cw": true,
+            "i": -7.905,
+            "j": 24.953,
+            "t": "arc",
+            "x": 31.263,
+            "y": 21.682,
+            "z": 0
+          },
+          {
+            "t": "rapid",
+            "x": 31.263,
+            "y": 21.682,
+            "z": 14.5
+          }
+        ],
+        "notes": [],
+        "operation": "profile",
+        "pass": {
+          "kind": "rough",
+          "stepdown_index": 2
+        },
+        "plunge_mm_s": 10,
+        "skipped": [],
+        "spindle_rpm": 20000,
+        "tabs": {
+          "count": 3,
+          "length_mm": 5,
+          "positions": [
+            {
+              "loop": 0,
+              "s_mm": 27.41
+            },
+            {
+              "loop": 0,
+              "s_mm": 82.231
+            },
+            {
+              "loop": 0,
+              "s_mm": 137.052
+            }
+          ],
+          "thickness_mm": 1
+        },
+        "tool_id": "EM6.35",
+        "z_bottom_mm": 0,
+        "z_mm": 1,
+        "z_top_mm": 9.5
+      },
+      {
+        "feed_mm_s": 30,
+        "layer": "P02_P02__PROFILE_THRU",
+        "moves": [
+          {
+            "t": "rapid",
+            "x": 85.649,
+            "y": 12.578,
+            "z": 14.5
+          },
+          {
+            "t": "feed",
+            "x": 85.649,
+            "y": 12.578,
+            "z": 8.5
+          },
+          {
+            "t": "feed",
+            "x": 93.037,
+            "y": 22.909,
+            "z": 5
+          },
+          {
+            "cw": true,
+            "i": 15.013,
+            "j": 21.441,
+            "t": "arc",
+            "x": 134.225,
+            "y": 44.35,
+            "z": 5
+          },
+          {
+            "cw": true,
+            "i": -26.175,
+            "j": 0,
+            "t": "arc",
+            "x": 93.037,
+            "y": 22.909,
+            "z": 5
+          },
+          {
+            "t": "rapid",
+            "x": 93.037,
+            "y": 22.909,
+            "z": 14.5
+          }
+        ],
+        "notes": [],
+        "operation": "profile",
+        "pass": {
+          "kind": "rough",
+          "stepdown_index": 0
+        },
+        "plunge_mm_s": 10,
+        "skipped": [],
+        "spindle_rpm": 20000,
+        "tabs": null,
+        "tool_id": "EM6.35",
+        "z_bottom_mm": 0,
+        "z_mm": 5,
+        "z_top_mm": 8
+      },
+      {
+        "feed_mm_s": 30,
+        "layer": "P02_P02__PROFILE_THRU",
+        "moves": [
+          {
+            "t": "rapid",
+            "x": 93.037,
+            "y": 22.909,
+            "z": 14.5
+          },
+          {
+            "t": "feed",
+            "x": 93.037,
+            "y": 22.909,
+            "z": 5
+          },
+          {
+            "cw": true,
+            "i": 15.013,
+            "j": 21.441,
+            "t": "arc",
+            "x": 134.225,
+            "y": 44.35,
+            "z": 3.042
+          },
+          {
+            "cw": true,
+            "i": -26.175,
+            "j": 0,
+            "t": "arc",
+            "x": 93.037,
+            "y": 22.909,
+            "z": 2
+          },
+          {
+            "t": "rapid",
+            "x": 93.037,
+            "y": 22.909,
+            "z": 14.5
+          }
+        ],
+        "notes": [],
+        "operation": "profile",
+        "pass": {
+          "kind": "rough",
+          "stepdown_index": 1
+        },
+        "plunge_mm_s": 10,
+        "skipped": [],
+        "spindle_rpm": 20000,
+        "tabs": null,
+        "tool_id": "EM6.35",
+        "z_bottom_mm": 0,
+        "z_mm": 2,
+        "z_top_mm": 8
+      },
+      {
+        "feed_mm_s": 30,
+        "layer": "P02_P02__PROFILE_THRU",
+        "moves": [
+          {
+            "t": "rapid",
+            "x": 93.037,
+            "y": 22.909,
+            "z": 14.5
+          },
+          {
+            "t": "feed",
+            "x": 93.037,
+            "y": 22.909,
+            "z": 2
+          },
+          {
+            "cw": true,
+            "i": 15.013,
+            "j": 21.441,
+            "t": "arc",
+            "x": 134.225,
+            "y": 44.35,
+            "z": 1.347
+          },
+          {
+            "cw": true,
+            "i": -26.175,
+            "j": 0,
+            "t": "arc",
+            "x": 93.037,
+            "y": 22.909,
+            "z": 1
+          },
+          {
+            "t": "feed",
+            "x": 93.037,
+            "y": 22.909,
+            "z": 0
+          },
+          {
+            "cw": true,
+            "i": 15.013,
+            "j": 21.441,
+            "t": "arc",
+            "x": 82.094,
+            "y": 40.969,
+            "z": 0
+          },
+          {
+            "t": "feed",
+            "x": 82.094,
+            "y": 40.969,
+            "z": 1
+          },
+          {
+            "cw": true,
+            "i": 25.956,
+            "j": 3.381,
+            "t": "arc",
+            "x": 83.076,
+            "y": 52.187,
+            "z": 1
+          },
+          {
+            "t": "feed",
+            "x": 83.076,
+            "y": 52.187,
+            "z": 0
+          },
+          {
+            "cw": true,
+            "i": 24.974,
+            "j": -7.837,
+            "t": "arc",
+            "x": 118.1,
+            "y": 68.519,
+            "z": 0
+          },
+          {
+            "t": "feed",
+            "x": 118.1,
+            "y": 68.519,
+            "z": 1
+          },
+          {
+            "cw": true,
+            "i": -10.05,
+            "j": -24.169,
+            "t": "arc",
+            "x": 127.324,
+            "y": 62.06,
+            "z": 1
+          },
+          {
+            "t": "feed",
+            "x": 127.324,
+            "y": 62.06,
+            "z": 0
+          },
+          {
+            "cw": true,
+            "i": -19.274,
+            "j": -17.71,
+            "t": "arc",
+            "x": 134.225,
+            "y": 44.35,
+            "z": 0
+          },
+          {
+            "cw": true,
+            "i": -26.175,
+            "j": 0,
+            "t": "arc",
+            "x": 123.956,
+            "y": 23.562,
+            "z": 0
+          },
+          {
+            "t": "feed",
+            "x": 123.956,
+            "y": 23.562,
+            "z": 1
+          },
+          {
+            "cw": true,
+            "i": -15.906,
+            "j": 20.788,
+            "t": "arc",
+            "x": 113.75,
+            "y": 18.803,
+            "z": 1
+          },
+          {
+            "t": "feed",
+            "x": 113.75,
+            "y": 18.803,
+            "z": 0
+          },
+          {
+            "cw": true,
+            "i": -5.7,
+            "j": 25.547,
+            "t": "arc",
+            "x": 93.037,
+            "y": 22.909,
+            "z": 0
+          },
+          {
+            "t": "rapid",
+            "x": 93.037,
+            "y": 22.909,
+            "z": 14.5
+          }
+        ],
+        "notes": [],
+        "operation": "profile",
+        "pass": {
+          "kind": "rough",
+          "stepdown_index": 2
+        },
+        "plunge_mm_s": 10,
+        "skipped": [],
+        "spindle_rpm": 20000,
+        "tabs": {
+          "count": 3,
+          "length_mm": 5,
+          "positions": [
+            {
+              "loop": 0,
+              "s_mm": 27.41
+            },
+            {
+              "loop": 0,
+              "s_mm": 82.231
+            },
+            {
+              "loop": 0,
+              "s_mm": 137.052
+            }
+          ],
+          "thickness_mm": 1
+        },
+        "tool_id": "EM6.35",
+        "z_bottom_mm": 0,
+        "z_mm": 1,
+        "z_top_mm": 8
+      }
+    ],
+    "plan": "A",
+    "skipped": [],
+    "stats": {
+      "arc": 68,
+      "feed": 86,
+      "moves": 220,
+      "operations": 14,
+      "rapid": 66
+    },
+    "version": 1,
+    "z_model": "Z=0 at bottom of stock; cut-bottom Z = z_top - start_depth - cut_depth"
+  },
+  "units": "mm",
+  "usable_area_mm": null,
+  "workholding": {
+    "alternatives": [],
+    "balance": {
+      "friction_mu_default": 0.2,
+      "moment_note": "Contact-balance check (first-order, not a validated physics model): for the worst sampled cut \u2014 each profile/pocket chord midpoint, both tangent senses, with that layer's estimated tangential force \u2014 the placed contacts must balance the lateral force, its yaw moment about every contact taken as a pivot, and the lift moment (force x stock height), each with safety factor 2.0. A top-down clamp resists laterally by friction (mu x hold-down, mu = 0.2 unless the clamp records its own \u2014 an assumption, not a measurement); an edge-push clamp pushes one edge only and cannot pull; a pin constrains laterally in two dimensions and holds nothing down. A single contact can never balance a moment. The check ignores the sheet's weight, radial and axial force components, tool wear, deflection, vibration and grain, and the fact that a cut severs material. When a rating the balance needs is unknown, the verdict is unproven \u2014 the force is unmeasured, not small. Verify holding force by hand before cutting.",
+      "note": "Contact balance: UNPROVEN \u2014 the worst cut (2.58 N at (24.16, 33.56), P01_P01__PROFILE_THRU) demands 30.47 N of hold-down at the farthest clamp, but the clamp's hold-down force is unrated (unmeasured, not small) \u2014 verify by hand before cutting. No slot runs along the left edge(s) of this fixture \u2014 four-side placement is impossible on these slots.",
+      "per_clamp": {
+        "0": {
+          "hold_down_rated_n": null,
+          "required_hold_down_n": 7.42,
+          "required_lateral_n": 1.48
+        },
+        "1": {
+          "hold_down_rated_n": null,
+          "required_hold_down_n": 30.47,
+          "required_lateral_n": 6.09
+        }
+      },
+      "per_pivot": [
+        {
+          "pivot_x_mm": 125.0,
+          "pivot_y_mm": 84.0,
+          "tip_known_capacity_n_mm": 0.0,
+          "tip_moment_n_mm": 25.8,
+          "tip_unknown": true,
+          "yaw_known_capacity_n_mm": 0.0,
+          "yaw_moment_n_mm": 290.78,
+          "yaw_unknown": true
+        },
+        {
+          "pivot_x_mm": 70.0,
+          "pivot_y_mm": 6.0,
+          "tip_known_capacity_n_mm": 0.0,
+          "tip_moment_n_mm": 25.8,
+          "tip_unknown": true,
+          "yaw_known_capacity_n_mm": 0.0,
+          "yaw_moment_n_mm": 70.78,
+          "yaw_unknown": true
+        }
+      ],
+      "reasons": [
+        "no slot runs along the left edge(s) of this fixture, so no contact can be placed there \u2014 four-side placement is impossible on these slots; the balance below is for the placed contacts only"
+      ],
+      "required_hold_down_max_n": 30.47,
+      "safety_factor": 2.0,
+      "sides_without_slot": [
+        "left"
+      ],
+      "slots_along_edges": {
+        "bottom": true,
+        "left": false,
+        "right": true,
+        "top": true
+      },
+      "verdict": "unproven",
+      "worst_cut": {
+        "force_n": 2.58,
+        "layer": "P01_P01__PROFILE_THRU",
+        "sense": 1,
+        "tangent": [
+          0.471,
+          -0.882
+        ],
+        "x_mm": 24.16,
+        "y_mm": 33.56
+      },
+      "z_top_mm": 10.0
+    },
+    "clamps": [
+      {
+        "clamp_id": "test-tt-clamp",
+        "contact_type": "top_down",
+        "footprint_mm": [
+          20.0,
+          12.0
+        ],
+        "force_check": {
+          "hold_force_n": null,
+          "lateral_capacity_n": null,
+          "note": "Unproven \u2014 the worst cut demands 7.42 N of hold-down at this clamp, but its hold-down force is unrated (unmeasured, not small) \u2014 verify by hand.",
+          "required_hold_down_n": 7.42,
+          "required_lateral_n": 1.48,
+          "status": "unproven",
+          "worst_force_n": 2.58
+        },
+        "method": "t_track_clamp",
+        "reason": "Top-down hold-down \u2014 pins the sheet down at that point; lateral hold is friction only (mu x hold-down) + supports the P02_P02 profile cut (nearest cut 20.1 mm away) \u2014 clamp centre on the x-axis slot at y=84 mm.",
+        "roles": [
+          "hold-down",
+          "friction",
+          "support"
+        ],
+        "slot": "x-axis slot at y=84 mm",
+        "slot_at_mm": 84.0,
+        "slot_axis": "x",
+        "slot_from_mm": 0.0,
+        "slot_to_mm": 1222.4,
+        "x_mm": 125.0,
+        "y_mm": 84.0
+      },
+      {
+        "clamp_id": "test-tt-clamp",
+        "contact_type": "top_down",
+        "footprint_mm": [
+          20.0,
+          12.0
+        ],
+        "force_check": {
+          "hold_force_n": null,
+          "lateral_capacity_n": null,
+          "note": "Unproven \u2014 the worst cut demands 30.47 N of hold-down at this clamp, but its hold-down force is unrated (unmeasured, not small) \u2014 verify by hand.",
+          "required_hold_down_n": 30.47,
+          "required_lateral_n": 6.09,
+          "status": "unproven",
+          "worst_force_n": 2.58
+        },
+        "method": "t_track_clamp",
+        "reason": "Top-down hold-down \u2014 pins the sheet down at that point; lateral hold is friction only (mu x hold-down) + supports the P01_P01 profile cut (nearest cut 23.1 mm away) \u2014 clamp centre on the x-axis slot at y=6 mm.",
+        "roles": [
+          "hold-down",
+          "friction",
+          "support"
+        ],
+        "slot": "x-axis slot at y=6 mm",
+        "slot_at_mm": 6.0,
+        "slot_axis": "x",
+        "slot_from_mm": 0.0,
+        "slot_to_mm": 1222.4,
+        "x_mm": 70.0,
+        "y_mm": 6.0
+      }
+    ],
+    "force_model": {
+      "formula": "F = Kc x MRR / v_c; MRR = feed x stepdown x radial engagement (tool diameter for a profile slot, stepover for a pocket); v_c = pi x tool diameter x spindle rpm / 60",
+      "note": "First-order estimate only \u2014 not a validated physics model. Cutting force is estimated as F = Kc x MRR / v_c with Kc = 30 N/mm^2 (specific cutting energy for wood, taken at the top of the typically published 10-30 N/mm^2 range so the estimate errs toward overestimating), MRR from the plan's own feed / stepdown / stepover per operation, and v_c = pi x tool diameter x spindle rpm / 60. Drill thrust is axial (into the bed) and is not part of this lateral-force estimate. The estimate ignores grain direction, moisture, tool wear, deflection and vibration; treat it as an order-of-magnitude check, and verify holding force by hand before cutting.",
+      "per_layer": [
+        {
+          "force_n": 0.29,
+          "layer": "P01_P01__POCKET_D1.50",
+          "operation": "pocket",
+          "tool_id": "EM3.17"
+        },
+        {
+          "force_n": 1.03,
+          "layer": "P01_P01__POCKET_D6.50_START1.50",
+          "operation": "pocket",
+          "tool_id": "EM6.35"
+        },
+        {
+          "force_n": 1.03,
+          "layer": "P02_P02__POCKET_D1.50",
+          "operation": "pocket",
+          "tool_id": "EM6.35"
+        },
+        {
+          "force_n": 1.03,
+          "layer": "P02_P02__POCKET_D5.00_START1.50",
+          "operation": "pocket",
+          "tool_id": "EM6.35"
+        },
+        {
+          "force_n": 2.58,
+          "layer": "P01_P01__PROFILE_THRU",
+          "operation": "profile",
+          "tool_id": "EM6.35"
+        },
+        {
+          "force_n": 2.58,
+          "layer": "P02_P02__PROFILE_THRU",
+          "operation": "profile",
+          "tool_id": "EM6.35"
+        }
+      ],
+      "specific_cutting_energy_n_per_mm2": 30.0,
+      "worst_force_n": 2.58,
+      "worst_layer": "P01_P01__PROFILE_THRU"
+    },
+    "notes": [
+      "Force model skipped: P01_P01__DRILL_D2.25_D1.55_START1.50: drill \u2014 axial thrust, not a lateral cutting force; P02_P02__DRILL_D2.25_D1.55: drill \u2014 axial thrust, not a lateral cutting force"
+    ],
+    "origin_keep_out_mm": 23.012,
+    "provenance": {
+      "clamps": [
+        {
+          "count": 4,
+          "footprint_mm": [
+            20,
+            12
+          ],
+          "id": "test-tt-clamp",
+          "keep_out_mm": 5,
+          "method": "t_track_clamp",
+          "notes": "SCRATCH TEST FIXTURE ONLY \u2014 not a real clamp measurement.",
+          "t_track": true,
+          "type": "top_down"
+        }
+      ],
+      "clamps_version": 1,
+      "guides_cli_version": "2.0.0",
+      "machine": {
+        "bed": {
+          "depth_mm": 1222.4,
+          "width_mm": 1222.4
+        },
+        "controller": "masso",
+        "default_material": null,
+        "id": "onefinity-elite-foreman",
+        "name": "Onefinity Elite (Masso) Foreman",
+        "t_track": {
+          "placeholder": false,
+          "slot_width_mm": 8.0,
+          "slots": [
+            {
+              "at_y_mm": 6.0,
+              "axis": "x",
+              "from_x_mm": 0.0,
+              "placeholder": false,
+              "to_x_mm": 1222.4
+            },
+            {
+              "at_y_mm": 84.0,
+              "axis": "x",
+              "from_x_mm": 0.0,
+              "placeholder": false,
+              "to_x_mm": 1222.4
+            },
+            {
+              "at_x_mm": 144.0,
+              "axis": "y",
+              "from_y_mm": 0.0,
+              "placeholder": false,
+              "to_y_mm": 1222.4
+            }
+          ]
+        },
+        "version": 1
+      },
+      "machine_id": "onefinity-elite-foreman",
+      "machine_version": 1
+    },
+    "recommendation": "2 clamps: 2x test-tt-clamp at (125, 84); (70, 6) \u2014 on the x-axis slot at y=6 mm; x-axis slot at y=84 mm. Contact balance: UNPROVEN \u2014 the worst cut (2.58 N at (24.16, 33.56), P01_P01__PROFILE_THRU) demands 30.47 N of hold-down at the farthest clamp, but the clamp's hold-down force is unrated (unmeasured, not small) \u2014 verify by hand before cutting. No slot runs along the left edge(s) of this fixture \u2014 four-side placement is impossible on these slots. Each support clamp sits within 45 mm of the profile cut it supports. Worst estimated cut force 2.58 N.",
+    "sheet_mm": [
+      160.0,
+      90.0
+    ],
+    "sheet_origin_on_bed_mm": [
+      0.0,
+      0.0
+    ]
+  },
+  "z_zero": "top"
+}
