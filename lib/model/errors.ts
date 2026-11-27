@@ -42,6 +42,13 @@ export type CamwiseErrorName =
   | "clamp_no_slot"
   | "guides_unavailable"
   | "guides_failed"
+  // guides (mldxf_guides.py — verified against its GuidesError
+  // names; V4.8 ports the module whole)
+  | "guides_margin_too_small"
+  | "guides_no_material"
+  | "guides_no_clamps"
+  | "guides_no_dxf"
+  | "guides_inputs_missing"
   // toolpaths / rerun
   | "toolpaths_unavailable"
   | "rerun_unavailable"

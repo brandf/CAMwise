@@ -27,6 +27,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -38,10 +39,12 @@ import {
   CamwiseError,
   compareRelPaths,
   writeJob,
+  type ClampsFile,
   type Job,
   type JobDir,
   type JobLayer,
   type LayoutPlacement,
+  type Machine,
   type MaterialSpec,
   type PartInfo,
   type ResolvedConfig,
@@ -89,14 +92,21 @@ import {
   profileToolDiameter,
   toolplanSettings,
 } from "./toolplan.ts";
+import { addGuideLayer, computeGuides, guidesReportSection, replaceGuidesSection } from "./guides.ts";
 
 /** What every stage receives: the kernel (classify and orient
  * — orient re-imports the STEP for the search), the resolved
- * config, and the job dir the stage reads and writes. */
+ * config, and the job dir the stage reads and writes. The
+ * home's machine + clamp libraries ride along when the caller
+ * has them (V4.7's CLI loads them from the live home); only
+ * guides() reads them, and it throws guides_inputs_missing
+ * when they are absent. */
 export interface StageContext {
   kernel: Kernel;
   config: ResolvedConfig;
   dir: JobDir;
+  machine?: Machine;
+  clamps?: ClampsFile;
 }
 
 /** The CLI-level options the stages need that a
@@ -1004,12 +1014,65 @@ export function plan(ctx: StageContext, job: Job, opts: PipelineOptions = {}): J
   return job;
 }
 
+/** The job's DXF, the way mldxf_guides.main() finds it: the
+ * first job.outputs entry ending in .dxf with no "/" in the
+ * name, else the first *.dxf at the top of the job dir
+ * (sorted). */
+function findJobDxf(dir: JobDir, job: Job): string {
+  for (const o of job.outputs ?? []) {
+    if (o.file.endsWith(".dxf") && !o.file.includes("/")) return o.file;
+  }
+  const top = readdirSync(dir.root)
+    .filter((f) => f.endsWith(".dxf"))
+    .sort();
+  if (top.length > 0) return top[0]!;
+  throw new CamwiseError("guides_no_dxf", `no DXF file found in ${dir.root} — guides need the job's DXF to add the GUIDE_CLAMP layer`);
+}
+
+/** Refresh one job.outputs entry after a stage rewrote the
+ * file: recompute its sha256 when the entry is recorded
+ * (Python's _write_outputs rebuilds the whole list; the TS
+ * stages refresh only the files they touch). */
+function refreshOutputHash(job: Job, dir: JobDir, rel: string): void {
+  const entry = (job.outputs ?? []).find((o) => o.file === rel);
+  if (entry !== undefined && existsSync(join(dir.root, rel))) {
+    entry.sha256 = sha256File(join(dir.root, rel));
+  }
+}
+
 /** guides: place the clamps and prove the contact balance
- * (V3.16), recording the verdict with the numbers. */
+ * (V3.16), recording the verdict with the numbers. The
+ * machine + clamp libraries come from the stage context
+ * (V4.7's CLI loads them from the home); the job DXF gains
+ * the GUIDE_CLAMP layer, report.md gains the guides section,
+ * and job.json gains the workholding section. manifest.json
+ * is a byte-identical copy of job.json in the Python build;
+ * the TS pipeline's manifest handling is V4.7's (the
+ * Job↔manifest conversion), so this stage does not write it. */
 export function guides(ctx: StageContext, job: Job): Job {
-  void ctx;
-  void job;
-  throw new Error("guides lands in V4.8 (guides port)");
+  if (!ctx.machine || !ctx.clamps) {
+    throw new CamwiseError(
+      "guides_inputs_missing",
+      "guides needs the home's machine + clamp libraries — the caller loads them (live home, or the recorded provenance on a rerun replay) and passes them in the stage context",
+    );
+  }
+  const dxfName = findJobDxf(ctx.dir, job);
+  const dxfPath = join(ctx.dir.root, dxfName);
+  const dxfText = readFileSync(dxfPath, "utf-8");
+  const workholding = computeGuides(job, dxfText, ctx.machine, ctx.clamps);
+  job.workholding = workholding;
+  writeFileSync(dxfPath, addGuideLayer(dxfText, workholding.clamps), "utf-8");
+  const reportPath = join(ctx.dir.root, "report.md");
+  const section = guidesReportSection(workholding);
+  if (existsSync(reportPath)) {
+    writeFileSync(reportPath, replaceGuidesSection(readFileSync(reportPath, "utf-8"), section), "utf-8");
+  } else {
+    writeFileSync(reportPath, "# Workholding guides (V2.9)\n" + section, "utf-8");
+  }
+  refreshOutputHash(job, ctx.dir, dxfName);
+  refreshOutputHash(job, ctx.dir, "report.md");
+  writeJob(ctx.dir, job);
+  return job;
 }
 
 /** The pipeline in order. runPipeline is the one-call form

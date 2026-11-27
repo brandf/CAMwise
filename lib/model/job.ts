@@ -373,24 +373,41 @@ export interface ToolpathSet {
  * small); "insufficient" = a known rating falls short. */
 export type BalanceVerdict = "proven" | "unproven" | "insufficient";
 
-/** What one placed clamp must resist, and whether it can. */
+/** What one placed clamp must resist, and whether it can.
+ * required_* are null when the requirement is undefined, not
+ * zero — a single contact can never balance a moment, so with
+ * no other pivot there is no couple to resist about
+ * (mldxf_guides.py _moment_balance). */
 export interface WorkholdingForceCheck {
   status: BalanceVerdict;
   hold_force_n: number | null;
   lateral_capacity_n: number | null;
-  required_hold_down_n: number;
-  required_lateral_n: number;
-  worst_force_n: number;
+  required_hold_down_n: number | null;
+  required_lateral_n: number | null;
+  worst_force_n: number | null;
   note: string;
 }
 
 /** One clamp as placed by guides (mldxf_guides.py). The
- * footprint is [width, depth] in mm on the sheet. */
+ * footprint is [width, depth] in mm on the sheet. x_mm / y_mm
+ * are the clamp centre; slot names the slot it sits on
+ * ("x-axis slot at y=… mm" / "y-axis slot at x=… mm");
+ * slot_axis / slot_at_mm / slot_from_mm / slot_to_mm locate
+ * that slot; roles name what the clamp provides at that spot
+ * (hold-down / friction / edge-push / pin, and support). */
 export interface PlacedClamp {
   clamp_id: string;
   method: string;
   contact_type: ClampContactType;
   footprint_mm: FootprintMm;
+  x_mm: number;
+  y_mm: number;
+  slot: string;
+  slot_axis: "x" | "y";
+  slot_at_mm: number;
+  slot_from_mm: number;
+  slot_to_mm: number;
+  roles: string[];
   force_check: WorkholdingForceCheck;
   reason: string;
 }
@@ -431,41 +448,68 @@ export interface SlotsAlongEdges {
 /** The contact-balance proof for the whole placement (V3.16):
  * for every sampled cut, placed contacts must balance lateral
  * force, yaw moment about every contact as pivot, and lift
- * moment, each with safety factor 2.0. */
+ * moment, each with safety factor 2.0. worst_cut / z_top_mm /
+ * required_hold_down_max_n are null when the balance has no
+ * force to check (no samples) or no couple to resist about
+ * (a single contact) — undefined, not zero. per_clamp is
+ * keyed by clamp index as a string ("0", "1", …), the way the
+ * Python dict's int keys serialise. */
 export interface WorkholdingBalance {
   verdict: BalanceVerdict;
   friction_mu_default: number;
   safety_factor: number;
-  required_hold_down_max_n: number;
-  per_clamp: Record<string, { hold_down_rated_n: number | null; required_hold_down_n: number; required_lateral_n: number }>;
+  required_hold_down_max_n: number | null;
+  per_clamp: Record<string, { hold_down_rated_n: number | null; required_hold_down_n: number | null; required_lateral_n: number | null }>;
   per_pivot: PivotBalance[];
   reasons: string[];
-  worst_cut: WorstCut;
+  worst_cut: WorstCut | null;
   moment_note: string;
   note: string;
   sides_without_slot: string[];
   slots_along_edges: SlotsAlongEdges;
-  z_top_mm: number;
+  z_top_mm: number | null;
+}
+
+/** One endmill layer's estimated tangential cutting force
+ * (mldxf_guides.py _estimate_forces, first-order only). */
+export interface ForceLayerEstimate {
+  layer: string;
+  operation: string;
+  tool_id: string;
+  force_n: number;
+}
+
+/** An alternative workholding method for areas the slots
+ * cannot reach (same keep-out rules, placed by hand —
+ * positions are never computed for off-slot methods). */
+export interface WorkholdingAlternative {
+  clamp_id: string;
+  method: string;
+  note: string;
 }
 
 /** The workholding section (guides output). Null balance fields
  * mean "not yet run". An unproven/insufficient placement warns
- * with the numbers; it never refuses the job. */
+ * with the numbers; it never refuses the job. sheet_mm is the
+ * sheet the clamps sit on; sheet_origin_on_bed_mm records the
+ * placement assumption (the sheet's lower-left corner at the
+ * bed origin) — if the operator places the sheet elsewhere,
+ * the slot coordinates shift by the same offset. */
 export interface Workholding {
   clamps: PlacedClamp[];
   balance: WorkholdingBalance;
   force_model: {
     formula: string;
     note: string;
-    per_layer: Record<string, unknown>;
+    per_layer: ForceLayerEstimate[];
     specific_cutting_energy_n_per_mm2: number;
-    worst_force_n: number;
-    worst_layer: string;
+    worst_force_n: number | null;
+    worst_layer: string | null;
   };
+  sheet_mm: [number, number];
+  sheet_origin_on_bed_mm: [number, number];
   origin_keep_out_mm: number;
-  /** Alternative placements guides considered (shape defined by
-   * the guides port, V4.8). */
-  alternatives: unknown[];
+  alternatives: WorkholdingAlternative[];
   notes: string[];
   provenance: {
     clamps: ClampEntry[];
