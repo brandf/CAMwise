@@ -6,3 +6,4 @@
 
 export * from "./compute.ts";
 export * from "./stages.ts";
+export * from "./moves.ts";
