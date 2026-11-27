@@ -17,13 +17,16 @@
 // boundaries, so rerun, resume, and the UI's direct reads of the
 // dir keep working.
 //
-// Two facts the file corrects: (1) there is NO top-level z_zero
-// field — z_zero lives in config_snapshot (z_zero /
-// z_zero_source); (2) the job frame stays Z=0 at the bottom of
-// stock internally — only the view and the posts render in the
-// job's Z-zero frame (docs-v3/z_zero.md).
+// Two facts the file corrects: (1) there IS a top-level z_zero
+// field — the acceptance job carries z_zero: "top" (and
+// _assemble_job writes it from the config snapshot); the V4.3
+// note saying otherwise misread the file. (2) the job frame
+// stays Z=0 at the bottom of stock internally — only the view
+// and the posts render in the job's Z-zero frame
+// (docs-v3/z_zero.md).
 
-import type { ClampContactType, ClampEntry, Machine } from "./config.ts";
+import type { ClampContactType, ClampEntry, Machine, ZZero } from "./config.ts";
+import type { PocketNotch } from "../geometry/index.ts";
 
 /** The job format version. v1/v2 jobs fail with job_invalid;
  * only v3 is readable. */
@@ -33,25 +36,29 @@ export type JobVersion = typeof JOB_VERSION;
 /** A 2D size as [width, depth] in mm. */
 export type FootprintMm = [number, number];
 
-/** One hole in a part (classifier output). kind "internal" is a
- * blind hole from the top; the classifier also records other
- * kinds for through holes — the union stays open until V4.4
- * pins it down. */
+/** One hole in a part (classifier output). Pinned by V4.4 to
+ * the four kinds the classifier emits (step_to_vcarve.py):
+ * thru, blind_top (opens on the top face), blind_bottom (opens
+ * on the bottom face), internal (opens on an intermediate face
+ * — drilled from a pocket floor, or no toolpath). */
 export interface HoleInfo {
   cx: number;
   cy: number;
   dia: number;
-  kind: string;
+  kind: "thru" | "blind_top" | "blind_bottom" | "internal";
   z0: number;
   z1: number;
 }
 
 /** One orientation candidate, per part (the orientation search
- * ranks all six axis-aligned orientations). */
+ * ranks all six axis-aligned orientations). `score` is the
+ * ranked minutes + penalties (the number the search sorts by);
+ * cut_minutes is the plan time alone. */
 export interface OrientationScore {
   orientation: string;
   flip: boolean;
   cut_minutes: number;
+  score: number;
   flags: number;
   layers: number;
   holes_not_from_top: number;
@@ -60,12 +67,25 @@ export interface OrientationScore {
   post: Record<string, unknown>;
 }
 
-/** The orientation search result recorded on a part. */
+/** One orientation the search pruned without classifying
+ * (orient_search.py): it does not fit the material. */
+export interface PrunedOrientation {
+  orientation: string;
+  reason: string;
+  height_mm: number;
+  footprint_mm: FootprintMm;
+}
+
+/** The orientation search result recorded on a part. `ranked`
+ * is a LIST, best first (not a record — the V4.3 type said
+ * Record and was wrong); `pruned` is likewise a list. The
+ * field is ABSENT on a part when no search ran (eight_parts:
+ * no --auto, no orientation_search key) — V4.5 fills it. */
 export interface OrientationSearchResult {
   best: string;
   best_score: number;
-  pruned: number;
-  ranked: Record<string, OrientationScore[]>;
+  pruned: PrunedOrientation[];
+  ranked: OrientationScore[];
 }
 
 /** The part's placed bounds on the sheet (the stock the sim runs
@@ -90,7 +110,9 @@ export interface PartInfo {
   height_mm: number;
   holes: HoleInfo[];
   layers: string[];
-  orientation_search: OrientationSearchResult;
+  /** Present only once the orientation search has run (V4.5);
+   * absent when the part was classified as-is. */
+  orientation_search?: OrientationSearchResult;
   pack_rotate_z_deg: number;
   pocket_count: number;
   profile_tool_dia_mm: number;
@@ -105,29 +127,46 @@ export interface PartInfo {
  * (toolplan finish_pockets); "bore" is a helical bore. */
 export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish";
 
-/** The classifier's per-layer estimate (area/perimeter from the
- * loop geometry; min_width folds island gaps — the V1 island
- * fix). */
+/** The classifier's per-layer estimate. The shape depends on
+ * the operation (read off the real job): a drill layer carries
+ * hole_count / hole_dia_mm / depth_mm; a pocket layer carries
+ * area / perimeter / min_width / corner_radius / depth plus
+ * bbox_mm, loop_count, notches, shrink; a profile layer carries
+ * perimeter / depth. Every field is optional because no one
+ * operation carries them all — a drill est has no area, a
+ * pocket est has no hole_count. */
 export interface LayerEstimate {
-  area_mm2: number;
-  perimeter_mm: number;
-  min_width_mm: number;
-  corner_radius_mm: number | null;
-  depth_mm: number;
+  area_mm2?: number;
+  perimeter_mm?: number;
+  min_width_mm?: number;
+  corner_radius_mm?: number | null;
+  depth_mm?: number;
+  hole_count?: number;
+  hole_dia_mm?: number;
+  bbox_mm?: [number, number, number, number] | null;
+  loop_count?: number;
+  notches?: PocketNotch[];
+  shrink?: number;
 }
 
 /** One layer in a job: a named cut on one part at one Z band.
  * Layer names are P<part>__<KIND>[_D<depth>][_START<depth>], e.g.
- * P01_P01__POCKET_D1.50. */
+ * P01_P01__POCKET_D1.50. floor_z / depth_total are pocket-only
+ * (a drill layer has neither); centres / diameter are
+ * drill-only; depends_on names the facing/parent pocket a
+ * drill or child pocket cuts after (BRA-14). */
 export interface JobLayer {
   layer: string;
   part: string;
   operation: LayerOperation;
-  floor_z: number;
+  floor_z?: number;
   start_depth: number;
   cut_depth: number;
-  depth_total: number;
+  depth_total?: number;
   segment_count: number;
+  centres?: [number, number][];
+  diameter?: number;
+  depends_on?: string;
   est: LayerEstimate;
 }
 
@@ -481,7 +520,11 @@ export interface MaterialSpec {
 }
 
 /** A job (job.json, job_version 3). Fields are present once the
- * stage that writes them has run; toolpaths / sim are null
+ * stage that writes them has run; the nulls below are the
+ * not-yet-run shape — classify() (V4.4) writes the job with
+ * workholding / suggested_material / spacing / config_snapshot /
+ * machine_profile null (the stages that own them — guides,
+ * layout, the CLI — have not run yet) and toolpaths / sim null
  * before their stages. registration_pins and usable_area_mm
  * take their shapes from the ports that own them (two-sided
  * parts, BRA-13, and the layout port, V4.6). */
@@ -494,16 +537,23 @@ export interface Job {
   source_step_sha256: string;
   units: "mm";
   clamp_margin_mm: number;
-  config_snapshot: ConfigSnapshot;
+  /** Null until the CLI (V4.7) records the config it ran under. */
+  config_snapshot: ConfigSnapshot | null;
+  /** The job's Z-zero, resolved by the CLI from the config
+   * (same value as config_snapshot.z_zero when that exists). */
+  z_zero: ZZero;
   material: MaterialSpec | null;
   parts: PartInfo[];
   layers: JobLayer[];
   layout: LayoutPlacement[];
-  spacing: Spacing;
-  suggested_material: SuggestedMaterial;
+  /** Null until layout() (V4.6) records the spacing it used. */
+  spacing: Spacing | null;
+  /** Null until layout() (V4.6) suggests the packed sheet. */
+  suggested_material: SuggestedMaterial | null;
   tool_plan: ToolPlan;
   toolpaths: ToolpathSet | null;
-  workholding: Workholding;
+  /** Null until guides() (V4.8) places the clamps. */
+  workholding: Workholding | null;
   gcode: GcodeStamp[];
   sim: SimSection | null;
   flags: string[];
@@ -511,6 +561,7 @@ export interface Job {
   inputs_embedded: boolean;
   registration_pins: unknown;
   usable_area_mm: unknown;
-  machine_profile: Machine;
+  /** Null until the CLI (V4.7) records the machine profile. */
+  machine_profile: Machine | null;
   outputs: JobOutput[];
 }
