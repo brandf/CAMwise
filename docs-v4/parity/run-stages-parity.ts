@@ -168,6 +168,8 @@ export const DEFAULT_CONFIG: ResolvedConfig = {
   web_min_mm: 5,
   z_zero: "top",
   z_zero_source: "default",
+  max_drill_mm: 20.0,
+  post_method_overrides: {},
 };
 
 /** Parsed-JSON comparison within 1e-9 relative (run_parity.py's

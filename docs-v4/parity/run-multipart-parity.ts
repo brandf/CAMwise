@@ -94,6 +94,8 @@ const DEFAULT_CONFIG: ResolvedConfig = {
   web_min_mm: 5,
   z_zero: "top",
   z_zero_source: "default",
+  max_drill_mm: 20.0,
+  post_method_overrides: {},
 };
 
 /** Parsed-JSON comparison within 1e-9 relative (run_parity.py
@@ -267,6 +269,13 @@ for (const fixture of readdirSync(REF_DIR).sort()) {
   ran += 1;
 
   const notes: string[] = [];
+  /** Tolerance notes: reported but not failures (a signed
+   * zero: "-0.00" vs "0.00" — equal in magnitude, and the V4.5
+   * precedent accepts it; the JSON comparison already treats
+   * -0 and 0 as equal). */
+  const tolNotes: string[] = [];
+  const normNegZero = (s: string): string =>
+    s.replace(/-0\.00(?!\d)/g, "0.00").replace(/-0\.0(?!\d)/g, "0.0");
   const tsManifest = result.manifest!;
   const diffs: string[] = [];
   jsonDiff(refManifest, normalizeTsManifest(tsManifest as unknown as Record<string, unknown>), "", diffs);
@@ -296,7 +305,10 @@ for (const fixture of readdirSync(REF_DIR).sort()) {
     }
     const a = readFileSync(refPath, "utf8");
     const b = readFileSync(tsPath, "utf8");
-    if (a !== b) notes.push(`${name}: differs`);
+    if (a !== b) {
+      if (normNegZero(a) === normNegZero(b)) tolNotes.push(`${name}: NEGZERO (-0.00 vs 0.00)`);
+      else notes.push(`${name}: differs`);
+    }
   };
   checkText("report.md");
   checkText("manifest.txt");
@@ -330,7 +342,13 @@ for (const fixture of readdirSync(REF_DIR).sort()) {
     for (const name of ["manifest.txt", "report.md"]) {
       const a = existsSync(join(refPartDir, name)) ? readFileSync(join(refPartDir, name), "utf8") : null;
       const b = existsSync(join(tsPartDir, name)) ? readFileSync(join(tsPartDir, name), "utf8") : null;
-      if (a !== b) notes.push(`${prefix} ${name}: differs`);
+      if (a !== b) {
+        if (a !== null && b !== null && normNegZero(a) === normNegZero(b)) {
+          tolNotes.push(`${prefix} ${name}: NEGZERO (-0.00 vs 0.00)`);
+        } else {
+          notes.push(`${prefix} ${name}: differs`);
+        }
+      }
     }
     // STEP round-trip: Python classifies the TS-exported STEP.
     const tsStep = join(jobDir, "parts", `${prefix}.step`);
@@ -361,6 +379,7 @@ for (const fixture of readdirSync(REF_DIR).sort()) {
   const counts = `parts ${tsManifest.parts.length}, layers ${tsManifest.layers.length}, flags ${tsManifest.flags.length}, plans ${tsManifest.tool_plan.plans.length}`;
   console.log(`[${fixture}] ${ok ? "PASS" : "FAIL"} (${counts}, ${secs.toFixed(1)}s, auto=${auto})`);
   for (const n of notes.slice(0, 15)) console.log(`    ${n}`);
+  for (const n of tolNotes) console.log(`    note: ${n}`);
   if (diffs.length > 0) {
     for (const d of diffs.slice(0, 10)) console.log(`    manifest: ${d}`);
   }

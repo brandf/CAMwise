@@ -50,13 +50,18 @@ export function pyMod(x: number, m: number): number {
 
 /**
  * Round-half-even on the decimal digits (Python's round() /
- * f-string formatting). toPrecision(17) gives the exact decimal
+ * f-string formatting). toPrecision(21) gives the exact decimal
  * expansion of the double; rounding is done on those digits, so
  * 1.125 -> 1.12, 1.375 -> 1.38, 2.675 -> 2.67, exactly as
- * Python prints them. Returns the value as a decimal string
- * with exactly `ndigits` digits after the point, sign included
- * (Python prints -0.00 for a negative value that rounds to
- * zero; JS toFixed prints 0.00).
+ * Python prints them. 17 digits is NOT enough: 3.165 is really
+ * 3.1650000000000000355…, so at 17 digits it looks like an
+ * exact tie (rounds to even, 3.16) while Python rounds it up
+ * to 3.17. 21 digits resolve the direction (a double is at
+ * least ~2^-53 from a decimal boundary it does not equal, and
+ * 21 digits resolve ~1e-21). Returns the value as a decimal
+ * string with exactly `ndigits` digits after the point, sign
+ * included (Python prints -0.00 for a negative value that
+ * rounds to zero; JS toFixed prints 0.00).
  */
 export function pyFormatFixed(x: number, ndigits: number): string {
   if (!Number.isFinite(x)) return String(x);
@@ -66,12 +71,12 @@ export function pyFormatFixed(x: number, ndigits: number): string {
   }
   const sign = x < 0 ? "-" : "";
   const ax = Math.abs(x);
-  // 17 significant decimal digits, e.g. "1.1250000000000000",
+  // 21 significant decimal digits, e.g. "1.1250000000000000000",
   // "35.700000000000003", or "1.2340000000000000e-7".
   // toPrecision returns plain form for mid-range magnitudes and
   // exponential form outside them — normalise both to
   // (digits, exp) with digits[0] at place 10^exp.
-  const s = ax.toPrecision(17);
+  const s = ax.toPrecision(21);
   const [mantRaw, expStr] = s.split("e");
   let exp: number;
   if (expStr === undefined) {
@@ -171,7 +176,16 @@ export function pointInPolygon(px: number, py: number, poly: Pt[]): boolean {
   return inside;
 }
 
-/** Shoelace area (absolute). */
+/** Shoelace area (absolute). Naive summation, exactly as
+ * Python's poly_area does it — the profile-face pick is
+ * decided by ~1 ULP in this sum, and the pick must match
+ * Python's, so the summation must match Python's too. A
+ * compensated / relative-coordinate sum is more accurate in
+ * the abstract, but it shifts the areas by ~1 ULP, which
+ * flips exact ties into near-ties (and vice versa) and
+ * breaks the picks the tie rule in classifySolid relies on
+ * (eight_parts P01/P04/P07/P08 regressed). Accuracy here is
+ * measured against Python's sum, not against the true area. */
 export function polyArea(poly: Pt[]): number {
   let a = 0;
   for (let i = 0; i < poly.length; i++) {

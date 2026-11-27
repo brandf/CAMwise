@@ -92,6 +92,7 @@ import type {
   JobOutput,
 } from "../model/index.ts";
 import { writeJob, type JobDir } from "../model/index.ts";
+import { compareRelPaths } from "../model/index.ts";
 import type { ResolvedConfig } from "../model/index.ts";
 import { CamwiseError } from "../model/index.ts";
 
@@ -847,7 +848,21 @@ function pocketCornerRadius(segs: ClassSeg[]): number | null {
  * DXF layer map (insertion order = first-add order), and the
  * report / manifest.txt texts. Throws CamwiseError
  * (step_unreadable / no_solids / fit_error) on the named
- * failures. */
+ * failures.
+ *
+ * The manifest's layers are in the no-plan order (dependency
+ * order, profile last — the order a --no-toolplan child
+ * writes, which the multi-part merge consumes). The returned
+ * `emissionLayers` are the same layers in classifier-emission
+ * order (addLayer order, before the no-plan ordering): the
+ * single-part path plans on emission order — Python's
+ * step_to_vcarve.py calls plan_tools on the layers as
+ * classified, and the plan's cut-order tie-break is the input
+ * index — so planning on the no-plan order would preserve the
+ * wrong (alphabetical-by-name) order on ties (machined:
+ * DRILL_D12.00_D3.00 before DRILL_D8.00_D5.00, PROFILE_THRU
+ * before THROUGH_CUT). The multi path is unaffected: orient()
+ * rebuilds the job layers from the per-part manifests. */
 function classifySolid(
   kernel: Kernel,
   solid: ShapeHandle,
@@ -855,7 +870,7 @@ function classifySolid(
   opts: Required<ClassifyOptions>,
   material: MaterialSpec | null,
   autoOrientNote: string | null = null,
-): { manifest: PartManifest; dxfLayers: Map<string, ClassSeg[]>; dxfText: string | null; report: string; manifestTxt: string } {
+): { manifest: PartManifest; dxfLayers: Map<string, ClassSeg[]>; dxfText: string | null; report: string; manifestTxt: string; emissionLayers: PartManifestLayer[] } {
   const tol = opts.tol;
   const minTool = opts.minTool;
   const maxDrill = opts.maxDrill;
@@ -1234,6 +1249,30 @@ function classifySolid(
   let profileSource = "";
   let topInner: ShapeHandle[] = [];
   if (planarZ.length) {
+    // Largest outer wire wins (Python: max(..., key=
+    // _outer_wire_area) — first maximal in face order).
+    // The top/bottom areas of a straight extrusion differ
+    // by ~1 ULP in the sampled-polygon area, and which is
+    // larger flips between STEP exporters (build123d vs
+    // occt-wasm exportStep) and between the local and moved
+    // solids (the location transform rounds the sample
+    // points) — Python itself picks the bottom face for
+    // eight_parts P03 on its own moved STEP and the top face
+    // on the TS-exported one. A tie-break does NOT fix this:
+    // "prefer the lower face" matches eight_parts P03 and
+    // kookabus P03 but breaks machined (Python picks its top
+    // face on the same kind of near-tie), and "prefer the
+    // first in face order" matches machined and container
+    // P01 but breaks eight_parts P03 — the picks are decided
+    // by 1-ULP sampled-area noise that no rule reproduces.
+    // So the pick stays a plain first-max (matching Python's
+    // max() on the same input), and the moved solid is
+    // classified in memory (classifySolidPart) so the
+    // export/import round-trip does not add its own 1-ULP
+    // flip on top. The one remaining flip is kookabus P03's
+    // profile direction (Z 6.00 vs Z 9.00 faces, same
+    // outline) — geometry identical, decisions identical,
+    // documented in docs-v4/cli-port.md.
     let profFace = planarZ[0]!.face;
     let bestArea = -1;
     for (const { face } of planarZ) {
@@ -1949,7 +1988,12 @@ function classifySolid(
   // still order the layers so dependencies are respected and
   // the profile is last — the manifest is cut in list order.
   // (The toolplan branch is V4.6's; this stage always runs
-  // the no-plan ordering.)
+  // the no-plan ordering.) Capture the emission order first:
+  // the single-part path plans on it (see classifySolid's
+  // doc comment) — the no-plan ordering re-sorts by layer
+  // name as the tool key, which the plan's index tie-break
+  // would then preserve.
+  const emissionLayers = [...finalLayers];
   const [orderedLayers, depWarn] = orderEntries(
     finalLayers,
     (e) => (e as { tool_id?: string }).tool_id ?? e.layer,
@@ -2082,7 +2126,7 @@ function classifySolid(
   report.push(flags.length ? flags.map((f) => `- ${f}`).join("\n") : "- none");
   const reportText = `${report.join("\n")}\n`;
 
-  return { manifest, dxfLayers: finalDxfLayers, dxfText, report: reportText, manifestTxt };
+  return { manifest, dxfLayers: finalDxfLayers, dxfText, report: reportText, manifestTxt, emissionLayers };
 }
 
 // ---------------------------------------------------------------------
@@ -2137,23 +2181,6 @@ export function classifyStep(
   dir: JobDir,
   opts: ClassifyOptions = {},
 ): ClassifyResult {
-  const resolved: Required<ClassifyOptions> = {
-    tol: opts.tol ?? config.tol_mm,
-    minTool: opts.minTool ?? config.min_tool_mm,
-    maxDrill: opts.maxDrill ?? 20.0,
-    only: opts.only ?? config.only ?? "",
-    material: opts.material ?? config.material,
-    postMethodOverrides: opts.postMethodOverrides ?? {},
-    mode: opts.mode ?? "full",
-    autoOrient: opts.autoOrient ?? false,
-  };
-  let material: MaterialSpec | null;
-  try {
-    material = resolved.material === null ? null : parseMaterial(resolved.material);
-  } catch (e) {
-    throw new CamwiseError("usage_error", e instanceof Error ? e.message : String(e), 1);
-  }
-
   let data: Buffer;
   try {
     data = readFileSync(stepPath);
@@ -2174,6 +2201,51 @@ export function classifyStep(
   if (!solids.length) {
     throw new CamwiseError("no_solids", `no solids in STEP: ${stepPath}`, 1);
   }
+  return classifySolids(kernel, solids, stepPath, config, dir, opts);
+}
+
+/** Classify already-imported solids (classifyStep's core,
+ * without the file read + import). The callers that already
+ * hold the solid in memory use this instead of round-tripping
+ * it through exportStep + importStep: the round-trip is
+ * lossy at the 1-ULP level — occt-wasm's STEP writer bakes
+ * the shape's location into the vertex coordinates, and the
+ * reader recomputes a line's parameter range from the
+ * absolute endpoints (71.35 - 21.35 = 49.99999999999999,
+ * not 50), which shifts the wire sample points and flips
+ * the profile-face pick (eight_parts P03: the moved DXF's
+ * PROFILE_THRU ran the opposite way from Python's, and
+ * both the multipart and CLI parities failed on it). The
+ * in-memory solid keeps the exact [0, 50] range, so the
+ * pick matches Python's. `stepPath` is the on-disk STEP the
+ * solid came from (written before the call) — it names the
+ * part and supplies source_step / its sha256, exactly as
+ * classifyStep does. */
+export function classifySolids(
+  kernel: Kernel,
+  solids: ShapeHandle[],
+  stepPath: string,
+  config: ResolvedConfig,
+  dir: JobDir,
+  opts: ClassifyOptions = {},
+): ClassifyResult {
+  const resolved: Required<ClassifyOptions> = {
+    tol: opts.tol ?? config.tol_mm,
+    minTool: opts.minTool ?? config.min_tool_mm,
+    maxDrill: opts.maxDrill ?? 20.0,
+    only: opts.only ?? config.only ?? "",
+    material: opts.material ?? config.material,
+    postMethodOverrides: opts.postMethodOverrides ?? {},
+    mode: opts.mode ?? "full",
+    autoOrient: opts.autoOrient ?? false,
+  };
+  let material: MaterialSpec | null;
+  try {
+    material = resolved.material === null ? null : parseMaterial(resolved.material);
+  } catch (e) {
+    throw new CamwiseError("usage_error", e instanceof Error ? e.message : String(e), 1);
+  }
+
   if (solids.length !== 1) {
     console.warn(`WARNING: ${solids.length} solids in STEP, using first / all faces merged`);
   }
@@ -2221,7 +2293,7 @@ export function classifyStep(
       }
       throw e;
     }
-    const { manifest, dxfLayers, dxfText, report, manifestTxt } = classified;
+    const { manifest, dxfLayers, dxfText, report, manifestTxt, emissionLayers } = classified;
     partManifests.push(manifest);
     partDxfs.push(dxfLayers);
     const st = manifest.stock;
@@ -2254,7 +2326,14 @@ export function classifyStep(
       y_mm: st.y_min,
       z_top: manifest.z_top,
     });
-    for (const L of manifest.layers) {
+    // The job's layers are the classifier-EMISSION order, not
+    // the manifest's no-plan order: the single-part path plans
+    // on the job layers, and Python's single path plans on the
+    // layers as classified (the plan's cut-order tie-break is
+    // the input index). The per-part manifest keeps the
+    // no-plan order (the multi path merges the manifests, and
+    // orient() rebuilds the job layers from them anyway).
+    for (const L of emissionLayers) {
       const { layer, ...rest } = L;
       // depends_on names a layer in the same part: it takes
       // the prefix too (multi_part.py:343/542 prefixes it at
@@ -2293,7 +2372,7 @@ export function classifyStep(
   // suggested_material is the PACKED sheet, which layout()
   // (V4.6) suggests.
   const job: Job = {
-    job_version: 3,
+    job_version: 2,
     job_id: dir.jobId,
     cli_version: CAMWISE_VERSION,
     created_at: new Date().toISOString(),
@@ -2352,7 +2431,7 @@ export function classifyStep(
       });
     }
   }
-  outputs.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
+  outputs.sort((a, b) => compareRelPaths(a.file, b.file));
   job.outputs = outputs;
   if (mode === "full" || mode === "manifest") {
     // writeJob writes the 2-space JSON + trailing newline and

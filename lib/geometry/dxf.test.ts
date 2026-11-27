@@ -34,6 +34,7 @@ import {
 } from "./dxf_read.ts";
 import { loopPoints } from "./loops.ts";
 import { dxfEqual, dxfSignature, dxfSignatureOfEntities, entityTupleString, pyFloatRepr, roundTo4Exact } from "./signature.ts";
+import { pyFormatFixed, pyRound } from "./segments.ts";
 
 const REF = new URL("../../docs-v4/parity/multipart-ref/", import.meta.url).pathname;
 const SPIKE_OUT = new URL("../../docs-v4/spike-dxf/out/", import.meta.url).pathname;
@@ -165,6 +166,36 @@ describe("roundTo4Exact — Python round(x, 4)", () => {
       expect(pyFloatRepr(roundTo4Exact(v))).toBe(want);
     });
   }
+});
+
+describe("pyFormatFixed / pyRound — Python round() / f-string formatting", () => {
+  // [value, ndigits, CPython f"{value:.{ndigits}f}"] — computed
+  // with the repo venv python. The 3.165 case is the regression:
+  // 3.165 is really 3.1650000000000000355…, so at 17 significant
+  // digits it looks like an exact tie (rounds to even, 3.16)
+  // while Python rounds it up to 3.17. pyFormatFixed uses 21
+  // digits so the direction resolves (V4.7: real_container_auto
+  // P02's orientation-search cut_minutes, 3.17 vs 3.16).
+  const cases: [number, number, string][] = [
+    [3.165, 2, "3.17"],
+    [189.9 / 60, 2, "3.17"],
+    [2.675, 2, "2.67"],
+    [1.125, 2, "1.12"],
+    [1.375, 2, "1.38"],
+    [31.35, 1, "31.4"],
+    [74.525, 2, "74.53"],
+    [104.15195, 4, "104.1519"],
+    [0.0, 2, "0.00"],
+    [-0.0, 2, "-0.00"],
+  ];
+  for (const [v, nd, want] of cases) {
+    test(`pyFormatFixed(${v}, ${nd}) is ${want}`, () => {
+      expect(pyFormatFixed(v, nd)).toBe(want);
+    });
+  }
+  test("pyRound(3.165, 2) is 3.17", () => {
+    expect(pyRound(3.165, 2)).toBe(3.17);
+  });
 });
 
 describe("entityTupleString — Python str() of an entity tuple", () => {
