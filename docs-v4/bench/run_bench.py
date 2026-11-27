@@ -303,7 +303,17 @@ def serve_roundtrip(results):
         return
     rec = {"port": SERVE_PORT}
     server_log = RUNS / "serve.log"
+    # The VM routes HTTP through an egress proxy, and this driver
+    # runs with no_proxy unset (the VM's no_proxy carries bare-IPv6
+    # entries that crash httpx clients). Localhost must bypass the
+    # proxy, or both the driver's urllib health poll and mldxf's own
+    # _health_ok poll go to the proxy and die (RemoteDisconnected).
+    # A minimal well-formed no_proxy covers the serve block only:
+    # the driver process (urllib reads env per call) and the server
+    # child (base_env strips no_proxy, so re-add it here).
+    os.environ["no_proxy"] = os.environ["NO_PROXY"] = "127.0.0.1,localhost"
     env = base_env()
+    env["no_proxy"] = env["NO_PROXY"] = "127.0.0.1,localhost"
     log("[serve] starting mldxf serve")
     with open(server_log, "wb") as out:
         srv = subprocess.Popen(
