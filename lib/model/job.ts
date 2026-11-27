@@ -1,0 +1,516 @@
+// The job model — one canonical TypeScript type for job.json
+// (V4_SCOPE.md §3.2).
+//
+// Today the shape of job.json is implicit: Python dicts on one
+// side, TS readers on the other, each re-deriving the fields it
+// needs (geometry.ts re-derives layer Z math, toolpaths.ts
+// re-derives the single-part normalisation). V4 defines the model
+// once, here, and every layer — CLI, server, view, sim, posts —
+// consumes this type.
+//
+// Grounding: every field below is read off a real job file
+// (job 20261126-175634-real-container, job_version 3, the V3.10
+// acceptance refresh). A field whose shape the file does not pin
+// down is marked with the item that defines it. The job dir stays
+// the source of truth (V2 rule, unchanged): stages pass typed
+// values in-process and persist to the job dir at stage
+// boundaries, so rerun, resume, and the UI's direct reads of the
+// dir keep working.
+//
+// Two facts the file corrects: (1) there is NO top-level z_zero
+// field — z_zero lives in config_snapshot (z_zero /
+// z_zero_source); (2) the job frame stays Z=0 at the bottom of
+// stock internally — only the view and the posts render in the
+// job's Z-zero frame (docs-v3/z_zero.md).
+
+import type { ClampContactType, ClampEntry, Machine } from "./config.ts";
+
+/** The job format version. v1/v2 jobs fail with job_invalid;
+ * only v3 is readable. */
+export const JOB_VERSION = 3 as const;
+export type JobVersion = typeof JOB_VERSION;
+
+/** A 2D size as [width, depth] in mm. */
+export type FootprintMm = [number, number];
+
+/** One hole in a part (classifier output). kind "internal" is a
+ * blind hole from the top; the classifier also records other
+ * kinds for through holes — the union stays open until V4.4
+ * pins it down. */
+export interface HoleInfo {
+  cx: number;
+  cy: number;
+  dia: number;
+  kind: string;
+  z0: number;
+  z1: number;
+}
+
+/** One orientation candidate, per part (the orientation search
+ * ranks all six axis-aligned orientations). */
+export interface OrientationScore {
+  orientation: string;
+  flip: boolean;
+  cut_minutes: number;
+  flags: number;
+  layers: number;
+  holes_not_from_top: number;
+  pockets_not_from_top: number;
+  /** Post-processing plan for this orientation (router_table etc.). */
+  post: Record<string, unknown>;
+}
+
+/** The orientation search result recorded on a part. */
+export interface OrientationSearchResult {
+  best: string;
+  best_score: number;
+  pruned: number;
+  ranked: Record<string, OrientationScore[]>;
+}
+
+/** The part's placed bounds on the sheet (the stock the sim runs
+ * against is derived from these, never re-measured). */
+export interface PartStock {
+  thickness: number;
+  x_max: number;
+  x_min: number;
+  y_max: number;
+  y_min: number;
+  z_max: number;
+  z_min: number;
+}
+
+/** One part in a job (classifier output). */
+export interface PartInfo {
+  name: string;
+  label: string;
+  flip_x: boolean;
+  flip_y: boolean;
+  footprint_mm: FootprintMm;
+  height_mm: number;
+  holes: HoleInfo[];
+  layers: string[];
+  orientation_search: OrientationSearchResult;
+  pack_rotate_z_deg: number;
+  pocket_count: number;
+  profile_tool_dia_mm: number;
+  rotate_z_deg: number;
+  stock: PartStock;
+  x_mm: number;
+  y_mm: number;
+  z_top: number;
+}
+
+/** What a layer cuts. "finish" is a finish pass on a pocket
+ * (toolplan finish_pockets); "bore" is a helical bore. */
+export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish";
+
+/** The classifier's per-layer estimate (area/perimeter from the
+ * loop geometry; min_width folds island gaps — the V1 island
+ * fix). */
+export interface LayerEstimate {
+  area_mm2: number;
+  perimeter_mm: number;
+  min_width_mm: number;
+  corner_radius_mm: number | null;
+  depth_mm: number;
+}
+
+/** One layer in a job: a named cut on one part at one Z band.
+ * Layer names are P<part>__<KIND>[_D<depth>][_START<depth>], e.g.
+ * P01_P01__POCKET_D1.50. */
+export interface JobLayer {
+  layer: string;
+  part: string;
+  operation: LayerOperation;
+  floor_z: number;
+  start_depth: number;
+  cut_depth: number;
+  depth_total: number;
+  segment_count: number;
+  est: LayerEstimate;
+}
+
+/** One part's placement on the sheet (layout output). x_mm /
+ * y_mm are the part's lower-left corner; the usable-area box
+ * bounds the kerf curves, not the parts (V3, kerf-only edge
+ * inset). */
+export interface LayoutPlacement {
+  name: string;
+  w_mm: number;
+  d_mm: number;
+  x_mm: number;
+  y_mm: number;
+  rotate_z_deg: number;
+  profile_tool_dia_mm: number;
+}
+
+/** The spacing rules the layout enforced (layout.py). gap_mm is
+ * the requested part gap; the enforced gap is
+ * max(gap_mm, D_A + D_B + web_min_mm) — kerf + web + kerf
+ * between parts, kerf only to the usable-area boundary. */
+export interface Spacing {
+  rule: string;
+  gap_mm: number;
+  web_min_mm: number;
+  edge_inset: string;
+  pin_clearance_mm: number;
+  profile_tools_from: string;
+  check: string;
+}
+
+/** The suggested sheet: the smallest stock the layout fits on. */
+export interface SuggestedMaterial {
+  x: number;
+  y: number;
+  thickness: number;
+}
+
+/** Tabs on one plan layer (toolplan tabs rule: <80 mm perimeter
+ * → 2, <150 → 3, else 4; profile layers only, never drilled /
+ * bored holes). Null when the layer takes no tabs. */
+export interface PlanLayerTabs {
+  count: number;
+  length_mm: number;
+  thickness_mm: number;
+}
+
+/** One layer's assignment inside a plan. */
+export interface PlanLayer {
+  layer: string;
+  operation: LayerOperation;
+  kind: "endmill" | "drill";
+  tool_id: string;
+  seconds: number;
+  allowance_mm: number;
+  tabs: PlanLayerTabs | null;
+  note: string;
+}
+
+/** One candidate plan. total_seconds is DERIVED (cutting +
+ * change), never stored — see planTotalSeconds. */
+export interface Plan {
+  id: string;
+  change_seconds: number;
+  cutting_seconds: number;
+  dependency_warnings: string[];
+  finish_pockets: number;
+  layers: PlanLayer[];
+}
+
+/** A plan's total time in seconds: cutting + tool changes. */
+export function planTotalSeconds(plan: Plan): number {
+  return plan.cutting_seconds + plan.change_seconds;
+}
+
+/** The planner's output: ranked plans, the chosen one, and the
+ * error when planning failed (then plans is empty). */
+export interface ToolPlan {
+  chosen: string;
+  error: string | null;
+  plans: Plan[];
+}
+
+/** One toolpath move (ts/toolpaths.ts Move). Arc moves carry the
+ * centre offset (i, j) from the move start and the direction;
+ * rapids and feeds are straight lines to (x, y, z). */
+export type Move =
+  | { t: "rapid"; x: number; y: number; z: number }
+  | { t: "feed"; x: number; y: number; z: number }
+  | { t: "arc"; x: number; y: number; z: number; i: number; j: number; cw: boolean };
+
+/** One toolpath operation: one layer cut with one tool. */
+export interface ToolpathOperation {
+  operation: string;
+  layer: string;
+  tool_id: string;
+  feed_mm_s: number;
+  plunge_mm_s: number;
+  spindle_rpm: number;
+  moves: Move[];
+}
+
+/** Move counts for a toolpath set. */
+export interface ToolpathStats {
+  moves: number;
+  operations: number;
+  rapid: number;
+  feed: number;
+  arc: number;
+}
+
+/** A loop the tool cannot fit (no offset ring at tool radius):
+ * no moves for that loop, recorded here with reason
+ * "tool_too_large". A recorded skip, never a silent omission
+ * and never a job failure. */
+export interface ToolpathSkipped {
+  layer: string;
+  reason: string;
+}
+
+/** The generated toolpaths (ts/toolpaths.ts, V3.1). Null until
+ * the toolpaths stage runs. motion_time_s is the mechanistic
+ * motion time from the generated moves (V3.14); the plan
+ * estimate is the planner's pre-generation number, and the two
+ * are quoted side by side, never conflated. */
+export interface ToolpathSet {
+  version: 1;
+  plan: string;
+  generator: string;
+  clearance_z_mm: number;
+  motion_time_s: number;
+  motion_by_tool: Record<string, number>;
+  motion_by_operation: Record<string, number>;
+  operations: ToolpathOperation[];
+  skipped: ToolpathSkipped[];
+  stats: ToolpathStats;
+  cut_order: string[];
+  /** The Z model the moves are written in (job frame: Z=0 at the
+   * bottom of stock). */
+  z_model: string;
+}
+
+/** The contact-balance verdict for one placed clamp (V3.16).
+ * "proven" = the balance holds with ratings recorded;
+ * "unproven" = a needed rating is unknown (unmeasured, not
+ * small); "insufficient" = a known rating falls short. */
+export type BalanceVerdict = "proven" | "unproven" | "insufficient";
+
+/** What one placed clamp must resist, and whether it can. */
+export interface WorkholdingForceCheck {
+  status: BalanceVerdict;
+  hold_force_n: number | null;
+  lateral_capacity_n: number | null;
+  required_hold_down_n: number;
+  required_lateral_n: number;
+  worst_force_n: number;
+  note: string;
+}
+
+/** One clamp as placed by guides (mldxf_guides.py). The
+ * footprint is [width, depth] in mm on the sheet. */
+export interface PlacedClamp {
+  clamp_id: string;
+  method: string;
+  contact_type: ClampContactType;
+  footprint_mm: FootprintMm;
+  force_check: WorkholdingForceCheck;
+  reason: string;
+}
+
+/** The moment balance about one placed clamp used as a pivot. */
+export interface PivotBalance {
+  pivot_x_mm: number;
+  pivot_y_mm: number;
+  tip_moment_n_mm: number;
+  tip_known_capacity_n_mm: number;
+  tip_unknown: boolean;
+  yaw_moment_n_mm: number;
+  yaw_known_capacity_n_mm: number;
+  yaw_unknown: boolean;
+}
+
+/** The worst cut in the job (the one the balance is proved
+ * against). */
+export interface WorstCut {
+  force_n: number;
+  layer: string;
+  sense: 1 | -1;
+  tangent: [number, number];
+  x_mm: number;
+  y_mm: number;
+}
+
+/** Which sheet edges have a T-track slot alongside them. Four
+ * sides is the goal; the fixture has no left slot, so the
+ * balance says so (sides_without_slot) instead of pretending. */
+export interface SlotsAlongEdges {
+  top: boolean;
+  bottom: boolean;
+  left: boolean;
+  right: boolean;
+}
+
+/** The contact-balance proof for the whole placement (V3.16):
+ * for every sampled cut, placed contacts must balance lateral
+ * force, yaw moment about every contact as pivot, and lift
+ * moment, each with safety factor 2.0. */
+export interface WorkholdingBalance {
+  verdict: BalanceVerdict;
+  friction_mu_default: number;
+  safety_factor: number;
+  required_hold_down_max_n: number;
+  per_clamp: Record<string, { hold_down_rated_n: number | null; required_hold_down_n: number; required_lateral_n: number }>;
+  per_pivot: PivotBalance[];
+  reasons: string[];
+  worst_cut: WorstCut;
+  moment_note: string;
+  note: string;
+  sides_without_slot: string[];
+  slots_along_edges: SlotsAlongEdges;
+  z_top_mm: number;
+}
+
+/** The workholding section (guides output). Null balance fields
+ * mean "not yet run". An unproven/insufficient placement warns
+ * with the numbers; it never refuses the job. */
+export interface Workholding {
+  clamps: PlacedClamp[];
+  balance: WorkholdingBalance;
+  force_model: {
+    formula: string;
+    note: string;
+    per_layer: Record<string, unknown>;
+    specific_cutting_energy_n_per_mm2: number;
+    worst_force_n: number;
+    worst_layer: string;
+  };
+  origin_keep_out_mm: number;
+  /** Alternative placements guides considered (shape defined by
+   * the guides port, V4.8). */
+  alternatives: unknown[];
+  notes: string[];
+  provenance: {
+    clamps: ClampEntry[];
+    clamps_version: number;
+    guides_cli_version: string;
+    machine: Machine;
+    machine_id: string;
+    machine_version: number;
+  };
+  recommendation: string;
+}
+
+/** One posted G-code file and its verification stamp (V3.8).
+ * verified:false means the file no longer replays the
+ * toolpaths — the CLI refuses it (gcode_unverified). */
+export interface GcodeStamp {
+  file: string;
+  generated_at: string;
+  post_id: string;
+  sha256: string;
+  verified: boolean;
+}
+
+/** The stock the sim runs against (ts/sim.ts stockSpecFromJob).
+ * x_min/y_min anchor the sheet; the stock top is the max part
+ * z_top, not the suggested thickness. */
+export interface SimStock {
+  x_min: number;
+  y_min: number;
+  x_mm: number;
+  y_mm: number;
+  top_mm: number;
+  suggested_thickness_mm: number;
+}
+
+/** One seek checkpoint: the stock state at a move. */
+export interface SimCheckpoint {
+  chunk: number;
+  move: number;
+  time_s: number;
+}
+
+/** The sim's checkpoint index (delta log + sparse checkpoints,
+ * V3.5). */
+export interface SimCheckpoints {
+  bytes: number;
+  checkpoint_cut_seconds: number;
+  checkpoints: SimCheckpoint[];
+  chunk_cut_seconds: number;
+  chunks: number;
+  file: string;
+  format: number;
+  moves: number;
+}
+
+/** The sim section (V3.4/V3.5). pitch_coarse means the pitch is
+ * coarser than smallest-tool-diameter/10 — the job says so
+ * (coarse_reason) instead of passing a coarse sim off as fine.
+ * The compute backend used is recorded here by V4.11; until
+ * then the field is absent. */
+export interface SimSection {
+  pitch_mm: number;
+  pitch_coarse: boolean;
+  coarse_reason: string | null;
+  stock: SimStock;
+  checkpoints: SimCheckpoints;
+}
+
+/** One library as snapshotted into the job at plan time: its
+ * contents, hash, and load status. The contents are the library
+ * file's own shape (Machine / ToolsFile / ClampsFile /
+ * Preferences); the snapshot is what the job actually ran
+ * against. */
+export interface LibrarySnapshot {
+  contents: unknown;
+  sha256: string;
+  status: string;
+  version: number;
+}
+
+/** What the job ran against, frozen at plan time. */
+export interface ConfigSnapshot {
+  cli_flags: Record<string, unknown>;
+  config_file: string | null;
+  home: string;
+  libraries: {
+    clamps: LibrarySnapshot;
+    machine: LibrarySnapshot;
+    preferences: LibrarySnapshot;
+    tools: LibrarySnapshot;
+  };
+  notes: string[];
+  precedence: string[];
+  z_zero: "top" | "bottom";
+  z_zero_source: string;
+}
+
+/** One output file recorded in the job (path + hash). */
+export interface JobOutput {
+  file: string;
+  sha256: string;
+}
+
+/** The material the job was told to fit on (--material), or null
+ * when the layout chose the suggested sheet. */
+export interface MaterialSpec {
+  x: number;
+  y: number;
+  thickness: number;
+}
+
+/** A job (job.json, job_version 3). Fields are present once the
+ * stage that writes them has run; toolpaths / sim are null
+ * before their stages. registration_pins and usable_area_mm
+ * take their shapes from the ports that own them (two-sided
+ * parts, BRA-13, and the layout port, V4.6). */
+export interface Job {
+  job_version: JobVersion;
+  job_id: string;
+  cli_version: string;
+  created_at: string;
+  source_step: string;
+  source_step_sha256: string;
+  units: "mm";
+  clamp_margin_mm: number;
+  config_snapshot: ConfigSnapshot;
+  material: MaterialSpec | null;
+  parts: PartInfo[];
+  layers: JobLayer[];
+  layout: LayoutPlacement[];
+  spacing: Spacing;
+  suggested_material: SuggestedMaterial;
+  tool_plan: ToolPlan;
+  toolpaths: ToolpathSet | null;
+  workholding: Workholding;
+  gcode: GcodeStamp[];
+  sim: SimSection | null;
+  flags: string[];
+  cut_order: string[];
+  inputs_embedded: boolean;
+  registration_pins: unknown;
+  usable_area_mm: unknown;
+  machine_profile: Machine;
+  outputs: JobOutput[];
+}

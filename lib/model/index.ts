@@ -1,0 +1,12 @@
+// model/ — the public entry point for the layer.
+//
+// Everything above model/ reaches the job model, the config
+// model, the error union, and the tool model through here —
+// never by importing a deep file (the import lint enforces it).
+// Within the layer, modules import each other directly.
+
+export * from "./errors.ts";
+export * from "./tools.ts";
+export * from "./config.ts";
+export * from "./job.ts";
+export * from "./job-store.ts";

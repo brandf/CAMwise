@@ -1,0 +1,122 @@
+// The named-error union — defined once, here (V4_SCOPE.md §3.2).
+//
+// Today named errors are strings produced by Python (mldxf.py
+// `fail(...)` / CliError) and re-typed by the server
+// (server/server.ts `httpStatusForCliError`, `errorResponse`). V4
+// defines them once in model/; the CLI's JSON envelope and the
+// server's HTTP errors are two renderings of the same union.
+//
+// Every name below is verified against the code that produces it:
+// mldxf.py `fail("...")` call sites, the server's error paths, and
+// the V3 scope. `guides_unrestrained` is deliberately ABSENT —
+// the V3.16 contact-balance rebuild deleted that refusal; an
+// unproven placement warns with the numbers instead. `cancelled`
+// is a run state (server RunStatus), not an error name, and is
+// likewise absent.
+//
+// Exit codes (mldxf.py CliError): 1 for a user error, 2 for an
+// internal error. HTTP statuses (server/server.ts): 500 for
+// internal_error, 404 for not_found, 400 for everything else.
+
+/** Every named error the library can produce. */
+export type CamwiseErrorName =
+  | "usage_error"
+  | "internal_error"
+  // config / home
+  | "config_error"
+  | "config_file_not_found"
+  | "home_not_initialized"
+  | "home_already_initialized"
+  // jobs
+  | "job_not_found"
+  | "job_invalid"
+  // STEP input
+  | "step_file_not_found"
+  | "step_unreadable"
+  | "no_solids"
+  // planning
+  | "fit_error"
+  | "plan_failed"
+  // workholding
+  | "t_track_placeholder"
+  | "clamp_no_slot"
+  | "guides_unavailable"
+  | "guides_failed"
+  // toolpaths / rerun
+  | "toolpaths_unavailable"
+  | "rerun_unavailable"
+  | "rerun_toolpaths_mismatch"
+  | "rerun_source_missing"
+  | "rerun_inputs_missing"
+  | "rerun_inputs_changed"
+  | "rerun_guides_unreplayable"
+  | "rerun_config_override"
+  // G-code / sim
+  | "gcode_unverified"
+  | "post_limit_exceeded"
+  | "sim_mismatch"
+  | "sim_unavailable"
+  // environment / server
+  | "bun_missing"
+  | "bun_not_found"
+  | "python_env_missing"
+  | "server_failed"
+  | "server_not_built"
+  | "not_found";
+
+/** A library failure: the machine-readable name, a human message,
+ * and the CLI exit code (1 user error, 2 internal error). */
+export class CamwiseError extends Error {
+  readonly errorName: CamwiseErrorName;
+  readonly exitCode: 1 | 2;
+
+  constructor(errorName: CamwiseErrorName, message: string, exitCode?: 1 | 2) {
+    super(message);
+    this.name = "CamwiseError";
+    this.errorName = errorName;
+    this.exitCode = exitCode ?? (errorName === "internal_error" ? 2 : 1);
+  }
+}
+
+/** The CLI JSON envelope (mldxf.py): success carries `ok: true`
+ * plus the command's fields; failure is exactly one object. */
+export type CliEnvelope<T extends Record<string, unknown>> =
+  | ({ ok: true } & T)
+  | { ok: false; error: CamwiseErrorName; message: string };
+
+/** Render a library failure as the CLI JSON envelope. */
+export function toCliEnvelope(error: CamwiseError): {
+  ok: false;
+  error: CamwiseErrorName;
+  message: string;
+} {
+  return { ok: false, error: error.errorName, message: error.message };
+}
+
+/** The HTTP status for a named error (server/server.ts). */
+export function httpStatusFor(errorName: CamwiseErrorName): number {
+  if (errorName === "internal_error") return 500;
+  if (errorName === "not_found") return 404;
+  return 400;
+}
+
+/** The server's error body: the same shape as the CLI envelope's
+ * failure case. */
+export type HttpErrorBody = { ok: false; error: CamwiseErrorName; message: string };
+
+/** Render a library failure as an HTTP error (status + body). */
+export function toHttpError(error: CamwiseError): { status: number; body: HttpErrorBody } {
+  return { status: httpStatusFor(error.errorName), body: toCliEnvelope(error) };
+}
+
+/** Normalize an unknown thrown value to a CamwiseError. A
+ * CamwiseError passes through unchanged; anything else is an
+ * internal error carrying the original message. Layer boundaries
+ * that know the context map to a more specific name first (e.g.
+ * pipeline's classify maps a kernel import failure to
+ * step_unreadable) and only then fall through to this. */
+export function camwiseFromUnknown(error: unknown): CamwiseError {
+  if (error instanceof CamwiseError) return error;
+  const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+  return new CamwiseError("internal_error", message, 2);
+}
