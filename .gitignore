@@ -11,3 +11,4 @@ node_modules/
 
 docs-v4/bench/runs/
 docs-v4/bench/home/
+.venv
