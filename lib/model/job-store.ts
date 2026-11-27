@@ -13,7 +13,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CamwiseError } from "./errors.ts";
-import { JOB_VERSION, type Job } from "./job.ts";
+import type { Job } from "./job.ts";
 
 /** A job directory: its path on disk and the job id (the dir
  * basename, e.g. 20261126-175634-real-container). */
@@ -28,6 +28,25 @@ export function jobDirFromPath(root: string): JobDir {
   return { root, jobId: parts[parts.length - 1] ?? root };
 }
 
+/** Compare two relative posix paths the way Python's
+ * sorted(Path...) does: component-wise, not
+ * character-wise. A plain string sort puts
+ * 'parts/P01_P01.step' before 'parts/P01_P01/...' ('.'
+ * < '/'), but pathlib compares the parts tuples, so the
+ * directory's files come first ('P01_P01' <
+ * 'P01_P01.step' at the second component). The outputs
+ * list order in job.json must match Python's. */
+export function compareRelPaths(a: string, b: string): number {
+  const pa = a.split("/");
+  const pb = b.split("/");
+  const len = Math.min(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    if (pa[i]! < pb[i]!) return -1;
+    if (pa[i]! > pb[i]!) return 1;
+  }
+  return pa.length - pb.length;
+}
+
 /** The job.json path inside a job dir. */
 export function jobJsonPath(dir: JobDir): string {
   return join(dir.root, "job.json");
@@ -35,7 +54,7 @@ export function jobJsonPath(dir: JobDir): string {
 
 /** Read and parse a job dir's job.json. Throws job_not_found
  * when the file is missing and job_invalid when it is not a
- * readable v3 job. */
+ * readable v2/v3 job (v1 is not readable). */
 export function readJob(dir: JobDir): Job {
   let text: string;
   try {
@@ -49,10 +68,11 @@ export function readJob(dir: JobDir): Job {
   } catch (e) {
     throw new CamwiseError("job_invalid", `job.json in ${dir.root} is not valid JSON: ${(e as Error).message}`);
   }
-  if (typeof parsed !== "object" || parsed === null || (parsed as { job_version?: unknown }).job_version !== JOB_VERSION) {
+  const v = (parsed as { job_version?: unknown } | null)?.job_version;
+  if (typeof parsed !== "object" || parsed === null || (v !== 2 && v !== 3)) {
     throw new CamwiseError(
       "job_invalid",
-      `${dir.root} is not a v${JOB_VERSION} job (job_version ${JSON.stringify((parsed as { job_version?: unknown } | null)?.job_version ?? null)})`,
+      `${dir.root} is not a v2/v3 job (job_version ${JSON.stringify(v ?? null)})`,
     );
   }
   return parsed as Job;

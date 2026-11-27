@@ -96,6 +96,8 @@ export interface ToolEntry {
 
 /** The home's tools.json file. An empty tools list is valid. */
 export interface ToolsFile {
-  version: 1;
+  /** File-format version (any integer >= 1 — mldxf_config.py
+   * require_version); the loader carries the file's version. */
+  version: number;
   tools: ToolEntry[];
 }

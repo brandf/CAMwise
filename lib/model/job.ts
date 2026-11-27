@@ -28,10 +28,13 @@
 import type { ClampContactType, ClampEntry, Machine, ZZero } from "./config.ts";
 import type { PocketNotch } from "../geometry/index.ts";
 
-/** The job format version. v1/v2 jobs fail with job_invalid;
- * only v3 is readable. */
+/** The job format version. JOB_VERSION is the latest (3);
+ * a plan-time job is v2 (no toolpaths yet) and is readable —
+ * the v3 schema's rule is toolpaths present ⟺ job_version 3
+ * (job_model_v3.md §10), so the plan publishes 2 and the
+ * toolpaths command bumps it to 3. v1 jobs are not readable. */
 export const JOB_VERSION = 3 as const;
-export type JobVersion = typeof JOB_VERSION;
+export type JobVersion = 2 | 3;
 
 /** A 2D size as [width, depth] in mm. */
 export type FootprintMm = [number, number];
@@ -532,32 +535,34 @@ export interface SimSection {
 }
 
 /** One library as snapshotted into the job at plan time: its
- * contents, hash, and load status. The contents are the library
- * file's own shape (Machine / ToolsFile / ClampsFile /
- * Preferences); the snapshot is what the job actually ran
- * against. */
-export interface LibrarySnapshot {
-  contents: unknown;
-  sha256: string;
-  status: string;
-  version: number;
+ * load status, hash, and contents when loaded. Best-effort:
+ * a missing file is "unavailable", a file that fails
+ * validation is "invalid" — the snapshot records what the
+ * job actually ran against, including the gaps. */
+export interface LibraryEntry {
+  status: "loaded" | "unavailable" | "invalid";
+  sha256?: string;
+  version?: number | null;
+  contents?: unknown;
+  detail?: string;
 }
 
-/** What the job ran against, frozen at plan time. */
+/** What the job ran against, frozen at plan time (mldxf.py
+ * _build_config_snapshot): the precedence list, the
+ * effective z_zero + its source, the CLI flags, the --config
+ * file (path + sha256 + contents, or null), the home, one
+ * LibraryEntry per library file, and notes. The cli_flags
+ * are the flags the run was given (mode, only, min_tool,
+ * material, plan, auto, parts, path). */
 export interface ConfigSnapshot {
-  cli_flags: Record<string, unknown>;
-  config_file: string | null;
-  home: string;
-  libraries: {
-    clamps: LibrarySnapshot;
-    machine: LibrarySnapshot;
-    preferences: LibrarySnapshot;
-    tools: LibrarySnapshot;
-  };
-  notes: string[];
   precedence: string[];
-  z_zero: "top" | "bottom";
+  z_zero: ZZero;
   z_zero_source: string;
+  cli_flags: Record<string, unknown>;
+  config_file: { path: string; sha256: string; contents: unknown } | null;
+  home: string | null;
+  libraries: Record<string, LibraryEntry>;
+  notes: string[];
 }
 
 /** One output file recorded in the job (path + hash). */
@@ -574,7 +579,8 @@ export interface MaterialSpec {
   thickness: number;
 }
 
-/** A job (job.json, job_version 3). Fields are present once the
+/** A job (job.json, job_version 2 at plan time, 3 once
+ * toolpaths are present). Fields are present once the
  * stage that writes them has run; the nulls below are the
  * not-yet-run shape — classify() (V4.4) writes the job with
  * workholding / suggested_material / spacing / config_snapshot /

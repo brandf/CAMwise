@@ -55,7 +55,9 @@ export interface TTrack {
  * bed is the Onefinity Elite Foreman, 1222.4 x 1222.4 mm, until
  * the user records another machine. */
 export interface Machine {
-  version: 1;
+  /** File-format version (any integer >= 1 — mldxf_config.py
+   * require_version); the loader carries the file's version. */
+  version: number;
   id: string;
   name: string;
   /** Controller family: "masso" (Onefinity Elite) or "grbl". */
@@ -101,7 +103,9 @@ export interface ClampEntry {
 
 /** The home's clamps.json file. */
 export interface ClampsFile {
-  version: 1;
+  /** File-format version (any integer >= 1 — mldxf_config.py
+   * require_version); the loader carries the file's version. */
+  version: number;
   clamps: ClampEntry[];
 }
 
@@ -113,7 +117,17 @@ export interface ClampsFile {
 export interface Preferences {
   units?: "mm";
   inventory_mode?: "advisory";
-  vcarve?: { z_zero?: ZZero };
+  /** The vcarve section (mldxf_config.py _VCARVE_KEYS): the
+   * gadget mode, whether the material thickness comes from
+   * the STEP, the VCarve post-processor name, and the Z-zero.
+   * Only z_zero is read by the pipeline (the z_zero fallback);
+   * the rest are validated and carried for the snapshot. */
+  vcarve?: {
+    gadget_mode?: "full" | "check" | "dxf" | "manifest";
+    material_thickness_from_step?: boolean;
+    post_processor?: string;
+    z_zero?: ZZero;
+  };
 }
 
 /** Orientation-search penalty weights (config.example.json). */
@@ -182,8 +196,29 @@ export interface RunConfig {
   /** Two-sided job (registration pins reserved) — the
    * config file's value, below parts.json's. */
   two_sided?: boolean;
-  vcarve?: { z_zero?: ZZero };
+  /** The vcarve section (same shape as Preferences.vcarve):
+   * only z_zero is read by the pipeline (the z_zero
+   * precedence); the rest are validated and carried for the
+   * snapshot. */
+  vcarve?: {
+    gadget_mode?: "full" | "check" | "dxf" | "manifest";
+    material_thickness_from_step?: boolean;
+    post_processor?: string;
+    z_zero?: ZZero;
+  };
   web_min_mm?: number;
+  /** Max drill diameter the search / classifier considers
+   * (Python's config supports it; V4.7 resolves it — the
+   * classifier defaulted to 20.0 before). */
+  max_drill_mm?: number;
+  /** Post-processing method overrides by feature key
+   * (Python's config supports them; V4.7 resolves them). */
+  post_method_overrides?: Record<string, string>;
+  /** Stock size as [W, D, T] mm — the config-file alternative
+   * to `material` (orient_search.py reads either). Validated
+   * like preferences.json; resolveConfig converts it to the
+   * "WxDxT" material string when `material` is absent. */
+  stock_size_mm?: [number, number, number] | null;
 }
 
 /** The resolved (effective) config a stage runs with: code
@@ -207,9 +242,19 @@ export interface ResolvedConfig {
    * than this — the margin band is the web on the outside. */
   web_min_mm: number;
   z_zero: ZZero;
-  /** Where the effective z_zero came from: "--config file" |
-   * "home preferences" | "default". Recorded in the job. */
+  /** Where the effective z_zero came from: "config file" |
+   * "home preferences" | "default" (mldxf_config.py
+   * effective_z_zero's literals). Recorded in the job. */
   z_zero_source: string;
+  /** Max drill diameter the search / classifier considers
+   * (default 20.0 — the search's default, never the config's
+   * min-tool). Resolved by V4.7; the classifier-port doc
+   * flagged its absence. */
+  max_drill_mm: number;
+  /** Post-processing method overrides by feature key
+   * (default {}). Resolved by V4.7; the classifier-port doc
+   * flagged its absence. */
+  post_method_overrides: Record<string, string>;
 }
 
 /** The home directory layout (mldxf_config.py resolve_home /
