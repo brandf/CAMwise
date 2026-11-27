@@ -6,4 +6,5 @@
 // directly.
 
 export * from "./loops.ts";
+export * from "./segments.ts";
 export * from "./dxf.ts";
