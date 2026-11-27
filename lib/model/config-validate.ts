@@ -114,6 +114,22 @@ function configFail(message: string): never {
   throw new CamwiseError(configErrorName(message), message, 1);
 }
 
+/** Throw a guide-time refusal as a CamwiseError with the names
+ * mldxf_guides.main() maps ConfigError to: a message containing
+ * "placeholders" is t_track_placeholder, anything else is
+ * clamp_no_slot. (Both refusal messages below contain
+ * "placeholders", so both map to t_track_placeholder in
+ * practice.) The guides layer used to carry its own copies of
+ * these checks; they live here now, so there is one definition
+ * (the V4.7/V4.8 merge dedup, Nov 27). */
+function guidesErrorName(message: string): "t_track_placeholder" | "clamp_no_slot" {
+  return message.includes("placeholders") ? "t_track_placeholder" : "clamp_no_slot";
+}
+
+function guidesFail(message: string): never {
+  throw new CamwiseError(guidesErrorName(message), message, 1);
+}
+
 // ---------------------------------------------------------------- home
 
 /** Return the library home directory (mldxf_config.py
@@ -454,19 +470,19 @@ export function assertRealTTrack(machine: Machine): void {
   const tTrack = m["t_track"] as Record<string, unknown>;
   const slots = tTrack["slots"];
   if (!Array.isArray(slots) || slots.length === 0) {
-    configFail(
+    guidesFail(
       "T-track slots are placeholders — measure your bed and replace the placeholder slots in machine.json with your real measurements (no slots are defined yet)",
     );
   }
   if (tTrack["placeholder"] === true) {
-    configFail(
+    guidesFail(
       "T-track slots are placeholders — measure your bed and replace the placeholder slots in machine.json with your real measurements",
     );
   }
   for (let index = 0; index < slots.length; index++) {
     const slot = slots[index];
     if (isObj(slot) && slot["placeholder"] === true) {
-      configFail(
+      guidesFail(
         "T-track slots are placeholders — measure your bed and replace the placeholder slots in machine.json with " +
           `your real measurements (slot ${index} is a placeholder)`,
       );
@@ -781,7 +797,7 @@ export function checkClampMountable(clamps: ClampsFile, machine: Machine): void 
   for (const clamp of clamps.clamps) {
     if (!clamp.t_track) continue;
     if (realSlots.length === 0) {
-      configFail(
+      guidesFail(
         `clamp ${JSON.stringify(clamp.id)} needs a T-track slot to mount in, but machine ` +
           `${JSON.stringify(machine.id)} has no real T-track slot — its slots are placeholders; ` +
           `measure your bed and replace them in machine.json`,

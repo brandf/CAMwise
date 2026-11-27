@@ -37,8 +37,10 @@ import {
   type Pt,
 } from "../geometry/index.ts";
 import {
+  assertRealTTrack,
   CamwiseError,
-  type ClampContactType,
+  checkClampMountable,
+  clampContactType,
   type ClampEntry,
   type ClampsFile,
   type ForceLayerEstimate,
@@ -292,92 +294,6 @@ function circlePoints(cx: number, cy: number, r: number, a0Deg: number, a1Deg: n
     out.push({ x: cx + r * Math.cos(a), y: cy + r * Math.sin(a) });
   }
   return out;
-}
-
-// ---------------------------------------------------------------- config helpers
-// (mldxf_config.py — the guide-time renderings. V4.7 ports the
-// validators; these are the rules guides needs, with the error
-// names mldxf_guides.main() maps ConfigError to: a message
-// containing "placeholders" maps to t_track_placeholder,
-// anything else to clamp_no_slot. Both messages below contain
-// "placeholders", so both map to t_track_placeholder in
-// practice — the mapping is kept as a function so the rule
-// stays visible.)
-
-function toGuidesErrorName(message: string): "t_track_placeholder" | "clamp_no_slot" {
-  return message.includes("placeholders") ? "t_track_placeholder" : "clamp_no_slot";
-}
-
-/** The mechanical contact type of a clamp entry: its explicit
- * ``type`` when recorded, else inferred from the method (``pin``
- * is a pin; anything else mounts as a top-down hold-down). */
-export function clampContactType(entry: ClampEntry): ClampContactType {
-  const t = entry.type;
-  if (t !== undefined && t !== null) return t;
-  if (entry.method === "pin") return "pin";
-  return "top_down";
-}
-
-/** Refuse placeholder T-track data — guide-time check (V2.9).
- * The refusal is driven by the ``placeholder`` flag in the
- * file, not hardcoded: replacing the placeholder slots with
- * measured ones (and dropping the flag) makes the guides
- * usable with no code change. Never guess a slot position. */
-export function assertRealTTrack(machine: Machine): void {
-  const fail = (message: string): never => {
-    throw new CamwiseError(toGuidesErrorName(message), message);
-  };
-  const tTrack = (machine as unknown as { t_track?: unknown } | null)?.t_track;
-  if (typeof tTrack !== "object" || tTrack === null) {
-    fail(
-      "T-track slots are placeholders — measure your bed and " +
-        "replace the placeholder slots in machine.json with your real measurements",
-    );
-  }
-  const slots: unknown[] = Array.isArray((tTrack as { slots?: unknown }).slots)
-    ? ((tTrack as { slots?: unknown }).slots as unknown[])
-    : [];
-  if (slots.length === 0) {
-    fail(
-      "T-track slots are placeholders — measure your bed and " +
-        "replace the placeholder slots in machine.json with your real measurements (no slots are defined yet)",
-    );
-  }
-  if ((tTrack as { placeholder?: unknown }).placeholder === true) {
-    fail(
-      "T-track slots are placeholders — measure your bed and " +
-        "replace the placeholder slots in machine.json with your real measurements",
-    );
-  }
-  for (let i = 0; i < slots.length; i++) {
-    const slot = slots[i] as { placeholder?: unknown } | null;
-    if (typeof slot === "object" && slot !== null && slot.placeholder === true) {
-      fail(
-        "T-track slots are placeholders — measure your bed and " +
-          `replace the placeholder slots in machine.json with your real measurements (slot ${i} is a placeholder)`,
-      );
-    }
-  }
-}
-
-/** Guide-time check: every T-track clamp has a real slot. */
-export function checkClampMountable(clamps: ClampsFile, machine: Machine): void {
-  const tTrack = (machine as unknown as { t_track?: unknown } | null)?.t_track;
-  const slots = (tTrack as { slots?: unknown } | null)?.slots;
-  const realSlots = Array.isArray(slots)
-    ? slots.filter((s) => typeof s === "object" && s !== null && (s as { placeholder?: unknown }).placeholder !== true)
-    : [];
-  const effectiveReal = (tTrack as { placeholder?: unknown } | null)?.placeholder === true ? [] : realSlots;
-  for (const clamp of clamps.clamps) {
-    if (!clamp.t_track) continue;
-    if (effectiveReal.length === 0) {
-      const message =
-        `clamp '${clamp.id}' needs a T-track slot to mount in, but machine ` +
-        `'${machine.id}' has no real T-track slot — its slots are placeholders; ` +
-        "measure your bed and replace them in machine.json";
-      throw new CamwiseError(toGuidesErrorName(message), message);
-    }
-  }
 }
 
 /** A slot's fixed coordinate: at_y_mm for an x-slot, at_x_mm
