@@ -32,6 +32,25 @@ Usage (under the repo venv python — the DXF probe needs ezdxf):
   python docs-v4/parity/run_parity.py --reference <job-dir-A> \\
       --candidate <job-dir-B> [--json-out report.json]
 Exit code = number of failed checks (0 = all pass).
+
+Scopes:
+  --scope full (default): both dirs went through the whole pipeline
+    (plan + guides + toolpaths + sim + gcode); everything is
+    compared.
+  --scope plan: the candidate ran plan only (e.g. the API plan in
+    the serve round-trip) while the reference went further. Only
+    plan-stage outputs are compared: job.json minus the sections
+    later stages write or bump (gcode, sim, toolpaths, workholding
+    — guides fills it, plan writes null — job_version, outputs,
+    machine_profile.post_processor), the plan totals / cut-time
+    estimates, and the per-file plan outputs. Skipped in this
+    scope, with the reason recorded: the toolpaths / sim / guides
+    sections, the merged root DXF (guides appends the GUIDE_CLAMP
+    layer and re-saves it with fresh timestamps/handles/GUIDs —
+    proven by diff, not assumed), the cumulative root report.md,
+    and the gcode / delta.bin files the plan never produces.
+    The per-part DXFs — which guides does not touch — are still
+    compared by signature in this scope.
 """
 import argparse
 import hashlib
@@ -160,16 +179,41 @@ def blank_step(data: bytes):
     return "\n".join(lines).encode()
 
 
-def compare_files(ref_dir, cand_dir):
-    """Per-file comparison by kind; returns (failures, skips)."""
+def compare_files(ref_dir, cand_dir, scope="full"):
+    """Per-file comparison by kind; returns (failures, skips).
+
+    In plan scope the files a later stage produces or mutates are
+    skipped, not failed: gcode/*.nc, sim/delta.bin (never produced
+    by plan), the root merged DXF (guides appends GUIDE_CLAMP and
+    re-saves), and the root report.md (cumulative across stages).
+    Per-part files under parts/ are plan outputs and are compared.
+    """
     ref_files = {str(p.relative_to(ref_dir)) for p in ref_dir.rglob("*")
                  if p.is_file()}
     cand_files = {str(p.relative_to(cand_dir)) for p in cand_dir.rglob("*")
                   if p.is_file()}
     # job.json / manifest.json are compared structurally, not here.
     skip_names = {"job.json", "manifest.json"}
+    if scope == "plan":
+        skip_names |= {"report.md", "sim/delta.bin"}
     for name in sorted(ref_files | cand_files):
         if name in skip_names:
+            if scope == "plan" and name not in {"job.json",
+                                                "manifest.json"}:
+                check(f"file:{name}", "plan scope: not a plan output",
+                      "skip", "produced or mutated by a later stage")
+            continue
+        if scope == "plan" and name.startswith("gcode/"):
+            check(f"file:{name}", "plan scope: not a plan output",
+                  "skip", "gcode is a later stage")
+            continue
+        if scope == "plan" and Path(name).suffix.lower() == ".dxf" \
+                and "/" not in name:
+            # Root merged DXF: plan writes it, guides mutates it
+            # (GUIDE_CLAMP layer + re-save). Per-part DXFs under
+            # parts/ are compared by signature below.
+            check(f"file:{name}", "plan scope: mutated by guides",
+                  "skip", "guides appends GUIDE_CLAMP + re-saves")
             continue
         if name not in ref_files:
             check(f"file:{name}", "present in both dirs", "fail",
@@ -238,7 +282,11 @@ def main():
     ap.add_argument("--reference", required=True)
     ap.add_argument("--candidate", required=True)
     ap.add_argument("--json-out", default=None)
+    ap.add_argument("--scope", choices=("full", "plan"), default="full",
+                    help="full: both dirs ran the whole pipeline; "
+                    "plan: candidate ran plan only")
     args = ap.parse_args()
+    scope = args.scope
     ref_dir = Path(args.reference).resolve()
     cand_dir = Path(args.candidate).resolve()
     ref_job = json.loads((ref_dir / "job.json").read_text())
@@ -258,6 +306,20 @@ def main():
     # numeric fields that carry the 1e-9 tolerance (handled below).
     rj = normalize(ref_job, paths)
     cj = normalize(cand_job, paths)
+    if scope == "plan":
+        # The reference went through stages the candidate never ran.
+        # Drop what those stages write or bump, so the compare
+        # asserts the plan and only the plan: gcode/sim/toolpaths
+        # sections, workholding (guides fills it; plan writes null),
+        # job_version (bumped per stage: plan writes 2), outputs
+        # (a sha manifest over the pipeline extent — the merged
+        # DXF's sha legitimately changes when guides re-saves it),
+        # and machine_profile.post_processor (added by gcode).
+        for keys in (("gcode",), ("sim",), ("toolpaths",),
+                     ("workholding",), ("job_version",), ("outputs",),
+                     ("machine_profile", "post_processor")):
+            rj = _without(rj, keys)
+            cj = _without(cj, keys)
     # Split out the tolerance-governed subtrees, compare the rest
     # exactly, then compare those subtrees with the tolerance.
     tol_paths = [("tool_plan",), ("toolpaths", "motion_time_s")]
@@ -267,7 +329,8 @@ def main():
         c_rest = _without(c_rest, subtree)
     diffs = walk_exact(r_rest, c_rest)
     check("job_json_normalized",
-          "identical ignoring created_at, job_id, timestamps, paths",
+          "identical ignoring created_at, job_id, timestamps, paths"
+          + (" (plan scope)" if scope == "plan" else ""),
           "pass" if not diffs else "fail",
           "; ".join(diffs[:5]) if diffs else "identical")
     # tool_plan: total_seconds exact (§4 number); the rest within 1e-9.
@@ -293,52 +356,69 @@ def main():
           "pass" if not td else "fail",
           "; ".join(td[:5]) if td else "within tolerance")
     # toolpaths section: byte-identical (canonical JSON bytes).
-    rtp = json.dumps(rj.get("toolpaths"), sort_keys=True,
-                     separators=(",", ":")).encode()
-    ctp = json.dumps(cj.get("toolpaths"), sort_keys=True,
-                     separators=(",", ":")).encode()
-    check("toolpaths_bytes", "toolpaths section byte-identical",
-          "pass" if rtp == ctp else "fail",
-          "identical" if rtp == ctp else
-          f"canonical bytes differ ({len(rtp)} vs {len(ctp)})")
-    # motion time within 1e-9.
-    rm = (rj.get("toolpaths") or {}).get("motion_time_s")
-    cm = (cj.get("toolpaths") or {}).get("motion_time_s")
-    ok = (rm is None and cm is None) or (
-        isinstance(rm, (int, float)) and isinstance(cm, (int, float))
-        and rel_close(rm, cm))
-    check("motion_time_1e-9", "motion_time_s within 1e-9 relative",
-          "pass" if ok else "fail", f"{rm} vs {cm}")
+    # In plan scope neither side has toolpaths (the candidate ran
+    # plan only; the section was dropped from the compare above).
+    if scope == "plan":
+        check("toolpaths_bytes", "plan scope: not a plan output",
+              "skip", "toolpaths is a later stage")
+        check("motion_time_1e-9", "plan scope: not a plan output",
+              "skip", "motion_time is a later stage")
+    else:
+        rtp = json.dumps(rj.get("toolpaths"), sort_keys=True,
+                         separators=(",", ":")).encode()
+        ctp = json.dumps(cj.get("toolpaths"), sort_keys=True,
+                         separators=(",", ":")).encode()
+        check("toolpaths_bytes", "toolpaths section byte-identical",
+              "pass" if rtp == ctp else "fail",
+              "identical" if rtp == ctp else
+              f"canonical bytes differ ({len(rtp)} vs {len(ctp)})")
+        # motion time within 1e-9.
+        rm = (rj.get("toolpaths") or {}).get("motion_time_s")
+        cm = (cj.get("toolpaths") or {}).get("motion_time_s")
+        ok = (rm is None and cm is None) or (
+            isinstance(rm, (int, float)) and isinstance(cm, (int, float))
+            and rel_close(rm, cm))
+        check("motion_time_1e-9", "motion_time_s within 1e-9 relative",
+              "pass" if ok else "fail", f"{rm} vs {cm}")
     # sim verdicts: normalised sim dict, exact.
-    rs, cs = rj.get("sim"), cj.get("sim")
-    if rs is None and cs is None:
-        check("sim_verdicts", "sim section identical", "skip",
-              "no sim section on either side")
+    if scope == "plan":
+        check("sim_verdicts", "plan scope: not a plan output",
+              "skip", "sim is a later stage")
     else:
-        diffs = walk_exact(rs or {}, cs or {})
-        check("sim_verdicts", "identical verdict + gouge/missed numbers",
-              "pass" if not diffs else "fail",
-              "; ".join(diffs[:5]) if diffs else "identical")
+        rs, cs = rj.get("sim"), cj.get("sim")
+        if rs is None and cs is None:
+            check("sim_verdicts", "sim section identical", "skip",
+                  "no sim section on either side")
+        else:
+            diffs = walk_exact(rs or {}, cs or {})
+            check("sim_verdicts",
+                  "identical verdict + gouge/missed numbers",
+                  "pass" if not diffs else "fail",
+                  "; ".join(diffs[:5]) if diffs else "identical")
     # guides: placement exact, balance within 1e-9.
-    rw, cw = rj.get("workholding") or {}, cj.get("workholding") or {}
-    if not rw and not cw:
-        check("guides", "placement + balance", "skip",
-              "no workholding on either side")
+    if scope == "plan":
+        check("guides", "plan scope: not a plan output",
+              "skip", "guides is a later stage")
     else:
-        rplace = {k: v for k, v in rw.items() if k != "balance"}
-        cplace = {k: v for k, v in cw.items() if k != "balance"}
-        diffs = walk_exact(rplace, cplace)
-        check("guides_placement", "identical placement",
-              "pass" if not diffs else "fail",
-              "; ".join(diffs[:5]) if diffs else "identical")
-        bd = walk_tol(rw.get("balance") or {}, cw.get("balance") or {})
-        check("guides_balance_1e-9", "balance within 1e-9 relative",
-              "pass" if not bd else "fail",
-              "; ".join(bd[:5]) if bd else "within tolerance")
+        rw, cw = rj.get("workholding") or {}, cj.get("workholding") or {}
+        if not rw and not cw:
+            check("guides", "placement + balance", "skip",
+                  "no workholding on either side")
+        else:
+            rplace = {k: v for k, v in rw.items() if k != "balance"}
+            cplace = {k: v for k, v in cw.items() if k != "balance"}
+            diffs = walk_exact(rplace, cplace)
+            check("guides_placement", "identical placement",
+                  "pass" if not diffs else "fail",
+                  "; ".join(diffs[:5]) if diffs else "identical")
+            bd = walk_tol(rw.get("balance") or {}, cw.get("balance") or {})
+            check("guides_balance_1e-9", "balance within 1e-9 relative",
+                  "pass" if not bd else "fail",
+                  "; ".join(bd[:5]) if bd else "within tolerance")
     # Per-file comparison (DXF by signature, .nc by bytes, .txt/.md
     # modulo timestamps/paths, delta.bin by bytes, .step modulo
     # FILE_NAME time, other JSON normalised).
-    compare_files(ref_dir, cand_dir)
+    compare_files(ref_dir, cand_dir, scope)
 
     fails = sum(1 for c in CHECKS if c["verdict"] == "fail")
     passes = sum(1 for c in CHECKS if c["verdict"] == "pass")
@@ -347,6 +427,7 @@ def main():
     if args.json_out:
         Path(args.json_out).write_text(json.dumps(
             {"reference": str(ref_dir), "candidate": str(cand_dir),
+             "scope": scope,
              "pass": passes, "fail": fails, "skip": skips,
              "checks": CHECKS}, indent=2))
     return fails

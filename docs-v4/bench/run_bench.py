@@ -381,9 +381,14 @@ def serve_roundtrip(results):
         rec["cli_plan_wall_s"] = results["jobs"]["container"]["stages"][
             "plan"]["wall_s"]
         parity_out = RUNS / "serve-parity.json"
+        # Plan scope: the API run is plan-only; the CLI container
+        # job went through the whole pipeline. Full-scope would fail
+        # on the later stages' outputs, which the API run never
+        # produced (see run_parity.py --scope plan).
         prec = timed_run(
-            [VENV_PY, str(PARITY), "--reference", str(cli_dir),
-             "--candidate", str(api_dir), "--json-out", str(parity_out)],
+            [VENV_PY, str(PARITY), "--scope", "plan", "--reference",
+             str(cli_dir), "--candidate", str(api_dir), "--json-out",
+             str(parity_out)],
             "serve-parity.log")
         rec["parity"] = {"rc": prec["rc"], "report": str(parity_out)}
         if prec["rc"] != 0:
