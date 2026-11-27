@@ -83,6 +83,13 @@ export interface Kernel {
   surfaceData(face: ShapeHandle): SurfaceData;
   /** The true (oriented) surface normal at (u, v). */
   surfaceNormal(face: ShapeHandle, u: number, v: number): Vec3;
+  /** The point on the face's underlying surface at (u, v).
+   * The classifier needs it for Python's Face.center():
+   * build123d returns the centre of mass for planar faces
+   * but the surface point at the UV-box centre for
+   * non-planar ones — the post-processing location (outer
+   * edge vs pocket floor) and the flag text depend on it. */
+  surfacePoint(face: ShapeHandle, u: number, v: number): Vec3;
 
   /** Curve kind, data, and evaluation for an edge. */
   curveType(edge: ShapeHandle): CurveKind;
@@ -172,6 +179,7 @@ export async function createKernel(options?: KernelOptions): Promise<Kernel> {
     surfaceType: (face) => raw.surfaceType(face),
     surfaceData: (face) => raw.surfaceData(face),
     surfaceNormal: (face, u, v) => raw.surfaceNormal(face, u, v),
+    surfacePoint: (face, u, v) => raw.pointOnSurface(face, u, v),
     curveType: (edge) => raw.curveType(edge),
     curveData: (edge) => raw.curveData(edge),
     curveParameters: (edge) => raw.curveParameters(edge),

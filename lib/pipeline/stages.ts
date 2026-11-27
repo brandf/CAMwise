@@ -10,14 +10,15 @@
 // (model/errors.ts); it never returns a partial job.
 //
 // This file is the signatures only — the logic lands in
-// V4.4 (classify), V4.5 (orient / multi-part), V4.6 (layout /
-// plan), V4.8 (guides). The signatures are written so the
-// ports can fill them in without changing a caller: the stage
-// context, the stage input, and the stage output are fixed
-// here.
+// V4.4 (classify — see classify.ts), V4.5 (orient /
+// multi-part), V4.6 (layout / plan), V4.8 (guides). The
+// signatures are written so the ports can fill them in without
+// changing a caller: the stage context, the stage input, and
+// the stage output are fixed here.
 
 import type { Kernel } from "../kernel/index.ts";
 import type { Job, JobDir, ResolvedConfig } from "../model/index.ts";
+import { classifyStep } from "./classify.ts";
 
 /** What every stage receives: the kernel (classify only —
 // the later stages work from the job, never from the STEP),
@@ -31,11 +32,11 @@ export interface StageContext {
 
 /** classify: read the STEP, find the solids, and emit parts +
  * layers into the job. The kernel is the only stage input that
- * touches the STEP file. */
+ * touches the STEP file. (V4.4: the classifier port — see
+ * classify.ts. The per-part artifacts and job.json are written
+ * by classifyStep; this function is the stage entry point.) */
 export function classify(ctx: StageContext, stepPath: string): Job {
-  void ctx;
-  void stepPath;
-  throw new Error("classify lands in V4.4 (classifier port)");
+  return classifyStep(ctx.kernel, stepPath, ctx.config, ctx.dir).job;
 }
 
 /** orient: search the six axis-aligned orientations per part,

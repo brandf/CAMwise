@@ -4,3 +4,4 @@
 // never by importing a deep file (the import lint enforces it).
 
 export * from "./stages.ts";
+export * from "./classify.ts";
