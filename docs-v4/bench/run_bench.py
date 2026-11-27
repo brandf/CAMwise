@@ -346,26 +346,34 @@ def serve_roundtrip(results):
             posted = json.loads(r.read())
         job_id = posted["job"]["job_id"]
         rec["api_job_id"] = job_id
+        # The POST already carries the dir; the GET detail does not
+        # (job.json has no job_dir field). Keep the GET as fallback.
+        api_dir = posted["job"].get("job_dir")
         status_url = (f"http://127.0.0.1:{SERVE_PORT}/api/jobs/{job_id}"
                       "/status")
         while True:
             with urllib.request.urlopen(status_url, timeout=10) as r:
                 st = json.loads(r.read())
+            # RunStatus (server.ts:370): running | complete | failed |
+            # interrupted. "complete" is the success value — "done"
+            # never occurs (an earlier draft polled for "done" and
+            # waited out the full 1800 s after a completed run).
             status = st.get("status") or st.get("job", {}).get("status")
-            if status in ("done", "failed", "interrupted", "error"):
+            if status in ("complete", "failed", "interrupted"):
                 break
             if time.monotonic() - t_post > 1800:
                 raise RuntimeError("API plan run timed out")
             time.sleep(2)
         rec["api_plan_wall_s"] = round(time.monotonic() - t_post, 3)
         rec["api_final_status"] = status
-        with urllib.request.urlopen(
-                f"http://127.0.0.1:{SERVE_PORT}/api/jobs/{job_id}",
-                timeout=10) as r:
-            detail = json.loads(r.read())
-        api_dir = detail.get("job", {}).get("job_dir") or detail.get("job_dir")
+        if not api_dir:
+            with urllib.request.urlopen(
+                    f"http://127.0.0.1:{SERVE_PORT}/api/jobs/{job_id}",
+                    timeout=10) as r:
+                detail = json.loads(r.read())
+            api_dir = detail.get("job", {}).get("job_dir") or detail.get("job_dir")
         rec["api_job_dir"] = api_dir
-        if status != "done":
+        if status != "complete":
             raise RuntimeError(f"API plan ended {status}")
         # CLI comparison wall: the CLI container job already ran in
         # this bench (stage 'plan'); compare the two dirs.
