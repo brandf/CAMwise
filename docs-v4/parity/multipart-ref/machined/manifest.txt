@@ -1,0 +1,16 @@
+# dxf: machined.dxf
+# plan: A — 2 tool(s), 1 change(s), est 5.8 min (cutting 3.8 + changes 2.0)
+# tool: EM3.17|endmill|3.1750|1|15.88|5.29|20000|1.587|1.27
+# tool: EM6.35|endmill|6.3500|2|30.0|10.0|20000|3.0|2.54
+# tabs: P01_P01__PROFILE_THRU|4|5.0|1.0
+# tabs: P01_P01__THROUGH_CUT|2|5.0|1.0
+# post: [cnc_3d] Tapered pocket wall: cut with a 3D finishing pass on the CNC (ball-nose), or redesign the pocket as vertical + a post chamfer. (P01_P01)
+P01_P01__DRILL_D5.00_THRU|drill|0.000|14.000|P01_P01|EM3.17|0.0|bore
+P01_P01__DRILL_D6.00_THRU|drill|0.000|14.000|P01_P01|EM3.17|0.0|bore
+P01_P01__DRILL_D12.00_D3.00|drill|0.000|3.000|P01_P01|EM6.35|0.0|bore
+P01_P01__DRILL_D8.00_D5.00|drill|0.000|5.000|P01_P01|EM6.35|0.0|bore
+P01_P01__POCKET_D3.00|pocket|0.000|3.000|P01_P01|EM6.35|0.0|endmill
+P01_P01__POCKET_D5.00|pocket|0.000|5.000|P01_P01|EM6.35|0.0|endmill
+P01_P01__POCKET_D9.00_START5.00|pocket|5.000|4.000|P01_P01|EM6.35|0.0|endmill
+P01_P01__PROFILE_THRU|profile|0.000|14.000|P01_P01|EM6.35|0.0|endmill
+P01_P01__THROUGH_CUT|profile|0.000|14.000|P01_P01|EM6.35|0.0|endmill
