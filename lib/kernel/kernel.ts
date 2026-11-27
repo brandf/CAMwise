@@ -1,0 +1,207 @@
+// kernel/kernel.ts — the kernel interface.
+//
+// The kernel is the only layer that touches Open CASCADE
+// (occt-wasm 5.18.6, the V4.2 spike's finding). Its interface is
+// the typed OcctKernel surface, narrowed to what the classifier
+// needs (V4.2 spike: six needs, all covered in running code):
+// import a STEP, walk sub-shapes, read surface/curve data,
+// classify points on faces, tessellate, measure.
+//
+// The spike's gotchas are recorded here because they shape how
+// the interface is USED, not just what it contains — the
+// classifier port (V4.4) inherits them:
+//   * surfaceData's plane normal ignores face orientation — use
+//     surfaceNormal(face, u, v) for the true (oriented) normal.
+//   * The UV-box centre is not interior on holed faces — sample
+//     from the face's own tessellation, never from uvBounds.
+//   * Wire order needs shapeOrientation — wires arrive in
+//     orientation order, not geometric order.
+//   * exportStep prints transfer statistics to stdout — the
+//     kernel must isolate it (a worker-based kernel is the
+//     natural shape; V4.4). Until then, call it only where the
+//     stdout noise is harmless.
+//
+// Error policy: an occt failure throws OcctError (the wasm
+// wrapper's own error). The kernel does NOT translate it — the
+// translation to a named CamwiseError happens at the pipeline
+// boundary (camwiseFromUnknown, model/errors.ts), so a kernel
+// bug is never relabelled as a user-facing named error. The
+// classifier maps OcctError to step_unreadable / no_solids /
+// internal_error as appropriate (V4.4).
+//
+// Lifecycle: a kernel is created once per run
+// (createKernel), shapes are released when done (release), and
+// checkpoint()/releaseSince() scope allocations to one stage so
+// a stage that forgets a handle does not leak the run. The
+// kernel is a value, not a singleton — tests and the CLI each
+// create their own.
+
+import { OcctKernel, type InitOptions } from "occt-wasm";
+import type {
+  BoundingBox,
+  BoundingBoxOptions,
+  CurveData,
+  CurveKind,
+  Mesh,
+  PointClassification,
+  ShapeHandle,
+  ShapeOrientation,
+  ShapeType,
+  StepExportOptions,
+  SurfaceData,
+  SurfaceKind,
+  TessellateOptions,
+  UVBounds,
+  Vec3,
+} from "./types.ts";
+
+/** The kernel interface: the OcctKernel surface, narrowed to
+ * what the classifier needs. Every method that takes a shape
+ * takes a handle from this kernel; handles from another kernel
+ * are meaningless. */
+export interface Kernel {
+  /** The underlying occt-wasm kernel, for the rare call the
+   * interface does not cover yet. Reaching through here is a
+   * porting smell — if a stage needs it regularly, the method
+   * belongs on this interface. */
+  readonly raw: OcctKernel;
+
+  /** Import a STEP file into a shape handle. */
+  importStep(data: string | ArrayBuffer): ShapeHandle;
+
+  /** The shape's kind. */
+  getShapeType(shape: ShapeHandle): ShapeType;
+  /** The sub-shapes of one kind under a shape. */
+  getSubShapes(shape: ShapeHandle, type: "vertex" | "edge" | "wire" | "face" | "shell" | "solid"): ShapeHandle[];
+  /** The orientation of a sub-shape (wire order depends on it). */
+  shapeOrientation(shape: ShapeHandle): ShapeOrientation;
+
+  /** Surface kind and data for a face. surfaceData's plane
+   * normal ignores orientation — use surfaceNormal for the
+   * true normal. */
+  surfaceType(face: ShapeHandle): SurfaceKind;
+  surfaceData(face: ShapeHandle): SurfaceData;
+  /** The true (oriented) surface normal at (u, v). */
+  surfaceNormal(face: ShapeHandle, u: number, v: number): Vec3;
+
+  /** Curve kind, data, and evaluation for an edge. */
+  curveType(edge: ShapeHandle): CurveKind;
+  curveData(edge: ShapeHandle): CurveData;
+  curveParameters(edge: ShapeHandle): { first: number; last: number };
+  curvePointAtParam(edge: ShapeHandle, param: number): Vec3;
+  /** The curve tangent at a parameter (loop building). */
+  curveTangent(edge: ShapeHandle, param: number): Vec3;
+  /** The edge's length, and whether it is closed / periodic. */
+  curveLength(edge: ShapeHandle): number;
+  curveIsClosed(edge: ShapeHandle): boolean;
+  curveIsPeriodic(edge: ShapeHandle): boolean;
+  /** The closest point on an edge to a point, with the tangent
+   * and parameter there. */
+  projectPointOnEdge(edge: ShapeHandle, point: Vec3): { point: Vec3; tangent: Vec3; parameter: number };
+
+  /** Whether a (u, v) point is inside, on, or outside a face. */
+  classifyPointOnFace(face: ShapeHandle, u: number, v: number): PointClassification;
+  /** Whether a point is inside a solid (with tolerance). */
+  containsPoint(shape: ShapeHandle, point: Vec3, tolerance?: number): boolean;
+
+  /** Tessellate a shape into a mesh (positions / normals /
+   * indices, grouped by face). Defaults: linearDeflection 0.1,
+   * angularDeflection 0.5. */
+  tessellate(shape: ShapeHandle, options?: TessellateOptions): Mesh;
+  meshShape(shape: ShapeHandle, options?: TessellateOptions): Mesh;
+
+  /** The shape's bounding box. The useTriangulation overload
+   * is the fast path; the precise option is the exact one. */
+  getBoundingBox(shape: ShapeHandle, options?: BoundingBoxOptions): BoundingBox;
+  getVolume(shape: ShapeHandle): number;
+  getSurfaceArea(shape: ShapeHandle): number;
+  getSurfaceCenterOfMass(face: ShapeHandle): Vec3;
+  vertexPosition(vertex: ShapeHandle): Vec3;
+
+  /** The face's UV bounds. The box centre is NOT interior on
+   * holed faces — sample from the tessellation instead. */
+  uvBounds(face: ShapeHandle): UVBounds;
+  /** Project a 3D point onto a face, returning [u, v]. */
+  uvFromPoint(face: ShapeHandle, point: Vec3): { u: number; v: number };
+  /** Project a 3D point onto a face, returning the closest
+   * point on the face. */
+  projectPointOnFace(face: ShapeHandle, point: Vec3): Vec3;
+  /** A cylindrical face's radius and handedness (null when the
+   * face is not a cylinder) — the classifier reads hole
+   * diameters from this, not from a tessellation. */
+  getFaceCylinderData(face: ShapeHandle): { radius: number; isDirect: boolean } | null;
+  /** The face's outer wire (orientation-aware). */
+  outerWire(face: ShapeHandle): ShapeHandle;
+
+  /** Apply a 3x4 transform matrix to a shape. */
+  transform(shape: ShapeHandle, matrix: number[]): ShapeHandle;
+  /** Export a shape to STEP text. Prints transfer statistics
+   * to stdout — isolate the kernel in a worker (V4.4) before
+   * calling this from the server. */
+  exportStep(shape: ShapeHandle, options?: StepExportOptions): string;
+
+  /** Release a handle's memory. */
+  release(shape: ShapeHandle): void;
+  /** Release all handles. */
+  releaseAll(): void;
+  /** Mark the current allocation point; releaseSince(mark)
+   * releases everything allocated after it. */
+  checkpoint(): number;
+  releaseSince(mark: number): void;
+
+  /** Dispose the kernel itself. */
+  [Symbol.dispose](): void;
+}
+
+/** The options for creating a kernel: the occt-wasm init
+ * options (wasm path / buffer). No default is provided — the
+ * caller (CLI or server) knows where the wasm lives. */
+export type KernelOptions = InitOptions;
+
+/** Create a kernel. Awaits the wasm module; throws OcctError
+ * when the module cannot load. The caller owns the kernel and
+ * disposes it (try/finally or `using`). */
+export async function createKernel(options?: KernelOptions): Promise<Kernel> {
+  const raw = await OcctKernel.init(options);
+  const kernel: Kernel = {
+    raw,
+    importStep: (data) => raw.importStep(data),
+    getShapeType: (shape) => raw.getShapeType(shape),
+    getSubShapes: (shape, type) => raw.getSubShapes(shape, type),
+    shapeOrientation: (shape) => raw.shapeOrientation(shape),
+    surfaceType: (face) => raw.surfaceType(face),
+    surfaceData: (face) => raw.surfaceData(face),
+    surfaceNormal: (face, u, v) => raw.surfaceNormal(face, u, v),
+    curveType: (edge) => raw.curveType(edge),
+    curveData: (edge) => raw.curveData(edge),
+    curveParameters: (edge) => raw.curveParameters(edge),
+    curvePointAtParam: (edge, param) => raw.curvePointAtParam(edge, param),
+    curveTangent: (edge, param) => raw.curveTangent(edge, param),
+    curveLength: (edge) => raw.curveLength(edge),
+    curveIsClosed: (edge) => raw.curveIsClosed(edge),
+    curveIsPeriodic: (edge) => raw.curveIsPeriodic(edge),
+    projectPointOnEdge: (edge, point) => raw.projectPointOnEdge(edge, point),
+    classifyPointOnFace: (face, u, v) => raw.classifyPointOnFace(face, u, v),
+    containsPoint: (shape, point, tolerance) => raw.containsPoint(shape, point, tolerance),
+    tessellate: (shape, options) => raw.tessellate(shape, options),
+    meshShape: (shape, options) => raw.meshShape(shape, options),
+    getBoundingBox: (shape, options) => raw.getBoundingBox(shape, options as BoundingBoxOptions),
+    getVolume: (shape) => raw.getVolume(shape),
+    getSurfaceArea: (shape) => raw.getSurfaceArea(shape),
+    getSurfaceCenterOfMass: (face) => raw.getSurfaceCenterOfMass(face),
+    vertexPosition: (vertex) => raw.vertexPosition(vertex),
+    uvBounds: (face) => raw.uvBounds(face),
+    uvFromPoint: (face, point) => raw.uvFromPoint(face, point),
+    projectPointOnFace: (face, point) => raw.projectPointOnFace(face, point),
+    getFaceCylinderData: (face) => raw.getFaceCylinderData(face),
+    outerWire: (face) => raw.outerWire(face),
+    transform: (shape, matrix) => raw.transform(shape, matrix),
+    exportStep: (shape, options) => raw.exportStep(shape, options),
+    release: (shape) => raw.release(shape),
+    releaseAll: () => raw.releaseAll(),
+    checkpoint: () => raw.checkpoint(),
+    releaseSince: (mark) => raw.releaseSince(mark),
+    [Symbol.dispose]: () => raw[Symbol.dispose](),
+  };
+  return kernel;
+}
