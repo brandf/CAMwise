@@ -25,7 +25,7 @@
 // A bull-nose corner radius of 0 IS a flat endmill, and rc == R IS
 // a ball-nose — one family, not three engines.
 
-export type ToolProfileKind = "flat" | "ball-nose" | "v-bit" | "bull-nose";
+export type ToolProfileKind = "flat" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot";
 
 /** A tool profile: the data, plus the two functions the engines
  * call. r(h(r)) == r wherever the profile is defined. */
@@ -37,6 +37,14 @@ export interface ToolProfile {
   angleDeg: number | null;
   /** Bull-nose corner radius in mm (bull-nose only). */
   cornerRadiusMm: number | null;
+  /** T-slot only: neck radius (the shank / slot width), mm. */
+  neckRadiusMm?: number | null;
+  /** T-slot only: head radius (the wide cutter), mm. */
+  headRadiusMm?: number | null;
+  /** T-slot only: head bottom height above the tip, mm. */
+  headBottomMm?: number | null;
+  /** T-slot only: head top height above the tip, mm. */
+  headTopMm?: number | null;
   /** Envelope radius (diameter / 2), for the hot loop. */
   radiusMm: number;
   /** Radius of the tool at height z above the tip (mm). */
@@ -53,7 +61,7 @@ export interface ToolProfile {
  * cuts a flat-bottomed hole in the dexel model; its point angle is
  * not modelled). V4.15–V4.17 extend the *generator* to the
  * ball-nose / V-bit / bull-nose kinds the sim already has. */
-export type InventoryToolKind = "endmill" | "drill" | "ball-nose" | "v-bit" | "bull-nose";
+export type InventoryToolKind = "endmill" | "drill" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot";
 
 /** One entry in a plan's tool list (job.json tool_plan.plans[].layers[]
  * tool_id resolves to one of these; ts/tools.ts PlanToolIn). */
@@ -65,6 +73,14 @@ export interface PlanToolEntry {
   corner_radius_mm?: number | null;
   /** V-bit included angle in degrees, when the inventory records it. */
   angle_deg?: number | null;
+  /** T-slot: neck diameter (the slot width), mm. */
+  neck_dia_mm?: number | null;
+  /** T-slot: head diameter (the wide cutter), mm. */
+  head_dia_mm?: number | null;
+  /** T-slot: head height (head top − head bottom), mm. */
+  head_height_mm?: number | null;
+  /** T-slot: head bottom height above the tip, mm. */
+  head_bottom_mm?: number | null;
 }
 
 /** Feed/spindle override recorded on an inventory tool. Absent
@@ -214,6 +230,136 @@ export function makeBullNose(diameterMm: number, cornerRadiusMm: number): ToolPr
   };
 }
 
+/** T-slot cutter (re-entrant — V4_SIM_SPEC.md §3.5): a narrow
+ * neck (the slot width) below a wider head. The head cuts a
+ * channel wider than the neck slot, leaving a roof above it — so
+ * the profile is NOT a function of radius and `heightAt` cannot
+ * express it (it throws for a T-slot; use the cross-section).
+ *
+ * Parameters: neck diameter (the slot the cutter enters through),
+ * head diameter (the channel it cuts), head height (head top −
+ * head bottom), head bottom height above the tip. The head top is
+ * headBottom + headHeight. Above the head the shank continues at
+ * the neck diameter. The tool's envelope radius is the HEAD
+ * radius (the widest part — the footprint the pre-pass inflates
+ * by). */
+export function makeTSlot(
+  neckDiaMm: number,
+  headDiaMm: number,
+  headHeightMm: number,
+  headBottomMm: number,
+): ToolProfile {
+  const neckD = checkDiameter(neckDiaMm);
+  const headD = checkDiameter(headDiaMm);
+  if (!(headD > neckD)) {
+    throw new Error(`T-slot head diameter (${headD} mm) must exceed the neck diameter (${neckD} mm)`);
+  }
+  if (!(headHeightMm > 0) || !Number.isFinite(headHeightMm)) {
+    throw new Error(`T-slot head height must be a positive finite number (got ${headHeightMm})`);
+  }
+  if (!(headBottomMm >= 0) || !Number.isFinite(headBottomMm)) {
+    throw new Error(`T-slot head bottom must be a non-negative finite number (got ${headBottomMm})`);
+  }
+  const neckR = neckD / 2;
+  const headR = headD / 2;
+  const headBottom = headBottomMm;
+  const headTop = headBottomMm + headHeightMm;
+  return {
+    kind: "t-slot",
+    diameterMm: headD,
+    angleDeg: null,
+    cornerRadiusMm: null,
+    neckRadiusMm: neckR,
+    headRadiusMm: headR,
+    headBottomMm: headBottom,
+    headTopMm: headTop,
+    radiusMm: headR,
+    radiusAt(z: number): number {
+      if (z < 0) return 0;
+      if (z < headBottom) return neckR;
+      if (z <= headTop) return headR;
+      return neckR;
+    },
+    heightAt(_r: number): number {
+      throw new Error(
+        "T-slot profile is re-entrant: heightAt(r) is not a function of radius — use toolCrossSection",
+      );
+    },
+  };
+}
+
+/** True when the profile is re-entrant (its cross-section is not a
+ * height function of radius). Only the T-slot kind today. */
+export function isReentrant(profile: ToolProfile): boolean {
+  return profile.kind === "t-slot";
+}
+
+/** The tier a chunk must be at before this tool's moves sweep it
+ * (§5.1 seeding, §5.2 bail): a re-entrant tool needs Tier 2 (two
+ * intervals — the channel + the roof); every other tool needs
+ * Tier 0 on its own (a bottom-side cut needs Tier 1 via the
+ * move's side, not the tool). */
+export function tierRequirement(profile: ToolProfile): number {
+  return isReentrant(profile) ? 2 : 0;
+}
+
+// ---------------------------------------------------------------- cross-section
+//
+// V4_SIM_SPEC.md §3.5: the tool profile becomes a 2D
+// cross-section — a closed polygon in (r, z), radius from the tool
+// axis against height above the tip. A T-slot cutter is re-entrant
+// (wider below a narrower neck), so heightAt(r) cannot express it;
+// the cross-section is its representation. The four analytic kinds
+// are re-expressed as cross-sections derived from their analytic
+// heightAt (the same numbers, a second representation — the CPU
+// oracle keeps computing heightAt analytically, and the
+// cross-section is validated against it).
+
+/** One vertex of a tool cross-section polygon: radius from the
+ * tool axis (mm) against height above the tip (mm). */
+export type CrossSectionPoint = { r: number; z: number };
+
+/** The tool's cross-section polygon, in (r, z), wound so the
+ * polygon's interior is the tool solid below its top. For the
+ * analytic kinds the lower boundary is the sampled heightAt
+ * envelope (33 points) closed at the envelope's max height; for
+ * the T-slot it is the neck + head outline. The polygon is the
+ * tool SOLID (the neck is the shank outline); the sweep's cutting
+ * band is the head only (§4.6 — the neck is smooth and passes
+ * through the pre-cut slot, so it removes nothing). The sweep
+ * uses the cross-section only for re-entrant tools (the others
+ * keep their analytic heightAt / profile table); this
+ * representation exists so the interval kernel and F10 share one
+ * tool shape. */
+export function toolCrossSection(profile: ToolProfile): CrossSectionPoint[] {
+  if (profile.kind === "t-slot") {
+    const neckR = profile.neckRadiusMm!;
+    const headR = profile.headRadiusMm!;
+    const hb = profile.headBottomMm!;
+    const ht = profile.headTopMm!;
+    return [
+      { r: 0, z: 0 },
+      { r: neckR, z: 0 },
+      { r: neckR, z: hb },
+      { r: headR, z: hb },
+      { r: headR, z: ht },
+      { r: 0, z: ht },
+    ];
+  }
+  const R = profile.radiusMm;
+  const steps = 32;
+  const pts: CrossSectionPoint[] = [{ r: 0, z: 0 }];
+  let hMax = 0;
+  for (let k = 0; k <= steps; k++) {
+    const r = (R * k) / steps;
+    const h = profile.heightAt(r);
+    if (h > hMax) hMax = h;
+    pts.push({ r, z: h });
+  }
+  pts.push({ r: R, z: hMax }, { r: 0, z: hMax });
+  return pts;
+}
+
 // ---------------------------------------------------------------- plan tools
 //
 // A V3.1 plan tool entry: {id, kind, dia_mm, ...}. The V3 toolpaths
@@ -260,6 +406,15 @@ export function profileForPlanTool(tool: PlanToolIn): ToolProfile {
         throw new Error(`plan tool ${tool.id} is a bull-nose with no corner_radius_mm recorded`);
       }
       return makeBullNose(dia, tool.corner_radius_mm);
+    }
+    case "t-slot": {
+      if (typeof tool.neck_dia_mm !== "number" || typeof tool.head_dia_mm !== "number"
+        || typeof tool.head_height_mm !== "number" || typeof tool.head_bottom_mm !== "number") {
+        throw new Error(
+          `plan tool ${tool.id} is a T-slot with missing dimensions — needs neck_dia_mm, head_dia_mm, head_height_mm, head_bottom_mm`,
+        );
+      }
+      return makeTSlot(tool.neck_dia_mm, tool.head_dia_mm, tool.head_height_mm, tool.head_bottom_mm);
     }
     default:
       throw new Error(`plan tool ${tool.id} has unknown kind ${JSON.stringify(tool.kind)} — no profile for it`);

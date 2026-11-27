@@ -1,0 +1,163 @@
+// execution/sim_grid.test.ts — V4.20 §3: the sparse chunk grid of
+// multi-interval dexels.
+
+import { describe, test, expect } from "bun:test";
+import {
+  CHUNK_COLS, CHUNK_COLUMNS, MAX_INTERVALS,
+  allocateChunk, chunkIndex, chunkOfColumn, createSimGrid,
+  gridColumnInterval, gridColumnTop, gridHeightAt, gridToHeights,
+  promoteChunk, readChunkIntervals, tierSummary,
+  SimIntervalsExceededError,
+} from "./sim_grid.ts";
+import type { StockSpec } from "./sim.ts";
+
+function stock(topMm = 10): StockSpec {
+  return { x_min: 0, y_min: 0, x_mm: 20, y_mm: 20, top_mm: topMm, suggested_thickness_mm: null };
+}
+
+describe("chunk grid layout", () => {
+  test("chunk is 256x256 columns; grid dims follow the pitch", () => {
+    expect(CHUNK_COLUMNS).toBe(65_536);
+    // 20 mm at 0.05 mm = 400 columns -> 2x2 chunks.
+    const g = createSimGrid(stock(), 0.05, 400, 400);
+    expect(g.chunksX).toBe(2);
+    expect(g.chunksY).toBe(2);
+    expect(g.chunks.length).toBe(4);
+    expect(g.chunks.every((c) => c === null)).toBe(true);
+    expect(g.tiers.every((t) => t === 0)).toBe(true);
+  });
+
+  test("chunkOfColumn maps global columns to chunk + local column", () => {
+    const g = createSimGrid(stock(), 0.05, 400, 400);
+    expect(chunkOfColumn(g, 0, 0)).toEqual({ cx: 0, cy: 0, localCol: 0 });
+    expect(chunkOfColumn(g, 255, 255)).toEqual({ cx: 0, cy: 0, localCol: 255 * 256 + 255 });
+    expect(chunkOfColumn(g, 256, 0)).toEqual({ cx: 1, cy: 0, localCol: 0 });
+    expect(chunkOfColumn(g, 300, 300)).toEqual({ cx: 1, cy: 1, localCol: 44 * 256 + 44 });
+    expect(chunkIndex(g, 1, 1)).toBe(3);
+  });
+});
+
+describe("unallocated chunks read as solid stock", () => {
+  test("gridColumnInterval / gridColumnTop / gridHeightAt on an unallocated grid", () => {
+    const g = createSimGrid(stock(), 0.05, 400, 400);
+    expect(gridColumnInterval(g, 0, 0)).toEqual([0, 10]);
+    expect(gridColumnInterval(g, 12345, 0)).toEqual([0, 10]);
+    expect(gridColumnInterval(g, 12345, 1)).toEqual([10, 0]); // empty slot
+    expect(gridColumnTop(g, 12345)).toBe(10);
+    expect(gridHeightAt(g, 10, 10)).toBe(10);
+    const iv = readChunkIntervals(g, 1, 1);
+    expect(iv.allocated).toBe(false);
+    expect(iv.tier).toBe(0);
+    expect(iv.planes[0][0]).toBe(10);
+  });
+
+  test("gridToHeights materialises an unallocated grid as the stock top", () => {
+    const g = createSimGrid(stock(), 0.05, 400, 400);
+    const h = gridToHeights(g);
+    expect(h.length).toBe(160_000);
+    expect(h.every((v) => v === 10)).toBe(true);
+  });
+});
+
+describe("allocation + promotion", () => {
+  test("Tier 0 allocates one plane at the stock top", () => {
+    const g = createSimGrid(stock(), 0.05, 400, 400);
+    const c = allocateChunk(g, 0, 0, 0);
+    expect(c.tier).toBe(0);
+    expect(c.depth).toBe(1);
+    expect(c.planes.length).toBe(1);
+    expect(c.planes[0][0]).toBe(10);
+    expect(g.tiers[0]).toBe(0);
+  });
+
+  test("Tier 1 allocates lo0 = 0, hi0 = topMm", () => {
+    const g = createSimGrid(stock(), 0.05, 400, 400);
+    const c = allocateChunk(g, 0, 0, 1);
+    expect(c.planes.length).toBe(2);
+    expect(c.planes[0][0]).toBe(0);
+    expect(c.planes[1][0]).toBe(10);
+  });
+
+  test("Tier 2 allocates slot 0 live and slot 1 empty (lo=topMm, hi=0)", () => {
+    const g = createSimGrid(stock(), 0.05, 400, 400);
+    const c = allocateChunk(g, 0, 0, 2);
+    expect(c.planes.length).toBe(4);
+    expect(c.planes[0][0]).toBe(0);
+    expect(c.planes[1][0]).toBe(10);
+    expect(c.planes[2][0]).toBe(10);
+    expect(c.planes[3][0]).toBe(0);
+  });
+
+  test("promotion copies the current intervals per column and starts new slots empty", () => {
+    const g = createSimGrid(stock(), 0.05, 400, 400);
+    const c0 = allocateChunk(g, 0, 0, 0);
+    c0.planes[0][0] = 4;
+    c0.planes[0][100] = 7;
+    const c1 = promoteChunk(g, 0, 0, 1);
+    expect(c1.tier).toBe(1);
+    expect(c1.planes[0][0]).toBe(0);
+    expect(c1.planes[1][0]).toBe(4);
+    expect(c1.planes[1][100]).toBe(7);
+    const c2 = promoteChunk(g, 0, 0, 2);
+    expect(c2.planes[0][0]).toBe(0);
+    expect(c2.planes[1][0]).toBe(4);
+    expect(c2.planes[2][0]).toBe(10);
+    expect(c2.planes[3][0]).toBe(0);
+    expect(g.tiers[0]).toBe(2);
+  });
+
+  test("promotion to a lower tier throws; over the limit refuses with sim_intervals_exceeded", () => {
+    const g = createSimGrid(stock(), 0.05, 400, 400);
+    allocateChunk(g, 0, 0, 2);
+    expect(() => promoteChunk(g, 0, 0, 1)).toThrow(/already tier 2/);
+    expect(() => allocateChunk(g, 1, 0, 9 as never)).toThrow(SimIntervalsExceededError);
+    try {
+      allocateChunk(g, 1, 0, 9 as never);
+      expect.unreachable();
+    } catch (e) {
+      expect(e).toBeInstanceOf(SimIntervalsExceededError);
+      expect((e as SimIntervalsExceededError).code).toBe("sim_intervals_exceeded");
+      expect((e as SimIntervalsExceededError).needed).toBe(9);
+    }
+    expect(MAX_INTERVALS).toBe(8);
+  });
+
+  test("tierSummary counts unallocated chunks as tier 0", () => {
+    const g = createSimGrid(stock(), 0.05, 400, 400);
+    allocateChunk(g, 0, 0, 1);
+    allocateChunk(g, 1, 1, 2);
+    expect(tierSummary(g)).toEqual({ "0": 2, "1": 1, "2": 1 });
+  });
+});
+
+describe("reading intervals", () => {
+  test("gridColumnTop returns the topmost live slot's hi", () => {
+    const g = createSimGrid(stock(), 0.05, 400, 400);
+    const c = allocateChunk(g, 0, 0, 2);
+    // Slot 0 [0,5], slot 1 [8,10]: top is 10.
+    c.planes[0][0] = 0;
+    c.planes[1][0] = 5;
+    c.planes[2][0] = 8;
+    c.planes[3][0] = 10;
+    expect(gridColumnTop(g, 0)).toBe(10);
+    // Slot 1 emptied: top is slot 0's hi.
+    c.planes[2][0] = 10;
+    c.planes[3][0] = 0;
+    expect(gridColumnTop(g, 0)).toBe(5);
+    // Both emptied: no material, top is 0.
+    c.planes[0][0] = 10;
+    c.planes[1][0] = 0;
+    expect(gridColumnTop(g, 0)).toBe(0);
+  });
+
+  test("readChunkIntervals returns the live planes (F10 interface)", () => {
+    const g = createSimGrid(stock(), 0.05, 400, 400);
+    const c = allocateChunk(g, 0, 0, 2);
+    c.planes[1][7] = 4;
+    const iv = readChunkIntervals(g, 0, 0);
+    expect(iv.allocated).toBe(true);
+    expect(iv.tier).toBe(2);
+    expect(iv.depth).toBe(2);
+    expect(iv.planes[1][7]).toBe(4);
+  });
+});

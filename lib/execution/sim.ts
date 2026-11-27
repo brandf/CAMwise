@@ -488,6 +488,456 @@ function sweepSegment(
   return lowered;
 }
 
+// ---------------------------------------------------------------- interval oracle (V4.20)
+//
+// The multi-interval oracle (V4_SIM_SPEC.md §10): the reference
+// implementation of the sweep semantics on the SimGrid (§3). The
+// GPU kernel is verified AGAINST it (the banded equivalence, §12).
+// Same algorithms as the heightfield sweep above (same
+// toolInterval / envelopeMin math, same arc sampling), applied to
+// per-column interval lists instead of one height per column.
+//
+// Tier rules (§3.4, §5.4 — lazy promotion in place): when a cut in
+// a chunk needs a higher tier, the oracle reallocs that chunk's
+// planes, copies the current intervals over, and keeps going — no
+// discarded work, same final tiers and values as the GPU's
+// bail-and-redo. A top non-reentrant cut needs Tier 0; a
+// bottom-side cut needs Tier 1 (the chunk is promoted first); a
+// re-entrant (T-slot) cut needs Tier 2 (a split that finds no
+// empty slot promotes the chunk — never a silent truncation; over
+// the limit of 8 it refuses with sim_intervals_exceeded).
+
+import {
+  CHUNK_COLUMNS, MAX_INTERVALS, SimIntervalsExceededError,
+  allocateChunk, chunkIndex, chunkOfColumn, createSimGrid, promoteChunk,
+} from "./sim_grid.ts";
+import type { SimGrid, ChunkPlanes } from "./sim_grid.ts";
+import { isReentrant } from "../model/index.ts";
+
+/** Which side of the stock a segment cuts (the move's side
+ * metadata — OpMeta.side). A bottom cut is a top cut on the
+ * flipped stock (§4.7): the segment's Z is flipped (z' = topMm −
+ * z) and the same Tier 0 math runs on the flipped plane. */
+export type CutSide = "top" | "bottom";
+
+/** Endpoint-aware delta recorder (the v2 log's shape, §6.3): the
+ * mark is per (chunk, local column, endpoint) — one interval has
+ * two endpoints, and a top-side cut and a bottom-side cut can
+ * write different endpoints of the same interval in one slice, so
+ * a per-slot mark would drop the second write. Key:
+ * ((chunkIdx * 65536 + localCol) << 4) | endpoint. */
+export type IntervalRecorder = {
+  mark: Map<number, number>;
+  sliceId: number;
+  /** Grid columns recorded in this slice (first-touch order). */
+  cols: number[];
+  /** Endpoint per recorded entry, parallel to cols. */
+  endpoints: number[];
+  /** Pre-slice heights for the entries, parallel. */
+  olds: number[];
+};
+
+export function createIntervalRecorder(): IntervalRecorder {
+  return { mark: new Map(), sliceId: 0, cols: [], endpoints: [], olds: [] };
+}
+
+export function beginIntervalSlice(rec: IntervalRecorder, sliceId: number): void {
+  rec.sliceId = sliceId;
+  rec.cols.length = 0;
+  rec.endpoints.length = 0;
+  rec.olds.length = 0;
+}
+
+function recordIntervalWrite(
+  rec: IntervalRecorder | null | undefined,
+  chunkIdx: number,
+  localCol: number,
+  endpoint: number,
+  gridCol: number,
+  oldHeight: number,
+): void {
+  if (!rec) return;
+  const key = ((chunkIdx * CHUNK_COLUMNS + localCol) << 4) | endpoint;
+  if (rec.mark.get(key) !== rec.sliceId) {
+    rec.mark.set(key, rec.sliceId);
+    rec.cols.push(gridCol);
+    rec.endpoints.push(endpoint);
+    rec.olds.push(oldHeight);
+  }
+}
+
+/** The T-slot band at one column under one segment (§4.6): the
+ * [cLo, cHi] the tool's HEAD occupies there, or null when the head
+ * never reaches the column. The band is the head only — between
+ * the neck and the head top — because the neck is a smooth shank
+ * passing through the pre-cut slot: it removes nothing (the
+ * generator must cut the neck slot first with a straight tool;
+ * the verifier flags it when it is missing). Exact (no sampling):
+ * the head t-range is toolInterval at the head radius; z(t) is
+ * linear, so the band bounds are at the range endpoints. For a
+ * level segment this is [z+headBottom, z+headTop] wherever the
+ * head reaches, and nothing outside the head radius. */
+function tslotBand(
+  profile: ToolProfile,
+  p0: { x: number; y: number; z: number },
+  dx: number, dy: number, dz: number, dd: number,
+  cx: number, cy: number,
+): [number, number] | null {
+  const headR = profile.headRadiusMm!;
+  const hb = profile.headBottomMm!;
+  const ht = profile.headTopMm!;
+  const ux = cx - p0.x;
+  const uy = cy - p0.y;
+  if (dd < 1e-18) {
+    // Vertical (or stationary) move: one disc at the XY.
+    const zMin = Math.min(p0.z, p0.z + dz);
+    const d2 = ux * ux + uy * uy;
+    if (d2 > headR * headR) return null;
+    return [zMin + hb, zMin + ht];
+  }
+  const headIv = toolInterval(ux, uy, dx, dy, dd, headR * headR);
+  if (!headIv) return null;
+  const zAt = (t: number) => p0.z + dz * t;
+  const zLoHead = Math.min(zAt(headIv[0]), zAt(headIv[1]));
+  const zHiHead = Math.max(zAt(headIv[0]), zAt(headIv[1]));
+  return [zLoHead + hb, zHiHead + ht];
+}
+
+/** Apply a top-side non-reentrant cut (height c) to one column's
+ * intervals: every live interval's hi becomes min(hi, c). Returns
+ * true when any interval changed. */
+function applyTopCut(
+  chunk: ChunkPlanes,
+  localCol: number,
+  cut: number,
+  grid: SimGrid,
+  gridCol: number,
+  chunkIdx: number,
+  rec?: IntervalRecorder | null,
+): boolean {
+  let changed = false;
+  if (chunk.tier === 0) {
+    const hi = chunk.planes[0][localCol];
+    if (cut < hi) {
+      recordIntervalWrite(rec, chunkIdx, localCol, 1, gridCol, hi);
+      chunk.planes[0][localCol] = cut;
+      changed = true;
+    }
+    return changed;
+  }
+  for (let s = 0; s < chunk.depth; s++) {
+    const hi = chunk.planes[2 * s + 1][localCol];
+    if (cut < hi) {
+      recordIntervalWrite(rec, chunkIdx, localCol, 2 * s + 1, gridCol, hi);
+      chunk.planes[2 * s + 1][localCol] = cut;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+/** Apply a bottom-side non-reentrant cut (flipped cut height c')
+ * to one column's intervals: the flipped top cut lowers the
+ * flipped hi, which raises the bottommost live interval's lo to
+ * max(lo, topMm − c'). Returns true when the interval changed. */
+function applyBottomCut(
+  chunk: ChunkPlanes,
+  localCol: number,
+  flippedCut: number,
+  grid: SimGrid,
+  gridCol: number,
+  chunkIdx: number,
+  rec?: IntervalRecorder | null,
+): boolean {
+  // The flipped cut lowers the flipped hi; clamped at the flipped
+  // stock bottom (0), so a through-plunge (flipped cut < 0) empties
+  // the interval instead of inverting it: newLo ≤ topMm always.
+  const newLo = Math.min(grid.topMm, grid.topMm - flippedCut);
+  for (let s = 0; s < chunk.depth; s++) {
+    const lo = chunk.planes[2 * s][localCol];
+    const hi = chunk.planes[2 * s + 1][localCol];
+    if (lo > hi) continue; // empty slot
+    if (newLo > lo) {
+      recordIntervalWrite(rec, chunkIdx, localCol, 2 * s, gridCol, lo);
+      chunk.planes[2 * s][localCol] = newLo;
+      return true;
+    }
+    return false; // only the bottommost live interval
+  }
+  return false;
+}
+
+/** Apply a T-slot band [cLo, cHi] to one column's intervals
+ * (§4.6 step 2): the band's intersection is removed from each
+ * live interval — the lower piece stays in the slot, the upper
+ * piece moves to the next empty slot above it. A piece is kept
+ * only when it has positive thickness (a zero-thickness piece
+ * carries no material). Returns false when a kept upper piece
+ * finds no empty slot (the caller promotes the chunk and retries). */
+function applyBand(
+  chunk: ChunkPlanes,
+  localCol: number,
+  cLo: number,
+  cHi: number,
+  grid: SimGrid,
+  gridCol: number,
+  chunkIdx: number,
+  rec?: IntervalRecorder | null,
+): boolean {
+  for (let s = 0; s < chunk.depth; s++) {
+    const lo = chunk.planes[2 * s][localCol];
+    const hi = chunk.planes[2 * s + 1][localCol];
+    if (lo > hi) continue; // empty slot
+    if (cHi <= lo || cLo >= hi) continue; // band misses this interval
+    const lowerHi = Math.min(hi, cLo);
+    const upperLo = Math.max(lo, cHi);
+    const lowerKept = lo < lowerHi;
+    const upperKept = upperLo < hi;
+    if (!lowerKept && !upperKept) {
+      // The band swallows the whole interval.
+      recordIntervalWrite(rec, chunkIdx, localCol, 2 * s, gridCol, lo);
+      recordIntervalWrite(rec, chunkIdx, localCol, 2 * s + 1, gridCol, hi);
+      chunk.planes[2 * s][localCol] = grid.topMm;
+      chunk.planes[2 * s + 1][localCol] = 0;
+      continue;
+    }
+    if (upperKept) {
+      // The upper piece needs an empty slot above s (slots are in
+      // Z order — the piece belongs above the lower piece).
+      let e = -1;
+      for (let k = s + 1; k < chunk.depth; k++) {
+        if (chunk.planes[2 * k][localCol] > chunk.planes[2 * k + 1][localCol]) { e = k; break; }
+      }
+      if (e < 0) return false;
+      recordIntervalWrite(rec, chunkIdx, localCol, 2 * e, gridCol, chunk.planes[2 * e][localCol]);
+      recordIntervalWrite(rec, chunkIdx, localCol, 2 * e + 1, gridCol, chunk.planes[2 * e + 1][localCol]);
+      chunk.planes[2 * e][localCol] = upperLo;
+      chunk.planes[2 * e + 1][localCol] = hi;
+    }
+    if (lowerKept) {
+      if (lowerHi < hi) {
+        recordIntervalWrite(rec, chunkIdx, localCol, 2 * s + 1, gridCol, hi);
+        chunk.planes[2 * s + 1][localCol] = lowerHi;
+      }
+    } else {
+      // No lower piece: the slot becomes empty.
+      recordIntervalWrite(rec, chunkIdx, localCol, 2 * s, gridCol, lo);
+      recordIntervalWrite(rec, chunkIdx, localCol, 2 * s + 1, gridCol, hi);
+      chunk.planes[2 * s][localCol] = grid.topMm;
+      chunk.planes[2 * s + 1][localCol] = 0;
+    }
+  }
+  return true;
+}
+
+/** Sweep one straight segment across an interval grid. The cut
+ * math is the heightfield sweep's (same branches, same envelope);
+ * the write is interval application with lazy promotion (§5.4).
+ * Returns the number of columns changed. */
+function sweepSegmentIntervals(
+  grid: SimGrid,
+  p0: { x: number; y: number; z: number },
+  p1: { x: number; y: number; z: number },
+  profile: ToolProfile,
+  side: CutSide,
+  rec?: IntervalRecorder | null,
+): number {
+  const R = profile.radiusMm;
+  const rSq = R * R;
+  const reentrant = isReentrant(profile);
+  // The envelope's lowest point is the tip Z on the centreline
+  // (h(0) = 0 for every profile). For a top cut, if even that is
+  // at or above the stock top, the segment cannot cut anything.
+  // (A bottom cut's flipped tip is topMm − zLo; the same test in
+  // the flipped frame is zLo ≤ 0 — a bottom cut below the stock
+  // bottom cannot cut anything either.)
+  const zLo = Math.min(p0.z, p1.z);
+  const zHi = Math.max(p0.z, p1.z);
+  // A segment entirely above the stock cuts nothing in either
+  // frame (a rapid in free space); a bottom segment entirely
+  // below the stock likewise (a rapid under the stock).
+  if (zLo >= grid.topMm) return 0;
+  if (side === "bottom" && zHi <= 0) return 0;
+  const { nx, ny, pitchMm: pitch, x0, y0 } = grid;
+  const dx = p1.x - p0.x;
+  const dy = p1.y - p0.y;
+  const dz = p1.z - p0.z;
+  const dd = dx * dx + dy * dy;
+  const colOf = (v: number, origin: number) => Math.floor((v - origin) / pitch - 0.5);
+  let i0 = colOf(Math.min(p0.x, p1.x) - R, x0);
+  let i1 = colOf(Math.max(p0.x, p1.x) + R, x0);
+  let j0 = colOf(Math.min(p0.y, p1.y) - R, y0);
+  let j1 = colOf(Math.max(p0.y, p1.y) + R, y0);
+  if (i1 < 0 || i0 >= nx || j1 < 0 || j0 >= ny) return 0;
+  i0 = Math.max(0, i0); i1 = Math.min(nx - 1, i1);
+  j0 = Math.max(0, j0); j1 = Math.min(ny - 1, j1);
+  // The tier this segment needs in any chunk it touches.
+  const needTier = Math.max(reentrant ? 2 : 0, side === "bottom" ? 1 : 0);
+  let changed = 0;
+  const applyColumn = (i: number, j: number, cx: number, cy: number): void => {
+    const { cx: ccx, cy: ccy, localCol } = chunkOfColumn(grid, i, j);
+    const chunkIdx = chunkIndex(grid, ccx, ccy);
+    let chunk = grid.chunks[chunkIdx];
+    if (!chunk) {
+      chunk = allocateChunk(grid, ccx, ccy, Math.max(0, needTier) as 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8);
+    } else if (chunk.tier < needTier) {
+      chunk = promoteChunk(grid, ccx, ccy, needTier as 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8);
+    }
+    const gridCol = j * nx + i;
+    if (reentrant) {
+      const band = tslotBand(profile, p0, dx, dy, dz, dd, cx, cy);
+      if (!band) return;
+      // A split that finds no empty slot promotes the chunk and
+      // retries (lazy promotion, §5.4 — never a silent truncation).
+      if (!applyBand(chunk, localCol, band[0], band[1], grid, gridCol, chunkIdx, rec)) {
+        if (chunk.tier >= MAX_INTERVALS) {
+          throw new SimIntervalsExceededError(chunkIdx, chunk.tier + 1);
+        }
+        chunk = promoteChunk(grid, ccx, ccy, (chunk.tier + 1) as 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8);
+        if (!applyBand(chunk, localCol, band[0], band[1], grid, gridCol, chunkIdx, rec)) {
+          throw new SimIntervalsExceededError(chunkIdx, chunk.tier + 1);
+        }
+      }
+      changed++;
+      return;
+    }
+    if (side === "top") {
+      const cut = cutHeightForColumn(profile, p0, p1, dx, dy, dz, dd, cx, cy);
+      if (cut === null) return;
+      if (applyTopCut(chunk, localCol, cut, grid, gridCol, chunkIdx, rec)) changed++;
+    } else {
+      // Bottom side: flip the segment into the flipped frame and
+      // run the identical Tier 0 math on the flipped plane.
+      // NOTE (F2): flattenToolpaths anchors the first move of a job
+      // at clearanceZ ABOVE the stock, and chains every later move
+      // from the previous op's end — so a bottom-side op that
+      // starts the job (or follows a top-side op) transits through
+      // the stock and is simulated here as the gouge it is. The F2
+      // generator must anchor bottom ops below the stock (a
+      // separate setup after the part flip); the sim does not
+      // paper over the transit.
+      const fp0 = { x: p0.x, y: p0.y, z: grid.topMm - p0.z };
+      const fp1 = { x: p1.x, y: p1.y, z: grid.topMm - p1.z };
+      const cut = cutHeightForColumn(profile, fp0, fp1, dx, dy, -dz, dd, cx, cy);
+      if (cut === null) return;
+      if (applyBottomCut(chunk, localCol, cut, grid, gridCol, chunkIdx, rec)) changed++;
+    }
+  };
+  if (dd < 1e-18) {
+    // Vertical (or stationary) move: one disc at the XY.
+    for (let j = j0; j <= j1; j++) {
+      const cy = y0 + (j + 0.5) * pitch;
+      const ddy = cy - p0.y;
+      for (let i = i0; i <= i1; i++) {
+        const cx = x0 + (i + 0.5) * pitch;
+        const ddx = cx - p0.x;
+        if (ddx * ddx + ddy * ddy > rSq) continue;
+        applyColumn(i, j, cx, cy);
+      }
+    }
+    return changed;
+  }
+  // General / fast paths share the column loop; the cut height is
+  // per-column (the fast path's membership-only test is the
+  // general path with a flat level segment — the oracle keeps the
+  // same three branches as sweepSegment for bit-agreement with the
+  // heightfield oracle on Tier 0).
+  for (let j = j0; j <= j1; j++) {
+    const cy = y0 + (j + 0.5) * pitch;
+    for (let i = i0; i <= i1; i++) {
+      const cx = x0 + (i + 0.5) * pitch;
+      applyColumn(i, j, cx, cy);
+    }
+  }
+  return changed;
+}
+
+/** The cut height for one column under one segment, or null when
+ * the column is outside the tool. The heightfield sweep's math
+ * (vertical disc / flat level fast path / general tool-interval +
+ * envelope-min), factored out so the interval oracle shares it. */
+function cutHeightForColumn(
+  profile: ToolProfile,
+  p0: { x: number; y: number; z: number },
+  p1: { x: number; y: number; z: number },
+  dx: number, dy: number, dz: number, dd: number,
+  cx: number, cy: number,
+): number | null {
+  const R = profile.radiusMm;
+  const rSq = R * R;
+  const ux = cx - p0.x;
+  const uy = cy - p0.y;
+  if (dd < 1e-18) {
+    const d2 = ux * ux + uy * uy;
+    if (d2 > rSq) return null;
+    const zMin = Math.min(p0.z, p1.z);
+    return profile.kind === "flat" ? zMin : zMin + profile.heightAt(Math.sqrt(d2));
+  }
+  if (profile.kind === "flat" && dz === 0) {
+    const invDd = 1 / dd;
+    let t = (ux * dx + uy * dy) * invDd;
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    const qx = ux - dx * t;
+    const qy = uy - dy * t;
+    if (qx * qx + qy * qy > rSq) return null;
+    return p0.z;
+  }
+  const iv = toolInterval(ux, uy, dx, dy, dd, rSq);
+  if (!iv) return null;
+  return envelopeMin(profile, iv[0], iv[1], p0, dx, dy, dz, cx, cy);
+}
+
+/** Build an interval grid for a prepared sim (all chunks
+ * unallocated — the pre-pass allocates, §5.1; the oracle
+ * allocates lazily on first touch, §5.4). */
+export function prepareSimGrid(prep: PreparedSim): SimGrid {
+  return createSimGrid(prep.stock, prep.pitch.pitch_mm, prep.pitch.nx, prep.pitch.ny);
+}
+
+/** Simulate flat moves [startMove, endMove) into an interval grid
+ * (cut order) — the interval oracle's range driver, mirroring
+ * simulateRange (same arc sampling, same cancellation cadence).
+ * Returns the run stats. */
+export function simulateRangeIntervals(
+  grid: SimGrid,
+  flat: FlatToolpaths,
+  tools: Map<string, ToolProfile>,
+  startMove: number,
+  endMove: number,
+  recorder?: IntervalRecorder | null,
+  signal?: AbortSignal | null,
+): SimStats {
+  const stats: SimStats = { movesSimulated: 0, loweredWrites: 0 };
+  const end = Math.max(startMove, Math.min(endMove, flat.moves.length));
+  for (let mi = Math.max(0, startMove); mi < end; mi++) {
+    if ((mi & 1023) === 0) throwIfCancelled(signal);
+    const m: FlatMove = flat.moves[mi];
+    const op = flat.operations[m.opIndex];
+    const tool = tools.get(op.toolId);
+    if (!tool) {
+      throw new Error(`tool ${op.toolId} is used by the toolpaths but has no resolved profile`);
+    }
+    const side: CutSide = op.side === "bottom" ? "bottom" : "top";
+    let stepDeg = 2;
+    if (m.t === "arc" && m.radius != null && m.radius > 0) {
+      stepDeg = arcStepDeg(m.radius, grid.pitchMm);
+    }
+    const pts = sampleMove(m, stepDeg);
+    for (let k = 0; k + 1 < pts.length; k++) {
+      stats.loweredWrites += sweepSegmentIntervals(grid, pts[k], pts[k + 1], tool, side, recorder);
+    }
+    stats.movesSimulated++;
+  }
+  return stats;
+}
+
+/** Simulate every move of a prepared job into an interval grid. */
+export function simulateAllIntervals(prep: PreparedSim, grid?: SimGrid): { grid: SimGrid; stats: SimStats } {
+  const g = grid ?? prepareSimGrid(prep);
+  const stats = simulateRangeIntervals(g, prep.flat, prep.tools, 0, prep.flat.moves.length);
+  return { grid: g, stats };
+}
+
 // ---------------------------------------------------------------- run
 
 export type PreparedSim = {

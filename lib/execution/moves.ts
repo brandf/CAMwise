@@ -59,6 +59,11 @@ export type OperationIn = {
   spindle_rpm: number;
   pass: { kind: string; stepdown_index: number | null };
   moves: MoveIn[];
+  /** Which side of the stock this operation cuts (V4.20 §5.2: the
+   * move's tool/side metadata — the kernel detects a residual tier
+   * need from it). Absent = "top" (all V3.1/V4.11 jobs are
+   * top-side; F2's generator sets "bottom" for flipped ops). */
+  side?: "top" | "bottom";
 };
 export type ToolpathsIn = {
   version: number;
@@ -100,6 +105,10 @@ export type OpMeta = {
   startMove: number;
   endMove: number;
   color: string;
+  /** Which side of the stock this operation cuts ("top" default —
+   * see OperationIn.side). The sim's tier seeding + bail detection
+   * read it from here (the packed segment's side field). */
+  side: "top" | "bottom";
 };
 export type FlatToolpaths = {
   moves: FlatMove[];
@@ -191,6 +200,7 @@ export function flattenToolpaths(tp: ToolpathsIn): FlatToolpaths {
       startMove,
       endMove: startMove,
       color: colorFor(op.operation, op.tool_id),
+      side: op.side === "bottom" ? "bottom" : "top",
     });
     for (const m of op.moves) {
       const end: Pt3 = { x: m.x, y: m.y, z: m.z };
