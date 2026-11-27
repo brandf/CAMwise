@@ -1,12 +1,14 @@
 // app/subprocess.ts — the child-process runner (V4.7).
 //
-// The CLI delegates the stages that are not yet ported into
-// the library (toolpaths, gcode, sim, geometry, validate-job,
-// guides, build-view3d, cuttime) to the existing scripts,
-// exactly the way the Python CLI delegates to child processes
-// (mldxf.py run_child / run_json_child). V4.10 owns replacing
-// these delegations with in-library calls; until then the
-// delegation table in commands.ts is the contract.
+// The CLI still delegates the stages that are not yet ported
+// into the library to child processes, exactly the way the
+// Python CLI delegates to child processes (mldxf.py run_child
+// / run_json_child): the guides script (mldxf_guides.py, venv
+// python — Python, not TS) and the view3d bundler
+// (ts/view3d/build.ts, Bun). The TS execution engines
+// (toolpaths, gcode, sim, geometry, validate-job, cuttime)
+// stopped spawning in V4.10 — the CLI calls their envelope
+// functions in lib/execution/ directly (commands.ts).
 //
 // Rules, mirroring the Python CLI:
 // - The child's stdout/stderr stream to the parent's stderr

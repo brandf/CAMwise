@@ -104,27 +104,14 @@ function maxPartZTop(job: Record<string, unknown>): number | null {
   return null;
 }
 
-export function main(): void {
-  const argv = process.argv.slice(2);
-  const jsonMode = argv.includes("--json");
-  void jsonMode;
-  const verifyMode = argv.includes("--verify");
-  const rest = argv.filter((a) => a !== "--json" && a !== "--verify");
-  const postIdx = rest.indexOf("--post");
-  let postId: string | null = null;
-  if (postIdx >= 0) {
-    postId = rest[postIdx + 1] ?? null;
-    rest.splice(postIdx, 2);
-  }
-  const jobDir = rest[0];
-  if (!jobDir || !postId) {
-    console.log(JSON.stringify({
-      ok: false, error: "usage_error",
-      message: "usage: bun ts/gcode.ts <job-dir> --post <post-id> [--verify] [--json]",
-    }));
-    process.exit(1);
-  }
-
+/** Post (or re-verify) a job's G-code, in-process. Returns
+ * the CLI envelope for either branch: {ok:true, ...} on a posted
+ * + verified file, the {ok:false, error, message, ...} envelope
+ * otherwise (gcode_unverified / gcode_sha_mismatch /
+ * gcode_not_posted / gcode_file_missing are returned, not
+ * thrown — the caller records the entry first, then fails).
+ * main() prints it; the CLI calls it directly. */
+export function gcodeEnvelope(jobDir: string, postId: string, verifyMode: boolean): Record<string, unknown> {
   try {
     let raw: string;
     try {
@@ -190,12 +177,11 @@ export function main(): void {
         (e) => isObj(e) && e.post_id === post.id,
       ) as Record<string, unknown> | undefined;
       if (!recorded || typeof recorded.file !== "string" || !recorded.file) {
-        console.log(JSON.stringify({
+        return {
           ok: false, error: "gcode_not_posted",
           message: `no G-code entry for post ${post.id} in ${jobDir} — post it first (\`mldxf gcode --post ${post.id}\`)`,
           gcode: null,
-        }));
-        process.exit(1);
+        };
       }
       const absFile = resolve(jobDir, recorded.file as string);
       const absDir = resolve(jobDir);
@@ -203,17 +189,16 @@ export function main(): void {
         fail("job_invalid", `recorded G-code file ${JSON.stringify(recorded.file)} escapes the job dir — not a verifiable entry`);
       }
       if (!existsSync(absFile)) {
-        console.log(JSON.stringify({
+        return {
           ok: false, error: "gcode_file_missing",
           message: `recorded G-code file ${recorded.file} (post ${post.id}) is missing from the job dir — the verified stamp cannot stand for a file that is not there`,
           gcode: { ...recorded, verified: false },
-        }));
-        process.exit(1);
+        };
       }
       const text = readFileSync(absFile, "utf-8");
       const actualSha = createHash("sha256").update(text, "utf-8").digest("hex");
       if (typeof recorded.sha256 === "string" && recorded.sha256 !== actualSha) {
-        console.log(JSON.stringify({
+        return {
           ok: false, error: "gcode_sha_mismatch",
           message:
             `recorded G-code file ${recorded.file} (post ${post.id}) no longer matches its entry: ` +
@@ -221,8 +206,7 @@ export function main(): void {
             `the file was changed after it was verified; it is not the verified file`,
           gcode: { ...recorded, verified: false },
           sha256: actualSha,
-        }));
-        process.exit(1);
+        };
       }
       const parsed = parseGcode(text, { stockTopMm: jobIn.stockTopMm, zZero: jobIn.zZero, toolByNumber });
       const roundtrip = roundTripVerify(job!, parsed);
@@ -233,7 +217,7 @@ export function main(): void {
         verified: roundtrip.verified,
       };
       if (!roundtrip.verified) {
-        console.log(JSON.stringify({
+        return {
           ok: false, error: "gcode_unverified",
           message:
             `recorded G-code through ${post.id} does NOT round-trip against the current toolpaths: ` +
@@ -243,10 +227,9 @@ export function main(): void {
           gcode: entry,
           roundtrip,
           sha256: actualSha,
-        }));
-        process.exit(1);
+        };
       }
-      console.log(JSON.stringify({
+      return {
         ok: true,
         post_id: post.id,
         file: entry.file,
@@ -254,8 +237,7 @@ export function main(): void {
         verified: true,
         gcode: entry,
         roundtrip,
-      }));
-      process.exit(0);
+      };
     }
 
     const posted = postJob(jobIn, post);
@@ -277,7 +259,7 @@ export function main(): void {
       verified: roundtrip.verified,
     };
     if (!roundtrip.verified) {
-      console.log(JSON.stringify({
+      return {
         ok: false, error: "gcode_unverified",
         message:
           `posted G-code through ${post.id} does NOT round-trip: ` +
@@ -287,10 +269,9 @@ export function main(): void {
         gcode: entry,
         roundtrip,
         posted: { lines: posted.lines, moves: posted.moves, tools: posted.tools },
-      }));
-      process.exit(1);
+      };
     }
-    console.log(JSON.stringify({
+    return {
       ok: true,
       post_id: post.id,
       file: relFile,
@@ -299,22 +280,46 @@ export function main(): void {
       gcode: entry,
       roundtrip,
       posted: { lines: posted.lines, moves: posted.moves, tools: posted.tools },
-    }));
-    process.exit(0);
+    };
   } catch (e: any) {
     if (e instanceof PostError || e instanceof GcodeParseError || e instanceof NamedError) {
       const code = e.code;
-      console.log(JSON.stringify({
+      return {
         ok: false, error: code, message: e.message,
-      }));
-      process.exit(code === "internal_error" ? 2 : 1);
+      };
     }
-    console.log(JSON.stringify({
+    return {
       ok: false, error: "internal_error",
       message: `gcode failed: ${e?.message ?? e}`,
-    }));
-    process.exit(2);
+    };
   }
+}
+
+
+export function main(): void {
+  const argv = process.argv.slice(2);
+  const jsonMode = argv.includes("--json");
+  void jsonMode;
+  const verifyMode = argv.includes("--verify");
+  const rest = argv.filter((a) => a !== "--json" && a !== "--verify");
+  const postIdx = rest.indexOf("--post");
+  let postId: string | null = null;
+  if (postIdx >= 0) {
+    postId = rest[postIdx + 1] ?? null;
+    rest.splice(postIdx, 2);
+  }
+  const jobDir = rest[0];
+  if (!jobDir || !postId) {
+    console.log(JSON.stringify({
+      ok: false, error: "usage_error",
+      message: "usage: bun ts/gcode.ts <job-dir> --post <post-id> [--verify] [--json]",
+    }));
+    process.exit(1);
+  }
+
+  const body = gcodeEnvelope(jobDir, postId, verifyMode);
+  console.log(JSON.stringify(body));
+  process.exit(body.ok === true ? 0 : body.error === "internal_error" ? 2 : 1);
 }
 
 if (import.meta.main) main();

@@ -44,24 +44,25 @@ function fail(code: string, message: string): never {
   process.exit(1);
 }
 
-export function main(): void {
-  const argv = process.argv.slice(2);
-  const jobDir = argv.find((a) => !a.startsWith("-"));
-  if (!jobDir) fail("usage_error", "usage: bun ts/cuttime.ts <job-dir> [--json] [--per-layer]");
-  const perLayer = argv.includes("--per-layer");
+/** Recompute the derived motion fields for a job dir, in-process.
+ * Returns the CLI envelope: {ok:true, motion_time_s, ...} on
+ * success, the {ok:false, error, message} envelope on a named
+ * failure. main() prints it; assemble.ts (refreshToolpathsMotion)
+ * calls it directly. */
+export function cuttimeEnvelope(jobDir: string, perLayer = false): Record<string, unknown> {
   let job: Record<string, unknown>;
   try {
     job = JSON.parse(readFileSync(join(jobDir, "job.json"), "utf-8")) as Record<string, unknown>;
   } catch {
-    fail("job_invalid", `no job.json in ${jobDir} — not a v2/v3 job dir`);
+    return { ok: false, error: "job_invalid", message: `no job.json in ${jobDir} — not a v2/v3 job dir` };
   }
   const tp = job.toolpaths as ToolpathsIn | undefined;
-  if (!tp) fail("toolpaths_unavailable", `${jobDir} has no toolpaths — run \`mldxf toolpaths\` first`);
+  if (!tp) return { ok: false, error: "toolpaths_unavailable", message: `${jobDir} has no toolpaths — run \`mldxf toolpaths\` first` };
   let flat;
   try {
     flat = flattenToolpaths(tp);
   } catch (e) {
-    fail("toolpaths_invalid", `cannot flatten ${jobDir} toolpaths: ${(e as Error).message}`);
+    return { ok: false, error: "toolpaths_invalid", message: `cannot flatten ${jobDir} toolpaths: ${(e as Error).message}` };
   }
   const s = summarizeMotion(flat);
   const out: Record<string, unknown> = {
@@ -91,7 +92,17 @@ export function main(): void {
       };
     });
   }
-  console.log(JSON.stringify(out));
+  return out;
+}
+
+export function main(): void {
+  const argv = process.argv.slice(2);
+  const jobDir = argv.find((a) => !a.startsWith("-"));
+  if (!jobDir) fail("usage_error", "usage: bun ts/cuttime.ts <job-dir> [--json] [--per-layer]");
+  const perLayer = argv.includes("--per-layer");
+  const body = cuttimeEnvelope(jobDir, perLayer);
+  console.log(JSON.stringify(body));
+  process.exit(body.ok === true ? 0 : 1);
 }
 
 if (import.meta.main) main();

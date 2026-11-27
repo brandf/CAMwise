@@ -400,14 +400,16 @@ type LayerResult = {
   note: string | null;
 };
 
-export function main(): void {
-  const argv = process.argv.slice(2);
-  const jobDirArg = argv.find((a: string) => !a.startsWith("-"));
-  if (!jobDirArg) {
-    console.log(JSON.stringify({ ok: false, error: "usage_error", message: "usage: bun ts/sim_verify.ts <job-dir>" }));
-    process.exit(1);
-  }
-  const jobDir = jobDirArg;
+/** Verify a job's sim against the intended geometry,
+ * in-process. Returns the CLI envelope: the verdict object
+ * ({ok:true/false, error: null/"sim_mismatch", message, sim,
+ * timing, seek, layers, global, counts}) — ok is the sim
+ * verdict, not just success. On a named failure or an
+ * internal error it returns the {ok:false, error, message}
+ * envelope instead. On PASS it writes the delta log
+ * (sim/delta.bin) into the job dir, as the subprocess did.
+ * main() prints it; the CLI calls it directly. */
+export function simVerifyEnvelope(jobDir: string): Record<string, unknown> {
   try {
     const loaded = loadJobGeometry(jobDir);
     const job = loaded.job;
@@ -931,7 +933,7 @@ export function main(): void {
       coarse_reason: prep.pitch.coarse_reason,
       checkpoints,
     };
-    console.log(JSON.stringify({
+    return {
       ok,
       error: ok ? null : "sim_mismatch",
       message: ok
@@ -977,17 +979,26 @@ export function main(): void {
         worst_gouge_mm: r3(worstGouge),
       },
       counts: { probes: totalProbes, failed_probes: totalFailed },
-    }));
-    process.exit(ok ? 0 : 1);
+    };
   } catch (e) {
     if (e instanceof NamedError) {
-      console.log(JSON.stringify({ ok: false, error: e.code, message: e.message }));
-      process.exit(1);
+      return { ok: false, error: e.code, message: e.message };
     }
     const err = e as Error;
-    console.log(JSON.stringify({ ok: false, error: "internal_error", message: `${err?.name ?? "Error"}: ${err?.message ?? String(e)}` }));
-    process.exit(2);
+    return { ok: false, error: "internal_error", message: `${err?.name ?? "Error"}: ${err?.message ?? String(e)}` };
   }
+}
+
+export function main(): void {
+  const argv = process.argv.slice(2);
+  const jobDirArg = argv.find((a: string) => !a.startsWith("-"));
+  if (!jobDirArg) {
+    console.log(JSON.stringify({ ok: false, error: "usage_error", message: "usage: bun ts/sim_verify.ts <job-dir>" }));
+    process.exit(1);
+  }
+  const body = simVerifyEnvelope(jobDirArg);
+  console.log(JSON.stringify(body));
+  process.exit(body.ok === true ? 0 : body.error === "internal_error" ? 2 : 1);
 }
 
 if (import.meta.main) main();

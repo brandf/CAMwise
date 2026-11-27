@@ -1373,14 +1373,13 @@ function boreDiscCleared(
 }
 
 // ---------------------------------------------------------------- main
-export function main(): void {
-  const argv = process.argv.slice(2);
-  const jobDirArg = argv.find((a: string) => !a.startsWith("-"));
-  if (!jobDirArg) {
-    console.log(JSON.stringify({ ok: false, error: "usage_error", message: "usage: bun ts/toolpaths.ts <job-dir>" }));
-    process.exit(1);
-  }
-  const jobDir = jobDirArg;
+/** Generate the toolpaths for a job dir, in-process. Returns
+ * the CLI envelope: {ok:true, toolpaths, stats} on success, the
+ * {ok:false, error, message} envelope on a named failure or an
+ * internal error. main() prints it; the CLI calls it directly.
+ * The per-operation progress lines still go to stderr, as the
+ * subprocess's did. */
+export function toolpathsEnvelope(jobDir: string): Record<string, unknown> {
   try {
     const jobText = (() => {
       try { return readFileSync(join(jobDir, "job.json"), "utf-8"); }
@@ -1517,15 +1516,26 @@ export function main(): void {
       motion_by_tool: r1map(motion.byTool),
       motion_by_operation: r1map(motion.byOperation),
     };
-    console.log(JSON.stringify({ ok: true, toolpaths: sectionWithMotion, stats }));
+    return { ok: true, toolpaths: sectionWithMotion, stats };
   } catch (e) {
     if (isNamed(e)) {
-      console.log(JSON.stringify({ ok: false, error: e.code, message: e.message }));
-      process.exit(1);
+      return { ok: false, error: e.code, message: e.message };
     }
     const err = e as Error;
-    console.log(JSON.stringify({ ok: false, error: "internal_error", message: `${err?.name ?? "Error"}: ${err?.message ?? String(e)}` }));
-    process.exit(2);
+    return { ok: false, error: "internal_error", message: `${err?.name ?? "Error"}: ${err?.message ?? String(e)}` };
   }
 }
+
+export function main(): void {
+  const argv = process.argv.slice(2);
+  const jobDirArg = argv.find((a: string) => !a.startsWith("-"));
+  if (!jobDirArg) {
+    console.log(JSON.stringify({ ok: false, error: "usage_error", message: "usage: bun ts/toolpaths.ts <job-dir>" }));
+    process.exit(1);
+  }
+  const body = toolpathsEnvelope(jobDirArg);
+  console.log(JSON.stringify(body));
+  process.exit(body.ok === true ? 0 : body.error === "internal_error" ? 2 : 1);
+}
+
 if (import.meta.main) main();

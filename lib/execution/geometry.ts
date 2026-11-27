@@ -211,15 +211,14 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
 }
 
 // ---------------------------------------------------------------- main
-export function main(): void {
-  const argv = process.argv.slice(2);
-  const jobDirArg = argv.find((a: string) => !a.startsWith("-"));
-  if (!jobDirArg) {
-    console.log(JSON.stringify({ ok: false, error: "usage_error", message: "usage: bun ts/geometry.ts <job-dir>" }));
-    process.exit(1);
-  }
+/** Load a job's geometry (DXF loops per layer), in-process.
+ * Returns the CLI envelope: {ok:true, job_id, dxf, layers,
+ * bounds} on success, the {ok:false, error, message} envelope
+ * on a named failure or an internal error. main() prints it;
+ * the CLI calls it directly. */
+export function geometryEnvelope(jobDir: string): Record<string, unknown> {
   try {
-    const loaded = loadJobGeometry(jobDirArg);
+    const loaded = loadJobGeometry(jobDir);
     const outLayers = loaded.layers.map((l) => ({
       layer: l.layer,
       operation: l.operation,
@@ -233,22 +232,32 @@ export function main(): void {
       }),
       loop_count: l.loops.length,
     }));
-    console.log(JSON.stringify({
+    return {
       ok: true,
       job_id: loaded.job_id,
       dxf: loaded.dxf,
       layers: outLayers,
       bounds: loaded.bounds,
-    }));
+    };
   } catch (e) {
     if (isNamed(e)) {
-      console.log(JSON.stringify({ ok: false, error: e.code, message: e.message }));
-      process.exit(1);
+      return { ok: false, error: e.code, message: e.message };
     }
     const err = e as Error;
-    console.log(JSON.stringify({ ok: false, error: "internal_error", message: `${err?.name ?? "Error"}: ${err?.message ?? String(e)}` }));
-    process.exit(2);
+    return { ok: false, error: "internal_error", message: `${err?.name ?? "Error"}: ${err?.message ?? String(e)}` };
   }
+}
+
+export function main(): void {
+  const argv = process.argv.slice(2);
+  const jobDirArg = argv.find((a: string) => !a.startsWith("-"));
+  if (!jobDirArg) {
+    console.log(JSON.stringify({ ok: false, error: "usage_error", message: "usage: bun ts/geometry.ts <job-dir>" }));
+    process.exit(1);
+  }
+  const body = geometryEnvelope(jobDirArg);
+  console.log(JSON.stringify(body));
+  process.exit(body.ok === true ? 0 : body.error === "internal_error" ? 2 : 1);
 }
 
 if (import.meta.main) main();

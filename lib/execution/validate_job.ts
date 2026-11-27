@@ -591,7 +591,7 @@ function validateGcode(job: Record<string, unknown>, hasTp: boolean, checks: Che
   checks.push({ name: "job.gcode", ok: true });
 }
 
-function validateJob(job: unknown): { job: Record<string, unknown>; checks: Check[] } {
+export function validateJob(job: unknown): { job: Record<string, unknown>; checks: Check[] } {
   const checks: Check[] = [];
   if (!isObj(job)) {
     checks.push({ name: "job.shape", ok: false, detail: "job.json is not a JSON object" });
@@ -652,6 +652,59 @@ function validateJob(job: unknown): { job: Record<string, unknown>; checks: Chec
   return { job, checks };
 }
 
+/** Validate a job.json file, in-process. Returns the CLI
+ * envelope: {ok:true, job_version, has_toolpaths, checks} when
+ * every check passes, the {ok:false, error, message, checks}
+ * envelope otherwise (job_not_found / job_invalid for an
+ * unreadable or unparseable file). main() prints it; the CLI
+ * and assemble.ts call it directly. */
+export function validateJobEnvelope(jobPath: string): Record<string, unknown> {
+  let raw: string;
+  try {
+    raw = readFileSync(jobPath, "utf-8");
+  } catch {
+    return {
+      ok: false, error: "job_not_found",
+      message: `${jobPath} does not exist — not a v2/v3 job dir (a v1 job has manifest.json only; re-run mldxf plan on the source STEP)`,
+      checks: [],
+    };
+  }
+  let job: unknown;
+  try {
+    job = JSON.parse(raw);
+  } catch (e: any) {
+    return {
+      ok: false, error: "job_invalid",
+      message: `${jobPath} is not valid JSON: ${e?.message ?? e}`,
+      checks: [{ name: "job.parse", ok: false, detail: String(e?.message ?? e) }],
+    };
+  }
+  const { job: jobObj, checks } = validateJob(job);
+  const failed = checks.filter((c) => !c.ok);
+  if (failed.length === 0) {
+    return {
+      ok: true,
+      job_version: jobObj.job_version ?? null,
+      has_toolpaths: jobObj.toolpaths !== undefined && jobObj.toolpaths !== null,
+      checks,
+    };
+  }
+  // The error name is the first failing check's family: a version
+  // mismatch names itself; a toolpaths failure is toolpaths_invalid;
+  // a premature gcode/sim section names itself.
+  let code = "job_invalid";
+  const first = failed[0].name;
+  if (first === "job.toolpaths_present") code = "job_version_mismatch";
+  else if (first.startsWith("toolpaths.")) code = "toolpaths_invalid";
+  else if (first === "job.gcode") code = "gcode_invalid";
+  else if (first === "job.sim") code = "sim_invalid";
+  return {
+    ok: false, error: code,
+    message: failed.map((c) => `${c.name}: ${c.detail ?? "failed"}`).join("; "),
+    checks,
+  };
+}
+
 export function main(): void {
   const argv = process.argv.slice(2);
   const jsonMode = argv.includes("--json");
@@ -665,54 +718,9 @@ export function main(): void {
     console.log(JSON.stringify({ ok: false, error: "usage_error", message: "usage: bun ts/validate_job.ts <job-dir> [--json] | --file <job.json> [--json]" }));
     process.exit(1);
   }
-  let raw: string;
-  try {
-    raw = readFileSync(jobPath, "utf-8");
-  } catch {
-    console.log(JSON.stringify({
-      ok: false, error: "job_not_found",
-      message: `${jobPath} does not exist — not a v2/v3 job dir (a v1 job has manifest.json only; re-run mldxf plan on the source STEP)`,
-      checks: [],
-    }));
-    process.exit(1);
-  }
-  let job: unknown;
-  try {
-    job = JSON.parse(raw);
-  } catch (e: any) {
-    console.log(JSON.stringify({
-      ok: false, error: "job_invalid",
-      message: `${jobPath} is not valid JSON: ${e?.message ?? e}`,
-      checks: [{ name: "job.parse", ok: false, detail: String(e?.message ?? e) }],
-    }));
-    process.exit(1);
-  }
-  const { job: jobObj, checks } = validateJob(job);
-  const failed = checks.filter((c) => !c.ok);
-  if (failed.length === 0) {
-    console.log(JSON.stringify({
-      ok: true,
-      job_version: jobObj.job_version ?? null,
-      has_toolpaths: jobObj.toolpaths !== undefined && jobObj.toolpaths !== null,
-      checks,
-    }));
-    process.exit(0);
-  }
-  // The error name is the first failing check's family: a version
-  // mismatch names itself; a toolpaths failure is toolpaths_invalid;
-  // a premature gcode/sim section names itself.
-  let code = "job_invalid";
-  const first = failed[0].name;
-  if (first === "job.toolpaths_present") code = "job_version_mismatch";
-  else if (first.startsWith("toolpaths.")) code = "toolpaths_invalid";
-  else if (first === "job.gcode") code = "gcode_invalid";
-  else if (first === "job.sim") code = "sim_invalid";
-  console.log(JSON.stringify({
-    ok: false, error: code,
-    message: failed.map((c) => `${c.name}: ${c.detail ?? "failed"}`).join("; "),
-    checks,
-  }));
-  process.exit(1);
+  const body = validateJobEnvelope(jobPath);
+  console.log(JSON.stringify(body));
+  process.exit(body.ok === true ? 0 : body.error === "internal_error" ? 2 : 1);
 }
 
 if (import.meta.main) main();

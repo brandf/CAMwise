@@ -55,9 +55,15 @@ function parseArgs(argv: string[]): { jobDir: string; move: number | null; timeS
   return { jobDir, move, timeS };
 }
 
-export async function main(): Promise<void> {
-  const { jobDir, move, timeS } = parseArgs(process.argv.slice(2));
+/** Seek the sim to a move (or a cut time), in-process.
+ * Returns the CLI envelope: {ok:true, job_id, move, time_s,
+ * total_moves, total_seconds, delta_log, stock, seek} on
+ * success, the {ok:false, error, message} envelope on a named
+ * failure or an internal error. main() prints it; the CLI
+ * calls it directly. */
+export async function simSeekEnvelope(jobDir: string, move: number | null, timeS: number | null): Promise<Record<string, unknown>> {
   try {
+
     const loaded = loadJobGeometry(jobDir);
     const job = loaded.job;
     const tp = job.toolpaths as { stats?: { moves?: unknown } } | undefined;
@@ -82,7 +88,7 @@ export async function main(): Promise<void> {
     const rep = seekTo(data, prep, grid, state, target);
     const st = stockStats(grid);
     const r3 = (n: number) => Math.round(n * 1000) / 1000;
-    console.log(JSON.stringify({
+    return {
       ok: true,
       job_id: loaded.job_id,
       move: rep.targetMove,
@@ -107,17 +113,22 @@ export async function main(): Promise<void> {
         reverted_chunks: rep.revertedChunks,
         seek_ms: r3(rep.seekMs),
       },
-    }));
-    process.exit(0);
+    };
   } catch (e) {
     if (e instanceof NamedError) {
-      console.log(JSON.stringify({ ok: false, error: e.code, message: e.message }));
-      process.exit(1);
+      return { ok: false, error: e.code, message: e.message };
     }
     const err = e as Error;
-    console.log(JSON.stringify({ ok: false, error: "internal_error", message: `${err?.name ?? "Error"}: ${err?.message ?? String(e)}` }));
-    process.exit(2);
+    return { ok: false, error: "internal_error", message: `${err?.name ?? "Error"}: ${err?.message ?? String(e)}` };
   }
+}
+
+
+export async function main(): Promise<void> {
+  const { jobDir, move, timeS } = parseArgs(process.argv.slice(2));
+  const body = await simSeekEnvelope(jobDir, move, timeS);
+  console.log(JSON.stringify(body));
+  process.exit(body.ok === true ? 0 : body.error === "internal_error" ? 2 : 1);
 }
 
 if (import.meta.main) void main();

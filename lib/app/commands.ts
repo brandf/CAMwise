@@ -45,6 +45,14 @@ import {
 } from "../model/index.ts";
 import { CAMWISE_VERSION, pyStrFloat } from "../pipeline/index.ts";
 import {
+  gcodeEnvelope,
+  geometryEnvelope,
+  simSeekEnvelope,
+  simVerifyEnvelope,
+  toolpathsEnvelope,
+  validateJobEnvelope,
+} from "../execution/index.ts";
+import {
   canonicalJsonBytes,
   nowIso,
   publishJobValidated,
@@ -405,135 +413,50 @@ export async function runGuidesSubprocess(
   }
 }
 
-/** The V3.2 job-model validator (ts/validate_job.ts, Bun).
- * Returns the validator's parsed stdout JSON without
- * throwing on ok:false — the callers decide the error name
- * and exit code (validate-job: the body's error or
- * job_invalid, exit 2 only for internal_error; the rerun:
- * the body's error or toolpaths_invalid, always exit 2). */
-export async function runValidateJobSubprocess(
-  jobDir?: string,
-  file?: string,
-): Promise<Record<string, unknown>> {
-  const argv = [bunExecutable(), join(repoRoot(), "ts", "validate_job.ts")];
-  if (file !== undefined) argv.push("--file", file);
-  else argv.push(jobDir ?? "");
-  argv.push("--json");
-  const res = await runChild(argv, { cwd: repoRoot() });
-  let parsed: unknown = null;
-  try {
-    parsed = JSON.parse(res.stdout.trim());
-  } catch {
-    parsed = null;
-  }
-  if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
-    return parsed as Record<string, unknown>;
-  }
+// ---------------------------------------------------------------- in-process execution
+//
+// The execution engines run in-process now (V4.10): the CLI calls
+// the envelope functions in lib/execution/ directly instead of
+// spawning `bun ts/*.ts` children. The envelope object a core
+// returns is exactly what its script used to print on stdout, so
+// the callers below are unchanged apart from dropping the spawn.
+// (The guides delegation below still spawns venv python —
+// mldxf_guides.py is Python, not TS — and the view3d build still
+// spawns Bun; those are not execution engines.)
+
+/** Throw the CamwiseError a failing envelope names — the mapping
+ * the subprocess JSON runner applied to the same envelope
+ * (exit 1, except internal_error at 2). */
+function throwIfNotOk(body: Record<string, unknown>): void {
+  if (body["ok"] === true) return;
+  const name = typeof body["error"] === "string" ? body["error"] : "internal_error";
+  const message =
+    typeof body["message"] === "string" ? body["message"] : "execution failed";
   throw new CamwiseError(
-    "internal_error",
-    `ts/validate_job.ts produced no JSON on stdout (exit ${res.code}): ` +
-      res.stderr.trim().split("\n").slice(-2).join(" | "),
-    2,
+    name as CamwiseError["errorName"],
+    message,
+    name === "internal_error" ? 2 : 1,
   );
 }
 
-async function runGeometrySubprocess(jobDir: string): Promise<Record<string, unknown>> {
-  return runJsonChild([bunExecutable(), join(repoRoot(), "ts", "geometry.ts"), jobDir, "--json"], {
-    cwd: repoRoot(),
-  });
-}
-
-async function runToolpathsSubprocess(jobDir: string): Promise<Record<string, unknown>> {
-  return runJsonChild([bunExecutable(), join(repoRoot(), "ts", "toolpaths.ts"), jobDir, "--json"], {
-    cwd: repoRoot(),
-  });
-}
-
-async function runSimVerifySubprocess(jobDir: string): Promise<Record<string, unknown>> {
-  return runJsonChild([bunExecutable(), join(repoRoot(), "ts", "sim_verify.ts"), jobDir], {
-    cwd: repoRoot(),
-  });
-}
-
-async function runSimSeekSubprocess(
-  jobDir: string,
-  move: number | null,
-  timeS: number | null,
-): Promise<Record<string, unknown>> {
-  const argv = [bunExecutable(), join(repoRoot(), "ts", "sim_seek_cli.ts"), jobDir];
-  if (move !== null && move !== undefined) argv.push("--move", String(move));
-  else argv.push("--time", String(timeS));
-  return runJsonChild(argv, { cwd: repoRoot() });
-}
-
-/** The V3.6 G-code exporter (ts/gcode.ts, Bun). The
- * gcode_unverified body is RETURNED, not failed, so the
- * caller can record the unverified entry first and fail
- * only after publishing it. */
-async function runGcodeSubprocess(
-  jobDir: string,
-  postId: string,
-): Promise<Record<string, unknown>> {
-  const res = await runChild(
-    [bunExecutable(), join(repoRoot(), "ts", "gcode.ts"), jobDir, "--post", postId, "--json"],
-    { cwd: repoRoot() },
-  );
-  return parseGcodeBody(res, "gcode", ["gcode_unverified"]);
-}
-
-/** The V3.8 re-verification driver (ts/gcode.ts --verify).
- * gcode_unverified and gcode_sha_mismatch are returned, not
- * failed, so the caller can sync the recorded stamp first. */
-async function runGcodeVerifySubprocess(
-  jobDir: string,
-  postId: string,
-): Promise<Record<string, unknown>> {
-  const res = await runChild(
-    [
-      bunExecutable(),
-      join(repoRoot(), "ts", "gcode.ts"),
-      jobDir,
-      "--post",
-      postId,
-      "--verify",
-      "--json",
-    ],
-    { cwd: repoRoot() },
-  );
-  return parseGcodeBody(res, "gcode verify", ["gcode_unverified", "gcode_sha_mismatch"]);
-}
-
-function parseGcodeBody(
-  res: { stdout: string; stderr: string; code: number },
+/** The G-code envelope, returned or failed: the gcode_unverified
+ * body is RETURNED, not failed, so the caller can record the
+ * unverified entry first and fail only after publishing it
+ * (the V3.6 rule); the re-verification driver additionally
+ * returns gcode_sha_mismatch so the caller can sync the
+ * recorded stamp first. */
+function gcodeBodyOrThrow(
+  body: Record<string, unknown>,
   what: string,
   allowedErrors: string[],
 ): Record<string, unknown> {
-  let parsed: unknown = null;
-  try {
-    parsed = JSON.parse(res.stdout.trim());
-  } catch {
-    parsed = null;
-  }
-  if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
-    const body = parsed as Record<string, unknown>;
-    if (body["ok"] === true) return body;
-    if (body["ok"] === false) {
-      const name = typeof body["error"] === "string" ? body["error"] : "gcode_failed";
-      if (allowedErrors.includes(name)) return body;
-      throw new CamwiseError(
-        name as CamwiseError["errorName"],
-        typeof body["message"] === "string"
-          ? body["message"]
-          : `${what} failed`,
-        name === "internal_error" ? 2 : 1,
-      );
-    }
-  }
+  if (body["ok"] === true) return body;
+  const name = typeof body["error"] === "string" ? body["error"] : "gcode_failed";
+  if (allowedErrors.includes(name)) return body;
   throw new CamwiseError(
-    "internal_error",
-    `ts/gcode.ts produced no JSON on stdout (exit ${res.code}): ` +
-      res.stderr.trim().split("\n").slice(-2).join(" | "),
-    2,
+    name as CamwiseError["errorName"],
+    typeof body["message"] === "string" ? body["message"] : `${what} failed`,
+    name === "internal_error" ? 2 : 1,
   );
 }
 
@@ -854,7 +777,8 @@ export async function cmdRerun(ctx: CmdCtx, args: Record<string, unknown>): Prom
           // regenerated section to be identical to the old one
           // on the moves (the comparison ignores the derived
           // motion fields).
-          const tpBody = await runToolpathsSubprocess(tmp);
+          const tpBody = toolpathsEnvelope(tmp);
+          throwIfNotOk(tpBody);
           const newToolpaths = (tpBody["toolpaths"] ?? {}) as Obj;
           if (
             toolpathsIdentityBytes(newToolpaths) !==
@@ -873,7 +797,7 @@ export async function cmdRerun(ctx: CmdCtx, args: Record<string, unknown>): Prom
           const blob = canonicalJsonBytes(current);
           writeFileSync(join(tmp, "job.json"), blob);
           writeFileSync(join(tmp, "manifest.json"), blob);
-          const vbody = await runValidateJobSubprocess(tmp);
+          const vbody = validateJobEnvelope(join(tmp, "job.json"));
           if (vbody["ok"] !== true) {
             const name =
               typeof vbody["error"] === "string" ? vbody["error"] : "toolpaths_invalid";
@@ -949,7 +873,8 @@ export async function cmdToolpaths(
   requireJobDir(jobDir);
   const { job: manifest, filename } = loadJobFile(jobDir);
   requireJobV2(manifest, filename, jobDir, "toolpaths_unavailable", "toolpaths");
-  const body = await runToolpathsSubprocess(jobDir);
+  const body = toolpathsEnvelope(jobDir);
+  throwIfNotOk(body);
   const { job } = loadJobFile(jobDir);
   job["toolpaths"] = body["toolpaths"];
   job["job_version"] = 3;
@@ -986,7 +911,7 @@ export async function cmdValidateJob(
 ): Promise<HandlerResult> {
   const jobDir = asStr(args["job_dir"], "job_dir");
   requireJobDir(jobDir);
-  const body = await runValidateJobSubprocess(jobDir);
+  const body = validateJobEnvelope(join(jobDir, "job.json"));
   if (body["ok"] !== true) {
     const name = typeof body["error"] === "string" ? body["error"] : "job_invalid";
     const message =
@@ -1017,7 +942,8 @@ export async function cmdGeometry(
 ): Promise<HandlerResult> {
   const jobDir = asStr(args["job_dir"], "job_dir");
   requireJobDir(jobDir);
-  const body = await runGeometrySubprocess(jobDir);
+  const body = geometryEnvelope(jobDir);
+  throwIfNotOk(body);
   const layers = Array.isArray(body["layers"]) ? (body["layers"] as Obj[]) : [];
   const lines = [`geometry for ${jobDir} (${body["dxf"]}, ${layers.length} layers)`];
   for (const layer of layers) {
@@ -1057,7 +983,11 @@ async function cmdGcodeVerify(
   jobDir: string,
   postId: string,
 ): Promise<HandlerResult> {
-  const body = await runGcodeVerifySubprocess(jobDir, postId);
+  const body = gcodeBodyOrThrow(
+    gcodeEnvelope(jobDir, postId, true),
+    "gcode verify",
+    ["gcode_unverified", "gcode_sha_mismatch"],
+  );
   const entry = isObj(body["gcode"]) ? { ...(body["gcode"] as Obj) } : {};
   const roundtrip = isObj(body["roundtrip"]) ? (body["roundtrip"] as Obj) : {};
   const observed = body["ok"] === true && entry["verified"] === true;
@@ -1136,7 +1066,7 @@ export async function cmdGcode(ctx: CmdCtx, args: Record<string, unknown>): Prom
   }
   const postId = await resolvePostId(manifest, asOptStr(args["post"]), ctx.home);
   if (asBool(args["verify"])) return cmdGcodeVerify(ctx, jobDir, postId);
-  const body = await runGcodeSubprocess(jobDir, postId);
+  const body = gcodeBodyOrThrow(gcodeEnvelope(jobDir, postId, false), "gcode", ["gcode_unverified"]);
   const entry: Obj = isObj(body["gcode"]) ? { ...(body["gcode"] as Obj) } : {};
   entry["generated_at"] = nowIso();
   const roundtrip = isObj(body["roundtrip"]) ? (body["roundtrip"] as Obj) : {};
@@ -1205,7 +1135,8 @@ export async function cmdSim(ctx: CmdCtx, args: Record<string, unknown>): Promis
     }
     const jobDir = asStr(args["job_dir"], "job_dir");
     requireJobDir(jobDir);
-    const body = await runSimSeekSubprocess(jobDir, move, timeS);
+    const body = await simSeekEnvelope(jobDir, move, timeS);
+    throwIfNotOk(body);
     const stock = isObj(body["stock"]) ? (body["stock"] as Obj) : {};
     const seek = isObj(body["seek"]) ? (body["seek"] as Obj) : {};
     const lines = [
@@ -1240,7 +1171,8 @@ export async function cmdSim(ctx: CmdCtx, args: Record<string, unknown>): Promis
       1,
     );
   }
-  const body = await runSimVerifySubprocess(jobDir);
+  const body = simVerifyEnvelope(jobDir);
+  throwIfNotOk(body);
   const { job } = loadJobFile(jobDir);
   job["sim"] = body["sim"];
   await publishJobValidated(jobDir, job, "sim_invalid");

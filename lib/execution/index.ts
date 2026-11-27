@@ -41,6 +41,13 @@ export {
 export type { ExecutionContext, ExecutionStageName } from "./stages.ts";
 export { loadJobGeometry } from "./geometry.ts";
 export type { JobLayerGeometry, LoadedJobGeometry } from "./geometry.ts";
+export { geometryEnvelope } from "./geometry.ts";
+export { toolpathsEnvelope } from "./toolpaths.ts";
+export { cuttimeEnvelope } from "./cuttime.ts";
+export { simVerifyEnvelope } from "./sim_verify.ts";
+export { simSeekEnvelope } from "./sim_seek_cli.ts";
+export { gcodeEnvelope } from "./gcode.ts";
+export { validateJobEnvelope, validateJob } from "./validate_job.ts";
 export {
   fillDisc,
   capsuleRowInterval,

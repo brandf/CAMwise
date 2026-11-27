@@ -85,7 +85,7 @@ import {
   type RunConfig,
   type ToolPlan,
 } from "../model/index.ts";
-import { runChild, runJsonChild, bunExecutable } from "./subprocess.ts";
+import { cuttimeEnvelope, validateJobEnvelope } from "../execution/index.ts";
 
 // ---------------------------------------------------------------- canonical JSON
 
@@ -934,31 +934,11 @@ export async function publishJobValidated(
   const tmp = join(tmpdir(), `camwise_validate_${process.pid}_${Date.now()}.json`);
   try {
     writeFileSync(tmp, blob);
-    // Parsed directly (not runJsonChild): a validation
-    // failure is an internal error (exit 2) whatever the
-    // validator named it, and the caller's default name
-    // applies when the body names none.
-    const res = await runChild(
-      [bunExecutable(), join(repoRoot(), "ts", "validate_job.ts"), "--file", tmp, "--json"],
-      { cwd: repoRoot() },
-    );
-    let vbody: Record<string, unknown> | null = null;
-    try {
-      const parsed: unknown = JSON.parse(res.stdout.trim());
-      if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
-        vbody = parsed as Record<string, unknown>;
-      }
-    } catch {
-      vbody = null;
-    }
-    if (vbody === null) {
-      throw new CamwiseError(
-        "internal_error",
-        `ts/validate_job.ts produced no JSON on stdout (exit ${res.code}): ` +
-          res.stderr.trim().split("\n").slice(-2).join(" | "),
-        2,
-      );
-    }
+    // Validated in-process (V4.10): a validation failure is
+    // an internal error (exit 2) whatever the validator named
+    // it, and the caller's default name applies when the body
+    // names none.
+    const vbody = validateJobEnvelope(tmp);
     if (vbody["ok"] !== true) {
       const name = typeof vbody["error"] === "string" ? vbody["error"] : defaultError;
       const message = typeof vbody["message"] === "string" ? vbody["message"] : "no detail";
@@ -997,7 +977,7 @@ export function toolpathsIdentityBytes(
 /** Recompute the derived motion fields from the toolpaths as
  * they sit now (mldxf.py _refresh_toolpaths_motion) and store
  * them on the in-memory job. A silent no-op when there are no
- * toolpaths, no bun, or cuttime fails — the stale fields are
+ * toolpaths or the recomputation fails — the stale fields are
  * left alone, so the validator still fails honestly. */
 export async function refreshToolpathsMotion(
   jobDir: string,
@@ -1006,14 +986,9 @@ export async function refreshToolpathsMotion(
   const tp = job["toolpaths"];
   if (typeof tp !== "object" || tp === null) return;
   if (!Array.isArray((tp as Record<string, unknown>)["operations"])) return;
-  const bun = bunExecutable();
-  if (bun === "") return;
   let body: Record<string, unknown>;
   try {
-    body = await runJsonChild(
-      [bun, join(repoRoot(), "ts", "cuttime.ts"), jobDir, "--json"],
-      { cwd: repoRoot() },
-    );
+    body = cuttimeEnvelope(jobDir);
   } catch {
     return;
   }
