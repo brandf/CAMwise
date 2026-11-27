@@ -32,7 +32,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import type { Kernel, ShapeHandle } from "../kernel/index.ts";
+import type { BoundingBox, Kernel, ShapeHandle } from "../kernel/index.ts";
 import { pyFormatFixed, pyRound, solidBoundingBox } from "../geometry/index.ts";
 import {
   CamwiseError,
@@ -301,6 +301,7 @@ function partInfoFromManifest(
   flipY: boolean,
   rotZ: number,
   searchResult: PartInfo["orientation_search"],
+  rawBb: BoundingBox,
 ): PartInfo {
   const st = man.stock;
   return {
@@ -310,6 +311,19 @@ function partInfoFromManifest(
     flip_y: flipY,
     footprint_mm: [pyRound(st.x_max - st.x_min, 3), pyRound(st.y_max - st.y_min, 3)],
     height_mm: st.thickness,
+    // The searched solid's bbox, unrounded: the classifier
+    // rounds stock to 3 dp, which loses the ~1e-7 OCCT noise
+    // that decides ceil boundaries and tie-breaks downstream
+    // (suggestMaterial, the merged-DXF centres). layout()
+    // and the DXF builder translate from this, not from stock.
+    raw_bbox_mm: {
+      x_min: rawBb.xmin,
+      y_min: rawBb.ymin,
+      z_min: rawBb.zmin,
+      x_max: rawBb.xmax,
+      y_max: rawBb.ymax,
+      z_max: rawBb.zmax,
+    },
     holes: man.holes,
     layers: man.layers.map((L) => L.layer),
     ...(searchResult !== undefined ? { orientation_search: searchResult } : {}),
@@ -530,7 +544,7 @@ export function orient(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
     const searchResult =
       it.search !== null ? toOrientationSearchResult(it.search) : undefined;
     newParts.push(
-      partInfoFromManifest(man, it.prefix, it.label, flipX, flipY, rotZ, searchResult),
+      partInfoFromManifest(man, it.prefix, it.label, flipX, flipY, rotZ, searchResult, bb),
     );
     for (const L of man.layers) {
       const { layer, ...rest } = L;
@@ -547,7 +561,11 @@ export function orient(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
         ...(L.depends_on ? { depends_on: `${it.prefix}__${L.depends_on}` } : {}),
       });
     }
-    newFlags.push(...man.flags);
+    // runMultiPart prefixes each part's flags with its name
+    // (combinedFlags): "[P01_P01] <flag>". The TOOL PLAN and
+    // REGISTRATION PINS flags are added by plan()/layout()
+    // later and stay unprefixed, as in runMultiPart.
+    newFlags.push(...man.flags.map((f) => `[${it.prefix}] ${f}`));
   }
   job.parts = newParts;
   job.layers = newLayers;
@@ -687,11 +705,21 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
 
   // Suggested size when none was given (BRA-16): required
   // usable extents (parts + kerf) + clamp margin, rounded up
-  // to the next 10 mm.
+  // to the next 10 mm. The thickness input is the RAW part
+  // height (orient()'s raw bbox): the classifier rounds the
+  // stock to 3 dp, which loses the ~1e-7 OCCT noise that
+  // decides the ceil — machined's raw height is 14.0000001,
+  // so the sheet is 15 mm, not 14 (runMultiPart passes the
+  // raw bbox height to suggestMaterial the same way).
   let suggestedMaterial: MaterialSpec | null = null;
   if (material === null && placements !== null) {
     const [reqW, reqD] = requiredUsableExtents(placements, profileDias, webMin);
-    const maxH = Math.max(0, ...job.parts.map((p) => p.height_mm));
+    const maxH = Math.max(
+      0,
+      ...job.parts.map((p) =>
+        p.raw_bbox_mm !== undefined ? p.raw_bbox_mm.z_max - p.raw_bbox_mm.z_min : p.height_mm,
+      ),
+    );
     suggestedMaterial = suggestMaterial(reqW, reqD, maxH, margin);
   }
 
@@ -737,28 +765,119 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
         profile_tool_dia_mm: profileDias[p.name] ?? null,
       } satisfies LayoutPlacement;
     });
+    // The per-part sheet translation, from the RAW local
+    // bbox (orient()): the classifier rounds the stock to
+    // 3 dp, which loses the ~1e-7 OCCT noise — runMultiPart's
+    // final classify measures the moved solid, so its
+    // sheet-frame geometry carries the raw values (the real
+    // container's profile centre is 44.3500001, not 44.35;
+    // that 1e-7 flips the generator's profile entry point).
+    // Every translated field is re-rounded to the precision
+    // the final classify would write it at: holes and drill
+    // centres are the classifier's 2 dp group keys, bboxes
+    // 3 dp — translating a rounded value without re-rounding
+    // leaves a 3rd decimal the reference never has (kookabus
+    // holes 50.025, not 50.02).
+    const partDxDy = new Map<string, [number, number]>();
     for (let i = 0; i < job.parts.length; i++) {
       const p = job.parts[i]!;
       const pl = placements[i]!;
       // Translate the part stock into sheet frame (the
       // placed stock runMultiPart's final classify records).
-      const dx = margin + pl.x - p.stock.x_min;
-      const dy = margin + pl.y - p.stock.y_min;
+      const raw = p.raw_bbox_mm;
+      const dx = margin + pl.x - (raw !== undefined ? raw.x_min : p.stock.x_min);
+      const dy = margin + pl.y - (raw !== undefined ? raw.y_min : p.stock.y_min);
+      partDxDy.set(p.name, [dx, dy]);
       p.stock = {
-        x_min: p.stock.x_min + dx,
-        y_min: p.stock.y_min + dy,
-        x_max: p.stock.x_max + dx,
-        y_max: p.stock.y_max + dy,
+        x_min: pyRound(p.stock.x_min + dx, 3),
+        y_min: pyRound(p.stock.y_min + dy, 3),
+        x_max: pyRound(p.stock.x_max + dx, 3),
+        y_max: pyRound(p.stock.y_max + dy, 3),
         z_min: p.stock.z_min,
         z_max: p.stock.z_max,
         thickness: p.stock.thickness,
       };
+      // The holes, the drill centres, and the pocket bboxes
+      // are absolute XY too: they move with the part, or the
+      // generator drills at the part's local coordinates (the
+      // machined job's motion came out 239.8 s, not 237.1 s,
+      // until this landed). The per-part artifacts stay
+      // local-frame — they describe the part STEPs, which
+      // orient() wrote unplaced; only the Job is sheet-frame.
+      for (const h of p.holes) {
+        h.cx = pyRound(h.cx + dx, 2);
+        h.cy = pyRound(h.cy + dy, 2);
+      }
+      for (const L of job.layers) {
+        if (L.part !== p.name) continue;
+        if (L.centres !== undefined) {
+          L.centres = L.centres.map(([x, y]) => [pyRound(x + dx, 2), pyRound(y + dy, 2)]);
+        }
+        if (L.est.bbox_mm !== undefined && L.est.bbox_mm !== null) {
+          const b = L.est.bbox_mm;
+          L.est = {
+            ...L.est,
+            bbox_mm: [
+              pyRound(b[0] + dx, 3),
+              pyRound(b[1] + dy, 3),
+              pyRound(b[2] + dx, 3),
+              pyRound(b[3] + dy, 3),
+            ],
+          };
+        }
+        // The pocket notch bboxes are absolute XY too — and
+        // the pocket estimator (estPocketFilled) reads their
+        // positions against the pocket bbox, so untranslated
+        // notches corrupt the plan (kookabus POCKET_D18.80:
+        // 2008.7 s, not 1976.8 s).
+        if (L.est.notches !== undefined) {
+          L.est = {
+            ...L.est,
+            notches: L.est.notches.map((n) => ({
+              ...n,
+              bbox_mm: [
+                pyRound(n.bbox_mm[0] + dx, 3),
+                pyRound(n.bbox_mm[1] + dy, 3),
+                pyRound(n.bbox_mm[2] + dx, 3),
+                pyRound(n.bbox_mm[3] + dy, 3),
+              ] as [number, number, number, number],
+            })),
+          };
+        }
+      }
       p.x_mm = pyRound(margin + pl.x, 3);
       p.y_mm = pyRound(margin + pl.y, 3);
       p.profile_tool_dia_mm = profileDias[p.name] ?? null;
       p.pack_rotate_z_deg = pl.rotate_z;
       p.rotate_z_deg = p.rotate_z_deg + pl.rotate_z;
     }
+    // Translate the coordinate pairs inside the flags by the
+    // same (dx, dy): runMultiPart's combined flags carry
+    // sheet-frame coordinates (the final classify's), while
+    // the classifier wrote local-frame ones. Only the
+    // parenthesised (x.xx, y.yy) pairs move — other
+    // parenthesised text (top/bottom areas, BRA-13 notes)
+    // has no plain number pair and the regex leaves it
+    // alone. Each coordinate keeps the decimals it was
+    // written with (most are 2 dp; the POST-PROCESS
+    // decision_needed face centre is 1 dp). Unprefixed
+    // flags (REGISTRATION PINS, added above) have no part
+    // to translate by and are skipped. One 1 dp pair stays
+    // 0.1 mm off: the classifier rounds the local face
+    // centre to 1 dp, losing the sub-0.05 raw value that
+    // decides the sheet 1 dp boundary (eight_parts P07:
+    // (473.6,31.4), not (473.6,31.3)) — a location note,
+    // not a cut coordinate.
+    const coordRe = /\(\s*(-?\d+\.(\d+))\s*,\s*(-?\d+\.(\d+))\s*\)/g;
+    job.flags = job.flags.map((f) => {
+      const m = /^\[([^\]]+)\] /.exec(f);
+      if (m === null) return f;
+      const d = partDxDy.get(m[1]!);
+      if (d === undefined) return f;
+      return f.replace(coordRe, (_whole, xs: string, xd: string, ys: string, yd: string) =>
+        `(${pyFormatFixed(Number(xs) + d[0], xd.length)},${pyFormatFixed(Number(ys) + d[1], yd.length)})`,
+      );
+    });
   } else {
     job.layout = [];
     for (const p of job.parts) {

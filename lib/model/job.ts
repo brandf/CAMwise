@@ -108,6 +108,24 @@ export interface PartInfo {
   flip_y: boolean;
   footprint_mm: FootprintMm;
   height_mm: number;
+  /** The searched solid's bounding box in the part's local
+   * frame, UNROUNDED. The classifier rounds stock to 3 dp,
+   * which loses the ~1e-7 OCCT noise that decides ceil
+   * boundaries (suggestMaterial) and tie-breaks downstream
+   * (the generator's profile entry point). Set by orient();
+   * layout() and the merged-DXF builder translate from this,
+   * not from stock, so the sheet-frame geometry carries the
+   * raw values the way runMultiPart's moved-solid classify
+   * does. Absent on jobs that never ran orient()
+   * (classify-only). */
+  raw_bbox_mm?: {
+    x_min: number;
+    y_min: number;
+    z_min: number;
+    x_max: number;
+    y_max: number;
+    z_max: number;
+  };
   holes: HoleInfo[];
   layers: string[];
   /** Present only once the orientation search has run (V4.5);

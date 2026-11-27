@@ -265,6 +265,111 @@ describe("stages: label entries rename the parts", () => {
   }, 120_000);
 });
 
+describe("stages: machined (raw height → suggested thickness)", () => {
+  test("the 14.0000001 mm solid suggests 15 mm stock, not 14", () => {
+    const job = runStages("machined", "test/machined.step", {});
+    const ref = refManifest("machined");
+    // The classifier rounds the stock to 3 dp (thickness
+    // 14.0), but orient() keeps the raw solid bbox
+    // (raw_bbox_mm.z_max 14.0000001) and layout() uses the
+    // raw height for suggestMaterial — ceil(14.0000001, 1)
+    // is 15, so the suggested sheet is 15 mm thick. Without
+    // the raw bbox the suggestion would be 14 mm.
+    expect(job.parts[0]!.raw_bbox_mm).toBeDefined();
+    expect(job.parts[0]!.raw_bbox_mm!.z_max).toBeGreaterThan(14);
+    expect(job.parts[0]!.raw_bbox_mm!.z_max).toBeLessThan(14.001);
+    expect(job.suggested_material).toEqual({ x: 170, y: 130, thickness: 15 });
+    expect(job.suggested_material).toEqual(ref.suggested_material);
+    expect(job.layout.map((p) => [p.name, p.x_mm, p.y_mm])).toEqual([["P01_P01", 21.35, 21.35]]);
+    const a = chosenPlan(job);
+    expect(a.id).toBe("A");
+    expectClose(a.cutting_seconds, 228.7, 1e-6);
+    expectClose(a.cutting_seconds + a.change_seconds, 348.7, 1e-6);
+  }, 120_000);
+});
+
+describe("stages: eight_parts flags (prefix + sheet-frame coordinates)", () => {
+  test("classify flags are prefixed and their coordinates translated", () => {
+    const job = runStages("eight_parts-flags", "test/eight_parts.step", {});
+    const ref = refManifest("eight_parts");
+    // Every flag carries its part's [prefix] (orient() adds
+    // it, mirroring runMultiPart's combinedFlags); the TOOL
+    // PLAN / REGISTRATION PINS flags added later stay
+    // unprefixed.
+    for (const f of job.flags) {
+      expect(f).toMatch(/^\[P\d\d_[A-Za-z0-9_]+\] /);
+    }
+    // The 2 dp coordinate pairs translate exactly (the
+    // classifier rounds the local face centre to 2 dp, so the
+    // sheet value is exact).
+    expect(job.flags[1]).toBe(ref.flags[1]);
+    expect(job.flags[5]).toBe(ref.flags[5]);
+    expect(job.flags[1]).toContain("(352.15,41.35)");
+    expect(job.flags[5]).toContain("(527.25,51.35)");
+    // flags[4] is the documented 1 dp boundary: the local
+    // face centre rounds to 1 dp, losing the sub-0.05 raw
+    // value that decides the sheet 1 dp boundary, so the
+    // stages path can read 31.4 where the moved-solid
+    // classify reads 31.3. The flag is identical except for
+    // that one coordinate (within 0.1 mm).
+    const got4 = job.flags[4]!;
+    const want4 = ref.flags[4] as string;
+    expect(got4.replace(/\(473\.6,31\.[34]\)/, "(X)").length).toBe(
+      want4.replace(/\(473\.6,31\.[34]\)/, "(X)").length,
+    );
+    expect(got4.replace(/\(473\.6,31\.[34]\)/, "(X)")).toBe(
+      want4.replace(/\(473\.6,31\.[34]\)/, "(X)"),
+    );
+    expect(got4).toMatch(/\(473\.6,31\.[34]\)/);
+  }, 120_000);
+});
+
+describe("stages: kookabus (hole / centre / notch translation)", () => {
+  test("holes and drill centres re-round to 2 dp, notches translate, Plan A 15296.3 s", () => {
+    const job = runStages("kookabus", "test/external/kookabus-03-enclosure.step", {});
+    const ref = refManifest("kookabus");
+    expect(job.suggested_material).toEqual({ x: 480, y: 160, thickness: 22 });
+    // Holes: the classifier's group keys are 2 dp, so the
+    // sheet-frame centres re-round to 2 dp after translation
+    // (50.02, not 50.025; 103.28, not 103.275).
+    const p01 = job.parts.find((p) => p.name === "P01_P01")!;
+    expect(p01.holes.map((h) => [h.cx, h.cy]).slice(0, 3)).toEqual([
+      [50.02, 51.27],
+      [50.02, 103.28],
+      [57.02, 31.02],
+    ]);
+    const p03 = job.parts.find((p) => p.name === "P03_P03")!;
+    expect(p03.holes.map((h) => [h.cx, h.cy]).slice(0, 3)).toEqual([
+      [356.62, 30.52],
+      [356.62, 82.53],
+      [363.62, 67.28],
+    ]);
+    // Drill-layer centres re-round the same way.
+    const drill = job.layers.find((l) => l.layer === "P01_P01__DRILL_D2.90_D0.80_START18.80")!;
+    expect(drill.centres!.map((c) => [c[0], c[1]]).slice(0, 2)).toEqual([
+      [57.02, 31.02],
+      [57.02, 88.03],
+    ]);
+    // Notch bboxes translate into sheet frame (3 dp) — the
+    // pocket estimator's filled branch reads them against
+    // the sheet-frame pocket bbox, so an untranslated notch
+    // corrupts the plan (POCKET_D18.80 was 2008.7 s, not
+    // 1976.8 s, before the fix).
+    const pocket = job.layers.find((l) => l.layer === "P01_P01__POCKET_D18.80")!;
+    expect(pocket.est!.notches![0]!.bbox_mm).toEqual([100.025, 91.525, 160.525, 93.125]);
+    expect(pocket.est!.bbox_mm).toEqual([27.525, 27.525, 160.525, 127.025]);
+    // Plan A, drill plan first, exact; the layers are in the
+    // chosen plan's order, the same order Python carries.
+    const a = chosenPlan(job);
+    expect(a.id).toBe("A");
+    expectClose(a.cutting_seconds, 15296.3, 1e-6);
+    expectClose(a.cutting_seconds + a.change_seconds, 15776.3, 1e-6);
+    expect(job.tool_plan.plans[0]!.layers.map((l: any) => l.layer)).toEqual(
+      ref.tool_plan.plans[0].layers.map((l: any) => l.layer),
+    );
+  }, 120_000);
+});
+
 describe("stages: classifyStep is untouched by the wiring", () => {
   test("classify() still returns the as-is job (orient does the searching)", () => {
     const dir = jobDirFromPath(join(TMP, "container-classify-only"));
