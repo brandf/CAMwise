@@ -36,6 +36,7 @@ import type { BoundingBox, Kernel, ShapeHandle } from "../kernel/index.ts";
 import { pyFormatFixed, pyRound, solidBoundingBox } from "../geometry/index.ts";
 import {
   CamwiseError,
+  compareRelPaths,
   writeJob,
   type Job,
   type JobDir,
@@ -48,7 +49,7 @@ import {
 } from "../model/index.ts";
 import { classifyStep, type PartManifest } from "./classify.ts";
 import {
-  classifyPart,
+  classifySolidPart,
   compareSortKey,
   solidSortKey,
   type PartEntry,
@@ -122,9 +123,12 @@ export interface PipelineOptions {
  * layers into the job. The kernel is the only stage input that
  * touches the STEP file. (V4.4: the classifier port — see
  * classify.ts. The per-part artifacts and job.json are written
- * by classifyStep; this function is the stage entry point.) */
-export function classify(ctx: StageContext, stepPath: string): Job {
-  return classifyStep(ctx.kernel, stepPath, ctx.config, ctx.dir).job;
+ * by classifyStep; this function is the stage entry point.)
+ * The mode comes from opts (check writes nothing); the other
+ * selectors (min-tool, only, material) already live in
+ * ctx.config, resolved by the CLI. */
+export function classify(ctx: StageContext, stepPath: string, opts: PipelineOptions = {}): Job {
+  return classifyStep(ctx.kernel, stepPath, ctx.config, ctx.dir, { mode: opts.mode }).job;
 }
 
 /** sha256 of a file's bytes (classify.ts has its own copy;
@@ -260,8 +264,10 @@ function renameParts(
  * exist (a renamed part's old paths). Entries for files
  * orient() did not touch (inputs/, the top-level manifest)
  * are carried over untouched. The list stays sorted by
- * relative path, like classifyStep's. */
-function refreshOutputs(job: Job, dir: JobDir): void {
+ * relative path, like classifyStep's. Exported for the V4.7
+ * manifest conversion (manifest.ts), which rewrites the
+ * per-part artifacts the same way. */
+export function refreshOutputs(job: Job, dir: JobDir): void {
   const byFile = new Map(job.outputs.map((o) => [o.file, o.sha256]));
   for (const p of job.parts) {
     for (const f of [
@@ -283,7 +289,7 @@ function refreshOutputs(job: Job, dir: JobDir): void {
   }
   job.outputs = [...byFile.entries()]
     .map(([file, sha256]) => ({ file, sha256 }))
-    .sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
+    .sort((a, b) => compareRelPaths(a.file, b.file));
 }
 
 /** Build the Job's PartInfo for a re-classified part, the way
@@ -536,7 +542,11 @@ export function orient(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
     const partStep = join(partsDir, `${it.prefix}.step`);
     writeFileSync(partStep, ctx.kernel.exportStep(placed));
     const partOutDir = join(partsDir, it.prefix);
-    const { manifest: man } = classifyPart(ctx.kernel, partStep, config, partOutDir, {
+    // Classify the in-memory placed solid, not the STEP just
+    // written: the export/import round-trip flips the
+    // profile-face pick at the 1-ULP level (see
+    // classifySolids).
+    const { manifest: man } = classifySolidPart(ctx.kernel, placed, partStep, config, partOutDir, {
       mode,
       minTool,
       only,
@@ -1013,7 +1023,7 @@ export function runPipeline(
   stepPath: string,
   opts: PipelineOptions = {},
 ): Job {
-  let job = classify(ctx, stepPath);
+  let job = classify(ctx, stepPath, opts);
   job = orient(ctx, job, opts);
   job = layout(ctx, job, opts);
   job = plan(ctx, job, opts);

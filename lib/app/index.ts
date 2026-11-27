@@ -6,3 +6,8 @@
 
 export * from "./cli.ts";
 export * from "./server.ts";
+export * from "./subprocess.ts";
+export * from "./assemble.ts";
+export * from "./format.ts";
+export * from "./plan.ts";
+export * from "./commands.ts";

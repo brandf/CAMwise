@@ -74,6 +74,7 @@ import {
   type Spacing,
 } from "../model/index.ts";
 import {
+  classifySolids,
   classifyStep,
   segmentsToDxfEntities,
   type ClassifyOptions,
@@ -281,6 +282,40 @@ export function classifyPart(
   const tmp = mkdtempSync(join(tmpdir(), "camwise_part_"));
   try {
     const res = classifyStep(kernel, stepPath, config, jobDirFromPath(tmp), opts);
+    const manifest = res.parts[0]!;
+    const dxfs = res.dxfs[0] ?? new Map<string, ClassSeg[]>();
+    const stem = basename(stepPath).replace(/\.step$/i, "");
+    const srcDir = join(tmp, "parts", stem);
+    if (existsSync(srcDir)) {
+      mkdirSync(destPartDir, { recursive: true });
+      for (const f of readdirSync(srcDir)) {
+        copyFileSync(join(srcDir, f), join(destPartDir, f));
+      }
+    }
+    return { manifest, dxfs };
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+/** Classify an already-imported solid (classifyPart's twin,
+ * without the STEP round-trip). The callers that just moved
+ * the solid and wrote its STEP pass the in-memory solid:
+ * re-importing the written STEP would flip the profile-face
+ * pick at the 1-ULP level (see classifySolids). `stepPath`
+ * is the on-disk STEP the solid was written to — it names
+ * the part and supplies source_step / its sha256. */
+export function classifySolidPart(
+  kernel: Kernel,
+  solid: ShapeHandle,
+  stepPath: string,
+  config: ResolvedConfig,
+  destPartDir: string,
+  opts: ClassifyOptions,
+): { manifest: PartManifest; dxfs: Map<string, ClassSeg[]> } {
+  const tmp = mkdtempSync(join(tmpdir(), "camwise_part_"));
+  try {
+    const res = classifySolids(kernel, [solid], stepPath, config, jobDirFromPath(tmp), opts);
     const manifest = res.parts[0]!;
     const dxfs = res.dxfs[0] ?? new Map<string, ClassSeg[]>();
     const stem = basename(stepPath).replace(/\.step$/i, "");
@@ -697,7 +732,11 @@ export function runMultiPart(
     writeFileSync(partStep, kernel.exportStep(s));
 
     const partOutDir = join(partsDir, p.prefix);
-    const { manifest: man, dxfs } = classifyPart(kernel, partStep, config, partOutDir, {
+    // Classify the in-memory moved solid, not the STEP just
+    // written: the export/import round-trip flips the
+    // profile-face pick at the 1-ULP level (see
+    // classifySolids).
+    const { manifest: man, dxfs } = classifySolidPart(kernel, s, partStep, config, partOutDir, {
       mode,
       minTool,
       only,
@@ -927,8 +966,14 @@ export function runMultiPart(
 /** The merged report.md (multi_part.py's report list, joined
  * with "\n" + a trailing "\n"). The first element carries its
  * own trailing newline, so the title is followed by a blank
- * line — exactly as the Python join produces it. */
-function buildReport(args: {
+ * line — exactly as the Python join produces it. Exported for
+ * the V4.7 manifest conversion (manifest.ts), which builds
+ * the merged report from the Job instead of runMultiPart's
+ * internals. `prepared` is narrowed to what the report
+ * reads — each part's prefix — and `toolPlan` to what
+ * formatToolPlanReport reads (plans + error); callers pass
+ * their wider shapes. */
+export function buildReport(args: {
   stem: string;
   material: MaterialSpec | null;
   usable: [number, number] | null;
@@ -939,13 +984,13 @@ function buildReport(args: {
   webMin: number;
   profileToolSource: string | null;
   profileDias: Record<string, number | null>;
-  prepared: PreparedPart[];
+  prepared: { prefix: string }[];
   spacingCheck: string | null;
   twoSided: boolean;
   regPins: PinPosition[];
   pinNote: string | null;
   partsOut: PartInfo[];
-  toolPlan: MultiPartManifest["tool_plan"];
+  toolPlan: { plans: Plan[]; error: string | null };
   combinedFlags: string[];
 }): string {
   const {
