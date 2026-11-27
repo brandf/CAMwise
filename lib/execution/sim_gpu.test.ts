@@ -1,3 +1,4 @@
+// execution/sim_gpu.test.ts — re-homed from ts/sim_gpu.test.ts in V4.10, no logic change.
 // sim_gpu.test.ts — V3.5 GPU backend tests (the pure parts).
 //
 // The shader itself can only run in a browser with WebGPU — its
@@ -21,7 +22,7 @@ import {
 } from "./sim_gpu.ts";
 import {
   makeFlatEndmill, makeBallNose, makeVBit, makeBullNose,
-} from "./tools.ts";
+} from "../model/tools.ts";
 
 /** A minimal v3 job for prepareSim: 20x20x10 stock, one plan "A". */
 function fakeJob(ops: {
@@ -272,7 +273,7 @@ describe("availability", () => {
 
 describe("packing on the real container job", () => {
   // The reference jobs live outside the repo; skip when absent.
-  const jobDir = join(import.meta.dir, "..", "..", "v31-verify-home", "jobs", "20261124-160834-real-container");
+  const jobDir = join(import.meta.dir, "..", "..", "..", "v31-verify-home", "jobs", "20261124-160834-real-container");
   const hasJob = existsSync(join(jobDir, "job.json"));
 
   test("every packed segment sits inside the grid", () => {

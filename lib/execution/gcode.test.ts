@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+// execution/gcode.test.ts — re-homed from ts/gcode.test.ts in V4.10, no logic change.
 // V3.6 G-code tests — `bun test ts/gcode.test.ts`.
 //
 // Covers the post core (Z conversion, units, feeds, tool
@@ -12,7 +13,7 @@
 import { describe, test, expect } from "bun:test";
 import { postJob, PostError } from "./posts/common.ts";
 import type { JobIn } from "./posts/common.ts";
-import { getPost, listPosts, DEFAULT_POST_ID } from "./posts/index.ts";
+import { getPost, listPosts, DEFAULT_POST_ID } from "./posts/registry.ts";
 import { parseGcode, GcodeParseError } from "./gcode_parse.ts";
 
 // A minimal synthetic job: one pocket (flat clearing at Z 8 on a

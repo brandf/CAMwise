@@ -1,3 +1,4 @@
+// execution/sim_seek.test.ts — re-homed from ts/sim_seek.test.ts in V4.10, no logic change.
 // sim_seek.test.ts — V3.5 delta log + checkpoint seek tests.
 //
 // The seek engine's contract: a grid sought to move N must be
@@ -310,7 +311,7 @@ describe("delta log + seek", () => {
 describe("seek on the real container job", () => {
   // The reference jobs live outside the repo; skip when absent
   // (the synthetic tests above cover the logic in-repo).
-  const jobDir = join(import.meta.dir, "..", "..", "v31-verify-home", "jobs", "20261124-160834-real-container");
+  const jobDir = join(import.meta.dir, "..", "..", "..", "v31-verify-home", "jobs", "20261124-160834-real-container");
   const hasJob = existsSync(join(jobDir, "job.json"));
 
   test("seek to every probed target equals a fresh sim, exactly", () => {

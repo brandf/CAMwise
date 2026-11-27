@@ -1,3 +1,4 @@
+// execution/sim.test.ts — re-homed from ts/sim.test.ts in V4.10, no logic change.
 // Unit tests for the V3.4 cut-simulation engine (ts/sim.ts, ts/tools.ts)
 // and the verifier's raster helpers (ts/sim_verify.ts).
 // Run: bun test ts/sim.test.ts
@@ -5,7 +6,7 @@ import { describe, test, expect } from "bun:test";
 import {
   makeFlatEndmill, makeBallNose, makeVBit, makeBullNose,
   profileForPlanTool, toolTableFromPlan,
-} from "./tools.ts";
+} from "../model/tools.ts";
 import {
   BASE_PITCH_MM, MAX_COLUMNS, stockSpecFromJob, choosePitch, createGrid,
   heightAt, prepareSim, simulateAll, arcStepDeg,
@@ -103,7 +104,9 @@ describe("pitch selection", () => {
       parts: [{ z_top: 9.5 }],
       suggested_material: { x: 150, y: 90, thickness: 10 },
     });
-    expect(stock.top_mm).toBe(9.5);
+    // B1, top-aligned Z: the stock top is the board thickness (10),
+    // not the tallest part (9.5).
+    expect(stock.top_mm).toBe(10);
     const p = choosePitch(stock, 3.17);
     expect(p.pitch_mm).toBe(BASE_PITCH_MM);
     expect(p.coarse).toBe(false);
@@ -122,12 +125,16 @@ describe("pitch selection", () => {
     expect(p.columns).toBeLessThanOrEqual(MAX_COLUMNS);
   });
 
-  test("stock top is the max part z_top, not the suggested thickness", () => {
+  test("stock top is the board thickness, not the tallest part (B1)", () => {
     const stock = stockSpecFromJob({
       parts: [{ z_top: 14 }],
       suggested_material: { x: 120, y: 80, thickness: 15 },
     });
-    expect(stock.top_mm).toBe(14);
+    // B1, top-aligned Z: the given material's thickness, else the
+    // suggested thickness, else the tallest part's z_top — the board
+    // the job was planned for, so a 14 mm part in 15 mm stock sims
+    // against a 15 mm stock top, not 14.
+    expect(stock.top_mm).toBe(15);
     expect(stock.suggested_thickness_mm).toBe(15);
   });
 });

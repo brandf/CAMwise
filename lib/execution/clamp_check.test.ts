@@ -1,3 +1,4 @@
+// execution/clamp_check.test.ts — re-homed from ts/clamp_check.test.ts in V4.10, no logic change.
 // Unit tests for ts/clamp_check.ts. Run: bun test ts/clamp_check.ts
 // No DOM, no three.js, no browser — the check is pure logic.
 import { describe, test, expect } from "bun:test";
@@ -5,8 +6,8 @@ import {
   segmentBoxDistance, segmentSegmentDistance, pointBoxDistance,
   checkClamps, formatClampCheck, CLAMP_CHECK_THRESHOLD_MM,
 } from "./clamp_check.ts";
-import { flattenToolpaths, clampBoxes } from "./view3d/model.ts";
-import type { ToolpathsIn } from "./view3d/model.ts";
+import { flattenToolpaths, clampBoxes } from "./moves.ts";
+import type { ToolpathsIn } from "./moves.ts";
 
 // One clamp box: centre (50, 50), 20 x 12 footprint, bed to
 // stock top 9.5 — the shape `clampBoxes` builds for a guided job.
