@@ -6,9 +6,9 @@
 // SIGNATURES MATCH on all five fixtures, verified live). The
 // writer is self-contained and dependency-free, so it is the
 // first piece of geometry that moves into lib/; the reader
-// (extractEntities in the spike's extract.ts) stays in ts/
-// until V4.9 because it depends on parseDxf/parseLwpl from
-// ts/offset.ts, and lib/ never imports ts/.
+// (extractEntities in the spike's extract.ts) landed in
+// ./dxf_read.ts at V4.9, and the canonical signature in
+// ./signature.ts — lib/ never imports ts/.
 //
 // Writes exactly the four entity types the pipeline emits (LINE,
 // CIRCLE, ARC, LWPOLYLINE) on named layers, as R2010 (AC1024)
