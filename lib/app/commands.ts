@@ -1,18 +1,16 @@
 // app/commands.ts — the 17 CLI command handlers (V4.7).
 //
 // The handlers are thin: they validate the job dir / load the
-// libraries, call a stage (plan.ts) or a delegated child
-// (subprocess.ts), merge the result into the job, and return
+// libraries, call a stage (plan.ts) or an execution envelope
+// (lib/execution/), merge the result into the job, and return
 // the envelope payload + the human text. The CLI (cli.ts)
 // owns the argument parsing, the envelope, and the exit code.
 //
-// The delegated commands (guides, toolpaths, gcode, sim,
-// geometry, validate-job, build-view3d, serve) shell out to
-// the existing ts/ scripts / mldxf_guides.py exactly as
-// mldxf.py did — V4.10 owns replacing those delegations with
-// in-library calls, and V4.8 owns the library guides. The
-// in-process commands (plan, check, job, rerun, the library
-// commands, init) run the library directly.
+// The execution engines run in-process (V4.10 slices B2–C):
+// toolpaths, gcode, sim, geometry, validate-job, and guides
+// all call the library directly. The only remaining spawns
+// are the view3d bundler (build-view3d — Slice E owns it) and
+// the server itself (serve spawns `bun run server.ts`).
 
 import { spawn, type ChildProcess } from "node:child_process";
 import {
@@ -31,6 +29,7 @@ import {
   checkClampMountable,
   configErrorName,
   initHome,
+  jobDirFromPath,
   loadClamps,
   loadMachine,
   loadPreferences,
@@ -39,11 +38,13 @@ import {
   resolveConfig,
   resolveHome,
   type ConfigSnapshot,
+  type ClampsFile,
+  type Job,
   type Machine,
   type ResolvedConfig,
   type RunConfig,
 } from "../model/index.ts";
-import { CAMWISE_VERSION, pyStrFloat } from "../pipeline/index.ts";
+import { CAMWISE_VERSION, guides, pyStrFloat } from "../pipeline/index.ts";
 import {
   gcodeEnvelope,
   geometryEnvelope,
@@ -70,12 +71,12 @@ import {
   summarizePlanHuman,
 } from "./format.ts";
 import { countSolids, runCheck, runPlan, type PlanArgs, type PlanMode } from "./plan.ts";
+import { progress, runWithProgressSink } from "../model/index.ts";
+export { progress, runWithProgressSink } from "../model/index.ts";
 import {
   bunExecutable,
   repoRoot,
   runChild,
-  runJsonChild,
-  venvPython,
 } from "./subprocess.ts";
 
 // ---------------------------------------------------------------- context
@@ -90,6 +91,12 @@ export interface CmdCtx {
   json: boolean;
   configPath: string | null;
   home: string;
+  /** Cancellation for the server's in-process runs (V4.10
+   * slice C): the run's AbortSignal, threaded into the
+   * pipeline stages (via PlanArgs) and the execution
+   * envelopes. Absent on the CLI — a CLI run is never
+   * cancelled. */
+  signal?: AbortSignal | null;
 }
 
 /** What a handler returns: the envelope payload (merged into
@@ -146,12 +153,6 @@ export function planConfig(
     },
   });
   return { config, configFile };
-}
-
-/** Progress lines go to stderr (mldxf.py progress), so the
- * stdout envelope stays exactly one JSON object. */
-export function progress(message: string): void {
-  console.error(message);
 }
 
 type Obj = Record<string, unknown>;
@@ -388,41 +389,16 @@ function bunExecutableWithDevFallback(errorName: "bun_missing" | "bun_not_found"
   }
 }
 
-/** The V2.9 guides (mldxf_guides.py, venv python — it needs
- * ezdxf) against a job dir in place. The machine / clamps
- * inputs are handed over as a temp JSON file, deleted
- * afterwards. The guides' own named error passes through
- * unchanged. */
-export async function runGuidesSubprocess(
-  jobDir: string,
-  machine: unknown,
-  clamps: unknown,
-  cliVersion: string,
-): Promise<Record<string, unknown>> {
-  const py = venvPython();
-  const inputs = { machine, clamps, cli_version: cliVersion };
-  const tmp = join(tmpdir(), `camwise_guides_inputs_${process.pid}_${Date.now()}.json`);
-  try {
-    writeFileSync(tmp, JSON.stringify(inputs));
-    return await runJsonChild(
-      [py, join(repoRoot(), "mldxf_guides.py"), jobDir, "--inputs", tmp, "--json"],
-      { cwd: repoRoot() },
-    );
-  } finally {
-    rmSync(tmp, { force: true });
-  }
-}
-
 // ---------------------------------------------------------------- in-process execution
 //
 // The execution engines run in-process now (V4.10): the CLI calls
 // the envelope functions in lib/execution/ directly instead of
-// spawning `bun ts/*.ts` children. The envelope object a core
-// returns is exactly what its script used to print on stdout, so
-// the callers below are unchanged apart from dropping the spawn.
-// (The guides delegation below still spawns venv python —
-// mldxf_guides.py is Python, not TS — and the view3d build still
-// spawns Bun; those are not execution engines.)
+// spawning `bun ts/*.ts` children, and the guides command calls
+// the library stage in lib/pipeline/ instead of spawning
+// mldxf_guides.py. The envelope object a core returns is exactly
+// what its script used to print on stdout, so the callers below
+// are unchanged apart from dropping the spawn. (The view3d build
+// still spawns Bun — Slice E owns it.)
 
 /** Throw the CamwiseError a failing envelope names — the mapping
  * the subprocess JSON runner applied to the same envelope
@@ -549,6 +525,7 @@ function planArgsFrom(ctx: CmdCtx, args: Record<string, unknown>, mode: PlanMode
     configFile,
     config,
     home: ctx.home,
+    signal: ctx.signal,
   };
 }
 
@@ -751,6 +728,7 @@ export async function cmdRerun(ctx: CmdCtx, args: Record<string, unknown>): Prom
     configFile: replayConfigFile,
     config: replayConfig,
     home: ctx.home,
+    signal: ctx.signal,
     replay: {
       snapshot: snapshot as unknown as ConfigSnapshot,
       jobId,
@@ -762,12 +740,17 @@ export async function cmdRerun(ctx: CmdCtx, args: Record<string, unknown>): Prom
           // Replay the guides inside the temp dir, BEFORE the
           // swap: if the replay fails, the old job dir is
           // untouched. The replay uses the recorded provenance
-          // inputs (not the live home).
-          await runGuidesSubprocess(
-            tmp,
-            replayInputs.machine,
-            replayInputs.clamps,
-            CAMWISE_VERSION,
+          // inputs (not the live home) — the library stage
+          // (V4.8), on the replayed job. The recorded inputs
+          // are the serialized live libraries, so the casts
+          // are the round-trip, not a reinterpretation.
+          guides(
+            {
+              machine: replayInputs.machine as unknown as Machine,
+              clamps: replayInputs.clamps as unknown as ClampsFile,
+              dir: jobDirFromPath(tmp),
+            },
+            current as unknown as Job,
           );
           current = JSON.parse(readFileSync(join(tmp, "job.json"), "utf-8")) as Obj;
         }
@@ -777,7 +760,7 @@ export async function cmdRerun(ctx: CmdCtx, args: Record<string, unknown>): Prom
           // regenerated section to be identical to the old one
           // on the moves (the comparison ignores the derived
           // motion fields).
-          const tpBody = toolpathsEnvelope(tmp);
+          const tpBody = toolpathsEnvelope(tmp, ctx.signal);
           throwIfNotOk(tpBody);
           const newToolpaths = (tpBody["toolpaths"] ?? {}) as Obj;
           if (
@@ -852,7 +835,21 @@ export async function cmdGuides(ctx: CmdCtx, args: Record<string, unknown>): Pro
     }
     throw e;
   }
-  await runGuidesSubprocess(jobDir, machine, clamps, CAMWISE_VERSION);
+  // The library stage (V4.8) computes the placement + balance,
+  // writes the GUIDE_CLAMP layer into the job's DXF, the guides
+  // section into report.md, and the workholding section into
+  // job.json. job.json is the stage's input: it is the
+  // serialized Job the pipeline assembles, so the cast is the
+  // round-trip, not a reinterpretation.
+  guides(
+    { machine, clamps, dir: jobDirFromPath(jobDir) },
+    manifest as unknown as Job,
+  );
+  // The stage writes job.json only (the pipeline's assembly
+  // owns manifest.json); the standalone command keeps the
+  // byte-identical copy the Python script wrote.
+  const jobBytes = readFileSync(join(jobDir, "job.json"));
+  writeFileSync(join(jobDir, "manifest.json"), jobBytes);
   const { job } = loadJobFile(jobDir);
   job["job_dir"] = resolve(jobDir);
   job["job_version"] = typeof manifest["job_version"] === "number" ? manifest["job_version"] : 2;
@@ -873,7 +870,7 @@ export async function cmdToolpaths(
   requireJobDir(jobDir);
   const { job: manifest, filename } = loadJobFile(jobDir);
   requireJobV2(manifest, filename, jobDir, "toolpaths_unavailable", "toolpaths");
-  const body = toolpathsEnvelope(jobDir);
+  const body = toolpathsEnvelope(jobDir, ctx.signal);
   throwIfNotOk(body);
   const { job } = loadJobFile(jobDir);
   job["toolpaths"] = body["toolpaths"];
@@ -984,7 +981,7 @@ async function cmdGcodeVerify(
   postId: string,
 ): Promise<HandlerResult> {
   const body = gcodeBodyOrThrow(
-    gcodeEnvelope(jobDir, postId, true),
+    gcodeEnvelope(jobDir, postId, true, ctx.signal),
     "gcode verify",
     ["gcode_unverified", "gcode_sha_mismatch"],
   );
@@ -1066,7 +1063,7 @@ export async function cmdGcode(ctx: CmdCtx, args: Record<string, unknown>): Prom
   }
   const postId = await resolvePostId(manifest, asOptStr(args["post"]), ctx.home);
   if (asBool(args["verify"])) return cmdGcodeVerify(ctx, jobDir, postId);
-  const body = gcodeBodyOrThrow(gcodeEnvelope(jobDir, postId, false), "gcode", ["gcode_unverified"]);
+  const body = gcodeBodyOrThrow(gcodeEnvelope(jobDir, postId, false, ctx.signal), "gcode", ["gcode_unverified"]);
   const entry: Obj = isObj(body["gcode"]) ? { ...(body["gcode"] as Obj) } : {};
   entry["generated_at"] = nowIso();
   const roundtrip = isObj(body["roundtrip"]) ? (body["roundtrip"] as Obj) : {};
@@ -1135,7 +1132,7 @@ export async function cmdSim(ctx: CmdCtx, args: Record<string, unknown>): Promis
     }
     const jobDir = asStr(args["job_dir"], "job_dir");
     requireJobDir(jobDir);
-    const body = await simSeekEnvelope(jobDir, move, timeS);
+    const body = await simSeekEnvelope(jobDir, move, timeS, ctx.signal);
     throwIfNotOk(body);
     const stock = isObj(body["stock"]) ? (body["stock"] as Obj) : {};
     const seek = isObj(body["seek"]) ? (body["seek"] as Obj) : {};
@@ -1171,7 +1168,7 @@ export async function cmdSim(ctx: CmdCtx, args: Record<string, unknown>): Promis
       1,
     );
   }
-  const body = simVerifyEnvelope(jobDir);
+  const body = simVerifyEnvelope(jobDir, ctx.signal);
   throwIfNotOk(body);
   const { job } = loadJobFile(jobDir);
   job["sim"] = body["sim"];

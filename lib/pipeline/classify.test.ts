@@ -202,7 +202,7 @@ async function classifyFixture(fixture: string, part: string, stepPath: string) 
   const jobDir = join(TMP, fixture, part);
   rmSync(jobDir, { recursive: true, force: true });
   mkdirSync(jobDir, { recursive: true });
-  const result = classifyStep(kernel, stepPath, CONFIG, jobDirFromPath(jobDir));
+  const result = await classifyStep(kernel, stepPath, CONFIG, jobDirFromPath(jobDir));
   // The part dir is named by the part id (the STEP stem for a
   // single solid, P01_P01-style for multi-solid); the manifest
   // itself carries no name field.

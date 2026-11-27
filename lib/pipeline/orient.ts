@@ -42,6 +42,8 @@ import {
 import {
   planTotalSeconds,
   jobDirFromPath,
+  throwIfCancelled,
+  yieldToEventLoop,
   type JobDir,
   type MaterialSpec,
   type OrientationScore,
@@ -306,7 +308,7 @@ function fmtPct(x: number): string {
  * to that axis, excluding the two outer faces. Through holes
  * count for both sides, so they are ignored. A tie is
  * ambiguous. */
-export function analyzeOrientation(kernel: Kernel, solid: ShapeHandle, tol = 0.01): AutoOrientDecision {
+export async function analyzeOrientation(kernel: Kernel, solid: ShapeHandle, tol = 0.01, signal?: AbortSignal | null): Promise<AutoOrientDecision> {
   const faces = kernel.getSubShapes(solid, "face");
   const scores: Record<"X" | "Y" | "Z", number> = { X: 0, Y: 0, Z: 0 };
   let total = 0;
@@ -314,7 +316,15 @@ export function analyzeOrientation(kernel: Kernel, solid: ShapeHandle, tol = 0.0
   // the face centre of mass (planes) — the outer-face test
   // below reads it along the chosen axis.
   const planes: { axis: "X" | "Y" | "Z"; sign: 1 | -1; area: number; centre: Vec3 }[] = [];
+  let n = 0;
   for (const fh of faces) {
+    // Yield every 16 faces (V4.10 slice C) — same shape as
+    // readFaces: each face is several WASM calls, and a big
+    // solid's analysis is ~2s unbroken without it.
+    if ((n++ & 15) === 0) {
+      throwIfCancelled(signal);
+      await yieldToEventLoop();
+    }
     const kind = kernel.surfaceType(fh);
     if (kind === "plane") {
       // The plane normal is constant — any (u, v) gives it;
@@ -544,7 +554,7 @@ export function scoreManifest(
  * part manifest. The pipeline's oracle is classifyStep in
  * mode "manifest" (the call Python's subprocess made), with
  * the run's tol / min-tool / max-drill / --only baked in. */
-export type SearchOracle = (stepPath: string, dir: JobDir) => PartManifest;
+export type SearchOracle = (stepPath: string, dir: JobDir) => Promise<PartManifest>;
 
 /** One ranked orientation: the job's OrientationScore plus
  * the search-internal fields (applied description, bbox,
@@ -576,6 +586,11 @@ export interface SearchOptions {
   config: ResolvedConfig;
   material?: MaterialSpec | null;
   oracle: SearchOracle;
+  /** Cancellation for the server's in-process runs (V4.10
+   * slice C): checked per orientation below — each one is a
+   * full classification of the rotated solid. Absent on the
+   * CLI. */
+  signal?: AbortSignal | null;
 }
 
 /** Try all 6 orientations of one solid, prune by material,
@@ -587,11 +602,11 @@ export interface SearchOptions {
  * best-first by (score, flags, orientation index); if +Z
  * scores within orientation_tie_minutes of the best, +Z
  * wins (do not rotate a part pointlessly). */
-export function searchOrientations(
+export async function searchOrientations(
   kernel: Kernel,
   solid: ShapeHandle,
   opts: SearchOptions,
-): OrientationSearch {
+): Promise<OrientationSearch> {
   const config = opts.config;
   const material = opts.material ?? null;
   const tie = config.orientation_tie_minutes;
@@ -607,6 +622,13 @@ export function searchOrientations(
   let bestSolid: ShapeHandle | null = null;
   try {
     for (let idx = 0; idx < ORIENTATIONS.length; idx++) {
+      // Cancellation lands per orientation (V4.10 slice C) —
+      // each survivor is a full classification of the rotated
+      // solid, seconds on a big job. The yield lets the cancel
+      // land between survivors; the check then throws before
+      // the next survivor's oracle runs.
+      throwIfCancelled(opts.signal);
+      await yieldToEventLoop();
       const orientation = ORIENTATIONS[idx]!;
       const { solid: rotated, applied } = rotateSolid(kernel, solid, orientation);
       rotatedSolids.push(rotated);
@@ -626,7 +648,7 @@ export function searchOrientations(
       const stepPath = join(tmp, `orient_${idx}.step`);
       writeFileSync(stepPath, kernel.exportStep(rotated));
       const outDir = jobDirFromPath(join(tmp, `orient_${idx}_out`));
-      const man = opts.oracle(stepPath, outDir);
+      const man = await opts.oracle(stepPath, outDir);
       const { score, breakdown } = scoreManifest(man, config);
       ranked.push({
         orientation: orientation.label,

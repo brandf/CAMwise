@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Verification for V2.5 (Bun local server + JSON API).
 
-Starts the server via `mldxf serve` (testing cmd_serve too) against
+Starts the server via `camwise serve` (testing cmd_serve too) against
 a throwaway MLDXF_HOME and checks, in order:
 
   1. library CRUD round-trips through the API and is readable by the
@@ -9,21 +9,28 @@ a throwaway MLDXF_HOME and checks, in order:
      CLI's named error and the file on disk is unchanged.
   2. API/CLI parity on the real container STEP: a job created via
      POST /api/jobs and the same job via `mldxf plan` on the same
-     STEP+config produce identical job dirs (manifest.json compared
-     with source_step/outdir paths normalised; DXF by canonical
-     entity+layer signature, the run_suite_cli.py approach — ezdxf
-     bytes are nondeterministic, V2_SCOPE.md §8 Q4).
-  3. GET /api/jobs/:id equals `mldxf job --json` for the same job.
+     STEP+config produce job dirs that agree within the V4 scope
+     §12 tolerances (the API job is library-produced, the CLI job
+     Python-produced: JSON numbers within 1e-9 relative, hole
+     centres within 0.015, 1-decimal rounding-boundary strings,
+     signed zero; DXF by canonical entity+layer signature, the
+     run_suite_cli.py approach — ezdxf bytes are nondeterministic,
+     V2_SCOPE.md §8 Q4; per-part STEP exports by re-imported
+     geometry, G-code modulo its Job header line).
+  3. GET /api/jobs/:id equals `mldxf job --json` for the same job
+     (same §12 tolerances).
   4. Downloads serve the job's outputs (DXF, manifest.txt,
      report.md, zip — the zip validated with Python's zipfile).
   5. Interrupted-job marking: a job dir with no job.json /
      manifest.json lists as interrupted; killing the server (and
-     the CLI run, as a reboot would) mid-Kookabus-run leaves the
-     job interrupted after restart, re-runnable from its inputs.
-     The list is scoped to this home: a retained entry recorded
-     under a foreign home never appears in it.
-  6. Cancel: a Kookabus run is cancelled via the API; the CLI
-     subprocess is dead and the job is interrupted.
+     the in-process run with it, as a reboot would) mid-Kookabus-run
+     leaves the job interrupted after restart, re-runnable from its
+     inputs. The list is scoped to this home: a retained entry
+     recorded under a foreign home never appears in it.
+  6. Cancel: a Kookabus run is cancelled via the API; the run is
+     interrupted (in-process runs have no pid and no subprocess
+     to kill — the status verdict is the proof) and the job is
+     interrupted.
   7. Rerun: POST /api/jobs/:id/rerun on a v1 job passes the CLI's
      rerun_unavailable error through faithfully, and on the v2
      parity job it reproduces the job (same DXF geometry after the
@@ -47,6 +54,7 @@ under /tmp/mldxf-v25-verify-home (recreated each run).
 import hashlib
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -57,7 +65,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-REPO = Path("/home/hatch/workspace/multi_layer_dxf")
+REPO = Path(__file__).resolve().parents[1]
 VENV_PY = str(REPO / ".venv" / "bin" / "python")
 BUN = "/opt/hatch-image/bin/bun"
 HOME = Path("/tmp/mldxf-v25-verify-home")
@@ -196,6 +204,215 @@ def normalized_bytes(path, outdir, step_path):
             .replace(str(step_path), "<step>").encode())
 
 
+# ---------------------------------------------------------------- §12-tolerant compare (V4.10 slice C)
+# The API job is produced by the TypeScript library; the CLI
+# reference job by the Python pipeline. The two agree within the
+# V4 scope §12 tolerances (docs-v4/parity/run-cli-parity.ts):
+#   HOLE-TOL  — hole-centre values within 0.015 (a rounding
+#               boundary both rounders can straddle)
+#   ROUND-TOL — strings differing only by adjacent 1-decimal
+#               values (one display step)
+#   NEGZERO   — "-0.00" vs "0.00" (equal in magnitude)
+# Everything else is exact. DXF is compared by canonical
+# signature (never bytes); per-part STEP exports are compared
+# by re-imported geometry (solid count + bbox), because the
+# Python and TS exporters write different STEP text for the
+# same shape; G-code is compared with its (Job: header line
+# blanked (it embeds the job dir's basename).
+HOLE_TOL = 0.015
+_NUM_RE = re.compile(r"-?\d+\.\d+")
+
+
+def _is_hole_num(path):
+    return (".holes[" in path or ".centres[" in path
+            or "hole_dia_mm" in path or "depth_mm" in path
+            or ".diameter" in path)
+
+
+def _is_round_tol_string(a, b):
+    na = _NUM_RE.findall(a)
+    nb = _NUM_RE.findall(b)
+    if len(na) != len(nb):
+        return False
+    if _NUM_RE.sub("#", a) != _NUM_RE.sub("#", b):
+        return False
+    any_diff = False
+    for x, y in zip(na, nb):
+        if x == y:
+            continue
+        if not (re.fullmatch(r"-?\d+\.\d", x) and re.fullmatch(r"-?\d+\.\d", y)):
+            return False
+        if abs(abs(float(x) - float(y)) - 0.1) > 1e-9:
+            return False
+        any_diff = True
+    return any_diff
+
+
+def _rel_close(a, b, tol=1e-9):
+    if a == b:
+        return True
+    denom = max(abs(a), abs(b))
+    return denom != 0 and abs(a - b) / denom <= tol
+
+
+def _norm_json(obj, paths, basename):
+    """Drop/blank the run-specific fields (run_parity.normalize +
+    norm_output_refs, run-cli-parity.ts norm): created_at, job_id,
+    cli_version, job_version, job_dir, source_step, *_at keys,
+    raw_bbox_mm (TS-only; Python never writes it), output paths,
+    and every outputs[].sha256 (each file's content is asserted
+    by its own per-file compare). G-code file refs
+    are rewritten by post (gcode/<job>-<post>.nc -> gcode/<post>.nc)."""
+    if isinstance(obj, dict):
+        out = {}
+        for k, v in obj.items():
+            if k in ("created_at", "job_id", "cli_version", "job_version",
+                     "job_dir", "source_step", "sha256", "raw_bbox_mm"):
+                continue
+            if k.endswith("_at"):
+                continue
+            if k == "file" and isinstance(v, str) and v.startswith("gcode/"):
+                prefix = f"gcode/{basename}-"
+                if v.startswith(prefix) and v.endswith(".nc"):
+                    v = "gcode/" + v[len(prefix):]
+            out[k] = _norm_json(v, paths, basename)
+        return out
+    if isinstance(obj, list):
+        return [_norm_json(v, paths, basename) for v in obj]
+    if isinstance(obj, str):
+        for p in paths:
+            if p:
+                obj = obj.replace(p, "<job-dir>")
+        return obj
+    return obj
+
+
+def _diff_json(a, b, path=""):
+    """Tolerant deep compare (run-cli-parity.ts diffJson):
+    numbers within 1e-9 relative (HOLE_TOL 0.015 for hole
+    numbers), strings exact or ROUND-TOL. Returns
+    (mismatches, notes) — notes are HOLE-TOL / ROUND-TOL lines,
+    not failures."""
+    mism, notes = [], []
+    if isinstance(a, dict) and isinstance(b, dict):
+        for k in sorted(set(a) | set(b)):
+            if k not in a:
+                if (b[k] is None or (isinstance(b[k], list) and not b[k])) \
+                        and k in ("gcode", "sim", "toolpaths"):
+                    continue
+                mism.append(f"{path}.{k}: only in second: {json.dumps(b[k])[:120]}")
+            elif k not in b:
+                if (a[k] is None or (isinstance(a[k], list) and not a[k])) \
+                        and k in ("gcode", "sim", "toolpaths"):
+                    continue
+                mism.append(f"{path}.{k}: only in first: {json.dumps(a[k])[:120]}")
+            else:
+                m, n = _diff_json(a[k], b[k], f"{path}.{k}")
+                mism += m
+                notes += n
+        return mism, notes
+    if isinstance(a, list) and isinstance(b, list):
+        if len(a) != len(b):
+            mism.append(f"{path}: LEN {len(a)} vs {len(b)}")
+        for i, (x, y) in enumerate(zip(a, b)):
+            m, n = _diff_json(x, y, f"{path}[{i}]")
+            mism += m
+            notes += n
+        return mism, notes
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)) \
+            and not isinstance(a, bool) and not isinstance(b, bool):
+        if a != b and not _rel_close(a, b):
+            if _is_hole_num(path) and abs(a - b) <= HOLE_TOL:
+                notes.append(f"{path}: HOLE-TOL {a} vs {b} (within 0.015)")
+            else:
+                mism.append(f"{path}: {a} vs {b}")
+        return mism, notes
+    if isinstance(a, str) and isinstance(b, str) and a != b:
+        if _is_round_tol_string(a, b):
+            notes.append(f"{path}: ROUND-TOL {a!r} vs {b!r}")
+        else:
+            mism.append(f"{path}: {a!r} vs {b!r}")
+        return mism, notes
+    if a != b:
+        mism.append(f"{path}: {a!r} vs {b!r}")
+    return mism, notes
+
+
+def _norm_neg_zero(s):
+    return re.sub(r"-0\.00(?!\d)", "0.00",
+                  re.sub(r"-0\.0(?!\d)", "0.0", s))
+
+
+def _diff_text_hole_tol(a, b):
+    """Line-based text compare (run-cli-parity.ts
+    diffTextHoleTol). Returns (mismatches, notes)."""
+    if a == b:
+        return [], []
+    la, lb = a.split("\n"), b.split("\n")
+    if len(la) != len(lb):
+        return [f"line count {len(la)} vs {len(lb)}"], []
+    mism, notes = [], []
+    for i, (x, y) in enumerate(zip(la, lb)):
+        if x == y:
+            continue
+        if _norm_neg_zero(x) == _norm_neg_zero(y):
+            notes.append(f"line {i + 1}: NEGZERO {x} || {y}")
+            continue
+        na = [float(v) for v in _NUM_RE.findall(x)]
+        nb = [float(v) for v in _NUM_RE.findall(y)]
+        is_hole = bool(re.search(r"at \(|D\d+\.\d+", x)
+                       and re.search(r"at \(|D\d+\.\d+", y))
+        if is_hole and len(na) == len(nb) \
+                and all(abs(v - w) <= HOLE_TOL for v, w in zip(na, nb)):
+            notes.append(f"line {i + 1}: HOLE-TOL {x} || {y}")
+        elif _is_round_tol_string(x, y):
+            notes.append(f"line {i + 1}: ROUND-TOL {x} || {y}")
+        else:
+            mism.append(f"line {i + 1}: {x} || {y}")
+    return mism, notes
+
+
+def _blank_nc(data):
+    """Blank the G-code header's job line: the .nc header embeds
+    the job dir's basename, so two runs into differently-named
+    dirs differ in exactly that line (run_parity.blank_nc)."""
+    lines = data.decode("utf-8", "replace").splitlines()
+    lines = [re.sub(r"^\(Job:.*$", "(Job: <job>)", ln) for ln in lines]
+    out = "\n".join(lines)
+    if data.endswith(b"\n"):
+        out += "\n"
+    return out.encode()
+
+
+def _step_geometry_equal(pa, pb):
+    """Per-part STEP exports: geometry, not bytes (the Python
+    and TS exporters write different STEP text for the same
+    shape — run-cli-parity.ts). Re-import both with build123d
+    and compare solid count + bbox within 1e-6."""
+    code = (
+        "import json, sys\n"
+        "from build123d import import_step\n"
+        "def shape(p):\n"
+        "    s = import_step(p)\n"
+        "    solids = s.solids()\n"
+        "    bb = s.bounding_box()\n"
+        "    return len(solids), (bb.min.X, bb.min.Y, bb.min.Z, bb.max.X, bb.max.Y, bb.max.Z)\n"
+        "a = shape(sys.argv[1]); b = shape(sys.argv[2])\n"
+        "print(json.dumps({'solids': [a[0], b[0]], 'bbox': [a[1], b[1]]}))\n"
+    )
+    r = subprocess.run([VENV_PY, "-c", code, str(pa), str(pb)],
+                       capture_output=True, text=True, timeout=600)
+    if r.returncode != 0:
+        return False, f"re-import failed: {r.stderr[-200:]}"
+    d = json.loads(r.stdout)
+    if d["solids"][0] != d["solids"][1]:
+        return False, f"solids {d['solids'][0]} vs {d['solids'][1]}"
+    for x, y in zip(d["bbox"][0], d["bbox"][1]):
+        if abs(x - y) > 1e-6:
+            return False, f"bbox {d['bbox'][0]} vs {d['bbox'][1]}"
+    return True, ""
+
+
 def compare_job_dirs(api_dir, cli_dir, api_step, cli_step, label):
     api_files = sorted(p.relative_to(api_dir) for p in api_dir.rglob("*") if p.is_file())
     cli_files = sorted(p.relative_to(cli_dir) for p in cli_dir.rglob("*") if p.is_file())
@@ -206,6 +423,7 @@ def compare_job_dirs(api_dir, cli_dir, api_step, cli_step, label):
         if rel not in cli_files:
             continue
         ap, cp = api_dir / rel, cli_dir / rel
+        rel_s = str(rel)
         if rel.suffix == ".dxf":
             try:
                 same = dxf_signature(ap) == dxf_signature(cp)
@@ -214,6 +432,46 @@ def compare_job_dirs(api_dir, cli_dir, api_step, cli_step, label):
                 return False
             check(f"{label}: geometrically identical {rel}", same, "entities/layers differ")
             ok = ok and same
+        elif rel.suffix == ".json":
+            try:
+                a = _norm_json(json.loads(ap.read_bytes()),
+                               [str(api_dir), str(api_step)], api_dir.name)
+                b = _norm_json(json.loads(cp.read_bytes()),
+                               [str(cli_dir), str(cli_step)], cli_dir.name)
+            except Exception as e:
+                check(f"{label}: parse {rel}", False, str(e)[:200])
+                return False
+            mism, notes = _diff_json(a, b)
+            for n in notes:
+                print(f"  note {label}: {rel} {n}", flush=True)
+            check(f"{label}: identical within §12 {rel}", not mism,
+                  "; ".join(mism[:4]))
+            ok = ok and not mism
+        elif rel.suffix == ".nc":
+            same = _blank_nc(ap.read_bytes()) == _blank_nc(cp.read_bytes())
+            check(f"{label}: identical modulo Job header {rel}", same, "bytes differ")
+            ok = ok and same
+        elif rel.suffix == ".step":
+            if rel.parts and rel.parts[0] == "inputs":
+                # The uploaded copy: same bytes (FILE_NAME blanked).
+                same = (normalized_bytes(ap, api_dir, api_step)
+                        == normalized_bytes(cp, cli_dir, cli_step))
+                check(f"{label}: identical {rel}", same,
+                      "bytes differ after path/timestamp normalisation")
+                ok = ok and same
+            else:
+                same, detail = _step_geometry_equal(ap, cp)
+                check(f"{label}: same exported geometry {rel}", same, detail)
+                ok = ok and same
+        elif rel_s == "report.md" or rel_s.endswith("/report.md"):
+            mism, notes = _diff_text_hole_tol(
+                ap.read_text("utf-8", "replace"),
+                cp.read_text("utf-8", "replace"))
+            for n in notes:
+                print(f"  note {label}: {rel} {n}", flush=True)
+            check(f"{label}: identical within §12 {rel}", not mism,
+                  "; ".join(mism[:4]))
+            ok = ok and not mism
         else:
             same = (normalized_bytes(ap, api_dir, api_step)
                     == normalized_bytes(cp, cli_dir, cli_step))
@@ -248,15 +506,17 @@ def main():
         return 1
 
     env = dict(os.environ, MLDXF_HOME=str(HOME))
-    # Start via `mldxf serve` — this also exercises cmd_serve.
+    # Start via `camwise serve` — this also exercises cmd_serve
+    # (which spawns `bun run server.ts` in the server dir).
     server = subprocess.Popen(
-        [VENV_PY, str(REPO / "mldxf.py"), "serve", "--port", str(PORT)],
+        [BUN, "camwise.ts", "serve", "--port", str(PORT)],
+        cwd=str(REPO),
         env=env, stdout=logf, stderr=subprocess.STDOUT,
         start_new_session=True)
     try:
         wait_for(lambda: jreq("GET", "/api/health")[0] == 200, 60, 1, "health")
         status, health = jreq("GET", "/api/health")
-        check("health via mldxf serve", status == 200 and health.get("service") == "mldxf-server",
+        check("health via camwise serve", status == 200 and health.get("service") == "mldxf-server",
               str(health)[:200])
         check("health home matches", health.get("home") == str(HOME), str(health.get("home")))
 
@@ -379,9 +639,16 @@ def main():
         status, api_job = jreq("GET", f"/api/jobs/{api_job_id}")
         r = cli("job", str(api_dir), "--json")
         cli_job = json.loads(r.stdout)["job"] if r.returncode == 0 else None
-        check("GET /api/jobs/:id job equals mldxf job --json",
-              status == 200 and api_job.get("job") == cli_job,
-              f"status={status} cli_rc={r.returncode}")
+        job_mism, job_notes = _diff_json(
+            _norm_json(api_job.get("job"), [str(api_dir), str(api_step)], api_dir.name)
+            if isinstance(api_job.get("job"), dict) else api_job.get("job"),
+            _norm_json(cli_job, [str(cli_dir), str(CONTAINER_STEP)], cli_dir.name)
+            if isinstance(cli_job, dict) else cli_job)
+        for n in job_notes:
+            print(f"  note job-equality: {n}", flush=True)
+        check("GET /api/jobs/:id job equals mldxf job --json (within §12)",
+              status == 200 and cli_job is not None and not job_mism,
+              f"status={status} cli_rc={r.returncode} " + "; ".join(job_mism[:4]))
 
         # ---- downloads ---------------------------------------------------
         print("downloads", flush=True)
@@ -438,13 +705,14 @@ def main():
 
         def kook_running():
             s, b = jreq("GET", f"/api/jobs/{kook_id}/status", timeout=10)
-            return b if s == 200 and b.get("status") == "running" and b.get("pid") else None
+            return b if s == 200 and b.get("status") == "running" else None
         running = wait_for(kook_running, 120, 2, "kookabus run starts")
-        kook_pid = running["pid"]
-        print(f"  kookabus run {kook_id} pid={kook_pid}, "
+        print(f"  kookabus run {kook_id}, "
               f"{len(running['progress'])} progress lines", flush=True)
         time.sleep(10)  # let the classifier get properly underway
-        # Machine-reboot simulation: kill the server AND the CLI run.
+        # Machine-reboot simulation: kill the server AND the run.
+        # The run is in-process (V4.10 slice C) — it dies with the
+        # server; there is no CLI subprocess and no pid to kill.
         # The Bun server runs in its own process group since the wave-2
         # serve fix (start_new_session), so killing the serve process
         # group alone leaves Bun holding the port and the restart dies
@@ -470,14 +738,10 @@ def main():
                 os.killpg(cpid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
-        try:
-            os.killpg(kook_pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
         time.sleep(2)
-        check("CLI subprocess is dead after the kill",
-              not pgrep(f"mldxf.py.*{kook_id}") and not pgrep(str(kook_pid)),
-              str(pgrep(str(kook_pid))))
+        check("server process is dead after the kill",
+              server.poll() is not None,
+              f"serve pid {server.pid} still alive")
         # Home scoping (V2.11): plant a retained entry for a FOREIGN
         # home in the shared index while the server is down. It must
         # NOT appear in this home's list after the restart, while
@@ -523,7 +787,7 @@ def main():
 
         def new_running():
             s, b = jreq("GET", f"/api/jobs/{new_id}/status", timeout=10)
-            return b if s == 200 and b.get("status") == "running" and b.get("pid") else None
+            return b if s == 200 and b.get("status") == "running" else None
         running2 = wait_for(new_running, 120, 2, "re-run starts")
         status, cancelled = jreq("POST", f"/api/jobs/{new_id}/cancel", {}, timeout=30)
         check("cancel of the re-run is accepted",
@@ -535,9 +799,9 @@ def main():
             s, b = jreq("GET", f"/api/jobs/{new_id}/status", timeout=10)
             return b if s == 200 and b.get("status") == "interrupted" else None
         wait_for(new_done, 60, 2, "re-run marked interrupted")
-        check("cancelled CLI subprocess is dead",
-              not pgrep(f"mldxf.py.*{new_id}"),
-              str(pgrep(f"mldxf.py.*{new_id}")))
+        check("no orphan pipeline process for the cancelled re-run",
+              not pgrep(new_id),
+              str(pgrep(new_id)))
 
         # ---- cancel: fresh Kookabus run ----------------------------------
         print("cancel: fresh Kookabus run", flush=True)
@@ -547,26 +811,18 @@ def main():
 
         def kook2_running():
             s, b = jreq("GET", f"/api/jobs/{kook2_id}/status", timeout=10)
-            return b if s == 200 and b.get("status") == "running" and b.get("pid") else None
+            return b if s == 200 and b.get("status") == "running" else None
         running3 = wait_for(kook2_running, 120, 2, "second kookabus run starts")
-        kook2_pid = running3["pid"]
-        print(f"  kookabus run {kook2_id} pid={kook2_pid}", flush=True)
+        print(f"  kookabus run {kook2_id}", flush=True)
         time.sleep(5)
         status, cancelled2 = jreq("POST", f"/api/jobs/{kook2_id}/cancel", {}, timeout=60)
         check("POST cancel returns interrupted+cancelled",
               status == 200 and cancelled2.get("status") == "interrupted"
               and cancelled2.get("cancelled") is True,
               f"status={status} {str(cancelled2)[:300]}")
-        try:
-            os.kill(kook2_pid, 0)
-            pid_alive = True
-        except ProcessLookupError:
-            pid_alive = False
-        check("cancelled CLI subprocess pid is dead", not pid_alive,
-              f"pid {kook2_pid} still alive")
         check("no orphan pipeline process for the cancelled job",
-              not pgrep(f"mldxf.py.*{kook2_id}"),
-              str(pgrep(f"mldxf.py.*{kook2_id}")))
+              not pgrep(kook2_id),
+              str(pgrep(kook2_id)))
 
         # ---- rerun passthrough on a v1 job -------------------------------
         # (v1 jobs live in the repo's test/*_out dirs; use the
@@ -739,7 +995,12 @@ def main():
         # leftovers (peck-drill rapid-down + arc/seg fixes) moved
         # them again: 10 operations / 153 moves (was 158 — the
         # peck rapid-down cut the drill moves), the delta log is
-        # 26724764 bytes, and the cut time is 157.969 s.
+        # 26724764 bytes, and the cut time is 157.969 s. The Nov 27,
+        # 2026 B1 fix (top-aligned profiles: the stock top is the
+        # 10 mm board, not the 9.5 mm tallest part, so the tool no
+        # longer plunges to bottom-aligned short parts) moved them
+        # again: the delta log is 26007308 bytes, and the cut time
+        # is 157.429 s (moves 153, chunks 6 unchanged).
         cps = sim.get("checkpoints") or {}
         check("mldxf sim --verify passes and writes the sim section",
               r.returncode == 0 and sim_body.get("ok") is True
@@ -750,10 +1011,10 @@ def main():
               and cps.get("format") == 1
               and cps.get("moves") == 153
               and cps.get("chunks") == 6
-              and cps.get("bytes") == 26724764
+              and cps.get("bytes") == 26007308
               and cps.get("checkpoints") == [
                   {"chunk": -1, "move": 0, "time_s": 0},
-                  {"chunk": 5, "move": 153, "time_s": 157.96896651471783},
+                  {"chunk": 5, "move": 153, "time_s": 157.42896651471784},
               ],
               r.stdout[:300])
         check("sim writes the delta log the index points at",

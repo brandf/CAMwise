@@ -65,6 +65,7 @@ import { sampleMove } from "./moves.ts";
 import type { FlatMove } from "./moves.ts";
 import { loopPoints, segPoints, pointInLoop, distToLoop, distToSeg } from "../geometry/index.ts";
 import type { Pt, Seg } from "../geometry/index.ts";
+import { throwIfCancelled } from "../model/index.ts";
 
 type OpEntry = {
   operation: string;
@@ -409,7 +410,7 @@ type LayerResult = {
  * envelope instead. On PASS it writes the delta log
  * (sim/delta.bin) into the job dir, as the subprocess did.
  * main() prints it; the CLI calls it directly. */
-export function simVerifyEnvelope(jobDir: string): Record<string, unknown> {
+export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): Record<string, unknown> {
   try {
     const loaded = loadJobGeometry(jobDir);
     const job = loaded.job;
@@ -422,7 +423,7 @@ export function simVerifyEnvelope(jobDir: string): Record<string, unknown> {
     // the same sweep as simulateAll (the final grid is identical),
     // plus the delta log + checkpoints for seeking. The build stats
     // carry the sim timing (sim_ms below is the build time).
-    const { data: seekData, stats: seekStats } = buildSeekData(prep);
+    const { data: seekData, stats: seekStats } = buildSeekData(prep, { signal });
     const simStats = { movesSimulated: seekStats.movesSimulated, loweredWrites: seekStats.loweredWrites };
     const simMs = performance.now() - t0;
 
@@ -446,6 +447,9 @@ export function simVerifyEnvelope(jobDir: string): Record<string, unknown> {
     let totalProbes = 0, totalFailed = 0;
 
     for (const jl of loaded.layers) {
+      // Cancellation lands per layer (V4.10 slice C) — the
+      // sweep itself checks every 1024 moves via simulateRange.
+      throwIfCancelled(signal);
       const entries = entriesByLayer.get(jl.layer) ?? [];
       const skipped = skippedByLayer.get(jl.layer) ?? new Set<number>();
       const res: LayerResult = {

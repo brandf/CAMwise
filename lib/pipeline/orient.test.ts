@@ -123,8 +123,8 @@ function sortedSolids(stepPath: string): ShapeHandle[] {
 /** The pipeline oracle: classifyStep in mode manifest, with
  * the run's min-tool / only and max-drill 20.0 baked in
  * (orient_search.py's subprocess shape, preserved). */
-const oracle: SearchOracle = (oracleStepPath, dir) => {
-  const res = classifyStep(kernel, oracleStepPath, CONFIG, dir, {
+const oracle: SearchOracle = async (oracleStepPath, dir) => {
+  const res = await classifyStep(kernel, oracleStepPath, CONFIG, dir, {
     mode: "manifest",
     minTool: 0,
     maxDrill: 20.0,
@@ -209,9 +209,9 @@ describe("analyzeOrientation vs Python analyze_orientation", () => {
     },
   ];
   for (const c of cases) {
-    test(`${c.step} solid ${c.idx + 1}: axis ${c.axis}, flip ${c.flip}, ambiguous ${c.ambiguous}`, () => {
+    test(`${c.step} solid ${c.idx + 1}: axis ${c.axis}, flip ${c.flip}, ambiguous ${c.ambiguous}`, async () => {
       const solid = sortedSolids(join(REPO, c.step))[c.idx]!;
-      const a = analyzeOrientation(kernel, solid);
+      const a = await analyzeOrientation(kernel, solid);
       expect(a.axis).toBe(c.axis);
       expect(a.axis_share).toBe(c.share);
       expect(a.dominant).toBe(c.dominant);
@@ -264,10 +264,10 @@ describe("searchOrientations on container (Python reference)", () => {
     },
   };
   for (const [name, exp] of Object.entries(expected)) {
-    test(`container ${name}: best ${exp.best} at ${exp.bestScore}`, () => {
+    test(`container ${name}: best ${exp.best} at ${exp.bestScore}`, async () => {
       const idx = name === "P01" ? 0 : 1;
       const solid = sortedSolids(join(REPO, "test/container.step"))[idx]!;
-      const res = searchOrientations(kernel, solid, { config: CONFIG, material: null, oracle });
+      const res = await searchOrientations(kernel, solid, { config: CONFIG, material: null, oracle });
       expect(res.error).toBeNull();
       const job = toOrientationSearchResult(res);
       expect(job.best).toBe(exp.best);
@@ -283,16 +283,16 @@ describe("searchOrientations on container (Python reference)", () => {
 });
 
 describe("classifyStep autoOrient", () => {
-  test("container P02 alone: flip removes the pocket-not-from-top flag", () => {
+  test("container P02 alone: flip removes the pocket-not-from-top flag", async () => {
     const step = join(REPO, "test/container-p02.step");
-    const plain = classifyStep(kernel, step, CONFIG, jobDirFromPath(join(TMP, "p02-plain")), {
+    const plain = await classifyStep(kernel, step, CONFIG, jobDirFromPath(join(TMP, "p02-plain")), {
       mode: "manifest",
     });
     expect(plain.parts[0]!.layers.length).toBe(1);
     expect(plain.parts[0]!.flags).toEqual([
       "POCKET NOT FROM TOP (cavity opens downward): floor Z 17.00, depth 5.00 from the bottom face — no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing",
     ]);
-    const oriented = classifyStep(kernel, step, CONFIG, jobDirFromPath(join(TMP, "p02-auto")), {
+    const oriented = await classifyStep(kernel, step, CONFIG, jobDirFromPath(join(TMP, "p02-auto")), {
       mode: "manifest",
       autoOrient: true,
     });
@@ -300,9 +300,9 @@ describe("classifyStep autoOrient", () => {
     expect(oriented.parts[0]!.flags).toEqual([]);
   });
 
-  test("eight_parts P07 alone: ambiguous seeds the AUTO-ORIENT flag first", () => {
+  test("eight_parts P07 alone: ambiguous seeds the AUTO-ORIENT flag first", async () => {
     const step = join(REPO, "test/eight-parts-p07.step");
-    const res = classifyStep(kernel, step, CONFIG, jobDirFromPath(join(TMP, "p07-auto")), {
+    const res = await classifyStep(kernel, step, CONFIG, jobDirFromPath(join(TMP, "p07-auto")), {
       mode: "manifest",
       autoOrient: true,
     });
@@ -311,12 +311,12 @@ describe("classifyStep autoOrient", () => {
     );
   });
 
-  test("container as-is: solids[0] needs no flip, so autoOrient is a no-op", () => {
+  test("container as-is: solids[0] needs no flip, so autoOrient is a no-op", async () => {
     const step = join(REPO, "test/container.step");
-    const plain = classifyStep(kernel, step, CONFIG, jobDirFromPath(join(TMP, "c-plain")), {
+    const plain = await classifyStep(kernel, step, CONFIG, jobDirFromPath(join(TMP, "c-plain")), {
       mode: "manifest",
     });
-    const oriented = classifyStep(kernel, step, CONFIG, jobDirFromPath(join(TMP, "c-auto")), {
+    const oriented = await classifyStep(kernel, step, CONFIG, jobDirFromPath(join(TMP, "c-auto")), {
       mode: "manifest",
       autoOrient: true,
     });

@@ -93,7 +93,8 @@
           // Clamp boxes (Nov 25, 2026): the boxes must sit at
           // exactly the positions the guides wrote into the job's
           // own workholding (footprint already oriented, bed to
-          // stock top 9.5). The probe reads the job's clamps, so
+          // stock top 10 — the Nov 27, 2026 B1 fix made the stock
+          // top the 10 mm board, not the 9.5 mm tallest part). The probe reads the job's clamps, so
           // it tests rendering fidelity, not the guides'
           // placement policy — the origin keep-out moved the
           // fixture from (15,6)+(144,75) to (135,6)+(15,84) on
@@ -110,7 +111,7 @@
                 var e = expected[i];
                 if (cs[i].x !== e.x_mm || cs[i].y !== e.y_mm ||
                     cs[i].w !== e.footprint_mm[0] || cs[i].d !== e.footprint_mm[1] ||
-                    cs[i].z0 !== 0 || cs[i].z1 !== 9.5) return false;
+                    cs[i].z0 !== 0 || cs[i].z1 !== 10) return false;
               }
               return true;
             })(), JSON.stringify({ jobClamps: job.workholding && job.workholding.clamps, boxes: api.sceneInfo().clamps }));
@@ -262,11 +263,15 @@
                   })(), 'no layer toggle found');
                 // V3.5 seek: scrubbing seeks the STOCK, not just the
                 // tool — the shown stock at move 0 is uncut (min
-                // height = stock top 9.5), at move 217 it is the
-                // final stock (min height 0, cut through), and at
-                // move 100 it is between. The headline sim ran on
-                // the GPU backend (WebGPU enabled); the seek data
-                // behind these checks is the background CPU build.
+                // height = stock top 10), at move 217 it is the
+                // final stock (min height 0.5 — the Nov 27, 2026 B1
+                // fix: profiles cut the full part height from the
+                // stock top and stop at the part bottom, so the
+                // 0.5 mm of board below the 9.5 mm Bottom part is
+                // never cut), and at move 100 it is between. The
+                // headline sim ran on the GPU backend (WebGPU
+                // enabled); the seek data behind these checks is
+                // the background CPU build.
                 (function () {
                   var scrub = mount.querySelector('[data-role="view3d-scrub"]');
                   function scrubTo(n) {
@@ -275,16 +280,16 @@
                     return api.sceneInfo();
                   }
                   var i0 = scrubTo(0);
-                  check('seek to move 0 shows uncut stock (min height = stock top 9.5)',
-                    i0.seekReady === true && i0.stockMove === 0 && i0.stockMinHeight === 9.5,
+                  check('seek to move 0 shows uncut stock (min height = stock top 10)',
+                    i0.seekReady === true && i0.stockMove === 0 && i0.stockMinHeight === 10,
                     JSON.stringify({ seekReady: i0.seekReady, stockMove: i0.stockMove, stockMinHeight: i0.stockMinHeight }));
                   var i100 = scrubTo(100);
                   check('seek to move 100 shows partially cut stock',
-                    i100.stockMove === 100 && i100.stockMinHeight > 0 && i100.stockMinHeight < 9.5,
+                    i100.stockMove === 100 && i100.stockMinHeight > 0 && i100.stockMinHeight < 10,
                     JSON.stringify({ stockMove: i100.stockMove, stockMinHeight: i100.stockMinHeight }));
                   var i217 = scrubTo(217);
-                  check('seek to move 217 shows the final stock (min height 0)',
-                    i217.stockMove === 217 && i217.stockMinHeight === 0,
+                  check('seek to move 217 shows the final stock (min height 0.5)',
+                    i217.stockMove === 217 && i217.stockMinHeight === 0.5,
                     JSON.stringify({ stockMove: i217.stockMove, stockMinHeight: i217.stockMinHeight }));
                   check('sim backend is labelled GPU (WebGPU enabled in this browser)',
                     i217.backend === 'gpu',
@@ -351,7 +356,7 @@
                           scrub.value = "217";
                           scrub.dispatchEvent(new Event('input', { bubbles: true }));
                           var i = api.sceneInfo();
-                          return i.stockMove === 217 && i.stockMinHeight === 0;
+                          return i.stockMove === 217 && i.stockMinHeight === 0.5;
                         })(), '');
                       finish();
                     }

@@ -54,7 +54,7 @@
 
 import { flattenToolpaths, sampleMove } from "./moves.ts";
 import type { FlatMove, FlatToolpaths } from "./moves.ts";
-import { toolTableFromPlan } from "../model/index.ts";
+import { throwIfCancelled, toolTableFromPlan } from "../model/index.ts";
 import type { ToolProfile, PlanToolIn } from "../model/index.ts";
 
 export const BASE_PITCH_MM = 0.05;
@@ -555,10 +555,15 @@ export function simulateRange(
   startMove: number,
   endMove: number,
   recorder?: DeltaRecorder | null,
+  signal?: AbortSignal | null,
 ): SimStats {
   const stats: SimStats = { movesSimulated: 0, loweredWrites: 0 };
   const end = Math.max(startMove, Math.min(endMove, flat.moves.length));
   for (let mi = Math.max(0, startMove); mi < end; mi++) {
+    // Cancellation lands every 1024 moves (V4.10 slice C): the
+    // sweep is one synchronous call, so without this a cancel
+    // during a Kookabus sim would wait out the whole sweep.
+    if ((mi & 1023) === 0) throwIfCancelled(signal);
     const m: FlatMove = flat.moves[mi];
     const op = flat.operations[m.opIndex];
     const tool = tools.get(op.toolId);

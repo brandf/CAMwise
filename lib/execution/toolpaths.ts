@@ -88,6 +88,7 @@ import {
   TAU, norm, segStart, segEnd, segReverse, nestingDepth,
 } from "../geometry/index.ts";
 import type { Pt, Seg, Loop } from "../geometry/index.ts";
+import { throwIfCancelled } from "../model/index.ts";
 import { flattenToolpaths, summarizeMotion } from "./moves.ts";
 import type { ToolpathsIn } from "./moves.ts";
 
@@ -1379,7 +1380,7 @@ function boreDiscCleared(
  * internal error. main() prints it; the CLI calls it directly.
  * The per-operation progress lines still go to stderr, as the
  * subprocess's did. */
-export function toolpathsEnvelope(jobDir: string): Record<string, unknown> {
+export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): Record<string, unknown> {
   try {
     const jobText = (() => {
       try { return readFileSync(join(jobDir, "job.json"), "utf-8"); }
@@ -1452,6 +1453,8 @@ export function toolpathsEnvelope(jobDir: string): Record<string, unknown> {
     const emitted = new Set<string>();
     const pocketSkippedOuters = new Map<string, Set<number>>();
     for (const pl of planLayers) {
+      // Cancellation lands per plan layer (V4.10 slice C).
+      throwIfCancelled(signal);
       const jl = layerByName.get(pl.layer);
       if (!jl) fail("layer_missing", `plan layer ${pl.layer} is not in job.json layers`);
       // Layers without a `part` field belong to the single part.

@@ -6,6 +6,7 @@
 // Within the layer, modules import each other directly.
 
 export * from "./errors.ts";
+export * from "./progress.ts";
 export * from "./tools.ts";
 export * from "./config.ts";
 export * from "./config-validate.ts";

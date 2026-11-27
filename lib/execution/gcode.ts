@@ -46,7 +46,7 @@ import { postJob, PostError } from "./posts/common.ts";
 import type { JobIn, ToolEntry } from "./posts/common.ts";
 import { parseGcode, GcodeParseError } from "./gcode_parse.ts";
 import { roundTripVerify } from "./gcode_verify.ts";
-import { zZeroOf } from "../model/index.ts";
+import { throwIfCancelled, zZeroOf } from "../model/index.ts";
 import type { ZZero } from "../model/index.ts";
 
 class NamedError extends Error {
@@ -111,7 +111,7 @@ function maxPartZTop(job: Record<string, unknown>): number | null {
  * gcode_not_posted / gcode_file_missing are returned, not
  * thrown — the caller records the entry first, then fails).
  * main() prints it; the CLI calls it directly. */
-export function gcodeEnvelope(jobDir: string, postId: string, verifyMode: boolean): Record<string, unknown> {
+export function gcodeEnvelope(jobDir: string, postId: string, verifyMode: boolean, signal?: AbortSignal | null): Record<string, unknown> {
   try {
     let raw: string;
     try {
@@ -209,7 +209,10 @@ export function gcodeEnvelope(jobDir: string, postId: string, verifyMode: boolea
         };
       }
       const parsed = parseGcode(text, { stockTopMm: jobIn.stockTopMm, zZero: jobIn.zZero, toolByNumber });
-      const roundtrip = roundTripVerify(job!, parsed);
+      // Cancellation lands before the re-simulation (V4.10
+      // slice C) — the sweep itself checks every 1024 moves.
+      throwIfCancelled(signal);
+      const roundtrip = roundTripVerify(job!, parsed, signal);
       const entry = {
         post_id: post.id,
         file: recorded.file as string,
@@ -242,15 +245,17 @@ export function gcodeEnvelope(jobDir: string, postId: string, verifyMode: boolea
 
     const posted = postJob(jobIn, post);
 
-    const jobId = typeof job!.job_id === "string" ? job!.job_id : "job";
-    const relFile = `gcode/${jobId}-${post.id}.nc`;
+    const jobId = typeof job!.job_id === "string" ? job!.job_id : "job";    const relFile = `gcode/${jobId}-${post.id}.nc`;
     mkdirSync(join(jobDir, "gcode"), { recursive: true });
     writeFileSync(join(jobDir, relFile), posted.text, "utf-8");
     const sha256 = createHash("sha256").update(posted.text, "utf-8").digest("hex");
 
     // Round-trip: parse the file we just wrote and re-simulate it.
+    // Cancellation lands before the re-simulation (V4.10 slice
+    // C) — the sweep itself checks every 1024 moves.
+    throwIfCancelled(signal);
     const parsed = parseGcode(posted.text, { stockTopMm: jobIn.stockTopMm, zZero: jobIn.zZero, toolByNumber });
-    const roundtrip = roundTripVerify(job!, parsed);
+    const roundtrip = roundTripVerify(job!, parsed, signal);
 
     const entry = {
       post_id: post.id,

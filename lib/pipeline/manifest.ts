@@ -214,13 +214,13 @@ function crossCheckPart(
  * artifacts); the conversion rewrites the per-part artifacts
  * sheet-frame and adds the merged top-level files. Returns
  * the paths it wrote. */
-export function convertJobToManifest(
+export async function convertJobToManifest(
   kernel: Kernel,
   stepPath: string,
   job: Job,
   dir: JobDir,
   opts: ConvertOptions,
-): ConvertResult {
+): Promise<ConvertResult> {
   const config = opts.config;
   const mode = opts.mode;
   const stem = basename(stepPath).replace(/\.step$/i, "");
@@ -298,7 +298,7 @@ export function convertJobToManifest(
     // written: the export/import round-trip flips the
     // profile-face pick at the 1-ULP level (see
     // classifySolids).
-    const { manifest: man, dxfs } = classifySolidPart(kernel, solid, partStepPath, config, partOutDir, {
+    const { manifest: man, dxfs } = await classifySolidPart(kernel, solid, partStepPath, config, partOutDir, {
       mode,
       minTool: opts.minTool,
       only: opts.only ?? undefined,

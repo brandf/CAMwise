@@ -68,6 +68,7 @@
 // No I/O, no DOM, no Node/Bun APIs.
 
 import { prepareSim, simulateRange, createGrid, choosePitch } from "./sim.ts";
+import { throwIfCancelled } from "../model/index.ts";
 import type { PreparedSim, StockSpec, PitchChoice } from "./sim.ts";
 import { flattenToolpaths } from "./moves.ts";
 import type { ToolpathsIn } from "./moves.ts";
@@ -247,6 +248,7 @@ function compareGrids(
 export function roundTripVerify(
   job: Record<string, unknown>,
   parsed: ParsedGcode,
+  signal?: AbortSignal | null,
 ): RoundTripResult {
   const prep: PreparedSim = prepareSim(job);
   // Stock + pitch: the recorded sim's, when the job has one
@@ -261,7 +263,10 @@ export function roundTripVerify(
     ? pitchFor(stock, recordedSimPitchMm(job), prep.smallestToolDiaMm)
     : prep.pitch;
   const gridA = createGrid(stock, pitchChoice);
-  simulateRange(gridA, prep.flat, prep.tools, 0, prep.flat.moves.length);
+  // Cancellation lands before each sweep (V4.10 slice C) — the
+  // sweeps themselves check every 1024 moves via simulateRange.
+  throwIfCancelled(signal);
+  simulateRange(gridA, prep.flat, prep.tools, 0, prep.flat.moves.length, null, signal);
   const pitch = pitchChoice.pitch_mm;
   const tolerance = pitch + ROUND_TRIP_EPS_MM;
 
@@ -313,7 +318,8 @@ export function roundTripVerify(
     stats: { operations: ops.length, moves: parsed.moves.length, rapid: 0, feed: 0, arc: 0 },
   });
   const gridB = createGrid(stock, pitchChoice);
-  simulateRange(gridB, flatB, prep.tools, 0, flatB.moves.length);
+  throwIfCancelled(signal);
+  simulateRange(gridB, flatB, prep.tools, 0, flatB.moves.length, null, signal);
 
   const cmp = compareGrids(gridA.heights, gridB.heights, gridA.nx, gridA.ny, tolerance);
   return {

@@ -272,16 +272,16 @@ interface PreparedPart {
  * available in every mode — including dxf, which writes no
  * manifest.json. In check mode nothing is written and
  * nothing is copied. */
-export function classifyPart(
+export async function classifyPart(
   kernel: Kernel,
   stepPath: string,
   config: ResolvedConfig,
   destPartDir: string,
   opts: ClassifyOptions,
-): { manifest: PartManifest; dxfs: Map<string, ClassSeg[]> } {
+): Promise<{ manifest: PartManifest; dxfs: Map<string, ClassSeg[]> }> {
   const tmp = mkdtempSync(join(tmpdir(), "camwise_part_"));
   try {
-    const res = classifyStep(kernel, stepPath, config, jobDirFromPath(tmp), opts);
+    const res = await classifyStep(kernel, stepPath, config, jobDirFromPath(tmp), opts);
     const manifest = res.parts[0]!;
     const dxfs = res.dxfs[0] ?? new Map<string, ClassSeg[]>();
     const stem = basename(stepPath).replace(/\.step$/i, "");
@@ -305,17 +305,17 @@ export function classifyPart(
  * pick at the 1-ULP level (see classifySolids). `stepPath`
  * is the on-disk STEP the solid was written to — it names
  * the part and supplies source_step / its sha256. */
-export function classifySolidPart(
+export async function classifySolidPart(
   kernel: Kernel,
   solid: ShapeHandle,
   stepPath: string,
   config: ResolvedConfig,
   destPartDir: string,
   opts: ClassifyOptions,
-): { manifest: PartManifest; dxfs: Map<string, ClassSeg[]> } {
+): Promise<{ manifest: PartManifest; dxfs: Map<string, ClassSeg[]> }> {
   const tmp = mkdtempSync(join(tmpdir(), "camwise_part_"));
   try {
-    const res = classifySolids(kernel, [solid], stepPath, config, jobDirFromPath(tmp), opts);
+    const res = await classifySolids(kernel, [solid], stepPath, config, jobDirFromPath(tmp), opts);
     const manifest = res.parts[0]!;
     const dxfs = res.dxfs[0] ?? new Map<string, ClassSeg[]>();
     const stem = basename(stepPath).replace(/\.step$/i, "");
@@ -336,11 +336,11 @@ export function classifySolidPart(
  * CLI: the caller owns the kernel, the config resolution,
  * and the parts.json parsing). Returns the merged manifest
  * (null in check mode) and the out dir. */
-export function runMultiPart(
+export async function runMultiPart(
   kernel: Kernel,
   stepPath: string,
   opts: MultiPartOptions,
-): MultiPartResult {
+): Promise<MultiPartResult> {
   const config = opts.config;
   const partsCfg = opts.partsCfg ?? null;
   const cfgFile = opts.cfgFile ?? null;
@@ -391,8 +391,8 @@ export function runMultiPart(
   // inside the resolved config), not the search material —
   // Python runs the classifier with --config, never
   // --material.
-  const oracle: SearchOracle = (oracleStepPath, dir) => {
-    const res = classifyStep(kernel, oracleStepPath, config, dir, {
+  const oracle: SearchOracle = async (oracleStepPath, dir) => {
+    const res = await classifyStep(kernel, oracleStepPath, config, dir, {
       mode: "manifest",
       minTool,
       maxDrill: 20.0,
@@ -438,7 +438,7 @@ export function runMultiPart(
       const explicit =
         "flip_x" in entry || "flip_y" in entry || "rotate_z_deg" in entry || entry.auto === false;
       if (explicit) continue;
-      const res = searchOrientations(kernel, items[idx]!.solid, { config, material, oracle });
+      const res = await searchOrientations(kernel, items[idx]!.solid, { config, material, oracle });
       if (res.error !== null) {
         throw new CamwiseError("fit_error", `[part ${idx + 1}] orientation search: ${res.error}`, 1);
       }
@@ -548,11 +548,11 @@ export function runMultiPart(
         mkdirSync(preOut, { recursive: true });
         let preMan: PartManifest;
         try {
-          preMan = classifyStep(kernel, stepPathTmp, config, jobDirFromPath(preOut), {
+          preMan = (await classifyStep(kernel, stepPathTmp, config, jobDirFromPath(preOut), {
             mode: "manifest",
             minTool,
             only,
-          }).parts[0]!;
+          })).parts[0]!;
         } catch (e) {
           // The pre-pass failure names the part (Python
           // returns the subprocess's exit code with its
@@ -736,7 +736,7 @@ export function runMultiPart(
     // written: the export/import round-trip flips the
     // profile-face pick at the 1-ULP level (see
     // classifySolids).
-    const { manifest: man, dxfs } = classifySolidPart(kernel, s, partStep, config, partOutDir, {
+    const { manifest: man, dxfs } = await classifySolidPart(kernel, s, partStep, config, partOutDir, {
       mode,
       minTool,
       only,

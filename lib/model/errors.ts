@@ -127,3 +127,32 @@ export function camwiseFromUnknown(error: unknown): CamwiseError {
   const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
   return new CamwiseError("internal_error", message, 2);
 }
+
+/** Library-level cancellation (V4.10 slice C): a run's
+ * AbortSignal, checked at the stage boundaries and inside the
+ * long loops (classify per part, orient per orientation,
+ * toolpaths per plan layer, sim per 1024 moves and per seek
+ * chunk). A no-op when the signal is absent (the CLI never
+ * cancels) and when it is not aborted — so an uncancelled run
+ * is byte-identical to one with no signal at all. `cancelled`
+ * is deliberately NOT a CamwiseErrorName (see the union's note
+ * — it is a run state): the abort throws the signal's own
+ * AbortError, and the server's run completion maps an aborted
+ * run to interrupted. */
+export function throwIfCancelled(signal?: AbortSignal | null): void {
+  signal?.throwIfAborted();
+}
+
+/** Yield to the event loop (V4.10 slice C): one macrotask
+ * turn, so a pending cancel HTTP request (or any other
+ * event-loop work) can run and set the run's abort flag
+ * mid-classification. Without this the long loops are one
+ * synchronous stretch — the cancel handler never runs, the
+ * flag is never set, and throwIfCancelled never fires until
+ * the whole plan finishes (the fresh-Kookabus cancel POST
+ * timed out at 60s that way). setImmediate, not a timer:
+ * the yield is one turn, ~0ms of delay. Values are
+ * untouched — this changes timing only, never results. */
+export function yieldToEventLoop(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
+}

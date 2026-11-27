@@ -94,7 +94,7 @@ import type {
 import { writeJob, type JobDir } from "../model/index.ts";
 import { compareRelPaths } from "../model/index.ts";
 import type { ResolvedConfig } from "../model/index.ts";
-import { CamwiseError } from "../model/index.ts";
+import { CamwiseError, progress, throwIfCancelled, yieldToEventLoop } from "../model/index.ts";
 
 // ---------------------------------------------------------------------
 // Options and results
@@ -130,6 +130,9 @@ export interface ClassifyOptions {
    * --auto-orient). Ambiguous parts classify as-is with an
    * AUTO-ORIENT AMBIGUOUS flag first. */
   autoOrient?: boolean;
+  /** Cancellation for the server's in-process runs (V4.10
+   * slice C): checked per solid below. Absent on the CLI. */
+  signal?: AbortSignal | null;
 }
 
 /** One layer in a per-part manifest (the Python manifest's
@@ -313,9 +316,19 @@ interface FaceRec {
  * floor's single wire read as an inner wire, producing a
  * spurious POCKET INNER WIRE flag). For a planar face the
  * largest-area wire is the outer wire; the rest are holes. */
-function readFaces(kernel: Kernel, solid: ShapeHandle): FaceRec[] {
+async function readFaces(kernel: Kernel, solid: ShapeHandle, signal?: AbortSignal | null): Promise<FaceRec[]> {
   const out: FaceRec[] = [];
+  let n = 0;
   for (const fh of kernel.getSubShapes(solid, "face")) {
+    // Yield every 16 faces (V4.10 slice C): each face is
+    // several WASM calls (~2-7ms), so 16 faces is ~30-110ms
+    // of synchronous work between turns — the cancel handler
+    // gets to run, and the abort check below fires mid-solid
+    // instead of after the whole solid (~2s on Kookabus P02).
+    if ((n++ & 15) === 0) {
+      throwIfCancelled(signal);
+      await yieldToEventLoop();
+    }
     const kind = kernel.surfaceType(fh);
     // Python's f.center() (build123d Face.center, CenterOf.GEOMETRY):
     // the centre of mass for PLANAR faces, but the surface point
@@ -863,21 +876,21 @@ function pocketCornerRadius(segs: ClassSeg[]): number | null {
  * DRILL_D12.00_D3.00 before DRILL_D8.00_D5.00, PROFILE_THRU
  * before THROUGH_CUT). The multi path is unaffected: orient()
  * rebuilds the job layers from the per-part manifests. */
-function classifySolid(
+async function classifySolid(
   kernel: Kernel,
   solid: ShapeHandle,
   stepPath: string,
   opts: Required<ClassifyOptions>,
   material: MaterialSpec | null,
   autoOrientNote: string | null = null,
-): { manifest: PartManifest; dxfLayers: Map<string, ClassSeg[]>; dxfText: string | null; report: string; manifestTxt: string; emissionLayers: PartManifestLayer[] } {
+): Promise<{ manifest: PartManifest; dxfLayers: Map<string, ClassSeg[]>; dxfText: string | null; report: string; manifestTxt: string; emissionLayers: PartManifestLayer[] }> {
   const tol = opts.tol;
   const minTool = opts.minTool;
   const maxDrill = opts.maxDrill;
   // An AUTO-ORIENT AMBIGUOUS note seeds the flags first
   // (step_to_vcarve.py appends it before any other flag).
   const flags: string[] = autoOrientNote !== null ? [autoOrientNote] : [];
-  const faces = readFaces(kernel, solid);
+  const faces = await readFaces(kernel, solid, opts.signal);
   // The solid bbox is the UNION of the per-face bboxes, NOT
   // kernel.getBoundingBox(solid): the kernel's whole-shape box
   // adds a uniform +/-1e-7 tolerance gap (machined: spans
@@ -2174,13 +2187,13 @@ function partLabel(name: string): string {
  * STEP), fit_error (BRA-16: the part does not fit the given
  * material — nothing written), usage_error (bad material
  * spec). */
-export function classifyStep(
+export async function classifyStep(
   kernel: Kernel,
   stepPath: string,
   config: ResolvedConfig,
   dir: JobDir,
   opts: ClassifyOptions = {},
-): ClassifyResult {
+): Promise<ClassifyResult> {
   let data: Buffer;
   try {
     data = readFileSync(stepPath);
@@ -2221,14 +2234,14 @@ export function classifyStep(
  * solid came from (written before the call) — it names the
  * part and supplies source_step / its sha256, exactly as
  * classifyStep does. */
-export function classifySolids(
+export async function classifySolids(
   kernel: Kernel,
   solids: ShapeHandle[],
   stepPath: string,
   config: ResolvedConfig,
   dir: JobDir,
   opts: ClassifyOptions = {},
-): ClassifyResult {
+): Promise<ClassifyResult> {
   const resolved: Required<ClassifyOptions> = {
     tol: opts.tol ?? config.tol_mm,
     minTool: opts.minTool ?? config.min_tool_mm,
@@ -2238,6 +2251,7 @@ export function classifySolids(
     postMethodOverrides: opts.postMethodOverrides ?? {},
     mode: opts.mode ?? "full",
     autoOrient: opts.autoOrient ?? false,
+    signal: opts.signal ?? null,
   };
   let material: MaterialSpec | null;
   try {
@@ -2247,7 +2261,7 @@ export function classifySolids(
   }
 
   if (solids.length !== 1) {
-    console.warn(`WARNING: ${solids.length} solids in STEP, using first / all faces merged`);
+    progress(`WARNING: ${solids.length} solids in STEP, using first / all faces merged`);
   }
   // Auto-orient (auto_orient.py, --auto-orient): analyze the
   // FIRST solid only (Python analyzes solids[0]), with the
@@ -2260,7 +2274,7 @@ export function classifySolids(
   // release, like the search's best solid.
   let autoOrientNote: string | null = null;
   if (resolved.autoOrient) {
-    const decision = analyzeOrientation(kernel, solids[0]!);
+    const decision = await analyzeOrientation(kernel, solids[0]!, 0.01, resolved.signal);
     if (decision.dominant && !decision.ambiguous) {
       solids[0] = orientSolid(kernel, solids[0]!, decision).solid;
     } else if (decision.ambiguous) {
@@ -2278,13 +2292,21 @@ export function classifySolids(
   const jobLayers: JobLayer[] = [];
   const jobFlags: string[] = [];
   for (let i = 0; i < solids.length; i++) {
+    // Cancellation lands per solid (V4.10 slice C) — one solid
+    // is seconds of classification on a big job. The yield
+    // lets the cancel land between solids even when the
+    // face-loop yields above did not (a solid with few faces
+    // yields rarely); the check then throws before the next
+    // solid starts.
+    throwIfCancelled(opts.signal);
+    await yieldToEventLoop();
     const solid = solids[i]!;
     const name = solids.length === 1 ? stem : `P${String(i + 1).padStart(2, "0")}_P${String(i + 1).padStart(2, "0")}`;
-    let classified: ReturnType<typeof classifySolid>;
+    let classified: Awaited<ReturnType<typeof classifySolid>>;
     try {
       // The auto-orient note seeds only the first part's flags
       // (Python analyzes solids[0] and flags its manifest).
-      classified = classifySolid(kernel, solid, stepPath, resolved, material, i === 0 ? autoOrientNote : null);
+      classified = await classifySolid(kernel, solid, stepPath, resolved, material, i === 0 ? autoOrientNote : null);
     } catch (e) {
       // The fit-or-error failure (BRA-16): named, exit 1, and
       // nothing written — the Python returns 1 with no outputs.

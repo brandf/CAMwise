@@ -110,11 +110,11 @@ function refManifest(fixture: string): any {
 }
 
 /** Run the four stages on a fixture STEP in a fresh job dir. */
-function runStages(fixture: string, step: string, opts: PipelineOptions): Job {
+async function runStages(fixture: string, step: string, opts: PipelineOptions): Promise<Job> {
   const dir = jobDirFromPath(join(TMP, `${fixture}-stages`));
   const ctx: StageContext = { kernel, config: CONFIG, dir };
-  let job = classify(ctx, join(REPO, step));
-  job = orient(ctx, job, opts);
+  let job = await classify(ctx, join(REPO, step));
+  job = await orient(ctx, job, opts);
   job = layout(ctx, job, opts);
   job = plan(ctx, job, opts);
   return job;
@@ -128,8 +128,8 @@ function chosenPlan(job: Job): any {
 }
 
 describe("stages: container (auto)", () => {
-  test("orient + layout + plan agree with the Python reference", () => {
-    const job = runStages("container", "test/container.step", { auto: true });
+  test("orient + layout + plan agree with the Python reference", async () => {
+    const job = await runStages("container", "test/container.step", { auto: true });
     const ref = refManifest("container");
 
     // The search: P01 stays +Z, P02 flips to -Z, with the
@@ -181,8 +181,8 @@ describe("stages: container (auto)", () => {
 });
 
 describe("stages: real container (auto) — the V4.6 acceptance", () => {
-  test("layout (21.35,21.35)/(85.05,21.35), suggested 160×90×10, Plan A 455.6 s", () => {
-    const job = runStages("real_container_auto", "test/real_container.step", { auto: true });
+  test("layout (21.35,21.35)/(85.05,21.35), suggested 160×90×10, Plan A 455.6 s", async () => {
+    const job = await runStages("real_container_auto", "test/real_container.step", { auto: true });
     expect(job.layout.map((p) => [p.name, p.x_mm, p.y_mm])).toEqual([
       ["P01_P01", 21.35, 21.35],
       ["P02_P02", 85.05, 21.35],
@@ -199,8 +199,8 @@ describe("stages: real container (auto) — the V4.6 acceptance", () => {
 });
 
 describe("stages: eight_parts (no auto)", () => {
-  test("orient() runs no search, layout + plan still agree with the reference", () => {
-    const job = runStages("eight_parts", "test/eight_parts.step", {});
+  test("orient() runs no search, layout + plan still agree with the reference", async () => {
+    const job = await runStages("eight_parts", "test/eight_parts.step", {});
     const ref = refManifest("eight_parts");
     // No search ran: no orientation_search keys anywhere.
     for (const p of job.parts) {
@@ -227,9 +227,9 @@ describe("stages: eight_parts (no auto)", () => {
 });
 
 describe("stages: label entries rename the parts", () => {
-  test("parts.json labels rename P01/P02 and the search still runs", () => {
+  test("parts.json labels rename P01/P02 and the search still runs", async () => {
     const partsCfg: PartsConfig = { parts: [{ label: "Base" }, { label: "Top" }] };
-    const job = runStages("container-labels", "test/container.step", {
+    const job = await runStages("container-labels", "test/container.step", {
       auto: true,
       partsCfg,
     });
@@ -241,12 +241,12 @@ describe("stages: label entries rename the parts", () => {
     // And the renamed job agrees with runMultiPart on the
     // same entries: same placements, same Plan A.
     const refDir = join(TMP, "container-labels-ref");
-    const ref = runMultiPart(kernel, join(REPO, "test/container.step"), {
+    const ref = (await runMultiPart(kernel, join(REPO, "test/container.step"), {
       config: CONFIG,
       partsCfg,
       auto: true,
       outDir: refDir,
-    }).manifest!;
+    })).manifest!;
     expect(job.layout.map((p) => [p.name, p.x_mm, p.y_mm])).toEqual(
       ref.layout!.map((p) => [p.name, p.x_mm, p.y_mm]),
     );
@@ -268,8 +268,8 @@ describe("stages: label entries rename the parts", () => {
 });
 
 describe("stages: machined (raw height → suggested thickness)", () => {
-  test("the 14.0000001 mm solid suggests 15 mm stock, not 14", () => {
-    const job = runStages("machined", "test/machined.step", {});
+  test("the 14.0000001 mm solid suggests 15 mm stock, not 14", async () => {
+    const job = await runStages("machined", "test/machined.step", {});
     const ref = refManifest("machined");
     // The classifier rounds the stock to 3 dp (thickness
     // 14.0), but orient() keeps the raw solid bbox
@@ -291,8 +291,8 @@ describe("stages: machined (raw height → suggested thickness)", () => {
 });
 
 describe("stages: eight_parts flags (prefix + sheet-frame coordinates)", () => {
-  test("classify flags are prefixed and their coordinates translated", () => {
-    const job = runStages("eight_parts-flags", "test/eight_parts.step", {});
+  test("classify flags are prefixed and their coordinates translated", async () => {
+    const job = await runStages("eight_parts-flags", "test/eight_parts.step", {});
     const ref = refManifest("eight_parts");
     // Every flag carries its part's [prefix] (orient() adds
     // it, mirroring runMultiPart's combinedFlags); the TOOL
@@ -327,8 +327,8 @@ describe("stages: eight_parts flags (prefix + sheet-frame coordinates)", () => {
 });
 
 describe("stages: kookabus (hole / centre / notch translation)", () => {
-  test("holes and drill centres re-round to 2 dp, notches translate, Plan A 15296.3 s", () => {
-    const job = runStages("kookabus", "test/external/kookabus-03-enclosure.step", {});
+  test("holes and drill centres re-round to 2 dp, notches translate, Plan A 15296.3 s", async () => {
+    const job = await runStages("kookabus", "test/external/kookabus-03-enclosure.step", {});
     const ref = refManifest("kookabus");
     expect(job.suggested_material).toEqual({ x: 480, y: 160, thickness: 22 });
     // Holes: the classifier's group keys are 2 dp, so the
@@ -373,10 +373,10 @@ describe("stages: kookabus (hole / centre / notch translation)", () => {
 });
 
 describe("stages: classifyStep is untouched by the wiring", () => {
-  test("classify() still returns the as-is job (orient does the searching)", () => {
+  test("classify() still returns the as-is job (orient does the searching)", async () => {
     const dir = jobDirFromPath(join(TMP, "container-classify-only"));
     const ctx: StageContext = { kernel, config: CONFIG, dir };
-    const job = classify(ctx, join(REPO, "test/container.step"));
+    const job = await classify(ctx, join(REPO, "test/container.step"));
     expect(job.parts.map((p) => p.name)).toEqual(["P01_P01", "P02_P02"]);
     expect(job.parts[0]!.orientation_search).toBeUndefined();
     expect(job.tool_plan.plans).toEqual([]);

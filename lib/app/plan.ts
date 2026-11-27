@@ -45,6 +45,7 @@ import { createKernel, type Kernel } from "../kernel/index.ts";
 import {
   CamwiseError,
   jobDirFromPath,
+  throwIfCancelled,
   type ConfigSnapshot,
   type Machine,
   type ResolvedConfig,
@@ -72,6 +73,7 @@ import {
   type PartsConfig,
 } from "../pipeline/index.ts";
 import type { CheckJob } from "./format.ts";
+import { progress } from "../model/index.ts";
 
 export type PlanMode = "full" | "check" | "dxf" | "manifest";
 
@@ -94,6 +96,10 @@ export interface PlanArgs {
   config: ResolvedConfig;
   /** The resolved library home (for the default outdir). */
   home: string;
+  /** Cancellation for the server's in-process runs (V4.10
+   * slice C): the run's AbortSignal, threaded into the stage
+   * context and checked between stages. Absent on the CLI. */
+  signal?: AbortSignal | null;
   /** A rerun replay (cmd_rerun): the recorded snapshot is
    * authoritative, so the assembly reuses it (and the
    * original job id + machine profile) instead of building a
@@ -317,9 +323,9 @@ export async function runPlan(args: PlanArgs): Promise<PlanOutcome> {
   const script = pathKind === "single" ? "step_to_vcarve.py" : "multi_part.py";
   // Progress goes to stderr (mldxf.py progress), so the
   // stdout envelope stays exactly one JSON object.
-  console.error(`${nSolids} solid(s) in STEP — ${pathKind}-part path (${script})`);
+  progress(`${nSolids} solid(s) in STEP — ${pathKind}-part path (${script})`);
   if (pathKind === "single" && args.parts !== null) {
-    console.error("note: --parts is a multi-part option; ignored for a single-solid STEP");
+    progress("note: --parts is a multi-part option; ignored for a single-solid STEP");
   }
   const outdir = resolveOutdir(args);
   // The check outcome's job_dir is the outdir as given (the
@@ -334,7 +340,7 @@ export async function runPlan(args: PlanArgs): Promise<PlanOutcome> {
   try {
     const partsCfg =
       pathKind === "multi" && args.parts !== null ? loadPartsConfig(args.parts) : null;
-    const ctx = { kernel, config: args.config, dir: jobDirFromPath(tmp) };
+    const ctx = { kernel, config: args.config, dir: jobDirFromPath(tmp), signal: args.signal };
     const mode = args.mode;
     const material = args.material ?? args.config.material;
 
@@ -356,12 +362,13 @@ export async function runPlan(args: PlanArgs): Promise<PlanOutcome> {
     }
 
     if (pathKind === "single") {
-      const res = classifyStep(kernel, pipelineStep, args.config, ctx.dir, {
+      const res = await classifyStep(kernel, pipelineStep, args.config, ctx.dir, {
         mode,
         minTool: args.minTool,
         only: args.only,
         material,
         autoOrient: args.auto,
+        signal: args.signal,
       });
       const man = res.parts[0]!;
       if (mode === "check") {
@@ -386,6 +393,8 @@ export async function runPlan(args: PlanArgs): Promise<PlanOutcome> {
         return { kind: "check", check };
       }
       let job = res.job;
+      // Cancellation lands between stages (V4.10 slice C).
+      throwIfCancelled(args.signal);
       job = plan(ctx, job, { plan: args.plan });
       if (mode === "dxf" && args.replay) {
         // A replay in dxf mode produces no manifest: the child
@@ -434,8 +443,11 @@ export async function runPlan(args: PlanArgs): Promise<PlanOutcome> {
     }
 
     // Multi-part: the full stages, then the conversion.
-    let job = classify(ctx, pipelineStep, { mode });
-    job = orient(ctx, job, {
+    // Cancellation lands between stages (V4.10 slice C) — the
+    // stages themselves check per part / per orientation.
+    let job = await classify(ctx, pipelineStep, { mode });
+    throwIfCancelled(args.signal);
+    job = await orient(ctx, job, {
       auto: args.auto,
       partsCfg,
       cfgFile: args.configFile,
@@ -445,6 +457,7 @@ export async function runPlan(args: PlanArgs): Promise<PlanOutcome> {
       minTool: args.minTool,
       plan: args.plan,
     });
+    throwIfCancelled(args.signal);
     job = layout(ctx, job, { partsCfg, cfgFile: args.configFile, material, plan: args.plan });
     if (mode === "check") {
       if (args.replay) {
@@ -476,7 +489,8 @@ export async function runPlan(args: PlanArgs): Promise<PlanOutcome> {
       return { kind: "check", check };
     }
     job = plan(ctx, job, { plan: args.plan, material });
-    convertJobToManifest(kernel, pipelineStep, job, ctx.dir, {
+    throwIfCancelled(args.signal);
+    await convertJobToManifest(kernel, pipelineStep, job, ctx.dir, {
       config: args.config,
       mode,
       minTool: args.minTool,
@@ -549,7 +563,7 @@ export async function runCheck(args: PlanArgs): Promise<CheckJob> {
   }
   const pathKind = nSolids === 1 ? "single" : "multi";
   const script = pathKind === "single" ? "step_to_vcarve.py" : "multi_part.py";
-  console.error(`${nSolids} solid(s) in STEP — ${pathKind}-part path (${script}), classify only`);
+  progress(`${nSolids} solid(s) in STEP — ${pathKind}-part path (${script}), classify only`);
   const scratch = mkdtempSync(join(tmpdir(), "camwise_check_"));
   try {
     const partsCfg =
@@ -557,7 +571,7 @@ export async function runCheck(args: PlanArgs): Promise<CheckJob> {
     const ctx = { kernel, config: args.config, dir: jobDirFromPath(scratch) };
     const material = args.material ?? args.config.material;
     if (pathKind === "single") {
-      const res = classifyStep(kernel, args.step, args.config, ctx.dir, {
+      const res = await classifyStep(kernel, args.step, args.config, ctx.dir, {
         mode: "check",
         minTool: args.minTool,
         only: args.only,
@@ -576,8 +590,8 @@ export async function runCheck(args: PlanArgs): Promise<CheckJob> {
         },
       ]);
     }
-    let job = classify(ctx, args.step, { mode: "check" });
-    job = orient(ctx, job, {
+    let job = await classify(ctx, args.step, { mode: "check" });
+    job = await orient(ctx, job, {
       auto: args.auto,
       partsCfg,
       cfgFile: args.configFile,

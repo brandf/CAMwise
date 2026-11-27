@@ -13,6 +13,7 @@
 // error. Read-only: it never writes job.json (a rebuild in memory
 // does not publish a delta log — `mldxf sim --verify` does that).
 import { loadJobGeometry } from "./geometry.ts";
+import { throwIfCancelled } from "../model/index.ts";
 import { prepareSim, createGrid } from "./sim.ts";
 import {
   buildSeekData, seekTo, createSeekState, stockStats, moveAtTime,
@@ -61,7 +62,7 @@ function parseArgs(argv: string[]): { jobDir: string; move: number | null; timeS
  * success, the {ok:false, error, message} envelope on a named
  * failure or an internal error. main() prints it; the CLI
  * calls it directly. */
-export async function simSeekEnvelope(jobDir: string, move: number | null, timeS: number | null): Promise<Record<string, unknown>> {
+export async function simSeekEnvelope(jobDir: string, move: number | null, timeS: number | null, signal?: AbortSignal | null): Promise<Record<string, unknown>> {
   try {
 
     const loaded = loadJobGeometry(jobDir);
@@ -81,7 +82,10 @@ export async function simSeekEnvelope(jobDir: string, move: number | null, timeS
     if (data) {
       deltaLog = "loaded";
     } else {
-      data = buildSeekData(prep).data;
+      // Cancellation lands before the rebuild (V4.10 slice C) —
+      // the rebuild itself checks per seek chunk.
+      throwIfCancelled(signal);
+      data = buildSeekData(prep, { signal }).data;
       deltaLog = "rebuilt";
     }
     const target = move !== null ? move : moveAtTime(data, prep, timeS!);

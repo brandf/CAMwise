@@ -168,11 +168,15 @@ export type SeekBuilder = {
   t0: number;
   chunkCutSeconds: number;
   checkpointCutSeconds: number;
+  /** Cancellation for the server's in-process runs (V4.10 slice
+   * C): checked by stepSeekBuilder via simulateRange, per chunk.
+   * Absent on the CLI / browser paths. */
+  signal?: AbortSignal | null;
 };
 
 export function createSeekBuilder(
   prep: PreparedSim,
-  opts: { chunkCutSeconds?: number; checkpointCutSeconds?: number } = {},
+  opts: { chunkCutSeconds?: number; checkpointCutSeconds?: number; signal?: AbortSignal | null } = {},
 ): SeekBuilder {
   const chunkCutSeconds = opts.chunkCutSeconds ?? CHUNK_CUT_SECONDS;
   const checkpointCutSeconds = opts.checkpointCutSeconds ?? CHECKPOINT_CUT_SECONDS;
@@ -191,6 +195,7 @@ export function createSeekBuilder(
     t0: performance.now(),
     chunkCutSeconds,
     checkpointCutSeconds,
+    signal: opts.signal ?? null,
   };
 }
 
@@ -215,7 +220,7 @@ export function stepSeekBuilder(b: SeekBuilder): boolean {
   }
   const endTime = flat.timeAtMoveStart[endMove];
   beginDeltaChunk(b.rec, chunkId);
-  const st = simulateRange(grid, flat, tools, startMove, endMove, b.rec);
+  const st = simulateRange(grid, flat, tools, startMove, endMove, b.rec, b.signal);
   b.loweredWrites += st.loweredWrites;
   const n = b.rec.cols.length;
   const cols = new Uint32Array(n);
@@ -292,7 +297,7 @@ export function finishSeekBuilder(b: SeekBuilder): { data: SeekData; stats: Buil
 
 export function buildSeekData(
   prep: PreparedSim,
-  opts: { chunkCutSeconds?: number; checkpointCutSeconds?: number } = {},
+  opts: { chunkCutSeconds?: number; checkpointCutSeconds?: number; signal?: AbortSignal | null } = {},
 ): { data: SeekData; stats: BuildSeekStats } {
   const b = createSeekBuilder(prep, opts);
   while (!stepSeekBuilder(b)) {
@@ -306,7 +311,7 @@ export function buildSeekData(
  * is called after each chunk for progress. */
 export async function buildSeekDataAsync(
   prep: PreparedSim,
-  opts: { chunkCutSeconds?: number; checkpointCutSeconds?: number } = {},
+  opts: { chunkCutSeconds?: number; checkpointCutSeconds?: number; signal?: AbortSignal | null } = {},
   onChunk?: (doneMoves: number, totalMoves: number) => void,
 ): Promise<{ data: SeekData; stats: BuildSeekStats }> {
   const b = createSeekBuilder(prep, opts);

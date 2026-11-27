@@ -22,10 +22,7 @@
 // works. Subcommand values win when present.
 
 import { existsSync } from "node:fs";
-import {
-  CamwiseError,
-  type CamwiseErrorName,
-} from "../model/index.ts";
+import { CamwiseError } from "../model/index.ts";
 import { CAMWISE_VERSION } from "../pipeline/index.ts";
 import {
   buildCommandContext,
@@ -48,6 +45,7 @@ import {
   cmdValidateJob,
   type CmdCtx,
   type HandlerResult,
+  runWithProgressSink,
 } from "./commands.ts";
 
 /** A CLI command: its name and what it does. The handler
@@ -437,44 +435,86 @@ function parseArgs(argv: string[]): ParsedInvocation {
 
 // ---------------------------------------------------------------- entry point
 
-function emitError(json: boolean, error: CamwiseErrorName, message: string): void {
-  if (json) {
-    console.log(JSON.stringify({ ok: false, error, message }));
-  } else {
-    console.error(`ERROR: ${error}: ${message}`);
-  }
+/** What invokeCli returns: the exit code, the JSON envelope
+ * body (set when --json was given — exactly what the CLI
+ * prints on stdout), the human stdout text (set in human
+ * mode), and the stderr text (usage errors, the ERROR line,
+ * and a traceback). main() prints each part to its stream.
+ * The server (V4.10 slice C) calls invokeCli in-process and
+ * uses only code + body — it always passes --json, so body
+ * is the envelope and human/stderr are null for its calls. */
+export interface InvokeResult {
+  code: number;
+  body: any | null;
+  human: string | null;
+  stderr: string | null;
 }
 
-export async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
+/** Options for an in-process invocation (the server): a home
+ * override (the server's resolved home, or a temp home for
+ * validate-then-save), a cancellation signal for a background
+ * run, and a progress sink for the run's progress lines. The
+ * CLI passes none of these. */
+export interface InvokeOptions {
+  home?: string;
+  signal?: AbortSignal | null;
+  onProgress?: (line: string) => void;
+}
+
+/** Run one CLI invocation and return its outcome instead of
+ * printing it and exiting: the same parsing, context, handler
+ * dispatch, envelope, and exit codes as main(), factored out
+ * so the server can call the CLI in-process (V4.10 slice C).
+ * A run's AbortSignal (opts.signal) threads into the
+ * pipeline stages and the execution envelopes; a progress
+ * sink (opts.onProgress) captures the run's progress lines
+ * (see model/progress.ts). */
+export async function invokeCli(
+  argv: string[] = process.argv.slice(2),
+  opts: InvokeOptions = {},
+): Promise<InvokeResult> {
   let invocation: ParsedInvocation;
   try {
     invocation = parseArgs(argv);
   } catch (e) {
     if (e instanceof HelpExit) {
-      console.log(e.text);
-      return 0;
+      return { code: 0, body: null, human: e.text, stderr: null };
     }
     if (e instanceof UsageError) {
       if (argv.includes("--json")) {
-        console.log(JSON.stringify({ ok: false, error: "usage_error", message: e.message }));
-      } else {
-        console.error(e.usage);
-        console.error(`ERROR: usage_error: ${e.message}`);
+        return {
+          code: 1,
+          body: { ok: false, error: "usage_error", message: e.message },
+          human: null,
+          stderr: null,
+        };
       }
-      return 1;
+      return {
+        code: 1,
+        body: null,
+        human: null,
+        stderr: `${e.usage}\nERROR: usage_error: ${e.message}`,
+      };
     }
     throw e;
   }
   if (invocation.version) {
-    console.log(`camwise ${CAMWISE_VERSION} (camwise CLI, V4.7)`);
-    return 0;
+    return {
+      code: 0,
+      body: null,
+      human: `camwise ${CAMWISE_VERSION} (camwise CLI, V4.7)`,
+      stderr: null,
+    };
   }
   if (invocation.command === null) {
-    console.error(topUsage());
-    console.error(
-      `ERROR: usage_error: a command is required (${COMMAND_NAMES})`,
-    );
-    return 1;
+    return {
+      code: 1,
+      body: null,
+      human: null,
+      stderr:
+        `${topUsage()}\n` +
+        `ERROR: usage_error: a command is required (${COMMAND_NAMES})`,
+    };
   }
   const json = invocation.json;
   try {
@@ -493,30 +533,78 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
         1,
       );
     }
-    const ctx = buildCommandContext({ json, configPath: invocation.configPath });
+    const base = buildCommandContext({ json, configPath: invocation.configPath });
+    const ctx: CmdCtx = {
+      ...base,
+      home: opts.home ?? base.home,
+      signal: opts.signal ?? null,
+    };
     const cmd = findCommand(invocation.command);
     if (cmd === undefined) {
       throw new CamwiseError("usage_error", `unknown command: ${invocation.command}`, 1);
     }
-    const result = await cmd.handler(ctx, invocation.args);
-    if (!result.noEnvelope) {
-      if (json) {
-        console.log(JSON.stringify({ ok: true, ...result.payload }));
-      } else if (result.human !== "") {
-        console.log(result.human);
-      }
+    const result = opts.onProgress
+      ? await runWithProgressSink(opts.onProgress, () => cmd.handler(ctx, invocation.args))
+      : await cmd.handler(ctx, invocation.args);
+    if (result.noEnvelope) {
+      return { code: result.exitCode ?? 0, body: null, human: null, stderr: null };
     }
-    return result.exitCode ?? 0;
+    if (json) {
+      return {
+        code: result.exitCode ?? 0,
+        body: { ok: true, ...result.payload },
+        human: null,
+        stderr: null,
+      };
+    }
+    return {
+      code: result.exitCode ?? 0,
+      body: null,
+      human: result.human !== "" ? result.human : null,
+      stderr: null,
+    };
   } catch (e) {
     if (e instanceof CamwiseError) {
-      emitError(json, e.errorName, e.message);
-      return e.exitCode;
+      if (json) {
+        return {
+          code: e.exitCode,
+          body: { ok: false, error: e.errorName, message: e.message },
+          human: null,
+          stderr: null,
+        };
+      }
+      return {
+        code: e.exitCode,
+        body: null,
+        human: null,
+        stderr: `ERROR: ${e.errorName}: ${e.message}`,
+      };
     }
     // A bug in this CLI — exit 2, traceback.
     const name = e instanceof Error ? e.constructor.name : "Error";
     const message = e instanceof Error ? e.message : String(e);
-    console.error(e instanceof Error ? (e.stack ?? message) : message);
-    emitError(json, "internal_error", `${name}: ${message}`);
-    return 2;
+    const stack = e instanceof Error ? (e.stack ?? message) : message;
+    if (json) {
+      return {
+        code: 2,
+        body: { ok: false, error: "internal_error", message: `${name}: ${message}` },
+        human: null,
+        stderr: stack,
+      };
+    }
+    return {
+      code: 2,
+      body: null,
+      human: null,
+      stderr: `${stack}\nERROR: internal_error: ${name}: ${message}`,
+    };
   }
+}
+
+export async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
+  const { code, body, human, stderr } = await invokeCli(argv);
+  if (body !== null) console.log(JSON.stringify(body));
+  else if (human !== null) console.log(human);
+  if (stderr !== null) console.error(stderr);
+  return code;
 }

@@ -38,6 +38,8 @@ import { pyFormatFixed, pyRound, solidBoundingBox } from "../geometry/index.ts";
 import {
   CamwiseError,
   compareRelPaths,
+  throwIfCancelled,
+  yieldToEventLoop,
   writeJob,
   type ClampsFile,
   type Job,
@@ -64,6 +66,7 @@ import {
   searchOrientations,
   toOrientationSearchResult,
   translationMatrix,
+  type OrientationSearch,
   type SearchOracle,
 } from "./orient.ts";
 import {
@@ -100,13 +103,18 @@ import { addGuideLayer, computeGuides, guidesReportSection, replaceGuidesSection
  * home's machine + clamp libraries ride along when the caller
  * has them (V4.7's CLI loads them from the live home); only
  * guides() reads them, and it throws guides_inputs_missing
- * when they are absent. */
+ * when they are absent. The cancellation signal rides along
+ * when the caller has one (the server's in-process runs, V4.10
+ * slice C): classify() checks it per solid via classifyStep,
+ * orient() per part and per orientation via searchOrientations.
+ * Absent on the CLI. */
 export interface StageContext {
   kernel: Kernel;
   config: ResolvedConfig;
   dir: JobDir;
   machine?: Machine;
   clamps?: ClampsFile;
+  signal?: AbortSignal | null;
 }
 
 /** The CLI-level options the stages need that a
@@ -137,8 +145,8 @@ export interface PipelineOptions {
  * The mode comes from opts (check writes nothing); the other
  * selectors (min-tool, only, material) already live in
  * ctx.config, resolved by the CLI. */
-export function classify(ctx: StageContext, stepPath: string, opts: PipelineOptions = {}): Job {
-  return classifyStep(ctx.kernel, stepPath, ctx.config, ctx.dir, { mode: opts.mode }).job;
+export async function classify(ctx: StageContext, stepPath: string, opts: PipelineOptions = {}): Promise<Job> {
+  return (await classifyStep(ctx.kernel, stepPath, ctx.config, ctx.dir, { mode: opts.mode, signal: ctx.signal })).job;
 }
 
 /** sha256 of a file's bytes (classify.ts has its own copy;
@@ -382,7 +390,7 @@ function partInfoFromManifest(
  * STEPs orient() writes (parts/<prefix>.step) are in the
  * part's local frame — searched + bottom-aligned, NOT sheet
  * frame; sheet placement is layout()'s job. */
-export function orient(ctx: StageContext, job: Job, opts: PipelineOptions = {}): Job {
+export async function orient(ctx: StageContext, job: Job, opts: PipelineOptions = {}): Promise<Job> {
   const config = ctx.config;
   const partsCfg = opts.partsCfg ?? null;
   const partEntries = partsCfg?.parts ?? [];
@@ -447,8 +455,8 @@ export function orient(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
   // (config.material inside the resolved config), not the
   // search material — Python runs the classifier with
   // --config, never --material.
-  const oracle: SearchOracle = (oracleStepPath, dir) => {
-    const res = classifyStep(ctx.kernel, oracleStepPath, config, dir, {
+  const oracle: SearchOracle = async (oracleStepPath, dir) => {
+    const res = await classifyStep(ctx.kernel, oracleStepPath, config, dir, {
       mode: "manifest",
       minTool,
       maxDrill: 20.0,
@@ -465,18 +473,22 @@ export function orient(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
   const items = sortedSolids.map((solid, idx) => ({
     solid,
     part: matched[idx]!,
-    search: null as ReturnType<typeof searchOrientations> | null,
+    search: null as OrientationSearch | null,
     prefix: "",
     label: "",
     entry: {} as PartEntry,
   }));
   if (autoMode) {
     for (let idx = 0; idx < items.length; idx++) {
+      // Cancellation lands per part (V4.10 slice C) — the
+      // search itself checks per orientation.
+      throwIfCancelled(ctx.signal);
+      await yieldToEventLoop();
       const entry = partEntries[idx] ?? {};
       const explicit =
         "flip_x" in entry || "flip_y" in entry || "rotate_z_deg" in entry || entry.auto === false;
       if (explicit) continue;
-      const res = searchOrientations(ctx.kernel, items[idx]!.solid, { config, material, oracle });
+      const res = await searchOrientations(ctx.kernel, items[idx]!.solid, { config, material, oracle, signal: ctx.signal });
       if (res.error !== null) {
         throw new CamwiseError("fit_error", `[part ${idx + 1}] orientation search: ${res.error}`, 1);
       }
@@ -556,7 +568,7 @@ export function orient(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
     // written: the export/import round-trip flips the
     // profile-face pick at the 1-ULP level (see
     // classifySolids).
-    const { manifest: man } = classifySolidPart(ctx.kernel, placed, partStep, config, partOutDir, {
+    const { manifest: man } = await classifySolidPart(ctx.kernel, placed, partStep, config, partOutDir, {
       mode,
       minTool,
       only,
@@ -1048,8 +1060,14 @@ function refreshOutputHash(job: Job, dir: JobDir, rel: string): void {
  * and job.json gains the workholding section. manifest.json
  * is a byte-identical copy of job.json in the Python build;
  * the TS pipeline's manifest handling is V4.7's (the
- * Job↔manifest conversion), so this stage does not write it. */
-export function guides(ctx: StageContext, job: Job): Job {
+ * Job↔manifest conversion), so this stage does not write it.
+ * The context is deliberately the narrow slice the stage reads
+ * (machine + clamps + dir) rather than the full StageContext:
+ * the standalone `guides` command calls this stage on an
+ * existing job dir with no kernel and no pipeline run, and the
+ * pipeline passes its full StageContext (structurally
+ * compatible). */
+export function guides(ctx: Pick<StageContext, "machine" | "clamps" | "dir">, job: Job): Job {
   if (!ctx.machine || !ctx.clamps) {
     throw new CamwiseError(
       "guides_inputs_missing",
@@ -1081,13 +1099,13 @@ export function guides(ctx: StageContext, job: Job): Job {
 export const PIPELINE_ORDER = ["classify", "orient", "layout", "plan", "guides"] as const;
 export type PipelineStageName = (typeof PIPELINE_ORDER)[number];
 
-export function runPipeline(
+export async function runPipeline(
   ctx: StageContext,
   stepPath: string,
   opts: PipelineOptions = {},
-): Job {
-  let job = classify(ctx, stepPath, opts);
-  job = orient(ctx, job, opts);
+): Promise<Job> {
+  let job = await classify(ctx, stepPath, opts);
+  job = await orient(ctx, job, opts);
   job = layout(ctx, job, opts);
   job = plan(ctx, job, opts);
   job = guides(ctx, job);

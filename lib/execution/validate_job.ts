@@ -555,7 +555,11 @@ function validateSim(job: Record<string, unknown>, hasTp: boolean, checks: Check
 function validateGcode(job: Record<string, unknown>, hasTp: boolean, checks: Check[]): void {
   const fail = (detail: string) => checks.push({ name: "job.gcode", ok: false, detail });
   const gcode = job.gcode;
-  if (gcode === undefined || gcode === null) {
+  // An empty list is absent: the plan writes "gcode": [] (and
+  // "sim": null) into job.json at plan time, so a job with no
+  // posted G-code yet still carries the key. Only a non-empty
+  // list counts as posted G-code (and then needs toolpaths).
+  if (gcode === undefined || gcode === null || (Array.isArray(gcode) && gcode.length === 0)) {
     checks.push({ name: "job.gcode", ok: true, detail: "no gcode recorded" });
     return;
   }

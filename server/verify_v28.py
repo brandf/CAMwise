@@ -41,7 +41,9 @@ MLDXF_HOME and checks, in order:
      bytes matching the recorded sha; `mldxf sim --verify` passes
      and writes the `sim` section (V3.4).
  10. V3.14 cut-time feedback: the toolpaths section carries the
-     motion time (218.8 s on the reference container) plus
+     motion time (214.5 s on the reference container — the Nov 27,
+     2026 B1 fix, top-aligned profiles, cut it from 218.8 s: the
+     tool no longer plunges to bottom-aligned short parts) plus
      per-tool/per-operation breakdowns, and a rerun of the v3 job
      keeps it; `bun ts/cuttime.ts` recomputation agrees with the
      recorded motion; `mldxf job` and report.md show the plan
@@ -113,7 +115,7 @@ import uuid
 import zipfile
 from pathlib import Path
 
-REPO = Path("/home/hatch/workspace/multi_layer_dxf")
+REPO = Path(__file__).resolve().parents[1]
 VENV_PY = str(REPO / ".venv" / "bin" / "python")
 BUN = "/opt/hatch-image/bin/bun"
 HOME = Path("/home/hatch/workspace/v28-verify-home")
@@ -892,35 +894,38 @@ print(json.dumps(result))
             [VENV_PY, str(REPO / "mldxf.py"), "job", str(cli_dir)],
             capture_output=True, text=True, env=env, timeout=60)
         check("mldxf job shows the toolpaths summary",
-              "toolpaths (v3, plan A, clearance 14.5 mm): 14 operations, 217 moves" in r.stdout
+              "toolpaths (v3, plan A, clearance 15 mm): 14 operations, 217 moves" in r.stdout
               and "no loops skipped" in r.stdout,
               r.stdout[:400])
         # ---- 9a. V3.14 cut-time feedback -------------------------------
         # The toolpaths section carries the motion time measured from
-        # the toolpaths (218.8 s on this reference container — the
+        # the toolpaths (214.5 s on this reference container — the
         # Nov 25-26, 2026 layout change moved the parts +1.35 mm,
         # lengthening the rapid traverses, and the Nov 26, 2026
         # V3.14 follow-up (plan-order emission) added +0.4 s; the
         # Nov 26, 2026 V3.14 leftovers (peck-drill rapid-down +
-        # arc/seg fixes) cut it to 218.8 s; acceptance §6.1 records
-        # the frozen 221.7 s and is untouched as history), and a
-        # rerun of the v3 job keeps it.
-        check("toolpaths: motion_time_s present (218.8 s)",
-              abs((tp.get("motion_time_s") or -1) - 218.8) < 0.15,
+        # arc/seg fixes) cut it to 218.8 s; the Nov 27, 2026 B1 fix
+        # (top-aligned profiles: the stock top is the 10 mm board,
+        # not the 9.5 mm tallest part, so the tool no longer plunges
+        # from clearance down to bottom-aligned short parts) cut it
+        # to 214.5 s; acceptance §6.1 records the frozen 221.7 s and
+        # is untouched as history), and a rerun of the v3 job keeps it.
+        check("toolpaths: motion_time_s present (214.5 s)",
+              abs((tp.get("motion_time_s") or -1) - 214.5) < 0.15,
               f"motion_time_s={tp.get('motion_time_s')}")
         mbt = tp.get("motion_by_tool") or {}
         mbo = tp.get("motion_by_operation") or {}
         check("toolpaths: motion breakdowns present and sum to the total",
-              abs(sum(mbt.values()) - 218.8) < 0.3
-              and abs(sum(mbo.values()) - 218.8) < 0.3,
+              abs(sum(mbt.values()) - 214.5) < 0.3
+              and abs(sum(mbo.values()) - 214.5) < 0.3,
               f"by_tool={mbt} by_operation={mbo}")
         tp3 = job3.get("toolpaths") or {}
-        check("toolpaths: rerun kept the motion time (218.8 s)",
-              abs((tp3.get("motion_time_s") or -1) - 218.8) < 0.15,
+        check("toolpaths: rerun kept the motion time (214.5 s)",
+              abs((tp3.get("motion_time_s") or -1) - 214.5) < 0.15,
               f"motion_time_s={tp3.get('motion_time_s')}")
         # `mldxf job` shows the plan estimate next to the motion time.
         check("mldxf job shows motion time and plan estimate side by side",
-              "motion time (measured from the toolpaths): 218.8 s" in r.stdout
+              "motion time (measured from the toolpaths): 214.5 s" in r.stdout
               and "plan estimate (Plan A):" in r.stdout
               and "motion time is the toolpath clock, not a machine measurement" in r.stdout,
               r.stdout[:600])
@@ -928,7 +933,7 @@ print(json.dumps(result))
         report = (cli_dir / "report.md").read_text()
         check("report.md carries the Toolpaths (V3.14) section with motion",
               "## Toolpaths (V3.14)" in report
-              and "motion time (measured from the toolpaths): 218.8 s" in report
+              and "motion time (measured from the toolpaths): 214.5 s" in report
               and report.count("## Toolpaths (V3.14)") == 1,
               report[report.find("## Toolpaths"):report.find("## Toolpaths") + 400])
         # cuttime recomputation agrees with the recorded motion.
@@ -936,9 +941,9 @@ print(json.dumps(result))
             [BUN, str(REPO / "ts" / "cuttime.ts"), str(cli_dir), "--json"],
             capture_output=True, text=True, cwd=REPO, timeout=60)
         cut = json.loads(r.stdout) if r.stdout.strip() else {}
-        check("cuttime recomputation equals the recorded motion (218.8 s)",
+        check("cuttime recomputation equals the recorded motion (214.5 s)",
               r.returncode == 0 and cut.get("ok") is True
-              and abs(cut.get("motion_time_s", -1) - 218.8) < 0.15,
+              and abs(cut.get("motion_time_s", -1) - 214.5) < 0.15,
               r.stdout[:300])
         # A pre-V3.14 v3 job (toolpaths without motion) gains motion
         # on rerun, and the report section appears exactly once.
@@ -958,8 +963,8 @@ print(json.dumps(result))
         check("rerun on a pre-V3.14 v3 job -> 0 ok", r.returncode == 0,
               (r.stdout + r.stderr)[-800:])
         pre_job2 = json.loads((pre_dir / "job.json").read_text())
-        check("pre-V3.14 rerun gains motion_time_s (218.8 s)",
-              abs(((pre_job2.get("toolpaths") or {}).get("motion_time_s") or -1) - 218.8) < 0.15,
+        check("pre-V3.14 rerun gains motion_time_s (214.5 s)",
+              abs(((pre_job2.get("toolpaths") or {}).get("motion_time_s") or -1) - 214.5) < 0.15,
               str((pre_job2.get("toolpaths") or {}).get("motion_time_s")))
         pre_report = (pre_dir / "report.md").read_text()
         check("pre-V3.14 rerun report has exactly one Toolpaths section",
@@ -983,7 +988,13 @@ print(json.dumps(result))
         # from 34984980 and the time from 222.342 s. The Nov 26,
         # 2026 V3.14 leftovers (peck-drill rapid-down + arc/seg
         # fixes) moved them again: 217 moves (was 220), the delta
-        # log is 26830992 bytes, and the cut time is 218.793 s.
+        # log is 26830992 bytes, and the cut time is 218.793 s. The
+        # Nov 27, 2026 B1 fix (top-aligned profiles: the stock top
+        # is the 10 mm board, not the 9.5 mm tallest part, so the
+        # tool no longer plunges to bottom-aligned short parts)
+        # moved them again: 217 moves (unchanged), 7 chunks (was 8),
+        # the delta log is 24015868 bytes, and the cut time is
+        # 214.473 s.
         cps = sim.get("checkpoints") or {}
         check("mldxf sim --verify passes and writes the sim section",
               r.returncode == 0 and sim_body.get("ok") is True
@@ -993,11 +1004,11 @@ print(json.dumps(result))
               and cps.get("file") == "sim/delta.bin"
               and cps.get("format") == 1
               and cps.get("moves") == 217
-              and cps.get("chunks") == 8
-              and cps.get("bytes") == 26830992
+              and cps.get("chunks") == 7
+              and cps.get("bytes") == 24015868
               and cps.get("checkpoints") == [
                   {"chunk": -1, "move": 0, "time_s": 0},
-                  {"chunk": 7, "move": 217, "time_s": 218.79326862226569},
+                  {"chunk": 6, "move": 217, "time_s": 214.47326862226566},
               ],
               r.stdout[:300])
         check("sim writes the delta log the index points at",
