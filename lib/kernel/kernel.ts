@@ -16,10 +16,25 @@
 //     from the face's own tessellation, never from uvBounds.
 //   * Wire order needs shapeOrientation — wires arrive in
 //     orientation order, not geometric order.
-//   * exportStep prints transfer statistics to stdout — the
-//     kernel must isolate it (a worker-based kernel is the
-//     natural shape; V4.4). Until then, call it only where the
-//     stdout noise is harmless.
+//   * exportStep prints transfer statistics to stdout — SOLVED
+//     in V4.5 (see createKernel): the Emscripten module is
+//     created with `print` overridden to a no-op, so the OCCT
+//     "Statistics on Transfer (Write)" chatter never reaches fd 1
+//     and the CLI's --json contract (exactly one JSON object on
+//     stdout) holds. `printErr` is left at its default, so real
+//     WASM errors still surface on stderr. The worker shape the
+//     V4.2 spike proposed does NOT fit this kernel: the
+//     OcctWorker proxy lacks pointOnSurface, curvePointAtParam,
+//     curveTangent, projectPointOnEdge, getFaceCylinderData,
+//     outerWire, containsPoint, getSurfaceCenterOfMass,
+//     vertexPosition, uvFromPoint, projectPointOnFace,
+//     curveParameters, curveIsClosed and curveIsPeriodic — all
+//     of which the classifier needs — so a worker-based kernel
+//     cannot run the classifier. Print injection is the solve;
+//     it is verified by lib/kernel/kernel.test.ts.
+import { OcctKernel, type InitOptions, type OcctModuleFactory } from "occt-wasm";
+// @ts-expect-error -- occt-wasm.js is generated at build time, no .d.ts
+import factoryDefault from "occt-wasm/dist/occt-wasm.js";
 //
 // Error policy: an occt failure throws OcctError (the wasm
 // wrapper's own error). The kernel does NOT translate it — the
@@ -36,7 +51,6 @@
 // kernel is a value, not a singleton — tests and the CLI each
 // create their own.
 
-import { OcctKernel, type InitOptions } from "occt-wasm";
 import type {
   BoundingBox,
   BoundingBoxOptions,
@@ -142,9 +156,9 @@ export interface Kernel {
 
   /** Apply a 3x4 transform matrix to a shape. */
   transform(shape: ShapeHandle, matrix: number[]): ShapeHandle;
-  /** Export a shape to STEP text. Prints transfer statistics
-   * to stdout — isolate the kernel in a worker (V4.4) before
-   * calling this from the server. */
+  /** Export a shape to STEP text. Silent on stdout: createKernel
+   * injects a no-op `print` into the Emscripten module, so the
+   * OCCT transfer statistics never reach fd 1 (V4.5). */
   exportStep(shape: ShapeHandle, options?: StepExportOptions): string;
 
   /** Release a handle's memory. */
@@ -165,11 +179,24 @@ export interface Kernel {
  * caller (CLI or server) knows where the wasm lives. */
 export type KernelOptions = InitOptions;
 
+/** The Emscripten module factory with OCCT's stdout chatter
+ * silenced: the factory receives `print: () => {}`, so the
+ * "Statistics on Transfer (Write)" text exportStep emits never
+ * reaches fd 1. `printErr` is untouched — real WASM errors
+ * still surface on stderr. A caller that supplies its own
+ * `createModule` owns the print behaviour (its factory is used
+ * as-is). */
+const quietFactory: OcctModuleFactory = (opts) =>
+  factoryDefault({ ...opts, print: () => {} });
+
 /** Create a kernel. Awaits the wasm module; throws OcctError
  * when the module cannot load. The caller owns the kernel and
  * disposes it (try/finally or `using`). */
 export async function createKernel(options?: KernelOptions): Promise<Kernel> {
-  const raw = await OcctKernel.init(options);
+  const raw = await OcctKernel.init({
+    ...options,
+    createModule: options?.createModule ?? quietFactory,
+  });
   const kernel: Kernel = {
     raw,
     importStep: (data) => raw.importStep(data),
