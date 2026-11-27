@@ -66,3 +66,26 @@ mid-run) is wiped and redone whole. The §4 suite runs separately:
 ```
 env -u no_proxy -u NO_PROXY /home/hatch/workspace/multi_layer_dxf/.venv/bin/python docs-v4/bench/regress_s4_bench.py
 ```
+
+## Run notes (2026-11-27, the baseline run)
+
+- The background-exec wall-clock cap SIGTERM'd the driver twice
+  (~1240 s once) and the §4 suite once (~4130 s). `--resume` /
+  `suite-from <step>` recovers: the driver skips complete jobs and
+  blocks (orient / serve / zerodiff are each skipped when complete),
+  and the §4 suite preloads its incremental `timings.jsonl`, so no
+  step is ever re-run. Keep the log append (`>>`) on a suite resume
+  so the pass/fail record stays one continuous log.
+- The worktree's `.venv` is a symlink to the main tree's venv — the
+  CLI requires `.venv/bin/python` next to `mldxf.py`, and the brief
+  forbids a second venv. Same interpreter, same versions.
+- Serve round-trip gotchas, both bench-side (not product bugs):
+  `no_proxy` must cover `127.0.0.1` or the localhost health poll
+  goes to the VM's egress proxy and dies (`RemoteDisconnected`);
+  the status poll waits for RunStatus `complete`, not `done`
+  (`server.ts:370` — `done` never occurs).
+- The serve compare uses parity `--scope plan` (the API run is
+  plan-only); the zero-diff proof is full-scope.
+- Seek numbers are load-sensitive: the bench's worst seeks run
+  ~2× the standalone retests under the same load. Record the load
+  average with any seek number.

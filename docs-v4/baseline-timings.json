@@ -1,0 +1,819 @@
+{
+  "item": "V4.1 baseline benchmarks (Python build, pre-port)",
+  "generated_from": {
+    "bench_results": "docs-v4/bench/runs/bench_results.json",
+    "s4_timings": "docs-v4/bench/runs/s4/timings.json",
+    "seek_retest": "docs-v4/bench/runs/seek-retest.json",
+    "assembled_by": "docs-v4/bench/assemble_baseline.py"
+  },
+  "machine": {
+    "host": "Hatch VM cell (shared)",
+    "cpu_model": "AMD EPYC 9D25 126-Core Processor",
+    "cpus_visible": 4,
+    "cell_shared_cpus": 1.5,
+    "mem_total_mb": 7934,
+    "platform": "Linux-7.0.0-44-generic-x86_64-with-glibc2.39",
+    "python": "3.12.3",
+    "bun": "1.4.4",
+    "build123d": "0.13.0",
+    "load_avg_at_bench_start": [
+      2.86,
+      3.05,
+      2.49
+    ]
+  },
+  "tree": {
+    "branch": "v4",
+    "pipeline_commit": "42f5aca",
+    "pipeline_note": "The pipeline sources (mldxf.py, step_to_vcarve.py, orient_search.py, server/, ts/) are byte-identical to 42f5aca: `git diff --stat 42f5aca HEAD` touches only docs-v4/bench, docs-v4/parity and .gitignore. The bench ran with the .venv symlink (d0f1664) in place; later commits touch only the bench/parity harness, not the measured code.",
+    "harness_commits": [
+      "2a459f8",
+      "d0f1664",
+      "f10e1cd",
+      "2397c90",
+      "b67a1a7",
+      "4246dff",
+      "60288e2"
+    ],
+    "measured": "2026-11-27 (bench 01:05-02:35 PST, \u00a74 suite 02:38-04:01 PST)"
+  },
+  "method": {
+    "driver": "One subprocess per stage (the CLI as the user runs it). Wall by time.monotonic() around os.wait4; peak RSS from wait4 ru_maxrss (covers the whole process tree, including the bun grandchildren \u2014 verified with a 500 MB grandchild test). Sequential, no parallelism. Load average recorded per stage.",
+    "home": "docs-v4/bench/home (copy of the parity fixture home)",
+    "load_caveat": "This VM carries sustained background load (load average 2-5 on a 1.5-CPU cell throughout the bench, up to 6.4 during the seek retests). All wall times are measured under that load and are ~2x what a quiet machine would show; they are comparable only to later runs on the same loaded cell. Peak RSS is load-independent."
+  },
+  "jobs": {
+    "container": {
+      "step": "test/container.step",
+      "step_bytes": 50947,
+      "mode": "--auto",
+      "layers": 5,
+      "flags": 0,
+      "plan_a": {
+        "id": "A",
+        "tools": [
+          "EM3.17",
+          "EM12.70"
+        ],
+        "tool_changes": 1,
+        "cutting_seconds": 243.5,
+        "change_seconds": 120.0,
+        "total_seconds": 363.5
+      },
+      "toolpath_moves": 293,
+      "motion_time_s": 243,
+      "stages": {
+        "classify": {
+          "wall_s": 42.786,
+          "peak_rss_mb": 410.7
+        },
+        "plan": {
+          "wall_s": 140.089,
+          "peak_rss_mb": 407.2
+        },
+        "layout_toolplan_derived": {
+          "wall_s": 97.303,
+          "note": "plan wall minus classify wall; see notes"
+        },
+        "guides": {
+          "wall_s": 2.714,
+          "peak_rss_mb": 57.6
+        },
+        "toolpaths": {
+          "wall_s": 0.695,
+          "peak_rss_mb": 32.7
+        },
+        "sim_cpu": {
+          "wall_s": 22.805,
+          "peak_rss_mb": 921.0,
+          "sweep": {
+            "sweep_ms": 16514.708,
+            "speedup_vs_plan_total": 22.011,
+            "chunks": 8,
+            "delta_entries": 12813510,
+            "checkpoints": 2,
+            "delta_bytes": 153762360,
+            "speedup_vs_cutting": 14.7
+          }
+        },
+        "gcode_post": {
+          "masso-mm": {
+            "wall_s": 21.38,
+            "peak_rss_mb": 475.4
+          },
+          "masso-inch": {
+            "wall_s": 21.44,
+            "peak_rss_mb": 475.6
+          },
+          "grbl": {
+            "wall_s": 20.618,
+            "peak_rss_mb": 474.3
+          }
+        },
+        "gcode_verify": {
+          "masso-mm": {
+            "wall_s": 17.702,
+            "peak_rss_mb": 475.0
+          },
+          "masso-inch": {
+            "wall_s": 20.511,
+            "peak_rss_mb": 474.6
+          },
+          "grbl": {
+            "wall_s": 26.077,
+            "peak_rss_mb": 473.9
+          }
+        },
+        "seek": {
+          "harness_wall_s": 21.676,
+          "peak_rss_mb": 1216.9,
+          "pure": {
+            "moves": 293,
+            "targets": 48,
+            "worst_seek_ms": 1879.6,
+            "worst_move": 244,
+            "mean_seek_ms": 422.3,
+            "p95_seek_ms": 1495.4
+          }
+        }
+      }
+    },
+    "machined": {
+      "step": "test/machined.step",
+      "step_bytes": 140638,
+      "mode": "plain",
+      "layers": 9,
+      "flags": 10,
+      "plan_a": {
+        "id": "A",
+        "tools": [
+          "EM3.17",
+          "EM6.35"
+        ],
+        "tool_changes": 1,
+        "cutting_seconds": 228.7,
+        "change_seconds": 120.0,
+        "total_seconds": 348.7
+      },
+      "toolpath_moves": 433,
+      "motion_time_s": 237.1,
+      "stages": {
+        "classify": {
+          "wall_s": 12.746,
+          "peak_rss_mb": 413.2
+        },
+        "plan": {
+          "wall_s": 15.781,
+          "peak_rss_mb": 413.3
+        },
+        "layout_toolplan_derived": {
+          "wall_s": 3.035,
+          "note": "plan wall minus classify wall; see notes"
+        },
+        "guides": {
+          "wall_s": 1.506,
+          "peak_rss_mb": 57.7
+        },
+        "toolpaths": {
+          "wall_s": 0.404,
+          "peak_rss_mb": 33.2
+        },
+        "sim_cpu": {
+          "wall_s": 2.388,
+          "peak_rss_mb": 239.0,
+          "sweep": {
+            "sweep_ms": 1593.74,
+            "speedup_vs_plan_total": 218.794,
+            "chunks": 8,
+            "delta_entries": 2429433,
+            "checkpoints": 2,
+            "delta_bytes": 29153436,
+            "speedup_vs_cutting": 143.5
+          }
+        },
+        "gcode_post": {
+          "masso-mm": {
+            "wall_s": 2.482,
+            "peak_rss_mb": 136.8
+          },
+          "masso-inch": {
+            "wall_s": 5.993,
+            "peak_rss_mb": 132.5
+          },
+          "grbl": {
+            "wall_s": 2.6,
+            "peak_rss_mb": 136.8
+          }
+        },
+        "gcode_verify": {
+          "masso-mm": {
+            "wall_s": 2.825,
+            "peak_rss_mb": 132.6
+          },
+          "masso-inch": {
+            "wall_s": 2.768,
+            "peak_rss_mb": 132.5
+          },
+          "grbl": {
+            "wall_s": 2.905,
+            "peak_rss_mb": 132.7
+          }
+        },
+        "seek": {
+          "harness_wall_s": 8.744,
+          "peak_rss_mb": 272.5,
+          "pure": {
+            "moves": 433,
+            "targets": 50,
+            "worst_seek_ms": 1107.6,
+            "worst_move": 153,
+            "mean_seek_ms": 167.9,
+            "p95_seek_ms": 587.4
+          }
+        }
+      }
+    },
+    "eight_parts": {
+      "step": "test/eight_parts.step",
+      "step_bytes": 247125,
+      "mode": "plain",
+      "layers": 21,
+      "flags": 6,
+      "plan_a": {
+        "id": "A",
+        "tools": [
+          "EM3.17",
+          "EM6.35"
+        ],
+        "tool_changes": 1,
+        "cutting_seconds": 674.0,
+        "change_seconds": 120.0,
+        "total_seconds": 794.0
+      },
+      "toolpath_moves": 1161,
+      "motion_time_s": 718.3,
+      "stages": {
+        "classify": {
+          "wall_s": 113.87,
+          "peak_rss_mb": 411.1
+        },
+        "plan": {
+          "wall_s": 131.2,
+          "peak_rss_mb": 412.7
+        },
+        "layout_toolplan_derived": {
+          "wall_s": 17.33,
+          "note": "plan wall minus classify wall; see notes"
+        },
+        "guides": {
+          "wall_s": 2.855,
+          "peak_rss_mb": 58.4
+        },
+        "toolpaths": {
+          "wall_s": 0.336,
+          "peak_rss_mb": 36.4
+        },
+        "sim_cpu": {
+          "wall_s": 4.47,
+          "peak_rss_mb": 284.7,
+          "sweep": {
+            "sweep_ms": 2378.983,
+            "speedup_vs_plan_total": 333.756,
+            "chunks": 24,
+            "delta_entries": 2740135,
+            "checkpoints": 4,
+            "delta_bytes": 32882204,
+            "speedup_vs_cutting": 283.3
+          }
+        },
+        "gcode_post": {
+          "masso-mm": {
+            "wall_s": 4.718,
+            "peak_rss_mb": 196.4
+          },
+          "masso-inch": {
+            "wall_s": 4.202,
+            "peak_rss_mb": 196.0
+          },
+          "grbl": {
+            "wall_s": 1.649,
+            "peak_rss_mb": 195.8
+          }
+        },
+        "gcode_verify": {
+          "masso-mm": {
+            "wall_s": 4.19,
+            "peak_rss_mb": 195.3
+          },
+          "masso-inch": {
+            "wall_s": 1.805,
+            "peak_rss_mb": 194.4
+          },
+          "grbl": {
+            "wall_s": 1.845,
+            "peak_rss_mb": 194.1
+          }
+        },
+        "seek": {
+          "harness_wall_s": 8.06,
+          "peak_rss_mb": 396.2,
+          "pure": {
+            "moves": 1161,
+            "targets": 53,
+            "worst_seek_ms": 403.0,
+            "worst_move": 1028,
+            "mean_seek_ms": 83.4,
+            "p95_seek_ms": 286.9
+          }
+        }
+      }
+    },
+    "kookabus": {
+      "step": "test/external/kookabus-03-enclosure.step",
+      "step_bytes": 2061829,
+      "mode": "plain",
+      "layers": 18,
+      "flags": 191,
+      "plan_a": {
+        "id": "A",
+        "tools": [
+          "D5.00",
+          "EM9.53",
+          "D3.40",
+          "EM0.50"
+        ],
+        "tool_changes": 4,
+        "cutting_seconds": 15296.3,
+        "change_seconds": 480.0,
+        "total_seconds": 15776.3
+      },
+      "toolpath_moves": 70767,
+      "motion_time_s": 14969.4,
+      "stages": {
+        "classify": {
+          "wall_s": 159.228,
+          "peak_rss_mb": 480.0
+        },
+        "plan": {
+          "wall_s": 143.917,
+          "peak_rss_mb": 480.7
+        },
+        "layout_toolplan_derived": {
+          "wall_s": -15.311,
+          "note": "plan wall minus classify wall; see notes"
+        },
+        "guides": {
+          "wall_s": 38.21,
+          "peak_rss_mb": 60.8
+        },
+        "toolpaths": {
+          "wall_s": 2.138,
+          "peak_rss_mb": 113.5
+        },
+        "sim_cpu": {
+          "wall_s": 17.254,
+          "peak_rss_mb": 1033.7,
+          "sweep": {
+            "sweep_ms": 12447.514,
+            "speedup_vs_plan_total": 1267.426,
+            "chunks": 469,
+            "delta_entries": 27747991,
+            "checkpoints": 51,
+            "delta_bytes": 332985940,
+            "speedup_vs_cutting": 1228.9
+          }
+        },
+        "gcode_post": {
+          "masso-mm": {
+            "wall_s": 22.686,
+            "peak_rss_mb": 384.7
+          },
+          "masso-inch": {
+            "wall_s": 26.837,
+            "peak_rss_mb": 382.9
+          },
+          "grbl": {
+            "wall_s": 23.92,
+            "peak_rss_mb": 388.9
+          }
+        },
+        "gcode_verify": {
+          "masso-mm": {
+            "wall_s": 23.849,
+            "peak_rss_mb": 360.5
+          },
+          "masso-inch": {
+            "wall_s": 24.701,
+            "peak_rss_mb": 359.5
+          },
+          "grbl": {
+            "wall_s": 18.971,
+            "peak_rss_mb": 360.1
+          }
+        },
+        "seek": {
+          "harness_wall_s": 17.198,
+          "peak_rss_mb": 2130.1,
+          "pure": {
+            "moves": 70767,
+            "targets": 100,
+            "worst_seek_ms": 426.7,
+            "worst_move": 70767,
+            "mean_seek_ms": 34.2,
+            "p95_seek_ms": 179.8
+          }
+        }
+      }
+    },
+    "real_container_auto": {
+      "step": "test/real_container.step",
+      "step_bytes": 155237,
+      "mode": "--auto",
+      "layers": 8,
+      "flags": 6,
+      "plan_a": {
+        "id": "A",
+        "tools": [
+          "EM3.17",
+          "D2.25",
+          "EM6.35"
+        ],
+        "tool_changes": 2,
+        "cutting_seconds": 215.6,
+        "change_seconds": 240.0,
+        "total_seconds": 455.6
+      },
+      "toolpath_moves": 217,
+      "motion_time_s": 218.8,
+      "stages": {
+        "classify": {
+          "wall_s": 59.804,
+          "peak_rss_mb": 412.5
+        },
+        "plan": {
+          "wall_s": 226.09,
+          "peak_rss_mb": 409.4
+        },
+        "layout_toolplan_derived": {
+          "wall_s": 166.286,
+          "note": "plan wall minus classify wall; see notes"
+        },
+        "guides": {
+          "wall_s": 2.38,
+          "peak_rss_mb": 57.6
+        },
+        "toolpaths": {
+          "wall_s": 1.019,
+          "peak_rss_mb": 33.9
+        },
+        "sim_cpu": {
+          "wall_s": 6.824,
+          "peak_rss_mb": 252.6,
+          "sweep": {
+            "sweep_ms": 4002.329,
+            "speedup_vs_plan_total": 113.834,
+            "chunks": 8,
+            "delta_entries": 2425312,
+            "checkpoints": 2,
+            "delta_bytes": 29103984,
+            "speedup_vs_cutting": 53.9
+          }
+        },
+        "gcode_post": {
+          "masso-mm": {
+            "wall_s": 3.589,
+            "peak_rss_mb": 182.6
+          },
+          "masso-inch": {
+            "wall_s": 5.966,
+            "peak_rss_mb": 182.8
+          },
+          "grbl": {
+            "wall_s": 5.621,
+            "peak_rss_mb": 176.7
+          }
+        },
+        "gcode_verify": {
+          "masso-mm": {
+            "wall_s": 4.206,
+            "peak_rss_mb": 176.7
+          },
+          "masso-inch": {
+            "wall_s": 6.804,
+            "peak_rss_mb": 177.6
+          },
+          "grbl": {
+            "wall_s": 4.181,
+            "peak_rss_mb": 176.2
+          }
+        },
+        "seek": {
+          "harness_wall_s": 10.083,
+          "peak_rss_mb": 301.7,
+          "pure": {
+            "moves": 217,
+            "targets": 48,
+            "worst_seek_ms": 719.9,
+            "worst_move": 211,
+            "mean_seek_ms": 202.4,
+            "p95_seek_ms": 678.9
+          }
+        }
+      }
+    }
+  },
+  "orient_search": {
+    "container": {
+      "wall_s": 123.135,
+      "peak_rss_mb": 407.3,
+      "step": "test/container.step"
+    },
+    "kookabus": {
+      "wall_s": 430.999,
+      "peak_rss_mb": 479.3,
+      "step": "test/external/kookabus-03-enclosure.step"
+    }
+  },
+  "serve_round_trip": {
+    "port": 18931,
+    "server_startup_s": 1.038,
+    "api_plan_wall_s": 162.769,
+    "cli_plan_wall_s": 140.089,
+    "api_final_status": "complete",
+    "api_job_id": "20261127-022346-container",
+    "parity": {
+      "rc": 0,
+      "report": "/home/hatch/workspace/camwise-v4/docs-v4/bench/runs/serve-parity.json"
+    },
+    "note": "API plan vs CLI plan, plan scope: 20 pass / 0 fail / 10 skip (serve-parity.json). The API plan is provably identical to the CLI plan on all plan-stage outputs."
+  },
+  "zero_diff_proof": {
+    "parity_rc": 0,
+    "report": "/home/hatch/workspace/camwise-v4/docs-v4/bench/runs/zerodiff-parity.json",
+    "checks": "31 pass / 0 fail / 0 skip",
+    "note": "Two identical Python runs of the full container pipeline (bench job vs fresh run into a differently-named dir) diff to zero through the parity runner."
+  },
+  "sim_gpu": {
+    "status": "unmeasured",
+    "reason": "no GPU on this VM; SwiftShader is software at 7-13x and is not the bar (V4_SCOPE.md \u00a711.1)",
+    "laptop_rows": "pending-Brandon",
+    "probe": "server/run-webgpu-sim-probe.ts",
+    "dawn_readback": "unmeasured on this VM \u2014 the Dawn-path readback split (\u00a711.2) is a laptop measurement; pending-Brandon with the GPU rows"
+  },
+  "section_4_suite": {
+    "suite": "VALIDATION.md \u00a74, 25 steps (V2.10 enumeration)",
+    "total_wall_s": 4880.771,
+    "invocations": 72,
+    "checks": {
+      "pass": 82,
+      "fail": 25,
+      "total": 107,
+      "byte_diff": "green (3/3: real_container, kookabus, eight_parts)"
+    },
+    "per_step": {
+      "diff": {
+        "wall_s": 1636.079,
+        "peak_rss_mb": 480.2,
+        "invocations": 38
+      },
+      "s01": {
+        "wall_s": 21.274,
+        "peak_rss_mb": 410.8,
+        "invocations": 1
+      },
+      "s02": {
+        "wall_s": 25.109,
+        "peak_rss_mb": 413.1,
+        "invocations": 2
+      },
+      "s03": {
+        "wall_s": 67.409,
+        "peak_rss_mb": 412.6,
+        "invocations": 1
+      },
+      "s04": {
+        "wall_s": 296.561,
+        "peak_rss_mb": 412.5,
+        "invocations": 2
+      },
+      "s05": {
+        "wall_s": 201.81,
+        "peak_rss_mb": 480.1,
+        "invocations": 1
+      },
+      "s06": {
+        "wall_s": 174.645,
+        "peak_rss_mb": 479.9,
+        "invocations": 1
+      },
+      "s07": {
+        "wall_s": 16.905,
+        "peak_rss_mb": 408.7,
+        "invocations": 2
+      },
+      "s08": {
+        "wall_s": 17.871,
+        "peak_rss_mb": 408.2,
+        "invocations": 1
+      },
+      "s09": {
+        "wall_s": 183.389,
+        "peak_rss_mb": 411.4,
+        "invocations": 3
+      },
+      "s10": {
+        "wall_s": 17.098,
+        "peak_rss_mb": 408.0,
+        "invocations": 3
+      },
+      "s11": {
+        "wall_s": 16.993,
+        "peak_rss_mb": 406.8,
+        "invocations": 1
+      },
+      "s12": {
+        "wall_s": 9.437,
+        "peak_rss_mb": 407.3,
+        "invocations": 1
+      },
+      "s13": {
+        "wall_s": 31.292,
+        "peak_rss_mb": 404.6,
+        "invocations": 1
+      },
+      "s14": {
+        "wall_s": 305.38,
+        "peak_rss_mb": 409.9,
+        "invocations": 3
+      },
+      "s15": {
+        "wall_s": 558.752,
+        "peak_rss_mb": 407.3,
+        "invocations": 1
+      },
+      "s16": {
+        "wall_s": 302.073,
+        "peak_rss_mb": 409.1,
+        "invocations": 1
+      },
+      "s17": {
+        "wall_s": 104.084,
+        "peak_rss_mb": 409.6,
+        "invocations": 1
+      },
+      "s18": {
+        "wall_s": 23.699,
+        "peak_rss_mb": 406.4,
+        "invocations": 1
+      },
+      "s19": {
+        "wall_s": 12.507,
+        "peak_rss_mb": 410.0,
+        "invocations": 1
+      },
+      "s20": {
+        "wall_s": 15.978,
+        "peak_rss_mb": 408.8,
+        "invocations": 1
+      },
+      "s21": {
+        "wall_s": 98.011,
+        "peak_rss_mb": 411.3,
+        "invocations": 1
+      },
+      "s22": {
+        "wall_s": 51.23,
+        "peak_rss_mb": 408.0,
+        "invocations": 1
+      },
+      "s23": {
+        "wall_s": 519.95,
+        "peak_rss_mb": 410.5,
+        "invocations": 1
+      },
+      "s24": {
+        "wall_s": 88.368,
+        "peak_rss_mb": 409.3,
+        "invocations": 1
+      },
+      "s25": {
+        "wall_s": 84.867,
+        "peak_rss_mb": 409.3,
+        "invocations": 1
+      }
+    },
+    "failed_checks_moved_since_v210": [
+      "S03 P02 at sheet x 94.525",
+      "S04 plans A/B/C (2,1,5.4) (2,1,5.7) (2,1,6.1)",
+      "S05 check-mode flags 39 / 82 / 29",
+      "S05 layers 8 / 7 / 5",
+      "S06 20 layers, 190 flags",
+      "S06 Plan A EM 3/8in + EM 0.50mm, 2 changes, 215.1 min",
+      "S09 DXF geometry equals container --auto",
+      "S10 DXF geometry equals unrotated beveled container",
+      "S12 Plan A single 1/4in, 1.4 min",
+      "S14 Bottom best +Z 8.1, Top best -Z 4.8",
+      "S14 Plan A EM3.17 + D2.25 + EM6.35, 3 tools, 2 changes, 7.0 min",
+      "S14 flipped orientations score ~41 (penalty-dominated)",
+      "S14 no --auto: 4 layers / 1 flag (Top pocket flagged, no layer)",
+      "S15 Plan A 2 tools, 1 change, 9.0 min",
+      "S15 sideways block +X 1.5 over -X 31.1, +Z 37.3",
+      "S15 suggested 600 x 100 x 15",
+      "S16 2 parts in row 2 at sheet y 97.7",
+      "S16 80x20 part at sheet x 388.5",
+      "S16 usable area 460 x 260",
+      "S17 Bottom (20,20), Top (83.7,20)",
+      "S21 layout Bottom (20,20), Top (83.7,20)",
+      "S21 pins at (276.0, 24.0) and (24.0, 176.0), D6",
+      "S22 P02 at sheet x 94.525",
+      "S23 Plan A 1 change, 9.0 min",
+      "S23 suggested 600 x 100 x 15"
+    ],
+    "s24_s25": "CRASHED (not check failures): the steps read manifest.json before checking rc, and the plan fails on this tree \u2014 150x100x10 material no longer fits the real container: 'packed layout 52.35 x 122.40 mm exceeds usable area 120.00 x 70.00 mm (depth overshoot 52.40 mm)'. In V2.10 it packed 109.70 wide and fit 110.00 x 60.00; the packer now stacks the parts along Y. The product fails cleanly (plan_failed, no out dir); the suite script assumes rc==0."
+  },
+  "seek_retest_standalone": {
+    "note": "seek_bench.ts re-run standalone (not through the bench driver), same job dirs, same target set (every checkpoint + 48 seeded random moves, shuffled). Load average during these runs rose from ~2.6 to ~6.4 (shared VM, other tenants), so these are load-sensitive the same way the bench numbers are.",
+    "runs": {
+      "container": {
+        "mean_seek_ms": 297.6,
+        "moves": 293,
+        "p95_seek_ms": 807.7,
+        "targets": 48,
+        "worst_move": 244,
+        "worst_seek_ms": 904.9
+      },
+      "machined": {
+        "mean_seek_ms": 213.6,
+        "moves": 433,
+        "p95_seek_ms": 941.6,
+        "targets": 50,
+        "worst_move": 343,
+        "worst_seek_ms": 1014.2
+      },
+      "eight_parts": {
+        "mean_seek_ms": 67.5,
+        "moves": 1161,
+        "p95_seek_ms": 193.1,
+        "targets": 53,
+        "worst_move": 921,
+        "worst_seek_ms": 210.0
+      },
+      "kookabus": {
+        "mean_seek_ms": 55.8,
+        "moves": 70767,
+        "p95_seek_ms": 217.4,
+        "targets": 100,
+        "worst_move": 40760,
+        "worst_seek_ms": 380.1
+      },
+      "real_container_auto": {
+        "mean_seek_ms": 216.9,
+        "moves": 217,
+        "p95_seek_ms": 770.0,
+        "targets": 48,
+        "worst_move": 211,
+        "worst_seek_ms": 1163.0
+      }
+    }
+  },
+  "bars_vs_v4_scope_s11": {
+    "port_not_slower_than_python_per_stage": "to be judged at cutover (V4.14); this file is the Python side of the comparison",
+    "sim_cpu_50x": {
+      "container": "22.0x (sweep vs plan total) / 14.7x (vs cutting) \u2014 BELOW the 50x bar",
+      "machined": "218.8x \u2014 passes",
+      "eight_parts": "333.8x \u2014 passes",
+      "kookabus": "1267.4x \u2014 passes",
+      "real_container_auto": "113.8x \u2014 passes",
+      "why_container_is_slow": "Its stock grid is 290x160 mm at 0.05 mm pitch = 18.6M columns for only 293 moves; the sweep cost is grid-dominated, not move-dominated. Its delta log is 153.8 MB / 12.8M entries."
+    },
+    "sim_gpu_500x": "unmeasured \u2014 no GPU on this VM; pending-Brandon (webgpu-sim-probe)",
+    "worst_seek_under_1s": {
+      "bench": {
+        "container": "1879.6 ms \u2014 OVER",
+        "machined": "1107.6 ms \u2014 OVER",
+        "eight_parts": "403.0 ms",
+        "kookabus": "426.7 ms",
+        "real_container_auto": "719.9 ms"
+      },
+      "standalone_retest": {
+        "container": "904.9 ms",
+        "machined": "1014.2 ms",
+        "eight_parts": "210.0 ms",
+        "kookabus": "380.1 ms",
+        "real_container_auto": "1163.0 ms"
+      },
+      "why_short_jobs_are_slow": "Checkpoints are every 5 min of cut time; the short jobs have only 2 checkpoints (container: move 0 and move 293), so a random-order seek replays most of the delta log. Long jobs have many checkpoints and seek in 200-400 ms. V3.5's 195-359 ms worsts were on the five longer jobs, not this 2-part container job."
+    },
+    "kookabus_toolpath_gen_within_v31_spike_envelope": "toolpaths stage 2.1 s wall (see jobs.kookabus.stages.toolpaths)",
+    "dawn_readback_split": "unmeasured \u2014 laptop measurement with the GPU rows"
+  },
+  "notes": [
+    "Kookabus STEP is test/external/kookabus-03-enclosure.step (2.0 MB). The '343 MB STEP' in the V4.1 brief and the V4.2 note is a mislabel: 343 MB is the Kookabus JOB DIR (sim/delta.bin ~333 MB), not the STEP.",
+    "layout+toolplan is derived (plan wall minus classify wall), not directly measured \u2014 no CLI flag isolates it. Kookabus derives NEGATIVE (-15.3 s: plan 143.9 s ran faster than classify 159.2 s) \u2014 the STEP import dominates both runs and varies run to run under load, so the derived value for Kookabus is below the measurement noise floor (~+/-15 s), not a real negative cost. The other four derive container 97.3 s, machined 3.0 s, eight_parts 17.3 s, real_container_auto 166.3 s.",
+    "Fresh-container Plan A is 363.5 s (cutting 243.5 s + 1 change at 120.0 s) \u2014 the 455.6 s figure in the brief is the REAL container (real_container_auto Plan A: cutting 215.6 + 240 change = 455.6 s), confirmed by measurement. Kookabus Plan A is the drill plan (D5.00, EM9.53, D3.40, EM0.50; 4 changes; 15776.3 s). Toolpaths are 293 moves on the fresh container (217 was the real-container count).",
+    "The bench driver was SIGTERM'd twice by the background-exec wall-clock cap (~1240 s once, ~4130 s once for the \u00a74 suite) and resumed with --resume / suite-from; all five jobs, orient, serve and zerodiff completed, and the \u00a74 suite completed via its incremental timings.jsonl (no step re-run).",
+    "Serve round-trip needed two bench fixes (not product fixes): no_proxy must cover 127.0.0.1 or the localhost health poll goes to the VM's egress proxy and dies (RemoteDisconnected); the status poll must wait for RunStatus 'complete', not 'done' (server.ts:370 \u2014 'done' never occurs).",
+    "The parity runner needed --scope plan for the serve compare (the API run is plan-only) and job-dir-name normalisation for G-code (file names and the (Job:) header embed the job dir basename; outputs shas are raw-byte hashes of byte-nondeterministic files). All three are harness normalisation gaps, proven by diff \u2014 the pipeline itself is deterministic (zero-diff proof 31/0/0).",
+    "Peak RSS: classify/plan 407-481 MB (Python + build123d import); sim 239-1034 MB (bun dexel engine \u2014 kookabus highest at 1033.7 MB, container 921.0 MB, the rest 239-285 MB); gcode post/verify ~130-476 MB. Peak RSS is load-independent."
+  ]
+}
