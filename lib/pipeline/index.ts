@@ -1,0 +1,6 @@
+// pipeline/ — the public entry point for the layer.
+//
+// Everything above pipeline/ reaches the stages through here —
+// never by importing a deep file (the import lint enforces it).
+
+export * from "./stages.ts";

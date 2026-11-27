@@ -1,0 +1,8 @@
+// app/ — the public entry point for the layer.
+//
+// The CLI and the server are the two heads over the same
+// library. Both are thin: they parse input, call a stage, and
+// render the result. No stage logic lives here.
+
+export * from "./cli.ts";
+export * from "./server.ts";
