@@ -77,7 +77,7 @@ import {
   type PocketNotch,
 } from "../geometry/index.ts";
 import { writeDxf, type DxfEntity } from "../geometry/index.ts";
-import { parseMaterial, pruneReason } from "./orient.ts";
+import { parseMaterial, pruneReason, analyzeOrientation, orientSolid } from "./orient.ts";
 import { orderEntries } from "./toolplan.ts";
 import { suggestMaterial } from "./layout.ts";
 import type {
@@ -124,6 +124,11 @@ export interface ClassifyOptions {
    * + counts only, write nothing. dxf: DXF + report, no
    * manifest. manifest: manifest + report, no DXF. */
   mode?: "full" | "check" | "dxf" | "manifest";
+  /** Auto-detect the prismatic axis and best side up, rotate /
+   * flip the first solid before classifying (auto_orient.py,
+   * --auto-orient). Ambiguous parts classify as-is with an
+   * AUTO-ORIENT AMBIGUOUS flag first. */
+  autoOrient?: boolean;
 }
 
 /** One layer in a per-part manifest (the Python manifest's
@@ -194,6 +199,38 @@ export interface ClassifyResult {
 // ---------------------------------------------------------------------
 // Re-homed pure helpers (see the header: each names its owner)
 // ---------------------------------------------------------------------
+
+/** Convert a layer → segments map to DXF entities (the
+ * classifier's ClassSeg → DxfEntity mapping, shared with the
+ * merged DXF in multipart.ts — one definition, so the merged
+ * DXF's signature matches the per-part DXFs'). A poly segment
+ * becomes a closed LWPOLYLINE; onPoly fires once per poly
+ * segment (the classifier appends its SPLINE flag there — the
+ * merge does not, its flags already carry it). Layer names are
+ * the map's insertion order. */
+export function segmentsToDxfEntities(
+  layers: Map<string, ClassSeg[]>,
+  onPoly?: (layer: string) => void,
+): { ents: DxfEntity[]; layerNames: string[] } {
+  const ents: DxfEntity[] = [];
+  const layerNames: string[] = [];
+  for (const [name, segs] of layers) {
+    layerNames.push(name);
+    for (const s of segs) {
+      if (s.kind === "line") {
+        ents.push({ type: "LINE", layer: name, x1: s.p1.x, y1: s.p1.y, x2: s.p2.x, y2: s.p2.y });
+      } else if (s.kind === "circle") {
+        ents.push({ type: "CIRCLE", layer: name, cx: s.c.x, cy: s.c.y, r: s.r });
+      } else if (s.kind === "arc") {
+        ents.push({ type: "ARC", layer: name, cx: s.c.x, cy: s.c.y, r: s.r, a0: s.a0, a1: s.a1 });
+      } else {
+        ents.push({ type: "LWPOLYLINE", layer: name, pts: s.pts, closed: true });
+        onPoly?.(name);
+      }
+    }
+  }
+  return { ents, layerNames };
+}
 
 /** Python's f"{diff:.0%}" — a percentage with 0 decimals,
  * round-half-even. */
@@ -817,11 +854,14 @@ function classifySolid(
   stepPath: string,
   opts: Required<ClassifyOptions>,
   material: MaterialSpec | null,
+  autoOrientNote: string | null = null,
 ): { manifest: PartManifest; dxfLayers: Map<string, ClassSeg[]>; dxfText: string | null; report: string; manifestTxt: string } {
   const tol = opts.tol;
   const minTool = opts.minTool;
   const maxDrill = opts.maxDrill;
-  const flags: string[] = [];
+  // An AUTO-ORIENT AMBIGUOUS note seeds the flags first
+  // (step_to_vcarve.py appends it before any other flag).
+  const flags: string[] = autoOrientNote !== null ? [autoOrientNote] : [];
   const faces = readFaces(kernel, solid);
   // The solid bbox is the UNION of the per-face bboxes, NOT
   // kernel.getBoundingBox(solid): the kernel's whole-shape box
@@ -1984,23 +2024,10 @@ function classifySolid(
   // below, after them.
   let dxfText: string | null = null;
   if (opts.mode === "full" || opts.mode === "dxf") {
-    const dxfEnts: DxfEntity[] = [];
-    const dxfLayerNames: string[] = [];
-    for (const [name, segs] of finalDxfLayers) {
-      dxfLayerNames.push(name);
-      for (const s of segs) {
-        if (s.kind === "line") {
-          dxfEnts.push({ type: "LINE", layer: name, x1: s.p1.x, y1: s.p1.y, x2: s.p2.x, y2: s.p2.y });
-        } else if (s.kind === "circle") {
-          dxfEnts.push({ type: "CIRCLE", layer: name, cx: s.c.x, cy: s.c.y, r: s.r });
-        } else if (s.kind === "arc") {
-          dxfEnts.push({ type: "ARC", layer: name, cx: s.c.x, cy: s.c.y, r: s.r, a0: s.a0, a1: s.a1 });
-        } else {
-          dxfEnts.push({ type: "LWPOLYLINE", layer: name, pts: s.pts, closed: true });
-          flags.push(`SPLINE / NON-ARC EDGE discretised to polyline on layer ${name}`);
-        }
-      }
-    }
+    const { ents: dxfEnts, layerNames: dxfLayerNames } = segmentsToDxfEntities(
+      finalDxfLayers,
+      (name) => flags.push(`SPLINE / NON-ARC EDGE discretised to polyline on layer ${name}`),
+    );
     dxfText = writeDxf(dxfEnts, dxfLayerNames);
   }
 
@@ -2118,6 +2145,7 @@ export function classifyStep(
     material: opts.material ?? config.material,
     postMethodOverrides: opts.postMethodOverrides ?? {},
     mode: opts.mode ?? "full",
+    autoOrient: opts.autoOrient ?? false,
   };
   let material: MaterialSpec | null;
   try {
@@ -2149,6 +2177,26 @@ export function classifyStep(
   if (solids.length !== 1) {
     console.warn(`WARNING: ${solids.length} solids in STEP, using first / all faces merged`);
   }
+  // Auto-orient (auto_orient.py, --auto-orient): analyze the
+  // FIRST solid only (Python analyzes solids[0]), with the
+  // analysis's own 0.01 default tol — the run's tol is not
+  // passed. Dominant and unambiguous: rotate/flip it in place.
+  // Ambiguous: classify as-is and seed the AUTO-ORIENT
+  // AMBIGUOUS flag first. Neither dominant nor ambiguous:
+  // as-is, no note. The rotated solid is a fresh handle; the
+  // input handle stays alive until the caller's checkpoint
+  // release, like the search's best solid.
+  let autoOrientNote: string | null = null;
+  if (resolved.autoOrient) {
+    const decision = analyzeOrientation(kernel, solids[0]!);
+    if (decision.dominant && !decision.ambiguous) {
+      solids[0] = orientSolid(kernel, solids[0]!, decision).solid;
+    } else if (decision.ambiguous) {
+      autoOrientNote =
+        `AUTO-ORIENT AMBIGUOUS — classified as-is, check orientation: ` +
+        decision.notes.join("; ");
+    }
+  }
   const stem = basename(stepPath).replace(/\.step$/i, "");
   const mode = resolved.mode;
 
@@ -2162,7 +2210,9 @@ export function classifyStep(
     const name = solids.length === 1 ? stem : `P${String(i + 1).padStart(2, "0")}_P${String(i + 1).padStart(2, "0")}`;
     let classified: ReturnType<typeof classifySolid>;
     try {
-      classified = classifySolid(kernel, solid, stepPath, resolved, material);
+      // The auto-orient note seeds only the first part's flags
+      // (Python analyzes solids[0] and flags its manifest).
+      classified = classifySolid(kernel, solid, stepPath, resolved, material, i === 0 ? autoOrientNote : null);
     } catch (e) {
       // The fit-or-error failure (BRA-16): named, exit 1, and
       // nothing written — the Python returns 1 with no outputs.

@@ -115,11 +115,15 @@ export interface PartInfo {
   orientation_search?: OrientationSearchResult;
   pack_rotate_z_deg: number;
   pocket_count: number;
-  profile_tool_dia_mm: number;
+  /** Null when the part has no profile layer (no kerf to
+   * space by) or the layout is scene (no pre-pass ran). */
+  profile_tool_dia_mm: number | null;
   rotate_z_deg: number;
   stock: PartStock;
-  x_mm: number;
-  y_mm: number;
+  /** Null for scene layout (no placement — the part keeps
+   * its scene XY). */
+  x_mm: number | null;
+  y_mm: number | null;
   z_top: number;
 }
 
@@ -181,7 +185,9 @@ export interface LayoutPlacement {
   x_mm: number;
   y_mm: number;
   rotate_z_deg: number;
-  profile_tool_dia_mm: number;
+  /** Null when the part has no profile layer (no kerf to
+   * space by). */
+  profile_tool_dia_mm: number | null;
 }
 
 /** The spacing rules the layout enforced (layout.py). gap_mm is
@@ -194,8 +200,11 @@ export interface Spacing {
   web_min_mm: number;
   edge_inset: string;
   pin_clearance_mm: number;
-  profile_tools_from: string;
-  check: string;
+  /** Null for scene layout (no pre-pass ran). */
+  profile_tools_from: string | null;
+  /** Null when the layout was not re-checked (no placements
+   * or no plan). */
+  check: string | null;
 }
 
 /** The suggested sheet: the smallest stock the layout fits on. */

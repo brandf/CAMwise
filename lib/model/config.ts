@@ -179,6 +179,9 @@ export interface RunConfig {
   pin_diameter_mm?: number;
   tol_mm?: number;
   toolplan?: Partial<ToolplanConfig>;
+  /** Two-sided job (registration pins reserved) — the
+   * config file's value, below parts.json's. */
+  two_sided?: boolean;
   vcarve?: { z_zero?: ZZero };
   web_min_mm?: number;
 }

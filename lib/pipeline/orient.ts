@@ -214,7 +214,10 @@ function matrix4(rotation: number[], tx: number, ty: number, tz: number): number
   ];
 }
 
-function translationMatrix(dx: number, dy: number, dz: number): number[] {
+/** A pure translation matrix (the placement move in
+ * multipart.ts uses the same builder the rotations
+ * translate with). */
+export function translationMatrix(dx: number, dy: number, dz: number): number[] {
   return matrix4([1, 0, 0, 0, 1, 0, 0, 0, 1], dx, dy, dz);
 }
 
