@@ -2256,7 +2256,19 @@ export function classifyStep(
     });
     for (const L of manifest.layers) {
       const { layer, ...rest } = L;
-      jobLayers.push({ layer: `${name}__${layer}`, part: name, ...rest });
+      // depends_on names a layer in the same part: it takes
+      // the prefix too (multi_part.py:343/542 prefixes it at
+      // both merge sites). Without it the drill never sees
+      // its pocket in the plan's layer set and plunges from
+      // the top instead of rapiding down (V4.6: eight_parts
+      // P08 DRILL_D8.00_D6.00_START5.00 estimated 3.5 s, not
+      // 1.7 s, until the prefix landed).
+      jobLayers.push({
+        layer: `${name}__${layer}`,
+        part: name,
+        ...rest,
+        ...(L.depends_on ? { depends_on: `${name}__${L.depends_on}` } : {}),
+      });
     }
     jobFlags.push(...manifest.flags);
 

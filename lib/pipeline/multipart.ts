@@ -212,12 +212,12 @@ function pyBool(b: boolean): string {
  * X, Y, Z, rounded to 0.1 mm. Bbox mins are exact; centre
  * X/Y carry ~1e-12 noise that swapped the container
  * Top/Bottom when the sort keyed on centre. */
-function solidSortKey(kernel: Kernel, solid: ShapeHandle): [number, number, number] {
+export function solidSortKey(kernel: Kernel, solid: ShapeHandle): [number, number, number] {
   const bb = solidBoundingBox(kernel, solid);
   return [pyRound(bb.xmin, 1), pyRound(bb.ymin, 1), pyRound(bb.zmin, 1)];
 }
 
-function compareSortKey(a: [number, number, number], b: [number, number, number]): number {
+export function compareSortKey(a: [number, number, number], b: [number, number, number]): number {
   for (let i = 0; i < 3; i++) {
     if (a[i]! !== b[i]!) return a[i]! - b[i]!;
   }
@@ -271,7 +271,7 @@ interface PreparedPart {
  * available in every mode — including dxf, which writes no
  * manifest.json. In check mode nothing is written and
  * nothing is copied. */
-function classifyPart(
+export function classifyPart(
   kernel: Kernel,
   stepPath: string,
   config: ResolvedConfig,
