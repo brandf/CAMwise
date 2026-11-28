@@ -1052,11 +1052,10 @@ export function createGpuSliceEngine(
   // order (empty tiles get an empty range).
   const totalTiles = grid.chunks.length * TILES_PER_CHUNK;
   const binOffsetsData = new Uint32Array(totalTiles + 1);
-  // The engine's WORKING copy of the per-tile bin lists (§5.3:
-  // a bail re-sorts the bailed chunk's lists — a re-sort, not a
-  // rebuild — so the lists are mutable here; the pre-pass's bins
-  // map is never mutated). binOffsets never change (a re-sort
-  // preserves each list's length).
+  // The engine's WORKING copy of the per-tile bin lists (a copy
+  // so the pre-pass's bins map is never mutated). binOffsets
+  // never change (the lists keep their length and order — the
+  // redo replays in the original segment order, §5.2).
   const binLists = new Map<number, number[]>();
   let binIndicesLength = 0;
   for (let t = 0; t < totalTiles; t++) {
@@ -1428,12 +1427,14 @@ export function createGpuSliceEngine(
   function parseStaging(
     staging: Uint32Array,
     tiles: Uint32Array,
-  ): { bails: Map<number, { requiredTier: number; moveIndex: number }>; entries: PackedDeltaEntries } {
+  ): { bails: Map<number, { requiredTier: number; moveIndex: number }>; entries: PackedDeltaEntries; bailedTiles: Uint32Array } {
     const f32 = new Float32Array(staging.buffer, staging.byteOffset, staging.length);
     const bails = new Map<number, { requiredTier: number; moveIndex: number }>();
     const tileCount = tiles.length / 3;
     // First pass: the bail flags + the total entry count (the
-    // packed arrays are sized exactly).
+    // packed arrays are sized exactly). The flagged tiles are
+    // collected too — the redo re-dispatches ONLY those (below).
+    const flagged: number[] = [];
     let total = 0;
     for (let p = 0; p < tileCount; p++) {
       const pos = tiles[p * 3 + 2];
@@ -1441,6 +1442,7 @@ export function createGpuSliceEngine(
       const flag = staging[base + 1];
       if (flag !== 0) {
         const chunkIdx = tiles[p * 3];
+        flagged.push(tiles[p * 3], tiles[p * 3 + 1], tiles[p * 3 + 2]);
         const requiredTier = flag >>> 24;
         const moveIndex = flag & BAIL_MOVE_MASK;
         const cur = bails.get(chunkIdx);
@@ -1471,7 +1473,7 @@ export function createGpuSliceEngine(
         k++;
       }
     }
-    return { bails, entries: { cols, endpoints, olds, news } };
+    return { bails, entries: { cols, endpoints, olds, news }, bailedTiles: new Uint32Array(flagged) };
   }
 
   /** The bail flags only, for resimSlice (the seek's
@@ -1535,10 +1537,16 @@ export function createGpuSliceEngine(
   let currentStagingTiles = 0;
 
   /** Upgrade one chunk's tier after a bail (§5.2 step 4): the
-   * chunk's global planes still hold the pre-slice state (its
-   * tiles never stored back), so the new planes carry the
-   * pre-slice intervals in slot 0 and start the new slots
-   * empty (§3.3). The planes buffer is rebuilt from the GPU
+   * chunk's BAILED tiles never stored back, so their global
+   * planes still hold the pre-slice state — but the chunk's
+   * NON-bailed tiles DID store back (post-slice), so the
+   * readback holds MIXED state for the chunk (the old comment
+   * claimed pre-slice throughout, which is what made the redo
+   * re-dispatch every tile and lose the non-bailed tiles'
+   * entries — V4.20). The new planes carry the readback's
+   * intervals in slot 0 (pre-slice for bailed tiles,
+   * post-slice for the rest) and start the new slots empty
+   * (§3.3). The planes buffer is rebuilt from the GPU
    * readback (post-slice state for done chunks — the host grid
    * is stale, so the readback, not the host grid, is the
    * source); the host grid's chunk is synced from the readback
@@ -1632,48 +1640,25 @@ export function createGpuSliceEngine(
     gatherBindGroup = makeGatherBindGroup(planesBuf, stagingBuf);
   }
 
-  /** Re-sort a bailed chunk's bin lists (§5.3): the triggering
-   * tool's moves come first in each tile's list (a stable
-   * partition — a re-sort, not a rebuild). The bins are
-   * order-independent for the min (§4.3), so the reorder
-   * changes nothing about the result — it makes the bail
-   * happen on the first segment (if it happens at all) on the
-   * redo, so the redo costs one full chunk-sweep. */
-  function resortChunkBins(manager: SliceManager, chunkIdx: number, moveIndex: number): void {
-    const { flat } = manager.prep;
-    const move = flat.moves[moveIndex];
-    const triggerTool = move
-      ? manager.prep.tools.get(flat.operations[move.opIndex].toolId)
-      : undefined;
-    if (!triggerTool) return;
-    let changed = false;
-    for (let t = 0; t < TILES_PER_CHUNK; t++) {
-      const key = chunkIdx * TILES_PER_CHUNK + t;
-      const list = binLists.get(key);
-      if (!list || list.length < 2) continue;
-      const first: number[] = [];
-      const rest: number[] = [];
-      for (const segIdx of list) {
-        (prepass.segmentTools[segIdx] === triggerTool ? first : rest).push(segIdx);
-      }
-      if (first.length === 0 || rest.length === 0) continue;
-      binLists.set(key, [...first, ...rest]);
-      changed = true;
-    }
-    if (!changed) return;
-    refreshBinIndicesData();
-    dev.queue.writeBuffer(binIndicesBuf, 0, binIndicesData);
-  }
-
   /** The re-dispatch tile list for one bailed chunk within a
-   * wave (§5.2 step 4: that chunk only — the wave's non-empty
-   * tiles belonging to it, in the wave's order). The entries
+   * wave (§5.2 step 4): ONLY the tiles that actually flagged a
+   * bail in the current parse — not the chunk's other tiles.
+   * The chunk's non-bailed tiles already stored back their
+   * post-slice planes in the initial dispatch and hold their
+   * entries in their staging regions; re-dispatching them
+   * would reset their regions (discarding those entries) and
+   * replay the segments against already-lowered planes, so
+   * nothing re-records — the V4.20 bail-and-redo defect (the
+   * two-T-slot job lost 16,640 of 22,028 neck-slot endpoint-1
+   * entries and left non-canonical empty slots this way).
+   * The flagged tiles never stored back, so their planes are
+   * pre-slice and the replay re-records correctly. The entries
    * keep their ORIGINAL wave staging positions (§6.2), so the
    * redo's tiles land in their original staging regions. */
-  function redoWaveTilesFor(waveTiles: Uint32Array, chunkIdx: number): Uint32Array {
+  function bailedTilesFor(bailedTiles: Uint32Array, chunkIdx: number): Uint32Array {
     const list: number[] = [];
-    for (let k = 0; k < waveTiles.length; k += 3) {
-      if (waveTiles[k] === chunkIdx) list.push(waveTiles[k], waveTiles[k + 1], waveTiles[k + 2]);
+    for (let k = 0; k < bailedTiles.length; k += 3) {
+      if (bailedTiles[k] === chunkIdx) list.push(bailedTiles[k], bailedTiles[k + 1], bailedTiles[k + 2]);
     }
     return new Uint32Array(list);
   }
@@ -1719,10 +1704,16 @@ export function createGpuSliceEngine(
     currentStagingTiles = tileCount;
     const pending = parsed.bails;
     // Bail-and-redo (§5.2): chunks bail one at a time — each
-    // bailed chunk is upgraded, re-sorted, and re-dispatched
-    // on its own; a chunk that bails again (a later segment
-    // needs an even higher tier, or a band split needs another
-    // slot) repeats until clean. Bounded: each round strictly
+    // bailed chunk is upgraded and re-dispatched on its own; a
+    // chunk that bails again (a later segment needs an even
+    // higher tier, or a band split needs another slot) repeats
+    // until clean. The redo replays the bailed tiles in the
+    // ORIGINAL segment order (no re-sort — the bins are NOT
+    // order-independent for T-slot bands: re-sorting the
+    // triggering tool first runs the bands before the neck-slot
+    // cut, and the top cut then crushes the split pieces into
+    // non-canonical empty slots — the V4.20 bail-and-redo
+    // defect's second half). Bounded: each round strictly
     // raises the chunk's tier (tiers cap at 8), so the loop
     // terminates. A bail past the sanity limit refuses with
     // the named `sim_intervals_exceeded` error (§3.4) — never
@@ -1745,9 +1736,12 @@ export function createGpuSliceEngine(
         }
         bails.push({ chunkIdx, requiredTier: info.requiredTier, moveIndex: info.moveIndex });
         bailCount++;
+        // The redo re-dispatches ONLY the tiles that flagged
+        // this round (parsed.bailedTiles, filtered to the
+        // chunk) — see bailedTilesFor. The chunk's other tiles
+        // keep their initial entries and post-slice planes.
+        const redoTiles = bailedTilesFor(parsed.bailedTiles, chunkIdx);
         await upgradeChunk(manager, chunkIdx, info.requiredTier as ChunkTier);
-        resortChunkBins(manager, chunkIdx, info.moveIndex);
-        const redoTiles = redoWaveTilesFor(waveTiles, chunkIdx);
         dispatchTilesList(redoTiles, window);
         dispatchGather(tileCount);
         staging = await readStaging(tileCount);

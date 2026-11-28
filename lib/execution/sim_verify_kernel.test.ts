@@ -895,23 +895,27 @@ describe("verifySim (GPU)", () => {
     }
   }, 120_000);
 
-  test("two T-slots, lower-first: the verifier FAILS it with verify_tampered_height (the bail-and-redo defect)", async () => {
-    // The GPU grid's intervals are CORRECT here (the annulus
-    // holds [0,2] + [4,6] + [8,10]) — but the sim's own delta
-    // log does not reproduce the grid, so the verifier fails
-    // integrity BEFORE any geometry check. The bail-and-redo
-    // defect (filed in files/V4_BACKLOG.md, V4.20): when a
-    // chunk bails (Tier 2 → Tier 3) and is re-run, the re-run
-    // does not reliably record the earlier ops' writes — on
-    // this job (bails=4, dispatches=5, 1 slice, 152,960 log
-    // entries) 16,640 of 22,028 neck-slot columns are missing
-    // their endpoint-1 log entry, and 5,388 columns hold
-    // non-canonical empty slots ([0,1] [4,1] [8,1] vs the
-    // oracle's [0,1] [10,0] [10,0]). The heights are
-    // bit-identical to the oracle, so Slice 5's height-only
-    // check never caught it — the verifier's integrity replay
-    // does. When the defect is fixed this test flips to a pass
-    // (ok=true, tiers {"3": 4}, gougeColumns=0).
+  test("two T-slots, lower-first: the verifier PASSES it (the bail-and-redo defect is fixed)", async () => {
+    // The bail-and-redo defect (filed in files/V4_BACKLOG.md,
+    // V4.20 — fixed in sim_gpu_v2.ts): when a chunk bailed
+    // (Tier 2 → Tier 3) and was re-run, the re-run re-dispatched
+    // ALL the chunk's tiles (not just the flagged ones), which
+    // reset the non-bailed tiles' staging regions and replayed
+    // their segments against already-lowered planes — so
+    // 16,640 of 22,028 neck-slot columns lost their endpoint-1
+    // log entry; and the redo re-sorted the bins (triggering
+    // tool first), which ran the T-slot bands before the EM
+    // neck-slot cut, so the top cut crushed the split pieces
+    // into non-canonical empty slots ([0,1] [4,1] [8,1] vs the
+    // oracle's [0,1] [10,0] [10,0]) on 5,388 columns. The
+    // heights were bit-identical to the oracle, so Slice 5's
+    // height-only check never caught it — the verifier's
+    // integrity replay did. The fix: the redo re-dispatches
+    // ONLY the flagged tiles (bailedTilesFor) and replays in
+    // the original segment order (no re-sort). On this job
+    // (bails=4, dispatches=5, 1 slice, 152,960 log entries)
+    // the verifier now passes (ok=true, tiers {"3": 4},
+    // gougeColumns=0, 4 probes 0 failed).
     const job = syntheticJob(
       [
         lineOp("EM3.00", 1, [2, 10], [18, 10]),
@@ -949,19 +953,17 @@ describe("verifySim (GPU)", () => {
           `tiers=${JSON.stringify(result.tiers)} gougeColumns=${result.gougeColumns} ` +
           `message=${result.message}`,
       );
-      expect(result.ok).toBe(false);
-      expect(result.error).toBe("verify_tampered_height");
-      // Integrity fails first: no kernel dispatch, no geometry
-      // result — the mismatch list stays empty.
+      expect(result.ok).toBe(true);
+      expect(result.error).toBeNull();
+      expect(result.tiers).toEqual({ "3": 4 });
       expect(result.gougeColumns).toBe(0);
-      expect(result.mismatches).toEqual([]);
-      expect(result.message).toContain("delta log");
+      expect(result.probeFailures).toBe(0);
     } finally {
       handle.dispose();
     }
   }, 120_000);
 
-  test("two T-slots, upper-first (GPU): the verifier FAILS it with verify_tampered_height (the bail defect masks defect (b))", async () => {
+  test("two T-slots, upper-first (GPU): the verifier FAILS it with sim_mismatch (defect (b) — out-of-order slots; the bail defect no longer masks it)", async () => {
     // The upper band runs first, then the lower band splits the
     // bottom piece: applyBand puts the upper piece ([4,6]) in
     // the next empty slot ABOVE slot 0 — slot 2, above the live
@@ -969,15 +971,14 @@ describe("verifySim (GPU)", () => {
     // (slot 1 = [8,10], slot 2 = [4,6]), so gridColumnTop reads
     // the topmost slot as 6 instead of 10 — the sim's top is
     // genuinely wrong (the ORACLE defect (b), filed, separate —
-    // NOT fixed here). The verifier's geometry check WOULD
-    // catch it (see the CPU-pair test below) — but on the GPU
-    // path the bail-and-redo defect fires first: the log does
-    // not reproduce the grid (bails=4 on this job too), so
-    // integrity fails with verify_tampered_height before any
-    // kernel dispatch. When the bail defect is fixed this test
-    // flips to the geometry failure (sim_mismatch, worst gouge
-    // ≈4 mm, kind 0); when defect (b) is fixed it flips to a
-    // pass.
+    // NOT fixed here). Before the bail-and-redo fix the GPU path
+    // failed integrity first (verify_tampered_height — the log
+    // did not reproduce the grid, bails=4 on this job too), so
+    // the geometry failure was invisible; now integrity passes
+    // and the geometry check catches defect (b) for what it is
+    // (sim_mismatch, 25,204 gouge columns, worst gouge 4.000 mm,
+    // kind 0 — the same numbers as the CPU-pair test below).
+    // When defect (b) is fixed this test flips to a pass.
     const job = syntheticJob(
       [
         lineOp("EM3.00", 1, [2, 10], [18, 10]),
@@ -1013,12 +1014,16 @@ describe("verifySim (GPU)", () => {
           `message=${result.message}`,
       );
       expect(result.ok).toBe(false);
-      expect(result.error).toBe("verify_tampered_height");
-      // Integrity fails first: no kernel dispatch, so no
-      // geometry result — the gouge is invisible here.
-      expect(result.gougeColumns).toBe(0);
-      expect(result.mismatches).toEqual([]);
-      expect(result.message).toContain("delta log");
+      expect(result.error).toBe("sim_mismatch");
+      expect(result.gougeColumns).toBeGreaterThan(0);
+      // The topmost slot ([4,6]) is checked against the F's
+      // slot-2 floor (10): a ~4 mm gouge, kind 0 (hi below floor).
+      // Measured: 25,204 gouge columns, worst 4.000 mm — the same
+      // as the CPU-pair test below (the GPU now reproduces the
+      // oracle's defect (b) exactly).
+      expect(result.gougeColumns).toBe(25204);
+      expect(result.worstGougeMm).toBeCloseTo(4.0, 3);
+      expect(result.mismatches.some((m) => m.kind === VERIFY_MISMATCH_HI_FLOOR)).toBe(true);
     } finally {
       handle.dispose();
     }

@@ -643,21 +643,34 @@ function applyTopCut(
   chunkIdx: number,
   rec?: IntervalRecorder | null,
 ): boolean {
+  // The planes are f32, and the GPU kernel computes in f32 — so a
+  // cut that rounds back to the stored f32 value is a no-op, not a
+  // lowering. Comparing the f64 cut against the f32 plane records
+  // a phantom entry (old == new) whenever a level pass re-cuts a
+  // column already at that height (the f64 z sits a hair below its
+  // f32 rounding — e.g. 15.8 < 15.8000002). The GPU never records
+  // those (its f32 cut equals the stored value), so the CPU log
+  // carried 37.8M phantoms on Kookabus (slices 10–11 alone:
+  // 867,148 + 1,686,611). Round the cut to f32 first (the Slice 5
+  // precedent: round to f32 where the GPU is f32) — the stored
+  // height is unchanged (the plane already rounds it), only the
+  // phantom records go away.
+  const cut32 = Math.fround(cut);
   let changed = false;
   if (chunk.tier === 0) {
     const hi = chunk.planes[0][localCol];
-    if (cut < hi) {
+    if (cut32 < hi) {
       recordIntervalWrite(rec, chunkIdx, localCol, 1, gridCol, hi);
-      chunk.planes[0][localCol] = cut;
+      chunk.planes[0][localCol] = cut32;
       changed = true;
     }
     return changed;
   }
   for (let s = 0; s < chunk.depth; s++) {
     const hi = chunk.planes[2 * s + 1][localCol];
-    if (cut < hi) {
+    if (cut32 < hi) {
       recordIntervalWrite(rec, chunkIdx, localCol, 2 * s + 1, gridCol, hi);
-      chunk.planes[2 * s + 1][localCol] = cut;
+      chunk.planes[2 * s + 1][localCol] = cut32;
       changed = true;
     }
   }
@@ -681,13 +694,16 @@ function applyBottomCut(
   // stock bottom (0), so a through-plunge (flipped cut < 0) empties
   // the interval instead of inverting it: newLo ≤ topMm always.
   const newLo = Math.min(grid.topMm, grid.topMm - flippedCut);
+  // Same f32 rule as applyTopCut (above): a flipped cut that
+  // rounds back to the stored lo is a no-op, not a raising.
+  const newLo32 = Math.fround(newLo);
   for (let s = 0; s < chunk.depth; s++) {
     const lo = chunk.planes[2 * s][localCol];
     const hi = chunk.planes[2 * s + 1][localCol];
     if (lo > hi) continue; // empty slot
-    if (newLo > lo) {
+    if (newLo32 > lo) {
       recordIntervalWrite(rec, chunkIdx, localCol, 2 * s, gridCol, lo);
-      chunk.planes[2 * s][localCol] = newLo;
+      chunk.planes[2 * s][localCol] = newLo32;
       return true;
     }
     return false; // only the bottommost live interval

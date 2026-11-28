@@ -13,6 +13,7 @@ import {
 } from "./sim.ts";
 import {
   prepareSimGrid, simulateAllIntervals, simulateRangeIntervals,
+  createIntervalRecorder, beginIntervalSlice,
 } from "./sim.ts";
 import { gridColumnInterval, gridColumnTop, gridToHeights, tierSummary, createSimGrid } from "./sim_grid.ts";
 import type { SimGrid } from "./sim_grid.ts";
@@ -104,6 +105,46 @@ function colAt(grid: SimGrid, x: number, y: number): number {
   const j = Math.min(grid.ny - 1, Math.max(0, Math.floor((y - grid.y0) / grid.pitchMm - 0.5)));
   return j * grid.nx + i;
 }
+
+describe("V4.20 defect 1 — no phantom entries on a level re-pass", () => {
+  test("a level pass re-cut at the same z records 0 entries (the f32-rounding rule)", () => {
+    // The CPU phantom defect: a level pass re-cutting a column
+    // already at that z compared the f64 cut (e.g. 5.3) against
+    // the f32 plane (5.3000002) — strictly less, so it recorded
+    // an entry whose old == new. The GPU (f32 throughout) never
+    // records those, so the CPU log carried 37.8M phantoms on
+    // Kookabus (slices 10–11 alone: 867,148 + 1,686,611). The fix
+    // rounds the cut to f32 before comparing (applyTopCut /
+    // applyBottomCut — the Slice 5 precedent). A re-pass at a z
+    // that is not exactly representable in f32 (5.3: f64 5.3 <
+    // f32 5.3) must record 0 entries and leave the heights
+    // unchanged; a real lowering still records.
+    const job = syntheticJob([lineOp("EM6.35", 5.3, [6, 10], [14, 10])]);
+    const prep = prepareSim(job);
+    const grid = prepareSimGrid(prep);
+    const rec = createIntervalRecorder();
+    // First pass: cuts the slot to 5.3 — records entries.
+    beginIntervalSlice(rec, 0);
+    simulateRangeIntervals(grid, prep.flat, prep.tools, 0, prep.flat.moves.length, rec);
+    expect(rec.cols.length).toBeGreaterThan(0);
+    const firstEntries = rec.cols.length;
+    const heightsAfterFirst = gridToHeights(grid);
+    expect(gridColumnTop(grid, colAt(grid, 10, 10))).toBeCloseTo(5.3, 5);
+    // Second pass, same moves, same z: the columns are already
+    // at 5.3 — a re-pass must record nothing (and change nothing).
+    beginIntervalSlice(rec, 1);
+    simulateRangeIntervals(grid, prep.flat, prep.tools, 0, prep.flat.moves.length, rec);
+    expect(rec.cols.length).toBe(0);
+    expect(gridToHeights(grid)).toEqual(heightsAfterFirst);
+    // A real lowering still records: the same path at a lower z.
+    const job2 = syntheticJob([lineOp("EM6.35", 4.7, [6, 10], [14, 10])]);
+    const prep2 = prepareSim(job2);
+    beginIntervalSlice(rec, 2);
+    simulateRangeIntervals(grid, prep2.flat, prep2.tools, 0, prep2.flat.moves.length, rec);
+    expect(rec.cols.length).toBe(firstEntries);
+    expect(gridColumnTop(grid, colAt(grid, 10, 10))).toBeCloseTo(4.7, 5);
+  });
+});
 
 describe("Tier 0 agreement with the heightfield oracle", () => {
   test("flat top-side job: interval oracle == heightfield oracle, bit-exact", () => {
