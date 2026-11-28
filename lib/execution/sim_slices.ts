@@ -101,6 +101,19 @@ export interface SliceManager {
   /** The interval recorder (one per manager; reset per slice). */
   recorder: IntervalRecorder;
   engine: SliceEngine;
+  /** Whether the per-slice delta entries and outcomes are
+   * retained (default true — the seek log's source). A wall-only
+   * run (Slice 8 benchmark) sets this false: Kookabus records
+   * 27.7M entries, which as JS objects is ~6 GB and OOMs this
+   * VM — the entries are validated per slice either way, just
+   * not kept. */
+  retainDeltaLog: boolean;
+  /** Running totals, kept in both modes so sliceRunResult stays
+   * honest when retention is off (the retained arrays are empty
+   * then). */
+  totalMoves: number;
+  totalChanged: number;
+  totalEntries: number;
 }
 
 /** Create a slice manager for a prepared sim + its pre-pass. */
@@ -108,6 +121,7 @@ export function createSliceManager(
   prep: PreparedSim,
   prepass: PrepassResult,
   engine: SliceEngine = createCpuSliceEngine(),
+  opts: { retainDeltaLog?: boolean } = {},
 ): SliceManager {
   return {
     prep,
@@ -119,6 +133,10 @@ export function createSliceManager(
     sliceOutcomes: [],
     recorder: createIntervalRecorder(),
     engine,
+    retainDeltaLog: opts.retainDeltaLog ?? true,
+    totalMoves: 0,
+    totalChanged: 0,
+    totalEntries: 0,
   };
 }
 
@@ -194,20 +212,27 @@ function finishSlice(manager: SliceManager, outcome: SliceOutcome): SliceOutcome
         `slice ${outcome.sliceIndex}: the engine reported ${outcome.entries} entries but returned ${outcome.deltaEntries.length}`,
       );
     }
-    manager.deltaEntries.push(outcome.deltaEntries);
+    // Retained only when the log is wanted — the count is
+    // validated either way, the objects are dropped otherwise.
+    if (manager.retainDeltaLog) manager.deltaEntries.push(outcome.deltaEntries);
   } else {
-    const entries: DeltaEntry[] = [];
-    for (let k = 0; k < recorder.cols.length; k++) {
-      entries.push({
-        col: recorder.cols[k],
-        endpoint: recorder.endpoints[k],
-        old: recorder.olds[k],
-        new: gridEndpointValue(grid, recorder.cols[k], recorder.endpoints[k]),
-      });
+    if (manager.retainDeltaLog) {
+      const entries: DeltaEntry[] = [];
+      for (let k = 0; k < recorder.cols.length; k++) {
+        entries.push({
+          col: recorder.cols[k],
+          endpoint: recorder.endpoints[k],
+          old: recorder.olds[k],
+          new: gridEndpointValue(grid, recorder.cols[k], recorder.endpoints[k]),
+        });
+      }
+      manager.deltaEntries.push(entries);
     }
-    manager.deltaEntries.push(entries);
   }
-  manager.sliceOutcomes.push(outcome);
+  if (manager.retainDeltaLog) manager.sliceOutcomes.push(outcome);
+  manager.totalMoves += outcome.moves;
+  manager.totalChanged += outcome.changed;
+  manager.totalEntries += outcome.entries;
   manager.nextSlice++;
   return outcome;
 }
@@ -244,16 +269,18 @@ export async function runAllSlicesAsync(manager: SliceManager): Promise<SliceRun
 
 /** The full slice run (§9.1 ComputeResult fields). Exported for
  * engines that drive the slice loop themselves (the v2 GPU
- * engine reports progress per slice — sim_gpu_v2.ts). */
+ * engine reports progress per slice — sim_gpu_v2.ts). The totals
+ * come from the manager's counters, so they are right even when
+ * retention is off (then sliceOutcomes is empty — the retained
+ * per-slice detail is what the flag drops). */
 export function sliceRunResult(manager: SliceManager): SliceRunResult {
-  const totalEntries = manager.deltaEntries.reduce((n, e) => n + e.length, 0);
   return {
     sliceOutcomes: manager.sliceOutcomes,
     finalTiers: tierSummary(manager.grid),
-    deltaLogBytes: totalEntries * 16,
-    totalMoves: manager.sliceOutcomes.reduce((n, o) => n + o.moves, 0),
-    totalChanged: manager.sliceOutcomes.reduce((n, o) => n + o.changed, 0),
-    totalEntries,
+    deltaLogBytes: manager.totalEntries * 16,
+    totalMoves: manager.totalMoves,
+    totalChanged: manager.totalChanged,
+    totalEntries: manager.totalEntries,
   };
 }
 

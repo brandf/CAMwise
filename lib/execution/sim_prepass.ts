@@ -69,6 +69,8 @@ export interface PrepassSlice {
 export interface PrepassResult {
   /** The chosen pitch (finest keeping allocated columns ≤ cap). */
   pitchMm: number;
+  /** True when the pitch was forced (forcePitchMm), not chosen. */
+  pitchForced: boolean;
   /** The live grid: pre-allocated at the seeded tiers (§5.1). */
   grid: SimGrid;
   /** Seeded tier per chunk (chosen-pitch grid). */
@@ -265,7 +267,7 @@ export function buildSliceList(
  * so the kernel's bail (§5.2) fires on the capped chunk. */
 export function runPrepass(
   prep: PreparedSim,
-  opts: { sliceCutSeconds?: number; seedTierCap?: number } = {},
+  opts: { sliceCutSeconds?: number; seedTierCap?: number; forcePitchMm?: number } = {},
 ): PrepassResult {
   const { stock, flat, tools } = prep;
   const sliceCutSeconds = opts.sliceCutSeconds ?? SLICE_CUT_SECONDS;
@@ -304,6 +306,13 @@ export function runPrepass(
   //    chunks; the allocated columns are (intersected coarse
   //    chunks) × 65,536. The count is recomputed from the fine set
   //    at each level (never from the previous level's indices).
+  //    `forcePitchMm` (Slice 8 test/benchmark hook, like
+  //    seedTierCap) pins the pitch instead of choosing it — the
+  //    cap is bypassed, so the caller can measure a pitch the cap
+  //    would refuse (the dense-pack detail comparison, the
+  //    full-sheet wall at 0.05/0.1 mm). Production never passes
+  //    it; the forced pitch must be an exact doubling of the fine
+  //    pitch, or the seed carry-up below is wrong.
   const countAtLevel = (k: number): number => {
     const step = 1 << k;
     const parents = new Set<number>();
@@ -315,7 +324,19 @@ export function runPrepass(
     return parents.size;
   };
   let level = 0;
-  while (countAtLevel(level) * CHUNK_COLUMNS > MAX_COLUMNS) level++;
+  let pitchForced = false;
+  if (opts.forcePitchMm !== undefined) {
+    const ratio = opts.forcePitchMm / finePitch;
+    if (ratio < 1 || Math.log2(ratio) % 1 !== 0) {
+      throw new Error(
+        `forcePitchMm ${opts.forcePitchMm} must be the fine pitch (${finePitch} mm) doubled by an exact power of two`,
+      );
+    }
+    level = Math.log2(ratio);
+    pitchForced = true;
+  } else {
+    while (countAtLevel(level) * CHUNK_COLUMNS > MAX_COLUMNS) level++;
+  }
   const pitchMm = finePitch * (1 << level);
 
   // 3. Carry the seeds up to the chosen pitch (max over children)
@@ -424,6 +445,7 @@ export function runPrepass(
   const segmentTools = records.map((rec) => rec.tool);
   return {
     pitchMm,
+    pitchForced,
     grid,
     seedTiers,
     seedReasons,

@@ -229,6 +229,44 @@ export function allocatedChunkCount(grid: SimGrid): number {
   return n;
 }
 
+/** Accounted host bytes of the allocated planes (§8.3): the sum
+ * over allocated chunks of planes × 65,536 columns × 4 B. An
+ * unallocated chunk contributes nothing here — its cost is only
+ * its index entry (gridIndexBytes). */
+export function allocatedPlanesBytes(grid: SimGrid): number {
+  let bytes = 0;
+  for (const c of grid.chunks) {
+    if (!c) continue;
+    bytes += c.planes.length * CHUNK_COLUMNS * 4;
+  }
+  return bytes;
+}
+
+/** Accounted host bytes of the chunk index (§8.3): the chunks
+ * array (one pointer per chunk in this implementation, 8 B) +
+ * the tier table (1 B per chunk). The spec's "~18 KB for a 4×8
+ * sheet" counts the tier table only; the pointer array is the
+ * implementation's extra ~8 B per chunk (measured in the Slice 8
+ * tests — still negligible next to the planes). */
+export function gridIndexBytes(grid: SimGrid): number {
+  return grid.chunks.length * 8 + grid.tiers.byteLength;
+}
+
+/** Accounted host bytes of the whole sparse grid (§8.3): allocated
+ * planes + the chunk index. */
+export function gridMemoryBytes(grid: SimGrid): number {
+  return allocatedPlanesBytes(grid) + gridIndexBytes(grid);
+}
+
+/** What the same stock would cost as one dense Tier 0 grid (no
+ * sparsity): one float per column. The §8.3 comparison basis —
+ * sparse wins exactly when most chunks are unallocated, and
+ * loses a little to chunk quantisation when they are not (an
+ * allocated chunk is always a whole 256×256 columns). */
+export function denseGridBytes(grid: SimGrid): number {
+  return grid.nx * grid.ny * 4;
+}
+
 /** Allocated columns (the §8.3 cap counts these, not grid columns). */
 export function allocatedColumns(grid: SimGrid): number {
   return allocatedChunkCount(grid) * CHUNK_COLUMNS;
