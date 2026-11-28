@@ -700,13 +700,14 @@ export function verifySimIntegrity(
     replay.tiers.set(seekData.tierTable);
     for (let si = 0; si < seekData.slices.length; si++) {
       const slice = seekData.slices[si];
-      for (const e of slice.entries) {
-        const cur = gridEndpointValue(replay, e.col, e.endpoint);
-        if (cur !== e.old) {
+      const e = slice.entries;
+      for (let k = 0; k < e.cols.length; k++) {
+        const cur = gridEndpointValue(replay, e.cols[k], e.endpoints[k]);
+        if (cur !== e.olds[k]) {
           return integrityFail(
             "verify_tampered_height",
-            `verify_tampered_height: slice ${si} entry (col ${e.col}, endpoint ${e.endpoint}) ` +
-              `records old ${e.old} but the replayed value before the slice is ${cur} — ` +
+            `verify_tampered_height: slice ${si} entry (col ${e.cols[k]}, endpoint ${e.endpoints[k]}) ` +
+              `records old ${e.olds[k]} but the replayed value before the slice is ${cur} — ` +
               "the log's old-values do not chain (a flipped height in the log)",
           );
         }

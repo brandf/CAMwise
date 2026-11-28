@@ -22,7 +22,9 @@
 import { describe, test, expect } from "bun:test";
 import { readFileSync } from "node:fs";
 import { prepareSim, simulateAll } from "./sim.ts";
+import { runPrepass } from "./sim_prepass.ts";
 import { compareGrids, compareGridsBanded, GPU_MAX_CLUSTER } from "./sim_gpu.ts";
+import { createGpuSliceEngine } from "./sim_gpu_v2.ts";
 import { acquireDawn, trivialDispatch } from "./dawn.ts";
 import { createComputeBackend, detectBackend } from "./compute.ts";
 
@@ -86,8 +88,33 @@ describe("container GPU sim through the library", () => {
         // V4.20 Slice 3: the v2 kernel dispatches one
         // dispatchWorkgroups call per slice (8 slices on this
         // job), not one call for the whole job (the v1 kernel's
-        // 1). The per-slice dispatch is §5.2.
-        expect(res.dispatches).toBe(8);
+        // 1). The per-slice dispatch is §5.2. The staging fix
+        // wave-splits a slice (§6.2): one dispatch per WAVE —
+        // ceil(tiles / waveTileLimit) per slice — so the count
+        // is the wave count (21 on this job), not 8. Equality
+        // is also the no-bails bar (a bail + redo would add
+        // dispatches).
+        const ppWave = runPrepass(prepareSim(job));
+        const dawnHandle = await acquireDawn();
+        let expectedWaves = 0;
+        try {
+          const probeHandle = createGpuSliceEngine(ppWave, dawnHandle.device);
+          try {
+            for (const s of ppWave.slices) {
+              let n = 0;
+              for (const chunkIdx of s.dispatchChunks) {
+                for (let t = 0; t < 256; t++) if (ppWave.bins.has(chunkIdx * 256 + t)) n++;
+              }
+              expectedWaves += Math.ceil(n / probeHandle.waveTileLimit);
+            }
+          } finally {
+            probeHandle.dispose();
+          }
+        } finally {
+          dawnHandle.dispose();
+        }
+        expect(expectedWaves).toBeGreaterThan(8);
+        expect(res.dispatches).toBe(expectedWaves);
 
         const raw = compareGrids(heights, cpuPrep.grid.heights);
         const tol = 0.1;
@@ -118,6 +145,10 @@ describe("container GPU sim through the library", () => {
         backend.dispose();
       }
     },
-    60_000,
+    // The GPU run is slow on lavapipe under shared-VM load
+    // (minutes on the extracted lavapipe, where the wave-split's
+    // 21 dispatches each pay a dispatch + gather + readback) —
+    // the 60 s bound it used to carry no longer fits.
+    600_000,
   );
 });

@@ -11,7 +11,8 @@
 // real container job when its fixture exists (skipped otherwise —
 // the reference jobs live outside the repo).
 import { describe, test, expect } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   prepareSim, simulateRangeIntervals, prepareSimGrid,
@@ -19,26 +20,30 @@ import {
 } from "./sim.ts";
 import { gridHeightAt } from "./sim_grid.ts";
 import type { SimGrid } from "./sim_grid.ts";
-import { SLICE_CUT_SECONDS } from "./sim_prepass.ts";
+import { SLICE_CUT_SECONDS, runPrepass } from "./sim_prepass.ts";
 import { loadJobGeometry } from "./geometry.ts";
 import {
-  buildSeekData, createSeekState, seekTo, seekToAsync, sliceForMove,
+  buildSeekData, buildSeekDataToFile, createSeekState, seekTo, seekToAsync, sliceForMove,
   moveAtTime, stockStats, gridsEqual, serializeSeekData, parseSeekData,
   checkpointIndex, loadSeekDataIfFresh, tierDigestFor, createSeekCache,
   materializeGrid, seekToFromCheckpoint, checkpointAtOrBefore,
+  writeDeltaLogStreaming,
   CHECKPOINT_CUT_SECONDS, DELTA_FORMAT_VERSION, DELTA_MAGIC,
   type SeekData,
 } from "./sim_seek.ts";
 
 // ---------------------------------------------------------------- synthetic job
 
-/** A minimal v3 job for prepareSim: 20x20x10 stock, one plan "A". */
+/** A minimal v3 job for prepareSim: 20x20x10 stock, one plan "A"
+ * (or the given stock — a big stock makes prepareSim pick a
+ * coarser stock-grid pitch than the prepass's fine pitch). */
 function fakeJob(ops: {
   tool_id: string; moves: { t: string; x: number; y: number; z: number; i?: number; j?: number; cw?: boolean }[];
-}[], planTools: { id: string; kind: string; dia_mm: number; angle_deg?: number; corner_radius_mm?: number }[]) {
+}[], planTools: { id: string; kind: string; dia_mm: number; angle_deg?: number; corner_radius_mm?: number }[],
+  stock: { x: number; y: number; thickness: number } = { x: 20, y: 20, thickness: 10 }) {
   return {
-    parts: [{ z_top: 10 }],
-    suggested_material: { x: 20, y: 20, thickness: 10 },
+    parts: [{ z_top: stock.thickness }],
+    suggested_material: { x: stock.x, y: stock.y, thickness: stock.thickness },
     tool_plan: { chosen: "A", plans: [{ id: "A", tools: planTools }] },
     toolpaths: {
       version: 1, plan: "A", clearance_z_mm: 15,
@@ -165,11 +170,14 @@ describe("delta log + seek (v2)", () => {
     expect(at).toBe(total);
     // Entries are (column, endpoint, old, new) — one per (column,
     // endpoint) lowered in the slice, counted once per slice.
-    expect(stats.entries).toBe(data.slices.reduce((n, s) => n + s.entries.length, 0));
+    expect(stats.entries).toBe(data.slices.reduce((n, s) => n + s.entries.cols.length, 0));
     for (const s of data.slices) {
-      const keys = new Set(s.entries.map((e) => `${e.col}:${e.endpoint}`));
-      expect(keys.size).toBe(s.entries.length);
-      for (const e of s.entries) expect(e.endpoint).toBeLessThanOrEqual(15);
+      const keys = new Set<string>();
+      for (let k = 0; k < s.entries.cols.length; k++) {
+        keys.add(`${s.entries.cols[k]}:${s.entries.endpoints[k]}`);
+        expect(s.entries.endpoints[k]).toBeLessThanOrEqual(15);
+      }
+      expect(keys.size).toBe(s.entries.cols.length);
     }
     // First checkpoint is the initial stock; last is the final move.
     const cps = data.checkpoints;
@@ -276,6 +284,98 @@ describe("delta log + seek (v2)", () => {
     expect(() => parseSeekData(bytes.subarray(0, bytes.length - 5))).toThrow(/truncated/); // truncated body
     expect(() => parseSeekData(Buffer.alloc(0))).toThrow(/shorter than/);
   });
+
+  test("streaming write + streaming build are byte-identical to the in-memory build (§9.4)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "cwsim-stream-"));
+    try {
+      // The in-memory build (the reference).
+      const prepA = prepareSim(longJob());
+      const { data, stats } = buildSeekData(prepA, { checkpointCutSeconds: 60 });
+      const bytes = serializeSeekData(data);
+      // The streaming writer (writeDeltaLogStreaming) on the
+      // in-memory data — same bytes, no whole-log allocation.
+      const streamPath = await writeDeltaLogStreaming(join(dir, "a"), data);
+      const streamBytes = readFileSync(streamPath);
+      expect(Buffer.from(streamBytes).equals(Buffer.from(bytes))).toBe(true);
+      const parsedStream = parseSeekData(streamBytes);
+      expect(parsedStream.slices.length).toBe(data.slices.length);
+      for (let i = 0; i < data.slices.length; i++) {
+        expect(parsedStream.slices[i].entries).toEqual(data.slices[i].entries);
+      }
+      // The streaming build (buildSeekDataToFile) — slices
+      // written per slice and dropped, so the retained log is
+      // never held. Same bytes + same stats + same index as
+      // the in-memory build.
+      const prepB = prepareSim(longJob());
+      const built = await buildSeekDataToFile(prepB, join(dir, "b"), { checkpointCutSeconds: 60 });
+      expect(built.bytes).toBe(bytes.byteLength);
+      expect(built.stats.entries).toBe(stats.entries);
+      expect(built.stats.slices).toBe(data.slices.length);
+      expect(built.stats.checkpoints).toBe(data.checkpoints.length);
+      expect(built.index.slices).toBe(data.slices.length);
+      expect(built.index.bytes).toBe(bytes.byteLength);
+      expect(built.index.tier_digest).toBe(data.tierDigest);
+      expect(built.index.checkpoints.length).toBe(data.checkpoints.length);
+      const fileBytes = readFileSync(join(dir, "b", "sim", "delta.bin"));
+      expect(Buffer.from(fileBytes).equals(Buffer.from(bytes))).toBe(true);
+      expect(parseSeekData(fileBytes).tierDigest).toBe(data.tierDigest);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  test("header describes the sim (prepass) grid when the stock grid is coarser (§9.4)", async () => {
+    // Kookabus's shape: prepareSim's choosePitch doubles the
+    // stock-grid pitch when the stock's fine grid exceeds the
+    // 25M-column budget, but the prepass runs at the fine pitch
+    // when few chunks are allocated — so the stock grid and the
+    // sim (prepass) grid differ. The header's nx/ny + the tier
+    // table must describe the grid the sim ran on, or the log is
+    // unreadable: a parser reads the tier table by
+    // tierTableBytes(nx, ny) and misaligns the slice records
+    // (the streaming build threw at finish with a 494-byte
+    // table against a 133-byte reservation).
+    const dir = mkdtempSync(join(tmpdir(), "cwsim-coarse-stock-"));
+    try {
+      // A 260×260 mm stock: 5200×5200 = 27M columns at 0.05 mm,
+      // over the 25M budget, so prepareSim picks 0.1 mm — but
+      // the few pocket moves allocate a handful of chunks, so
+      // the prepass stays at 0.05 mm.
+      const job = fakeJob(
+        [{ tool_id: "EM6.00", moves: serpentineMoves(5, 4) }],
+        [{ id: "EM6.00", kind: "endmill", dia_mm: 6 }],
+        { x: 260, y: 260, thickness: 10 },
+      );
+      const prep = prepareSim(job);
+      const pp = runPrepass(prep);
+      expect(prep.grid.pitchMm).toBe(0.1);
+      expect(pp.grid.pitchMm).toBe(0.05);
+      expect(pp.grid.nx).toBeGreaterThan(prep.grid.nx);
+      // The in-memory build's header + tier table agree, and
+      // the serialized size matches the actual bytes.
+      const { data, stats } = buildSeekData(prep, { checkpointCutSeconds: 60 });
+      expect(data.nx).toBe(pp.grid.nx);
+      expect(data.ny).toBe(pp.grid.ny);
+      expect(data.pitchMm).toBe(pp.grid.pitchMm);
+      expect(data.tierTable.length).toBe(Math.ceil(data.nx / 256) * Math.ceil(data.ny / 256));
+      expect(data.bytes).toBe(serializeSeekData(data).byteLength);
+      // The streaming build writes the same bytes and parses back.
+      const prepB = prepareSim(job);
+      const built = await buildSeekDataToFile(prepB, join(dir, "b"), { checkpointCutSeconds: 60 });
+      expect(built.bytes).toBe(data.bytes);
+      expect(built.stats.entries).toBe(stats.entries);
+      const fileBytes = readFileSync(join(dir, "b", "sim", "delta.bin"));
+      expect(Buffer.from(fileBytes).equals(Buffer.from(serializeSeekData(data)))).toBe(true);
+      const parsed = parseSeekData(fileBytes);
+      expect(parsed.nx).toBe(pp.grid.nx);
+      expect(parsed.ny).toBe(pp.grid.ny);
+      expect(parsed.slices.length).toBe(data.slices.length);
+      expect(parsed.tierTable.length).toBe(data.tierTable.length);
+      expect(parsed.tierDigest).toBe(data.tierDigest);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
 
   test("checkpointIndex shape matches the job.json contract", () => {
     const prep = prepareSim(longJob());

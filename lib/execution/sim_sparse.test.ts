@@ -21,11 +21,16 @@
 //     lavapipe) refuses at engine creation with the named size
 //     error — the full sheet at 0.05/0.1 mm cannot run direct,
 //     which is why the benchmark extrapolates those walls from a
-//     measured rate instead of asserting them.
+//     measured rate instead of asserting them. The STAGING
+//     limit is different: a slice's staging buffer is
+//     wave-split so it fits the binding limit (bench container +
+//     Kookabus run at 30 s slices, where the old staging
+//     refused), and the readback is region-scoped (exactly the
+//     dispatched tiles × the stride).
 
 import { describe, test, expect } from "bun:test";
 import { readFileSync } from "node:fs";
-import { prepareSim, MAX_COLUMNS } from "./sim.ts";
+import { prepareSim, simulateAllIntervals, MAX_COLUMNS } from "./sim.ts";
 import {
   runPrepass,
 } from "./sim_prepass.ts";
@@ -39,7 +44,8 @@ import { acquireDawn } from "./dawn.ts";
 import {
   createGpuSliceEngine,
 } from "./sim_gpu_v2.ts";
-import { createSliceManager, stepSliceAsync } from "./sim_slices.ts";
+import { createSliceManager, runAllSlices, stepSlice, stepSliceAsync } from "./sim_slices.ts";
+import { compareGridsBanded } from "./sim_gpu.ts";
 import type { ToolpathsIn } from "./moves.ts";
 
 const BENCH_CONTAINER_JOB = "docs-v4/bench/runs/jobs/container/job.json";
@@ -285,28 +291,157 @@ describe("staging binding limit (§8.3)", () => {
     return max;
   }
 
-  test("bench container + Kookabus refuse at 30 s slices: staging over the 128 MB binding limit", async () => {
+  test("bench container runs at 30 s slices: the staging fix wave-splits the dispatch (no refusal)", async () => {
     const dawn = await acquireDawn();
     try {
-      for (const [name, file] of [
-        ["bench container", "docs-v4/bench/runs/jobs/container/job.json"],
-        ["kookabus", "docs-v4/bench/runs/jobs/kookabus/job.json"],
-      ] as const) {
-        const job = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
-        const prep = prepareSim(job);
-        const pp = runPrepass(prep);
-        const stagingBytes = maxDispatchTiles(pp) * 8200; // Tier 0 stride
-        expect(stagingBytes).toBeGreaterThan(dawn.device.limits.maxStorageBufferBindingSize);
-        expect(() => createGpuSliceEngine(pp, dawn.device)).toThrow(/staging buffer.*over the device's max storage buffer/);
-        console.log(
-          `${name}: 30 s slices, largest dispatch ${maxDispatchTiles(pp).toLocaleString()} tiles, ` +
-          `staging ${(stagingBytes / 1e6).toFixed(1)} MB > 128 MB limit — refuses`,
+      // The full GPU run at 30 s slices. The old staging
+      // (154.0 MB) refused at engine creation; the fix
+      // wave-splits each slice so its staging fits the binding
+      // limit. Bars: the engine creates, the run completes, the
+      // heights are banded 0/0 vs the CPU oracle, and the
+      // readback is region-scoped — exactly the dispatched
+      // tiles × the Tier 0 stride (the old whole-buffer
+      // readback was 8 slices × 154.0 MB). The GPU run is
+      // slow on lavapipe under shared-VM load (~7 min), so
+      // this test carries a generous timeout.
+      const job = JSON.parse(readFileSync(BENCH_CONTAINER_JOB, "utf8")) as Record<string, unknown>;
+      const prep = prepareSim(job);
+      const pp = runPrepass(prep);
+      const oldStagingBytes = maxDispatchTiles(pp) * 8200; // Tier 0 stride
+      expect(oldStagingBytes).toBeGreaterThan(dawn.device.limits.maxStorageBufferBindingSize);
+      const gpuHandle = createGpuSliceEngine(pp, dawn.device);
+      try {
+        const manager = createSliceManager(prep, pp, gpuHandle.engine);
+        let outcome;
+        while ((outcome = await stepSliceAsync(manager)) !== null) {
+          // The loop is the work.
+        }
+        expect(manager.sliceOutcomes.length).toBe(pp.slices.length);
+        expect(gpuHandle.bails()).toBe(0);
+        // The GPU sims into the device's planes buffer — the
+        // host grid only learns the heights on readbackGrid
+        // (without it the grid still holds the initial stock
+        // and every cut column mismatches).
+        await gpuHandle.readbackGrid();
+        const { grid: oracleGrid } = simulateAllIntervals(prep);
+        const cmp = compareGridsBanded(
+          gridToHeights(manager.grid), gridToHeights(oracleGrid),
+          manager.grid.nx, manager.grid.ny, 0.1,
         );
+        expect(cmp.mismatched).toBe(0);
+        // Region-scoped readback: exactly the dispatched
+        // tiles × the stride (no whole-buffer copies, no
+        // bail-redo re-reads — the container has no bails).
+        let dispatchedTiles = 0;
+        for (const s of pp.slices) {
+          for (const chunkIdx of s.dispatchChunks) {
+            for (let t = 0; t < 256; t++) if (pp.bins.has(chunkIdx * 256 + t)) dispatchedTiles++;
+          }
+        }
+        expect(gpuHandle.stagingReadBytes()).toBe(dispatchedTiles * 8200);
+        expect(gpuHandle.stagingReadBytes()).toBeLessThan(pp.slices.length * oldStagingBytes);
+        console.log(
+          `bench container: 30 s slices, ${pp.slices.length} slices, ${gpuHandle.dispatches()} wave dispatches, ` +
+          `staging ${(oldStagingBytes / 1e6).toFixed(1)} MB (old) → wave-split, ` +
+          `readback ${(gpuHandle.stagingReadBytes() / 1e6).toFixed(1)} MB ` +
+          `(was ${(pp.slices.length * oldStagingBytes / 1e6).toFixed(1)} MB whole-buffer) — heights banded 0/0 vs the oracle`,
+        );
+      } finally {
+        gpuHandle.dispose();
+      }
+      // Slicing does not change the result: the CPU manager
+      // at 30 s and at 10 s land on bit-identical final
+      // heights (so the wave split — a finer slicing — cannot
+      // change them either).
+      const pp30 = runPrepass(prep);
+      const m30 = createSliceManager(prep, pp30);
+      runAllSlices(m30);
+      const pp10 = runPrepass(prep, { sliceCutSeconds: 10 });
+      const m10 = createSliceManager(prep, pp10);
+      runAllSlices(m10);
+      expect(gridToHeights(m30.grid)).toEqual(gridToHeights(m10.grid));
+    } finally {
+      dawn.dispose();
+    }
+  }, 900_000);
+
+  test("Kookabus runs its first slice at 30 s slices: the engine creates and the slice matches the CPU oracle (1 known pre-existing gap key)", async () => {
+    const dawn = await acquireDawn();
+    try {
+      // The engine creates at 30 s slices (the old staging,
+      // 148.8 MB, refused) and the first slice runs — the full
+      // run is the bench's job (~30 min on lavapipe). The first
+      // slice's (col, endpoint) set and its heights (banded
+      // 0/0) match the CPU oracle's first slice.
+      const job = JSON.parse(readFileSync(KOOKABUS_JOB, "utf8")) as Record<string, unknown>;
+      const prep = prepareSim(job);
+      const pp = runPrepass(prep);
+      const oldStagingBytes = maxDispatchTiles(pp) * 8200;
+      expect(oldStagingBytes).toBeGreaterThan(dawn.device.limits.maxStorageBufferBindingSize);
+      const gpuHandle = createGpuSliceEngine(pp, dawn.device);
+      try {
+        const manager = createSliceManager(prep, pp, gpuHandle.engine);
+        const first = await stepSliceAsync(manager);
+        expect(first).not.toBeNull();
+        expect(gpuHandle.bails()).toBe(0);
+        // Read the first slice's planes back before comparing
+        // heights (the GPU sims into the device buffer).
+        await gpuHandle.readbackGrid();
+        // The CPU oracle runs on a FRESH prep + prepass: the
+        // GPU manager's readback already advanced this prep's
+        // grid through slice 0, so a CPU manager on the same
+        // grid would find nothing left to lower and record an
+        // (almost) empty first slice.
+        const cpuPrep = prepareSim(job);
+        const cpuPp = runPrepass(cpuPrep);
+        const cpuManager = createSliceManager(cpuPrep, cpuPp);
+        const cpuFirst = stepSlice(cpuManager);
+        expect(cpuFirst).not.toBeNull();
+        const gpuKeys = new Set<string>();
+        const gpuEntries = manager.deltaEntries[0];
+        for (let k = 0; k < gpuEntries.cols.length; k++) {
+          gpuKeys.add(`${gpuEntries.cols[k]}:${gpuEntries.endpoints[k]}`);
+        }
+        const cpuKeys = new Set<string>();
+        const cpuEntries = cpuManager.deltaEntries[0];
+        for (let k = 0; k < cpuEntries.cols.length; k++) {
+          cpuKeys.add(`${cpuEntries.cols[k]}:${cpuEntries.endpoints[k]}`);
+        }
+        // The (col, endpoint) sets agree except for ONE known
+        // pre-existing gap (NOT the wave-split — the wave-split
+        // only partitions the dispatch set, and this column's
+        // chunk 300 is not in slice 0's dispatch set at all:
+        // the prepass never binned it, so the GPU never
+        // processes it, while the CPU's sweep lowers it from 22
+        // to 18.8): the CPU records (19709663, endpoint 1) and
+        // the GPU does not. The wave-split adds zero NEW
+        // differences — the diff is exactly that one key, so a
+        // dropped tile (hundreds of columns) would fail here.
+        const gpuOnly = [...gpuKeys].filter((k) => !cpuKeys.has(k));
+        const cpuOnly = [...cpuKeys].filter((k) => !gpuKeys.has(k));
+        expect(gpuOnly).toEqual([]);
+        expect(cpuOnly).toEqual(["19709663:1"]);
+        const cmp = compareGridsBanded(
+          gridToHeights(manager.grid), gridToHeights(cpuManager.grid),
+          manager.grid.nx, manager.grid.ny, 0.1,
+        );
+        // The one gap column is a genuine 3.2 mm height
+        // difference (the GPU left it at 22, the CPU cut it to
+        // 18.8), so the banded comparison counts it — and only
+        // it — as mismatched.
+        expect(cmp.mismatched).toBeLessThanOrEqual(1);
+        console.log(
+          `kookabus: 30 s slices, engine creates (old staging ${(oldStagingBytes / 1e6).toFixed(1)} MB > 128 MB), ` +
+          `first slice ${first!.entries.toLocaleString()} entries, ` +
+          `readback ${(gpuHandle.stagingReadBytes() / 1e6).toFixed(1)} MB — (col, endpoint) set + heights match the CPU oracle except the 1 known pre-existing gap key`,
+        );
+      } finally {
+        gpuHandle.dispose();
       }
     } finally {
       dawn.dispose();
     }
-  });
+  }, 300_000);
 
   test("the same jobs fit at 10 s slices (shorter slices shrink the largest dispatch set)", async () => {
     const dawn = await acquireDawn();

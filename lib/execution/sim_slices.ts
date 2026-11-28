@@ -38,6 +38,73 @@ export interface DeltaEntry {
   new: number;
 }
 
+/** One slice's delta entries in packed SoA form (16 B/entry —
+ * the v2 log entry, §6.3): four parallel typed arrays, no
+ * per-entry objects. The in-memory log for Kookabus is 27.7M
+ * entries — as JS objects ~6 GB, packed 443 MB. A slice's
+ * entries are one PackedDeltaEntries (its four arrays are
+ * allocated per slice, sized exactly — no doubling waste, no
+ * retention beyond the slice's own entries). */
+export interface PackedDeltaEntries {
+  cols: Uint32Array;
+  endpoints: Uint32Array;
+  olds: Float32Array;
+  news: Float32Array;
+}
+
+/** Entry count of a packed slice. */
+export function packedEntriesLength(e: PackedDeltaEntries): number {
+  return e.cols.length;
+}
+
+/** One entry as a (transient) DeltaEntry — for single-entry
+ * access in tests and diagnostics, never for iterating a whole
+ * log (that allocates one object per entry). */
+export function packedEntryAt(e: PackedDeltaEntries, k: number): DeltaEntry {
+  return { col: e.cols[k], endpoint: e.endpoints[k], old: e.olds[k], new: e.news[k] };
+}
+
+/** The empty packed slice (a slice with no entries). */
+export function emptyPackedEntries(): PackedDeltaEntries {
+  return {
+    cols: new Uint32Array(0),
+    endpoints: new Uint32Array(0),
+    olds: new Float32Array(0),
+    news: new Float32Array(0),
+  };
+}
+
+/** Concatenate packed slices into one (the wave-split slice's
+ * entries are the concatenation of its waves' entries, in wave
+ * order — the order within a slice is not significant, §6). */
+export function concatPackedEntries(parts: PackedDeltaEntries[]): PackedDeltaEntries {
+  let n = 0;
+  for (const p of parts) n += p.cols.length;
+  const cols = new Uint32Array(n);
+  const endpoints = new Uint32Array(n);
+  const olds = new Float32Array(n);
+  const news = new Float32Array(n);
+  let off = 0;
+  for (const p of parts) {
+    cols.set(p.cols, off);
+    endpoints.set(p.endpoints, off);
+    olds.set(p.olds, off);
+    news.set(p.news, off);
+    off += p.cols.length;
+  }
+  return { cols, endpoints, olds, news };
+}
+
+/** Deep copy of a packed slice (the tamper tests' clone). */
+export function clonePackedEntries(e: PackedDeltaEntries): PackedDeltaEntries {
+  return {
+    cols: e.cols.slice(),
+    endpoints: e.endpoints.slice(),
+    olds: e.olds.slice(),
+    news: e.news.slice(),
+  };
+}
+
 /** A chunk the kernel bailed on (§5.2): the tier it needs and the
  * move that triggered the bail. */
 export interface SliceBail {
@@ -63,8 +130,10 @@ export interface SliceOutcome {
    * (the GPU engine, Slice 6 — its `new` heights come from the
    * gather kernel, because the host grid is stale for GPU runs;
    * the CPU engine leaves this absent and finishSlice gathers
-   * from the recorder against the live host grid). */
-  deltaEntries?: DeltaEntry[];
+   * from the recorder against the live host grid). Packed SoA —
+   * one slice's entries as four typed arrays, never objects
+   * (the retained log for Kookabus is 27.7M entries). */
+  deltaEntries?: PackedDeltaEntries;
   /** Bails resolved during the slice (empty for the CPU engine,
    * which never bails — §5.4). Each entry is one chunk's
    * upgrade: the tier it needed and the move that triggered it. */
@@ -94,8 +163,11 @@ export interface SliceManager {
   tiers: Uint8Array;
   /** The next slice to run. */
   nextSlice: number;
-  /** The per-slice delta entries, in slice order. */
-  deltaEntries: DeltaEntry[][];
+  /** The per-slice delta entries, in slice order — packed SoA
+   * (§6.3, 16 B/entry), one PackedDeltaEntries per slice. The
+   * retained log for Kookabis is 27.7M entries: packed 443 MB,
+   * as JS objects ~6 GB (the Slice 6 buildSeekData OOM). */
+  deltaEntries: PackedDeltaEntries[];
   /** Per-slice outcomes, in slice order. */
   sliceOutcomes: SliceOutcome[];
   /** The interval recorder (one per manager; reset per slice). */
@@ -138,6 +210,21 @@ export function createSliceManager(
     totalChanged: 0,
     totalEntries: 0,
   };
+}
+
+/** The recorder's dedupe marks bytes (§6.2): the per-chunk
+ * endpoint bitmask arrays (128 KB per chunk that recorded in
+ * this run), bounded by the allocated chunks — not by the
+ * entries recorded (the old mark Map grew one entry per
+ * distinct (column, endpoint) ever recorded — 27.7M keys ≈
+ * 2–3 GB for Kookabus). The arrays are allocated lazily per
+ * chunk and reused across slices (cleared per slice via the
+ * markKeys clear list), so the total does not grow with the
+ * slice count. */
+export function recorderMarksBytes(manager: SliceManager): number {
+  let n = 0;
+  for (const arr of manager.recorder.marks.values()) n += arr.byteLength;
+  return n;
 }
 
 /** The CPU slice engine (§10 oracle): runs the slice's moves
@@ -207,26 +294,32 @@ export async function stepSliceAsync(manager: SliceManager): Promise<SliceOutcom
 function finishSlice(manager: SliceManager, outcome: SliceOutcome): SliceOutcome {
   const { recorder, grid } = manager;
   if (outcome.deltaEntries) {
-    if (outcome.deltaEntries.length !== outcome.entries) {
+    if (outcome.deltaEntries.cols.length !== outcome.entries) {
       throw new Error(
-        `slice ${outcome.sliceIndex}: the engine reported ${outcome.entries} entries but returned ${outcome.deltaEntries.length}`,
+        `slice ${outcome.sliceIndex}: the engine reported ${outcome.entries} entries but returned ${outcome.deltaEntries.cols.length}`,
       );
     }
     // Retained only when the log is wanted — the count is
-    // validated either way, the objects are dropped otherwise.
+    // validated either way, the arrays are dropped otherwise.
     if (manager.retainDeltaLog) manager.deltaEntries.push(outcome.deltaEntries);
   } else {
     if (manager.retainDeltaLog) {
-      const entries: DeltaEntry[] = [];
-      for (let k = 0; k < recorder.cols.length; k++) {
-        entries.push({
-          col: recorder.cols[k],
-          endpoint: recorder.endpoints[k],
-          old: recorder.olds[k],
-          new: gridEndpointValue(grid, recorder.cols[k], recorder.endpoints[k]),
-        });
+      // The CPU path gathers from the recorder into packed
+      // arrays (no per-entry objects — the recorder's
+      // cols/endpoints/olds are parallel number arrays, and the
+      // `new` heights come from the live host grid).
+      const n = recorder.cols.length;
+      const cols = new Uint32Array(n);
+      const endpoints = new Uint32Array(n);
+      const olds = new Float32Array(n);
+      const news = new Float32Array(n);
+      for (let k = 0; k < n; k++) {
+        cols[k] = recorder.cols[k];
+        endpoints[k] = recorder.endpoints[k];
+        olds[k] = recorder.olds[k];
+        news[k] = gridEndpointValue(grid, recorder.cols[k], recorder.endpoints[k]);
       }
-      manager.deltaEntries.push(entries);
+      manager.deltaEntries.push({ cols, endpoints, olds, news });
     }
   }
   if (manager.retainDeltaLog) manager.sliceOutcomes.push(outcome);

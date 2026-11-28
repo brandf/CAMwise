@@ -63,6 +63,7 @@
 // by the browser view — the view builds seek data in memory
 // during Simulate and never reads the file).
 
+import type { FileHandle } from "node:fs/promises";
 import { prepareSim, simulateRangeIntervals } from "./sim.ts";
 import type { PreparedSim } from "./sim.ts";
 import {
@@ -74,8 +75,9 @@ import { runPrepass, SLICE_CUT_SECONDS } from "./sim_prepass.ts";
 import type { PrepassResult } from "./sim_prepass.ts";
 import {
   createCpuSliceEngine, createSliceManager, stepSlice,
+  emptyPackedEntries,
 } from "./sim_slices.ts";
-import type { DeltaEntry, SliceManager } from "./sim_slices.ts";
+import type { PackedDeltaEntries, SliceManager } from "./sim_slices.ts";
 import { isReentrant, throwIfCancelled } from "../model/index.ts";
 
 /** Sparse checkpoint interval (seconds of cut time). */
@@ -90,7 +92,9 @@ export const DELTA_FILE = "sim/delta.bin";
 /** One slice's delta entries (§6.3): the (column, endpoint)
  * pairs the slice lowered, with their pre- and post-slice
  * values. Endpoint = 2×interval + (0 lo, 1 hi); Tier 0 entries
- * carry endpoint 1 (hi0 — lo0 is pinned at 0). */
+ * carry endpoint 1 (hi0 — lo0 is pinned at 0). Packed SoA
+ * (16 B/entry) — the retained log for Kookabus is 27.7M
+ * entries: packed 443 MB, as JS objects ~6 GB. */
 export type SeekSlice = {
   /** First move of the slice (inclusive, index into flat.moves). */
   startMove: number;
@@ -102,7 +106,7 @@ export type SeekSlice = {
   endTimeS: number;
   /** The slice's delta entries (a set — order within the slice
    * is not significant). */
-  entries: DeltaEntry[];
+  entries: PackedDeltaEntries;
 };
 
 export type CheckpointEntry = {
@@ -331,12 +335,12 @@ export function stepSeekBuilder(b: SeekBuilder): boolean {
   const slice = prepass.slices[manager.nextSlice];
   const outcome = stepSlice(manager);
   if (!outcome) return true;
-  const entries = manager.deltaEntries[slice.index] ?? [];
+  const entries = manager.deltaEntries[slice.index] ?? emptyPackedEntries();
   // loweredWrites counts the distinct (column, endpoint) writes
   // (the entries) in v2 — the per-segment write count is an
   // oracle-internal stat the slice engine does not surface.
-  b.loweredWrites += entries.length;
-  b.entries += entries.length;
+  b.loweredWrites += entries.cols.length;
+  b.entries += entries.cols.length;
   b.slices.push({
     startMove: slice.startMove, endMove: slice.endMove,
     startTimeS: slice.startTimeS, endTimeS: slice.endTimeS,
@@ -368,10 +372,18 @@ export function stepSeekBuilder(b: SeekBuilder): boolean {
  * stepSeekBuilder returns true). */
 export function finishSeekBuilder(b: SeekBuilder): { data: SeekData; stats: BuildSeekStats } {
   const { prep, manager } = b;
+  // The header describes the grid the sim ran on — the manager's
+  // (prepass) grid, not prep.grid (the stock grid): the prepass
+  // grid can be bigger (Kookabus: prepass 4800×6400 vs stock
+  // 4800×1600), the entries reference its columns, and the tier
+  // table is its tiers — headerBytes(nx, ny) must equal
+  // tierTable.length or the log is unreadable (a parser reads
+  // the tier table by tierTableBytes and misaligns the slices).
+  const g = manager.grid;
   const data: SeekData = {
     format: 2,
-    nx: prep.grid.nx, ny: prep.grid.ny, pitchMm: prep.grid.pitchMm, topMm: prep.grid.topMm,
-    x0: prep.grid.x0, y0: prep.grid.y0,
+    nx: g.nx, ny: g.ny, pitchMm: g.pitchMm, topMm: g.topMm,
+    x0: g.x0, y0: g.y0,
     sliceCutSeconds: SLICE_CUT_SECONDS,
     checkpointCutSeconds: b.checkpointCutSeconds,
     moves: prep.flat.moves.length,
@@ -445,12 +457,16 @@ export function buildSeekDataFromManager(
   const slices: SeekSlice[] = prepass.slices.map((s, i) => ({
     startMove: s.startMove, endMove: s.endMove,
     startTimeS: s.startTimeS, endTimeS: s.endTimeS,
-    entries: manager.deltaEntries[i] ?? [],
+    entries: manager.deltaEntries[i] ?? emptyPackedEntries(),
   }));
+  // The header describes the manager's (prepass) grid — see
+  // finishSeekBuilder (the entries reference its columns and
+  // the tier table is its tiers).
+  const g = manager.grid;
   const data: SeekData = {
     format: 2,
-    nx: prep.grid.nx, ny: prep.grid.ny, pitchMm: prep.grid.pitchMm, topMm: prep.grid.topMm,
-    x0: prep.grid.x0, y0: prep.grid.y0,
+    nx: g.nx, ny: g.ny, pitchMm: g.pitchMm, topMm: g.topMm,
+    x0: g.x0, y0: g.y0,
     sliceCutSeconds: SLICE_CUT_SECONDS,
     checkpointCutSeconds,
     moves: prep.flat.moves.length,
@@ -524,44 +540,65 @@ export function headerBytes(nx: number, ny: number): number {
 export function serializedSize(data: SeekData): number {
   let n = headerBytes(data.nx, data.ny) + data.checkpoints.length * CHECKPOINT_BYTES;
   for (const s of data.slices) {
-    n += SLICE_HEADER_BYTES + s.entries.length * ENTRY_BYTES;
+    n += SLICE_HEADER_BYTES + s.entries.cols.length * ENTRY_BYTES;
   }
   return n;
+}
+
+/** Write the 64-byte fixed header into a Uint8Array (the §6
+ * binary format's first 64 bytes). Shared by serializeSeekData
+ * and the streaming writer, so the format lives in one place. */
+function writeFixedHeader(
+  out: Uint8Array,
+  fields: {
+    nx: number; ny: number; pitchMm: number; topMm: number; x0: number; y0: number;
+    sliceCutSeconds: number; checkpointCutSeconds: number; moves: number;
+    sliceCount: number; checkpointCount: number; tierDigest: string;
+  },
+): void {
+  const dv = new DataView(out.buffer, out.byteOffset, out.byteLength);
+  const enc = new TextEncoder();
+  out.set(enc.encode(DELTA_MAGIC), 0);
+  dv.setUint32(8, DELTA_FORMAT_VERSION, true);
+  dv.setUint32(12, fields.nx, true);
+  dv.setUint32(16, fields.ny, true);
+  dv.setFloat32(20, fields.pitchMm, true);
+  dv.setFloat32(24, fields.topMm, true);
+  dv.setFloat32(28, fields.x0, true);
+  dv.setFloat32(32, fields.y0, true);
+  dv.setFloat32(36, fields.sliceCutSeconds, true);
+  dv.setFloat32(40, fields.checkpointCutSeconds, true);
+  dv.setUint32(44, fields.moves, true);
+  dv.setUint32(48, fields.sliceCount, true);
+  dv.setUint32(52, fields.checkpointCount, true);
+  dv.setBigUint64(56, BigInt(`0x${fields.tierDigest}`), true);
 }
 
 /** Serialize seek data to the binary format. Deterministic. */
 export function serializeSeekData(data: SeekData): Uint8Array {
   const out = new Uint8Array(data.bytes);
-  const dv = new DataView(out.buffer);
-  const enc = new TextEncoder();
-  out.set(enc.encode(DELTA_MAGIC), 0);
-  dv.setUint32(8, DELTA_FORMAT_VERSION, true);
-  dv.setUint32(12, data.nx, true);
-  dv.setUint32(16, data.ny, true);
-  dv.setFloat32(20, data.pitchMm, true);
-  dv.setFloat32(24, data.topMm, true);
-  dv.setFloat32(28, data.x0, true);
-  dv.setFloat32(32, data.y0, true);
-  dv.setFloat32(36, data.sliceCutSeconds, true);
-  dv.setFloat32(40, data.checkpointCutSeconds, true);
-  dv.setUint32(44, data.moves, true);
-  dv.setUint32(48, data.slices.length, true);
-  dv.setUint32(52, data.checkpoints.length, true);
-  dv.setBigUint64(56, BigInt(`0x${data.tierDigest}`), true);
+  writeFixedHeader(out, {
+    nx: data.nx, ny: data.ny, pitchMm: data.pitchMm, topMm: data.topMm,
+    x0: data.x0, y0: data.y0, sliceCutSeconds: data.sliceCutSeconds,
+    checkpointCutSeconds: data.checkpointCutSeconds, moves: data.moves,
+    sliceCount: data.slices.length, checkpointCount: data.checkpoints.length,
+    tierDigest: data.tierDigest,
+  });
   out.set(data.tierTable, FIXED_HEADER_BYTES);
+  const dv = new DataView(out.buffer);
   let off = headerBytes(data.nx, data.ny);
   for (const s of data.slices) {
     dv.setUint32(off, s.startMove, true);
     dv.setUint32(off + 4, s.endMove, true);
     dv.setFloat32(off + 8, s.startTimeS, true);
     dv.setFloat32(off + 12, s.endTimeS, true);
-    dv.setUint32(off + 16, s.entries.length, true);
+    dv.setUint32(off + 16, s.entries.cols.length, true);
     off += SLICE_HEADER_BYTES;
-    for (const e of s.entries) {
-      dv.setUint32(off, e.col, true);
-      dv.setUint32(off + 4, e.endpoint, true);
-      dv.setFloat32(off + 8, e.old, true);
-      dv.setFloat32(off + 12, e.new, true);
+    for (let k = 0; k < s.entries.cols.length; k++) {
+      dv.setUint32(off, s.entries.cols[k], true);
+      dv.setUint32(off + 4, s.entries.endpoints[k], true);
+      dv.setFloat32(off + 8, s.entries.olds[k], true);
+      dv.setFloat32(off + 12, s.entries.news[k], true);
       off += ENTRY_BYTES;
     }
   }
@@ -645,7 +682,12 @@ export function parseSeekData(bytes: Uint8Array): SeekData {
     if (off + entryCount * ENTRY_BYTES > bytes.length) {
       throw new Error(`delta log is truncated inside slice ${si}'s entries`);
     }
-    const entries: DeltaEntry[] = [];
+    const entries: PackedDeltaEntries = {
+      cols: new Uint32Array(entryCount),
+      endpoints: new Uint32Array(entryCount),
+      olds: new Float32Array(entryCount),
+      news: new Float32Array(entryCount),
+    };
     for (let k = 0; k < entryCount; k++) {
       const col = dv.getUint32(off, true);
       const endpoint = dv.getUint32(off + 4, true);
@@ -657,7 +699,10 @@ export function parseSeekData(bytes: Uint8Array): SeekData {
       if (endpoint > 15) {
         throw new Error(`delta log slice ${si} entry ${k} has endpoint ${endpoint} (max 15)`);
       }
-      entries.push({ col, endpoint, old, new: nw });
+      entries.cols[k] = col;
+      entries.endpoints[k] = endpoint;
+      entries.olds[k] = old;
+      entries.news[k] = nw;
       off += ENTRY_BYTES;
     }
     slices.push({ startMove, endMove, startTimeS, endTimeS, entries });
@@ -738,16 +783,18 @@ export function sliceForMove(data: SeekData, m: number): number {
  * tier table (§6.4), so setGridEndpointValue allocates an
  * unallocated chunk at its final tier. */
 export function applySliceForward(grid: SimGrid, slice: SeekSlice): void {
-  for (const e of slice.entries) {
-    setGridEndpointValue(grid, e.col, e.endpoint, e.new);
+  const e = slice.entries;
+  for (let k = 0; k < e.cols.length; k++) {
+    setGridEndpointValue(grid, e.cols[k], e.endpoints[k], e.news[k]);
   }
 }
 
 /** Revert one slice: every recorded (column, endpoint) takes its
  * pre-slice value. Exact, for the same reason. */
 export function revertSlice(grid: SimGrid, slice: SeekSlice): void {
-  for (const e of slice.entries) {
-    setGridEndpointValue(grid, e.col, e.endpoint, e.old);
+  const e = slice.entries;
+  for (let k = 0; k < e.cols.length; k++) {
+    setGridEndpointValue(grid, e.cols[k], e.endpoints[k], e.olds[k]);
   }
 }
 
@@ -1204,6 +1251,214 @@ export async function writeDeltaLog(jobDir: string, data: SeekData): Promise<str
   const bytes = serializeSeekData(data);
   await writeFile(join(dir, "delta.bin"), bytes);
   return join(dir, "delta.bin");
+}
+
+/** The header fields the streaming writer needs up front (the
+ * checkpoint count + the final tier table are known only at
+ * finish, so they are patched then). */
+export type DeltaLogHeader = {
+  nx: number; ny: number; pitchMm: number; topMm: number; x0: number; y0: number;
+  sliceCutSeconds: number; checkpointCutSeconds: number; moves: number;
+  sliceCount: number; tierDigest: string;
+};
+
+/** A streaming delta-log writer: slices are written to disk as
+ * they complete (per-slice flush), so a build never holds the
+ * packed log + the serialized bytes at once. The header + tier
+ * table are patched at finish (the final tiers + the checkpoint
+ * count are known only then). The file layout is the §6 binary
+ * format: fixed header (64 B) + tier table + per-slice records
+ * + checkpoints — byte-identical to serializeSeekData's output. */
+export class StreamingDeltaWriter {
+  private offset: number;
+  private constructor(
+    private fh: FileHandle,
+    private header: DeltaLogHeader,
+    private tableBytes: number,
+  ) {
+    this.offset = FIXED_HEADER_BYTES + tableBytes;
+  }
+
+  /** Open the file and reserve the header + tier table (zeros —
+   * patched at finish). Creates the parent dir. */
+  static async open(filePath: string, header: DeltaLogHeader): Promise<StreamingDeltaWriter> {
+    const { open, mkdir } = await import("node:fs/promises");
+    const { dirname } = await import("node:path");
+    await mkdir(dirname(filePath), { recursive: true });
+    const fh = await open(filePath, "w");
+    const tableBytes = tierTableBytes(header.nx, header.ny);
+    const reserved = new Uint8Array(FIXED_HEADER_BYTES + tableBytes);
+    await fh.write(reserved, 0, reserved.length, 0);
+    return new StreamingDeltaWriter(fh, header, tableBytes);
+  }
+
+  /** Write one slice's record (20 B header + entries × 16 B) at
+   * the current offset. */
+  async writeSlice(
+    slice: { startMove: number; endMove: number; startTimeS: number; endTimeS: number },
+    entries: PackedDeltaEntries,
+  ): Promise<void> {
+    const buf = serializeSliceRecord(slice, entries);
+    await this.fh.write(buf, 0, buf.length, this.offset);
+    this.offset += buf.length;
+  }
+
+  /** Patch the header + tier table and append the checkpoints,
+   * then close. Returns the total bytes written. */
+  async finish(tierTable: Uint8Array, checkpoints: CheckpointEntry[]): Promise<number> {
+    if (tierTable.length !== this.tableBytes) {
+      throw new Error(
+        `StreamingDeltaWriter: tier table is ${tierTable.length} bytes, expected ${this.tableBytes}`,
+      );
+    }
+    const headerBuf = new Uint8Array(FIXED_HEADER_BYTES);
+    writeFixedHeader(headerBuf, { ...this.header, checkpointCount: checkpoints.length });
+    await this.fh.write(headerBuf, 0, headerBuf.length, 0);
+    await this.fh.write(tierTable, 0, tierTable.length, FIXED_HEADER_BYTES);
+    const cpBuf = new Uint8Array(checkpoints.length * CHECKPOINT_BYTES);
+    const cpDv = new DataView(cpBuf.buffer);
+    for (let i = 0; i < checkpoints.length; i++) {
+      const off = i * CHECKPOINT_BYTES;
+      cpDv.setUint32(off, checkpoints[i].move, true);
+      cpDv.setFloat32(off + 4, checkpoints[i].time_s, true);
+      cpDv.setInt32(off + 8, checkpoints[i].slice, true);
+    }
+    await this.fh.write(cpBuf, 0, cpBuf.length, this.offset);
+    this.offset += cpBuf.length;
+    const total = this.offset;
+    await this.fh.close();
+    return total;
+  }
+}
+
+/** Serialize one slice's record (20 B header + entries × 16 B)
+ * into its own buffer — the per-slice unit the streaming writer
+ * writes. The same bytes serializeSeekData writes inline. */
+export function serializeSliceRecord(
+  slice: { startMove: number; endMove: number; startTimeS: number; endTimeS: number },
+  entries: PackedDeltaEntries,
+): Uint8Array {
+  const n = entries.cols.length;
+  const buf = new Uint8Array(SLICE_HEADER_BYTES + n * ENTRY_BYTES);
+  const dv = new DataView(buf.buffer);
+  dv.setUint32(0, slice.startMove, true);
+  dv.setUint32(4, slice.endMove, true);
+  dv.setFloat32(8, slice.startTimeS, true);
+  dv.setFloat32(12, slice.endTimeS, true);
+  dv.setUint32(16, n, true);
+  for (let k = 0; k < n; k++) {
+    const off = SLICE_HEADER_BYTES + k * ENTRY_BYTES;
+    dv.setUint32(off, entries.cols[k], true);
+    dv.setUint32(off + 4, entries.endpoints[k], true);
+    dv.setFloat32(off + 8, entries.olds[k], true);
+    dv.setFloat32(off + 12, entries.news[k], true);
+  }
+  return buf;
+}
+
+/** Write an in-memory SeekData to disk incrementally (one
+ * positioned write per slice) — the same bytes as
+ * serializeSeekData, without the whole-log allocation. The
+ * verifier uses it: the packed log (443 MB for Kookabus) + a
+ * 443 MB serialize buffer would peak at ~1 GB; the streaming
+ * write peaks at the log + one slice. */
+export async function writeDeltaLogStreaming(jobDir: string, data: SeekData): Promise<string> {
+  const { join } = await import("node:path");
+  const filePath = join(jobDir, DELTA_FILE);
+  const writer = await StreamingDeltaWriter.open(filePath, {
+    nx: data.nx, ny: data.ny, pitchMm: data.pitchMm, topMm: data.topMm,
+    x0: data.x0, y0: data.y0, sliceCutSeconds: data.sliceCutSeconds,
+    checkpointCutSeconds: data.checkpointCutSeconds, moves: data.moves,
+    sliceCount: data.slices.length, tierDigest: data.tierDigest,
+  });
+  for (const s of data.slices) {
+    await writer.writeSlice(s, s.entries);
+  }
+  await writer.finish(data.tierTable, data.checkpoints);
+  return filePath;
+}
+
+/** Build the delta log straight to disk (the streaming build):
+ * the slices are written per slice as they complete and dropped
+ * from memory — the retained log is never held. Returns the build
+ * stats + the checkpoint index for job.json (the file, format,
+ * counts, tier digest, final tiers, checkpoints). The peak is
+ * the grid + the recorder marks + one slice (the CPU build's
+ * packed log is 443 MB for Kookabus; the streaming build holds
+ * none of it). The returned stats' `bytes` is the file size. */
+export async function buildSeekDataToFile(
+  prep: PreparedSim,
+  jobDir: string,
+  opts: {
+    checkpointCutSeconds?: number;
+    signal?: AbortSignal | null;
+    /** Called after each slice is written (sliceIndex, sliceCount)
+     * — a progress hook (the bench samples peak RSS per slice). */
+    onSlice?: (sliceIndex: number, sliceCount: number) => void;
+  } = {},
+): Promise<{ stats: BuildSeekStats; index: CheckpointIndex; bytes: number }> {
+  const { join } = await import("node:path");
+  const b = createSeekBuilder(prep, opts);
+  const filePath = join(jobDir, DELTA_FILE);
+  // The header describes the manager's (prepass) grid — see
+  // finishSeekBuilder. prep.grid is the stock grid, which can be
+  // smaller than the grid the sim ran on (Kookabus).
+  const g = b.manager.grid;
+  const writer = await StreamingDeltaWriter.open(filePath, {
+    nx: g.nx, ny: g.ny, pitchMm: g.pitchMm, topMm: g.topMm,
+    x0: g.x0, y0: g.y0, sliceCutSeconds: SLICE_CUT_SECONDS,
+    checkpointCutSeconds: b.checkpointCutSeconds, moves: prep.flat.moves.length,
+    sliceCount: b.prepass.slices.length, tierDigest: tierDigestFor(prep),
+  });
+  // The slice headers (for the checkpoints) — the only per-slice
+  // data retained (20 B per slice, not the entries).
+  const sliceHeaders: { endMove: number; endTimeS: number }[] = [];
+  let sliceIndex = 0;
+  for (;;) {
+    const finished = stepSeekBuilder(b);
+    // stepSeekBuilder pushed exactly one slice (or none, if the
+    // build was already done) — write it, then drop it from
+    // both the builder and the manager (the packed arrays are
+    // freed for GC; the builder's counters already recorded the
+    // counts).
+    if (b.slices.length > 0) {
+      const s = b.slices[b.slices.length - 1];
+      await writer.writeSlice(s, s.entries);
+      sliceHeaders.push({ endMove: s.endMove, endTimeS: s.endTimeS });
+      b.manager.deltaEntries[sliceIndex] = emptyPackedEntries();
+      sliceIndex++;
+      b.slices.length = 0;
+      if (opts.onSlice) opts.onSlice(sliceIndex, b.prepass.slices.length);
+    }
+    if (finished) break;
+  }
+  const tierTable = new Uint8Array(b.manager.grid.tiers);
+  const checkpoints = buildCheckpoints(
+    sliceHeaders, b.checkpointCutSeconds, prep.flat.totalSeconds, prep.flat.moves.length,
+  );
+  const bytes = await writer.finish(tierTable, checkpoints);
+  const stats: BuildSeekStats = {
+    movesSimulated: prep.flat.moves.length,
+    loweredWrites: b.loweredWrites,
+    slices: sliceIndex,
+    entries: b.entries,
+    checkpoints: checkpoints.length,
+    bytes,
+    buildMs: performance.now() - b.t0,
+  };
+  const index: CheckpointIndex = {
+    file: DELTA_FILE,
+    format: DELTA_FORMAT_VERSION,
+    slice_cut_seconds: SLICE_CUT_SECONDS,
+    checkpoint_cut_seconds: b.checkpointCutSeconds,
+    slices: sliceIndex,
+    bytes,
+    moves: prep.flat.moves.length,
+    tier_digest: tierDigestFor(prep),
+    final_tiers: tierSummaryFromTable(tierTable),
+    checkpoints: checkpoints.map((c) => ({ ...c })),
+  };
+  return { stats, index, bytes };
 }
 
 export async function readDeltaLog(jobDir: string): Promise<Uint8Array | null> {

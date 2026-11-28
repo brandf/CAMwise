@@ -50,6 +50,7 @@ import {
 } from "./sim_seek.ts";
 import type { SeekData } from "./sim_seek.ts";
 import { createSliceManager, runAllSlicesAsync } from "./sim_slices.ts";
+import { clonePackedEntries } from "./sim_slices.ts";
 import {
   VERIFY_SHADER_WGSL, VERIFY_MISMATCH_HI_FLOOR,
   VERIFY_MISMATCH_LIMIT, VERIFY_PROBE_MISMATCH_LIMIT,
@@ -407,6 +408,10 @@ async function runGpuDirect(job: Record<string, unknown>, device: GPUDevice): Pr
   seekData: SeekData;
   dispatches: number;
   bails: number;
+  /** The expected wave count (§6.2 — one dispatch per wave,
+   * ceil(tiles / waveTileLimit) per slice; an empty slice pays
+   * zero waves, not one). */
+  expectedWaves: number;
 }> {
   const prep = prepareSim(job);
   const pp = runPrepass(prep);
@@ -417,7 +422,15 @@ async function runGpuDirect(job: Record<string, unknown>, device: GPUDevice): Pr
     await device.queue.onSubmittedWorkDone();
     await handle.readbackGrid();
     const data = buildSeekDataFromManager(prep, pp, manager);
-    return { prep, grid: manager.grid, seekData: data, dispatches: handle.dispatches(), bails: handle.bails() };
+    let expectedWaves = 0;
+    for (const s of pp.slices) {
+      let n = 0;
+      for (const chunkIdx of s.dispatchChunks) {
+        for (let t = 0; t < 256; t++) if (pp.bins.has(chunkIdx * 256 + t)) n++;
+      }
+      expectedWaves += Math.ceil(n / handle.waveTileLimit);
+    }
+    return { prep, grid: manager.grid, seekData: data, dispatches: handle.dispatches(), bails: handle.bails(), expectedWaves };
   } finally {
     handle.dispose();
   }
@@ -616,6 +629,21 @@ describe("verifySimIntegrity (host-only, no GPU)", () => {
     FLAT_TOOLS,
   );
 
+  /** Find the first log entry with the given endpoint and shift
+   * one of its heights (the tamper tests' mutation — the packed
+   * arrays are indexed, not mapped over). */
+  function tamperEntry(data: SeekData, endpoint: number, field: "olds" | "news", delta: number): void {
+    for (const s of data.slices) {
+      for (let k = 0; k < s.entries.cols.length; k++) {
+        if (s.entries.endpoints[k] === endpoint) {
+          s.entries[field][k] += delta;
+          return;
+        }
+      }
+    }
+    throw new Error(`no entry with endpoint ${endpoint} in the log`);
+  }
+
   function goodPair(): { prep: PreparedSim; grid: SimGrid; seekData: SeekData } {
     const prep = prepareSim(job);
     const { data } = buildSeekData(prep);
@@ -657,11 +685,10 @@ describe("verifySimIntegrity (host-only, no GPU)", () => {
       ...seekData,
       slices: seekData.slices.map((s) => ({
         ...s,
-        entries: s.entries.map((e) => ({ ...e })),
+        entries: clonePackedEntries(s.entries),
       })),
     };
-    const entry = tampered.slices.flatMap((s) => s.entries).find((e) => e.endpoint === 1)!;
-    entry.new = entry.new + 1;
+    tamperEntry(tampered, 1, "news", 1);
     const r = verifySimIntegrity(grid, tampered, prep, "cpu", "cpu");
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.error).toBe("verify_tampered_height");
@@ -673,11 +700,10 @@ describe("verifySimIntegrity (host-only, no GPU)", () => {
       ...seekData,
       slices: seekData.slices.map((s) => ({
         ...s,
-        entries: s.entries.map((e) => ({ ...e })),
+        entries: clonePackedEntries(s.entries),
       })),
     };
-    const entry = tampered.slices.flatMap((s) => s.entries).find((e) => e.endpoint === 1)!;
-    entry.old = entry.old + 1;
+    tamperEntry(tampered, 1, "olds", 1);
     const r = verifySimIntegrity(grid, tampered, prep, "cpu", "cpu");
     expect(r.ok).toBe(false);
     if (!r.ok) {
@@ -763,7 +789,7 @@ describe("verifySim (GPU)", () => {
     return probes;
   }
 
-  test("container: a good GPU sim passes (backend lavapipe, tiers {\"0\": 104}, 8 dispatches, 0 bails)", async () => {
+  test("container: a good GPU sim passes (backend lavapipe, tiers {\"0\": 104}, wave dispatches, 0 bails)", async () => {
     if (!existsSync(R3_JOB)) {
       console.log("r3 evidence job not present — skipping the container verify test");
       return;
@@ -771,10 +797,15 @@ describe("verifySim (GPU)", () => {
     const job = JSON.parse(readFileSync(R3_JOB, "utf8")) as Record<string, unknown>;
     const handle = await acquireDawn();
     try {
-      const { prep, grid, seekData, dispatches, bails } = await runGpuDirect(job, handle.device);
+      const { prep, grid, seekData, dispatches, bails, expectedWaves } = await runGpuDirect(job, handle.device);
       const backend = backendFor(handle.device);
       expect(backend).toBe("lavapipe");
-      expect(dispatches).toBe(8);
+      // One dispatch per WAVE (§6.2 — the staging fix
+      // wave-splits a slice), not one per slice: 8 slices →
+      // expectedWaves wave dispatches. Equality is also the
+      // no-bails bar (a bail + redo would add dispatches).
+      expect(expectedWaves).toBeGreaterThan(8);
+      expect(dispatches).toBe(expectedWaves);
       expect(bails).toBe(0);
       expect(seekData.slices.length).toBe(8);
       const { topFloor, bottomCeil } = moveBasedF(prep);

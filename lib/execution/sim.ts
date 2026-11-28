@@ -524,11 +524,23 @@ export type CutSide = "top" | "bottom";
  * mark is per (chunk, local column, endpoint) — one interval has
  * two endpoints, and a top-side cut and a bottom-side cut can
  * write different endpoints of the same interval in one slice, so
- * a per-slot mark would drop the second write. Key:
- * ((chunkIdx * 65536 + localCol) << 4) | endpoint. */
+ * a per-slot mark would drop the second write. The marks are
+ * per-chunk bitmask arrays (one Uint16 per local column, bit e =
+ * endpoint e written in the current slice) — the §6.2 dedupe as
+ * mark arrays, not a Map: the old Map keyed by (chunk, localCol,
+ * endpoint) grew to one entry per distinct (column, endpoint)
+ * EVER recorded (27.7M keys ≈ 2–3 GB for Kookabus). A chunk's
+ * array is 128 KB, allocated lazily on its first write, so the
+ * total is bounded by allocated chunks × 128 KB; the bits are
+ * cleared per slice from markKeys, so no sliceId is stored. */
 export type IntervalRecorder = {
-  mark: Map<number, number>;
-  sliceId: number;
+  /** chunkIdx → the chunk's endpoint bitmask array (128 KB). */
+  marks: Map<number, Uint16Array>;
+  /** The (chunk, localCol) pairs recorded in the current slice,
+   * as chunkIdx * 65536 + localCol — the clear list for
+   * beginIntervalSlice (one entry per recorded (column,
+   * endpoint), parallel to endpoints). */
+  markKeys: number[];
   /** Grid columns recorded in this slice (first-touch order). */
   cols: number[];
   /** Endpoint per recorded entry, parallel to cols. */
@@ -538,11 +550,21 @@ export type IntervalRecorder = {
 };
 
 export function createIntervalRecorder(): IntervalRecorder {
-  return { mark: new Map(), sliceId: 0, cols: [], endpoints: [], olds: [] };
+  return { marks: new Map(), markKeys: [], cols: [], endpoints: [], olds: [] };
 }
 
 export function beginIntervalSlice(rec: IntervalRecorder, sliceId: number): void {
-  rec.sliceId = sliceId;
+  // Clear the previous slice's marks (the recorded (chunk,
+  // localCol, endpoint) triples) — the marks are per-slice, and
+  // the clear is O(recorded entries), not O(grid). The sliceId
+  // is accepted for the caller's convenience and not stored.
+  void sliceId;
+  for (let k = 0; k < rec.markKeys.length; k++) {
+    const key = rec.markKeys[k];
+    const arr = rec.marks.get((key / CHUNK_COLUMNS) | 0);
+    if (arr) arr[key % CHUNK_COLUMNS] &= ~(1 << rec.endpoints[k]);
+  }
+  rec.markKeys.length = 0;
   rec.cols.length = 0;
   rec.endpoints.length = 0;
   rec.olds.length = 0;
@@ -557,9 +579,15 @@ function recordIntervalWrite(
   oldHeight: number,
 ): void {
   if (!rec) return;
-  const key = ((chunkIdx * CHUNK_COLUMNS + localCol) << 4) | endpoint;
-  if (rec.mark.get(key) !== rec.sliceId) {
-    rec.mark.set(key, rec.sliceId);
+  let arr = rec.marks.get(chunkIdx);
+  if (!arr) {
+    arr = new Uint16Array(CHUNK_COLUMNS);
+    rec.marks.set(chunkIdx, arr);
+  }
+  const bit = 1 << endpoint;
+  if ((arr[localCol] & bit) === 0) {
+    arr[localCol] |= bit;
+    rec.markKeys.push(chunkIdx * CHUNK_COLUMNS + localCol);
     rec.cols.push(gridCol);
     rec.endpoints.push(endpoint);
     rec.olds.push(oldHeight);

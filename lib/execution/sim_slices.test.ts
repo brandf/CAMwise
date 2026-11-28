@@ -9,6 +9,7 @@ import { gridToHeights, tierSummary } from "./sim_grid.ts";
 import { runPrepass } from "./sim_prepass.ts";
 import {
   createSliceManager, runAllSlices, stepSlice, toolTableForCompute,
+  recorderMarksBytes,
 } from "./sim_slices.ts";
 import { backendLabelForAdapter } from "./compute.ts";
 import { makeBallNose, makeFlatEndmill, makeTSlot } from "../model/index.ts";
@@ -104,7 +105,7 @@ describe("slice manager (§9.4)", () => {
       expect(result.deltaLogBytes).toBe(result.totalEntries * 16);
       // Every slice's entries are the recorder's per-slice marks.
       for (let s = 0; s < pp.slices.length; s++) {
-        expect(manager.deltaEntries[s].length).toBe(manager.sliceOutcomes[s].entries);
+        expect(manager.deltaEntries[s].cols.length).toBe(manager.sliceOutcomes[s].entries);
       }
     },
     120_000,
@@ -137,19 +138,51 @@ describe("slice manager (§9.4)", () => {
     const manager = createSliceManager(prep, pp);
     runAllSlices(manager);
     for (const entries of manager.deltaEntries) {
-      for (const e of entries) {
-        expect(e.old).not.toBe(e.new);
-        expect(e.endpoint).toBeGreaterThanOrEqual(0);
-        expect(e.col).toBeGreaterThanOrEqual(0);
-        expect(e.col).toBeLessThan(pp.grid.nx * pp.grid.ny);
+      for (let k = 0; k < entries.cols.length; k++) {
+        expect(entries.olds[k]).not.toBe(entries.news[k]);
+        expect(entries.endpoints[k]).toBeGreaterThanOrEqual(0);
+        expect(entries.cols[k]).toBeGreaterThanOrEqual(0);
+        expect(entries.cols[k]).toBeLessThan(pp.grid.nx * pp.grid.ny);
       }
     }
     // The first slice's entries start from solid stock (old =
     // topMm for a top cut's hi endpoint, 0 for a bottom cut's lo
     // endpoint).
     const firstEntries = manager.deltaEntries[0];
-    expect(firstEntries.length).toBeGreaterThan(0);
-    expect(firstEntries.every((e) => e.old === 10 || e.old === 0)).toBe(true);
+    expect(firstEntries.cols.length).toBeGreaterThan(0);
+    expect([...firstEntries.olds].every((old) => old === 10 || old === 0)).toBe(true);
+  });
+
+  test("recorder marks are bounded by allocated chunks, not by slice count (§6.2)", () => {
+    const { prep, pp } = syntheticPrepass();
+    const manager = createSliceManager(prep, pp);
+    runAllSlices(manager);
+    // The marks are per-chunk endpoint bitmask arrays (128 KB
+    // per chunk that recorded), allocated lazily and reused
+    // across slices (cleared per slice via the markKeys clear
+    // list) — the total is bounded by the dispatched chunks,
+    // not by the entries recorded. (The old mark Map grew one
+    // entry per distinct (column, endpoint) ever recorded —
+    // 27.7M keys ≈ 2–3 GB for Kookabus.)
+    const dispatched = new Set<number>();
+    for (const s of pp.slices) for (const c of s.dispatchChunks) dispatched.add(c);
+    expect(manager.recorder.marks.size).toBeLessThanOrEqual(dispatched.size);
+    expect(manager.recorder.marks.size).toBeGreaterThan(0);
+    const marksBytes = recorderMarksBytes(manager);
+    expect(marksBytes % 131072).toBe(0); // every marks array is exactly 128 KB
+    expect(marksBytes).toBe(manager.recorder.marks.size * 131072);
+    expect(marksBytes).toBeLessThanOrEqual(dispatched.size * 131072);
+    // And the retained log is packed (16 B/entry, no JS
+    // objects): the totals agree with the slice outcomes.
+    let total = 0;
+    for (const s of manager.deltaEntries) total += s.cols.length;
+    expect(total).toBe(manager.sliceOutcomes.reduce((n, o) => n + o.entries, 0));
+    for (const s of manager.deltaEntries) {
+      expect(s.cols).toBeInstanceOf(Uint32Array);
+      expect(s.endpoints).toBeInstanceOf(Uint32Array);
+      expect(s.olds).toBeInstanceOf(Float32Array);
+      expect(s.news).toBeInstanceOf(Float32Array);
+    }
   });
 });
 

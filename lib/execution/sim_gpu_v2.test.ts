@@ -35,7 +35,8 @@ import {
   gridsEqual, seekToAsync, seekToFromCheckpointAsync, sliceForMove,
 } from "./sim_seek.ts";
 import { createSliceManager, runAllSlicesAsync, stepSliceAsync } from "./sim_slices.ts";
-import type { DeltaEntry } from "./sim_slices.ts";
+import type { DeltaEntry, PackedDeltaEntries } from "./sim_slices.ts";
+import { packedEntryAt } from "./sim_slices.ts";
 import {
   GPU_SHADER_WGSL_V2, buildProfileTables, createGpuSliceEngine,
   simulateGpu,
@@ -205,8 +206,25 @@ describe("container v2 vs v1 + oracle (§12.1, §12.3)", () => {
         expect(v2.segments).toBe(v1.segments);
         expect(v2.heights.length).toBe(v1.heights.length);
         expect(v2.heights).toEqual(v1.heights);
-        // One dispatchWorkgroups call per slice (8 slices).
-        expect(v2.dispatches).toBe(8);
+        // One dispatchWorkgroups call per WAVE, not per slice
+        // (the staging fix wave-splits a slice so its staging
+        // fits the binding limit: ceil(tiles / waveTileLimit)
+        // waves per slice — 8 slices → N wave dispatches).
+        // Equality with the no-bail wave count is also the
+        // no-bails bar: a bail + redo would add dispatches.
+        const ppWave = runPrepass(prepareSim(job));
+        const probeHandle = createGpuSliceEngine(ppWave, handle.device);
+        let expectedWaves = 0;
+        for (const s of ppWave.slices) {
+          let n = 0;
+          for (const chunkIdx of s.dispatchChunks) {
+            for (let t = 0; t < 256; t++) if (ppWave.bins.has(chunkIdx * 256 + t)) n++;
+          }
+          expectedWaves += Math.ceil(n / probeHandle.waveTileLimit);
+        }
+        probeHandle.dispose();
+        expect(expectedWaves).toBeGreaterThan(8);
+        expect(v2.dispatches).toBe(expectedWaves);
         expect(v2.sliceOutcomes?.length).toBe(8);
         expect(v2.finalTiers).toEqual({ "0": 104 });
         // The delta log (Slice 6): 2,891,733 entries × 16 B
@@ -219,10 +237,15 @@ describe("container v2 vs v1 + oracle (§12.1, §12.3)", () => {
         );
         // Tripwire only (see the file header): the §12.2 lavapipe
         // bar (1,928.74 ms) is MISSED on this VM — recorded, not
-        // waived. The bound is absolute (15 s), not a ratio: the
+        // waived. The bound is absolute (60 s), not a ratio: the
         // v1 wall on this shared-CPU VM varies 1.3–4.1 s run to
-        // run, so a ratio tripwire would be flaky.
-        expect(v2.ms).toBeLessThan(15_000);
+        // run, so a ratio tripwire would be flaky. The bound
+        // rose from 15 s with the staging fix: the wave-split
+        // pays 21 dispatches + a gather + a readback per wave
+        // (vs 8 dispatches), and the extracted lavapipe under
+        // shared-VM load runs ~37 s — the tripwire still
+        // catches a real explosion, not a 2× drift.
+        expect(v2.ms).toBeLessThan(60_000);
       } finally {
         handle.dispose();
       }
@@ -399,15 +422,19 @@ describe("v2 delta log (§6.2, Slice 6)", () => {
       expect(gpuData.moves).toBe(cpuData.moves);
       expect(gpuData.tierDigest).toBe(cpuData.tierDigest);
       expect([...gpuData.tierTable]).toEqual([...cpuData.tierTable]);
-      const colKey = (e: DeltaEntry) => `${e.col}:${e.endpoint}`;
+      const packedByCol = (e: PackedDeltaEntries): Map<string, DeltaEntry> => {
+        const m = new Map<string, DeltaEntry>();
+        for (let k = 0; k < e.cols.length; k++) m.set(`${e.cols[k]}:${e.endpoints[k]}`, packedEntryAt(e, k));
+        return m;
+      };
       let totalGpu = 0, totalCpu = 0, maxOldDiff = 0, maxNewDiff = 0;
       for (let i = 0; i < gpuData.slices.length; i++) {
         const g = gpuData.slices[i];
         const c = cpuData.slices[i];
-        totalGpu += g.entries.length;
-        totalCpu += c.entries.length;
-        const gByCol = new Map(g.entries.map((e) => [colKey(e), e]));
-        const cByCol = new Map(c.entries.map((e) => [colKey(e), e]));
+        totalGpu += g.entries.cols.length;
+        totalCpu += c.entries.cols.length;
+        const gByCol = packedByCol(g.entries);
+        const cByCol = packedByCol(c.entries);
         expect([...gByCol.keys()].sort()).toEqual([...cByCol.keys()].sort());
         for (const [k, ge] of gByCol) {
           const ce = cByCol.get(k)!;
