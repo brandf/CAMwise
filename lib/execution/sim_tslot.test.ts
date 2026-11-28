@@ -167,10 +167,15 @@ describe("interval kernel WGSL (static)", () => {
     expect(GPU_SHADER_WGSL_V2).toContain("xsData");
     // The Slice 3 refusal is gone — a Tier 2+ chunk sweeps.
     expect(GPU_SHADER_WGSL_V2).not.toContain("if (tier >= 2u) { return; }");
-    // The slot-need reduction is plain reads, not atomics: the
-    // sweep stays atomic-free (§4.1).
+    // The slot-need reduction is plain reads, not atomics — but
+    // the SWEEP is not atomic-free anymore: Slice 6 (§6.2) confines
+    // the atomics to the staging buffer (the entry counter, the
+    // bail flag, the entries) — one atomic add per first-write,
+    // no atomicMin, no shared-memory RMW on the tile itself.
     expect(GPU_SHADER_WGSL_V2).not.toContain("atomicMin");
-    expect(GPU_SHADER_WGSL_V2).not.toContain("atomic<u32>");
+    expect(GPU_SHADER_WGSL_V2).toContain("array<atomic<u32>>");
+    expect(GPU_SHADER_WGSL_V2).toContain("atomicAdd(&staging[stagingBase]");
+    expect(GPU_SHADER_WGSL_V2).toContain("atomicStore(&staging[stagingBase + 1u]");
   });
 });
 

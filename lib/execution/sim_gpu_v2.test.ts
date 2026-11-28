@@ -26,11 +26,18 @@
 
 import { describe, test, expect } from "bun:test";
 import { readFileSync } from "node:fs";
-import { prepareSim, simulateAll, simulateAllIntervals } from "./sim.ts";
-import { gridToHeights } from "./sim_grid.ts";
+import { prepareSim, prepareSimGrid, simulateAll, simulateAllIntervals, simulateRangeIntervals } from "./sim.ts";
+import { gridToHeights, cloneSimGrid } from "./sim_grid.ts";
+import type { SimGrid } from "./sim_grid.ts";
 import { runPrepass } from "./sim_prepass.ts";
 import {
-  GPU_SHADER_WGSL_V2, buildProfileTables,
+  buildSeekData, buildSeekDataFromManager, createSeekCache,
+  gridsEqual, seekToAsync, seekToFromCheckpointAsync, sliceForMove,
+} from "./sim_seek.ts";
+import { createSliceManager, runAllSlicesAsync, stepSliceAsync } from "./sim_slices.ts";
+import type { DeltaEntry } from "./sim_slices.ts";
+import {
+  GPU_SHADER_WGSL_V2, buildProfileTables, createGpuSliceEngine,
   simulateGpu,
 } from "./sim_gpu_v2.ts";
 import {
@@ -92,20 +99,34 @@ const FLAT_TOOLS = [
 ];
 
 describe("v2 WGSL (static)", () => {
-  test("one workgroup per tile, 256 threads, no atomics", () => {
+  test("one workgroup per tile, 256 threads, atomics confined to the staging buffer (§6.2)", () => {
     expect(GPU_SHADER_WGSL_V2).toContain("@compute");
     expect(GPU_SHADER_WGSL_V2).toContain("@workgroup_size(256)");
     expect(GPU_SHADER_WGSL_V2).toContain("dispatchTiles");
     expect(GPU_SHADER_WGSL_V2).toContain("segmentCut");
+    // Slice 6 (§6.2): the staging buffer is the sweep's only
+    // atomic — one atomic add per first-write (the entry
+    // counter) + the bail-flag store. The per-segment cut loop
+    // still has no atomics (no atomicMin, no shared RMW) — the
+    // running hi/lo accumulate in registers.
+    expect(GPU_SHADER_WGSL_V2).toContain("array<atomic<u32>>");
+    expect(GPU_SHADER_WGSL_V2).toContain("atomicAdd(&staging[stagingBase]");
+    expect(GPU_SHADER_WGSL_V2).toContain("atomicStore(&staging[stagingBase + 1u]");
     expect(GPU_SHADER_WGSL_V2).not.toContain("atomicMin");
-    expect(GPU_SHADER_WGSL_V2).not.toContain("atomic<u32>");
   });
 
   test("the running hi/lo accumulate in registers (no per-segment shared RMW)", () => {
     expect(GPU_SHADER_WGSL_V2).toContain("var curHi: f32;");
     expect(GPU_SHADER_WGSL_V2).toContain("var curLo: f32;");
-    expect(GPU_SHADER_WGSL_V2).toContain("curHi = min(curHi, cut);");
-    expect(GPU_SHADER_WGSL_V2).toContain("curLo = max(curLo, newLo);");
+    // Slice 6 (§6.2): the accumulation is guarded, so the first
+    // write of (column, endpoint) is recorded with its pre-slice
+    // value — a no-op segment records nothing.
+    expect(GPU_SHADER_WGSL_V2).toContain("} else if (cut < curHi) {");
+    expect(GPU_SHADER_WGSL_V2).toContain("recordWrite(li, stagingBase, globalCol, 1u, curHi);");
+    expect(GPU_SHADER_WGSL_V2).toContain("curHi = cut;");
+    expect(GPU_SHADER_WGSL_V2).toContain("} else if (newLo > curLo) {");
+    expect(GPU_SHADER_WGSL_V2).toContain("recordWrite(li, stagingBase, globalCol, 0u, curLo);");
+    expect(GPU_SHADER_WGSL_V2).toContain("curLo = newLo;");
   });
 
   test("the interval kernel handles Tier 2+ (Slice 5, §4.6)", () => {
@@ -188,8 +209,9 @@ describe("container v2 vs v1 + oracle (§12.1, §12.3)", () => {
         expect(v2.dispatches).toBe(8);
         expect(v2.sliceOutcomes?.length).toBe(8);
         expect(v2.finalTiers).toEqual({ "0": 104 });
-        // The delta log is 0 until Slice 6's staging buffer.
-        expect(v2.deltaLogBytes).toBe(0);
+        // The delta log (Slice 6): 2,891,733 entries × 16 B
+        // (measured — the CPU log's count for this job).
+        expect(v2.deltaLogBytes).toBe(46267728);
         console.log(
           `CONTAINER v2 vs v1: v1 ${v1.ms.toFixed(0)} ms / v2 ${v2.ms.toFixed(0)} ms ` +
             `(gpu ${v2.gpuMs?.toFixed(0)} ms, readback ${v2.readbackMs?.toFixed(0)} ms, ` +
@@ -350,4 +372,153 @@ describe("synthetic equivalence (Tier 1 + profiled)", () => {
     },
     60_000,
   );
+});
+
+describe("v2 delta log (§6.2, Slice 6)", () => {
+  test("GPU staging entries match the CPU oracle's entries as sets (container)", async () => {
+    const job = JSON.parse(readFileSync(R3_JOB, "utf8")) as Record<string, unknown>;
+    const handle = await acquireDawn();
+    try {
+      const v2 = await simulateGpu(prepareSim(job), handle.device);
+      const { data: cpuData } = buildSeekData(prepareSim(job));
+      // The GPU log and the CPU log describe the same cutting:
+      // per slice, the same (col, endpoint) SETS (the GPU
+      // records tile-major, the CPU in sweep order — the order
+      // within a slice is not significant), and the same old/new
+      // heights within the float noise. The old/new are NOT
+      // bit-identical: the GPU's segmentCut runs in f32 and the
+      // CPU oracle's in f64, so they differ by 1 f32 ULP (~1e-6
+      // mm at these heights — the same noise the banded
+      // equivalence test tolerates at 0.1 mm). The bar is the
+      // (col, endpoint) sets exactly equal and the heights
+      // within 0.001 mm (1000× the observed ULP noise, 100×
+      // inside the band).
+      expect(v2.seekData).toBeDefined();
+      const gpuData = v2.seekData!;
+      expect(gpuData.slices.length).toBe(cpuData.slices.length);
+      expect(gpuData.moves).toBe(cpuData.moves);
+      expect(gpuData.tierDigest).toBe(cpuData.tierDigest);
+      expect([...gpuData.tierTable]).toEqual([...cpuData.tierTable]);
+      const colKey = (e: DeltaEntry) => `${e.col}:${e.endpoint}`;
+      let totalGpu = 0, totalCpu = 0, maxOldDiff = 0, maxNewDiff = 0;
+      for (let i = 0; i < gpuData.slices.length; i++) {
+        const g = gpuData.slices[i];
+        const c = cpuData.slices[i];
+        totalGpu += g.entries.length;
+        totalCpu += c.entries.length;
+        const gByCol = new Map(g.entries.map((e) => [colKey(e), e]));
+        const cByCol = new Map(c.entries.map((e) => [colKey(e), e]));
+        expect([...gByCol.keys()].sort()).toEqual([...cByCol.keys()].sort());
+        for (const [k, ge] of gByCol) {
+          const ce = cByCol.get(k)!;
+          maxOldDiff = Math.max(maxOldDiff, Math.abs(ge.old - ce.old));
+          maxNewDiff = Math.max(maxNewDiff, Math.abs(ge.new - ce.new));
+          expect(Math.abs(ge.old - ce.old)).toBeLessThanOrEqual(0.001);
+          expect(Math.abs(ge.new - ce.new)).toBeLessThanOrEqual(0.001);
+        }
+      }
+      expect(totalGpu).toBe(totalCpu);
+      const logBytes = v2.deltaLogBytes;
+      expect(logBytes).toBeDefined();
+      expect(logBytes).toBe(totalGpu * 16);
+      console.log(
+        `GPU staging (container): ${totalGpu} entries, ${logBytes} bytes ` +
+          `(${((logBytes ?? 0) / 1048576).toFixed(2)} MB) — (col, endpoint) sets match the CPU oracle, ` +
+          `max old diff ${maxOldDiff.toExponential(2)} mm, max new diff ${maxNewDiff.toExponential(2)} mm`,
+      );
+    } finally {
+      handle.dispose();
+    }
+  }, 180_000);
+
+  test("GPU seek: slice boundary + mid-slice", async () => {
+    // The GPU resimulator (handle.resimSlice) re-sims the
+    // seek's at-most-one slice on the device; the whole-slice
+    // applies/reverts come from the log. Two bars, because the
+    // GPU and the CPU oracle differ by 1 f32 ULP (~1e-6 mm —
+    // the same noise the banded equivalence test tolerates):
+    // a slice-boundary seek is BIT-IDENTICAL to the GPU
+    // engine's own grid at that boundary (GPU↔GPU — the log's
+    // entries are the GPU's own post-slice values, so applying
+    // them reproduces the engine's grid exactly); a mid-slice
+    // seek is BANDED 0/0 vs the CPU oracle's fresh sim at the
+    // same move (GPU↔CPU — the resimulator lands on the right
+    // heights within the band).
+    const job = JSON.parse(readFileSync(R3_JOB, "utf8")) as Record<string, unknown>;
+    const handle = await acquireDawn();
+    try {
+      const prep = prepareSim(job, null);
+      const pp = runPrepass(prep);
+      const gpuHandle = createGpuSliceEngine(pp, handle.device);
+      try {
+        const manager = createSliceManager(prep, pp, gpuHandle.engine);
+        // Drive the engine slice by slice, snapshotting the
+        // GPU's grid at each slice boundary (the boundary
+        // reference for the bit-identical bar).
+        const boundaryGrids: SimGrid[] = [cloneSimGrid(manager.grid)];
+        let outcome;
+        while ((outcome = await stepSliceAsync(manager)) !== null) {
+          await gpuHandle.readbackGrid();
+          boundaryGrids.push(cloneSimGrid(manager.grid));
+        }
+        expect(manager.sliceOutcomes.length).toBe(pp.slices.length);
+        const data = buildSeekDataFromManager(prep, pp, manager);
+        const cache = createSeekCache(4);
+        const resim = async (grid: SimGrid, startMove: number, endMove: number): Promise<void> => {
+          await gpuHandle.resimSlice(grid, sliceForMove(data, startMove), startMove, endMove);
+        };
+        const total = data.moves;
+        const { nx, ny } = prep.grid;
+        // Slice boundaries (the ends of slices 3 and 6, plus 0
+        // and the end) — bit-identical to the engine's snapshots.
+        for (const si of [0, 3, 6, pp.slices.length]) {
+          const target = si === 0 ? 0 : si === pp.slices.length ? total : data.slices[si - 1].endMove;
+          const { grid, state, report } = await seekToFromCheckpointAsync(data, prep, cache, target, resim);
+          expect(state.move).toBe(target);
+          expect(report.targetMove).toBe(target);
+          expect(gridsEqual(grid, boundaryGrids[si])).toBe(true);
+          console.log(
+            `GPU seek to boundary ${target} (slice ${si}): ${report.resimulatedMoves} moves re-simulated, ` +
+              `${report.appliedSlices} applied, ${report.revertedSlices} reverted — bit-identical to the engine`,
+          );
+        }
+        // Mid-slice (the middle of slice 5) — banded 0/0 vs
+        // the CPU oracle's fresh sim at the same move, in both
+        // directions: forward from the nearest checkpoint
+        // (applies whole slices, then re-sims the target
+        // slice's prefix on the GPU) and backward from the end
+        // (reverts whole slices, then re-sims the prefix).
+        const mid = Math.floor((data.slices[5].startMove + data.slices[5].endMove) / 2);
+        const freshMid = prepareSimGrid(prep);
+        simulateRangeIntervals(freshMid, prep.flat, prep.tools, 0, mid);
+        const freshMidHeights = gridToHeights(freshMid);
+        const checkMid = (grid: SimGrid, label: string, report: { resimulatedMoves: number; appliedSlices: number; revertedSlices: number }) => {
+          const banded = compareGridsBanded(gridToHeights(grid), freshMidHeights, nx, ny, 0.1);
+          expect(banded.mismatched).toBe(0);
+          expect(banded.clusters).toBe(0);
+          console.log(
+            `GPU seek to mid-slice ${mid} (${label}): ${report.resimulatedMoves} moves re-simulated, ` +
+              `${report.appliedSlices} applied, ${report.revertedSlices} reverted — banded 0/0 vs the oracle`,
+          );
+        };
+        const fwd = await seekToFromCheckpointAsync(data, prep, cache, mid, resim);
+        expect(fwd.state.move).toBe(mid);
+        checkMid(fwd.grid, "forward from checkpoint", fwd.report);
+        // Backward: seek to the end first (the grid + state at
+        // the end), then seekToAsync back to mid-slice.
+        const atEnd = await seekToFromCheckpointAsync(data, prep, cache, total, resim);
+        expect(atEnd.state.move).toBe(total);
+        // seekToAsync mutates the grid + state in place and
+        // returns only the report.
+        const backReport = await seekToAsync(data, prep, atEnd.grid, atEnd.state, mid, resim);
+        expect(atEnd.state.move).toBe(mid);
+        expect(backReport.revertedSlices).toBeGreaterThan(0);
+        checkMid(atEnd.grid, "backward from the end", backReport);
+      } finally {
+        gpuHandle.dispose();
+      }
+    } finally {
+      handle.dispose();
+    }
+  }, 180_000);
 });

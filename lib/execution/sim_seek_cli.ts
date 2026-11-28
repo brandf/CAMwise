@@ -14,7 +14,7 @@
 // does not publish a delta log — `mldxf sim --verify` does that).
 import { loadJobGeometry } from "./geometry.ts";
 import { throwIfCancelled } from "../model/index.ts";
-import { prepareSim, createGrid } from "./sim.ts";
+import { prepareSim, prepareSimGrid } from "./sim.ts";
 import {
   buildSeekData, seekTo, createSeekState, stockStats, moveAtTime,
   loadSeekDataIfFresh, readDeltaLog, DELTA_FILE,
@@ -72,7 +72,11 @@ export async function simSeekEnvelope(jobDir: string, move: number | null, timeS
       fail("toolpaths_unavailable", `${jobDir} has no toolpaths — the sim simulates the toolpaths. Run \`mldxf toolpaths\` first`);
     }
     const prep: PreparedSim = prepareSim(job, loaded.bounds);
-    const grid = createGrid(prep.stock, prep.pitch);
+    // The seek grid: an empty interval grid built at the log's
+    // final tier table (§6.4) — setGridEndpointValue allocates
+    // each chunk at its final tier, so the seek's writes land
+    // exactly where the sim's did.
+    const grid = prepareSimGrid(prep);
     const state = createSeekState();
     // The delta log, when present and fresh; otherwise rebuild in
     // memory (same build the verifier runs — the log is a cache).
@@ -83,11 +87,12 @@ export async function simSeekEnvelope(jobDir: string, move: number | null, timeS
       deltaLog = "loaded";
     } else {
       // Cancellation lands before the rebuild (V4.10 slice C) —
-      // the rebuild itself checks per seek chunk.
+      // the rebuild itself checks between slices.
       throwIfCancelled(signal);
       data = buildSeekData(prep, { signal }).data;
       deltaLog = "rebuilt";
     }
+    grid.tiers.set(data.tierTable);
     const target = move !== null ? move : moveAtTime(data, prep, timeS!);
     const rep = seekTo(data, prep, grid, state, target);
     const st = stockStats(grid);
@@ -103,7 +108,7 @@ export async function simSeekEnvelope(jobDir: string, move: number | null, timeS
       delta_file: deltaLog === "loaded" ? DELTA_FILE : null,
       stock: {
         pitch_mm: grid.pitchMm,
-        columns: grid.heights.length,
+        columns: grid.nx * grid.ny,
         columns_lowered: st.columnsLowered,
         min_height_mm: r3(st.minHeightMm),
         max_height_mm: r3(st.maxHeightMm),
@@ -113,8 +118,11 @@ export async function simSeekEnvelope(jobDir: string, move: number | null, timeS
       seek: {
         from_move: rep.fromMove,
         resimulated_moves: rep.resimulatedMoves,
-        applied_chunks: rep.appliedChunks,
-        reverted_chunks: rep.revertedChunks,
+        // FROZEN envelope names (mldxf.py's human output reads
+        // applied_chunks / reverted_chunks): the v2 values are
+        // the slice counts.
+        applied_chunks: rep.appliedSlices,
+        reverted_chunks: rep.revertedSlices,
         seek_ms: r3(rep.seekMs),
       },
     };

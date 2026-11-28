@@ -1197,7 +1197,7 @@ export async function cmdSim(ctx: CmdCtx, args: Record<string, unknown>): Promis
   const seek = isObj(body["seek"]) ? (body["seek"] as Obj) : null;
   if (seek !== null) {
     lines.push(
-      `  delta log: ${seek["file"] ?? "?"} — ${seek["chunks"] ?? "?"} chunks, ` +
+      `  delta log: ${seek["file"] ?? "?"} — ${seek["slices"] ?? "?"} slices, ` +
         `${seek["entries"] ?? "?"} entries, ${seek["checkpoints"] ?? "?"} checkpoints, ` +
         `${seek["bytes"] ?? "?"} bytes`,
     );

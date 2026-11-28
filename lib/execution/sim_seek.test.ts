@@ -1,5 +1,8 @@
-// execution/sim_seek.test.ts — re-homed from ts/sim_seek.test.ts in V4.10, no logic change.
-// sim_seek.test.ts — V3.5 delta log + checkpoint seek tests.
+// execution/sim_seek.test.ts — V4.20 Slice 6: the v2 delta log + seek (§6).
+// Rewritten from the v1 test: the unit is the SLICE (~30 s of cut,
+// the pre-pass's slices), the grid is the interval SimGrid, the
+// entries are (column, endpoint, old, new) at 16 B, and the header
+// carries the tier digest + the per-chunk tier table.
 //
 // The seek engine's contract: a grid sought to move N must be
 // bit-identical to a fresh simulation of moves [0, N), for every N
@@ -11,14 +14,19 @@ import { describe, test, expect } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  prepareSim, simulateRange, createGrid, heightAt,
+  prepareSim, simulateRangeIntervals, prepareSimGrid,
   type PreparedSim,
 } from "./sim.ts";
+import { gridHeightAt } from "./sim_grid.ts";
+import type { SimGrid } from "./sim_grid.ts";
+import { SLICE_CUT_SECONDS } from "./sim_prepass.ts";
 import { loadJobGeometry } from "./geometry.ts";
 import {
-  buildSeekData, createSeekState, seekTo, chunkForMove, moveAtTime,
-  stockStats, gridsEqual, serializeSeekData, parseSeekData,
-  checkpointIndex, loadSeekDataIfFresh, CHUNK_CUT_SECONDS,
+  buildSeekData, createSeekState, seekTo, seekToAsync, sliceForMove,
+  moveAtTime, stockStats, gridsEqual, serializeSeekData, parseSeekData,
+  checkpointIndex, loadSeekDataIfFresh, tierDigestFor, createSeekCache,
+  materializeGrid, seekToFromCheckpoint, checkpointAtOrBefore,
+  CHECKPOINT_CUT_SECONDS, DELTA_FORMAT_VERSION, DELTA_MAGIC,
   type SeekData,
 } from "./sim_seek.ts";
 
@@ -83,53 +91,117 @@ function multiChunkJob(): ReturnType<typeof fakeJob> {
   );
 }
 
-/** Fresh-sim reference: simulate moves [0, n) into a new grid. */
-function freshTo(prep: PreparedSim, n: number) {
-  const grid = createGrid(prep.stock, prep.pitch);
-  simulateRange(grid, prep.flat, prep.tools, 0, n);
+/** A serpentine pocket pass (one rung per `step` mm of y): the
+ * long job for the multi-slice tests. */
+function serpentineMoves(z: number, step: number): { t: string; x: number; y: number; z: number }[] {
+  const moves: { t: string; x: number; y: number; z: number }[] = [
+    { t: "rapid", x: 2, y: 2, z: 15 },
+    { t: "feed", x: 2, y: 2, z },
+  ];
+  let x = 2;
+  for (let y = 2; y < 18; y += step) {
+    const nx = x === 2 ? 18 : 2;
+    moves.push({ t: "feed", x: nx, y, z });
+    moves.push({ t: "feed", x: nx, y: y + step, z });
+    x = nx;
+  }
+  return moves;
+}
+
+/** A long job (~110 s of cut, 4 slices at 30 s): two serpentine
+ * passes (z=5, z=2) plus the ball-nose arc. */
+function longJob(): ReturnType<typeof fakeJob> {
+  return fakeJob(
+    [
+      { tool_id: "EM6.00", moves: serpentineMoves(5, 0.5) },
+      { tool_id: "EM6.00", moves: serpentineMoves(2, 0.5) },
+      { tool_id: "BN6.00", moves: [
+        { t: "rapid", x: 5, y: 5, z: 15 },
+        { t: "feed", x: 5, y: 5, z: 8 },
+        { t: "arc", x: 15, y: 5, z: 8, i: 5, j: 0, cw: true },
+      ] },
+    ],
+    [
+      { id: "EM6.00", kind: "endmill", dia_mm: 6 },
+      { id: "BN6.00", kind: "ball-nose", dia_mm: 6 },
+    ],
+  );
+}
+
+/** Fresh-sim reference: simulate moves [0, n) into a new interval grid. */
+function freshTo(prep: PreparedSim, n: number): SimGrid {
+  const grid = prepareSimGrid(prep);
+  simulateRangeIntervals(grid, prep.flat, prep.tools, 0, n);
   return grid;
 }
 
-describe("delta log + seek", () => {
-  test("chunks tile [0, moves) and checkpoints bracket the job", () => {
-    const prep = prepareSim(multiChunkJob());
+/** A seek grid for a log: an empty interval grid at the log's
+ * final tier table (§6.4). */
+function seekGridFor(prep: PreparedSim, data: SeekData): SimGrid {
+  const grid = prepareSimGrid(prep);
+  grid.tiers.set(data.tierTable);
+  return grid;
+}
+
+describe("delta log + seek (v2)", () => {
+  test("slices tile [0, moves) and checkpoints bracket the job", () => {
+    const prep = prepareSim(longJob());
     const total = prep.flat.moves.length;
-    const { data, stats } = buildSeekData(prep, { chunkCutSeconds: 1, checkpointCutSeconds: 2 });
+    expect(prep.flat.totalSeconds).toBeGreaterThan(90); // 4 slices at 30 s
+    const { data, stats } = buildSeekData(prep, { checkpointCutSeconds: 60 });
     expect(stats.movesSimulated).toBe(total);
-    expect(stats.chunks).toBeGreaterThan(1);
-    // Chunks tile the move range without gaps or overlaps.
+    expect(stats.slices).toBeGreaterThan(1);
+    expect(data.sliceCutSeconds).toBe(30);
+    // Slices tile the move range without gaps or overlaps.
     let at = 0;
-    for (const c of data.chunks) {
-      expect(c.startMove).toBe(at);
-      expect(c.endMove).toBeGreaterThan(c.startMove);
-      at = c.endMove;
+    for (const s of data.slices) {
+      expect(s.startMove).toBe(at);
+      expect(s.endMove).toBeGreaterThan(s.startMove);
+      // A slice is ~30 s of cut — one move can overshoot (a 16 mm
+      // feed at 10 mm/s is 1.6 s), so the bound is generous.
+      expect(s.endTimeS - s.startTimeS).toBeLessThan(35);
+      at = s.endMove;
     }
     expect(at).toBe(total);
-    // Entries are non-negative, and every chunk's entries are
-    // columns the chunk actually lowered (counted once per chunk).
-    expect(stats.entries).toBe(data.chunks.reduce((n, c) => n + c.cols.length, 0));
+    // Entries are (column, endpoint, old, new) — one per (column,
+    // endpoint) lowered in the slice, counted once per slice.
+    expect(stats.entries).toBe(data.slices.reduce((n, s) => n + s.entries.length, 0));
+    for (const s of data.slices) {
+      const keys = new Set(s.entries.map((e) => `${e.col}:${e.endpoint}`));
+      expect(keys.size).toBe(s.entries.length);
+      for (const e of s.entries) expect(e.endpoint).toBeLessThanOrEqual(15);
+    }
     // First checkpoint is the initial stock; last is the final move.
     const cps = data.checkpoints;
-    expect(cps[0]).toEqual({ move: 0, time_s: 0, chunk: -1 });
+    expect(cps[0]).toEqual({ move: 0, time_s: 0, slice: -1 });
     expect(cps[cps.length - 1].move).toBe(total);
     for (let i = 1; i < cps.length; i++) expect(cps[i].move).toBeGreaterThan(cps[i - 1].move);
+    // Checkpoint spacing: the first slice end at or past each
+    // 60 s multiple (the override), then the final move.
+    expect(cps.length).toBeGreaterThanOrEqual(3);
     // The builder's own stats agree with the data.
     expect(stats.checkpoints).toBe(cps.length);
     expect(stats.bytes).toBe(serializeSeekData(data).byteLength);
+    // The log size is entries × 16 B + the slice headers +
+    // the header (with the tier table) + the checkpoints.
+    const headerBytes = 64 + Math.ceil(data.nx / 256) * Math.ceil(data.ny / 256);
+    expect(stats.bytes).toBe(
+      headerBytes + data.slices.length * 20 + stats.entries * 16 + cps.length * 12,
+    );
   });
 
-  test("seek to every chunk boundary equals a fresh sim, exactly", () => {
-    const prep = prepareSim(multiChunkJob());
+  test("seek to every slice boundary equals a fresh sim, exactly", () => {
+    const prep = prepareSim(longJob());
     const total = prep.flat.moves.length;
-    const { data } = buildSeekData(prep, { chunkCutSeconds: 1, checkpointCutSeconds: 2 });
-    const grid = createGrid(prep.stock, prep.pitch);
+    const { data } = buildSeekData(prep, { checkpointCutSeconds: 60 });
+    const grid = seekGridFor(prep, data);
     const state = createSeekState();
     const targets = new Set<number>([0, total]);
-    for (const c of data.chunks) {
-      targets.add(c.startMove);
-      targets.add(c.endMove);
+    for (const s of data.slices) {
+      targets.add(s.startMove);
+      targets.add(s.endMove);
     }
-    // A mid-chunk target and a few pseudo-random ones.
+    // A mid-slice target and a few pseudo-random ones.
     targets.add(Math.floor(total / 3));
     targets.add(Math.floor(total / 2));
     targets.add(Math.floor((total * 2) / 3));
@@ -137,28 +209,32 @@ describe("delta log + seek", () => {
       const rep = seekTo(data, prep, grid, state, t);
       expect(rep.targetMove).toBe(t);
       expect(state.move).toBe(t);
+      // At most one slice re-simulated, both ways.
+      expect(rep.resimulatedMoves).toBeLessThanOrEqual(
+        Math.max(...data.slices.map((s) => s.endMove - s.startMove)),
+      );
       expect(gridsEqual(grid, freshTo(prep, t))).toBe(true);
     }
-  }, 30000);
+  }, 60000);
 
   test("backward then forward seeks return to the same grid", () => {
-    const prep = prepareSim(multiChunkJob());
+    const prep = prepareSim(longJob());
     const total = prep.flat.moves.length;
-    const { data } = buildSeekData(prep, { chunkCutSeconds: 1, checkpointCutSeconds: 2 });
-    const grid = createGrid(prep.stock, prep.pitch);
+    const { data } = buildSeekData(prep, { checkpointCutSeconds: 60 });
+    const grid = seekGridFor(prep, data);
     const state = createSeekState();
     const sequence = [total, 0, Math.floor(total / 2), 0, total, 1, total - 1, 0, total];
     for (const t of sequence) {
       seekTo(data, prep, grid, state, t);
       expect(gridsEqual(grid, freshTo(prep, t))).toBe(true);
     }
-  }, 30000);
+  }, 60000);
 
   test("seek clamps out-of-range targets", () => {
-    const prep = prepareSim(multiChunkJob());
+    const prep = prepareSim(longJob());
     const total = prep.flat.moves.length;
-    const { data } = buildSeekData(prep, { chunkCutSeconds: 1, checkpointCutSeconds: 2 });
-    const grid = createGrid(prep.stock, prep.pitch);
+    const { data } = buildSeekData(prep, { checkpointCutSeconds: 60 });
+    const grid = seekGridFor(prep, data);
     const state = createSeekState();
     expect(seekTo(data, prep, grid, state, -5).targetMove).toBe(0);
     expect(seekTo(data, prep, grid, state, total + 99).targetMove).toBe(total);
@@ -166,24 +242,33 @@ describe("delta log + seek", () => {
   });
 
   test("binary round-trip is byte-identical; bad files are refused", () => {
-    const prep = prepareSim(multiChunkJob());
-    const { data } = buildSeekData(prep, { chunkCutSeconds: 1, checkpointCutSeconds: 2 });
+    const prep = prepareSim(longJob());
+    const { data } = buildSeekData(prep, { checkpointCutSeconds: 60 });
     const bytes = serializeSeekData(data);
     const parsed = parseSeekData(bytes);
     expect(Buffer.from(serializeSeekData(parsed)).equals(Buffer.from(bytes))).toBe(true);
-    expect(parsed.chunks.length).toBe(data.chunks.length);
+    expect(parsed.slices.length).toBe(data.slices.length);
+    expect(parsed.tierDigest).toBe(data.tierDigest);
+    expect([...parsed.tierTable]).toEqual([...data.tierTable]);
+    // Entries round-trip exactly (f32 old/new, u32 col/endpoint).
+    for (let i = 0; i < data.slices.length; i++) {
+      expect(parsed.slices[i].entries).toEqual(data.slices[i].entries);
+    }
     // Checkpoint times round-trip through f32, so compare them
-    // with tolerance; moves and chunk indices are exact.
+    // with tolerance; moves and slice indices are exact.
     expect(parsed.checkpoints.length).toBe(data.checkpoints.length);
     for (let i = 0; i < data.checkpoints.length; i++) {
       expect(parsed.checkpoints[i].move).toBe(data.checkpoints[i].move);
-      expect(parsed.checkpoints[i].chunk).toBe(data.checkpoints[i].chunk);
+      expect(parsed.checkpoints[i].slice).toBe(data.checkpoints[i].slice);
       expect(parsed.checkpoints[i].time_s).toBeCloseTo(data.checkpoints[i].time_s, 5);
     }
     // Corruptions are refused with a throw, never applied.
     const badMagic = Buffer.from(bytes);
     badMagic.write("XXXXXXX1", 0, "ascii");
     expect(() => parseSeekData(badMagic)).toThrow(/bad magic/);
+    const v1Magic = Buffer.from(bytes);
+    v1Magic.write("MLDXFDL1", 0, "ascii");
+    expect(() => parseSeekData(v1Magic)).toThrow(/v1 logs are not supported, rebuild/);
     const badFormat = Buffer.from(bytes);
     badFormat.writeUInt32LE(99, 8);
     expect(() => parseSeekData(badFormat)).toThrow(/not supported/);
@@ -193,30 +278,32 @@ describe("delta log + seek", () => {
   });
 
   test("checkpointIndex shape matches the job.json contract", () => {
-    const prep = prepareSim(multiChunkJob());
-    const { data, stats } = buildSeekData(prep, { chunkCutSeconds: 1, checkpointCutSeconds: 2 });
+    const prep = prepareSim(longJob());
+    const { data, stats } = buildSeekData(prep, { checkpointCutSeconds: 60 });
     const idx = checkpointIndex(data);
     expect(idx.file).toBe("sim/delta.bin");
-    expect(idx.format).toBe(1);
+    expect(idx.format).toBe(2);
     expect(idx.moves).toBe(stats.movesSimulated);
-    expect(idx.chunks).toBe(stats.chunks);
+    expect(idx.slices).toBe(stats.slices);
     expect(idx.bytes).toBe(stats.bytes);
-    expect(idx.chunk_cut_seconds).toBe(1);
-    expect(idx.checkpoint_cut_seconds).toBe(2);
-    expect(idx.checkpoints[0]).toEqual({ move: 0, time_s: 0, chunk: -1 });
+    expect(idx.slice_cut_seconds).toBe(30);
+    expect(idx.checkpoint_cut_seconds).toBe(60);
+    expect(idx.tier_digest).toBe(tierDigestFor(prep));
+    expect(idx.final_tiers).toEqual({ "0": data.tierTable.length });
+    expect(idx.checkpoints[0]).toEqual({ move: 0, time_s: 0, slice: -1 });
     expect(idx.checkpoints[idx.checkpoints.length - 1].move).toBe(stats.movesSimulated);
   });
 
   test("moveAtTime maps cut seconds to the first move at/past that time", () => {
-    const prep = prepareSim(multiChunkJob());
+    const prep = prepareSim(longJob());
     const total = prep.flat.moves.length;
-    const { data } = buildSeekData(prep, { chunkCutSeconds: 1, checkpointCutSeconds: 2 });
+    const { data } = buildSeekData(prep, { checkpointCutSeconds: 60 });
     expect(moveAtTime(data, prep, 0)).toBe(0);
     expect(moveAtTime(data, prep, -1)).toBe(0);
     expect(moveAtTime(data, prep, prep.flat.totalSeconds + 100)).toBe(total);
     // Every returned move's start time is >= the query time and the
     // previous move's is < it (the tightest such move).
-    for (const t of [0.5, 1.0, 2.5, 5.0, 10.0]) {
+    for (const t of [0.5, 1.0, 2.5, 5.0, 10.0, 45.0, 90.0]) {
       const m = moveAtTime(data, prep, t);
       expect(m).toBeGreaterThanOrEqual(0);
       expect(m).toBeLessThanOrEqual(total);
@@ -225,22 +312,22 @@ describe("delta log + seek", () => {
     }
   });
 
-  test("chunkForMove finds the chunk containing each move", () => {
-    const prep = prepareSim(multiChunkJob());
-    const { data } = buildSeekData(prep, { chunkCutSeconds: 1, checkpointCutSeconds: 2 });
-    for (const [i, c] of data.chunks.entries()) {
-      expect(chunkForMove(data, c.startMove)).toBe(i);
-      expect(chunkForMove(data, c.endMove - 1)).toBe(i);
+  test("sliceForMove finds the slice containing each move", () => {
+    const prep = prepareSim(longJob());
+    const { data } = buildSeekData(prep, { checkpointCutSeconds: 60 });
+    for (const [i, s] of data.slices.entries()) {
+      expect(sliceForMove(data, s.startMove)).toBe(i);
+      expect(sliceForMove(data, s.endMove - 1)).toBe(i);
     }
-    // Past the last move is past the last chunk; before the first
-    // move clamps to the first chunk.
-    expect(chunkForMove(data, data.moves)).toBe(data.chunks.length);
-    expect(chunkForMove(data, -1)).toBe(0);
+    // Past the last move is past the last slice; before the first
+    // move clamps to the first slice.
+    expect(sliceForMove(data, data.moves)).toBe(data.slices.length);
+    expect(sliceForMove(data, -1)).toBe(0);
   });
 
   test("stockStats: untouched grid is zero, simmed grid counts lowered columns", () => {
     const prep = prepareSim(multiChunkJob());
-    const untouched = createGrid(prep.stock, prep.pitch);
+    const untouched = prepareSimGrid(prep);
     const s0 = stockStats(untouched);
     expect(s0.columnsLowered).toBe(0);
     expect(s0.volumeRemovedMm3).toBe(0);
@@ -258,13 +345,13 @@ describe("delta log + seek", () => {
     // straight pass cuts y=10..12 to z=5 (checked at y=11, clear
     // of the deep pass, whose 6 mm tool reaches y=10 from y=7),
     // and the deep pass cuts y=5..7 to z=2.
-    expect(heightAt(full, 10, 11)).toBeCloseTo(5, 2);
-    expect(heightAt(full, 10, 5)).toBeCloseTo(2, 2);
+    expect(gridHeightAt(full, 10, 11)).toBeCloseTo(5, 2);
+    expect(gridHeightAt(full, 10, 5)).toBeCloseTo(2, 2);
   });
 
   test("loadSeekDataIfFresh refuses a log built for different toolpaths", () => {
-    const prep = prepareSim(multiChunkJob());
-    const { data } = buildSeekData(prep, { chunkCutSeconds: 1, checkpointCutSeconds: 2 });
+    const prep = prepareSim(longJob());
+    const { data } = buildSeekData(prep, { checkpointCutSeconds: 60 });
     const bytes = serializeSeekData(data);
     expect(loadSeekDataIfFresh(prep, bytes)).not.toBeNull();
     expect(loadSeekDataIfFresh(prep, null)).toBeNull();
@@ -280,30 +367,124 @@ describe("delta log + seek", () => {
     const wrongDims = Buffer.from(bytes);
     new DataView(wrongDims.buffer).setUint32(12, data.nx + 1, true);
     expect(loadSeekDataIfFresh(prep, wrongDims)).toBeNull();
+    // Wrong tier digest (the tool table / move count changed).
+    const wrongDigest = Buffer.from(bytes);
+    new DataView(wrongDigest.buffer).setBigUint64(56, 0x123456789abcdef0n, true);
+    expect(loadSeekDataIfFresh(prep, wrongDigest)).toBeNull();
     // Corrupt bytes are refused, not thrown.
     const corrupt = Buffer.from(bytes);
     corrupt.write("XXXXXXX1", 0, "ascii");
     expect(loadSeekDataIfFresh(prep, corrupt)).toBeNull();
   });
 
-  test("defaults: chunk is 30 s of cut time", () => {
-    expect(CHUNK_CUT_SECONDS).toBe(30);
+  test("tierDigestFor is deterministic and changes with the tool table", () => {
+    const prep = prepareSim(longJob());
+    expect(tierDigestFor(prep)).toBe(tierDigestFor(prep));
+    expect(tierDigestFor(prep)).toMatch(/^[0-9a-f]{16}$/);
+    // A different tool diameter changes the digest.
+    const other = prepareSim(fakeJob(
+      [{ tool_id: "EM6.00", moves: serpentineMoves(5, 0.5) }],
+      [{ id: "EM6.00", kind: "endmill", dia_mm: 6.35 }],
+    ));
+    expect(tierDigestFor(other)).not.toBe(tierDigestFor(prep));
   });
 
-  test("a zero-move job builds no chunks and one checkpoint", () => {
+  test("defaults: slice is 30 s of cut time, checkpoints every 300 s", () => {
+    expect(SLICE_CUT_SECONDS).toBe(30);
+    expect(CHECKPOINT_CUT_SECONDS).toBe(300);
+    expect(DELTA_FORMAT_VERSION).toBe(2);
+    expect(DELTA_MAGIC).toBe("MLDXFDL2");
+  });
+
+  test("a zero-move job builds no slices and one checkpoint", () => {
     const prep = prepareSim(fakeJob(
       [{ tool_id: "EM6.00", moves: [] }],
       [{ id: "EM6.00", kind: "endmill", dia_mm: 6 }],
     ));
-    const { data, stats } = buildSeekData(prep, { chunkCutSeconds: 1, checkpointCutSeconds: 2 });
+    const { data, stats } = buildSeekData(prep, { checkpointCutSeconds: 60 });
     expect(stats.movesSimulated).toBe(0);
-    expect(stats.chunks).toBe(0);
-    expect(data.checkpoints).toEqual([{ move: 0, time_s: 0, chunk: -1 }]);
-    const grid = createGrid(prep.stock, prep.pitch);
+    expect(stats.slices).toBe(0);
+    expect(data.checkpoints).toEqual([{ move: 0, time_s: 0, slice: -1 }]);
+    const grid = seekGridFor(prep, data);
     const state = createSeekState();
     seekTo(data, prep, grid, state, 0);
     expect(gridsEqual(grid, freshTo(prep, 0))).toBe(true);
   });
+
+  test("seekToAsync without a resimulator matches seekTo", async () => {
+    const prep = prepareSim(longJob());
+    const total = prep.flat.moves.length;
+    const { data } = buildSeekData(prep, { checkpointCutSeconds: 60 });
+    const g1 = seekGridFor(prep, data);
+    const s1 = createSeekState();
+    const g2 = seekGridFor(prep, data);
+    const s2 = createSeekState();
+    for (const t of [total, 0, Math.floor(total / 2), total - 1]) {
+      const r1 = seekTo(data, prep, g1, s1, t);
+      const r2 = await seekToAsync(data, prep, g2, s2, t);
+      expect(r2.targetMove).toBe(r1.targetMove);
+      expect(r2.resimulatedMoves).toBe(r1.resimulatedMoves);
+      expect(r2.appliedSlices).toBe(r1.appliedSlices);
+      expect(r2.revertedSlices).toBe(r1.revertedSlices);
+      expect(gridsEqual(g1, g2)).toBe(true);
+    }
+  }, 60000);
+});
+
+describe("seek LRU cache (§6.5)", () => {
+  test("materializeGrid returns a clone; the cache is bounded and LRU", () => {
+    const prep = prepareSim(longJob());
+    const { data } = buildSeekData(prep, { checkpointCutSeconds: 30 });
+    expect(data.checkpoints.length).toBeGreaterThanOrEqual(4);
+    const cache = createSeekCache(2);
+    // Materialise the first checkpoint (move 0 — the initial stock).
+    const g0 = materializeGrid(data, prep, cache, 0);
+    expect(gridsEqual(g0, freshTo(prep, 0))).toBe(true);
+    expect(cache.grids.size).toBe(1);
+    // Mutating the returned grid does not touch the snapshot.
+    const cp1 = data.checkpoints[1];
+    const g1 = materializeGrid(data, prep, cache, cp1.move);
+    expect(gridsEqual(g1, freshTo(prep, cp1.move))).toBe(true);
+    seekTo(data, prep, g1, { move: cp1.move }, data.moves);
+    const g1b = materializeGrid(data, prep, cache, cp1.move);
+    expect(gridsEqual(g1b, freshTo(prep, cp1.move))).toBe(true);
+    expect(gridsEqual(g1b, g1)).toBe(false); // g1 was sought to the end
+    expect(cache.grids.size).toBe(2);
+    // A third checkpoint evicts the least-recently-used (move 0 —
+    // the cache holds 2, and cp1 was refreshed by the hit above).
+    const cp2 = data.checkpoints[2];
+    materializeGrid(data, prep, cache, cp2.move);
+    expect(cache.grids.size).toBe(2);
+    expect(cache.grids.has(0)).toBe(false);
+    expect(cache.grids.has(cp1.move)).toBe(true);
+    expect(cache.grids.has(cp2.move)).toBe(true);
+    // A non-checkpoint move is refused.
+    expect(() => materializeGrid(data, prep, cache, cp1.move + 1)).toThrow(/not a checkpoint/);
+  }, 60000);
+
+  test("seekToFromCheckpoint seeks from the nearest checkpoint", () => {
+    const prep = prepareSim(longJob());
+    const total = prep.flat.moves.length;
+    const { data } = buildSeekData(prep, { checkpointCutSeconds: 30 });
+    const cache = createSeekCache(4);
+    // A mid-slice target: the checkpoint is the slice boundary
+    // before it, so at most one slice is re-simulated.
+    const target = Math.floor(total * 0.6);
+    const { grid, state, report } = seekToFromCheckpoint(data, prep, cache, target);
+    expect(state.move).toBe(target);
+    expect(report.targetMove).toBe(target);
+    const cp = checkpointAtOrBefore(data, target);
+    expect(report.fromMove).toBe(cp.move);
+    // At most one slice re-simulated: the target slice's moves.
+    const targetSlice = data.slices[sliceForMove(data, target)];
+    expect(report.resimulatedMoves).toBeLessThanOrEqual(targetSlice.endMove - targetSlice.startMove);
+    expect(gridsEqual(grid, freshTo(prep, target))).toBe(true);
+    // A slice-boundary target re-simulates nothing.
+    const boundary = data.slices[1].endMove;
+    const b = seekToFromCheckpoint(data, prep, cache, boundary);
+    expect(b.report.resimulatedMoves).toBe(0);
+    expect(gridsEqual(b.grid, freshTo(prep, boundary))).toBe(true);
+  }, 60000);
 });
 
 // ---------------------------------------------------------------- real job
@@ -324,10 +505,30 @@ describe("seek on the real container job", () => {
     const prep = prepareSim(job, bounds);
     const total = prep.flat.moves.length;
     expect(total).toBe(220);
-    const { data } = buildSeekData(prep);
-    const grid = createGrid(prep.stock, prep.pitch);
+    const { data, stats } = buildSeekData(prep);
+    console.log(
+      `CONTAINER seek log: ${data.slices.length} slices, ${stats.entries} entries, ` +
+        `${stats.bytes} bytes (${(stats.bytes / 1048576).toFixed(2)} MB), ` +
+        `${data.checkpoints.length} checkpoints, digest ${data.tierDigest}`,
+    );
+    // The v2 log size: entries × 16 B + the slice headers + the
+    // header (with the tier table) + the checkpoints.
+    const headerBytes = 64 + Math.ceil(data.nx / 256) * Math.ceil(data.ny / 256);
+    expect(stats.bytes).toBe(
+      headerBytes + data.slices.length * 20 + stats.entries * 16 + data.checkpoints.length * 12,
+    );
+    // Checkpoint spacing: every 300 s of cut (the default), one
+    // per slice end, first at move 0, last at the final move.
+    const cps = data.checkpoints;
+    expect(cps[0]).toEqual({ move: 0, time_s: 0, slice: -1 });
+    expect(cps[cps.length - 1].move).toBe(total);
+    for (let i = 1; i < cps.length; i++) {
+      expect(cps[i].move).toBeGreaterThan(cps[i - 1].move);
+      expect(cps[i].slice).toBeGreaterThan(cps[i - 1].slice);
+    }
+    const grid = seekGridFor(prep, data);
     const state = createSeekState();
-    const targets = [0, total, 1, 65, 100, 150, 219, data.chunks[0]?.endMove ?? 0];
+    const targets = [0, total, 1, 65, 100, 150, 219, data.slices[0]?.endMove ?? 0];
     for (const t of targets) {
       seekTo(data, prep, grid, state, t);
       expect(gridsEqual(grid, freshTo(prep, t))).toBe(true);

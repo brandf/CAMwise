@@ -147,17 +147,17 @@ function oracleHeights(job: Record<string, unknown>): { heights: Float32Array; n
 
 describe("bail-and-redo WGSL (static)", () => {
   test("the kernel checks the tier need before the column loop and flags the bail", () => {
-    expect(GPU_SHADER_WGSL_V2).toContain("bailFlags");
+    // Slice 6 (§6.2): the bail flag lives in the tile's staging
+    // region header (word 1) — the dedicated bailFlags buffer
+    // is gone. Thread 0 stores it (the condition is uniform).
+    expect(GPU_SHADER_WGSL_V2).toContain("atomicStore(&staging[stagingBase + 1u]");
     expect(GPU_SHADER_WGSL_V2).toContain("seg.tierReq > tier");
     // The flag packs (requiredTier << 24) | moveIndex into one word.
     expect(GPU_SHADER_WGSL_V2).toContain("(seg.tierReq << 24u) | seg.moveIndex");
-    // The bail is a plain store by thread 0 (the condition is
-    // uniform) — no atomic construct: the staging counters
-    // (§6.2) stay the only atomics in the sweep, and they land
-    // in Slice 6. (The bare word "atomic" appears in the
-    // shader's comments — the constructs are what matter.)
+    // The staging buffer is the sweep's only atomic (the counter
+    // + the flag); the per-segment cut loop has no atomics.
+    expect(GPU_SHADER_WGSL_V2).toContain("array<atomic<u32>>");
     expect(GPU_SHADER_WGSL_V2).not.toContain("atomicMin");
-    expect(GPU_SHADER_WGSL_V2).not.toContain("atomic<u32>");
   });
 
   test("the bail check comes before the T-slot skip", () => {

@@ -4,9 +4,9 @@
 import { describe, test, expect } from "bun:test";
 import {
   CHUNK_COLS, CHUNK_COLUMNS, MAX_INTERVALS,
-  allocateChunk, chunkIndex, chunkOfColumn, createSimGrid,
-  gridColumnInterval, gridColumnTop, gridHeightAt, gridToHeights,
-  promoteChunk, readChunkIntervals, tierSummary,
+  allocateChunk, chunkIndex, chunkOfColumn, cloneSimGrid, createSimGrid,
+  gridColumnInterval, gridColumnTop, gridEndpointValue, gridHeightAt, gridToHeights,
+  promoteChunk, readChunkIntervals, setGridEndpointValue, tierSummary,
   SimIntervalsExceededError,
 } from "./sim_grid.ts";
 import type { StockSpec } from "./sim.ts";
@@ -159,5 +159,69 @@ describe("reading intervals", () => {
     expect(iv.tier).toBe(2);
     expect(iv.depth).toBe(2);
     expect(iv.planes[1][7]).toBe(4);
+  });
+});
+
+describe("endpoint read/write (§6.3 — the endpoint is not the plane index)", () => {
+  test("Tier 0: endpoint 1 is hi0, endpoint 0 is the pinned bottom", () => {
+    const grid = createSimGrid(stock(10), 0.05, 20, 20);
+    allocateChunk(grid, 0, 0, 0);
+    // Global column 7 (local col 7, chunk 0,0).
+    expect(gridEndpointValue(grid, 7, 1)).toBe(10);
+    expect(gridEndpointValue(grid, 7, 0)).toBe(0);
+    // Past the tier's endpoints: the empty-slot convention.
+    expect(gridEndpointValue(grid, 7, 2)).toBe(10);
+    expect(gridEndpointValue(grid, 7, 3)).toBe(0);
+    setGridEndpointValue(grid, 7, 1, 4);
+    expect(gridEndpointValue(grid, 7, 1)).toBe(4);
+    // lo0 on Tier 0 is a no-op at 0, a throw anywhere else.
+    setGridEndpointValue(grid, 7, 0, 0);
+    expect(() => setGridEndpointValue(grid, 7, 0, 1)).toThrow(/pinned at 0/);
+    expect(() => setGridEndpointValue(grid, 7, 3, 1)).toThrow(/no endpoint 3/);
+  });
+
+  test("Tier 1/2: the endpoint IS the plane index", () => {
+    const grid = createSimGrid(stock(10), 0.05, 20, 20);
+    allocateChunk(grid, 0, 0, 1);
+    setGridEndpointValue(grid, 7, 0, 2);
+    setGridEndpointValue(grid, 7, 1, 6);
+    expect(gridEndpointValue(grid, 7, 0)).toBe(2);
+    expect(gridEndpointValue(grid, 7, 1)).toBe(6);
+    expect(gridEndpointValue(grid, 7, 2)).toBe(10); // past depth: empty
+    const grid2 = createSimGrid(stock(10), 0.05, 20, 20);
+    allocateChunk(grid2, 0, 0, 2);
+    setGridEndpointValue(grid2, 7, 2, 3);
+    setGridEndpointValue(grid2, 7, 3, 5);
+    expect(gridEndpointValue(grid2, 7, 2)).toBe(3);
+    expect(gridEndpointValue(grid2, 7, 3)).toBe(5);
+    expect(() => setGridEndpointValue(grid2, 7, 4, 1)).toThrow(/no endpoint 4/);
+  });
+
+  test("unallocated chunks read as solid stock; a write allocates at the grid tier", () => {
+    const grid = createSimGrid(stock(10), 0.05, 20, 20);
+    expect(gridEndpointValue(grid, 7, 0)).toBe(0);
+    expect(gridEndpointValue(grid, 7, 1)).toBe(10);
+    expect(gridEndpointValue(grid, 7, 2)).toBe(10);
+    expect(gridEndpointValue(grid, 7, 3)).toBe(0);
+    // The grid tier says Tier 2 for this chunk (the seek grid's
+    // tier table) — the write allocates at Tier 2.
+    grid.tiers[0] = 2;
+    setGridEndpointValue(grid, 7, 3, 5);
+    expect(grid.chunks[0]?.tier).toBe(2);
+    expect(gridEndpointValue(grid, 7, 3)).toBe(5);
+    expect(gridEndpointValue(grid, 7, 1)).toBe(10); // slot 0 untouched
+  });
+
+  test("cloneSimGrid is a deep copy (planes + tiers)", () => {
+    const grid = createSimGrid(stock(10), 0.05, 20, 20);
+    allocateChunk(grid, 0, 0, 1);
+    setGridEndpointValue(grid, 7, 1, 4);
+    const copy = cloneSimGrid(grid);
+    expect(copy.tiers[0]).toBe(1);
+    expect(gridEndpointValue(copy, 7, 1)).toBe(4);
+    setGridEndpointValue(copy, 7, 1, 2);
+    expect(gridEndpointValue(grid, 7, 1)).toBe(4); // the original is untouched
+    copy.tiers[0] = 0;
+    expect(grid.tiers[0]).toBe(1);
   });
 });

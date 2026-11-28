@@ -958,9 +958,11 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
       },
       // V3.5: the delta log + checkpoint index built by this run
       // (null on a failed verification — nothing was written).
+      // The v2 log's units are slices (Slice 6); the field is
+      // named `slices`, not `chunks`.
       seek: ok ? {
         file: DELTA_FILE,
-        chunks: seekStats.chunks,
+        slices: seekStats.slices,
         entries: seekStats.entries,
         checkpoints: seekStats.checkpoints,
         bytes: seekStats.bytes,

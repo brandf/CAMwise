@@ -68,14 +68,15 @@ import {
 } from "./sim_gpu.ts";
 import type { GpuSimResult } from "./sim_gpu.ts";
 import {
-  CHUNK_COLUMNS, MAX_INTERVALS, SimIntervalsExceededError, gridToHeights, promoteChunk, tierPlanes,
+  CHUNK_COLUMNS, MAX_INTERVALS, SimIntervalsExceededError, allocateChunk, gridToHeights, promoteChunk, tierDepth, tierPlanes,
 } from "./sim_grid.ts";
 import type { ChunkTier, SimGrid } from "./sim_grid.ts";
 import { runPrepass, TILES_PER_CHUNK_SIDE } from "./sim_prepass.ts";
 import type { PrepassResult, PrepassSlice } from "./sim_prepass.ts";
 import { buildProfileTable, PROFILE_TABLE_SIZE } from "./sim_tables.ts";
 import { createSliceManager, sliceRunResult, stepSliceAsync } from "./sim_slices.ts";
-import type { SliceBail, SliceEngine, SliceManager, SliceOutcome } from "./sim_slices.ts";
+import type { DeltaEntry, SliceBail, SliceEngine, SliceManager, SliceOutcome } from "./sim_slices.ts";
+import { buildSeekDataFromManager } from "./sim_seek.ts";
 import { isReentrant } from "../model/index.ts";
 
 /** The v2 sweep kernel handles Tier 0–8 (Slice 5: the interval
@@ -103,8 +104,10 @@ const BAIL_MOVE_MASK = 0xffffff;
  * `chunkMeta` one vec2<u32> per chunk (tier, plane offset in
  * floats); `binOffsets`/`binIndices` the per-tile segment lists
  * (§4.3); `tableOffsets`/`tables` the §4.5 profile tables;
- * `dispatchTiles` the slice's non-empty tiles (one vec2<u32>
- * (chunkIdx, tileInChunk) per workgroup); `params` the grid
+ * `dispatchTiles` the slice's non-empty tiles (a flat u32
+ * array, three words (chunkIdx, tileInChunk, stagingPos) per
+ * workgroup — flat, not vec3: a vec3 strides 16 bytes while
+ * the host writes 12); `params` the grid
  * dims + the tileBase of the current dispatch chunk. */
 export const GPU_SHADER_WGSL_V2 = /* wgsl */ `
 struct Segment {
@@ -126,6 +129,26 @@ struct Params {
   topMm: f32,
   chunksX: u32,
   tileBase: u32,
+  // Slice 6 (§6.2): the staging region stride (u32 words per
+  // region) and the entry capacity per region — both uniform for
+  // the run (a bail upgrade that raises the max tier rebuilds
+  // the staging buffer with new values). The gather kernel
+  // reuses tileBase as the region count for its dispatch.
+  stagingStride: u32,
+  stagingCapacity: u32,
+  // The gather kernel's flat-thread base (the gather dispatch is
+  // chunked at GPU_MAX_DISPATCH like the sweep; the sweep
+  // ignores this field).
+  gatherBase: u32,
+  // The re-simulation move window (§6.5, Slice 6): the kernel
+  // applies (and tier-checks) only segments with
+  // resimMin <= moveIndex < resimMax. Every dispatch sets it —
+  // the slice's [startMove, endMove) for a slice dispatch, the
+  // seek's sub-range for a re-simulation — because the bins are
+  // tile-granular across the whole job (an unrestricted dispatch
+  // would sweep every slice's moves at once).
+  resimMin: u32,
+  resimMax: u32,
 };
 
 @group(0) @binding(0) var<storage, read_write> planes: array<f32>;
@@ -135,17 +158,8 @@ struct Params {
 @group(0) @binding(4) var<storage, read> binIndices: array<u32>;
 @group(0) @binding(5) var<storage, read> tableOffsets: array<u32>;
 @group(0) @binding(6) var<storage, read> tables: array<f32>;
-@group(0) @binding(7) var<storage, read> dispatchTiles: array<vec2<u32>>;
+@group(0) @binding(7) var<storage, read> dispatchTiles: array<u32>;
 @group(0) @binding(8) var<uniform> params: Params;
-// Bail-and-redo (§5.2, Slice 4): one flag word per dispatched
-// tile in the current dispatch call, indexed by the dispatch
-// position (params.tileBase + workgroup_id). The flag packs
-// (requiredTier << 24) | moveIndex (§6.2: the tile's bail flag
-// lives in its staging region's header word — Slice 6 folds
-// this buffer into the staging header; until then it is a
-// dedicated buffer). Only thread 0 of a bailing workgroup
-// writes (the condition is uniform); a plain store, no atomic.
-@group(0) @binding(9) var<storage, read_write> bailFlags: array<u32>;
 // The §3.5 cross-section table (Slice 5): xsOffsets is the
 // per-segment base into xsData, which holds one vec4<f32>
 // (neckR, headR, headBottom, headTop) per distinct re-entrant
@@ -155,6 +169,25 @@ struct Params {
 // these bindings.
 @group(0) @binding(10) var<storage, read> xsOffsets: array<u32>;
 @group(0) @binding(11) var<storage, read> xsData: array<f32>;
+// The staging buffer (§6.2, Slice 6): one region per dispatched
+// tile, indexed by the tile's STAGING position (dispatchTiles'
+// third word — the position in the slice's dispatch list, so a
+// redo's tiles land in their original regions). Region layout
+// (u32 words, stride params.stagingStride): word 0 = the
+// entry counter (atomic — one atomic add per first-write), word
+// 1 = the tile's bail flag (the §5.2 flag, folded into the
+// header — no separate flag readback), then capacity entries of
+// 4 words (u32 col, u32 endpoint, f32 old, f32 new) — the v2
+// log entry (§6.3, 16 B). The sweep writes the first three
+// (the recordWrite appends col/endpoint/old); the gather
+// kernel fills the fourth word with the post-slice new height.
+// Four words, not three: the gather must not overwrite the
+// old to make room for the new (a 3-word layout loses the
+// pre-slice value). All staging words are atomic<u32> so the
+// counter, the flag, and the entries share one buffer (the host
+// reads raw u32s — an atomic array is plain words on the host
+// side).
+@group(0) @binding(12) var<storage, read_write> staging: array<atomic<u32>>;
 
 var<workgroup> tile: array<f32, 2048>;
 // Slot-exhaustion needs (§5.2, Slice 5): one word per thread —
@@ -165,6 +198,19 @@ var<workgroup> tile: array<f32, 2048>;
 // own slot, and the reduction is a plain read. 1 KB of the 16 KB
 // workgroup budget (tile is 8 KB).
 var<workgroup> needFlags: array<u32, 256>;
+// The slice marks (§6.2): 1 B per (column, endpoint) in the
+// tile — 256 columns × 16 endpoints (depth 8) = 4096 marks,
+// packed 4 per u32 word (1024 words = 4 KB). Thread li owns
+// words li*4..li*4+3 (its column's 16 endpoints), so no two
+// threads share a word and the mark test/set is a plain
+// shared-memory read/write, no atomics. The marks are per
+// (column, endpoint), not per slot (§6.3: a top-side cut and a
+// bottom-side cut can write different endpoints of the same
+// interval in one slice). Budget: tile 8 KB + needFlags 1 KB +
+// marks 4 KB = 13 KB of the 16 KB workgroup budget (depth ≤ 4);
+// depth 5–8 keeps the tile in global memory, so marks + needFlags
+// are 5 KB there.
+var<workgroup> marks: array<u32, 1024>;
 
 const INF: f32 = 3.4028234663852886e+38;
 
@@ -330,6 +376,34 @@ fn segmentCut(seg: Segment, tableBase: u32, cx: f32, cy: f32) -> f32 {
   return seg.p0z + dz * tm + heightAt(seg.profileKind, seg.profileParam, R, r, tableBase);
 }
 
+// Record the first write of (column, endpoint) in this slice
+// (§6.2): the mark test is a plain shared-memory read/write
+// (each thread owns its column's marks — words li*4..li*4+3,
+// so no two threads share a word, no atomics); the append is
+// ONE atomic add on the tile's staging counter. old is the
+// pre-slice value — the register before this write (the register
+// starts loaded from the tile, so the first write's old IS the
+// pre-slice value). The entry is (u32 col, u32 endpoint, f32 old,
+// f32 new) — four words; the sweep writes the first three here
+// and the gather kernel fills the fourth word's new later (the
+// gather must not overwrite the old). The staging region is
+// indexed by the tile's staging position (dispatchTiles' third
+// word), not the dispatch position — a redo's tiles land in their
+// original regions.
+fn recordWrite(li: u32, stagingBase: u32, col: u32, endpoint: u32, old: f32) {
+  let word = li * 4u + endpoint / 4u;
+  let shift = (endpoint % 4u) * 8u;
+  let m = marks[word];
+  if (((m >> shift) & 0xffu) == 0u) {
+    marks[word] = m | (1u << shift);
+    let slot = atomicAdd(&staging[stagingBase], 1u);
+    let base = stagingBase + 2u + slot * 4u;
+    atomicStore(&staging[base], col);
+    atomicStore(&staging[base + 1u], endpoint);
+    atomicStore(&staging[base + 2u], bitcast<u32>(old));
+  }
+}
+
 @compute @workgroup_size(256)
 fn main(
   @builtin(workgroup_id) wg: vec3<u32>,
@@ -338,11 +412,22 @@ fn main(
   let globalTile = params.tileBase + wg.x;
   // The dispatch list is the slice's non-empty tiles only (§4.2:
   // an empty tile is not intersected work — dispatching it would
-  // load and store a tile for zero segments). dispatchTiles
-  // carries (chunkIdx, tileInChunk) per workgroup.
-  let dt = dispatchTiles[globalTile];
-  let chunkIdx = dt.x;
-  let tileInChunk = dt.y;
+  // load and store a tile for zero segments). dispatchTiles is a
+  // FLAT u32 array — three words per workgroup (chunkIdx,
+  // tileInChunk, stagingPos) — NOT an array<vec3<u32>>: a vec3
+  // has 16-byte alignment, so an array<vec3> strides 16 bytes
+  // while the host writes 12, and only every fourth workgroup
+  // would read a real tile (measured: the container cut only
+  // the tiles at host positions ≡ 0 mod 4). A flat array strides
+  // 4 bytes, so the host's 3-word entries line up exactly.
+  // The staging position is the tile's index in the slice's
+  // dispatch list, so a redo's tiles land in their original
+  // staging regions (a redo dispatches a subset, so the dispatch
+  // position alone would collide with other tiles' regions).
+  let dtBase = globalTile * 3u;
+  let chunkIdx = dispatchTiles[dtBase];
+  let tileInChunk = dispatchTiles[dtBase + 1u];
+  let stagingBase = dispatchTiles[dtBase + 2u] * params.stagingStride;
   let cmeta = chunkMeta[chunkIdx];
   let tier = cmeta.x;
   let planeOff = cmeta.y;
@@ -368,6 +453,25 @@ fn main(
   // and the bin offsets are indexed by the GLOBAL tile
   // (chunkIdx * 256 + tileInChunk).
   let tileIdx = chunkIdx * 256u + tileInChunk;
+  // The global column (the staging entries' col, §6.3).
+  let globalCol = j * params.nx + i;
+  // Reset this tile's staging region (§6.2): the counter and
+  // the bail flag start at 0 for the slice. Thread 0 writes
+  // both, then ONE barrier — the counter must be 0 before any
+  // thread appends, and the barrier is unconditional (uniform
+  // control flow). A redo's workgroups reset their regions the
+  // same way, discarding the bailed attempt's partial entries
+  // (other chunks' regions are untouched). The marks are
+  // per-thread private words (no barrier needed for them).
+  if (li == 0u) {
+    atomicStore(&staging[stagingBase], 0u);
+    atomicStore(&staging[stagingBase + 1u], 0u);
+  }
+  marks[li * 4u] = 0u;
+  marks[li * 4u + 1u] = 0u;
+  marks[li * 4u + 2u] = 0u;
+  marks[li * 4u + 3u] = 0u;
+  workgroupBarrier();
   // Load the tile into workgroup memory (depth ≤ 4 only).
   if (useShared) {
     for (var p = 0u; p < planesPerChunk; p++) {
@@ -438,10 +542,13 @@ fn main(
     // returns in the tail, so the tile never stores back
     // (§5.2 step 3 — the chunk's global planes still hold the
     // pre-slice state for the redo). Other tiles are unaffected
-    // and store back normally.
-    if (!bailed && seg.tierReq > tier) {
+    // and store back normally. The re-simulation window (§6.5)
+    // guards both the check and the cut: a segment outside the
+    // window is neither applied nor tier-checked.
+    let inRange = seg.moveIndex >= params.resimMin && seg.moveIndex < params.resimMax;
+    if (!bailed && inRange && seg.tierReq > tier) {
       if (li == 0u) {
-        bailFlags[globalTile] = (seg.tierReq << 24u) | seg.moveIndex;
+        atomicStore(&staging[stagingBase + 1u], (seg.tierReq << 24u) | seg.moveIndex);
       }
       bailed = true;
     }
@@ -452,7 +559,7 @@ fn main(
     // pays a full segmentCut per (thread, segment) pair, which
     // is ~3× the v1 kernel's work on lavapipe (measured).
     // The guard (not a continue) keeps the loop exit-free.
-    if (!bailed && i >= seg.i0 && i <= seg.i1 && j >= seg.j0 && j <= seg.j1) {
+    if (!bailed && inRange && i >= seg.i0 && i <= seg.i1 && j >= seg.j0 && j <= seg.j1) {
     if (seg.profileKind == 4u) {
       // T-slot band (§4.6 step 1–2): the head's [cLo, cHi] at
       // this column. Side is ignored — the oracle's reentrant
@@ -486,6 +593,8 @@ fn main(
           let upperKept = upperLo < hi;
           if (!lowerKept && !upperKept) {
             // The band swallows the whole interval.
+            recordWrite(li, stagingBase, globalCol, 2u * s, lo);
+            recordWrite(li, stagingBase, globalCol, 2u * s + 1u, hi);
             iv[2u * s] = params.topMm;
             iv[2u * s + 1u] = 0.0;
           }
@@ -498,13 +607,22 @@ fn main(
               needMove = min(needMove, seg.moveIndex);
               break;
             }
+            // The empty slot's olds are its current (empty)
+            // values — the CPU oracle records the same (applyBand).
+            recordWrite(li, stagingBase, globalCol, 2u * emptySlot, iv[2u * emptySlot]);
+            recordWrite(li, stagingBase, globalCol, 2u * emptySlot + 1u, iv[2u * emptySlot + 1u]);
             iv[2u * emptySlot] = upperLo;
             iv[2u * emptySlot + 1u] = hi;
           }
           if (lowerKept) {
-            if (lowerHi < hi) { iv[2u * s + 1u] = lowerHi; }
+            if (lowerHi < hi) {
+              recordWrite(li, stagingBase, globalCol, 2u * s + 1u, hi);
+              iv[2u * s + 1u] = lowerHi;
+            }
           } else {
             // No lower piece: the slot becomes empty.
+            recordWrite(li, stagingBase, globalCol, 2u * s, lo);
+            recordWrite(li, stagingBase, globalCol, 2u * s + 1u, hi);
             iv[2u * s] = params.topMm;
             iv[2u * s + 1u] = 0.0;
           }
@@ -526,10 +644,17 @@ fn main(
       if (cut < INF) {
         if (tier >= 2u) {
           for (var s = 0u; s < tier; s++) {
-            if (cut < iv[2u * s + 1u]) { iv[2u * s + 1u] = cut; }
+            if (cut < iv[2u * s + 1u]) {
+              recordWrite(li, stagingBase, globalCol, 2u * s + 1u, iv[2u * s + 1u]);
+              iv[2u * s + 1u] = cut;
+            }
           }
-        } else {
-          curHi = min(curHi, cut);
+        } else if (cut < curHi) {
+          // The hi endpoint (§6.3) is 1 for both Tier 0 (plane
+          // 0) and Tier 1 (plane 1) — the plane differs, the
+          // endpoint does not.
+          recordWrite(li, stagingBase, globalCol, 1u, curHi);
+          curHi = cut;
         }
       }
     } else {
@@ -549,12 +674,16 @@ fn main(
             let lo = iv[2u * s];
             let hi = iv[2u * s + 1u];
             if (lo <= hi) {
-              if (newLo > lo) { iv[2u * s] = newLo; }
+              if (newLo > lo) {
+                recordWrite(li, stagingBase, globalCol, 2u * s, lo);
+                iv[2u * s] = newLo;
+              }
               break;
             }
           }
-        } else {
-          curLo = max(curLo, newLo);
+        } else if (newLo > curLo) {
+          recordWrite(li, stagingBase, globalCol, 0u, curLo);
+          curLo = newLo;
         }
       }
     }
@@ -596,7 +725,7 @@ fn main(
       }
     }
     if (maxTier > 0u) {
-      if (li == 0u) { bailFlags[globalTile] = (maxTier << 24u) | minMove; }
+      if (li == 0u) { atomicStore(&staging[stagingBase + 1u], (maxTier << 24u) | minMove); }
       return;
     }
     // No bail: write the intervals back (depth ≤ 4: through the
@@ -627,6 +756,84 @@ fn main(
       planes[planeOff + p * 65536u + localCol] = tile[p * 256u + li];
     }
   }
+}
+`;
+
+/** The gather kernel (§6.2, Slice 6): one thread per staging
+ * slot, filling in the `new` heights the sweep could not know
+ * (a column may be lowered again later in the slice). The
+ * Params struct MUST match the sweep's (same 10 fields, same
+ * order — one 56-byte buffer is bound to both pipelines). The
+ * host sets tileBase = the region count for the gather dispatch
+ * (the sweep reuses it as the dispatch chunk base); threads past
+ * regions × capacity return immediately. The entry's (col,
+ * endpoint) selects the plane — Tier 0's endpoint 1 reads plane
+ * 0, at tier ≥ 1 the endpoint IS the plane index (the same
+ * mapping as the host's gridEndpointValue). */
+export const GATHER_SHADER_WGSL = /* wgsl */ `
+struct Params {
+  nx: u32,
+  ny: u32,
+  pitch: f32,
+  x0: f32,
+  y0: f32,
+  topMm: f32,
+  chunksX: u32,
+  tileBase: u32,
+  stagingStride: u32,
+  stagingCapacity: u32,
+  gatherBase: u32,
+  // The re-simulation move window (§6.5) — the gather ignores
+  // it, but the struct must match the sweep's (one shared
+  // 56-byte buffer is bound to both pipelines).
+  resimMin: u32,
+  resimMax: u32,
+};
+
+@group(0) @binding(0) var<storage, read> planes: array<f32>;
+@group(0) @binding(2) var<storage, read> chunkMeta: array<vec2<u32>>;
+@group(0) @binding(8) var<uniform> params: Params;
+@group(0) @binding(12) var<storage, read_write> staging: array<atomic<u32>>;
+
+@compute @workgroup_size(256)
+fn gather(@builtin(global_invocation_id) gid: vec3<u32>) {
+  // The flat staging-slot index (the dispatch is chunked at
+  // GPU_MAX_DISPATCH, so the base advances per chunk).
+  let flat = params.gatherBase + gid.x;
+  let capacity = params.stagingCapacity;
+  let regions = params.tileBase;
+  let region = flat / capacity;
+  if (region >= regions) { return; }
+  let slot = flat % capacity;
+  let base = region * params.stagingStride;
+  let count = atomicLoad(&staging[base]);
+  if (slot >= count) { return; }
+  let ebase = base + 2u + slot * 4u;
+  let col = atomicLoad(&staging[ebase]);
+  let endpoint = atomicLoad(&staging[ebase + 1u]);
+  let i = col % params.nx;
+  let j = col / params.nx;
+  let ccx = i / 256u;
+  let ccy = j / 256u;
+  let chunkIdx = ccy * params.chunksX + ccx;
+  let cmeta = chunkMeta[chunkIdx];
+  let tier = cmeta.x;
+  let planeOff = cmeta.y;
+  var value: f32;
+  if (planeOff == 0xffffffffu) {
+    // Unallocated chunk — solid stock (unreachable for a recorded
+    // entry; defensive). Endpoint 0 -> 0, endpoint 1 -> topMm,
+    // higher -> the empty convention (lo topMm / hi 0).
+    if (endpoint == 0u) { value = 0.0; }
+    else if (endpoint == 1u) { value = params.topMm; }
+    else if (endpoint % 2u == 0u) { value = params.topMm; }
+    else { value = 0.0; }
+  } else {
+    let plane = select(endpoint, 0u, tier == 0u);
+    let localCol = (j % 256u) * 256u + (i % 256u);
+    value = planes[planeOff + plane * 65536u + localCol];
+  }
+  atomicStore(&staging[ebase + 3u], bitcast<u32>(value));
 }
 `;
 
@@ -720,6 +927,18 @@ export interface GpuSliceEngineHandle {
   /** Copy the planes buffer back into the pre-pass grid (§8.2
    * readback). Returns the readback wall time in ms. */
   readbackGrid: () => Promise<number>;
+  /** Re-simulate one slice on the GPU into a SEEK grid (§6.5 —
+   * the GPU resimulator for seekToAsync): upload the seek
+   * grid's planes for the slice's chunks, dispatch the slice's
+   * tiles over the move window [startMove, endMove) (a sub-range
+   * of the slice — the seek's at-most-one-slice re-simulation),
+   * and read the planes back into the seek grid. The seek grid
+   * must be at the log's final tiers (its tiers array IS the
+   * tier table) — the chunks are already at their final tier,
+   * so no bail is expected; a bail here throws (the seek grid's
+   * tier table disagrees with the device's). The staging entries
+   * the dispatch records are ignored. */
+  resimSlice: (seekGrid: SimGrid, sliceIndex: number, startMove: number, endMove: number) => Promise<void>;
   /** Destroy the engine's GPU buffers (not the device). */
   dispose: () => void;
 }
@@ -839,20 +1058,47 @@ export function createGpuSliceEngine(
   // (a tile with no segments in its bin is not intersected work
   // — dispatching it would load and store a tile for zero
   // segments). Built once from the slice dispatch sets + the bins
-  // map; each entry is (chunkIdx, tileInChunk), interleaved.
+  // map; each entry is (chunkIdx, tileInChunk, stagingPos),
+  // interleaved — the staging position is the tile's index in
+  // the slice's dispatch list, so a redo's tiles land in their
+  // original staging regions (§6.2).
   const sliceTiles: Uint32Array[] = slices.map((s) => {
     const list: number[] = [];
     for (const chunkIdx of s.dispatchChunks) {
       for (let t = 0; t < TILES_PER_CHUNK; t++) {
         if (bins.has(chunkIdx * TILES_PER_CHUNK + t)) {
-          list.push(chunkIdx, t);
+          list.push(chunkIdx, t, list.length / 3);
         }
       }
     }
     return new Uint32Array(list);
   });
-  const maxDispatchTiles = Math.max(1, ...sliceTiles.map((t) => t.length / 2));
-  const dispatchTilesBytes = maxDispatchTiles * 2 * 4;
+  const maxDispatchTiles = Math.max(1, ...sliceTiles.map((t) => t.length / 3));
+  const dispatchTilesBytes = maxDispatchTiles * 3 * 4;
+
+  // The staging buffer (§6.2): one region per dispatched tile
+  // in the largest slice's dispatch set. Region capacity =
+  // 256 × 2×depth entries (one entry per (column, endpoint);
+  // depth = tierDepth(maxTier) — the spec's "6 KB at depth 1"
+  // counts both endpoints of the interval, so a Tier 0 tile
+  // carries one tier of headroom for a 0→1 climb). Region stride
+  // = 2 header words (counter + bail flag) + capacity × 4 words
+  // per entry (the v2 log entry is 16 B: col, endpoint, old,
+  // new — the gather fills `new` in the fourth word, so the
+  // entry is four words, not three). A bail upgrade that raises
+  // the max tier rebuilds the buffer with the new capacity
+  // (upgradeChunk, below).
+  function stagingCapacityFor(maxTier: number): number {
+    return 256 * 2 * tierDepth(Math.max(0, Math.min(MAX_INTERVALS, maxTier)) as ChunkTier);
+  }
+  let stagingMaxTier = 0;
+  for (let c = 0; c < grid.chunks.length; c++) {
+    stagingMaxTier = Math.max(stagingMaxTier, grid.tiers[c]);
+  }
+  let stagingCapacity = stagingCapacityFor(stagingMaxTier);
+  let stagingStrideWords = 2 + stagingCapacity * 4;
+  let stagingBytes = maxDispatchTiles * stagingStrideWords * 4;
+  checkSize("staging", stagingBytes);
 
   const dev = device;
   // planesBuf is recreated on a bail upgrade (§5.2: the chunk's
@@ -912,26 +1158,31 @@ export function createGpuSliceEngine(
     size: dispatchTilesBytes,
     usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
   });
-  // Bail flags (§5.2 step 3): one u32 per dispatched tile in the
-  // current dispatch call, indexed by dispatch position. The
-  // kernel writes only on bail; the host clears the buffer
-  // before each dispatch call and reads it back after. The
-  // readback buffer is a separate MAP_READ buffer (a storage
-  // buffer cannot be mapped).
-  const bailFlagsBuf = dev.createBuffer({
-    size: Math.max(4, maxDispatchTiles * 4),
-    usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST,
-  });
-  const bailReadBuf = dev.createBuffer({
-    size: Math.max(4, maxDispatchTiles * 4),
-    usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
-  });
-  const zeroFlags = new Uint32Array(maxDispatchTiles);
+  // The staging buffer (§6.2): one region per dispatched tile
+  // in the largest slice's dispatch set, reused across slices.
+  // Recreated when a bail upgrade raises the max tier (the
+  // region capacity grows) — makeStagingBuffers builds the
+  // pair (the storage buffer + its MAP_READ readback buffer).
+  // A storage buffer cannot be mapped, so the readback goes
+  // through the separate buffer.
+  let stagingBuf!: GPUBuffer;
+  let stagingReadBuf!: GPUBuffer;
+  function makeStagingBuffers(): void {
+    stagingBuf = dev.createBuffer({
+      size: Math.max(4, stagingBytes),
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST,
+    });
+    stagingReadBuf = dev.createBuffer({
+      size: Math.max(4, stagingBytes),
+      usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+    });
+  }
+  makeStagingBuffers();
   const paramsBuf = dev.createBuffer({
-    size: 32,
+    size: 56,
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
   });
-  const paramsView = new DataView(new ArrayBuffer(32));
+  const paramsView = new DataView(new ArrayBuffer(56));
   paramsView.setUint32(0, grid.nx, true);
   paramsView.setUint32(4, grid.ny, true);
   paramsView.setFloat32(8, grid.pitchMm, true);
@@ -939,17 +1190,30 @@ export function createGpuSliceEngine(
   paramsView.setFloat32(16, grid.y0, true);
   paramsView.setFloat32(20, grid.topMm, true);
   paramsView.setUint32(24, grid.chunksX, true);
+  paramsView.setUint32(32, stagingStrideWords, true);
+  paramsView.setUint32(36, stagingCapacity, true);
+  // The re-simulation move window (§6.5): the dispatch default
+  // (unrestricted) — every dispatch sets it before enqueueing,
+  // so this is only a placeholder.
+  paramsView.setUint32(44, 0, true);
+  paramsView.setUint32(48, 0xffffffff, true);
 
   const module = dev.createShaderModule({ code: GPU_SHADER_WGSL_V2 });
   const pipeline = dev.createComputePipeline({
     layout: "auto",
     compute: { module, entryPoint: "main" },
   });
-  // The bind group is rebuilt whenever the planes buffer is
-  // recreated (a bail upgrade, §5.2) — the group holds the
-  // buffer object, not just its contents. Every other buffer
-  // is bound once.
-  function makeBindGroup(planes: GPUBuffer): GPUBindGroup {
+  const gatherModule = dev.createShaderModule({ code: GATHER_SHADER_WGSL });
+  const gatherPipeline = dev.createComputePipeline({
+    layout: "auto",
+    compute: { module: gatherModule, entryPoint: "gather" },
+  });
+  // The bind groups are rebuilt whenever the planes buffer is
+  // recreated (a bail upgrade, §5.2) or the staging buffer is
+  // recreated (a max-tier-raising upgrade, §6.2) — the groups
+  // hold the buffer objects, not just their contents. Every
+  // other buffer is bound once.
+  function makeBindGroup(planes: GPUBuffer, staging: GPUBuffer): GPUBindGroup {
     return dev.createBindGroup({
       layout: pipeline.getBindGroupLayout(0),
       entries: [
@@ -962,13 +1226,25 @@ export function createGpuSliceEngine(
         { binding: 6, resource: { buffer: tablesBuf } },
         { binding: 7, resource: { buffer: dispatchTilesBuf } },
         { binding: 8, resource: { buffer: paramsBuf } },
-        { binding: 9, resource: { buffer: bailFlagsBuf } },
         { binding: 10, resource: { buffer: xsOffsetsBuf } },
         { binding: 11, resource: { buffer: xsDataBuf } },
+        { binding: 12, resource: { buffer: staging } },
       ],
     });
   }
-  let bindGroup = makeBindGroup(planesBuf);
+  function makeGatherBindGroup(planes: GPUBuffer, staging: GPUBuffer): GPUBindGroup {
+    return dev.createBindGroup({
+      layout: gatherPipeline.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: planes } },
+        { binding: 2, resource: { buffer: chunkMetaBuf } },
+        { binding: 8, resource: { buffer: paramsBuf } },
+        { binding: 12, resource: { buffer: staging } },
+      ],
+    });
+  }
+  let bindGroup = makeBindGroup(planesBuf, stagingBuf);
+  let gatherBindGroup = makeGatherBindGroup(planesBuf, stagingBuf);
 
   let dispatchCount = 0;
   let bailCount = 0;
@@ -999,16 +1275,27 @@ export function createGpuSliceEngine(
 
   /** Dispatch one tile list (one dispatchWorkgroups call per
    * 65,535 workgroups, §5.2) and count the calls. `tiles` is
-   * the (chunkIdx, tileInChunk) pairs for this dispatch. The
-   * bail flags are cleared first (the kernel writes only on
-   * bail — stale flags from a previous call would be
-   * misread); the clear is queued before the compute submits,
-   * so it lands first. */
-  function dispatchTilesList(tiles: Uint32Array): void {
-    const total = tiles.length / 2;
+   * the (chunkIdx, tileInChunk, stagingPos) triples for this
+   * dispatch. The kernel resets each dispatched tile's staging
+   * region at the start of main() (§6.2), so no host clear is
+   * needed — a redo's tiles reset their own regions, other
+   * chunks' regions are untouched. `window` is the move window
+   * [min, max) the kernel applies (and tier-checks) — the
+   * slice's [startMove, endMove) for a slice dispatch, the
+   * seek's sub-range for a re-simulation (§6.5). The window is
+   * REQUIRED: the bins are tile-granular across the whole job,
+   * so an unrestricted dispatch would sweep every slice's moves
+   * at once (slice 0 would apply the whole job — the final
+   * heights stay right, the min is order-independent, but the
+   * per-slice state and the delta log are wrong; measured in
+   * Slice 6: slice 0 recorded 900,756 entries and slice 7
+   * recorded 0). */
+  function dispatchTilesList(tiles: Uint32Array, window: { min: number; max: number }): void {
+    const total = tiles.length / 3;
     if (total === 0) return;
-    dev.queue.writeBuffer(bailFlagsBuf, 0, zeroFlags);
     dev.queue.writeBuffer(dispatchTilesBuf, 0, tiles);
+    paramsView.setUint32(44, window.min, true);
+    paramsView.setUint32(48, window.max, true);
     for (let base = 0; base < total; base += GPU_MAX_DISPATCH) {
       paramsView.setUint32(28, base, true);
       dev.queue.writeBuffer(paramsBuf, 0, paramsView.buffer);
@@ -1024,49 +1311,130 @@ export function createGpuSliceEngine(
     }
   }
 
-  /** Read the bail flags for a dispatch (tileCount positions).
-   * The copy is enqueued after the dispatch's submits, so it
-   * sees the flags; mapAsync waits for the dispatch to finish
-   * — the per-slice host sync the spec's staging readback
-   * (§6.2) also has. Returns the flag words (0 = no bail). */
-  async function readBailFlags(tileCount: number): Promise<Uint32Array> {
-    if (tileCount === 0) return new Uint32Array(0);
+  /** Dispatch the gather kernel over a slice's staging regions
+   * (one thread per staging slot, §6.2): the `new` heights for
+   * the entries the sweep recorded. `tileCount` is the slice's
+   * dispatched tile count (the region count); the dispatch is
+   * chunked at GPU_MAX_DISPATCH like the sweep, with the flat
+   * thread base advancing per chunk. The gather is enqueued
+   * after the sweep's submits, so it sees the sweep's planes;
+   * the host's staging readback after it sees the gathered
+   * `new` values. The gather is not counted in `dispatches`
+   * (that metric is the §5.2 sweep dispatch count). */
+  function dispatchGather(tileCount: number): void {
+    if (tileCount === 0) return;
+    const totalThreads = tileCount * stagingCapacity;
+    const totalWorkgroups = Math.ceil(totalThreads / 256);
+    for (let base = 0; base < totalWorkgroups; base += GPU_MAX_DISPATCH) {
+      paramsView.setUint32(28, tileCount, true); // tileBase = the region count
+      paramsView.setUint32(40, base * 256, true); // gatherBase = the flat thread offset
+      dev.queue.writeBuffer(paramsBuf, 0, paramsView.buffer);
+      const count = Math.min(GPU_MAX_DISPATCH, totalWorkgroups - base);
+      const encoder = dev.createCommandEncoder();
+      const pass = encoder.beginComputePass();
+      pass.setPipeline(gatherPipeline);
+      pass.setBindGroup(0, gatherBindGroup);
+      pass.dispatchWorkgroups(count);
+      pass.end();
+      dev.queue.submit([encoder.finish()]);
+    }
+  }
+
+  /** Read the staging buffer back (the whole buffer — the
+   * per-slice host read, §6.2). The copy is enqueued after the
+   * dispatch's submits, so it sees the sweep's entries and the
+   * gather's `new` values; mapAsync waits for the dispatch to
+   * finish — the per-slice host sync. Returns the buffer's
+   * words (a copy — the readback buffer is reused). */
+  async function readStaging(): Promise<Uint32Array> {
     const encoder = dev.createCommandEncoder();
-    encoder.copyBufferToBuffer(bailFlagsBuf, 0, bailReadBuf, 0, tileCount * 4);
+    encoder.copyBufferToBuffer(stagingBuf, 0, stagingReadBuf, 0, stagingBytes);
     dev.queue.submit([encoder.finish()]);
-    await bailReadBuf.mapAsync(GPUMapMode.READ);
-    const out = new Uint32Array(bailReadBuf.getMappedRange().slice(0));
-    bailReadBuf.unmap();
+    await stagingReadBuf.mapAsync(GPUMapMode.READ);
+    const out = new Uint32Array(stagingReadBuf.getMappedRange().slice(0));
+    stagingReadBuf.unmap();
     return out;
   }
 
-  /** Aggregate one dispatch's bail flags into per-chunk bail
-   * info: the max required tier across the chunk's flagged
-   * tiles and the earliest triggering move index (the first
-   * trigger in cut order — the §5.3 reorder puts that tool's
-   * moves first). `tiles` is the dispatched tile list, so
-   * position p maps to chunk tiles[p * 2]. */
-  function aggregateBailFlags(
-    flags: Uint32Array,
+  /** Parse one staging readback for a slice's dispatch list:
+   * the bail flags (region header word 1, per dispatched tile)
+   * and the delta entries (region counter + (col, endpoint,
+   * old, new) triples — `new` is filled by the gather kernel).
+   * `tiles` is the slice's (chunkIdx, tileInChunk, stagingPos)
+   * triples, so region p's entries belong to the tile at
+   * position p. The bail map aggregates per chunk: the max
+   * required tier across the chunk's flagged tiles and the
+   * earliest triggering move index (§5.3). */
+  function parseStaging(
+    staging: Uint32Array,
     tiles: Uint32Array,
-  ): Map<number, { requiredTier: number; moveIndex: number }> {
-    const out = new Map<number, { requiredTier: number; moveIndex: number }>();
-    for (let p = 0; p < flags.length; p++) {
-      const flag = flags[p];
-      if (flag === 0) continue;
-      const chunkIdx = tiles[p * 2];
-      const requiredTier = flag >>> 24;
-      const moveIndex = flag & BAIL_MOVE_MASK;
-      const cur = out.get(chunkIdx);
-      if (!cur) {
-        out.set(chunkIdx, { requiredTier, moveIndex });
-      } else {
-        if (requiredTier > cur.requiredTier) cur.requiredTier = requiredTier;
-        if (moveIndex < cur.moveIndex) cur.moveIndex = moveIndex;
+  ): { bails: Map<number, { requiredTier: number; moveIndex: number }>; entries: DeltaEntry[] } {
+    const f32 = new Float32Array(staging.buffer, staging.byteOffset, staging.length);
+    const bails = new Map<number, { requiredTier: number; moveIndex: number }>();
+    const entries: DeltaEntry[] = [];
+    const tileCount = tiles.length / 3;
+    for (let p = 0; p < tileCount; p++) {
+      const pos = tiles[p * 3 + 2];
+      const base = pos * stagingStrideWords;
+      const flag = staging[base + 1];
+      if (flag !== 0) {
+        const chunkIdx = tiles[p * 3];
+        const requiredTier = flag >>> 24;
+        const moveIndex = flag & BAIL_MOVE_MASK;
+        const cur = bails.get(chunkIdx);
+        if (!cur) {
+          bails.set(chunkIdx, { requiredTier, moveIndex });
+        } else {
+          if (requiredTier > cur.requiredTier) cur.requiredTier = requiredTier;
+          if (moveIndex < cur.moveIndex) cur.moveIndex = moveIndex;
+        }
+      }
+      const count = staging[base];
+      for (let k = 0; k < count; k++) {
+        const eb = base + 2 + k * 4;
+        entries.push({
+          col: staging[eb],
+          endpoint: staging[eb + 1],
+          old: f32[eb + 2],
+          new: f32[eb + 3],
+        });
+      }
+    }
+    return { bails, entries };
+  }
+
+  /** Re-lay a staging readback into a new region stride (a
+   * max-tier-raising upgrade rebuilt the buffer mid-slice):
+   * each dispatched region's header + entries are copied to
+   * the new layout, so the slice's entries survive the rebuild
+   * and the gather after the redo fills their `new` values.
+   * Only the current slice's regions (0..tileCount-1) are
+   * carried — other regions hold stale counters from earlier
+   * slices and are reset by the kernel when dispatched. */
+  function relayStaging(old: Uint32Array, oldStride: number, tileCount: number): Uint32Array {
+    const out = new Uint32Array(maxDispatchTiles * stagingStrideWords);
+    for (let p = 0; p < tileCount; p++) {
+      const src = p * oldStride;
+      const dst = p * stagingStrideWords;
+      const count = old[src];
+      out[dst] = count;
+      out[dst + 1] = old[src + 1];
+      for (let k = 0; k < count; k++) {
+        const s = src + 2 + k * 4;
+        const d = dst + 2 + k * 4;
+        out[d] = old[s];
+        out[d + 1] = old[s + 1];
+        out[d + 2] = old[s + 2];
+        out[d + 3] = old[s + 3];
       }
     }
     return out;
   }
+
+  // The last staging readback + its slice's tile count (the
+  // upgrade re-lay's source — set by runSlice after each read).
+  let currentStaging: Uint32Array | null = null;
+  let currentStagingTiles = 0;
 
   /** Upgrade one chunk's tier after a bail (§5.2 step 4): the
    * chunk's global planes still hold the pre-slice state (its
@@ -1137,7 +1505,33 @@ export function createGpuSliceEngine(
     });
     dev.queue.writeBuffer(planesBuf, 0, planesInit);
     dev.queue.writeBuffer(chunkMetaBuf, 0, layout.meta);
-    bindGroup = makeBindGroup(planesBuf);
+    // A max-tier-raising upgrade grows the staging regions
+    // (§6.2): the capacity is 256 × 2×depth at the max tier,
+    // so a chunk climbing above it needs bigger regions. The
+    // buffer is recreated and the current slice's entries are
+    // re-laid into the new stride (the gather after the redo
+    // fills their `new` values); the params carry the new
+    // stride/capacity. Upgrades within the max tier reuse the
+    // buffer unchanged.
+    if (newTier > stagingMaxTier) {
+      const oldStride = stagingStrideWords;
+      stagingMaxTier = newTier;
+      stagingCapacity = stagingCapacityFor(stagingMaxTier);
+      stagingStrideWords = 2 + stagingCapacity * 4;
+      stagingBytes = maxDispatchTiles * stagingStrideWords * 4;
+      checkSize("staging", stagingBytes);
+      const preserved = currentStaging
+        ? relayStaging(currentStaging, oldStride, currentStagingTiles)
+        : new Uint32Array(maxDispatchTiles * stagingStrideWords);
+      stagingBuf.destroy();
+      stagingReadBuf.destroy();
+      makeStagingBuffers();
+      dev.queue.writeBuffer(stagingBuf, 0, preserved);
+      paramsView.setUint32(32, stagingStrideWords, true);
+      paramsView.setUint32(36, stagingCapacity, true);
+    }
+    bindGroup = makeBindGroup(planesBuf, stagingBuf);
+    gatherBindGroup = makeGatherBindGroup(planesBuf, stagingBuf);
   }
 
   /** Re-sort a bailed chunk's bin lists (§5.3): the triggering
@@ -1175,12 +1569,14 @@ export function createGpuSliceEngine(
 
   /** The re-dispatch tile list for one bailed chunk (§5.2 step
    * 4: that chunk only — the slice's non-empty tiles belonging
-   * to it, in the slice's order). */
+   * to it, in the slice's order). The entries keep their
+   * ORIGINAL staging positions (§6.2), so the redo's tiles
+   * land in their original staging regions. */
   function redoTilesFor(slice: PrepassSlice, chunkIdx: number): Uint32Array {
     const list: number[] = [];
     const tiles = sliceTiles[slice.index];
-    for (let k = 0; k < tiles.length; k += 2) {
-      if (tiles[k] === chunkIdx) list.push(tiles[k], tiles[k + 1]);
+    for (let k = 0; k < tiles.length; k += 3) {
+      if (tiles[k] === chunkIdx) list.push(tiles[k], tiles[k + 1], tiles[k + 2]);
     }
     return new Uint32Array(list);
   }
@@ -1189,12 +1585,20 @@ export function createGpuSliceEngine(
     async runSlice(manager: SliceManager, slice: PrepassSlice): Promise<SliceOutcome> {
       if (disposed) throw new Error("GPU slice engine is disposed");
       const bails: SliceBail[] = [];
-      // The initial dispatch: the slice's non-empty tiles.
+      // The initial dispatch: the slice's non-empty tiles, then
+      // the gather (the `new` heights), then the staging
+      // readback — the per-slice host read (§6.2), carrying both
+      // the entries and the bail flags.
       const tiles = sliceTiles[slice.index];
-      dispatchTilesList(tiles);
-      const flags = await readBailFlags(tiles.length / 2);
-      const pending = aggregateBailFlags(flags, tiles);
-      bailCount += pending.size;
+      const tileCount = tiles.length / 3;
+      const window = { min: slice.startMove, max: slice.endMove };
+      dispatchTilesList(tiles, window);
+      dispatchGather(tileCount);
+      let staging = await readStaging();
+      let parsed = parseStaging(staging, tiles);
+      currentStaging = staging;
+      currentStagingTiles = tileCount;
+      const pending = parsed.bails;
       // Bail-and-redo (§5.2): chunks bail one at a time — each
       // bailed chunk is upgraded, re-sorted, and re-dispatched
       // on its own; a chunk that bails again (a later segment
@@ -1203,7 +1607,10 @@ export function createGpuSliceEngine(
       // raises the chunk's tier (tiers cap at 8), so the loop
       // terminates. A bail past the sanity limit refuses with
       // the named `sim_intervals_exceeded` error (§3.4) — never
-      // a silent truncation.
+      // a silent truncation. Each redo is followed by a gather
+      // + readback (the redo's entries need their `new` values,
+      // and the re-read is the next round's bail check); the
+      // final parsed entries are the slice's delta log.
       for (const chunkIdx of [...pending.keys()].sort((a, b) => a - b)) {
         let info = pending.get(chunkIdx)!;
         let rounds = 0;
@@ -1218,26 +1625,32 @@ export function createGpuSliceEngine(
             );
           }
           bails.push({ chunkIdx, requiredTier: info.requiredTier, moveIndex: info.moveIndex });
+          bailCount++;
           await upgradeChunk(manager, chunkIdx, info.requiredTier as ChunkTier);
           resortChunkBins(manager, chunkIdx, info.moveIndex);
           const redoTiles = redoTilesFor(slice, chunkIdx);
-          dispatchTilesList(redoTiles);
-          const redoFlags = await readBailFlags(redoTiles.length / 2);
-          const again = aggregateBailFlags(redoFlags, redoTiles);
-          bailCount += again.size;
-          const next = again.get(chunkIdx);
+          dispatchTilesList(redoTiles, window);
+          dispatchGather(tileCount);
+          staging = await readStaging();
+          parsed = parseStaging(staging, tiles);
+          currentStaging = staging;
+          const next = parsed.bails.get(chunkIdx);
           if (!next) break;
           info = next;
         }
       }
-      // changed/entries are 0 until the Slice 6 staging buffer
-      // lands — the GPU cannot count changed columns yet (a
-      // placeholder, not a measurement).
+      // changed/entries are real now (Slice 6): the staging
+      // entries are the slice's delta log (first write per
+      // (column, endpoint), §6.2), and changed counts the
+      // distinct columns among them (the same definition the
+      // CPU engine uses).
+      const entries = parsed.entries;
       return {
         sliceIndex: slice.index,
         moves: slice.endMove - slice.startMove,
-        changed: 0,
-        entries: 0,
+        changed: new Set(entries.map((e) => e.col)).size,
+        entries: entries.length,
+        deltaEntries: entries,
         bails,
       };
     },
@@ -1261,6 +1674,102 @@ export function createGpuSliceEngine(
     return performance.now() - t0;
   }
 
+  /** Re-simulate one slice on the GPU into a seek grid (§6.5).
+   * The device's planes buffer holds the layout for the FINAL
+   * tiers (bail upgrades re-laid it), and the seek grid is at
+   * the same final tiers (its tiers array IS the log's tier
+   * table) — so the plane offsets agree, and the upload is
+   * per-chunk into the device's offsets: the seek grid's chunk
+   * planes, or the solid-stock planes for a chunk the seek
+   * grid has not allocated (allocateChunk fills solid stock).
+   * The dispatch is the slice's tiles over the move window
+   * [startMove, endMove) — a sub-range of the slice (the seek's
+   * re-simulation is always within one slice); the kernel's
+   * resimMin/resimMax guard applies (and tier-checks) only the
+   * window's segments. No bail is expected: the chunks are
+   * already at their final tier, and every segment's tierReq is
+   * ≤ that tier. A bail here throws — the seek grid's tier
+   * table disagrees with the device's layout, and silently
+   * sweeping at the wrong tier would be a wrong sim. The
+   * staging entries the dispatch records are ignored (the seek
+   * reads the planes, not the log). */
+  async function resimSlice(seekGrid: SimGrid, sliceIndex: number, startMove: number, endMove: number): Promise<void> {
+    if (disposed) throw new Error("GPU slice engine is disposed");
+    const slice = slices[sliceIndex];
+    if (!slice) {
+      throw new Error(`resimSlice: no slice ${sliceIndex} (the pre-pass has ${slices.length})`);
+    }
+    if (!(startMove >= slice.startMove && endMove <= slice.endMove && startMove <= endMove)) {
+      throw new Error(
+        `resimSlice: move window [${startMove}, ${endMove}) is outside slice ${sliceIndex}'s [${slice.startMove}, ${slice.endMove})`,
+      );
+    }
+    if (seekGrid.nx !== grid.nx || seekGrid.ny !== grid.ny || seekGrid.pitchMm !== grid.pitchMm) {
+      throw new Error("resimSlice: the seek grid's dims/pitch differ from the engine's grid");
+    }
+    // Upload: the slice's chunks' planes into the device's
+    // offsets (one writeBuffer per plane — the planes buffer
+    // is large, and only the slice's chunks change).
+    for (const chunkIdx of slice.dispatchChunks) {
+      const deviceOff = layout.offsets[chunkIdx];
+      if (deviceOff === 0xffffffff) {
+        throw new Error(`resimSlice: chunk ${chunkIdx} is not in the device's planes layout`);
+      }
+      const tier = seekGrid.tiers[chunkIdx] as ChunkTier;
+      let seekChunk = seekGrid.chunks[chunkIdx];
+      if (!seekChunk) {
+        const cx = chunkIdx % seekGrid.chunksX;
+        const cy = Math.floor(chunkIdx / seekGrid.chunksX);
+        seekChunk = allocateChunk(seekGrid, cx, cy, tier);
+      }
+      const nPlanes = tierPlanes(tier);
+      if (seekChunk.planes.length !== nPlanes) {
+        throw new Error(
+          `resimSlice: chunk ${chunkIdx} is tier ${seekChunk.tier} in the seek grid but tier ${tier} in the tier table`,
+        );
+      }
+      for (let p = 0; p < nPlanes; p++) {
+        dev.queue.writeBuffer(
+          planesBuf,
+          (deviceOff + p * CHUNK_COLUMNS) * 4,
+          seekChunk.planes[p],
+        );
+      }
+    }
+    dispatchTilesList(sliceTiles[sliceIndex], { min: startMove, max: endMove });
+    // The dispatch's staging entries are ignored — but a bail
+    // is not: read the staging flags back and refuse when the
+    // slice bailed (the tier table disagrees with the device).
+    // No gather is needed: the flags sit in the region headers,
+    // and the entries' `new` values are never read here.
+    const staging = await readStaging();
+    const parsed = parseStaging(staging, sliceTiles[sliceIndex]);
+    if (parsed.bails.size > 0) {
+      const [chunkIdx, info] = [...parsed.bails.entries()][0];
+      throw new Error(
+        `resimSlice: slice ${sliceIndex} bailed on chunk ${chunkIdx} (needs tier ${info.requiredTier}) — ` +
+          "the seek grid's tier table disagrees with the device's layout",
+      );
+    }
+    // Read back: the slice's chunks' planes into the seek grid.
+    const flat = await readPlanes();
+    for (const chunkIdx of slice.dispatchChunks) {
+      const deviceOff = layout.offsets[chunkIdx];
+      const tier = seekGrid.tiers[chunkIdx] as ChunkTier;
+      let seekChunk = seekGrid.chunks[chunkIdx];
+      if (!seekChunk) {
+        const cx = chunkIdx % seekGrid.chunksX;
+        const cy = Math.floor(chunkIdx / seekGrid.chunksX);
+        seekChunk = allocateChunk(seekGrid, cx, cy, tier);
+      }
+      for (let p = 0; p < tierPlanes(tier); p++) {
+        seekChunk.planes[p].set(
+          flat.subarray(deviceOff + p * CHUNK_COLUMNS, deviceOff + (p + 1) * CHUNK_COLUMNS),
+        );
+      }
+    }
+  }
+
   function dispose(): void {
     if (disposed) return;
     disposed = true;
@@ -1268,7 +1777,7 @@ export function createGpuSliceEngine(
       planesBuf, segmentsBuf, chunkMetaBuf, binOffsetsBuf, binIndicesBuf,
       tableOffsetsBuf, tablesBuf, xsOffsetsBuf, xsDataBuf,
       dispatchTilesBuf, paramsBuf,
-      bailFlagsBuf, bailReadBuf,
+      stagingBuf, stagingReadBuf,
     ]) {
       buf.destroy();
     }
@@ -1279,6 +1788,7 @@ export function createGpuSliceEngine(
     dispatches: () => dispatchCount,
     bails: () => bailCount,
     readbackGrid,
+    resimSlice,
     dispose,
   };
 }
@@ -1289,7 +1799,8 @@ export function createGpuSliceEngine(
  * stock). `onProgress(doneSlices, totalSlices)` is called between
  * slices (the caller yields to the page there). The §9.1 fields
  * (sliceOutcomes, finalTiers, deltaLogBytes, gpuMs, readbackMs)
- * are filled; deltaLogBytes is 0 until Slice 6's delta log. */
+ * are filled; deltaLogBytes is the real v2 log size (entries ×
+ * 16 B) and seekData is the v2 delta log (§6) for the scrubber. */
 export async function simulateGpu(
   prep: PreparedSim,
   device?: GPUDevice,
@@ -1328,6 +1839,7 @@ export async function simulateGpu(
       sliceOutcomes: run.sliceOutcomes,
       finalTiers: run.finalTiers,
       deltaLogBytes: run.deltaLogBytes,
+      seekData: buildSeekDataFromManager(prep, prepass, manager),
     };
   } finally {
     handle.dispose();

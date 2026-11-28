@@ -268,12 +268,17 @@ export function gridColumnInterval(
   return [chunk.planes[2 * slot][localCol], chunk.planes[2 * slot + 1][localCol]];
 }
 
-/** Read one plane value at a global column: endpoint is the
- * PLANE index (2×interval + (0 lo, 1 hi), §6.3). An unallocated
- * chunk reads as solid stock (endpoint 0 → 0, endpoint 1 →
- * topMm; any higher endpoint → the empty-slot convention, lo
- * topMm / hi 0). A plane past the chunk's depth reads the same
- * empty convention. */
+/** Read one plane value at a global column: endpoint is the §6.3
+ * endpoint (2×interval + (0 lo, 1 hi)), NOT the plane index.
+ * Tier 0 stores only hi0 (plane 0) — its §6.3 endpoint is 1, and
+ * lo0 is pinned at 0 (the stock bottom); at tier ≥ 1 the endpoint
+ * IS the plane index. An unallocated chunk reads as solid stock
+ * (endpoint 0 → 0, endpoint 1 → topMm; any higher endpoint → the
+ * empty-slot convention, lo topMm / hi 0). A plane past the
+ * chunk's depth reads the same empty convention. (Slice 6: the
+ * first draft treated the endpoint as a plane index, so a Tier 0
+ * entry's `new` read as 0 — the delta log's Tier 0 values were
+ * wrong and nothing consumed them yet.) */
 export function gridEndpointValue(grid: SimGrid, gridCol: number, endpoint: number): number {
   const i = gridCol % grid.nx;
   const j = (gridCol / grid.nx) | 0;
@@ -284,9 +289,66 @@ export function gridEndpointValue(grid: SimGrid, gridCol: number, endpoint: numb
     if (endpoint === 1) return grid.topMm;
     return endpoint % 2 === 0 ? grid.topMm : 0;
   }
+  if (chunk.tier === 0) {
+    if (endpoint === 0) return 0;
+    if (endpoint === 1) return chunk.planes[0][localCol];
+    return endpoint % 2 === 0 ? grid.topMm : 0;
+  }
   const plane = chunk.planes[endpoint];
   if (!plane) return endpoint % 2 === 0 ? grid.topMm : 0;
   return plane[localCol];
+}
+
+/** Write one endpoint value at a global column (the seek's
+ * apply/revert, §6.5): the §6.3 endpoint, tier-aware as in
+ * gridEndpointValue. An unallocated chunk is allocated first at
+ * the grid's tier for it (the seek grid's tiers ARE the log's
+ * final tier table, §6.4 — so a chunk is always built at its
+ * final tier, and extra slots start empty, value-preserving).
+ * Writing lo0 on a Tier 0 chunk is a no-op when the value is 0
+ * (the pinned bottom); any other value, or an endpoint past the
+ * chunk's planes, throws — the entry is inconsistent with the
+ * tier table. */
+export function setGridEndpointValue(grid: SimGrid, gridCol: number, endpoint: number, value: number): void {
+  const i = gridCol % grid.nx;
+  const j = (gridCol / grid.nx) | 0;
+  const { cx, cy, localCol } = chunkOfColumn(grid, i, j);
+  const idx = chunkIndex(grid, cx, cy);
+  let chunk = grid.chunks[idx];
+  if (!chunk) {
+    chunk = allocateChunk(grid, cx, cy, grid.tiers[idx] as ChunkTier);
+  }
+  if (chunk.tier === 0) {
+    if (endpoint === 0) {
+      if (value !== 0) {
+        throw new Error(`setGridEndpointValue: Tier 0 chunk ${idx} lo0 is pinned at 0, cannot set ${value}`);
+      }
+      return;
+    }
+    if (endpoint === 1) {
+      chunk.planes[0][localCol] = value;
+      return;
+    }
+    throw new Error(`setGridEndpointValue: Tier 0 chunk ${idx} has no endpoint ${endpoint}`);
+  }
+  const plane = chunk.planes[endpoint];
+  if (!plane) {
+    throw new Error(`setGridEndpointValue: chunk ${idx} (tier ${chunk.tier}) has no endpoint ${endpoint}`);
+  }
+  plane[localCol] = value;
+}
+
+/** Deep copy of a grid (planes + tiers) — the seek LRU's
+ * snapshots (§6.5): a materialised grid is cloned out of the
+ * cache, so the caller can mutate it while the snapshot stays. */
+export function cloneSimGrid(grid: SimGrid): SimGrid {
+  return {
+    ...grid,
+    chunks: grid.chunks.map((c) =>
+      c ? { tier: c.tier, depth: c.depth, planes: c.planes.map((p) => p.slice()) } : null,
+    ),
+    tiers: new Uint8Array(grid.tiers),
+  };
 }
 
 /** The topmost live interval's hi at a grid column — the column's

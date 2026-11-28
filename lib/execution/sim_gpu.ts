@@ -587,14 +587,15 @@ export type GpuSimResult = {
   /** V4.20 §9.1 (v2 path only; the v1 oracle leaves these
    * undefined): the GPU dispatch wall (ms, excluding readback),
    * the readback wall (ms, copy + mapAsync), the per-slice
-   * outcomes, the final tier per chunk, and the delta-log bytes
-   * (0 until the v2 delta log lands in Slice 6 — the v2 engine
-   * cannot count changed columns yet). */
+   * outcomes, the final tier per chunk, the real delta-log
+   * bytes (entries × 16 B, §6.3), and the v2 delta log for the
+   * scrubber (Slice 6). */
   gpuMs?: number;
   readbackMs?: number;
   sliceOutcomes?: import("./sim_slices.ts").SliceOutcome[];
   finalTiers?: Record<string, number>;
   deltaLogBytes?: number;
+  seekData?: import("./sim_seek.ts").SeekData;
 };
 
 /** Request a WebGPU device, or throw a named error explaining why

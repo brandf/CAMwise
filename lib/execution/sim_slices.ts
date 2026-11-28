@@ -51,10 +51,20 @@ export interface SliceBail {
 export interface SliceOutcome {
   sliceIndex: number;
   moves: number;
-  /** Columns whose intervals changed in the slice. */
+  /** Distinct columns whose intervals changed in the slice
+   * (computed from the entries — the same definition for both
+   * engines; the CPU engine's loweredWrites counts per-segment
+   * writes, which is a different number and stays in the oracle
+   * stats, not here). */
   changed: number;
   /** Delta-log entries recorded for the slice. */
   entries: number;
+  /** The entries themselves, when the engine gathered them
+   * (the GPU engine, Slice 6 — its `new` heights come from the
+   * gather kernel, because the host grid is stale for GPU runs;
+   * the CPU engine leaves this absent and finishSlice gathers
+   * from the recorder against the live host grid). */
+  deltaEntries?: DeltaEntry[];
   /** Bails resolved during the slice (empty for the CPU engine,
    * which never bails — §5.4). Each entry is one chunk's
    * upgrade: the tier it needed and the move that triggered it. */
@@ -122,13 +132,17 @@ export function createCpuSliceEngine(): SliceEngine {
     runSlice(manager: SliceManager, slice: PrepassSlice): SliceOutcome {
       const { grid, prep, recorder } = manager;
       beginIntervalSlice(recorder, slice.index);
-      const stats = simulateRangeIntervals(
+      simulateRangeIntervals(
         grid, prep.flat, prep.tools, slice.startMove, slice.endMove, recorder,
       );
+      // changed = distinct columns with an entry (the same
+      // definition the GPU engine uses — Slice 6; the oracle's
+      // loweredWrites counts per-segment writes and stays in the
+      // oracle stats, not here).
       return {
         sliceIndex: slice.index,
         moves: slice.endMove - slice.startMove,
-        changed: stats.loweredWrites,
+        changed: new Set(recorder.cols).size,
         entries: recorder.cols.length,
         bails: [],
       };
@@ -161,25 +175,38 @@ export async function stepSliceAsync(manager: SliceManager): Promise<SliceOutcom
   return finishSlice(manager, outcome);
 }
 
-/** Shared post-slice work: delta-entry gathering. Bails in the
- * outcome are the engine's resolved record (§5.2 — the GPU
- * engine upgrades and re-dispatches inside runSlice, so the
- * slice is fully applied by the time the outcome returns; a
- * bail here is not a failure). Checkpoints are written only
- * after a successful sweep, so a bail never leaves a stale
- * checkpoint. */
+/** Shared post-slice work: delta-entry gathering. A GPU outcome
+ * carries its entries (gathered on the device, §6.2 — the host
+ * grid is stale for GPU runs, so the `new` heights must come
+ * from the gather kernel, not from a host grid read); a CPU
+ * outcome is gathered here from the recorder against the live
+ * host grid. Bails in the outcome are the engine's resolved
+ * record (§5.2 — the GPU engine upgrades and re-dispatches
+ * inside runSlice, so the slice is fully applied by the time
+ * the outcome returns; a bail here is not a failure).
+ * Checkpoints are written only after a successful sweep, so a
+ * bail never leaves a stale checkpoint. */
 function finishSlice(manager: SliceManager, outcome: SliceOutcome): SliceOutcome {
   const { recorder, grid } = manager;
-  const entries: DeltaEntry[] = [];
-  for (let k = 0; k < recorder.cols.length; k++) {
-    entries.push({
-      col: recorder.cols[k],
-      endpoint: recorder.endpoints[k],
-      old: recorder.olds[k],
-      new: gridEndpointValue(grid, recorder.cols[k], recorder.endpoints[k]),
-    });
+  if (outcome.deltaEntries) {
+    if (outcome.deltaEntries.length !== outcome.entries) {
+      throw new Error(
+        `slice ${outcome.sliceIndex}: the engine reported ${outcome.entries} entries but returned ${outcome.deltaEntries.length}`,
+      );
+    }
+    manager.deltaEntries.push(outcome.deltaEntries);
+  } else {
+    const entries: DeltaEntry[] = [];
+    for (let k = 0; k < recorder.cols.length; k++) {
+      entries.push({
+        col: recorder.cols[k],
+        endpoint: recorder.endpoints[k],
+        old: recorder.olds[k],
+        new: gridEndpointValue(grid, recorder.cols[k], recorder.endpoints[k]),
+      });
+    }
+    manager.deltaEntries.push(entries);
   }
-  manager.deltaEntries.push(entries);
   manager.sliceOutcomes.push(outcome);
   manager.nextSlice++;
   return outcome;
