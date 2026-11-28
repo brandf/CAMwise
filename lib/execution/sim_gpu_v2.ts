@@ -938,6 +938,29 @@ export interface GpuSliceEngineHandle {
   /** Copy the planes buffer back into the pre-pass grid (§8.2
    * readback). Returns the readback wall time in ms. */
   readbackGrid: () => Promise<number>;
+  /** The sim's live GPU buffers for the ray-caster (§15.2 —
+   * zero-copy: the ray-caster reads the engine's own planes +
+   * chunkMeta buffers, never an upload or a copy). The planes
+   * buffer is recreated on a bail upgrade, so this returns the
+   * CURRENT buffers at call time — call it after the sim
+   * completes (the final state), not mid-sim, and do not destroy
+   * the returned buffers (the engine owns them; dispose() does).
+   * chunkAlloc is NOT here: the engine never reads an unallocated
+   * chunk, so it holds no allocation signal — the caller builds
+   * it from the manager's grid (chunkAllocArray, sim_raycast.ts).
+   * The grid geometry is the pre-pass grid's. */
+  simBuffers: () => {
+    planes: GPUBuffer;
+    chunkMeta: GPUBuffer;
+    chunksX: number;
+    chunksY: number;
+    nx: number;
+    ny: number;
+    pitchMm: number;
+    x0: number;
+    y0: number;
+    topMm: number;
+  };
   /** Re-simulate one slice on the GPU into a SEEK grid (§6.5 —
    * the GPU resimulator for seekToAsync): upload the seek
    * grid's planes for the slice's chunks, dispatch the slice's
@@ -1921,6 +1944,18 @@ export function createGpuSliceEngine(
     waveTileLimit,
     readbackGrid,
     resimSlice,
+    simBuffers: () => ({
+      planes: planesBuf,
+      chunkMeta: chunkMetaBuf,
+      chunksX: grid.chunksX,
+      chunksY: grid.chunksY,
+      nx: grid.nx,
+      ny: grid.ny,
+      pitchMm: grid.pitchMm,
+      x0: grid.x0,
+      y0: grid.y0,
+      topMm: grid.topMm,
+    }),
     dispose,
   };
 }
