@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // execution/sim.ts — re-homed from ts/sim.ts in V4.10, no logic change.
-// This copy carries the B1 top-alignment rule (stockTopMm).
+// This copy carries the B16 bottom-alignment rule (stockTopMm is the BOARD top, not the part top).
 // V3.4 cut-simulation engine — dexel stock + CPU backend
 // (V3_SCOPE.md §5.2, §5.4).
 //
@@ -82,22 +82,27 @@ export type StockSpec = {
  * checked against the same stock).
  *
  * Sheet XY comes from suggested_material (the sheet the parts were
- * laid out on); the stock TOP is the board thickness (B1,
- * top-aligned Z): the given material's thickness, else the
- * suggested thickness, else the tallest part's z_top. The whole
- * pipeline (generator, view, VCarve flow) assumes the stock top
- * IS the part top: the toolpaths cut from stockTop down, and a
- * rapid at clearance (stockTop + 5) assumes nothing stands above
- * stockTop. Simming against the part top instead would show every
- * pocket starting under uncut stock the toolpaths never address —
- * that was the B1 defect. */
+ * laid out on); the stock TOP is the board thickness (B16,
+ * bottom-aligned Z): the given material's thickness, else the
+ * suggested thickness, else the tallest part's z_top. The stock
+ * top is the BOARD top, not the part top — parts sit on the stock
+ * bottom (Z=0) with their own tops at their own z_top, and stock
+ * thicker than a part is faced off by that part's FACING layer
+ * before any other cut. The toolpaths cut from the part top down
+ * (facing from stockTop down to the part top), and a rapid at
+ * clearance (stockTop + 5) assumes nothing stands above stockTop.
+ * Simming against the part top instead would show every pocket
+ * starting under uncut stock the toolpaths never address —
+ * that was the B1 defect (top-alignment put the part top at the
+ * stock top and left a skin under the part). */
 export type GeomBounds = { x_min: number; x_max: number; y_min: number; y_max: number };
 
 /** Stock spec from a job. The stock is the suggested sheet
- * (x_mm x y_mm), and its top is the board thickness (B1): the
+ * (x_mm x y_mm), and its top is the board thickness (B16): the
  * given material's thickness, else the suggested thickness, else
- * the tallest part's z_top. The whole pipeline assumes stock top
- * = part top (top-aligned).
+ * the tallest part's z_top. The stock top is the BOARD top, not
+ * the part top — parts are bottom-aligned, their tops at their
+ * own z_top.
  * Placement: anchored at (0,0) when the geometry fits inside the
  * (0,0)-anchored sheet (the container case: parts laid out at
  * (21.35,21.35) on a 160x90 sheet). When the geometry extends outside
@@ -132,7 +137,7 @@ export function stockSpecFromJob(job: Record<string, unknown>, geomBounds?: Geom
     if (typeof sug.y === "number" && Number.isFinite(sug.y) && sug.y > 0) yMm = sug.y;
     if (typeof sug.thickness === "number" && Number.isFinite(sug.thickness)) sugThick = sug.thickness;
   }
-  // B1: the stock top is the board thickness. The max() guard keeps
+  // B16: the stock top is the board thickness. The max() guard keeps
   // an inconsistent job (material thinner than its tallest part —
   // the planner refuses it) on the old behaviour.
   const topMm = matThick !== null ? Math.max(matThick, maxZ)

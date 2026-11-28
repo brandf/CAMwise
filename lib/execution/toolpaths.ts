@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // execution/toolpaths.ts — re-homed from ts/toolpaths.ts in V4.10, no logic change.
-// This copy carries the B1 top-alignment rule (stockTopMm). The generator provenance string "ts/toolpaths.ts" is intentionally unchanged (byte-identical job output).
+// This copy carries the B16 bottom-alignment rule + per-part facing (stockTopMm is the BOARD top). The generator provenance string "ts/toolpaths.ts" is intentionally unchanged (byte-identical job output).
 // V3.1 TypeScript toolpath generator (Bun-runnable).
 //
 // Reads ONLY job-dir files: job.json (layers, chosen plan, cut_order,
@@ -36,16 +36,23 @@
 // Z-only feed moves use the entry's plunge_mm_s; XY feed moves and
 // arcs use feed_mm_s; the post-processor (V3.2+) owns that mapping.
 //
-// Z model: Z=0 at the bottom of stock. Parts are TOP-ALIGNED (B1):
-// every part's top sits at the stock top (stockTop — the given
-// material's thickness, else the suggested thickness, else the
-// tallest part's z_top), so a part's top in job coords is stockTop
-// and its bottom is stockTop - z_top. Layer start_depth/cut_depth
-// are depths below the part top, so cut-bottom Z = stockTop -
-// start_depth - cut_depth (= floor_z for pockets when present,
-// shifted into the same frame). clearance_z = stockTop + 5.0 mm (no
-// clearance plane exists in the config — only pin_clearance_mm —
-// so the generator defines and records this value).
+// Z model: Z=0 at the bottom of stock. Parts are BOTTOM-ALIGNED
+// (B16 — the B1 top-alignment was a regression): a part's top in
+// job coords is its own z_top and its bottom is 0 (the stock
+// bottom), so a part's top is NOT the stock top. The stock top
+// (stockTop — the given material's thickness, else the suggested
+// thickness, else the tallest part's z_top) is the top of the
+// BOARD, and stock thicker than a part is faced off by a FACING
+// operation (a pocket over the part's outer outline, from the
+// stock top down to the part top) before any other cut of that
+// part. Layer start_depth/cut_depth are depths below the part
+// top, so cut-bottom Z = part top (z_top) - start_depth -
+// cut_depth (= floor_z for pockets when present, an absolute Z
+// in the part frame). A facing layer's cut-bottom Z is the part
+// top and its cut top is the stock top. clearance_z = stockTop +
+// 5.0 mm (no clearance plane exists in the config — only
+// pin_clearance_mm — so the generator defines and records this
+// value).
 //
 // Cut order: the plan's layers list IS machining order — the
 // planner's order_entries is a dependency-aware topological sort
@@ -192,11 +199,37 @@ function reverseContour(segs: Seg[]): Seg[] {
 }
 // The point on a loop farthest from its centroid: a convex extreme
 // point, safe to approach from outside the part.
-function farthestPoint(segs: Seg[]): { p: Pt; c: Pt } {
+//
+// Deterministic epsilon tie-break (V4.10 motion determinism): on a
+// (near-)circular loop every sampled point is (nearly) equidistant
+// from the centroid, so a strict argmax over the distances is a
+// noise-argmax — the cross-kernel 1e-7 centre noise (the P02
+// profile's DXF centre is written 108.0500001, not 108.05) flips
+// the pick between engines (235° on main, 65° in the v4 library),
+// moving the container motion by ~1 s. The tie band is one part
+// per million of the loop's own radius: eps = 1e-6 * max(R, 1 mm),
+// where R is the largest centroid distance. That exceeds the noise
+// the band must swallow (a 1e-7 centre shift moves any distance by
+// at most ~2e-7 mm, so the band clears it by >= 5x at every scale)
+// while staying below the 1e-3 mm output rounding at every profile
+// size in this project (R <= ~500 mm gives eps <= 5e-4 mm). Within
+// the band the pick is the first point in the loop's own traversal
+// order — the order the generator already uses everywhere, so no new
+// geometric preference is invented, and the pick cannot move under
+// a centre perturbation, which leaves the traversal order (a
+// combinatorial property of the loop) untouched. The entry-point
+// logic itself is unchanged: this only decides among points the
+// strict argmax could not distinguish from the farthest.
+export function farthestPoint(segs: Seg[]): { p: Pt; c: Pt } {
   const pts = loopPoints({ segs });
   const c = { x: pts.reduce((a, p) => a + p.x, 0) / pts.length, y: pts.reduce((a, p) => a + p.y, 0) / pts.length };
-  let best = pts[0], bd = -1;
-  for (const p of pts) { const d = dist(p, c); if (d > bd) { bd = d; best = p; } }
+  const ds = pts.map((p) => dist(p, c));
+  const R = Math.max(...ds);
+  const eps = 1e-6 * Math.max(R, 1);
+  let best = pts[0];
+  for (let i = 0; i < pts.length; i++) {
+    if (ds[i] >= R - eps) { best = pts[i]; break; }
+  }
   return { p: best, c };
 }
 
@@ -358,8 +391,8 @@ type JobTool = { id: string; kind: string; dia_mm: number; feed_mm_s: number; pl
 type PlanLayer = { operation: string; kind: string; layer: string; tool_id: string; allowance_mm: number; tabs: { count: number; length_mm: number; thickness_mm: number } | null };
 type JobLayer = { layer: string; operation: string; part: string; start_depth: number; cut_depth: number; floor_z?: number | null; centres?: [number, number][]; diameter?: number; est?: Record<string, number>; depends_on?: string | null };
 // z_top is the part's own height (from job.json); top_z is the
-// part's top in job coords — stockTop for every part (top-aligned,
-// B1), so the part's bottom is top_z - z_top.
+// part's top in job coords — its own z_top (bottom-aligned, B16),
+// so the part's bottom is 0, the stock bottom.
 type JobPart = { name: string; z_top: number; top_z: number };
 
 function num(v: unknown, name: string): number {
@@ -371,15 +404,18 @@ function str(v: unknown, name: string): string {
   return v;
 }
 
-// The stock top in job coords (B1, top-aligned Z): the board the
-// job was planned for — the given material's thickness, else the
-// suggested thickness, else the tallest part's z_top. The max()
-// guard keeps an inconsistent job (material thinner than its
-// tallest part — the planner refuses it, so a planned job cannot
-// carry one) on the old behaviour instead of producing geometry
-// below the stock bottom. The same rule lives in ts/gcode.ts,
-// ts/posts/common.ts (as the caller's value), ts/sim.ts,
-// ts/view3d/model.ts, and ts/validate_job.ts — they must agree,
+// The stock top in job coords (B16, bottom-aligned Z): the board
+// the job was planned for — the given material's thickness, else the
+// suggested thickness, else the tallest part's z_top. The
+// stock top is the BOARD top, not the part top (parts are
+// bottom-aligned; stock thicker than a part is faced off by that
+// part's FACING layer). The max() guard keeps an inconsistent job
+// (material thinner than its tallest part — the planner refuses
+// it, so a planned job cannot carry one) on the old behaviour
+// instead of producing geometry below the stock bottom. The same
+// rule lives in lib/execution/gcode.ts,
+// lib/execution/posts/common.ts (as the caller's value), lib/execution/sim.ts,
+// lib/execution/moves.ts, and lib/execution/validate_job.ts — they must agree,
 // because the generator, the post, the sim, the view, and the
 // validator all convert through this one number.
 function stockTopMm(job: Record<string, unknown>, parts: { z_top: number }[]): number {
@@ -443,8 +479,8 @@ function buildDrill(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPa
     const pitch = tool.stepdown_mm;
     const depth = zTop - zBot;
     // Rapid-down: helix only the cut depth, starting on the pocket
-    // floor (zFloor); otherwise helix the full depth from the stock
-    // top, as before. The floor is the bore's start plane:
+    // floor (zFloor); otherwise helix the full depth from the part
+    // top. The floor is the bore's start plane:
     // zFloor = zTop - start_depth.
     const zFloor = zTop - layer.start_depth;
     const helixTop = rapidDown ? zFloor : zTop;
@@ -569,7 +605,7 @@ type PocketGeom = {
 };
 // Group a layer's loops into outer loops (even nesting depth) with
 // their islands (odd depth), by containment.
-function pocketGeometry(loops: Loop[]): PocketGeom {
+export function pocketGeometry(loops: Loop[]): PocketGeom {
   const pts = loops.map((l) => loopPoints(l));
   const depths = nestingDepth(loops, pts);
   const skipped: PocketGeom["skipped"] = [];
@@ -679,11 +715,69 @@ function fillNarrowSlots(loop: Loop, minWidth: number): { loop: Loop; ledges: { 
   };
   return { loop: { layer: loop.layer, segs: mergeCollinear(segs), closed: loop.closed }, ledges };
 }
+// Segment-to-segment distance (0 when the segments touch or cross).
+// segsCross in offset.ts is a strict proper-crossing test, so the
+// endpoint distances below cover touching and collinear overlap.
+function segSegDist(a1: Pt, a2: Pt, b1: Pt, b2: Pt): number {
+  const cross = (p: Pt, q: Pt, r: Pt) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+  const d1 = cross(b1, b2, a1), d2 = cross(b1, b2, a2), d3 = cross(a1, a2, b1), d4 = cross(a1, a2, b2);
+  if (((d1 > 0) !== (d2 > 0)) && ((d3 > 0) !== (d4 > 0))) return 0;
+  return Math.min(distToSeg(a1, b1, b2), distToSeg(a2, b1, b2), distToSeg(b1, a1, a2), distToSeg(b2, a1, a2));
+}
+
+// Minimum distance from a centre path (a closed ring or an open run
+// of segments) to an island's boundary; 0 if any path vertex lies
+// inside an island. Arcs are chorded at 2 deg (sagitta < 0.001 mm
+// at the radii here). A bounding-box pre-filter keeps the common
+// far-apart case O(1): if the boxes are further than wallOff apart
+// the gap is clear.
+function ringIslandGap(segs: Seg[], islands: PocketGeom["outers"][number]["islands"], wallOff: number): number {
+  // Chord points along every segment; the last segment keeps its end
+  // point, so consecutive pairs cover every edge (and the closing
+  // edge of a closed loop, whose last end is the first start).
+  const pathPts = (ss: Seg[]): Pt[] => {
+    const pts: Pt[] = [];
+    ss.forEach((s, i) => {
+      const sp = segPoints(s, 2);
+      pts.push(...(i === ss.length - 1 ? sp : sp.slice(0, -1)));
+    });
+    return pts;
+  };
+  const ringPts = pathPts(segs);
+  let md = Infinity;
+  for (const isl of islands) {
+    const islPts = pathPts(isl.loop.segs);
+    const rb = { x0: Math.min(...ringPts.map((p) => p.x)), y0: Math.min(...ringPts.map((p) => p.y)), x1: Math.max(...ringPts.map((p) => p.x)), y1: Math.max(...ringPts.map((p) => p.y)) };
+    const ib = { x0: Math.min(...islPts.map((p) => p.x)), y0: Math.min(...islPts.map((p) => p.y)), x1: Math.max(...islPts.map((p) => p.x)), y1: Math.max(...islPts.map((p) => p.y)) };
+    const dx = Math.max(rb.x0 - ib.x1, ib.x0 - rb.x1, 0), dy = Math.max(rb.y0 - ib.y1, ib.y0 - rb.y1, 0);
+    if (Math.hypot(dx, dy) >= wallOff - 0.01) continue;
+    for (const p of ringPts) if (pointInLoop(p, islPts)) return 0;
+    for (let i = 0; i + 1 < ringPts.length; i++)
+      for (let j = 0; j + 1 < islPts.length; j++)
+        md = Math.min(md, segSegDist(ringPts[i], ringPts[i + 1], islPts[j], islPts[j + 1]));
+  }
+  return md;
+}
+
 // Rings for one outer loop at a given wall offset (toolR + allowance):
 // successive inward offsets at stepover spacing until the offset
-// vanishes or comes too close to an island.
-function pocketRings(outer: PocketGeom["outers"][number], wallOff: number, stepover: number, toolR: number): { rings: Seg[][]; firstFailedD: number | null; filled: boolean; ledges: { x0: number; y0: number; x1: number; y1: number }[] } {
-  const rings: Seg[][] = [];
+// vanishes. A ring is returned whole only when its centre path stays
+// at least wallOff from every island (exact segment distance — the
+// old sampled-point check accepted rectangular rings whose corners
+// were far from an island while an edge ran straight through it:
+// Kookabus P03 D6.00 in -Z, 18,932 gouge columns, worst 6 mm, B17).
+// A ring that fails the exact test is NOT dropped — it is clipped
+// into the runs that stay clear of the islands (see clipRing), so
+// the interior keeps being cleared as the rings shrink: stopping at
+// the first failed ring leaves the whole interior inside it uncut
+// (the naive segment-check fix: gouge 18,932 -> 771, but 1,075
+// probes above floor). Rings continue until the offset vanishes;
+// a ring with no clear run at all contributes no item and the next
+// (smaller) ring may still have one.
+type PocketRing = { k: number; segs: Seg[] | null; runs: Seg[][] };
+export function pocketRings(outer: PocketGeom["outers"][number], wallOff: number, stepover: number, toolR: number): { rings: PocketRing[]; firstFailedD: number | null; filled: boolean; ledges: { x0: number; y0: number; x1: number; y1: number }[]; droppedRuns: string[] } {
+  const rings: PocketRing[] = [];
+  const droppedRuns: string[] = [];
   let firstFailedD: number | null = null;
   // Narrow notches are filled first (see fillNarrowSlots): without
   // it the ring offsets pinch off at the bridge between facing
@@ -691,54 +785,47 @@ function pocketRings(outer: PocketGeom["outers"][number], wallOff: number, stepo
   const { loop: filledLoop, ledges } = fillNarrowSlots(outer.loop, 2 * toolR);
   const filled = filledLoop.segs.length !== outer.loop.segs.length;
   const loop = filledLoop;
+  const islandKeep = (p: Pt): boolean =>
+    outer.islands.every((isl) => !pointInLoop(p, isl.pts) && distToLoopExact(p, isl.loop) >= wallOff - 0.01);
   for (let k = 0; ; k++) {
     const d = -(wallOff + k * stepover);
     const off = offsetLoop(loop, d);
     if (!off) { firstFailedD = d; break; }
-    const fp = loopPoints({ segs: off });
-    let ok = true;
-    for (const isl of outer.islands) {
-      for (let s = 0; s < fp.length; s += Math.max(1, Math.floor(fp.length / 48))) {
-        if (distToLoop(fp[s], isl.pts) < wallOff - 0.01) { ok = false; break; }
+    if (!outer.islands.length || ringIslandGap(off, outer.islands, wallOff) >= wallOff - 0.01) {
+      rings.push({ k, segs: off, runs: [] });
+    } else {
+      // Clip to the island-clear runs. A 1 mm sample step catches
+      // any island crossing >= 1 mm wide; each run is then verified
+      // against the exact gap, and a run that still violates is
+      // re-clipped at 0.25 mm. A run that fails even then is dropped
+      // and recorded (never silently) — it can only be a sub-0.25 mm
+      // island sliver the tool cannot resolve.
+      let runs = clipRing(off, islandKeep, 1);
+      const verified: Seg[][] = [];
+      for (const run of runs) {
+        if (ringIslandGap(run, outer.islands, wallOff) >= wallOff - 0.01) { verified.push(run); continue; }
+        const finer = clipRing(run, islandKeep, 0.25);
+        for (const r2 of finer) {
+          if (ringIslandGap(r2, outer.islands, wallOff) >= wallOff - 0.01) verified.push(r2);
+          else droppedRuns.push(`ring k=${k} run near island dropped after 0.25 mm re-clip (gap below ${(wallOff - 0.01).toFixed(3)} mm)`);
+        }
       }
-      if (!ok) break;
+      if (verified.length) rings.push({ k, segs: null, runs: verified });
     }
-    if (!ok) { firstFailedD = d; break; }
-    rings.push(off);
     if (k > 200) { firstFailedD = d; break; }
   }
-  return { rings, firstFailedD, filled, ledges };
+  return { rings, firstFailedD, filled, ledges, droppedRuns };
 }
 
-// Split a ring into the runs that lie inside the pocket's region
-// (the original notched loop). A ring computed on the filled loop
-// (see fillNarrowSlots) crosses a filled notch — a ledge belonging
-// to another pocket (Kookabus: the D18.80 pocket's 1.6 mm slots are
-// the D13.80 pocket, floor 8, while the D18.80 cuts to 3). Traversing
-// the ring whole over-cuts the ledge by 5 mm. Sample the ring finely
-// and keep only the inside runs, as polylines; the caller lifts
-// between runs so the tool never drags across a ledge at depth.
-// A ring fully inside its region is returned unchanged (arcs
-// preserved) — clipping only kicks in where a notch was filled.
-// A sample is kept only if it is inside the region AND its tool disc
-// does not overlap any ledge (dist from the sample to each ledge
-// rect >= toolR). The disc test is against the ledges, not against
-// the region's boundary: a ring segment near a slot wall over-cuts
-// only same-floor pocket material in the direction along the wall,
-// and the region-boundary test (distToLoop >= toolR) drops it —
-// the Kookabus bridge between the two slots (a 12 x 1.6 mm strip of
-// D18.80 floor) is reachable only by a run whose disc sits 0.9 mm
-// from the slot walls, and the old test left it uncut. The outer
-// walls need no test here: the rings are offset from the filled loop
-// by toolR by construction, so they already sit toolR from them.
-function ringRuns(ring: Seg[], regionPts: Pt[], ledges: { x0: number; y0: number; x1: number; y1: number }[], stepMm: number, toolR: number): Seg[][] {
-  const distToRect = (p: Pt, r: { x0: number; y0: number; x1: number; y1: number }): number => {
-    const dx = Math.max(r.x0 - p.x, 0, p.x - r.x1);
-    const dy = Math.max(r.y0 - p.y, 0, p.y - r.y1);
-    return Math.hypot(dx, dy);
-  };
-  const keep = (p: Pt): boolean =>
-    pointInLoop(p, regionPts) && ledges.every((r) => distToRect(p, r) >= toolR - 0.01);
+// Split a ring (or an open run) into the runs whose samples satisfy
+// keep. Dense-sampled, with bisection to the entry/exit crossings
+// (see the Kookabus bridge note inside). A run fully inside its
+// region is returned unchanged (arcs preserved) — clipping only
+// kicks in where the keep test fails. The wrap-merge at the end
+// applies only to a CLOSED input ring: for an open run the first
+// and last runs are not connected through the start point.
+function clipRing(ring: Seg[], keep: (p: Pt) => boolean, stepMm: number): Seg[][] {
+  const closed = ring.length > 0 && dist(segEnd(ring[ring.length - 1]), segStart(ring[0])) < 1e-9;
   const dense: Pt[] = [];
   for (const s of ring) {
     if (s.kind === "line") {
@@ -753,6 +840,10 @@ function ringRuns(ring: Seg[], regionPts: Pt[], ledges: { x0: number; y0: number
       dense.push(...sp.slice(0, -1));
     }
   }
+  // The loop above drops each segment's end point (the next segment's
+  // start is the same point) — for an open run the final end point
+  // has no next segment, so append it.
+  if (!closed && ring.length) dense.push(segEnd(ring[ring.length - 1]));
   const runs: Pt[][] = [];
   let run: Pt[] = [];
   const flush = () => { if (run.length >= 2) runs.push(run); run = []; };
@@ -787,7 +878,7 @@ function ringRuns(ring: Seg[], regionPts: Pt[], ledges: { x0: number; y0: number
   }
   flush();
   // The ring is closed: a run split by the start point wraps around.
-  if (runs.length > 1 && dense.length > 0 && keep(dense[0]) && keep(dense[dense.length - 1])) {
+  if (closed && runs.length > 1 && dense.length > 0 && keep(dense[0]) && keep(dense[dense.length - 1])) {
     const first = runs.shift()!;
     const last = runs.pop()!;
     runs.push([...last, ...first]);
@@ -800,13 +891,26 @@ function ringRuns(ring: Seg[], regionPts: Pt[], ledges: { x0: number; y0: number
   });
 }
 
-function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart, clearanceZ: number, loops: Loop[]): ToolpathEntry[] {
-  const zTop = part.top_z - layer.start_depth;
-  // floor_z arrives in the classifier's frame (part z_top-based);
-  // shift it into the top-aligned frame by the part's lift.
-  const zBot = layer.floor_z != null
-    ? layer.floor_z + (part.top_z - part.z_top)
-    : part.top_z - layer.start_depth - layer.cut_depth;
+function ringRuns(ring: Seg[], regionPts: Pt[], ledges: { x0: number; y0: number; x1: number; y1: number }[], stepMm: number, toolR: number): Seg[][] {
+  const distToRect = (p: Pt, r: { x0: number; y0: number; x1: number; y1: number }): number => {
+    const dx = Math.max(r.x0 - p.x, 0, p.x - r.x1);
+    const dy = Math.max(r.y0 - p.y, 0, p.y - r.y1);
+    return Math.hypot(dx, dy);
+  };
+  const keep = (p: Pt): boolean =>
+    pointInLoop(p, regionPts) && ledges.every((r) => distToRect(p, r) >= toolR - 0.01);
+  return clipRing(ring, keep, stepMm);
+}
+
+function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart, clearanceZ: number, loops: Loop[], zOverride?: { zTop: number; zBot: number }): ToolpathEntry[] {
+  const zTop = zOverride?.zTop ?? part.top_z - layer.start_depth;
+  // floor_z is an absolute Z in the part frame (part bottom = 0),
+  // which IS the job frame under bottom-alignment (B16) — no
+  // shift. (Under B1's top-alignment the frame was lifted by
+  // part.top_z - part.z_top; that shift is gone.)
+  const zBot = zOverride?.zBot ?? (layer.floor_z != null
+    ? layer.floor_z
+    : part.top_z - layer.start_depth - layer.cut_depth);
   const toolR = tool.dia_mm / 2;
   const stepover = tool.stepover_mm > 0 ? tool.stepover_mm : tool.dia_mm * 0.4;
   const allowance = plan.allowance_mm > 0 ? plan.allowance_mm : 0;
@@ -833,7 +937,12 @@ function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
   const ringSets = geom.outers.map((o) => {
     const rough = pocketRings(o, toolR + allowance, stepover, toolR);
     const runs: Seg[][] = [];
-    if (rough.filled) for (const ring of rough.rings) runs.push(...ringRuns(ring, o.pts, rough.ledges, 2, toolR));
+    if (rough.filled) {
+      for (const item of rough.rings) {
+        if (item.segs) runs.push(...ringRuns(item.segs, o.pts, rough.ledges, 2, toolR));
+        else for (const run of item.runs) runs.push(...ringRuns(run, o.pts, rough.ledges, 2, toolR));
+      }
+    }
     return {
       outer: o,
       rough,
@@ -851,6 +960,9 @@ function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
       // silent. (Kookabus D0.60 loop 4: a comb whose fingers and
       // gaps are all narrower than the 0.50 mm tool.)
       skipped.push({ loop: geom.outers.indexOf(rs.outer), reason: "tool_too_large", detail: `filled-loop rings clip to no cuttable run (tool ${tool.id} cannot reach the region without overlapping a filled notch)` });
+    }
+    for (const detail of rs.rough.droppedRuns) {
+      skipped.push({ loop: geom.outers.indexOf(rs.outer), reason: "island_clip_unresolved", detail });
     }
   }
   const levels = zLevels(zTop, zBot, tool.stepdown_mm);
@@ -876,45 +988,128 @@ function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
       if (!rings.length) continue;
       if (!rs.rough.filled) {
         // Unfilled loop: the rings already sit a tool radius from
-        // every wall, so traverse them as before — ramp on the first
-        // (outermost) ring, feed between rings at depth. (A feed
-        // between two disjoint outer loops at depth would plow
-        // through the material between them — hence the retract
-        // before the first ring — and a single diagonal rapid from
-        // depth to (start, clearance) does the same thing while
-        // rising: the tool drags across the island/wall between
-        // regions while still below the stock top. The sim caught
-        // exactly that groove.)
-        const start = segStart(rings[0][0]);
-        if (cur) entry.moves.push(mvRapid(cur.x, cur.y, clearanceZ));
-        entry.moves.push(mvRapid(start.x, start.y, clearanceZ));
-        entry.moves.push(mvFeed(start.x, start.y, prevZ));
-        entry.moves.push(...contourMoves(rings[0], prevZ, levelZ));
-        cur = start;
-        // Single-ring pocket: the ramp IS the only traversal, so the
-        // floor is left sloped (prevZ -> levelZ around the loop) —
-        // nothing flattens it. On the bottom level, add a planar
-        // traversal at levelZ so the floor is flat. (Multi-ring
-        // pockets need it too: the inner rings flatten the interior
-        // but NOT the diagonal corner shadow — the inner ring's
-        // corner is inset, so its disc misses the outer ring's
-        // corner region (machined D3.00: the finish contour misses
-        // the corner probes by 0.08 mm and the inner rough ring by
-        // 4.19 mm; only the outer ring's planar traversal covers
-        // them). The sim caught this on eight_parts P07 (a 4x10
-        // slot, one ring): the floor read 7.61 at the ramp's high
-        // end vs the 7.50 floor — and on the machined finish
-        // pockets' corners, where the probes sit above the floor.)
-        if (isBottom) {
-          entry.moves.push(...contourMoves(rings[0], levelZ, levelZ));
+        // every wall. A ring is traversed whole when it stays clear
+        // of the islands; a ring that would cross an island is
+        // clipped into runs (B17) and each run is entered from
+        // clearance like a filled-loop run. Items are traversed in
+        // k order (outermost first). A feed between two closed rings
+        // at depth is safe only when they are consecutive k with no
+        // clipped ring between them — otherwise the feed would cross
+        // the uncut strip the clipped ring was going to clear — so
+        // a non-contiguous ring is re-entered from clearance with
+        // a ramp, exactly like a run. (A feed between two disjoint
+        // outer loops at depth would plow through the material
+        // between them — hence the retract before the first ring —
+        // and a single diagonal rapid from depth to (start,
+        // clearance) does the same thing while rising: the tool
+        // drags across the island/wall between regions while still
+        // below the stock top. The sim caught exactly that groove.)
+        // For a pocket with no islands every ring is closed and
+        // consecutive, so this traverses exactly as before.
+        let first = true;
+        let prevK = -1;
+        let lastWasRun = false;
+        const enterRingFromClearance = (start: Pt, ramp: boolean) => {
+          if (cur) entry.moves.push(mvRapid(cur.x, cur.y, clearanceZ));
+          entry.moves.push(mvRapid(start.x, start.y, clearanceZ));
+          if (ramp) {
+            const entryZ = Math.max(prevZ, Math.min(zTop, levelZ + tool.stepdown_mm));
+            entry.moves.push(mvFeed(start.x, start.y, entryZ));
+            return entryZ;
+          }
+          entry.moves.push(mvFeed(start.x, start.y, prevZ));
+          return prevZ;
+        };
+        for (const item of rs.rough.rings) {
+          if (item.segs) {
+            const start = segStart(item.segs[0]);
+            if (first) {
+              enterRingFromClearance(start, false);
+              entry.moves.push(...contourMoves(item.segs, prevZ, levelZ));
+              cur = start;
+              // Single-ring pocket: the ramp IS the only traversal,
+              // so the floor is left sloped (prevZ -> levelZ around
+              // the loop) — nothing flattens it. On the bottom
+              // level, add a planar traversal at levelZ so the floor
+              // is flat. (Multi-ring pockets need it too: the inner
+              // rings flatten the interior but NOT the diagonal
+              // corner shadow — the inner ring's corner is inset, so
+              // its disc misses the outer ring's corner region
+              // (machined D3.00: the finish contour misses the
+              // corner probes by 0.08 mm and the inner rough ring by
+              // 4.19 mm; only the outer ring's planar traversal
+              // covers them). The sim caught this on eight_parts P07
+              // (a 4x10 slot, one ring): the floor read 7.61 at the
+              // ramp's high end vs the 7.50 floor — and on the
+              // machined finish pockets' corners, where the probes
+              // sit above the floor.)
+              if (isBottom) {
+                entry.moves.push(...contourMoves(item.segs, levelZ, levelZ));
+              }
+            } else if (!lastWasRun && item.k === prevK + 1 && cur && dist(cur, start) > 0.001) {
+              entry.moves.push(mvFeed(start.x, start.y, levelZ)); // feed between rings at depth
+              entry.moves.push(...contourMoves(item.segs, levelZ, levelZ));
+              cur = start;
+            } else if (!lastWasRun && item.k === prevK + 1 && cur) {
+              entry.moves.push(...contourMoves(item.segs, levelZ, levelZ));
+              cur = start;
+            } else {
+              // Re-enter from clearance (a clipped ring intervenes,
+              // or the previous item was a run): ramp in, then
+              // flatten — nothing else flattens this ring's ramp
+              // slope, exactly as for a filled-loop run.
+              const entryZ = enterRingFromClearance(start, true);
+              entry.moves.push(...contourMoves(item.segs, entryZ, levelZ));
+              entry.moves.push(...contourMoves(item.segs, levelZ, levelZ));
+              cur = start;
+            }
+            prevK = item.k; lastWasRun = false; first = false;
+          } else {
+            for (const run of item.runs) {
+              const start = segStart(run[0]);
+              const entryZ = enterRingFromClearance(start, true);
+              entry.moves.push(...contourMoves(run, entryZ, levelZ));
+              // Flat BACKWARD (end -> start): the ramp ends at the
+              // run's end, so re-traversing forward would jump
+              // straight back across the run — for an island-clipped
+              // run that jump crosses the island the run was clipped
+              // to avoid (Kookabus D6.00: a 31.8 mm chord through
+              // island 0, B17). The backward flat starts where the
+              // ramp ended and covers the same points at levelZ.
+              entry.moves.push(...contourMoves(reverseContour(run), levelZ, levelZ));
+              // The tool ends at the run's start.
+              cur = segStart(run[0]);
+              prevK = item.k; lastWasRun = true; first = false;
+            }
+          }
         }
-        for (let ri = 1; ri < rings.length; ri++) {
-          const ns = segStart(rings[ri][0]);
-          if (dist(cur, ns) > 0.001) entry.moves.push(mvFeed(ns.x, ns.y, levelZ)); // feed between rings at depth
-          entry.moves.push(...contourMoves(rings[ri], levelZ, levelZ));
-          cur = ns;
+        // Island contours (outward offset from the island, CW): the
+        // tool goes around the island material. The contour is
+        // always re-entered from clearance with a ramp: a feed at
+        // depth from the previous item to the contour start can
+        // cross an island — after a closed ring as well as after a
+        // run (Kookabus D6.00: the feed from the last ring to the
+        // contour start cuts straight through island 0, and the
+        // feed between the two island contours clips island 0's
+        // edge, B17). Ramping in is the same entry a ring or run
+        // re-entry uses, so it never plunges either.
+        for (const isl of rs.outer.islands) {
+          const ic = offsetLoop(isl.loop, toolR + allowance);
+          if (!ic) { entry.skipped.push({ loop: geom.outers.indexOf(rs.outer), reason: "island_too_small", detail: `island contour at offset ${(toolR + allowance).toFixed(3)} mm vanished` }); continue; }
+          const rev = reverseContour(ic);
+          const ns = segStart(rev[0]);
+          if (cur && dist(cur, ns) > 0.001) {
+            const entryZ = enterRingFromClearance(ns, true);
+            entry.moves.push(...contourMoves(rev, entryZ, levelZ));
+            entry.moves.push(...contourMoves(rev, levelZ, levelZ));
+          } else {
+            entry.moves.push(...contourMoves(rev, levelZ, levelZ));
+          }
+          cur = ns; lastWasRun = false;
         }
-      } else {
+        continue;
+      }
+      {
         // Filled loop: split each ring into the runs inside the
         // pocket's region (ringRuns) — a ring on the filled loop
         // that crosses a filled notch is clipped to the runs outside
@@ -957,14 +1152,24 @@ function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
         }
       }
       // Island contours (outward offset from the island, CW): the
-      // tool goes around the island material.
+      // tool goes around the island material. Re-entered from
+      // clearance with a ramp, as in the unfilled branch: a feed at
+      // depth to the contour start can cross an island (B17).
       for (const isl of rs.outer.islands) {
         const ic = offsetLoop(isl.loop, toolR + allowance);
         if (!ic) { entry.skipped.push({ loop: geom.outers.indexOf(rs.outer), reason: "island_too_small", detail: `island contour at offset ${(toolR + allowance).toFixed(3)} mm vanished` }); continue; }
         const rev = reverseContour(ic);
         const ns = segStart(rev[0]);
-        if (cur && dist(cur, ns) > 0.001) entry.moves.push(mvFeed(ns.x, ns.y, levelZ));
-        entry.moves.push(...contourMoves(rev, levelZ, levelZ));
+        if (cur && dist(cur, ns) > 0.001) {
+          entry.moves.push(mvRapid(cur.x, cur.y, clearanceZ));
+          entry.moves.push(mvRapid(ns.x, ns.y, clearanceZ));
+          const entryZ = Math.max(prevZ, Math.min(zTop, levelZ + tool.stepdown_mm));
+          entry.moves.push(mvFeed(ns.x, ns.y, entryZ));
+          entry.moves.push(...contourMoves(rev, entryZ, levelZ));
+          entry.moves.push(...contourMoves(rev, levelZ, levelZ));
+        } else {
+          entry.moves.push(...contourMoves(rev, levelZ, levelZ));
+        }
         cur = ns;
       }
     }
@@ -993,8 +1198,17 @@ function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
     // final retract is charged there too.
     for (const rs of ringSets) {
       const fr = rs.finish?.rings ?? [];
-      if (!fr.length) continue;
-      const contour = fr[0]; // outermost = the wall contour
+      // The finish contour is the outermost (k=0) ring at the wall.
+      // If that ring was clipped by an island there is no closed
+      // wall contour to finish — a deeper ring is not the wall, so
+      // the finish is skipped for this loop (recorded, never
+      // silent); the rough rings + island contours already cut it.
+      const first = fr[0];
+      if (!first || first.k !== 0 || !first.segs) {
+        if (fr.length) entry.skipped.push({ loop: geom.outers.indexOf(rs.outer), reason: "finish_clipped_by_island", detail: `outermost finish ring clipped by an island (tool ${tool.id}); no closed wall contour` });
+        continue;
+      }
+      const contour = first.segs; // outermost = the wall contour
       const start = segStart(contour[0]);
       const at = lastXY(entry.moves);
       if (at) entry.moves.push(mvRapid(at.x, at.y, clearanceZ));
@@ -1021,6 +1235,159 @@ function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
     }
     entries.push(entry);
   }
+  return entries;
+}
+
+// ---------------------------------------------------------------- facing (B16)
+// A facing layer is a pocket over the part's outer outline, from
+// the stock top down to the part top — it clears the stock the
+// part does not occupy. It is cleared by a ZIGZAG RASTER, not by
+// the pocket's concentric rings: the ring march's inward offset
+// self-intersects on any outline with a pinch (eight_parts P01
+// and kookabus P02 both stop at the fourth ring, d=-10.795, and
+// leave the interior uncut — the sim catches it), and a ring
+// march can never clear an outline whose offset splits. A raster
+// needs no offset at all: horizontal lines spaced one stepover
+// apart span the outline's bbox, and on each line the cuttable
+// runs are found by sampling (0.5 mm) — a sample is cuttable
+// iff it lies inside the outer polygon, at least a tool radius
+// from every wall (the exact distance, so arcs are honoured),
+// and clear of every island (outside it and a tool radius from
+// its wall). Consecutive cuttable samples merge into runs. A
+// run's endpoints are cuttable samples, so the tool disc never
+// crosses a wall. The raster is Z-independent (computed once
+// per outer loop, reused at every level), the entries mirror
+// the pocket's shape (rough, one per stepdown level, no tabs,
+// no finish variant — the facing cut has no walls to finish
+// and nothing to hold down), and the planner orders a part's
+// facing entry before every other entry of that part
+// (order_entries), so a pocket/drill/profile never feeds
+// through uncleared stock.
+export function facingRaster(
+  outer: PocketGeom["outers"][number], toolR: number, stepover: number,
+): { y: number; runs: [number, number][] }[] {
+  const pts = outer.pts;
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const p of pts) {
+    x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x);
+    y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y);
+  }
+  const keep = (x: number, y: number): boolean => {
+    const p = { x, y };
+    if (!pointInLoop(p, pts)) return false;
+    if (distToLoopExact(p, outer.loop) < toolR - 0.01) return false;
+    for (const isl of outer.islands) {
+      if (pointInLoop(p, isl.pts)) return false;
+      if (distToLoopExact(p, isl.loop) < toolR - 0.01) return false;
+    }
+    return true;
+  };
+  const lines: { y: number; runs: [number, number][] }[] = [];
+  const step = 0.5;
+  const n = Math.max(0, Math.ceil((y1 - y0) / stepover));
+  for (let k = 0; k <= n; k++) {
+    const y = Math.min(y0 + k * stepover, y1);
+    const runs: [number, number][] = [];
+    let runStart: number | null = null;
+    let prevX = x0;
+    for (let x = x0; x <= x1 + 1e-9; x += step) {
+      const ok = keep(x, y);
+      if (ok && runStart === null) runStart = x;
+      if (!ok && runStart !== null) { runs.push([runStart, prevX]); runStart = null; }
+      prevX = x;
+    }
+    if (runStart !== null) runs.push([runStart, prevX]);
+    if (runs.length) lines.push({ y, runs });
+  }
+  return lines;
+}
+
+function buildFacing(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart, clearanceZ: number, stockTop: number, loops: Loop[]): ToolpathEntry[] {
+  const zTop = stockTop;
+  const zBot = part.top_z;
+  const toolR = tool.dia_mm / 2;
+  const stepover = tool.stepover_mm > 0 ? tool.stepover_mm : tool.dia_mm * 0.4;
+  const geom = pocketGeometry(loops);
+  const entries: ToolpathEntry[] = [];
+  const skipped = [...geom.skipped];
+  // Raster sets are Z-independent: compute once per outer loop.
+  const rasterSets = geom.outers.map((o) => ({ outer: o, lines: facingRaster(o, toolR, stepover) }));
+  for (const rs of rasterSets) {
+    if (!rs.lines.length) {
+      skipped.push({ loop: geom.outers.indexOf(rs.outer), reason: "tool_too_large", detail: `no raster line fits inside the outline at wall offset ${toolR.toFixed(3)} mm (tool ${tool.id})` });
+    }
+  }
+  const levels = zLevels(zTop, zBot, tool.stepdown_mm);
+  if (!levels.length) {
+    skipped.push({ loop: -1, reason: "zero_depth", detail: `facing ${layer.layer} has no depth (top ${zTop} bottom ${zBot})` });
+  }
+  levels.forEach((levelZ, li) => {
+    const entry: ToolpathEntry = {
+      operation: "facing", layer: layer.layer, tool_id: tool.id,
+      feed_mm_s: tool.feed_mm_s, plunge_mm_s: tool.plunge_mm_s, spindle_rpm: tool.spindle_rpm,
+      pass: { kind: "rough", stepdown_index: li }, z_mm: r3(levelZ), z_top_mm: r3(zTop), z_bottom_mm: r3(zBot),
+      tabs: null, moves: [], skipped: [], notes: [],
+    };
+    if (li === 0) entry.skipped.push(...skipped);
+    // Traversal: zigzag. Lines in Y order; the direction
+    // alternates per line so consecutive lines connect at the
+    // same end. A run is a feed at depth. Between runs the tool
+    // feeds at depth when the connect path stays a tool radius
+    // from every wall (sample-checked at 0.5 mm) — the usual
+    // case, between consecutive lines at the same end — and
+    // retracts to clearance and re-enters when it does not
+    // (the jump across a bay or island between runs on one
+    // line, or a wall that bulges between two lines). A feed
+    // between two closed rings at depth is safe only when the
+    // path is wall-clear; the sample check is that test.
+    let cur: Pt | null = null; // XY at depth (levelZ)
+    const enterFromClearance = (start: Pt) => {
+      if (cur) entry.moves.push(mvRapid(cur.x, cur.y, clearanceZ));
+      entry.moves.push(mvRapid(start.x, start.y, clearanceZ));
+      entry.moves.push(mvFeed(start.x, start.y, levelZ));
+      cur = start;
+    };
+    const connectSafe = (from: Pt, to: Pt, outer: PocketGeom["outers"][number]): boolean => {
+      const d = dist(from, to);
+      const n = Math.max(1, Math.ceil(d / 0.5));
+      for (let i = 0; i <= n; i++) {
+        const p = { x: from.x + (to.x - from.x) * (i / n), y: from.y + (to.y - from.y) * (i / n) };
+        if (!pointInLoop(p, outer.pts)) return false;
+        if (distToLoopExact(p, outer.loop) < toolR - 0.005) return false;
+        for (const isl of outer.islands) {
+          if (pointInLoop(p, isl.pts)) return false;
+          if (distToLoopExact(p, isl.loop) < toolR - 0.005) return false;
+        }
+      }
+      return true;
+    };
+    for (const rs of rasterSets) {
+      let dir = 1; // 1: left->right, -1: right->left
+      for (const line of rs.lines) {
+        const runs = dir === 1 ? line.runs : [...line.runs].reverse().map(([a, b]) => [b, a] as [number, number]);
+        for (const [rx0, rx1] of runs) {
+          const start: Pt = { x: rx0, y: line.y };
+          const end: Pt = { x: rx1, y: line.y };
+          if (!cur) {
+            enterFromClearance(start);
+          } else if (cur.x === start.x && cur.y === start.y) {
+            // already there
+          } else if (connectSafe(cur, start, rs.outer)) {
+            entry.moves.push(mvFeed(start.x, start.y, levelZ));
+          } else {
+            enterFromClearance(start);
+          }
+          entry.moves.push(mvFeed(end.x, end.y, levelZ));
+          cur = end;
+        }
+        dir = -dir;
+      }
+    }
+    // End at clearance (the next operation's first rapid must not
+    // be a diagonal from depth — see the pocket's final retract).
+    if (cur) entry.moves.push(mvRapid(cur.x, cur.y, clearanceZ));
+    entries.push(entry);
+  });
   return entries;
 }
 
@@ -1399,9 +1766,12 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
     const baseParts: { name: string; z_top: number }[] = (Array.isArray(rawParts) && rawParts.length)
       ? rawParts
       : [{ name: "__single__", z_top: num(job.z_top, "z_top (single-part job)") }];
-    // Top-aligned (B1): every part's top sits at the stock top.
+    // Bottom-aligned (B16): a part's top in job coords is its
+    // own z_top; its bottom is the stock bottom (Z=0). The stock
+    // top is the board top, not the part top — stock thicker than
+    // a part is faced off by that part's FACING layer.
     const stockTop = stockTopMm(job, baseParts);
-    const parts: JobPart[] = baseParts.map((p) => ({ ...p, top_z: stockTop }));
+    const parts: JobPart[] = baseParts.map((p) => ({ ...p, top_z: p.z_top }));
     const toolPlan = job.tool_plan as { chosen?: string; plans: { tools: JobTool[]; layers: PlanLayer[] }[] };
     if (!toolPlan?.plans?.length) fail("no_plan", `${jobDir} has no tool plan in job.json`);
     const chosenLetter = typeof toolPlan.chosen === "string" ? toolPlan.chosen : "A";
@@ -1477,6 +1847,7 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
         made = [buildDrill(jl, pl, tool, part, clearanceZ, rapidDown)];
       }
       else if (pl.operation === "pocket") made = buildPocket(jl, pl, tool, part, clearanceZ, loops);
+      else if (pl.operation === "facing") made = buildFacing(jl, pl, tool, part, clearanceZ, stockTop, loops);
       else if (pl.operation === "profile") made = buildProfile(jl, pl, tool, part, clearanceZ, loops);
       else fail("operation_unknown", `plan layer ${pl.layer} has unknown operation ${pl.operation}`);
       let moves = 0;
@@ -1501,7 +1872,7 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
       generator: "ts/toolpaths.ts",
       plan: chosenLetter,
       clearance_z_mm: r3(clearanceZ),
-      z_model: "Z=0 at bottom of stock; part tops at stockTop (material, else suggested, else max z_top); cut-bottom Z = stockTop - start_depth - cut_depth",
+      z_model: "Z=0 at bottom of stock; part tops at own z_top (bottom-aligned); stock top is stockTop (material, else suggested, else max z_top); facing cuts stockTop down to the part top; cut-bottom Z = z_top - start_depth - cut_depth",
       cut_order: cutOrder,
       operations,
       skipped: skippedAll,

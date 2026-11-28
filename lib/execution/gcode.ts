@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // execution/gcode.ts — re-homed from ts/gcode.ts in V4.10, no logic change.
-// This copy carries the B1 top-alignment rule (stockTopMm).
+// This copy carries the B16 bottom-alignment rule (stockTopMm is the BOARD top, not the part top).
 // V3.6 G-code driver — `mldxf gcode <job-dir> [--post <post-id>]`
 // (Bun; the Python CLI shells out to this and merges the entry
 // into job.json, the cmd_toolpaths / cmd_sim pattern).
@@ -64,14 +64,17 @@ function isObj(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
-/** The stock top in job coords (B1, top-aligned Z): the board the
- * job was planned for — the given material's thickness, else the
+/** The stock top in job coords (B16, bottom-aligned Z): the board
+ * the job was planned for — the given material's thickness, else the
  * suggested thickness, else the tallest part's z_top (or the
- * top-level z_top for a single-part job). The max() guard keeps an
- * inconsistent job (material thinner than its tallest part — the
- * planner refuses it) on the old behaviour. Exported for the B1
- * regression test; the same rule lives in ts/toolpaths.ts,
- * ts/sim.ts, ts/view3d/model.ts, and ts/validate_job.ts. */
+ * top-level z_top for a single-part job). The stock top is the
+ * BOARD top, not the part top (parts are bottom-aligned; stock
+ * thicker than a part is faced off by that part's FACING layer).
+ * The max() guard keeps an inconsistent job (material thinner
+ * than its tallest part — the planner refuses it) on the old
+ * behaviour. Exported for the B16 regression test; the same rule
+ * lives in lib/execution/toolpaths.ts, lib/execution/sim.ts,
+ * lib/execution/moves.ts, and lib/execution/validate_job.ts. */
 export function stockTopMm(job: Record<string, unknown>): number {
   const mat = job.material as { thickness?: unknown } | null | undefined;
   const sug = job.suggested_material as { thickness?: unknown } | null | undefined;
