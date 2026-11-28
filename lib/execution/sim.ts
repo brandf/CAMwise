@@ -787,14 +787,27 @@ function sweepSegmentIntervals(
     if (reentrant) {
       const band = tslotBand(profile, p0, dx, dy, dz, dd, cx, cy);
       if (!band) return;
+      // The band edges are f32 in the GPU kernel (WGSL) — round
+      // them here so the oracle sees the same edges the GPU
+      // sees. Without this, the f64 edge sits a sub-f32 sliver
+      // above the f32 lo the band just stored for its own upper
+      // piece, and applyBand's loop re-visits that slot in the
+      // same call, sees a phantom overlap, and needs a phantom
+      // slot — the two-tier climb threw sim_intervals_exceeded
+      // on exactly this (band hi 9.831795765616162 vs stored
+      // f32 lo 9.831795692443848, a 7e-8 sliver). The GPU cannot
+      // see it: its band and its planes are both f32, so the
+      // re-visit comparison is exact.
+      const cLo = Math.fround(band[0]);
+      const cHi = Math.fround(band[1]);
       // A split that finds no empty slot promotes the chunk and
       // retries (lazy promotion, §5.4 — never a silent truncation).
-      if (!applyBand(chunk, localCol, band[0], band[1], grid, gridCol, chunkIdx, rec)) {
+      if (!applyBand(chunk, localCol, cLo, cHi, grid, gridCol, chunkIdx, rec)) {
         if (chunk.tier >= MAX_INTERVALS) {
           throw new SimIntervalsExceededError(chunkIdx, chunk.tier + 1);
         }
         chunk = promoteChunk(grid, ccx, ccy, (chunk.tier + 1) as 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8);
-        if (!applyBand(chunk, localCol, band[0], band[1], grid, gridCol, chunkIdx, rec)) {
+        if (!applyBand(chunk, localCol, cLo, cHi, grid, gridCol, chunkIdx, rec)) {
           throw new SimIntervalsExceededError(chunkIdx, chunk.tier + 1);
         }
       }

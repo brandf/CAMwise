@@ -30,7 +30,7 @@ import { prepareSim, simulateAll, simulateAllIntervals } from "./sim.ts";
 import { gridToHeights } from "./sim_grid.ts";
 import { runPrepass } from "./sim_prepass.ts";
 import {
-  GPU_SHADER_WGSL_V2, V2_MAX_SEED_TIER, buildProfileTables,
+  GPU_SHADER_WGSL_V2, buildProfileTables,
   simulateGpu,
 } from "./sim_gpu_v2.ts";
 import {
@@ -108,8 +108,16 @@ describe("v2 WGSL (static)", () => {
     expect(GPU_SHADER_WGSL_V2).toContain("curLo = max(curLo, newLo);");
   });
 
-  test("the v2 kernel handles Tier 0/1 only", () => {
-    expect(V2_MAX_SEED_TIER).toBe(1);
+  test("the interval kernel handles Tier 2+ (Slice 5, §4.6)", () => {
+    // The T-slot band, the per-thread slot-need flags, and the
+    // cross-section bindings are present; the Tier 2 early
+    // return (Slice 3's refusal) is gone — a Tier 2+ chunk now
+    // sweeps instead of refusing.
+    expect(GPU_SHADER_WGSL_V2).toContain("tslotBand");
+    expect(GPU_SHADER_WGSL_V2).toContain("needFlags");
+    expect(GPU_SHADER_WGSL_V2).toContain("xsOffsets");
+    expect(GPU_SHADER_WGSL_V2).toContain("xsData");
+    expect(GPU_SHADER_WGSL_V2).not.toContain("if (tier >= 2u) { return; }");
   });
 });
 
@@ -303,8 +311,13 @@ describe("synthetic equivalence (Tier 1 + profiled)", () => {
   );
 
   test(
-    "T-slot job refuses with the named Tier 2 error (Slice 5)",
+    "T-slot job sweeps through the interval kernel (Slice 5)",
     async () => {
+      // Slice 4: this job refused with the named Tier 2 error
+      // (the interval kernel did not exist yet). Slice 5: the
+      // kernel sweeps it — the public simulateGpu path runs a
+      // T-slot job to completion and matches the CPU interval
+      // oracle banded 0/0.
       const job = syntheticJob(
         [
           lineOp("EM3.00", 5, [2, 10], [18, 10]),
@@ -315,9 +328,22 @@ describe("synthetic equivalence (Tier 1 + profiled)", () => {
           { id: "TSLOT", kind: "t-slot", dia_mm: 6, neck_dia_mm: 3, head_dia_mm: 6, head_height_mm: 2, head_bottom_mm: 1 },
         ],
       );
+      const oraclePrep = prepareSim(job);
+      const { grid: oracleGrid } = simulateAllIntervals(oraclePrep);
+      const oracleHeights = gridToHeights(oracleGrid);
       const handle = await acquireDawn();
       try {
-        await expect(simulateGpu(prepareSim(job), handle.device)).rejects.toThrow(/Tier 2/);
+        const v2 = await simulateGpu(prepareSim(job), handle.device);
+        const banded = compareGridsBanded(
+          v2.heights, oracleHeights,
+          oraclePrep.grid.nx, oraclePrep.grid.ny, 0.1,
+        );
+        expect(banded.mismatched).toBe(0);
+        expect(banded.clusters).toBe(0);
+        expect(banded.maxCluster).toBe(0);
+        console.log(
+          `TSLOT public path: simulateGpu sweeps the T-slot job, banded 0/0 vs the oracle`,
+        );
       } finally {
         handle.dispose();
       }

@@ -28,21 +28,22 @@
 // array<f32, 2048>` = 8 KB of the 16 KB budget, planes × 256
 // columns); depth 5–8 stays in global memory (plain coalesced
 // reads/writes, no atomics — the same per-segment update, just
-// without the shared tile). Slice 3's engine refuses Tier 2+
-// slices, so the global path is unreachable here; it exists so
-// Slice 5's interval kernel does not have to re-derive it.
+// without the shared tile). The interval kernel (Slice 5) uses
+// both paths: tier 2–4 through the tile, tier 5–8 global.
 //
 // Buffers (per manager run, created once, reused across slices):
 // planes (all allocated chunks' planes concatenated chunk-major),
 // segments (the pre-pass's packed buffer), binOffsets + binIndices
 // (the per-tile segment lists), tableOffsets + tables (the §4.5
-// profile tables, deduped by profile), chunkMeta (one vec2<u32>
-// per chunk: tier, plane offset in floats), dispatchTiles (the
-// slice's non-empty tiles as (chunkIdx, tileInChunk) pairs,
-// rewritten per slice), params (the grid dims + the tileBase of
-// the current dispatch chunk), bailFlags (one u32 per dispatched
-// tile — the §5.2 bail flag, Slice 4; Slice 6 folds it into the
-// staging region's header word, §6.2).
+// profile tables, deduped by profile), xsOffsets + xsData (the
+// §3.5 cross-section table, deduped by T-slot dimensions — Slice
+// 5), chunkMeta (one vec2<u32> per chunk: tier, plane offset in
+// floats), dispatchTiles (the slice's non-empty tiles as
+// (chunkIdx, tileInChunk) pairs, rewritten per slice), params (the
+// grid dims + the tileBase of the current dispatch chunk),
+// bailFlags (one u32 per dispatched tile — the §5.2 bail flag,
+// Slice 4; Slice 6 folds it into the staging region's header
+// word, §6.2).
 //
 // Dispatch (§5.2): one dispatchWorkgroups call per slice launches
 // all its workgroups (chunked at GPU_MAX_DISPATCH 65535 — the
@@ -67,7 +68,7 @@ import {
 } from "./sim_gpu.ts";
 import type { GpuSimResult } from "./sim_gpu.ts";
 import {
-  CHUNK_COLUMNS, gridToHeights, promoteChunk, tierPlanes,
+  CHUNK_COLUMNS, MAX_INTERVALS, SimIntervalsExceededError, gridToHeights, promoteChunk, tierPlanes,
 } from "./sim_grid.ts";
 import type { ChunkTier, SimGrid } from "./sim_grid.ts";
 import { runPrepass, TILES_PER_CHUNK_SIDE } from "./sim_prepass.ts";
@@ -77,11 +78,10 @@ import { createSliceManager, sliceRunResult, stepSliceAsync } from "./sim_slices
 import type { SliceBail, SliceEngine, SliceManager, SliceOutcome } from "./sim_slices.ts";
 import { isReentrant } from "../model/index.ts";
 
-/** The v2 sweep kernel handles Tier 0/1 only (Slice 3). A chunk
- * seeded at Tier 2+ needs the interval kernel (Slice 5) — the
- * engine refuses the job with a named error, never a wrong sim. */
-export const V2_MAX_SEED_TIER = 1;
-/** Tiles per chunk (16×16 = 256). */
+/** The v2 sweep kernel handles Tier 0–8 (Slice 5: the interval
+ * kernel, §4.6). A chunk that needs a 9th interval refuses with
+ * the named `sim_intervals_exceeded` error — never a wrong sim.
+ * Tiles per chunk (16×16 = 256). */
 const TILES_PER_CHUNK = TILES_PER_CHUNK_SIDE * TILES_PER_CHUNK_SIDE;
 /** Workgroup-memory tile: depth ≤ 4 → at most 8 planes × 256
  * columns = 2048 floats (8 KB of the 16 KB budget). */
@@ -146,8 +146,25 @@ struct Params {
 // dedicated buffer). Only thread 0 of a bailing workgroup
 // writes (the condition is uniform); a plain store, no atomic.
 @group(0) @binding(9) var<storage, read_write> bailFlags: array<u32>;
+// The §3.5 cross-section table (Slice 5): xsOffsets is the
+// per-segment base into xsData, which holds one vec4<f32>
+// (neckR, headR, headBottom, headTop) per distinct re-entrant
+// tool (entry 0 is the zero cross-section — non-T-slot segments
+// read offset 0 and never use it). The interval kernel reads the
+// cross-section for kind-4 segments (§4.6); no other kind reads
+// these bindings.
+@group(0) @binding(10) var<storage, read> xsOffsets: array<u32>;
+@group(0) @binding(11) var<storage, read> xsData: array<f32>;
 
 var<workgroup> tile: array<f32, 2048>;
+// Slot-exhaustion needs (§5.2, Slice 5): one word per thread —
+// a thread that needs a new interval slot writes its packed
+// ((tier+1) << 24) | moveIndex here; the tail reduces them
+// (one barrier, every thread reads the same flags, so the bail
+// decision is uniform). No atomics: each thread writes only its
+// own slot, and the reduction is a plain read. 1 KB of the 16 KB
+// workgroup budget (tile is 8 KB).
+var<workgroup> needFlags: array<u32, 256>;
 
 const INF: f32 = 3.4028234663852886e+38;
 
@@ -168,12 +185,71 @@ fn tableHeightAt(tableBase: u32, r: f32, R: f32) -> f32 {
 // heightAt, with the analytic profiled branches replaced by the
 // §4.5 table lookup (the table already encodes the profile, so
 // the param is unused here). Flat returns 0.0; T-slot (kind 4)
-// returns 0.0 — unreachable, main() skips kind-4 segments (the
-// band is the Slice 5 interval kernel's work).
+// returns 0.0 — unreachable, the interval path computes the
+// T-slot band directly (tslotBand, below) and never calls
+// heightAt for kind 4.
 fn heightAt(kind: u32, param: f32, radius: f32, r: f32, tableBase: u32) -> f32 {
   if (kind == 0u) { return 0.0; } // flat
-  if (kind == 4u) { return 0.0; } // T-slot — skipped by main()
+  if (kind == 4u) { return 0.0; } // T-slot — the band path, not heightAt
   return tableHeightAt(tableBase, r, radius);
+}
+
+// The T-slot band at one column under one segment (§4.6): the
+// [cLo, cHi] the tool's HEAD occupies there. The band is the head
+// only — between the neck and the head top — because the neck is
+// a smooth shank passing through the pre-cut slot: it removes
+// nothing (the generator must cut the neck slot first with a
+// straight tool; the verifier flags it when it is missing).
+// Exact (no sampling): the head t-range is the tool interval at
+// the head radius; z(t) is linear, so the band bounds are at the
+// range endpoints. Mirrors the CPU oracle's tslotBand (sim.ts)
+// verbatim — INCLUDING the vertical branch's [zMin+hb, zMin+ht]
+// (the head at the lowest tip position, not the swept union over
+// the plunge). The oracle's model is reproduced so the banded
+// comparison agrees; whether the swept union is the right model
+// is a spec question for the parent (Slice 5 report), not
+// something the kernel decides unilaterally.
+struct Band {
+  ok: bool,
+  lo: f32,
+  hi: f32,
+};
+
+fn tslotBand(seg: Segment, neckR: f32, headR: f32, hb: f32, ht: f32, cx: f32, cy: f32) -> Band {
+  let dx = seg.p1x - seg.p0x;
+  let dy = seg.p1y - seg.p0y;
+  let dz = seg.p1z - seg.p0z;
+  let dd = dx * dx + dy * dy;
+  let ux = cx - seg.p0x;
+  let uy = cy - seg.p0y;
+  if (dd < 1e-18) {
+    // Vertical (or stationary) move: one disc at the XY.
+    let zMin = min(seg.p0z, seg.p1z);
+    let d2 = ux * ux + uy * uy;
+    if (d2 > headR * headR) { return Band(false, 0.0, 0.0); }
+    return Band(true, zMin + hb, zMin + ht);
+  }
+  // The head t-range (the same discriminant as segmentCut's
+  // general path, at the head radius).
+  let s = ux * dx + uy * dy;
+  let disc = s * s - dd * (ux * ux + uy * uy - headR * headR);
+  var ta: f32;
+  var tb: f32;
+  if (disc < 0.0) {
+    if (disc < -1e-9) { return Band(false, 0.0, 0.0); }
+    let t = s / dd;
+    if (t < 0.0 || t > 1.0) { return Band(false, 0.0, 0.0); }
+    ta = t;
+    tb = t;
+  } else {
+    let root = sqrt(max(0.0, disc));
+    ta = max(0.0, (s - root) / dd);
+    tb = min(1.0, (s + root) / dd);
+    if (tb < ta) { return Band(false, 0.0, 0.0); }
+  }
+  let zLo = min(seg.p0z + dz * ta, seg.p0z + dz * tb);
+  let zHi = max(seg.p0z + dz * ta, seg.p0z + dz * tb);
+  return Band(true, zLo + hb, zHi + ht);
 }
 
 // The cut height for one column under one segment, or INF when the
@@ -269,9 +345,6 @@ fn main(
   let tileInChunk = dt.y;
   let cmeta = chunkMeta[chunkIdx];
   let tier = cmeta.x;
-  // Tier 2+ needs the interval kernel (Slice 5) — the engine
-  // refuses those slices, so this is unreachable defense.
-  if (tier >= 2u) { return; }
   let planeOff = cmeta.y;
   let planesPerChunk = select(1u, 2u * max(1u, tier), tier > 0u);
   // Tier 0: plane 0 is hi0. Tier 1: plane 1 is hi0, plane 0 is lo0.
@@ -323,37 +396,123 @@ fn main(
     curHi = planes[planeOff + hiPlane * 65536u + localCol];
     curLo = planes[planeOff + localCol];
   }
+  // Tier 2+ (§4.6): the column's whole interval list lives in a
+  // function-scope array (2×depth floats, depth = tier ≤ 8) —
+  // the per-segment interval application below works on it and
+  // writes it back once, like curHi/curLo for Tier 0/1. The
+  // slot-exhaustion need is thread-local until the tail's
+  // reduction (needMove = 0xffffffffu means "no need" — a real
+  // move index is < 2^24).
+  var iv: array<f32, 16>;
+  var needMove = 0xffffffffu;
+  if (tier >= 2u) {
+    if (useShared) {
+      for (var p = 0u; p < planesPerChunk; p++) { iv[p] = tile[p * 256u + li]; }
+    } else {
+      for (var p = 0u; p < planesPerChunk; p++) { iv[p] = planes[planeOff + p * 65536u + localCol]; }
+    }
+  }
   let binStart = binOffsets[tileIdx];
   let binEnd = binOffsets[tileIdx + 1u];
+  // The loop has NO early exit (no return, no continue): every
+  // thread reaches the tail barrier below. A tierReq bail sets
+  // the bailed flag (thread 0 writes the tile's bail word) and
+  // the rest of the loop is skipped by guard — the workgroup
+  // returns in the tail, before any writeback, so the chunk's
+  // planes keep their pre-slice state (§5.2 step 3). The
+  // uniformity rule is the reason: workgroupBarrier (below)
+  // must be in uniform control flow, and Tint cannot prove a
+  // storage-guarded return uniform — so the bail is a flag,
+  // not a return.
+  var bailed = false;
   for (var s = binStart; s < binEnd; s++) {
     let segIdx = binIndices[s];
     let seg = segments[segIdx];
     // Bail-and-redo (§5.2): the kernel detects a residual tier
     // need itself, from the move's tool/side metadata — one
     // comparison per move, before the column loop. The check is
-    // FIRST in the loop body (before the T-slot skip: a T-slot
+    // FIRST in the loop body (before the T-slot band: a T-slot
     // segment's tierReq is 2 and must bail in a Tier 0/1 chunk
-    // rather than being skipped). The flag packs (requiredTier
-    // << 24) | moveIndex into the tile's word; the return
-    // discards the registers, so the tile never stores back
+    // rather than being swept). The flag packs (requiredTier
+    // << 24) | moveIndex into the tile's word; the workgroup
+    // returns in the tail, so the tile never stores back
     // (§5.2 step 3 — the chunk's global planes still hold the
     // pre-slice state for the redo). Other tiles are unaffected
     // and store back normally.
-    if (seg.tierReq > tier) {
+    if (!bailed && seg.tierReq > tier) {
       if (li == 0u) {
         bailFlags[globalTile] = (seg.tierReq << 24u) | seg.moveIndex;
       }
-      return;
+      bailed = true;
     }
-    // T-slot: the Slice 5 interval kernel's band — skipped here.
-    if (seg.profileKind == 4u) { continue; }
     // The bin is tile-granular: most of the tile's columns are
     // outside this segment's inflated bbox. The bbox pre-check
     // (4 integer compares on words already in the segment) skips
     // the segmentCut for those columns — without it the kernel
     // pays a full segmentCut per (thread, segment) pair, which
     // is ~3× the v1 kernel's work on lavapipe (measured).
-    if (i < seg.i0 || i > seg.i1 || j < seg.j0 || j > seg.j1) { continue; }
+    // The guard (not a continue) keeps the loop exit-free.
+    if (!bailed && i >= seg.i0 && i <= seg.i1 && j >= seg.j0 && j <= seg.j1) {
+    if (seg.profileKind == 4u) {
+      // T-slot band (§4.6 step 1–2): the head's [cLo, cHi] at
+      // this column. Side is ignored — the oracle's reentrant
+      // branch is side-agnostic (sim.ts). In a Tier 0/1 chunk
+      // this is unreachable (a kind-4 segment's tierReq is 2,
+      // so the bail check above sets bailed first) — the tier
+      // guard is defense. The cross-section is the per-segment
+      // vec4 (neckR, headR, headBottom, headTop).
+      if (tier >= 2u) {
+      let xsBase = xsOffsets[segIdx];
+      let xs = vec4<f32>(xsData[xsBase], xsData[xsBase + 1u], xsData[xsBase + 2u], xsData[xsBase + 3u]);
+      let band = tslotBand(seg, xs.x, xs.y, xs.z, xs.w, cx, cy);
+      if (band.ok) {
+        // Intersect the band with each live interval, in Z
+        // order — mirrors the oracle's applyBand (sim.ts): the
+        // lower piece stays in the slot, the upper piece moves
+        // to the next empty slot above it. A split that finds
+        // no empty slot records the need (tier+1) and leaves
+        // the interval un-split — the tile bails (§5.2) and the
+        // redo replays at the higher tier, so the partial state
+        // is discarded either way. (The break mirrors the
+        // oracle's abort: applyBand returns false at the first
+        // slot that needs one.)
+        for (var s = 0u; s < tier; s++) {
+          let lo = iv[2u * s];
+          let hi = iv[2u * s + 1u];
+          if (lo <= hi && band.hi > lo && band.lo < hi) {
+          let lowerHi = min(hi, band.lo);
+          let upperLo = max(lo, band.hi);
+          let lowerKept = lo < lowerHi;
+          let upperKept = upperLo < hi;
+          if (!lowerKept && !upperKept) {
+            // The band swallows the whole interval.
+            iv[2u * s] = params.topMm;
+            iv[2u * s + 1u] = 0.0;
+          }
+          if (upperKept) {
+            var emptySlot = 0xffffffffu;
+            for (var kk = s + 1u; kk < tier; kk++) {
+              if (iv[2u * kk] > iv[2u * kk + 1u]) { emptySlot = kk; break; }
+            }
+            if (emptySlot == 0xffffffffu) {
+              needMove = min(needMove, seg.moveIndex);
+              break;
+            }
+            iv[2u * emptySlot] = upperLo;
+            iv[2u * emptySlot + 1u] = hi;
+          }
+          if (lowerKept) {
+            if (lowerHi < hi) { iv[2u * s + 1u] = lowerHi; }
+          } else {
+            // No lower piece: the slot becomes empty.
+            iv[2u * s] = params.topMm;
+            iv[2u * s + 1u] = 0.0;
+          }
+          }
+        }
+      }
+      }
+    } else {
     // The profile table is only read for profiled kinds — flat
     // segments skip the load.
     var tableBase = 0u;
@@ -361,37 +520,106 @@ fn main(
     if (seg.side == 0u) {
       // Top side: lower hi0 (every live slot's hi in the oracle's
       // applyTopCut — for Tier 0/1 there is one slot, so one
-      // plane; Slice 5's interval kernel loops the slots). A
-      // register op — the tile/global write happens once below.
+      // plane; for Tier 2+ the interval kernel loops the slots).
+      // A register op — the tile/global write happens once below.
       let cut = segmentCut(seg, tableBase, cx, cy);
       if (cut < INF) {
-        curHi = min(curHi, cut);
+        if (tier >= 2u) {
+          for (var s = 0u; s < tier; s++) {
+            if (cut < iv[2u * s + 1u]) { iv[2u * s + 1u] = cut; }
+          }
+        } else {
+          curHi = min(curHi, cut);
+        }
       }
     } else {
       // Bottom side: the flipped cut raises lo0 (the bottommost
       // live interval's lo in the oracle's applyBottomCut — for
-      // Tier 1 there is one slot, so plane 0). A register op.
+      // Tier 1 there is one slot, so plane 0; for Tier 2+ the
+      // interval kernel finds the bottommost live slot). A
+      // register op.
       var fseg = seg;
       fseg.p0z = params.topMm - seg.p0z;
       fseg.p1z = params.topMm - seg.p1z;
       let fcut = segmentCut(fseg, tableBase, cx, cy);
       if (fcut < INF) {
         let newLo = min(params.topMm, params.topMm - fcut);
-        curLo = max(curLo, newLo);
+        if (tier >= 2u) {
+          for (var s = 0u; s < tier; s++) {
+            let lo = iv[2u * s];
+            let hi = iv[2u * s + 1u];
+            if (lo <= hi) {
+              if (newLo > lo) { iv[2u * s] = newLo; }
+              break;
+            }
+          }
+        } else {
+          curLo = max(curLo, newLo);
+        }
       }
     }
+    }
   }
-  // Write the running values back once (depth ≤ 4: through the
-  // tile, which the store loop below then writes to global; the
-  // global path writes straight to the planes buffer). Tier 0
-  // has no lo0 — curLo is never used there (no bottom segments
-  // in a Tier 0 chunk's bins), so only hi0 is written back.
-  if (useShared) {
-    tile[hiPlane * 256u + li] = curHi;
-    if (tier > 0u) { tile[li] = curLo; }
+  }
+  // Write the running values back once. First the slot-need
+  // words: every thread writes its packed need into needFlags
+  // (0 when it needs nothing — Tier 0/1 threads always write
+  // 0), then ONE unconditional barrier. The barrier is
+  // unconditional so it is in uniform control flow: the segment
+  // loop above has no early exit, so every thread reaches it.
+  // (A barrier inside "if (tier >= 2u)" is rejected — Tint
+  // cannot prove a storage-loaded tier uniform, and a barrier
+  // after a loop with a storage-guarded return is a deadlock
+  // risk in its analysis.)
+  needFlags[li] = select(0u, ((tier + 1u) << 24u) | needMove, needMove != 0xffffffffu);
+  workgroupBarrier();
+  // A tierReq bail discards the tile (no writeback) — the
+  // chunk's planes keep their pre-slice state for the redo.
+  // (After the barrier, so no deadlock: every thread already
+  // passed it.)
+  if (bailed) { return; }
+  if (tier >= 2u) {
+    // Slot-exhaustion bail (§5.2): every thread reduces
+    // needFlags and computes the same maxTier, so the bail
+    // return is uniform (no second barrier, no atomics). On bail
+    // the workgroup returns WITHOUT writing back — the redo
+    // replays the slice's moves at the higher tier for that
+    // chunk. The reduction runs only for Tier 2+ workgroups, so
+    // Tier 0/1 pay nothing but the one barrier above.
+    var maxTier = 0u;
+    var minMove = 0xffffffffu;
+    for (var r = 0u; r < 256u; r++) {
+      let f = needFlags[r];
+      if (f != 0u) {
+        maxTier = max(maxTier, f >> 24u);
+        minMove = min(minMove, f & 0xffffffu);
+      }
+    }
+    if (maxTier > 0u) {
+      if (li == 0u) { bailFlags[globalTile] = (maxTier << 24u) | minMove; }
+      return;
+    }
+    // No bail: write the intervals back (depth ≤ 4: through the
+    // tile, which the store loop below then writes to global;
+    // the global path writes straight to the planes buffer).
+    if (useShared) {
+      for (var p = 0u; p < planesPerChunk; p++) { tile[p * 256u + li] = iv[p]; }
+    } else {
+      for (var p = 0u; p < planesPerChunk; p++) { planes[planeOff + p * 65536u + localCol] = iv[p]; }
+    }
   } else {
-    planes[planeOff + hiPlane * 65536u + localCol] = curHi;
-    if (tier > 0u) { planes[planeOff + localCol] = curLo; }
+    // Tier 0/1 (unchanged): depth ≤ 4 through the tile, which
+    // the store loop below then writes to global; the global
+    // path writes straight to the planes buffer. Tier 0 has no
+    // lo0 — curLo is never used there (no bottom segments in a
+    // Tier 0 chunk's bins), so only hi0 is written back.
+    if (useShared) {
+      tile[hiPlane * 256u + li] = curHi;
+      if (tier > 0u) { tile[li] = curLo; }
+    } else {
+      planes[planeOff + hiPlane * 65536u + localCol] = curHi;
+      if (tier > 0u) { planes[planeOff + localCol] = curLo; }
+    }
   }
   // Store the tile back (depth ≤ 4 only).
   if (useShared) {
@@ -446,6 +674,39 @@ export function buildProfileTables(prepass: PrepassResult): {
   return { tableOffsets, tables: new Float32Array(tables) };
 }
 
+/** The §3.5 cross-section table for a pre-pass: one vec4<f32>
+ * (neckR, headR, headBottom, headTop) per distinct re-entrant
+ * tool, deduped by dimensions; `xsOffsets` is the per-segment
+ * base (non-T-slot segments get 0 — entry 0 is the zero
+ * cross-section, which the kernel never reads for those
+ * segments). The interval kernel reads the cross-section for
+ * kind-4 segments (§4.6). */
+export function buildCrossSections(prepass: PrepassResult): {
+  xsOffsets: Uint32Array;
+  xsData: Float32Array;
+} {
+  const { segments, segmentTools } = prepass;
+  const xsOffsets = new Uint32Array(segments.count);
+  const xsData: number[] = [0, 0, 0, 0]; // entry 0: the zero cross-section
+  const byKey = new Map<string, number>();
+  for (let s = 0; s < segments.count; s++) {
+    const tool = segmentTools[s];
+    if (!isReentrant(tool)) {
+      xsOffsets[s] = 0;
+      continue;
+    }
+    const key = `${tool.neckRadiusMm}|${tool.headRadiusMm}|${tool.headBottomMm}|${tool.headTopMm}`;
+    let base = byKey.get(key);
+    if (base === undefined) {
+      base = xsData.length;
+      byKey.set(key, base);
+      xsData.push(tool.neckRadiusMm!, tool.headRadiusMm!, tool.headBottomMm!, tool.headTopMm!);
+    }
+    xsOffsets[s] = base;
+  }
+  return { xsOffsets, xsData: new Float32Array(xsData) };
+}
+
 /** The GPU slice engine's handle: the engine itself, the
  * dispatch count, the readback, and the buffer disposal. */
 export interface GpuSliceEngineHandle {
@@ -454,9 +715,7 @@ export interface GpuSliceEngineHandle {
   dispatches: () => number;
   /** Total chunk-bail events detected so far (§5.2 — one per
    * chunk whose tiles flagged a bail; a seeded chunk pays 0, a
-   * seed miss pays 1 per tier climbed). A detection that
-   * requires Tier 2+ is counted before the named refusal is
-   * thrown. */
+   * seed miss pays 1 per tier climbed). */
   bails: () => number;
   /** Copy the planes buffer back into the pre-pass grid (§8.2
    * readback). Returns the readback wall time in ms. */
@@ -466,23 +725,16 @@ export interface GpuSliceEngineHandle {
 }
 
 /** Create the GPU slice engine for a pre-pass: build the buffers
- * once (planes, segments, bins, tables, chunk meta, dispatch
- * chunks, params) and the v2 pipeline. Throws a named error when
- * the job needs Tier 2+ (re-entrant tools — the Slice 5 interval
- * kernel) or when a buffer exceeds the device's storage limit. */
+ * once (planes, segments, bins, tables, cross-sections, chunk
+ * meta, dispatch chunks, params) and the v2 pipeline. Throws a
+ * named error when a buffer exceeds the device's storage limit,
+ * or when a chunk needs more intervals than the sanity limit
+ * (the bail loop raises `sim_intervals_exceeded`, §3.4). */
 export function createGpuSliceEngine(
   prepass: PrepassResult,
   device: GPUDevice,
 ): GpuSliceEngineHandle {
   const { grid, segments, bins, slices } = prepass;
-  const maxSeedTier = Math.max(0, ...prepass.seedTiers);
-  if (maxSeedTier > V2_MAX_SEED_TIER) {
-    throw new Error(
-      `sim needs Tier ${maxSeedTier} chunks (re-entrant tools / T-slot) — ` +
-        "the v2 sweep kernel handles Tier 0/1 only; the interval kernel (Slice 5) " +
-        "lands the Tier 2+ path (V4_SIM_SPEC.md §4.6)",
-    );
-  }
   const maxStorage = device.limits.maxStorageBufferBindingSize;
   const checkSize = (name: string, bytes: number) => {
     if (bytes > maxStorage) {
@@ -580,6 +832,8 @@ export function createGpuSliceEngine(
 
   const { tableOffsets, tables } = buildProfileTables(prepass);
   checkSize("profile tables", tables.byteLength);
+  const { xsOffsets, xsData } = buildCrossSections(prepass);
+  checkSize("cross-sections", xsData.byteLength);
 
   // Per-slice dispatch lists: the slice's NON-EMPTY tiles only
   // (a tile with no segments in its bin is not intersected work
@@ -644,6 +898,16 @@ export function createGpuSliceEngine(
     usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
   });
   dev.queue.writeBuffer(tablesBuf, 0, tables);
+  const xsOffsetsBuf = dev.createBuffer({
+    size: Math.max(4, xsOffsets.byteLength),
+    usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+  });
+  dev.queue.writeBuffer(xsOffsetsBuf, 0, xsOffsets);
+  const xsDataBuf = dev.createBuffer({
+    size: Math.max(4, xsData.byteLength),
+    usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+  });
+  dev.queue.writeBuffer(xsDataBuf, 0, xsData);
   const dispatchTilesBuf = dev.createBuffer({
     size: dispatchTilesBytes,
     usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
@@ -699,6 +963,8 @@ export function createGpuSliceEngine(
         { binding: 7, resource: { buffer: dispatchTilesBuf } },
         { binding: 8, resource: { buffer: paramsBuf } },
         { binding: 9, resource: { buffer: bailFlagsBuf } },
+        { binding: 10, resource: { buffer: xsOffsetsBuf } },
+        { binding: 11, resource: { buffer: xsDataBuf } },
       ],
     });
   }
@@ -932,21 +1198,18 @@ export function createGpuSliceEngine(
       // Bail-and-redo (§5.2): chunks bail one at a time — each
       // bailed chunk is upgraded, re-sorted, and re-dispatched
       // on its own; a chunk that bails again (a later segment
-      // needs an even higher tier) repeats until clean. Bounded:
-      // each round strictly raises the chunk's tier (tiers cap
-      // at 8), so the loop terminates. A bail requiring Tier 2+
-      // refuses with the named Tier 2 error — the v2 kernel
-      // cannot sweep it (the interval kernel is Slice 5).
+      // needs an even higher tier, or a band split needs another
+      // slot) repeats until clean. Bounded: each round strictly
+      // raises the chunk's tier (tiers cap at 8), so the loop
+      // terminates. A bail past the sanity limit refuses with
+      // the named `sim_intervals_exceeded` error (§3.4) — never
+      // a silent truncation.
       for (const chunkIdx of [...pending.keys()].sort((a, b) => a - b)) {
         let info = pending.get(chunkIdx)!;
         let rounds = 0;
         while (true) {
-          if (info.requiredTier > V2_MAX_SEED_TIER) {
-            throw new Error(
-              `sim needs Tier ${info.requiredTier} in chunk ${chunkIdx} (move ${info.moveIndex}) — ` +
-                "the v2 sweep kernel handles Tier 0/1 only; the interval kernel (Slice 5) " +
-                "lands the Tier 2+ path (V4_SIM_SPEC.md §4.6)",
-            );
+          if (info.requiredTier > MAX_INTERVALS) {
+            throw new SimIntervalsExceededError(chunkIdx, info.requiredTier);
           }
           if (++rounds > MAX_BAIL_ROUNDS) {
             throw new Error(
@@ -1003,7 +1266,8 @@ export function createGpuSliceEngine(
     disposed = true;
     for (const buf of [
       planesBuf, segmentsBuf, chunkMetaBuf, binOffsetsBuf, binIndicesBuf,
-      tableOffsetsBuf, tablesBuf, dispatchTilesBuf, paramsBuf,
+      tableOffsetsBuf, tablesBuf, xsOffsetsBuf, xsDataBuf,
+      dispatchTilesBuf, paramsBuf,
       bailFlagsBuf, bailReadBuf,
     ]) {
       buf.destroy();

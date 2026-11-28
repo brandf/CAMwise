@@ -1,16 +1,20 @@
-// execution/sim_bail.test.ts — V4.20 Slice 4: bail-and-redo (§5.2–§5.3).
+// execution/sim_bail.test.ts — V4.20 Slice 4: bail-and-redo (§5.2–§5.3),
+// Slice 5: the interval kernel (the Tier 2+ kernel the Slice 4
+// tests refused with the named Tier 2 error now sweeps).
 //
 // The kernel detects a residual tier need itself (one comparison
 // per move, before the column loop), bails, and the host upgrades
 // the chunk and re-dispatches it from scratch. Proof cases:
 //   - a bottom-side seed miss bails once, upgrades Tier 0→1, and
 //     the redo matches the CPU interval oracle banded 0/0;
-//   - a T-slot move into a Tier 0 chunk bails (requiredTier 2)
-//     and the job still refuses with the named Tier 2 error
-//     (the interval kernel is Slice 5 — Slice 4 is the bail
-//     mechanism only, not the Tier 2+ kernel);
-//   - a chunk climbing two tiers (Tier 0→1→2) bails at most
-//     twice;
+//   - a T-slot move into a Tier 0 chunk bails once (Tier 0→2)
+//     and the redo matches the oracle banded 0/0;
+//   - a chunk climbing three tiers step by step (Tier 0→1→2→3)
+//     bails at most three times — the third climb is slot
+//     exhaustion from the F2 transit gouge stacking on the feed
+//     band, which the oracle also needs (chunk 0 ends Tier 3);
+//   - a chunk whose tiles disagree reports the maximum required
+//     tier (§5.2 step 4) — the tierReq climb 0→2 costs one bail;
 //   - a seeded chunk pays one pass, a seed miss pays two
 //     (dispatch counts, measured);
 //   - a chunk that never needs an upgrade never bails.
@@ -266,42 +270,44 @@ describe("bail-and-redo (Slice 4)", () => {
   );
 
   test(
-    "T-slot move into a Tier 0 chunk bails (requiredTier 2) and the job refuses with the named Tier 2 error",
+    "T-slot move into a Tier 0 chunk bails once (Tier 0→2) and the redo matches the oracle banded 0/0",
     async () => {
       // The T-slot op is the only op; its segments are in chunk
       // 0's bins, but the seed is capped at Tier 0 — so the
-      // kernel bails on the first T-slot segment. The v2 kernel
-      // cannot sweep Tier 2 (the interval kernel is Slice 5),
-      // so the correct result is the named refusal, never a
-      // silently wrong sim.
+      // kernel bails on the first T-slot segment. Slice 5's
+      // interval kernel sweeps the redo at Tier 2 (the Slice 4
+      // outcome — the named Tier 2 refusal — is superseded).
       const job = syntheticJob(
         [lineOp("TSLOT", 5, [2, 2], [4, 2])],
         [FLAT_TOOLS[0], TSLOT_TOOL],
       );
+      const { heights: oracle, nx, ny } = oracleHeights(job);
       const handle = await acquireDawn();
-      let gpuHandle: GpuSliceEngineHandle | null = null;
       try {
         const prep = prepareSim(job);
         const pp = runPrepass(prep, { seedTierCap: 0 });
         expect([...pp.seedTiers]).toEqual([0, 0, 0, 0]);
-        gpuHandle = createGpuSliceEngine(pp, handle.device);
-        const manager = createSliceManager(prep, pp, gpuHandle.engine);
-        let thrown: unknown;
-        try {
-          await runAllSlicesAsync(manager);
-        } catch (e) {
-          thrown = e;
-        }
-        expect(thrown).toBeInstanceOf(Error);
-        expect((thrown as Error).message).toMatch(/Tier 2/);
-        // The refusal names the chunk (the move that triggered
-        // it is the T-slot segment).
-        expect((thrown as Error).message).toMatch(/chunk 0/);
-        // The bail was detected before the refusal: exactly one
-        // chunk-bail event (chunk 0, Tier 2).
-        expect(gpuHandle.bails()).toBe(1);
+        const { run, heights, dispatches, bails } = await runGpuDirect(prep, pp, handle.device);
+        // One bail (chunk 0 → Tier 2, on the T-slot move).
+        expect(bails).toBe(1);
+        expect(run.sliceOutcomes.length).toBe(1);
+        expect(run.sliceOutcomes[0].bails).toHaveLength(1);
+        expect(run.sliceOutcomes[0].bails[0].chunkIdx).toBe(0);
+        expect(run.sliceOutcomes[0].bails[0].requiredTier).toBe(2);
+        expect(run.finalTiers).toEqual({ "2": 1, "0": 3 });
+        // The redo is correct: banded 0/0 vs the oracle.
+        const banded = compareGridsBanded(heights, oracle, nx, ny, 0.1);
+        expect(banded.mismatched).toBe(0);
+        expect(banded.clusters).toBe(0);
+        expect(banded.maxCluster).toBe(0);
+        // The seed miss pays two passes for the slice (one
+        // initial dispatch + one redo of the bailed chunk).
+        expect(dispatches).toBe(2);
+        console.log(
+          `BAIL T-slot seed miss: 1 bail (chunk 0 → Tier 2), ${dispatches} dispatches, ` +
+            `banded 0/0 vs the oracle`,
+        );
       } finally {
-        gpuHandle?.dispose();
         handle.dispose();
       }
     },
@@ -309,7 +315,7 @@ describe("bail-and-redo (Slice 4)", () => {
   );
 
   test(
-    "a chunk climbing two tiers step by step bails at most twice",
+    "a chunk climbing three tiers step by step bails at most three times, then sweeps",
     async () => {
       // Bottom slot then a T-slot slot at the SAME place, both
       // in chunk 0, seed capped at Tier 0. Every tile that
@@ -317,9 +323,22 @@ describe("bail-and-redo (Slice 4)", () => {
       // earlier in cut order, so the first dispatch's flags all
       // report Tier 1 (the minimum visible need): bail 1
       // upgrades to Tier 1, the redo's flags report Tier 2:
-      // bail 2 — then the named Tier 2 refusal. Two tiers
-      // climbed, two bails — the §5.2 bound (at most once per
-      // tier climbed).
+      // bail 2. The third bail is slot exhaustion, not a
+      // tierReq climb: the F2 transit gouge — the diagonal
+      // rapid from the bottom op's end (below the stock) to the
+      // T-slot op's start (above it), swept with the T-slot
+      // tool — lays a band that stacks on the feed band at the
+      // same columns, needing a third slot (§4.6: the upper
+      // piece goes to the next empty slot ABOVE, so a column
+      // with two stacked bands needs depth 3). The oracle
+      // agrees: chunk 0 ends at Tier 3. Three tiers climbed,
+      // three bails — the §5.2 bound (at most once per tier
+      // climbed). (Slice 5: the Slice 4 version of this test
+      // expected two bails and a Tier 2 finish — it did not
+      // account for the transit band stacking; the oracle
+      // threw sim_intervals_exceeded on the same job before
+      // the f32 band-edge fix, which is how the stacking was
+      // found.)
       const job = syntheticJob(
         [
           lineOp("EM6.35", 2, [2, 2], [4, 2], "bottom"),
@@ -327,28 +346,28 @@ describe("bail-and-redo (Slice 4)", () => {
         ],
         [FLAT_TOOLS[1], TSLOT_TOOL],
       );
+      const { heights: oracle, nx, ny } = oracleHeights(job);
       const handle = await acquireDawn();
-      let gpuHandle: GpuSliceEngineHandle | null = null;
       try {
         const prep = prepareSim(job);
         const pp = runPrepass(prep, { seedTierCap: 0 });
         expect([...pp.seedTiers]).toEqual([0, 0, 0, 0]);
-        gpuHandle = createGpuSliceEngine(pp, handle.device);
-        const manager = createSliceManager(prep, pp, gpuHandle.engine);
-        let thrown: unknown;
-        try {
-          await runAllSlicesAsync(manager);
-        } catch (e) {
-          thrown = e;
-        }
-        expect(thrown).toBeInstanceOf(Error);
-        expect((thrown as Error).message).toMatch(/Tier 2/);
-        expect(gpuHandle.bails()).toBe(2);
-        // The chunk did climb once (Tier 0→1) before the
-        // refusal — the upgrade is visible in the manager.
-        expect(manager.tiers[0]).toBe(1);
+        const { run, heights, dispatches, bails } = await runGpuDirect(prep, pp, handle.device);
+        expect(bails).toBe(3);
+        // The chunk climbed three times (Tier 0→1→2→3) and swept.
+        expect(run.finalTiers).toEqual({ "3": 1, "0": 3 });
+        expect(run.sliceOutcomes[0].bails).toHaveLength(3);
+        expect(run.sliceOutcomes[0].bails[0].requiredTier).toBe(1);
+        expect(run.sliceOutcomes[0].bails[1].requiredTier).toBe(2);
+        expect(run.sliceOutcomes[0].bails[2].requiredTier).toBe(3);
+        // The redo is correct: banded 0/0 vs the oracle.
+        const banded = compareGridsBanded(heights, oracle, nx, ny, 0.1);
+        expect(banded.mismatched).toBe(0);
+        expect(banded.clusters).toBe(0);
+        expect(banded.maxCluster).toBe(0);
+        // Initial dispatch + three redos of the bailed chunk.
+        expect(dispatches).toBe(4);
       } finally {
-        gpuHandle?.dispose();
         handle.dispose();
       }
     },
@@ -363,10 +382,17 @@ describe("bail-and-redo (Slice 4)", () => {
       // hold only T-slot segments, so the first dispatch's
       // flags already report Tier 2 for the chunk — the host
       // upgrades to the MAXIMUM required tier (§5.2 step 4),
-      // which the v2 kernel cannot sweep, so the job refuses
-      // with the named Tier 2 error after exactly ONE bail
-      // event (1 bail for 2 tiers — inside the §5.2 bound)
-      // and the chunk is never upgraded.
+      // so the tierReq climb from Tier 0 to Tier 2 costs ONE
+      // bail event, not two. The second bail is slot
+      // exhaustion, not a tierReq climb: the F2 transit gouge
+      // (the diagonal rapid from the bottom op to the T-slot
+      // op, swept with the T-slot tool) lays a band that stacks
+      // on the feed band at the same columns, needing a third
+      // slot — the oracle agrees (chunk 0 ends at Tier 3).
+      // Two bails for three tiers climbed — inside the §5.2
+      // bound. (Slice 5: the Slice 4 version of this test
+      // expected one bail and a Tier 2 finish — it did not
+      // account for the transit band stacking.)
       const job = syntheticJob(
         [
           lineOp("EM6.35", 2, [2, 2], [4, 2], "bottom"),
@@ -374,27 +400,25 @@ describe("bail-and-redo (Slice 4)", () => {
         ],
         [FLAT_TOOLS[1], TSLOT_TOOL],
       );
+      const { heights: oracle, nx, ny } = oracleHeights(job);
       const handle = await acquireDawn();
-      let gpuHandle: GpuSliceEngineHandle | null = null;
       try {
         const prep = prepareSim(job);
         const pp = runPrepass(prep, { seedTierCap: 0 });
         expect([...pp.seedTiers]).toEqual([0, 0, 0, 0]);
-        gpuHandle = createGpuSliceEngine(pp, handle.device);
-        const manager = createSliceManager(prep, pp, gpuHandle.engine);
-        let thrown: unknown;
-        try {
-          await runAllSlicesAsync(manager);
-        } catch (e) {
-          thrown = e;
-        }
-        expect(thrown).toBeInstanceOf(Error);
-        expect((thrown as Error).message).toMatch(/Tier 2/);
-        expect((thrown as Error).message).toMatch(/chunk 0/);
-        expect(gpuHandle.bails()).toBe(1);
-        expect(manager.tiers[0]).toBe(0);
+        const { run, heights, dispatches, bails } = await runGpuDirect(prep, pp, handle.device);
+        expect(bails).toBe(2);
+        expect(run.sliceOutcomes[0].bails).toHaveLength(2);
+        expect(run.sliceOutcomes[0].bails[0].requiredTier).toBe(2);
+        expect(run.sliceOutcomes[0].bails[1].requiredTier).toBe(3);
+        expect(run.finalTiers).toEqual({ "3": 1, "0": 3 });
+        // The redo is correct: banded 0/0 vs the oracle.
+        const banded = compareGridsBanded(heights, oracle, nx, ny, 0.1);
+        expect(banded.mismatched).toBe(0);
+        expect(banded.clusters).toBe(0);
+        expect(banded.maxCluster).toBe(0);
+        expect(dispatches).toBe(3);
       } finally {
-        gpuHandle?.dispose();
         handle.dispose();
       }
     },
