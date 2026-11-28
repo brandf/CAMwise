@@ -53,6 +53,7 @@
 
 import { prepareSim, arcStepDeg } from "./sim.ts";
 import type { PreparedSim } from "./sim.ts";
+import { requestSimDevice } from "./dawn.ts";
 import { sampleMove } from "./moves.ts";
 import type { FlatMove } from "./moves.ts";
 import type { ToolProfile } from "../model/index.ts";
@@ -607,7 +608,7 @@ export async function requestGpuDevice(): Promise<GPUDevice> {
   if (!adapter) {
     throw new Error("WebGPU is present but requestAdapter() returned no adapter — the CPU backend is the fallback");
   }
-  return adapter.requestDevice();
+  return requestSimDevice(adapter);
 }
 
 /** A human-readable adapter label for the report (vendor + device

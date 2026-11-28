@@ -254,10 +254,18 @@ export function buildSliceList(
   return slices;
 }
 
-/** Run the pre-pass (§5.1 + §4.3) on a prepared sim. */
+/** Run the pre-pass (§5.1 + §4.3) on a prepared sim.
+ *
+ * `seedTierCap` (test hook — Slice 4): cap the seeded tiers at
+ * this value, simulating a seed miss (or the streaming case,
+ * where no seed exists and every chunk starts at Tier 0).
+ * Production never passes it — the seed is the max tierNeed
+ * over the moves that touch each chunk. The seed reasons stay
+ * as computed (what the pre-pass saw); only the tier is capped,
+ * so the kernel's bail (§5.2) fires on the capped chunk. */
 export function runPrepass(
   prep: PreparedSim,
-  opts: { sliceCutSeconds?: number } = {},
+  opts: { sliceCutSeconds?: number; seedTierCap?: number } = {},
 ): PrepassResult {
   const { stock, flat, tools } = prep;
   const sliceCutSeconds = opts.sliceCutSeconds ?? SLICE_CUT_SECONDS;
@@ -327,6 +335,17 @@ export function runPrepass(
     if (fineSeed[idx] > seedTiers[pIdx]) {
       seedTiers[pIdx] = fineSeed[idx];
       seedReasons[pIdx] = fineSeed[idx] >= 2 ? "reentrant" : fineSeed[idx] === 1 ? "bottom" : "top";
+    }
+  }
+  // Slice 4 test hook: cap the seeded tiers (a seed miss — the
+  // kernel's bail fires on the capped chunk). Applied after the
+  // carry-up and before allocation, so the chunk is allocated at
+  // the capped tier and its bins still carry the higher-tier
+  // segments.
+  if (opts.seedTierCap !== undefined) {
+    const cap = Math.max(0, Math.floor(opts.seedTierCap));
+    for (let c = 0; c < seedTiers.length; c++) {
+      if (seedTiers[c] > cap) seedTiers[c] = cap;
     }
   }
   for (let c = 0; c < grid.chunks.length; c++) {

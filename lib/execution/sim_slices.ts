@@ -55,12 +55,20 @@ export interface SliceOutcome {
   changed: number;
   /** Delta-log entries recorded for the slice. */
   entries: number;
-  /** Bails (empty for the CPU engine — Slice 4). */
+  /** Bails resolved during the slice (empty for the CPU engine,
+   * which never bails — §5.4). Each entry is one chunk's
+   * upgrade: the tier it needed and the move that triggered it. */
   bails: SliceBail[];
 }
 
 /** A slice engine: runs one slice's dispatch set on a grid. The
- * manager owns the loop; the engine owns the per-slice work. */
+ * manager owns the loop; the engine owns the per-slice work.
+ * Contract (§5.2): runSlice returns only after the slice is
+ * fully applied — a bailing engine (the GPU engine, Slice 4)
+ * upgrades and re-dispatches inside runSlice, so the outcome's
+ * `bails` is the RECORD of bails resolved during the slice, not
+ * a pending failure. The CPU engine never bails (lazy promotion,
+ * §5.4) and returns `bails: []`. */
 export interface SliceEngine {
   runSlice(manager: SliceManager, slice: PrepassSlice): Promise<SliceOutcome> | SliceOutcome;
 }
@@ -153,14 +161,14 @@ export async function stepSliceAsync(manager: SliceManager): Promise<SliceOutcom
   return finishSlice(manager, outcome);
 }
 
-/** Shared post-slice work: bail check + delta-entry gathering. */
+/** Shared post-slice work: delta-entry gathering. Bails in the
+ * outcome are the engine's resolved record (§5.2 — the GPU
+ * engine upgrades and re-dispatches inside runSlice, so the
+ * slice is fully applied by the time the outcome returns; a
+ * bail here is not a failure). Checkpoints are written only
+ * after a successful sweep, so a bail never leaves a stale
+ * checkpoint. */
 function finishSlice(manager: SliceManager, outcome: SliceOutcome): SliceOutcome {
-  if (outcome.bails.length > 0) {
-    throw new Error(
-      `slice ${outcome.sliceIndex} bailed on ${outcome.bails.length} chunk(s) — ` +
-        "bail-and-redo (§5.2) lands in Slice 4; the CPU engine never bails, so this is an engine bug",
-    );
-  }
   const { recorder, grid } = manager;
   const entries: DeltaEntry[] = [];
   for (let k = 0; k < recorder.cols.length; k++) {

@@ -74,6 +74,39 @@ export type DawnHandle = {
  * function reads GPUBufferUsage / GPUMapMode off globalThis.
  * Exported: the computing check in acquireDawn uses it, and tests
  * use it as the negative control for a non-computing backend. */
+/** The v2 sweep pipeline's storage-buffer count (9 bindings:
+ * planes, segments, binOffsets, binIndices, tableOffsets,
+ * tables, chunkMeta, dispatchTiles, bailFlags — §6.2's staging
+ * header, landing in Slice 6, will make it 10). The WebGPU
+ * default maxStorageBuffersPerShaderStage is 8, so a device
+ * created without this limit cannot create the pipeline — and
+ * the failure surfaces as a cryptic pipeline-validation error,
+ * not a named one. */
+export const GPU_V2_MIN_STORAGE_BUFFERS = 9;
+export const GPU_V2_WANT_STORAGE_BUFFERS = 16;
+
+/** Request a device with the storage-buffer limit the sim
+ * pipelines need, clamped to what the adapter supports.
+ * Throws a named error when the adapter cannot support the
+ * minimum (the v2 pipeline cannot run on it at all — no
+ * fallback, the CPU path is the oracle only). */
+export async function requestSimDevice(adapter: GPUAdapter): Promise<GPUDevice> {
+  const max = adapter.limits.maxStorageBuffersPerShaderStage;
+  if (max < GPU_V2_MIN_STORAGE_BUFFERS) {
+    throw new Error(
+      `GPU adapter supports maxStorageBuffersPerShaderStage ${max}, below the ` +
+        `${GPU_V2_MIN_STORAGE_BUFFERS} the v2 sweep pipeline needs (9 storage buffers: ` +
+        `planes, segments, binOffsets, binIndices, tableOffsets, tables, chunkMeta, ` +
+        `dispatchTiles, bailFlags)`,
+    );
+  }
+  return adapter.requestDevice({
+    requiredLimits: {
+      maxStorageBuffersPerShaderStage: Math.min(GPU_V2_WANT_STORAGE_BUFFERS, max),
+    },
+  });
+}
+
 export async function trivialDispatch(device: GPUDevice): Promise<{ value: number; ms: number }> {
   const t0 = performance.now();
   const wgsl = /* wgsl */ `
@@ -197,7 +230,7 @@ export async function acquireDawn(options: string[] = []): Promise<DawnHandle> {
       device: raw.device ?? "",
       description: raw.description ?? "",
     };
-    device = await adapter.requestDevice();
+    device = await requestSimDevice(adapter);
     const check = await trivialDispatch(device);
     if (check.value !== 42) {
       throw new Error(
