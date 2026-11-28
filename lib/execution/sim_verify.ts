@@ -55,10 +55,12 @@
 // same single sim run (buildSeekData, ts/sim_seek.ts).
 import { loadJobGeometry } from "./geometry.ts";
 import {
-  prepareSim, heightAt, arcStepDeg,
+  prepareSim, prepareSimGrid, heightAt, arcStepDeg,
 } from "./sim.ts";
 import type { DexelGrid, PreparedSim } from "./sim.ts";
-import { buildSeekData, checkpointIndex, serializeSeekData, DELTA_FILE } from "./sim_seek.ts";
+import { buildSeekData, checkpointIndex, serializeSeekData, DELTA_FILE, seekTo, createSeekState } from "./sim_seek.ts";
+import { gridToHeights } from "./sim_grid.ts";
+import { buildSimSection } from "./sim_verify_kernel.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { sampleMove } from "./moves.ts";
@@ -426,6 +428,24 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
     const { data: seekData, stats: seekStats } = buildSeekData(prep, { signal });
     const simStats = { movesSimulated: seekStats.movesSimulated, loweredWrites: seekStats.loweredWrites };
     const simMs = performance.now() - t0;
+
+    // The layer checks below read the sim's TOP heights from
+    // prep.grid.heights — but buildSeekData simulates into the
+    // pre-pass's interval grid (the slice manager's grid), NOT
+    // prep.grid, so the heightfield stays at the stock top and
+    // every probe fails (measured on the r3 container:
+    // 6,615/6,617 probes above floor, gouge_columns 0 — the
+    // signature of an unpopulated heightfield, not of a bad
+    // sim). Materialise the final grid from the log itself
+    // (seekTo to the end — the log IS the sim's record, so this
+    // is a replay, not a re-sim) and sync the heights. This
+    // also proves the log reproduces the sim before the layer
+    // checks trust it.
+    const simGrid = prepareSimGrid(prep);
+    simGrid.tiers.set(seekData.tierTable);
+    const seekState = createSeekState();
+    seekTo(seekData, prep, simGrid, seekState, seekData.moves);
+    grid.heights.set(gridToHeights(simGrid));
 
     // Intended-floor map F (init = stock top: uncovered = uncut).
     const F = new Float32Array(grid.heights.length);
@@ -924,17 +944,15 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
       }
     }
     const simSection = {
-      stock: {
-        x_min: prep.stock.x_min,
-        y_min: prep.stock.y_min,
-        x_mm: prep.stock.x_mm,
-        y_mm: prep.stock.y_mm,
-        top_mm: prep.stock.top_mm,
-        suggested_thickness_mm: prep.stock.suggested_thickness_mm,
-      },
-      pitch_mm: pitch,
-      pitch_coarse: prep.pitch.coarse,
-      coarse_reason: prep.pitch.coarse_reason,
+      // Slice 7 (§7.4): the section carries the `backend`
+      // actually used and the per-chunk tier summary (`tiers`).
+      // This path is the CPU oracle's (its provenance is "cpu" —
+      // honest, not a GPU label); the GPU path records its
+      // backend through verifySim. `checkpoints` stays null on
+      // failure (nothing was written), overriding the helper's
+      // index — the section must not reference a log that does
+      // not exist.
+      ...buildSimSection(prep, seekData, "cpu"),
       checkpoints,
     };
     return {
