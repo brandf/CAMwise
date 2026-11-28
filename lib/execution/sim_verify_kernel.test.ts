@@ -21,13 +21,12 @@
 //     union of the cuts per column (order-independent: the stock
 //     minus the union of the removed intervals). The T-slot
 //     head band is [z+1, z+3] for a level move; for a vertical
-//     (plunge) move the band is at the LOWEST tip — the oracle's
-//     filed defect (a) (tslotBand's vertical branch), NOT the
-//     spec's swept union. The F follows the oracle's actual
-//     geometry there so the verifier is tested against what the
-//     sim really produces; when (a) is fixed the builder must
-//     switch to the swept union (filed, separate — NOT fixed
-//     here).
+//     (plunge) move the band is the SWEPT union [zMin+1, zMax+3]
+//     over the move (defect (a) fixed, oracle + kernel +
+//     builder together). Rapids are included — the sim
+//     simulates them like any other move, so a plunge that
+//     crosses stock cuts; a segment whose removed interval is
+//     entirely above the stock (lo >= topMm) is skipped.
 // Requires a computing Dawn adapter (lavapipe via
 // mesa-vulkan-drivers on this VM). Each GPU test acquires a
 // device and disposes it in a finally, or the test process hangs
@@ -231,8 +230,11 @@ function distToSegment(px: number, py: number, x0: number, y0: number, x1: numbe
  * column (order-independent). The cuts are: the flat top cuts
  * (the EM slot, [z, topMm] within the tool radius of the path)
  * and the T-slot head bands ([z+1, z+3] within the head radius
- * of the path; for a vertical plunge the band is at the lowest
- * tip — the oracle's filed defect (a), see the file header).
+ * of the path; for a vertical plunge the swept union
+ * [zMin+1, zMax+3] over the move — defect (a) fixed).
+ * Rapids are included (the sim simulates them like any other
+ * move); a segment whose removed interval is entirely above
+ * the stock (lo >= topMm) cuts nothing and is skipped.
  * The remaining pieces (stock minus the union, in Z order) are
  * the slots; floor[s] is the bottom of the removed interval
  * directly above piece s (topMm when the piece reaches the
@@ -253,28 +255,23 @@ function tslotF(prep: PreparedSim): {
   // Per column: the removed intervals (the union of the cuts).
   const removed: [number, number][][] = Array.from({ length: n }, () => []);
   for (const move of prep.flat.moves) {
-    if (move.t !== "feed" && move.t !== "arc") continue;
+    if (move.t !== "feed" && move.t !== "arc" && move.t !== "rapid") continue;
     const op = prep.flat.operations[move.opIndex];
     const tool = prep.tools.get(op.toolId);
     const isTslot = tool?.kind === "t-slot";
     const pts = sampleMove(move);
     for (let k = 0; k + 1 < pts.length; k++) {
       const p0 = pts[k], p1 = pts[k + 1];
-      const vertical = Math.abs(p1.x - p0.x) < 1e-12 && Math.abs(p1.y - p0.y) < 1e-12;
       // The cut's XY footprint radius + removed Z interval.
+      // A level or a vertical (plunge) segment alike: the band
+      // is the head's swept union over the move — [min(z)+hb,
+      // max(z)+ht] — which is [z+hb, z+ht] for a level move.
       let R: number;
       let lo: number, hi: number;
       if (isTslot) {
         R = (tool!.headRadiusMm ?? 3);
-        if (vertical) {
-          // Filed defect (a): the plunge band is at the lowest tip.
-          const zMin = Math.min(p0.z, p1.z);
-          lo = zMin + (tool!.headBottomMm ?? 1);
-          hi = zMin + (tool!.headTopMm ?? 3);
-        } else {
-          lo = Math.min(p0.z, p1.z) + (tool!.headBottomMm ?? 1);
-          hi = Math.max(p0.z, p1.z) + (tool!.headTopMm ?? 3);
-        }
+        lo = Math.min(p0.z, p1.z) + (tool!.headBottomMm ?? 1);
+        hi = Math.max(p0.z, p1.z) + (tool!.headTopMm ?? 3);
       } else {
         R = (op.toolDiaMm ?? 0) / 2;
         if (R <= 0) continue;
@@ -282,6 +279,9 @@ function tslotF(prep: PreparedSim): {
         lo = Math.min(p0.z, p1.z);
         hi = topMm;
       }
+      // Entirely above the stock: the sim's sweep returns early
+      // there, so the segment removes nothing.
+      if (lo >= topMm) continue;
       // The columns in the segment's bbox.
       const xLo = Math.min(p0.x, p1.x) - R, xHi = Math.max(p0.x, p1.x) + R;
       const yLo = Math.min(p0.y, p1.y) - R, yHi = Math.max(p0.y, p1.y) + R;
@@ -1042,22 +1042,19 @@ describe("verifySim (GPU)", () => {
     }
   }, 120_000);
 
-  test("two T-slots, upper-first (GPU): the verifier FAILS it with sim_mismatch (defect (b) — out-of-order slots; the bail defect no longer masks it)", async () => {
+  test("two T-slots, upper-first (GPU): the verifier PASSES it (defect (b) fixed — slots in Z order)", async () => {
     // The upper band runs first, then the lower band splits the
     // bottom piece: applyBand puts the upper piece ([4,6]) in
-    // the next empty slot ABOVE slot 0 — slot 2, above the live
-    // slot 1 ([8,10]). The final slots are out of Z order
-    // (slot 1 = [8,10], slot 2 = [4,6]), so gridColumnTop reads
-    // the topmost slot as 6 instead of 10 — the sim's top is
-    // genuinely wrong (the ORACLE defect (b), filed, separate —
-    // NOT fixed here). Before the bail-and-redo fix the GPU path
-    // failed integrity first (verify_tampered_height — the log
-    // did not reproduce the grid, bails=4 on this job too), so
-    // the geometry failure was invisible; now integrity passes
-    // and the geometry check catches defect (b) for what it is
-    // (sim_mismatch, 25,204 gouge columns, worst gouge 4.000 mm,
-    // kind 0 — the same numbers as the CPU-pair test below).
-    // When defect (b) is fixed this test flips to a pass.
+    // the slot immediately above slot 0 — slot 1 — shifting the
+    // roof ([8,10]) up to slot 2 (order on insert, §3.1). The
+    // final slots are in Z order (slot 0 = [0,2], slot 1 =
+    // [4,6], slot 2 = [8,10]) at the annulus, so gridColumnTop
+    // reads the true top (10) and the geometry check passes.
+    // (Before the fix the piece took the first empty slot above
+    // slot 0 — slot 2, above the live slot 1 [8,10] — so the
+    // slots were out of order, gridColumnTop read 6, and the
+    // verifier failed with sim_mismatch, 25,204 gouge columns,
+    // worst 4.000 mm.)
     const job = syntheticJob(
       [
         lineOp("EM3.00", 1, [2, 10], [18, 10]),
@@ -1070,17 +1067,18 @@ describe("verifySim (GPU)", () => {
     try {
       const { prep, grid, seekData } = await runGpuDirect(job, handle.device);
       const backend = backendFor(handle.device);
-      // The oracle's own slots at the annulus column are out
-      // of order (slot 1 above slot 2) — the defect, measured
-      // on the GPU grid itself.
+      // The oracle's slots at the annulus column are in Z order.
       const annulus = 240 * grid.nx + 200;
+      const s0 = gridColumnInterval(grid, annulus, 0);
       const s1 = gridColumnInterval(grid, annulus, 1);
       const s2 = gridColumnInterval(grid, annulus, 2);
       console.log(
-        `upper-first oracle slots at the annulus: slot0=${JSON.stringify(gridColumnInterval(grid, annulus, 0))} ` +
-          `slot1=${JSON.stringify(s1)} slot2=${JSON.stringify(s2)} (slot1 above slot2 = out of Z order)`,
+        `upper-first oracle slots at the annulus: slot0=${JSON.stringify(s0)} ` +
+          `slot1=${JSON.stringify(s1)} slot2=${JSON.stringify(s2)} (in Z order)`,
       );
-      expect(s1[0]).toBeGreaterThan(s2[1]); // slot 1 sits above slot 2
+      expect(s0).toEqual([0, 2]);
+      expect(s1).toEqual([4, 6]);
+      expect(s2).toEqual([8, 10]);
       const { topFloor, bottomCeil, tier2 } = tslotF(prep);
       const f = buildTieredF(grid, topFloor, bottomCeil, tier2);
       const result = await verifySim({
@@ -1092,31 +1090,20 @@ describe("verifySim (GPU)", () => {
           `gougeColumns=${result.gougeColumns} worstGougeMm=${result.worstGougeMm.toFixed(3)} ` +
           `message=${result.message}`,
       );
-      expect(result.ok).toBe(false);
-      expect(result.error).toBe("sim_mismatch");
-      expect(result.gougeColumns).toBeGreaterThan(0);
-      // The topmost slot ([4,6]) is checked against the F's
-      // slot-2 floor (10): a ~4 mm gouge, kind 0 (hi below floor).
-      // Measured: 25,204 gouge columns, worst 4.000 mm — the same
-      // as the CPU-pair test below (the GPU now reproduces the
-      // oracle's defect (b) exactly).
-      expect(result.gougeColumns).toBe(25204);
-      expect(result.worstGougeMm).toBeCloseTo(4.0, 3);
-      expect(result.mismatches.some((m) => m.kind === VERIFY_MISMATCH_HI_FLOOR)).toBe(true);
+      expect(result.ok).toBe(true);
+      expect(result.error).toBeNull();
+      expect(result.gougeColumns).toBe(0);
+      expect(result.probeFailures).toBe(0);
     } finally {
       handle.dispose();
     }
   }, 120_000);
 
-  test("two T-slots, upper-first (CPU pair): the geometry check FAILS it with sim_mismatch (defect (b) — out-of-order slots)", async () => {
-    // The same job on the CPU path — no bail, no re-run, so the
-    // log reproduces the grid and integrity passes, and the
-    // geometry check sees defect (b) for what it is: the F is
-    // in Z order (slot 2's floor is 10, the roof), but the
-    // oracle's topmost slot is [4,6] (slot 2, below the live
-    // slot 1 [8,10]) — a ~4 mm gouge, kind 0 (hi below floor).
-    // This test proves the verifier catches defect (b) once
-    // the bail defect stops masking it on the GPU path.
+  test("two T-slots, upper-first (CPU pair): the geometry check PASSES it (defect (b) fixed)", async () => {
+    // The same job on the CPU path — the oracle's slots are in
+    // Z order too (defect (b) is in the oracle, fixed there),
+    // so the F's slot maps and the sim's slots agree and the
+    // geometry check passes.
     const job = syntheticJob(
       [
         lineOp("EM3.00", 1, [2, 10], [18, 10]),
@@ -1126,16 +1113,18 @@ describe("verifySim (GPU)", () => {
       TSLOT_TOOLS,
     );
     const { prep, grid, seekData } = cpuSim(job);
-    // The CPU oracle's slots are out of order too (defect (b)
-    // is in the oracle, which the GPU reproduces).
+    // The CPU oracle's slots are in Z order.
     const annulus = 240 * grid.nx + 200;
+    const s0 = gridColumnInterval(grid, annulus, 0);
     const s1 = gridColumnInterval(grid, annulus, 1);
     const s2 = gridColumnInterval(grid, annulus, 2);
     console.log(
-      `upper-first CPU oracle slots at the annulus: slot0=${JSON.stringify(gridColumnInterval(grid, annulus, 0))} ` +
+      `upper-first CPU oracle slots at the annulus: slot0=${JSON.stringify(s0)} ` +
         `slot1=${JSON.stringify(s1)} slot2=${JSON.stringify(s2)}`,
     );
-    expect(s1[0]).toBeGreaterThan(s2[1]); // slot 1 sits above slot 2
+    expect(s0).toEqual([0, 2]);
+    expect(s1).toEqual([4, 6]);
+    expect(s2).toEqual([8, 10]);
     const { topFloor, bottomCeil, tier2 } = tslotF(prep);
     const f = buildTieredF(grid, topFloor, bottomCeil, tier2);
     const handle = await acquireDawn();
@@ -1152,14 +1141,11 @@ describe("verifySim (GPU)", () => {
           `gougeColumns=${result.gougeColumns} worstGougeMm=${result.worstGougeMm.toFixed(3)} ` +
           `mismatches=${JSON.stringify(result.mismatches.slice(0, 3))}`,
       );
-      expect(result.ok).toBe(false);
-      expect(result.error).toBe("sim_mismatch");
+      expect(result.ok).toBe(true);
+      expect(result.error).toBeNull();
       expect(result.backend).toBe("cpu");
-      expect(result.gougeColumns).toBeGreaterThan(0);
-      // The topmost slot ([4,6]) is checked against the F's
-      // slot-2 floor (10): a ~4 mm gouge, kind 0 (hi below floor).
-      expect(result.worstGougeMm).toBeGreaterThan(3.5);
-      expect(result.mismatches.some((m) => m.kind === VERIFY_MISMATCH_HI_FLOOR)).toBe(true);
+      expect(result.gougeColumns).toBe(0);
+      expect(result.probeFailures).toBe(0);
     } finally {
       handle.dispose();
     }

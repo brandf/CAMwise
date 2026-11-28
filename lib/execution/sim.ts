@@ -604,7 +604,10 @@ function recordIntervalWrite(
  * the head t-range is toolInterval at the head radius; z(t) is
  * linear, so the band bounds are at the range endpoints. For a
  * level segment this is [z+headBottom, z+headTop] wherever the
- * head reaches, and nothing outside the head radius. */
+ * head reaches, and nothing outside the head radius. For a
+ * vertical segment (a plunge) it is the head's swept union over
+ * the move's z-range: [zMin+headBottom, zMax+headTop] (§4.6
+ * step 1, §3.5 — the cross-section swept along the segment). */
 function tslotBand(
   profile: ToolProfile,
   p0: { x: number; y: number; z: number },
@@ -617,11 +620,18 @@ function tslotBand(
   const ux = cx - p0.x;
   const uy = cy - p0.y;
   if (dd < 1e-18) {
-    // Vertical (or stationary) move: one disc at the XY.
+    // Vertical (or stationary) move: one disc at the XY. The
+    // band is the head's SWEPT union over the move (§4.6 step 1):
+    // the head occupies [z+hb, z+ht] at every z the tip passes
+    // through, so the union is [zMin+hb, zMax+ht]. (The old code
+    // used the lowest tip for both ends — [zMin+hb, zMin+ht] —
+    // so a plunge under-cut by the plunge depth: the head's path
+    // above the final tip was never removed.)
     const zMin = Math.min(p0.z, p0.z + dz);
+    const zMax = Math.max(p0.z, p0.z + dz);
     const d2 = ux * ux + uy * uy;
     if (d2 > headR * headR) return null;
-    return [zMin + hb, zMin + ht];
+    return [zMin + hb, zMax + ht];
   }
   const headIv = toolInterval(ux, uy, dx, dy, dd, headR * headR);
   if (!headIv) return null;
@@ -746,13 +756,37 @@ function applyBand(
       continue;
     }
     if (upperKept) {
-      // The upper piece needs an empty slot above s (slots are in
-      // Z order — the piece belongs above the lower piece).
+      // The upper piece needs an empty slot above s. Slots are
+      // in Z order (§3.1: slot 0 is the lowest interval), and
+      // the piece belongs IMMEDIATELY above slot s: every
+      // occupied slot above s is above the piece (its lo is at
+      // least slot s's old hi — the piece's hi), so the piece
+      // goes at s+1. When the next empty slot e is further up,
+      // shift the intervals in s+1..e-1 up by one (defect (b):
+      // the old code put the piece at e, above occupied slots
+      // that sit below it in Z, so the slots went out of Z
+      // order and gridColumnTop — which reads the topmost slot
+      // by index — read the wrong top).
       let e = -1;
       for (let k = s + 1; k < chunk.depth; k++) {
         if (chunk.planes[2 * k][localCol] > chunk.planes[2 * k + 1][localCol]) { e = k; break; }
       }
       if (e < 0) return false;
+      if (e > s + 1) {
+        // Shift down (from e to s+2): each interval moves to
+        // the next slot up, recording the write (the old value
+        // is the destination's current value — the interval it
+        // held before this move). Descending, so no interval is
+        // overwritten before it is copied.
+        for (let k = e; k > s + 1; k--) {
+          const m = k - 1;
+          recordIntervalWrite(rec, chunkIdx, localCol, 2 * k, gridCol, chunk.planes[2 * k][localCol]);
+          recordIntervalWrite(rec, chunkIdx, localCol, 2 * k + 1, gridCol, chunk.planes[2 * k + 1][localCol]);
+          chunk.planes[2 * k][localCol] = chunk.planes[2 * m][localCol];
+          chunk.planes[2 * k + 1][localCol] = chunk.planes[2 * m + 1][localCol];
+        }
+        e = s + 1;
+      }
       recordIntervalWrite(rec, chunkIdx, localCol, 2 * e, gridCol, chunk.planes[2 * e][localCol]);
       recordIntervalWrite(rec, chunkIdx, localCol, 2 * e + 1, gridCol, chunk.planes[2 * e + 1][localCol]);
       chunk.planes[2 * e][localCol] = upperLo;

@@ -8,11 +8,17 @@
 //   - two T-slots at different Z in one chunk (lower first):
 //     climbs to Tier 3 on one slot-exhaustion bail, banded 0/0,
 //     three intervals in Z order;
-//   - two T-slots, upper first: the same Tier 3 climb, but the
-//     oracle's slot assignment is out of Z order (the upper
-//     piece takes the first empty slot above the split slot, and
-//     the earlier split already holds the higher slot) — the GPU
-//     reproduces the oracle's layout exactly, banded 0/0;
+//   - two T-slots, upper first: the same Tier 3 climb, and the
+//     slots land in Z order (the upper piece takes the slot
+//     immediately above the split slot — applyBand shifts the
+//     higher intervals up when the next empty slot is further
+//     up, §3.1; defect (b) fixed). The GPU reproduces the
+//     oracle's layout exactly, banded 0/0, and gridColumnTop
+//     reads the true top (10), not 6;
+//   - a pure T-slot plunge (vertical feed, no level move): the
+//     head's swept union [zMin+1, zMax+3] over the plunge
+//     (defect (a) fixed) — the plunge column is [0, 3] with
+//     top 3, not [0, 3] + [5, 10] with top 10.
 //   - a T-slot seed miss (cap 0): one bail Tier 0→2, two
 //     dispatches, banded 0/0 (the Slice 4 refusal case, now
 //     sweeping);
@@ -22,6 +28,11 @@
 // head bottom 1 above the tip — so the head top is 3 above the
 // tip and a level segment at z cuts the band [z+1, z+3].
 // (headTop = headBottom + headHeight — NOT the head height.)
+// The feeds run x 2→9 (inside chunk 0, whose far edge is 12.8)
+// so the mid-path column (5.5, 2) is outside the plunges'
+// 3 mm reach and shows the level-feed geometry, while the
+// plunge columns (3, 2) and (8, 2) show the swept plunge
+// (defect (a)): the roof is gone there, down to [zMin+1].
 //
 // Requires a computing Dawn adapter (lavapipe via
 // mesa-vulkan-drivers on this VM). Each GPU test acquires a
@@ -31,7 +42,7 @@
 import { describe, test, expect } from "bun:test";
 import { prepareSim, simulateAllIntervals } from "./sim.ts";
 import type { PreparedSim } from "./sim.ts";
-import { gridColumnInterval, gridToHeights } from "./sim_grid.ts";
+import { gridColumnInterval, gridColumnTop, gridToHeights } from "./sim_grid.ts";
 import type { SimGrid } from "./sim_grid.ts";
 import { runPrepass } from "./sim_prepass.ts";
 import type { PrepassResult } from "./sim_prepass.ts";
@@ -93,6 +104,25 @@ const FLAT_TOOLS = [
   { id: "EM3.00", kind: "endmill", dia_mm: 3 },
   { id: "EM6.35", kind: "endmill", dia_mm: 6.35 },
 ];
+
+/** A single vertical feed move (a plunge): rapid to clearance
+ * above (x, y), feed straight down to z, rapid back up. No
+ * level move — the only cut is the plunge itself. */
+function plungeOp(
+  toolId: string, x: number, y: number, z: number,
+): ToolpathsIn["operations"][number] {
+  return {
+    operation: "pocket", layer: "L1", tool_id: toolId,
+    feed_mm_s: 10, plunge_mm_s: 5, spindle_rpm: 20000,
+    pass: { kind: "rough", stepdown_index: null },
+    side: "top",
+    moves: [
+      { t: "rapid", x, y, z: 15 },
+      { t: "feed", x, y, z },
+      { t: "rapid", x, y, z: 15 },
+    ],
+  };
+}
 
 const TSLOT_TOOL = {
   id: "TSLOT", kind: "t-slot", dia_mm: 6,
@@ -238,12 +268,16 @@ describe("T-slot acceptance (Slice 5, §12.1)", () => {
   test(
     "single T-slot cut: one pass, banded 0/0, known channel + roof",
     async () => {
-      // One T-slot slot along y = 2, x 2→4, at z = 5 — the band
+      // One T-slot slot along y = 2, x 2→9, at z = 5 — the band
       // is [6, 8] (head bottom 1, head top 3 above the tip).
       // The stock is [0, 10], so the channel is [6, 8] with the
-      // roof [8, 10] intact above it.
+      // roof [8, 10] intact above it — at the mid-path column
+      // (5.5, 2), outside the plunges' reach. At the plunge
+      // columns (3, 2) and (8, 2) the swept plunge (defect (a)
+      // fixed) removes [6, 10], so the roof is gone there and
+      // the column is [0, 6] with top 6.
       const job = syntheticJob(
-        [lineOp("TSLOT", 5, [2, 2], [4, 2])],
+        [lineOp("TSLOT", 5, [2, 2], [9, 2])],
         [FLAT_TOOLS[0], TSLOT_TOOL],
       );
       const { heights: oracle, nx, ny } = oracleHeights(job);
@@ -262,17 +296,28 @@ describe("T-slot acceptance (Slice 5, §12.1)", () => {
         expect(banded.mismatched).toBe(0);
         expect(banded.clusters).toBe(0);
         expect(banded.maxCluster).toBe(0);
-        // The channel + roof, at the slot centre (3, 2): slot 0
-        // [0, 6], slot 1 [8, 10]; the top height is the roof.
-        const ivs = columnIntervals(manager.grid, 3, 2, 2);
+        // The channel + roof, at the mid-path column (5.5, 2):
+        // slot 0 [0, 6], slot 1 [8, 10]; the top height is the roof.
+        const ivs = columnIntervals(manager.grid, 5.5, 2, 2);
         expect(ivs[0][0]).toBeCloseTo(0, 6);
         expect(ivs[0][1]).toBeCloseTo(6, 6);
         expect(ivs[1][0]).toBeCloseTo(8, 6);
         expect(ivs[1][1]).toBeCloseTo(10, 6);
-        expect(heights[colOfPoint(manager.grid, 3, 2)]).toBeCloseTo(10, 6);
+        expect(heights[colOfPoint(manager.grid, 5.5, 2)]).toBeCloseTo(10, 6);
+        // The plunge column (3, 2): the swept plunge removed
+        // [6, 10], so there is no roof — one interval [0, 6],
+        // top 6. (With defect (a)'s lowest-tip band the plunge
+        // removed only [6, 8] and the roof [8, 10] survived.)
+        const plunge = columnIntervals(manager.grid, 3, 2, 2);
+        expect(plunge[0][0]).toBeCloseTo(0, 6);
+        expect(plunge[0][1]).toBeCloseTo(6, 6);
+        expect(plunge[1][0]).toBeCloseTo(10, 6); // empty slot
+        expect(plunge[1][1]).toBeCloseTo(0, 6);
+        expect(heights[colOfPoint(manager.grid, 3, 2)]).toBeCloseTo(6, 6);
+        expect(gridColumnTop(manager.grid, colOfPoint(manager.grid, 3, 2))).toBeCloseTo(6, 6);
         console.log(
           `TSLOT single: 1 pass, 0 bails, banded 0/0 vs the oracle, ` +
-            `channel [6, 8] with roof [8, 10]`,
+            `channel [6, 8] with roof [8, 10] at mid-path, plunge column [0, 6]`,
         );
       } finally {
         handle.dispose();
@@ -291,8 +336,8 @@ describe("T-slot acceptance (Slice 5, §12.1)", () => {
       // once to Tier 3 and the redo sweeps.
       const job = syntheticJob(
         [
-          lineOp("TSLOT", 2, [2, 2], [4, 2]),
-          lineOp("TSLOT", 5, [2, 2], [4, 2]),
+          lineOp("TSLOT", 2, [2, 2], [9, 2]),
+          lineOp("TSLOT", 5, [2, 2], [9, 2]),
         ],
         [FLAT_TOOLS[0], TSLOT_TOOL],
       );
@@ -314,9 +359,9 @@ describe("T-slot acceptance (Slice 5, §12.1)", () => {
         expect(banded.mismatched).toBe(0);
         expect(banded.clusters).toBe(0);
         expect(banded.maxCluster).toBe(0);
-        // Three intervals, in Z order, at the slot centre:
-        // [0, 3] + [5, 6] + [8, 10].
-        const ivs = columnIntervals(manager.grid, 3, 2, 3);
+        // Three intervals, in Z order, at the mid-path column
+        // (5.5, 2): [0, 3] + [5, 6] + [8, 10].
+        const ivs = columnIntervals(manager.grid, 5.5, 2, 3);
         expect(ivs[0][0]).toBeCloseTo(0, 6);
         expect(ivs[0][1]).toBeCloseTo(3, 6);
         expect(ivs[1][0]).toBeCloseTo(5, 6);
@@ -335,26 +380,23 @@ describe("T-slot acceptance (Slice 5, §12.1)", () => {
   );
 
   test(
-    "two T-slots, upper first: same Tier 3 climb, oracle's out-of-order slot layout reproduced",
+    "two T-slots, upper first: same Tier 3 climb, slots in Z order, top reads 10",
     async () => {
       // Upper slot first (z = 5, band [6, 8]), then the lower
       // slot (z = 2, band [3, 5]). The lower band splits slot 0
-      // [0, 6]: its upper piece [5, 6] takes the first empty
-      // slot above it — slot 2, because slot 1 already holds
-      // the roof [8, 10]. The slots end out of Z order
-      // ([0, 3], [8, 10], [5, 6]) — that is the oracle's
-      // assignment (applyBand takes the first empty slot above
-      // the split slot), and the GPU reproduces it exactly.
-      // NOTE (spec-amendment candidate, Slice 5 report):
-      // gridColumnTop assumes Z-ordered slots, so it reads the
-      // top of this column as 6 (the highest INDEX) rather
-      // than 10 (the highest Z). The banded comparison still
-      // agrees — both sides read the same layout — but the
-      // height read is not the true top here.
+      // [0, 6]: its upper piece [5, 6] takes the slot
+      // immediately above it — slot 1 — and the roof [8, 10]
+      // shifts up to slot 2 (applyBand's order-on-insert,
+      // defect (b) fixed). The slots end in Z order
+      // ([0, 3], [5, 6], [8, 10]) and gridColumnTop reads the
+      // true top, 10. (Before the fix the piece took the first
+      // empty slot above the split slot — slot 2, because slot
+      // 1 already held the roof — so the slots were ([0, 3],
+      // [8, 10], [5, 6]) and gridColumnTop read 6.)
       const job = syntheticJob(
         [
-          lineOp("TSLOT", 5, [2, 2], [4, 2]),
-          lineOp("TSLOT", 2, [2, 2], [4, 2]),
+          lineOp("TSLOT", 5, [2, 2], [9, 2]),
+          lineOp("TSLOT", 2, [2, 2], [9, 2]),
         ],
         [FLAT_TOOLS[0], TSLOT_TOOL],
       );
@@ -373,15 +415,67 @@ describe("T-slot acceptance (Slice 5, §12.1)", () => {
         expect(banded.mismatched).toBe(0);
         expect(banded.clusters).toBe(0);
         expect(banded.maxCluster).toBe(0);
-        // The oracle's slot layout, verbatim: slot 0 [0, 3],
-        // slot 1 [8, 10] (the roof), slot 2 [5, 6].
-        const ivs = columnIntervals(manager.grid, 3, 2, 3);
+        // The slot layout, in Z order, at the mid-path column
+        // (5.5, 2): slot 0 [0, 3], slot 1 [5, 6], slot 2 [8, 10].
+        const ivs = columnIntervals(manager.grid, 5.5, 2, 3);
         expect(ivs[0][0]).toBeCloseTo(0, 6);
         expect(ivs[0][1]).toBeCloseTo(3, 6);
-        expect(ivs[1][0]).toBeCloseTo(8, 6);
-        expect(ivs[1][1]).toBeCloseTo(10, 6);
-        expect(ivs[2][0]).toBeCloseTo(5, 6);
-        expect(ivs[2][1]).toBeCloseTo(6, 6);
+        expect(ivs[1][0]).toBeCloseTo(5, 6);
+        expect(ivs[1][1]).toBeCloseTo(6, 6);
+        expect(ivs[2][0]).toBeCloseTo(8, 6);
+        expect(ivs[2][1]).toBeCloseTo(10, 6);
+        // The top reads the true top (10), not the middle
+        // piece's top (6).
+        expect(heights[colOfPoint(manager.grid, 5.5, 2)]).toBeCloseTo(10, 6);
+        expect(gridColumnTop(manager.grid, colOfPoint(manager.grid, 5.5, 2))).toBeCloseTo(10, 6);
+      } finally {
+        handle.dispose();
+      }
+    },
+    60_000,
+  );
+
+  test(
+    "pure T-slot plunge: the swept union, one interval [0, 3], top 3",
+    async () => {
+      // A single vertical feed move — no level move at all.
+      // The head (bottom 1, top 3 above the tip) plunges from
+      // z = 15 to z = 2, so the swept union is [2+1, 15+3] =
+      // [3, 18], removing [3, 10] from the stock: the plunge
+      // column is one interval [0, 3] with top 3. (With defect
+      // (a)'s lowest-tip band [3, 5] the column kept a second
+      // interval [5, 10] and the top read 10 — the plunge
+      // under-cut by the 13 mm plunge depth.) The banded
+      // comparison alone cannot catch this — the GPU
+      // reproduces the oracle either way — so the test asserts
+      // the ABSOLUTE intervals and top.
+      const job = syntheticJob(
+        [plungeOp("TSLOT", 10, 10, 2)],
+        [FLAT_TOOLS[0], TSLOT_TOOL],
+      );
+      const { heights: oracle, nx, ny } = oracleHeights(job);
+      const handle = await acquireDawn();
+      try {
+        const prep = prepareSim(job);
+        const pp = runPrepass(prep);
+        const { manager, run, heights, dispatches, bails } = await runGpuDirect(prep, pp, handle.device);
+        expect(bails).toBe(0);
+        expect(dispatches).toBe(1);
+        const banded = compareGridsBanded(heights, oracle, nx, ny, 0.1);
+        expect(banded.mismatched).toBe(0);
+        expect(banded.clusters).toBe(0);
+        expect(banded.maxCluster).toBe(0);
+        // The plunge column (10, 10): one interval [0, 3].
+        const ivs = columnIntervals(manager.grid, 10, 10, 2);
+        expect(ivs[0][0]).toBeCloseTo(0, 6);
+        expect(ivs[0][1]).toBeCloseTo(3, 6);
+        expect(ivs[1][0]).toBeCloseTo(10, 6); // empty slot
+        expect(ivs[1][1]).toBeCloseTo(0, 6);
+        expect(heights[colOfPoint(manager.grid, 10, 10)]).toBeCloseTo(3, 6);
+        expect(gridColumnTop(manager.grid, colOfPoint(manager.grid, 10, 10))).toBeCloseTo(3, 6);
+        console.log(
+          `TSLOT pure plunge: swept union [3, 18] removes [3, 10], column [0, 3], top 3`,
+        );
       } finally {
         handle.dispose();
       }
@@ -397,7 +491,7 @@ describe("T-slot acceptance (Slice 5, §12.1)", () => {
       // redo at Tier 2 (Slice 4's outcome was the named Tier 2
       // refusal; Slice 5 sweeps it).
       const job = syntheticJob(
-        [lineOp("TSLOT", 5, [2, 2], [4, 2])],
+        [lineOp("TSLOT", 5, [2, 2], [9, 2])],
         [FLAT_TOOLS[0], TSLOT_TOOL],
       );
       const { heights: oracle, nx, ny } = oracleHeights(job);
@@ -426,7 +520,7 @@ describe("T-slot acceptance (Slice 5, §12.1)", () => {
     "the public simulateGpu path runs a T-slot job (no refusal)",
     async () => {
       const job = syntheticJob(
-        [lineOp("TSLOT", 5, [2, 2], [4, 2])],
+        [lineOp("TSLOT", 5, [2, 2], [9, 2])],
         [FLAT_TOOLS[0], TSLOT_TOOL],
       );
       const { heights: oracle, nx, ny } = oracleHeights(job);

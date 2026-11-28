@@ -252,12 +252,11 @@ fn heightAt(kind: u32, param: f32, radius: f32, r: f32, tableBase: u32) -> f32 {
 // Exact (no sampling): the head t-range is the tool interval at
 // the head radius; z(t) is linear, so the band bounds are at the
 // range endpoints. Mirrors the CPU oracle's tslotBand (sim.ts)
-// verbatim — INCLUDING the vertical branch's [zMin+hb, zMin+ht]
-// (the head at the lowest tip position, not the swept union over
-// the plunge). The oracle's model is reproduced so the banded
-// comparison agrees; whether the swept union is the right model
-// is a spec question for the parent (Slice 5 report), not
-// something the kernel decides unilaterally.
+// verbatim — including the vertical branch's swept union
+// [zMin+hb, zMax+ht] over the plunge (defect (a), fixed in the
+// oracle and here together: the old [zMin+hb, zMin+ht] cut the
+// head only at the lowest tip and under-cut plunges by the
+// plunge depth).
 struct Band {
   ok: bool,
   lo: f32,
@@ -272,11 +271,14 @@ fn tslotBand(seg: Segment, neckR: f32, headR: f32, hb: f32, ht: f32, cx: f32, cy
   let ux = cx - seg.p0x;
   let uy = cy - seg.p0y;
   if (dd < 1e-18) {
-    // Vertical (or stationary) move: one disc at the XY.
+    // Vertical (or stationary) move: one disc at the XY. The
+    // band is the head's swept union over the move: the head
+    // occupies [z+hb, z+ht] at every z the tip passes through.
     let zMin = min(seg.p0z, seg.p1z);
+    let zMax = max(seg.p0z, seg.p1z);
     let d2 = ux * ux + uy * uy;
     if (d2 > headR * headR) { return Band(false, 0.0, 0.0); }
-    return Band(true, zMin + hb, zMin + ht);
+    return Band(true, zMin + hb, zMax + ht);
   }
   // The head t-range (the same discriminant as segmentCut's
   // general path, at the head radius).
@@ -579,7 +581,9 @@ fn main(
         // Intersect the band with each live interval, in Z
         // order — mirrors the oracle's applyBand (sim.ts): the
         // lower piece stays in the slot, the upper piece moves
-        // to the next empty slot above it. A split that finds
+        // to the slot immediately above it (shifting intervals
+        // up when the next empty slot is further up, so the
+        // slots stay in Z order — §3.1). A split that finds
         // no empty slot records the need (tier+1) and leaves
         // the interval un-split — the tile bails (§5.2) and the
         // redo replays at the higher tier, so the partial state
@@ -609,6 +613,24 @@ fn main(
             if (emptySlot == 0xffffffffu) {
               needMove = min(needMove, seg.moveIndex);
               break;
+            }
+            // Slots are in Z order (§3.1) — the piece belongs
+            // immediately above slot s, so when the next empty
+            // slot is further up, shift the intervals in
+            // s+1..emptySlot-1 up by one (descending, recording
+            // each move, exactly as the oracle's applyBand) and
+            // place the piece at s+1. (Defect (b): placing the
+            // piece at emptySlot put it above occupied slots
+            // that sit below it in Z.)
+            if (emptySlot > s + 1u) {
+              for (var kk = emptySlot; kk > s + 1u; kk--) {
+                let m = kk - 1u;
+                recordWrite(li, stagingBase, globalCol, 2u * kk, iv[2u * kk]);
+                recordWrite(li, stagingBase, globalCol, 2u * kk + 1u, iv[2u * kk + 1u]);
+                iv[2u * kk] = iv[2u * m];
+                iv[2u * kk + 1u] = iv[2u * m + 1u];
+              }
+              emptySlot = s + 1u;
             }
             // The empty slot's olds are its current (empty)
             // values — the CPU oracle records the same (applyBand).

@@ -127,9 +127,10 @@ const TOUCH_EPS = 1e-6;
 /** The non-empty intervals of one column, from a chunk's planes
  * (the chunk's tier, depth and planes — the readChunkIntervals
  * view). Unallocated chunks read as solid stock ([0, topMm]).
- * The intervals are NOT assumed to be in Z order (the filed
- * applyBand defect can emit out-of-order slots) — callers that
- * need order sort them. */
+ * The intervals are sorted by lo on return: slots are in Z
+ * order (§3.1, restored by the applyBand order-on-insert fix),
+ * so the sort is a no-op in practice — it stays as defense
+ * against any future writer that breaks the invariant. */
 function columnIntervals(
   chunk: ChunkIntervals,
   localCol: number,
@@ -149,8 +150,9 @@ function columnIntervals(
     // and lo == hi is a zero-thickness interval.
     if (lo < hi) out.push([lo, hi]);
   }
-  // Sorted by lo (Z order is not assumed — the filed applyBand
-  // defect can emit out-of-order slots), so uncoveredRanges
+  // Sorted by lo (slots are in Z order — §3.1, restored by the
+  // applyBand order-on-insert fix — so this is a no-op in
+  // practice; it stays as defense), so uncoveredRanges
   // can walk them without copying + sorting per call.
   out.sort((a, b) => a[0] - b[0]);
   return out;
