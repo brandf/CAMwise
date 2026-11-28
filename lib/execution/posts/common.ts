@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // execution/common.ts — re-homed from ts/posts/common.ts in V4.10, no logic change.
-// This copy carries the B1 top-alignment rule (stockTopMm).
+// This copy carries the B16 bottom-alignment rule (stockTopMm is the BOARD top, not the part top).
 // V3.6 post-processor core — the post model (V3_SCOPE.md §6.1).
 //
 // A post-processor is a TypeScript module with hooks, not a template
@@ -23,13 +23,15 @@
 //   TOP of material by default (the V1 assumption, unchanged) or
 //   BOTTOM (the bed) when the job says so. machineZ = jobZ -
 //   stockTop under top, machineZ = jobZ under bottom, where
-//   stockTop is the board thickness (B1, top-aligned Z): the given
-//   material's thickness, else the suggested thickness, else the
-//   tallest part's z_top. So under top the clearance
-//   plane (jobZ = stockTop + 5) becomes machine Z +5.000, a cut at
-//   the stock bottom (jobZ = 0) becomes machine Z -stockTop, and a
-//   pocket floor at jobZ = 8.0 on the container (stockTop 10)
-//   becomes -2.000;
+//   stockTop is the board thickness (B16, bottom-aligned Z):
+//   the given material's thickness, else the suggested thickness,
+//   else the tallest part's z_top. stockTop is the BOARD top,
+//   not the part top (parts are bottom-aligned; stock thicker
+//   than a part is faced off by that part's FACING layer). So
+//   under top the clearance plane (jobZ = stockTop + 5) becomes
+//   machine Z +5.000, a cut at the stock bottom (jobZ = 0)
+//   becomes machine Z -stockTop, and a pocket floor at jobZ =
+//   8.0 on the container (stockTop 10) becomes -2.000;
 //   under bottom the same cut stays machine Z 0 and the clearance
 //   plane is machine Z stockTop + 5. X/Y are unchanged: the
 //   operator zeroes X/Y at the sheet corner (the job origin) and Z
@@ -135,11 +137,11 @@ export type JobIn = {
   /** Chosen plan's tools, in plan order — the post reads tool
    * numbers, names, and diameters from here. */
   planTools: ToolEntry[];
-  /** The stock top in job coords (B1) — the board thickness: the
+  /** The stock top in job coords (B16) — the board thickness: the
    * given material's thickness, else the suggested thickness,
    * else the tallest part's z_top. It is the machine's Z-zero
    * under top (under bottom the machine's Z-zero is the bed).
-   * The caller (ts/gcode.ts) derives it from the job. */
+   * The caller (lib/execution/gcode.ts) derives it from the job. */
   stockTopMm: number;
   /** The job's Z-zero setting ("top" | "bottom", ts/z_zero.ts) —
    * where machine Z=0 sits. The caller resolves it from the job

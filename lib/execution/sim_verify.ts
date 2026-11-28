@@ -16,10 +16,12 @@
 //      stock top gouges, and the sim shows it).
 //   2. Build the intended-floor map F: for every column, the
 //      lowest height any feature covering it should reach — pocket
-//      floors (even-odd fill of the layer loops), hole bottoms
-//      (discs), profile kerf (the toolpath capsule, floor 0 or the
-//      layer floor), tab zones (tab thickness, read from the bottom
-//      pass's lift segments). Skipped loops are NOT covered —
+//      and facing floors (even-odd fill of the layer loops, floor
+//      = the entries' z_bottom_mm: the pocket floor, or the part
+//      top for a facing layer), hole bottoms (discs), profile kerf
+//      (the toolpath capsule, floor 0 or the layer floor), tab zones
+//      (tab thickness, read from the bottom pass's lift segments).
+//      Skipped loops are NOT covered —
 //      uncut by design, they must stay at stock height. Uncovered
 //      columns keep F = stock top.
 //   3. Probes (cut deep enough, one-sided): pocket interiors inset
@@ -502,9 +504,13 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
         fail("tool_unknown", `layer ${jl.layer} uses a tool with no resolved profile`);
       }
 
-      if (op === "pocket") {
+      if (op === "pocket" || op === "facing") {
         // Fill the non-skipped closed loops (even-odd: islands
         // are holes automatically). A skipped loop stays uncut.
+        // A facing layer fills its part outline with floor = the
+        // part top (the entries' z_bottom_mm) — without this the
+        // faced region keeps F = stock top and the sim (cut to
+        // the part top) fails the global no-gouge check there.
         const polys: Pt[][] = [];
         jl.loops.forEach((loop, li) => {
           if (loop.closed && !skipped.has(li)) polys.push(loopPtsFineList[li]);
