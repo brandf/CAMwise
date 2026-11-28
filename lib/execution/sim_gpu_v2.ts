@@ -983,6 +983,32 @@ export interface GpuSliceEngineHandle {
  * named error when a buffer exceeds the device's storage limit,
  * or when a chunk needs more intervals than the sanity limit
  * (the bail loop raises `sim_intervals_exceeded`, §3.4). */
+/** The §6.2 staging size for one slice of a pre-pass: one region
+ * per dispatched tile in the slice's dispatch set, region stride =
+ * 2 header words + 256×2×depth entries × 4 words per entry
+ * (depth = tierDepth of the job's max tier — the same formula the
+ * engine uses to size its staging buffer, factored out so the
+ * §12.7 benchmark can measure staging sizes without running the
+ * engine). This is the PRE-wave-split staging — the number the
+ * wave-split compares against the 128 MB binding limit. */
+export function sliceStagingBytes(prepass: PrepassResult, sliceIndex: number): number {
+  const { grid, bins, slices } = prepass;
+  let stagingMaxTier = 0;
+  for (let c = 0; c < grid.chunks.length; c++) {
+    stagingMaxTier = Math.max(stagingMaxTier, grid.tiers[c]);
+  }
+  const capacity = 256 * 2 * tierDepth(Math.max(0, Math.min(MAX_INTERVALS, stagingMaxTier)) as ChunkTier);
+  const strideWords = 2 + capacity * 4;
+  const slice = slices[sliceIndex];
+  let tiles = 0;
+  for (const chunkIdx of slice.dispatchChunks) {
+    for (let t = 0; t < TILES_PER_CHUNK; t++) {
+      if (bins.has(chunkIdx * TILES_PER_CHUNK + t)) tiles++;
+    }
+  }
+  return tiles * strideWords * 4;
+}
+
 export function createGpuSliceEngine(
   prepass: PrepassResult,
   device: GPUDevice,

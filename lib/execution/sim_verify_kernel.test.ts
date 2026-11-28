@@ -40,7 +40,7 @@ import { join } from "node:path";
 import { prepareSim, prepareSimGrid, simulateAllIntervals, arcStepDeg } from "./sim.ts";
 import type { PreparedSim } from "./sim.ts";
 import {
-  cloneSimGrid, gridColumnInterval, gridToHeights, tierSummary,
+  cloneSimGrid, createSimGrid, gridColumnInterval, gridToHeights, tierSummary,
 } from "./sim_grid.ts";
 import type { SimGrid } from "./sim_grid.ts";
 import { runPrepass } from "./sim_prepass.ts";
@@ -847,6 +847,85 @@ describe("verifySim (GPU)", () => {
     } finally {
       handle.dispose();
     }
+  }, 300_000);
+
+  /** A flat-tool job's GPU sim verifies (Slice 10, §12.1 / §13 item 7:
+   * the five jobs verify on the GPU with the same verdicts as the
+   * CPU verifier). moveBasedF applies: these jobs use flat endmills
+   * + drills only. */
+  async function verifyFlatJobPasses(jobName: string, jobPath: string): Promise<void> {
+    const job = JSON.parse(readFileSync(jobPath, "utf8")) as Record<string, unknown>;
+    const handle = await acquireDawn();
+    try {
+      const { prep, grid, seekData, dispatches, bails, expectedWaves } = await runGpuDirect(job, handle.device);
+      const backend = backendFor(handle.device);
+      expect(backend).toBe("lavapipe");
+      expect(expectedWaves).toBeGreaterThan(0);
+      expect(dispatches).toBe(expectedWaves);
+      expect(bails).toBe(0);
+      // moveBasedF/topProbes rasterize onto prep.grid (the STOCK
+      // grid) — but the GPU sim runs on the PREPASS grid, which is
+      // finer when the stock grid is coarser (eight_parts: stock
+      // 0.1 mm, prepass 0.05 mm). The F and the probes must be
+      // built on the prepass grid, or buildTieredF throws and
+      // verifySim's grid-dims check fails (the same stock-vs-
+      // prepass class as the equiv suite's fix). The manager's
+      // grid IS the prepass grid, so a prep with the grid
+      // replaced is the prepass prep (prep.pitch already
+      // describes it — prepareSimGrid builds from prep.pitch).
+      // PreparedSim.grid is the stock DexelGrid; the manager's
+      // grid is the prepass SimGrid (no heights field). The three
+      // consumers below only read grid.nx/ny/pitchMm/topMm (plus
+      // flat/tools/stock/pitch), which a SimGrid carries — the
+      // cast is safe for this use, and tsc otherwise rejects the
+      // spread.
+      const ppPrep = { ...prep, grid } as unknown as PreparedSim;
+      const { topFloor, bottomCeil } = moveBasedF(ppPrep);
+      const f = buildTieredF(grid, topFloor, bottomCeil);
+      const probes = topProbes(ppPrep, topFloor);
+      expect(probes.length).toBeGreaterThan(0);
+      const result = await verifySim({
+        grid, seekData, prep: ppPrep, backend, actualBackend: backend, f, probes,
+        device: handle.device,
+      });
+      console.log(
+        `${jobName} verify: ok=${result.ok} backend=${result.backend} tiers=${JSON.stringify(result.tiers)} ` +
+          `gougeColumns=${result.gougeColumns} probeFailures=${result.probeFailures}/${probes.length} ` +
+          `verifyMs=${result.verifyMs.toFixed(1)}`,
+      );
+      expect(result.ok).toBe(true);
+      expect(result.error).toBeNull();
+      expect(result.backend).toBe("lavapipe");
+      expect(result.gougeColumns).toBe(0);
+      expect(result.probeFailures).toBe(0);
+      // The log this sim produced seeks back to the engine's
+      // grid exactly (the Slice 6 contract). The sought grid is
+      // built from the SEEK DATA's dims (the prepass grid — the
+      // integrity replay's shape), not prepareSimGrid(prep):
+      // prepareSimGrid builds from prep.pitch (the STOCK pitch),
+      // so on eight_parts it is the 0.1 mm stock grid and the
+      // tierTable (414 prepass chunks) overflows its tiers array.
+      const sought = createSimGrid(prep.stock, seekData.pitchMm, seekData.nx, seekData.ny);
+      sought.tiers.set(seekData.tierTable);
+      const state = createSeekState();
+      seekTo(seekData, prep, sought, state, seekData.moves);
+      expect(state.move).toBe(seekData.moves);
+      expect(gridsEqual(sought, grid)).toBe(true);
+    } finally {
+      handle.dispose();
+    }
+  }
+
+  test("machined: a good GPU sim passes", async () => {
+    await verifyFlatJobPasses("machined", "docs-v4/bench/runs/jobs/machined/job.json");
+  }, 300_000);
+
+  test("eight_parts: a good GPU sim passes", async () => {
+    await verifyFlatJobPasses("eight_parts", "docs-v4/bench/runs/jobs/eight_parts/job.json");
+  }, 300_000);
+
+  test("real_container_auto: a good GPU sim passes", async () => {
+    await verifyFlatJobPasses("real_container_auto", "docs-v4/bench/runs/jobs/real_container_auto/job.json");
   }, 300_000);
 
   test("T-slot single: a good GPU sim passes (Tier 2, the known channel + roof intervals)", async () => {

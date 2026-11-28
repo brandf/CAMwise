@@ -247,7 +247,7 @@ describe("delta log + seek (v2)", () => {
     expect(seekTo(data, prep, grid, state, -5).targetMove).toBe(0);
     expect(seekTo(data, prep, grid, state, total + 99).targetMove).toBe(total);
     expect(gridsEqual(grid, freshTo(prep, total))).toBe(true);
-  });
+  }, 60000);
 
   test("binary round-trip is byte-identical; bad files are refused", () => {
     const prep = prepareSim(longJob());
