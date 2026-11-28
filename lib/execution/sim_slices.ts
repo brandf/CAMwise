@@ -207,7 +207,10 @@ export async function runAllSlicesAsync(manager: SliceManager): Promise<SliceRun
   return sliceRunResult(manager);
 }
 
-function sliceRunResult(manager: SliceManager): SliceRunResult {
+/** The full slice run (§9.1 ComputeResult fields). Exported for
+ * engines that drive the slice loop themselves (the v2 GPU
+ * engine reports progress per slice — sim_gpu_v2.ts). */
+export function sliceRunResult(manager: SliceManager): SliceRunResult {
   const totalEntries = manager.deltaEntries.reduce((n, e) => n + e.length, 0);
   return {
     sliceOutcomes: manager.sliceOutcomes,

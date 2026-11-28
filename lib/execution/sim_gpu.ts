@@ -4,6 +4,15 @@
 // sampled segment, the dexel grid as a storage buffer, the tool
 // envelope as per-segment parameters.
 //
+// V4.20 Slice 3: this file is now the v1 kernel — a TEST-ONLY
+// ORACLE. The runtime path is the v2 sweep kernel in
+// sim_gpu_v2.ts (one workgroup per tile, no atomics, the chunk
+// grid); `simulateGpuV1` / `simulateJobGpuV1` / GPU_SHADER_WGSL_V1
+// stay verbatim so the §12.3 no-regression check (flat Tier 0
+// bit-identical to the v1 kernel) has something to compare
+// against. Nothing new should call them; `simulateGpu` (the
+// public name) now lives in sim_gpu_v2.ts.
+//
 // SAME dexel buffer layout as the CPU backend (ts/sim.ts): the
 // heights are one Float32Array, row-major, same nx/ny/pitch/
 // origin — so a job simulated on one backend and displayed on the
@@ -34,7 +43,7 @@
 // WebGPU is optional: when it is absent (this VM's headless
 // Chromium has no navigator.gpu at all — see docs-v3/sim_gpu.md),
 // the CPU backend is the fallback and the UI says so. This module
-// never fakes a GPU result: simulateGpu throws a named error when
+// never fakes a GPU result: simulateGpuV1 throws a named error when
 // there is no adapter/device, and the probe reports UNAVAILABLE
 // (exit 0, measurement deferred) rather than a number.
 //
@@ -129,7 +138,7 @@ export const GPU_SEGMENT_BYTES = 64;
 /** The compute shader. `segments` is the packed segment array
  * (packSegments); `heights` is the dexel grid as atomic<u32>
  * bit patterns of f32 heights; `params` carries the grid dims. */
-export const GPU_SHADER_WGSL = /* wgsl */ `
+export const GPU_SHADER_WGSL_V1 = /* wgsl */ `
 struct Segment {
   p0x: f32, p0y: f32, p0z: f32,
   p1x: f32, p1y: f32, p1z: f32,
@@ -574,6 +583,17 @@ export type GpuSimResult = {
   dispatches: number;
   /** Adapter description for the report. */
   adapter: string;
+  /** V4.20 §9.1 (v2 path only; the v1 oracle leaves these
+   * undefined): the GPU dispatch wall (ms, excluding readback),
+   * the readback wall (ms, copy + mapAsync), the per-slice
+   * outcomes, the final tier per chunk, and the delta-log bytes
+   * (0 until the v2 delta log lands in Slice 6 — the v2 engine
+   * cannot count changed columns yet). */
+  gpuMs?: number;
+  readbackMs?: number;
+  sliceOutcomes?: import("./sim_slices.ts").SliceOutcome[];
+  finalTiers?: Record<string, number>;
+  deltaLogBytes?: number;
 };
 
 /** Request a WebGPU device, or throw a named error explaining why
@@ -602,12 +622,14 @@ export function adapterLabel(device: GPUDevice): string {
     .join(" ") || "unknown adapter";
 }
 
-/** Simulate a prepared job on the GPU: pack the moves into
- * segments, dispatch them in chunks, read the heights back. The
- * grid starts at the stock top, exactly like the CPU backend's
- * createGrid. `onProgress(doneSegments, totalSegments)` is called
- * between dispatches (the caller yields to the page there). */
-export async function simulateGpu(
+/** Simulate a prepared job on the v1 GPU kernel (TEST-ONLY ORACLE
+ * since V4.20 Slice 3 — the runtime path is simulateGpu in
+ * sim_gpu_v2.ts). Pack the moves into segments, dispatch them in
+ * chunks, read the heights back. The grid starts at the stock
+ * top, exactly like the CPU backend's createGrid. `onProgress`
+ * (doneSegments, totalSegments) is called between dispatches
+ * (the caller yields to the page there). */
+export async function simulateGpuV1(
   prep: PreparedSim,
   device?: GPUDevice,
   onProgress?: (done: number, total: number) => void,
@@ -643,7 +665,7 @@ export async function simulateGpu(
   params.setFloat32(16, grid.y0, true);
   params.setFloat32(20, grid.topMm, true);
   dev.queue.writeBuffer(paramsBuf, 0, params.buffer);
-  const module = dev.createShaderModule({ code: GPU_SHADER_WGSL });
+  const module = dev.createShaderModule({ code: GPU_SHADER_WGSL_V1 });
   const pipeline = dev.createComputePipeline({
     layout: "auto",
     compute: { module, entryPoint: "main" },
@@ -715,12 +737,12 @@ export async function simulateGpu(
 /** Convenience: prepare a job and simulate it on the GPU. The
  * caller owns the job object; geomBounds places the stock (the
  * DXF geometry bounds, when the caller has them). */
-export async function simulateJobGpu(
+export async function simulateJobGpuV1(
   job: Record<string, unknown>,
   geomBounds?: { x_min: number; x_max: number; y_min: number; y_max: number } | null,
   device?: GPUDevice,
   onProgress?: (done: number, total: number) => void,
 ): Promise<GpuSimResult> {
   const prep = prepareSim(job, geomBounds);
-  return simulateGpu(prep, device, onProgress);
+  return simulateGpuV1(prep, device, onProgress);
 }

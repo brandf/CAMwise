@@ -17,7 +17,7 @@ import { loadJobGeometry } from "./geometry.ts";
 import {
   packSegments, unpackSegment, compareGrids, compareGridsBanded,
   gpuProfileKind, gpuProfileParam, GPU_MAX_CLUSTER,
-  GPU_SHADER_WGSL, GPU_SEGMENT_BYTES, GPU_WORKGROUP_SIZE,
+  GPU_SHADER_WGSL_V1, GPU_SEGMENT_BYTES, GPU_WORKGROUP_SIZE,
   isWebGpuAvailable,
 } from "./sim_gpu.ts";
 import {
@@ -144,12 +144,12 @@ describe("segment packing", () => {
 
 describe("shader source", () => {
   test("the WGSL is a compute shader with the atomicMin trick", () => {
-    expect(GPU_SHADER_WGSL).toContain("@compute");
-    expect(GPU_SHADER_WGSL).toContain("@workgroup_size(256)");
-    expect(GPU_SHADER_WGSL).toContain("atomicMin");
-    expect(GPU_SHADER_WGSL).toContain("bitcast<u32>");
-    expect(GPU_SHADER_WGSL).toContain("heightAt");
-    expect(GPU_SHADER_WGSL).toContain("segmentCut");
+    expect(GPU_SHADER_WGSL_V1).toContain("@compute");
+    expect(GPU_SHADER_WGSL_V1).toContain("@workgroup_size(256)");
+    expect(GPU_SHADER_WGSL_V1).toContain("atomicMin");
+    expect(GPU_SHADER_WGSL_V1).toContain("bitcast<u32>");
+    expect(GPU_SHADER_WGSL_V1).toContain("heightAt");
+    expect(GPU_SHADER_WGSL_V1).toContain("segmentCut");
     expect(GPU_WORKGROUP_SIZE).toBe(256);
   });
 

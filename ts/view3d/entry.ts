@@ -46,7 +46,8 @@ import {
   buildSeekDataAsync, seekTo, createSeekState,
 } from "../sim_seek.ts";
 import type { SeekData, SeekState } from "../sim_seek.ts";
-import { isWebGpuAvailable, simulateGpu } from "../sim_gpu.ts";
+import { isWebGpuAvailable } from "../sim_gpu.ts";
+import { simulateGpu } from "../../lib/execution/sim_gpu_v2.ts";
 
 export const VIEW3D_VERSION = "7";
 
@@ -1145,13 +1146,14 @@ export function mount(container: HTMLElement, opts: MountOpts): ViewApi {
     render();
   }
 
-  /** GPU backend: the headline sim runs on the GPU, then a
+  /** GPU backend: the headline sim runs on the GPU (the v2 sweep
+   * kernel — one workgroup per tile, no atomics), then a
    * background CPU build of the seek data makes scrubbing seek
-   * the stock (the GPU backend has no delta log — its writes are
-   * fire-and-forget atomicMin, not a recorded log). Throws on
-   * any WebGPU failure (navigator.gpu present but no adapter,
-   * device request failed, dispatch error); the caller falls
-   * back to the CPU backend. */
+   * the stock (the GPU backend has no delta log yet — the v2
+   * delta log lands in Slice 6). Throws on any WebGPU failure
+   * (navigator.gpu present but no adapter, device request
+   * failed, dispatch error); the caller falls back to the CPU
+   * backend. */
   async function runGpuSim(prep: PreparedSim): Promise<void> {
     simStatus.textContent = "Simulating on the GPU…";
     const gpu = await simulateGpu(prep);

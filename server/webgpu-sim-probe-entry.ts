@@ -23,9 +23,10 @@
 import { prepareSim, simulateAll } from "../ts/sim.ts";
 import type { GeomBounds } from "../ts/sim.ts";
 import {
-  isWebGpuAvailable, simulateGpu, compareGrids, compareGridsBanded,
+  isWebGpuAvailable, compareGrids, compareGridsBanded,
   GPU_MAX_CLUSTER,
 } from "../ts/sim_gpu.ts";
+import { simulateGpu } from "../lib/execution/sim_gpu_v2.ts";
 
 const out: string[] = [];
 const el = document.getElementById("probe-output")!;

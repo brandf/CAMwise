@@ -83,7 +83,11 @@ describe("container GPU sim through the library", () => {
         // not the segment count — the count is asserted here only
         // to pin the library's own packing.
         expect(res.segments).toBe(3637);
-        expect(res.dispatches).toBe(1);
+        // V4.20 Slice 3: the v2 kernel dispatches one
+        // dispatchWorkgroups call per slice (8 slices on this
+        // job), not one call for the whole job (the v1 kernel's
+        // 1). The per-slice dispatch is §5.2.
+        expect(res.dispatches).toBe(8);
 
         const raw = compareGrids(heights, cpuPrep.grid.heights);
         const tol = 0.1;

@@ -40,14 +40,15 @@
 // profile tables, segment buffer, bins; per-slice outcomes, final
 // tier table, delta-log bytes, GPU/readback split, backend label).
 // The values are produced by the pre-pass (§5.1) + slice manager
-// (§9.4). run() still takes the V4.11 bridge (`prepared`) — the
-// v2 GPU path for the full shape lands in Slice 3 with the v2
-// kernel; a job with the full shape but no `prepared` throws a
-// clear error until then.
+// (§9.4). run() takes the V4.11 bridge (`prepared`) and runs the
+// v2 GPU path from it (Slice 3 — the pre-pass + slice manager run
+// inside simulateGpu); a job with the full shape but no `prepared`
+// throws a clear error (no caller constructs one yet).
 
 import type { Move } from "../model/index.ts";
 import type { PreparedSim } from "./sim.ts";
-import { requestGpuDevice, simulateGpu } from "./sim_gpu.ts";
+import { requestGpuDevice } from "./sim_gpu.ts";
+import { simulateGpu } from "./sim_gpu_v2.ts";
 import type { PackedSegments } from "./sim_gpu.ts";
 import type { DawnHandle } from "./dawn.ts";
 import { acquireDawn } from "./dawn.ts";
@@ -116,9 +117,10 @@ export interface ComputeJob {
    * uses `prepared`.) */
   stock?: { xMin: number; yMin: number; xMm: number; yMm: number; topMm: number };
   /** V4.11 bridge: the prepared sim to run (prepareSim). run()
-   * throws without it. Slice 3 replaces this with the full job
-   * shape (§9.1); until then the new fields below are the
-   * contract the pre-pass + slice manager build against. */
+   * throws without it. Slice 3 runs the v2 GPU path from the
+   * prepared sim (the pre-pass + slice manager run inside
+   * simulateGpu); a job with the full §9.1 shape but no `prepared`
+   * is not yet wired — no caller constructs one yet. */
   prepared?: PreparedSim;
   /** The slice list (per slice: move range, dispatch set) — the
    * pre-pass's output (§5.1, §9.4). */
@@ -248,8 +250,8 @@ function makeGpuBackend(kind: "dawn" | "browser-webgpu"): ComputeBackend {
       if (!job.prepared) {
         throw new Error(
           "ComputeJob has no prepared sim — pass `prepared` (prepareSim). " +
-            "The v2 GPU path for the full §9.1 shape (slices + gridDesc + seedTiers + tools + segments + bins) " +
-            "lands in Slice 3 with the v2 kernel (V4_SIM_SPEC.md §9.1).",
+            "A job with the full §9.1 shape (slices + gridDesc + seedTiers + tools + segments + bins) " +
+            "but no `prepared` is not yet wired (no caller constructs one yet).",
         );
       }
       const dev = await ensureDevice();
@@ -263,6 +265,11 @@ function makeGpuBackend(kind: "dawn" | "browser-webgpu"): ComputeBackend {
         dispatches: res.dispatches,
         adapter: res.adapter,
         backendLabel: backendLabelForAdapter(res.adapter ?? "", kind),
+        sliceOutcomes: res.sliceOutcomes,
+        finalTiers: res.finalTiers,
+        deltaLogBytes: res.deltaLogBytes,
+        gpuMs: res.gpuMs,
+        readbackMs: res.readbackMs,
       };
     },
     dispose: () => {

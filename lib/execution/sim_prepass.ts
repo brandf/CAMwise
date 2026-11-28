@@ -87,6 +87,12 @@ export interface PrepassResult {
    * tier requirement, side, move index). The bins' indices refer
    * to this buffer's order. */
   segments: PackedSegments;
+  /** The tool profile per packed segment (parallel to
+   * segments.count, in the same order) — the v2 kernel's profile
+   * table builder reads it (sim_gpu_v2.ts buildProfileTables);
+   * the packed buffer itself carries only the profile kind/param,
+   * not the profile. */
+  segmentTools: ToolProfile[];
   /** The fine pitch the intersection ran at (always 0.05 mm). */
   finePitchMm: number;
   /** Intersected fine chunks (the §8.3 dense-pack diagnostic). */
@@ -396,6 +402,7 @@ export function runPrepass(
     dispatchChunks: [...sliceChunks[si]].sort((a, b) => a - b),
   }));
   const segments = packSegmentsV2(records);
+  const segmentTools = records.map((rec) => rec.tool);
   return {
     pitchMm,
     grid,
@@ -405,6 +412,7 @@ export function runPrepass(
     binPairCount,
     slices,
     segments,
+    segmentTools,
     finePitchMm: finePitch,
     fineChunksIntersected: fineTouched.size,
   };
