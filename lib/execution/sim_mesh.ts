@@ -26,38 +26,39 @@
 // partitioning, no decimation (it changes geometry), no exotic
 // compression. Binary formats (binary STL) over ASCII.
 //
-// Watertightness is preserved by construction — but the strict
+// Watertightness is preserved by construction — in the strict
 // (combinatorial) form, every edge shared by exactly two
-// triangles, is NOT preserved by culling + greedy merging alone
-// on a smooth heightfield, and the obvious repair (a
-// tensor-product conforming split of every quad at every
-// neighbouring corner height) explodes there: one container
-// chunk (Tier 0, 40,196 distinct heights) grows ~80k quads per
-// pass without converging (926k quads / 1.85M triangles after 10
-// passes, worse than naive per-column at 786k) — each Z-split
-// creates a horizontal edge the coplanar neighbour does not
-// have, so the fix propagates a new T-junction per pass. The
-// construction that does preserve it, and is bounded: the ±Z
-// faces are greedily merged and split by the line-based
-// conforming split (their cut points are column boundaries, a
-// bounded set), while each SIDE face is merged along u only
-// where its shared corner has no perpendicular material
-// boundary in the face's Z range (a flat wall merges into one
-// long face; a smooth/curved wall stays one column wide, so
-// the ±Z faces split at the column boundaries there — a
-// bounded, per-column resolution) and triangulated as a fan
-// from its centre, with its two vertical edges split at the
-// interval endpoints of the four columns around each corner —
-// read from the grid, not from other quads. The two faces sharing a vertical edge use
-// the same four corner columns, so the edge is partitioned
-// identically on both sides, and the fan's interior edges are
-// shared by exactly two triangles of the same face (a centre
-// fan, not a corner fan, because a corner fan's triangles along
-// the edge containing the corner are degenerate). No horizontal
-// edge is ever created at a corner height, so there is nothing
-// to propagate. checkSolidMesh verifies it (every edge shared
-// by exactly two triangles, with consistent outward winding)
-// and checks the enclosed volume against the analytic
+// triangles. The construction is a GLOBAL line map + a centre
+// fan, and it replaces the iterative line-based conforming split
+// (which did not converge on the container: cap 20 gave 112,717
+// bad edges at 3,031,464 triangles, vs 120,989 at 2,454,674 at
+// cap 10 — the tensor-product split over-splits every quad at
+// the union of its opposite edges' cuts, and the iteration
+// propagates the over-split one quad-adjacency per pass, while
+// the per-chunk ghosts never carried a cut from an interior
+// feature across a chunk boundary, and the side faces'
+// vertical-edge split vertices never entered the line map at
+// all). The line map is built once, from the merged quads of
+// ALL chunks: for every quad edge it records the edge's
+// endpoints on the edge's 3D line, and for every side face's
+// vertical-edge vertex (a corner, or a split point at an
+// interval endpoint of the four columns around the corner) it
+// records the vertex's projection onto the two horizontal lines
+// through it. That set is complete — every vertex of the surface
+// is an endpoint of an edge on some line, or a vertex on a
+// vertical edge — so each edge's cut set is exactly the vertices
+// lying on it, computed identically on both sides of the edge
+// (the map is global, so chunk boundaries agree by
+// construction, and no ghost faces are needed). Each quad is
+// then triangulated as a centre fan over its boundary loop,
+// each edge split exactly at its own cut set — no
+// tensor-product union, so no over-split and no iteration: the
+// fan creates no new edges on any shared line (its interior
+// edges run centre-to-vertex inside one face), so one pass
+// suffices. A quad with no cuts is still two triangles (a box
+// stays 12). checkSolidMesh verifies it (every edge shared by
+// exactly two triangles, with consistent outward winding) and
+// checks the enclosed volume against the analytic
 // remaining-material volume.
 //
 // The fallback renderer uses the same solid mesh, built at a
@@ -66,8 +67,8 @@
 // here (a coarser mesh means a coarser-pitch grid, not a
 // decimated one).
 
-import { CHUNK_COLS, CHUNK_COLUMNS, readChunkIntervals } from "./sim_grid.ts";
-import type { ChunkIntervals, SimGrid } from "./sim_grid.ts";
+import { CHUNK_COLS, CHUNK_COLUMNS, MAX_INTERVALS, chunkIndex, chunkOfColumn, readChunkIntervals } from "./sim_grid.ts";
+import type { ChunkIntervals, ChunkPlanes, SimGrid } from "./sim_grid.ts";
 
 /** One triangle in the builder's sink: 12 f32 — the outward
  * normal (3) + 3 vertices (9). The normal is the face's normal
@@ -211,12 +212,8 @@ function columnsDifferInRange(
 /** One unit face (before greedy merging). u/v are the in-plane
  * coordinates in the face's own axes (see quadCorners): for ±Z
  * faces u = x, v = y, plane = z; for ±X faces u = y, v = z,
- * plane = x; for ±Y faces u = x, v = z, plane = y. `ghost`
- * marks a neighbouring chunk's boundary face, included only so
- * its edges contribute cut points to the conforming line map
- * (the shared ±Z edge must be split identically on both sides
- * of a chunk boundary) — ghosts are never emitted. */
-type UnitFace = { normal: "px" | "nx" | "py" | "ny" | "pz" | "nz"; plane: number; u0: number; u1: number; v0: number; v1: number; ghost?: boolean };
+ * plane = x; for ±Y faces u = x, v = z, plane = y. */
+type UnitFace = { normal: "px" | "nx" | "py" | "ny" | "pz" | "nz"; plane: number; u0: number; u1: number; v0: number; v1: number };
 
 /** The 4 corners of a quad, in the order whose (0,1,2),(0,2,3)
  * split gives the outward normal (verified by the volume sign
@@ -236,269 +233,300 @@ function quadCorners(f: UnitFace): [number, number, number][] {
   });
 }
 
-/** Emit one quad as two triangles (12 f32 each) into the output
- * array at the offset. Returns the new offset. */
-function emitQuad(out: Float32Array, off: number, f: UnitFace): number {
-  const corners = quadCorners(f);
-  const n: [number, number, number] =
-    f.normal === "px" ? [1, 0, 0]
-    : f.normal === "nx" ? [-1, 0, 0]
-    : f.normal === "py" ? [0, 1, 0]
-    : f.normal === "ny" ? [0, -1, 0]
-    : f.normal === "pz" ? [0, 0, 1]
-    : [0, 0, -1];
-  for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-    out[off++] = n[0];
-    out[off++] = n[1];
-    out[off++] = n[2];
-    for (const ci of tri) {
-      out[off++] = corners[ci][0];
-      out[off++] = corners[ci][1];
-      out[off++] = corners[ci][2];
+/** A growable triangle writer: the fan emits a variable number
+ * of triangles per quad, so the output cannot be pre-sized.
+ * Doubles on demand; the peak is ~2× one chunk's output. A
+ * fresh writer per chunk (the sink receives each chunk's
+ * triangles and drops them). */
+class TriWriter {
+  private buf = new Float32Array(1 << 20);
+  private len = 0;
+  pushTri(
+    n: [number, number, number],
+    a: [number, number, number],
+    b: [number, number, number],
+    c: [number, number, number],
+  ): void {
+    if (this.len + TRIANGLE_FLOATS > this.buf.length) {
+      const nb = new Float32Array(this.buf.length * 2);
+      nb.set(this.buf.subarray(0, this.len));
+      this.buf = nb;
     }
+    const o = this.len;
+    this.buf[o] = n[0];
+    this.buf[o + 1] = n[1];
+    this.buf[o + 2] = n[2];
+    this.buf[o + 3] = a[0];
+    this.buf[o + 4] = a[1];
+    this.buf[o + 5] = a[2];
+    this.buf[o + 6] = b[0];
+    this.buf[o + 7] = b[1];
+    this.buf[o + 8] = b[2];
+    this.buf[o + 9] = c[0];
+    this.buf[o + 10] = c[1];
+    this.buf[o + 11] = c[2];
+    this.len += TRIANGLE_FLOATS;
   }
-  return off;
+  finish(): Float32Array {
+    return this.buf.subarray(0, this.len);
+  }
 }
 
-/** Emit one SIDE face (±X/±Y) as a fan from its centre, its two
- * vertical edges split at the interval endpoints of the four
- * columns around each corner (see the module header). `colIvs`
- * returns a GLOBAL column's intervals (or [] outside the grid).
- * The boundary loop follows the quadCorners order, so the fan
- * triangles (centre, p_i, p_{i+1}) have the quad's outward
- * winding. A centre fan, not a corner fan: a corner fan's
- * triangles along the edge containing the corner are
- * degenerate (the corner and two points on its own edge are
- * collinear), and skipping them would leave that edge's
- * segments with no triangle on this side. The centre is
- * strictly inside the quad, so every fan triangle has nonzero
- * area, and the fan's interior edges (centre to boundary
- * vertices) are shared by exactly two triangles of this face.
- * Appends 12 numbers per triangle to `out`. */
-function emitSideFaceFan(
-  out: number[],
-  q: UnitFace,
-  grid: SimGrid,
-  colIvs: (gi: number, gj: number) => [number, number][],
-): void {
+/** The key of a horizontal 3D line: along x at (y, z), or along
+ * y at (x, z). Coordinates are f32 values from the grid, so
+ * equal coordinates format identically — the key is exact, not
+ * fuzzy. */
+const lineKeyX = (y: number, z: number): string => `x|${y}|${z}`;
+const lineKeyY = (x: number, z: number): string => `y|${x}|${z}`;
+
+/** The distinct interval endpoints of the four columns around
+ * grid vertex (x, y) — the heights at which a mesh vertex can
+ * exist there (a column's top/bottom face corner, or a split
+ * point on a side face's vertical edge). Reads the planes
+ * directly (no allocation): an unallocated chunk is solid stock
+ * [0, topMm]; empty slots (lo >= hi) and zero-height columns
+ * contribute nothing. Appends to `out` (the caller dedups). */
+function collectVertexEndpoints(grid: SimGrid, x: number, y: number, out: Set<number>): void {
+  const gi = Math.round((x - grid.x0) / grid.pitchMm) - 1;
+  const gj = Math.round((y - grid.y0) / grid.pitchMm) - 1;
+  for (const [ci, cj] of [[gi, gj], [gi + 1, gj], [gi, gj + 1], [gi + 1, gj + 1]] as const) {
+    if (ci < 0 || ci >= grid.nx || cj < 0 || cj >= grid.ny) continue;
+    const { cx, cy, localCol } = chunkOfColumn(grid, ci, cj);
+    const chunk: ChunkPlanes | null = grid.chunks[chunkIndex(grid, cx, cy)];
+    if (!chunk) {
+      out.add(0);
+      out.add(grid.topMm);
+      continue;
+    }
+    if (chunk.tier === 0) {
+      const hi = chunk.planes[0][localCol];
+      if (hi > 0) {
+        out.add(0);
+        out.add(hi);
+      }
+      continue;
+    }
+    for (let s = 0; s < chunk.depth; s++) {
+      const lo = chunk.planes[2 * s][localCol];
+      const hi = chunk.planes[2 * s + 1][localCol];
+      if (lo < hi) {
+        out.add(lo);
+        out.add(hi);
+      }
+    }
+  }
+}
+
+/** The 4 edges of a quad as (line key, lo, hi) — lo/hi are the
+ * varying coordinates along the line. Vertical edges (±X/±Y
+ * faces, along v = z) have no line in the map (their split
+ * points come from the corner rule at emission) and are null. */
+function quadEdgeLines(q: UnitFace): ({ key: string; lo: number; hi: number } | null)[] {
   const { normal, plane, u0, u1, v0, v1 } = q;
-  const flip = normal === "nx" || normal === "py";
-  // The boundary loop in (u, v), in the quadCorners order.
+  if (normal === "pz" || normal === "nz") {
+    return [
+      { key: lineKeyX(v0, plane), lo: u0, hi: u1 },
+      { key: lineKeyY(u1, plane), lo: v0, hi: v1 },
+      { key: lineKeyX(v1, plane), lo: u0, hi: u1 },
+      { key: lineKeyY(u0, plane), lo: v0, hi: v1 },
+    ];
+  }
+  if (normal === "px" || normal === "nx") {
+    return [
+      { key: lineKeyY(plane, v0), lo: u0, hi: u1 },
+      null,
+      { key: lineKeyY(plane, v1), lo: u0, hi: u1 },
+      null,
+    ];
+  }
+  return [
+    { key: lineKeyX(plane, v0), lo: u0, hi: u1 },
+    null,
+    { key: lineKeyX(plane, v1), lo: u0, hi: u1 },
+    null,
+  ];
+}
+
+/** Append to `loop` the points of `sorted` strictly inside
+ * (lo, hi), in traversal order (ascending when lo < hi). `sorted`
+ * is a line map entry (sorted, unique). `fixed` is the loop
+ * point's other coordinate; `alongU` selects whether the cut
+ * coordinate is u or v. No allocation (binary search + direct
+ * pushes). */
+function pushLineCuts(
+  loop: [number, number][],
+  sorted: number[] | undefined,
+  lo: number,
+  hi: number,
+  fixed: number,
+  alongU: boolean,
+): void {
+  if (!sorted || sorted.length === 0) return;
+  const a = Math.min(lo, hi);
+  const b = Math.max(lo, hi);
+  let i0 = 0;
+  let i1 = sorted.length;
+  while (i0 < i1) {
+    const m = (i0 + i1) >> 1;
+    if (sorted[m] <= a) i0 = m + 1;
+    else i1 = m;
+  }
+  let j0 = i0;
+  let j1 = sorted.length;
+  while (j0 < j1) {
+    const m = (j0 + j1) >> 1;
+    if (sorted[m] < b) j0 = m + 1;
+    else j1 = m;
+  }
+  if (lo < hi) {
+    for (let i = i0; i < j0; i++) loop.push(alongU ? [sorted[i], fixed] : [fixed, sorted[i]]);
+  } else {
+    for (let i = j0 - 1; i >= i0; i--) loop.push(alongU ? [sorted[i], fixed] : [fixed, sorted[i]]);
+  }
+}
+
+/** The global line map: each horizontal 3D line's sorted, unique
+ * cut points. Built once from all chunks' quads (see
+ * buildLineMap). */
+type LineMap = Map<string, number[]>;
+
+/** Emit one quad as a fan from its centre, its boundary loop
+ * split at the line map's cut points (horizontal edges) and, for
+ * side faces, at the interval endpoints of the four columns
+ * around each corner (vertical edges — read from the grid, not
+ * from other quads). The two faces sharing an edge use the same
+ * line map, so the edge is partitioned identically on both
+ * sides; the fan's interior edges are shared by exactly two
+ * triangles of the same face (a centre fan, not a corner fan,
+ * because a corner fan's triangles along the edge containing
+ * the corner are degenerate). A quad with no cuts is two
+ * triangles, not a four-triangle fan (a box stays 12
+ * triangles). The boundary loop follows the quadCorners order,
+ * so the fan triangles (centre, p_i, p_{i+1}) have the quad's
+ * outward winding. */
+function emitFan(w: TriWriter, q: UnitFace, grid: SimGrid, map: LineMap): void {
+  const { normal, plane, u0, u1, v0, v1 } = q;
+  if (u1 <= u0 || v1 <= v0) return;
+  const flip = normal === "nz" || normal === "nx" || normal === "py";
   const corners: [number, number][] = flip
     ? [[u0, v0], [u0, v1], [u1, v1], [u1, v0]]
     : [[u0, v0], [u1, v0], [u1, v1], [u0, v1]];
-  // The 3D point for a (u, v): ±X → (plane, u, v); ±Y → (u, plane, v).
   const to3d = (u: number, v: number): [number, number, number] =>
-    normal === "px" || normal === "nx" ? [plane, u, v] : [u, plane, v];
-  // The split points on a vertical edge (u constant, v from va
-  // to vb): the interval endpoints of the four columns around
-  // the corner (x, y), strictly inside the edge's Z range. The
-  // corner's columns are the four meeting at the grid vertex
-  // (x, y): gi = round((x - x0)/pitch) - 1 and gj likewise are
-  // the columns to the left/below it. Columns outside the grid
-  // contribute nothing. The two faces sharing this edge use
-  // the same four columns, so the edge is partitioned
-  // identically on both sides (each face takes the endpoints
-  // strictly inside its own Z range; within the shared
-  // portion those are the same set, and the portion's
-  // endpoints are a vertex for both — an endpoint of one face
-  // is a split point of the other when it lies strictly inside
-  // the other's range).
-  const edgeSplits = (u: number, va: number, vb: number): number[] => {
-    const x = normal === "px" || normal === "nx" ? plane : u;
-    const y = normal === "px" || normal === "nx" ? u : plane;
-    const gi = Math.round((x - grid.x0) / grid.pitchMm) - 1;
-    const gj = Math.round((y - grid.y0) / grid.pitchMm) - 1;
-    const lo = Math.min(va, vb);
-    const hi = Math.max(va, vb);
-    const pts = new Set<number>();
-    for (const [ci, cj] of [[gi, gj], [gi + 1, gj], [gi, gj + 1], [gi + 1, gj + 1]] as const) {
-      for (const [elo, ehi] of colIvs(ci, cj)) {
-        if (elo > lo && elo < hi) pts.add(elo);
-        if (ehi > lo && ehi < hi) pts.add(ehi);
-      }
-    }
-    const sorted = [...pts].sort((a, b) => a - b);
-    return va < vb ? sorted : sorted.reverse();
-  };
-  // The boundary loop with the vertical edges split (the
-  // horizontal edges are single segments — they are shared
-  // with ±Z faces' edges, split by the conforming split at
-  // column boundaries).
+    normal === "px" || normal === "nx" ? [plane, u, v]
+    : normal === "py" || normal === "ny" ? [u, plane, v]
+    : [u, v, plane];
+  const n: [number, number, number] =
+    normal === "px" ? [1, 0, 0]
+    : normal === "nx" ? [-1, 0, 0]
+    : normal === "py" ? [0, 1, 0]
+    : normal === "ny" ? [0, -1, 0]
+    : normal === "pz" ? [0, 0, 1]
+    : [0, 0, -1];
+  const isSide = normal === "px" || normal === "nx" || normal === "py" || normal === "ny";
+  const isX = normal === "px" || normal === "nx";
+  const vertPts = new Set<number>();
   const loop: [number, number][] = [];
   for (let i = 0; i < 4; i++) {
     const a = corners[i];
     const b = corners[(i + 1) % 4];
     loop.push(a);
-    if (a[0] === b[0]) {
-      for (const s of edgeSplits(a[0], a[1], b[1])) loop.push([a[0], s]);
+    if (isSide && a[0] === b[0]) {
+      // Vertical edge: split at the interval endpoints of the
+      // four columns around the corner, strictly inside the
+      // edge's Z range. The two faces sharing this edge use
+      // the same four corner columns, so the edge is
+      // partitioned identically on both sides.
+      const x = isX ? plane : a[0];
+      const y = isX ? a[0] : plane;
+      vertPts.clear();
+      collectVertexEndpoints(grid, x, y, vertPts);
+      const lo = Math.min(a[1], b[1]);
+      const hi = Math.max(a[1], b[1]);
+      const pts = [...vertPts].filter((z) => z > lo && z < hi).sort((p, r) => p - r);
+      if (a[1] > b[1]) pts.reverse();
+      for (const s of pts) loop.push([a[0], s]);
+    } else if (a[1] === b[1]) {
+      // Horizontal edge along u: split at the line map's
+      // points for its 3D line.
+      const key =
+        normal === "pz" || normal === "nz" ? lineKeyX(a[1], plane)
+        : isX ? lineKeyY(plane, a[1])
+        : lineKeyX(plane, a[1]);
+      pushLineCuts(loop, map.get(key), a[0], b[0], a[1], true);
+    } else {
+      // Horizontal edge along v (±Z faces only — a side
+      // face's v-edge is vertical, handled above): the line
+      // along y at (x, z).
+      pushLineCuts(loop, map.get(lineKeyY(a[0], plane)), a[1], b[1], a[0], false);
     }
   }
-  const n: [number, number, number] =
-    normal === "px" ? [1, 0, 0]
-    : normal === "nx" ? [-1, 0, 0]
-    : normal === "py" ? [0, 1, 0]
-    : [0, -1, 0];
   if (loop.length === 4) {
-    // No splits: a plain quad — two triangles, not a
-    // four-triangle centre fan (a box stays 12 triangles).
-    const cs = quadCorners(q);
-    for (const tri of [[0, 1, 2], [0, 2, 3]]) {
-      out.push(n[0], n[1], n[2]);
-      for (const ci of tri) out.push(cs[ci][0], cs[ci][1], cs[ci][2]);
-    }
+    const cs = loop.map(([u, v]) => to3d(u, v));
+    w.pushTri(n, cs[0], cs[1], cs[2]);
+    w.pushTri(n, cs[0], cs[2], cs[3]);
     return;
   }
   const centre = to3d((u0 + u1) / 2, (v0 + v1) / 2);
   const pts3d = loop.map(([u, v]) => to3d(u, v));
   for (let i = 0; i < pts3d.length; i++) {
-    const a = pts3d[i];
-    const b = pts3d[(i + 1) % pts3d.length];
-    out.push(
-      n[0], n[1], n[2],
-      centre[0], centre[1], centre[2],
-      a[0], a[1], a[2],
-      b[0], b[1], b[2],
-    );
+    w.pushTri(n, centre, pts3d[i], pts3d[(i + 1) % pts3d.length]);
   }
 }
 
-// Greedy meshing alone leaves T-junctions: a long quad's edge
-// partially shared by several shorter neighbours, which the edge
-// map reads as unshared edges — geometrically closed but not
-// watertight in the strict sense. The fix is a conforming
-// split: for each quad edge, collect the endpoints of all edges
-// on the same 3D line that lie strictly inside it, and split
-// the quad at those points (a tensor-product split in (u, v)).
-// The splits are symmetric — a cut point for one quad comes
-// from a neighbour's corner on the shared line — so the two
-// sides agree, and every quad edge ends up shared in full by
-// exactly one other quad's edge (or is a boundary edge of the
-// surface, which cannot happen here — the mesh is closed).
-// The split must be iterated to a fixed point: splitting one
-// quad creates new edges (the split lines) that are also edges
-// of its neighbours — the wall split at y = 10 by its top edge
-// leaves its bottom edge split too, so the bottom quad needs
-// the same cut, but the bottom quad's edge line never carried
-// it. A second pass sees the wall's split bottom edge on the
-// bottom quad's line and cuts it. The cut coordinates always
-// come from the original quads' corners (a finite set), so the
-// iteration terminates — each pass splits at least one quad or
-// stops.
-function conformQuads(quads: UnitFace[]): UnitFace[] {
-  const dbg = process.env.MESH_DEBUG === "1";
-  let current = quads;
-  // The cut front advances one quad-adjacency per pass; the
-  // pocket converges in 5 (the rim cuts propagate from the
-  // pocket walls through the top face and the outer walls to
-  // the bottom face). The cap is 10, a safety bound — the ±Z
-  // faces' cut points are column boundaries, a bounded set,
-  // and the side faces' v-cuts are skipped (they are
-  // per-corner, at emission), so there is no smooth-field
-  // explosion here; the cut counts per pass fall (8, 6, 4, …)
-  // as the front closes. A full GC between passes keeps the
-  // previous pass's garbage (the line map) from piling up
-  // behind the next pass's allocations.
-  for (let pass = 0; pass < 10; pass++) {
-    const next = conformQuadsOnce(current);
-    if (dbg) console.error(`[mesh] conform pass ${pass}: ${current.length} -> ${next.length} quads`);
-    if (next.length === current.length) return next;
-    current = next;
-    if (typeof Bun !== "undefined" && typeof Bun.gc === "function") Bun.gc(true);
-  }
-  if (dbg) console.error(`[mesh] conform: hit the 10-pass cap at ${current.length} quads`);
-  return current;
-}
-
-function conformQuadsOnce(quads: UnitFace[]): UnitFace[] {
-  // The 4 edges of a quad, computed inline from (normal, plane,
-  // u0, u1, v0, v1) — no corner arrays (the previous version
-  // materialised 4 corner arrays per quad, 1.6M small arrays
-  // per pass on a smooth chunk, which is what blew the heap).
-  // In (u, v) space the 4 edges are always: 2 along u (at v =
-  // v0 and v = v1, from u0 to u1) and 2 along v (at u = u0 and
-  // u = u1, from v0 to v1) — the flip flag only changes their
-  // order, which the line map does not need.
-  type EdgeRec = { quad: number; lo: number; hi: number; coord: "u" | "v" };
-  const lines = new Map<string, { pts: number[]; edges: EdgeRec[] }>();
-  // The line an edge lies on, as a key: the axis + the two
-  // fixed 3D coordinates. (u, v, plane) map to (x, y, z) per
-  // normal: ±Z → u = x, v = y, plane = z; ±X → u = y, v = z,
-  // plane = x; ±Y → u = x, v = z, plane = y.
-  const lineKey = (n: UnitFace["normal"], plane: number, coord: "u" | "v", at: number): string => {
-    if (n === "pz" || n === "nz") {
-      return coord === "u" ? `x|${at}|${plane}` : `y|${at}|${plane}`;
-    }
-    if (n === "px" || n === "nx") {
-      return coord === "u" ? `y|${plane}|${at}` : `z|${plane}|${at}`;
-    }
-    return coord === "u" ? `x|${plane}|${at}` : `z|${at}|${plane}`;
+/** Build the global line map from all chunks' merged quads: for
+ * every quad edge, its endpoints on the edge's 3D line; for
+ * every side face's vertical-edge vertex, its projection onto
+ * the two horizontal lines through it. The map is global (all
+ * chunks) so a shared edge is partitioned identically on both
+ * sides, including across chunk boundaries — no ghost faces, no
+ * iteration. The point set is complete: every vertex of the
+ * surface is an endpoint of an edge on some line (carried by
+ * that edge), or a vertex on a vertical edge (carried by its
+ * projections — a corner or split point at (x, y, z) cuts any
+ * horizontal edge passing through it, and the line map of
+ * same-line edges never carries it). A point that lies on a
+ * line but inside no edge on it is harmless (the lookup only
+ * returns points strictly inside an edge's span). */
+function buildLineMap(grid: SimGrid, quadsByChunk: UnitFace[][]): LineMap {
+  const map: LineMap = new Map();
+  const add = (key: string, p: number): void => {
+    const arr = map.get(key);
+    if (arr) arr.push(p);
+    else map.set(key, [p]);
   };
-  for (let qi = 0; qi < quads.length; qi++) {
-    const q = quads[qi];
-    // Edge: {coord, at, lo, hi} — the axis is axisOf(normal, coord).
-    const edges: { coord: "u" | "v"; at: number; lo: number; hi: number }[] = [
-      { coord: "u", at: q.v0, lo: q.u0, hi: q.u1 },
-      { coord: "u", at: q.v1, lo: q.u0, hi: q.u1 },
-      { coord: "v", at: q.u0, lo: q.v0, hi: q.v1 },
-      { coord: "v", at: q.u1, lo: q.v0, hi: q.v1 },
-    ];
-    for (const e of edges) {
-      if (e.lo === e.hi) continue; // a degenerate (zero-length) edge
-      const key = lineKey(q.normal, q.plane, e.coord, e.at);
-      let line = lines.get(key);
-      if (!line) {
-        line = { pts: [], edges: [] };
-        lines.set(key, line);
+  const endpoints = new Set<number>();
+  for (const quads of quadsByChunk) {
+    for (const q of quads) {
+      if (q.u1 <= q.u0 || q.v1 <= q.v0) continue;
+      for (const e of quadEdgeLines(q)) {
+        if (!e) continue;
+        add(e.key, e.lo);
+        add(e.key, e.hi);
       }
-      line.pts.push(e.lo, e.hi);
-      line.edges.push({ quad: qi, lo: e.lo, hi: e.hi, coord: e.coord });
-    }
-  }
-  const uCuts: Set<number>[] = quads.map(() => new Set());
-  const vCuts: Set<number>[] = quads.map(() => new Set());
-  let totalCuts = 0;
-  let maxCuts = 0;
-  for (const line of lines.values()) {
-    const pts = [...new Set(line.pts)].sort((x, y) => x - y);
-    for (const e of line.edges) {
-      // Side faces (±X/±Y) are cut along v (z) only at emission
-      // (emitSideFaceFan, per corner from the grid) — the
-      // line-based v-cuts propagate across a smooth heightfield
-      // and explode, so they are skipped here. Their u-cuts
-      // (column boundaries) still come from the lines, and ±Z
-      // faces take both. The side faces also contribute their
-      // edges to the line map, so the ±Z faces are split at the
-      // side faces' column boundaries.
-      const isSide = quads[e.quad].normal === "px" || quads[e.quad].normal === "nx" ||
-        quads[e.quad].normal === "py" || quads[e.quad].normal === "ny";
-      if (isSide && e.coord === "v") continue;
-      for (const p of pts) {
-        if (p > e.lo && p < e.hi) {
-          (e.coord === "u" ? uCuts[e.quad] : vCuts[e.quad]).add(p);
+      if (q.normal === "pz" || q.normal === "nz") continue;
+      const isX = q.normal === "px" || q.normal === "nx";
+      for (const u of [q.u0, q.u1]) {
+        const x = isX ? q.plane : u;
+        const y = isX ? u : q.plane;
+        endpoints.clear();
+        collectVertexEndpoints(grid, x, y, endpoints);
+        for (const z of endpoints) {
+          if (z < q.v0 || z > q.v1) continue;
+          add(lineKeyX(y, z), x);
+          add(lineKeyY(x, z), y);
         }
       }
     }
   }
-  for (let qi = 0; qi < quads.length; qi++) {
-    totalCuts += uCuts[qi].size + vCuts[qi].size;
-    maxCuts = Math.max(maxCuts, uCuts[qi].size + vCuts[qi].size);
+  for (const [key, arr] of map) {
+    map.set(key, [...new Set(arr)].sort((a, b) => a - b));
   }
   if (process.env.MESH_DEBUG === "1") {
-    console.error(`[mesh] conformOnce: ${quads.length} quads, ${lines.size} lines, totalCuts ${totalCuts}, maxCutsPerQuad ${maxCuts}`);
+    let pts = 0;
+    for (const arr of map.values()) pts += arr.length;
+    console.error(`[mesh] line map: ${map.size} lines, ${pts} points`);
   }
-  const out: UnitFace[] = [];
-  for (let qi = 0; qi < quads.length; qi++) {
-    const q = quads[qi];
-    const us = [q.u0, ...[...uCuts[qi]].sort((x, y) => x - y), q.u1];
-    const vs = [q.v0, ...[...vCuts[qi]].sort((x, y) => x - y), q.v1];
-    for (let ui = 0; ui < us.length - 1; ui++) {
-      for (let vi = 0; vi < vs.length - 1; vi++) {
-        out.push({ normal: q.normal, plane: q.plane, u0: us[ui], u1: us[ui + 1], v0: vs[vi], v1: vs[vi + 1], ghost: q.ghost });
-      }
-    }
-  }
-  return out;
+  return map;
 }
 
 /** Greedy-merge unit faces that share a normal and a plane into
@@ -613,16 +641,14 @@ function canMergeSideU(
  * canMergeSideU). No merge along v: the subranges of one
  * column are separated by voids or by the neighbour's
  * material, so a v-merge is a no-op. Faces whose plane is an
- * interior chunk boundary are never merged: the complementary
- * face in the neighbouring chunk is merged (or not) by that
- * chunk's own build, and the two decisions can differ, so the
- * shared ±Z edge would be split differently on the two sides
- * (the container's 120,853 bad edges, all on chunk-boundary
- * lines). Keeping boundary faces one column wide makes both
- * sides split the shared edge per column. The grid's outer
- * boundary is not an interior boundary — the outer walls merge
- * (a box stays 12 triangles). Returns the merged quads
- * (not yet conformed). */
+ * interior chunk boundary are never merged (a conservative
+ * limit kept from the per-chunk conforming era — under the
+ * global line map the shared edge is partitioned identically
+ * on both sides regardless of the merge decision, so the limit
+ * costs triangles, not correctness; removing it is a
+ * follow-up, not part of this fix). The grid's outer boundary
+ * is not an interior boundary — the outer walls merge (a box
+ * stays 12 triangles). Returns the merged quads. */
 function mergeSideFaces(
   faces: UnitFace[],
   grid: SimGrid,
@@ -670,23 +696,25 @@ function mergeSideFaces(
   return out;
 }
 
-/** Build one chunk's mesh: the unit faces for its columns
- * (including its unallocated-as-solid columns), greedily merged
- * within the chunk. Neighbour intervals come from the grid
- * (the adjacent chunks' planes when the neighbour is across a
- * chunk boundary, the outside of the grid reading as empty). */
-function meshChunk(grid: SimGrid, cx: number, cy: number): Float32Array {
+/** Build one chunk's merged quads: the unit faces for its
+ * columns (including its unallocated-as-solid columns),
+ * greedily merged within the chunk. Neighbour intervals come
+ * from the grid (the adjacent chunks' planes when the neighbour
+ * is across a chunk boundary, the outside of the grid reading
+ * as empty). The quads are returned, not emitted — the
+ * conforming is global (buildLineMap), and the emission
+ * (emitFan) runs against the line map. */
+function buildChunkQuads(grid: SimGrid, cx: number, cy: number): UnitFace[] {
   const pitch = grid.pitchMm;
   const topMm = grid.topMm;
   const chunk = readChunkIntervals(grid, cx, cy);
   // The neighbouring chunks' planes (null = outside the grid
   // — an empty neighbour, so the stock's outer wall is emitted
   // there). The four diagonal chunks are read too: the side
-  // faces' corner lookups (emitSideFaceFan) need the column
+  // faces' corner lookups (canMergeSideU) need the column
   // diagonally across a chunk corner, and the face in the
   // diagonal chunk needs the same column — without it the two
-  // chunks would split the shared vertical edge at different
-  // heights.
+  // chunks would merge a shared wall differently.
   const left = cx > 0 ? readChunkIntervals(grid, cx - 1, cy) : null;
   const right = cx + 1 < grid.chunksX ? readChunkIntervals(grid, cx + 1, cy) : null;
   const down = cy > 0 ? readChunkIntervals(grid, cx, cy - 1) : null;
@@ -766,20 +794,18 @@ function meshChunk(grid: SimGrid, cx: number, cy: number): Float32Array {
       }
       // Side faces: for each interval, the Z subranges the
       // neighbour does not cover, per direction — one quad per
-      // subrange, unmerged. The vertical edges are split at
-      // emission (emitSideFaceFan, below), per corner from the
-      // grid — NOT here, and NOT by a uniform split of the
-      // whole face: a uniform split uses the union of both
-      // corners' heights, but the neighbour sharing one edge
-      // uses a different union, so the edge is partitioned
-      // differently on the two sides (a T-junction). The side
-      // faces are also never merged along u: a merged face's
-      // intermediate column boundaries are interior to it, so
-      // the perpendicular faces' vertical edges at those
-      // corners would have no counterpart. (Merging along v is
-      // a no-op for side faces — the subranges of one column
-      // are separated by voids — so side faces are emitted as
-      // unit faces and fanned.)
+      // subrange, unmerged here (mergeSideFaces merges along u
+      // where the shared corner allows it). The vertical edges
+      // are split at emission (emitFan, below), per corner
+      // from the grid — NOT here, and NOT by a uniform split
+      // of the whole face: a uniform split uses the union of
+      // both corners' heights, but the neighbour sharing one
+      // edge uses a different union, so the edge is
+      // partitioned differently on the two sides (a
+      // T-junction). (Merging along v is a no-op for side
+      // faces — the subranges of one column are separated by
+      // voids — so side faces are emitted as unit faces and
+      // fanned.)
       const dirs: { n: UnitFace["normal"]; plane: number; u0: number; u1: number; ni: number; nj: number }[] = [
         { n: "nx", plane: colX0, u0: colY0, u1: colY1, ni: li - 1, nj: lj },
         { n: "px", plane: colX1, u0: colY0, u1: colY1, ni: li + 1, nj: lj },
@@ -796,120 +822,449 @@ function meshChunk(grid: SimGrid, cx: number, cy: number): Float32Array {
       }
     }
   }
-  // Emit: the ±Z faces are greedily merged, the side faces
-  // are merged along u where their shared corners allow it
-  // (mergeSideFaces), and both are conformed TOGETHER — the
-  // side faces contribute their edges to the conforming line
-  // map, so the merged ±Z faces are split at the side faces'
-  // column boundaries (a merged top face's edge would otherwise
-  // be one long segment against the walls' one-column top
-  // edges). The side faces themselves are fanned per corner
-  // (emitSideFaceFan). The corner lookup takes GLOBAL column
-  // indices (the corner columns can be in a neighbouring
-  // chunk); neighbourIntervals takes chunk-local ones.
+  // Merge: the ±Z faces greedily, the side faces along u where
+  // their shared corners allow it (mergeSideFaces). The
+  // conforming is global (buildLineMap), not per chunk — the
+  // merged quads are returned, not emitted. The corner lookup
+  // takes GLOBAL column indices (the corner columns can be in
+  // a neighbouring chunk); neighbourIntervals takes
+  // chunk-local ones.
   const colIvs = (gi: number, gj: number): [number, number][] =>
     neighbourIntervals(gi - cx * CHUNK_COLS, gj - cy * CHUNK_COLS);
-  // Ghost faces: the neighbouring chunks' side faces that lie
-  // on the shared boundary (one direction per boundary — the
-  // face whose plane IS the boundary). They are included in
-  // the conforming split only so their edges contribute cut
-  // points to the line map: a shared ±Z edge must be split
-  // identically on both sides, but each chunk's own side
-  // faces reach the ±Z plane only where ITS columns are tall
-  // — the neighbour's wall can reach it where this chunk's
-  // does not, so without the ghosts the two sides split the
-  // shared edge differently (the container's ~121k bad edges,
-  // all on chunk-boundary lines). Ghosts are never emitted
-  // (filtered out after conforming); the neighbour chunk emits
-  // the real faces when it is built, and includes this
-  // chunk's faces as its ghosts, so both sides agree.
-  const buildBoundaryGhostFaces = (): UnitFace[] => {
-    const ghosts: UnitFace[] = [];
-    const addGhost = (
-      normal: UnitFace["normal"], plane: number, u0: number, u1: number,
-      gi: number, gj: number, ni: number, nj: number,
-    ): void => {
-      const ivs = colIvs(gi, gj);
-      const nivs = colIvs(ni, nj);
-      for (const [lo, hi] of ivs) {
-        for (const [rlo, rhi] of uncoveredRanges(lo, hi, nivs)) {
-          ghosts.push({ normal, plane, u0, u1, v0: rlo, v1: rhi, ghost: true });
-        }
-      }
-    };
-    // Top boundary (y = max y): the ny faces of the chunk above.
-    if (cy + 1 < grid.chunksY) {
-      const gj = (cy + 1) * CHUNK_COLS;
-      const planeY = grid.y0 + gj * pitch;
-      for (let gi = cx * CHUNK_COLS; gi < Math.min((cx + 1) * CHUNK_COLS, grid.nx); gi++) {
-        addGhost("ny", planeY, grid.x0 + gi * pitch, grid.x0 + (gi + 1) * pitch, gi, gj, gi, gj - 1);
-      }
-    }
-    // Bottom boundary (y = min y): the py faces of the chunk below.
-    if (cy > 0) {
-      const gj = cy * CHUNK_COLS - 1;
-      const planeY = grid.y0 + (gj + 1) * pitch;
-      for (let gi = cx * CHUNK_COLS; gi < Math.min((cx + 1) * CHUNK_COLS, grid.nx); gi++) {
-        addGhost("py", planeY, grid.x0 + gi * pitch, grid.x0 + (gi + 1) * pitch, gi, gj, gi, gj + 1);
-      }
-    }
-    // Right boundary (x = max x): the nx faces of the chunk to the right.
-    if (cx + 1 < grid.chunksX) {
-      const gi = (cx + 1) * CHUNK_COLS;
-      const planeX = grid.x0 + gi * pitch;
-      for (let gj = cy * CHUNK_COLS; gj < Math.min((cy + 1) * CHUNK_COLS, grid.ny); gj++) {
-        addGhost("nx", planeX, grid.y0 + gj * pitch, grid.y0 + (gj + 1) * pitch, gi, gj, gi - 1, gj);
-      }
-    }
-    // Left boundary (x = min x): the px faces of the chunk to the left.
-    if (cx > 0) {
-      const gi = cx * CHUNK_COLS - 1;
-      const planeX = grid.x0 + (gi + 1) * pitch;
-      for (let gj = cy * CHUNK_COLS; gj < Math.min((cy + 1) * CHUNK_COLS, grid.ny); gj++) {
-        addGhost("px", planeX, grid.y0 + gj * pitch, grid.y0 + (gj + 1) * pitch, gi, gj, gi + 1, gj);
-      }
-    }
-    return ghosts;
-  };
   const zFaces = faces.filter((f) => f.normal === "pz" || f.normal === "nz");
   const sideFaces = faces.filter((f) => f.normal !== "pz" && f.normal !== "nz");
-  const conformed = conformQuads([
-    ...mergeFaces(zFaces),
-    ...mergeSideFaces(sideFaces, grid, colIvs),
-    ...buildBoundaryGhostFaces(),
-  ]);
-  const zQuads = conformed.filter((f) => (f.normal === "pz" || f.normal === "nz") && !f.ghost);
-  const sideQuads = conformed.filter((f) => (f.normal !== "pz" && f.normal !== "nz") && !f.ghost);
-  const sideNums: number[] = [];
-  for (const q of sideQuads) emitSideFaceFan(sideNums, q, grid, colIvs);
-  const out = new Float32Array(zQuads.length * 2 * TRIANGLE_FLOATS + sideNums.length);
-  let off = 0;
-  for (const q of zQuads) off = emitQuad(out, off, q);
-  out.set(sideNums, off);
-  return out;
+  const dbg = process.env.MESH_DEBUG === "1";
+  const merged = [...mergeFaces(zFaces), ...mergeSideFaces(sideFaces, grid, colIvs)];
+  if (dbg) console.error(`[mesh] chunk ${cx},${cy}: ${faces.length} unit faces -> ${merged.length} merged quads`);
+  return merged;
+}
+
+// ---- Pinch repair (the last 5 bad edges) ----
+//
+// A voxel (heightfield) solid can pinch: at a grid corner, two
+// diagonally-adjacent columns are solid over a z-range where the
+// other two diagonal columns are void, so the solid touches
+// itself along a single vertical line. The surface there is four
+// side faces meeting at one line — each edge is shared by four
+// triangles (2/2 in the checker), not two, so the mesh is not a
+// 2-manifold and the strict edge-sharing bar fails. (The
+// container has five such lines, all on one gently-sloping
+// surface near x≈145.5, y≈72–76, z≈9.75–9.94, each a
+// 0.15µm–6µm slab where the surface crosses a corner
+// diagonally.) The pinch is a property of the sampled solid, not
+// of the triangulation — no re-triangulation can fix it, because
+// the four faces genuinely meet there. The mesher repairs it by
+// moving one interval endpoint: clipping the pinch slab out of
+// one diagonal column, or, when no solid endpoint bounds the
+// slab, extending a void column's interval across it (connecting
+// the slab). Either change moves one endpoint by the slab's
+// height (far below the 25µm pitch) and changes the volume by
+// one column × the slab height (~1e-7 mm³). This is the
+// voxel-meshing analogue of marching cubes' consistent diagonal
+// choice: a diagonal touch is resolved one way,
+// deterministically, so the surface is a manifold. The repair is
+// computed from the grid (a corner scan) and applied to a
+// repaired copy of the grid — the face generation, the line map
+// and the emission all read the repaired grid, so the ±Z faces,
+// the side faces and the vertical splits agree. Only the chunks
+// containing a clip are copied; the rest of the grid is shared.
+
+/** One endpoint move: change one slot endpoint of one column. */
+type PinchClip = {
+  gi: number;
+  gj: number;
+  slot: number;
+  end: "lo" | "hi";
+  value: number;
+};
+
+/** The pinch clips for a grid: one per diagonal-touch slab.
+ * A corner scan over the grid's interval rows (two rows of
+ * scratch, no per-corner allocation — the fast path skips a
+ * corner whose four columns have identical intervals, which is
+ * the overwhelming majority). */
+function findPinchClips(grid: SimGrid): PinchClip[] {
+  const clips: PinchClip[] = [];
+  const nx = grid.nx;
+  const ny = grid.ny;
+  const topMm = grid.topMm;
+  const STRIDE = 2 * MAX_INTERVALS + 1;
+  // Two rows of interval scratch. Per column: the count, then
+  // the live (lo, hi) pairs, plus the slot per pair.
+  let prevData = new Float64Array(nx * STRIDE);
+  let curData = new Float64Array(nx * STRIDE);
+  let prevSlot = new Uint8Array(nx * MAX_INTERVALS);
+  let curSlot = new Uint8Array(nx * MAX_INTERVALS);
+
+  /** Read row j's live intervals into the scratch (from the
+   * chunk planes directly — no readChunkIntervals allocation;
+   * an unallocated chunk reads as solid stock [0, topMm]). */
+  const readRow = (j: number, data: Float64Array, slot: Uint8Array): void => {
+    const cy = (j / CHUNK_COLS) | 0;
+    for (let cx = 0; cx < grid.chunksX; cx++) {
+      const chunk = grid.chunks[chunkIndex(grid, cx, cy)];
+      const i0 = cx * CHUNK_COLS;
+      const i1 = Math.min(i0 + CHUNK_COLS, nx);
+      for (let i = i0; i < i1; i++) {
+        const base = i * STRIDE;
+        const sbase = i * MAX_INTERVALS;
+        if (!chunk) {
+          data[base] = 1;
+          data[base + 1] = 0;
+          data[base + 2] = topMm;
+          slot[sbase] = 0;
+          continue;
+        }
+        const localCol = (j - cy * CHUNK_COLS) * CHUNK_COLS + (i - i0);
+        if (chunk.tier === 0) {
+          const hi = chunk.planes[0][localCol];
+          if (hi > 0) {
+            data[base] = 1;
+            data[base + 1] = 0;
+            data[base + 2] = hi;
+            slot[sbase] = 0;
+          } else {
+            data[base] = 0;
+          }
+          continue;
+        }
+        let n = 0;
+        for (let s = 0; s < chunk.depth; s++) {
+          const lo = chunk.planes[2 * s][localCol];
+          const hi = chunk.planes[2 * s + 1][localCol];
+          if (lo < hi) {
+            data[base + 1 + 2 * n] = lo;
+            data[base + 2 + 2 * n] = hi;
+            slot[sbase + n] = s;
+            n++;
+          }
+        }
+        data[base] = n;
+      }
+    }
+  };
+
+  /** The slot of a column's interval with the given endpoint
+   * (or -1 — the column has no interval ending/starting there).
+   * The endpoint is an exact f32 from the planes, so the
+   * comparison is exact. */
+  const intervalSlotWithEnd = (
+    data: Float64Array,
+    slot: Uint8Array,
+    gi: number,
+    end: "lo" | "hi",
+    value: number,
+  ): number => {
+    const base = gi * STRIDE;
+    const sbase = gi * MAX_INTERVALS;
+    const n = data[base];
+    for (let k = 0; k < n; k++) {
+      const v = end === "lo" ? data[base + 1 + 2 * k] : data[base + 2 + 2 * k];
+      if (v === value) return slot[sbase + k];
+    }
+    return -1;
+  };
+
+  // The four columns around a corner, in row-major order:
+  // SW = bit 0, SE = bit 1, NW = bit 2, NE = bit 3. A pinch is
+  // exactly the two diagonal columns solid: (SW, NE) = 0b1001
+  // or (SE, NW) = 0b0110.
+  const ends: number[] = [];
+  const evalCorner = (i: number, j: number): void => {
+    const b0 = (i - 1) * STRIDE;
+    const b1 = i * STRIDE;
+    const n0 = prevData[b0];
+    const n1 = prevData[b1];
+    const n2 = curData[b0];
+    const n3 = curData[b1];
+    // Fast path: all four lists identical — every slab is
+    // either all four solid or all four void, never diagonal.
+    if (n0 === n1 && n1 === n2 && n2 === n3) {
+      let same = true;
+      for (let k = 0; k < n0; k++) {
+        if (
+          prevData[b0 + 1 + 2 * k] !== prevData[b1 + 1 + 2 * k] ||
+          prevData[b0 + 2 + 2 * k] !== prevData[b1 + 2 + 2 * k] ||
+          prevData[b0 + 1 + 2 * k] !== curData[b0 + 1 + 2 * k] ||
+          prevData[b0 + 2 + 2 * k] !== curData[b0 + 2 + 2 * k] ||
+          prevData[b0 + 1 + 2 * k] !== curData[b1 + 1 + 2 * k] ||
+          prevData[b0 + 2 + 2 * k] !== curData[b1 + 2 + 2 * k]
+        ) {
+          same = false;
+          break;
+        }
+      }
+      if (same) return;
+    }
+    // Collect the four columns' endpoints.
+    ends.length = 0;
+    for (let c = 0; c < 4; c++) {
+      const data = c < 2 ? prevData : curData;
+      const gi = c === 0 || c === 2 ? i - 1 : i;
+      const b = gi * STRIDE;
+      const n = data[b];
+      for (let k = 0; k < n; k++) {
+        ends.push(data[b + 1 + 2 * k], data[b + 2 + 2 * k]);
+      }
+    }
+    ends.sort((a, b) => a - b);
+    // Walk the elementary slabs (consecutive distinct endpoints).
+    for (let e = 0; e + 1 < ends.length; e++) {
+      const z0 = ends[e];
+      const z1 = ends[e + 1];
+      if (z0 === z1) continue;
+      let mask = 0;
+      for (let c = 0; c < 4; c++) {
+        const data = c < 2 ? prevData : curData;
+        const gi = c === 0 || c === 2 ? i - 1 : i;
+        const b = gi * STRIDE;
+        const n = data[b];
+        for (let k = 0; k < n; k++) {
+          if (data[b + 1 + 2 * k] <= z0 && data[b + 2 + 2 * k] >= z1) {
+            mask |= 1 << c;
+            break;
+          }
+        }
+      }
+      if (mask !== 0b1001 && mask !== 0b0110) continue;
+      // A pinch slab [z0, z1]: the solid diagonal is mask's two
+      // bits, the void diagonal the other two. Repair, in
+      // priority order — removal (clip a solid endpoint) before
+      // addition (extend a void endpoint), a top clip before a
+      // bottom clip, and the lower-indexed column first (all
+      // deterministic). The slab is bounded by flips, so one of
+      // the four cases always applies.
+      const solid = [0, 1, 2, 3].filter((c) => mask & (1 << c));
+      const voids = [0, 1, 2, 3].filter((c) => !(mask & (1 << c)));
+      const colOf = (c: number): { data: Float64Array; slot: Uint8Array; gi: number; gj: number } => ({
+        data: c < 2 ? prevData : curData,
+        slot: c < 2 ? prevSlot : curSlot,
+        gi: c === 0 || c === 2 ? i - 1 : i,
+        gj: c < 2 ? j - 1 : j,
+      });
+      let clip: PinchClip | null = null;
+      for (const c of solid) {
+        const col = colOf(c);
+        const s = intervalSlotWithEnd(col.data, col.slot, col.gi, "hi", z1);
+        if (s >= 0) {
+          clip = { gi: col.gi, gj: col.gj, slot: s, end: "hi", value: z0 };
+          break;
+        }
+      }
+      if (!clip) {
+        for (const c of solid) {
+          const col = colOf(c);
+          const s = intervalSlotWithEnd(col.data, col.slot, col.gi, "lo", z0);
+          if (s >= 0) {
+            clip = { gi: col.gi, gj: col.gj, slot: s, end: "lo", value: z1 };
+            break;
+          }
+        }
+      }
+      if (!clip) {
+        for (const c of voids) {
+          const col = colOf(c);
+          const s = intervalSlotWithEnd(col.data, col.slot, col.gi, "lo", z1);
+          if (s >= 0) {
+            clip = { gi: col.gi, gj: col.gj, slot: s, end: "lo", value: z0 };
+            break;
+          }
+        }
+      }
+      if (!clip) {
+        for (const c of voids) {
+          const col = colOf(c);
+          const s = intervalSlotWithEnd(col.data, col.slot, col.gi, "hi", z0);
+          if (s >= 0) {
+            clip = { gi: col.gi, gj: col.gj, slot: s, end: "hi", value: z1 };
+            break;
+          }
+        }
+      }
+      if (!clip) {
+        throw new Error(
+          `mesh_pinch_unrepairable: corner (${i},${j}) slab [${z0}, ${z1}] mask ${mask.toString(2)} — no column endpoint bounds the slab`,
+        );
+      }
+      clips.push(clip);
+    }
+  };
+
+  readRow(0, prevData, prevSlot);
+  for (let j = 1; j < ny; j++) {
+    readRow(j, curData, curSlot);
+    for (let i = 1; i < nx; i++) evalCorner(i, j);
+    // Swap the rows by reference (cur becomes prev for the
+    // next row; its scratch is overwritten by readRow).
+    const tmpData = prevData;
+    prevData = curData;
+    curData = tmpData;
+    const tmpSlot = prevSlot;
+    prevSlot = curSlot;
+    curSlot = tmpSlot;
+  }
+  return clips;
+}
+
+/** A copy of the grid with the pinch clips applied (only the
+ * chunks containing a clip are copied — the rest share the
+ * grid's planes). Two clips on the same (column, slot, end)
+ * must agree (they're computed from the same grid); a hi-clip
+ * and a lo-clip on the same interval together leave the
+ * material between the two slabs, and if there is none the
+ * interval is emptied with the §3.3 empty-slot encoding
+ * (lo topMm, hi 0) — never a zero-height interval, which
+ * gridColumnTop would read as live. A lo-clip on a tier-0
+ * chunk converts that chunk to tier 1 (a lo0 plane of zeros —
+ * the intervals are unchanged, only the representation). */
+function repairGridPinches(grid: SimGrid, clips: PinchClip[]): SimGrid {
+  if (clips.length === 0) return grid;
+  // Dedupe by (column, slot, end); conflicting values are a
+  // scan bug, not a real case — fail loudly.
+  const byKey = new Map<string, PinchClip>();
+  for (const c of clips) {
+    const key = `${c.gi},${c.gj},${c.slot},${c.end}`;
+    const prev = byKey.get(key);
+    if (prev) {
+      if (prev.value !== c.value) {
+        throw new Error(
+          `mesh_pinch_unrepairable: column (${c.gi},${c.gj}) slot ${c.slot} ${c.end} clipped to both ${prev.value} and ${c.value} — two pinch slabs target the same endpoint; the repair needs interval surgery`,
+        );
+      }
+      continue;
+    }
+    byKey.set(key, c);
+  }
+  // Group by (column, slot) so a hi-clip and a lo-clip on the
+  // same interval are applied together.
+  const byColSlot = new Map<string, { hi?: PinchClip; lo?: PinchClip }>();
+  for (const c of byKey.values()) {
+    const key = `${c.gi},${c.gj},${c.slot}`;
+    const entry = byColSlot.get(key) ?? {};
+    if (c.end === "hi") entry.hi = c;
+    else entry.lo = c;
+    byColSlot.set(key, entry);
+  }
+  // Group by chunk.
+  const byChunk = new Map<number, { gi: number; gj: number; slot: number; hi?: PinchClip; lo?: PinchClip }[]>();
+  for (const [key, entry] of byColSlot) {
+    const [gi, gj, slot] = key.split(",").map(Number);
+    const { cx, cy } = chunkOfColumn(grid, gi, gj);
+    const ci = chunkIndex(grid, cx, cy);
+    const list = byChunk.get(ci) ?? [];
+    list.push({ gi, gj, slot, hi: entry.hi, lo: entry.lo });
+    byChunk.set(ci, list);
+  }
+  const newChunks = grid.chunks.slice();
+  for (const [ci, list] of byChunk) {
+    let chunk = newChunks[ci];
+    if (!chunk) {
+      // An unallocated chunk: materialise a Tier 0 solid-stock
+      // chunk, then clip the one column. (A lo-clip on it is
+      // impossible — its interval is [0, topMm], so lo is 0
+      // and a lo-clip would need z0 = 0 and a slab at the
+      // stock bottom; that case converts below.)
+      const hi0 = new Float32Array(CHUNK_COLUMNS);
+      hi0.fill(grid.topMm);
+      chunk = { tier: 0, depth: 1, planes: [hi0] };
+    } else {
+      chunk = { tier: chunk.tier, depth: chunk.depth, planes: chunk.planes.map((p) => p.slice()) };
+    }
+    if (chunk.tier === 0 && list.some((e) => e.lo)) {
+      // Tier 0 has one plane (hi0); a lo-clip needs a lo plane.
+      const lo0 = new Float32Array(CHUNK_COLUMNS);
+      chunk = { tier: 1, depth: 1, planes: [lo0, chunk.planes[0]] };
+    }
+    for (const e of list) {
+      const { localCol } = chunkOfColumn(grid, e.gi, e.gj);
+      if (chunk.tier === 0) {
+        // Only a hi-clip is possible (lo is pinned at 0).
+        chunk.planes[0][localCol] = e.hi!.value;
+        continue;
+      }
+      const lo = chunk.planes[2 * e.slot][localCol];
+      const hi = chunk.planes[2 * e.slot + 1][localCol];
+      const newLo = e.lo ? e.lo.value : lo;
+      const newHi = e.hi ? e.hi.value : hi;
+      if (newLo >= newHi) {
+        // The clips together empty the interval — its material
+        // was only pinch material. Write the empty encoding.
+        chunk.planes[2 * e.slot][localCol] = grid.topMm;
+        chunk.planes[2 * e.slot + 1][localCol] = 0;
+      } else {
+        chunk.planes[2 * e.slot][localCol] = newLo;
+        chunk.planes[2 * e.slot + 1][localCol] = newHi;
+      }
+    }
+    newChunks[ci] = chunk;
+  }
+  return { ...grid, chunks: newChunks };
+}
+
+/** The global mesh prep: all chunks' merged quads + the line
+ * map built from them. Built once per grid (cached — the
+ * builder is pure, so a second pass yields the same triangles,
+ * and writeBinaryStl's counting + writing passes share it). */
+type MeshPrep = { quadsByChunk: UnitFace[][]; lineMap: LineMap; grid: SimGrid };
+const prepCache = new WeakMap<SimGrid, MeshPrep>();
+
+function meshPrep(grid: SimGrid): MeshPrep {
+  let prep = prepCache.get(grid);
+  if (!prep) {
+    // A voxel solid can pinch at a corner (two diagonal columns
+    // solid where the other two are void) — the mesh would not
+    // be a manifold there. Repair the grid first; the face
+    // generation, the line map and the emission all read the
+    // repaired grid.
+    const clips = findPinchClips(grid);
+    if (clips.length > 0) {
+      console.error(`[mesh] pinch repair: ${clips.length} diagonal-touch slab(s) clipped`);
+    }
+    const repaired = repairGridPinches(grid, clips);
+    const quadsByChunk: UnitFace[][] = [];
+    for (let cy = 0; cy < repaired.chunksY; cy++) {
+      for (let cx = 0; cx < repaired.chunksX; cx++) {
+        quadsByChunk.push(buildChunkQuads(repaired, cx, cy));
+      }
+    }
+    prep = { quadsByChunk, lineMap: buildLineMap(repaired, quadsByChunk), grid: repaired };
+    prepCache.set(grid, prep);
+  }
+  return prep;
+}
+
+/** Emit one chunk's quads as triangles (12 f32 each), fanned
+ * against the global line map. */
+function emitChunkQuads(grid: SimGrid, quads: UnitFace[], lineMap: LineMap): Float32Array {
+  const w = new TriWriter();
+  for (const q of quads) emitFan(w, q, grid, lineMap);
+  return w.finish();
 }
 
 /** Build one chunk's mesh (its triangles, 12 f32 each). The
  * chunk-by-chunk unit of the streaming export — and of the
- * chunk-by-chunk diff. */
+ * chunk-by-chunk diff. (The line map is global, so building one
+ * chunk still builds the prep for the whole grid.) */
 export function buildMeshChunk(grid: SimGrid, cx: number, cy: number): Float32Array {
-  return meshChunk(grid, cx, cy);
+  const prep = meshPrep(grid);
+  return emitChunkQuads(prep.grid, prep.quadsByChunk[cy * grid.chunksX + cx], prep.lineMap);
 }
 
 /** Build the solid mesh streaming, one chunk at a time: the
  * sink receives each chunk's triangles (12 f32 each) and the
  * builder drops them. Peak RAM is one chunk's planes plus its
- * culled output. Returns the chunk + triangle counts. */
+ * culled output, plus the held merged quads and the line map
+ * (the prep — shared across passes by the cache). Returns the
+ * chunk + triangle counts. */
 export function forEachMeshChunk(grid: SimGrid, sink: MeshSink): { chunks: number; triangles: number } {
+  const prep = meshPrep(grid);
   let triangles = 0;
   let chunks = 0;
-  for (let cy = 0; cy < grid.chunksY; cy++) {
-    for (let cx = 0; cx < grid.chunksX; cx++) {
-      const tris = meshChunk(grid, cx, cy);
-      if (tris.length > 0) sink.triangles(tris);
-      triangles += tris.length / TRIANGLE_FLOATS;
-      chunks++;
-    }
+  for (let ci = 0; ci < prep.quadsByChunk.length; ci++) {
+    const tris = emitChunkQuads(prep.grid, prep.quadsByChunk[ci], prep.lineMap);
+    if (tris.length > 0) sink.triangles(tris);
+    triangles += tris.length / TRIANGLE_FLOATS;
+    chunks++;
   }
   return { chunks, triangles };
 }
