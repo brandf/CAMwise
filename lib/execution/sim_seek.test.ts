@@ -11,7 +11,7 @@
 // real container job when its fixture exists (skipped otherwise —
 // the reference jobs live outside the repo).
 import { describe, test, expect } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -24,7 +24,8 @@ import { SLICE_CUT_SECONDS, runPrepass } from "./sim_prepass.ts";
 import { loadJobGeometry } from "./geometry.ts";
 import {
   buildSeekData, buildSeekDataToFile, createSeekState, seekTo, seekToAsync, sliceForMove,
-  moveAtTime, stockStats, gridsEqual, serializeSeekData, parseSeekData,
+  moveAtTime, stockStats, gridsEqual, serializeSeekData, parseSeekData, parseSeekDataFromFile,
+  loadSeekDataFromFile,
   checkpointIndex, loadSeekDataIfFresh, tierDigestFor, createSeekCache,
   materializeGrid, seekToFromCheckpoint, checkpointAtOrBefore,
   writeDeltaLogStreaming,
@@ -284,6 +285,54 @@ describe("delta log + seek (v2)", () => {
     expect(() => parseSeekData(bytes.subarray(0, bytes.length - 5))).toThrow(/truncated/); // truncated body
     expect(() => parseSeekData(Buffer.alloc(0))).toThrow(/shorter than/);
   });
+
+  test("streaming parse reads the same log as the in-memory parse, and refuses corrupt files (V4.12 seek fix)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "seek-stream-"));
+    try {
+      const prep = prepareSim(longJob());
+      const { data } = buildSeekData(prep, { checkpointCutSeconds: 60 });
+      const bytes = serializeSeekData(data);
+      const filePath = join(dir, "delta.bin");
+      writeFileSync(filePath, bytes);
+      // The streamed parse reproduces the in-memory parse exactly
+      // (same bytes out, same entries per slice).
+      const parsed = await parseSeekDataFromFile(filePath);
+      expect(Buffer.from(serializeSeekData(parsed)).equals(Buffer.from(bytes))).toBe(true);
+      expect(parsed.slices.length).toBe(data.slices.length);
+      for (let i = 0; i < data.slices.length; i++) {
+        expect(parsed.slices[i].entries).toEqual(data.slices[i].entries);
+      }
+      // A seek on the streamed data is bit-identical to a fresh sim
+      // — the fast apply + the slice-boundary optimization run on
+      // this path, so this is their file-loaded proof too.
+      const grid = seekGridFor(prep, parsed);
+      const state = createSeekState();
+      const total = prep.flat.moves.length;
+      seekTo(parsed, prep, grid, state, total);
+      expect(gridsEqual(grid, freshTo(prep, total))).toBe(true);
+      // Corrupt files are refused with a throw, never applied.
+      const badMagic = Buffer.from(bytes);
+      badMagic.write("XXXXXXX1", 0, "ascii");
+      writeFileSync(filePath, badMagic);
+      await expect(parseSeekDataFromFile(filePath)).rejects.toThrow(/bad magic/);
+      const truncated = bytes.subarray(0, bytes.length - 5);
+      writeFileSync(filePath, truncated);
+      await expect(parseSeekDataFromFile(filePath)).rejects.toThrow(/truncated/);
+      const trailing = Buffer.concat([Buffer.from(bytes), Buffer.from([0, 0, 0])]);
+      writeFileSync(filePath, trailing);
+      await expect(parseSeekDataFromFile(filePath)).rejects.toThrow(/trailing bytes/);
+      await expect(parseSeekDataFromFile(join(dir, "missing.bin"))).rejects.toThrow(/ENOENT/);
+      // loadSeekDataFromFile turns absence/corruption into null
+      // (the CLI rebuilds) and returns the data when fresh.
+      writeFileSync(filePath, bytes);
+      expect(await loadSeekDataFromFile(prep, filePath)).not.toBeNull();
+      expect(await loadSeekDataFromFile(prep, join(dir, "missing.bin"))).toBeNull();
+      writeFileSync(filePath, truncated);
+      expect(await loadSeekDataFromFile(prep, filePath)).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
 
   test("streaming write + streaming build are byte-identical to the in-memory build (§9.4)", async () => {
     const dir = mkdtempSync(join(tmpdir(), "cwsim-stream-"));
