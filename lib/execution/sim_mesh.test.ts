@@ -166,7 +166,7 @@ describe("chunk-boundary seam", () => {
 });
 
 describe("bench container", () => {
-  test("mesh + binary STL: volume and size (watertight gap known)", async () => {
+  test("mesh + binary STL: volume and size", async () => {
     const job = JSON.parse(readFileSync(BENCH_CONTAINER_JOB, "utf8")) as Record<string, unknown>;
     const { grid } = simulateAllIntervals(prepareSim(job));
     const { sink, triangles } = collectingMeshSink();
@@ -175,31 +175,26 @@ describe("bench container", () => {
     const tris = triangles();
     const check = checkSolidMesh(tris);
     const analytic = meshVolume(grid);
-    // Volume first (it passes): the enclosed volume matches
-    // the analytic remaining-material volume to 1.2e-9, so the
-    // mesh is geometrically closed and exact. The strict
-    // edge-sharing bar below does NOT pass on the container
-    // (see the note): 120,989 bad edges (1.6% of edges), all
-    // T-junctions on the top/bottom triangulation seams, while
-    // the synthetic pocket / T-slot / unallocated / seam tests
-    // all pass it. The volume being exact while the edge map
-    // is not conforming says the surface is closed but the
-    // triangulation seams do not agree — the iterative
-    // line-based conforming split does not converge to a
-    // consistent partition on this geometry (more passes add
-    // triangles without closing the gap: cap 20 gives 112,717
-    // bad edges at 3,031,464 triangles, vs 120,989 at
-    // 2,454,674 at cap 10). Filed as a follow-up defect: the
-    // conforming step needs a cross-chunk / global pass (or a
-    // different construction) before V4.12.
+    // Volume and strict edge-sharing both pass: the enclosed
+    // volume matches the analytic remaining-material volume to
+    // 1.2e-9, and the mesh is watertight with 0 bad edges. The
+    // global line-map construction (one pass, no iteration)
+    // replaced the iterative conforming split, which did not
+    // converge (cap 20: 112,717 bad edges at 3,031,464
+    // triangles, vs 120,989 at 2,454,674 at cap 10). The last
+    // five edges were voxel pinches — diagonal-touch slabs
+    // where the solid touches itself along a vertical line —
+    // repaired by the mesher's pinch clip (see sim_mesh.ts).
     expect(Math.abs(check.volume - analytic) / analytic).toBeLessThan(1e-6);
     // The naive box-per-interval mesh would be ~69M triangles
     // (3.5 GB STL); greedy merging must be far below that.
-    // Measured 2,454,674 on 2026-11-28: the smooth curved
-    // chunks need per-column resolution (each column step is a
-    // real height change, and the conforming mesh must match
-    // it exactly), so the count scales with the curved surface,
-    // not with the flat bulk — 28× below naive.
+    // Measured 1,904,498 on 2026-11-28 (the global line-map
+    // construction; the iterative conforming split measured
+    // 2,454,674): the smooth curved chunks need per-column
+    // resolution (each column step is a real height change, and
+    // the conforming mesh must match it exactly), so the count
+    // scales with the curved surface, not with the flat bulk —
+    // 36× below naive.
     expect(check.triangles).toBeLessThan(3_000_000);
     // The binary STL is 84 + 50 bytes per triangle, written
     // from the collected triangles (one build — the streaming
@@ -219,11 +214,10 @@ describe("bench container", () => {
         `volume ${(analytic / 1000).toFixed(1)} cm³, ` +
         `badEdges ${check.badEdges}`,
     );
-    // KNOWN GAP (V4.20 mesh defect, fix before V4.12 — see
-    // files/V4_BACKLOG.md): strict edge-sharing is skipped here
-    // until the conforming step lands. The gap is asserted, not
-    // silent: the container mesh still carries bad edges.
-    expect(check.badEdges).toBeGreaterThan(0);
+    // The strict bar: watertight, manifold, 0 bad edges.
+    expect(check.watertight).toBe(true);
+    expect(check.manifold).toBe(true);
+    expect(check.badEdges).toBe(0);
   }, 600000);
 });
 
