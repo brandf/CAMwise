@@ -14,7 +14,8 @@
 // does not publish a delta log — `mldxf sim --verify` does that).
 import { loadJobGeometry } from "./geometry.ts";
 import { throwIfCancelled } from "../model/index.ts";
-import { prepareSim, prepareSimGrid } from "./sim.ts";
+import { prepareSim } from "./sim.ts";
+import { createSimGrid } from "./sim_grid.ts";
 import {
   buildSeekData, seekTo, createSeekState, stockStats, moveAtTime,
   loadSeekDataIfFresh, readDeltaLog, DELTA_FILE,
@@ -72,11 +73,6 @@ export async function simSeekEnvelope(jobDir: string, move: number | null, timeS
       fail("toolpaths_unavailable", `${jobDir} has no toolpaths — the sim simulates the toolpaths. Run \`mldxf toolpaths\` first`);
     }
     const prep: PreparedSim = prepareSim(job, loaded.bounds);
-    // The seek grid: an empty interval grid built at the log's
-    // final tier table (§6.4) — setGridEndpointValue allocates
-    // each chunk at its final tier, so the seek's writes land
-    // exactly where the sim's did.
-    const grid = prepareSimGrid(prep);
     const state = createSeekState();
     // The delta log, when present and fresh; otherwise rebuild in
     // memory (same build the verifier runs — the log is a cache).
@@ -92,6 +88,17 @@ export async function simSeekEnvelope(jobDir: string, move: number | null, timeS
       data = buildSeekData(prep, { signal }).data;
       deltaLog = "rebuilt";
     }
+    // The seek grid: an empty interval grid built at the log's
+    // final tier table (§6.4) — setGridEndpointValue allocates
+    // each chunk at its final tier, so the seek's writes land
+    // exactly where the sim's did. Built from the log's own
+    // header (§6.4), NOT the stock grid: on coarsened jobs
+    // (eight_parts, kookabus) the log's grid is finer than the
+    // stock grid and the tier table overflows it (RangeError at
+    // tiers.set — the same defect the verifier had). The
+    // envelope's stock.pitch_mm/columns now report the sim's
+    // (fine) grid, not the stock grid.
+    const grid = createSimGrid(prep.stock, data.pitchMm, data.nx, data.ny);
     grid.tiers.set(data.tierTable);
     const target = move !== null ? move : moveAtTime(data, prep, timeS!);
     const rep = seekTo(data, prep, grid, state, target);

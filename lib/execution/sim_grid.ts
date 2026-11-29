@@ -464,3 +464,45 @@ export function gridToHeights(grid: SimGrid): Float32Array {
   }
   return out;
 }
+
+/** Downsample a fine-grid heightfield to a coarser stock grid.
+ * Pitch coarsens only by exact doubling, so each stock column
+ * covers an rx × ry block of fine columns (rx = fineNx /
+ * stockNx, ry = fineNy / stockNy, rounded — the grids share an
+ * origin, and the last block is clamped at the fine edge).
+ * Each stock column takes the MAX of its fine block: the top of
+ * the remaining material in the cell. Max (not min) is the
+ * conservative read for the verifier's global check — a cell
+ * straddling a cut boundary reads its uncut part, never a cut
+ * outside the loop — and at probe points (inset deep inside
+ * cut regions) every fine column in the block is at the floor,
+ * so the max equals the floor. Used by the verifier, which
+ * probes on the stock grid while the sim + seek log run on the
+ * fine prepass grid (§6.4: the log header describes the
+ * sim/prepass grid). */
+export function downsampleHeights(
+  fine: Float32Array, fineNx: number, fineNy: number,
+  stockNx: number, stockNy: number,
+): Float32Array {
+  const rx = Math.max(1, Math.round(fineNx / stockNx));
+  const ry = Math.max(1, Math.round(fineNy / stockNy));
+  const out = new Float32Array(stockNx * stockNy);
+  for (let j = 0; j < stockNy; j++) {
+    const j0 = Math.min(fineNy, j * ry);
+    const j1 = Math.min(fineNy, (j + 1) * ry);
+    for (let i = 0; i < stockNx; i++) {
+      const i0 = Math.min(fineNx, i * rx);
+      const i1 = Math.min(fineNx, (i + 1) * rx);
+      let top = -Infinity;
+      for (let fj = j0; fj < j1; fj++) {
+        const row = fj * fineNx;
+        for (let fi = i0; fi < i1; fi++) {
+          const h = fine[row + fi];
+          if (h > top) top = h;
+        }
+      }
+      out[j * stockNx + i] = top === -Infinity ? 0 : top;
+    }
+  }
+  return out;
+}

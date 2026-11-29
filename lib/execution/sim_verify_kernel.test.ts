@@ -621,6 +621,44 @@ describe("sim section (§7.4)", () => {
       rmSync(copyDir, { recursive: true, force: true });
     }
   }, 600_000);
+
+  test("simVerifyEnvelope passes eight_parts (coarsened pitch — the replay-grid defect)", async () => {
+    // The replay-grid defect: the seek log is built on the
+    // prepass grid at the fine pitch (11600x2200 @ 0.05) while the
+    // stock grid is coarsened (5800x1100 @ 0.1), so building the
+    // replay grid on the stock grid overflowed the tier table
+    // (RangeError at tiers.set: 414 entries into 115 slots).
+    // The envelope must build the replay from the log's own
+    // header and map heights back to the stock grid. Runs on a
+    // COPY in /tmp (34 MB, fits the 512 MB tmpfs), never on the
+    // bench job itself. Expected values match main's verifier on
+    // the same job (3316 probes, 0 failed, 0 gouge).
+    const jobPath = "docs-v4/bench/runs/jobs/eight_parts/job.json";
+    if (!existsSync(jobPath)) {
+      console.log("bench eight_parts job not present — skipping the envelope test");
+      return;
+    }
+    const copyDir = join(tmpdir(), `replay-eight-${process.pid}`);
+    rmSync(copyDir, { recursive: true, force: true });
+    cpSync(join(jobPath, ".."), copyDir, { recursive: true });
+    try {
+      const body = simVerifyEnvelope(copyDir);
+      expect(body.ok).toBe(true);
+      const sim = body.sim as { backend?: unknown; tiers?: unknown; checkpoints?: unknown };
+      expect(sim.backend).toBe("cpu");
+      expect(sim.tiers).toEqual({ "0": 414 });
+      expect(sim.checkpoints).not.toBeNull();
+      const counts = body.counts as { probes?: unknown; failed_probes?: unknown };
+      expect(counts.probes).toBe(3316);
+      expect(counts.failed_probes).toBe(0);
+      const global = body.global as { gouge_columns?: unknown };
+      expect(global.gouge_columns).toBe(0);
+      expect(existsSync(join(copyDir, "sim", "delta.bin"))).toBe(true);
+      console.log(`envelope on eight_parts: ok, probes ${String(counts.probes)}, gouge 0`);
+    } finally {
+      rmSync(copyDir, { recursive: true, force: true });
+    }
+  }, 600_000);
 });
 
 describe("verifySimIntegrity (host-only, no GPU)", () => {

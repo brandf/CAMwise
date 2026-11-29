@@ -57,11 +57,11 @@
 // same single sim run (buildSeekData, ts/sim_seek.ts).
 import { loadJobGeometry } from "./geometry.ts";
 import {
-  prepareSim, prepareSimGrid, heightAt, arcStepDeg,
+  prepareSim, heightAt, arcStepDeg,
 } from "./sim.ts";
 import type { DexelGrid, PreparedSim } from "./sim.ts";
 import { buildSeekData, checkpointIndex, serializeSeekData, DELTA_FILE, seekTo, createSeekState } from "./sim_seek.ts";
-import { gridToHeights } from "./sim_grid.ts";
+import { createSimGrid, downsampleHeights, gridToHeights } from "./sim_grid.ts";
 import { buildSimSection } from "./sim_verify_kernel.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -305,13 +305,35 @@ export function capsuleRowInterval(
  * within R of the polyline gets F = min(F, value) — minus the
  * outline spans when `outside` is given (an outer profile's kerf
  * is outside the part outline only; the tool never cuts inside
- * it). `apply` chooses the combine (min for floors, max for tabs). */
+ * it). `apply` chooses the combine (min for floors, max for tabs).
+ * `expand` widens the capsule by half a column — host verifier
+ * floor path only. The sim runs on the fine prepass grid while F
+ * is rasterised on the stock grid, so a kerf edge can pass within
+ * half a stock column of a stock column centre while the fine
+ * block under it is fully inside the sweep — measured on kookabus
+ * (P02_P02__THROUGH_CUT, EM0.50: the edge passes 0.0041 mm from
+ * a stock centre, all four fine columns cut to 0, F = 22, one
+ * false gouge column). Same pitch/2 convention as fillEvenOdd's
+ * span expansion, and the same class as capsuleRowInterval's
+ * 1e-9 slack (eight_parts' 672-column edge-row gouge).
+ * The expansion is NOT the default: over-covering a floor is
+ * one-sided-safe for the host verifier's global check (it allows
+ * a column to read high, and its probes are inset R + 2*pitch
+ * from walls, out of reach of the half-column widening), but the
+ * kernel verifier's moveBasedF probes are sampled at move
+ * endpoints — widening its F would expect cutting where the tool
+ * never went and fails a probe (measured: machined/eight_parts/
+ * two-sided each 1/20-1/12 probe failures with the expansion
+ * on). Tabs ("max") are never expanded: a wider tab band would
+ * raise the intended floor where the sim cut to the floor — a
+ * false gouge. */
 export function rasteriseCapsule(
   grid: DexelGrid, F: Float32Array,
   pts: { x: number; y: number }[], R: number, value: number,
   outside: Map<number, Span[]> | null,
   apply: "min" | "max",
   skipMask: Uint8Array | null = null,
+  expand = false,
 ): void {
   if (pts.length < 2) return;
   const { nx, pitchMm: pitch, y0 } = grid;
@@ -325,8 +347,15 @@ export function rasteriseCapsule(
       const cy = y0 + (j + 0.5) * pitch;
       const iv = capsuleRowInterval(p0, p1, R, cy);
       if (!iv) continue;
+      // Expand the capsule interval by half a column before the
+      // outline subtraction — host floor path only (see the doc
+      // comment above: "expand" is false everywhere else).
       // The capsule interval, minus the outline spans (outer only).
-      let spans: Span[] = [iv];
+      let spans: Span[] = [
+        expand && apply === "min"
+          ? [iv[0] - pitch / 2, iv[1] + pitch / 2]
+          : iv,
+      ];
       if (outside) {
         const cut = outside.get(j);
         if (cut) {
@@ -443,11 +472,28 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
     // is a replay, not a re-sim) and sync the heights. This
     // also proves the log reproduces the sim before the layer
     // checks trust it.
-    const simGrid = prepareSimGrid(prep);
+    //
+    // The replay grid is built from the log's own header
+    // (§6.4: the header describes the sim/prepass grid), NOT
+    // from the stock grid: whenever the chosen pitch is
+    // coarsened (eight_parts, kookabus) the log's grid is
+    // finer than the stock grid, and building the replay on
+    // the stock grid overflows the tier table (RangeError at
+    // tiers.set: 414 entries into 115 slots on eight_parts).
+    // The probes below run on the stock grid, so the replayed
+    // heights are mapped back (downsampled, max of the block)
+    // when the grids differ; when they agree (container) the
+    // heights copy across unchanged.
+    const simGrid = createSimGrid(prep.stock, seekData.pitchMm, seekData.nx, seekData.ny);
     simGrid.tiers.set(seekData.tierTable);
     const seekState = createSeekState();
     seekTo(seekData, prep, simGrid, seekState, seekData.moves);
-    grid.heights.set(gridToHeights(simGrid));
+    const fineHeights = gridToHeights(simGrid);
+    grid.heights.set(
+      simGrid.nx === grid.nx && simGrid.ny === grid.ny
+        ? fineHeights
+        : downsampleHeights(fineHeights, simGrid.nx, simGrid.ny, grid.nx, grid.ny),
+    );
 
     // Intended-floor map F (init = stock top: uncovered = uncut).
     const F = new Float32Array(grid.heights.length);
@@ -625,7 +671,10 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
           for (const m of moves) {
             if (m.t === "rapid") continue;
             const pts = sampleMove(m, stepFor(m, pitch));
-            rasteriseCapsule(grid, F, pts, R, floor, null, "min");
+            // expand=true: the host floor path (see rasteriseCapsule's
+            // doc comment — the kernel verifier's moveBasedF keeps the
+            // exact capsule).
+            rasteriseCapsule(grid, F, pts, R, floor, null, "min", null, true);
           }
         }
         // Tabs: the bottom pass rides at floor + thickness over the

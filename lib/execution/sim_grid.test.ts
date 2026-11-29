@@ -5,6 +5,7 @@ import { describe, test, expect } from "bun:test";
 import {
   CHUNK_COLS, CHUNK_COLUMNS, MAX_INTERVALS,
   allocateChunk, chunkIndex, chunkOfColumn, cloneSimGrid, createSimGrid,
+  downsampleHeights,
   gridColumnInterval, gridColumnTop, gridEndpointValue, gridHeightAt, gridToHeights,
   promoteChunk, readChunkIntervals, setGridEndpointValue, tierSummary,
   SimIntervalsExceededError,
@@ -223,5 +224,36 @@ describe("endpoint read/write (§6.3 — the endpoint is not the plane index)", 
     expect(gridEndpointValue(grid, 7, 1)).toBe(4); // the original is untouched
     copy.tiers[0] = 0;
     expect(grid.tiers[0]).toBe(1);
+  });
+});
+
+describe("downsampleHeights (verifier: fine prepass grid -> stock grid)", () => {
+  test("each stock column takes the max of its fine block", () => {
+    // Fine 4x4 (row-major), stock 2x2, ratio 2: the max of each 2x2 block.
+    const fine = new Float32Array([
+      10, 9, 8, 7,
+      6, 5, 4, 3,
+      2, 1, 0, 10,
+      9, 8, 7, 6,
+    ]);
+    const out = downsampleHeights(fine, 4, 4, 2, 2);
+    expect(Array.from(out)).toEqual([10, 8, 9, 10]);
+  });
+
+  test("a ragged edge clamps the last block at the fine edge", () => {
+    // Fine 5x5 -> stock 2x2: rx = round(5/2) = 3, so stock col 0
+    // covers fine 0..2 and col 1 covers fine 3..4 (clamped).
+    const fine = new Float32Array(25).fill(0);
+    fine[2] = 5; // top of block (0,0)
+    fine[4] = 7; // top of block (1,0)
+    fine[22] = 3; // top of block (0,1)
+    fine[24] = 9; // top of block (1,1)
+    const out = downsampleHeights(fine, 5, 5, 2, 2);
+    expect(Array.from(out)).toEqual([5, 7, 3, 9]);
+  });
+
+  test("identity when the grids agree (container: chosen pitch is the fine pitch)", () => {
+    const fine = new Float32Array([10, 9, 8, 7]);
+    expect(Array.from(downsampleHeights(fine, 2, 2, 2, 2))).toEqual([10, 9, 8, 7]);
   });
 });
