@@ -60,7 +60,7 @@ import type { VerifyProbe } from "./sim_verify_kernel.ts";
 import { simVerifyEnvelope, rasteriseCapsule } from "./sim_verify.ts";
 import { sampleMove } from "./moves.ts";
 import { createGpuSliceEngine } from "./sim_gpu_v2.ts";
-import { compareGrids, simulateGpuV1 } from "./sim_gpu.ts";
+import { compareGrids, compareGridsBanded, simulateGpuV1 } from "./sim_gpu.ts";
 import { acquireDawn } from "./dawn.ts";
 import { backendLabelForAdapter } from "./compute.ts";
 import { adapterLabel } from "./sim_gpu.ts";
@@ -875,13 +875,25 @@ describe("verifySim (GPU)", () => {
       seekTo(seekData, prep, sought, state, seekData.moves);
       expect(state.move).toBe(seekData.moves);
       expect(gridsEqual(sought, grid)).toBe(true);
-      // Regression (§12.3): v2 vs the v1 kernel, bit-identical
-      // on the container (the Slice 3 bar — the verifier must
-      // not have disturbed the sweep).
+      // Regression (§12.3, V4.12): v2 vs the v1 kernel on the
+      // container (the Slice 3 bar — the verifier must not have
+      // disturbed the sweep). V4.12 retired bit-identity: the v2
+      // kernel's w-form disc + banded DS + exact-touch clamps
+      // intentionally diverge from v1's direct-form f32
+      // decisions (measured: 9,672 columns differ, max 1.04e-4
+      // mm, none over 0.001 mm — height noise, no membership
+      // flips). The bar is the height bar instead: banded 0/0
+      // at 0.1 mm and max abs diff under 0.001 mm.
       const v1 = await simulateGpuV1(prepareSim(job), handle.device);
       const raw = compareGrids(gridToHeights(grid), v1.heights);
-      expect(raw.mismatches).toBe(0);
-      console.log(`container regression: v2 vs v1 bit-identical (${raw.mismatches} mismatches)`);
+      const banded = compareGridsBanded(
+        gridToHeights(grid), v1.heights, grid.nx, grid.ny, 0.1,
+      );
+      expect(raw.maxAbsDiffMm).toBeLessThan(0.001);
+      expect(banded.mismatched).toBe(0);
+      expect(banded.clusters).toBe(0);
+      expect(banded.maxCluster).toBe(0);
+      console.log(`container regression: v2 vs v1 ${raw.mismatches} columns differ, max ${raw.maxAbsDiffMm.toExponential(2)} mm, banded 0/0`);
     } finally {
       handle.dispose();
     }

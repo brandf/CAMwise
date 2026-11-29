@@ -1,7 +1,10 @@
 // execution/sim_gpu_v2.test.ts — V4.20 Slice 3: the v2 sweep kernel.
 //
-// §12.3 (flat Tier 0 bit-identical to the v1 kernel) + §12.1
-// (CPU↔GPU equivalence banded 0/0) on the r3 container, Tier 1
+// §12.3 (flat Tier 0 agrees with the v1 kernel to the height
+// bar — V4.12 retired bit-identity: the v2 kernel's w-form
+// disc + banded DS + exact-touch clamps intentionally diverge
+// from v1's direct-form f32 decisions; the oracle is the
+// reference) + §12.1 (CPU↔GPU equivalence banded 0/0) on the r3 container, Tier 1
 // two-sided + profiled equivalence on synthetic jobs, and the
 // Tier 2 refusal (the interval kernel is Slice 5).
 //
@@ -90,6 +93,24 @@ function lineOp(
       { t: "feed", x: from[0], y: from[1], z },
       { t: "feed", x: to[0], y: to[1], z },
       { t: "rapid", x: to[0], y: to[1], z: transitZ },
+    ],
+  };
+}
+
+/** A sloped (dz ≠ 0) straight feed — the general path. */
+function slopeOp(
+  toolId: string, from: [number, number, number], to: [number, number, number],
+): ToolpathsIn["operations"][number] {
+  return {
+    operation: "pocket", layer: "L1", tool_id: toolId,
+    feed_mm_s: 10, plunge_mm_s: 5, spindle_rpm: 20000,
+    pass: { kind: "rough", stepdown_index: null },
+    side: "top",
+    moves: [
+      { t: "rapid", x: from[0], y: from[1], z: 15 },
+      { t: "feed", x: from[0], y: from[1], z: from[2] },
+      { t: "feed", x: to[0], y: to[1], z: to[2] },
+      { t: "rapid", x: to[0], y: to[1], z: 15 },
     ],
   };
 }
@@ -195,7 +216,7 @@ describe("profile tables (buildProfileTables)", () => {
 
 describe("container v2 vs v1 + oracle (§12.1, §12.3)", () => {
   test(
-    "flat Tier 0 bit-identical to the v1 kernel (§12.3)",
+    "flat Tier 0 agrees with the v1 kernel to the height bar (§12.3, V4.12)",
     async () => {
       const job = JSON.parse(readFileSync(R3_JOB, "utf8")) as Record<string, unknown>;
       const handle = await acquireDawn();
@@ -205,7 +226,28 @@ describe("container v2 vs v1 + oracle (§12.1, §12.3)", () => {
         expect(v2.segments).toBe(3637);
         expect(v2.segments).toBe(v1.segments);
         expect(v2.heights.length).toBe(v1.heights.length);
-        expect(v2.heights).toEqual(v1.heights);
+        // V4.12: v2 is NO LONGER bit-identical to v1, by design.
+        // The v2 kernel now uses the w-formulation discriminant
+        // (the direct form's f32 error reaches 2.0 on long
+        // segments), banded double-single membership decisions,
+        // and the shared 1e-9 exact-touch clamps — while v1
+        // keeps the direct-form f32 decisions. v1 is not the
+        // reference (the oracle is — §12.1, which still holds);
+        // the v2-vs-v1 bar is the height bar instead: banded
+        // 0/0 at 0.1 mm and max abs diff under the 0.001 mm
+        // delta-log bar. Measured on the container: 9,672
+        // columns differ, max 1.04e-4 mm, none over 0.001 mm —
+        // height noise in the last bits, no membership flips.
+        const v1Prep = prepareSim(job);
+        const raw12 = compareGrids(v2.heights, v1.heights);
+        const banded12 = compareGridsBanded(
+          v2.heights, v1.heights,
+          v1Prep.grid.nx, v1Prep.grid.ny, 0.1,
+        );
+        expect(raw12.maxAbsDiffMm).toBeLessThan(0.001);
+        expect(banded12.mismatched).toBe(0);
+        expect(banded12.clusters).toBe(0);
+        expect(banded12.maxCluster).toBe(0);
         // One dispatchWorkgroups call per WAVE, not per slice
         // (the staging fix wave-splits a slice so its staging
         // fits the binding limit: ceil(tiles / waveTileLimit)
@@ -233,7 +275,8 @@ describe("container v2 vs v1 + oracle (§12.1, §12.3)", () => {
         console.log(
           `CONTAINER v2 vs v1: v1 ${v1.ms.toFixed(0)} ms / v2 ${v2.ms.toFixed(0)} ms ` +
             `(gpu ${v2.gpuMs?.toFixed(0)} ms, readback ${v2.readbackMs?.toFixed(0)} ms, ` +
-            `${v2.dispatches} dispatches) — bit-identical`,
+            `${v2.dispatches} dispatches) — ${raw12.mismatches} columns differ, ` +
+            `max ${raw12.maxAbsDiffMm.toExponential(2)} mm, banded 0/0`,
         );
         // Tripwire only (see the file header): the §12.2 lavapipe
         // bar (1,928.74 ms) is MISSED on this VM — recorded, not
@@ -544,6 +587,124 @@ describe("v2 delta log (§6.2, Slice 6)", () => {
       } finally {
         gpuHandle.dispose();
       }
+    } finally {
+      handle.dispose();
+    }
+  }, 180_000);
+});
+
+describe("double-single edge agreement (V4.12)", () => {
+  test("edge-exact EM0.50 columns agree exactly GPU vs CPU (fast + general + endpoint tangent)", async () => {
+    // The Kookabus failing geometry, shrunk to a 20×20 stock at
+    // (380, 30): the EM0.50's sloped profile moves run
+    // axis-aligned to the grid, so whole runs of columns sit
+    // exactly on the tool edge (disc ≈ 0 / q² = R² / ta = 1).
+    // The 12 endpoint-tangent columns below are 3-4-5 triangles
+    // off the segment ends (|q| = 0.25 exactly in f64, with the
+    // along-segment offset −0.2 — not a multiple of the f32 ulp
+    // at x ~ 389, so the f32 q²/disc/ta carry ±5e-6 noise and the
+    // OLD kernel flips 6 of the 12 to uncut: op1 (389.025, ±)
+    // q²−R² = +5.34e-6, op3 (398.225, ±) +5.34e-6/+4.19e-6,
+    // op2 p1-end ta32 = 1.00000429, op2 p0-end tb32 = −3.87e-6).
+    // The DS kernel must cut all 12, and the per-slice entry
+    // sets must match the CPU oracle exactly — the Kookabus
+    // proof target, on a small job.
+    const tools = [{ id: "EM0.50", kind: "endmill", dia_mm: 0.5 }];
+    const job = syntheticJob([
+      // Fast path, vertical run (the Kookabus move 70133 shape).
+      lineOp("EM0.50", 5, [389.225, 39.125], [389.225, 34.525]),
+      // General path, sloped vertical run.
+      slopeOp("EM0.50", [382.225, 44.125, 8], [382.225, 39.525, 6]),
+      // Fast path, horizontal run.
+      lineOp("EM0.50", 7, [382.025, 32.275], [398.025, 32.275]),
+    ], tools);
+    const bounds = { x_min: 380, x_max: 400, y_min: 30, y_max: 50 };
+    const prep = prepareSim(job, bounds);
+    // The tangent columns must be column centres on a 0.05 grid.
+    expect(prep.grid.x0).toBe(380);
+    expect(prep.grid.y0).toBe(30);
+    expect(prep.pitch.pitch_mm).toBe(0.05);
+    expect(prep.grid.nx).toBe(400);
+    expect(prep.grid.ny).toBe(400);
+    const handle = await acquireDawn();
+    try {
+      const v2 = await simulateGpu(prep, handle.device);
+      const oraclePrep = prepareSim(job, bounds);
+      const { grid: oracleGrid } = simulateAllIntervals(oraclePrep);
+      const oracleHeights = gridToHeights(oracleGrid);
+      const nx = prep.grid.nx;
+      // Column-centre lookup: (x−x0)/pitch − 0.5 is an integer
+      // for a centre, up to float dust — round, never floor (a
+      // floor flips at exact .5 boundaries, e.g. y=44.275 maps
+      // to row 284 instead of 285).
+      const hAt = (h: Float32Array, x: number, y: number) => {
+        const i = Math.round((x - prep.grid.x0) / prep.pitch.pitch_mm - 0.5);
+        const j = Math.round((y - prep.grid.y0) / prep.pitch.pitch_mm - 0.5);
+        return h[j * nx + i];
+      };
+      // The 12 tangent columns, with the height their segment
+      // cuts them to (op1 z=5; op2 p1-end z=6, p0-end z=8;
+      // op3 z=7). Both sides must cut all 12 — a single flip
+      // is a 5 mm height error on that column, not band noise.
+      const tangent: [number, number, number][] = [
+        [389.025, 34.375, 5], [389.025, 39.275, 5],
+        [389.425, 34.375, 5], [389.425, 39.275, 5],
+        [382.025, 39.375, 6], [382.425, 39.375, 6],
+        [382.025, 44.275, 8], [382.425, 44.275, 8],
+        [381.825, 32.125, 7], [381.825, 32.425, 7],
+        [398.225, 32.125, 7], [398.225, 32.425, 7],
+      ];
+      for (const [x, y, z] of tangent) {
+        expect(hAt(v2.heights, x, y)).toBeCloseTo(z, 6);
+        expect(hAt(oracleHeights, x, y)).toBeCloseTo(z, 6);
+      }
+      // The cut sets are exactly equal, and the heights agree to
+      // 1e-4 mm. The height residual is the PRE-EXISTING f32
+      // cut-height noise, not DS error: on the sloped general
+      // path the kernel computes z(ta) in f32 from f32-rounded
+      // inputs (at x ~ 382 the centre/endpoint rounding is
+      // ~2e-5 mm, so ta carries ~5e-6 and z ~1.2e-5 — measured
+      // max 1.24e-5 on this job, all on op2's sloped segment).
+      // The DS paths decide MEMBERSHIP only; the heights stay
+      // f32 by design. 1e-4 is 1000× inside the 0.1 mm banded
+      // bar and 10× inside the 0.001 mm delta-log old/new bar.
+      let cutGpu = 0, cutCpu = 0, setDiff = 0, maxHDiff = 0;
+      for (let k = 0; k < v2.heights.length; k++) {
+        const gCut = v2.heights[k] < 10;
+        const cCut = oracleHeights[k] < 10;
+        if (gCut) cutGpu++;
+        if (cCut) cutCpu++;
+        if (gCut !== cCut) setDiff++;
+        maxHDiff = Math.max(maxHDiff, Math.abs(v2.heights[k] - oracleHeights[k]));
+      }
+      expect(setDiff).toBe(0);
+      expect(cutGpu).toBe(cutCpu);
+      expect(maxHDiff).toBeLessThanOrEqual(1e-4);
+      // The per-slice entry sets match exactly (the container
+      // delta-log test's bar, on this job).
+      const { data: cpuData } = buildSeekData(prepareSim(job, bounds));
+      expect(v2.seekData).toBeDefined();
+      const gpuData = v2.seekData!;
+      expect(gpuData.slices.length).toBe(cpuData.slices.length);
+      let totalGpu = 0, totalCpu = 0;
+      for (let i = 0; i < gpuData.slices.length; i++) {
+        const g = gpuData.slices[i];
+        const c = cpuData.slices[i];
+        totalGpu += g.entries.cols.length;
+        totalCpu += c.entries.cols.length;
+        const keys = (e: PackedDeltaEntries) => {
+          const s = new Set<string>();
+          for (let k = 0; k < e.cols.length; k++) s.add(`${e.cols[k]}:${e.endpoints[k]}`);
+          return s;
+        };
+        expect([...keys(g.entries)].sort()).toEqual([...keys(c.entries)].sort());
+      }
+      expect(totalGpu).toBe(totalCpu);
+      console.log(
+        `DS edge agreement: ${tangent.length} tangent columns cut on both sides, ` +
+          `cut sets ${cutGpu}/${cutCpu} identical, max height diff ${maxHDiff.toExponential(2)} mm, ` +
+          `${totalGpu} log entries identical as sets`,
+      );
     } finally {
       handle.dispose();
     }

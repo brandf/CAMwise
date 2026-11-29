@@ -63,7 +63,7 @@
 // recorder is empty for the GPU engine, so finishSlice gathers
 // nothing). The delta-log bytes are 0 until Slice 6.
 
-import { prepareSim } from "./sim.ts";
+import { prepareSim, splitF32 } from "./sim.ts";
 import type { PreparedSim } from "./sim.ts";
 import {
   GPU_MAX_DISPATCH, GPU_PROFILE_FLAT, GPU_PROFILE_TSLOT,
@@ -121,6 +121,13 @@ struct Segment {
   profileParam: f32,
   i0: u32, i1: u32, j0: u32, j1: u32,
   tierReq: u32, side: u32, moveIndex: u32,
+  // V4.12 DS lo words: the low halves of the (hi, lo) f32 pairs
+  // for p0x/p0y/p1x/p1y/radius (hi is the f32 above). 84 B total.
+  // No z lo words: z never decides membership (cut heights stay
+  // f32). No head-radius lo: the head radius rides in the
+  // cross-section table as one f32, and the oracle uses that same
+  // f32 value (sim.ts tslotBand).
+  p0xLo: f32, p0yLo: f32, p1xLo: f32, p1yLo: f32, radiusLo: f32,
 };
 
 struct Params {
@@ -152,6 +159,13 @@ struct Params {
   // would sweep every slice's moves at once).
   resimMin: u32,
   resimMax: u32,
+  // V4.12 DS lo words for the grid geometry: the low halves of
+  // the (hi, lo) f32 pairs for pitch/x0/y0 (hi is the f32 above).
+  // Appended, so every earlier field keeps its offset — the
+  // gather's Params still matches the first 52 bytes.
+  pitchLo: f32,
+  x0Lo: f32,
+  y0Lo: f32,
 };
 
 @group(0) @binding(0) var<storage, read_write> planes: array<f32>;
@@ -243,6 +257,236 @@ fn heightAt(kind: u32, param: f32, radius: f32, r: f32, tableBase: u32) -> f32 {
   return tableHeightAt(tableBase, r, radius);
 }
 
+// ----------------------------------------------------------------
+// Double-single (DS) arithmetic — V4.12.
+//
+// A DS value is a vec2<f32> (hi, lo) with |lo| <= ulp(hi)/2,
+// representing hi+lo to ~48 bits (~1e-14 relative). The f32 noise
+// floor on edge-exact columns (disc ≈ 0) flips CPU↔GPU entry
+// decisions — the EM0.50's sloped profile moves run axis-aligned
+// to the grid, so whole runs of columns sit exactly on the tool
+// edge. The kernel runs f32 first and recomputes in DS only when
+// the f32 value is near a decision boundary (the trigger bounds
+// below, measured on Kookabus: ~0.9% of pairs) — always-DS would
+// make the general path ~5–10× slower.
+//
+// The error-free transformations assume round-to-nearest (the
+// WGSL default) and no contraction/fusion: twoProd uses Dekker's
+// split (splitter 4097 = 2^12+1) because WGSL has no fma. If a
+// future Tint/Dawn ever fused a*b+c, twoSum/twoProd would break
+// silently — the DS shader test (sim_gpu_v2.test.ts) checks the
+// helpers against f64 on the known failing segments, and the
+// Kookabus proof is the arbiter.
+//
+// Trigger bounds (measured maxima over 37.9M sampled
+// (column, segment) pairs, each with ≥10× margin):
+//   B_disc(dd,R) = 3e-2 + 1.2e-3·dd·R — the f32 w-form disc error
+//     is ≤1.7e-1 (dd<1000, R=4.76, input-rounding dominated) and
+//     ≤6.6e-3 (dd≥1000); the direct form's error reaches 2.0 on
+//     long segments, which is why the f32 path uses the w-form
+//     too (see segmentCut).
+//   B_t = 3e-3 — raw ta/tb within this of 0/1 (the
+//     decision-relevant ta error is ≤~3e-4; the small-disc regime
+//     is covered by the disc trigger).
+//   B_q(R) = 1e-3·R + 1e-4 — the f32 q²/d² error is ≤2.8e-4.
+// Touch tolerances, shared with the oracle (sim.ts DS_EPS_T /
+// DS_EPS_Q): ε_t = 1e-9 on ta/tb/t, ε_q = 1e-9 mm² on q²/d²−R².
+// ~2 nm in distance; the machined through-cut regression margin
+// is 0.305 mm.
+const DS_SPLITTER: f32 = 4097.0;
+const DS_B_DISC_FLOOR: f32 = 3e-2;
+const DS_B_DISC_COEF: f32 = 1.2e-3;
+const DS_B_T: f32 = 3e-3;
+const DS_B_Q_COEF: f32 = 1e-3;
+const DS_B_Q_FLOOR: f32 = 1e-4;
+const DS_EPS_Q: f32 = 1e-9;
+// 1 + ε_t and −ε_t as DS values (f32 cannot represent 1+1e-9 —
+// its ulp at 1.0 is 1.2e-7 — so the clamp comparisons below must
+// be DS comparisons, never f32 ones).
+const DS_ONE_PLUS_EPS_T: vec2<f32> = vec2<f32>(1.0, 1e-9);
+const DS_NEG_EPS_T: vec2<f32> = vec2<f32>(-1e-9, 0.0);
+const DS_ZERO: vec2<f32> = vec2<f32>(0.0, 0.0);
+const DS_ONE: vec2<f32> = vec2<f32>(1.0, 0.0);
+const DS_NEG_DISC_TOL: vec2<f32> = vec2<f32>(-1e-9, 0.0);
+
+fn dsTwoSum(a: f32, b: f32) -> vec2<f32> {
+  // Order so |x| >= |y|: the error computation is exact then.
+  // With |a| < |b| the toolchain's reassociation zeroes the
+  // error term (ds_probe_add.ts: twoSum(1.847, 8.234) returned
+  // err 0, twoSum(8.234, 1.847) returned the correct 3.58e-7 —
+  // same values, different order). The sum and error are
+  // symmetric in the operands, so sorting is free.
+  var x = a;
+  var y = b;
+  if (abs(x) < abs(y)) {
+    let t = x;
+    x = y;
+    y = t;
+  }
+  let s = x + y;
+  // NOTE (reassociation hazard, measured on lavapipe/Dawn): the
+  // textbook "bb = s - x" is miscompiled — the toolchain
+  // simplifies (x+y)-x to y, so bb comes back as y and the error
+  // term is 0 (ds_probe_runtime.ts: bb read 9.024999619 = b,
+  // err 0, with buffer-loaded inputs). The negated form
+  // "bb = -(x - s)" is mathematically identical (negation is
+  // exact in FP, and round-to-nearest is symmetric under sign
+  // flip) and the simplifier does not fire through it
+  // (ds_probe_barrier.ts E4: bb and err both correct). Every
+  // (sum - summand) in these helpers is written in negated
+  // form for the same reason; the DS edge test
+  // (sim_gpu_v2.test.ts) fails loudly if a future toolchain
+  // simplifies differently, instead of silently corrupting the
+  // error terms.
+  let bb = -(x - s);
+  let err = (x - (s - bb)) + (y - bb);
+  return vec2<f32>(s, err);
+}
+
+// Requires |a| >= |b| — true at every call site (the error term
+// is always the small one). The error is written in negated
+// form (see dsTwoSum's note): "b - (s - a)" is simplified to 0
+// by the same reassociation.
+fn dsQuickTwoSum(a: f32, b: f32) -> vec2<f32> {
+  let s = a + b;
+  let err = b - (-(a - s));
+  return vec2<f32>(s, err);
+}
+
+fn dsTwoProd(a: f32, b: f32) -> vec2<f32> {
+  let p = a * b;
+  let aBig = DS_SPLITTER * a;
+  let aHi = aBig - (aBig - a);
+  let aLo = a - aHi;
+  let bBig = DS_SPLITTER * b;
+  let bHi = bBig - (bBig - b);
+  let bLo = b - bHi;
+  let err = ((aHi * bHi - p) + aHi * bLo + aLo * bHi) + aLo * bLo;
+  return vec2<f32>(p, err);
+}
+
+fn dsAdd(a: vec2<f32>, b: vec2<f32>) -> vec2<f32> {
+  let s = dsTwoSum(a.x, b.x);
+  let e = s.y + (a.y + b.y);
+  return dsQuickTwoSum(s.x, e);
+}
+
+fn dsNeg(a: vec2<f32>) -> vec2<f32> { return vec2<f32>(-a.x, -a.y); }
+
+fn dsSub(a: vec2<f32>, b: vec2<f32>) -> vec2<f32> { return dsAdd(a, dsNeg(b)); }
+
+fn dsMul(a: vec2<f32>, b: vec2<f32>) -> vec2<f32> {
+  let p = dsTwoProd(a.x, b.x);
+  let e = p.y + (a.x * b.y + a.y * b.x);
+  return dsQuickTwoSum(p.x, e);
+}
+
+fn dsDiv(a: vec2<f32>, b: vec2<f32>) -> vec2<f32> {
+  let q0 = a.x / b.x;
+  let r = dsSub(a, dsMul(vec2<f32>(q0, 0.0), b));
+  let q1 = r.x / b.x;
+  return dsQuickTwoSum(q0, q1);
+}
+
+// Classic Newton from the f32 sqrt: y1 = (y0 + a/y0)/2. One
+// iteration squares the f32 sqrt's ~6e-8 relative error to
+// ~2e-15, plus DS rounding — good to ~1e-13 relative, far inside
+// what ta/tb need. (The (3 - a*y0^2)/2 form is NOT used: its
+// "3 - u" puts a compile-time constant first in dsSub, which the
+// toolchain miscompiles — ds_probe_sqrt.ts measured relErr up
+// to -5e3. The divisor (2,0) here is safe: it only enters dsDiv
+// as a divisor/multiplier, never as an addend in twoSum.)
+fn dsSqrt(a: vec2<f32>) -> vec2<f32> {
+  let y0 = sqrt(a.x);
+  if (y0 == 0.0) { return DS_ZERO; }
+  let y0ds = vec2<f32>(y0, 0.0);
+  let quot = dsDiv(a, y0ds);
+  let sum = dsAdd(y0ds, quot);
+  return dsDiv(sum, vec2<f32>(2.0, 0.0));
+}
+
+// Compare DS a vs DS b: −1, 0, +1. Exact for normalised DS
+// values (every constructor above returns a normalised pair, and
+// the packed lo words are normalised splits by construction).
+fn dsCmp(a: vec2<f32>, b: vec2<f32>) -> i32 {
+  if (a.x < b.x) { return -1; }
+  if (a.x > b.x) { return 1; }
+  if (a.y < b.y) { return -1; }
+  if (a.y > b.y) { return 1; }
+  return 0;
+}
+
+fn dsToF32(a: vec2<f32>) -> f32 { return a.x + a.y; }
+
+// The DS geometry of one (segment, column) pair: the segment's
+// split endpoints/radius and the column's split centre, as DS
+// values. rSq is the DS square of the DS radius — the oracle's
+// (hi+lo)² in f64.
+struct DSGeom {
+  ux: vec2<f32>,
+  uy: vec2<f32>,
+  dx: vec2<f32>,
+  dy: vec2<f32>,
+  dd: vec2<f32>,
+  rSq: vec2<f32>,
+};
+
+fn dsGeom(seg: Segment, cxDS: vec2<f32>, cyDS: vec2<f32>) -> DSGeom {
+  let p0x = vec2<f32>(seg.p0x, seg.p0xLo);
+  let p0y = vec2<f32>(seg.p0y, seg.p0yLo);
+  let p1x = vec2<f32>(seg.p1x, seg.p1xLo);
+  let p1y = vec2<f32>(seg.p1y, seg.p1yLo);
+  let r = vec2<f32>(seg.radius, seg.radiusLo);
+  let dx = dsSub(p1x, p0x);
+  let dy = dsSub(p1y, p0y);
+  let dd = dsAdd(dsMul(dx, dx), dsMul(dy, dy));
+  return DSGeom(dsSub(cxDS, p0x), dsSub(cyDS, p0y), dx, dy, dd, dsMul(r, r));
+}
+
+struct DSInterval {
+  ok: bool,
+  ta: f32,
+  tb: f32,
+};
+
+// The DS tool interval at one column: the [ta, tb] the column is
+// under the tool, from DS geometry. Mirrors the oracle's
+// toolInterval (sim.ts) — the w-formulation discriminant, the
+// −1e-9 tangent tolerance, the 1e-9 endpoint clamps — so the two
+// agree to DS-arithmetic error (~1e-13 on Kookabus geometry).
+// The [0,1] clamping and the tb<ta check happen in DS, BEFORE
+// the f32 conversion: f32 cannot represent 1+2e-9, so converting
+// first would round a genuinely-past endpoint onto the segment
+// end and invent a cut.
+fn dsToolInterval(g: DSGeom) -> DSInterval {
+  let s = dsAdd(dsMul(g.ux, g.dx), dsMul(g.uy, g.dy));
+  let wx = dsSub(dsMul(g.ux, g.dd), dsMul(g.dx, s));
+  let wy = dsSub(dsMul(g.uy, g.dd), dsMul(g.dy, s));
+  let w2 = dsAdd(dsMul(wx, wx), dsMul(wy, wy));
+  let ddSq = dsMul(g.dd, g.dd);
+  let discPrime = dsSub(dsMul(ddSq, g.rSq), w2);
+  let disc = dsDiv(discPrime, g.dd);
+  if (dsCmp(disc, DS_NEG_DISC_TOL) < 0) { return DSInterval(false, 0.0, 0.0); }
+  if (dsCmp(disc, DS_ZERO) < 0) {
+    var t = dsDiv(s, g.dd);
+    if (dsCmp(t, DS_ONE_PLUS_EPS_T) > 0) { return DSInterval(false, 0.0, 0.0); }
+    if (dsCmp(t, DS_NEG_EPS_T) < 0) { return DSInterval(false, 0.0, 0.0); }
+    if (dsCmp(t, DS_ONE) > 0) { t = DS_ONE; }
+    if (dsCmp(t, DS_ZERO) < 0) { t = DS_ZERO; }
+    let tf = dsToF32(t);
+    return DSInterval(true, tf, tf);
+  }
+  let root = dsSqrt(disc);
+  var ta = dsDiv(dsSub(s, root), g.dd);
+  var tb = dsDiv(dsAdd(s, root), g.dd);
+  if (dsCmp(ta, DS_ONE) > 0 && dsCmp(ta, DS_ONE_PLUS_EPS_T) <= 0) { ta = DS_ONE; }
+  if (dsCmp(tb, DS_ZERO) < 0 && dsCmp(tb, DS_NEG_EPS_T) >= 0) { tb = DS_ZERO; }
+  if (dsCmp(ta, DS_ZERO) < 0) { ta = DS_ZERO; }
+  if (dsCmp(tb, DS_ONE) > 0) { tb = DS_ONE; }
+  if (dsCmp(tb, ta) < 0) { return DSInterval(false, 0.0, 0.0); }
+  return DSInterval(true, dsToF32(ta), dsToF32(tb));
+}
+
 // The T-slot band at one column under one segment (§4.6): the
 // [cLo, cHi] the tool's HEAD occupies there. The band is the head
 // only — between the neck and the head top — because the neck is
@@ -263,7 +507,7 @@ struct Band {
   hi: f32,
 };
 
-fn tslotBand(seg: Segment, neckR: f32, headR: f32, hb: f32, ht: f32, cx: f32, cy: f32) -> Band {
+fn tslotBand(seg: Segment, neckR: f32, headR: f32, hb: f32, ht: f32, cx: f32, cy: f32, cxDS: vec2<f32>, cyDS: vec2<f32>) -> Band {
   let dx = seg.p1x - seg.p0x;
   let dy = seg.p1y - seg.p0y;
   let dz = seg.p1z - seg.p0z;
@@ -277,26 +521,58 @@ fn tslotBand(seg: Segment, neckR: f32, headR: f32, hb: f32, ht: f32, cx: f32, cy
     let zMin = min(seg.p0z, seg.p1z);
     let zMax = max(seg.p0z, seg.p1z);
     let d2 = ux * ux + uy * uy;
-    if (d2 > headR * headR) { return Band(false, 0.0, 0.0); }
+    let headRsq = headR * headR;
+    // Banded DS (V4.12): the f32 d2 is within B_q of the head
+    // edge, so the membership decision is DS. The head radius is
+    // f32 (one table value, no lo word) — its DS form is
+    // (headR, 0), matching the oracle's f32 head radius exactly.
+    if (abs(d2 - headRsq) <= DS_B_Q_COEF * headR + DS_B_Q_FLOOR) {
+      let uxDS = dsSub(cxDS, vec2<f32>(seg.p0x, seg.p0xLo));
+      let uyDS = dsSub(cyDS, vec2<f32>(seg.p0y, seg.p0yLo));
+      let d2DS = dsAdd(dsMul(uxDS, uxDS), dsMul(uyDS, uyDS));
+      let headRsqDS = dsMul(vec2<f32>(headR, 0.0), vec2<f32>(headR, 0.0));
+      if (dsCmp(dsSub(d2DS, headRsqDS), vec2<f32>(DS_EPS_Q, 0.0)) > 0) { return Band(false, 0.0, 0.0); }
+    } else if (d2 > headRsq) { return Band(false, 0.0, 0.0); }
     return Band(true, zMin + hb, zMax + ht);
   }
   // The head t-range (the same discriminant as segmentCut's
-  // general path, at the head radius).
+  // general path, at the head radius) — w-formulation in f32,
+  // DS iff near a boundary. The head radius's DS form is
+  // (headR, 0); dsGeom's rSq is replaced with it below.
   let s = ux * dx + uy * dy;
-  let disc = s * s - dd * (ux * ux + uy * uy - headR * headR);
+  let wx = ux * dd - dx * s;
+  let wy = uy * dd - dy * s;
+  let headRsq = headR * headR;
+  let discP = dd * dd * headRsq - (wx * wx + wy * wy);
+  let disc = discP / dd;
+  let bDisc = DS_B_DISC_FLOOR + DS_B_DISC_COEF * dd * headR;
   var ta: f32;
   var tb: f32;
   if (disc < 0.0) {
-    if (disc < -1e-9) { return Band(false, 0.0, 0.0); }
-    let t = s / dd;
-    if (t < 0.0 || t > 1.0) { return Band(false, 0.0, 0.0); }
-    ta = t;
-    tb = t;
+    if (disc < -bDisc) { return Band(false, 0.0, 0.0); }
+    var g = dsGeom(seg, cxDS, cyDS);
+    g.rSq = dsMul(vec2<f32>(headR, 0.0), vec2<f32>(headR, 0.0));
+    let iv = dsToolInterval(g);
+    if (!iv.ok) { return Band(false, 0.0, 0.0); }
+    ta = iv.ta;
+    tb = iv.tb;
   } else {
     let root = sqrt(max(0.0, disc));
-    ta = max(0.0, (s - root) / dd);
-    tb = min(1.0, (s + root) / dd);
-    if (tb < ta) { return Band(false, 0.0, 0.0); }
+    let taRaw = (s - root) / dd;
+    let tbRaw = (s + root) / dd;
+    let nearT = min(min(abs(taRaw), abs(taRaw - 1.0)), min(abs(tbRaw), abs(tbRaw - 1.0))) <= DS_B_T;
+    if (disc <= bDisc || nearT) {
+      var g2 = dsGeom(seg, cxDS, cyDS);
+      g2.rSq = dsMul(vec2<f32>(headR, 0.0), vec2<f32>(headR, 0.0));
+      let iv2 = dsToolInterval(g2);
+      if (!iv2.ok) { return Band(false, 0.0, 0.0); }
+      ta = iv2.ta;
+      tb = iv2.tb;
+    } else {
+      ta = max(0.0, taRaw);
+      tb = min(1.0, tbRaw);
+      if (tb < ta) { return Band(false, 0.0, 0.0); }
+    }
   }
   let zLo = min(seg.p0z + dz * ta, seg.p0z + dz * tb);
   let zHi = max(seg.p0z + dz * ta, seg.p0z + dz * tb);
@@ -304,14 +580,18 @@ fn tslotBand(seg: Segment, neckR: f32, headR: f32, hb: f32, ht: f32, cx: f32, cy
 }
 
 // The cut height for one column under one segment, or INF when the
-// column is outside the tool. The v1 kernel's segmentCut copied
-// VERBATIM (same expressions, same order) so flat Tier 0 is
-// bit-identical to v1 (§12.3): the vertical-disc branch, the flat
-// level fast path, and the general tool-interval + envelope-min
-// path (flat: exact endpoint minimum; profiled: 16-iteration
-// ternary search on the convex envelope — the table's lerp of a
-// convex profile is convex, so the search still converges).
-fn segmentCut(seg: Segment, tableBase: u32, cx: f32, cy: f32) -> f32 {
+// column is outside the tool. The v1 kernel's segmentCut shape
+// (vertical disc / flat level fast path / general tool-interval +
+// envelope-min, flat endpoint minimum, profiled 16-iteration
+// ternary search) is kept, but the membership decisions are
+// banded double-single (V4.12): f32 first, DS recompute only when
+// the f32 value is near a decision boundary (see the DS block
+// above). The f32 discriminant uses the w-formulation — the
+// direct form's intermediate rounding reaches 2.0 on 60 mm
+// segments. Cut heights stay f32: ta/tb are converted from DS to
+// f32 and the envelope runs on f32 (a 1-ulp height difference
+// cannot change membership, and the stored heights are f32).
+fn segmentCut(seg: Segment, tableBase: u32, cx: f32, cy: f32, cxDS: vec2<f32>, cyDS: vec2<f32>) -> f32 {
   let dx = seg.p1x - seg.p0x;
   let dy = seg.p1y - seg.p0y;
   let dz = seg.p1z - seg.p0z;
@@ -323,7 +603,13 @@ fn segmentCut(seg: Segment, tableBase: u32, cx: f32, cy: f32) -> f32 {
   if (dd < 1e-18) {
     // Vertical (or stationary) move: one disc at the XY.
     let d2 = ux * ux + uy * uy;
-    if (d2 > rSq) { return INF; }
+    if (abs(d2 - rSq) <= DS_B_Q_COEF * R + DS_B_Q_FLOOR) {
+      let uxDS = dsSub(cxDS, vec2<f32>(seg.p0x, seg.p0xLo));
+      let uyDS = dsSub(cyDS, vec2<f32>(seg.p0y, seg.p0yLo));
+      let d2DS = dsAdd(dsMul(uxDS, uxDS), dsMul(uyDS, uyDS));
+      let rSqDS = dsMul(vec2<f32>(R, seg.radiusLo), vec2<f32>(R, seg.radiusLo));
+      if (dsCmp(dsSub(d2DS, rSqDS), vec2<f32>(DS_EPS_Q, 0.0)) > 0) { return INF; }
+    } else if (d2 > rSq) { return INF; }
     let zMin = min(seg.p0z, seg.p1z);
     if (seg.profileKind == 0u) { return zMin; }
     return zMin + heightAt(seg.profileKind, seg.profileParam, R, sqrt(d2), tableBase);
@@ -334,25 +620,53 @@ fn segmentCut(seg: Segment, tableBase: u32, cx: f32, cy: f32) -> f32 {
     t = clamp(t, 0.0, 1.0);
     let qx = ux - dx * t;
     let qy = uy - dy * t;
-    if (qx * qx + qy * qy > rSq) { return INF; }
+    let q2 = qx * qx + qy * qy;
+    if (abs(q2 - rSq) <= DS_B_Q_COEF * R + DS_B_Q_FLOOR) {
+      let g = dsGeom(seg, cxDS, cyDS);
+      var tDS = dsDiv(dsAdd(dsMul(g.ux, g.dx), dsMul(g.uy, g.dy)), g.dd);
+      if (dsCmp(tDS, DS_ZERO) < 0) { tDS = DS_ZERO; }
+      if (dsCmp(tDS, DS_ONE) > 0) { tDS = DS_ONE; }
+      let qxDS = dsSub(g.ux, dsMul(g.dx, tDS));
+      let qyDS = dsSub(g.uy, dsMul(g.dy, tDS));
+      let q2DS = dsAdd(dsMul(qxDS, qxDS), dsMul(qyDS, qyDS));
+      if (dsCmp(dsSub(q2DS, g.rSq), vec2<f32>(DS_EPS_Q, 0.0)) > 0) { return INF; }
+    } else if (q2 > rSq) { return INF; }
     return seg.p0z;
   }
   // General path: the t-interval where the column is under the tool.
+  // The discriminant via the w-formulation (w = u·dd − d·s,
+  // disc′ = dd²·R² − |w|² = dd·disc) — the direct form cancels two
+  // ~1e7 terms on long segments.
   let s = ux * dx + uy * dy;
-  let disc = s * s - dd * (ux * ux + uy * uy - rSq);
+  let wx = ux * dd - dx * s;
+  let wy = uy * dd - dy * s;
+  let discP = dd * dd * rSq - (wx * wx + wy * wy);
+  let disc = discP / dd;
+  let bDisc = DS_B_DISC_FLOOR + DS_B_DISC_COEF * dd * R;
   var ta: f32;
   var tb: f32;
   if (disc < 0.0) {
-    if (disc < -1e-9) { return INF; }
-    let t = s / dd;
-    if (t < 0.0 || t > 1.0) { return INF; }
-    ta = t;
-    tb = t;
+    // Far outside (beyond the f32 error bound) — no DS needed.
+    if (disc < -bDisc) { return INF; }
+    let iv = dsToolInterval(dsGeom(seg, cxDS, cyDS));
+    if (!iv.ok) { return INF; }
+    ta = iv.ta;
+    tb = iv.tb;
   } else {
     let root = sqrt(max(0.0, disc));
-    ta = max(0.0, (s - root) / dd);
-    tb = min(1.0, (s + root) / dd);
-    if (tb < ta) { return INF; }
+    let taRaw = (s - root) / dd;
+    let tbRaw = (s + root) / dd;
+    let nearT = min(min(abs(taRaw), abs(taRaw - 1.0)), min(abs(tbRaw), abs(tbRaw - 1.0))) <= DS_B_T;
+    if (disc <= bDisc || nearT) {
+      let iv2 = dsToolInterval(dsGeom(seg, cxDS, cyDS));
+      if (!iv2.ok) { return INF; }
+      ta = iv2.ta;
+      tb = iv2.tb;
+    } else {
+      ta = max(0.0, taRaw);
+      tb = min(1.0, tbRaw);
+      if (tb < ta) { return INF; }
+    }
   }
   if (seg.profileKind == 0u) {
     // Flat: the minimum is at one end of the interval.
@@ -450,6 +764,11 @@ fn main(
   let j = ccy * 256u + ty * 16u + liRow;
   let cx = params.x0 + (f32(i) + 0.5) * params.pitch;
   let cy = params.y0 + (f32(j) + 0.5) * params.pitch;
+  // The DS column centre (V4.12): the f64 centre the oracle
+  // computes from the split grid origin/pitch. (i+0.5) is exact
+  // in f32, so the DS product carries the split pitch faithfully.
+  let cxDS = dsAdd(vec2<f32>(params.x0, params.x0Lo), dsMul(vec2<f32>(f32(i) + 0.5, 0.0), vec2<f32>(params.pitch, params.pitchLo)));
+  let cyDS = dsAdd(vec2<f32>(params.y0, params.y0Lo), dsMul(vec2<f32>(f32(j) + 0.5, 0.0), vec2<f32>(params.pitch, params.pitchLo)));
   // The chunk-local column index (the plane arrays are
   // chunk-local, row-major 256×256).
   let localCol = (ty * 16u + liRow) * 256u + (tx * 16u + liCol);
@@ -576,7 +895,7 @@ fn main(
       if (tier >= 2u) {
       let xsBase = xsOffsets[segIdx];
       let xs = vec4<f32>(xsData[xsBase], xsData[xsBase + 1u], xsData[xsBase + 2u], xsData[xsBase + 3u]);
-      let band = tslotBand(seg, xs.x, xs.y, xs.z, xs.w, cx, cy);
+      let band = tslotBand(seg, xs.x, xs.y, xs.z, xs.w, cx, cy, cxDS, cyDS);
       if (band.ok) {
         // Intersect the band with each live interval, in Z
         // order — mirrors the oracle's applyBand (sim.ts): the
@@ -665,7 +984,7 @@ fn main(
       // applyTopCut — for Tier 0/1 there is one slot, so one
       // plane; for Tier 2+ the interval kernel loops the slots).
       // A register op — the tile/global write happens once below.
-      let cut = segmentCut(seg, tableBase, cx, cy);
+      let cut = segmentCut(seg, tableBase, cx, cy, cxDS, cyDS);
       if (cut < INF) {
         if (tier >= 2u) {
           for (var s = 0u; s < tier; s++) {
@@ -691,7 +1010,7 @@ fn main(
       var fseg = seg;
       fseg.p0z = params.topMm - seg.p0z;
       fseg.p1z = params.topMm - seg.p1z;
-      let fcut = segmentCut(fseg, tableBase, cx, cy);
+      let fcut = segmentCut(fseg, tableBase, cx, cy, cxDS, cyDS);
       if (fcut < INF) {
         let newLo = min(params.topMm, params.topMm - fcut);
         if (tier >= 2u) {
@@ -788,7 +1107,7 @@ fn main(
  * slot, filling in the `new` heights the sweep could not know
  * (a column may be lowered again later in the slice). The
  * Params struct MUST match the sweep's (same 10 fields, same
- * order — one 56-byte buffer is bound to both pipelines). The
+ * order — one 64-byte buffer is bound to both pipelines). The
  * host sets tileBase = the region count for the gather dispatch
  * (the sweep reuses it as the dispatch chunk base); threads past
  * regions × capacity return immediately. The entry's (col,
@@ -810,9 +1129,14 @@ struct Params {
   gatherBase: u32,
   // The re-simulation move window (§6.5) — the gather ignores
   // it, but the struct must match the sweep's (one shared
-  // 56-byte buffer is bound to both pipelines).
+  // 64-byte buffer is bound to both pipelines).
   resimMin: u32,
   resimMax: u32,
+  // V4.12 DS lo words — the gather ignores them, but the struct
+  // must match the sweep's.
+  pitchLo: f32,
+  x0Lo: f32,
+  y0Lo: f32,
 };
 
 @group(0) @binding(0) var<storage, read> planes: array<f32>;
@@ -1276,10 +1600,10 @@ export function createGpuSliceEngine(
   }
   makeStagingBuffers();
   const paramsBuf = dev.createBuffer({
-    size: 56,
+    size: 64,
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
   });
-  const paramsView = new DataView(new ArrayBuffer(56));
+  const paramsView = new DataView(new ArrayBuffer(64));
   paramsView.setUint32(0, grid.nx, true);
   paramsView.setUint32(4, grid.ny, true);
   paramsView.setFloat32(8, grid.pitchMm, true);
@@ -1294,6 +1618,11 @@ export function createGpuSliceEngine(
   // so this is only a placeholder.
   paramsView.setUint32(44, 0, true);
   paramsView.setUint32(48, 0xffffffff, true);
+  // V4.12 DS lo words for the grid geometry: the low halves of
+  // the split pitch/x0/y0 (hi is the f32 written above).
+  paramsView.setFloat32(52, splitF32(grid.pitchMm)[1], true);
+  paramsView.setFloat32(56, splitF32(grid.x0)[1], true);
+  paramsView.setFloat32(60, splitF32(grid.y0)[1], true);
 
   const module = dev.createShaderModule({ code: GPU_SHADER_WGSL_V2 });
   const pipeline = dev.createComputePipeline({

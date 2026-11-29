@@ -18,7 +18,7 @@
 //   4. Segment bins (§4.3): per-tile lists of segment indices
 //      (u32), built once at the chosen pitch, in cut order. The
 //      segment data lives once, in the packed segment buffer
-//      (64 B/segment, v2 fields filled); the bins store indices.
+//      (84 B/segment, v2 fields + DS lo words — V4.12); the bins store indices.
 //   5. Slice list: move ranges of ~30 s (the v1 seek chunk rule —
 //      at least one move, accumulate until the elapsed move time
 //      reaches the target), each with its dispatch set (the chunks
@@ -33,7 +33,7 @@
 // above the stock skips in either frame; below the stock skips
 // for a bottom cut).
 
-import { arcStepDeg, BASE_PITCH_MM, MAX_COLUMNS } from "./sim.ts";
+import { arcStepDeg, BASE_PITCH_MM, MAX_COLUMNS, splitF32 } from "./sim.ts";
 import type { PreparedSim } from "./sim.ts";
 import {
   CHUNK_COLS, CHUNK_COLUMNS, allocateChunk, chunkIndex, createSimGrid,
@@ -43,7 +43,7 @@ import { sampleMove } from "./moves.ts";
 import type { FlatMove, FlatToolpaths } from "./moves.ts";
 import { isReentrant, tierRequirement } from "../model/index.ts";
 import type { ToolProfile } from "../model/index.ts";
-import { GPU_SEGMENT_BYTES, GPU_PROFILE_TSLOT, gpuProfileKind, gpuProfileParam } from "./sim_gpu.ts";
+import { GPU_PROFILE_TSLOT, gpuProfileKind, gpuProfileParam } from "./sim_gpu.ts";
 import type { PackedSegments } from "./sim_gpu.ts";
 
 /** One slice (~30 s of cut time) = one dispatchWorkgroups call. */
@@ -85,9 +85,9 @@ export interface PrepassResult {
   binPairCount: number;
   /** The slice list (move ranges + dispatch sets). */
   slices: PrepassSlice[];
-  /** The packed segment buffer (64 B/segment, v2 fields filled —
-   * tier requirement, side, move index). The bins' indices refer
-   * to this buffer's order. */
+  /** The packed segment buffer (84 B/segment — v2 fields +
+   * DS lo words, V4.12, see packSegmentsV2). The bins' indices
+   * refer to this buffer's order. */
   segments: PackedSegments;
   /** The tool profile per packed segment (parallel to
    * segments.count, in the same order) — the v2 kernel's profile
@@ -184,20 +184,33 @@ export function enumerateSegments(
   return out;
 }
 
-/** Pack enumerated segments into the v2 segment buffer (64 B per
- * segment, §1.2 layout + §5.2 fields): bytes 0–23 p0/p1 (f32),
- * 24 R, 28 profile kind, 32 profile param, 36–51 i0/i1/j0/j1
- * (u32), 52 tier requirement (u32), 56 side (u32: 0 top, 1
- * bottom), 60 move index (u32). The profile kind/param are the
- * v1 gpuProfileKind/gpuProfileParam values (flat 0, ball 1,
- * v-bit 2, bull 3 — see sim_gpu.ts); re-entrant tools pack kind
- * 4 with the head diameter as the param (the kernel reads the
- * cross-section, §4.6). */
+/** The v2 segment stride in bytes (84): the 64 B v1 layout plus
+ * 5 lo f32s for the DS-split geometry (V4.12) — p0x/p0y/p1x/p1y
+ * and the radius. The v1 stride (GPU_SEGMENT_BYTES, 64 B) is
+ * untouched: the v1 kernel's struct is 64 B and its packer still
+ * uses it. The z lo words are NOT packed: z never decides
+ * membership (cut heights stay f32), so the kernel needs no DS
+ * z. The head radius lo is not packed either: the head radius
+ * rides in the cross-section table as one f32, and the oracle
+ * uses that same f32 value (see tslotBand). */
+export const GPU_SEGMENT_BYTES_V2 = 84;
+
+/** Pack enumerated segments into the v2 segment buffer (84 B per
+ * segment, §1.2 layout + §5.2 fields + V4.12 DS lo words): bytes
+ * 0–23 p0/p1 (f32), 24 R, 28 profile kind, 32 profile param,
+ * 36–51 i0/i1/j0/j1 (u32), 52 tier requirement (u32), 56 side
+ * (u32: 0 top, 1 bottom), 60 move index (u32), 64 p0x lo, 68
+ * p0y lo, 72 p1x lo, 76 p1y lo, 80 R lo (f32 — the low halves of
+ * the DS-split geometry; hi is the f32 at 0/4/12/16/24). The
+ * profile kind/param are the v1 gpuProfileKind/gpuProfileParam
+ * values (flat 0, ball 1, v-bit 2, bull 3 — see sim_gpu.ts);
+ * re-entrant tools pack kind 4 with the head diameter as the
+ * param (the kernel reads the cross-section, §4.6). */
 export function packSegmentsV2(records: SegmentRecord[]): PackedSegments {
-  const out = new Uint8Array(records.length * GPU_SEGMENT_BYTES);
+  const out = new Uint8Array(records.length * GPU_SEGMENT_BYTES_V2);
   const dv = new DataView(out.buffer);
   records.forEach((rec, idx) => {
-    const o = idx * GPU_SEGMENT_BYTES;
+    const o = idx * GPU_SEGMENT_BYTES_V2;
     dv.setFloat32(o + 0, rec.p0.x, true);
     dv.setFloat32(o + 4, rec.p0.y, true);
     dv.setFloat32(o + 8, rec.p0.z, true);
@@ -222,6 +235,15 @@ export function packSegmentsV2(records: SegmentRecord[]): PackedSegments {
     dv.setUint32(o + 52, rec.tierNeed, true);
     dv.setUint32(o + 56, rec.side === "bottom" ? 1 : 0, true);
     dv.setUint32(o + 60, rec.moveIndex, true);
+    // DS lo words (V4.12): the low halves of the split geometry.
+    // splitF32's hi IS the f32 already written above (setFloat32
+    // rounds the same way), so the pair (hi, lo) represents the
+    // f64 endpoint/radius to ~1e-13.
+    dv.setFloat32(o + 64, splitF32(rec.p0.x)[1], true);
+    dv.setFloat32(o + 68, splitF32(rec.p0.y)[1], true);
+    dv.setFloat32(o + 72, splitF32(rec.p1.x)[1], true);
+    dv.setFloat32(o + 76, splitF32(rec.p1.y)[1], true);
+    dv.setFloat32(o + 80, splitF32(rec.tool.radiusMm)[1], true);
   });
   return { bytes: out, count: records.length };
 }

@@ -131,8 +131,20 @@ try {
       `set mismatches ${setMismatchedEntries} entries in ${setMismatchedSlices} slices, ` +
       `log ${(bytes / 1048576).toFixed(1)} MB, gpu ${(gpuMs / 1000).toFixed(0)} s, readback ${readbackMs.toFixed(0)} ms`,
     );
-    // Heights banded vs a fresh CPU oracle grid (same prepass).
-    const cpuManager = createSliceManager(prep, pp, createCpuSliceEngine(), { retainDeltaLog: false });
+    // Heights banded vs a fresh CPU oracle grid. The CPU oracle
+    // runs on its OWN prepass (V4.12 DS fix): createSliceManager
+    // sets grid: prepass.grid by reference, so sharing this run's
+    // `pp` would run the CPU oracle INTO the GPU-filled grid
+    // (min-operations → element-wise min(GPU, CPU)) — the banded
+    // comparison would then compare the grid to itself (0/0,
+    // vacuous) and the integrity replay below would fail at the
+    // first CPU-only column, which is what the old harness did
+    // (chunk 106, col 44900). A fresh runPrepass on a fresh prep
+    // is deterministic, so the grids agree in content and differ
+    // only as objects.
+    const cpuPrep = prepareSim(job);
+    const ppCpu = runPrepass(cpuPrep);
+    const cpuManager = createSliceManager(cpuPrep, ppCpu, createCpuSliceEngine(), { retainDeltaLog: false });
     while (stepSlice(cpuManager) !== null) {}
     const cmp = compareGridsBanded(
       gridToHeights(manager.grid), gridToHeights(cpuManager.grid),

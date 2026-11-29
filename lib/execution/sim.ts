@@ -323,11 +323,61 @@ export function arcStepDeg(radiusMm: number, pitchMm: number): number {
   const theta = Math.sqrt((2 * pitchMm) / radiusMm) * 180 / Math.PI;
   return Math.max(0.5, Math.min(10, theta));
 }
+/** Double-single (DS) geometry — V4.12. The f32 noise floor on
+ * edge-exact columns (disc ≈ 0) flips CPU↔GPU entry decisions:
+ * the EM0.50's sloped profile moves run axis-aligned to the grid,
+ * so whole runs of columns sit exactly on the tool edge, and f32
+ * disc noise (six orders above the fixed −1e-9 tangent
+ * tolerance) flips 129,905 set mismatches on Kookabus. The fix
+ * is f64-grade coordinates in the kernel, packed as (hi, lo) f32
+ * pairs — double-single arithmetic — with the oracle evaluating
+ * the SAME split inputs in f64, so the two sides agree to
+ * DS-arithmetic error (~1e-13), not to input-representation
+ * error (~1e-5 mm at x ~ 500). A scale-aware disc tolerance was
+ * tried and reverted (it regressed the container tests) — do not
+ * retry it; the tolerance here is only the exact-touch clamp
+ * below, shared by both sides. */
+/** Endpoint-touch clamp, in t units (ta/tb/t): a computed endpoint
+ * within this of 0/1 is clamped onto the segment. Exact-touch
+ * columns cluster at ta = 1 exactly, and without the clamp the
+ * oracle's f64 ta (1 ± 1e-14) and the kernel's DS ta (1 ± 1e-13)
+ * coin-flip the boundary ~25–50% of the time per column; the
+ * clamp collapses the disagreement window to
+ * [1+ε_t−1e-13, 1+ε_t+1e-13], where no geometry clusters. ~2 nm
+ * in distance — eight orders below the machined through-cut
+ * regression margin (0.305 mm). */
+export const DS_EPS_T = 1e-9;
+/** Edge-touch clamp, in mm² (q²/d² − R²): a column within this of
+ * the tool edge counts as inside. Same reasoning as DS_EPS_T for
+ * the fast/vertical membership tests. */
+export const DS_EPS_Q = 1e-9;
+/** Split a f64 value into a f32 (hi, lo) pair: hi is the f32
+ * rounding, lo the (exactly representable, by Sterbenz) remainder
+ * rounded to f32. hi + lo reproduces the f64 value to ~1e-13
+ * relative — the DS representation the kernel's arithmetic
+ * evaluates and the oracle mirrors. */
+export function splitF32(v: number): [number, number] {
+  const hi = Math.fround(v);
+  const lo = Math.fround(v - hi);
+  return [hi, lo];
+}
+
 function toolInterval(
   ux: number, uy: number, dx: number, dy: number, dd: number, rSq: number,
 ): [number, number] | null {
   const s = ux * dx + uy * dy;
-  const disc = s * s - dd * (ux * ux + uy * uy - rSq);
+  // The discriminant via the w-formulation: w = u·dd − d·s is the
+  // (unnormalised) perpendicular offset, and
+  // disc′ = dd²·R² − |w|² = dd·disc, so disc = disc′/dd. The
+  // direct form s² − dd·(|u|² − R²) cancels two ~1e7 terms on
+  // 60 mm segments, and its f64 error (~1.4e-9) is marginal
+  // against the −1e-9 tangent tolerance; the w-form's is ~1e-11
+  // there, and its f32 error (6.6e-3 at dd ≥ 1000, vs 2.0 for
+  // the direct form) is what the kernel's DS trigger bounds.
+  const wx = ux * dd - dx * s;
+  const wy = uy * dd - dy * s;
+  const discPrime = dd * dd * rSq - (wx * wx + wy * wy);
+  const disc = discPrime / dd;
   if (disc < 0) {
     // Floating-point dust around a tangent touch: treat a tiny
     // negative as zero (the column is grazed, not cut — the
@@ -341,13 +391,22 @@ function toolInterval(
     // machined through-cut's descent grazed three such columns
     // to its end Z).
     if (disc < -1e-9) return null;
-    const t = s / dd;
+    let t = s / dd;
+    // Exact-endpoint tangent: clamp a t within DS_EPS_T of an
+    // endpoint onto it, so the oracle and the kernel's DS
+    // interval agree instead of coin-flipping the boundary.
+    if (t > 1 && t <= 1 + DS_EPS_T) t = 1;
+    else if (t < 0 && t >= -DS_EPS_T) t = 0;
     if (t < 0 || t > 1) return null;
     return [t, t];
   }
   const root = Math.sqrt(Math.max(0, disc));
-  const ta = Math.max(0, (s - root) / dd);
-  const tb = Math.min(1, (s + root) / dd);
+  let ta = (s - root) / dd;
+  let tb = (s + root) / dd;
+  if (ta > 1 && ta <= 1 + DS_EPS_T) ta = 1;
+  if (tb < 0 && tb >= -DS_EPS_T) tb = 0;
+  ta = Math.max(0, ta);
+  tb = Math.min(1, tb);
   if (tb < ta) return null;
   return [ta, tb];
 }
@@ -391,7 +450,6 @@ function sweepSegment(
   rec?: DeltaRecorder | null,
 ): number {
   const R = profile.radiusMm;
-  const rSq = R * R;
   const zLo = Math.min(p0.z, p1.z);
   // The envelope's lowest point is the tip Z on the centreline
   // (h(0) = 0 for every profile). If even that is at or above the
@@ -411,20 +469,47 @@ function sweepSegment(
   if (i1 < 0 || i0 >= nx || j1 < 0 || j0 >= ny) return 0;
   i0 = Math.max(0, i0); i1 = Math.min(nx - 1, i1);
   j0 = Math.max(0, j0); j1 = Math.min(ny - 1, j1);
+  // DS-split geometry (V4.12): every geometric input is split to
+  // (hi, lo) f32 pairs and the sweep runs on hi+lo — the f64
+  // values the kernel's DS arithmetic represents. The bbox above
+  // stays on the original f64 (shared with the pre-pass/host
+  // bins), and z stays f64 (cut heights are f32-rounded at
+  // storage, and z never decides membership). The branch tests
+  // (dd < 1e-18, dz === 0) stay on the original values — the
+  // kernel tests the same conditions on its f32 values, and the
+  // two agree for every real segment (dd = 0 or dd ≫ 1e-18).
+  const [p0xHi, p0xLo] = splitF32(p0.x);
+  const [p0yHi, p0yLo] = splitF32(p0.y);
+  const [p1xHi, p1xLo] = splitF32(p1.x);
+  const [p1yHi, p1yLo] = splitF32(p1.y);
+  const p0sx = p0xHi + p0xLo;
+  const p0sy = p0yHi + p0yLo;
+  const dxs = (p1xHi + p1xLo) - p0sx;
+  const dys = (p1yHi + p1yLo) - p0sy;
+  const dds = dxs * dxs + dys * dys;
+  const [rHi, rLo] = splitF32(R);
+  const rSq = (rHi + rLo) * (rHi + rLo);
+  const [x0Hi, x0Lo] = splitF32(x0);
+  const [y0Hi, y0Lo] = splitF32(y0);
+  const [pitchHi, pitchLo] = splitF32(pitch);
+  const pitchS = pitchHi + pitchLo;
+  const x0S = x0Hi + x0Lo;
+  const y0S = y0Hi + y0Lo;
+  const p0s = { x: p0sx, y: p0sy, z: p0.z };
   let lowered = 0;
   if (dd < 1e-18) {
     // Vertical (or stationary) move: one disc at the XY, cut to the
     // lowest tip Z + the profile height at each column's radius.
     const zMin = zLo;
     for (let j = j0; j <= j1; j++) {
-      const cy = y0 + (j + 0.5) * pitch;
-      const ddy = cy - p0.y;
+      const cy = y0S + (j + 0.5) * pitchS;
+      const ddy = cy - p0sy;
       const row = j * nx;
       for (let i = i0; i <= i1; i++) {
-        const cx = x0 + (i + 0.5) * pitch;
-        const ddx = cx - p0.x;
+        const cx = x0S + (i + 0.5) * pitchS;
+        const ddx = cx - p0sx;
         const d2 = ddx * ddx + ddy * ddy;
-        if (d2 > rSq) continue;
+        if (d2 > rSq + DS_EPS_Q) continue;
         const idx = row + i;
         const cut = profile.kind === "flat"
           ? zMin
@@ -449,19 +534,19 @@ function sweepSegment(
     // over the 50x target; the general path below pays a quadratic
     // solve + envelope evaluation per column.)
     const cutZ = p0.z;
-    const invDd = 1 / dd;
+    const invDd = 1 / dds;
     for (let j = j0; j <= j1; j++) {
-      const cy = y0 + (j + 0.5) * pitch;
-      const uy = cy - p0.y;
+      const cy = y0S + (j + 0.5) * pitchS;
+      const uy = cy - p0sy;
       const row = j * nx;
       for (let i = i0; i <= i1; i++) {
-        const cx = x0 + (i + 0.5) * pitch;
-        const ux = cx - p0.x;
-        let t = (ux * dx + uy * dy) * invDd;
+        const cx = x0S + (i + 0.5) * pitchS;
+        const ux = cx - p0sx;
+        let t = (ux * dxs + uy * dys) * invDd;
         t = t < 0 ? 0 : t > 1 ? 1 : t;
-        const qx = ux - dx * t;
-        const qy = uy - dy * t;
-        if (qx * qx + qy * qy > rSq) continue;
+        const qx = ux - dxs * t;
+        const qy = uy - dys * t;
+        if (qx * qx + qy * qy > rSq + DS_EPS_Q) continue;
         const idx = row + i;
         if (cutZ < heights[idx]) {
           recordLowering(rec, idx, heights[idx]);
@@ -473,16 +558,16 @@ function sweepSegment(
     return lowered;
   }
   for (let j = j0; j <= j1; j++) {
-    const cy = y0 + (j + 0.5) * pitch;
-    const uy = cy - p0.y;
+    const cy = y0S + (j + 0.5) * pitchS;
+    const uy = cy - p0sy;
     const row = j * nx;
     for (let i = i0; i <= i1; i++) {
-      const cx = x0 + (i + 0.5) * pitch;
-      const ux = cx - p0.x;
-      const iv = toolInterval(ux, uy, dx, dy, dd, rSq);
+      const cx = x0S + (i + 0.5) * pitchS;
+      const ux = cx - p0sx;
+      const iv = toolInterval(ux, uy, dxs, dys, dds, rSq);
       if (!iv) continue;
       const idx = row + i;
-      const cut = envelopeMin(profile, iv[0], iv[1], p0, dx, dy, dz, cx, cy);
+      const cut = envelopeMin(profile, iv[0], iv[1], p0s, dxs, dys, dz, cx, cy);
       if (cut < heights[idx]) {
         recordLowering(rec, idx, heights[idx]);
         heights[idx] = cut;
@@ -622,6 +707,12 @@ function tslotBand(
   const headR = profile.headRadiusMm!;
   const hb = profile.headBottomMm!;
   const ht = profile.headTopMm!;
+  // The head radius is f32 on the kernel side (the cross-section
+  // table holds one f32 per value, with no lo word packed), so
+  // the oracle uses the f32 head radius here — not the DS-split
+  // one — and the two sides agree on it exactly.
+  const headR32 = Math.fround(headR);
+  const headRsq = headR32 * headR32;
   const ux = cx - p0.x;
   const uy = cy - p0.y;
   if (dd < 1e-18) {
@@ -635,10 +726,10 @@ function tslotBand(
     const zMin = Math.min(p0.z, p0.z + dz);
     const zMax = Math.max(p0.z, p0.z + dz);
     const d2 = ux * ux + uy * uy;
-    if (d2 > headR * headR) return null;
+    if (d2 > headRsq + DS_EPS_Q) return null;
     return [zMin + hb, zMax + ht];
   }
-  const headIv = toolInterval(ux, uy, dx, dy, dd, headR * headR);
+  const headIv = toolInterval(ux, uy, dx, dy, dd, headRsq);
   if (!headIv) return null;
   const zAt = (t: number) => p0.z + dz * t;
   const zLoHead = Math.min(zAt(headIv[0]), zAt(headIv[1]));
@@ -826,7 +917,6 @@ function sweepSegmentIntervals(
   rec?: IntervalRecorder | null,
 ): number {
   const R = profile.radiusMm;
-  const rSq = R * R;
   const reentrant = isReentrant(profile);
   // The envelope's lowest point is the tip Z on the centreline
   // (h(0) = 0 for every profile). For a top cut, if even that is
@@ -854,6 +944,32 @@ function sweepSegmentIntervals(
   if (i1 < 0 || i0 >= nx || j1 < 0 || j0 >= ny) return 0;
   i0 = Math.max(0, i0); i1 = Math.min(nx - 1, i1);
   j0 = Math.max(0, j0); j1 = Math.min(ny - 1, j1);
+  // DS-split geometry (V4.12) — as in sweepSegment: the bbox
+  // above stays on the original f64, z stays f64, and the sweep
+  // runs on hi+lo. cutHeightForColumn splits the radius itself
+  // (it reads it from the profile); tslotBand takes the f32 head
+  // radius (see its note).
+  const [p0xHi, p0xLo] = splitF32(p0.x);
+  const [p0yHi, p0yLo] = splitF32(p0.y);
+  const [p1xHi, p1xLo] = splitF32(p1.x);
+  const [p1yHi, p1yLo] = splitF32(p1.y);
+  const p0sx = p0xHi + p0xLo;
+  const p0sy = p0yHi + p0yLo;
+  const p1sx = p1xHi + p1xLo;
+  const p1sy = p1yHi + p1yLo;
+  const dxs = p1sx - p0sx;
+  const dys = p1sy - p0sy;
+  const dds = dxs * dxs + dys * dys;
+  const [rHi, rLo] = splitF32(R);
+  const rSq = (rHi + rLo) * (rHi + rLo);
+  const [x0Hi, x0Lo] = splitF32(x0);
+  const [y0Hi, y0Lo] = splitF32(y0);
+  const [pitchHi, pitchLo] = splitF32(pitch);
+  const pitchS = pitchHi + pitchLo;
+  const x0S = x0Hi + x0Lo;
+  const y0S = y0Hi + y0Lo;
+  const p0s = { x: p0sx, y: p0sy, z: p0.z };
+  const p1s = { x: p1sx, y: p1sy, z: p1.z };
   // The tier this segment needs in any chunk it touches.
   const needTier = Math.max(reentrant ? 2 : 0, side === "bottom" ? 1 : 0);
   let changed = 0;
@@ -868,7 +984,7 @@ function sweepSegmentIntervals(
     }
     const gridCol = j * nx + i;
     if (reentrant) {
-      const band = tslotBand(profile, p0, dx, dy, dz, dd, cx, cy);
+      const band = tslotBand(profile, p0s, dxs, dys, dz, dds, cx, cy);
       if (!band) return;
       // The band edges are f32 in the GPU kernel (WGSL) — round
       // them here so the oracle sees the same edges the GPU
@@ -898,7 +1014,7 @@ function sweepSegmentIntervals(
       return;
     }
     if (side === "top") {
-      const cut = cutHeightForColumn(profile, p0, p1, dx, dy, dz, dd, cx, cy);
+      const cut = cutHeightForColumn(profile, p0s, p1s, dxs, dys, dz, dds, cx, cy);
       if (cut === null) return;
       if (applyTopCut(chunk, localCol, cut, grid, gridCol, chunkIdx, rec)) changed++;
     } else {
@@ -912,9 +1028,9 @@ function sweepSegmentIntervals(
       // generator must anchor bottom ops below the stock (a
       // separate setup after the part flip); the sim does not
       // paper over the transit.
-      const fp0 = { x: p0.x, y: p0.y, z: grid.topMm - p0.z };
-      const fp1 = { x: p1.x, y: p1.y, z: grid.topMm - p1.z };
-      const cut = cutHeightForColumn(profile, fp0, fp1, dx, dy, -dz, dd, cx, cy);
+      const fp0 = { x: p0sx, y: p0sy, z: grid.topMm - p0.z };
+      const fp1 = { x: p1sx, y: p1sy, z: grid.topMm - p1.z };
+      const cut = cutHeightForColumn(profile, fp0, fp1, dxs, dys, -dz, dds, cx, cy);
       if (cut === null) return;
       if (applyBottomCut(chunk, localCol, cut, grid, gridCol, chunkIdx, rec)) changed++;
     }
@@ -922,12 +1038,12 @@ function sweepSegmentIntervals(
   if (dd < 1e-18) {
     // Vertical (or stationary) move: one disc at the XY.
     for (let j = j0; j <= j1; j++) {
-      const cy = y0 + (j + 0.5) * pitch;
-      const ddy = cy - p0.y;
+      const cy = y0S + (j + 0.5) * pitchS;
+      const ddy = cy - p0sy;
       for (let i = i0; i <= i1; i++) {
-        const cx = x0 + (i + 0.5) * pitch;
-        const ddx = cx - p0.x;
-        if (ddx * ddx + ddy * ddy > rSq) continue;
+        const cx = x0S + (i + 0.5) * pitchS;
+        const ddx = cx - p0sx;
+        if (ddx * ddx + ddy * ddy > rSq + DS_EPS_Q) continue;
         applyColumn(i, j, cx, cy);
       }
     }
@@ -939,9 +1055,9 @@ function sweepSegmentIntervals(
   // same three branches as sweepSegment for bit-agreement with the
   // heightfield oracle on Tier 0).
   for (let j = j0; j <= j1; j++) {
-    const cy = y0 + (j + 0.5) * pitch;
+    const cy = y0S + (j + 0.5) * pitchS;
     for (let i = i0; i <= i1; i++) {
-      const cx = x0 + (i + 0.5) * pitch;
+      const cx = x0S + (i + 0.5) * pitchS;
       applyColumn(i, j, cx, cy);
     }
   }
@@ -960,12 +1076,15 @@ function cutHeightForColumn(
   cx: number, cy: number,
 ): number | null {
   const R = profile.radiusMm;
-  const rSq = R * R;
+  // DS-split radius (V4.12): the callers pass split p0/p1/dx/dy/dd
+  // and split centres; the radius is split here from the profile.
+  const [rHi, rLo] = splitF32(R);
+  const rSq = (rHi + rLo) * (rHi + rLo);
   const ux = cx - p0.x;
   const uy = cy - p0.y;
   if (dd < 1e-18) {
     const d2 = ux * ux + uy * uy;
-    if (d2 > rSq) return null;
+    if (d2 > rSq + DS_EPS_Q) return null;
     const zMin = Math.min(p0.z, p1.z);
     return profile.kind === "flat" ? zMin : zMin + profile.heightAt(Math.sqrt(d2));
   }
@@ -975,7 +1094,7 @@ function cutHeightForColumn(
     t = t < 0 ? 0 : t > 1 ? 1 : t;
     const qx = ux - dx * t;
     const qy = uy - dy * t;
-    if (qx * qx + qy * qy > rSq) return null;
+    if (qx * qx + qy * qy > rSq + DS_EPS_Q) return null;
     return p0.z;
   }
   const iv = toolInterval(ux, uy, dx, dy, dd, rSq);
