@@ -1213,11 +1213,25 @@ function chunkEndpointValue(
  * / empty-slot reading for endpoints a chunk does not store.
  * Endpoints past both chunks' stored planes read the empty
  * convention in both, so the comparison stops at the max stored
- * endpoint count. */
+ * endpoint count.
+ *
+ * The HEADER SCALARS (pitchMm, topMm, x0, y0) are compared with
+ * a 1e-9 tolerance, not exactly: the §6 log header stores them
+ * as f32, so a grid built from a log carries 0.05000000074505806
+ * where the sim grid holds f64 0.05, and a strict comparison
+ * fails with no endpoint differing (the Kookabus integrity
+ * replay failed exactly this way once the DS fix removed the
+ * genuine endpoint difference). Same tolerance as
+ * verifySimIntegrity's grid check (sim_verify_kernel.ts:689).
+ * The endpoint values stay an EXACT comparison — a ULP
+ * difference there is a real disagreement. */
 export function gridsEqual(a: SimGrid, b: SimGrid): boolean {
   if (
-    a.nx !== b.nx || a.ny !== b.ny || a.pitchMm !== b.pitchMm ||
-    a.topMm !== b.topMm || a.x0 !== b.x0 || a.y0 !== b.y0
+    a.nx !== b.nx || a.ny !== b.ny ||
+    Math.abs(a.pitchMm - b.pitchMm) > 1e-9 ||
+    Math.abs(a.topMm - b.topMm) > 1e-9 ||
+    Math.abs(a.x0 - b.x0) > 1e-9 ||
+    Math.abs(a.y0 - b.y0) > 1e-9
   ) return false;
   if (a.chunks.length !== b.chunks.length) return false;
   for (let idx = 0; idx < a.chunks.length; idx++) {

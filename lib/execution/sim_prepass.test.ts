@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { prepareSim } from "./sim.ts";
 import {
   runPrepass, enumerateSegments, packSegmentsV2, buildSliceList,
-  SLICE_CUT_SECONDS, TILES_PER_CHUNK_SIDE,
+  GPU_SEGMENT_BYTES_V2, SLICE_CUT_SECONDS, TILES_PER_CHUNK_SIDE,
 } from "./sim_prepass.ts";
 import { packSegments } from "./sim_gpu.ts";
 import {
@@ -196,7 +196,7 @@ describe("segment bins (§4.3)", () => {
       for (const seg of list) {
         pairNo++;
         if (pairNo % 251 !== 0) continue;
-        const o = seg * 64;
+        const o = seg * GPU_SEGMENT_BYTES_V2;
         const i0 = dv.getUint32(o + 36, true);
         const i1 = dv.getUint32(o + 40, true);
         const j0 = dv.getUint32(o + 44, true);
@@ -282,7 +282,7 @@ describe("v2 segment packing (§5.2)", () => {
     let sawTier2 = false;
     let sawTop = false;
     for (let s = 0; s < pp.segments.count; s++) {
-      const o = s * 64;
+      const o = s * GPU_SEGMENT_BYTES_V2;
       const tier = dv.getUint32(o + 52, true);
       const side = dv.getUint32(o + 56, true);
       const move = dv.getUint32(o + 60, true);
