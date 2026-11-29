@@ -1,0 +1,631 @@
+// execution/sim_validate.test.ts — F10: stock validation on the
+// V4.20 interval structure (design V3_SIM_VALIDATOR_DESIGN.md,
+// interface V4_SIM_SPEC.md §11).
+//
+// The proof shape: the validator's FIRST V4 run must FAIL on a
+// skinned grid (the B1 failure mode — a thin uncut layer under
+// the part) and PASS on the clean tree. The synthetic tests below
+// cover both directions per check; the end-to-end tests run the
+// CPU oracle on the real bench jobs (container, machined,
+// real_container_auto, eight_parts) and fault-inject a skin into
+// the container grid.
+//
+// The synthetic overlays are built literally (StockOverlay is a
+// plain data structure); the end-to-end overlay comes from
+// buildStockOverlay via validateStockJob, so the real geometry
+// path is exercised there. No Dawn is needed anywhere here —
+// the CPU slice-manager engine is the oracle.
+
+import { describe, test, expect } from "bun:test";
+import { readFileSync } from "node:fs";
+import { prepareSim, type StockSpec } from "./sim.ts";
+import {
+  CHUNK_COLS,
+  createSimGrid, gridColumnInterval, readChunkIntervals, setGridEndpointValue,
+  cloneSimGrid,
+  type SimGrid,
+} from "./sim_grid.ts";
+import { runPrepass } from "./sim_prepass.ts";
+import { createSliceManager, createCpuSliceEngine, stepSlice } from "./sim_slices.ts";
+import { loadJobGeometry } from "./geometry.ts";
+import {
+  buildStockOverlay, validateStock, validateStockJob, scanTabRuns, pointAlongSegs,
+  type StockOverlay, type ToolpathEntryIn, type ToolpathMoveIn,
+} from "./sim_validate.ts";
+
+// ---------------------------------------------------------------- helpers
+
+const PITCH = 0.1;
+const TOP = 12;
+
+function stockSpec(topMm: number): StockSpec {
+  return {
+    x_min: 0, y_min: 0,
+    x_mm: 100, y_mm: 100,
+    top_mm: topMm,
+    suggested_thickness_mm: null,
+  };
+}
+
+/** A tier-0 grid whose column heights come from `h(col)`. */
+function tier0Grid(nx: number, ny: number, h: (col: number) => number): SimGrid {
+  const grid = createSimGrid(stockSpec(TOP), PITCH, nx, ny);
+  for (let col = 0; col < nx * ny; col++) setGridEndpointValue(grid, col, 1, h(col));
+  return grid;
+}
+
+/** A rectangular mask [x0,x1) × [y0,y1) in column space. */
+function rectMask(nx: number, ny: number, x0: number, y0: number, x1: number, y1: number): Uint8Array {
+  const m = new Uint8Array(nx * ny);
+  for (let j = y0; j < y1; j++) for (let i = x0; i < x1; i++) m[j * nx + i] = 1;
+  return m;
+}
+
+/** A synthetic overlay: one part, a square footprint, an
+ * optional pocket void, optional tab zones, and a kerf band
+ * (the 1-column ring around the footprint — the synthetic
+ * analogue of the profile radius). The grid is 20×20; the part
+ * is the 10×10 square [5,15) × [5,15). */
+function syntheticOverlay(opts: {
+  heightMm?: number;
+  pocket?: { x0: number; y0: number; x1: number; y1: number; floorMm: number; island?: { x0: number; y0: number; x1: number; y1: number } };
+  tabs?: { cols: number[]; thicknessMm: number }[];
+  facing?: boolean;
+} = {}): StockOverlay {
+  const nx = 20, ny = 20;
+  const H = opts.heightMm ?? 10;
+  const partAt = new Uint8Array(nx * ny);
+  for (let c = 0; c < partAt.length; c++) {
+    const i = c % nx, j = (c / nx) | 0;
+    if (i >= 5 && i < 15 && j >= 5 && j < 15) partAt[c] = 1;
+  }
+  const kerfAt = new Uint8Array(nx * ny);
+  const kerfCoreAt = new Uint8Array(nx * ny);
+  const kerfPartAt = new Uint8Array(nx * ny);
+  for (let c = 0; c < kerfAt.length; c++) {
+    const i = c % nx, j = (c / nx) | 0;
+    const inRing = i >= 4 && i < 16 && j >= 4 && j < 16 && !partAt[c];
+    if (inRing) { kerfAt[c] = 1; kerfCoreAt[c] = 1; kerfPartAt[c] = 1; }
+  }
+  const tabAt = new Uint8Array(nx * ny);
+  const zoneIdAt = new Uint16Array(nx * ny);
+  const tabs = (opts.tabs ?? []).map((t, k) => {
+    for (const c of t.cols) { tabAt[c] = 1; zoneIdAt[c] = k + 1; }
+    return {
+      part: 0, loop: k, sMm: 0,
+      thicknessMm: t.thicknessMm,
+      cxMm: 0, cyMm: 0, cols: t.cols,
+    };
+  });
+  const voids = opts.pocket
+    ? [{
+        part: 0,
+        mask: (() => {
+          // Even-odd over the pocket's loops: an island (a rib
+          // inside the pocket) stays solid. The mask is the
+          // pocket rect minus the island rect.
+          const m = rectMask(nx, ny, opts.pocket.x0, opts.pocket.y0, opts.pocket.x1, opts.pocket.y1);
+          const isl = opts.pocket.island;
+          if (isl) {
+            for (let j = isl.y0; j < isl.y1; j++) {
+              for (let i = isl.x0; i < isl.x1; i++) m[j * nx + i] = 0;
+            }
+          }
+          return m;
+        })(),
+        loMm: opts.pocket.floorMm, hiMm: H,
+        layer: "pocket", skipped: false,
+      }]
+    : [];
+  return {
+    nx, ny, pitchMm: PITCH, x0: 0, y0: 0, topMm: TOP,
+    partAt, edgeAt: new Uint8Array(nx * ny),
+    parts: [{ name: "P01", heightMm: H, facing: opts.facing ?? false }],
+    voids, kerfAt, kerfCoreAt, kerfPartAt, kerfMm: 2 * PITCH,
+    tabAt, zoneIdAt, tabs,
+  };
+}
+
+/** Column index of (i, j) in the 20×20 synthetic grid. */
+const col = (i: number, j: number) => j * 20 + i;
+
+/** Chunk-local column index of a global column in the single
+ * chunk of the 20×20 synthetic grid (planes are indexed by
+ * local column, not global). */
+const localCol = (c: number) => (((c / 20) | 0) * CHUNK_COLS) + (c % 20);
+
+// ---------------------------------------------------------------- §11 round-trip
+
+describe("readChunkIntervals (§11 round-trip)", () => {
+  test("tier 0: the interface returns the oracle's intervals, bit-exact", () => {
+    const grid = tier0Grid(20, 20, (c) => (c % 7 === 0 ? 0 : 10));
+    const iv = readChunkIntervals(grid, 0, 0);
+    expect(iv.tier).toBe(0);
+    for (let c = 0; c < 400; c++) {
+      const [lo, hi] = gridColumnInterval(grid, c, 0);
+      expect([0, iv.planes[0]![localCol(c)]]).toEqual([lo, hi]);
+    }
+  });
+
+  test("tier 2: two live intervals per column read back exactly", () => {
+    const grid = createSimGrid(stockSpec(TOP), PITCH, 20, 20);
+    grid.tiers[0] = 2;
+    // A T-slot column: [0,4] and [6,10]; the rest stay solid.
+    for (let c = 0; c < 400; c++) {
+      if (c === col(7, 7)) {
+        setGridEndpointValue(grid, c, 0, 0);
+        setGridEndpointValue(grid, c, 1, 4);
+        setGridEndpointValue(grid, c, 2, 6);
+        setGridEndpointValue(grid, c, 3, 10);
+      } else {
+        setGridEndpointValue(grid, c, 0, 0);
+        setGridEndpointValue(grid, c, 1, TOP);
+      }
+    }
+    const iv = readChunkIntervals(grid, 0, 0);
+    expect(iv.tier).toBe(2);
+    expect(iv.depth).toBe(2);
+    const [lo0, hi0] = gridColumnInterval(grid, col(7, 7), 0);
+    const [lo1, hi1] = gridColumnInterval(grid, col(7, 7), 1);
+    expect([lo0, hi0]).toEqual([0, 4]);
+    expect([lo1, hi1]).toEqual([6, 10]);
+    expect(iv.planes[0]![localCol(col(7, 7))]).toBe(0);
+    expect(iv.planes[1]![localCol(col(7, 7))]).toBe(4);
+    expect(iv.planes[2]![localCol(col(7, 7))]).toBe(6);
+    expect(iv.planes[3]![localCol(col(7, 7))]).toBe(10);
+    // No further planes exist (depth 2 → 4 planes).
+    expect(iv.planes[4]).toBeUndefined();
+  });
+});
+
+// ---------------------------------------------------------------- synthetic verdicts
+
+// ---------------------------------------------------------------- tab spans
+// from the moves
+
+describe("scanTabRuns (tab spans from the moves)", () => {
+  test("finds the lifted run, excludes the lead-in ramp, trims one radius per end", () => {
+    // A tabbed pass on a circle of radius 56.35 (the container's
+    // offset contour), entry at −5°, one tab centred at −50° —
+    // the same move shape the real job emits.
+    const R = 56.35, r = 6.35, zBot = 0, thick = 1;
+    const pt = (deg: number): { x: number; y: number } => {
+      const a = (deg * Math.PI) / 180;
+      return { x: R * Math.cos(a), y: R * Math.sin(a) };
+    };
+    const arc = (fromDeg: number, toDeg: number, z: number): ToolpathMoveIn => {
+      const s = pt(fromDeg), e = pt(toDeg);
+      return { t: "arc", x: e.x, y: e.y, z, cw: true, i: -s.x, j: -s.y };
+    };
+    const moves: ToolpathMoveIn[] = [
+      { t: "rapid", ...pt(-5), z: 17 },
+      { t: "feed", ...pt(-5), z: 3 },
+      arc(-5, 0, 1.028), // lead-in ramp (before any zBot move)
+      arc(0, -5, 1), // ramp end at tab height — excluded by ordering
+      { t: "feed", ...pt(-5), z: 0 },
+      arc(-5, -41, 0), // cutting
+      { t: "feed", ...pt(-41), z: 1 },
+      arc(-41, -59, 1), // the tab span (extended: 18° = 17.7 mm)
+      { t: "feed", ...pt(-59), z: 0 },
+      arc(-59, -131, 0), // cutting
+      { t: "rapid", ...pt(-131), z: 17 },
+    ];
+    const runs = scanTabRuns(moves, zBot, thick, r);
+    expect(runs.length).toBe(1);
+    const run = runs[0]!;
+    expect(run.segs.length).toBe(1);
+    const seg = run.segs[0]!;
+    expect(seg.kind).toBe("arc");
+    // The run is the FULL lifted span (extended: 18° = 17.7 mm);
+    // the nominal span is the run trimmed by one radius per end.
+    expect(seg.len).toBeCloseTo(17.7, 1);
+    expect(seg.a0).toBeCloseTo((-41 * Math.PI) / 180, 2);
+    expect(seg.a1).toBeCloseTo((-59 * Math.PI) / 180, 2);
+    expect(run.nominalStart).toBeCloseTo(6.35, 2);
+    // The nominal span is the extended span minus one radius per
+    // end: 17.7 − 12.7 = 5.0 mm, centred on −50°.
+    expect(run.nominalLen).toBeCloseTo(5, 2);
+    const mid = pointAlongSegs(run.segs, run.nominalStart + run.nominalLen / 2);
+    expect(Math.atan2(mid.y, mid.x)).toBeCloseTo((-50 * Math.PI) / 180, 2);
+    // The contour position: the full-circle ramp (354.06) + the
+    // 36° cut (35.41) is the run's start; the nominal span starts
+    // one radius (6.35) later.
+    expect(run.contourStart).toBeCloseTo(354.06 + 35.41, 1);
+  });
+});
+
+describe("validateStock (synthetic)", () => {
+  test("skin under the part: FAIL stock_not_released, attachment > 0", () => {
+    const overlay = syntheticOverlay();
+    // Clean everywhere except the kerf ring, which keeps a
+    // 2 mm uncut skin — the B1 failure mode.
+    const grid = tier0Grid(20, 20, (c) => {
+      if (overlay.partAt[c]) return 10;
+      if (overlay.kerfAt[c]) return 2;
+      return TOP;
+    });
+    const v = validateStock(grid, overlay);
+    expect(v.verdict).toBe("fail");
+    expect(v.ok).toBe(false);
+    const p = v.parts[0]!;
+    expect(p.verdict).toBe("fail");
+    expect(p.error).toBe("stock_not_released");
+    expect(p.released).toBe(false);
+    expect(p.attachment_area_mm2).toBeGreaterThan(0);
+  });
+
+  test("clean cut with tabs: PASS, released", () => {
+    // Two tab columns in the kerf ring hold 1 mm; the rest of
+    // the ring is cut through.
+    const tabCols = [col(9, 4), col(10, 4)];
+    const overlay = syntheticOverlay({ tabs: [{ cols: tabCols, thicknessMm: 1 }] });
+    const grid = tier0Grid(20, 20, (c) => {
+      if (overlay.partAt[c]) return 10;
+      if (tabCols.includes(c)) return 1;
+      if (overlay.kerfAt[c]) return 0;
+      return TOP;
+    });
+    const v = validateStock(grid, overlay);
+    expect(v.verdict).toBe("pass");
+    expect(v.parts[0]!.released).toBe(true);
+    expect(v.parts[0]!.extra_volume_mm3).toBe(0);
+  });
+
+  test("pocket cut too deep: FAIL stock_oopsie with volume and depth", () => {
+    const overlay = syntheticOverlay({
+      pocket: { x0: 8, y0: 8, x1: 12, y1: 12, floorMm: 5 },
+    });
+    const grid = tier0Grid(20, 20, (c) => {
+      if (overlay.partAt[c]) {
+        // The pocket (4×4) is cut 0.5 mm too deep.
+        if (c % 20 >= 8 && c % 20 < 12 && ((c / 20) | 0) >= 8 && ((c / 20) | 0) < 12) return 4.5;
+        return 10;
+      }
+      if (overlay.kerfAt[c]) return 0;
+      return TOP;
+    });
+    const v = validateStock(grid, overlay);
+    expect(v.verdict).toBe("fail");
+    const p = v.parts[0]!;
+    expect(p.error).toBe("stock_oopsie");
+    expect(p.oopsie_volume_mm3).toBeCloseTo(16 * 0.5 * PITCH * PITCH, 6);
+    expect(p.oopsie_max_depth_mm).toBeCloseTo(0.5, 6);
+    expect(p.oopsie_worst_cluster).not.toBeNull();
+  });
+
+  test("solid cut clean through: FAIL stock_oopsie with the full depth", () => {
+    // Regression: the per-column loop used to `continue` on an
+    // empty sim, so a column cut to 0 never counted as oopsie
+    // even where the solid demands material. The machined
+    // window's profile band (cut to 0) was invisible for exactly
+    // this reason; only the tab columns (sim [[0,1]]) showed.
+    // A 2×2 block of interior footprint columns, cut to 0.
+    const overlay = syntheticOverlay();
+    const grid = tier0Grid(20, 20, (c) => {
+      const i = c % 20, j = (c / 20) | 0;
+      if (overlay.partAt[c]) {
+        if (i >= 9 && i < 11 && j >= 9 && j < 11) return 0;
+        return 10;
+      }
+      if (overlay.kerfAt[c]) return 0;
+      return TOP;
+    });
+    const v = validateStock(grid, overlay);
+    expect(v.verdict).toBe("fail");
+    const p = v.parts[0]!;
+    expect(p.error).toBe("stock_oopsie");
+    expect(p.oopsie_volume_mm3).toBeCloseTo(4 * 10 * PITCH * PITCH, 6);
+    expect(p.oopsie_max_depth_mm).toBeCloseTo(10, 6);
+  });
+
+  test("pocket with an island (rib): the island stays solid, PASS", () => {
+    // Regression: buildStockOverlay pushed one void per loop and
+    // solidIntervalsAt subtracted each independently (a union),
+    // so a rib inside a pocket was voided and its material read
+    // as extra — real_container_auto P01 failed stock_extra on
+    // 432.7 mm³ of rib. The void is even-odd over the layer's
+    // loops, so the island is solid. Pocket [8,12) × [8,12)
+    // floor 5, island [9,11) × [9,11): the sim cuts the pocket
+    // to 5 and leaves the island at 10.
+    const overlay = syntheticOverlay({
+      pocket: { x0: 8, y0: 8, x1: 12, y1: 12, floorMm: 5, island: { x0: 9, y0: 9, x1: 11, y1: 11 } },
+    });
+    const grid = tier0Grid(20, 20, (c) => {
+      const i = c % 20, j = (c / 20) | 0;
+      if (overlay.partAt[c]) {
+        if (i >= 9 && i < 11 && j >= 9 && j < 11) return 10; // island stays
+        if (i >= 8 && i < 12 && j >= 8 && j < 12) return 5; // pocket floor
+        return 10;
+      }
+      if (overlay.kerfAt[c]) return 0;
+      return TOP;
+    });
+    const v = validateStock(grid, overlay);
+    expect(v.verdict).toBe("pass");
+    const p = v.parts[0]!;
+    expect(p.oopsie_volume_mm3).toBe(0);
+    expect(p.extra_volume_mm3).toBe(0);
+  });
+
+  test("extra above the part: irregular → FAIL, uniform → EXPECTED-EXTRA", () => {
+    // Irregular: one footprint column stands 1 mm above the
+    // part top (allowance is 2 mm) → FAIL stock_extra_above.
+    const overlay = syntheticOverlay();
+    const irregular = tier0Grid(20, 20, (c) => {
+      if (c === col(7, 7)) return 11;
+      if (overlay.partAt[c]) return 10;
+      if (overlay.kerfAt[c]) return 0;
+      return TOP;
+    });
+    const vi = validateStock(irregular, overlay);
+    expect(vi.verdict).toBe("fail");
+    expect(vi.parts[0]!.error).toBe("stock_extra_above");
+
+    // Uniform: every footprint column stands at the stock top
+    // (2 mm above the 10 mm part, no facing op) → the facing
+    // allowance, EXPECTED-EXTRA, never silent.
+    const uniform = tier0Grid(20, 20, (c) => {
+      if (overlay.partAt[c]) return TOP;
+      if (overlay.kerfAt[c]) return 0;
+      return TOP;
+    });
+    const vu = validateStock(uniform, overlay);
+    expect(vu.verdict).toBe("expected_extra");
+    expect(vu.parts[0]!.verdict).toBe("expected_extra");
+    expect(vu.parts[0]!.facing_allowance_mm3).toBeCloseTo(100 * 2 * PITCH * PITCH, 6);
+  });
+
+  test("extra above after a facing op: FAIL stock_extra_above", () => {
+    const overlay = syntheticOverlay({ facing: true });
+    const grid = tier0Grid(20, 20, (c) => {
+      if (overlay.partAt[c]) return TOP;
+      if (overlay.kerfAt[c]) return 0;
+      return TOP;
+    });
+    const v = validateStock(grid, overlay);
+    expect(v.verdict).toBe("fail");
+    expect(v.parts[0]!.error).toBe("stock_extra_above");
+  });
+
+  test("tab cut through: FAIL stock_tab_destroyed", () => {
+    const tabCols = [col(9, 4), col(10, 4)];
+    const overlay = syntheticOverlay({ tabs: [{ cols: tabCols, thicknessMm: 1 }] });
+    const grid = tier0Grid(20, 20, (c) => {
+      if (overlay.partAt[c]) return 10;
+      if (overlay.kerfAt[c]) return 0; // tabs cut away too
+      return TOP;
+    });
+    const v = validateStock(grid, overlay);
+    expect(v.verdict).toBe("fail");
+    expect(v.parts[0]!.error).toBe("stock_tab_destroyed");
+    expect(v.parts[0]!.tab_destroyed).not.toBeNull();
+  });
+
+  test("boundary excuse: a 1-column oopsie ring at a void edge is excused", () => {
+    const overlay = syntheticOverlay({
+      pocket: { x0: 8, y0: 8, x1: 12, y1: 12, floorMm: 5 },
+    });
+    // The pocket (4×4) is cut 0.5 mm too deep, but ONLY on its
+    // boundary ring — the columns adjacent to the void edge
+    // (dexel quantization, the ring buildStockOverlay marks).
+    const ring = [
+      col(8, 8), col(9, 8), col(10, 8), col(11, 8),
+      col(8, 11), col(9, 11), col(10, 11), col(11, 11),
+      col(8, 9), col(8, 10), col(11, 9), col(11, 10),
+    ];
+    const grid = tier0Grid(20, 20, (c) => {
+      if (overlay.partAt[c]) {
+        // The pocket floor is 5 mm; the ring is cut 0.5 mm too
+        // deep, the interior is clean.
+        if (ring.includes(c)) return 4.5;
+        if (c % 20 >= 8 && c % 20 < 12 && ((c / 20) | 0) >= 8 && ((c / 20) | 0) < 12) return 5;
+        return 10;
+      }
+      if (overlay.kerfAt[c]) return 0;
+      return TOP;
+    });
+    // Without the excuse the ring fails.
+    const v0 = validateStock(grid, overlay);
+    expect(v0.verdict).toBe("fail");
+    expect(v0.parts[0]!.error).toBe("stock_oopsie");
+    // With the ring marked as boundary columns it passes.
+    for (const c of ring) overlay.edgeAt[c] = 1;
+    const v1 = validateStock(grid, overlay);
+    expect(v1.verdict).toBe("pass");
+  });
+
+  test("tier 2+ T-slot: PASS when both intervals match the solid", () => {
+    const grid = createSimGrid(stockSpec(TOP), PITCH, 20, 20);
+    grid.tiers[0] = 2;
+    // The whole part is a T-slot column pair: solid [0,4] and
+    // [6,10] (void [4,6]); the sim matches exactly.
+    const overlay = syntheticOverlay({
+      pocket: { x0: 5, y0: 5, x1: 15, y1: 15, floorMm: 4 },
+    });
+    // The pocket void as built is [floor, partTop] = [4,10] —
+    // for a T-slot the solid's upper interval must survive, so
+    // rebuild the void as the slot band [4,6] instead.
+    overlay.voids = [{
+      part: 0,
+      mask: rectMask(20, 20, 5, 5, 15, 15),
+      loMm: 4, hiMm: 6, layer: "tslot", skipped: false,
+    }];
+    for (let c = 0; c < 400; c++) {
+      if (overlay.partAt[c]) {
+        setGridEndpointValue(grid, c, 0, 0);
+        setGridEndpointValue(grid, c, 1, 4);
+        setGridEndpointValue(grid, c, 2, 6);
+        setGridEndpointValue(grid, c, 3, 10);
+      } else if (overlay.kerfAt[c]) {
+        setGridEndpointValue(grid, c, 0, 0);
+        setGridEndpointValue(grid, c, 1, 0);
+      } else {
+        setGridEndpointValue(grid, c, 0, 0);
+        setGridEndpointValue(grid, c, 1, TOP);
+      }
+    }
+    const v = validateStock(grid, overlay);
+    expect(v.verdict).toBe("pass");
+    expect(v.parts[0]!.released).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------- end-to-end (CPU oracle)
+
+const JOBS_DIR = "docs-v4/bench/runs/jobs";
+
+interface CpuSim {
+  jobDir: string;
+  prep: ReturnType<typeof prepareSim>;
+  grid: SimGrid;
+  loaded: ReturnType<typeof loadJobGeometry>;
+}
+
+/** Run the CPU oracle (slice manager, CPU engine) to the final
+ * interval grid — the same path sim_equiv.test.ts uses.
+ * The geometry bounds are passed to prepareSim (as production
+ * does — sim_verify.ts, sim_gpu_v2.ts): without them the grid
+ * origin defaults to (0,0), which silently cuts off any job
+ * with negative coordinates — machined is centred at the origin
+ * (x −60..60) and read oopsie 0 / stock_extra on the (0,0)
+ * grid instead of the true stock_oopsie 2845.3 mm³. */
+function runCpuSim(jobDir: string): CpuSim {
+  const loaded = loadJobGeometry(jobDir);
+  const job = loaded.job as Record<string, unknown>;
+  const prep = prepareSim(job, loaded.bounds);
+  const pp = runPrepass(prep);
+  const man = createSliceManager(prep, pp, createCpuSliceEngine(), { retainDeltaLog: false });
+  while (stepSlice(man) !== null) {}
+  return { jobDir, prep, grid: man.grid, loaded };
+}
+
+describe("validateStockJob (real jobs, CPU oracle)", () => {
+  test("container: no FAIL; P02 carries the 2 mm facing allowance", () => {
+    const { jobDir, prep, grid, loaded } = runCpuSim(`${JOBS_DIR}/container`);
+    const v = validateStockJob(jobDir, prep, grid, loaded);
+    expect(v).not.toBeNull();
+    console.log(`container validation: ${JSON.stringify(v, null, 1)}`);
+    for (const p of v!.parts) expect(p.verdict).not.toBe("fail");
+    const p02 = v!.parts.find((p) => p.part === "P02_P02");
+    expect(p02).toBeDefined();
+    expect(p02!.verdict).toBe("expected_extra");
+    expect(p02!.facing_allowance_mm3).toBeGreaterThan(0);
+    console.log(`container validation: ${v!.verdict} — ` + v!.parts.map((p) => `${p.part}: ${p.verdict}`).join(", "));
+  }, 600_000);
+
+  test("machined: FAIL stock_oopsie — the THROUGH_CUT window's centred toolpath gouges the part", () => {
+    // The THROUGH_CUT window (26×8 mm, a hole in the part) is
+    // cut by a toolpath centred on its outline (buildProfile:
+    // through-cuts use offset 0), so the EM6.35 disc straddles
+    // the outline and removes a 3.175 mm band of the part's
+    // solid around the window — pocket floors included — down
+    // to 0. That is a real generator defect (a hole's toolpath
+    // must be offset inward by the tool radius), not a
+    // validator false positive: the classifier emits the design
+    // outline (step_to_vcarve.py, no offset), and the solid
+    // demands the band. Measured 2026-11-29: oopsie 2845.3 mm³
+    // over 94,519 columns, max depth 14.00 mm. The facing
+    // allowance (1 mm, 6155.7 mm³) is still reported. The
+    // generator fix is a backlog item; this test pins the
+    // validator's detection of it.
+    const { jobDir, prep, grid, loaded } = runCpuSim(`${JOBS_DIR}/machined`);
+    const v = validateStockJob(jobDir, prep, grid, loaded);
+    expect(v).not.toBeNull();
+    expect(v!.verdict).toBe("fail");
+    const p = v!.parts[0]!;
+    expect(p.verdict).toBe("fail");
+    expect(p.error).toBe("stock_oopsie");
+    expect(p.oopsie_volume_mm3).toBeCloseTo(2845.3, 0);
+    expect(p.oopsie_max_depth_mm).toBeCloseTo(14, 6);
+    expect(p.facing_allowance_mm3).toBeGreaterThan(0);
+    console.log(`machined validation: ${v!.verdict} — ` + v!.parts.map((p) => `${p.part}: ${p.verdict} ${p.error ?? ""} oopsie ${p.oopsie_volume_mm3.toFixed(1)} mm3`).join(", "));
+  }, 600_000);
+
+  test("real_container_auto: no FAIL", () => {
+    const { jobDir, prep, grid, loaded } = runCpuSim(`${JOBS_DIR}/real_container_auto`);
+    const v = validateStockJob(jobDir, prep, grid, loaded);
+    expect(v).not.toBeNull();
+    for (const p of v!.parts) expect(p.verdict).not.toBe("fail");
+    console.log(`real_container_auto validation: ${v!.verdict} — ` + v!.parts.map((p) => `${p.part}: ${p.verdict}`).join(", "));
+  }, 600_000);
+
+  test("eight_parts: FAIL — the fixture carries real unmachinable features the validator catches", () => {
+    // Measured 2026-11-29 (CPU oracle). The eight_parts
+    // fixture is a stress job, not a clean job — the validator
+    // correctly finds real violations in it:
+    // - P04, P06: stock_oopsie — their THROUGH_CUT windows
+    //   are cut by a centred toolpath (see the machined test),
+    //   gouging the part around the window.
+    // - P01: stock_not_released — an L-shaped part with a sharp
+    //   90° inner corner at (46.35, 41.35); the EM6.35 disc
+    //   cannot reach the corner's shadow (4.31 mm from the
+    //   offset path vs 3.175 mm reach), so a fillet attaches
+    //   the part to the sheet (attachment 168 mm²). A round
+    //   tool cannot cut a sharp inner corner — the design needs
+    //   a fillet ≥ tool radius, or a smaller tool.
+    // - P03, P07, P08: stock_extra — small (~26–27 mm³) tall
+    //   residuals in the kerf/voids (max thickness 20–24 mm),
+    //   consistent with concave-corner / tool-reach residuals;
+    //   not yet individually diagnosed (open triage).
+    // - P02, P05: expected_extra (facing allowance only).
+    const { jobDir, prep, grid, loaded } = runCpuSim(`${JOBS_DIR}/eight_parts`);
+    const v = validateStockJob(jobDir, prep, grid, loaded);
+    expect(v).not.toBeNull();
+    expect(v!.verdict).toBe("fail");
+    const byPart = new Map(v!.parts.map((p) => [p.part, p]));
+    const expectFail = (name: string, error: string) => {
+      const p = byPart.get(name)!;
+      expect(p).toBeDefined();
+      expect(p.verdict).toBe("fail");
+      expect(p.error).toBe(error);
+    };
+    expectFail("P01_P01", "stock_not_released");
+    expectFail("P03_P03", "stock_extra");
+    expectFail("P04_P04", "stock_oopsie");
+    expectFail("P06_P06", "stock_oopsie");
+    expectFail("P07_P07", "stock_extra");
+    expectFail("P08_P08", "stock_extra");
+    expect(byPart.get("P04_P04")!.oopsie_volume_mm3).toBeCloseTo(2550.6, 0);
+    expect(byPart.get("P06_P06")!.oopsie_volume_mm3).toBeCloseTo(3157.5, 0);
+    expect(byPart.get("P02_P02")!.verdict).toBe("expected_extra");
+    expect(byPart.get("P05_P05")!.verdict).toBe("expected_extra");
+    console.log(`eight_parts validation: ${v!.verdict} — ` + v!.parts.map((p) => `${p.part}: ${p.verdict} ${p.error ?? ""}`).join(", "));
+  }, 900_000);
+
+  test("container, skinned by fault injection: FAIL stock_not_released", () => {
+    const { jobDir, prep, grid, loaded } = runCpuSim(`${JOBS_DIR}/container`);
+    const heights = new Map<string, number>();
+    const rawParts = (loaded.job as Record<string, unknown>)["parts"] as Record<string, unknown>[];
+    for (const p of rawParts) heights.set(p["name"] as string, p["height_mm"] as number);
+    const entries: ToolpathEntryIn[] = ((loaded.job as Record<string, unknown>)["toolpaths"] as { operations: Record<string, unknown>[] }).operations.map((o) => ({
+      layer: o["layer"] as string,
+      operation: o["operation"] as string,
+      tool_id: o["tool_id"] as string,
+      tabs: (o["tabs"] as ToolpathEntryIn["tabs"]) ?? null,
+      skipped: (o["skipped"] as ToolpathEntryIn["skipped"]) ?? [],
+      z_bottom_mm: typeof o["z_bottom_mm"] === "number" ? o["z_bottom_mm"] : undefined,
+      moves: Array.isArray(o["moves"]) ? (o["moves"] as ToolpathEntryIn["moves"]) : undefined,
+    }));
+    const toolRadiusById = new Map<string, number>();
+    for (const [id, t] of prep.tools) toolRadiusById.set(id, t.radiusMm);
+    const overlay = buildStockOverlay(loaded, heights, grid, entries, toolRadiusById);
+    // Fault injection (test-only): leave a 2 mm skin in every
+    // kerf column except the tab columns, which stay intact.
+    const skinned = cloneSimGrid(grid);
+    let skinnedCols = 0;
+    for (let c = 0; c < overlay.kerfAt.length; c++) {
+      if (!overlay.kerfAt[c] || overlay.tabAt[c]) continue;
+      setGridEndpointValue(skinned, c, 1, 2);
+      skinnedCols++;
+    }
+    expect(skinnedCols).toBeGreaterThan(0);
+    const v = validateStock(skinned, overlay);
+    console.log(`container skinned: ${JSON.stringify(v, null, 1)}`);
+    expect(v.verdict).toBe("fail");
+    expect(v.parts.some((p) => p.error === "stock_not_released")).toBe(true);
+    const failed = v.parts.find((p) => p.error === "stock_not_released")!;
+    expect(failed.released).toBe(false);
+    expect(failed.attachment_area_mm2).toBeGreaterThan(0);
+    console.log(`container skinned: ${v.verdict} — ${failed.part}: ${failed.error}, attachment ${failed.attachment_area_mm2} mm²`);
+  }, 600_000);
+});

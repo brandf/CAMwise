@@ -1,0 +1,1729 @@
+// execution/sim_validate.ts — F10: post-sim stock validation
+// (check B). The design lives in
+// `files/V3_SIM_VALIDATOR_DESIGN.md`; the interface contract in
+// `files/V4_SIM_SPEC.md` §11.
+//
+// Check A (`sim --verify`, sim_verify.ts) proves the toolpaths
+// execute the job's layers. Check B proves the finished stock
+// IS the part: it classifies every sim interval against the
+// part solid (the classifier's geometry, NOT the toolpaths) and
+// flood-fills from the part to test release. A wrong layer the
+// toolpaths execute faithfully passes A and fails B; that is
+// the independence (design §1, §6 — B is independent of the
+// LAYERS/toolpaths, not of the classifier).
+//
+// The five classes (design §2.3): Part (filled ∩ solid),
+// Oopsie (empty ∩ solid), Extra stock (filled outside the
+// solid), Tab (filled outside the solid, inside a tab zone),
+// Scrap (filled outside the solid, not connected to any part).
+// The flood fill (design §2.4) answers RELEASE: a filled path
+// from the part to the sheet that does not cross a tab. The
+// verdict ladder (design §2.5): PASS / EXPECTED-EXTRA / FAIL.
+// FAIL never posts.
+//
+// Split (spec §11): the spec names GPU classification + host
+// flood fill. This build does BOTH on the host, chunk-blocked
+// over readChunkIntervals (the §11 interface — it reads the
+// live slots and unallocated chunks as solid stock, never a
+// height). The host classifier is the reference the WGSL kernel
+// must match when it lands; the per-column classification is
+// independent, so the kernel is a mechanical port of
+// classifyColumn below. Follow-up, not this build.
+//
+// Two calibrations, stated so the next reader does not have to
+// re-derive them:
+//
+// (1) Facing allowance. The V4 library classifier does not yet
+// emit facing layers (the B16 facing emission lives in the V3
+// Python classifier, step_to_vcarve.py — a V4.4 port gap, filed
+// with this build). So a job whose stock is thicker than a part
+// carries uniform extra stock above that part's top — the
+// facing pass that has not been generated yet. That extra is
+// EXPECTED-EXTRA (reported with its volume, never silent), not
+// FAIL: it is binary per column (0 or exactly stockTop -
+// partTop, never partial) and it names the outstanding facing
+// work. A PARTIAL extra above (0 < extra < allowance, or extra
+// beyond the allowance), or extra above where a facing op
+// EXISTS, is FAIL (stock_extra_above) — the facing ran wrong or
+// something else cut the top unevenly.
+//
+// (2) Skipped loops. A loop the toolpath deliberately skipped
+// (recorded in toolpaths.skipped) still voids the solid — the
+// part design is the reference — but the extra stock it leaves
+// behind is EXPECTED-EXTRA (citing the skip), not FAIL: the
+// deviation is recorded, not silent.
+
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Job, ValidationSection, ValidationPartResult } from "../model/index.ts";
+import type { Loop, Pt, Seg } from "../geometry/index.ts";
+import { areaOf, loopPoints, norm, offsetLoop, segReverse, TAU } from "../geometry/index.ts";
+import type { JobLayerGeometry, LoadedJobGeometry } from "./geometry.ts";
+import type { PreparedSim } from "./sim.ts";
+import {
+  CHUNK_COLS, MAX_INTERVALS,
+  gridColumnInterval,
+  readChunkIntervals,
+  type ChunkIntervals, type SimGrid,
+} from "./sim_grid.ts";
+
+// ---------------------------------------------------------------- types
+
+/** One void in the overlay: a pocket / drill / bore layer's
+ * loops rasterized at the sim pitch, over its Z band. The
+ * solid at a column is [0, part height] minus the voids
+ * covering it. */
+export interface OverlayVoid {
+  mask: Uint8Array;
+  loMm: number;
+  hiMm: number;
+  layer: string;
+  part: number;
+  /** The toolpath skipped this loop — the extra it leaves is
+   * expected-extra (citing the skip), not a failure. */
+  skipped: boolean;
+}
+
+/** One part in the overlay: its solid is its footprint ×
+ * [0, heightMm], minus its voids. Bottom-aligned by the B16
+ * rule (part bottom at the stock bottom, z = 0). */
+export interface OverlayPart {
+  name: string;
+  heightMm: number;
+  /** A facing op exists for this part (the facing pass ran). */
+  facing: boolean;
+}
+
+/** One tab zone: the kerf columns at a declared tab position,
+ * where the sim must still hold material at the tab thickness.
+ * The zone is the kerf within one tool radius of the generator's
+ * contour (tabContour — the offset loop for a non-THROUGH_CUT
+ * profile) over the tab's nominal span — tight, so the
+ * min-height check is not polluted by cut-through kerf columns
+ * past the span ends. */
+export interface TabZone {
+  part: number;
+  loop: number;
+  sMm: number;
+  thicknessMm: number;
+  cxMm: number;
+  cyMm: number;
+  /** The zone's columns (global column indices). */
+  cols: number[];
+}
+
+/** The intended stock, rasterized at the sim pitch on the sim
+ * grid's frame (spec §11 Input 2). */
+export interface StockOverlay {
+  nx: number;
+  ny: number;
+  pitchMm: number;
+  x0: number;
+  y0: number;
+  topMm: number;
+  /** Per column: owning part index + 1, or 0 outside every
+   * footprint. */
+  partAt: Uint8Array;
+  parts: OverlayPart[];
+  voids: OverlayVoid[];
+  /** Kerf band: each part's footprint dilated EUCLIDEANLY by
+   * its profile tool's DIAMETER (the band the profile cut
+   * clears outside the outline — the toolpath is offset outward
+   * by one radius, so the disc reaches two radii past the
+   * outline), minus the footprints. The footprint-local
+   * extra-stock volume is measured here. A square dilation must
+   * not be used: it over-covers diagonally by up to (√2−1)·d,
+   * and the over-cover is uncut sheet the tool never reaches
+   * (see euclidBand). `kerfCoreAt` is the same band at 0.6×
+   * the diameter, strictly inside the true cut region, and only
+   * a full-height column inside the CORE counts as extra — the
+   * band's edge still carries a column of quantization (the
+   * disc's edge vs the column grid), and a full-height column
+   * there is uncut sheet at the tool's reach limit, not a missed
+   * cut. A partial column anywhere in the band is a genuine
+   * partial cut (nothing reaches the overhang to cut it
+   * partway). */
+  kerfAt: Uint8Array;
+  kerfCoreAt: Uint8Array;
+  /** Per column: the owning part index + 1 for kerf columns (the
+   * part whose band covers the column — first wins where two
+   * bands overlap), or 0 outside every band. The extra loop
+   * counts a kerf column only for its owning part: kerfAt is a
+   * union, and without this a band's extra would double-count
+   * (measured 2026-11-29: each part's extraVol was its own kerf
+   * residual PLUS the other part's — 0.207 + 0.759 = 0.966). */
+  kerfPartAt: Uint8Array;
+  kerfMm: number;
+  /** Boundary excuse: 1 = within one column of a solid
+   * boundary (a footprint edge or any void edge). Dexel
+   * quantization makes the rasterized solid and the sim's swept
+   * discs disagree by a column at every boundary, so the
+   * oopsie/extra/above accumulation skips these columns — and
+   * the accumulation actually excuses TWO columns (nearEdge in
+   * validateStock: the chord dip + the disc's edge + the grid
+   * alignment leave the grazing ring two columns wide in places).
+   * A real violation extends inward past the ring, so its
+   * interior still counts. The release fill and the tab check
+   * do NOT use it (the fill's attachment is the real signal;
+   * the tab check has its own core rule below). */
+  edgeAt: Uint8Array;
+  /** Tab-zone columns (1 = inside a tab zone). */
+  tabAt: Uint8Array;
+  /** Per column: the tab zone's id (its index in `tabs` + 1),
+   * or 0 outside every zone. The tab-integrity check takes the
+   * min over a zone's CORE columns (all four neighbours in the
+   * same zone) — the zone's boundary layer is dexel fuzz (the
+   * disc's edge) plus, on the s_mm fallback path, the end-cap
+   * bleed, so a boundary column at 0 must not false-fire a
+   * destroyed tab. A real cut through the tab reaches the core. */
+  zoneIdAt: Uint16Array;
+  tabs: TabZone[];
+}
+
+/** One post-processing entry (manifest.json's post_process) —
+ * the plan that can name extra stock above a part as expected
+ * (design §2.5). */
+export interface PostPlanEntry {
+  feature: string;
+  location: string;
+  method: string;
+}
+
+// ---------------------------------------------------------------- raster
+
+/** Column index range whose centres fall in [a, b] (the
+ * indicesInSpan convention from sim_verify.ts). */
+function colsInRange(origin: number, pitch: number, maxIndex: number, a: number, b: number): [number, number] {
+  const i0 = Math.ceil((a - origin) / pitch - 0.5 - 1e-9);
+  const i1 = Math.floor((b - origin) / pitch - 0.5 + 1e-9);
+  return [Math.max(0, i0), Math.min(maxIndex, i1)];
+}
+
+/** Even-odd scanline fill of closed polylines into a byte
+ * mask (1 = inside). A row's fill runs between sorted edge
+ * crossings of the row-centre line; the half-open straddle
+ * rule keeps shared vertices from double-counting. */
+export function fillMask(
+  polys: Pt[][],
+  nx: number, ny: number, x0: number, y0: number, pitch: number,
+): Uint8Array {
+  const mask = new Uint8Array(nx * ny);
+  const xs: number[] = [];
+  for (let j = 0; j < ny; j++) {
+    const y = y0 + (j + 0.5) * pitch;
+    xs.length = 0;
+    for (const poly of polys) {
+      const n = poly.length;
+      if (n < 3) continue;
+      for (let k = 0; k < n; k++) {
+        const p1 = poly[k]!;
+        const p2 = poly[(k + 1) % n]!;
+        if ((p1.y <= y && p2.y > y) || (p2.y <= y && p1.y > y)) {
+          xs.push(p1.x + (y - p1.y) * (p2.x - p1.x) / (p2.y - p1.y));
+        }
+      }
+    }
+    if (xs.length < 2) continue;
+    xs.sort((a, b) => a - b);
+    for (let k = 0; k + 1 < xs.length; k += 2) {
+      const [i0, i1] = colsInRange(x0, pitch, nx - 1, xs[k]!, xs[k + 1]!);
+      for (let i = i0; i <= i1; i++) mask[j * nx + i] = 1;
+    }
+  }
+  return mask;
+}
+
+/** Dilate a mask by rMm (separable span dilation: rows, then
+ * columns). Returns the dilated mask. */
+export function dilateMask(
+  mask: Uint8Array, nx: number, ny: number, pitch: number, rMm: number,
+): Uint8Array {
+  const r = Math.max(0, Math.ceil(rMm / pitch));
+  if (r === 0) return mask.slice();
+  // Vertical pass: for each column, dilate the runs by r rows.
+  const v = new Uint8Array(nx * ny);
+  for (let i = 0; i < nx; i++) {
+    let j = 0;
+    while (j < ny) {
+      if (!mask[j * nx + i]) { j++; continue; }
+      let j1 = j;
+      while (j1 + 1 < ny && mask[(j1 + 1) * nx + i]) j1++;
+      const lo = Math.max(0, j - r), hi = Math.min(ny - 1, j1 + r);
+      for (let k = lo; k <= hi; k++) v[k * nx + i] = 1;
+      j = j1 + 1;
+    }
+  }
+  // Horizontal pass: dilate each row's runs by r columns.
+  const out = new Uint8Array(nx * ny);
+  for (let j = 0; j < ny; j++) {
+    const base = j * nx;
+    let i = 0;
+    while (i < nx) {
+      if (!v[base + i]) { i++; continue; }
+      let i1 = i;
+      while (i1 + 1 < nx && v[base + i1 + 1]) i1++;
+      const lo = Math.max(0, i - r), hi = Math.min(nx - 1, i1 + r);
+      for (let k = lo; k <= hi; k++) out[base + k] = 1;
+      i = i1 + 1;
+    }
+  }
+  return out;
+}
+
+/** Mark both sides of a mask's boundary (within the given
+ * column range, already expanded by one column so the outside
+ * ring is included) into `edgeAt`. */
+function markMaskEdges(mask: Uint8Array, edgeAt: Uint8Array, nx: number, i0: number, i1: number, j0: number, j1: number): void {
+  for (let j = j0; j <= j1; j++) {
+    for (let i = i0; i <= i1; i++) {
+      const c = j * nx + i;
+      if (i < i1 && mask[c] !== mask[c + 1]) { edgeAt[c] = 1; edgeAt[c + 1] = 1; }
+      if (j < j1 && mask[c] !== mask[c + nx]) { edgeAt[c] = 1; edgeAt[c + nx] = 1; }
+    }
+  }
+}
+
+/** Euclidean dilation of an outline: the columns whose distance
+ * to the outline's polyline is <= dMm. `polys` are the outline's
+ * closed polylines (one per loop — never concatenated, or the
+ * wrap edge between two loops is a spurious segment). The
+ * distance is to the SEGMENTS, not the points, so a coarse
+ * sampling (5°) still places the band's edge within a column.
+ * Only columns in `candidate` are tested (the square band is a
+ * superset of the Euclidean band, so it is a valid candidate).
+ * The square dilation must NOT be used for the kerf band: it
+ * over-covers diagonally (to r + (√2−1)·d), and the over-cover
+ * is uncut sheet the tool never reaches — it false-fires the
+ * extra check and gives the release fill a path out (measured
+ * 2026-11-29: the container's square band reaches r≈68 while
+ * the tool reaches 62.7; the over-cover sits uncut at 12 mm). */
+function euclidBand(
+  polys: Pt[][],
+  dMm: number,
+  nx: number, ny: number, x0: number, y0: number, pitchMm: number,
+  candidate: Uint8Array,
+): Uint8Array {
+  const out = new Uint8Array(nx * ny);
+  const d2 = dMm * dMm;
+  for (const pts of polys) {
+    const n = pts.length;
+    if (n < 2) continue;
+    for (let k = 0; k < n; k++) {
+      const a = pts[k]!;
+      const b = pts[(k + 1) % n]!;
+      const [i0, i1] = colsInRange(x0, pitchMm, nx - 1, Math.min(a.x, b.x) - dMm, Math.max(a.x, b.x) + dMm);
+      const [j0, j1] = colsInRange(y0, pitchMm, ny - 1, Math.min(a.y, b.y) - dMm, Math.max(a.y, b.y) + dMm);
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const l2 = dx * dx + dy * dy;
+      for (let j = j0; j <= j1; j++) {
+        for (let i = i0; i <= i1; i++) {
+          const c = j * nx + i;
+          if (!candidate[c] || out[c]) continue;
+          const px = x0 + (i + 0.5) * pitchMm;
+          const py = y0 + (j + 0.5) * pitchMm;
+          let t = l2 > 0 ? ((px - a.x) * dx + (py - a.y) * dy) / l2 : 0;
+          t = Math.min(1, Math.max(0, t));
+          const qx = a.x + dx * t, qy = a.y + dy * t;
+          const dd = (px - qx) * (px - qx) + (py - qy) * (py - qy);
+          if (dd <= d2) out[c] = 1;
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/** Normalise a contour to CCW (toolpaths.ts's normaliseCCW). */
+function normaliseCCW(segs: Seg[]): Seg[] {
+  const pts = loopPoints({ segs });
+  if (areaOf(pts) < 0) return [...segs].reverse().map(segReverse);
+  return segs;
+}
+
+/** Reverse a closed contour's traversal (toolpaths.ts's
+ * reverseContour): segment order reverses and each segment
+ * flips. */
+function reverseContour(segs: Seg[]): Seg[] {
+  return [...segs].reverse().map(segReverse);
+}
+
+/** The contour the generator measured a tab's s_mm along
+ * (toolpaths.ts buildProfile, tab placement): the outline,
+ * normalised CCW, when the layer is a THROUGH_CUT; otherwise
+ * the outward offset loop by the tool radius, reversed. The
+ * offset loop's perimeter is what s_mm is measured on — for
+ * the container the offset perimeter is 354.06 mm against the
+ * outline's 314.06, so mapping s_mm onto the outline rotates
+ * the tabs by up to 40° and the zones miss the real tabs
+ * entirely (measured 2026-11-29: zones at 50.7°/152°/253°/355°
+ * against real tabs at 45°/135°/225°/315°). */
+function tabContour(loop: Loop, toolR: number, layerName: string): Seg[] {
+  if (/THROUGH_CUT/.test(layerName)) return normaliseCCW(loop.segs);
+  const off = offsetLoop(loop, toolR);
+  return off ? reverseContour(off) : loop.segs;
+}
+
+/** Arc-length walk of a closed sampled loop: returns the
+ * cumulative length at each point (pts[0] = 0) and the total. */
+function arcLengths(pts: Pt[]): { cum: number[]; total: number } {
+  const cum: number[] = [0];
+  let total = 0;
+  for (let k = 0; k < pts.length; k++) {
+    const p = pts[k]!;
+    const q = pts[(k + 1) % pts.length]!;
+    total += Math.hypot(q.x - p.x, q.y - p.y);
+    cum.push(total);
+  }
+  return { cum, total };
+}
+
+/** The loop point at arc position s (interpolated, wrapped). */
+function pointAtArc(pts: Pt[], cum: number[], total: number, s: number): Pt {
+  let t = ((s % total) + total) % total;
+  let k = 0;
+  while (k + 1 < cum.length - 1 && cum[k + 1]! < t) k++;
+  const p = pts[k % pts.length]!;
+  const q = pts[(k + 1) % pts.length]!;
+  const segLen = cum[k + 1]! - cum[k]!;
+  const f = segLen > 0 ? (t - cum[k]!) / segLen : 0;
+  return { x: p.x + (q.x - p.x) * f, y: p.y + (q.y - p.y) * f };
+}
+
+// ---------------------------------------------------------------- tab spans
+//
+// A tab zone is built from the tabbed operation's MOVES, not from
+// the declared s_mm positions (design §2.1's s_mm mapping is
+// inexact for circular profiles: the DXF CIRCLE has no start
+// angle, so the re-assembled loop starts at 0° while the
+// generator's contour starts at its entry point — measured 5°
+// off on the container). The moves are exact: the tabbed pass
+// lifts to zBot + thickness over each tab (a `feed` rise, an arc
+// or line at tab height, a `feed` drop), and the lifted span is
+// the tab's extended span (the generator extends each nominal
+// span by one tool radius per end — see extendTabSpans in
+// toolpaths.ts). Trimming one radius per end recovers the
+// nominal span; the zone is the columns within one radius of it,
+// with no end caps (a column past either end, beyond the end
+// tangent, is cut kerf, not tab).
+
+/** One segment of a lifted tab span (a line or a contour arc),
+ * with its arc length and its cumulative start position along
+ * the run. */
+interface TabSeg {
+  kind: "line" | "arc";
+  x1: number; y1: number; x2: number; y2: number;
+  cx: number; cy: number; r: number; a0: number; a1: number; ccw: boolean;
+  len: number;
+  start: number;
+}
+
+function tabSegLen(kind: "line" | "arc", x1: number, y1: number, x2: number, y2: number, cx: number, cy: number, r: number, a0: number, a1: number, ccw: boolean): number {
+  if (kind === "line") return Math.hypot(x2 - x1, y2 - y1);
+  const span = norm(ccw ? a1 - a0 : a0 - a1) || TAU;
+  return r * span;
+}
+
+function tabSegPoint(s: TabSeg, d: number): Pt {
+  if (s.kind === "line") {
+    const f = s.len > 0 ? Math.min(1, Math.max(0, d / s.len)) : 0;
+    return { x: s.x1 + (s.x2 - s.x1) * f, y: s.y1 + (s.y2 - s.y1) * f };
+  }
+  const a = s.ccw ? s.a0 + d / s.r : s.a0 - d / s.r;
+  return { x: s.cx + s.r * Math.cos(a), y: s.cy + s.r * Math.sin(a) };
+}
+
+function tabSegTangent(s: TabSeg, d: number): Pt {
+  if (s.kind === "line") {
+    const l = Math.hypot(s.x2 - s.x1, s.y2 - s.y1) || 1;
+    return { x: (s.x2 - s.x1) / l, y: (s.y2 - s.y1) / l };
+  }
+  const a = s.ccw ? s.a0 + d / s.r : s.a0 - d / s.r;
+  return s.ccw ? { x: -Math.sin(a), y: Math.cos(a) } : { x: Math.sin(a), y: -Math.cos(a) };
+}
+
+/** Distance from a point to a segment, with the arc position of
+ * the closest point (0..len) and whether it is the segment's
+ * start or end. */
+function tabSegDist(p: Pt, s: TabSeg): { dist: number; arc: number; atStart: boolean; atEnd: boolean } {
+  if (s.kind === "line") {
+    const dx = s.x2 - s.x1, dy = s.y2 - s.y1;
+    const l2 = dx * dx + dy * dy;
+    let t = l2 > 0 ? ((p.x - s.x1) * dx + (p.y - s.y1) * dy) / l2 : 0;
+    t = Math.min(1, Math.max(0, t));
+    const qx = s.x1 + dx * t, qy = s.y1 + dy * t;
+    return { dist: Math.hypot(p.x - qx, p.y - qy), arc: t * s.len, atStart: t === 0, atEnd: t === 1 };
+  }
+  const phi = Math.atan2(p.y - s.cy, p.x - s.cx);
+  const span = norm(s.ccw ? s.a1 - s.a0 : s.a0 - s.a1) || TAU;
+  const rel = norm(s.ccw ? phi - s.a0 : s.a0 - phi);
+  if (rel <= span) {
+    const d = Math.hypot(p.x - s.cx, p.y - s.cy);
+    return { dist: Math.abs(d - s.r), arc: s.r * rel, atStart: rel === 0, atEnd: rel === span };
+  }
+  // Outside the sweep: the nearer endpoint.
+  const d0 = Math.hypot(p.x - s.x1, p.y - s.y1);
+  const d1 = Math.hypot(p.x - s.x2, p.y - s.y2);
+  return d0 <= d1
+    ? { dist: d0, arc: 0, atStart: true, atEnd: false }
+    : { dist: d1, arc: s.len, atStart: false, atEnd: true };
+}
+
+/** Split a segment at arc distance d (0..len) into its head and
+ * tail (either may be null when d is at an end). */
+function tabSegSplit(s: TabSeg, d: number): [TabSeg | null, TabSeg | null] {
+  if (d <= 0) return [null, s];
+  if (d >= s.len) return [s, null];
+  if (s.kind === "line") {
+    const f = d / s.len;
+    const mx = s.x1 + (s.x2 - s.x1) * f, my = s.y1 + (s.y2 - s.y1) * f;
+    const head: TabSeg = { ...s, x2: mx, y2: my, len: d, start: s.start };
+    const tail: TabSeg = { ...s, x1: mx, y1: my, len: s.len - d, start: s.start + d };
+    return [head, tail];
+  }
+  const a = s.ccw ? s.a0 + d / s.r : s.a0 - d / s.r;
+  const mx = s.cx + s.r * Math.cos(a), my = s.cy + s.r * Math.sin(a);
+  const head: TabSeg = { ...s, x2: mx, y2: my, a1: a, len: d, start: s.start };
+  const tail: TabSeg = { ...s, x1: mx, y1: my, a0: a, len: s.len - d, start: s.start + d };
+  return [head, tail];
+}
+
+/** Trim `trimStart` from the front and `trimEnd` from the back
+ * of a segment list (by arc length); returns the surviving
+ * segments, or [] when the trim consumes the run. */
+function tabTrimSegs(segs: TabSeg[], trimStart: number, trimEnd: number): TabSeg[] {
+  // Copy: the split heads/tails are new objects, but unsplit
+  // segments would otherwise keep their (full-run) start
+  // positions while the recomputation below overwrites them.
+  let out = segs.map((s) => ({ ...s }));
+  let t = trimStart;
+  while (t > 0 && out.length) {
+    const first = out[0]!;
+    if (t >= first.len) { t -= first.len; out = out.slice(1); continue; }
+    const [, tail] = tabSegSplit(first, t);
+    out = tail ? [tail, ...out.slice(1)] : out.slice(1);
+    t = 0;
+  }
+  t = trimEnd;
+  while (t > 0 && out.length) {
+    const last = out[out.length - 1]!;
+    if (t >= last.len) { t -= last.len; out = out.slice(0, -1); continue; }
+    const [head] = tabSegSplit(last, last.len - t);
+    out = head ? [...out.slice(0, -1), head] : out.slice(0, -1);
+    t = 0;
+  }
+  // Recompute the cumulative starts.
+  let acc = 0;
+  for (const s of out) { s.start = acc; acc += s.len; }
+  return out;
+}
+
+/** One lifted run: the segments the tool traverses at tab
+ * height (the FULL run — the extended span), plus the run's arc
+ * position along the contour (measured from the contour's start
+ * — the entry — so the nominal span's midpoint reports an exact
+ * s_mm) and the nominal span's start/length within the run
+ * (the run trimmed by one tool radius per end). The ZONE is
+ * built from the full run: the remnant the lift leaves is the
+ * full swept span plus its ragged extensions (measured
+ * 2026-11-29: ~24 mm² per tab of (0,1] material outside the
+ * nominal span), and the zone must cover all of it or the fill
+ * escapes through the ragged edge. The nominal span (for the
+ * s_mm label and the zone's centre) is the trimmed span. */
+interface TabRun {
+  segs: TabSeg[];
+  contourStart: number;
+  nominalStart: number;
+  nominalLen: number;
+}
+
+/** Scan a tabbed operation's moves for its lifted runs: maximal
+ * runs at z == zBot + thickness occurring after the first move
+ * at z == zBot. The lead-in ramp (which ends at tab height
+ * before any cutting move) is excluded by the ordering rule.
+ * `contourLen` accumulates the contour length traversed so far
+ * (arcs + horizontal feeds only — vertical feeds and rapids are
+ * not on the contour). Returns the runs with their full segments
+ * (the zone is built from these) and the nominal span's start
+ * and length within each run (the run trimmed by one tool
+ * radius per end — see TabRun). */
+export function scanTabRuns(moves: ToolpathMoveIn[], zBot: number, thickness: number, toolR: number): TabRun[] {
+  const zTab = zBot + thickness;
+  const EPS = 0.01;
+  const runs: TabRun[] = [];
+  let pos: Pt | null = null;
+  let curZ = NaN;
+  let seenCutting = false;
+  let contourLen = 0;
+  let runSegs: TabSeg[] = [];
+  let runContourStart = 0;
+  const closeRun = () => {
+    if (!runSegs.length) return;
+    const total = runSegs.reduce((a, s) => a + s.len, 0);
+    if (total > 2 * toolR + 0.01) {
+      runs.push({
+        segs: runSegs,
+        contourStart: runContourStart,
+        nominalStart: toolR,
+        nominalLen: total - 2 * toolR,
+      });
+    }
+    runSegs = [];
+  };
+  for (const m of moves) {
+    if (m.x === undefined || m.y === undefined) continue;
+    const end: Pt = { x: m.x, y: m.y };
+    if (m.z !== undefined) curZ = m.z;
+    if (pos === null) { pos = end; continue; }
+    const start = pos;
+    const isArc = m.t === "arc" && m.i !== undefined && m.j !== undefined;
+    const horizontal = Math.hypot(end.x - start.x, end.y - start.y) > 1e-9;
+    // A rapid is never on the contour (approach / retract) — it
+    // must not enter the contour length or a run.
+    const onContour = m.t !== "rapid" && (isArc || horizontal);
+    const atTab = Math.abs(curZ - zTab) <= EPS;
+    const atBot = Math.abs(curZ - zBot) <= EPS;
+    if (atBot) seenCutting = true;
+    if (onContour) {
+      // A contour move: build its segment.
+      let seg: TabSeg;
+      if (isArc) {
+        const cx = start.x + m.i!, cy = start.y + m.j!;
+        const r = Math.hypot(m.i!, m.j!);
+        const a0 = Math.atan2(start.y - cy, start.x - cx);
+        const a1 = Math.atan2(end.y - cy, end.x - cx);
+        const ccw = !m.cw;
+        seg = { kind: "arc", x1: start.x, y1: start.y, x2: end.x, y2: end.y, cx, cy, r, a0, a1, ccw, len: 0, start: 0 };
+        seg.len = tabSegLen("arc", 0, 0, 0, 0, cx, cy, r, a0, a1, ccw);
+      } else {
+        seg = { kind: "line", x1: start.x, y1: start.y, x2: end.x, y2: end.y, cx: 0, cy: 0, r: 0, a0: 0, a1: 0, ccw: false, len: 0, start: 0 };
+        seg.len = tabSegLen("line", start.x, start.y, end.x, end.y, 0, 0, 0, 0, 0, false);
+      }
+      if (atTab && seenCutting) {
+        if (!runSegs.length) { runContourStart = contourLen; }
+        seg.start = runSegs.reduce((a, s) => a + s.len, 0);
+        runSegs.push(seg);
+      } else {
+        closeRun();
+      }
+      contourLen += seg.len;
+    } else {
+      // A rapid, a vertical feed, or a zero-length move: it ends
+      // any run.
+      closeRun();
+    }
+    pos = end;
+  }
+  closeRun();
+  return runs;
+}
+
+/** Point at arc distance d along a segment list. */
+export function pointAlongSegs(segs: TabSeg[], d: number): Pt {
+  let acc = 0;
+  for (const s of segs) {
+    if (d <= acc + s.len) return tabSegPoint(s, d - acc);
+    acc += s.len;
+  }
+  const last = segs[segs.length - 1]!;
+  return tabSegPoint(last, last.len);
+}
+
+/** Mark a tab zone from a segment list: the kerf columns within
+ * one tool radius of the span, excluding end caps — a column
+ * whose closest point is the span's start/end and which lies
+ * past the end tangent is cut kerf, not tab (the disc's end cap
+ * reaches one radius past the span into kerf the tool cut at
+ * zBot). Returns the zone's columns. When `markZoneId` is set
+ * the columns are also recorded in `zoneIdAt` (the integrity
+ * check's core test uses it); the blocking mask (`tabAt`) is
+ * always set. */
+function markSegZone(
+  segs: TabSeg[],
+  r: number,
+  nx: number, ny: number, x0: number, y0: number, pitchMm: number,
+  partAt: Uint8Array,
+  tabAt: Uint8Array,
+  zoneIdAt: Uint16Array,
+  zoneId: number,
+  markZoneId: boolean,
+): number[] {
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const s of segs) {
+    if (s.kind === "line") {
+      minX = Math.min(minX, s.x1, s.x2); maxX = Math.max(maxX, s.x1, s.x2);
+      minY = Math.min(minY, s.y1, s.y2); maxY = Math.max(maxY, s.y1, s.y2);
+    } else {
+      minX = Math.min(minX, s.cx - s.r); maxX = Math.max(maxX, s.cx + s.r);
+      minY = Math.min(minY, s.cy - s.r); maxY = Math.max(maxY, s.cy + s.r);
+    }
+  }
+  const first = segs[0]!;
+  const last = segs[segs.length - 1]!;
+  const startPt = tabSegPoint(first, 0);
+  const endPt = tabSegPoint(last, last.len);
+  const tanStart = tabSegTangent(first, 0);
+  const tanEnd = tabSegTangent(last, last.len);
+  const [i0, i1] = colsInRange(x0, pitchMm, nx - 1, minX - r, maxX + r);
+  const [j0, j1] = colsInRange(y0, pitchMm, ny - 1, minY - r, maxY + r);
+  const cols: number[] = [];
+  for (let j = j0; j <= j1; j++) {
+    for (let i = i0; i <= i1; i++) {
+      const col = j * nx + i;
+      if (partAt[col] || tabAt[col]) continue;
+      const p: Pt = { x: x0 + (i + 0.5) * pitchMm, y: y0 + (j + 0.5) * pitchMm };
+      let best = Infinity, bestAtStart = false, bestAtEnd = false, bestIdx = -1;
+      for (let k = 0; k < segs.length; k++) {
+        const d = tabSegDist(p, segs[k]!);
+        if (d.dist < best) { best = d.dist; bestAtStart = d.atStart; bestAtEnd = d.atEnd; bestIdx = k; }
+      }
+      if (best > r) continue;
+      if (bestIdx === 0 && bestAtStart && (p.x - startPt.x) * tanStart.x + (p.y - startPt.y) * tanStart.y < 0) continue;
+      if (bestIdx === segs.length - 1 && bestAtEnd && (p.x - endPt.x) * tanEnd.x + (p.y - endPt.y) * tanEnd.y > 0) continue;
+      tabAt[col] = 1;
+      if (markZoneId) zoneIdAt[col] = zoneId;
+      cols.push(col);
+    }
+  }
+  return cols;
+}
+
+/** The loop whose outline passes nearest a point (for the
+ * tab zone's loop label on multi-loop layers). */
+function nearestLoop(layer: JobLayerGeometry, pt: Pt): number {
+  let best = 0, bestD = Infinity;
+  layer.loops.forEach((loop, li) => {
+    for (const q of loopPoints(loop)) {
+      const d = (q.x - pt.x) * (q.x - pt.x) + (q.y - pt.y) * (q.y - pt.y);
+      if (d < bestD) { bestD = d; best = li; }
+    }
+  });
+  return best;
+}
+
+// ---------------------------------------------------------------- overlay
+
+/** One toolpath move (the subset the validator reads): rapids,
+ * feeds and arcs, each with its end XY and Z. Arc moves carry
+ * the centre offset (i, j) from the move's start point, and
+ * `cw` for a clockwise (G2) arc. */
+export interface ToolpathMoveIn {
+  t: string;
+  x?: number;
+  y?: number;
+  z?: number;
+  cw?: boolean;
+  i?: number;
+  j?: number;
+}
+
+export interface ToolpathEntryIn {
+  layer: string;
+  operation: string;
+  tool_id: string;
+  z_bottom_mm?: number;
+  tabs?: {
+    count: number;
+    length_mm: number;
+    thickness_mm: number;
+    positions: { loop: number; s_mm: number }[];
+  } | null;
+  skipped?: { loop: number; reason: string; detail: string }[];
+  moves?: ToolpathMoveIn[];
+}
+
+/** Build the intended stock (spec §11 Input 2) from the loaded
+ * job geometry: the part solid is each part's profile footprint
+ * × [0, height], minus its pocket/drill voids. The Z bands come
+ * from the loader (classifier output, bottom-aligned) — never
+ * from the toolpaths, which is the independence. */
+export function buildStockOverlay(
+  loaded: LoadedJobGeometry,
+  partHeights: Map<string, number>,
+  grid: { nx: number; ny: number; pitchMm: number; x0: number; y0: number; topMm: number },
+  entries: ToolpathEntryIn[],
+  toolRadiusById: Map<string, number>,
+): StockOverlay {
+  const { nx, ny, pitchMm, x0, y0, topMm } = grid;
+  const partNames: string[] = [];
+  const partIndex = new Map<string, number>();
+  for (const l of loaded.layers) {
+    const p = l.part ?? "__single__";
+    if (!partIndex.has(p)) {
+      partIndex.set(p, partNames.length);
+      partNames.push(p);
+    }
+  }
+  const parts: OverlayPart[] = partNames.map((name) => ({
+    name,
+    heightMm: partHeights.get(name) ?? 0,
+    facing: false,
+  }));
+  // A facing op exists for a part when a facing layer of that
+  // part has a facing toolpath entry.
+  const facingLayers = new Set(loaded.layers.filter((l) => l.operation === "facing").map((l) => l.layer));
+  for (const e of entries) {
+    if (e.operation === "facing" && facingLayers.has(e.layer)) {
+      const layer = loaded.layers.find((l) => l.layer === e.layer);
+      const p = layer?.part ?? "__single__";
+      const idx = partIndex.get(p);
+      if (idx !== undefined) parts[idx]!.facing = true;
+    }
+  }
+
+  const partAt = new Uint8Array(nx * ny);
+  const edgeAt = new Uint8Array(nx * ny);
+  const voids: OverlayVoid[] = [];
+  let kerfMm = 0;
+  const kerfDiamByPart: number[] = parts.map(() => 0);
+  // Profile masks, collected per part (the footprint is built
+  // after the loop, once holes are known — see below).
+  const profileMasks: { part: number; layer: string; mask: Uint8Array; toolR: number }[] = [];
+  const skippedByLayer = new Map<string, Set<number>>();
+  for (const e of entries) {
+    for (const s of e.skipped ?? []) {
+      if (!skippedByLayer.has(e.layer)) skippedByLayer.set(e.layer, new Set());
+      skippedByLayer.get(e.layer)!.add(s.loop);
+    }
+  }
+  for (const l of loaded.layers) {
+    const p = partIndex.get(l.part ?? "__single__")!;
+    const polys = l.loops.map((loop) => loopPoints(loop));
+    const mask = fillMask(polys, nx, ny, x0, y0, pitchMm);
+    if (l.operation === "profile") {
+      // Collect the mask; the footprint is built after the loop
+      // (a profile mask that is a subset of another profile mask
+      // of the same part is a through cutout — a hole, not solid).
+      const entry = entries.find((e) => e.layer === l.layer && e.operation === "profile");
+      const r = entry ? toolRadiusById.get(entry.tool_id) ?? 0 : 0;
+      profileMasks.push({ part: p, layer: l.layer, mask, toolR: r });
+    } else if (l.operation === "pocket" || l.operation === "drill" || l.operation === "bore" || l.operation === "finish") {
+      const skipped = skippedByLayer.get(l.layer) ?? new Set<number>();
+      // ONE void per layer, even-odd over ALL its loops. The old
+      // code pushed one void per loop and solidIntervalsAt
+      // subtracted each independently — a union, not even-odd —
+      // which voided islands: real_container_auto's POCKET_D1.50
+      // has three nested loops (Ø46 outer, Ø36, Ø30) and the
+      // rib annulus r∈[15,18] must stay solid, but the per-loop
+      // voids removed [8,9.5] over the whole Ø46 disc, so the
+      // rib read as 432.7 mm³ of extra. fillMask already does
+      // even-odd over the polygons it is given (the profile path
+      // uses it that way); the void path must too. `skipped` is
+      // per-layer now (any loop skipped marks the layer — a
+      // skipped loop in a multi-loop layer is rare, and the
+      // extra it leaves is still expected-extra, just at layer
+      // granularity).
+      const m = fillMask(polys, nx, ny, x0, y0, pitchMm);
+      voids.push({
+        mask: m,
+        loMm: l.z_bottom_mm,
+        hiMm: l.z_top_mm,
+        layer: l.layer,
+        part: p,
+        skipped: l.loops.some((_, li) => skipped.has(li)),
+      });
+      // The void's boundary ring is excused (see the edgeAt
+      // field doc) — scan the layer's bbox, expanded by one
+      // column so the outside ring is included. The even-odd
+      // mask's edges are the solid boundaries (outer outline
+      // plus island outlines), which is exactly what edgeAt
+      // must mark.
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (const pts of polys) {
+        for (const q of pts) {
+          minX = Math.min(minX, q.x); maxX = Math.max(maxX, q.x);
+          minY = Math.min(minY, q.y); maxY = Math.max(maxY, q.y);
+        }
+      }
+      const [vi0, vi1] = colsInRange(x0, pitchMm, nx - 1, minX - pitchMm, maxX + pitchMm);
+      const [vj0, vj1] = colsInRange(y0, pitchMm, ny - 1, minY - pitchMm, maxY + pitchMm);
+      markMaskEdges(m, edgeAt, nx, vi0, vi1, vj0, vj1);
+    }
+    // Facing layers carry no solid: they remove stock above the
+    // part top, which the solid already excludes.
+  }
+  // Holes: a profile mask that is a strict subset of another
+  // profile mask of the same part is a through cutout (a window),
+  // not solid (measured 2026-11-29 on machined: the 26x8 mm
+  // THROUGH_CUT window sits inside the PROFILE_THRU outline;
+  // unioning it into the footprint made the validator demand
+  // material the sim correctly cut away — a 938 mm3 oopsie).
+  // The footprint is the outer masks minus the holes; the kerf
+  // diameter comes from the outer profiles only (the kerf is the
+  // band the profile cut clears outside the outline — the
+  // toolpath is offset outward by one radius, so the disc reaches
+  // two radii past the outline; per part, a small tool's kerf
+  // must not be widened by another part's big tool).
+  const holeLayers = new Set<string>();
+  for (let a = 0; a < profileMasks.length; a++) {
+    for (let b = 0; b < profileMasks.length; b++) {
+      if (a === b) continue;
+      const A = profileMasks[a]!, B = profileMasks[b]!;
+      if (A.part !== B.part) continue;
+      let aOnly = false;
+      for (let c = 0; c < A.mask.length; c++) {
+        if (A.mask[c] && !B.mask[c]) { aOnly = true; break; }
+      }
+      if (aOnly) continue;
+      let bOnly = false;
+      for (let c = 0; c < B.mask.length; c++) {
+        if (B.mask[c] && !A.mask[c]) { bOnly = true; break; }
+      }
+      if (bOnly) holeLayers.add(A.layer);
+    }
+  }
+  for (const pm of profileMasks) {
+    if (holeLayers.has(pm.layer)) continue;
+    for (let c = 0; c < pm.mask.length; c++) if (pm.mask[c]) partAt[c] = pm.part + 1;
+    // The kerf diameter, from the outer profiles only.
+    if (pm.toolR > 0) {
+      kerfMm = Math.max(kerfMm, 2 * pm.toolR);
+      kerfDiamByPart[pm.part] = Math.max(kerfDiamByPart[pm.part]!, 2 * pm.toolR);
+    }
+  }
+  for (const pm of profileMasks) {
+    if (!holeLayers.has(pm.layer)) continue;
+    for (let c = 0; c < pm.mask.length; c++) {
+      if (pm.mask[c] && partAt[c] === pm.part + 1) partAt[c] = 0;
+    }
+  }
+  // The footprint boundary ring is excused (see the edgeAt
+  // field doc): mark both sides of every partAt change
+  // (including a boundary between two parts).
+  markMaskEdges(partAt, edgeAt, nx, 0, nx - 1, 0, ny - 1);
+  // Kerf band + core band, per part (see the StockOverlay
+  // field docs): the EUCLIDEAN band at the profile diameter —
+  // the true cut region — and the core at 0.6× the diameter,
+  // strictly inside it. The square dilation is only the
+  // candidate (a superset); see euclidBand for why it must not
+  // be the band itself.
+  const kerfAt = new Uint8Array(nx * ny);
+  const kerfCoreAt = new Uint8Array(nx * ny);
+  const kerfPartAt = new Uint8Array(nx * ny);
+  for (let p = 0; p < parts.length; p++) {
+    const d = kerfDiamByPart[p] ?? 0;
+    if (d <= 0) continue;
+    // This part's OUTER profile outline, as sampled polylines
+    // (one per loop). Hole layers are excluded: the kerf is the
+    // band outside the outer profile, and a hole's outline would
+    // mark the part's own material as kerf.
+    const polys: Pt[][] = [];
+    for (const l of loaded.layers) {
+      if (l.operation !== "profile") continue;
+      if (holeLayers.has(l.layer)) continue;
+      if ((partIndex.get(l.part ?? "__single__") ?? -1) !== p) continue;
+      for (const loop of l.loops) polys.push(loopPoints(loop));
+    }
+    if (!polys.length) continue;
+    const partMask = new Uint8Array(nx * ny);
+    for (let c = 0; c < partAt.length; c++) if (partAt[c] === p + 1) partMask[c] = 1;
+    const sqBand = dilateMask(partMask, nx, ny, pitchMm, d);
+    const band = euclidBand(polys, d, nx, ny, x0, y0, pitchMm, sqBand);
+    const core = euclidBand(polys, 0.6 * d, nx, ny, x0, y0, pitchMm, band);
+    for (let c = 0; c < partAt.length; c++) {
+      if (partAt[c]) continue;
+      if (band[c]) {
+        kerfAt[c] = 1;
+        if (!kerfPartAt[c]) kerfPartAt[c] = p + 1;
+      }
+      if (core[c]) kerfCoreAt[c] = 1;
+    }
+  }
+
+  // Tab zones (design §2.1, §2.4): built from the tabbed
+  // operation's MOVES (the lifted runs at tab height — see the
+  // tab-spans section above). The declared s_mm positions are
+  // the fallback for jobs without moves (inexact for circular
+  // profiles: the DXF CIRCLE start-point loss — the moves path
+  // is exact). Zones block the flood fill and carry the
+  // tab-integrity check.
+  const tabAt = new Uint8Array(nx * ny);
+  const zoneIdAt = new Uint16Array(nx * ny);
+  const tabs: TabZone[] = [];
+  for (const e of entries) {
+    if (e.operation !== "profile" || !e.tabs) continue;
+    const layer = loaded.layers.find((l) => l.layer === e.layer);
+    if (!layer) continue;
+    const p = partIndex.get(layer.part ?? "__single__") ?? 0;
+    const r = toolRadiusById.get(e.tool_id) ?? 0;
+    if (r <= 0) continue;
+    const thickness = e.tabs.thickness_mm;
+    const zBot = e.z_bottom_mm ?? 0;
+    // The contour is per loop; cache its sampled points (the
+    // fallback's frame, and the moves path's s_mm modulo).
+    const contourPts = new Map<number, { pts: Pt[]; cum: number[]; total: number }>();
+    const contourFor = (loopIndex: number): { pts: Pt[]; cum: number[]; total: number } | null => {
+      const hit = contourPts.get(loopIndex);
+      if (hit) return hit;
+      const loop = layer.loops[loopIndex];
+      if (!loop) return null;
+      const pts = loopPoints({ segs: tabContour(loop, r, layer.layer) });
+      if (pts.length < 3) return null;
+      const { cum, total } = arcLengths(pts);
+      if (total <= 0) return null;
+      const v = { pts, cum, total };
+      contourPts.set(loopIndex, v);
+      return v;
+    };
+    // Primary: the moves' lifted runs.
+    const runs = e.moves?.length ? scanTabRuns(e.moves, zBot, thickness, r) : [];
+    if (runs.length) {
+      let made = 0;
+      for (const run of runs) {
+        const zoneId = tabs.length + 1;
+        // The zone's COLS (the integrity check's min) are the
+        // NOMINAL span: the full run's extensions are mostly cut
+        // to 0 (the zBot discs cut them), so a min over the full
+        // run's core false-fires a destroyed tab. The BLOCKING
+        // mask (tabAt) is the FULL run: the remnant's ragged
+        // extensions (~24 mm² per tab, measured 2026-11-29) lie
+        // outside the nominal span, and the fill must not escape
+        // through them. The two markings share the zone id; only
+        // the nominal marking records zoneIdAt (the core test).
+        const nominalSegs = tabTrimSegs(run.segs, r, r);
+        if (!nominalSegs.length) continue;
+        const cols = markSegZone(nominalSegs, r, nx, ny, x0, y0, pitchMm, partAt, tabAt, zoneIdAt, zoneId, true);
+        markSegZone(run.segs, r, nx, ny, x0, y0, pitchMm, partAt, tabAt, zoneIdAt, zoneId, false);
+        if (!cols.length) continue;
+        const midPt = pointAlongSegs(run.segs, run.nominalStart + run.nominalLen / 2);
+        const loop = nearestLoop(layer, midPt);
+        // s_mm is the nominal span midpoint's arc position along
+        // the generator's contour, modulo its perimeter (the
+        // tabbed pass traverses the contour twice — once in the
+        // helical lead-in ramp, once in the cut — so the raw
+        // contour position runs past one perimeter).
+        const c = contourFor(loop);
+        const sMm = c
+          ? (((run.contourStart + run.nominalStart + run.nominalLen / 2) % c.total) + c.total) % c.total
+          : run.contourStart + run.nominalStart + run.nominalLen / 2;
+        tabs.push({
+          part: p,
+          loop,
+          sMm,
+          thicknessMm: thickness,
+          cxMm: midPt.x,
+          cyMm: midPt.y,
+          cols,
+        });
+        made++;
+      }
+      if (made > 0) continue;
+    }
+    // Fallback: the declared s_mm positions on the generator's
+    // contour (tabContour).
+    for (const pos of e.tabs.positions) {
+      const c = contourFor(pos.loop);
+      if (!c) continue;
+      const { pts, cum, total } = c;
+      const centre = pointAtArc(pts, cum, total, pos.s_mm);
+      const half = e.tabs.length_mm / 2;
+      // Sampled points whose arc position falls in the nominal
+      // span [s - L/2, s + L/2] (wrapped); a disc of radius R
+      // around each marks the zone — the discs reach exactly the
+      // extended span the tool holds at tab height.
+      const inSpan = (s: number): boolean => {
+        const t = ((s % total) + total) % total;
+        const a = (((pos.s_mm - half) % total) + total) % total;
+        const b = (((pos.s_mm + half) % total) + total) % total;
+        return a <= b ? t >= a && t <= b : t >= a || t <= b;
+      };
+      const zoneId = tabs.length + 1;
+      const cols: number[] = [];
+      for (let k = 0; k < pts.length; k++) {
+        if (!inSpan(cum[k]!)) continue;
+        const px = pts[k]!.x;
+        const py = pts[k]!.y;
+        const [i0, i1] = colsInRange(x0, pitchMm, nx - 1, px - r, px + r);
+        const [j0, j1] = colsInRange(y0, pitchMm, ny - 1, py - r, py + r);
+        for (let j = j0; j <= j1; j++) {
+          for (let i = i0; i <= i1; i++) {
+            const cx = x0 + (i + 0.5) * pitchMm;
+            const cy = y0 + (j + 0.5) * pitchMm;
+            if ((cx - px) * (cx - px) + (cy - py) * (cy - py) > r * r) continue;
+            const col = j * nx + i;
+            if (partAt[col]) continue; // kerf side only
+            if (!tabAt[col]) {
+              tabAt[col] = 1;
+              zoneIdAt[col] = zoneId;
+              cols.push(col);
+            }
+          }
+        }
+      }
+      tabs.push({
+        part: p,
+        loop: pos.loop,
+        sMm: pos.s_mm,
+        thicknessMm: e.tabs.thickness_mm,
+        cxMm: centre.x,
+        cyMm: centre.y,
+        cols,
+      });
+    }
+  }
+  // Dilate the blocking mask by one column: the zones' own edges
+  // carry a column of quantization (the disc's edge vs the column
+  // grid — a zone-boundary column at the tab's span edge can fall
+  // outside the zone by f32 noise while still filled, and the
+  // fill escapes through it). The dilation is kerf-only (never
+  // into a footprint, where it would hide a real extra), and it
+  // does not touch the zones' cols or zoneIdAt — the integrity
+  // min still runs over the nominal zones.
+  {
+    const dilated = dilateMask(tabAt, nx, ny, pitchMm, pitchMm);
+    for (let c = 0; c < tabAt.length; c++) tabAt[c] = partAt[c] ? 0 : dilated[c];
+  }
+  return { nx, ny, pitchMm, x0, y0, topMm, partAt, edgeAt, parts, voids, kerfAt, kerfCoreAt, kerfPartAt, kerfMm, tabAt, zoneIdAt, tabs };
+}
+
+// ---------------------------------------------------------------- classify
+
+/** Subtract [lo, hi] from a sorted interval list (in place,
+ * returns the surviving intervals). */
+function subtractInterval(list: [number, number][], lo: number, hi: number): [number, number][] {
+  const out: [number, number][] = [];
+  for (const [a, b] of list) {
+    if (hi <= a || lo >= b) { out.push([a, b]); continue; }
+    if (lo > a) out.push([a, lo]);
+    if (hi < b) out.push([hi, b]);
+  }
+  return out;
+}
+
+/** The solid's intervals at a column: [0, height] minus the
+ * voids covering it. */
+function solidIntervalsAt(
+  overlay: StockOverlay,
+  voidsByPart: OverlayVoid[][],
+  part: number,
+  col: number,
+): [number, number][] {
+  const H = overlay.parts[part]!.heightMm;
+  let list: [number, number][] = H > 0 ? [[0, H]] : [];
+  for (const v of voidsByPart[part] ?? []) {
+    if (!v.mask[col]) continue;
+    list = subtractInterval(list, v.loMm, v.hiMm);
+    if (!list.length) break;
+  }
+  return list;
+}
+
+/** Live sim intervals at a column, read from a chunk's SoA
+ * planes (the §11 interface — never a height). Empty slots
+ * (lo > hi) are skipped. An unallocated chunk is solid stock. */
+function simIntervalsAt(iv: ChunkIntervals, topMm: number, localCol: number): [number, number][] {
+  const out: [number, number][] = [];
+  if (!iv.allocated) {
+    out.push([0, topMm]);
+    return out;
+  }
+  if (iv.tier === 0) {
+    const hi = iv.planes[0]![localCol]!;
+    if (hi > 0) out.push([0, hi]);
+    return out;
+  }
+  for (let s = 0; s < iv.depth; s++) {
+    const lo = iv.planes[2 * s]![localCol]!;
+    const hi = iv.planes[2 * s + 1]![localCol]!;
+    if (lo <= hi && hi > lo) out.push([lo, hi]);
+  }
+  return out;
+}
+
+/** Overlap length of two intervals (0 when disjoint). */
+function overlapLen(a: [number, number], b: [number, number]): number {
+  return Math.max(0, Math.min(a[1], b[1]) - Math.max(a[0], b[0]));
+}
+
+/** Whether two columns' filled intervals overlap in Z (the
+ * flood-fill connectivity test, design §2.4). The union spans
+ * decide disjointness exactly; the per-interval check runs
+ * only when either column holds more than one interval. */
+function columnsConnected(
+  a: [number, number][], b: [number, number][],
+): boolean {
+  if (!a.length || !b.length) return false;
+  let aLo = Infinity, aHi = -Infinity, bLo = Infinity, bHi = -Infinity;
+  for (const [lo, hi] of a) { aLo = Math.min(aLo, lo); aHi = Math.max(aHi, hi); }
+  for (const [lo, hi] of b) { bLo = Math.min(bLo, lo); bHi = Math.max(bHi, hi); }
+  if (Math.max(aLo, bLo) >= Math.min(aHi, bHi)) return false;
+  if (a.length === 1 && b.length === 1) return true;
+  for (const ia of a) for (const ib of b) if (overlapLen(ia, ib) > 0) return true;
+  return false;
+}
+
+// ---------------------------------------------------------------- validate
+
+/** Whether a post-plan entry names facing / router-table work
+ * for a part (design §2.5): the method must say so, and the
+ * feature/location must name the part (or name no part at
+ * all — a sheet-level facing step). */
+export function postPlanNamesFacing(partName: string, postPlan: PostPlanEntry[]): boolean {
+  const label = partName.split("__")[0] ?? partName;
+  for (const e of postPlan) {
+    if (!/facing|router.?table/i.test(e.method)) continue;
+    const text = `${e.feature} ${e.location}`;
+    if (/P\d+/i.test(text)) {
+      if (text.includes(partName) || text.includes(label)) return true;
+      continue;
+    }
+    return true;
+  }
+  return false;
+}
+
+/** The per-column classification + flood fill + verdicts
+ * (design §2.3–§2.5). Runs on all tiers through
+ * readChunkIntervals; unallocated chunks read as solid stock. */
+export function validateStock(
+  grid: SimGrid,
+  overlay: StockOverlay,
+  opts: { postPlan?: PostPlanEntry[]; toleranceMm?: number } = {},
+): ValidationSection {
+  const { nx, ny, pitchMm, topMm } = overlay;
+  const n = nx * ny;
+  const tol = opts.toleranceMm ?? (pitchMm + 0.05);
+  const postPlan = opts.postPlan ?? [];
+  const colArea = pitchMm * pitchMm;
+  // Two columns of dexel quantization at every solid boundary:
+  // the rasterized outline's chord dip + the disc's edge + the
+  // grid alignment leave the grazing ring two columns wide in
+  // places (measured 2026-11-29: six full-height kerf columns at
+  // r=49.99, two columns from the footprint's rasterized edge,
+  // at the tabs' angles). The oopsie/extra/above accumulation
+  // excuses a column within two columns of a boundary; a real
+  // violation extends inward past the ring, so its interior
+  // still counts. (The escape rule uses edgeAt directly with its
+  // own neighbour test — the same two-column exclusion.)
+  const nearEdge = (col: number): boolean => {
+    if (overlay.edgeAt[col]) return true;
+    const i = col % nx, j = (col / nx) | 0;
+    if (i > 0 && overlay.edgeAt[col - 1]) return true;
+    if (i + 1 < nx && overlay.edgeAt[col + 1]) return true;
+    if (j > 0 && overlay.edgeAt[col - nx]) return true;
+    if (j + 1 < ny && overlay.edgeAt[col + nx]) return true;
+    return false;
+  };
+  const voidsByPart: OverlayVoid[][] = overlay.parts.map(() => []);
+  for (const v of overlay.voids) voidsByPart[v.part]!.push(v);
+
+  // Per-column classification (chunk-blocked, over the §11
+  // interface — one readChunkIntervals per chunk, then direct
+  // SoA plane reads per column).
+  const intervalCount = new Uint8Array(n);
+  const fillLo = new Float32Array(n);
+  const fillHi = new Float32Array(n);
+  const oopsieLen = new Float32Array(n);
+  const oopsieRun = new Float32Array(n);
+  const extraLen = new Float32Array(n);
+  const simTop = new Float32Array(n);
+  fillLo.fill(topMm);
+  for (let cy = 0; cy < grid.chunksY; cy++) {
+    for (let cx = 0; cx < grid.chunksX; cx++) {
+      const iv = readChunkIntervals(grid, cx, cy);
+      for (let lc = 0; lc < CHUNK_COLS * CHUNK_COLS; lc++) {
+        const i = cx * CHUNK_COLS + (lc % CHUNK_COLS);
+        const j = cy * CHUNK_COLS + ((lc / CHUNK_COLS) | 0);
+        if (i >= nx || j >= ny) continue;
+        const col = j * nx + i;
+        const sim = simIntervalsAt(iv, topMm, lc);
+        intervalCount[col] = sim.length;
+        const part = overlay.partAt[col];
+        const solid = part ? solidIntervalsAt(overlay, voidsByPart, part - 1, col) : [];
+        // An empty sim covers nothing. A column with no solid
+        // (sheet, or a hole) needs nothing — skip it. But a
+        // footprint column whose solid is entirely gone is the
+        // worst oopsie, not a column to skip: the old
+        // `if (!sim.length) continue` hid exactly that (the
+        // machined window's profile band, cut to 0, never
+        // counted — only the tab columns, sim [[0,1]], showed).
+        // fillLo/fillHi/simTop keep their empty defaults
+        // (fillLo topMm, fillHi 0, simTop 0) for an empty sim —
+        // the flood fill reads them as an empty interval, and
+        // the tab check reads a cut-through tab as destroyed.
+        if (sim.length) {
+          let lo = Infinity, hi = -Infinity;
+          for (const [a, b] of sim) { lo = Math.min(lo, a); hi = Math.max(hi, b); }
+          fillLo[col] = lo;
+          fillHi[col] = hi;
+          simTop[col] = hi;
+        } else if (!solid.length) {
+          continue;
+        }
+        // Oopsie: solid length no sim interval covers, in runs
+        // ≥ tol (sub-tol slivers are dexel quantization).
+        let uncovered = 0;
+        let maxRun = 0;
+        for (const s of solid) {
+          let covered = 0;
+          const runs: [number, number][] = [[s[0], s[1]]];
+          for (const m of sim) {
+            for (let r = 0; r < runs.length; r++) {
+              const [a, b] = runs[r]!;
+              const ov = overlapLen([a, b], m);
+              if (ov <= 0) continue;
+              covered += ov;
+              const next: [number, number][] = [];
+              if (m[0] > a) next.push([a, m[0]]);
+              if (m[1] < b) next.push([m[1], b]);
+              runs.splice(r, 1, ...next);
+              r += next.length - 1;
+            }
+          }
+          uncovered += (s[1] - s[0]) - covered;
+          for (const [a, b] of runs) if (b - a >= tol) maxRun = Math.max(maxRun, b - a);
+        }
+        // Extra: sim length outside the solid, in portions ≥ tol.
+        // Tab columns' extra is tab material, not extra stock —
+        // it is dropped here (it was never read anywhere; the
+        // per-column tab array it used to feed is deleted).
+        let extra = 0;
+        const isTab = overlay.tabAt[col] === 1;
+        for (const m of sim) {
+          let outside = m[1] - m[0];
+          for (const s of solid) outside -= overlapLen(m, s);
+          if (outside >= tol && !isTab) extra += outside;
+        }
+        oopsieLen[col] = uncovered >= tol ? uncovered : 0;
+        oopsieRun[col] = maxRun;
+        extraLen[col] = extra;
+        // Boundary excuse: a column within two columns of a
+        // solid boundary is dexel quantization (see the nearEdge
+        // note above) — it contributes no oopsie or extra. Only
+        // when there is something to excuse, and only where the
+        // extra loop will look: sheet columns outside the kerf
+        // carry a full-height extraLen the extra loop ignores,
+        // so excusing them would burn the whole grid for nothing.
+        if ((oopsieLen[col] > 0 || extraLen[col] > 0) && (part || overlay.kerfAt[col]) && nearEdge(col)) {
+          oopsieLen[col] = 0;
+          oopsieRun[col] = 0;
+          extraLen[col] = 0;
+        }
+      }
+    }
+  }
+
+  // Flood fill (design §2.4): from each part's filled boundary
+  // columns through filled, non-tab columns with Z-overlap,
+  // never into another part's solid. Reaching a non-tab column
+  // outside every footprint means the part is not released.
+  const visited = new Uint8Array(n);
+  const stack = new Int32Array(n);
+  const isBoundary = (col: number, p: number): boolean => {
+    const i = col % nx, j = (col / nx) | 0;
+    if (i > 0 && overlay.partAt[col - 1] !== p + 1) return true;
+    if (i + 1 < nx && overlay.partAt[col + 1] !== p + 1) return true;
+    if (j > 0 && overlay.partAt[col - nx] !== p + 1) return true;
+    if (j + 1 < ny && overlay.partAt[col + nx] !== p + 1) return true;
+    return false;
+  };
+  const columnSim = (col: number): [number, number][] => {
+    const out: [number, number][] = [];
+    for (let s = 0; s < MAX_INTERVALS; s++) {
+      const [lo, hi] = gridColumnInterval(grid, col, s);
+      if (lo <= hi && hi > lo) out.push([lo, hi]);
+    }
+    return out;
+  };
+  /** Z-overlap connectivity between two columns: the union
+   * spans decide it exactly when both hold at most one
+   * interval (the common case); the per-interval lists run
+   * only for multi-interval (Tier 2+) columns. */
+  const columnsOverlap = (c: number, d: number): boolean => {
+    if (intervalCount[c]! <= 1 && intervalCount[d]! <= 1) {
+      return overlapLen([fillLo[c]!, fillHi[c]!], [fillLo[d]!, fillHi[d]!]) > 0;
+    }
+    return columnsConnected(columnSim(c), columnSim(d));
+  };
+
+  const partResults: ValidationPartResult[] = [];
+  let worst: "pass" | "expected_extra" | "fail" = "pass";
+  for (let p = 0; p < overlay.parts.length; p++) {
+    const part = overlay.parts[p]!;
+    const H = part.heightMm;
+    const failures: string[] = [];
+    const notes: string[] = [];
+
+    // Oopsie aggregate + worst cluster (BFS over oopsie columns).
+    let oopsieVol = 0;
+    let oopsieMax = 0;
+    let oopsieCount = 0;
+    for (let col = 0; col < n; col++) {
+      if (overlay.partAt[col] !== p + 1) continue;
+      if (oopsieLen[col] > 0) {
+        oopsieVol += oopsieLen[col] * colArea;
+        oopsieMax = Math.max(oopsieMax, oopsieRun[col]);
+        oopsieCount++;
+      }
+    }
+    let worstCluster: [number, number] | null = null;
+    if (oopsieCount > 0) {
+      const seen = new Uint8Array(n);
+      let bestCount = 0, bestSx = 0, bestSy = 0;
+      for (let col = 0; col < n; col++) {
+        if (overlay.partAt[col] !== p + 1 || !oopsieLen[col] || seen[col]) continue;
+        let sp = 0;
+        stack[sp++] = col;
+        seen[col] = 1;
+        let count = 0, sx = 0, sy = 0;
+        while (sp > 0) {
+          const c = stack[--sp]!;
+          count++;
+          sx += (c % nx) + 0.5;
+          sy += ((c / nx) | 0) + 0.5;
+          const i = c % nx, j = (c / nx) | 0;
+          const nb = [i > 0 ? c - 1 : -1, i + 1 < nx ? c + 1 : -1, j > 0 ? c - nx : -1, j + 1 < ny ? c + nx : -1];
+          for (const d of nb) {
+            if (d < 0 || seen[d] || overlay.partAt[d] !== p + 1 || !oopsieLen[d]) continue;
+            seen[d] = 1;
+            stack[sp++] = d;
+          }
+        }
+        if (count > bestCount) {
+          bestCount = count;
+          bestSx = sx;
+          bestSy = sy;
+        }
+      }
+      if (bestCount > 0) {
+        worstCluster = [
+          Math.round((overlay.x0 + (bestSx / bestCount) * pitchMm) * 1000) / 1000,
+          Math.round((overlay.y0 + (bestSy / bestCount) * pitchMm) * 1000) / 1000,
+        ];
+      }
+    }
+    if (oopsieVol > 0) {
+      failures.push("stock_oopsie");
+      notes.push(`oopsie ${oopsieVol.toFixed(1)} mm³ over ${oopsieCount} columns, max depth ${oopsieMax.toFixed(2)} mm`);
+    }
+
+    // Release fill.
+    visited.fill(0);
+    let sp = 0;
+    for (let col = 0; col < n; col++) {
+      if (overlay.partAt[col] === p + 1 && intervalCount[col] > 0 && isBoundary(col, p)) {
+        visited[col] = 1;
+        stack[sp++] = col;
+      }
+    }
+    let released = true;
+    let escapeCol = -1;
+    while (sp > 0) {
+      const c = stack[--sp]!;
+      const ci = c % nx, cj = (c / nx) | 0;
+      const nb = [ci > 0 ? c - 1 : -1, ci + 1 < nx ? c + 1 : -1, cj > 0 ? c - nx : -1, cj + 1 < ny ? c + nx : -1];
+      for (const d of nb) {
+        if (d < 0 || visited[d] || overlay.tabAt[d]) continue;
+        const dp = overlay.partAt[d];
+        if (dp !== 0 && dp !== p + 1) continue;
+        // Sheet columns are traversable only inside the kerf
+        // CORE (strictly inside the true cut region — see the
+        // kerfCoreAt field doc). The grazing ring at the outline
+        // and the uncut sheet past the tool's reach are not a
+        // connection to the sheet; a real skin spans the full
+        // kerf width, so it always includes the core.
+        if (dp === 0 && !overlay.kerfCoreAt[d]) continue;
+        if (!intervalCount[d]) continue;
+        if (!columnsOverlap(c, d)) continue;
+        visited[d] = 1;
+        stack[sp++] = d;
+        // The escape must be via a column at least two columns
+        // from any solid boundary (the column and all four
+        // neighbours non-edge): the grazing ring is one to two
+        // columns wide — the rasterized outline's chord dip leaves
+        // a gap column, so a ring column can sit non-edge — and
+        // a skin's interior is far from every boundary.
+        if (dp === 0 && released) {
+          const ei = d % nx, ej = (d / nx) | 0;
+          const clear =
+            !overlay.edgeAt[d] &&
+            (ei === 0 || !overlay.edgeAt[d - 1]) &&
+            (ei + 1 >= nx || !overlay.edgeAt[d + 1]) &&
+            (ej === 0 || !overlay.edgeAt[d - nx]) &&
+            (ej + 1 >= ny || !overlay.edgeAt[d + nx]);
+          if (clear) {
+            released = false;
+            escapeCol = d;
+          }
+        }
+      }
+    }
+    // Attachment area: the Z-overlap cross-section where
+    // visited extra stock joins the part.
+    let attachment = 0;
+    if (!released) {
+      for (let col = 0; col < n; col++) {
+        if (!visited[col] || overlay.partAt[col] !== 0) continue;
+        const ci = col % nx, cj = (col / nx) | 0;
+        const nb = [ci > 0 ? col - 1 : -1, ci + 1 < nx ? col + 1 : -1, cj > 0 ? col - nx : -1, cj + 1 < ny ? col + nx : -1];
+        for (const d of nb) {
+          if (overlay.partAt[d] !== p + 1 || !intervalCount[d]) continue;
+          attachment += pitchMm * overlapLen([fillLo[col], fillHi[col]], [fillLo[d], fillHi[d]]);
+        }
+      }
+      const ex = escapeCol >= 0 ? overlay.x0 + ((escapeCol % nx) + 0.5) * pitchMm : 0;
+      const ey = escapeCol >= 0 ? overlay.y0 + (((escapeCol / nx) | 0) + 0.5) * pitchMm : 0;
+      failures.push("stock_not_released");
+      notes.push(
+        `not released: filled path reaches the sheet at (${ex.toFixed(2)}, ${ey.toFixed(2)})` +
+        `, attachment ${attachment.toFixed(1)} mm²`,
+      );
+    }
+
+    // Tab integrity: every declared tab zone must still hold
+    // material at (near) the tab thickness. The test is over
+    // the zone's CORE columns (all four neighbours in the same
+    // zone — see the zoneIdAt field doc); a zone with no core
+    // columns (degenerate) falls back to all its columns.
+    // The decision is the MAJORITY of the core, not the min:
+    // the min false-fires on a graze — eight_parts P07's tab
+    // has 395/12,279 core columns (3%) at 0, a one-column row
+    // at the span's end nicked by the adjacent z=0 corner
+    // arc's disc, while 97% stands at the 1 mm thickness and
+    // the tab still holds. A tab cut through (the synthetic
+    // case) has its whole core at 0 and still fails. (Known
+    // limitation: a narrow slot severing the tab across its
+    // full width but covering <50% of the core would pass
+    // this test — a width-spanning test is the follow-up.)
+    let tabDestroyed: ValidationPartResult["tab_destroyed"] = null;
+    for (let ti = 0; ti < overlay.tabs.length; ti++) {
+      const t = overlay.tabs[ti]!;
+      if (t.part !== p || !t.cols.length) continue;
+      const zid = ti + 1;
+      let minTop = Infinity;
+      let coreCount = 0;
+      let belowCount = 0;
+      for (const c of t.cols) {
+        const i = c % nx, j = (c / nx) | 0;
+        const core =
+          (i === 0 || overlay.zoneIdAt[c - 1] === zid) &&
+          (i + 1 >= nx || overlay.zoneIdAt[c + 1] === zid) &&
+          (j === 0 || overlay.zoneIdAt[c - nx] === zid) &&
+          (j + 1 >= ny || overlay.zoneIdAt[c + nx] === zid);
+        if (!core) continue;
+        coreCount++;
+        minTop = Math.min(minTop, simTop[c]);
+        if (simTop[c] < t.thicknessMm - tol) belowCount++;
+      }
+      if (coreCount === 0) {
+        for (const c of t.cols) {
+          minTop = Math.min(minTop, simTop[c]);
+          if (simTop[c] < t.thicknessMm - tol) belowCount++;
+        }
+        coreCount = t.cols.length;
+      }
+      if (coreCount > 0 && belowCount > coreCount / 2) {
+        tabDestroyed = {
+          loop: t.loop,
+          s_mm: Math.round(t.sMm * 1000) / 1000,
+          x_mm: Math.round(t.cxMm * 1000) / 1000,
+          y_mm: Math.round(t.cyMm * 1000) / 1000,
+        };
+        failures.push("stock_tab_destroyed");
+        notes.push(`tab destroyed at (${tabDestroyed.x_mm}, ${tabDestroyed.y_mm}): ${belowCount}/${coreCount} core columns below ${t.thicknessMm} mm (min top ${minTop.toFixed(2)} mm)`);
+        break;
+      }
+    }
+
+    // Extra stock above the part top (footprint columns only).
+    const allowance = Math.max(0, topMm - H);
+    let aboveVol = 0;
+    let aboveIrregular = false;
+    let aboveMax = 0;
+    const eatBuckets = new Map<number, number>();
+    for (let col = 0; col < n; col++) {
+      if (overlay.partAt[col] !== p + 1) continue;
+      const eat = simTop[col] - H;
+      if (eat <= tol) continue;
+      if (nearEdge(col)) continue; // boundary excuse (two columns)
+      aboveVol += eat * colArea;
+      aboveMax = Math.max(aboveMax, eat);
+      if (part.facing) aboveIrregular = true;
+      else if (eat - allowance > tol) aboveIrregular = true;
+      const b = Math.round(eat * 10) / 10;
+      eatBuckets.set(b, (eatBuckets.get(b) ?? 0) + 1);
+    }
+    // The MODE eat (the dominant extra level) must be the facing
+    // allowance. A uniform layer at a different level — e.g. a
+    // single-column bump at 1 mm against a 2 mm allowance — is
+    // irregular even though no column exceeds the allowance.
+    // (Measured 2026-11-29: the container's max eat is exactly
+    // the allowance, and the irregular flag was set purely by
+    // below-allowance ramp columns at the boundary — the mode
+    // is the allowance, so they do not fire.)
+    if (!aboveIrregular && eatBuckets.size) {
+      let modeEat = 0, modeCount = 0;
+      for (const [b, count] of eatBuckets) {
+        if (count > modeCount) { modeCount = count; modeEat = b; }
+      }
+      if (Math.abs(modeEat - allowance) > tol) aboveIrregular = true;
+    }
+    let facingAllowance = 0;
+    if (aboveVol > 0) {
+      if (part.facing) {
+        failures.push("stock_extra_above");
+        notes.push(`extra ${aboveVol.toFixed(1)} mm³ above the part top after facing (max ${aboveMax.toFixed(2)} mm)`);
+      } else if (postPlanNamesFacing(part.name, postPlan)) {
+        notes.push(`extra ${aboveVol.toFixed(1)} mm³ above the part top — named by the post-processing plan`);
+      } else if (aboveIrregular) {
+        failures.push("stock_extra_above");
+        notes.push(`irregular extra ${aboveVol.toFixed(1)} mm³ above the part top (max ${aboveMax.toFixed(2)} mm, allowance ${allowance.toFixed(2)} mm)`);
+      } else {
+        facingAllowance = aboveVol;
+        notes.push(`facing allowance ${aboveVol.toFixed(1)} mm³ above the part top (no facing op — outstanding facing work)`);
+      }
+    }
+
+    // Remaining footprint-local extra stock (kerf + voids),
+    // excluding the above-top portion and skipped-loop voids.
+    let extraVol = 0;
+    let extraMax = 0;
+    let skippedVol = 0;
+    for (let col = 0; col < n; col++) {
+      const inFootprint = overlay.partAt[col] === p + 1;
+      if (!inFootprint && !overlay.kerfAt[col]) continue;
+      // A kerf column counts only for its owning part (see the
+      // kerfPartAt field doc).
+      if (!inFootprint && overlay.kerfPartAt[col] !== p + 1) continue;
+      if (extraLen[col] <= 0) continue;
+      // Kerf columns outside the footprint: a full-height
+      // column counts only inside the CORE band (the band's
+      // outer ring holds legitimate uncut sheet — see the
+      // StockOverlay field docs). A partial column anywhere
+      // in the band is a genuine partial cut.
+      if (!inFootprint && simTop[col] >= topMm - tol && !overlay.kerfCoreAt[col]) continue;
+      // Band-edge excuse: a kerf column on the band's outer
+      // boundary (a 4-neighbour that is neither footprint nor
+      // kerf) is the disc's edge quantization, not a partial
+      // cut — the same 1-column fuzz as the solid boundary
+      // (measured 2026-11-29: ~40 kerf-band partials per part
+      // at 1.1–2.7 mm, all on the band's edge). A real partial
+      // cut extends inward past the edge, so its interior still
+      // counts.
+      if (!inFootprint) {
+        const i = col % nx, j = (col / nx) | 0;
+        const onBandEdge =
+          (i === 0 || (!overlay.partAt[col - 1] && !overlay.kerfAt[col - 1])) ||
+          (i + 1 >= nx || (!overlay.partAt[col + 1] && !overlay.kerfAt[col + 1])) ||
+          (j === 0 || (!overlay.partAt[col - nx] && !overlay.kerfAt[col - nx])) ||
+          (j + 1 >= ny || (!overlay.partAt[col + nx] && !overlay.kerfAt[col + nx]));
+        if (onBandEdge) continue;
+      }
+      extraVol += extraLen[col] * colArea;
+      extraMax = Math.max(extraMax, extraLen[col]);
+      // Extra inside a skipped loop's void is expected, not a
+      // failure — it is still counted in the volume so the user
+      // sees it.
+      if (inFootprint) {
+        for (const v of voidsByPart[p] ?? []) {
+          if (v.skipped && v.mask[col]) { skippedVol += extraLen[col] * colArea; break; }
+        }
+      }
+    }
+    // The above-top extra is inside extraVol (it is sim length
+    // outside the solid); subtract it so the remainder is the
+    // kerf/void extra only.
+    const extraRemaining = Math.max(0, extraVol - aboveVol - skippedVol);
+    if (extraRemaining > 0) {
+      failures.push("stock_extra");
+      notes.push(`extra ${extraRemaining.toFixed(1)} mm³ in the kerf/voids (max thickness ${extraMax.toFixed(2)} mm)`);
+    }
+
+    const verdict = failures.length > 0
+      ? "fail"
+      : (facingAllowance > 0 || skippedVol > 0 || (aboveVol > 0 && postPlanNamesFacing(part.name, postPlan)))
+        ? "expected_extra"
+        : "pass";
+    if (verdict === "fail") worst = "fail";
+    else if (verdict === "expected_extra" && worst === "pass") worst = "expected_extra";
+    const r3 = (v: number) => Math.round(v * 1000) / 1000;
+    partResults.push({
+      part: part.name,
+      verdict,
+      error: failures[0] ?? null,
+      oopsie_volume_mm3: r3(oopsieVol),
+      oopsie_max_depth_mm: r3(oopsieMax),
+      oopsie_worst_cluster: worstCluster,
+      extra_volume_mm3: r3(extraVol),
+      extra_max_thickness_mm: r3(extraMax),
+      attachment_area_mm2: r3(attachment),
+      released,
+      facing_allowance_mm3: r3(facingAllowance),
+      tab_destroyed: tabDestroyed,
+      note: notes.length ? notes.join("; ") : null,
+    });
+  }
+
+  return {
+    ok: worst !== "fail",
+    verdict: worst,
+    tolerance_mm: Math.round(tol * 1000) / 1000,
+    parts: partResults,
+  };
+}
+
+// ---------------------------------------------------------------- envelope
+
+/** Read the post-processing plan (manifest.json's
+ * post_process), tolerantly — a missing/unreadable manifest
+ * means no plan, not an error. */
+export function readPostPlan(jobDir: string): PostPlanEntry[] {
+  try {
+    const m = JSON.parse(readFileSync(join(jobDir, "manifest.json"), "utf-8")) as Record<string, unknown>;
+    const list = m["post_process"];
+    if (!Array.isArray(list)) return [];
+    return list
+      .filter((e): e is Record<string, unknown> => typeof e === "object" && e !== null)
+      .map((e) => ({
+        feature: typeof e["feature"] === "string" ? e["feature"] : "",
+        location: typeof e["location"] === "string" ? e["location"] : "",
+        method: typeof e["method"] === "string" ? e["method"] : "",
+      }));
+  } catch {
+    return [];
+  }
+}
+
+/** Run check B on a job whose check A already passed: build the
+ * overlay from the loaded geometry + the job's toolpaths, and
+ * validate the sim's final interval grid. Returns null when
+ * the job carries no toolpaths (nothing to validate against). */
+export function validateStockJob(
+  jobDir: string,
+  prep: PreparedSim,
+  simGrid: SimGrid,
+  loaded: LoadedJobGeometry,
+): ValidationSection | null {
+  const job = loaded.job as Record<string, unknown>;
+  const tp = job["toolpaths"] as { operations?: unknown[] } | undefined;
+  const rawOps = Array.isArray(tp?.operations) ? tp.operations : [];
+  if (!rawOps.length) return null;
+  const entries: ToolpathEntryIn[] = rawOps
+    .filter((o): o is Record<string, unknown> => typeof o === "object" && o !== null)
+    .map((o) => ({
+      layer: typeof o["layer"] === "string" ? o["layer"] : "",
+      operation: typeof o["operation"] === "string" ? o["operation"] : "",
+      tool_id: typeof o["tool_id"] === "string" ? o["tool_id"] : "",
+      tabs: (o["tabs"] as ToolpathEntryIn["tabs"]) ?? null,
+      skipped: (o["skipped"] as ToolpathEntryIn["skipped"]) ?? [],
+      z_bottom_mm: typeof o["z_bottom_mm"] === "number" ? o["z_bottom_mm"] : undefined,
+      moves: Array.isArray(o["moves"]) ? (o["moves"] as ToolpathMoveIn[]) : undefined,
+    }));
+  const toolRadiusById = new Map<string, number>();
+  for (const [id, t] of prep.tools) toolRadiusById.set(id, t.radiusMm);
+  // Part heights: job.parts, or the single-part fallback
+  // (geometry.ts normalisation — parts: null → one implicit
+  // part at job.z_top).
+  const heights = new Map<string, number>();
+  const rawParts = job["parts"] as Record<string, unknown>[] | null | undefined;
+  if (Array.isArray(rawParts) && rawParts.length) {
+    for (const p of rawParts) {
+      const name = typeof p["name"] === "string" ? p["name"] : "";
+      const h = typeof p["height_mm"] === "number" ? p["height_mm"] : NaN;
+      if (name && Number.isFinite(h)) heights.set(name, h);
+    }
+  } else if (typeof job["z_top"] === "number") {
+    heights.set("__single__", job["z_top"]);
+  }
+  const overlay = buildStockOverlay(loaded, heights, simGrid, entries, toolRadiusById);
+  return validateStock(simGrid, overlay, { postPlan: readPostPlan(jobDir) });
+}
