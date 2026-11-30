@@ -365,7 +365,7 @@ describe("staging binding limit (§8.3)", () => {
     }
   }, 900_000);
 
-  test("Kookabus runs its first slice at 30 s slices: the engine creates and the slice matches the CPU oracle (1 known pre-existing gap key)", async () => {
+  test("Kookabus runs its first slice at 30 s slices: the engine creates and the slice matches the CPU oracle exactly", async () => {
     const dawn = await acquireDawn();
     try {
       // The engine creates at 30 s slices (the old staging,
@@ -407,33 +407,30 @@ describe("staging binding limit (§8.3)", () => {
         for (let k = 0; k < cpuEntries.cols.length; k++) {
           cpuKeys.add(`${cpuEntries.cols[k]}:${cpuEntries.endpoints[k]}`);
         }
-        // The (col, endpoint) sets agree except for ONE known
-        // pre-existing gap (NOT the wave-split — the wave-split
-        // only partitions the dispatch set, and this column's
-        // chunk 300 is not in slice 0's dispatch set at all:
-        // the prepass never binned it, so the GPU never
-        // processes it, while the CPU's sweep lowers it from 22
-        // to 18.8): the CPU records (19709663, endpoint 1) and
-        // the GPU does not. The wave-split adds zero NEW
-        // differences — the diff is exactly that one key, so a
-        // dropped tile (hundreds of columns) would fail here.
+        // The (col, endpoint) sets agree exactly. They used to
+        // differ by ONE known pre-existing gap key (19709663:1):
+        // the prepass never binned that column, so the GPU never
+        // processed it in slice 0 while the CPU's sweep lowered
+        // it from 22 to 18.8. The double-single fix (v4-ds
+        // 706b1f5) closed it — the DS eps clamps now include the
+        // edge-touch column in slice 0, so the diff is empty and
+        // a dropped tile (hundreds of columns) would still fail
+        // here. The wave-split adds zero differences.
         const gpuOnly = [...gpuKeys].filter((k) => !cpuKeys.has(k));
         const cpuOnly = [...cpuKeys].filter((k) => !gpuKeys.has(k));
         expect(gpuOnly).toEqual([]);
-        expect(cpuOnly).toEqual(["19709663:1"]);
+        expect(cpuOnly).toEqual([]);
         const cmp = compareGridsBanded(
           gridToHeights(manager.grid), gridToHeights(cpuManager.grid),
           manager.grid.nx, manager.grid.ny, 0.1,
         );
-        // The one gap column is a genuine 3.2 mm height
-        // difference (the GPU left it at 22, the CPU cut it to
-        // 18.8), so the banded comparison counts it — and only
-        // it — as mismatched.
-        expect(cmp.mismatched).toBeLessThanOrEqual(1);
+        // The gap column is gone (see above), so the banded
+        // comparison counts zero mismatches.
+        expect(cmp.mismatched).toBe(0);
         console.log(
           `kookabus: 30 s slices, engine creates (old staging ${(oldStagingBytes / 1e6).toFixed(1)} MB > 128 MB), ` +
           `first slice ${first!.entries.toLocaleString()} entries, ` +
-          `readback ${(gpuHandle.stagingReadBytes() / 1e6).toFixed(1)} MB — (col, endpoint) set + heights match the CPU oracle except the 1 known pre-existing gap key`,
+          `readback ${(gpuHandle.stagingReadBytes() / 1e6).toFixed(1)} MB — (col, endpoint) set + heights match the CPU oracle exactly`,
         );
       } finally {
         gpuHandle.dispose();
