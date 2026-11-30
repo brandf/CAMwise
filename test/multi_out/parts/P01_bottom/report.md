@@ -9,10 +9,13 @@ Layers (3):
 - PROFILE_THRU: profile, start 0.00, cut 10.00, 4 segments
 
 Holes (1):
-- thru D6.00 at (-20.00,0.00) Z 0.00..10.00
+- thru D6.00 at (10.00,20.00) Z 0.00..10.00
 
 Pockets (1):
 - floor Z 6.00, total depth 4.00, start 0.00, cut 4.00
+
+Post-processing plan (0 steps — features the prismatic blank does not have):
+- none — part is fully prismatic
 
 Flags — read before cutting:
 - none

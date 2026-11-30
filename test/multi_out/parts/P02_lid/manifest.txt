@@ -1,3 +1,4 @@
+# dxf: P02_lid.dxf
 DRILL_D8.00_THRU|drill|0.000|8.000
 POCKET_D3.00|pocket|0.000|3.000
 PROFILE_THRU|profile|0.000|8.000

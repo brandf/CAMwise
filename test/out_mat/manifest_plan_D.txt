@@ -1,0 +1,17 @@
+# dxf: test_part.dxf
+# plan: D — 2 tool(s), 4 change(s), est 11.1 min (cutting 3.1 + changes 8.0)
+# tool: EM6.35|endmill|6.3500|1|30.0|10.0|20000|3.0|2.54
+# tool: EM4.76|endmill|4.7625|2|23.81|7.94|20000|2.381|1.905
+# tabs: THROUGH_CUT|2|5.0|1.0
+# tabs: PROFILE_THRU|4|5.0|1.0
+DRILL_D8.00_D5.00|drill|0.000|5.000||EM6.35|0.0|bore
+DRILL_D10.00_THRU|drill|0.000|12.000||EM6.35|0.0|bore
+POCKET_D4.00|pocket|0.000|4.000||EM6.35|0.5|rough
+POCKET_D6.00|pocket|0.000|6.000||EM6.35|0.5|rough
+DRILL_D6.00_THRU|drill|0.000|12.000||EM4.76|0.0|bore
+POCKET_D4.00|pocket|0.000|4.000||EM4.76|0.0|finish
+POCKET_D6.00|pocket|0.000|6.000||EM4.76|0.0|finish
+POCKET_D9.00_START6.00|pocket|6.000|3.000||EM6.35|0.5|rough
+POCKET_D9.00_START6.00|pocket|6.000|3.000||EM4.76|0.0|finish
+THROUGH_CUT|profile|0.000|12.000||EM6.35|0.0|endmill
+PROFILE_THRU|profile|0.000|12.000||EM6.35|0.0|endmill

@@ -2,6 +2,8 @@
 
 Stock: 120.00 x 80.00 x 14.00 mm, Z 0.00..14.00
 
+Material: none given — suggested 120 x 80 x 15 mm (footprint rounded up to 10 mm).
+
 Layers (9):
 
 - DRILL_D5.00_THRU: drill, start 0.00, cut 14.00, 4 segments
@@ -32,6 +34,7 @@ Cut order (tool changes marked):
 Fallback plans (same DXF, run manifest_plan_<id>.txt instead):
 - Plan B: 3 tool(s), 2 change(s), est 7.2 min — T1 Drill 5.00 mm, T2 Drill 6.00 mm, T3 End Mill 1/4 in (6.35 mm)
 - Plan C: 3 tool(s), 2 change(s), est 7.2 min — T1 Drill 5.00 mm, T2 End Mill 3/16 in (4.76 mm), T3 End Mill 1/4 in (6.35 mm)
+- Plan D (two-pass finish — sharper pocket corners): 2 tool(s), 4 change(s), est 13.2 min — T1 End Mill 1/4 in (6.35 mm), T2 End Mill 1/8 in (3.17 mm)
 Review the tools against your VCarve library before cutting — the gadget asks you to pick each one from the library, or uses the recommendation above if you cancel.
 
 Holes (8):
@@ -59,8 +62,8 @@ Flags — read before cutting:
 - PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (52.00,-32.00) r=8.00 span=90deg Z 0.00..14.00
 - PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (52.00,32.00) r=8.00 span=90deg Z 0.00..14.00
 - COUNTERBORE THRU HOLE: dia 6.00 at (35.00,-20.00) under D12.00 counterbore — treated as thru
+- POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 8.00, depth 6.00 — freeform wall, Z span 6.00 mm
 - THROUGH FEATURE MERGED WITH POCKET on top face — recovered from bottom face as THROUGH_CUT (verify the outline in VCarve)
 - POST-PROCESS [cnc_3d]: tapered wall non-vertical wall at pocket top edge (floor Z 8.00) (x4 faces) — Tapered pocket wall: cut with a 3D finishing pass on the CNC (ball-nose), or redesign the pocket as vertical + a post chamfer.
 - HOLE NOT FROM TOP (blind_bottom): dia 5.00 at (-45.00,-28.00) Z 0.00..4.00 — no toolpath emitted
-- POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 8.00, depth 6.00 — freeform wall, Z span 6.00 mm
 - THROUGH CUT (slot / through opening with no pocket floor) emitted as THROUGH_CUT — verify it is not a pocket opening

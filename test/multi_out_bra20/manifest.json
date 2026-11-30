@@ -7,8 +7,8 @@
   "layout": [
     {
       "name": "P01_P01",
-      "x_mm": 0.0,
-      "y_mm": 0.0,
+      "x_mm": 20.0,
+      "y_mm": 20.0,
       "w_mm": 60.0,
       "d_mm": 40.0,
       "rotate_z_deg": 0,
@@ -16,8 +16,8 @@
     },
     {
       "name": "P02_P02",
-      "x_mm": 74.525,
-      "y_mm": 0.0,
+      "x_mm": 94.525,
+      "y_mm": 20.0,
       "w_mm": 60.0,
       "d_mm": 40.0,
       "rotate_z_deg": 0,
@@ -47,18 +47,18 @@
       "rotate_z_deg": 0.0,
       "pack_rotate_z_deg": 0,
       "profile_tool_dia_mm": 4.7625,
-      "x_mm": 0.0,
-      "y_mm": 0.0,
+      "x_mm": 20.0,
+      "y_mm": 20.0,
       "footprint_mm": [
         60.0,
         40.0
       ],
       "height_mm": 10.0,
       "stock": {
-        "x_min": 0.0,
-        "y_min": 0.0,
-        "x_max": 60.0,
-        "y_max": 40.0,
+        "x_min": 20.0,
+        "y_min": 20.0,
+        "x_max": 80.0,
+        "y_max": 60.0,
         "z_min": 0.0,
         "z_max": 10.0,
         "thickness": 10.0
@@ -71,8 +71,8 @@
       ],
       "holes": [
         {
-          "cx": 10.0,
-          "cy": 20.0,
+          "cx": 30.0,
+          "cy": 40.0,
           "dia": 6.0,
           "z0": 0.0,
           "z1": 10.0,
@@ -89,18 +89,18 @@
       "rotate_z_deg": 0.0,
       "pack_rotate_z_deg": 0,
       "profile_tool_dia_mm": 4.7625,
-      "x_mm": 74.525,
-      "y_mm": 0.0,
+      "x_mm": 94.525,
+      "y_mm": 20.0,
       "footprint_mm": [
         60.0,
         40.0
       ],
       "height_mm": 8.0,
       "stock": {
-        "x_min": 74.525,
-        "y_min": 0.0,
-        "x_max": 134.525,
-        "y_max": 40.0,
+        "x_min": 94.525,
+        "y_min": 20.0,
+        "x_max": 154.525,
+        "y_max": 60.0,
         "z_min": 0.0,
         "z_max": 8.0,
         "thickness": 8.0
@@ -112,8 +112,8 @@
       ],
       "holes": [
         {
-          "cx": 124.53,
-          "cy": 20.0,
+          "cx": 144.53,
+          "cy": 40.0,
           "dia": 8.0,
           "z0": 0.0,
           "z1": 8.0,
@@ -132,8 +132,8 @@
       "segment_count": 1,
       "centres": [
         [
-          10.0,
-          20.0
+          30.0,
+          40.0
         ]
       ],
       "diameter": 6.0,
@@ -152,8 +152,8 @@
       "segment_count": 1,
       "centres": [
         [
-          124.53,
-          20.0
+          144.53,
+          40.0
         ]
       ],
       "diameter": 8.0,
@@ -497,21 +497,21 @@
         "variant": "finish",
         "finish_pockets": 1,
         "dependency_warnings": [],
-        "total_seconds": 319.0,
-        "cutting_seconds": 79.0,
+        "total_seconds": 320.2,
+        "cutting_seconds": 80.2,
         "tool_changes": 2,
         "change_seconds": 240.0,
         "tools": [
           {
-            "id": "EM12.70",
+            "id": "EM6.35",
             "kind": "endmill",
-            "dia_mm": 12.7,
-            "name": "End Mill 1/2 in (12.70 mm)",
+            "dia_mm": 6.35,
+            "name": "End Mill 1/4 in (6.35 mm)",
             "feed_mm_s": 30.0,
             "plunge_mm_s": 10.0,
             "spindle_rpm": 20000,
             "stepdown_mm": 3.0,
-            "stepover_mm": 5.08,
+            "stepover_mm": 2.54,
             "tool_number": 1
           },
           {
@@ -529,27 +529,27 @@
         ],
         "layers": [
           {
+            "layer": "P02_P02__DRILL_D8.00_THRU",
+            "operation": "drill",
+            "tool_id": "EM6.35",
+            "kind": "bore",
+            "note": "bore with End Mill 1/4 in (6.35 mm) (no drill in this plan)",
+            "seconds": 3.8,
+            "allowance_mm": 0.0,
+            "tabs": null
+          },
+          {
             "layer": "P01_P01__POCKET_D4.00",
             "operation": "pocket",
-            "tool_id": "EM12.70",
+            "tool_id": "EM6.35",
             "kind": "rough",
-            "note": "rough, 0.5 mm wall allowance (corners left R6.35 mm)",
-            "seconds": 5.1,
+            "note": "rough, 0.5 mm wall allowance (corners left R3.17 mm)",
+            "seconds": 8.3,
             "allowance_mm": 0.5,
             "tabs": null
           },
           {
             "layer": "P01_P01__DRILL_D6.00_THRU",
-            "operation": "drill",
-            "tool_id": "EM4.76",
-            "kind": "bore",
-            "note": "bore with End Mill 3/16 in (4.76 mm) (no drill in this plan)",
-            "seconds": 5.7,
-            "allowance_mm": 0.0,
-            "tabs": null
-          },
-          {
-            "layer": "P02_P02__DRILL_D8.00_THRU",
             "operation": "drill",
             "tool_id": "EM4.76",
             "kind": "bore",
@@ -571,7 +571,7 @@
           {
             "layer": "P01_P01__PROFILE_THRU",
             "operation": "profile",
-            "tool_id": "EM12.70",
+            "tool_id": "EM6.35",
             "kind": "endmill",
             "note": "largest endmill that fits",
             "seconds": 30.7,
@@ -585,7 +585,7 @@
           {
             "layer": "P02_P02__PROFILE_THRU",
             "operation": "profile",
-            "tool_id": "EM12.70",
+            "tool_id": "EM6.35",
             "kind": "endmill",
             "note": "largest endmill that fits",
             "seconds": 23.0,

@@ -1,0 +1,86 @@
+{
+  "source_step": "test/multi_small2/parts/P02_P02.step",
+  "units": "mm",
+  "material": null,
+  "suggested_material": {
+    "x": 60,
+    "y": 40,
+    "thickness": 8
+  },
+  "stock": {
+    "x_min": 90.0,
+    "y_min": 20.0,
+    "x_max": 150.0,
+    "y_max": 60.0,
+    "z_min": 0.0,
+    "z_max": 8.0,
+    "thickness": 8.0
+  },
+  "z_top": 8.0,
+  "cut_order": [
+    "drill",
+    "pocket",
+    "profile"
+  ],
+  "layers": [
+    {
+      "layer": "DRILL_D8.00_THRU",
+      "operation": "drill",
+      "start_depth": 0.0,
+      "cut_depth": 8.0,
+      "segment_count": 1,
+      "centres": [
+        [
+          140.0,
+          40.0
+        ]
+      ],
+      "diameter": 8.0,
+      "est": {
+        "hole_count": 1,
+        "hole_dia_mm": 8.0,
+        "depth_mm": 8.0
+      }
+    },
+    {
+      "layer": "POCKET_D5.00",
+      "operation": "pocket",
+      "start_depth": 0.0,
+      "cut_depth": 5.0,
+      "segment_count": 4,
+      "floor_z": 3.0,
+      "depth_total": 5.0,
+      "est": {
+        "area_mm2": 398.611,
+        "min_width_mm": 20.0,
+        "depth_mm": 5.0,
+        "perimeter_mm": 80.0,
+        "corner_radius_mm": 0.0
+      }
+    },
+    {
+      "layer": "PROFILE_THRU",
+      "operation": "profile",
+      "start_depth": 0.0,
+      "cut_depth": 8.0,
+      "segment_count": 4,
+      "est": {
+        "perimeter_mm": 200.0,
+        "depth_mm": 8.0
+      }
+    }
+  ],
+  "holes": [
+    {
+      "cx": 140.0,
+      "cy": 40.0,
+      "dia": 8.0,
+      "z0": 0.0,
+      "z1": 8.0,
+      "kind": "thru"
+    }
+  ],
+  "pocket_count": 1,
+  "post_process": [],
+  "flags": []
+}
