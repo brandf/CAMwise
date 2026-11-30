@@ -12,14 +12,14 @@ Layers (4):
 - PROFILE_THRU: profile, start 0.00, cut 9.50, 1 segments
 
 Holes (8):
-- internal D2.25 at (2.50,23.00) Z 6.45..8.00
-- internal D2.25 at (8.50,8.50) Z 6.45..8.00
-- internal D2.25 at (8.50,37.50) Z 6.45..8.00
-- internal D2.25 at (23.00,2.50) Z 6.45..8.00
-- internal D2.25 at (23.00,43.50) Z 6.45..8.00
-- internal D2.25 at (37.50,8.50) Z 6.45..8.00
-- internal D2.25 at (37.50,37.50) Z 6.45..8.00
-- internal D2.25 at (43.50,23.00) Z 6.45..8.00
+- internal D2.25 at (22.50,43.00) Z 6.45..8.00
+- internal D2.25 at (28.50,28.50) Z 6.45..8.00
+- internal D2.25 at (28.50,57.50) Z 6.45..8.00
+- internal D2.25 at (43.00,22.50) Z 6.45..8.00
+- internal D2.25 at (43.00,63.50) Z 6.45..8.00
+- internal D2.25 at (57.50,28.50) Z 6.45..8.00
+- internal D2.25 at (57.50,57.50) Z 6.45..8.00
+- internal D2.25 at (63.50,43.00) Z 6.45..8.00
 
 Pockets (2):
 - floor Z 8.00, total depth 1.50, start 0.00, cut 1.50
@@ -31,5 +31,5 @@ Post-processing plan (1 steps — features the prismatic blank does not have):
 Flags — read before cutting:
 - PROFILE OUTLINE DIFFERS top vs bottom by 11% (top 969 mm2, bottom 867 mm2) — profile taken from Z 8.00 face; an edge fillet/chamfer is in the post-processing plan, not in the DXF
 - POST-PROCESS [router_table]: sculpted surface GeomAbs_SurfaceType.GeomAbs_BSplineSurface at outer bottom edge — Round over the outer edge on the router table after the CNC cut — pick a roundover bit close to the modelled profile; it does not have to match exactly.
-- DRILL FROM SURFACE: dia 2.25 at (2.50,23.00) opens on the Z 8.00 face — POCKET_D1.50 faces it down first (start depth 1.50 mm), then drill 1.55 mm from there
+- DRILL FROM SURFACE: dia 2.25 at (22.50,43.00) opens on the Z 8.00 face — POCKET_D1.50 faces it down first (start depth 1.50 mm), then drill 1.55 mm from there
 - POCKET ISLAND at floor Z 8.00 — a rib/boss rises above the floor inside the pocket outline; its outline is in the DXF as an island and the pocket clears around it (verify the island in VCarve)

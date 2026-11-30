@@ -12,14 +12,14 @@ Layers (4):
 - PROFILE_THRU: profile, start 0.00, cut 8.00, 1 segments
 
 Holes (8):
-- blind_top D2.25 at (78.90,23.00) Z 6.45..8.00
-- blind_top D2.25 at (84.90,8.50) Z 6.45..8.00
-- blind_top D2.25 at (84.90,37.50) Z 6.45..8.00
-- blind_top D2.25 at (99.40,2.50) Z 6.45..8.00
-- blind_top D2.25 at (99.40,43.50) Z 6.45..8.00
-- blind_top D2.25 at (113.90,8.50) Z 6.45..8.00
-- blind_top D2.25 at (113.90,37.50) Z 6.45..8.00
-- blind_top D2.25 at (119.90,23.00) Z 6.45..8.00
+- blind_top D2.25 at (86.20,43.00) Z 6.45..8.00
+- blind_top D2.25 at (92.20,28.50) Z 6.45..8.00
+- blind_top D2.25 at (92.20,57.50) Z 6.45..8.00
+- blind_top D2.25 at (106.70,22.50) Z 6.45..8.00
+- blind_top D2.25 at (106.70,63.50) Z 6.45..8.00
+- blind_top D2.25 at (121.20,28.50) Z 6.45..8.00
+- blind_top D2.25 at (121.20,57.50) Z 6.45..8.00
+- blind_top D2.25 at (127.20,43.00) Z 6.45..8.00
 
 Pockets (2):
 - floor Z 6.50, total depth 1.50, start 0.00, cut 1.50
