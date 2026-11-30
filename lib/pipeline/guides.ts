@@ -1,0 +1,1779 @@
+// pipeline/guides.ts — workholding guides (V2.9, V3.16
+// contact-balance model).
+//
+// A faithful port of mldxf_guides.py (1,850 lines, main tree,
+// read-only): the same constants, the same force model, the
+// same greedy placement, the same moment balance — so the
+// numbers this produces are the numbers the Python build
+// produces on the same job. Where the Python code has a quirk
+// the port keeps (a dead helper is dropped, a list-typed
+// early-return field becomes {} — see the notes inline), the
+// comment says so.
+//
+// The DXF read is the library's DXF reader (V4.9 — parseDxf /
+// parseLwpl), not ezdxf: the same four entity types, the same
+// file order, the same arc discretisation (32 chords per
+// circle). The GUIDE_CLAMP layer is written back through the
+// library writer (writeDxf); the round-trip preserves the
+// canonical signature, which is the oracle for DXF equality
+// (docs-v4/guides-port.md §4).
+//
+// This module is pure compute plus two small writers
+// (guidesReportSection, addGuideLayer): it takes the parsed
+// Job, the job DXF text, and the loaded machine + clamp
+// libraries, and returns the workholding section. The stage
+// in stages.ts owns the job-dir I/O around it.
+
+import {
+  dxfLayers,
+  extractEntities,
+  parseDxf,
+  parseLwpl,
+  pyFormatFixed,
+  pyMod,
+  pyRound,
+  writeDxf,
+  type DxfEntity,
+  type Pt,
+} from "../geometry/index.ts";
+import {
+  assertRealTTrack,
+  CamwiseError,
+  checkClampMountable,
+  clampContactType,
+  type ClampEntry,
+  type ClampsFile,
+  type ForceLayerEstimate,
+  type Job,
+  type Machine,
+  type MachineSlot,
+  type PlacedClamp,
+  type Workholding,
+  type WorkholdingBalance,
+} from "../model/index.ts";
+import { checkMarginForClamps } from "./layout.ts";
+import { pyFormatG, pyStrFloat } from "./toolplan.ts";
+
+/** The layer the guide footprints are drawn on (green in the
+ * usual AutoCAD palette — the library writer emits colour 7
+ * for every layer, so a re-emitted DXF carries GUIDE_CLAMP
+ * at colour 7, not 3; the colour is not in the canonical
+ * signature and VCarve does not read it). */
+export const GUIDE_LAYER = "GUIDE_CLAMP";
+export const GUIDE_LAYER_COLOR = 3;
+
+// --- documented constants (mldxf_guides.py — see its module
+// docstring for the reasoning; the numbers are planning values,
+// not measurements) ---
+/** Specific cutting energy for wood, N/mm^2. Published values
+ * are typically 10-30 N/mm^2; 30 is taken at the top of that
+ * range so the first-order estimate errs toward
+ * OVERestimating the force. */
+export const SPECIFIC_CUTTING_ENERGY_N_PER_MM2 = 30.0;
+/** A clamp counts as supporting a part when its centre is
+ * within this distance of that part's profile outline. A
+ * heuristic, not physics: it only decides which clamp is
+ * recorded as supporting which cut. */
+export const SUPPORT_RADIUS_MM = 45.0;
+/** A sheet wider than this gets at least two clamps when
+ * positions exist, so a wide sheet is never held at a single
+ * point (it could pivot). A heuristic, not physics. */
+export const MIN_CLAMPS_WIDE_SHEET_MM = 100.0;
+/** Safety factor on every balance demand (lateral force, yaw
+ * moment, lift moment): the contacts must provide twice the
+ * worst estimated demand. */
+export const SAFETY_FACTOR = 2.0;
+/** Friction coefficient for a top-down clamp's lateral
+ * resistance (friction capacity = mu x hold-down). 0.2 is a
+ * conservative dry wood-on-metal value; a clamp entry may
+ * record its own ``friction_mu``. An assumption, not a
+ * measurement. */
+export const FRICTION_MU_DEFAULT = 0.2;
+/** Two placed clamps must be at least this far apart (centre
+ * to centre) — clamps stacked on the same spot do not add
+ * support. */
+export const MIN_CLAMP_SEPARATION_MM = 30.0;
+/** Candidate positions are sampled along each slot at this
+ * step, plus the exact projections of each part centroid onto
+ * each slot. */
+export const CANDIDATE_STEP_MM = 5.0;
+/** Origin keep-out floor: the rule never goes below this, so
+ * a job with no profile tool and no keep-out still keeps
+ * clamps out of the origin corner by more than a clamp
+ * half-diagonal. */
+export const ORIGIN_KEEP_OUT_FLOOR_MM = 15.0;
+/** Arcs are discretised to this many chord segments per full
+ * circle for the keep-out checks (a circle becomes a 32-gon;
+ * the chord error at the container's 23 mm radius is
+ * ~0.03 mm, far below the keep-out tolerances). */
+export const ARC_SEGMENTS_PER_CIRCLE = 32;
+
+export const FORCE_MODEL_NOTE =
+  "First-order estimate only — not a validated physics model. " +
+  "Cutting force is estimated as F = Kc x MRR / v_c with " +
+  "Kc = 30 N/mm^2 (specific cutting energy for wood, taken at " +
+  "the top of the typically published 10-30 N/mm^2 range so the " +
+  "estimate errs toward overestimating), MRR from the plan's own " +
+  "feed / stepdown / stepover per operation, and v_c = pi x tool " +
+  "diameter x spindle rpm / 60. Drill thrust is axial (into the " +
+  "bed) and is not part of this lateral-force estimate. The " +
+  "estimate ignores grain direction, moisture, tool wear, " +
+  "deflection and vibration; treat it as an order-of-magnitude " +
+  "check, and verify holding force by hand before cutting.";
+
+export const MOMENT_MODEL_NOTE =
+  "Contact-balance check (first-order, not a validated physics " +
+  "model): for the worst sampled cut — each profile/pocket chord " +
+  "midpoint, both tangent senses, with that layer's estimated " +
+  "tangential force — the placed contacts must balance the " +
+  "lateral force, its yaw moment about every contact taken as a " +
+  "pivot, and the lift moment (force x stock height), each with " +
+  "safety factor 2.0. A top-down clamp resists laterally by " +
+  "friction (mu x hold-down, mu = 0.2 unless the clamp records " +
+  "its own — an assumption, not a measurement); an edge-push " +
+  "clamp pushes one edge only and cannot pull; a pin constrains " +
+  "laterally in two dimensions and holds nothing down. A single " +
+  "contact can never balance a moment. The check ignores the " +
+  "sheet's weight, radial and axial force components, tool wear, " +
+  "deflection, vibration and grain, and the fact that a cut " +
+  "severs material. When a rating the balance needs is unknown, " +
+  "the verdict is unproven — the force is unmeasured, not small. " +
+  "Verify holding force by hand before cutting.";
+
+/** Sheet placement assumption: the sheet's lower-left corner
+ * sits at the bed origin (0, 0), so slot coordinates and sheet
+ * coordinates share an origin. */
+export const SHEET_ORIGIN_ON_BED_MM: [number, number] = [0.0, 0.0];
+
+// ---------------------------------------------------------------- types
+
+/** One chord of cut geometry: a straight segment between two
+ * points (arcs arrive already discretised). */
+export type Chord = readonly [Pt, Pt];
+
+/** A chord with the layer it was cut from. */
+export interface LayerSeg {
+  seg: Chord;
+  layer: string;
+}
+
+/** A drill point: centre + diameter (the drill's edge reaches
+ * half its diameter past its centre). */
+export interface DrillPoint {
+  x: number;
+  y: number;
+  dia: number;
+}
+
+/** One local contact for a placed clamp: what it actually
+ * touches, as a point with a capacity (None when the rating
+ * the contact needs is unrecorded — unmeasured, not zero).
+ * edge_push contacts also carry the edge and its inward
+ * normal; friction contacts carry their mu. */
+export interface Contact {
+  kind: "hold_down" | "friction" | "edge_push" | "pin";
+  x: number;
+  y: number;
+  capacity_n: number | null;
+  mu?: number;
+  edge?: string;
+  normal?: readonly [number, number];
+}
+
+/** One sampled cut point with its tangential force: a
+ * profile/pocket chord midpoint, with the chord's tangent
+ * direction (unit) and the layer's force. */
+export interface CutSample {
+  x: number;
+  y: number;
+  tx: number;
+  ty: number;
+  force: number;
+  layer: string;
+}
+
+/** One candidate clamp centre: the position, the slot it sits
+ * on, and the oriented footprint (w, d) at that position. */
+export interface Candidate {
+  x: number;
+  y: number;
+  slot: MachineSlot;
+  w: number;
+  d: number;
+}
+
+/** The moment balance's own return (mldxf_guides.py
+ * _moment_balance): the verdict, the worst cut, the
+ * per-clamp requirements and the per-pivot rows for the worst
+ * cut. computeGuides adds the safety factor, the slot facts
+ * and the note around it. */
+export interface MomentBalanceResult {
+  verdict: "proven" | "unproven" | "insufficient";
+  worstCut: WorkholdingBalance["worst_cut"];
+  reasons: string[];
+  perClamp: WorkholdingBalance["per_clamp"];
+  perPivot: WorkholdingBalance["per_pivot"];
+  requiredHoldDownMaxN: number | null;
+}
+
+// ---------------------------------------------------------------- geometry
+
+function pointSegDist(px: number, py: number, x1: number, y1: number, x2: number, y2: number): number {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const length2 = dx * dx + dy * dy;
+  if (length2 === 0.0) return Math.hypot(px - x1, py - y1);
+  let t = ((px - x1) * dx + (py - y1) * dy) / length2;
+  t = Math.max(0.0, Math.min(1.0, t));
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
+
+function pointInRect(px: number, py: number, rect: readonly [number, number, number, number]): boolean {
+  return rect[0] <= px && px <= rect[2] && rect[1] <= py && py <= rect[3];
+}
+
+function segSegDist(p1: Pt, p2: Pt, p3: Pt, p4: Pt): number {
+  const orient = (a: Pt, b: Pt, c: Pt): number =>
+    (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+  const onSeg = (a: Pt, b: Pt, c: Pt): boolean =>
+    Math.min(a.x, c.x) - 1e-9 <= b.x &&
+    b.x <= Math.max(a.x, c.x) + 1e-9 &&
+    Math.min(a.y, c.y) - 1e-9 <= b.y &&
+    b.y <= Math.max(a.y, c.y) + 1e-9;
+  const d1 = orient(p3, p4, p1);
+  const d2 = orient(p3, p4, p2);
+  const d3 = orient(p1, p2, p3);
+  const d4 = orient(p1, p2, p4);
+  if (d1 > 0 !== d2 > 0 && d3 > 0 !== d4 > 0 && d1 !== 0 && d2 !== 0 && d3 !== 0 && d4 !== 0) {
+    return 0.0;
+  }
+  if (d1 === 0 && onSeg(p3, p1, p4)) return 0.0;
+  if (d2 === 0 && onSeg(p3, p2, p4)) return 0.0;
+  if (d3 === 0 && onSeg(p1, p3, p2)) return 0.0;
+  if (d4 === 0 && onSeg(p1, p4, p2)) return 0.0;
+  return Math.min(
+    pointSegDist(p1.x, p1.y, p3.x, p3.y, p4.x, p4.y),
+    pointSegDist(p2.x, p2.y, p3.x, p3.y, p4.x, p4.y),
+    pointSegDist(p3.x, p3.y, p1.x, p1.y, p2.x, p2.y),
+    pointSegDist(p4.x, p4.y, p1.x, p1.y, p2.x, p2.y),
+  );
+}
+
+function segRectDist(seg: Chord, rect: readonly [number, number, number, number]): number {
+  const [p1, p2] = seg;
+  if (pointInRect(p1.x, p1.y, rect) || pointInRect(p2.x, p2.y, rect)) return 0.0;
+  const corners: Pt[] = [
+    { x: rect[0], y: rect[1] },
+    { x: rect[2], y: rect[1] },
+    { x: rect[2], y: rect[3] },
+    { x: rect[0], y: rect[3] },
+  ];
+  let best = Infinity;
+  for (let i = 0; i < 4; i++) {
+    best = Math.min(best, segSegDist(p1, p2, corners[i]!, corners[(i + 1) % 4]!));
+  }
+  return best;
+}
+
+function pointRectDist(px: number, py: number, rect: readonly [number, number, number, number]): number {
+  if (pointInRect(px, py, rect)) return 0.0;
+  const dx = Math.max(rect[0] - px, 0.0, px - rect[2]);
+  const dy = Math.max(rect[1] - py, 0.0, py - rect[3]);
+  return Math.hypot(dx, dy);
+}
+
+/** Points along an arc (degrees, CCW) — a full circle when the
+ * sweep is 360 deg. */
+function circlePoints(cx: number, cy: number, r: number, a0Deg: number, a1Deg: number, segments: number): Pt[] {
+  let sweep = pyMod(a1Deg - a0Deg, 360.0);
+  if (sweep === 0.0) sweep = 360.0;
+  const n = Math.max(2, Math.ceil((segments * sweep) / 360.0));
+  const out: Pt[] = [];
+  for (let i = 0; i <= n; i++) {
+    const a = ((a0Deg + (sweep * i) / n) * Math.PI) / 180;
+    out.push({ x: cx + r * Math.cos(a), y: cy + r * Math.sin(a) });
+  }
+  return out;
+}
+
+/** A slot's fixed coordinate: at_y_mm for an x-slot, at_x_mm
+ * for a y-slot. A slot without its coordinate is a broken
+ * machine file — an internal error, the way the Python
+ * KeyError surfaces (exit 2). */
+function slotAt(slot: MachineSlot): number {
+  const v = slot.axis === "x" ? slot.at_y_mm : slot.at_x_mm;
+  if (typeof v !== "number" || !Number.isFinite(v)) {
+    throw new CamwiseError("internal_error", `slot has no ${slot.axis === "x" ? "at_y_mm" : "at_x_mm"} coordinate`, 2);
+  }
+  return v;
+}
+
+/** A slot's run start / end along its axis. */
+function slotFrom(slot: MachineSlot): number {
+  const v = slot.axis === "x" ? slot.from_x_mm : slot.from_y_mm;
+  if (typeof v !== "number" || !Number.isFinite(v)) {
+    throw new CamwiseError("internal_error", `slot has no ${slot.axis === "x" ? "from_x_mm" : "from_y_mm"} coordinate`, 2);
+  }
+  return v;
+}
+
+function slotTo(slot: MachineSlot): number {
+  const v = slot.axis === "x" ? slot.to_x_mm : slot.to_y_mm;
+  if (typeof v !== "number" || !Number.isFinite(v)) {
+    throw new CamwiseError("internal_error", `slot has no ${slot.axis === "x" ? "to_x_mm" : "to_y_mm"} coordinate`, 2);
+  }
+  return v;
+}
+
+// ---------------------------------------------------------------- DXF input
+
+export interface CutGeometry {
+  profile: Map<string, Chord[]>;
+  pocket: Map<string, Chord[]>;
+  drills: DrillPoint[];
+  ignored: number;
+}
+
+/** Cut geometry from the job DXF, per layer. Only layers
+ * listed in the job's ``layers`` are cut geometry; '0' /
+ * 'Defpoints' and anything else are not cuts. Entities the
+ * reader does not know (the writer only emits LINE, CIRCLE,
+ * ARC, LWPOLYLINE) are counted, never silently ignored — the
+ * caller reports the count. A drill drawn as anything but a
+ * circle has no centre to measure from; its outline still
+ * counts as a pocket outline for keep-out (conservative: it
+ * is a hole). ``layerOperation`` maps layer name to
+ * "profile" | "pocket" | "drill". */
+export function readCutGeometry(dxfText: string, layerOperation: Map<string, "profile" | "pocket" | "drill">): CutGeometry {
+  const perLayer: { profile: Map<string, Chord[]>; pocket: Map<string, Chord[]> } = {
+    profile: new Map(),
+    pocket: new Map(),
+  };
+  const drills: DrillPoint[] = [];
+  let ignored = 0;
+  const ents = parseDxf(dxfText);
+  const pls = parseLwpl(dxfText);
+  let pi = 0;
+  const f = (m: Map<number, string>, c: number): number => parseFloat(m.get(c) ?? "NaN");
+  for (const e of ents) {
+    // Pair each LWPOLYLINE with its parseLwpl entry in file
+    // order BEFORE the layer filter — parseLwpl lists the
+    // polylines on every layer, so skipping a non-cut layer
+    // must not desync the pairing (the same walk
+    // extractEntities does).
+    let pl: { pts: Pt[]; closed: boolean } | null = null;
+    if (e.ent === "LWPOLYLINE") {
+      pl = pls[pi++] ?? null;
+      if (!pl) throw new CamwiseError("internal_error", `LWPOLYLINE without parseLwpl entry on layer ${e.layer}`, 2);
+    }
+    const op = layerOperation.get(e.layer);
+    if (op === undefined) continue;
+    const v = e.vals;
+    let pts: Pt[] | null = null;
+    if (e.ent === "LINE") {
+      pts = [
+        { x: f(v, 10), y: f(v, 20) },
+        { x: f(v, 11), y: f(v, 21) },
+      ];
+    } else if (e.ent === "LWPOLYLINE") {
+      pts = [...pl!.pts];
+      if (pl!.closed && pts.length > 1) pts = [...pts, pts[0]!];
+    } else if (e.ent === "ARC") {
+      pts = circlePoints(f(v, 10), f(v, 20), f(v, 40), f(v, 50), f(v, 51), ARC_SEGMENTS_PER_CIRCLE);
+    } else if (e.ent === "CIRCLE") {
+      if (op === "drill") {
+        drills.push({ x: f(v, 10), y: f(v, 20), dia: 2.0 * f(v, 40) });
+        continue;
+      }
+      pts = circlePoints(f(v, 10), f(v, 20), f(v, 40), 0.0, 360.0, ARC_SEGMENTS_PER_CIRCLE);
+    } else {
+      ignored += 1;
+      continue;
+    }
+    const targetOp = op === "profile" || op === "pocket" ? op : "pocket";
+    const map = perLayer[targetOp];
+    if (!map.has(e.layer)) map.set(e.layer, []);
+    const list = map.get(e.layer)!;
+    for (let i = 0; i + 1 < pts.length; i++) {
+      list.push([pts[i]!, pts[i + 1]!] as Chord);
+    }
+  }
+  if (pi !== pls.length) {
+    throw new CamwiseError("internal_error", `parseLwpl entries left over: ${pls.length - pi}`, 2);
+  }
+  return { profile: perLayer.profile, pocket: perLayer.pocket, drills, ignored };
+}
+
+// ---------------------------------------------------------------- force model
+
+export interface ForceEstimate {
+  worstForceN: number | null;
+  worstLayer: string | null;
+  perLayer: ForceLayerEstimate[];
+  skipped: string[];
+}
+
+/** First-order tangential cutting force per endmill layer of
+ * Plan A (plans[0]), from the plan's own numbers (see
+ * FORCE_MODEL_NOTE). Drills are skipped (axial thrust, not
+ * lateral force). A job with no tool plan yields nulls — the
+ * guides still run; the force is reported as not estimated. */
+export function estimateForces(job: Job): ForceEstimate {
+  const toolPlan = job.tool_plan ?? {};
+  const plans = toolPlan.plans ?? [];
+  if (plans.length === 0) {
+    return { worstForceN: null, worstLayer: null, perLayer: [], skipped: ["no tool plan in job.json"] };
+  }
+  const plan = plans[0]!;
+  const tools = new Map<string, (typeof plan.tools)[number]>();
+  for (const t of plan.tools ?? []) tools.set(t.id, t);
+  const perLayer: ForceLayerEstimate[] = [];
+  const skipped: string[] = [];
+  for (const layer of plan.layers ?? []) {
+    const tool = tools.get(layer.tool_id);
+    if (layer.operation === "drill" || tool === undefined) {
+      if (layer.operation === "drill") {
+        skipped.push(`${layer.layer}: drill — axial thrust, not a lateral cutting force`);
+      }
+      continue;
+    }
+    if (tool.kind !== "endmill") continue;
+    const feed = tool.feed_mm_s;
+    const stepdown = tool.stepdown_mm;
+    const stepover = tool.stepover_mm;
+    const rpm = tool.spindle_rpm;
+    const dia = tool.dia_mm;
+    if (
+      feed === undefined ||
+      feed === null ||
+      stepdown === undefined ||
+      stepdown === null ||
+      rpm === undefined ||
+      rpm === null ||
+      dia === undefined ||
+      dia === null ||
+      !dia ||
+      !rpm
+    ) {
+      skipped.push(
+        `${layer.layer}: tool ${tool.id} is missing feed / stepdown / rpm / diameter — force not estimated for this layer`,
+      );
+      continue;
+    }
+    // MRR: a profile cut slots at full tool width; a pocket
+    // cut steps over by stepover_mm per pass. A pocket with no
+    // stepover recorded falls back to half the tool diameter
+    // (conservative for a pocket).
+    const radial = layer.operation === "profile" ? dia : stepover ? stepover : dia / 2.0;
+    const mrr = feed * stepdown * radial; // mm^3/s
+    const vc = (Math.PI * dia * rpm) / 60.0; // mm/s
+    const force = (SPECIFIC_CUTTING_ENERGY_N_PER_MM2 * mrr) / vc; // N
+    perLayer.push({
+      layer: layer.layer,
+      operation: layer.operation,
+      tool_id: tool.id,
+      force_n: pyRound(force, 2),
+    });
+  }
+  if (perLayer.length === 0) {
+    return {
+      worstForceN: null,
+      worstLayer: null,
+      perLayer: [],
+      skipped: skipped.length > 0 ? skipped : ["no endmill layers in Plan A — force not estimated"],
+    };
+  }
+  let worst = perLayer[0]!;
+  for (const e of perLayer) {
+    if (e.force_n > worst.force_n) worst = e;
+  }
+  return { worstForceN: worst.force_n, worstLayer: worst.layer, perLayer, skipped };
+}
+
+// ---------------------------------------------------------------- candidates
+
+/** Candidate clamp centres: for each real slot, the exact
+ * projections of each part centroid onto the slot, plus a grid
+ * along the slot at CANDIDATE_STEP_MM. The centre sits on the
+ * slot and the oriented footprint fully inside the sheet.
+ * ``footprint`` is the unoriented [w, d] from the inventory;
+ * a y-axis slot swaps it (the clamp's long side runs along
+ * the slot). */
+export function slotCandidates(
+  slots: MachineSlot[],
+  sheetW: number,
+  sheetD: number,
+  footprint: readonly [number, number],
+  centroids: readonly Pt[],
+): Candidate[] {
+  const fw = footprint[0];
+  const fd = footprint[1];
+  const seen = new Set<string>();
+  const out: Candidate[] = [];
+  for (const slot of slots) {
+    const axis = slot.axis;
+    let fixed: number;
+    let lo: number;
+    let hi: number;
+    let w: number;
+    let d: number;
+    if (axis === "x") {
+      fixed = slotAt(slot);
+      lo = slotFrom(slot);
+      hi = slotTo(slot);
+      w = fw;
+      d = fd;
+    } else {
+      fixed = slotAt(slot);
+      lo = slotFrom(slot);
+      hi = slotTo(slot);
+      w = fd;
+      d = fw;
+    }
+    const along = new Set<number>();
+    for (const c of centroids) {
+      const proj = axis === "x" ? c.x : c.y;
+      along.add(pyRound(Math.max(lo, Math.min(hi, proj)), 3));
+    }
+    const steps = Math.floor((hi - lo) / CANDIDATE_STEP_MM);
+    for (let i = 0; i <= steps; i++) {
+      along.add(pyRound(lo + i * CANDIDATE_STEP_MM, 3));
+    }
+    for (const a of [...along].sort((p, q) => p - q)) {
+      const x = axis === "x" ? a : fixed;
+      const y = axis === "x" ? fixed : a;
+      if (x - w / 2 < -1e-9 || x + w / 2 > sheetW + 1e-9) continue;
+      if (y - d / 2 < -1e-9 || y + d / 2 > sheetD + 1e-9) continue;
+      const key = `${pyRound(x, 3)},${pyRound(y, 3)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ x, y, slot, w, d });
+    }
+  }
+  return out;
+}
+
+/** (distance, layer) from a candidate centre to the nearest
+ * profile segment. */
+export function nearestProfile(
+  candidate: { x: number; y: number },
+  profileSegments: readonly LayerSeg[],
+): { dist: number | null; layer: string | null } {
+  let best: number | null = null;
+  let bestLayer: string | null = null;
+  for (const { seg, layer } of profileSegments) {
+    const d = pointSegDist(candidate.x, candidate.y, seg[0].x, seg[0].y, seg[1].x, seg[1].y);
+    if (best === null || d < best) {
+      best = d;
+      bestLayer = layer;
+    }
+  }
+  return { dist: best, layer: bestLayer };
+}
+
+// ---------------------------------------------------------------- contacts
+// (the balance model — Brandon, Nov 25, 2026)
+
+/** Local contacts for one placed clamp: what it actually
+ * touches, as points with capacities. ``footprint`` is the
+ * oriented (w, d) at the placed position.
+ * - top_down: a hold-down contact at the centre (capacity =
+ *   hold_down_force_n) and a friction contact at the same
+ *   point (capacity = mu x hold-down, mu from the clamp or
+ *   FRICTION_MU_DEFAULT; null when the hold-down is
+ *   unrated). It serves no edge laterally.
+ * - edge_push: one push-only lateral contact on the sheet edge
+ *   the footprint reaches (the lip touches that edge, at the
+ *   clamp's along-edge coordinate); capacity =
+ *   lateral_capacity_n; direction = the edge's inward normal.
+ *   When the footprint reaches no edge the lip touches
+ *   nothing and the clamp contributes no contact. No
+ *   hold-down.
+ * - pin: one two-way lateral contact at the centre (a dowel in
+ *   a hole blocks both directions); capacity =
+ *   lateral_capacity_n. No hold-down. */
+export function contactsForClamp(
+  clamp: ClampEntry,
+  x: number,
+  y: number,
+  footprint: readonly [number, number],
+  sheetW: number,
+  sheetD: number,
+): Contact[] {
+  const ctype = clampContactType(clamp);
+  const w = footprint[0];
+  const d = footprint[1];
+  if (ctype === "edge_push") {
+    // The lip touches the edge the footprint reaches: the
+    // footprint's face must be at the edge (within 1 mm —
+    // one candidate-sampling step of slack). The contact is
+    // the centre projected onto that edge line; the reaction
+    // pushes inward along the edge normal, never pulls.
+    const reaches: { edge: string; gap: number; normal: readonly [number, number]; point: Pt }[] = [];
+    if (y - d / 2 <= 1.0) {
+      reaches.push({ edge: "bottom", gap: y - d / 2, normal: [0.0, 1.0], point: { x, y: 0.0 } });
+    }
+    if (sheetD - (y + d / 2) <= 1.0) {
+      reaches.push({ edge: "top", gap: sheetD - (y + d / 2), normal: [0.0, -1.0], point: { x, y: sheetD } });
+    }
+    if (x - w / 2 <= 1.0) {
+      reaches.push({ edge: "left", gap: x - w / 2, normal: [1.0, 0.0], point: { x: 0.0, y } });
+    }
+    if (sheetW - (x + w / 2) <= 1.0) {
+      reaches.push({ edge: "right", gap: sheetW - (x + w / 2), normal: [-1.0, 0.0], point: { x: sheetW, y } });
+    }
+    if (reaches.length === 0) return [];
+    let best = reaches[0]!;
+    for (const r of reaches) {
+      if (r.gap < best.gap) best = r;
+    }
+    return [
+      {
+        kind: "edge_push",
+        edge: best.edge,
+        x: pyRound(best.point.x, 3),
+        y: pyRound(best.point.y, 3),
+        normal: best.normal,
+        capacity_n: clamp.lateral_capacity_n ?? null,
+      },
+    ];
+  }
+  if (ctype === "pin") {
+    return [{ kind: "pin", x: pyRound(x, 3), y: pyRound(y, 3), capacity_n: clamp.lateral_capacity_n ?? null }];
+  }
+  // top_down (default)
+  const hold = clamp.hold_down_force_n ?? null;
+  const mu = clamp.friction_mu ?? FRICTION_MU_DEFAULT;
+  const fric = hold === null ? null : pyRound(mu * hold, 3);
+  return [
+    { kind: "hold_down", x: pyRound(x, 3), y: pyRound(y, 3), capacity_n: hold },
+    { kind: "friction", x: pyRound(x, 3), y: pyRound(y, 3), capacity_n: fric, mu },
+  ];
+}
+
+/** Sampled cut points with their tangential force: for every
+ * endmill layer that carries a force estimate, the midpoint of
+ * each DXF chord segment, with the segment's tangent direction
+ * (unit) and the layer's force. Both tangent senses are
+ * evaluated by the balance (climb vs conventional — the worse
+ * one is what matters). */
+export function sampleCuts(
+  profileSegs: readonly LayerSeg[],
+  pocketSegs: readonly LayerSeg[],
+  perLayerForces: readonly ForceLayerEstimate[],
+): CutSample[] {
+  const forceByLayer = new Map(perLayerForces.map((e) => [e.layer, e.force_n]));
+  const samples: CutSample[] = [];
+  for (const segs of [profileSegs, pocketSegs]) {
+    for (const { seg, layer } of segs) {
+      const force = forceByLayer.get(layer);
+      if (force === undefined) continue;
+      const [a, b] = seg;
+      const mx = (a.x + b.x) / 2.0;
+      const my = (a.y + b.y) / 2.0;
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const n = Math.hypot(dx, dy);
+      if (n < 1e-9) continue;
+      samples.push({ x: mx, y: my, tx: dx / n, ty: dy / n, force, layer });
+    }
+  }
+  return samples;
+}
+
+/** Which sheet sides have a slot running along them: an x-slot
+ * in the lower half runs along the bottom, in the upper half
+ * along the top; a y-slot in the left half along the left, in
+ * the right half along the right. A coarse inventory fact (a
+ * slot's half is not a contact) — it only says where a contact
+ * can be placed at all, so the balance can name the sides no
+ * slot reaches. */
+export function slotsAlongEdges(
+  slots: readonly MachineSlot[],
+  sheetW: number,
+  sheetD: number,
+): { bottom: boolean; top: boolean; left: boolean; right: boolean } {
+  const along = { bottom: false, top: false, left: false, right: false };
+  for (const s of slots ?? []) {
+    if (typeof s !== "object" || s === null || s.placeholder === true) continue;
+    if (s.axis === "x") {
+      if (slotAt(s) <= sheetD / 2.0) along.bottom = true;
+      else along.top = true;
+    } else if (s.axis === "y") {
+      if (slotAt(s) <= sheetW / 2.0) along.left = true;
+      else along.right = true;
+    }
+  }
+  return along;
+}
+
+// ---------------------------------------------------------------- moment balance
+
+/** Contact balance for the worst sampled cut (see the module
+ * docstring, points 2 and 7). ``clampContacts`` is a list of
+ * (clamp_index, contact) pairs from every placed clamp.
+ * ``zTopMm`` is the stock height the lateral force acts at.
+ *
+ * For each sample and each tangent sense, the lateral force,
+ * its yaw moment about every distinct contact position taken
+ * as a pivot, and its lift moment (force x stock height) must
+ * be balanced by the other contacts, each with SAFETY_FACTOR.
+ * A contact's capacity is null when its rating is unrecorded:
+ * it can cover a shortfall only as an unknown, so a component
+ * whose known capacity falls short is unproven when an unknown
+ * contact could help, insufficient when no unknown could.
+ *
+ * With no samples (no force estimated) the verdict is
+ * unproven; with no contacts at all it is insufficient —
+ * nothing resists the cut. (Python returns per_clamp as a
+ * list in these two early returns; the port returns {} — the
+ * caller reads it through `or {}`, so the list is never
+ * observable downstream.) */
+export function momentBalance(
+  samples: readonly CutSample[],
+  clampContacts: readonly (readonly [number, Contact])[],
+  zTopMm: number | null,
+): MomentBalanceResult {
+  if (samples.length === 0) {
+    return {
+      verdict: "unproven",
+      worstCut: null,
+      reasons: ["cutting force not estimated — the moment balance has no force to check"],
+      perClamp: {},
+      perPivot: [],
+      requiredHoldDownMaxN: null,
+    };
+  }
+  if (clampContacts.length === 0) {
+    return {
+      verdict: "insufficient",
+      worstCut: null,
+      reasons: ["no contacts placed — nothing resists the cut force"],
+      perClamp: {},
+      perPivot: [],
+      requiredHoldDownMaxN: null,
+    };
+  }
+  // Distinct pivot positions (a top-down clamp's hold-down and
+  // friction share one point — one pivot per position).
+  const pivots: Pt[] = [];
+  const seen = new Set<string>();
+  for (const [, c] of clampContacts) {
+    const key = `${pyRound(c.x, 3)},${pyRound(c.y, 3)}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      pivots.push({ x: c.x, y: c.y });
+    }
+  }
+  // Contacts grouped by clamp, for the per-clamp requirements.
+  const byClamp = new Map<number, Contact[]>();
+  for (const [ci, c] of clampContacts) {
+    if (!byClamp.has(ci)) byClamp.set(ci, []);
+    byClamp.get(ci)!.push(c);
+  }
+  const atPivot = (c: Contact, px: number, py: number): boolean =>
+    pyRound(c.x, 3) === pyRound(px, 3) && pyRound(c.y, 3) === pyRound(py, 3);
+
+  /** (known capacity, unknown-can-help) against the force
+   * (Fx, Fy): friction and pin contacts can direct their
+   * reaction any way up to their capacity; an edge-push
+   * contact contributes only along its inward normal, and
+   * only when that normal has a component opposing the
+   * force. */
+  function lateral(Fx: number, Fy: number): [number, boolean] {
+    const fn = Math.hypot(Fx, Fy);
+    if (fn < 1e-12) return [0.0, false];
+    const ux = -Fx / fn;
+    const uy = -Fy / fn; // direction the reaction needs
+    let known = 0.0;
+    let unknown = false;
+    for (const [, c] of clampContacts) {
+      if (c.kind === "friction" || c.kind === "pin") {
+        if (c.capacity_n === null) unknown = true;
+        else known += c.capacity_n;
+      } else if (c.kind === "edge_push") {
+        const [nx, ny] = c.normal!;
+        const along = nx * ux + ny * uy;
+        if (along > 0) {
+          if (c.capacity_n === null) unknown = true;
+          else known += c.capacity_n * along;
+        }
+      }
+    }
+    return [known, unknown];
+  }
+
+  /** (demand, known capacity, unknown-can-help) for the yaw
+   * moment about pivot (px, py) from the force at (qx, qy).
+   * A contact at another position resists with its lateral
+   * capacity times its distance from the pivot (friction/pin
+   * can direct the reaction; an edge-push contact only when
+   * its fixed direction gives a moment of the needed sign). */
+  function yawAbout(px: number, py: number, qx: number, qy: number, Fx: number, Fy: number): [number, number, boolean] {
+    const mSigned = (qx - px) * Fy - (qy - py) * Fx;
+    const demand = Math.abs(mSigned);
+    const needSign = mSigned > 0 ? -1.0 : 1.0;
+    let known = 0.0;
+    let unknown = false;
+    for (const [, c] of clampContacts) {
+      if (atPivot(c, px, py)) continue; // the pivot itself carries no couple
+      const dx = c.x - px;
+      const dy = c.y - py;
+      const lever = Math.hypot(dx, dy);
+      if (lever < 1e-9) continue;
+      if (c.kind === "friction" || c.kind === "pin") {
+        if (c.capacity_n === null) unknown = true;
+        else known += c.capacity_n * lever;
+      } else if (c.kind === "edge_push") {
+        const [nx, ny] = c.normal!;
+        // Moment of R * normal about the pivot, per unit R.
+        const s = dx * ny - dy * nx;
+        if (s * needSign > 0) {
+          if (c.capacity_n === null) unknown = true;
+          else known += c.capacity_n * Math.abs(s);
+        }
+      }
+    }
+    return [demand, known, unknown];
+  }
+
+  /** (demand, known capacity, unknown-can-help) for the lift
+   * moment about the axis through (px, py) perpendicular to
+   * the force: demand is force x stock height; only hold-down
+   * contacts resist, at their perpendicular distance from
+   * the axis. */
+  function tipAbout(px: number, py: number, Fx: number, Fy: number): [number, number, boolean] {
+    const fn = Math.hypot(Fx, Fy);
+    if (fn < 1e-12 || zTopMm === null) return [0.0, 0.0, false];
+    const demand = fn * zTopMm;
+    // Axis direction: the tip-moment direction, perpendicular
+    // to the force in the bed plane.
+    const mx = -Fy / fn;
+    const my = Fx / fn;
+    let known = 0.0;
+    let unknown = false;
+    for (const [, c] of clampContacts) {
+      if (c.kind !== "hold_down") continue;
+      if (atPivot(c, px, py)) continue;
+      const d = Math.abs((c.x - px) * my - (c.y - py) * mx);
+      if (d < 1e-9) continue;
+      if (c.capacity_n === null) unknown = true;
+      else known += c.capacity_n * d;
+    }
+    return [demand, known, unknown];
+  }
+
+  function verdictComponent(demand: number, known: number, unknown: boolean): "proven" | "unproven" | "insufficient" {
+    if (known + 1e-9 >= SAFETY_FACTOR * demand) return "proven";
+    if (unknown) return "unproven";
+    return "insufficient";
+  }
+
+  interface Worst {
+    maxReq: number | null;
+    sample: CutSample;
+    sense: 1 | -1;
+    perClampReq: WorkholdingBalance["per_clamp"];
+    pivotRows: WorkholdingBalance["per_pivot"];
+    cutVerdict: "proven" | "unproven" | "insufficient";
+  }
+  let worst: Worst | null = null;
+  let overall: "proven" | "unproven" | "insufficient" = "proven";
+  for (const s of samples) {
+    for (const sense of [1.0, -1.0] as const) {
+      const Fx = sense * s.force * s.tx;
+      const Fy = sense * s.force * s.ty;
+      const [latKnown, latUnknown] = lateral(Fx, Fy);
+      const lat = verdictComponent(s.force, latKnown, latUnknown);
+      // Required hold-down / lateral capacity per clamp at
+      // this cut: what clamp i would need if it alone
+      // resisted the worst moment about each other pivot.
+      const perClampReq: WorkholdingBalance["per_clamp"] = {};
+      for (const [ci, contacts] of byClamp) {
+        let mu: number | null = null;
+        let hold: number | null = null;
+        for (const c of contacts) {
+          if (c.kind === "friction") mu = c.mu ?? FRICTION_MU_DEFAULT;
+          if (c.kind === "hold_down") hold = c.capacity_n;
+        }
+        let reqHold = 0.0;
+        let reqLat = 0.0;
+        let hasOtherPivot = false;
+        for (const pivot of pivots) {
+          // Skip pivots at this clamp's own position.
+          if (contacts.some((c) => atPivot(c, pivot.x, pivot.y))) continue;
+          hasOtherPivot = true;
+          const mSigned = (s.x - pivot.x) * Fy - (s.y - pivot.y) * Fx;
+          const m = Math.abs(mSigned);
+          const needSign = mSigned > 0 ? -1.0 : 1.0;
+          for (const c of contacts) {
+            const dx = c.x - pivot.x;
+            const dy = c.y - pivot.y;
+            const lever = Math.hypot(dx, dy);
+            if (c.kind === "friction" || c.kind === "pin") {
+              if (lever > 1e-9) {
+                reqLat = Math.max(reqLat, (m * SAFETY_FACTOR) / lever);
+                if (mu) {
+                  reqHold = Math.max(reqHold, (m * SAFETY_FACTOR) / (mu * lever));
+                }
+              }
+            } else if (c.kind === "edge_push") {
+              const [nx, ny] = c.normal!;
+              const sv = dx * ny - dy * nx;
+              if (sv * needSign > 0 && Math.abs(sv) > 1e-9) {
+                reqLat = Math.max(reqLat, (m * SAFETY_FACTOR) / Math.abs(sv));
+              }
+            }
+          }
+          // Lift: this clamp's hold-down resisting the tip
+          // about the axis through the pivot.
+          if (zTopMm !== null) {
+            const fn = Math.hypot(Fx, Fy);
+            if (fn > 1e-12) {
+              const mx = -Fy / fn;
+              const my = Fx / fn;
+              for (const c of contacts) {
+                if (c.kind !== "hold_down") continue;
+                const d = Math.abs((c.x - pivot.x) * my - (c.y - pivot.y) * mx);
+                if (d > 1e-9) {
+                  reqHold = Math.max(reqHold, (s.force * zTopMm * SAFETY_FACTOR) / d);
+                }
+              }
+            }
+          }
+        }
+        // With no other pivot there is no couple to resist
+        // about — the requirement is undefined, not zero (a
+        // single contact can never balance a moment); null
+        // says so instead of printing a false 0.00 N.
+        perClampReq[String(ci)] = {
+          required_hold_down_n: hasOtherPivot ? (reqHold > 0 ? pyRound(reqHold, 2) : 0.0) : null,
+          required_lateral_n: hasOtherPivot ? (reqLat > 0 ? pyRound(reqLat, 2) : 0.0) : null,
+          hold_down_rated_n: hold,
+        };
+      }
+      // Verdict at this cut: the worst component over the
+      // lateral check and every pivot's yaw + tip.
+      let cutVerdict = lat;
+      const pivotRows: WorkholdingBalance["per_pivot"] = [];
+      for (const pivot of pivots) {
+        const [yd, yk, yu] = yawAbout(pivot.x, pivot.y, s.x, s.y, Fx, Fy);
+        const yv = verdictComponent(yd, yk, yu);
+        const [td, tk, tu] = tipAbout(pivot.x, pivot.y, Fx, Fy);
+        const tv = verdictComponent(td, tk, tu);
+        if (yv === "insufficient" || tv === "insufficient") {
+          cutVerdict = "insufficient";
+        } else if (cutVerdict !== "insufficient" && (yv === "unproven" || tv === "unproven")) {
+          cutVerdict = "unproven";
+        }
+        pivotRows.push({
+          pivot_x_mm: pyRound(pivot.x, 3),
+          pivot_y_mm: pyRound(pivot.y, 3),
+          yaw_moment_n_mm: pyRound(yd, 2),
+          yaw_known_capacity_n_mm: pyRound(yk, 2),
+          yaw_unknown: yu,
+          tip_moment_n_mm: pyRound(td, 2),
+          tip_known_capacity_n_mm: pyRound(tk, 2),
+          tip_unknown: tu,
+        });
+      }
+      if (cutVerdict === "insufficient") {
+        overall = "insufficient";
+      } else if (overall !== "insufficient" && cutVerdict === "unproven") {
+        overall = "unproven";
+      }
+      let maxReq: number | null = null;
+      for (const v of Object.values(perClampReq)) {
+        if (v.required_hold_down_n !== null && (maxReq === null || v.required_hold_down_n > maxReq)) {
+          maxReq = v.required_hold_down_n;
+        }
+      }
+      if (worst === null || (maxReq !== null && (worst.maxReq === null || maxReq > worst.maxReq))) {
+        worst = { maxReq, sample: s, sense, perClampReq, pivotRows, cutVerdict };
+      }
+    }
+  }
+  // Samples exist, so worst is set (the first sample sets it).
+  const w = worst!;
+  const worstSample = w.sample;
+  return {
+    verdict: overall,
+    worstCut: {
+      x_mm: pyRound(worstSample.x, 2),
+      y_mm: pyRound(worstSample.y, 2),
+      layer: worstSample.layer,
+      force_n: pyRound(worstSample.force, 2),
+      tangent: [pyRound(worstSample.tx, 3), pyRound(worstSample.ty, 3)],
+      sense: w.sense,
+    },
+    reasons: [],
+    perClamp: w.perClampReq,
+    perPivot: w.pivotRows,
+    requiredHoldDownMaxN: w.maxReq === null ? null : pyRound(w.maxReq, 2),
+  };
+}
+
+// ---------------------------------------------------------------- main compute
+
+/** Compute the workholding recommendation for a finished job.
+ * ``machine`` / ``clamps`` are the loaded dicts (live home, or
+ * the recorded provenance on a rerun replay). Returns the
+ * ``workholding`` dict for job.json. Raises a CamwiseError on
+ * a named failure (placeholder slots, no clamps, no
+ * material). */
+export function computeGuides(job: Job, dxfText: string, machine: Machine, clamps: ClampsFile): Workholding {
+  assertRealTTrack(machine);
+  checkClampMountable(clamps, machine);
+
+  // Clamp-margin floor (Brandon, Nov 25, 2026): the margin band
+  // must fit the clamp body — the margin is at least the largest
+  // across-slot clamp footprint in the inventory. The layout does
+  // not enforce this (the headless pipeline never reads the home);
+  // the guides do, where the inventory is known. A job whose
+  // margin is too small is cuttable but unclampable, so this
+  // refuses with a named error before any clamp is placed.
+  const margin = job.clamp_margin_mm;
+  if (margin !== undefined && margin !== null) {
+    const violation = checkMarginForClamps(margin, clamps.clamps);
+    if (violation) {
+      throw new CamwiseError("guides_margin_too_small", violation);
+    }
+  }
+
+  const material = job.material ?? job.suggested_material;
+  if (!material || material.x === undefined || material.y === undefined) {
+    throw new CamwiseError(
+      "guides_no_material",
+      "no material size is recorded in job.json (neither 'material' nor 'suggested_material') — guides need a sheet to place clamps on; re-plan with --material",
+    );
+  }
+  const sheetW = material.x;
+  const sheetD = material.y;
+
+  const layerOperation = new Map<string, "profile" | "pocket" | "drill">();
+  const layerPart = new Map<string, string>();
+  for (const entry of job.layers ?? []) {
+    const name = entry.layer;
+    const op = (entry.operation ?? "").toLowerCase();
+    if (name && (op === "profile" || op === "pocket" || op === "drill")) {
+      layerOperation.set(name, op);
+      layerPart.set(name, entry.part);
+    }
+  }
+  if (layerOperation.size === 0) {
+    // Fall back to the layer name itself (single-part jobs name
+    // layers PROFILE_THRU / POCKET_... / DRILL_...).
+    for (const entry of job.layers ?? []) {
+      const name = entry.layer ?? "";
+      for (const [op, key] of [
+        ["profile", "PROFILE"],
+        ["pocket", "POCKET"],
+        ["drill", "DRILL"],
+      ] as const) {
+        if (name.toUpperCase().includes(key)) {
+          layerOperation.set(name, op);
+          layerPart.set(name, entry.part);
+        }
+      }
+    }
+  }
+  const cut = readCutGeometry(dxfText, layerOperation);
+  const profileSegs: LayerSeg[] = [];
+  for (const [layer, segs] of cut.profile) {
+    for (const seg of segs) profileSegs.push({ seg, layer });
+  }
+  const pocketSegs: LayerSeg[] = [];
+  for (const [layer, segs] of cut.pocket) {
+    for (const seg of segs) pocketSegs.push({ seg, layer });
+  }
+
+  // Profile tool diameter: the largest endmill cutting a profile
+  // layer in Plan A (0 when there is no plan / no profile layer).
+  const toolPlan = job.tool_plan ?? { plans: [] };
+  const plans = toolPlan.plans ?? [];
+  const planTools = new Map<string, (typeof plans)[number]["tools"][number]>();
+  let dProfile = 0.0;
+  if (plans.length > 0) {
+    for (const t of plans[0]!.tools ?? []) planTools.set(t.id, t);
+    for (const layer of plans[0]!.layers ?? []) {
+      if (layer.operation === "profile") {
+        const tool = planTools.get(layer.tool_id);
+        if (tool && tool.dia_mm) {
+          dProfile = Math.max(dProfile, tool.dia_mm);
+        }
+      }
+    }
+  }
+  const { worstForceN: worstForce, worstLayer, perLayer, skipped: forceSkipped } = estimateForces(job);
+
+  // Ranking is by distance to the nearest profile cut; a job
+  // with no profile cut at all (e.g. --only pocket) ranks by
+  // the nearest pocket cut instead.
+  const rankSegs = profileSegs.length > 0 ? profileSegs : pocketSegs;
+  const rankKind = profileSegs.length > 0 ? "profile" : "pocket";
+
+  // The clamp type: the first T-track method in inventory order
+  // with count > 0. One type across the job (operator
+  // convenience); a second type is never mixed in.
+  const tClamps = clamps.clamps.filter((c) => c.t_track && (c.count ?? 0) > 0);
+  if (tClamps.length === 0) {
+    throw new CamwiseError(
+      "guides_no_clamps",
+      "no T-track clamp with count > 0 is in the clamp inventory (clamps.json) — guides have nothing to place. Record the T-track clamps you own (or run 'mldxf clamps list' to see what is recorded)",
+    );
+  }
+  const clamp = tClamps[0]!;
+  const keepOut = clamp.keep_out_mm ?? 0.0;
+  const footprint = clamp.footprint_mm;
+  const cProfile = keepOut + dProfile;
+  const cPocket = keepOut;
+  // Origin keep-out: no clamp centre within r_origin of the job
+  // origin (0, 0). r_origin is the footprint's half-diagonal plus
+  // the profile-cut clearance (largest profile tool diameter +
+  // keep-out), floored so a job with no profile tool still keeps
+  // clamps out of the corner — so the footprint itself stays at
+  // least D_profile + keep_out from the origin point, the same
+  // distance it must keep from any profile outline.
+  const fw = footprint[0]!;
+  const fd = footprint[1]!;
+  const rOrigin = Math.max(ORIGIN_KEEP_OUT_FLOOR_MM, Math.hypot(fw, fd) / 2.0 + dProfile + keepOut);
+
+  const parts = job.parts ?? [];
+  const layout = job.layout ?? [];
+  const centroids: Pt[] = [];
+  const partNames: (string | null)[] = [];
+  for (const part of parts) {
+    if (typeof part !== "object" || part === null) continue;
+    const fp = part.footprint_mm;
+    if (part.x_mm !== null && part.x_mm !== undefined && fp) {
+      centroids.push({ x: part.x_mm + fp[0]! / 2.0, y: part.y_mm! + fp[1]! / 2.0 });
+      partNames.push(part.name);
+    }
+  }
+  if (centroids.length === 0 && layout.length > 0) {
+    for (const entry of layout) {
+      centroids.push({ x: entry.x_mm + entry.w_mm / 2.0, y: entry.y_mm + entry.d_mm / 2.0 });
+      partNames.push(entry.name);
+    }
+  }
+  if (centroids.length === 0) {
+    // A job with no per-part positions (single-part, no layout):
+    // centre the sheet — candidates still rank by distance to
+    // the cuts, which is what matters.
+    centroids.push({ x: sheetW / 2.0, y: sheetD / 2.0 });
+    partNames.push(null);
+  }
+
+  const slots = (machine.t_track?.slots ?? []).filter(
+    (s) => typeof s === "object" && s !== null && s.placeholder !== true,
+  );
+  const candidates = slotCandidates(slots, sheetW, sheetD, footprint, centroids);
+
+  function clears(rect: readonly [number, number, number, number]): boolean {
+    for (const { seg } of profileSegs) {
+      if (segRectDist(seg, rect) + 1e-9 < cProfile) return false;
+    }
+    for (const { seg } of pocketSegs) {
+      if (segRectDist(seg, rect) + 1e-9 < cPocket) return false;
+    }
+    for (const drill of cut.drills) {
+      if (pointRectDist(drill.x, drill.y, rect) + 1e-9 < keepOut + drill.dia / 2.0) return false;
+    }
+    return true;
+  }
+
+  /** Origin keep-out for a candidate centre: the centre stays
+   * at least r_origin from (0, 0) — applied alongside clears()
+   * wherever candidates are filtered, so a position that clears
+   * every cut but sits on the origin corner is never placed. */
+  function clearsOrigin(x: number, y: number): boolean {
+    return Math.hypot(x, y) + 1e-9 >= rOrigin;
+  }
+
+  function edgeDist(cx: number, cy: number): number {
+    return Math.min(cx, sheetW - cx, cy, sheetD - cy);
+  }
+
+  const available = clamp.count ?? 0;
+  let minClamps = Math.max(sheetW, sheetD) > MIN_CLAMPS_WIDE_SHEET_MM ? 2 : 1;
+  minClamps = Math.min(minClamps, available);
+  // Sampled cut points for the moment balance (profile/pocket
+  // chord midpoints with their layer's estimated tangential
+  // force), and the stock height the lateral force acts at
+  // (material thickness, else the tallest part). A job on which
+  // NO candidate clears at all places no clamp and keeps the
+  // "place by hand" recommendation — it presents no placement
+  // as a plan, so there is nothing to prove.
+  const cutSamples = sampleCuts(profileSegs, pocketSegs, perLayer);
+  let zTop: number | null = null;
+  if (material.thickness) {
+    zTop = material.thickness;
+  } else {
+    const heights = parts
+      .filter((p) => typeof p === "object" && p !== null && p.height_mm)
+      .map((p) => p.height_mm);
+    zTop = heights.length > 0 ? Math.max(...heights) : null;
+  }
+  const slotsAlong = slotsAlongEdges(slots, sheetW, sheetD);
+
+  function placedContacts(placedList: readonly Candidate[]): (readonly [number, Contact])[] {
+    const out: (readonly [number, Contact])[] = [];
+    placedList.forEach((cand, i) => {
+      for (const c of contactsForClamp(clamp, cand.x, cand.y, [cand.w, cand.d], sheetW, sheetD)) {
+        out.push([i, c] as const);
+      }
+    });
+    return out;
+  }
+
+  function balanceOf(placedList: readonly Candidate[]): MomentBalanceResult {
+    return momentBalance(cutSamples, placedContacts(placedList), zTop);
+  }
+
+  const placed: Candidate[] = [];
+  const placedSlots = new Set<string>();
+  const uncovered = new Set<string>(partNames.filter((n): n is string => n !== null));
+  // Greedy: each round, rank the surviving candidates — ones
+  // whose nearest cut belongs to an uncovered part (support)
+  // first, then ones on a slot no clamp uses yet (spread across
+  // the sides — Brandon's practice is a few strong clamps with
+  // good moment arms, spread across the sides, not more
+  // clamps), then ones farthest from the clamps already placed
+  // (long moment arms), then by distance to the nearest cut,
+  // then by sheet edge (edges over between-parts), then by
+  // position (so the result is deterministic). The loop stops
+  // once every part is covered and the bare minimum count is
+  // met — unless the moment balance is insufficient with known
+  // ratings, in which case another clamp may fix it and the
+  // loop keeps placing while clamps remain. A placement the
+  // balance cannot prove is reported as unproven with the
+  // numbers, never presented as proven.
+  const remaining = [...candidates];
+  while (remaining.length > 0 && placed.length < available) {
+    if (uncovered.size === 0 && placed.length >= minClamps) {
+      if (balanceOf(placed).verdict !== "insufficient") break;
+    }
+    const scored: { key: [number, number, number, number, number, number, number]; cand: Candidate; layer: string | null; dist: number }[] = [];
+    for (const cand of remaining) {
+      const rect: [number, number, number, number] = [cand.x - cand.w / 2, cand.y - cand.d / 2, cand.x + cand.w / 2, cand.y + cand.d / 2];
+      if (!clears(rect) || !clearsOrigin(cand.x, cand.y)) continue;
+      if (placed.some((p) => Math.hypot(cand.x - p.x, cand.y - p.y) < MIN_CLAMP_SEPARATION_MM)) continue;
+      const { dist: distOrNull, layer } = nearestProfile(cand, rankSegs);
+      const dist = distOrNull === null ? Infinity : distOrNull;
+      const nearestPart = layer !== null ? layerPart.get(layer) : undefined;
+      const coversNew = nearestPart !== undefined && uncovered.has(nearestPart) ? 1 : 0;
+      const slotKey = `${cand.slot.axis}:${slotAt(cand.slot)}`;
+      const newSlot = placedSlots.has(slotKey) ? 0 : 1;
+      const spread = placed.length > 0 ? Math.min(...placed.map((p) => Math.hypot(cand.x - p.x, cand.y - p.y))) : Infinity;
+      const key: [number, number, number, number, number, number, number] = [
+        coversNew ? 0 : 1,
+        newSlot ? 0 : 1,
+        -spread,
+        dist,
+        edgeDist(cand.x, cand.y),
+        pyRound(cand.x, 3),
+        pyRound(cand.y, 3),
+      ];
+      scored.push({ key, cand, layer, dist });
+    }
+    if (scored.length === 0) break;
+    scored.sort((a, b) => compareKey(a.key, b.key));
+    const best = scored[0]!;
+    placed.push(best.cand);
+    remaining.splice(remaining.indexOf(best.cand), 1);
+    placedSlots.add(`${best.cand.slot.axis}:${slotAt(best.cand.slot)}`);
+    const nearestPart = best.layer !== null ? layerPart.get(best.layer) : undefined;
+    if (nearestPart !== undefined && uncovered.has(nearestPart)) {
+      uncovered.delete(nearestPart);
+    }
+  }
+  // Contact balance for the placed set (see the module
+  // docstring, points 2 and 7). The verdict is proven only
+  // when the worst sampled cut is balanced with the safety
+  // factor on every component and every rating the balance
+  // needs is recorded; unproven when a needed rating is
+  // unknown (the force is unmeasured, not small); insufficient
+  // when a known rating falls short. A placement is never
+  // called proven on force grounds it does not have. (There is
+  // no edge-based refusal any more: the old
+  // ``guides_unrestrained`` refusal was an artifact of the
+  // edge premise — a one-sided layout is now warned about with
+  // the balance numbers, not refused.)
+  const balanceResult = balanceOf(placed);
+  const balance: WorkholdingBalance = {
+    verdict: balanceResult.verdict,
+    worst_cut: balanceResult.worstCut,
+    reasons: [...balanceResult.reasons],
+    per_clamp: balanceResult.perClamp,
+    per_pivot: balanceResult.perPivot,
+    required_hold_down_max_n: balanceResult.requiredHoldDownMaxN,
+    safety_factor: SAFETY_FACTOR,
+    friction_mu_default: FRICTION_MU_DEFAULT,
+    z_top_mm: zTop,
+    slots_along_edges: slotsAlong,
+    moment_note: MOMENT_MODEL_NOTE,
+    sides_without_slot: [],
+    note: "",
+  };
+  const missingSides = (Object.keys(slotsAlong) as (keyof typeof slotsAlong)[]).filter((e) => !slotsAlong[e]).sort();
+  balance.sides_without_slot = missingSides;
+  if (missingSides.length > 0) {
+    balance.reasons.push(
+      "no slot runs along the " +
+        missingSides.join(" / ") +
+        " edge(s) of this fixture, so no contact can be placed there — four-side placement is impossible on " +
+        "these slots; the balance below is for the placed contacts only",
+    );
+  }
+  const wc = balance.worst_cut;
+  const reqMax = balance.required_hold_down_max_n;
+  let balanceNote: string;
+  if (balance.verdict === "proven") {
+    balanceNote =
+      "Contact balance: PROVEN — the worst cut " +
+      `(${pyFormatFixed(wc!.force_n, 2)} N at (${pyFormatG(wc!.x_mm, 6)}, ${pyFormatG(wc!.y_mm, 6)}), ${wc!.layer}) ` +
+      `is balanced by the placed contacts with safety factor ${pyFormatG(SAFETY_FACTOR, 6)}; ` +
+      `worst required hold-down ${pyFormatFixed(reqMax!, 2)} N.`;
+  } else if (balance.verdict === "unproven") {
+    if (wc !== null && reqMax !== null) {
+      balanceNote =
+        "Contact balance: UNPROVEN — the worst cut " +
+        `(${pyFormatFixed(wc.force_n, 2)} N at (${pyFormatG(wc.x_mm, 6)}, ${pyFormatG(wc.y_mm, 6)}), ${wc.layer}) ` +
+        `demands ${pyFormatFixed(reqMax, 2)} N of hold-down at the farthest clamp, but the clamp's hold-down force is ` +
+        "unrated (unmeasured, not small) — verify by hand before cutting.";
+    } else {
+      balanceNote = "Contact balance: UNPROVEN — " + balance.reasons.join("; ");
+    }
+  } else {
+    // insufficient
+    if (wc !== null && reqMax === null) {
+      // A single contact can never balance a moment — the
+      // required hold-down is undefined, not 0.00 N.
+      balanceNote =
+        "Contact balance: INSUFFICIENT — only one clamp is placed, and a single contact can never " +
+        "balance a moment: the worst cut " +
+        `(${pyFormatFixed(wc.force_n, 2)} N at (${pyFormatG(wc.x_mm, 6)}, ${pyFormatG(wc.y_mm, 6)}), ${wc.layer}) ` +
+        "has nothing to lever against — add a second clamp on another slot, with a long moment arm between them.";
+    } else if (wc !== null && reqMax !== null) {
+      const rated = clamp.hold_down_force_n ?? null;
+      const ratedTxt = rated !== null ? `rated ${pyFormatG(rated, 6)} N` : "unrated";
+      balanceNote =
+        "Contact balance: INSUFFICIENT — the worst cut " +
+        `(${pyFormatFixed(wc.force_n, 2)} N at (${pyFormatG(wc.x_mm, 6)}, ${pyFormatG(wc.y_mm, 6)}), ${wc.layer}) ` +
+        `demands ${pyFormatFixed(reqMax, 2)} N of hold-down (${ratedTxt}) — add a clamp with a longer moment arm, or a stronger clamp.`;
+    } else {
+      balanceNote = "Contact balance: INSUFFICIENT — " + balance.reasons.join("; ");
+    }
+  }
+  if (missingSides.length > 0) {
+    balanceNote +=
+      " No slot runs along the " + missingSides.join(" / ") + " edge(s) of this fixture — four-side placement is impossible on these slots.";
+  }
+  balance.note = balanceNote;
+
+  // Per-clamp force checks come from the balance (required
+  // hold-down / lateral capacity at the worst cut, against the
+  // clamp's ratings); the entries loop below reads them from
+  // balance["per_clamp"] by clamp index.
+  const balancePerClamp = balance.per_clamp;
+
+  const clampEntries: PlacedClamp[] = [];
+  placed.forEach((cand, ci) => {
+    const { x, y, slot } = cand;
+    const w = cand.w;
+    const d = cand.d;
+    const { dist: distOrNull, layer } = nearestProfile({ x, y }, rankSegs);
+    const part = layer !== null ? layerPart.get(layer) : undefined;
+    const supports = part !== undefined && distOrNull !== null && Number.isFinite(distOrNull) && distOrNull <= SUPPORT_RADIUS_MM;
+    const ctype = clampContactType(clamp);
+    const contactsHere = contactsForClamp(clamp, x, y, [w, d], sheetW, sheetD);
+    const roles: string[] = [];
+    if (ctype === "top_down") roles.push("hold-down", "friction");
+    else if (ctype === "edge_push") roles.push("edge-push");
+    else if (ctype === "pin") roles.push("pin");
+    if (supports) roles.push("support");
+    let slotStr: string;
+    let slotAxis: "x" | "y";
+    let slotAtMm: number;
+    let sFrom: number;
+    let sTo: number;
+    if (slot.axis === "x") {
+      slotStr = `x-axis slot at y=${pyFormatG(slotAt(slot), 6)} mm`;
+      slotAxis = "x";
+      slotAtMm = slotAt(slot);
+      sFrom = slotFrom(slot);
+      sTo = slotTo(slot);
+    } else {
+      slotStr = `y-axis slot at x=${pyFormatG(slotAt(slot), 6)} mm`;
+      slotAxis = "y";
+      slotAtMm = slotAt(slot);
+      sFrom = slotFrom(slot);
+      sTo = slotTo(slot);
+    }
+    const supported = part !== undefined ? `${part} ${rankKind} cut` : `the ${rankKind} cut`;
+    let contactTxt: string;
+    if (ctype === "edge_push") {
+      const edge = contactsHere.find((c) => c.kind === "edge_push")?.edge;
+      if (edge) {
+        contactTxt =
+          `Edge-push on the ${edge} edge — pushes that edge only, where the lip ` +
+          "touches; it cannot pull the sheet back and provides no hold-down";
+      } else {
+        contactTxt = "Edge-push clamp clear of every edge — its lip touches nothing, so it holds nothing";
+      }
+    } else if (ctype === "pin") {
+      contactTxt = "Pin — constrains lateral movement in two dimensions at that point; provides no hold-down";
+    } else {
+      contactTxt = "Top-down hold-down — pins the sheet down at that point; lateral hold is friction only (mu x hold-down)";
+    }
+    let reason: string;
+    if (distOrNull === null || !Number.isFinite(distOrNull)) {
+      reason = `${contactTxt} — no profile/pocket outline in this job, placed clear of every drill point, on the ${slotStr}.`;
+    } else if (supports) {
+      reason = `${contactTxt} + supports the ${supported} (nearest cut ${pyFormatFixed(distOrNull, 1)} mm away) — clamp centre on the ${slotStr}.`;
+    } else {
+      reason = `${contactTxt} — clamp centre on the ${slotStr}.`;
+    }
+    // This clamp's force check, from the balance: what the
+    // worst cut demands at this clamp, against its rating.
+    const req = balancePerClamp[String(ci)] ?? {};
+    const reqHold = req.required_hold_down_n ?? null;
+    const reqLat = req.required_lateral_n ?? null;
+    const ratedHold = clamp.hold_down_force_n ?? null;
+    const ratedLat = clamp.lateral_capacity_n ?? null;
+    let fcStatus: "proven" | "unproven" | "insufficient";
+    let fcNote: string;
+    if (reqHold === null && reqLat === null) {
+      if (balance.verdict === "insufficient" && wc !== null) {
+        fcStatus = "insufficient";
+        fcNote =
+          "Too weak — a single contact can never balance a moment: this clamp has nothing " +
+          "to lever against — add a second clamp on another slot.";
+      } else {
+        fcStatus = "unproven";
+        fcNote = "cutting force not estimated — " + forceSkipped.join("; ") + " — verify holding force by hand";
+      }
+    } else if (ctype === "top_down") {
+      // reqHold is a number here: the first branch caught the
+      // both-null case, and a top-down clamp's friction contact
+      // always sets req_hold alongside req_lat.
+      if (ratedHold === null) {
+        fcStatus = "unproven";
+        fcNote =
+          `Unproven — the worst cut demands ${pyFormatFixed(reqHold!, 2)} N of hold-down at this ` +
+          "clamp, but its hold-down force is unrated (unmeasured, not small) — verify by hand.";
+      } else if (reqHold! <= ratedHold) {
+        fcStatus = "proven";
+        fcNote =
+          `Proven — the worst cut demands ${pyFormatFixed(reqHold!, 2)} N of hold-down at this ` +
+          `clamp, rated ${pyFormatG(ratedHold, 6)} N.`;
+      } else {
+        fcStatus = "insufficient";
+        fcNote =
+          `Too weak — the worst cut demands ${pyFormatFixed(reqHold!, 2)} N of hold-down at this ` +
+          `clamp, rated ${pyFormatG(ratedHold, 6)} N.`;
+      }
+    } else if (ctype === "pin") {
+      if (ratedLat === null) {
+        fcStatus = "unproven";
+        fcNote =
+          `Unproven — the worst cut demands ${pyFormatFixed(reqLat!, 2)} N of lateral capacity at ` +
+          "this pin, but its lateral capacity is unrated — verify by hand.";
+      } else if (reqLat! <= ratedLat) {
+        fcStatus = "proven";
+        fcNote =
+          `Proven — the worst cut demands ${pyFormatFixed(reqLat!, 2)} N of lateral capacity at ` +
+          `this pin, rated ${pyFormatG(ratedLat, 6)} N.`;
+      } else {
+        fcStatus = "insufficient";
+        fcNote =
+          `Too weak — the worst cut demands ${pyFormatFixed(reqLat!, 2)} N of lateral capacity at ` +
+          `this pin, rated ${pyFormatG(ratedLat, 6)} N.`;
+      }
+    } else {
+      // edge_push
+      if (!contactsHere.some((c) => c.kind === "edge_push")) {
+        fcStatus = "insufficient";
+        fcNote = "Too weak — this edge-push clamp's lip touches no edge, so it holds nothing.";
+      } else if (ratedLat === null) {
+        fcStatus = "unproven";
+        fcNote =
+          `Unproven — the worst cut demands ${pyFormatFixed(reqLat!, 2)} N of lateral capacity at ` +
+          "this clamp, but its lateral capacity is unrated — verify by hand.";
+      } else if (reqLat! <= ratedLat) {
+        fcStatus = "proven";
+        fcNote =
+          `Proven — the worst cut demands ${pyFormatFixed(reqLat!, 2)} N of lateral capacity at ` +
+          `this clamp, rated ${pyFormatG(ratedLat, 6)} N.`;
+      } else {
+        fcStatus = "insufficient";
+        fcNote =
+          `Too weak — the worst cut demands ${pyFormatFixed(reqLat!, 2)} N of lateral capacity at ` +
+          `this clamp, rated ${pyFormatG(ratedLat, 6)} N.`;
+      }
+    }
+    clampEntries.push({
+      clamp_id: clamp.id,
+      method: clamp.method,
+      slot: slotStr,
+      slot_axis: slotAxis,
+      slot_at_mm: pyRound(slotAtMm, 3),
+      slot_from_mm: pyRound(sFrom, 3),
+      slot_to_mm: pyRound(sTo, 3),
+      x_mm: pyRound(x, 3),
+      y_mm: pyRound(y, 3),
+      footprint_mm: [pyRound(w, 3), pyRound(d, 3)],
+      roles,
+      contact_type: ctype,
+      reason,
+      force_check: {
+        worst_force_n: worstForce,
+        hold_force_n: ratedHold,
+        lateral_capacity_n: ratedLat,
+        required_hold_down_n: reqHold,
+        required_lateral_n: reqLat,
+        status: fcStatus,
+        note: fcNote,
+      },
+    });
+  });
+
+  const alternatives: { clamp_id: string; method: string; note: string }[] = [];
+  for (const other of clamps.clamps) {
+    if (other.t_track || (other.count ?? 0) <= 0) continue;
+    alternatives.push({
+      clamp_id: other.id,
+      method: other.method,
+      note:
+        "Alternative for areas the slots cannot reach — the same keep-out rules apply (footprint + " +
+        `${pyFormatG(other.keep_out_mm ?? 0, 6)} mm keep-out clears every cut); positions are not computed ` +
+        "for off-slot methods, place by hand.",
+    });
+  }
+
+  // Recommendation sentence (also the report / UI text).
+  let recommendation: string;
+  if (clampEntries.length > 0) {
+    const positions = clampEntries.map((c) => `(${pyFormatG(c.x_mm, 6)}, ${pyFormatG(c.y_mm, 6)})`).join("; ");
+    const slotsUsed = [...new Set(clampEntries.map((c) => c.slot))].sort().join("; ");
+    recommendation =
+      `${clampEntries.length} clamp${clampEntries.length !== 1 ? "s" : ""}: ` +
+      `${clampEntries.length}x ${clamp.id} at ${positions} — on the ${slotsUsed}. ${balance.note}`;
+    if (clampEntries.some((c) => c.roles.includes("support"))) {
+      recommendation += ` Each support clamp sits within ${pyFormatG(SUPPORT_RADIUS_MM, 6)} mm of the ${rankKind} cut it supports.`;
+    }
+    if (worstForce !== null) {
+      recommendation += ` Worst estimated cut force ${pyFormatFixed(worstForce, 2)} N.`;
+    }
+    if (uncovered.size > 0) {
+      recommendation +=
+        " Note: no clamp within " +
+        `${pyFormatG(SUPPORT_RADIUS_MM, 6)} mm of the profile of ` +
+        [...uncovered].sort().join(", ") +
+        " — the slots cannot reach it under the keep-out rules; hold that area by hand (see alternatives).";
+    }
+    if (placed.length < minClamps) {
+      recommendation +=
+        ` Note: only ${placed.length} clamp(s) could be placed although the sheet calls for at least ${minClamps} ` +
+        "— the inventory or the slots do not allow more.";
+    }
+  } else {
+    recommendation =
+      "No clamp position could be placed on any real T-track slot without breaking the keep-out rules (footprint + " +
+      `${pyFormatG(keepOut, 6)} mm keep-out clears every cut) — every candidate on the slots is too close to a cut or to the job origin. Place ` +
+      `clamps by hand, keeping them clear of every cut by at least ${pyFormatFixed(cProfile, 2)} mm from a profile outline ` +
+      `(${pyFormatG(dProfile, 6)} mm profile tool + ${pyFormatG(keepOut, 6)} mm keep-out) and clear of the job origin (0, 0) by at ` +
+      `least ${pyFormatFixed(rOrigin, 2)} mm from the clamp centre.`;
+    recommendation += ` ${balance.note}`;
+  }
+  if (alternatives.length > 0) {
+    recommendation += " Alternatives for areas the slots cannot reach: " + alternatives.map((a) => a.method).join(", ") + ".";
+  } else if (clampEntries.length === 0) {
+    recommendation += " No alternative workholding is recorded in the inventory either.";
+  }
+
+  const notes: string[] = [];
+  if (cut.ignored) {
+    notes.push(
+      `${cut.ignored} entit(ies) on cut layers had a DXF type this reader does not model and were not ` +
+        "used in the keep-out checks — verify the recommendation by hand.",
+    );
+  }
+  if (forceSkipped.length > 0) {
+    notes.push("Force model skipped: " + forceSkipped.join("; "));
+  }
+
+  return {
+    clamps: clampEntries,
+    balance,
+    alternatives,
+    recommendation,
+    force_model: {
+      specific_cutting_energy_n_per_mm2: SPECIFIC_CUTTING_ENERGY_N_PER_MM2,
+      worst_force_n: worstForce,
+      worst_layer: worstLayer,
+      formula:
+        "F = Kc x MRR / v_c; MRR = feed x stepdown x radial engagement (tool diameter for a " +
+        "profile slot, stepover for a pocket); v_c = pi x tool diameter x spindle rpm / 60",
+      per_layer: perLayer,
+      note: FORCE_MODEL_NOTE,
+    },
+    sheet_mm: [pyRound(sheetW, 3), pyRound(sheetD, 3)],
+    sheet_origin_on_bed_mm: [...SHEET_ORIGIN_ON_BED_MM],
+    origin_keep_out_mm: pyRound(rOrigin, 3),
+    notes,
+    provenance: {
+      machine,
+      clamps: clamps.clamps,
+      machine_id: machine.id,
+      machine_version: machine.version,
+      clamps_version: clamps.version,
+      guides_cli_version: job.cli_version,
+    },
+  };
+}
+
+/** Compare two greedy sort keys element-wise (Python tuple
+ * sort): the first differing element decides. Handles
+ * ±Infinity — a plain subtraction would produce NaN on
+ * equal infinities. */
+function compareKey(a: readonly number[], b: readonly number[]): number {
+  for (let i = 0; i < Math.min(a.length, b.length); i++) {
+    if (a[i]! < b[i]!) return -1;
+    if (a[i]! > b[i]!) return 1;
+  }
+  return 0;
+}
+
+// ---------------------------------------------------------------- outputs
+
+/** The report.md section (replaces any earlier one). */
+export function guidesReportSection(workholding: Workholding): string {
+  const fm = workholding.force_model;
+  const lines: string[] = ["", "## Workholding guides (V2.9)", "", workholding.recommendation, ""];
+  const b = workholding.balance;
+  lines.push(`${b.note}`, "");
+  const wc = b.worst_cut;
+  if (wc) {
+    lines.push(
+      `Worst cut: ${pyStrFloat(wc.force_n)} N at (${pyStrFloat(wc.x_mm)}, ${pyStrFloat(wc.y_mm)}) on ${wc.layer}.`,
+      "",
+    );
+  }
+  for (const c of workholding.clamps) {
+    const fc = c.force_check;
+    if (fc.required_hold_down_n !== null && fc.required_hold_down_n !== undefined) {
+      const rated = fc.hold_force_n;
+      lines.push(
+        `Required hold-down at (${pyFormatG(c.x_mm, 6)}, ${pyFormatG(c.y_mm, 6)}): ` +
+          `${pyFormatFixed(fc.required_hold_down_n, 2)} N ` +
+          `(${rated !== null && rated !== undefined ? `rated ${pyStrFloat(rated)} N` : "hold-down unrated"}).`,
+        "",
+      );
+    } else if (fc.required_lateral_n !== null && fc.required_lateral_n !== undefined) {
+      const rated = fc.lateral_capacity_n;
+      lines.push(
+        `Required lateral capacity at (${pyFormatG(c.x_mm, 6)}, ${pyFormatG(c.y_mm, 6)}): ` +
+          `${pyFormatFixed(fc.required_lateral_n, 2)} N ` +
+          `(${rated !== null && rated !== undefined ? `rated ${pyStrFloat(rated)} N` : "lateral capacity unrated"}).`,
+        "",
+      );
+    }
+  }
+  if (b.sides_without_slot.length > 0) {
+    lines.push("Sides with no slot on this fixture: " + b.sides_without_slot.join(", ") + " — no contact can be placed there.", "");
+  }
+  if (b.moment_note) {
+    lines.push("Moment model (first-order estimate only — not a validated physics model):", "", `- ${b.moment_note}`, "");
+  }
+  for (const c of workholding.clamps) {
+    lines.push(
+      `- ${c.clamp_id} (${c.method}) at (${pyFormatG(c.x_mm, 6)}, ${pyFormatG(c.y_mm, 6)}) mm on ${c.slot}, ` +
+        `footprint ${pyFormatG(c.footprint_mm[0]!, 6)} x ${pyFormatG(c.footprint_mm[1]!, 6)} mm — ${c.reason} ` +
+        `Force check: ${c.force_check.note}.`,
+    );
+  }
+  if (workholding.alternatives.length > 0) {
+    lines.push("");
+    lines.push("Alternatives for areas the slots cannot reach (same keep-out rules, place by hand):");
+    for (const a of workholding.alternatives) {
+      lines.push(`- ${a.clamp_id} (${a.method}): ${a.note}`);
+    }
+  }
+  lines.push(
+    "",
+    "Force model (first-order estimate only — not a validated physics model):",
+    "",
+    `- ${fm.note}`,
+    `- Formula: ${fm.formula}.`,
+  );
+  if (fm.worst_force_n !== null && fm.worst_force_n !== undefined) {
+    lines.push(`- Worst estimated cut force: ${pyFormatFixed(fm.worst_force_n, 2)} N (${fm.worst_layer}).`);
+  }
+  lines.push(
+    "",
+    "Sheet origin on the bed: lower-left corner at (0, 0) — if the sheet is placed elsewhere on the bed, the slot " +
+      "coordinates above shift by the same offset.",
+    "",
+    `Origin keep-out: no clamp centre within ${pyStrFloat(workholding.origin_keep_out_mm)} mm of the job ` +
+      "origin (0, 0) — the posted G-code parks the tool there (G0 X0 Y0) at the end of every job.",
+    "",
+    `Machine: ${workholding.provenance.machine_id} (version ${workholding.provenance.machine_version}), ` +
+      `clamp inventory version ${workholding.provenance.clamps_version}. ` +
+      "Guide layer: GUIDE_CLAMP in the DXF.",
+    "",
+  );
+  return lines.join("\n");
+}
+
+/** Add the GUIDE_CLAMP layer to a job DXF: the clamp
+ * footprints as closed rectangles at their sheet positions.
+ * Idempotent: any earlier guide geometry is removed first,
+ * then the layer is re-added. The file is re-emitted through
+ * the library writer — the cut geometry round-trips with the
+ * canonical signature unchanged (the writer is deterministic
+ * for a given entity stream; the layer list keeps the
+ * original order with GUIDE_CLAMP at the end, where ezdxf
+ * puts a new layer). */
+export function addGuideLayer(dxfText: string, clamps: readonly PlacedClamp[]): string {
+  const ents: DxfEntity[] = extractEntities(dxfText).filter((e) => e.layer !== GUIDE_LAYER);
+  for (const c of clamps) {
+    const w = c.footprint_mm[0]!;
+    const d = c.footprint_mm[1]!;
+    const x0 = c.x_mm - w / 2.0;
+    const y0 = c.y_mm - d / 2.0;
+    const x1 = c.x_mm + w / 2.0;
+    const y1 = c.y_mm + d / 2.0;
+    ents.push({
+      layer: GUIDE_LAYER,
+      type: "LWPOLYLINE",
+      pts: [
+        { x: x0, y: y0 },
+        { x: x1, y: y0 },
+        { x: x1, y: y1 },
+        { x: x0, y: y1 },
+      ],
+      closed: true,
+    });
+  }
+  const layers = dxfLayers(dxfText);
+  if (!layers.includes(GUIDE_LAYER)) layers.push(GUIDE_LAYER);
+  return writeDxf(ents, layers);
+}
+
+/** Replace any earlier guides section in report text, then
+ * append the new one (mldxf_guides.py _write_outputs). When
+ * there is no report yet, the caller writes the heading +
+ * section as the whole file. */
+export function replaceGuidesSection(reportText: string, section: string): string {
+  const heading = "## Workholding guides (V2.9)";
+  let text = reportText;
+  const start = text.indexOf(heading);
+  if (start !== -1) {
+    const rest = text.slice(start + heading.length);
+    const nxt = rest.indexOf("\n## ");
+    text = text.slice(0, start) + (nxt !== -1 ? rest.slice(nxt + 1) : "");
+  }
+  if (text && !text.endsWith("\n")) text += "\n";
+  return text + section;
+}

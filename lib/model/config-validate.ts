@@ -1,0 +1,1311 @@
+// The config + library validators — a port of mldxf_config.py
+// (V2.3), with the rules intact.
+//
+// The operator's real setup lives outside the repo, in a home
+// directory resolved by resolveHome (MLDXF_HOME wins, else
+// %APPDATA%\multi_layer_dxf on Windows, else
+// ~/.config/multi_layer_dxf) — never from the current working
+// directory. Four files live there (the repo ships
+// *.example.json templates; initHome copies them in):
+// machine.json, tools.json, clamps.json, preferences.json.
+//
+// Validation is strict and loud, following the V1 rule: a bad
+// config is a hard error, never a silent default. Every loader
+// throws CamwiseError("config_error") — or
+// "home_not_initialized" when the message names `mldxf init`
+// (config_error_name, mirroring mldxf.py) — on any invalid
+// input, including unknown or misspelled keys (a typo must not
+// silently drop a setting), a missing file (which names the
+// exact `camwise init` command that creates the home), bad
+// JSON, and every cross-check in the Python module.
+//
+// Two checks are deliberately NOT load-time, because they depend
+// on a pairing that can change after load: assertRealTTrack
+// (placeholder T-track loads fine but guides must refuse it)
+// and checkClampMountable (a clamp with t_track: true but no
+// real slot is an error at guide time, not at load). Call them
+// at guide time.
+//
+// Inventory is advisory, not constraining: preferences.json may
+// carry inventory_mode: "advisory" — the only value accepted —
+// and nothing here hard-fails a plan on an unowned tool.
+// tools.json may be empty (an empty file, [], or {"tools": []}),
+// meaning "no inventory recorded yet"; a MISSING tools.json is
+// still an error with the init hint — missing is not empty.
+//
+// The --config file is validated with the same rules as
+// preferences.json (it is the same file shape —
+// config.example.json is the template for both). resolveConfig
+// builds the ResolvedConfig the stages run with: code defaults
+// + the --config file + CLI flags, with the z_zero precedence
+// (--config file → home preferences → "top").
+
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { CamwiseError } from "./errors.ts";
+import type {
+  ClampEntry,
+  ClampMethod,
+  ClampsFile,
+  HomePaths,
+  Machine,
+  MachineSlot,
+  Preferences,
+  ResolvedConfig,
+  RunConfig,
+  ToolplanConfig,
+  ZZero,
+} from "./config.ts";
+import type { ToolEntry, ToolsFile } from "./tools.ts";
+
+export const INCH_TO_MM = 25.4;
+
+/** A tool id's diameter is written to two decimals (EM3.17 is
+ * the 3.175 mm 1/8 in tool); anything within this of the id is
+ * a match. */
+export const DIA_TOLERANCE_MM = 0.01;
+
+export const MACHINE_FILENAME = "machine.json";
+export const TOOLS_FILENAME = "tools.json";
+export const CLAMPS_FILENAME = "clamps.json";
+export const PREFERENCES_FILENAME = "preferences.json";
+
+/** Example file (shipped in the repo, next to mldxf_config.py
+ * in the main tree — the worktree carries the same files) ->
+ * home file. The repo root is passed to initHome; it defaults
+ * to the current working directory's repo (the CLI passes its
+ * own root). */
+export const EXAMPLES: Record<string, string> = {
+  "machine.example.json": MACHINE_FILENAME,
+  "tools.example.json": TOOLS_FILENAME,
+  "clamps.example.json": CLAMPS_FILENAME,
+  "preferences.example.json": PREFERENCES_FILENAME,
+};
+
+const INIT_HINT = "run 'camwise init' to create it from the shipped examples";
+
+/** The native post-processors (V3.6/V3.8) — the ids `camwise
+ * gcode` accepts. The AUTHORITY is the TS registry
+ * (ts/posts/index.ts POSTS); this list mirrors it so `camwise
+ * machine validate` can reject a typo at save time instead of
+ * failing at post time. */
+export const KNOWN_POST_PROCESSORS = ["masso-mm", "masso-inch", "grbl", "template"] as const;
+
+/** Map a config validation failure onto the CLI error name
+ * (mldxf.py config_error_name): a missing file/home (the
+ * message names `camwise init`) is home_not_initialized;
+ * anything else is config_error. */
+export function configErrorName(message: string): "config_error" | "home_not_initialized" {
+  return message.includes("camwise init") || message.includes("mldxf init")
+    ? "home_not_initialized"
+    : "config_error";
+}
+
+/** Throw the config failure as a CamwiseError with the mapped
+ * name. */
+function configFail(message: string): never {
+  throw new CamwiseError(configErrorName(message), message, 1);
+}
+
+/** Throw a guide-time refusal as a CamwiseError with the names
+ * mldxf_guides.main() maps ConfigError to: a message containing
+ * "placeholders" is t_track_placeholder, anything else is
+ * clamp_no_slot. (Both refusal messages below contain
+ * "placeholders", so both map to t_track_placeholder in
+ * practice.) The guides layer used to carry its own copies of
+ * these checks; they live here now, so there is one definition
+ * (the V4.7/V4.8 merge dedup, Nov 27). */
+function guidesErrorName(message: string): "t_track_placeholder" | "clamp_no_slot" {
+  return message.includes("placeholders") ? "t_track_placeholder" : "clamp_no_slot";
+}
+
+function guidesFail(message: string): never {
+  throw new CamwiseError(guidesErrorName(message), message, 1);
+}
+
+// ---------------------------------------------------------------- home
+
+/** Return the library home directory (mldxf_config.py
+ * resolve_home): MLDXF_HOME wins when set and non-blank; else
+ * %APPDATA%\multi_layer_dxf on Windows (falling back to
+ * ~/.config/multi_layer_dxf if APPDATA is unset); else
+ * ~/.config/multi_layer_dxf. Never the current working
+ * directory. */
+export function resolveHome(): string {
+  const override = process.env.MLDXF_HOME;
+  if (override !== undefined && override.trim() !== "") {
+    return override.startsWith("~") ? join(homedir(), override.slice(1)) : override;
+  }
+  if (process.platform === "win32") {
+    const appdata = process.env.APPDATA;
+    if (appdata !== undefined && appdata.trim() !== "") {
+      return join(appdata, "multi_layer_dxf");
+    }
+  }
+  return join(homedir(), ".config", "multi_layer_dxf");
+}
+
+/** The home directory layout (resolve_home / init_home). Jobs
+ * live under <home>/jobs/; the four libraries are files
+ * directly under the home. (HomePaths is defined in config.ts;
+ * this function returns it.) */
+export function homePaths(home?: string | null): HomePaths {
+  const h = home ?? resolveHome();
+  return {
+    home: h,
+    jobsDir: join(h, "jobs"),
+    machineFile: join(h, MACHINE_FILENAME),
+    toolsFile: join(h, TOOLS_FILENAME),
+    clampsFile: join(h, CLAMPS_FILENAME),
+    preferencesFile: join(h, PREFERENCES_FILENAME),
+  };
+}
+
+// ---------------------------------------------------------------- helpers
+
+function isInt(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value);
+}
+
+function isNum(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function isObj(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Strict key check: unknown keys and missing required keys
+ * fail. */
+function checkKeys(
+  obj: Record<string, unknown>,
+  allowed: ReadonlySet<string>,
+  required: ReadonlySet<string>,
+  where: string,
+): void {
+  if (!isObj(obj)) configFail(`${where}: expected an object, got ${typeof obj}`);
+  const unknown = Object.keys(obj).filter((k) => !allowed.has(k)).sort();
+  if (unknown.length > 0) {
+    configFail(
+      `${where}: unknown key(s): ${unknown.join(", ")} — check for a typo; unknown keys are rejected, never ignored`,
+    );
+  }
+  const missing = [...required].filter((k) => !(k in obj)).sort();
+  if (missing.length > 0) {
+    configFail(`${where}: missing required key(s): ${missing.join(", ")}`);
+  }
+}
+
+function requireStr(obj: Record<string, unknown>, key: string, where: string): string {
+  const value = obj[key];
+  if (typeof value !== "string" || value.trim() === "") {
+    configFail(`${where}: '${key}' must be a non-empty string`);
+  }
+  return value as string;
+}
+
+function requireNum(
+  obj: Record<string, unknown>,
+  key: string,
+  where: string,
+  minimum?: number,
+  exclusiveMinimum = false,
+): number {
+  const value = obj[key];
+  if (!isNum(value)) {
+    configFail(`${where}: '${key}' must be a number, got ${JSON.stringify(value)}`);
+  }
+  if (minimum !== undefined) {
+    if (exclusiveMinimum && !(value > minimum)) {
+      configFail(`${where}: '${key}' must be > ${minimum}, got ${value}`);
+    }
+    if (!exclusiveMinimum && !(value >= minimum)) {
+      configFail(`${where}: '${key}' must be >= ${minimum}, got ${value}`);
+    }
+  }
+  return value as number;
+}
+
+function requireVersion(
+  obj: Record<string, unknown>,
+  where: string,
+  defaultValue?: number,
+): number {
+  if (!("version" in obj)) {
+    if (defaultValue === undefined) {
+      configFail(`${where}: missing required key: 'version'`);
+    }
+    return defaultValue as number;
+  }
+  const value = obj["version"];
+  if (!isInt(value) || (value as number) < 1) {
+    configFail(`${where}: 'version' must be an integer >= 1, got ${JSON.stringify(value)}`);
+  }
+  return value as number;
+}
+
+/** Read and parse a home file, or throw the named errors.
+ * Missing file -> home_not_initialized with the init hint.
+ * Bad JSON -> config_error carrying the parser's message.
+ * Empty file -> null (callers decide whether empty is valid). */
+function readJsonFile(home: string, filename: string): unknown {
+  const path = join(home, filename);
+  if (!existsSync(path)) {
+    configFail(
+      `${filename} not found in ${home} (expected at ${path}) — ${INIT_HINT}`,
+    );
+  }
+  let text: string;
+  try {
+    text = readFileSync(path, "utf-8");
+  } catch (e) {
+    configFail(`${filename}: cannot be read: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  if (text!.trim() === "") return null;
+  try {
+    return JSON.parse(text!);
+  } catch (e) {
+    configFail(`${filename}: invalid JSON: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+// ---------------------------------------------------------------- machine
+
+const MACHINE_KEYS = new Set([
+  "id", "name", "bed", "t_track", "controller", "default_material", "version", "post_processor",
+]);
+const BED_KEYS = new Set(["width_mm", "depth_mm"]);
+const T_TRACK_KEYS = new Set(["slot_width_mm", "slots", "placeholder", "comment"]);
+const SLOT_KEYS_X = new Set(["axis", "at_y_mm", "from_x_mm", "to_x_mm", "placeholder", "comment"]);
+const SLOT_KEYS_Y = new Set(["axis", "at_x_mm", "from_y_mm", "to_y_mm", "placeholder", "comment"]);
+
+interface CheckedSlot {
+  axis: "x" | "y";
+  fixed: number;
+  span: [number, number];
+  placeholder: boolean;
+}
+
+function validateSlot(
+  slot: unknown,
+  index: number,
+  widthMm: number,
+  depthMm: number,
+  _slotWidthMm: number,
+): CheckedSlot {
+  const where = `machine.json: t_track.slots[${index}]`;
+  if (!isObj(slot)) configFail(`${where}: expected an object`);
+  const axis = (slot as Record<string, unknown>)["axis"];
+  if (axis !== "x" && axis !== "y") {
+    configFail(`${where}: 'axis' must be 'x' or 'y', got ${JSON.stringify(axis)}`);
+  }
+  const allowed = axis === "x" ? SLOT_KEYS_X : SLOT_KEYS_Y;
+  const required =
+    axis === "x"
+      ? new Set(["axis", "at_y_mm", "from_x_mm", "to_x_mm"])
+      : new Set(["axis", "at_x_mm", "from_y_mm", "to_y_mm"]);
+  checkKeys(slot as Record<string, unknown>, allowed, required, where);
+  if ("placeholder" in slot && typeof slot["placeholder"] !== "boolean") {
+    configFail(`${where}: 'placeholder' must be true/false`);
+  }
+  if ("comment" in slot && typeof slot["comment"] !== "string") {
+    configFail(`${where}: 'comment' must be a string`);
+  }
+  let fixed: number;
+  let span: [number, number];
+  if (axis === "x") {
+    const at = requireNum(slot as Record<string, unknown>, "at_y_mm", where, 0);
+    const frm = requireNum(slot as Record<string, unknown>, "from_x_mm", where, 0);
+    const to = requireNum(slot as Record<string, unknown>, "to_x_mm", where, 0);
+    if (at > depthMm) {
+      configFail(`${where}: slot runs at y=${at} mm, outside the bed (depth ${depthMm} mm)`);
+    }
+    if (frm >= to) {
+      configFail(`${where}: 'from_x_mm' (${frm}) must be < 'to_x_mm' (${to})`);
+    }
+    if (to > widthMm) {
+      configFail(`${where}: slot runs to x=${to} mm, outside the bed (width ${widthMm} mm)`);
+    }
+    fixed = at;
+    span = [frm, to];
+  } else {
+    const at = requireNum(slot as Record<string, unknown>, "at_x_mm", where, 0);
+    const frm = requireNum(slot as Record<string, unknown>, "from_y_mm", where, 0);
+    const to = requireNum(slot as Record<string, unknown>, "to_y_mm", where, 0);
+    if (at > widthMm) {
+      configFail(`${where}: slot runs at x=${at} mm, outside the bed (width ${widthMm} mm)`);
+    }
+    if (frm >= to) {
+      configFail(`${where}: 'from_y_mm' (${frm}) must be < 'to_y_mm' (${to})`);
+    }
+    if (to > depthMm) {
+      configFail(`${where}: slot runs to y=${to} mm, outside the bed (depth ${depthMm} mm)`);
+    }
+    fixed = at;
+    span = [frm, to];
+  }
+  return { axis, fixed, span, placeholder: Boolean((slot as Record<string, unknown>)["placeholder"] ?? false) };
+}
+
+function validateTTrack(tTrack: unknown, widthMm: number, depthMm: number): CheckedSlot[] {
+  const where = "machine.json: t_track";
+  if (!isObj(tTrack)) configFail(`${where}: 't_track' must be an object`);
+  checkKeys(tTrack, T_TRACK_KEYS, new Set(["slot_width_mm", "slots"]), where);
+  const slotWidth = requireNum(tTrack, "slot_width_mm", where, 0, true);
+  if ("placeholder" in tTrack && typeof tTrack["placeholder"] !== "boolean") {
+    configFail(`${where}: 'placeholder' must be true/false`);
+  }
+  if ("comment" in tTrack && typeof tTrack["comment"] !== "string") {
+    configFail(`${where}: 'comment' must be a string`);
+  }
+  const slots = tTrack["slots"];
+  if (!Array.isArray(slots)) configFail(`${where}: 'slots' must be a list`);
+  const checked = (slots as unknown[]).map((s, i) => validateSlot(s, i, widthMm, depthMm, slotWidth));
+  // Two slots on the same axis overlap when their centrelines
+  // are closer than one slot width AND their spans overlap.
+  // Crossing slots (one x, one y) are a normal grid.
+  for (let i = 0; i < checked.length; i++) {
+    for (let j = i + 1; j < checked.length; j++) {
+      const a = checked[i]!;
+      const b = checked[j]!;
+      if (a.axis !== b.axis) continue;
+      if (Math.abs(a.fixed - b.fixed) >= slotWidth) continue;
+      if (a.span[0] < b.span[1] && b.span[0] < a.span[1]) {
+        configFail(
+          `machine.json: t_track.slots[${i}] and slots[${j}] overlap — two ${a.axis}-axis slots ` +
+            `at ${a.fixed} mm and ${b.fixed} mm with slot width ${slotWidth} mm`,
+        );
+      }
+    }
+  }
+  return checked;
+}
+
+/** Load and validate machine.json from the home dir. A
+ * placeholder T-track layout loads fine here — see
+ * assertRealTTrack for the guide-time refusal. */
+export function loadMachine(home?: string | null): Machine {
+  const data = readJsonFile(home ?? resolveHome(), MACHINE_FILENAME);
+  if (data === null) {
+    configFail(`${MACHINE_FILENAME}: empty file — a machine profile is required; ${INIT_HINT}`);
+  }
+  if (!isObj(data)) configFail(`${MACHINE_FILENAME}: expected an object`);
+  checkKeys(
+    data,
+    MACHINE_KEYS,
+    new Set(["id", "name", "bed", "t_track", "controller", "version"]),
+    "machine.json",
+  );
+  requireStr(data, "id", "machine.json");
+  requireStr(data, "name", "machine.json");
+  requireStr(data, "controller", "machine.json");
+  requireVersion(data, "machine.json");
+  const bed = data["bed"];
+  if (!isObj(bed)) configFail("machine.json: bed: expected an object");
+  checkKeys(bed, BED_KEYS, BED_KEYS, "machine.json: bed");
+  const width = requireNum(bed, "width_mm", "machine.json: bed", 0, true);
+  const depth = requireNum(bed, "depth_mm", "machine.json: bed", 0, true);
+  validateTTrack(data["t_track"], width, depth);
+  if ("default_material" in data && data["default_material"] !== null) {
+    const mat = data["default_material"];
+    if (typeof mat === "string") {
+      if (!/^\d+(\.\d+)?x\d+(\.\d+)?x\d+(\.\d+)?$/.test(mat.trim())) {
+        configFail(
+          `machine.json: 'default_material' as a string must be 'WxDxT' in mm, got ${JSON.stringify(mat)}`,
+        );
+      }
+    } else if (isObj(mat)) {
+      checkKeys(
+        mat,
+        new Set(["width_mm", "depth_mm", "thickness_mm"]),
+        new Set(["width_mm", "depth_mm", "thickness_mm"]),
+        "machine.json: default_material",
+      );
+      for (const key of ["width_mm", "depth_mm", "thickness_mm"]) {
+        requireNum(mat, key, "machine.json: default_material", 0, true);
+      }
+    } else {
+      configFail(
+        `machine.json: 'default_material' must be null, a 'WxDxT' string, or an object, got ${JSON.stringify(mat)}`,
+      );
+    }
+  }
+  // V3.8: the machine profile names the post. Absent or null =
+  // no selection; a present value must name one of the known
+  // native posts. An unknown name is a loud validation error
+  // here — never a silent fall-through to the default.
+  if ("post_processor" in data && data["post_processor"] !== null) {
+    const pp = data["post_processor"];
+    if (typeof pp !== "string" || !(KNOWN_POST_PROCESSORS as readonly string[]).includes(pp)) {
+      configFail(
+        `machine.json: 'post_processor' must be one of ${KNOWN_POST_PROCESSORS.join(", ")}, got ${JSON.stringify(pp)}`,
+      );
+    }
+  }
+  return data as unknown as Machine;
+}
+
+/** Refuse placeholder T-track data — guide-time check (V2.9).
+ * Raises when the T-track layout is a placeholder (any slot
+ * flagged "placeholder": true, or the t_track object itself
+ * flagged so), or when there are no slots at all. The refusal
+ * is driven by the `placeholder` flag in the file, not
+ * hardcoded: replacing the placeholder slots with measured
+ * ones (and dropping the flag) makes the guides usable with no
+ * code change. Never guess a slot position. */
+export function assertRealTTrack(machine: Machine): void {
+  const m = machine as unknown as Record<string, unknown>;
+  if (!isObj(m) || !isObj(m["t_track"])) {
+    configFail(
+      "T-track slots are placeholders — measure your bed and replace the placeholder slots in machine.json with your real measurements",
+    );
+  }
+  const tTrack = m["t_track"] as Record<string, unknown>;
+  const slots = tTrack["slots"];
+  if (!Array.isArray(slots) || slots.length === 0) {
+    guidesFail(
+      "T-track slots are placeholders — measure your bed and replace the placeholder slots in machine.json with your real measurements (no slots are defined yet)",
+    );
+  }
+  if (tTrack["placeholder"] === true) {
+    guidesFail(
+      "T-track slots are placeholders — measure your bed and replace the placeholder slots in machine.json with your real measurements",
+    );
+  }
+  for (let index = 0; index < slots.length; index++) {
+    const slot = slots[index];
+    if (isObj(slot) && slot["placeholder"] === true) {
+      guidesFail(
+        "T-track slots are placeholders — measure your bed and replace the placeholder slots in machine.json with " +
+          `your real measurements (slot ${index} is a placeholder)`,
+      );
+    }
+  }
+}
+
+// ---------------------------------------------------------------- tools
+
+const TOOL_ID_RE = /^(EM|D)(\d+\.\d+)$/;
+const NATIVE_LABEL_RE = /^(\d+\/\d+)in$|^(\d+(?:\.\d+)?)\s*mm$/;
+
+const TOOL_KEYS = new Set(["id", "kind", "dia_mm", "native_label", "feeds", "notes"]);
+const FEEDS_KEYS = new Set(["feed_mm_s", "plunge_mm_s", "spindle_rpm", "stepdown_mm", "stepover_pct"]);
+const TOOLS_FILE_KEYS = new Set(["version", "tools"]);
+
+/** The diameter encoded in a manifest tool id, e.g. EM6.35 ->
+ * 6.35, plus its prefix (EM/D). */
+function idDiameter(toolId: unknown, where: string): [number, string] {
+  const match = TOOL_ID_RE.exec(typeof toolId === "string" ? toolId : "");
+  if (match === null) {
+    configFail(
+      `${where}: tool id ${JSON.stringify(toolId)} is not a manifest tool id — expected 'EM<dia>' for an endmill or 'D<dia>' for a drill, e.g. EM6.35, D2.25`,
+    );
+  }
+  return [Number.parseFloat(match[2]!), match[1]!];
+}
+
+/** The v1.0.1 rule: the label is the tool's native
+ * designation. "1/4in" for an imperial endmill, "2.25 mm" /
+ * "0.50 mm" for metric tools and drills — and it must agree
+ * with dia_mm, so a mislabelled tool is caught instead of
+ * silently displayed. */
+function checkNativeLabel(label: unknown, diaMm: number, where: string): void {
+  if (typeof label !== "string" || label.trim() === "") {
+    configFail(
+      `${where}: 'native_label' must be a non-empty string, e.g. '1/4in' or '2.25 mm'`,
+    );
+  }
+  const match = NATIVE_LABEL_RE.exec(label.trim());
+  if (match === null) {
+    configFail(
+      `${where}: 'native_label' ${JSON.stringify(label)} is not a native designation — expected e.g. '1/4in' or '2.25 mm'`,
+    );
+  }
+  let labelledMm: number;
+  if (match[1] !== undefined) {
+    const [num, den] = match[1].split("/").map(Number);
+    labelledMm = (num! / den!) * INCH_TO_MM;
+  } else {
+    labelledMm = Number.parseFloat(match[2]!);
+  }
+  if (Math.abs(labelledMm - diaMm) > DIA_TOLERANCE_MM) {
+    configFail(
+      `${where}: 'native_label' ${JSON.stringify(label)} is ${labelledMm.toFixed(2)} mm but 'dia_mm' is ${diaMm} mm`,
+    );
+  }
+}
+
+function validateTool(entry: Record<string, unknown>, where: string, keyId?: string): void {
+  checkKeys(entry, TOOL_KEYS, new Set(["id", "kind", "dia_mm", "native_label"]), where);
+  const toolId = entry["id"];
+  if (keyId !== undefined && toolId !== keyId) {
+    configFail(`${where}: entry id ${JSON.stringify(toolId)} does not match its key ${JSON.stringify(keyId)}`);
+  }
+  const [diaFromId, prefix] = idDiameter(toolId, where);
+  const dia = requireNum(entry, "dia_mm", where, 0, true);
+  if (Math.abs(dia - diaFromId) > DIA_TOLERANCE_MM) {
+    configFail(
+      `${where}: tool ${toolId}: 'dia_mm' ${dia} does not match the diameter in its id (${diaFromId} mm) — the id is the diameter`,
+    );
+  }
+  const kind = entry["kind"];
+  const expectedKind = prefix === "EM" ? "endmill" : "drill";
+  if (kind !== expectedKind) {
+    configFail(
+      `${where}: tool ${toolId}: 'kind' must be ${JSON.stringify(expectedKind)} for a ${prefix} id, got ${JSON.stringify(kind)}`,
+    );
+  }
+  checkNativeLabel(entry["native_label"], dia, where);
+  if ("feeds" in entry) {
+    const feeds = entry["feeds"];
+    if (!isObj(feeds)) configFail(`${where}: feeds: expected an object`);
+    checkKeys(feeds, FEEDS_KEYS, new Set(), `${where}: feeds`);
+    for (const key of ["feed_mm_s", "plunge_mm_s", "stepdown_mm"]) {
+      if (key in feeds) requireNum(feeds, key, `${where}: feeds`, 0, true);
+    }
+    if ("spindle_rpm" in feeds) {
+      const rpm = feeds["spindle_rpm"];
+      if (!isInt(rpm) || (rpm as number) <= 0) {
+        configFail(`${where}: feeds: 'spindle_rpm' must be a positive integer, got ${JSON.stringify(rpm)}`);
+      }
+    }
+    if ("stepover_pct" in feeds) {
+      const pct = feeds["stepover_pct"];
+      if (!isNum(pct) || !(pct > 0 && pct <= 100)) {
+        configFail(`${where}: feeds: 'stepover_pct' must be > 0 and <= 100, got ${JSON.stringify(pct)}`);
+      }
+    }
+  }
+  if ("notes" in entry && typeof entry["notes"] !== "string") {
+    configFail(`${where}: 'notes' must be a string`);
+  }
+}
+
+/** Load and validate tools.json from the home dir. Returns a
+ * normalized {"version", "tools"} with one entry per owned tool
+ * (entries in file order). Accepts the file as a list of
+ * entries, as {"version", "tools": [...]}, or as {"version",
+ * "tools": {id: entry}} (entries keyed by id). An empty
+ * inventory is valid: an empty file, [], {}, or {"tools": []}
+ * all mean "no inventory recorded yet". A *missing* file is an
+ * error with the init hint — missing is not empty. */
+export function loadTools(home?: string | null): ToolsFile {
+  const data = readJsonFile(home ?? resolveHome(), TOOLS_FILENAME);
+  if (data === null || data === undefined) return { version: 1, tools: [] };
+  if (Array.isArray(data) && data.length === 0) return { version: 1, tools: [] };
+  if (isObj(data) && Object.keys(data).length === 0) return { version: 1, tools: [] };
+  let entries: unknown[];
+  let keyed: Record<string, unknown> = {};
+  let version = 1;
+  if (Array.isArray(data)) {
+    entries = data;
+  } else if (isObj(data)) {
+    checkKeys(data, TOOLS_FILE_KEYS, new Set(["tools"]), TOOLS_FILENAME);
+    version = requireVersion(data, TOOLS_FILENAME, 1);
+    const tools = data["tools"];
+    if (Array.isArray(tools)) {
+      entries = tools;
+    } else if (isObj(tools)) {
+      entries = [];
+      keyed = tools;
+    } else {
+      configFail(`${TOOLS_FILENAME}: 'tools' must be a list of entries or an object keyed by id`);
+    }
+  } else {
+    configFail(
+      `${TOOLS_FILENAME}: expected a list of tool entries or an object with a 'tools' key, got ${typeof data}`,
+    );
+  }
+  const seen = new Set<string>();
+  const out: ToolEntry[] = [];
+  entries!.forEach((entry, index) => {
+    const where = `${TOOLS_FILENAME}[${index}]`;
+    if (!isObj(entry)) configFail(`${where}: expected an object`);
+    validateTool(entry, where);
+    if (seen.has(entry["id"] as string)) {
+      configFail(`${TOOLS_FILENAME}: duplicate tool id ${JSON.stringify(entry["id"])}`);
+    }
+    seen.add(entry["id"] as string);
+    out.push(entry as unknown as ToolEntry);
+  });
+  for (const key of Object.keys(keyed).sort()) {
+    const raw = keyed[key];
+    const where = `${TOOLS_FILENAME}: tools[${JSON.stringify(key)}]`;
+    if (!isObj(raw)) configFail(`${where}: expected an object`);
+    const entry: Record<string, unknown> = { ...raw };
+    if (!("id" in entry)) entry["id"] = key;
+    validateTool(entry, where, key);
+    if (seen.has(entry["id"] as string)) {
+      configFail(`${TOOLS_FILENAME}: duplicate tool id ${JSON.stringify(entry["id"])}`);
+    }
+    seen.add(entry["id"] as string);
+    out.push(entry as unknown as ToolEntry);
+  }
+  return { version, tools: out };
+}
+
+// ---------------------------------------------------------------- clamps
+
+const CLAMP_METHODS = new Set(["t_track_clamp", "tape", "glue", "screw", "pin", "vise"]);
+const CLAMP_CONTACT_TYPES = new Set(["top_down", "edge_push", "pin"]);
+const CLAMP_KEYS = new Set([
+  "id", "method", "footprint_mm", "keep_out_mm", "hold_force_n", "t_track", "count", "notes",
+  "type", "lateral_capacity_n", "friction_mu",
+]);
+const CLAMPS_FILE_KEYS = new Set(["version", "clamps"]);
+
+/** The mechanical contact type of a clamp entry: its explicit
+ * `type` when recorded, else inferred from the method (`pin`
+ * is a pin; anything else mounts as a top-down hold-down). */
+export function clampContactType(entry: ClampEntry): "top_down" | "edge_push" | "pin" {
+  const t = (entry as unknown as Record<string, unknown>)["type"];
+  if (typeof t === "string") return t as "top_down" | "edge_push" | "pin";
+  if (entry.method === "pin") return "pin";
+  return "top_down";
+}
+
+function validateClamp(entry: Record<string, unknown>, where: string): void {
+  checkKeys(
+    entry,
+    CLAMP_KEYS,
+    new Set(["id", "method", "footprint_mm", "keep_out_mm", "t_track", "count"]),
+    where,
+  );
+  requireStr(entry, "id", where);
+  const method = entry["method"];
+  if (typeof method !== "string" || !CLAMP_METHODS.has(method)) {
+    configFail(
+      `${where}: 'method' must be one of ${[...CLAMP_METHODS].sort().join(", ")}, got ${JSON.stringify(method)}`,
+    );
+  }
+  const footprint = entry["footprint_mm"];
+  if (
+    !Array.isArray(footprint) ||
+    footprint.length !== 2 ||
+    !footprint.every((v) => isNum(v) && (v as number) > 0)
+  ) {
+    configFail(
+      `${where}: 'footprint_mm' must be [width_mm, depth_mm] with both > 0, got ${JSON.stringify(footprint)}`,
+    );
+  }
+  requireNum(entry, "keep_out_mm", where, 0);
+  if (typeof entry["t_track"] !== "boolean") {
+    configFail(`${where}: 't_track' must be true/false`);
+  }
+  const count = entry["count"];
+  if (!isInt(count) || (count as number) < 0) {
+    configFail(`${where}: 'count' must be an integer >= 0, got ${JSON.stringify(count)}`);
+  }
+  if (method === "t_track_clamp" && entry["t_track"] !== true) {
+    configFail(
+      `${where}: method is 't_track_clamp' but 't_track' is false — a T-track clamp mounts in a slot`,
+    );
+  }
+  if ("hold_force_n" in entry) {
+    requireNum(entry, "hold_force_n", where, 0, true);
+  }
+  if ("type" in entry && (typeof entry["type"] !== "string" || !CLAMP_CONTACT_TYPES.has(entry["type"]))) {
+    configFail(
+      `${where}: 'type' must be one of ${[...CLAMP_CONTACT_TYPES].sort().join(", ")}, got ${JSON.stringify(entry["type"])}`,
+    );
+  }
+  if ("lateral_capacity_n" in entry) {
+    requireNum(entry, "lateral_capacity_n", where, 0, true);
+  }
+  if ("friction_mu" in entry) {
+    requireNum(entry, "friction_mu", where, 0, true);
+    if (!((entry["friction_mu"] as number) <= 1.0)) {
+      configFail(
+        `${where}: 'friction_mu' must be <= 1.0, got ${JSON.stringify(entry["friction_mu"])}`,
+      );
+    }
+  }
+  if ("notes" in entry && typeof entry["notes"] !== "string") {
+    configFail(`${where}: 'notes' must be a string`);
+  }
+}
+
+/** Load and validate clamps.json from the home dir. Returns a
+ * normalized {"version", "clamps"}. Accepts a list of entries
+ * or {"version", "clamps": [...]}. An empty file means no
+ * clamps recorded (valid, like tools); a missing file is an
+ * error with the init hint. Note this does NOT check that a
+ * `t_track` clamp has a slot to mount in — that is the
+ * guide-time checkClampMountable, because the bed may change
+ * after load. */
+export function loadClamps(home?: string | null): ClampsFile {
+  const data = readJsonFile(home ?? resolveHome(), CLAMPS_FILENAME);
+  if (data === null || data === undefined) return { version: 1, clamps: [] };
+  if (Array.isArray(data) && data.length === 0) return { version: 1, clamps: [] };
+  if (isObj(data) && Object.keys(data).length === 0) return { version: 1, clamps: [] };
+  let entries: unknown[];
+  let version = 1;
+  if (Array.isArray(data)) {
+    entries = data;
+  } else if (isObj(data)) {
+    checkKeys(data, CLAMPS_FILE_KEYS, new Set(["clamps"]), CLAMPS_FILENAME);
+    version = requireVersion(data, CLAMPS_FILENAME, 1);
+    const clamps = data["clamps"];
+    if (!Array.isArray(clamps)) {
+      configFail(`${CLAMPS_FILENAME}: 'clamps' must be a list of entries`);
+    }
+    entries = clamps;
+  } else {
+    configFail(
+      `${CLAMPS_FILENAME}: expected a list of clamp entries or an object with a 'clamps' key, got ${typeof data}`,
+    );
+  }
+  const seen = new Set<string>();
+  const out: ClampEntry[] = [];
+  entries!.forEach((entry, index) => {
+    const where = `${CLAMPS_FILENAME}[${index}]`;
+    if (!isObj(entry)) configFail(`${where}: expected an object`);
+    validateClamp(entry, where);
+    if (seen.has(entry["id"] as string)) {
+      configFail(`${CLAMPS_FILENAME}: duplicate clamp id ${JSON.stringify(entry["id"])}`);
+    }
+    seen.add(entry["id"] as string);
+    out.push(entry as unknown as ClampEntry);
+  });
+  return { version, clamps: out };
+}
+
+/** Guide-time check: every T-track clamp has a real slot.
+ * Raises naming the clamp when a clamp with `t_track: true`
+ * has no real (non-placeholder) slot it can mount in —
+ * because all slots are placeholders, or there are no slots
+ * at all. Non-T-track methods need no slot and are never
+ * checked here. */
+export function checkClampMountable(clamps: ClampsFile, machine: Machine): void {
+  const m = machine as unknown as Record<string, unknown>;
+  if (!isObj(m) || !isObj(m["t_track"])) {
+    configFail("check_clamp_mountable: expected the loaded machine dict from load_machine()");
+  }
+  const tTrack = m["t_track"] as Record<string, unknown>;
+  const slots = tTrack["slots"];
+  let realSlots: unknown[] = Array.isArray(slots)
+    ? slots.filter((s) => isObj(s) && (s as Record<string, unknown>)["placeholder"] !== true)
+    : [];
+  if (tTrack["placeholder"] === true) realSlots = [];
+  for (const clamp of clamps.clamps) {
+    if (!clamp.t_track) continue;
+    if (realSlots.length === 0) {
+      guidesFail(
+        `clamp ${JSON.stringify(clamp.id)} needs a T-track slot to mount in, but machine ` +
+          `${JSON.stringify(machine.id)} has no real T-track slot — its slots are placeholders; ` +
+          `measure your bed and replace them in machine.json`,
+      );
+    }
+  }
+}
+
+// Re-export the slot type the machine validation uses (kept
+// for callers that build machines in tests).
+export type { MachineSlot };
+export type { ClampMethod };
+
+// ---------------------------------------------------------------- preferences
+
+/** The orient-search penalty keys (orient_search.py
+ * DEFAULT_PENALTIES — equivalent minutes; the config file may
+ * override any of them, but when the section is present all
+ * nine must be there). */
+const ORIENT_PEN_KEYS = new Set([
+  "flip", "hole_not_from_top", "no_plan", "pocket_not_from_top",
+  "post_cnc_3d", "post_decision_needed", "post_drill_press",
+  "post_hand_router", "post_router_table",
+]);
+/** The post-processing methods a post_method_overrides value
+ * may name (mldxf_config.py _POST_METHODS). */
+const POST_METHODS = new Set([
+  "cnc_3d", "router_table", "hand_router", "drill_press", "decision_needed",
+]);
+/** The operation kinds a config-file `only` list may name. */
+const ONLY_VALUES = new Set(["drill", "pocket", "profile"]);
+const TOOLPLAN_TABS_KEYS = new Set(["enabled", "count", "length_mm", "thickness_mm"]);
+const TOOLPLAN_KEYS = new Set([
+  "max_plans", "standard_endmills_in", "standard_endmills_mm", "feed_mm_s",
+  "plunge_mm_s", "spindle_rpm", "stepdown_mm", "stepover_pct", "tool_change_seconds",
+  "tabs", "finish_allowance_mm", "finish_corners", "max_corner_radius_mm",
+  "max_endmill_ratio", "max_endmill_floor_mm",
+]);
+const PREF_KEYS = new Set([
+  "units", "gadget_mode", "clamp_margin_mm", "pin_diameter_mm", "pin_clearance_mm",
+  "web_min_mm", "material", "stock_size_mm", "toolplan", "orientation_penalties",
+  "orientation_tie_minutes", "inventory_mode", "min_tool_mm", "only", "tol_mm",
+  "two_sided", "vcarve", "max_drill_mm", "post_method_overrides",
+]);
+const VCARVE_KEYS = new Set(["gadget_mode", "material_thickness_from_step", "post_processor", "z_zero"]);
+const Z_ZERO_VALUES = new Set(["top", "bottom"]);
+const VCARVE_GADGET_MODES = new Set(["full", "check", "dxf", "manifest"]);
+
+function validateOrientationPenalties(value: unknown, where: string): Record<string, number> {
+  if (!isObj(value)) configFail(`${where}: 'orientation_penalties' must be an object`);
+  checkKeys(value, ORIENT_PEN_KEYS, ORIENT_PEN_KEYS, where);
+  const out: Record<string, number> = {};
+  for (const key of Object.keys(value)) {
+    out[key] = requireNum(value, key, where, 0);
+  }
+  return out;
+}
+
+function validateToolplan(value: unknown, where: string): Record<string, unknown> {
+  if (!isObj(value)) configFail(`${where}: 'toolplan' must be an object`);
+  checkKeys(value, TOOLPLAN_KEYS, new Set(), where);
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(value)) {
+    const v = value[key];
+    if (key === "standard_endmills_in" || key === "standard_endmills_mm") {
+      if (!Array.isArray(v) || !v.every((x) => isNum(x) && (x as number) > 0)) {
+        configFail(`${where}: '${key}' must be a list of positive numbers`);
+      }
+      out[key] = v;
+    } else if (key === "tabs") {
+      if (!isObj(v)) configFail(`${where}: 'toolplan.tabs' must be an object`);
+      checkKeys(v, TOOLPLAN_TABS_KEYS, TOOLPLAN_TABS_KEYS, `${where}: toolplan.tabs`);
+      if (typeof v["enabled"] !== "boolean") {
+        configFail(`${where}: 'toolplan.tabs.enabled' must be true/false`);
+      }
+      const count = v["count"];
+      if (!isInt(count) || (count as number) < 1) {
+        configFail(`${where}: 'toolplan.tabs.count' must be an integer >= 1, got ${JSON.stringify(count)}`);
+      }
+      requireNum(v, "length_mm", `${where}: toolplan.tabs`, 0, true);
+      requireNum(v, "thickness_mm", `${where}: toolplan.tabs`, 0, true);
+      out[key] = v;
+    } else if (key === "max_plans") {
+      if (!isInt(v) || (v as number) < 1) {
+        configFail(`${where}: 'max_plans' must be an integer >= 1, got ${JSON.stringify(v)}`);
+      }
+      out[key] = v;
+    } else if (key === "spindle_rpm") {
+      if (!isInt(v) || (v as number) <= 0) {
+        configFail(`${where}: 'spindle_rpm' must be a positive integer, got ${JSON.stringify(v)}`);
+      }
+      out[key] = v;
+    } else if (key === "finish_corners") {
+      if (typeof v !== "boolean") configFail(`${where}: 'finish_corners' must be true/false`);
+      out[key] = v;
+    } else if (key === "feed_mm_s" || key === "plunge_mm_s" || key === "max_corner_radius_mm") {
+      if (v !== null) requireNum(value, key, where, 0, true);
+      out[key] = v;
+    } else if (key === "stepdown_mm") {
+      requireNum(value, key, where, 0, true);
+      out[key] = v;
+    } else if (key === "stepover_pct") {
+      if (!isNum(v) || !(v > 0 && v <= 100)) {
+        configFail(`${where}: 'stepover_pct' must be > 0 and <= 100, got ${JSON.stringify(v)}`);
+      }
+      out[key] = v;
+    } else if (key === "tool_change_seconds" || key === "finish_allowance_mm" || key === "max_endmill_ratio" || key === "max_endmill_floor_mm") {
+      requireNum(value, key, where, 0);
+      out[key] = v;
+    }
+  }
+  return out;
+}
+
+/** Validate a preferences-shaped dict (preferences.json, or a
+ * --config file — same shape, same rules) and return the
+ * normalized values. The `where` names the file for the error
+ * message. */
+export function validatePreferences(raw: unknown, where: string): Preferences {
+  if (raw === null || raw === undefined) return {};
+  if (!isObj(raw)) configFail(`${where}: expected an object`);
+  checkKeys(raw, PREF_KEYS, new Set(), where);
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(raw)) {
+    const value = raw[key];
+    if (key === "units") {
+      if (value !== "mm") configFail(`${where}: 'units' must be 'mm', got ${JSON.stringify(value)}`);
+      out[key] = value;
+    } else if (key === "gadget_mode") {
+      if (value !== "machine" && value !== "tools") {
+        configFail(`${where}: 'gadget_mode' must be 'machine' or 'tools', got ${JSON.stringify(value)}`);
+      }
+      out[key] = value;
+    } else if (key === "clamp_margin_mm" || key === "web_min_mm") {
+      requireNum(raw, key, where, 0, true);
+      out[key] = value;
+    } else if (key === "pin_diameter_mm") {
+      requireNum(raw, key, where, 0, true);
+      out[key] = value;
+    } else if (key === "pin_clearance_mm") {
+      requireNum(raw, key, where, 0);
+      out[key] = value;
+    } else if (key === "material") {
+      if (value !== null && (typeof value !== "string" || value.trim() === "")) {
+        configFail(`${where}: 'material' must be null or a non-empty 'WxDxT' string`);
+      }
+      if (typeof value === "string" && !/^\d+(\.\d+)?x\d+(\.\d+)?x\d+(\.\d+)?$/.test(value.trim())) {
+        configFail(`${where}: 'material' must be a 'WxDxT' string in mm, got ${JSON.stringify(value)}`);
+      }
+      out[key] = value;
+    } else if (key === "stock_size_mm") {
+      if (
+        value !== null &&
+        (!Array.isArray(value) ||
+          value.length !== 3 ||
+          !value.every((v) => isNum(v) && (v as number) > 0))
+      ) {
+        configFail(
+          `${where}: 'stock_size_mm' must be null or [width_mm, depth_mm, thickness_mm] with all > 0, got ${JSON.stringify(value)}`,
+        );
+      }
+      out[key] = value;
+    } else if (key === "toolplan") {
+      out[key] = validateToolplan(value, `${where}: toolplan`);
+    } else if (key === "orientation_penalties") {
+      out[key] = validateOrientationPenalties(value, `${where}: orientation_penalties`);
+    } else if (key === "orientation_tie_minutes") {
+      requireNum(raw, key, where, 0);
+      out[key] = value;
+    } else if (key === "inventory_mode") {
+      if (value !== "advisory") {
+        configFail(`${where}: 'inventory_mode' must be 'advisory', got ${JSON.stringify(value)}`);
+      }
+      out[key] = value;
+    } else if (key === "min_tool_mm") {
+      requireNum(raw, key, where, 0);
+      out[key] = value;
+    } else if (key === "only") {
+      // null means "no filter" (the shipped example carries
+      // "only": null); a list must be non-empty and drawn
+      // from drill/pocket/profile. The null is copied
+      // through: Python's load_preferences returns the file
+      // contents as-is, and the config snapshot records the
+      // validated contents — dropping the key would make the
+      // snapshot differ from Python's (machined: the TS
+      // snapshot lacked libraries.preferences.contents.only).
+      if (value === null) {
+        out[key] = value;
+      } else if (
+        !Array.isArray(value) ||
+        value.length === 0 ||
+        !value.every((v) => typeof v === "string" && ONLY_VALUES.has(v))
+      ) {
+        configFail(
+          `${where}: 'only' must be null or a list drawn from drill/pocket/profile, got ${JSON.stringify(value)}`,
+        );
+      } else {
+        out[key] = value;
+      }
+    } else if (key === "tol_mm") {
+      requireNum(raw, key, where, 0, true);
+      out[key] = value;
+    } else if (key === "two_sided") {
+      if (typeof value !== "boolean") configFail(`${where}: 'two_sided' must be true/false`);
+      out[key] = value;
+    } else if (key === "vcarve") {
+      if (!isObj(value)) configFail(`${where}: 'vcarve' must be an object`);
+      checkKeys(value, VCARVE_KEYS, new Set(), `${where}: vcarve`);
+      if (
+        "gadget_mode" in value &&
+        (typeof value["gadget_mode"] !== "string" || !VCARVE_GADGET_MODES.has(value["gadget_mode"]))
+      ) {
+        configFail(
+          `${where}: 'vcarve.gadget_mode' must be one of ${[...VCARVE_GADGET_MODES].sort().join("/")}, got ${JSON.stringify(value["gadget_mode"])}`,
+        );
+      }
+      if ("material_thickness_from_step" in value && typeof value["material_thickness_from_step"] !== "boolean") {
+        configFail(
+          `${where}: 'vcarve.material_thickness_from_step' must be true/false, got ${JSON.stringify(value["material_thickness_from_step"])}`,
+        );
+      }
+      if ("post_processor" in value && typeof value["post_processor"] !== "string") {
+        configFail(
+          `${where}: 'vcarve.post_processor' must be a string, got ${JSON.stringify(value["post_processor"])}`,
+        );
+      }
+      if ("z_zero" in value && (typeof value["z_zero"] !== "string" || !Z_ZERO_VALUES.has(value["z_zero"]))) {
+        configFail(
+          `${where}: 'vcarve.z_zero' must be 'top' or 'bottom', got ${JSON.stringify(value["z_zero"])}`,
+        );
+      }
+      out[key] = value;
+    } else if (key === "max_drill_mm") {
+      requireNum(raw, key, where, 0, true);
+      out[key] = value;
+    } else if (key === "post_method_overrides") {
+      if (!isObj(value)) configFail(`${where}: 'post_method_overrides' must be an object`);
+      for (const k of Object.keys(value)) {
+        if (typeof value[k] !== "string" || !POST_METHODS.has(value[k] as string)) {
+          configFail(
+            `${where}: 'post_method_overrides.${k}' maps to ${JSON.stringify(value[k])}, expected one of ${[...POST_METHODS].sort().join(", ")}`,
+          );
+        }
+      }
+      out[key] = value;
+    }
+  }
+  return out as unknown as Preferences;
+}
+
+/** Load and validate preferences.json from the home dir. A
+ * missing file is valid here — preferences are optional
+ * (loadPreferences returns {}), unlike the three other
+ * libraries: nothing falls back to a default *file*; the
+ * defaults live in code. An empty file is also {}. */
+export function loadPreferences(home?: string | null): Preferences {
+  const h = home ?? resolveHome();
+  const path = join(h, PREFERENCES_FILENAME);
+  if (!existsSync(path)) return {};
+  const data = readJsonFile(h, PREFERENCES_FILENAME);
+  if (data === null || data === undefined) return {};
+  return validatePreferences(data, PREFERENCES_FILENAME);
+}
+
+/** Create the home directory and copy the four shipped
+ * example files into it. Refuses to overwrite an existing
+ * home (the caller maps that to home_already_initialized) —
+ * the user's library is theirs; never clobber it. The repo
+ * root is where the *.example.json files live (the CLI passes
+ * its own root; tests pass a fixture dir). */
+export function initHome(home: string, repoRoot: string): void {
+  if (existsSync(join(home, MACHINE_FILENAME))) {
+    throw new CamwiseError(
+      "home_already_initialized",
+      `home directory ${home} already exists (machine.json present) — refusing to overwrite it; ` +
+        `edit the files in place, or move the directory aside first`,
+      1,
+    );
+  }
+  mkdirSync(home, { recursive: true });
+  mkdirSync(join(home, "jobs"), { recursive: true });
+  for (const [exampleName, targetName] of Object.entries(EXAMPLES)) {
+    const src = join(repoRoot, exampleName);
+    if (!existsSync(src)) {
+      throw new CamwiseError(
+        "config_error",
+        `shipped example file not found: ${src} — cannot initialise the home`,
+        1,
+      );
+    }
+    copyFileSync(src, join(home, targetName));
+  }
+}
+
+// ---------------------------------------------------------------- --config
+
+/** Load a --config file (the same shape as preferences.json,
+ * validated with the same rules) and return the run config the
+ * stages use. A missing file is a hard error
+ * (config_file_not_found), never silent defaults. The raw
+ * parsed JSON is returned alongside, for the config snapshot
+ * (the snapshot records the file verbatim). */
+export function loadRunConfigFile(path: string): { config: RunConfig; raw: Record<string, unknown> } {
+  if (!existsSync(path)) {
+    throw new CamwiseError(
+      "config_file_not_found",
+      `config file not found: ${path} — the --config path must name an existing file; no defaults are substituted`,
+      1,
+    );
+  }
+  let text: string;
+  try {
+    text = readFileSync(path, "utf-8");
+  } catch (e) {
+    throw new CamwiseError(
+      "config_error",
+      `config file cannot be read: ${path}: ${e instanceof Error ? e.message : String(e)}`,
+      1,
+    );
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (e) {
+    throw new CamwiseError(
+      "config_error",
+      `config file ${path}: invalid JSON: ${e instanceof Error ? e.message : String(e)}`,
+      1,
+    );
+  }
+  const where = `config file ${path}`;
+  const validated = validatePreferences(parsed, where) as unknown as Record<string, unknown>;
+  const config: RunConfig = {};
+  if (typeof validated["clamp_margin_mm"] === "number") config.clamp_margin_mm = validated["clamp_margin_mm"];
+  if (typeof validated["material"] === "string") config.material = validated["material"];
+  if (typeof validated["min_tool_mm"] === "number") config.min_tool_mm = validated["min_tool_mm"];
+  if (Array.isArray(validated["only"])) config.only = (validated["only"] as string[]).join(",");
+  if (isObj(validated["orientation_penalties"])) {
+    config.orientation_penalties = validated["orientation_penalties"] as RunConfig["orientation_penalties"];
+  }
+  if (typeof validated["orientation_tie_minutes"] === "number") {
+    config.orientation_tie_minutes = validated["orientation_tie_minutes"];
+  }
+  if (typeof validated["pin_clearance_mm"] === "number") config.pin_clearance_mm = validated["pin_clearance_mm"];
+  if (typeof validated["pin_diameter_mm"] === "number") config.pin_diameter_mm = validated["pin_diameter_mm"];
+  if (typeof validated["tol_mm"] === "number") config.tol_mm = validated["tol_mm"];
+  if (isObj(validated["toolplan"])) config.toolplan = validated["toolplan"] as RunConfig["toolplan"];
+  if (typeof validated["two_sided"] === "boolean") config.two_sided = validated["two_sided"];
+  if (isObj(validated["vcarve"])) config.vcarve = validated["vcarve"] as RunConfig["vcarve"];
+  if (typeof validated["web_min_mm"] === "number") config.web_min_mm = validated["web_min_mm"];
+  if (typeof validated["max_drill_mm"] === "number") config.max_drill_mm = validated["max_drill_mm"];
+  if (isObj(validated["post_method_overrides"])) {
+    config.post_method_overrides = validated["post_method_overrides"] as Record<string, string>;
+  }
+  // stock_size_mm is carried on RunConfig (validated above);
+  // resolveConfig converts it to the "WxDxT" material string.
+  if (Array.isArray(validated["stock_size_mm"])) {
+    config.stock_size_mm = validated["stock_size_mm"] as [number, number, number];
+  }
+  return { config, raw: parsed as Record<string, unknown> };
+}
+
+/** The code defaults — the values the stages run with when no
+ * --config file and no CLI flag says otherwise. (The parity
+ * runners carry their own copies of these until the V4.9
+ * cleanup moves them onto this one.) */
+export const DEFAULT_RESOLVED_CONFIG: ResolvedConfig = {
+  clamp_margin_mm: 15,
+  material: null,
+  min_tool_mm: 0,
+  only: null,
+  orientation_penalties: {
+    flip: 25.0,
+    hole_not_from_top: 0.5,
+    no_plan: 60.0,
+    pocket_not_from_top: 5.0,
+    post_cnc_3d: 30.0,
+    post_decision_needed: 5.0,
+    post_drill_press: 3.0,
+    post_hand_router: 3.0,
+    post_router_table: 2.0,
+  },
+  orientation_tie_minutes: 0.5,
+  pin_clearance_mm: 3,
+  pin_diameter_mm: 6,
+  tol_mm: 0.01,
+  toolplan: {
+    max_plans: 3,
+    standard_endmills_in: [0.5, 0.375, 0.25, 0.1875, 0.125, 0.0625],
+    standard_endmills_mm: [1.0, 0.8, 0.5],
+    feed_mm_s: null,
+    plunge_mm_s: null,
+    spindle_rpm: 20000,
+    stepdown_mm: 3.0,
+    stepover_pct: 40,
+    tool_change_seconds: 120,
+    tabs: { enabled: true, count: 4, length_mm: 5.0, thickness_mm: 1.0 },
+    finish_allowance_mm: 0.5,
+    finish_corners: true,
+    max_corner_radius_mm: null,
+    max_endmill_ratio: 1 / 6,
+    max_endmill_floor_mm: 6.35,
+  },
+  web_min_mm: 5,
+  z_zero: "top",
+  z_zero_source: "default",
+  max_drill_mm: 20.0,
+  post_method_overrides: {},
+};
+
+export interface ResolveConfigInput {
+  /** The --config file's run config, or null. */
+  configFile?: RunConfig | null;
+  /** The home preferences.json (for the z_zero fallback only). */
+  preferences?: Preferences | null;
+  /** CLI flags — they win over the config file. */
+  cli?: {
+    material?: string | null;
+    minTool?: number;
+    only?: string | null;
+  };
+}
+
+/** Resolve a run config: code defaults + the --config file +
+ * CLI flags. z_zero precedence: the --config file, then home
+ * preferences.json, then "top" (default). material: the CLI
+ * --material, then the config file's material, then its
+ * stock_size_mm as "WxDxT", else null. only: the CLI --only,
+ * then the config file's only list (comma-joined), else null.
+ * min_tool_mm: the CLI --min-tool when > 0, then the config
+ * file's, else 0. toolplan / orientation_penalties / tabs merge
+ * over the defaults (a partial section overrides only the keys
+ * it names). */
+export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
+  const file = input.configFile ?? null;
+  const prefs = input.preferences ?? null;
+  const cli = input.cli ?? {};
+  const base = structuredClone(DEFAULT_RESOLVED_CONFIG);
+
+  if (file?.clamp_margin_mm !== undefined) base.clamp_margin_mm = file.clamp_margin_mm;
+  if (file?.web_min_mm !== undefined) base.web_min_mm = file.web_min_mm;
+  if (file?.pin_diameter_mm !== undefined) base.pin_diameter_mm = file.pin_diameter_mm;
+  if (file?.pin_clearance_mm !== undefined) base.pin_clearance_mm = file.pin_clearance_mm;
+  if (file?.tol_mm !== undefined) base.tol_mm = file.tol_mm;
+  if (file?.min_tool_mm !== undefined) base.min_tool_mm = file.min_tool_mm;
+  if (cli.minTool !== undefined && cli.minTool !== null && cli.minTool > 0) base.min_tool_mm = cli.minTool;
+  if (file?.orientation_tie_minutes !== undefined) base.orientation_tie_minutes = file.orientation_tie_minutes;
+  if (file?.max_drill_mm !== undefined) base.max_drill_mm = file.max_drill_mm;
+  if (file?.post_method_overrides !== undefined) base.post_method_overrides = { ...file.post_method_overrides };
+
+  if (file?.orientation_penalties) {
+    base.orientation_penalties = { ...base.orientation_penalties, ...file.orientation_penalties };
+  }
+  if (file?.toolplan) {
+    const tp = file.toolplan;
+    const prevTabs = base.toolplan.tabs;
+    base.toolplan = { ...base.toolplan, ...tp };
+    if (tp.tabs) base.toolplan.tabs = { ...prevTabs, ...tp.tabs };
+  }
+
+  // Material: CLI wins, then the config file's material string,
+  // then its stock_size_mm as "WxDxT".
+  if (cli.material !== undefined && cli.material !== null && cli.material !== "") {
+    base.material = cli.material;
+  } else if (file?.material !== undefined && file.material !== null && file.material !== "") {
+    base.material = file.material;
+  } else {
+    const stock = file?.stock_size_mm;
+    if (Array.isArray(stock) && stock.length === 3) {
+      base.material = `${stock[0]}x${stock[1]}x${stock[2]}`;
+    }
+  }
+
+  if (cli.only !== undefined && cli.only !== null && cli.only !== "") {
+    base.only = cli.only;
+  } else if (file?.only !== undefined && file.only !== null && file.only !== "") {
+    base.only = file.only;
+  }
+
+  // z_zero precedence: --config file -> home preferences -> top.
+  const fileZ = file?.vcarve?.z_zero;
+  if (fileZ === "top" || fileZ === "bottom") {
+    base.z_zero = fileZ;
+    base.z_zero_source = "config file";
+  } else {
+    const prefZ = prefs?.vcarve?.z_zero;
+    if (prefZ === "top" || prefZ === "bottom") {
+      base.z_zero = prefZ;
+      base.z_zero_source = "home preferences";
+    } else {
+      base.z_zero = "top";
+      base.z_zero_source = "default";
+    }
+  }
+  return base;
+}
+
+/** Compute the effective z_zero and its source from a --config
+ * file and home preferences (mldxf_config.py
+ * effective_z_zero) — the same rule resolveConfig applies,
+ * exposed for the job snapshot (the job records both). */
+export function effectiveZZero(
+  configFile?: RunConfig | null,
+  preferences?: Preferences | null,
+): { zZero: ZZero; source: string } {
+  const fileZ = configFile?.vcarve?.z_zero;
+  if (fileZ === "top" || fileZ === "bottom") return { zZero: fileZ, source: "config file" };
+  const prefZ = preferences?.vcarve?.z_zero;
+  if (prefZ === "top" || prefZ === "bottom") return { zZero: prefZ, source: "home preferences" };
+  return { zZero: "top", source: "default" };
+}

@@ -1,0 +1,522 @@
+// geometry/segments.ts — the classifier's segment stream and its
+// pure 2D helpers (a faithful port of step_to_vcarve.py's helpers).
+//
+// The classifier speaks segments, not loops: one segment per edge
+// piece, in the order the wire traverses them. The vocabulary is
+// the Python classifier's tuple stream, as a typed union:
+//
+//   line:   ('line', p1, p2)
+//   arc:    ('arc', centre, radius, a0_deg, a1_deg) — angles in
+//           DEGREES, the span always read CCW from a0 to a1 (the
+//           ezdxf convention: add_arc draws CCW from start to end).
+//           A reversed edge never swaps the angles (see
+//           reverseSegs) — the traversal direction is carried by
+//           the chaining, not the angles.
+//   circle: ('circle', centre, radius) — a full 360deg loop.
+//   poly:   ('poly', pts) — a spline / non-arc edge discretised
+//           to 25 points (24 chords); flagged upstream.
+//
+// This is deliberately NOT loops.ts Seg (radians + ccw flag, the
+// offsetter's vocabulary, V4.10): the classifier's stream is what
+// the DXF writer draws (LINE / CIRCLE / ARC / LWPOLYLINE, angles
+// verbatim including negatives — the writer never normalises
+// them) and what the layer estimates measure. Conversion to
+// loops.ts Seg is the toolpath port's job (V4.10).
+//
+// Number formatting is Python-faithful: the classifier's names,
+// manifest fields, and report all go through Python's
+// round-half-even (round() / f"{x:.2f}"), which differs from JS
+// toFixed/Math.round on exact ties (round(1.125, 2) is 1.12 in
+// Python, 1.13 in JS). pyRound / pyFormatFixed implement the
+// Python rule by rounding the decimal digits, and every
+// classifier rounding goes through them — never Math.round or
+// toFixed directly.
+
+import type { Pt } from "./loops.ts";
+
+/** One segment of the classifier's stream (Python tuple port). */
+export type ClassSeg =
+  | { kind: "line"; p1: Pt; p2: Pt }
+  | { kind: "arc"; c: Pt; r: number; a0: number; a1: number }
+  | { kind: "circle"; c: Pt; r: number }
+  | { kind: "poly"; pts: Pt[] };
+
+/** Python's % on floats: always non-negative for a positive
+ * modulus. JS % keeps the sign of the dividend — every
+ * (a1 - a0) % 360 in the classifier goes through here. */
+export function pyMod(x: number, m: number): number {
+  return ((x % m) + m) % m;
+}
+
+/**
+ * Round-half-even on the decimal digits (Python's round() /
+ * f-string formatting). toPrecision(21) gives the exact decimal
+ * expansion of the double; rounding is done on those digits, so
+ * 1.125 -> 1.12, 1.375 -> 1.38, 2.675 -> 2.67, exactly as
+ * Python prints them. 17 digits is NOT enough: 3.165 is really
+ * 3.1650000000000000355…, so at 17 digits it looks like an
+ * exact tie (rounds to even, 3.16) while Python rounds it up
+ * to 3.17. 21 digits resolve the direction (a double is at
+ * least ~2^-53 from a decimal boundary it does not equal, and
+ * 21 digits resolve ~1e-21). Returns the value as a decimal
+ * string with exactly `ndigits` digits after the point, sign
+ * included (Python prints -0.00 for a negative value that
+ * rounds to zero; JS toFixed prints 0.00).
+ */
+export function pyFormatFixed(x: number, ndigits: number): string {
+  if (!Number.isFinite(x)) return String(x);
+  if (x === 0) {
+    const zsign = Object.is(x, -0) ? "-" : "";
+    return ndigits === 0 ? `${zsign}0` : `${zsign}0.${"0".repeat(ndigits)}`;
+  }
+  const sign = x < 0 ? "-" : "";
+  const ax = Math.abs(x);
+  // 21 significant decimal digits, e.g. "1.1250000000000000000",
+  // "35.700000000000003", or "1.2340000000000000e-7".
+  // toPrecision returns plain form for mid-range magnitudes and
+  // exponential form outside them — normalise both to
+  // (digits, exp) with digits[0] at place 10^exp.
+  const s = ax.toPrecision(21);
+  const [mantRaw, expStr] = s.split("e");
+  let exp: number;
+  if (expStr === undefined) {
+    // Plain form: the exponent is the decimal point position - 1.
+    const dot = mantRaw.indexOf(".");
+    exp = dot === -1 ? mantRaw.length - 1 : dot - 1;
+  } else {
+    exp = Number(expStr);
+  }
+  const digits = mantRaw!.replace(".", "");
+  // d[i] sits at place 10^(exp - i); keep places down to
+  // 10^(-ndigits), i.e. i <= exp + ndigits.
+  const firstDropped = exp + ndigits + 1;
+  // intLen is the count of digits before the decimal point;
+  // a carry past the leading digit (9.999 -> 10.00) moves it.
+  let intLen = exp + 1;
+  let kept = digits;
+  let roundUp = false;
+  if (firstDropped < digits.length) {
+    const d = digits[firstDropped]!;
+    if (d > "5") {
+      roundUp = true;
+    } else if (d === "5") {
+      const rest = digits.slice(firstDropped + 1);
+      if (/[1-9]/.test(rest)) {
+        roundUp = true; // > 5, not a tie
+      } else {
+        // Exact tie: round to even — look at the last kept digit.
+        const lastKept = firstDropped > 0 ? digits[firstDropped - 1]! : "0";
+        roundUp = Number(lastKept) % 2 === 1;
+      }
+    }
+    kept = digits.slice(0, Math.max(0, firstDropped));
+  }
+  if (roundUp) {
+    // Increment the kept digit string as a decimal integer. If
+    // the increment carries past the leading digit (9.999 ->
+    // 10.00), the value crossed a power of ten and the decimal
+    // point moves one place right.
+    const arr = kept.split("").map(Number);
+    let i = arr.length - 1;
+    let carry = 1;
+    while (i >= 0 && carry) {
+      const v = arr[i]! + carry;
+      arr[i] = v % 10;
+      carry = Math.floor(v / 10);
+      i -= 1;
+    }
+    kept = (carry ? "1" : "") + arr.join("");
+    if (carry) intLen += 1;
+  }
+  // Place the decimal point: intLen digits before it.
+  let intPart: string;
+  let fracPart: string;
+  if (intLen <= 0) {
+    intPart = "0";
+    fracPart = "0".repeat(-intLen) + kept;
+  } else {
+    intPart = (kept.slice(0, intLen) || "0").padEnd(intLen, "0");
+    fracPart = kept.slice(intLen);
+  }
+  fracPart = fracPart.padEnd(ndigits, "0").slice(0, ndigits);
+  const isZero = /^0+$/.test(intPart) && /^0*$/.test(fracPart);
+  const signOut = isZero ? (x < 0 ? "-" : "") : sign;
+  // Python prints no decimal point at 0 digits (f"{100:.0f}" is
+  // "100", not "100.").
+  if (ndigits === 0) return `${signOut}${intPart}`;
+  return `${signOut}${intPart}.${fracPart}`;
+}
+
+/** Python's round(x, ndigits): round-half-even, as a number. */
+export function pyRound(x: number, ndigits: number): number {
+  return Number(pyFormatFixed(x, ndigits));
+}
+
+/** Python's fmt(): f"{x:.2f}" — the classifier's name/report
+ * formatting. */
+export function fmt(x: number): string {
+  return pyFormatFixed(x, 2);
+}
+
+/** Ray casting. poly = list of (x, y). */
+export function pointInPolygon(px: number, py: number, poly: Pt[]): boolean {
+  let inside = false;
+  const n = poly.length;
+  let j = n - 1;
+  for (let i = 0; i < n; i++) {
+    const xi = poly[i]!.x;
+    const yi = poly[i]!.y;
+    const xj = poly[j]!.x;
+    const yj = poly[j]!.y;
+    if (yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi + 1e-12) + xi) {
+      inside = !inside;
+    }
+    j = i;
+  }
+  return inside;
+}
+
+/** Shoelace area (absolute). Naive summation, exactly as
+ * Python's poly_area does it — the profile-face pick is
+ * decided by ~1 ULP in this sum, and the pick must match
+ * Python's, so the summation must match Python's too. A
+ * compensated / relative-coordinate sum is more accurate in
+ * the abstract, but it shifts the areas by ~1 ULP, which
+ * flips exact ties into near-ties (and vice versa) and
+ * breaks the picks the tie rule in classifySolid relies on
+ * (eight_parts P01/P04/P07/P08 regressed). Accuracy here is
+ * measured against Python's sum, not against the true area. */
+export function polyArea(poly: Pt[]): number {
+  let a = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const x1 = poly[i]!.x;
+    const y1 = poly[i]!.y;
+    const x2 = poly[(i + 1) % poly.length]!.x;
+    const y2 = poly[(i + 1) % poly.length]!.y;
+    a += x1 * y2 - x2 * y1;
+  }
+  return Math.abs(a) / 2;
+}
+
+/** Min distance from a point to the polyline through poly's
+ * points (closed loop). */
+export function distToPolyBoundary(px: number, py: number, poly: Pt[]): number {
+  let best = Infinity;
+  const n = poly.length;
+  for (let i = 0; i < n; i++) {
+    const x1 = poly[i]!.x;
+    const y1 = poly[i]!.y;
+    const x2 = poly[(i + 1) % n]!.x;
+    const y2 = poly[(i + 1) % n]!.y;
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const l2 = dx * dx + dy * dy;
+    const t = l2 === 0 ? 0 : Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / l2));
+    const d = Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+    best = Math.min(best, d);
+  }
+  return best;
+}
+
+/** (start, end) of one segment in global XY. Arcs use their
+ * stored (global) angles; a circle has no ends, so both are the
+ * same point on it. */
+export function segEnds(s: ClassSeg): [Pt, Pt] {
+  if (s.kind === "line") return [s.p1, s.p2];
+  if (s.kind === "arc") {
+    const { c, r, a0, a1 } = s;
+    return [
+      { x: c.x + r * Math.cos((a0 * Math.PI) / 180), y: c.y + r * Math.sin((a0 * Math.PI) / 180) },
+      { x: c.x + r * Math.cos((a1 * Math.PI) / 180), y: c.y + r * Math.sin((a1 * Math.PI) / 180) },
+    ];
+  }
+  if (s.kind === "circle") return [{ x: s.c.x + s.r, y: s.c.y }, { x: s.c.x + s.r, y: s.c.y }];
+  return [s.pts[0]!, s.pts[s.pts.length - 1]!];
+}
+
+/** Reverse segments of one edge (its parametrisation runs
+ * opposite the wire direction): lines swap ends, polys reverse
+ * their point list. Arcs are NOT angle-swapped: an arc's
+ * (a0, a1) always names the CCW geometric span, and swapping
+ * the angles traces the complementary arc — a 90deg fillet
+ * becomes 270deg, and the pocket assembles with no rings (the
+ * P08 D5.00 pocket). The wire's traversal direction through an
+ * arc is carried by the chaining in wireSegments (which picks
+ * the exit endpoint by distance), not by the angles. */
+export function reverseSegs(segs: ClassSeg[]): ClassSeg[] {
+  const out: ClassSeg[] = [];
+  for (const s of segs) {
+    if (s.kind === "line") out.push({ kind: "line", p1: s.p2, p2: s.p1 });
+    else if (s.kind === "poly") out.push({ kind: "poly", pts: [...s.pts].reverse() });
+    else out.push(s); // arc, circle — geometry unchanged by reversal
+  }
+  return out;
+}
+
+/** Total cut length of a segment list (toolplan time estimate).
+ * Arc angles are stored in degrees; the sweep is taken CCW from
+ * start to end, which is how ezdxf draws them. Good enough for
+ * an estimate — a major/minor arc mix-up on a rare big arc moves
+ * the estimate by seconds, not minutes. */
+export function segsPerimeter(segs: ClassSeg[]): number {
+  let total = 0;
+  for (const s of segs) {
+    if (s.kind === "line") {
+      total += Math.hypot(s.p2.x - s.p1.x, s.p2.y - s.p1.y);
+    } else if (s.kind === "circle") {
+      total += 2 * Math.PI * s.r;
+    } else if (s.kind === "arc") {
+      let sweep = pyMod(s.a1 - s.a0, 360);
+      if (sweep === 0) sweep = 360;
+      total += s.r * (sweep * Math.PI) / 180;
+    } else {
+      const pts = s.pts;
+      for (let i = 0; i < pts.length; i++) {
+        const x1 = pts[i]!.x;
+        const y1 = pts[i]!.y;
+        const x2 = pts[(i + 1) % pts.length]!.x;
+        const y2 = pts[(i + 1) % pts.length]!.y;
+        total += Math.hypot(x2 - x1, y2 - y1);
+      }
+    }
+  }
+  return total;
+}
+
+/** (min_x, min_y, max_x, max_y) over segment endpoints /
+ * centres. Used for the narrowest-width fit test (tool must fit
+ * the slot). */
+export function segsBbox(segs: ClassSeg[]): [number, number, number, number] {
+  const xs: number[] = [];
+  const ys: number[] = [];
+  for (const s of segs) {
+    if (s.kind === "line") {
+      xs.push(s.p1.x, s.p2.x);
+      ys.push(s.p1.y, s.p2.y);
+    } else if (s.kind === "arc" || s.kind === "circle") {
+      xs.push(s.c.x - s.r, s.c.x + s.r);
+      ys.push(s.c.y - s.r, s.c.y + s.r);
+    } else {
+      xs.push(...s.pts.map((p) => p.x));
+      ys.push(...s.pts.map((p) => p.y));
+    }
+  }
+  if (!xs.length) return [0, 0, 0, 0];
+  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+}
+
+/** Shrink factor S for a closed polyline: the perimeter of an
+ * inward offset at distance d is P - S*d (Steiner: S = 2*pi for
+ * a smooth loop, 8 for a rectangle). Sum 2*tan(turn/2) over the
+ * loop's corners, where turn is the signed angle between
+ * consecutive edges; the absolute value makes the factor
+ * winding-independent. The poly is densified (arcs chorded), so
+ * a fillet's turn is spread over its sample points — a curved
+ * run bounded by straight runs is one corner (its turns
+ * accumulate before 2*tan), or a 90deg fillet would read as
+ * pi/2 (the smooth-curve value) instead of 2 (the sharp-corner
+ * value the offset actually sees once the small fillet is
+ * consumed, which it is for every ring here: the first ring
+ * already sits a tool radius out). A fully curved loop (a
+ * circle, no straight runs) keeps the per-vertex sum, which is
+ * the smooth value 2*pi. A notch's four corners cancel
+ * (-2+2+2-2), so the filled outline and the original share S —
+ * either poly gives the same number. */
+export function loopShrink(poly: Pt[]): number {
+  const pts: Pt[] = [];
+  for (const p of poly) {
+    if (!pts.length || Math.hypot(p.x - pts[pts.length - 1]!.x, p.y - pts[pts.length - 1]!.y) > 1e-9) {
+      pts.push({ x: p.x, y: p.y });
+    }
+  }
+  if (pts.length > 1 && Math.hypot(pts[0]!.x - pts[pts.length - 1]!.x, pts[0]!.y - pts[pts.length - 1]!.y) <= 1e-9) {
+    pts.pop();
+  }
+  const n = pts.length;
+  if (n < 3) return 0;
+  const turns: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const x0 = pts[i - 1 < 0 ? n - 1 : i - 1]!.x;
+    const y0 = pts[i - 1 < 0 ? n - 1 : i - 1]!.y;
+    const x1 = pts[i]!.x;
+    const y1 = pts[i]!.y;
+    const x2 = pts[(i + 1) % n]!.x;
+    const y2 = pts[(i + 1) % n]!.y;
+    const ax = x1 - x0;
+    const ay = y1 - y0;
+    const bx = x2 - x1;
+    const by = y2 - y1;
+    const la = Math.hypot(ax, ay);
+    const lb = Math.hypot(bx, by);
+    if (la < 1e-12 || lb < 1e-12) {
+      turns.push(0);
+      continue;
+    }
+    turns.push(Math.atan2(ax * by - ay * bx, ax * bx + ay * by));
+  }
+  // Rotate so the list starts on a straight run (turn 0) if one
+  // exists, so no curved run straddles the wrap-around.
+  const zero = turns.findIndex((t) => Math.abs(t) <= 1e-9);
+  const ordered = zero >= 0 ? [...turns.slice(zero), ...turns.slice(0, zero)] : turns;
+  let total = 0;
+  let i = 0;
+  while (i < n) {
+    if (Math.abs(ordered[i]!) <= 1e-9) {
+      i += 1;
+      continue;
+    }
+    // One curved run: consecutive non-zero turns. It is bounded
+    // by straight runs on both sides (cyclically — the list was
+    // rotated to start on one), so it is a single corner (a
+    // fillet or a sharp vertex) and takes 2*tan(run/2); a run
+    // past 180deg, or a loop with no straight run at all (a
+    // circle), keeps the per-vertex sum, the smooth value.
+    let j = i;
+    let run = 0;
+    while (j < n && Math.abs(ordered[j]!) > 1e-9) {
+      run += ordered[j]!;
+      j += 1;
+    }
+    if (zero >= 0 && Math.abs(run) < Math.PI) {
+      total += 2 * Math.tan(run / 2);
+    } else {
+      // Smooth run (a whole circle, or a turn past 180deg):
+      // the per-vertex sum is the smooth value.
+      let s = 0;
+      for (let k = i; k < j; k++) s += 2 * Math.tan(ordered[k]! / 2);
+      total += s;
+    }
+    i = j;
+  }
+  return Math.abs(total);
+}
+
+/** One candidate slot mouth in a pocket outline. */
+export interface PocketNotch {
+  width_mm: number;
+  mouth_mm: number;
+  orig_mm: number;
+  bbox_mm: [number, number, number, number];
+}
+
+/** Candidate slot mouths in a pocket outline, mirroring the
+ * generator's fillNarrowSlots (ts/toolpaths.ts) but WITHOUT its
+ * width thresholds — those are tool-dependent (2*toolR) and
+ * belong to the planner, which applies them per tool. The shape
+ * test is tool-independent: three consecutive straight segments
+ * forming a rectangular slot mouth (sides longer than the end
+ * wall, the two sides antiparallel, the end wall perpendicular,
+ * both mouth corners concave). Returns the notches: each notch
+ * carries the slot width (the end wall, lbc), the mouth length
+ * (|AD|), the original outline length (|AB|+|BC|+|CD|), and the
+ * slot's bbox. The outline is spliced as notches are found
+ * (iterated up to 8 passes, like the generator — filling one
+ * mouth can reveal another), but only the notch list is
+ * returned: the planner fills a notch when width < 2*toolR and
+ * mouth <= 2*toolR, and the filled outline's shrink equals the
+ * original's (a notch's four corners cancel), so the shrink
+ * comes from the original poly, not a spliced segment list. */
+export function pocketNotches(segs: ClassSeg[], poly: Pt[]): PocketNotch[] {
+  // signed area of the densified poly (polyArea returns abs)
+  let area2 = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const x1 = poly[i]!.x;
+    const y1 = poly[i]!.y;
+    const x2 = poly[(i + 1) % poly.length]?.x ?? 0;
+    const y2 = poly[(i + 1) % poly.length]?.y ?? 0;
+    area2 += x1 * y2 - x2 * y1;
+  }
+  const ccw = area2 > 0;
+  const out: ClassSeg[] = [...segs];
+  const notches: PocketNotch[] = [];
+  for (let pass = 0; pass < 8; pass++) {
+    let filled = false;
+    for (let i = 0; i < out.length; i++) {
+      const s0 = out[i]!;
+      const s1 = out[(i + 1) % out.length]!;
+      const s2 = out[(i + 2) % out.length]!;
+      if (s0.kind !== "line" || s1.kind !== "line" || s2.kind !== "line") continue;
+      const A = s0.p1;
+      const B = s0.p2;
+      const C = s1.p2;
+      const D = s2.p2;
+      const ab: Pt = { x: B.x - A.x, y: B.y - A.y };
+      const bc: Pt = { x: C.x - B.x, y: C.y - B.y };
+      const cd: Pt = { x: D.x - C.x, y: D.y - C.y };
+      const lab = Math.hypot(ab.x, ab.y);
+      const lbc = Math.hypot(bc.x, bc.y);
+      const lcd = Math.hypot(cd.x, cd.y);
+      if (lab < 1e-9 || lbc < 1e-9 || lcd < 1e-9) continue;
+      if (lab <= lbc || lcd <= lbc) continue; // sides longer than the end wall
+      const dotAbCd = (ab.x * cd.x + ab.y * cd.y) / (lab * lcd);
+      const dotAbBc = (ab.x * bc.x + ab.y * bc.y) / (lab * lbc);
+      if (dotAbCd > -0.99 || Math.abs(dotAbBc) > 0.1) continue;
+      const crossB = ab.x * bc.y - ab.y * bc.x;
+      const crossC = bc.x * cd.y - bc.y * cd.x;
+      const concave = ccw ? crossB < 0 && crossC < 0 : crossB > 0 && crossC > 0;
+      if (!concave) continue;
+      const ad: Pt = { x: D.x - A.x, y: D.y - A.y };
+      const mouth = Math.hypot(ad.x, ad.y);
+      const xs = [A.x, B.x, C.x, D.x];
+      const ys = [A.y, B.y, C.y, D.y];
+      notches.push({
+        width_mm: pyRound(lbc, 3),
+        mouth_mm: pyRound(mouth, 3),
+        orig_mm: pyRound(lab + lbc + lcd, 3),
+        bbox_mm: [
+          pyRound(Math.min(...xs), 3),
+          pyRound(Math.min(...ys), 3),
+          pyRound(Math.max(...xs), 3),
+          pyRound(Math.max(...ys), 3),
+        ],
+      });
+      // splice the triple out; rotate first if it wraps the list
+      // end (the loop is cyclic, so a rotation keeps wire order)
+      let idx = i;
+      let list = out;
+      if (i + 2 >= out.length) {
+        list = [...out.slice(i), ...out.slice(0, i)];
+        idx = 0;
+        out.splice(0, out.length, ...list);
+      }
+      out.splice(idx, 3, { kind: "line", p1: A, p2: D });
+      filled = true;
+      break;
+    }
+    if (!filled) break;
+  }
+  return notches;
+}
+
+/** True when a new feature's outline shares an EDGE with an
+ * outline already on the layer — the two faces form one
+ * connected region and one DXF loop, so the merged layer has
+ * one loop, not two. Sharing an edge means sharing >= 2
+ * distinct boundary points (rounded to 0.001 mm); two outlines
+ * that merely touch at a corner share one point and stay two
+ * loops. Used by the pocket loop_count in addLayer (the
+ * eight_parts D22.50 pocket: two 4x5 floor faces sharing an
+ * edge, one 4x10 outline). */
+export function sharesEdge(newSegs: ClassSeg[], existingSegs: ClassSeg[]): boolean {
+  if (!existingSegs.length) return false;
+  const newPts = new Set<string>();
+  for (const s of newSegs) {
+    const [a, b] = segEnds(s);
+    newPts.add(`${pyRound(a.x, 3)},${pyRound(a.y, 3)}`);
+    newPts.add(`${pyRound(b.x, 3)},${pyRound(b.y, 3)}`);
+  }
+  let shared = 0;
+  const seen = new Set<string>();
+  for (const s of existingSegs) {
+    const [a, b] = segEnds(s);
+    for (const p of [a, b]) {
+      const rp = `${pyRound(p.x, 3)},${pyRound(p.y, 3)}`;
+      if (newPts.has(rp) && !seen.has(rp)) {
+        seen.add(rp);
+        shared += 1;
+        if (shared >= 2) return true;
+      }
+    }
+  }
+  return false;
+}

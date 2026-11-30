@@ -1,0 +1,1812 @@
+#!/usr/bin/env bun
+// execution/sim_seek.ts — V4.20 Slice 6: the v2 delta log + seek
+// (V4_SIM_SPEC.md §6). Rewritten from the v1 seek (V3.5): the
+// format is v2 (16 B/entry with the endpoint index), the unit is
+// the SLICE (~30 s of cut, §5.2 — the pre-pass's slices, not the
+// v1 move-chunks), and the grid is the interval SimGrid (§3.1),
+// not the DexelGrid heightfield.
+//
+// The sim records, per slice, the (column, endpoint) pairs it
+// lowered and their heights BEFORE and AFTER the slice — an undo
+// AND a redo log in one file. A (column, endpoint) lowered twice
+// in one slice is recorded once, with its pre-slice value, so
+// reverting the slice restores the grid to its pre-slice state
+// exactly, however many times the column was lowered inside the
+// slice. Heights are stored as exact Float32 values (no
+// quantisation): a seeked grid is bit-identical to a fresh sim to
+// the same move, which the tests assert. The entries are a SET
+// per slice: the GPU records them tile-major, the CPU in sweep
+// order — the order within a slice is not significant, and the
+// tests compare sorted.
+//
+// Seeking (seekTo):
+//   forward  = re-simulate to the end of the current slice, then
+//              apply whole slices' NEW values, then re-simulate
+//              within the target slice — at most ONE slice of
+//              re-simulation, the rest is memory writes;
+//   backward = revert whole slices' OLD values back to the slice
+//              containing the target, then re-simulate forward
+//              within that slice — again at most one slice.
+// A slice is ~30 s of cut time, so the re-simulation bound is a
+// fraction of a second on the CPU backend. Checkpoints are sparse
+// (every 5 minutes of cut time): a checkpoint is a MOVE INDEX +
+// its slice, not a stored grid — the grid at a checkpoint is
+// materialised by applying the delta log from the initial stock,
+// and materialised grids are cached with a bounded count (LRU)
+// by the caller, never all at once. Full checkpoints alone were
+// evaluated and rejected: a checkpoint every 30 s of a 215-minute
+// job at 21.6 MB/grid is ~9.3 GB.
+//
+// The binary format (sim/delta.bin, see serializeSeekData): a
+// header (magic + grid dims + pitch + slice/checkpoint intervals
+// + counts + the tier digest + the per-chunk tier table), then one
+// record per slice (move range, time range, entry count, then
+// entries of u32 column + u32 endpoint + f32 old + f32 new),
+// then the checkpoint list. The job.json `sim` section carries
+// the checkpoint index (checkpointIndex): the file, the format,
+// the intervals, the counts, the byte size, the move count and
+// the tier digest (a staleness check — a log built for different
+// toolpaths is refused, never silently applied), and the
+// checkpoints themselves. The interval grid itself is derived
+// data — recomputed from the toolpaths, never stored as source
+// of truth; the delta log + checkpoints live under the job dir
+// as sim/ cache and are rebuildable (`mldxf sim --verify`
+// rebuilds them).
+//
+// The v1 loader is DELETED (Slice 6): v1 logs are not carried
+// forward — the format changed, and the v1 reader is dead code
+// once v2 lands. A v1 file is refused with a clear "not
+// supported — rebuild the log" error.
+//
+// No I/O, no DOM, no Node/Bun APIs in this module except the
+// optional file helpers at the bottom (used by the CLI entry, not
+// by the browser view — the view builds seek data in memory
+// during Simulate and never reads the file).
+
+import type { FileHandle } from "node:fs/promises";
+import { prepareSim, simulateRangeIntervals } from "./sim.ts";
+import type { PreparedSim } from "./sim.ts";
+import {
+  CHUNK_COLUMNS, CHUNK_COLS, allocateChunk, cloneSimGrid, createSimGrid,
+  readChunkIntervals, tierSummary,
+} from "./sim_grid.ts";
+import type { ChunkPlanes, ChunkTier, SimGrid } from "./sim_grid.ts";
+import { runPrepass, SLICE_CUT_SECONDS } from "./sim_prepass.ts";
+import type { PrepassResult } from "./sim_prepass.ts";
+import {
+  createCpuSliceEngine, createSliceManager, stepSlice,
+  emptyPackedEntries,
+} from "./sim_slices.ts";
+import type { PackedDeltaEntries, SliceManager } from "./sim_slices.ts";
+import { isReentrant, throwIfCancelled } from "../model/index.ts";
+
+/** Sparse checkpoint interval (seconds of cut time). */
+export const CHECKPOINT_CUT_SECONDS = 300;
+/** The delta-log format version (job.json + the binary header). */
+export const DELTA_FORMAT_VERSION = 2;
+/** 8-byte magic at the start of sim/delta.bin. */
+export const DELTA_MAGIC = "MLDXFDL2";
+/** Job-relative path of the delta log under a job dir. */
+export const DELTA_FILE = "sim/delta.bin";
+
+/** One slice's delta entries (§6.3): the (column, endpoint)
+ * pairs the slice lowered, with their pre- and post-slice
+ * values. Endpoint = 2×interval + (0 lo, 1 hi); Tier 0 entries
+ * carry endpoint 1 (hi0 — lo0 is pinned at 0). Packed SoA
+ * (16 B/entry) — the retained log for Kookabus is 27.7M
+ * entries: packed 443 MB, as JS objects ~6 GB. */
+export type SeekSlice = {
+  /** First move of the slice (inclusive, index into flat.moves). */
+  startMove: number;
+  /** Last move of the slice (exclusive). */
+  endMove: number;
+  /** Cut time at the slice start (seconds, from timeAtMoveStart). */
+  startTimeS: number;
+  /** Cut time at the slice end (seconds). */
+  endTimeS: number;
+  /** The slice's delta entries (a set — order within the slice
+   * is not significant). */
+  entries: PackedDeltaEntries;
+};
+
+export type CheckpointEntry = {
+  /** Move index the checkpoint sits at (moves [0, move) applied). */
+  move: number;
+  /** Cut time at the checkpoint (seconds). */
+  time_s: number;
+  /** Index of the slice ENDING at this move (-1 for move 0: no
+   * slice applied yet — the grid is the initial stock). */
+  slice: number;
+};
+
+export type SeekData = {
+  format: 2;
+  nx: number;
+  ny: number;
+  pitchMm: number;
+  topMm: number;
+  x0: number;
+  y0: number;
+  sliceCutSeconds: number;
+  checkpointCutSeconds: number;
+  /** Total moves the log covers. */
+  moves: number;
+  /** Total cut time (seconds). */
+  totalSeconds: number;
+  slices: SeekSlice[];
+  checkpoints: CheckpointEntry[];
+  /** The log's identity (§6.4): FNV-1a 64-bit over the tool
+   * table + the two-sided flag + the move count (tierDigestFor).
+   * A log whose digest differs from the job's was built for
+   * different toolpaths. */
+  tierDigest: string;
+  /** The final tier per chunk (§6.4), row-major chunk order
+   * (cy * chunksX + cx) — the seek grid is built at these tiers,
+   * so a chunk is always allocated at its final tier and extra
+   * slots start empty, value-preserving. */
+  tierTable: Uint8Array;
+  /** Serialized size in bytes (serializeSeekData length). */
+  bytes: number;
+};
+
+/** The job.json `sim.checkpoints` object for a built log: the
+ * index into the delta log (V3_SCOPE.md §5.5). `moves` and
+ * `tier_digest` are the staleness checks — a log whose move
+ * count or digest differs from the job's current toolpaths was
+ * built for different toolpaths and is refused, never applied. */
+export type CheckpointIndex = {
+  file: string;
+  format: number;
+  slice_cut_seconds: number;
+  checkpoint_cut_seconds: number;
+  slices: number;
+  bytes: number;
+  moves: number;
+  tier_digest: string;
+  final_tiers: Record<string, number>;
+  checkpoints: CheckpointEntry[];
+};
+
+// ---------------------------------------------------------------- digest
+
+/** The log's identity (§6.4): FNV-1a 64-bit over the tool table
+ * (tools sorted by id; each contributes its id + kind + diameter
+ * + angle + corner radius + neck/head radii + head bottom/top +
+ * radius + the re-entrant flag) plus the two-sided flag (any op
+ * with side "bottom") plus the move count. Deterministic: same
+ * job + same config snapshot -> same digest. Returned as a
+ * 16-hex-digit string. */
+export function tierDigestFor(prep: PreparedSim): string {
+  let h = 0xcbf29ce484222325n;
+  const prime = 0x100000001b3n;
+  const mask = 0xffffffffffffffffn;
+  const mix = (s: string): void => {
+    for (let i = 0; i < s.length; i++) {
+      h = ((h ^ BigInt(s.charCodeAt(i))) * prime) & mask;
+    }
+  };
+  const ids = [...prep.tools.keys()].sort();
+  for (const id of ids) {
+    const t = prep.tools.get(id)!;
+    mix(
+      `tool|${id}|${t.kind}|${t.diameterMm}|${t.angleDeg ?? ""}|${t.cornerRadiusMm ?? ""}|` +
+      `${t.neckRadiusMm ?? ""}|${t.headRadiusMm ?? ""}|${t.headBottomMm ?? ""}|${t.headTopMm ?? ""}|` +
+      `${t.radiusMm}|${isReentrant(t) ? 1 : 0}\n`,
+    );
+  }
+  const twoSided = prep.flat.operations.some((op) => op.side === "bottom");
+  mix(`two-sided|${twoSided ? 1 : 0}\n`);
+  mix(`moves|${prep.flat.moves.length}\n`);
+  return h.toString(16).padStart(16, "0");
+}
+
+/** The per-chunk tier summary (§7.4) from a tier table:
+ * `{ "0": 130, "1": 10, "2": 4 }` — unallocated chunks count as
+ * tier 0 (they read as solid stock). */
+export function tierSummaryFromTable(table: Uint8Array): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (let k = 0; k < table.length; k++) {
+    const t = String(table[k]);
+    out[t] = (out[t] ?? 0) + 1;
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- build
+
+export type BuildSeekStats = {
+  movesSimulated: number;
+  loweredWrites: number;
+  slices: number;
+  entries: number;
+  checkpoints: number;
+  bytes: number;
+  buildMs: number;
+};
+
+/** Sparse checkpoints from a slice list (shared by the CPU
+ * builder and the GPU path — buildSeekDataFromManager): the
+ * first slice end at or past each multiple of the checkpoint
+ * interval (the slice end is the checkpoint — a checkpoint
+ * always sits on a slice boundary, so the grid there is exactly
+ * the applied slices). One checkpoint per slice end: a slice
+ * spanning two interval multiples still checkpoints once (the
+ * grid there is the same for both multiples), so the interval
+ * clock advances past every multiple this slice end covers —
+ * otherwise two checkpoints would sit at the same move and the
+ * index's strictly-increasing move order would break. The list
+ * always starts at move 0 / slice -1 (the initial stock) and
+ * ends at the final move. */
+export function buildCheckpoints(
+  slices: { endMove: number; endTimeS: number }[],
+  checkpointCutSeconds: number,
+  totalSeconds: number,
+  moves: number,
+): CheckpointEntry[] {
+  const checkpoints: CheckpointEntry[] = [{ move: 0, time_s: 0, slice: -1 }];
+  let nextCheckpointAt = checkpointCutSeconds;
+  for (let i = 0; i < slices.length; i++) {
+    const s = slices[i];
+    if (s.endTimeS >= nextCheckpointAt - 1e-9 && nextCheckpointAt < totalSeconds) {
+      checkpoints.push({ move: s.endMove, time_s: s.endTimeS, slice: i });
+      do {
+        nextCheckpointAt += checkpointCutSeconds;
+      } while (nextCheckpointAt <= s.endTimeS + 1e-9);
+    }
+  }
+  const last = checkpoints[checkpoints.length - 1];
+  if (last.move !== moves) {
+    checkpoints.push({
+      move: moves, time_s: totalSeconds, slice: slices.length - 1,
+    });
+  }
+  return checkpoints;
+}
+
+/** Build the delta log for a prepared sim: run the sim slice by
+ * slice through the CPU slice engine (§10 oracle), collecting
+ * each slice's delta entries from the manager. The returned grid
+ * IS the pre-pass grid (fully simmed); the slices describe how
+ * to reach any earlier state from it (or any later state from
+ * the initial grid). Deterministic: same job + same config
+ * snapshot -> same slices, same bytes.
+ * `checkpointCutSeconds` is overridable for tests; the default
+ * is the module constant. The slice duration is the pre-pass's
+ * (SLICE_CUT_SECONDS, 30 s) — not overridable: the slices ARE
+ * the pre-pass's slices.
+ *
+ * The build is a steppable state machine (createSeekBuilder /
+ * stepSeekBuilder) so the browser view can yield between slices
+ * and keep the page responsive on big jobs; buildSeekData is the
+ * synchronous driver, buildSeekDataAsync the yielding one. */
+export type SeekBuilder = {
+  prep: PreparedSim;
+  prepass: PrepassResult;
+  manager: SliceManager;
+  slices: SeekSlice[];
+  checkpoints: CheckpointEntry[];
+  nextCheckpointAt: number;
+  move: number;
+  loweredWrites: number;
+  entries: number;
+  t0: number;
+  checkpointCutSeconds: number;
+  /** Cancellation for the server's in-process runs (V4.10 slice
+   * C): checked by stepSeekBuilder between slices. Absent on the
+   * CLI / browser paths. */
+  signal?: AbortSignal | null;
+};
+
+export function createSeekBuilder(
+  prep: PreparedSim,
+  opts: { checkpointCutSeconds?: number; signal?: AbortSignal | null } = {},
+): SeekBuilder {
+  const checkpointCutSeconds = opts.checkpointCutSeconds ?? CHECKPOINT_CUT_SECONDS;
+  if (!(checkpointCutSeconds > 0)) {
+    throw new Error("checkpoint interval must be positive seconds");
+  }
+  const prepass = runPrepass(prep);
+  const manager = createSliceManager(prep, prepass, createCpuSliceEngine());
+  return {
+    prep,
+    prepass,
+    manager,
+    slices: [],
+    checkpoints: [{ move: 0, time_s: 0, slice: -1 }],
+    nextCheckpointAt: checkpointCutSeconds,
+    move: 0,
+    loweredWrites: 0,
+    entries: 0,
+    t0: performance.now(),
+    checkpointCutSeconds,
+    signal: opts.signal ?? null,
+  };
+}
+
+/** Build one slice. Returns true when the build is finished (all
+ * slices simmed) — the caller then reads the result with
+ * finishSeekBuilder. */
+export function stepSeekBuilder(b: SeekBuilder): boolean {
+  throwIfCancelled(b.signal);
+  const { prepass, manager } = b;
+  const totalMoves = b.prep.flat.moves.length;
+  const totalSeconds = b.prep.flat.totalSeconds;
+  if (manager.nextSlice >= prepass.slices.length) return true;
+  const slice = prepass.slices[manager.nextSlice];
+  const outcome = stepSlice(manager);
+  if (!outcome) return true;
+  const entries = manager.deltaEntries[slice.index] ?? emptyPackedEntries();
+  // loweredWrites counts the distinct (column, endpoint) writes
+  // (the entries) in v2 — the per-segment write count is an
+  // oracle-internal stat the slice engine does not surface.
+  b.loweredWrites += entries.cols.length;
+  b.entries += entries.cols.length;
+  b.slices.push({
+    startMove: slice.startMove, endMove: slice.endMove,
+    startTimeS: slice.startTimeS, endTimeS: slice.endTimeS,
+    entries,
+  });
+  // Sparse checkpoints: the first slice end at or past each
+  // multiple of the checkpoint interval (see buildCheckpoints
+  // for the one-per-slice-end rule).
+  if (slice.endTimeS >= b.nextCheckpointAt - 1e-9 && b.nextCheckpointAt < totalSeconds) {
+    b.checkpoints.push({ move: slice.endMove, time_s: slice.endTimeS, slice: slice.index });
+    do {
+      b.nextCheckpointAt += b.checkpointCutSeconds;
+    } while (b.nextCheckpointAt <= slice.endTimeS + 1e-9);
+  }
+  b.move = slice.endMove;
+  if (b.move >= totalMoves) {
+    const last = b.checkpoints[b.checkpoints.length - 1];
+    if (last.move !== totalMoves) {
+      b.checkpoints.push({
+        move: totalMoves, time_s: totalSeconds, slice: prepass.slices.length - 1,
+      });
+    }
+    return true;
+  }
+  return false;
+}
+
+/** Read the finished result out of a builder (after
+ * stepSeekBuilder returns true). */
+export function finishSeekBuilder(b: SeekBuilder): { data: SeekData; stats: BuildSeekStats } {
+  const { prep, manager } = b;
+  // The header describes the grid the sim ran on — the manager's
+  // (prepass) grid, not prep.grid (the stock grid): the prepass
+  // grid can be bigger (Kookabus: prepass 4800×6400 vs stock
+  // 4800×1600), the entries reference its columns, and the tier
+  // table is its tiers — headerBytes(nx, ny) must equal
+  // tierTable.length or the log is unreadable (a parser reads
+  // the tier table by tierTableBytes and misaligns the slices).
+  const g = manager.grid;
+  const data: SeekData = {
+    format: 2,
+    nx: g.nx, ny: g.ny, pitchMm: g.pitchMm, topMm: g.topMm,
+    x0: g.x0, y0: g.y0,
+    sliceCutSeconds: SLICE_CUT_SECONDS,
+    checkpointCutSeconds: b.checkpointCutSeconds,
+    moves: prep.flat.moves.length,
+    totalSeconds: prep.flat.totalSeconds,
+    slices: b.slices,
+    checkpoints: b.checkpoints,
+    tierDigest: tierDigestFor(prep),
+    tierTable: new Uint8Array(manager.grid.tiers),
+    bytes: 0,
+  };
+  data.bytes = serializedSize(data);
+  const stats: BuildSeekStats = {
+    movesSimulated: data.moves,
+    loweredWrites: b.loweredWrites,
+    slices: b.slices.length,
+    entries: b.entries,
+    checkpoints: b.checkpoints.length,
+    bytes: data.bytes,
+    buildMs: performance.now() - b.t0,
+  };
+  return { data, stats };
+}
+
+export function buildSeekData(
+  prep: PreparedSim,
+  opts: { checkpointCutSeconds?: number; signal?: AbortSignal | null } = {},
+): { data: SeekData; stats: BuildSeekStats } {
+  const b = createSeekBuilder(prep, opts);
+  while (!stepSeekBuilder(b)) {
+    // Synchronous: the whole build runs in one call (the CLI path).
+  }
+  return finishSeekBuilder(b);
+}
+
+/** The yielding build (the browser view): one slice per macrotask,
+ * so the page stays responsive on big jobs. `onChunk(done, total)`
+ * is called after each slice for progress. */
+export async function buildSeekDataAsync(
+  prep: PreparedSim,
+  opts: { checkpointCutSeconds?: number; signal?: AbortSignal | null } = {},
+  onChunk?: (doneMoves: number, totalMoves: number) => void,
+): Promise<{ data: SeekData; stats: BuildSeekStats }> {
+  const b = createSeekBuilder(prep, opts);
+  for (;;) {
+    const finished = stepSeekBuilder(b);
+    if (onChunk) onChunk(b.move, b.prep.flat.moves.length);
+    if (finished) break;
+    await new Promise((r) => setTimeout(r, 0));
+  }
+  return finishSeekBuilder(b);
+}
+
+/** Build seek data from a FINISHED slice manager (the GPU path —
+ * simulateGpu): the slices come from the pre-pass + the
+ * manager's per-slice delta entries (gathered on the device,
+ * §6.2), the checkpoints from buildCheckpoints, the tier table
+ * from the manager's grid (the final tiers after bail upgrades).
+ * Throws when the manager has not finished all slices. */
+export function buildSeekDataFromManager(
+  prep: PreparedSim,
+  prepass: PrepassResult,
+  manager: SliceManager,
+  opts: { checkpointCutSeconds?: number } = {},
+): SeekData {
+  if (manager.nextSlice < prepass.slices.length) {
+    throw new Error(
+      `buildSeekDataFromManager: the manager has run ${manager.nextSlice} of ${prepass.slices.length} slices — finish the run first`,
+    );
+  }
+  const checkpointCutSeconds = opts.checkpointCutSeconds ?? CHECKPOINT_CUT_SECONDS;
+  const slices: SeekSlice[] = prepass.slices.map((s, i) => ({
+    startMove: s.startMove, endMove: s.endMove,
+    startTimeS: s.startTimeS, endTimeS: s.endTimeS,
+    entries: manager.deltaEntries[i] ?? emptyPackedEntries(),
+  }));
+  // The header describes the manager's (prepass) grid — see
+  // finishSeekBuilder (the entries reference its columns and
+  // the tier table is its tiers).
+  const g = manager.grid;
+  const data: SeekData = {
+    format: 2,
+    nx: g.nx, ny: g.ny, pitchMm: g.pitchMm, topMm: g.topMm,
+    x0: g.x0, y0: g.y0,
+    sliceCutSeconds: SLICE_CUT_SECONDS,
+    checkpointCutSeconds,
+    moves: prep.flat.moves.length,
+    totalSeconds: prep.flat.totalSeconds,
+    slices,
+    checkpoints: buildCheckpoints(slices, checkpointCutSeconds, prep.flat.totalSeconds, prep.flat.moves.length),
+    tierDigest: tierDigestFor(prep),
+    tierTable: new Uint8Array(manager.grid.tiers),
+    bytes: 0,
+  };
+  data.bytes = serializedSize(data);
+  return data;
+}
+
+/** The checkpoint index for job.json's `sim.checkpoints`. */
+export function checkpointIndex(data: SeekData): CheckpointIndex {
+  return {
+    file: DELTA_FILE,
+    format: DELTA_FORMAT_VERSION,
+    slice_cut_seconds: data.sliceCutSeconds,
+    checkpoint_cut_seconds: data.checkpointCutSeconds,
+    slices: data.slices.length,
+    bytes: data.bytes,
+    moves: data.moves,
+    tier_digest: data.tierDigest,
+    final_tiers: tierSummaryFromTable(data.tierTable),
+    checkpoints: data.checkpoints.map((c) => ({ ...c })),
+  };
+}
+
+// ---------------------------------------------------------------- binary format
+//
+// Layout (little-endian throughout):
+//   0   8  magic "MLDXFDL2"
+//   8   4  u32 format (= 2)
+//   12  4  u32 nx
+//   16  4  u32 ny
+//   20  4  f32 pitchMm
+//   24  4  f32 topMm
+//   28  4  f32 x0
+//   32  4  f32 y0
+//   36  4  f32 sliceCutSeconds
+//   40  4  f32 checkpointCutSeconds
+//   44  4  u32 moves
+//   48  4  u32 sliceCount
+//   52  4  u32 checkpointCount
+//   56  8  u64 tierDigest (FNV-1a 64-bit, §6.4)
+//   64  tier table: 1 byte per chunk (chunksX * chunksY bytes,
+//       row-major chunk order, the final tiers §6.4)
+//   then per slice: u32 startMove, u32 endMove, f32 startTimeS,
+//       f32 endTimeS, u32 entryCount, then entryCount x
+//       (u32 col, u32 endpoint, f32 old, f32 new) — 16 bytes each
+//   then per checkpoint: u32 move, f32 time_s, i32 slice
+
+const FIXED_HEADER_BYTES = 64;
+const SLICE_HEADER_BYTES = 20;
+const ENTRY_BYTES = 16;
+const CHECKPOINT_BYTES = 12;
+
+/** Tier-table bytes for a grid (1 byte per chunk). */
+export function tierTableBytes(nx: number, ny: number): number {
+  return Math.ceil(nx / CHUNK_COLS) * Math.ceil(ny / CHUNK_COLS);
+}
+
+/** The header bytes (fixed header + tier digest + tier table). */
+export function headerBytes(nx: number, ny: number): number {
+  return FIXED_HEADER_BYTES + tierTableBytes(nx, ny);
+}
+
+/** Serialized byte size of a seek data set (no allocation). */
+export function serializedSize(data: SeekData): number {
+  let n = headerBytes(data.nx, data.ny) + data.checkpoints.length * CHECKPOINT_BYTES;
+  for (const s of data.slices) {
+    n += SLICE_HEADER_BYTES + s.entries.cols.length * ENTRY_BYTES;
+  }
+  return n;
+}
+
+/** Write the 64-byte fixed header into a Uint8Array (the §6
+ * binary format's first 64 bytes). Shared by serializeSeekData
+ * and the streaming writer, so the format lives in one place. */
+function writeFixedHeader(
+  out: Uint8Array,
+  fields: {
+    nx: number; ny: number; pitchMm: number; topMm: number; x0: number; y0: number;
+    sliceCutSeconds: number; checkpointCutSeconds: number; moves: number;
+    sliceCount: number; checkpointCount: number; tierDigest: string;
+  },
+): void {
+  const dv = new DataView(out.buffer, out.byteOffset, out.byteLength);
+  const enc = new TextEncoder();
+  out.set(enc.encode(DELTA_MAGIC), 0);
+  dv.setUint32(8, DELTA_FORMAT_VERSION, true);
+  dv.setUint32(12, fields.nx, true);
+  dv.setUint32(16, fields.ny, true);
+  dv.setFloat32(20, fields.pitchMm, true);
+  dv.setFloat32(24, fields.topMm, true);
+  dv.setFloat32(28, fields.x0, true);
+  dv.setFloat32(32, fields.y0, true);
+  dv.setFloat32(36, fields.sliceCutSeconds, true);
+  dv.setFloat32(40, fields.checkpointCutSeconds, true);
+  dv.setUint32(44, fields.moves, true);
+  dv.setUint32(48, fields.sliceCount, true);
+  dv.setUint32(52, fields.checkpointCount, true);
+  dv.setBigUint64(56, BigInt(`0x${fields.tierDigest}`), true);
+}
+
+/** Serialize seek data to the binary format. Deterministic. */
+export function serializeSeekData(data: SeekData): Uint8Array {
+  const out = new Uint8Array(data.bytes);
+  writeFixedHeader(out, {
+    nx: data.nx, ny: data.ny, pitchMm: data.pitchMm, topMm: data.topMm,
+    x0: data.x0, y0: data.y0, sliceCutSeconds: data.sliceCutSeconds,
+    checkpointCutSeconds: data.checkpointCutSeconds, moves: data.moves,
+    sliceCount: data.slices.length, checkpointCount: data.checkpoints.length,
+    tierDigest: data.tierDigest,
+  });
+  out.set(data.tierTable, FIXED_HEADER_BYTES);
+  const dv = new DataView(out.buffer);
+  let off = headerBytes(data.nx, data.ny);
+  for (const s of data.slices) {
+    dv.setUint32(off, s.startMove, true);
+    dv.setUint32(off + 4, s.endMove, true);
+    dv.setFloat32(off + 8, s.startTimeS, true);
+    dv.setFloat32(off + 12, s.endTimeS, true);
+    dv.setUint32(off + 16, s.entries.cols.length, true);
+    off += SLICE_HEADER_BYTES;
+    for (let k = 0; k < s.entries.cols.length; k++) {
+      dv.setUint32(off, s.entries.cols[k], true);
+      dv.setUint32(off + 4, s.entries.endpoints[k], true);
+      dv.setFloat32(off + 8, s.entries.olds[k], true);
+      dv.setFloat32(off + 12, s.entries.news[k], true);
+      off += ENTRY_BYTES;
+    }
+  }
+  for (const cp of data.checkpoints) {
+    dv.setUint32(off, cp.move, true);
+    dv.setFloat32(off + 4, cp.time_s, true);
+    dv.setInt32(off + 8, cp.slice, true);
+    off += CHECKPOINT_BYTES;
+  }
+  if (off !== out.length) {
+    throw new Error(`serializeSeekData: wrote ${off} bytes, expected ${out.length}`);
+  }
+  return out;
+}
+
+/** Parse the binary format. Throws on a bad magic, an unknown
+ * format, a truncated file, a bad tier table, or slices whose
+ * moves do not tile [0, moves) in order — a corrupt log is
+ * refused, never applied. A v1 log (magic MLDXFDL1) is refused
+ * with a clear "not supported — rebuild the log" error: v1 logs
+ * are not carried forward (Slice 6). */
+export function parseSeekData(bytes: Uint8Array): SeekData {
+  if (bytes.length < FIXED_HEADER_BYTES) {
+    throw new Error(`delta log is ${bytes.length} bytes, shorter than the ${FIXED_HEADER_BYTES}-byte fixed header`);
+  }
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const magic = new TextDecoder().decode(bytes.slice(0, 8));
+  if (magic === "MLDXFDL1") {
+    throw new Error(
+      "delta log is format v1 (magic MLDXFDL1) — v1 logs are not supported, rebuild the log (`mldxf sim --verify`)",
+    );
+  }
+  if (magic !== DELTA_MAGIC) {
+    throw new Error(`delta log has bad magic ${JSON.stringify(magic)}, expected ${JSON.stringify(DELTA_MAGIC)}`);
+  }
+  const format = dv.getUint32(8, true);
+  if (format !== DELTA_FORMAT_VERSION) {
+    throw new Error(`delta log format ${format} is not supported (this build reads ${DELTA_FORMAT_VERSION})`);
+  }
+  const nx = dv.getUint32(12, true);
+  const ny = dv.getUint32(16, true);
+  const pitchMm = dv.getFloat32(20, true);
+  const topMm = dv.getFloat32(24, true);
+  const x0 = dv.getFloat32(28, true);
+  const y0 = dv.getFloat32(32, true);
+  const sliceCutSeconds = dv.getFloat32(36, true);
+  const checkpointCutSeconds = dv.getFloat32(40, true);
+  const moves = dv.getUint32(44, true);
+  const sliceCount = dv.getUint32(48, true);
+  const checkpointCount = dv.getUint32(52, true);
+  const tierDigest = dv.getBigUint64(56, true).toString(16).padStart(16, "0");
+  if (nx <= 0 || ny <= 0 || !(pitchMm > 0) || !(topMm > 0)) {
+    throw new Error(`delta log has impossible grid dims (nx=${nx} ny=${ny} pitch=${pitchMm} top=${topMm})`);
+  }
+  const tableBytes = tierTableBytes(nx, ny);
+  if (FIXED_HEADER_BYTES + tableBytes > bytes.length) {
+    throw new Error("delta log is truncated inside its tier table");
+  }
+  const tierTable = new Uint8Array(bytes.slice(FIXED_HEADER_BYTES, FIXED_HEADER_BYTES + tableBytes));
+  for (let k = 0; k < tierTable.length; k++) {
+    if (tierTable[k] > 8) {
+      throw new Error(`delta log tier table chunk ${k} has tier ${tierTable[k]} (max 8)`);
+    }
+  }
+  let off = headerBytes(nx, ny);
+  const slices: SeekSlice[] = [];
+  let expectMove = 0;
+  for (let si = 0; si < sliceCount; si++) {
+    if (off + SLICE_HEADER_BYTES > bytes.length) {
+      throw new Error(`delta log is truncated inside slice ${si}'s header`);
+    }
+    const startMove = dv.getUint32(off, true);
+    const endMove = dv.getUint32(off + 4, true);
+    const startTimeS = dv.getFloat32(off + 8, true);
+    const endTimeS = dv.getFloat32(off + 12, true);
+    const entryCount = dv.getUint32(off + 16, true);
+    off += SLICE_HEADER_BYTES;
+    if (startMove !== expectMove || endMove <= startMove || endMove > moves) {
+      throw new Error(`delta log slice ${si} has moves [${startMove}, ${endMove}) — expected a slice starting at ${expectMove}`);
+    }
+    if (off + entryCount * ENTRY_BYTES > bytes.length) {
+      throw new Error(`delta log is truncated inside slice ${si}'s entries`);
+    }
+    const entries: PackedDeltaEntries = {
+      cols: new Uint32Array(entryCount),
+      endpoints: new Uint32Array(entryCount),
+      olds: new Float32Array(entryCount),
+      news: new Float32Array(entryCount),
+    };
+    for (let k = 0; k < entryCount; k++) {
+      const col = dv.getUint32(off, true);
+      const endpoint = dv.getUint32(off + 4, true);
+      const old = dv.getFloat32(off + 8, true);
+      const nw = dv.getFloat32(off + 12, true);
+      if (col >= nx * ny) {
+        throw new Error(`delta log slice ${si} entry ${k} names column ${col} outside the ${nx * ny}-column grid`);
+      }
+      if (endpoint > 15) {
+        throw new Error(`delta log slice ${si} entry ${k} has endpoint ${endpoint} (max 15)`);
+      }
+      entries.cols[k] = col;
+      entries.endpoints[k] = endpoint;
+      entries.olds[k] = old;
+      entries.news[k] = nw;
+      off += ENTRY_BYTES;
+    }
+    slices.push({ startMove, endMove, startTimeS, endTimeS, entries });
+    expectMove = endMove;
+  }
+  if (expectMove !== moves) {
+    throw new Error(`delta log slices end at move ${expectMove}, expected ${moves}`);
+  }
+  if (off + checkpointCount * CHECKPOINT_BYTES > bytes.length) {
+    throw new Error("delta log is truncated inside its checkpoint list");
+  }
+  const checkpoints: CheckpointEntry[] = [];
+  for (let i = 0; i < checkpointCount; i++) {
+    checkpoints.push({
+      move: dv.getUint32(off, true),
+      time_s: dv.getFloat32(off + 4, true),
+      slice: dv.getInt32(off + 8, true),
+    });
+    off += CHECKPOINT_BYTES;
+  }
+  if (off !== bytes.length) {
+    throw new Error(`delta log has ${bytes.length - off} trailing bytes after its checkpoint list`);
+  }
+  const totalSeconds = checkpoints.length ? checkpoints[checkpoints.length - 1].time_s : 0;
+  return {
+    format: 2, nx, ny, pitchMm, topMm, x0, y0,
+    sliceCutSeconds, checkpointCutSeconds,
+    moves, totalSeconds, slices, checkpoints,
+    tierDigest, tierTable,
+    bytes: bytes.length,
+  };
+}
+
+// ---------------------------------------------------------------- seek engine
+
+export type SeekState = {
+  /** Moves [0, move) are applied to the grid. */
+  move: number;
+};
+
+export function createSeekState(): SeekState {
+  return { move: 0 };
+}
+
+export type SeekReport = {
+  targetMove: number;
+  fromMove: number;
+  /** Moves re-simulated (at most one slice's worth, both ways). */
+  resimulatedMoves: number;
+  /** Whole slices applied forward (new values). */
+  appliedSlices: number;
+  /** Whole slices reverted backward (old values). */
+  revertedSlices: number;
+  seekMs: number;
+};
+
+/** The slice containing move `m`: the slice with
+ * startMove <= m < endMove. move == moves returns slices.length
+ * (past the last slice); move == 0 returns 0 when slices exist. */
+export function sliceForMove(data: SeekData, m: number): number {
+  const slices = data.slices;
+  if (!slices.length) return 0;
+  if (m >= data.moves) return slices.length;
+  let lo = 0, hi = slices.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const s = slices[mid];
+    if (m < s.startMove) hi = mid - 1;
+    else if (m >= s.endMove) lo = mid + 1;
+    else return mid;
+  }
+  return Math.max(0, Math.min(slices.length - 1, lo));
+}
+
+/** Apply one slice's entries with a value array (news for forward,
+ * olds for revert): the fast path (§6.5, V4.12 seek fix). Entries
+ * within a slice arrive grouped by chunk (the recorder emits them
+ * tile-major — 2–62 chunk runs per Kookabus slice, ~30k entries
+ * per run), and 93.6% of consecutive columns differ by ≤256, so
+ * the (column → row, col) resolution is tracked incrementally
+ * instead of divided per entry: the previous column's (i, j) is
+ * advanced by the delta, with a division only on the first entry
+ * or a delta of ≥ nx (a tile jump — 0.4% of steps). The chunk's
+ * planes are resolved once per chunk run. Semantics are identical
+ * to the setGridEndpointValue loop (same stores, same throws) —
+ * the seek-equivalence tests pin that, and the fast path is correct
+ * for ANY entry order (a large delta just takes the division
+ * fallback); the grouping only sets the speed. */
+function applyEntriesFast(grid: SimGrid, e: PackedDeltaEntries, values: Float32Array): void {
+  const cols = e.cols;
+  const endpoints = e.endpoints;
+  const n = cols.length;
+  const nx = grid.nx;
+  const chunks = grid.chunks;
+  const chunksX = grid.chunksX;
+  const tiers = grid.tiers;
+  let cx = -1;
+  let cy = -1;
+  let chunkTier = 0;
+  let planes: Float32Array[] = [];
+  let prevCol = -1;
+  let i = 0;
+  let j = 0;
+  for (let k = 0; k < n; k++) {
+    const col = cols[k];
+    const d = col - prevCol;
+    if (prevCol < 0 || d >= nx || d <= -nx) {
+      i = col % nx;
+      j = (col / nx) | 0;
+    } else {
+      i += d;
+      if (i >= nx) {
+        i -= nx;
+        j += 1;
+      } else if (i < 0) {
+        i += nx;
+        j -= 1;
+      }
+    }
+    prevCol = col;
+    const ccx = i >> 8;
+    const ccy = j >> 8;
+    if (ccx !== cx || ccy !== cy) {
+      cx = ccx;
+      cy = ccy;
+      const idx = cy * chunksX + cx;
+      let chunk = chunks[idx];
+      if (!chunk) {
+        chunk = allocateChunk(grid, cx, cy, tiers[idx] as ChunkTier);
+      }
+      chunkTier = chunk.tier;
+      planes = chunk.planes;
+    }
+    const endpoint = endpoints[k];
+    const value = values[k];
+    const localCol = ((j - (cy << 8)) << 8) + (i - (cx << 8));
+    if (chunkTier === 0) {
+      if (endpoint === 0) {
+        if (value !== 0) {
+          throw new Error(`setGridEndpointValue: Tier 0 chunk ${cy * chunksX + cx} lo0 is pinned at 0, cannot set ${value}`);
+        }
+        continue;
+      }
+      if (endpoint === 1) {
+        planes[0][localCol] = value;
+        continue;
+      }
+      throw new Error(`setGridEndpointValue: Tier 0 chunk ${cy * chunksX + cx} has no endpoint ${endpoint}`);
+    }
+    const plane = planes[endpoint];
+    if (!plane) {
+      throw new Error(`setGridEndpointValue: chunk ${cy * chunksX + cx} (tier ${chunkTier}) has no endpoint ${endpoint}`);
+    }
+    plane[localCol] = value;
+  }
+}
+
+/** Apply one slice forward: every recorded (column, endpoint)
+ * takes its post-slice value. Exact — the values are the Float32
+ * values the sim wrote. The grid's tiers ARE the log's final
+ * tier table (§6.4), so setGridEndpointValue allocates an
+ * unallocated chunk at its final tier. */
+export function applySliceForward(grid: SimGrid, slice: SeekSlice): void {
+  applyEntriesFast(grid, slice.entries, slice.entries.news);
+}
+
+/** Revert one slice: every recorded (column, endpoint) takes its
+ * pre-slice value. Exact, for the same reason. */
+export function revertSlice(grid: SimGrid, slice: SeekSlice): void {
+  applyEntriesFast(grid, slice.entries, slice.entries.olds);
+}
+
+/** The CPU re-simulator for seekTo: the interval oracle's range
+ * driver, in cut order. */
+function resimCpu(grid: SimGrid, prep: PreparedSim, startMove: number, endMove: number): void {
+  simulateRangeIntervals(grid, prep.flat, prep.tools, startMove, endMove);
+}
+
+/** Seek the grid (mutated in place) from `state.move` to
+ * `targetMove`. The grid must currently hold the stock after
+ * `state.move` moves — the caller owns that invariant (a fresh
+ * grid starts at move 0, the initial stock; a materialised grid
+ * starts at its checkpoint's move). Returns what the seek did,
+ * for diagnostics and latency measurement. At most one slice is
+ * ever re-simulated; every other move crossed is a memory write
+ * through the delta log. */
+export function seekTo(
+  data: SeekData,
+  prep: PreparedSim,
+  grid: SimGrid,
+  state: SeekState,
+  targetMove: number,
+): SeekReport {
+  const t0 = performance.now();
+  const target = Math.max(0, Math.min(data.moves, Math.floor(targetMove)));
+  const from = state.move;
+  const rep: SeekReport = {
+    targetMove: target, fromMove: from,
+    resimulatedMoves: 0, appliedSlices: 0, revertedSlices: 0, seekMs: 0,
+  };
+  if (target === from) {
+    rep.seekMs = performance.now() - t0;
+    return rep;
+  }
+  if (target > from) {
+    // Forward: re-simulate to the end of the current slice, then
+    // apply whole slices, then re-simulate within the target slice.
+    // When `from` sits exactly on a slice boundary and the whole
+    // current slice is crossed, apply the slice's log entries
+    // instead of re-simulating it — exact, and it avoids the
+    // re-simulator's allocation + wall (V4.12 seek fix: the full
+    // jump from move 0 used to re-simulate slice 0's 141 moves).
+    let cur = from;
+    const curSlice = sliceForMove(data, cur);
+    if (curSlice < data.slices.length) {
+      const s = data.slices[curSlice];
+      const end = Math.min(s.endMove, target);
+      if (end > cur) {
+        if (cur === s.startMove && end === s.endMove) {
+          applySliceForward(grid, s);
+          rep.appliedSlices++;
+        } else {
+          rep.resimulatedMoves += end - cur;
+          resimCpu(grid, prep, cur, end);
+        }
+        cur = end;
+      }
+    }
+    while (cur < target) {
+      const next = sliceForMove(data, cur);
+      if (next >= data.slices.length) break;
+      const s = data.slices[next];
+      if (s.endMove <= target) {
+        applySliceForward(grid, s);
+        rep.appliedSlices++;
+        cur = s.endMove;
+      } else {
+        rep.resimulatedMoves += target - cur;
+        resimCpu(grid, prep, cur, target);
+        cur = target;
+      }
+    }
+    state.move = cur;
+  } else {
+    // Backward: revert whole slices until the slice containing
+    // the target, then re-simulate forward within that slice.
+    let cur = from;
+    while (cur > target) {
+      const k = sliceForMove(data, cur - 1);
+      const s = data.slices[k];
+      revertSlice(grid, s);
+      rep.revertedSlices++;
+      cur = s.startMove;
+    }
+    if (cur < target) {
+      rep.resimulatedMoves += target - cur;
+      resimCpu(grid, prep, cur, target);
+      cur = target;
+    }
+    state.move = cur;
+  }
+  rep.seekMs = performance.now() - t0;
+  return rep;
+}
+
+/** Seek the grid asynchronously, with a caller-provided
+ * re-simulator for the at-most-one-slice re-simulation
+ * (the GPU path: an engine method that uploads the slice's
+ * chunks' planes, dispatches the slice's tiles, and reads back
+ * — the layouts agree since both grids are at the final tiers,
+ * and no bail is expected since the chunk is already at its
+ * final tier). Without a resimulator, the CPU oracle re-sims
+ * (the same path as seekTo). */
+export async function seekToAsync(
+  data: SeekData,
+  prep: PreparedSim,
+  grid: SimGrid,
+  state: SeekState,
+  targetMove: number,
+  resim?: (grid: SimGrid, startMove: number, endMove: number) => Promise<void>,
+): Promise<SeekReport> {
+  const t0 = performance.now();
+  const target = Math.max(0, Math.min(data.moves, Math.floor(targetMove)));
+  const from = state.move;
+  const rep: SeekReport = {
+    targetMove: target, fromMove: from,
+    resimulatedMoves: 0, appliedSlices: 0, revertedSlices: 0, seekMs: 0,
+  };
+  const resimulate = async (start: number, end: number): Promise<void> => {
+    if (resim) {
+      await resim(grid, start, end);
+    } else {
+      resimCpu(grid, prep, start, end);
+    }
+  };
+  if (target === from) {
+    rep.seekMs = performance.now() - t0;
+    return rep;
+  }
+  if (target > from) {
+    let cur = from;
+    const curSlice = sliceForMove(data, cur);
+    if (curSlice < data.slices.length) {
+      const s = data.slices[curSlice];
+      const end = Math.min(s.endMove, target);
+      if (end > cur) {
+        if (cur === s.startMove && end === s.endMove) {
+          // Slice boundary + whole slice crossed: apply the log
+          // instead of re-simulating (same rule as seekTo).
+          applySliceForward(grid, s);
+          rep.appliedSlices++;
+        } else {
+          rep.resimulatedMoves += end - cur;
+          await resimulate(cur, end);
+        }
+        cur = end;
+      }
+    }
+    while (cur < target) {
+      const next = sliceForMove(data, cur);
+      if (next >= data.slices.length) break;
+      const s = data.slices[next];
+      if (s.endMove <= target) {
+        applySliceForward(grid, s);
+        rep.appliedSlices++;
+        cur = s.endMove;
+      } else {
+        rep.resimulatedMoves += target - cur;
+        await resimulate(cur, target);
+        cur = target;
+      }
+    }
+    state.move = cur;
+  } else {
+    let cur = from;
+    while (cur > target) {
+      const k = sliceForMove(data, cur - 1);
+      const s = data.slices[k];
+      revertSlice(grid, s);
+      rep.revertedSlices++;
+      cur = s.startMove;
+    }
+    if (cur < target) {
+      rep.resimulatedMoves += target - cur;
+      await resimulate(cur, target);
+      cur = target;
+    }
+    state.move = cur;
+  }
+  rep.seekMs = performance.now() - t0;
+  return rep;
+}
+
+/** Seek to a cut time (seconds): the first move whose start time
+ * is at or past the time. Clamped to [0, moves]. */
+export function moveAtTime(data: SeekData, prep: PreparedSim, timeS: number): number {
+  const t = Math.max(0, timeS);
+  const times = prep.flat.timeAtMoveStart;
+  if (t >= prep.flat.totalSeconds) return data.moves;
+  let lo = 0, hi = data.moves;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (times[mid] < t) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+// ---------------------------------------------------------------- LRU cache
+
+/** A bounded LRU of materialised grids, keyed by checkpoint move
+ * (§6.5): the grid at a checkpoint is expensive to rebuild
+ * (apply the log from the initial stock), so the caller caches
+ * a few and reuses them. The cache holds the snapshots; the
+ * caller mutates only CLONES (materializeGrid clones on return),
+ * so a snapshot never goes stale. */
+export type SeekCache = {
+  maxGrids: number;
+  grids: Map<number, SimGrid>;
+};
+
+export function createSeekCache(maxGrids = 4): SeekCache {
+  if (!(maxGrids >= 1)) {
+    throw new Error("seek cache must hold at least 1 grid");
+  }
+  return { maxGrids, grids: new Map() };
+}
+
+/** The nearest checkpoint at or before a move (binary search —
+ * the checkpoint list is sorted by move; the first checkpoint is
+ * always move 0, so there is always one). */
+export function checkpointAtOrBefore(data: SeekData, move: number): CheckpointEntry {
+  const cps = data.checkpoints;
+  let lo = 0, hi = cps.length - 1, best = 0;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (cps[mid].move <= move) {
+      best = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return cps[best];
+}
+
+/** Materialise the grid at a checkpoint move (the checkpoint's
+ * slice is applied from the initial stock — slices [0, slice]
+ * inclusive). Returns a CLONE the caller may mutate; the cache
+ * keeps its own snapshot. A cache hit returns a clone of the
+ * snapshot; a miss builds the grid, stores a clone in the cache
+ * (evicting the least-recently-used snapshot past maxGrids), and
+ * returns a clone of the built grid. */
+export function materializeGrid(
+  data: SeekData,
+  prep: PreparedSim,
+  cache: SeekCache,
+  checkpointMove: number,
+): SimGrid {
+  const hit = cache.grids.get(checkpointMove);
+  if (hit) {
+    // Refresh the LRU order (a hit counts as use).
+    cache.grids.delete(checkpointMove);
+    cache.grids.set(checkpointMove, hit);
+    return cloneSimGrid(hit);
+  }
+  const cp = data.checkpoints.find((c) => c.move === checkpointMove);
+  if (!cp) {
+    throw new Error(`materializeGrid: move ${checkpointMove} is not a checkpoint (checkpoints: ${data.checkpoints.map((c) => c.move).join(", ")})`);
+  }
+  const grid = createSimGrid(prep.stock, data.pitchMm, data.nx, data.ny);
+  grid.tiers.set(data.tierTable);
+  for (let i = 0; i <= cp.slice; i++) {
+    applySliceForward(grid, data.slices[i]);
+  }
+  cache.grids.set(checkpointMove, cloneSimGrid(grid));
+  while (cache.grids.size > cache.maxGrids) {
+    const oldest = cache.grids.keys().next().value;
+    if (oldest === undefined) break;
+    cache.grids.delete(oldest);
+  }
+  return grid;
+}
+
+/** Seek to a target move from the nearest checkpoint at or
+ * before it (§6.5): materialise the checkpoint grid (from the
+ * LRU cache), then step with seekTo. Returns the grid (a fresh
+ * clone — the caller owns it), the seek state at the target, and
+ * the report. The re-simulation bound is still one slice: the
+ * checkpoint sits on a slice boundary, so the step from the
+ * checkpoint re-sims only within the target slice. */
+export function seekToFromCheckpoint(
+  data: SeekData,
+  prep: PreparedSim,
+  cache: SeekCache,
+  targetMove: number,
+): { grid: SimGrid; state: SeekState; report: SeekReport } {
+  const cp = checkpointAtOrBefore(data, targetMove);
+  const grid = materializeGrid(data, prep, cache, cp.move);
+  const state: SeekState = { move: cp.move };
+  const report = seekTo(data, prep, grid, state, targetMove);
+  return { grid, state, report };
+}
+
+/** The async version of seekToFromCheckpoint (the GPU path):
+ * the step's re-simulation uses the caller's resimulator. */
+export async function seekToFromCheckpointAsync(
+  data: SeekData,
+  prep: PreparedSim,
+  cache: SeekCache,
+  targetMove: number,
+  resim?: (grid: SimGrid, startMove: number, endMove: number) => Promise<void>,
+): Promise<{ grid: SimGrid; state: SeekState; report: SeekReport }> {
+  const cp = checkpointAtOrBefore(data, targetMove);
+  const grid = materializeGrid(data, prep, cache, cp.move);
+  const state: SeekState = { move: cp.move };
+  const report = await seekToAsync(data, prep, grid, state, targetMove, resim);
+  return { grid, state, report };
+}
+
+// ---------------------------------------------------------------- stock stats
+
+export type StockStats = {
+  /** Columns lowered below the stock top at least once. */
+  columnsLowered: number;
+  minHeightMm: number;
+  maxHeightMm: number;
+  /** Material removed, mm^3 (sum of (top - live material) * pitch^2). */
+  volumeRemovedMm3: number;
+  /** Fraction of the stock volume removed. */
+  volumeFraction: number;
+};
+
+/** Stock state at the current seek position: a full-grid scan,
+ * per chunk (the interval grid's live material per column is the
+ * sum of its live interval lengths — a Tier 0 column holds
+ * [0, hi0], a Tier 1 column [0, hi0] ∪ [lo1, topMm], a Tier 2+
+ * column its slots' intervals; an unallocated chunk is solid
+ * stock). The top per column is the highest live interval's hi.
+ * (The scan is O(columns) — ~50-200 ms on the reference jobs —
+ * so the CLI reports it once per seek, and the view does not call
+ * it per frame.) */
+export function stockStats(grid: SimGrid): StockStats {
+  // Compare against the f32-rounded top: the grid stores
+  // Float32(topMm), and a column reverted to its pre-slice value
+  // reads Float32(topMm) — which is a hair BELOW the f64 topMm
+  // (21.8 as f32 is 21.79999924), so a bare `h < topMm` counts
+  // every untouched column as lowered. The sim writes f32 values,
+  // so f32(topMm) is the exact "untouched" height.
+  const top = Math.fround(grid.topMm);
+  let lowered = 0;
+  let min = Infinity, max = -Infinity;
+  let removed = 0;
+  for (let cy = 0; cy < grid.chunksY; cy++) {
+    for (let cx = 0; cx < grid.chunksX; cx++) {
+      const iv = readChunkIntervals(grid, cx, cy);
+      const { planes, depth, tier } = iv;
+      for (let lj = 0; lj < CHUNK_COLS; lj++) {
+        const j = cy * CHUNK_COLS + lj;
+        if (j >= grid.ny) break;
+        for (let li = 0; li < CHUNK_COLS; li++) {
+          const i = cx * CHUNK_COLS + li;
+          if (i >= grid.nx) break;
+          const lc = lj * CHUNK_COLS + li;
+          let colTop: number;
+          let present: number;
+          if (!iv.allocated) {
+            colTop = top;
+            present = top;
+          } else if (tier === 0) {
+            colTop = planes[0][lc];
+            present = colTop;
+          } else {
+            // The top is the highest live slot's hi; the live
+            // material is the sum of the live intervals' lengths
+            // (empty slots — lo > hi — contribute nothing).
+            colTop = 0;
+            present = 0;
+            let foundTop = false;
+            for (let s = depth - 1; s >= 0; s--) {
+              const lo = planes[2 * s][lc];
+              const hi = planes[2 * s + 1][lc];
+              if (lo <= hi) {
+                if (!foundTop) {
+                  colTop = hi;
+                  foundTop = true;
+                }
+                present += hi - lo;
+              }
+            }
+          }
+          if (colTop < top) lowered++;
+          if (colTop < min) min = colTop;
+          if (colTop > max) max = colTop;
+          removed += top - present;
+        }
+      }
+    }
+  }
+  const cellArea = grid.pitchMm * grid.pitchMm;
+  const volumeRemoved = removed * cellArea;
+  const stockVolume = grid.nx * grid.ny * cellArea * top;
+  return {
+    columnsLowered: lowered,
+    minHeightMm: min,
+    maxHeightMm: max,
+    volumeRemovedMm3: volumeRemoved,
+    volumeFraction: stockVolume > 0 ? volumeRemoved / stockVolume : 0,
+  };
+}
+
+/** One endpoint value at a chunk's local column, with the
+ * solid-stock / empty-slot reading for endpoints the chunk does
+ * not store (an unallocated chunk reads as solid stock: slot 0
+ * is [0, topMm], higher slots empty; an endpoint past an
+ * allocated chunk's planes reads the empty convention) — the
+ * same rule as gridEndpointValue, inlined per chunk so the
+ * comparison does not redo the chunk lookup per endpoint. */
+function chunkEndpointValue(
+  grid: SimGrid, chunk: ChunkPlanes | null, endpoint: number, localCol: number,
+): number {
+  if (!chunk) {
+    if (endpoint === 0) return 0;
+    if (endpoint === 1) return grid.topMm;
+    return endpoint % 2 === 0 ? grid.topMm : 0;
+  }
+  if (chunk.tier === 0) {
+    if (endpoint === 0) return 0;
+    if (endpoint === 1) return chunk.planes[0][localCol];
+    return endpoint % 2 === 0 ? grid.topMm : 0;
+  }
+  const p = chunk.planes[endpoint];
+  if (p) return p[localCol];
+  return endpoint % 2 === 0 ? grid.topMm : 0;
+}
+
+/** Exact grid equality (Float32 values element-wise): a seeked
+ * grid must equal a fresh sim to the same move bit-for-bit. The
+ * TIERS are not compared: a seek grid allocates at the log's
+ * final tier table while a fresh sim allocates lazily, so a
+ * chunk can sit at different tiers in the two grids and still
+ * hold the same values (the extra planes are empty). What must
+ * match is every ENDPOINT value — compared with the solid-stock
+ * / empty-slot reading for endpoints a chunk does not store.
+ * Endpoints past both chunks' stored planes read the empty
+ * convention in both, so the comparison stops at the max stored
+ * endpoint count.
+ *
+ * The HEADER SCALARS (pitchMm, topMm, x0, y0) are compared with
+ * a 1e-9 tolerance, not exactly: the §6 log header stores them
+ * as f32, so a grid built from a log carries 0.05000000074505806
+ * where the sim grid holds f64 0.05, and a strict comparison
+ * fails with no endpoint differing (the Kookabus integrity
+ * replay failed exactly this way once the DS fix removed the
+ * genuine endpoint difference). Same tolerance as
+ * verifySimIntegrity's grid check (sim_verify_kernel.ts:689).
+ * The endpoint values stay an EXACT comparison — a ULP
+ * difference there is a real disagreement. */
+export function gridsEqual(a: SimGrid, b: SimGrid): boolean {
+  if (
+    a.nx !== b.nx || a.ny !== b.ny ||
+    Math.abs(a.pitchMm - b.pitchMm) > 1e-9 ||
+    Math.abs(a.topMm - b.topMm) > 1e-9 ||
+    Math.abs(a.x0 - b.x0) > 1e-9 ||
+    Math.abs(a.y0 - b.y0) > 1e-9
+  ) return false;
+  if (a.chunks.length !== b.chunks.length) return false;
+  for (let idx = 0; idx < a.chunks.length; idx++) {
+    const ca = a.chunks[idx];
+    const cb = b.chunks[idx];
+    if (!ca && !cb) continue;
+    // The endpoint count: an allocated chunk stores
+    // max(2, planes) endpoints (Tier 0 stores only hi0 but
+    // endpoint 0 is the pinned bottom); an unallocated chunk
+    // stores none, but its endpoints 0/1 are the solid-stock
+    // values the other side must match.
+    const epA = ca ? Math.max(2, ca.planes.length) : 2;
+    const epB = cb ? Math.max(2, cb.planes.length) : 2;
+    const maxEp = Math.max(epA, epB);
+    for (let e = 0; e < maxEp; e++) {
+      for (let lc = 0; lc < CHUNK_COLUMNS; lc++) {
+        if (chunkEndpointValue(a, ca, e, lc) !== chunkEndpointValue(b, cb, e, lc)) return false;
+      }
+    }
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------- file helpers (CLI only)
+
+export async function writeDeltaLog(jobDir: string, data: SeekData): Promise<string> {
+  const { mkdir, writeFile } = await import("node:fs/promises");
+  const { join } = await import("node:path");
+  const dir = join(jobDir, "sim");
+  await mkdir(dir, { recursive: true });
+  const bytes = serializeSeekData(data);
+  await writeFile(join(dir, "delta.bin"), bytes);
+  return join(dir, "delta.bin");
+}
+
+/** The header fields the streaming writer needs up front (the
+ * checkpoint count + the final tier table are known only at
+ * finish, so they are patched then). */
+export type DeltaLogHeader = {
+  nx: number; ny: number; pitchMm: number; topMm: number; x0: number; y0: number;
+  sliceCutSeconds: number; checkpointCutSeconds: number; moves: number;
+  sliceCount: number; tierDigest: string;
+};
+
+/** A streaming delta-log writer: slices are written to disk as
+ * they complete (per-slice flush), so a build never holds the
+ * packed log + the serialized bytes at once. The header + tier
+ * table are patched at finish (the final tiers + the checkpoint
+ * count are known only then). The file layout is the §6 binary
+ * format: fixed header (64 B) + tier table + per-slice records
+ * + checkpoints — byte-identical to serializeSeekData's output. */
+export class StreamingDeltaWriter {
+  private offset: number;
+  private constructor(
+    private fh: FileHandle,
+    private header: DeltaLogHeader,
+    private tableBytes: number,
+  ) {
+    this.offset = FIXED_HEADER_BYTES + tableBytes;
+  }
+
+  /** Open the file and reserve the header + tier table (zeros —
+   * patched at finish). Creates the parent dir. */
+  static async open(filePath: string, header: DeltaLogHeader): Promise<StreamingDeltaWriter> {
+    const { open, mkdir } = await import("node:fs/promises");
+    const { dirname } = await import("node:path");
+    await mkdir(dirname(filePath), { recursive: true });
+    const fh = await open(filePath, "w");
+    const tableBytes = tierTableBytes(header.nx, header.ny);
+    const reserved = new Uint8Array(FIXED_HEADER_BYTES + tableBytes);
+    await fh.write(reserved, 0, reserved.length, 0);
+    return new StreamingDeltaWriter(fh, header, tableBytes);
+  }
+
+  /** Write one slice's record (20 B header + entries × 16 B) at
+   * the current offset. */
+  async writeSlice(
+    slice: { startMove: number; endMove: number; startTimeS: number; endTimeS: number },
+    entries: PackedDeltaEntries,
+  ): Promise<void> {
+    const buf = serializeSliceRecord(slice, entries);
+    await this.fh.write(buf, 0, buf.length, this.offset);
+    this.offset += buf.length;
+  }
+
+  /** Patch the header + tier table and append the checkpoints,
+   * then close. Returns the total bytes written. */
+  async finish(tierTable: Uint8Array, checkpoints: CheckpointEntry[]): Promise<number> {
+    if (tierTable.length !== this.tableBytes) {
+      throw new Error(
+        `StreamingDeltaWriter: tier table is ${tierTable.length} bytes, expected ${this.tableBytes}`,
+      );
+    }
+    const headerBuf = new Uint8Array(FIXED_HEADER_BYTES);
+    writeFixedHeader(headerBuf, { ...this.header, checkpointCount: checkpoints.length });
+    await this.fh.write(headerBuf, 0, headerBuf.length, 0);
+    await this.fh.write(tierTable, 0, tierTable.length, FIXED_HEADER_BYTES);
+    const cpBuf = new Uint8Array(checkpoints.length * CHECKPOINT_BYTES);
+    const cpDv = new DataView(cpBuf.buffer);
+    for (let i = 0; i < checkpoints.length; i++) {
+      const off = i * CHECKPOINT_BYTES;
+      cpDv.setUint32(off, checkpoints[i].move, true);
+      cpDv.setFloat32(off + 4, checkpoints[i].time_s, true);
+      cpDv.setInt32(off + 8, checkpoints[i].slice, true);
+    }
+    await this.fh.write(cpBuf, 0, cpBuf.length, this.offset);
+    this.offset += cpBuf.length;
+    const total = this.offset;
+    await this.fh.close();
+    return total;
+  }
+}
+
+/** Serialize one slice's record (20 B header + entries × 16 B)
+ * into its own buffer — the per-slice unit the streaming writer
+ * writes. The same bytes serializeSeekData writes inline. */
+export function serializeSliceRecord(
+  slice: { startMove: number; endMove: number; startTimeS: number; endTimeS: number },
+  entries: PackedDeltaEntries,
+): Uint8Array {
+  const n = entries.cols.length;
+  const buf = new Uint8Array(SLICE_HEADER_BYTES + n * ENTRY_BYTES);
+  const dv = new DataView(buf.buffer);
+  dv.setUint32(0, slice.startMove, true);
+  dv.setUint32(4, slice.endMove, true);
+  dv.setFloat32(8, slice.startTimeS, true);
+  dv.setFloat32(12, slice.endTimeS, true);
+  dv.setUint32(16, n, true);
+  for (let k = 0; k < n; k++) {
+    const off = SLICE_HEADER_BYTES + k * ENTRY_BYTES;
+    dv.setUint32(off, entries.cols[k], true);
+    dv.setUint32(off + 4, entries.endpoints[k], true);
+    dv.setFloat32(off + 8, entries.olds[k], true);
+    dv.setFloat32(off + 12, entries.news[k], true);
+  }
+  return buf;
+}
+
+/** Write an in-memory SeekData to disk incrementally (one
+ * positioned write per slice) — the same bytes as
+ * serializeSeekData, without the whole-log allocation. The
+ * verifier uses it: the packed log (443 MB for Kookabus) + a
+ * 443 MB serialize buffer would peak at ~1 GB; the streaming
+ * write peaks at the log + one slice. */
+export async function writeDeltaLogStreaming(jobDir: string, data: SeekData): Promise<string> {
+  const { join } = await import("node:path");
+  const filePath = join(jobDir, DELTA_FILE);
+  const writer = await StreamingDeltaWriter.open(filePath, {
+    nx: data.nx, ny: data.ny, pitchMm: data.pitchMm, topMm: data.topMm,
+    x0: data.x0, y0: data.y0, sliceCutSeconds: data.sliceCutSeconds,
+    checkpointCutSeconds: data.checkpointCutSeconds, moves: data.moves,
+    sliceCount: data.slices.length, tierDigest: data.tierDigest,
+  });
+  for (const s of data.slices) {
+    await writer.writeSlice(s, s.entries);
+  }
+  await writer.finish(data.tierTable, data.checkpoints);
+  return filePath;
+}
+
+/** Build the delta log straight to disk (the streaming build):
+ * the slices are written per slice as they complete and dropped
+ * from memory — the retained log is never held. Returns the build
+ * stats + the checkpoint index for job.json (the file, format,
+ * counts, tier digest, final tiers, checkpoints). The peak is
+ * the grid + the recorder marks + one slice (the CPU build's
+ * packed log is 443 MB for Kookabus; the streaming build holds
+ * none of it). The returned stats' `bytes` is the file size. */
+export async function buildSeekDataToFile(
+  prep: PreparedSim,
+  jobDir: string,
+  opts: {
+    checkpointCutSeconds?: number;
+    signal?: AbortSignal | null;
+    /** Called after each slice is written (sliceIndex, sliceCount)
+     * — a progress hook (the bench samples peak RSS per slice). */
+    onSlice?: (sliceIndex: number, sliceCount: number) => void;
+  } = {},
+): Promise<{ stats: BuildSeekStats; index: CheckpointIndex; bytes: number }> {
+  const { join } = await import("node:path");
+  const b = createSeekBuilder(prep, opts);
+  const filePath = join(jobDir, DELTA_FILE);
+  // The header describes the manager's (prepass) grid — see
+  // finishSeekBuilder. prep.grid is the stock grid, which can be
+  // smaller than the grid the sim ran on (Kookabus).
+  const g = b.manager.grid;
+  const writer = await StreamingDeltaWriter.open(filePath, {
+    nx: g.nx, ny: g.ny, pitchMm: g.pitchMm, topMm: g.topMm,
+    x0: g.x0, y0: g.y0, sliceCutSeconds: SLICE_CUT_SECONDS,
+    checkpointCutSeconds: b.checkpointCutSeconds, moves: prep.flat.moves.length,
+    sliceCount: b.prepass.slices.length, tierDigest: tierDigestFor(prep),
+  });
+  // The slice headers (for the checkpoints) — the only per-slice
+  // data retained (20 B per slice, not the entries).
+  const sliceHeaders: { endMove: number; endTimeS: number }[] = [];
+  let sliceIndex = 0;
+  for (;;) {
+    const finished = stepSeekBuilder(b);
+    // stepSeekBuilder pushed exactly one slice (or none, if the
+    // build was already done) — write it, then drop it from
+    // both the builder and the manager (the packed arrays are
+    // freed for GC; the builder's counters already recorded the
+    // counts).
+    if (b.slices.length > 0) {
+      const s = b.slices[b.slices.length - 1];
+      await writer.writeSlice(s, s.entries);
+      sliceHeaders.push({ endMove: s.endMove, endTimeS: s.endTimeS });
+      b.manager.deltaEntries[sliceIndex] = emptyPackedEntries();
+      sliceIndex++;
+      b.slices.length = 0;
+      if (opts.onSlice) opts.onSlice(sliceIndex, b.prepass.slices.length);
+    }
+    if (finished) break;
+  }
+  const tierTable = new Uint8Array(b.manager.grid.tiers);
+  const checkpoints = buildCheckpoints(
+    sliceHeaders, b.checkpointCutSeconds, prep.flat.totalSeconds, prep.flat.moves.length,
+  );
+  const bytes = await writer.finish(tierTable, checkpoints);
+  const stats: BuildSeekStats = {
+    movesSimulated: prep.flat.moves.length,
+    loweredWrites: b.loweredWrites,
+    slices: sliceIndex,
+    entries: b.entries,
+    checkpoints: checkpoints.length,
+    bytes,
+    buildMs: performance.now() - b.t0,
+  };
+  const index: CheckpointIndex = {
+    file: DELTA_FILE,
+    format: DELTA_FORMAT_VERSION,
+    slice_cut_seconds: SLICE_CUT_SECONDS,
+    checkpoint_cut_seconds: b.checkpointCutSeconds,
+    slices: sliceIndex,
+    bytes,
+    moves: prep.flat.moves.length,
+    tier_digest: tierDigestFor(prep),
+    final_tiers: tierSummaryFromTable(tierTable),
+    checkpoints: checkpoints.map((c) => ({ ...c })),
+  };
+  return { stats, index, bytes };
+}
+
+export async function readDeltaLog(jobDir: string): Promise<Uint8Array | null> {
+  const { readFile } = await import("node:fs/promises");
+  const { join } = await import("node:path");
+  try {
+    const buf = await readFile(join(jobDir, DELTA_FILE));
+    return new Uint8Array(buf);
+  } catch {
+    return null;
+  }
+}
+
+/** Parse a delta log straight from its file, without ever holding
+ * the whole raw file in memory (V4.12 seek fix): the file is read
+ * slice by slice into one reusable scratch buffer, and each slice's
+ * entries are transposed into their SoA arrays with typed-array
+ * views (no DataView calls, no Buffer copy). The peak during the
+ * load is the parsed data (~1.17 GB for Kookabus) plus the largest
+ * slice's raw bytes (~40 MB), not the raw file twice over — the
+ * readFileSync + new Uint8Array path peaks at ~2.3 GB. Same format
+ * and same validation as parseSeekData (magic, format, dims, tier
+ * range, slice tiling, entry bounds, endpoint range, trailing
+ * bytes) — a corrupt log is refused, never applied. Throws on a
+ * missing file (ENOENT) or a corrupt one; loadSeekDataFromFile
+ * turns both into null (the CLI rebuilds). */
+export async function parseSeekDataFromFile(filePath: string): Promise<SeekData> {
+  const { open } = await import("node:fs/promises");
+  const fh = await open(filePath, "r");
+  try {
+    const size = (await fh.stat()).size;
+    const readAt = async (buf: Uint8Array, pos: number): Promise<void> => {
+      let off = 0;
+      while (off < buf.length) {
+        const { bytesRead } = await fh.read(buf, off, buf.length - off, pos + off);
+        if (bytesRead === 0) throw new Error(`delta log is truncated at byte ${pos + off} (file is ${size} bytes)`);
+        off += bytesRead;
+      }
+    };
+    if (size < FIXED_HEADER_BYTES) {
+      throw new Error(`delta log is ${size} bytes, shorter than the ${FIXED_HEADER_BYTES}-byte fixed header`);
+    }
+    const head = new Uint8Array(FIXED_HEADER_BYTES);
+    await readAt(head, 0);
+    const dv = new DataView(head.buffer);
+    const magic = new TextDecoder().decode(head.slice(0, 8));
+    if (magic === "MLDXFDL1") {
+      throw new Error(
+        "delta log is format v1 (magic MLDXFDL1) — v1 logs are not supported, rebuild the log (`mldxf sim --verify`)",
+      );
+    }
+    if (magic !== DELTA_MAGIC) {
+      throw new Error(`delta log has bad magic ${JSON.stringify(magic)}, expected ${JSON.stringify(DELTA_MAGIC)}`);
+    }
+    const format = dv.getUint32(8, true);
+    if (format !== DELTA_FORMAT_VERSION) {
+      throw new Error(`delta log format ${format} is not supported (this build reads ${DELTA_FORMAT_VERSION})`);
+    }
+    const nx = dv.getUint32(12, true);
+    const ny = dv.getUint32(16, true);
+    const pitchMm = dv.getFloat32(20, true);
+    const topMm = dv.getFloat32(24, true);
+    const x0 = dv.getFloat32(28, true);
+    const y0 = dv.getFloat32(32, true);
+    const sliceCutSeconds = dv.getFloat32(36, true);
+    const checkpointCutSeconds = dv.getFloat32(40, true);
+    const moves = dv.getUint32(44, true);
+    const sliceCount = dv.getUint32(48, true);
+    const checkpointCount = dv.getUint32(52, true);
+    const tierDigest = dv.getBigUint64(56, true).toString(16).padStart(16, "0");
+    if (nx <= 0 || ny <= 0 || !(pitchMm > 0) || !(topMm > 0)) {
+      throw new Error(`delta log has impossible grid dims (nx=${nx} ny=${ny} pitch=${pitchMm} top=${topMm})`);
+    }
+    const tableBytes = tierTableBytes(nx, ny);
+    if (FIXED_HEADER_BYTES + tableBytes > size) {
+      throw new Error("delta log is truncated inside its tier table");
+    }
+    const tierTable = new Uint8Array(tableBytes);
+    await readAt(tierTable, FIXED_HEADER_BYTES);
+    for (let k = 0; k < tierTable.length; k++) {
+      if (tierTable[k] > 8) {
+        throw new Error(`delta log tier table chunk ${k} has tier ${tierTable[k]} (max 8)`);
+      }
+    }
+    let pos = headerBytes(nx, ny);
+    const slices: SeekSlice[] = [];
+    let expectMove = 0;
+    // One reusable scratch buffer for a slice's raw entries,
+    // grown to the largest slice seen (Kookabus's largest is
+    // ~2.47M entries = ~40 MB). The transpose reads it through
+    // Uint32/Float32 views — the on-disk entry is [u32 col,
+    // u32 endpoint, f32 old, f32 new], four words, so the SoA
+    // arrays are the even/odd words of the two views.
+    let scratch = new Uint8Array(1 << 20);
+    const sliceHead = new Uint8Array(SLICE_HEADER_BYTES);
+    const sliceDv = new DataView(sliceHead.buffer);
+    for (let si = 0; si < sliceCount; si++) {
+      if (pos + SLICE_HEADER_BYTES > size) {
+        throw new Error(`delta log is truncated inside slice ${si}'s header`);
+      }
+      await readAt(sliceHead, pos);
+      const startMove = sliceDv.getUint32(0, true);
+      const endMove = sliceDv.getUint32(4, true);
+      const startTimeS = sliceDv.getFloat32(8, true);
+      const endTimeS = sliceDv.getFloat32(12, true);
+      const entryCount = sliceDv.getUint32(16, true);
+      pos += SLICE_HEADER_BYTES;
+      if (startMove !== expectMove || endMove <= startMove || endMove > moves) {
+        throw new Error(`delta log slice ${si} has moves [${startMove}, ${endMove}) — expected a slice starting at ${expectMove}`);
+      }
+      const entryBytes = entryCount * ENTRY_BYTES;
+      if (pos + entryBytes > size) {
+        throw new Error(`delta log is truncated inside slice ${si}'s entries`);
+      }
+      if (scratch.length < entryBytes) {
+        let next = scratch.length;
+        while (next < entryBytes) next *= 2;
+        scratch = new Uint8Array(next);
+      }
+      const raw = scratch.subarray(0, entryBytes);
+      await readAt(raw, pos);
+      const u32 = new Uint32Array(raw.buffer, raw.byteOffset, entryCount * 4);
+      const f32 = new Float32Array(raw.buffer, raw.byteOffset, entryCount * 4);
+      const cols = new Uint32Array(entryCount);
+      const endpoints = new Uint32Array(entryCount);
+      const olds = new Float32Array(entryCount);
+      const news = new Float32Array(entryCount);
+      const maxCol = nx * ny;
+      for (let k = 0; k < entryCount; k++) {
+        const col = u32[k * 4];
+        const endpoint = u32[k * 4 + 1];
+        if (col >= maxCol) {
+          throw new Error(`delta log slice ${si} entry ${k} names column ${col} outside the ${maxCol}-column grid`);
+        }
+        if (endpoint > 15) {
+          throw new Error(`delta log slice ${si} entry ${k} has endpoint ${endpoint} (max 15)`);
+        }
+        cols[k] = col;
+        endpoints[k] = endpoint;
+        olds[k] = f32[k * 4 + 2];
+        news[k] = f32[k * 4 + 3];
+      }
+      slices.push({ startMove, endMove, startTimeS, endTimeS, entries: { cols, endpoints, olds, news } });
+      expectMove = endMove;
+      pos += entryBytes;
+    }
+    if (expectMove !== moves) {
+      throw new Error(`delta log slices end at move ${expectMove}, expected ${moves}`);
+    }
+    if (pos + checkpointCount * CHECKPOINT_BYTES > size) {
+      throw new Error("delta log is truncated inside its checkpoint list");
+    }
+    const checkpoints: CheckpointEntry[] = [];
+    const cpBuf = new Uint8Array(checkpointCount * CHECKPOINT_BYTES);
+    await readAt(cpBuf, pos);
+    const cpDv = new DataView(cpBuf.buffer);
+    for (let i = 0; i < checkpointCount; i++) {
+      checkpoints.push({
+        move: cpDv.getUint32(i * CHECKPOINT_BYTES, true),
+        time_s: cpDv.getFloat32(i * CHECKPOINT_BYTES + 4, true),
+        slice: cpDv.getInt32(i * CHECKPOINT_BYTES + 8, true),
+      });
+    }
+    pos += checkpointCount * CHECKPOINT_BYTES;
+    if (pos !== size) {
+      throw new Error(`delta log has ${size - pos} trailing bytes after its checkpoint list`);
+    }
+    const totalSeconds = checkpoints.length ? checkpoints[checkpoints.length - 1].time_s : 0;
+    return {
+      format: 2, nx, ny, pitchMm, topMm, x0, y0,
+      sliceCutSeconds, checkpointCutSeconds,
+      moves, totalSeconds, slices, checkpoints,
+      tierDigest, tierTable,
+      bytes: size,
+    };
+  } finally {
+    await fh.close();
+  }
+}
+
+/** Load a delta log from its file for a prepared sim, or null when
+ * it is absent, corrupt, or stale (same freshness rule as
+ * loadSeekDataIfFresh — dims / pitch / move count / tier digest
+ * must match the prepared sim). The streaming parse keeps the load
+ * peak at the parsed data plus one slice's raw bytes. */
+export async function loadSeekDataFromFile(prep: PreparedSim, filePath: string): Promise<SeekData | null> {
+  let data: SeekData;
+  try {
+    data = await parseSeekDataFromFile(filePath);
+  } catch {
+    return null;
+  }
+  const g = prep.grid;
+  if (
+    data.nx !== g.nx || data.ny !== g.ny ||
+    Math.abs(data.pitchMm - g.pitchMm) > 1e-9 ||
+    Math.abs(data.topMm - g.topMm) > 1e-9 ||
+    data.moves !== prep.flat.moves.length ||
+    data.tierDigest !== tierDigestFor(prep)
+  ) {
+    return null;
+  }
+  return data;
+}
+
+/** Load a delta log for a prepared sim, or null when it is absent
+ * or stale (dims / pitch / move count / tier digest differ from
+ * the prepared sim — a log built for different toolpaths is
+ * refused, never silently applied). */
+export function loadSeekDataIfFresh(prep: PreparedSim, bytes: Uint8Array | null): SeekData | null {
+  if (!bytes) return null;
+  let data: SeekData;
+  try {
+    data = parseSeekData(bytes);
+  } catch {
+    return null;
+  }
+  const g = prep.grid;
+  if (
+    data.nx !== g.nx || data.ny !== g.ny ||
+    Math.abs(data.pitchMm - g.pitchMm) > 1e-9 ||
+    Math.abs(data.topMm - g.topMm) > 1e-9 ||
+    data.moves !== prep.flat.moves.length ||
+    data.tierDigest !== tierDigestFor(prep)
+  ) {
+    return null;
+  }
+  return data;
+}
+
+/** Build seek data for a job object (the CLI path): prepare the
+ * sim from the job + geometry bounds, then build. The caller owns
+ * the geometry bounds (the verifier's loadJobGeometry). */
+export function buildSeekDataForJob(
+  job: Record<string, unknown>,
+  geomBounds?: { x_min: number; x_max: number; y_min: number; y_max: number } | null,
+): { data: SeekData; stats: BuildSeekStats; prep: PreparedSim } {
+  const prep = prepareSim(job, geomBounds);
+  const { data, stats } = buildSeekData(prep);
+  return { data, stats, prep };
+}

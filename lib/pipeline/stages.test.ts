@@ -1,0 +1,387 @@
+// V4.6 stage-wiring test: the stages (classify → orient →
+// layout → plan) drive the ported modules directly, and agree
+// with runMultiPart on every fixture — same orientations,
+// same layouts, same plans.
+//
+// Reference values are Python's own outputs in
+// docs-v4/parity/multipart-ref/ (multi_part.py, mode full, no
+// config/material). The full five-fixture diff + the
+// calibration re-derivation live in
+// docs-v4/parity/run-stages-parity.ts; this test carries the
+// acceptance numbers inside `bun test`: the container (the
+// auto fixture whose search rotates a part), the real
+// container (the V4.6 acceptance: layout (21.35,21.35) /
+// (85.05,21.35), suggested 160×90×10, Plan A 455.6 s), and
+// eight_parts (the non-auto fixture: orient() is a no-op for
+// the search, but still applies the entry transforms,
+// bottom-align, and re-classification).
+//
+// Run: bun test lib/pipeline/stages.test.ts (~30 s; the
+// searches run 6 oracle classifications per part, and orient()
+// re-classifies every part once).
+import { describe, test, expect, beforeAll, afterAll } from "bun:test";
+import { readFileSync, rmSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { createKernel, type Kernel } from "../kernel/index.ts";
+import { jobDirFromPath } from "../model/job-store.ts";
+import type { ResolvedConfig } from "../model/config.ts";
+import type { Job } from "../model/job.ts";
+import { runMultiPart, type PartsConfig } from "./multipart.ts";
+import { classify, layout, orient, plan, type PipelineOptions, type StageContext } from "./stages.ts";
+
+const REPO = new URL("../../", import.meta.url).pathname;
+const TMP = "/tmp/stages-test";
+
+// The multipart parity runner's config (Python DEFAULTS:
+// spindle 20000, standard endmill sizes, real penalties,
+// tie 0.5 min). The references were generated with
+// multi_part.py and no config/material. (The literal is
+// duplicated across the parity runners + tests — a shared
+// fixture is a V4.9 cleanup.)
+const CONFIG: ResolvedConfig = {
+  clamp_margin_mm: 15,
+  material: null,
+  min_tool_mm: 0,
+  only: null,
+  orientation_penalties: {
+    flip: 25.0,
+    hole_not_from_top: 0.5,
+    no_plan: 60.0,
+    pocket_not_from_top: 5.0,
+    post_cnc_3d: 30.0,
+    post_decision_needed: 5.0,
+    post_drill_press: 3.0,
+    post_hand_router: 3.0,
+    post_router_table: 2.0,
+  },
+  orientation_tie_minutes: 0.5,
+  pin_clearance_mm: 3,
+  pin_diameter_mm: 6,
+  tol_mm: 0.01,
+  toolplan: {
+    feed_mm_s: null,
+    finish_allowance_mm: 0.5,
+    finish_corners: true,
+    max_corner_radius_mm: null,
+    max_plans: 3,
+    plunge_mm_s: null,
+    spindle_rpm: 20000,
+    standard_endmills_in: [0.5, 0.375, 0.25, 0.1875, 0.125, 0.0625],
+    standard_endmills_mm: [1.0, 0.8, 0.5],
+    stepdown_mm: 3.0,
+    stepover_pct: 40,
+    tool_change_seconds: 120,
+    tabs: { enabled: true, count: 4, length_mm: 5.0, thickness_mm: 1.0 },
+    max_endmill_ratio: 1 / 6,
+    max_endmill_floor_mm: 6.35,
+  },
+  web_min_mm: 5,
+  z_zero: "top",
+  z_zero_source: "default",
+  max_drill_mm: 20.0,
+  post_method_overrides: {},
+};
+
+let kernel: Kernel;
+
+beforeAll(async () => {
+  kernel = await createKernel();
+  rmSync(TMP, { recursive: true, force: true });
+  mkdirSync(TMP, { recursive: true });
+});
+
+afterAll(() => {
+  kernel[Symbol.dispose]();
+});
+
+/** |a - b| <= tol, with a readable failure. */
+function expectClose(actual: number, expected: number, tol = 1e-9): void {
+  expect(
+    Math.abs(actual - expected) <= tol,
+    `expected ${actual} to be within ${tol} of ${expected}`,
+  ).toBe(true);
+}
+
+/** The Python reference manifest for a fixture. */
+function refManifest(fixture: string): any {
+  return JSON.parse(
+    readFileSync(join(REPO, "docs-v4/parity/multipart-ref", fixture, "manifest.json"), "utf-8"),
+  );
+}
+
+/** Run the four stages on a fixture STEP in a fresh job dir. */
+async function runStages(fixture: string, step: string, opts: PipelineOptions): Promise<Job> {
+  const dir = jobDirFromPath(join(TMP, `${fixture}-stages`));
+  const ctx: StageContext = { kernel, config: CONFIG, dir };
+  let job = await classify(ctx, join(REPO, step));
+  job = await orient(ctx, job, opts);
+  job = layout(ctx, job, opts);
+  job = plan(ctx, job, opts);
+  return job;
+}
+
+/** The chosen plan of a job (Plan A by default). */
+function chosenPlan(job: Job): any {
+  const chosen = job.tool_plan.plans.find((p) => p.id === job.tool_plan.chosen);
+  expect(chosen).toBeDefined();
+  return chosen;
+}
+
+describe("stages: container (auto)", () => {
+  test("orient + layout + plan agree with the Python reference", async () => {
+    const job = await runStages("container", "test/container.step", { auto: true });
+    const ref = refManifest("container");
+
+    // The search: P01 stays +Z, P02 flips to -Z, with the
+    // same ranked lists Python scored.
+    for (let i = 0; i < job.parts.length; i++) {
+      const got = job.parts[i]!.orientation_search!;
+      const want = ref.parts[i].orientation_search;
+      expect(got).toBeDefined();
+      expect(got.best).toBe(want.best);
+      expectClose(got.best_score, want.best_score, 1e-9);
+      expect(got.ranked.map((r: any) => r.orientation)).toEqual(
+        want.ranked.map((r: any) => r.orientation),
+      );
+      for (let j = 0; j < got.ranked.length; j++) {
+        expectClose(got.ranked[j]!.score, want.ranked[j].score, 1e-9);
+      }
+      expect(got.pruned.map((p: any) => p.orientation)).toEqual(
+        want.pruned.map((p: any) => p.orientation),
+      );
+    }
+    expect(job.parts[0]!.orientation_search!.best).toBe("+Z");
+    expect(job.parts[1]!.orientation_search!.best).toBe("-Z");
+
+    // The layout: same placements and suggested sheet.
+    expect(job.layout.map((p) => [p.name, p.x_mm, p.y_mm])).toEqual(
+      ref.layout.map((p: any) => [p.name, p.x_mm, p.y_mm]),
+    );
+    expect(job.layout[0]!.x_mm).toBe(27.7);
+    expect(job.layout[0]!.y_mm).toBe(27.7);
+    expect(job.layout[1]!.x_mm).toBe(158.1);
+    expect(job.layout[1]!.y_mm).toBe(27.7);
+    expect(job.suggested_material).toEqual({ x: 290, y: 160, thickness: 12 });
+    expect(job.spacing!.profile_tools_from).toBe("plan A");
+    expect(job.spacing!.check).toMatch(/^verified against plan A \(profile tools /);
+
+    // The plan: Plan A, 243.5 s cutting + 120 s changes.
+    const a = chosenPlan(job);
+    expect(a.id).toBe("A");
+    expectClose(a.cutting_seconds, 243.5, 1e-6);
+    expectClose(a.change_seconds, 120, 1e-9);
+    expectClose(a.cutting_seconds + a.change_seconds, 363.5, 1e-6);
+    expect(job.tool_plan.error).toBeNull();
+    // The layers are sorted into the chosen plan's order,
+    // the same order Python's merged manifest carries.
+    expect(job.layers.map((l) => l.layer)).toEqual(
+      ref.tool_plan.plans[0].layers.map((l: any) => l.layer),
+    );
+  }, 120_000);
+});
+
+describe("stages: real container (auto) — the V4.6 acceptance", () => {
+  test("layout (21.35,21.35)/(85.05,21.35), suggested 160×90×10, Plan A 455.6 s", async () => {
+    const job = await runStages("real_container_auto", "test/real_container.step", { auto: true });
+    expect(job.layout.map((p) => [p.name, p.x_mm, p.y_mm])).toEqual([
+      ["P01_P01", 21.35, 21.35],
+      ["P02_P02", 85.05, 21.35],
+    ]);
+    expect(job.suggested_material).toEqual({ x: 160, y: 90, thickness: 10 });
+    const a = chosenPlan(job);
+    expect(a.id).toBe("A");
+    expectClose(a.cutting_seconds, 215.6, 1e-6);
+    expectClose(a.change_seconds, 240, 1e-9);
+    expectClose(a.cutting_seconds + a.change_seconds, 455.6, 1e-6);
+    // 455.6 s = 7.59 min, which displays as 7.6 min.
+    expect(Math.round(((a.cutting_seconds + a.change_seconds) / 60) * 10) / 10).toBe(7.6);
+  }, 120_000);
+});
+
+describe("stages: eight_parts (no auto)", () => {
+  test("orient() runs no search, layout + plan still agree with the reference", async () => {
+    const job = await runStages("eight_parts", "test/eight_parts.step", {});
+    const ref = refManifest("eight_parts");
+    // No search ran: no orientation_search keys anywhere.
+    for (const p of job.parts) {
+      expect(p.orientation_search).toBeUndefined();
+      expect(p.flip_x).toBe(false);
+      expect(p.flip_y).toBe(false);
+    }
+    // Same placements and suggested sheet as runMultiPart.
+    expect(job.layout.map((p) => [p.name, p.x_mm, p.y_mm])).toEqual(
+      ref.layout.map((p: any) => [p.name, p.x_mm, p.y_mm]),
+    );
+    expect(job.suggested_material).toEqual(ref.suggested_material);
+    const a = chosenPlan(job);
+    expect(a.id).toBe("A");
+    expectClose(a.cutting_seconds, ref.tool_plan.plans[0].cutting_seconds, 1e-6);
+    expectClose(a.change_seconds, ref.tool_plan.plans[0].change_seconds, 1e-9);
+    expectClose(a.cutting_seconds + a.change_seconds, 794.0, 1e-6);
+    // The cause of the V4.6 depends_on fix, named: the P08
+    // drill's depends_on carries the part prefix, so the
+    // planner sees its pocket in the plan's layer set.
+    const drill = job.layers.find((l) => l.layer === "P08_P08__DRILL_D8.00_D6.00_START5.00")!;
+    expect(drill.depends_on).toBe("P08_P08__POCKET_D5.00");
+  }, 120_000);
+});
+
+describe("stages: label entries rename the parts", () => {
+  test("parts.json labels rename P01/P02 and the search still runs", async () => {
+    const partsCfg: PartsConfig = { parts: [{ label: "Base" }, { label: "Top" }] };
+    const job = await runStages("container-labels", "test/container.step", {
+      auto: true,
+      partsCfg,
+    });
+    expect(job.parts.map((p) => p.name)).toEqual(["P01_Base", "P02_Top"]);
+    expect(job.parts.map((p) => p.label)).toEqual(["Base", "Top"]);
+    // Label-only entries are not explicit: the search ran.
+    expect(job.parts[0]!.orientation_search!.best).toBe("+Z");
+    expect(job.parts[1]!.orientation_search!.best).toBe("-Z");
+    // And the renamed job agrees with runMultiPart on the
+    // same entries: same placements, same Plan A.
+    const refDir = join(TMP, "container-labels-ref");
+    const ref = (await runMultiPart(kernel, join(REPO, "test/container.step"), {
+      config: CONFIG,
+      partsCfg,
+      auto: true,
+      outDir: refDir,
+    })).manifest!;
+    expect(job.layout.map((p) => [p.name, p.x_mm, p.y_mm])).toEqual(
+      ref.layout!.map((p) => [p.name, p.x_mm, p.y_mm]),
+    );
+    const a = chosenPlan(job);
+    expectClose(a.cutting_seconds, ref.tool_plan.plans[0]!.cutting_seconds, 1e-6);
+    expectClose(a.change_seconds, ref.tool_plan.plans[0]!.change_seconds, 1e-9);
+    // The per-part artifacts live under the new names (the
+    // per-part DXF carries the part's own unprefixed layers;
+    // the P01_Base__ prefix appears only in the merged DXF,
+    // which is V4.7's).
+    const dxf = readFileSync(
+      join(TMP, "container-labels-stages", "parts", "P01_Base", "P01_Base.dxf"),
+      "utf-8",
+    );
+    expect(dxf).toContain("PROFILE_THRU");
+    expect(job.outputs.map((o) => o.file)).toContain("parts/P01_Base.step");
+    expect(job.outputs.map((o) => o.file)).not.toContain("parts/P01_P01.step");
+  }, 120_000);
+});
+
+describe("stages: machined (raw height → suggested thickness)", () => {
+  test("the 14.0000001 mm solid suggests 15 mm stock, not 14", async () => {
+    const job = await runStages("machined", "test/machined.step", {});
+    const ref = refManifest("machined");
+    // The classifier rounds the stock to 3 dp (thickness
+    // 14.0), but orient() keeps the raw solid bbox
+    // (raw_bbox_mm.z_max 14.0000001) and layout() uses the
+    // raw height for suggestMaterial — ceil(14.0000001, 1)
+    // is 15, so the suggested sheet is 15 mm thick. Without
+    // the raw bbox the suggestion would be 14 mm.
+    expect(job.parts[0]!.raw_bbox_mm).toBeDefined();
+    expect(job.parts[0]!.raw_bbox_mm!.z_max).toBeGreaterThan(14);
+    expect(job.parts[0]!.raw_bbox_mm!.z_max).toBeLessThan(14.001);
+    expect(job.suggested_material).toEqual({ x: 170, y: 130, thickness: 15 });
+    expect(job.suggested_material).toEqual(ref.suggested_material);
+    expect(job.layout.map((p) => [p.name, p.x_mm, p.y_mm])).toEqual([["P01_P01", 21.35, 21.35]]);
+    const a = chosenPlan(job);
+    expect(a.id).toBe("A");
+    expectClose(a.cutting_seconds, 228.7, 1e-6);
+    expectClose(a.cutting_seconds + a.change_seconds, 348.7, 1e-6);
+  }, 120_000);
+});
+
+describe("stages: eight_parts flags (prefix + sheet-frame coordinates)", () => {
+  test("classify flags are prefixed and their coordinates translated", async () => {
+    const job = await runStages("eight_parts-flags", "test/eight_parts.step", {});
+    const ref = refManifest("eight_parts");
+    // Every flag carries its part's [prefix] (orient() adds
+    // it, mirroring runMultiPart's combinedFlags); the TOOL
+    // PLAN / REGISTRATION PINS flags added later stay
+    // unprefixed.
+    for (const f of job.flags) {
+      expect(f).toMatch(/^\[P\d\d_[A-Za-z0-9_]+\] /);
+    }
+    // The 2 dp coordinate pairs translate exactly (the
+    // classifier rounds the local face centre to 2 dp, so the
+    // sheet value is exact).
+    expect(job.flags[1]).toBe(ref.flags[1]);
+    expect(job.flags[5]).toBe(ref.flags[5]);
+    expect(job.flags[1]).toContain("(352.15,41.35)");
+    expect(job.flags[5]).toContain("(527.25,51.35)");
+    // flags[4] is the documented 1 dp boundary: the local
+    // face centre rounds to 1 dp, losing the sub-0.05 raw
+    // value that decides the sheet 1 dp boundary, so the
+    // stages path can read 31.4 where the moved-solid
+    // classify reads 31.3. The flag is identical except for
+    // that one coordinate (within 0.1 mm).
+    const got4 = job.flags[4]!;
+    const want4 = ref.flags[4] as string;
+    expect(got4.replace(/\(473\.6,31\.[34]\)/, "(X)").length).toBe(
+      want4.replace(/\(473\.6,31\.[34]\)/, "(X)").length,
+    );
+    expect(got4.replace(/\(473\.6,31\.[34]\)/, "(X)")).toBe(
+      want4.replace(/\(473\.6,31\.[34]\)/, "(X)"),
+    );
+    expect(got4).toMatch(/\(473\.6,31\.[34]\)/);
+  }, 120_000);
+});
+
+describe("stages: kookabus (hole / centre / notch translation)", () => {
+  test("holes and drill centres re-round to 2 dp, notches translate, Plan A 15296.3 s", async () => {
+    const job = await runStages("kookabus", "test/external/kookabus-03-enclosure.step", {});
+    const ref = refManifest("kookabus");
+    expect(job.suggested_material).toEqual({ x: 480, y: 160, thickness: 22 });
+    // Holes: the classifier's group keys are 2 dp, so the
+    // sheet-frame centres re-round to 2 dp after translation
+    // (50.02, not 50.025; 103.28, not 103.275).
+    const p01 = job.parts.find((p) => p.name === "P01_P01")!;
+    expect(p01.holes.map((h) => [h.cx, h.cy]).slice(0, 3)).toEqual([
+      [50.02, 51.27],
+      [50.02, 103.28],
+      [57.02, 31.02],
+    ]);
+    const p03 = job.parts.find((p) => p.name === "P03_P03")!;
+    expect(p03.holes.map((h) => [h.cx, h.cy]).slice(0, 3)).toEqual([
+      [356.62, 30.52],
+      [356.62, 82.53],
+      [363.62, 67.28],
+    ]);
+    // Drill-layer centres re-round the same way.
+    const drill = job.layers.find((l) => l.layer === "P01_P01__DRILL_D2.90_D0.80_START18.80")!;
+    expect(drill.centres!.map((c) => [c[0], c[1]]).slice(0, 2)).toEqual([
+      [57.02, 31.02],
+      [57.02, 88.03],
+    ]);
+    // Notch bboxes translate into sheet frame (3 dp) — the
+    // pocket estimator's filled branch reads them against
+    // the sheet-frame pocket bbox, so an untranslated notch
+    // corrupts the plan (POCKET_D18.80 was 2008.7 s, not
+    // 1976.8 s, before the fix).
+    const pocket = job.layers.find((l) => l.layer === "P01_P01__POCKET_D18.80")!;
+    expect(pocket.est!.notches![0]!.bbox_mm).toEqual([100.025, 91.525, 160.525, 93.125]);
+    expect(pocket.est!.bbox_mm).toEqual([27.525, 27.525, 160.525, 127.025]);
+    // Plan A, drill plan first, exact; the layers are in the
+    // chosen plan's order, the same order Python carries.
+    const a = chosenPlan(job);
+    expect(a.id).toBe("A");
+    expectClose(a.cutting_seconds, 15296.3, 1e-6);
+    expectClose(a.cutting_seconds + a.change_seconds, 15776.3, 1e-6);
+    expect(job.tool_plan.plans[0]!.layers.map((l: any) => l.layer)).toEqual(
+      ref.tool_plan.plans[0].layers.map((l: any) => l.layer),
+    );
+  }, 120_000);
+});
+
+describe("stages: classifyStep is untouched by the wiring", () => {
+  test("classify() still returns the as-is job (orient does the searching)", async () => {
+    const dir = jobDirFromPath(join(TMP, "container-classify-only"));
+    const ctx: StageContext = { kernel, config: CONFIG, dir };
+    const job = await classify(ctx, join(REPO, "test/container.step"));
+    expect(job.parts.map((p) => p.name)).toEqual(["P01_P01", "P02_P02"]);
+    expect(job.parts[0]!.orientation_search).toBeUndefined();
+    expect(job.tool_plan.plans).toEqual([]);
+    expect(job.layout).toEqual([]);
+    expect(job.spacing).toBeNull();
+    expect(job.suggested_material).toBeNull();
+  });
+});

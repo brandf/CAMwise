@@ -1,0 +1,1113 @@
+// pipeline/stages.ts — the five pipeline stages, as typed
+// functions (V4_SCOPE.md §3.3).
+//
+// The pipeline is classify() → orient() → layout() → plan()
+// → guides(). Each stage takes what the previous stage left in
+// the job dir, plus the kernel / config it needs, and persists
+// its output back to the job dir before returning — the job dir
+// stays the source of truth at stage boundaries (V2 rule,
+// unchanged). A stage that fails throws a named CamwiseError
+// (model/errors.ts); it never returns a partial job.
+//
+// The stages drive the ported modules directly (classify.ts,
+// orient.ts, layout.ts, toolplan.ts); runMultiPart
+// (multipart.ts) is the standalone assembly that calls the
+// same functions, and the two paths must agree on every
+// fixture. The stages re-derive what they need from the STEP
+// + the Job — there is no manifest on the stages path (the
+// Job↔manifest conversion is V4.7's). Where a stage mirrors a
+// runMultiPart block, the comment names the block.
+//
+// V4.4 wired classify(); V4.5 wired the multi-part assembly;
+// V4.6 wires orient() / layout() / plan() here and re-derives
+// the calibration. guides() lands in V4.8.
+
+import { createHash } from "node:crypto";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import type { BoundingBox, Kernel, ShapeHandle } from "../kernel/index.ts";
+import { pyFormatFixed, pyRound, solidBoundingBox } from "../geometry/index.ts";
+import {
+  CamwiseError,
+  compareRelPaths,
+  throwIfCancelled,
+  yieldToEventLoop,
+  writeJob,
+  type ClampsFile,
+  type Job,
+  type JobDir,
+  type JobLayer,
+  type LayoutPlacement,
+  type Machine,
+  type MaterialSpec,
+  type PartInfo,
+  type ResolvedConfig,
+  type RunConfig,
+} from "../model/index.ts";
+import { classifyStep, type PartManifest } from "./classify.ts";
+import {
+  classifySolidPart,
+  compareSortKey,
+  solidSortKey,
+  type PartEntry,
+  type PartsConfig,
+} from "./multipart.ts";
+import {
+  parseMaterial,
+  rotateAboutCentre,
+  searchOrientations,
+  toOrientationSearchResult,
+  translationMatrix,
+  type OrientationSearch,
+  type SearchOracle,
+} from "./orient.ts";
+import {
+  checkFitsUsable,
+  checkMarginWeb,
+  clampMarginMm,
+  DEFAULT_PIN_DIAMETER_MM,
+  DEFAULT_PIN_KEEP_OUT_MM,
+  packShelf,
+  pinClearanceMm,
+  pinPositions,
+  requiredUsableExtents,
+  suggestMaterial,
+  TOL_MM,
+  usableArea,
+  verifyEdgeInsets,
+  verifySpacing,
+  webMinMm,
+  PackError,
+  type PackPlacement,
+} from "./layout.ts";
+import {
+  choosePlan,
+  planProfileTools,
+  planTools,
+  profileToolDiameter,
+  toolplanSettings,
+} from "./toolplan.ts";
+import { addGuideLayer, computeGuides, guidesReportSection, replaceGuidesSection } from "./guides.ts";
+
+/** What every stage receives: the kernel (classify and orient
+ * — orient re-imports the STEP for the search), the resolved
+ * config, and the job dir the stage reads and writes. The
+ * home's machine + clamp libraries ride along when the caller
+ * has them (V4.7's CLI loads them from the live home); only
+ * guides() reads them, and it throws guides_inputs_missing
+ * when they are absent. The cancellation signal rides along
+ * when the caller has one (the server's in-process runs, V4.10
+ * slice C): classify() checks it per solid via classifyStep,
+ * orient() per part and per orientation via searchOrientations.
+ * Absent on the CLI. */
+export interface StageContext {
+  kernel: Kernel;
+  config: ResolvedConfig;
+  dir: JobDir;
+  machine?: Machine;
+  clamps?: ClampsFile;
+  signal?: AbortSignal | null;
+}
+
+/** The CLI-level options the stages need that a
+ * ResolvedConfig cannot express: the --auto flag and the
+ * parts.json entries (the search and the entry transforms),
+ * the raw --config file (only its pin_diameter_mm /
+ * two_sided matter — the two fields whose precedence puts
+ * the config file above parts.json), the CLI --material
+ * (which wins over the config's material), and the run mode /
+ * only / min-tool / plan selectors. Defaults mirror
+ * runMultiPart's MultiPartOptions. */
+export interface PipelineOptions {
+  auto?: boolean;
+  partsCfg?: PartsConfig | null;
+  cfgFile?: RunConfig | null;
+  material?: string | MaterialSpec | null;
+  mode?: "full" | "check" | "dxf" | "manifest";
+  only?: string | null;
+  minTool?: number;
+  plan?: string;
+}
+
+/** classify: read the STEP, find the solids, and emit parts +
+ * layers into the job. The kernel is the only stage input that
+ * touches the STEP file. (V4.4: the classifier port — see
+ * classify.ts. The per-part artifacts and job.json are written
+ * by classifyStep; this function is the stage entry point.)
+ * The mode comes from opts (check writes nothing); the other
+ * selectors (min-tool, only, material) already live in
+ * ctx.config, resolved by the CLI. */
+export async function classify(ctx: StageContext, stepPath: string, opts: PipelineOptions = {}): Promise<Job> {
+  return (await classifyStep(ctx.kernel, stepPath, ctx.config, ctx.dir, { mode: opts.mode, signal: ctx.signal })).job;
+}
+
+/** sha256 of a file's bytes (classify.ts has its own copy;
+ * this one is the stages' — the helper is module-private
+ * there). */
+function sha256File(path: string): string {
+  return createHash("sha256").update(readFileSync(path)).digest("hex");
+}
+
+/** The per-part fit checks from runMultiPart's prepare loop:
+ * the part's height against the material thickness, and its
+ * footprint against the usable area. Both are fit_errors. */
+function checkPartFits(
+  name: string,
+  w: number,
+  d: number,
+  height: number,
+  material: MaterialSpec | null,
+  usable: [number, number] | null,
+): void {
+  if (material !== null && height > material.thickness + TOL_MM) {
+    throw new CamwiseError(
+      "fit_error",
+      `part ${name} height ${pyFormatFixed(height, 2)} mm > material thickness ` +
+        `${pyFormatFixed(material.thickness, 2)} mm ` +
+        `(overshoot ${pyFormatFixed(height - material.thickness, 2)} mm) — ` +
+        `no orientation / fit for this material`,
+      1,
+    );
+  }
+  if (usable !== null) {
+    try {
+      checkFitsUsable(name, w, d, usable[0], usable[1]);
+    } catch (e) {
+      if (e instanceof PackError) throw new CamwiseError("fit_error", e.message, 1);
+      throw e;
+    }
+  }
+}
+
+/** Match each sorted solid to the job part classify() wrote
+ * for it, by the as-is stock bbox — which must be unique
+ * among the job's parts (it is, on all five fixtures).
+ * The match is by bbox value, not by position: classify()
+ * orders parts by import order, the search by bbox-min. */
+function matchPartsByStock(
+  kernel: Kernel,
+  solids: ShapeHandle[],
+  parts: PartInfo[],
+  stepPath: string,
+): PartInfo[] {
+  const used = new Set<number>();
+  return solids.map((s) => {
+    const bb = solidBoundingBox(kernel, s);
+    for (let i = 0; i < parts.length; i++) {
+      if (used.has(i)) continue;
+      const st = parts[i]!.stock;
+      if (
+        Math.abs(st.x_min - bb.xmin) <= 1e-6 &&
+        Math.abs(st.y_min - bb.ymin) <= 1e-6 &&
+        Math.abs(st.z_min - bb.zmin) <= 1e-6 &&
+        Math.abs(st.x_max - bb.xmax) <= 1e-6 &&
+        Math.abs(st.y_max - bb.ymax) <= 1e-6 &&
+        Math.abs(st.z_max - bb.zmax) <= 1e-6
+      ) {
+        used.add(i);
+        return parts[i]!;
+      }
+    }
+    throw new CamwiseError(
+      "internal_error",
+      `orientation search: solid at bbox min (${bb.xmin}, ${bb.ymin}, ${bb.zmin}) ` +
+        `has no matching job part — the job was not classified from ${stepPath}`,
+      2,
+    );
+  });
+}
+
+/** Rename a job part (a footprint re-sort or a parts.json
+ * label changed its P<nn>_<label> name): move its per-part
+ * artifact dir, fix the job's layers + outputs, and drop the
+ * stale DXF (the re-classification rewrites it under the new
+ * name). The renames map is applied in one pass, so a swap
+ * (P01↔P02) cannot corrupt the layers; the dir moves go via
+ * temp names for the same reason. The caller reorders
+ * job.parts itself. */
+function renameParts(
+  job: Job,
+  dir: JobDir,
+  renames: Map<string, string>,
+): void {
+  if (renames.size === 0) return;
+  for (const [oldName, newName] of renames) {
+    const oldDir = join(dir.root, "parts", oldName);
+    if (existsSync(oldDir)) {
+      renameSync(oldDir, join(dir.root, "parts", `${oldName}.camwise-rename-tmp`));
+    }
+  }
+  for (const [oldName, newName] of renames) {
+    const tmpDir = join(dir.root, "parts", `${oldName}.camwise-rename-tmp`);
+    if (existsSync(tmpDir)) {
+      renameSync(tmpDir, join(dir.root, "parts", newName));
+      // The DXF inside still carries the old name; the
+      // re-classification rewrites it under the new name.
+      rmSync(join(dir.root, "parts", newName, `${oldName}.dxf`), { force: true });
+    }
+  }
+  for (const L of job.layers) {
+    const newPart = renames.get(L.part);
+    if (newPart !== undefined) {
+      L.layer = `${newPart}__${L.layer.slice(L.part.length + 2)}`;
+      if (L.depends_on !== undefined && L.depends_on.startsWith(`${L.part}__`)) {
+        L.depends_on = `${newPart}__${L.depends_on.slice(L.part.length + 2)}`;
+      }
+      L.part = newPart;
+    }
+  }
+  for (const o of job.outputs) {
+    const m = /^parts\/([^/]+)\//.exec(o.file);
+    if (m !== null) {
+      const newPart = renames.get(m[1]!);
+      if (newPart !== undefined) {
+        o.file = `parts/${newPart}/${o.file.slice(`parts/${m[1]!}/`.length)}`;
+      }
+    }
+  }
+}
+
+/** Refresh job.outputs after orient() rewrote per-part
+ * artifacts: recompute the hash of every per-part artifact
+ * the job lists (the content changed), add the part STEPs
+ * orient() wrote, and drop entries for files that no longer
+ * exist (a renamed part's old paths). Entries for files
+ * orient() did not touch (inputs/, the top-level manifest)
+ * are carried over untouched. The list stays sorted by
+ * relative path, like classifyStep's. Exported for the V4.7
+ * manifest conversion (manifest.ts), which rewrites the
+ * per-part artifacts the same way. */
+export function refreshOutputs(job: Job, dir: JobDir): void {
+  const byFile = new Map(job.outputs.map((o) => [o.file, o.sha256]));
+  for (const p of job.parts) {
+    for (const f of [
+      `parts/${p.name}/manifest.json`,
+      `parts/${p.name}/manifest.txt`,
+      `parts/${p.name}/report.md`,
+      `parts/${p.name}/${p.name}.dxf`,
+      `parts/${p.name}.step`,
+    ]) {
+      const abs = join(dir.root, f);
+      if (existsSync(abs)) byFile.set(f, sha256File(abs));
+      else byFile.delete(f);
+    }
+  }
+  const names = new Set(job.parts.map((p) => p.name));
+  for (const f of [...byFile.keys()]) {
+    const m = /^parts\/([^/]+)\//.exec(f);
+    if (m !== null && !names.has(m[1]!)) byFile.delete(f);
+  }
+  job.outputs = [...byFile.entries()]
+    .map(([file, sha256]) => ({ file, sha256 }))
+    .sort((a, b) => compareRelPaths(a.file, b.file));
+}
+
+/** Build the Job's PartInfo for a re-classified part, the way
+ * classifyStep builds it from a PartManifest (same field
+ * order, same rounding) — plus the orientation search result
+ * when one ran, and the entry's flip / rotation. The part's
+ * stock here is the searched + bottom-aligned solid's stock
+ * (the part's local frame); layout() translates it into
+ * sheet frame. */
+function partInfoFromManifest(
+  man: PartManifest,
+  name: string,
+  label: string,
+  flipX: boolean,
+  flipY: boolean,
+  rotZ: number,
+  searchResult: PartInfo["orientation_search"],
+  rawBb: BoundingBox,
+): PartInfo {
+  const st = man.stock;
+  return {
+    name,
+    label,
+    flip_x: flipX,
+    flip_y: flipY,
+    footprint_mm: [pyRound(st.x_max - st.x_min, 3), pyRound(st.y_max - st.y_min, 3)],
+    height_mm: st.thickness,
+    // The searched solid's bbox, unrounded: the classifier
+    // rounds stock to 3 dp, which loses the ~1e-7 OCCT noise
+    // that decides ceil boundaries and tie-breaks downstream
+    // (suggestMaterial, the merged-DXF centres). layout()
+    // and the DXF builder translate from this, not from stock.
+    raw_bbox_mm: {
+      x_min: rawBb.xmin,
+      y_min: rawBb.ymin,
+      z_min: rawBb.zmin,
+      x_max: rawBb.xmax,
+      y_max: rawBb.ymax,
+      z_max: rawBb.zmax,
+    },
+    holes: man.holes,
+    layers: man.layers.map((L) => L.layer),
+    ...(searchResult !== undefined ? { orientation_search: searchResult } : {}),
+    pocket_count: man.pocket_count,
+    // profile_tool_dia_mm: 0 until layout() (V4.6) fills it
+    // from the pre-pass plan / fit-rule maxima.
+    profile_tool_dia_mm: 0,
+    rotate_z_deg: rotZ,
+    pack_rotate_z_deg: 0,
+    stock: {
+      x_min: st.x_min,
+      y_min: st.y_min,
+      x_max: st.x_max,
+      y_max: st.y_max,
+      z_min: st.z_min,
+      z_max: st.z_max,
+      thickness: st.thickness,
+    },
+    // Scene position until layout() (V4.6) places the part
+    // (for scene layout this IS the position: the searched
+    // solid never left its scene XY).
+    x_mm: st.x_min,
+    y_mm: st.y_min,
+    z_top: man.z_top,
+  };
+}
+
+/** orient: search the six axis-aligned orientations per part,
+ * score each by actual outcome, and record the best — then
+ * apply the part's own transform, bottom-align, and
+ * re-classify, so the job's parts + layers are the searched
+ * orientation's, not the as-is classification's.
+ *
+ * The search runs only when auto is on (opts.auto or
+ * parts.json auto); without it the parts keep their as-is
+ * orientation and no orientation_search keys appear — but the
+ * entry transforms, the fit checks, the bottom-align, and
+ * the re-classification still run, exactly as runMultiPart's
+ * prepare + final phases do for a non-auto job. The part
+ * STEPs orient() writes (parts/<prefix>.step) are in the
+ * part's local frame — searched + bottom-aligned, NOT sheet
+ * frame; sheet placement is layout()'s job. */
+export async function orient(ctx: StageContext, job: Job, opts: PipelineOptions = {}): Promise<Job> {
+  const config = ctx.config;
+  const partsCfg = opts.partsCfg ?? null;
+  const partEntries = partsCfg?.parts ?? [];
+  const alignZ = partsCfg?.align_z ?? "bottom";
+  const autoMode = Boolean(opts.auto || partsCfg?.auto);
+  const mode = opts.mode ?? "full";
+  const only = opts.only ?? config.only ?? "";
+  const minTool = opts.minTool ?? config.min_tool_mm;
+
+  // Material (BRA-17 prune, BRA-16 fit-or-error): the CLI
+  // wins, else the config's material. Validated up front so
+  // a bad spec fails before any classification runs.
+  const materialRaw = opts.material ?? config.material ?? null;
+  let material: MaterialSpec | null = null;
+  if (materialRaw !== null) {
+    try {
+      material = typeof materialRaw === "string" ? parseMaterial(materialRaw) : materialRaw;
+    } catch (e) {
+      throw new CamwiseError("usage_error", e instanceof Error ? e.message : String(e), 1);
+    }
+  }
+  const margin = clampMarginMm(config.clamp_margin_mm, partsCfg);
+  const usable = usableArea(material, margin);
+
+  // Load the STEP and sort the solids deterministically
+  // (runMultiPart: bbox-min sort).
+  let data: Buffer;
+  try {
+    data = readFileSync(job.source_step);
+  } catch {
+    throw new CamwiseError("step_file_not_found", `STEP file not found: ${job.source_step}`, 1);
+  }
+  const bytes = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer;
+  let shape: ShapeHandle;
+  try {
+    shape = ctx.kernel.importStep(bytes);
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    throw new CamwiseError("step_unreadable", `STEP import failed: ${msg}`, 1);
+  }
+  const solids = ctx.kernel.getSubShapes(shape, "solid");
+  if (solids.length === 0) {
+    throw new CamwiseError("no_solids", `no solids in STEP: ${job.source_step}`, 1);
+  }
+  if (solids.length !== job.parts.length) {
+    throw new CamwiseError(
+      "internal_error",
+      `orientation search: STEP has ${solids.length} solids but the job has ${job.parts.length} parts`,
+      2,
+    );
+  }
+  const sortedSolids = [...solids].sort((a, b) =>
+    compareSortKey(solidSortKey(ctx.kernel, a), solidSortKey(ctx.kernel, b)),
+  );
+  const matched = matchPartsByStock(ctx.kernel, sortedSolids, job.parts, job.source_step);
+
+  // The search's oracle (runMultiPart): classifyStep in mode
+  // manifest, with the run's min-tool / only and max-drill
+  // 20.0 baked in (orient_search.py passes --max-drill 20.0
+  // explicitly — the search's default, never the config's).
+  // The oracle classifies against the config material
+  // (config.material inside the resolved config), not the
+  // search material — Python runs the classifier with
+  // --config, never --material.
+  const oracle: SearchOracle = async (oracleStepPath, dir) => {
+    const res = await classifyStep(ctx.kernel, oracleStepPath, config, dir, {
+      mode: "manifest",
+      minTool,
+      maxDrill: 20.0,
+      only,
+    });
+    return res.parts[0]!;
+  };
+
+  // Orientation search up front (BRA-17), before any layout:
+  // a material prune failure fails the whole run before any
+  // part is classified, and the footprint sort below uses the
+  // CHOSEN orientation's footprint. Explicit parts.json
+  // entries skip the search for that part.
+  const items = sortedSolids.map((solid, idx) => ({
+    solid,
+    part: matched[idx]!,
+    search: null as OrientationSearch | null,
+    prefix: "",
+    label: "",
+    entry: {} as PartEntry,
+  }));
+  if (autoMode) {
+    for (let idx = 0; idx < items.length; idx++) {
+      // Cancellation lands per part (V4.10 slice C) — the
+      // search itself checks per orientation.
+      throwIfCancelled(ctx.signal);
+      await yieldToEventLoop();
+      const entry = partEntries[idx] ?? {};
+      const explicit =
+        "flip_x" in entry || "flip_y" in entry || "rotate_z_deg" in entry || entry.auto === false;
+      if (explicit) continue;
+      const res = await searchOrientations(ctx.kernel, items[idx]!.solid, { config, material, oracle, signal: ctx.signal });
+      if (res.error !== null) {
+        throw new CamwiseError("fit_error", `[part ${idx + 1}] orientation search: ${res.error}`, 1);
+      }
+      items[idx]!.search = res;
+    }
+    // Sort by footprint area AFTER the search (largest first)
+    // so the side-by-side row packs tidily. Only when there
+    // are no explicit part entries — re-sorting would
+    // mismatch entries to parts.
+    if (partEntries.length === 0) {
+      const footprintArea = (it: (typeof items)[number]): number => {
+        const s = it.search?.bestSolid ?? it.solid;
+        const bb = solidBoundingBox(ctx.kernel, s);
+        return (bb.xmax - bb.xmin) * (bb.ymax - bb.ymin);
+      };
+      items.sort((a, b) => footprintArea(b) - footprintArea(a));
+    }
+  }
+
+  // Names for the final order (runMultiPart's prepare loop):
+  // P<nn>_<label>, label from the entry or the position. A
+  // footprint re-sort or a label entry renames the part —
+  // move its artifact dir and fix the job's layers + outputs
+  // first, so the re-classification below writes under the
+  // new name. (On the five fixtures no rename fires: the
+  // auto fixtures have equal footprints, the rest are
+  // non-auto with no entries.)
+  const renames = new Map<string, string>();
+  items.forEach((it, i) => {
+    const entry = partEntries[i] ?? {};
+    const label = entry.label ?? `P${String(i + 1).padStart(2, "0")}`;
+    const prefix = `P${String(i + 1).padStart(2, "0")}_${label}`;
+    it.prefix = prefix;
+    it.label = label;
+    it.entry = entry;
+    if (prefix !== it.part.name) renames.set(it.part.name, prefix);
+  });
+  if (renames.size > 0) renameParts(job, ctx.dir, renames);
+
+  // Prepare phase (BRA-16): apply the orientation search
+  // result + the part's own transform, then measure the
+  // footprint and height, check the fit, bottom-align, and
+  // re-classify. NOTHING is written before the fit check for
+  // that part, so a fit-or-error failure fails the run
+  // before that part's output exists.
+  const partsDir = join(ctx.dir.root, "parts");
+  mkdirSync(partsDir, { recursive: true });
+  const newParts: PartInfo[] = [];
+  const newLayers: JobLayer[] = [];
+  const newFlags: string[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i]!;
+    const entry = it.entry;
+    const flipX = entry.flip_x ?? false;
+    const flipY = entry.flip_y ?? false;
+    const rotZ = entry.rotate_z_deg ?? 0;
+    let solid = it.search !== null ? it.search.bestSolid! : it.solid;
+    if (flipX) solid = rotateAboutCentre(ctx.kernel, solid, { x: 1, y: 0, z: 0 }, 180);
+    if (flipY) solid = rotateAboutCentre(ctx.kernel, solid, { x: 0, y: 1, z: 0 }, 180);
+    if (rotZ) solid = rotateAboutCentre(ctx.kernel, solid, { x: 0, y: 0, z: 1 }, rotZ);
+    const bb = solidBoundingBox(ctx.kernel, solid);
+    const fw = bb.xmax - bb.xmin;
+    const fd = bb.ymax - bb.ymin;
+    const height = bb.zmax - bb.zmin;
+    checkPartFits(it.prefix, fw, fd, height, material, usable);
+    // Bottom-align (align_z=bottom) + export the part STEP.
+    // The placement origin is the part's own frame here —
+    // the sheet translation is layout()'s job.
+    let placed = solid;
+    if (alignZ === "bottom" && bb.zmin !== 0) {
+      placed = ctx.kernel.located(placed, translationMatrix(0, 0, -bb.zmin));
+    }
+    const partStep = join(partsDir, `${it.prefix}.step`);
+    writeFileSync(partStep, ctx.kernel.exportStep(placed));
+    const partOutDir = join(partsDir, it.prefix);
+    // Classify the in-memory placed solid, not the STEP just
+    // written: the export/import round-trip flips the
+    // profile-face pick at the 1-ULP level (see
+    // classifySolids).
+    const { manifest: man } = await classifySolidPart(ctx.kernel, placed, partStep, config, partOutDir, {
+      mode,
+      minTool,
+      only,
+    });
+    const searchResult =
+      it.search !== null ? toOrientationSearchResult(it.search) : undefined;
+    newParts.push(
+      partInfoFromManifest(man, it.prefix, it.label, flipX, flipY, rotZ, searchResult, bb),
+    );
+    for (const L of man.layers) {
+      const { layer, ...rest } = L;
+      // depends_on names a layer in the same part: it takes
+      // the prefix too (prefixLayers in multipart.ts, and
+      // multi_part.py:343/542) — without it the drill never
+      // sees its pocket in the plan's layer set and plunges
+      // from the top instead of rapiding down (eight_parts
+      // P08 DRILL_D8.00_D6.00_START5.00: 3.5 s, not 1.7 s).
+      newLayers.push({
+        layer: `${it.prefix}__${layer}`,
+        part: it.prefix,
+        ...rest,
+        ...(L.depends_on ? { depends_on: `${it.prefix}__${L.depends_on}` } : {}),
+      });
+    }
+    // runMultiPart prefixes each part's flags with its name
+    // (combinedFlags): "[P01_P01] <flag>". The TOOL PLAN and
+    // REGISTRATION PINS flags are added by plan()/layout()
+    // later and stay unprefixed, as in runMultiPart.
+    newFlags.push(...man.flags.map((f) => `[${it.prefix}] ${f}`));
+  }
+  job.parts = newParts;
+  job.layers = newLayers;
+  job.flags = newFlags;
+  refreshOutputs(job, ctx.dir);
+  writeJob(ctx.dir, job);
+  return job;
+}
+
+/** layout: place the parts on the sheet inside the clamp
+ * margin, enforcing the spacing rules (kerf + web + kerf
+ * between parts, kerf only to the usable-area boundary).
+ *
+ * The profile tools come from a pre-pass plan over the
+ * job's layers (BRA-20) — or, when no merged plan exists,
+ * from the per-part fit-rule maxima — exactly as
+ * runMultiPart derives them before packing. The spacing
+ * re-check against the CHOSEN plan is plan()'s job; layout()
+ * records check: null. */
+export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}): Job {
+  const config = ctx.config;
+  const partsCfg = opts.partsCfg ?? null;
+  const cfgFile = opts.cfgFile ?? null;
+  const layoutMode = partsCfg?.layout ?? "side_by_side";
+  const gap = partsCfg?.gap_mm ?? 10;
+  const planId = opts.plan ?? "";
+
+  // Layout scalars (BRA-16): parts.json wins, then the
+  // resolved config, then the defaults (layout.py).
+  const margin = clampMarginMm(config.clamp_margin_mm, partsCfg);
+  let material: MaterialSpec | null = null;
+  const materialRaw = opts.material ?? config.material ?? null;
+  if (materialRaw !== null) {
+    try {
+      material = typeof materialRaw === "string" ? parseMaterial(materialRaw) : materialRaw;
+    } catch (e) {
+      throw new CamwiseError("usage_error", e instanceof Error ? e.message : String(e), 1);
+    }
+  }
+  const usable = usableArea(material, margin);
+  const webMin = webMinMm(config.web_min_mm, partsCfg);
+  const webViolation = checkMarginWeb(margin, webMin);
+  if (webViolation) {
+    throw new CamwiseError("usage_error", webViolation, 1);
+  }
+  const pinClearance = pinClearanceMm(config.pin_clearance_mm, partsCfg);
+  const twoSided = partsCfg?.two_sided ?? cfgFile?.two_sided ?? false;
+  const pinDia =
+    cfgFile?.pin_diameter_mm ?? partsCfg?.pin_diameter_mm ?? DEFAULT_PIN_DIAMETER_MM;
+
+  const settings = toolplanSettings(config.toolplan);
+  const partMinDims: Record<string, number> = Object.fromEntries(
+    job.parts.map((p) => [p.name, Math.min(p.footprint_mm[0], p.footprint_mm[1])]),
+  );
+  const partZTops: Record<string, number> = Object.fromEntries(
+    job.parts.map((p) => [p.name, p.z_top]),
+  );
+
+  // ---- profile tools first (BRA-16 spacing, BRA-20
+  // pre-pass): the layout is packed from the chosen plan's
+  // profile tools, or the fit-rule maxima when no merged
+  // plan exists.
+  const profileDias: Record<string, number | null> = {};
+  let profileToolSource: string | null = null;
+  if (layoutMode === "side_by_side") {
+    const prePlan =
+      job.layers.length > 0
+        ? planTools(job.layers, settings, partMinDims, partZTops)
+        : { plans: [], error: "no layers" };
+    if (prePlan.plans.length > 0) {
+      const chosenPre = choosePlan(prePlan.plans, planId)!;
+      Object.assign(profileDias, planProfileTools(chosenPre));
+      for (const p of job.parts) {
+        if (!(p.name in profileDias)) profileDias[p.name] = null;
+      }
+      profileToolSource = `plan ${chosenPre.id}`;
+    } else {
+      for (const p of job.parts) {
+        profileDias[p.name] = profileToolDiameter(
+          job.layers.filter((L) => L.part === p.name),
+          settings,
+          Math.min(p.footprint_mm[0], p.footprint_mm[1]),
+        );
+      }
+      profileToolSource = "fit-rule maxima (no merged plan)";
+    }
+  }
+
+  // ---- pack phase (BRA-16): shelf packing inside the usable
+  // area (material minus clamp margin). Unbounded when no
+  // material is given: a single row, exactly the old
+  // behaviour, so the regressions do not move.
+  let placements: PackPlacement[] | null = null;
+  if (layoutMode === "side_by_side") {
+    const rects = job.parts.map((p) => ({
+      name: p.name,
+      w: p.footprint_mm[0],
+      d: p.footprint_mm[1],
+      tool_dia: profileDias[p.name] ?? null,
+    }));
+    try {
+      placements = packShelf(
+        rects,
+        gap,
+        usable !== null ? usable[0] : null,
+        usable !== null ? usable[1] : null,
+        webMin,
+      );
+    } catch (e) {
+      if (e instanceof PackError) throw new CamwiseError("fit_error", e.message, 1);
+      throw e;
+    }
+  } else {
+    // layout == "scene": keep scene XY; check the union fits.
+    // The parts' stocks after orient() ARE the scene stocks
+    // (the search rotates about the centre, the bottom-align
+    // moves Z only), so the union comes from the Job.
+    if (usable !== null) {
+      const uw =
+        Math.max(...job.parts.map((p) => p.stock.x_max)) -
+        Math.min(...job.parts.map((p) => p.stock.x_min));
+      const ud =
+        Math.max(...job.parts.map((p) => p.stock.y_max)) -
+        Math.min(...job.parts.map((p) => p.stock.y_min));
+      if (uw > usable[0] + TOL_MM || ud > usable[1] + TOL_MM) {
+        throw new CamwiseError(
+          "fit_error",
+          `scene layout ${pyFormatFixed(uw, 2)} x ${pyFormatFixed(ud, 2)} mm does not fit ` +
+            `usable area ${pyFormatFixed(usable[0], 2)} x ${pyFormatFixed(usable[1], 2)} mm ` +
+            `(overshoot ${pyFormatFixed(Math.max(0, uw - usable[0]), 2)} x ` +
+            `${pyFormatFixed(Math.max(0, ud - usable[1]), 2)} mm)`,
+          1,
+        );
+      }
+    }
+  }
+
+  // Suggested size when none was given (BRA-16): required
+  // usable extents (parts + kerf) + clamp margin, rounded up
+  // to the next 10 mm. The thickness input is the RAW part
+  // height (orient()'s raw bbox): the classifier rounds the
+  // stock to 3 dp, which loses the ~1e-7 OCCT noise that
+  // decides the ceil — machined's raw height is 14.0000001,
+  // so the sheet is 15 mm, not 14 (runMultiPart passes the
+  // raw bbox height to suggestMaterial the same way).
+  let suggestedMaterial: MaterialSpec | null = null;
+  if (material === null && placements !== null) {
+    const [reqW, reqD] = requiredUsableExtents(placements, profileDias, webMin);
+    const maxH = Math.max(
+      0,
+      ...job.parts.map((p) =>
+        p.raw_bbox_mm !== undefined ? p.raw_bbox_mm.z_max - p.raw_bbox_mm.z_min : p.height_mm,
+      ),
+    );
+    suggestedMaterial = suggestMaterial(reqW, reqD, maxH, margin);
+  }
+
+  // Registration pins (BRA-16 interface for BRA-13):
+  // two-sided jobs only; positions are a reservation recorded
+  // in the job, not a cut feature yet.
+  let regPins: ReturnType<typeof pinPositions>["pins"] = [];
+  let pinNote: string | null = null;
+  if (twoSided) {
+    if (placements !== null) {
+      const res = pinPositions(
+        material,
+        margin,
+        placements,
+        pinDia,
+        DEFAULT_PIN_KEEP_OUT_MM,
+        profileDias,
+        pinClearance,
+      );
+      regPins = res.pins;
+      pinNote = res.error;
+    } else {
+      pinNote = "scene layout: pin positions not computed (BRA-13)";
+    }
+  }
+  if (pinNote !== null) {
+    job.flags.push(`REGISTRATION PINS: ${pinNote}`);
+  }
+
+  // ---- write the layout into the job: placements, per-part
+  // sheet positions, and the spacing record (check: null —
+  // the re-check against the chosen plan is plan()'s job).
+  if (placements !== null) {
+    job.layout = job.parts.map((p, idx) => {
+      const pl = placements![idx]!;
+      return {
+        name: p.name,
+        x_mm: pyRound(margin + pl.x, 3),
+        y_mm: pyRound(margin + pl.y, 3),
+        w_mm: pl.w,
+        d_mm: pl.d,
+        rotate_z_deg: pl.rotate_z,
+        profile_tool_dia_mm: profileDias[p.name] ?? null,
+      } satisfies LayoutPlacement;
+    });
+    // The per-part sheet translation, from the RAW local
+    // bbox (orient()): the classifier rounds the stock to
+    // 3 dp, which loses the ~1e-7 OCCT noise — runMultiPart's
+    // final classify measures the moved solid, so its
+    // sheet-frame geometry carries the raw values (the real
+    // container's profile centre is 44.3500001, not 44.35;
+    // that 1e-7 flips the generator's profile entry point).
+    // Every translated field is re-rounded to the precision
+    // the final classify would write it at: holes and drill
+    // centres are the classifier's 2 dp group keys, bboxes
+    // 3 dp — translating a rounded value without re-rounding
+    // leaves a 3rd decimal the reference never has (kookabus
+    // holes 50.025, not 50.02).
+    const partDxDy = new Map<string, [number, number]>();
+    for (let i = 0; i < job.parts.length; i++) {
+      const p = job.parts[i]!;
+      const pl = placements[i]!;
+      // Translate the part stock into sheet frame (the
+      // placed stock runMultiPart's final classify records).
+      const raw = p.raw_bbox_mm;
+      const dx = margin + pl.x - (raw !== undefined ? raw.x_min : p.stock.x_min);
+      const dy = margin + pl.y - (raw !== undefined ? raw.y_min : p.stock.y_min);
+      partDxDy.set(p.name, [dx, dy]);
+      p.stock = {
+        x_min: pyRound(p.stock.x_min + dx, 3),
+        y_min: pyRound(p.stock.y_min + dy, 3),
+        x_max: pyRound(p.stock.x_max + dx, 3),
+        y_max: pyRound(p.stock.y_max + dy, 3),
+        z_min: p.stock.z_min,
+        z_max: p.stock.z_max,
+        thickness: p.stock.thickness,
+      };
+      // The holes, the drill centres, and the pocket bboxes
+      // are absolute XY too: they move with the part, or the
+      // generator drills at the part's local coordinates (the
+      // machined job's motion came out 239.8 s, not 237.1 s,
+      // until this landed). The per-part artifacts stay
+      // local-frame — they describe the part STEPs, which
+      // orient() wrote unplaced; only the Job is sheet-frame.
+      for (const h of p.holes) {
+        h.cx = pyRound(h.cx + dx, 2);
+        h.cy = pyRound(h.cy + dy, 2);
+      }
+      for (const L of job.layers) {
+        if (L.part !== p.name) continue;
+        if (L.centres !== undefined) {
+          L.centres = L.centres.map(([x, y]) => [pyRound(x + dx, 2), pyRound(y + dy, 2)]);
+        }
+        if (L.est.bbox_mm !== undefined && L.est.bbox_mm !== null) {
+          const b = L.est.bbox_mm;
+          L.est = {
+            ...L.est,
+            bbox_mm: [
+              pyRound(b[0] + dx, 3),
+              pyRound(b[1] + dy, 3),
+              pyRound(b[2] + dx, 3),
+              pyRound(b[3] + dy, 3),
+            ],
+          };
+        }
+        // The pocket notch bboxes are absolute XY too — and
+        // the pocket estimator (estPocketFilled) reads their
+        // positions against the pocket bbox, so untranslated
+        // notches corrupt the plan (kookabus POCKET_D18.80:
+        // 2008.7 s, not 1976.8 s).
+        if (L.est.notches !== undefined) {
+          L.est = {
+            ...L.est,
+            notches: L.est.notches.map((n) => ({
+              ...n,
+              bbox_mm: [
+                pyRound(n.bbox_mm[0] + dx, 3),
+                pyRound(n.bbox_mm[1] + dy, 3),
+                pyRound(n.bbox_mm[2] + dx, 3),
+                pyRound(n.bbox_mm[3] + dy, 3),
+              ] as [number, number, number, number],
+            })),
+          };
+        }
+      }
+      p.x_mm = pyRound(margin + pl.x, 3);
+      p.y_mm = pyRound(margin + pl.y, 3);
+      p.profile_tool_dia_mm = profileDias[p.name] ?? null;
+      p.pack_rotate_z_deg = pl.rotate_z;
+      p.rotate_z_deg = p.rotate_z_deg + pl.rotate_z;
+    }
+    // Translate the coordinate pairs inside the flags by the
+    // same (dx, dy): runMultiPart's combined flags carry
+    // sheet-frame coordinates (the final classify's), while
+    // the classifier wrote local-frame ones. Only the
+    // parenthesised (x.xx, y.yy) pairs move — other
+    // parenthesised text (top/bottom areas, BRA-13 notes)
+    // has no plain number pair and the regex leaves it
+    // alone. Each coordinate keeps the decimals it was
+    // written with (most are 2 dp; the POST-PROCESS
+    // decision_needed face centre is 1 dp). Unprefixed
+    // flags (REGISTRATION PINS, added above) have no part
+    // to translate by and are skipped. One 1 dp pair stays
+    // 0.1 mm off: the classifier rounds the local face
+    // centre to 1 dp, losing the sub-0.05 raw value that
+    // decides the sheet 1 dp boundary (eight_parts P07:
+    // (473.6,31.4), not (473.6,31.3)) — a location note,
+    // not a cut coordinate.
+    const coordRe = /\(\s*(-?\d+\.(\d+))\s*,\s*(-?\d+\.(\d+))\s*\)/g;
+    job.flags = job.flags.map((f) => {
+      const m = /^\[([^\]]+)\] /.exec(f);
+      if (m === null) return f;
+      const d = partDxDy.get(m[1]!);
+      if (d === undefined) return f;
+      return f.replace(coordRe, (_whole, xs: string, xd: string, ys: string, yd: string) =>
+        `(${pyFormatFixed(Number(xs) + d[0], xd.length)},${pyFormatFixed(Number(ys) + d[1], yd.length)})`,
+      );
+    });
+  } else {
+    job.layout = [];
+    for (const p of job.parts) {
+      p.x_mm = null;
+      p.y_mm = null;
+      p.profile_tool_dia_mm = null;
+      p.pack_rotate_z_deg = 0;
+    }
+  }
+  job.spacing = {
+    rule: "max(gap_mm, D_A + D_B + web_min_mm)",
+    edge_inset:
+      "each part outline sits its own profile tool dia (the kerf) inside the usable-area boundary (the kerf runs up to the usable boundary; the margin band is the web on the outside; clamp margin carries no tool diameter)",
+    gap_mm: gap,
+    web_min_mm: webMin,
+    pin_clearance_mm: pinClearance,
+    profile_tools_from: profileToolSource,
+    check: null,
+  };
+  job.suggested_material =
+    suggestedMaterial !== null
+      ? { x: suggestedMaterial.x, y: suggestedMaterial.y, thickness: suggestedMaterial.thickness }
+      : null;
+  job.usable_area_mm =
+    usable !== null ? { x: pyRound(usable[0], 3), y: pyRound(usable[1], 3) } : null;
+  job.registration_pins = twoSided ? regPins : null;
+  writeJob(ctx.dir, job);
+  return job;
+}
+
+/** plan: choose the tools and the cut order (ranked plans,
+ * Plan A chosen), recording the planner's estimate — then
+ * re-check the packed spacing against the chosen plan's
+ * actual profile tools (BRA-16 item 6). */
+export function plan(ctx: StageContext, job: Job, opts: PipelineOptions = {}): Job {
+  const config = ctx.config;
+  const planId = opts.plan ?? "";
+  const settings = toolplanSettings(config.toolplan);
+  const partMinDims: Record<string, number> = Object.fromEntries(
+    job.parts.map((p) => [p.name, Math.min(p.footprint_mm[0], p.footprint_mm[1])]),
+  );
+  const partZTops: Record<string, number> = Object.fromEntries(
+    job.parts.map((p) => [p.name, p.z_top]),
+  );
+
+  const toolPlan =
+    job.layers.length > 0
+      ? planTools(job.layers, settings, partMinDims, partZTops)
+      : { plans: [], error: "no layers" };
+  let chosen: ReturnType<typeof choosePlan> = null;
+  if (toolPlan.plans.length > 0) {
+    const chosenPlan = choosePlan(toolPlan.plans, planId)!;
+    chosen = chosenPlan;
+    const order = new Map(chosenPlan.layers.map((e, idx) => [e.layer, idx]));
+    job.layers.sort((a, b) => (order.get(a.layer) ?? 99) - (order.get(b.layer) ?? 99));
+    job.tool_plan = { plans: toolPlan.plans, error: toolPlan.error, chosen: chosenPlan.id };
+  } else {
+    job.tool_plan = { plans: [], error: toolPlan.error, chosen: "" };
+    job.flags.push(
+      `TOOL PLAN: ${toolPlan.error} — no tool recommendations; gadget falls back to its TOOLS table`,
+    );
+  }
+
+  // ---- spacing re-check (BRA-16 item 6): the layout was
+  // packed from the chosen plan's profile tools (BRA-20) or
+  // the fit-rule maxima — but the chosen plan is what
+  // actually cuts, so verify its real profile tools against
+  // the packed gaps before writing anything.
+  if (job.layout.length > 0 && toolPlan.plans.length > 0 && chosen !== null) {
+    const margin = job.clamp_margin_mm;
+    const placements: PackPlacement[] = job.layout.map((pl) => ({
+      name: pl.name,
+      x: pl.x_mm - margin,
+      y: pl.y_mm - margin,
+      w: pl.w_mm,
+      d: pl.d_mm,
+      rotate_z: pl.rotate_z_deg,
+    }));
+    const actualDias = planProfileTools(chosen);
+    const gap = job.spacing?.gap_mm ?? 10;
+    const webMin = job.spacing?.web_min_mm ?? config.web_min_mm;
+    const violations = verifySpacing(placements, actualDias, gap, webMin);
+    const materialRaw = opts.material ?? config.material ?? null;
+    const material =
+      materialRaw !== null
+        ? typeof materialRaw === "string"
+          ? parseMaterial(materialRaw)
+          : materialRaw
+        : null;
+    const usable = usableArea(material, margin);
+    if (material !== null && usable !== null) {
+      violations.push(...verifyEdgeInsets(placements, actualDias, usable[0], usable[1], webMin));
+    }
+    if (violations.length > 0) {
+      throw new CamwiseError(
+        "fit_error",
+        `spacing re-check failed against plan ${chosen.id} — the packed layout does not fit ` +
+          `the chosen plan's profile tools:\n${violations.join("\n")}`,
+        1,
+      );
+    }
+    if (job.spacing !== null) {
+      job.spacing.check =
+        `verified against plan ${chosen.id} (profile tools ` +
+        Object.entries(actualDias)
+          .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+          .map(([k, v]) => `${k} ${pyFormatFixed(v, 2)} mm`)
+          .join(", ") +
+        `)`;
+    }
+  }
+
+  writeJob(ctx.dir, job);
+  return job;
+}
+
+/** The job's DXF, the way mldxf_guides.main() finds it: the
+ * first job.outputs entry ending in .dxf with no "/" in the
+ * name, else the first *.dxf at the top of the job dir
+ * (sorted). */
+function findJobDxf(dir: JobDir, job: Job): string {
+  for (const o of job.outputs ?? []) {
+    if (o.file.endsWith(".dxf") && !o.file.includes("/")) return o.file;
+  }
+  const top = readdirSync(dir.root)
+    .filter((f) => f.endsWith(".dxf"))
+    .sort();
+  if (top.length > 0) return top[0]!;
+  throw new CamwiseError("guides_no_dxf", `no DXF file found in ${dir.root} — guides need the job's DXF to add the GUIDE_CLAMP layer`);
+}
+
+/** Refresh one job.outputs entry after a stage rewrote the
+ * file: recompute its sha256 when the entry is recorded
+ * (Python's _write_outputs rebuilds the whole list; the TS
+ * stages refresh only the files they touch). */
+function refreshOutputHash(job: Job, dir: JobDir, rel: string): void {
+  const entry = (job.outputs ?? []).find((o) => o.file === rel);
+  if (entry !== undefined && existsSync(join(dir.root, rel))) {
+    entry.sha256 = sha256File(join(dir.root, rel));
+  }
+}
+
+/** guides: place the clamps and prove the contact balance
+ * (V3.16), recording the verdict with the numbers. The
+ * machine + clamp libraries come from the stage context
+ * (V4.7's CLI loads them from the home); the job DXF gains
+ * the GUIDE_CLAMP layer, report.md gains the guides section,
+ * and job.json gains the workholding section. manifest.json
+ * is a byte-identical copy of job.json in the Python build;
+ * the TS pipeline's manifest handling is V4.7's (the
+ * Job↔manifest conversion), so this stage does not write it.
+ * The context is deliberately the narrow slice the stage reads
+ * (machine + clamps + dir) rather than the full StageContext:
+ * the standalone `guides` command calls this stage on an
+ * existing job dir with no kernel and no pipeline run, and the
+ * pipeline passes its full StageContext (structurally
+ * compatible). */
+export function guides(ctx: Pick<StageContext, "machine" | "clamps" | "dir">, job: Job): Job {
+  if (!ctx.machine || !ctx.clamps) {
+    throw new CamwiseError(
+      "guides_inputs_missing",
+      "guides needs the home's machine + clamp libraries — the caller loads them (live home, or the recorded provenance on a rerun replay) and passes them in the stage context",
+    );
+  }
+  const dxfName = findJobDxf(ctx.dir, job);
+  const dxfPath = join(ctx.dir.root, dxfName);
+  const dxfText = readFileSync(dxfPath, "utf-8");
+  const workholding = computeGuides(job, dxfText, ctx.machine, ctx.clamps);
+  job.workholding = workholding;
+  writeFileSync(dxfPath, addGuideLayer(dxfText, workholding.clamps), "utf-8");
+  const reportPath = join(ctx.dir.root, "report.md");
+  const section = guidesReportSection(workholding);
+  if (existsSync(reportPath)) {
+    writeFileSync(reportPath, replaceGuidesSection(readFileSync(reportPath, "utf-8"), section), "utf-8");
+  } else {
+    writeFileSync(reportPath, "# Workholding guides (V2.9)\n" + section, "utf-8");
+  }
+  refreshOutputHash(job, ctx.dir, dxfName);
+  refreshOutputHash(job, ctx.dir, "report.md");
+  writeJob(ctx.dir, job);
+  return job;
+}
+
+/** The pipeline in order. runPipeline is the one-call form
+ * the CLI uses: classify → orient → layout → plan → guides,
+ * each stage persisting to the job dir. */
+export const PIPELINE_ORDER = ["classify", "orient", "layout", "plan", "guides"] as const;
+export type PipelineStageName = (typeof PIPELINE_ORDER)[number];
+
+export async function runPipeline(
+  ctx: StageContext,
+  stepPath: string,
+  opts: PipelineOptions = {},
+): Promise<Job> {
+  let job = await classify(ctx, stepPath, opts);
+  job = await orient(ctx, job, opts);
+  job = layout(ctx, job, opts);
+  job = plan(ctx, job, opts);
+  job = guides(ctx, job);
+  return job;
+}

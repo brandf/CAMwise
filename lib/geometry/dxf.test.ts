@@ -1,0 +1,307 @@
+// V4.9 — DXF writer + reader + canonical signature port.
+//
+// The writer (lib/geometry/dxf.ts) was already re-homed from
+// the V4.2 spike at V4.3; this file proves the reader
+// (./dxf_read.ts) and the signature (./signature.ts) against
+// the Python oracle, on the five real fixture DXFs.
+//
+// Fixtures (all in-repo, committed):
+//   - docs-v4/parity/multipart-ref/<job>/<job>.dxf — the
+//     Python-written merged DXFs (V4.5 parity refs).
+//   - docs-v4/spike-dxf/out/entities-<job>.json + <job>-b.dxf
+//     — the V4.2 spike's extracted streams and writer-B
+//     outputs of the bench DXFs.
+//   - lib/geometry/testdata/synthetic-text.dxf — an ezdxf
+//     file with a TEXT entity (an unknown type), for the
+//     (layer, type) signature branch.
+//
+// Python ground truth below was computed with the repo venv
+// python (mldxf_dxf.py — the oracle) and CPython repr/round;
+// it is embedded, not recomputed at test time, so `bun test`
+// needs no Python.
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { writeDxf } from "./dxf.ts";
+import {
+  countByType,
+  dxfLayers,
+  entitiesToSegs,
+  entityLayers,
+  extractEntities,
+  parseDxf,
+  parseLwpl,
+  readDxfLoops,
+} from "./dxf_read.ts";
+import { loopPoints } from "./loops.ts";
+import { dxfEqual, dxfSignature, dxfSignatureOfEntities, entityTupleString, pyFloatRepr, roundTo4Exact } from "./signature.ts";
+import { pyFormatFixed, pyRound } from "./segments.ts";
+
+const REF = new URL("../../docs-v4/parity/multipart-ref/", import.meta.url).pathname;
+const SPIKE_OUT = new URL("../../docs-v4/spike-dxf/out/", import.meta.url).pathname;
+const TESTDATA = new URL("./testdata/", import.meta.url).pathname;
+
+const FIXTURES: { job: string; file: string }[] = [
+  { job: "container", file: "container/container.dxf" },
+  { job: "machined", file: "machined/machined.dxf" },
+  { job: "eight_parts", file: "eight_parts/eight_parts.dxf" },
+  { job: "kookabus", file: "kookabus/kookabus-03-enclosure.dxf" },
+  { job: "real_container_auto", file: "real_container_auto/real_container.dxf" },
+];
+
+// Canonical signatures of the Python-written DXFs, from
+// mldxf_dxf.py (venv python, 2026-11-27).
+const PYTHON_SIG: Record<string, string> = {
+  container: "af4b7cec3a016c0293f01999243716fca51aa487264e6962a3a64fcacedf9842",
+  machined: "e9fdbf9d632b454aa91b53e3c222b50dda8c1343a6e6a27c8cd41d51f70621bc",
+  eight_parts: "6ecc1ea9ebd2d29a8b956d434b4a05ab92e8bd73d1cb44a9d0ea3901c5ac7585",
+  kookabus: "8d1fdfa5943b7c37b56282e036c00402316f91537890243daba3d3d4159809a8",
+  real_container_auto: "fd3dead2e7fe83759feb3e88772b4b9cb2718e105424e2181fe0b09c43318612",
+};
+
+// Sorted LAYER-table contents of the Python-written DXFs,
+// from ezdxf (venv python, 2026-11-27).
+const PYTHON_LAYERS: Record<string, string[]> = {
+  container: ["0", "Defpoints", "P01_P01__DRILL_D5.00_THRU", "P01_P01__POCKET_D6.00", "P01_P01__PROFILE_THRU", "P02_P02__POCKET_D5.00", "P02_P02__PROFILE_THRU"],
+  machined: ["0", "Defpoints", "P01_P01__DRILL_D12.00_D3.00", "P01_P01__DRILL_D5.00_THRU", "P01_P01__DRILL_D6.00_THRU", "P01_P01__DRILL_D8.00_D5.00", "P01_P01__POCKET_D3.00", "P01_P01__POCKET_D5.00", "P01_P01__POCKET_D9.00_START5.00", "P01_P01__PROFILE_THRU", "P01_P01__THROUGH_CUT"],
+  eight_parts: ["0", "Defpoints", "P01_P01__DRILL_D6.00_THRU", "P01_P01__PROFILE_THRU", "P02_P02__DRILL_D12.00_THRU", "P02_P02__PROFILE_THRU", "P03_P03__DRILL_D5.00_THRU", "P03_P03__POCKET_D4.00", "P03_P03__PROFILE_THRU", "P04_P04__DRILL_D4.00_THRU", "P04_P04__PROFILE_THRU", "P04_P04__THROUGH_CUT", "P05_P05__DRILL_D12.00_D4.00", "P05_P05__DRILL_D6.00_THRU", "P05_P05__PROFILE_THRU", "P06_P06__PROFILE_THRU", "P06_P06__THROUGH_CUT", "P07_P07__POCKET_D22.50", "P07_P07__PROFILE_THRU", "P08_P08__DRILL_D6.00_THRU", "P08_P08__DRILL_D8.00_D6.00_START5.00", "P08_P08__POCKET_D5.00", "P08_P08__PROFILE_THRU"],
+  kookabus: ["0", "Defpoints", "P01_P01__DRILL_D2.90_D0.80_START18.80", "P01_P01__POCKET_D11.30", "P01_P01__POCKET_D12.20", "P01_P01__POCKET_D13.80", "P01_P01__POCKET_D18.80", "P01_P01__POCKET_D2.40", "P01_P01__POCKET_D9.70", "P01_P01__PROFILE_THRU", "P02_P02__DRILL_D3.40_THRU", "P02_P02__POCKET_D0.60", "P02_P02__POCKET_D2.80", "P02_P02__PROFILE_THRU", "P02_P02__THROUGH_CUT", "P03_P03__DRILL_D3.40_D0.40", "P03_P03__DRILL_D5.00_D3.00", "P03_P03__POCKET_D4.20", "P03_P03__PROFILE_THRU", "P03_P03__THROUGH_CUT"],
+  real_container_auto: ["0", "Defpoints", "P01_P01__DRILL_D2.25_D1.55_START1.50", "P01_P01__POCKET_D1.50", "P01_P01__POCKET_D6.50_START1.50", "P01_P01__PROFILE_THRU", "P02_P02__DRILL_D2.25_D1.55", "P02_P02__POCKET_D1.50", "P02_P02__POCKET_D5.00_START1.50", "P02_P02__PROFILE_THRU"],
+};
+
+// Synthetic TEXT fixture (ezdxf-written, venv python).
+const SYNTHETIC_SIG = "aa0d6569553a1b84241c296e4cb95f25f95006ae64160c5f270226c6cc2a9aaa";
+
+function headerVar(text: string, name: string): string | null {
+  const lines = text.split("\n");
+  for (let i = 0; i + 1 < lines.length; i++) {
+    if (lines[i]!.trim() === "9" && lines[i + 1]!.trim() === name) return lines[i + 3]!.trim();
+  }
+  return null;
+}
+
+const r3 = (n: number) => {
+  const v = Math.round(n * 1000) / 1000;
+  return Object.is(v, -0) ? 0 : v;
+};
+
+/** Per-layer loop summary: [layer, loop count, sampled points]. */
+function loopsSummary(text: string): [string, number, number[][][]][] {
+  const loops = readDxfLoops(text);
+  return [...loops.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([layer, ls]) => [
+      layer,
+      ls.length,
+      ls.map((l) => loopPoints(l).map((p) => [r3(p.x), r3(p.y)])),
+    ]);
+}
+
+describe("pyFloatRepr — Python repr() of a float", () => {
+  // [value, CPython repr(value)] — computed with python3.
+  const cases: [number, string][] = [
+    [0.0, "0.0"],
+    [-0.0, "-0.0"],
+    [10.0, "10.0"],
+    [-90.0, "-90.0"],
+    [102.425, "102.425"],
+    [1.125, "1.125"],
+    [1.375, "1.375"],
+    [2.675, "2.675"],
+    [0.0001, "0.0001"],
+    [0.00001, "1e-05"],
+    [0.000015, "1.5e-05"],
+    [1e15, "1000000000000000.0"],
+    [1e16, "1e+16"],
+    [1234567890123456.0, "1234567890123456.0"],
+    [9999999999999998.0, "9999999999999998.0"],
+    [0.1, "0.1"],
+    [1 / 3, "0.3333333333333333"],
+    [2.5, "2.5"],
+    [-0.0001, "-0.0001"],
+    [100000.0, "100000.0"],
+    [123456.789, "123456.789"],
+    [5e-324, "5e-324"],
+    [1.7976931348623157e308, "1.7976931348623157e+308"],
+    [123.4567, "123.4567"],
+    [0.30000000000000004, "0.30000000000000004"],
+    [7.0, "7.0"],
+    [-7.5, "-7.5"],
+    [123456789.1234, "123456789.1234"],
+  ];
+  for (const [v, want] of cases) {
+    test(`repr(${v}) is ${want}`, () => {
+      expect(pyFloatRepr(v)).toBe(want);
+    });
+  }
+});
+
+describe("roundTo4Exact — Python round(x, 4)", () => {
+  // [value, CPython repr(round(value, 4))] — computed with
+  // python3. The tie cases are the ones the lib's pyRound
+  // (17-digit decimal rounding) gets wrong: the double sits a
+  // hair off the decimal tie, and only the exact binary value
+  // tells which side. E.g. 104.15195 → Python 104.1519,
+  // pyRound 104.152.
+  const cases: [number, string][] = [
+    [104.15195, "104.1519"],
+    [166.60655, "166.6065"],
+    [623.28035, "623.2803"],
+    [388.44225, "388.4423"],
+    [234.05255, "234.0525"],
+    [217.81795, "217.8179"],
+    [438.95605, "438.9561"],
+    [114.48085, "114.4809"],
+    [156.61265, "156.6127"],
+    [778.87275, "778.8727"],
+    [1.125, "1.125"],
+    [2.675, "2.675"],
+    [1e-5, "0.0"],
+    [5e-324, "0.0"],
+    [0.30000000000000004, "0.3"],
+    [-0.0, "-0.0"],
+    [102.425, "102.425"],
+  ];
+  for (const [v, want] of cases) {
+    test(`round(${v}, 4) is ${want}`, () => {
+      expect(pyFloatRepr(roundTo4Exact(v))).toBe(want);
+    });
+  }
+});
+
+describe("pyFormatFixed / pyRound — Python round() / f-string formatting", () => {
+  // [value, ndigits, CPython f"{value:.{ndigits}f}"] — computed
+  // with the repo venv python. The 3.165 case is the regression:
+  // 3.165 is really 3.1650000000000000355…, so at 17 significant
+  // digits it looks like an exact tie (rounds to even, 3.16)
+  // while Python rounds it up to 3.17. pyFormatFixed uses 21
+  // digits so the direction resolves (V4.7: real_container_auto
+  // P02's orientation-search cut_minutes, 3.17 vs 3.16).
+  const cases: [number, number, string][] = [
+    [3.165, 2, "3.17"],
+    [189.9 / 60, 2, "3.17"],
+    [2.675, 2, "2.67"],
+    [1.125, 2, "1.12"],
+    [1.375, 2, "1.38"],
+    [31.35, 1, "31.4"],
+    [74.525, 2, "74.53"],
+    [104.15195, 4, "104.1519"],
+    [0.0, 2, "0.00"],
+    [-0.0, 2, "-0.00"],
+  ];
+  for (const [v, nd, want] of cases) {
+    test(`pyFormatFixed(${v}, ${nd}) is ${want}`, () => {
+      expect(pyFormatFixed(v, nd)).toBe(want);
+    });
+  }
+  test("pyRound(3.165, 2) is 3.17", () => {
+    expect(pyRound(3.165, 2)).toBe(3.17);
+  });
+});
+
+describe("entityTupleString — Python str() of an entity tuple", () => {
+  test("CIRCLE / LINE / ARC / LWPOLYLINE / single-point polyline", () => {
+    expect(entityTupleString({ layer: "L", type: "CIRCLE", cx: 10, cy: 20, r: 1.125 })).toBe(
+      "('L', 'CIRCLE', 10.0, 20.0, 1.125)",
+    );
+    expect(entityTupleString({ layer: "L", type: "LINE", x1: 0, y1: 0, x2: 10, y2: 0 })).toBe(
+      "('L', 'LINE', 0.0, 0.0, 10.0, 0.0)",
+    );
+    expect(entityTupleString({ layer: "L", type: "ARC", cx: 0, cy: 0, r: 5, a0: -90, a1: 0 })).toBe(
+      "('L', 'ARC', 0.0, 0.0, 5.0, -90.0, 0.0)",
+    );
+    expect(
+      entityTupleString({ layer: "L", type: "LWPOLYLINE", pts: [{ x: 0, y: 0 }, { x: 1, y: 1 }], closed: true }),
+    ).toBe("('L', 'LWPOLYLINE', ((np.float64(0.0), np.float64(0.0)), (np.float64(1.0), np.float64(1.0))))");
+    // A one-point tuple carries a trailing comma in Python.
+    expect(entityTupleString({ layer: "L", type: "LWPOLYLINE", pts: [{ x: 1, y: 2 }], closed: false })).toBe(
+      "('L', 'LWPOLYLINE', ((np.float64(1.0), np.float64(2.0)),))",
+    );
+    expect(entityTupleString({ layer: "L", type: "LWPOLYLINE", pts: [], closed: false })).toBe(
+      "('L', 'LWPOLYLINE', ())",
+    );
+  });
+});
+
+describe("DXF reader + writer + signature — five fixtures", () => {
+  for (const fx of FIXTURES) {
+    test(`${fx.job}: TS signature matches the Python oracle`, () => {
+      const pyText = readFileSync(REF + fx.file, "utf-8");
+      expect(dxfSignature(pyText)).toBe(PYTHON_SIG[fx.job]);
+      expect([...dxfLayers(pyText)].sort()).toEqual(PYTHON_LAYERS[fx.job]);
+    });
+
+    test(`${fx.job}: writer output hashes the same, and the reader round-trips it`, () => {
+      const pyText = readFileSync(REF + fx.file, "utf-8");
+      const ents = extractEntities(pyText);
+      expect(ents.length).toBeGreaterThan(0);
+      const layers = entityLayers(ents);
+
+      // The writer is deterministic for a given entity stream.
+      const out1 = writeDxf(ents, layers);
+      expect(writeDxf(ents, layers)).toBe(out1);
+      // Header: R2010, mm — the same version and units as Python/ezdxf.
+      expect(headerVar(out1, "$ACADVER")).toBe("AC1024");
+      expect(headerVar(out1, "$INSUNITS")).toBe("4");
+      // Layer records: implicit 0 + Defpoints plus every entity layer.
+      for (const name of ["0", "Defpoints", ...layers]) {
+        expect(out1).toContain(`\n2\n${name}\n`);
+      }
+      // The signature of the writer's file is the Python file's.
+      expect(dxfSignature(out1)).toBe(PYTHON_SIG[fx.job]);
+      expect(dxfSignatureOfEntities(ents, ["0", "Defpoints", ...layers])).toBe(PYTHON_SIG[fx.job]);
+      expect(dxfEqual(pyText, out1)).toBe(true);
+
+      // Round-trip: the reader extracts identical entities.
+      const back = extractEntities(out1);
+      expect(back).toEqual(ents);
+      expect(countByType(back)).toEqual(countByType(ents));
+      const pyArcs = ents.filter((e) => e.type === "ARC");
+      const backArcs = back.filter((e) => e.type === "ARC");
+      expect(backArcs.map((a) => (a.type === "ARC" ? [a.a0, a.a1] : []))).toEqual(
+        pyArcs.map((a) => (a.type === "ARC" ? [a.a0, a.a1] : [])),
+      );
+      const pyPl = ents.filter((e) => e.type === "LWPOLYLINE");
+      const backPl = back.filter((e) => e.type === "LWPOLYLINE");
+      expect(backPl.length).toBe(pyPl.length);
+      expect(backPl.every((p) => p.type === "LWPOLYLINE" && p.closed)).toBe(true);
+      expect(backPl.map((p) => (p.type === "LWPOLYLINE" ? p.pts.length : 0))).toEqual(
+        pyPl.map((p) => (p.type === "LWPOLYLINE" ? p.pts.length : 0)),
+      );
+
+      // Reader-level: the toolpath reader sees the same segments
+      // per layer, and the same polylines, on both files.
+      const segCount = (text: string) => {
+        const m = entitiesToSegs(parseDxf(text));
+        return [...m.entries()].map(([l, s]) => [l, s.length]).sort();
+      };
+      expect(segCount(out1)).toEqual(segCount(pyText));
+      expect(parseLwpl(out1).length).toBe(parseLwpl(pyText).length);
+
+      // Loop-level: the same loops, same sampled points, per layer.
+      expect(loopsSummary(out1)).toEqual(loopsSummary(pyText));
+    });
+  }
+});
+
+describe("DXF reader — the V4.2 spike's streams", () => {
+  for (const fx of FIXTURES) {
+    test(`${fx.job}: lib reader extracts the spike's stream from the writer-B file`, () => {
+      const bText = readFileSync(`${SPIKE_OUT}${fx.job}-b.dxf`, "utf-8");
+      const { ents } = JSON.parse(readFileSync(`${SPIKE_OUT}entities-${fx.job}.json`, "utf-8")) as {
+        layers: string[];
+        ents: ReturnType<typeof extractEntities>;
+      };
+      expect(extractEntities(bText)).toEqual(ents);
+    });
+  }
+});
+
+describe("DXF signature — unknown entity types", () => {
+  test("a TEXT entity contributes (layer, type) only, as in Python", () => {
+    const text = readFileSync(TESTDATA + "synthetic-text.dxf", "utf-8");
+    expect(dxfSignature(text)).toBe(SYNTHETIC_SIG);
+    expect([...dxfLayers(text)].sort()).toEqual(["0", "Defpoints", "TEST_LAYER"]);
+    const ents = extractEntities(text);
+    expect(ents).toEqual([{ layer: "TEST_LAYER", type: "LINE", x1: 0, y1: 0, x2: 10, y2: 0 }]);
+  });
+});

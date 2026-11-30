@@ -1,0 +1,18 @@
+{
+  "clamps": [
+    {
+      "count": 4,
+      "footprint_mm": [
+        20,
+        12
+      ],
+      "id": "test-tt-clamp",
+      "keep_out_mm": 5,
+      "method": "t_track_clamp",
+      "notes": "SCRATCH TEST FIXTURE ONLY \u2014 not a real clamp measurement.",
+      "t_track": true,
+      "type": "top_down"
+    }
+  ],
+  "version": 1
+}

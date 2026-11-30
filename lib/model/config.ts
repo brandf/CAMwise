@@ -1,0 +1,270 @@
+// The config model — one definition for the home libraries, the
+// --config file, and the resolved (effective) config (V4_SCOPE.md
+// §3.2). The validation rules live in mldxf_config.py; V4.7 ports
+// them with the rules intact. This file is the shape those rules
+// validate — the types, not the validators.
+//
+// Precedence (verified, docs-v3/z_zero.md): the --config file's
+// values win over home preferences.json, which wins over code
+// defaults. A --config naming a missing file is a hard error
+// (config_file_not_found), never silent defaults. preferences.json
+// is recorded for provenance only — no pipeline code reads it
+// except the z_zero fallback.
+
+/** How a clamp holds the sheet (V3.16 contact-balance model).
+ * top_down = hold-down at a point + lateral resistance via
+ * friction (mu x hold-down); edge_push = push-only lateral force
+ * on exactly one edge at its contact, never a pull; pin = two-way
+ * lateral constraint at a point, no hold-down. Defined here
+ * (clamps are config) and reused by the job's placed clamps. */
+export type ClampContactType = "top_down" | "edge_push" | "pin";
+
+/** Where the work origin sits in Z. "top" is Brandon's workflow:
+ * zero XY on the corner, Z probe on top of the workpiece to touch
+ * off tool length. Default "top". Recorded in
+ * config_snapshot.z_zero / z_zero_source — NOT a top-level job
+ * field (the job file carries no top-level z_zero). */
+export type ZZero = "top" | "bottom";
+
+/** A T-track slot: one straight slot along one bed axis. The
+ * `at_*_mm` coordinate is the slot's fixed position; the
+ * `from_*_mm` / `to_*_mm` pair is its run. A slot whose
+ * placeholder flag is set is NOT a measurement — guides refuse
+ * to run on a placeholder machine (t_track_placeholder). */
+export interface MachineSlot {
+  axis: "x" | "y";
+  at_x_mm?: number;
+  at_y_mm?: number;
+  from_x_mm?: number;
+  to_x_mm?: number;
+  from_y_mm?: number;
+  to_y_mm?: number;
+  placeholder?: boolean;
+  comment?: string;
+}
+
+/** The machine's T-track grid. */
+export interface TTrack {
+  placeholder: boolean;
+  slot_width_mm: number;
+  slots: MachineSlot[];
+  comment?: string;
+}
+
+/** The home's machine.json (mldxf_config.py load_machine). The
+ * bed is the Onefinity Elite Foreman, 1222.4 x 1222.4 mm, until
+ * the user records another machine. */
+export interface Machine {
+  /** File-format version (any integer >= 1 — mldxf_config.py
+   * require_version); the loader carries the file's version. */
+  version: number;
+  id: string;
+  name: string;
+  /** Controller family: "masso" (Onefinity Elite) or "grbl". */
+  controller: string;
+  bed: { width_mm: number; depth_mm: number };
+  t_track: TTrack;
+  /** Default post id (e.g. "masso-mm"); the job records the post
+   * actually used per G-code file. */
+  post_processor: string;
+  default_material: string | null;
+}
+
+/** How a clamp holds the sheet — see ClampContactType in
+ * config.ts (clamps are config; the job reuses the type). */
+export type ClampMethod = "t_track_clamp" | "tape" | "glue" | "screw" | "pin";
+
+/** One entry in the home's clamps.json library (mldxf_config.py
+ * _validate_clamp). count 0 entries are templates, not owned
+ * clamps — guides count only slot-mounted (t_track: true) entries
+ * with count > 0. A hold-down force that is unknown is unmeasured,
+ * not small: guides report what the worst cut demands and leave
+ * the verdict unproven. */
+export interface ClampEntry {
+  id: string;
+  method: ClampMethod;
+  /** Contact type; a t_track_clamp is top_down unless recorded
+   * otherwise. Tape/glue/screw entries carry no type. */
+  type?: ClampContactType;
+  count: number;
+  footprint_mm: [number, number];
+  keep_out_mm: number;
+  t_track: boolean;
+  /** Rated hold-down force in N, from the clamp's spec or a
+   * measured pull test. Null/absent = unrated = unproven. */
+  hold_down_force_n?: number | null;
+  /** Rated lateral capacity in N (pins, edge-push). Null/absent =
+   * unrated. */
+  lateral_capacity_n?: number | null;
+  /** Friction coefficient override for this clamp (default 0.2). */
+  friction_mu?: number | null;
+  notes?: string;
+}
+
+/** The home's clamps.json file. */
+export interface ClampsFile {
+  /** File-format version (any integer >= 1 — mldxf_config.py
+   * require_version); the loader carries the file's version. */
+  version: number;
+  clamps: ClampEntry[];
+}
+
+/** The home's preferences.json (mldxf_config.py
+ * _validate_preferences). Only the keys below affect anything;
+ * anything else in the file is provenance. units must be "mm"
+ * when present; inventory_mode must be "advisory" when present;
+ * vcarve.z_zero supplies the Z-zero fallback. */
+export interface Preferences {
+  units?: "mm";
+  inventory_mode?: "advisory";
+  /** The vcarve section (mldxf_config.py _VCARVE_KEYS): the
+   * gadget mode, whether the material thickness comes from
+   * the STEP, the VCarve post-processor name, and the Z-zero.
+   * Only z_zero is read by the pipeline (the z_zero fallback);
+   * the rest are validated and carried for the snapshot. */
+  vcarve?: {
+    gadget_mode?: "full" | "check" | "dxf" | "manifest";
+    material_thickness_from_step?: boolean;
+    post_processor?: string;
+    z_zero?: ZZero;
+  };
+}
+
+/** Orientation-search penalty weights (config.example.json). */
+export interface OrientationPenalties {
+  flip: number;
+  hole_not_from_top: number;
+  no_plan: number;
+  pocket_not_from_top: number;
+  post_cnc_3d: number;
+  post_decision_needed: number;
+  post_drill_press: number;
+  post_hand_router: number;
+  post_router_table: number;
+}
+
+/** Tabs on a profile cut (config.example.json toolplan.tabs).
+ * A config file may give a partial dict — the planner merges
+ * it over the defaults (toolplan.py settings()). */
+export interface ToolplanTabs {
+  enabled: boolean;
+  count: number;
+  length_mm: number;
+  thickness_mm: number;
+}
+
+/** The planner's tunables (config.example.json toolplan).
+ * The optional fields are the V4.5 additions the planner
+ * reads (toolplan.py settings()); absent means the Python
+ * DEFAULTS apply — the planner resolves them, the config
+ * does not carry defaults. max_endmill_ratio / floor are
+ * nullable: null disables the tool-size cap (Python's
+ * st.get returns None). Known V4.7 gaps (do not expand
+ * here): no max_drill_mm, no post_method_overrides. */
+export interface ToolplanConfig {
+  feed_mm_s: number | null;
+  finish_allowance_mm: number;
+  finish_corners: boolean;
+  max_corner_radius_mm: number | null;
+  max_plans: number;
+  plunge_mm_s: number | null;
+  spindle_rpm: number;
+  standard_endmills_in: number[];
+  standard_endmills_mm: number[];
+  stepdown_mm?: number;
+  stepover_pct?: number;
+  tool_change_seconds?: number;
+  tabs?: Partial<ToolplanTabs>;
+  max_endmill_ratio?: number | null;
+  max_endmill_floor_mm?: number | null;
+}
+
+/** The --config file (mldxf_config.py). Every field is optional:
+ * absent means "code default". The file is JSON; a missing file
+ * is config_file_not_found. */
+export interface RunConfig {
+  clamp_margin_mm?: number;
+  material?: string | null;
+  min_tool_mm?: number;
+  only?: string | null;
+  orientation_penalties?: Partial<OrientationPenalties>;
+  orientation_tie_minutes?: number;
+  pin_clearance_mm?: number;
+  pin_diameter_mm?: number;
+  tol_mm?: number;
+  toolplan?: Partial<ToolplanConfig>;
+  /** Two-sided job (registration pins reserved) — the
+   * config file's value, below parts.json's. */
+  two_sided?: boolean;
+  /** The vcarve section (same shape as Preferences.vcarve):
+   * only z_zero is read by the pipeline (the z_zero
+   * precedence); the rest are validated and carried for the
+   * snapshot. */
+  vcarve?: {
+    gadget_mode?: "full" | "check" | "dxf" | "manifest";
+    material_thickness_from_step?: boolean;
+    post_processor?: string;
+    z_zero?: ZZero;
+  };
+  web_min_mm?: number;
+  /** Max drill diameter the search / classifier considers
+   * (Python's config supports it; V4.7 resolves it — the
+   * classifier defaulted to 20.0 before). */
+  max_drill_mm?: number;
+  /** Post-processing method overrides by feature key
+   * (Python's config supports them; V4.7 resolves them). */
+  post_method_overrides?: Record<string, string>;
+  /** Stock size as [W, D, T] mm — the config-file alternative
+   * to `material` (orient_search.py reads either). Validated
+   * like preferences.json; resolveConfig converts it to the
+   * "WxDxT" material string when `material` is absent. */
+  stock_size_mm?: [number, number, number] | null;
+}
+
+/** The resolved (effective) config a stage runs with: code
+ * defaults + the --config file + CLI flags, precedence applied.
+ * Defaults: clamp_margin_mm 15 (V3, kerf-only edge inset — the
+ * margin is clamp space, not tool padding), z_zero "top". A stage
+ * never re-resolves precedence; it receives this. */
+export interface ResolvedConfig {
+  clamp_margin_mm: number;
+  material: string | null;
+  min_tool_mm: number;
+  only: string | null;
+  orientation_penalties: OrientationPenalties;
+  orientation_tie_minutes: number;
+  pin_clearance_mm: number;
+  pin_diameter_mm: number;
+  tol_mm: number;
+  toolplan: ToolplanConfig;
+  /** Minimum remaining web between profile cuts (layout.py
+   * web_min_mm, default 5). The clamp margin must be bigger
+   * than this — the margin band is the web on the outside. */
+  web_min_mm: number;
+  z_zero: ZZero;
+  /** Where the effective z_zero came from: "config file" |
+   * "home preferences" | "default" (mldxf_config.py
+   * effective_z_zero's literals). Recorded in the job. */
+  z_zero_source: string;
+  /** Max drill diameter the search / classifier considers
+   * (default 20.0 — the search's default, never the config's
+   * min-tool). Resolved by V4.7; the classifier-port doc
+   * flagged its absence. */
+  max_drill_mm: number;
+  /** Post-processing method overrides by feature key
+   * (default {}). Resolved by V4.7; the classifier-port doc
+   * flagged its absence. */
+  post_method_overrides: Record<string, string>;
+}
+
+/** The home directory layout (mldxf_config.py resolve_home /
+ * init_home). Jobs live under <home>/jobs/; the four libraries
+ * are files directly under the home. */
+export interface HomePaths {
+  home: string;
+  jobsDir: string;
+  machineFile: string;
+  toolsFile: string;
+  clampsFile: string;
+  preferencesFile: string;
+}

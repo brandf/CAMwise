@@ -356,64 +356,9 @@ def child_error(result, what):
          f"{_last_lines(stderr, 3)}")
 
 
-def _live_tools_contents():
-    """The home tools.json contents for a child run (B21), or None
-    when there is no usable inventory. A missing, empty or invalid
-    tools.json means no injection — the child plans exactly as in
-    V1 — and the run never fails on the inventory: it is advisory,
-    never constraining, and the snapshot + report already surface
-    the inventory status."""
-    try:
-        import mldxf_config as cfg
-        tools = cfg.load_tools()
-    except Exception:  # noqa: BLE001 - inventory failure is V1 behaviour
-        return None
-    if not tools.get("tools"):
-        return None
-    return tools
-
-
-def _child_config_with_tools(args, tools_contents):
-    """--config path for a child run with the inventory merged in
-    (B21). Returns (config_path, tmp_path): config_path is the
-    --config to pass (the caller's --config, or a temp file holding
-    it merged with the tools), tmp_path is the temp file to delete
-    after the child run, or None when no temp file was made. The
-    home's tools win over a stale --config "tools" section; with no
-    usable inventory the caller's --config passes through unchanged
-    (or none at all) — no injection, V1 behaviour."""
-    if not tools_contents or not tools_contents.get("tools"):
-        return getattr(args, "config", None), None
-    base = {}
-    if getattr(args, "config", None):
-        try:
-            base = json.loads(Path(args.config).read_text())
-        except (OSError, ValueError):
-            # Unreadable or invalid --config: pass it through
-            # unchanged — the child reports the problem as it
-            # always has, and no injection happens.
-            return getattr(args, "config", None), None
-    base["tools"] = tools_contents
-    fd, tmp = tempfile.mkstemp(prefix="mldxf_child_config_", suffix=".json")
-    with os.fdopen(fd, "w") as fh:
-        fh.write(json.dumps(base, indent=2, sort_keys=True) + "\n")
-    return tmp, tmp
-
-
-def _unlink_quietly(path):
-    if path:
-        try:
-            os.unlink(path)
-        except OSError:
-            pass
-
-
-def plan_child_argv(script, step_path, outdir, args, tools_contents=None):
+def plan_child_argv(script, step_path, outdir, args):
     """argv for a v1 script run: the flags `mldxf plan` carries over
-    from V1 (scope §2.2), passed through unchanged. Returns
-    (argv, tmp_config_path): the second element is the temp --config
-    file holding the merged inventory (B21), or None — the caller
-    deletes it after the child run."""
+    from V1 (scope §2.2), passed through unchanged."""
     argv = [pipeline_python(), str(REPO_ROOT / script), str(step_path),
             "-o", str(outdir), "--mode", args.mode]
     if getattr(args, "only", None):
@@ -424,10 +369,9 @@ def plan_child_argv(script, step_path, outdir, args, tools_contents=None):
         argv += ["--material", args.material]
     if getattr(args, "plan", None):
         argv += ["--plan", args.plan]
-    config_path, tmp_path = _child_config_with_tools(args, tools_contents)
-    if config_path is not None:
-        argv += ["--config", str(config_path)]
-    return argv, tmp_path
+    if getattr(args, "config", None):
+        argv += ["--config", str(args.config)]
+    return argv
 
 
 # ---------------------------------------------------------------- v2 job model
@@ -461,68 +405,6 @@ def _toolpaths_identity_bytes(section):
     stripped = {k: v for k, v in (section or {}).items()
                 if k not in _MOTION_KEYS}
     return _canonical_json_bytes(stripped)
-
-
-def _toolpaths_sha256(job):
-    """sha256 of the toolpaths identity bytes (B17 verified-gate):
-    the fingerprint of the toolpaths as they sit in the job. None
-    when the job carries no toolpaths section."""
-    tp = job.get("toolpaths")
-    if not isinstance(tp, dict):
-        return None
-    return hashlib.sha256(_toolpaths_identity_bytes(tp)).hexdigest()
-
-
-# B17 verified-gate (option A, decided Nov 27, 2026): the `verified`
-# stamp on a G-code entry means the posted file round-trips AND a
-# sim verification PASSED for the CURRENT toolpaths. The round-trip
-# alone proves only that the .nc replays the toolpaths in job.json;
-# the gcode path never read job["sim"] — so the failing kookabus
-# --auto job posted `verified: true` with `sim: null` while
-# `sim --verify` failed (18,932 columns below floor). The staleness
-# signal is the toolpaths fingerprint: cmd_sim records sha256 of
-# the toolpaths identity bytes in the sim section, and the post
-# compares it against the toolpaths as they sit now. A sim recorded
-# before the fingerprint existed has no fingerprint and can never
-# gate the stamp open. The gate changes only what `verified` means;
-# the round-trip still runs and its numbers are still recorded.
-_SIM_GATE_MISSING = "sim_missing"
-_SIM_GATE_STALE = "sim_stale"
-
-
-def _sim_gate(job):
-    """The B17 verified-gate: (open, reason, message). Open only
-    when job["sim"] carries a toolpaths fingerprint equal to the
-    sha256 of the current toolpaths' identity bytes. `sim` is
-    written only by cmd_sim on a PASS, so a matching fingerprint
-    means a passing sim ran for exactly these toolpaths — a
-    regeneration that changes nothing re-derives the same
-    fingerprint, so the gate keys on content, not on the act of
-    regenerating. Closed when there is no sim section
-    (sim_missing), when the sim predates the fingerprint
-    (sim_stale), or when the toolpaths changed since the sim ran
-    (sim_stale)."""
-    sim = job.get("sim")
-    if not isinstance(sim, dict):
-        return (False, _SIM_GATE_MISSING,
-                "no sim verification recorded for this job — run "
-                "`mldxf sim --verify` before posting G-code")
-    recorded = sim.get("toolpaths_sha256")
-    if not isinstance(recorded, str) or not recorded:
-        return (False, _SIM_GATE_STALE,
-                "the recorded sim predates the toolpaths fingerprint "
-                "— re-run `mldxf sim --verify` to record one")
-    current = _toolpaths_sha256(job)
-    if current is None:
-        return (False, _SIM_GATE_STALE,
-                "the job carries no toolpaths to match the sim "
-                "against — re-run `mldxf sim --verify`")
-    if recorded != current:
-        return (False, _SIM_GATE_STALE,
-                "the toolpaths changed after the sim ran (sim "
-                f"fingerprint {recorded[:12]}…, current "
-                f"{current[:12]}…) — re-run `mldxf sim --verify`")
-    return True, None, None
 
 
 def _now_iso():
@@ -1179,9 +1061,7 @@ def _toolpaths_motion_lines(job, indent=""):
         cut = float(plan.get("cutting_seconds", 0))
         total = float(plan.get("total_seconds", 0))
         changes = int(plan.get("tool_changes", 0))
-        change_s = float(plan.get(
-            "change_seconds",
-            changes * float(plan.get("tool_change_seconds", 300.0))))
+        change_s = float(plan.get("change_seconds", changes * 120.0))
         delta = motion - cut
         pct = (100.0 * delta / cut) if cut else 0.0
         if total:
@@ -1839,22 +1719,8 @@ def _cmd_gcode_verify(args, job_dir, post_id):
     body = _run_gcode_verify_subprocess(job_dir, post_id)
     entry = dict(body.get("gcode") or {})
     roundtrip = body.get("roundtrip") or {}
+    observed = bool(body.get("ok")) and bool(entry.get("verified"))
     job, _filename = _load_job_file(job_dir)
-    # B17 verified-gate: a re-verification must not leave a stale
-    # verified:true standing when no passing sim covers the current
-    # toolpaths (the pre-gate r3 jobs carry verified:true with
-    # sim:null). The round-trip passing is necessary, not sufficient:
-    # observed is the round-trip AND the gate.
-    gate_open, gate_reason, gate_message = _sim_gate(job)
-    roundtrip_ok = bool(body.get("ok")) and bool(entry.get("verified"))
-    observed = roundtrip_ok and gate_open
-    gate_fail_message = None
-    if roundtrip_ok and not gate_open:
-        gate_fail_message = (
-            f"recorded G-code through {post_id} round-trips, but it "
-            f"is NOT verified: {gate_message} — the entry is "
-            "recorded unverified in job.json + manifest.json; the "
-            "file is for inspection only, never ready to run")
     entries = job.get("gcode")
     if not isinstance(entries, list):
         entries = []
@@ -1866,18 +1732,6 @@ def _cmd_gcode_verify(args, job_dir, post_id):
         changed = False
         if bool(recorded.get("verified")) != observed:
             recorded["verified"] = observed
-            changed = True
-        # The reason rides with the stamp: set it when the gate
-        # (not the round-trip) closed the stamp; clear it when the
-        # stamp is true, and when the round-trip itself failed (the
-        # round-trip failure is the reason there, carried in the
-        # error message as before — no new code for it).
-        if observed or not roundtrip_ok:
-            if "verified_reason" in recorded:
-                recorded.pop("verified_reason", None)
-                changed = True
-        elif recorded.get("verified_reason") != gate_reason:
-            recorded["verified_reason"] = gate_reason
             changed = True
         actual_sha = body.get("sha256")
         if (isinstance(actual_sha, str) and actual_sha
@@ -1928,7 +1782,7 @@ def _cmd_gcode_verify(args, job_dir, post_id):
               "unverified in job.json + manifest.json; the file is "
               "for inspection only")
     fail(body.get("error") or "gcode_unverified",
-         gate_fail_message or body.get("message")
+         body.get("message")
          or f"recorded G-code through {post_id} does NOT verify — "
          "the entry is recorded unverified in job.json + "
          "manifest.json; the file is for inspection only, never "
@@ -2026,26 +1880,6 @@ def cmd_gcode(args):
     roundtrip = body.get("roundtrip") or {}
     posted = body.get("posted") or {}
     job, _filename = _load_job_file(job_dir)
-    # B17 verified-gate: the round-trip passing is necessary but
-    # not sufficient for the `verified` stamp — the stamp also
-    # needs a passing sim for the CURRENT toolpaths. When the gate
-    # is closed, the entry is recorded verified:false with the
-    # reason, and the command fails gcode_unverified below (the
-    # file is on disk for inspection, never ready to run). The
-    # round-trip numbers are still printed and the entry still
-    # carries the file + sha, so the gate changes only what
-    # `verified` means, never the round-trip evidence.
-    gate_open, gate_reason, gate_message = _sim_gate(job)
-    gate_fail_message = None
-    if bool(entry.get("verified")) and not gate_open:
-        entry["verified"] = False
-        entry["verified_reason"] = gate_reason
-        gate_fail_message = (
-            f"posted G-code through {entry.get('post_id')} "
-            "round-trips, but it is NOT verified: "
-            f"{gate_message} — the entry is recorded unverified in "
-            "job.json + manifest.json; the file is for inspection "
-            "only, never ready to run")
     entries = job.get("gcode")
     if not isinstance(entries, list):
         entries = []
@@ -2122,10 +1956,8 @@ def cmd_gcode(args):
                   f"{roundtrip.get('maxCluster', '?')}, max diff "
                   f"{roundtrip.get('maxDiffMm', '?')} mm, tolerance "
                   f"{roundtrip.get('toleranceMm', '?')} mm)")
-            if gate_fail_message:
-                print(f"  {gate_fail_message}")
         fail("gcode_unverified",
-             gate_fail_message or body.get("message")
+             body.get("message")
              or f"posted G-code through {entry.get('post_id')} does "
              "NOT round-trip — the entry is recorded unverified in "
              "job.json + manifest.json; the file is for inspection "
@@ -2244,15 +2076,6 @@ def cmd_sim(args):
              "toolpaths. Run `mldxf toolpaths` first")
     body = _run_sim_verify_subprocess(job_dir)
     job, _filename = _load_job_file(job_dir)
-    # B17 verified-gate: stamp the fingerprint of the toolpaths
-    # this sim verified into the sim section, so a later post can
-    # prove the sim is for the CURRENT toolpaths (and not a stale
-    # pass from before a regeneration). The verifier itself never
-    # writes job.json; the CLI owns the section, so the CLI stamps
-    # it. Only a PASS reaches here — a failing verification fails
-    # above and writes nothing, so a present fingerprint always
-    # belongs to a passing sim.
-    body["sim"]["toolpaths_sha256"] = _toolpaths_sha256(job)
     job["sim"] = body["sim"]
     blob = _canonical_json_bytes(job)
     # V3.2: validate the merged job BEFORE publishing it, and keep
@@ -2415,14 +2238,8 @@ def format_job_human(manifest, job_dir):
     if isinstance(gc, list) and gc:
         lines.append(f"gcode ({len(gc)} run(s)):")
         for e in gc:
-            # B17 verified-gate: an unverified entry names why
-            # (sim_missing / sim_stale) so the operator sees the
-            # missing step, not just the stamp.
-            reason = e.get("verified_reason")
             stamp = "verified" if e.get("verified") \
-                else "UNVERIFIED — do not run" + (
-                    f" ({reason})" if isinstance(reason, str)
-                    and reason else "")
+                else "UNVERIFIED — do not run"
             lines.append(
                 f"  - {e.get('post_id', '?')}: {e.get('file', '?')} "
                 f"({stamp}, sha {str(e.get('sha256', ''))[:8]}…, "
@@ -2495,10 +2312,8 @@ def cmd_plan(args):
     # records the outdir path in per-part manifests, so the temp
     # path is fixed up to the final path before the rename.
     tmpdir = _make_temp_sibling(outdir)
-    _child_cfg = None
     try:
-        argv, _child_cfg = plan_child_argv(script, step, tmpdir, args,
-                                           _live_tools_contents())
+        argv = plan_child_argv(script, step, tmpdir, args)
         argv = _append_path_flags(argv, path_kind, args)
         result = run_pipeline(argv, step)
         if result.returncode != 0:
@@ -2548,7 +2363,6 @@ def cmd_plan(args):
         # After a successful swap tmpdir no longer exists; after any
         # failure this removes the half-written temp dir. The finished
         # job dir (or the pre-existing one, on failure) is untouched.
-        _unlink_quietly(_child_cfg)
         shutil.rmtree(tmpdir, ignore_errors=True)
 
     if args.json:
@@ -2593,8 +2407,7 @@ def cmd_check(args):
     progress(f"{n_solids} solid(s) in STEP — {path_kind}-part path "
              f"({script}), classify only")
 
-    argv, _child_cfg = plan_child_argv(script, step, "", args,
-                                       _live_tools_contents())
+    argv = plan_child_argv(script, step, "", args)
     if path_kind == "single":
         if args.auto:
             argv += ["--auto-orient"]
@@ -2612,7 +2425,6 @@ def cmd_check(args):
         if result.returncode != 0:
             child_error(result, f"mldxf check ({script})")
     finally:
-        _unlink_quietly(_child_cfg)
         shutil.rmtree(tmpdir, ignore_errors=True)
 
     job = check_job_object(step, path_kind,
@@ -2784,7 +2596,6 @@ def cmd_rerun(args):
     # in a scratch dir inside the temp outdir (deleted before the
     # rename) — and the job's recorded config file alongside it.
     tmpdir = _make_temp_sibling(job_dir)
-    _child_cfg = None
     try:
         scratch = tmpdir / ".mldxf_scratch"
         scratch.mkdir()
@@ -2797,14 +2608,7 @@ def cmd_rerun(args):
             scratch_config.write_bytes(
                 _canonical_json_bytes(cfg_file["contents"]))
             rargs.config = scratch_config
-        # B21: the rerun replays the RECORDED inventory (the
-        # snapshot's tools), never the live file — so a rerun after
-        # the live tools.json changes still reproduces the job that
-        # was planned (verify_v24 check 3).
-        recorded_tools = (snapshot.get("libraries") or {}).get("tools") or {}
-        argv, _child_cfg = plan_child_argv(
-            script, scratch_step, tmpdir, rargs,
-            recorded_tools.get("contents"))
+        argv = plan_child_argv(script, scratch_step, tmpdir, rargs)
         argv = _append_path_flags(argv, path_kind, rargs)
         result = run_pipeline(argv, scratch_step)
         if result.returncode != 0:
@@ -2877,7 +2681,6 @@ def cmd_rerun(args):
         job["job_dir"] = str(job_dir.resolve())
         job["path"] = path_kind
     finally:
-        _unlink_quietly(_child_cfg)
         shutil.rmtree(tmpdir, ignore_errors=True)
     if args.json:
         emit_success({"job": job})

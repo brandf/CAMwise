@@ -1,0 +1,265 @@
+// V4.4 classifier parity test: the TS classifier reproduces the
+// Python classifier (step_to_vcarve.py --mode full --no-toolplan)
+// on the parity-suite fixtures — manifest-for-manifest and
+// DXF-for-DXF (by canonical signature, mldxf_dxf.py).
+//
+// The reference manifests are the fresh Python outputs in
+// docs-v4/parity/classify-ref/ (generated 2026-11-27, zero drift
+// vs the V4.1 bench). The reference DXF signatures below are
+// mldxf_dxf.dxf_signature() of those reference DXFs. The full
+// five-fixture diff lives in docs-v4/parity/run-classify-parity.ts
+// (16/16 parts clean); this test carries the proof inside
+// `bun test` for the two most covered fixtures: container P01
+// (multi-part: 8 holes, pocket, profile) and machined
+// (single-part: 9 layers, counterbore, BSpline faces).
+//
+// Run: bun test lib/pipeline/classify.test.ts (~5 s, kernel init
+// dominates; the classify itself is <1 s per part).
+import { describe, test, expect, beforeAll, afterAll } from "bun:test";
+import { createHash } from "node:crypto";
+import { readFileSync, rmSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { createKernel, type Kernel } from "../kernel/index.ts";
+import { classifyStep, type PartManifest } from "./classify.ts";
+import { jobDirFromPath } from "../model/job-store.ts";
+import type { ResolvedConfig } from "../model/config.ts";
+import { pyRound } from "../geometry/segments.ts";
+
+const REPO = new URL("../../", import.meta.url).pathname;
+const REF = join(REPO, "docs-v4/parity/classify-ref");
+const TMP = "/tmp/classify-test";
+
+// The parity runner's default config (no material, tol 0.01,
+// no min-tool, no --only): the references were generated with
+// step_to_vcarve.py --mode full --no-toolplan and no material.
+const CONFIG: ResolvedConfig = {
+  clamp_margin_mm: 15,
+  material: null,
+  min_tool_mm: 0,
+  only: null,
+  orientation_penalties: {
+    flip: 0,
+    hole_not_from_top: 0,
+    no_plan: 0,
+    pocket_not_from_top: 0,
+    post_cnc_3d: 0,
+    post_decision_needed: 0,
+    post_drill_press: 0,
+    post_hand_router: 0,
+    post_router_table: 0,
+  },
+  orientation_tie_minutes: 0,
+  pin_clearance_mm: 3,
+  pin_diameter_mm: 6,
+  tol_mm: 0.01,
+  toolplan: {
+    feed_mm_s: null,
+    finish_allowance_mm: 0,
+    finish_corners: false,
+    max_corner_radius_mm: null,
+    max_plans: 3,
+    plunge_mm_s: null,
+    spindle_rpm: 18000,
+    standard_endmills_in: [],
+    standard_endmills_mm: [],
+  },
+  web_min_mm: 5,
+  z_zero: "top",
+  z_zero_source: "default",
+  max_drill_mm: 20.0,
+  post_method_overrides: {},
+};
+
+let kernel: Kernel;
+
+beforeAll(async () => {
+  kernel = await createKernel();
+});
+
+afterAll(() => {
+  kernel[Symbol.dispose]();
+});
+
+/** Parsed-JSON comparison within 1e-9 relative (the parity
+ * harness's walk_tol), ignoring the source_step path. Returns
+ * the list of differing paths (empty = identical). */
+function jsonDiff(a: unknown, b: unknown, path: string, out: string[]): void {
+  if (path === ".source_step") return;
+  if (typeof a === "object" && a !== null && typeof b === "object" && b !== null) {
+    if (Array.isArray(a) && Array.isArray(b)) {
+      if (a.length !== b.length) out.push(`${path}: length ${a.length} vs ${b.length}`);
+      a.forEach((x, i) => jsonDiff(x, b[i], `${path}[${i}]`, out));
+      return;
+    }
+    if (!Array.isArray(a) && !Array.isArray(b)) {
+      const ra = a as Record<string, unknown>;
+      const rb = b as Record<string, unknown>;
+      for (const k of new Set([...Object.keys(ra), ...Object.keys(rb)])) {
+        if (!(k in ra)) out.push(`${path}.${k}: missing in TS`);
+        else if (!(k in rb)) out.push(`${path}.${k}: missing in python`);
+        else jsonDiff(ra[k], rb[k], `${path}.${k}`, out);
+      }
+      return;
+    }
+  }
+  if (typeof a === "number" && typeof b === "number") {
+    if (a === b) return;
+    if (Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a))) return;
+    out.push(`${path}: ${a} vs ${b}`);
+    return;
+  }
+  if (a !== b) out.push(`${path}: ${JSON.stringify(a)} vs ${JSON.stringify(b)}`);
+}
+
+/** Python float repr for a rounded value: integral floats
+ * print as "12.0" (not "12"), -0.0 prints as "-0.0". */
+function pyFloat(v: number): string {
+  if (Object.is(v, -0)) return "-0.0";
+  if (Number.isInteger(v)) return `${v}.0`;
+  return String(v);
+}
+
+/** Python str(tuple): ('a', 'b', 1.5, (2.0, 3.0)) — single
+ * quotes, ", " separators, nested parens. The signature hashes
+ * these strings, so the format must match mldxf_dxf exactly. */
+function pyTuple(items: unknown[]): string {
+  const inner = items
+    .map((v) => {
+      if (typeof v === "string") return `'${v}'`;
+      if (typeof v === "number") return pyFloat(v);
+      if (Array.isArray(v)) return pyTuple(v);
+      return String(v);
+    })
+    .join(", ");
+  return `(${inner}${items.length === 1 ? "," : ""})`;
+}
+
+/** Canonical DXF signature (mldxf_dxf.dxf_signature): sha256 of
+ * the sorted modelspace entities (layer, type, geometry rounded
+ * to 4 decimals) plus the sorted layer names, the two joins
+ * concatenated with no separator. Minimal group-code parser for
+ * the four entity types the pipeline emits. Every layer in these
+ * fixtures carries at least one entity, so the layer set taken
+ * from the entities equals the layer table. */
+function dxfSignature(text: string): string {
+  const lines = text.split(/\r?\n/);
+  const pairs: [number, string][] = [];
+  for (let i = 0; i + 1 < lines.length; i += 2) {
+    const code = Number.parseInt(lines[i]!.trim(), 10);
+    if (!Number.isNaN(code)) pairs.push([code, lines[i + 1]!]);
+  }
+  const ents: unknown[][] = [];
+  // Layer names come from the LAYER table (the writer always
+  // adds the implicit "0" and "Defpoints", as ezdxf does — the
+  // signature hashes the table, not the entities' layers).
+  const layers = new Set<string>();
+  let cur: { type: string; g: Map<number, string[]> } | null = null;
+  let inLayerEntry = false;
+  const flush = () => {
+    if (!cur) return;
+    const g = cur.g;
+    const get = (c: number): string | undefined => g.get(c)?.[0];
+    const layer = get(8) ?? "0";
+    const r4 = (v: string | undefined): number => pyRound(Number(v ?? 0), 4);
+    if (cur.type === "LINE") {
+      ents.push([layer, "LINE", r4(get(10)), r4(get(20)), r4(get(11)), r4(get(21))]);
+    } else if (cur.type === "CIRCLE") {
+      ents.push([layer, "CIRCLE", r4(get(10)), r4(get(20)), r4(get(40))]);
+    } else if (cur.type === "ARC") {
+      ents.push([layer, "ARC", r4(get(10)), r4(get(20)), r4(get(40)), r4(get(50)), r4(get(51))]);
+    } else if (cur.type === "LWPOLYLINE") {
+      const xs = g.get(10) ?? [];
+      const ys = g.get(20) ?? [];
+      ents.push([layer, "LWPOLYLINE", xs.map((x, i) => [r4(x), r4(ys[i])])]);
+    }
+    cur = null;
+  };
+  for (const [code, val] of pairs) {
+    if (code === 0) {
+      flush();
+      inLayerEntry = val === "LAYER";
+      if (val === "LINE" || val === "CIRCLE" || val === "ARC" || val === "LWPOLYLINE") {
+        cur = { type: val, g: new Map() };
+      }
+      continue;
+    }
+    if (code === 2 && inLayerEntry) {
+      layers.add(val);
+      inLayerEntry = false;
+    }
+    if (cur) {
+      const arr = cur.g.get(code) ?? [];
+      arr.push(val);
+      cur.g.set(code, arr);
+    }
+  }
+  flush();
+  const payload = `${ents.map(pyTuple).sort().join("\n")}${[...layers].sort().join("\n")}`;
+  return createHash("sha256").update(payload).digest("hex");
+}
+
+async function classifyFixture(fixture: string, part: string, stepPath: string) {
+  const jobDir = join(TMP, fixture, part);
+  rmSync(jobDir, { recursive: true, force: true });
+  mkdirSync(jobDir, { recursive: true });
+  const result = await classifyStep(kernel, stepPath, CONFIG, jobDirFromPath(jobDir));
+  // The part dir is named by the part id (the STEP stem for a
+  // single solid, P01_P01-style for multi-solid); the manifest
+  // itself carries no name field.
+  const partDir = join(jobDir, "parts", part);
+  return {
+    manifest: result.parts[0]!,
+    dxfText: readFileSync(join(partDir, `${part}.dxf`), "utf8"),
+    report: readFileSync(join(partDir, "report.md"), "utf8"),
+  };
+}
+
+describe("classifier parity vs Python (V4.4)", () => {
+  test.each([
+    {
+      fixture: "container",
+      part: "P01_P01",
+      step: join(REPO, "docs-v4/bench/runs/jobs/container/parts/P01_P01.step"),
+      dxfSig: "6851c7aa38161535d3257264db3d8c8027391b275b7854dffb34249806cbd42f",
+      layers: ["DRILL_D5.00_THRU", "POCKET_D6.00", "PROFILE_THRU"],
+    },
+    {
+      fixture: "container",
+      part: "P02_P02",
+      step: join(REPO, "docs-v4/bench/runs/jobs/container/parts/P02_P02.step"),
+      dxfSig: "e3a7493a11983aca65d5d87d5ec8534d632481915f0640d84957e6bf592fda23",
+      layers: ["POCKET_D5.00", "PROFILE_THRU"],
+    },
+    {
+      fixture: "machined",
+      part: "machined",
+      step: join(REPO, "test/machined.step"),
+      dxfSig: "1480138b15760846bacfa5e5affe0e256b944c3de0f42548f6f103c08ef39368",
+      layers: [
+        "DRILL_D12.00_D3.00",
+        "DRILL_D5.00_THRU",
+        "DRILL_D6.00_THRU",
+        "DRILL_D8.00_D5.00",
+        "POCKET_D3.00",
+        "POCKET_D5.00",
+        "POCKET_D9.00_START5.00",
+        "PROFILE_THRU",
+        "THROUGH_CUT",
+      ],
+    },
+  ])(
+    "$fixture/$part matches the Python classifier",
+    async ({ fixture, part, step, dxfSig, layers }) => {
+      const { manifest, dxfText, report } = await classifyFixture(fixture, part, step);
+      const ref = JSON.parse(
+        readFileSync(join(REF, fixture, part, "manifest.json"), "utf8"),
+      ) as PartManifest;
+      const diffs: string[] = [];
+      jsonDiff(ref, manifest, "", diffs);
+      expect(diffs).toEqual([]);
+      expect(manifest.layers.map((l) => l.layer)).toEqual([...layers]);
+      expect(dxfSignature(dxfText)).toBe(dxfSig);
+      expect(report).toBe(readFileSync(join(REF, fixture, part, "report.md"), "utf8"));
+    },
+  );
+});

@@ -1,0 +1,330 @@
+// V4.5 orientation-search parity test: the TS search reproduces
+// Python's orient_search.py on the parity-suite fixtures — same
+// orientation picked, same scores, same pruned/ranked reasons —
+// and analyzeOrientation reproduces Python's auto_orient.py
+// analyze_orientation, and classifyStep's autoOrient wiring
+// orients / flags the first solid the way --auto-orient does.
+//
+// Reference values are Python's own outputs, captured
+// 2026-11-27: analyze_orientation on the fixture solids, and
+// the orientation_search entries in
+// docs-v4/parity/multipart-ref/container/manifest.json (the
+// multi_part.py reference run, mode full, no config/material).
+// The full five-fixture multipart diff lives in
+// docs-v4/parity/run-multipart-parity.ts; this test carries
+// the search proof inside `bun test` for the container (the
+// fixture whose search actually rotates a part: P02's best is
+// -Z, and +Z is pruned by nothing but scored 30.82).
+//
+// Run: bun test lib/pipeline/orient.test.ts (~20 s; the search
+// runs 6 oracle classifications per part, kernel init dominates
+// the analyze half).
+import { describe, test, expect, beforeAll, afterAll } from "bun:test";
+import { readFileSync, rmSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { createKernel, type Kernel, type ShapeHandle } from "../kernel/index.ts";
+import { classifyStep, type PartManifest } from "./classify.ts";
+import {
+  analyzeOrientation,
+  searchOrientations,
+  toOrientationSearchResult,
+  type SearchOracle,
+} from "./orient.ts";
+import { jobDirFromPath } from "../model/job-store.ts";
+import type { ResolvedConfig } from "../model/config.ts";
+import type { OrientationScore } from "../model/job.ts";
+import { solidBoundingBox } from "../geometry/bbox.ts";
+
+const REPO = new URL("../../", import.meta.url).pathname;
+const TMP = "/tmp/orient-test";
+
+// The multipart parity runner's config (Python DEFAULTS:
+// spindle 20000, standard endmill sizes, real penalties,
+// tie 0.5 min): the container reference was generated with
+// multi_part.py --auto and no config/material.
+const CONFIG: ResolvedConfig = {
+  clamp_margin_mm: 15,
+  material: null,
+  min_tool_mm: 0,
+  only: null,
+  orientation_penalties: {
+    flip: 25.0,
+    hole_not_from_top: 0.5,
+    no_plan: 60.0,
+    pocket_not_from_top: 5.0,
+    post_cnc_3d: 30.0,
+    post_decision_needed: 5.0,
+    post_drill_press: 3.0,
+    post_hand_router: 3.0,
+    post_router_table: 2.0,
+  },
+  orientation_tie_minutes: 0.5,
+  pin_clearance_mm: 3,
+  pin_diameter_mm: 6,
+  tol_mm: 0.01,
+  toolplan: {
+    feed_mm_s: null,
+    finish_allowance_mm: 0.5,
+    finish_corners: true,
+    max_corner_radius_mm: null,
+    max_plans: 3,
+    plunge_mm_s: null,
+    spindle_rpm: 20000,
+    standard_endmills_in: [0.5, 0.375, 0.25, 0.1875, 0.125, 0.0625],
+    standard_endmills_mm: [1.0, 0.8, 0.5],
+    stepdown_mm: 3.0,
+    stepover_pct: 40,
+    tool_change_seconds: 120,
+    tabs: { enabled: true, count: 4, length_mm: 5.0, thickness_mm: 1.0 },
+    max_endmill_ratio: 1 / 6,
+    max_endmill_floor_mm: 6.35,
+  },
+  web_min_mm: 5,
+  z_zero: "top",
+  z_zero_source: "default",
+  max_drill_mm: 20.0,
+  post_method_overrides: {},
+};
+
+let kernel: Kernel;
+
+beforeAll(async () => {
+  kernel = await createKernel();
+  rmSync(TMP, { recursive: true, force: true });
+  mkdirSync(TMP, { recursive: true });
+});
+
+afterAll(() => {
+  kernel[Symbol.dispose]();
+});
+
+/** Solids of a STEP, sorted by bbox min rounded 0.1 mm — the
+ * multipart's deterministic order (multi_part.py). */
+function sortedSolids(stepPath: string): ShapeHandle[] {
+  const data = readFileSync(stepPath);
+  const bytes = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer;
+  const shape = kernel.importStep(bytes);
+  const solids = kernel.getSubShapes(shape, "solid");
+  const key = (s: ShapeHandle): [number, number, number] => {
+    const bb = solidBoundingBox(kernel, s);
+    const r = (x: number): number => Math.round(x * 10) / 10;
+    return [r(bb.xmin), r(bb.ymin), r(bb.zmin)];
+  };
+  return [...solids].sort((a, b) => {
+    const ka = key(a);
+    const kb = key(b);
+    for (let i = 0; i < 3; i++) {
+      if (ka[i]! !== kb[i]!) return ka[i]! - kb[i]!;
+    }
+    return 0;
+  });
+}
+
+/** The pipeline oracle: classifyStep in mode manifest, with
+ * the run's min-tool / only and max-drill 20.0 baked in
+ * (orient_search.py's subprocess shape, preserved). */
+const oracle: SearchOracle = async (oracleStepPath, dir) => {
+  const res = await classifyStep(kernel, oracleStepPath, CONFIG, dir, {
+    mode: "manifest",
+    minTool: 0,
+    maxDrill: 20.0,
+    only: "",
+  });
+  return res.parts[0]!;
+};
+
+describe("analyzeOrientation vs Python analyze_orientation", () => {
+  // Values from auto_orient.analyze_orientation, 2026-11-27.
+  const cases: {
+    step: string;
+    idx: number;
+    axis: "X" | "Y" | "Z";
+    share: number;
+    dominant: boolean;
+    flip: boolean;
+    ambiguous: boolean;
+    scores: Record<string, number>;
+    up: number;
+    down: number;
+  }[] = [
+    {
+      step: "test/container.step",
+      idx: 0,
+      axis: "Z",
+      share: 1.0,
+      dominant: true,
+      flip: false,
+      ambiguous: false,
+      scores: { X: 0.0, Y: 0.0, Z: 21802.7 },
+      up: 2827.4,
+      down: 0.0,
+    },
+    {
+      step: "test/container.step",
+      idx: 1,
+      axis: "Z",
+      share: 1.0,
+      dominant: true,
+      flip: true,
+      ambiguous: false,
+      scores: { X: 0.0, Y: 0.0, Z: 19792.0 },
+      up: 0.0,
+      down: 2827.4,
+    },
+    {
+      step: "test/machined.step",
+      idx: 0,
+      axis: "Z",
+      share: 0.744,
+      dominant: true,
+      flip: false,
+      ambiguous: false,
+      scores: { X: 2676.0, Y: 4370.0, Z: 20472.6 },
+      up: 3192.9,
+      down: 19.6,
+    },
+    {
+      step: "test/real_container.step",
+      idx: 1,
+      axis: "Z",
+      share: 1.0,
+      dominant: true,
+      flip: true,
+      ambiguous: false,
+      scores: { X: 0.0, Y: 0.0, Z: 3445.9 },
+      up: 0.0,
+      down: 1049.7,
+    },
+    {
+      step: "test/eight_parts.step",
+      idx: 6,
+      axis: "X",
+      share: 0.491,
+      dominant: false,
+      flip: false,
+      ambiguous: true,
+      scores: { X: 1349.2, Y: 840.0, Z: 560.0 },
+      up: 0.0,
+      down: 0.0,
+    },
+  ];
+  for (const c of cases) {
+    test(`${c.step} solid ${c.idx + 1}: axis ${c.axis}, flip ${c.flip}, ambiguous ${c.ambiguous}`, async () => {
+      const solid = sortedSolids(join(REPO, c.step))[c.idx]!;
+      const a = await analyzeOrientation(kernel, solid);
+      expect(a.axis).toBe(c.axis);
+      expect(a.axis_share).toBe(c.share);
+      expect(a.dominant).toBe(c.dominant);
+      expect(a.flip).toBe(c.flip);
+      expect(a.ambiguous).toBe(c.ambiguous);
+      // Area sums to one rounding unit (0.1): the two kernels'
+      // surface-area integration differs by ~0.006 mm2 on the
+      // real_container P02 sculpted face (1.7e-6 relative), which
+      // flips the 1dp rounding of a value on the boundary
+      // (3445.9 vs 3446.0). The decision is identical.
+      for (const k of ["X", "Y", "Z"] as const) {
+        expect(Math.abs(a.axis_scores[k]! - c.scores[k]!)).toBeLessThanOrEqual(0.1);
+      }
+      expect(a.up_area_mm2).toBe(c.up);
+      expect(a.down_area_mm2).toBe(c.down);
+    });
+  }
+});
+
+describe("searchOrientations on container (Python reference)", () => {
+  // Ranked entries from the multipart reference manifest
+  // (docs-v4/parity/multipart-ref/container/manifest.json).
+  const expected: Record<
+    string,
+    { best: string; bestScore: number; ranked: OrientationScore[] }
+  > = {
+    P01: {
+      best: "+Z",
+      bestScore: 4.73,
+      ranked: [
+        { orientation: "+Z", score: 4.73, layers: 3, flags: 0, cut_minutes: 4.73, holes_not_from_top: 0, pockets_not_from_top: 0, flip: false, post: {} },
+        { orientation: "-Z", score: 33.77, layers: 2, flags: 1, cut_minutes: 3.77, holes_not_from_top: 0, pockets_not_from_top: 1, flip: true, post: {} },
+        { orientation: "+X", score: 110.0, layers: 0, flags: 11, cut_minutes: 0.0, holes_not_from_top: 0, pockets_not_from_top: 0, flip: false, post: { decision_needed: 10 } },
+        { orientation: "-X", score: 110.0, layers: 0, flags: 11, cut_minutes: 0.0, holes_not_from_top: 0, pockets_not_from_top: 0, flip: false, post: { decision_needed: 10 } },
+        { orientation: "+Y", score: 110.0, layers: 0, flags: 11, cut_minutes: 0.0, holes_not_from_top: 0, pockets_not_from_top: 0, flip: false, post: { decision_needed: 10 } },
+        { orientation: "-Y", score: 110.0, layers: 0, flags: 11, cut_minutes: 0.0, holes_not_from_top: 0, pockets_not_from_top: 0, flip: false, post: { decision_needed: 10 } },
+      ],
+    },
+    P02: {
+      best: "-Z",
+      bestScore: 1.48,
+      ranked: [
+        { orientation: "-Z", score: 1.48, layers: 2, flags: 0, cut_minutes: 1.48, holes_not_from_top: 0, pockets_not_from_top: 0, flip: false, post: {} },
+        { orientation: "+Z", score: 30.82, layers: 1, flags: 1, cut_minutes: 0.82, holes_not_from_top: 0, pockets_not_from_top: 1, flip: true, post: {} },
+        { orientation: "+X", score: 70.0, layers: 0, flags: 3, cut_minutes: 0.0, holes_not_from_top: 0, pockets_not_from_top: 0, flip: false, post: { decision_needed: 2 } },
+        { orientation: "-X", score: 70.0, layers: 0, flags: 3, cut_minutes: 0.0, holes_not_from_top: 0, pockets_not_from_top: 0, flip: false, post: { decision_needed: 2 } },
+        { orientation: "+Y", score: 70.0, layers: 0, flags: 3, cut_minutes: 0.0, holes_not_from_top: 0, pockets_not_from_top: 0, flip: false, post: { decision_needed: 2 } },
+        { orientation: "-Y", score: 70.0, layers: 0, flags: 3, cut_minutes: 0.0, holes_not_from_top: 0, pockets_not_from_top: 0, flip: false, post: { decision_needed: 2 } },
+      ],
+    },
+  };
+  for (const [name, exp] of Object.entries(expected)) {
+    test(`container ${name}: best ${exp.best} at ${exp.bestScore}`, async () => {
+      const idx = name === "P01" ? 0 : 1;
+      const solid = sortedSolids(join(REPO, "test/container.step"))[idx]!;
+      const res = await searchOrientations(kernel, solid, { config: CONFIG, material: null, oracle });
+      expect(res.error).toBeNull();
+      const job = toOrientationSearchResult(res);
+      expect(job.best).toBe(exp.best);
+      expect(job.best_score).toBe(exp.bestScore);
+      expect(job.pruned).toEqual([]);
+      expect(job.ranked).toEqual(exp.ranked);
+      // The best solid is owned by the caller; release it.
+      if (res.bestSolid !== null && res.best?.orientation !== "+Z") {
+        kernel.release(res.bestSolid);
+      }
+    });
+  }
+});
+
+describe("classifyStep autoOrient", () => {
+  test("container P02 alone: flip removes the pocket-not-from-top flag", async () => {
+    const step = join(REPO, "test/container-p02.step");
+    const plain = await classifyStep(kernel, step, CONFIG, jobDirFromPath(join(TMP, "p02-plain")), {
+      mode: "manifest",
+    });
+    expect(plain.parts[0]!.layers.length).toBe(1);
+    expect(plain.parts[0]!.flags).toEqual([
+      "POCKET NOT FROM TOP (cavity opens downward): floor Z 17.00, depth 5.00 from the bottom face — no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing",
+    ]);
+    const oriented = await classifyStep(kernel, step, CONFIG, jobDirFromPath(join(TMP, "p02-auto")), {
+      mode: "manifest",
+      autoOrient: true,
+    });
+    expect(oriented.parts[0]!.layers.length).toBe(2);
+    expect(oriented.parts[0]!.flags).toEqual([]);
+  });
+
+  test("eight_parts P07 alone: ambiguous seeds the AUTO-ORIENT flag first", async () => {
+    const step = join(REPO, "test/eight-parts-p07.step");
+    const res = await classifyStep(kernel, step, CONFIG, jobDirFromPath(join(TMP, "p07-auto")), {
+      mode: "manifest",
+      autoOrient: true,
+    });
+    expect(res.parts[0]!.flags[0]).toBe(
+      "AUTO-ORIENT AMBIGUOUS — classified as-is, check orientation: no dominant prismatic axis (best X 49% of face area) — part is not clearly 2.5D along one axis",
+    );
+  });
+
+  test("container as-is: solids[0] needs no flip, so autoOrient is a no-op", async () => {
+    const step = join(REPO, "test/container.step");
+    const plain = await classifyStep(kernel, step, CONFIG, jobDirFromPath(join(TMP, "c-plain")), {
+      mode: "manifest",
+    });
+    const oriented = await classifyStep(kernel, step, CONFIG, jobDirFromPath(join(TMP, "c-auto")), {
+      mode: "manifest",
+      autoOrient: true,
+    });
+    expect(oriented.parts.map((p: PartManifest) => p.layers.length)).toEqual(
+      plain.parts.map((p: PartManifest) => p.layers.length),
+    );
+    expect(oriented.parts.map((p: PartManifest) => p.flags)).toEqual(
+      plain.parts.map((p: PartManifest) => p.flags),
+    );
+  });
+});

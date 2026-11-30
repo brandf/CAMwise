@@ -1,0 +1,392 @@
+// V4.8 guides port test: computeGuides and the guides() stage
+// agree with the Python oracle (mldxf_guides.py) on the refresh
+// fixture, and the stage writes the workholding, the GUIDE_CLAMP
+// layer, and the report section idempotently.
+//
+// Fixture: lib/pipeline/testdata/guides-fixture/ — the refresh
+// job 20261126-175634-real-container (job.json, real_container.dxf,
+// report.md) plus the parity home machine.json / clamps.json. The
+// Python module recomputed the stored workholding deep-equal on
+// 2026-11-27, so the stored workholding IS the oracle.
+// Acceptance numbers: placement (125, 84) + (70, 6), verdict
+// UNPROVEN, worst cut 2.58 N on P01_P01__PROFILE_THRU, required
+// hold-down 30.47 N.
+//
+// Run: bun test lib/pipeline/guides.test.ts
+import { describe, test, expect } from "bun:test";
+import {
+  cpSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { createHash } from "node:crypto";
+import { jobDirFromPath, readJob } from "../model/job-store.ts";
+import type { Job } from "../model/job.ts";
+import type { ClampEntry, ClampsFile, Machine } from "../model/config.ts";
+import { CamwiseError } from "../model/errors.ts";
+import { extractEntities } from "../geometry/index.ts";
+import {
+  computeGuides,
+  contactsForClamp,
+  guidesReportSection,
+  momentBalance,
+  type CutSample,
+} from "./guides.ts";
+import { guides, type StageContext } from "./stages.ts";
+
+const FIXTURE = new URL("./testdata/guides-fixture/", import.meta.url).pathname;
+
+function loadJson<T>(name: string): T {
+  return JSON.parse(readFileSync(join(FIXTURE, name), "utf-8")) as T;
+}
+function fixtureJob(): Job {
+  return loadJson<Job>("job.json");
+}
+function fixtureDxf(): string {
+  return readFileSync(join(FIXTURE, "real_container.dxf"), "utf-8");
+}
+function fixtureMachine(): Machine {
+  return loadJson<Machine>("machine.json");
+}
+function fixtureClamps(): ClampsFile {
+  return loadJson<ClampsFile>("clamps.json");
+}
+function fixtureReport(): string {
+  return readFileSync(join(FIXTURE, "report.md"), "utf-8");
+}
+
+/** The CamwiseError name a call throws, or "no-error". */
+function errorName(fn: () => unknown): string {
+  try {
+    fn();
+  } catch (e) {
+    if (e instanceof CamwiseError) return e.errorName;
+    throw e;
+  }
+  return "no-error";
+}
+
+/** The stored guides section in a report: from the heading to
+ * the next "## " heading (or EOF). */
+function storedSection(report: string): string {
+  const heading = "## Workholding guides (V2.9)";
+  const start = report.indexOf(heading);
+  expect(start).toBeGreaterThan(-1);
+  const rest = report.slice(start + heading.length);
+  const nxt = rest.indexOf("\n## ");
+  return nxt === -1 ? report.slice(start) : report.slice(start, start + heading.length + nxt);
+}
+
+describe("computeGuides: fixture parity with the Python oracle", () => {
+  test("workholding is deep-equal to the Python workholding", () => {
+    const job = fixtureJob();
+    const oracle = job.workholding!;
+    expect(oracle).toBeDefined();
+    const got = computeGuides(job, fixtureDxf(), fixtureMachine(), fixtureClamps());
+    expect(got).toEqual(oracle);
+  });
+
+  test("acceptance numbers", () => {
+    const job = fixtureJob();
+    const wh = computeGuides(job, fixtureDxf(), fixtureMachine(), fixtureClamps());
+    expect(wh.clamps.map((c) => [c.x_mm, c.y_mm])).toEqual([
+      [125.0, 84.0],
+      [70.0, 6.0],
+    ]);
+    expect(wh.balance.verdict).toBe("unproven");
+    expect(wh.balance.worst_cut).toEqual({
+      force_n: 2.58,
+      layer: "P01_P01__PROFILE_THRU",
+      sense: 1,
+      tangent: [0.471, -0.882],
+      x_mm: 24.16,
+      y_mm: 33.56,
+    });
+    expect(wh.balance.required_hold_down_max_n).toBe(30.47);
+    expect(wh.origin_keep_out_mm).toBe(23.012);
+    expect(wh.balance.sides_without_slot).toEqual(["left"]);
+    expect(wh.sheet_mm).toEqual([160.0, 90.0]);
+    expect(wh.balance.per_clamp["0"]).toEqual({
+      hold_down_rated_n: null,
+      required_hold_down_n: 7.42,
+      required_lateral_n: 1.48,
+    });
+    expect(wh.balance.per_clamp["1"]).toEqual({
+      hold_down_rated_n: null,
+      required_hold_down_n: 30.47,
+      required_lateral_n: 6.09,
+    });
+    expect(wh.force_model.worst_force_n).toBe(2.58);
+    expect(wh.force_model.worst_layer).toBe("P01_P01__PROFILE_THRU");
+    expect(wh.force_model.per_layer.map((p) => p.force_n)).toEqual([
+      0.29, 1.03, 1.03, 1.03, 2.58, 2.58,
+    ]);
+    expect(wh.notes).toEqual([
+      "Force model skipped: P01_P01__DRILL_D2.25_D1.55_START1.50: drill — axial thrust, not a lateral " +
+        "cutting force; P02_P02__DRILL_D2.25_D1.55: drill — axial thrust, not a lateral cutting force",
+    ]);
+    expect(wh.recommendation).toContain("2 clamps: 2x test-tt-clamp at (125, 84); (70, 6)");
+  });
+
+  test("report section is exactly the Python section", () => {
+    const job = fixtureJob();
+    const section = guidesReportSection(job.workholding!);
+    expect(section).toBe("\n" + storedSection(fixtureReport()));
+  });
+});
+
+describe("guides(): stage end-to-end", () => {
+  test("writes workholding, guide layer, report section, hashes — idempotent", () => {
+    const dir = mkdtempSync(join(tmpdir(), "guides-stage-"));
+    try {
+      for (const f of ["job.json", "real_container.dxf", "report.md"]) {
+        cpSync(join(FIXTURE, f), join(dir, f));
+      }
+      // guides() reads only dir/machine/clamps from the context —
+      // no kernel or config is needed for this stage.
+      const ctx = {
+        dir: jobDirFromPath(dir),
+        machine: fixtureMachine(),
+        clamps: fixtureClamps(),
+      } as unknown as StageContext;
+      const oracle = fixtureJob().workholding;
+
+      const out1 = guides(ctx, readJob(jobDirFromPath(dir)));
+      expect(out1.workholding).toEqual(oracle);
+
+      // DXF: GUIDE_CLAMP layer with exactly the two placed
+      // rectangles; the cut geometry is untouched.
+      const ents1 = extractEntities(readFileSync(join(dir, "real_container.dxf"), "utf-8"));
+      const guide1 = ents1.filter((e) => e.layer === "GUIDE_CLAMP");
+      expect(guide1.length).toBe(2);
+      expect(guide1.every((e) => e.type === "LWPOLYLINE")).toBe(true);
+      const rects = guide1.map((e) => {
+        if (e.type !== "LWPOLYLINE") throw new Error("not an lwpolyline");
+        return new Set(e.pts.map((p) => `${p.x},${p.y}`));
+      });
+      expect(rects).toContainEqual(new Set(["115,78", "135,78", "135,90", "115,90"]));
+      expect(rects).toContainEqual(new Set(["60,0", "80,0", "80,12", "60,12"]));
+      const cut1 = ents1.filter((e) => e.layer !== "GUIDE_CLAMP");
+      const cutOrig = extractEntities(fixtureDxf()).filter((e) => e.layer !== "GUIDE_CLAMP");
+      expect(cut1).toEqual(cutOrig);
+
+      // Report: exactly one guides heading; the Toolpaths
+      // section after it is untouched.
+      const report1 = readFileSync(join(dir, "report.md"), "utf-8");
+      expect(report1.split("## Workholding guides (V2.9)").length - 1).toBe(1);
+      expect(report1).toContain("## Toolpaths (V3.14)");
+
+      // job.json on disk carries the workholding, with fresh
+      // output hashes for the two files this stage touched.
+      const stored1 = readJob(jobDirFromPath(dir));
+      expect(stored1.workholding).toEqual(oracle);
+      for (const name of ["real_container.dxf", "report.md"]) {
+        const entry = stored1.outputs.find((o) => o.file === name);
+        expect(entry).toBeDefined();
+        const actual = createHash("sha256").update(readFileSync(join(dir, name))).digest("hex");
+        expect(entry!.sha256).toBe(actual);
+      }
+
+      // Second run: same workholding, still one heading, still
+      // two guide rectangles (the earlier layer is removed
+      // first); the section is appended at the end, as Python
+      // does (replace, then append).
+      const out2 = guides(ctx, stored1);
+      expect(out2.workholding).toEqual(oracle);
+      const report2 = readFileSync(join(dir, "report.md"), "utf-8");
+      expect(report2.split("## Workholding guides (V2.9)").length - 1).toBe(1);
+      expect(report2).toContain("## Toolpaths (V3.14)");
+      expect(report2.endsWith(guidesReportSection(oracle!))).toBe(true);
+      const ents2 = extractEntities(readFileSync(join(dir, "real_container.dxf"), "utf-8"));
+      expect(ents2.filter((e) => e.layer === "GUIDE_CLAMP").length).toBe(2);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("creates report.md when the job has none", () => {
+    const dir = mkdtempSync(join(tmpdir(), "guides-stage-"));
+    try {
+      for (const f of ["job.json", "real_container.dxf"]) {
+        cpSync(join(FIXTURE, f), join(dir, f));
+      }
+      const ctx = {
+        dir: jobDirFromPath(dir),
+        machine: fixtureMachine(),
+        clamps: fixtureClamps(),
+      } as unknown as StageContext;
+      const out = guides(ctx, readJob(jobDirFromPath(dir)));
+      expect(out.workholding).toBeDefined();
+      const report = readFileSync(join(dir, "report.md"), "utf-8");
+      expect(report).toBe("# Workholding guides (V2.9)\n" + guidesReportSection(out.workholding!));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("missing machine/clamps in the context is a named failure", () => {
+    const dir = mkdtempSync(join(tmpdir(), "guides-stage-"));
+    try {
+      for (const f of ["job.json", "real_container.dxf", "report.md"]) {
+        cpSync(join(FIXTURE, f), join(dir, f));
+      }
+      const ctx = { dir: jobDirFromPath(dir) } as unknown as StageContext;
+      expect(errorName(() => guides(ctx, readJob(jobDirFromPath(dir))))).toBe("guides_inputs_missing");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a job dir with no DXF is a named failure", () => {
+    const dir = mkdtempSync(join(tmpdir(), "guides-stage-"));
+    try {
+      // The job must name no DXF at all: the fixture's outputs
+      // list names real_container.dxf, so strip those entries
+      // (findJobDxf trusts the outputs list, as Python does).
+      const job = fixtureJob();
+      job.outputs = job.outputs.filter((o) => !o.file.endsWith(".dxf"));
+      writeFileSync(join(dir, "job.json"), JSON.stringify(job, null, 2));
+      const ctx = {
+        dir: jobDirFromPath(dir),
+        machine: fixtureMachine(),
+        clamps: fixtureClamps(),
+      } as unknown as StageContext;
+      expect(errorName(() => guides(ctx, readJob(jobDirFromPath(dir))))).toBe("guides_no_dxf");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("computeGuides: refusals", () => {
+  test("placeholder T-track (whole file, one slot, or no slots) is refused", () => {
+    const job = fixtureJob();
+    const dxf = fixtureDxf();
+    const clamps = fixtureClamps();
+    const whole = fixtureMachine();
+    whole.t_track = { ...whole.t_track, placeholder: true };
+    expect(errorName(() => computeGuides(job, dxf, whole, clamps))).toBe("t_track_placeholder");
+    const oneSlot = fixtureMachine();
+    oneSlot.t_track = {
+      ...oneSlot.t_track,
+      slots: [{ ...oneSlot.t_track!.slots[0]!, placeholder: true }, ...oneSlot.t_track!.slots.slice(1)],
+    };
+    expect(errorName(() => computeGuides(job, dxf, oneSlot, clamps))).toBe("t_track_placeholder");
+    const noSlots = fixtureMachine();
+    noSlots.t_track = { ...noSlots.t_track, slots: [] };
+    expect(errorName(() => computeGuides(job, dxf, noSlots, clamps))).toBe("t_track_placeholder");
+  });
+
+  test("no T-track clamps in the inventory is refused", () => {
+    const job = fixtureJob();
+    const clamps = fixtureClamps();
+    clamps.clamps = clamps.clamps.map((c) => ({ ...c, t_track: false }));
+    expect(errorName(() => computeGuides(job, fixtureDxf(), fixtureMachine(), clamps))).toBe(
+      "guides_no_clamps",
+    );
+  });
+
+  test("no material size recorded is refused", () => {
+    const job = fixtureJob();
+    job.material = null;
+    job.suggested_material = null;
+    expect(errorName(() => computeGuides(job, fixtureDxf(), fixtureMachine(), fixtureClamps()))).toBe(
+      "guides_no_material",
+    );
+  });
+
+  test("a margin that cannot fit the clamp body is refused", () => {
+    const job = fixtureJob();
+    job.clamp_margin_mm = 5.0;
+    expect(errorName(() => computeGuides(job, fixtureDxf(), fixtureMachine(), fixtureClamps()))).toBe(
+      "guides_margin_too_small",
+    );
+  });
+});
+
+describe("contactsForClamp: one contact set per clamp type", () => {
+  const sheet: [number, number] = [160, 90];
+  const footprint: [number, number] = [20, 12];
+
+  function clamp(over: Partial<ClampEntry>): ClampEntry {
+    return {
+      id: "synthetic",
+      count: 1,
+      t_track: true,
+      method: "t_track_clamp",
+      footprint_mm: [20, 12],
+      keep_out_mm: 5,
+      ...over,
+    };
+  }
+
+  test("top-down: hold-down plus friction (mu x hold-down)", () => {
+    const rated = clamp({ type: "top_down", hold_down_force_n: 100, friction_mu: 0.2 });
+    expect(contactsForClamp(rated, 80, 45, footprint, ...sheet)).toEqual([
+      { kind: "hold_down", x: 80, y: 45, capacity_n: 100 },
+      { kind: "friction", x: 80, y: 45, capacity_n: 20, mu: 0.2 },
+    ]);
+    const unrated = clamp({ type: "top_down" });
+    expect(contactsForClamp(unrated, 80, 45, footprint, ...sheet)).toEqual([
+      { kind: "hold_down", x: 80, y: 45, capacity_n: null },
+      { kind: "friction", x: 80, y: 45, capacity_n: null, mu: 0.2 },
+    ]);
+  });
+
+  test("pin: two-way lateral, no hold-down", () => {
+    const pin = clamp({ type: "pin", lateral_capacity_n: 40 });
+    expect(contactsForClamp(pin, 80, 45, footprint, ...sheet)).toEqual([
+      { kind: "pin", x: 80, y: 45, capacity_n: 40 },
+    ]);
+  });
+
+  test("edge-push: pushes on the sheet edge its footprint reaches, inward", () => {
+    const push = clamp({ type: "edge_push", lateral_capacity_n: 25 });
+    expect(contactsForClamp(push, 80, 6, footprint, ...sheet)).toEqual([
+      { kind: "edge_push", edge: "bottom", x: 80, y: 0, normal: [0, 1], capacity_n: 25 },
+    ]);
+    expect(contactsForClamp(push, 80, 84, footprint, ...sheet)).toEqual([
+      { kind: "edge_push", edge: "top", x: 80, y: 90, normal: [0, -1], capacity_n: 25 },
+    ]);
+    expect(contactsForClamp(push, 10, 45, footprint, ...sheet)).toEqual([
+      { kind: "edge_push", edge: "left", x: 0, y: 45, normal: [1, 0], capacity_n: 25 },
+    ]);
+    // Mid-sheet, clear of every edge: nothing to push on.
+    expect(contactsForClamp(push, 80, 45, footprint, ...sheet)).toEqual([]);
+  });
+});
+
+describe("momentBalance: verdicts on the degenerate inputs", () => {
+  const sample: CutSample = { x: 24.16, y: 33.56, tx: 0.471, ty: -0.882, force: 2.58, layer: "P01" };
+
+  test("no sampled cuts: unproven, nothing required", () => {
+    const b = momentBalance([], [[0, { kind: "hold_down", x: 70, y: 6, capacity_n: null }]], 10);
+    expect(b.verdict).toBe("unproven");
+    expect(b.worstCut).toBeNull();
+    expect(b.requiredHoldDownMaxN).toBeNull();
+    expect(b.perClamp).toEqual({});
+  });
+
+  test("no contacts: insufficient, nothing required", () => {
+    const b = momentBalance([sample], [], 10);
+    expect(b.verdict).toBe("insufficient");
+    expect(b.worstCut).toBeNull();
+    expect(b.requiredHoldDownMaxN).toBeNull();
+  });
+
+  test("one unrated top-down clamp cannot prove the balance", () => {
+    const contacts: [number, { kind: "hold_down" | "friction"; x: number; y: number; capacity_n: number | null; mu?: number }][] = [
+      [0, { kind: "hold_down", x: 70, y: 6, capacity_n: null }],
+      [0, { kind: "friction", x: 70, y: 6, capacity_n: null, mu: 0.2 }],
+    ];
+    const b = momentBalance([sample], contacts, 10);
+    expect(b.verdict).toBe("insufficient");
+    expect(b.requiredHoldDownMaxN).toBeNull();
+    expect(b.perClamp["0"]!.required_hold_down_n).toBeNull();
+    expect(b.perClamp["0"]!.required_lateral_n).toBeNull();
+  });
+});
