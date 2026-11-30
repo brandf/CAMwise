@@ -130,9 +130,8 @@ answer and ~50× faster per import after warmup.
 - **V4.2 gate (kernel half): PASS.** Nothing in the typed API failed; the
   escape hatch was not needed. V4.2's remaining work is the DXF-writer
   spike (both candidates) plus two measurements this spike did not take:
-  Kookabus import time/memory (the STEP is 2.0 MB —
-  the 343 MB figure is the Kookabus job dir, sim/delta.bin
-  ~331 MB; the largest job by output, untested here) and browser-side WASM load.
+  Kookabus import time/memory (343 MB STEP — the largest job by 3 orders of
+  magnitude; untested here) and browser-side WASM load.
 - **Kernel interface (V4.3):** a narrow typed wrapper around `OcctKernel`
   with exactly the calls used above. Two requirements come out of this
   spike: (a) stdout isolation for `exportStep` (worker or capture — see §6);

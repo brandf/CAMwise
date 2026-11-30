@@ -1,0 +1,362 @@
+// app/format.ts — the human formatters (V4.7).
+//
+// A port of mldxf.py's format_job_human, format_check_human,
+// summarize_plan_human, plan_summary, post_process_steps and
+// _format_workholding_human. The --json envelope carries the
+// same data as objects; these are the words a human reads.
+// All of them read the manifest/job as a plain object (the
+// `camwise job` command reads v1/v2/v3 jobs leniently), so
+// every access is guarded the way the Python .get()s are.
+
+import { pyFormatFixed } from "../geometry/index.ts";
+import { pyStrFloat } from "../pipeline/index.ts";
+import {
+  displayTools,
+  inventoryState,
+  toolpathsMotionLines,
+} from "./assemble.ts";
+
+type Obj = Record<string, unknown>;
+
+function asObj(v: unknown): Obj {
+  return typeof v === "object" && v !== null ? (v as Obj) : {};
+}
+
+function asArr(v: unknown): unknown[] {
+  return Array.isArray(v) ? v : [];
+}
+
+function num(v: unknown, fallback = 0): number {
+  return typeof v === "number" ? v : fallback;
+}
+
+/** Python's str() of a value inside an f-string: a number
+ * prints Python-style (14.0, not 14 — JSON.stringify writes
+ * 14 where Python's json writes 14.0, so a bare
+ * interpolation of a JSON number drops the ".0"); a missing
+ * value prints "?" (the callers' `?? "?"` fallback). Strings
+ * pass through unchanged. Exported for the library commands. */
+export function pyRaw(v: unknown): string {
+  if (v === null || v === undefined) return "?";
+  if (typeof v === "number") return pyStrFloat(v);
+  return String(v);
+}
+
+/** Python's str() of an INT field (rotate_z_deg in the layout
+ * is 0/90/180/270 — an int, so str() gives "0", not "0.0").
+ * A non-integral value falls back to pyRaw. Exported for the
+ * library commands, whose int/float literals need the same
+ * distinction. */
+export function pyInt(v: unknown): string {
+  if (typeof v === "number" && Number.isInteger(v)) return String(v);
+  return pyRaw(v);
+}
+
+/** Post-processing steps for `camwise job` (mldxf.py
+ * post_process_steps): the structured post_process list on
+ * a single-part manifest, or the POST-PROCESS flag lines on
+ * a multi-part manifest (which carries none structured —
+ * the flags are the record there). */
+export function postProcessSteps(manifest: Obj): string[] {
+  const steps: string[] = [];
+  for (const entry of asArr(manifest["post_process"])) {
+    const e = asObj(entry);
+    steps.push(
+      `[${e["method"] ?? "?"}] ${e["feature"] ?? ""} ${e["params"] ?? ""} — ${e["step"] ?? ""}`,
+    );
+  }
+  for (const flag of asArr(manifest["flags"])) {
+    if (typeof flag === "string" && flag.includes("POST-PROCESS")) {
+      steps.push(flag.includes("] ") ? flag.split("] ", 2)[1]! : flag);
+    }
+  }
+  return steps;
+}
+
+/** 'Plan A: End Mill 1/8in + Drill 2.25 mm + End Mill 1/4in
+ * — 3 tools, 2 changes, 7.0 min' — from the manifest's
+ * ranked tool plan (mldxf.py plan_summary). When an
+ * inventory was recorded, the tools are shown owned-first
+ * and not-owned tools are marked explicitly; with no owned
+ * info (v1 job) or no inventory recorded, the string is
+ * exactly as in V1. */
+export function planSummary(manifest: Obj): string {
+  const toolPlan = asObj(manifest["tool_plan"]);
+  const plans = asArr(toolPlan["plans"]);
+  if (plans.length === 0) {
+    if (toolPlan["error"]) return `tool plan: no plan — ${toolPlan["error"]}`;
+    return "";
+  }
+  const p = asObj(plans[0]);
+  let tools: string;
+  if (inventoryState(manifest) === "recorded") {
+    tools = displayTools(p).text;
+  } else {
+    tools = asArr(p["tools"])
+      .map((t) => (asObj(t)["name"] as string) ?? (asObj(t)["id"] as string) ?? "?")
+      .join(" + ");
+  }
+  const minutes = num(p["total_seconds"]) / 60.0;
+  return (
+    `Plan ${p["id"] ?? "A"}: ${tools} — ${asArr(p["tools"]).length} tools, ` +
+    `${p["tool_changes"] ?? 0} changes, ${pyFormatFixed(minutes, 1)} min`
+  );
+}
+
+/** One-paragraph human summary of a finished plan
+ * (mldxf.py summarize_plan_human). */
+export function summarizePlanHuman(manifest: Obj, jobDir: string): string {
+  const parts = asArr(manifest["parts"]);
+  const nParts = parts.length > 0 ? parts.length : 1;
+  const nLayers = asArr(manifest["layers"]).length;
+  const nFlags = asArr(manifest["flags"]).length;
+  const lines = [`wrote ${jobDir}`, `${nParts} part(s), ${nLayers} layers, ${nFlags} flags`];
+  const plan = planSummary(manifest);
+  if (plan !== "") lines.push(plan);
+  return lines.join("\n");
+}
+
+/** Human-readable workholding lines (mldxf.py
+ * _format_workholding_human): the recommendation, one line
+ * per clamp, alternatives, and the force-model note. Shared
+ * by `camwise job` and `camwise guides` so both print the
+ * same words as report.md carries. */
+export function formatWorkholdingHuman(workholding: Obj, indent = ""): string[] {
+  const lines: string[] = [`${indent}workholding:`];
+  const rec = workholding["recommendation"];
+  if (rec) lines.push(`${indent}  ${rec}`);
+  const r = asObj(workholding["balance"]);
+  if (Object.keys(r).length > 0) {
+    lines.push(`${indent}  ${r["note"] ?? ""}`);
+    const wc = asObj(r["worst_cut"]);
+    if (Object.keys(wc).length > 0) {
+      lines.push(
+        `${indent}    worst cut: ${pyRaw(wc["force_n"])} N at (${pyRaw(wc["x_mm"])}, ${pyRaw(wc["y_mm"])}) on ${wc["layer"]}`,
+      );
+    }
+  } else {
+    const ro = asObj(workholding["restraint"]);
+    if (Object.keys(ro).length > 0) {
+      lines.push(
+        `${indent}  restraint (old edge model — superseded; re-run guides for the contact balance): ${ro["verdict"]}`,
+      );
+    }
+  }
+  for (const c of asArr(workholding["clamps"])) {
+    const cl = asObj(c);
+    lines.push(
+      `${indent}  - ${cl["clamp_id"]} (${cl["method"]}) at (${pyRaw(cl["x_mm"])}, ${pyRaw(cl["y_mm"])}) on ${cl["slot"]} — ${cl["reason"] ?? ""}`,
+    );
+    const fc = asObj(cl["force_check"]);
+    if (fc["note"]) lines.push(`${indent}    force check: ${fc["note"]}`);
+  }
+  for (const a of asArr(workholding["alternatives"])) {
+    const al = asObj(a);
+    lines.push(`${indent}  - alternative ${al["method"]}: ${al["note"] ?? ""}`);
+  }
+  const fm = asObj(workholding["force_model"]);
+  if (fm["note"]) lines.push(`${indent}  force model: ${fm["note"]}`);
+  return lines;
+}
+
+/** The check result object (mldxf.py check_job_object):
+ * per-part counts parsed from the child's stdout, plus
+ * totals. */
+export interface CheckJob {
+  command: "check";
+  source_step: string;
+  path: string;
+  parts: {
+    label: string | null;
+    layers: number;
+    holes: number;
+    pockets: number;
+    flags: number;
+    flag_text: string[];
+  }[];
+  totals: { layers: number; holes: number; pockets: number; flags: number };
+  job_dir?: string;
+}
+
+/** Human-readable `camwise check` output (mldxf.py
+ * format_check_human). */
+export function formatCheckHuman(job: CheckJob): string {
+  const lines = [`${job.source_step}: ${job.path}-part classification`];
+  for (const p of job.parts) {
+    const label = p.label ?? "part";
+    lines.push(
+      `  ${label}: ${p.layers} layers, ${p.holes} holes, ${p.pockets} pockets, ${p.flags} flags`,
+    );
+    for (const f of p.flag_text) lines.push(`    FLAG: ${f}`);
+  }
+  const t = job.totals;
+  lines.push(`total: ${t.layers} layers, ${t.holes} holes, ${t.pockets} pockets, ${t.flags} flags`);
+  return lines.join("\n");
+}
+
+/** Human-readable `camwise job` output (mldxf.py
+ * format_job_human): plan, flags, post-processing steps,
+ * layout — from the manifest (v1) or job.json (v2). */
+export function formatJobHuman(manifest: Obj, jobDir: string): string {
+  const lines: string[] = [
+    `job: ${jobDir}`,
+    `source: ${manifest["source_step"] ?? "?"} (job_version ${manifest["job_version"] ?? 1})`,
+  ];
+  const parts = asArr(manifest["parts"]);
+  if (parts.length > 0) {
+    lines.push(`parts (${parts.length}):`);
+    for (const p of parts) {
+      const part = asObj(p);
+      let pos = "";
+      if (part["x_mm"] !== null && part["x_mm"] !== undefined) {
+        pos = ` at (${pyFormatFixed(num(part["x_mm"]), 1)}, ${pyFormatFixed(num(part["y_mm"]), 1)})`;
+      }
+      const footprint = asArr(part["footprint_mm"]);
+      const footprintTxt =
+        footprint.length === 2
+          ? `[${pyStrFloat(num(footprint[0]))}, ${pyStrFloat(num(footprint[1]))}]`
+          : "?";
+      lines.push(
+        `  - ${part["name"] ?? "?"}: ${footprintTxt} mm, ` +
+          `${pyRaw(part["height_mm"])} mm tall${pos}, ${asArr(part["layers"]).length} layers`,
+      );
+    }
+  } else {
+    const stock = asObj(manifest["stock"]);
+    if (Object.keys(stock).length > 0) {
+      lines.push(
+        `stock: ${pyFormatFixed(num(stock["x_max"]) - num(stock["x_min"]), 1)} x ` +
+          `${pyFormatFixed(num(stock["y_max"]) - num(stock["y_min"]), 1)} x ` +
+          // Python prints the thickness raw (str of the float:
+          // 14.0, not 14) — pyStrFloat, not a bare interpolation
+          // (JSON.stringify writes 14 where Python writes 14.0).
+          `${stock["thickness"] == null ? "?" : pyStrFloat(num(stock["thickness"]))} mm`,
+      );
+    }
+  }
+  lines.push(`layers: ${asArr(manifest["layers"]).length}`);
+  const layout = asArr(manifest["layout"]);
+  if (layout.length > 0) {
+    lines.push("layout:");
+    for (const entry of layout) {
+      const e = asObj(entry);
+      lines.push(
+        // rotate_z_deg is an INT in Python's layout (0/90/180/
+        // 270 — str() gives "0", not "0.0"); the x/y/w/d are
+        // floats (pyRaw). The parts' rotate_z_deg is a float,
+        // but the layout's is the int.
+        `  - ${e["name"] ?? "?"}: (${pyRaw(e["x_mm"])}, ${pyRaw(e["y_mm"])}) ${pyRaw(e["w_mm"])} x ${pyRaw(e["d_mm"])} mm, rotate_z ${pyInt(e["rotate_z_deg"])}`,
+      );
+    }
+  }
+  if (manifest["material"]) {
+    const mat = asObj(manifest["material"]);
+    lines.push(
+      `material: ${pyFormatFixed(num(mat["x"]), 1)} x ${pyFormatFixed(num(mat["y"]), 1)} x ${pyFormatFixed(num(mat["thickness"]), 1)} mm`,
+    );
+  } else if (manifest["suggested_material"]) {
+    const sug = asObj(manifest["suggested_material"]);
+    lines.push(
+      `suggested material: ${pyFormatFixed(num(sug["x"]), 0)} x ${pyFormatFixed(num(sug["y"]), 0)} x ${pyFormatFixed(num(sug["thickness"]), 0)} mm`,
+    );
+  }
+  if (manifest["registration_pins"]) {
+    const pins = asArr(manifest["registration_pins"]);
+    lines.push(
+      "registration pins: " +
+        pins
+          .map((p) => {
+            const pin = asObj(p);
+            return `(${pyFormatFixed(num(pin["x"]), 1)}, ${pyFormatFixed(num(pin["y"]), 1)}) D${pyFormatFixed(num(pin["diameter_mm"]), 0)}`;
+          })
+          .join(", "),
+    );
+  }
+  const toolPlan = asObj(manifest["tool_plan"]);
+  const state = inventoryState(manifest);
+  if (state === "empty") {
+    lines.push("tool inventory: none recorded — ownership unknown; plan shown as in V1");
+  }
+  for (const p of asArr(toolPlan["plans"])) {
+    const plan = asObj(p);
+    let tools: string;
+    let nUnowned = 0;
+    if (state === "recorded") {
+      const d = displayTools(plan);
+      tools = d.text;
+      nUnowned = d.nUnowned;
+    } else {
+      tools = asArr(plan["tools"])
+        .map((t) => (asObj(t)["name"] as string) ?? (asObj(t)["id"] as string) ?? "?")
+        .join(", ");
+    }
+    lines.push(
+      `  Plan ${plan["id"]}: ${tools} — ${pyFormatFixed(num(plan["total_seconds"]) / 60.0, 1)} min`,
+    );
+    if (nUnowned > 0) {
+      lines.push(`    -> ${nUnowned} tool(s) not in your inventory — check before you cut (flagged, not dropped)`);
+    }
+  }
+  const steps = postProcessSteps(manifest);
+  const tp = manifest["toolpaths"];
+  if (tp !== null && tp !== undefined) {
+    const t = asObj(tp);
+    const stats = asObj(t["stats"]);
+    lines.push(
+      `toolpaths (v3, plan ${t["plan"] ?? "?"}, clearance ${pyRaw(t["clearance_z_mm"])} mm): ` +
+        `${stats["operations"] ?? "?"} operations, ${stats["moves"] ?? "?"} moves ` +
+        `(${stats["rapid"] ?? "?"} rapid, ${stats["feed"] ?? "?"} feed, ${stats["arc"] ?? "?"} arc)`,
+    );
+    for (const op of asArr(t["operations"])) {
+      const o = asObj(op);
+      const moves = asArr(o["moves"]);
+      const nRapid = moves.filter((m) => asObj(m)["t"] === "rapid").length;
+      const nFeed = moves.filter((m) => asObj(m)["t"] === "feed").length;
+      const nArc = moves.filter((m) => asObj(m)["t"] === "arc").length;
+      const pass = asObj(o["pass"]);
+      const stepIdx = pass["stepdown_index"];
+      lines.push(
+        `  - ${o["operation"] ?? "?"} ${o["layer"] ?? "?"} (${o["tool_id"] ?? "?"}, ${pass["kind"] ?? "?"}` +
+          `${stepIdx !== null && stepIdx !== undefined ? ` #${stepIdx}` : ""}): ` +
+          `${moves.length} moves (${nRapid} rapid, ${nFeed} feed, ${nArc} arc)`,
+      );
+    }
+    for (const s of asArr(t["skipped"])) {
+      const sk = asObj(s);
+      lines.push(`  - SKIPPED ${sk["layer"] ?? "?"} loop ${sk["loop"] ?? "?"}: ${sk["reason"] ?? "?"}: ${sk["detail"] ?? ""}`);
+    }
+    if (asArr(t["skipped"]).length === 0) lines.push("  - no loops skipped");
+    for (const line of toolpathsMotionLines(manifest, "  ")) lines.push(line);
+  }
+  const gc = manifest["gcode"];
+  if (Array.isArray(gc) && gc.length > 0) {
+    lines.push(`gcode (${gc.length} run(s)):`);
+    for (const e of gc) {
+      const entry = asObj(e);
+      const stamp = entry["verified"] ? "verified" : "UNVERIFIED — do not run";
+      lines.push(
+        `  - ${entry["post_id"] ?? "?"}: ${entry["file"] ?? "?"} (${stamp}, sha ${String(entry["sha256"] ?? "").slice(0, 8)}…, ${entry["generated_at"] ?? "?"})`,
+      );
+    }
+  }
+  lines.push(`post-processing (${steps.length} steps):`);
+  if (steps.length > 0) {
+    for (const s of steps) lines.push(`  - ${s}`);
+  } else {
+    lines.push("  - none — part is fully prismatic");
+  }
+  const wh = manifest["workholding"];
+  if (wh === null || wh === undefined) {
+    lines.push(`workholding: no guides yet — run \`camwise guides ${jobDir}\``);
+  } else if (typeof wh === "object") {
+    lines.push(...formatWorkholdingHuman(asObj(wh), "  "));
+  }
+  const flags = asArr(manifest["flags"]);
+  lines.push(`flags (${flags.length}):`);
+  if (flags.length > 0) {
+    for (const f of flags) lines.push(`  - ${f}`);
+  } else {
+    lines.push("  - none");
+  }
+  return lines.join("\n");
+}

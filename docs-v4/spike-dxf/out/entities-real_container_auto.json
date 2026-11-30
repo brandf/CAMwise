@@ -1,0 +1,229 @@
+{
+ "layers": [
+  "P01_P01__DRILL_D2.25_D1.55_START1.50",
+  "P01_P01__POCKET_D1.50",
+  "P01_P01__POCKET_D6.50_START1.50",
+  "P01_P01__PROFILE_THRU",
+  "P02_P02__DRILL_D2.25_D1.55",
+  "P02_P02__POCKET_D1.50",
+  "P02_P02__POCKET_D5.00_START1.50",
+  "P02_P02__PROFILE_THRU",
+  "GUIDE_CLAMP"
+ ],
+ "ents": [
+  {
+   "layer": "P01_P01__DRILL_D2.25_D1.55_START1.50",
+   "type": "CIRCLE",
+   "cx": 23.85,
+   "cy": 44.35,
+   "r": 1.125
+  },
+  {
+   "layer": "P01_P01__DRILL_D2.25_D1.55_START1.50",
+   "type": "CIRCLE",
+   "cx": 29.85,
+   "cy": 29.85,
+   "r": 1.125
+  },
+  {
+   "layer": "P01_P01__DRILL_D2.25_D1.55_START1.50",
+   "type": "CIRCLE",
+   "cx": 29.85,
+   "cy": 58.85,
+   "r": 1.125
+  },
+  {
+   "layer": "P01_P01__DRILL_D2.25_D1.55_START1.50",
+   "type": "CIRCLE",
+   "cx": 44.35,
+   "cy": 23.85,
+   "r": 1.125
+  },
+  {
+   "layer": "P01_P01__DRILL_D2.25_D1.55_START1.50",
+   "type": "CIRCLE",
+   "cx": 44.35,
+   "cy": 64.85,
+   "r": 1.125
+  },
+  {
+   "layer": "P01_P01__DRILL_D2.25_D1.55_START1.50",
+   "type": "CIRCLE",
+   "cx": 58.85,
+   "cy": 29.85,
+   "r": 1.125
+  },
+  {
+   "layer": "P01_P01__DRILL_D2.25_D1.55_START1.50",
+   "type": "CIRCLE",
+   "cx": 58.85,
+   "cy": 58.85,
+   "r": 1.125
+  },
+  {
+   "layer": "P01_P01__DRILL_D2.25_D1.55_START1.50",
+   "type": "CIRCLE",
+   "cx": 64.85,
+   "cy": 44.35,
+   "r": 1.125
+  },
+  {
+   "layer": "P01_P01__POCKET_D1.50",
+   "type": "CIRCLE",
+   "cx": 44.3500001,
+   "cy": 44.3500001,
+   "r": 23
+  },
+  {
+   "layer": "P01_P01__POCKET_D1.50",
+   "type": "CIRCLE",
+   "cx": 44.3500001,
+   "cy": 44.3500001,
+   "r": 17.97
+  },
+  {
+   "layer": "P01_P01__POCKET_D1.50",
+   "type": "CIRCLE",
+   "cx": 44.3500001,
+   "cy": 44.3500001,
+   "r": 15
+  },
+  {
+   "layer": "P01_P01__POCKET_D6.50_START1.50",
+   "type": "CIRCLE",
+   "cx": 44.3500001,
+   "cy": 44.3500001,
+   "r": 15
+  },
+  {
+   "layer": "P01_P01__PROFILE_THRU",
+   "type": "CIRCLE",
+   "cx": 44.3500001,
+   "cy": 44.3500001,
+   "r": 23
+  },
+  {
+   "layer": "P02_P02__DRILL_D2.25_D1.55",
+   "type": "CIRCLE",
+   "cx": 87.55,
+   "cy": 44.35,
+   "r": 1.125
+  },
+  {
+   "layer": "P02_P02__DRILL_D2.25_D1.55",
+   "type": "CIRCLE",
+   "cx": 93.55,
+   "cy": 29.85,
+   "r": 1.125
+  },
+  {
+   "layer": "P02_P02__DRILL_D2.25_D1.55",
+   "type": "CIRCLE",
+   "cx": 93.55,
+   "cy": 58.85,
+   "r": 1.125
+  },
+  {
+   "layer": "P02_P02__DRILL_D2.25_D1.55",
+   "type": "CIRCLE",
+   "cx": 108.05,
+   "cy": 23.85,
+   "r": 1.125
+  },
+  {
+   "layer": "P02_P02__DRILL_D2.25_D1.55",
+   "type": "CIRCLE",
+   "cx": 108.05,
+   "cy": 64.85,
+   "r": 1.125
+  },
+  {
+   "layer": "P02_P02__DRILL_D2.25_D1.55",
+   "type": "CIRCLE",
+   "cx": 122.55,
+   "cy": 29.85,
+   "r": 1.125
+  },
+  {
+   "layer": "P02_P02__DRILL_D2.25_D1.55",
+   "type": "CIRCLE",
+   "cx": 122.55,
+   "cy": 58.85,
+   "r": 1.125
+  },
+  {
+   "layer": "P02_P02__DRILL_D2.25_D1.55",
+   "type": "CIRCLE",
+   "cx": 128.55,
+   "cy": 44.35,
+   "r": 1.125
+  },
+  {
+   "layer": "P02_P02__POCKET_D1.50",
+   "type": "CIRCLE",
+   "cx": 108.0500001,
+   "cy": 44.3500001,
+   "r": 18
+  },
+  {
+   "layer": "P02_P02__POCKET_D5.00_START1.50",
+   "type": "CIRCLE",
+   "cx": 108.0500001,
+   "cy": 44.3500001,
+   "r": 15
+  },
+  {
+   "layer": "P02_P02__PROFILE_THRU",
+   "type": "CIRCLE",
+   "cx": 108.0500001,
+   "cy": 44.3500001,
+   "r": 23
+  },
+  {
+   "layer": "GUIDE_CLAMP",
+   "type": "LWPOLYLINE",
+   "pts": [
+    {
+     "x": 115,
+     "y": 78
+    },
+    {
+     "x": 135,
+     "y": 78
+    },
+    {
+     "x": 135,
+     "y": 90
+    },
+    {
+     "x": 115,
+     "y": 90
+    }
+   ],
+   "closed": true
+  },
+  {
+   "layer": "GUIDE_CLAMP",
+   "type": "LWPOLYLINE",
+   "pts": [
+    {
+     "x": 60,
+     "y": 0
+    },
+    {
+     "x": 80,
+     "y": 0
+    },
+    {
+     "x": 80,
+     "y": 12
+    },
+    {
+     "x": 60,
+     "y": 12
+    }
+   ],
+   "closed": true
+  }
+ ]
+}

@@ -1,0 +1,300 @@
+{
+ "layers": [
+  "DRILL_D8.00_D5.00",
+  "DRILL_D12.00_D3.00",
+  "DRILL_D5.00_THRU",
+  "DRILL_D6.00_THRU",
+  "POCKET_D3.00",
+  "POCKET_D5.00",
+  "POCKET_D9.00_START5.00",
+  "THROUGH_CUT",
+  "PROFILE_THRU",
+  "GUIDE_CLAMP"
+ ],
+ "ents": [
+  {
+   "layer": "DRILL_D8.00_D5.00",
+   "type": "CIRCLE",
+   "cx": 0,
+   "cy": -28,
+   "r": 4
+  },
+  {
+   "layer": "DRILL_D12.00_D3.00",
+   "type": "CIRCLE",
+   "cx": 35,
+   "cy": -20,
+   "r": 6
+  },
+  {
+   "layer": "DRILL_D5.00_THRU",
+   "type": "CIRCLE",
+   "cx": -50,
+   "cy": -30,
+   "r": 2.5
+  },
+  {
+   "layer": "DRILL_D5.00_THRU",
+   "type": "CIRCLE",
+   "cx": -50,
+   "cy": 30,
+   "r": 2.5
+  },
+  {
+   "layer": "DRILL_D5.00_THRU",
+   "type": "CIRCLE",
+   "cx": 50,
+   "cy": -30,
+   "r": 2.5
+  },
+  {
+   "layer": "DRILL_D5.00_THRU",
+   "type": "CIRCLE",
+   "cx": 50,
+   "cy": 30,
+   "r": 2.5
+  },
+  {
+   "layer": "DRILL_D6.00_THRU",
+   "type": "CIRCLE",
+   "cx": 35,
+   "cy": -20,
+   "r": 3
+  },
+  {
+   "layer": "POCKET_D3.00",
+   "type": "LINE",
+   "x1": 25,
+   "y1": 25,
+   "x2": 25,
+   "y2": 5
+  },
+  {
+   "layer": "POCKET_D3.00",
+   "type": "LINE",
+   "x1": 25,
+   "y1": 5,
+   "x2": 45,
+   "y2": 5
+  },
+  {
+   "layer": "POCKET_D3.00",
+   "type": "LINE",
+   "x1": 45,
+   "y1": 5,
+   "x2": 45,
+   "y2": 25
+  },
+  {
+   "layer": "POCKET_D3.00",
+   "type": "LINE",
+   "x1": 45,
+   "y1": 25,
+   "x2": 25,
+   "y2": 25
+  },
+  {
+   "layer": "POCKET_D5.00",
+   "type": "LINE",
+   "x1": -45,
+   "y1": 18,
+   "x2": -45,
+   "y2": -20
+  },
+  {
+   "layer": "POCKET_D5.00",
+   "type": "LINE",
+   "x1": -45,
+   "y1": -20,
+   "x2": 15,
+   "y2": -20
+  },
+  {
+   "layer": "POCKET_D5.00",
+   "type": "LINE",
+   "x1": 15,
+   "y1": -20,
+   "x2": 15,
+   "y2": 20
+  },
+  {
+   "layer": "POCKET_D5.00",
+   "type": "LINE",
+   "x1": 15,
+   "y1": 20,
+   "x2": -22,
+   "y2": 20
+  },
+  {
+   "layer": "POCKET_D5.00",
+   "type": "LINE",
+   "x1": -22,
+   "y1": 20,
+   "x2": -22,
+   "y2": 18
+  },
+  {
+   "layer": "POCKET_D5.00",
+   "type": "LINE",
+   "x1": -22,
+   "y1": 18,
+   "x2": -45,
+   "y2": 18
+  },
+  {
+   "layer": "POCKET_D9.00_START5.00",
+   "type": "LINE",
+   "x1": -30,
+   "y1": 10,
+   "x2": -30,
+   "y2": -10
+  },
+  {
+   "layer": "POCKET_D9.00_START5.00",
+   "type": "LINE",
+   "x1": -30,
+   "y1": -10,
+   "x2": 0,
+   "y2": -10
+  },
+  {
+   "layer": "POCKET_D9.00_START5.00",
+   "type": "LINE",
+   "x1": 0,
+   "y1": -10,
+   "x2": 0,
+   "y2": 10
+  },
+  {
+   "layer": "POCKET_D9.00_START5.00",
+   "type": "LINE",
+   "x1": 0,
+   "y1": 10,
+   "x2": -30,
+   "y2": 10
+  },
+  {
+   "layer": "THROUGH_CUT",
+   "type": "LINE",
+   "x1": -48,
+   "y1": 18,
+   "x2": -22,
+   "y2": 18
+  },
+  {
+   "layer": "THROUGH_CUT",
+   "type": "LINE",
+   "x1": -22,
+   "y1": 18,
+   "x2": -22,
+   "y2": 26
+  },
+  {
+   "layer": "THROUGH_CUT",
+   "type": "LINE",
+   "x1": -22,
+   "y1": 26,
+   "x2": -48,
+   "y2": 26
+  },
+  {
+   "layer": "THROUGH_CUT",
+   "type": "LINE",
+   "x1": -48,
+   "y1": 26,
+   "x2": -48,
+   "y2": 18
+  },
+  {
+   "layer": "PROFILE_THRU",
+   "type": "LINE",
+   "x1": -60,
+   "y1": 32,
+   "x2": -60,
+   "y2": -32
+  },
+  {
+   "layer": "PROFILE_THRU",
+   "type": "ARC",
+   "cx": -52,
+   "cy": -32,
+   "r": 8,
+   "a0": 180,
+   "a1": -90
+  },
+  {
+   "layer": "PROFILE_THRU",
+   "type": "LINE",
+   "x1": -52,
+   "y1": -40,
+   "x2": 52,
+   "y2": -40
+  },
+  {
+   "layer": "PROFILE_THRU",
+   "type": "ARC",
+   "cx": 52,
+   "cy": -32,
+   "r": 8,
+   "a0": -90,
+   "a1": 0
+  },
+  {
+   "layer": "PROFILE_THRU",
+   "type": "LINE",
+   "x1": 60,
+   "y1": -32,
+   "x2": 60,
+   "y2": 32
+  },
+  {
+   "layer": "PROFILE_THRU",
+   "type": "ARC",
+   "cx": 52,
+   "cy": 32,
+   "r": 8,
+   "a0": 0,
+   "a1": 90
+  },
+  {
+   "layer": "PROFILE_THRU",
+   "type": "LINE",
+   "x1": 52,
+   "y1": 40,
+   "x2": -52,
+   "y2": 40
+  },
+  {
+   "layer": "PROFILE_THRU",
+   "type": "ARC",
+   "cx": -52,
+   "cy": 32,
+   "r": 8,
+   "a0": 90,
+   "a1": 180
+  },
+  {
+   "layer": "GUIDE_CLAMP",
+   "type": "LWPOLYLINE",
+   "pts": [
+    {
+     "x": 75,
+     "y": 0
+    },
+    {
+     "x": 95,
+     "y": 0
+    },
+    {
+     "x": 95,
+     "y": 12
+    },
+    {
+     "x": 75,
+     "y": 12
+    }
+   ],
+   "closed": true
+  }
+ ]
+}

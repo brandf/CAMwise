@@ -502,15 +502,6 @@ the recommendation plus fallback plans:
   0.50 mm endmill fits a pocket 0.75 mm wide, while every tool
   >= 1.0 mm behaves exactly as under the old flat 0.5 mm rule —
   the change only affects pockets in [0.75, 1.0) and [1.2, 1.3) mm.
-  Overcut (B24, 2026-11-29): a pocket/slot whose narrowest spot is
-  within `toolplan.max_overcut_mm_per_side` (default 1.0 mm/side,
-  and never more than a quarter of the channel width) of a tool
-  already in the set is cut with that tool instead of adding a
-  smaller one — the tool runs down the channel centreline,
-  overcutting each wall by (dia - width)/2. The overcut is
-  reported in the plan, the report and the manifest, never silent;
-  facing is never overcut (its width is the part outline). Set the
-  threshold to 0 to disable overcutting.
 - **Tool size is capped by the part (2026-11-21, BRA-5 live test):**
   the planner used to pick purely on cutting time, which put a
   1/2" endmill on a 46 mm part. No endmill is now bigger than 1/6
@@ -518,28 +509,22 @@ the recommendation plus fallback plans:
   1/4", a 139 mm panel can still use 1/2" — and the cap never goes
   below 1/4", so a long skinny part is not forced onto a tiny tool
   for no benefit. Config: `toolplan.max_endmill_ratio` (default
-  1/6) and `toolplan.max_endmill_floor_mm` (default 6.35). Effect
-  (B24, 2026-11-29, at the 300 s/change effective cost): the real
-  container's Plan A is 1/4" + 2.25 mm drill (12.8 min — the 1/4"
-  takes the step pocket, overcutting the 5.03 mm annulus by 0.66
-  mm/side instead of adding the 1/8"); the Kookabus merged Plan A
-  is 1/4" + 0.50 mm + 0.80 mm (101.9 min); eight_parts is 1/4" +
-  1/8" (23.0 min, 2 changes).
+  1/6) and `toolplan.max_endmill_floor_mm` (default 6.35). Effect:
+  the real container's Plan A is now 1/4" + 1/8" (7.0 min, was 5.9
+  with the 1/4" on the step pocket — the step pocket's 5.03 mm
+  annulus around the rib cannot take the 1/4" tool, island fix
+  2026-11-22); the Kookabus merged Plan A is 3/8" (215.1 min, was
+  212.1); eight_parts is unchanged at 9.0 min.
 - **Plans, not one answer:** a plan is a tool set (endmills + per
   hole-diameter drill-or-bore). Total time = estimated cutting time
   (MRR model — volume/(feed·stepover·stepdown) for pockets,
   length·passes/feed for profiles, plunge+peck for drills) +
-  `tool_change_seconds` per manual change (default 300 s — the
-  EFFECTIVE cost of a change, not the wall clock: 120 s of clock
-  plus the stop, swap and re-zero hassle; set it in `config.json`
-  → `toolplan.tool_change_seconds` to match your own tolerance
-  for changes). The fastest plan is chosen; the next two distinct
+  `tool_change_seconds` per manual change (default 120 s, set it in
+  `config.json` → `toolplan.tool_change_seconds` to match your real
+  change time). The fastest plan is chosen; the next two distinct
   plans are kept as fallbacks. Each plan is writable as its own
   `manifest_plan_<id>.txt` — the gadget runs whichever file you pick.
-  `--plan B` writes plan B as `manifest.txt` instead. Up to 3
-  endmills per plan: the change cost prices a third endmill, so a
-  3-endmill plan only wins when it saves more cutting time than
-  its extra change costs.
+  `--plan B` writes plan B as `manifest.txt` instead.
 - **The change penalty is the point:** with no ATC, one smaller
   endmill for everything can beat the optimal tool per operation
   plus a manual change. Verified on the test models: the container

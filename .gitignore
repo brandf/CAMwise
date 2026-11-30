@@ -8,3 +8,7 @@ test/out/
 # checked in. The pin lives in package.json + bun.lock.
 server/public/vendor/
 node_modules/
+
+docs-v4/bench/runs/
+docs-v4/bench/home/
+.venv

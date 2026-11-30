@@ -132,16 +132,6 @@ no port work in V3.
 - The other four reference jobs re-post verified through Masso-mm
   with byte-identical shas to the V3.6 record (real_container,
   machined, eight_parts, Kookabus).
-- **Note Nov 26, 2026 — the tree has moved on since the refresh
-  job above:** the V3.14 leftovers landed after the refresh
-  (pocket outliers, finish-pass validation, bore/peck rapid-down).
-  On the current tree the fresh-container job regenerates at 217
-  moves (was 220), Plan A 455.6 s / 7.6 min (was 464.1 s), motion
-  218.8 s (was 222.3 s); the acceptance file above is still the
-  refresh job's record and will be re-posted from the current
-  tree before release. The laptop test at commit `258dfd26` is
-  unaffected — that commit predates the leftovers and still
-  produces the numbers above.
 
 ## Honest limits — read before cutting
 

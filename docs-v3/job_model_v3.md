@@ -62,8 +62,8 @@ job-dir files and never touches Python internals; see
   "version": 1,
   "generator": "ts/toolpaths.ts",
   "plan": "A",
-  "clearance_z_mm": 15.0,
-  "z_model": "Z=0 at bottom of stock; part tops at stockTop (material, else suggested, else max z_top); cut-bottom Z = stockTop - start_depth - cut_depth",
+  "clearance_z_mm": 14.5,
+  "z_model": "Z=0 at bottom of stock; cut-bottom Z = z_top - start_depth - cut_depth",
   "cut_order": ["drill", "pocket", "profile"],
   "operations": [ "...one entry per plan layer per pass, in plan order..." ],
   "skipped": [ "...every loop the generator could not cut, never silent..." ],
@@ -76,8 +76,8 @@ job-dir files and never touches Python internals; see
 | `version` | int | **1.** The toolpaths-section schema version (distinct from `job_version`). A reader that does not know version 1 must refuse the section, not guess. |
 | `generator` | string | `"ts/toolpaths.ts"`. Identifies the producer; a section produced by anything else is not trusted by the sim/post (V3.4/V3.6 re-check provenance). |
 | `plan` | string | The chosen plan id (`tool_plan.chosen`, e.g. `"A"`). The toolpaths were generated from that plan; re-planning to another plan invalidates them (re-generate, do not re-use). |
-| `clearance_z_mm` | number | The stock top + 5.0 mm (B16, bottom-aligned Z: the stock top is the given material's thickness, else the suggested thickness, else the tallest part's `z_top`). Rapids are at or above this plane — except a bore rapid-down, which is a straight vertical rapid from this plane down the cleared column to one approach above a pocket floor. |
-| `z_model` | string | The Z convention, recorded in the section so no consumer has to assume it: `Z=0 at bottom of stock; part tops at own z_top (bottom-aligned); stock top is stockTop (material, else suggested, else max z_top); facing cuts stockTop down to the part top; cut-bottom Z = z_top - start_depth - cut_depth`. |
+| `clearance_z_mm` | number | max part `z_top` + 5.0 mm. Rapids are at or above this plane — except a bore rapid-down, which is a straight vertical rapid from this plane down the cleared column to one approach above a pocket floor. |
+| `z_model` | string | The Z convention, recorded in the section so no consumer has to assume it: `Z=0 at bottom of stock; cut-bottom Z = z_top - start_depth - cut_depth`. |
 | `cut_order` | string[] | The operation-group list, recorded for provenance — equal to the job's top-level `cut_order` (e.g. `["drill", "pocket", "profile"]`). It is NOT the emission order: entries are emitted in the chosen plan's layer order (the planner's dependency-aware machining order — a bore follows the pocket it opens on, a START pocket follows the pocket above it), so drills and pockets interleave. A `bore` entry's operation is `"bore"` (drill-family — helical entry where the drill does not fit). |
 | `operations` | object[] | One entry per plan layer per pass (§3). May be empty only for a job with no cuttable layers (a degenerate job — the validator allows it but the generator never emits it for a real plan). |
 | `skipped` | object[] | The section-level aggregate of every entry's `skipped` (§4). Empty array when nothing was skipped — the key is always present, so "no skips" and "skips not recorded" are distinguishable. |
@@ -102,13 +102,13 @@ job-dir files and never touches Python internals; see
 
 | Field | Type | Rule |
 |---|---|---|
-| `operation` | string | One of `drill` \| `bore` \| `pocket` \| `facing` \| `profile`. (`drill` = peck cycle with the drill bit; `bore` = helical entry with an endmill where the drill does not fit; `pocket` = contour-parallel clearing; `facing` = a zigzag raster over the part's outer outline, from the stock top down to the part top — it clears the stock the part does not occupy, and runs before every other cut of that part (a raster, not the pocket's concentric rings: the ring march's inward offset self-intersects on any outline with a pinch — eight_parts P01 and kookabus P02 both stop at the fourth ring — and leaves the interior uncut); `profile` = outer profile or centred through-cut slot. There is no `finish` operation — a finish is a `pass.kind` on a pocket/profile entry, see below.) |
+| `operation` | string | One of `drill` \| `bore` \| `pocket` \| `profile`. (`drill` = peck cycle with the drill bit; `bore` = helical entry with an endmill where the drill does not fit; `pocket` = contour-parallel clearing; `profile` = outer profile or centred through-cut slot. There is no `finish` operation — a finish is a `pass.kind` on a pocket/profile entry, see below.) |
 | `layer` | string | The job layer this entry cuts, e.g. `P01_P01__POCKET_D1.50`. Must name a layer in the job's `layers`. |
 | `tool_id` | string | The planned tool, e.g. `EM3.17`. Must be a tool id in the chosen plan. |
 | `feed_mm_s` / `plunge_mm_s` / `spindle_rpm` | number | From the chosen plan's tool entry (config snapshot's `toolplan` values resolved per tool). Z-only feed moves use `plunge_mm_s`; XY feed moves and arcs use `feed_mm_s`. |
 | `pass` | object | `{kind, stepdown_index}`. `kind` is `rough` (a stepdown level pass) or `finish` (the single full-depth contour, emitted only where the plan calls for one, i.e. `allowance_mm > 0`). `stepdown_index` counts the Z level (0 = first/top) for rough passes; `null` for drill/bore (one entry spans the hole) and for finish passes (one contour spans all depths). |
 | `z_mm` | number \| null | The entry's cutting Z: the level Z for rough passes, the hole bottom for drill/bore (`= z_bottom_mm`), `null` for finish spans (one contour spans all depths). |
-| `z_top_mm` / `z_bottom_mm` | number | The cut's top and bottom for this entry's layer, in the same Z model. Parts are bottom-aligned (B16): a part's top is its own `z_top` and its bottom is the stock bottom (Z=0), so pocket/profile: `z_top_mm = z_top − start_depth` (the layer name's `_START<n>` suffix, 0 when absent) and `z_bottom_mm = z_top_mm − cut_depth` (the layer's `est.depth_mm`). Drill/bore: the peck/helix starts at the part top (the facing layer has already cleared the stock above it), so `z_top_mm` is the part top itself and `z_bottom_mm = z_top − start_depth − cut_depth`. Facing: the cut starts at the stock top, so `z_top_mm` is `stockTop` and `z_bottom_mm = stockTop − cut_depth` (the part top). In all cases except facing, cut-bottom Z = `z_top − start_depth − cut_depth` (the `z_model` string). A pocket's `floor_z` is an absolute Z in the part frame (part bottom = 0), which IS the job frame under bottom-alignment, so no shift — the depth is preserved. |
+| `z_top_mm` / `z_bottom_mm` | number | The cut's top and bottom for this entry's layer, in the same Z model. Pocket/profile: `z_top_mm = part z_top − start_depth` (the layer name's `_START<n>` suffix, 0 when absent) and `z_bottom_mm = z_top_mm − cut_depth` (the layer's `est.depth_mm`). Drill/bore: the peck/helix starts at the stock top, so `z_top_mm` is the part `z_top` itself and `z_bottom_mm = part z_top − start_depth − cut_depth`. In all cases `z_bottom_mm = z_top − start_depth − cut_depth` with the pocket/profile `z_top_mm` already carrying the start — equivalently, cut-bottom Z = `z_top − start_depth − cut_depth` (the `z_model` string). |
 | `tabs` | object \| null | Set only on the bottom profile pass; `null` elsewhere. `{count, length_mm, thickness_mm, positions: [{loop, s_mm}]}` — `positions` are arc-length positions of the tab centres along the contour, so count/length can be checked against `manifest.txt` `# tabs:`. |
 | `moves` | object[] | Ordered moves (§3.1). Non-empty for every entry (an entry with no moves is a generator bug, not an empty cut). |
 | `skipped` | object[] | Loops of this entry's layer the tool could not cut (§4). |
@@ -117,8 +117,8 @@ job-dir files and never touches Python internals; see
 ### 3.1 Moves
 
 ```json
-{"t": "rapid", "x": 20.0, "y": 20.0, "z": 15.0}
-{"t": "feed",  "x": 20.0, "y": 20.0, "z": 8.5}
+{"t": "rapid", "x": 20.0, "y": 20.0, "z": 14.5}
+{"t": "feed",  "x": 20.0, "y": 20.0, "z": 8.0}
 {"t": "arc",   "x": 20.0, "y": 20.0, "z": 8.0, "i": -21.4, "j": 0.0, "cw": false}
 ```
 
@@ -215,7 +215,7 @@ unchanged job produces a byte-identical section.
 
 | Field | Type | Rule |
 |---|---|---|
-| `stock` | object | The stock the sim ran against: `x_min`, `y_min` (sheet origin in job coordinates), `x_mm`, `y_mm` (sheet size), `top_mm` (stock top = the board thickness — B1: the given material's thickness, else the suggested thickness, else the tallest part's `z_top`), `suggested_thickness_mm` (the purchase suggestion, recorded for reference, or `null`). Recorded, not re-derived, so a re-run of the sim can be checked against the same stock. |
+| `stock` | object | The stock the sim ran against: `x_min`, `y_min` (sheet origin in job coordinates), `x_mm`, `y_mm` (sheet size), `top_mm` (stock top = max part `z_top`, NOT the suggested thickness), `suggested_thickness_mm` (the purchase suggestion, recorded for reference, or `null`). Recorded, not re-derived, so a re-run of the sim can be checked against the same stock. |
 | `pitch_mm` | number | The dexel pitch actually used (V3_SCOPE.md §5.2 — adaptive per job, column count under ~25M). A coarse sim is never mistaken for a fine one because the pitch is recorded here. |
 | `pitch_coarse` | boolean | True when the pitch is coarser than smallest-tool-diameter/10 (the job's smallest tool does not fit the pitch budget — the budget wins and the sim says so). |
 | `coarse_reason` | string \| null | Why the pitch is coarse (which pitch the budget forced and what the base pitch would have needed); `null` when `pitch_coarse` is false. |
@@ -254,10 +254,8 @@ not a per-job invention:
 - Single-part jobs carry `parts: null` and top-level `z_top`;
   layers carry no `part` field — the generator normalises this to
   one implicit part. The validator accepts both shapes and checks
-  `z_top_mm` against the stock top (B1: the given material's
-  thickness, else the suggested thickness, else the tallest part's
-  `z_top`; for single-part jobs the top-level `z_top` when no
-  material is named) within 0.001 mm.
+  `z_top_mm` against the owning part's `z_top` (or the top-level
+  `z_top` for single-part jobs) within 0.001 mm.
 - Two-sided parts (BRA-13, separate stream) are not precluded:
   `registration_pins` carry forward unchanged, and toolpath
   generation must be able to emit a side-A job with no profile
@@ -335,7 +333,7 @@ geometry):
 2. `toolpaths` present ⟺ version 3; `toolpaths.version` is 1;
    `generator` is `ts/toolpaths.ts`; `plan` equals
    `tool_plan.chosen` when the job names one; `clearance_z_mm` is
-   the stock top + 5.0 (±0.001); `cut_order` equals the job's
+   max part `z_top` + 5.0 (±0.001); `cut_order` equals the job's
    top-level `cut_order`; the operations' layer sequence (consecutive
    duplicates collapsed) is a subsequence of the chosen plan's layer
    sequence, and every plan layer with no operations recorded a skip.
@@ -344,7 +342,7 @@ geometry):
    in {rough, finish} with `stepdown_index` null exactly for
    drill/bore/finish; `z_mm` null exactly for finish spans;
    `z_top_mm`/`z_bottom_mm` follow the Z model of §3
-   (pocket/profile cut from the stock top − `start_depth`;
+   (pocket/profile cut from part `z_top` − `start_depth`;
    drill/bore start at the stock top, `z_mm` the hole bottom);
    `moves` non-empty; every move has a known `t`
    with finite numbers, arcs carry finite `i/j` and a boolean

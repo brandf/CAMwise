@@ -1,0 +1,306 @@
+// execution/sim_cwsim.test.ts — V4.20 Slice 9 (§15.5): the
+// `.cwsim` native export round-trips bit-identically on Tiers
+// 0/1/2, refuses with named errors (bad magic, unknown version,
+// truncated, toolpaths mismatch, bad chunk), carries the F-map,
+// and raycasts identically from the file.
+
+import { readFileSync } from "node:fs";
+import { describe, expect, test } from "bun:test";
+import {
+  allocateChunk, createSimGrid,
+} from "./sim_grid.ts";
+import type { SimGrid } from "./sim_grid.ts";
+import type { StockSpec } from "./sim.ts";
+import { prepareSim, simulateAllIntervals } from "./sim.ts";
+import { buildTieredF } from "./sim_verify_kernel.ts";
+import {
+  CwsimError, createMemoryCwsimSink, parseToolpathsHash,
+  readCwsim, writeCwsim,
+} from "./sim_cwsim.ts";
+import type { CwsimMetadata } from "./sim_cwsim.ts";
+import { acquireDawn } from "./dawn.ts";
+import {
+  compareFrames, createRaycaster, orbitCamera, raycastFrameCpu, uploadSimGrid,
+} from "./sim_raycast.ts";
+
+const BENCH_CONTAINER_JOB = "docs-v4/bench/runs/jobs/container/job.json";
+const HASH = "0123456789abcdef";
+const META: CwsimMetadata = { toolpathsHash: HASH, sliceIndex: 7, moves: 1234 };
+
+/** A 256×256-column stock (one chunk), pitch 0.1 mm, top 10 mm. */
+function stock256(topMm = 10, pitchMm = 0.1): SimGrid {
+  const stock: StockSpec = {
+    x_min: 0, y_min: 0, x_mm: 256 * pitchMm, y_mm: 256 * pitchMm,
+    top_mm: topMm, suggested_thickness_mm: null,
+  };
+  return createSimGrid(stock, pitchMm, 256, 256);
+}
+
+/** Bit-identical grid comparison (tier + planes per chunk;
+ * unallocated chunks stay unallocated). */
+function expectGridsIdentical(a: SimGrid, b: SimGrid): void {
+  expect(b.nx).toBe(a.nx);
+  expect(b.ny).toBe(a.ny);
+  expect(b.pitchMm).toBe(a.pitchMm);
+  expect(b.topMm).toBe(a.topMm);
+  expect(b.x0).toBe(a.x0);
+  expect(b.y0).toBe(a.y0);
+  expect(b.chunks.length).toBe(a.chunks.length);
+  for (let idx = 0; idx < a.chunks.length; idx++) {
+    const ca = a.chunks[idx];
+    const cb = b.chunks[idx];
+    if (!ca) {
+      expect(cb).toBeNull();
+      continue;
+    }
+    expect(cb).not.toBeNull();
+    expect(cb!.tier).toBe(ca.tier);
+    expect(cb!.depth).toBe(ca.depth);
+    expect(cb!.planes.length).toBe(ca.planes.length);
+    for (let p = 0; p < ca.planes.length; p++) {
+      expect(cb!.planes[p].length).toBe(ca.planes[p].length);
+      for (let i = 0; i < ca.planes[p].length; i++) {
+        expect(cb!.planes[p][i]).toBe(ca.planes[p][i]);
+      }
+    }
+  }
+}
+
+function roundTrip(grid: SimGrid, meta: CwsimMetadata = META, fmap: Parameters<typeof writeCwsim>[2] = null): SimGrid {
+  const { sink, bytes } = createMemoryCwsimSink();
+  const written = writeCwsim(grid, meta, fmap, sink);
+  expect(written.bytes).toBe(bytes().length);
+  const read = readCwsim(bytes(), meta.toolpathsHash);
+  expect(read.meta).toEqual(meta);
+  return read.grid;
+}
+
+describe("round-trip, bit-identical", () => {
+  test("Tier 0 pocket", () => {
+    const grid = stock256();
+    const chunk = allocateChunk(grid, 0, 0, 0);
+    for (let j = 0; j < 256; j++) {
+      for (let i = 0; i < 256; i++) {
+        chunk.planes[0][j * 256 + i] = i >= 100 && i < 156 && j >= 100 && j < 156 ? 5 : 10;
+      }
+    }
+    expectGridsIdentical(grid, roundTrip(grid));
+  });
+
+  test("Tier 1 bottom-side cut", () => {
+    const grid = stock256();
+    const chunk = allocateChunk(grid, 0, 0, 1);
+    for (let j = 0; j < 256; j++) {
+      for (let i = 0; i < 256; i++) {
+        const c = j * 256 + i;
+        if (i >= 100 && i < 156 && j >= 100 && j < 156) {
+          chunk.planes[0][c] = 2; // lo0 — a pocket from below
+          chunk.planes[1][c] = 10; // hi0
+        } else {
+          chunk.planes[0][c] = 0;
+          chunk.planes[1][c] = 10;
+        }
+      }
+    }
+    expectGridsIdentical(grid, roundTrip(grid));
+  });
+
+  test("Tier 2 T-slot (slot order preserved)", () => {
+    const grid = stock256();
+    const chunk = allocateChunk(grid, 0, 0, 2);
+    for (let j = 0; j < 256; j++) {
+      for (let i = 0; i < 256; i++) {
+        const c = j * 256 + i;
+        if (i >= 100 && i < 156 && j >= 100 && j < 156) {
+          chunk.planes[0][c] = 0;
+          chunk.planes[1][c] = 5;
+          chunk.planes[2][c] = 8;
+          chunk.planes[3][c] = 10;
+        } else {
+          chunk.planes[0][c] = 0;
+          chunk.planes[1][c] = 10;
+          chunk.planes[2][c] = 10; // empty slot (§3.3)
+          chunk.planes[3][c] = 0;
+        }
+      }
+    }
+    expectGridsIdentical(grid, roundTrip(grid));
+  });
+
+  test("unallocated chunks stay unallocated", () => {
+    const grid = stock256();
+    // No chunk allocated: the whole stock is solid, and the
+    // file carries no payloads (only the index sentinel).
+    const { sink, bytes } = createMemoryCwsimSink();
+    const written = writeCwsim(grid, META, null, sink);
+    // Header (145) + index (13) + no payloads + no F-map.
+    expect(written.bytes).toBe(145 + 13);
+    expect(written.payloadBytes).toBe(0);
+    const read = readCwsim(bytes(), META.toolpathsHash);
+    expect(read.grid.chunks[0]).toBeNull();
+    expectGridsIdentical(grid, read.grid);
+  });
+});
+
+describe("named refusals", () => {
+  function goodBytes(): Uint8Array {
+    const grid = stock256();
+    allocateChunk(grid, 0, 0, 0);
+    const { sink, bytes } = createMemoryCwsimSink();
+    writeCwsim(grid, META, null, sink);
+    return bytes();
+  }
+
+  test("bad magic", () => {
+    const bytes = goodBytes();
+    bytes[0] = "X".charCodeAt(0);
+    expect(() => readCwsim(bytes)).toThrow(CwsimError);
+    try {
+      readCwsim(bytes);
+    } catch (err) {
+      expect((err as CwsimError).code).toBe("cwsim_bad_magic");
+    }
+  });
+
+  test("unknown version", () => {
+    const bytes = goodBytes();
+    new DataView(bytes.buffer).setUint16(5, 2, true);
+    try {
+      readCwsim(bytes);
+      expect.unreachable();
+    } catch (err) {
+      expect((err as CwsimError).code).toBe("cwsim_version");
+    }
+  });
+
+  test("truncated (short header, cut payload, cut index)", () => {
+    const bytes = goodBytes();
+    for (const cut of [10, 145, bytes.length - 5]) {
+      try {
+        readCwsim(bytes.subarray(0, cut));
+        expect.unreachable();
+      } catch (err) {
+        expect((err as CwsimError).code).toBe("cwsim_truncated");
+      }
+    }
+  });
+
+  test("toolpaths mismatch", () => {
+    const bytes = goodBytes();
+    try {
+      readCwsim(bytes, "fedcba9876543210");
+      expect.unreachable();
+    } catch (err) {
+      expect((err as CwsimError).code).toBe("cwsim_toolpaths_mismatch");
+    }
+    // No expected hash = no check (the caller that does not
+    // know the job's hash still reads the file).
+    expect(() => readCwsim(bytes)).not.toThrow();
+  });
+
+  test("bad chunk (a corrupted payload)", () => {
+    const bytes = goodBytes();
+    // Corrupt the first payload byte (the zstd stream) — the
+    // decompress fails and the reader names the chunk.
+    const payloadOffset = 145;
+    bytes[payloadOffset] ^= 0xff;
+    try {
+      readCwsim(bytes);
+      expect.unreachable();
+    } catch (err) {
+      expect((err as CwsimError).code).toBe("cwsim_bad_chunk");
+    }
+  });
+
+  test("parseToolpathsHash rejects a malformed hash", () => {
+    expect(() => parseToolpathsHash("not-a-hash")).toThrow();
+    expect(() => parseToolpathsHash("0123456789abcde")).toThrow(); // 15 digits
+    expect(parseToolpathsHash("0123456789abcdef").length).toBe(8);
+  });
+});
+
+describe("F-map section", () => {
+  test("a Tier 0 + Tier 1 F-map round-trips", () => {
+    const grid = stock256();
+    const chunk = allocateChunk(grid, 0, 0, 1);
+    const n = 256 * 256;
+    const topFloor = new Float32Array(n);
+    const bottomCeil = new Float32Array(n);
+    for (let j = 0; j < 256; j++) {
+      for (let i = 0; i < 256; i++) {
+        const c = j * 256 + i;
+        const g = j * 256 + i;
+        if (i >= 100 && i < 156 && j >= 100 && j < 156) {
+          chunk.planes[0][c] = 2;
+          chunk.planes[1][c] = 5;
+          topFloor[g] = 5;
+          bottomCeil[g] = 2;
+        } else {
+          chunk.planes[0][c] = 0;
+          chunk.planes[1][c] = 10;
+          topFloor[g] = 10;
+          bottomCeil[g] = 10;
+        }
+      }
+    }
+    const fmap = buildTieredF(grid, topFloor, bottomCeil);
+    const { sink, bytes } = createMemoryCwsimSink();
+    writeCwsim(grid, META, fmap, sink);
+    const read = readCwsim(bytes(), META.toolpathsHash);
+    expect(read.fmap).not.toBeNull();
+    expect(read.fmap!.chunks.length).toBe(1);
+    const planes = read.fmap!.chunks[0]!;
+    expect(planes.length).toBe(2);
+    for (let p = 0; p < 2; p++) {
+      for (let i = 0; i < n; i++) {
+        expect(planes[p][i]).toBe(fmap.chunks[0]![p][i]);
+      }
+    }
+    expectGridsIdentical(grid, read.grid);
+  });
+
+  test("no F-map = null on read", () => {
+    const grid = stock256();
+    allocateChunk(grid, 0, 0, 0);
+    const { sink, bytes } = createMemoryCwsimSink();
+    writeCwsim(grid, META, null, sink);
+    expect(readCwsim(bytes(), META.toolpathsHash).fmap).toBeNull();
+  });
+});
+
+describe("bench container", () => {
+  test("round-trip + raycast from the file, identical to the grid", async () => {
+    const job = JSON.parse(readFileSync(BENCH_CONTAINER_JOB, "utf8")) as Record<string, unknown>;
+    const { grid } = simulateAllIntervals(prepareSim(job));
+    const { sink, bytes } = createMemoryCwsimSink();
+    const written = writeCwsim(grid, { toolpathsHash: HASH, sliceIndex: 3, moves: 320 }, null, sink);
+    console.log(`container .cwsim: ${(written.bytes / 1e6).toFixed(2)} MB (${written.chunks} chunks, ${(written.payloadBytes / 1e6).toFixed(2)} MB payloads)`);
+    const read = readCwsim(bytes(), HASH);
+    expectGridsIdentical(grid, read.grid);
+    // The raycaster reads the file's grid directly: the GPU
+    // frame from the file agrees with the CPU frame from the
+    // original grid (§12 bars).
+    const handle = await acquireDawn();
+    try {
+      const buffers = uploadSimGrid(handle.device, read.grid);
+      const cam = orbitCamera(read.grid, 30, 40, 260, 50, 160, 120);
+      const ray = createRaycaster(handle.device, buffers, cam, 160, 120);
+      try {
+        const gpu = await ray.render();
+        const cpu = raycastFrameCpu(grid, cam, 160, 120);
+        const cmp = compareFrames(gpu, cpu, 160, 120);
+        expect(cmp.depthOverTol).toBeLessThanOrEqual(20);
+        expect(cmp.maxDepthDiff).toBeLessThan(0.05);
+        expect(cmp.colorOverTol).toBeLessThanOrEqual(20);
+        expect(cmp.maxColorDiff).toBeLessThan(0.7);
+      } finally {
+        ray.dispose();
+        buffers.planes.destroy();
+        buffers.chunkMeta.destroy();
+        buffers.chunkAlloc.destroy();
+      }
+    } finally {
+      handle.dispose();
+    }
+  }, 300000);
+});
