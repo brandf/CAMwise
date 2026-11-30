@@ -541,8 +541,18 @@ function validateSim(job: Record<string, unknown>, hasTp: boolean, checks: Check
   // docs-v3/sim_seek.md). The index is shape-checked AND
   // cross-checked: its move count must equal the toolpaths'
   // stats.moves (a log built for different toolpaths is stale),
-  // its checkpoints must start at move 0 (chunk -1, the initial
-  // stock) and end at the last move, in increasing move order.
+  // its checkpoints must start at move 0 (chunk -1 / slice -1,
+  // the initial stock) and end at the last move, in increasing
+  // move order.
+  // Two index shapes are accepted. Format 1 is the V3.5 shape
+  // (chunks, chunk_cut_seconds, checkpoint entries {move,
+  // time_s, chunk}) — still valid on already-written V3 jobs.
+  // Format 2 is the V4.20 shape (lib/execution/sim_seek.ts
+  // CheckpointIndex: slices, slice_cut_seconds, tier_digest,
+  // final_tiers, checkpoint entries {move, time_s, slice}) —
+  // the shape sim --verify writes today. The validator was
+  // still demanding format 1, so every verified sim failed
+  // publication with sim_invalid (found by the V4.13 port).
   const cp = sim.checkpoints;
   if (cp === null) {
     checks.push({ name: "job.sim", ok: true, detail: "no seek state (pre-V3.5 sim section)" });
@@ -550,7 +560,43 @@ function validateSim(job: Record<string, unknown>, hasTp: boolean, checks: Check
   }
   if (!isObj(cp)) { fail(`sim.checkpoints is ${JSON.stringify(cp)}, expected null or an object`); return; }
   if (cp.file !== "sim/delta.bin") { fail(`sim.checkpoints.file is ${JSON.stringify(cp.file)}, expected "sim/delta.bin"`); return; }
-  if (cp.format !== 1) { fail(`sim.checkpoints.format is ${JSON.stringify(cp.format)}, expected 1`); return; }
+  if (cp.format !== 1 && cp.format !== 2) { fail(`sim.checkpoints.format is ${JSON.stringify(cp.format)}, expected 1 (V3.5) or 2 (V4.20)`); return; }
+  if (cp.format === 2) {
+    for (const k of ["slice_cut_seconds", "checkpoint_cut_seconds"] as const) {
+      if (!isFiniteNumber(cp[k]) || cp[k] <= 0) { fail(`sim.checkpoints.${k} is ${JSON.stringify(cp[k])}, expected a positive finite number`); return; }
+    }
+    if (!Number.isInteger(cp.slices) || (cp.slices as number) < 0) { fail(`sim.checkpoints.slices is ${JSON.stringify(cp.slices)}, expected a non-negative integer`); return; }
+    if (!Number.isInteger(cp.bytes) || (cp.bytes as number) <= 0) { fail(`sim.checkpoints.bytes is ${JSON.stringify(cp.bytes)}, expected a positive integer`); return; }
+    if (!Number.isInteger(cp.moves) || (cp.moves as number) < 0) { fail(`sim.checkpoints.moves is ${JSON.stringify(cp.moves)}, expected a non-negative integer`); return; }
+    if (typeof cp.tier_digest !== "string" || !/^[0-9a-f]{16}$/.test(cp.tier_digest)) { fail(`sim.checkpoints.tier_digest is ${JSON.stringify(cp.tier_digest)}, expected 16 lowercase hex chars`); return; }
+    if (!isObj(cp.final_tiers)) { fail(`sim.checkpoints.final_tiers is ${JSON.stringify(cp.final_tiers)}, expected an object`); return; }
+    const cpSlices = cp.slices as number;
+    const cpMoves = cp.moves as number;
+    const tp = job.toolpaths as { stats?: { moves?: unknown } } | undefined;
+    if (tp?.stats?.moves !== undefined && cpMoves !== tp.stats.moves) {
+      fail(`sim.checkpoints.moves is ${cpMoves} but the toolpaths have ${tp.stats.moves} moves — the delta log is stale (built for different toolpaths)`); return;
+    }
+    if (!Array.isArray(cp.checkpoints) || !cp.checkpoints.length) { fail("sim.checkpoints.checkpoints is not a non-empty array"); return; }
+    let prevMove = -1;
+    let prevSlice = -1;
+    for (let i = 0; i < cp.checkpoints.length; i++) {
+      const c = cp.checkpoints[i] as Record<string, unknown>;
+      if (!isObj(c)) { fail(`sim.checkpoints.checkpoints[${i}] is not an object`); return; }
+      if (!Number.isInteger(c.move) || (c.move as number) < 0 || (c.move as number) > cpMoves) { fail(`sim.checkpoints.checkpoints[${i}].move is ${JSON.stringify(c.move)}, expected an integer in [0, ${cpMoves}]`); return; }
+      if (!isFiniteNumber(c.time_s) || (c.time_s as number) < 0) { fail(`sim.checkpoints.checkpoints[${i}].time_s is ${JSON.stringify(c.time_s)}, expected a non-negative finite number`); return; }
+      if (!Number.isInteger(c.slice) || (c.slice as number) < -1 || (c.slice as number) >= cpSlices) { fail(`sim.checkpoints.checkpoints[${i}].slice is ${JSON.stringify(c.slice)}, expected an integer in [-1, ${cpSlices - 1}]`); return; }
+      if ((c.move as number) <= prevMove) { fail(`sim.checkpoints.checkpoints[${i}].move (${c.move}) does not increase over the previous checkpoint (${prevMove})`); return; }
+      if ((c.slice as number) < prevSlice) { fail(`sim.checkpoints.checkpoints[${i}].slice (${c.slice}) decreases over the previous checkpoint (${prevSlice})`); return; }
+      prevMove = c.move as number;
+      prevSlice = c.slice as number;
+    }
+    const first = cp.checkpoints[0] as Record<string, unknown>;
+    if (first.move !== 0 || first.slice !== -1) { fail(`the first checkpoint must be {move: 0, slice: -1} (the initial stock), got ${JSON.stringify(first)}`); return; }
+    const last = cp.checkpoints[cp.checkpoints.length - 1] as Record<string, unknown>;
+    if (last.move !== cpMoves) { fail(`the last checkpoint must sit at the last move (${cpMoves}), got ${JSON.stringify(last)}`); return; }
+    checks.push({ name: "job.sim", ok: true });
+    return;
+  }
   for (const k of ["chunk_cut_seconds", "checkpoint_cut_seconds"] as const) {
     if (!isFiniteNumber(cp[k]) || cp[k] <= 0) { fail(`sim.checkpoints.${k} is ${JSON.stringify(cp[k])}, expected a positive finite number`); return; }
   }
