@@ -570,6 +570,62 @@ export interface SimCheckpoints {
  * (coarse_reason) instead of passing a coarse sim off as fine.
  * The compute backend used is recorded here by V4.11; until
  * then the field is absent. */
+/** One part's stock-validation verdict (F10, design
+ * `files/V3_SIM_VALIDATOR_DESIGN.md`). The validator (check B)
+ * proves the finished stock IS the part, against the part solid
+ * — independent of the toolpaths that check A (`sim`) already
+ * verified. Verdict ladder: pass / expected_extra / fail. FAIL
+ * never posts. */
+export interface ValidationPartResult {
+  part: string;
+  verdict: "pass" | "expected_extra" | "fail";
+  /** Named failure code, or null. Codes: stock_not_released
+   * (the skin — extra stock joins the part to the sheet),
+   * stock_oopsie (missing material inside the solid),
+   * stock_extra (extra stock in the solid's voids or the kerf),
+   * stock_extra_above (irregular extra stock above the part
+   * top), stock_tab_destroyed (a tab cut through). */
+  error: string | null;
+  /** Missing material inside the solid (mm³) + the deepest
+   * single uncovered run (mm) + the worst cluster's centroid
+   * (job-frame mm), for debugging. */
+  oopsie_volume_mm3: number;
+  oopsie_max_depth_mm: number;
+  oopsie_worst_cluster: [number, number] | null;
+  /** Footprint-local extra stock (mm³) + its max thickness
+   * (mm) — the sheet beyond the kerf is scrap, not counted. */
+  extra_volume_mm3: number;
+  extra_max_thickness_mm: number;
+  /** Where connected extra stock joins the part (mm²) — the
+   * release path's cross-section. 0 when released. */
+  attachment_area_mm2: number;
+  /** True when no filled path joins the part to the sheet
+   * except through tabs. */
+  released: boolean;
+  /** Uniform extra stock above the part top with no facing op
+   * in the job (mm³) — the facing allowance: outstanding
+   * facing work, reported, not a failure. 0 when faced. */
+  facing_allowance_mm3: number;
+  /** A tab the sim cut through (loop, arc position, centre),
+   * or null. */
+  tab_destroyed: { loop: number; s_mm: number; x_mm: number; y_mm: number } | null;
+  /** Free text: the failure signature / the allowance note. */
+  note: string | null;
+}
+
+/** The job's stock-validation section (F10), written beside
+ * `sim` in job.json by `camwise sim --verify` once check A
+ * passes. A failed check A is never diagnosed by B, so the
+ * section is null then. */
+export interface ValidationSection {
+  /** No FAIL verdicts. expected_extra still posts (with the
+   * extra stock listed); fail never posts. */
+  ok: boolean;
+  verdict: "pass" | "expected_extra" | "fail";
+  tolerance_mm: number;
+  parts: ValidationPartResult[];
+}
+
 export interface SimSection {
   pitch_mm: number;
   pitch_coarse: boolean;
@@ -661,6 +717,9 @@ export interface Job {
   workholding: Workholding | null;
   gcode: GcodeStamp[];
   sim: SimSection | null;
+  /** Null until `camwise sim --verify` runs check B (F10)
+   * after check A passes. */
+  validation: ValidationSection | null;
   flags: string[];
   cut_order: string[];
   inputs_embedded: boolean;

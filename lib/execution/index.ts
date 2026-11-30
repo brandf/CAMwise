@@ -51,6 +51,8 @@ export { simVerifyEnvelope } from "./sim_verify.ts";
 export { simSeekEnvelope } from "./sim_seek_cli.ts";
 export { gcodeEnvelope } from "./gcode.ts";
 export { validateJobEnvelope, validateJob } from "./validate_job.ts";
+export { buildStockOverlay, validateStock, validateStockJob, readPostPlan, postPlanNamesFacing } from "./sim_validate.ts";
+export type { StockOverlay, OverlayVoid, OverlayPart, TabZone, PostPlanEntry, ToolpathEntryIn } from "./sim_validate.ts";
 export {
   fillDisc,
   capsuleRowInterval,

@@ -1180,6 +1180,10 @@ export async function cmdSim(ctx: CmdCtx, args: Record<string, unknown>): Promis
   throwIfNotOk(body);
   const { job } = loadJobFile(jobDir);
   job["sim"] = body["sim"];
+  // Check B (F10): the validation section lands beside `sim`
+  // once check A passes — a failed check A is never diagnosed
+  // by B, so the section is null then.
+  if (body["validation"] != null) job["validation"] = body["validation"];
   await publishJobValidated(jobDir, job, "sim_invalid");
   const { job: finalJob } = loadJobFile(jobDir);
   finalJob["job_dir"] = resolve(jobDir);
@@ -1201,6 +1205,29 @@ export async function cmdSim(ctx: CmdCtx, args: Record<string, unknown>): Promis
         `${seek["entries"] ?? "?"} entries, ${seek["checkpoints"] ?? "?"} checkpoints, ` +
         `${seek["bytes"] ?? "?"} bytes`,
     );
+  }
+  // Check B (F10): report the per-part verdicts. A FAIL verdict
+  // fails the command (after publishing — both verdicts land in
+  // job.json) so the job never proceeds to G-code posting.
+  const validation = isObj(body["validation"]) ? (body["validation"] as Obj) : null;
+  if (validation !== null) {
+    const parts = Array.isArray(validation["parts"]) ? (validation["parts"] as Obj[]) : [];
+    const summary = parts.map((p) => `${p["part"]}: ${p["verdict"]}`).join(", ");
+    lines.push(`  stock validation: ${validation["verdict"] ?? "?"} (${summary})`);
+    for (const p of parts) {
+      if (typeof p["note"] === "string" && p["note"] !== "") lines.push(`    ${p["part"]}: ${p["note"]}`);
+    }
+    if (validation["verdict"] === "fail") {
+      const firstFail = parts.find((p) => p["verdict"] === "fail");
+      const code = typeof firstFail?.["error"] === "string" ? (firstFail["error"] as string) : "stock_invalid";
+      const detail = typeof firstFail?.["note"] === "string" ? (firstFail["note"] as string) : "";
+      if (!ctx.json) console.log(lines.join("\n"));
+      throw new CamwiseError(
+        code as CamwiseError["errorName"],
+        `stock validation failed for ${jobDir} (${code}): ${detail} — the finished stock is not the part; see job.json "validation"`,
+        1,
+      );
+    }
   }
   return { payload: { job: finalJob }, human: lines.join("\n") };
 }

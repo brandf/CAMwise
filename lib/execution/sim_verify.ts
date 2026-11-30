@@ -63,6 +63,7 @@ import type { DexelGrid, PreparedSim } from "./sim.ts";
 import { buildSeekData, checkpointIndex, serializeSeekData, DELTA_FILE, seekTo, createSeekState } from "./sim_seek.ts";
 import { createSimGrid, downsampleHeights, gridToHeights } from "./sim_grid.ts";
 import { buildSimSection } from "./sim_verify_kernel.ts";
+import { validateStockJob } from "./sim_validate.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { sampleMove } from "./moves.ts";
@@ -1010,6 +1011,11 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
       ...buildSimSection(prep, seekData, "cpu"),
       checkpoints,
     };
+    // Check B (F10): the stock validation runs on the same
+    // replayed interval grid, only when check A passed — a
+    // failed job is never diagnosed by B. It reuses the sim
+    // grid, no re-sim.
+    const validation = ok ? validateStockJob(jobDir, prep, simGrid, loaded) : null;
     return {
       ok,
       error: ok ? null : "sim_mismatch",
@@ -1021,6 +1027,9 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
           ].join("; "),
       job_id: loaded.job_id,
       sim: simSection,
+      // F10 (check B): the stock-validation section, beside
+      // `sim` — null when check A failed (never diagnosed).
+      validation,
       tolerance_mm: r3(tol),
       timing: {
         sim_ms: r3(simMs),

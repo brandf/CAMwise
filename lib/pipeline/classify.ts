@@ -2415,6 +2415,7 @@ export async function classifySolids(
     workholding: null,
     gcode: [],
     sim: null,
+    validation: null,
     flags: jobFlags,
     cut_order: ["drill", "pocket", "profile"],
     inputs_embedded: false,
