@@ -811,6 +811,8 @@ _TOOLPLAN_KEYS = {
     # Added by the Nov 21 tool-size cap (toolplan.DEFAULTS); not in
     # config.example.json, but a real V1 knob all the same.
     "max_endmill_ratio", "max_endmill_floor_mm",
+    # B24 overcut threshold (toolplan.DEFAULTS); 0 disables.
+    "max_overcut_mm_per_side",
 }
 _TABS_KEYS = {"count", "enabled", "length_mm", "thickness_mm"}
 _VCARVE_KEYS = {"gadget_mode", "material_thickness_from_step",
@@ -932,6 +934,10 @@ def _validate_preferences(data):
         if "tool_change_seconds" in tp:
             _require_num(tp, "tool_change_seconds", f"{where}: toolplan",
                          0)
+        if "max_overcut_mm_per_side" in tp:
+            # B24: 0 disables overcutting entirely.
+            _require_num(tp, "max_overcut_mm_per_side",
+                         f"{where}: toolplan", 0)
         if "max_endmill_ratio" in tp:
             ratio = tp["max_endmill_ratio"]
             if not _is_num(ratio) or not 0 < ratio <= 1:

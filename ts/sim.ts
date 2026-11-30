@@ -80,21 +80,27 @@ export type StockSpec = {
  * checked against the same stock).
  *
  * Sheet XY comes from suggested_material (the sheet the parts were
- * laid out on); the stock TOP is the max part z_top, not
- * suggested_material.thickness. That thickness (10 mm on the
- * container job, where the parts top out at 9.5 mm) is a purchase
- * suggestion for nominal sheet — the whole pipeline (generator,
- * view, VCarve flow) assumes the stock top IS the part top: the
- * toolpaths cut from z_top down, and a rapid at clearance (max
- * z_top + 5) assumes nothing stands above z_top. Simming against
- * 10 mm would show every pocket starting 0.5 mm under uncut stock
- * the toolpaths never address. */
+ * laid out on); the stock TOP is the board thickness (B16,
+ * bottom-aligned Z): the given material's thickness, else the
+ * suggested thickness, else the tallest part's z_top. The stock
+ * top is the BOARD top, not the part top — parts sit on the stock
+ * bottom (Z=0) with their own tops at their own z_top, and stock
+ * thicker than a part is faced off by that part's FACING layer
+ * before any other cut. The toolpaths cut from the part top down
+ * (facing from stockTop down to the part top), and a rapid at
+ * clearance (stockTop + 5) assumes nothing stands above stockTop.
+ * Simming against the part top instead would show every pocket
+ * starting under uncut stock the toolpaths never address —
+ * that was the B1 defect (top-alignment put the part top at the
+ * stock top and left a skin under the part). */
 export type GeomBounds = { x_min: number; x_max: number; y_min: number; y_max: number };
 
 /** Stock spec from a job. The stock is the suggested sheet
- * (x_mm x y_mm), and its top is the max part z_top (NOT the
- * suggested thickness — that is a purchase suggestion for nominal
- * sheet; the whole pipeline assumes stock top = part top).
+ * (x_mm x y_mm), and its top is the board thickness (B16): the
+ * given material's thickness, else the suggested thickness, else
+ * the tallest part's z_top. The stock top is the BOARD top, not
+ * the part top — parts are bottom-aligned, their tops at their
+ * own z_top.
  * Placement: anchored at (0,0) when the geometry fits inside the
  * (0,0)-anchored sheet (the container case: parts laid out at
  * (21.35,21.35) on a 160x90 sheet). When the geometry extends outside
@@ -104,19 +110,22 @@ export type GeomBounds = { x_min: number; x_max: number; y_min: number; y_max: n
  * old (0,0) placement is kept. */
 export function stockSpecFromJob(job: Record<string, unknown>, geomBounds?: GeomBounds | null): StockSpec {
   const parts = job.parts as { z_top?: unknown }[] | null | undefined;
-  let topMm: number | null = null;
+  let maxZ: number | null = null;
   if (Array.isArray(parts) && parts.length) {
     for (const p of parts) {
       if (typeof p.z_top === "number" && Number.isFinite(p.z_top)) {
-        topMm = topMm === null ? p.z_top : Math.max(topMm, p.z_top);
+        maxZ = maxZ === null ? p.z_top : Math.max(maxZ, p.z_top);
       }
     }
   } else if (typeof job.z_top === "number" && Number.isFinite(job.z_top)) {
-    topMm = job.z_top as number;
+    maxZ = job.z_top as number;
   }
-  if (topMm === null) {
+  if (maxZ === null) {
     throw new Error("job has no part z_top (or top-level z_top) — cannot determine the stock top");
   }
+  const mat = job.material as { thickness?: unknown } | null | undefined;
+  const matThick = (mat && typeof mat === "object" && typeof mat.thickness === "number" && Number.isFinite(mat.thickness))
+    ? mat.thickness : null;
   const sug = job.suggested_material as { x?: unknown; y?: unknown; thickness?: unknown } | null | undefined;
   let xMm: number | null = null;
   let yMm: number | null = null;
@@ -126,6 +135,11 @@ export function stockSpecFromJob(job: Record<string, unknown>, geomBounds?: Geom
     if (typeof sug.y === "number" && Number.isFinite(sug.y) && sug.y > 0) yMm = sug.y;
     if (typeof sug.thickness === "number" && Number.isFinite(sug.thickness)) sugThick = sug.thickness;
   }
+  // B1: the stock top is the board thickness. The max() guard keeps
+  // an inconsistent job (material thinner than its tallest part —
+  // the planner refuses it) on the old behaviour.
+  const topMm = matThick !== null ? Math.max(matThick, maxZ)
+    : sugThick !== null ? Math.max(sugThick, maxZ) : maxZ;
   if (xMm === null || yMm === null) {
     // No suggested sheet: fall back to the laid-out footprint.
     const layout = job.layout as { x_mm?: unknown; y_mm?: unknown; w_mm?: unknown; d_mm?: unknown }[] | null | undefined;

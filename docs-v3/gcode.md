@@ -90,15 +90,22 @@ is the **top of the material** (V3_SCOPE.md §6). The post
 converts every Z as:
 
 ```
-machineZ = jobZ − stockTop        (stockTop = max part z_top)
+machineZ = jobZ − stockTop        (stockTop = the board thickness —
+  B16: the given material's thickness, else the suggested thickness,
+  else the tallest part's z_top; the stock top is the BOARD top,
+  not the part top — parts are bottom-aligned, their tops at their
+  own z_top, and stock thicker than a part is faced off first)
 ```
 
 X/Y are unchanged. The operator zeroes X/Y at the sheet corner
 and Z on the stock top — stated in every emitted header and in
 the dry-run doc. Worked numbers for the reference container
-(stock top 9.5 mm): clearance 14.5 → machine **+5.000**; a pocket
-floor at job Z 8.0 → **−1.500**; the cut bottom (job Z 0) →
-**−9.500**. A cut below the stock bottom (machine Z below
+(stock top 10 mm): clearance 15.0 → machine **+5.000**; the
+Bottom's step-pocket floor at job Z 8.0 → **−2.000**; the cut
+bottom (job Z 0, the stock bottom) → **−10.000**. (B16: the
+part bottom IS the stock bottom, so a through cut reaches machine
+Z −stockTop — there is no skin under a part and no lift to
+account for.) A cut below the stock bottom (machine Z below
 −stockTop) is refused, not clamped.
 
 ## 4. Selection

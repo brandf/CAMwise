@@ -35,7 +35,7 @@ import { join } from "node:path";
 import { flattenToolpaths, summarizeMotion } from "./view3d/model.ts";
 import type { ToolpathsIn } from "./view3d/model.ts";
 
-const OPERATIONS = ["drill", "bore", "pocket", "profile"] as const;
+const OPERATIONS = ["drill", "bore", "pocket", "facing", "profile"] as const;
 const SKIP_REASONS = ["tool_too_large", "offset_failed", "open_loop"] as const;
 const MOVE_TYPES = ["rapid", "feed", "arc"] as const;
 const EXPECTED_GENERATOR = "ts/toolpaths.ts";
@@ -89,18 +89,39 @@ function partZTops(job: Record<string, unknown>): Map<string, number> | number {
   return new Map<string, number>();
 }
 
-/** Owning part's z_top for a layer name: "P01_P01__POCKET_D1.50"
+/** The stock top in job coords (B1, top-aligned Z): the board
+ * thickness — the given material's thickness, else the suggested
+ * thickness, else the tallest part's z_top. Every part's top sits
+ * at this Z, so it is the "part z_top" the Z checks compare
+ * against. The max() guard keeps an inconsistent job on the old
+ * behaviour. Returns null when no part height can be determined. */
+function stockTopMm(job: Record<string, unknown>): number | null {
+  const zTops = partZTops(job);
+  let maxZ: number | null = null;
+  if (typeof zTops === "number") maxZ = zTops;
+  else for (const z of zTops.values()) maxZ = maxZ === null ? z : Math.max(maxZ, z);
+  if (maxZ === null) return null;
+  const mat = job.material as { thickness?: unknown } | null | undefined;
+  const sug = job.suggested_material as { thickness?: unknown } | null | undefined;
+  const named = (typeof mat?.thickness === "number" && Number.isFinite(mat.thickness)) ? mat.thickness
+    : (typeof sug?.thickness === "number" && Number.isFinite(sug.thickness)) ? sug.thickness : null;
+  return named === null ? maxZ : Math.max(named, maxZ);
+}
+
+/** Owning part's top in job coords for a layer name: "P01_P01__POCKET_D1.50"
  * belongs to part "P01_P01"; a layer with no "__" belongs to the
- * single implicit part (top-level z_top). Returns null when it
- * cannot be determined (the caller records a check failure). */
-function zTopForLayer(
-  layer: string,
-  zTops: Map<string, number> | number,
-): number | null {
+ * single implicit part (top-level z_top). Under the bottom-aligned
+ * Z model (B16) a part's top is its own z_top — the stock top
+ * enters only for a facing layer, whose cut top IS the stock top
+ * (handled in the Z check). Returns null when it cannot be
+ * determined (the caller records a check failure). */
+function zTopForLayer(layer: string, job: Record<string, unknown>): number | null {
+  const zTops = partZTops(job);
   if (typeof zTops === "number") return zTops;
   const idx = layer.indexOf("__");
   if (idx < 0) return null;
-  return zTops.get(layer.slice(0, idx)) ?? null;
+  const z = zTops.get(layer.slice(0, idx));
+  return z === undefined ? null : z;
 }
 
 function validateToolpaths(
@@ -134,15 +155,12 @@ function validateToolpaths(
     checks.push({ name: "toolpaths.plan", ok: true, detail: "job names no chosen plan; plan not cross-checked" });
   }
 
-  // clearance = max part z_top + 5.0
-  const zTops = partZTops(job);
-  let maxZ: number | null = null;
-  if (typeof zTops === "number") maxZ = zTops;
-  else for (const z of zTops.values()) maxZ = maxZ === null ? z : Math.max(maxZ, z);
-  if (!isFiniteNumber(tp.clearance_z_mm) || maxZ === null) {
-    fail("toolpaths.clearance", `clearance_z_mm is ${JSON.stringify(tp.clearance_z_mm)} and max part z_top is ${maxZ === null ? "unknown" : maxZ}`);
-  } else if (!approx(tp.clearance_z_mm, maxZ + 5.0)) {
-    fail("toolpaths.clearance", `clearance_z_mm is ${tp.clearance_z_mm} but max part z_top + 5.0 is ${maxZ + 5.0}`);
+  // clearance = stockTop + 5.0 (B1, top-aligned Z)
+  const stockTop = stockTopMm(job);
+  if (!isFiniteNumber(tp.clearance_z_mm) || stockTop === null) {
+    fail("toolpaths.clearance", `clearance_z_mm is ${JSON.stringify(tp.clearance_z_mm)} and the stock top is ${stockTop === null ? "unknown" : stockTop}`);
+  } else if (!approx(tp.clearance_z_mm, stockTop + 5.0)) {
+    fail("toolpaths.clearance", `clearance_z_mm is ${tp.clearance_z_mm} but the stock top + 5.0 is ${stockTop + 5.0}`);
   } else pass("toolpaths.clearance");
   const clearance = isFiniteNumber(tp.clearance_z_mm) ? tp.clearance_z_mm : Infinity;
 
@@ -183,23 +201,51 @@ function validateToolpaths(
     fail("toolpaths.operations", "operations is not an array");
     return;
   }
-  // Cut order: entries grouped by operation in cut_order, stable
-  // within an operation by plan order (checked as: the sequence of
-  // operations, with consecutive duplicates collapsed, is a
-  // subsequence of cut_order). A bore sits in the drill group:
-  // cut_order names drill/pocket/profile and bore is drill-family
-  // (helical entry where the drill does not fit).
-  const cutOrder = Array.isArray(tp.cut_order) ? tp.cut_order : [];
-  const groupOf = (o: string) => (o === "bore" ? "drill" : o);
-  const seen: string[] = [];
-  for (const op of tp.operations) {
-    const o = isObj(op) ? op.operation : undefined;
-    if (typeof o === "string" && seen[seen.length - 1] !== groupOf(o)) seen.push(groupOf(o));
+  // Emission order: the generator emits the chosen plan's layers in
+  // plan order — the planner's dependency-aware machining order
+  // (V3.14 follow-up, item 1), so a bore follows the pocket it
+  // opens on and a START pocket follows the pocket above it. The
+  // check is that the operations' layer sequence, with consecutive
+  // duplicates collapsed (one layer emits several entries), is a
+  // subsequence of the chosen plan's layer sequence, and that every
+  // plan layer with no operations recorded a skip (a layer whose
+  // loops were all skipped emits no moves, but never silently).
+  // The old check (operations grouped by cut_order) is gone: plan
+  // order interleaves drills and pockets by design.
+  const planLayers: string[] = [];
+  if (Array.isArray(toolPlan.plans)) {
+    for (const p of toolPlan.plans) {
+      if (isObj(p) && p.id === chosen && Array.isArray(p.layers)) {
+        for (const l of p.layers)
+          if (isObj(l) && typeof l.layer === "string") planLayers.push(l.layer);
+      }
+    }
   }
-  const orderOk = seen.every((o, i) => cutOrder.indexOf(o) >= (i === 0 ? 0 : cutOrder.indexOf(seen[i - 1])));
-  if (!orderOk)
-    fail("toolpaths.order", `operations are not grouped in cut_order ${JSON.stringify(cutOrder)} (saw ${JSON.stringify(seen)})`);
-  else pass("toolpaths.order");
+  const seenLayers: string[] = [];
+  for (const op of tp.operations) {
+    const l = isObj(op) ? op.layer : undefined;
+    if (typeof l === "string" && seenLayers[seenLayers.length - 1] !== l) seenLayers.push(l);
+  }
+  let pi = 0, orderOk = true;
+  for (const l of seenLayers) {
+    const at = planLayers.indexOf(l, pi);
+    if (at < 0) { orderOk = false; break; }
+    pi = at + 1;
+  }
+  if (!orderOk) {
+    fail("toolpaths.order", `operations' layer sequence ${JSON.stringify(seenLayers)} is not in the chosen plan's order ${JSON.stringify(planLayers)}`);
+  } else if (planLayers.length > 0) {
+    const skippedLayers = new Set<string>();
+    if (Array.isArray(tp.skipped))
+      for (const s of tp.skipped)
+        if (isObj(s) && typeof s.layer === "string") skippedLayers.add(s.layer);
+    const missing = planLayers.filter((l) => !seenLayers.includes(l) && !skippedLayers.has(l));
+    if (missing.length)
+      fail("toolpaths.order", `plan layers with no operations and no recorded skip: ${missing.join(", ")}`);
+    else pass("toolpaths.order");
+  } else {
+    checks.push({ name: "toolpaths.order", ok: true, detail: "job names no chosen plan; order not cross-checked" });
+  }
 
   let nMoves = 0, nRapid = 0, nFeed = 0, nArc = 0;
   const aggSkipped: unknown[] = [];
@@ -238,32 +284,45 @@ function validateToolpaths(
       fail(`${where}.z`, `z_top_mm/z_bottom_mm are ${JSON.stringify(entry.z_top_mm)}/${JSON.stringify(entry.z_bottom_mm)}, expected finite numbers`); opBad = true;
     } else {
       if (entry.z_bottom_mm > entry.z_top_mm + 0.001) { fail(`${where}.z`, `z_bottom_mm ${entry.z_bottom_mm} is above z_top_mm ${entry.z_top_mm}`); opBad = true; }
-      // Z model (docs-v3/job_model_v3.md §3): pocket/profile cut
-      // from z_top_mm = part z_top − start_depth down to
-      // z_bottom_mm = z_top_mm − cut_depth (est.depth_mm);
-      // drill/bore peck/helix from the stock top, so z_top_mm is
-      // the part z_top and z_bottom_mm = part z_top − start_depth
-      // − cut_depth, with z_mm the hole bottom. start_depth is
-      // parsed from the layer name's _START<n> suffix (0 when
-      // absent); cut_depth is the layer's est.depth_mm.
+      // Z model (docs-v3/job_model_v3.md §3, B16 bottom-aligned):
+      // pocket/profile cut from z_top_mm = part top (own z_top)
+      // − start_depth down to z_bottom_mm = z_top_mm − cut_depth
+      // (est.depth_mm); drill/bore peck/helix from the part top,
+      // so z_top_mm is the part top and z_bottom_mm = part top
+      // − start_depth − cut_depth, with z_mm the hole bottom;
+      // a facing layer cuts from the STOCK top down to the part
+      // top, so z_top_mm is stockTop and z_bottom_mm = stockTop
+      // − cut_depth. start_depth is parsed from the layer name's
+      // _START<n> suffix (0 when absent); cut_depth is the
+      // layer's est.depth_mm.
       if (typeof entry.layer === "string") {
-        const partZ = zTopForLayer(entry.layer, zTops);
+        const partZ = zTopForLayer(entry.layer, job);
         const estDepth = layerDepth(entry.layer);
         const startM = entry.layer.match(/_START([0-9]+(?:\.[0-9]+)?)/);
         const start = startM ? Number(startM[1]) : 0;
         const isDrillBore = entry.operation === "drill" || entry.operation === "bore";
+        const isFacing = entry.operation === "facing";
         if (partZ !== null) {
-          const expTop = isDrillBore ? partZ : partZ - start;
-          if (!approx(entry.z_top_mm, expTop))
-            { fail(`${where}.z_top`, `z_top_mm is ${entry.z_top_mm} but the model gives ${expTop} (part z_top ${partZ}${isDrillBore ? "" : ` − start_depth ${start}`})`); opBad = true; }
-          if (estDepth !== null) {
-            // Drill/bore start at the stock top: the bottom is
-            // part z_top − start_depth − cut_depth. Pocket/profile
-            // already carry the start in z_top_mm, so the bottom
-            // is z_top_mm − cut_depth.
-            const expBot = (isDrillBore ? partZ - start : expTop) - estDepth;
-            if (!approx(entry.z_bottom_mm, expBot))
-              { fail(`${where}.z_bottom`, `z_bottom_mm is ${entry.z_bottom_mm} but the model gives ${expBot} (${isDrillBore ? `part z_top ${partZ} − start_depth ${start} − cut_depth ${estDepth}` : `z_top_mm ${expTop} − cut_depth ${estDepth}`})`); opBad = true; }
+          // A facing layer's cut top is the stock top, not the
+          // part top (B16) — the facing clears the stock above
+          // the part before any other cut of that part runs. When
+          // the stock top cannot be determined there is no facing
+          // expectation to check (topBase null skips the block).
+          const topBase = isFacing ? stockTopMm(job) : partZ;
+          if (topBase !== null) {
+            const expTop = isFacing ? topBase : isDrillBore ? topBase : topBase - start;
+            if (!approx(entry.z_top_mm, expTop))
+              { fail(`${where}.z_top`, `z_top_mm is ${entry.z_top_mm} but the model gives ${expTop} (${isFacing ? `stock top ${topBase}` : isDrillBore ? `part top ${topBase}` : `part top ${topBase} − start_depth ${start}`})`); opBad = true; }
+            if (estDepth !== null) {
+              // Drill/bore start at the part top: the bottom is
+              // part top − start_depth − cut_depth. Pocket/profile
+              // already carry the start in z_top_mm, so the bottom
+              // is z_top_mm − cut_depth. Facing starts at the stock
+              // top: the bottom is stockTop − cut_depth.
+              const expBot = (isFacing ? topBase : isDrillBore ? topBase - start : expTop) - estDepth;
+              if (!approx(entry.z_bottom_mm, expBot))
+                { fail(`${where}.z_bottom`, `z_bottom_mm is ${entry.z_bottom_mm} but the model gives ${expBot} (${isFacing ? `stock top ${topBase} − cut_depth ${estDepth}` : isDrillBore ? `part top ${topBase} − start_depth ${start} − cut_depth ${estDepth}` : `z_top_mm ${expTop} − cut_depth ${estDepth}`})`); opBad = true; }
+            }
           }
         }
         if (isDrillBore && isFiniteNumber(entry.z_mm) && !approx(entry.z_mm, entry.z_bottom_mm)) {
@@ -294,6 +353,8 @@ function validateToolpaths(
     if (!Array.isArray(entry.moves) || entry.moves.length === 0) {
       fail(`${where}.moves`, "moves is not a non-empty array"); opBad = true;
     } else {
+      // Previous move's end, for the bore rapid-down shape check.
+      let prev: { x: number; y: number; z: number } | null = null;
       for (const m of entry.moves) {
         if (!isObj(m) || typeof m.t !== "string" || !(MOVE_TYPES as readonly string[]).includes(m.t)) {
           fail(`${where}.moves`, `move is ${JSON.stringify(m)}, expected {t: "rapid"|"feed"|"arc", x, y, z}`); opBad = true; break;
@@ -305,8 +366,32 @@ function validateToolpaths(
           fail(`${where}.moves`, `arc move lacks finite i/j and boolean cw: ${JSON.stringify(m)}`); opBad = true; break;
         }
         if (m.t === "rapid" && m.z < clearance - 0.001) {
-          fail(`${where}.moves`, `rapid at z=${m.z} is below clearance_z_mm ${clearance}`); opBad = true; break;
+          // The one exception to rapids-at-clearance is a rapid-down
+          // (V3.14 follow-up, item 1 for bores; V3.14 leftovers,
+          // item 3 for peck drills): a straight vertical rapid from
+          // the clearance plane down the cleared column, ending at
+          // or above the pocket floor (hole bottom + cut depth). A
+          // peck drill that opens on a pocket floor rapids down the
+          // cleared column exactly like a bore does — the generator
+          // emits below-clearance rapids only in those two
+          // rapid-down branches, both behind the depends_on +
+          // boreDiscCleared gate, so the shape conditions
+          // (vertical, from clearance, above the floor) are the
+          // real guard and the operation check just names the two
+          // entries that may carry one. Anything else below
+          // clearance is a rapid through stock.
+          const estDepth = typeof entry.layer === "string" ? layerDepth(entry.layer) : null;
+          const floorZ = isFiniteNumber(entry.z_bottom_mm) && estDepth !== null
+            ? entry.z_bottom_mm + estDepth : null;
+          const vertical = prev !== null
+            && Math.abs(m.x - prev.x) <= 0.001 && Math.abs(m.y - prev.y) <= 0.001;
+          const fromClearance = prev !== null && prev.z >= clearance - 0.001;
+          const aboveFloor = floorZ !== null && m.z >= floorZ - 0.001;
+          if (!((entry.operation === "bore" || entry.operation === "drill") && vertical && fromClearance && aboveFloor)) {
+            fail(`${where}.moves`, `rapid at z=${m.z} is below clearance_z_mm ${clearance}`); opBad = true; break;
+          }
         }
+        prev = { x: m.x, y: m.y, z: m.z };
         nMoves++;
         if (m.t === "rapid") nRapid++;
         else if (m.t === "feed") nFeed++;
@@ -429,6 +514,18 @@ function validateSim(job: Record<string, unknown>, hasTp: boolean, checks: Check
   } else if (sim.coarse_reason !== null) {
     fail("sim.pitch_coarse is false but sim.coarse_reason is not null"); return;
   }
+  // B17 verified-gate: the sim section carries the fingerprint of
+  // the toolpaths it verified (sha256 of the toolpaths identity
+  // bytes, stamped by the CLI on a PASS). Absent is fine — a
+  // pre-gate sim section has no fingerprint and stays valid; it
+  // just can never gate a post open (the gate, not the validator,
+  // treats absence as closed). Present-but-malformed fails loudly:
+  // a fingerprint that is not 64 hex chars could never match, so
+  // a job carrying one is corrupt, not merely stale.
+  if (sim.toolpaths_sha256 !== undefined && sim.toolpaths_sha256 !== null
+      && (typeof sim.toolpaths_sha256 !== "string" || !/^[0-9a-f]{64}$/.test(sim.toolpaths_sha256))) {
+    fail(`sim.toolpaths_sha256 is ${JSON.stringify(sim.toolpaths_sha256)}, expected 64 lowercase hex chars or absent (a pre-gate sim section)`); return;
+  }
   // V3.5: checkpoints is null (a pre-V3.5 sim section — still
   // valid, the job just has no seek state) or the checkpoint index
   // into the delta log (docs-v3/job_model_v3.md §6.2,
@@ -508,6 +605,16 @@ function validateGcode(job: Record<string, unknown>, hasTp: boolean, checks: Che
     }
     if (typeof e.generated_at !== "string" || !e.generated_at || !Number.isFinite(Date.parse(e.generated_at))) {
       fail(`gcode[${i}].generated_at is ${JSON.stringify(e.generated_at)}, expected an ISO-8601 timestamp`); return;
+    }
+    // B17 verified-gate: verified_reason names why the stamp is
+    // false (sim_missing / sim_stale). It must be a string when
+    // present, and a verified entry carrying one is contradictory
+    // data — the reason names why the stamp is false.
+    if (e.verified_reason !== undefined && e.verified_reason !== null && typeof e.verified_reason !== "string") {
+      fail(`gcode[${i}].verified_reason is ${JSON.stringify(e.verified_reason)}, expected a string or absent`); return;
+    }
+    if (e.verified === true && e.verified_reason !== undefined && e.verified_reason !== null) {
+      fail(`gcode[${i}] is verified but carries verified_reason ${JSON.stringify(e.verified_reason)} — the reason names why the stamp is false`); return;
     }
   }
   // File existence is NOT checked: the CLI validates the merged

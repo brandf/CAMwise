@@ -21,10 +21,15 @@
 //   TOP of material by default (the V1 assumption, unchanged) or
 //   BOTTOM (the bed) when the job says so. machineZ = jobZ -
 //   stockTop under top, machineZ = jobZ under bottom, where
-//   stockTop is the max part z_top. So under top the clearance
-//   plane (jobZ = stockTop + 5) becomes machine Z +5.000, a cut at
-//   the stock bottom (jobZ = 0) becomes machine Z -stockTop, and a
-//   pocket floor at jobZ = 8.0 on a 9.5 mm part becomes -1.500;
+//   stockTop is the board thickness (B16, bottom-aligned Z):
+//   the given material's thickness, else the suggested thickness,
+//   else the tallest part's z_top. stockTop is the BOARD top,
+//   not the part top (parts are bottom-aligned; stock thicker
+//   than a part is faced off by that part's FACING layer). So
+//   under top the clearance plane (jobZ = stockTop + 5) becomes
+//   machine Z +5.000, a cut at the stock bottom (jobZ = 0)
+//   becomes machine Z -stockTop, and a pocket floor at jobZ =
+//   8.0 on the container (stockTop 10) becomes -2.000;
 //   under bottom the same cut stays machine Z 0 and the clearance
 //   plane is machine Z stockTop + 5. X/Y are unchanged: the
 //   operator zeroes X/Y at the sheet corner (the job origin) and Z
@@ -130,9 +135,11 @@ export type JobIn = {
   /** Chosen plan's tools, in plan order — the post reads tool
    * numbers, names, and diameters from here. */
   planTools: ToolEntry[];
-  /** Max part z_top — the stock top, i.e. the machine's Z-zero
+  /** The stock top in job coords (B1) — the board thickness: the
+   * given material's thickness, else the suggested thickness,
+   * else the tallest part's z_top. It is the machine's Z-zero
    * under top (under bottom the machine's Z-zero is the bed).
-   * The caller (ts/gcode.ts) derives it from the job's parts. */
+   * The caller (ts/gcode.ts) derives it from the job. */
   stockTopMm: number;
   /** The job's Z-zero setting ("top" | "bottom", ts/z_zero.ts) —
    * where machine Z=0 sits. The caller resolves it from the job
@@ -248,7 +255,7 @@ export function postJob(job: JobIn, post: PostDef): PostedResult {
   if (!(Number.isFinite(stockTop) && stockTop > 0)) {
     throw new PostError(
       "post_no_stock_top",
-      `job has no usable stock top (max part z_top = ${JSON.stringify(stockTop)}) — cannot convert Z to the machine's ` +
+      `job has no usable stock top (stockTop = ${JSON.stringify(stockTop)}) — cannot convert Z to the machine's ` +
         (job.zZero === "bottom" ? "bed zero" : "top-of-material zero"),
     );
   }

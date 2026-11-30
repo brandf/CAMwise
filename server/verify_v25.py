@@ -376,6 +376,44 @@ def main():
         check("CLI container job rc==0", r.returncode == 0, r.stderr[-500:])
         compare_job_dirs(api_dir, cli_dir, api_step, CONTAINER_STEP, "parity")
 
+        # ---- B16: bottom-alignment + facing (Nov 27, 2026) -------------
+        # The real container (Bottom 9.5 mm, Top 8.0 mm, suggested
+        # 10 mm stock) is the B16 case: both parts get a facing
+        # layer, the Top's profile reaches the stock bottom (no
+        # skin under it), and the Top's facing entry runs 10 -> 8.
+        # `mldxf toolpaths` also validates the job, so this
+        # exercises the validator's facing expectations too.
+        r = cli("toolpaths", str(cli_dir), "--json")
+        check("B16: mldxf toolpaths rc==0 on the container job",
+              r.returncode == 0, r.stderr[-500:])
+        cli_job = json.loads((cli_dir / "job.json").read_text())
+        cli_layers = {L["layer"]: L for L in cli_job["layers"]}
+        check("B16: both parts get a facing layer",
+              "P01_P01__FACING" in cli_layers and "P02_P02__FACING" in cli_layers,
+              str(sorted(cli_layers))[:300])
+        check("B16: facing excess is stock minus part height",
+              cli_layers.get("P01_P01__FACING", {}).get("cut_depth") == 0.5
+              and cli_layers.get("P02_P02__FACING", {}).get("cut_depth") == 2.0,
+              str({k: cli_layers.get(k, {}).get("cut_depth")
+                   for k in ("P01_P01__FACING", "P02_P02__FACING")}))
+        tp = cli_job.get("toolpaths") or {}
+        ops = tp.get("operations") or []
+        top_prof = [o for o in ops if o["operation"] == "profile"
+                    and o["layer"] == "P02_P02__PROFILE_THRU"]
+        check("B16: container Top profile reaches the stock bottom (no skin)",
+              bool(top_prof) and all(o["z_top_mm"] == 8.0 and o["z_bottom_mm"] == 0.0
+                                     for o in top_prof),
+              str(top_prof)[:300])
+        top_face = [o for o in ops if o["operation"] == "facing"
+                    and o["layer"] == "P02_P02__FACING"]
+        check("B16: Top facing entry runs stock top down to the part top",
+              bool(top_face) and all(o["z_top_mm"] == 10.0 and o["z_bottom_mm"] == 8.0
+                                     for o in top_face),
+              str(top_face)[:300])
+        check("B16: facing precedes the profile in the emitted order",
+              bool(top_face) and bool(top_prof)
+              and ops.index(top_face[0]) < ops.index(top_prof[0]))
+
         status, api_job = jreq("GET", f"/api/jobs/{api_job_id}")
         r = cli("job", str(api_dir), "--json")
         cli_job = json.loads(r.stdout)["job"] if r.returncode == 0 else None
@@ -692,30 +730,36 @@ def main():
               f"version={job3.get('job_version')}")
         check("rerun keeps the job v3 (no silent downgrade)",
               job3.get("job_version") == 3)
-        # gcode posts (V3.6 — the CLI, default Masso-mm) and sim
-        # verifies (V3.4 built it) and writes the sim section on
-        # PASS. The gcode check runs before sim here, so the
-        # round-trip uses prepareSim's derived stock (identical
+        # B17 verified-gate (Nov 27, 2026): a post reads verified
+        # only with a passing sim for the CURRENT toolpaths, so sim
+        # runs BEFORE gcode here now. The pre-sim post is kept as
+        # its own check first: it exercises the derived-stock
+        # round-trip path (prepareSim's derived stock, identical
         # to the recorded stock for the container job, whose sheet
-        # is at (0,0)); v28 posts after sim and exercises the
+        # is at (0,0)) AND proves the gate — the file is posted
+        # but the stamp reads verified:false with reason
+        # sim_missing. v28 posts after sim and exercises the
         # recorded-stock path.
         r = cli("gcode", str(api_dir), "--json")
         gc_body = json.loads(r.stdout) if r.stdout.strip() else {}
-        gc_job = gc_body.get("job") or {}
-        gc_entries = gc_job.get("gcode") or []
+        check("B17 gate: post before sim fails gcode_unverified, names the missing sim",
+              r.returncode == 1 and gc_body.get("ok") is False
+              and gc_body.get("error") == "gcode_unverified"
+              and "round-trips, but it is NOT verified" in (gc_body.get("message") or "")
+              and "no sim verification recorded" in (gc_body.get("message") or ""),
+              r.stdout[:300])
+        gc_job_disk = json.loads((api_dir / "job.json").read_text())
+        gc_entries = gc_job_disk.get("gcode") or []
         gc_mm = next((e for e in gc_entries if e.get("post_id") == "masso-mm"), None)
         gc_mm_file = api_dir / (gc_mm.get("file") if gc_mm else "missing")
-        check("mldxf gcode posts Masso-mm, verified, entry recorded",
-              r.returncode == 0 and gc_body.get("ok") is True
-              and gc_mm is not None and gc_mm.get("verified") is True
-              and gc_mm.get("file", "").endswith("-masso-mm.nc")
-              and (gc_body.get("roundtrip") or {}).get("verified") is True
-              and (gc_body.get("roundtrip") or {}).get("mismatched") == 0,
-              r.stdout[:300])
-        check("posted .nc exists and its sha256 matches the entry",
-              gc_mm_file.is_file()
+        check("B17 gate: pre-sim entry recorded unverified with the reason, file on disk",
+              gc_mm is not None and gc_mm.get("verified") is False
+              and gc_mm.get("verified_reason") == "sim_missing"
+              and gc_mm_file.is_file()
               and hashlib.sha256(gc_mm_file.read_bytes()).hexdigest() == (gc_mm or {}).get("sha256"),
               str(gc_mm)[:200])
+        # sim verifies (V3.4 built it) and writes the sim section
+        # on PASS — now carrying the B17 toolpaths fingerprint.
         r = cli("sim", "--verify", str(api_dir), "--json")
         sim_body = json.loads(r.stdout) if r.stdout.strip() else {}
         sim = (sim_body.get("job") or {}).get("sim") or {}
@@ -723,30 +767,70 @@ def main():
         # V3.4) — the file, format, move count, and chunk/byte
         # totals must agree with the job and the file on disk.
         # This is the API-defaults job (POST /api/jobs, no --auto,
-        # no --material): 10 operations / 158 moves — NOT the
-        # --auto reference job's 14 ops / 220 moves (that is v28's
+        # no --material): 12 operations / 216 moves — NOT the
+        # --auto reference job's 16 ops / 280 moves (that is v28's
         # CLI job). The numbers below are that job's as regenerated
         # under the Nov 25-26, 2026 layout change (suggested sheet
         # 160x90, parts at 21.35/85.05): the stock grew, so the
         # delta log is 30511796 bytes (was 30507980), and the
         # rapid traverses shifted, so the cut time is 167.136 s
-        # (was 167.586 s). They no longer match the frozen
-        # v31-jobs/real_container reference job, which keeps the
-        # old layout as history.
+        # (was 167.586 s). The Nov 26, 2026 V3.14 follow-up
+        # (plan-order emission: the pocket now runs before the
+        # drill) moved them again: the delta log is 31502324 bytes
+        # and the cut time is 167.493 s. They no longer match the
+        # frozen v31-jobs/real_container reference job, which keeps
+        # the old layout as history. The Nov 26, 2026 V3.14
+        # leftovers (peck-drill rapid-down + arc/seg fixes) moved
+        # them again: 10 operations / 153 moves (was 158 — the
+        # peck rapid-down cut the drill moves), the delta log is
+        # 26724764 bytes, and the cut time is 157.969 s. The Nov 27,
+        # 2026 B1 fix (top-aligned profiles: the stock top is the
+        # 10 mm board, not the 9.5 mm tallest part, so the tool no
+        # longer plunges to bottom-aligned short parts) moved them
+        # again: the delta log is 26007308 bytes, and the cut time
+        # is 157.429 s (moves 153, chunks 6 unchanged). The Nov 27,
+        # 2026 B17 fix (island-safe pocket entries: island contours
+        # are re-entered from clearance with a ramp, and clipped
+        # runs flatten backward) moved them again: the delta log is
+        # 32445812 bytes, and the cut time is 166.218 s (moves 156,
+        # chunks 6 unchanged). The Nov 27, 2026 tie-break fix
+        # (deterministic epsilon tie-break in farthestPoint: the
+        # P01/P02 circular profiles' entry moved to the loop start,
+        # 0°, dropping 8 arc moves) moved them again: the delta log
+        # is 30969092 bytes, and the cut time is 166.593 s (moves
+        # 148, chunks 6 unchanged). The Nov 27, 2026 B16 fix
+        # (bottom-align restore + per-part facing: two facing
+        # layers, raster-cleared, run first) moved them again:
+        # 12 operations / 216 moves (was 10 / 148 — the two
+        # facing entries), the delta log is 45974668 bytes, and
+        # the cut time is 207.929 s (chunks 7, was 6).
+        # B17 verified-gate: the sim section stamps the fingerprint
+        # of the toolpaths it verified (sha256 of the canonical
+        # toolpaths minus the derived motion fields — the same
+        # identity mldxf.py computes). Recompute it here from the
+        # returned job and require an exact match.
+        tp = (sim_body.get("job") or {}).get("toolpaths") or {}
+        tp_id = {k: v for k, v in tp.items()
+                 if k not in ("motion_time_s", "motion_by_tool",
+                              "motion_by_operation")}
+        tp_fp = hashlib.sha256(
+            (json.dumps(tp_id, indent=2, sort_keys=True) + "\n")
+            .encode("utf-8")).hexdigest()
         cps = sim.get("checkpoints") or {}
         check("mldxf sim --verify passes and writes the sim section",
               r.returncode == 0 and sim_body.get("ok") is True
               and sim.get("pitch_mm") == 0.05
               and sim.get("pitch_coarse") is False
+              and sim.get("toolpaths_sha256") == tp_fp
               and isinstance(cps, dict)
               and cps.get("file") == "sim/delta.bin"
               and cps.get("format") == 1
-              and cps.get("moves") == 158
-              and cps.get("chunks") == 6
-              and cps.get("bytes") == 30511796
+              and cps.get("moves") == 216
+              and cps.get("chunks") == 7
+              and cps.get("bytes") == 45974668
               and cps.get("checkpoints") == [
                   {"chunk": -1, "move": 0, "time_s": 0},
-                  {"chunk": 5, "move": 158, "time_s": 167.13559995425905},
+                  {"chunk": 6, "move": 216, "time_s": 207.92860462544903},
               ],
               r.stdout[:300])
         check("sim writes the delta log the index points at",
@@ -757,6 +841,29 @@ def main():
         check("sim keeps manifest.json byte-identical to job.json",
               (api_dir / "job.json").read_bytes()
               == (api_dir / "manifest.json").read_bytes())
+        # gcode posts (V3.6 — the CLI, default Masso-mm) after the
+        # sim, so the B17 gate is open: the entry reads verified,
+        # carries no reason, and the round-trip passes. The re-post
+        # replaces the pre-sim unverified entry (one entry per post
+        # run, latest replaces).
+        r = cli("gcode", str(api_dir), "--json")
+        gc_body = json.loads(r.stdout) if r.stdout.strip() else {}
+        gc_job = gc_body.get("job") or {}
+        gc_entries = gc_job.get("gcode") or []
+        gc_mm = next((e for e in gc_entries if e.get("post_id") == "masso-mm"), None)
+        gc_mm_file = api_dir / (gc_mm.get("file") if gc_mm else "missing")
+        check("mldxf gcode posts Masso-mm, verified, entry recorded",
+              r.returncode == 0 and gc_body.get("ok") is True
+              and gc_mm is not None and gc_mm.get("verified") is True
+              and "verified_reason" not in gc_mm
+              and gc_mm.get("file", "").endswith("-masso-mm.nc")
+              and (gc_body.get("roundtrip") or {}).get("verified") is True
+              and (gc_body.get("roundtrip") or {}).get("mismatched") == 0,
+              r.stdout[:300])
+        check("posted .nc exists and its sha256 matches the entry",
+              gc_mm_file.is_file()
+              and hashlib.sha256(gc_mm_file.read_bytes()).hexdigest() == (gc_mm or {}).get("sha256"),
+              str(gc_mm)[:200])
     finally:
         try:
             os.killpg(os.getpgid(server.pid), signal.SIGINT)

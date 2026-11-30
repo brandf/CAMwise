@@ -138,6 +138,7 @@ type Ctx = {
   plan: any | null;
   guides: any | null;
   moves: number | null;
+  layerCount: number | null;
   simStatus: string | null;
   simInfo: any | null;
   seekMinHeight: number | null;
@@ -240,7 +241,7 @@ const STEPS: Step[] = [
     id: "01-job-prep-fresh",
     title: "1 — Job prep, fresh form",
     caption:
-      "The app as it opens: the Job prep tab, blank form. Auto-orient is checked by default (settled Nov 23, 2026) — a default container run shows the 7.7 min plan (V3.14 calibrated estimate). Scratch test home, not Brandon's real setup.",
+      "The app as it opens: the Job prep tab, blank form. Auto-orient is checked by default (settled Nov 23, 2026) — a default container run produces a plan for the real container job. Scratch test home, not Brandon's real setup.",
     action: async (ctx) => {
       await ctx.showTab("job-prep");
       // Minor 9 (confirmation judge): the profile is fresh per run
@@ -455,8 +456,9 @@ const STEPS: Step[] = [
     title: "10 — 3D view (toolpaths + layer planes)",
     caption: (ctx) => {
       const moves = ctx.moves ?? "?";
+      const layerCount = ctx.layerCount ?? "?";
       return (
-        `The one 3D view (V3.3) for the real container job, mounted by the real Job prep tab above the operations table — not the standalone probe page: ${moves} moves as 3D paths (rapids faint, feed solid, arcs as true arcs, coloured by operation), the tool cylinder on the path, playback controls (play, scrub, speed, jump-to-operation, timeline), and one toggleable plane per DXF layer at its Z depth (8 planes). ` +
+        `The one 3D view (V3.3) for the real container job, mounted by the real Job prep tab above the operations table — not the standalone probe page: ${moves} moves as 3D paths (rapids faint, feed solid, arcs as true arcs, coloured by operation), the tool cylinder on the path, playback controls (play, scrub, speed, jump-to-operation, timeline), and one toggleable plane per DXF layer at its Z depth (${layerCount} planes). ` +
         `The guided clamps also show as red boxes from the bed to the stock top (toggle 'Clamps' in the Layer planes panel). The job origin is the red / green / blue crosshair at the top corner of the stock: Z-zero is on the stock top by default (XY zeroed on the corner, Z probed on top of the workpiece), so the stock extends downward from zero and the bed sits 10 mm below it. ` +
         `The sim has not run yet, so the wireframe stock box is still showing. Same scratch home as the rest of this walkthrough.`
       );
@@ -482,14 +484,30 @@ const STEPS: Step[] = [
         "toolpaths generated and 3D view mounting",
         180_000,
       );
+      // Derive the expected layer-plane count from the job's
+      // actual layers — never hard-code it. B16 added two FACING
+      // layers (8 → 10 on the real container job) and the old
+      // hard-coded 8 made this wait time out forever; the next
+      // layer-count change must not break it again. The view
+      // renders one toggleable plane per DXF layer, so
+      // job.layers.length is the count to expect.
+      const expectedLayers = await ctx.evalJs(
+        `(function(){var j=window.MldxfJobPrep._state.job; return j && Array.isArray(j.layers) ? j.layers.length : 0;})()`,
+      );
+      if (typeof expectedLayers !== "number" || expectedLayers < 1) {
+        throw new Error(
+          `cannot derive expected layer count from job.layers: ${JSON.stringify(expectedLayers)}`,
+        );
+      }
+      ctx.layerCount = expectedLayers;
       await ctx.waitFor(
         `(function(){var h=document.querySelector('[data-role="view3d"] .view3d-mount'); return h && h.getAttribute('data-view3d-state') === 'ready';})()`,
         "3D view ready (WebGL, not fallback)",
         60_000,
       );
       await ctx.waitFor(
-        `document.querySelectorAll('[data-role="view3d-layer-toggle"]').length === 8`,
-        "8 layer planes loaded",
+        `document.querySelectorAll('[data-role="view3d-layer-toggle"]').length === ${expectedLayers}`,
+        `${expectedLayers} layer planes loaded`,
         60_000,
       );
       const fallback = await ctx.evalJs(`!!document.querySelector('[data-role="view3d-fallback"]')`);
@@ -497,7 +515,7 @@ const STEPS: Step[] = [
       const info = await ctx.evalJs(
         `(function(){var h=document.querySelector('[data-role="view3d"] .view3d-mount'); return h && h._view3d ? h._view3d.sceneInfo() : null;})()`,
       );
-      if (!info || info.webgl !== true || info.layerObjects !== 8 || info.layers !== 8) {
+      if (!info || info.webgl !== true || info.layerObjects !== expectedLayers || info.layers !== expectedLayers) {
         throw new Error(`3D view scene not as expected: ${JSON.stringify(info)}`);
       }
       ctx.moves = info.moves;
@@ -831,6 +849,7 @@ async function main() {
       plan: null,
       guides: null,
       moves: null,
+      layerCount: null,
       simStatus: null,
       simInfo: null,
       seekMinHeight: null,

@@ -15,10 +15,12 @@
 //      stock top gouges, and the sim shows it).
 //   2. Build the intended-floor map F: for every column, the
 //      lowest height any feature covering it should reach — pocket
-//      floors (even-odd fill of the layer loops), hole bottoms
-//      (discs), profile kerf (the toolpath capsule, floor 0 or the
-//      layer floor), tab zones (tab thickness, read from the bottom
-//      pass's lift segments). Skipped loops are NOT covered —
+//      and facing floors (even-odd fill of the layer loops, floor
+//      = the entries' z_bottom_mm: the pocket floor, or the part
+//      top for a facing layer), hole bottoms (discs), profile kerf
+//      (the toolpath capsule, floor 0 or the layer floor), tab
+//      zones (tab thickness, read from the bottom pass's lift
+//      segments). Skipped loops are NOT covered —
 //      uncut by design, they must stay at stock height. Uncovered
 //      columns keep F = stock top.
 //   3. Probes (cut deep enough, one-sided): pocket interiors inset
@@ -62,7 +64,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { sampleMove } from "./view3d/model.ts";
 import type { FlatMove } from "./view3d/model.ts";
-import { loopPoints, segPoints, pointInPolygon, distToLoop, distToSeg } from "./offset.ts";
+import { loopPoints, segPoints, pointInPolygon, distToLoop, distToSeg, offsetLoop } from "./offset.ts";
 import type { Pt, Seg } from "./offset.ts";
 
 type OpEntry = {
@@ -397,6 +399,7 @@ type LayerResult = {
   failed: number;
   worst_mm: number;
   note: string | null;
+  overcut_mm_per_side: number;
 };
 
 function main(): void {
@@ -438,9 +441,33 @@ function main(): void {
       if (!skippedByLayer.has(s.layer)) skippedByLayer.set(s.layer, new Set());
       skippedByLayer.get(s.layer)!.add(s.loop);
     }
+    // B24 overcut map (layer -> mm/side) from the chosen plan: a
+    // pocket the planner overcut must have its intended-floor map
+    // built from the overcut loops, or the global no-gouge check
+    // reads the deliberate overcut as gouge. Pre-B24 plans carry
+    // no overcut field (undefined -> 0).
+    const overcutByLayer = new Map<string, number>();
+    {
+      const plan = job.tool_plan as
+        | { chosen?: unknown; plans?: { id?: unknown; layers?: { layer?: unknown; overcut_mm_per_side?: unknown }[] }[] }
+        | undefined;
+      const chosenPlan = (plan?.plans ?? []).find((p) => p.id === plan?.chosen);
+      for (const l of chosenPlan?.layers ?? []) {
+        const o = typeof l.overcut_mm_per_side === "number" ? l.overcut_mm_per_side : 0;
+        if (typeof l.layer === "string" && o > 0) overcutByLayer.set(l.layer, o);
+      }
+    }
 
     const results: LayerResult[] = [];
     let totalProbes = 0, totalFailed = 0;
+    // B24: the overcut walls (the offset loops F was built from)
+    // are walls too — the boundary excuse must know them, or the
+    // chord-vs-chord disagreement at the offset wall flags the
+    // knife-edge columns as gouge (real_container step pocket:
+    // 10 columns within 0.01 mm of the offset wall, cut 1.5 mm
+    // below an F that says uncut). Collected during the F build,
+    // consumed by the global check's boundary set below.
+    const overcutWalls: Pt[][] = [];
 
     for (const jl of loaded.layers) {
       const entries = entriesByLayer.get(jl.layer) ?? [];
@@ -448,6 +475,7 @@ function main(): void {
       const res: LayerResult = {
         layer: jl.layer, operation: entries[0]?.operation ?? jl.operation ?? null,
         floor_mm: null, probes: 0, failed: 0, worst_mm: 0, note: null,
+        overcut_mm_per_side: overcutByLayer.get(jl.layer) ?? 0,
       };
       results.push(res);
       if (!entries.length) {
@@ -475,12 +503,37 @@ function main(): void {
         fail("tool_unknown", `layer ${jl.layer} uses a tool with no resolved profile`);
       }
 
-      if (op === "pocket") {
+      if (op === "pocket" || op === "facing") {
         // Fill the non-skipped closed loops (even-odd: islands
         // are holes automatically). A skipped loop stays uncut.
+        // A facing layer fills its part outline with floor = the
+        // part top (the entries' z_bottom_mm) — without this the
+        // faced region keeps F = stock top and the sim (cut to
+        // the part top) fails the global no-gouge check there.
         const polys: Pt[][] = [];
+        const overcut = overcutByLayer.get(jl.layer) ?? 0;
         jl.loops.forEach((loop, li) => {
-          if (loop.closed && !skipped.has(li)) polys.push(loopPtsFineList[li]);
+          if (!loop.closed || skipped.has(li)) return;
+          if (overcut > 0) {
+            // B24: the tool overcut this pocket's walls by
+            // `overcut` per side, so the intended floor covers the
+            // overcut region too — outer loops outward, island
+            // loops (odd containment depth) inward. A loop the
+            // offset degenerates (null) keeps its design shape, so
+            // the job fails loudly on gouge, never silently.
+            const depth = jl.loops.reduce(
+              (n, other, oi) => n + (oi !== li && pointInPolygon(loopPts[li][0], loopPts[oi]) ? 1 : 0), 0);
+            const shifted = offsetLoop(loop, depth % 2 === 1 ? -overcut : overcut);
+            // The offset wall joins the boundary set (see
+            // overcutWalls): a column within the boundary band of
+            // the effective wall is a boundary column, exactly as
+            // for a design wall.
+            const shiftedPts = shifted ? loopPointsFine({ segs: shifted }, pitch) : loopPtsFineList[li];
+            if (shifted) overcutWalls.push(shiftedPts);
+            polys.push(shiftedPts);
+          } else {
+            polys.push(loopPtsFineList[li]);
+          }
         });
         fillEvenOdd(grid, F, polys, floor);
         if (!polys.length) {
@@ -815,6 +868,24 @@ function main(): void {
         }
         loopPtsAll.push({ pts, x0, x1, y0, y1 });
       }
+    }
+    // B24: the overcut walls join the boundary set — a column
+    // within the band of the effective (offset) wall is a boundary
+    // column, exactly as for a design wall. Without this the
+    // chord-vs-chord disagreement at the offset wall (the sim's
+    // toolpath chord reaches a sagitta past it, the fill's chord
+    // polygon stops a sagitta short) flags knife-edge columns as
+    // gouge.
+    for (const pts of overcutWalls) {
+      if (!pts.length) continue;
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+      for (const p of pts) {
+        if (p.x < x0) x0 = p.x;
+        if (p.x > x1) x1 = p.x;
+        if (p.y < y0) y0 = p.y;
+        if (p.y > y1) y1 = p.y;
+      }
+      loopPtsAll.push({ pts, x0, x1, y0, y1 });
     }
     const isBoundary = (x: number, y: number): boolean => {
       const p = { x, y };

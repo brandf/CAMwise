@@ -48,7 +48,8 @@
    "length_mm": 5.0,
    "thickness_mm": 1.0
   },
-  "tool_change_seconds": 120
+  "tool_change_seconds": 300,
+  "max_overcut_mm_per_side": 1.0
  },
  "two_sided": false,
  "units": "mm",

@@ -62,8 +62,36 @@ function isObj(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
-/** Max part z_top — the stock top, i.e. the machine's Z-zero. */
-function stockTopMm(job: Record<string, unknown>): number {
+/** The stock top in job coords (B16, bottom-aligned Z): the board
+ * the job was planned for — the given material's thickness, else
+ * the suggested thickness, else the tallest part's z_top (or the
+ * top-level z_top for a single-part job). The stock top is the
+ * BOARD top, not the part top (parts are bottom-aligned; stock
+ * thicker than a part is faced off by that part's FACING layer).
+ * The max() guard keeps an inconsistent job (material thinner
+ * than its tallest part — the planner refuses it) on the old
+ * behaviour. Exported for the B16 regression test; the same rule
+ * lives in ts/toolpaths.ts, ts/sim.ts, ts/view3d/model.ts, and
+ * ts/validate_job.ts. */
+export function stockTopMm(job: Record<string, unknown>): number {
+  const mat = job.material as { thickness?: unknown } | null | undefined;
+  const sug = job.suggested_material as { thickness?: unknown } | null | undefined;
+  if (typeof mat?.thickness === "number" && Number.isFinite(mat.thickness)) {
+    const maxZ = maxPartZTop(job);
+    return maxZ === null ? mat.thickness : Math.max(mat.thickness, maxZ);
+  }
+  if (typeof sug?.thickness === "number" && Number.isFinite(sug.thickness)) {
+    const maxZ = maxPartZTop(job);
+    return maxZ === null ? sug.thickness : Math.max(sug.thickness, maxZ);
+  }
+  const top = maxPartZTop(job);
+  if (top !== null) return top;
+  if (typeof job.z_top === "number" && Number.isFinite(job.z_top)) return job.z_top;
+  fail("post_no_stock_top", "job has no part z_top (or top-level z_top) — cannot determine the stock top");
+}
+
+/** Tallest part z_top, or null when the job names no part height. */
+function maxPartZTop(job: Record<string, unknown>): number | null {
   const parts = job.parts;
   if (Array.isArray(parts) && parts.length) {
     let top: number | null = null;
@@ -72,10 +100,9 @@ function stockTopMm(job: Record<string, unknown>): number {
         top = top === null ? p.z_top : Math.max(top, p.z_top);
       }
     }
-    if (top !== null) return top;
+    return top;
   }
-  if (typeof job.z_top === "number" && Number.isFinite(job.z_top)) return job.z_top;
-  fail("post_no_stock_top", "job has no part z_top (or top-level z_top) — cannot determine the stock top");
+  return null;
 }
 
 function main(): void {
@@ -291,4 +318,4 @@ function main(): void {
   }
 }
 
-main();
+if (import.meta.main) main();

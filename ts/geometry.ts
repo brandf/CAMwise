@@ -21,7 +21,9 @@
 // never pass through here) plus the plane's Z depths, derived
 // from the job (V3_SCOPE.md §4.3: one plane per DXF layer, at
 // that layer's Z depth):
-//   z_top_mm    = part z_top - start_depth   (the cut's top)
+//   z_top_mm    = part z_top - start_depth   (the cut's top;
+//                 the stock top for a facing layer — B16, it
+//                 cuts from the stock top down to the part top)
 //   z_bottom_mm = floor_z when the job records one, else
 //                 z_top_mm - cut_depth
 // Single-part jobs (parts: null, top-level z_top, layers with no
@@ -73,6 +75,21 @@ function num(v: unknown, name: string): number {
     fail("job_invalid", `job.json: ${name} is not a finite number (got ${JSON.stringify(v)})`);
   }
   return v;
+}
+
+// The stock top: the given material's thickness, else the
+// suggested thickness, else the tallest part's z_top — the same
+// rule as ts/toolpaths.ts, ts/gcode.ts, ts/sim.ts,
+// ts/view3d/model.ts, and ts/validate_job.ts. A facing layer's
+// cut top is this number (B16); every other layer's cut top is
+// the part top.
+function stockTopMm(job: Record<string, unknown>, parts: { z_top: number }[]): number {
+  const mat = job.material as { thickness?: unknown } | null | undefined;
+  const sug = job.suggested_material as { thickness?: unknown } | null | undefined;
+  const named = (typeof mat?.thickness === "number" && Number.isFinite(mat.thickness)) ? mat.thickness
+    : (typeof sug?.thickness === "number" && Number.isFinite(sug.thickness)) ? sug.thickness : null;
+  const maxZ = Math.max(...parts.map((p) => p.z_top));
+  return named === null ? maxZ : Math.max(named, maxZ);
 }
 
 export type JobLayerGeometry = {
@@ -172,7 +189,12 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
     }
     const startDepth = num(jl.start_depth, `${name}.start_depth`);
     const cutDepth = num(jl.cut_depth, `${name}.cut_depth`);
-    const zTop = r3(part.z_top - startDepth);
+    // A facing layer cuts from the stock top down to the part top
+    // (B16) — its cut top is stockTop, not the part top. Every
+    // other layer cuts from the part top down.
+    const zTop = jl.operation === "facing"
+      ? r3(stockTopMm(job, parts))
+      : r3(part.z_top - startDepth);
     const floorZ = typeof jl.floor_z === "number" && Number.isFinite(jl.floor_z)
       ? r3(jl.floor_z as number)
       : r3(zTop - cutDepth);

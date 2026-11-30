@@ -287,6 +287,13 @@
     var otherPlans = document.querySelector('[data-role="other-plans"]');
     if (otherPlans) otherPlans.open = true;
     t = text();
+    // B1 note (Nov 27, 2026): the canned V2 job is frozen Nov 23
+    // pre-leftovers data — its Plan A total is 464.1 s = 7.7 min,
+    // NOT the post-leftovers 455.6 s = 7.6 min the live container
+    // planned at before B16 (the E2E leg pins the live one at
+    // 723.1 s = 12.1 min since the Nov 27, 2026 B16 fix). The 7.6
+    // here was a stale rename from the leftovers wave; the canned
+    // job never moved, so the pin is 7.7.
     check('v2 plan header shows Plan A 3 tools 2 changes 7.7 min (V3.14)',
       t.indexOf('Plan A (chosen') !== -1 && t.indexOf('3 tools · 2 changes') !== -1 && t.indexOf('7.7') !== -1, t.slice(0, 600));
     // Round 15 (m1) — each plan card shows its tool sequence in
@@ -1065,8 +1072,8 @@
           // Plan stage: the plan cards, the flags.
           showSub('plan');
           t = text();
-          check('e2e Plan A 3 tools / 7.7 min (V3.14)', t.indexOf('Plan A (chosen') !== -1
-            && t.indexOf('3 tools · 2 changes') !== -1 && t.indexOf('7.7') !== -1, t.slice(0, 900));
+          check('e2e Plan A 3 tools / 12.1 min (B16)', t.indexOf('Plan A (chosen') !== -1
+            && t.indexOf('3 tools · 4 changes') !== -1 && t.indexOf('12.1') !== -1, t.slice(0, 900));
           check('e2e owned badges for Plan A tools', (t.match(/✓ owned/g) || []).length >= 3,
             'owned badges: ' + ((t.match(/✓ owned/g) || []).length));
           // Round 18 — Plan B sits behind the "Other plans"
@@ -1131,7 +1138,7 @@
           var tpTimer = setInterval(function () {
             tpWaitedMs += 500;
             var tt = text();
-            var done = tt.indexOf('14 operations, 220 moves (66 rapid, 86 feed, 68 arc)') !== -1;
+            var done = tt.indexOf('16 operations, 280 moves (76 rapid, 138 feed, 66 arc)') !== -1;
             if (done || tpWaitedMs >= 30000) {
               clearInterval(tpTimer);
               check('e2e Generate toolpaths renders the real summary',
@@ -1152,15 +1159,15 @@
                 var vhost = document.querySelector('[data-role="view3d"] .view3d-mount');
                 var vstate = vhost && vhost.getAttribute('data-view3d-state');
                 var toggles = document.querySelectorAll('[data-role="view3d-layer-toggle"]');
-                if ((vstate === 'fallback' && toggles.length === 8) || viewWaitedMs >= 10000) {
+                if ((vstate === 'fallback' && toggles.length === 10) || viewWaitedMs >= 10000) {
                   clearInterval(viewTimer);
                   check('e2e 3D view mounts and falls back without WebGL',
                     !!document.querySelector('[data-role="view3d"]')
                     && vstate === 'fallback'
                     && !!document.querySelector('[data-role="view3d-fallback"]'),
                     'state=' + vstate);
-                  check('e2e layer planes: 8 toggles, one per DXF layer',
-                    toggles.length === 8, 'toggles=' + toggles.length);
+                  check('e2e layer planes: 10 toggles, one per DXF layer',
+                    toggles.length === 10, 'toggles=' + toggles.length);
                   // Round 12 (B) — the layer rows are short
                   // labels (operation + Z), not raw layer ids;
                   // the full id lives in the row's tooltip.
@@ -1189,13 +1196,13 @@
                       t0.dispatchEvent(new Event('change', { bubbles: true }));
                       return st && st[t0.getAttribute('data-layer')] === false && hidden;
                     })(), 'layerState did not flip');
-                  check('e2e playback scrub seeks to move 101/220',
+                  check('e2e playback scrub seeks to move 101/280',
                     (function () {
                       var scrub = document.querySelector('[data-role="view3d-scrub"]');
                       scrub.value = '100';
                       scrub.dispatchEvent(new Event('input', { bubbles: true }));
                       var tl = document.querySelector('[data-role="view3d-timeline"]').textContent;
-                      return tl.indexOf('Move 101/220') !== -1;
+                      return tl.indexOf('Move 101/280') !== -1;
                     })(), 'timeline=' + (document.querySelector('[data-role="view3d-timeline"]') || {}).textContent);
                   check('e2e jump-to-operation seeks to the last operation',
                     (function () {

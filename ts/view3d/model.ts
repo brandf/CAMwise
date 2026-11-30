@@ -451,14 +451,23 @@ export function formatCutTime(seconds: number): string {
 
 // ---------------------------------------------------------------- clamps + plan total
 
-/** Stock top in mm, from the tallest part (the same rule the
- * renderer uses for the stock box): parts carry z_top; a job
- * without parts falls back to job.z_top, then 10. */
+/** Stock top in mm (B16, bottom-aligned Z): the board thickness —
+ * the given material's thickness, else the suggested thickness,
+ * else the tallest part's z_top (the same rule the renderer uses
+ * for the stock box). The stock top is the BOARD top, not the
+ * part top (parts are bottom-aligned). A job without parts falls
+ * back to job.z_top, then 10. */
 export function stockTopMm(job: Record<string, unknown>): number {
   const parts = job.parts as { z_top?: number }[] | null | undefined;
+  const mat = job.material as { thickness?: unknown } | null | undefined;
+  const sug = job.suggested_material as { thickness?: unknown } | null | undefined;
+  const named = (typeof mat?.thickness === "number" && Number.isFinite(mat.thickness)) ? mat.thickness
+    : (typeof sug?.thickness === "number" && Number.isFinite(sug.thickness)) ? sug.thickness : null;
   if (Array.isArray(parts) && parts.length) {
-    return Math.max(...parts.map((p) => (typeof p.z_top === "number" ? p.z_top : 0)));
+    const maxZ = Math.max(...parts.map((p) => (typeof p.z_top === "number" ? p.z_top : 0)));
+    return named === null ? maxZ : Math.max(named, maxZ);
   }
+  if (named !== null) return named;
   return typeof job.z_top === "number" ? (job.z_top as number) : 10;
 }
 

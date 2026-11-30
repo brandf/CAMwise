@@ -89,6 +89,227 @@ def segs_perimeter(segs):
                 total += math.hypot(x2 - x1, y2 - y1)
     return total
 
+def _loop_shrink(poly):
+    """Shrink factor S for a closed polyline: the perimeter of an
+    inward offset at distance d is P - S*d (Steiner: S = 2*pi for a
+    smooth loop, 8 for a rectangle). Sum 2*tan(turn/2) over the
+    loop's corners, where turn is the signed angle between
+    consecutive edges; the absolute value makes the factor
+    winding-independent. The poly is densified (arcs chorded), so a
+    fillet's turn is spread over its sample points — a curved run
+    bounded by straight runs is one corner (its turns accumulate
+    before 2*tan), or a 90deg fillet would read as pi/2 (the
+    smooth-curve value) instead of 2 (the sharp-corner value the
+    offset actually sees once the small fillet is consumed, which
+    it is for every ring here: the first ring already sits a tool
+    radius out). A fully curved loop (a circle, no straight runs)
+    keeps the per-vertex sum, which is the smooth value 2*pi. A
+    notch's four corners cancel (-2+2+2-2), so the filled outline
+    and the original share S — either poly gives the same number."""
+    pts = []
+    for p in poly:
+        if not pts or math.hypot(p[0] - pts[-1][0], p[1] - pts[-1][1]) > 1e-9:
+            pts.append((float(p[0]), float(p[1])))
+    if len(pts) > 1 and math.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) <= 1e-9:
+        pts.pop()
+    n = len(pts)
+    if n < 3:
+        return 0.0
+    turns = []
+    for i in range(n):
+        x0, y0 = pts[i - 1]
+        x1, y1 = pts[i]
+        x2, y2 = pts[(i + 1) % n]
+        ax, ay = x1 - x0, y1 - y0
+        bx, by = x2 - x1, y2 - y1
+        la = math.hypot(ax, ay)
+        lb = math.hypot(bx, by)
+        if la < 1e-12 or lb < 1e-12:
+            turns.append(0.0)
+            continue
+        turns.append(math.atan2(ax * by - ay * bx, ax * bx + ay * by))
+    # Rotate so the list starts on a straight run (turn 0) if one
+    # exists, so no curved run straddles the wrap-around.
+    zero = next((i for i, t in enumerate(turns) if abs(t) <= 1e-9), None)
+    if zero is not None:
+        turns = turns[zero:] + turns[:zero]
+    total = 0.0
+    i = 0
+    while i < n:
+        if abs(turns[i]) <= 1e-9:
+            i += 1
+            continue
+        # One curved run: consecutive non-zero turns. It is bounded
+        # by straight runs on both sides (cyclically — the list was
+        # rotated to start on one), so it is a single corner (a
+        # fillet or a sharp vertex) and takes 2*tan(run/2); a run
+        # past 180deg, or a loop with no straight run at all (a
+        # circle), keeps the per-vertex sum, the smooth value.
+        j = i
+        run = 0.0
+        while j < n and abs(turns[j]) > 1e-9:
+            run += turns[j]
+            j += 1
+        if zero is not None and abs(run) < math.radians(180.0):
+            total += 2.0 * math.tan(run / 2.0)
+        else:
+            # Smooth run (a whole circle, or a turn past 180deg):
+            # the per-vertex sum is the smooth value.
+            total += sum(2.0 * math.tan(turns[k] / 2.0) for k in range(i, j))
+        i = j
+    return abs(total)
+
+
+def _pocket_notches(segs, poly):
+    """Candidate slot mouths in a pocket outline, mirroring the
+    generator's fillNarrowSlots (ts/toolpaths.ts) but WITHOUT its
+    width thresholds — those are tool-dependent (2*toolR) and belong
+    to the planner, which applies them per tool. The shape test is
+    tool-independent: three consecutive straight segments forming a
+    rectangular slot mouth (sides longer than the end wall, the two
+    sides antiparallel, the end wall perpendicular, both mouth
+    corners concave). Returns the notches: each notch carries the
+    slot width (the end wall, lbc), the mouth length (|AD|), the
+    original outline length (|AB|+|BC|+|CD|), and the slot's bbox.
+    The outline is spliced as notches are found (iterated up to 8
+    passes, like the generator — filling one mouth can reveal
+    another), but only the notch list is returned: the planner
+    fills a notch when width < 2*toolR and mouth <= 2*toolR, and
+    the filled outline's shrink equals the original's (a notch's
+    four corners cancel), so the shrink comes from the original
+    poly, not a spliced segment list."""
+    # signed area of the densified poly (poly_area returns abs)
+    area2 = 0.0
+    for i in range(len(poly)):
+        x1, y1 = poly[i]
+        x2, y2 = poly[(i + 1) % len(poly)] if len(poly) else (0.0, 0.0)
+        area2 += x1 * y2 - x2 * y1
+    ccw = area2 > 0
+    out = list(segs)
+    notches = []
+    for _ in range(8):
+        filled = False
+        for i in range(len(out)):
+            s0 = out[i]
+            s1 = out[(i + 1) % len(out)]
+            s2 = out[(i + 2) % len(out)]
+            if s0[0] != 'line' or s1[0] != 'line' or s2[0] != 'line':
+                continue
+            A, B = s0[1], s0[2]
+            C, D = s1[2], s2[2]
+            ab = (B[0] - A[0], B[1] - A[1])
+            bc = (C[0] - B[0], C[1] - B[1])
+            cd = (D[0] - C[0], D[1] - C[1])
+            lab = math.hypot(*ab)
+            lbc = math.hypot(*bc)
+            lcd = math.hypot(*cd)
+            if lab < 1e-9 or lbc < 1e-9 or lcd < 1e-9:
+                continue
+            if lab <= lbc or lcd <= lbc:
+                continue  # sides longer than the end wall
+            dot_ab_cd = (ab[0] * cd[0] + ab[1] * cd[1]) / (lab * lcd)
+            dot_ab_bc = (ab[0] * bc[0] + ab[1] * bc[1]) / (lab * lbc)
+            if dot_ab_cd > -0.99 or abs(dot_ab_bc) > 0.1:
+                continue
+            cross_b = ab[0] * bc[1] - ab[1] * bc[0]
+            cross_c = bc[0] * cd[1] - bc[1] * cd[0]
+            concave = (cross_b < 0 and cross_c < 0) if ccw else (cross_b > 0 and cross_c > 0)
+            if not concave:
+                continue
+            ad = (D[0] - A[0], D[1] - A[1])
+            mouth = math.hypot(*ad)
+            xs = [A[0], B[0], C[0], D[0]]
+            ys = [A[1], B[1], C[1], D[1]]
+            notches.append({
+                "width_mm": round(lbc, 3),
+                "mouth_mm": round(mouth, 3),
+                "orig_mm": round(lab + lbc + lcd, 3),
+                "bbox_mm": [round(min(xs), 3), round(min(ys), 3),
+                            round(max(xs), 3), round(max(ys), 3)],
+            })
+            # splice the triple out; rotate first if it wraps the list
+            # end (the loop is cyclic, so a rotation keeps wire order)
+            if i + 2 >= len(out):
+                out = out[i:] + out[:i]
+                i = 0
+            out[i:i + 3] = [('line', A, D)]
+            filled = True
+            break
+        if not filled:
+            break
+    return notches
+
+
+def _pocket_narrowest_gap(segs, poly):
+    """Narrowest CUTTABLE passage of a pocket outline (mm), from
+    pairs of parallel straight edges facing each other across the
+    interior (B24 kookabus fix): the bbox's smaller dimension
+    misses a narrow tab in the outline — the Kookabus P03 D35.00
+    pocket is 6 x 3.5 mm by bbox, but a 1.5 mm tab hangs off its
+    bottom edge, and the planner assigned the 1.59 mm tool (it
+    fits the 3.5 mm bbox width) whose offset pinches off at the
+    tab, so the generator emits zero rings and the toolpaths fail
+    validation. The gap is the perpendicular distance between two
+    parallel line segments whose projections overlap and whose
+    overlap midpoint lies inside the outline (the facing test —
+    two edges on the same side have their midpoint outside).
+    Arcs are not lines, so circular pockets are untouched (their
+    bbox width already is the diameter). Parallel means within
+    1 deg — a genuine tab is exactly parallel, and a faceted
+    curve's neighbouring chords differ by more. A gap narrower
+    than the smallest standard tool can cut is NOT a passage: the
+    smallest endmill is 0.50 mm and the planner's relative overcut
+    cap is 0.25 x the gap, so a tool cuts a gap g only if
+    (d-g)/2 <= 0.25*g, i.e. g >= d/1.5 = 1/3 mm — a narrower gap
+    is a notch the generator fills (the Kookabus D0.60 comb teeth
+    are 0.329 mm, below 1/3, and the base cuts that pocket fine),
+    not a tab the tool must enter. Such gaps are skipped, so the
+    helper returns None when no cuttable gap exists. Returns None
+    when no facing parallel pair exists."""
+    if not poly:
+        return None
+    lines = [(s[1], s[2]) for s in segs if s[0] == 'line'
+             and math.hypot(s[2][0] - s[1][0], s[2][1] - s[1][1]) > 1e-9]
+    best = None
+    for i in range(len(lines)):
+        (ax, ay), (bx, by) = lines[i]
+        ux, uy = bx - ax, by - ay
+        lu = math.hypot(ux, uy)
+        ux, uy = ux / lu, uy / lu
+        for j in range(i + 1, len(lines)):
+            (cx, cy), (dx, dy) = lines[j]
+            if (ax, ay) in ((cx, cy), (dx, dy)) \
+                    or (bx, by) in ((cx, cy), (dx, dy)):
+                continue  # adjacent (share an endpoint)
+            vx, vy = dx - cx, dy - cy
+            lv = math.hypot(vx, vy)
+            vx, vy = vx / lv, vy / lv
+            if abs(ux * vy - uy * vx) > math.sin(math.radians(1.0)):
+                continue  # not parallel
+            d = abs((cx - ax) * uy - (cy - ay) * ux)
+            if d <= 0.1:
+                continue  # collinear / touching, not a gap
+            if d < 0.5 / 1.5:
+                continue  # uncuttable by any standard tool: a
+                # notch the generator fills, not a passage
+            t2 = sorted(((cx - ax) * ux + (cy - ay) * uy,
+                         (dx - ax) * ux + (dy - ay) * uy))
+            lo, hi = max(0.0, t2[0]), min(lu, t2[1])
+            if hi - lo <= 0.1:
+                continue  # projections barely meet, not facing
+            tm = 0.5 * (lo + hi)
+            nx, ny = -uy, ux
+            if (cx - ax) * nx + (cy - ay) * ny < 0:
+                nx, ny = -nx, -ny
+            mx = ax + ux * tm + nx * (d / 2)
+            my = ay + uy * tm + ny * (d / 2)
+            if not point_in_polygon(mx, my, poly):
+                continue
+            if best is None or d < best:
+                best = d
+    return best
+
+
 def segs_bbox(segs):
     """(min_x, min_y, max_x, max_y) over segment endpoints / centres.
     Used for the narrowest-width fit test (tool must fit the slot)."""
@@ -133,8 +354,32 @@ def edge_segments(edge):
         span = abs(p1 - p0)
         if span >= 2 * math.pi - 0.01:
             return [('circle', (cx, cy), r)]
-        # OCP circle params are angles in radians, in the circle plane
-        return [('arc', (cx, cy), r, math.degrees(p0), math.degrees(p1))]
+        # Arc angles are GLOBAL XY angles of the true endpoints
+        # (ad.Value), not the raw curve parameters: the parameters
+        # live in the circle's local frame, and when that frame is
+        # mirrored the raw angles land in the opposite quadrant
+        # (the D18.80 fillets stored 0..90deg for a 180..270deg arc
+        # — the TS repaired them downstream, but the classifier's
+        # own segment list must carry the true span). The seg
+        # convention is CCW from a0 to a1, so the returned angles
+        # are chosen by the actual parameter span, not by the
+        # circle's axis: the axis alone does not tell the traversal
+        # direction (a reversed edge traverses opposite its
+        # circle's axis, and the axis test broke the P08 D5.00
+        # fillets — it returned 90..0, a 270deg span, for a 90deg
+        # arc, so the pocket assembled with no rings). The true
+        # span is |p1-p0|; if the CCW span g0->g1 matches it the
+        # arc is CCW, otherwise it is CW and the CCW arc g1->g0
+        # traces the same points with the same span.
+        v0 = ad.Value(p0)
+        v1 = ad.Value(p1)
+        g0 = math.degrees(math.atan2(v0.Y() - cy, v0.X() - cx))
+        g1 = math.degrees(math.atan2(v1.Y() - cy, v1.X() - cx))
+        span_deg = math.degrees(span)
+        ccw = (g1 - g0) % 360.0
+        if abs(ccw - span_deg) < 1.0 or abs(ccw - span_deg - 360.0) < 1.0:
+            return [('arc', (cx, cy), r, g0, g1)]
+        return [('arc', (cx, cy), r, g1, g0)]
     # spline / ellipse / anything else: discretise, flag upstream
     pts = []
     n = 24
@@ -146,19 +391,70 @@ def edge_segments(edge):
 
 def _reverse_segs(segs):
     """Reverse segments of one edge (its parametrisation runs opposite
-    the wire direction): lines swap ends, arcs swap start/end angles
-    (ezdxf draws arcs CCW, so swapping angles keeps the same arc)."""
+    the wire direction): lines swap ends, polys reverse their point
+    list. Arcs are NOT angle-swapped: an arc's (a0,a1) always names
+    the CCW geometric span, and swapping the angles traces the
+    complementary arc — a 90deg fillet becomes 270deg, and the
+    pocket assembles with no rings (the P08 D5.00 pocket: the
+    axis-swap version of this function returned 90..0 for a 90deg
+    arc). The wire's traversal direction through an arc is carried
+    by the chaining in wire_segments (which picks the exit endpoint
+    by distance), not by the angles."""
     out = []
     for s in segs:
         if s[0] == 'line':
             out.append(('line', s[2], s[1]))
-        elif s[0] == 'arc':
-            out.append(('arc', s[1], s[2], s[4], s[3]))
         elif s[0] == 'poly':
             out.append(('poly', s[1][::-1]))
-        else:  # circle — direction-independent
+        else:  # arc, circle — geometry unchanged by reversal
             out.append(s)
     return out
+
+
+def _shares_edge(new_segs, existing_segs):
+    """True when a new feature's outline shares an EDGE with an
+    outline already on the layer — the two faces form one connected
+    region and one DXF loop, so the merged layer has one loop, not
+    two. Sharing an edge means sharing >= 2 distinct boundary
+    points (rounded to 0.001 mm); two outlines that merely touch
+    at a corner share one point and stay two loops. Used by the
+    pocket loop_count in add_layer (the eight_parts D22.50 pocket:
+    two 4x5 floor faces sharing an edge, one 4x10 outline)."""
+    if not existing_segs:
+        return False
+    new_pts = set()
+    for s in new_segs:
+        a, b = _seg_ends(s)
+        new_pts.add((round(a[0], 3), round(a[1], 3)))
+        new_pts.add((round(b[0], 3), round(b[1], 3)))
+    shared = 0
+    seen = set()
+    for s in existing_segs:
+        a, b = _seg_ends(s)
+        for p in (a, b):
+            rp = (round(p[0], 3), round(p[1], 3))
+            if rp in new_pts and rp not in seen:
+                seen.add(rp)
+                shared += 1
+                if shared >= 2:
+                    return True
+    return False
+
+
+def _seg_ends(s):
+    """(start, end) of one segment in global XY. Arcs use their
+    stored (global) angles; a circle has no ends, so both are the
+    same point on it."""
+    if s[0] == 'line':
+        return s[1], s[2]
+    if s[0] == 'arc':
+        (cx, cy), r, a0, a1 = s[1], s[2], s[3], s[4]
+        return ((cx + r * math.cos(math.radians(a0)), cy + r * math.sin(math.radians(a0))),
+                (cx + r * math.cos(math.radians(a1)), cy + r * math.sin(math.radians(a1))))
+    if s[0] == 'circle':
+        (cx, cy), r = s[1], s[2]
+        return (cx + r, cy), (cx + r, cy)
+    return s[1][0], s[1][-1]
 
 
 def wire_segments(wire):
@@ -168,36 +464,46 @@ def wire_segments(wire):
     first_edge_segs = None
     for k, e in enumerate(edges):
         es = edge_segments(e)
-        try:
-            sp = (e.start_point().X, e.start_point().Y)
-            ep = (e.end_point().X, e.end_point().Y)
-        except Exception:
-            sp = ep = None
         if k == 0:
             first_edge_segs = es
-        if prev_end is not None and sp is not None:
-            d_sp = math.hypot(sp[0] - prev_end[0], sp[1] - prev_end[1])
-            d_ep = math.hypot(ep[0] - prev_end[0], ep[1] - prev_end[1])
-            if d_ep < d_sp - 1e-9:
+        # Orient by the SEGMENT's ends, not the edge's: edge_segments
+        # returns the curve's parametrisation direction, which is
+        # opposite the wire direction when the edge orientation is
+        # REVERSED — the edge's own start/end already account for
+        # orientation, so comparing them to prev_end concludes "no
+        # reversal" exactly when the segment is backwards (the D18.80
+        # slot sides came out reversed this way). The segment's ends
+        # are the ground truth for chaining.
+        entry = prev_end
+        if prev_end is not None and es:
+            ss, se = _seg_ends(es[0])[0], _seg_ends(es[-1])[1]
+            d_ss = math.hypot(ss[0] - prev_end[0], ss[1] - prev_end[1])
+            d_se = math.hypot(se[0] - prev_end[0], se[1] - prev_end[1])
+            if d_se < d_ss - 1e-9:
                 es = _reverse_segs(es)
-                sp, ep = ep, sp
         segs.extend(es)
-        if ep is not None:
-            prev_end = ep
+        if es:
+            # Exit endpoint: the end of the last segment farthest
+            # from the entry point. For a reversed arc the exit is
+            # the point at a0, not a1 (the arc's angles are never
+            # swapped — see _reverse_segs), so the far-endpoint
+            # test, not the stored end, is the ground truth.
+            a0, a1 = _seg_ends(es[-1])
+            if entry is None:
+                prev_end = a1
+            else:
+                d0 = math.hypot(a0[0] - entry[0], a0[1] - entry[1])
+                d1 = math.hypot(a1[0] - entry[0], a1[1] - entry[1])
+                prev_end = a0 if d0 > d1 else a1
     # first edge: orient by the closing check (it must meet prev_end)
     if first_edge_segs is not None and prev_end is not None and len(edges) > 1:
-        try:
-            e0 = edges[0]
-            sp0 = (e0.start_point().X, e0.start_point().Y)
-            ep0 = (e0.end_point().X, e0.end_point().Y)
-            d_sp = math.hypot(sp0[0] - prev_end[0], sp0[1] - prev_end[1])
-            d_ep = math.hypot(ep0[0] - prev_end[0], ep0[1] - prev_end[1])
-            if d_ep < d_sp - 1e-9:
-                # the first edge's segments are at the head of segs
-                n0 = len(first_edge_segs)
-                segs[:n0] = _reverse_segs(segs[:n0])
-        except Exception:
-            pass
+        n0 = len(first_edge_segs)
+        ss, se = _seg_ends(segs[0])[0], _seg_ends(segs[n0 - 1])[1]
+        d_ss = math.hypot(ss[0] - prev_end[0], ss[1] - prev_end[1])
+        d_se = math.hypot(se[0] - prev_end[0], se[1] - prev_end[1])
+        if d_se < d_ss - 1e-9:
+            # the first edge's segments are at the head of segs
+            segs[:n0] = _reverse_segs(segs[:n0])
     return segs
 
 def wire_sample_points(wire, per_edge=12):
@@ -789,6 +1095,19 @@ def main():
     for p in pockets:
         if not p["suppressed"]:
             pocket_floor_layer[round(p["z"], 3)] = _pocket_layer_name(p)
+    # layer name -> pocket feature, for the depends_on containment
+    # check below (a hole's opening disc must lie inside the pocket
+    # it claims to open on — a Z match alone is not enough).
+    pocket_by_layer = {}
+    for p in pockets:
+        if not p["suppressed"]:
+            pocket_by_layer[_pocket_layer_name(p)] = p
+    # floor Z -> pocket features at that floor (several pockets can
+    # share one floor Z; the containment check tries each).
+    pockets_by_floor_z = {}
+    for p in pockets:
+        if not p["suppressed"]:
+            pockets_by_floor_z.setdefault(round(p["z"], 3), []).append(p)
 
     # ---- profile: largest outer wire among ALL planar Z faces
     # A beveled / filleted top edge shrinks the top face, so the top
@@ -1231,6 +1550,10 @@ def main():
     def add_layer(name, operation, start, cut, segs, extra=None):
         if not segs:
             return
+        # The segs already on this layer, before this feature's are
+        # added — the merge branch below needs them to tell a new
+        # loop from a continuation of an existing outline.
+        _existing_segs = list(dxf_layers.get(name, []))
         dxf_layers.setdefault(name, []).extend(segs)
         if name in _layer_index:
             # same layer, more geometry (e.g. 4x D6 holes) — merge, don't
@@ -1258,12 +1581,42 @@ def main():
                             e0[k] = v
                         else:
                             e0[k] = round(min(cur, v), 3)
+                    elif k == "notches":
+                        # candidate slot mouths add (per pocket)
+                        e0.setdefault("notches", []).extend(v)
+                    elif k == "bbox_mm":
+                        # outer bboxes union (per pocket)
+                        if v is not None:
+                            cur = e0.get("bbox_mm")
+                            e0["bbox_mm"] = v if cur is None else [
+                                round(min(cur[0], v[0]), 3), round(min(cur[1], v[1]), 3),
+                                round(max(cur[2], v[2]), 3), round(max(cur[3], v[3]), 3)]
+                    elif k == "shrink":
+                        # shrink factors add over the merged loops
+                        e0["shrink"] = round(e0.get("shrink", 0.0) + v, 3)
                 # V3.14: each merged profile feature is one closed
                 # loop (one through-cut slot, one profile wire), so
                 # the merge count is the contour count the profile
                 # estimator needs for its per-level plunges/rapids.
+                # V3.14 leftovers: the same holds for pockets — each
+                # merged pocket feature is one closed loop, and the
+                # pocket estimator needs the count for the same terms
+                # (D13.80's two slots undercounted them by half).
+                # EXCEPT when the new feature shares an edge with an
+                # outline already on the layer: two pocket-floor faces
+                # that share an edge are one connected region (one
+                # DXF loop, one ring set), not two loops — the
+                # eight_parts D22.50 pocket is two 4x5 floor faces
+                # sharing an edge, forming one 4x10 outline; counting
+                # it as two loops doubles the per-level plunges and
+                # rapids. Sharing an edge means sharing >= 2 distinct
+                # boundary points (two outlines that merely touch at
+                # a corner share one point and stay two loops).
                 if operation == "profile":
                     e0["loop_count"] = e0.get("loop_count", 0) + 1
+                if operation == "pocket":
+                    if not _shares_edge(segs, _existing_segs):
+                        e0["loop_count"] = e0.get("loop_count", 0) + 1
             return
         d = {"layer": name, "operation": operation, "start_depth": round(start, 3),
              "cut_depth": round(cut, 3), "segment_count": len(segs)}
@@ -1271,7 +1624,7 @@ def main():
             if "centre" in extra:
                 d["centres"] = [extra.pop("centre")]
             d.update(extra)
-        if operation == "profile" and "est" in d:
+        if operation in ("profile", "pocket") and "est" in d:
             d["est"]["loop_count"] = 1
         _layer_index[name] = len(layers)
         layers.append(d)
@@ -1288,22 +1641,68 @@ def main():
             name = f"DRILL_D{fmt(h['dia'])}_THRU"
             add_layer(name, "drill", 0.0, thickness,
                       [('circle', (h["cx"], h["cy"]), h["dia"] / 2)],
-                      {"diameter": round(h["dia"], 3), "centre": [round(h["cx"], 3), round(h["cy"], 3)]})
+                      {"diameter": round(h["dia"], 3), "centre": [round(h["cx"], 3), round(h["cy"], 3)],
+                       "floor_z": 0.0, "through": True})
         elif h["kind"] == "blind_top":
             depth = zmax - h["z0"]
             name = f"DRILL_D{fmt(h['dia'])}_D{fmt(depth)}"
             add_layer(name, "drill", 0.0, depth,
                       [('circle', (h["cx"], h["cy"]), h["dia"] / 2)],
-                      {"diameter": round(h["dia"], 3), "centre": [round(h["cx"], 3), round(h["cy"], 3)]})
+                      {"diameter": round(h["dia"], 3), "centre": [round(h["cx"], 3), round(h["cy"], 3)],
+                       "floor_z": round(h["z0"], 3)})
         elif h["kind"] == "internal" and round(h["z1"], 3) in pocket_floor_layer:
-            surf = pocket_floor_layer[round(h["z1"], 3)]
+            # Containment (V3.14 leftovers, item 3): depends_on is a
+            # Z match, not a containment match — a hole can share a
+            # pocket floor's Z without being inside the pocket
+            # (Kookabus P02 D2.60/D4.40 open on a face at the D0.60
+            # floor's Z but sit in the solid between the pocket's
+            # grooves). Trusting it would rapid the tool into solid
+            # stock. Keep depends_on only when the hole's opening
+            # disc (dia/2 + 0.05) lies inside a pocket at that floor,
+            # clear of its boundary and islands — and name THAT
+            # pocket, not merely the Z-matched one. Otherwise the
+            # hole opens on a face the classifier cannot identify,
+            # so no toolpath is emitted for it (the unmatched-hole
+            # treatment in the else below).
+            _r = h["dia"] / 2.0 + 0.05
+            _pk = None
+            for _cand in pockets_by_floor_z.get(round(h["z1"], 3), []):
+                if not _cand.get("poly"):
+                    continue
+                # A pocket floor face's inner wires include the
+                # openings of the holes drilled through that floor —
+                # the hole's OWN opening is one of them, so it must
+                # not count as an island: skip an inner poly whose
+                # bbox is centred on the hole and sized like the
+                # hole (a true island is far larger than the hole).
+                def _own_opening(ip):
+                    _xs = [p[0] for p in ip]
+                    _ys = [p[1] for p in ip]
+                    _cx = (min(_xs) + max(_xs)) / 2.0
+                    _cy = (min(_ys) + max(_ys)) / 2.0
+                    return (abs(_cx - h["cx"]) < 0.1 and abs(_cy - h["cy"]) < 0.1
+                            and abs((max(_xs) - min(_xs)) - h["dia"]) < 0.2
+                            and abs((max(_ys) - min(_ys)) - h["dia"]) < 0.2)
+                if (point_in_polygon(h["cx"], h["cy"], _cand["poly"])
+                        and dist_to_poly_boundary(h["cx"], h["cy"], _cand["poly"]) >= _r
+                        and all(_own_opening(ip)
+                                or (not point_in_polygon(h["cx"], h["cy"], ip)
+                                    and dist_to_poly_boundary(h["cx"], h["cy"], ip) >= _r)
+                                for ip in (_cand.get("inner_polys") or []))):
+                    _pk = _cand
+                    break
+            if _pk is None:
+                flags.append(
+                    f"HOLE NOT ON POCKET FLOOR ({h['kind']}): dia {h['dia']:.2f} at ({h['cx']:.2f},{h['cy']:.2f}) Z {h['z0']:.2f}..{h['z1']:.2f} — its Z matches the {pocket_floor_layer[round(h['z1'], 3)]} floor but the hole is not inside any pocket at that floor, so it opens on a face the classifier cannot identify — no toolpath emitted")
+                continue
+            surf = _pocket_layer_name(_pk)
             depth = h["z1"] - h["z0"]
             start = zmax - h["z1"]
             name = f"DRILL_D{fmt(h['dia'])}_D{fmt(depth)}_START{fmt(start)}"
             add_layer(name, "drill", start, depth,
                       [('circle', (h["cx"], h["cy"]), h["dia"] / 2)],
                       {"diameter": round(h["dia"], 3), "centre": [round(h["cx"], 3), round(h["cy"], 3)],
-                       "depends_on": surf})
+                       "depends_on": surf, "floor_z": round(h["z0"], 3)})
             key = (round(h["dia"], 3), round(h["z1"], 3), surf)
             if key not in _surface_flags:
                 _surface_flags.add(key)
@@ -1321,12 +1720,33 @@ def main():
             continue
         name = _pocket_layer_name(p)
         pbb = p["face"].bounding_box()
+        # Candidate slot mouths + the filled outline (V3.14 leftovers,
+        # item 1): the planner fills a notch per tool (width and mouth
+        # < 2*toolR) and offsets its rings from the filled outline,
+        # whose shrink factor S drives the ring lengths.
+        _poly = p.get("poly") or []
+        _notches = _pocket_notches(p["segs"], _poly)
+        _xs = [pt[0] for pt in _poly]
+        _ys = [pt[1] for pt in _poly]
         extra = {"floor_z": round(p["z"], 3), "depth_total": round(p["depth"], 3),
                  "est": {"area_mm2": round(abs(poly_area(p["poly"])), 3) if p.get("poly") else 0.0,
                          "min_width_mm": round(min(pbb.max.X - pbb.min.X, pbb.max.Y - pbb.min.Y), 3),
                          "depth_mm": round(p["cut"], 3),
                          "perimeter_mm": round(segs_perimeter(p["segs"]), 3),
-                         "corner_radius_mm": _pocket_corner_radius(p["segs"])}}
+                         "corner_radius_mm": _pocket_corner_radius(p["segs"]),
+                         "bbox_mm": [round(min(_xs), 3), round(min(_ys), 3),
+                                     round(max(_xs), 3), round(max(_ys), 3)] if _poly else None,
+                         "shrink": round(_loop_shrink(_poly), 3),
+                         "notches": _notches}}
+        # Narrowest passage of the outline (B24 kookabus fix): a
+        # tab narrower than the bbox width makes the bbox min width
+        # a lie — fold the gap in, like the island gap below, or
+        # the planner assigns a tool that cannot enter the tab and
+        # the generator emits zero rings for the pocket.
+        _gap = _pocket_narrowest_gap(p["segs"], _poly)
+        if _gap is not None:
+            extra["est"]["min_width_mm"] = round(
+                min(extra["est"]["min_width_mm"], _gap), 3)
         if p.get("parent") is not None:
             # pocket-in-pocket: the child starts on the parent's floor,
             # so the parent is cut first (BRA-14).
@@ -1420,13 +1840,68 @@ def main():
         add_layer(name, "profile", 0.0, thickness, tc["segs"],
                   {"est": {"perimeter_mm": round(segs_perimeter(tc["segs"]), 3),
                            "min_width_mm": round(min(tbb[2] - tbb[0], tbb[3] - tbb[1]), 3),
-                           "depth_mm": round(thickness, 3)}})
+                           "depth_mm": round(thickness, 3)},
+                   "floor_z": 0.0})
         flags.append("THROUGH CUT (slot / through opening with no pocket floor) emitted as THROUGH_CUT — verify it is not a pocket opening")
 
     # profile last
+    _ppx = [pt[0] for pt in profile_poly]
+    _ppy = [pt[1] for pt in profile_poly]
+    _pest = {"perimeter_mm": round(segs_perimeter(profile_segs), 3),
+             "area_mm2": round(abs(poly_area(profile_poly)), 3),
+             "depth_mm": round(thickness, 3)}
+    if profile_poly:
+        # An orientation with no planar Z face leaves profile_poly
+        # empty (the --auto search tries those) — min_width/bbox
+        # are omitted rather than crashing on max() of nothing.
+        _pest["min_width_mm"] = round(min(max(_ppx) - min(_ppx),
+                                          max(_ppy) - min(_ppy)), 3)
+        _pest["bbox_mm"] = [round(min(_ppx), 3), round(min(_ppy), 3),
+                            round(max(_ppx), 3), round(max(_ppy), 3)]
     add_layer("PROFILE_THRU", "profile", 0.0, thickness, profile_segs,
-              {"est": {"perimeter_mm": round(segs_perimeter(profile_segs), 3),
-                       "depth_mm": round(thickness, 3)}})
+              {"est": _pest, "floor_z": 0.0})
+
+    # ---- facing (B16): stock thicker than the part gets a facing
+    # operation. Parts are bottom-aligned (the bottom of the
+    # material is the bottom of the part), so when the stock is
+    # thicker than the part the excess sits ON TOP and must be
+    # faced off before any other cut of that part — the facing
+    # layer is a pocket over the part's outer outline, from the
+    # stock top down to the part top (floor_z is the part top).
+    # The stock thickness is the given material's thickness, else
+    # the suggested thickness (tallest part rounded up to the
+    # next 1 mm); it is computed here, before planning, so the
+    # facing layer is in the layer list the planner sees. The
+    # suggested material is reused below (fit check + manifest)
+    # instead of recomputed. In a merged job the per-part
+    # suggested thickness can be smaller than the merged stock —
+    # multi_part.py fixes the facing excess up after the merge.
+    suggested_material = None
+    if material:
+        _stock_thickness = float(material["thickness"])
+    else:
+        import layout as _layout_face
+        suggested_material = _layout_face.suggest_material(
+            bb.max.X - bb.min.X, bb.max.Y - bb.min.Y, thickness, 0.0)
+        _stock_thickness = float(suggested_material["thickness"])
+    _excess = _stock_thickness - thickness
+    if _excess > 0.01 and profile_segs and profile_poly:
+        # No outline (no planar Z face — an --auto orientation)
+        # means no facing layer: add_layer would no-op on the
+        # empty segs anyway, and the bbox math needs the poly.
+        _pxs = [pt[0] for pt in profile_poly]
+        _pys = [pt[1] for pt in profile_poly]
+        add_layer("FACING", "facing", 0.0, _excess, profile_segs,
+                  {"floor_z": round(thickness, 3),
+                   "depth_total": round(_excess, 3),
+                   "est": {"area_mm2": round(abs(poly_area(profile_poly)), 3),
+                           "min_width_mm": round(min(max(_pxs) - min(_pxs),
+                                                     max(_pys) - min(_pys)), 3),
+                           "depth_mm": round(_excess, 3),
+                           "perimeter_mm": round(segs_perimeter(profile_segs), 3),
+                           "bbox_mm": [round(min(_pxs), 3), round(min(_pys), 3),
+                                       round(max(_pxs), 3), round(max(_pys), 3)],
+                           "loop_count": 1}})
 
     # small-feature flags
     if args.min_tool > 0:
@@ -1455,6 +1930,12 @@ def main():
             L["est"] = {"hole_count": n, "hole_dia_mm": L.get("diameter", 0),
                         "depth_mm": L["cut_depth"]}
 
+    # Part thickness on every layer (B23): the tab-peak cap needs
+    # it (peak <= 0.5 * part thickness). zmax is this part's top
+    # above the stock bottom (parts are bottom-aligned, zmin = 0).
+    for L in layers:
+        L["part_z_top"] = round(zmax, 3)
+
     # ---- tool planning (BRA-12): recommend tools from standard
     # sizes, rank plans by estimated time including manual tool
     # changes, order layers to minimise changes. Additive — the
@@ -1465,13 +1946,22 @@ def main():
         # Tool-size cap: this part's smallest footprint dimension
         # (bb is the stock bbox, in scope here).
         min_dim = min(bb.max.X - bb.min.X, bb.max.Y - bb.min.Y)
-        tool_plan = _tp.plan_tools(layers, cfg, min_dim)
+        tool_plan = _tp.plan_tools(layers, cfg, min_dim,
+                                   owned_drills=_tp.owned_drill_dias(cfg))
         if tool_plan["plans"]:
             chosen = _tp.choose_plan(tool_plan["plans"], args.plan)
             tool_plan["chosen"] = chosen["id"]
             # reorder layers into the chosen plan's cut order
             order = {e["layer"]: i for i, e in enumerate(chosen["layers"])}
             layers = sorted(layers, key=lambda L: order.get(L["layer"], 99))
+        elif "missing_tool:" in (tool_plan["error"] or ""):
+            # B21: a blind hole that can neither be drilled (no owned
+            # drill) nor bored (no fitting endmill) fails the run
+            # loudly — no manifest, no DXF — so the gadget's drill
+            # fallback can never silently drill it with a tool
+            # Brandon does not own.
+            print(f"ERROR: {tool_plan['error']}", file=sys.stderr)
+            return 1
         else:
             flags.append(f"TOOL PLAN: {tool_plan['error']} — no tool recommendations; "
                          "gadget falls back to its TOOLS table")
@@ -1486,7 +1976,9 @@ def main():
     # ---- material fit-or-error (BRA-16): after classification,
     # before anything is written. A part that cannot be cut from
     # the given material fails here, named, with no outputs.
-    suggested_material = None
+    # suggested_material was computed above (for the facing layer)
+    # when no material was given — reuse it; the fit check below
+    # only applies to a given material.
     if material:
         reason = _os.prune_reason(bb, material)
         if reason is not None:
@@ -1494,7 +1986,7 @@ def main():
                   f"{material['x']:.1f} x {material['y']:.1f} x "
                   f"{material['thickness']:.1f} mm: {reason}", file=sys.stderr)
             return 1
-    else:
+    elif suggested_material is None:
         import layout as _layout
         suggested_material = _layout.suggest_material(
             bb.max.X - bb.min.X, bb.max.Y - bb.min.Y, thickness, 0.0)
@@ -1569,8 +2061,16 @@ def main():
                     (outdir / f"manifest_plan_{p['id']}.txt").write_text(
                         _tp.manifest_txt(p, layers, f"{stem}.dxf", st, flags))
         else:
-            lines = [f"{L['layer']}|{L['operation']}|{L['start_depth']:.3f}|{L['cut_depth']:.3f}"
-                     for L in layers]
+            # No plan: the same 9-field lines as manifest_txt (minus
+            # the tool lines), so the gadget still gets floor_z
+            # (B22 formulas) and falls back to its TOOLS table for
+            # the tools.
+            def _fallback_line(L):
+                fz = L.get("floor_z")
+                fz_txt = f"{fz:.3f}" if isinstance(fz, (int, float)) else ""
+                return (f"{L['layer']}|{L['operation']}|{L['start_depth']:.3f}|"
+                        f"{L['cut_depth']:.3f}|{L.get('part', '')}||0.0||{fz_txt}")
+            lines = [_fallback_line(L) for L in layers]
             # First line tells the VCarve gadget which DXF belongs to this
             # manifest (same folder). The gadget skips '#' lines.
             (outdir / "manifest.txt").write_text(

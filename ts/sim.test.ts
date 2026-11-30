@@ -103,7 +103,9 @@ describe("pitch selection", () => {
       parts: [{ z_top: 9.5 }],
       suggested_material: { x: 150, y: 90, thickness: 10 },
     });
-    expect(stock.top_mm).toBe(9.5);
+    // B1, top-aligned Z: the stock top is the board thickness (10),
+    // not the tallest part (9.5).
+    expect(stock.top_mm).toBe(10);
     const p = choosePitch(stock, 3.17);
     expect(p.pitch_mm).toBe(BASE_PITCH_MM);
     expect(p.coarse).toBe(false);
@@ -122,12 +124,16 @@ describe("pitch selection", () => {
     expect(p.columns).toBeLessThanOrEqual(MAX_COLUMNS);
   });
 
-  test("stock top is the max part z_top, not the suggested thickness", () => {
+  test("stock top is the board thickness, not the tallest part (B1)", () => {
     const stock = stockSpecFromJob({
       parts: [{ z_top: 14 }],
       suggested_material: { x: 120, y: 80, thickness: 15 },
     });
-    expect(stock.top_mm).toBe(14);
+    // B1, top-aligned Z: the given material's thickness, else the
+    // suggested thickness, else the tallest part's z_top — the board
+    // the job was planned for, so a 14 mm part in 15 mm stock sims
+    // against a 15 mm stock top, not 14.
+    expect(stock.top_mm).toBe(15);
     expect(stock.suggested_thickness_mm).toBe(15);
   });
 });
@@ -244,6 +250,45 @@ describe("simulation", () => {
     expect(heightAt(prep.grid, 3, 10)).toBeCloseTo(0, 2);
     expect(heightAt(prep.grid, 10, 10)).toBeCloseTo(1, 2); // the tab
     expect(heightAt(prep.grid, 17, 10)).toBeCloseTo(0, 2);
+  });
+
+  test("a ramped (3D) tab leaves ramped tab material, not a step (B23)", () => {
+    // Same tab span as the square-tab test (x 8-12 at z = 1), but
+    // the tool rides a diagonal ramp up [0, 5] and down [15, 20]
+    // instead of lifting vertically at the span ends: the entry
+    // starts mid-ramp at x = 2 (z = 0.4), the plateau runs x 5-15,
+    // and the floor run ends at x = 28. The web 3D view renders
+    // this heightfield, so the tab must read as a ramp there too.
+    const prep = prepareSim(fakeJob(
+      [{ tool_id: "EM6.00", moves: [
+        { t: "rapid", x: 2, y: 10, z: 15 },
+        { t: "feed", x: 2, y: 10, z: 0.4 },
+        { t: "feed", x: 5, y: 10, z: 1 },
+        { t: "feed", x: 15, y: 10, z: 1 },
+        { t: "feed", x: 20, y: 10, z: 0 },
+        { t: "feed", x: 28, y: 10, z: 0 },
+      ] }],
+      [{ id: "EM6.00", kind: "endmill", dia_mm: 6 }],
+    ));
+    simulateAll(prep);
+    const h = (x: number) => heightAt(prep.grid, x, 10);
+    expect(h(10)).toBeCloseTo(1, 1); // the tab plateau
+    expect(h(25)).toBeCloseTo(0, 2); // the floor past the tab
+    // The ramp up: heights rise gradually into the tab, no step.
+    expect(h(6)).toBeCloseTo(0.6, 0);
+    expect(h(7)).toBeCloseTo(0.8, 0);
+    expect(h(8)).toBeCloseTo(1, 1);
+    expect(h(7) - h(6)).toBeGreaterThan(0.1);
+    expect(h(8) - h(7)).toBeGreaterThan(0.1);
+    // The ramp down: heights fall gradually out of the tab.
+    expect(h(13)).toBeCloseTo(0.8, 0);
+    expect(h(14)).toBeCloseTo(0.6, 0);
+    expect(h(15)).toBeCloseTo(0.4, 0);
+    expect(h(16)).toBeCloseTo(0.2, 0);
+    expect(h(17)).toBeCloseTo(0, 1); // the general-path envelope solve leaves ~0.005 here
+    expect(h(13) - h(14)).toBeGreaterThan(0.1);
+    expect(h(14) - h(15)).toBeGreaterThan(0.1);
+    expect(h(15) - h(16)).toBeGreaterThan(0.1);
   });
 
   test("an arc feed cuts a curved groove", () => {

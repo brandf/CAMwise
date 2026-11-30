@@ -87,6 +87,33 @@ it never silently flips a part you did not ask to flip.
 import argparse, json, subprocess, sys
 from pathlib import Path
 
+
+def _choose_fitting_plan(plans, profile_dias, wanted_id=None):
+    """Cheapest plan whose profile tools fit the packed layout (B16).
+    The layout was packed for profile_dias — the pre-plan's
+    per-part profile tools — so a merged plan fits only when
+    every part's profile tool in that plan is no larger than
+    the dia the layout was packed for. The facing layers can
+    make a bigger-tool plan cheaper (a facing cuts much faster
+    with a big tool), which is exactly how the container's
+    Plan B (12.70 mm) beat Plan A (9.53 mm) and broke the
+    24.05 mm gap the layout was packed for. Plans arrive
+    ranked cheapest-first, so the first fitting plan is the
+    cheapest fitting one. A named --plan is honoured as before
+    (choose_plan semantics); the spacing re-check below still
+    refuses it if it does not fit. When no plan fits, plans[0]
+    is returned and the re-check reports the violation."""
+    import toolplan as _tp
+    if wanted_id:
+        return _tp.choose_plan(plans, wanted_id)
+    for p in plans:
+        dias = _tp.plan_profile_tools(p)
+        if all(dias.get(part, 0.0) <= (profile_dias.get(part) or float("inf"))
+               for part in dias):
+            return p
+    return plans[0]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("step", type=Path)
@@ -345,7 +372,8 @@ def main():
                     pre_layers.append(L2)
                 p["pre_layers"] = man["layers"]  # fit-rule fallback only
         part_min_dims = {p["prefix"]: min(p["footprint"]) for p in prepared}
-        pre_plan = _tp.plan_tools(pre_layers, cfg, part_min_dims, pre_z_tops) if pre_layers else {"plans": [], "error": "no layers"}
+        pre_plan = _tp.plan_tools(pre_layers, cfg, part_min_dims, pre_z_tops,
+                                  owned_drills=_tp.owned_drill_dias(cfg)) if pre_layers else {"plans": [], "error": "no layers"}
         if pre_plan["plans"]:
             chosen_pre = _tp.choose_plan(pre_plan["plans"], args.plan)
             profile_dias = _tp.plan_profile_tools(chosen_pre)
@@ -578,6 +606,74 @@ def main():
                 ent.dxf.layer = new_layer
                 msp.add_entity(ent.copy() if hasattr(ent, "copy") else ent)
 
+    # ---- facing fix-up (B16): the per-part classifier sized each
+    # part's facing layer against its OWN suggested thickness, but
+    # the merged stock is one board for all parts — the given
+    # material's thickness, else the merged suggested thickness
+    # (tallest part rounded up to the next 1 mm), else the
+    # tallest part's z_top. So a part's facing excess must be
+    # re-derived from the merged stock: a facing layer present
+    # with the wrong excess gets its depths corrected (the DXF
+    # outline is the same — only the depths change), a part with
+    # no facing layer gets one, its DXF copied from the part's
+    # PROFILE_THRU entities (already in sheet coords), and a
+    # facing layer with no excess in the merged stock is dropped
+    # (with its DXF entities).
+    if material:
+        _merged_stock = float(material["thickness"])
+    elif suggested_material:
+        _merged_stock = float(suggested_material["thickness"])
+    else:
+        _merged_stock = max((p["z_top"] for p in parts_out), default=0.0)
+    for p in parts_out:
+        _excess = _merged_stock - float(p["z_top"])
+        _fl = f"{p['name']}__FACING"
+        _existing = next((L for L in combined_layers if L["layer"] == _fl), None)
+        if _existing is not None:
+            if _excess > 0.01:
+                _existing["cut_depth"] = round(_excess, 3)
+                _existing["depth_total"] = round(_excess, 3)
+                _existing.setdefault("est", {})["depth_mm"] = round(_excess, 3)
+            else:
+                combined_layers.remove(_existing)
+                if args.mode in ("full", "dxf"):
+                    for ent in list(msp):
+                        if ent.dxf.layer == _fl:
+                            msp.delete_entity(ent)
+        elif _excess > 0.01:
+            _prof = next((L for L in combined_layers
+                          if L["layer"] == f"{p['name']}__PROFILE_THRU"), None)
+            if _prof is not None:
+                _pest = dict(_prof.get("est") or {})
+                _pb = _pest.get("bbox_mm")
+                _mw = _pest.get("min_width_mm")
+                if _mw is None and _pb:
+                    _mw = min(_pb[2] - _pb[0], _pb[3] - _pb[1])
+                # No usable width (a degenerate profile outline)
+                # means the facing tool cannot be priced — skip
+                # the layer rather than emitting an unplannable one.
+                if _mw is None:
+                    continue
+                combined_layers.append({
+                    "layer": _fl, "part": p["name"], "operation": "facing",
+                    "start_depth": 0.0, "cut_depth": round(_excess, 3),
+                    "floor_z": round(float(p["z_top"]), 3),
+                    "depth_total": round(_excess, 3),
+                    "est": {"area_mm2": _pest.get("area_mm2"),
+                            "min_width_mm": round(_mw, 3),
+                            "depth_mm": round(_excess, 3),
+                            "perimeter_mm": _pest.get("perimeter_mm"),
+                            "bbox_mm": _pb,
+                            "loop_count": 1},
+                })
+                if args.mode in ("full", "dxf"):
+                    _pl = f"{p['name']}__PROFILE_THRU"
+                    for ent in list(msp):
+                        if ent.dxf.layer == _pl:
+                            _copy = ent.copy() if hasattr(ent, "copy") else ent
+                            _copy.dxf.layer = _fl
+                            msp.add_entity(_copy)
+
     if args.mode == "check":
         print("mode=check: multi-part classification only")
         return 0
@@ -585,13 +681,28 @@ def main():
     # ---- tool planning (BRA-12) on the MERGED job, so tool changes
     # are minimised across both parts, not per part. Per-part runs
     # used --no-toolplan; their layers carry the "est" inputs.
+    # profile_caps=profile_dias (B24 kookabus fix): the layout was
+    # packed for the pre-plan's per-part profile tools, so the
+    # merged plan's profile tools must not exceed them — without
+    # the cap the 300 s change cost makes a single-big-tool plan
+    # cheapest and its 12.7 mm profiles break the gaps packed for
+    # 4.76 mm (BRA-16 re-check fails the run). Pockets/facing are
+    # not capped (only the outline sets the spacing).
     tool_plan = _tp.plan_tools(combined_layers, cfg, part_min_dims,
-                               {p["name"]: p["z_top"] for p in parts_out}) if combined_layers else {"plans": [], "error": "no layers"}
+                               {p["name"]: p["z_top"] for p in parts_out},
+                               owned_drills=_tp.owned_drill_dias(cfg),
+                               profile_caps=profile_dias) if combined_layers else {"plans": [], "error": "no layers"}
     if tool_plan["plans"]:
-        chosen = _tp.choose_plan(tool_plan["plans"], args.plan)
+        chosen = _choose_fitting_plan(tool_plan["plans"], profile_dias, args.plan)
         tool_plan["chosen"] = chosen["id"]
         order = {e["layer"]: i for i, e in enumerate(chosen["layers"])}
         combined_layers = sorted(combined_layers, key=lambda L: order.get(L["layer"], 99))
+    elif "missing_tool:" in (tool_plan["error"] or ""):
+        # B21, as in step_to_vcarve.py: a blind hole that can neither
+        # be drilled nor bored fails the run loudly, so the gadget's
+        # drill fallback can never silently drill it.
+        print(f"ERROR: {tool_plan['error']}", file=sys.stderr)
+        return 1
     else:
         combined_flags.append(f"TOOL PLAN: {tool_plan['error']} — no tool recommendations; "
                               "gadget falls back to its TOOLS table")
@@ -604,7 +715,7 @@ def main():
     # the spacing, so this re-check runs against the chosen plan.
     spacing_check = None
     if placements is not None and tool_plan["plans"]:
-        chosen = _tp.choose_plan(tool_plan["plans"], args.plan)
+        chosen = _choose_fitting_plan(tool_plan["plans"], profile_dias, args.plan)
         tool_by_id = {t["id"]: t for t in chosen["tools"]}
         actual_dias = {}
         for e in chosen["layers"]:
@@ -662,7 +773,7 @@ def main():
     if args.mode in ("full", "manifest"):
         (outdir / "manifest.json").write_text(json.dumps(manifest, indent=2))
         if tool_plan["plans"]:
-            chosen = _tp.choose_plan(tool_plan["plans"], args.plan)
+            chosen = _choose_fitting_plan(tool_plan["plans"], profile_dias, args.plan)
             st = _tp.settings(cfg)
             (outdir / "manifest.txt").write_text(
                 _tp.manifest_txt(chosen, combined_layers, f"{stem}.dxf", st, combined_flags))
@@ -671,10 +782,17 @@ def main():
                     (outdir / f"manifest_plan_{p['id']}.txt").write_text(
                         _tp.manifest_txt(p, combined_layers, f"{stem}.dxf", st, combined_flags))
         else:
+            # No plan: the same 9-field lines as manifest_txt (minus
+            # the tool lines), so the gadget still gets floor_z
+            # (B22 formulas) and falls back to its TOOLS table.
+            def _fallback_line(L):
+                fz = L.get("floor_z")
+                fz_txt = f"{fz:.3f}" if isinstance(fz, (int, float)) else ""
+                return (f"{L['layer']}|{L['operation']}|{L['start_depth']:.3f}|"
+                        f"{L['cut_depth']:.3f}|{L.get('part', '')}||0.0||{fz_txt}")
             (outdir / "manifest.txt").write_text(
                 f"# dxf: {stem}.dxf\n" +
-                "\n".join(f"{L['layer']}|{L['operation']}|{L['start_depth']:.3f}|{L['cut_depth']:.3f}|{L.get('part','')}"
-                          for L in combined_layers) + "\n")
+                "\n".join(_fallback_line(L) for L in combined_layers) + "\n")
     if args.mode in ("full", "dxf"):
         combined_doc.saveas(str(outdir / f"{stem}.dxf"))
     report = [f"# {stem} — multi-part VCarve report\n"]
