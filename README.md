@@ -64,7 +64,7 @@ V12.5.
    `report.md` into `container_out`. Read `report.md` first.
 5. Install the gadget once: in VCarve, Gadgets > Install New Gadget,
    pick `vcarve\multi_layer_dxf.vgadget` (build it with
-   `make_vgadget.py`), restart VCarve.
+   `bun scripts/build-vgadget.ts`), restart VCarve.
 6. In VCarve, start a job, Gadgets > multi_layer_dxf, pick the
    `manifest.txt`. It imports the DXF, asks you to match each tool to
    your library, and builds the toolpaths in cut order. Preview, then
@@ -194,8 +194,8 @@ Does NOT do: true 3D roughing/finishing, slanted walls, undercuts.
 - `mldxf_dxf.py` — the one canonical DXF signature (entity+layer,
   not bytes): ezdxf writes timestamps/GUIDs, so DXF bytes are NOT
   reproducible — parity and rerun compare by this signature.
-- `make_test_model.py` — builds a known test part in build123d,
-  exports STEP, so you can verify the recognizer without a CAD install
+- `test/test_part.step` — a frozen fixture (a known test part),
+  so you can verify the recognizer without a CAD install
 - `featurescript/CAM_Snapshot.fs` — Onshape custom feature, insert
   before your first bevel/chamfer/fillet. Groups Z levels in-tree
   and creates one CAM_* sketch per Z level (v0.2 — grouping and
@@ -327,7 +327,7 @@ P01, P02, … — no silent flips.
 
 ### Harder validation — machined plate (`test/machined.step`)
 
-A second, independent test model (`make_test_machined.py`, 120×80×14,
+A second, independent test model (`test/machined.step`, 120×80×14,
 filleted R8 corners) with a different feature mix, built 2026-11-08
 while waiting for the real container STEP. Ground truth: Pocket A
 60×40 D5 + pocket-in-pocket B D9 (start 5), Pocket C 20×20 D3,
@@ -649,8 +649,7 @@ The Windows quick start is at the top of this file. Linux / Mac:
 cd ~/workspace/multi_layer_dxf
 python3 -m venv .venv
 .venv/bin/pip install build123d ezdxf
-.venv/bin/python make_test_model.py
-.venv/bin/python step_to_vcarve.py test/test_part.step -o test/out
+bun camwise.ts plan test/test_part.step -o test/out
 # -> test/out/test_part.dxf
 # -> test/out/manifest.json
 # -> test/out/manifest.txt  (for the VCarve gadget)
@@ -900,7 +899,7 @@ put each removed feature back:
   intersection) is the next step if these cases matter; the
   face-based recovery above covers the common ones.
 
-Verified 2026-11-08 (`make_test_beveled.py`):
+Verified 2026-11-08 (against the frozen `test/beveled_*.step` fixtures):
 - Beveled container (Ø100, pocket Ø60 D6, 8× Ø5, R3 top-edge
   fillet, 2 mm pocket-top chamfer, R2 floor fillet): 3 layers,
   8 holes, 1 pocket, profile CIRCLE r=50 in the DXF, post-process

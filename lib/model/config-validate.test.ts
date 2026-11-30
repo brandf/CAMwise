@@ -15,7 +15,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { CamwiseError } from "./errors.ts";
 import {
@@ -26,6 +26,7 @@ import {
   effectiveZZero,
   homePaths,
   initHome,
+  KNOWN_POST_PROCESSORS,
   loadClamps,
   loadMachine,
   loadPreferences,
@@ -453,5 +454,270 @@ describe("initHome", () => {
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// test_mldxf_config.py port (V2.3, 32 checks).
+//
+// The checks below are the ones the Python suite proved that the
+// V4.7 test file did not yet cover, numbered as in the Python file
+// (1, 2a–6l). Checks already covered above are not repeated: 2a, 3,
+// 3b, 4, 4b, 6a, 6b, 6d, 6e, 6e2, 6g, 6h, 6i and part of 6m5. The
+// error needles are the TS loader's messages, which mirror the
+// Python ones (the loader was ported message-for-message).
+// ---------------------------------------------------------------------------
+
+describe("test_mldxf_config.py port (V2.3, 32 checks)", () => {
+  test("1. shipped examples load + validate (exact lists)", () => {
+    const home = makeHome();
+    try {
+      const m = loadMachine(home);
+      expect(m.id).toBe("onefinity-elite-foreman");
+      expect(m.bed).toEqual({ width_mm: 1222.4, depth_mm: 1222.4 });
+      expect(m.controller).toBe("masso");
+      expect(m.version).toBe(1);
+      const t = loadTools(home);
+      expect(t.tools.map((e) => e.id)).toEqual(["EM6.35", "EM3.17", "EM9.53", "EM0.50", "D2.25"]);
+      expect(t.tools.map((e) => e.native_label)).toEqual(["1/4in", "1/8in", "3/8in", "0.50 mm", "2.25 mm"]);
+      expect(t.tools.map((e) => e.dia_mm)).toEqual([6.35, 3.175, 9.525, 0.5, 2.25]);
+      const cl = loadClamps(home);
+      expect(cl.clamps.map((e) => e.method)).toEqual(["t_track_clamp", "tape", "glue", "screw", "pin"]);
+      expect(cl.clamps[0]!.t_track).toBe(true);
+      expect(cl.clamps.slice(1).every((e) => e.t_track === false)).toBe(true);
+      const p = loadPreferences(home);
+      const cfg = JSON.parse(readFileSync(join(REPO_ROOT, "config.example.json"), "utf-8")) as Record<
+        string,
+        unknown
+      >;
+      expect(new Set(Object.keys(p))).toEqual(new Set([...Object.keys(cfg), "inventory_mode"]));
+      for (const [key, value] of Object.entries(cfg)) {
+        expect((p as unknown as Record<string, unknown>)[key]).toEqual(value);
+      }
+      expect(p.inventory_mode).toBe("advisory");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("2b. resolve_home falls back to ~/.config/multi_layer_dxf", () => {
+    const prev = process.env.MLDXF_HOME;
+    delete process.env.MLDXF_HOME;
+    try {
+      expect(resolveHome()).toBe(join(homedir(), ".config", "multi_layer_dxf"));
+    } finally {
+      if (prev === undefined) delete process.env.MLDXF_HOME;
+      else process.env.MLDXF_HOME = prev;
+    }
+  });
+
+  test("3. init_home copies all four + validates", () => {
+    const home = mkdtempSync(join(tmpdir(), "camwise_init_v23_"));
+    try {
+      rmSync(home, { recursive: true, force: true });
+      initHome(home, REPO_ROOT);
+      expect(
+        ["machine.json", "tools.json", "clamps.json", "preferences.json"]
+          .map((n) => existsSync(join(home, n)))
+          .every(Boolean),
+      ).toBe(true);
+      loadMachine(home);
+      loadTools(home);
+      loadClamps(home);
+      loadPreferences(home);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("5. empty tools.json loads as valid (4 variants)", () => {
+    for (const [variant, content] of [
+      ["empty file", ""],
+      ["bare []", "[]"],
+      ["bare {}", "{}"],
+      ['{"tools": []}', '{"version": 1, "tools": []}'],
+    ] as const) {
+      const home = mkdtempSync(join(tmpdir(), "camwise_empty_tools_"));
+      try {
+        writeFileSync(join(home, "tools.json"), content);
+        expect(loadTools(home)).toEqual({ version: 1, tools: [] });
+      } finally {
+        rmSync(home, { recursive: true, force: true });
+      }
+    }
+  });
+
+  test("6c. overlapping T-track slots fail", () => {
+    const home = makeHome();
+    try {
+      const data = readJson(home, "machine.json");
+      const tTrack = data["t_track"] as Record<string, unknown>;
+      const slots = tTrack["slots"] as Record<string, unknown>[];
+      slots.push({ axis: "x", at_y_mm: 154.0, from_x_mm: 0, to_x_mm: 1222.4 });
+      writeJson(home, "machine.json", data);
+      expect(() => loadMachine(home)).toThrow("overlap");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("6f. invalid JSON in clamps.json fails", () => {
+    const home = mkdtempSync(join(tmpdir(), "camwise_bad_json_"));
+    try {
+      writeFileSync(join(home, "clamps.json"), "{not json,,");
+      expect(() => loadClamps(home)).toThrow("invalid JSON");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("6i2. guide-time clamp check passes on a real bed", () => {
+    const home = makeHome();
+    try {
+      const data = readJson(home, "machine.json");
+      const tTrack = data["t_track"] as Record<string, unknown>;
+      tTrack["placeholder"] = false;
+      for (const s of tTrack["slots"] as Record<string, unknown>[]) s["placeholder"] = false;
+      writeJson(home, "machine.json", data);
+      expect(() => checkClampMountable(loadClamps(home), loadMachine(home))).not.toThrow();
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("6m1. unknown clamp contact type fails", () => {
+    const home = makeHome();
+    try {
+      const data = readJson(home, "clamps.json");
+      (data["clamps"] as Record<string, unknown>[])[0]!["type"] = "suction";
+      writeJson(home, "clamps.json", data);
+      expect(() => loadClamps(home)).toThrow("'type' must be one of");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("6m2. lateral_capacity_n must be > 0", () => {
+    const home = makeHome();
+    try {
+      const data = readJson(home, "clamps.json");
+      (data["clamps"] as Record<string, unknown>[])[0]!["lateral_capacity_n"] = 0;
+      writeJson(home, "clamps.json", data);
+      expect(() => loadClamps(home)).toThrow("lateral_capacity_n");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("6m3. friction_mu must be <= 1.0", () => {
+    const home = makeHome();
+    try {
+      const data = readJson(home, "clamps.json");
+      (data["clamps"] as Record<string, unknown>[])[0]!["friction_mu"] = 1.5;
+      writeJson(home, "clamps.json", data);
+      expect(() => loadClamps(home)).toThrow("friction_mu");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("6m4. friction_mu must be > 0", () => {
+    const home = makeHome();
+    try {
+      const data = readJson(home, "clamps.json");
+      (data["clamps"] as Record<string, unknown>[])[0]!["friction_mu"] = 0;
+      writeJson(home, "clamps.json", data);
+      expect(() => loadClamps(home)).toThrow("friction_mu");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("6m5. clamp_contact_type honours explicit type, infers the rest", () => {
+    const home = makeHome();
+    try {
+      const cl = loadClamps(home);
+      const tt = cl.clamps[0]!;
+      expect(tt.type).toBe("top_down");
+      expect(clampContactType(tt)).toBe("top_down");
+      const pin = cl.clamps.find((e) => e.method === "pin")!;
+      expect(clampContactType(pin)).toBe("pin");
+      expect(
+        clampContactType({ method: "t_track_clamp" } as unknown as Parameters<typeof clampContactType>[0]),
+      ).toBe("top_down");
+      expect(
+        clampContactType({
+          method: "t_track_clamp",
+          type: "edge_push",
+        } as unknown as Parameters<typeof clampContactType>[0]),
+      ).toBe("edge_push");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("6j. inventory_mode other than advisory fails", () => {
+    expect(() => validatePreferences({ inventory_mode: "constraining" }, "preferences.json")).toThrow(
+      "advisory",
+    );
+  });
+
+  test("6k. shipped machine.json names post_processor masso-mm", () => {
+    const home = makeHome();
+    try {
+      expect(loadMachine(home).post_processor).toBe("masso-mm");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("6k2. machine.json with post_processor grbl loads", () => {
+    const home = makeHome();
+    try {
+      const data = readJson(home, "machine.json");
+      data["post_processor"] = "grbl";
+      writeJson(home, "machine.json", data);
+      expect(loadMachine(home).post_processor).toBe("grbl");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("6k4. machine.json with a non-string post_processor fails", () => {
+    const home = makeHome();
+    try {
+      const data = readJson(home, "machine.json");
+      data["post_processor"] = 7;
+      writeJson(home, "machine.json", data);
+      expect(() => loadMachine(home)).toThrow("must be one of");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("6k5. machine.json without post_processor still loads", () => {
+    const home = makeHome();
+    try {
+      const data = readJson(home, "machine.json");
+      delete data["post_processor"];
+      writeJson(home, "machine.json", data);
+      expect(() => loadMachine(home)).not.toThrow();
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("6l. KNOWN_POST_PROCESSORS agrees with lib/execution/posts/registry.ts", () => {
+    // Read as text, not imported: lib/model must not import
+    // lib/execution (layers flow upward only). This mirrors the
+    // Python check, which regexed the registry the same way — a post
+    // added to the registry without updating KNOWN_POST_PROCESSORS
+    // fails here, not at post time.
+    const text = readFileSync(join(REPO_ROOT, "lib/execution/posts/registry.ts"), "utf-8");
+    const ids = [...text.matchAll(/^\s*"?([A-Za-z0-9_-]+)"?:\s*(?:MASSO_MM|MASSO_INCH|GRBL|TEMPLATE)\b/gm)].map(
+      (m) => m[1]!,
+    );
+    expect(ids.length).toBeGreaterThan(0);
+    expect(ids).toEqual([...KNOWN_POST_PROCESSORS]);
   });
 });
