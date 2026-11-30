@@ -12,9 +12,9 @@ Layers (4):
 - PROFILE_THRU: profile, start 0.00, cut 15.00, 4 segments
 
 Holes (3):
-- thru D6.00 at (100.40,10.00) Z 0.00..15.00
-- internal D8.00 at (120.40,30.00) Z 4.00..10.00
-- thru D6.00 at (140.40,50.00) Z 0.00..15.00
+- thru D6.00 at (107.70,30.00) Z 0.00..15.00
+- internal D8.00 at (127.70,50.00) Z 4.00..10.00
+- thru D6.00 at (147.70,70.00) Z 0.00..15.00
 
 Pockets (1):
 - floor Z 10.00, total depth 5.00, start 0.00, cut 5.00
@@ -23,4 +23,4 @@ Post-processing plan (0 steps — features the prismatic blank does not have):
 - none — part is fully prismatic
 
 Flags — read before cutting:
-- DRILL FROM SURFACE: dia 8.00 at (120.40,30.00) opens on the Z 10.00 face — POCKET_D5.00 faces it down first (start depth 5.00 mm), then drill 6.00 mm from there
+- DRILL FROM SURFACE: dia 8.00 at (127.70,50.00) opens on the Z 10.00 face — POCKET_D5.00 faces it down first (start depth 5.00 mm), then drill 6.00 mm from there

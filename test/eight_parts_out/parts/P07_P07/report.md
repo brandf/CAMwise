@@ -11,8 +11,8 @@ Layers (3):
 - PROFILE_THRU: profile, start 0.00, cut 12.00, 4 segments
 
 Holes (2):
-- thru D6.00 at (562.40,20.00) Z 0.00..12.00
-- blind_top D12.00 at (562.40,20.00) Z 8.00..12.00
+- thru D6.00 at (506.20,40.00) Z 0.00..12.00
+- blind_top D12.00 at (506.20,40.00) Z 8.00..12.00
 
 Pockets (0):
 
@@ -20,4 +20,4 @@ Post-processing plan (0 steps — features the prismatic blank does not have):
 - none — part is fully prismatic
 
 Flags — read before cutting:
-- COUNTERBORE THRU HOLE: dia 6.00 at (562.40,20.00) under D12.00 counterbore — treated as thru
+- COUNTERBORE THRU HOLE: dia 6.00 at (506.20,40.00) under D12.00 counterbore — treated as thru

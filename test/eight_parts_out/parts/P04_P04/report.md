@@ -10,8 +10,8 @@ Layers (2):
 - PROFILE_THRU: profile, start 0.00, cut 8.00, 6 segments
 
 Holes (2):
-- thru D6.00 at (291.20,10.00) Z 0.00..8.00
-- thru D6.00 at (321.20,10.00) Z 0.00..8.00
+- thru D6.00 at (273.10,30.00) Z 0.00..8.00
+- thru D6.00 at (303.10,30.00) Z 0.00..8.00
 
 Pockets (0):
 

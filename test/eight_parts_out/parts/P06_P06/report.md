@@ -11,8 +11,8 @@ Layers (3):
 - THROUGH_CUT: profile, start 0.00, cut 8.00, 4 segments
 
 Holes (2):
-- thru D4.00 at (442.00,10.00) Z 0.00..8.00
-- thru D4.00 at (502.00,10.00) Z 0.00..8.00
+- thru D4.00 at (398.50,30.00) Z 0.00..8.00
+- thru D4.00 at (458.50,30.00) Z 0.00..8.00
 
 Pockets (0):
 

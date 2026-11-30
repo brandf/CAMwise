@@ -8,10 +8,10 @@
     "thickness": 15
   },
   "stock": {
-    "x_min": 90.4,
-    "y_min": 0.0,
-    "x_max": 150.4,
-    "y_max": 60.0,
+    "x_min": 97.7,
+    "y_min": 20.0,
+    "x_max": 157.7,
+    "y_max": 80.0,
     "z_min": 0.0,
     "z_max": 15.0,
     "thickness": 15.0
@@ -31,12 +31,12 @@
       "segment_count": 2,
       "centres": [
         [
-          100.4,
-          10.0
+          107.7,
+          30.0
         ],
         [
-          140.4,
-          50.0
+          147.7,
+          70.0
         ]
       ],
       "diameter": 6.0,
@@ -70,8 +70,8 @@
       "segment_count": 1,
       "centres": [
         [
-          120.4,
-          30.0
+          127.7,
+          50.0
         ]
       ],
       "diameter": 8.0,
@@ -96,24 +96,24 @@
   ],
   "holes": [
     {
-      "cx": 100.4,
-      "cy": 10.0,
+      "cx": 107.7,
+      "cy": 30.0,
       "dia": 6.0,
       "z0": 0.0,
       "z1": 15.0,
       "kind": "thru"
     },
     {
-      "cx": 120.4,
-      "cy": 30.0,
+      "cx": 127.7,
+      "cy": 50.0,
       "dia": 8.0,
       "z0": 4.0,
       "z1": 10.0,
       "kind": "internal"
     },
     {
-      "cx": 140.4,
-      "cy": 50.0,
+      "cx": 147.7,
+      "cy": 70.0,
       "dia": 6.0,
       "z0": 0.0,
       "z1": 15.0,
@@ -123,6 +123,6 @@
   "pocket_count": 1,
   "post_process": [],
   "flags": [
-    "DRILL FROM SURFACE: dia 8.00 at (120.40,30.00) opens on the Z 10.00 face \u2014 POCKET_D5.00 faces it down first (start depth 5.00 mm), then drill 6.00 mm from there"
+    "DRILL FROM SURFACE: dia 8.00 at (127.70,50.00) opens on the Z 10.00 face \u2014 POCKET_D5.00 faces it down first (start depth 5.00 mm), then drill 6.00 mm from there"
   ]
 }

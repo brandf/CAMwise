@@ -8,10 +8,10 @@
     "thickness": 12
   },
   "stock": {
-    "x_min": 542.4,
-    "y_min": 0.0,
-    "x_max": 582.4,
-    "y_max": 40.0,
+    "x_min": 486.2,
+    "y_min": 20.0,
+    "x_max": 526.2,
+    "y_max": 60.0,
     "z_min": 0.0,
     "z_max": 12.0,
     "thickness": 12.0
@@ -31,8 +31,8 @@
       "segment_count": 1,
       "centres": [
         [
-          562.4,
-          20.0
+          506.2,
+          40.0
         ]
       ],
       "diameter": 12.0,
@@ -50,8 +50,8 @@
       "segment_count": 1,
       "centres": [
         [
-          562.4,
-          20.0
+          506.2,
+          40.0
         ]
       ],
       "diameter": 6.0,
@@ -75,16 +75,16 @@
   ],
   "holes": [
     {
-      "cx": 562.4,
-      "cy": 20.0,
+      "cx": 506.2,
+      "cy": 40.0,
       "dia": 6.0,
       "z0": 0.0,
       "z1": 12.0,
       "kind": "thru"
     },
     {
-      "cx": 562.4,
-      "cy": 20.0,
+      "cx": 506.2,
+      "cy": 40.0,
       "dia": 12.0,
       "z0": 8.0,
       "z1": 12.0,
@@ -94,6 +94,6 @@
   "pocket_count": 0,
   "post_process": [],
   "flags": [
-    "COUNTERBORE THRU HOLE: dia 6.00 at (562.40,20.00) under D12.00 counterbore \u2014 treated as thru"
+    "COUNTERBORE THRU HOLE: dia 6.00 at (506.20,40.00) under D12.00 counterbore \u2014 treated as thru"
   ]
 }
