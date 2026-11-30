@@ -9,7 +9,7 @@ MLDXF_HOME and checks, in order:
      the plan summary (Plan A tools/time, parts, layers) and status.
   2. GET /api/jobs/:id on the v2 CLI job: layout P01 (21.35,21.35) /
      P02 (85.05,21.35), material 160x90x10, clamp margin 15,
-     workholding null, Plan A 3 tools / 12.1 min (B16).
+     workholding null, Plan A 3 tools / 7.6 min (V3.14).
   3. GET /api/jobs/:id on the v1 job: job_version 1, same layout,
      no outputs list — the UI's read-only case.
   4. GET /api/jobs/:id on the synthetic workholding job (a copy of
@@ -18,7 +18,7 @@ MLDXF_HOME and checks, in order:
      V2.9 lands): two clamps at (10,45) and (140,45).
   5. POST /api/jobs/:id/rerun on the v1 job -> 400 rerun_unavailable.
   6. A job created via the UI (multipart POST /api/jobs, auto on)
-     completes with Plan A 3 tools / 12.1 min and the same layout.
+     completes with Plan A 3 tools / 7.6 min and the same layout.
   7. Downloads serve the job's outputs (DXF, manifest.txt,
      report.md, zip — the zip validated with Python's zipfile),
      for the v2 job and the v1 job.
@@ -28,8 +28,8 @@ MLDXF_HOME and checks, in order:
      nondeterministic, V2_SCOPE.md §8 Q4).
   9. V3.2 toolpaths: POST /api/jobs/:id/toolpaths on the v1 job
      refuses with toolpaths_unavailable; on the v2 CLI job it
-     returns 202, completes async, and the job is v3 with 16 ops /
-     280 moves (the --auto reference counts), manifest.txt and the
+     returns 202, completes async, and the job is v3 with 14 ops /
+     217 moves (the --auto reference counts), manifest.txt and the
      DXF unchanged, manifest.json byte-identical to job.json, GET
      .../validate agreeing, the list summary carrying the
      toolpaths; re-generating is idempotent and a rerun of the v3
@@ -41,17 +41,9 @@ MLDXF_HOME and checks, in order:
      bytes matching the recorded sha; `mldxf sim --verify` passes
      and writes the `sim` section (V3.4).
  10. V3.14 cut-time feedback: the toolpaths section carries the
-     motion time (266.6 s on the reference container — the Nov 27,
-     2026 B17 fix, island-safe pocket entries, raised it from
-     214.5 s to 223.3 s: the island contours are re-entered from
-     clearance with a ramp, and clipped runs flatten backward; the
-     Nov 27, 2026 tie-break fix, deterministic epsilon tie-break
-     in farthestPoint, cut it to 222.4 s: the P01/P02 circular
-     profiles' entry moved to the loop start, 0°, dropping 8 arc
-     moves; the Nov 27, 2026 B16 fix, bottom-align restore +
-     per-part facing (two facing layers, raster-cleared, run
-     first), raised it to 266.6 s: the facing entries and the
-     forced tool changes) plus
+     motion time (214.5 s on the reference container — the Nov 27,
+     2026 B1 fix, top-aligned profiles, cut it from 218.8 s: the
+     tool no longer plunges to bottom-aligned short parts) plus
      per-tool/per-operation breakdowns, and a rerun of the v3 job
      keeps it; `bun ts/cuttime.ts` recomputation agrees with the
      recorded motion; `mldxf job` and report.md show the plan
@@ -123,7 +115,7 @@ import uuid
 import zipfile
 from pathlib import Path
 
-REPO = Path("/home/hatch/workspace/multi_layer_dxf")
+REPO = Path(__file__).resolve().parents[1]
 VENV_PY = str(REPO / ".venv" / "bin" / "python")
 BUN = "/opt/hatch-image/bin/bun"
 HOME = Path("/home/hatch/workspace/v28-verify-home")
@@ -298,13 +290,13 @@ def main():
               cli_entry.get("job_version") == 2 and cli_entry.get("status") == "complete",
               str(cli_entry))
         plan = (cli_entry.get("summary") or {}).get("plan") or {}
-        check("v2 list summary: Plan A 3 tools, 4 changes, 12.1 min",
+        check("v2 list summary: Plan A 3 tools, 2 changes, 7.6 min",
               plan.get("id") == "A" and len(plan.get("tools") or []) == 3
-              and plan.get("tool_changes") == 4 and plan.get("minutes") == 12.1,
+              and plan.get("tool_changes") == 2 and plan.get("minutes") == 7.6,
               str(plan))
-        check("v2 list summary: 2 parts, 10 layers",
+        check("v2 list summary: 2 parts, 8 layers",
               (cli_entry.get("summary") or {}).get("parts") == 2
-              and (cli_entry.get("summary") or {}).get("layers") == 10,
+              and (cli_entry.get("summary") or {}).get("layers") == 8,
               str(cli_entry.get("summary")))
         v1_entry = by_id.get(V1_JOB_ID, {})
         check("v1 list entry: job_version 1, status complete",
@@ -335,8 +327,8 @@ def main():
               f"material={job.get('material')} margin={job.get('clamp_margin_mm')} "
               f"wh={job.get('workholding')}")
         plans = (job.get("tool_plan") or {}).get("plans") or []
-        check("v2 Plan A: 3 tools, 723.1 s (12.1 min)",
-              plans and plans[0].get("total_seconds") == 723.1
+        check("v2 Plan A: 3 tools, 455.6 s (7.6 min)",
+              plans and plans[0].get("total_seconds") == 455.6
               and len(plans[0].get("tools") or []) == 3, str(plans[:1]))
         check("v2 outputs list the DXF, manifest.txt and report.md",
               {"real_container.dxf", "manifest.txt", "report.md"}
@@ -740,8 +732,8 @@ print(json.dumps(result))
             status, body = get_json(f"/api/jobs/{ui_id}")
             ui_job = body.get("job") or {}
             ui_plans = (ui_job.get("tool_plan") or {}).get("plans") or []
-            check("UI job Plan A: 3 tools, 723.1 s (12.1 min)",
-                  ui_plans and ui_plans[0].get("total_seconds") == 723.1
+            check("UI job Plan A: 3 tools, 455.6 s (7.6 min)",
+                  ui_plans and ui_plans[0].get("total_seconds") == 455.6
                   and len(ui_plans[0].get("tools") or []) == 3, str(ui_plans[:1]))
             check("UI job layout matches the CLI job layout",
                   ui_job.get("layout") == layout, str(ui_job.get("layout")))
@@ -792,7 +784,7 @@ print(json.dumps(result))
                   job2.get("created_at") and job2.get("created_at") != created_before,
                   f"before={created_before} after={job2.get('created_at')}")
             plans2 = (job2.get("tool_plan") or {}).get("plans") or []
-            check("rerun plan totals identical (723.1 s, 3 tools)",
+            check("rerun plan totals identical (455.6 s, 3 tools)",
                   plans2 and plans2[0].get("total_seconds")
                   == (plan_before[0].get("total_seconds") if plan_before else None)
                   and len(plans2[0].get("tools") or []) == 3, str(plans2[:1]))
@@ -804,8 +796,8 @@ print(json.dumps(result))
 
         # ---- 9. V3.2 toolpaths ------------------------------------------
         # The CLI job is the --auto reference (test/real_container.step
-        # --auto --material 160x90x10): 16 operations / 280 moves
-        # (76 rapid, 138 feed, 66 arc), 0 skipped loops.
+        # --auto --material 160x90x10): 14 operations / 217 moves
+        # (66 rapid, 78 feed, 73 arc), 0 skipped loops.
         status, body = get_json(f"/api/jobs/{CLI_JOB_ID}")
         job = body.get("job") or {}
         check("v2 job carries no toolpaths before generation",
@@ -842,16 +834,16 @@ print(json.dumps(result))
         job = body.get("job") or {}
         tp = job.get("toolpaths") or {}
         stats = tp.get("stats") or {}
-        check("toolpaths: job is v3, 16 ops / 280 moves (76 rapid, 138 feed, 66 arc)",
+        check("toolpaths: job is v3, 14 ops / 217 moves (66 rapid, 78 feed, 73 arc)",
               job.get("job_version") == 3
-              and stats.get("operations") == 16 and stats.get("moves") == 280
-              and stats.get("rapid") == 76 and stats.get("feed") == 138
-              and stats.get("arc") == 66,
+              and stats.get("operations") == 14 and stats.get("moves") == 217
+              and stats.get("rapid") == 66 and stats.get("feed") == 78
+              and stats.get("arc") == 73,
               f"version={job.get('job_version')} stats={stats}")
         check("toolpaths: no loops skipped on the reference container",
               tp.get("skipped") == [], f"skipped={tp.get('skipped')}")
-        check("toolpaths: per-operation moves sum to 280",
-              sum(len(o.get("moves") or []) for o in tp.get("operations") or []) == 280,
+        check("toolpaths: per-operation moves sum to 217",
+              sum(len(o.get("moves") or []) for o in tp.get("operations") or []) == 217,
               str([len(o.get("moves") or []) for o in tp.get("operations") or []]))
         check("toolpaths: manifest.txt unchanged (gadget contract frozen)",
               (cli_dir / "manifest.txt").read_bytes() == manifest_before)
@@ -868,8 +860,8 @@ print(json.dumps(result))
         status, body = get_json("/api/jobs")
         entry = next((j for j in body.get("jobs", []) if j["id"] == CLI_JOB_ID), None)
         tps = (entry.get("summary") or {}).get("toolpaths") or {}
-        check("list summary carries toolpaths (16 ops, 280 moves, no skips)",
-              tps.get("operations") == 16 and tps.get("moves") == 280
+        check("list summary carries toolpaths (14 ops, 217 moves, no skips)",
+              tps.get("operations") == 14 and tps.get("moves") == 217
               and tps.get("skipped") == [], str(tps)[:300])
         # Re-generating toolpaths on a v3 job is idempotent.
         tp_bytes = json.dumps(tp, indent=2, sort_keys=True)
@@ -902,12 +894,12 @@ print(json.dumps(result))
             [VENV_PY, str(REPO / "mldxf.py"), "job", str(cli_dir)],
             capture_output=True, text=True, env=env, timeout=60)
         check("mldxf job shows the toolpaths summary",
-              "toolpaths (v3, plan A, clearance 15 mm): 16 operations, 280 moves" in r.stdout
+              "toolpaths (v3, plan A, clearance 15 mm): 14 operations, 217 moves" in r.stdout
               and "no loops skipped" in r.stdout,
               r.stdout[:400])
         # ---- 9a. V3.14 cut-time feedback -------------------------------
         # The toolpaths section carries the motion time measured from
-        # the toolpaths (266.6 s on this reference container — the
+        # the toolpaths (214.5 s on this reference container — the
         # Nov 25-26, 2026 layout change moved the parts +1.35 mm,
         # lengthening the rapid traverses, and the Nov 26, 2026
         # V3.14 follow-up (plan-order emission) added +0.4 s; the
@@ -916,37 +908,24 @@ print(json.dumps(result))
         # (top-aligned profiles: the stock top is the 10 mm board,
         # not the 9.5 mm tallest part, so the tool no longer plunges
         # from clearance down to bottom-aligned short parts) cut it
-        # to 214.5 s; the Nov 27, 2026 B17 fix (island-safe pocket
-        # entries: island contours are re-entered from clearance
-        # with a ramp instead of a feed at depth, and clipped runs
-        # flatten backward so the flat never jumps back across an
-        # island) raised it to 223.3 s (+3 moves: the contour
-        # entry's retract rapid + rapid + feed); the Nov 27, 2026
-        # tie-break fix (deterministic epsilon tie-break in
-        # farthestPoint: the P01/P02 circular profiles' entry moved
-        # to the loop start, 0°, dropping 8 arc moves) cut it to
-        # 222.4 s; the Nov 27, 2026 B16 fix (bottom-align restore
-        # + per-part facing: two facing layers, raster-cleared,
-        # run first) raised it to 266.6 s (+68 moves: the facing
-        # entries and the forced tool changes); acceptance §6.1
-        # records the frozen 221.7 s and is untouched as history),
-        # and a rerun of the v3 job keeps it.
-        check("toolpaths: motion_time_s present (266.6 s)",
-              abs((tp.get("motion_time_s") or -1) - 266.6) < 0.15,
+        # to 214.5 s; acceptance §6.1 records the frozen 221.7 s and
+        # is untouched as history), and a rerun of the v3 job keeps it.
+        check("toolpaths: motion_time_s present (214.5 s)",
+              abs((tp.get("motion_time_s") or -1) - 214.5) < 0.15,
               f"motion_time_s={tp.get('motion_time_s')}")
         mbt = tp.get("motion_by_tool") or {}
         mbo = tp.get("motion_by_operation") or {}
         check("toolpaths: motion breakdowns present and sum to the total",
-              abs(sum(mbt.values()) - 266.6) < 0.3
-              and abs(sum(mbo.values()) - 266.6) < 0.3,
+              abs(sum(mbt.values()) - 214.5) < 0.3
+              and abs(sum(mbo.values()) - 214.5) < 0.3,
               f"by_tool={mbt} by_operation={mbo}")
         tp3 = job3.get("toolpaths") or {}
-        check("toolpaths: rerun kept the motion time (266.6 s)",
-              abs((tp3.get("motion_time_s") or -1) - 266.6) < 0.15,
+        check("toolpaths: rerun kept the motion time (214.5 s)",
+              abs((tp3.get("motion_time_s") or -1) - 214.5) < 0.15,
               f"motion_time_s={tp3.get('motion_time_s')}")
         # `mldxf job` shows the plan estimate next to the motion time.
         check("mldxf job shows motion time and plan estimate side by side",
-              "motion time (measured from the toolpaths): 266.6 s" in r.stdout
+              "motion time (measured from the toolpaths): 214.5 s" in r.stdout
               and "plan estimate (Plan A):" in r.stdout
               and "motion time is the toolpath clock, not a machine measurement" in r.stdout,
               r.stdout[:600])
@@ -954,7 +933,7 @@ print(json.dumps(result))
         report = (cli_dir / "report.md").read_text()
         check("report.md carries the Toolpaths (V3.14) section with motion",
               "## Toolpaths (V3.14)" in report
-              and "motion time (measured from the toolpaths): 266.6 s" in report
+              and "motion time (measured from the toolpaths): 214.5 s" in report
               and report.count("## Toolpaths (V3.14)") == 1,
               report[report.find("## Toolpaths"):report.find("## Toolpaths") + 400])
         # cuttime recomputation agrees with the recorded motion.
@@ -962,9 +941,9 @@ print(json.dumps(result))
             [BUN, str(REPO / "ts" / "cuttime.ts"), str(cli_dir), "--json"],
             capture_output=True, text=True, cwd=REPO, timeout=60)
         cut = json.loads(r.stdout) if r.stdout.strip() else {}
-        check("cuttime recomputation equals the recorded motion (266.6 s)",
+        check("cuttime recomputation equals the recorded motion (214.5 s)",
               r.returncode == 0 and cut.get("ok") is True
-              and abs(cut.get("motion_time_s", -1) - 266.6) < 0.15,
+              and abs(cut.get("motion_time_s", -1) - 214.5) < 0.15,
               r.stdout[:300])
         # A pre-V3.14 v3 job (toolpaths without motion) gains motion
         # on rerun, and the report section appears exactly once.
@@ -984,8 +963,8 @@ print(json.dumps(result))
         check("rerun on a pre-V3.14 v3 job -> 0 ok", r.returncode == 0,
               (r.stdout + r.stderr)[-800:])
         pre_job2 = json.loads((pre_dir / "job.json").read_text())
-        check("pre-V3.14 rerun gains motion_time_s (266.6 s)",
-              abs(((pre_job2.get("toolpaths") or {}).get("motion_time_s") or -1) - 266.6) < 0.15,
+        check("pre-V3.14 rerun gains motion_time_s (214.5 s)",
+              abs(((pre_job2.get("toolpaths") or {}).get("motion_time_s") or -1) - 214.5) < 0.15,
               str((pre_job2.get("toolpaths") or {}).get("motion_time_s")))
         pre_report = (pre_dir / "report.md").read_text()
         check("pre-V3.14 rerun report has exactly one Toolpaths section",
@@ -999,12 +978,12 @@ print(json.dumps(result))
         # V3.5: checkpoints is the delta-log index (was null in
         # V3.4) — the file, format, move count, and chunk/byte
         # totals must agree with the job and the file on disk.
-        # This is the --auto --material 160x90x10 CLI job (16 ops /
-        # 280 moves). Its sim stock is the geometry bounds
+        # This is the --auto --material 160x90x10 CLI job (14 ops /
+        # 217 moves). Its sim stock is the geometry bounds
         # (131.05x67.35), NOT the full 160x90 sheet the --auto-only
         # reference job sims against — same moves, same chunk
         # boundaries, but fewer grid columns, so fewer bytes
-        # (48772640, not the reference job's 39528444). The Nov 26,
+        # (26830992, not the reference job's 39528444). The Nov 26,
         # 2026 V3.14 follow-up (plan-order emission) moved the bytes
         # from 34984980 and the time from 222.342 s. The Nov 26,
         # 2026 V3.14 leftovers (peck-drill rapid-down + arc/seg
@@ -1015,46 +994,21 @@ print(json.dumps(result))
         # tool no longer plunges to bottom-aligned short parts)
         # moved them again: 217 moves (unchanged), 7 chunks (was 8),
         # the delta log is 24015868 bytes, and the cut time is
-        # 214.473 s. The Nov 27, 2026 B17 fix (island-safe pocket
-        # entries) moved them again: 220 moves (was 217), 8 chunks
-        # (was 7), the delta log is 31671360 bytes, and the cut
-        # time is 223.262 s. The Nov 27, 2026 tie-break fix
-        # (deterministic epsilon tie-break in farthestPoint: the
-        # P01/P02 circular profiles' entry moved to the loop start,
-        # 0°, dropping 8 arc moves) moved them again: 212 moves
-        # (was 220), 8 chunks (unchanged), the delta log is
-        # 29386944 bytes, and the cut time is 222.393 s. The Nov 27,
-        # 2026 B16 fix (bottom-align restore + per-part facing:
-        # two facing layers, raster-cleared, run first) moved them
-        # again: 280 moves (was 212), 9 chunks (was 8), the delta
-        # log is 48772640 bytes, and the cut time is 266.568 s.
-        # B17 verified-gate: the sim section stamps the fingerprint
-        # of the toolpaths it verified (sha256 of the canonical
-        # toolpaths minus the derived motion fields — the same
-        # identity mldxf.py computes). Recompute it here from the
-        # returned job and require an exact match.
-        tp = (sim_body.get("job") or {}).get("toolpaths") or {}
-        tp_id = {k: v for k, v in tp.items()
-                 if k not in ("motion_time_s", "motion_by_tool",
-                              "motion_by_operation")}
-        tp_fp = hashlib.sha256(
-            (json.dumps(tp_id, indent=2, sort_keys=True) + "\n")
-            .encode("utf-8")).hexdigest()
+        # 214.473 s.
         cps = sim.get("checkpoints") or {}
         check("mldxf sim --verify passes and writes the sim section",
               r.returncode == 0 and sim_body.get("ok") is True
               and sim.get("pitch_mm") == 0.05
               and sim.get("pitch_coarse") is False
-              and sim.get("toolpaths_sha256") == tp_fp
               and isinstance(cps, dict)
               and cps.get("file") == "sim/delta.bin"
               and cps.get("format") == 1
-              and cps.get("moves") == 280
-              and cps.get("chunks") == 9
-              and cps.get("bytes") == 48772640
+              and cps.get("moves") == 217
+              and cps.get("chunks") == 7
+              and cps.get("bytes") == 24015868
               and cps.get("checkpoints") == [
                   {"chunk": -1, "move": 0, "time_s": 0},
-                  {"chunk": 8, "move": 280, "time_s": 266.5682276638312},
+                  {"chunk": 6, "move": 217, "time_s": 214.47326862226566},
               ],
               r.stdout[:300])
         check("sim writes the delta log the index points at",
@@ -1081,7 +1035,6 @@ print(json.dumps(result))
         check("mldxf gcode posts Masso-mm, verified, entry recorded",
               r.returncode == 0 and gc_body.get("ok") is True
               and gc_mm is not None and gc_mm.get("verified") is True
-              and "verified_reason" not in gc_mm
               and gc_mm.get("file") == f"gcode/{CLI_JOB_ID}-masso-mm.nc"
               and (gc_body.get("roundtrip") or {}).get("verified") is True
               and (gc_body.get("roundtrip") or {}).get("mismatched") == 0,
@@ -1138,9 +1091,9 @@ print(json.dumps(result))
 
         # V3.3 geometry: GET /api/jobs/:id/geometry on the v3 job.
         status, geo = get_json(f"/api/jobs/{CLI_JOB_ID}/geometry")
-        check("GET geometry on v3 job -> 200, 10 layers",
+        check("GET geometry on v3 job -> 200, 8 layers",
               status == 200 and geo.get("ok") is True
-              and len(geo.get("layers") or []) == 10,
+              and len(geo.get("layers") or []) == 8,
               f"status={status} {str(geo)[:200]}")
         by_name = {l["layer"]: l for l in geo.get("layers") or []}
         check("geometry: pocket D1.50 Z 9.5 -> 8.0, 3 loops",
@@ -1158,13 +1111,10 @@ print(json.dumps(result))
               and by_name.get("P02_P02__PROFILE_THRU", {}).get("z_bottom_mm") == 0,
               str({k: by_name.get(k, {}).get("z_bottom_mm")
                    for k in ("P01_P01__PROFILE_THRU", "P02_P02__PROFILE_THRU")}))
-        # B16: z_max is the stock top (10), not the tallest part
-        # (9.5) — the facing layers span the stock top down to
-        # each part top, so the bounds reach the board top.
-        check("geometry: bounds x 21.35-131.05, y 21.35-67.35, z 0-10",
+        check("geometry: bounds x 21.35-131.05, y 21.35-67.35, z 0-9.5",
               geo.get("bounds") == {"x_min": 21.35, "x_max": 131.05,
                                     "y_min": 21.35, "y_max": 67.35,
-                                    "z_min": 0, "z_max": 10},
+                                    "z_min": 0, "z_max": 9.5},
               str(geo.get("bounds")))
         check("geometry: every loop's points are finite [x, y] pairs",
               all(isinstance(l.get("loops"), list)

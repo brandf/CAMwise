@@ -57,7 +57,12 @@
           50.0
         ]
       ],
-      "diameter": 5.0
+      "diameter": 5.0,
+      "est": {
+        "hole_count": 8,
+        "hole_dia_mm": 5.0,
+        "depth_mm": 12.0
+      }
     },
     {
       "layer": "POCKET_D6.00",
@@ -66,14 +71,23 @@
       "cut_depth": 6.0,
       "segment_count": 1,
       "floor_z": 6.0,
-      "depth_total": 6.0
+      "depth_total": 6.0,
+      "est": {
+        "area_mm2": 2700.0,
+        "min_width_mm": 60.0,
+        "depth_mm": 6.0
+      }
     },
     {
       "layer": "PROFILE_THRU",
       "operation": "profile",
       "start_depth": 0.0,
       "cut_depth": 12.0,
-      "segment_count": 1
+      "segment_count": 1,
+      "est": {
+        "perimeter_mm": 314.159,
+        "depth_mm": 12.0
+      }
     }
   ],
   "holes": [
@@ -143,5 +157,6 @@
     }
   ],
   "pocket_count": 1,
+  "post_process": [],
   "flags": []
 }

@@ -35,8 +35,8 @@
   if (!jobId) { check('job param present', false, 'no ?job='); finish(); return; }
   fetch('/api/jobs/' + encodeURIComponent(jobId)).then(function (r) { return r.json(); }).then(function (body) {
     var job = body.job;
-    check('job loads with toolpaths (280 moves)',
-      !!job && !!job.toolpaths && job.toolpaths.stats.moves === 280,
+    check('job loads with toolpaths (217 moves)',
+      !!job && !!job.toolpaths && job.toolpaths.stats.moves === 217,
       'moves=' + (job && job.toolpaths && job.toolpaths.stats.moves));
     check('bundle loaded', !!window.MldxfView3d, '');
     if (!job || !job.toolpaths || !window.MldxfView3d) { finish(); return; }
@@ -64,10 +64,10 @@
       var timer = setInterval(function () {
         waitedMs += 250;
         var info = api.sceneInfo();
-        if ((info.layerObjects === 10 && info.layers === 10) || waitedMs >= 10000) {
+        if ((info.layerObjects === 8 && info.layers === 8) || waitedMs >= 10000) {
           clearInterval(timer);
-          check('layer planes: 10 layers, 10 plane objects',
-            info.layerObjects === 10 && info.layers === 10,
+          check('layer planes: 8 layers, 8 plane objects',
+            info.layerObjects === 8 && info.layers === 8,
             JSON.stringify(info));
           check('scene has the path objects (box, grid, rapids, feeds, progress, tool)',
             info.sceneObjects >= 15, 'sceneObjects=' + info.sceneObjects);
@@ -77,7 +77,7 @@
               scrub.value = '100';
               scrub.dispatchEvent(new Event('input', { bubbles: true }));
               var tl = mount.querySelector('[data-role="view3d-timeline"]').textContent;
-              return api.playback.state.index === 100 && tl.indexOf('Move 101/280') !== -1;
+              return api.playback.state.index === 100 && tl.indexOf('Move 101/217') !== -1;
             })(), 'index=' + api.playback.state.index);
           check('layer toggle flips the plane state',
             (function () {
@@ -154,10 +154,9 @@
             (function () {
               var tl = mount.querySelector('[data-role="view3d-timeline"]').textContent;
               return tl.indexOf('cutting time') !== -1 &&
-                tl.indexOf('plan total 12:03.1 incl. 4 tool changes') !== -1;
-              // 12:03.1 = 723.1 s, the Nov 27, 2026 B16 Plan A
-              // total (was 7:35.6 = 455.6 s, the Nov 26, 2026
-              // V3.14 leftovers Plan A total).
+                tl.indexOf('plan total 7:35.6 incl. 2 tool changes') !== -1;
+              // 7:35.6 = 455.6 s, the Nov 26, 2026 V3.14 leftovers
+              // Plan A total (was 7:44.9 = 464.9 s).
             })(), (mount.querySelector('[data-role="view3d-timeline"]') || {}).textContent);
           // Origin marker (Nov 25, 2026 — homing): the crosshair
           // sits at machine zero (0, 0), and the camera fit
@@ -228,7 +227,7 @@
           // V3.4 sim: click Simulate, wait for the stock mesh AND
           // the background CPU seek build (the GPU headline sim
           // finishes first at ~27 s; "seek ready" lands only once
-          // the background build of all 280 moves completes, so
+          // the background build of all 217 moves completes, so
           // the bound is 120 s, not 30 s), and check the layer
           // toggles still work with it shown.
           (function () {
@@ -264,32 +263,13 @@
                   })(), 'no layer toggle found');
                 // V3.5 seek: scrubbing seeks the STOCK, not just the
                 // tool — the shown stock at move 0 is uncut (min
-                // height = stock top 10), at move 280 it is the
-                // final stock (min height 0 — the Nov 27, 2026 B16
+                // height = stock top 10), at move 217 it is the
+                // final stock (min height 0.5 — the Nov 27, 2026 B1
                 // fix: profiles cut the full part height from the
-                // part top down to the stock bottom, so the board
-                // below the part is gone; the Nov 27, 2026 B1 fix
-                // had left a 0.5 mm skin there, min height 0.5.
-                // The Nov 27, 2026 B17 fix moved the last move
-                // from 217 to 220 — the island-safe contour entry
-                // adds a retract rapid + rapid + feed, which
-                // remove no material, so the stock is already
-                // final by move 217 — that was the 220-move tree;
-                // the Nov 27, 2026 tie-break fix moved the last
-                // move from 220 to 212 (the P01/P02 circular
-                // profiles' entry moved to the loop start,
-                // dropping 8 arc moves that segment the same cut
-                // path; the stock is already final well before the
-                // last move — min height 0.5 already at move 190,
-                // verified by `mldxf sim --seek`); the Nov 27,
-                // 2026 B16 fix moved the last move from 212 to
-                // 280 (two facing entries, raster-cleared, run
-                // first) and the final min height from 0.5 to 0
-                // (the profile now cuts through to the stock
-                // bottom — verified by `mldxf sim --seek --move
-                // 280`: min_height_mm 0), and at move 100 it is
-                // between (min height 3, verified the same way).
-                // The headline sim ran on the GPU backend (WebGPU
+                // stock top and stop at the part bottom, so the
+                // 0.5 mm of board below the 9.5 mm Bottom part is
+                // never cut), and at move 100 it is between. The
+                // headline sim ran on the GPU backend (WebGPU
                 // enabled); the seek data behind these checks is
                 // the background CPU build.
                 (function () {
@@ -307,16 +287,16 @@
                   check('seek to move 100 shows partially cut stock',
                     i100.stockMove === 100 && i100.stockMinHeight > 0 && i100.stockMinHeight < 10,
                     JSON.stringify({ stockMove: i100.stockMove, stockMinHeight: i100.stockMinHeight }));
-                  var i280 = scrubTo(280);
-                  check('seek to move 280 shows the final stock (min height 0)',
-                    i280.stockMove === 280 && i280.stockMinHeight === 0,
-                    JSON.stringify({ stockMove: i280.stockMove, stockMinHeight: i280.stockMinHeight }));
+                  var i217 = scrubTo(217);
+                  check('seek to move 217 shows the final stock (min height 0.5)',
+                    i217.stockMove === 217 && i217.stockMinHeight === 0.5,
+                    JSON.stringify({ stockMove: i217.stockMove, stockMinHeight: i217.stockMinHeight }));
                   check('sim backend is labelled GPU (WebGPU enabled in this browser)',
-                    i280.backend === 'gpu',
-                    JSON.stringify({ backend: i280.backend }));
+                    i217.backend === 'gpu',
+                    JSON.stringify({ backend: i217.backend }));
                   check('seek is ready and the sim records its chunks',
-                    i280.seekReady === true && !!i280.sim && i280.sim.chunks > 0,
-                    JSON.stringify(i280.sim));
+                    i217.seekReady === true && !!i217.sim && i217.sim.chunks > 0,
+                    JSON.stringify(i217.sim));
                 })();
                 // V3.5 GPU fallback: navigator.gpu present but no
                 // adapter (requestAdapter() -> null) must fall back
@@ -373,10 +353,10 @@
                       check('GPU fallback: seeked final stock is still the final stock',
                         (function () {
                           var scrub = mount.querySelector('[data-role="view3d-scrub"]');
-                          scrub.value = "280";
+                          scrub.value = "217";
                           scrub.dispatchEvent(new Event('input', { bubbles: true }));
                           var i = api.sceneInfo();
-                          return i.stockMove === 280 && i.stockMinHeight === 0;
+                          return i.stockMove === 217 && i.stockMinHeight === 0.5;
                         })(), '');
                       finish();
                     }

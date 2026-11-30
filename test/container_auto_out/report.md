@@ -1,7 +1,9 @@
 # container — multi-part VCarve report
 
-- P01_P01: stock 100.0 x 100.0 x 12.0 mm, flip_x=False rot_z=0.0, layers 3 [auto: axis Z 100%, openings +2827 vs -0 mm2, flip=False, ambiguous=False]
-- P02_P02: stock 100.0 x 100.0 x 10.0 mm, flip_x=False rot_z=0.0, layers 2 [auto: axis Z 100%, openings +0 vs -2827 mm2, flip=True, ambiguous=False]
+Material: none given — suggested 280 x 140 x 12 mm (packed layout + 20 mm clamp margin, rounded up to 10 mm).
+Spacing (BRA-16 tool rule, BRA-20 plan-aware): gaps are max(10.0 mm, D_A + D_B + 5.0 mm web); profile tools from plan A: P01_P01 12.70 mm, P02_P02 12.70 mm. verified against plan A (profile tools P01_P01 12.70 mm, P02_P02 12.70 mm).
+- P01_P01: stock 100.0 x 100.0 x 12.0 mm, flip_x=False rot_z=0.0, layers 3, at (20.0, 20.0) [search: best +Z (+Z 4.1; -Z 33.4; +X 110.0; -X 110.0; +Y 110.0; -Y 110.0)]
+- P02_P02: stock 100.0 x 100.0 x 10.0 mm, flip_x=False rot_z=0.0, layers 2, at (150.4, 20.0) [search: best -Z (-Z 1.3; +Z 30.8; +X 70.0; -X 70.0; +Y 70.0; -Y 70.0)]
 
 Tool plan (recommendations from standard sizes — review against your VCarve library):
 Tool plan A (chosen, fastest estimate): 2 tool(s), 1 manual change(s), est 5.4 min total (cutting 3.4 + changes 2.0). Times are estimates, not promises.

@@ -2,6 +2,8 @@
 
 Stock: 100.00 x 100.00 x 10.00 mm, Z 0.00..10.00
 
+Material: none given — suggested 100 x 100 x 10 mm (footprint rounded up to 10 mm).
+
 Layers (2):
 
 - THROUGH_CUT: profile, start 0.00, cut 10.00, 1 segments

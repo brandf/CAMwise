@@ -1,0 +1,221 @@
+// ui-types.ts — shared types for the TypeScript-converted public UI
+// (V4.10 slice D).
+//
+// Type-only: this file is never served to the browser. Every public
+// file imports it with `import type`, which the Bun transpiler
+// strips, so the runtime shape of the IIFE-wrapped UI files is
+// unchanged. The lib types are the canonical model; the Ui* types
+// below are the WIRE shapes the server API actually returns and
+// accepts, which differ from the lib model in the places noted —
+// do not "fix" the wire names to match the lib (the API validator
+// refuses unknown keys, and the UI would break at runtime).
+
+import type {
+  BalanceVerdict,
+  ClampContactType,
+  Job,
+  JobLayer,
+  LayoutPlacement,
+  Machine,
+  MachineSlot,
+  OrientationPenalties,
+  Plan,
+  PlanLayer,
+  PlanTool,
+  PlacedClamp,
+  PivotBalance,
+  SuggestedMaterial,
+  ToolpathSet,
+  ToolplanConfig,
+  TTrack,
+  Workholding,
+  WorkholdingBalance,
+  WorstCut,
+  ZZero,
+} from "../../lib/model/index.ts";
+import type { ToolEntry, ToolFeeds, ToolsFile } from "../../lib/model/index.ts";
+
+export type {
+  BalanceVerdict,
+  ClampContactType,
+  Job,
+  JobLayer,
+  LayoutPlacement,
+  Machine,
+  MachineSlot,
+  OrientationPenalties,
+  Plan,
+  PlanLayer,
+  PlanTool,
+  PlacedClamp,
+  PivotBalance,
+  SuggestedMaterial,
+  ToolEntry,
+  ToolFeeds,
+  ToolpathSet,
+  ToolsFile,
+  ToolplanConfig,
+  TTrack,
+  Workholding,
+  WorkholdingBalance,
+  WorstCut,
+  ZZero,
+};
+
+/** One registered tab in the app shell. */
+export interface Tab {
+  id: string;
+  label: string;
+  render: (el: HTMLElement, opts?: { jobId?: string }) => void;
+  openJob?: (jobId: string) => void;
+}
+
+/** The app shell surface the public tabs use (window.App). */
+export interface AppShell {
+  tabs: Tab[];
+  registerTab: (tab: Tab) => void;
+  showTab: (id: string) => void;
+  currentTab: () => string | null;
+  isCurrentTab: (id: string) => boolean;
+}
+
+/** The Job Prep tab object (window.MldxfJobPrep). openJob takes
+ * the same LoadOptions loadJob takes (silent / subTab /
+ * scrollTo) — the Jobs tab opens a job straight at its
+ * downloads section with it. */
+export interface JobPrepTab extends Tab {
+  id: "job-prep";
+  render: (el: HTMLElement, opts?: { jobId?: string }) => void;
+  openJob: (jobId: string, opts?: { silent?: boolean; subTab?: string; scrollTo?: string }) => void;
+}
+
+/** The Jobs tab object (window.MldxfJobs). */
+export interface JobsTab extends Tab {
+  id: "jobs";
+  render: (el: HTMLElement) => void;
+  openJob: (jobId: string) => void;
+  buildLayoutPreview: (job: Job) => HTMLElement;
+}
+
+/** The 3D viewer bundle (window.MldxfView3d). Slice E owns its
+ * entry; the shape here is the mount surface job-prep calls. */
+export interface View3dMountOptions {
+  jobId: string;
+  job: unknown;
+  geometryUrl: string;
+}
+export interface View3dBundle {
+  mount: (host: HTMLElement, opts: View3dMountOptions) => void;
+}
+
+declare global {
+  interface Window {
+    App: AppShell;
+    MldxfJobPrep: JobPrepTab;
+    MldxfJobs: JobsTab;
+    MldxfView3d?: View3dBundle;
+  }
+}
+
+/**
+ * The home's machine.json as the API returns it. The wire allows
+ * post_processor null ("no post selected"); the lib Machine type
+ * requires a string — do not narrow the wire to the lib here.
+ */
+export interface UiMachine extends Omit<Machine, "post_processor"> {
+  post_processor: string | null;
+}
+
+/**
+ * One entry in the home's clamps.json library, as the API returns
+ * and accepts it. TWO wire/lib mismatches, both deliberate:
+ * - the wire field is `hold_force_n`; the lib ClampEntry type
+ *   calls it `hold_down_force_n`. The API validator's key list
+ *   (config-validate.ts CLAMP_KEYS) is `hold_force_n`; renaming
+ *   the wire field would make saves fail validation.
+ * - the wire allows method "vise"; the lib ClampMethod union
+ *   omits it.
+ */
+export interface UiClampEntry {
+  id: string;
+  method: "t_track_clamp" | "tape" | "glue" | "screw" | "pin" | "vise";
+  type?: ClampContactType;
+  count: number;
+  footprint_mm: [number, number];
+  keep_out_mm: number;
+  t_track: boolean;
+  hold_force_n?: number;
+  lateral_capacity_n?: number | null;
+  friction_mu?: number | null;
+  notes?: string;
+}
+
+export interface UiClampsFile {
+  version: number;
+  clamps: UiClampEntry[];
+}
+
+/**
+ * The home's preferences.json as the API returns it. This is the
+ * full file (RunConfig-shaped plus the preferences-only keys
+ * units / inventory_mode / material); the lib Preferences type is
+ * the validated subset only. `only` is a list on the wire (the
+ * lib RunConfig types it as a string for the --config file).
+ */
+export interface UiPreferences {
+  units?: "mm";
+  inventory_mode?: "advisory";
+  clamp_margin_mm?: number;
+  web_min_mm?: number;
+  min_tool_mm?: number;
+  max_drill_mm?: number;
+  pin_diameter_mm?: number;
+  pin_clearance_mm?: number;
+  tol_mm?: number;
+  orientation_tie_minutes?: number;
+  two_sided?: boolean;
+  material?: string | null;
+  only?: string[] | null;
+  stock_size_mm?: [number, number, number] | null;
+  orientation_penalties?: Partial<OrientationPenalties>;
+  toolplan?: Partial<ToolplanConfig>;
+  post_method_overrides?: Record<string, string>;
+  vcarve?: {
+    gadget_mode?: "full" | "check" | "dxf" | "manifest";
+    material_thickness_from_step?: boolean;
+    post_processor?: string;
+    z_zero?: ZZero;
+  };
+}
+
+/** The feeds override as the wire carries it. The lib ToolFeeds
+ * type requires all three fields, but the wire accepts a partial
+ * dict (the form sends only the keys the user filled, and the
+ * validator accepts it) and carries two more keys the lib type
+ * omits (stepdown_mm, stepover_pct). */
+export type UiToolFeeds = Partial<ToolFeeds> & {
+  stepdown_mm?: number;
+  stepover_pct?: number;
+};
+export type FieldKind =
+  | "bool"
+  | "select"
+  | "numlist"
+  | "int"
+  | "num"
+  | "nullable-num"
+  | "text"
+  | "nullable-text";
+
+export interface FieldSpec {
+  label: string;
+  kind: FieldKind;
+  get: () => any;
+  set: (v: any) => void;
+  hint?: string;
+  options?: (string | string[])[];
+  disabled?: boolean;
+  desc?: string;
+  wide?: boolean;
+  sentinel?: string;
+}

@@ -240,76 +240,6 @@ def _pocket_notches(segs, poly):
     return notches
 
 
-def _pocket_narrowest_gap(segs, poly):
-    """Narrowest CUTTABLE passage of a pocket outline (mm), from
-    pairs of parallel straight edges facing each other across the
-    interior (B24 kookabus fix): the bbox's smaller dimension
-    misses a narrow tab in the outline — the Kookabus P03 D35.00
-    pocket is 6 x 3.5 mm by bbox, but a 1.5 mm tab hangs off its
-    bottom edge, and the planner assigned the 1.59 mm tool (it
-    fits the 3.5 mm bbox width) whose offset pinches off at the
-    tab, so the generator emits zero rings and the toolpaths fail
-    validation. The gap is the perpendicular distance between two
-    parallel line segments whose projections overlap and whose
-    overlap midpoint lies inside the outline (the facing test —
-    two edges on the same side have their midpoint outside).
-    Arcs are not lines, so circular pockets are untouched (their
-    bbox width already is the diameter). Parallel means within
-    1 deg — a genuine tab is exactly parallel, and a faceted
-    curve's neighbouring chords differ by more. A gap narrower
-    than the smallest standard tool can cut is NOT a passage: the
-    smallest endmill is 0.50 mm and the planner's relative overcut
-    cap is 0.25 x the gap, so a tool cuts a gap g only if
-    (d-g)/2 <= 0.25*g, i.e. g >= d/1.5 = 1/3 mm — a narrower gap
-    is a notch the generator fills (the Kookabus D0.60 comb teeth
-    are 0.329 mm, below 1/3, and the base cuts that pocket fine),
-    not a tab the tool must enter. Such gaps are skipped, so the
-    helper returns None when no cuttable gap exists. Returns None
-    when no facing parallel pair exists."""
-    if not poly:
-        return None
-    lines = [(s[1], s[2]) for s in segs if s[0] == 'line'
-             and math.hypot(s[2][0] - s[1][0], s[2][1] - s[1][1]) > 1e-9]
-    best = None
-    for i in range(len(lines)):
-        (ax, ay), (bx, by) = lines[i]
-        ux, uy = bx - ax, by - ay
-        lu = math.hypot(ux, uy)
-        ux, uy = ux / lu, uy / lu
-        for j in range(i + 1, len(lines)):
-            (cx, cy), (dx, dy) = lines[j]
-            if (ax, ay) in ((cx, cy), (dx, dy)) \
-                    or (bx, by) in ((cx, cy), (dx, dy)):
-                continue  # adjacent (share an endpoint)
-            vx, vy = dx - cx, dy - cy
-            lv = math.hypot(vx, vy)
-            vx, vy = vx / lv, vy / lv
-            if abs(ux * vy - uy * vx) > math.sin(math.radians(1.0)):
-                continue  # not parallel
-            d = abs((cx - ax) * uy - (cy - ay) * ux)
-            if d <= 0.1:
-                continue  # collinear / touching, not a gap
-            if d < 0.5 / 1.5:
-                continue  # uncuttable by any standard tool: a
-                # notch the generator fills, not a passage
-            t2 = sorted(((cx - ax) * ux + (cy - ay) * uy,
-                         (dx - ax) * ux + (dy - ay) * uy))
-            lo, hi = max(0.0, t2[0]), min(lu, t2[1])
-            if hi - lo <= 0.1:
-                continue  # projections barely meet, not facing
-            tm = 0.5 * (lo + hi)
-            nx, ny = -uy, ux
-            if (cx - ax) * nx + (cy - ay) * ny < 0:
-                nx, ny = -nx, -ny
-            mx = ax + ux * tm + nx * (d / 2)
-            my = ay + uy * tm + ny * (d / 2)
-            if not point_in_polygon(mx, my, poly):
-                continue
-            if best is None or d < best:
-                best = d
-    return best
-
-
 def segs_bbox(segs):
     """(min_x, min_y, max_x, max_y) over segment endpoints / centres.
     Used for the narrowest-width fit test (tool must fit the slot)."""
@@ -1641,15 +1571,13 @@ def main():
             name = f"DRILL_D{fmt(h['dia'])}_THRU"
             add_layer(name, "drill", 0.0, thickness,
                       [('circle', (h["cx"], h["cy"]), h["dia"] / 2)],
-                      {"diameter": round(h["dia"], 3), "centre": [round(h["cx"], 3), round(h["cy"], 3)],
-                       "floor_z": 0.0, "through": True})
+                      {"diameter": round(h["dia"], 3), "centre": [round(h["cx"], 3), round(h["cy"], 3)]})
         elif h["kind"] == "blind_top":
             depth = zmax - h["z0"]
             name = f"DRILL_D{fmt(h['dia'])}_D{fmt(depth)}"
             add_layer(name, "drill", 0.0, depth,
                       [('circle', (h["cx"], h["cy"]), h["dia"] / 2)],
-                      {"diameter": round(h["dia"], 3), "centre": [round(h["cx"], 3), round(h["cy"], 3)],
-                       "floor_z": round(h["z0"], 3)})
+                      {"diameter": round(h["dia"], 3), "centre": [round(h["cx"], 3), round(h["cy"], 3)]})
         elif h["kind"] == "internal" and round(h["z1"], 3) in pocket_floor_layer:
             # Containment (V3.14 leftovers, item 3): depends_on is a
             # Z match, not a containment match — a hole can share a
@@ -1702,7 +1630,7 @@ def main():
             add_layer(name, "drill", start, depth,
                       [('circle', (h["cx"], h["cy"]), h["dia"] / 2)],
                       {"diameter": round(h["dia"], 3), "centre": [round(h["cx"], 3), round(h["cy"], 3)],
-                       "depends_on": surf, "floor_z": round(h["z0"], 3)})
+                       "depends_on": surf})
             key = (round(h["dia"], 3), round(h["z1"], 3), surf)
             if key not in _surface_flags:
                 _surface_flags.add(key)
@@ -1738,15 +1666,6 @@ def main():
                                      round(max(_xs), 3), round(max(_ys), 3)] if _poly else None,
                          "shrink": round(_loop_shrink(_poly), 3),
                          "notches": _notches}}
-        # Narrowest passage of the outline (B24 kookabus fix): a
-        # tab narrower than the bbox width makes the bbox min width
-        # a lie — fold the gap in, like the island gap below, or
-        # the planner assigns a tool that cannot enter the tab and
-        # the generator emits zero rings for the pocket.
-        _gap = _pocket_narrowest_gap(p["segs"], _poly)
-        if _gap is not None:
-            extra["est"]["min_width_mm"] = round(
-                min(extra["est"]["min_width_mm"], _gap), 3)
         if p.get("parent") is not None:
             # pocket-in-pocket: the child starts on the parent's floor,
             # so the parent is cut first (BRA-14).
@@ -1840,68 +1759,13 @@ def main():
         add_layer(name, "profile", 0.0, thickness, tc["segs"],
                   {"est": {"perimeter_mm": round(segs_perimeter(tc["segs"]), 3),
                            "min_width_mm": round(min(tbb[2] - tbb[0], tbb[3] - tbb[1]), 3),
-                           "depth_mm": round(thickness, 3)},
-                   "floor_z": 0.0})
+                           "depth_mm": round(thickness, 3)}})
         flags.append("THROUGH CUT (slot / through opening with no pocket floor) emitted as THROUGH_CUT — verify it is not a pocket opening")
 
     # profile last
-    _ppx = [pt[0] for pt in profile_poly]
-    _ppy = [pt[1] for pt in profile_poly]
-    _pest = {"perimeter_mm": round(segs_perimeter(profile_segs), 3),
-             "area_mm2": round(abs(poly_area(profile_poly)), 3),
-             "depth_mm": round(thickness, 3)}
-    if profile_poly:
-        # An orientation with no planar Z face leaves profile_poly
-        # empty (the --auto search tries those) — min_width/bbox
-        # are omitted rather than crashing on max() of nothing.
-        _pest["min_width_mm"] = round(min(max(_ppx) - min(_ppx),
-                                          max(_ppy) - min(_ppy)), 3)
-        _pest["bbox_mm"] = [round(min(_ppx), 3), round(min(_ppy), 3),
-                            round(max(_ppx), 3), round(max(_ppy), 3)]
     add_layer("PROFILE_THRU", "profile", 0.0, thickness, profile_segs,
-              {"est": _pest, "floor_z": 0.0})
-
-    # ---- facing (B16): stock thicker than the part gets a facing
-    # operation. Parts are bottom-aligned (the bottom of the
-    # material is the bottom of the part), so when the stock is
-    # thicker than the part the excess sits ON TOP and must be
-    # faced off before any other cut of that part — the facing
-    # layer is a pocket over the part's outer outline, from the
-    # stock top down to the part top (floor_z is the part top).
-    # The stock thickness is the given material's thickness, else
-    # the suggested thickness (tallest part rounded up to the
-    # next 1 mm); it is computed here, before planning, so the
-    # facing layer is in the layer list the planner sees. The
-    # suggested material is reused below (fit check + manifest)
-    # instead of recomputed. In a merged job the per-part
-    # suggested thickness can be smaller than the merged stock —
-    # multi_part.py fixes the facing excess up after the merge.
-    suggested_material = None
-    if material:
-        _stock_thickness = float(material["thickness"])
-    else:
-        import layout as _layout_face
-        suggested_material = _layout_face.suggest_material(
-            bb.max.X - bb.min.X, bb.max.Y - bb.min.Y, thickness, 0.0)
-        _stock_thickness = float(suggested_material["thickness"])
-    _excess = _stock_thickness - thickness
-    if _excess > 0.01 and profile_segs and profile_poly:
-        # No outline (no planar Z face — an --auto orientation)
-        # means no facing layer: add_layer would no-op on the
-        # empty segs anyway, and the bbox math needs the poly.
-        _pxs = [pt[0] for pt in profile_poly]
-        _pys = [pt[1] for pt in profile_poly]
-        add_layer("FACING", "facing", 0.0, _excess, profile_segs,
-                  {"floor_z": round(thickness, 3),
-                   "depth_total": round(_excess, 3),
-                   "est": {"area_mm2": round(abs(poly_area(profile_poly)), 3),
-                           "min_width_mm": round(min(max(_pxs) - min(_pxs),
-                                                     max(_pys) - min(_pys)), 3),
-                           "depth_mm": round(_excess, 3),
-                           "perimeter_mm": round(segs_perimeter(profile_segs), 3),
-                           "bbox_mm": [round(min(_pxs), 3), round(min(_pys), 3),
-                                       round(max(_pxs), 3), round(max(_pys), 3)],
-                           "loop_count": 1}})
+              {"est": {"perimeter_mm": round(segs_perimeter(profile_segs), 3),
+                       "depth_mm": round(thickness, 3)}})
 
     # small-feature flags
     if args.min_tool > 0:
@@ -1930,12 +1794,6 @@ def main():
             L["est"] = {"hole_count": n, "hole_dia_mm": L.get("diameter", 0),
                         "depth_mm": L["cut_depth"]}
 
-    # Part thickness on every layer (B23): the tab-peak cap needs
-    # it (peak <= 0.5 * part thickness). zmax is this part's top
-    # above the stock bottom (parts are bottom-aligned, zmin = 0).
-    for L in layers:
-        L["part_z_top"] = round(zmax, 3)
-
     # ---- tool planning (BRA-12): recommend tools from standard
     # sizes, rank plans by estimated time including manual tool
     # changes, order layers to minimise changes. Additive — the
@@ -1946,22 +1804,13 @@ def main():
         # Tool-size cap: this part's smallest footprint dimension
         # (bb is the stock bbox, in scope here).
         min_dim = min(bb.max.X - bb.min.X, bb.max.Y - bb.min.Y)
-        tool_plan = _tp.plan_tools(layers, cfg, min_dim,
-                                   owned_drills=_tp.owned_drill_dias(cfg))
+        tool_plan = _tp.plan_tools(layers, cfg, min_dim)
         if tool_plan["plans"]:
             chosen = _tp.choose_plan(tool_plan["plans"], args.plan)
             tool_plan["chosen"] = chosen["id"]
             # reorder layers into the chosen plan's cut order
             order = {e["layer"]: i for i, e in enumerate(chosen["layers"])}
             layers = sorted(layers, key=lambda L: order.get(L["layer"], 99))
-        elif "missing_tool:" in (tool_plan["error"] or ""):
-            # B21: a blind hole that can neither be drilled (no owned
-            # drill) nor bored (no fitting endmill) fails the run
-            # loudly — no manifest, no DXF — so the gadget's drill
-            # fallback can never silently drill it with a tool
-            # Brandon does not own.
-            print(f"ERROR: {tool_plan['error']}", file=sys.stderr)
-            return 1
         else:
             flags.append(f"TOOL PLAN: {tool_plan['error']} — no tool recommendations; "
                          "gadget falls back to its TOOLS table")
@@ -1976,9 +1825,7 @@ def main():
     # ---- material fit-or-error (BRA-16): after classification,
     # before anything is written. A part that cannot be cut from
     # the given material fails here, named, with no outputs.
-    # suggested_material was computed above (for the facing layer)
-    # when no material was given — reuse it; the fit check below
-    # only applies to a given material.
+    suggested_material = None
     if material:
         reason = _os.prune_reason(bb, material)
         if reason is not None:
@@ -1986,7 +1833,7 @@ def main():
                   f"{material['x']:.1f} x {material['y']:.1f} x "
                   f"{material['thickness']:.1f} mm: {reason}", file=sys.stderr)
             return 1
-    elif suggested_material is None:
+    else:
         import layout as _layout
         suggested_material = _layout.suggest_material(
             bb.max.X - bb.min.X, bb.max.Y - bb.min.Y, thickness, 0.0)
@@ -2061,16 +1908,8 @@ def main():
                     (outdir / f"manifest_plan_{p['id']}.txt").write_text(
                         _tp.manifest_txt(p, layers, f"{stem}.dxf", st, flags))
         else:
-            # No plan: the same 9-field lines as manifest_txt (minus
-            # the tool lines), so the gadget still gets floor_z
-            # (B22 formulas) and falls back to its TOOLS table for
-            # the tools.
-            def _fallback_line(L):
-                fz = L.get("floor_z")
-                fz_txt = f"{fz:.3f}" if isinstance(fz, (int, float)) else ""
-                return (f"{L['layer']}|{L['operation']}|{L['start_depth']:.3f}|"
-                        f"{L['cut_depth']:.3f}|{L.get('part', '')}||0.0||{fz_txt}")
-            lines = [_fallback_line(L) for L in layers]
+            lines = [f"{L['layer']}|{L['operation']}|{L['start_depth']:.3f}|{L['cut_depth']:.3f}"
+                     for L in layers]
             # First line tells the VCarve gadget which DXF belongs to this
             # manifest (same folder). The gadget skips '#' lines.
             (outdir / "manifest.txt").write_text(

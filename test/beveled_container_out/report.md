@@ -2,6 +2,8 @@
 
 Stock: 100.00 x 100.00 x 12.00 mm, Z 0.00..12.00
 
+Material: none given — suggested 100 x 100 x 12 mm (footprint rounded up to 10 mm).
+
 Layers (3):
 
 - DRILL_D5.00_THRU: drill, start 0.00, cut 12.00, 8 segments
@@ -16,7 +18,7 @@ Cut order (tool changes marked):
 - DRILL_D5.00_THRU (drill, drill): est 41 s — drill
   — change to T2 (End Mill 1/2 in (12.70 mm)) —
 - POCKET_D6.00 (pocket, endmill): est 33 s — largest endmill that fits
-- PROFILE_THRU (profile, endmill): est 46 s — largest endmill that fits
+- PROFILE_THRU (profile, endmill): est 46 s — largest endmill that fits — tabs x4 (5.0 x 1.0 mm)
 Fallback plans (same DXF, run manifest_plan_<id>.txt instead):
 - Plan B: 2 tool(s), 1 change(s), est 4.2 min — T1 Drill 5.00 mm, T2 End Mill 3/8 in (9.53 mm)
 - Plan C: 2 tool(s), 1 change(s), est 4.5 min — T1 Drill 5.00 mm, T2 End Mill 1/4 in (6.35 mm)

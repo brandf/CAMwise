@@ -21,5 +21,8 @@ Holes (8):
 Pockets (1):
 - floor Z 6.00, total depth 6.00, start 0.00, cut 6.00
 
+Post-processing plan (0 steps — features the prismatic blank does not have):
+- none — part is fully prismatic
+
 Flags — read before cutting:
 - none

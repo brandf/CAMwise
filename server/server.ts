@@ -1,25 +1,29 @@
 /**
  * mldxf-server — Bun local server + JSON API (V2.5).
  *
- * A thin shell over the `mldxf` CLI (V2_SCOPE.md §5). Every endpoint
- * maps 1:1 to a CLI command: the server spawns `mldxf` with argv
- * arrays (never a shell string — paths with spaces work), reads its
- * stdout JSON, and returns it. The server holds no pipeline state
- * and computes nothing about a job: job summaries are fields read
- * off the CLI's own `mldxf job --json` output, and the 2D preview /
- * UI tabs are V2.6–V2.8 work, not this server.
+ * A thin shell over the `camwise` library (V4.10 slice C): every
+ * endpoint maps 1:1 to a CLI command, and the server calls the
+ * CLI in-process (lib/app/cli.ts `invokeCli`) instead of
+ * spawning a child process — no Python, no subprocess, no
+ * process group. The server holds no pipeline state and
+ * computes nothing about a job: job summaries are fields read
+ * off the CLI's own `camwise job --json` output, and the 2D
+ * preview / UI tabs are V2.6–V2.8 work, not this server.
  *
  * Localhost only, single user, no auth in V2 (scope §5.1: it binds
  * localhost on the operator's own machine; any decision to expose
  * it beyond localhost re-opens auth).
  *
  * Runs are async: POST /api/jobs returns a job id immediately, the
- * CLI's stderr progress lines stream over SSE
+ * run's progress lines stream over SSE
  * (GET /api/jobs/:id/events) and are also available polled
  * (GET /api/jobs/:id/status). No timeout shorter than the run
- * (idleTimeout 0 + SSE heartbeats). Cancel kills the CLI
- * subprocess (whole process group on POSIX) and marks the job
- * interrupted (scope §8 Q6).
+ * (idleTimeout 0 + SSE heartbeats). Cancel aborts the run's
+ * AbortSignal (library-level cancellation — the pipeline
+ * checks it per part / orientation / layer / 1024 sim moves)
+ * and marks the job interrupted (scope §8 Q6); the run's
+ * late completion sees the cancel and does not overwrite the
+ * verdict.
  *
  * Jobs live under <MLDXF_HOME>/jobs/, one dir per job id. On
  * startup the server re-scans: a dir with job.json or manifest.json
@@ -33,27 +37,25 @@
  *
  * Library edits are validate-then-save: the candidate is written
  * to a temp home, validated by the real CLI
- * (`mldxf <lib> validate --json` with MLDXF_HOME pointed at the
- * temp home), and only then moved into place, bumping the file's
+ * (`camwise <lib> validate --json` with the home overridden to
+ * the temp home), and only then moved into place, bumping the file's
  * `version` integer. An invalid save is refused with the CLI's
  * named error and the file on disk is unchanged. Exception:
- * preferences has no `mldxf preferences` subcommand in the V2.1
- * CLI and no `version` key in its model (adding one would fail
- * validation as an unknown key), so preferences is validated by
- * running the CLI's own validator module (mldxf_config.
- * load_preferences) against the temp home, and saved without a
- * version bump. That missing subcommand is a CLI gap to file,
- * not something this server works around by re-implementing
- * validation.
+ * preferences has no `version` key in its model (adding one would
+ * fail validation as an unknown key), so preferences is validated
+ * by the CLI's own `preferences validate` command against the
+ * temp home, and saved without a version bump. That missing
+ * subcommand is a CLI gap to file, not something this server
+ * works around by re-implementing validation.
  *
- * Usage: `mldxf serve [--port N]` (spawns `bun run server.ts`),
+ * Usage: `camwise serve [--port N]` (spawns `bun run server.ts`),
  * or directly: `bun run server.ts [--port N]` (PORT env also works).
  * Dependency-free — Bun's built-in server, no npm packages.
  *
  * V3.3: GET /api/jobs/:id/geometry serves the job's layer geometry
- * (1:1 with `mldxf geometry --json`) for the three.js 3D view, and
+ * (1:1 with `camwise geometry --json`) for the three.js 3D view, and
  * the server ensures the view bundle (server/public/vendor/
- * view3d.js, built by ts/view3d/build.ts) exists and is fresh at
+ * view3d.js, built by lib/app/view_build.ts) exists and is fresh at
  * startup — a failed build never blocks the server; the view falls
  * back to the toolpath list. The server still computes nothing
  * about a job itself.
@@ -61,31 +63,26 @@
 
 import { homedir, tmpdir } from "node:os";
 import { basename, join, resolve, sep } from "node:path";
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 // V3.8: the native post registry is the authority for the known
 // post ids (the Preferences -> machine.json mirror only ever
-// writes one of these). The posts modules are pure TS (no I/O,
-// no DOM, no Node/Bun APIs), so the server can import them.
-import { listPosts } from "../ts/posts/index.ts";
+// writes one of these). The posts live in the library now
+// (lib/execution/), so the server imports them from there.
+import { listPosts } from "../lib/execution/index.ts";
+// The CLI, called in-process (V4.10 slice C): every endpoint
+// below is one invokeCli call with the endpoint's argv, never
+// a spawned process.
+import { invokeCli } from "../lib/app/cli.ts";
+// The 3D view bundle build, in-process (V4.10 slice E): the
+// server ensures the bundle at startup without spawning.
+import { ensureView3dBundle } from "../lib/app/view_build.ts";
 
 // ---------------------------------------------------------------- paths
 
 const SERVER_DIR = import.meta.dir;
 const REPO_ROOT = resolve(SERVER_DIR, "..");
 const PUBLIC_DIR = join(SERVER_DIR, "public");
-const MLDXF_PY =
-  process.env.MLDXF_PY ?? join(REPO_ROOT, "mldxf.py");
 const VERSION_FILE = join(REPO_ROOT, "VERSION");
-
-function defaultPython(): string {
-  const venv =
-    process.platform === "win32"
-      ? join(REPO_ROOT, ".venv", "Scripts", "python.exe")
-      : join(REPO_ROOT, ".venv", "bin", "python");
-  if (existsSync(venv)) return venv;
-  return process.platform === "win32" ? "python" : "python3";
-}
-const PYTHON = process.env.MLDXF_PYTHON ?? defaultPython();
 
 function resolveHome(): string {
   // Mirrors mldxf_config.resolve_home (V2_SCOPE.md §4.1): MLDXF_HOME
@@ -116,120 +113,39 @@ const CLI_VERSION = await Bun.file(VERSION_FILE)
 
 // ---------------------------------------------------------------- errors
 
-function cliErrorName(message: string): string {
-  return message.includes("mldxf init")
-    ? "home_not_initialized"
-    : "config_error";
-}
-
 function httpStatusForCliError(name: string): number {
   return name === "internal_error" ? 500 : 400;
 }
 
-// ---------------------------------------------------------------- CLI spawn
+// ---------------------------------------------------------------- CLI, in-process (V4.10 slice C)
 
-/** argv for the CLI. The pipeline runs under the repo venv python
- * when present (the V1 scripts need build123d + ezdxf); mldxf.py
- * itself is stdlib-only. Always an argv array — never a shell
- * string — so paths with spaces work (scope §8 Q8). */
-function cliArgv(args: string[]): string[] {
-  return [PYTHON, MLDXF_PY, ...args];
-}
-
-/** Extra env for a CLI child: the server's env, with MLDXF_HOME
- * pinned to the home the server resolved, so the CLI and the
- * server can never disagree about where libraries and jobs live. */
-function cliEnv(extra?: Record<string, string>): Record<string, string> {
-  return { ...process.env, MLDXF_HOME: HOME, ...extra } as Record<
-    string,
-    string
-  >;
-}
-
-/** Run a CLI command to completion and parse its stdout JSON.
- * Returns the parsed object, or { ok:false, error, message } when
- * the CLI failed or its stdout was not JSON. */
-async function runCli(
+/** Run a CLI command to completion, in-process, and return its
+ * exit code + JSON envelope body. The argv are the command's
+ * argv (never a shell string — paths with spaces work, scope
+ * §8 Q8); the home is pinned to the home the server resolved
+ * (or the caller's temp home for validate-then-save), so the
+ * CLI and the server can never disagree about where libraries
+ * and jobs live. A null body (a non---json invocation — the
+ * server never makes one) is an internal error. A traceback
+ * on stderr is logged, not returned: the envelope carries the
+ * named failure. */
+async function runCommand(
   args: string[],
-  envExtra?: Record<string, string>,
+  opts?: { home?: string },
 ): Promise<{ code: number; body: any }> {
-  const proc = Bun.spawn(cliArgv(args), {
-    stdout: "pipe",
-    stderr: "pipe",
-    env: cliEnv(envExtra),
+  const { code, body, stderr } = await invokeCli(args, {
+    home: opts?.home ?? HOME,
   });
-  const [out, err] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-  ]);
-  const code = await proc.exited;
-  const text = out.trim();
-  try {
-    return { code, body: JSON.parse(text) };
-  } catch {
-    // The CLI contract says stdout is exactly one JSON object; if
-    // it is not, that is an internal error, reported with the tail
-    // of stderr so the cause is visible.
-    return {
-      code,
-      body: {
-        ok: false,
-        error: "internal_error",
-        message:
-          `mldxf ${args[0]} produced no JSON on stdout ` +
-          `(exit ${code}): ${(err.trim().split("\n").slice(-2).join(" | ") || "(no stderr)")}`,
-      },
-    };
-  }
-}
-
-/** Validate preferences through the CLI's own validator module
- * (mldxf_config.load_preferences) — there is no
- * `mldxf preferences validate` subcommand in the V2.1 CLI, so
- * this is the closest faithful equivalent: the same code the CLI
- * would run, invoked as a subprocess with argv, against the given
- * home. Prints exactly one JSON object on stdout. */
-function preferencesCheckArgv(): string[] {
-  const code =
-    "import json, sys\n" +
-    "sys.path.insert(0, " +
-    JSON.stringify(REPO_ROOT) +
-    ")\n" +
-    "import mldxf_config\n" +
-    "try:\n" +
-    "    data = mldxf_config.load_preferences()\n" +
-    "    print(json.dumps({'ok': True, 'preferences': data}))\n" +
-    "except mldxf_config.ConfigError as e:\n" +
-    "    name = 'home_not_initialized' if 'mldxf init' in str(e) else 'config_error'\n" +
-    "    print(json.dumps({'ok': False, 'error': name, 'message': str(e)}))\n";
-  return [PYTHON, "-c", code];
-}
-
-async function runPreferencesCheck(
-  home: string,
-): Promise<{ code: number; body: any }> {
-  const proc = Bun.spawn(preferencesCheckArgv(), {
-    stdout: "pipe",
-    stderr: "pipe",
-    env: { ...process.env, MLDXF_HOME: home } as Record<string, string>,
-  });
-  const [out, err] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-  ]);
-  const code = await proc.exited;
-  try {
-    return { code, body: JSON.parse(out.trim()) };
-  } catch {
-    return {
-      code,
-      body: {
-        ok: false,
-        error: "internal_error",
-        message: `preferences check produced no JSON (exit ${code}): ${err.trim().slice(-300)}`,
-      },
-    };
-  }
+  if (stderr) log(`camwise ${args[0]} stderr: ${stderr.split("\n").slice(-2).join(" | ")}`);
+  if (body !== null) return { code, body };
+  return {
+    code,
+    body: {
+      ok: false,
+      error: "internal_error",
+      message: `camwise ${args[0]} produced no JSON envelope (exit ${code})`,
+    },
+  };
 }
 
 // ---------------------------------------------------------------- zip (stored, no compression)
@@ -402,9 +318,6 @@ interface JobRun {
   cancelled: boolean;
   startedAt: string;
   finishedAt?: string;
-  /** CLI subprocess pid while running (for verification that a
-   * cancel really killed it). */
-  pid?: number;
   error?: { error: string; message: string };
   /** The CLI's stdout JSON object once the run finishes. */
   job?: any;
@@ -414,7 +327,13 @@ interface JobRun {
    * re-run after a restart. Null for jobs the server did not start
    * (e.g. CLI-created jobs found by the startup scan). */
   retained: RetainedInputs | null;
-  proc?: any; // Bun Subprocess while running
+  /** Cancellation for the in-process run (V4.10 slice C): the
+   * CLI invocation reads this signal, and the pipeline checks
+   * it per part / orientation / layer / 1024 sim moves. */
+  abort: AbortController;
+  /** The run's promise, so cancel can wait briefly for the
+   * aborted run to unwind before forcing the verdict. */
+  done?: Promise<void>;
   sse: Set<(line: string) => void>;
 }
 
@@ -476,7 +395,7 @@ function planArgv(
   return argv;
 }
 
-/** Start a `mldxf plan` run in the background and register it.
+/** Start a `camwise plan` run in the background and register it.
  * Returns the JobRun immediately — the caller must NOT await the
  * run itself. Completion is delivered via the run's progress/SSE
  * and the status endpoint. */
@@ -495,6 +414,7 @@ function startPlanRun(
     startedAt: new Date().toISOString(),
     progress: [],
     retained,
+    abort: new AbortController(),
     sse: new Set(),
   };
   runs.set(id, run);
@@ -502,8 +422,8 @@ function startPlanRun(
     retainedIndex[id] = { ...retained, startedAt: run.startedAt, home: HOME };
     void saveRetainedIndex();
   }
-  log(`run ${id} started: mldxf ${planArgv(stepPath, dir, options).join(" ")}`);
-  void runCliJob(
+  log(`run ${id} started: camwise ${planArgv(stepPath, dir, options).join(" ")}`);
+  run.done = runLibraryJob(
     run,
     planArgv(stepPath, dir, options),
     "plan",
@@ -512,7 +432,7 @@ function startPlanRun(
   return run;
 }
 
-/** Start a `mldxf toolpaths` run in the background and register it
+/** Start a `camwise toolpaths` run in the background and register it
  * (V3.2): same machinery as a plan run — the caller gets the JobRun
  * immediately (202), progress streams over the same SSE endpoint
  * (`GET /api/jobs/:id/events`), completion lands in the same status
@@ -529,151 +449,105 @@ function startToolpathsRun(id: string, dir: string): JobRun {
     startedAt: new Date().toISOString(),
     progress: [],
     retained: null,
+    abort: new AbortController(),
     sse: new Set(),
   };
   runs.set(id, run);
-  log(`run ${id} started: mldxf toolpaths ${dir} --json`);
-  void runCliJob(run, ["toolpaths", dir, "--json"], "toolpaths", "toolpaths_failed");
+  log(`run ${id} started: camwise toolpaths ${dir} --json`);
+  run.done = runLibraryJob(run, ["toolpaths", dir, "--json"], "toolpaths", "toolpaths_failed");
   return run;
 }
 
-/** The background half of startPlanRun / startToolpathsRun: spawn
- * the CLI (argv is the `mldxf ...` argv without the python prefix),
- * stream its stderr into the run's progress buffer + SSE
- * subscribers, and record the outcome when it exits. `label` is
- * the command name for logs/messages; `defaultError` is the error
- * name when the CLI fails with no JSON on stdout. */
-async function runCliJob(
+/** The background half of startPlanRun / startToolpathsRun /
+ * startGcodeRun: call the CLI in-process (invokeCli) with the
+ * run's AbortSignal and a progress sink, and record the outcome
+ * when it returns. `label` is the command name for
+ * logs/messages; `defaultError` is the error name when the CLI
+ * fails with no JSON envelope. A cancelled run is interrupted
+ * even when its computation finished first — the result is
+ * discarded, never published over the cancel. */
+async function runLibraryJob(
   run: JobRun,
   cliArgs: string[],
   label: string,
   defaultError: string,
 ): Promise<void> {
   const { id } = run;
-
-  // On POSIX the CLI is spawned under `setsid` so it leads its own
-  // process group: cancel can then kill the whole group (the CLI
-  // plus the v1 pipeline child it spawned), not just the shell.
-  const useSetsid =
-    process.platform !== "win32" && Bun.which("setsid") !== null;
-  const argv = useSetsid
-    ? ["setsid", ...cliArgv(cliArgs)]
-    : cliArgv(cliArgs);
-  const proc = Bun.spawn(argv, {
-    stdout: "pipe",
-    stderr: "pipe",
-    env: cliEnv(),
-  });
-  run.proc = proc;
-  run.pid = proc.pid;
-
-  const decoder = new TextDecoder();
   const pushLine = (line: string) => {
     if (!line.trim()) return;
     run.progress.push(line);
     for (const fn of run.sse) fn(line);
   };
-  const drainStderr = (async () => {
-    const reader = proc.stderr.getReader();
-    let buf = "";
-    try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, { stream: true });
-        const lines = buf.split("\n");
-        buf = lines.pop() ?? "";
-        for (const line of lines) pushLine(line);
-      }
-      buf += decoder.decode();
-      if (buf) pushLine(buf);
-    } catch {
-      /* stderr closed with the process — nothing to do */
-    }
-  })();
-  const stdoutText = new Response(proc.stdout).text();
-  const code = await proc.exited;
-  await drainStderr;
-  await stdoutText.then((text) => {
-    run.finishedAt = new Date().toISOString();
-    run.proc = undefined;
-    run.pid = undefined;
-    let body: any = null;
-    try {
-      body = JSON.parse(text.trim());
-    } catch {
-      body = null;
-    }
-    if (code === 0 && body && body.ok) {
-      run.status = "complete";
-      run.job = body.job ?? null;
-      log(`run ${id} complete (exit 0)`);
-    } else if (run.cancelled) {
-      run.status = "interrupted";
-      run.error = {
-        error: "cancelled",
-        message: "run cancelled by the user",
-      };
-      log(`run ${id} cancelled (exit ${code})`);
-    } else {
-      run.status = "failed";
-      run.error = {
-        error: body?.error ?? defaultError,
-        message:
-          body?.message ??
-          `mldxf ${label} failed (exit ${code}) with no JSON on stdout`,
-      };
-      run.job = body?.job ?? null;
-      log(`run ${id} failed: ${run.error.error}: ${run.error.message}`);
-    }
-    for (const fn of run.sse) fn("\u0000DONE");
-  });
+  let code = 1;
+  let body: any = null;
+  try {
+    const res = await invokeCli(cliArgs, {
+      home: HOME,
+      signal: run.abort.signal,
+      onProgress: pushLine,
+    });
+    code = res.code;
+    body = res.body;
+    // A cancelled run's stderr is the AbortError's stack, rooted
+    // at the cancel handler — not a run failure. Log stderr only
+    // for runs that were not cancelled.
+    if (res.stderr && !run.cancelled) log(`run ${id} stderr: ${res.stderr.split("\n").slice(-2).join(" | ")}`);
+  } catch (e: any) {
+    // invokeCli throws only on a parse-level failure (its own
+    // bug, not a command failure) — the run failed.
+    body = null;
+    log(`run ${id} threw: ${e?.message ?? e}`);
+  }
+  run.finishedAt = new Date().toISOString();
+  if (run.cancelled) {
+    run.status = "interrupted";
+    run.error = {
+      error: "cancelled",
+      message: "run cancelled by the user",
+    };
+    log(`run ${id} cancelled (exit ${code})`);
+  } else if (code === 0 && body && body.ok) {
+    run.status = "complete";
+    run.job = body.job ?? null;
+    log(`run ${id} complete (exit 0)`);
+  } else {
+    run.status = "failed";
+    run.error = {
+      error: body?.error ?? defaultError,
+      message:
+        body?.message ??
+        `camwise ${label} failed (exit ${code}) with no JSON envelope`,
+    };
+    run.job = body?.job ?? null;
+    log(`run ${id} failed: ${run.error.error}: ${run.error.message}`);
+  }
+  for (const fn of run.sse) fn("\u0000DONE");
 }
 
-/** Kill a running job's CLI subprocess (whole process group on
- * POSIX) and mark the job interrupted (scope §8 Q6). */
+/** Cancel a running job: abort its signal (the pipeline
+ * unwinds at its next cancellation checkpoint) and mark the
+ * job interrupted (scope §8 Q6). The abort is waited on
+ * briefly — a run that unwinds fast lands interrupted by its
+ * own completion; a run still inside a long stage is forced
+ * interrupted, and its late completion sees run.cancelled
+ * and does not overwrite the verdict. */
 async function cancelRun(run: JobRun): Promise<void> {
-  if (run.status !== "running" || !run.proc) return;
+  if (run.status !== "running") return;
   run.cancelled = true;
-  const pid = run.proc.pid;
-  try {
-    if (process.platform === "win32") {
-      // taskkill /T kills the whole process tree.
-      const killer = Bun.spawn(["taskkill", "/PID", String(pid), "/T", "/F"], {
-        stdout: "pipe",
-        stderr: "pipe",
-      });
-      await killer.exited;
-    } else {
-      try {
-        process.kill(-pid, "SIGTERM");
-      } catch {
-        run.proc.kill("SIGTERM");
-      }
-      // If the group is still alive after 3 s, SIGKILL it.
-      await new Promise((r) => setTimeout(r, 3000));
-      try {
-        process.kill(-pid, 0);
-        process.kill(-pid, "SIGKILL");
-      } catch {
-        /* already dead */
-      }
-    }
-  } catch {
-    try {
-      run.proc.kill("SIGKILL");
-    } catch {
-      /* already dead */
-    }
+  run.abort.abort();
+  if (run.done) {
+    await Promise.race([
+      run.done,
+      new Promise((r) => setTimeout(r, 2000)),
+    ]);
   }
-  // The exit handler in startPlanRun sees run.cancelled and marks
-  // the job interrupted; wait briefly for it to land.
-  for (let i = 0; i < 20 && run.status === "running"; i++)
-    await new Promise((r) => setTimeout(r, 100));
   if (run.status === "running") {
     run.status = "interrupted";
     run.finishedAt = new Date().toISOString();
-    run.proc = undefined;
+    run.error = {
+      error: "cancelled",
+      message: "run cancelled by the user",
+    };
   }
 }
 
@@ -929,7 +803,7 @@ const LIBRARIES: Record<
 async function libraryGet(kind: string): Promise<Response> {
   const lib = LIBRARIES[kind];
   if (kind === "preferences") {
-    const { body } = await runPreferencesCheck(HOME);
+    const { body } = await runCommand(["preferences", "show", "--json"]);
     if (!body.ok)
       return errorResponse(
         body.error ?? "config_error",
@@ -940,7 +814,7 @@ async function libraryGet(kind: string): Promise<Response> {
   }
   const listCmd =
     kind === "machine" ? ["machine", "show"] : [kind, "list"];
-  const { body } = await runCli([...listCmd, "--json"]);
+  const { body } = await runCommand([...listCmd, "--json"]);
   if (!body.ok)
     return errorResponse(
       body.error ?? "config_error",
@@ -1032,7 +906,7 @@ async function libraryPut(kind: string, req: Request): Promise<Response> {
   } else {
     return errorResponse(
       "home_not_initialized",
-      `${lib.filename} not found in ${HOME} — run 'mldxf init' to create it from the shipped examples`,
+      `${lib.filename} not found in ${HOME} — run 'camwise init' to create it from the shipped examples`,
     );
   }
   if (kind !== "preferences") candidate.version = currentVersion + 1;
@@ -1055,9 +929,9 @@ async function libraryPut(kind: string, req: Request): Promise<Response> {
     );
     let result: { code: number; body: any };
     if (lib.cli) {
-      result = await runCli([...lib.cli, "--json"], { MLDXF_HOME: tmp });
+      result = await runCommand([...lib.cli, "--json"], { home: tmp });
     } else {
-      result = await runPreferencesCheck(tmp);
+      result = await runCommand(["preferences", "validate", "--json"], { home: tmp });
     }
     if (!result.body?.ok) {
       // Refused: the CLI's named error, file on disk unchanged.
@@ -1085,7 +959,7 @@ async function libraryPut(kind: string, req: Request): Promise<Response> {
 
 /** V3.8 — mirror a chosen native post from Preferences into the
  * machine profile (machine.json), where the selection lives: the
- * CLI's post resolution honors machine.json (`mldxf gcode`
+ * CLI's post resolution honors machine.json (`camwise gcode`
  * without --post), and the machine tab edits the same field, so
  * the two UIs agree. Only a value naming a known native post
  * mirrors; anything else (a legacy VCarve post name, the old
@@ -1094,7 +968,7 @@ async function libraryPut(kind: string, req: Request): Promise<Response> {
  * validated keeps its old value, and the preferences save still
  * stands — the mirror is a convenience, never a reason to refuse
  * the operator's save. The mirrored file is validated with the
- * CLI's own `mldxf machine validate` in a temp home before it is
+ * CLI's own `camwise machine validate` in a temp home before it is
  * moved into place (the libraryPut validate-then-save pattern),
  * and its version is bumped like any machine save. */
 async function mirrorPostToMachine(prefs: any): Promise<void> {
@@ -1126,7 +1000,7 @@ async function mirrorPostToMachine(prefs: any): Promise<void> {
       JSON.stringify(next, null, 2) + "\n",
       "utf-8",
     );
-    const result = await runCli(["machine", "validate", "--json"], { MLDXF_HOME: tmp });
+    const result = await runCommand(["machine", "validate", "--json"], { home: tmp });
     if (!result.body?.ok) {
       log(`post mirror skipped: machine.json with post ${pp} failed validation: ${result.body?.message ?? "unknown"}`);
       return;
@@ -1261,7 +1135,7 @@ async function handleGetJob(id: string): Promise<Response> {
       });
     return errorResponse("job_not_found", `job dir not found: ${dir}`, 404);
   }
-  const { body } = await runCli(["job", dir, "--json"]);
+  const { body } = await runCommand(["job", dir, "--json"]);
   if (!body.ok)
     return errorResponse(
       body.error ?? "job_invalid",
@@ -1285,13 +1159,13 @@ async function handleRerun(id: string): Promise<Response> {
   const retained = retainedIndex[id];
   // No dir on disk but inputs retained (killed before the CLI
   // created the outdir): re-plan from the retained inputs into a
-  // NEW job dir — there is nothing to `mldxf rerun` from.
+  // NEW job dir — there is nothing to `camwise rerun` from.
   if (!existsSync(dir)) {
     if (!retained)
       return errorResponse("job_not_found", `job dir not found: ${dir}`, 404);
     return await rerunFromInputs(id, retained);
   }
-  const { body } = await runCli(["rerun", dir, "--json"]);
+  const { body } = await runCommand(["rerun", dir, "--json"]);
   if (body.ok) return jsonResponse(body);
   // Faithful passthrough for the normal case (v1 jobs:
   // rerun_unavailable; v2 jobs: the CLI replays the job in
@@ -1318,8 +1192,8 @@ async function handleRerun(id: string): Promise<Response> {
 }
 
 /** Workholding guides (V2.9): POST /api/jobs/:id/guides, 1:1 with
- * `mldxf guides` — the server spawns the CLI and returns its
- * stdout JSON, computing nothing about the job itself. A refusal
+ * `camwise guides` — the server calls the CLI in-process and
+ * returns its JSON, computing nothing about the job itself. A refusal
  * (placeholder T-track, no clamps, v1 job) passes through with
  * the CLI's named error, so the UI shows it honestly instead of
  * an empty result. Synchronous: guides run in seconds, unlike a
@@ -1329,7 +1203,7 @@ async function handleGuides(id: string): Promise<Response> {
   if (!dir) return errorResponse("job_not_found", `no such job: ${id}`, 404);
   if (!existsSync(dir))
     return errorResponse("job_not_found", `job dir not found: ${dir}`, 404);
-  const { body } = await runCli(["guides", dir, "--json"]);
+  const { body } = await runCommand(["guides", dir, "--json"]);
   if (body.ok) return jsonResponse(body);
   return errorResponse(
     body.error ?? "guides_failed",
@@ -1341,7 +1215,7 @@ async function handleGuides(id: string): Promise<Response> {
 /** Re-plan an interrupted job from its retained inputs into a NEW
  * job dir (new id). The old dir is never written into except by
  * the CLI, and a fresh run gets a fresh id per scope §8 Q9. *//** Toolpaths (V3.2): POST /api/jobs/:id/toolpaths, 1:1 with
- * `mldxf toolpaths` — async like a plan run (startToolpathsRun
+ * `camwise toolpaths` — async like a plan run (startToolpathsRun
  * registers a JobRun; progress over the same SSE endpoint, outcome
  * over the same status endpoint), because the Kookabus job is
  * 57k moves and must not block the page. A v1 job is refused
@@ -1375,7 +1249,7 @@ async function handleToolpaths(id: string): Promise<Response> {
       "toolpaths_unavailable",
       `job ${id} is a v1 job (manifest.json only) — toolpaths need ` +
         "the V2.2 job model (job.json with layout + tool plan + " +
-        "material). v1 jobs are read-only; re-run `mldxf plan` on " +
+        "material). v1 jobs are read-only; re-run `camwise plan` on " +
         "the source STEP instead",
       400,
     );
@@ -1386,7 +1260,7 @@ async function handleToolpaths(id: string): Promise<Response> {
   );
 }
 
-/** Start a `mldxf gcode` run in the background and register it
+/** Start a `camwise gcode` run in the background and register it
  * (V3.6): same machinery as a toolpaths run — the caller gets the
  * JobRun immediately (202), progress over the same SSE endpoint,
  * outcome over the same status endpoint. A Kookabus post
@@ -1403,18 +1277,19 @@ function startGcodeRun(id: string, dir: string, post: string | null): JobRun {
     startedAt: new Date().toISOString(),
     progress: [],
     retained: null,
+    abort: new AbortController(),
     sse: new Set(),
   };
   runs.set(id, run);
   const argv = ["gcode", dir, "--json"];
   if (post) argv.push("--post", post);
-  log(`run ${id} started: mldxf ${argv.join(" ")}`);
-  void runCliJob(run, argv, "gcode", "gcode_failed");
+  log(`run ${id} started: camwise ${argv.join(" ")}`);
+  run.done = runLibraryJob(run, argv, "gcode", "gcode_failed");
   return run;
 }
 
 /** G-code (V3.6): POST /api/jobs/:id/gcode, 1:1 with
- * `mldxf gcode` — async like a toolpaths run (startGcodeRun
+ * `camwise gcode` — async like a toolpaths run (startGcodeRun
  * registers a JobRun; progress over the same SSE endpoint,
  * outcome over the same status endpoint). Optional JSON body
  * `{"post": "<post-id>"}` selects the post; an absent body, an
@@ -1451,7 +1326,7 @@ async function handleGcode(id: string, req: Request): Promise<Response> {
       "toolpaths_unavailable",
       `job ${id} is a v1 job (manifest.json only) — G-code needs ` +
         "the V2.2 job model (job.json with layout + tool plan + " +
-        "material). v1 jobs are read-only; re-run `mldxf plan` on " +
+        "material). v1 jobs are read-only; re-run `camwise plan` on " +
         "the source STEP instead",
       400,
     );
@@ -1459,7 +1334,7 @@ async function handleGcode(id: string, req: Request): Promise<Response> {
     return errorResponse(
       "toolpaths_unavailable",
       `job ${id} has no toolpaths — G-code is posted from the ` +
-        "toolpaths. Run `mldxf toolpaths` first",
+        "toolpaths. Run `camwise toolpaths` first",
       400,
     );
   let post: string | null = null;
@@ -1477,14 +1352,14 @@ async function handleGcode(id: string, req: Request): Promise<Response> {
 }
 
 /** Job-model validation (V3.2): GET /api/jobs/:id/validate, 1:1
- * with `mldxf validate-job --json` — the server spawns the CLI
- * and returns the validator's JSON, computing nothing itself. */
+ * with `camwise validate-job --json` — the server calls the CLI
+ * in-process and returns the validator's JSON, computing nothing itself. */
 async function handleValidate(id: string): Promise<Response> {
   const dir = jobDirFor(id);
   if (!dir) return errorResponse("job_not_found", `no such job: ${id}`, 404);
   if (!existsSync(dir))
     return errorResponse("job_not_found", `job dir not found: ${dir}`, 404);
-  const { body } = await runCli(["validate-job", dir, "--json"]);
+  const { body } = await runCommand(["validate-job", dir, "--json"]);
   if (body.ok) return jsonResponse(body);
   return errorResponse(
     body.error ?? "job_invalid",
@@ -1494,8 +1369,8 @@ async function handleValidate(id: string): Promise<Response> {
 }
 
 /** Layer geometry (V3.3): GET /api/jobs/:id/geometry, 1:1 with
- * `mldxf geometry --json` — the server spawns the CLI and returns
- * the extractor's JSON (one entry per job layer: DXF loops as
+ * `camwise geometry --json` — the server calls the CLI in-process
+ * and returns the extractor's JSON (one entry per job layer: DXF loops as
  * sampled points + the layer's Z depths), computing nothing
  * itself. The 3D view fetches this; the toolpaths themselves come
  * from GET /api/jobs/:id. A v1 job is refused with the CLI's
@@ -1505,7 +1380,7 @@ async function handleGeometry(id: string): Promise<Response> {
   if (!dir) return errorResponse("job_not_found", `no such job: ${id}`, 404);
   if (!existsSync(dir))
     return errorResponse("job_not_found", `job dir not found: ${dir}`, 404);
-  const { body } = await runCli(["geometry", dir, "--json"]);
+  const { body } = await runCommand(["geometry", dir, "--json"]);
   if (body.ok) return jsonResponse(body);
   return errorResponse(
     body.error ?? "geometry_failed",
@@ -1574,7 +1449,7 @@ async function handleStatus(id: string): Promise<Response> {
     id: run.id,
     status: run.status,
     cancelled: run.cancelled,
-    pid: run.pid ?? null,
+    pid: null, // runs are in-process (V4.10 slice C) — no pid
     progress: run.progress,
     job: run.job ?? null,
     error: run.error ?? null,
@@ -1736,15 +1611,39 @@ const STATIC_TYPES: Record<string, string> = {
 /** Serve a file from server/public/ (V2.6). GET / serves
  * public/index.html; GET /public/* serves the file under it. The
  * resolved path must stay inside PUBLIC_DIR — no traversal. The
- * UI is plain HTML + vanilla JS + one CSS file, no build step, no
- * external resources (localhost, offline-safe). */
+ * UI is plain HTML + TypeScript + one CSS file, no build step, no
+ * external resources (localhost, offline-safe). The .ts sources
+ * are transpiled to JS on request (V4.10 slice D) so the browser
+ * keeps loading the same /public/*.js URLs as before — the
+ * transpiler strips the type-only imports, so the served script
+ * is the same IIFE the .js files used to carry. */
+const UI_TRANSPILER = new Bun.Transpiler({ loader: "ts" });
+const UI_TRANSPILE_CACHE = new Map<string, { mtimeMs: number; code: string }>();
+
 async function serveStatic(pathname: string): Promise<Response | null> {
   const rel =
     pathname === "/" ? "index.html" : pathname.replace(/^\/public\//, "");
   if (rel.includes("..")) return null;
   const path = resolve(PUBLIC_DIR, rel);
   if (path !== PUBLIC_DIR && !path.startsWith(PUBLIC_DIR + sep)) return null;
-  if (!existsSync(path)) return null;
+  if (!existsSync(path)) {
+    // A /public/*.js URL whose .js file is gone is served from its
+    // .ts source, transpiled on request (cached by mtime).
+    if (!rel.endsWith(".js")) return null;
+    const tsPath = path.slice(0, -".js".length) + ".ts";
+    if (!existsSync(tsPath)) return null;
+    const mtimeMs = statSync(tsPath).mtimeMs;
+    const cached = UI_TRANSPILE_CACHE.get(tsPath);
+    const code = cached && cached.mtimeMs === mtimeMs
+      ? cached.code
+      : UI_TRANSPILER.transformSync(await Bun.file(tsPath).text());
+    if (!cached || cached.mtimeMs !== mtimeMs) {
+      UI_TRANSPILE_CACHE.set(tsPath, { mtimeMs, code });
+    }
+    return new Response(code, {
+      headers: { "content-type": "text/javascript; charset=utf-8" },
+    });
+  }
   const ext = path.slice(path.lastIndexOf("."));
   const type = STATIC_TYPES[ext] ?? "application/octet-stream";
   return new Response(await Bun.file(path).arrayBuffer(), {
@@ -1855,22 +1754,18 @@ const interrupted = scanned.filter((j) => j.status === "interrupted").length;
 
 // The 3D view bundle (V3.3) is a build artifact, not checked in:
 // ensure it exists and is fresh before serving, so every launch
-// path — `mldxf serve`, `start.bat`, and a direct `bun run
+// path — `camwise serve`, `start.bat`, and a direct `bun run
 // server.ts` (the path the test drivers use) — serves a working
 // view. Best-effort and synchronous at startup: a failed build
 // never blocks the server (the view falls back to the toolpath
-// list), and an up-to-date bundle is a no-op.
+// list), and an up-to-date bundle is a no-op. In-process since
+// V4.10 slice E (lib/app/view_build.ts) — no spawned build.
 try {
-  const built = Bun.spawnSync(
-    [process.execPath, join(REPO_ROOT, "ts", "view3d", "build.ts"), "--json"],
-    { cwd: REPO_ROOT, timeout: 120000 },
-  );
-  const out = built.stdout ? built.stdout.toString().trim() : "";
-  const body = out ? JSON.parse(out) : null;
-  if (built.exitCode === 0 && body?.ok) {
-    log(`3D view bundle: ${body.built ? "built" : "up to date"} (${body.bundle})`);
+  const result = await ensureView3dBundle();
+  if (result.ok) {
+    log(`3D view bundle: ${result.built ? "built" : "up to date"} (${result.bundle})`);
   } else {
-    log(`3D view bundle: build did not run cleanly (${body?.error ?? "exit " + built.exitCode}) — the view will fall back to the toolpath list`);
+    log(`3D view bundle: build did not run cleanly (${result.error ?? "unknown error"}) — the view will fall back to the toolpath list`);
   }
 } catch (e: any) {
   log(`3D view bundle: ensure-build failed (${e?.message ?? e}) — the view will fall back to the toolpath list`);
@@ -1891,4 +1786,4 @@ const server = Bun.serve({
 });
 
 log(`mldxf-server listening on http://127.0.0.1:${server.port}`);
-log(`CLI: ${PYTHON} ${MLDXF_PY} (cli version ${CLI_VERSION})`);
+log(`CLI: camwise ${CLI_VERSION} (in-process, no subprocess)`);
