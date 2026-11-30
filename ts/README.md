@@ -105,7 +105,10 @@ profile), stable within an operation by plan order:
 
 - Coordinates are job coords in mm, Z=0 at the bottom of stock.
   All numbers are rounded to 0.001 mm (deterministic output).
-- `rapid` is always at or above the clearance plane.
+- `rapid` is at or above the clearance plane — except a bore
+  rapid-down, which is a straight vertical rapid from the clearance
+  plane down the cleared column to one approach above a pocket floor
+  (the driver guarantees the depended-on pocket was already emitted).
 - `arc` is first-class: `(x, y, z)` is the end point, `(i, j)` is the
   centre offset from the arc's start point, `cw` is the direction
   (`true` = G2 clockwise, `false` = G3 counter-clockwise). An arc
@@ -174,7 +177,9 @@ defaults (`finish_allowance_mm`, `tabs`, `stepdown_mm`,
 - `clearance_z_mm` = max part `z_top` + 5.0 mm. No clearance plane
   exists in the config (only `pin_clearance_mm`), so the generator
   defines and records this value in the section.
-- Rapids are always at `clearance_z_mm`. Feed-downs to a pocket
+- Rapids are at `clearance_z_mm` — except a bore rapid-down, which
+  is a straight vertical rapid from the clearance plane down the
+  cleared column to one approach above a pocket floor. Feed-downs to a pocket
   top pass through air (start_depth 0) or the already-cleared
   upper pocket (start_depth > 0, plan order).
 
@@ -182,7 +187,7 @@ defaults (`finish_allowance_mm`, `tabs`, `stepdown_mm`,
 
 Same job + same config snapshot → identical toolpaths: all
 coordinates rounded to 0.001 mm, centres sorted by (x, y), entries
-in a fixed cut order, no timestamps, no randomness. Re-running
+in plan order, no timestamps, no randomness. Re-running
 `mldxf toolpaths` on a v3 job recomputes from the plan + DXF and
 produces byte-identical toolpaths (verified by diffing two runs).
 

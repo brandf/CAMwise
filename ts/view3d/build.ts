@@ -14,42 +14,21 @@
 //   -> {ok, built, bundle, reason} — built=false means up to date.
 //   bun ts/view3d/build.ts --force   — rebuild even when up to date.
 //
-// Stale = the bundle is missing, or any input (entry, model,
-// three's package.json) is newer than the bundle. The build is
-// deterministic for a pinned three version (bun.lock), so a
-// rebuild of unchanged inputs is a no-op for the page.
-import { statSync, existsSync } from "node:fs";
+// V4.10 slice E: the build lives in the library now
+// (lib/app/view_build.ts ensureView3dBundle, called in-process by the
+// server and the CLI). This script is a thin wrapper around it, so
+// `bun ts/view3d/build.ts` keeps working with the same output and
+// the same exit codes (1 three_missing / build_failed, 2
+// internal_error).
 import { join } from "node:path";
+import { ensureView3dBundle } from "../../lib/app/view_build.ts";
 
 const ROOT = join(import.meta.dir, "..", "..");
-const ENTRY = join(import.meta.dir, "entry.ts");
-const MODEL = join(import.meta.dir, "model.ts");
-// V3.4: the entry imports the sim engine + tool profiles, so they
-// are staleness inputs too — a sim change must rebuild the bundle.
-// V3.5: the seek engine + GPU backend join them (the entry imports
-// both for the seekable sim).
-const SIM = join(ROOT, "ts", "sim.ts");
-const TOOLS = join(ROOT, "ts", "tools.ts");
-const SIM_SEEK = join(ROOT, "ts", "sim_seek.ts");
-const SIM_GPU = join(ROOT, "ts", "sim_gpu.ts");
-// Clamp check (V3.15 follow-up): the entry imports it for the
-// toolpath-vs-clamp summary line, so it joins the inputs too.
-const CLAMP_CHECK = join(ROOT, "ts", "clamp_check.ts");
-const THREE_PKG = join(ROOT, "node_modules", "three", "package.json");
-const OUTDIR = join(ROOT, "server", "public", "vendor");
-const BUNDLE = join(OUTDIR, "view3d.js");
+const BUNDLE = join(ROOT, "server", "public", "vendor", "view3d.js");
 
 const args = process.argv.slice(2);
 const asJson = args.includes("--json");
 const force = args.includes("--force");
-
-function mtime(path: string): number {
-  try {
-    return statSync(path).mtimeMs;
-  } catch {
-    return 0;
-  }
-}
 
 function emit(obj: Record<string, unknown>): void {
   if (asJson) console.log(JSON.stringify(obj));
@@ -65,46 +44,15 @@ function emit(obj: Record<string, unknown>): void {
 }
 
 async function main(): Promise<void> {
-  const bundleMtime = existsSync(BUNDLE) ? mtime(BUNDLE) : 0;
-  const newestInput = Math.max(mtime(ENTRY), mtime(MODEL), mtime(SIM), mtime(TOOLS), mtime(SIM_SEEK), mtime(SIM_GPU), mtime(CLAMP_CHECK), mtime(THREE_PKG));
-  if (!force && bundleMtime > 0 && newestInput <= bundleMtime) {
-    emit({ ok: true, built: false, bundle: BUNDLE, reason: "up to date" });
-    return;
-  }
-  if (!existsSync(THREE_PKG)) {
+  const result = await ensureView3dBundle({ force });
+  if (!result.ok) {
     emit({
-      ok: false, built: false, bundle: BUNDLE,
-      error: "three_missing",
-      message: "three is not installed — run `bun install three` in the repo root first",
+      ok: false, built: false, bundle: result.bundle,
+      error: result.error, message: result.message,
     });
     process.exit(1);
   }
-  const reason = !existsSync(BUNDLE)
-    ? "bundle missing"
-    : force ? "forced rebuild" : "inputs newer than bundle";
-  const result = await Bun.build({
-    entrypoints: [ENTRY],
-    outdir: OUTDIR,
-    // Bun names the output after the entry file (entry.js) unless
-    // told otherwise — the served name is view3d.js.
-    naming: { entry: "view3d.js" },
-    target: "browser",
-    // Classic script, not ESM: the app loads the bundle with a
-    // plain <script> tag, and an `export{...}` footer would be a
-    // SyntaxError there. The entry assigns window.MldxfView3d
-    // itself, so no module exports are needed.
-    format: "iife",
-    minify: true,
-  });
-  if (!result.success) {
-    const detail = result.logs.map((l) => l.message).join("; ");
-    emit({
-      ok: false, built: false, bundle: BUNDLE,
-      error: "build_failed", message: detail || "bun build failed",
-    });
-    process.exit(1);
-  }
-  emit({ ok: true, built: true, bundle: BUNDLE, reason });
+  emit({ ok: true, built: result.built, bundle: result.bundle, reason: result.reason });
 }
 
 main().catch((e: unknown) => {

@@ -107,13 +107,16 @@ print('flags:', m['flags'])
 echo "=== 19. tool plan check (expect A (2,1,5.4) B (2,1,5.7) C (2,1,6.1)) ==="
 $P multi_part.py test/container.step -o test/container_auto_out --auto --mode full 2>&1 | tail -1
 $P -c "import json; m=json.load(open('test/container_auto_out/manifest.json')); print([(p['id'], len(p['tools']), p['tool_changes'], round(p['total_seconds']/60,1)) for p in m['tool_plan']['plans']])"
-echo "=== 20. BRA-18: kookabus full (expect layers 20, flags 191, TOOL PLAN error lists ONLY P02_P02__POCKET_D0.60) ==="
+echo "=== 20. BRA-22: kookabus full (expect layers 20, flags 190, Plan A EM 1/2in + EM 0.50mm 2 changes 212.1 min, NO TOOL PLAN flag, spacing from plan A) ==="
 $P multi_part.py test/external/kookabus-03-enclosure.step -o test/external/kookabus_out_full --mode full 2>&1 | tail -1
 $P -c "
 import json
 m=json.load(open('test/external/kookabus_out_full/manifest.json'))
 print('layers:', len(m['layers']), 'flags:', len(m['flags']))
+print('plans:', [(p['id'], len(p['tools']), p['tool_changes'], round(p['total_seconds']/60,1)) for p in m['tool_plan']['plans']])
+print('tools A:', [(t['id'], t['name']) for t in m['tool_plan']['plans'][0]['tools']])
 print('TOOL PLAN:', [f for f in m['flags'] if 'TOOL PLAN' in f])
+print('spacing:', m['spacing'])
 "
 echo "=== 21. BRA-18: kookabus P01/P03 per-part plans (expect 1.00 mm tool in Plan A) ==="
 $P step_to_vcarve.py test/external/kookabus_out_full/parts/P01_P01.step -o test/external/kookabus_p01_bra18 --mode full 2>&1 | tail -1
@@ -156,12 +159,13 @@ print('parts', len(m['parts']), 'layers', len(m['layers']), 'flags', len(m['flag
 print('layout:', [(L['name'], L['x_mm'], L['y_mm'], L['profile_tool_dia_mm']) for L in m['layout']])
 print('plan A tools:', [(t['id'], t['name']) for t in m['tool_plan']['plans'][0]['tools']])
 "
-echo "=== 25. BRA-20: kookabus falls back to fit-rule maxima (expect layers 20, flags 191, profile_tools_from fit-rule maxima) ==="
+echo "=== 25. BRA-22: kookabus packs from plan A (expect layers 20, flags 190, profile_tools_from plan A, NO TOOL PLAN flag) ==="
 $P multi_part.py test/external/kookabus-03-enclosure.step -o test/external/kookabus_bra20_out --mode full 2>&1 | tail -1
 $P -c "
 import json
 m=json.load(open('test/external/kookabus_bra20_out/manifest.json'))
 print('layers:', len(m['layers']), 'flags:', len(m['flags']))
+print('plans:', [(p['id'], len(p['tools']), p['tool_changes'], round(p['total_seconds']/60,1)) for p in m['tool_plan']['plans']])
 print('spacing:', m['spacing'])
 print('layout profile tools:', [(L['name'], L['profile_tool_dia_mm']) for L in m['layout']])
 print('TOOL PLAN:', [f for f in m['flags'] if 'TOOL PLAN' in f])

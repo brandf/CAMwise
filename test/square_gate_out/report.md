@@ -2,6 +2,8 @@
 
 Stock: 80.00 x 60.00 x 10.00 mm, Z 0.00..10.00
 
+Material: none given — suggested 80 x 60 x 10 mm (footprint rounded up to 10 mm).
+
 Layers (3):
 
 - DRILL_D10.00_THRU: drill, start 0.00, cut 10.00, 1 segments
@@ -20,8 +22,8 @@ Cut order (tool changes marked):
   — change to T1 (End Mill 1/4 in (6.35 mm)) —
 - PROFILE_THRU (profile, endmill): est 41 s — largest endmill that fits — tabs x4 (5.0 x 1.0 mm)
 Fallback plans (same DXF, run manifest_plan_<id>.txt instead):
-- Plan B (two-pass finish — sharper pocket corners): 2 tool(s), 2 change(s), est 8.9 min — T1 End Mill 3/16 in (4.76 mm), T2 End Mill 1/16 in (1.59 mm)
-- Plan C (two-pass finish — sharper pocket corners): 3 tool(s), 3 change(s), est 9.5 min — T1 Drill 10.00 mm, T2 End Mill 1/2 in (12.70 mm), T3 End Mill 1/16 in (1.59 mm)
+- Plan B (two-pass finish — sharper pocket corners): 2 tool(s), 2 change(s), est 8.5 min — T1 End Mill 3/8 in (9.53 mm), T2 End Mill 1/16 in (1.59 mm)
+- Plan C (two-pass finish — sharper pocket corners): 2 tool(s), 2 change(s), est 8.9 min — T1 End Mill 1/4 in (6.35 mm), T2 End Mill 1.00 mm
 Review the tools against your VCarve library before cutting — the gadget asks you to pick each one from the library, or uses the recommendation above if you cancel.
 
 Holes (1):

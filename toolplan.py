@@ -23,11 +23,8 @@ Design decisions (Brandon, 2026-11-08):
     as its own manifest_<id>.txt; the gadget runs whichever file
     you pick.
   - No automatic tool changer: every tool change is manual, so the
-    optimiser charges tool_change_seconds per change — the EFFECTIVE
-    cost (default 300 s: 120 s wall clock + the stop, swap and
-    re-zero hassle; Brandon Nov 28, 2026: "my soul dies a little
-    bit every time I have to do a tool change") — and can pick a
-    SMALLER tool for everything when that beats the
+    optimiser charges tool_change_seconds per change (default 120 s)
+    and can pick a SMALLER tool for everything when that beats the
     optimal-tool-per-operation plan plus a manual change.
   - CAM practice: EVERY profile layer gets TABS by default — the outer
     profile (the part) and every through cut (the slug inside the
@@ -48,19 +45,12 @@ How it works:
     Layers may also carry "depends_on" (a layer name that must be cut
     first — a facing pocket for a surface drill, a parent pocket for
     a pocket-in-pocket child). The planner orders by dependency first.
-  - A plan is a TOOL SET: a set of endmills (0-3 sizes) plus, per
+  - A plan is a TOOL SET: a set of endmills (0-2 sizes) plus, per
     distinct hole diameter, "drill it" or "bore it with an endmill".
     Per layer the tool is then forced (largest fitting endmill in the
     set, exact drill, or largest endmill that fits the hole for a
-    bore). Enumerating tool sets (<= 130 sets x <= 4 drill modes) is
+    bore). Enumerating tool sets (<= 46 sets x <= 4 drill modes) is
     cheap and exact — no per-layer combinatorial search.
-  - Overcut (B24): a pocket/slot whose narrowest spot is within
-    max_overcut_mm_per_side (default 1.0 mm/side) of a tool already
-    in the set is cut with that tool, overcutting the walls, instead
-    of adding a smaller tool (an extra change). The overcut is
-    reported in the plan (never silent) and the generator +
-    verifier honour it: the tool runs down the channel centreline,
-    and the intended-floor map is built from the overcut loops.
   - Rough + finish (BRA-14): for a pocket whose corners the roughing
     tool would round beyond their design radius, the plan can add a
     finish pass with the smallest smaller endmill in the set, removing
@@ -98,21 +88,8 @@ INCH_TO_MM = 25.4
 
 DEFAULTS = {
     # Manual tool change, no ATC. The knob that makes "one smaller
-    # tool for everything" win when it should. The EFFECTIVE cost
-    # of a change, not the wall clock: 120 s of clock + the stop,
-    # swap and re-zero hassle (Brandon, Nov 28, 2026: "my soul
-    # dies a little bit every time I have to do a tool change").
-    # Seconds; set it in config.json -> toolplan.tool_change_seconds
-    # to match your own tolerance for changes.
-    "tool_change_seconds": 300,
-    # B24 overcut: a pocket/slot may be cut with a tool wider than
-    # its narrowest spot when the overcut per side is within this.
-    # The measured case: a 6.35 mm tool in a 5.03 mm annulus
-    # overcuts 0.66 mm/side and avoids a 300 s change. 1.0 mm/side
-    # covers that near-miss with headroom; it stays small because
-    # it is a dimensional error on the part, and it is always
-    # reported in the plan. 0 disables overcutting entirely.
-    "max_overcut_mm_per_side": 1.0,
+    # tool for everything" win when it should. Seconds.
+    "tool_change_seconds": 120,
     # Brandon's actual bits: imperial, 1/16" .. 1/2". The optimiser
     # only ever recommends these sizes (drills are exact hole dia).
     "standard_endmills_in": [0.5, 0.375, 0.25, 0.1875, 0.125, 0.0625],
@@ -135,7 +112,7 @@ DEFAULTS = {
     "spindle_rpm": 20000,
     "stepdown_mm": 3.0,
     "stepover_pct": 40,
-    "tabs": {"enabled": True, "count": 4, "length_mm": 5.0, "thickness_mm": 3.0},
+    "tabs": {"enabled": True, "count": 4, "length_mm": 5.0, "thickness_mm": 1.0},
     "max_plans": 3,
     # Tool-size cap (Brandon, 2026-11-21, VCarve V12.5 live test): no
     # endmill bigger than this fraction of the part's smallest
@@ -815,15 +792,12 @@ def _est_profile(layer, tool, st):
     # to the contour start; through-cuts ramp along the slot)
     if not _is_through_cut(layer):
         total += contours * max(2 * float(tool["dia_mm"]), 10.0) / feed
-    # tabbed bottom traversal: one more full contour, and a
-    # reposition per loop (none when the layer is a single loop —
-    # the tool already ends at its start). The ramps over the tab
-    # spans ride the contour at feed rate (B23: no vertical plunge
-    # at a tab boundary), so they add no plunge time — the old
-    # 2*count*tab_thick/plunge term counted vertical lifts that no
-    # longer exist.
+    # tabbed bottom traversal: one more full contour, the lifts
+    # over the tab spans, and a reposition per loop (none when the
+    # layer is a single loop — the tool already ends at its start)
     if use_tabs:
         total += contour_perim / feed
+        total += 2 * int(tabs["count"]) * tab_thick / plunge
         if contours > 1:
             total += contours * ((gap + depth) / RAPID_MM_S
                                  + _APPROACH_MM / RAPID_MM_S
@@ -872,7 +846,7 @@ def _est_finish(layer, tool, st):
     return total
 
 
-OP_RANK = {"facing": 0, "drill": 0, "pocket": 1, "profile": 2}
+OP_RANK = {"drill": 0, "pocket": 1, "profile": 2}
 
 
 def order_entries(entries, tool_key):
@@ -896,27 +870,6 @@ def order_entries(entries, tool_key):
     last_idx = {}
     for i, e in enumerate(entries):
         last_idx[e["layer"]] = i
-    def _part_of(e):
-        # The owning part of an entry: a raw layer dict carries
-        # "part" directly; a plan entry carries its job layer in
-        # "_L". Single-part layers carry no part (None).
-        if isinstance(e.get("_L"), dict):
-            return e["_L"].get("part")
-        return e.get("part")
-    # B16: facing first, as a hard dependency. A facing layer
-    # clears the stock above a part's top; every other layer of
-    # that part must run after it (a pocket/drill entry feeds down
-    # to the part top through the facing excess otherwise). The
-    # dependency is implicit — the classifier does not set it
-    # (depends_on is single-valued and already carries the parent
-    # pocket / facing pocket) — and it composes with the explicit
-    # deps (deps is a set). A facing layer absent from this entry
-    # list (e.g. --only filtered it out) adds nothing, silently:
-    # the subset is the user's choice.
-    facing_idx = {}
-    for i, e in enumerate(entries):
-        if e.get("operation") == "facing":
-            facing_idx[_part_of(e)] = i
     deps = [set() for _ in range(n)]
     warnings = []
     for i, e in enumerate(entries):
@@ -931,10 +884,6 @@ def order_entries(entries, tool_key):
         j = e.get("depends_on_entry")
         if j is not None and 0 <= j < n and j != i:
             deps[i].add(j)
-        if e.get("operation") != "facing":
-            f = facing_idx.get(_part_of(e))
-            if f is not None and f != i:
-                deps[i].add(f)
     indeg = [len(deps[i]) for i in range(n)]
     dependents = [[] for _ in range(n)]
     for i in range(n):
@@ -1031,14 +980,6 @@ def _finish_variant(entries, em_set, em_tools, st):
         if e["operation"] != "pocket":
             out.append(e)
             continue
-        if e.get("overcut_mm_per_side", 0.0) > 0:
-            # B24: an overcut pocket stays single-pass — the finish
-            # pass would chase exact corners the rough pass already
-            # surrendered, and its smaller tool may not fit the
-            # overcut channel either. The overcut decision (avoid a
-            # change) dominates the corner decision.
-            out.append(e)
-            continue
         L = e["_L"]
         corner = L.get("est", {}).get("corner_radius_mm")
         rough_r = e["tool"]["dia_mm"] / 2.0
@@ -1121,17 +1062,7 @@ def tabs_for_layer(layer, st):
     too (an open slot would be part of the outer wire), so they get
     tabs as well.
     Count scales with perimeter: a small slug does not need (or fit)
-    4 tabs; config count is the maximum.
-    Peak (B23): 3D (ramped) tabs, 3 mm at the peak by default —
-    the 1.0 mm flat tabs lost the part on the first cut. The peak
-    is capped below the part thickness: a tab at or above the part
-    thickness leaves no separation (the profile never cuts through
-    at the tab). Cap rule: peak = min(configured, 0.5 * part
-    thickness) — at least half the part's height is cut through at
-    every tab, so the part still separates by hand. The part
-    thickness is the layer's part_z_top (set by the classifier),
-    else the plan_tools part_z_top map by part prefix; when neither
-    is known the configured peak stands (orientation scoring)."""
+    4 tabs; config count is the maximum."""
     t = st["tabs"]
     if not t.get("enabled", True):
         return None
@@ -1147,18 +1078,8 @@ def tabs_for_layer(layer, st):
     count = int(t.get("count", 4))
     if perim > 0:
         count = min(count, 2 if perim < 80 else 3 if perim < 150 else 4)
-    thick = float(t.get("thickness_mm", 3.0))
-    part_thick = layer.get("part_z_top")
-    if part_thick is None:
-        zt = (st or {}).get("_part_z_top") or {}
-        part_thick = zt.get(layer.get("part"))
-    if part_thick is not None:
-        try:
-            thick = min(thick, 0.5 * float(part_thick))
-        except (TypeError, ValueError):
-            pass
     return {"count": count, "length_mm": round(length, 2),
-            "thickness_mm": round(thick, 3)}
+            "thickness_mm": float(t.get("thickness_mm", 1.0))}
 
 
 def _tool_cap_mm(layer, part_min_dim, st):
@@ -1197,93 +1118,6 @@ def _fits(tool_dia, min_width_mm):
     a <= 0.41 mm tool, which does not exist in the set), 0.80 mm
     fits W >= 1.20 mm."""
     return tool_dia <= min_width_mm - min(0.5, 0.5 * tool_dia)
-
-
-def _overcut_mm_per_side(tool_dia, min_width_mm):
-    """How far a too-wide tool would cut into each wall of a
-    pocket/slot of width min_width_mm: (dia - width)/2 when the tool
-    is wider than the channel, else 0.0. A tool narrower than the
-    channel never overcuts — whether it has room to move is _fits'
-    business, not this (a narrow tool failing clearance stays a hard
-    failure; only a too-wide tool is rescued, by running down the
-    channel centreline)."""
-    return max(0.0, (tool_dia - min_width_mm) / 2.0)
-
-
-def _overcut_limit_mm_per_side(min_width_mm, st):
-    """The overcut a pocket/slot of this width may take (B24): the
-    smaller of max_overcut_mm_per_side (default 1.0 mm/side) and a
-    quarter of the channel width. The absolute cap alone would let
-    a big tool erase a narrow feature — a 3.17 mm tool in a 1.5 mm
-    slot overcuts 0.84 mm/side, 56% of the width — so the relative
-    cap is the safety rail: the overcut never exceeds a quarter of
-    the feature's width."""
-    return min(float(st.get("max_overcut_mm_per_side", 1.0)),
-               0.25 * float(min_width_mm))
-
-
-def _profile_cap_mm(layer, profile_caps):
-    """Largest endmill this layer's part may use for a PROFILE
-    (B24 kookabus fix): the layout was packed for the pre-plan's
-    per-part profile tools, so a merged plan's profile tools must
-    not exceed them, or the packed gaps don't fit and the BRA-16
-    spacing re-check fails the run. profile_caps is
-    {part_prefix: max_dia_mm} (None = no cap for that part); None
-    overall means no constraint. Pockets/facing/drills are NOT
-    capped by this — only the profile tool cuts the outline the
-    gaps were spaced for. The part is layer["part"] (merged jobs)
-    or the layer-name prefix before "__"."""
-    if not profile_caps:
-        return None
-    key = (layer or {}).get("part")
-    if key is None:
-        key = (layer or {}).get("layer", "").split("__", 1)[0]
-    cap = profile_caps.get(key)
-    return float(cap) if cap is not None else None
-
-
-def _pick_pocket_tool(em_set, em_tools, min_width_mm, cap, st,
-                      cap_blocked=None, layer_name=None,
-                      profile_cap=None, profile_cap_blocked=None):
-    """The tool for a pocket/slot layer from a candidate endmill set
-    (B24). The largest tool in the set that either fits under _fits
-    (overcut 0) or overcuts within the limit — a too-wide tool runs
-    down the channel centreline, cutting into each wall by
-    (dia - width)/2. It is already in the set, so it costs no
-    change, and it is the fastest tool for the layer. A tool
-    narrower than the channel that fails _fits is NOT rescued
-    (clearance is a hard rule — only a too-wide tool overcuts).
-    Returns (tool, overcut_mm_per_side) or (None, None). The
-    tool-size cap applies, and a layer the cap alone rules out is
-    recorded in cap_blocked (the no-plan error names it). The
-    profile cap (B24 kookabus fix — the packed layout's per-part
-    profile-tool limit) applies after it, and a layer it alone
-    rules out is recorded in profile_cap_blocked, so the no-plan
-    error names the right cap. Facing never reaches here (its
-    width is the part outline — an overcut there would cut outside
-    the part); callers pass facing layers through the hard fit rule
-    instead."""
-    mw = float(min_width_mm)
-    limit = _overcut_limit_mm_per_side(mw, st)
-    cands = [d for d in sorted(em_set, reverse=True)
-             if _fits(d, mw)
-             or (d > mw and _overcut_mm_per_side(d, mw) <= limit + 1e-9)]
-    if cap is not None:
-        capped = [d for d in cands if d <= cap + 1e-9]
-        if not capped and cands and cap_blocked is not None \
-                and layer_name is not None:
-            cap_blocked.append(layer_name)
-        cands = capped
-    if profile_cap is not None:
-        capped = [d for d in cands if d <= profile_cap + 1e-9]
-        if not capped and cands and profile_cap_blocked is not None \
-                and layer_name is not None:
-            profile_cap_blocked.append(layer_name)
-        cands = capped
-    if not cands:
-        return None, None
-    d = cands[0]
-    return em_tools[d], _overcut_mm_per_side(d, mw)
 
 
 def profile_tool_diameter(layers, cfg=None, part_min_dim=None):
@@ -1341,54 +1175,7 @@ def plan_profile_tools(plan):
     return per_part
 
 
-def owned_drill_dias(cfg):
-    """Owned drill diameters (mm) from the config's "tools" section
-    (B21) — the home tools.json merged into the --config by
-    `mldxf plan`. Returns None when no inventory is recorded (no
-    "tools" key, or an empty tools list): the planner then behaves
-    exactly as in V1 (any hole may be drilled). A non-empty
-    inventory restricts blind holes: a blind hole is drilled only
-    when an exact-diameter drill is owned, else it is bored with
-    the largest endmill that fits. Through holes are always
-    drillable (clearance) and are unaffected. Entries are matched
-    by kind == "drill" and dia_mm; the id ("D2.25") is the fallback
-    when dia_mm is absent. Diameters are rounded to 3 decimals,
-    the same rounding the hole diameters get."""
-    tools = (cfg or {}).get("tools")
-    if tools is None:
-        return None
-    if isinstance(tools, dict):
-        entries = tools.get("tools")
-    else:
-        entries = tools
-    if not entries:
-        return None
-    dias = set()
-    for e in entries:
-        if not isinstance(e, dict) or e.get("kind") != "drill":
-            continue
-        dia = e.get("dia_mm")
-        if dia is None:
-            ident = str(e.get("id") or "")
-            if ident.startswith("D"):
-                try:
-                    dia = float(ident[1:])
-                except ValueError:
-                    dia = None
-        if dia is None:
-            continue
-        try:
-            dias.add(round(float(dia), 3))
-        except (TypeError, ValueError):
-            continue
-    # A non-empty inventory with no drills is still an inventory:
-    # it owns no drill, so every blind hole bores. Only a missing
-    # or empty inventory means "no inventory recorded yet" (V1).
-    return dias
-
-
-def plan_tools(layers, cfg=None, part_min_dim=None, part_z_top=None,
-               owned_drills=None, profile_caps=None):
+def plan_tools(layers, cfg=None, part_min_dim=None, part_z_top=None):
     """Rank tool-set plans for these layers. Returns
     {"plans": [best, ...up to max_plans], "error": None} or
     {"plans": [], "error": "..."} when no standard tool can cut a layer.
@@ -1398,22 +1185,7 @@ def plan_tools(layers, cfg=None, part_min_dim=None, part_z_top=None,
     part_z_top is {prefix: z_top} for a merged job (V3.14): the
     estimators need each part's top to get the clearance air gap
     right (clearance is max z_top + 5 mm). Single-part callers omit
-    it and the gap defaults to 5 mm, which is exact there.
-    owned_drills is the set of owned drill diameters in mm (B21,
-    from owned_drill_dias(cfg)); None means no inventory is
-    recorded and the planner behaves exactly as in V1. With an
-    inventory, a blind hole is drilled only when its exact diameter
-    is owned, else it is bored; through holes are always drillable.
-    A blind hole no endmill can bore is a named missing_tool error,
-    never a silent drill.
-    profile_caps is {prefix: max profile-tool dia in mm} (B24
-    kookabus fix): the layout was packed for the pre-plan's
-    per-part profile tools, so a merged plan's PROFILE tools must
-    not exceed them, or the packed gaps don't fit and the BRA-16
-    spacing re-check fails the run. Only profile layers are capped
-    (pockets/facing may still use the big tool — the gaps were
-    spaced for the outline, not the interior). None means no
-    constraint (single-part callers omit it)."""
+    it and the gap defaults to 5 mm, which is exact there."""
     st = settings(cfg)
     if part_z_top:
         st["_part_z_top"] = dict(part_z_top)
@@ -1437,77 +1209,26 @@ def plan_tools(layers, cfg=None, part_min_dim=None, part_z_top=None,
     drill_tools = {d: make_drill(d, st) for d in hole_dias}
 
     has_cutting = any(L["operation"] in ("pocket", "profile") for L in layers)
-    # Endmill subsets of size 0..3 (0 only valid when nothing needs one).
-    # B24: the cap is 3, not 2 — the change is now priced at its
-    # effective 300 s, so the ranking itself prices a third endmill
-    # correctly: a 3-endmill plan only wins when it saves more
-    # cutting time than its extra change costs. The old 2-cap was a
-    # search-space guard from before the cost model carried the
-    # change price; keeping it would hide plans the ranking would
-    # pick (a wide + medium + narrow pocket set needs three sizes).
-    # Enumeration grows 46 -> 130 sets, still cheap.
+    # Endmill subsets of size 0..2 (0 only valid when nothing needs one).
     em_sets = []
-    for r in (0, 1, 2, 3):
+    for r in (0, 1, 2):
         for combo in itertools.combinations(sorted(em_sizes, reverse=True), r):
             if r == 0 and has_cutting:
                 continue
             em_sets.append(set(combo))
     # Per hole diameter: drill it, or bore it. Cap the combinations.
-    # B21: with an inventory, only drillable diameters may be
-    # drilled — through holes (clearance) and blind holes whose
-    # exact diameter is owned. A blind hole with no owned drill is
-    # bored in every candidate, so it never appears in a drill set
-    # and the drill mode is never even generated for it. Without an
-    # inventory (owned_drills None) every diameter is drillable, as
-    # in V1.
-    if owned_drills is not None:
-        drillable = set()
-        for L in layers:
-            if L["operation"] != "drill":
-                continue
-            dia = round(float(L.get("est", {}).get(
-                "hole_dia_mm", L.get("diameter", 0))), 3)
-            if L.get("through") or dia in owned_drills:
-                drillable.add(dia)
-    else:
-        drillable = set(hole_dias)
-    if len(drillable) > 4:
-        drill_modes = [set(drillable), set()]
+    if len(hole_dias) > 4:
+        drill_modes = [set(hole_dias), set()]
     else:
         drill_modes = []
-        for r in range(len(drillable) + 1):
-            for combo in itertools.combinations(sorted(drillable), r):
+        for r in range(len(hole_dias) + 1):
+            for combo in itertools.combinations(hole_dias, r):
                 drill_modes.append(set(combo))
-
-    # B21: a blind hole with no owned drill can only be bored, and a
-    # bore needs an endmill <= 0.8x the hole diameter. If no standard
-    # endmill fits (the hole is too small, or the tool cap blocks
-    # every fitting endmill), the hole can never be cut — record it
-    # now, once, so the no-plan error names the missing tool instead
-    # of the generic "no valid tool plan". (The candidate loop below
-    # would fail every combination for the same reason; this is the
-    # global version of that failure.)
-    bore_blocked = []  # (layer, dia)
-    if owned_drills is not None:
-        for L in layers:
-            if L["operation"] != "drill" or L.get("through"):
-                continue
-            dia = round(float(L.get("est", {}).get(
-                "hole_dia_mm", L.get("diameter", 0))), 3)
-            if dia in owned_drills:
-                continue
-            fitting = [d for d in em_sizes if d <= 0.8 * dia]
-            cap = _tool_cap_mm(L, part_min_dim, st)
-            if cap is not None:
-                fitting = [d for d in fitting if d <= cap + 1e-9]
-            if not fitting:
-                bore_blocked.append((L["layer"], dia))
 
     max_corner = st.get("max_corner_radius_mm")
     want_finish = bool(st.get("finish_corners", True))
     candidates = []
     cap_blocked = []  # layers the tool-size cap alone ruled out
-    profile_cap_blocked = []  # layers the packed profile cap ruled out
     for em_set in em_sets:
         for drill_set in drill_modes:
             assigned = []  # entry dicts (layer, tool, kind, note, seconds, ...)
@@ -1516,12 +1237,11 @@ def plan_tools(layers, cfg=None, part_min_dim=None, part_z_top=None,
                 op = L["operation"]
                 e = L.get("est", {})
 
-                def _entry(tool, kind, note, seconds, overcut=0.0):
+                def _entry(tool, kind, note, seconds):
                     return {"layer": L["layer"], "operation": op,
                             "tool": tool, "tool_id": tool["id"],
                             "kind": kind, "note": note, "seconds": seconds,
                             "allowance_mm": 0.0,
-                            "overcut_mm_per_side": float(overcut),
                             "depends_on": L.get("depends_on"),
                             "depends_on_entry": None, "_L": L}
 
@@ -1550,91 +1270,39 @@ def plan_tools(layers, cfg=None, part_min_dim=None, part_z_top=None,
                             tool, "bore",
                             f"bore with {tool['name']} (no drill in this plan)",
                             _est_bore(L, tool, st)))
-                elif op in ("pocket", "facing"):
-                    # Facing (B16) is priced like a pocket: it IS a
-                    # pocket over the part's outer outline, from the
-                    # stock top down to the part top — same ring
-                    # machinery, same estimator. Its est carries the
-                    # footprint area / min width / perimeter, like a
-                    # pocket est. The finish variant never applies
-                    # (it keys on operation == "pocket"), and the
-                    # corner gate ignores non-pocket layers.
+                elif op == "pocket":
                     mw = float(e.get("min_width_mm", 0))
+                    fitting = [d for d in sorted(em_set, reverse=True) if _fits(d, mw)]
                     cap = _tool_cap_mm(L, part_min_dim, st)
-                    if op == "facing":
-                        # Facing is never overcut (its width is the
-                        # part outline — an overcut there would cut
-                        # outside the part); the hard fit rule stands.
-                        fitting = [d for d in sorted(em_set, reverse=True)
-                                   if _fits(d, mw)]
-                        if cap is not None:
-                            capped = [d for d in fitting if d <= cap + 1e-9]
-                            if not capped and fitting:
-                                cap_blocked.append(L["layer"])
-                            fitting = capped
-                        if not fitting:
-                            ok = False
-                            break
-                        tool = em_tools[fitting[0]]
-                        assigned.append(_entry(
-                            tool, "endmill", "largest endmill that fits",
-                            _est_pocket(L, tool, st)))
-                    else:
-                        tool, overcut = _pick_pocket_tool(
-                            em_set, em_tools, mw, cap, st,
-                            cap_blocked, L["layer"])
-                        if tool is None:
-                            ok = False
-                            break
-                        note = "largest endmill that fits"
-                        if overcut > 0:
-                            note = (f"overcuts walls by {overcut:.2f} mm/side "
-                                    f"(pocket {mw:.2f} mm wide, {tool['name']}) — "
-                                    f"avoids a tool change")
-                        assigned.append(_entry(
-                            tool, "endmill", note,
-                            _est_pocket(L, tool, st), overcut))
+                    if cap is not None:
+                        capped = [d for d in fitting if d <= cap + 1e-9]
+                        if not capped and fitting:
+                            cap_blocked.append(L["layer"])
+                        fitting = capped
+                    if not fitting:
+                        ok = False
+                        break
+                    tool = em_tools[fitting[0]]
+                    assigned.append(_entry(tool, "endmill", "largest endmill that fits",
+                                           _est_pocket(L, tool, st)))
                 elif op == "profile":
-                    cap = _tool_cap_mm(L, part_min_dim, st)
-                    pcap = _profile_cap_mm(L, profile_caps)
                     if _is_outer_profile(L):
                         fitting = sorted(em_set, reverse=True)
-                        if cap is not None:
-                            capped = [d for d in fitting if d <= cap + 1e-9]
-                            if not capped and fitting:
-                                cap_blocked.append(L["layer"])
-                            fitting = capped
-                        if pcap is not None:
-                            capped = [d for d in fitting if d <= pcap + 1e-9]
-                            if not capped and fitting:
-                                profile_cap_blocked.append(L["layer"])
-                            fitting = capped
-                        if not fitting:
-                            ok = False
-                            break
-                        tool = em_tools[fitting[0]]
-                        assigned.append(_entry(tool, "endmill", "largest endmill that fits",
-                                               _est_profile(L, tool, st)))
                     else:  # through-cut slot: the tool must fit the slot
-                        # B24: a slot may be overcut like a pocket —
-                        # the generator centres the tool on the slot,
-                        # so a too-wide tool overcuts both walls
-                        # symmetrically by construction.
                         mw = float(e.get("min_width_mm", 0))
-                        tool, overcut = _pick_pocket_tool(
-                            em_set, em_tools, mw, cap, st,
-                            cap_blocked, L["layer"], pcap,
-                            profile_cap_blocked)
-                        if tool is None:
-                            ok = False
-                            break
-                        note = "largest endmill that fits"
-                        if overcut > 0:
-                            note = (f"overcuts walls by {overcut:.2f} mm/side "
-                                    f"(slot {mw:.2f} mm wide, {tool['name']}) — "
-                                    f"avoids a tool change")
-                        assigned.append(_entry(tool, "endmill", note,
-                                               _est_profile(L, tool, st), overcut))
+                        fitting = [d for d in sorted(em_set, reverse=True) if _fits(d, mw)]
+                    cap = _tool_cap_mm(L, part_min_dim, st)
+                    if cap is not None:
+                        capped = [d for d in fitting if d <= cap + 1e-9]
+                        if not capped and fitting:
+                            cap_blocked.append(L["layer"])
+                        fitting = capped
+                    if not fitting:
+                        ok = False
+                        break
+                    tool = em_tools[fitting[0]]
+                    assigned.append(_entry(tool, "endmill", "largest endmill that fits",
+                                           _est_profile(L, tool, st)))
                 else:
                     ok = False
                     break
@@ -1669,68 +1337,31 @@ def plan_tools(layers, cfg=None, part_min_dim=None, part_z_top=None,
                     "cutting_seconds": round(cutting, 1),
                     "tool_changes": changes,
                     "change_seconds": round(changes * float(st["tool_change_seconds"]), 1),
-                    # B24: the plan carries its own cost basis (the
-                    # effective change cost it was ranked under) and
-                    # every deliberate overcut, so the report, the
-                    # manifest and the generator/verifier all read
-                    # the same numbers — never a hardcoded 120 s
-                    # downstream, never a silent overcut.
-                    "tool_change_seconds": float(st["tool_change_seconds"]),
-                    "overcuts": [{"layer": e["layer"], "tool_id": e["tool_id"],
-                                  "overcut_mm_per_side": round(
-                                      e.get("overcut_mm_per_side", 0.0), 3),
-                                  "min_width_mm": round(float(
-                                      e["_L"].get("est", {}).get(
-                                          "min_width_mm", 0)), 3)}
-                                 for e in ordered
-                                 if e.get("overcut_mm_per_side", 0.0) > 0],
                     "tools": [dict(t, tool_number=i + 1)
                               for i, t in enumerate(tools_in_order)],
                     "layers": [{"layer": e["layer"], "operation": e["operation"],
                                 "tool_id": e["tool_id"], "kind": e["kind"], "note": e["note"],
                                 "seconds": round(e["seconds"], 1),
                                 "allowance_mm": e.get("allowance_mm", 0.0),
-                                "overcut_mm_per_side": round(
-                                    e.get("overcut_mm_per_side", 0.0), 3),
                                 "tabs": tabs_for_layer(e["_L"], st)} for e in ordered],
                 })
     if not candidates:
         bad = []
-        # B21, first: a hole that can neither be drilled (no owned
-        # drill) nor bored (no fitting endmill) is a named
-        # missing-tool error — the run fails loudly on it, never
-        # silently drills it with the gadget's fallback.
-        for layer_name, dia in bore_blocked:
-            bad.append(f"missing_tool: {layer_name} (Ø{dia:.2f} mm blind hole — "
-                       f"no Ø{dia:.2f} mm drill owned and no endmill fits to bore it; "
-                       f"smallest standard endmill is {min(em_sizes):.2f} mm)")
         if cap_blocked:
             ratio = st.get("max_endmill_ratio")
             bad.append(f"tool cap (no endmill over {ratio:.3g} x the part's "
                        f"smallest side) blocks a tool for: "
                        + ", ".join(sorted(set(cap_blocked))))
-        if profile_cap_blocked:
-            bad.append("packed profile cap (the layout was spaced for "
-                       "smaller profile tools) blocks a tool for: "
-                       + ", ".join(sorted(set(profile_cap_blocked))))
         for L in layers:
             if L["operation"] == "pocket":
                 mw = float(L.get("est", {}).get("min_width_mm", 0))
-                limit = _overcut_limit_mm_per_side(mw, st)
-                if not any(_fits(d, mw)
-                           or (d > mw and _overcut_mm_per_side(d, mw) <= limit)
-                           for d in em_sizes):
+                if not any(_fits(d, mw) for d in em_sizes):
                     bad.append(f"{L['layer']} (pocket only {mw:.2f} mm wide — "
-                               f"smallest standard endmill is {min(em_sizes):.2f} mm, "
-                               f"overcut limit {limit:g} mm/side)")
+                               f"smallest standard endmill is {min(em_sizes):.2f} mm)")
             if L["operation"] == "profile" and not _is_outer_profile(L):
                 mw = float(L.get("est", {}).get("min_width_mm", 0))
-                limit = _overcut_limit_mm_per_side(mw, st)
-                if not any(_fits(d, mw)
-                           or (d > mw and _overcut_mm_per_side(d, mw) <= limit)
-                           for d in em_sizes):
-                    bad.append(f"{L['layer']} (slot only {mw:.2f} mm wide, "
-                               f"overcut limit {limit:g} mm/side)")
+                if not any(_fits(d, mw) for d in em_sizes):
+                    bad.append(f"{L['layer']} (slot only {mw:.2f} mm wide)")
         return {"plans": [], "error": "no standard tool fits: " + "; ".join(bad)
                 if bad else "no valid tool plan for these layers"}
     # Dedupe by (tool complement, variant), keep the fastest of each;
@@ -1804,45 +1435,25 @@ def post_steps_from_flags(flags):
 
 def manifest_txt(plan, layers, dxf_name, st=None, flags=None):
     """manifest.txt v2: # tool / # tabs / # plan comment lines, then
-    layer|operation|start|cut|part|tool_id|allowance|kind|floor_z per
-    layer, in cut order. Old gadgets ignore the extra fields (they
-    read fields 1-4; v0.3 reads field 6). Field 7 is the wall
-    allowance in mm (rough passes), field 8 the pass kind
-    (rough/finish — the gadget names the two toolpaths on one layer
-    differently; "bore" — a blind hole bored as a pocket — rides
-    here too, and the gadget pockets it). Field 9 is the layer
-    floor's height above the stock bottom in mm (B22): the gadget
-    turns it into VCarve `z` formulas so pocket/drill/facing depths
-    survive a material-thickness change; empty when the classifier
-    did not record one (old jobs), and then the gadget falls back
-    to the baked literals.
-    Tabs ride on `# tabs: <layer>|<count>|<length_mm>|<thickness_mm>|<3d>`
-    lines, one per tabbed profile layer; the 3d flag is 1 for ramped
-    3D tabs (B23 — the only kind the planner emits) and 0 for flat
-    ones. Post-processing steps ride on `# post: [method] step
-    (parts)` lines, one per unique step — the gadget lists them in
-    its final dialog so the operator knows what to do after the CNC
-    cut (e.g. round over the outer edge on the router table)."""
+    layer|operation|start|cut|part|tool_id|allowance|kind per layer,
+    in cut order. Old gadgets ignore the extra fields (they read
+    fields 1-4; v0.3 reads field 6). Field 7 is the wall allowance
+    in mm (rough passes), field 8 the pass kind (rough/finish — the
+    gadget names the two toolpaths on one layer differently).
+    Tabs ride on `# tabs: <layer>|<count>|<length_mm>|<thickness_mm>`
+    lines, one per tabbed profile layer. Post-processing steps ride
+    on `# post: [method] step (parts)` lines, one per unique step —
+    the gadget lists them in its final dialog so the operator knows
+    what to do after the CNC cut (e.g. round over the outer edge
+    on the router table)."""
     st = st or settings({})
     by_name = {L["layer"]: L for L in layers}
     lines = [f"# dxf: {dxf_name}"]
     mins = plan["total_seconds"] / 60.0
-    # B24: the # plan line carries the effective change cost and
-    # every deliberate overcut, so the file states the basis the
-    # plan was ranked under — the gadget reads # tool lines, not
-    # this comment, so the text is free-form.
-    rate = float(plan.get("tool_change_seconds",
-                          st.get("tool_change_seconds", 300)))
-    plan_line = (f"# plan: {plan['id']} — {len(plan['tools'])} tool(s), "
+    lines.append(f"# plan: {plan['id']} — {len(plan['tools'])} tool(s), "
                  f"{plan['tool_changes']} change(s), est {mins:.1f} min "
                  f"(cutting {plan['cutting_seconds'] / 60.0:.1f} + "
-                 f"changes {plan['change_seconds'] / 60.0:.1f} "
-                 f"@ {rate:.0f} s/change)")
-    for oc in plan.get("overcuts", []):
-        plan_line += (f"; overcut: {oc['layer']} "
-                      f"{oc['overcut_mm_per_side']:.2f} mm/side with "
-                      f"{oc['tool_id']}")
-    lines.append(plan_line)
+                 f"changes {plan['change_seconds'] / 60.0:.1f})")
     for t in plan["tools"]:
         lines.append(f"# tool: {t['id']}|{t['kind']}|{t['dia_mm']:.4f}|{t['tool_number']}|"
                      f"{t['feed_mm_s']}|{t['plunge_mm_s']}|{t['spindle_rpm']}|"
@@ -1852,22 +1463,14 @@ def manifest_txt(plan, layers, dxf_name, st=None, flags=None):
         tabs = entry.get("tabs") or tabs_for_layer(L, st)
         if tabs:
             lines.append(f"# tabs: {L['layer']}|{tabs['count']}|"
-                         f"{tabs['length_mm']}|{tabs['thickness_mm']}|1")
+                         f"{tabs['length_mm']}|{tabs['thickness_mm']}")
     lines.extend(post_steps_from_flags(flags))
     for entry in plan["layers"]:
         L = by_name[entry["layer"]]
         part = L.get("part", "")
-        # B21: a "bore" kind is a blind hole bored as a pocket — the
-        # gadget pockets it (create_pocket with a ramp entry), so the
-        # operation field says pocket even though the layer is a
-        # drill layer in the classifier. The plan entry keeps
-        # operation "drill" + kind "bore" for the TS generator.
-        op = "pocket" if entry.get("kind") == "bore" else L["operation"]
-        floor_z = L.get("floor_z")
-        floor_txt = f"{floor_z:.3f}" if isinstance(floor_z, (int, float)) else ""
-        lines.append(f"{L['layer']}|{op}|{L['start_depth']:.3f}|"
+        lines.append(f"{L['layer']}|{L['operation']}|{L['start_depth']:.3f}|"
                      f"{L['cut_depth']:.3f}|{part}|{entry['tool_id']}|"
-                     f"{entry.get('allowance_mm', 0.0)}|{entry.get('kind', '')}|{floor_txt}")
+                     f"{entry.get('allowance_mm', 0.0)}|{entry.get('kind', '')}")
     return "\n".join(lines) + "\n"
 
 
@@ -1884,19 +1487,12 @@ def format_tool_plan_report(tool_plan):
     if chosen.get("variant") == "finish":
         variant_note = (f" — two-pass finish on {chosen.get('finish_pockets', 0)} "
                         f"pocket(s) (rough with wall allowance + finish pass)")
-    rate = float(chosen.get("tool_change_seconds", 300))
     out.append(f"Tool plan {chosen['id']} (chosen, fastest estimate): "
                f"{len(chosen['tools'])} tool(s), {chosen['tool_changes']} manual "
                f"change(s), est {chosen['total_seconds'] / 60:.1f} min total "
                f"(cutting {chosen['cutting_seconds'] / 60:.1f} + changes "
-               f"{chosen['change_seconds'] / 60:.1f} @ {rate:.0f} s/change). "
-               f"Times are estimates, not promises."
+               f"{chosen['change_seconds'] / 60:.1f}). Times are estimates, not promises."
                f"{variant_note}")
-    for oc in chosen.get("overcuts", []):
-        out.append(f"Overcut (deliberate — avoids a tool change): "
-                   f"{oc['layer']} cut with {oc['tool_id']}, walls overcut by "
-                   f"{oc['overcut_mm_per_side']:.2f} mm/side "
-                   f"(pocket {oc['min_width_mm']:.2f} mm wide).")
     for w in chosen.get("dependency_warnings", []):
         out.append(f"Cut-order warning: {w}")
     for t in chosen["tools"]:
@@ -1923,13 +1519,8 @@ def format_tool_plan_report(tool_plan):
             tools = ", ".join(f"T{t['tool_number']} {t['name']}" for t in p["tools"])
             variant_txt = " (two-pass finish — sharper pocket corners)" \
                 if p.get("variant") == "finish" else ""
-            oc_txt = ""
-            if p.get("overcuts"):
-                oc_txt = " — overcuts: " + ", ".join(
-                    f"{oc['layer']} {oc['overcut_mm_per_side']:.2f} mm/side"
-                    for oc in p["overcuts"])
             out.append(f"- Plan {p['id']}{variant_txt}: {len(p['tools'])} tool(s), {p['tool_changes']} change(s), "
-                       f"est {p['total_seconds'] / 60:.1f} min — {tools}{oc_txt}")
+                       f"est {p['total_seconds'] / 60:.1f} min — {tools}")
     out.append("Review the tools against your VCarve library before cutting — "
                "the gadget asks you to pick each one from the library, or "
                "uses the recommendation above if you cancel.")

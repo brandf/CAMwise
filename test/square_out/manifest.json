@@ -209,8 +209,8 @@
         "variant": "single",
         "finish_pockets": 0,
         "dependency_warnings": [],
-        "total_seconds": 184.5,
-        "cutting_seconds": 64.5,
+        "total_seconds": 190.3,
+        "cutting_seconds": 70.3,
         "tool_changes": 1,
         "change_seconds": 120.0,
         "tools": [
@@ -228,15 +228,15 @@
             "tool_number": 1
           },
           {
-            "id": "EM12.70",
+            "id": "EM9.53",
             "kind": "endmill",
-            "dia_mm": 12.7,
-            "name": "End Mill 1/2 in (12.70 mm)",
+            "dia_mm": 9.525,
+            "name": "End Mill 3/8 in (9.53 mm)",
             "feed_mm_s": 30.0,
             "plunge_mm_s": 10.0,
             "spindle_rpm": 20000,
             "stepdown_mm": 3.0,
-            "stepover_mm": 5.08,
+            "stepover_mm": 3.81,
             "tool_number": 2
           }
         ],
@@ -254,17 +254,17 @@
           {
             "layer": "POCKET_D5.00",
             "operation": "pocket",
-            "tool_id": "EM12.70",
+            "tool_id": "EM9.53",
             "kind": "endmill",
             "note": "largest endmill that fits",
-            "seconds": 19.4,
+            "seconds": 25.2,
             "allowance_mm": 0.0,
             "tabs": null
           },
           {
             "layer": "PROFILE_THRU",
             "operation": "profile",
-            "tool_id": "EM12.70",
+            "tool_id": "EM9.53",
             "kind": "endmill",
             "note": "largest endmill that fits",
             "seconds": 41.3,
@@ -282,21 +282,21 @@
         "variant": "finish",
         "finish_pockets": 1,
         "dependency_warnings": [],
-        "total_seconds": 318.3,
-        "cutting_seconds": 78.3,
+        "total_seconds": 323.8,
+        "cutting_seconds": 83.8,
         "tool_changes": 2,
         "change_seconds": 240.0,
         "tools": [
           {
-            "id": "EM12.70",
+            "id": "EM9.53",
             "kind": "endmill",
-            "dia_mm": 12.7,
-            "name": "End Mill 1/2 in (12.70 mm)",
+            "dia_mm": 9.525,
+            "name": "End Mill 3/8 in (9.53 mm)",
             "feed_mm_s": 30.0,
             "plunge_mm_s": 10.0,
             "spindle_rpm": 20000,
             "stepdown_mm": 3.0,
-            "stepover_mm": 5.08,
+            "stepover_mm": 3.81,
             "tool_number": 1
           },
           {
@@ -316,10 +316,10 @@
           {
             "layer": "POCKET_D5.00",
             "operation": "pocket",
-            "tool_id": "EM12.70",
+            "tool_id": "EM9.53",
             "kind": "rough",
-            "note": "rough, 0.5 mm wall allowance (corners left R6.35 mm)",
-            "seconds": 18.6,
+            "note": "rough, 0.5 mm wall allowance (corners left R4.76 mm)",
+            "seconds": 24.1,
             "allowance_mm": 0.5,
             "tabs": null
           },
@@ -346,7 +346,7 @@
           {
             "layer": "PROFILE_THRU",
             "operation": "profile",
-            "tool_id": "EM12.70",
+            "tool_id": "EM9.53",
             "kind": "endmill",
             "note": "largest endmill that fits",
             "seconds": 41.3,

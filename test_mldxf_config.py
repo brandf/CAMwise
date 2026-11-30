@@ -376,22 +376,23 @@ check("6k5. machine.json without post_processor still loads",
       lambda: C.load_machine(tmp))
 
 # 6l. V3.8 drift guard: the Python mirror of the native post ids
-# must agree with the TS registry (ts/posts/index.ts POSTS), the
-# authority. A post added to the registry without updating
+# must agree with the TS registry (lib/execution/posts/registry.ts POSTS,
+# the authority; V4.10 B1 renamed ts/posts/index.ts to the library registry).
+# A post added to the registry without updating
 # mldxf_config.KNOWN_POST_PROCESSORS fails here, not at post time.
 def t_post_registry_agrees():
     repo = Path(__file__).resolve().parent
-    text = (repo / "ts" / "posts" / "index.ts").read_text(encoding="utf-8")
+    text = (repo / "lib" / "execution" / "posts" / "registry.ts").read_text(encoding="utf-8")
     import re
     ids = re.findall(r'^\s*"?([A-Za-z0-9_-]+)"?:\s*(?:MASSO_MM|MASSO_INCH|GRBL|TEMPLATE)\b',
                      text, flags=re.MULTILINE)
-    assert ids, "no post ids parsed from ts/posts/index.ts"
+    assert ids, "no post ids parsed from lib/execution/posts/registry.ts"
     assert tuple(ids) == tuple(C.KNOWN_POST_PROCESSORS), (
         f"TS registry {ids} != Python mirror "
         f"{list(C.KNOWN_POST_PROCESSORS)}")
 
 
-check("6l. KNOWN_POST_PROCESSORS agrees with ts/posts/index.ts",
+check("6l. KNOWN_POST_PROCESSORS agrees with lib/execution/posts/registry.ts",
       t_post_registry_agrees)
 
 print()

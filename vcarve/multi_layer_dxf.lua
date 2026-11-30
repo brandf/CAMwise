@@ -1,5 +1,5 @@
 -- VECTRIC LUA SCRIPT
--- multi_layer_dxf.lua — VCarve Pro gadget (v1.1.0, live-tested in VCarve Pro V12.5)
+-- multi_layer_dxf.lua — VCarve Pro gadget (v1.0.1, live-tested in VCarve Pro V12.5)
 -- NOTE: the first line is required — VCarve refuses to load a gadget
 -- whose first line is not exactly "-- VECTRIC LUA SCRIPT".
 --
@@ -12,18 +12,12 @@
 --      manifests stop at field 6, allowance defaults to 0.)
 --      Field 7 is the wall allowance in mm (a rough pass leaves it,
 --      a finish pass removes it); field 8 is the pass kind
---      (rough/finish — two toolpaths on one layer get different names;
---      "bore" — a blind hole bored as a pocket, B21). Field 9 is the
---      layer floor's height above the stock bottom in mm (B22): the
---      gadget turns it into VCarve `z` formulas so depths survive a
---      material-thickness change; empty on old manifests, and then
---      the baked literals stand.
+--      (rough/finish — two toolpaths on one layer get different names).
 --      Comment lines at the top carry the rest of the plan:
 --        # dxf: <stem>.dxf            — the layered DXF, same folder
 --        # plan: <id> — N tool(s), M change(s), est X min
 --        # tool: <id>|<kind>|<dia>|<number>|<feed>|<plunge>|<spindle>|<stepdown>|<stepover>
---        # tabs: <layer>|<count>|<length_mm>|<thickness_mm>|<3d>
---               (field 5: 1 = ramped 3D tabs, B23; old manifests omit it, default 3D)
+--        # tabs: <layer>|<count>|<length_mm>|<thickness_mm>
 --   2. Imports that DXF (full mode) via job:ImportDxfDwg().
 --   3. TOOLS: for each distinct tool in the plan it tries to match the
 --      recommendation to a tool in YOUR VCarve tool library
@@ -368,28 +362,10 @@ local function make_pos_data()
   return pos_data
 end
 
-local function create_drill(name, layer, start_depth, cut_depth, tool, peck_gap_mm, floor_z)
+local function create_drill(name, layer, start_depth, cut_depth, tool, peck_gap_mm)
   local drill_data = DrillParameterData()
   drill_data.StartDepth = start_depth
   drill_data.CutDepth = cut_depth
-  -- B22: VCarve `z` formulas so depths survive a material-thickness
-  -- change. Every feature's Z is fixed relative to the stock
-  -- bottom, so every depth-from-top is `z - <height above stock
-  -- bottom>`: a blind hole starts at z - (floor + depth), and a
-  -- through hole cuts the full material (CutDepthFormula "z").
-  -- floor_z is the manifest's field 9; nil on old manifests, and
-  -- then the baked literals stand. The numeric StartDepth/CutDepth
-  -- stay set as the fallback if the formula is ignored.
-  if floor_z ~= nil then
-    if layer:find("THRU") ~= nil then
-      pcall(function() drill_data.CutDepthFormula = "z" end)
-    else
-      pcall(function()
-        drill_data.StartDepthFormula = "z - "
-          .. string.format("%.3f", floor_z + cut_depth)
-      end)
-    end
-  end
   drill_data.DoPeckDrill = true
   drill_data.PeckRetractGap = peck_gap_mm or 2.0
   drill_data.ProjectToolpath = false
@@ -401,27 +377,10 @@ local function create_drill(name, layer, start_depth, cut_depth, tool, peck_gap_
   return true
 end
 
-local function create_pocket(name, layer, start_depth, cut_depth, tool, allowance_mm, floor_z, facing, bore_dia_mm)
+local function create_pocket(name, layer, start_depth, cut_depth, tool, allowance_mm)
   local pocket_data = PocketParameterData()
   pocket_data.StartDepth = start_depth
   pocket_data.CutDepth = cut_depth
-  -- B22, as in create_drill: `z` formulas from the manifest's
-  -- field 9 (floor_z, height above the stock bottom). A pocket
-  -- starts at z - (floor + depth); a facing cut starts at the
-  -- surface and cuts down to the part top, so its CutDepth is
-  -- z - floor. The numeric values stay as the fallback.
-  if floor_z ~= nil then
-    if facing then
-      pcall(function()
-        pocket_data.CutDepthFormula = "z - " .. string.format("%.3f", floor_z)
-      end)
-    else
-      pcall(function()
-        pocket_data.StartDepthFormula = "z - "
-          .. string.format("%.3f", floor_z + cut_depth)
-      end)
-    end
-  end
   pocket_data.CutDirection = ProfileParameterData.CLIMB_DIRECTION
   -- A rough pass leaves `allowance_mm` on the walls; the finish pass
   -- (allowance 0) removes it and sharpens the corners.
@@ -429,20 +388,8 @@ local function create_pocket(name, layer, start_depth, cut_depth, tool, allowanc
   pocket_data.DoRasterClearance = true
   pocket_data.RasterAngle = 0
   pocket_data.ProfilePassType = PocketParameterData.PROFILE_LAST
-  -- B21: a bored blind hole (kind "bore") ramps into the pocket
-  -- instead of plunging: the small endmill spirals in to the exact
-  -- hole diameter. Pocket ramping is zig-zag (the SDK has no
-  -- spiral pocket ramp); the ramp spans the hole diameter, so the
-  -- tool's edge reaches the wall. The live bore is Brandon's
-  -- check — the ramp entry is the mechanism, the hole fit is his
-  -- calipers.
-  if bore_dia_mm ~= nil then
-    pocket_data.DoRamping = true
-    pocket_data.RampDistance = bore_dia_mm
-  else
-    pocket_data.DoRamping = false
-    pocket_data.RampDistance = 10.0
-  end
+  pocket_data.DoRamping = false
+  pocket_data.RampDistance = 10.0
   pocket_data.ProjectToolpath = false
   local mgr = ToolpathManager()
   local id = mgr:CreatePocketingToolpath(name, tool, nil, pocket_data,
@@ -585,11 +532,7 @@ local function create_profile(name, layer, start_depth, cut_depth, tool, tabs)
     profile_data.UseTabs = true
     profile_data.TabLength = tabs.length_mm
     profile_data.TabThickness = tabs.thickness_mm
-    -- B23: 3D (ramped) tabs from the manifest's 3D flag. The ramp
-    -- replaces the square tab's vertical lift at the tab edge (which
-    -- left a mark on the part): VCarve ramps the tool up and down
-    -- over the tab instead of plunging at its boundary.
-    profile_data.Use3dTabs = tabs.is_3d ~= false
+    profile_data.Use3dTabs = true
   end
   profile_data.Allowance = 0.0
   profile_data.KeepStartPoints = false
@@ -620,13 +563,6 @@ local function fallback_tool(operation, layer)
     return make_tool("Drill D" .. dia, Tool.THROUGH_DRILL,
                      dia, cfg.stepdown_mm, dia * 0.25, cfg, 1), nil
   elseif operation == "pocket" then
-    local cfg = TOOLS.pocket
-    return make_tool("End Mill D" .. cfg.dia_mm, Tool.END_MILL,
-                     cfg.dia_mm, cfg.stepdown_mm,
-                     cfg.dia_mm * (cfg.stepover_pct / 100), cfg, 1), nil
-  elseif operation == "facing" then
-    -- A facing cut IS a pocketing toolpath (same endmill, same
-    -- pocket machinery) — it just starts at the material surface.
     local cfg = TOOLS.pocket
     return make_tool("End Mill D" .. cfg.dia_mm, Tool.END_MILL,
                      cfg.dia_mm, cfg.stepdown_mm,
@@ -727,7 +663,7 @@ function main()
   local dxf_name = nil
   local plan_summary = nil
   local plan_tools = {}   -- ordered list of tool tables from # tool lines
-  local tabs_by_layer = {} -- layer -> {count, length_mm, thickness_mm, is_3d}
+  local tabs_by_layer = {} -- layer -> {count, length_mm, thickness_mm}
   local post_steps = {}   -- post-processing steps from # post: lines
   local lines = {}
   local fh = io.open(manifest_path, "r")
@@ -762,15 +698,10 @@ function main()
       local tabs_txt = line:match("^#%s*tabs:%s*(.+)$")
       if tabs_txt then
         local f = split(tabs_txt, "|")
-        -- B23: field 5 is the 3D flag (1 = ramped 3D tabs, 0 = flat
-        -- 2D tabs). The planner only emits 3D tabs; an old manifest
-        -- without field 5 defaults to 3D, which is what the gadget
-        -- has always set (Use3dTabs = true).
         tabs_by_layer[trim(f[1] or "")] = {
           count = tonumber(f[2]) or 4,
           length_mm = tonumber(f[3]) or 5.0,
           thickness_mm = tonumber(f[4]) or 1.0,
-          is_3d = (tonumber(f[5]) or 1) ~= 0,
         }
       end
       local post_txt = line:match("^#%s*post:%s*(.+)$")
@@ -785,22 +716,6 @@ function main()
   if #lines == 0 then
     DisplayMessageBox("multi_layer_dxf: manifest is empty: " .. manifest_path)
     return false
-  end
-
-  -- --- B16: per-part facing excess, from the facing lines ---
-  -- The manifest's start_depth is measured from the PART top, but
-  -- VCarve StartDepth is measured from the MATERIAL surface (the
-  -- stock top). A part shorter than the stock was faced first, so
-  -- a pocket/drill of that part starts excess[part] below the
-  -- surface. Record the excess per part from the facing layer
-  -- lines (the facing cut_depth) before the processing loop; a
-  -- part with no facing layer has excess 0.
-  local excess_by_part = {}
-  for _, line in ipairs(lines) do
-    local f = split(line, "|")
-    if trim(f[2] or "") == "facing" then
-      excess_by_part[trim(f[5] or "")] = tonumber(f[4]) or 0
-    end
   end
 
   -- --- resolve tools for the plan (library matching / recommendation) ---
@@ -842,25 +757,6 @@ function main()
     local tool_id = trim(parts[6] or "")
     local allowance_mm = tonumber(parts[7]) or 0
     local kind = trim(parts[8] or "")
-    -- B22: field 9 is the layer floor's height above the stock
-    -- bottom (mm); nil on old manifests, and then the creators
-    -- fall back to the baked literals.
-    local floor_z = tonumber(parts[9])
-    local part = trim(parts[5] or "")
-    -- B16: VCarve StartDepth is measured from the material
-    -- surface, the manifest's start_depth from the part top.
-    -- Shift pocket/drill starts down by the part's facing excess
-    -- (the stock the facing layer already removed above the part).
-    -- The facing layer itself starts at the surface (StartDepth
-    -- 0); profiles cut through the full material via
-    -- CutDepthFormula "z" and are unaffected. If the manifest was
-    -- made with --only excluding the facing layer, the excess is
-    -- unknown (0) and pockets cut too shallow — a deliberate
-    -- subset, not a silent default.
-    local vc_start = start_depth
-    if operation == "pocket" or operation == "drill" then
-      vc_start = start_depth + (excess_by_part[part] or 0)
-    end
     -- Rough and finish passes share one DXF layer but are two
     -- toolpaths: give them different names or VCarve shows two
     -- toolpaths with the same name.
@@ -903,21 +799,9 @@ function main()
       end
       local ok, err
       if operation == "drill" then
-        ok, err = create_drill(tp_name, layer, vc_start, cut_depth, tool, 2.0, floor_z)
+        ok, err = create_drill(tp_name, layer, start_depth, cut_depth, tool, 2.0)
       elseif operation == "pocket" then
-        -- B21: a bore layer ramps in with the hole diameter (parsed
-        -- from the layer name, DRILL_D<dia>); other pockets keep
-        -- the old no-ramp behaviour.
-        local bore_dia = nil
-        if kind == "bore" then
-          bore_dia = tonumber(layer:match("DRILL_D([%d%.]+)")) or 10.0
-        end
-        ok, err = create_pocket(tp_name, layer, vc_start, cut_depth, tool, allowance_mm, floor_z, false, bore_dia)
-      elseif operation == "facing" then
-        -- A facing cut IS a VCarve pocketing toolpath (StartDepth
-        -- 0, CutDepth = the excess) — it clears the stock above
-        -- the part top before any other cut of that part.
-        ok, err = create_pocket(tp_name, layer, vc_start, cut_depth, tool, allowance_mm, floor_z, true, nil)
+        ok, err = create_pocket(tp_name, layer, start_depth, cut_depth, tool, allowance_mm)
       elseif operation == "profile" then
         -- Place the tabs first: UseTabs alone creates none, so the
         -- profile toolpath would warn "No tabs defined" and cut

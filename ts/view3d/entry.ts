@@ -40,13 +40,16 @@ import { checkClamps, formatClampCheck } from "../clamp_check.ts";
 import type { ClampCheckSummary } from "../clamp_check.ts";
 import { zZeroOf } from "../z_zero.ts";
 import type { FlatToolpaths, LayerPlane, ClampBox, PlanTotal } from "./model.ts";
-import { prepareSim, createGrid, dexelToMesh } from "../sim.ts";
+import { prepareSim, prepareSimGrid, dexelToMesh } from "../sim.ts";
 import type { DexelGrid, GeomBounds, PreparedSim } from "../sim.ts";
 import {
   buildSeekDataAsync, seekTo, createSeekState,
 } from "../sim_seek.ts";
 import type { SeekData, SeekState } from "../sim_seek.ts";
-import { isWebGpuAvailable, simulateGpu } from "../sim_gpu.ts";
+import { isWebGpuAvailable } from "../sim_gpu.ts";
+import { simulateGpu } from "../../lib/execution/sim_gpu_v2.ts";
+import { gridToHeights } from "../../lib/execution/sim_grid.ts";
+import type { SimGrid } from "../../lib/execution/sim_grid.ts";
 
 export const VIEW3D_VERSION = "7";
 
@@ -400,11 +403,17 @@ export function mount(container: HTMLElement, opts: MountOpts): ViewApi {
   let simInfo: {
     pitchMm: number; coarse: boolean; simMs: number; ratioVsPlan: number;
     vertices: number; triangles: number; stride: number;
-    backend: "cpu" | "gpu"; chunks: number; entries: number; bytes: number;
+    backend: "cpu" | "gpu"; slices: number; entries: number; bytes: number;
   } | null = null;
   let seekData: SeekData | null = null;
   let seekPrep: PreparedSim | null = null;
-  let seekGrid: DexelGrid | null = null;
+  // The seek grid is the interval SimGrid (§6.5); the mesh still
+  // renders from heights, so a DexelGrid mirror is kept beside
+  // it (refreshed after each seek/build — ~20-40 ms per seek).
+  // Slice 9's ray-caster reads the SimGrid directly and removes
+  // the mirror.
+  let seekGrid: SimGrid | null = null;
+  let seekMirror: DexelGrid | null = null;
   let seekState: SeekState = createSeekState();
   let seekReady = false;
   let backend: "cpu" | "gpu" | null = null;
@@ -494,10 +503,10 @@ export function mount(container: HTMLElement, opts: MountOpts): ViewApi {
         seekReady,
         backend,
         seekMs: Math.round(lastSeekMs),
-        stockMinHeight: seekGrid
+        stockMinHeight: seekMirror
           ? (() => {
               let m = Infinity;
-              const h = seekGrid.heights;
+              const h = seekMirror.heights;
               for (let i = 0; i < h.length; i++) if (h[i] < m) m = h[i];
               return m;
             })()
@@ -1026,13 +1035,31 @@ export function mount(container: HTMLElement, opts: MountOpts): ViewApi {
     return { vertices: mesh.vertexCount, triangles: mesh.triangleCount, stride: mesh.stride };
   }
 
+  /** Refresh the DexelGrid mirror of the seek grid (the mesh
+   * renders from heights; the SimGrid is the seek state).
+   * Returns the mirror (null when there is no seek grid). */
+  function refreshSeekMirror(): DexelGrid | null {
+    if (!seekGrid) {
+      seekMirror = null;
+      return null;
+    }
+    seekMirror = {
+      nx: seekGrid.nx, ny: seekGrid.ny, pitchMm: seekGrid.pitchMm,
+      x0: seekGrid.x0, y0: seekGrid.y0, topMm: seekGrid.topMm,
+      heights: gridToHeights(seekGrid),
+    };
+    return seekMirror;
+  }
+
   /** Rebuild the shown stock mesh from the seek grid (the mesh
    * follows the seeked stock). Throttled by scheduleStockMeshUpdate;
    * call rebuildStockMesh directly only for an immediate update. */
   function rebuildStockMesh() {
     if (!seekGrid || !seekPrep || !stockMesh) return;
     meshUpdateAt = performance.now();
-    const facts = showStockMesh(seekGrid, seekPrep);
+    const mirror = refreshSeekMirror();
+    if (!mirror) return;
+    const facts = showStockMesh(mirror, seekPrep);
     if (simInfo) {
       simInfo.vertices = facts.vertices;
       simInfo.triangles = facts.triangles;
@@ -1056,7 +1083,7 @@ export function mount(container: HTMLElement, opts: MountOpts): ViewApi {
   }
 
   // Last time the stock was seeked during playback (the playback
-  // loop seeks the stock at most every 250 ms — a chunk
+  // loop seeks the stock at most every 250 ms — a slice
   // re-simulation is ~0.3 s worst case on the slowest job, so
   // seeking on every animation frame would jank playback).
   let lastStockSeekAt = 0;
@@ -1113,10 +1140,16 @@ export function mount(container: HTMLElement, opts: MountOpts): ViewApi {
     if (destroyed) return;
     seekData = data;
     seekPrep = prep;
-    seekGrid = createGrid(prep.stock, prep.pitch);
+    // The seek grid: an empty interval grid at the log's final
+    // tier table, sought to the end (the build simmed the
+    // pre-pass grid, not prep.grid — the view owns its seek grid).
+    seekGrid = prepareSimGrid(prep);
+    seekGrid.tiers.set(data.tierTable);
     seekState = createSeekState();
     seekTo(seekData, prep, seekGrid, seekState, prep.flat.moves.length);
-    const facts = showStockMesh(seekGrid, prep);
+    const mirror = refreshSeekMirror();
+    if (!mirror) return;
+    const facts = showStockMesh(mirror, prep);
     backend = "cpu";
     seekReady = true;
     const simMs = performance.now() - t0;
@@ -1129,7 +1162,7 @@ export function mount(container: HTMLElement, opts: MountOpts): ViewApi {
       triangles: facts.triangles,
       stride: facts.stride,
       backend: "cpu",
-      chunks: stats.chunks,
+      slices: stats.slices,
       entries: stats.entries,
       bytes: stats.bytes,
     };
@@ -1137,21 +1170,24 @@ export function mount(container: HTMLElement, opts: MountOpts): ViewApi {
       simMs / 1000,
       gpuFailure === null
         ? `CPU backend (WebGPU unavailable in this browser) · pitch ${prep.pitch.pitch_mm} mm${prep.pitch.coarse ? " (coarse)" : ""} · ` +
-          `${facts.vertices} verts · simmed in ${(simMs / 1000).toFixed(1)} s (cut would take ${formatCutTime(prep.flat.totalSeconds)}) · seek ready (${stats.chunks} chunks)`
+          `${facts.vertices} verts · simmed in ${(simMs / 1000).toFixed(1)} s (cut would take ${formatCutTime(prep.flat.totalSeconds)}) · seek ready (${stats.slices} slices)`
         : `Simulated on CPU — WebGPU unavailable: ${gpuFailure} · ` +
           `simmed in ${(simMs / 1000).toFixed(1)} s (cut would take ${formatCutTime(prep.flat.totalSeconds)}) · ` +
-          `seek ready (${stats.chunks} chunks, ${(stats.bytes / 1048576).toFixed(1)} MB delta log)`,
+          `seek ready (${stats.slices} slices, ${(stats.bytes / 1048576).toFixed(1)} MB delta log)`,
     );
     render();
   }
 
-  /** GPU backend: the headline sim runs on the GPU, then a
+  /** GPU backend: the headline sim runs on the GPU (the v2 sweep
+   * kernel — one workgroup per tile, no atomics), then a
    * background CPU build of the seek data makes scrubbing seek
-   * the stock (the GPU backend has no delta log — its writes are
-   * fire-and-forget atomicMin, not a recorded log). Throws on
-   * any WebGPU failure (navigator.gpu present but no adapter,
-   * device request failed, dispatch error); the caller falls
-   * back to the CPU backend. */
+   * the stock. The GPU sim now returns its own v2 delta log
+   * (Slice 6), but the view's scrubbing still uses the CPU log
+   * until Slice 9 unifies them (the GPU log + the GPU
+   * re-simulator + the ray-caster). Throws on any WebGPU failure
+   * (navigator.gpu present but no adapter, device request
+   * failed, dispatch error); the caller falls back to the CPU
+   * backend. */
   async function runGpuSim(prep: PreparedSim): Promise<void> {
     simStatus.textContent = "Simulating on the GPU…";
     const gpu = await simulateGpu(prep);
@@ -1171,7 +1207,7 @@ export function mount(container: HTMLElement, opts: MountOpts): ViewApi {
       triangles: facts.triangles,
       stride: facts.stride,
       backend: "gpu",
-      chunks: 0, entries: 0, bytes: 0,
+      slices: 0, entries: 0, bytes: 0,
     };
     simStatus.textContent =
       `GPU simmed stock: pitch ${prep.pitch.pitch_mm} mm${prep.pitch.coarse ? " (coarse)" : ""} · ` +
@@ -1194,12 +1230,17 @@ export function mount(container: HTMLElement, opts: MountOpts): ViewApi {
     if (destroyed) return;
     seekData = data;
     seekPrep = seekPrepLocal;
-    seekGrid = seekPrepLocal.grid; // fully simmed (final stock)
+    // The seek grid: an empty interval grid at the log's final
+    // tier table, sought to the end — the background build simmed
+    // the pre-pass grid, not seekPrepLocal.grid (the untouched
+    // DexelGrid), so the view owns its seek grid here too.
+    seekGrid = prepareSimGrid(seekPrepLocal);
+    seekGrid.tiers.set(data.tierTable);
     seekState = createSeekState();
-    seekState.move = seekPrepLocal.flat.moves.length;
+    seekTo(data, seekPrepLocal, seekGrid, seekState, seekPrepLocal.flat.moves.length);
     seekReady = true;
     if (simInfo) {
-      simInfo.chunks = stats.chunks;
+      simInfo.slices = stats.slices;
       simInfo.entries = stats.entries;
       simInfo.bytes = stats.bytes;
     }
@@ -1210,7 +1251,7 @@ export function mount(container: HTMLElement, opts: MountOpts): ViewApi {
       gpu.ms / 1000,
       `GPU backend · pitch ${prep.pitch.pitch_mm} mm${prep.pitch.coarse ? " (coarse)" : ""} · ` +
       `${facts.vertices} verts · simmed in ${(gpu.ms / 1000).toFixed(1)} s (cut would take ${formatCutTime(prep.flat.totalSeconds)}) · ` +
-      `seek ready (${stats.chunks} chunks, ${(stats.bytes / 1048576).toFixed(1)} MB delta log)`,
+      `seek ready (${stats.slices} slices, ${(stats.bytes / 1048576).toFixed(1)} MB delta log)`,
     );
     render();
   }
@@ -1235,6 +1276,7 @@ export function mount(container: HTMLElement, opts: MountOpts): ViewApi {
     seekData = null;
     seekPrep = null;
     seekGrid = null;
+    seekMirror = null;
     seekState = createSeekState();
     seekReady = false;
     backend = null;
