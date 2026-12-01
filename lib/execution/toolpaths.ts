@@ -1443,8 +1443,30 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
       // stock_oopsie 2845.3 mm³, eight_parts P04/P06 (F10, Nov 29
       // 2026). A hole narrower than the tool has no inward offset
       // at all: skip it as tool_too_large, never centre it.
+      // But a null offset is NOT always "too small": offsetLoop
+      // also gives up (self-intersects) when the loop pinches at a
+      // neck narrower than the tool diameter — the offset region
+      // splits into lobes and the offsetter returns null instead
+      // of the lobes (kookabus P02 loops 0/2: 0.01 mm waists;
+      // P02 loop 3 / P03 loop 0: 0.36/0.40 mm necks vs a 0.50 mm
+      // tool — measured Dec 1 2026). Those are offset_failed, not
+      // tool_too_large: the hole is bigger than the tool, the
+      // offsetter cannot split a pinched offset (see
+      // docs-v3/offset_spike.md known limits). The bbox test
+      // separates the two: a hole whose smallest dimension is
+      // under the tool diameter genuinely cannot fit the tool.
       const off = offsetLoop(loop, -toolR);
-      if (!off) { skipped.push({ loop: li, reason: "tool_too_large", detail: `inward offset by tool radius ${toolR} mm vanished (hole narrower than the tool)` }); return; }
+      if (!off) {
+        const pts = loopPoints(loop);
+        const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+        const minDim = Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+        if (minDim < 2 * toolR) {
+          skipped.push({ loop: li, reason: "tool_too_large", detail: `inward offset by tool radius ${toolR} mm vanished (hole ${minDim.toFixed(2)} mm across, narrower than the ${tool.dia_mm} mm tool)` });
+        } else {
+          skipped.push({ loop: li, reason: "offset_failed", detail: `inward offset by tool radius ${toolR} mm self-intersects (loop pinches at a neck narrower than the ${tool.dia_mm} mm tool; the offsetter cannot split a pinched offset — see docs-v3/offset_spike.md known limits)` });
+        }
+        return;
+      }
       contours.push({ segs: off, perim: contourLength(off), loopIndex: li });
     } else {
       const off = offsetLoop(loop, toolR);
@@ -1484,7 +1506,14 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
       tabPositions.push({ loop: c.loopIndex, s_mm: r3((s0 + s1) / 2) });
     }
   });
-  const tabsField = useTabs ? { count: plan.tabs!.count, length_mm: plan.tabs!.length_mm, thickness_mm: plan.tabs!.thickness_mm, positions: tabPositions } : null;
+  // count is the tabs actually PLACED, not the plan's request:
+  // distributeTabs caps each loop by fit (perimeter / 1.5×length),
+  // so a layer whose surviving contours are short places fewer
+  // than the plan asks (kookabus P02 through-cut: 1 contour left
+  // after the offset skips, 2 placed of 3 requested). The entry
+  // must agree with its positions (the validator's count ==
+  // positions rule); the request stays in plan.tabs.count.
+  const tabsField = useTabs ? { count: tabPositions.length, length_mm: plan.tabs!.length_mm, thickness_mm: plan.tabs!.thickness_mm, positions: tabPositions } : null;
   // The rough levels stop at the tab height, not zBot: a rough
   // level below the tab height cuts the tab spans away before the
   // bottom pass ever runs (the sim caught this — with levels down

@@ -262,6 +262,17 @@ function validateToolpaths(
   tp.operations.forEach((entry: unknown, ei: number) => {
     const where = `operations[${ei}]`;
     if (!isObj(entry)) { fail(`${where}.shape`, "operation entry is not an object"); opBad = true; return; }
+    // A fully-skipped layer record: the generator produced no
+    // contour for any loop of the layer and recorded why in
+    // `skipped` (V4.14: kookabus P03's through-cut — every loop's
+    // inward offset pinched — is recorded as one empty entry so
+    // the 1:1 plan-layer mapping stays auditable). It has no
+    // moves, no tab positions, and no stepdown level to name, so
+    // the three shape rules that assume a cutting entry are
+    // waived for it; every other rule (operation, layer, tool,
+    // feeds, z span, skip shape) still applies.
+    const fullySkipped = Array.isArray(entry.moves) && entry.moves.length === 0 &&
+      Array.isArray(entry.skipped) && entry.skipped.length > 0;
     if (typeof entry.operation !== "string" || !(OPERATIONS as readonly string[]).includes(entry.operation)) {
       fail(`${where}.operation`, `operation is ${JSON.stringify(entry.operation)}, expected one of ${OPERATIONS.join("|")}`); opBad = true;
     }
@@ -282,7 +293,7 @@ function validateToolpaths(
       const stepNull = passObj.stepdown_index === null;
       if (passObj.kind === "finish" && !stepNull) { fail(`${where}.pass`, `finish pass has stepdown_index ${JSON.stringify(passObj.stepdown_index)}, expected null`); opBad = true; }
       if (isDrillBore && !stepNull) { fail(`${where}.pass`, `drill/bore entry has stepdown_index ${JSON.stringify(passObj.stepdown_index)}, expected null`); opBad = true; }
-      if (passObj.kind === "rough" && !isDrillBore && !Number.isInteger(passObj.stepdown_index)) {
+      if (passObj.kind === "rough" && !isDrillBore && !Number.isInteger(passObj.stepdown_index) && !fullySkipped) {
         fail(`${where}.pass`, `rough pocket/profile entry has stepdown_index ${JSON.stringify(passObj.stepdown_index)}, expected an integer`); opBad = true;
       }
     }
@@ -349,7 +360,7 @@ function validateToolpaths(
           !isFiniteNumber(entry.tabs.length_mm) || !isFiniteNumber(entry.tabs.thickness_mm) ||
           !Array.isArray(entry.tabs.positions)) {
         fail(`${where}.tabs`, `tabs is ${JSON.stringify(entry.tabs)}, expected {count, length_mm, thickness_mm, positions: [{loop, s_mm}]}`); opBad = true;
-      } else if (entry.tabs.count !== entry.tabs.positions.length) {
+      } else if (entry.tabs.count !== entry.tabs.positions.length && !fullySkipped) {
         fail(`${where}.tabs`, `tabs count is ${entry.tabs.count} but positions has ${entry.tabs.positions.length} entries`); opBad = true;
       } else {
         for (const pos of entry.tabs.positions) {
@@ -359,9 +370,9 @@ function validateToolpaths(
         }
       }
     }
-    if (!Array.isArray(entry.moves) || entry.moves.length === 0) {
+    if (!fullySkipped && (!Array.isArray(entry.moves) || entry.moves.length === 0)) {
       fail(`${where}.moves`, "moves is not a non-empty array"); opBad = true;
-    } else {
+    } else if (Array.isArray(entry.moves)) {
       // Previous move's end, for the bore rapid-down shape check.
       let prev: { x: number; y: number; z: number } | null = null;
       for (const m of entry.moves) {
