@@ -280,8 +280,8 @@ describe("VALIDATION.md §4 regressions", () => {
       expect(plans[0]!.tools.map((t: any) => t.id)).toEqual(["EM6.35"]);
       expect(plans[0]!.tool_changes).toBe(0);
       const lines = manifest(r.dir);
-      expect(lines).toContain("# tabs: THROUGH_CUT|4|5.0|1.0");
-      expect(lines).toContain("# tabs: PROFILE_THRU|4|5.0|1.0");
+      expect(lines).toContain("# tabs: THROUGH_CUT|4|5.0|1.0|1");
+      expect(lines).toContain("# tabs: PROFILE_THRU|4|5.0|1.0|1");
     },
     FAST,
   );
@@ -564,9 +564,22 @@ describe("VALIDATION.md §4 regressions", () => {
       const lines = manifest(r.dir);
       expect(lines.filter((l) => l.startsWith("# tool:")).length).toBe(2);
       expect(lines.filter((l) => l.startsWith("# tabs:"))).toEqual([
-        "# tabs: P01_P01__PROFILE_THRU|4|5.0|1.0",
-        "# tabs: P02_P02__PROFILE_THRU|4|5.0|1.0",
+        "# tabs: P01_P01__PROFILE_THRU|4|5.0|1.0|1",
+        "# tabs: P02_P02__PROFILE_THRU|4|5.0|1.0|1",
       ]);
+      // B21/B22: the bore rides as a pocket op (the gadget ramps
+      // it), pockets carry field 9 floor_z, drills/profiles leave
+      // it empty (the gadget falls back to the baked literals).
+      const tp = lines.filter((l) => !l.startsWith("#"));
+      expect(tp.find((l) => l.startsWith("P01_P01__DRILL_D5.00_THRU|"))).toBe(
+        "P01_P01__DRILL_D5.00_THRU|pocket|0.000|12.000|P01_P01|EM3.17|0.0|bore|",
+      );
+      expect(tp.find((l) => l.startsWith("P01_P01__POCKET_D6.00|"))).toBe(
+        "P01_P01__POCKET_D6.00|pocket|0.000|6.000|P01_P01|EM12.70|0.0|endmill|6.000",
+      );
+      expect(tp.find((l) => l.startsWith("P02_P02__POCKET_D5.00|"))).toBe(
+        "P02_P02__POCKET_D5.00|pocket|0.000|5.000|P02_P02|EM12.70|0.0|endmill|5.000",
+      );
       expect(existsSync(join(r.dir, "manifest_plan_B.txt"))).toBe(true);
       expect(existsSync(join(r.dir, "manifest_plan_C.txt"))).toBe(true);
       // --plan B writes plan B as manifest.txt.

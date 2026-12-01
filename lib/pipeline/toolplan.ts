@@ -127,6 +127,8 @@ export interface PlanInputLayer {
   part?: string;
   start_depth: number;
   cut_depth: number;
+  /** Pocket floor height above the stock bottom (B22) — pocket-only. */
+  floor_z?: number;
   centres?: [number, number][];
   diameter?: number;
   depends_on?: string;
@@ -1653,7 +1655,7 @@ export function manifestTxt(
     const tabs = entry.tabs ?? tabsForLayer(L, st);
     if (tabs) {
       lines.push(
-        `# tabs: ${L.layer}|${tabs.count}|${pyStrFloat(tabs.length_mm)}|${pyStrFloat(tabs.thickness_mm)}`,
+        `# tabs: ${L.layer}|${tabs.count}|${pyStrFloat(tabs.length_mm)}|${pyStrFloat(tabs.thickness_mm)}|1`,
       );
     }
   }
@@ -1661,10 +1663,23 @@ export function manifestTxt(
   for (const entry of plan.layers) {
     const L = byName.get(entry.layer)!;
     const part = L.part ?? "";
+    // B21: a "bore" kind is a blind hole bored as a pocket — the
+    // gadget pockets it (create_pocket with a ramp entry), so the
+    // operation field says pocket even though the layer is a drill
+    // layer in the classifier. The plan entry keeps operation
+    // "drill" + kind "bore" for the TS generator.
+    const op = entry.kind === "bore" ? "pocket" : L.operation;
+    // B22: field 9 is the layer floor's height above the stock
+    // bottom (mm); empty when the classifier did not record one,
+    // and then the gadget falls back to the baked literals.
+    const floorTxt =
+      typeof L.floor_z === "number" && Number.isFinite(L.floor_z)
+        ? pyFormatFixed(L.floor_z, 3)
+        : "";
     lines.push(
-      `${L.layer}|${L.operation}|${pyFormatFixed(L.start_depth, 3)}|` +
+      `${L.layer}|${op}|${pyFormatFixed(L.start_depth, 3)}|` +
         `${pyFormatFixed(L.cut_depth, 3)}|${part}|${entry.tool_id}|` +
-        `${pyStrFloat(entry.allowance_mm ?? 0.0)}|${entry.kind ?? ""}`,
+        `${pyStrFloat(entry.allowance_mm ?? 0.0)}|${entry.kind ?? ""}|${floorTxt}`,
     );
   }
   return `${lines.join("\n")}\n`;
