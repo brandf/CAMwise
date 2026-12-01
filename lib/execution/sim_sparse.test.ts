@@ -240,6 +240,9 @@ describe("pitch selection on the real jobs (§8.3)", () => {
 });
 
 describe("retainDeltaLog (§9.4)", () => {
+  // Timeout 600 s (was 120 s, then 300 s — still timed out at 300 s):
+  // lavapipe-24.0.5 slowness (see the staging-entries note in
+  // sim_gpu_v2.test.ts). Measured Dec 1 2026.
   test("a wall-only run drops the log but keeps the heights and the totals", async () => {
     const dawn = await acquireDawn();
     try {
@@ -273,7 +276,7 @@ describe("retainDeltaLog (§9.4)", () => {
     } finally {
       dawn.dispose();
     }
-  }, 120000);
+  }, 600000);
 });
 
 describe("staging binding limit (§8.3)", () => {
@@ -291,24 +294,29 @@ describe("staging binding limit (§8.3)", () => {
     return max;
   }
 
-  test("bench container runs at 30 s slices: the staging fix wave-splits the dispatch (no refusal)", async () => {
+  test("bench container runs at 30 s slices: the dispatch fits the binding (no refusal)", async () => {
     const dawn = await acquireDawn();
     try {
-      // The full GPU run at 30 s slices. The old staging
-      // (154.0 MB) refused at engine creation; the fix
-      // wave-splits each slice so its staging fits the binding
-      // limit. Bars: the engine creates, the run completes, the
-      // heights are banded 0/0 vs the CPU oracle, and the
-      // readback is region-scoped — exactly the dispatched
-      // tiles × the Tier 0 stride (the old whole-buffer
-      // readback was 8 slices × 154.0 MB). The GPU run is
-      // slow on lavapipe under shared-VM load (~7 min), so
-      // this test carries a generous timeout.
+      // The full GPU run at 30 s slices. The dispatch used to
+      // exceed the binding (154.0 MB on the stale fixture) and
+      // refuse at engine creation; the staging fix wave-splits
+      // each slice so its staging fits. Since the V4.14 fixture
+      // regeneration the container's largest 30 s dispatch is
+      // 105.9 MB (12,922 tiles) — UNDER the 128 MB limit, because
+      // the lead-in fix removed the 65 mm chords across the part
+      // that had inflated one slice's dispatch — so this job no
+      // longer triggers the wave-split; the kookabus 30 s test
+      // below is the wave-split cover. Bars here: the engine
+      // creates, the run completes, the heights are banded 0/0
+      // vs the CPU oracle, and the readback is region-scoped —
+      // exactly the dispatched tiles × the Tier 0 stride. The
+      // GPU run is slow on lavapipe under shared-VM load
+      // (~7 min), so this test carries a generous timeout.
       const job = JSON.parse(readFileSync(BENCH_CONTAINER_JOB, "utf8")) as Record<string, unknown>;
       const prep = prepareSim(job);
       const pp = runPrepass(prep);
-      const oldStagingBytes = maxDispatchTiles(pp) * 8200; // Tier 0 stride
-      expect(oldStagingBytes).toBeGreaterThan(dawn.device.limits.maxStorageBufferBindingSize);
+      const dispatchBytes = maxDispatchTiles(pp) * 8200; // Tier 0 stride
+      expect(dispatchBytes).toBeLessThanOrEqual(dawn.device.limits.maxStorageBufferBindingSize);
       const gpuHandle = createGpuSliceEngine(pp, dawn.device);
       try {
         const manager = createSliceManager(prep, pp, gpuHandle.engine);
@@ -339,12 +347,12 @@ describe("staging binding limit (§8.3)", () => {
           }
         }
         expect(gpuHandle.stagingReadBytes()).toBe(dispatchedTiles * 8200);
-        expect(gpuHandle.stagingReadBytes()).toBeLessThan(pp.slices.length * oldStagingBytes);
+        expect(gpuHandle.stagingReadBytes()).toBeLessThan(pp.slices.length * dispatchBytes);
         console.log(
-          `bench container: 30 s slices, ${pp.slices.length} slices, ${gpuHandle.dispatches()} wave dispatches, ` +
-          `staging ${(oldStagingBytes / 1e6).toFixed(1)} MB (old) → wave-split, ` +
+          `bench container: 30 s slices, ${pp.slices.length} slices, ${gpuHandle.dispatches()} dispatches, ` +
+          `staging ${(dispatchBytes / 1e6).toFixed(1)} MB (fits the binding, no wave-split), ` +
           `readback ${(gpuHandle.stagingReadBytes() / 1e6).toFixed(1)} MB ` +
-          `(was ${(pp.slices.length * oldStagingBytes / 1e6).toFixed(1)} MB whole-buffer) — heights banded 0/0 vs the oracle`,
+          `(was ${(pp.slices.length * dispatchBytes / 1e6).toFixed(1)} MB whole-buffer) — heights banded 0/0 vs the oracle`,
         );
       } finally {
         gpuHandle.dispose();
@@ -365,6 +373,8 @@ describe("staging binding limit (§8.3)", () => {
     }
   }, 900_000);
 
+  // Timeout 600 s (was 300 s): lavapipe-24.0.5 slowness (see the
+  // staging-entries note in sim_gpu_v2.test.ts). Measured Dec 1 2026.
   test("Kookabus runs its first slice at 30 s slices: the engine creates and the slice matches the CPU oracle exactly", async () => {
     const dawn = await acquireDawn();
     try {
@@ -438,7 +448,7 @@ describe("staging binding limit (§8.3)", () => {
     } finally {
       dawn.dispose();
     }
-  }, 300_000);
+  }, 600000);
 
   test("the same jobs fit at 10 s slices (shorter slices shrink the largest dispatch set)", async () => {
     const dawn = await acquireDawn();
@@ -466,6 +476,10 @@ describe("staging binding limit (§8.3)", () => {
 });
 
 describe("dense-pack detail loss (§8.3 + §12.2)", () => {
+  // Timeout 1200 s (was 300 s, then 600 s — still timed out at
+  // 600 s): lavapipe-24.0.5 slowness on the doubled 0.05 mm sim
+  // (see the staging-entries note in sim_gpu_v2.test.ts), plus
+  // shared-VM host load varies run to run. Measured Dec 1 2026.
   test("doubled eight_parts: 0.1 mm vs 0.05 mm agree outside the edge halo", async () => {
     // Two copies of eight_parts side by side (1160×110 stock):
     // 440 fine chunks → 28.8M columns at 0.05 mm, over the cap,
@@ -536,7 +550,7 @@ describe("dense-pack detail loss (§8.3 + §12.2)", () => {
     } finally {
       handle.dispose();
     }
-  }, 300000);
+  }, 1200000);
 
   test("a forced-0.05 mm job over the binding limit refuses at engine creation", async () => {
     // Six slots across a 1200×1200 sheet at forced 0.05 mm:

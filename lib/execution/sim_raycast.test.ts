@@ -290,6 +290,10 @@ describe("GPU vs CPU visual test (§12)", () => {
     }
   }, 300000);
 
+  // Timeout 600 s (was 300 s): the ray-cast render of the full
+  // container GPU sim exceeds 300 s on lavapipe 24.0.5 (see the
+  // staging-entries note in sim_gpu_v2.test.ts — the environment is
+  // slower, the engine is correct). Measured Dec 1 2026.
   test("zero-copy: the ray-caster reads the GPU engine's own buffers", async () => {
     const job = JSON.parse(readFileSync(BENCH_CONTAINER_JOB, "utf8")) as Record<string, unknown>;
     const prep = prepareSim(job);
@@ -335,5 +339,5 @@ describe("GPU vs CPU visual test (§12)", () => {
     } finally {
       handle.dispose();
     }
-  }, 300000);
+  }, 600000);
 });

@@ -649,7 +649,11 @@ describe("sim section (§7.4)", () => {
       expect(sim.tiers).toEqual({ "0": 414 });
       expect(sim.checkpoints).not.toBeNull();
       const counts = body.counts as { probes?: unknown; failed_probes?: unknown };
-      expect(counts.probes).toBe(3316);
+      // 3304, not the 3316 pinned before the V4.14 fixture
+      // regeneration: eight_parts has 1154 moves (stored 1161 — the
+      // lead-in drift) and the through-cut inward offset (P04/P06
+      // windows now cut inset), so 12 fewer floor probes are sampled.
+      expect(counts.probes).toBe(3304);
       expect(counts.failed_probes).toBe(0);
       const global = body.global as { gouge_columns?: unknown };
       expect(global.gouge_columns).toBe(0);

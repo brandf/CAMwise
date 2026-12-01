@@ -441,6 +441,11 @@ describe("synthetic equivalence (Tier 1 + profiled)", () => {
 });
 
 describe("v2 delta log (§6.2, Slice 6)", () => {
+  // Timeout 600 s (was 180 s): the full container GPU sim + oracle
+  // comparison takes 229 s on lavapipe 24.0.5 (noble — the version
+  // this VM's archive carries; 25.2.8 was a different generation),
+  // over the 180 s the test was tuned for. The engine is correct;
+  // the environment is slower. Measured Dec 1 2026.
   test("GPU staging entries match the CPU oracle's entries as sets (container)", async () => {
     const job = JSON.parse(readFileSync(R3_JOB, "utf8")) as Record<string, unknown>;
     const handle = await acquireDawn();
@@ -499,8 +504,12 @@ describe("v2 delta log (§6.2, Slice 6)", () => {
     } finally {
       handle.dispose();
     }
-  }, 180_000);
+  }, 600_000);
 
+  // Timeout 600 s (was 180 s): same lavapipe-24.0.5 slowness as the
+  // staging-entries test above (229 s measured for the full container
+  // GPU sim). The seek test does the full sim plus forward/backward
+  // seeks. Measured Dec 1 2026.
   test("GPU seek: slice boundary + mid-slice", async () => {
     // The GPU resimulator (handle.resimSlice) re-sims the
     // seek's at-most-one slice on the device; the whole-slice
@@ -590,7 +599,7 @@ describe("v2 delta log (§6.2, Slice 6)", () => {
     } finally {
       handle.dispose();
     }
-  }, 180_000);
+  }, 600_000);
 });
 
 describe("double-single edge agreement (V4.12)", () => {

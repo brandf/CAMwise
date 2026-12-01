@@ -215,7 +215,12 @@ describe("segment bins (§4.3)", () => {
     const job = JSON.parse(readFileSync(BENCH_CONTAINER_JOB, "utf8")) as Record<string, unknown>;
     const prep = prepareSim(job);
     const pp = runPrepass(prep);
-    expect(pp.segments.count).toBe(5613);
+    // 5608, not the 5613 pinned before the V4.14 fixture regeneration:
+    // the regenerated container has 284 moves (stored fixture 293 —
+    // the lead-in fix, Nov 27: approaches from the contour start,
+    // not a re-computed farthest point, so the 65 mm chords across
+    // the part are gone) and 5 fewer prepass segments.
+    expect(pp.segments.count).toBe(5608);
     // Measured 1,073,957 pairs (4.3 MB) — the bbox bins run ~17×
     // the spec's lowered-writes/256 lower bound (63k) on this job,
     // whose straight moves are long. The bins are bigger than the
