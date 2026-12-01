@@ -513,30 +513,34 @@ describe("validateStockJob (real jobs, CPU oracle)", () => {
     console.log(`container validation: ${v!.verdict} — ` + v!.parts.map((p) => `${p.part}: ${p.verdict}`).join(", "));
   }, 600_000);
 
-  test("machined: FAIL stock_oopsie — the THROUGH_CUT window's centred toolpath gouges the part", () => {
-    // The THROUGH_CUT window (26×8 mm, a hole in the part) is
-    // cut by a toolpath centred on its outline (buildProfile:
-    // through-cuts use offset 0), so the EM6.35 disc straddles
-    // the outline and removes a 3.175 mm band of the part's
+  test("machined: no oopsie — the THROUGH_CUT window's toolpath is offset inward by the tool radius", () => {
+    // The THROUGH_CUT window (26×8 mm, a hole in the part) used
+    // to be cut by a toolpath centred on its outline (buildProfile:
+    // through-cuts used offset 0), so the EM6.35 disc straddled
+    // the outline and removed a 3.175 mm band of the part's
     // solid around the window — pocket floors included — down
-    // to 0. That is a real generator defect (a hole's toolpath
-    // must be offset inward by the tool radius), not a
-    // validator false positive: the classifier emits the design
-    // outline (step_to_vcarve.py, no offset), and the solid
-    // demands the band. Measured 2026-11-29: oopsie 2845.3 mm³
-    // over 94,519 columns, max depth 14.00 mm. The facing
-    // allowance (1 mm, 6155.7 mm³) is still reported. The
-    // generator fix is a backlog item; this test pins the
-    // validator's detection of it.
+    // to 0 (measured 2026-11-29: oopsie 2845.3 mm³ over 94,519
+    // columns, max depth 14.00 mm). The generator fix (V4.14)
+    // offsets a through-cut inward by the tool radius, so the
+    // disc's edge is tangent to the outline: oopsie is 0.
+    // The verdict is still FAIL, on stock_extra 87.7 mm³ in the
+    // kerf/voids — 71.3 mm³ of pre-existing diffuse background
+    // (unchanged by the fix; the same 9,635 columns) plus 16.4
+    // mm³ of pocket corner wedges at the window's bottom edge,
+    // exposed when the gouge stopped masking them (a round tool
+    // cannot clear the sharp concave corner where the pocket
+    // ring turns onto the window island; filed as the remaining
+    // generator item). The facing allowance (1 mm, 6310.7 mm³)
+    // is still reported.
     const { jobDir, prep, grid, loaded } = runCpuSim(`${JOBS_DIR}/machined`);
     const v = validateStockJob(jobDir, prep, grid, loaded);
     expect(v).not.toBeNull();
     expect(v!.verdict).toBe("fail");
     const p = v!.parts[0]!;
     expect(p.verdict).toBe("fail");
-    expect(p.error).toBe("stock_oopsie");
-    expect(p.oopsie_volume_mm3).toBeCloseTo(2845.3, 0);
-    expect(p.oopsie_max_depth_mm).toBeCloseTo(14, 6);
+    expect(p.error).toBe("stock_extra");
+    expect(p.oopsie_volume_mm3).toBeCloseTo(0, 6);
+    expect(p.oopsie_max_depth_mm).toBeCloseTo(0, 6);
     expect(p.facing_allowance_mm3).toBeGreaterThan(0);
     console.log(`machined validation: ${v!.verdict} — ` + v!.parts.map((p) => `${p.part}: ${p.verdict} ${p.error ?? ""} oopsie ${p.oopsie_volume_mm3.toFixed(1)} mm3`).join(", "));
   }, 600_000);
@@ -550,12 +554,12 @@ describe("validateStockJob (real jobs, CPU oracle)", () => {
   }, 600_000);
 
   test("eight_parts: FAIL — the fixture carries real unmachinable features the validator catches", () => {
-    // Measured 2026-11-29 (CPU oracle). The eight_parts
-    // fixture is a stress job, not a clean job — the validator
-    // correctly finds real violations in it:
-    // - P04, P06: stock_oopsie — their THROUGH_CUT windows
-    //   are cut by a centred toolpath (see the machined test),
-    //   gouging the part around the window.
+    // Measured 2026-12-01 (CPU oracle, fixtures regenerated
+    // with the V4.14 through-cut fix + the current lead-in).
+    // - P04, P06: their THROUGH_CUT windows are now cut by a
+    //   toolpath offset inward by the tool radius — oopsie 0
+    //   (was 2550.6 / 3157.5 mm³ on the centred path), both
+    //   expected_extra on the facing allowance alone.
     // - P01: stock_not_released — an L-shaped part with a sharp
     //   90° inner corner at (46.35, 41.35); the EM6.35 disc
     //   cannot reach the corner's shadow (4.31 mm from the
@@ -563,11 +567,20 @@ describe("validateStockJob (real jobs, CPU oracle)", () => {
     //   the part to the sheet (attachment 168 mm²). A round
     //   tool cannot cut a sharp inner corner — the design needs
     //   a fillet ≥ tool radius, or a smaller tool.
-    // - P03, P07, P08: stock_extra — small (~26–27 mm³) tall
+    // - P03, P05: small stock_oopsie (16.1 / 7.7 mm³) — thin
+    //   edge strips (P03 x [146.9, 148.1] y [38.9, 43.8], max
+    //   depth 3.84; P05 x [332.3, 333.0] y [43.3, 47.3], max
+    //   depth 3.71) introduced by the regenerated fixtures'
+    //   lead-in change, not the through-cut fix: the base
+    //   generator reproduces the same move counts, and P05's
+    //   own toolpaths are byte-identical to the old ones. The
+    //   lead-in drift is a parity-phase adjudication, not this
+    //   fix — this test pins the measured values.
+    // - P07, P08: stock_extra — small (~26–27 mm³) tall
     //   residuals in the kerf/voids (max thickness 20–24 mm),
     //   consistent with concave-corner / tool-reach residuals;
-    //   not yet individually diagnosed (open triage).
-    // - P02, P05: expected_extra (facing allowance only).
+    //   same class as the machined pocket corner wedges.
+    // - P02: expected_extra (facing allowance only).
     const { jobDir, prep, grid, loaded } = runCpuSim(`${JOBS_DIR}/eight_parts`);
     const v = validateStockJob(jobDir, prep, grid, loaded);
     expect(v).not.toBeNull();
@@ -580,15 +593,17 @@ describe("validateStockJob (real jobs, CPU oracle)", () => {
       expect(p.error).toBe(error);
     };
     expectFail("P01_P01", "stock_not_released");
-    expectFail("P03_P03", "stock_extra");
-    expectFail("P04_P04", "stock_oopsie");
-    expectFail("P06_P06", "stock_oopsie");
+    expectFail("P03_P03", "stock_oopsie");
+    expectFail("P05_P05", "stock_oopsie");
     expectFail("P07_P07", "stock_extra");
     expectFail("P08_P08", "stock_extra");
-    expect(byPart.get("P04_P04")!.oopsie_volume_mm3).toBeCloseTo(2550.6, 0);
-    expect(byPart.get("P06_P06")!.oopsie_volume_mm3).toBeCloseTo(3157.5, 0);
+    expect(byPart.get("P03_P03")!.oopsie_volume_mm3).toBeCloseTo(16.1, 0);
+    expect(byPart.get("P05_P05")!.oopsie_volume_mm3).toBeCloseTo(7.7, 0);
+    expect(byPart.get("P04_P04")!.oopsie_volume_mm3).toBeCloseTo(0, 6);
+    expect(byPart.get("P06_P06")!.oopsie_volume_mm3).toBeCloseTo(0, 6);
+    expect(byPart.get("P04_P04")!.verdict).toBe("expected_extra");
+    expect(byPart.get("P06_P06")!.verdict).toBe("expected_extra");
     expect(byPart.get("P02_P02")!.verdict).toBe("expected_extra");
-    expect(byPart.get("P05_P05")!.verdict).toBe("expected_extra");
     console.log(`eight_parts validation: ${v!.verdict} — ` + v!.parts.map((p) => `${p.part}: ${p.verdict} ${p.error ?? ""}`).join(", "));
   }, 900_000);
 

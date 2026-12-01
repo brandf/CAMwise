@@ -439,14 +439,6 @@ function zLevels(zTop: number, zBot: number, stepdown: number): number[] {
   return levels;
 }
 
-// Normalise a contour to CCW (offsetLoop does this internally for
-// offsets; through-cuts use the raw loop, so normalise here).
-function normaliseCCW(segs: Seg[]): Seg[] {
-  const pts = loopPoints({ segs });
-  if (areaOf(pts) < 0) return [...segs].reverse().map(segReverse);
-  return segs;
-}
-
 // ---------------------------------------------------------------- drill (peck) + bore (helical)
 // Bore rapid-down approach (V3.14 follow-up, item 1): when the bore
 // opens on a pocket floor that has already been cut (the driver
@@ -1436,15 +1428,24 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
   const entries: ToolpathEntry[] = [];
   const skipped: ToolpathEntry["skipped"] = [];
   // One contour per closed loop: outward by tool radius for an outer
-  // profile, centred (offset 0) for a through-cut slot. Outer
-  // profiles traverse CW (climb); through-cuts CCW.
+  // profile, inward by tool radius for a through-cut (a hole).
+  // Outer profiles traverse CW (climb); through-cuts CCW.
   type Contour = { segs: Seg[]; perim: number; loopIndex: number };
   const contours: Contour[] = [];
   loops.forEach((loop, li) => {
     if (!loop.closed) { skipped.push({ loop: li, reason: "open_loop", detail: `loop ${li} did not close during assembly` }); return; }
     if (isThroughCut) {
-      const ccw = normaliseCCW(loop.segs);
-      contours.push({ segs: ccw, perim: contourLength(ccw), loopIndex: li });
+      // A through-cut is a hole: the toolpath sits INSIDE the
+      // design outline by the tool radius, so the disc's edge is
+      // tangent to the outline and never crosses into the part.
+      // The centred path (offset 0) made the window oversized by
+      // one tool diameter and gouged the part around it — machined
+      // stock_oopsie 2845.3 mm³, eight_parts P04/P06 (F10, Nov 29
+      // 2026). A hole narrower than the tool has no inward offset
+      // at all: skip it as tool_too_large, never centre it.
+      const off = offsetLoop(loop, -toolR);
+      if (!off) { skipped.push({ loop: li, reason: "tool_too_large", detail: `inward offset by tool radius ${toolR} mm vanished (hole narrower than the tool)` }); return; }
+      contours.push({ segs: off, perim: contourLength(off), loopIndex: li });
     } else {
       const off = offsetLoop(loop, toolR);
       if (!off) { skipped.push({ loop: li, reason: "offset_failed", detail: `outward offset by tool radius ${toolR} mm failed (see docs-v3/offset_spike.md known limits)` }); return; }
@@ -1627,16 +1628,17 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
       tabs: null, moves: [], skipped: [], notes: [`finish allowance ${allowance} mm`],
     };
     // Finish contour: offset by exactly toolR (the wall), not the
-    // rough offset. For through-cuts the finish is the centred loop.
-    // As in the pocket finish entry: every loop after the first is
-    // entered from a vertical retract, and the entry ends with one
-    // — otherwise the next operation's first rapid is a diagonal
-    // from the finish depth and the sim cuts along it.
+    // rough offset. For through-cuts the finish is the inward
+    // offset, as the rough pass — a centred finish would re-gouge
+    // the band the rough pass just saved.
     loops.forEach((loop, li) => {
       if (!loop.closed) return;
       let contour: Seg[];
-      if (isThroughCut) contour = normaliseCCW(loop.segs);
-      else {
+      if (isThroughCut) {
+        const off = offsetLoop(loop, -toolR);
+        if (!off) return;
+        contour = off;
+      } else {
         const off = offsetLoop(loop, toolR);
         if (!off) return;
         contour = reverseContour(off);
