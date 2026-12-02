@@ -855,6 +855,83 @@ function pocketCornerRadius(segs: ClassSeg[]): number | null {
   return null;
 }
 
+/** Narrowest CUTTABLE passage of a pocket outline (mm), from
+ * pairs of parallel straight edges facing each other across
+ * the interior (B24 kookabus fix, step_to_vcarve.py
+ * _pocket_narrowest_gap): the bbox's smaller dimension misses
+ * a narrow tab in the outline — the Kookabus P03 D35.00 pocket
+ * is 6 x 3.5 mm by bbox, but a 1.5 mm tab hangs off its bottom
+ * edge, and the planner assigned the 1.59 mm tool (it fits the
+ * 3.5 mm bbox width) whose offset pinches off at the tab, so
+ * the generator emits zero rings and the toolpaths fail
+ * validation. The gap is the perpendicular distance between
+ * two parallel line segments whose projections overlap and
+ * whose overlap midpoint lies inside the outline (the facing
+ * test — two edges on the same side have their midpoint
+ * outside). Arcs are not lines, so circular pockets are
+ * untouched (their bbox width already is the diameter).
+ * Parallel means within 1 deg — a genuine tab is exactly
+ * parallel, and a faceted curve's neighbouring chords differ
+ * by more. A gap narrower than the smallest standard tool can
+ * cut is NOT a passage: the smallest endmill is 0.50 mm and
+ * the planner's relative overcut cap is 0.25 x the gap, so a
+ * tool cuts a gap g only if (d-g)/2 <= 0.25*g, i.e. g >= d/1.5
+ * = 1/3 mm — a narrower gap is a notch the generator fills
+ * (the Kookabus D0.60 comb teeth are 0.329 mm, below 1/3,
+ * and the base cuts that pocket fine), not a tab the tool
+ * must enter. Such gaps are skipped, so the helper returns
+ * null when no cuttable gap exists. Returns null when no
+ * facing parallel pair exists. */
+export function pocketNarrowestGap(segs: ClassSeg[], poly: Pt[]): number | null {
+  if (!poly.length) return null;
+  const lines: [Pt, Pt][] = [];
+  for (const s of segs) {
+    if (s.kind !== "line") continue;
+    if (Math.hypot(s.p2.x - s.p1.x, s.p2.y - s.p1.y) <= 1e-9) continue;
+    lines.push([s.p1, s.p2]);
+  }
+  let best: number | null = null;
+  for (let i = 0; i < lines.length; i++) {
+    const [a, b] = lines[i]!;
+    let ux = b.x - a.x;
+    let uy = b.y - a.y;
+    const lu = Math.hypot(ux, uy);
+    ux /= lu;
+    uy /= lu;
+    for (let j = i + 1; j < lines.length; j++) {
+      const [c, d] = lines[j]!;
+      if ((a.x === c.x && a.y === c.y) || (a.x === d.x && a.y === d.y) || (b.x === c.x && b.y === c.y) || (b.x === d.x && b.y === d.y)) {
+        continue; // adjacent (share an endpoint)
+      }
+      let vx = d.x - c.x;
+      let vy = d.y - c.y;
+      const lv = Math.hypot(vx, vy);
+      vx /= lv;
+      vy /= lv;
+      if (Math.abs(ux * vy - uy * vx) > Math.sin((1.0 * Math.PI) / 180)) continue; // not parallel
+      const gap = Math.abs((c.x - a.x) * uy - (c.y - a.y) * ux);
+      if (gap <= 0.1) continue; // collinear / touching, not a gap
+      if (gap < 0.5 / 1.5) continue; // uncuttable by any standard tool: a notch, not a passage
+      const t2 = [(c.x - a.x) * ux + (c.y - a.y) * uy, (d.x - a.x) * ux + (d.y - a.y) * uy].sort((x, y) => x - y);
+      const lo = Math.max(0.0, t2[0]!);
+      const hi = Math.min(lu, t2[1]!);
+      if (hi - lo <= 0.1) continue; // projections barely meet, not facing
+      const tm = 0.5 * (lo + hi);
+      let nx = -uy;
+      let ny = ux;
+      if ((c.x - a.x) * nx + (c.y - a.y) * ny < 0) {
+        nx = -nx;
+        ny = -ny;
+      }
+      const mx = a.x + ux * tm + nx * (gap / 2);
+      const my = a.y + uy * tm + ny * (gap / 2);
+      if (!pointInPolygon(mx, my, poly)) continue;
+      if (best === null || gap < best) best = gap;
+    }
+  }
+  return best;
+}
+
 /** Classify one solid (the Python main() body for one solid,
  * without the arg/config/material preamble and without the
  * toolplan block — V4.6). Returns the per-part manifest, the
@@ -1855,6 +1932,15 @@ async function classifySolid(
     };
     if (p.parent !== null) {
       extra.depends_on = pocketLayerName(p.parent);
+    }
+    // Narrowest passage of the outline (B24 kookabus fix): a
+    // tab narrower than the bbox width makes the bbox min width
+    // a lie — fold the gap in, like the island gap below, or
+    // the planner assigns a tool that cannot enter the tab and
+    // the generator emits zero rings for the pocket.
+    const gap = pocketNarrowestGap(p.segs, poly);
+    if (gap !== null) {
+      extra.est.min_width_mm = pyRound(Math.min(extra.est.min_width_mm ?? 0, gap), 3);
     }
     addLayer(name, "pocket", p.start, p.cut, p.segs, extra);
     // Inner wires of the pocket floor: a hole opening or a

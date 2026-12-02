@@ -1,5 +1,5 @@
 {
-  "source_step": "/home/hatch/workspace/camwise-v4/docs-v4/parity/multipart-ref/kookabus/parts/P03_P03.step",
+  "source_step": "/home/hatch/workspace/camwise-v4-14d2/docs-v4/parity/multipart-ref/kookabus/parts/P03_P03.step",
   "units": "mm",
   "material": null,
   "suggested_material": {
@@ -48,11 +48,13 @@
         ]
       ],
       "diameter": 3.4,
+      "floor_z": 8.6,
       "est": {
         "hole_count": 4,
         "hole_dia_mm": 3.4,
         "depth_mm": 0.4
-      }
+      },
+      "part_z_top": 9.0
     },
     {
       "layer": "DRILL_D5.00_D3.00",
@@ -75,11 +77,13 @@
         ]
       ],
       "diameter": 5.0,
+      "floor_z": 6.0,
       "est": {
         "hole_count": 3,
         "hole_dia_mm": 5.0,
         "depth_mm": 3.0
-      }
+      },
+      "part_z_top": 9.0
     },
     {
       "layer": "POCKET_D4.20",
@@ -104,7 +108,8 @@
         "shrink": 16.0,
         "notches": [],
         "loop_count": 2
-      }
+      },
+      "part_z_top": 9.0
     },
     {
       "layer": "PROFILE_THRU",
@@ -114,9 +119,19 @@
       "segment_count": 8,
       "est": {
         "perimeter_mm": 321.133,
+        "area_mm2": 6386.042,
         "depth_mm": 9.0,
+        "min_width_mm": 64.0,
+        "bbox_mm": [
+          350.625,
+          24.525,
+          450.625,
+          88.525
+        ],
         "loop_count": 1
-      }
+      },
+      "floor_z": 0.0,
+      "part_z_top": 9.0
     },
     {
       "layer": "THROUGH_CUT",
@@ -129,7 +144,9 @@
         "min_width_mm": 4.6,
         "depth_mm": 9.0,
         "loop_count": 1
-      }
+      },
+      "floor_z": 0.0,
+      "part_z_top": 9.0
     }
   ],
   "holes": [

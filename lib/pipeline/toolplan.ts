@@ -52,6 +52,7 @@ const BORE_RAPID_APPROACH_MM = 1.0;
  * set by planTools on its own copy, never by the caller. */
 export interface ToolplanSettings {
   tool_change_seconds: number;
+  max_overcut_mm_per_side: number;
   standard_endmills_in: number[];
   standard_endmills_mm: number[];
   feed_mm_s: number | null;
@@ -74,7 +75,15 @@ export interface ToolplanSettings {
 /** The Python DEFAULTS (toolplan.py): the settings a run
  * gets when the config names nothing. */
 export const TOOLPLAN_DEFAULTS: ToolplanSettings = {
-  tool_change_seconds: 120,
+  // B24: a tool change costs its EFFECTIVE price (120 s wall
+  // clock + the stop, swap and re-zero hassle — Brandon,
+  // Nov 28, 2026: "my soul dies a little bit every time I
+  // have to do a tool change"). The planner ranks by cutting
+  // time + this per change, so a change is worth avoiding.
+  tool_change_seconds: 300,
+  // B24: the overcut a pocket/slot may take per side when a
+  // tool already in the set is wider than its narrowest spot.
+  max_overcut_mm_per_side: 1.0,
   standard_endmills_in: [0.5, 0.375, 0.25, 0.1875, 0.125, 0.0625],
   standard_endmills_mm: [1.0, 0.8, 0.5],
   feed_mm_s: null,
@@ -82,7 +91,7 @@ export const TOOLPLAN_DEFAULTS: ToolplanSettings = {
   spindle_rpm: 20000,
   stepdown_mm: 3.0,
   stepover_pct: 40,
-  tabs: { enabled: true, count: 4, length_mm: 5.0, thickness_mm: 1.0 },
+  tabs: { enabled: true, count: 4, length_mm: 5.0, thickness_mm: 3.0 },
   max_plans: 3,
   max_endmill_ratio: 1.0 / 6.0,
   max_endmill_floor_mm: 6.35,
@@ -110,6 +119,7 @@ export function toolplanSettings(cfg: ToolplanConfig): ToolplanSettings {
   if (cfg.stepdown_mm !== undefined) st.stepdown_mm = cfg.stepdown_mm;
   if (cfg.stepover_pct !== undefined) st.stepover_pct = cfg.stepover_pct;
   if (cfg.tool_change_seconds !== undefined) st.tool_change_seconds = cfg.tool_change_seconds;
+  if (cfg.max_overcut_mm_per_side !== undefined) st.max_overcut_mm_per_side = cfg.max_overcut_mm_per_side;
   if (cfg.tabs !== undefined) st.tabs = { ...st.tabs, ...cfg.tabs };
   if (cfg.max_endmill_ratio !== undefined) st.max_endmill_ratio = cfg.max_endmill_ratio;
   if (cfg.max_endmill_floor_mm !== undefined) st.max_endmill_floor_mm = cfg.max_endmill_floor_mm;
@@ -867,12 +877,15 @@ function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings)
   if (!isThroughCut(layer)) {
     total += (contours * Math.max(2 * tool.dia_mm, 10.0)) / feed;
   }
-  // tabbed bottom traversal: one more full contour, the lifts
-  // over the tab spans, and a reposition per loop (none when the
-  // layer is a single loop — the tool already ends at its start)
+  // Tabbed bottom traversal: one more full contour, and a
+  // reposition per loop (none when the layer is a single loop —
+  // the tool already ends at its start). The ramps over the tab
+  // spans ride the contour at feed rate (B23: no vertical plunge
+  // at a tab boundary), so they add no plunge time — the old
+  // 2*count*tab_thick/plunge term counted vertical lifts that no
+  // longer exist.
   if (useTabs) {
     total += contourPerim / feed;
-    total += (2 * tabs!.count * tabThick) / plunge;
     if (contours > 1) {
       total += contours * ((gap + depth) / RAPID_MM_S + APPROACH_MM / RAPID_MM_S + (gap + depth) / plunge);
     }
@@ -945,6 +958,8 @@ export interface AssignedEntry {
   note: string;
   seconds: number;
   allowance_mm: number;
+  /** Deliberate wall overcut in mm/side (B24); 0 when the tool fits. */
+  overcut_mm_per_side: number;
   depends_on?: string;
   depends_on_entry: number | null;
   _L: PlanInputLayer;
@@ -1131,6 +1146,14 @@ function finishVariant(
       out.push(e);
       continue;
     }
+    // B24: a pocket cut with a deliberate overcut has a
+    // centreline pass — a rough pass with a wall allowance
+    // would leave the walls overcut anyway, so the finish
+    // variant never applies to overcut pockets (single pass).
+    if (e.overcut_mm_per_side > 0) {
+      out.push(e);
+      continue;
+    }
     const L = e._L;
     const corner = L.est.corner_radius_mm ?? null;
     const roughR = e.tool.dia_mm / 2.0;
@@ -1234,7 +1257,20 @@ export function tabsForLayer(layer: PlanInputLayer, st: ToolplanSettings): PlanL
   if (perim > 0) {
     count = Math.min(count, perim < 80 ? 2 : perim < 150 ? 3 : 4);
   }
-  return { count, length_mm: pyRound(length, 2), thickness_mm: t.thickness_mm ?? 1.0 };
+  // Peak (B23): 3D (ramped) tabs, 3 mm at the peak by default —
+  // the 1.0 mm flat tabs lost the part on the first cut. The peak
+  // is capped below the part thickness: a tab at or above the part
+  // thickness leaves no separation (the profile never cuts through
+  // at the tab). Cap rule: peak = min(configured, 0.5 * part
+  // thickness) — at least half the part's height is cut through at
+  // every tab, so the part still separates by hand. The part
+  // thickness is the plan's part-z-top map (set by planTools);
+  // when it is not known the configured peak stands.
+  let thick = t.thickness_mm ?? 3.0;
+  const zt = st._part_z_top ?? {};
+  const partThick = layer.part !== undefined ? zt[layer.part] : undefined;
+  if (partThick !== undefined) thick = Math.min(thick, 0.5 * partThick);
+  return { count, length_mm: pyRound(length, 2), thickness_mm: pyRound(thick, 3) };
 }
 
 /** Largest endmill this layer's part allows (Brandon Nov 21):
@@ -1269,6 +1305,100 @@ function toolCapMm(
  * its diameter — capped at the old flat 0.5 mm. */
 export function fits(toolDia: number, minWidthMm: number): boolean {
   return toolDia <= minWidthMm - Math.min(0.5, 0.5 * toolDia);
+}
+
+/** How far a too-wide tool would cut into each wall of a
+ * pocket/slot of width minWidthMm (B24): (dia - width)/2
+ * when the tool is wider than the channel, else 0.0. A tool
+ * narrower than the channel never overcuts — whether it has
+ * room to move is fits' business, not this (a narrow tool
+ * failing clearance stays a hard failure; only a too-wide
+ * tool is rescued, by running down the channel centreline). */
+export function overcutMmPerSide(toolDia: number, minWidthMm: number): number {
+  return Math.max(0.0, (toolDia - minWidthMm) / 2.0);
+}
+
+/** The overcut a pocket/slot of this width may take (B24):
+ * the smaller of max_overcut_mm_per_side (default 1.0
+ * mm/side) and a quarter of the channel width. The absolute
+ * cap alone would let a big tool erase a narrow feature — a
+ * 3.17 mm tool in a 1.5 mm slot overcuts 0.84 mm/side, 56%
+ * of the width — so the relative cap is the safety rail:
+ * the overcut never exceeds a quarter of the feature's
+ * width. */
+export function overcutLimitMmPerSide(minWidthMm: number, st: ToolplanSettings): number {
+  return Math.min(st.max_overcut_mm_per_side, 0.25 * minWidthMm);
+}
+
+/** Largest endmill this layer's part may use for a PROFILE
+ * (B24 kookabus fix): the layout was packed for the
+ * pre-plan's per-part profile tools, so a merged plan's
+ * profile tools must not exceed them, or the packed gaps
+ * don't fit and the BRA-16 spacing re-check fails the run.
+ * profileCaps is {part_prefix: max_dia_mm} (null = no cap
+ * for that part); null overall means no constraint.
+ * Pockets/facing/drills are NOT capped by this — only the
+ * profile tool cuts the outline the gaps were spaced for.
+ * The part is layer.part (merged jobs) or the layer-name
+ * prefix before "__". */
+export function profileCapMm(
+  layer: PlanInputLayer,
+  profileCaps: Record<string, number | null> | null | undefined,
+): number | null {
+  if (!profileCaps) return null;
+  const key = layer.part ?? layer.layer.split("__", 1)[0]!;
+  const cap = profileCaps[key];
+  return cap !== null && cap !== undefined ? cap : null;
+}
+
+/** The tool for a pocket/slot layer from a candidate endmill
+ * set (B24). The largest tool in the set that either fits
+ * under fits (overcut 0) or overcuts within the limit — a
+ * too-wide tool runs down the channel centreline, cutting
+ * into each wall by (dia - width)/2. It is already in the
+ * set, so it costs no change, and it is the fastest tool
+ * for the layer. A tool narrower than the channel that
+ * fails fits is NOT rescued (clearance is a hard rule —
+ * only a too-wide tool overcuts). Returns [tool, overcut]
+ * or [null, null]. The tool-size cap applies, and a layer
+ * the cap alone rules out is recorded in capBlocked (the
+ * no-plan error names it). The profile cap (B24 kookabus
+ * fix — the packed layout's per-part profile-tool limit)
+ * applies after it, and a layer it alone rules out is
+ * recorded in profileCapBlocked, so the no-plan error names
+ * the right cap. Facing never reaches here (its width is
+ * the part outline — an overcut there would cut outside
+ * the part); callers pass facing layers through the hard
+ * fit rule instead. */
+export function pickPocketTool(
+  emSet: Set<number>,
+  emTools: Map<number, PlanTool>,
+  minWidthMm: number,
+  cap: number | null,
+  st: ToolplanSettings,
+  capBlocked?: string[] | null,
+  layerName?: string | null,
+  profileCap?: number | null,
+  profileCapBlocked?: string[] | null,
+): [PlanTool | null, number | null] {
+  const mw = minWidthMm;
+  const limit = overcutLimitMmPerSide(mw, st);
+  let cands = [...emSet].sort((a, b) => b - a).filter(
+    (d) => fits(d, mw) || (d > mw && overcutMmPerSide(d, mw) <= limit + 1e-9),
+  );
+  if (cap !== null) {
+    const capped = cands.filter((d) => d <= cap + 1e-9);
+    if (capped.length === 0 && cands.length > 0 && capBlocked && layerName) capBlocked.push(layerName);
+    cands = capped;
+  }
+  if (profileCap !== null && profileCap !== undefined) {
+    const capped = cands.filter((d) => d <= profileCap + 1e-9);
+    if (capped.length === 0 && cands.length > 0 && profileCapBlocked && layerName) profileCapBlocked.push(layerName);
+    cands = capped;
+  }
+  if (cands.length === 0) return [null, null];
+  const d = cands[0]!;
+  return [emTools.get(d)!, overcutMmPerSide(d, mw)];
 }
 
 /** The profile-cutting endmill diameter for one part (BRA-16
@@ -1441,6 +1571,7 @@ export function planTools(
   settings: ToolplanSettings,
   partMinDim?: Record<string, number> | number | null,
   partZTop?: Record<string, number> | null,
+  profileCaps?: Record<string, number | null> | null,
 ): { plans: Plan[]; error: string | null } {
   // plan_tools injects its private keys into its own fresh
   // settings copy — the caller's settings are never mutated.
@@ -1468,9 +1599,11 @@ export function planTools(
   const drillTools = new Map(holeDias.map((d) => [d, makeDrill(d, st)]));
 
   const hasCutting = layers.some((L) => L.operation === "pocket" || L.operation === "profile");
-  // Endmill subsets of size 0..2 (0 only valid when nothing needs one).
+  // Endmill subsets of size 0..3 (0 only valid when nothing needs one).
+  // B24: the set grows 0-2 to 0-3 — the time ranking decides
+  // whether a third endmill pays for its change.
   const emSets: Set<number>[] = [];
-  for (const r of [0, 1, 2] as const) {
+  for (const r of [0, 1, 2, 3] as const) {
     for (const combo of combinations([...emSizes].sort((a, b) => b - a), r)) {
       if (r === 0 && hasCutting) continue;
       emSets.push(new Set(combo));
@@ -1491,6 +1624,7 @@ export function planTools(
   const wantFinish = st.finish_corners ?? true;
   const candidates: Plan[] = [];
   const capBlocked: string[] = []; // layers the tool-size cap alone ruled out
+  const profileCapBlocked: string[] = []; // layers the packed profile cap alone ruled out
   for (const emSet of emSets) {
     for (const drillSet of drillModes) {
       const assigned: AssignedEntry[] = [];
@@ -1498,7 +1632,7 @@ export function planTools(
       for (const L of layers) {
         const op = L.operation;
         const e = L.est;
-        const entry = (tool: PlanTool, kind: AssignedEntry["kind"], note: string, seconds: number): AssignedEntry => ({
+        const entry = (tool: PlanTool, kind: AssignedEntry["kind"], note: string, seconds: number, overcut = 0.0): AssignedEntry => ({
           layer: L.layer,
           operation: op,
           tool,
@@ -1507,6 +1641,7 @@ export function planTools(
           note,
           seconds,
           allowance_mm: 0.0,
+          overcut_mm_per_side: overcut,
           depends_on: L.depends_on,
           depends_on_entry: null,
           _L: L,
@@ -1539,16 +1674,33 @@ export function planTools(
               estBore(L, tool, st),
             ));
           }
-        } else if (op === "pocket" || op === "facing") {
-          // Facing (B16) is priced like a pocket: it IS a pocket
-          // over the part's outer outline, from the stock top down
-          // to the part top — same estimator. The finish variant
-          // never applies (it keys on operation == "pocket"), and
-          // the corner gate ignores non-pocket layers. NOTE for the
-          // B24 port: when the pocket branch gains the overcut
-          // pick, facing must split off and keep the HARD fit rule
-          // below — an overcut on a facing layer would cut outside
-          // the part (toolplan.py:1553-1575, _pick_pocket_tool).
+        } else if (op === "pocket") {
+          // B24: the pocket takes the largest tool in the set
+          // that fits OR overcuts within the limit — a too-wide
+          // tool already in the set runs down the channel
+          // centreline, cutting into each wall by (dia - width)/2
+          // instead of costing a change. The overcut rides on
+          // the entry (and the plan, and the report) — never
+          // silent.
+          const mw = e.min_width_mm ?? 0;
+          const cap = toolCapMm(L, partMinDim, st);
+          const [tool, overcut] = pickPocketTool(emSet, emTools, mw, cap, st, capBlocked, L.layer);
+          if (tool === null || overcut === null) {
+            ok = false;
+            break;
+          }
+          const note =
+            overcut > 0
+              ? `overcuts walls by ${pyFormatFixed(overcut, 2)} mm/side (pocket ${pyFormatFixed(mw, 2)} mm wide, ${tool.name}) — avoids a tool change`
+              : "largest endmill that fits";
+          assigned.push(entry(tool, "endmill", note, estPocket(L, tool, st), overcut));
+        } else if (op === "facing") {
+          // Facing keeps the HARD fit rule (B24): its width is
+          // the part outline, so an overcut here would cut
+          // outside the part — the facing tool must fit, full
+          // stop. (That is also how F13's step-boundary overcut
+          // differs: it cuts into a step that is cut away later,
+          // not outside the part.)
           const mw = e.min_width_mm ?? 0;
           let fitting = [...emSet].sort((a, b) => b - a).filter((d) => fits(d, mw));
           const cap = toolCapMm(L, partMinDim, st);
@@ -1564,26 +1716,46 @@ export function planTools(
           const tool = emTools.get(fitting[0]!)!;
           assigned.push(entry(tool, "endmill", "largest endmill that fits", estPocket(L, tool, st)));
         } else if (op === "profile") {
-          let fitting: number[];
-          if (isOuterProfile(L)) {
-            fitting = [...emSet].sort((a, b) => b - a);
-          } else {
-            // through-cut slot: the tool must fit the slot
-            const mw = e.min_width_mm ?? 0;
-            fitting = [...emSet].sort((a, b) => b - a).filter((d) => fits(d, mw));
-          }
           const cap = toolCapMm(L, partMinDim, st);
-          if (cap !== null) {
-            const capped = fitting.filter((d) => d <= cap + 1e-9);
-            if (capped.length === 0 && fitting.length > 0) capBlocked.push(L.layer);
-            fitting = capped;
+          const pcap = profileCapMm(L, profileCaps);
+          if (isOuterProfile(L)) {
+            // Outer profile: the largest tool in the set, under
+            // the tool-size cap and the packed profile cap (the
+            // layout was spaced for the pre-plan's profile tools).
+            let fitting = [...emSet].sort((a, b) => b - a);
+            if (cap !== null) {
+              const capped = fitting.filter((d) => d <= cap + 1e-9);
+              if (capped.length === 0 && fitting.length > 0) capBlocked.push(L.layer);
+              fitting = capped;
+            }
+            if (pcap !== null) {
+              const capped = fitting.filter((d) => d <= pcap + 1e-9);
+              if (capped.length === 0 && fitting.length > 0) profileCapBlocked.push(L.layer);
+              fitting = capped;
+            }
+            if (fitting.length === 0) {
+              ok = false;
+              break;
+            }
+            const tool = emTools.get(fitting[0]!)!;
+            assigned.push(entry(tool, "endmill", "largest endmill that fits", estProfile(L, tool, st)));
+          } else {
+            // Through-cut slot: the tool may be overcut like a
+            // pocket (B24) — the generator centres the tool on
+            // the slot, so a too-wide tool overcuts both walls
+            // symmetrically by construction.
+            const mw = e.min_width_mm ?? 0;
+            const [tool, overcut] = pickPocketTool(emSet, emTools, mw, cap, st, capBlocked, L.layer, pcap, profileCapBlocked);
+            if (tool === null || overcut === null) {
+              ok = false;
+              break;
+            }
+            const note =
+              overcut > 0
+                ? `overcuts walls by ${pyFormatFixed(overcut, 2)} mm/side (slot ${pyFormatFixed(mw, 2)} mm wide, ${tool.name}) — avoids a tool change`
+                : "largest endmill that fits";
+            assigned.push(entry(tool, "endmill", note, estProfile(L, tool, st), overcut));
           }
-          if (fitting.length === 0) {
-            ok = false;
-            break;
-          }
-          const tool = emTools.get(fitting[0]!)!;
-          assigned.push(entry(tool, "endmill", "largest endmill that fits", estProfile(L, tool, st)));
         } else {
           ok = false;
           break;
@@ -1624,11 +1796,24 @@ export function planTools(
             tool_id: e.tool_id,
             seconds: pyRound(e.seconds, 1),
             allowance_mm: e.allowance_mm ?? 0.0,
+            overcut_mm_per_side: pyRound(e.overcut_mm_per_side, 3),
             tabs: tabsForLayer(e._L, st),
             note: e.note,
           })),
           tool_changes: changes,
           tools: toolsInOrder.map((t, i) => ({ ...t, tool_number: i + 1 })),
+          // B24: the plan carries the change cost it was ranked
+          // under and every deliberate overcut, so the manifest
+          // and the report state the basis — never silent.
+          tool_change_seconds: st.tool_change_seconds,
+          overcuts: ordered
+            .filter((e) => e.overcut_mm_per_side > 0)
+            .map((e) => ({
+              layer: e.layer,
+              tool_id: e.tool_id,
+              overcut_mm_per_side: pyRound(e.overcut_mm_per_side, 3),
+              min_width_mm: pyRound(e._L.est.min_width_mm ?? 0, 3),
+            })),
         });
       }
     }
@@ -1642,19 +1827,34 @@ export function planTools(
           [...new Set(capBlocked)].sort().join(", "),
       );
     }
+    if (profileCapBlocked.length > 0) {
+      // B24 kookabus fix: the packed layout's per-part profile
+      // cap blocked a profile tool — the packer spaced the gaps
+      // for a smaller tool than any plan can use.
+      bad.push(
+        `packed profile cap blocks a profile tool for: ` + [...new Set(profileCapBlocked)].sort().join(", "),
+      );
+    }
     for (const L of layers) {
       if (L.operation === "pocket" || L.operation === "facing") {
         const mw = L.est.min_width_mm ?? 0;
-        if (!emSizes.some((d) => fits(d, mw))) {
+        // Facing keeps the hard fit rule in the error text too
+        // (it never overcuts); a pocket may be rescued by an
+        // overcut within the limit.
+        const fitsAny =
+          L.operation === "facing"
+            ? emSizes.some((d) => fits(d, mw))
+            : emSizes.some((d) => fits(d, mw) || (d > mw && overcutMmPerSide(d, mw) <= overcutLimitMmPerSide(mw, st) + 1e-9));
+        if (!fitsAny) {
           bad.push(
-            `${L.layer} (${L.operation} only ${pyFormatFixed(mw, 2)} mm wide — smallest standard endmill is ${pyFormatFixed(Math.min(...emSizes), 2)} mm)`,
+            `${L.layer} (${L.operation} only ${pyFormatFixed(mw, 2)} mm wide — smallest standard endmill is ${pyFormatFixed(Math.min(...emSizes), 2)} mm${L.operation === "pocket" ? `; overcut limit ${pyFormatFixed(overcutLimitMmPerSide(mw, st), 2)} mm/side` : ""})`,
           );
         }
       }
       if (L.operation === "profile" && !isOuterProfile(L)) {
         const mw = L.est.min_width_mm ?? 0;
-        if (!emSizes.some((d) => fits(d, mw))) {
-          bad.push(`${L.layer} (slot only ${pyFormatFixed(mw, 2)} mm wide)`);
+        if (!emSizes.some((d) => fits(d, mw) || (d > mw && overcutMmPerSide(d, mw) <= overcutLimitMmPerSide(mw, st) + 1e-9))) {
+          bad.push(`${L.layer} (slot only ${pyFormatFixed(mw, 2)} mm wide; overcut limit ${pyFormatFixed(overcutLimitMmPerSide(mw, st), 2)} mm/side)`);
         }
       }
     }
@@ -1674,9 +1874,10 @@ export function planTools(
     const key = JSON.stringify([[...c.tools.map((t) => t.id)].sort(), c.variant]);
     const prev = byTools.get(key);
     // Rank by planTotalSeconds (cutting + change): the change
-    // term is an exact multiple of 120 s, so this equals
-    // Python's round(total, 1) exactly — ranking and dedupe
-    // match, with no stored total.
+    // term is an exact multiple of the configured change cost
+    // (300 s by default), so this equals Python's
+    // round(total, 1) exactly — ranking and dedupe match, with
+    // no stored total.
     if (prev === undefined || planTotalSeconds(c) < planTotalSeconds(prev)) byTools.set(key, c);
   }
   const ranked = [...byTools.values()].sort((a, b) => planTotalSeconds(a) - planTotalSeconds(b));
@@ -1765,11 +1966,19 @@ export function manifestTxt(
   const byName = new Map(layers.map((L) => [L.layer, L]));
   const lines: string[] = [`# dxf: ${dxfName}`];
   const mins = planTotalSeconds(plan) / 60.0;
-  lines.push(
+  // B24: the # plan line carries the effective change cost and
+  // every deliberate overcut, so the file states the basis the
+  // plan was ranked under — the gadget reads # tool lines, not
+  // this comment, so the text is free-form.
+  const rate = plan.tool_change_seconds ?? st.tool_change_seconds;
+  let planLine =
     `# plan: ${plan.id} — ${plan.tools.length} tool(s), ${plan.tool_changes} change(s), ` +
-      `est ${pyFormatFixed(mins, 1)} min (cutting ${pyFormatFixed(plan.cutting_seconds / 60.0, 1)} + ` +
-      `changes ${pyFormatFixed(plan.change_seconds / 60.0, 1)})`,
-  );
+    `est ${pyFormatFixed(mins, 1)} min (cutting ${pyFormatFixed(plan.cutting_seconds / 60.0, 1)} + ` +
+    `changes ${pyFormatFixed(plan.change_seconds / 60.0, 1)} @ ${pyFormatFixed(rate, 0)} s/change)`;
+  for (const oc of plan.overcuts ?? []) {
+    planLine += `; overcut: ${oc.layer} ${pyFormatFixed(oc.overcut_mm_per_side, 2)} mm/side with ${oc.tool_id}`;
+  }
+  lines.push(planLine);
   for (const t of plan.tools) {
     lines.push(
       `# tool: ${t.id}|${t.kind}|${pyFormatFixed(t.dia_mm, 4)}|${t.tool_number}|` +
@@ -1828,12 +2037,20 @@ export function formatToolPlanReport(toolPlan: { plans: Plan[]; error: string | 
       ` — two-pass finish on ${chosen.finish_pockets ?? 0} pocket(s) ` +
       `(rough with wall allowance + finish pass)`;
   }
+  const rate = chosen.tool_change_seconds ?? 300;
   out.push(
     `Tool plan ${chosen.id} (chosen, fastest estimate): ${chosen.tools.length} tool(s), ` +
       `${chosen.tool_changes} manual change(s), est ${pyFormatFixed(planTotalSeconds(chosen) / 60, 1)} min total ` +
-      `(cutting ${pyFormatFixed(chosen.cutting_seconds / 60, 1)} + changes ${pyFormatFixed(chosen.change_seconds / 60, 1)}). ` +
+      `(cutting ${pyFormatFixed(chosen.cutting_seconds / 60, 1)} + changes ${pyFormatFixed(chosen.change_seconds / 60, 1)} @ ${pyFormatFixed(rate, 0)} s/change). ` +
       `Times are estimates, not promises.${variantNote}`,
   );
+  for (const oc of chosen.overcuts ?? []) {
+    out.push(
+      `Overcut (deliberate — avoids a tool change): ${oc.layer} cut with ${oc.tool_id}, ` +
+        `walls overcut by ${pyFormatFixed(oc.overcut_mm_per_side, 2)} mm/side ` +
+        `(pocket ${pyFormatFixed(oc.min_width_mm, 2)} mm wide).`,
+    );
+  }
   for (const w of chosen.dependency_warnings ?? []) {
     out.push(`Cut-order warning: ${w}`);
   }
@@ -1868,9 +2085,13 @@ export function formatToolPlanReport(toolPlan: { plans: Plan[]; error: string | 
       const tools = p.tools.map((t) => `T${t.tool_number} ${t.name}`).join(", ");
       const variantTxt =
         p.variant === "finish" ? " (two-pass finish — sharper pocket corners)" : "";
+      const ocTxt =
+        (p.overcuts ?? []).length > 0
+          ? " — overcuts: " + (p.overcuts ?? []).map((oc) => `${oc.layer} ${pyFormatFixed(oc.overcut_mm_per_side, 2)} mm/side`).join(", ")
+          : "";
       out.push(
         `- Plan ${p.id}${variantTxt}: ${p.tools.length} tool(s), ${p.tool_changes} change(s), ` +
-          `est ${pyFormatFixed(planTotalSeconds(p) / 60, 1)} min — ${tools}`,
+          `est ${pyFormatFixed(planTotalSeconds(p) / 60, 1)} min — ${tools}${ocTxt}`,
       );
     }
   }

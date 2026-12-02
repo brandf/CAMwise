@@ -1,5 +1,5 @@
 {
-  "source_step": "/home/hatch/workspace/camwise-v4/docs-v4/parity/multipart-ref/eight_parts/parts/P05_P05.step",
+  "source_step": "/home/hatch/workspace/camwise-v4-14d2/docs-v4/parity/multipart-ref/eight_parts/parts/P05_P05.step",
   "units": "mm",
   "material": null,
   "suggested_material": {
@@ -36,11 +36,13 @@
         ]
       ],
       "diameter": 12.0,
+      "floor_z": 8.0,
       "est": {
         "hole_count": 1,
         "hole_dia_mm": 12.0,
         "depth_mm": 4.0
-      }
+      },
+      "part_z_top": 12.0
     },
     {
       "layer": "DRILL_D6.00_THRU",
@@ -55,11 +57,14 @@
         ]
       ],
       "diameter": 6.0,
+      "floor_z": 0.0,
+      "through": true,
       "est": {
         "hole_count": 1,
         "hole_dia_mm": 6.0,
         "depth_mm": 12.0
-      }
+      },
+      "part_z_top": 12.0
     },
     {
       "layer": "PROFILE_THRU",
@@ -69,9 +74,19 @@
       "segment_count": 4,
       "est": {
         "perimeter_mm": 160.0,
+        "area_mm2": 1594.444,
         "depth_mm": 12.0,
+        "min_width_mm": 40.0,
+        "bbox_mm": [
+          332.15,
+          21.35,
+          372.15,
+          61.35
+        ],
         "loop_count": 1
-      }
+      },
+      "floor_z": 0.0,
+      "part_z_top": 12.0
     }
   ],
   "holes": [

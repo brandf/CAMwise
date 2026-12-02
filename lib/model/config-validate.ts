@@ -833,6 +833,7 @@ const TOOLPLAN_TABS_KEYS = new Set(["enabled", "count", "length_mm", "thickness_
 const TOOLPLAN_KEYS = new Set([
   "max_plans", "standard_endmills_in", "standard_endmills_mm", "feed_mm_s",
   "plunge_mm_s", "spindle_rpm", "stepdown_mm", "stepover_pct", "tool_change_seconds",
+  "max_overcut_mm_per_side",
   "tabs", "finish_allowance_mm", "finish_corners", "max_corner_radius_mm",
   "max_endmill_ratio", "max_endmill_floor_mm",
 ]);
@@ -904,7 +905,7 @@ function validateToolplan(value: unknown, where: string): Record<string, unknown
         configFail(`${where}: 'stepover_pct' must be > 0 and <= 100, got ${JSON.stringify(v)}`);
       }
       out[key] = v;
-    } else if (key === "tool_change_seconds" || key === "finish_allowance_mm" || key === "max_endmill_ratio" || key === "max_endmill_floor_mm") {
+    } else if (key === "tool_change_seconds" || key === "finish_allowance_mm" || key === "max_endmill_ratio" || key === "max_endmill_floor_mm" || key === "max_overcut_mm_per_side") {
       requireNum(value, key, where, 0);
       out[key] = v;
     }
@@ -1193,8 +1194,9 @@ export const DEFAULT_RESOLVED_CONFIG: ResolvedConfig = {
     spindle_rpm: 20000,
     stepdown_mm: 3.0,
     stepover_pct: 40,
-    tool_change_seconds: 120,
-    tabs: { enabled: true, count: 4, length_mm: 5.0, thickness_mm: 1.0 },
+    tool_change_seconds: 300,
+    max_overcut_mm_per_side: 1.0,
+    tabs: { enabled: true, count: 4, length_mm: 5.0, thickness_mm: 3.0 },
     finish_allowance_mm: 0.5,
     finish_corners: true,
     max_corner_radius_mm: null,

@@ -1,5 +1,5 @@
 {
-  "source_step": "/home/hatch/workspace/camwise-v4/docs-v4/parity/multipart-ref/kookabus/parts/P01_P01.step",
+  "source_step": "/home/hatch/workspace/camwise-v4-14d2/docs-v4/parity/multipart-ref/kookabus/parts/P01_P01.step",
   "units": "mm",
   "material": null,
   "suggested_material": {
@@ -24,6 +24,29 @@
   ],
   "layers": [
     {
+      "layer": "FACING",
+      "operation": "facing",
+      "start_depth": 0.0,
+      "cut_depth": 0.2,
+      "segment_count": 8,
+      "floor_z": 21.8,
+      "depth_total": 0.2,
+      "est": {
+        "area_mm2": 14171.694,
+        "min_width_mm": 103.5,
+        "depth_mm": 0.2,
+        "perimeter_mm": 475.85,
+        "bbox_mm": [
+          25.525,
+          25.525,
+          162.525,
+          129.025
+        ],
+        "loop_count": 1
+      },
+      "part_z_top": 21.8
+    },
+    {
       "layer": "POCKET_D11.30",
       "operation": "pocket",
       "start_depth": 0.0,
@@ -46,7 +69,8 @@
         "shrink": 8.0,
         "notches": [],
         "loop_count": 1
-      }
+      },
+      "part_z_top": 21.8
     },
     {
       "layer": "POCKET_D12.20",
@@ -71,7 +95,8 @@
         "shrink": 8.0,
         "notches": [],
         "loop_count": 1
-      }
+      },
+      "part_z_top": 21.8
     },
     {
       "layer": "POCKET_D13.80",
@@ -96,7 +121,8 @@
         "shrink": 16.0,
         "notches": [],
         "loop_count": 2
-      }
+      },
+      "part_z_top": 21.8
     },
     {
       "layer": "POCKET_D18.80",
@@ -108,7 +134,7 @@
       "depth_total": 18.8,
       "est": {
         "area_mm2": 13032.435,
-        "min_width_mm": 99.5,
+        "min_width_mm": 12.0,
         "depth_mm": 18.8,
         "perimeter_mm": 705.283,
         "corner_radius_mm": 0.0,
@@ -144,7 +170,8 @@
           }
         ],
         "loop_count": 1
-      }
+      },
+      "part_z_top": 21.8
     },
     {
       "layer": "DRILL_D2.90_D0.80_START18.80",
@@ -180,11 +207,13 @@
       ],
       "diameter": 2.9,
       "depends_on": "POCKET_D18.80",
+      "floor_z": 2.2,
       "est": {
         "hole_count": 6,
         "hole_dia_mm": 2.9,
         "depth_mm": 0.8
-      }
+      },
+      "part_z_top": 21.8
     },
     {
       "layer": "POCKET_D2.40",
@@ -209,7 +238,8 @@
         "shrink": 8.0,
         "notches": [],
         "loop_count": 1
-      }
+      },
+      "part_z_top": 21.8
     },
     {
       "layer": "POCKET_D9.70",
@@ -234,7 +264,8 @@
         "shrink": 8.0,
         "notches": [],
         "loop_count": 1
-      }
+      },
+      "part_z_top": 21.8
     },
     {
       "layer": "PROFILE_THRU",
@@ -244,9 +275,19 @@
       "segment_count": 8,
       "est": {
         "perimeter_mm": 475.85,
+        "area_mm2": 14171.694,
         "depth_mm": 21.8,
+        "min_width_mm": 103.5,
+        "bbox_mm": [
+          25.525,
+          25.525,
+          162.525,
+          129.025
+        ],
         "loop_count": 1
-      }
+      },
+      "floor_z": 0.0,
+      "part_z_top": 21.8
     }
   ],
   "holes": [

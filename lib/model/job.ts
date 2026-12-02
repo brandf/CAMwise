@@ -260,6 +260,10 @@ export interface PlanLayer {
   tool_id: string;
   seconds: number;
   allowance_mm: number;
+  /** Deliberate wall overcut in mm/side (B24): 0 when the
+   * tool fits the pocket/slot, > 0 when it overcuts the
+   * walls to avoid adding a tool. */
+  overcut_mm_per_side: number;
   tabs: PlanLayerTabs | null;
   note: string;
 }
@@ -281,11 +285,23 @@ export interface PlanTool {
   peck?: boolean;
 }
 
+/** One deliberate overcut (B24): a pocket/slot cut with a
+ * tool wider than its narrowest spot, so the walls are cut
+ * into by overcut_mm_per_side per side — never silent. */
+export interface PlanOvercut {
+  layer: string;
+  tool_id: string;
+  overcut_mm_per_side: number;
+  min_width_mm: number;
+}
+
 /** One candidate plan. total_seconds is DERIVED (cutting +
  * change), never stored — see planTotalSeconds. variant is
  * "single" (one pass per layer) or "finish" (rough + finish
  * pass on the profile layers); tool_changes counts the
- * changes in the ordered layer list. */
+ * changes in the ordered layer list. tool_change_seconds is
+ * the effective change cost the plan was ranked under (B24);
+ * overcuts lists every deliberate overcut in the plan. */
 export interface Plan {
   id: string;
   variant: "single" | "finish";
@@ -296,6 +312,8 @@ export interface Plan {
   layers: PlanLayer[];
   tool_changes: number;
   tools: PlanTool[];
+  tool_change_seconds: number;
+  overcuts: PlanOvercut[];
 }
 
 /** A plan's total time in seconds: cutting + tool changes. */

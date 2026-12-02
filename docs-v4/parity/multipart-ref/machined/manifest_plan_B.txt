@@ -1,17 +1,18 @@
 # dxf: machined.dxf
-# plan: B — 3 tool(s), 2 change(s), est 7.8 min (cutting 3.8 + changes 4.0)
-# tool: D12.00|drill|12.0000|1|10.0|10.0|20000|3.0|0.0
+# plan: B — 3 tool(s), 2 change(s), est 13.4 min (cutting 3.4 + changes 10.0 @ 300 s/change)
+# tool: EM12.70|endmill|12.7000|1|30.0|10.0|20000|3.0|5.08
 # tool: EM3.17|endmill|3.1750|2|15.88|5.29|20000|1.587|1.27
 # tool: EM6.35|endmill|6.3500|3|30.0|10.0|20000|3.0|2.54
-# tabs: P01_P01__PROFILE_THRU|4|5.0|1.0
-# tabs: P01_P01__THROUGH_CUT|2|5.0|1.0
+# tabs: P01_P01__PROFILE_THRU|4|5.0|3.0|1
+# tabs: P01_P01__THROUGH_CUT|2|5.0|3.0|1
 # post: [cnc_3d] Tapered pocket wall: cut with a 3D finishing pass on the CNC (ball-nose), or redesign the pocket as vertical + a post chamfer. (P01_P01)
-P01_P01__DRILL_D12.00_D3.00|drill|0.000|3.000|P01_P01|D12.00|0.0|drill
-P01_P01__DRILL_D5.00_THRU|drill|0.000|14.000|P01_P01|EM3.17|0.0|bore
-P01_P01__DRILL_D6.00_THRU|drill|0.000|14.000|P01_P01|EM3.17|0.0|bore
-P01_P01__DRILL_D8.00_D5.00|drill|0.000|5.000|P01_P01|EM6.35|0.0|bore
-P01_P01__POCKET_D3.00|pocket|0.000|3.000|P01_P01|EM6.35|0.0|endmill
-P01_P01__POCKET_D5.00|pocket|0.000|5.000|P01_P01|EM6.35|0.0|endmill
-P01_P01__POCKET_D9.00_START5.00|pocket|5.000|4.000|P01_P01|EM6.35|0.0|endmill
-P01_P01__PROFILE_THRU|profile|0.000|14.000|P01_P01|EM6.35|0.0|endmill
-P01_P01__THROUGH_CUT|profile|0.000|14.000|P01_P01|EM6.35|0.0|endmill
+P01_P01__FACING|facing|0.000|1.000|P01_P01|EM12.70|0.0|endmill|14.000
+P01_P01__POCKET_D3.00|pocket|0.000|3.000|P01_P01|EM12.70|0.0|endmill|11.000
+P01_P01__POCKET_D5.00|pocket|0.000|5.000|P01_P01|EM12.70|0.0|endmill|9.000
+P01_P01__POCKET_D9.00_START5.00|pocket|5.000|4.000|P01_P01|EM12.70|0.0|endmill|5.000
+P01_P01__DRILL_D5.00_THRU|pocket|0.000|14.000|P01_P01|EM3.17|0.0|bore|0.000
+P01_P01__DRILL_D6.00_THRU|pocket|0.000|14.000|P01_P01|EM3.17|0.0|bore|0.000
+P01_P01__DRILL_D12.00_D3.00|pocket|0.000|3.000|P01_P01|EM6.35|0.0|bore|11.000
+P01_P01__DRILL_D8.00_D5.00|pocket|0.000|5.000|P01_P01|EM6.35|0.0|bore|9.000
+P01_P01__PROFILE_THRU|profile|0.000|14.000|P01_P01|EM6.35|0.0|endmill|0.000
+P01_P01__THROUGH_CUT|profile|0.000|14.000|P01_P01|EM6.35|0.0|endmill|0.000

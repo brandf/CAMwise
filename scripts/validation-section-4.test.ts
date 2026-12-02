@@ -10,17 +10,18 @@
 // Numbers that moved since the doc's last verification (Nov 21–23)
 // and why — each is asserted at its current value, and
 // VALIDATION.md §4 was updated with the same figures:
-//   * Plan times (rc-auto 7.0 -> 7.59 min, square 1.4 -> 1.5 min,
-//     container A/B/C 5.4/5.7/6.1 -> 6.06/6.31/6.37 min, eight
-//     9.0 -> 9.9 min, kookabus A 215.1 -> 262.9 min, rc Plan B
-//     7.8 -> 8.59 min) and plan rankings (container's drill plan
-//     is now B, not A; kookabus A now carries drills) moved with
-//     B23's 3D ramped tabs and B24's 300 s change cost +
-//     cost-aware overcut. total_seconds includes 120 s per change
+//   * Plan times (rc-auto 723.1 -> 765.9 s / 12.8 min, square 89 ->
+//     88.1 s / 1.5 min, container A/B/C 406.5/421.8/436.7 ->
+//     571.2/586.4/601.7 s / 9.5/9.8/10.0 min, eight 1085.6 ->
+//     1381.2 s / 23.0 min, kookabus A 16522.8 -> 8982.4 s /
+//     149.7 min, rc Plan B 805.1 s — no longer exists as a
+//     smaller-tools plan) and plan rankings moved with B23's 3D
+//     ramped tabs and B24's 300 s change cost + cost-aware
+//     overcut. total_seconds includes 300 s per change
 //     (the manifest's "cutting X + changes Y" adds up to it).
 //   * Orientation scores moved a little with the same changes
-//     (rc Bottom +Z 8.1 -> 8.36, Top -Z 4.8 -> 5.17; eight P08
-//     +X 1.5 -> 1.72); X/Y stay 145.0.
+//     (rc Bottom +Z 8.36 -> 13.34, Top -Z 5.17 -> 13.24; eight P08
+//     +X 1.72 -> 1.53); X/Y stay 145.0.
 //   * Positions, suggested material, pins and the 150x100x10 fit
 //     moved with Brandon's Nov 25 clamp-margin default 15 mm
 //     (was 20 when §4 was verified) and the V4 layout's
@@ -30,8 +31,10 @@
 //     the packed bounds count the kerfs (rc-150 packed 122.40
 //     vs usable 120.00). Consequences asserted below:
 //     rc-150x100x10 FAILS under plan A (was PASSES); the
-//     smallest fitting sheet is 160x100x10; plan B fits
-//     150x100x10; the bra20 small-tools config fails the same
+//     smallest fitting sheet is 160x100x10; plan B fails the
+//     same packing error now (B24: every candidate profiles
+//     with EM6.35, so no --plan rescues the narrow sheet);
+//     the bra20 small-tools config fails the same
 //     way; eight_parts 500x300x19 FAILS (the fit check uses the
 //     unoriented height 30.00 mm — v1 checked after
 //     orientation); suggested material is 160x90x10 for the
@@ -285,8 +288,8 @@ describe("VALIDATION.md §4 regressions", () => {
       expect(plans[0]!.tools.map((t: any) => t.id)).toEqual(["EM6.35"]);
       expect(plans[0]!.tool_changes).toBe(0);
       const lines = manifest(r.dir);
-      expect(lines).toContain("# tabs: THROUGH_CUT|4|5.0|1.0|1");
-      expect(lines).toContain("# tabs: PROFILE_THRU|4|5.0|1.0|1");
+      expect(lines).toContain("# tabs: THROUGH_CUT|4|5.0|3.0|1");
+      expect(lines).toContain("# tabs: PROFILE_THRU|4|5.0|3.0|1");
     },
     FAST,
   );
@@ -305,7 +308,7 @@ describe("VALIDATION.md §4 regressions", () => {
       expect(pocket.est.corner_radius_mm).toBe(0);
       const plans = j.tool_plan.plans as any[];
       expect(plans[0]!.tools.map((t: any) => t.id)).toEqual(["EM6.35"]);
-      expect(plans[0]!.total_seconds).toBe(89);
+      expect(plans[0]!.total_seconds).toBe(88.1);
       const pocketLines = manifest(r.dir).filter((l) => l.startsWith("POCKET_D5.00|"));
       expect(pocketLines.length).toBe(1);
     },
@@ -329,7 +332,7 @@ describe("VALIDATION.md §4 regressions", () => {
   );
 
   test(
-    "12. real_container --auto: 2 parts, 10 layers, 6 flags; Plan A 3 tools / 723.1 s",
+    "12. real_container --auto: 2 parts, 10 layers, 6 flags; Plan A 2 tools / 765.9 s",
     () => {
       const r = plan("test/real_container.step", "rc_auto", ["--auto"]);
       expect(r.code).toBe(0);
@@ -344,19 +347,21 @@ describe("VALIDATION.md §4 regressions", () => {
       const drill = (j.layers as any[]).find((l) => l.layer === "P01_P01__DRILL_D2.25_D1.55_START1.50")!;
       expect(drill.depends_on).toBe("P01_P01__POCKET_D1.50");
       expect(drill.start_depth).toBe(1.5);
-      // Plan A: EM 1/8 + Drill 2.25 + EM 1/4, 3 tools, 4 changes, 723.1 s
-      // (the facing layers take the largest endmill and the plan's
-      // tool set grows; total matches the stored §0D job exactly).
+      // Plan A: EM 1/4 + Drill 2.25, 2 tools, 2 changes, 765.9 s
+      // (B24: the 5.03 mm step-pocket rib is cut with the 1/4"
+      // tool at 0.66 mm/side overcut, so the EM3.17 drops out
+      // of the set; total is the B24 proof case).
       // Tool order is first-use order: the facing runs EM6.35 first.
       const plans = j.tool_plan.plans as any[];
-      expect(plans[0]!.tools.map((t: any) => t.id)).toEqual(["EM6.35", "EM3.17", "D2.25"]);
-      expect(plans[0]!.tool_changes).toBe(4);
-      expect(plans[0]!.total_seconds).toBe(723.1);
+      expect(plans[0]!.tools.map((t: any) => t.id)).toEqual(["EM6.35", "D2.25"]);
+      expect(plans[0]!.tool_changes).toBe(2);
+      expect(plans[0]!.total_seconds).toBe(765.9);
       // Cut order: facings first, then pockets and drills
-      // interleaved, profiles last. (The facing dep reorders
-      // the pockets/drills vs the pre-B16 order — the P02
-      // pockets now come before the P01 pockets — because the
-      // tool-grouping pick runs after the facings are placed.)
+      // interleaved, profiles last. (B24: the overcut puts all
+      // four pockets on the 1/4 in tool, so the tool-grouping
+      // runs them in part order — P01's pockets first. Pre-B24
+      // the P01 step pocket took the 1/8 in tool, so the P02
+      // pockets came first. Python's B24 order matches.)
       const lines = manifest(r.dir).filter((l) => !l.startsWith("#"));
       expect(lines.slice(-2).map((l) => l.split("|")[0])).toEqual([
         "P01_P01__PROFILE_THRU",
@@ -365,10 +370,10 @@ describe("VALIDATION.md §4 regressions", () => {
       expect(lines.map((l) => l.split("|")[0])).toEqual([
         "P01_P01__FACING",
         "P02_P02__FACING",
-        "P02_P02__POCKET_D1.50",
-        "P02_P02__POCKET_D5.00_START1.50",
         "P01_P01__POCKET_D1.50",
         "P01_P01__POCKET_D6.50_START1.50",
+        "P02_P02__POCKET_D1.50",
+        "P02_P02__POCKET_D5.00_START1.50",
         "P01_P01__DRILL_D2.25_D1.55_START1.50",
         "P02_P02__DRILL_D2.25_D1.55",
         "P01_P01__PROFILE_THRU",
@@ -382,9 +387,9 @@ describe("VALIDATION.md §4 regressions", () => {
       const p02 = partByLabel(j, "P02");
       const ranked = (o: any) => Object.fromEntries(o.orientation_search.ranked.map((x: any) => [x.orientation, x.score]));
       expect(p01.orientation_search.best).toBe("+Z");
-      expect(ranked(p01)).toMatchObject({ "+Z": 10.5, "-Z": 41.58, "+X": 145, "-X": 145, "+Y": 145, "-Y": 145 });
+      expect(ranked(p01)).toMatchObject({ "+Z": 13.34, "-Z": 41.57, "+X": 145, "-X": 145, "+Y": 145, "-Y": 145 });
       expect(p02.orientation_search.best).toBe("-Z");
-      expect(ranked(p02)).toMatchObject({ "-Z": 7.36, "+Z": 41.64, "+X": 145, "-X": 145, "+Y": 145, "-Y": 145 });
+      expect(ranked(p02)).toMatchObject({ "-Z": 13.24, "+Z": 41.51, "+X": 145, "-X": 145, "+Y": 145, "-Y": 145 });
     },
     FAST,
   );
@@ -435,7 +440,7 @@ describe("VALIDATION.md §4 regressions", () => {
   );
 
   test(
-    "16. real_container 150x100x10: plan A FAILS (packed 122.40 > usable 120.00); 160 fits; plan B fits",
+    "16. real_container 150x100x10: plan A FAILS (packed 122.40 > usable 120.00); 160 fits; plan B fails the same way",
     () => {
       const dirA = join(WORK, "rc_150");
       const rA = runBun(["plan", "test/real_container.step", "-o", dirA, "--auto", "--material", "150x100x10"]);
@@ -446,13 +451,18 @@ describe("VALIDATION.md §4 regressions", () => {
       const r160 = plan("test/real_container.step", "rc_160", ["--auto", "--material", "160x100x10"]);
       expect(r160.code).toBe(0);
       expect(job(r160.dir).layers.length).toBe(10);
+      // B24: plan B used to rescue the narrow sheet with its
+      // smaller profile tools (EM4.76, 805.1 s), but every
+      // candidate now profiles with EM6.35 — the overcut lets
+      // the 1/4" tool cut the step pocket, so no set without
+      // it survives the ranking — and Python fails the same
+      // way (profile tools from chosen plan B: 6.35 mm both
+      // parts, packed 122.40 mm). No --plan rescues 150 mm.
       const rB = plan("test/real_container.step", "rc_planB", ["--auto", "--material", "150x100x10", "--plan", "B"]);
-      expect(rB.code).toBe(0);
-      const jB = job(rB.dir);
-      expect(jB.tool_plan.chosen).toBe("B");
-      const planB = (jB.tool_plan.plans as any[]).find((p) => p.id === "B")!;
-      expect(planB.tools.map((t: any) => t.id)).toEqual(["EM4.76", "EM3.17", "D2.25"]);
-      expect(planB.total_seconds).toBe(805.1);
+      expect(rB.code).toBe(1);
+      expect(rB.err + rB.out).toContain("fit_error");
+      expect(rB.err + rB.out).toContain("122.40 mm exceeds usable area 120.00 x 70.00 mm");
+      expect(existsSync(rB.dir)).toBe(false);
     },
     FAST,
   );
@@ -494,7 +504,7 @@ describe("VALIDATION.md §4 regressions", () => {
   );
 
   test(
-    "19. eight_parts --auto: 8 parts, 29 layers, 4 flags; P08 orients +X; Plan A 2 tools / 1085.6 s",
+    "19. eight_parts --auto: 8 parts, 29 layers, 4 flags; P08 orients +X; Plan A 2 tools / 1381.2 s",
     () => {
       const r = plan("test/eight_parts.step", "eight_auto", ["--auto"]);
       expect(r.code).toBe(0);
@@ -508,7 +518,7 @@ describe("VALIDATION.md §4 regressions", () => {
       const p08 = partByLabel(j, "P08");
       expect(p08.orientation_search.best).toBe("+X");
       const ranked = Object.fromEntries(p08.orientation_search.ranked.map((x: any) => [x.orientation, x.score]));
-      expect(ranked).toMatchObject({ "+X": 1.72, "-X": 31.29, "+Z": 39.3 });
+      expect(ranked).toMatchObject({ "+X": 1.53, "-X": 31.1, "+Z": 36.86 });
       // P08's per-part list is the classifier's (per-part stock
       // 15 mm == its height, so no per-part facing); the FACING
       // comes from the merged-stock fix-up and lives in
@@ -519,7 +529,7 @@ describe("VALIDATION.md §4 regressions", () => {
       // Tool order is first-use order: the facing runs EM6.35 first.
       expect(plans[0]!.tools.map((t: any) => t.id)).toEqual(["EM6.35", "EM3.17"]);
       expect(plans[0]!.tool_changes).toBe(2);
-      expect(plans[0]!.total_seconds).toBe(1085.6);
+      expect(plans[0]!.total_seconds).toBe(1381.2);
       expect(j.suggested_material).toEqual({ thickness: 15, x: 600, y: 110 });
       const layout = Object.fromEntries((j.layout as any[]).map((p) => [p.name, p]));
       expect(layout["P02_P02"].x_mm - layout["P01_P01"].x_mm - 60).toBeCloseTo(17.7, 2);
@@ -572,22 +582,22 @@ describe("VALIDATION.md §4 regressions", () => {
   );
 
   test(
-    "23. container tool plan: A/B/C 406.5/421.8/436.7 s; # tool + # tabs lines; plan B/C manifests exist",
+    "23. container tool plan: A/B/C 571.2/586.4/601.7 s; # tool + # tabs lines; plan B/C manifests exist",
     () => {
       const r = plan("test/container.step", "container_auto", ["--auto"]);
       expect(r.code).toBe(0);
       const j = job(r.dir);
       const plans = j.tool_plan.plans as any[];
       expect(plans.map((p) => [p.id, p.tools.map((t: any) => t.id), p.tool_changes, p.total_seconds])).toEqual([
-        ["A", ["EM3.17", "EM12.70"], 1, 406.5],
-        ["B", ["D5.00", "EM12.70"], 1, 421.8],
-        ["C", ["EM3.17", "EM9.53"], 1, 436.7],
+        ["A", ["EM3.17", "EM12.70"], 1, 571.2],
+        ["B", ["D5.00", "EM12.70"], 1, 586.4],
+        ["C", ["EM3.17", "EM9.53"], 1, 601.7],
       ]);
       const lines = manifest(r.dir);
       expect(lines.filter((l) => l.startsWith("# tool:")).length).toBe(2);
       expect(lines.filter((l) => l.startsWith("# tabs:"))).toEqual([
-        "# tabs: P01_P01__PROFILE_THRU|4|5.0|1.0|1",
-        "# tabs: P02_P02__PROFILE_THRU|4|5.0|1.0|1",
+        "# tabs: P01_P01__PROFILE_THRU|4|5.0|3.0|1",
+        "# tabs: P02_P02__PROFILE_THRU|4|5.0|3.0|1",
       ]);
       // B21/B22: the bore rides as a pocket op (the gadget ramps
       // it), pockets carry field 9 floor_z, drills/profiles leave
@@ -626,9 +636,9 @@ describe("VALIDATION.md §4 regressions", () => {
       expect(j.tool_plan.error).toBeNull();
       const planA = (j.tool_plan.plans as any[])[0]!;
       // Tool order is first-use order: the facing runs EM9.53 first.
-      expect(planA.tools.map((t: any) => t.id)).toEqual(["EM9.53", "D5.00", "D3.40", "EM0.50"]);
+      expect(planA.tools.map((t: any) => t.id)).toEqual(["EM9.53", "EM0.50", "EM1.00"]);
       expect(planA.tool_changes).toBe(4);
-      expect(planA.total_seconds).toBe(16522.8);
+      expect(planA.total_seconds).toBe(8982.4);
       expect(j.spacing.profile_tools_from).toBe("plan A");
       expect(j.flags.some((f: string) => f.includes("TOOL PLAN"))).toBe(false);
       expect(partByLabel(j, "P01").layers.length).toBe(9);

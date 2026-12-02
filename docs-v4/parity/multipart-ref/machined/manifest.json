@@ -1,5 +1,5 @@
 {
-  "source_step": "/home/hatch/workspace/camwise-v4/test/machined.step",
+  "source_step": "/home/hatch/workspace/camwise-v4-14d2/test/machined.step",
   "units": "mm",
   "material": null,
   "clamp_margin_mm": 15.0,
@@ -7,12 +7,12 @@
   "layout": [
     {
       "name": "P01_P01",
-      "x_mm": 21.35,
-      "y_mm": 21.35,
+      "x_mm": 24.525,
+      "y_mm": 24.525,
       "w_mm": 120.0,
       "d_mm": 80.0,
       "rotate_z_deg": 0,
-      "profile_tool_dia_mm": 6.35
+      "profile_tool_dia_mm": 9.525
     }
   ],
   "spacing": {
@@ -22,7 +22,7 @@
     "web_min_mm": 5.0,
     "pin_clearance_mm": 3.0,
     "profile_tools_from": "plan A",
-    "check": "verified against plan A (profile tools P01_P01 6.35 mm)"
+    "check": "verified against plan A (profile tools P01_P01 3.17 mm)"
   },
   "suggested_material": {
     "x": 170,
@@ -38,25 +38,26 @@
       "flip_y": false,
       "rotate_z_deg": 0.0,
       "pack_rotate_z_deg": 0,
-      "profile_tool_dia_mm": 6.35,
-      "x_mm": 21.35,
-      "y_mm": 21.35,
+      "profile_tool_dia_mm": 9.525,
+      "x_mm": 24.525,
+      "y_mm": 24.525,
       "footprint_mm": [
         120.0,
         80.0
       ],
       "height_mm": 14.0,
       "stock": {
-        "x_min": 21.35,
-        "y_min": 21.35,
-        "x_max": 141.35,
-        "y_max": 101.35,
+        "x_min": 24.525,
+        "y_min": 24.525,
+        "x_max": 144.525,
+        "y_max": 104.525,
         "z_min": 0.0,
         "z_max": 14.0,
         "thickness": 14.0
       },
       "z_top": 14.0,
       "layers": [
+        "FACING",
         "DRILL_D12.00_D3.00",
         "DRILL_D5.00_THRU",
         "DRILL_D6.00_THRU",
@@ -69,64 +70,64 @@
       ],
       "holes": [
         {
-          "cx": 31.35,
-          "cy": 31.35,
+          "cx": 34.53,
+          "cy": 34.53,
           "dia": 5.0,
           "z0": 0.0,
           "z1": 14.0,
           "kind": "thru"
         },
         {
-          "cx": 31.35,
-          "cy": 91.35,
+          "cx": 34.53,
+          "cy": 94.53,
           "dia": 5.0,
           "z0": 0.0,
           "z1": 14.0,
           "kind": "thru"
         },
         {
-          "cx": 36.35,
-          "cy": 33.35,
+          "cx": 39.53,
+          "cy": 36.53,
           "dia": 5.0,
           "z0": 0.0,
           "z1": 4.0,
           "kind": "blind_bottom"
         },
         {
-          "cx": 81.35,
-          "cy": 33.35,
+          "cx": 84.53,
+          "cy": 36.53,
           "dia": 8.0,
           "z0": 9.0,
           "z1": 14.0,
           "kind": "blind_top"
         },
         {
-          "cx": 116.35,
-          "cy": 41.35,
+          "cx": 119.53,
+          "cy": 44.53,
           "dia": 6.0,
           "z0": 0.0,
           "z1": 14.0000001,
           "kind": "thru"
         },
         {
-          "cx": 116.35,
-          "cy": 41.35,
+          "cx": 119.53,
+          "cy": 44.53,
           "dia": 12.0,
           "z0": 11.0,
           "z1": 14.0,
           "kind": "blind_top"
         },
         {
-          "cx": 131.35,
-          "cy": 31.35,
+          "cx": 134.53,
+          "cy": 34.53,
           "dia": 5.0,
           "z0": 0.0,
           "z1": 14.0,
           "kind": "thru"
         },
         {
-          "cx": 131.35,
-          "cy": 91.35,
+          "cx": 134.53,
+          "cy": 94.53,
           "dia": 5.0,
           "z0": 0.0,
           "z1": 14.0,
@@ -138,95 +139,27 @@
   ],
   "layers": [
     {
-      "layer": "P01_P01__DRILL_D5.00_THRU",
-      "operation": "drill",
+      "layer": "P01_P01__FACING",
+      "operation": "facing",
       "start_depth": 0.0,
-      "cut_depth": 14.0,
-      "segment_count": 4,
-      "centres": [
-        [
-          31.35,
-          31.35
+      "cut_depth": 1.0,
+      "segment_count": 8,
+      "floor_z": 14.0,
+      "depth_total": 1.0,
+      "est": {
+        "area_mm2": 9543.895,
+        "min_width_mm": 80.0,
+        "depth_mm": 1.0,
+        "perimeter_mm": 386.265,
+        "bbox_mm": [
+          24.525,
+          24.525,
+          144.525,
+          104.525
         ],
-        [
-          31.35,
-          91.35
-        ],
-        [
-          131.35,
-          31.35
-        ],
-        [
-          131.35,
-          91.35
-        ]
-      ],
-      "diameter": 5.0,
-      "est": {
-        "hole_count": 4,
-        "hole_dia_mm": 5.0,
-        "depth_mm": 14.0
+        "loop_count": 1
       },
-      "part": "P01_P01"
-    },
-    {
-      "layer": "P01_P01__DRILL_D6.00_THRU",
-      "operation": "drill",
-      "start_depth": 0.0,
-      "cut_depth": 14.0,
-      "segment_count": 1,
-      "centres": [
-        [
-          116.35,
-          41.35
-        ]
-      ],
-      "diameter": 6.0,
-      "est": {
-        "hole_count": 1,
-        "hole_dia_mm": 6.0,
-        "depth_mm": 14.0
-      },
-      "part": "P01_P01"
-    },
-    {
-      "layer": "P01_P01__DRILL_D12.00_D3.00",
-      "operation": "drill",
-      "start_depth": 0.0,
-      "cut_depth": 3.0,
-      "segment_count": 1,
-      "centres": [
-        [
-          116.35,
-          41.35
-        ]
-      ],
-      "diameter": 12.0,
-      "est": {
-        "hole_count": 1,
-        "hole_dia_mm": 12.0,
-        "depth_mm": 3.0
-      },
-      "part": "P01_P01"
-    },
-    {
-      "layer": "P01_P01__DRILL_D8.00_D5.00",
-      "operation": "drill",
-      "start_depth": 0.0,
-      "cut_depth": 5.0,
-      "segment_count": 1,
-      "centres": [
-        [
-          81.35,
-          33.35
-        ]
-      ],
-      "diameter": 8.0,
-      "est": {
-        "hole_count": 1,
-        "hole_dia_mm": 8.0,
-        "depth_mm": 5.0
-      },
+      "part_z_top": 14.0,
       "part": "P01_P01"
     },
     {
@@ -244,15 +177,16 @@
         "perimeter_mm": 80.0,
         "corner_radius_mm": 0.0,
         "bbox_mm": [
-          106.35,
-          66.35,
-          126.35,
-          86.35
+          109.525,
+          69.525,
+          129.525,
+          89.525
         ],
         "shrink": 8.0,
         "notches": [],
         "loop_count": 1
       },
+      "part_z_top": 14.0,
       "part": "P01_P01"
     },
     {
@@ -265,20 +199,21 @@
       "depth_total": 5.0,
       "est": {
         "area_mm2": 2348.861,
-        "min_width_mm": 40.0,
+        "min_width_mm": 37.0,
         "depth_mm": 5.0,
         "perimeter_mm": 200.0,
         "corner_radius_mm": 0.0,
         "bbox_mm": [
-          36.35,
-          41.35,
-          96.35,
-          81.35
+          39.525,
+          44.525,
+          99.525,
+          84.525
         ],
         "shrink": 8.0,
         "notches": [],
         "loop_count": 1
       },
+      "part_z_top": 14.0,
       "part": "P01_P01"
     },
     {
@@ -296,16 +231,119 @@
         "perimeter_mm": 100.0,
         "corner_radius_mm": 0.0,
         "bbox_mm": [
-          51.35,
-          51.35,
-          81.35,
-          71.35
+          54.525,
+          54.525,
+          84.525,
+          74.525
         ],
         "shrink": 8.0,
         "notches": [],
         "loop_count": 1
       },
       "depends_on": "P01_P01__POCKET_D5.00",
+      "part_z_top": 14.0,
+      "part": "P01_P01"
+    },
+    {
+      "layer": "P01_P01__DRILL_D12.00_D3.00",
+      "operation": "drill",
+      "start_depth": 0.0,
+      "cut_depth": 3.0,
+      "segment_count": 1,
+      "centres": [
+        [
+          119.53,
+          44.53
+        ]
+      ],
+      "diameter": 12.0,
+      "floor_z": 11.0,
+      "est": {
+        "hole_count": 1,
+        "hole_dia_mm": 12.0,
+        "depth_mm": 3.0
+      },
+      "part_z_top": 14.0,
+      "part": "P01_P01"
+    },
+    {
+      "layer": "P01_P01__DRILL_D5.00_THRU",
+      "operation": "drill",
+      "start_depth": 0.0,
+      "cut_depth": 14.0,
+      "segment_count": 4,
+      "centres": [
+        [
+          34.53,
+          34.53
+        ],
+        [
+          34.53,
+          94.53
+        ],
+        [
+          134.53,
+          34.53
+        ],
+        [
+          134.53,
+          94.53
+        ]
+      ],
+      "diameter": 5.0,
+      "floor_z": 0.0,
+      "through": true,
+      "est": {
+        "hole_count": 4,
+        "hole_dia_mm": 5.0,
+        "depth_mm": 14.0
+      },
+      "part_z_top": 14.0,
+      "part": "P01_P01"
+    },
+    {
+      "layer": "P01_P01__DRILL_D6.00_THRU",
+      "operation": "drill",
+      "start_depth": 0.0,
+      "cut_depth": 14.0,
+      "segment_count": 1,
+      "centres": [
+        [
+          119.53,
+          44.53
+        ]
+      ],
+      "diameter": 6.0,
+      "floor_z": 0.0,
+      "through": true,
+      "est": {
+        "hole_count": 1,
+        "hole_dia_mm": 6.0,
+        "depth_mm": 14.0
+      },
+      "part_z_top": 14.0,
+      "part": "P01_P01"
+    },
+    {
+      "layer": "P01_P01__DRILL_D8.00_D5.00",
+      "operation": "drill",
+      "start_depth": 0.0,
+      "cut_depth": 5.0,
+      "segment_count": 1,
+      "centres": [
+        [
+          84.53,
+          36.53
+        ]
+      ],
+      "diameter": 8.0,
+      "floor_z": 9.0,
+      "est": {
+        "hole_count": 1,
+        "hole_dia_mm": 8.0,
+        "depth_mm": 5.0
+      },
+      "part_z_top": 14.0,
       "part": "P01_P01"
     },
     {
@@ -316,9 +354,19 @@
       "segment_count": 8,
       "est": {
         "perimeter_mm": 386.265,
+        "area_mm2": 9543.895,
         "depth_mm": 14.0,
+        "min_width_mm": 80.0,
+        "bbox_mm": [
+          24.525,
+          24.525,
+          144.525,
+          104.525
+        ],
         "loop_count": 1
       },
+      "floor_z": 0.0,
+      "part_z_top": 14.0,
       "part": "P01_P01"
     },
     {
@@ -333,19 +381,21 @@
         "depth_mm": 14.0,
         "loop_count": 1
       },
+      "floor_z": 0.0,
+      "part_z_top": 14.0,
       "part": "P01_P01"
     }
   ],
   "flags": [
-    "[P01_P01] PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (29.35,29.35) r=8.00 span=90deg Z 0.00..14.00",
-    "[P01_P01] PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (29.35,93.35) r=8.00 span=90deg Z 0.00..14.00",
-    "[P01_P01] PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (133.35,29.35) r=8.00 span=90deg Z 0.00..14.00",
-    "[P01_P01] PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (133.35,93.35) r=8.00 span=90deg Z 0.00..14.00",
-    "[P01_P01] COUNTERBORE THRU HOLE: dia 6.00 at (116.35,41.35) under D12.00 counterbore \u2014 treated as thru",
+    "[P01_P01] PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (32.53,32.53) r=8.00 span=90deg Z 0.00..14.00",
+    "[P01_P01] PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (32.53,96.53) r=8.00 span=90deg Z 0.00..14.00",
+    "[P01_P01] PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (136.53,32.53) r=8.00 span=90deg Z 0.00..14.00",
+    "[P01_P01] PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (136.53,96.53) r=8.00 span=90deg Z 0.00..14.00",
+    "[P01_P01] COUNTERBORE THRU HOLE: dia 6.00 at (119.53,44.53) under D12.00 counterbore \u2014 treated as thru",
     "[P01_P01] POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 8.00, depth 6.00 \u2014 freeform wall, Z span 6.00 mm",
     "[P01_P01] THROUGH FEATURE MERGED WITH POCKET on top face \u2014 recovered from bottom face as THROUGH_CUT (verify the outline in VCarve)",
     "[P01_P01] POST-PROCESS [cnc_3d]: tapered wall non-vertical wall at pocket top edge (floor Z 8.00) (x4 faces) \u2014 Tapered pocket wall: cut with a 3D finishing pass on the CNC (ball-nose), or redesign the pocket as vertical + a post chamfer.",
-    "[P01_P01] HOLE NOT FROM TOP (blind_bottom): dia 5.00 at (36.35,33.35) Z 0.00..4.00 \u2014 no toolpath emitted",
+    "[P01_P01] HOLE NOT FROM TOP (blind_bottom): dia 5.00 at (39.53,36.53) Z 0.00..4.00 \u2014 no toolpath emitted",
     "[P01_P01] THROUGH CUT (slot / through opening with no pocket floor) emitted as THROUGH_CUT \u2014 verify it is not a pocket opening"
   ],
   "cut_order": [
@@ -359,11 +409,25 @@
         "variant": "single",
         "finish_pockets": 0,
         "dependency_warnings": [],
-        "total_seconds": 348.7,
-        "cutting_seconds": 228.7,
+        "total_seconds": 696.4,
+        "cutting_seconds": 396.4,
         "tool_changes": 1,
-        "change_seconds": 120.0,
+        "change_seconds": 300.0,
+        "tool_change_seconds": 300.0,
+        "overcuts": [],
         "tools": [
+          {
+            "id": "EM12.70",
+            "kind": "endmill",
+            "dia_mm": 12.7,
+            "name": "End Mill 1/2in",
+            "feed_mm_s": 30.0,
+            "plunge_mm_s": 10.0,
+            "spindle_rpm": 20000,
+            "stepdown_mm": 3.0,
+            "stepover_mm": 5.08,
+            "tool_number": 1
+          },
           {
             "id": "EM3.17",
             "kind": "endmill",
@@ -374,22 +438,65 @@
             "spindle_rpm": 20000,
             "stepdown_mm": 1.587,
             "stepover_mm": 1.27,
-            "tool_number": 1
-          },
-          {
-            "id": "EM6.35",
-            "kind": "endmill",
-            "dia_mm": 6.35,
-            "name": "End Mill 1/4in",
-            "feed_mm_s": 30.0,
-            "plunge_mm_s": 10.0,
-            "spindle_rpm": 20000,
-            "stepdown_mm": 3.0,
-            "stepover_mm": 2.54,
             "tool_number": 2
           }
         ],
         "layers": [
+          {
+            "layer": "P01_P01__FACING",
+            "operation": "facing",
+            "tool_id": "EM12.70",
+            "kind": "endmill",
+            "note": "largest endmill that fits",
+            "seconds": 33.2,
+            "allowance_mm": 0.0,
+            "overcut_mm_per_side": 0.0,
+            "tabs": null
+          },
+          {
+            "layer": "P01_P01__POCKET_D3.00",
+            "operation": "pocket",
+            "tool_id": "EM12.70",
+            "kind": "endmill",
+            "note": "largest endmill that fits",
+            "seconds": 4.4,
+            "allowance_mm": 0.0,
+            "overcut_mm_per_side": 0.0,
+            "tabs": null
+          },
+          {
+            "layer": "P01_P01__POCKET_D5.00",
+            "operation": "pocket",
+            "tool_id": "EM12.70",
+            "kind": "endmill",
+            "note": "largest endmill that fits",
+            "seconds": 32.7,
+            "allowance_mm": 0.0,
+            "overcut_mm_per_side": 0.0,
+            "tabs": null
+          },
+          {
+            "layer": "P01_P01__POCKET_D9.00_START5.00",
+            "operation": "pocket",
+            "tool_id": "EM12.70",
+            "kind": "endmill",
+            "note": "largest endmill that fits",
+            "seconds": 8.9,
+            "allowance_mm": 0.0,
+            "overcut_mm_per_side": 0.0,
+            "tabs": null
+          },
+          {
+            "layer": "P01_P01__DRILL_D12.00_D3.00",
+            "operation": "drill",
+            "tool_id": "EM3.17",
+            "kind": "bore",
+            "note": "bore with End Mill 1/8in (no drill in this plan)",
+            "seconds": 9.3,
+            "allowance_mm": 0.0,
+            "overcut_mm_per_side": 0.0,
+            "tabs": null
+          },
           {
             "layer": "P01_P01__DRILL_D5.00_THRU",
             "operation": "drill",
@@ -398,6 +505,7 @@
             "note": "bore with End Mill 1/8in (no drill in this plan)",
             "seconds": 24.5,
             "allowance_mm": 0.0,
+            "overcut_mm_per_side": 0.0,
             "tabs": null
           },
           {
@@ -408,84 +516,48 @@
             "note": "bore with End Mill 1/8in (no drill in this plan)",
             "seconds": 6.9,
             "allowance_mm": 0.0,
-            "tabs": null
-          },
-          {
-            "layer": "P01_P01__DRILL_D12.00_D3.00",
-            "operation": "drill",
-            "tool_id": "EM6.35",
-            "kind": "bore",
-            "note": "bore with End Mill 1/4in (no drill in this plan)",
-            "seconds": 1.8,
-            "allowance_mm": 0.0,
+            "overcut_mm_per_side": 0.0,
             "tabs": null
           },
           {
             "layer": "P01_P01__DRILL_D8.00_D5.00",
             "operation": "drill",
-            "tool_id": "EM6.35",
+            "tool_id": "EM3.17",
             "kind": "bore",
-            "note": "bore with End Mill 1/4in (no drill in this plan)",
-            "seconds": 1.2,
+            "note": "bore with End Mill 1/8in (no drill in this plan)",
+            "seconds": 10.2,
             "allowance_mm": 0.0,
-            "tabs": null
-          },
-          {
-            "layer": "P01_P01__POCKET_D3.00",
-            "operation": "pocket",
-            "tool_id": "EM6.35",
-            "kind": "endmill",
-            "note": "largest endmill that fits",
-            "seconds": 7.9,
-            "allowance_mm": 0.0,
-            "tabs": null
-          },
-          {
-            "layer": "P01_P01__POCKET_D5.00",
-            "operation": "pocket",
-            "tool_id": "EM6.35",
-            "kind": "endmill",
-            "note": "largest endmill that fits",
-            "seconds": 59.3,
-            "allowance_mm": 0.0,
-            "tabs": null
-          },
-          {
-            "layer": "P01_P01__POCKET_D9.00_START5.00",
-            "operation": "pocket",
-            "tool_id": "EM6.35",
-            "kind": "endmill",
-            "note": "largest endmill that fits",
-            "seconds": 15.0,
-            "allowance_mm": 0.0,
+            "overcut_mm_per_side": 0.0,
             "tabs": null
           },
           {
             "layer": "P01_P01__PROFILE_THRU",
             "operation": "profile",
-            "tool_id": "EM6.35",
+            "tool_id": "EM3.17",
             "kind": "endmill",
             "note": "largest endmill that fits",
-            "seconds": 90.3,
+            "seconds": 216.1,
             "allowance_mm": 0.0,
+            "overcut_mm_per_side": 0.0,
             "tabs": {
               "count": 4,
               "length_mm": 5.0,
-              "thickness_mm": 1.0
+              "thickness_mm": 3.0
             }
           },
           {
             "layer": "P01_P01__THROUGH_CUT",
             "operation": "profile",
-            "tool_id": "EM6.35",
+            "tool_id": "EM3.17",
             "kind": "endmill",
             "note": "largest endmill that fits",
-            "seconds": 21.8,
+            "seconds": 50.1,
             "allowance_mm": 0.0,
+            "overcut_mm_per_side": 0.0,
             "tabs": {
               "count": 2,
               "length_mm": 5.0,
-              "thickness_mm": 1.0
+              "thickness_mm": 3.0
             }
           }
         ],
@@ -495,22 +567,23 @@
         "variant": "single",
         "finish_pockets": 0,
         "dependency_warnings": [],
-        "total_seconds": 467.8,
-        "cutting_seconds": 227.8,
+        "total_seconds": 804.3,
+        "cutting_seconds": 204.3,
         "tool_changes": 2,
-        "change_seconds": 240.0,
+        "change_seconds": 600.0,
+        "tool_change_seconds": 300.0,
+        "overcuts": [],
         "tools": [
           {
-            "id": "D12.00",
-            "kind": "drill",
-            "dia_mm": 12.0,
-            "name": "Drill 12.00 mm",
-            "feed_mm_s": 10.0,
+            "id": "EM12.70",
+            "kind": "endmill",
+            "dia_mm": 12.7,
+            "name": "End Mill 1/2in",
+            "feed_mm_s": 30.0,
             "plunge_mm_s": 10.0,
             "spindle_rpm": 20000,
             "stepdown_mm": 3.0,
-            "stepover_mm": 0.0,
-            "peck": true,
+            "stepover_mm": 5.08,
             "tool_number": 1
           },
           {
@@ -540,13 +613,47 @@
         ],
         "layers": [
           {
-            "layer": "P01_P01__DRILL_D12.00_D3.00",
-            "operation": "drill",
-            "tool_id": "D12.00",
-            "kind": "drill",
-            "note": "drill",
-            "seconds": 1.0,
+            "layer": "P01_P01__FACING",
+            "operation": "facing",
+            "tool_id": "EM12.70",
+            "kind": "endmill",
+            "note": "largest endmill that fits",
+            "seconds": 33.2,
             "allowance_mm": 0.0,
+            "overcut_mm_per_side": 0.0,
+            "tabs": null
+          },
+          {
+            "layer": "P01_P01__POCKET_D3.00",
+            "operation": "pocket",
+            "tool_id": "EM12.70",
+            "kind": "endmill",
+            "note": "largest endmill that fits",
+            "seconds": 4.4,
+            "allowance_mm": 0.0,
+            "overcut_mm_per_side": 0.0,
+            "tabs": null
+          },
+          {
+            "layer": "P01_P01__POCKET_D5.00",
+            "operation": "pocket",
+            "tool_id": "EM12.70",
+            "kind": "endmill",
+            "note": "largest endmill that fits",
+            "seconds": 32.7,
+            "allowance_mm": 0.0,
+            "overcut_mm_per_side": 0.0,
+            "tabs": null
+          },
+          {
+            "layer": "P01_P01__POCKET_D9.00_START5.00",
+            "operation": "pocket",
+            "tool_id": "EM12.70",
+            "kind": "endmill",
+            "note": "largest endmill that fits",
+            "seconds": 8.9,
+            "allowance_mm": 0.0,
+            "overcut_mm_per_side": 0.0,
             "tabs": null
           },
           {
@@ -557,6 +664,7 @@
             "note": "bore with End Mill 1/8in (no drill in this plan)",
             "seconds": 24.5,
             "allowance_mm": 0.0,
+            "overcut_mm_per_side": 0.0,
             "tabs": null
           },
           {
@@ -567,6 +675,18 @@
             "note": "bore with End Mill 1/8in (no drill in this plan)",
             "seconds": 6.9,
             "allowance_mm": 0.0,
+            "overcut_mm_per_side": 0.0,
+            "tabs": null
+          },
+          {
+            "layer": "P01_P01__DRILL_D12.00_D3.00",
+            "operation": "drill",
+            "tool_id": "EM6.35",
+            "kind": "bore",
+            "note": "bore with End Mill 1/4in (no drill in this plan)",
+            "seconds": 1.8,
+            "allowance_mm": 0.0,
+            "overcut_mm_per_side": 0.0,
             "tabs": null
           },
           {
@@ -577,36 +697,7 @@
             "note": "bore with End Mill 1/4in (no drill in this plan)",
             "seconds": 1.2,
             "allowance_mm": 0.0,
-            "tabs": null
-          },
-          {
-            "layer": "P01_P01__POCKET_D3.00",
-            "operation": "pocket",
-            "tool_id": "EM6.35",
-            "kind": "endmill",
-            "note": "largest endmill that fits",
-            "seconds": 7.9,
-            "allowance_mm": 0.0,
-            "tabs": null
-          },
-          {
-            "layer": "P01_P01__POCKET_D5.00",
-            "operation": "pocket",
-            "tool_id": "EM6.35",
-            "kind": "endmill",
-            "note": "largest endmill that fits",
-            "seconds": 59.3,
-            "allowance_mm": 0.0,
-            "tabs": null
-          },
-          {
-            "layer": "P01_P01__POCKET_D9.00_START5.00",
-            "operation": "pocket",
-            "tool_id": "EM6.35",
-            "kind": "endmill",
-            "note": "largest endmill that fits",
-            "seconds": 15.0,
-            "allowance_mm": 0.0,
+            "overcut_mm_per_side": 0.0,
             "tabs": null
           },
           {
@@ -615,12 +706,13 @@
             "tool_id": "EM6.35",
             "kind": "endmill",
             "note": "largest endmill that fits",
-            "seconds": 90.3,
+            "seconds": 73.7,
             "allowance_mm": 0.0,
+            "overcut_mm_per_side": 0.0,
             "tabs": {
               "count": 4,
               "length_mm": 5.0,
-              "thickness_mm": 1.0
+              "thickness_mm": 3.0
             }
           },
           {
@@ -629,12 +721,13 @@
             "tool_id": "EM6.35",
             "kind": "endmill",
             "note": "largest endmill that fits",
-            "seconds": 21.8,
+            "seconds": 16.9,
             "allowance_mm": 0.0,
+            "overcut_mm_per_side": 0.0,
             "tabs": {
               "count": 2,
               "length_mm": 5.0,
-              "thickness_mm": 1.0
+              "thickness_mm": 3.0
             }
           }
         ],
@@ -644,22 +737,30 @@
         "variant": "single",
         "finish_pockets": 0,
         "dependency_warnings": [],
-        "total_seconds": 467.9,
-        "cutting_seconds": 227.9,
+        "total_seconds": 834.2,
+        "cutting_seconds": 234.2,
         "tool_changes": 2,
-        "change_seconds": 240.0,
+        "change_seconds": 600.0,
+        "tool_change_seconds": 300.0,
+        "overcuts": [
+          {
+            "layer": "P01_P01__THROUGH_CUT",
+            "tool_id": "EM9.53",
+            "overcut_mm_per_side": 0.763,
+            "min_width_mm": 8.0
+          }
+        ],
         "tools": [
           {
-            "id": "D6.00",
-            "kind": "drill",
-            "dia_mm": 6.0,
-            "name": "Drill 6.00 mm",
-            "feed_mm_s": 9.0,
-            "plunge_mm_s": 9.0,
+            "id": "EM9.53",
+            "kind": "endmill",
+            "dia_mm": 9.525,
+            "name": "End Mill 3/8in",
+            "feed_mm_s": 30.0,
+            "plunge_mm_s": 10.0,
             "spindle_rpm": 20000,
             "stepdown_mm": 3.0,
-            "stepover_mm": 0.0,
-            "peck": true,
+            "stepover_mm": 3.81,
             "tool_number": 1
           },
           {
@@ -673,195 +774,62 @@
             "stepdown_mm": 1.587,
             "stepover_mm": 1.27,
             "tool_number": 2
-          },
-          {
-            "id": "EM6.35",
-            "kind": "endmill",
-            "dia_mm": 6.35,
-            "name": "End Mill 1/4in",
-            "feed_mm_s": 30.0,
-            "plunge_mm_s": 10.0,
-            "spindle_rpm": 20000,
-            "stepdown_mm": 3.0,
-            "stepover_mm": 2.54,
-            "tool_number": 3
           }
         ],
         "layers": [
           {
-            "layer": "P01_P01__DRILL_D6.00_THRU",
-            "operation": "drill",
-            "tool_id": "D6.00",
-            "kind": "drill",
-            "note": "drill",
-            "seconds": 6.2,
+            "layer": "P01_P01__FACING",
+            "operation": "facing",
+            "tool_id": "EM9.53",
+            "kind": "endmill",
+            "note": "largest endmill that fits",
+            "seconds": 40.5,
             "allowance_mm": 0.0,
-            "tabs": null
-          },
-          {
-            "layer": "P01_P01__DRILL_D5.00_THRU",
-            "operation": "drill",
-            "tool_id": "EM3.17",
-            "kind": "bore",
-            "note": "bore with End Mill 1/8in (no drill in this plan)",
-            "seconds": 24.5,
-            "allowance_mm": 0.0,
+            "overcut_mm_per_side": 0.0,
             "tabs": null
           },
           {
             "layer": "P01_P01__DRILL_D12.00_D3.00",
             "operation": "drill",
-            "tool_id": "EM6.35",
+            "tool_id": "EM9.53",
             "kind": "bore",
-            "note": "bore with End Mill 1/4in (no drill in this plan)",
-            "seconds": 1.8,
-            "allowance_mm": 0.0,
-            "tabs": null
-          },
-          {
-            "layer": "P01_P01__DRILL_D8.00_D5.00",
-            "operation": "drill",
-            "tool_id": "EM6.35",
-            "kind": "bore",
-            "note": "bore with End Mill 1/4in (no drill in this plan)",
+            "note": "bore with End Mill 3/8in (no drill in this plan)",
             "seconds": 1.2,
             "allowance_mm": 0.0,
+            "overcut_mm_per_side": 0.0,
             "tabs": null
           },
           {
             "layer": "P01_P01__POCKET_D3.00",
             "operation": "pocket",
-            "tool_id": "EM6.35",
+            "tool_id": "EM9.53",
             "kind": "endmill",
             "note": "largest endmill that fits",
-            "seconds": 7.9,
+            "seconds": 5.7,
             "allowance_mm": 0.0,
+            "overcut_mm_per_side": 0.0,
             "tabs": null
           },
           {
             "layer": "P01_P01__POCKET_D5.00",
             "operation": "pocket",
-            "tool_id": "EM6.35",
+            "tool_id": "EM9.53",
             "kind": "endmill",
             "note": "largest endmill that fits",
-            "seconds": 59.3,
+            "seconds": 41.7,
             "allowance_mm": 0.0,
+            "overcut_mm_per_side": 0.0,
             "tabs": null
           },
           {
             "layer": "P01_P01__POCKET_D9.00_START5.00",
             "operation": "pocket",
-            "tool_id": "EM6.35",
+            "tool_id": "EM9.53",
             "kind": "endmill",
             "note": "largest endmill that fits",
-            "seconds": 15.0,
+            "seconds": 11.1,
             "allowance_mm": 0.0,
-            "tabs": null
-          },
-          {
-            "layer": "P01_P01__PROFILE_THRU",
-            "operation": "profile",
-            "tool_id": "EM6.35",
-            "kind": "endmill",
-            "note": "largest endmill that fits",
-            "seconds": 90.3,
-            "allowance_mm": 0.0,
-            "tabs": {
-              "count": 4,
-              "length_mm": 5.0,
-              "thickness_mm": 1.0
-            }
-          },
-          {
-            "layer": "P01_P01__THROUGH_CUT",
-            "operation": "profile",
-            "tool_id": "EM6.35",
-            "kind": "endmill",
-            "note": "largest endmill that fits",
-            "seconds": 21.8,
-            "allowance_mm": 0.0,
-            "tabs": {
-              "count": 2,
-              "length_mm": 5.0,
-              "thickness_mm": 1.0
-            }
-          }
-        ],
-        "id": "C"
-      },
-      {
-        "variant": "finish",
-        "finish_pockets": 3,
-        "dependency_warnings": [],
-        "total_seconds": 752.8,
-        "cutting_seconds": 272.8,
-        "tool_changes": 4,
-        "change_seconds": 480.0,
-        "tools": [
-          {
-            "id": "EM6.35",
-            "kind": "endmill",
-            "dia_mm": 6.35,
-            "name": "End Mill 1/4in",
-            "feed_mm_s": 30.0,
-            "plunge_mm_s": 10.0,
-            "spindle_rpm": 20000,
-            "stepdown_mm": 3.0,
-            "stepover_mm": 2.54,
-            "tool_number": 1
-          },
-          {
-            "id": "EM3.17",
-            "kind": "endmill",
-            "dia_mm": 3.175,
-            "name": "End Mill 1/8in",
-            "feed_mm_s": 15.88,
-            "plunge_mm_s": 5.29,
-            "spindle_rpm": 20000,
-            "stepdown_mm": 1.587,
-            "stepover_mm": 1.27,
-            "tool_number": 2
-          }
-        ],
-        "layers": [
-          {
-            "layer": "P01_P01__DRILL_D12.00_D3.00",
-            "operation": "drill",
-            "tool_id": "EM6.35",
-            "kind": "bore",
-            "note": "bore with End Mill 1/4in (no drill in this plan)",
-            "seconds": 1.8,
-            "allowance_mm": 0.0,
-            "tabs": null
-          },
-          {
-            "layer": "P01_P01__DRILL_D8.00_D5.00",
-            "operation": "drill",
-            "tool_id": "EM6.35",
-            "kind": "bore",
-            "note": "bore with End Mill 1/4in (no drill in this plan)",
-            "seconds": 1.2,
-            "allowance_mm": 0.0,
-            "tabs": null
-          },
-          {
-            "layer": "P01_P01__POCKET_D3.00",
-            "operation": "pocket",
-            "tool_id": "EM6.35",
-            "kind": "rough",
-            "note": "rough, 0.5 mm wall allowance (corners left R3.17 mm)",
-            "seconds": 7.3,
-            "allowance_mm": 0.5,
-            "tabs": null
-          },
-          {
-            "layer": "P01_P01__POCKET_D5.00",
-            "operation": "pocket",
-            "tool_id": "EM6.35",
-            "kind": "rough",
-            "note": "rough, 0.5 mm wall allowance (corners left R3.17 mm)",
-            "seconds": 56.9,
-            "allowance_mm": 0.5,
+            "overcut_mm_per_side": 0.0,
             "tabs": null
           },
           {
@@ -872,6 +840,7 @@
             "note": "bore with End Mill 1/8in (no drill in this plan)",
             "seconds": 24.5,
             "allowance_mm": 0.0,
+            "overcut_mm_per_side": 0.0,
             "tabs": null
           },
           {
@@ -882,6 +851,165 @@
             "note": "bore with End Mill 1/8in (no drill in this plan)",
             "seconds": 6.9,
             "allowance_mm": 0.0,
+            "overcut_mm_per_side": 0.0,
+            "tabs": null
+          },
+          {
+            "layer": "P01_P01__DRILL_D8.00_D5.00",
+            "operation": "drill",
+            "tool_id": "EM3.17",
+            "kind": "bore",
+            "note": "bore with End Mill 1/8in (no drill in this plan)",
+            "seconds": 10.2,
+            "allowance_mm": 0.0,
+            "overcut_mm_per_side": 0.0,
+            "tabs": null
+          },
+          {
+            "layer": "P01_P01__PROFILE_THRU",
+            "operation": "profile",
+            "tool_id": "EM9.53",
+            "kind": "endmill",
+            "note": "largest endmill that fits",
+            "seconds": 75.5,
+            "allowance_mm": 0.0,
+            "overcut_mm_per_side": 0.0,
+            "tabs": {
+              "count": 4,
+              "length_mm": 5.0,
+              "thickness_mm": 3.0
+            }
+          },
+          {
+            "layer": "P01_P01__THROUGH_CUT",
+            "operation": "profile",
+            "tool_id": "EM9.53",
+            "kind": "endmill",
+            "note": "overcuts walls by 0.76 mm/side (slot 8.00 mm wide, End Mill 3/8in) \u2014 avoids a tool change",
+            "seconds": 16.9,
+            "allowance_mm": 0.0,
+            "overcut_mm_per_side": 0.763,
+            "tabs": {
+              "count": 2,
+              "length_mm": 5.0,
+              "thickness_mm": 3.0
+            }
+          }
+        ],
+        "id": "C"
+      },
+      {
+        "variant": "finish",
+        "finish_pockets": 3,
+        "dependency_warnings": [],
+        "total_seconds": 1342.2,
+        "cutting_seconds": 442.2,
+        "tool_changes": 3,
+        "change_seconds": 900.0,
+        "tool_change_seconds": 300.0,
+        "overcuts": [],
+        "tools": [
+          {
+            "id": "EM12.70",
+            "kind": "endmill",
+            "dia_mm": 12.7,
+            "name": "End Mill 1/2in",
+            "feed_mm_s": 30.0,
+            "plunge_mm_s": 10.0,
+            "spindle_rpm": 20000,
+            "stepdown_mm": 3.0,
+            "stepover_mm": 5.08,
+            "tool_number": 1
+          },
+          {
+            "id": "EM3.17",
+            "kind": "endmill",
+            "dia_mm": 3.175,
+            "name": "End Mill 1/8in",
+            "feed_mm_s": 15.88,
+            "plunge_mm_s": 5.29,
+            "spindle_rpm": 20000,
+            "stepdown_mm": 1.587,
+            "stepover_mm": 1.27,
+            "tool_number": 2
+          }
+        ],
+        "layers": [
+          {
+            "layer": "P01_P01__FACING",
+            "operation": "facing",
+            "tool_id": "EM12.70",
+            "kind": "endmill",
+            "note": "largest endmill that fits",
+            "seconds": 33.2,
+            "allowance_mm": 0.0,
+            "overcut_mm_per_side": 0.0,
+            "tabs": null
+          },
+          {
+            "layer": "P01_P01__POCKET_D3.00",
+            "operation": "pocket",
+            "tool_id": "EM12.70",
+            "kind": "rough",
+            "note": "rough, 0.5 mm wall allowance (corners left R6.35 mm)",
+            "seconds": 4.1,
+            "allowance_mm": 0.5,
+            "overcut_mm_per_side": 0.0,
+            "tabs": null
+          },
+          {
+            "layer": "P01_P01__POCKET_D5.00",
+            "operation": "pocket",
+            "tool_id": "EM12.70",
+            "kind": "rough",
+            "note": "rough, 0.5 mm wall allowance (corners left R6.35 mm)",
+            "seconds": 31.5,
+            "allowance_mm": 0.5,
+            "overcut_mm_per_side": 0.0,
+            "tabs": null
+          },
+          {
+            "layer": "P01_P01__DRILL_D12.00_D3.00",
+            "operation": "drill",
+            "tool_id": "EM3.17",
+            "kind": "bore",
+            "note": "bore with End Mill 1/8in (no drill in this plan)",
+            "seconds": 9.3,
+            "allowance_mm": 0.0,
+            "overcut_mm_per_side": 0.0,
+            "tabs": null
+          },
+          {
+            "layer": "P01_P01__DRILL_D5.00_THRU",
+            "operation": "drill",
+            "tool_id": "EM3.17",
+            "kind": "bore",
+            "note": "bore with End Mill 1/8in (no drill in this plan)",
+            "seconds": 24.5,
+            "allowance_mm": 0.0,
+            "overcut_mm_per_side": 0.0,
+            "tabs": null
+          },
+          {
+            "layer": "P01_P01__DRILL_D6.00_THRU",
+            "operation": "drill",
+            "tool_id": "EM3.17",
+            "kind": "bore",
+            "note": "bore with End Mill 1/8in (no drill in this plan)",
+            "seconds": 6.9,
+            "allowance_mm": 0.0,
+            "overcut_mm_per_side": 0.0,
+            "tabs": null
+          },
+          {
+            "layer": "P01_P01__DRILL_D8.00_D5.00",
+            "operation": "drill",
+            "tool_id": "EM3.17",
+            "kind": "bore",
+            "note": "bore with End Mill 1/8in (no drill in this plan)",
+            "seconds": 10.2,
+            "allowance_mm": 0.0,
+            "overcut_mm_per_side": 0.0,
             "tabs": null
           },
           {
@@ -892,6 +1020,7 @@
             "note": "finish pass \u2014 corners to R1.59 mm",
             "seconds": 10.1,
             "allowance_mm": 0.0,
+            "overcut_mm_per_side": 0.0,
             "tabs": null
           },
           {
@@ -902,16 +1031,18 @@
             "note": "finish pass \u2014 corners to R1.59 mm",
             "seconds": 25.3,
             "allowance_mm": 0.0,
+            "overcut_mm_per_side": 0.0,
             "tabs": null
           },
           {
             "layer": "P01_P01__POCKET_D9.00_START5.00",
             "operation": "pocket",
-            "tool_id": "EM6.35",
+            "tool_id": "EM12.70",
             "kind": "rough",
-            "note": "rough, 0.5 mm wall allowance (corners left R3.17 mm)",
-            "seconds": 14.0,
+            "note": "rough, 0.5 mm wall allowance (corners left R6.35 mm)",
+            "seconds": 8.3,
             "allowance_mm": 0.5,
+            "overcut_mm_per_side": 0.0,
             "tabs": null
           },
           {
@@ -922,34 +1053,37 @@
             "note": "finish pass \u2014 corners to R1.59 mm",
             "seconds": 12.7,
             "allowance_mm": 0.0,
+            "overcut_mm_per_side": 0.0,
             "tabs": null
           },
           {
             "layer": "P01_P01__PROFILE_THRU",
             "operation": "profile",
-            "tool_id": "EM6.35",
+            "tool_id": "EM3.17",
             "kind": "endmill",
             "note": "largest endmill that fits",
-            "seconds": 90.3,
+            "seconds": 216.1,
             "allowance_mm": 0.0,
+            "overcut_mm_per_side": 0.0,
             "tabs": {
               "count": 4,
               "length_mm": 5.0,
-              "thickness_mm": 1.0
+              "thickness_mm": 3.0
             }
           },
           {
             "layer": "P01_P01__THROUGH_CUT",
             "operation": "profile",
-            "tool_id": "EM6.35",
+            "tool_id": "EM3.17",
             "kind": "endmill",
             "note": "largest endmill that fits",
-            "seconds": 21.8,
+            "seconds": 50.1,
             "allowance_mm": 0.0,
+            "overcut_mm_per_side": 0.0,
             "tabs": {
               "count": 2,
               "length_mm": 5.0,
-              "thickness_mm": 1.0
+              "thickness_mm": 3.0
             }
           }
         ],

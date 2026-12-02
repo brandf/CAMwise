@@ -1,5 +1,5 @@
 {
-  "source_step": "/home/hatch/workspace/camwise-v4/docs-v4/parity/multipart-ref/machined/parts/P01_P01.step",
+  "source_step": "/home/hatch/workspace/camwise-v4-14d2/docs-v4/parity/multipart-ref/machined/parts/P01_P01.step",
   "units": "mm",
   "material": null,
   "suggested_material": {
@@ -8,10 +8,10 @@
     "thickness": 15
   },
   "stock": {
-    "x_min": 21.35,
-    "y_min": 21.35,
-    "x_max": 141.35,
-    "y_max": 101.35,
+    "x_min": 24.525,
+    "y_min": 24.525,
+    "x_max": 144.525,
+    "y_max": 104.525,
     "z_min": 0.0,
     "z_max": 14.0,
     "thickness": 14.0
@@ -24,6 +24,29 @@
   ],
   "layers": [
     {
+      "layer": "FACING",
+      "operation": "facing",
+      "start_depth": 0.0,
+      "cut_depth": 1.0,
+      "segment_count": 8,
+      "floor_z": 14.0,
+      "depth_total": 1.0,
+      "est": {
+        "area_mm2": 9543.895,
+        "min_width_mm": 80.0,
+        "depth_mm": 1.0,
+        "perimeter_mm": 386.265,
+        "bbox_mm": [
+          24.525,
+          24.525,
+          144.525,
+          104.525
+        ],
+        "loop_count": 1
+      },
+      "part_z_top": 14.0
+    },
+    {
       "layer": "DRILL_D12.00_D3.00",
       "operation": "drill",
       "start_depth": 0.0,
@@ -31,16 +54,18 @@
       "segment_count": 1,
       "centres": [
         [
-          116.35,
-          41.35
+          119.53,
+          44.53
         ]
       ],
       "diameter": 12.0,
+      "floor_z": 11.0,
       "est": {
         "hole_count": 1,
         "hole_dia_mm": 12.0,
         "depth_mm": 3.0
-      }
+      },
+      "part_z_top": 14.0
     },
     {
       "layer": "DRILL_D5.00_THRU",
@@ -50,28 +75,31 @@
       "segment_count": 4,
       "centres": [
         [
-          31.35,
-          31.35
+          34.53,
+          34.53
         ],
         [
-          31.35,
-          91.35
+          34.53,
+          94.53
         ],
         [
-          131.35,
-          31.35
+          134.53,
+          34.53
         ],
         [
-          131.35,
-          91.35
+          134.53,
+          94.53
         ]
       ],
       "diameter": 5.0,
+      "floor_z": 0.0,
+      "through": true,
       "est": {
         "hole_count": 4,
         "hole_dia_mm": 5.0,
         "depth_mm": 14.0
-      }
+      },
+      "part_z_top": 14.0
     },
     {
       "layer": "DRILL_D6.00_THRU",
@@ -81,16 +109,19 @@
       "segment_count": 1,
       "centres": [
         [
-          116.35,
-          41.35
+          119.53,
+          44.53
         ]
       ],
       "diameter": 6.0,
+      "floor_z": 0.0,
+      "through": true,
       "est": {
         "hole_count": 1,
         "hole_dia_mm": 6.0,
         "depth_mm": 14.0
-      }
+      },
+      "part_z_top": 14.0
     },
     {
       "layer": "DRILL_D8.00_D5.00",
@@ -100,16 +131,18 @@
       "segment_count": 1,
       "centres": [
         [
-          81.35,
-          33.35
+          84.53,
+          36.53
         ]
       ],
       "diameter": 8.0,
+      "floor_z": 9.0,
       "est": {
         "hole_count": 1,
         "hole_dia_mm": 8.0,
         "depth_mm": 5.0
-      }
+      },
+      "part_z_top": 14.0
     },
     {
       "layer": "POCKET_D3.00",
@@ -126,15 +159,16 @@
         "perimeter_mm": 80.0,
         "corner_radius_mm": 0.0,
         "bbox_mm": [
-          106.35,
-          66.35,
-          126.35,
-          86.35
+          109.525,
+          69.525,
+          129.525,
+          89.525
         ],
         "shrink": 8.0,
         "notches": [],
         "loop_count": 1
-      }
+      },
+      "part_z_top": 14.0
     },
     {
       "layer": "POCKET_D5.00",
@@ -146,20 +180,21 @@
       "depth_total": 5.0,
       "est": {
         "area_mm2": 2348.861,
-        "min_width_mm": 40.0,
+        "min_width_mm": 37.0,
         "depth_mm": 5.0,
         "perimeter_mm": 200.0,
         "corner_radius_mm": 0.0,
         "bbox_mm": [
-          36.35,
-          41.35,
-          96.35,
-          81.35
+          39.525,
+          44.525,
+          99.525,
+          84.525
         ],
         "shrink": 8.0,
         "notches": [],
         "loop_count": 1
-      }
+      },
+      "part_z_top": 14.0
     },
     {
       "layer": "POCKET_D9.00_START5.00",
@@ -176,16 +211,17 @@
         "perimeter_mm": 100.0,
         "corner_radius_mm": 0.0,
         "bbox_mm": [
-          51.35,
-          51.35,
-          81.35,
-          71.35
+          54.525,
+          54.525,
+          84.525,
+          74.525
         ],
         "shrink": 8.0,
         "notches": [],
         "loop_count": 1
       },
-      "depends_on": "POCKET_D5.00"
+      "depends_on": "POCKET_D5.00",
+      "part_z_top": 14.0
     },
     {
       "layer": "PROFILE_THRU",
@@ -195,9 +231,19 @@
       "segment_count": 8,
       "est": {
         "perimeter_mm": 386.265,
+        "area_mm2": 9543.895,
         "depth_mm": 14.0,
+        "min_width_mm": 80.0,
+        "bbox_mm": [
+          24.525,
+          24.525,
+          144.525,
+          104.525
+        ],
         "loop_count": 1
-      }
+      },
+      "floor_z": 0.0,
+      "part_z_top": 14.0
     },
     {
       "layer": "THROUGH_CUT",
@@ -210,69 +256,71 @@
         "min_width_mm": 8.0,
         "depth_mm": 14.0,
         "loop_count": 1
-      }
+      },
+      "floor_z": 0.0,
+      "part_z_top": 14.0
     }
   ],
   "holes": [
     {
-      "cx": 31.35,
-      "cy": 31.35,
+      "cx": 34.53,
+      "cy": 34.53,
       "dia": 5.0,
       "z0": 0.0,
       "z1": 14.0,
       "kind": "thru"
     },
     {
-      "cx": 31.35,
-      "cy": 91.35,
+      "cx": 34.53,
+      "cy": 94.53,
       "dia": 5.0,
       "z0": 0.0,
       "z1": 14.0,
       "kind": "thru"
     },
     {
-      "cx": 36.35,
-      "cy": 33.35,
+      "cx": 39.53,
+      "cy": 36.53,
       "dia": 5.0,
       "z0": 0.0,
       "z1": 4.0,
       "kind": "blind_bottom"
     },
     {
-      "cx": 81.35,
-      "cy": 33.35,
+      "cx": 84.53,
+      "cy": 36.53,
       "dia": 8.0,
       "z0": 9.0,
       "z1": 14.0,
       "kind": "blind_top"
     },
     {
-      "cx": 116.35,
-      "cy": 41.35,
+      "cx": 119.53,
+      "cy": 44.53,
       "dia": 6.0,
       "z0": 0.0,
       "z1": 14.0000001,
       "kind": "thru"
     },
     {
-      "cx": 116.35,
-      "cy": 41.35,
+      "cx": 119.53,
+      "cy": 44.53,
       "dia": 12.0,
       "z0": 11.0,
       "z1": 14.0,
       "kind": "blind_top"
     },
     {
-      "cx": 131.35,
-      "cy": 31.35,
+      "cx": 134.53,
+      "cy": 34.53,
       "dia": 5.0,
       "z0": 0.0,
       "z1": 14.0,
       "kind": "thru"
     },
     {
-      "cx": 131.35,
-      "cy": 91.35,
+      "cx": 134.53,
+      "cy": 94.53,
       "dia": 5.0,
       "z0": 0.0,
       "z1": 14.0,
@@ -293,15 +341,15 @@
     }
   ],
   "flags": [
-    "PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (29.35,29.35) r=8.00 span=90deg Z 0.00..14.00",
-    "PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (29.35,93.35) r=8.00 span=90deg Z 0.00..14.00",
-    "PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (133.35,29.35) r=8.00 span=90deg Z 0.00..14.00",
-    "PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (133.35,93.35) r=8.00 span=90deg Z 0.00..14.00",
-    "COUNTERBORE THRU HOLE: dia 6.00 at (116.35,41.35) under D12.00 counterbore \u2014 treated as thru",
+    "PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (32.53,32.53) r=8.00 span=90deg Z 0.00..14.00",
+    "PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (32.53,96.53) r=8.00 span=90deg Z 0.00..14.00",
+    "PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (136.53,32.53) r=8.00 span=90deg Z 0.00..14.00",
+    "PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (136.53,96.53) r=8.00 span=90deg Z 0.00..14.00",
+    "COUNTERBORE THRU HOLE: dia 6.00 at (119.53,44.53) under D12.00 counterbore \u2014 treated as thru",
     "POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 8.00, depth 6.00 \u2014 freeform wall, Z span 6.00 mm",
     "THROUGH FEATURE MERGED WITH POCKET on top face \u2014 recovered from bottom face as THROUGH_CUT (verify the outline in VCarve)",
     "POST-PROCESS [cnc_3d]: tapered wall non-vertical wall at pocket top edge (floor Z 8.00) (x4 faces) \u2014 Tapered pocket wall: cut with a 3D finishing pass on the CNC (ball-nose), or redesign the pocket as vertical + a post chamfer.",
-    "HOLE NOT FROM TOP (blind_bottom): dia 5.00 at (36.35,33.35) Z 0.00..4.00 \u2014 no toolpath emitted",
+    "HOLE NOT FROM TOP (blind_bottom): dia 5.00 at (39.53,36.53) Z 0.00..4.00 \u2014 no toolpath emitted",
     "THROUGH CUT (slot / through opening with no pocket floor) emitted as THROUGH_CUT \u2014 verify it is not a pocket opening"
   ]
 }

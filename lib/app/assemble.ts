@@ -1051,7 +1051,11 @@ export function toolpathsMotionLines(job: Record<string, unknown>, indent = ""):
     const cut = Number(plan["cutting_seconds"] ?? 0);
     const total = Number(plan["total_seconds"] ?? 0);
     const changes = Number(plan["tool_changes"] ?? 0);
-    const changeS = Number(plan["change_seconds"] ?? changes * 120.0);
+    // B24: the change cost is the plan's own effective rate (300 s
+    // by default), not the old 120 s wall clock — the fallback only
+    // fires for a plan that predates the field.
+    const rate = Number(plan["tool_change_seconds"] ?? 300);
+    const changeS = Number(plan["change_seconds"] ?? changes * rate);
     const delta = m - cut;
     const pct = cut !== 0 ? (100.0 * delta) / cut : 0.0;
     const fmt = (n: number): string => {

@@ -9,13 +9,18 @@
 import { describe, test, expect } from "bun:test";
 import {
   fixFacingLayers,
+  formatToolPlanReport,
+  manifestTxt,
   orderEntries,
   planTools,
   toolplanSettings,
   type FacingFixupLayer,
   type PlanInputLayer,
 } from "./toolplan.ts";
+import { pocketNarrowestGap } from "./classify.ts";
 import type { ToolplanConfig } from "../model/index.ts";
+import { planTotalSeconds } from "../model/job.ts";
+import type { ClassSeg, Pt } from "../geometry/index.ts";
 
 const CFG: ToolplanConfig = {
   feed_mm_s: null,
@@ -30,7 +35,7 @@ const CFG: ToolplanConfig = {
   stepdown_mm: 3,
   stepover_pct: 40,
   tool_change_seconds: 120,
-  tabs: { count: 4, enabled: true, length_mm: 5, thickness_mm: 1 },
+  tabs: { count: 4, enabled: true, length_mm: 5, thickness_mm: 3 },
   max_endmill_ratio: 1 / 6,
   max_endmill_floor_mm: 6.35,
 };
@@ -221,5 +226,290 @@ describe("planTools prices facing like a pocket", () => {
     expect(a.layers[0]!.note).toBe("largest endmill that fits");
     expect(a.layers[0]!.seconds).toBeGreaterThan(0);
     expect(a.layers[a.layers.length - 1]!.operation).toBe("profile");
+  });
+});
+
+// B24: cost-aware tool selection — a tool change costs its
+// effective 300 s (120 s wall clock + the stop/swap/re-zero
+// hassle, Brandon Nov 28, 2026), and a pocket whose narrowest
+// spot is within max_overcut_mm_per_side (default 1.0 mm/side,
+// capped at 0.25x the pocket width) of a tool already in the
+// set is overcut with that tool instead of adding a smaller
+// one. Port of test_b24_cost.py (main), with the lib's own
+// numbers: the lib enumerates drill modes, so the magnet holes
+// take the D2.25 drill (faster than boring with EM1.59) —
+// Python's fixture forces the bore with owned_drills=set(),
+// which the lib has no equivalent for.
+describe("B24 cost-aware tool selection", () => {
+  const B24_CFG: ToolplanConfig = {
+    feed_mm_s: null,
+    finish_allowance_mm: 0.5,
+    finish_corners: true,
+    max_corner_radius_mm: null,
+    max_plans: 3,
+    plunge_mm_s: null,
+    spindle_rpm: 20000,
+    standard_endmills_in: [0.5, 0.375, 0.25, 0.1875, 0.125, 0.0625],
+    standard_endmills_mm: [1, 0.8, 0.5],
+    stepdown_mm: 3,
+    stepover_pct: 40,
+    tabs: { count: 4, enabled: true, length_mm: 5, thickness_mm: 3 },
+    max_endmill_ratio: 1 / 6,
+    max_endmill_floor_mm: 6.35,
+  };
+
+  // The real container's Bottom part (test_b24_cost.py
+  // container_layers): a facing, the step pocket whose rib
+  // annulus is 5.03 mm wide, a wide pocket, the 8x magnet
+  // holes (blind, 2.25 mm), the profile. part_min_dim 46 mm,
+  // so the tool-size cap is 7.67 mm.
+  function containerLayers(): PlanInputLayer[] {
+    return [
+      { layer: "P01_FACING", operation: "facing", start_depth: 0, cut_depth: 0.5,
+        est: { area_mm2: 2070.0, min_width_mm: 46.0, depth_mm: 0.5, perimeter_mm: 144.513, corner_radius_mm: null } },
+      { layer: "P01_P01__POCKET_D1.50", operation: "pocket", start_depth: 1.5, cut_depth: 1.5,
+        est: { area_mm2: 1587.0, min_width_mm: 5.03, depth_mm: 1.5, perimeter_mm: 144.513, corner_radius_mm: 23.0 } },
+      { layer: "P01_P01__POCKET_D6.50_START1.50", operation: "pocket", start_depth: 1.5, cut_depth: 5.0,
+        est: { area_mm2: 675.0, min_width_mm: 30.0, depth_mm: 5.0, perimeter_mm: 94.248, corner_radius_mm: 15.0 } },
+      { layer: "P01_P01__DRILL_D2.25_D1.55_START1.50", operation: "drill", start_depth: 0, cut_depth: 1.55,
+        diameter: 2.25, depends_on: "P01_FACING",
+        est: { hole_dia_mm: 2.25, hole_count: 8 }, floor_z: 6.45 },
+      { layer: "P01_P01__PROFILE_THRU", operation: "profile", start_depth: 0, cut_depth: 9.5,
+        est: { perimeter_mm: 144.513, depth_mm: 9.5 } },
+    ];
+  }
+
+  function planA(cfg: ToolplanConfig, partMinDim: number | null = 46.0) {
+    const st = toolplanSettings(cfg);
+    const result = planTools(containerLayers(), st, partMinDim);
+    expect(result.error).toBeNull();
+    expect(result.plans.length).toBeGreaterThan(0);
+    return result.plans[0]!;
+  }
+
+  test("tool change costs 300 s by default", () => {
+    const plan = planA(B24_CFG);
+    expect(plan.tool_change_seconds).toBe(300);
+    expect(plan.tool_changes).toBe(2);
+    expect(plan.change_seconds).toBe(600);
+    expect(plan.cutting_seconds).toBe(84.2);
+    expect(planTotalSeconds(plan)).toBe(684.2);
+    expect(plan.tools.map((t) => t.id)).toEqual(["EM6.35", "D2.25"]);
+  });
+
+  test("change cost is configurable", () => {
+    const plan120 = planA({ ...B24_CFG, tool_change_seconds: 120 });
+    expect(plan120.tool_change_seconds).toBe(120);
+    expect(plan120.change_seconds).toBe(240);
+    expect(planTotalSeconds(plan120)).toBe(324.2);
+    // 0 disables the change cost entirely (the overcut still
+    // applies — it is a time saving, not a cost).
+    const plan0 = planA({ ...B24_CFG, tool_change_seconds: 0 });
+    expect(planTotalSeconds(plan0)).toBe(84.2);
+  });
+
+  test("step pocket overcuts with the 1/4 in tool (0.66 mm/side)", () => {
+    const plan = planA(B24_CFG);
+    const step = plan.layers.find((e) => e.layer === "P01_P01__POCKET_D1.50")!;
+    expect(step.tool_id).toBe("EM6.35");
+    // (6.35 - 5.03) / 2 = 0.66 mm per side.
+    expect(Math.abs(step.overcut_mm_per_side - 0.66)).toBeLessThan(0.005);
+    expect(step.note).toContain("overcut");
+    expect(plan.overcuts.length).toBe(1);
+    const oc = plan.overcuts[0]!;
+    expect(oc.layer).toBe("P01_P01__POCKET_D1.50");
+    expect(oc.tool_id).toBe("EM6.35");
+    expect(Math.abs(oc.overcut_mm_per_side - 0.66)).toBeLessThan(0.005);
+    expect(Math.abs(oc.min_width_mm - 5.03)).toBeLessThan(0.005);
+  });
+
+  test("overcut reported in report + manifest", () => {
+    const plan = planA(B24_CFG);
+    const report = formatToolPlanReport({ plans: [plan], error: null }).join("\n");
+    expect(report.toLowerCase()).toContain("overcut");
+    expect(report).toContain("0.66");
+    expect(report).toContain("300 s/change");
+    const st = toolplanSettings(B24_CFG);
+    const manifest = manifestTxt(plan, containerLayers(), "x.dxf", st);
+    expect(manifest.toLowerCase()).toContain("overcut");
+    expect(manifest).toContain("300 s/change");
+  });
+
+  test("overcut threshold is respected (0.5 / 0)", () => {
+    // 0.5 mm/side does not admit the 0.66 mm/side overcut: the
+    // step pocket goes back to the 1/8 in tool and nothing
+    // overcuts.
+    const plan05 = planA({ ...B24_CFG, max_overcut_mm_per_side: 0.5 });
+    const step05 = plan05.layers.find((e) => e.layer === "P01_P01__POCKET_D1.50")!;
+    expect(step05.tool_id).toBe("EM3.17");
+    expect(plan05.overcuts).toEqual([]);
+    // 0 disables overcutting entirely.
+    const plan0 = planA({ ...B24_CFG, max_overcut_mm_per_side: 0 });
+    const step0 = plan0.layers.find((e) => e.layer === "P01_P01__POCKET_D1.50")!;
+    expect(step0.tool_id).toBe("EM3.17");
+    expect(plan0.overcuts).toEqual([]);
+  });
+
+  test("no plan overcuts beyond the threshold", () => {
+    const st = toolplanSettings(B24_CFG);
+    const result = planTools(containerLayers(), st, 46.0);
+    expect(result.plans.length).toBeGreaterThan(0);
+    for (const p of result.plans) {
+      for (const oc of p.overcuts) {
+        expect(oc.overcut_mm_per_side).toBeLessThanOrEqual(1.0 + 1e-9);
+      }
+    }
+  });
+
+  test("3-endmill plan wins when it pays", () => {
+    // Three pockets at three scales: a huge wide one (wants the
+    // 1/2 in tool), a medium one 4.0 mm wide (wants the 3/16 in
+    // tool — the 1/4 in tool overcuts it by 1.18 mm/side, over
+    // the threshold), a narrow one 1.0 mm wide (wants the 0.5 mm
+    // tool — the 1 mm tool fails clearance and the 1/16 in tool
+    // overcuts 0.30 mm/side, over the relative cap 0.25).
+    const layers: PlanInputLayer[] = [
+      { layer: "A_POCKET", operation: "pocket", start_depth: 0, cut_depth: 10,
+        est: { area_mm2: 100000.0, min_width_mm: 40.0, depth_mm: 10.0, perimeter_mm: 1200.0, corner_radius_mm: null } },
+      { layer: "B_POCKET", operation: "pocket", start_depth: 0, cut_depth: 5,
+        est: { area_mm2: 50000.0, min_width_mm: 4.0, depth_mm: 5.0, perimeter_mm: 800.0, corner_radius_mm: null } },
+      { layer: "C_POCKET", operation: "pocket", start_depth: 0, cut_depth: 2,
+        est: { area_mm2: 500.0, min_width_mm: 1.0, depth_mm: 2.0, perimeter_mm: 100.0, corner_radius_mm: null } },
+    ];
+    // max_plans 200 so the ranking keeps 2-endmill plans for the
+    // comparison (the default 3 would be all 3-endmill plans).
+    const st = toolplanSettings({ ...B24_CFG, max_plans: 200 });
+    const result = planTools(layers, st, null);
+    expect(result.error).toBeNull();
+    expect(result.plans.length).toBeGreaterThan(0);
+    const plan = result.plans[0]!;
+    expect(new Set(plan.tools.map((t) => t.id))).toEqual(new Set(["EM12.70", "EM4.76", "EM0.50"]));
+    expect(plan.tool_changes).toBe(2);
+    expect(result.plans.length).toBeGreaterThanOrEqual(2);
+    // The best 2-endmill plan is far slower: the cap is the
+    // ranking, not a hard limit.
+    const two = result.plans.filter((p) => p.tools.length === 2);
+    expect(two.length).toBeGreaterThan(0);
+    const bestTwo = Math.min(...two.map((p) => planTotalSeconds(p)));
+    expect(planTotalSeconds(plan)).toBeLessThan(bestTwo - 300);
+  });
+
+  test("profile cap binds profiles, not pockets", () => {
+    // B24 kookabus fix: the layout is packed for the pre-plan's
+    // profile tools, so the final plan's profile tools must not
+    // exceed them (else the BRA-16 spacing re-check fails the
+    // run). profileCaps caps PROFILE layers only: the pocket may
+    // still use the big tool.
+    const layers: PlanInputLayer[] = [
+      { layer: "P01_P01__POCKET", operation: "pocket", start_depth: 0, cut_depth: 10,
+        est: { area_mm2: 100000.0, min_width_mm: 40.0, depth_mm: 10.0, perimeter_mm: 1200.0, corner_radius_mm: null } },
+      { layer: "P01_P01__PROFILE_THRU", operation: "profile", start_depth: 0, cut_depth: 10,
+        est: { perimeter_mm: 1200.0, depth_mm: 10.0 } },
+    ];
+    const st = toolplanSettings(B24_CFG);
+    // Control: no cap — the single 1/2 in tool does everything.
+    const control = planTools(layers, st, 200.0);
+    expect(control.error).toBeNull();
+    expect(control.plans[0]!.tools.map((t) => t.id)).toEqual(["EM12.70"]);
+    expect(control.plans[0]!.layers.find((e) => e.operation === "profile")!.tool_id).toBe("EM12.70");
+    // Capped at the packed 4.76 mm: the profile drops to the
+    // 3/16 in tool while the pocket keeps the 1/2 in tool. (The
+    // cap is the exact 3/16 in diameter, 4.7625 mm — the 4.76 in
+    // the log is the 2-decimal display; a rounded 4.76 would
+    // exclude the 4.7625 tool by 0.0025 mm.)
+    const capped = planTools(layers, st, 200.0, null, { "P01_P01": 4.7625 });
+    expect(capped.error).toBeNull();
+    const plan = capped.plans[0]!;
+    expect(new Set(plan.tools.map((t) => t.id))).toEqual(new Set(["EM12.70", "EM4.76"]));
+    expect(plan.layers.find((e) => e.operation === "profile")!.tool_id).toBe("EM4.76");
+    expect(plan.layers.find((e) => e.operation === "pocket")!.tool_id).toBe("EM12.70");
+    // No ranked plan's profile tool exceeds the cap.
+    const allowed = new Set(["EM4.76", "EM3.17", "EM1.59", "EM1.00", "EM0.80", "EM0.50"]);
+    for (const p of capped.plans) {
+      for (const e of p.layers) {
+        if (e.operation === "profile") expect(allowed.has(e.tool_id)).toBe(true);
+      }
+    }
+  });
+
+  test("facing keeps the hard fit rule (no overcut)", () => {
+    // A facing layer narrower than the smallest fitting tool in
+    // the set must NOT take an overcut tool — its width is the
+    // part outline, so an overcut would cut outside the part.
+    // The fixture's facing is 46 mm wide; force the issue with a
+    // 5.03 mm facing (same width as the step pocket) in a set
+    // that only holds the 1/4 in tool: the pocket overcuts, the
+    // facing fails the plan (no tool fits it).
+    const layers: PlanInputLayer[] = [
+      { layer: "P01_FACING", operation: "facing", start_depth: 0, cut_depth: 0.5,
+        est: { area_mm2: 100.0, min_width_mm: 5.03, depth_mm: 0.5, perimeter_mm: 40.0, corner_radius_mm: null } },
+      { layer: "P01_POCKET", operation: "pocket", start_depth: 0, cut_depth: 1.5,
+        est: { area_mm2: 100.0, min_width_mm: 5.03, depth_mm: 1.5, perimeter_mm: 40.0, corner_radius_mm: null } },
+    ];
+    const st = toolplanSettings({ ...B24_CFG, standard_endmills_in: [0.25], standard_endmills_mm: [] });
+    const result = planTools(layers, st, null);
+    // No plan: the facing cannot take the 6.35 mm tool even
+    // though the pocket could overcut with it.
+    expect(result.plans).toEqual([]);
+    expect(result.error).toContain("P01_FACING");
+  });
+});
+
+describe("B24 narrowest gap (pocketNarrowestGap)", () => {
+  function line(x1: number, y1: number, x2: number, y2: number): ClassSeg {
+    return { kind: "line", p1: { x: x1, y: y1 }, p2: { x: x2, y: y2 } };
+  }
+  function poly(pts: [number, number][]): Pt[] {
+    return pts.map(([x, y]) => ({ x, y }));
+  }
+
+  test("finds the D35.00 tab (1.5 mm), not the bbox width", () => {
+    // The Kookabus P03 D35.00 outline, from the job DXF (8 lines):
+    // 6 x 3.5 mm by bbox, but a 1.5 mm tab hangs off the bottom edge.
+    const segs = [
+      line(329.813, 69.563, 331.013, 69.563),
+      line(331.013, 69.563, 331.013, 68.063),
+      line(331.013, 68.063, 332.513, 68.063),
+      line(332.513, 68.063, 332.513, 69.563),
+      line(332.513, 69.563, 335.813, 69.563),
+      line(335.813, 69.563, 335.813, 71.563),
+      line(335.813, 71.563, 329.813, 71.563),
+      line(329.813, 71.563, 329.813, 69.563),
+    ];
+    const p = poly([[329.813, 69.563], [331.013, 69.563], [331.013, 68.063], [332.513, 68.063],
+      [332.513, 69.563], [335.813, 69.563], [335.813, 71.563], [329.813, 71.563]]);
+    const gap = pocketNarrowestGap(segs, p);
+    expect(gap).not.toBeNull();
+    expect(Math.abs(gap! - 1.5)).toBeLessThan(1e-9);
+  });
+
+  test("plain rectangle reports its bbox width", () => {
+    const segs = [
+      line(0, 0, 6, 0), line(6, 0, 6, 3.5), line(6, 3.5, 0, 3.5), line(0, 3.5, 0, 0),
+    ];
+    const gap = pocketNarrowestGap(segs, poly([[0, 0], [6, 0], [6, 3.5], [0, 3.5]]));
+    expect(gap).not.toBeNull();
+    expect(Math.abs(gap! - 3.5)).toBeLessThan(1e-9);
+  });
+
+  test("arcs only (circular pocket) report null", () => {
+    const segs: ClassSeg[] = [{ kind: "arc", c: { x: 0, y: 0 }, r: 5, a0: 0, a1: 6.283 }];
+    expect(pocketNarrowestGap(segs, poly([[0, 0], [6, 0], [6, 3.5], [0, 3.5]]))).toBeNull();
+  });
+
+  test("a 0.3 mm tab is a notch, not a passage (reports the main body)", () => {
+    // Same shape as D35.00 but with a 0.3 mm tab: the answer is
+    // the main body's 2.0 mm, not the tab — a gap narrower than
+    // 1/3 mm cannot be cut by any standard tool, so the generator
+    // fills it.
+    const segs = [
+      line(0, 1, 2.85, 1), line(2.85, 1, 2.85, 0), line(2.85, 0, 3.15, 0),
+      line(3.15, 0, 3.15, 1), line(3.15, 1, 6, 1), line(6, 1, 6, 3),
+      line(6, 3, 0, 3), line(0, 3, 0, 1),
+    ];
+    const p = poly([[0, 1], [2.85, 1], [2.85, 0], [3.15, 0], [3.15, 1], [6, 1], [6, 3], [0, 3]]);
+    const gap = pocketNarrowestGap(segs, p);
+    expect(gap).not.toBeNull();
+    expect(Math.abs(gap! - 2.0)).toBeLessThan(1e-9);
   });
 });

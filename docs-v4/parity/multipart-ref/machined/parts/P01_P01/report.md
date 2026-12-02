@@ -4,8 +4,9 @@ Stock: 120.00 x 80.00 x 14.00 mm, Z 0.00..14.00
 
 Material: none given — suggested 120 x 80 x 15 mm (footprint rounded up to 10 mm).
 
-Layers (9):
+Layers (10):
 
+- FACING: facing, start 0.00, cut 1.00, 8 segments
 - DRILL_D12.00_D3.00: drill, start 0.00, cut 3.00, 1 segments
 - DRILL_D5.00_THRU: drill, start 0.00, cut 14.00, 4 segments
 - DRILL_D6.00_THRU: drill, start 0.00, cut 14.00, 1 segments
@@ -17,14 +18,14 @@ Layers (9):
 - THROUGH_CUT: profile, start 0.00, cut 14.00, 4 segments
 
 Holes (8):
-- thru D5.00 at (31.35,31.35) Z 0.00..14.00
-- thru D5.00 at (31.35,91.35) Z 0.00..14.00
-- blind_bottom D5.00 at (36.35,33.35) Z 0.00..4.00
-- blind_top D8.00 at (81.35,33.35) Z 9.00..14.00
-- thru D6.00 at (116.35,41.35) Z 0.00..14.00
-- blind_top D12.00 at (116.35,41.35) Z 11.00..14.00
-- thru D5.00 at (131.35,31.35) Z 0.00..14.00
-- thru D5.00 at (131.35,91.35) Z 0.00..14.00
+- thru D5.00 at (34.53,34.53) Z 0.00..14.00
+- thru D5.00 at (34.53,94.53) Z 0.00..14.00
+- blind_bottom D5.00 at (39.53,36.53) Z 0.00..4.00
+- blind_top D8.00 at (84.53,36.53) Z 9.00..14.00
+- thru D6.00 at (119.53,44.53) Z 0.00..14.00
+- blind_top D12.00 at (119.53,44.53) Z 11.00..14.00
+- thru D5.00 at (134.53,34.53) Z 0.00..14.00
+- thru D5.00 at (134.53,94.53) Z 0.00..14.00
 
 Pockets (4):
 - floor Z 11.00, total depth 3.00, start 0.00, cut 3.00
@@ -36,13 +37,13 @@ Post-processing plan (1 steps — features the prismatic blank does not have):
 - [cnc_3d] tapered wall non-vertical wall at pocket top edge (floor Z 8.00) (x4 faces): Tapered pocket wall: cut with a 3D finishing pass on the CNC (ball-nose), or redesign the pocket as vertical + a post chamfer.
 
 Flags — read before cutting:
-- PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (29.35,29.35) r=8.00 span=90deg Z 0.00..14.00
-- PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (29.35,93.35) r=8.00 span=90deg Z 0.00..14.00
-- PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (133.35,29.35) r=8.00 span=90deg Z 0.00..14.00
-- PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (133.35,93.35) r=8.00 span=90deg Z 0.00..14.00
-- COUNTERBORE THRU HOLE: dia 6.00 at (116.35,41.35) under D12.00 counterbore — treated as thru
+- PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (32.53,32.53) r=8.00 span=90deg Z 0.00..14.00
+- PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (32.53,96.53) r=8.00 span=90deg Z 0.00..14.00
+- PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (136.53,32.53) r=8.00 span=90deg Z 0.00..14.00
+- PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (136.53,96.53) r=8.00 span=90deg Z 0.00..14.00
+- COUNTERBORE THRU HOLE: dia 6.00 at (119.53,44.53) under D12.00 counterbore — treated as thru
 - POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 8.00, depth 6.00 — freeform wall, Z span 6.00 mm
 - THROUGH FEATURE MERGED WITH POCKET on top face — recovered from bottom face as THROUGH_CUT (verify the outline in VCarve)
 - POST-PROCESS [cnc_3d]: tapered wall non-vertical wall at pocket top edge (floor Z 8.00) (x4 faces) — Tapered pocket wall: cut with a 3D finishing pass on the CNC (ball-nose), or redesign the pocket as vertical + a post chamfer.
-- HOLE NOT FROM TOP (blind_bottom): dia 5.00 at (36.35,33.35) Z 0.00..4.00 — no toolpath emitted
+- HOLE NOT FROM TOP (blind_bottom): dia 5.00 at (39.53,36.53) Z 0.00..4.00 — no toolpath emitted
 - THROUGH CUT (slot / through opening with no pocket floor) emitted as THROUGH_CUT — verify it is not a pocket opening

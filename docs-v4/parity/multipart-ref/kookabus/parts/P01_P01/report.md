@@ -4,8 +4,9 @@ Stock: 139.00 x 105.50 x 21.80 mm, Z 0.00..21.80
 
 Material: none given — suggested 140 x 110 x 22 mm (footprint rounded up to 10 mm).
 
-Layers (8):
+Layers (9):
 
+- FACING: facing, start 0.00, cut 0.20, 8 segments
 - POCKET_D11.30: pocket, start 0.00, cut 11.30, 4 segments
 - POCKET_D12.20: pocket, start 0.00, cut 12.20, 4 segments
 - POCKET_D13.80: pocket, start 0.00, cut 13.80, 8 segments

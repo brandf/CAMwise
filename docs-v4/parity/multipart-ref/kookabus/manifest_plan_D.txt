@@ -1,0 +1,41 @@
+# dxf: kookabus-03-enclosure.dxf
+# plan: D — 3 tool(s), 5 change(s), est 156.1 min (cutting 131.1 + changes 25.0 @ 300 s/change); overcut: P02_P02__POCKET_D0.60 0.05 mm/side with EM0.50
+# tool: EM9.53|endmill|9.5250|1|30.0|10.0|20000|3.0|3.81
+# tool: EM1.00|endmill|1.0000|2|8.0|2.67|20000|0.5|0.4
+# tool: EM0.50|endmill|0.5000|3|8.0|2.67|20000|0.25|0.2
+# tabs: P03_P03__THROUGH_CUT|3|5.0|3.0|1
+# tabs: P02_P02__THROUGH_CUT|3|5.0|3.0|1
+# tabs: P01_P01__PROFILE_THRU|4|5.0|3.0|1
+# tabs: P02_P02__PROFILE_THRU|4|5.0|3.0|1
+# tabs: P03_P03__PROFILE_THRU|4|5.0|3.0|1
+# post: [router_table] Round over the bottom outer edge on the router table (flip the part over) after the CNC cut. (P01_P01)
+# post: [cnc_3d] Cut the pocket-floor chamfer on the CNC (chamfer tool / ball-nose) — a router table cannot reach it. (P01_P01, P02_P02, P03_P03)
+# post: [router_table] Round over the top outer edge on the router table after the CNC cut. (P02_P02)
+# post: [router_table] Round over the outer edge on the router table after the CNC cut — pick a roundover bit close to the modelled profile; it does not have to match exactly. (P02_P02)
+# post: [cnc_3d] Tapered pocket wall: cut with a 3D finishing pass on the CNC (ball-nose), or redesign the pocket as vertical + a post chamfer. (P02_P02)
+# post: [drill_press] Countersink the hole on the drill press after drilling. (P02_P02)
+# post: [router_table] Chamfer the top outer edge on the router table after the CNC cut. (P02_P02)
+# post: [decision_needed] No automatic call — decide CNC vs post-process by hand for this feature. (P03_P03)
+P01_P01__FACING|facing|0.000|0.200|P01_P01|EM9.53|0.0|endmill|21.800
+P02_P02__FACING|facing|0.000|10.100|P02_P02|EM9.53|0.0|endmill|11.900
+P03_P03__FACING|facing|0.000|13.000|P03_P03|EM9.53|0.0|endmill|9.000
+P01_P01__POCKET_D18.80|pocket|0.000|18.800|P01_P01|EM9.53|0.5|rough|3.000
+P02_P02__DRILL_D3.40_THRU|pocket|0.000|11.900|P02_P02|EM1.00|0.0|bore|0.000
+P03_P03__DRILL_D3.40_D0.40|pocket|0.000|0.400|P03_P03|EM1.00|0.0|bore|8.600
+P03_P03__DRILL_D5.00_D3.00|pocket|0.000|3.000|P03_P03|EM1.00|0.0|bore|6.000
+P01_P01__POCKET_D11.30|pocket|0.000|11.300|P01_P01|EM1.00|0.5|rough|10.500
+P01_P01__POCKET_D12.20|pocket|0.000|12.200|P01_P01|EM1.00|0.0|endmill|9.600
+P01_P01__POCKET_D13.80|pocket|0.000|13.800|P01_P01|EM1.00|0.0|endmill|8.000
+P01_P01__POCKET_D2.40|pocket|0.000|2.400|P01_P01|EM1.00|0.0|endmill|19.400
+P01_P01__POCKET_D9.70|pocket|0.000|9.700|P01_P01|EM1.00|0.0|endmill|12.100
+P02_P02__POCKET_D2.80|pocket|0.000|2.800|P02_P02|EM1.00|0.0|endmill|9.100
+P03_P03__POCKET_D4.20|pocket|0.000|4.200|P03_P03|EM1.00|0.0|endmill|4.800
+P01_P01__POCKET_D11.30|pocket|0.000|11.300|P01_P01|EM0.50|0.0|finish|10.500
+P01_P01__POCKET_D18.80|pocket|0.000|18.800|P01_P01|EM0.50|0.0|finish|3.000
+P02_P02__POCKET_D0.60|pocket|0.000|0.600|P02_P02|EM0.50|0.0|endmill|11.300
+P01_P01__DRILL_D2.90_D0.80_START18.80|pocket|18.800|0.800|P01_P01|EM1.00|0.0|bore|2.200
+P03_P03__THROUGH_CUT|profile|0.000|9.000|P03_P03|EM1.00|0.0|endmill|0.000
+P02_P02__THROUGH_CUT|profile|0.000|11.900|P02_P02|EM0.50|0.0|endmill|0.000
+P01_P01__PROFILE_THRU|profile|0.000|21.800|P01_P01|EM9.53|0.0|endmill|0.000
+P02_P02__PROFILE_THRU|profile|0.000|11.900|P02_P02|EM9.53|0.0|endmill|0.000
+P03_P03__PROFILE_THRU|profile|0.000|9.000|P03_P03|EM9.53|0.0|endmill|0.000

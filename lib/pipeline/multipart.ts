@@ -853,7 +853,7 @@ export async function runMultiPart(
   );
   const toolPlan =
     combinedLayers.length > 0
-      ? planTools(combinedLayers as PlanInputLayer[], settings, partMinDims, partZTops)
+      ? planTools(combinedLayers as PlanInputLayer[], settings, partMinDims, partZTops, profileDias)
       : { plans: [], error: "no layers" };
   let chosen: Plan | null = null;
   if (toolPlan.plans.length > 0) {

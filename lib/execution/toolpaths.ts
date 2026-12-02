@@ -388,7 +388,7 @@ function tabbedContourMoves(segs: Seg[], zBot: number, thickness: number, spans:
 
 // ---------------------------------------------------------------- job model
 type JobTool = { id: string; kind: string; dia_mm: number; feed_mm_s: number; plunge_mm_s: number; spindle_rpm: number; stepdown_mm: number; stepover_mm: number };
-type PlanLayer = { operation: string; kind: string; layer: string; tool_id: string; allowance_mm: number; tabs: { count: number; length_mm: number; thickness_mm: number } | null };
+type PlanLayer = { operation: string; kind: string; layer: string; tool_id: string; allowance_mm: number; overcut_mm_per_side?: number; tabs: { count: number; length_mm: number; thickness_mm: number } | null };
 type JobLayer = { layer: string; operation: string; part: string; start_depth: number; cut_depth: number; floor_z?: number | null; centres?: [number, number][]; diameter?: number; est?: Record<string, number>; depends_on?: string | null };
 // z_top is the part's own height (from job.json); top_z is the
 // part's top in job coords — its own z_top (bottom-aligned, B16),
@@ -927,7 +927,18 @@ function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
   // as skipped instead of silently cutting nothing — V3.4 fix
   // round: Kookabus D0.60 loop 4).
   const ringSets = geom.outers.map((o) => {
-    const rough = pocketRings(o, toolR + allowance, stepover, toolR);
+    // B24: a deliberate overcut moves the rough rings INTO the
+    // walls by overcut mm/side (the tool is wider than the
+    // pocket, so it runs down the centreline) — plus a 0.01 mm
+    // centreline nudge, so a ring whose offset collapses to a
+    // point still emits instead of vanishing (the Kookabus D8.60
+    // hexagon: its apothem is 3.70 mm and the 7.40 mm tool's
+    // centreline ring collapses to the hexagon centre). The
+    // finish rings never carry an overcut (the finish variant
+    // skips overcut pockets).
+    const overcut = plan.overcut_mm_per_side ?? 0;
+    const wallOff = toolR + allowance - overcut - (overcut > 0 ? 0.01 : 0);
+    const rough = pocketRings(o, wallOff, stepover, toolR);
     const runs: Seg[][] = [];
     if (rough.filled) {
       for (const item of rough.rings) {
@@ -937,6 +948,7 @@ function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
     }
     return {
       outer: o,
+      wallOff,
       rough,
       finish: isFinish ? pocketRings(o, toolR, stepover, toolR) : null,
       runs,
@@ -944,7 +956,7 @@ function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
   });
   for (const rs of ringSets) {
     if (!rs.rough.rings.length) {
-      skipped.push({ loop: geom.outers.indexOf(rs.outer), reason: "tool_too_large", detail: `no ring fits at wall offset ${(toolR + allowance).toFixed(3)} mm (tool ${tool.id})` });
+      skipped.push({ loop: geom.outers.indexOf(rs.outer), reason: "tool_too_large", detail: `no ring fits at wall offset ${rs.wallOff.toFixed(3)} mm (tool ${tool.id})` });
     } else if (rs.rough.filled && !rs.runs.length) {
       // The filled loop offsets, but every ring clips to nothing
       // inside the region (the tool cannot reach any of it without

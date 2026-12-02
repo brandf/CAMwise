@@ -174,6 +174,7 @@ export interface ToolplanConfig {
   stepdown_mm?: number;
   stepover_pct?: number;
   tool_change_seconds?: number;
+  max_overcut_mm_per_side?: number;
   tabs?: Partial<ToolplanTabs>;
   max_endmill_ratio?: number | null;
   max_endmill_floor_mm?: number | null;

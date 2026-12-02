@@ -2,42 +2,46 @@
 
 Material: none given — suggested 480 x 160 x 22 mm (required usable — parts + kerf — + 15 mm clamp margin, rounded up to 10 mm).
 Spacing (BRA-16 tool rule, BRA-20 plan-aware): gaps are max(10.0 mm, D_A + D_B + 5.0 mm web); each part outline sits its own profile tool (the kerf) inside the usable boundary (the margin band is the web on the outside); profile tools from plan A: P01_P01 9.53 mm, P02_P02 9.53 mm, P03_P03 9.53 mm. verified against plan A (profile tools P01_P01 9.53 mm, P02_P02 9.53 mm, P03_P03 9.53 mm).
-- P01_P01: stock 139.0 x 105.5 x 21.8 mm, flip_x=False rot_z=0.0, layers 8, at (24.5, 24.5)
-- P02_P02: stock 139.0 x 105.5 x 11.9 mm, flip_x=False rot_z=0.0, layers 5, at (187.6, 24.5)
+- P01_P01: stock 139.0 x 105.5 x 21.8 mm, flip_x=False rot_z=0.0, layers 9, at (24.5, 24.5)
+- P02_P02: stock 139.0 x 105.5 x 11.9 mm, flip_x=False rot_z=0.0, layers 6, at (187.6, 24.5)
 - P03_P03: stock 100.0 x 64.0 x 9.0 mm, flip_x=False rot_z=0.0, layers 5, at (350.6, 24.5)
 
 Tool plan (recommendations from standard sizes — review against your VCarve library):
-Tool plan A (chosen, fastest estimate): 4 tool(s), 4 manual change(s), est 262.9 min total (cutting 254.9 + changes 8.0). Times are estimates, not promises.
-- T1: Drill 5.00 mm — feed 7.5 mm/s, plunge 7.5 mm/s, 20000 rpm, stepdown 2.5 mm, peck drilling
-- T2: End Mill 3/8in — feed 30.0 mm/s, plunge 10.0 mm/s, 20000 rpm, stepdown 3.0 mm, stepover 3.81 mm
-- T3: Drill 3.40 mm — feed 5.1 mm/s, plunge 5.1 mm/s, 20000 rpm, stepdown 1.7 mm, peck drilling
-- T4: End Mill 0.50 mm — feed 8.0 mm/s, plunge 2.67 mm/s, 20000 rpm, stepdown 0.25 mm, stepover 0.2 mm
+Tool plan A (chosen, fastest estimate): 3 tool(s), 4 manual change(s), est 149.7 min total (cutting 129.7 + changes 20.0 @ 300 s/change). Times are estimates, not promises.
+Overcut (deliberate — avoids a tool change): P02_P02__POCKET_D0.60 cut with EM0.50, walls overcut by 0.05 mm/side (pocket 0.40 mm wide).
+- T1: End Mill 3/8in — feed 30.0 mm/s, plunge 10.0 mm/s, 20000 rpm, stepdown 3.0 mm, stepover 3.81 mm
+- T2: End Mill 0.50 mm — feed 8.0 mm/s, plunge 2.67 mm/s, 20000 rpm, stepdown 0.25 mm, stepover 0.2 mm
+- T3: End Mill 1.00 mm — feed 8.0 mm/s, plunge 2.67 mm/s, 20000 rpm, stepdown 0.5 mm, stepover 0.4 mm
 Cut order (tool changes marked):
-- P03_P03__DRILL_D5.00_D3.00 (drill, drill): est 11 s — drill
-  — change to T2 (End Mill 3/8in) —
+- P01_P01__FACING (facing, endmill): est 24 s — largest endmill that fits
+- P02_P02__FACING (facing, endmill): est 455 s — largest endmill that fits
+- P03_P03__FACING (facing, endmill): est 267 s — largest endmill that fits
 - P01_P01__POCKET_D18.80 (pocket, endmill): est 1977 s — largest endmill that fits
-  — change to T3 (Drill 3.40 mm) —
-- P02_P02__DRILL_D3.40_THRU (drill, drill): est 41 s — drill
-- P03_P03__DRILL_D3.40_D0.40 (drill, drill): est 20 s — drill
-  — change to T4 (End Mill 0.50 mm) —
-- P01_P01__DRILL_D2.90_D0.80_START18.80 (drill, bore): est 110 s — bore with End Mill 0.50 mm (no drill in this plan)
-- P01_P01__POCKET_D11.30 (pocket, endmill): est 1638 s — largest endmill that fits
-- P01_P01__POCKET_D12.20 (pocket, endmill): est 707 s — largest endmill that fits
-- P01_P01__POCKET_D13.80 (pocket, endmill): est 5766 s — largest endmill that fits
-- P01_P01__POCKET_D2.40 (pocket, endmill): est 240 s — largest endmill that fits
-- P01_P01__POCKET_D9.70 (pocket, endmill): est 397 s — largest endmill that fits
-- P02_P02__POCKET_D0.60 (pocket, endmill): est 325 s — largest endmill that fits
-- P02_P02__POCKET_D2.80 (pocket, endmill): est 267 s — largest endmill that fits
-- P03_P03__POCKET_D4.20 (pocket, endmill): est 850 s — largest endmill that fits
-- P02_P02__THROUGH_CUT (profile, endmill): est 1957 s — largest endmill that fits — tabs x3 (5.0 x 1.0 mm)
-- P03_P03__THROUGH_CUT (profile, endmill): est 686 s — largest endmill that fits — tabs x3 (5.0 x 1.0 mm)
-  — change to T2 (End Mill 3/8in) —
-- P01_P01__PROFILE_THRU (profile, endmill): est 150 s — largest endmill that fits — tabs x4 (5.0 x 1.0 mm)
-- P02_P02__PROFILE_THRU (profile, endmill): est 98 s — largest endmill that fits — tabs x4 (5.0 x 1.0 mm)
-- P03_P03__PROFILE_THRU (profile, endmill): est 56 s — largest endmill that fits — tabs x4 (5.0 x 1.0 mm)
+  — change to T2 (End Mill 0.50 mm) —
+- P02_P02__POCKET_D0.60 (pocket, endmill): est 325 s — overcuts walls by 0.05 mm/side (pocket 0.40 mm wide, End Mill 0.50 mm) — avoids a tool change
+  — change to T3 (End Mill 1.00 mm) —
+- P01_P01__DRILL_D2.90_D0.80_START18.80 (drill, bore): est 40 s — bore with End Mill 1.00 mm (no drill in this plan)
+- P02_P02__DRILL_D3.40_THRU (drill, bore): est 92 s — bore with End Mill 1.00 mm (no drill in this plan)
+- P03_P03__DRILL_D3.40_D0.40 (drill, bore): est 71 s — bore with End Mill 1.00 mm (no drill in this plan)
+- P03_P03__DRILL_D5.00_D3.00 (drill, bore): est 128 s — bore with End Mill 1.00 mm (no drill in this plan)
+- P01_P01__POCKET_D11.30 (pocket, endmill): est 409 s — largest endmill that fits
+- P01_P01__POCKET_D12.20 (pocket, endmill): est 198 s — largest endmill that fits
+- P01_P01__POCKET_D13.80 (pocket, endmill): est 1190 s — largest endmill that fits
+- P01_P01__POCKET_D2.40 (pocket, endmill): est 69 s — largest endmill that fits
+- P01_P01__POCKET_D9.70 (pocket, endmill): est 123 s — largest endmill that fits
+- P02_P02__POCKET_D2.80 (pocket, endmill): est 75 s — largest endmill that fits
+- P03_P03__POCKET_D4.20 (pocket, endmill): est 263 s — largest endmill that fits
+- P03_P03__THROUGH_CUT (profile, endmill): est 259 s — largest endmill that fits — tabs x3 (5.0 x 3.0 mm)
+  — change to T2 (End Mill 0.50 mm) —
+- P02_P02__THROUGH_CUT (profile, endmill): est 1552 s — largest endmill that fits — tabs x3 (5.0 x 3.0 mm)
+  — change to T1 (End Mill 3/8in) —
+- P01_P01__PROFILE_THRU (profile, endmill): est 149 s — largest endmill that fits — tabs x4 (5.0 x 3.0 mm)
+- P02_P02__PROFILE_THRU (profile, endmill): est 77 s — largest endmill that fits — tabs x4 (5.0 x 3.0 mm)
+- P03_P03__PROFILE_THRU (profile, endmill): est 41 s — largest endmill that fits — tabs x4 (5.0 x 3.0 mm)
 Fallback plans (same DXF, run manifest_plan_<id>.txt instead):
-- Plan B: 5 tool(s), 5 change(s), est 263.3 min — T1 Drill 5.00 mm, T2 End Mill 3/8in, T3 Drill 2.90 mm, T4 Drill 3.40 mm, T5 End Mill 0.50 mm
-- Plan C: 3 tool(s), 3 change(s), est 266.7 min — T1 End Mill 3/8in, T2 Drill 3.40 mm, T3 End Mill 0.50 mm
+- Plan B: 4 tool(s), 5 change(s), est 152.8 min — T1 End Mill 3/8in, T2 Drill 5.00 mm, T3 End Mill 0.50 mm, T4 End Mill 1.00 mm — overcuts: P02_P02__POCKET_D0.60 0.05 mm/side
+- Plan C: 4 tool(s), 5 change(s), est 153.0 min — T1 End Mill 3/8in, T2 End Mill 0.50 mm, T3 Drill 3.40 mm, T4 End Mill 1.00 mm — overcuts: P02_P02__POCKET_D0.60 0.05 mm/side
+- Plan D (two-pass finish — sharper pocket corners): 3 tool(s), 5 change(s), est 156.1 min — T1 End Mill 3/8in, T2 End Mill 1.00 mm, T3 End Mill 0.50 mm — overcuts: P02_P02__POCKET_D0.60 0.05 mm/side
 Review the tools against your VCarve library before cutting — the gadget asks you to pick each one from the library, or uses the recommendation above if you cancel.
 
 Flags — read before cutting:
