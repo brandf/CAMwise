@@ -15,9 +15,9 @@
  * as the probe driver's flags). Asserts the canvas pixels are
  * non-blank, the 8 layer planes mount, and playback scrub works.
  *
- * Flow: scratch MLDXF_HOME -> `mldxf init` -> CLI plan of
- * test/real_container.step --auto -> `mldxf toolpaths` (v3 job) ->
- * `mldxf guides` (clamp boxes need the guides step; the init
+ * Flow: scratch MLDXF_HOME -> `camwise init` -> CLI plan of
+ * test/real_container.step --auto -> `camwise toolpaths` (v3 job) ->
+ * `camwise guides` (clamp boxes need the guides step; the init
  * home's T-track is a placeholder, so guides refuse there — the
  * probe borrows the parity fixture's real machine + clamp
  * inventory, the same fixture the guides verification uses) ->
@@ -70,25 +70,25 @@ async function main() {
   await $`rm -rf ${HOME}`.quiet();
   log("init scratch home", HOME);
   const env = { ...process.env, MLDXF_HOME: HOME };
-  const init = await $`./.venv/bin/python mldxf.py init`
+  const init = await $`bun camwise.ts init`
     .cwd(REPO).env(env).quiet().nothrow();
   if (init.exitCode !== 0) {
-    throw new Error(`mldxf init failed:\n${init.stdout}\n${init.stderr}`);
+    throw new Error(`camwise init failed:\n${init.stdout}\n${init.stderr}`);
   }
   // Plan the real container (--auto) via the CLI, then toolpaths.
-  const plan = await $`./.venv/bin/python mldxf.py plan test/real_container.step --auto --json`
+  const plan = await $`bun camwise.ts plan test/real_container.step --auto --json`
     .cwd(REPO).env(env).quiet().nothrow();
   if (plan.exitCode !== 0) {
-    throw new Error(`mldxf plan failed:\n${plan.stdout}\n${plan.stderr}`);
+    throw new Error(`camwise plan failed:\n${plan.stdout}\n${plan.stderr}`);
   }
   const planned = JSON.parse(plan.stdout as unknown as string);
   const jobDir = (planned.job as { job_dir: string }).job_dir;
   const jobId = jobDir.split("/").pop()!;
   log("planned job", jobId);
-  const tp = await $`./.venv/bin/python mldxf.py toolpaths ${jobDir} --json`
+  const tp = await $`bun camwise.ts toolpaths ${jobDir} --json`
     .cwd(REPO).env(env).quiet().nothrow();
   if (tp.exitCode !== 0) {
-    throw new Error(`mldxf toolpaths failed:\n${tp.stdout}\n${tp.stderr}`);
+    throw new Error(`camwise toolpaths failed:\n${tp.stdout}\n${tp.stderr}`);
   }
   log("toolpaths generated (v3 job)");
 
@@ -109,10 +109,10 @@ async function main() {
   );
   await $`cp ${join(parityHome, "machine.json")} ${join(HOME, "machine.json")}`.quiet();
   await $`cp ${join(parityHome, "clamps.json")} ${join(HOME, "clamps.json")}`.quiet();
-  const guides = await $`./.venv/bin/python mldxf.py guides ${jobDir} --json`
+  const guides = await $`bun camwise.ts guides ${jobDir} --json`
     .cwd(REPO).env(env).quiet().nothrow();
   if (guides.exitCode !== 0) {
-    throw new Error(`mldxf guides failed:\n${guides.stdout}\n${guides.stderr}`);
+    throw new Error(`camwise guides failed:\n${guides.stdout}\n${guides.stderr}`);
   }
   log("guides run (clamps placed)");
 

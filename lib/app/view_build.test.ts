@@ -11,13 +11,23 @@ import { join } from "node:path";
 import { ensureView3dBundle } from "./view_build.ts";
 
 const INPUTS = [
-  "ts/view3d/entry.ts",
-  "ts/view3d/model.ts",
-  "ts/sim.ts",
-  "ts/tools.ts",
-  "ts/sim_seek.ts",
-  "ts/sim_gpu.ts",
-  "ts/clamp_check.ts",
+  "lib/view/entry.ts",
+  "lib/execution/moves.ts",
+  "lib/execution/sim.ts",
+  "lib/model/tools.ts",
+  "lib/execution/sim_seek.ts",
+  "lib/execution/sim_gpu.ts",
+  "lib/execution/sim_gpu_v2.ts",
+  "lib/execution/sim_grid.ts",
+  "lib/execution/clamp_check.ts",
+  "lib/model/index.ts",
+  "lib/model/errors.ts",
+  "lib/model/progress.ts",
+  "lib/model/config.ts",
+  "lib/model/config-validate.ts",
+  "lib/model/z_zero.ts",
+  "lib/model/job.ts",
+  "lib/model/job-store.ts",
   "node_modules/three/package.json",
 ];
 
@@ -53,7 +63,7 @@ describe("ensureView3dBundle", () => {
 
       // Touch one input newer than the bundle: rebuild.
       const bundleMtime = statSync(bundle).mtimeMs;
-      utimesSync(join(root, "ts/sim.ts"), new Date(bundleMtime + 1000), new Date(bundleMtime + 1000));
+      utimesSync(join(root, "lib/execution/sim.ts"), new Date(bundleMtime + 1000), new Date(bundleMtime + 1000));
       const third = await ensureView3dBundle({ root });
       expect(third.ok).toBe(true);
       expect(third.built).toBe(true);

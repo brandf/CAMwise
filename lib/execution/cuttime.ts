@@ -22,7 +22,7 @@
 // per layer with the motion seconds and the move counts — the data
 // the calibration in docs-v3/cuttime_feedback.md fits against.
 // Prints exactly one JSON object on stdout (progress on stderr);
-// it never writes the job. `mldxf toolpaths` (V3.14) records the
+// it never writes the job. `camwise toolpaths` (V3.14) records the
 // same numbers in the section it generates, so a fresh v3 job
 // already carries them and this tool is the check, not the source.
 import { readFileSync } from "node:fs";
@@ -57,7 +57,7 @@ export function cuttimeEnvelope(jobDir: string, perLayer = false): Record<string
     return { ok: false, error: "job_invalid", message: `no job.json in ${jobDir} — not a v2/v3 job dir` };
   }
   const tp = job.toolpaths as ToolpathsIn | undefined;
-  if (!tp) return { ok: false, error: "toolpaths_unavailable", message: `${jobDir} has no toolpaths — run \`mldxf toolpaths\` first` };
+  if (!tp) return { ok: false, error: "toolpaths_unavailable", message: `${jobDir} has no toolpaths — run \`camwise toolpaths\` first` };
   let flat;
   try {
     flat = flattenToolpaths(tp);

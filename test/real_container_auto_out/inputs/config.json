@@ -1,0 +1,255 @@
+{
+  "cli_flags": {
+    "auto": true,
+    "material": "160x90x10",
+    "min_tool": 0,
+    "mode": "full",
+    "only": "",
+    "parts": null,
+    "path": "multi",
+    "plan": ""
+  },
+  "config_file": null,
+  "home": "/home/hatch/workspace/s4-scratch/t10-home",
+  "libraries": {
+    "clamps": {
+      "contents": {
+        "clamps": [
+          {
+            "count": 0,
+            "footprint_mm": [
+              50,
+              30
+            ],
+            "id": "t-track-clamp",
+            "keep_out_mm": 10,
+            "method": "t_track_clamp",
+            "notes": "TEMPLATE — set count to how many T-track clamps you own, and check the footprint against your actual clamp. Footprint/keep-out are typical values, not measurements of your clamps. Record the clamp's rated hold-down force as hold_down_force_n (from its spec or a measured pull test) — without it the guides cannot prove the hold, only report what the worst cut demands. type is top_down (a bolted hold-down pushes down only; lateral hold is friction, mu x hold-down) unless your clamp is an edge-push or pin type.",
+            "t_track": true,
+            "type": "top_down"
+          },
+          {
+            "count": 0,
+            "footprint_mm": [
+              100,
+              25
+            ],
+            "id": "tape",
+            "keep_out_mm": 5,
+            "method": "tape",
+            "notes": "TEMPLATE — double-sided tape strips. Set count to how many strips/rolls you keep on hand, or delete this entry if you do not use tape.",
+            "t_track": false
+          },
+          {
+            "count": 0,
+            "footprint_mm": [
+              50,
+              50
+            ],
+            "id": "glue",
+            "keep_out_mm": 5,
+            "method": "glue",
+            "notes": "TEMPLATE — CA glue + tape / superglue hold-down. Delete this entry if you do not use it.",
+            "t_track": false
+          },
+          {
+            "count": 0,
+            "footprint_mm": [
+              10,
+              10
+            ],
+            "id": "screw",
+            "keep_out_mm": 5,
+            "method": "screw",
+            "notes": "TEMPLATE — screws through the waste area into the spoilboard. Delete this entry if you do not use it.",
+            "t_track": false
+          },
+          {
+            "count": 0,
+            "footprint_mm": [
+              6,
+              6
+            ],
+            "id": "pin",
+            "keep_out_mm": 3,
+            "method": "pin",
+            "notes": "TEMPLATE — 6 mm dowel/alignment pins. A pin constrains lateral movement in two dimensions at a point and provides no hold-down; record its rated lateral capacity as lateral_capacity_n when you know it. Delete this entry if you do not use pins for workholding.",
+            "t_track": false,
+            "type": "pin"
+          }
+        ],
+        "version": 1
+      },
+      "sha256": "94479d8fe2defa71136b9f6a65826caeaebad2502947e9b0b5276e6995176ba3",
+      "status": "loaded",
+      "version": 1
+    },
+    "machine": {
+      "contents": {
+        "bed": {
+          "depth_mm": 1222.4,
+          "width_mm": 1222.4
+        },
+        "controller": "masso",
+        "default_material": null,
+        "id": "onefinity-elite-foreman",
+        "name": "Onefinity Elite (Masso) Foreman",
+        "post_processor": "masso-mm",
+        "t_track": {
+          "comment": "PLACEHOLDER — the slot positions and slot width below are NOT measurements. Measure your bed and replace them with the real values (and drop the placeholder flags); until then the workholding guides refuse to run. See mldxf_config.assert_real_t_track.",
+          "placeholder": true,
+          "slot_width_mm": 8,
+          "slots": [
+            {
+              "at_y_mm": 150,
+              "axis": "x",
+              "comment": "PLACEHOLDER — not a measurement. Measure the real slot position.",
+              "from_x_mm": 0,
+              "placeholder": true,
+              "to_x_mm": 1222.4
+            },
+            {
+              "at_x_mm": 150,
+              "axis": "y",
+              "comment": "PLACEHOLDER — not a measurement. Measure the real slot position.",
+              "from_y_mm": 0,
+              "placeholder": true,
+              "to_y_mm": 1222.4
+            }
+          ]
+        },
+        "version": 1
+      },
+      "sha256": "a45902ef3ef1b373db805becf72304caae9feefa6e0badd8282cce782897bad5",
+      "status": "loaded",
+      "version": 1
+    },
+    "preferences": {
+      "contents": {
+        "clamp_margin_mm": 20,
+        "inventory_mode": "advisory",
+        "material": null,
+        "min_tool_mm": 3,
+        "only": null,
+        "orientation_penalties": {
+          "flip": 25,
+          "hole_not_from_top": 0.5,
+          "no_plan": 60,
+          "pocket_not_from_top": 5,
+          "post_cnc_3d": 30,
+          "post_decision_needed": 5,
+          "post_drill_press": 3,
+          "post_hand_router": 3,
+          "post_router_table": 2
+        },
+        "orientation_tie_minutes": 0.5,
+        "pin_clearance_mm": 3,
+        "pin_diameter_mm": 6,
+        "tol_mm": 0.01,
+        "toolplan": {
+          "feed_mm_s": null,
+          "finish_allowance_mm": 0.5,
+          "finish_corners": true,
+          "max_corner_radius_mm": null,
+          "max_plans": 3,
+          "plunge_mm_s": null,
+          "spindle_rpm": 20000,
+          "standard_endmills_in": [
+            0.5,
+            0.375,
+            0.25,
+            0.1875,
+            0.125,
+            0.0625
+          ],
+          "standard_endmills_mm": [
+            1,
+            0.8,
+            0.5
+          ],
+          "stepdown_mm": 3,
+          "stepover_pct": 40,
+          "tabs": {
+            "count": 4,
+            "enabled": true,
+            "length_mm": 5,
+            "thickness_mm": 1
+          },
+          "tool_change_seconds": 120
+        },
+        "two_sided": false,
+        "units": "mm",
+        "vcarve": {
+          "gadget_mode": "full",
+          "material_thickness_from_step": true,
+          "post_processor": "CHANGE_ME — e.g. GRBL (mm) / Mach3 / ShopBot",
+          "z_zero": "top"
+        },
+        "web_min_mm": 5
+      },
+      "sha256": "3785a6a431fee22f5e1c73e3629095a013f2efdfd0a51083414189f78ee05909",
+      "status": "loaded",
+      "version": null
+    },
+    "tools": {
+      "contents": {
+        "tools": [
+          {
+            "dia_mm": 6.35,
+            "feeds": {
+              "feed_mm_s": 30,
+              "plunge_mm_s": 10,
+              "spindle_rpm": 20000
+            },
+            "id": "EM6.35",
+            "kind": "endmill",
+            "native_label": "1/4in",
+            "notes": "1/4 in endmill. The feeds here are the planner defaults, shown as an example override — delete the feeds block to use defaults."
+          },
+          {
+            "dia_mm": 3.175,
+            "id": "EM3.17",
+            "kind": "endmill",
+            "native_label": "1/8in",
+            "notes": "1/8 in endmill (true diameter 3.175 mm; the id carries two decimals, EM3.17)."
+          },
+          {
+            "dia_mm": 9.525,
+            "id": "EM9.53",
+            "kind": "endmill",
+            "native_label": "3/8in",
+            "notes": "3/8 in endmill (true diameter 9.525 mm; the id carries two decimals, EM9.53)."
+          },
+          {
+            "dia_mm": 0.5,
+            "id": "EM0.50",
+            "kind": "endmill",
+            "native_label": "0.50 mm",
+            "notes": "0.50 mm metric fine endmill, for pockets narrower than 1/16 in can cut."
+          },
+          {
+            "dia_mm": 2.25,
+            "id": "D2.25",
+            "kind": "drill",
+            "native_label": "2.25 mm",
+            "notes": "2.25 mm drill — the real container's magnet holes."
+          }
+        ],
+        "version": 1
+      },
+      "sha256": "fee50cd668fa2fe457fd80afd013dd77482c7f346ef0898eaa42b7500eef3519",
+      "status": "loaded",
+      "version": 1
+    }
+  },
+  "notes": [
+    "preferences.json is recorded for provenance and supplies the Z-zero fallback (docs-v3/z_zero.md); nothing else in it affects the run — the run's effective config is code defaults + the --config file + CLI flags."
+  ],
+  "precedence": [
+    "code defaults (step_to_vcarve.py / toolplan.py)",
+    "config file (--config)",
+    "CLI flags"
+  ],
+  "z_zero": "top",
+  "z_zero_source": "home preferences"
+}

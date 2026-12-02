@@ -12,7 +12,7 @@
 // Validation is strict and loud, following the V1 rule: a bad
 // config is a hard error, never a silent default. Every loader
 // throws CamwiseError("config_error") — or
-// "home_not_initialized" when the message names `mldxf init`
+// "home_not_initialized" when the message names `camwise init`
 // (config_error_name, mirroring mldxf.py) — on any invalid
 // input, including unknown or misspelled keys (a typo must not
 // silently drop a setting), a missing file (which names the
@@ -103,7 +103,7 @@ export const KNOWN_POST_PROCESSORS = ["masso-mm", "masso-inch", "grbl", "templat
  * message names `camwise init`) is home_not_initialized;
  * anything else is config_error. */
 export function configErrorName(message: string): "config_error" | "home_not_initialized" {
-  return message.includes("camwise init") || message.includes("mldxf init")
+  return message.includes("camwise init")
     ? "home_not_initialized"
     : "config_error";
 }

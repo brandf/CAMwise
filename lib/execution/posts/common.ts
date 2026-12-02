@@ -250,7 +250,7 @@ export function postJob(job: JobIn, post: PostDef): PostedResult {
   if (!tp || tp.version !== 1 || !Array.isArray(tp.operations)) {
     throw new PostError(
       "post_no_toolpaths",
-      "job has no version-1 toolpaths section — run `mldxf toolpaths` first",
+      "job has no version-1 toolpaths section — run `camwise toolpaths` first",
     );
   }
   const stockTop = job.stockTopMm;

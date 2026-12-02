@@ -5,13 +5,14 @@
 // Starts the server via `bun run server.ts` against a throwaway
 // MLDXF_HOME and checks, in order:
 //   1. GET /api/jobs lists a real v2 job created via the CLI, a v2
-//      job created via the UI, and a v1 job fixture — newest first,
-//      with the plan summary and status.
+//      job created via the UI, and a manifest-only dir — newest
+//      first, with the plan summary and status.
 //   2. GET /api/jobs/:id on the v2 CLI job: layout P01 (21.35,21.35)
 //      / P02 (85.05,21.35), material 160x90x10, clamp margin 15,
 //      workholding null, Plan A 3 tools / 7.6 min.
-//   3. GET /api/jobs/:id on the v1 job: job_version 1, the frozen
-//      pre-change layout, no outputs list — the UI's read-only case.
+//   3. GET /api/jobs/:id on the manifest-only dir: 400 job_invalid
+//      — a dir without job.json is not a job, and the manifest is
+//      never read.
 //   4. GET /api/jobs/:id on the synthetic workholding job (a copy
 //      of the v2 CLI job whose job.json carries a V2.9-shaped
 //      workholding section): two clamps at (10,45) and (140,45).
@@ -19,16 +20,17 @@
 //      server/public/jobs.ts — the TS-converted UI).
 //   4d. V3.16 guides contact balance: direct computeGuides calls
 //      on the v2 CLI job with the parity fixture's slots/clamps.
-//   5. POST /api/jobs/:id/rerun on the v1 job -> 400 rerun_unavailable.
+//   5. POST /api/jobs/:id/rerun on the manifest-only dir -> 400 job_invalid.
 //   6. A job created via the UI (multipart POST /api/jobs, auto on)
 //      completes with Plan A 3 tools / 7.6 min and the same layout.
 //   7. Downloads serve the job's outputs (DXF, manifest.txt,
-//      report.md, zip), for the v2 job and the v1 job.
+//      report.md, zip), for the v2 job; the manifest-only dir's
+//      downloads are refused.
 //   8. POST /api/jobs/:id/rerun on the v2 CLI job reproduces it in
 //      place: 200 ok, created_at changes, plan totals identical, DXF
 //      identical by canonical signature.
-//   9. V3.2 toolpaths: POST /api/jobs/:id/toolpaths on the v1 job
-//      refuses with toolpaths_unavailable; on the v2 CLI job it
+//   9. V3.2 toolpaths: POST /api/jobs/:id/toolpaths on the
+//      manifest-only dir refuses with job_invalid; on the v2 CLI job it
 //      returns 202, completes async, and the job is v3 with 14 ops /
 //      212 moves (the --auto reference counts), manifest.txt and the
 //      DXF unchanged, manifest.json byte-identical to job.json, GET
@@ -42,7 +44,7 @@
 //      bytes matching the recorded sha; `camwise sim --verify` passes
 //      and writes the `sim` section (V3.4).
 //  9a. V3.14 cut-time feedback: motion time + breakdowns, `bun
-//      ts/cuttime.ts` recomputation, report.md section, a
+//      lib/execution/cuttime.ts` recomputation, report.md section, a
 //      pre-V3.14 v3 job gains motion on rerun.
 //  10. V3.3 geometry: GET /api/jobs/:id/geometry on the v3 job.
 //  4e. V3.8 post-processor config + verification stamp.
@@ -58,9 +60,11 @@
 // ts/toolpaths.ts byte-for-byte on the same job, so the delta is
 // in the job inputs, not the toolpaths port; see the battery log);
 // the sim numbers are the V4 numbers (356 moves, 10 slices,
-// 67,000,514 bytes, 300.8967208792476 s). The v1-job checks are
-// kept: the V4 server still reads a v1 manifest.json-only dir
-// (T4 deletes that with the compat path in V4.14).
+// 67,000,514 bytes, 300.8967208792476 s). The v1 compat paths are
+// gone (T4, V4.14): a manifest.json-only dir is not a job — the
+// list marks it interrupted, GET / rerun / toolpaths / geometry /
+// downloads refuse it with the job's named errors, and the
+// manifest is never read.
 //
 // The server runs on test port 38471 under a throwaway home in
 // ~/workspace (not /tmp — a VM replacement wipes /tmp mid-run).
@@ -86,14 +90,13 @@ import { computeGuides } from "../lib/pipeline/guides.ts";
 const REPO = join(import.meta.dir, "..");
 const WORKSPACE = join(REPO, "..");
 const STEP = join(REPO, "test", "real_container.step");
-const V1_FIXTURE = join(REPO, "test", "real_container_out");
 const PORT = 38471;
 const BASE = `http://127.0.0.1:${PORT}`;
 const TIMEOUT = 600_000;
 
 const HOME = join(WORKSPACE, "v413-v28-home");
 const CLI_JOB_ID = "20261122-220000-real-container";
-const V1_JOB_ID = "20200102-000000-v1-real-container";
+const NONJOB_ID = "20200102-000000-nonjob";
 const WH_JOB_ID = "20261122-220001-wh-test";
 const CLI_DIR = join(HOME, "jobs", CLI_JOB_ID);
 const SERVER_LOG = join(WORKSPACE, "v413-v28-server.log");
@@ -369,7 +372,15 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       expect(plan.code).toBe(0);
       cliJob = JSON.parse(plan.out).job;
       expect(cliJob.tool_plan.plans[0].total_seconds).toBe(723.1);
-      cpSync(V1_FIXTURE, join(HOME, "jobs", V1_JOB_ID), { recursive: true });
+      // A manifest.json-only dir: the old v1 job file, proving the
+      // cutover — a dir without job.json is not a job at all, and
+      // the manifest is never read (T4, V4.14).
+      const nonjobDir = join(HOME, "jobs", NONJOB_ID);
+      mkdirSync(nonjobDir, { recursive: true });
+      writeFileSync(
+        join(nonjobDir, "manifest.json"),
+        JSON.stringify({ job_version: 1, source_step: "real_container.step" }, null, 2),
+      );
       const whDir = join(HOME, "jobs", WH_JOB_ID);
       cpSync(CLI_DIR, whDir, { recursive: true });
       const whPath = join(whDir, "job.json");
@@ -404,16 +415,16 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
   );
 
   test(
-    "2. list contains the v2 CLI job, the v1 job and the wh job, newest first",
+    "2. list contains the v2 CLI job, the manifest-only dir and the wh job, newest first",
     async () => {
       const { status, body } = await getJson("/api/jobs");
       expect(status).toBe(200);
       expect(body.ok).toBe(true);
       const jobs = body.jobs ?? [];
       const byId: Record<string, any> = Object.fromEntries(jobs.map((j: any) => [j.id, j]));
-      expect([CLI_JOB_ID, V1_JOB_ID, WH_JOB_ID].every((i) => i in byId)).toBe(true);
-      const mine = jobs.map((j: any) => j.id).filter((i: string) => [CLI_JOB_ID, V1_JOB_ID, WH_JOB_ID].includes(i));
-      expect(mine).toEqual([WH_JOB_ID, CLI_JOB_ID, V1_JOB_ID]);
+      expect([CLI_JOB_ID, NONJOB_ID, WH_JOB_ID].every((i) => i in byId)).toBe(true);
+      const mine = jobs.map((j: any) => j.id).filter((i: string) => [CLI_JOB_ID, NONJOB_ID, WH_JOB_ID].includes(i));
+      expect(mine).toEqual([WH_JOB_ID, CLI_JOB_ID, NONJOB_ID]);
       const cliEntry = byId[CLI_JOB_ID] ?? {};
       expect(cliEntry.job_version).toBe(2);
       expect(cliEntry.status).toBe("complete");
@@ -424,9 +435,10 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       expect(plan.minutes).toBe(12.1);
       expect((cliEntry.summary ?? {}).parts).toBe(2);
       expect((cliEntry.summary ?? {}).layers).toBe(10);
-      const v1Entry = byId[V1_JOB_ID] ?? {};
-      expect(v1Entry.job_version).toBe(1);
-      expect(v1Entry.status).toBe("complete");
+      const nonjobEntry = byId[NONJOB_ID] ?? {};
+      expect(nonjobEntry.job_version).toBeUndefined();
+      expect(nonjobEntry.status).toBe("interrupted");
+      expect(nonjobEntry.summary).toBeNull();
     },
     TIMEOUT,
   );
@@ -463,17 +475,11 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
   );
 
   test(
-    "4. GET v1 job: frozen pre-change layout, no outputs list",
+    "4. GET manifest-only dir: 400 job_invalid — not a job",
     async () => {
-      const { status, body } = await getJson(`/api/jobs/${V1_JOB_ID}`);
-      expect(status).toBe(200);
-      const v1job = body.job ?? {};
-      expect(v1job.job_version).toBe(1);
-      expect(v1job.layout).toEqual([
-        { name: "P01_P01", x_mm: 20.0, y_mm: 20.0, w_mm: 46.0, d_mm: 46.0, rotate_z_deg: 0, profile_tool_dia_mm: 6.35 },
-        { name: "P02_P02", x_mm: 83.7, y_mm: 20.0, w_mm: 46.0, d_mm: 46.0, rotate_z_deg: 0, profile_tool_dia_mm: 6.35 },
-      ]);
-      expect(v1job.outputs).toBeUndefined();
+      const { status, body } = await getJson(`/api/jobs/${NONJOB_ID}`);
+      expect(status).toBe(400);
+      expect(body.error).toBe("job_invalid");
     },
     TIMEOUT,
   );
@@ -612,11 +618,11 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
   );
 
   test(
-    "8. POST rerun on v1 job -> 400 rerun_unavailable",
+    "8. POST rerun on manifest-only dir -> 400 job_invalid",
     async () => {
-      const { status, body } = await postJson(`/api/jobs/${V1_JOB_ID}/rerun`, {});
+      const { status, body } = await postJson(`/api/jobs/${NONJOB_ID}/rerun`, {});
       expect(status).toBe(400);
-      expect(body.error).toBe("rerun_unavailable");
+      expect(body.error).toBe("job_invalid");
     },
     TIMEOUT,
   );
@@ -648,7 +654,7 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
   );
 
   test(
-    "10. downloads serve the outputs (v2 + v1), zip valid with job.json + DXF",
+    "10. downloads serve the outputs (v2), zip valid with job.json + DXF; non-job dir refused",
     async () => {
       for (const [jobId, needle] of [
         [CLI_JOB_ID, "SECTION"],
@@ -668,11 +674,14 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       expect(badCrc).toBeNull();
       expect(names).toContain("job.json");
       expect(names).toContain("real_container.dxf");
-      for (const fname of ["real_container.dxf", "manifest.txt", "report.md"]) {
-        const { status: v1Status, raw: v1Raw } = await http("GET", `/api/jobs/${V1_JOB_ID}/download/${fname}`);
-        expect(v1Status).toBe(200);
-        expect(v1Raw.length).toBeGreaterThan(0);
-      }
+      // The manifest-only dir has no outputs list, so no named
+      // download is allowed — not even the manifest.json that
+      // sits in the dir (the endpoint is not a file browser).
+      const { status: njStatus, body: njBody } = await getJson(`/api/jobs/${NONJOB_ID}/download/manifest.json`);
+      expect(njStatus).toBe(403);
+      expect(njBody.error).toBe("invalid_download");
+      const { status: nj404 } = await http("GET", `/api/jobs/${NONJOB_ID}/download/real_container.dxf`);
+      expect(nj404).toBe(404);
     },
     TIMEOUT,
   );
@@ -699,7 +708,7 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
   );
 
   test(
-    "12. toolpaths: v1 refused; v2 -> v3 with 16 ops / 356 moves; regenerate + rerun idempotent",
+    "12. toolpaths: non-job dir refused; v2 -> v3 with 16 ops / 356 moves; regenerate + rerun idempotent",
     async () => {
       const { body } = await getJson(`/api/jobs/${CLI_JOB_ID}`);
       const job = body.job ?? {};
@@ -713,9 +722,9 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       expect(val.ok).toBe(true);
       expect(val.job_version).toBe(2);
       expect(val.has_toolpaths).toBe(false);
-      const { status: v1tpStatus, body: v1tp } = await postJson(`/api/jobs/${V1_JOB_ID}/toolpaths`, {});
-      expect(v1tpStatus).toBe(400);
-      expect(v1tp.error).toBe("toolpaths_unavailable");
+      const { status: njtpStatus, body: njtp } = await postJson(`/api/jobs/${NONJOB_ID}/toolpaths`, {});
+      expect(njtpStatus).toBe(400);
+      expect(njtp.error).toBe("job_invalid");
       const manifestBefore = readFileSync(join(CLI_DIR, "manifest.txt"));
       const sigBefore = dxfSignature(join(CLI_DIR, "real_container.dxf"));
       const { status, body: tp202 } = await postJson(`/api/jobs/${CLI_JOB_ID}/toolpaths`, {});
@@ -792,7 +801,7 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       expect(report).toContain("## Toolpaths (V3.14)");
       expect(report).toContain("motion time (measured from the toolpaths): 300.9 s");
       expect(report.split("## Toolpaths (V3.14)").length - 1).toBe(1);
-      const cut = runBun(["ts/cuttime.ts", CLI_DIR, "--json"]);
+      const cut = runBun(["lib/execution/cuttime.ts", CLI_DIR, "--json"]);
       expect(cut.code).toBe(0);
       const cutBody = JSON.parse(cut.out);
       expect(cutBody.ok).toBe(true);
@@ -946,9 +955,9 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       const { status: s404, body: geo404 } = await getJson("/api/jobs/does-not-exist-123/geometry");
       expect(s404).toBe(404);
       expect(geo404.error).toBe("job_not_found");
-      const { status: s400, body: geo1 } = await getJson(`/api/jobs/${V1_JOB_ID}/geometry`);
-      expect(s400).toBe(400);
-      expect(geo1.error).toBe("geometry_unavailable");
+      const { status: s400, body: geo1 } = await getJson(`/api/jobs/${NONJOB_ID}/geometry`);
+      expect(s400).toBe(404);
+      expect(geo1.error).toBe("job_not_found");
     },
     TIMEOUT,
   );
@@ -1100,7 +1109,7 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
     async () => {
       const { body } = await getJson("/api/jobs");
       const ids = new Set((body.jobs ?? []).map((j: any) => j.id));
-      const expectIds = new Set([CLI_JOB_ID, V1_JOB_ID, WH_JOB_ID, uiId]);
+      const expectIds = new Set([CLI_JOB_ID, NONJOB_ID, WH_JOB_ID, uiId]);
       for (const id of expectIds) expect(ids.has(id)).toBe(true);
     },
     TIMEOUT,

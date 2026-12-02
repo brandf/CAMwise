@@ -361,7 +361,7 @@ export function buildConfigSnapshot(
   );
   const snapshot: ConfigSnapshot = {
     precedence: [
-      "code defaults (step_to_vcarve.py / toolplan.py)",
+      "code defaults (lib/model/config.ts / lib/pipeline/toolplan.ts)",
       "config file (--config)",
       "CLI flags",
     ],

@@ -13,19 +13,19 @@
 //     a machine with WebGPU, and the CPU backend is the fallback.
 //     The driver exits 0 on this verdict.
 //   PASS — GPU ran and the grids agree under the band+cluster
-//     criterion (compareGridsBanded in ts/sim_gpu.ts — the same
+//     criterion (compareGridsBanded in lib/execution/sim_gpu.ts — the same
 //     two-stage criterion as the G-code round-trip): no genuine
 //     mismatch survives the 3x3 band test, or the largest
 //     surviving cluster is <= 3 (isolated graze flips). The raw
 //     exact-equality stats are reported alongside as diagnostics.
 //   FAIL — a genuine mismatch survives (largest cluster > 3), or
 //     a step threw. The driver exits 1.
-import { prepareSim, simulateAll } from "../ts/sim.ts";
-import type { GeomBounds } from "../ts/sim.ts";
+import { prepareSim, simulateAll } from "../lib/execution/sim.ts";
+import type { GeomBounds } from "../lib/execution/sim.ts";
 import {
   isWebGpuAvailable, compareGrids, compareGridsBanded,
   GPU_MAX_CLUSTER,
-} from "../ts/sim_gpu.ts";
+} from "../lib/execution/sim_gpu.ts";
 import { simulateGpu } from "../lib/execution/sim_gpu_v2.ts";
 
 const out: string[] = [];

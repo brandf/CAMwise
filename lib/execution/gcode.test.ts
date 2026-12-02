@@ -6,7 +6,7 @@
 // changes, limit refusals), the parser (round-trip of emitted
 // text, modal words, refusals of out-of-coverage codes), and the
 // registry. The full round-trip SIM comparison runs against real
-// jobs through the CLI (`mldxf gcode` on the five reference jobs
+// jobs through the CLI (`camwise gcode` on the five reference jobs
 // — see docs-v3/gcode.md), not here: it needs a job dir + the
 // dexel engine and takes seconds per job.
 

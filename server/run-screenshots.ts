@@ -35,7 +35,7 @@
  * background CPU build, so "seek ready" lands after the headline
  * sim — the step-11 wait allows for that.
  *
- * The run uses a scratch MLDXF_HOME (a fresh `mldxf init`), never
+ * The run uses a scratch MLDXF_HOME (a fresh `camwise init`), never
  * Brandon's real home. The machine.json in that home carries a
  * clearly-marked TEST T-track fixture (copied from the V2.9/V2.10
  * verification fixture — slots x@6, x@84, y@144 and a small test
@@ -354,7 +354,7 @@ const STEPS: Step[] = [
     id: "07-jobs-list",
     title: "7 — Jobs tab (list)",
     caption:
-      "Past jobs, newest first — the completed container job on top with its plan summary (Plan A, tools, changes, minutes) and a Rerun button — v1 jobs are read-only, no rerun. " +
+      "Past jobs, newest first — the completed container job on top with its plan summary (Plan A, tools, changes, minutes) and a Rerun button. " +
       "The list is scoped to this home: the server records each run's home in its retained-inputs index, so interrupted rows from other (deleted) scratch homes no longer appear here.",
     action: async (ctx) => {
       await ctx.showTab("jobs");
@@ -664,13 +664,13 @@ async function main() {
   await $`rm -rf ${HOME} ${PNG_DIR} ${PROFILE}`.quiet();
   await mkdir(PNG_DIR, { recursive: true });
   log("init scratch home", HOME);
-  const init = await $`./.venv/bin/python mldxf.py init`
+  const init = await $`bun camwise.ts init`
     .cwd(REPO)
     .env({ ...process.env, MLDXF_HOME: HOME })
     .quiet()
     .nothrow();
   if (init.exitCode !== 0) {
-    throw new Error(`mldxf init failed:\n${init.stdout}\n${init.stderr}`);
+    throw new Error(`camwise init failed:\n${init.stdout}\n${init.stderr}`);
   }
 
   // ---- real server (untouched) --------------------------------------

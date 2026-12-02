@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // execution/sim_verify.ts — re-homed from ts/sim_verify.ts in V4.10, no logic change.
-// V3.4 headless verifier — `mldxf sim --verify <job-dir>` (no browser).
+// V3.4 headless verifier — `camwise sim --verify <job-dir>` (no browser).
 //
 // Runs the dexel engine (ts/sim.ts) over the job's toolpaths and
 // compares the simmed stock against the intended geometry from the

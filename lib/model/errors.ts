@@ -40,7 +40,6 @@ export type CamwiseErrorName =
   // workholding
   | "t_track_placeholder"
   | "clamp_no_slot"
-  | "guides_unavailable"
   | "guides_failed"
   // guides (mldxf_guides.py — verified against its GuidesError
   // names; V4.8 ports the module whole)
@@ -51,7 +50,6 @@ export type CamwiseErrorName =
   | "guides_inputs_missing"
   // toolpaths / rerun
   | "toolpaths_unavailable"
-  | "rerun_unavailable"
   | "rerun_toolpaths_mismatch"
   | "rerun_source_missing"
   | "rerun_inputs_missing"
@@ -66,7 +64,6 @@ export type CamwiseErrorName =
   // environment / server
   | "bun_missing"
   | "bun_not_found"
-  | "python_env_missing"
   | "server_failed"
   | "server_not_built"
   | "not_found";

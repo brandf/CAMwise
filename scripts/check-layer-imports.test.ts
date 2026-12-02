@@ -53,11 +53,6 @@ describe("R2 entry-point", () => {
 });
 
 describe("R3 no legacy", () => {
-  test("lib importing ts/ is a violation", () => {
-    const v = checkImports([file("lib/geometry/dxf.ts", `import { parseDxf } from "../../ts/offset.ts";`)]);
-    expect(v.length).toBe(1);
-    expect(v[0]!.rule).toBe("R3");
-  });
   test("lib importing server/ is a violation", () => {
     const v = checkImports([file("lib/app/server.ts", `import { serve } from "../../server/server.ts";`)]);
     expect(v.length).toBe(1);

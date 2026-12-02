@@ -17,8 +17,8 @@
  *   FAIL — GPU ran but the grids disagree, or a step threw. Exit 1.
  *
  * Flow mirrors server/run-view3d-probe.ts: scratch MLDXF_HOME ->
- * `mldxf init` -> CLI plan of test/real_container.step --auto ->
- * `mldxf toolpaths` (v3 job) -> real server -> test proxy (serves
+ * `camwise init` -> CLI plan of test/real_container.step --auto ->
+ * `camwise toolpaths` (v3 job) -> real server -> test proxy (serves
  * webgpu-sim-probe.html) -> headless Chromium via CDP -> wait for
  * `WEBGPU DONE:` in the title -> print the probe's lines.
  *
@@ -81,24 +81,24 @@ async function main() {
   await $`rm -rf ${HOME}`.quiet();
   log("init scratch home", HOME);
   const env = { ...process.env, MLDXF_HOME: HOME };
-  const init = await $`./.venv/bin/python mldxf.py init`
+  const init = await $`bun camwise.ts init`
     .cwd(REPO).env(env).quiet().nothrow();
   if (init.exitCode !== 0) {
-    throw new Error(`mldxf init failed:\n${init.stdout}\n${init.stderr}`);
+    throw new Error(`camwise init failed:\n${init.stdout}\n${init.stderr}`);
   }
-  const plan = await $`./.venv/bin/python mldxf.py plan test/real_container.step --auto --json`
+  const plan = await $`bun camwise.ts plan test/real_container.step --auto --json`
     .cwd(REPO).env(env).quiet().nothrow();
   if (plan.exitCode !== 0) {
-    throw new Error(`mldxf plan failed:\n${plan.stdout}\n${plan.stderr}`);
+    throw new Error(`camwise plan failed:\n${plan.stdout}\n${plan.stderr}`);
   }
   const planned = JSON.parse(plan.stdout as unknown as string);
   const jobDir = (planned.job as { job_dir: string }).job_dir;
   const jobId = jobDir.split("/").pop()!;
   log("planned job", jobId);
-  const tp = await $`./.venv/bin/python mldxf.py toolpaths ${jobDir} --json`
+  const tp = await $`bun camwise.ts toolpaths ${jobDir} --json`
     .cwd(REPO).env(env).quiet().nothrow();
   if (tp.exitCode !== 0) {
-    throw new Error(`mldxf toolpaths failed:\n${tp.stdout}\n${tp.stderr}`);
+    throw new Error(`camwise toolpaths failed:\n${tp.stdout}\n${tp.stderr}`);
   }
   log("toolpaths generated (v3 job)");
 

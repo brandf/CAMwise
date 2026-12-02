@@ -4,8 +4,7 @@
 // summarize_plan_human, plan_summary, post_process_steps and
 // _format_workholding_human. The --json envelope carries the
 // same data as objects; these are the words a human reads.
-// All of them read the manifest/job as a plain object (the
-// `camwise job` command reads v1/v2/v3 jobs leniently), so
+// All of them read the job.json as a plain object, so
 // every access is guarded the way the Python .get()s are.
 
 import { pyFormatFixed } from "../geometry/index.ts";
@@ -74,12 +73,12 @@ export function postProcessSteps(manifest: Obj): string[] {
 }
 
 /** 'Plan A: End Mill 1/8in + Drill 2.25 mm + End Mill 1/4in
- * — 3 tools, 2 changes, 7.0 min' — from the manifest's
+ * — 3 tools, 2 changes, 7.0 min' — from the job's
  * ranked tool plan (mldxf.py plan_summary). When an
  * inventory was recorded, the tools are shown owned-first
  * and not-owned tools are marked explicitly; with no owned
- * info (v1 job) or no inventory recorded, the string is
- * exactly as in V1. */
+ * info or no inventory recorded, the string is the plain
+ * tool list, with no ownership marks. */
 export function planSummary(manifest: Obj): string {
   const toolPlan = asObj(manifest["tool_plan"]);
   const plans = asArr(toolPlan["plans"]);
@@ -196,11 +195,11 @@ export function formatCheckHuman(job: CheckJob): string {
 
 /** Human-readable `camwise job` output (mldxf.py
  * format_job_human): plan, flags, post-processing steps,
- * layout — from the manifest (v1) or job.json (v2). */
+ * layout — from job.json. */
 export function formatJobHuman(manifest: Obj, jobDir: string): string {
   const lines: string[] = [
     `job: ${jobDir}`,
-    `source: ${manifest["source_step"] ?? "?"} (job_version ${manifest["job_version"] ?? 1})`,
+    `source: ${manifest["source_step"] ?? "?"} (job_version ${manifest["job_version"] ?? 2})`,
   ];
   const parts = asArr(manifest["parts"]);
   if (parts.length > 0) {
@@ -275,7 +274,7 @@ export function formatJobHuman(manifest: Obj, jobDir: string): string {
   const toolPlan = asObj(manifest["tool_plan"]);
   const state = inventoryState(manifest);
   if (state === "empty") {
-    lines.push("tool inventory: none recorded — ownership unknown; plan shown as in V1");
+    lines.push("tool inventory: none recorded — ownership unknown; plan shown without ownership marks");
   }
   for (const p of asArr(toolPlan["plans"])) {
     const plan = asObj(p);

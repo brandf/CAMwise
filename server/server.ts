@@ -626,20 +626,20 @@ async function readJobFile(dir: string): Promise<{
   data: any;
   filename: string;
 } | null> {
-  for (const filename of ["job.json", "manifest.json"]) {
-    const path = join(dir, filename);
-    if (!existsSync(path)) continue;
-    try {
-      return { data: await Bun.file(path).json(), filename };
-    } catch {
-      return { data: null, filename };
-    }
+  // job.json only: the V4.14 cutover deleted the v1 compat
+  // paths, so a manifest.json-only dir is not a job at all
+  // (the scan marks it interrupted).
+  const path = join(dir, "job.json");
+  if (!existsSync(path)) return null;
+  try {
+    return { data: await Bun.file(path).json(), filename: "job.json" };
+  } catch {
+    return { data: null, filename: "job.json" };
   }
-  return null;
 }
 
 /** Disk scan of the jobs root (scope §5.1 / §8 Q2). A dir with
- * job.json or manifest.json is complete; a dir with NEITHER is
+ * job.json is complete; a dir with NEITHER is
  * interrupted. In-memory runs (started by this server process)
  * override the disk rule while they are live. A run the server
  * accepted but whose dir does not exist yet — killed during the
@@ -685,7 +685,7 @@ async function scanJobs(): Promise<any[]> {
           job.created_at ??
           (await dirMtime(dir)),
         status: inMemory?.status ?? "complete",
-        job_version: job.job_version ?? 1,
+        job_version: job.job_version ?? 2,
         summary: planSummaryFromJob(job),
       });
     } else if (found && found.data === null) {
@@ -1167,8 +1167,8 @@ async function handleRerun(id: string): Promise<Response> {
   }
   const { body } = await runCommand(["rerun", dir, "--json"]);
   if (body.ok) return jsonResponse(body);
-  // Faithful passthrough for the normal case (v1 jobs:
-  // rerun_unavailable; v2 jobs: the CLI replays the job in
+  // Faithful passthrough for the normal case (a non-job dir:
+  // job_invalid; a job dir: the CLI replays the job in
   // place). The one exception is an interrupted job whose inputs
   // the server retained: there is no job.json to rerun from, so
   // re-running means re-planning from the retained inputs into a
@@ -1179,7 +1179,7 @@ async function handleRerun(id: string): Promise<Response> {
     (await scanJobs()).find((j) => j.id === id)?.status === "interrupted";
   if (
     interrupted && retained &&
-    (body.error === "rerun_unavailable" ||
+    (body.error === "job_invalid" ||
       body.error === "rerun_not_implemented")
   ) {
     return await rerunFromInputs(id, retained);
@@ -1194,7 +1194,7 @@ async function handleRerun(id: string): Promise<Response> {
 /** Workholding guides (V2.9): POST /api/jobs/:id/guides, 1:1 with
  * `camwise guides` — the server calls the CLI in-process and
  * returns its JSON, computing nothing about the job itself. A refusal
- * (placeholder T-track, no clamps, v1 job) passes through with
+ * (placeholder T-track, no clamps) passes through with
  * the CLI's named error, so the UI shows it honestly instead of
  * an empty result. Synchronous: guides run in seconds, unlike a
  * plan run, so no background run is registered. */
@@ -1218,9 +1218,8 @@ async function handleGuides(id: string): Promise<Response> {
  * `camwise toolpaths` — async like a plan run (startToolpathsRun
  * registers a JobRun; progress over the same SSE endpoint, outcome
  * over the same status endpoint), because the Kookabus job is
- * 57k moves and must not block the page. A v1 job is refused
- * synchronously with the CLI's toolpaths_unavailable (the job
- * cannot gain toolpaths without the V2.2 job model); a job with a
+ * 57k moves and must not block the page. A dir without a readable
+ * job.json is refused synchronously with job_invalid; a job with a
  * run already in progress is refused with job_already_running
  * (409) rather than starting a second generator on the same dir.
  * On completion GET /api/jobs/:id returns the full job with its
@@ -1242,15 +1241,6 @@ async function handleToolpaths(id: string): Promise<Response> {
     return errorResponse(
       "job_invalid",
       `job ${id} could not be read`,
-      400,
-    );
-  if ((found.data.job_version ?? 1) < 2)
-    return errorResponse(
-      "toolpaths_unavailable",
-      `job ${id} is a v1 job (manifest.json only) — toolpaths need ` +
-        "the V2.2 job model (job.json with layout + tool plan + " +
-        "material). v1 jobs are read-only; re-run `camwise plan` on " +
-        "the source STEP instead",
       400,
     );
   const run = startToolpathsRun(id, dir);
@@ -1294,8 +1284,8 @@ function startGcodeRun(id: string, dir: string, post: string | null): JobRun {
  * outcome over the same status endpoint). Optional JSON body
  * `{"post": "<post-id>"}` selects the post; an absent body, an
  * empty body, or a body without a string `post` takes the CLI's
- * default selection. A v1 job is refused synchronously with the
- * CLI's toolpaths_unavailable, as is a v2/v3 job with no
+ * default selection. A dir without a readable job.json is refused
+ * synchronously with job_invalid, as is a v2/v3 job with no
  * toolpaths yet (G-code is posted from the toolpaths); a job
  * with a run already in progress is refused with
  * job_already_running (409). On completion GET /api/jobs/:id
@@ -1319,15 +1309,6 @@ async function handleGcode(id: string, req: Request): Promise<Response> {
     return errorResponse(
       "job_invalid",
       `job ${id} could not be read`,
-      400,
-    );
-  if ((found.data.job_version ?? 1) < 2)
-    return errorResponse(
-      "toolpaths_unavailable",
-      `job ${id} is a v1 job (manifest.json only) — G-code needs ` +
-        "the V2.2 job model (job.json with layout + tool plan + " +
-        "material). v1 jobs are read-only; re-run `camwise plan` on " +
-        "the source STEP instead",
       400,
     );
   if (!found.data.toolpaths)
@@ -1373,8 +1354,8 @@ async function handleValidate(id: string): Promise<Response> {
  * and returns the extractor's JSON (one entry per job layer: DXF loops as
  * sampled points + the layer's Z depths), computing nothing
  * itself. The 3D view fetches this; the toolpaths themselves come
- * from GET /api/jobs/:id. A v1 job is refused with the CLI's
- * geometry_unavailable (400); an unknown id is 404. */
+ * from GET /api/jobs/:id. A dir without job.json is refused with the CLI's
+ * job_not_found (400); an unknown id is 404. */
 async function handleGeometry(id: string): Promise<Response> {
   const dir = jobDirFor(id);
   if (!dir) return errorResponse("job_not_found", `no such job: ${id}`, 404);
@@ -1556,11 +1537,9 @@ async function handleDownload(id: string, file: string): Promise<Response> {
       },
     });
   }
-  // Serve exactly the job's outputs: for a v2 job, the names in
-  // job.json's `outputs`; for a v1 job, the known v1 output files
-  // present in the dir (DXF, manifest.txt, manifest.json,
-  // report.md). Anything else is refused — the download endpoint
-  // is not a file browser.
+  // Serve exactly the job's outputs: the names in job.json's
+  // `outputs`. A job without an outputs list is not downloadable
+  // — the download endpoint is not a file browser.
   const found = await readJobFile(dir);
   let allowed: Set<string> | null = null;
   if (found?.data && Array.isArray(found.data.outputs)) {
@@ -1573,20 +1552,10 @@ async function handleDownload(id: string, file: string): Promise<Response> {
   const path = join(dir, file);
   if (!existsSync(path) || (await isDirectory(path)))
     return errorResponse("invalid_download", `no such output in job ${id}: ${file}`, 404);
-  if (allowed) {
-    if (!allowed.has(file))
-      return errorResponse("invalid_download", `${file} is not in job ${id}'s outputs`, 403);
-  } else if (
-    !(
-      file.endsWith(".dxf") ||
-      file === "manifest.txt" ||
-      file === "manifest.json" ||
-      file === "report.md" ||
-      file.startsWith("manifest_plan_")
-    )
-  ) {
-    return errorResponse("invalid_download", `${file} is not a job output`, 403);
-  }
+  if (!allowed)
+    return errorResponse("invalid_download", `job ${id} has no outputs list`, 403);
+  if (!allowed.has(file))
+    return errorResponse("invalid_download", `${file} is not in job ${id}'s outputs`, 403);
   const ext = file.slice(file.lastIndexOf("."));
   const data = await Bun.file(path).arrayBuffer();
   return new Response(data, {

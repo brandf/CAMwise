@@ -2,7 +2,7 @@
  * jobs.js — V2.8: web UI Jobs tab (V2_SCOPE.md §5.3).
  *
  * List of past jobs (newest first) with plan summary and status;
- * open a job to see its detail, rerun a v2 job, download its
+ * open a job to see its detail, rerun a job, download its
  * outputs; and a 2D SVG top view of the layout.
  *
  * ONE module, self-contained: no dependencies beyond fetch, no
@@ -29,7 +29,7 @@
  *                             total_seconds, minutes } } | null,
  *                             can_rerun_from_inputs? }] } — newest first.
  *   GET  /api/jobs/:id       -> { job, status, cancelled,
- *                             can_rerun_from_inputs } (== `mldxf job
+ *                             can_rerun_from_inputs } (== `camwise job
  *                             --json` plus the run status).
  *   GET  /api/jobs/:id/status polled while a rerun-from-inputs is
  *                             in flight: { status, progress[], job,
@@ -40,7 +40,9 @@
  *                             true, job: { job_id, status: "running" } }
  *                             for an interrupted job re-planned from
  *                             retained inputs into a NEW job dir.
- *                             A v1 job answers 400 rerun_unavailable.
+ *                             A dir without job.json answers
+ *                             job_invalid; a job without a config
+ *                             snapshot cannot be replayed.
  *   POST /api/jobs/:id/guides { } -> the finished job's
  *                             workholding recommendation (== `mldxf
  *                             guides --json`), run inline from the
@@ -52,13 +54,12 @@
  *                             report.md, and `zip` for the whole job.
  *
  * Display rules (from the scope, not invented here):
- *   - A v1 job (job_version 1, or no job_version on a job that has
- *     one) is read-only: no rerun button anywhere, and the detail
- *     says so honestly — rerun needs the embedded inputs + config
- *     snapshot that v1 jobs do not have (scope §8 Q10). The API
- *     already answers rerun_unavailable for them.
+ *   - A job without a config snapshot is not re-runnable: no rerun
+ *     button anywhere, and the detail says so honestly — rerun
+ *     needs the embedded inputs + config snapshot (scope §8 Q10).
+ *     The API answers job_invalid for a dir without job.json.
  *   - Plan tools: owned tools first, then not-owned, then tools
- *     whose owned status is unknown (a v1 job carries no `owned`
+ *     whose owned status is unknown (a job with no `owned`
  *     field — show no owned info rather than guessing). Not-owned
  *     tools are marked explicitly "not in your inventory — check
  *     before you cut" (scope §4.4). Tool numbers are always shown,
@@ -80,7 +81,7 @@
  *     its layout rectangle (w_mm × d_mm). No 3D, no mesh, no
  *     WebGL, no toolpath preview.
  *   - Times are the CLI's own numbers: total_seconds / 60, one
- *     decimal — the same formatting as `mldxf plan_summary`.
+ *     decimal — the same formatting as the library's `planSummary`.
  */
 
 import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool, WorkholdingBalance } from "./ui-types.ts";
@@ -168,7 +169,8 @@ import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool
   }
 
   /** One tool in a plan as this tab reads it: the lib PlanTool,
-   * plus the wire's `owned` flag (absent on v1 jobs). */
+   * plus the wire's `owned` flag (absent on jobs planned before
+   * the inventory was recorded). */
   interface UiPlanTool extends PlanTool {
     owned?: boolean;
   }
@@ -194,8 +196,8 @@ import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool
    * `totals`, `post_process`), the wire's looser `outputs` (top-
    * level file names as strings, or { file } objects), the
    * workholding section (which the wire may carry as a string on
-   * old jobs), and `job_version` optional (a v1 job carries 1 or
-   * omits it — versionOf defaults to 1). */
+   * old jobs), and `job_version` optional (a job.json without the
+   * field reads as 2 — versionOf defaults to 2). */
   interface UiJob extends Omit<Job, "job_version" | "outputs" | "workholding" | "tool_plan"> {
     job_version?: number;
     command?: string;
@@ -459,7 +461,7 @@ import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool
     });
   }
 
-  /** Post-processing steps, exactly as `mldxf job` derives them
+  /** Post-processing steps, exactly as `camwise job` derives them
    * (mldxf.py post_process_steps): the structured post_process
    * list, then the POST-PROCESS flag lines. Formatting of CLI
    * output only. One entry per distinct action: the same step
@@ -532,10 +534,9 @@ import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool
   }
 
   /** Top-level downloadable outputs, from the job's own `outputs`
-   * list (v2) or from the known v1 output names. Returns
-   * { dxf, manifestTxt, reportMd } filenames (or null when the job
-   * does not carry that file). The server serves exactly these
-   * names — the UI never invents a download. */
+   * list. Returns { dxf, manifestTxt, reportMd } filenames (or
+   * null when the job does not carry that file). The server serves
+   * exactly these names — the UI never invents a download. */
   function downloadNames(job: UiJob): { dxf: string | null; manifestTxt: string | null; reportMd: string | null } {
     var names: { dxf: string | null; manifestTxt: string | null; reportMd: string | null } = { dxf: null, manifestTxt: null, reportMd: null };
     var outs = job.outputs || [];
@@ -547,13 +548,6 @@ import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool
       else if (f === 'manifest.txt') names.manifestTxt = f;
       else if (f === 'report.md') names.reportMd = f;
     }
-    if (!names.dxf && job.source_step) {
-      // v1 job (no outputs list): the DXF is named after the STEP stem.
-      var stem = String(job.source_step).split(/[\\/]/).pop()!.replace(/\.step$/i, ''); // split() always yields ≥1 element, so pop() is never undefined
-      if (stem) names.dxf = stem + '.dxf';
-    }
-    if (!names.manifestTxt) names.manifestTxt = 'manifest.txt';
-    if (!names.reportMd) names.reportMd = 'report.md';
     return names;
   }
 
@@ -669,7 +663,7 @@ import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool
 
   function versionOf(jobOrEntry: { job_version?: number } | null | undefined): number {
     var v = jobOrEntry && jobOrEntry.job_version;
-    return (typeof v === 'number') ? v : 1;
+    return (typeof v === 'number') ? v : 2;
   }
 
   function statusText(status: string | null | undefined, cancelled?: boolean): string {
@@ -801,7 +795,7 @@ import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool
         state.detailStatus = r.body.status || null;
         state.detailCancelled = !!r.body.cancelled;
         state.canRerunFromInputs = !!r.body.can_rerun_from_inputs;
-        if (state.job && state.job.job_version == null) state.job.job_version = 1;
+        if (state.job && state.job.job_version == null) state.job.job_version = 2;
       } else {
         state.jobError = {
           error: (r.body && r.body.error) || 'job_failed',
@@ -1586,28 +1580,21 @@ import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool
       // the same endpoint Job prep uses), with the refusal or the
       // reloaded recommendation rendered in place; it no longer
       // navigates to Job prep, where the user had to click Run
-      // guides a second time. A v1 job is read-only and gets no
-      // button (guides need the V2 job model).
+      // guides a second time.
       var callout = el('div', 'jobs-note', '');
       var jobIdForGuides = job.job_id || state.selectedId;
-      if (versionOf(job) < 2) {
-        callout.appendChild(textEl('span', '',
-          'No guides yet for this job — it is a v1 job, and workholding guides need a V2 job. ' +
-          'Place clamps by hand and keep them clear of every cut.'));
-      } else {
-        callout.appendChild(textEl('span', '',
-          'No guides yet for this job — no clamp positions have been computed. '));
-        var guidesBtn = el('button', '', state.guidesRunning ? 'Running guides…' : 'Run guides');
-        guidesBtn.type = 'button';
-        guidesBtn.disabled = state.guidesRunning;
-        guidesBtn.setAttribute('data-role', 'run-guides');
-        guidesBtn.addEventListener('click', function () {
-          runGuides(jobIdForGuides);
-        });
-        callout.appendChild(guidesBtn);
-        var ge = guidesErrorEl();
-        if (ge) callout.appendChild(ge);
-      }
+      callout.appendChild(textEl('span', '',
+        'No guides yet for this job — no clamp positions have been computed. '));
+      var guidesBtn = el('button', '', state.guidesRunning ? 'Running guides…' : 'Run guides');
+      guidesBtn.type = 'button';
+      guidesBtn.disabled = state.guidesRunning;
+      guidesBtn.setAttribute('data-role', 'run-guides');
+      guidesBtn.addEventListener('click', function () {
+        runGuides(jobIdForGuides);
+      });
+      callout.appendChild(guidesBtn);
+      var ge = guidesErrorEl();
+      if (ge) callout.appendChild(ge);
       box.appendChild(callout);
     } else {
       // Caption derived from the SAME workholding object the SVG
@@ -1717,7 +1704,6 @@ import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool
     });
     table.appendChild(headRow);
     jobs.forEach(function (entry) {
-      var version = entry.job_version;
       var row = document.createElement('tr');
       function cell(text: string): HTMLTableCellElement {
         var td = document.createElement('td');
@@ -1769,7 +1755,7 @@ import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool
       openBtn.setAttribute('data-job-id', entry.id);
       openBtn.addEventListener('click', function () { openJob(entry.id); });
       actions.appendChild(openBtn);
-      if (version === 2 || entry.can_rerun_from_inputs) {
+      if (versionOf(entry) >= 2 || entry.can_rerun_from_inputs) {
         var rerunBtn = document.createElement('button');
         rerunBtn.type = 'button';
         rerunBtn.textContent = 'Rerun';
@@ -1790,23 +1776,11 @@ import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool
           });
         });
         actions.appendChild(rerunBtn);
-      } else if (version === 1) {
-        actions.appendChild(textEl('span', 'jobs-readonly', 'v1 — read-only, no rerun'));
       }
       row.appendChild(actions);
       table.appendChild(row);
     });
     root.appendChild(table);
-    // Round 18 (round-7 minor 9 in the v3 loop's numbering — the
-    // Jobs list's v1 note): the note says older v1 jobs can't be
-    // re-run from here, so it shows only when a v1 job is actually
-    // present. A list of v2/v3 jobs only never mentions v1.
-    var anyV1 = jobs.some(function (e) { return versionOf(e) < 2; });
-    if (anyV1) {
-      root.appendChild(textEl('p', 'jobs-hint',
-        'Older (v1) jobs can’t be re-run from here — run the original ' +
-        'STEP again from the Job prep tab.'));
-    }
   }
 
   function renderDetail(root: HTMLElement): void {
@@ -1876,13 +1850,13 @@ import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool
     var idLine = el('p', 'jobs-hint', '');
     idLine.appendChild(document.createTextNode('Job id: ' + (job.job_id || id)));
     root.appendChild(idLine);
-    if (version < 2) {
+    if (!job.config_snapshot) {
       root.appendChild(el('div', 'jobs-note',
-        'This is a v1 job — read-only. It has no embedded inputs or config snapshot, ' +
-        'so it cannot be re-run from here; re-run <code>mldxf plan</code> on the source STEP for a new job.'));
+        'This job has no config snapshot, ' +
+        'so it cannot be re-run from here; re-run <code>camwise plan</code> on the source STEP for a new job.'));
     }
 
-    // Actions: rerun (v2 only), open in Job prep.
+    // Actions: rerun, open in Job prep.
     var actions = el('div', 'jobs-actions', '');
     if (version >= 2) {
       var rerunBtn = el('button', 'primary', 'Rerun this job');
@@ -2080,8 +2054,8 @@ import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool
           ownedCell.appendChild(textEl('span', 'badge badge-not-owned',
             'not in your inventory — check before you cut'));
         } else {
-          // owned === undefined: no badge, no guess (v1 job or
-          // pre-inventory job) — the absence is the honest display.
+          // owned === undefined: no badge, no guess (a job planned
+          // before the inventory annotation existed) — the absence is the honest display.
           ownedCell.appendChild(textEl('span', 'muted', '—'));
         }
         row.appendChild(ownedCell);
@@ -2094,7 +2068,7 @@ import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool
       pbox.appendChild(tableWrap);
       if (anyUnknown) {
         pbox.appendChild(textEl('p', 'jobs-hint',
-          'No inventory info for ' + (versionOf(job) < 2 ? 'this v1 job' : 'this job') +
+          'No inventory info for this job' +
           ' — owned/not-owned is not recorded for it.'));
       }
       var warns = plan.dependency_warnings || [];
@@ -2243,20 +2217,10 @@ import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool
     if (wh == null) {
       // No guides computed for this job yet — say so honestly, never invent one.
       // The Run guides button lives in the preview callout above;
-      // a v1 job has no button there (guides need a V2 job).
-      if (versionOf(job) < 2) {
-        // The preview callout above already says "No guides yet"
-        // (confirmation-judge minor 5) — this paragraph keeps
-        // only the v1 reason and the hand-placement note.
-        box.appendChild(textEl('p', '',
-          'Workholding guides need a V2 job — place clamps by hand and keep them clear of every cut.'));
-      } else {
-        // Same: the preview callout above already says "No
-        // guides yet" — this paragraph keeps only the
-        // hand-placement note and the pointer to the button.
-        box.appendChild(textEl('p', '',
-          'Place clamps by hand and keep them clear of every cut, or run the guides from the Run guides button above.'));
-      }
+      // this paragraph keeps only the hand-placement note and the
+      // pointer to the button.
+      box.appendChild(textEl('p', '',
+        'Place clamps by hand and keep them clear of every cut, or run the guides from the Run guides button above.'));
       return box;
     }
     if (typeof wh === 'string') {
@@ -2515,7 +2479,7 @@ import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool
   }
 
   /** Open one job's detail view. Loads GET /api/jobs/:id and
-   * displays it — v1 jobs read-only, no rerun offered. */
+   * displays it. */
   function openJob(jobId: string): void {
     if (!jobId) return;
     stopRerunPoll();

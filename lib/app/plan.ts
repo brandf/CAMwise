@@ -320,7 +320,7 @@ export async function runPlan(args: PlanArgs): Promise<PlanOutcome> {
     throw new CamwiseError("no_solids", `no solids in STEP ${args.step}`, 1);
   }
   const pathKind = nSolids === 1 ? "single" : "multi";
-  const script = pathKind === "single" ? "step_to_vcarve.py" : "multi_part.py";
+  const script = pathKind === "single" ? "lib/pipeline/classify.ts" : "lib/pipeline/multipart.ts";
   // Progress goes to stderr (mldxf.py progress), so the
   // stdout envelope stays exactly one JSON object.
   progress(`${nSolids} solid(s) in STEP — ${pathKind}-part path (${script})`);
@@ -575,7 +575,7 @@ export async function runCheck(args: PlanArgs): Promise<CheckJob> {
     throw new CamwiseError("no_solids", `no solids in STEP ${args.step}`, 1);
   }
   const pathKind = nSolids === 1 ? "single" : "multi";
-  const script = pathKind === "single" ? "step_to_vcarve.py" : "multi_part.py";
+  const script = pathKind === "single" ? "lib/pipeline/classify.ts" : "lib/pipeline/multipart.ts";
   progress(`${nSolids} solid(s) in STEP — ${pathKind}-part path (${script}), classify only`);
   const scratch = mkdtempSync(join(tmpdir(), "camwise_check_"));
   try {

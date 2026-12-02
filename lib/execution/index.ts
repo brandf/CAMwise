@@ -25,6 +25,8 @@ export * from "./moves.ts";
 export * from "./sim.ts";
 export * from "./sim_seek.ts";
 export * from "./sim_gpu.ts";
+export * from "./sim_gpu_v2.ts";
+export * from "./sim_grid.ts";
 export * from "./sim_raycast.ts";
 export * from "./sim_mesh.ts";
 export * from "./sim_cwsim.ts";

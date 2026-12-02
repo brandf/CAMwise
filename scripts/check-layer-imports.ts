@@ -15,8 +15,11 @@
 //     other layer's index.ts, never a deep file; and a module
 //     must not import its own layer's index.ts (a barrel
 //     cycle). Same-layer deep imports are fine.
-//   R3 no legacy — nothing in lib/ imports ts/ or server/.
-//     The migration direction is ts/ → lib/, never back.
+//   R3 no legacy — nothing in lib/ imports server/ (the server
+//     is a consumer of the library, never a dependency of it).
+//     The ts/ side of this rule died at the V4.14 cutover, when
+//     the ts/ shims were deleted and the view entry moved into
+//     lib/view/.
 //   R4 kernel-only occt — only kernel/ imports occt-wasm.
 //
 // Test files (*.test.ts) are exempt from R1/R2 (they import
@@ -108,9 +111,9 @@ export function checkImports(files: SourceFile[]): Violation[] {
       }
       const resolved = resolveRelative(libPath, spec);
       if (resolved === null) continue; // bare import (node:, bun:, etc.)
-      // R3: no lib/ -> ts/ or server/ imports.
-      if (resolved.startsWith("ts/") || resolved.startsWith("server/") || resolved === "ts" || resolved === "server") {
-        violations.push({ file: libPath, line, rule: "R3", message: `lib/ must not import ${spec} (migration is ts/ -> lib/, never back)` });
+      // R3: no lib/ -> server/ imports.
+      if (resolved.startsWith("server/") || resolved === "server") {
+        violations.push({ file: libPath, line, rule: "R3", message: `lib/ must not import ${spec} (the server consumes the library, never the reverse)` });
         continue;
       }
       if (!resolved.startsWith("lib/")) continue; // outside the library

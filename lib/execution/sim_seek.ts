@@ -50,7 +50,7 @@
 // checkpoints themselves. The interval grid itself is derived
 // data — recomputed from the toolpaths, never stored as source
 // of truth; the delta log + checkpoints live under the job dir
-// as sim/ cache and are rebuildable (`mldxf sim --verify`
+// as sim/ cache and are rebuildable (`camwise sim --verify`
 // rebuilds them).
 //
 // The v1 loader is DELETED (Slice 6): v1 logs are not carried
@@ -628,7 +628,7 @@ export function parseSeekData(bytes: Uint8Array): SeekData {
   const magic = new TextDecoder().decode(bytes.slice(0, 8));
   if (magic === "MLDXFDL1") {
     throw new Error(
-      "delta log is format v1 (magic MLDXFDL1) — v1 logs are not supported, rebuild the log (`mldxf sim --verify`)",
+      "delta log is format v1 (magic MLDXFDL1) — v1 logs are not supported, rebuild the log (`camwise sim --verify`)",
     );
   }
   if (magic !== DELTA_MAGIC) {
@@ -1617,7 +1617,7 @@ export async function parseSeekDataFromFile(filePath: string): Promise<SeekData>
     const magic = new TextDecoder().decode(head.slice(0, 8));
     if (magic === "MLDXFDL1") {
       throw new Error(
-        "delta log is format v1 (magic MLDXFDL1) — v1 logs are not supported, rebuild the log (`mldxf sim --verify`)",
+        "delta log is format v1 (magic MLDXFDL1) — v1 logs are not supported, rebuild the log (`camwise sim --verify`)",
       );
     }
     if (magic !== DELTA_MAGIC) {

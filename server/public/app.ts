@@ -735,7 +735,7 @@ function renderClampsMachineTab(container: HTMLElement): void {
     // V3.8: the machine profile names the post — a real selection
     // over the native posts, not free text. Read at save time like
     // the other machine fields below; an empty choice stores null
-    // (no selection — `mldxf gcode` then uses its default).
+    // (no selection — `camwise gcode` then uses its default).
     const postSel = el("select");
     postSel.setAttribute("data-role", "machine-post");
     for (const [value, label] of [["", "Not set — default (masso-mm)"], ...NATIVE_POSTS.map((p) => [p.id, p.label])]) {
@@ -749,7 +749,7 @@ function renderClampsMachineTab(container: HTMLElement): void {
     mgrid.appendChild(labeled("Bed depth (mm)", bedD));
     mgrid.appendChild(labeled("Controller", controllerInput, "informational in V2"));
     mgrid.appendChild(labeled("Default material", materialInput, null, "Sheet size, WxDxT in mm — blank for none"));
-    mgrid.appendChild(labeled("Post processor", postSel, null, "The in-house post this machine uses is `mldxf gcode` — unless a job or --post says otherwise"));
+    mgrid.appendChild(labeled("Post processor", postSel, null, "The in-house post this machine uses is `camwise gcode` — unless a job or --post says otherwise"));
     mfs.appendChild(mgrid);
     body.appendChild(mfs);
 
@@ -1434,7 +1434,7 @@ function renderPreferencesTab(container: HTMLElement): void {
     // "Not set" until a real post is chosen — never the placeholder
     // token. Saving a chosen post also sets the machine profile's
     // post processor (machine.json): the server mirrors it on PUT
-    // /api/preferences, so the choice is what `mldxf gcode`
+    // /api/preferences, so the choice is what `camwise gcode`
     // actually posts with. (A legacy VCarve name stored here is
     // replaced by "" on the next save — it was informational only,
     // nothing reads it as code; see docs-v3/post_config.md.)
@@ -1445,7 +1445,7 @@ function renderPreferencesTab(container: HTMLElement): void {
       `Mode ${vc.gadget_mode} · Z zero ${vc.z_zero} · post processor ${ppText}`);
     field(grid, { label: "Gadget mode", kind: "select", options: ["full", "check", "dxf", "manifest"], get: () => vc.gadget_mode, set: (v) => { vc.gadget_mode = v; }, desc: "What the VCarve gadget does: build everything, check only, write the DXF, or write the manifest." });
     field(grid, { label: "Material thickness from the STEP", kind: "bool", get: () => vc.material_thickness_from_step, set: (v) => { vc.material_thickness_from_step = v; }, desc: "Take the sheet thickness from the part instead of the material setting." });
-    field(grid, { label: "Post processor", kind: "select", options: [["", "Not set — pick a post"], ...NATIVE_POSTS.map((p) => [p.id, p.label])], get: () => vc.post_processor, set: (v) => { vc.post_processor = v; }, wide: true, desc: "The in-house post-processor that turns toolpaths into G-code for your controller. Choosing one also sets the machine profile's post processor (machine.json) — `mldxf gcode` uses it unless a job or --post says otherwise." });
+    field(grid, { label: "Post processor", kind: "select", options: [["", "Not set — pick a post"], ...NATIVE_POSTS.map((p) => [p.id, p.label])], get: () => vc.post_processor, set: (v) => { vc.post_processor = v; }, wide: true, desc: "The in-house post-processor that turns toolpaths into G-code for your controller. Choosing one also sets the machine profile's post processor (machine.json) — `camwise gcode` uses it unless a job or --post says otherwise." });
     field(grid, { label: "Z zero", kind: "select", options: ["top", "bottom"], get: () => vc.z_zero, set: (v) => { vc.z_zero = v; }, desc: "Where zero height is: the top of the sheet or the bottom. New jobs use this unless a --config file sets vcarve.z_zero (the config file wins); a job records its own Z-zero, so changing this never moves an existing job's zero." });
 
     // post_method_overrides — layer name -> post method.

@@ -1,10 +1,12 @@
 // scripts/dxf-check.test.ts — the independent DXF checker (§14.2).
 //
-// The goldens below are the signatures the retired Python checker
-// (mldxf_dxf.py, ezdxf) produced on the same files, pinned as
-// literals so the TS reader stays in agreement without Python.
-// The checked-in DXFs are frozen fixtures (§13.4): their geometry
-// never changes, so their signatures never change.
+// The goldens below are pinned literals so the TS reader stays in
+// agreement without Python. The container and donut DXFs are the
+// frozen Python-era fixtures (§13.4): their geometry never changes,
+// so their signatures never change. The real-container DXF is the
+// V4.14 regeneration (the TS library wrote it at the cutover, after
+// the frozen v1 real_container_out dir was deleted): it is frozen
+// from here on, same rule.
 
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -31,9 +33,9 @@ describe("dxfSignature agrees with the retired Python checker", () => {
       "8ccd002530f054fc09d5c7a300c7aa68aba90e8ed525e3f40fd3b495543139b9",
     );
   });
-  test("real container (ezdxf-written job DXF, frozen)", () => {
-    expect(dxfSignature(join(REPO, "test/real_container_out/real_container.dxf"))).toBe(
-      "d2b9910b39b4d5055395a7a197dffda19bb5a2f8181423d56577fac68030e8f0",
+  test("real container (library-written job DXF, frozen at the V4.14 regen)", () => {
+    expect(dxfSignature(join(REPO, "test/real_container_auto_out/real_container.dxf"))).toBe(
+      "9763435a4ad9179012ee0598fef219b414656780e9afa06696c28b73c9ec494c",
     );
   });
   test("synthetic: every entity branch (LINE/ARC/LWPOLYLINE/SPLINE/CIRCLE)", () => {

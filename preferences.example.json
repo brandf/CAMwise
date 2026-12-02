@@ -24,6 +24,7 @@
   "finish_allowance_mm": 0.5,
   "finish_corners": true,
   "max_corner_radius_mm": null,
+  "max_overcut_mm_per_side": 1.0,
   "max_plans": 3,
   "plunge_mm_s": null,
   "spindle_rpm": 20000,
@@ -46,9 +47,9 @@
    "count": 4,
    "enabled": true,
    "length_mm": 5.0,
-   "thickness_mm": 1.0
+   "thickness_mm": 3.0
   },
-  "tool_change_seconds": 120
+  "tool_change_seconds": 300
  },
  "two_sided": false,
  "units": "mm",

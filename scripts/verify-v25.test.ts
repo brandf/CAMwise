@@ -18,8 +18,8 @@
 //   3. GET /api/jobs/:id equals `camwise job --json` for the same job.
 //   4. Downloads serve the job's outputs (DXF, manifest.txt,
 //      report.md, zip — validated structurally + CRC/inflate).
-//   5. Interrupted-job marking: a job dir with no job.json /
-//      manifest.json lists as interrupted; killing the server (and
+//   5. Interrupted-job marking: a job dir with no job.json lists
+//      as interrupted; killing the server (and
 //      the in-process run with it, as a reboot would) mid-Kookabus-run
 //      leaves the job interrupted after restart, re-runnable from its
 //      inputs. The list is scoped to this home: a retained entry
@@ -28,8 +28,9 @@
 //      interrupted (in-process runs have no pid and no subprocess
 //      to kill — the status verdict is the proof) and the job is
 //      interrupted.
-//   7. Rerun: POST /api/jobs/:id/rerun on a v1 job passes the CLI's
-//      rerun_unavailable error through faithfully, and on the v2
+//   7. Rerun: POST /api/jobs/:id/rerun on a dir without job.json
+//      passes the CLI's job_invalid error through faithfully (API
+//      + CLI agree), and on the v2
 //      parity job it reproduces the job (same DXF geometry after
 //      the rerun as before).
 //   8. V3.2 toolpaths: POST /api/jobs/:id/toolpaths on the API job
@@ -63,7 +64,6 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import {
   copyFileSync,
-  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -84,7 +84,6 @@ const REPO = join(import.meta.dir, "..");
 const WORKSPACE = join(REPO, "..");
 const STEP = join(REPO, "test", "real_container.step");
 const KOOKABUS_STEP = join(REPO, "test", "external", "kookabus-03-enclosure.step");
-const V1_FIXTURE = join(REPO, "test", "real_container_out");
 const PORT = 31171;
 const BASE = `http://127.0.0.1:${PORT}`;
 const TIMEOUT = 600_000;
@@ -663,21 +662,28 @@ describe("verify_v25 — server API + CLI parity", () => {
   );
 
   test(
-    "12. rerun of a v1 job passes rerun_unavailable through (API + CLI agree)",
+    "12. rerun of a dir without job.json passes job_invalid through (API + CLI agree)",
     async () => {
-      const v1Copy = join(HOME, "jobs", "20200102-000000-v1-container");
-      rmSync(v1Copy, { recursive: true, force: true });
-      cpSync(V1_FIXTURE, v1Copy, { recursive: true });
-      const { status, body: rerunV1 } = await postJson(
-        "/api/jobs/20200102-000000-v1-container/rerun",
+      // A manifest.json-only dir: the old v1 job file, proving the
+      // cutover — the manifest is never read, and the dir is not
+      // a job (T4, V4.14).
+      const nonjobCopy = join(HOME, "jobs", "20200102-000000-nonjob");
+      rmSync(nonjobCopy, { recursive: true, force: true });
+      mkdirSync(nonjobCopy, { recursive: true });
+      writeFileSync(
+        join(nonjobCopy, "manifest.json"),
+        JSON.stringify({ job_version: 1, source_step: "real_container.step" }, null, 2),
+      );
+      const { status, body: rerunNj } = await postJson(
+        "/api/jobs/20200102-000000-nonjob/rerun",
         {},
       );
       expect(status).toBe(400);
-      expect(rerunV1.error).toBe("rerun_unavailable");
-      const r = runBun(["camwise.ts", "rerun", v1Copy, "--json"]);
+      expect(rerunNj.error).toBe("job_invalid");
+      const r = runBun(["camwise.ts", "rerun", nonjobCopy, "--json"]);
       const cliRerun = r.out.trim() ? JSON.parse(r.out) : {};
-      expect(cliRerun.error).toBe("rerun_unavailable");
-      expect(rerunV1.error).toBe(cliRerun.error);
+      expect(cliRerun.error).toBe("job_invalid");
+      expect(rerunNj.error).toBe(cliRerun.error);
     },
     TIMEOUT,
   );

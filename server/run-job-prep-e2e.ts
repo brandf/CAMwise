@@ -12,7 +12,7 @@
  * The shipped server, the harness and the E2E assertions are all
  * unchanged; only this driver and the proxy are test-only.
  *
- * Flow: scratch MLDXF_HOME -> `mldxf init` (default tools inventory:
+ * Flow: scratch MLDXF_HOME -> `camwise init` (default tools inventory:
  * EM3.17/D2.25/EM6.35 owned, EM4.76 not — exactly the mix the E2E
  * asserts) -> real server -> proxy -> headless Chromium via CDP ->
  * load the harness -> wait for `JOBPREP DONE:` in the title -> print
@@ -68,13 +68,13 @@ async function main() {
   // ---- scratch home ------------------------------------------------
   await $`rm -rf ${HOME}`.quiet();
   log("init scratch home", HOME);
-  const init = await $`./.venv/bin/python mldxf.py init`
+  const init = await $`bun camwise.ts init`
     .cwd(REPO)
     .env({ ...process.env, MLDXF_HOME: HOME })
     .quiet()
     .nothrow();
   if (init.exitCode !== 0) {
-    throw new Error(`mldxf init failed:\n${init.stdout}\n${init.stderr}`);
+    throw new Error(`camwise init failed:\n${init.stdout}\n${init.stderr}`);
   }
 
   // ---- real server (untouched) --------------------------------------

@@ -1,8 +1,8 @@
-# Parity harness (V4_SCOPE.md §12)
+# Parity harness (V4_SCOPE.md §12) — CLOSED at the V4.14 cutover
 
-`run_parity.py` compares two job dirs — reference (Python build) vs
-candidate (a second run today, the TS build at V4.14) — and reports
-one verdict per output under the §12.1 tolerances:
+The parity proof compared two job dirs — reference (Python build) vs
+candidate (the TS build) — and reported one verdict per output under
+the §12.1 tolerances:
 
 | Output | Rule |
 |---|---|
@@ -20,29 +20,13 @@ one verdict per output under the §12.1 tolerances:
 Also enforced: `manifest.json` is a byte-identical copy of
 `job.json` in each dir (V3.2), and the file inventory matches.
 
-Usage (under the repo venv python — the DXF probe needs ezdxf):
-
-```
-python docs-v4/parity/run_parity.py --reference <job-A> --candidate <job-B> [--scope full|plan] [--json-out report.json]
-```
-
-Exit code = number of failed checks. The V4.1 zero-diff proof
+The runners (`run_parity.py`, `run-classify-parity.ts`,
+`run-cli-parity.ts`, `run-multipart-parity.ts`,
+`run-stages-parity.ts`) were deleted at the V4.14 cutover: they
+ran the Python build live, and Python is gone. What remains is
+the proof itself — the checked-in references under `classify-ref/`
+and `multipart-ref/` (regenerated with Python B24 for the cutover)
+and the lib tests that compare against them (`lib/pipeline/*.test.ts`,
+`scripts/validation-section-4.test.ts`). The V4.1 zero-diff proof
 (`docs-v4/bench/runs/zerodiff-parity.json`) is two identical Python
-runs of the container job diffed to zero through this runner.
-
-## Scopes
-
-`--scope full` (default): both dirs ran the whole pipeline; every
-output is compared.
-
-`--scope plan`: the candidate ran `plan` only (the API plan in the
-serve round-trip) while the reference went further. Only plan-stage
-outputs are compared. Later-stage sections are skipped with the
-reason recorded, not failed: the toolpaths / sim / guides sections
-and files, the root merged DXF (guides appends the `GUIDE_CLAMP`
-layer and re-saves it with fresh timestamps/handles/GUIDs — proven
-by diffing the two DXFs, which differ in exactly that layer and
-the header dates), the cumulative root `report.md`, and
-`job_version` / `outputs` / `machine_profile.post_processor`
-(written or bumped by later stages). The per-part DXFs — which
-guides does not touch — are still compared by signature.
+runs of the container job diffed to zero through the old runner.

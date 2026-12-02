@@ -13,7 +13,7 @@ import type { ZZero } from "./config.ts";
 //     posts both render in this frame.
 //
 // The setting lives on the job (`job.z_zero`, "top" | "bottom",
-// recorded by `mldxf plan` from the --config file, else the home
+// recorded by `camwise plan` from the --config file, else the home
 // preferences.json, else "top"). A job without the field predates
 // the setting and reads as "top" — which is also what the posts
 // have always emitted, so old jobs re-post byte-identical.

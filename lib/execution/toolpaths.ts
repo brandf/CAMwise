@@ -8,7 +8,7 @@
 // It NEVER touches Python internals, the classifier, the planner, or
 // the layout code. It prints exactly one JSON object on stdout
 // (progress on stderr) and does NOT write job.json: the Python CLI
-// (`mldxf toolpaths`) merges the printed `toolpaths` section into
+// (`camwise toolpaths`) merges the printed `toolpaths` section into
 // job.json and bumps job_version to 3.
 //
 //   bun ts/toolpaths.ts <job-dir> [--json]
@@ -1906,12 +1906,9 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
   try {
     const jobText = (() => {
       try { return readFileSync(join(jobDir, "job.json"), "utf-8"); }
-      catch { fail("job_invalid", `no job.json in ${jobDir} — not a v2 job dir`); }
+      catch { fail("job_invalid", `no job.json in ${jobDir} — not a job dir`); }
     })();
     const job = JSON.parse(jobText as string) as Record<string, unknown>;
-    if (num(job.job_version, "job_version") < 2) {
-      fail("toolpaths_unavailable", `${jobDir} is a v1 job — toolpaths need the V2.2 job model (job.json). Re-run \`mldxf plan\` on the source STEP instead`);
-    }
     const layers = job.layers as JobLayer[];
     // Multi-part jobs carry a parts list; single-part jobs (e.g. the
     // machined plate) have parts: null and a top-level z_top, and

@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
 // execution/sim_seek_cli.ts — re-homed from ts/sim_seek_cli.ts in V4.10, no logic change.
-// V3.5 headless seek — `mldxf sim --seek <job-dir> --move N | --time T`
+// V3.5 headless seek — `camwise sim --seek <job-dir> --move N | --time T`
 // (no browser). Loads the job's delta log (sim/delta.bin, built by
-// `mldxf sim --verify`) when it is present and fresh for the current
+// `camwise sim --verify`) when it is present and fresh for the current
 // toolpaths, otherwise rebuilds the seek data in memory from the
 // toolpaths (same build, same bytes — the log is a rebuildable
 // cache, never source of truth). Seeks the stock to the requested
@@ -11,7 +11,7 @@
 // Output: exactly one JSON object on stdout (progress on stderr),
 // exit 0 on a seek, 1 on a named load error, 2 on an internal
 // error. Read-only: it never writes job.json (a rebuild in memory
-// does not publish a delta log — `mldxf sim --verify` does that).
+// does not publish a delta log — `camwise sim --verify` does that).
 import { loadJobGeometry } from "./geometry.ts";
 import { throwIfCancelled } from "../model/index.ts";
 import { prepareSim } from "./sim.ts";
@@ -70,7 +70,7 @@ export async function simSeekEnvelope(jobDir: string, move: number | null, timeS
     const job = loaded.job;
     const tp = job.toolpaths as { stats?: { moves?: unknown } } | undefined;
     if (!tp || typeof tp !== "object") {
-      fail("toolpaths_unavailable", `${jobDir} has no toolpaths — the sim simulates the toolpaths. Run \`mldxf toolpaths\` first`);
+      fail("toolpaths_unavailable", `${jobDir} has no toolpaths — the sim simulates the toolpaths. Run \`camwise toolpaths\` first`);
     }
     const prep: PreparedSim = prepareSim(job, loaded.bounds);
     const state = createSeekState();

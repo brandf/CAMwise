@@ -5,15 +5,11 @@
 // single-part flat rendering is tested end to end on the
 // machined STEP: the published job.json must be FLAT — no
 // `parts` key, top-level z_top/stock/holes/pocket_count —
-// with job_version 2, matching the Python single-solid
-// shape (ground truth: the CLI parity harness, which
-// compares the same run against mldxf.py on all five
-// fixtures). The z-zero precedence is tested the same way:
-// a --config file beats the home preferences, which beat
+// with job_version 2. The z-zero precedence is tested the same
+// way: a --config file beats the home preferences, which beat
 // the "top" default.
 
 import { describe, expect, test } from "bun:test";
-import { execFileSync } from "node:child_process";
 import {
   copyFileSync,
   existsSync,
@@ -29,7 +25,6 @@ import { initHome } from "../model/config-validate.ts";
 import { CLI_COMMANDS, findCommand, main } from "./cli.ts";
 
 const REPO_ROOT = join(import.meta.dir, "..", "..");
-const VENV_PY = join(REPO_ROOT, ".venv", "bin", "python");
 
 /** Run main(argv) with console output captured; returns the
  * exit code plus the captured text. (Bun's console.log does
@@ -304,20 +299,6 @@ describe("single-part flat rendering + z-zero precedence (end to end)", () => {
       const snap = job["config_snapshot"] as Record<string, unknown>;
       expect(snap["z_zero"]).toBe("top");
       expect(snap["z_zero_source"]).toBe("config file");
-      // And the Python CLI agrees on the same inputs.
-      const pyOut = join(mkdtempSync(join(tmpdir(), "camwise-cli-test-pyzz-")), "machined");
-      execFileSync(VENV_PY, ["mldxf.py", "--json", "--config", cfg, "plan", "test/machined.step", "--out", pyOut], {
-        env: { ...process.env, MLDXF_HOME: home },
-        cwd: REPO_ROOT,
-        stdio: "pipe",
-      });
-      const pyJob = JSON.parse(readFileSync(join(pyOut, "job.json"), "utf-8")) as Record<
-        string,
-        unknown
-      >;
-      const pySnap = pyJob["config_snapshot"] as Record<string, unknown>;
-      expect(pySnap["z_zero"]).toBe("top");
-      expect(pySnap["z_zero_source"]).toBe("config file");
     } finally {
       if (prevHome === undefined) delete process.env["MLDXF_HOME"];
       else process.env["MLDXF_HOME"] = prevHome;

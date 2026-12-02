@@ -7,7 +7,7 @@
 // job's root DXF (layer outlines). It NEVER touches Python
 // internals, the classifier, or the planner. It prints exactly
 // one JSON object on stdout (progress on stderr) and writes
-// nothing: the Python CLI (`mldxf geometry`) is the shell over
+// nothing: the Python CLI (`camwise geometry`) is the shell over
 // it, and the API reaches it 1:1 as GET /api/jobs/:id/geometry.
 //
 //   bun ts/geometry.ts <job-dir> [--json]
@@ -39,8 +39,7 @@
 // this module never runs the CLI.
 //
 // Named errors mirror the generator's: job_not_found (no job dir
-// / no job.json), geometry_unavailable (a v1 job — geometry needs
-// the V2.2 job model), dxf_not_found / dxf_ambiguous (the root-DXF
+// / no job.json), dxf_not_found / dxf_ambiguous (the root-DXF
 // discovery rule is the generator's: prefer <job-dir>.dxf, else
 // the single .dxf), layer_missing_in_dxf (a job layer with no
 // entities in the DXF — a real defect, never an empty plane).
@@ -126,13 +125,9 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
   const jobText = (() => {
     try { return readFileSync(join(jobDir, "job.json"), "utf-8"); }
     catch {
-      // A v1 job (manifest.json only) is a named refusal, not a
-      // missing job — geometry needs the V2.2 job model, exactly
-      // as toolpaths does (toolpaths_unavailable there).
-      if (existsSync(join(jobDir, "manifest.json"))) {
-        fail("geometry_unavailable", `${jobDir} is a v1 job — layer geometry needs the V2.2 job model (job.json). Re-run \`mldxf plan\` on the source STEP instead`);
-      }
-      fail("job_not_found", `no job.json in ${jobDir} — not a v2 job dir`);
+      // A dir without job.json is not a job dir at all since
+      // the V4.14 cutover (no v1 fallback).
+      fail("job_not_found", `no job.json in ${jobDir} — not a job dir`);
     }
   })();
   let job: Record<string, unknown>;
@@ -140,9 +135,6 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
     job = JSON.parse(jobText) as Record<string, unknown>;
   } catch {
     fail("job_invalid", `${jobDir}/job.json is not valid JSON`);
-  }
-  if (num(job.job_version, "job_version") < 2) {
-    fail("geometry_unavailable", `${jobDir} is a v1 job — layer geometry needs the V2.2 job model (job.json). Re-run \`mldxf plan\` on the source STEP instead`);
   }
   const layers = job.layers as Record<string, unknown>[];
   if (!Array.isArray(layers)) fail("job_invalid", "job.json: layers is not an array");

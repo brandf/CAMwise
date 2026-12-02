@@ -1,36 +1,37 @@
-# mldxf-server (V2.5)
+# mldxf-server (V4)
 
-Bun local server + JSON API — a thin shell over the `mldxf` CLI
-(V2_SCOPE.md §5). Dependency-free: Bun's built-in server only, no
-npm packages.
+Bun local server + JSON API — the web UI over the `camwise`
+library. Dependency-free: Bun's built-in server only, no
+npm packages. The service name on the wire stays `mldxf-server`
+(the health endpoint and the CLI's serve check key on it).
 
 ## Run it
 
 ```sh
-mldxf serve            # port 3000; opens the browser (best-effort)
-mldxf serve --port 8080
-start.bat              # Windows double-click launcher (same thing)
+bun camwise.ts serve            # port 3000; opens the browser (best-effort)
+bun camwise.ts serve --port 8080
+start.bat                       # Windows double-click launcher (same thing)
 bun run server.ts --port 3000   # directly, from this dir
 ```
 
-Localhost only (`127.0.0.1`), single user, no auth in V2.
+Localhost only (`127.0.0.1`), single user, no auth.
 
 ## API (every endpoint maps 1:1 to a CLI command)
 
 | Endpoint | CLI equivalent |
 |---|---|
 | `GET /api/health` | — (server status: service, CLI version, home, jobs root) |
-| `POST /api/jobs` (multipart STEP in the `step` field, or JSON `{step_path, ...}`) | `mldxf plan` — returns `202 {job_id, job_dir, status: "running"}` immediately; the run proceeds in the background |
+| `POST /api/jobs` (multipart STEP in the `step` field, or JSON `{step_path, ...}`) | `camwise plan` — returns `202 {job_id, job_dir, status: "running"}` immediately; the run proceeds in the background |
 | `GET /api/jobs` | list of job dirs (id, created, status, plan summary) |
-| `GET /api/jobs/:id` | `mldxf job --json` + server status |
-| `GET /api/jobs/:id/status` | run status + streamed stderr progress lines so far |
-| `GET /api/jobs/:id/events` | SSE stream of the CLI's stderr progress lines (a `status` event on connect, then replayed buffer, then live; `event: done` on finish) |
-| `POST /api/jobs/:id/rerun` | `mldxf rerun --json` (faithful passthrough — a v1 job answers `rerun_unavailable`) |
-| `POST /api/jobs/:id/cancel` | kills the CLI subprocess (whole process group on POSIX) and marks the job interrupted |
+| `GET /api/jobs/:id` | `camwise job --json` + server status |
+| `GET /api/jobs/:id/status` | run status + streamed progress lines so far |
+| `GET /api/jobs/:id/events` | SSE stream of the run's progress lines (a `status` event on connect, then replayed buffer, then live; `event: done` on finish) |
+| `POST /api/jobs/:id/rerun` | `camwise rerun --json` (faithful passthrough — a dir without `job.json` answers `job_invalid`) |
+| `POST /api/jobs/:id/cancel` | aborts the in-process run and marks the job interrupted |
 | `GET /api/jobs/:id/download/:file` | serves exactly the job's outputs — DXF, `manifest.txt`, `report.md`, `manifest.json`, or `zip` (whole job dir as a stored-entries zip, written in-process — no `zip` binary assumed) |
-| `GET /api/tools`, `PUT /api/tools` | `mldxf tools list` / library edit |
-| `GET /api/clamps`, `PUT /api/clamps` | `mldxf clamps list` / library edit |
-| `GET /api/machine`, `PUT /api/machine` | `mldxf machine show` / profile edit |
+| `GET /api/tools`, `PUT /api/tools` | `camwise tools list` / library edit |
+| `GET /api/clamps`, `PUT /api/clamps` | `camwise clamps list` / library edit |
+| `GET /api/machine`, `PUT /api/machine` | `camwise machine show` / profile edit |
 | `GET /api/preferences`, `PUT /api/preferences` | preferences edit (see the gap note below) |
 
 Plan options on `POST /api/jobs` (form fields or JSON keys):
@@ -39,15 +40,19 @@ Plan options on `POST /api/jobs` (form fields or JSON keys):
 
 ## How it works
 
-- The server spawns `mldxf` with argv arrays (never a shell
-  string), reads its stdout JSON, returns it. It holds no pipeline
-  state and computes nothing about a job: list summaries are fields
-  read off the CLI's own `mldxf job --json` output.
+- The server calls the CLI commands **in-process** (the same
+  library functions the `camwise` CLI calls — same function, two
+  shells). It spawns nothing: runs are library calls on the
+  server's own event loop, and in-process runs have no pid and no
+  subprocess to kill. It holds no pipeline state and computes
+  nothing about a job: list summaries are fields read off the
+  job's own `job.json`.
 - Jobs live under `<MLDXF_HOME>/jobs/`, one dir per job id
   (`YYYYMMDD-HHMMSS-<slug>`, same format as the CLI). On startup
-  the server re-scans: a dir with `job.json` or `manifest.json` is
-  complete; a dir with NEITHER is interrupted. The server never
-  writes into a job dir except by invoking the CLI.
+  the server re-scans: a dir with `job.json` is complete; a dir
+  with NEITHER is interrupted. A dir with only `manifest.json`
+  is not a job at all. The server never writes into a job dir
+  except through the library.
 - An interrupted job is re-runnable from its inputs: the server
   retains each uploaded STEP under the OS temp dir
   (`$TMPDIR/mldxf-server/uploads/<job-id>/<original-filename>`,
@@ -59,50 +64,51 @@ Plan options on `POST /api/jobs` (form fields or JSON keys):
   parity test caught exactly this). `POST
   /api/jobs/:id/rerun` on an interrupted job with retained inputs
   re-plans from those inputs into a NEW job dir (new id); on any
-  other job it passes `mldxf rerun` through verbatim.
-  A run killed before the CLI even creates its outdir (still in
-  the solid-count probe) leaves no dir at all — the startup scan
-  merges such runs in from the retained-inputs index as
+  other job it passes `camwise rerun` through verbatim.
+  A run killed before the library even creates its outdir (still
+  in the solid-count probe) leaves no dir at all — the startup
+  scan merges such runs in from the retained-inputs index as
   interrupted, so they still list and are still re-runnable.
 - Library edits are validate-then-save: the candidate is written
-  to a temp home, validated by the real CLI (`mldxf <lib> validate
-  --json` with `MLDXF_HOME` pointed at the temp home), and only
-  then moved into place (temp sibling + rename), bumping the
-  file's `version` integer (current + 1, whatever the client
-  submitted). An invalid save is refused with the CLI's named
-  error and the file on disk is unchanged.
+  to a temp home, validated by the library's own validator
+  (called in-process with `MLDXF_HOME` pointed at the temp
+  home), and only then moved into place (temp sibling + rename),
+  bumping the file's `version` integer (current + 1, whatever
+  the client submitted). An invalid save is refused with the
+  library's named error and the file on disk is unchanged.
 - Runs are async with no timeout shorter than the run
-  (`idleTimeout: 0` + SSE heartbeats). Cancel kills the CLI's
-  process group on POSIX (spawned under `setsid`, so the v1
-  pipeline child dies too) and `taskkill /PID /T /F` on Windows.
+  (`idleTimeout: 0` + SSE heartbeats). Cancel aborts the
+  in-process run (the status verdict is the proof — there is no
+  subprocess to kill) and marks the job interrupted.
 
 ## Known gaps (filed, not worked around)
 
 - **Rerun is a synchronous passthrough.** `POST
-  /api/jobs/:id/rerun` waits for `mldxf rerun` to finish and then
+  /api/jobs/:id/rerun` waits for `camwise rerun` to finish and then
   returns its JSON, so a long rerun holds the HTTP request open
   for the run's duration (the server itself imposes no timeout).
   New job creation is async (`202` + progress stream) because a
   run starts from an upload; rerun replays a finished job in
-  place and returns its result directly. If the UI (V2.7/V2.8)
-  wants a polled rerun, that is a small follow-up: run the same
-  `mldxf rerun` in the background run registry and return `202`.
-- **No `mldxf preferences` subcommand exists in the V2.1 CLI**,
-  so `GET/PUT /api/preferences` validate through the CLI's own
-  validator module (`mldxf_config.load_preferences`, run as a
-  subprocess against the temp home) instead of a CLI subcommand.
-  Preferences also has no `version` key in its model (adding one
-  would fail validation as an unknown key), so a preferences save
-  bumps no version. A `mldxf preferences show|validate`
-  subcommand is CLI work, not server work.
+  place and returns its result directly. If the UI wants a polled
+  rerun, that is a small follow-up: run the same `camwise rerun`
+  in the background run registry and return `202`.
+- **No `camwise preferences` subcommand exists in the CLI**,
+  so `GET/PUT /api/preferences` validate through the library's
+  own validator module (called in-process against the temp home)
+  instead of a CLI subcommand. Preferences also has no `version`
+  key in its model (adding one would fail validation as an unknown
+  key), so a preferences save bumps no version. A `camwise
+  preferences show|validate` subcommand is CLI work, not server
+  work.
 
 ## Verification
 
-`python3 server/verify_v25.py` — starts the server on a test port
-against a throwaway `MLDXF_HOME`, checks library CRUD + invalid
-refusal, API/CLI parity on the real container STEP (manifest
+`bun test scripts/verify-v25.test.ts` — starts the server on a test
+port against a throwaway `MLDXF_HOME`, checks library CRUD +
+invalid refusal, API/CLI parity on the real container STEP (job
 compare + DXF canonical entity+layer signature), interrupted-job
-marking across a restart, cancel of a Kookabus run (subprocess
-dead, job interrupted), rerun passthrough on a v1 job, and
-downloads (including zip validity). See `server/verify_v25.log`
-for the last run's output.
+marking across a restart, cancel of a Kookabus run (job
+interrupted, no orphan), rerun passthrough on a dir without
+`job.json`, and downloads (including zip validity). The v28
+harness (`bun test scripts/verify-v28.test.ts`) covers the Jobs
+tab + toolpaths + gcode + geometry + posts the same way.

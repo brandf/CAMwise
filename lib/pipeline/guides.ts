@@ -1119,7 +1119,7 @@ export function computeGuides(job: Job, dxfText: string, machine: Machine, clamp
   if (tClamps.length === 0) {
     throw new CamwiseError(
       "guides_no_clamps",
-      "no T-track clamp with count > 0 is in the clamp inventory (clamps.json) — guides have nothing to place. Record the T-track clamps you own (or run 'mldxf clamps list' to see what is recorded)",
+      "no T-track clamp with count > 0 is in the clamp inventory (clamps.json) — guides have nothing to place. Record the T-track clamps you own (or run 'camwise clamps list' to see what is recorded)",
     );
   }
   const clamp = tClamps[0]!;

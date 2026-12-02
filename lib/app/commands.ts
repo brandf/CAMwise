@@ -323,47 +323,28 @@ function requireJobDir(jobDir: string): void {
   }
 }
 
-/** Read a job dir's model: job.json (v2) when present, else
- * manifest.json (v1) — mldxf.py _load_job_file. */
+/** Read a job dir's model: job.json (the V2.2 model). A dir
+ * without job.json is not a job dir — v1 jobs (manifest.json
+ * only) are not read: the V4.14 cutover deleted the v1 compat
+ * paths, so there is nothing to fall back to. */
 export function loadJobFile(jobDir: string): { job: Obj; filename: string } {
-  for (const filename of ["job.json", "manifest.json"]) {
-    const path = join(jobDir, filename);
-    if (existsSync(path)) {
-      try {
-        return { job: JSON.parse(readFileSync(path, "utf-8")) as Obj, filename };
-      } catch (e) {
-        throw new CamwiseError(
-          "job_invalid",
-          `${path} is not valid JSON: ${e instanceof Error ? e.message : String(e)}`,
-          1,
-        );
-      }
+  const path = join(jobDir, "job.json");
+  if (existsSync(path)) {
+    try {
+      return { job: JSON.parse(readFileSync(path, "utf-8")) as Obj, filename: "job.json" };
+    } catch (e) {
+      throw new CamwiseError(
+        "job_invalid",
+        `${path} is not valid JSON: ${e instanceof Error ? e.message : String(e)}`,
+        1,
+      );
     }
   }
   throw new CamwiseError(
     "job_invalid",
-    `no manifest.json (v1) or job.json (v2) in ${jobDir} — not a job dir`,
+    `no job.json in ${jobDir} — not a job dir`,
     1,
   );
-}
-
-/** The v1 refusal (mldxf.py cmd_guides / cmd_toolpaths /
- * cmd_gcode / cmd_sim): the post-steps need the V2.2 job
- * model. */
-function requireJobV2(
-  job: Obj,
-  filename: string,
-  jobDir: string,
-  errorName: string,
-  what: string,
-): void {
-  if (filename !== "job.json" || (typeof job["job_version"] === "number" ? job["job_version"] : 1) < 2) {
-    throw new CamwiseError(
-      errorName as CamwiseError["errorName"],
-      `${jobDir} is a v1 job (manifest.json only) — ${what} need the V2.2 job model (job.json with layout + tool plan + material). v1 jobs are read-only; re-run \`camwise plan\` on the source STEP instead`,
-      1,
-    );
-  }
 }
 
 // ---------------------------------------------------------------- delegated runners
@@ -571,7 +552,10 @@ export async function cmdJob(ctx: CmdCtx, args: Record<string, unknown>): Promis
   const { job: manifest, filename } = loadJobFile(jobDir);
   const job: Obj = { ...manifest };
   job["job_dir"] = resolve(jobDir);
-  job["job_version"] = typeof manifest["job_version"] === "number" ? manifest["job_version"] : 1;
+  // job.json implies the V2.2 model; a missing version field
+  // reads as 2 (the base model), never 1 — v1 jobs are not
+  // loadable at all since the V4.14 cutover.
+  job["job_version"] = typeof manifest["job_version"] === "number" ? manifest["job_version"] : 2;
   job["manifest_file"] = filename;
   return { payload: { job }, human: formatJobHuman(manifest, jobDir) };
 }
@@ -581,19 +565,12 @@ export async function cmdJob(ctx: CmdCtx, args: Record<string, unknown>): Promis
 export async function cmdRerun(ctx: CmdCtx, args: Record<string, unknown>): Promise<HandlerResult> {
   const jobDir = asStr(args["job_dir"], "job_dir");
   requireJobDir(jobDir);
-  const { job: manifest, filename } = loadJobFile(jobDir);
-  if (filename !== "job.json" || (typeof manifest["job_version"] === "number" ? manifest["job_version"] : 1) < 2) {
-    throw new CamwiseError(
-      "rerun_unavailable",
-      `${jobDir} is a v1 job (manifest.json only) — rerun needs the V2.2 job model (job.json with embedded inputs + config snapshot). v1 jobs are read-only; re-run \`camwise plan\` on the source STEP instead`,
-      1,
-    );
-  }
+  const { job: manifest } = loadJobFile(jobDir);
   const snapshot = manifest["config_snapshot"];
   if (!isObj(snapshot) || !isObj(snapshot["cli_flags"])) {
     throw new CamwiseError(
       "job_invalid",
-      `${jobDir} is a v2 job but its job.json has no usable config snapshot — rerun cannot reproduce it`,
+      `${jobDir} job.json has no usable config snapshot — rerun cannot reproduce it`,
       1,
     );
   }
@@ -690,7 +667,7 @@ export async function cmdRerun(ctx: CmdCtx, args: Record<string, unknown>): Prom
     const n = countSolids(kernel, stepSource);
     pathKind = n === 1 ? "single" : "multi";
   }
-  const script = pathKind === "single" ? "step_to_vcarve.py" : "multi_part.py";
+  const script = pathKind === "single" ? "lib/pipeline/classify.ts" : "lib/pipeline/multipart.ts";
   progress(`rerun ${jobDir} — ${pathKind}-part path (${script})`);
   const partsSource = existsSync(join(jobDir, "inputs", "parts.json"))
     ? join(jobDir, "inputs", "parts.json")
@@ -823,12 +800,11 @@ export async function cmdRerun(ctx: CmdCtx, args: Record<string, unknown>): Prom
 export async function cmdGuides(ctx: CmdCtx, args: Record<string, unknown>): Promise<HandlerResult> {
   const jobDir = asStr(args["job_dir"], "job_dir");
   requireJobDir(jobDir);
-  const { job: manifest, filename } = loadJobFile(jobDir);
-  requireJobV2(manifest, filename, jobDir, "guides_unavailable", "guides");
+  const { job: manifest } = loadJobFile(jobDir);
   const machine = loadMachine(ctx.home);
   const clamps = loadClamps(ctx.home);
-  // Fast, named refusal before spawning: placeholder slots
-  // and unmountable clamps fail here; the guides subprocess
+  // Fast, named refusal before running: placeholder slots
+  // and unmountable clamps fail here; the guides engine
   // re-checks the same conditions on the inputs it is handed,
   // so a replay with recorded inputs gets the same refusal.
   try {
@@ -876,8 +852,7 @@ export async function cmdToolpaths(
 ): Promise<HandlerResult> {
   const jobDir = asStr(args["job_dir"], "job_dir");
   requireJobDir(jobDir);
-  const { job: manifest, filename } = loadJobFile(jobDir);
-  requireJobV2(manifest, filename, jobDir, "toolpaths_unavailable", "toolpaths");
+  loadJobFile(jobDir);
   const body = toolpathsEnvelope(jobDir, ctx.signal);
   throwIfNotOk(body);
   const { job } = loadJobFile(jobDir);
@@ -1060,8 +1035,7 @@ async function cmdGcodeVerify(
 export async function cmdGcode(ctx: CmdCtx, args: Record<string, unknown>): Promise<HandlerResult> {
   const jobDir = asStr(args["job_dir"], "job_dir");
   requireJobDir(jobDir);
-  const { job: manifest, filename } = loadJobFile(jobDir);
-  requireJobV2(manifest, filename, jobDir, "toolpaths_unavailable", "G-code export");
+  const { job: manifest } = loadJobFile(jobDir);
   if (!manifest["toolpaths"]) {
     throw new CamwiseError(
       "toolpaths_unavailable",
@@ -1167,8 +1141,7 @@ export async function cmdSim(ctx: CmdCtx, args: Record<string, unknown>): Promis
   }
   const jobDir = asStr(args["job_dir"], "job_dir");
   requireJobDir(jobDir);
-  const { job: manifest, filename } = loadJobFile(jobDir);
-  requireJobV2(manifest, filename, jobDir, "toolpaths_unavailable", "sim verification");
+  const { job: manifest } = loadJobFile(jobDir);
   if (!manifest["toolpaths"]) {
     throw new CamwiseError(
       "toolpaths_unavailable",
@@ -1247,7 +1220,7 @@ export async function cmdMachine(ctx: CmdCtx, args: Record<string, unknown>): Pr
       // interpolation of the JSON number drops.
       `bed: ${pyRaw(bed["width_mm"])} x ${pyRaw(bed["depth_mm"])} mm`,
       `controller: ${data["controller"]} (informational in V2)`,
-      `post processor: ${data["post_processor"] ?? "not set (mldxf gcode defaults to masso-mm)"}`,
+      `post processor: ${data["post_processor"] ?? "not set (camwise gcode defaults to masso-mm)"}`,
       `T-track: ${slots.length} slot(s), width ${pyRaw(tTrack["slot_width_mm"])} mm` +
         (tTrack["placeholder"] ? " — PLACEHOLDER, measure your bed before V2.9 guides" : ""),
       `version: ${data["version"]}`,

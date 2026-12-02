@@ -1,16 +1,15 @@
 // app/view_build.ts — the 3D view bundle build, in-process (V4.10 slice E).
 //
-// Bundles the 3D view entry (ts/view3d/entry.ts, three.js included)
+// Bundles the 3D view entry (lib/view/entry.ts, three.js included)
 // into server/public/vendor/view3d.js. The bundle is a BUILD
 // ARTIFACT, not checked in (see .gitignore).
 //
 // This used to run as a spawned script (ts/view3d/build.ts,
 // invoked by the server at startup and by the CLI's build-view3d
 // / serve). The spawn is gone: the server and the CLI call
-// ensureView3dBundle() in-process, and ts/view3d/build.ts is a
-// thin wrapper around it for `bun ts/view3d/build.ts` invocations
-// (docs reference it). A failed build never blocks the server;
-// the view falls back to the toolpath list.
+// ensureView3dBundle() in-process, and the build script was
+// deleted at the V4.14 cutover. A failed build never blocks the
+// server; the view falls back to the toolpath list.
 //
 // Home is app/, not view/: the build is an app-level operation
 // (the CLI and the server call it), and the import lint forbids
@@ -53,10 +52,11 @@ export interface EnsureView3dBundleOptions {
  * check) and three's package.json. A change to any of them must
  * rebuild the bundle.
  *
- * The ts/ files are thin shims that re-export lib/ modules,
- * and lib/execution/sim.ts imports the model barrel, which
- * re-exports the whole model dir — so the bundle's content
- * depends on those lib/ files too, not just the shims' mtimes.
+ * The entry imports the engine modules from the library
+ * directly (lib/view/entry.ts imports lib/execution/index.ts
+ * and lib/model/index.ts), and lib/execution/sim.ts imports
+ * the model barrel, which re-exports the whole model dir —
+ * so the bundle's content depends on those lib/ files too.
  * They are listed explicitly here: the slice C battery never
  * rebuilt the bundle after lib/model/progress.ts landed
  * (only the shims were watched), so the served bundle stayed
@@ -67,22 +67,18 @@ export interface EnsureView3dBundleOptions {
  * constructs its store lazily, and this list closes the
  * staleness gap that hid the break. */
 const INPUTS = [
-  "ts/view3d/entry.ts",
-  "ts/view3d/model.ts",
-  "ts/sim.ts",
-  "ts/tools.ts",
-  "ts/sim_seek.ts",
-  "ts/sim_gpu.ts",
-  "ts/clamp_check.ts",
+  "lib/view/entry.ts",
   "lib/execution/moves.ts",
   "lib/execution/sim.ts",
+  "lib/model/tools.ts",
   "lib/execution/sim_seek.ts",
   "lib/execution/sim_gpu.ts",
+  "lib/execution/sim_gpu_v2.ts",
+  "lib/execution/sim_grid.ts",
   "lib/execution/clamp_check.ts",
   "lib/model/index.ts",
   "lib/model/errors.ts",
   "lib/model/progress.ts",
-  "lib/model/tools.ts",
   "lib/model/config.ts",
   "lib/model/config-validate.ts",
   "lib/model/z_zero.ts",

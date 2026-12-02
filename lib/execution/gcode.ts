@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // execution/gcode.ts — re-homed from ts/gcode.ts in V4.10, no logic change.
 // This copy carries the B16 bottom-alignment rule (stockTopMm is the BOARD top, not the part top).
-// V3.6 G-code driver — `mldxf gcode <job-dir> [--post <post-id>]`
+// V3.6 G-code driver — `camwise gcode <job-dir> [--post <post-id>]`
 // (Bun; the Python CLI shells out to this and merges the entry
 // into job.json, the cmd_toolpaths / cmd_sim pattern).
 //
@@ -130,7 +130,7 @@ export function gcodeEnvelope(jobDir: string, postId: string, verifyMode: boolea
     }
     const tp = job!.toolpaths;
     if (!isObj(tp) || tp.version !== 1 || !Array.isArray(tp.operations)) {
-      fail("toolpaths_unavailable", `${jobDir} has no toolpaths — G-code posts the toolpaths. Run \`mldxf toolpaths\` first`);
+      fail("toolpaths_unavailable", `${jobDir} has no toolpaths — G-code posts the toolpaths. Run \`camwise toolpaths\` first`);
     }
     const plan = job!.tool_plan as { chosen?: unknown; plans?: { id?: unknown; tools?: unknown[] }[] } | undefined;
     const chosen = typeof plan?.chosen === "string" ? plan.chosen : null;
@@ -182,7 +182,7 @@ export function gcodeEnvelope(jobDir: string, postId: string, verifyMode: boolea
       if (!recorded || typeof recorded.file !== "string" || !recorded.file) {
         return {
           ok: false, error: "gcode_not_posted",
-          message: `no G-code entry for post ${post.id} in ${jobDir} — post it first (\`mldxf gcode --post ${post.id}\`)`,
+          message: `no G-code entry for post ${post.id} in ${jobDir} — post it first (\`camwise gcode --post ${post.id}\`)`,
           gcode: null,
         };
       }

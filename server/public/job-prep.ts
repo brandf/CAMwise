@@ -40,7 +40,7 @@
  *   GET  /api/jobs/:id/status polled fallback when the SSE stream
  *                             fails: { status, progress[], job,
  *                             error }.
- *   GET  /api/jobs/:id       the finished job (== `mldxf job
+ *   GET  /api/jobs/:id       the finished job (== `camwise job
  *                             --json`): plan, flags, post-processing
  *                             steps, workholding, outputs.
  *   POST /api/jobs/:id/cancel { } -> { status: "interrupted",
@@ -49,7 +49,7 @@
  *                             workholding recommendation (== `mldxf
  *                             guides --json`): clamps, alternatives,
  *                             force model. A refusal (placeholder
- *                             T-track, no clamps, v1 job) answers
+ *                             T-track, no clamps) answers
  *                             with the CLI's named error, which the
  *                             tab shows as its error, never as an
  *                             empty result.
@@ -58,16 +58,17 @@
  *                             SSE stream, outcome over the same
  *                             status endpoint); on completion the
  *                             job carries its `toolpaths` section
- *                             (== `mldxf toolpaths --json`). A v1
- *                             job is refused with
- *                             `toolpaths_unavailable`.
+ *                             (== `camwise toolpaths --json`). A dir
+ *                             without a readable job.json is refused
+ *                             with job_invalid.
  *   POST /api/jobs/:id/gcode { post? } -> 202, the run is async
  *                             like a toolpaths run; on completion
  *                             the job carries its `gcode` section
- *                             (== `mldxf gcode --json`), one entry
- *                             per post run. A v1 job, or a job with
- *                             no toolpaths yet, is refused with
- *                             `toolpaths_unavailable`. A round-trip
+ *                             (== `camwise gcode --json`), one entry
+ *                             per post run. A dir without a readable
+ *                             job.json is refused with job_invalid;
+ *                             a job with no toolpaths yet is refused
+ *                             with `toolpaths_unavailable`. A round-trip
  *                             mismatch fails the run with
  *                             `gcode_unverified` — the entry is
  *                             still recorded (verified: false) and
@@ -91,14 +92,14 @@
  *                             view's layer planes.
  *   GET  /public/vendor/view3d.js
  *                             the 3D view bundle (three.js vendored
- *                             locally, built by ts/view3d/build.ts;
+ *                             locally, built by lib/app/view_build.ts;
  *                             a build artifact, not checked in).
  *                             Loaded lazily, only for a v3 job.
  *
  * Display rules (from the scope, not invented here):
  *   - Plan tools: owned tools first, then not-owned, then tools
- *     whose owned status is unknown (a v1 job, or a job written
- *     before the inventory annotation existed, carries no `owned`
+ *     whose owned status is unknown (a job written
+ *     before the inventory annotation existed carries no `owned`
  *     field — show no owned info rather than guessing). Not-owned
  *     tools are marked explicitly "not in your inventory — check
  *     before you cut" (scope §4.4). Tool numbers are always shown,
@@ -107,16 +108,14 @@
  *     recommendation — clamp type, slot, position, reason — plus
  *     alternatives and the force-model note, exactly as job.json
  *     records them. A job without guides says "no guides yet"
- *     honestly and offers to run them (v2 jobs only; a v1 job is
- *     read-only and gets no button). A guides refusal is the
+ *     honestly and offers to run them. A guides refusal is the
  *     API's named error, shown as the tab's error — never a
  *     silent empty result, never an invented recommendation.
  *   - Toolpaths (V3.2): a v3 job shows the section's summary —
  *     operations and moves (rapid/feed/arc split), one row per
  *     operation (operation, layer, tool, pass, moves), and every
  *     skipped loop, never hidden. A v2 job says "no toolpaths yet"
- *     honestly and offers to generate them (v2 jobs only; a v1
- *     job is read-only and gets no button). A refusal is the
+ *     honestly and offers to generate them. A refusal is the
  *     API's named error, shown inline in the section.
  *   - G-code (V3.6): a v3 job shows one row per post run — the
  *     post, a download link, the verified stamp ("Verified —
@@ -125,12 +124,11 @@
  *     post selector and a Generate button (the selector defaults
  *     to the job's machine_profile.post_processor, else
  *     masso-mm). A job with no toolpaths yet says "Generate
- *     toolpaths first" and gets no button; a v1 job is read-only
- *     and gets no button. A refusal is the API's named error,
- *     shown inline in the section. The section always states the
- *     Z-zero convention (top of material) and the dry-run note —
- *     the file is never presented as ready to cut without a dry
- *     run first.
+ *     toolpaths first" and gets no button. A refusal is the API's
+ *     named error, shown inline in the section. The section always
+ *     states the Z-zero convention (top of material) and the dry-run
+ *     note — the file is never presented as ready to cut without a
+ *     dry run first.
  *   - 3D view (V3.3): a v3 job also mounts the one three.js 3D
  *     view above the operations table — toolpaths as 3D paths
  *     (rapids faint, feed solid, arcs true, colour by
@@ -153,11 +151,11 @@
  *     structured `post_process` list, then the POST-PROCESS flag
  *     lines. That is formatting of CLI output, not pipeline logic.
  *   - No rerun button lives here: rerun belongs to the Jobs tab
- *     (V2.8). A v1 job is read-only — the tab says so and offers
- *     no rerun, because `POST .../rerun` on a v1 job answers
- *     `rerun_unavailable`.
+ *     (V2.8). A job without a config snapshot offers no rerun —
+ *     `POST .../rerun` answers job_invalid for a dir without
+ *     job.json.
  *   - Times are the CLI's own numbers: total_seconds / 60, one
- *     decimal — the same formatting as `mldxf plan_summary`.
+ *     decimal — the same formatting as the library's `planSummary`.
  */
 
 import type {
@@ -196,7 +194,7 @@ interface PlanOptions {
 
 /** One tool in a plan as the wire carries it: the lib PlanTool
  * plus the inventory annotation the API adds (`owned` — absent
- * on v1 / pre-inventory jobs). */
+ * on pre-inventory jobs). */
 interface UiPlanTool extends PlanTool {
   owned?: boolean;
 }
@@ -252,12 +250,12 @@ interface UiWorkholding extends Omit<Workholding, "clamps" | "balance" | "force_
   restraint?: { note?: string } | null;
 }
 
-/** The job as the API returns it — looser than the lib Job: v1
- * jobs carry no job_version, check-mode jobs carry `command` /
- * `totals`, the tool plan may be {}, workholding may be a
- * string, and the toolpaths / machine / outputs shapes carry
- * the wire extras above. Every field is optional: the tab
- * renders what the job carries and says so when it does not. */
+/** The job as the API returns it — looser than the lib Job:
+ * check-mode jobs carry `command` / `totals`, the tool plan may
+ * be {}, workholding may be a string, and the toolpaths /
+ * machine / outputs shapes carry the wire extras above. Every
+ * field is optional: the tab renders what the job carries and
+ * says so when it does not. */
 interface UiJob extends Omit<Partial<Job>, "job_version" | "tool_plan" | "toolpaths" | "workholding" | "machine_profile" | "outputs" | "gcode"> {
   job_version?: number | null;
   command?: string;
@@ -598,7 +596,7 @@ interface LoadOptions {
    * (material/plan/mode/only/min_tool/auto). Empty strings and a
    * zero min_tool mean "no value was given" and are omitted, so
    * the form falls back to its defaults for them. A job with no
-   * recorded options (v1, or a hand-built job.json) returns null
+   * recorded options (a hand-built job.json) returns null
    * — the caller keeps whatever options it already had. */
   function jobOptions(job: UiJob): PlanOptions | null {
     var flags = job && job.config_snapshot && job.config_snapshot.cli_flags;
@@ -644,7 +642,7 @@ interface LoadOptions {
     };
   }
 
-  /** Post-processing steps, exactly as `mldxf job` derives them
+  /** Post-processing steps, exactly as `camwise job` derives them
    * (mldxf.py post_process_steps): the structured post_process
    * list, then the POST-PROCESS flag lines. Formatting of CLI
    * output only. One entry per distinct action: the same step
@@ -689,10 +687,10 @@ interface LoadOptions {
   }
 
   /** Top-level downloadable outputs, from the job's own `outputs`
-   * list (v2) or from the known v1 output names. Returns
-   * { dxf, manifestTxt, reportMd, manifestJson } filenames (or
-   * null when the job does not carry that file). The server serves
-   * exactly these names — the UI never invents a download. */
+   * list. Returns { dxf, manifestTxt, reportMd, manifestJson }
+   * filenames (or null when the job does not carry that file).
+   * The server serves exactly these names — the UI never invents
+   * a download. */
   function downloadNames(job: UiJob): { dxf: string | null; manifestTxt: string | null; reportMd: string | null; manifestJson: string | null } {
     var names: { dxf: string | null; manifestTxt: string | null; reportMd: string | null; manifestJson: string | null } =
       { dxf: null, manifestTxt: null, reportMd: null, manifestJson: null };
@@ -706,14 +704,6 @@ interface LoadOptions {
       else if (f === 'report.md') names.reportMd = f;
       else if (f === 'manifest.json') names.manifestJson = f;
     }
-    if (!names.dxf && job.source_step) {
-      // v1 job (no outputs list): the DXF is named after the STEP stem.
-      // split() always returns at least one element, so pop() is never undefined here.
-      var stem = String(job.source_step).split(/[\\/]/).pop()!.replace(/\.step$/i, '');
-      if (stem) names.dxf = stem + '.dxf';
-    }
-    if (!names.manifestTxt) names.manifestTxt = 'manifest.txt';
-    if (!names.reportMd) names.reportMd = 'report.md';
     return names;
   }
 
@@ -1229,8 +1219,8 @@ interface LoadOptions {
           // not scroll — the summary bar's "Jump to result" covers it.
           if (state.status === 'complete' && state.runStarted) state.scrollToResult = true;
           if (state.job && state.job.job_version == null) {
-            // cmd_job fills job_version in; a missing value means v1.
-            state.job.job_version = 1;
+            // cmd_job fills job_version in; a missing value reads as 2.
+            state.job.job_version = 2;
           }
           // The run log for a reopened job: the status endpoint
           // carries the run's streamed progress lines while the
@@ -1811,12 +1801,12 @@ interface LoadOptions {
    * the readable name leads; the machine id sits in muted small
    * text beneath it, and the date reads in local human form —
    * no raw ISO timestamp, no job-version metadata here (that
-   * lives in the About dialog). A v1 job is read-only — the tab
-   * says so here, where every stage can see it. */
+   * lives in the About dialog). A job without a config snapshot
+   * cannot be re-run — the tab says so here, where every stage
+   * can see it. */
   function buildResultHeader(job: UiJob): HTMLElement {
     var sec = el('div', 'jp-result-header', '');
     sec.setAttribute('data-role', 'jp-result-header');
-    var version = job.job_version == null ? 1 : job.job_version;
     sec.appendChild(el('h3', '', 'Result — ' + esc(jobStem(job.job_id || state.jobId || 'job'))));
     var metaLine = el('p', 'jp-hint', '');
     metaLine.appendChild(document.createTextNode(
@@ -1826,10 +1816,10 @@ interface LoadOptions {
     idLine.appendChild(document.createTextNode('Job id: ' + (job.job_id || state.jobId || '—')));
     sec.appendChild(metaLine);
     sec.appendChild(idLine);
-    if (version < 2) {
+    if (!job.config_snapshot) {
       sec.appendChild(el('div', 'jp-note',
-        'This is a v1 job — read-only. It has no embedded inputs or config snapshot, ' +
-        'so it cannot be re-run from here; re-run <code>mldxf plan</code> on the source STEP for a new job.'));
+        'This job has no config snapshot, so it cannot be re-run from here; ' +
+        're-run <code>camwise plan</code> on the source STEP for a new job.'));
     }
     return sec;
   }
@@ -2051,7 +2041,7 @@ interface LoadOptions {
     // Round 18 (round-7 minor 8) — the field was placeholder-only,
     // and the meaning was not the one the judge guessed: features
     // smaller than this are flagged in the report, nothing is left
-    // out of the plan (mldxf plan --min-tool).
+    // out of the plan (camwise plan --min-tool).
     optHint('Features smaller than this are flagged in the report — nothing is left out of the plan.');
     var onlyInput = optInput('input', { type: 'text', name: 'only', placeholder: 'drill,pocket,profile', size: '12', value: lo.only || '' });
     optRow('Only', onlyInput);
@@ -2494,8 +2484,9 @@ interface LoadOptions {
           ownedCell.appendChild(textEl('span', 'badge badge-not-owned',
             'not in your inventory — check before you cut'));
         } else {
-          // owned === undefined: no badge, no guess (v1 job or
-          // pre-inventory job) — the absence is the honest display.
+          // owned === undefined: no badge, no guess (a job
+          // planned before the inventory annotation existed) —
+          // the absence is the honest display.
           ownedCell.appendChild(textEl('span', 'muted', '—'));
         }
         row.appendChild(ownedCell);
@@ -2508,7 +2499,7 @@ interface LoadOptions {
       pbox.appendChild(tableWrap);
       if (anyUnknown) {
         pbox.appendChild(textEl('p', 'jp-hint',
-          'No inventory info for ' + (job.job_version == null || job.job_version < 2 ? 'this v1 job' : 'this job') +
+          'No inventory info for this job' +
           ' — owned/not-owned is not recorded for it.'));
       }
       var warns = plan.dependency_warnings || [];
@@ -2677,7 +2668,7 @@ interface LoadOptions {
   /** Run the workholding guides for the job on screen (V2.9):
    * POST /api/jobs/:id/guides, then reload the job so the
    * recommendation renders from job.json on disk. A refusal
-   * (placeholder T-track, no clamps, v1 job) lands ONLY in
+   * (placeholder T-track, no clamps) lands ONLY in
    * state.guidesError, which buildWorkholding renders inline
    * under the Workholding section — the round-7 version also set
    * state.lastError, so the same refusal showed twice (top banner
@@ -2723,7 +2714,7 @@ interface LoadOptions {
    * endpoint is async like a plan run (202 + SSE), so this polls
    * instead of following the SSE stream — the run is short and
    * the status poll is the same fallback the plan run already
-   * uses. A refusal (v1 job) or a failed run lands ONLY in
+   * uses. A refusal or a failed run lands ONLY in
    * state.toolpathsError, rendered inline in the Toolpaths
    * section — the same pattern as guidesError. */
   var toolpathsRunning = false;
@@ -3016,23 +3007,9 @@ interface LoadOptions {
     var box = el('div', 'jp-workholding', '');
     box.appendChild(el('h4', '', 'Workholding'));
     var wh = job.workholding;
-    // job_version null means v1 — same normalisation as
-    // buildResultHeader (the V3.2 toolpaths section caught this:
-    // to fall through to the v2 branch and offer the action on a
-    // read-only v1 job).
-    var version = job.job_version == null ? 1 : job.job_version;
     if (wh == null) {
       // No guides for this job yet — say so honestly, never invent
-      // one. A v2 job can run the guides from here; a v1 job is
-      // read-only (guides need the V2.2 job model).
-      if (version < 2) {
-        box.appendChild(textEl('p', '',
-          'No guides for this job — it is a v1 job, and workholding guides need a V2 job. ' +
-          'Place clamps by hand and keep them clear of every cut.'));
-        var ge1 = guidesErrorEl();
-        if (ge1) box.appendChild(ge1);
-        return box;
-      }
+      // one. A job can run the guides from here.
       box.appendChild(textEl('p', '',
         'No guides yet for this job — no clamp recommendation has been computed. ' +
         'Place clamps by hand and keep them clear of every cut, or run the guides.'));
@@ -3183,13 +3160,11 @@ interface LoadOptions {
       }
       box.appendChild(bdetails);
     }
-    if (version >= 2) {
-      var re = el('button', 'jp-guides', guidesRunning ? 'Running guides…' : 'Re-run guides');
-      re.type = 'button';
-      re.disabled = guidesRunning;
-      re.addEventListener('click', runGuides);
-      box.appendChild(re);
-    }
+    var re = el('button', 'jp-guides', guidesRunning ? 'Running guides…' : 'Re-run guides');
+    re.type = 'button';
+    re.disabled = guidesRunning;
+    re.addEventListener('click', runGuides);
+    box.appendChild(re);
     var ge3 = guidesErrorEl();
     if (ge3) box.appendChild(ge3);
     return box;
@@ -3340,23 +3315,9 @@ interface LoadOptions {
     var box = el('div', 'jp-toolpaths', '');
     box.appendChild(el('h4', '', 'Toolpaths'));
     var tp = job.toolpaths;
-    // job_version null means v1 (cmd_job fills it in for real jobs;
-    // the harness sets the job object directly) — same normalisation
-    // as buildResultHeader. Without it a v1 job would wrongly be offered
-    // Generate toolpaths.
-    var version = job.job_version == null ? 1 : job.job_version;
     if (tp == null) {
       // No toolpaths for this job yet — say so honestly, never
-      // invent one. A v2 job can generate them from here; a v1 job
-      // is read-only (toolpaths need the V2.2 job model).
-      if (version < 2) {
-        box.appendChild(textEl('p', '',
-          'No toolpaths for this job — it is a v1 job, and toolpaths need a V2 job. ' +
-          'Re-run `mldxf plan` on the source STEP for a job that can carry them.'));
-        var te1 = toolpathsErrorEl();
-        if (te1) box.appendChild(te1);
-        return box;
-      }
+      // invent one. A job can generate them from here.
       box.appendChild(textEl('p', '',
         'No toolpaths yet for this job — the moves have not been generated. ' +
         'Generate them to see the operations, or keep using the VCarve gadget path.'));
@@ -3466,14 +3427,12 @@ interface LoadOptions {
     } else {
       box.appendChild(textEl('p', '', 'No loops skipped.'));
     }
-    if (version >= 2) {
-      var re = el('button', 'jp-toolpaths', toolpathsRunning ? 'Generating toolpaths…' : 'Re-generate toolpaths');
-      re.type = 'button';
-      re.disabled = toolpathsRunning;
-      re.setAttribute('data-role', 'run-toolpaths');
-      re.addEventListener('click', runToolpaths);
-      box.appendChild(re);
-    }
+    var re = el('button', 'jp-toolpaths', toolpathsRunning ? 'Generating toolpaths…' : 'Re-generate toolpaths');
+    re.type = 'button';
+    re.disabled = toolpathsRunning;
+    re.setAttribute('data-role', 'run-toolpaths');
+    re.addEventListener('click', runToolpaths);
+    box.appendChild(re);
     var te3 = toolpathsErrorEl();
     if (te3) box.appendChild(te3);
     return box;
@@ -3485,8 +3444,7 @@ interface LoadOptions {
    * defaults to the job's machine_profile.post_processor (when it
    * names one of the shipped posts), else masso-mm. A job with no
    * toolpaths yet says "Generate toolpaths first" and gets no
-   * button (G-code is posted from the toolpaths); a v1 job is
-   * read-only and gets no button. The Z-zero convention and the
+   * button (G-code is posted from the toolpaths). The Z-zero convention and the
    * dry-run note are always stated — the file is never presented
    * as ready to cut without a dry run first. */
   var GCODE_POSTS = [
@@ -3500,15 +3458,6 @@ interface LoadOptions {
     var box = el('div', 'jp-gcode', '');
     box.setAttribute('data-role', 'jp-gcode');
     box.appendChild(el('h4', '', 'G-code'));
-    var version = job.job_version == null ? 1 : job.job_version;
-    if (version < 2) {
-      box.appendChild(textEl('p', '',
-        'No G-code for this job — it is a v1 job, and G-code needs a V2 job with toolpaths. ' +
-        'Re-run `mldxf plan` on the source STEP for a job that can carry them.'));
-      var ge0 = gcodeErrorEl();
-      if (ge0) box.appendChild(ge0);
-      return box;
-    }
     if (job.toolpaths == null) {
       box.appendChild(textEl('p', '',
         'No G-code yet for this job — G-code is posted from the toolpaths. ' +
@@ -3699,8 +3648,7 @@ interface LoadOptions {
   }
 
   /** Open an existing job in this tab (V2.8 Jobs tab calls this).
-   * Loads GET /api/jobs/:id and displays it — v1 jobs read-only,
-   * no rerun offered. If the tab is currently rendered, the view
+   * Loads GET /api/jobs/:id and displays it. If the tab is currently rendered, the view
    * updates in place; otherwise the job is loaded into state and
    * shown at the next render. `opts.silent` (reload-restore only)
    * swallows a failed load instead of bannering it. `opts.subTab`

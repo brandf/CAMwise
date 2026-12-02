@@ -21,7 +21,7 @@
  * Usage:
  *   bun ts/validate_job.ts <job-dir> [--json]
  *   bun ts/validate_job.ts --file <job.json> [--json]
- *   mldxf validate-job <job-dir> [--json]   (CLI shell over this)
+ *   camwise validate-job <job-dir> [--json]   (CLI shell over this)
  *
  * Output contract (mirrors the CLI's): exactly one JSON object on
  * stdout, progress on stderr, exit 0/1/2 with named errors.
@@ -500,7 +500,7 @@ function validateToolpaths(
  * reason, and the checkpoint index (null until V3.5 lands the delta
  * log). A sim section is only meaningful on a v3 job (it simulates
  * the toolpaths), and it carries no timestamps — a re-run of
- * `mldxf sim --verify` must produce a byte-identical section. */
+ * `camwise sim --verify` must produce a byte-identical section. */
 function validateSim(job: Record<string, unknown>, hasTp: boolean, checks: Check[]): void {
   const fail = (detail: string) => checks.push({ name: "job.sim", ok: false, detail });
   const sim = job.sim;
@@ -768,7 +768,7 @@ export function validateJobEnvelope(jobPath: string): Record<string, unknown> {
   } catch {
     return {
       ok: false, error: "job_not_found",
-      message: `${jobPath} does not exist — not a v2/v3 job dir (a v1 job has manifest.json only; re-run mldxf plan on the source STEP)`,
+      message: `${jobPath} does not exist — not a job dir (no job.json; re-run camwise plan on the source STEP)`,
       checks: [],
     };
   }

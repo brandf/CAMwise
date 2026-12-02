@@ -1177,7 +1177,7 @@ export type PreparedSim = {
 export function prepareSim(job: Record<string, unknown>, geomBounds?: GeomBounds | null): PreparedSim {
   const tp = job.toolpaths as Parameters<typeof flattenToolpaths>[0] | undefined;
   if (!tp || typeof tp !== "object") {
-    throw new Error("job has no toolpaths section — run `mldxf toolpaths` first");
+    throw new Error("job has no toolpaths section — run `camwise toolpaths` first");
   }
   const flat = flattenToolpaths(tp);
   const plan = job.tool_plan as { chosen?: unknown; plans?: { id?: unknown; tools?: PlanToolIn[] }[] } | undefined;
