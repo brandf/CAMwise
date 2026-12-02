@@ -49,23 +49,52 @@ const FIXTURES: { job: string; file: string }[] = [
 ];
 
 // Canonical signatures of the Python-written DXFs, from
-// mldxf_dxf.py (venv python, 2026-11-27).
+// mldxf_dxf.py (venv python). Re-pinned 2026-12-02: the B24
+// port (2f02bc2) regenerated the multipart-ref DXFs, so the
+// 2026-11-27 pins are stale. Verified by running the real
+// Python oracle on the current files — the TS dxfSignature
+// matches it exactly on all five.
 const PYTHON_SIG: Record<string, string> = {
-  container: "af4b7cec3a016c0293f01999243716fca51aa487264e6962a3a64fcacedf9842",
-  machined: "e9fdbf9d632b454aa91b53e3c222b50dda8c1343a6e6a27c8cd41d51f70621bc",
-  eight_parts: "6ecc1ea9ebd2d29a8b956d434b4a05ab92e8bd73d1cb44a9d0ea3901c5ac7585",
-  kookabus: "8d1fdfa5943b7c37b56282e036c00402316f91537890243daba3d3d4159809a8",
-  real_container_auto: "fd3dead2e7fe83759feb3e88772b4b9cb2718e105424e2181fe0b09c43318612",
+  container: "ded4fc66975c1e852f321a10fd9d082c3fdbdcb4bf4aad32940a515d90ae4a09",
+  machined: "859c3895b2f9f146efc0dd2be46464fe9cd2db002eecfd3fe848145c6d7ac460",
+  eight_parts: "f440c1b740fa31b4e8ca461eba0f58188075684a6c30a6ccc77f80e6adcf437f",
+  kookabus: "8fce189a390f907f5a802e3439fefdef5c0eeda06a313c8a501963e1b13a5f0c",
+  real_container_auto: "9763435a4ad9179012ee0598fef219b414656780e9afa06696c28b73c9ec494c",
+};
+
+// Canonical signatures of the TS writer's output for the same
+// entity streams (dxfSignatureOfEntities == dxfSignature of
+// the written file). These EQUAL PYTHON_SIG only where the
+// Python file's LAYER table is complete (machined,
+// real_container_auto). Where the Python table OMITS a layer
+// that has entities (container: P02_P02__FACING; eight_parts:
+// all eight __FACING layers; kookabus: P03_P03__FACING), the
+// writer's table is complete by design and its signature
+// differs — the writer must NOT reproduce the incomplete
+// table. The entity stream is identical either way (the
+// round-trip test below proves it).
+const WRITER_SIG: Record<string, string> = {
+  container: "60fd0e28be9a10509df3f6845db920c45447ec106e42f596190b0e3f3264ee34",
+  machined: "859c3895b2f9f146efc0dd2be46464fe9cd2db002eecfd3fe848145c6d7ac460",
+  eight_parts: "21d3e041958688688e24d4afa619445287a9e9128dd895bd49b4323d7d8281e6",
+  kookabus: "946e0ed19be822ec1c4cbd34b1075108154a9e643002d5eeee15e585d506a6a6",
+  real_container_auto: "9763435a4ad9179012ee0598fef219b414656780e9afa06696c28b73c9ec494c",
 };
 
 // Sorted LAYER-table contents of the Python-written DXFs,
-// from ezdxf (venv python, 2026-11-27).
+// from ezdxf (venv python). Re-pinned 2026-12-02: the B24
+// regeneration added FACING layers to the machined,
+// kookabus (P01/P02) and real_container_auto tables. The
+// container and eight_parts tables are unchanged (they still
+// omit every __FACING layer although those layers have
+// entities — the incomplete-table defect the WRITER_SIG note
+// above describes; kookabus still omits P03_P03__FACING).
 const PYTHON_LAYERS: Record<string, string[]> = {
   container: ["0", "Defpoints", "P01_P01__DRILL_D5.00_THRU", "P01_P01__POCKET_D6.00", "P01_P01__PROFILE_THRU", "P02_P02__POCKET_D5.00", "P02_P02__PROFILE_THRU"],
-  machined: ["0", "Defpoints", "P01_P01__DRILL_D12.00_D3.00", "P01_P01__DRILL_D5.00_THRU", "P01_P01__DRILL_D6.00_THRU", "P01_P01__DRILL_D8.00_D5.00", "P01_P01__POCKET_D3.00", "P01_P01__POCKET_D5.00", "P01_P01__POCKET_D9.00_START5.00", "P01_P01__PROFILE_THRU", "P01_P01__THROUGH_CUT"],
+  machined: ["0", "Defpoints", "P01_P01__DRILL_D12.00_D3.00", "P01_P01__DRILL_D5.00_THRU", "P01_P01__DRILL_D6.00_THRU", "P01_P01__DRILL_D8.00_D5.00", "P01_P01__FACING", "P01_P01__POCKET_D3.00", "P01_P01__POCKET_D5.00", "P01_P01__POCKET_D9.00_START5.00", "P01_P01__PROFILE_THRU", "P01_P01__THROUGH_CUT"],
   eight_parts: ["0", "Defpoints", "P01_P01__DRILL_D6.00_THRU", "P01_P01__PROFILE_THRU", "P02_P02__DRILL_D12.00_THRU", "P02_P02__PROFILE_THRU", "P03_P03__DRILL_D5.00_THRU", "P03_P03__POCKET_D4.00", "P03_P03__PROFILE_THRU", "P04_P04__DRILL_D4.00_THRU", "P04_P04__PROFILE_THRU", "P04_P04__THROUGH_CUT", "P05_P05__DRILL_D12.00_D4.00", "P05_P05__DRILL_D6.00_THRU", "P05_P05__PROFILE_THRU", "P06_P06__PROFILE_THRU", "P06_P06__THROUGH_CUT", "P07_P07__POCKET_D22.50", "P07_P07__PROFILE_THRU", "P08_P08__DRILL_D6.00_THRU", "P08_P08__DRILL_D8.00_D6.00_START5.00", "P08_P08__POCKET_D5.00", "P08_P08__PROFILE_THRU"],
-  kookabus: ["0", "Defpoints", "P01_P01__DRILL_D2.90_D0.80_START18.80", "P01_P01__POCKET_D11.30", "P01_P01__POCKET_D12.20", "P01_P01__POCKET_D13.80", "P01_P01__POCKET_D18.80", "P01_P01__POCKET_D2.40", "P01_P01__POCKET_D9.70", "P01_P01__PROFILE_THRU", "P02_P02__DRILL_D3.40_THRU", "P02_P02__POCKET_D0.60", "P02_P02__POCKET_D2.80", "P02_P02__PROFILE_THRU", "P02_P02__THROUGH_CUT", "P03_P03__DRILL_D3.40_D0.40", "P03_P03__DRILL_D5.00_D3.00", "P03_P03__POCKET_D4.20", "P03_P03__PROFILE_THRU", "P03_P03__THROUGH_CUT"],
-  real_container_auto: ["0", "Defpoints", "P01_P01__DRILL_D2.25_D1.55_START1.50", "P01_P01__POCKET_D1.50", "P01_P01__POCKET_D6.50_START1.50", "P01_P01__PROFILE_THRU", "P02_P02__DRILL_D2.25_D1.55", "P02_P02__POCKET_D1.50", "P02_P02__POCKET_D5.00_START1.50", "P02_P02__PROFILE_THRU"],
+  kookabus: ["0", "Defpoints", "P01_P01__DRILL_D2.90_D0.80_START18.80", "P01_P01__FACING", "P01_P01__POCKET_D11.30", "P01_P01__POCKET_D12.20", "P01_P01__POCKET_D13.80", "P01_P01__POCKET_D18.80", "P01_P01__POCKET_D2.40", "P01_P01__POCKET_D9.70", "P01_P01__PROFILE_THRU", "P02_P02__DRILL_D3.40_THRU", "P02_P02__FACING", "P02_P02__POCKET_D0.60", "P02_P02__POCKET_D2.80", "P02_P02__PROFILE_THRU", "P02_P02__THROUGH_CUT", "P03_P03__DRILL_D3.40_D0.40", "P03_P03__DRILL_D5.00_D3.00", "P03_P03__POCKET_D4.20", "P03_P03__PROFILE_THRU", "P03_P03__THROUGH_CUT"],
+  real_container_auto: ["0", "Defpoints", "P01_P01__DRILL_D2.25_D1.55_START1.50", "P01_P01__FACING", "P01_P01__POCKET_D1.50", "P01_P01__POCKET_D6.50_START1.50", "P01_P01__PROFILE_THRU", "P02_P02__DRILL_D2.25_D1.55", "P02_P02__FACING", "P02_P02__POCKET_D1.50", "P02_P02__POCKET_D5.00_START1.50", "P02_P02__PROFILE_THRU"],
 };
 
 // Synthetic TEXT fixture (ezdxf-written, venv python).
@@ -246,10 +275,18 @@ describe("DXF reader + writer + signature — five fixtures", () => {
       for (const name of ["0", "Defpoints", ...layers]) {
         expect(out1).toContain(`\n2\n${name}\n`);
       }
-      // The signature of the writer's file is the Python file's.
-      expect(dxfSignature(out1)).toBe(PYTHON_SIG[fx.job]);
-      expect(dxfSignatureOfEntities(ents, ["0", "Defpoints", ...layers])).toBe(PYTHON_SIG[fx.job]);
-      expect(dxfEqual(pyText, out1)).toBe(true);
+      // The signature of the writer's file is the writer's own
+      // (WRITER_SIG), NOT the Python file's: the writer's LAYER
+      // table is complete (every entity layer), while the Python
+      // file's table omits FACING layers that have entities on
+      // container / eight_parts / kookabus — so dxfEqual(pyText,
+      // out1) is false exactly there, and the entity stream is
+      // what must agree (proved by the round-trip below).
+      expect(dxfSignature(out1)).toBe(WRITER_SIG[fx.job]);
+      expect(dxfSignatureOfEntities(ents, ["0", "Defpoints", ...layers])).toBe(WRITER_SIG[fx.job]);
+      expect(dxfSignature(out1)).toBe(dxfSignatureOfEntities(ents, ["0", "Defpoints", ...layers]));
+      expect([...dxfLayers(out1)].sort()).toEqual(["0", "Defpoints", ...layers].sort());
+      expect(dxfEqual(pyText, out1)).toBe(WRITER_SIG[fx.job] === PYTHON_SIG[fx.job]);
 
       // Round-trip: the reader extracts identical entities.
       const back = extractEntities(out1);

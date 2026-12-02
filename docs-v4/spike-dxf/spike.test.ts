@@ -10,7 +10,7 @@
 // was flagged by an execution-risk check, so its live check is
 // pending approval — see SPIKE.md and run-writer-a.ts.
 import { describe, expect, test } from "bun:test";
-import { entitiesToSegs, parseDxf, parseLwpl } from "../../ts/offset.ts";
+import { entitiesToSegs, parseDxf, parseLwpl } from "../../lib/geometry/dxf_read.ts";
 import { countByType, entityLayers, extractEntities, type DxfEntity } from "./extract.ts";
 import { writeDxf } from "./writer.ts";
 

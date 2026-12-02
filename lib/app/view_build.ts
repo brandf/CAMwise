@@ -125,7 +125,7 @@ export async function ensureView3dBundle(
       ? "forced rebuild"
       : "inputs newer than bundle";
   const result = await Bun.build({
-    entrypoints: [join(root, "ts", "view3d", "entry.ts")],
+    entrypoints: [join(root, "lib", "view", "entry.ts")],
     outdir: join(root, "server", "public", "vendor"),
     // Bun names the output after the entry file (entry.js) unless
     // told otherwise — the served name is view3d.js.

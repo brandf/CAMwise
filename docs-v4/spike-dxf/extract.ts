@@ -2,7 +2,7 @@
 // minimal reader (ts/offset.ts). No arc repair, no loop assembly — the
 // spike needs the entities exactly as written, because the canonical
 // signature is computed on raw entities.
-import { parseDxf, parseLwpl } from "../../ts/offset.ts";
+import { parseDxf, parseLwpl } from "../../lib/geometry/dxf_read.ts";
 
 export type DxfEntity =
   | { layer: string; type: "LINE"; x1: number; y1: number; x2: number; y2: number }

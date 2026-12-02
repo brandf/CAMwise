@@ -60,7 +60,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Job, ValidationSection, ValidationPartResult } from "../model/index.ts";
 import type { Loop, Pt, Seg } from "../geometry/index.ts";
-import { areaOf, loopPoints, norm, offsetLoop, segReverse, TAU } from "../geometry/index.ts";
+import { areaOf, loopPoints, norm, offsetLoop, pointInPolygon, segReverse, TAU } from "../geometry/index.ts";
 import type { JobLayerGeometry, LoadedJobGeometry } from "./geometry.ts";
 import type { PreparedSim } from "./sim.ts";
 import {
@@ -745,6 +745,14 @@ export function buildStockOverlay(
   grid: { nx: number; ny: number; pitchMm: number; x0: number; y0: number; topMm: number },
   entries: ToolpathEntryIn[],
   toolRadiusById: Map<string, number>,
+  // B24 overcut map (layer -> mm/side) from the chosen plan:
+  // a pocket the planner overcut must have its void built from
+  // the overcut loops, or the validator reads the deliberate
+  // overcut as oopsie (the rib shave on a B24 job). Same
+  // containment-depth parity as the F-build in sim_verify.ts.
+  // Absent/empty means no overcut (pre-B24 plans, synthetic
+  // overlays built without a plan).
+  overcutByLayer: Map<string, number> = new Map(),
 ): StockOverlay {
   const { nx, ny, pitchMm, x0, y0, topMm } = grid;
   const partNames: string[] = [];
@@ -815,7 +823,26 @@ export function buildStockOverlay(
       // skipped loop in a multi-loop layer is rare, and the
       // extra it leaves is still expected-extra, just at layer
       // granularity).
-      const m = fillMask(polys, nx, ny, x0, y0, pitchMm);
+      // B24: a pocket the planner overcut has its void built
+      // from the overcut loops — outer loops outward, island
+      // loops (odd containment depth) inward — so the intended
+      // solid excludes the band the tool deliberately removed.
+      // A loop the offset degenerates (null) keeps its design
+      // shape, so the job fails loudly on gouge, never silently.
+      // The void mask AND the edgeAt scan bbox use the shifted
+      // polys, so the boundary excuse covers the overcut wall.
+      const overcut = overcutByLayer.get(l.layer) ?? 0;
+      let voidPolys = polys;
+      if (overcut > 0 && l.operation === "pocket") {
+        const loopPtsList = l.loops.map((loop) => loopPoints(loop));
+        voidPolys = l.loops.map((loop, li) => {
+          const depth = l.loops.reduce(
+            (n, _other, oi) => n + (oi !== li && pointInPolygon(loopPtsList[li]![0]!.x, loopPtsList[li]![0]!.y, loopPtsList[oi]!) ? 1 : 0), 0);
+          const shifted = offsetLoop(loop, depth % 2 === 1 ? -overcut : overcut);
+          return shifted ? loopPoints({ segs: shifted }) : loopPtsList[li]!;
+        });
+      }
+      const m = fillMask(voidPolys, nx, ny, x0, y0, pitchMm);
       voids.push({
         mask: m,
         loMm: l.z_bottom_mm,
@@ -831,7 +858,7 @@ export function buildStockOverlay(
       // plus island outlines), which is exactly what edgeAt
       // must mark.
       let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-      for (const pts of polys) {
+      for (const pts of voidPolys) {
         for (const q of pts) {
           minX = Math.min(minX, q.x); maxX = Math.max(maxX, q.x);
           minY = Math.min(minY, q.y); maxY = Math.max(maxY, q.y);
@@ -1719,6 +1746,23 @@ export function validateStockJob(
     }));
   const toolRadiusById = new Map<string, number>();
   for (const [id, t] of prep.tools) toolRadiusById.set(id, t.radiusMm);
+  // B24 overcut map (layer -> mm/side) from the chosen plan —
+  // the same map sim_verify.ts builds for the F-build. A pocket
+  // the planner overcut must have its void built from the
+  // overcut loops, or the validator reads the deliberate rib
+  // shave as oopsie. Pre-B24 plans carry no overcut field
+  // (undefined -> 0).
+  const overcutByLayer = new Map<string, number>();
+  {
+    const plan = job["tool_plan"] as
+      | { chosen?: unknown; plans?: { id?: unknown; layers?: { layer?: unknown; overcut_mm_per_side?: unknown }[] }[] }
+      | undefined;
+    const chosenPlan = (plan?.plans ?? []).find((p) => p.id === plan?.chosen);
+    for (const l of chosenPlan?.layers ?? []) {
+      const o = typeof l.overcut_mm_per_side === "number" ? l.overcut_mm_per_side : 0;
+      if (typeof l.layer === "string" && o > 0) overcutByLayer.set(l.layer, o);
+    }
+  }
   // Part heights: job.parts, or the single-part fallback
   // (geometry.ts normalisation — parts: null → one implicit
   // part at job.z_top).
@@ -1733,6 +1777,6 @@ export function validateStockJob(
   } else if (typeof job["z_top"] === "number") {
     heights.set("__single__", job["z_top"]);
   }
-  const overlay = buildStockOverlay(loaded, heights, simGrid, entries, toolRadiusById);
+  const overlay = buildStockOverlay(loaded, heights, simGrid, entries, toolRadiusById, overcutByLayer);
   return validateStock(simGrid, overlay, { postPlan: readPostPlan(jobDir) });
 }

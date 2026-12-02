@@ -27,7 +27,8 @@ import {
 } from "./sim_grid.ts";
 import { runPrepass } from "./sim_prepass.ts";
 import { createSliceManager, createCpuSliceEngine, stepSlice } from "./sim_slices.ts";
-import { loadJobGeometry } from "./geometry.ts";
+import type { Loop } from "../geometry/index.ts";
+import { loadJobGeometry, type LoadedJobGeometry } from "./geometry.ts";
 import {
   buildStockOverlay, validateStock, validateStockJob, scanTabRuns, pointAlongSegs,
   type StockOverlay, type ToolpathEntryIn, type ToolpathMoveIn,
@@ -473,6 +474,73 @@ describe("validateStock (synthetic)", () => {
     const v = validateStock(grid, overlay);
     expect(v.verdict).toBe("pass");
     expect(v.parts[0]!.released).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------- B24 overcut
+
+describe("buildStockOverlay B24 overcut", () => {
+  /** A square loop (CCW outer) in mm. */
+  function squareLoop(layer: string, x0: number, y0: number, x1: number, y1: number): Loop {
+    return {
+      layer,
+      closed: true,
+      segs: [
+        { kind: "line", p1: { x: x0, y: y0 }, p2: { x: x1, y: y0 } },
+        { kind: "line", p1: { x: x1, y: y0 }, p2: { x: x1, y: y1 } },
+        { kind: "line", p1: { x: x1, y: y1 }, p2: { x: x0, y: y1 } },
+        { kind: "line", p1: { x: x0, y: y1 }, p2: { x: x0, y: y0 } },
+      ],
+    };
+  }
+
+  test("a B24-overcut pocket's void covers the overcut band: PASS with the map, FAIL oopsie without", () => {
+    // One part (1.0 mm tall), a square pocket [0.8,1.2]² cut to
+    // 0.5, overcut 0.5 mm/side by the planner — so the tool
+    // deliberately removes the band out to [0.3,1.7]². The sim
+    // grid cuts exactly that band. With the overcut map the
+    // validator's void covers the band (PASS); without it the
+    // band reads as removed solid (FAIL stock_oopsie).
+    // Regression: the B24 port taught the F-build the overcut
+    // but not this validator, so every fresh B24 job failed
+    // `sim --verify` (real_container P01: 176.5 mm³ oopsie).
+    const loaded: LoadedJobGeometry = {
+      job: {}, job_id: "synthetic", dxf: "synthetic.dxf",
+      layers: [
+        { layer: "PROFILE", operation: "profile", part: "P01", z_top_mm: 1.0, z_bottom_mm: 0, loops: [squareLoop("PROFILE", 0.2, 0.2, 1.8, 1.8)] },
+        { layer: "POCKET", operation: "pocket", part: "P01", z_top_mm: 1.0, z_bottom_mm: 0.5, loops: [squareLoop("POCKET", 0.8, 0.8, 1.2, 1.2)] },
+      ],
+      bounds: { x_min: 0, x_max: 2, y_min: 0, y_max: 2, z_min: 0, z_max: 1 },
+    };
+    const entries: ToolpathEntryIn[] = [
+      { layer: "PROFILE", operation: "profile", tool_id: "EM1" },
+      { layer: "POCKET", operation: "pocket", tool_id: "EM1", z_bottom_mm: 0.5 },
+    ];
+    const toolRadiusById = new Map([["EM1", 0.5]]);
+    const heights = new Map([["P01", 1.0]]);
+    const spec = { nx: 20, ny: 20, pitchMm: 0.1, x0: 0, y0: 0, topMm: 1.0 };
+    const overcut = new Map([["POCKET", 0.5]]);
+    const overlay = buildStockOverlay(loaded, heights, spec, entries, toolRadiusById, overcut);
+    const overlayNoMap = buildStockOverlay(loaded, heights, spec, entries, toolRadiusById);
+    // The sim cuts the pocket + the overcut band to the floor
+    // (0.5) and the kerf through (0); the sheet stays at the top.
+    const grid = tier0Grid(20, 20, (c) => {
+      if (overlay.partAt[c]) {
+        const i = c % 20, j = (c / 20) | 0;
+        const x = (i + 0.5) * 0.1, y = (j + 0.5) * 0.1;
+        if (x >= 0.3 && x <= 1.7 && y >= 0.3 && y <= 1.7) return 0.5;
+        return 1.0;
+      }
+      if (overlay.kerfAt[c]) return 0;
+      return 1.0;
+    });
+    const v = validateStock(grid, overlay);
+    expect(v.verdict).toBe("pass");
+    expect(v.parts[0]!.oopsie_volume_mm3).toBe(0);
+    const vNoMap = validateStock(grid, overlayNoMap);
+    expect(vNoMap.verdict).toBe("fail");
+    expect(vNoMap.parts[0]!.error).toBe("stock_oopsie");
+    expect(vNoMap.parts[0]!.oopsie_volume_mm3).toBeGreaterThan(0);
   });
 });
 

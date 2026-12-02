@@ -49,8 +49,8 @@
 // the home is `camwise init`; the DXF signature comes from the TS
 // independent checker; the §12 Python-vs-TS tolerances are gone
 // (both sides are the library — the compare is exact); the sim
-// numbers are the V4 numbers for this job (10 ops / 148 moves,
-// 6 slices, 41,439,832 bytes, 168.08622722369077 s — the V4.20
+// numbers are the V4 numbers for this job (11 ops / 274 moves,
+// 7 slices, 53,280,652 bytes, 186.86250331829905 s — the V4.20
 // delta log is format 2, not the V3.5 format 1 the Python
 // harness pinned). The v1-job checks are kept: the V4 server
 // still reads a v1 manifest.json-only dir (T4 deletes that with
@@ -726,13 +726,16 @@ describe("verify_v25 — server API + CLI parity", () => {
       const job2 = apiJob2.job ?? {};
       const tp2 = job2.toolpaths ?? {};
       const stats2 = tp2.stats ?? {};
-      // The API-defaults job (no --auto, no --material): 12 ops /
-      // 292 moves — NOT the --auto reference job's 14 ops / 212
+      // The API-defaults job (no --auto, no --material): 11 ops /
+      // 274 moves — NOT the --auto reference job's 14 ops / 212
       // moves (that is v28's CLI job). The facing layers add
-      // 2 ops (P01 + P02) and 144 moves.
+      // 2 ops (P01 + P02) and 144 moves. Re-pinned 2026-12-02:
+      // the B24 port (2f02bc2) overcuts the narrow pocket with
+      // EM6.35 instead of cutting it with EM3.17, so the job
+      // lost 1 op / 18 moves (12 ops / 292 moves before B24).
       expect(job2.job_version).toBe(3);
-      expect(stats2.operations).toBe(12);
-      expect(stats2.moves).toBe(292);
+      expect(stats2.operations).toBe(11);
+      expect(stats2.moves).toBe(274);
       expect(stats2.operations).toBe((tp2.operations ?? []).length);
       expect(stats2.moves).toBe(
         (tp2.operations ?? []).reduce((n: number, o: any) => n + (o.moves ?? []).length, 0),
@@ -792,22 +795,28 @@ describe("verify_v25 — server API + CLI parity", () => {
       const simBody = JSON.parse(r.out);
       const sim = (simBody.job ?? {}).sim ?? {};
       const cps = sim.checkpoints ?? {};
-      // The API-defaults job: 292 moves, 8 slices, 51,329,616
-      // bytes, 242.0017240901618 s (V4.20 format 2 — the facing
+      // The API-defaults job: 274 moves, 7 slices, 53,280,652
+      // bytes, 186.86250331829905 s (V4.20 format 2 — the facing
       // layers add 144 moves and 2 slices over the pre-facing
       // 148 moves / 6 slices / 41,439,832 bytes /
-      // 168.08622722369077 s).
+      // 168.08622722369077 s). Re-pinned 2026-12-02 for the B24
+      // port (2f02bc2): the narrow pocket is overcut with EM6.35
+      // instead of EM3.17 (292 moves / 8 slices / 51,329,616
+      // bytes / 242.0017240901618 s before B24). The sim passes
+      // only because the F10 validator excuses the deliberate
+      // B24 overcut (sim_validate.ts buildStockOverlay) — before
+      // that fix it failed stock_oopsie on the rib shave.
       expect(simBody.ok).toBe(true);
       expect(sim.pitch_mm).toBe(0.05);
       expect(sim.pitch_coarse).toBe(false);
       expect(cps.file).toBe("sim/delta.bin");
       expect(cps.format).toBe(2);
-      expect(cps.moves).toBe(292);
-      expect(cps.slices).toBe(8);
-      expect(cps.bytes).toBe(51329616);
+      expect(cps.moves).toBe(274);
+      expect(cps.slices).toBe(7);
+      expect(cps.bytes).toBe(53280652);
       expect(cps.checkpoints).toEqual([
         { move: 0, slice: -1, time_s: 0 },
-        { move: 292, slice: 7, time_s: 242.0017240901618 },
+        { move: 274, slice: 6, time_s: 186.86250331829905 },
       ]);
       expect(existsSync(join(apiDir, "sim", "delta.bin"))).toBe(true);
       expect(statSync(join(apiDir, "sim", "delta.bin")).size).toBe(cps.bytes);
