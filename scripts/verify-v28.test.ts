@@ -704,7 +704,8 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       expect(job2.created_at).not.toBe(cliCreatedBefore);
       const plans2 = (job2.tool_plan ?? {}).plans ?? [];
       expect(plans2[0].total_seconds).toBe(planBefore[0].total_seconds);
-      expect(plans2[0].tools.length).toBe(3);
+      // B24 (2f02bc2): Plan A is EM6.35 + D2.25 — 2 tools, not 3.
+      expect(plans2[0].tools.length).toBe(2);
       expect(job2.layout).toEqual(cliLayout);
       expect(dxfSignature(join(CLI_DIR, "real_container.dxf"))).toBe(sigBefore);
     },
@@ -968,7 +969,14 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       expect(s404).toBe(404);
       expect(geo404.error).toBe("job_not_found");
       const { status: s400, body: geo1 } = await getJson(`/api/jobs/${NONJOB_ID}/geometry`);
-      expect(s400).toBe(404);
+      // The manifest-only dir is not a job: 400 with the CLI's
+      // job_not_found (server/server.ts handleGeometry: "A dir
+      // without job.json is refused with the CLI's job_not_found
+      // (400); an unknown id is 404"). The 404 pin was stale from
+      // before the V4.14 deletions rework, and only passed in the
+      // first battery because test 0 aborted before creating the
+      // dir, so the request 404'd as not-found.
+      expect(s400).toBe(400);
       expect(geo1.error).toBe("job_not_found");
     },
     TIMEOUT,
