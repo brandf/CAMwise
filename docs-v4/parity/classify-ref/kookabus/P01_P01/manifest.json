@@ -24,6 +24,28 @@
   ],
   "layers": [
     {
+      "layer": "FACING",
+      "operation": "facing",
+      "start_depth": 0.0,
+      "cut_depth": 0.2,
+      "segment_count": 8,
+      "floor_z": 21.8,
+      "depth_total": 0.2,
+      "est": {
+        "area_mm2": 14171.694,
+        "min_width_mm": 103.5,
+        "depth_mm": 0.2,
+        "perimeter_mm": 475.85,
+        "bbox_mm": [
+          25.525,
+          25.525,
+          162.525,
+          129.025
+        ],
+        "loop_count": 1
+      }
+    },
+    {
       "layer": "POCKET_D11.30",
       "operation": "pocket",
       "start_depth": 0.0,
@@ -245,7 +267,15 @@
       "est": {
         "perimeter_mm": 475.85,
         "depth_mm": 21.8,
-        "loop_count": 1
+        "loop_count": 1,
+        "area_mm2": 14171.694,
+        "min_width_mm": 103.5,
+        "bbox_mm": [
+          25.525,
+          25.525,
+          162.525,
+          129.025
+        ]
       }
     }
   ],

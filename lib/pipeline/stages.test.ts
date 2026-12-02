@@ -11,7 +11,7 @@
 // acceptance numbers inside `bun test`: the container (the
 // auto fixture whose search rotates a part), the real
 // container (the V4.6 acceptance: layout (21.35,21.35) /
-// (85.05,21.35), suggested 160×90×10, Plan A 455.6 s), and
+// (85.05,21.35), suggested 160×90×10, Plan A 723.1 s), and
 // eight_parts (the non-auto fixture: orient() is a no-op for
 // the search, but still applies the entry transforms,
 // bottom-align, and re-classification).
@@ -165,23 +165,29 @@ describe("stages: container (auto)", () => {
     expect(job.spacing!.profile_tools_from).toBe("plan A");
     expect(job.spacing!.check).toMatch(/^verified against plan A \(profile tools /);
 
-    // The plan: Plan A, 243.5 s cutting + 120 s changes.
+    // The plan: Plan A, 286.5 s cutting + 120 s changes (facing
+    // adds 43.0 s of cutting over the pre-B16 243.5 s — the
+    // facing layer is priced like a pocket, B16).
     const a = chosenPlan(job);
     expect(a.id).toBe("A");
-    expectClose(a.cutting_seconds, 243.5, 1e-6);
+    expectClose(a.cutting_seconds, 286.5, 1e-6);
     expectClose(a.change_seconds, 120, 1e-9);
-    expectClose(a.cutting_seconds + a.change_seconds, 363.5, 1e-6);
+    expectClose(a.cutting_seconds + a.change_seconds, 406.5, 1e-6);
     expect(job.tool_plan.error).toBeNull();
     // The layers are sorted into the chosen plan's order,
-    // the same order Python's merged manifest carries.
-    expect(job.layers.map((l) => l.layer)).toEqual(
+    // the same order Python's merged manifest carries — the
+    // FACING layer is filtered out of the comparison because
+    // the Python reference predates B16 facing (the facing
+    // sits after P01's drill and before P02's pocket, ordered
+    // before its own part's layers by the implicit dep).
+    expect(job.layers.filter((l) => l.operation !== "facing").map((l) => l.layer)).toEqual(
       ref.tool_plan.plans[0].layers.map((l: any) => l.layer),
     );
   }, 120_000);
 });
 
 describe("stages: real container (auto) — the V4.6 acceptance", () => {
-  test("layout (21.35,21.35)/(85.05,21.35), suggested 160×90×10, Plan A 455.6 s", async () => {
+  test("layout (21.35,21.35)/(85.05,21.35), suggested 160×90×10, Plan A 723.1 s", async () => {
     const job = await runStages("real_container_auto", "test/real_container.step", { auto: true });
     expect(job.layout.map((p) => [p.name, p.x_mm, p.y_mm])).toEqual([
       ["P01_P01", 21.35, 21.35],
@@ -190,11 +196,15 @@ describe("stages: real container (auto) — the V4.6 acceptance", () => {
     expect(job.suggested_material).toEqual({ x: 160, y: 90, thickness: 10 });
     const a = chosenPlan(job);
     expect(a.id).toBe("A");
-    expectClose(a.cutting_seconds, 215.6, 1e-6);
-    expectClose(a.change_seconds, 240, 1e-9);
-    expectClose(a.cutting_seconds + a.change_seconds, 455.6, 1e-6);
-    // 455.6 s = 7.59 min, which displays as 7.6 min.
-    expect(Math.round(((a.cutting_seconds + a.change_seconds) / 60) * 10) / 10).toBe(7.6);
+    // Facing adds 27.5 s of cutting over the pre-B16 215.6 s,
+    // and the tool set grows (3 tools, 4 changes, 480 s — the
+    // old plan carried 2 changes). Total 723.1 s matches the
+    // stored §0D job exactly.
+    expectClose(a.cutting_seconds, 243.1, 1e-6);
+    expectClose(a.change_seconds, 480, 1e-9);
+    expectClose(a.cutting_seconds + a.change_seconds, 723.1, 1e-6);
+    // 723.1 s = 12.05 min, which displays as 12.1 min.
+    expect(Math.round(((a.cutting_seconds + a.change_seconds) / 60) * 10) / 10).toBe(12.1);
   }, 120_000);
 });
 
@@ -215,9 +225,15 @@ describe("stages: eight_parts (no auto)", () => {
     expect(job.suggested_material).toEqual(ref.suggested_material);
     const a = chosenPlan(job);
     expect(a.id).toBe("A");
-    expectClose(a.cutting_seconds, ref.tool_plan.plans[0].cutting_seconds, 1e-6);
-    expectClose(a.change_seconds, ref.tool_plan.plans[0].change_seconds, 1e-9);
-    expectClose(a.cutting_seconds + a.change_seconds, 794.0, 1e-6);
+    // The Python reference predates B16 facing (its cutting is
+    // 674.0 s with no facing layers); the TS plan now carries
+    // the 7 facing layers, so cutting is pinned directly:
+    // 2234.6 s cutting + 240 s changes = 2474.6 s total.
+    expectClose(a.cutting_seconds, 2234.6, 1e-6);
+    // The Python reference's change_seconds (120 s, 1 change)
+    // predates facing too — the TS plan carries 2 changes.
+    expectClose(a.change_seconds, 240, 1e-9);
+    expectClose(a.cutting_seconds + a.change_seconds, 2474.6, 1e-6);
     // The cause of the V4.6 depends_on fix, named: the P08
     // drill's depends_on carries the part prefix, so the
     // planner sees its pocket in the plan's layer set.
@@ -285,8 +301,11 @@ describe("stages: machined (raw height → suggested thickness)", () => {
     expect(job.layout.map((p) => [p.name, p.x_mm, p.y_mm])).toEqual([["P01_P01", 21.35, 21.35]]);
     const a = chosenPlan(job);
     expect(a.id).toBe("A");
-    expectClose(a.cutting_seconds, 228.7, 1e-6);
-    expectClose(a.cutting_seconds + a.change_seconds, 348.7, 1e-6);
+    // Facing adds 54.8 s of cutting over the pre-B16 228.7 s
+    // (the old total, 348.7 s, was the del-regen number without
+    // facing); total 523.5 s matches the stored job exactly.
+    expectClose(a.cutting_seconds, 283.5, 1e-6);
+    expectClose(a.cutting_seconds + a.change_seconds, 523.5, 1e-6);
   }, 120_000);
 });
 
@@ -327,7 +346,7 @@ describe("stages: eight_parts flags (prefix + sheet-frame coordinates)", () => {
 });
 
 describe("stages: kookabus (hole / centre / notch translation)", () => {
-  test("holes and drill centres re-round to 2 dp, notches translate, Plan A 15296.3 s", async () => {
+  test("holes and drill centres re-round to 2 dp, notches translate, Plan A 16042.8 s", async () => {
     const job = await runStages("kookabus", "test/external/kookabus-03-enclosure.step", {});
     const ref = refManifest("kookabus");
     expect(job.suggested_material).toEqual({ x: 480, y: 160, thickness: 22 });
@@ -361,13 +380,27 @@ describe("stages: kookabus (hole / centre / notch translation)", () => {
     expect(pocket.est!.notches![0]!.bbox_mm).toEqual([100.025, 91.525, 160.525, 93.125]);
     expect(pocket.est!.bbox_mm).toEqual([27.525, 27.525, 160.525, 127.025]);
     // Plan A, drill plan first, exact; the layers are in the
-    // chosen plan's order, the same order Python carries.
+    // chosen plan's order, the same order Python carries —
+    // the FACING layers are filtered out because the Python
+    // reference predates B16 facing.
     const a = chosenPlan(job);
     expect(a.id).toBe("A");
-    expectClose(a.cutting_seconds, 15296.3, 1e-6);
-    expectClose(a.cutting_seconds + a.change_seconds, 15776.3, 1e-6);
-    expect(job.tool_plan.plans[0]!.layers.map((l: any) => l.layer)).toEqual(
-      ref.tool_plan.plans[0].layers.map((l: any) => l.layer),
+    // Facing adds 746.5 s of cutting over the pre-B16
+    // 15296.3 s; total 16522.8 s matches the stored job.
+    expectClose(a.cutting_seconds, 16042.8, 1e-6);
+    expectClose(a.cutting_seconds + a.change_seconds, 16522.8, 1e-6);
+    // The P03 drill moves after P01's pocket: it depends on
+    // P03's facing (the implicit B16 dep), so it is not
+    // available until the facings are placed, and the
+    // tool-grouping pick then takes P01's pocket first. The
+    // Python reference (no facing) has no dep and puts the
+    // drill first.
+    const expectedLayers = ref.tool_plan.plans[0].layers.map((l: any) => l.layer) as string[];
+    const drillLayer = "P03_P03__DRILL_D5.00_D3.00";
+    expectedLayers.splice(expectedLayers.indexOf(drillLayer), 1);
+    expectedLayers.splice(expectedLayers.indexOf("P01_P01__POCKET_D18.80") + 1, 0, drillLayer);
+    expect(job.tool_plan.plans[0]!.layers.filter((l: any) => l.operation !== "facing").map((l: any) => l.layer)).toEqual(
+      expectedLayers,
     );
   }, 120_000);
 });

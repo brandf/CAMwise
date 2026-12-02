@@ -4,8 +4,9 @@ Stock: 139.00 x 105.50 x 11.90 mm, Z 0.00..11.90
 
 Material: none given — suggested 140 x 110 x 12 mm (footprint rounded up to 10 mm).
 
-Layers (5):
+Layers (6):
 
+- FACING: facing, start 0.00, cut 0.10, 12 segments
 - DRILL_D3.40_THRU: drill, start 0.00, cut 11.90, 2 segments
 - POCKET_D0.60: pocket, start 0.00, cut 0.60, 86 segments
 - POCKET_D2.80: pocket, start 0.00, cut 2.80, 4 segments

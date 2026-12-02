@@ -149,8 +149,10 @@ export interface PartInfo {
 }
 
 /** What a layer cuts. "finish" is a finish pass on a pocket
- * (toolplan finish_pockets); "bore" is a helical bore. */
-export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish";
+ * (toolplan finish_pockets); "bore" is a helical bore; "facing"
+ * is the B16 facing pocket over a part's outer outline, from
+ * the stock top down to the part top. */
+export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing";
 
 /** The classifier's per-layer estimate. The shape depends on
  * the operation (read off the real job): a drill layer carries
@@ -176,8 +178,9 @@ export interface LayerEstimate {
 
 /** One layer in a job: a named cut on one part at one Z band.
  * Layer names are P<part>__<KIND>[_D<depth>][_START<depth>], e.g.
- * P01_P01__POCKET_D1.50. floor_z / depth_total are pocket-only
- * (a drill layer has neither); centres / diameter are
+ * P01_P01__POCKET_D1.50. floor_z / depth_total are carried by
+ * pocket and facing layers (a facing layer's floor_z is the
+ * part top; a drill layer has neither); centres / diameter are
  * drill-only; depends_on names the facing/parent pocket a
  * drill or child pocket cuts after (BRA-14). */
 export interface JobLayer {
@@ -603,8 +606,11 @@ export interface ValidationPartResult {
    * except through tabs. */
   released: boolean;
   /** Uniform extra stock above the part top with no facing op
-   * in the job (mm³) — the facing allowance: outstanding
-   * facing work, reported, not a failure. 0 when faced. */
+   * in the job (mm³) — the facing allowance. Always 0 since
+   * V4.14: the classifier emits facing whenever the stock is
+   * thicker than the part, so uncut stock above the part top
+   * is FAIL (stock_extra_above), not an allowance. Retained
+   * for compatibility with stored validation sections. */
   facing_allowance_mm3: number;
   /** A tab the sim cut through (loop, arc position, centre),
    * or null. */

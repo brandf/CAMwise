@@ -170,7 +170,7 @@ for (const fixture of readdirSync(REF_DIR).sort()) {
     const t0 = Date.now();
     let result;
     try {
-      result = classifyStep(kernel, stepPath, DEFAULT_CONFIG, { root: jobDir, jobId: `${fixture}-${part}` });
+      result = await classifyStep(kernel, stepPath, DEFAULT_CONFIG, { root: jobDir, jobId: `${fixture}-${part}` });
     } catch (e) {
       console.log(`[${fixture}/${part}] TS CLASSIFY THREW: ${e instanceof Error ? e.message : String(e)}`);
       failures += 1;

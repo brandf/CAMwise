@@ -4,8 +4,9 @@ Stock: 120.00 x 80.00 x 14.00 mm, Z 0.00..14.00
 
 Material: none given — suggested 120 x 80 x 15 mm (footprint rounded up to 10 mm).
 
-Layers (9):
+Layers (10):
 
+- FACING: facing, start 0.00, cut 1.00, 8 segments
 - DRILL_D12.00_D3.00: drill, start 0.00, cut 3.00, 1 segments
 - DRILL_D5.00_THRU: drill, start 0.00, cut 14.00, 4 segments
 - DRILL_D6.00_THRU: drill, start 0.00, cut 14.00, 1 segments

@@ -1,4 +1,5 @@
 # dxf: P01_P01.dxf
+FACING|facing|0.000|0.200
 POCKET_D11.30|pocket|0.000|11.300
 POCKET_D12.20|pocket|0.000|12.200
 POCKET_D13.80|pocket|0.000|13.800

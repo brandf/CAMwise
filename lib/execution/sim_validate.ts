@@ -33,19 +33,22 @@
 // Two calibrations, stated so the next reader does not have to
 // re-derive them:
 //
-// (1) Facing allowance. The V4 library classifier does not yet
-// emit facing layers (the B16 facing emission lives in the V3
-// Python classifier, step_to_vcarve.py — a V4.4 port gap, filed
-// with this build). So a job whose stock is thicker than a part
-// carries uniform extra stock above that part's top — the
-// facing pass that has not been generated yet. That extra is
-// EXPECTED-EXTRA (reported with its volume, never silent), not
-// FAIL: it is binary per column (0 or exactly stockTop -
-// partTop, never partial) and it names the outstanding facing
-// work. A PARTIAL extra above (0 < extra < allowance, or extra
-// beyond the allowance), or extra above where a facing op
-// EXISTS, is FAIL (stock_extra_above) — the facing ran wrong or
-// something else cut the top unevenly.
+// (1) Facing. The V4 library classifier emits facing layers
+// (B16, V4.14): stock thicker than a part gets a facing
+// operation over the part's outer outline, from the stock top
+// down to the part top. So uncut stock above a part's top is
+// never excused as outstanding facing work anymore — the
+// facing allowance is gone. Extra above where a facing op
+// EXISTS is FAIL (stock_extra_above) — the facing ran wrong
+// or something else cut the top unevenly. Extra above with
+// NO facing op is also FAIL: the classifier should have
+// emitted facing (the stock is thicker than the part) and did
+// not, so the job is incomplete. The one remaining
+// expected-extra path is a part whose post-processing plan
+// explicitly names facing / router-table work (a deliberate
+// deferral, reported, not silent). A PARTIAL extra above
+// (0 < extra < allowance, or extra beyond the allowance) is
+// FAIL as irregular extra.
 //
 // (2) Skipped loops. A loop the toolpath deliberately skipped
 // (recorded in toolpaths.skipped) still voids the solid — the
@@ -1557,7 +1560,6 @@ export function validateStock(
       }
       if (Math.abs(modeEat - allowance) > tol) aboveIrregular = true;
     }
-    let facingAllowance = 0;
     if (aboveVol > 0) {
       if (part.facing) {
         failures.push("stock_extra_above");
@@ -1568,8 +1570,15 @@ export function validateStock(
         failures.push("stock_extra_above");
         notes.push(`irregular extra ${aboveVol.toFixed(1)} mm³ above the part top (max ${aboveMax.toFixed(2)} mm, allowance ${allowance.toFixed(2)} mm)`);
       } else {
-        facingAllowance = aboveVol;
-        notes.push(`facing allowance ${aboveVol.toFixed(1)} mm³ above the part top (no facing op — outstanding facing work)`);
+        // No facing op and a uniform extra exactly the stock
+        // excess: the classifier should have emitted a facing
+        // layer (the stock is thicker than the part) and did
+        // not — the job is incomplete, not excused. (V4.14:
+        // the facing allowance no longer excuses uncut stock
+        // above the part top; facing is emitted, not
+        // outstanding.)
+        failures.push("stock_extra_above");
+        notes.push(`extra ${aboveVol.toFixed(1)} mm³ above the part top with no facing op (stock ${topMm.toFixed(2)} mm, part top ${H.toFixed(2)} mm — facing missing)`);
       }
     }
 
@@ -1630,7 +1639,7 @@ export function validateStock(
 
     const verdict = failures.length > 0
       ? "fail"
-      : (facingAllowance > 0 || skippedVol > 0 || (aboveVol > 0 && postPlanNamesFacing(part.name, postPlan)))
+      : (skippedVol > 0 || (aboveVol > 0 && postPlanNamesFacing(part.name, postPlan)))
         ? "expected_extra"
         : "pass";
     if (verdict === "fail") worst = "fail";
@@ -1647,7 +1656,7 @@ export function validateStock(
       extra_max_thickness_mm: r3(extraMax),
       attachment_area_mm2: r3(attachment),
       released,
-      facing_allowance_mm3: r3(facingAllowance),
+      facing_allowance_mm3: 0,
       tab_destroyed: tabDestroyed,
       note: notes.length ? notes.join("; ") : null,
     });

@@ -73,6 +73,7 @@ import {
   checkFitsUsable,
   checkMarginWeb,
   clampMarginMm,
+  ceilTo,
   DEFAULT_PIN_DIAMETER_MM,
   DEFAULT_PIN_KEEP_OUT_MM,
   packShelf,
@@ -90,6 +91,7 @@ import {
 } from "./layout.ts";
 import {
   choosePlan,
+  fixFacingLayers,
   planProfileTools,
   planTools,
   profileToolDiameter,
@@ -656,6 +658,32 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
     job.parts.map((p) => [p.name, p.z_top]),
   );
 
+  // ---- facing fix-up BEFORE the pre-plan (B16,
+  // multi_part.py): the pre-plan picks the profile tools the
+  // layout is packed from, and a facing layer drives the tool
+  // choice up (it wants the largest endmill that fits). If
+  // the fix-up ran only in plan(), the pre-plan would pack
+  // for the per-part facing (or none) and the re-check would
+  // fail on the re-plan's bigger tools (223514: packed gap
+  // 24.05 mm against plan A's 12.7+12.7+5 = 30.40 mm). The
+  // merged stock thickness is the material's, else the merged
+  // suggested thickness — ceilTo(max raw height, 1), the same
+  // rule layout() uses for the suggested material below, so
+  // this fix-up and the one in plan() agree (the second is a
+  // no-op). Python fixes the facing up before planning at
+  // all, so its pre-plan sees final layers.
+  const maxRawH = Math.max(
+    0,
+    ...job.parts.map((p) =>
+      p.raw_bbox_mm !== undefined ? p.raw_bbox_mm.z_max - p.raw_bbox_mm.z_min : p.height_mm,
+    ),
+  );
+  fixFacingLayers(
+    job.layers,
+    job.parts,
+    material !== null ? material.thickness : ceilTo(maxRawH, 1),
+  );
+
   // ---- profile tools first (BRA-16 spacing, BRA-20
   // pre-pass): the layout is packed from the chosen plan's
   // profile tools, or the fit-rule maxima when no merged
@@ -954,6 +982,19 @@ export function plan(ctx: StageContext, job: Job, opts: PipelineOptions = {}): J
   const partZTops: Record<string, number> = Object.fromEntries(
     job.parts.map((p) => [p.name, p.z_top]),
   );
+
+  // ---- facing fix-up (B16, multi_part.py:609-618): the per-part
+  // classifier sized each part's facing layer against its own
+  // suggested thickness, but the merged stock is one board —
+  // the given material's thickness, else the merged suggested
+  // thickness (layout()), else the tallest part's z_top.
+  const mergedStockMm =
+    job.material !== null
+      ? job.material.thickness
+      : job.suggested_material !== null
+        ? job.suggested_material.thickness
+        : Math.max(0, ...job.parts.map((p) => p.z_top));
+  fixFacingLayers(job.layers, job.parts, mergedStockMm);
 
   const toolPlan =
     job.layers.length > 0

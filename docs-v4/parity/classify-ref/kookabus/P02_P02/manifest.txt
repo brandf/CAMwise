@@ -1,4 +1,5 @@
 # dxf: P02_P02.dxf
+FACING|facing|0.000|0.100
 DRILL_D3.40_THRU|drill|0.000|11.900
 POCKET_D0.60|pocket|0.000|0.600
 POCKET_D2.80|pocket|0.000|2.800

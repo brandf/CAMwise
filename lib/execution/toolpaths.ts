@@ -1276,21 +1276,103 @@ export function facingRaster(
   };
   const lines: { y: number; runs: [number, number][] }[] = [];
   const step = 0.5;
-  const n = Math.max(0, Math.ceil((y1 - y0) / stepover));
-  for (let k = 0; k <= n; k++) {
-    const y = Math.min(y0 + k * stepover, y1);
+  // Runs at a given y, with endpoints snapped outward to the
+  // keep() boundary (bisection) so the tool disc reaches the
+  // outline instead of stopping up to one sample short of it
+  // (the 0.5 mm sampling left up to a 0.5 mm strip uncut at
+  // each side — the facing validator caught it).
+  const snapLeft = (x: number, y: number): number => {
+    let lo = Math.max(x0, x - step);
+    let hi = x;
+    if (keep(lo, y)) return lo;
+    for (let i = 0; i < 10; i++) {
+      const mid = (lo + hi) / 2;
+      if (keep(mid, y)) hi = mid;
+      else lo = mid;
+    }
+    return hi;
+  };
+  const snapRight = (x: number, y: number): number => {
+    let lo = x;
+    let hi = Math.min(x1, x + step);
+    if (keep(hi, y)) return hi;
+    for (let i = 0; i < 10; i++) {
+      const mid = (lo + hi) / 2;
+      if (keep(mid, y)) lo = mid;
+      else hi = mid;
+    }
+    return lo;
+  };
+  const runsAt = (y: number): [number, number][] => {
     const runs: [number, number][] = [];
     let runStart: number | null = null;
     let prevX = x0;
     for (let x = x0; x <= x1 + 1e-9; x += step) {
       const ok = keep(x, y);
       if (ok && runStart === null) runStart = x;
-      if (!ok && runStart !== null) { runs.push([runStart, prevX]); runStart = null; }
+      if (!ok && runStart !== null) {
+        runs.push([runStart, prevX]);
+        runStart = null;
+      }
       prevX = x;
     }
     if (runStart !== null) runs.push([runStart, prevX]);
+    return runs.map(([a, b]) => [snapLeft(a, y), snapRight(b, y)] as [number, number]);
+  };
+  const n = Math.max(0, Math.ceil((y1 - y0) / stepover));
+  for (let k = 0; k <= n; k++) {
+    const y = Math.min(y0 + k * stepover, y1);
+    const runs = runsAt(y);
     if (runs.length) lines.push({ y, runs });
   }
+  // Boundary lines: the quantized grid (lines at y0 + k*stepover)
+  // can leave the tool disc up to a stepover short of the outline
+  // at the first/last line — the first kept line is the first grid
+  // line whose centre clears the tool radius, up to a stepover
+  // inside the inset. Add the inset-boundary lines so the disc
+  // reaches the outline (keep() still clips them to the loop and
+  // islands). Skip a boundary line a kept line already covers
+  // within a hair (its disc already reaches the outline).
+  const yBot = y0 + toolR;
+  const yTop = y1 - toolR;
+  if (lines.length === 0 || lines[0]!.y > yBot + 0.05) {
+    const runs = runsAt(yBot);
+    if (runs.length) lines.unshift({ y: yBot, runs });
+  }
+  if (lines.length === 0 || lines[lines.length - 1]!.y < yTop - 0.05) {
+    const runs = runsAt(yTop);
+    if (runs.length) lines.push({ y: yTop, runs });
+  }
+  // Interior horizontal edges: the quantized grid + the two
+  // boundary lines cover the OUTER top/bottom, but a concave
+  // edge (an L-notch, an island's top/bottom) falls between
+  // grid lines, and the lines on either side are both too far
+  // away — their discs do not meet across the edge, leaving a
+  // strip along it uncut (eight_parts P01: a 1.27 mm strip along
+  // the L's inner edge, 46 mm² at full facing depth). Add an
+  // inset line on each side of every horizontal line segment
+  // (outer loop + islands); keep() drops the side that lies in
+  // empty space and clips the line to the valid runs. Lines are
+  // re-sorted into Y order for the zigzag traversal.
+  const edgeYs = new Set<number>();
+  const collectEdges = (loop: { segs: { kind: string; p1?: { x: number; y: number }; p2?: { x: number; y: number } }[] }) => {
+    for (const s of loop.segs) {
+      if (s.kind !== "line" || !s.p1 || !s.p2) continue;
+      if (Math.abs(s.p1.y - s.p2.y) < 1e-9) edgeYs.add(Math.round(s.p1.y * 1e6) / 1e6);
+    }
+  };
+  collectEdges(outer.loop);
+  for (const isl of outer.islands) collectEdges(isl.loop);
+  const hasLineNear = (y: number): boolean => lines.some((l) => Math.abs(l.y - y) <= 0.05);
+  for (const ey of edgeYs) {
+    for (const y of [ey + toolR, ey - toolR]) {
+      if (y < y0 - 1e-9 || y > y1 + 1e-9) continue;
+      if (hasLineNear(y)) continue;
+      const runs = runsAt(y);
+      if (runs.length) lines.push({ y, runs });
+    }
+  }
+  lines.sort((a, b) => a.y - b.y);
   return lines;
 }
 
@@ -1353,6 +1435,36 @@ function buildFacing(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
       }
       return true;
     };
+    for (const rs of rasterSets) {
+      // Contour pass: a single inset contour (offset by toolR)
+      // per outer loop and per island, cut at this level before
+      // the raster. The raster's straight lines cannot hug a
+      // curved wall: near a circle's top/bottom the disc leaves
+      // crescent strips along the wall (eight_parts P06: 39.8 mm²
+      // at full facing depth, the largest residual). The contour's
+      // disc sweeps the wall itself, so the perimeter is cleared
+      // and the raster only has to fill the interior. A contour
+      // whose offset vanishes or splits (a pinch narrower than
+      // 2·toolR) is skipped and recorded — the raster still covers
+      // the interior. (One contour, not a ring march: the march
+      // self-intersects on pinches — see the facing comment above
+      // — but a single outermost offset has no march to fail.)
+      const contours: Seg[][] = [];
+      const outerOff = offsetLoop(rs.outer.loop, -toolR);
+      if (outerOff) contours.push(outerOff);
+      else if (li === 0) entry.skipped.push({ loop: geom.outers.indexOf(rs.outer), reason: "contour_offset_vanished", detail: `facing contour offset ${toolR.toFixed(3)} mm vanished (tool ${tool.id}); raster only` });
+      for (const isl of rs.outer.islands) {
+        const islOff = offsetLoop(isl.loop, toolR);
+        if (islOff) contours.push(islOff);
+        else if (li === 0) entry.skipped.push({ loop: geom.outers.indexOf(rs.outer), reason: "island_contour_vanished", detail: `facing island contour offset ${toolR.toFixed(3)} mm vanished (tool ${tool.id}); raster only` });
+      }
+      for (const contour of contours) {
+        const start = segStart(contour[0]);
+        enterFromClearance(start);
+        entry.moves.push(...contourMoves(contour, levelZ, levelZ));
+        cur = lastXY(entry.moves);
+      }
+    }
     for (const rs of rasterSets) {
       let dir = 1; // 1: left->right, -1: right->left
       for (const line of rs.lines) {

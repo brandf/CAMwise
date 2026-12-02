@@ -127,7 +127,7 @@ export interface PlanInputLayer {
   part?: string;
   start_depth: number;
   cut_depth: number;
-  /** Pocket floor height above the stock bottom (B22) — pocket-only. */
+  /** Pocket floor height above the stock bottom (B22) — pocket and facing layers. */
   floor_z?: number;
   centres?: [number, number][];
   diameter?: number;
@@ -931,7 +931,7 @@ function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings):
 // ---------------------------------------------------------------------
 
 /** Operation rank for cut order (toolplan.py OP_RANK). */
-const OP_RANK: Record<string, number> = { drill: 0, pocket: 1, profile: 2 };
+const OP_RANK: Record<string, number> = { facing: 0, drill: 0, pocket: 1, profile: 2 };
 
 /** One assigned entry inside plan_tools: a layer + its tool
  * + the priced kind. _L is the source layer (tabs and the
@@ -971,12 +971,31 @@ export interface AssignedEntry {
 export function orderEntries<T extends { layer: string; operation: string; depends_on?: string; depends_on_entry?: number | null }>(
   entries: T[],
   toolKey: (e: T) => string,
+  partOf?: (e: T) => string | undefined,
 ): [T[], string[]] {
   const n = entries.length;
   const lastIdx = new Map<string, number>();
   for (let i = 0; i < n; i++) lastIdx.set(entries[i]!.layer, i);
   const deps: Set<number>[] = Array.from({ length: n }, () => new Set<number>());
   const warnings: string[] = [];
+  // B16: facing first, as a hard dependency. A facing layer
+  // clears the stock above a part's top; every other layer of
+  // that part must run after it (a pocket/drill entry feeds down
+  // to the part top through the facing excess otherwise). The
+  // dependency is implicit — the classifier does not set it
+  // (depends_on is single-valued and already carries the parent
+  // pocket / facing pocket) — and it composes with the explicit
+  // deps (deps is a set). A facing layer absent from this entry
+  // list (e.g. --only filtered it out) adds nothing, silently:
+  // the subset is the user's choice. (toolplan.py:906-935.)
+  // partOf names the owning part; without it all entries are
+  // one part (the classifier's no-plan ordering).
+  const part = partOf ?? ((_e: T) => undefined);
+  const facingIdx = new Map<string | undefined, number>();
+  for (let i = 0; i < n; i++) {
+    const e = entries[i]!;
+    if (e.operation === "facing") facingIdx.set(part(e), i);
+  }
   for (let i = 0; i < n; i++) {
     const e = entries[i]!;
     const d = e.depends_on;
@@ -991,6 +1010,10 @@ export function orderEntries<T extends { layer: string; operation: string; depen
     }
     const j = e.depends_on_entry;
     if (j !== undefined && j !== null && j >= 0 && j < n && j !== i) deps[i]!.add(j);
+    if (e.operation !== "facing") {
+      const f = facingIdx.get(part(e));
+      if (f !== undefined && f !== i) deps[i]!.add(f);
+    }
   }
   const indeg = deps.map((s) => s.size);
   const dependents: number[][] = Array.from({ length: n }, () => []);
@@ -1308,6 +1331,101 @@ export function planProfileTools(plan: Plan): Record<string, number> {
   return perPart;
 }
 
+/** Facing fix-up (B16, multi_part.py:609-618 + 640-680): the
+ * per-part classifier sized each part's facing layer against
+ * its OWN stock thickness, but the merged stock is one board
+ * for all parts — the given material's thickness, else the
+ * merged suggested thickness, else the tallest part's z_top.
+ * So a part's facing excess must be re-derived from the merged
+ * stock, in place, before planning: a facing layer present with
+ * the wrong excess gets its depths corrected (the DXF outline
+ * is the same — only the depths change), a part with no facing
+ * layer gets one (its est copied from the part's PROFILE_THRU
+ * layer, floor_z the part top), and a facing layer with no
+ * excess in the merged stock is dropped. The DXF side is the
+ * caller's job: an added layer needs its PROFILE_THRU entities
+ * copied under the facing name (copyFacingDxf), a dropped one
+ * needs its entities removed. Returns what changed, for the
+ * log. mergedStockMm is the merged stock thickness (mm). */
+export interface FacingFixupLayer {
+  layer: string;
+  part?: string;
+  operation: LayerOperation;
+  start_depth: number;
+  cut_depth: number;
+  floor_z?: number;
+  depth_total?: number;
+  segment_count: number;
+  est: LayerEstimate;
+}
+export function fixFacingLayers(
+  layers: FacingFixupLayer[],
+  parts: { name: string; z_top: number }[],
+  mergedStockMm: number,
+): { corrected: string[]; added: string[]; dropped: string[] } {
+  const corrected: string[] = [];
+  const added: string[] = [];
+  const dropped: string[] = [];
+  for (const p of parts) {
+    const excess = mergedStockMm - p.z_top;
+    const facingName = `${p.name}__FACING`;
+    const idx = layers.findIndex((L) => L.layer === facingName);
+    if (idx >= 0) {
+      const L = layers[idx]!;
+      if (excess > 0.01) {
+        // Correct the depths (the DXF outline is the same —
+        // only the depths change). Reported only when the
+        // rounded depth actually moves.
+        if (pyRound(excess, 3) !== L.cut_depth) {
+          L.cut_depth = pyRound(excess, 3);
+          L.depth_total = pyRound(excess, 3);
+          L.est = { ...L.est, depth_mm: pyRound(excess, 3) };
+          corrected.push(facingName);
+        }
+      } else {
+        layers.splice(idx, 1);
+        dropped.push(facingName);
+      }
+      continue;
+    }
+    if (excess <= 0.01) continue;
+    const prof = layers.find((L) => L.layer === `${p.name}__PROFILE_THRU`);
+    if (prof === undefined) continue;
+    const pest = prof.est ?? {};
+    // The width the facing tool must fit: the profile est's
+    // min width, else the bbox's narrow side (multi_part.py).
+    // No usable width (a degenerate profile outline) means the
+    // facing tool cannot be priced — skip the layer rather
+    // than emitting an unplannable one.
+    let mw = pest.min_width_mm;
+    if ((mw === undefined || mw === null) && pest.bbox_mm) {
+      const b = pest.bbox_mm;
+      mw = Math.min(b[2] - b[0], b[3] - b[1]);
+    }
+    if (mw === undefined || mw === null) continue;
+    layers.push({
+      layer: facingName,
+      part: p.name,
+      operation: "facing",
+      start_depth: 0.0,
+      cut_depth: pyRound(excess, 3),
+      floor_z: pyRound(p.z_top, 3),
+      depth_total: pyRound(excess, 3),
+      segment_count: prof.segment_count,
+      est: {
+        area_mm2: pest.area_mm2,
+        min_width_mm: pyRound(mw, 3),
+        depth_mm: pyRound(excess, 3),
+        perimeter_mm: pest.perimeter_mm,
+        bbox_mm: pest.bbox_mm,
+        loop_count: 1,
+      },
+    });
+    added.push(facingName);
+  }
+  return { corrected, added, dropped };
+}
+
 /** Rank tool-set plans for these layers. Returns {"plans":
  * [best, ...up to max_plans], "error": null} or {"plans":
  * [], "error": "..."} when no standard tool can cut a layer.
@@ -1421,7 +1539,16 @@ export function planTools(
               estBore(L, tool, st),
             ));
           }
-        } else if (op === "pocket") {
+        } else if (op === "pocket" || op === "facing") {
+          // Facing (B16) is priced like a pocket: it IS a pocket
+          // over the part's outer outline, from the stock top down
+          // to the part top — same estimator. The finish variant
+          // never applies (it keys on operation == "pocket"), and
+          // the corner gate ignores non-pocket layers. NOTE for the
+          // B24 port: when the pocket branch gains the overcut
+          // pick, facing must split off and keep the HARD fit rule
+          // below — an overcut on a facing layer would cut outside
+          // the part (toolplan.py:1553-1575, _pick_pocket_tool).
           const mw = e.min_width_mm ?? 0;
           let fitting = [...emSet].sort((a, b) => b - a).filter((d) => fits(d, mw));
           const cap = toolCapMm(L, partMinDim, st);
@@ -1472,7 +1599,7 @@ export function planTools(
         if (maxCorner !== null && maxCorner !== undefined && !cornerGateOk(entries, maxCorner)) {
           continue;
         }
-        const [ordered, depWarnings] = orderEntries(entries, (e) => e.tool_id);
+        const [ordered, depWarnings] = orderEntries(entries, (e) => e.tool_id, (e) => e._L.part);
         const cutting = ordered.reduce((s, e) => s + e.seconds, 0);
         let changes = 0;
         let prev: string | null = null;
@@ -1516,11 +1643,11 @@ export function planTools(
       );
     }
     for (const L of layers) {
-      if (L.operation === "pocket") {
+      if (L.operation === "pocket" || L.operation === "facing") {
         const mw = L.est.min_width_mm ?? 0;
         if (!emSizes.some((d) => fits(d, mw))) {
           bad.push(
-            `${L.layer} (pocket only ${pyFormatFixed(mw, 2)} mm wide — smallest standard endmill is ${pyFormatFixed(Math.min(...emSizes), 2)} mm)`,
+            `${L.layer} (${L.operation} only ${pyFormatFixed(mw, 2)} mm wide — smallest standard endmill is ${pyFormatFixed(Math.min(...emSizes), 2)} mm)`,
           );
         }
       }

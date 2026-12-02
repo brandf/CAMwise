@@ -347,7 +347,13 @@ describe("validateStock (synthetic)", () => {
     expect(p.extra_volume_mm3).toBe(0);
   });
 
-  test("extra above the part: irregular → FAIL, uniform → EXPECTED-EXTRA", () => {
+  test("extra above the part: irregular → FAIL, uniform → FAIL (no facing allowance)", () => {
+    // V4.14: the facing allowance is gone — facing is emitted
+    // by the classifier, so stock standing above the part top
+    // is a failure whether it is one column or the whole
+    // footprint. (Before V4.14 the uniform case was
+    // EXPECTED-EXTRA on the allowance; that excuse masked the
+    // missing facing emission.)
     // Irregular: one footprint column stands 1 mm above the
     // part top (allowance is 2 mm) → FAIL stock_extra_above.
     const overlay = syntheticOverlay();
@@ -362,17 +368,17 @@ describe("validateStock (synthetic)", () => {
     expect(vi.parts[0]!.error).toBe("stock_extra_above");
 
     // Uniform: every footprint column stands at the stock top
-    // (2 mm above the 10 mm part, no facing op) → the facing
-    // allowance, EXPECTED-EXTRA, never silent.
+    // (2 mm above the 10 mm part, no facing op) → FAIL too,
+    // and the allowance is 0.
     const uniform = tier0Grid(20, 20, (c) => {
       if (overlay.partAt[c]) return TOP;
       if (overlay.kerfAt[c]) return 0;
       return TOP;
     });
     const vu = validateStock(uniform, overlay);
-    expect(vu.verdict).toBe("expected_extra");
-    expect(vu.parts[0]!.verdict).toBe("expected_extra");
-    expect(vu.parts[0]!.facing_allowance_mm3).toBeCloseTo(100 * 2 * PITCH * PITCH, 6);
+    expect(vu.verdict).toBe("fail");
+    expect(vu.parts[0]!.error).toBe("stock_extra_above");
+    expect(vu.parts[0]!.facing_allowance_mm3).toBe(0);
   });
 
   test("extra above after a facing op: FAIL stock_extra_above", () => {
@@ -500,7 +506,13 @@ function runCpuSim(jobDir: string): CpuSim {
 }
 
 describe("validateStockJob (real jobs, CPU oracle)", () => {
-  test("container: no FAIL; P02 carries the 2 mm facing allowance", () => {
+  test("container: no FAIL — facing clears the stock above both part tops", () => {
+    // Measured 2026-12-02 (CPU oracle, fixtures regenerated with
+    // the V4.14 facing port + the raster/contour coverage fix):
+    // the facing raster's boundary lines + snapped run ends and
+    // the inset contour pass clear the whole footprint — P02's
+    // 2 mm facing allowance is gone (was 414.1 mm³ above the
+    // part top on the pre-fix raster). facing_allowance is 0.
     const { jobDir, prep, grid, loaded } = runCpuSim(`${JOBS_DIR}/container`);
     const v = validateStockJob(jobDir, prep, grid, loaded);
     expect(v).not.toBeNull();
@@ -508,8 +520,9 @@ describe("validateStockJob (real jobs, CPU oracle)", () => {
     for (const p of v!.parts) expect(p.verdict).not.toBe("fail");
     const p02 = v!.parts.find((p) => p.part === "P02_P02");
     expect(p02).toBeDefined();
-    expect(p02!.verdict).toBe("expected_extra");
-    expect(p02!.facing_allowance_mm3).toBeGreaterThan(0);
+    expect(p02!.verdict).toBe("pass");
+    expect(p02!.extra_volume_mm3).toBeCloseTo(0, 6);
+    expect(p02!.facing_allowance_mm3).toBe(0);
     console.log(`container validation: ${v!.verdict} — ` + v!.parts.map((p) => `${p.part}: ${p.verdict}`).join(", "));
   }, 600_000);
 
@@ -530,8 +543,12 @@ describe("validateStockJob (real jobs, CPU oracle)", () => {
     // exposed when the gouge stopped masking them (a round tool
     // cannot clear the sharp concave corner where the pocket
     // ring turns onto the window island; filed as the remaining
-    // generator item). The facing allowance (1 mm, 6310.7 mm³)
-    // is still reported.
+    // generator item). The facing allowance is gone: the facing
+    // now clears the 1 mm above the part top (was 329.0 mm³
+    // above on the pre-fix raster, 17.3 mm³ after the raster
+    // fix, 0 after the contour pass — measured 2026-12-02),
+    // so facing_allowance_mm3 is 0 and the extra is the kerf
+    // residual alone.
     const { jobDir, prep, grid, loaded } = runCpuSim(`${JOBS_DIR}/machined`);
     const v = validateStockJob(jobDir, prep, grid, loaded);
     expect(v).not.toBeNull();
@@ -541,7 +558,8 @@ describe("validateStockJob (real jobs, CPU oracle)", () => {
     expect(p.error).toBe("stock_extra");
     expect(p.oopsie_volume_mm3).toBeCloseTo(0, 6);
     expect(p.oopsie_max_depth_mm).toBeCloseTo(0, 6);
-    expect(p.facing_allowance_mm3).toBeGreaterThan(0);
+    expect(p.extra_volume_mm3).toBeCloseTo(87.7, 0);
+    expect(p.facing_allowance_mm3).toBe(0);
     console.log(`machined validation: ${v!.verdict} — ` + v!.parts.map((p) => `${p.part}: ${p.verdict} ${p.error ?? ""} oopsie ${p.oopsie_volume_mm3.toFixed(1)} mm3`).join(", "));
   }, 600_000);
 
@@ -554,19 +572,29 @@ describe("validateStockJob (real jobs, CPU oracle)", () => {
   }, 600_000);
 
   test("eight_parts: FAIL — the fixture carries real unmachinable features the validator catches", () => {
-    // Measured 2026-12-01 (CPU oracle, fixtures regenerated
-    // with the V4.14 through-cut fix + the current lead-in).
-    // - P04, P06: their THROUGH_CUT windows are now cut by a
-    //   toolpath offset inward by the tool radius — oopsie 0
-    //   (was 2550.6 / 3157.5 mm³ on the centred path), both
-    //   expected_extra on the facing allowance alone.
+    // Measured 2026-12-02 (CPU oracle, fixtures regenerated with
+    // the V4.14 facing port + the raster/contour coverage fix).
+    // The facing now clears the curved-wall crescents and the
+    // L-notch strips (P02 and P06 pass clean, extra 0.0); what
+    // remains above the part tops is the round-tool corner wedge:
+    // at a sharp corner the EM6.35 disc (r 3.175) centred on the
+    // inset contour cannot reach the vertex (4.49 mm away),
+    // leaving a wedge of area r² − πr²/4 ≈ 2.16 mm² per corner
+    // (the contour turns at the inset corner instead of rolling
+    // around the vertex — a facing corner arc would clear it,
+    // filed as the remaining generator item). Measured above-top:
+    // P01 178.5, P03 129.8, P04 142.8, P05 116.8, P08 97.3 mm³
+    // (≈ 4 corners × ~1.6 mm² after the 2-column boundary
+    // excuse × the facing depth). The facing allowance is 0
+    // on every part.
     // - P01: stock_not_released — an L-shaped part with a sharp
     //   90° inner corner at (46.35, 41.35); the EM6.35 disc
     //   cannot reach the corner's shadow (4.31 mm from the
     //   offset path vs 3.175 mm reach), so a fillet attaches
-    //   the part to the sheet (attachment 168 mm²). A round
-    //   tool cannot cut a sharp inner corner — the design needs
-    //   a fillet ≥ tool radius, or a smaller tool.
+    //   the part to the sheet (attachment 44.8 mm², was 168.0
+    //   before the facing contour cleared the notch strip). A
+    //   round tool cannot cut a sharp inner corner — the design
+    //   needs a fillet ≥ tool radius, or a smaller tool.
     // - P03, P05: small stock_oopsie (16.1 / 7.7 mm³) — thin
     //   edge strips (P03 x [146.9, 148.1] y [38.9, 43.8], max
     //   depth 3.84; P05 x [332.3, 333.0] y [43.3, 47.3], max
@@ -576,11 +604,11 @@ describe("validateStockJob (real jobs, CPU oracle)", () => {
     //   own toolpaths are byte-identical to the old ones. The
     //   lead-in drift is a parity-phase adjudication, not this
     //   fix — this test pins the measured values.
-    // - P07, P08: stock_extra — small (~26–27 mm³) tall
-    //   residuals in the kerf/voids (max thickness 20–24 mm),
-    //   consistent with concave-corner / tool-reach residuals;
-    //   same class as the machined pocket corner wedges.
-    // - P02: expected_extra (facing allowance only).
+    // - P04, P08: stock_extra_above on the corner wedges alone
+    //   (142.8 / 97.3 mm³ above, + 12.2 / 26.3 mm³ kerf).
+    // - P07: stock_extra — 27.0 mm³ tall residual in the
+    //   kerf/voids (max thickness 22.50 mm), unchanged.
+    // - P02, P06: pass (extra 0.0) — the facing clears them.
     const { jobDir, prep, grid, loaded } = runCpuSim(`${JOBS_DIR}/eight_parts`);
     const v = validateStockJob(jobDir, prep, grid, loaded);
     expect(v).not.toBeNull();
@@ -594,16 +622,24 @@ describe("validateStockJob (real jobs, CPU oracle)", () => {
     };
     expectFail("P01_P01", "stock_not_released");
     expectFail("P03_P03", "stock_oopsie");
+    expectFail("P04_P04", "stock_extra_above");
     expectFail("P05_P05", "stock_oopsie");
     expectFail("P07_P07", "stock_extra");
-    expectFail("P08_P08", "stock_extra");
+    expectFail("P08_P08", "stock_extra_above");
+    expect(byPart.get("P01_P01")!.attachment_area_mm2).toBeCloseTo(44.8, 0);
     expect(byPart.get("P03_P03")!.oopsie_volume_mm3).toBeCloseTo(16.1, 0);
     expect(byPart.get("P05_P05")!.oopsie_volume_mm3).toBeCloseTo(7.7, 0);
     expect(byPart.get("P04_P04")!.oopsie_volume_mm3).toBeCloseTo(0, 6);
     expect(byPart.get("P06_P06")!.oopsie_volume_mm3).toBeCloseTo(0, 6);
-    expect(byPart.get("P04_P04")!.verdict).toBe("expected_extra");
-    expect(byPart.get("P06_P06")!.verdict).toBe("expected_extra");
-    expect(byPart.get("P02_P02")!.verdict).toBe("expected_extra");
+    expect(byPart.get("P01_P01")!.extra_volume_mm3).toBeCloseTo(228.2, 0);
+    expect(byPart.get("P03_P03")!.extra_volume_mm3).toBeCloseTo(156.3, 0);
+    expect(byPart.get("P04_P04")!.extra_volume_mm3).toBeCloseTo(154.9, 0);
+    expect(byPart.get("P05_P05")!.extra_volume_mm3).toBeCloseTo(116.8, 0);
+    expect(byPart.get("P07_P07")!.extra_volume_mm3).toBeCloseTo(27.0, 0);
+    expect(byPart.get("P08_P08")!.extra_volume_mm3).toBeCloseTo(123.7, 0);
+    expect(byPart.get("P02_P02")!.verdict).toBe("pass");
+    expect(byPart.get("P06_P06")!.verdict).toBe("pass");
+    for (const p of v!.parts) expect(p.facing_allowance_mm3).toBe(0);
     console.log(`eight_parts validation: ${v!.verdict} — ` + v!.parts.map((p) => `${p.part}: ${p.verdict} ${p.error ?? ""}`).join(", "));
   }, 900_000);
 

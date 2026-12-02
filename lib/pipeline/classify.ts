@@ -1954,13 +1954,85 @@ async function classifySolid(
     );
   }
 
-  // Profile last.
-  addLayer("PROFILE_THRU", "profile", 0.0, thickness, profileSegs, {
-    est: {
-      perimeter_mm: pyRound(segsPerimeter(profileSegs), 3),
-      depth_mm: pyRound(thickness, 3),
-    },
-  });
+  // The suggested material is computed in the facing block
+  // below (it needs the stock thickness) and reused by the
+  // fit check and the manifest.
+  let suggestedMaterial: SuggestedMaterial | null = null;
+
+  // Profile last. (Python's _pest carries the full estimate:
+  // area / min width / bbox from the profile polygon — B16
+  // added area_mm2 to it alongside the facing layer, and the
+  // facing fix-up copies it for an appended facing layer, so
+  // the profile est carries them too, not just perimeter.)
+  const profEst: LayerEstimate = {
+    perimeter_mm: pyRound(segsPerimeter(profileSegs), 3),
+    depth_mm: pyRound(thickness, 3),
+  };
+  if (profilePoly.length) {
+    const pxs = profilePoly.map((p) => p.x);
+    const pys = profilePoly.map((p) => p.y);
+    profEst.area_mm2 = pyRound(Math.abs(polyArea(profilePoly)), 3);
+    profEst.min_width_mm = pyRound(
+      Math.min(Math.max(...pxs) - Math.min(...pxs), Math.max(...pys) - Math.min(...pys)),
+      3,
+    );
+    profEst.bbox_mm = [
+      pyRound(Math.min(...pxs), 3),
+      pyRound(Math.min(...pys), 3),
+      pyRound(Math.max(...pxs), 3),
+      pyRound(Math.max(...pys), 3),
+    ];
+  }
+  addLayer("PROFILE_THRU", "profile", 0.0, thickness, profileSegs, { est: profEst });
+
+  // ---- facing (B16): stock thicker than the part gets a facing
+  // operation. Parts are bottom-aligned (the bottom of the
+  // material is the bottom of the part), so when the stock is
+  // thicker than the part the excess sits ON TOP and must be
+  // faced off before any other cut of that part — the facing
+  // layer is a pocket over the part's outer outline, from the
+  // stock top down to the part top (floor_z is the part top).
+  // The stock thickness is the given material's thickness, else
+  // the suggested thickness (tallest part rounded up to the
+  // next 1 mm); it is computed here, before planning, so the
+  // facing layer is in the layer list the planner sees. The
+  // suggested material is reused below (fit check + manifest)
+  // instead of recomputed. In a merged job the per-part
+  // suggested thickness can be smaller than the merged stock —
+  // plan() / runMultiPart fixes the facing excess up after the merge.
+  // (step_to_vcarve.py:1864-1894.)
+  if (suggestedMaterial === null && !material) {
+    suggestedMaterial = suggestMaterial(bb.xmax - bb.xmin, bb.ymax - bb.ymin, thickness, 0.0);
+  }
+  const stockThickness = material ? material.thickness : suggestedMaterial!.thickness;
+  const facingExcess = stockThickness - thickness;
+  if (facingExcess > 0.01 && profileSegs.length && profilePoly.length) {
+    // No outline (no planar Z face — an --auto orientation)
+    // means no facing layer: addLayer would no-op on the
+    // empty segs anyway, and the bbox math needs the poly.
+    const fpx = profilePoly.map((p) => p.x);
+    const fpy = profilePoly.map((p) => p.y);
+    addLayer("FACING", "facing", 0.0, facingExcess, profileSegs, {
+      floor_z: pyRound(thickness, 3),
+      depth_total: pyRound(facingExcess, 3),
+      est: {
+        area_mm2: pyRound(Math.abs(polyArea(profilePoly)), 3),
+        min_width_mm: pyRound(
+          Math.min(Math.max(...fpx) - Math.min(...fpx), Math.max(...fpy) - Math.min(...fpy)),
+          3,
+        ),
+        depth_mm: pyRound(facingExcess, 3),
+        perimeter_mm: pyRound(segsPerimeter(profileSegs), 3),
+        bbox_mm: [
+          pyRound(Math.min(...fpx), 3),
+          pyRound(Math.min(...fpy), 3),
+          pyRound(Math.max(...fpx), 3),
+          pyRound(Math.max(...fpy), 3),
+        ],
+        loop_count: 1,
+      },
+    });
+  }
 
   // Small-feature flags.
   if (minTool > 0) {
@@ -2017,7 +2089,8 @@ async function classifySolid(
   // ---- material fit-or-error (BRA-16): after classification,
   // before anything is written. A part that cannot be cut from
   // the given material fails here, named, with no outputs.
-  let suggestedMaterial: SuggestedMaterial | null = null;
+  // (suggestedMaterial was computed above, in the facing block,
+  // and is reused here instead of recomputed.)
   if (material) {
     const reason = pruneReason(bb, material);
     if (reason !== null) {
@@ -2026,8 +2099,6 @@ async function classifySolid(
         `ERROR: part does not fit material ${pyFormatFixed(material.x, 1)} x ${pyFormatFixed(material.y, 1)} x ${pyFormatFixed(material.thickness, 1)} mm: ${reason}`,
       );
     }
-  } else {
-    suggestedMaterial = suggestMaterial(bb.xmax - bb.xmin, bb.ymax - bb.ymin, thickness, 0.0);
   }
 
   const stem = basename(stepPath).replace(/\.step$/i, "");

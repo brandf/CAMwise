@@ -720,12 +720,13 @@ describe("verify_v25 — server API + CLI parity", () => {
       const job2 = apiJob2.job ?? {};
       const tp2 = job2.toolpaths ?? {};
       const stats2 = tp2.stats ?? {};
-      // The API-defaults job (no --auto, no --material): 10 ops /
-      // 148 moves — NOT the --auto reference job's 14 ops / 212
-      // moves (that is v28's CLI job).
+      // The API-defaults job (no --auto, no --material): 12 ops /
+      // 292 moves — NOT the --auto reference job's 14 ops / 212
+      // moves (that is v28's CLI job). The facing layers add
+      // 2 ops (P01 + P02) and 144 moves.
       expect(job2.job_version).toBe(3);
-      expect(stats2.operations).toBe(10);
-      expect(stats2.moves).toBe(148);
+      expect(stats2.operations).toBe(12);
+      expect(stats2.moves).toBe(292);
       expect(stats2.operations).toBe((tp2.operations ?? []).length);
       expect(stats2.moves).toBe(
         (tp2.operations ?? []).reduce((n: number, o: any) => n + (o.moves ?? []).length, 0),
@@ -785,21 +786,22 @@ describe("verify_v25 — server API + CLI parity", () => {
       const simBody = JSON.parse(r.out);
       const sim = (simBody.job ?? {}).sim ?? {};
       const cps = sim.checkpoints ?? {};
-      // The API-defaults job: 148 moves, 6 slices, 41,439,832
-      // bytes, 168.08622722369077 s (V4.20 format 2 — not the
-      // Python harness's 153 moves / 26,007,308 bytes /
-      // 157.42896651471784 s, which were the Python pipeline's).
+      // The API-defaults job: 292 moves, 8 slices, 51,329,616
+      // bytes, 242.0017240901618 s (V4.20 format 2 — the facing
+      // layers add 144 moves and 2 slices over the pre-facing
+      // 148 moves / 6 slices / 41,439,832 bytes /
+      // 168.08622722369077 s).
       expect(simBody.ok).toBe(true);
       expect(sim.pitch_mm).toBe(0.05);
       expect(sim.pitch_coarse).toBe(false);
       expect(cps.file).toBe("sim/delta.bin");
       expect(cps.format).toBe(2);
-      expect(cps.moves).toBe(148);
-      expect(cps.slices).toBe(6);
-      expect(cps.bytes).toBe(41439832);
+      expect(cps.moves).toBe(292);
+      expect(cps.slices).toBe(8);
+      expect(cps.bytes).toBe(51329616);
       expect(cps.checkpoints).toEqual([
         { move: 0, slice: -1, time_s: 0 },
-        { move: 148, slice: 5, time_s: 168.08622722369077 },
+        { move: 292, slice: 7, time_s: 242.0017240901618 },
       ]);
       expect(existsSync(join(apiDir, "sim", "delta.bin"))).toBe(true);
       expect(statSync(join(apiDir, "sim", "delta.bin")).size).toBe(cps.bytes);

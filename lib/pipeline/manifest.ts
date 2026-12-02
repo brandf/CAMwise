@@ -83,6 +83,7 @@ import { segmentsToDxfEntities } from "./classify.ts";
 import {
   buildReport,
   classifySolidPart,
+  syncFacingDxf,
   type PartsConfig,
 } from "./multipart.ts";
 import { rotateAboutCentre, translationMatrix } from "./orient.ts";
@@ -313,7 +314,16 @@ export async function convertJobToManifest(
   }
 
   // The merged tool plan is the Job's (plan() chose it and
-  // sorted job.layers into its cut order).
+  // sorted job.layers into its cut order). The facing fix-up
+  // may have added a facing layer the per-part re-classification
+  // did not emit (exactly-integral part height vs a taller
+  // merged stock) — sync the DXF so the facing outline exists
+  // wherever the job lists the layer.
+  syncFacingDxf(
+    mergedEnts,
+    mergedLayerNames,
+    job.layers.filter((L) => L.operation === "facing").map((L) => L.layer),
+  );
   const toolPlan = job.tool_plan;
   const chosen = toolPlan.plans.find((pl) => pl.id === toolPlan.chosen) ?? null;
 

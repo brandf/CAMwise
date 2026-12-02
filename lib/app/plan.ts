@@ -393,6 +393,19 @@ export async function runPlan(args: PlanArgs): Promise<PlanOutcome> {
         return { kind: "check", check };
       }
       let job = res.job;
+      // Single-part: no layout() runs, so the job's suggested
+      // material is the part's own (the classifier's). plan()'s
+      // facing fix-up and the generator's stock top both read
+      // job.suggested_material — without this the fix-up sees
+      // max z_top as the stock (excess 0) and DROPS the facing
+      // the classifier emitted (machined: suggested 15 mm,
+      // part 14 mm, facing 1.0 mm — the regen lost it until
+      // this line landed), and the generator would face to a
+      // zero-depth stock top. The multi path gets its suggested
+      // material from layout() instead.
+      if (job.suggested_material === null && man.suggested_material !== null) {
+        job.suggested_material = man.suggested_material;
+      }
       // Cancellation lands between stages (V4.10 slice C).
       throwIfCancelled(args.signal);
       job = plan(ctx, job, { plan: args.plan });

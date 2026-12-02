@@ -5,7 +5,7 @@
   "P01_P01__PROFILE_THRU",
   "P02_P02__POCKET_D5.00",
   "P02_P02__PROFILE_THRU",
-  "GUIDE_CLAMP"
+  "P02_P02__FACING"
  ],
  "ents": [
   {
@@ -93,50 +93,11 @@
    "r": 50
   },
   {
-   "layer": "GUIDE_CLAMP",
-   "type": "LWPOLYLINE",
-   "pts": [
-    {
-     "x": 225,
-     "y": 0
-    },
-    {
-     "x": 245,
-     "y": 0
-    },
-    {
-     "x": 245,
-     "y": 12
-    },
-    {
-     "x": 225,
-     "y": 12
-    }
-   ],
-   "closed": true
-  },
-  {
-   "layer": "GUIDE_CLAMP",
-   "type": "LWPOLYLINE",
-   "pts": [
-    {
-     "x": 60,
-     "y": 78
-    },
-    {
-     "x": 80,
-     "y": 78
-    },
-    {
-     "x": 80,
-     "y": 90
-    },
-    {
-     "x": 60,
-     "y": 90
-    }
-   ],
-   "closed": true
+   "layer": "P02_P02__FACING",
+   "type": "CIRCLE",
+   "cx": 208.1,
+   "cy": 77.7,
+   "r": 50
   }
  ]
 }

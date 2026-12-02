@@ -1,4 +1,5 @@
 # dxf: machined.dxf
+FACING|facing|0.000|1.000
 DRILL_D12.00_D3.00|drill|0.000|3.000
 DRILL_D5.00_THRU|drill|0.000|14.000
 DRILL_D6.00_THRU|drill|0.000|14.000

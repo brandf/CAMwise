@@ -200,7 +200,11 @@ describe("pitch selection on the real jobs (§8.3)", () => {
     for (const [name, path, maxCols] of [
       ["container", BENCH_CONTAINER_JOB, 13_000_000],
       ["eight_parts", EIGHT_PARTS_JOB, 15_000_000],
-      ["kookabus", KOOKABUS_JOB, 17_000_000],
+      // Kookabus was 17,000,000 before the V4.14 facing port;
+      // the facing raster covers all three parts' footprints,
+      // so the prepass allocates 21,889,024 columns (still
+      // under the 25,000,000 hard budget, pitch still 0.05).
+      ["kookabus", KOOKABUS_JOB, 22_000_000],
     ] as const) {
       const job = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
       const prep = prepareSim(job);
@@ -294,29 +298,37 @@ describe("staging binding limit (§8.3)", () => {
     return max;
   }
 
-  test("bench container runs at 30 s slices: the dispatch fits the binding (no refusal)", async () => {
+  test("bench container runs at 30 s slices: the dispatch wave-splits (over the binding, no refusal)", async () => {
     const dawn = await acquireDawn();
     try {
       // The full GPU run at 30 s slices. The dispatch used to
       // exceed the binding (154.0 MB on the stale fixture) and
       // refuse at engine creation; the staging fix wave-splits
       // each slice so its staging fits. Since the V4.14 fixture
-      // regeneration the container's largest 30 s dispatch is
+      // regeneration the container's largest 30 s dispatch was
       // 105.9 MB (12,922 tiles) — UNDER the 128 MB limit, because
       // the lead-in fix removed the 65 mm chords across the part
-      // that had inflated one slice's dispatch — so this job no
-      // longer triggers the wave-split; the kookabus 30 s test
-      // below is the wave-split cover. Bars here: the engine
-      // creates, the run completes, the heights are banded 0/0
-      // vs the CPU oracle, and the readback is region-scoped —
-      // exactly the dispatched tiles × the Tier 0 stride. The
-      // GPU run is slow on lavapipe under shared-VM load
-      // (~7 min), so this test carries a generous timeout.
+      // that had inflated one slice's dispatch — so this job did
+      // not trigger the wave-split. The V4.14 facing port puts
+      // it back OVER: the facing moves cover the whole footprint,
+      // so the largest 30 s dispatch is now 177.3 MB (21,617
+      // tiles) and the job triggers the wave-split again — the
+      // kookabus 30 s test below is the other wave-split cover.
+      // Bars here: the engine creates, the run completes, the
+      // heights are banded 0/0 vs the CPU oracle, and the
+      // readback is region-scoped — exactly the dispatched tiles
+      // × the Tier 0 stride. The GPU run is slow on lavapipe
+      // under shared-VM load (~7 min), so this test carries a
+      // generous timeout.
       const job = JSON.parse(readFileSync(BENCH_CONTAINER_JOB, "utf8")) as Record<string, unknown>;
       const prep = prepareSim(job);
       const pp = runPrepass(prep);
       const dispatchBytes = maxDispatchTiles(pp) * 8200; // Tier 0 stride
-      expect(dispatchBytes).toBeLessThanOrEqual(dawn.device.limits.maxStorageBufferBindingSize);
+      // Over the 128 MB binding — the wave-split (not a refusal)
+      // is the mechanism that makes this run work. Pin the
+      // measured size so a future dispatch blow-up is visible.
+      expect(dispatchBytes).toBeGreaterThan(dawn.device.limits.maxStorageBufferBindingSize);
+      console.log(`bench container: 30 s slices, largest dispatch ${maxDispatchTiles(pp).toLocaleString()} tiles, staging ${(dispatchBytes / 1e6).toFixed(1)} MB — over the binding, wave-split expected`);
       const gpuHandle = createGpuSliceEngine(pp, dawn.device);
       try {
         const manager = createSliceManager(prep, pp, gpuHandle.engine);
@@ -459,14 +471,22 @@ describe("staging binding limit (§8.3)", () => {
       ] as const) {
         const job = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
         const prep = prepareSim(job);
+        // Shorter slices shrink the largest dispatch set — but
+        // the facing moves (V4.14) keep the bench container just
+        // over the binding even at 10 s (135.4 MB vs 177.3 MB at
+        // 30 s), so the bar here is the SHRINK plus engine
+        // creation (the wave-split handles the overage), not the
+        // fit. Kookabus fits at 10 s.
+        const pp30 = runPrepass(prep);
         const pp = runPrepass(prep, { sliceCutSeconds: 10 });
         const stagingBytes = maxDispatchTiles(pp) * 8200;
-        expect(stagingBytes).toBeLessThanOrEqual(dawn.device.limits.maxStorageBufferBindingSize);
+        const staging30 = maxDispatchTiles(pp30) * 8200;
+        expect(stagingBytes).toBeLessThan(staging30);
         const handle = createGpuSliceEngine(pp, dawn.device);
         handle.dispose();
         console.log(
           `${name}: 10 s slices, ${pp.slices.length} slices, largest dispatch ${maxDispatchTiles(pp).toLocaleString()} tiles, ` +
-          `staging ${(stagingBytes / 1e6).toFixed(1)} MB — engine creates`,
+          `staging ${(stagingBytes / 1e6).toFixed(1)} MB (30 s: ${(staging30 / 1e6).toFixed(1)} MB) — engine creates`,
         );
       }
     } finally {

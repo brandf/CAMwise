@@ -630,15 +630,18 @@ describe("sim section (§7.4)", () => {
     // (RangeError at tiers.set: 414 entries into 115 slots).
     // The envelope must build the replay from the log's own
     // header and map heights back to the stock grid. Runs on a
-    // COPY in /tmp (34 MB, fits the 512 MB tmpfs), never on the
-    // bench job itself. Expected values match main's verifier on
-    // the same job (3316 probes, 0 failed, 0 gouge).
+    // COPY under docs-v4/bench/runs (gitignored, on the big
+    // disk), never on the bench job itself — the copy's delta
+    // log is 861 MB with facing, which does NOT fit the 512 MB
+    // /tmp tmpfs (the pre-facing delta fit; the facing moves
+    // nearly doubled it). Expected values match main's verifier
+    // on the same job (15688 probes, 0 failed, 0 gouge).
     const jobPath = "docs-v4/bench/runs/jobs/eight_parts/job.json";
     if (!existsSync(jobPath)) {
       console.log("bench eight_parts job not present — skipping the envelope test");
       return;
     }
-    const copyDir = join(tmpdir(), `replay-eight-${process.pid}`);
+    const copyDir = join("docs-v4", "bench", "runs", `tmp-replay-eight-${process.pid}`);
     rmSync(copyDir, { recursive: true, force: true });
     cpSync(join(jobPath, ".."), copyDir, { recursive: true });
     try {
@@ -649,11 +652,11 @@ describe("sim section (§7.4)", () => {
       expect(sim.tiers).toEqual({ "0": 414 });
       expect(sim.checkpoints).not.toBeNull();
       const counts = body.counts as { probes?: unknown; failed_probes?: unknown };
-      // 3304, not the 3316 pinned before the V4.14 fixture
-      // regeneration: eight_parts has 1154 moves (stored 1161 — the
-      // lead-in drift) and the through-cut inward offset (P04/P06
-      // windows now cut inset), so 12 fewer floor probes are sampled.
-      expect(counts.probes).toBe(3304);
+      // 15688, not the 3304 pinned before the V4.14 facing port:
+      // the facing moves (4712 vs 2662) grow the replay probe
+      // count — the probes are sampled per move/slice on the
+      // coarsened replay grid.
+      expect(counts.probes).toBe(15688);
       expect(counts.failed_probes).toBe(0);
       const global = body.global as { gouge_columns?: unknown };
       expect(global.gouge_columns).toBe(0);
@@ -976,7 +979,11 @@ describe("verifySim (GPU)", () => {
 
   test("eight_parts: a good GPU sim passes", async () => {
     await verifyFlatJobPasses("eight_parts", "docs-v4/bench/runs/jobs/eight_parts/job.json");
-  }, 300_000);
+    // 600 s, not 300 s: the facing moves nearly double the job
+    // (4712 vs 2662 moves) and the GPU sim runs ~370 s on
+    // lavapipe under shared-VM load — the 300 s timeout killed
+    // it twice before the sim finished.
+  }, 600_000);
 
   test("real_container_auto: a good GPU sim passes", async () => {
     await verifyFlatJobPasses("real_container_auto", "docs-v4/bench/runs/jobs/real_container_auto/job.json");

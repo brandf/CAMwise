@@ -5,13 +5,22 @@
 //
 // The reference manifests are the fresh Python outputs in
 // docs-v4/parity/classify-ref/ (generated 2026-11-27, zero drift
-// vs the V4.1 bench). The reference DXF signatures below are
-// mldxf_dxf.dxf_signature() of those reference DXFs. The full
-// five-fixture diff lives in docs-v4/parity/run-classify-parity.ts
-// (16/16 parts clean); this test carries the proof inside
-// `bun test` for the two most covered fixtures: container P01
-// (multi-part: 8 holes, pocket, profile) and machined
-// (single-part: 9 layers, counterbore, BSpline faces).
+// vs the V4.1 bench; refreshed 2026-12-02 with the B16 facing
+// emission + profile-est enrichment — the refs predate B16 by
+// 17 hours, so the refresh applies ONLY the B16 changes:
+// FACING layers where the per-part suggested stock exceeds the
+// part height, and area/min_width/bbox on PROFILE_THRU est.
+// The B21/B22/B23 Python drift (drill floor_z/through/
+// part_z_top, pocket min_width) is intentionally NOT in the
+// refs — the TS classifier does not implement it yet, and it
+// is a separate port, not this one.) The reference DXF
+// signatures below are mldxf_dxf.dxf_signature() of those
+// reference DXFs. The full five-fixture diff lives in
+// docs-v4/parity/run-classify-parity.ts (16/16 parts clean);
+// this test carries the proof inside `bun test` for the two
+// most covered fixtures: container P01 (multi-part: 8 holes,
+// pocket, profile) and machined (single-part: 10 layers,
+// counterbore, BSpline faces).
 //
 // Run: bun test lib/pipeline/classify.test.ts (~5 s, kernel init
 // dominates; the classify itself is <1 s per part).
@@ -234,8 +243,9 @@ describe("classifier parity vs Python (V4.4)", () => {
       fixture: "machined",
       part: "machined",
       step: join(REPO, "test/machined.step"),
-      dxfSig: "1480138b15760846bacfa5e5affe0e256b944c3de0f42548f6f103c08ef39368",
+      dxfSig: "e101cf0ca889524a76b175c9b244402696eb13d0e8b54156ecfbed51f0bbfe97",
       layers: [
+        "FACING",
         "DRILL_D12.00_D3.00",
         "DRILL_D5.00_THRU",
         "DRILL_D6.00_THRU",

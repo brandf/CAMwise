@@ -141,12 +141,12 @@ describe("VALIDATION.md §4 regressions", () => {
   );
 
   test(
-    "2. machined: 9 layers, 8 holes, 4 pockets; THROUGH_CUT is the full 26x8 slot",
+    "2. machined: 10 layers, 8 holes, 4 pockets; THROUGH_CUT is the full 26x8 slot",
     () => {
       const r = plan("test/machined.step", "machined_out", ["--mode", "full"]);
       expect(r.code).toBe(0);
       const j = job(r.dir);
-      expect(j.layers.length).toBe(9);
+      expect(j.layers.length).toBe(10);
       expect((j.holes as unknown[]).length).toBe(8);
       expect(j.pocket_count).toBe(4);
       expect(j.flags.some((f: string) => f.includes("NOT in the DXF"))).toBe(false);
@@ -156,13 +156,13 @@ describe("VALIDATION.md §4 regressions", () => {
   );
 
   test(
-    "3. two_part: 2 parts, 5 layers, 1 flag; suggested 180x80x10; spacing from plan A",
+    "3. two_part: 2 parts, 6 layers, 1 flag; suggested 180x80x10; spacing from plan A",
     () => {
       const r = plan("test/two_part.step", "multi_out", ["--mode", "full"]);
       expect(r.code).toBe(0);
       const j = job(r.dir);
       expect(j.parts.length).toBe(2);
-      expect(j.layers.length).toBe(5);
+      expect(j.layers.length).toBe(6);
       expect(j.flags.length).toBe(1);
       expect(j.flags[0]).toContain("POCKET NOT FROM TOP");
       expect(j.flags[0]).toContain("floor Z 3.00");
@@ -179,14 +179,14 @@ describe("VALIDATION.md §4 regressions", () => {
   );
 
   test(
-    "4. kookabus check: no crash; P01 8/18/39, P02 5/5/83, P03 5/7/29",
+    "4. kookabus check: no crash; P01 9/18/39, P02 6/5/83, P03 5/7/29",
     () => {
       const r = runBun(["check", "test/external/kookabus-03-enclosure.step"]);
       expect(r.code).toBe(0);
-      expect(r.out).toContain("P01_P01: 8 layers, 18 holes, 7 pockets, 39 flags");
-      expect(r.out).toContain("P02_P02: 5 layers, 5 holes, 54 pockets, 83 flags");
+      expect(r.out).toContain("P01_P01: 9 layers, 18 holes, 7 pockets, 39 flags");
+      expect(r.out).toContain("P02_P02: 6 layers, 5 holes, 54 pockets, 83 flags");
       expect(r.out).toContain("P03_P03: 5 layers, 7 holes, 2 pockets, 29 flags");
-      expect(r.out).toContain("total: 18 layers, 30 holes, 63 pockets, 151 flags");
+      expect(r.out).toContain("total: 20 layers, 30 holes, 63 pockets, 151 flags");
     },
     SLOW,
   );
@@ -228,16 +228,21 @@ describe("VALIDATION.md §4 regressions", () => {
   );
 
   test(
-    "7. rotated_container: Bottom +Y, Top -Y; 2 parts, 5 layers, 0 flags",
+    "7. rotated_container: Bottom +Y, Top -Y; 2 parts, 6 layers, 0 flags",
     () => {
       const r = plan("test/rotated_container.step", "rotated_out", ["--auto", "--mode", "full"]);
       expect(r.code).toBe(0);
       const j = job(r.dir);
       expect(j.parts.length).toBe(2);
-      expect(j.layers.length).toBe(5);
+      expect(j.layers.length).toBe(6);
       expect(j.flags.length).toBe(0);
       expect(partByLabel(j, "P01").orientation_search.best).toBe("+Y");
       expect(partByLabel(j, "P02").orientation_search.best).toBe("-Y");
+      // The per-part layer lists are the classifier's (per-part
+      // stock): the oriented parts' heights equal the suggested
+      // stock, so no per-part facing is emitted — the 2 FACING
+      // layers come from the merged-stock fix-up and live in
+      // job.layers only. (Same split as eight_parts P08 in S19.)
       expect(partByLabel(j, "P01").layers).toEqual(["POCKET_D5.00", "PROFILE_THRU"]);
       expect(partByLabel(j, "P02").layers).toEqual(["DRILL_D5.00_THRU", "POCKET_D6.00", "PROFILE_THRU"]);
     },
@@ -324,13 +329,13 @@ describe("VALIDATION.md §4 regressions", () => {
   );
 
   test(
-    "12. real_container --auto: 2 parts, 8 layers, 6 flags; Plan A 3 tools / 455.6 s",
+    "12. real_container --auto: 2 parts, 10 layers, 6 flags; Plan A 3 tools / 723.1 s",
     () => {
       const r = plan("test/real_container.step", "rc_auto", ["--auto"]);
       expect(r.code).toBe(0);
       const j = job(r.dir);
       expect(j.parts.length).toBe(2);
-      expect(j.layers.length).toBe(8);
+      expect(j.layers.length).toBe(10);
       expect(j.flags.length).toBe(6);
       // Facing pockets: P01 has 3 DXF circles, P02 has 1.
       expect(circleRadii(join(r.dir, "real_container.dxf"), "P01_P01__POCKET_D1.50")).toEqual([15, 17.97, 23]);
@@ -339,49 +344,61 @@ describe("VALIDATION.md §4 regressions", () => {
       const drill = (j.layers as any[]).find((l) => l.layer === "P01_P01__DRILL_D2.25_D1.55_START1.50")!;
       expect(drill.depends_on).toBe("P01_P01__POCKET_D1.50");
       expect(drill.start_depth).toBe(1.5);
-      // Plan A: EM 1/8 + Drill 2.25 + EM 1/4, 3 tools, 2 changes, 455.6 s.
+      // Plan A: EM 1/8 + Drill 2.25 + EM 1/4, 3 tools, 4 changes, 723.1 s
+      // (the facing layers take the largest endmill and the plan's
+      // tool set grows; total matches the stored §0D job exactly).
+      // Tool order is first-use order: the facing runs EM6.35 first.
       const plans = j.tool_plan.plans as any[];
-      expect(plans[0]!.tools.map((t: any) => t.id)).toEqual(["EM3.17", "D2.25", "EM6.35"]);
-      expect(plans[0]!.tool_changes).toBe(2);
-      expect(plans[0]!.total_seconds).toBe(455.6);
-      // Cut order: pockets and drills interleaved, profiles last.
+      expect(plans[0]!.tools.map((t: any) => t.id)).toEqual(["EM6.35", "EM3.17", "D2.25"]);
+      expect(plans[0]!.tool_changes).toBe(4);
+      expect(plans[0]!.total_seconds).toBe(723.1);
+      // Cut order: facings first, then pockets and drills
+      // interleaved, profiles last. (The facing dep reorders
+      // the pockets/drills vs the pre-B16 order — the P02
+      // pockets now come before the P01 pockets — because the
+      // tool-grouping pick runs after the facings are placed.)
       const lines = manifest(r.dir).filter((l) => !l.startsWith("#"));
       expect(lines.slice(-2).map((l) => l.split("|")[0])).toEqual([
         "P01_P01__PROFILE_THRU",
         "P02_P02__PROFILE_THRU",
       ]);
       expect(lines.map((l) => l.split("|")[0])).toEqual([
-        "P01_P01__POCKET_D1.50",
-        "P01_P01__DRILL_D2.25_D1.55_START1.50",
-        "P02_P02__DRILL_D2.25_D1.55",
-        "P01_P01__POCKET_D6.50_START1.50",
+        "P01_P01__FACING",
+        "P02_P02__FACING",
         "P02_P02__POCKET_D1.50",
         "P02_P02__POCKET_D5.00_START1.50",
+        "P01_P01__POCKET_D1.50",
+        "P01_P01__POCKET_D6.50_START1.50",
+        "P01_P01__DRILL_D2.25_D1.55_START1.50",
+        "P02_P02__DRILL_D2.25_D1.55",
         "P01_P01__PROFILE_THRU",
         "P02_P02__PROFILE_THRU",
       ]);
       // Orientation search: Bottom +Z, Top -Z; X/Y score 145.0.
+      // The scores rose with facing (P01 +Z 8.36 -> 10.5, P02 -Z
+      // 5.17 -> 7.36 — the scorer counts the facing layer); the
+      // best orientations are unchanged.
       const p01 = partByLabel(j, "P01");
       const p02 = partByLabel(j, "P02");
       const ranked = (o: any) => Object.fromEntries(o.orientation_search.ranked.map((x: any) => [x.orientation, x.score]));
       expect(p01.orientation_search.best).toBe("+Z");
-      expect(ranked(p01)).toMatchObject({ "+Z": 8.36, "-Z": 41.44, "+X": 145, "-X": 145, "+Y": 145, "-Y": 145 });
+      expect(ranked(p01)).toMatchObject({ "+Z": 10.5, "-Z": 41.58, "+X": 145, "-X": 145, "+Y": 145, "-Y": 145 });
       expect(p02.orientation_search.best).toBe("-Z");
-      expect(ranked(p02)).toMatchObject({ "-Z": 5.17, "+Z": 41.44, "+X": 145, "-X": 145, "+Y": 145, "-Y": 145 });
+      expect(ranked(p02)).toMatchObject({ "-Z": 7.36, "+Z": 41.64, "+X": 145, "-X": 145, "+Y": 145, "-Y": 145 });
     },
     FAST,
   );
 
   test(
-    "13. real_container without --auto: 5 layers / 16 flags (Top pocket + holes flagged)",
+    "13. real_container without --auto: 7 layers / 16 flags (Top pocket + holes flagged)",
     () => {
       const r = plan("test/real_container.step", "rc_noauto", []);
       expect(r.code).toBe(0);
       const j = job(r.dir);
-      expect(j.layers.length).toBe(5);
+      expect(j.layers.length).toBe(7);
       expect(j.flags.length).toBe(16);
-      expect(partByLabel(j, "P01").layers.length).toBe(4);
-      expect(partByLabel(j, "P02").layers).toEqual(["PROFILE_THRU"]);
+      expect(partByLabel(j, "P01").layers.length).toBe(5);
+      expect(partByLabel(j, "P02").layers).toEqual(["FACING", "PROFILE_THRU"]);
       expect(j.flags.filter((f: string) => f.includes("POCKET NOT FROM TOP")).length).toBe(2);
       expect(j.flags.filter((f: string) => f.includes("HOLE NOT FROM TOP")).length).toBe(8);
     },
@@ -389,12 +406,12 @@ describe("VALIDATION.md §4 regressions", () => {
   );
 
   test(
-    "14. real_container --material 170x100x10: 8 layers, 6 flags; Bottom (21.35,21.35), Top (85.05,21.35)",
+    "14. real_container --material 170x100x10: 10 layers, 6 flags; Bottom (21.35,21.35), Top (85.05,21.35)",
     () => {
       const r = plan("test/real_container.step", "rc_170", ["--auto", "--material", "170x100x10"]);
       expect(r.code).toBe(0);
       const j = job(r.dir);
-      expect(j.layers.length).toBe(8);
+      expect(j.layers.length).toBe(10);
       expect(j.flags.length).toBe(6);
       const layout = Object.fromEntries((j.layout as any[]).map((p) => [p.name, p]));
       expect([layout["P01_P01"].x_mm, layout["P01_P01"].y_mm]).toEqual([21.35, 21.35]);
@@ -428,14 +445,14 @@ describe("VALIDATION.md §4 regressions", () => {
       expect(existsSync(dirA)).toBe(false);
       const r160 = plan("test/real_container.step", "rc_160", ["--auto", "--material", "160x100x10"]);
       expect(r160.code).toBe(0);
-      expect(job(r160.dir).layers.length).toBe(8);
+      expect(job(r160.dir).layers.length).toBe(10);
       const rB = plan("test/real_container.step", "rc_planB", ["--auto", "--material", "150x100x10", "--plan", "B"]);
       expect(rB.code).toBe(0);
       const jB = job(rB.dir);
       expect(jB.tool_plan.chosen).toBe("B");
       const planB = (jB.tool_plan.plans as any[]).find((p) => p.id === "B")!;
-      expect(planB.tools.map((t: any) => t.id)).toEqual(["EM3.17", "D2.25", "EM4.76"]);
-      expect(planB.total_seconds).toBe(515.3);
+      expect(planB.tools.map((t: any) => t.id)).toEqual(["EM4.76", "EM3.17", "D2.25"]);
+      expect(planB.total_seconds).toBe(805.1);
     },
     FAST,
   );
@@ -464,7 +481,7 @@ describe("VALIDATION.md §4 regressions", () => {
       ]);
       expect(r.code).toBe(0);
       const j = job(r.dir);
-      expect(j.layers.length).toBe(8);
+      expect(j.layers.length).toBe(10);
       expect(j.flags.length).toBe(6);
       expect(
         (j.registration_pins as any[]).map((p) => [p.x, p.y, p.diameter_mm, p.keep_out_radius_mm]),
@@ -477,13 +494,13 @@ describe("VALIDATION.md §4 regressions", () => {
   );
 
   test(
-    "19. eight_parts --auto: 8 parts, 22 layers, 4 flags; P08 orients +X; Plan A 2 tools / 596.3 s",
+    "19. eight_parts --auto: 8 parts, 29 layers, 4 flags; P08 orients +X; Plan A 2 tools / 1085.6 s",
     () => {
       const r = plan("test/eight_parts.step", "eight_auto", ["--auto"]);
       expect(r.code).toBe(0);
       const j = job(r.dir);
       expect(j.parts.length).toBe(8);
-      expect(j.layers.length).toBe(22);
+      expect(j.layers.length).toBe(29);
       expect(j.flags.length).toBe(4);
       expect(j.flags.filter((f: string) => f.includes("THROUGH CUT")).length).toBe(2);
       expect(j.flags.filter((f: string) => f.includes("DRILL FROM SURFACE")).length).toBe(1);
@@ -492,12 +509,17 @@ describe("VALIDATION.md §4 regressions", () => {
       expect(p08.orientation_search.best).toBe("+X");
       const ranked = Object.fromEntries(p08.orientation_search.ranked.map((x: any) => [x.orientation, x.score]));
       expect(ranked).toMatchObject({ "+X": 1.72, "-X": 31.29, "+Z": 39.3 });
+      // P08's per-part list is the classifier's (per-part stock
+      // 15 mm == its height, so no per-part facing); the FACING
+      // comes from the merged-stock fix-up and lives in
+      // job.layers only. (Same split as rotated_container S7.)
       expect(p08.layers).toEqual(["DRILL_D5.00_THRU", "POCKET_D4.00", "PROFILE_THRU"]);
       expect(j.flags.filter((f: string) => f.startsWith("[P08_P08]")).length).toBe(0);
       const plans = j.tool_plan.plans as any[];
-      expect(plans[0]!.tools.map((t: any) => t.id)).toEqual(["EM3.17", "EM6.35"]);
-      expect(plans[0]!.tool_changes).toBe(1);
-      expect(plans[0]!.total_seconds).toBe(596.3);
+      // Tool order is first-use order: the facing runs EM6.35 first.
+      expect(plans[0]!.tools.map((t: any) => t.id)).toEqual(["EM6.35", "EM3.17"]);
+      expect(plans[0]!.tool_changes).toBe(2);
+      expect(plans[0]!.total_seconds).toBe(1085.6);
       expect(j.suggested_material).toEqual({ thickness: 15, x: 600, y: 110 });
       const layout = Object.fromEntries((j.layout as any[]).map((p) => [p.name, p]));
       expect(layout["P02_P02"].x_mm - layout["P01_P01"].x_mm - 60).toBeCloseTo(17.7, 2);
@@ -525,7 +547,7 @@ describe("VALIDATION.md §4 regressions", () => {
       const r = plan("test/test_part.step", "out_mat", ["--mode", "full", "--material", "500x300x19"]);
       expect(r.code).toBe(0);
       const j = job(r.dir);
-      expect(j.layers.length).toBe(8);
+      expect(j.layers.length).toBe(9);
       expect((j.holes as unknown[]).length).toBe(6);
       expect(j.pocket_count).toBe(3);
       expect(j.flags.length).toBe(1);
@@ -550,16 +572,16 @@ describe("VALIDATION.md §4 regressions", () => {
   );
 
   test(
-    "23. container tool plan: A/B/C 363.5/378.8/382.4 s; # tool + # tabs lines; plan B/C manifests exist",
+    "23. container tool plan: A/B/C 406.5/421.8/436.7 s; # tool + # tabs lines; plan B/C manifests exist",
     () => {
       const r = plan("test/container.step", "container_auto", ["--auto"]);
       expect(r.code).toBe(0);
       const j = job(r.dir);
       const plans = j.tool_plan.plans as any[];
       expect(plans.map((p) => [p.id, p.tools.map((t: any) => t.id), p.tool_changes, p.total_seconds])).toEqual([
-        ["A", ["EM3.17", "EM12.70"], 1, 363.5],
-        ["B", ["D5.00", "EM12.70"], 1, 378.8],
-        ["C", ["EM3.17", "EM9.53"], 1, 382.4],
+        ["A", ["EM3.17", "EM12.70"], 1, 406.5],
+        ["B", ["D5.00", "EM12.70"], 1, 421.8],
+        ["C", ["EM3.17", "EM9.53"], 1, 436.7],
       ]);
       const lines = manifest(r.dir);
       expect(lines.filter((l) => l.startsWith("# tool:")).length).toBe(2);
@@ -593,23 +615,24 @@ describe("VALIDATION.md §4 regressions", () => {
   );
 
   test(
-    "24. kookabus full: no crash; layers 18, flags 191; plan exists; spacing from plan A",
+    "24. kookabus full: no crash; layers 21, flags 191; plan exists; spacing from plan A",
     () => {
       const r = plan("test/external/kookabus-03-enclosure.step", "kookabus_out", ["--mode", "full"]);
       expect(r.code).toBe(0);
       const j = job(r.dir);
       expect(j.parts.length).toBe(3);
-      expect(j.layers.length).toBe(18);
+      expect(j.layers.length).toBe(21);
       expect(j.flags.length).toBe(191);
       expect(j.tool_plan.error).toBeNull();
       const planA = (j.tool_plan.plans as any[])[0]!;
-      expect(planA.tools.map((t: any) => t.id)).toEqual(["D5.00", "EM9.53", "D3.40", "EM0.50"]);
+      // Tool order is first-use order: the facing runs EM9.53 first.
+      expect(planA.tools.map((t: any) => t.id)).toEqual(["EM9.53", "D5.00", "D3.40", "EM0.50"]);
       expect(planA.tool_changes).toBe(4);
-      expect(planA.total_seconds).toBe(15776.3);
+      expect(planA.total_seconds).toBe(16522.8);
       expect(j.spacing.profile_tools_from).toBe("plan A");
       expect(j.flags.some((f: string) => f.includes("TOOL PLAN"))).toBe(false);
-      expect(partByLabel(j, "P01").layers.length).toBe(8);
-      expect(partByLabel(j, "P02").layers.length).toBe(5);
+      expect(partByLabel(j, "P01").layers.length).toBe(9);
+      expect(partByLabel(j, "P02").layers.length).toBe(6);
       expect(partByLabel(j, "P03").layers.length).toBe(5);
     },
     SLOW,

@@ -115,6 +115,7 @@ import {
 } from "./layout.ts";
 import {
   choosePlan,
+  fixFacingLayers,
   formatToolPlanReport,
   manifestTxt,
   planProfileTools,
@@ -329,6 +330,40 @@ export async function classifySolidPart(
     return { manifest, dxfs };
   } finally {
     rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+/** Sync the merged DXF's facing layers with the job layers
+ * after the facing fix-up (multi_part.py: the DXF outline is
+ * the same — only the depths change). For each facing layer
+ * the job now has but the DXF lacks (the fix-up ADDED it —
+ * the per-part stock was no thicker than the part), copy the
+ * part's PROFILE_THRU entities under the facing name; for
+ * each facing layer the DXF has but the job dropped (the
+ * fix-up removed it — no excess in the merged stock), delete
+ * its entities. The common case needs neither: the per-part
+ * classifier already emitted the facing outline. Mutates the
+ * entity list and layer-name list in place. */
+export function syncFacingDxf(
+  ents: DxfEntity[],
+  layerNames: string[],
+  wantedFacingLayers: string[],
+): void {
+  const wanted = new Set(wantedFacingLayers);
+  for (let i = ents.length - 1; i >= 0; i--) {
+    const e = ents[i]!;
+    if (e.layer.endsWith("__FACING") && !wanted.has(e.layer)) ents.splice(i, 1);
+  }
+  for (let i = layerNames.length - 1; i >= 0; i--) {
+    if (layerNames[i]!.endsWith("__FACING") && !wanted.has(layerNames[i]!)) layerNames.splice(i, 1);
+  }
+  for (const fl of wantedFacingLayers) {
+    if (layerNames.includes(fl)) continue;
+    const profName = `${fl.slice(0, -"__FACING".length)}__PROFILE_THRU`;
+    const copies = ents.filter((e) => e.layer === profName);
+    if (!copies.length) continue;
+    for (const e of copies) ents.push({ ...e, layer: fl });
+    layerNames.push(fl);
   }
 }
 
@@ -785,6 +820,28 @@ export async function runMultiPart(
 
   if (mode === "check") {
     return { manifest: null, outDir };
+  }
+
+  // ---- facing fix-up (B16, multi_part.py:609-618): the
+  // per-part classifier sized each part's facing layer against
+  // its own suggested thickness, but the merged stock is one
+  // board — the given material's thickness, else the merged
+  // suggested thickness, else the tallest part's z_top. The
+  // DXF follows the layers (syncFacingDxf copies a new facing
+  // layer's outline from its PROFILE_THRU entities).
+  const mergedStockMm =
+    material !== null
+      ? material.thickness
+      : suggestedMaterial !== null
+        ? suggestedMaterial.thickness
+        : Math.max(0, ...partsOut.map((p) => p.z_top));
+  const facingFix = fixFacingLayers(combinedLayers, partsOut, mergedStockMm);
+  if (facingFix.corrected.length || facingFix.added.length || facingFix.dropped.length) {
+    syncFacingDxf(
+      mergedEnts,
+      mergedLayerNames,
+      combinedLayers.filter((L) => L.operation === "facing").map((L) => L.layer),
+    );
   }
 
   // ---- tool planning (BRA-12) on the MERGED job, so tool

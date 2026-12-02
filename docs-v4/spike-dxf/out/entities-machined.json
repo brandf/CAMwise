@@ -9,7 +9,7 @@
   "POCKET_D9.00_START5.00",
   "THROUGH_CUT",
   "PROFILE_THRU",
-  "GUIDE_CLAMP"
+  "FACING"
  ],
  "ents": [
   {
@@ -274,27 +274,72 @@
    "a1": 180
   },
   {
-   "layer": "GUIDE_CLAMP",
-   "type": "LWPOLYLINE",
-   "pts": [
-    {
-     "x": 75,
-     "y": 0
-    },
-    {
-     "x": 95,
-     "y": 0
-    },
-    {
-     "x": 95,
-     "y": 12
-    },
-    {
-     "x": 75,
-     "y": 12
-    }
-   ],
-   "closed": true
+   "layer": "FACING",
+   "type": "LINE",
+   "x1": -60,
+   "y1": 32,
+   "x2": -60,
+   "y2": -32
+  },
+  {
+   "layer": "FACING",
+   "type": "ARC",
+   "cx": -52,
+   "cy": -32,
+   "r": 8,
+   "a0": 180,
+   "a1": -90
+  },
+  {
+   "layer": "FACING",
+   "type": "LINE",
+   "x1": -52,
+   "y1": -40,
+   "x2": 52,
+   "y2": -40
+  },
+  {
+   "layer": "FACING",
+   "type": "ARC",
+   "cx": 52,
+   "cy": -32,
+   "r": 8,
+   "a0": -90,
+   "a1": 0
+  },
+  {
+   "layer": "FACING",
+   "type": "LINE",
+   "x1": 60,
+   "y1": -32,
+   "x2": 60,
+   "y2": 32
+  },
+  {
+   "layer": "FACING",
+   "type": "ARC",
+   "cx": 52,
+   "cy": 32,
+   "r": 8,
+   "a0": 0,
+   "a1": 90
+  },
+  {
+   "layer": "FACING",
+   "type": "LINE",
+   "x1": 52,
+   "y1": 40,
+   "x2": -52,
+   "y2": 40
+  },
+  {
+   "layer": "FACING",
+   "type": "ARC",
+   "cx": -52,
+   "cy": 32,
+   "r": 8,
+   "a0": 90,
+   "a1": 180
   }
  ]
 }

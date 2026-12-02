@@ -115,7 +115,15 @@
       "est": {
         "perimeter_mm": 321.133,
         "depth_mm": 9.0,
-        "loop_count": 1
+        "loop_count": 1,
+        "area_mm2": 6386.042,
+        "min_width_mm": 64.0,
+        "bbox_mm": [
+          350.625,
+          24.525,
+          450.625,
+          88.525
+        ]
       }
     },
     {
