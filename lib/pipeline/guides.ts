@@ -437,7 +437,10 @@ export function estimateForces(job: Job): ForceEstimate {
       }
       continue;
     }
-    if (tool.kind !== "endmill") continue;
+    // V4.17: a bull-nose finish estimates like an endmill of
+    // the same diameter (same feeds/stepdown/stepover) — its
+    // force is bounded by the same layer's flat rough pass.
+    if (tool.kind !== "endmill" && tool.kind !== "bull-nose") continue;
     const feed = tool.feed_mm_s;
     const stepdown = tool.stepdown_mm;
     const stepover = tool.stepover_mm;

@@ -10,6 +10,7 @@ import { describe, test, expect } from "bun:test";
 import {
   fixFacingLayers,
   formatToolPlanReport,
+  makeBullNosePlanTool,
   manifestTxt,
   orderEntries,
   planTools,
@@ -511,5 +512,98 @@ describe("B24 narrowest gap (pocketNarrowestGap)", () => {
     const gap = pocketNarrowestGap(segs, p);
     expect(gap).not.toBeNull();
     expect(Math.abs(gap! - 2.0)).toBeLessThan(1e-9);
+  });
+});
+
+describe("bull-nose finish for a floor fillet (V4.17)", () => {
+  // One 40x40x5 pocket, round plan outline (corner_radius_mm
+  // null, so the plan-corner finish variant does not fire) on a
+  // big part (cap 40 mm) — the pocket tool is EM12.70.
+  function filletedPocket(rc: number | null, corner: number | null = null): PlanInputLayer {
+    const est: PlanInputLayer["est"] = {
+      area_mm2: 1600.0,
+      min_width_mm: 40.0,
+      depth_mm: 5.0,
+      perimeter_mm: 160.0,
+      corner_radius_mm: corner,
+    };
+    if (rc !== null) est.floor_fillet_radius_mm = rc;
+    return { layer: "P01__POCKET_D5.00", operation: "pocket", start_depth: 0, cut_depth: 5, est };
+  }
+
+  test("a filleted pocket gets a rough + bull-nose finish in every plan", () => {
+    const { plans, error } = planTools([filletedPocket(2)], SETTINGS, 240.0);
+    expect(error).toBeNull();
+    expect(plans.length).toBeGreaterThan(0);
+    const plan = plans[0]!;
+    const entries = plan.layers.filter((e) => e.layer === "P01__POCKET_D5.00");
+    expect(entries.map((e) => e.kind)).toEqual(["rough", "finish"]);
+    const [rough, finish] = entries as [typeof entries[0], typeof entries[1]];
+    expect(rough!.tool_id).toBe("EM12.70");
+    expect(rough!.allowance_mm).toBe(0.5);
+    expect(finish!.tool_id).toBe("BR12.70R2.00");
+    expect(finish!.allowance_mm).toBe(0.0);
+    expect(finish!.note).toContain("floor fillet");
+    const bn = plan.tools.find((t) => t.id === "BR12.70R2.00")!;
+    expect(bn.kind).toBe("bull-nose");
+    expect(bn.dia_mm).toBe(12.7);
+    expect(bn.corner_radius_mm).toBe(2);
+    expect(plan.tools.map((t) => t.id)).toEqual(["EM12.70", "BR12.70R2.00"]);
+    expect(plan.tool_changes).toBe(1);
+  });
+
+  test("no fillet, no bull-nose", () => {
+    const { plans, error } = planTools([filletedPocket(null)], SETTINGS, 240.0);
+    expect(error).toBeNull();
+    expect(plans.length).toBeGreaterThan(0);
+    for (const plan of plans) {
+      expect(plan.tools.some((t) => t.kind === "bull-nose")).toBe(false);
+    }
+    const plan = plans[0]!;
+    const entries = plan.layers.filter((e) => e.layer === "P01__POCKET_D5.00");
+    expect(entries.map((e) => e.kind)).toEqual(["endmill"]);
+  });
+
+  test("a fillet at/above the tool radius falls back flat with a note", () => {
+    const { plans, error } = planTools([filletedPocket(8)], SETTINGS, 240.0);
+    expect(error).toBeNull();
+    expect(plans.length).toBeGreaterThan(0);
+    const plan = plans[0]!;
+    expect(plan.tools.some((t) => t.kind === "bull-nose")).toBe(false);
+    const entry = plan.layers.find((e) => e.layer === "P01__POCKET_D5.00")!;
+    expect(entry.kind).toBe("endmill");
+    expect(entry.note).toContain("NOT cut");
+  });
+
+  test("the plan-corner finish variant does not re-split a bull-nose pair", () => {
+    // Sharp plan corners (0.0) would normally earn a smaller
+    // flat finish — the filleted pocket keeps its bull-nose
+    // finish instead, and takes no third pass.
+    const { plans, error } = planTools([filletedPocket(2, 0.0)], SETTINGS, 240.0);
+    expect(error).toBeNull();
+    const plan = plans[0]!;
+    const entries = plan.layers.filter((e) => e.layer === "P01__POCKET_D5.00");
+    expect(entries.map((e) => e.kind)).toEqual(["rough", "finish"]);
+    expect(entries.map((e) => e.tool_id).sort()).toEqual(["BR12.70R2.00", "EM12.70"]);
+  });
+
+  test("makeBullNosePlanTool ids and guards", () => {
+    const tool = makeBullNosePlanTool(12.7, 2, SETTINGS);
+    expect(tool.id).toBe("BR12.70R2.00");
+    expect(tool.kind).toBe("bull-nose");
+    expect(tool.dia_mm).toBe(12.7);
+    expect(tool.corner_radius_mm).toBe(2);
+    expect(tool.name).toContain("Bull-Nose");
+    expect(tool.name).toContain("R2.00");
+    expect(() => makeBullNosePlanTool(12.7, 6.35, SETTINGS)).toThrow(/corner radius/);
+    expect(() => makeBullNosePlanTool(12.7, 0, SETTINGS)).toThrow(/corner radius/);
+  });
+
+  test("the bull-nose shows stepover in the report, not peck drilling", () => {
+    const { plans } = planTools([filletedPocket(2)], SETTINGS, 240.0);
+    const report = formatToolPlanReport({ plans: [plans[0]!], error: null }).join("\n");
+    expect(report).toContain("Bull-Nose");
+    expect(report).not.toContain("peck drilling");
+    expect(report).toContain("stepover");
   });
 });

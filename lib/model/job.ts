@@ -167,6 +167,13 @@ export interface LayerEstimate {
   perimeter_mm?: number;
   min_width_mm?: number;
   corner_radius_mm?: number | null;
+  /** Pocket floor-wall fillet radius (mm, V4.17): the radius of
+   * the fillet face at the pocket floor, when the model has one
+   * (null when the floor meets the wall sharp). The planner
+   * emits a bull-nose finish for it; the generator's finish
+   * pass leaves the fillet. This is NOT corner_radius_mm —
+   * that is the pocket outline's tightest IN-PLANE corner. */
+  floor_fillet_radius_mm?: number | null;
   depth_mm?: number;
   hole_count?: number;
   hole_dia_mm?: number;
@@ -270,11 +277,14 @@ export interface PlanLayer {
 
 /** One tool in a plan's complement. `peck` is drill-only
  * (true when the drill pecks — the peck depth is the drill's
- * own diameter, see the estimator). */
+ * own diameter, see the estimator). `corner_radius_mm` is
+ * bull-nose-only (V4.17): the corner radius the planner
+ * recorded for the finish tool. */
 export interface PlanTool {
   id: string;
-  kind: "endmill" | "drill";
+  kind: "endmill" | "drill" | "bull-nose";
   dia_mm: number;
+  corner_radius_mm?: number | null;
   name: string;
   feed_mm_s: number;
   plunge_mm_s: number;

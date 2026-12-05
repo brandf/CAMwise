@@ -1550,11 +1550,11 @@ async function classifySolid(
     cy: number,
     cz: number,
     zLow?: number,
-  ): { key: string; text: string } => {
+  ): { key: string; text: string; pocket: PocketRec | null } => {
     if (profilePoly.length && distToPolyBoundary(cx, cy, profilePoly) < 2.0) {
-      if (cz > zmax - 3.0) return { key: "outer_top", text: "outer top edge" };
-      if (cz < zmin + 3.0) return { key: "outer_bottom", text: "outer bottom edge" };
-      return { key: "outer_edge", text: "outer edge" };
+      if (cz > zmax - 3.0) return { key: "outer_top", text: "outer top edge", pocket: null };
+      if (cz < zmin + 3.0) return { key: "outer_bottom", text: "outer bottom edge", pocket: null };
+      return { key: "outer_edge", text: "outer edge", pocket: null };
     }
     let bestPocket: PocketRec | null = null;
     let bestScore: number | null = null;
@@ -1571,26 +1571,32 @@ async function classifySolid(
     if (bestPocket !== null) {
       const p = bestPocket;
       if (Math.abs(cz - p.z) < 2.0) {
-        return { key: "pocket_floor", text: `pocket floor (Z ${fmt(p.z)})` };
+        return { key: "pocket_floor", text: `pocket floor (Z ${fmt(p.z)})`, pocket: p };
       }
-      return { key: "pocket_top", text: `pocket top edge (floor Z ${fmt(p.z)})` };
+      return { key: "pocket_top", text: `pocket top edge (floor Z ${fmt(p.z)})`, pocket: p };
     }
     for (const h of holes) {
       if (Math.hypot(cx - h.cx, cy - h.cy) < h.dia / 2 + 1.0) {
-        return { key: "hole", text: `hole D${fmt(h.dia)} at (${fmt(h.cx)},${fmt(h.cy)})` };
+        return { key: "hole", text: `hole D${fmt(h.dia)} at (${fmt(h.cx)},${fmt(h.cy)})`, pocket: null };
       }
     }
-    return { key: "other", text: `face at (${pyFormatFixed(cx, 1)},${pyFormatFixed(cy, 1)}), Z ${fmt(cz)}` };
+    return { key: "other", text: `face at (${pyFormatFixed(cx, 1)},${pyFormatFixed(cy, 1)}), Z ${fmt(cz)}`, pocket: null };
   };
   const postProcess: PostProcessEntry[] = [];
   const seenPp = new Map<string, PostProcessEntry>();
   const overrides = opts.postMethodOverrides;
+  // V4.17: floor-fillet radius per pocket (the bull-nose signal).
+  // A fillet face located at a pocket floor records its radius
+  // here (min across the floor's fillet faces); the pocket layer
+  // below carries it as est.floor_fillet_radius_mm.
+  const floorFilletByPocket = new Map<PocketRec, number>();
   for (const info0 of nonprismInfo) {
     let info = info0;
     const f = info.face;
     let kind: NonPrismInfo["kind"] = info.kind;
     let locKey: string;
     let locText: string;
+    let pocket: PocketRec | null = null;
     if (kind === "taper") {
       // For a cone, the FACE centre is unreliable — it is the
       // centre of mass of the conical surface, which sits off
@@ -1600,7 +1606,7 @@ async function classifySolid(
         info.cy ?? f.center.y,
         ((info.z0 ?? 0) + (info.z1 ?? 0)) / 2,
       ];
-      ({ key: locKey, text: locText } = locateFeature(c[0], c[1], c[2], info.z0));
+      ({ key: locKey, text: locText, pocket } = locateFeature(c[0], c[1], c[2], info.z0));
       // A chamfer on a CIRCULAR edge is a cone, not a plane: a
       // short cone (Z span <= 3 mm) that is not a countersink
       // is a chamfer, not a tapered wall.
@@ -1614,7 +1620,15 @@ async function classifySolid(
       }
     } else {
       const c = f.center;
-      ({ key: locKey, text: locText } = locateFeature(c.x, c.y, c.z, f.bbox.zmin));
+      ({ key: locKey, text: locText, pocket } = locateFeature(c.x, c.y, c.z, f.bbox.zmin));
+    }
+    // V4.17: a fillet at a pocket floor is the bull-nose signal —
+    // its radius is recorded on the pocket (below), so the
+    // planner can emit a bull-nose finish for it. Only the floor
+    // counts: a top-edge fillet is a roundover, not a floor fillet.
+    if (kind === "fillet" && locKey === "pocket_floor" && pocket !== null && typeof info.radius === "number") {
+      const prev = floorFilletByPocket.get(pocket);
+      floorFilletByPocket.set(pocket, prev === undefined ? pyRound(info.radius, 3) : pyRound(Math.min(prev, info.radius), 3));
     }
     let feature: string;
     if (kind === "taper" && locKey === "hole") feature = "countersink";
@@ -1751,6 +1765,17 @@ async function classifySolid(
           } else if (k === "min_width_mm") {
             (e0 as Record<string, number>)[k] = pyRound(Math.min((e0[k] as number) ?? (v as number), v as number), 3);
           } else if (k === "corner_radius_mm") {
+            const cur = e0[k] as number | null | undefined;
+            if (v === null || v === undefined) {
+              if (cur === undefined) (e0 as Record<string, unknown>)[k] = null;
+            } else if (cur === null || cur === undefined) {
+              (e0 as Record<string, unknown>)[k] = v;
+            } else {
+              (e0 as Record<string, unknown>)[k] = pyRound(Math.min(cur, v as number), 3);
+            }
+          } else if (k === "floor_fillet_radius_mm") {
+            // V4.17: same min-fold as corner_radius_mm — the
+            // tightest floor fillet governs the bull-nose.
             const cur = e0[k] as number | null | undefined;
             if (v === null || v === undefined) {
               if (cur === undefined) (e0 as Record<string, unknown>)[k] = null;
@@ -1923,6 +1948,10 @@ async function classifySolid(
         depth_mm: pyRound(p.cut, 3),
         perimeter_mm: pyRound(segsPerimeter(p.segs), 3),
         corner_radius_mm: pocketCornerRadius(p.segs),
+        // V4.17: only present when the floor is filleted — an
+        // absent field (not null) keeps the parity manifests
+        // byte-identical for the fillet-less corpus.
+        ...(floorFilletByPocket.has(p) ? { floor_fillet_radius_mm: floorFilletByPocket.get(p)! } : {}),
         bbox_mm: poly.length
           ? [pyRound(Math.min(...xs), 3), pyRound(Math.min(...ys), 3), pyRound(Math.max(...xs), 3), pyRound(Math.max(...ys), 3)]
           : null,
