@@ -125,7 +125,7 @@ export function stockSpecFromJob(job: Record<string, unknown>, geomBounds?: Geom
   if (maxZ === null) {
     throw new Error("job has no part z_top (or top-level z_top) — cannot determine the stock top");
   }
-  const mat = job.material as { thickness?: unknown } | null | undefined;
+  const mat = job.material as { thickness?: unknown; x?: unknown; y?: unknown } | null | undefined;
   const matThick = (mat && typeof mat === "object" && typeof mat.thickness === "number" && Number.isFinite(mat.thickness))
     ? mat.thickness : null;
   const sug = job.suggested_material as { x?: unknown; y?: unknown; thickness?: unknown } | null | undefined;
@@ -137,6 +137,17 @@ export function stockSpecFromJob(job: Record<string, unknown>, geomBounds?: Geom
     if (typeof sug.y === "number" && Number.isFinite(sug.y) && sug.y > 0) yMm = sug.y;
     if (typeof sug.thickness === "number" && Number.isFinite(sug.thickness)) sugThick = sug.thickness;
   }
+  // V4.17: a job planned with --material has no suggested sheet
+  // (suggested_material is null — the material was given, not
+  // suggested), so the sheet size must come from the given
+  // material, not the 100x100 fallback below. Without this a
+  // part wider than 100 mm overflows the sim stock (the
+  // machined-bullnose fixture: a 120 mm part on a 100 mm sim
+  // sheet) and the stock validation reads the wrong stock.
+  // The suggested sheet still wins when it exists (it is the
+  // packed sheet for jobs planned without --material).
+  if (xMm === null && mat && typeof mat === "object" && typeof mat.x === "number" && Number.isFinite(mat.x) && mat.x > 0) xMm = mat.x;
+  if (yMm === null && mat && typeof mat === "object" && typeof mat.y === "number" && Number.isFinite(mat.y) && mat.y > 0) yMm = mat.y;
   // B16: the stock top is the board thickness. The max() guard keeps
   // an inconsistent job (material thinner than its tallest part —
   // the planner refuses it) on the old behaviour.

@@ -98,6 +98,13 @@ export type JobLayerGeometry = {
   part: string | null;
   z_top_mm: number;
   z_bottom_mm: number;
+  /** Floor-fillet radius (mm) the classifier detected at this
+   * layer's floor-wall junction (the pocket's est
+   * floor_fillet_radius_mm), or null when the floor meets the
+   * wall sharp. The stock validator models the fillet in the
+   * intended solid — without it a bull-nose fillet reads as
+   * extra stock above the sharp floor (V4.17). */
+  floor_fillet_radius_mm?: number | null;
   /** Assembled DXF loops (arcs as true arcs — sample with
    * loopPoints() from ./offset.ts; the verifier rasterises them). */
   loops: Loop[];
@@ -193,6 +200,13 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       : r3(zTop - cutDepth);
     const loops = loopsByLayer.get(name);
     if (!loops) fail("layer_missing_in_dxf", `job layer ${name} has no entities in ${dxfName}`);
+    // Floor-fillet radius from the layer estimate (the
+    // classifier's detected floor-wall fillet, V4.17 slice 1).
+    // A non-finite or non-positive value is no fillet.
+    const est = (jl.est ?? null) as { floor_fillet_radius_mm?: unknown } | null;
+    const rc = est && typeof est.floor_fillet_radius_mm === "number" && Number.isFinite(est.floor_fillet_radius_mm) && est.floor_fillet_radius_mm > 0
+      ? est.floor_fillet_radius_mm as number
+      : null;
     for (const loop of loops) {
       for (const p of loopPoints(loop)) {
         if (p.x < xMin) xMin = p.x;
@@ -209,6 +223,7 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       part: (jl.part ? String(jl.part) : null),
       z_top_mm: zTop,
       z_bottom_mm: floorZ,
+      floor_fillet_radius_mm: rc,
       loops,
     });
   }
