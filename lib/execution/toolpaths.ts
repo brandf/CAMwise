@@ -95,7 +95,7 @@ import {
   TAU, norm, segStart, segEnd, segReverse, nestingDepth,
 } from "../geometry/index.ts";
 import type { Pt, Seg, Loop } from "../geometry/index.ts";
-import { throwIfCancelled } from "../model/index.ts";
+import { throwIfCancelled, makeVBit } from "../model/index.ts";
 import { flattenToolpaths, summarizeMotion } from "./moves.ts";
 import type { ToolpathsIn } from "./moves.ts";
 
@@ -1445,6 +1445,89 @@ export function vcarveCenterline(loop: Loop, pitchMm = 0.5): { chains: VCarveCen
   }
   chains.sort((a, b) => b.length - a.length);
   return { chains, pitchMm: pitch };
+}
+
+/** V-carve pass generation (V4.16 slice A): one ToolpathEntry per
+ * centerline chain. The bit rapids to the chain start at
+ * clearance, plunges (feed) to the first point's tip Z, feeds
+ * along the chain with Z = surface − depth(point), then rapids
+ * back to clearance. A chain whose widest point needs more than
+ * the bit's full-diameter depth is SKIPPED with reason
+ * vcarve_needs_clearing (flat-bottom clearing is the later
+ * slice) — never cut at a capped depth, which would leave the
+ * flutes short of the outline. The surface is the part top less
+ * the layer's start_depth; the entry spans levels (z_mm null). */
+export function buildVCarve(
+  layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart,
+  clearanceZ: number, loops: Loop[], opts?: { pitchMm?: number },
+): ToolpathEntry[] {
+  if (tool.kind !== "v-bit" || typeof tool.angle_deg !== "number") {
+    fail("tool_not_vbit", `V-carve layer ${layer.layer} needs a V-bit tool with angle_deg (got kind ${tool.kind})`);
+  }
+  const profile = makeVBit(tool.angle_deg, tool.dia_mm);
+  const angleDeg = tool.angle_deg;
+  const zTop = part.top_z - layer.start_depth;
+  const entries: ToolpathEntry[] = [];
+  for (let li = 0; li < loops.length; li++) {
+    const loop = loops[li];
+    const { chains } = vcarveCenterline(loop, opts?.pitchMm);
+    for (const chain of chains) {
+      const maxClear = Math.max(...chain.map((c) => c.clearance));
+      if (vcarveNeedsClearing(maxClear, tool.dia_mm)) {
+        entries.push({
+          operation: "vcarve",
+          layer: layer.layer,
+          tool_id: tool.id,
+          feed_mm_s: tool.feed_mm_s,
+          plunge_mm_s: tool.plunge_mm_s,
+          spindle_rpm: tool.spindle_rpm,
+          pass: { kind: "finish", stepdown_index: null },
+          z_mm: null,
+          z_top_mm: r3(zTop),
+          z_bottom_mm: r3(zTop),
+          tabs: null,
+          moves: [],
+          skipped: [{
+            loop: li,
+            reason: "vcarve_needs_clearing",
+            detail: `chain max half-width ${r3(maxClear)} mm >= bit radius ${(tool.dia_mm / 2).toFixed(3)} mm — flat-bottom clearing required (later slice)`,
+          }],
+          notes: [`v-bit ${angleDeg}° dia ${tool.dia_mm} mm; chain skipped, needs clearing`],
+        });
+        continue;
+      }
+      // Depth from the tool model itself: heightAt(r) = r / tan(θ/2),
+      // the same rule as vcarveDepthMm (kept as the tested predicate).
+      const depths = chain.map((c) => profile.heightAt(c.clearance));
+      const maxDepth = Math.max(...depths);
+      const moves: Move[] = [];
+      const p0 = chain[0];
+      moves.push(mvRapid(p0.x, p0.y, clearanceZ));
+      moves.push(mvFeed(p0.x, p0.y, zTop - depths[0]));
+      for (let i = 1; i < chain.length; i++) {
+        moves.push(mvFeed(chain[i].x, chain[i].y, zTop - depths[i]));
+      }
+      const plast = chain[chain.length - 1];
+      moves.push(mvRapid(plast.x, plast.y, clearanceZ));
+      entries.push({
+        operation: "vcarve",
+        layer: layer.layer,
+        tool_id: tool.id,
+        feed_mm_s: tool.feed_mm_s,
+        plunge_mm_s: tool.plunge_mm_s,
+        spindle_rpm: tool.spindle_rpm,
+        pass: { kind: "finish", stepdown_index: null },
+        z_mm: null,
+        z_top_mm: r3(zTop),
+        z_bottom_mm: r3(zTop - maxDepth),
+        tabs: null,
+        moves,
+        skipped: [],
+        notes: [`v-bit ${angleDeg}° dia ${tool.dia_mm} mm; ${chain.length} centerline points, max depth ${r3(maxDepth)} mm`],
+      });
+    }
+  }
+  return entries;
 }
 
 // ---------------------------------------------------------------- facing (B16)
