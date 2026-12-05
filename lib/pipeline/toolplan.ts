@@ -22,6 +22,8 @@
 // is DERIVED (cutting + change), never stored — see
 // planTotalSeconds (model/job.ts), the V4.3 rule.
 import { pyRound, pyFormatFixed, fmt } from "../geometry/index.ts";
+import { finishRasterToolpaths } from "../geometry/index.ts";
+import type { FinishSurface, PocketNotch } from "../geometry/index.ts";
 import {
   planTotalSeconds,
   type LayerEstimate,
@@ -32,7 +34,6 @@ import {
   type PlanTool,
 } from "../model/index.ts";
 import type { ToolplanConfig, ToolplanTabs } from "../model/index.ts";
-import type { PocketNotch } from "../geometry/index.ts";
 
 const INCH_TO_MM = 25.4;
 
@@ -67,6 +68,10 @@ export interface ToolplanSettings {
   finish_corners: boolean;
   finish_allowance_mm: number;
   max_corner_radius_mm: number | null;
+  /** V4.15: the ball-nose diameter for sculpted-surface finishing (mm). */
+  ball_nose_dia_mm: number;
+  /** V4.15: the target scallop height for the finish raster (mm) — the stepover is sqrt(8*R*h). */
+  ball_nose_scallop_mm: number;
   _part_z_top?: Record<string, number>;
   _layer_names?: Set<string>;
   _layer_op?: Record<string, string>;
@@ -95,6 +100,13 @@ export const TOOLPLAN_DEFAULTS: ToolplanSettings = {
   max_plans: 3,
   max_endmill_ratio: 1.0 / 6.0,
   max_endmill_floor_mm: 6.35,
+  // V4.15: the default finish tool is a 1/4" ball-nose (the
+  // size Brandon's VCarve 3D finishing uses — V4_SCOPE §18 Q2
+  // still owes his actual diameters; the diameter is a config
+  // setting, so a different bit is one line), and the scallop
+  // target is 0.01 mm (a 0.504 mm stepover at R 3.175).
+  ball_nose_dia_mm: 6.35,
+  ball_nose_scallop_mm: 0.01,
   finish_corners: true,
   finish_allowance_mm: 0.5,
   max_corner_radius_mm: null,
@@ -123,6 +135,8 @@ export function toolplanSettings(cfg: ToolplanConfig): ToolplanSettings {
   if (cfg.tabs !== undefined) st.tabs = { ...st.tabs, ...cfg.tabs };
   if (cfg.max_endmill_ratio !== undefined) st.max_endmill_ratio = cfg.max_endmill_ratio;
   if (cfg.max_endmill_floor_mm !== undefined) st.max_endmill_floor_mm = cfg.max_endmill_floor_mm;
+  if (cfg.ball_nose_dia_mm !== undefined) st.ball_nose_dia_mm = cfg.ball_nose_dia_mm;
+  if (cfg.ball_nose_scallop_mm !== undefined) st.ball_nose_scallop_mm = cfg.ball_nose_scallop_mm;
   return st;
 }
 
@@ -143,6 +157,8 @@ export interface PlanInputLayer {
   diameter?: number;
   depends_on?: string;
   est: LayerEstimate;
+  /** V4.15: the sculpted surface — present only on finish layers. */
+  surface?: FinishSurface;
 }
 
 // ---------------------------------------------------------------------
@@ -302,6 +318,40 @@ export function makeVBitPlanTool(angleDeg: number, diaMm: number, st: ToolplanSe
     spindle_rpm: Math.trunc(st.spindle_rpm),
     stepdown_mm: pyRound(Math.min(st.stepdown_mm, 0.5 * diaMm), 3),
     stepover_mm: pyRound((diaMm * st.stepover_pct) / 100.0, 3),
+    tool_number: 0,
+  };
+}
+
+/** The ball-nose finishing tool (V4.15) — same feed/plunge
+ * rules as makeEndmill (diameter-scaled), but the stepover is
+ * the FINISH raster stepover from the scallop target
+ * (sqrt(8*R*h)), not the pocket stepover_pct: a ball-nose
+ * finishing at 40% stepover would leave a 0.6 mm scallop.
+ * The id is BN<dia> (cf. EM<dia> for endmills, D<dia> for
+ * drills); tool_number is assigned at plan assembly (0 here). */
+export function makeBallNosePlanTool(diaMm: number, st: ToolplanSettings): PlanTool {
+  const diaIn = diaMm / INCH_TO_MM;
+  let feed = st.feed_mm_s;
+  if (feed === null) feed = Math.min(30.0, Math.max(8.0, 5.0 * diaMm));
+  let plunge = st.plunge_mm_s;
+  if (plunge === null) plunge = feed / 3.0;
+  const stepdown = Math.min(st.stepdown_mm, 0.5 * diaMm);
+  const inchSizes = new Set(st.standard_endmills_in.map((i) => pyRound(i * INCH_TO_MM, 4)));
+  const name = inchSizes.has(pyRound(diaMm, 4))
+    ? `Ball Nose ${inchName(diaIn)}in`
+    : `Ball Nose ${pyFormatFixed(diaMm, 2)} mm`;
+  const R = diaMm / 2;
+  const stepover = Math.min(Math.sqrt(8 * R * st.ball_nose_scallop_mm), 0.5 * diaMm);
+  return {
+    id: `BN${pyFormatFixed(diaMm, 2)}`,
+    kind: "ball-nose",
+    dia_mm: pyRound(diaMm, 4),
+    name,
+    feed_mm_s: pyRound(feed, 2),
+    plunge_mm_s: pyRound(plunge, 2),
+    spindle_rpm: Math.trunc(st.spindle_rpm),
+    stepdown_mm: pyRound(stepdown, 3),
+    stepover_mm: pyRound(stepover, 3),
     tool_number: 0,
   };
 }
@@ -967,16 +1017,77 @@ function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings):
   return total;
 }
 
+/** The sculpted-surface finish estimate (V4.15) — NOT the
+ * finish-variant estFinish above (the thin wall allowance on a
+ * pocket/profile). The generator emits exactly the raster
+ * finishRasterToolpaths builds (one rapid in from clearance,
+ * one feed down to the first tool-centre point, serpentine
+ * passes with straight feed connections along the surface edge,
+ * one rapid out), so this prices the SAME polylines: the feed
+ * length is the passes plus the connections, and the entry /
+ * exit terms mirror the generator's. The estimate and the
+ * generated path cannot disagree about the pass count or length
+ * — they share the raster. */
+function estFinishSurface(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings): number {
+  const surface = layer.surface;
+  if (surface === undefined) return 0;
+  const R = tool.dia_mm / 2;
+  const raster = finishRasterToolpaths(surface, R, tool.stepover_mm);
+  const feed = Math.max(tool.feed_mm_s, 0.1);
+  const plunge = Math.max(tool.plunge_mm_s, 0.1);
+  // Feed length: every pass polyline, plus the straight feed
+  // connection from each pass's end to the next pass's start.
+  let feedLen = 0;
+  let prevEnd: { x: number; y: number; z: number } | null = null;
+  for (const pass of raster.passes) {
+    for (let i = 1; i < pass.length; i++) {
+      const a = pass[i - 1]!;
+      const b = pass[i]!;
+      feedLen += Math.sqrt((b.x - a.x) ** 2 + (b.y - a.y) ** 2 + (b.z - a.z) ** 2);
+    }
+    if (prevEnd !== null) {
+      const s = pass[0]!;
+      feedLen += Math.sqrt((s.x - prevEnd.x) ** 2 + (s.y - prevEnd.y) ** 2 + (s.z - prevEnd.z) ** 2);
+    }
+    prevEnd = pass[pass.length - 1]!;
+  }
+  let total = feedLen / feed;
+  // Entry: rapid from the previous position to clearance above
+  // the first point (APPROACH_MM nominal, as estProfile), then
+  // feed down from clearance to the first tool-centre point.
+  // Clearance here is the planner's model (part top + the
+  // clearance gap = maxZTop + 5); the generator retracts to
+  // stockTop + 5, which exceeds this by the facing excess when
+  // the stock is thicker than the part (2.0 mm on the dome =
+  // 0.2 s on the plunge term — the feed term dominates, and the
+  // same approximation is inside every other estimator).
+  const gap = clearanceGapMm(layer, st);
+  const zTop = st._part_z_top?.[layer.part ?? ""] ?? Math.max(...raster.passes.flat().map((p) => p.z - R));
+  const clearanceZ = zTop + gap;
+  const first = raster.passes[0]![0]!;
+  total += APPROACH_MM / RAPID_MM_S;
+  total += Math.max(0, clearanceZ - first.z) / plunge;
+  // Exit: one vertical retract to clearance.
+  const last = raster.passes[raster.passes.length - 1]![raster.passes[raster.passes.length - 1]!.length - 1]!;
+  total += Math.max(0, clearanceZ - last.z) / RAPID_MM_S;
+  return total;
+}
+
 // ---------------------------------------------------------------------
 // Cut order (BRA-14, BRA-15)
 // ---------------------------------------------------------------------
 
-/** Operation rank for cut order (toolplan.py OP_RANK). V-carve
- * (V4.16) sits after pocket and before profile: the engraving
- * runs on the part top once the pockets establish it, and the
- * profile-last invariant still holds (profiles sort last by
- * the first sort key regardless). */
-const OP_RANK: Record<string, number> = { facing: 0, drill: 0, pocket: 1, vcarve: 1.5, profile: 2 };
+/** Operation rank for cut order (toolplan.py OP_RANK). The
+ * finish pass runs with the pockets (rank 1): after the facing
+ * has cleared the stock above the surface, before the profile
+ * separates the part — and after any pocket at the same rank
+ * (the manifest order breaks the tie, and the finish layer is
+ * emitted after the pockets). V-carve (V4.16) sits at 1.5,
+ * after pocket and before profile: the engraving runs on the
+ * part top once the pockets establish it, and the profile-last
+ * invariant still holds (profiles sort last by the first sort
+ * key regardless). */
+const OP_RANK: Record<string, number> = { facing: 0, drill: 0, pocket: 1, finish: 1, vcarve: 1.5, profile: 2 };
 
 /** One assigned entry inside plan_tools: a layer + its tool
  * + the priced kind. _L is the source layer (tabs and the
@@ -1839,6 +1950,38 @@ export function planTools(
             `V-bit ${e.vbit_angle_deg}° dia ${pyFormatFixed(e.vbit_dia_mm!, 2)} mm`,
             estVCarve(L, tool),
           ));
+        } else if (op === "finish") {
+          // V4.15: a sculpted-surface finish layer. The ball-nose
+          // is NOT part of the enumerated endmill sets (it never
+          // substitutes for a pocket/profile tool, and no pocket
+          // tool substitutes for it) — every candidate plan that
+          // has finish layers carries one ball-nose at the
+          // configured diameter, and the layer is assigned to it.
+          // The footprint must admit the tool: the patch's narrow
+          // side has to clear the ball diameter plus 1 mm for the
+          // ball to enter and exit without clipping the neighbour
+          // — a narrower patch fails the candidate (the classifier
+          // already filtered slivers, so this is the narrow-patch
+          // case, not a missing layer).
+          if (L.surface === undefined) {
+            ok = false;
+            break;
+          }
+          const tool = makeBallNosePlanTool(st.ball_nose_dia_mm, st);
+          const bb = L.surface.bbox;
+          const narrow = Math.min(bb[2] - bb[0], bb[3] - bb[1]);
+          if (narrow < tool.dia_mm + 1.0) {
+            ok = false;
+            break;
+          }
+          assigned.push(
+            entry(
+              tool,
+              "endmill",
+              `ball-nose finish over the sculpted surface (stepover ${pyFormatFixed(tool.stepover_mm, 2)} mm)`,
+              estFinishSurface(L, tool, st),
+            ),
+          );
         } else {
           ok = false;
           break;
@@ -2142,7 +2285,7 @@ export function formatToolPlanReport(toolPlan: { plans: Plan[]; error: string | 
       `- T${t.tool_number}: ${t.name} — feed ${pyStrFloat(t.feed_mm_s)} mm/s, ` +
         `plunge ${pyStrFloat(t.plunge_mm_s)} mm/s, ${t.spindle_rpm} rpm, ` +
         `stepdown ${pyStrFloat(t.stepdown_mm)} mm` +
-        (t.kind === "endmill" ? `, stepover ${pyStrFloat(t.stepover_mm)} mm` : ", peck drilling"),
+        (t.kind === "endmill" || t.kind === "ball-nose" ? `, stepover ${pyStrFloat(t.stepover_mm)} mm` : ", peck drilling"),
     );
   }
   out.push("Cut order (tool changes marked):");

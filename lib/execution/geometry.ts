@@ -49,7 +49,7 @@ import {
   parseDxf, entitiesToSegs, parseLwpl, repairArcsInLayer, assemble,
   loopPoints, areaOf,
 } from "../geometry/index.ts";
-import type { Seg, Loop } from "../geometry/index.ts";
+import type { Seg, Loop, FinishSurface } from "../geometry/index.ts";
 
 // Round to 0.001 mm for deterministic output; normalise -0 to 0.
 const r3 = (n: number) => {
@@ -101,6 +101,10 @@ export type JobLayerGeometry = {
   /** Assembled DXF loops (arcs as true arcs — sample with
    * loopPoints() from ./offset.ts; the verifier rasterises them). */
   loops: Loop[];
+  /** V4.15: the sculpted surface a finish layer cuts — the
+   * layer has no DXF loops (loops is []), its geometry is
+   * this NURBS payload. Absent for every other layer. */
+  surface?: FinishSurface;
 };
 
 export type LoadedJobGeometry = {
@@ -113,6 +117,37 @@ export type LoadedJobGeometry = {
     z_min: number; z_max: number;
   };
 };
+
+/** V4.15: read a finish layer's surface payload out of a raw
+ * job.json layer, failing job_invalid on a present-but-malformed
+ * one (the NURBS evaluator throws on deeper malformation when
+ * the verifier evaluates it). Absent -> undefined (a non-finish
+ * layer, or a finish layer the loader then rejects). */
+function asFinishSurface(v: unknown): FinishSurface | undefined {
+  if (v === undefined || v === null) return undefined;
+  const o = v as Record<string, unknown>;
+  const bad = (why: string): never => fail("job_invalid", `surface payload: ${why}`);
+  if (typeof o !== "object" || Array.isArray(o)) bad("not an object");
+  if (o.kind !== "bspline" && o.kind !== "bezier") bad(`kind is ${JSON.stringify(o.kind)}, expected "bspline"|"bezier"`);
+  const n = o.nurbs as Record<string, unknown> | undefined;
+  if (typeof n !== "object" || n === null || Array.isArray(n)) {
+    fail("job_invalid", "surface payload: nurbs is not an object");
+  }
+  if (!Array.isArray(n.poles) || !n.poles.length) bad("nurbs.poles is not a non-empty array");
+  if (!Array.isArray(n.knotsU) || !Array.isArray(n.knotsV)) bad("nurbs.knotsU/knotsV are not arrays");
+  if (typeof n.degreeU !== "number" || typeof n.degreeV !== "number") bad("nurbs.degreeU/degreeV are not numbers");
+  if (!Array.isArray(o.uv) || o.uv.length !== 4 || !o.uv.every((x) => typeof x === "number" && Number.isFinite(x))) {
+    bad("uv is not 4 finite numbers");
+  }
+  if (!Array.isArray(o.bbox) || o.bbox.length !== 4 || !o.bbox.every((x) => typeof x === "number" && Number.isFinite(x))) {
+    bad("bbox is not 4 finite numbers");
+  }
+  const nm = o.normal as Record<string, unknown> | undefined;
+  if (typeof nm !== "object" || nm === null || typeof nm.x !== "number" || typeof nm.y !== "number" || typeof nm.z !== "number") {
+    bad("normal is not {x,y,z} numbers");
+  }
+  return v as FinishSurface;
+}
 
 /** Load a job's layer geometry from its job dir (job.json + root
  * DXF). Throws a NamedError (`.code`) on any failure — the CLI
@@ -192,14 +227,37 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       ? r3(jl.floor_z as number)
       : r3(zTop - cutDepth);
     const loops = loopsByLayer.get(name);
-    if (!loops) fail("layer_missing_in_dxf", `job layer ${name} has no entities in ${dxfName}`);
-    for (const loop of loops) {
+    // V4.15: a finish layer has no DXF entities by design — its
+    // geometry is the surface payload on the job layer. Anything
+    // else without entities is still an error, and a finish layer
+    // without a surface payload is a broken job, not an empty
+    // plane (the payload is validated below).
+    const surface = asFinishSurface(jl.surface);
+    if (!loops && !(jl.operation === "finish" && surface !== undefined)) {
+      fail("layer_missing_in_dxf", `job layer ${name} has no entities in ${dxfName}`);
+    }
+    if (jl.operation === "finish" && surface === undefined) {
+      fail("job_invalid", `job layer ${name} is a finish layer with no surface payload in job.json`);
+    }
+    const cutLoops = loops ?? [];
+    for (const loop of cutLoops) {
       for (const p of loopPoints(loop)) {
         if (p.x < xMin) xMin = p.x;
         if (p.x > xMax) xMax = p.x;
         if (p.y < yMin) yMin = p.y;
         if (p.y > yMax) yMax = p.y;
       }
+    }
+    // A finish layer's footprint is its surface bbox — it may
+    // extend past every loop (a sculpted top crowns the part,
+    // its bbox IS the part footprint, covered by the profile
+    // loop — but a pocket-floor surface's bbox is not).
+    if (surface !== undefined) {
+      const [sx0, sy0, sx1, sy1] = surface.bbox;
+      if (sx0 < xMin) xMin = sx0;
+      if (sx1 > xMax) xMax = sx1;
+      if (sy0 < yMin) yMin = sy0;
+      if (sy1 > yMax) yMax = sy1;
     }
     if (zTop > zMax) zMax = zTop;
     if (floorZ < zMin) zMin = floorZ;
@@ -209,7 +267,8 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
       part: (jl.part ? String(jl.part) : null),
       z_top_mm: zTop,
       z_bottom_mm: floorZ,
-      loops,
+      loops: cutLoops,
+      ...(surface !== undefined ? { surface } : {}),
     });
   }
   return {

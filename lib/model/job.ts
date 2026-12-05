@@ -26,7 +26,7 @@
 // (docs-v3/z_zero.md).
 
 import type { ClampContactType, ClampEntry, Machine, ZZero } from "./config.ts";
-import type { PocketNotch } from "../geometry/index.ts";
+import type { FinishSurface, PocketNotch } from "../geometry/index.ts";
 
 /** The job format version. JOB_VERSION is the latest (3);
  * a plan-time job is v2 (no toolpaths yet) and is readable —
@@ -192,7 +192,10 @@ export interface LayerEstimate {
  * pocket and facing layers (a facing layer's floor_z is the
  * part top; a drill layer has neither); centres / diameter are
  * drill-only; depends_on names the facing/parent pocket a
- * drill or child pocket cuts after (BRA-14). */
+ * drill or child pocket cuts after (BRA-14). A finish layer
+ * (V4.15, operation "finish") carries no DXF loops — its
+ * geometry is the `surface` payload (the NURBS surface); it has
+ * segment_count 0 and no floor_z (the floor IS the surface). */
 export interface JobLayer {
   layer: string;
   part: string;
@@ -206,6 +209,9 @@ export interface JobLayer {
   diameter?: number;
   depends_on?: string;
   est: LayerEstimate;
+  /** V4.15: the sculpted surface this layer finishes. Present
+   * only on finish layers. */
+  surface?: FinishSurface;
 }
 
 /** One part's placement on the sheet (layout output). x_mm /
@@ -283,10 +289,13 @@ export interface PlanLayer {
  * (true when the drill pecks — the peck depth is the drill's
  * own diameter, see the estimator). `angle_deg` is V-bit-only
  * (V4.16): the included angle, carried so the generator's
- * JobTool has it — the planner never guesses it. */
+ * JobTool has it — the planner never guesses it. kind
+ * "ball-nose" is V4.15: the finishing tool for sculpted
+ * surfaces; its stepover_mm is the raster stepover (from the
+ * scallop target), not a pocket stepover. */
 export interface PlanTool {
   id: string;
-  kind: "endmill" | "drill" | "v-bit";
+  kind: "endmill" | "drill" | "v-bit" | "ball-nose";
   dia_mm: number;
   angle_deg?: number | null;
   name: string;
