@@ -178,6 +178,10 @@ export interface ToolplanConfig {
   tabs?: Partial<ToolplanTabs>;
   max_endmill_ratio?: number | null;
   max_endmill_floor_mm?: number | null;
+  /** V4.15: the ball-nose diameter for sculpted-surface finishing (mm, default 6.35). */
+  ball_nose_dia_mm?: number;
+  /** V4.15: the target scallop height for the finish raster (mm, default 0.01). */
+  ball_nose_scallop_mm?: number;
 }
 
 /** The --config file (mldxf_config.py). Every field is optional:

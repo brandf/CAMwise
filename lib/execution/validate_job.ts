@@ -37,7 +37,7 @@ import { join } from "node:path";
 import { flattenToolpaths, summarizeMotion } from "./moves.ts";
 import type { ToolpathsIn } from "./moves.ts";
 
-const OPERATIONS = ["drill", "bore", "pocket", "facing", "profile"] as const;
+const OPERATIONS = ["drill", "bore", "pocket", "facing", "profile", "finish"] as const;
 // The generator's skip vocabulary (lib/execution/toolpaths.ts):
 // the validator must accept every reason the generator can emit,
 // or a job that hits one fails validation. "orphan_island",

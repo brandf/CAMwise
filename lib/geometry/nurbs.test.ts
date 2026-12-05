@@ -20,6 +20,8 @@ import type { NurbsSurfaceData } from "../kernel/index.ts";
 import {
   nurbsSurfacePoint,
   nurbsSurfaceHeightAt,
+  finishRasterToolpaths,
+  type FinishSurface,
   sampleSurfaceColumns,
   nurbsUvDomain,
   expandKnots,
@@ -203,6 +205,41 @@ describe("nurbs evaluator: Bezier patch vs Bernstein + finite differences", () =
   });
 });
 
+describe("finish raster", () => {
+  test("planar patch: passes along the long axis, centres offset by R", () => {
+    const data = planarPatch();
+    const surface: FinishSurface = {
+      kind: "bspline",
+      nurbs: data,
+      uv: [0, 1, 0, 1],
+      bbox: [0, 0, 60, 40],
+      normal: { x: 0, y: 0, z: 1 },
+      centerUv: [0.5, 0.5],
+    };
+    const R = 3.175;
+    const stepover = Math.sqrt(8 * R * 0.01);
+    const raster = finishRasterToolpaths(surface, R, stepover);
+    expect(raster.direction).toBe("u");
+    // across 40 mm at <= 0.504 mm: ceil(40/0.504)+1 = 81 passes.
+    expect(raster.passes.length).toBe(81);
+    for (const pass of raster.passes) {
+      for (const p of pass) {
+        // Flat surface at z=5, normal +Z: every centre is at 5+R.
+        expect(Math.abs(p.z - (5 + R))).toBeLessThan(1e-9);
+      }
+    }
+    // Serpentine: pass 0 runs +x, pass 1 runs -x.
+    expect(raster.passes[0]![0]!.x).toBeLessThan(raster.passes[0]!.at(-1)!.x);
+    expect(raster.passes[1]![0]!.x).toBeGreaterThan(raster.passes[1]!.at(-1)!.x);
+    // The stepover never exceeds the target.
+    const ys = raster.passes.map((p) => p[0]!.y);
+    for (let k = 1; k < ys.length; k++) {
+      expect(ys[k]! - ys[k - 1]!).toBeLessThanOrEqual(stepover + 1e-9);
+    }
+  });
+
+});
+
 describe("nurbs evaluator: sculpted dome vs the kernel", () => {
   let kernel: Kernel;
   let data: NurbsSurfaceData;
@@ -304,5 +341,41 @@ describe("nurbs evaluator: sculpted dome vs the kernel", () => {
     expect(Math.max(...zs)).toBeLessThanOrEqual(11.99);
     // The UV domain is the unit square for this fixture.
     expect(nurbsUvDomain(data)).toEqual([0, 1, 0, 1]);
+  });
+  test("dome: centres sit R above the surface along the normal", () => {
+    const surface: FinishSurface = {
+      kind: "bspline",
+      nurbs: data,
+      uv,
+      bbox: [0, 0, 60, 40],
+      normal: { x: 0, y: 0, z: 1 },
+      centerUv: [0.5, 0.5],
+    };
+    const R = 3.175;
+    const raster = finishRasterToolpaths(surface, R, Math.sqrt(8 * R * 0.01));
+    expect(raster.direction).toBe("u");
+    expect(raster.passes.length).toBeGreaterThan(70);
+    // Every sampled centre is R above the surface along the
+    // oriented normal — so the VERTICAL gap to the surface point
+    // directly below it is R/nz (the below-point sits at a
+    // shifted parameter on a sloped surface), with nz in (0.9, 1]
+    // on this gentle dome: dz in [R, R/0.9].
+    for (let k = 0; k < raster.passes.length; k += 10) {
+      const pass = raster.passes[k]!;
+      for (let s = 0; s < pass.length; s += 10) {
+        const p = pass[s]!;
+        // Centres at the patch corners can sit a hair OUTSIDE the
+        // footprint (the B-spline fit's rim normal tilts slightly
+        // outward) — no surface exists there, so the inversion
+        // correctly returns null; the verifier's probes are inset
+        // and never query those.
+        if (p.x < 0 || p.x > 60 || p.y < 0 || p.y > 40) continue;
+        const hz = nurbsSurfaceHeightAt(data, uv, p.x, p.y);
+        expect(hz).not.toBeNull();
+        const dz = p.z - hz!;
+        expect(dz).toBeGreaterThanOrEqual(R - 1e-6);
+        expect(dz).toBeLessThanOrEqual(R / 0.9);
+      }
+    }
   });
 });

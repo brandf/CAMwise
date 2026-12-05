@@ -94,7 +94,8 @@ import {
   offsetLoop, loopPoints, segPoints, areaOf, pointInLoop, distToLoop, distToSeg, dist,
   TAU, norm, segStart, segEnd, segReverse, nestingDepth,
 } from "../geometry/index.ts";
-import type { Pt, Seg, Loop } from "../geometry/index.ts";
+import { finishRasterToolpaths } from "../geometry/index.ts";
+import type { Pt, Seg, Loop, FinishSurface } from "../geometry/index.ts";
 import { throwIfCancelled } from "../model/index.ts";
 import { flattenToolpaths, summarizeMotion } from "./moves.ts";
 import type { ToolpathsIn } from "./moves.ts";
@@ -389,7 +390,7 @@ function tabbedContourMoves(segs: Seg[], zBot: number, thickness: number, spans:
 // ---------------------------------------------------------------- job model
 type JobTool = { id: string; kind: string; dia_mm: number; feed_mm_s: number; plunge_mm_s: number; spindle_rpm: number; stepdown_mm: number; stepover_mm: number };
 type PlanLayer = { operation: string; kind: string; layer: string; tool_id: string; allowance_mm: number; overcut_mm_per_side?: number; tabs: { count: number; length_mm: number; thickness_mm: number } | null };
-type JobLayer = { layer: string; operation: string; part: string; start_depth: number; cut_depth: number; floor_z?: number | null; centres?: [number, number][]; diameter?: number; est?: Record<string, number>; depends_on?: string | null };
+type JobLayer = { layer: string; operation: string; part: string; start_depth: number; cut_depth: number; floor_z?: number | null; centres?: [number, number][]; diameter?: number; est?: Record<string, number>; depends_on?: string | null; surface?: FinishSurface };
 // z_top is the part's own height (from job.json); top_z is the
 // part's top in job coords — its own z_top (bottom-aligned, B16),
 // so the part's bottom is 0, the stock bottom.
@@ -1895,6 +1896,85 @@ function boreDiscCleared(
   return true;
 }
 
+// ---------------------------------------------------------------- finish (V4.15: ball-nose 3D finish)
+// A finish layer has no DXF loops — its geometry is the surface
+// payload on the job layer. The moves are the raster
+// finishRasterToolpaths builds (the SAME raster the planner's
+// estFinishSurface prices, so the estimate and the generated
+// path agree on the pass count and length): one rapid in to
+// clearance above the first tool-centre point, one feed down to
+// it, serpentine feed passes with straight feed connections
+// along the surface edge, one rapid out to clearance.
+//
+// Entry/exit: the feed down from clearance is through air — the
+// facing already cleared the stock above the part top, and the
+// first tool-centre point sits above the part top by up to R.
+// The edge passes run ON the patch boundary (see the raster's
+// comment): where the surface meets a neighbour wall ABOVE the
+// edge, the ball kisses the wall's base — the sim verifier
+// catches that as gouge.
+function buildFinish(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart, clearanceZ: number): ToolpathEntry {
+  const surface = layer.surface;
+  if (surface === undefined) fail("finish_no_surface", `finish layer ${layer.layer} has no surface payload in job.json`);
+  const R = tool.dia_mm / 2;
+  const raster = finishRasterToolpaths(surface, R, tool.stepover_mm);
+  if (!raster.passes.length || !raster.passes[0]!.length) fail("finish_no_passes", `finish layer ${layer.layer}: the raster is empty`);
+  // The cut's Z band is the surface's exact Z range, from the
+  // layer's own depths (the validator's model: z_top = part top
+  // − start_depth, z_bottom = z_top − cut_depth) — not a sampled
+  // grid, whose min/max miss the true extrema by the grid spacing
+  // (measured: the grid min was 9.99 against the true 9.959).
+  const zTopMm = part.top_z - layer.start_depth;
+  const zBotMm = zTopMm - layer.cut_depth;
+  const entry: ToolpathEntry = {
+    operation: "finish", layer: layer.layer, tool_id: tool.id,
+    feed_mm_s: tool.feed_mm_s, plunge_mm_s: tool.plunge_mm_s, spindle_rpm: tool.spindle_rpm,
+    // A finish pass spans Z (the tool centre rides the surface),
+    // so z_mm is null — validate_job requires a finish pass to
+    // have stepdown_index null AND z_mm null.
+    pass: { kind: "finish", stepdown_index: null }, z_mm: null, z_top_mm: r3(zTopMm), z_bottom_mm: r3(zBotMm),
+    tabs: null, moves: [], skipped: [],
+    notes: [
+      `ball-nose finish over the sculpted surface: ${raster.passes.length} passes along ${raster.direction}, stepover ${r3(tool.stepover_mm)} mm, tool R ${r3(R)} mm`,
+    ],
+  };
+  const first = raster.passes[0]![0]!;
+  // The moves carry the tool TIP z, not the centre z: the sim's
+  // envelope is tip_z + heightAt(r) (the ball's lower hemisphere
+  // above its tip), and G-code Z is the tip too. The raster gives
+  // CENTRE positions (surface + R*normal); the tip is straight
+  // below the centre by R, so tip_z = centre_z - R. Emitting the
+  // centre z made the sim read the tip as ~13.2 mm at the rim —
+  // above the facing floor — and cut nothing (measured: 449/459
+  // finish probes above floor, worst 1.985 mm, on the first
+  // verify run). With the tip z, the ball's surface touches the
+  // design surface exactly at the contact point (centre - R*n).
+  const tipZ = (p: { z: number }) => r3(p.z - R);
+  entry.moves.push(mvRapid(first.x, first.y, clearanceZ));
+  entry.moves.push(mvFeed(first.x, first.y, tipZ(first)));
+  let prevEnd: { x: number; y: number; z: number } | null = null;
+  raster.passes.forEach((pass, pi) => {
+    if (prevEnd !== null) {
+      // Straight feed connection along the surface edge to the
+      // next pass's start — the tool stays at cutting depth, no
+      // retract (serpentine).
+      const s = pass[0]!;
+      entry.moves.push(mvFeed(s.x, s.y, tipZ(s)));
+    }
+    // The first point of the first pass is already the feed-down
+    // target — do not emit it twice (a zero-length feed move).
+    const start = pi === 0 ? 1 : 0;
+    for (let i = start; i < pass.length; i++) {
+      const p = pass[i]!;
+      entry.moves.push(mvFeed(p.x, p.y, tipZ(p)));
+    }
+    prevEnd = pass[pass.length - 1]!;
+  });
+  const last = prevEnd!;
+  entry.moves.push(mvRapid(last.x, last.y, clearanceZ));
+  return entry;
+}
+
 // ---------------------------------------------------------------- main
 /** Generate the toolpaths for a job dir, in-process. Returns
  * the CLI envelope: {ok:true, toolpaths, stats} on success, the
@@ -1985,7 +2065,13 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
       const tool = tools.get(pl.tool_id);
       if (!tool) fail("tool_unknown", `plan layer ${pl.layer} names tool ${pl.tool_id}, not in the chosen plan`);
       const loops = loopsByLayer.get(pl.layer);
-      if (!loops) fail("layer_missing_in_dxf", `plan layer ${pl.layer} has no entities in ${dxfName}`);
+      // V4.15: a finish layer has no DXF entities by design —
+      // its geometry is the surface payload on the job layer.
+      // Anything else without entities is still an error.
+      if (loops === undefined && (pl.operation !== "finish" || jl.surface === undefined)) {
+        fail("layer_missing_in_dxf", `plan layer ${pl.layer} has no entities in ${dxfName}`);
+      }
+      const cutLoops = loops ?? [];
       let made: ToolpathEntry[] = [];
       let rapidDown = false;
       if (pl.operation === "drill") {
@@ -1998,9 +2084,10 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
         }
         made = [buildDrill(jl, pl, tool, part, clearanceZ, rapidDown)];
       }
-      else if (pl.operation === "pocket") made = buildPocket(jl, pl, tool, part, clearanceZ, loops);
-      else if (pl.operation === "facing") made = buildFacing(jl, pl, tool, part, clearanceZ, stockTop, loops);
-      else if (pl.operation === "profile") made = buildProfile(jl, pl, tool, part, clearanceZ, loops);
+      else if (pl.operation === "pocket") made = buildPocket(jl, pl, tool, part, clearanceZ, cutLoops);
+      else if (pl.operation === "facing") made = buildFacing(jl, pl, tool, part, clearanceZ, stockTop, cutLoops);
+      else if (pl.operation === "profile") made = buildProfile(jl, pl, tool, part, clearanceZ, cutLoops);
+      else if (pl.operation === "finish") made = [buildFinish(jl, pl, tool, part, clearanceZ)];
       else fail("operation_unknown", `plan layer ${pl.layer} has unknown operation ${pl.operation}`);
       let moves = 0;
       for (const e of made) {

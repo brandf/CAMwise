@@ -904,6 +904,32 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
             })),
           };
         }
+        // The finish layer's NURBS poles are absolute XY too
+        // (V4.15): translate them by the same (dx, dy), and
+        // the surface bbox with them — re-rounded to the 3 dp
+        // the translated fields are written at. The poles' z
+        // and the UV bounds do not move (layout is an XY
+        // translation; the pack rotation was applied to the
+        // solid before classification, so the poles are
+        // already in the final rotated frame).
+        if (L.surface !== undefined) {
+          const s = L.surface;
+          L.surface = {
+            ...s,
+            nurbs: {
+              ...s.nurbs,
+              poles: s.nurbs.poles.map((row) =>
+                row.map((p) => ({ x: pyRound(p.x + dx, 3), y: pyRound(p.y + dy, 3), z: p.z })),
+              ),
+            },
+            bbox: [
+              pyRound(s.bbox[0] + dx, 3),
+              pyRound(s.bbox[1] + dy, 3),
+              pyRound(s.bbox[2] + dx, 3),
+              pyRound(s.bbox[3] + dy, 3),
+            ],
+          };
+        }
       }
       p.x_mm = pyRound(margin + pl.x, 3);
       p.y_mm = pyRound(margin + pl.y, 3);

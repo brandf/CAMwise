@@ -484,3 +484,174 @@ export function nurbsSurfaceHeightAt(
 }
 
 export { sub };
+
+/**
+ * The NURBS payload of a finish layer (V4.15): a detected sculpted
+ * surface the classifier decided is finishable from above, carried
+ * on the layer so the toolplan (footprint vs ball-nose), the
+ * toolpath generator (tool centre = surface point + outward normal
+ * x R) and the sim verifier (the intended-floor map over the
+ * surface) all read the SAME surface — the classifier's
+ * surfaceData, not a re-derived copy.
+ *
+ * Coordinates are the part-local frame the classifier wrote (the
+ * searched + bottom-aligned solid's frame); layout() translates
+ * the poles + bbox by (dx, dy) into sheet frame for multi-part
+ * jobs, exactly as it translates est.bbox_mm. Single-part jobs
+ * never run layout(), so the poles are already in job frame.
+ */
+export interface FinishSurface {
+  /** The kernel surfaceData kind this was read from ("bspline",
+   * or "bezier" when the bezier branch carried NURBS data). */
+  kind: "bspline" | "bezier";
+  /** The NURBS data (degrees, poles, knots, multiplicities,
+   * weights) — the occt-wasm NurbsSurfaceData shape, with poles
+   * as {x, y, z} objects. */
+  nurbs: NurbsSurfaceData;
+  /** The face's UV bounds [uMin, uMax, vMin, vMax]. */
+  uv: [number, number, number, number];
+  /** The face's XY footprint bbox [xMin, yMin, xMax, yMax]. */
+  bbox: [number, number, number, number];
+  /** The face's oriented normal at its centre (surfaceNormal at
+   * the centre UV) — the direction the tool offset goes, away
+   * from the solid. The NURBS parametrisation's normal may
+   * point either way; the generator flips against this. */
+  normal: Vec3;
+  /** The UV of the face centre (where `normal` was read). */
+  centerUv: [number, number];
+}
+
+/**
+ * Check a surface is a top-facing heightfield: the oriented normal
+ * (flipped to agree with the face's oriented normal) points up
+ * (z >= minZ) at every sample of a coarse grid, so the surface is
+ * single-valued in z over its footprint and a ball-nose can finish
+ * it from above. Returns the minimum oriented z, or null when a
+ * sample's normal degenerates (parallel partials) — the caller
+ * then keeps the text-only post-processing.
+ *
+ * minZ 0.2 admits slopes up to ~78 deg from vertical; a vertical
+ * wall (nz ~ 0) or an overhang (nz < 0 on a top-facing face) fails
+ * the check and stays manual.
+ */
+export function surfaceTopHeightfieldMinZ(
+  data: NurbsSurfaceData,
+  uv: [number, number, number, number],
+  orientedNormal: Vec3,
+  minZ = 0.2,
+  steps = 8,
+): number | null {
+  const [uMin, uMax, vMin, vMax] = uv;
+  let min = Infinity;
+  for (let a = 0; a <= steps; a++) {
+    for (let b = 0; b <= steps; b++) {
+      const u = uMin + ((uMax - uMin) * a) / steps;
+      const v = vMin + ((vMax - vMin) * b) / steps;
+      const sp = nurbsSurfacePointOriented(data, u, v, orientedNormal);
+      if (sp.normal.x === 0 && sp.normal.y === 0 && sp.normal.z === 0) return null;
+      if (sp.normal.z < minZ) return null;
+      if (sp.normal.z < min) min = sp.normal.z;
+    }
+  }
+  return min;
+}
+
+/** A constant-stepover raster over a finish surface: the
+ * tool-centre polylines, one per pass, in cut order. */
+export interface FinishRaster {
+  /** "u": passes run along u (constant v, stepped across v);
+   * "v": passes run along v. The pass direction is the patch's
+   * long direction (fewer, longer passes). */
+  direction: "u" | "v";
+  /** Tool-centre polylines, serpentine-ordered (alternate passes
+   * run in opposite directions, so the generator connects each
+   * pass to the next with a short feed along the surface edge
+   * instead of a rapid retract). */
+  passes: Vec3[][];
+  /** The stepover used (mm, surface arc length). */
+  stepoverMm: number;
+}
+
+/**
+ * Build the constant-stepover raster for a finish surface (V4.15)
+ * — the ONE source of truth for the finish geometry: the toolpath
+ * generator emits these polylines as moves, and the planner's
+ * estFinish prices the same polylines, so the estimate and the
+ * generated path cannot disagree about the pass count or length.
+ *
+ * Passes run along the patch's long direction, stepped across the
+ * short direction by `stepoverMm` of SURFACE arc length: the step
+ * in the stepover parameter is stepover / max|dS/dparam| over a
+ * coarse grid, so the surface stepover never exceeds the target
+ * anywhere on the patch (conservative where the metric stretches).
+ * Along a pass, samples are ~alongPitchMm apart in arc length by
+ * the same rule. The tool centre is the surface point + the
+ * oriented normal x toolRadiusMm — the exact offset, not a grid
+ * approximation.
+ *
+ * The edge passes run ON the patch boundary (no inset): the
+ * surface's own edge is the cut boundary. Where the surface meets
+ * a neighbour wall ABOVE the edge, the ball kisses the wall's
+ * base — the sim verifier catches that as gouge (the wall's
+ * intended floor is above the surface), so it fails loudly
+ * rather than cutting silently; the dome fixture's edge is the
+ * plate side, which sits BELOW the rim, so no kiss there.
+ */
+export function finishRasterToolpaths(
+  surface: FinishSurface,
+  toolRadiusMm: number,
+  stepoverMm: number,
+  alongPitchMm = 0.5,
+): FinishRaster {
+  const { nurbs, uv, normal } = surface;
+  const [uMin, uMax, vMin, vMax] = uv;
+  // Metric maxima over a coarse grid (the step sizing rule).
+  const gridSteps = 16;
+  const us = Array.from({ length: gridSteps + 1 }, (_, i) => uMin + ((uMax - uMin) * i) / gridSteps);
+  const vs = Array.from({ length: gridSteps + 1 }, (_, i) => vMin + ((vMax - vMin) * i) / gridSteps);
+  const grid = nurbsSurfaceGrid(nurbs, us, vs);
+  let maxDu = 0;
+  let maxDv = 0;
+  for (const row of grid) {
+    for (const sp of row) {
+      maxDu = Math.max(maxDu, norm(sp.du));
+      maxDv = Math.max(maxDv, norm(sp.dv));
+    }
+  }
+  if (!(maxDu > 1e-9) || !(maxDv > 1e-9)) {
+    throw new Error("finish raster: degenerate surface metric (a partial vanishes)");
+  }
+  const lenU = maxDu * (uMax - uMin);
+  const lenV = maxDv * (vMax - vMin);
+  const direction: "u" | "v" = lenU >= lenV ? "u" : "v";
+  const acrossLen = direction === "u" ? lenV : lenU;
+  const alongMax = direction === "u" ? maxDu : maxDv;
+  // ceil(L/s) + 1 passes, endpoints inclusive: the spacing is
+  // L / ceil(L/s) <= s, so the surface stepover never exceeds
+  // the target (ceil(L/s) passes alone would space them at
+  // L / (ceil(L/s) - 1) > s when L/s is not an integer).
+  const nPasses = Math.max(2, Math.ceil(acrossLen / stepoverMm) + 1);
+  const passes: Vec3[][] = [];
+  for (let k = 0; k < nPasses; k++) {
+    const t = nPasses === 1 ? 0.5 : k / (nPasses - 1);
+    const across = direction === "u" ? vMin + (vMax - vMin) * t : uMin + (uMax - uMin) * t;
+    // Sample the pass at ~alongPitchMm arc length.
+    const alongSpan = direction === "u" ? uMax - uMin : vMax - vMin;
+    const nSamples = Math.max(2, Math.ceil((alongMax * alongSpan) / alongPitchMm) + 1);
+    const pts: Vec3[] = [];
+    for (let s = 0; s < nSamples; s++) {
+      const a = direction === "u" ? uMin + ((uMax - uMin) * s) / (nSamples - 1) : across;
+      const b = direction === "u" ? across : vMin + ((vMax - vMin) * s) / (nSamples - 1);
+      const sp = nurbsSurfacePointOriented(nurbs, a, b, normal);
+      pts.push({
+        x: sp.point.x + sp.normal.x * toolRadiusMm,
+        y: sp.point.y + sp.normal.y * toolRadiusMm,
+        z: sp.point.z + sp.normal.z * toolRadiusMm,
+      });
+    }
+    // Serpentine: alternate passes run in opposite directions.
+    if (k % 2 === 1) pts.reverse();
+    passes.push(pts);
+  }
+  return { direction, passes, stepoverMm };
+}
