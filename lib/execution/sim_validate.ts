@@ -60,7 +60,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Job, ValidationSection, ValidationPartResult } from "../model/index.ts";
 import type { Loop, Pt, Seg } from "../geometry/index.ts";
-import { areaOf, loopPoints, norm, offsetLoop, pointInPolygon, segReverse, TAU } from "../geometry/index.ts";
+import { areaOf, loopPoints, norm, offsetLoop, pointInPolygon, segReverse, TAU, sampleSurfaceColumns } from "../geometry/index.ts";
 import type { JobLayerGeometry, LoadedJobGeometry } from "./geometry.ts";
 import type { PreparedSim } from "./sim.ts";
 import {
@@ -129,6 +129,16 @@ export interface StockOverlay {
   partAt: Uint8Array;
   parts: OverlayPart[];
   voids: OverlayVoid[];
+  /** V4.15: the sculpted top per column — a finish layer's
+   * surface lowers the part's top over its footprint, so the
+   * solid there is [0, surface] instead of [0, heightMm].
+   * +Infinity where no finish surface covers the column (the
+   * flat height governs). The sampler's per-column MIN height
+   * is used (the same value check A's F build uses), so a
+   * column's solid top is the lowest surface point over it.
+   * Two finish surfaces over one column take the min (both
+   * cut — the lower governs). */
+  topHeights: Float32Array;
   /** Kerf band: each part's footprint dilated EUCLIDEANLY by
    * its profile tool's DIAMETER (the band the profile cut
    * clears outside the outline — the toolpath is offset outward
@@ -807,7 +817,7 @@ export function buildStockOverlay(
       const entry = entries.find((e) => e.layer === l.layer && e.operation === "profile");
       const r = entry ? toolRadiusById.get(entry.tool_id) ?? 0 : 0;
       profileMasks.push({ part: p, layer: l.layer, mask, toolR: r });
-    } else if (l.operation === "pocket" || l.operation === "drill" || l.operation === "bore" || l.operation === "finish") {
+    } else if (l.operation === "pocket" || l.operation === "drill" || l.operation === "bore") {
       const skipped = skippedByLayer.get(l.layer) ?? new Set<number>();
       // ONE void per layer, even-odd over ALL its loops. The old
       // code pushed one void per loop and solidIntervalsAt
@@ -1102,7 +1112,36 @@ export function buildStockOverlay(
     const dilated = dilateMask(tabAt, nx, ny, pitchMm, pitchMm);
     for (let c = 0; c < tabAt.length; c++) tabAt[c] = partAt[c] ? 0 : dilated[c];
   }
-  return { nx, ny, pitchMm, x0, y0, topMm, partAt, edgeAt, parts, voids, kerfAt, kerfCoreAt, kerfPartAt, kerfMm, tabAt, zoneIdAt, tabs };
+  // V4.15: a finish layer's surface is the part's top over its
+  // footprint — the solid there is [0, surface], not [0, H].
+  // (The finish layer pushes no void: it has no DXF loops, so a
+  // void mask over it would be empty, and a constant [lo, hi]
+  // band cannot express a sculpted top anyway.) Sampled at the
+  // sim pitch from the shared NURBS evaluator, per-column MIN
+  // height — the same value check A's F build uses. A column
+  // the sampler leaves null keeps +Infinity (the flat height
+  // governs — the sampler's pitch is capped at 0.8x the column
+  // pitch, so a null is a hole in the footprint, not an
+  // uncovered column; the sim's cut there is guarded by check
+  // A's global no-gouge, not by this solid).
+  const topHeights = new Float32Array(nx * ny).fill(Infinity);
+  for (const l of loaded.layers) {
+    if (l.operation !== "finish" || l.surface === undefined) continue;
+    const cols = sampleSurfaceColumns(l.surface.nurbs, l.surface.uv, pitchMm, pitchMm, l.surface.bbox);
+    if (cols === null) continue;
+    for (let j = 0; j < cols.ny; j++) {
+      for (let i = 0; i < cols.nx; i++) {
+        const z = cols.heights[j * cols.nx + i];
+        if (z === null) continue;
+        const gx = Math.floor((cols.x0 + i * cols.pitch - x0) / pitchMm);
+        const gy = Math.floor((cols.y0 + j * cols.pitch - y0) / pitchMm);
+        if (gx < 0 || gx >= nx || gy < 0 || gy >= ny) continue;
+        const idx = gy * nx + gx;
+        if (z < topHeights[idx]!) topHeights[idx] = z;
+      }
+    }
+  }
+  return { nx, ny, pitchMm, x0, y0, topMm, partAt, edgeAt, parts, voids, kerfAt, kerfCoreAt, kerfPartAt, kerfMm, tabAt, zoneIdAt, tabs, topHeights };
 }
 
 // ---------------------------------------------------------------- classify
@@ -1120,14 +1159,16 @@ function subtractInterval(list: [number, number][], lo: number, hi: number): [nu
 }
 
 /** The solid's intervals at a column: [0, height] minus the
- * voids covering it. */
+ * voids covering it — the height is the sculpted top where a
+ * finish surface covers the column (V4.15 topHeights), else
+ * the part's flat height. */
 function solidIntervalsAt(
   overlay: StockOverlay,
   voidsByPart: OverlayVoid[][],
   part: number,
   col: number,
 ): [number, number][] {
-  const H = overlay.parts[part]!.heightMm;
+  const H = Math.min(overlay.parts[part]!.heightMm, overlay.topHeights[col]!);
   let list: [number, number][] = H > 0 ? [[0, H]] : [];
   for (const v of voidsByPart[part] ?? []) {
     if (!v.mask[col]) continue;

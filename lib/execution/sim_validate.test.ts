@@ -124,6 +124,9 @@ function syntheticOverlay(opts: {
     parts: [{ name: "P01", heightMm: H, facing: opts.facing ?? false }],
     voids, kerfAt, kerfCoreAt, kerfPartAt, kerfMm: 2 * PITCH,
     tabAt, zoneIdAt, tabs,
+    // V4.15: no finish surface in these synthetic overlays —
+    // the flat height governs everywhere.
+    topHeights: new Float32Array(nx * ny).fill(Infinity),
   };
 }
 

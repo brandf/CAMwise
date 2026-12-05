@@ -69,6 +69,7 @@ import { join } from "node:path";
 import { sampleMove } from "./moves.ts";
 import type { FlatMove } from "./moves.ts";
 import { loopPoints, segPoints, pointInLoop, pointInPolygon, offsetLoop, distToLoop, distToSeg } from "../geometry/index.ts";
+import { sampleSurfaceColumns, nurbsSurfaceHeightAt } from "../geometry/index.ts";
 import type { Pt, Seg } from "../geometry/index.ts";
 import { throwIfCancelled } from "../model/index.ts";
 
@@ -903,6 +904,76 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
               ? `no bottom-pass probe points (${skippedOut} sampled point(s) outside the stock — part is the sheet, skipped)`
               : "no bottom-pass probe points (empty moves)");
         }
+      } else if (op === "finish") {
+        // V4.15: the finish layer's intended floor IS the
+        // sculpted surface — F = min(F, surface height) over the
+        // footprint, from the shared NURBS evaluator's
+        // per-column sampler (the same surface the generator's
+        // raster rode, so the intended floor and the cut agree
+        // to the column pitch). A finish layer with no entries
+        // never reaches this branch: the no-entries continue
+        // above leaves F at stock top — nothing cuts it, so it
+        // must stay uncut.
+        const surface = jl.surface;
+        if (surface === undefined) {
+          fail("finish_no_surface", `finish layer ${jl.layer} has no surface payload in the loaded geometry`);
+        }
+        const cols = sampleSurfaceColumns(surface.nurbs, surface.uv, pitch, pitch, surface.bbox);
+        if (cols === null) {
+          fail("finish_not_heightfield", `finish layer ${jl.layer}: the surface sampler degenerated (the classifier's heightfield guard passed it, so this is a verifier bug)`);
+        }
+        // cols is a grid over the surface bbox at the sim pitch,
+        // heights[j*nx+i] the minimum surface z in that column
+        // (null where no sample fell — the sampler's pitch is
+        // capped at 0.8x the column pitch, so a null is a hole
+        // in the footprint, not an uncovered column; F keeps
+        // the stock top there and the global check guards it).
+        for (let j = 0; j < cols.ny; j++) {
+          for (let i = 0; i < cols.nx; i++) {
+            const z = cols.heights[j * cols.nx + i];
+            if (z === null) continue;
+            const gx = Math.floor((cols.x0 + i * cols.pitch - grid.x0) / pitch);
+            const gy = Math.floor((cols.y0 + j * cols.pitch - grid.y0) / pitch);
+            if (gx < 0 || gx >= grid.nx || gy < 0 || gy >= grid.ny) continue;
+            const idx = gy * grid.nx + gx;
+            if (z < F[idx]) F[idx] = z;
+          }
+        }
+        // Probes: interior points of the footprint, inset by the
+        // tool radius + 2*pitch from every edge (the pocket
+        // probes' inset rule — the ball's centre at the
+        // footprint edge leaves the edge column half-cut), on a
+        // ~2 mm grid. Expected = the surface height at the probe
+        // (two-sided the same way: the sim must have cut DOWN
+        // to the surface — a probe fails when material the
+        // finish should have removed is still there). The sim's
+        // height at a probe is the surface height at the nearest
+        // raster tangency point (within stepover/2 = 0.25 mm
+        // horizontally), so the slope error is ~0.04 mm on the
+        // gentle dome — inside tol (pitch + 0.05).
+        const R = rMin;
+        const inset = R + 2 * pitch;
+        const [bx0, by0, bx1, by1] = surface.bbox;
+        let probeTotal = 0;
+        for (let y = by0 + inset; y <= by1 - inset + 1e-9; y += 2) {
+          for (let x = bx0 + inset; x <= bx1 - inset + 1e-9; x += 2) {
+            if (x < grid.x0 || x >= grid.x0 + grid.nx * pitch
+              || y < grid.y0 || y >= grid.y0 + grid.ny * pitch) continue;
+            const expected = nurbsSurfaceHeightAt(surface.nurbs, surface.uv, x, y);
+            if (expected === null) continue;
+            const h = heightAt(grid, x, y);
+            res.probes++;
+            probeTotal++;
+            if (h > expected + tol) {
+              res.failed++;
+              if (h - expected > res.worst_mm) res.worst_mm = h - expected;
+              if (process.env.SIM_VERIFY_DEBUG) {
+                console.error(`[debug] failed finish probe ${jl.layer}: (${x.toFixed(2)},${y.toFixed(2)}) expected surface z=${expected.toFixed(2)} sim h=${h.toFixed(2)}`);
+              }
+            }
+          }
+        }
+        res.note = `${probeTotal} surface probes (inset ${inset.toFixed(2)} mm), expected = the sculpted surface`;
       } else {
         res.note = `unknown operation ${JSON.stringify(op)} — no feature built (the global check still guards it)`;
       }
