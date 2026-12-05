@@ -18,6 +18,8 @@ export type {
   BoundingBoxOptions,
   SurfaceData,
   SurfaceKind,
+  NurbsSurfaceData,
+  NurbsSurfaceInput,
   CurveData,
   CurveKind,
   PointClassification,
