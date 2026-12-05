@@ -1293,6 +1293,160 @@ export function vcarveNeedsClearing(halfWidthMm: number, diameterMm: number): bo
   return halfWidthMm >= diameterMm / 2;
 }
 
+/** Closest point on a loop's boundary to p, exactly (arcs honoured
+ * — the radial foot when the projection falls inside the span, else
+ * the nearer endpoint). Returns the distance and the foot. */
+function closestBoundaryPoint(p: Pt, loop: Loop): { d: number; foot: Pt } {
+  let best = { d: Infinity, foot: { x: 0, y: 0 } };
+  for (const s of loop.segs) {
+    let foot: Pt;
+    if (s.kind === "line") {
+      const dx = s.p2.x - s.p1.x, dy = s.p2.y - s.p1.y;
+      const len2 = dx * dx + dy * dy;
+      const t = len2 > 0 ? Math.max(0, Math.min(1, ((p.x - s.p1.x) * dx + (p.y - s.p1.y) * dy) / len2)) : 0;
+      foot = { x: s.p1.x + t * dx, y: s.p1.y + t * dy };
+    } else {
+      const a = Math.atan2(p.y - s.c.y, p.x - s.c.x);
+      const rel = s.ccw ? norm(a - s.a0) : norm(s.a0 - a);
+      if (rel <= arcSpan(s) + 1e-9) {
+        foot = { x: s.c.x + s.r * Math.cos(a), y: s.c.y + s.r * Math.sin(a) };
+      } else {
+        foot = dist(p, segStart(s)) <= dist(p, segEnd(s)) ? segStart(s) : segEnd(s);
+      }
+    }
+    const d = dist(p, foot);
+    if (d < best.d) best = { d, foot };
+  }
+  return best;
+}
+
+export type VCarveCenterPoint = { x: number; y: number; clearance: number };
+
+/** Medial-axis (centerline) of a closed outline, as chains of points
+ * with their boundary clearance (the local half-width, so the depth
+ * at a point is vcarveDepthMm(clearance, angle)).
+ *
+ * Grid method (no Voronoi machinery in the tree): sample the
+ * interior on a pitch grid; a sample is a ridge point when the
+ * nearest boundary foot has a second foot at least 60° away in
+ * direction whose distance is within half a pitch of the first —
+ * i.e. the maximal inscribed circle touches the boundary twice.
+ * The distance test alone would false-positive on points hugging
+ * a straight edge (a second foot on the same edge is only d1
+ * farther at 60°), so ridge points must also clear the boundary
+ * by at least one pitch. Ridge points chain by greedy
+ * nearest-neighbour walk (both directions from the seed, so a
+ * spine is one chain wherever the walk starts). Chains shorter
+ * than 2 points are dropped unless their clearance is at least
+ * two pitches (a tiny/circular outline's centerline is one point).
+ * Curved-edge noise: a short chain can appear hugging a gently
+ * convex arc; the fixture slice's sim-verify is the check for it. */
+export function vcarveCenterline(loop: Loop, pitchMm = 0.5): { chains: VCarveCenterPoint[][]; pitchMm: number } {
+  const pitch = pitchMm > 0 ? pitchMm : 0.5;
+  const pts = loopPoints(loop);
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const p of pts) {
+    x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x);
+    y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y);
+  }
+  if (!Number.isFinite(x0) || x1 - x0 < pitch || y1 - y0 < pitch) return { chains: [], pitchMm: pitch };
+  const nx = Math.floor((x1 - x0) / pitch) + 1;
+  const ny = Math.floor((y1 - y0) / pitch) + 1;
+  // Ridge points, keyed by grid index.
+  const ridge = new Map<number, VCarveCenterPoint>();
+  const key = (ix: number, iy: number) => iy * nx + ix;
+  for (let iy = 0; iy < ny; iy++) {
+    for (let ix = 0; ix < nx; ix++) {
+      const p = { x: x0 + ix * pitch, y: y0 + iy * pitch };
+      if (!pointInLoop(p, pts)) continue;
+      const b1 = closestBoundaryPoint(p, loop);
+      if (!(b1.d >= pitch)) continue;
+      // Second foot: nearest boundary point whose direction from p
+      // differs by >= 60° from the direction to b1.
+      const v1x = b1.foot.x - p.x, v1y = b1.foot.y - p.y;
+      const v1len = Math.hypot(v1x, v1y);
+      if (v1len <= 0) continue;
+      let d2 = Infinity;
+      for (const s of loop.segs) {
+        // Closest point on this segment (same math as
+        // closestBoundaryPoint, per segment).
+        let foot: Pt;
+        if (s.kind === "line") {
+          const dx = s.p2.x - s.p1.x, dy = s.p2.y - s.p1.y;
+          const len2 = dx * dx + dy * dy;
+          const t = len2 > 0 ? Math.max(0, Math.min(1, ((p.x - s.p1.x) * dx + (p.y - s.p1.y) * dy) / len2)) : 0;
+          foot = { x: s.p1.x + t * dx, y: s.p1.y + t * dy };
+        } else {
+          const a = Math.atan2(p.y - s.c.y, p.x - s.c.x);
+          const rel = s.ccw ? norm(a - s.a0) : norm(s.a0 - a);
+          if (rel <= arcSpan(s) + 1e-9) {
+            foot = { x: s.c.x + s.r * Math.cos(a), y: s.c.y + s.r * Math.sin(a) };
+          } else {
+            foot = dist(p, segStart(s)) <= dist(p, segEnd(s)) ? segStart(s) : segEnd(s);
+          }
+        }
+        const vx = foot.x - p.x, vy = foot.y - p.y;
+        const vl = Math.hypot(vx, vy);
+        if (vl <= 0) continue;
+        const cosA = Math.max(-1, Math.min(1, (v1x * vx + v1y * vy) / (v1len * vl)));
+        if (Math.acos(cosA) < Math.PI / 3) continue;
+        const d = dist(p, foot);
+        if (d < d2) d2 = d;
+      }
+      if (d2 - b1.d <= 0.5 * pitch) ridge.set(key(ix, iy), { x: p.x, y: p.y, clearance: b1.d });
+    }
+  }
+  // Chain ridge points by greedy nearest-neighbour walk, both
+  // directions from the seed.
+  const visited = new Set<number>();
+  const chains: VCarveCenterPoint[][] = [];
+  const at = (k: number): VCarveCenterPoint | undefined => ridge.get(k);
+  const nearestUnvisited = (from: VCarveCenterPoint, radius: number): number | null => {
+    let bestK: number | null = null;
+    let bestD = Infinity;
+    const [fx, fy] = [from.x, from.y];
+    const r = Math.ceil(radius / pitch);
+    const ix0 = Math.max(0, Math.round((fx - x0) / pitch) - r);
+    const ix1 = Math.min(nx - 1, Math.round((fx - x0) / pitch) + r);
+    const iy0 = Math.max(0, Math.round((fy - y0) / pitch) - r);
+    const iy1 = Math.min(ny - 1, Math.round((fy - y0) / pitch) + r);
+    for (let iy = iy0; iy <= iy1; iy++) {
+      for (let ix = ix0; ix <= ix1; ix++) {
+        const k = key(ix, iy);
+        if (visited.has(k)) continue;
+        const q = at(k);
+        if (!q) continue;
+        const d = Math.hypot(q.x - fx, q.y - fy);
+        if (d <= radius && d < bestD) { bestD = d; bestK = k; }
+      }
+    }
+    return bestK;
+  };
+  for (const [k0, p0] of ridge) {
+    if (visited.has(k0)) continue;
+    visited.add(k0);
+    const chain: VCarveCenterPoint[] = [p0];
+    // Forward walk.
+    for (;;) {
+      const nk = nearestUnvisited(chain[chain.length - 1], 1.6 * pitch);
+      if (nk === null) break;
+      visited.add(nk);
+      chain.push(at(nk)!);
+    }
+    // Backward walk from the seed.
+    for (;;) {
+      const nk = nearestUnvisited(chain[0], 1.6 * pitch);
+      if (nk === null) break;
+      visited.add(nk);
+      chain.unshift(at(nk)!);
+    }
+    const maxClear = Math.max(...chain.map((c) => c.clearance));
+    if (chain.length >= 2 || maxClear >= 2 * pitch) chains.push(chain);
+  }
+  chains.sort((a, b) => b.length - a.length);
+  return { chains, pitchMm: pitch };
+}
+
 // ---------------------------------------------------------------- facing (B16)
 // A facing layer is a pocket over the part's outer outline, from
 // the stock top down to the part top — it clears the stock the
