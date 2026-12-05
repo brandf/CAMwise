@@ -95,7 +95,8 @@ import {
   TAU, norm, segStart, segEnd, segReverse, nestingDepth,
 } from "../geometry/index.ts";
 import type { Pt, Seg, Loop } from "../geometry/index.ts";
-import { throwIfCancelled } from "../model/index.ts";
+import { throwIfCancelled, profileForPlanTool } from "../model/index.ts";
+import type { ToolProfile } from "../model/index.ts";
 import { flattenToolpaths, summarizeMotion } from "./moves.ts";
 import type { ToolpathsIn } from "./moves.ts";
 
@@ -387,7 +388,7 @@ function tabbedContourMoves(segs: Seg[], zBot: number, thickness: number, spans:
 }
 
 // ---------------------------------------------------------------- job model
-type JobTool = { id: string; kind: string; dia_mm: number; feed_mm_s: number; plunge_mm_s: number; spindle_rpm: number; stepdown_mm: number; stepover_mm: number };
+type JobTool = { id: string; kind: string; dia_mm: number; feed_mm_s: number; plunge_mm_s: number; spindle_rpm: number; stepdown_mm: number; stepover_mm: number; corner_radius_mm?: number | null; angle_deg?: number | null };
 type PlanLayer = { operation: string; kind: string; layer: string; tool_id: string; allowance_mm: number; overcut_mm_per_side?: number; tabs: { count: number; length_mm: number; thickness_mm: number } | null };
 type JobLayer = { layer: string; operation: string; part: string; start_depth: number; cut_depth: number; floor_z?: number | null; centres?: [number, number][]; diameter?: number; est?: Record<string, number>; depends_on?: string | null };
 // z_top is the part's own height (from job.json); top_z is the
@@ -766,8 +767,55 @@ function ringIslandGap(segs: Seg[], islands: PocketGeom["outers"][number]["islan
 // probes above floor). Rings continue until the offset vanishes;
 // a ring with no clear run at all contributes no item and the next
 // (smaller) ring may still have one.
+// ---------------------------------------------------------------- bull-nose (V4.17)
+// The tool model (lib/model/tools.ts §3.2) is the canonical profile
+// definition; the generator derives the profile from the plan-tool
+// shape instead of re-defining it. profileForPlanTool throws on an
+// unknown kind or a bull-nose with no corner_radius_mm recorded —
+// the generator never guesses a tool.
+//
+// Floor radius: the radius the tool cuts at the tip plane.
+// Flat R; bull-nose R - rc (the flat middle disc); ball-nose /
+// V-bit 0 (no flat at the tip).
+export function toolProfile(tool: JobTool): ToolProfile {
+  return profileForPlanTool({
+    id: tool.id,
+    kind: tool.kind,
+    dia_mm: tool.dia_mm,
+    corner_radius_mm: tool.corner_radius_mm ?? null,
+    angle_deg: tool.angle_deg ?? null,
+  });
+}
+
+/** Radius the tool cuts at the tip plane (mm). */
+export function toolFloorRadiusMm(tool: JobTool): number {
+  return toolProfile(tool).radiusAt(0);
+}
+
+// Effective rough stepdown for a bull-nose tool (V4.17).
+//
+// A bull-nose rough level leaves a torus ridge at the wall base of
+// that level's floor (radial width rc at the floor, tapering to 0 at
+// rc above it). The next level's descent clears that ridge iff the
+// descent is >= rc — the tool must descend to (ridge height - rc)
+// for its radius at the ridge height to reach R — and the finish's
+// planar revolution (tip at the floor) clears ridges at heights >= rc
+// above the floor, but NOT ridges below rc. So a ridge at height
+// H < rc above the floor survives unless a descent of >= rc passes
+// below it: every rough step for a bull-nose tool must be >= rc.
+// The torus removes less material per unit axial depth than a flat
+// tool, so a deeper bull-nose step is gentler than the same step with
+// a flat tool — the clamp is safe from a load standpoint. Keyed to
+// kind == "bull-nose" only: flat tools (rc == 0) are unchanged, and
+// ball-nose roughing is V4.15 finish-layer territory, not pockets.
+export function toolEffectiveStepdownMm(tool: JobTool): number {
+  const profile = toolProfile(tool);
+  if (profile.kind !== "bull-nose") return tool.stepdown_mm;
+  return Math.max(tool.stepdown_mm, profile.cornerRadiusMm ?? 0);
+}
+
 type PocketRing = { k: number; segs: Seg[] | null; runs: Seg[][] };
-export function pocketRings(outer: PocketGeom["outers"][number], wallOff: number, stepover: number, toolR: number): { rings: PocketRing[]; firstFailedD: number | null; filled: boolean; ledges: { x0: number; y0: number; x1: number; y1: number }[]; droppedRuns: string[] } {
+export function pocketRings(outer: PocketGeom["outers"][number], wallOff: number, stepover: number, toolR: number, floorR: number = toolR): { rings: PocketRing[]; firstFailedD: number | null; filled: boolean; ledges: { x0: number; y0: number; x1: number; y1: number }[]; droppedRuns: string[] } {
   const rings: PocketRing[] = [];
   const droppedRuns: string[] = [];
   let firstFailedD: number | null = null;
@@ -779,8 +827,19 @@ export function pocketRings(outer: PocketGeom["outers"][number], wallOff: number
   const loop = filledLoop;
   const islandKeep = (p: Pt): boolean =>
     outer.islands.every((isl) => !pointInLoop(p, isl.pts) && distToLoopExact(p, isl.loop) >= wallOff - 0.01);
+  // Bull-nose floor coverage (V4.17): the rings are traversed at the
+  // tip plane, where the tool cuts a disc of radius floorR (R - rc),
+  // not the envelope R. Consecutive rings' floor discs overlap iff
+  // the pitch is <= 2*floorR, and the innermost ring's disc covers
+  // the pocket centre iff the ring sits within floorR of it — the
+  // last ring is within one pitch of the collapse point, so pitch
+  // <= floorR guarantees both. The cap applies only when 0 < floorR
+  // < stepover (flat: floorR == R >= stepover, no change; a zero
+  // floorR — ball-nose / V-bit — must never cap, a zero pitch would
+  // loop forever).
+  const pitch = floorR > 0 && floorR < stepover ? floorR : stepover;
   for (let k = 0; ; k++) {
-    const d = -(wallOff + k * stepover);
+    const d = -(wallOff + k * pitch);
     const off = offsetLoop(loop, d);
     if (!off) { firstFailedD = d; break; }
     if (!outer.islands.length || ringIslandGap(off, outer.islands, wallOff) >= wallOff - 0.01) {
@@ -904,6 +963,13 @@ function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
     ? layer.floor_z
     : part.top_z - layer.start_depth - layer.cut_depth);
   const toolR = tool.dia_mm / 2;
+  // Bull-nose (V4.17): the floor radius is what the tool cuts at the
+  // tip plane (R - rc), and the rough stepdown is clamped to >= rc
+  // so no torus ridge survives below the finish's reach (see
+  // toolEffectiveStepdownMm). Flat tools: floorR == R, stepdown
+  // unchanged — byte-identical behaviour.
+  const floorR = toolFloorRadiusMm(tool);
+  const stepdown = toolEffectiveStepdownMm(tool);
   const stepover = tool.stepover_mm > 0 ? tool.stepover_mm : tool.dia_mm * 0.4;
   const allowance = plan.allowance_mm > 0 ? plan.allowance_mm : 0;
   // A finish plan entry emits ONLY the finish contour, with the
@@ -938,7 +1004,7 @@ function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
     // skips overcut pockets).
     const overcut = plan.overcut_mm_per_side ?? 0;
     const wallOff = toolR + allowance - overcut - (overcut > 0 ? 0.01 : 0);
-    const rough = pocketRings(o, wallOff, stepover, toolR);
+    const rough = pocketRings(o, wallOff, stepover, toolR, floorR);
     const runs: Seg[][] = [];
     if (rough.filled) {
       for (const item of rough.rings) {
@@ -950,7 +1016,7 @@ function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
       outer: o,
       wallOff,
       rough,
-      finish: isFinish ? pocketRings(o, toolR, stepover, toolR) : null,
+      finish: isFinish ? pocketRings(o, toolR, stepover, toolR, floorR) : null,
       runs,
     };
   });
@@ -969,7 +1035,7 @@ function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
       skipped.push({ loop: geom.outers.indexOf(rs.outer), reason: "island_clip_unresolved", detail });
     }
   }
-  const levels = zLevels(zTop, zBot, tool.stepdown_mm);
+  const levels = zLevels(zTop, zBot, stepdown);
   if (!levels.length) {
     skipped.push({ loop: -1, reason: "zero_depth", detail: `pocket ${layer.layer} has no depth (top ${zTop} bottom ${zBot})` });
   }
@@ -1017,7 +1083,7 @@ function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
           if (cur) entry.moves.push(mvRapid(cur.x, cur.y, clearanceZ));
           entry.moves.push(mvRapid(start.x, start.y, clearanceZ));
           if (ramp) {
-            const entryZ = Math.max(prevZ, Math.min(zTop, levelZ + tool.stepdown_mm));
+            const entryZ = Math.max(prevZ, Math.min(zTop, levelZ + stepdown));
             entry.moves.push(mvFeed(start.x, start.y, entryZ));
             return entryZ;
           }
@@ -1146,7 +1212,7 @@ function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
           const start = segStart(run[0]);
           if (cur) entry.moves.push(mvRapid(cur.x, cur.y, clearanceZ));
           entry.moves.push(mvRapid(start.x, start.y, clearanceZ));
-          const entryZ = Math.max(prevZ, Math.min(zTop, levelZ + tool.stepdown_mm));
+          const entryZ = Math.max(prevZ, Math.min(zTop, levelZ + stepdown));
           entry.moves.push(mvFeed(start.x, start.y, entryZ));
           entry.moves.push(...contourMoves(run, entryZ, levelZ));
           entry.moves.push(...contourMoves(run, levelZ, levelZ));
@@ -1167,7 +1233,7 @@ function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
         if (cur && dist(cur, ns) > 0.001) {
           entry.moves.push(mvRapid(cur.x, cur.y, clearanceZ));
           entry.moves.push(mvRapid(ns.x, ns.y, clearanceZ));
-          const entryZ = Math.max(prevZ, Math.min(zTop, levelZ + tool.stepdown_mm));
+          const entryZ = Math.max(prevZ, Math.min(zTop, levelZ + stepdown));
           entry.moves.push(mvFeed(ns.x, ns.y, entryZ));
           entry.moves.push(...contourMoves(rev, entryZ, levelZ));
           entry.moves.push(...contourMoves(rev, levelZ, levelZ));
@@ -1542,6 +1608,10 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
   const zTop = part.top_z - layer.start_depth;
   const zBot = part.top_z - layer.start_depth - layer.cut_depth;
   const toolR = tool.dia_mm / 2;
+  // Bull-nose (V4.17): the rough stepdown is clamped to >= rc so no
+  // torus ridge survives below the finish's reach (see
+  // toolEffectiveStepdownMm). Flat tools: unchanged.
+  const stepdown = toolEffectiveStepdownMm(tool);
   // Tabs only make sense when the tab height sits below the cut
   // top: a tab thicker than the cut would ride above the stock and
   // there is nothing to leave. (No reference job hits this; it is
@@ -1646,7 +1716,7 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
   // the tab height, and it skips the spans. Without tabs the
   // levels run to zBot as before.
   const roughBot = useTabs ? zBot + tabThick : zBot;
-  const levels = zLevels(zTop, roughBot, tool.stepdown_mm);
+  const levels = zLevels(zTop, roughBot, stepdown);
   const rampLen = Math.max(2 * tool.dia_mm, 10);
   levels.forEach((levelZ, li) => {
     const prevZ = li === 0 ? zTop : levels[li - 1];
