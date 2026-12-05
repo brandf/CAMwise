@@ -787,9 +787,17 @@ export function toolProfile(tool: JobTool): ToolProfile {
   });
 }
 
-/** Radius the tool cuts at the tip plane (mm). */
+/** Radius the tool cuts at the tip plane (mm): the radius of the
+ * flat at the tip — the largest r with heightAt(r) == 0. Flat R;
+ * bull-nose R - rc (the flat middle disc); ball-nose / V-bit /
+ * T-slot 0 (no flat at the tip). NOTE: this is NOT radiusAt(0) —
+ * the profile's radiusAt returns 0 at z <= 0 by convention (the tip
+ * is a point); the flat lives at height 0 over [0, R - rc]. */
 export function toolFloorRadiusMm(tool: JobTool): number {
-  return toolProfile(tool).radiusAt(0);
+  const profile = toolProfile(tool);
+  if (profile.kind === "flat") return profile.radiusMm;
+  if (profile.kind === "bull-nose") return profile.radiusMm - (profile.cornerRadiusMm ?? 0);
+  return 0;
 }
 
 // Effective rough stepdown for a bull-nose tool (V4.17).
