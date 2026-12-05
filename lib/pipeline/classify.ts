@@ -2197,6 +2197,17 @@ async function classifySolid(
         );
       }
     }
+    // V4.23: record the island count on the pocket's est (only
+    // when nonzero — the V4.17 conditional-emission pattern, so
+    // the parity manifests stay byte-identical for island-less
+    // pockets). The estimator's else-branch span/feed guards
+    // read it: an island pocket's rings clip into runs and are
+    // never dropped, so no inter-ring span applies. Same
+    // post-hoc mutation pattern as the min_width fold above.
+    if (islandPolys.length > 0) {
+      const rec = layers[layerIndex.get(name)!]!;
+      rec.est.island_count = islandPolys.length;
+    }
     // A child pocket nested inside an island needs its outline
     // in the parent's layer, or the slab above the child's start
     // would never be cleared.

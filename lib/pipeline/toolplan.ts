@@ -854,6 +854,59 @@ function estPocketFilled(
   return total;
 }
 
+/** First-vertex feed factor for the inter-ring straight feeds
+ * (V4.23, finding-6 (b) port): consecutive traversed rings start
+ * on the first vertex's bisector ray, so the feed between ring
+ * starts is (k2-k1) x stepover / cos(turn/2), where turn is the
+ * turn angle at the loop's first vertex. The factor is
+ * 1/cos(turn/2) = 1/sin(interior/2): 1 for an arc-first loop (a
+ * circle has no corners, turn 0), sqrt(2) for a 90-degree first
+ * corner (rectangles, slots). The first vertex's interior angle
+ * is the LAST entry of corner_angles_deg — the list is in wire
+ * order and angles[i] is the vertex after segment i, so
+ * angles[-1] is the vertex between the last and first segments,
+ * i.e. the loop start — WHEN the loop is all lines. The
+ * all-lines check is sum 2*tan((180-th)/2) == shrink: for an
+ * all-line loop the shrink IS that sum; an arc contributes its
+ * angle in radians to the shrink but 2*tan(45deg) = 2.0 to the
+ * sum, so a loop with arcs fails the check and falls back to
+ * factor 1 — its first vertex is a tangent arc junction
+ * (turn ~0). The V4 classifier does not emit corner_angles_deg
+ * yet (parity: the reference manifests predate the field), so
+ * the factor is 1.0 on every layer today; the function reads the
+ * angles when present, so the emission lands cleanly later. */
+export function ringFeedFactor(layer: PlanInputLayer): number {
+  const e = layer.est;
+  const angles = e.corner_angles_deg ?? [];
+  const shrink = e.shrink ?? null;
+  if (angles.length === 0 || shrink === null || shrink === undefined) return 1.0;
+  let total = 0.0;
+  for (const th of angles) total += 2.0 * Math.tan(((180.0 - th) / 2.0) * (Math.PI / 180));
+  const first = angles[angles.length - 1]!;
+  if (Math.abs(total - shrink) > 0.05) return 1.0;
+  if (first <= 1.0 || first >= 359.0) return 1.0;
+  return 1.0 / Math.sin((first / 2.0) * (Math.PI / 180));
+}
+
+/** Gaps (k2-k1) between consecutive rings the generator
+ * traverses, in traversal order (V4.23, finding-6 (b) port):
+ * the generator drops every odd ring when n >= 3 and stepover
+ * < toolR (dropKs), keeping the even rings plus the last ring
+ * when the count is odd — so the gaps are 2 between kept evens
+ * and 1 across the last ring when the count is even. Otherwise
+ * (n < 3, or stepover >= toolR) every ring is traversed and the
+ * gaps are all 1. The gaps telescope: their sum is n-1 whenever
+ * ring 0 and ring n-1 are both kept (they always are), so the
+ * span and the inter-ring feed depend only on the ring COUNT —
+ * the drop pattern changes the distribution, never the sum. */
+export function traversedRingGaps(nRings: number, stepover: number, toolR: number): number[] {
+  const n = Math.max(1, Math.trunc(nRings));
+  if (n < 3 || stepover >= toolR) return Array.from({ length: n - 1 }, () => 1);
+  const kept: number[] = [];
+  for (let k = 0; k < n; k++) if (k % 2 === 0 || k === n - 1) kept.push(k);
+  return kept.slice(1).map((k, i) => k - kept[i]!);
+}
+
 /** Pocket, as generated: the cutting time is the ring length,
  * not just the MRR volume — and for a narrow slot-like pocket
  * the rings are the whole story — plus one entry plunge from
@@ -866,7 +919,7 @@ function estPocketFilled(
  * - Narrow slot-like pocket: the cutting length per level is
  *   the sum of its concentric rings, not area/stepover.
  * The estimate takes the smaller of the two cutting times. */
-function estPocket(
+export function estPocket(
   layer: PlanInputLayer,
   tool: PlanTool,
   st: ToolplanSettings,
@@ -885,6 +938,13 @@ function estPocket(
   const stepover = Math.max(tool.stepover_mm, 0.1);
   const toolR = tool.dia_mm / 2.0;
   const gap = clearanceGapMm(layer, st);
+  // Classifier shrink (V4.23, V3 finding-6 (C1)/(l) port): the
+  // slot branch's ring lengths use the classifier's shrink (the
+  // true per-vertex contraction), not the Steiner 2*pi — ring k
+  // is perim - shrink*(toolR + k*stepover). The ring0 tail
+  // below already used it; the slot branch did not.
+  const shrink0 = e.shrink ?? null;
+  const sFactor = shrink0 !== null && shrink0 !== undefined ? shrink0 : 2 * Math.PI;
   const contours = loopCount(layer);
   const nPasses = passes(depth, stepdown);
   // Filled pocket (V3.14 leftovers, item 1): the outline
@@ -904,17 +964,70 @@ function estPocket(
   // cutting time: MRR, or the ring sum for a slot-like pocket
   const mrrT = (area * depth) / Math.max(feed * stepover * stepdown, 0.01);
   const slotR = perim > 0 && minWidth > 0 ? fullArea / ((perim * minWidth) / 2.0) : 0.0;
+
+  // Level-boundary horizontal span (V4.23, finding-6 (n) port):
+  // the next level starts at ring 0's start and the previous
+  // level ends at the last traversed ring's start; ring starts
+  // are collinear on the first vertex's bisector ray, so the
+  // level-1+ horizontal return is span_mm = sum(traversed ring
+  // gaps) x stepover x ringFeedFactor. Level 0 keeps the
+  // nominal 10 mm (its true horizontal is the approach from
+  // the previous operation's end, which the layer estimator
+  // cannot see — E3's domain). MRR-fallback layers have no
+  // derivable ring structure (span null) and keep the nominal.
+  // Single-contour only: a multi-loop pocket's approaches are
+  // INTER-loop distances the estimator cannot see, so the
+  // nominal stands there. The span is a rapid, so MRR never
+  // double-counts it — the cut term prices no rapids.
+  // The inter-ring feed term (finding-6 (m)) is priced from
+  // the same gaps/factor — the generator feeds between ring
+  // starts at feed, not at rapid — but ONLY when the cut term
+  // is the ring sum: MRR's area sweep already prices the
+  // traversal between rings (container D6.00: MRR 35.43 s vs
+  // motion cut+feed 35.86 s), so a feed term on top of MRR
+  // double-counts the jogs. The else branch's cut is always
+  // MRR, so it prices the span and no feed term; the
+  // else-branch feed term belongs with the kept-sum cut port
+  // (V4.24), where the cut becomes a ring traversal again.
+  let spanMm: number | null = null;
+  let feedT = 0.0;
   let cutT: number;
   if (slotR >= 0.7 && slotR <= 1.3 && perim > 0 && minWidth > 0) {
     const rings = Math.max(1, Math.floor((minWidth / 2.0 - toolR) / stepover) + 1);
     let ringLen = 0.0;
     for (let k = 0; k < rings; k++) {
-      ringLen += Math.max(0.0, perim - 2 * Math.PI * (toolR + k * stepover));
+      ringLen += Math.max(0.0, perim - sFactor * (toolR + k * stepover));
     }
     const ringT = (ringLen * nPasses) / feed;
     cutT = Math.min(mrrT, ringT);
+    const gapSum = traversedRingGaps(rings, stepover, toolR).reduce((a, b) => a + b, 0);
+    const fac = ringFeedFactor(layer);
+    if (contours === 1) spanMm = gapSum * stepover * fac;
+    if (ringT <= mrrT) feedT = (gapSum * stepover * fac * nPasses) / feed;
   } else {
     cutT = mrrT;
+    // Else-branch span (V4.23): no ring set exists for a
+    // non-slot pocket, so the ring count is derived from the
+    // bounding box (V3 (A) shape) and the span is priced only
+    // under V3's guards — single contour, no islands (an island
+    // pocket's rings clip into runs re-entered from clearance),
+    // and the bbox + shrink present. island_count is emitted
+    // only when nonzero (V4.17 pattern), so absent means 0.
+    if (
+      contours === 1 &&
+      (e.island_count ?? 0) === 0 &&
+      bbox !== null &&
+      shrink !== null &&
+      shrink !== undefined
+    ) {
+      const nRings = Math.max(
+        1,
+        Math.floor((Math.min(bbox[2] - bbox[0], bbox[3] - bbox[1]) / 2.0 - (toolR + allowance)) / stepover) + 1,
+      );
+      const gapSum = traversedRingGaps(nRings, stepover, toolR).reduce((a, b) => a + b, 0);
+      const fac = ringFeedFactor(layer);
+      spanMm = gapSum * stepover * fac;
+    }
   }
   // entry plunges: one plunge feed per level per loop, from
   // clearance to the previous level (gap + li*stepdown at plunge)
@@ -922,13 +1035,18 @@ function estPocket(
   for (let li = 0; li < nPasses; li++) {
     plungeS += (gap + li * stepdown) / plunge;
   }
-  let total = cutT + contours * plungeS;
+  let total = cutT + contours * plungeS + feedT;
   // rapids: per level per loop, one vertical retract (gap +
-  // level_depth) and one nominal horizontal approach
+  // level_depth) and one horizontal approach — the nominal 10 mm
+  // on level 0, the span on levels 1+ when it is derivable
   for (let li = 0; li < nPasses; li++) {
     const levelDepth = Math.min((li + 1) * stepdown, depth);
     total += (contours * (gap + levelDepth)) / RAPID_MM_S;
-    total += (contours * APPROACH_MM) / RAPID_MM_S;
+    if (li === 0 || spanMm === null) {
+      total += (contours * APPROACH_MM) / RAPID_MM_S;
+    } else {
+      total += (contours * spanMm) / RAPID_MM_S;
+    }
   }
   // Bottom-level outer-ring traversal (V3.14 leftovers, item 2,
   // corner shadow): the generator traverses rings[0] flat at the
@@ -939,7 +1057,6 @@ function estPocket(
   // the outline; its length uses the classifier's shrink factor
   // (Steiner 2*pi when the classifier did not emit one). One
   // traversal per loop, on the bottom level only.
-  const sFactor = shrink !== null && shrink !== undefined ? shrink : 2 * Math.PI;
   const ring0Len = Math.max(0.0, perim - sFactor * (toolR + allowance));
   total += (contours * ring0Len) / feed;
   return total;

@@ -8,14 +8,18 @@
 // Run: bun test lib/pipeline/toolplan.test.ts (pure, no kernel).
 import { describe, test, expect } from "bun:test";
 import {
+  estPocket,
   fixFacingLayers,
   formatToolPlanReport,
+  makeEndmill,
   makeVBitPlanTool,
   makeBullNosePlanTool,
   manifestTxt,
   orderEntries,
   planTools,
+  ringFeedFactor,
   toolplanSettings,
+  traversedRingGaps,
   type FacingFixupLayer,
   type PlanInputLayer,
 } from "./toolplan.ts";
@@ -675,5 +679,152 @@ describe("bull-nose finish for a floor fillet (V4.17)", () => {
     expect(report).toContain("Bull-Nose");
     expect(report).not.toContain("peck drilling");
     expect(report).toContain("stepover");
+  });
+});
+
+describe("approach span (V4.23, finding-6 (n) port)", () => {
+  // Kookabus P01_P01__POCKET_D21.20 as classified — a 1.8 mm
+  // slot, perim 45.2, area 37.31, shrink 8.0, depth 21.2 in 85
+  // passes, EM0.50 (feed 8, plunge 2.67, stepdown 0.25,
+  // stepover 0.2), loop_count 1, part top 21.8 with the max part
+  // top 100 (P03 on edge) so the clearance gap is 83.2 mm.
+  // Hand-computed (V3 test_d2120_level_span_priced mirror, V4
+  // numbers): slot_r = 37.31/(45.2x0.9) = 0.917, so the slot
+  // branch; rings = floor((0.9-0.25)/0.2)+1 = 4, lens with the
+  // classifier shrink 8.0: 43.2/41.6/40.0/38.4, cut = 163.2x85/8
+  // = 1734.00 s; inter-ring feeds 3 x 0.2 x 1.0 x 85/8 = 6.375 s
+  // (factor 1.0 — the classifier emits no corner_angles_deg
+  // yet; the true factor is sqrt(2), see below); plunge
+  // (85x83.2 + 0.25x3570)/2.67 = 2982.9588 s; vertical retracts
+  // (7072+913.7)/50 = 159.714 s; approaches 0.20 s (level 0
+  // nominal 10 mm) + 84 x 0.6/50 = 1.008 s (levels 1+ span
+  // 3 x 0.2 x 1.0 = 0.6 mm); ring0 (45.2-8x0.25)/8 = 5.4 s.
+  // Total 4889.6558 s against V4 motion 4898.5270 s (gap
+  // -8.87 s — NOT within the +/-2 s bar, and the reason is
+  // named, not hidden: the level-0 inter-op entry rapid is
+  // 300.272 mm = 6.005 s vs the nominal 10 mm = 0.2 s (-5.8 s,
+  // E3's domain — the layer estimator cannot see the previous
+  // operation's end), and the factor-1.0 fallback under-prices
+  // the true sqrt(2) inter-ring feeds by 2.65 s and the span
+  // by 0.42 s (-3.06 s, recovered when the classifier emits
+  // corner_angles_deg). Net of those two known residuals the
+  // layer-estimator gap is ~0 s. The pin discriminates the
+  // span: without it (and without the shrink port and the feed
+  // term — the pre-fix value) the total is 4939.20 s; with the
+  // span charged twice on levels 1+ it would be 4888.6478 s;
+  // with the span on level 0 too (the inter-op approach is
+  // E3's, not the span's) it would be 4889.4678 s.
+  const D2120_MOTION = 4898.5270;
+  function d2120Layer(): PlanInputLayer {
+    return {
+      layer: "P01_P01__POCKET_D21.20",
+      part: "P01_P01",
+      operation: "pocket",
+      start_depth: 0,
+      cut_depth: 21.2,
+      floor_z: 0.6,
+      est: {
+        area_mm2: 37.31,
+        perimeter_mm: 45.2,
+        min_width_mm: 1.8,
+        depth_mm: 21.2,
+        corner_radius_mm: 0,
+        bbox_mm: [33.9, 75.05, 35.7, 95.85],
+        shrink: 8.0,
+        loop_count: 1,
+        notches: [],
+      },
+    };
+  }
+  function d2120Settings() {
+    const st = toolplanSettings(CFG);
+    st._part_z_top = { P01_P01: 21.8, P02_P02: 11.9, P03_P03: 100 };
+    return st;
+  }
+
+  test("D21.20 absolute pin (span + shrink + feed, factor 1.0)", () => {
+    const got = estPocket(d2120Layer(), makeEndmill(0.5, d2120Settings()), d2120Settings());
+    expect(got).toBeCloseTo(4889.6558, 2);
+    // Gap against V4 motion, with the known residuals named in
+    // the comment above: -5.8 s level-0 inter-op entry (E3),
+    // -3.06 s factor-1.0 under-price (classifier follow-up).
+    expect(got - D2120_MOTION).toBeCloseTo(-8.8712, 2);
+    expect(Math.abs(got - 4939.20)).toBeGreaterThan(2.0);
+    expect(Math.abs(got - 4888.6478)).toBeGreaterThan(0.05);
+    expect(Math.abs(got - 4889.4678)).toBeGreaterThan(0.05);
+  });
+
+  test("ringFeedFactor: 1.0 without angles, sqrt(2) for 90-degree first corners", () => {
+    expect(ringFeedFactor(d2120Layer())).toBe(1.0);
+    const angled = d2120Layer();
+    angled.est.corner_angles_deg = [90, 90, 90, 90];
+    expect(ringFeedFactor(angled)).toBeCloseTo(Math.SQRT2, 10);
+    // Arc loop: the all-lines check fails (sum 2*tan(45deg) =
+    // 8.0 vs shrink 2*pi), so the factor falls back to 1.0.
+    const arced = d2120Layer();
+    arced.est.corner_angles_deg = [90, 90, 90, 90];
+    arced.est.shrink = 2 * Math.PI;
+    expect(ringFeedFactor(arced)).toBe(1.0);
+  });
+
+  test("traversedRingGaps follows the drop rule", () => {
+    expect(traversedRingGaps(4, 0.2, 0.25)).toEqual([2, 1]);
+    expect(traversedRingGaps(5, 5.08, 6.35)).toEqual([2, 2]);
+    expect(traversedRingGaps(2, 0.32, 0.4)).toEqual([1]);
+    expect(traversedRingGaps(3, 0.4, 0.4)).toEqual([1, 1]);
+    // The gaps telescope: the sum is always n-1, so the span
+    // and the feed depend only on the ring count.
+    for (const n of [2, 3, 4, 5, 8]) {
+      expect(traversedRingGaps(n, 0.2, 0.25).reduce((a, b) => a + b, 0)).toBe(n - 1);
+    }
+  });
+
+  // Container P01_P01__POCKET_D6.00 as classified — a Ø60
+  // circle, area 2700, perim 188.496, shrink 6.431, depth 6 in
+  // 2 passes, EM12.70 (feed 30, plunge 10, stepdown 3,
+  // stepover 5.08), loop_count 1. Else branch (slot_r 0.477):
+  // cut MRR 35.4331 + plunge 1.3 + rapids 0.78 + ring0 4.922 =
+  // 42.4350 without the span; the span is 4 x 5.08 x 1.0 =
+  // 20.32 mm, so level 1 charges 20.32/50 instead of 10/50
+  // (+0.2064 s) = 42.6414 s. No feed term here: the cut is
+  // MRR, whose area sweep already prices the traversal between
+  // rings (MRR 35.43 vs motion cut+feed 35.86) — a feed term on
+  // top of MRR would double-count the jogs.
+  function d6Layer(): PlanInputLayer {
+    return {
+      layer: "P01_P01__POCKET_D6.00",
+      part: "P01_P01",
+      operation: "pocket",
+      start_depth: 0,
+      cut_depth: 6.0,
+      est: {
+        area_mm2: 2700,
+        perimeter_mm: 188.496,
+        min_width_mm: 60,
+        depth_mm: 6.0,
+        corner_radius_mm: 0,
+        bbox_mm: [0, 0, 60, 60],
+        shrink: 6.431,
+        loop_count: 1,
+        notches: [],
+      },
+    };
+  }
+  function d6Settings() {
+    const st = toolplanSettings(CFG);
+    st._part_z_top = { P01_P01: 9.5, P02_P02: 8.0 };
+    return st;
+  }
+
+  test("D6.00 else-branch span pin, and the island guard", () => {
+    const got = estPocket(d6Layer(), makeEndmill(12.7, d6Settings()), d6Settings());
+    expect(got).toBeCloseTo(42.6414, 2);
+    expect(Math.abs(got - 42.4350)).toBeGreaterThan(0.05);
+    // An island pocket's rings clip into runs re-entered from
+    // clearance, so no inter-ring span applies: the nominal
+    // stands and the total is the no-span value.
+    const island = d6Layer();
+    island.est.island_count = 1;
+    expect(estPocket(island, makeEndmill(12.7, d6Settings()), d6Settings())).toBeCloseTo(42.4350, 2);
   });
 });

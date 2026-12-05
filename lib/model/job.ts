@@ -183,6 +183,22 @@ export interface LayerEstimate {
   loop_count?: number;
   notches?: PocketNotch[];
   shrink?: number;
+  /** Island count (V4.23): the number of rib/boss islands rising
+   * above this pocket's floor, as the classifier found them.
+   * Emitted ONLY when nonzero (the V4.17 conditional-emission
+   * pattern) — an absent field means no islands, so the
+   * estimator's else-branch span guards read it as 0. The
+   * estimator must not price an inter-ring span/feed for an
+   * island pocket: its rings clip into runs re-entered from
+   * clearance and are never dropped. */
+  island_count?: number;
+  /** Corner interior angles, degrees, wire order (V4.23): the
+   * classifier does not emit this yet (parity: the reference
+   * manifests predate the field) — the estimator's ring feed
+   * factor reads it when present and falls back to 1.0 without
+   * it. The first vertex's angle is the LAST entry (angles[i]
+   * is the vertex after segment i). */
+  corner_angles_deg?: number[];
   /** V-carve layer only (V4.16): the V-bit's included angle and
    * diameter, in degrees and mm. The classifier does not emit
    * vcarve layers (no detection rule yet); a hand-built job
