@@ -271,6 +271,14 @@ export interface PlanLayer {
    * tool fits the pocket/slot, > 0 when it overcuts the
    * walls to avoid adding a tool. */
   overcut_mm_per_side: number;
+  /** Rough-only (V4.17): the height above the layer floor the
+   * rough stops at, leaving stock for the finish. Set by the
+   * planner when the finish is a bull-nose — the fillet zone
+   * (rc high) belongs to the finish: a flat rough descending
+   * to the floor would cut the fillet away by the wall
+   * allowance, and the finish cannot put material back.
+   * 0 / absent = cut to the floor. */
+  floor_stock_mm?: number;
   tabs: PlanLayerTabs | null;
   note: string;
 }

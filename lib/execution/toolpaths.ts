@@ -389,7 +389,7 @@ function tabbedContourMoves(segs: Seg[], zBot: number, thickness: number, spans:
 
 // ---------------------------------------------------------------- job model
 type JobTool = { id: string; kind: string; dia_mm: number; feed_mm_s: number; plunge_mm_s: number; spindle_rpm: number; stepdown_mm: number; stepover_mm: number; corner_radius_mm?: number | null; angle_deg?: number | null };
-type PlanLayer = { operation: string; kind: string; layer: string; tool_id: string; allowance_mm: number; overcut_mm_per_side?: number; tabs: { count: number; length_mm: number; thickness_mm: number } | null };
+type PlanLayer = { operation: string; kind: string; layer: string; tool_id: string; allowance_mm: number; overcut_mm_per_side?: number; floor_stock_mm?: number; tabs: { count: number; length_mm: number; thickness_mm: number } | null };
 type JobLayer = { layer: string; operation: string; part: string; start_depth: number; cut_depth: number; floor_z?: number | null; centres?: [number, number][]; diameter?: number; est?: Record<string, number>; depends_on?: string | null };
 // z_top is the part's own height (from job.json); top_z is the
 // part's top in job coords — its own z_top (bottom-aligned, B16),
@@ -967,7 +967,7 @@ function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
   // which IS the job frame under bottom-alignment (B16) — no
   // shift. (Under B1's top-alignment the frame was lifted by
   // part.top_z - part.z_top; that shift is gone.)
-  const zBot = zOverride?.zBot ?? (layer.floor_z != null
+  const zBotBase = zOverride?.zBot ?? (layer.floor_z != null
     ? layer.floor_z
     : part.top_z - layer.start_depth - layer.cut_depth);
   const toolR = tool.dia_mm / 2;
@@ -991,6 +991,15 @@ function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
   // single wall contour. The finish variant's rough + finish
   // entries are a pair; each emits its own pass and nothing else.)
   const isFinish = plan.kind === "finish";
+  // V4.17: a rough whose finish is a bull-nose stops floor_stock
+  // above the floor — the fillet zone belongs to the finish. A
+  // flat rough descending to the floor cuts the fillet away by
+  // the wall allowance (the finish's torus is inside the rough's
+  // wall above h = rc - sqrt(rc^2 - (rc - allow)^2), so the
+  // finish cannot restore it), leaving a gouged band. The
+  // finish entry carries no floor stock: it descends to the
+  // floor and shapes the fillet + the wall in one revolution.
+  const zBot = zBotBase + (!isFinish ? (plan.floor_stock_mm ?? 0) : 0);
   const geom = pocketGeometry(loops);
   const entries: ToolpathEntry[] = [];
   const skipped = [...geom.skipped];
@@ -1013,11 +1022,15 @@ function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
     const overcut = plan.overcut_mm_per_side ?? 0;
     const wallOff = toolR + allowance - overcut - (overcut > 0 ? 0.01 : 0);
     const rough = pocketRings(o, wallOff, stepover, toolR, floorR);
-    const runs: Seg[][] = [];
+    // Runs carry their ring's k (V4.17): the floor level of a
+    // bull-nose rough traverses the inner rings only (k >= 1) —
+    // the wall ring (k = 0) stops above the fillet zone — so the
+    // runs must know which ring they came from.
+    const runs: { k: number; run: Seg[] }[] = [];
     if (rough.filled) {
       for (const item of rough.rings) {
-        if (item.segs) runs.push(...ringRuns(item.segs, o.pts, rough.ledges, 2, toolR));
-        else for (const run of item.runs) runs.push(...ringRuns(run, o.pts, rough.ledges, 2, toolR));
+        if (item.segs) runs.push(...ringRuns(item.segs, o.pts, rough.ledges, 2, toolR).map((run) => ({ k: item.k, run })));
+        else for (const run of item.runs) runs.push(...ringRuns(run, o.pts, rough.ledges, 2, toolR).map((r) => ({ k: item.k, run: r })));
       }
     }
     return {
@@ -1047,13 +1060,31 @@ function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
   if (!levels.length) {
     skipped.push({ loop: -1, reason: "zero_depth", detail: `pocket ${layer.layer} has no depth (top ${zTop} bottom ${zBot})` });
   }
-  if (!isFinish) levels.forEach((levelZ, li) => {
-    const prevZ = li === 0 ? zTop : levels[li - 1];
-    const isBottom = li === levels.length - 1;
+  // V4.17: a rough with floor stock (bull-nose finish) stops its
+  // wall ring at the floor + stock, but the inner rings must
+  // still reach the floor — the finish is a single wall contour
+  // and never touches the pocket's centre, so a rough that stops
+  // every ring at the stock leaves the centre floor high by the
+  // stock (the sim caught exactly that: 839/1692 probes 2 mm
+  // above the floor). The extra floor level traverses the inner
+  // rings only (k >= 1); the wall ring (k = 0) never descends
+  // below the stock, so the fillet zone is the finish's alone.
+  // A pocket with no inner ring needs no extra level — the
+  // finish's disc spans a single-ring pocket's floor.
+  const floorStock = !isFinish ? (plan.floor_stock_mm ?? 0) : 0;
+  const hasInnerRing = ringSets.some((rs) => rs.rough.rings.some((item) => item.k >= 1));
+  const levelDescs: { levelZ: number; li: number; innerOnly: boolean; bottomZ: number }[] =
+    levels.map((levelZ, li) => ({ levelZ, li, innerOnly: false, bottomZ: zBot }));
+  if (floorStock > 0 && hasInnerRing && levels.length > 0) {
+    levelDescs.push({ levelZ: zBotBase, li: levels.length, innerOnly: true, bottomZ: zBotBase });
+  }
+  if (!isFinish) levelDescs.forEach(({ levelZ, li, innerOnly, bottomZ }) => {
+    const prevZ = li === 0 ? zTop : levels[li - 1]!;
+    const isBottom = innerOnly || li === levels.length - 1;
     const entry: ToolpathEntry = {
       operation: "pocket", layer: layer.layer, tool_id: tool.id,
       feed_mm_s: tool.feed_mm_s, plunge_mm_s: tool.plunge_mm_s, spindle_rpm: tool.spindle_rpm,
-      pass: { kind: "rough", stepdown_index: li }, z_mm: r3(levelZ), z_top_mm: r3(zTop), z_bottom_mm: r3(zBot),
+      pass: { kind: "rough", stepdown_index: li }, z_mm: r3(levelZ), z_top_mm: r3(zTop), z_bottom_mm: r3(bottomZ),
       tabs: null, moves: [], skipped: [], notes: [],
     };
     // Layer-level skips (no ring fits, open loops) are recorded once,
@@ -1099,6 +1130,9 @@ function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
           return prevZ;
         };
         for (const item of rs.rough.rings) {
+          // V4.17: the floor level (innerOnly) skips the wall
+          // ring — it never descends below the floor stock.
+          if (innerOnly && item.k === 0) continue;
           if (item.segs) {
             const start = segStart(item.segs[0]);
             if (first) {
@@ -1216,7 +1250,10 @@ function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
         // is always through open space: the previous level cleared
         // the pocket down to prevZ, and entryZ >= prevZ.
         const allRuns = rs.runs;
-        for (const run of allRuns) {
+        for (const { k, run } of allRuns) {
+          // V4.17: the floor level (innerOnly) skips the wall
+          // ring's runs — they never descend below the stock.
+          if (innerOnly && k === 0) continue;
           const start = segStart(run[0]);
           if (cur) entry.moves.push(mvRapid(cur.x, cur.y, clearanceZ));
           entry.moves.push(mvRapid(start.x, start.y, clearanceZ));

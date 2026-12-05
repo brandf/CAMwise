@@ -999,6 +999,10 @@ export interface AssignedEntry {
   allowance_mm: number;
   /** Deliberate wall overcut in mm/side (B24); 0 when the tool fits. */
   overcut_mm_per_side: number;
+  /** Rough-only (V4.17): the height above the layer floor the
+   * rough stops at — the fillet zone for a bull-nose finish.
+   * Carried onto the PlanLayer by planTools. */
+  floor_stock_mm?: number;
   depends_on?: string;
   depends_on_entry: number | null;
   _L: PlanInputLayer;
@@ -1767,6 +1771,12 @@ export function planTools(
               // `allow` on the walls for the finish (as in
               // finishVariant's rough).
               allowance_mm: allow,
+              // The rough stops rc above the floor: the fillet
+              // zone belongs to the finish — a flat rough
+              // descending to the floor would cut the fillet
+              // away by the wall allowance, and the finish
+              // cannot put material back.
+              floor_stock_mm: filletRc,
             });
             assigned.push({
               ...entry(
@@ -1897,6 +1907,10 @@ export function planTools(
             seconds: pyRound(e.seconds, 1),
             allowance_mm: e.allowance_mm ?? 0.0,
             overcut_mm_per_side: pyRound(e.overcut_mm_per_side, 3),
+            // Only present when the rough stops above the floor
+            // (V4.17 bull-nose) — absent keeps other plans
+            // byte-identical.
+            ...(e.floor_stock_mm ? { floor_stock_mm: pyRound(e.floor_stock_mm, 3) } : {}),
             tabs: tabsForLayer(e._L, st),
             note: e.note,
           })),
@@ -1962,6 +1976,34 @@ export function planTools(
       plans: [],
       error: bad.length > 0 ? `no standard tool fits: ${bad.join("; ")}` : "no valid tool plan for these layers",
     };
+  }
+  // V4.17: a floor fillet is part of the intended solid — a plan
+  // that leaves it uncut fails sim-verify (the fillet volume
+  // reads as extra material), so when any candidate cuts every
+  // filleted pocket's fillet, the flat-only candidates are not
+  // plans for this part. They would rank first on time alone:
+  // the bull-nose finish costs a tool change, and the flat-only
+  // plan's saving is the fillet it never cuts. The flat-only
+  // fallback survives only when no candidate cuts the fillet
+  // (best effort, with the note naming the uncut fillet — the
+  // post-processing plan's ball-nose 3D finish is the remaining
+  // route). A candidate cuts a fillet when it carries a finish
+  // entry for that layer with a bull-nose tool (a flat finish
+  // variant's small endmill does not cut it).
+  const filletedLayers = layers.filter(
+    (L) => L.operation === "pocket" && (L.est.floor_fillet_radius_mm ?? 0) > 0,
+  );
+  if (filletedLayers.length > 0) {
+    const cutsFillet = (c: Plan): boolean => {
+      const toolsById = new Map(c.tools.map((t) => [t.id, t]));
+      return filletedLayers.every((L) =>
+        c.layers.some(
+          (l) => l.layer === L.layer && l.kind === "finish" && toolsById.get(l.tool_id)?.kind === "bull-nose",
+        ),
+      );
+    };
+    const complete = candidates.filter(cutsFillet);
+    if (complete.length > 0) candidates.splice(0, candidates.length, ...complete);
   }
   // Dedupe by (tool complement, variant), keep the fastest of
   // each; rank by total. A two-pass plan is never the fastest

@@ -122,7 +122,17 @@ function branchAngle(a: number, ref: number): number {
 
 const TRACE = !!process.env.TOOLPATHS_DEBUG;
 const trace = (m: string) => { if (TRACE) console.error("  [offsetLoop d=" + m + "]"); };
-function offsetLoop(loop: Loop, d: number): Seg[] | null {
+/** Offset a closed loop by d (positive = outward for a CCW loop;
+ * the loop is normalised to CCW first, so the sign is
+ * orientation-independent for the caller). Joins default to the
+ * true parallel curve ("round": a convex corner gets an arc of
+ * radius |d| — the path a tool centre traces). "miter" keeps the
+ * sharp corner where the two offset lines meet — the join a
+ * SOLID boundary takes (two wall planes meet at a miter, not a
+ * round): the classifier's pocket-wall outline (V4.17) is the
+ * mitered outward offset of the floor outline, and a round join
+ * would round the pocket's plan corners by the fillet radius. */
+function offsetLoop(loop: Loop, d: number, opts?: { join?: "round" | "miter" }): Seg[] | null {
   const pts = loopPoints(loop);
   const ccw = areaOf(pts) > 0;
   let segs = loop.segs;
@@ -146,7 +156,10 @@ function offsetLoop(loop: Loop, d: number): Seg[] | null {
     cands.sort((a, b) => dist(a, vertex) - dist(b, vertex));
     let join = cands[0];
     const adjacent = kept[i].idx === (kept[(i + n - 1) % n].idx + 1) % segs.length;
-    if (join && d > 0 && adjacent) {
+    // A round join is only valid if the arc stays clear of the rest
+    // of the boundary ... (miter joins keep the sharp corner — see
+    // the header comment — so this block is skipped for them).
+    if (join && d > 0 && adjacent && opts?.join !== "miter") {
       // A round join is only valid if the arc stays clear of the rest
       // of the boundary: a convex corner shadowed by a nearby wall
       // (Kookabus P02 profile: the corner next to the 4 mm notch)
