@@ -37,14 +37,16 @@ import { join } from "node:path";
 import { flattenToolpaths, summarizeMotion } from "./moves.ts";
 import type { ToolpathsIn } from "./moves.ts";
 
-const OPERATIONS = ["drill", "bore", "pocket", "facing", "profile", "finish"] as const;
+const OPERATIONS = ["drill", "bore", "pocket", "facing", "profile", "finish", "vcarve"] as const;
 // The generator's skip vocabulary (lib/execution/toolpaths.ts):
 // the validator must accept every reason the generator can emit,
 // or a job that hits one fails validation. "orphan_island",
 // "island_too_small" and "zero_depth" predate the port (the B1-era
 // list already rejected them — a latent gap in main too); B17 adds
-// "island_clip_unresolved" and "finish_clipped_by_island".
-const SKIP_REASONS = ["tool_too_large", "offset_failed", "open_loop", "orphan_island", "island_too_small", "zero_depth", "island_clip_unresolved", "finish_clipped_by_island"] as const;
+// "island_clip_unresolved" and "finish_clipped_by_island"; V4.16
+// adds "vcarve_needs_clearing" (a wide V-carve region whose inward
+// offset pinched off — the flat has no boundary pass to trace).
+const SKIP_REASONS = ["tool_too_large", "offset_failed", "open_loop", "orphan_island", "island_too_small", "zero_depth", "island_clip_unresolved", "finish_clipped_by_island", "vcarve_needs_clearing"] as const;
 const MOVE_TYPES = ["rapid", "feed", "arc"] as const;
 const EXPECTED_GENERATOR = "ts/toolpaths.ts";
 const EXPECTED_TOOLPATHS_VERSION = 1;
@@ -322,7 +324,10 @@ function validateToolpaths(
       // − start_depth − cut_depth, with z_mm the hole bottom;
       // a facing layer cuts from the STOCK top down to the part
       // top, so z_top_mm is stockTop and z_bottom_mm = stockTop
-      // − cut_depth. start_depth is parsed from the layer name's
+      // − cut_depth. A vcarve entry cuts one centerline run or
+      // one flat pass, so z_bottom_mm is the run's own max depth
+      // — a range [z_top_mm − cut_depth, z_top_mm], not a point.
+      // start_depth is parsed from the layer name's
       // _START<n> suffix (0 when absent); cut_depth is the
       // layer's est.depth_mm.
       if (typeof entry.layer === "string") {
@@ -332,6 +337,7 @@ function validateToolpaths(
         const start = startM ? Number(startM[1]) : 0;
         const isDrillBore = entry.operation === "drill" || entry.operation === "bore";
         const isFacing = entry.operation === "facing";
+        const isVcarve = entry.operation === "vcarve";
         if (partZ !== null) {
           // A facing layer's cut top is the stock top, not the
           // part top (B16) — the facing clears the stock above
@@ -344,27 +350,46 @@ function validateToolpaths(
             if (!approx(entry.z_top_mm, expTop))
               { fail(`${where}.z_top`, `z_top_mm is ${entry.z_top_mm} but the model gives ${expTop} (${isFacing ? `stock top ${topBase}` : isDrillBore ? `part top ${topBase}` : `part top ${topBase} − start_depth ${start}`})`); opBad = true; }
             if (estDepth !== null) {
-              // Drill/bore start at the part top: the bottom is
-              // part top − start_depth − cut_depth. Pocket/profile
-              // already carry the start in z_top_mm, so the bottom
-              // is z_top_mm − cut_depth. Facing starts at the stock
-              // top: the bottom is stockTop − cut_depth. A rough
-              // with floor stock (V4.17 bull-nose) stops that much
-              // above the floor — the finish owns the fillet zone.
-              const floorStock = isObj(passObj) && typeof passObj.kind === "string" && typeof entry.layer === "string"
-                ? (planFloorStock.get(`${entry.layer}|${passObj.kind}`) ?? 0)
-                : 0;
-              const floorZ = (isFacing ? topBase : isDrillBore ? topBase - start : expTop) - estDepth;
-              // A rough entry whose level sits below the stock is
-              // the floor level (inner rings only, V4.17) — it
-              // reaches the floor; a level at/above the stock
-              // stops there (the wall ring never descends below
-              // the fillet zone). Without floor stock both are
-              // the floor, so the rule is unchanged.
-              const reachesFloor = isFiniteNumber(entry.z_mm) && entry.z_mm < floorZ + floorStock - 0.001;
-              const expBot = floorZ + (reachesFloor ? 0 : floorStock);
-              if (!approx(entry.z_bottom_mm, expBot))
-                { fail(`${where}.z_bottom`, `z_bottom_mm is ${entry.z_bottom_mm} but the model gives ${expBot} (${isFacing ? `stock top ${topBase} − cut_depth ${estDepth}` : isDrillBore ? `part top ${topBase} − start_depth ${start} − cut_depth ${estDepth}` : `z_top_mm ${expTop} − cut_depth ${estDepth}`}${floorStock > 0 ? (reachesFloor ? ` (floor level; floor stock ${floorStock} not applied)` : ` + floor stock ${floorStock}`) : ""})`); opBad = true; }
+              if (isVcarve) {
+                // A V-carve entry cuts one centerline run or one flat
+                // pass: its bottom is the run's own max depth (z_top
+                // minus the depth at the deepest point of that run),
+                // which varies per entry — the layer's est.depth_mm
+                // is the deepest any run goes (the layer's max
+                // depth), so the bottom is a RANGE, not a point:
+                // [z_top − estDepth, z_top]. A fully-skipped entry
+                // sits at z_top (nothing cut) and satisfies the
+                // range trivially. The exact-point rule below would
+                // demand every run reach the layer floor, which no
+                // V-carve run does except a flat pass.
+                const lo = expTop - estDepth;
+                if (entry.z_bottom_mm < lo - 0.001 || entry.z_bottom_mm > expTop + 0.001) {
+                  fail(`${where}.z_bottom`, `z_bottom_mm is ${entry.z_bottom_mm} but the vcarve range is [${lo}, ${expTop}] (z_top_mm ${expTop} − est.depth_mm ${estDepth} to z_top_mm)`);
+                  opBad = true;
+                }
+              } else {
+                // Drill/bore start at the part top: the bottom is
+                // part top − start_depth − cut_depth. Pocket/profile
+                // already carry the start in z_top_mm, so the bottom
+                // is z_top_mm − cut_depth. Facing starts at the stock
+                // top: the bottom is stockTop − cut_depth. A rough
+                // with floor stock (V4.17 bull-nose) stops that much
+                // above the floor — the finish owns the fillet zone.
+                const floorStock = isObj(passObj) && typeof passObj.kind === "string" && typeof entry.layer === "string"
+                  ? (planFloorStock.get(`${entry.layer}|${passObj.kind}`) ?? 0)
+                  : 0;
+                const floorZ = (isFacing ? topBase : isDrillBore ? topBase - start : expTop) - estDepth;
+                // A rough entry whose level sits below the stock is
+                // the floor level (inner rings only, V4.17) — it
+                // reaches the floor; a level at/above the stock
+                // stops there (the wall ring never descends below
+                // the fillet zone). Without floor stock both are
+                // the floor, so the rule is unchanged.
+                const reachesFloor = isFiniteNumber(entry.z_mm) && entry.z_mm < floorZ + floorStock - 0.001;
+                const expBot = floorZ + (reachesFloor ? 0 : floorStock);
+                if (!approx(entry.z_bottom_mm, expBot))
+                  { fail(`${where}.z_bottom`, `z_bottom_mm is ${entry.z_bottom_mm} but the model gives ${expBot} (${isFacing ? `stock top ${topBase} − cut_depth ${estDepth}` : isDrillBore ? `part top ${topBase} − start_depth ${start} − cut_depth ${estDepth}` : `z_top_mm ${expTop} − cut_depth ${estDepth}`}${floorStock > 0 ? (reachesFloor ? ` (floor level; floor stock ${floorStock} not applied)` : ` + floor stock ${floorStock}`) : ""})`); opBad = true; }
+              }
             }
           }
         }

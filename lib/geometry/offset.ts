@@ -50,6 +50,31 @@ function distToLoop(p: Pt, loopPts: Pt[]): number {
   return md;
 }
 
+/** Exact distance from a point to a loop's TRUE segments (lines and
+ * arcs honoured — the radial foot when the projection falls inside
+ * the span, else the nearer endpoint). The sampled-polygon distToLoop
+ * above is cheaper per call but its chord error (~0.01 mm on arcs)
+ * is a systematic bias; the verifiers and the V-carve centerline
+ * use this form so the checked surface is the generated surface. */
+function distToLoopExact(p: Pt, loop: Loop): number {
+  let md = Infinity;
+  for (const s of loop.segs) {
+    if (s.kind === "line") {
+      md = Math.min(md, distToSeg(p, s.p1, s.p2));
+    } else {
+      const a = Math.atan2(p.y - s.c.y, p.x - s.c.x);
+      const span = norm(s.ccw ? s.a1 - s.a0 : s.a0 - s.a1) || TAU;
+      const rel = s.ccw ? norm(a - s.a0) : norm(s.a0 - a);
+      if (rel <= span + 1e-9) {
+        md = Math.min(md, Math.abs(dist(p, s.c) - s.r));
+      } else {
+        md = Math.min(md, dist(p, segStart(s)), dist(p, segEnd(s)));
+      }
+    }
+  }
+  return md;
+}
+
 // ---------- exact offset ----------
 function offsetSeg(s: Seg, d: number): Seg | null {
   if (s.kind === "line") {
@@ -316,6 +341,7 @@ function nestingDepth(loops: Loop[], pts: Pt[][]): number[] {
 export {
   branchAngle,
   distToLoop,
+  distToLoopExact,
   distToSeg,
   fmtTrace,
   lineLineIntersect,

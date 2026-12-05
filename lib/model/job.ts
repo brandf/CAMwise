@@ -658,6 +658,9 @@ export interface ValidationPartResult {
    * (mm) — the sheet beyond the kerf is scrap, not counted. */
   extra_volume_mm3: number;
   extra_max_thickness_mm: number;
+  /** The worst extra cluster's centroid (job-frame mm), for
+   * debugging — the extra verdict names no location without it. */
+  extra_worst_cluster: [number, number] | null;
   /** Where connected extra stock joins the part (mm²) — the
    * release path's cross-section. 0 when released. */
   attachment_area_mm2: number;

@@ -68,9 +68,10 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { sampleMove } from "./moves.ts";
 import type { FlatMove } from "./moves.ts";
-import { loopPoints, segPoints, pointInLoop, pointInPolygon, offsetLoop, distToLoop, distToSeg } from "../geometry/index.ts";
+import { loopPoints, segPoints, pointInLoop, pointInPolygon, offsetLoop, distToLoop, distToLoopExact, distToSeg } from "../geometry/index.ts";
 import { sampleSurfaceColumns, nurbsSurfaceHeightAt } from "../geometry/index.ts";
-import type { Pt, Seg } from "../geometry/index.ts";
+import type { Pt, Seg, Loop } from "../geometry/index.ts";
+import { vcarveFloorMm } from "./toolpaths.ts";
 import { throwIfCancelled } from "../model/index.ts";
 
 type OpEntry = {
@@ -253,6 +254,56 @@ export function fillDisc(grid: DexelGrid, F: Float32Array, cx: number, cy: numbe
       if (dx * dx + dy * dy > rSq) continue;
       const idx = row + i;
       if (value < F[idx]) F[idx] = value;
+    }
+  }
+}
+
+/** Fill a V-groove into F: for every column inside the (fine-sampled)
+ * loop, F = min(F, vcarveFloorMm(clearance, angle, dia, zTop)) — the
+ * intended groove surface, where clearance is the exact distance to
+ * the loop's true segments (distToLoopExact, the same definition the
+ * generator's centerline uses). Skipped loops are excluded by the
+ * caller. Row spans come from the fine polygon (even-odd, half-open
+ * rule, as in fillEvenOdd) — but the span edges are NOT expanded by
+ * pitch/2 here: the floor is a continuous function of the clearance,
+ * so a column just outside the chord polygon still gets (nearly) the
+ * right floor from its own clearance, and the chord band is within
+ * the sagitta (pitch/4) of the wall, where the floor is within
+ * pitch/4 of the stock top anyway. */
+export function fillVCarve(
+  grid: DexelGrid, F: Float32Array, loop: Loop, finePts: Pt[],
+  angleDeg: number, diaMm: number, zTopMm: number,
+): void {
+  const { nx, pitchMm: pitch, x0, y0 } = grid;
+  let yLo = Infinity, yHi = -Infinity;
+  for (const p of finePts) {
+    if (p.y < yLo) yLo = p.y;
+    if (p.y > yHi) yHi = p.y;
+  }
+  const [j0, j1] = rowsInSpan(grid, yLo, yHi);
+  const xs: number[] = [];
+  for (let j = j0; j <= j1; j++) {
+    const y = y0 + (j + 0.5) * pitch;
+    xs.length = 0;
+    const n = finePts.length;
+    for (let k = 0; k < n; k++) {
+      const a = finePts[k]!, b = finePts[(k + 1) % n]!;
+      if ((a.y <= y) !== (b.y <= y)) {
+        xs.push(a.x + ((y - a.y) * (b.x - a.x)) / (b.y - a.y));
+      }
+    }
+    if (xs.length < 2) continue;
+    xs.sort((p, q) => p - q);
+    const row = j * nx;
+    for (let k = 0; k + 1 < xs.length; k += 2) {
+      const [i0, i1] = colsInSpan(grid, xs[k]!, xs[k + 1]!);
+      for (let i = i0; i <= i1; i++) {
+        const x = x0 + (i + 0.5) * pitch;
+        const clearance = distToLoopExact({ x, y }, loop);
+        const fl = vcarveFloorMm(clearance, angleDeg, diaMm, zTopMm);
+        const idx = row + i;
+        if (fl < F[idx]) F[idx] = fl;
+      }
     }
   }
 }
@@ -681,6 +732,76 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
           }
         });
         if (!res.probes) res.note = "all loops skipped — uncut by design (see toolpaths.skipped)";
+      } else if (op === "vcarve") {
+        // The intended surface is the V-groove: at a point inside a
+        // non-skipped closed loop the floor is zTop − min(clearance /
+        // tan(θ/2), hMax) — the depth rule (vcarveFloorMm), the same
+        // surface the generator's centerline passes and flat clearing
+        // cut. A skipped loop stays uncut (F keeps the stock top).
+        // The layer's floor (res.floor_mm, the min entry bottom) is
+        // only the flat's depth — the per-column floor is the groove
+        // surface, so the probes below compare against the groove
+        // floor at each probe point, not the flat.
+        const tool = tools.get(entries[0].tool_id);
+        if (!tool || tool.kind !== "v-bit" || typeof tool.angleDeg !== "number") {
+          fail("tool_unknown", `layer ${jl.layer} uses a tool with no V-bit profile`);
+        } else {
+          const angleDeg = tool.angleDeg;
+          const diaMm = tool.diameterMm;
+          const zTop = entries[0].z_top_mm;
+          jl.loops.forEach((loop, li) => {
+            if (!loop.closed || skipped.has(li)) return;
+            fillVCarve(grid, F, loop, loopPtsFineList[li]!, angleDeg, diaMm, zTop);
+          });
+          // Probes: 0.5 mm lattice over the loops' bbox, inset 1 mm
+          // from every wall (the wall band is the global check's
+          // business — a probe on the wall reads the chord sagitta,
+          // not the groove). Expected = the groove floor at the
+          // probe's own clearance to its containing loop. Cap 2000
+          // per layer, mirroring the pocket branch.
+          const inset = 1;
+          const cand: { p: Pt; floor: number }[] = [];
+          let xLo = Infinity, xHi = -Infinity, yLo = Infinity, yHi = -Infinity;
+          for (const poly of loopPtsFineList) for (const p of poly) {
+            if (p.x < xLo) xLo = p.x; if (p.x > xHi) xHi = p.x;
+            if (p.y < yLo) yLo = p.y; if (p.y > yHi) yHi = p.y;
+          }
+          const step = 0.5;
+          for (let y = yLo + step / 2; y <= yHi; y += step) {
+            for (let x = xLo + step / 2; x <= xHi; x += step) {
+              const p = { x, y };
+              let containing: number | null = null;
+              for (let li = 0; li < jl.loops.length; li++) {
+                if (jl.loops[li]!.closed && !skipped.has(li) && pointInLoop(p, loopPtsFineList[li]!)) {
+                  containing = li;
+                  break;
+                }
+              }
+              if (containing === null) continue;
+              let ok = true;
+              for (let li = 0; li < jl.loops.length; li++) {
+                if (!jl.loops[li]!.closed || skipped.has(li)) continue;
+                if (distToLoopExact(p, jl.loops[li]!) <= inset) { ok = false; break; }
+              }
+              if (!ok) continue;
+              cand.push({ p, floor: vcarveFloorMm(distToLoopExact(p, jl.loops[containing]!), angleDeg, diaMm, zTop) });
+            }
+          }
+          const stride = Math.max(1, Math.ceil(cand.length / 2000));
+          for (let k = 0; k < cand.length; k += stride) {
+            const { p, floor: expFloor } = cand[k]!;
+            const h = heightAt(grid, p.x, p.y);
+            res.probes++;
+            if (h > expFloor + tol) {
+              res.failed++;
+              if (h - expFloor > res.worst_mm) res.worst_mm = h - expFloor;
+              if (process.env.SIM_VERIFY_DEBUG) {
+                console.error(`[debug] failed probe ${jl.layer}: (${p.x.toFixed(2)},${p.y.toFixed(2)}) expected floor=${expFloor.toFixed(2)} sim h=${h.toFixed(2)}`);
+              }
+            }
+          }
+          if (!res.probes) res.note = "no probe point fits (groove too narrow for a 1 mm wall inset)";
+        }
       } else if (op === "profile") {
         // Through-cut slots are centred on the outline; outer
         // profiles run at tool radius outside it (the generator's

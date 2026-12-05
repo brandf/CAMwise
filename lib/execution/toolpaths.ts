@@ -91,7 +91,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join, basename } from "node:path";
 import {
   parseDxf, entitiesToSegs, parseLwpl, repairArcsInLayer, assemble,
-  offsetLoop, loopPoints, segPoints, areaOf, pointInLoop, distToLoop, distToSeg, dist,
+  offsetLoop, loopPoints, segPoints, areaOf, pointInLoop, distToLoop, distToLoopExact, distToSeg, dist,
   TAU, norm, segStart, segEnd, segReverse, nestingDepth,
 } from "../geometry/index.ts";
 import { finishRasterToolpaths } from "../geometry/index.ts";
@@ -1396,6 +1396,14 @@ export function vcarveMaxDepthMm(angleDeg: number, diameterMm: number): number {
   return (diameterMm / 2) / vcarveTanHalf(angleDeg);
 }
 
+/** Intended V-groove floor at a point inside an outline, from the
+ * point's boundary clearance: zTop − min(clearance/tan(θ/2), hMax).
+ * One rule, one place — the generator's centerline passes, the flat
+ * clearing, and both sim verifiers all price the same surface. */
+export function vcarveFloorMm(clearanceMm: number, angleDeg: number, diameterMm: number, zTopMm: number): number {
+  return zTopMm - Math.min(vcarveDepthMm(clearanceMm, angleDeg), vcarveMaxDepthMm(angleDeg, diameterMm));
+}
+
 /** True when the outline is wider than the bit at full depth, so the
  * V-bit alone cannot clear it — flat-bottom clearing (later slice)
  * is required. Equivalent to vcarveDepthMm(halfWidth, angle) >=
@@ -1409,10 +1417,14 @@ export function vcarveNeedsClearing(halfWidthMm: number, diameterMm: number): bo
 
 /** Closest point on a loop's boundary to p, exactly (arcs honoured
  * — the radial foot when the projection falls inside the span, else
- * the nearer endpoint). Returns the distance and the foot. */
-function closestBoundaryPoint(p: Pt, loop: Loop): { d: number; foot: Pt } {
-  let best = { d: Infinity, foot: { x: 0, y: 0 } };
-  for (const s of loop.segs) {
+ * the nearer endpoint). Returns the distance, the foot, and the
+ * segment index the foot lies on (the centerline's second-foot
+ * test needs it: a foot on a different segment than the first is
+ * a second wall, whatever the angle between the feet). */
+function closestBoundaryPoint(p: Pt, loop: Loop): { d: number; foot: Pt; seg: number } {
+  let best = { d: Infinity, foot: { x: 0, y: 0 }, seg: -1 };
+  for (let si = 0; si < loop.segs.length; si++) {
+    const s = loop.segs[si]!;
     let foot: Pt;
     if (s.kind === "line") {
       const dx = s.p2.x - s.p1.x, dy = s.p2.y - s.p1.y;
@@ -1429,7 +1441,7 @@ function closestBoundaryPoint(p: Pt, loop: Loop): { d: number; foot: Pt } {
       }
     }
     const d = dist(p, foot);
-    if (d < best.d) best = { d, foot };
+    if (d < best.d) best = { d, foot, seg: si };
   }
   return best;
 }
@@ -1442,21 +1454,48 @@ export type VCarveCenterPoint = { x: number; y: number; clearance: number };
  *
  * Grid method (no Voronoi machinery in the tree): sample the
  * interior on a pitch grid; a sample is a ridge point when the
- * nearest boundary foot has a second foot at least 60° away in
- * direction whose distance is within half a pitch of the first —
- * i.e. the maximal inscribed circle touches the boundary twice.
- * The distance test alone would false-positive on points hugging
- * a straight edge (a second foot on the same edge is only d1
- * farther at 60°), so ridge points must also clear the boundary
- * by at least one pitch. Ridge points chain by greedy
+ * nearest boundary foot has a second foot, within half a pitch
+ * of the first in distance, that is a second wall — either at
+ * least 60° away in direction, or on a different segment than
+ * the first foot. The angle alone would false-negative the
+ * medial-axis branches at a shallow corner: where two walls meet
+ * at a small angle (the V4.16-C fixture's convex arc meeting a
+ * tapered side), the branch points' two feet are under 60° apart
+ * although they are on different walls, and the groove along the
+ * branch went uncut (29 probes, worst 0.60 mm). The segment test
+ * alone would false-negative a circular outline's centre (both
+ * feet on the one arc), so the two tests are an OR, not a
+ * replacement. The distance test alone would false-positive on
+ * points hugging a straight edge (a second foot on the same edge
+ * is only d1 farther at 60°), so ridge points must also clear the
+ * boundary by at least one pitch. Ridge points chain by greedy
  * nearest-neighbour walk (both directions from the seed, so a
  * spine is one chain wherever the walk starts). Chains shorter
  * than 2 points are dropped unless their clearance is at least
  * two pitches (a tiny/circular outline's centerline is one point).
- * Curved-edge noise: a short chain can appear hugging a gently
- * convex arc; the fixture slice's sim-verify is the check for it. */
-export function vcarveCenterline(loop: Loop, pitchMm = 0.5): { chains: VCarveCenterPoint[][]; pitchMm: number } {
-  const pitch = pitchMm > 0 ? pitchMm : 0.5;
+ * A short chain can appear hugging a gently convex arc; it cuts
+ * the intended surface (its depth is its clearance, the same rule
+ * as the surface) so it is redundant, not wrong — the fixture
+ * slice's sim-verify is the check for it.
+ * Pitch (V4.16-C): 0.125 mm, not 0.5. The chain is a grid
+ * polyline approximating the smooth medial axis; a probe up to
+ * half a pitch off the polyline reads short by up to ~0.3×pitch
+ * (the cone loses 1:1 laterally while the clearance field varies
+ * more slowly), and at junctions the polyline's staircase misses
+ * the crotch between branches. On the fixture the 0.5 mm grid
+ * left 7 probes 0.13–0.15 mm above the floor against the
+ * verifier's 0.10 mm tolerance (pitch + 0.05); the 0.25 mm grid
+ * halved that to ~0.07 mm for the probes — but check B, which
+ * reads every column, still saw a 0.113 mm extra on the lower
+ * arc branch, where the grid chain sits ~0.10 mm off the true
+ * axis (nearest chain point (41.52, 51.25), clearance 5.832,
+ * against the true axis (41.60, 51.30), clearance 5.908). The
+ * 0.125 mm grid halves that again to ~0.06 mm. The principled
+ * fix — refining chain points off-grid onto the true ridge —
+ * is filed as a follow-up; the grid pitch is what the fixture
+ * measures, and 0.125 mm clears it with margin. */
+export function vcarveCenterline(loop: Loop, pitchMm = 0.125): { chains: VCarveCenterPoint[][]; pitchMm: number } {
+  const pitch = pitchMm > 0 ? pitchMm : 0.125;
   const pts = loopPoints(loop);
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
   for (const p of pts) {
@@ -1475,13 +1514,16 @@ export function vcarveCenterline(loop: Loop, pitchMm = 0.5): { chains: VCarveCen
       if (!pointInLoop(p, pts)) continue;
       const b1 = closestBoundaryPoint(p, loop);
       if (!(b1.d >= pitch)) continue;
-      // Second foot: nearest boundary point whose direction from p
-      // differs by >= 60° from the direction to b1.
+      // Second foot: the nearest boundary point that is a second
+      // wall — at least 60° away in direction from the first foot,
+      // or on a different segment (see the doc comment: the angle
+      // alone misses the branches at a shallow corner).
       const v1x = b1.foot.x - p.x, v1y = b1.foot.y - p.y;
       const v1len = Math.hypot(v1x, v1y);
       if (v1len <= 0) continue;
       let d2 = Infinity;
-      for (const s of loop.segs) {
+      for (let si = 0; si < loop.segs.length; si++) {
+        const s = loop.segs[si]!;
         // Closest point on this segment (same math as
         // closestBoundaryPoint, per segment).
         let foot: Pt;
@@ -1503,7 +1545,7 @@ export function vcarveCenterline(loop: Loop, pitchMm = 0.5): { chains: VCarveCen
         const vl = Math.hypot(vx, vy);
         if (vl <= 0) continue;
         const cosA = Math.max(-1, Math.min(1, (v1x * vx + v1y * vy) / (v1len * vl)));
-        if (Math.acos(cosA) < Math.PI / 3) continue;
+        if (Math.acos(cosA) < Math.PI / 3 && si === b1.seg) continue;
         const d = dist(p, foot);
         if (d < d2) d2 = d;
       }
@@ -1701,6 +1743,115 @@ function splitVCarveChain(chain: VCarveCenterPoint[], toolR: number): { narrow: 
   return { narrow, wide };
 }
 
+/** Extend each centerline chain's ends toward the outline walls
+ * (V4.16-C). A ridge point needs clearance >= the grid pitch, so a
+ * chain ends ~a pitch short of a corner or outline end — and the
+ * V-bit cone loses depth 1:1 laterally, so the columns between the
+ * chain end and the wall read up to ~0.15 mm above the intended
+ * floor (the V4.16-C fixture's check B extra sat at the taper's
+ * narrow-end corner, (99.76, 56.17), 0.155 mm thick). The extension
+ * steps from each chain end (0.1 mm steps, at most 2 mm) while the
+ * point stays inside the loop with clearance >= 0.05 mm, appending
+ * points cut at depth = their own clearance. A chain end near a
+ * corner aims at the corner, not along the chain: the grid
+ * polyline's last segment is a grid direction, and on the taper's
+ * narrow end it points due east from (99.52, 56.5), walking past
+ * the corner instead of into the wedge — the direction-only
+ * extension left the corner cluster untouched. The corner is the
+ * wedge apex, so aiming at it walks the tip into the wedge, where
+ * the clearance drops slowly along the bisector and the cone keeps
+ * up; a chain end with no corner nearby extends along the chain
+ * direction instead (a flat wall needs no aiming — the cone and
+ * the intended floor coincide there). An extension point can never
+ * gouge: clearance is 1-Lipschitz, so a cone cut at depth =
+ * clearance(p) is at or above the intended surface everywhere
+ * (the same argument as the F5 arc chain). The last appended point
+ * sits ~0.05 mm from the wall, inside the sim's 2-column boundary
+ * excuse, so the remaining shortfall is below tolerance. The
+ * extension lives here, not in vcarveCenterline: the centerline's
+ * contract is ridge points only (clearance >= pitch), and
+ * extension points are reach points, not ridge points. */
+function extendVCarveChainEnds(
+  chains: VCarveCenterPoint[][],
+  loop: Loop,
+): VCarveCenterPoint[][] {
+  const step = 0.1;
+  const minClearance = 0.05;
+  const maxSteps = 20;
+  const maxVertexDist = 1.5;
+  const pts = loopPoints(loop);
+  // The loop's vertices (segment joints — corners and arc ends):
+  // a chain end near a corner aims at the corner, not along the
+  // chain (see below).
+  const vertices: Pt[] = [];
+  for (const s of loop.segs) {
+    const sp = segPoints(s);
+    for (const p of [sp[0]!, sp[sp.length - 1]!]) {
+      if (!vertices.some((v) => Math.hypot(v.x - p.x, v.y - p.y) < 1e-6)) vertices.push(p);
+    }
+  }
+  const walk = (px: number, py: number, ux: number, uy: number): VCarveCenterPoint[] => {
+    const added: VCarveCenterPoint[] = [];
+    let x = px;
+    let y = py;
+    for (let s = 0; s < maxSteps; s++) {
+      x += ux * step;
+      y += uy * step;
+      const p = { x, y };
+      if (!pointInLoop(p, pts)) break;
+      const clearance = distToLoopExact(p, loop);
+      if (clearance < minClearance) break;
+      added.push({ x, y, clearance });
+    }
+    return added;
+  };
+  const extendEnd = (chain: VCarveCenterPoint[], fromTail: boolean): VCarveCenterPoint[] => {
+    const end = chain[fromTail ? chain.length - 1 : 0]!;
+    const next = chain[fromTail ? chain.length - 2 : 1]!;
+    const dx = end.x - next.x;
+    const dy = end.y - next.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-9) return [];
+    const ux = dx / len;
+    const uy = dy / len;
+    // A chain end near a corner aims at the corner. The grid
+    // polyline's last segment is a grid direction — on the taper's
+    // narrow end it points due east (1, 0) from (99.52, 56.5),
+    // walking along y = 56.5 past the corner (100, 56) instead of
+    // into the wedge, so the old direction-only extension left the
+    // corner cluster (99.76, 56.17) untouched. The corner is the
+    // wedge apex: aiming at it walks the tip into the wedge, where
+    // the clearance drops slowly along the bisector and the cone
+    // keeps up. Only a vertex in the forward hemisphere counts
+    // (behind the end would retrace the chain); if aiming at it
+    // adds nothing, fall back to the chain direction.
+    let best: Pt | null = null;
+    let bestD = Infinity;
+    for (const v of vertices) {
+      const vx = v.x - end.x;
+      const vy = v.y - end.y;
+      const d = Math.hypot(vx, vy);
+      if (d > maxVertexDist || d >= bestD) continue;
+      if (vx * ux + vy * uy <= 0) continue;
+      best = v;
+      bestD = d;
+    }
+    if (best) {
+      const vx = (best.x - end.x) / bestD;
+      const vy = (best.y - end.y) / bestD;
+      const aimed = walk(end.x, end.y, vx, vy);
+      if (aimed.length > 0) return aimed;
+    }
+    return walk(end.x, end.y, ux, uy);
+  };
+  return chains.map((chain) => {
+    if (chain.length < 2) return chain;
+    const head = extendEnd(chain, false);
+    const tail = extendEnd(chain, true);
+    return [...head.reverse(), ...chain, ...tail];
+  });
+}
+
 /** V-carve pass generation (V4.16 slices A + B): one ToolpathEntry
  * per centerline chain run, plus flat-bottom clearing where the
  * outline is wider than the bit at full depth. The bit rapids to
@@ -1730,9 +1881,16 @@ function splitVCarveChain(chain: VCarveCenterPoint[], toolR: number): { narrow: 
  * region is empty iff all chains are narrow (clearance attains
  * its max on the medial axis), so the two mechanisms are
  * complementary and never double-cut; where they meet, both cut
- * to the same floor. The one case that still skips, recorded
- * never silent: a wide chain whose inward offset pinched off
- * (no boundary to trace) — the flat has no pass that can cut it.
+ * to the same floor. The boundary pass needs the whole loop's
+ * inward offset, which pinches off on a tapered outline (the
+ * offset collapses at the narrow end while a real flat sits at
+ * the wide end) — but the raster needs no offset (it samples
+ * points and tests clearance), so it still runs and clears the
+ * flat to the 0.05 mm ridge bound; only the boundary pass is
+ * omitted, recorded on the raster entry's notes. The one case
+ * that still skips, recorded never silent: a wide chain whose
+ * flat the raster cannot reach at all (no cuttable line) — the
+ * flat has no pass that can cut it.
  * The surface is the part top less the layer's start_depth; the
  * entries span levels (z_mm null, per the validator's finish rule). */
 export function buildVCarve(
@@ -1749,15 +1907,28 @@ export function buildVCarve(
   const zTop = part.top_z - layer.start_depth;
   const zFlat = zTop - hMax;
   const step = vcarveFlatRidgeStepMm(angleDeg);
-  const pitch = opts?.pitchMm ?? 0.5;
+  // Centerline grid pitch (V4.16-C): 0.125 mm — see vcarveCenterline's
+  // doc comment. The dispatch arm passes no opts, so this default is
+  // what real jobs cut with.
+  const pitch = opts?.pitchMm ?? 0.125;
   const entries: ToolpathEntry[] = [];
   for (let li = 0; li < loops.length; li++) {
     const loop = loops[li];
     const pts = loopPoints(loop);
-    const { chains } = vcarveCenterline(loop, opts?.pitchMm);
+    const { chains: rawChains } = vcarveCenterline(loop, opts?.pitchMm);
+    // Chain ends stop ~a pitch short of the walls (V4.16-C):
+    // extend them to the wall so the corners are cut to the floor.
+    const chains = extendVCarveChainEnds(rawChains, loop);
     // Flat clearing for this loop, when it has a wide region.
+    // The raster needs no offset (it samples points and tests
+    // clearance), so it is computed independently of the whole-loop
+    // inward offset — on a tapered outline the offset pinches off
+    // at the narrow end while a real flat sits at the wide end,
+    // and gating the raster on the offset would leave that flat
+    // entirely uncut (found by the V4.16-C fixture: the taper's
+    // wide region had 0 moves and a vcarve_needs_clearing skip).
+    // Only the boundary pass needs the offset.
     const flatBoundary = offsetLoop(loop, -toolR);
-    const flatLines = flatBoundary ? vcarveFlatRaster(loop, toolR, step) : [];
     let hasWide = false;
     for (const chain of chains) {
       const { narrow, wide } = splitVCarveChain(chain, toolR);
@@ -1799,7 +1970,21 @@ export function buildVCarve(
         });
       }
     }
-    if (hasWide && !flatBoundary) {
+    if (!hasWide) continue;
+    // The raster runs whenever a wide region exists, offset or not.
+    const flatLines = vcarveFlatRaster(loop, toolR, step);
+    // Boundary pass: the tip traces the flat region's boundary at
+    // the flat depth, cutting the sloped sides exactly. Only when
+    // the whole-loop offset survived — on a tapered outline it
+    // pinches off at the narrow end, and the raster below covers
+    // the flat without it (recorded on the raster entry's notes).
+    if (flatBoundary) {
+      const bStart = segStart(flatBoundary[0]);
+      const bMoves: Move[] = [];
+      bMoves.push(mvRapid(bStart.x, bStart.y, clearanceZ));
+      bMoves.push(mvFeed(bStart.x, bStart.y, zFlat));
+      bMoves.push(...contourMoves(flatBoundary, zFlat, zFlat));
+      bMoves.push(mvRapid(bStart.x, bStart.y, clearanceZ));
       entries.push({
         operation: "vcarve",
         layer: layer.layer,
@@ -1810,44 +1995,42 @@ export function buildVCarve(
         pass: { kind: "finish", stepdown_index: null },
         z_mm: null,
         z_top_mm: r3(zTop),
-        z_bottom_mm: r3(zTop),
+        z_bottom_mm: r3(zFlat),
         tabs: null,
-        moves: [],
-        skipped: [{
-          loop: li,
-          reason: "vcarve_needs_clearing",
-          detail: `wide region max half-width >= bit radius ${(tool.dia_mm / 2).toFixed(3)} mm but its inward offset collapsed — no flat boundary to trace (later slice)`,
-        }],
-        notes: [`v-bit ${angleDeg}° dia ${tool.dia_mm} mm; wide region skipped, offset collapsed`],
+        moves: bMoves,
+        skipped: [],
+        notes: [`v-bit ${angleDeg}° dia ${tool.dia_mm} mm; flat-boundary pass at max depth ${r3(hMax)} mm, ${flatBoundary.length} segs${flatLines.length ? "" : "; flat is a sliver within the ridge bound of the boundary pass"}`],
       });
+    }
+    if (!flatLines.length) {
+      if (!flatBoundary) {
+        // A wide region exists but the raster found no line to cut
+        // (the flat is thinner than the raster's sampling) — the
+        // flat has no pass that can cut it. Recorded, never silent.
+        entries.push({
+          operation: "vcarve",
+          layer: layer.layer,
+          tool_id: tool.id,
+          feed_mm_s: tool.feed_mm_s,
+          plunge_mm_s: tool.plunge_mm_s,
+          spindle_rpm: tool.spindle_rpm,
+          pass: { kind: "finish", stepdown_index: null },
+          z_mm: null,
+          z_top_mm: r3(zTop),
+          z_bottom_mm: r3(zTop),
+          tabs: null,
+          moves: [],
+          skipped: [{
+            loop: li,
+            reason: "vcarve_needs_clearing",
+            detail: `wide region max half-width >= bit radius ${(tool.dia_mm / 2).toFixed(3)} mm but the flat raster found no cuttable line (later slice)`,
+          }],
+          notes: [`v-bit ${angleDeg}° dia ${tool.dia_mm} mm; wide region skipped, no raster line`],
+        });
+      }
+      // Else the flat is a sliver the boundary pass already cut.
       continue;
     }
-    if (!flatBoundary) continue;
-    // Boundary pass: the tip traces the flat region's boundary at
-    // the flat depth, cutting the sloped sides exactly.
-    const bStart = segStart(flatBoundary[0]);
-    const bMoves: Move[] = [];
-    bMoves.push(mvRapid(bStart.x, bStart.y, clearanceZ));
-    bMoves.push(mvFeed(bStart.x, bStart.y, zFlat));
-    bMoves.push(...contourMoves(flatBoundary, zFlat, zFlat));
-    bMoves.push(mvRapid(bStart.x, bStart.y, clearanceZ));
-    entries.push({
-      operation: "vcarve",
-      layer: layer.layer,
-      tool_id: tool.id,
-      feed_mm_s: tool.feed_mm_s,
-      plunge_mm_s: tool.plunge_mm_s,
-      spindle_rpm: tool.spindle_rpm,
-      pass: { kind: "finish", stepdown_index: null },
-      z_mm: null,
-      z_top_mm: r3(zTop),
-      z_bottom_mm: r3(zFlat),
-      tabs: null,
-      moves: bMoves,
-      skipped: [],
-      notes: [`v-bit ${angleDeg}° dia ${tool.dia_mm} mm; flat-boundary pass at max depth ${r3(hMax)} mm, ${flatBoundary.length} segs${flatLines.length ? "" : "; flat is a sliver within the ridge bound of the boundary pass"}`],
-    });
-    if (!flatLines.length) continue;
     // Raster: zigzag over the flat region at the flat depth.
     const entry: ToolpathEntry = {
       operation: "vcarve",
@@ -1863,7 +2046,7 @@ export function buildVCarve(
       tabs: null,
       moves: [],
       skipped: [],
-      notes: [`v-bit ${angleDeg}° dia ${tool.dia_mm} mm; flat raster at max depth ${r3(hMax)} mm, step ${r3(step)} mm (<= 0.05 mm ridge), ${flatLines.length} lines`],
+      notes: [`v-bit ${angleDeg}° dia ${tool.dia_mm} mm; flat raster at max depth ${r3(hMax)} mm, step ${r3(step)} mm (<= 0.05 mm ridge), ${flatLines.length} lines${flatBoundary ? "" : "; no boundary pass — whole-loop offset collapsed (tapered outline), raster covers the flat"}`],
     };
     let cur: Pt | null = null;
     const enterFromClearance = (start: Pt) => {
@@ -2494,25 +2677,6 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
 // cross the true boundary while the chord distance says it is
 // clear.) Used by the bore rapid-down gate, where a false "clear"
 // would rapid the tool into solid stock.
-function distToLoopExact(p: Pt, loop: Loop): number {
-  let md = Infinity;
-  for (const s of loop.segs) {
-    if (s.kind === "line") {
-      md = Math.min(md, distToSeg(p, s.p1, s.p2));
-    } else {
-      const a = Math.atan2(p.y - s.c.y, p.x - s.c.x);
-      const span = arcSpan(s);
-      const rel = s.ccw ? norm(a - s.a0) : norm(s.a0 - a);
-      if (rel <= span + 1e-9) {
-        md = Math.min(md, Math.abs(dist(p, s.c) - s.r));
-      } else {
-        md = Math.min(md, dist(p, segStart(s)), dist(p, segEnd(s)));
-      }
-    }
-  }
-  return md;
-}
-
 // Safety margin on the bore disc in the rapid-down gate: the disc
 // must clear pocket walls, islands, and skipped loops by this much,
 // covering the point-in-polygon chord error (~0.01 mm on arcs) and

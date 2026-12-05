@@ -5,9 +5,10 @@
 // Run: bun test lib/execution/vcarve.test.ts
 import { describe, test, expect } from "bun:test";
 import {
-  vcarveDepthMm, vcarveMaxDepthMm, vcarveNeedsClearing,
+  vcarveDepthMm, vcarveMaxDepthMm, vcarveFloorMm, vcarveNeedsClearing,
   vcarveCenterline, vcarveFlatRidgeStepMm, buildVCarve,
 } from "./toolpaths.ts";
+import { fillVCarve } from "./sim_verify.ts";
 import { distToLoop, loopPoints } from "../geometry/index.ts";
 import type { Loop } from "../geometry/index.ts";
 
@@ -186,5 +187,149 @@ describe("buildVCarve", () => {
       code = (e as { code?: string }).code ?? "";
     }
     expect(code).toBe("tool_not_vbit");
+  });
+});
+
+// ---------------------------------------------------------------- slice C
+// V4.16-C: the floor rule, check A's fillVCarve, the shallow-corner
+// ridge branch (F5), and the flat raster on a collapsed whole-loop
+// offset (the taper defect the fixture exposed).
+
+/** The fixture's tapered outline: wide end 30 mm with a convex arc
+ * bulging left through (32,60), narrowing to 8 mm at x = 100.
+ * The arc meets each tapered side at a shallow angle — the two
+ * feet of a branch point there are ~43° apart, under the old 60°
+ * ridge-test angle, so the old centerline missed the branches. */
+const taperLoop: Loop = {
+  layer: "L",
+  closed: true,
+  segs: [
+    { kind: "line", p1: { x: 40, y: 45 }, p2: { x: 100, y: 56 } },
+    { kind: "line", p1: { x: 100, y: 56 }, p2: { x: 100, y: 64 } },
+    { kind: "line", p1: { x: 100, y: 64 }, p2: { x: 40, y: 75 } },
+    {
+      kind: "arc", c: { x: 50.063, y: 60 }, r: 18.063,
+      a0: Math.atan2(15, -10.063),
+      a1: Math.atan2(-15, -10.063) + 2 * Math.PI,
+      ccw: true,
+    },
+  ],
+};
+
+describe("vcarve floor rule (slice C)", () => {
+  test("floor is the capped depth below the stock top", () => {
+    // 90° bit, dia 12 (hMax 6), stock top 12.
+    expect(vcarveFloorMm(3, 90, 12, 12)).toBeCloseTo(9, 9);
+    expect(vcarveFloorMm(10, 90, 12, 12)).toBeCloseTo(6, 9);
+    expect(vcarveFloorMm(0, 90, 12, 12)).toBe(12);
+    // 60° bit, dia 12 (hMax 10.3923): clearance 5 -> depth 8.6603.
+    expect(vcarveFloorMm(5, 60, 12, 12)).toBeCloseTo(12 - 8.660254, 5);
+    // Clearance past the cap: the floor is the flat, not the cone.
+    expect(vcarveFloorMm(10, 60, 12, 12)).toBeCloseTo(12 - 10.392305, 5);
+  });
+});
+
+describe("fillVCarve (check A, slice C)", () => {
+  const mkGrid = () => ({
+    nx: 40, ny: 40, pitchMm: 0.5, x0: 0, y0: 0, topMm: 12,
+    heights: new Float32Array(1600).fill(12),
+  });
+  const col = (i: number, j: number) => j * 40 + i;
+
+  test("groove floor follows clearance, capped at hMax, nothing outside", () => {
+    // 10x10 rect, 90° 12 mm bit. Column centres are at (i+0.5)*0.5,
+    // so (20,20) is (10.25,10.25), clearance 4.75 -> floor 7.25.
+    const grid = mkGrid();
+    const F = new Float32Array(1600).fill(12);
+    const loop = rectLoop(5, 5, 15, 15);
+    fillVCarve(grid, F, loop, loopPoints(loop), 90, 12, 12);
+    expect(F[col(20, 20)]).toBeCloseTo(7.25, 6); // (10.25,10.25), clearance 4.75
+    expect(F[col(10, 20)]).toBeCloseTo(11.75, 6); // (5.25,10.25), clearance 0.25
+    expect(F[col(4, 4)]).toBe(12); // (2,2), outside the loop
+    expect(F[col(39, 39)]).toBe(12); // (19.75,19.75), outside the loop
+  });
+
+  test("wide loop: the floor is the flat at hMax", () => {
+    const grid = mkGrid();
+    const F = new Float32Array(1600).fill(12);
+    const loop = rectLoop(0, 0, 20, 20);
+    fillVCarve(grid, F, loop, loopPoints(loop), 90, 12, 12);
+    expect(F[col(20, 20)]).toBeCloseTo(6, 6); // (10,10), clearance 10, capped
+  });
+});
+
+describe("centerline shallow-corner branch (slice C, F5)", () => {
+  test("default pitch is 0.125 mm", () => {
+    // 0.25 mm left a 0.113 mm check-B extra on the lower arc
+    // branch (grid chain ~0.10 mm off the true axis); 0.125 mm
+    // halves it to ~0.06 mm.
+    expect(vcarveCenterline(taperLoop).pitchMm).toBe(0.125);
+  });
+
+  test("arc branches reach the wide-end endpoints", () => {
+    const { chains } = vcarveCenterline(taperLoop, 0.25);
+    const all = chains.flat();
+    // Before the slice-C ridge fix the branches ended at clearance
+    // ~8.4, ~8 mm from the endpoints, so both filters were empty.
+    const nearTop = all.filter((p) => Math.hypot(p.x - 40, p.y - 75) <= 1.0);
+    expect(nearTop.length).toBeGreaterThan(0);
+    const nearBottom = all.filter((p) => Math.hypot(p.x - 40, p.y - 45) <= 1.0);
+    expect(nearBottom.length).toBeGreaterThan(0);
+    // And the main spine still reaches the narrow end.
+    const nearNarrow = all.filter((p) => p.x >= 99 && p.y >= 56 && p.y <= 64);
+    expect(nearNarrow.length).toBeGreaterThan(0);
+  });
+});
+
+describe("buildVCarve collapsed-offset flat (slice C)", () => {
+  const layer = { layer: "VCARVE", operation: "vcarve", part: "P1", start_depth: 0, cut_depth: 12 };
+  const plan = { operation: "vcarve", kind: "finish", layer: "VCARVE", tool_id: "T1", allowance_mm: 0, tabs: null };
+  const part = { name: "P1", z_top: 12, top_z: 12 };
+
+  test("tapered outline: raster runs without a boundary pass, nothing skipped", () => {
+    // The taper narrows to 8 mm, so the whole-loop inward offset
+    // by R = 6 mm pinches off — before slice C the raster was
+    // gated on that offset and the wide end was entirely uncut
+    // (0 raster moves + a vcarve_needs_clearing skip).
+    const entries = buildVCarve(layer, plan, vbit(90, 12), part, 17, [taperLoop]);
+    expect(entries.flatMap((e) => e.skipped)).toEqual([]);
+    const raster = entries.filter((e) => e.notes[0]?.includes("flat raster"));
+    expect(raster.length).toBe(1);
+    expect(raster[0].moves.length).toBeGreaterThan(0);
+    expect(raster[0].z_bottom_mm).toBeCloseTo(6, 0);
+    expect(raster[0].notes[0]).toContain("no boundary pass");
+    // No boundary pass exists: the whole-loop offset collapsed.
+    expect(entries.filter((e) => e.notes[0]?.includes("flat-boundary pass")).length).toBe(0);
+    // The narrow end still gets its centerline passes.
+    expect(entries.filter((e) => e.notes[0]?.includes("centerline points")).length).toBeGreaterThan(0);
+    // No move ever goes below the flat.
+    for (const e of entries) {
+      for (const m of e.moves) {
+        if (m.t === "feed") { expect(m.z).toBeLessThanOrEqual(12); expect(m.z).toBeGreaterThanOrEqual(6); }
+      }
+    }
+  });
+
+  test("chain ends extend to the narrow-end corner (slice C)", () => {
+    // Before the extension the spine ended at (99.5,56.5), ~0.5 mm
+    // short of the (100,56) corner, and check B saw a 0.155 mm
+    // extra cluster at (99.76,56.17). The extension walks the chain
+    // end to ~0.05 mm from the wall. The pin is the distance to the
+    // corner itself, not just max x: the direction-only extension
+    // walked due east along y = 56.5 past the corner and still
+    // reached x >= 99.8 while leaving the wedge uncut.
+    const entries = buildVCarve(layer, plan, vbit(90, 12), part, 17, [taperLoop]);
+    const feeds = entries.flatMap((e) => e.moves).filter((m) => m.t === "feed");
+    const nearCorner = feeds.map((m) => Math.hypot(m.x - 100, m.y - 56));
+    expect(Math.min(...nearCorner)).toBeLessThanOrEqual(0.3);
+    expect(Math.max(...feeds.map((m) => m.x))).toBeGreaterThanOrEqual(99.8);
+    // The extension never cuts below the floor it reaches for: no
+    // feed anywhere goes below the flat, and the deepest cut is
+    // still the spine's, not an extension point's.
+    for (const e of entries) {
+      for (const m of e.moves) {
+        if (m.t === "feed") { expect(m.z).toBeLessThanOrEqual(12); expect(m.z).toBeGreaterThanOrEqual(6); }
+      }
+    }
   });
 });

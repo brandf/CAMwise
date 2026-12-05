@@ -60,9 +60,10 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Job, ValidationSection, ValidationPartResult } from "../model/index.ts";
 import type { Loop, Pt, Seg } from "../geometry/index.ts";
-import { areaOf, loopPoints, norm, offsetLoop, pointInPolygon, segReverse, TAU, sampleSurfaceColumns } from "../geometry/index.ts";
+import { areaOf, loopPoints, norm, offsetLoop, pointInPolygon, segReverse, TAU, sampleSurfaceColumns, distToLoopExact } from "../geometry/index.ts";
 import type { JobLayerGeometry, LoadedJobGeometry } from "./geometry.ts";
 import type { PreparedSim } from "./sim.ts";
+import { vcarveFloorMm } from "./toolpaths.ts";
 import {
   CHUNK_COLS, MAX_INTERVALS,
   gridColumnInterval,
@@ -93,6 +94,11 @@ export interface OverlayVoid {
    * reads as extra stock above the sharp floor. Absent = the
    * void's floor is flat at loMm. */
   loAt?: Float32Array;
+  /** V-carve only: the per-column floor (same grid indexing as
+   * mask) — the V-groove surface, which a flat [loMm, hiMm]
+   * band cannot express. solidIntervalsAt uses loMap[col]
+   * where present, else loMm. Absent on every non-vcarve void. */
+  loMap?: Float32Array;
 }
 
 /** One part in the overlay: its solid is its footprint ×
@@ -894,6 +900,13 @@ export function buildStockOverlay(
   // Absent/empty means no overcut (pre-B24 plans, synthetic
   // overlays built without a plan).
   overcutByLayer: Map<string, number> = new Map(),
+  // V-bit profiles (tool id -> angle + diameter) for vcarve
+  // layers: the void's floor is the sloped groove surface, which
+  // needs the bit. Absent/empty means no vcarve profile is known
+  // (a synthetic overlay built without a plan) — the void falls
+  // back to the flat floor and the groove's sides read as
+  // oopsie, i.e. the job fails loudly, never silently.
+  toolProfileById: Map<string, { angleDeg: number | null; diameterMm: number }> = new Map(),
 ): StockOverlay {
   const { nx, ny, pitchMm, x0, y0, topMm } = grid;
   const partNames: string[] = [];
@@ -1021,6 +1034,70 @@ export function buildStockOverlay(
       // mask's edges are the solid boundaries (outer outline
       // plus island outlines), which is exactly what edgeAt
       // must mark.
+      markMaskEdges(m, edgeAt, nx, vi0, vi1, vj0, vj1);
+    } else if (l.operation === "vcarve") {
+      const skipped = skippedByLayer.get(l.layer) ?? new Set<number>();
+      // ONE void per layer, even-odd over ALL its closed loops —
+      // a skipped loop still voids the solid (see the
+      // OverlayVoid doc): the extra its uncut groove leaves is
+      // expected-extra, cited by the void's skipped flag, not a
+      // failure. The void's floor is the V-groove surface, not
+      // the flat: loMap holds the per-column floor
+      // vcarveFloorMm(clearance, angle, dia, zTop); loMm is the
+      // flat floor (the min entry bottom) for readers that only
+      // know the band. Without the sloped floor the groove's
+      // sides read as oopsie (any oopsieVol > 0 fails).
+      const entry = entries.find((e) => e.layer === l.layer && e.operation === "vcarve");
+      const prof = entry ? toolProfileById.get(entry.tool_id) : undefined;
+      const loopPtsByLi = l.loops.map((loop) => loopPoints(loop));
+      const voidPolys: Pt[][] = [];
+      l.loops.forEach((loop, li) => {
+        if (loop.closed) voidPolys.push(loopPtsByLi[li]!);
+      });
+      const m = fillMask(voidPolys, nx, ny, x0, y0, pitchMm);
+      let loMap: Float32Array | undefined;
+      if (prof && typeof prof.angleDeg === "number") {
+        // Uncovered columns void nothing (the z_top default) —
+        // a masked column always finds its containing loop
+        // below (the mask and the containment test use the same
+        // polygons); only a boundary column could differ, and
+        // those are excused by edgeAt.
+        loMap = new Float32Array(nx * ny).fill(l.z_top_mm);
+        for (let col = 0; col < nx * ny; col++) {
+          if (!m[col]) continue;
+          const cx = x0 + ((col % nx) + 0.5) * pitchMm;
+          const cy = y0 + (Math.floor(col / nx) + 0.5) * pitchMm;
+          const p = { x: cx, y: cy };
+          for (let li = 0; li < l.loops.length; li++) {
+            const loop = l.loops[li]!;
+            if (!loop.closed) continue;
+            if (!pointInPolygon(cx, cy, loopPtsByLi[li]!)) continue;
+            loMap[col] = vcarveFloorMm(distToLoopExact(p, loop), prof.angleDeg, prof.diameterMm, l.z_top_mm);
+            break;
+          }
+        }
+      }
+      voids.push({
+        mask: m,
+        loMm: l.z_bottom_mm,
+        hiMm: l.z_top_mm,
+        layer: l.layer,
+        part: p,
+        skipped: l.loops.some((_, li) => skipped.has(li)),
+        ...(loMap ? { loMap } : {}),
+      });
+      // The void's boundary ring is excused (see the edgeAt
+      // field doc) — scan the layer's bbox, expanded by one
+      // column so the outside ring is included.
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (const pts of voidPolys) {
+        for (const q of pts) {
+          minX = Math.min(minX, q.x); maxX = Math.max(maxX, q.x);
+          minY = Math.min(minY, q.y); maxY = Math.max(maxY, q.y);
+        }
+      }
+      const [vi0, vi1] = colsInRange(x0, pitchMm, nx - 1, minX - pitchMm, maxX + pitchMm);
+      const [vj0, vj1] = colsInRange(y0, pitchMm, ny - 1, minY - pitchMm, maxY + pitchMm);
       markMaskEdges(m, edgeAt, nx, vi0, vi1, vj0, vj1);
     }
     // Facing layers carry no solid: they remove stock above the
@@ -1319,7 +1396,11 @@ function solidIntervalsAt(
   let list: [number, number][] = H > 0 ? [[0, H]] : [];
   for (const v of voidsByPart[part] ?? []) {
     if (!v.mask[col]) continue;
-    const lo = v.loAt ? v.loAt[col]! : v.loMm;
+    // A void's floor is per-column when it has one: the fillet
+    // surface (loAt, V4.17) or the V-groove surface (loMap,
+    // V4.16); every other void is a flat [loMm, hiMm] band.
+    // (A void carries at most one of the two.)
+    const lo = v.loAt ? v.loAt[col]! : v.loMap ? v.loMap[col]! : v.loMm;
     list = subtractInterval(list, lo, v.hiMm);
     if (!list.length) break;
   }
@@ -1803,6 +1884,10 @@ export function validateStock(
     let extraVol = 0;
     let extraMax = 0;
     let skippedVol = 0;
+    // Columns that contributed to extraVol (for the worst-cluster
+    // location below — the extra verdict names no location
+    // without it, mirroring oopsie_worst_cluster).
+    const extraCols = new Uint8Array(n);
     for (let col = 0; col < n; col++) {
       const inFootprint = overlay.partAt[col] === p + 1;
       if (!inFootprint && !overlay.kerfAt[col]) continue;
@@ -1835,6 +1920,7 @@ export function validateStock(
       }
       extraVol += extraLen[col] * colArea;
       extraMax = Math.max(extraMax, extraLen[col]);
+      extraCols[col] = 1;
       // Extra inside a skipped loop's void is expected, not a
       // failure — it is still counted in the volume so the user
       // sees it.
@@ -1851,6 +1937,44 @@ export function validateStock(
     if (extraRemaining > 0) {
       failures.push("stock_extra");
       notes.push(`extra ${extraRemaining.toFixed(1)} mm³ in the kerf/voids (max thickness ${extraMax.toFixed(2)} mm)`);
+    }
+    // Worst extra cluster (BFS over the contributing columns),
+    // mirroring the oopsie cluster above.
+    let extraWorstCluster: [number, number] | null = null;
+    {
+      const seen = new Uint8Array(n);
+      let bestCount = 0, bestSx = 0, bestSy = 0;
+      for (let col = 0; col < n; col++) {
+        if (!extraCols[col] || seen[col]) continue;
+        let sp = 0;
+        stack[sp++] = col;
+        seen[col] = 1;
+        let count = 0, sx = 0, sy = 0;
+        while (sp > 0) {
+          const c = stack[--sp]!;
+          count++;
+          sx += (c % nx) + 0.5;
+          sy += ((c / nx) | 0) + 0.5;
+          const i = c % nx, j = (c / nx) | 0;
+          const nb = [i > 0 ? c - 1 : -1, i + 1 < nx ? c + 1 : -1, j > 0 ? c - nx : -1, j + 1 < ny ? c + nx : -1];
+          for (const d of nb) {
+            if (d < 0 || seen[d] || !extraCols[d]) continue;
+            seen[d] = 1;
+            stack[sp++] = d;
+          }
+        }
+        if (count > bestCount) {
+          bestCount = count;
+          bestSx = sx;
+          bestSy = sy;
+        }
+      }
+      if (bestCount > 0) {
+        extraWorstCluster = [
+          Math.round((overlay.x0 + (bestSx / bestCount) * pitchMm) * 1000) / 1000,
+          Math.round((overlay.y0 + (bestSy / bestCount) * pitchMm) * 1000) / 1000,
+        ];
+      }
     }
 
     const verdict = failures.length > 0
@@ -1870,6 +1994,7 @@ export function validateStock(
       oopsie_worst_cluster: worstCluster,
       extra_volume_mm3: r3(extraVol),
       extra_max_thickness_mm: r3(extraMax),
+      extra_worst_cluster: extraWorstCluster,
       attachment_area_mm2: r3(attachment),
       released,
       facing_allowance_mm3: 0,
@@ -1935,6 +2060,10 @@ export function validateStockJob(
     }));
   const toolRadiusById = new Map<string, number>();
   for (const [id, t] of prep.tools) toolRadiusById.set(id, t.radiusMm);
+  // V-bit profiles for vcarve layers (the void's sloped floor
+  // needs the bit's angle + diameter — see buildStockOverlay).
+  const toolProfileById = new Map<string, { angleDeg: number | null; diameterMm: number }>();
+  for (const [id, t] of prep.tools) toolProfileById.set(id, { angleDeg: t.angleDeg, diameterMm: t.diameterMm });
   // B24 overcut map (layer -> mm/side) from the chosen plan —
   // the same map sim_verify.ts builds for the F-build. A pocket
   // the planner overcut must have its void built from the
@@ -1966,6 +2095,6 @@ export function validateStockJob(
   } else if (typeof job["z_top"] === "number") {
     heights.set("__single__", job["z_top"]);
   }
-  const overlay = buildStockOverlay(loaded, heights, simGrid, entries, toolRadiusById, overcutByLayer);
+  const overlay = buildStockOverlay(loaded, heights, simGrid, entries, toolRadiusById, overcutByLayer, toolProfileById);
   return validateStock(simGrid, overlay, { postPlan: readPostPlan(jobDir) });
 }
