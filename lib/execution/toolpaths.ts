@@ -1325,9 +1325,11 @@ function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
 // h = halfWidth / tan(θ/2). The bit cannot sink past its full
 // diameter depth hMax = R / tan(θ/2) (R = diameter/2); where the
 // outline is wider than the bit at full depth (halfWidth >= R),
-// flat-bottom clearing is needed — a later slice, never built here.
-// This slice is the depth rule + the centerline + the pass core;
-// dispatch / planner wiring is a later slice.
+// flat-bottom clearing is needed — built in slice B below
+// (boundary pass + ridge-bounded raster at hMax), never a capped
+// centerline pass, which would gouge the flat.
+// This slice is the depth rule + the centerline + the pass core
+// + the flat clearing; dispatch / planner wiring is slice 2.
 
 /** tan(θ/2) for a V-bit included angle in degrees. Throws unless 0 < θ < 180. */
 function vcarveTanHalf(angleDeg: number): number {
@@ -1521,16 +1523,180 @@ export function vcarveCenterline(loop: Loop, pitchMm = 0.5): { chains: VCarveCen
   return { chains, pitchMm: pitch };
 }
 
-/** V-carve pass generation (V4.16 slice A): one ToolpathEntry per
- * centerline chain. The bit rapids to the chain start at
- * clearance, plunges (feed) to the first point's tip Z, feeds
- * along the chain with Z = surface − depth(point), then rapids
- * back to clearance. A chain whose widest point needs more than
- * the bit's full-diameter depth is SKIPPED with reason
- * vcarve_needs_clearing (flat-bottom clearing is the later
- * slice) — never cut at a capped depth, which would leave the
- * flutes short of the outline. The surface is the part top less
- * the layer's start_depth; the entry spans levels (z_mm null). */
+/** Ridge-bounded raster step for V-bit flat clearing (V4.16 slice B):
+ * adjacent tip paths spaced `step` apart leave a ridge of height
+ * step / (2 * tan(θ/2)) on the flat bottom (each tip's cone rises
+ * at the bit angle from the flat). The step is chosen so the ridge
+ * is at most 0.05 mm — the sim's band-check tolerance is 0.1 mm,
+ * so a 0.05 mm ridge passes with margin. 90° -> 0.10 mm; 60° ->
+ * 0.058 mm. The tool's own stepover_mm is NOT used here: it is an
+ * endmill stepover (40% of diameter), which would leave a ridge
+ * over a millimetre tall. */
+export function vcarveFlatRidgeStepMm(angleDeg: number): number {
+  return 2 * 0.05 * vcarveTanHalf(angleDeg);
+}
+
+/** Flat-bottom raster for one simple outline (V4.16 slice B):
+ * horizontal tip paths at the flat depth, spaced one ridge step
+ * apart, over the flat region (points inside the loop at least a
+ * bit radius from the boundary). Mirrors facingRaster's sampling
+ * (0.5 mm sample, endpoint snap by bisection so the tip reaches
+ * the flat boundary instead of stopping a sample short, boundary
+ * lines at y0+R / y1-R, inset lines on each side of every
+ * horizontal edge) — the same strips the facing validator caught
+ * apply to a V-bit flat. No islands: a simple outline, the same
+ * assumption the centerline makes. */
+function vcarveFlatRaster(
+  loop: Loop, toolR: number, step: number,
+): { y: number; runs: [number, number][] }[] {
+  const pts = loopPoints(loop);
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const p of pts) {
+    x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x);
+    y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y);
+  }
+  const keep = (x: number, y: number): boolean => {
+    const p = { x, y };
+    if (!pointInLoop(p, pts)) return false;
+    return distToLoopExact(p, loop) >= toolR - 0.01;
+  };
+  const sample = 0.5;
+  const snapLeft = (x: number, y: number): number => {
+    let lo = Math.max(x0, x - sample);
+    let hi = x;
+    if (keep(lo, y)) return lo;
+    for (let i = 0; i < 10; i++) {
+      const mid = (lo + hi) / 2;
+      if (keep(mid, y)) hi = mid;
+      else lo = mid;
+    }
+    return hi;
+  };
+  const snapRight = (x: number, y: number): number => {
+    let lo = x;
+    let hi = Math.min(x1, x + sample);
+    if (keep(hi, y)) return hi;
+    for (let i = 0; i < 10; i++) {
+      const mid = (lo + hi) / 2;
+      if (keep(mid, y)) lo = mid;
+      else hi = mid;
+    }
+    return lo;
+  };
+  const runsAt = (y: number): [number, number][] => {
+    const runs: [number, number][] = [];
+    let runStart: number | null = null;
+    let prevX = x0;
+    for (let x = x0; x <= x1 + 1e-9; x += sample) {
+      const ok = keep(x, y);
+      if (ok && runStart === null) runStart = x;
+      if (!ok && runStart !== null) {
+        runs.push([runStart, prevX]);
+        runStart = null;
+      }
+      prevX = x;
+    }
+    if (runStart !== null) runs.push([runStart, prevX]);
+    return runs.map(([a, b]) => [snapLeft(a, y), snapRight(b, y)] as [number, number]);
+  };
+  const lines: { y: number; runs: [number, number][] }[] = [];
+  const n = Math.max(0, Math.ceil((y1 - y0) / step));
+  for (let k = 0; k <= n; k++) {
+    const y = Math.min(y0 + k * step, y1);
+    const runs = runsAt(y);
+    if (runs.length) lines.push({ y, runs });
+  }
+  const yBot = y0 + toolR;
+  const yTop = y1 - toolR;
+  if (lines.length === 0 || lines[0]!.y > yBot + 0.05) {
+    const runs = runsAt(yBot);
+    if (runs.length) lines.unshift({ y: yBot, runs });
+  }
+  if (lines.length === 0 || lines[lines.length - 1]!.y < yTop - 0.05) {
+    const runs = runsAt(yTop);
+    if (runs.length) lines.push({ y: yTop, runs });
+  }
+  const edgeYs = new Set<number>();
+  for (const s of loop.segs) {
+    if (s.kind !== "line" || !s.p1 || !s.p2) continue;
+    if (Math.abs(s.p1.y - s.p2.y) < 1e-9) edgeYs.add(Math.round(s.p1.y * 1e6) / 1e6);
+  }
+  const hasLineNear = (y: number): boolean => lines.some((l) => Math.abs(l.y - y) <= 0.05);
+  for (const ey of edgeYs) {
+    for (const y of [ey + toolR, ey - toolR]) {
+      if (y < y0 - 1e-9 || y > y1 + 1e-9) continue;
+      if (hasLineNear(y)) continue;
+      const runs = runsAt(y);
+      if (runs.length) lines.push({ y, runs });
+    }
+  }
+  lines.sort((a, b) => a.y - b.y);
+  return lines;
+}
+
+/** Split a centerline chain into maximal runs of narrow
+ * (clearance < toolR) and wide (clearance >= toolR) points, in
+ * chain order. A tapered outline's chain is narrow at its ends
+ * and wide in the middle; the narrow runs still get centerline
+ * passes and the wide runs are covered by the flat clearing. */
+function splitVCarveChain(chain: VCarveCenterPoint[], toolR: number): { narrow: VCarveCenterPoint[][]; wide: VCarveCenterPoint[][] } {
+  const narrow: VCarveCenterPoint[][] = [];
+  const wide: VCarveCenterPoint[][] = [];
+  let cur: VCarveCenterPoint[] = [];
+  let curWide = false;
+  for (const c of chain) {
+    const w = c.clearance >= toolR;
+    if (cur.length === 0) {
+      cur = [c];
+      curWide = w;
+      continue;
+    }
+    if (w === curWide) {
+      cur.push(c);
+      continue;
+    }
+    (curWide ? wide : narrow).push(cur);
+    cur = [c];
+    curWide = w;
+  }
+  if (cur.length) (curWide ? wide : narrow).push(cur);
+  return { narrow, wide };
+}
+
+/** V-carve pass generation (V4.16 slices A + B): one ToolpathEntry
+ * per centerline chain run, plus flat-bottom clearing where the
+ * outline is wider than the bit at full depth. The bit rapids to
+ * the chain start at clearance, plunges (feed) to the first
+ * point's tip Z, feeds along the chain with Z = surface − depth
+ * (point), then rapids back to clearance.
+ *
+ * Wide outlines (V4.16 slice B): a centerline pass at hMax would
+ * gouge the flat (the cone at distance s from the tip is deeper
+ * than the flat by s/tan(θ/2)), so the wide part is cut by
+ * flat-bottom clearing instead — a boundary pass plus a raster,
+ * both at the flat depth hMax:
+ * - boundary: the tip follows the flat region's boundary (the
+ *   inward offset of the outline by R) at hMax. Its cone
+ *   coincides with the sloped sides (cone angle = slope angle)
+ *   and stays above the flat, so it cuts the slopes exactly
+ *   with no gouge.
+ * - raster: the tip sweeps the flat region (clearance >= R) at
+ *   hMax on the ridge-bounded step (vcarveFlatRidgeStepMm), so
+ *   the flat is cleared with at most a 0.05 mm ridge between
+ *   adjacent tip paths. Connects feed at depth only where the
+ *   straight path stays inside the flat region (sample-checked
+ *   at 0.5 mm); otherwise it retracts and re-enters, like the
+ *   facing raster.
+ * A chain is split at the wide/narrow boundary, so a tapered
+ * outline's narrow ends still get centerline passes. The flat
+ * region is empty iff all chains are narrow (clearance attains
+ * its max on the medial axis), so the two mechanisms are
+ * complementary and never double-cut; where they meet, both cut
+ * to the same floor. The one case that still skips, recorded
+ * never silent: a wide chain whose inward offset pinched off
+ * (no boundary to trace) — the flat has no pass that can cut it.
+ * The surface is the part top less the layer's start_depth; the
+ * entries span levels (z_mm null, per the validator's finish rule). */
 export function buildVCarve(
   layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart,
   clearanceZ: number, loops: Loop[], opts?: { pitchMm?: number },
@@ -1540,14 +1706,43 @@ export function buildVCarve(
   }
   const profile = makeVBit(tool.angle_deg, tool.dia_mm);
   const angleDeg = tool.angle_deg;
+  const toolR = tool.dia_mm / 2;
+  const hMax = vcarveMaxDepthMm(angleDeg, tool.dia_mm);
   const zTop = part.top_z - layer.start_depth;
+  const zFlat = zTop - hMax;
+  const step = vcarveFlatRidgeStepMm(angleDeg);
+  const pitch = opts?.pitchMm ?? 0.5;
   const entries: ToolpathEntry[] = [];
   for (let li = 0; li < loops.length; li++) {
     const loop = loops[li];
+    const pts = loopPoints(loop);
     const { chains } = vcarveCenterline(loop, opts?.pitchMm);
+    // Flat clearing for this loop, when it has a wide region.
+    const flatBoundary = offsetLoop(loop, -toolR);
+    const flatLines = flatBoundary ? vcarveFlatRaster(loop, toolR, step) : [];
+    let hasWide = false;
     for (const chain of chains) {
-      const maxClear = Math.max(...chain.map((c) => c.clearance));
-      if (vcarveNeedsClearing(maxClear, tool.dia_mm)) {
+      const { narrow, wide } = splitVCarveChain(chain, toolR);
+      if (wide.length) hasWide = true;
+      for (const run of narrow) {
+        const maxClear = Math.max(...run.map((c) => c.clearance));
+        // Same rule as the chain filter: a single-point run is
+        // emitted only when it is a real dot (clearance >= 2
+        // pitches), never grid noise at a taper tip.
+        if (run.length < 2 && maxClear < 2 * pitch) continue;
+        // Depth from the tool model itself: heightAt(r) = r / tan(θ/2),
+        // the same rule as vcarveDepthMm (kept as the tested predicate).
+        const depths = run.map((c) => profile.heightAt(c.clearance));
+        const maxDepth = Math.max(...depths);
+        const moves: Move[] = [];
+        const p0 = run[0];
+        moves.push(mvRapid(p0.x, p0.y, clearanceZ));
+        moves.push(mvFeed(p0.x, p0.y, zTop - depths[0]));
+        for (let i = 1; i < run.length; i++) {
+          moves.push(mvFeed(run[i].x, run[i].y, zTop - depths[i]));
+        }
+        const plast = run[run.length - 1];
+        moves.push(mvRapid(plast.x, plast.y, clearanceZ));
         entries.push({
           operation: "vcarve",
           layer: layer.layer,
@@ -1558,31 +1753,15 @@ export function buildVCarve(
           pass: { kind: "finish", stepdown_index: null },
           z_mm: null,
           z_top_mm: r3(zTop),
-          z_bottom_mm: r3(zTop),
+          z_bottom_mm: r3(zTop - maxDepth),
           tabs: null,
-          moves: [],
-          skipped: [{
-            loop: li,
-            reason: "vcarve_needs_clearing",
-            detail: `chain max half-width ${r3(maxClear)} mm >= bit radius ${(tool.dia_mm / 2).toFixed(3)} mm — flat-bottom clearing required (later slice)`,
-          }],
-          notes: [`v-bit ${angleDeg}° dia ${tool.dia_mm} mm; chain skipped, needs clearing`],
+          moves,
+          skipped: [],
+          notes: [`v-bit ${angleDeg}° dia ${tool.dia_mm} mm; ${run.length} centerline points, max depth ${r3(maxDepth)} mm`],
         });
-        continue;
       }
-      // Depth from the tool model itself: heightAt(r) = r / tan(θ/2),
-      // the same rule as vcarveDepthMm (kept as the tested predicate).
-      const depths = chain.map((c) => profile.heightAt(c.clearance));
-      const maxDepth = Math.max(...depths);
-      const moves: Move[] = [];
-      const p0 = chain[0];
-      moves.push(mvRapid(p0.x, p0.y, clearanceZ));
-      moves.push(mvFeed(p0.x, p0.y, zTop - depths[0]));
-      for (let i = 1; i < chain.length; i++) {
-        moves.push(mvFeed(chain[i].x, chain[i].y, zTop - depths[i]));
-      }
-      const plast = chain[chain.length - 1];
-      moves.push(mvRapid(plast.x, plast.y, clearanceZ));
+    }
+    if (hasWide && !flatBoundary) {
       entries.push({
         operation: "vcarve",
         layer: layer.layer,
@@ -1593,13 +1772,104 @@ export function buildVCarve(
         pass: { kind: "finish", stepdown_index: null },
         z_mm: null,
         z_top_mm: r3(zTop),
-        z_bottom_mm: r3(zTop - maxDepth),
+        z_bottom_mm: r3(zTop),
         tabs: null,
-        moves,
-        skipped: [],
-        notes: [`v-bit ${angleDeg}° dia ${tool.dia_mm} mm; ${chain.length} centerline points, max depth ${r3(maxDepth)} mm`],
+        moves: [],
+        skipped: [{
+          loop: li,
+          reason: "vcarve_needs_clearing",
+          detail: `wide region max half-width >= bit radius ${(tool.dia_mm / 2).toFixed(3)} mm but its inward offset collapsed — no flat boundary to trace (later slice)`,
+        }],
+        notes: [`v-bit ${angleDeg}° dia ${tool.dia_mm} mm; wide region skipped, offset collapsed`],
       });
+      continue;
     }
+    if (!flatBoundary) continue;
+    // Boundary pass: the tip traces the flat region's boundary at
+    // the flat depth, cutting the sloped sides exactly.
+    const bStart = segStart(flatBoundary[0]);
+    const bMoves: Move[] = [];
+    bMoves.push(mvRapid(bStart.x, bStart.y, clearanceZ));
+    bMoves.push(mvFeed(bStart.x, bStart.y, zFlat));
+    bMoves.push(...contourMoves(flatBoundary, zFlat, zFlat));
+    bMoves.push(mvRapid(bStart.x, bStart.y, clearanceZ));
+    entries.push({
+      operation: "vcarve",
+      layer: layer.layer,
+      tool_id: tool.id,
+      feed_mm_s: tool.feed_mm_s,
+      plunge_mm_s: tool.plunge_mm_s,
+      spindle_rpm: tool.spindle_rpm,
+      pass: { kind: "finish", stepdown_index: null },
+      z_mm: null,
+      z_top_mm: r3(zTop),
+      z_bottom_mm: r3(zFlat),
+      tabs: null,
+      moves: bMoves,
+      skipped: [],
+      notes: [`v-bit ${angleDeg}° dia ${tool.dia_mm} mm; flat-boundary pass at max depth ${r3(hMax)} mm, ${flatBoundary.length} segs${flatLines.length ? "" : "; flat is a sliver within the ridge bound of the boundary pass"}`],
+    });
+    if (!flatLines.length) continue;
+    // Raster: zigzag over the flat region at the flat depth.
+    const entry: ToolpathEntry = {
+      operation: "vcarve",
+      layer: layer.layer,
+      tool_id: tool.id,
+      feed_mm_s: tool.feed_mm_s,
+      plunge_mm_s: tool.plunge_mm_s,
+      spindle_rpm: tool.spindle_rpm,
+      pass: { kind: "finish", stepdown_index: null },
+      z_mm: null,
+      z_top_mm: r3(zTop),
+      z_bottom_mm: r3(zFlat),
+      tabs: null,
+      moves: [],
+      skipped: [],
+      notes: [`v-bit ${angleDeg}° dia ${tool.dia_mm} mm; flat raster at max depth ${r3(hMax)} mm, step ${r3(step)} mm (<= 0.05 mm ridge), ${flatLines.length} lines`],
+    };
+    let cur: Pt | null = null;
+    const enterFromClearance = (start: Pt) => {
+      if (cur) entry.moves.push(mvRapid(cur.x, cur.y, clearanceZ));
+      entry.moves.push(mvRapid(start.x, start.y, clearanceZ));
+      entry.moves.push(mvFeed(start.x, start.y, zFlat));
+      cur = start;
+    };
+    // A feed at depth between runs is safe only while the straight
+    // path stays inside the flat region (clearance >= R): outside
+    // it the floor is the slope, shallower than the flat, and the
+    // tip at hMax would gouge it. Sample-checked at 0.5 mm.
+    const flatConnectSafe = (from: Pt, to: Pt): boolean => {
+      const d = dist(from, to);
+      const n = Math.max(1, Math.ceil(d / 0.5));
+      for (let i = 0; i <= n; i++) {
+        const p = { x: from.x + (to.x - from.x) * (i / n), y: from.y + (to.y - from.y) * (i / n) };
+        if (!pointInLoop(p, pts)) return false;
+        if (distToLoopExact(p, loop) < toolR - 0.005) return false;
+      }
+      return true;
+    };
+    let dir = 1;
+    for (const line of flatLines) {
+      const runs = dir === 1 ? line.runs : [...line.runs].reverse().map(([a, b]) => [b, a] as [number, number]);
+      for (const [rx0, rx1] of runs) {
+        const start: Pt = { x: rx0, y: line.y };
+        const end: Pt = { x: rx1, y: line.y };
+        if (!cur) {
+          enterFromClearance(start);
+        } else if (cur.x === start.x && cur.y === start.y) {
+          // already there
+        } else if (flatConnectSafe(cur, start)) {
+          entry.moves.push(mvFeed(start.x, start.y, zFlat));
+        } else {
+          enterFromClearance(start);
+        }
+        entry.moves.push(mvFeed(end.x, end.y, zFlat));
+        cur = end;
+      }
+      dir = -dir;
+    }
+    if (cur) entry.moves.push(mvRapid(cur.x, cur.y, clearanceZ));
+    entries.push(entry);
   }
   return entries;
 }

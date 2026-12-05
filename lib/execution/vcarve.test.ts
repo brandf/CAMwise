@@ -1,12 +1,14 @@
-// Unit tests for the V4.16 slice-A V-carve core in
+// Unit tests for the V4.16 slices A+B V-carve core in
 // lib/execution/toolpaths.ts: the depth-from-width rule, the grid
-// medial-axis centerline, and buildVCarve pass generation.
+// medial-axis centerline, buildVCarve pass generation, and the
+// flat-bottom clearing (boundary pass + ridge-bounded raster).
 // Run: bun test lib/execution/vcarve.test.ts
 import { describe, test, expect } from "bun:test";
 import {
   vcarveDepthMm, vcarveMaxDepthMm, vcarveNeedsClearing,
-  vcarveCenterline, buildVCarve,
+  vcarveCenterline, vcarveFlatRidgeStepMm, buildVCarve,
 } from "./toolpaths.ts";
+import { distToLoop, loopPoints } from "../geometry/index.ts";
 import type { Loop } from "../geometry/index.ts";
 
 const rectLoop = (x0: number, y0: number, x1: number, y1: number): Loop => ({
@@ -121,12 +123,57 @@ describe("buildVCarve", () => {
     expect(e0.z_bottom_mm).toBeCloseTo(2, 0);
   });
 
-  test("wide outline: chain skipped as vcarve_needs_clearing, no moves", () => {
+  test("wide outline: flat-boundary pass + raster at max depth, nothing skipped", () => {
+    // 40x60 rect, 90° 12 mm bit (R = 6, hMax = 6): the outline is
+    // wider than the bit at full depth, so slice B clears the flat
+    // instead of slice A's skip. The flat is z = 12 − 6 = 6.
     const entries = buildVCarve(layer, plan, vbit(90, 12), part, 17, [rectLoop(0, 0, 40, 60)]);
-    expect(entries.flatMap((e) => e.moves)).toEqual([]);
-    const skipped = entries.flatMap((e) => e.skipped);
-    expect(skipped.length).toBeGreaterThan(0);
-    for (const s of skipped) expect(s.reason).toBe("vcarve_needs_clearing");
+    expect(entries.flatMap((e) => e.skipped)).toEqual([]);
+    const cut = entries.filter((e) => e.moves.length > 0);
+    expect(cut.length).toBeGreaterThan(0);
+    const boundary = cut.filter((e) => e.notes[0]?.includes("flat-boundary pass"));
+    expect(boundary.length).toBe(1);
+    expect(boundary[0].z_bottom_mm).toBeCloseTo(6, 0);
+    const raster = cut.filter((e) => e.notes[0]?.includes("flat raster"));
+    expect(raster.length).toBe(1);
+    expect(raster[0].z_bottom_mm).toBeCloseTo(6, 0);
+    expect(raster[0].notes[0]).toContain("step 0.1 mm");
+    // No move ever goes below the flat: the tip never gouges it.
+    for (const e of cut) {
+      for (const m of e.moves) {
+        if (m.t === "feed") { expect(m.z).toBeLessThanOrEqual(12); expect(m.z).toBeGreaterThanOrEqual(6); }
+      }
+    }
+    // The raster tip stays inside the flat region (clearance >= R):
+    // a feed at hMax outside it would cut below the slope.
+    const loop = rectLoop(0, 0, 40, 60);
+    const loopPts = loopPoints(loop);
+    for (const m of raster[0].moves) {
+      if (m.t !== "feed") continue;
+      expect(distToLoop({ x: m.x, y: m.y }, loopPts)).toBeGreaterThanOrEqual(6 - 0.01);
+    }
+  });
+
+  test("ridge step is 2 * 0.05 * tan(θ/2)", () => {
+    expect(vcarveFlatRidgeStepMm(90)).toBeCloseTo(0.1, 9);
+    expect(vcarveFlatRidgeStepMm(60)).toBeCloseTo(2 * 0.05 * Math.tan(Math.PI / 6), 9);
+    expect(vcarveFlatRidgeStepMm(120)).toBeCloseTo(2 * 0.05 * Math.tan(Math.PI / 3), 9);
+  });
+
+  test("tapered outline: narrow ends get centerline passes, wide middle gets clearing", () => {
+    // Right triangle (inradius 10) with a 90° 12 mm bit (R = 6):
+    // the incenter region is wide (clearance 10), the corners narrow.
+    const entries = buildVCarve(layer, plan, vbit(90, 12), part, 17, [triLoop]);
+    expect(entries.flatMap((e) => e.skipped)).toEqual([]);
+    const cut = entries.filter((e) => e.moves.length > 0);
+    expect(cut.filter((e) => e.notes[0]?.includes("centerline points")).length).toBeGreaterThan(0);
+    expect(cut.filter((e) => e.notes[0]?.includes("flat-boundary pass")).length).toBe(1);
+    expect(cut.filter((e) => e.notes[0]?.includes("flat raster")).length).toBe(1);
+    for (const e of cut) {
+      for (const m of e.moves) {
+        if (m.t === "feed") { expect(m.z).toBeLessThanOrEqual(12); expect(m.z).toBeGreaterThanOrEqual(6); }
+      }
+    }
   });
 
   test("non-V-bit tool fails with tool_not_vbit", () => {
