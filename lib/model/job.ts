@@ -169,6 +169,13 @@ export interface LayerEstimate {
   perimeter_mm?: number;
   min_width_mm?: number;
   corner_radius_mm?: number | null;
+  /** Pocket floor-wall fillet radius (mm, V4.17): the radius of
+   * the fillet face at the pocket floor, when the model has one
+   * (null when the floor meets the wall sharp). The planner
+   * emits a bull-nose finish for it; the generator's finish
+   * pass leaves the fillet. This is NOT corner_radius_mm —
+   * that is the pocket outline's tightest IN-PLANE corner. */
+  floor_fillet_radius_mm?: number | null;
   depth_mm?: number;
   hole_count?: number;
   hole_dia_mm?: number;
@@ -281,6 +288,14 @@ export interface PlanLayer {
    * tool fits the pocket/slot, > 0 when it overcuts the
    * walls to avoid adding a tool. */
   overcut_mm_per_side: number;
+  /** Rough-only (V4.17): the height above the layer floor the
+   * rough stops at, leaving stock for the finish. Set by the
+   * planner when the finish is a bull-nose — the fillet zone
+   * (rc high) belongs to the finish: a flat rough descending
+   * to the floor would cut the fillet away by the wall
+   * allowance, and the finish cannot put material back.
+   * 0 / absent = cut to the floor. */
+  floor_stock_mm?: number;
   tabs: PlanLayerTabs | null;
   note: string;
 }
@@ -292,12 +307,15 @@ export interface PlanLayer {
  * JobTool has it — the planner never guesses it. kind
  * "ball-nose" is V4.15: the finishing tool for sculpted
  * surfaces; its stepover_mm is the raster stepover (from the
- * scallop target), not a pocket stepover. */
+ * scallop target), not a pocket stepover. `corner_radius_mm`
+ * is bull-nose-only (V4.17): the corner radius the planner
+ * recorded for the finish tool. */
 export interface PlanTool {
   id: string;
-  kind: "endmill" | "drill" | "v-bit" | "ball-nose";
+  kind: "endmill" | "drill" | "v-bit" | "ball-nose" | "bull-nose";
   dia_mm: number;
   angle_deg?: number | null;
+  corner_radius_mm?: number | null;
   name: string;
   feed_mm_s: number;
   plunge_mm_s: number;

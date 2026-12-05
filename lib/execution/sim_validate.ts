@@ -85,6 +85,14 @@ export interface OverlayVoid {
   /** The toolpath skipped this loop — the extra it leaves is
    * expected-extra (citing the skip), not a failure. */
   skipped: boolean;
+  /** Per-column void floor (the floor-fillet surface, V4.17):
+   * when present, the void's lo at this column, replacing
+   * loMm. A pocket whose floor meets the wall in a fillet of
+   * radius rc has its void floor rising along the fillet arc
+   * within rc of the wall — without it the bull-nose fillet
+   * reads as extra stock above the sharp floor. Absent = the
+   * void's floor is flat at loMm. */
+  loAt?: Float32Array;
 }
 
 /** One part in the overlay: its solid is its footprint ×
@@ -281,6 +289,129 @@ export function dilateMask(
     }
   }
   return out;
+}
+
+/** 1D squared-Euclidean distance transform (Felzenszwalb &
+ * Huttenlocher 2004): d[i] = min_j (f[j] + (i-j)^2), O(n) via
+ * the lower envelope of parabolas. f holds the seed costs
+ * (0 at a seed, Infinity elsewhere); d is written in place
+ * over the same range. Non-finite entries are skipped as
+ * parabola vertices — an Infinity parabola is +Infinity
+ * everywhere, so it can never win the minimum, but letting
+ * one into the envelope poisons the intersection array with
+ * NaN (Inf - Inf) and the walk never reaches the seeds past
+ * it (measured: the right wall of a pocket read 400 columns
+ * to the top/bottom instead of 3 to the wall). At least one
+ * finite seed is required; with none the output is Infinity. */
+function edt1d(f: Float64Array, n: number, d: Float64Array): void {
+  let first = -1;
+  for (let q = 0; q < n; q++) {
+    if (Number.isFinite(f[q]!)) { first = q; break; }
+  }
+  if (first < 0) { d.fill(Infinity); return; }
+  const v = new Int32Array(n);
+  const z = new Float64Array(n + 1);
+  let k = 0;
+  v[0] = first;
+  z[0] = -Infinity;
+  z[1] = Infinity;
+  for (let q = first + 1; q < n; q++) {
+    if (!Number.isFinite(f[q]!)) continue;
+    let s = ((f[q]! + q * q) - (f[v[k]!]! + v[k]! * v[k]!)) / (2 * q - 2 * v[k]!);
+    while (s <= z[k]!) {
+      k--;
+      s = ((f[q]! + q * q) - (f[v[k]!]! + v[k]! * v[k]!)) / (2 * q - 2 * v[k]!);
+    }
+    k++;
+    v[k] = q;
+    z[k] = s;
+    z[k + 1] = Infinity;
+  }
+  k = 0;
+  for (let q = 0; q < n; q++) {
+    while (z[k + 1]! < q) k++;
+    const dv = q - v[k]!;
+    d[q] = f[v[k]!]! + dv * dv;
+  }
+}
+
+/** Exact squared Euclidean distance (column units) from every
+ * column in the bbox to the nearest UNMASKED column — the
+ * 2D distance transform over the bbox (Felzenszwalb: the 1D
+ * transform along rows, then along columns). Returned as a
+ * bbox-sized array, row-major over (i0..i1) x (j0..j1); the
+ * caller indexes [(j - j0) * w + (i - i0)]. The bbox must
+ * contain the mask plus at least one column of margin, so
+ * the nearest seed of every masked column is inside it —
+ * restricting the seeds can only overestimate a distance,
+ * never underestimate it, so a masked column's distance is
+ * exact and a deep column's is at worst too large (which
+ * clamps to the flat floor, never to a fillet). */
+export function distanceTransformSq(
+  mask: Uint8Array, nx: number, _ny: number,
+  i0: number, i1: number, j0: number, j1: number,
+): Float64Array {
+  const w = i1 - i0 + 1;
+  const h = j1 - j0 + 1;
+  const f = new Float64Array(w * h);
+  for (let j = j0; j <= j1; j++) {
+    for (let i = i0; i <= i1; i++) {
+      f[(j - j0) * w + (i - i0)] = mask[j * nx + i] ? Infinity : 0;
+    }
+  }
+  // Row pass: the 1D transform along each row.
+  const tmp = new Float64Array(Math.max(w, h));
+  const out = new Float64Array(w * h);
+  for (let j = 0; j < h; j++) {
+    const base = j * w;
+    for (let i = 0; i < w; i++) tmp[i] = f[base + i]!;
+    edt1d(tmp, w, f.subarray(base, base + w));
+  }
+  // Column pass: the 1D transform along each column.
+  const col = new Float64Array(h);
+  const colOut = new Float64Array(h);
+  for (let i = 0; i < w; i++) {
+    for (let j = 0; j < h; j++) col[j] = f[j * w + i]!;
+    edt1d(col, h, colOut);
+    for (let j = 0; j < h; j++) out[j * w + i] = colOut[j]!;
+  }
+  return out;
+}
+
+/** Per-column void floor for a pocket whose floor meets the
+ * wall in a fillet of radius rcMm (V4.17): the floor rises
+ * along the fillet arc within rcMm of the wall — lo = floor
+ * + rc - sqrt(rc^2 - (rc - d)^2) at plan-distance d from the
+ * wall — and stays at the floor beyond it. The distance is
+ * the exact distance transform of the void mask (the distance
+ * from a masked column's centre to the nearest unmasked
+ * column's centre), less half a pitch: the wall sits between
+ * the last masked and the first unmasked column centre, so
+ * half a pitch is the unbiased wall position. Returns a
+ * full-grid Float32Array (floor everywhere, the fillet in the
+ * band), or null when rcMm is not a usable fillet. */
+export function filletLoAt(
+  mask: Uint8Array, nx: number, ny: number,
+  i0: number, i1: number, j0: number, j1: number,
+  pitchMm: number, floorZ: number, rcMm: number,
+): Float32Array | null {
+  if (!(rcMm > 0) || !Number.isFinite(rcMm)) return null;
+  const loAt = new Float32Array(nx * ny);
+  loAt.fill(floorZ);
+  const d2 = distanceTransformSq(mask, nx, ny, i0, i1, j0, j1);
+  const w = i1 - i0 + 1;
+  const half = pitchMm / 2;
+  for (let j = j0; j <= j1; j++) {
+    for (let i = i0; i <= i1; i++) {
+      const col = j * nx + i;
+      if (!mask[col]) continue;
+      const d = Math.sqrt(d2[(j - j0) * w + (i - i0)]!) * pitchMm - half;
+      if (d <= 0 || d >= rcMm) continue;
+      const u = rcMm - d;
+      loAt[col] = floorZ + rcMm - Math.sqrt(Math.max(0, rcMm * rcMm - u * u));
+    }
+  }
+  return loAt;
 }
 
 /** Mark both sides of a mask's boundary (within the given
@@ -853,20 +984,9 @@ export function buildStockOverlay(
         });
       }
       const m = fillMask(voidPolys, nx, ny, x0, y0, pitchMm);
-      voids.push({
-        mask: m,
-        loMm: l.z_bottom_mm,
-        hiMm: l.z_top_mm,
-        layer: l.layer,
-        part: p,
-        skipped: l.loops.some((_, li) => skipped.has(li)),
-      });
-      // The void's boundary ring is excused (see the edgeAt
-      // field doc) — scan the layer's bbox, expanded by one
-      // column so the outside ring is included. The even-odd
-      // mask's edges are the solid boundaries (outer outline
-      // plus island outlines), which is exactly what edgeAt
-      // must mark.
+      // The void's bbox (expanded by one column so the outside
+      // ring is included) — shared by the fillet surface and
+      // the edgeAt scan below.
       let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
       for (const pts of voidPolys) {
         for (const q of pts) {
@@ -876,6 +996,31 @@ export function buildStockOverlay(
       }
       const [vi0, vi1] = colsInRange(x0, pitchMm, nx - 1, minX - pitchMm, maxX + pitchMm);
       const [vj0, vj1] = colsInRange(y0, pitchMm, ny - 1, minY - pitchMm, maxY + pitchMm);
+      // Floor fillet (V4.17): a pocket whose floor meets the
+      // wall in a fillet has its void floor rising along the
+      // fillet arc within the radius of the wall — the
+      // intended solid keeps the fillet material, so the
+      // bull-nose finish that cuts it reads as clean, not as
+      // extra stock above a sharp floor.
+      const rc = l.floor_fillet_radius_mm ?? null;
+      const loAt = rc !== null && Number.isFinite(rc) && rc > 0
+        ? filletLoAt(m, nx, ny, vi0, vi1, vj0, vj1, pitchMm, l.z_bottom_mm, rc)
+        : null;
+      voids.push({
+        mask: m,
+        loMm: l.z_bottom_mm,
+        hiMm: l.z_top_mm,
+        layer: l.layer,
+        part: p,
+        skipped: l.loops.some((_, li) => skipped.has(li)),
+        ...(loAt ? { loAt } : {}),
+      });
+      // The void's boundary ring is excused (see the edgeAt
+      // field doc) — scan the layer's bbox, expanded by one
+      // column so the outside ring is included. The even-odd
+      // mask's edges are the solid boundaries (outer outline
+      // plus island outlines), which is exactly what edgeAt
+      // must mark.
       markMaskEdges(m, edgeAt, nx, vi0, vi1, vj0, vj1);
     }
     // Facing layers carry no solid: they remove stock above the
@@ -1161,7 +1306,9 @@ function subtractInterval(list: [number, number][], lo: number, hi: number): [nu
 /** The solid's intervals at a column: [0, height] minus the
  * voids covering it — the height is the sculpted top where a
  * finish surface covers the column (V4.15 topHeights), else
- * the part's flat height. */
+ * the part's flat height. A void with a per-column floor (loAt,
+ * the floor fillet) subtracts from its fillet surface at this
+ * column, not from the flat floor. */
 function solidIntervalsAt(
   overlay: StockOverlay,
   voidsByPart: OverlayVoid[][],
@@ -1172,7 +1319,8 @@ function solidIntervalsAt(
   let list: [number, number][] = H > 0 ? [[0, H]] : [];
   for (const v of voidsByPart[part] ?? []) {
     if (!v.mask[col]) continue;
-    list = subtractInterval(list, v.loMm, v.hiMm);
+    const lo = v.loAt ? v.loAt[col]! : v.loMm;
+    list = subtractInterval(list, lo, v.hiMm);
     if (!list.length) break;
   }
   return list;

@@ -31,6 +31,7 @@ import type { Loop } from "../geometry/index.ts";
 import { loadJobGeometry, type LoadedJobGeometry } from "./geometry.ts";
 import {
   buildStockOverlay, validateStock, validateStockJob, scanTabRuns, pointAlongSegs,
+  distanceTransformSq, filletLoAt,
   type StockOverlay, type ToolpathEntryIn, type ToolpathMoveIn,
 } from "./sim_validate.ts";
 
@@ -183,6 +184,101 @@ describe("readChunkIntervals (§11 round-trip)", () => {
 });
 
 // ---------------------------------------------------------------- synthetic verdicts
+
+// ---------------------------------------------------------------- floor fillet (V4.17)
+//
+// A pocket whose floor meets the wall in a fillet keeps the
+// fillet material in the intended solid (the void's per-column
+// floor, loAt). The distance transform is the input, so it is
+// tested first — including the right-edge case the naive
+// Felzenszwalb broke on (an Infinity parabola poisoned the
+// intersection array with NaN and the walk never reached the
+// seeds past it, so the right wall read 400 columns to the
+// top/bottom instead of 3 to the wall).
+
+describe("distanceTransformSq (exact EDT)", () => {
+  test("rectangle mask: 1 at both edges, 25 at the centre", () => {
+    const mask = rectMask(20, 20, 5, 5, 15, 15);
+    const d2 = distanceTransformSq(mask, 20, 20, 0, 19, 0, 19);
+    const at = (i: number, j: number) => d2[j * 20 + i]!;
+    // Left edge column: 1 column to the unmasked column at i=4.
+    expect(at(5, 10)).toBe(1);
+    // Right edge column: 1 column to i=15 — the NaN regression
+    // (before the fix this read 25, the distance to the top
+    // and bottom edges, because the walk stopped at the first
+    // Infinity parabola).
+    expect(at(14, 10)).toBe(1);
+    // Centre: 5 columns to the nearest edge.
+    expect(at(10, 10)).toBe(25);
+    // Near the corner: 2 columns to the unmasked column at
+    // i=4 / j=4 (the mask's edge columns are masked themselves).
+    expect(at(6, 6)).toBe(4);
+    // A single masked column: the seed itself is 1 from the
+    // nearest unmasked column, and every unmasked cell is 0 — it
+    // is its own nearest unmasked column. (The transform
+    // measures distance to the nearest UNMASKED cell, not to the
+    // seed: the earlier `toBe(2)` / `toBe(4)` here read
+    // seed-to-neighbour distances, which this function never
+    // computes — parent fix-up, Dec 5, 2026.)
+    const single = new Uint8Array(20 * 20);
+    single[10 * 20 + 10] = 1;
+    const d2s = distanceTransformSq(single, 20, 20, 0, 19, 0, 19);
+    expect(d2s[10 * 20 + 10]!).toBe(1);
+    expect(d2s[11 * 20 + 11]!).toBe(0);
+    expect(d2s[10 * 20 + 12]!).toBe(0);
+  });
+});
+
+describe("filletLoAt (floor-fillet void floor)", () => {
+  test("rises along the fillet arc within rc, flat beyond it, null for rc <= 0", () => {
+    const mask = rectMask(20, 20, 5, 5, 15, 15);
+    const loAt = filletLoAt(mask, 20, 20, 0, 19, 0, 19, PITCH, 5, 0.3)!;
+    expect(loAt).not.toBeNull();
+    // Edge column (d = 0.05 mm after the half-pitch wall
+    // correction): 5 + 0.3 - sqrt(0.09 - 0.25^2).
+    expect(loAt[col(5, 10)]!).toBeCloseTo(5.1342, 3);
+    // Two columns in (d = 0.25 mm): 5 + 0.3 - sqrt(0.09 - 0.05^2).
+    expect(loAt[col(7, 10)]!).toBeCloseTo(5.0042, 3);
+    // Centre (d = 0.45 mm > rc): the flat floor.
+    expect(loAt[col(10, 10)]!).toBe(5);
+    // Outside the mask: the flat floor (unused, but defined).
+    expect(loAt[col(0, 0)]!).toBe(5);
+    expect(filletLoAt(mask, 20, 20, 0, 19, 0, 19, PITCH, 5, 0)).toBeNull();
+    expect(filletLoAt(mask, 20, 20, 0, 19, 0, 19, PITCH, 5, -1)).toBeNull();
+  });
+
+  test("validateStock: a filleted pocket passes when the sim is the fillet, fails sharp", () => {
+    // Pocket [7,13) x [7,13), floor 5, fillet rc 1.0 mm — the
+    // whole pocket is inside the fillet (no flat floor), so
+    // the sharp-solid control reads the fillet as extra.
+    const pocket = { x0: 7, y0: 7, x1: 13, y1: 13, floorMm: 5 };
+    const mask = rectMask(20, 20, pocket.x0, pocket.y0, pocket.x1, pocket.y1);
+    const loAt = filletLoAt(mask, 20, 20, 0, 19, 0, 19, PITCH, pocket.floorMm, 1.0)!;
+    const filleted = syntheticOverlay({ pocket });
+    filleted.voids[0]!.loAt = loAt;
+    const grid = tier0Grid(20, 20, (c) => {
+      if (filleted.partAt[c]) {
+        // The sim is the fillet surface over the pocket, the
+        // part top elsewhere.
+        return filleted.voids[0]!.mask[c] ? loAt[c]! : 10;
+      }
+      if (filleted.kerfAt[c]) return 0;
+      return TOP;
+    });
+    const v = validateStock(grid, filleted);
+    expect(v.verdict).toBe("pass");
+    expect(v.parts[0]!.released).toBe(true);
+    expect(v.parts[0]!.extra_volume_mm3).toBe(0);
+    expect(v.parts[0]!.oopsie_volume_mm3).toBe(0);
+    // Control: the same sim against the sharp void (no loAt)
+    // reads the fillet as extra stock above the flat floor.
+    const sharp = syntheticOverlay({ pocket });
+    const vSharp = validateStock(grid, sharp);
+    expect(vSharp.verdict).toBe("fail");
+    expect(vSharp.parts[0]!.error).toBe("stock_extra");
+    expect(vSharp.parts[0]!.extra_volume_mm3).toBeGreaterThan(0);
+  });
+});
 
 // ---------------------------------------------------------------- tab spans
 // from the moves

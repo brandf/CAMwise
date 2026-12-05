@@ -63,7 +63,8 @@
 // motion 300.9 s before B24 — the narrow pocket is now overcut
 // with EM6.35 instead of EM3.17);
 // the sim numbers are the V4 numbers (338 moves, 9 slices,
-// 56,873,198 bytes, 248.45638562035478 s). The v1 compat paths are
+// 61,492,788 bytes, 248.45638562035478 s — re-pinned 2026-12-05
+// for the V4.17 sim-stock fix, see test 14). The v1 compat paths are
 // gone (T4, V4.14): a manifest.json-only dir is not a job — the
 // list marks it interrupted, GET / rerun / toolpaths / geometry /
 // downloads refuse it with the job's named errors, and the
@@ -845,7 +846,7 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       const simBody = JSON.parse(r.out);
       const sim = (simBody.job ?? {}).sim ?? {};
       const cps = sim.checkpoints ?? {};
-      // The --auto job: 338 moves, 9 slices, 56,873,198 bytes,
+      // The --auto job: 338 moves, 9 slices, 61,492,788 bytes,
       // 248.45638562035478 s (V4.20 format 2 — the facing layers
       // add 144 moves and 2 slices over the pre-facing 212 moves
       // / 8 slices / 47,813,050 bytes / 228.9267095257467 s).
@@ -853,6 +854,13 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       // narrow pocket is overcut with EM6.35 instead of EM3.17
       // (356 moves / 10 slices / 67,000,514 bytes /
       // 300.8967208792476 s before B24).
+      // Re-pinned 2026-12-05 for the V4.17 sim-stock fix: a job
+      // planned with --material (this one: 160x90x10) now sims on
+      // the given sheet instead of the layout-footprint fallback
+      // (131.05x67.35), so the facing sweep covers the full sheet
+      // and writes more delta entries — 56,873,198 -> 61,492,788
+      // bytes with identical moves, slices, pitch, and a passing
+      // verification (parent-verified on both trees).
       // NOTE: the bytes are measured on THIS job (fresh `init`
       // home); the bench-home copy of the same job gives
       // 73,551,480 — the delta entries depend on the home config's
@@ -864,7 +872,7 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       expect(cps.format).toBe(2);
       expect(cps.moves).toBe(338);
       expect(cps.slices).toBe(9);
-      expect(cps.bytes).toBe(56873198);
+      expect(cps.bytes).toBe(61492788);
       expect(cps.checkpoints).toEqual([
         { move: 0, slice: -1, time_s: 0 },
         { move: 338, slice: 8, time_s: 248.45638562035478 },

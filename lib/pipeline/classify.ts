@@ -73,8 +73,11 @@ import {
   sharesEdge,
   unionBoundingBoxes,
   surfaceTopHeightfieldMinZ,
+  offsetLoop,
+  loopPoints,
   type ClassSeg,
   type Pt,
+  type Seg,
   type PocketNotch,
   type FinishSurface,
 } from "../geometry/index.ts";
@@ -840,6 +843,77 @@ const POST_TABLE: Record<string, [string, string, string | null]> = {
  * radius, or 0.0 if two straight edges meet at a sharp corner,
  * or null if the outline has no corners (round / spline
  * outline). (step_to_vcarve.py _pocket_corner_radius.) */
+
+/** Expand a pocket floor outline outward by d (V4.17): the
+ * pocket's WALL outline is the floor outline offset outward by
+ * the floor-fillet radius — the generator cuts the wall at the
+ * outline, so the layer must carry the wall, not the floor
+ * (a floor outline leaves a (wall − floor) ledge around the
+ * pocket above the fillet, which sim-verify flags as uncut).
+ * Mitered joins: the wall planes meet sharply at the plan
+ * corners; the offsetter's round join would round them by d.
+ * Returns null when the outline carries a seg kind the
+ * offsetter cannot carry (a densified spline "poly") — the
+ * caller keeps the floor outline and flags it, never silently.
+ * A single-circle outline expands by radius (no offsetter
+ * needed); an arc's traversal direction comes from whether its
+ * centre is inside the loop (convex arc: same sense as the
+ * loop; concave arc: opposite) — the stored a0→a1 always runs
+ * CCW, so the direction is not in the angles. */
+function expandPocketOutline(
+  segs: ClassSeg[],
+  poly: Pt[],
+  d: number,
+): { segs: ClassSeg[]; poly: Pt[] } | null {
+  if (!segs.length || !poly.length || !(d > 0)) return null;
+  if (segs.some((s) => s.kind === "poly")) return null;
+  if (segs.length === 1 && segs[0]!.kind === "circle") {
+    const c = segs[0]!;
+    const expanded: ClassSeg[] = [{ kind: "circle", c: c.c, r: c.r + d }];
+    const expandedPoly = poly.map((pt) => {
+      const dx = pt.x - c.c.x;
+      const dy = pt.y - c.c.y;
+      const len = Math.hypot(dx, dy) || 1;
+      return { x: c.c.x + (dx / len) * (c.r + d), y: c.c.y + (dy / len) * (c.r + d) };
+    });
+    return { segs: expanded, poly: expandedPoly };
+  }
+  const loopCCW = polyArea(poly) > 0;
+  const geomSegs: Seg[] = [];
+  for (const s of segs) {
+    if (s.kind === "line") {
+      geomSegs.push({ kind: "line", p1: s.p1, p2: s.p2 });
+    } else if (s.kind === "arc") {
+      // Convex arc (centre inside the loop) runs with the loop;
+      // concave arc (centre outside) runs against it.
+      const ccw = pointInPolygon(s.c.x, s.c.y, poly) === loopCCW;
+      geomSegs.push({
+        kind: "arc",
+        c: s.c,
+        r: s.r,
+        a0: (s.a0 * Math.PI) / 180,
+        a1: (s.a1 * Math.PI) / 180,
+        ccw,
+      });
+    } else {
+      return null;
+    }
+  }
+  const off = offsetLoop({ layer: "", segs: geomSegs, closed: true }, d, { join: "miter" });
+  if (!off) return null;
+  const outSegs: ClassSeg[] = off.map((s) => {
+    if (s.kind === "line") return { kind: "line", p1: s.p1, p2: s.p2 };
+    const a0 = (s.a0 * 180) / Math.PI;
+    const a1 = (s.a1 * 180) / Math.PI;
+    // ClassSeg arcs store a0→a1 CCW; the chain order carries
+    // the traversal direction, so swap a CW arc's angles back.
+    return s.ccw
+      ? { kind: "arc", c: s.c, r: s.r, a0, a1 }
+      : { kind: "arc", c: s.c, r: s.r, a0: a1, a1: a0 };
+  });
+  return { segs: outSegs, poly: loopPoints({ segs: off }) };
+}
+
 function pocketCornerRadius(segs: ClassSeg[]): number | null {
   if (!segs.length) return null;
   const radii: number[] = [];
@@ -1563,11 +1637,11 @@ async function classifySolid(
     cy: number,
     cz: number,
     zLow?: number,
-  ): { key: string; text: string } => {
+  ): { key: string; text: string; pocket: PocketRec | null } => {
     if (profilePoly.length && distToPolyBoundary(cx, cy, profilePoly) < 2.0) {
-      if (cz > zmax - 3.0) return { key: "outer_top", text: "outer top edge" };
-      if (cz < zmin + 3.0) return { key: "outer_bottom", text: "outer bottom edge" };
-      return { key: "outer_edge", text: "outer edge" };
+      if (cz > zmax - 3.0) return { key: "outer_top", text: "outer top edge", pocket: null };
+      if (cz < zmin + 3.0) return { key: "outer_bottom", text: "outer bottom edge", pocket: null };
+      return { key: "outer_edge", text: "outer edge", pocket: null };
     }
     let bestPocket: PocketRec | null = null;
     let bestScore: number | null = null;
@@ -1584,16 +1658,16 @@ async function classifySolid(
     if (bestPocket !== null) {
       const p = bestPocket;
       if (Math.abs(cz - p.z) < 2.0) {
-        return { key: "pocket_floor", text: `pocket floor (Z ${fmt(p.z)})` };
+        return { key: "pocket_floor", text: `pocket floor (Z ${fmt(p.z)})`, pocket: p };
       }
-      return { key: "pocket_top", text: `pocket top edge (floor Z ${fmt(p.z)})` };
+      return { key: "pocket_top", text: `pocket top edge (floor Z ${fmt(p.z)})`, pocket: p };
     }
     for (const h of holes) {
       if (Math.hypot(cx - h.cx, cy - h.cy) < h.dia / 2 + 1.0) {
-        return { key: "hole", text: `hole D${fmt(h.dia)} at (${fmt(h.cx)},${fmt(h.cy)})` };
+        return { key: "hole", text: `hole D${fmt(h.dia)} at (${fmt(h.cx)},${fmt(h.cy)})`, pocket: null };
       }
     }
-    return { key: "other", text: `face at (${pyFormatFixed(cx, 1)},${pyFormatFixed(cy, 1)}), Z ${fmt(cz)}` };
+    return { key: "other", text: `face at (${pyFormatFixed(cx, 1)},${pyFormatFixed(cy, 1)}), Z ${fmt(cz)}`, pocket: null };
   };
   const postProcess: PostProcessEntry[] = [];
   const seenPp = new Map<string, PostProcessEntry>();
@@ -1604,12 +1678,18 @@ async function classifySolid(
   // est (the surface payload itself carries only geometry).
   const finishFaces: { surface: FinishSurface; zSpan: number; surfaceZMax: number; area: number }[] = [];
   const overrides = opts.postMethodOverrides;
+  // V4.17: floor-fillet radius per pocket (the bull-nose signal).
+  // A fillet face located at a pocket floor records its radius
+  // here (min across the floor's fillet faces); the pocket layer
+  // below carries it as est.floor_fillet_radius_mm.
+  const floorFilletByPocket = new Map<PocketRec, number>();
   for (const info0 of nonprismInfo) {
     let info = info0;
     const f = info.face;
     let kind: NonPrismInfo["kind"] = info.kind;
     let locKey: string;
     let locText: string;
+    let pocket: PocketRec | null = null;
     if (kind === "taper") {
       // For a cone, the FACE centre is unreliable — it is the
       // centre of mass of the conical surface, which sits off
@@ -1619,7 +1699,7 @@ async function classifySolid(
         info.cy ?? f.center.y,
         ((info.z0 ?? 0) + (info.z1 ?? 0)) / 2,
       ];
-      ({ key: locKey, text: locText } = locateFeature(c[0], c[1], c[2], info.z0));
+      ({ key: locKey, text: locText, pocket } = locateFeature(c[0], c[1], c[2], info.z0));
       // A chamfer on a CIRCULAR edge is a cone, not a plane: a
       // short cone (Z span <= 3 mm) that is not a countersink
       // is a chamfer, not a tapered wall.
@@ -1633,7 +1713,15 @@ async function classifySolid(
       }
     } else {
       const c = f.center;
-      ({ key: locKey, text: locText } = locateFeature(c.x, c.y, c.z, f.bbox.zmin));
+      ({ key: locKey, text: locText, pocket } = locateFeature(c.x, c.y, c.z, f.bbox.zmin));
+    }
+    // V4.17: a fillet at a pocket floor is the bull-nose signal —
+    // its radius is recorded on the pocket (below), so the
+    // planner can emit a bull-nose finish for it. Only the floor
+    // counts: a top-edge fillet is a roundover, not a floor fillet.
+    if (kind === "fillet" && locKey === "pocket_floor" && pocket !== null && typeof info.radius === "number") {
+      const prev = floorFilletByPocket.get(pocket);
+      floorFilletByPocket.set(pocket, prev === undefined ? pyRound(info.radius, 3) : pyRound(Math.min(prev, info.radius), 3));
     }
     let feature: string;
     if (kind === "taper" && locKey === "hole") feature = "countersink";
@@ -1820,6 +1908,17 @@ async function classifySolid(
             } else {
               (e0 as Record<string, unknown>)[k] = pyRound(Math.min(cur, v as number), 3);
             }
+          } else if (k === "floor_fillet_radius_mm") {
+            // V4.17: same min-fold as corner_radius_mm — the
+            // tightest floor fillet governs the bull-nose.
+            const cur = e0[k] as number | null | undefined;
+            if (v === null || v === undefined) {
+              if (cur === undefined) (e0 as Record<string, unknown>)[k] = null;
+            } else if (cur === null || cur === undefined) {
+              (e0 as Record<string, unknown>)[k] = v;
+            } else {
+              (e0 as Record<string, unknown>)[k] = pyRound(Math.min(cur, v as number), 3);
+            }
           } else if (k === "notches") {
             e0.notches = [...(e0.notches ?? []), ...((v as PocketNotch[]) ?? [])];
           } else if (k === "bbox_mm") {
@@ -1965,11 +2064,30 @@ async function classifySolid(
   for (const p of pockets) {
     if (p.suppressed) continue;
     const name = pocketLayerName(p);
-    const pbb = p.face.bbox;
-    const poly = p.poly;
-    const notches = pocketNotches(p.segs, poly);
+    // V4.17: a floor-filleted pocket's layer carries the WALL
+    // outline (the floor outline expanded outward by the fillet
+    // radius) — the generator cuts the wall at the outline, so a
+    // floor outline would leave a ledge around the pocket above
+    // the fillet. When the outline cannot be expanded (a spline
+    // the offsetter cannot carry), the floor outline stands and
+    // the flag names it — never silent.
+    let segs = p.segs;
+    let poly = p.poly;
+    const filletRc = floorFilletByPocket.get(p);
+    if (filletRc !== undefined) {
+      const expanded = expandPocketOutline(p.segs, p.poly, filletRc);
+      if (expanded) {
+        segs = expanded.segs;
+        poly = expanded.poly;
+      } else {
+        flags.push(
+          `POCKET OUTLINE NOT EXPANDED (${name}): floor fillet R${fmt(filletRc)} mm, but the floor outline carries a spline the offsetter cannot expand — the layer keeps the floor outline, so the wall stands ${fmt(filletRc)} mm inside the model above the fillet`,
+        );
+      }
+    }
     const xs = poly.map((pt) => pt.x);
     const ys = poly.map((pt) => pt.y);
+    const notches = pocketNotches(segs, poly);
     const extra: {
       floor_z: number;
       depth_total: number;
@@ -1980,10 +2098,16 @@ async function classifySolid(
       depth_total: pyRound(p.depth, 3),
       est: {
         area_mm2: poly.length ? pyRound(Math.abs(polyArea(poly)), 3) : 0.0,
-        min_width_mm: pyRound(Math.min(pbb.xmax - pbb.xmin, pbb.ymax - pbb.ymin), 3),
+        min_width_mm: poly.length
+          ? pyRound(Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)), 3)
+          : 0.0,
         depth_mm: pyRound(p.cut, 3),
-        perimeter_mm: pyRound(segsPerimeter(p.segs), 3),
-        corner_radius_mm: pocketCornerRadius(p.segs),
+        perimeter_mm: pyRound(segsPerimeter(segs), 3),
+        corner_radius_mm: pocketCornerRadius(segs),
+        // V4.17: only present when the floor is filleted — an
+        // absent field (not null) keeps the parity manifests
+        // byte-identical for the fillet-less corpus.
+        ...(filletRc !== undefined ? { floor_fillet_radius_mm: filletRc } : {}),
         bbox_mm: poly.length
           ? [pyRound(Math.min(...xs), 3), pyRound(Math.min(...ys), 3), pyRound(Math.max(...xs), 3), pyRound(Math.max(...ys), 3)]
           : null,
@@ -1999,11 +2123,11 @@ async function classifySolid(
     // a lie — fold the gap in, like the island gap below, or
     // the planner assigns a tool that cannot enter the tab and
     // the generator emits zero rings for the pocket.
-    const gap = pocketNarrowestGap(p.segs, poly);
+    const gap = pocketNarrowestGap(segs, poly);
     if (gap !== null) {
       extra.est.min_width_mm = pyRound(Math.min(extra.est.min_width_mm ?? 0, gap), 3);
     }
-    addLayer(name, "pocket", p.start, p.cut, p.segs, extra);
+    addLayer(name, "pocket", p.start, p.cut, segs, extra);
     // Inner wires of the pocket floor: a hole opening or a
     // deeper pocket's opening is a void below the floor
     // (already tooled); an ISLAND is material rising above the

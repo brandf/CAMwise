@@ -356,6 +356,45 @@ export function makeBallNosePlanTool(diaMm: number, st: ToolplanSettings): PlanT
   };
 }
 
+/** Bull-nose / corner-radius endmill (V4.17): the finish tool
+ * for a pocket floor fillet — same diameter, feeds, stepdown
+ * and stepover as the flat endmill it finishes after; only the
+ * corner is rounded to cornerRadiusMm. The id carries the
+ * radius (BR6.35R2.00) so two bull-noses of one diameter with
+ * different radii never collide. Throws unless 0 < rc < R
+ * (rc == R is a ball-nose, not a bull-nose — the planner never
+ * emits that as a bull-nose). The generator derives the profile
+ * from kind + corner_radius_mm (profileForPlanTool); the
+ * planner never builds profile data itself. */
+export function makeBullNosePlanTool(diaMm: number, cornerRadiusMm: number, st: ToolplanSettings): PlanTool {
+  if (typeof cornerRadiusMm !== "number" || !Number.isFinite(cornerRadiusMm) || cornerRadiusMm <= 0 || cornerRadiusMm >= diaMm / 2) {
+    throw new Error(`bull-nose corner radius must be in (0, ${diaMm / 2}) mm for a ${diaMm} mm tool (got ${cornerRadiusMm})`);
+  }
+  const diaIn = diaMm / INCH_TO_MM;
+  let feed = st.feed_mm_s;
+  if (feed === null) feed = Math.min(30.0, Math.max(8.0, 5.0 * diaMm));
+  let plunge = st.plunge_mm_s;
+  if (plunge === null) plunge = feed / 3.0;
+  const stepdown = Math.min(st.stepdown_mm, 0.5 * diaMm);
+  const inchSizes = new Set(st.standard_endmills_in.map((i) => pyRound(i * INCH_TO_MM, 4)));
+  const diaName = inchSizes.has(pyRound(diaMm, 4))
+    ? `${inchName(diaIn)}in`
+    : `${pyFormatFixed(diaMm, 2)} mm`;
+  return {
+    id: `BR${pyFormatFixed(diaMm, 2)}R${pyFormatFixed(cornerRadiusMm, 2)}`,
+    kind: "bull-nose",
+    dia_mm: pyRound(diaMm, 4),
+    corner_radius_mm: pyRound(cornerRadiusMm, 3),
+    name: `Bull-Nose ${diaName} R${pyFormatFixed(cornerRadiusMm, 2)}`,
+    feed_mm_s: pyRound(feed, 2),
+    plunge_mm_s: pyRound(plunge, 2),
+    spindle_rpm: Math.trunc(st.spindle_rpm),
+    stepdown_mm: pyRound(stepdown, 3),
+    stepover_mm: pyRound((diaMm * st.stepover_pct) / 100.0, 3),
+    tool_number: 0,
+  };
+}
+
 export function makeDrill(diaMm: number, st: ToolplanSettings): PlanTool {
   let plunge = st.plunge_mm_s;
   if (plunge === null) plunge = Math.min(10.0, Math.max(4.0, 1.5 * diaMm));
@@ -1103,6 +1142,10 @@ export interface AssignedEntry {
   allowance_mm: number;
   /** Deliberate wall overcut in mm/side (B24); 0 when the tool fits. */
   overcut_mm_per_side: number;
+  /** Rough-only (V4.17): the height above the layer floor the
+   * rough stops at — the fillet zone for a bull-nose finish.
+   * Carried onto the PlanLayer by planTools. */
+  floor_stock_mm?: number;
   depends_on?: string;
   depends_on_entry: number | null;
   _L: PlanInputLayer;
@@ -1286,6 +1329,14 @@ function finishVariant(
   let anyFinish = false;
   for (const e of entries) {
     if (e.operation !== "pocket") {
+      out.push(e);
+      continue;
+    }
+    // V4.17: only single-pass pockets split — a pocket that
+    // already carries a rough+finish pair (bull-nose floor
+    // fillet, from the base assignment) keeps its finish;
+    // re-splitting would double the passes.
+    if (e.kind !== "endmill") {
       out.push(e);
       continue;
     }
@@ -1874,7 +1925,66 @@ export function planTools(
             overcut > 0
               ? `overcuts walls by ${pyFormatFixed(overcut, 2)} mm/side (pocket ${pyFormatFixed(mw, 2)} mm wide, ${tool.name}) — avoids a tool change`
               : "largest endmill that fits";
-          assigned.push(entry(tool, "endmill", note, estPocket(L, tool, st), overcut));
+          const filletRc = e.floor_fillet_radius_mm ?? null;
+          if (filletRc !== null && filletRc > 0 && overcut === 0 && filletRc < tool.dia_mm / 2.0) {
+            // V4.17: the pocket floor is filleted — the flat tool
+            // leaves the fillet volume uncut, so the plan carries
+            // a bull-nose finish (same diameter, corner radius =
+            // the fillet). The finish is in the BASE assignment,
+            // not a variant: a flat-only plan would not make the
+            // intended part, so every candidate carries it and
+            // the single/finish ranking stays apples-to-apples.
+            // The bull-nose is NOT in the enumerated endmill sets
+            // (it never substitutes for a pocket/profile tool).
+            const allow = st.finish_allowance_mm ?? 0.5;
+            const area = e.area_mm2 ?? 0;
+            const perim = e.perimeter_mm ?? 0;
+            const bnTool = makeBullNosePlanTool(tool.dia_mm, filletRc, st);
+            assigned.push({
+              ...entry(
+                tool,
+                "rough",
+                `rough, ${pyFormatG(allow, 6)} mm wall allowance (floor fillet R${pyFormatFixed(filletRc, 2)} mm left for the bull-nose finish)`,
+                estPocket(L, tool, st, Math.max(0.0, area - perim * allow), allow),
+                overcut,
+              ),
+              // entry() hardcodes allowance 0 — the rough leaves
+              // `allow` on the walls for the finish (as in
+              // finishVariant's rough).
+              allowance_mm: allow,
+              // The rough stops rc above the floor: the fillet
+              // zone belongs to the finish — a flat rough
+              // descending to the floor would cut the fillet
+              // away by the wall allowance, and the finish
+              // cannot put material back.
+              floor_stock_mm: filletRc,
+            });
+            assigned.push({
+              ...entry(
+                bnTool,
+                "finish",
+                `finish pass — floor fillet to R${pyFormatFixed(filletRc, 2)} mm (bull-nose)`,
+                estFinish(L, bnTool, st),
+              ),
+              depends_on_entry: assigned.length - 1, // after its rough pass
+              depends_on: undefined,
+            });
+          } else {
+            let singleNote = note;
+            if (filletRc !== null && filletRc > 0) {
+              // No bull-nose finish: the fillet is uncut by this
+              // plan — an overcut pocket takes no finish pass,
+              // and a fillet at/above the tool radius has no
+              // bull-nose of this diameter. The post-processing
+              // plan's ball-nose 3D finish is the remaining
+              // route; the note names it, never silent.
+              singleNote +=
+                overcut > 0
+                  ? `; floor fillet R${pyFormatFixed(filletRc, 2)} mm NOT cut (overcut pocket takes no finish pass)`
+                  : `; floor fillet R${pyFormatFixed(filletRc, 2)} mm NOT cut (no bull-nose of this diameter carries it — needs R > ${pyFormatFixed(filletRc, 2)} mm)`;
+            }
+            assigned.push(entry(tool, "endmill", singleNote, estPocket(L, tool, st), overcut));
+          }
         } else if (op === "facing") {
           // Facing keeps the HARD fit rule (B24): its width is
           // the part outline, so an overcut here would cut
@@ -2023,6 +2133,10 @@ export function planTools(
             seconds: pyRound(e.seconds, 1),
             allowance_mm: e.allowance_mm ?? 0.0,
             overcut_mm_per_side: pyRound(e.overcut_mm_per_side, 3),
+            // Only present when the rough stops above the floor
+            // (V4.17 bull-nose) — absent keeps other plans
+            // byte-identical.
+            ...(e.floor_stock_mm ? { floor_stock_mm: pyRound(e.floor_stock_mm, 3) } : {}),
             tabs: tabsForLayer(e._L, st),
             note: e.note,
           })),
@@ -2088,6 +2202,34 @@ export function planTools(
       plans: [],
       error: bad.length > 0 ? `no standard tool fits: ${bad.join("; ")}` : "no valid tool plan for these layers",
     };
+  }
+  // V4.17: a floor fillet is part of the intended solid — a plan
+  // that leaves it uncut fails sim-verify (the fillet volume
+  // reads as extra material), so when any candidate cuts every
+  // filleted pocket's fillet, the flat-only candidates are not
+  // plans for this part. They would rank first on time alone:
+  // the bull-nose finish costs a tool change, and the flat-only
+  // plan's saving is the fillet it never cuts. The flat-only
+  // fallback survives only when no candidate cuts the fillet
+  // (best effort, with the note naming the uncut fillet — the
+  // post-processing plan's ball-nose 3D finish is the remaining
+  // route). A candidate cuts a fillet when it carries a finish
+  // entry for that layer with a bull-nose tool (a flat finish
+  // variant's small endmill does not cut it).
+  const filletedLayers = layers.filter(
+    (L) => L.operation === "pocket" && (L.est.floor_fillet_radius_mm ?? 0) > 0,
+  );
+  if (filletedLayers.length > 0) {
+    const cutsFillet = (c: Plan): boolean => {
+      const toolsById = new Map(c.tools.map((t) => [t.id, t]));
+      return filletedLayers.every((L) =>
+        c.layers.some(
+          (l) => l.layer === L.layer && l.kind === "finish" && toolsById.get(l.tool_id)?.kind === "bull-nose",
+        ),
+      );
+    };
+    const complete = candidates.filter(cutsFillet);
+    if (complete.length > 0) candidates.splice(0, candidates.length, ...complete);
   }
   // Dedupe by (tool complement, variant), keep the fastest of
   // each; rank by total. A two-pass plan is never the fastest
@@ -2285,7 +2427,9 @@ export function formatToolPlanReport(toolPlan: { plans: Plan[]; error: string | 
       `- T${t.tool_number}: ${t.name} — feed ${pyStrFloat(t.feed_mm_s)} mm/s, ` +
         `plunge ${pyStrFloat(t.plunge_mm_s)} mm/s, ${t.spindle_rpm} rpm, ` +
         `stepdown ${pyStrFloat(t.stepdown_mm)} mm` +
-        (t.kind === "endmill" || t.kind === "ball-nose" ? `, stepover ${pyStrFloat(t.stepover_mm)} mm` : ", peck drilling"),
+        // Only drills peck-drill: a bull-nose (V4.17) or
+        // ball-nose shows its stepover, not "peck drilling".
+        (t.kind === "drill" ? ", peck drilling" : `, stepover ${pyStrFloat(t.stepover_mm)} mm`),
     );
   }
   out.push("Cut order (tool changes marked):");
