@@ -387,7 +387,7 @@ function tabbedContourMoves(segs: Seg[], zBot: number, thickness: number, spans:
 }
 
 // ---------------------------------------------------------------- job model
-type JobTool = { id: string; kind: string; dia_mm: number; feed_mm_s: number; plunge_mm_s: number; spindle_rpm: number; stepdown_mm: number; stepover_mm: number };
+type JobTool = { id: string; kind: string; dia_mm: number; feed_mm_s: number; plunge_mm_s: number; spindle_rpm: number; stepdown_mm: number; stepover_mm: number; angle_deg?: number };
 type PlanLayer = { operation: string; kind: string; layer: string; tool_id: string; allowance_mm: number; overcut_mm_per_side?: number; tabs: { count: number; length_mm: number; thickness_mm: number } | null };
 type JobLayer = { layer: string; operation: string; part: string; start_depth: number; cut_depth: number; floor_z?: number | null; centres?: [number, number][]; diameter?: number; est?: Record<string, number>; depends_on?: string | null };
 // z_top is the part's own height (from job.json); top_z is the
@@ -1240,6 +1240,57 @@ function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
     entries.push(entry);
   }
   return entries;
+}
+
+// ---------------------------------------------------------------- V-carve (V4.16 slice A)
+// V-carve paths from the layer outlines: the V-bit sinks until its
+// flutes touch both sides, so the depth at a centerline point is
+// set by the local outline width. At a point whose nearest
+// boundary is halfWidth away, the bit's radius at depth h is
+// h·tan(θ/2); touching both sides means h·tan(θ/2) = halfWidth, so
+// h = halfWidth / tan(θ/2). The bit cannot sink past its full
+// diameter depth hMax = R / tan(θ/2) (R = diameter/2); where the
+// outline is wider than the bit at full depth (halfWidth >= R),
+// flat-bottom clearing is needed — a later slice, never built here.
+// This slice is the depth rule + the centerline + the pass core;
+// dispatch / planner wiring is a later slice.
+
+/** tan(θ/2) for a V-bit included angle in degrees. Throws unless 0 < θ < 180. */
+function vcarveTanHalf(angleDeg: number): number {
+  if (typeof angleDeg !== "number" || !Number.isFinite(angleDeg) || angleDeg <= 0 || angleDeg >= 180) {
+    throw new Error(`V-bit included angle must be in (0, 180) degrees (got ${angleDeg})`);
+  }
+  return Math.tan(((angleDeg / 2) * Math.PI) / 180);
+}
+
+/** Depth of a V-bit tip whose flutes touch both sides of an outline
+ * of local half-width halfWidthMm: h = halfWidth / tan(θ/2).
+ * Uncapped — the caller checks vcarveNeedsClearing first. */
+export function vcarveDepthMm(halfWidthMm: number, angleDeg: number): number {
+  if (typeof halfWidthMm !== "number" || !Number.isFinite(halfWidthMm) || halfWidthMm < 0) {
+    throw new Error(`V-carve half-width must be >= 0 (got ${halfWidthMm})`);
+  }
+  return halfWidthMm / vcarveTanHalf(angleDeg);
+}
+
+/** Deepest a V-bit of this angle and diameter can sink: the depth at
+ * which its radius reaches R = diameter/2, hMax = R / tan(θ/2). */
+export function vcarveMaxDepthMm(angleDeg: number, diameterMm: number): number {
+  if (typeof diameterMm !== "number" || !Number.isFinite(diameterMm) || diameterMm <= 0) {
+    throw new Error(`V-bit diameter must be > 0 (got ${diameterMm})`);
+  }
+  return (diameterMm / 2) / vcarveTanHalf(angleDeg);
+}
+
+/** True when the outline is wider than the bit at full depth, so the
+ * V-bit alone cannot clear it — flat-bottom clearing (later slice)
+ * is required. Equivalent to vcarveDepthMm(halfWidth, angle) >=
+ * vcarveMaxDepthMm(angle, diameter). */
+export function vcarveNeedsClearing(halfWidthMm: number, diameterMm: number): boolean {
+  if (typeof diameterMm !== "number" || !Number.isFinite(diameterMm) || diameterMm <= 0) {
+    throw new Error(`V-bit diameter must be > 0 (got ${diameterMm})`);
+  }
+  return halfWidthMm >= diameterMm / 2;
 }
 
 // ---------------------------------------------------------------- facing (B16)
