@@ -1,0 +1,154 @@
+{
+  "source_step": "/home/hatch/workspace/camwise-v4-14d2/docs-v4/parity/multipart-ref/eight_parts/parts/P08_P08.step",
+  "units": "mm",
+  "material": null,
+  "suggested_material": {
+    "x": 60,
+    "y": 60,
+    "thickness": 15
+  },
+  "stock": {
+    "x_min": 497.25,
+    "y_min": 21.35,
+    "x_max": 557.25,
+    "y_max": 81.35,
+    "z_min": 0.0,
+    "z_max": 15.0,
+    "thickness": 15.0
+  },
+  "z_top": 15.0,
+  "cut_order": [
+    "drill",
+    "pocket",
+    "profile"
+  ],
+  "layers": [
+    {
+      "layer": "DRILL_D6.00_THRU",
+      "operation": "drill",
+      "start_depth": 0.0,
+      "cut_depth": 15.0,
+      "segment_count": 2,
+      "centres": [
+        [
+          507.25,
+          31.35
+        ],
+        [
+          547.25,
+          71.35
+        ]
+      ],
+      "diameter": 6.0,
+      "floor_z": 0.0,
+      "through": true,
+      "est": {
+        "hole_count": 2,
+        "hole_dia_mm": 6.0,
+        "depth_mm": 15.0
+      },
+      "part_z_top": 15.0
+    },
+    {
+      "layer": "POCKET_D5.00",
+      "operation": "pocket",
+      "start_depth": 0.0,
+      "cut_depth": 5.0,
+      "segment_count": 6,
+      "floor_z": 10.0,
+      "depth_total": 5.0,
+      "est": {
+        "area_mm2": 1585.299,
+        "min_width_mm": 40.0,
+        "depth_mm": 5.0,
+        "perimeter_mm": 157.425,
+        "corner_radius_mm": 0.0,
+        "bbox_mm": [
+          507.25,
+          31.35,
+          547.25,
+          71.35
+        ],
+        "shrink": 8.0,
+        "notches": [],
+        "loop_count": 1
+      },
+      "part_z_top": 15.0
+    },
+    {
+      "layer": "DRILL_D8.00_D6.00_START5.00",
+      "operation": "drill",
+      "start_depth": 5.0,
+      "cut_depth": 6.0,
+      "segment_count": 1,
+      "centres": [
+        [
+          527.25,
+          51.35
+        ]
+      ],
+      "diameter": 8.0,
+      "depends_on": "POCKET_D5.00",
+      "floor_z": 4.0,
+      "est": {
+        "hole_count": 1,
+        "hole_dia_mm": 8.0,
+        "depth_mm": 6.0
+      },
+      "part_z_top": 15.0
+    },
+    {
+      "layer": "PROFILE_THRU",
+      "operation": "profile",
+      "start_depth": 0.0,
+      "cut_depth": 15.0,
+      "segment_count": 4,
+      "est": {
+        "perimeter_mm": 240.0,
+        "area_mm2": 3587.5,
+        "depth_mm": 15.0,
+        "min_width_mm": 60.0,
+        "bbox_mm": [
+          497.25,
+          21.35,
+          557.25,
+          81.35
+        ],
+        "loop_count": 1
+      },
+      "floor_z": 0.0,
+      "part_z_top": 15.0
+    }
+  ],
+  "holes": [
+    {
+      "cx": 507.25,
+      "cy": 31.35,
+      "dia": 6.0,
+      "z0": 0.0,
+      "z1": 15.0,
+      "kind": "thru"
+    },
+    {
+      "cx": 527.25,
+      "cy": 51.35,
+      "dia": 8.0,
+      "z0": 4.0,
+      "z1": 10.0,
+      "kind": "internal"
+    },
+    {
+      "cx": 547.25,
+      "cy": 71.35,
+      "dia": 6.0,
+      "z0": 0.0,
+      "z1": 15.0,
+      "kind": "thru"
+    }
+  ],
+  "pocket_count": 1,
+  "post_process": [],
+  "flags": [
+    "DRILL FROM SURFACE: dia 8.00 at (527.25,51.35) opens on the Z 10.00 face \u2014 POCKET_D5.00 faces it down first (start depth 5.00 mm), then drill 6.00 mm from there"
+  ]
+}

@@ -1,0 +1,4 @@
+# dxf: P05_P05.dxf
+DRILL_D12.00_D4.00|drill|0.000|4.000|||0.0||8.000
+DRILL_D6.00_THRU|drill|0.000|12.000|||0.0||0.000
+PROFILE_THRU|profile|0.000|12.000|||0.0||0.000

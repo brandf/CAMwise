@@ -1,0 +1,140 @@
+{
+  "source_step": "/home/hatch/workspace/camwise-v4/docs-v4/bench/runs/jobs/eight_parts/parts/P03_P03.step",
+  "units": "mm",
+  "material": null,
+  "suggested_material": {
+    "x": 70,
+    "y": 50,
+    "thickness": 10
+  },
+  "stock": {
+    "x_min": 146.75,
+    "y_min": 21.35,
+    "x_max": 216.75,
+    "y_max": 71.35,
+    "z_min": 0.0,
+    "z_max": 10.0,
+    "thickness": 10.0
+  },
+  "z_top": 10.0,
+  "cut_order": [
+    "drill",
+    "pocket",
+    "profile"
+  ],
+  "layers": [
+    {
+      "layer": "DRILL_D5.00_THRU",
+      "operation": "drill",
+      "start_depth": 0.0,
+      "cut_depth": 10.0,
+      "segment_count": 4,
+      "centres": [
+        [
+          156.75,
+          31.35
+        ],
+        [
+          156.75,
+          61.35
+        ],
+        [
+          206.75,
+          31.35
+        ],
+        [
+          206.75,
+          61.35
+        ]
+      ],
+      "diameter": 5.0,
+      "est": {
+        "hole_count": 4,
+        "hole_dia_mm": 5.0,
+        "depth_mm": 10.0
+      }
+    },
+    {
+      "layer": "POCKET_D4.00",
+      "operation": "pocket",
+      "start_depth": 0.0,
+      "cut_depth": 4.0,
+      "segment_count": 4,
+      "floor_z": 6.0,
+      "depth_total": 4.0,
+      "est": {
+        "area_mm2": 597.917,
+        "min_width_mm": 20.0,
+        "depth_mm": 4.0,
+        "perimeter_mm": 100.0,
+        "corner_radius_mm": 0.0,
+        "bbox_mm": [
+          166.75,
+          36.35,
+          196.75,
+          56.35
+        ],
+        "shrink": 8.0,
+        "notches": [],
+        "loop_count": 1
+      }
+    },
+    {
+      "layer": "PROFILE_THRU",
+      "operation": "profile",
+      "start_depth": 0.0,
+      "cut_depth": 10.0,
+      "segment_count": 4,
+      "est": {
+        "perimeter_mm": 240.0,
+        "depth_mm": 10.0,
+        "loop_count": 1,
+        "area_mm2": 3487.847,
+        "min_width_mm": 50.0,
+        "bbox_mm": [
+          146.75,
+          21.35,
+          216.75,
+          71.35
+        ]
+      }
+    }
+  ],
+  "holes": [
+    {
+      "cx": 156.75,
+      "cy": 31.35,
+      "dia": 5.0,
+      "z0": 0.0,
+      "z1": 10.0,
+      "kind": "thru"
+    },
+    {
+      "cx": 156.75,
+      "cy": 61.35,
+      "dia": 5.0,
+      "z0": 0.0,
+      "z1": 10.0,
+      "kind": "thru"
+    },
+    {
+      "cx": 206.75,
+      "cy": 31.35,
+      "dia": 5.0,
+      "z0": 0.0,
+      "z1": 10.0,
+      "kind": "thru"
+    },
+    {
+      "cx": 206.75,
+      "cy": 61.35,
+      "dia": 5.0,
+      "z0": 0.0,
+      "z1": 10.0,
+      "kind": "thru"
+    }
+  ],
+  "pocket_count": 1,
+  "post_process": [],
+  "flags": []
+}

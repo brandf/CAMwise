@@ -1,0 +1,89 @@
+{
+  "source_step": "/home/hatch/workspace/camwise-v4/docs-v4/bench/runs/jobs/eight_parts/parts/P07_P07.step",
+  "units": "mm",
+  "material": null,
+  "suggested_material": {
+    "x": 20,
+    "y": 20,
+    "thickness": 30
+  },
+  "stock": {
+    "x_min": 467.55,
+    "y_min": 21.35,
+    "x_max": 479.55,
+    "y_max": 41.35,
+    "z_min": 0.0,
+    "z_max": 30.0,
+    "thickness": 30.0
+  },
+  "z_top": 30.0,
+  "cut_order": [
+    "drill",
+    "pocket",
+    "profile"
+  ],
+  "layers": [
+    {
+      "layer": "POCKET_D22.50",
+      "operation": "pocket",
+      "start_depth": 0.0,
+      "cut_depth": 22.5,
+      "segment_count": 8,
+      "floor_z": 7.5,
+      "depth_total": 22.5,
+      "est": {
+        "area_mm2": 39.862,
+        "min_width_mm": 4.0,
+        "depth_mm": 22.5,
+        "perimeter_mm": 36.0,
+        "corner_radius_mm": 0.0,
+        "bbox_mm": [
+          475.55,
+          26.35,
+          479.55,
+          36.35
+        ],
+        "shrink": 16.0,
+        "notches": [],
+        "loop_count": 1
+      }
+    },
+    {
+      "layer": "PROFILE_THRU",
+      "operation": "profile",
+      "start_depth": 0.0,
+      "cut_depth": 30.0,
+      "segment_count": 4,
+      "est": {
+        "perimeter_mm": 64.0,
+        "depth_mm": 30.0,
+        "loop_count": 1,
+        "area_mm2": 239.167,
+        "min_width_mm": 12.0,
+        "bbox_mm": [
+          467.55,
+          21.35,
+          479.55,
+          41.35
+        ]
+      }
+    }
+  ],
+  "holes": [],
+  "pocket_count": 2,
+  "post_process": [
+    {
+      "feature": "fillet",
+      "location": "face at (473.6,31.3), Z 7.50",
+      "params": "R2.50 mm",
+      "method": "decision_needed",
+      "tool": "roundover bit R2.50 mm",
+      "step": "No automatic call \u2014 decide CNC vs post-process by hand for this feature.",
+      "cnc_alternative": null
+    }
+  ],
+  "flags": [
+    "POCKET NOT FROM TOP (cavity opens downward): floor Z 22.50, depth 22.50 from the bottom face \u2014 no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing",
+    "POST-PROCESS [decision_needed]: fillet R2.50 mm at face at (473.6,31.3), Z 7.50 \u2014 No automatic call \u2014 decide CNC vs post-process by hand for this feature."
+  ]
+}

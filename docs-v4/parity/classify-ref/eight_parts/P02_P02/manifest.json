@@ -1,0 +1,79 @@
+{
+  "source_step": "/home/hatch/workspace/camwise-v4/docs-v4/bench/runs/jobs/eight_parts/parts/P02_P02.step",
+  "units": "mm",
+  "material": null,
+  "suggested_material": {
+    "x": 40,
+    "y": 40,
+    "thickness": 6
+  },
+  "stock": {
+    "x_min": 89.05,
+    "y_min": 21.35,
+    "x_max": 129.05,
+    "y_max": 61.35,
+    "z_min": 0.0,
+    "z_max": 6.0,
+    "thickness": 6.0
+  },
+  "z_top": 6.0,
+  "cut_order": [
+    "drill",
+    "pocket",
+    "profile"
+  ],
+  "layers": [
+    {
+      "layer": "DRILL_D12.00_THRU",
+      "operation": "drill",
+      "start_depth": 0.0,
+      "cut_depth": 6.0,
+      "segment_count": 1,
+      "centres": [
+        [
+          109.05,
+          41.35
+        ]
+      ],
+      "diameter": 12.0,
+      "est": {
+        "hole_count": 1,
+        "hole_dia_mm": 12.0,
+        "depth_mm": 6.0
+      }
+    },
+    {
+      "layer": "PROFILE_THRU",
+      "operation": "profile",
+      "start_depth": 0.0,
+      "cut_depth": 6.0,
+      "segment_count": 1,
+      "est": {
+        "perimeter_mm": 125.664,
+        "depth_mm": 6.0,
+        "loop_count": 1,
+        "area_mm2": 1200.0,
+        "min_width_mm": 40.0,
+        "bbox_mm": [
+          89.05,
+          21.35,
+          129.05,
+          61.35
+        ]
+      }
+    }
+  ],
+  "holes": [
+    {
+      "cx": 109.05,
+      "cy": 41.35,
+      "dia": 12.0,
+      "z0": 0.0,
+      "z1": 6.0,
+      "kind": "thru"
+    }
+  ],
+  "pocket_count": 0,
+  "post_process": [],
+  "flags": []
+}

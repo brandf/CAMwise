@@ -1,0 +1,3 @@
+# dxf: P07_P07.dxf
+POCKET_D22.50|pocket|0.000|22.500|||0.0||7.500
+PROFILE_THRU|profile|0.000|30.000|||0.0||0.000

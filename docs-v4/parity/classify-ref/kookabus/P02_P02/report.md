@@ -1,0 +1,214 @@
+# P02_P02 — VCarve report
+
+Stock: 139.00 x 105.50 x 11.90 mm, Z 0.00..11.90
+
+Material: none given — suggested 140 x 110 x 12 mm (footprint rounded up to 10 mm).
+
+Layers (6):
+
+- FACING: facing, start 0.00, cut 0.10, 12 segments
+- DRILL_D3.40_THRU: drill, start 0.00, cut 11.90, 2 segments
+- POCKET_D0.60: pocket, start 0.00, cut 0.60, 86 segments
+- POCKET_D2.80: pocket, start 0.00, cut 2.80, 4 segments
+- PROFILE_THRU: profile, start 0.00, cut 11.90, 12 segments
+- THROUGH_CUT: profile, start 0.00, cut 11.90, 63 segments
+
+Holes (5):
+- internal D4.40 at (307.07,79.03) Z 9.90..11.30
+- internal D2.60 at (313.07,69.03) Z 9.90..11.30
+- internal D2.60 at (313.07,73.03) Z 9.90..11.30
+- thru D3.40 at (319.57,38.02) Z 0.00..11.90
+- thru D3.40 at (319.57,81.03) Z 0.00..11.90
+
+Pockets (54):
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60 — SUPPRESSED, no toolpath (non-vertical walls)
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60 — SUPPRESSED, no toolpath (non-vertical walls)
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60 — SUPPRESSED, no toolpath (non-vertical walls)
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60 — SUPPRESSED, no toolpath (non-vertical walls)
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60 — SUPPRESSED, no toolpath (non-vertical walls)
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60 — SUPPRESSED, no toolpath (non-vertical walls)
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60 — SUPPRESSED, no toolpath (non-vertical walls)
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60 — SUPPRESSED, no toolpath (non-vertical walls)
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60 — SUPPRESSED, no toolpath (non-vertical walls)
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60 — SUPPRESSED, no toolpath (non-vertical walls)
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60 — SUPPRESSED, no toolpath (non-vertical walls)
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60 — SUPPRESSED, no toolpath (non-vertical walls)
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60 — SUPPRESSED, no toolpath (non-vertical walls)
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60 — SUPPRESSED, no toolpath (non-vertical walls)
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60 — SUPPRESSED, no toolpath (non-vertical walls)
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60 — SUPPRESSED, no toolpath (non-vertical walls)
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60 — SUPPRESSED, no toolpath (non-vertical walls)
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60 — SUPPRESSED, no toolpath (non-vertical walls)
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60 — SUPPRESSED, no toolpath (non-vertical walls)
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60 — SUPPRESSED, no toolpath (non-vertical walls)
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60 — SUPPRESSED, no toolpath (non-vertical walls)
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60 — SUPPRESSED, no toolpath (non-vertical walls)
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60 — SUPPRESSED, no toolpath (non-vertical walls)
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60 — SUPPRESSED, no toolpath (non-vertical walls)
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60 — SUPPRESSED, no toolpath (non-vertical walls)
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60 — SUPPRESSED, no toolpath (non-vertical walls)
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60 — SUPPRESSED, no toolpath (non-vertical walls)
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60 — SUPPRESSED, no toolpath (non-vertical walls)
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60 — SUPPRESSED, no toolpath (non-vertical walls)
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60 — SUPPRESSED, no toolpath (non-vertical walls)
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60 — SUPPRESSED, no toolpath (non-vertical walls)
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60 — SUPPRESSED, no toolpath (non-vertical walls)
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60 — SUPPRESSED, no toolpath (non-vertical walls)
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60 — SUPPRESSED, no toolpath (non-vertical walls)
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60 — SUPPRESSED, no toolpath (non-vertical walls)
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60 — SUPPRESSED, no toolpath (non-vertical walls)
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60 — SUPPRESSED, no toolpath (non-vertical walls)
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60 — SUPPRESSED, no toolpath (non-vertical walls)
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60 — SUPPRESSED, no toolpath (non-vertical walls)
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60 — SUPPRESSED, no toolpath (non-vertical walls)
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60 — SUPPRESSED, no toolpath (non-vertical walls)
+- floor Z 11.30, total depth 0.60, start 0.00, cut 0.60 — SUPPRESSED, no toolpath (non-vertical walls)
+- floor Z 9.10, total depth 2.80, start 0.00, cut 2.80
+
+Post-processing plan (10 steps — features the prismatic blank does not have):
+- [router_table] fillet R1.00 mm at outer top edge (x8 faces): Round over the top outer edge on the router table after the CNC cut. Alternative: CNC: roundover bit in the spindle, or a ball-nose 3D finish pass.
+- [router_table] sculpted surface GeomAbs_SurfaceType.GeomAbs_SurfaceOfExtrusion at outer top edge (x33 faces): Round over the outer edge on the router table after the CNC cut — pick a roundover bit close to the modelled profile; it does not have to match exactly. Alternative: CNC 3D instead: 3D rough + finish from an STL in VCarve.
+- [cnc_3d] tapered wall non-vertical wall at pocket floor (Z 11.30) (x391 faces): Tapered pocket wall: cut with a 3D finishing pass on the CNC (ball-nose), or redesign the pocket as vertical + a post chamfer.
+- [cnc_3d] chamfer 90 deg, 0.60 mm tall at pocket floor (Z 11.30) (x127 faces): Cut the pocket-floor chamfer on the CNC (chamfer tool / ball-nose) — a router table cannot reach it.
+- [drill_press] countersink semi-angle 45.0 deg at hole D3.40 at (319.57,38.02): Countersink the hole on the drill press after drilling. Alternative: CNC: chamfer tool.
+- [drill_press] countersink semi-angle 45.0 deg at hole D2.60 at (313.07,69.03): Countersink the hole on the drill press after drilling. Alternative: CNC: chamfer tool.
+- [drill_press] countersink semi-angle 45.0 deg at hole D2.60 at (313.07,73.03): Countersink the hole on the drill press after drilling. Alternative: CNC: chamfer tool.
+- [drill_press] countersink semi-angle 45.0 deg at hole D4.40 at (307.07,79.03): Countersink the hole on the drill press after drilling. Alternative: CNC: chamfer tool.
+- [drill_press] countersink semi-angle 45.0 deg at hole D3.40 at (319.57,81.03): Countersink the hole on the drill press after drilling. Alternative: CNC: chamfer tool.
+- [router_table] chamfer 90 deg, 0.60 mm tall at outer top edge: Chamfer the top outer edge on the router table after the CNC cut. Alternative: CNC: chamfer tool / V-bit.
+
+Flags — read before cutting:
+- PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (191.57,28.52) r=4.00 span=90deg Z 9.90..10.90
+- PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (191.57,126.03) r=4.00 span=90deg Z 9.90..10.90
+- PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (191.77,28.72) r=1.00 span=90deg Z 7.40..9.90
+- PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (191.77,125.82) r=1.00 span=90deg Z 7.40..9.90
+- PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (192.47,29.42) r=0.50 span=90deg Z 7.40..9.90
+- PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (192.47,125.12) r=0.50 span=90deg Z 7.40..9.90
+- PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (321.67,125.12) r=0.50 span=90deg Z 7.40..9.90
+- PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (322.38,28.72) r=1.00 span=78deg Z 7.40..9.90
+- PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (322.38,125.82) r=1.00 span=90deg Z 7.40..9.90
+- PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (322.57,28.52) r=4.00 span=90deg Z 9.90..10.90
+- PARTIAL CYLINDER (fillet / rounded wall, not a hole): centre (322.57,126.03) r=4.00 span=90deg Z 9.90..10.90
+- COUNTERSUNK THRU HOLE: dia 3.40 at (319.57,38.02) under a 45 deg countersink — treated as thru
+- COUNTERSUNK THRU HOLE: dia 3.40 at (319.57,81.03) under a 45 deg countersink — treated as thru
+- POCKET NOT FROM TOP (cavity opens downward): floor Z 7.40, depth 7.40 from the bottom face — no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing
+- POCKET NOT FROM TOP (cavity opens downward): floor Z 7.40, depth 7.40 from the bottom face — no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing
+- POCKET NOT FROM TOP (cavity opens downward): floor Z 7.40, depth 7.40 from the bottom face — no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing
+- POCKET NOT FROM TOP (cavity opens downward): floor Z 7.40, depth 7.40 from the bottom face — no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing
+- POCKET NOT FROM TOP (cavity opens downward): floor Z 7.40, depth 7.40 from the bottom face — no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing
+- POCKET NOT FROM TOP (cavity opens downward): floor Z 7.40, depth 7.40 from the bottom face — no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing
+- POCKET NOT FROM TOP (cavity opens downward): floor Z 7.40, depth 7.40 from the bottom face — no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing
+- POCKET NOT FROM TOP (cavity opens downward): floor Z 7.70, depth 7.70 from the bottom face — no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing
+- POCKET NOT FROM TOP (cavity opens downward): floor Z 9.90, depth 9.90 from the bottom face — no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing
+- POCKET NOT FROM TOP (cavity opens downward): floor Z 10.12, depth 10.12 from the bottom face — no toolpath emitted; cut from the other side after a flip (BRA-13) or as post-processing
+- POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — freeform wall, Z span 0.60 mm
+- POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — chamfer wall, Z span 0.60 mm
+- POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — freeform wall, Z span 0.60 mm
+- POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — chamfer wall, Z span 0.60 mm
+- POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — chamfer wall, Z span 0.60 mm
+- POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — chamfer wall, Z span 0.60 mm
+- POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — chamfer wall, Z span 0.60 mm
+- POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — freeform wall, Z span 0.60 mm
+- POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — chamfer wall, Z span 0.60 mm
+- POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — chamfer wall, Z span 0.60 mm
+- POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — chamfer wall, Z span 0.60 mm
+- POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — chamfer wall, Z span 0.60 mm
+- POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — chamfer wall, Z span 0.60 mm
+- POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — freeform wall, Z span 0.60 mm
+- POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — chamfer wall, Z span 0.60 mm
+- POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — chamfer wall, Z span 0.60 mm
+- POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — freeform wall, Z span 0.60 mm
+- POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — freeform wall, Z span 0.60 mm
+- POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — freeform wall, Z span 0.60 mm
+- POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — freeform wall, Z span 0.60 mm
+- POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — freeform wall, Z span 0.60 mm
+- POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — freeform wall, Z span 0.60 mm
+- POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — freeform wall, Z span 0.60 mm
+- POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — freeform wall, Z span 0.60 mm
+- POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — freeform wall, Z span 0.60 mm
+- POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — freeform wall, Z span 0.60 mm
+- POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — freeform wall, Z span 0.60 mm
+- POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — freeform wall, Z span 0.60 mm
+- POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — chamfer wall, Z span 0.60 mm
+- POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — freeform wall, Z span 0.60 mm
+- POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — chamfer wall, Z span 0.60 mm
+- POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — chamfer wall, Z span 0.60 mm
+- POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — chamfer wall, Z span 0.60 mm
+- POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — chamfer wall, Z span 0.60 mm
+- POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — freeform wall, Z span 0.60 mm
+- POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — freeform wall, Z span 0.60 mm
+- POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — chamfer wall, Z span 0.60 mm
+- POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — chamfer wall, Z span 0.60 mm
+- POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — chamfer wall, Z span 0.60 mm
+- POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — chamfer wall, Z span 0.60 mm
+- POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — chamfer wall, Z span 0.60 mm
+- POCKET SUPPRESSED (non-vertical walls, no toolpath): floor Z 11.30, depth 0.60 — chamfer wall, Z span 0.60 mm
+- PROFILE OUTLINE DIFFERS top vs bottom by 100% (top 14167 mm2, bottom 32 mm2) — profile taken from Z 9.90 face; an edge fillet/chamfer is in the post-processing plan, not in the DXF
+- POST-PROCESS [router_table]: fillet R1.00 mm at outer top edge (x8 faces) — Round over the top outer edge on the router table after the CNC cut.
+- POST-PROCESS [router_table]: sculpted surface GeomAbs_SurfaceType.GeomAbs_SurfaceOfExtrusion at outer top edge (x33 faces) — Round over the outer edge on the router table after the CNC cut — pick a roundover bit close to the modelled profile; it does not have to match exactly.
+- POST-PROCESS [cnc_3d]: tapered wall non-vertical wall at pocket floor (Z 11.30) (x391 faces) — Tapered pocket wall: cut with a 3D finishing pass on the CNC (ball-nose), or redesign the pocket as vertical + a post chamfer.
+- POST-PROCESS [cnc_3d]: chamfer 90 deg, 0.60 mm tall at pocket floor (Z 11.30) (x127 faces) — Cut the pocket-floor chamfer on the CNC (chamfer tool / ball-nose) — a router table cannot reach it.
+- POST-PROCESS [drill_press]: countersink semi-angle 45.0 deg at hole D3.40 at (319.57,38.02) — Countersink the hole on the drill press after drilling.
+- POST-PROCESS [drill_press]: countersink semi-angle 45.0 deg at hole D2.60 at (313.07,69.03) — Countersink the hole on the drill press after drilling.
+- POST-PROCESS [drill_press]: countersink semi-angle 45.0 deg at hole D2.60 at (313.07,73.03) — Countersink the hole on the drill press after drilling.
+- POST-PROCESS [drill_press]: countersink semi-angle 45.0 deg at hole D4.40 at (307.07,79.03) — Countersink the hole on the drill press after drilling.
+- POST-PROCESS [drill_press]: countersink semi-angle 45.0 deg at hole D3.40 at (319.57,81.03) — Countersink the hole on the drill press after drilling.
+- POST-PROCESS [router_table]: chamfer 90 deg, 0.60 mm tall at outer top edge — Chamfer the top outer edge on the router table after the CNC cut.
+- HOLE NOT ON POCKET FLOOR (internal): dia 2.60 at (313.07,69.03) Z 9.90..11.30 — its Z matches the POCKET_D0.60 floor but the hole is not inside any pocket at that floor, so it opens on a face the classifier cannot identify — no toolpath emitted
+- HOLE NOT ON POCKET FLOOR (internal): dia 2.60 at (313.07,73.03) Z 9.90..11.30 — its Z matches the POCKET_D0.60 floor but the hole is not inside any pocket at that floor, so it opens on a face the classifier cannot identify — no toolpath emitted
+- HOLE NOT ON POCKET FLOOR (internal): dia 4.40 at (307.07,79.03) Z 9.90..11.30 — its Z matches the POCKET_D0.60 floor but the hole is not inside any pocket at that floor, so it opens on a face the classifier cannot identify — no toolpath emitted
+- THROUGH CUT (slot / through opening with no pocket floor) emitted as THROUGH_CUT — verify it is not a pocket opening
+- THROUGH CUT (slot / through opening with no pocket floor) emitted as THROUGH_CUT — verify it is not a pocket opening
+- THROUGH CUT (slot / through opening with no pocket floor) emitted as THROUGH_CUT — verify it is not a pocket opening
+- THROUGH CUT (slot / through opening with no pocket floor) emitted as THROUGH_CUT — verify it is not a pocket opening
+- SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT
+- SPLINE / NON-ARC EDGE discretised to polyline on layer THROUGH_CUT

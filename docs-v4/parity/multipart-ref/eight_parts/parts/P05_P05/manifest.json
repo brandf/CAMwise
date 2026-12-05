@@ -1,0 +1,115 @@
+{
+  "source_step": "/home/hatch/workspace/camwise-v4-14d2/docs-v4/parity/multipart-ref/eight_parts/parts/P05_P05.step",
+  "units": "mm",
+  "material": null,
+  "suggested_material": {
+    "x": 40,
+    "y": 40,
+    "thickness": 12
+  },
+  "stock": {
+    "x_min": 332.15,
+    "y_min": 21.35,
+    "x_max": 372.15,
+    "y_max": 61.35,
+    "z_min": 0.0,
+    "z_max": 12.0,
+    "thickness": 12.0
+  },
+  "z_top": 12.0,
+  "cut_order": [
+    "drill",
+    "pocket",
+    "profile"
+  ],
+  "layers": [
+    {
+      "layer": "DRILL_D12.00_D4.00",
+      "operation": "drill",
+      "start_depth": 0.0,
+      "cut_depth": 4.0,
+      "segment_count": 1,
+      "centres": [
+        [
+          352.15,
+          41.35
+        ]
+      ],
+      "diameter": 12.0,
+      "floor_z": 8.0,
+      "est": {
+        "hole_count": 1,
+        "hole_dia_mm": 12.0,
+        "depth_mm": 4.0
+      },
+      "part_z_top": 12.0
+    },
+    {
+      "layer": "DRILL_D6.00_THRU",
+      "operation": "drill",
+      "start_depth": 0.0,
+      "cut_depth": 12.0,
+      "segment_count": 1,
+      "centres": [
+        [
+          352.15,
+          41.35
+        ]
+      ],
+      "diameter": 6.0,
+      "floor_z": 0.0,
+      "through": true,
+      "est": {
+        "hole_count": 1,
+        "hole_dia_mm": 6.0,
+        "depth_mm": 12.0
+      },
+      "part_z_top": 12.0
+    },
+    {
+      "layer": "PROFILE_THRU",
+      "operation": "profile",
+      "start_depth": 0.0,
+      "cut_depth": 12.0,
+      "segment_count": 4,
+      "est": {
+        "perimeter_mm": 160.0,
+        "area_mm2": 1594.444,
+        "depth_mm": 12.0,
+        "min_width_mm": 40.0,
+        "bbox_mm": [
+          332.15,
+          21.35,
+          372.15,
+          61.35
+        ],
+        "loop_count": 1
+      },
+      "floor_z": 0.0,
+      "part_z_top": 12.0
+    }
+  ],
+  "holes": [
+    {
+      "cx": 352.15,
+      "cy": 41.35,
+      "dia": 6.0,
+      "z0": 0.0,
+      "z1": 12.0,
+      "kind": "thru"
+    },
+    {
+      "cx": 352.15,
+      "cy": 41.35,
+      "dia": 12.0,
+      "z0": 8.0,
+      "z1": 12.0,
+      "kind": "blind_top"
+    }
+  ],
+  "pocket_count": 0,
+  "post_process": [],
+  "flags": [
+    "COUNTERBORE THRU HOLE: dia 6.00 at (352.15,41.35) under D12.00 counterbore \u2014 treated as thru"
+  ]
+}

@@ -1,0 +1,3 @@
+# dxf: P02_P02.dxf
+POCKET_D5.00|pocket|0.000|5.000|||0.0||5.000
+PROFILE_THRU|profile|0.000|10.000|||0.0||0.000

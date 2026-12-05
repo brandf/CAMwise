@@ -1,0 +1,4 @@
+# dxf: P01_P01.dxf
+DRILL_D5.00_THRU|drill|0.000|12.000|||0.0||0.000
+POCKET_D6.00|pocket|0.000|6.000|||0.0||6.000
+PROFILE_THRU|profile|0.000|12.000|||0.0||0.000

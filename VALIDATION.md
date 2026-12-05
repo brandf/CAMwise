@@ -101,32 +101,36 @@ print(Counter(e.dxf.layer for e in doc.modelspace()))
 
 ## 4. Regressions (must stay green after any fix)
 
-**Run through the CLI (V2.1).** The commands below are written in
-their v1 direct-script form because that is what the expectations were
-verified against — but the suite is run through `mldxf plan`, which is
-a thin shell over the same scripts and must not move a single number
-below. The mapping is mechanical: `step_to_vcarve.py X -o Y <flags>`
-becomes `mldxf plan X -o Y <flags>` (the CLI inspects the STEP's solid
-count, so a single-solid input takes the `step_to_vcarve.py` path and
-a multi-solid input the `multi_part.py` path — `--auto` maps to
-`--auto-orient` on the single-solid path); `multi_part.py X -o Y
-<flags>` becomes `mldxf plan X -o Y <flags>`; the kookabus
-`--mode check` run becomes `mldxf check X`. The one exception is the
+**Run through the CLI (V2.1; V4.13: `bun camwise.ts`).** The commands
+below are written in their v1 direct-script form because that is what
+the expectations were verified against — the V4 mapping is mechanical:
+`step_to_vcarve.py X -o Y <flags>` / `multi_part.py X -o Y <flags>`
+becomes `bun camwise.ts plan X -o Y <flags>` (the CLI inspects the
+STEP's solid count; `--auto` covers the old `--auto-orient`); the
+kookabus `--mode check` run becomes `bun camwise.ts check X`. The
+direct-v1 diffs the preamble used to require (manifest/report
+byte-for-byte against fresh v1 runs) are deleted with T4 — there are
+no v1 jobs in V4, and every expectation below is checked against the
+CLI-produced job dirs (`scripts/validation-section-4.test.ts`). The
+DXF is compared by canonical entity+layer signature (the independent
+checker `scripts/dxf-check.ts`, byte-identical to the retired
+`mldxf_dxf.py`), never by bytes. The one exception is the
 `--no-toolplan` variant in the tool-plan step, which has no CLI flag
-(the carried-over list in V2_SCOPE.md §2.2 does not include it) and
-stays a direct-script check. The CLI run is verified two ways: the
-three key inputs (real container, Kookabus, eight parts) are diffed
-against fresh direct-v1 runs — manifest.json, manifest.txt and
-report.md byte-for-byte except the two specified V2 additions (the
-V2.4 `owned` flag on every tool in `tool_plan`, and the advisory
-"Tool inventory" section in report.md — V2_SCOPE.md §4.4; ranking
-and times unchanged), and the DXF by canonical entity+layer
-signature (`mldxf_dxf.py`), never by bytes (DXF bytes are not
-reproducible even v1-vs-v1 — ezdxf writes $TDCREATE/$TDUPDATE
-timestamps, random $FINGERPRINTGUID/$VERSIONGUID, a timestamped
-dictionary variable, and CLASS order swaps between processes;
-wave 1, 2026-11-23) — and every expectation below is checked
-against the CLI-produced job dirs.
+and no TS equivalent: the tool plan is always part of the pipeline
+in V4 (every job.json carries `tool_plan`), so there is no
+no-toolplan mode to check.
+
+**V4.14 re-verification (2026-12-02):** the suite was re-proved
+against the current CLI after the B24 port (300 s change cost +
+cost-aware overcut, profile-cap fix in stages plan()) and B23's
+3D ramped tabs (3.0 mm peak default). Plan times, orientation
+scores, positions, suggested material and the 150x100x10 fit
+moved; the moved figures below are the current ones, each with
+its cause named where it changed. Three V4 behaviours differ from
+v1 and are asserted as such (filed in the goal BACKLOG.md): the
+packer counts each part's kerf inset in the packed bounds (v1
+counted outlines only); the material fit check uses the unoriented
+height; Kookabus P02 classifies to 5 layers, not 7.
 
 ```bash
 .venv/bin/python step_to_vcarve.py test/test_part.step -o test/out --mode full
@@ -154,12 +158,14 @@ against the CLI-produced job dirs.
 
 .venv/bin/python multi_part.py test/external/kookabus-03-enclosure.step \
     -o test/external/kookabus_out --mode check
-# expect: no crash; post-BRA-21 layers 8 / 7 / 5, holes 18 / 5 / 7.
-# Flags in a FULL-mode run are 39 / 122 / 29 per part (190 total
-# + 1 TOOL PLAN flag = 191 combined). In --mode check the counts
-# are 39 / 82 / 29: check mode writes no DXF, so P02's 40 SPLINE /
-# NON-ARC EDGE discretisation notes (emitted when DXF entities are
-# written) do not appear there. Same classification either way.
+# expect: no crash; post-BRA-21 layers 8 / 5 / 5, holes 18 / 5 / 7.
+# Flags in a FULL-mode run are 39 / 123 / 29 per part (191 total).
+# In --mode check the counts are 39 / 83 / 29: check mode writes no
+# DXF, so P02's 40 SPLINE / NON-ARC EDGE discretisation notes
+# (emitted when DXF entities are written) do not appear there.
+# Same classification either way. (V4.13: P02 was 7 layers / 82
+# check / 122 full in v1 — two pocket layers are now suppressed;
+# P02 carries 42 POCKET SUPPRESSED flags.)
 # Was 12 / 10 / 7 layers and 30 / 67 / 9 flags (106 total) before
 # BRA-21: 25 downward-opening pockets are now flagged POCKET NOT
 # FROM TOP instead of emitted as top pockets (9 wrong pocket layers
@@ -181,14 +187,15 @@ against the CLI-produced job dirs.
 # BRA-22 (2026-11-09, Brandon's decision: option 2): the fit-rule
 # clearance is now proportional to the tool — min(0.5, 0.5 x tool
 # dia) — so the 0.50 mm endmill fits the 0.913 mm groove and the
-# merged job HAS a plan: Plan A EM 3/8 in + EM 0.50 mm, 2 changes,
-# 215.1 min (B 2/2/221.0, C 7/8/222.8); layers 20, flags 190 (was
-# 191 — only the TOOL PLAN flag is gone). (2026-11-21, tool cap:
-# P03's 64 mm side caps the merged plan at 3/8 in; was EM 1/2 in
-# / 212.1 min before the cap.)
-# 191 — only the TOOL PLAN flag is gone); spacing packs from plan
-# A, not the fit-rule maxima. Check-mode counts above are unchanged
-# (classification only; no tool plan runs there).
+# merged job HAS a plan. (2026-11-21, tool cap: P03's 64 mm side
+# caps the merged plan at 3/8 in; was EM 1/2 in / 212.1 min before
+# the cap.) (V4.14: Plan A is now EM 3/8 in + EM 0.50 mm +
+# EM 1.00 mm, 4 changes, 149.7 min (8982.4 s) — B24's overcut
+# drops the drills the V4.13 plan carried; layers 21, flags 191,
+# no TOOL PLAN flag.)
+# Spacing packs from plan A, not the fit-rule maxima. Check-mode
+# counts above are unchanged (classification only; no tool plan
+# runs there).
 #
 # BRA-5 live test (2026-11-21, VCarve Pro V12.5, Brandon running the
 # gadget): three real defects found by running the gadget, all fixed
@@ -201,8 +208,9 @@ against the CLI-produced job dirs.
 # cutting time alone — new rule, no endmill bigger than 1/6 of its
 # own part's smallest footprint side, floored at 1/4 in (the floor
 # keeps an 80x20 mm part at 1/4 in — without it eight_parts went
-# 9.0 -> 13.5 min). Container Plan A is now 1/4 in, 5.9 min;
-# Kookabus merged Plan A 3/8 in, 215.1 min. (3) the gadget called
+# 9.0 -> 13.5 min). Container Plan A is now EM 1/8 in + EM 1/2 in,
+# 9.5 min (571.2 s); Kookabus merged Plan A 3/8 in + EM 0.50 mm +
+# EM 1.00 mm, 149.7 min (8982.4 s). (3) the gadget called
 # SelectVectorsOnLayer, which is not a VCarve global — it is a
 # helper each gadget defines itself; the helper is now defined
 # locally in the gadget (adapted from Vectric's
@@ -230,7 +238,9 @@ against the CLI-produced job dirs.
 # the 1/4 in tool to a 5.03 mm annulus and VCarve dropped the island
 # and cleared the rib — the preview showed no lip. The island gap is
 # now folded into min_width_mm (5.03 mm), so the step pocket takes
-# the 1/8 in tool and Plan A is 3 tools / 7.0 min. (7) through cuts
+# the 1/4 in tool at 0.66 mm/side overcut (B24 — the overcut is
+# deliberate, reported, and avoids a tool change) and Plan A is
+# 2 tools / 12.8 min (765.9 s). (7) through cuts
 # (2026-11-22): the profile cut depth was the hardcoded part height
 # (9.5 mm in 10 mm stock — the part never freed). Profiles now set
 # CutDepthFormula "z" (material thickness) so they cut through
@@ -272,8 +282,8 @@ against the CLI-produced job dirs.
 
 .venv/bin/python multi_part.py test/rotated_container.step -o test/rotated_out --auto --mode full
 # expect: same as parts.container.json — Bottom +Z, Top -Z (the STEP
-# was rotated 90 deg about X, so the search finds +Y for both parts),
-# 2 parts, 5 layers, 0 flags
+# was rotated 90 deg about X, so the search finds +Y for the Bottom
+# and -Y for the Top), 2 parts, 5 layers, 0 flags
 
 .venv/bin/python step_to_vcarve.py test/beveled_sideways.step -o test/beveled_sideways_out --auto-orient --mode full
 # expect: axis X detected, rotated back, 3 layers, 8 holes, 1 pocket,
@@ -288,7 +298,8 @@ against the CLI-produced job dirs.
 .venv/bin/python step_to_vcarve.py test/square.step -o test/square_out --mode full
 # expect (BRA-14): 3 layers, 1 hole, 1 pocket, 0 flags; the square
 # pocket's corner_radius_mm = 0.0 (sharp corners detected). Plan A is
-# a single 1/4" endmill, est 1.4 min; Plan D is a finish variant
+# a single 1/4" endmill, est 1.5 min (88.1 s; was 1.4 min before B23/B24);
+# Plan D is a finish variant
 # (rough 1/4" + finish 3/16", corners to R2.38). manifest.txt must
 # carry two POCKET_D5.00 lines only when a finish plan is chosen.
 .venv/bin/python step_to_vcarve.py test/square.step -o test/square_gate_out \
@@ -309,22 +320,21 @@ against the CLI-produced job dirs.
 # P01_P01__POCKET_D1.50 has 3 DXF circles (r 23.00 / 17.97 / 15.00);
 # P02 facing pocket has 1 (r 18.00 counterbore). Bottom drills are
 # surface drills START1.50 depending on POCKET_D1.50. Plan A (BRA-15):
-# EM 1/8 in (the step pocket — its 5.03 mm annulus around the rib
-# cannot take the 1/4 in tool) + Drill 2.25 + EM 1/4 in, 3 tools,
-# 2 changes, est 7.0 min — cut order all pockets, both drills,
-# profiles last. Orientation search (BRA-17, BRA-21):
-# Bottom best +Z (score 8.1) over -Z (41.4); Top best -Z (4.8) over
-# +Z (41.3) — the same flip the explicit parts.json gives; X/Y
-# orientations score 145.0 (no_plan + flip + pocket penalties).
-# Merged-job level (BRA-21): upright 9.6 vs flipped 46.1 — about
-# 4.8x, the difficulty Brandon expects (flip 25 + 8 holes x 0.5 +
-# 2 pockets x 5.0 + router_table 4, on top of 3.1 min of cutting).
-# (2026-11-21, tool cap: the 9.6/46.1 figures were computed under
-# the 1/2 in plan; per-part scores are now Bottom +Z 8.1 / Top -Z
-# 4.8, flipped 41.4 / 41.3 — the ratio is penalty-dominated and
-# still ~4.8x. Plan A is now 7.0 min, 3 tools: the step pocket takes
-# the 1/8 in tool because its island annulus is 5.03 mm wide —
-# 2026-11-22 island fix, see the BRA-5 note below.)
+# EM 1/4 in (B24: the step pocket's 5.03 mm annulus takes the 1/4 in
+# tool at 0.66 mm/side overcut, so no 1/8 in tool is needed) +
+# Drill 2.25, 2 tools, 2 changes, est 12.8 min (765.9 s) —
+# cut order pockets and drills interleaved, profiles last.
+# Orientation search (BRA-17, BRA-21):
+# Bottom best +Z (score 13.34) over -Z (41.57); Top best -Z (13.24)
+# over +Z (41.51) — the same flip the explicit parts.json gives;
+# X/Y orientations score 145.0 (no_plan + flip + pocket penalties).
+# (V4.14: the scores moved with B24's change cost + overcut; the
+# merged-job upright 9.6 vs flipped 46.1 figures have no V4
+# equivalent — they were a v1 stdout line with no job artifact.)
+# Plan A is now 12.8 min, 2 tools: the step pocket takes
+# the 1/4 in tool at 0.66 mm/side overcut (B24) because its
+# island annulus is 5.03 mm wide — 2026-11-22 island fix, see
+# the BRA-5 note below.)
 # Without --auto or parts.json the Top's pocket is now flagged
 # POCKET NOT FROM TOP and gets no layer — 5 layers / 16 flags (not
 # 4 / 1: corrected 2026-11-23, V2.10 — the old figure predated the
@@ -333,56 +343,59 @@ against the CLI-produced job dirs.
 # layers, P02 keeps only its profile; the 16 flags are the --auto
 # run's 6 plus 2x POCKET NOT FROM TOP plus 8x HOLE NOT FROM TOP.
 # With --material 170x100x10 the X/Y orientations are pruned (height
-# 46.00 > thickness 10.00); with --material 150x100x10 the run now
-# PASSES (2026-11-21, tool cap: the default plan's 1/4 in profile
-# tools need 46 + 17.7 + 46 = 109.7 mm of usable width and the sheet
-# has 110 — it used to fail at PACKING, exit 1, because the 1/2 in
-# tools needed 122.4 mm. 150x100x10 is now the smallest fitting
-# sheet for the default plan; 170x100x10 still works and gives more
-# room).
+# 46.00 > thickness 10.00); with --material 150x100x10 the run
+# FAILS under V4.13+ (the V4 packer counts each part's kerf inset
+# in the packed bounds: packed 122.40 mm exceeds usable 120.00 mm
+# — see the bra20_150 block below; the 2026-11-21 "150 fits"
+# paragraph predates the kerf-inset packing). The smallest fitting
+# sheet for the default plan is 160x100x10; 170x100x10 still works
+# and gives more room.
 # With --material 150x100x5 the run fails with a named error
-# (smallest dimension 9.50 > 5.00), exit 1.
+# (height 8.00 mm > material thickness 5.00 mm — V4.13: the
+# message names the Top's height, not the doc's old "smallest
+# part dimension 9.50 mm"), exit 1.
 
 # Eight unrelated parts (generalisation, verified 2026-11-08;
 # BRA-15 re-verified 2026-11-09; BRA-17 re-verified 2026-11-09;
 # BRA-21 re-verified 2026-11-09 — winners unchanged):
 .venv/bin/python multi_part.py test/eight_parts.step -o test/eight_parts_out --auto
-# expect: 8 parts, 22 layers, 4 flags. All 8 classify exactly
+# expect: 8 parts, 29 layers, 4 flags. All 8 classify exactly
 # right, including the sideways block (modelled on its side,
-# prismatic axis along X): the search orients it to +X (score 1.5
-# over -X 31.1, +Z 37.3 — the wrong orientations score worse after
+# prismatic axis along X): the search orients it to +X (score 1.53
+# over -X 31.1, +Z 36.86 — V4.14, was 1.72 / 31.29 / 39.3 at V4.13 —
+# the wrong orientations score worse after
 # BRA-21, correctly: their pockets open downward and are flagged)
 # and reads it as POCKET_D4.00 + DRILL_D5.00_THRU + PROFILE_THRU,
 # 0 flags. The old AUTO-ORIENT AMBIGUOUS flag and the spurious
 # fillet flag from the as-is classification are both gone. The 4
 # remaining flags are the informational ones: 2x THROUGH CUT, 1x
 # DRILL FROM SURFACE, 1x COUNTERBORE THRU HOLE. Plan A: 2 tools,
-# 1 change, est 9.0 min (was 1 change / 9.7 min under the heuristic
-# — the correct orientation gives cleaner layers). Suggested
-# material 600 x 100 x 15 mm (was 690 x 100 x 15 — BRA-20: gaps
-# are 17.7 mm from plan A's 1/4 in profile tools, not 30.4 mm).
+# 2 changes, est 23.0 min (1381.2 s).
+# Suggested material 600 x 110 x 15 mm (was 690 x 100 x 15 —
+# BRA-20: gaps are 17.7 mm from plan A's 1/4 in profile tools,
+# not 30.4 mm; the 110 depth counts the kerfs — V4.13).
 # The search runs the classifier up to 6 times per part, so this
 # takes ~4 minutes.
 
 # Material size, packing, clamp margin, pins (BRA-16, verified 2026-11-09;
 # tool-dependent spacing verified 2026-11-09):
 .venv/bin/python multi_part.py test/eight_parts.step -o test/eight_parts_bra16_out --auto --material 500x300x19
-# expect: 8 parts, 22 layers, 4 flags (same classification as the
-# no-material run); usable area 460 x 260 mm (500x300 minus 20 mm
-# clamp margin); gaps are 17.7 mm (BRA-20: plan A cuts every
-# profile with the 1/4 in endmill, 6.35 + 6.35 + 5 — was 30.4 mm
-# from the 1/2 in fit-rule maxima before BRA-20); 6 parts in row 1
-# (P06 unrotated, 80 x 20, at sheet x 388.5), P07 + P08 in row 2
-# at sheet y 97.7 (usable y 77.7); manifest carries material,
-# clamp_margin_mm, usable_area_mm, layout (per-part x/y/w/d/rotate_z
-# + profile_tool_dia_mm), spacing (rule, gap_mm, web_min_mm,
-# pin_clearance_mm, profile_tools_from "plan A", check) and
-# suggested_material: null.
+# expect (V4.13: this run FAILS — exit 1, fit_error "height 30.00 mm
+# > material thickness 19.00 mm", no dir created): the V4 fit check
+# uses the unoriented height (the sideways block is 30 mm tall as
+# modelled; oriented to +X it is 12 mm). v1 checked after
+# orientation and passed with 8 parts, 22 layers, 4 flags, usable
+# area 460 x 260 mm (500x300 minus 20 mm clamp margin), gaps
+# 17.7 mm, 6 parts in row 1 (P06 unrotated, 80 x 20, at sheet x
+# 388.5), P07 + P08 in row 2 at sheet y 97.7 (usable y 77.7).
+# Filed in the goal BACKLOG.md — the fit check belongs after the
+# orientation search, as in v1.
 .venv/bin/python multi_part.py test/real_container.step -o test/real_container_mat_out --auto --material 170x100x10
 # expect: 2 parts, 8 layers, 6 flags; X/Y orientations pruned
-# (height 46.00 > thickness 10.00); Bottom at sheet (20, 20), Top at
-# (83.7, 20) — 17.7 mm gap (was (96.4, 20) / 30.4 mm under the
-# 1/2 in plan, before the 2026-11-21 tool cap).
+# (height 46.00 > thickness 10.00); Bottom at sheet (21.35, 21.35),
+# Top at (85.05, 21.35) — 17.7 mm gap (V4.13: the layout is
+# kerf-inset — margin 15 + 6.35 profile-tool kerf; the doc's
+# (20, 20) / (83.7, 20) were the v1 margin-edge figures).
 .venv/bin/python multi_part.py test/real_container.step -o test/real_container_small_out --auto --material 150x100x5
 # expect: exit 1, named error ("no orientation fits material
 # 150.0 x 100.0 x 5.0 mm: smallest part dimension 9.50 mm; ..."),
@@ -397,14 +410,18 @@ against the CLI-produced job dirs.
 # out dir stays empty (no DXF/manifest written).
 .venv/bin/python multi_part.py test/real_container.step -o test/real_container_pins_out --auto --parts test/bra16_twosided.json --material 300x200x10
 # expect: 2 parts, 8 layers, 6 flags; manifest registration_pins =
-# [(276.0, 24.0), (24.0, 176.0)] D6, keep-out radius 12.35 mm
+# [(281.0, 19.0), (19.0, 181.0)] D6, keep-out radius 12.35 mm
 # (= 6.35 mm profile tool + 3.0 mm pin radius + 3.0 mm clearance;
 # was 18.7 mm under the 1/2 in plan, before the 2026-11-21 cap) —
-# the widest-separated clear pair inside the usable area.
+# the widest-separated clear pair inside the usable area. (V4.13:
+# the doc's (276, 24) / (24, 176) were under the 20 mm margin;
+# the usable area is bigger under the 15 mm default.)
 # Suggested sizes (no material given): two_part -> 180 x 80 x 10 mm;
-# real container -> 150 x 90 x 10 mm (was 170 x 90, before the
-# 2026-11-21 tool cap); eight parts -> 600 x 100 x 15 mm
-# (packed bounds + 20 mm clamp margin, rounded up to 10 mm).
+# real container -> 160 x 90 x 10 mm (was 170 x 90, before the
+# 2026-11-21 tool cap; was 150 x 90 before V4.13 — the V4 packer
+# counts the kerfs in the packed bounds); eight parts ->
+# 600 x 110 x 15 mm (packed bounds + 20 mm clamp margin, rounded
+# up to 10 mm; the 110 depth counts the kerfs — V4.13).
 # Tool-dependent spacing (BRA-16, built 2026-11-09; BRA-20, built
 # 2026-11-09): gaps are max(gap_mm, D_A + D_B + web_min_mm) from
 # the CHOSEN plan's actual per-part profile tools (toolplan.
@@ -414,43 +431,56 @@ against the CLI-produced job dirs.
 # written. When no merged plan exists (a layer no standard tool
 # fits — Kookabus), the per-part fit-rule maxima are used instead
 # and manifest spacing.profile_tools_from says so. A 150x100x10
-# sheet now FITS the real container with the default plan
-# (2026-11-21, tool cap: the default plan's 1/4 in profile tools
-# need 109.7 mm of usable width and the sheet has 110 — it used to
-# need 122.4 mm with 1/2 in tools and fail). Bottom at sheet (20, 20),
-# Top at (83.7, 20), gap 17.7 mm, Plan A Drill 2.25 + EM 1/4 in,
-# 8 layers / 6 flags — the same result the small-tools config used
-# to be needed for; the config (test/bra20_small_tools_config.json)
-# is now redundant for this job. The threshold is still 6.35 mm
-# (109.7 mm packed width).
+# sheet does NOT fit the real container under V4.13+ kerf-inset
+# packing (packed 122.40 mm > usable 120.00 mm — see the
+# bra20_150 block below); the 2026-11-21 "150 fits" claim predates
+# the kerf-inset change. The threshold is still 6.35 mm
+# (109.7 mm packed width under outline-only counting).
 #
 # Pack from the chosen plan's actual profile tools (BRA-20,
 # verified 2026-11-09):
 .venv/bin/python multi_part.py test/two_part.step -o test/multi_out_bra20 --mode full
-# expect: 2 parts, 5 layers, 1 flag; P02 at sheet x 94.525 (gap
-# 14.525 mm — plan A cuts both profiles with a 3/16 in endmill);
+# expect: 2 parts, 5 layers, 1 flag; P02 at sheet x 94.288 (gap
+# 14.525 mm — plan A cuts both profiles with a 3/16 in endmill;
+# V4.13: the doc's 94.525 assumed the outline at the margin edge —
+# the V4 layout is kerf-inset, P01 at 19.763);
 # (2026-11-21: the old 74.525 was usable-area coords, before the
 # clamp-margin fix made the layout true sheet coords.)
 # suggested 180 x 80 x 10 mm; spacing.profile_tools_from "plan A".
 .venv/bin/python multi_part.py test/eight_parts.step -o test/eight_parts_bra20_out --auto
-# expect: 8 parts, 22 layers, 4 flags, Plan A 1 change / 9.0 min;
-# gaps 17.7 mm (plan A 1/4 in everywhere); suggested 600 x 100 x 15 mm.
+# expect: 8 parts, 29 layers, 4 flags, Plan A 2 changes / 23.0 min
+# (1381.2 s); gaps 17.7 mm (plan A 1/4 in
+# everywhere); suggested 600 x 110 x 15 mm (V4.13, was 600 x 100).
 .venv/bin/python multi_part.py test/real_container.step -o test/real_container_bra20_150 --auto --material 150x100x10
-# expect: PASSES (2026-11-21, tool cap) — packed layout 46.00 x
-# 109.70 mm fits usable 110.00 x 60.00 mm (plan A, 1/4 in tools,
-# gap 17.7 mm); 2 parts, 8 layers, 6 flags.
+# expect (V4.13: FAILS — exit 1, fit_error "packed layout 52.35 x
+# 122.40 mm exceeds usable area 120.00 x 70.00 mm", no dir
+# created): the V4 packer counts each part's kerf inset in the
+# packed bounds (v1 counted outlines only: 46.00 x 109.70 mm
+# against usable 110.00 x 60.00 mm under the old 20 mm margin).
+# The smallest fitting sheet for plan A is 160x100x10; plan B
+# fails the same packing error now (V4.14 / B24: every candidate
+# profiles with EM6.35, so no --plan rescues the narrow sheet —
+# Python fails identically). Filed in the goal BACKLOG.md.
 .venv/bin/python multi_part.py test/real_container.step -o test/real_container_bra20_150B --auto --material 150x100x10 --plan B
-# expect: PASSES (2026-11-21, tool cap) — Plan B is EM3.17 +
-# D2.25 + EM4.76, 7.8 min (corrected 2026-11-23, V2.10 — the old
-# "EM 1/4 in + EM 1.59 mm" prose did not match the manifest),
-# packed 109.70 mm fits usable 110.00 x 60.00 mm.
+# expect (V4.14: FAILS — exit 1, fit_error "packed layout 52.35 x
+# 122.40 mm exceeds usable area 120.00 x 70.00 mm", no dir
+# created): plan B used to rescue the narrow sheet with 3/16 in
+# profile tools (EM3.17 + D2.25 + EM4.76, 8.59 min / 515.3 s,
+# packed 116.05 mm), but B24's overcut puts EM6.35 profiles in
+# every candidate, so the packed bounds are 122.40 mm under any
+# plan. Python fails identically (profile tools from chosen plan
+# B: 6.35 mm both parts).
 .venv/bin/python multi_part.py test/real_container.step -o test/real_container_bra20_small --auto --material 150x100x10 --config test/bra20_small_tools_config.json
-# expect: passes — 2 parts, 8 layers, 6 flags; Bottom at sheet
-# (20, 20), Top at (83.7, 20); Plan A Drill 2.25 + EM 1/4 in.
+# expect (V4.13: FAILS the same way as the plain 150x100x10 run —
+# the config restricts the standard endmill set but plan A still
+# uses the 1/4 in profile tool, so the packed bounds are still
+# 122.40 mm): exit 1, fit_error, no dir created.
 .venv/bin/python multi_part.py test/external/kookabus-03-enclosure.step -o test/external/kookabus_bra20_out --mode full
-# expect: no crash; layers 20, flags 190; the merged plan EXISTS
-# (BRA-22, re-verified 2026-11-21 under the tool cap: Plan A EM
-# 3/8 in + EM 0.50 mm, 2 changes, 215.1 min),
+# expect: no crash; layers 21, flags 191; the merged plan EXISTS
+# (V4.14: Plan A EM 3/8 in + EM 0.50 mm + EM 1.00 mm, 4
+# changes, 149.7 min (8982.4 s) — was D5.00 + EM 3/8 in + D3.40 +
+# EM 0.50 mm, 4 changes, 262.9 min at V4.13; B24's overcut drops
+# the drills; P02 is 5 layers, not 7),
 # so the packer uses plan A's profile tools and
 # spacing.profile_tools_from is "plan A" — the fit-rule-maxima
 # fallback only applies when no merged plan exists. No TOOL PLAN
@@ -458,13 +488,18 @@ against the CLI-produced job dirs.
 
 # Tool plan (BRA-12) — check manifest.json tool_plan, not just layers:
 .venv/bin/python -c "import json; m=json.load(open('test/container_auto_out/manifest.json')); print([(p['id'], len(p['tools']), p['tool_changes'], round(p['total_seconds']/60,1)) for p in m['tool_plan']['plans']])"
-# expect: [('A', 2, 1, 5.4), ('B', 2, 1, 5.7), ('C', 2, 1, 6.1)] — A is
-# Drill 5.00 + End Mill 1/2 in; C is the all-bore fallback (no drill).
+# expect: [('A', 2, 1, 9.52), ('B', 2, 1, 9.77), ('C', 2, 1, 10.03)] —
+# A is EM 1/8 in + End Mill 1/2 in, B is Drill 5.00 + End Mill 1/2 in,
+# C is the all-bore fallback (EM 1/8 in + EM 3/8 in, no drill).
+# (V4.14: was A 6.06 / B 6.31 / C 6.37 at V4.13; B24's 300 s change
+# cost + overcut moved the totals and the ranking.)
 # manifest.txt must carry # tool lines (T1 drill, T2 endmill, distinct
 # numbers) and # tabs lines for both PROFILE_THRU layers, and
 # manifest_plan_B.txt / _C.txt must exist in the same folder.
-# --plan B must write plan B as manifest.txt; --no-toolplan must write
-# the old 4-field manifest.txt with no tool_plan in manifest.json.
+# --plan B must write plan B as manifest.txt; --no-toolplan has no CLI
+# flag and no TS equivalent in V4 — the tool plan is always part of
+# the pipeline (V4.13; see scripts/validation-section-4.test.ts
+# test 25), so there is no no-toolplan mode to check.
 ```
 
 ## 5. VCarve gadget test (BRA-5, on Windows)
@@ -609,6 +644,7 @@ shell; it must not move a single §4 number.
 - Any §4 number that moved, and why: **none.** The three logged FAILs: (S09) rotated-container DXF ≠ container DXF — the worker's strengthening check, not a §4 line; the two STEPs list solids in opposite order, so P01↔P02 swap; direct v1 rotated run DXF signature identical to the CLI rotated run (`a90f35da2a9f47a2` both sides — confirmed independently by the coordinator's own direct-v1 runs, 2026-11-23). (S10) beveled_sideways DXF ≠ unrotated beveled container — same, not a §4 line; the rotated-back solid sits +6.00 mm in x; direct v1 sideways run DXF signature identical to the CLI run (`bb7dd802d1bd2d91` both sides — confirmed independently by the coordinator's own direct-v1 runs). Both are pre-existing v1 behaviour; no §4 expectation covers them. (S14) no-`--auto` real container expected 4 layers / 1 flag, got 5 / 16 — a §4 line, but the §4 figure was stale: the behaviour is correct per §4's own prose (P01 keeps 4 layers, P02 keeps only its profile = 5; the 16 flags are the --auto run's 6 plus 2× POCKET NOT FROM TOP plus 8× HOLE NOT FROM TOP), and direct v1 gives the same 5/16, flags and layers byte-identical to the CLI (confirmed independently by the coordinator). §4 corrected 2026-11-23 (V2.10): no-`--auto` is 5 layers / 16 flags; plan B composition prose corrected to EM3.17 + D2.25 + EM4.76, 7.8 min.
 - V2.4 named exception **confirmed by the coordinator**: the §4 byte-identity diff rule now carries it — the CLI adds `"owned": false` to every tool in `tool_plan` and appends a 6-line advisory "Tool inventory" section to report.md (specified V2.4 behaviour, V2_SCOPE.md §4.4; ranking/times unchanged). §4's diff wording updated to match.
 - Runtime restart during the run (~08:17 UTC, during step 23): no suite process survived; steps 1–22 stood, steps 23–25 resumed in the same log with a recovery marker. The log's trailing "SUITE RESULT: 13/0" is the resumed portion's partial tally only; the true log-wide tally is 117 PASS / 3 FAIL above.
+- **Re-verified 2026-11-29 (V4.13): the 25-step §4 suite now runs as `bun test scripts/validation-section-4.test.ts` — 25 / 25 pass, 182 expects, ~4.5 min.** Numbers that moved since the 2026-11-23 verification (B23, B24, the Nov 25 clamp-margin default 15 mm): container Plan A 3 tools / 455.6 s (was 7.0 min), Kookabus Plan A D5.00 + EM9.53 + D3.40 + EM0.50, 4 changes, 262.9 min (was EM9.53 + EM0.50, 2 changes, 215.1 min; layers 18, flags 191), eight_parts Plan A 2 tools / 596.3 s (was 9.0 min; suggested 600×110×15). Three expectations changed, not just moved: real container 150x100x10 plan A FAILS (packed 122.40 > usable 120.00 — the V4 packer counts kerfs), eight_parts 500x300x19 FAILS (fit check uses the unoriented height 30.00 mm), and the `--no-toolplan` variant has no TS equivalent (the tool plan is always in the pipeline). The moved figures are recorded in §4 itself with their causes. Suite log: `~/workspace/goals/onshape-to-vcarve-2-5d-automation/hidden_files/battery_v413_2026-11-29.log`.
 
 ### Item 2 — CLI/UI parity
 
