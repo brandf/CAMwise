@@ -194,7 +194,7 @@ describe("readChunkIntervals (§11 round-trip)", () => {
 // top/bottom instead of 3 to the wall).
 
 describe("distanceTransformSq (exact EDT)", () => {
-  test("rectangle mask: 1 at both edges, 25 at the centre, 2 on a diagonal", () => {
+  test("rectangle mask: 1 at both edges, 25 at the centre", () => {
     const mask = rectMask(20, 20, 5, 5, 15, 15);
     const d2 = distanceTransformSq(mask, 20, 20, 0, 19, 0, 19);
     const at = (i: number, j: number) => d2[j * 20 + i]!;
@@ -210,13 +210,19 @@ describe("distanceTransformSq (exact EDT)", () => {
     // Near the corner: 2 columns to the unmasked column at
     // i=4 / j=4 (the mask's edge columns are masked themselves).
     expect(at(6, 6)).toBe(4);
-    // A single masked column: the diagonal neighbour is 2.
+    // A single masked column: the seed itself is 1 from the
+    // nearest unmasked column, and every unmasked cell is 0 — it
+    // is its own nearest unmasked column. (The transform
+    // measures distance to the nearest UNMASKED cell, not to the
+    // seed: the earlier `toBe(2)` / `toBe(4)` here read
+    // seed-to-neighbour distances, which this function never
+    // computes — parent fix-up, Dec 5, 2026.)
     const single = new Uint8Array(20 * 20);
     single[10 * 20 + 10] = 1;
     const d2s = distanceTransformSq(single, 20, 20, 0, 19, 0, 19);
-    expect(d2s[11 * 20 + 11]!).toBe(2);
-    expect(d2s[10 * 20 + 12]!).toBe(4);
-    expect(d2s[10 * 20 + 10]!).toBe(0);
+    expect(d2s[10 * 20 + 10]!).toBe(1);
+    expect(d2s[11 * 20 + 11]!).toBe(0);
+    expect(d2s[10 * 20 + 12]!).toBe(0);
   });
 });
 
