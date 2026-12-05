@@ -2568,7 +2568,7 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
     const tools = new Map(plan.tools.map((t) => [t.id, t]));
     const layerByName = new Map(layers.map((l) => [l.layer, l]));
     const partByName = new Map(parts.map((p) => [p.name, p]));
-    const cutOrder = (job.cut_order as string[] | undefined) ?? ["drill", "pocket", "profile"];
+    const cutOrder = (job.cut_order as string[] | undefined) ?? ["drill", "pocket", "vcarve", "profile"];
     const clearanceZ = stockTop + 5.0;
     // The job's root DXF: prefer the file named after the job dir.
     const rootFiles = readdirSync(jobDir).filter((f: string) => f.toLowerCase().endsWith(".dxf"));
@@ -2637,6 +2637,7 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
       else if (pl.operation === "pocket") made = buildPocket(jl, pl, tool, part, clearanceZ, loops);
       else if (pl.operation === "facing") made = buildFacing(jl, pl, tool, part, clearanceZ, stockTop, loops);
       else if (pl.operation === "profile") made = buildProfile(jl, pl, tool, part, clearanceZ, loops);
+      else if (pl.operation === "vcarve") made = buildVCarve(jl, pl, tool, part, clearanceZ, loops);
       else fail("operation_unknown", `plan layer ${pl.layer} has unknown operation ${pl.operation}`);
       let moves = 0;
       for (const e of made) {

@@ -278,6 +278,34 @@ export function makeEndmill(diaMm: number, st: ToolplanSettings): PlanTool {
   };
 }
 
+/** A V-bit plan tool, from the layer's est (V4.16 slice B). The id
+ * carries the angle and the diameter — VB90-6.35 — mirroring
+ * EM6.35; no VB* convention existed in the repo before this.
+ * Feeds mirror makeEndmill (settings feed or min(30, max(8,
+ * 5*dia)); plunge feed/3; spindle from settings). The stepover
+ * is the conventional 40% for the record — the generator's
+ * flat-clearing step is ridge-derived (vcarveFlatRidgeStepMm),
+ * not the plan stepover. */
+export function makeVBitPlanTool(angleDeg: number, diaMm: number, st: ToolplanSettings): PlanTool {
+  let feed = st.feed_mm_s;
+  if (feed === null) feed = Math.min(30.0, Math.max(8.0, 5.0 * diaMm));
+  let plunge = st.plunge_mm_s;
+  if (plunge === null) plunge = feed / 3.0;
+  return {
+    id: `VB${angleDeg}-${pyFormatFixed(diaMm, 2)}`,
+    kind: "v-bit",
+    dia_mm: pyRound(diaMm, 4),
+    angle_deg: angleDeg,
+    name: `V-Bit ${angleDeg}° ${pyFormatFixed(diaMm, 2)} mm`,
+    feed_mm_s: pyRound(feed, 2),
+    plunge_mm_s: pyRound(plunge, 2),
+    spindle_rpm: Math.trunc(st.spindle_rpm),
+    stepdown_mm: pyRound(Math.min(st.stepdown_mm, 0.5 * diaMm), 3),
+    stepover_mm: pyRound((diaMm * st.stepover_pct) / 100.0, 3),
+    tool_number: 0,
+  };
+}
+
 export function makeDrill(diaMm: number, st: ToolplanSettings): PlanTool {
   let plunge = st.plunge_mm_s;
   if (plunge === null) plunge = Math.min(10.0, Math.max(4.0, 1.5 * diaMm));
@@ -943,8 +971,12 @@ function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings):
 // Cut order (BRA-14, BRA-15)
 // ---------------------------------------------------------------------
 
-/** Operation rank for cut order (toolplan.py OP_RANK). */
-const OP_RANK: Record<string, number> = { facing: 0, drill: 0, pocket: 1, profile: 2 };
+/** Operation rank for cut order (toolplan.py OP_RANK). V-carve
+ * (V4.16) sits after pocket and before profile: the engraving
+ * runs on the part top once the pockets establish it, and the
+ * profile-last invariant still holds (profiles sort last by
+ * the first sort key regardless). */
+const OP_RANK: Record<string, number> = { facing: 0, drill: 0, pocket: 1, vcarve: 1.5, profile: 2 };
 
 /** One assigned entry inside plan_tools: a layer + its tool
  * + the priced kind. _L is the source layer (tabs and the
@@ -954,7 +986,7 @@ export interface AssignedEntry {
   operation: LayerOperation;
   tool: PlanTool;
   tool_id: string;
-  kind: "endmill" | "drill" | "bore" | "rough" | "finish";
+  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit";
   note: string;
   seconds: number;
   allowance_mm: number;
@@ -1566,6 +1598,31 @@ export function fixFacingLayers(
  * job (V3.14): the estimators need each part's top to get the
  * clearance air gap right. Single-part callers omit it and
  * the gap defaults to 5 mm, which is exact there. */
+/** V-carve cutting-time estimate (V4.16 slice B). The centerline
+ * length is unknowable from the classifier stats, so the outline
+ * perimeter stands in for it (conservative — the centerline is
+ * shorter than the perimeter) at the V-bit's feed, plus flat
+ * clearing when the layer is wide (min_width >= bit diameter):
+ * the flat area, roughly the outline area, swept on the
+ * ridge-bounded step (the same rule as vcarveFlatRidgeStepMm in
+ * lib/execution/toolpaths.ts — the estimator mirrors the
+ * generator here, as estPocket mirrors buildPocket). The
+ * estimate only ranks plans that all contain the same vcarve
+ * layer (a constant offset); the fixture's sim-verify is the
+ * real proof. Only called from the vcarve branch, with the
+ * pre-check's angle already validated. */
+function estVCarve(L: PlanInputLayer, tool: PlanTool): number {
+  const feed = tool.feed_mm_s > 0 ? tool.feed_mm_s : 10;
+  const perim = L.est.perimeter_mm ?? 0;
+  let seconds = perim / feed;
+  if ((L.est.min_width_mm ?? 0) >= tool.dia_mm) {
+    const angle = L.est.vbit_angle_deg!;
+    const step = 2 * 0.05 * Math.tan(((angle / 2) * Math.PI) / 180);
+    seconds += (L.est.area_mm2 ?? 0) / (step * feed);
+  }
+  return seconds;
+}
+
 export function planTools(
   layers: PlanInputLayer[],
   settings: ToolplanSettings,
@@ -1587,6 +1644,19 @@ export function planTools(
   st._layer_op = Object.fromEntries(layers.map((L) => [L.layer, L.operation]));
   if (layers.length === 0) {
     return { plans: [], error: "no layers to plan" };
+  }
+  // V-carve layers (V4.16 slice B): the bit is part of the design —
+  // the layer's est carries its angle and diameter (the drill
+  // precedent: hole_dia_mm -> drill tool). A vcarve layer naming
+  // neither is unplannable: refuse with a named reason, never a
+  // guessed 90° (the generator throws the same way).
+  for (const L of layers) {
+    if (L.operation !== "vcarve") continue;
+    const angle = L.est.vbit_angle_deg;
+    const dia = L.est.vbit_dia_mm;
+    if (typeof angle !== "number" || !(angle > 0) || angle >= 180 || typeof dia !== "number" || !(dia > 0)) {
+      return { plans: [], error: `vcarve layer ${L.layer} names no usable V-bit (est.vbit_angle_deg / est.vbit_dia_mm) — the bit angle and diameter are part of the engraving design` };
+    }
   }
 
   const emSizes = standardEndmillSizesMm(st);
@@ -1756,6 +1826,19 @@ export function planTools(
                 : "largest endmill that fits";
             assigned.push(entry(tool, "endmill", note, estProfile(L, tool, st), overcut));
           }
+        } else if (op === "vcarve") {
+          // The bit comes from the layer's est (see the pre-check
+          // above) — the angle is a property of the design, not a
+          // planner choice, so there is no tool-set search here:
+          // every plan candidate carries the same V-bit for the
+          // layer, and its cost is a constant across candidates.
+          const tool = makeVBitPlanTool(e.vbit_angle_deg!, e.vbit_dia_mm!, st);
+          assigned.push(entry(
+            tool,
+            "v-bit",
+            `V-bit ${e.vbit_angle_deg}° dia ${pyFormatFixed(e.vbit_dia_mm!, 2)} mm`,
+            estVCarve(L, tool),
+          ));
         } else {
           ok = false;
           break;

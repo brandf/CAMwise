@@ -151,8 +151,10 @@ export interface PartInfo {
 /** What a layer cuts. "finish" is a finish pass on a pocket
  * (toolplan finish_pockets); "bore" is a helical bore; "facing"
  * is the B16 facing pocket over a part's outer outline, from
- * the stock top down to the part top. */
-export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing";
+ * the stock top down to the part top; "vcarve" is a V-bit
+ * engraving pass (V4.16) — the bit sinks until its flutes touch
+ * both sides of the outline. */
+export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve";
 
 /** The classifier's per-layer estimate. The shape depends on
  * the operation (read off the real job): a drill layer carries
@@ -174,6 +176,14 @@ export interface LayerEstimate {
   loop_count?: number;
   notches?: PocketNotch[];
   shrink?: number;
+  /** V-carve layer only (V4.16): the V-bit's included angle and
+   * diameter, in degrees and mm. The classifier does not emit
+   * vcarve layers (no detection rule yet); a hand-built job
+   * carries them, as the fixture slice does. The bit is part of
+   * the design — the planner takes it from here (the drill
+   * precedent: hole_dia_mm -> drill tool), never a default. */
+  vbit_angle_deg?: number;
+  vbit_dia_mm?: number;
 }
 
 /** One layer in a job: a named cut on one part at one Z band.
@@ -252,11 +262,12 @@ export interface PlanLayerTabs {
  * "drill" for drilled holes, "bore" for holes bored with an
  * endmill, "rough" / "finish" for the two passes of a finish
  * variant (the finish layer re-runs the profile with the
- * smallest smaller endmill and a wall allowance). */
+ * smallest smaller endmill and a wall allowance), "v-bit" for
+ * a V-carve engraving pass (V4.16). */
 export interface PlanLayer {
   layer: string;
   operation: LayerOperation;
-  kind: "endmill" | "drill" | "bore" | "rough" | "finish";
+  kind: "endmill" | "drill" | "bore" | "rough" | "finish" | "v-bit";
   tool_id: string;
   seconds: number;
   allowance_mm: number;
@@ -270,11 +281,14 @@ export interface PlanLayer {
 
 /** One tool in a plan's complement. `peck` is drill-only
  * (true when the drill pecks — the peck depth is the drill's
- * own diameter, see the estimator). */
+ * own diameter, see the estimator). `angle_deg` is V-bit-only
+ * (V4.16): the included angle, carried so the generator's
+ * JobTool has it — the planner never guesses it. */
 export interface PlanTool {
   id: string;
-  kind: "endmill" | "drill";
+  kind: "endmill" | "drill" | "v-bit";
   dia_mm: number;
+  angle_deg?: number | null;
   name: string;
   feed_mm_s: number;
   plunge_mm_s: number;
