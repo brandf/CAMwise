@@ -10,6 +10,7 @@ import { describe, test, expect } from "bun:test";
 import {
   fixFacingLayers,
   formatToolPlanReport,
+  makeVBitPlanTool,
   manifestTxt,
   orderEntries,
   planTools,
@@ -511,5 +512,74 @@ describe("B24 narrowest gap (pocketNarrowestGap)", () => {
     const gap = pocketNarrowestGap(segs, p);
     expect(gap).not.toBeNull();
     expect(Math.abs(gap! - 2.0)).toBeLessThan(1e-9);
+  });
+});
+
+// V4.16 slice B: the planner wires V-carve layers — a plan layer
+// with operation "vcarve" takes its V-bit from the layer's est
+// (angle + diameter), and orders after pocket, before profile.
+// The generator dispatch (toolpathsEnvelope's vcarve arm) has no
+// unit test here — it needs a full job dir, so the fixture slice
+// exercises it end-to-end instead.
+describe("planTools wires vcarve layers (V4.16 slice B)", () => {
+  const vcarveLayer = (extra?: Partial<FacingFixupLayer>) =>
+    layer("P01_P01__VCARVE_D6", "vcarve", "P01_P01", 6, {
+      area_mm2: 1200,
+      min_width_mm: 20,
+      depth_mm: 6,
+      perimeter_mm: 200,
+      bbox_mm: [0, 0, 40, 60],
+      loop_count: 1,
+      vbit_angle_deg: 90,
+      vbit_dia_mm: 12,
+    }, extra);
+
+  test("makeVBitPlanTool names the bit VB{angle}-{dia}", () => {
+    const tool = makeVBitPlanTool(90, 6.35, SETTINGS);
+    expect(tool.id).toBe("VB90-6.35");
+    expect(tool.kind).toBe("v-bit");
+    expect(tool.dia_mm).toBe(6.35);
+    expect(tool.angle_deg).toBe(90);
+  });
+
+  test("a vcarve layer plans with its V-bit and a positive estimate", () => {
+    const { plans, error } = planTools([vcarveLayer()], SETTINGS, { P01_P01: 46 }, { P01_P01: 12 });
+    expect(error).toBeNull();
+    expect(plans.length).toBeGreaterThan(0);
+    const a = plans[0]!;
+    expect(a.layers.length).toBe(1);
+    expect(a.layers[0]!.operation).toBe("vcarve");
+    expect(a.layers[0]!.kind).toBe("v-bit");
+    expect(a.layers[0]!.tool_id).toBe("VB90-12.00");
+    expect(a.tools.map((t) => t.id)).toEqual(["VB90-12.00"]);
+    // Wide layer (min_width 20 >= dia 12): the estimate prices the
+    // flat clearing too — perimeter/feed (200/30) plus flat area
+    // over the ridge step (1200/(0.1*30)) = 406.7 s.
+    expect(a.layers[0]!.seconds).toBeCloseTo(406.7, 0);
+  });
+
+  test("a vcarve layer without a bit refuses the plan with a named reason", () => {
+    const noAngle = vcarveLayer();
+    delete (noAngle.est as Record<string, unknown>).vbit_angle_deg;
+    const { plans, error } = planTools([noAngle], SETTINGS, { P01_P01: 46 }, { P01_P01: 12 });
+    expect(plans).toEqual([]);
+    expect(error).toContain("P01_P01__VCARVE_D6");
+    expect(error).toContain("vbit_angle_deg");
+  });
+
+  test("vcarve orders after pocket, before profile", () => {
+    const layers = [
+      layer("P01_P01__PROFILE_THRU", "profile", "P01_P01", 12, {
+        area_mm2: 1587, min_width_mm: 46, depth_mm: 12, perimeter_mm: 144.513, bbox_mm: [0, 0, 46, 46], loop_count: 1,
+      }),
+      vcarveLayer(),
+      layer("P01_P01__POCKET_D1.50", "pocket", "P01_P01", 1.5, {
+        area_mm2: 800, min_width_mm: 20, depth_mm: 1.5, perimeter_mm: 120, bbox_mm: [0, 0, 40, 40], loop_count: 1,
+      }),
+    ];
+    const { plans, error } = planTools(layers, SETTINGS, { P01_P01: 46 }, { P01_P01: 12 });
+    expect(error).toBeNull();
+    expect(plans.length).toBeGreaterThan(0);
+    expect(plans[0]!.layers.map((l) => l.operation)).toEqual(["pocket", "vcarve", "profile"]);
   });
 });
