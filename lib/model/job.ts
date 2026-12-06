@@ -251,6 +251,13 @@ export interface LayerEstimate {
    * it. The first vertex's angle is the LAST entry (angles[i]
    * is the vertex after segment i). */
   corner_angles_deg?: number[];
+  /** Largest inscribed circle radius (mm) of the pocket outline —
+   * the ring-forming width (V4.24 inradius slice, V3's
+   * `inradius_mm`): the generator's ring at wall offset `d`
+   * exists iff inradius > d. Type-only in M1; the classifier
+   * emits it in M2 (triangle analytic, else a 0.1 mm grid under
+   * V3's small-non-rectangular gate), folded by min on merge. */
+  inradius_mm?: number;
   /** V-carve layer only (V4.16): the V-bit's included angle and
    * diameter, in degrees and mm. The classifier does not emit
    * vcarve layers (no detection rule yet); a hand-built job

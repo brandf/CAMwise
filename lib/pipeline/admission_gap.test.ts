@@ -160,4 +160,53 @@ describe("admission gap (V4.24 slice 9)", () => {
     // Without it the same pocket fits nothing: price 0.
     expect(estPocket(tightSquareLayer(), tool, st, null, 0, 0)).toBe(0);
   });
+
+  // A long thin trapezoid (0,0)-(20,0)-(19,0.9)-(0,1) — V4.24
+  // inradius slice, M1. Non-rectangular (area 18.5 < 0.99 x bbox
+  // 20), no parallel pair, so min_width is the bbox min (1.0) and
+  // the planner's width rules admit EM1.59. Measured first-hand:
+  // perim 41.346, shrink 9.984, grid inradius 0.450 (true ~0.499 —
+  // the grid underestimates by 0.049, inside the 0.071 bound);
+  // the perim test reads 41.346 - 9.984*0.794 = 33.42 > 0, so the
+  // slice-9 guard does NOT fire and the base prices 114.75 s
+  // (with this file's three-part tops — the clearance gap is
+  // 83.2 mm, P03_P03's top is 100; a single-part st gives 22.19 s
+  // at gap 5.0 — either way > 0 while the generator cuts nothing).
+  // The generator emits no ring: offsetLoop(d=-0.794) is null
+  // (and d=-0.5 is null; the ring first forms at d=-0.45).
+  // The inradius test (0.450 + 0.071 <= 0.794) must zero it.
+  function trapLayer(): PlanInputLayer {
+    return {
+      layer: "TRAP_SKINNY",
+      part: "P01_P01",
+      operation: "pocket",
+      start_depth: 0,
+      cut_depth: 1.6,
+      est: {
+        area_mm2: 18.5,
+        perimeter_mm: 41.346,
+        min_width_mm: 1.0,
+        depth_mm: 1.6,
+        corner_angles_deg: [90, 42, 138, 90],
+        corner_radius_mm: 0,
+        bbox_mm: [0, 0, 20, 1],
+        shrink: 9.984,
+        loop_count: 1,
+        notches: [],
+        inradius_mm: 0.45,
+      },
+    };
+  }
+
+  test("skinny trapezoid prices zero: inradius 0.45 <= wall offset 0.794, no ring forms", () => {
+    const st = settingsWithTops({ P01_P01: 21.8, P02_P02: 11.9, P03_P03: 100 });
+    expect(estPocket(trapLayer(), makeEndmill(1.5875, st), st)).toBe(0);
+  });
+
+  test("control: the same trapezoid with EM0.50 keeps its price (ring forms at wall offset 0.25)", () => {
+    const st = settingsWithTops({ P01_P01: 21.8, P02_P02: 11.9, P03_P03: 100 });
+    // inradius 0.45 + tolerance 0.071 = 0.521 > 0.25: the guard
+    // must not fire — offsetLoop(d=-0.25) is non-null.
+    expect(estPocket(trapLayer(), makeEndmill(0.5, st), st)).toBeGreaterThan(0);
+  });
 });
