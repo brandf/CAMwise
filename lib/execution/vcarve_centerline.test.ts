@@ -15,7 +15,7 @@ import { readFileSync } from "node:fs";
 import { parseDxf, entitiesToSegs, repairArcsInLayer, assemble } from "../geometry/index.ts";
 import type { Loop } from "../geometry/index.ts";
 import { distToLoopExact } from "../geometry/offset.ts";
-import { vcarveCenterline, vcarveCenterlineStats, vcarveRidgeFeet, type VCarveCenterPoint } from "./toolpaths.ts";
+import { vcarveCenterline, vcarveCenterlineStats, vcarveRidgeFeet, buildVCarve, type VCarveCenterPoint } from "./toolpaths.ts";
 
 const dxfText = readFileSync("test/fixtures/vcarve-job/vcarve-job.dxf", "utf8");
 
@@ -122,5 +122,85 @@ describe("vcarveCenterlineStats (V4.16 F6)", () => {
     expect(first).toBeCloseTo(19.848, 2);
     expect(last).toBeCloseTo(10.16, 2);
     expect(across).toBeCloseTo(173.434, 2);
+  });
+});
+
+/** Isosceles triangle with the apex at (ax, ay), apex half-angle
+ * halfDeg, and inradius rin: h = rin·(1+sin α)/sin α, half-width
+ * h·tan α. Small triangles throw off single-point centerline chains
+ * — isolated base-vertex bisector stubs the greedy walk cannot
+ * connect to the main chain (probe ~/workspace/v424f13-probe/
+ * search1.ts; diamonds/circles/rects never yield one). */
+function triLoop(ax: number, ay: number, halfDeg: number, rin: number): Loop {
+  const al = (halfDeg * Math.PI) / 180;
+  const h = (rin * (1 + Math.sin(al))) / Math.sin(al);
+  const hw = h * Math.tan(al);
+  return {
+    layer: "L",
+    closed: true,
+    segs: [
+      { kind: "line", p1: { x: ax, y: ay }, p2: { x: ax - hw, y: ay + h } },
+      { kind: "line", p1: { x: ax - hw, y: ay + h }, p2: { x: ax + hw, y: ay + h } },
+      { kind: "line", p1: { x: ax + hw, y: ay + h }, p2: { x: ax, y: ay } },
+    ],
+  };
+}
+
+describe("single-point chains (V4.16 F13)", () => {
+  test("narrow triangle: the single-point chain sits on the true ridge", () => {
+    // Half-angle 21°, inradius 0.46, apex (10,10): chains [2,1].
+    // The 2-point chain is already refined (≤ 0.01 mm); the single
+    // point is the worst off-ridge point in the loop on the base
+    // tree — 0.030 mm, 3× over the F6 bar — because
+    // refineVCarveChains returns length-1 chains unchanged.
+    // M1: RED — base tree 0.030 mm (probe measure3.ts).
+    const loop = triLoop(10, 10, 21, 0.46);
+    const { chains } = vcarveCenterline(loop, 0.125);
+    expect(chains.map((c) => c.length)).toEqual([2, 1]);
+    expect(maxOffRidge(chains, loop)).toBeLessThanOrEqual(0.01);
+  });
+
+  test("narrow triangle: the stats mirror the generator's runs", () => {
+    // Base-tree values (probe measure3.ts): 2 runs — a 12-point run
+    // (after end extension) plus the 1-point dot, which contributes
+    // one plunge + one up-rapid and zero feed. M2 re-pins
+    // firstDepth/lastDepth/across: the refined dot is 0.0241 mm
+    // deeper and moves 0.030 mm (the F6 re-pin pattern).
+    const loop = triLoop(10, 10, 21, 0.46);
+    const s = vcarveCenterlineStats(loop, 6, 90);
+    expect(s.runs).toBe(2);
+    expect(s.feedMm).toBeCloseTo(1.296, 2);
+    expect(s.firstDepthMm).toBeCloseTo(0.4466, 2);
+    expect(s.lastDepthMm).toBeCloseTo(0.4514, 2);
+    expect(s.acrossMm).toBeCloseTo(0.6904, 2);
+  });
+
+  test("all-single triangle: the generator emits one dot entry per chain", () => {
+    // Half-angle 40°, inradius 0.43, apex (10,10): chains [1,1] —
+    // the entire centerline is two single-point chains. The
+    // generator must still emit them (one plunge dot each), never
+    // skip or refuse them.
+    const loop = triLoop(10, 10, 40, 0.43);
+    const { chains } = vcarveCenterline(loop, 0.125);
+    expect(chains.map((c) => c.length)).toEqual([1, 1]);
+    const layer = { layer: "VCARVE", operation: "vcarve", part: "P1", start_depth: 0, cut_depth: 12 } as never;
+    const plan = { operation: "vcarve", kind: "finish", layer: "VCARVE", tool_id: "T1", allowance_mm: 0, tabs: null } as never;
+    const part = { name: "P1", z_top: 12, top_z: 12 } as never;
+    const tool = { id: "T1", kind: "v-bit", dia_mm: 12, feed_mm_s: 10, plunge_mm_s: 5, spindle_rpm: 12000, stepdown_mm: 1, stepover_mm: 1, angle_deg: 90 } as never;
+    const entries = buildVCarve(layer, plan, tool, part, 17, [loop]);
+    expect(entries.length).toBe(2);
+    for (const e of entries) {
+      expect(e.moves.length).toBe(3);
+      expect(e.moves[0]!.t).toBe("rapid");
+      expect(e.moves[0]!.z).toBe(17);
+      expect(e.moves[1]!.t).toBe("feed");
+      // Tip Z = surface 12 − depth; depths 0.349 / 0.327 mm.
+      expect(e.moves[1]!.z).toBeGreaterThan(11.6);
+      expect(e.moves[1]!.z).toBeLessThan(11.7);
+      expect(e.moves[2]!.t).toBe("rapid");
+      expect(e.moves[2]!.z).toBe(17);
+      expect(e.skipped).toEqual([]);
+      expect(e.notes.join(" ")).toContain("1 centerline points");
+    }
   });
 });

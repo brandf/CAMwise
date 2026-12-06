@@ -113,4 +113,40 @@ describe("vcarve centerline pricing (V4.16 F6)", () => {
     // F7 behaviour unchanged: perim 7.85 + flat 376.13 = 383.98.
     expect(estVCarve(layer, tool, st)).toBeCloseTo(383.98, 1);
   });
+
+  test("single-point triangle: centerline-alone pricing (V4.16 F13)", () => {
+    // The [2,1] triangle's stats as vcarveCenterlineStats measures
+    // them on the base tree (probe measure3.ts): 2 runs, feed
+    // 1.296 mm, first depths 0.4466 mm, last depths 0.4514 mm,
+    // across 0.6904 mm. The 1-point dot contributes one plunge +
+    // one up-rapid and zero feed. Centerline term: 1.296/30 = 0.043
+    // + (2·5 + 0.4466)/10 = 1.045 + (2·5 + 0.4514)/50 = 0.209 +
+    // 0.6904/50 = 0.014 → 1.31 s. No flat stats, no perim term
+    // (min_width 0.7 < dia 12, so the flat fallback does not apply).
+    const st = settingsWithTops({ P01_P01: 12 });
+    const tool = makeVBitPlanTool(90, 12, st);
+    const layer: PlanInputLayer = {
+      layer: "P01_P01__VCARVE_D6",
+      part: "P01_P01",
+      operation: "vcarve",
+      start_depth: 0,
+      cut_depth: 6,
+      est: {
+        area_mm2: 0.6,
+        bbox_mm: [9, 10, 11, 12],
+        loop_count: 1,
+        min_width_mm: 0.7,
+        depth_mm: 6,
+        perimeter_mm: 3.5,
+        vbit_angle_deg: 90,
+        vbit_dia_mm: 12,
+        centerline_feed_mm: 1.296,
+        centerline_runs: 2,
+        centerline_first_depth_mm: 0.4466,
+        centerline_last_depth_mm: 0.4514,
+        centerline_across_mm: 0.6904,
+      },
+    };
+    expect(estVCarve(layer, tool, st)).toBeCloseTo(1.31, 2);
+  });
 });
