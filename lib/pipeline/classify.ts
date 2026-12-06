@@ -2540,12 +2540,27 @@ async function classifySolid(
   for (const tc of throughCuts) {
     const name = "THROUGH_CUT";
     const tbb = segsBbox(tc.segs);
+    const tcEst: LayerEstimate = {
+      perimeter_mm: pyRound(segsPerimeter(tc.segs), 3),
+      min_width_mm: pyRound(Math.min(tbb[2] - tbb[0], tbb[3] - tbb[1]), 3),
+      depth_mm: pyRound(thickness, 3),
+    };
+    // Narrowest passage of the outline (V4.24 slice 11): the same
+    // B24 fold the pocket path applies (see the pocket block above)
+    // -- a tab narrower than the bbox width makes the bbox min width
+    // a lie, and the planner assigns a tool that cannot enter the tab
+    // (kookabus P02: bbox says 1.438 mm, the tightest neck is 0.361
+    // mm, the EM1.59 the bbox picks skips all four loops). V3 does
+    // not fold the gap for through-cuts -- its planner picks the tool
+    // per loop from the est "loops" array, and V4's through-cut est
+    // carries no per-loop widths, so the single tool per layer must
+    // be sized from the true narrowest width.
+    const tcGap = pocketNarrowestGap(tc.segs, tc.poly);
+    if (tcGap !== null) {
+      tcEst.min_width_mm = pyRound(Math.min(tcEst.min_width_mm ?? 0, tcGap), 3);
+    }
     addLayer(name, "profile", 0.0, thickness, tc.segs, {
-      est: {
-        perimeter_mm: pyRound(segsPerimeter(tc.segs), 3),
-        min_width_mm: pyRound(Math.min(tbb[2] - tbb[0], tbb[3] - tbb[1]), 3),
-        depth_mm: pyRound(thickness, 3),
-      },
+      est: tcEst,
     });
     flags.push(
       "THROUGH CUT (slot / through opening with no pocket floor) emitted as THROUGH_CUT — verify it is not a pocket opening",

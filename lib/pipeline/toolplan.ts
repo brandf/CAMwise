@@ -1484,7 +1484,7 @@ export function estPocket(
  * on outer profiles (through-cuts ramp along the slot itself,
  * so no extra length there), and the tabbed bottom traversal
  * when the layer takes tabs. */
-function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings): number {
+function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings, overcut = 0.0): number {
   const e = layer.est;
   const perim = e.perimeter_mm ?? 0;
   const depth = e.depth_mm ?? layer.cut_depth;
@@ -1497,13 +1497,25 @@ function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings)
   const useTabs = tabs !== null && tabs.thickness_mm < depth;
   const tabThick = useTabs ? tabs!.thickness_mm : 0.0;
   const levels = useTabs ? passes(depth - tabThick, stepdown) : passes(depth, stepdown);
-  // the contour the generator cuts is the loop offset outward
-  // by the tool radius (outer profiles only — through-cuts are
-  // centred), and an outward offset grows a closed loop's
-  // perimeter by 2*pi*toolR (Steiner) whatever its shape
+  // The contour the generator cuts is the loop offset by the tool
+  // radius: outward for an outer profile (+2*pi*toolR, Steiner),
+  // inward for a through-cut (-2*pi*wallOff per loop, where wallOff
+  // is the generator's inward offset -- toolR - overcut - the 0.01
+  // mm centreline nudge when an overcut applies, exactly as
+  // buildProfile computes it). The old through-cut term priced the
+  // centreline (contourPerim = perim) -- the "centred" claim -- but
+  // the generator never centres a too-wide tool (F10): it offsets
+  // inward by the full tool radius for a fitting tool and by wallOff
+  // for an overcut one, so the centreline over-priced the cut by
+  // 2*pi*wallOff per loop per level (machined THROUGH_CUT: +3.99 s
+  // on the contour+tab feed alone; kookabus P02: the phantom
+  // closing chords in perim added another 44.54 s -- see the
+  // segsPerimeter poly fix).
+  const toolR = tool.dia_mm / 2.0;
+  const wallOff = toolR - overcut - (overcut > 0 ? 0.01 : 0);
   const contourPerim = isThroughCut(layer)
-    ? perim
-    : perim + 2 * Math.PI * (tool.dia_mm / 2.0);
+    ? perim - 2 * Math.PI * wallOff * contours
+    : perim + 2 * Math.PI * toolR;
   // one contour traversal per level per loop (the old term, kept)
   let total = (contourPerim * levels) / feed;
   // entry plunges: level 0 feeds to zTop + 0.5, later levels to
@@ -2662,9 +2674,12 @@ export function planTools(
             assigned.push(entry(tool, "endmill", "largest endmill that fits", estProfile(L, tool, st)));
           } else {
             // Through-cut slot: the tool may be overcut like a
-            // pocket (B24) — the generator centres the tool on
-            // the slot, so a too-wide tool overcuts both walls
-            // symmetrically by construction.
+            // pocket (B24) — the generator runs the tool down the
+            // slot at the overcut-adjusted inward offset (wallOff =
+            // toolR - overcut - 0.01, buildProfile), so a too-wide
+            // tool overcuts both walls symmetrically by construction
+            // -- and the estimator prices that offset contour
+            // (estProfile's overcut argument), not the centreline.
             const mw = e.min_width_mm ?? 0;
             const [tool, overcut] = pickPocketTool(emSet, emTools, mw, cap, st, capBlocked, L.layer, pcap, profileCapBlocked);
             if (tool === null || overcut === null) {
@@ -2675,7 +2690,7 @@ export function planTools(
               overcut > 0
                 ? `overcuts walls by ${pyFormatFixed(overcut, 2)} mm/side (slot ${pyFormatFixed(mw, 2)} mm wide, ${tool.name}) — avoids a tool change`
                 : "largest endmill that fits";
-            assigned.push(entry(tool, "endmill", note, estProfile(L, tool, st), overcut));
+            assigned.push(entry(tool, "endmill", note, estProfile(L, tool, st, pyRound(overcut, 3)), overcut));
           }
         } else if (op === "vcarve") {
           // The bit comes from the layer's est (see the pre-check

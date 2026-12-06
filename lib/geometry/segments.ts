@@ -270,12 +270,22 @@ export function segsPerimeter(segs: ClassSeg[]): number {
       if (sweep === 0) sweep = 360;
       total += s.r * (sweep * Math.PI) / 180;
     } else {
+      // A 'poly' is ONE discretised edge: an open chain from the
+      // edge's start point to its end point. The wire continues from
+      // the edge's end to the next edge's start, so there is no
+      // closing segment back to the first point — the old `% len`
+      // wrap added a spurious closing chord (0.25-1.6 mm each on the
+      // kookabus P02 comb loops, 25.453 mm total, +44% on the
+      // layer) that the generator never cuts (the TS parser drops
+      // the closing segment too). A closed periodic edge repeats
+      // its first point last, so the open sum loses nothing.
+      // (V3 step_to_vcarve.py segs_perimeter, d6eda9d.)
       const pts = s.pts;
-      for (let i = 0; i < pts.length; i++) {
+      for (let i = 0; i + 1 < pts.length; i++) {
         const x1 = pts[i]!.x;
         const y1 = pts[i]!.y;
-        const x2 = pts[(i + 1) % pts.length]!.x;
-        const y2 = pts[(i + 1) % pts.length]!.y;
+        const x2 = pts[i + 1]!.x;
+        const y2 = pts[i + 1]!.y;
         total += Math.hypot(x2 - x1, y2 - y1);
       }
     }

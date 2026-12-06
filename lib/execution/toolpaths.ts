@@ -2442,17 +2442,28 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
   // Outer profiles traverse CW (climb); through-cuts CCW.
   type Contour = { segs: Seg[]; perim: number; loopIndex: number };
   const contours: Contour[] = [];
+  const allowance = plan.allowance_mm > 0 ? plan.allowance_mm : 0;
   loops.forEach((loop, li) => {
     if (!loop.closed) { skipped.push({ loop: li, reason: "open_loop", detail: `loop ${li} did not close during assembly` }); return; }
     if (isThroughCut) {
       // A through-cut is a hole: the toolpath sits INSIDE the
-      // design outline by the tool radius, so the disc's edge is
-      // tangent to the outline and never crosses into the part.
-      // The centred path (offset 0) made the window oversized by
-      // one tool diameter and gouged the part around it — machined
-      // stock_oopsie 2845.3 mm³, eight_parts P04/P06 (F10, Nov 29
-      // 2026). A hole narrower than the tool has no inward offset
-      // at all: skip it as tool_too_large, never centre it.
+      // design outline, so the disc's edge is tangent to the outline
+      // and never crosses into the part. The centred path (offset 0)
+      // made the window oversized by one tool diameter and gouged
+      // the part around it — machined stock_oopsie 2845.3 mm³,
+      // eight_parts P04/P06 (F10, Nov 29 2026). A hole narrower than
+      // the tool has no inward offset at all: skip it as
+      // tool_too_large, never centre it.
+      // B24 overcut (V4.24 slice 11): when the planner assigns a
+      // too-wide tool with a deliberate overcut, the tool runs down
+      // the slot centreline -- the inward offset is toolR - overcut
+      // (plus the 0.01 mm centreline nudge, as in buildPocket), NOT
+      // the full tool radius. The offset stays strictly above 0
+      // (overcut < toolR always), so the F10 rule still holds: the
+      // tool never centres. Without the overcut the planner's
+      // promise ("the generator centres the tool on the slot") was
+      // never generated -- kookabus P02's EM1.59 at overcut 0.075
+      // skipped all four loops while the plan charged 2505 s.
       // But an empty offset is NOT always "too small": offsetLoopAll
       // also gives up when the loop pinches at a neck narrower
       // than the tool diameter AND no lobe survives trimming —
@@ -2467,15 +2478,17 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
       // docs-v3/offset_spike.md known limits). The bbox test
       // separates the two: a hole whose smallest dimension is
       // under the tool diameter genuinely cannot fit the tool.
-      const offs = offsetLoopAll(loop, -toolR);
+      const overcut = plan.overcut_mm_per_side ?? 0;
+      const wallOff = toolR + allowance - overcut - (overcut > 0 ? 0.01 : 0);
+      const offs = offsetLoopAll(loop, -wallOff);
       if (!offs.length) {
         const pts = loopPoints(loop);
         const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
         const minDim = Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
         if (minDim < 2 * toolR) {
-          skipped.push({ loop: li, reason: "tool_too_large", detail: `inward offset by tool radius ${toolR} mm vanished (hole ${minDim.toFixed(2)} mm across, narrower than the ${tool.dia_mm} mm tool)` });
+          skipped.push({ loop: li, reason: "tool_too_large", detail: `inward offset by ${wallOff.toFixed(3)} mm vanished (hole ${minDim.toFixed(2)} mm across, narrower than the ${tool.dia_mm} mm tool)` });
         } else {
-          skipped.push({ loop: li, reason: "offset_failed", detail: `inward offset by tool radius ${toolR} mm produced no cuttable lobe (loop pinches at a neck narrower than the ${tool.dia_mm} mm tool; the trimming offsetter recovers lobes where any survive — see docs-v3/offset_spike.md known limits)` });
+          skipped.push({ loop: li, reason: "offset_failed", detail: `inward offset by ${wallOff.toFixed(3)} mm produced no cuttable lobe (loop pinches at a neck narrower than the ${tool.dia_mm} mm tool; the trimming offsetter recovers lobes where any survive — see docs-v3/offset_spike.md known limits)` });
         }
         return;
       }
@@ -2509,7 +2522,6 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
     });
     return entries;
   }
-  const allowance = plan.allowance_mm > 0 ? plan.allowance_mm : 0;
   // Tabs (bottom pass only) are distributed across the loops.
   const tabCounts = useTabs ? distributeTabs(contours.map((c) => c.perim), plan.tabs!.count, plan.tabs!.length_mm) : contours.map(() => 0);
   const tabPositions: { loop: number; s_mm: number }[] = [];
@@ -2521,10 +2533,9 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
   // count is the tabs actually PLACED, not the plan's request:
   // distributeTabs caps each loop by fit (perimeter / 1.5×length),
   // so a layer whose surviving contours are short places fewer
-  // than the plan asks (kookabus P02 through-cut: 1 contour left
-  // after the offset skips, 2 placed of 3 requested). The entry
-  // must agree with its positions (the validator's count ==
-  // positions rule); the request stays in plan.tabs.count.
+  // than the plan asks. The entry must agree with its positions
+  // (the validator's count == positions rule); the request stays
+  // in plan.tabs.count.
   const tabsField = useTabs ? { count: tabPositions.length, length_mm: plan.tabs!.length_mm, thickness_mm: plan.tabs!.thickness_mm, positions: tabPositions } : null;
   // The rough levels stop at the tab height, not zBot: a rough
   // level below the tab height cuts the tab spans away before the
