@@ -1152,6 +1152,14 @@ export function mergeLayerEstimate(e0: LayerEstimate, incoming: LayerEstimate): 
       (e0 as Record<string, number>)[k] = pyRound(((e0[k] as number) ?? 0) + (v as number), 3);
     } else if (k === "min_width_mm") {
       (e0 as Record<string, number>)[k] = pyRound(Math.min((e0[k] as number) ?? (v as number), v as number), 3);
+    } else if (k === "inradius_mm") {
+      // V4.24 inradius slice: min-fold, like min_width_mm — the
+      // tightest loop governs the layer's tool (V3's est merge).
+      // The estimator's no-ring guard reads it only on
+      // single-loop layers: a multi-loop layer cuts iff ANY loop
+      // forms a ring, so a min-folded inradius must not zero it
+      // (kookabus D0.60's loops 5/6 are 0.328 mm at the neck).
+      (e0 as Record<string, number>)[k] = pyRound(Math.min((e0[k] as number) ?? (v as number), v as number), 3);
     } else if (k === "corner_radius_mm") {
       const cur = e0[k] as number | null | undefined;
       if (v === null || v === undefined) {
@@ -1293,6 +1301,126 @@ export function pocketNarrowestGap(segs: ClassSeg[], poly: Pt[]): number | null 
     }
   }
   return best;
+}
+
+/** Exact distance from a point to the classifier's segments —
+ * lines and arcs honoured (ClassSeg arcs store a0→a1 CCW, so the
+ * radial foot applies when the point's angle falls inside the
+ * sweep, else the nearer endpoint; a circle is its circumference;
+ * a poly is its discretised chain). The sampled-poly
+ * distToPolyBoundary is cheaper per call but its chord error
+ * (~0.034 * R on a 30-degree arc sample) is a systematic bias in
+ * an inradius the guard trusts as a lower bound — this form
+ * measures against the true boundary, like distToLoopExact. */
+export function distToClassSegs(px: number, py: number, segs: ClassSeg[]): number {
+  let best = Infinity;
+  for (const s of segs) {
+    if (s.kind === "line") {
+      const dx = s.p2.x - s.p1.x;
+      const dy = s.p2.y - s.p1.y;
+      const l2 = dx * dx + dy * dy;
+      let t = l2 === 0 ? 0 : ((px - s.p1.x) * dx + (py - s.p1.y) * dy) / l2;
+      t = Math.max(0, Math.min(1, t));
+      best = Math.min(best, Math.hypot(px - (s.p1.x + t * dx), py - (s.p1.y + t * dy)));
+    } else if (s.kind === "arc") {
+      const a = (Math.atan2(py - s.c.y, px - s.c.x) * 180) / Math.PI;
+      const sweep = pyMod(s.a1 - s.a0, 360) || 360;
+      if (pyMod(a - s.a0, 360) <= sweep + 1e-9) {
+        best = Math.min(best, Math.abs(Math.hypot(px - s.c.x, py - s.c.y) - s.r));
+      } else {
+        const e0x = s.c.x + s.r * Math.cos((s.a0 * Math.PI) / 180);
+        const e0y = s.c.y + s.r * Math.sin((s.a0 * Math.PI) / 180);
+        const e1x = s.c.x + s.r * Math.cos((s.a1 * Math.PI) / 180);
+        const e1y = s.c.y + s.r * Math.sin((s.a1 * Math.PI) / 180);
+        best = Math.min(best, Math.hypot(px - e0x, py - e0y), Math.hypot(px - e1x, py - e1y));
+      }
+    } else if (s.kind === "circle") {
+      best = Math.min(best, Math.abs(Math.hypot(px - s.c.x, py - s.c.y) - s.r));
+    } else {
+      const pts = s.pts;
+      for (let i = 0; i + 1 < pts.length; i++) {
+        const x1 = pts[i]!.x;
+        const y1 = pts[i]!.y;
+        const x2 = pts[i + 1]!.x;
+        const y2 = pts[i + 1]!.y;
+        const dx = x2 - x1;
+        const dy = y2 - y1;
+        const l2 = dx * dx + dy * dy;
+        let t = l2 === 0 ? 0 : ((px - x1) * dx + (py - y1) * dy) / l2;
+        t = Math.max(0, Math.min(1, t));
+        best = Math.min(best, Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy)));
+      }
+    }
+  }
+  return best;
+}
+
+/** Analytic inradius (mm) of a triangular pocket outline — r = A/s
+ * (area over semiperimeter), exact and O(1) (V3's
+ * _triangle_inradius, finding-6 (ii)). A triangle's inradius is
+ * the ring-forming width, and the 0.1 mm grid is unnecessary for
+ * it: the analytic value is exact, so it is measured at ANY bbox
+ * size. The grid's bbox <= 200 mm^2 gate leaves large thin
+ * triangles unmeasured, and the planner then admits a tool that
+ * forms no ring — a 16x14 triangle (r 4.370) has EM12.70 admitted
+ * via fit while the generator emits a degenerate centre loop.
+ * Rounded DOWN to 3 decimals (floor), so it is an underestimate
+ * like the grid and never admits a tool that cannot form a ring.
+ * Returns null when the outline is not a triangle (not exactly 3
+ * line segments) or is degenerate. */
+export function triangleInradius(segs: ClassSeg[], poly: Pt[]): number | null {
+  if (!segs || segs.length !== 3) return null;
+  if (segs.some((s) => s.kind !== "line")) return null;
+  if (!poly || !poly.length) return null;
+  const area = Math.abs(polyArea(poly));
+  const per = segsPerimeter(segs);
+  if (area <= 0 || per <= 0) return null;
+  return Math.floor(((2.0 * area) / per) * 1000.0) / 1000.0;
+}
+
+/** Largest inscribed circle radius (mm) of a pocket outline — the
+ * pole of inaccessibility (V3's _pocket_inradius, F14 mismatch,
+ * Kookabus D49.00). The planner's width rules assume a
+ * slot/rectangle, where the ring at wall offset toolR exists iff
+ * toolR < min_width/2; a triangular pocket's inradius is far
+ * smaller than min_width/2 (D49.00: a 1.5 x 1.5 triangle,
+ * min_width 1.5, inradius 0.44), so a tool the width rules admit
+ * (EM1.00 fits 1.5 mm) forms no ring and the generator skips it.
+ * The inradius is the ring-forming width: the planner uses
+ * 2*inradius as the effective width for the fit / overcut rules.
+ * Measured by a 0.1 mm grid over the outline's bbox (max exact
+ * distance to the true segments among interior cell centres) —
+ * accurate to ~0.07 mm (the 0.1/sqrt(2) half-diagonal bound) and
+ * an UNDERESTIMATE (the true incenter may fall between samples),
+ * so it never admits a tool that cannot form a ring. Only called
+ * for small non-rectangular outlines (the caller bounds the grid);
+ * rectangles use min_width/2 exactly and need no grid. Returns
+ * null when no interior sample is found. */
+export function pocketInradius(segs: ClassSeg[], poly: Pt[]): number | null {
+  if (!poly || !poly.length) return null;
+  const xs = poly.map((pt) => pt.x);
+  const ys = poly.map((pt) => pt.y);
+  const x0 = Math.min(...xs);
+  const x1 = Math.max(...xs);
+  const y0 = Math.min(...ys);
+  const y1 = Math.max(...ys);
+  if (x1 - x0 <= 0 || y1 - y0 <= 0) return null;
+  const step = 0.1;
+  let best = 0.0;
+  const nx = Math.floor((x1 - x0) / step);
+  const ny = Math.floor((y1 - y0) / step);
+  for (let i = 0; i <= nx; i++) {
+    let x = x0 + (i + 0.5) * step;
+    if (x > x1) x = x1 - 1e-9;
+    for (let j = 0; j <= ny; j++) {
+      let y = y0 + (j + 0.5) * step;
+      if (y > y1) y = y1 - 1e-9;
+      if (!pointInPolygon(x, y, poly)) continue;
+      const d = distToClassSegs(x, y, segs);
+      if (d > best) best = d;
+    }
+  }
+  return best > 0 ? pyRound(best, 3) : null;
 }
 
 /** Classify one solid (the Python main() body for one solid,
@@ -2366,6 +2494,28 @@ async function classifySolid(
     const gap = pocketNarrowestGap(segs, poly);
     if (gap !== null) {
       extra.est.min_width_mm = pyRound(Math.min(extra.est.min_width_mm ?? 0, gap), 3);
+    }
+    // The inradius — the ring-forming width for non-rectangular
+    // outlines (V3's _triangle_inradius / _pocket_inradius, F14
+    // mismatch, D49.00). A rectangle's inradius is min_width/2
+    // exactly (its area fills the bbox), so only non-rectangular
+    // outlines need measuring; small ones only (bbox area <= 200
+    // mm^2 bounds the 0.1 mm grid). Large thin triangles are
+    // analytic (r = A/s), exact and O(1), so they are measured at
+    // any bbox size. Folded by min on merge (the tightest loop
+    // governs the layer's tool). The estimator's no-ring guard
+    // reads it (single-loop layers only).
+    const inrTri = triangleInradius(segs, poly);
+    if (inrTri !== null) {
+      extra.est.inradius_mm = inrTri;
+    } else {
+      const bw = Math.max(...xs) - Math.min(...xs);
+      const bh = Math.max(...ys) - Math.min(...ys);
+      const areaAbs = poly.length ? Math.abs(polyArea(poly)) : 0.0;
+      if (bw > 0 && bh > 0 && bw * bh <= 200.0 && areaAbs < 0.99 * bw * bh) {
+        const inr = pocketInradius(segs, poly);
+        if (inr !== null) extra.est.inradius_mm = inr;
+      }
     }
     addLayer(name, "pocket", p.start, p.cut, segs, extra);
     // Inner wires of the pocket floor: a hole opening or a

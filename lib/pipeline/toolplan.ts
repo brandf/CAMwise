@@ -1330,6 +1330,25 @@ export function estPocket(
   if (perim - sFactor * genWallOff <= 1e-9) {
     return 0;
   }
+  // Inradius guard (V4.24 inradius slice, finding-6 (3)): the
+  // perim test is the Steiner length, which stays positive while
+  // the offset is empty on any non-triangular outline — the exact
+  // test is the classifier's inradius_mm: the offset at
+  // genWallOff is empty iff inradius <= genWallOff. The +0.071
+  // is the grid's half-diagonal bound (0.1/sqrt(2)): the measured
+  // value can underestimate the true inradius by at most that, so
+  // firing only when measured + 0.071 <= genWallOff never fires
+  // on a pocket the generator cuts (the price is missing shapes
+  // whose true inradius sits within 0.071 above the wall offset).
+  // Single-loop layers only: the min-folded inradius governs the
+  // TIGHTEST loop, but a multi-loop layer cuts iff ANY loop forms
+  // a ring (kookabus D0.60: 11 loops, loops 5/6 at 0.328 mm neck,
+  // inradius ~0.164, while the layer cuts ~1251 s) — the
+  // per-loop case is the filed ring-fit remainder, not this slice.
+  const inr = e.inradius_mm;
+  if (inr !== undefined && contours === 1 && inr + 0.071 <= genWallOff) {
+    return 0;
+  }
   // Island branch (V4.24 slice 8): an island pocket is priced
   // by its entries, never by the slot/MRR area sweep — the
   // MRR charges the uncut island disc and prices every ring
