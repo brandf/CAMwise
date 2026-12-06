@@ -80,7 +80,12 @@ describe("ring-cap (V4.24 slice 5)", () => {
   test("D33.00 prices the full ring sum, not the MRR and not the kept sum", () => {
     const st = settingsWithTops({ P01_P01: 21.8, P02_P02: 11.9, P03_P03: 100 });
     const got = estPocket(d33Layer(), makeEndmill(1.5875, st), st);
-    expect(got).toBeCloseTo(565.72, 2);
+    // V4.24 D33.00: the ring-0 ramp term (+0.098) moved this pin
+    // from 565.72 — the generator ramps ring 0 once per level in
+    // 3D, so the ring sum prices its ramp length, not its XY
+    // length. The motion cut (210.13 s) comparison stays inside
+    // ±2 (was -0.05, now +0.05).
+    expect(got).toBeCloseTo(565.81, 2);
     // The kept-sum price would be 503.83 s (kept 132.04 +
     // feed + plunges/rapids/tail); the MRR price is 631.7 s.
     // The full-ring-sum price sits 60+ s above kept and 60+
@@ -121,7 +126,9 @@ describe("ring-cap (V4.24 slice 5)", () => {
   test("D61.40 ring-cap pin", () => {
     const st = settingsWithTops({ P01_P01: 21.8, P02_P02: 11.9, P03_P03: 100 });
     const got = estPocket(d6140Layer(), makeEndmill(1.5875, st), st);
-    expect(got).toBeCloseTo(1230.30, 2);
+    // V4.24 D33.00: the ring-0 ramp term (+0.347) moved this pin
+    // from 1230.30 (same mechanism as D33.00 above).
+    expect(got).toBeCloseTo(1230.65, 2);
   });
 
   // Real-container P02_P02__POCKET_D1.50 as classified — a
@@ -199,6 +206,9 @@ describe("ring-cap (V4.24 slice 5)", () => {
   test("D5.00_START1.50 ring-cap + whole-level MRR pin", () => {
     const st = settingsWithTops({ P01_P01: 9.5, P02_P02: 8 });
     const got = estPocket(d500Layer(), makeEndmill(6.35, st), st);
-    expect(got).toBeCloseTo(19.67, 2);
+    // V4.24 D33.00: the ring-0 ramp term (+0.004) moved this pin
+    // from 19.67 (same mechanism as D33.00 above; the old pin was
+    // already 0.0045 from the true 19.6745, inside its tolerance).
+    expect(got).toBeCloseTo(19.68, 2);
   });
 });

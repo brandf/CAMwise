@@ -1257,9 +1257,12 @@ export function estPocket(
   // the island model's ring radii depend on the generator's
   // wallOff (toolR + allowance - overcut), and without it the
   // model would miss by ~1.15 s on the annulus (8 ring
-  // traversals x 0.66 mm). The slot/else branches keep their
+  // traversals x 0.66 mm). The SLOT branch keeps its
   // overcut-blind ring lengths (a pre-existing residual, filed
-  // not fixed). Defaults to 0.0 (today's behaviour everywhere).
+  // not fixed); the ELSE branch below is overcut-aware since
+  // V4.24 D33.00 (the generator's wallOff enters its ring
+  // lengths, ring count, and tail). Defaults to 0.0 (today's
+  // behaviour everywhere).
   overcutMm = 0.0,
 ): number {
   const e = layer.est;
@@ -1447,16 +1450,33 @@ export function estPocket(
       shrink !== null &&
       shrink !== undefined
     ) {
+      // Ring count and lengths use the GENERATOR's wall offset
+      // (genWallOff — toolR + allowance - overcut - 0.01, see the
+      // no-ring guard above), not toolR + allowance: with an
+      // overcut the generator's rings sit further out and more of
+      // them fit (V4.24 D33.00: a 6x5.6 rect with overcut 0.375
+      // cuts the 0.42x0.02 sliver ring at wallOff 2.79, while the
+      // overcut-blind length clamped to 0). The slot branch keeps
+      // its overcut-blind lengths (filed residual, no live
+      // instance on current tooling).
       const nRings = Math.max(
         1,
-        Math.floor((Math.min(bbox[2] - bbox[0], bbox[3] - bbox[1]) / 2.0 - (toolR + allowance)) / stepover) + 1,
+        Math.floor((Math.min(bbox[2] - bbox[0], bbox[3] - bbox[1]) / 2.0 - genWallOff) / stepover) + 1,
       );
       const gapSum = traversedRingGaps(nRings, stepover, toolR).reduce((a, b) => a + b, 0);
       const fac = ringFeedFactor(layer);
       spanMm = gapSum * stepover * fac;
       let ringLen = 0.0;
       for (let k = 0; k < nRings; k++) {
-        ringLen += Math.max(0.0, perim - sFactor * (toolR + allowance + k * stepover));
+        const lenK = Math.max(0.0, perim - sFactor * (genWallOff + k * stepover));
+        // Ring 0 is traversed once per level as a RAMP (the
+        // generator's contourMoves descends prevZ -> levelZ while
+        // tracing it), so its per-level length is the 3D ramp
+        // length, not the XY length (V4.24 D33.00: the sliver
+        // ring's ramp is 3.126 mm/level vs 0.88 mm XY). Rings k>=1
+        // are traversed flat at levelZ. For normal pockets
+        // ringLen >> stepdown and the ramp delta is negligible.
+        ringLen += k === 0 ? Math.hypot(lenK, stepdown) : lenK;
       }
       const fullT = (ringLen * nPasses) / feed;
       feedT = (gapSum * stepover * fac * nPasses) / feed;
@@ -1487,8 +1507,10 @@ export function estPocket(
   // floor on the bottom level for every ring count, so the floor
   // is flat to the wall. Add one ring-0 traversal at feed (the
   // filled branch already traverses every run flat per level, so
-  // this is unfilled only). Ring 0 sits toolR + allowance inside
-  // the outline; its length uses the classifier's shrink factor
+  // this is unfilled only). Ring 0 sits genWallOff inside the
+  // outline (the generator's wall offset — V4.24 D33.00: with
+  // overcut 0.375 the sliver ring is 0.88 mm, not the
+  // overcut-blind 0); its length uses the classifier's shrink factor
   // (Steiner 2*pi when the classifier did not emit one). One
   // traversal per loop, on the bottom level only — and ring0Len
   // is ALREADY that sum: perim and shrink are the classifier's
@@ -1504,7 +1526,9 @@ export function estPocket(
   // whose runs flatten at every level) — that remainder needs
   // per-loop ring-fit data the estimator does not carry, and is
   // a filed follow-up, not a term this function can price.
-  const ring0Len = Math.max(0.0, perim - sFactor * (toolR + allowance));
+  // The tail is a FLAT traversal, so it prices the XY ring length
+  // (not the ramp length — the ramp term above is per-level only).
+  const ring0Len = Math.max(0.0, perim - sFactor * genWallOff);
   total += ring0Len / feed;
   return total;
 }

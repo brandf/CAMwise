@@ -306,10 +306,14 @@ describe("B24 cost-aware tool selection", () => {
     // V4.24 slice 5: the whole-level MRR prices the 0.5 mm
     // facing at one full level (was 0.167 levels, 9.5 s) and
     // the 1.5 mm pockets at one full level (was 0.5 levels):
-    // facing 32.1 + D1.50 25.8 + D6.50 22.3 + drill 14.1 +
-    // profile 25.9 = 120.2. The tool set is unchanged.
-    expect(plan.cutting_seconds).toBe(120.2);
-    expect(planTotalSeconds(plan)).toBe(720.2);
+    // facing 32.1 + D1.50 25.9 + D6.50 22.3 + drill 14.1 +
+    // profile 25.9 = 120.4. V4.24 D33.00 moved D1.50 25.8 ->
+    // 25.9: the bottom-traversal tail is now overcut-aware
+    // (the step pocket overcuts 0.66 mm/side, so its ring 0
+    // sits further out and is longer by shrink x 0.66). The
+    // tool set is unchanged.
+    expect(plan.cutting_seconds).toBe(120.4);
+    expect(planTotalSeconds(plan)).toBe(720.4);
     expect(plan.tools.map((t) => t.id)).toEqual(["EM6.35", "D2.25"]);
   });
 
@@ -317,11 +321,11 @@ describe("B24 cost-aware tool selection", () => {
     const plan120 = planA({ ...B24_CFG, tool_change_seconds: 120 });
     expect(plan120.tool_change_seconds).toBe(120);
     expect(plan120.change_seconds).toBe(240);
-    expect(planTotalSeconds(plan120)).toBe(360.2);
+    expect(planTotalSeconds(plan120)).toBe(360.4);
     // 0 disables the change cost entirely (the overcut still
     // applies — it is a time saving, not a cost).
     const plan0 = planA({ ...B24_CFG, tool_change_seconds: 0 });
-    expect(planTotalSeconds(plan0)).toBe(120.2);
+    expect(planTotalSeconds(plan0)).toBe(120.4);
   });
 
   test("step pocket overcuts with the 1/4 in tool (0.66 mm/side)", () => {
