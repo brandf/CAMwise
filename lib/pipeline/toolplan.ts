@@ -1882,7 +1882,7 @@ export function orderEntries<T extends { layer: string; operation: string; depen
  * (the sculpted-surface finish) counts too — estFinishSurface
  * charges exactly one APPROACH_MM. Drill / bore entries charge
  * inter-hole traverses exactly and no approach; v-carve
- * charges no approach (estVCarve is perim/feed + area only).
+ * charges no approach (estVCarve prices its flat entries itself).
  * A split through-cut entry counts ONE, not one per tool
  * group: the travel proxy measures a single jump into the
  * entry (its first group's first-in).
@@ -2402,23 +2402,47 @@ export function fixFacingLayers(
  * job (V3.14): the estimators need each part's top to get the
  * clearance air gap right. Single-part callers omit it and
  * the gap defaults to 5 mm, which is exact there. */
-/** V-carve cutting-time estimate (V4.16 slice B). The centerline
- * length is unknowable from the classifier stats, so the outline
- * perimeter stands in for it (conservative — the centerline is
- * shorter than the perimeter) at the V-bit's feed, plus flat
- * clearing when the layer is wide (min_width >= bit diameter):
- * the flat area, roughly the outline area, swept on the
- * ridge-bounded step (the same rule as vcarveFlatRidgeStepMm in
- * lib/execution/toolpaths.ts — the estimator mirrors the
- * generator here, as estPocket mirrors buildPocket). The
- * estimate only ranks plans that all contain the same vcarve
+/** V-carve cutting-time estimate (V4.16 slice B, flat priced in
+ * V4.16 F7). The centerline length is unknowable from the
+ * classifier stats, so the outline perimeter stands in for it
+ * (conservative — the centerline is shorter than the perimeter)
+ * at the V-bit's feed, plus flat clearing:
+ * - When the layer builder measured the raster (flat_feed_mm /
+ *   flat_plunges / flat_across_mm, from vcarveFlatStats on the
+ *   loops themselves), the price is the raster the generator
+ *   actually runs: feed at the flat depth, one plunge per entry
+ *   from clearance (the clearance air gap plus the bit's max
+ *   depth), the vertical rapids back up, and the horizontal
+ *   rapids between lines. The first entry's horizontal rapid is
+ *   inter-entry travel — priced at the plan level, not here.
+ * - Otherwise (no measured stats) the old area-based flat term,
+ *   gated on the layer being wide (min_width >= bit diameter):
+ *   the flat area, roughly the outline area, swept on the
+ *   ridge-bounded step (the same rule as vcarveFlatRidgeStepMm
+ *   in lib/execution/toolpaths.ts — the estimator mirrors the
+ *   generator here, as estPocket mirrors buildPocket).
+ * The estimate only ranks plans that all contain the same vcarve
  * layer (a constant offset); the fixture's sim-verify is the
  * real proof. Only called from the vcarve branch, with the
  * pre-check's angle already validated. */
-export function estVCarve(L: PlanInputLayer, tool: PlanTool): number {
+export function estVCarve(L: PlanInputLayer, tool: PlanTool, st: ToolplanSettings): number {
   const feed = tool.feed_mm_s > 0 ? tool.feed_mm_s : 10;
   const perim = L.est.perimeter_mm ?? 0;
   let seconds = perim / feed;
+  const e = L.est;
+  const flatFeed = e.flat_feed_mm;
+  const flatPlunges = e.flat_plunges ?? 0;
+  if (flatPlunges > 0 && flatFeed !== undefined) {
+    const angle = e.vbit_angle_deg!;
+    const hMax = (tool.dia_mm / 2) / Math.tan(((angle / 2) * Math.PI) / 180);
+    const drop = clearanceGapMm(L, st) + hMax;
+    const plunge = tool.plunge_mm_s > 0 ? tool.plunge_mm_s : 10;
+    seconds += flatFeed / feed;
+    seconds += (flatPlunges * drop) / plunge;
+    seconds += (flatPlunges * drop) / 50;
+    seconds += (e.flat_across_mm ?? 0) / 50;
+    return seconds;
+  }
   if ((L.est.min_width_mm ?? 0) >= tool.dia_mm) {
     const angle = L.est.vbit_angle_deg!;
     const step = 2 * 0.05 * Math.tan(((angle / 2) * Math.PI) / 180);
@@ -2703,7 +2727,7 @@ export function planTools(
             tool,
             "v-bit",
             `V-bit ${e.vbit_angle_deg}° dia ${pyFormatFixed(e.vbit_dia_mm!, 2)} mm`,
-            estVCarve(L, tool),
+            estVCarve(L, tool, st),
           ));
         } else if (op === "finish") {
           // V4.15: a sculpted-surface finish layer. The ball-nose

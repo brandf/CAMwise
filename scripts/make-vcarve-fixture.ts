@@ -19,6 +19,7 @@ import type { DxfEntity } from "../lib/geometry/dxf.ts";
 import {
   parseDxf, entitiesToSegs, parseLwpl, repairArcsInLayer, assemble, loopPoints,
 } from "../lib/geometry/index.ts";
+import { vcarveFlatStats } from "../lib/geometry/offset.ts";
 import { planTools, toolplanSettings, type FacingFixupLayer } from "../lib/pipeline/toolplan.ts";
 import type { ToolplanConfig } from "../lib/model/index.ts";
 
@@ -140,6 +141,31 @@ const rectStats = loopStats([
 const vcarveArea = taperStats.area + rectStats.area;
 const vcarvePerim = taperStats.perimeter + rectStats.perimeter;
 
+// Flat-raster stats for the vcarve est (V4.16 F7): measured from the
+// assembled loops through the loader's own path (the same loops the
+// generator consumes), so the estimator prices the raster the
+// generator actually runs — not the whole outline area. The taper's
+// wide end has a flat (171 lines); the narrow rect has none.
+const vcarveFlat = (() => {
+  const parsed = parseDxf(dxfText);
+  const byLayer = entitiesToSegs(parsed);
+  const segs = byLayer.get(VCARVE_LAYER)!;
+  repairArcsInLayer(segs);
+  const loops = assemble(segs);
+  if (loops.length !== 2) throw new Error(`flat stats: expected 2 vcarve loops, got ${loops.length}`);
+  const step = 2 * 0.05 * Math.tan(((90 / 2) * Math.PI) / 180); // ridge step, 90 deg bit
+  let feed = 0, plunges = 0, across = 0;
+  for (const loop of loops) {
+    const s = vcarveFlatStats(loop, 12 / 2, step);
+    feed += s.feedMm; plunges += s.plunges; across += s.acrossMm;
+  }
+  return {
+    flat_feed_mm: Math.round(feed * 1000) / 1000,
+    flat_plunges: plunges,
+    flat_across_mm: Math.round(across * 1000) / 1000,
+  };
+})();
+
 const layers: FacingFixupLayer[] = [
   {
     layer: VCARVE_LAYER,
@@ -157,6 +183,7 @@ const layers: FacingFixupLayer[] = [
       perimeter_mm: Math.round(vcarvePerim * 1000) / 1000,
       vbit_angle_deg: 90,
       vbit_dia_mm: 12,
+      ...vcarveFlat,
     },
   },
   {

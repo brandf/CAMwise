@@ -78,7 +78,7 @@ describe("vcarve flat clearing (V4.16 F7)", () => {
     const tool = makeVBitPlanTool(90, 12, st);
     expect(tool.feed_mm_s).toBe(30);
     expect(tool.plunge_mm_s).toBe(10);
-    const got = estVCarve(taperLayer(), tool);
+    const got = estVCarve(taperLayer(), tool, st);
     // Centerline perim/feed 7.85 + flat: feed 4478.425/30 = 149.28,
     // plunges 171 x (5 + 6)/10 = 188.10, vertical rapids
     // 171 x 11/50 = 37.62, across 56.567/50 = 1.13 — total 383.98
@@ -96,6 +96,6 @@ describe("vcarve flat clearing (V4.16 F7)", () => {
     delete (layer.est as Record<string, unknown>).flat_feed_mm;
     delete (layer.est as Record<string, unknown>).flat_plunges;
     delete (layer.est as Record<string, unknown>).flat_across_mm;
-    expect(estVCarve(layer, tool)).toBeCloseTo(7.85, 1);
+    expect(estVCarve(layer, tool, st)).toBeCloseTo(7.85, 1);
   });
 });

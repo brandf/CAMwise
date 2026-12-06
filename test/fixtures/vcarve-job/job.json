@@ -24,7 +24,10 @@
         "depth_mm": 6,
         "perimeter_mm": 235.389,
         "vbit_angle_deg": 90,
-        "vbit_dia_mm": 12
+        "vbit_dia_mm": 12,
+        "flat_feed_mm": 4478.425,
+        "flat_plunges": 171,
+        "flat_across_mm": 56.567
       }
     },
     {
@@ -74,7 +77,7 @@
         "id": "A",
         "variant": "single",
         "change_seconds": 120,
-        "cutting_seconds": 62.5,
+        "cutting_seconds": 438.7,
         "dependency_warnings": [],
         "finish_pockets": 0,
         "layers": [
@@ -83,7 +86,7 @@
             "operation": "vcarve",
             "kind": "v-bit",
             "tool_id": "VB90-12.00",
-            "seconds": 7.8,
+            "seconds": 384,
             "allowance_mm": 0,
             "overcut_mm_per_side": 0,
             "tabs": null,
@@ -133,6 +136,9 @@
             "tool_number": 2
           }
         ],
+        "travel_mm": 10.6,
+        "travel_priced_seconds": 0,
+        "first_entry_approach_seconds": 0.2,
         "tool_change_seconds": 120,
         "overcuts": []
       },
@@ -140,7 +146,7 @@
         "id": "B",
         "variant": "single",
         "change_seconds": 120,
-        "cutting_seconds": 64.1,
+        "cutting_seconds": 440.2,
         "dependency_warnings": [],
         "finish_pockets": 0,
         "layers": [
@@ -149,7 +155,7 @@
             "operation": "vcarve",
             "kind": "v-bit",
             "tool_id": "VB90-12.00",
-            "seconds": 7.8,
+            "seconds": 384,
             "allowance_mm": 0,
             "overcut_mm_per_side": 0,
             "tabs": null,
@@ -199,6 +205,9 @@
             "tool_number": 2
           }
         ],
+        "travel_mm": 10.6,
+        "travel_priced_seconds": 0,
+        "first_entry_approach_seconds": 0.2,
         "tool_change_seconds": 120,
         "overcuts": []
       },
@@ -206,7 +215,7 @@
         "id": "C",
         "variant": "single",
         "change_seconds": 120,
-        "cutting_seconds": 65.6,
+        "cutting_seconds": 441.8,
         "dependency_warnings": [],
         "finish_pockets": 0,
         "layers": [
@@ -215,7 +224,7 @@
             "operation": "vcarve",
             "kind": "v-bit",
             "tool_id": "VB90-12.00",
-            "seconds": 7.8,
+            "seconds": 384,
             "allowance_mm": 0,
             "overcut_mm_per_side": 0,
             "tabs": null,
@@ -265,6 +274,9 @@
             "tool_number": 2
           }
         ],
+        "travel_mm": 10.6,
+        "travel_priced_seconds": 0,
+        "first_entry_approach_seconds": 0.2,
         "tool_change_seconds": 120,
         "overcuts": []
       }
