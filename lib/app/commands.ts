@@ -60,6 +60,7 @@ import {
   refreshToolpathsMotion,
   sha256File,
   toolpathsIdentityBytes,
+  updateManifestSkips,
   updateReportToolpaths,
 } from "./assemble.ts";
 import {
@@ -761,6 +762,7 @@ export async function cmdRerun(ctx: CmdCtx, args: Record<string, unknown>): Prom
           current = JSON.parse(readFileSync(join(tmp, "job.json"), "utf-8")) as Obj;
           current["toolpaths"] = newToolpaths;
           current["job_version"] = 3;
+          updateManifestSkips(tmp, current);
           updateReportToolpaths(tmp, current);
           const blob = canonicalJsonBytes(current);
           writeFileSync(join(tmp, "job.json"), blob);
@@ -858,6 +860,10 @@ export async function cmdToolpaths(
   const { job } = loadJobFile(jobDir);
   job["toolpaths"] = body["toolpaths"];
   job["job_version"] = 3;
+  // Generator skips surface in manifest.txt (V4.24 slice 12g) —
+  // before updateReportToolpaths, so the refreshed outputs hashes
+  // cover the rewritten manifest.
+  updateManifestSkips(jobDir, job);
   // The report carries the estimate-vs-motion lines, and the
   // outputs hashes refresh for the rewritten report.md —
   // before validation, so the validated bytes are the

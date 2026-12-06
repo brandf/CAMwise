@@ -2978,6 +2978,127 @@ export function postStepsFromFlags(flags: string[] | null | undefined): string[]
   return lines;
 }
 
+/** One generator skip, as recorded in job.json toolpaths.skipped
+ * (lib/execution/toolpaths.ts): the layer, the loop index, the
+ * reason string, and the detail naming the mechanism. The detail
+ * is load-bearing: the filled-loop case rides under reason
+ * "tool_too_large", and only the detail tells it from "no ring
+ * fits". */
+export interface GeneratorSkip {
+  layer: string;
+  loop: number;
+  reason: string;
+  detail: string;
+}
+
+/** Distinct generator skips, first-seen order. The section-level
+ * list repeats a skip per level entry (kookabus D0.60 carries 8
+ * identical "no ring fits"), but the manifest carries each distinct
+ * skip once. A missing detail reads as "" (old jobs). */
+export function dedupeGeneratorSkips(
+  skips: readonly { layer: string; reason: string; detail?: string }[],
+): { layer: string; reason: string; detail: string }[] {
+  const seen = new Set<string>();
+  const out: { layer: string; reason: string; detail: string }[] = [];
+  for (const s of skips) {
+    const detail = s.detail ?? "";
+    const key = `${s.layer}|${s.reason}|${detail}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ layer: s.layer, reason: s.reason, detail });
+  }
+  return out;
+}
+
+/** `# skipped:` lines for the manifest — V3 5da6192's format
+ * (`# skipped: <layer>|<reason>`), extended with the detail as a
+ * third field. The gadget ignores unknown `#` lines, so old
+ * manifests cut exactly as before and old readers ignore the
+ * extra field. One per distinct skip, in first-seen order. */
+export function skippedManifestLines(
+  skips: readonly { layer: string; reason: string; detail?: string }[],
+): string[] {
+  return dedupeGeneratorSkips(skips).map(
+    (s) => `# skipped: ${s.layer}|${s.reason}|${s.detail}`,
+  );
+}
+
+/** `; skipped:` clauses for the `# plan:` line — V3's format
+ * (`; skipped: <layer> — <reason>`), with the detail appended:
+ * the plan line is free-form text, and for the filled-loop case
+ * the reason alone ("tool_too_large") does not name the mechanism.
+ * Returns "" when there is nothing to surface. */
+export function skippedPlanClauses(
+  skips: readonly { layer: string; reason: string; detail?: string }[],
+): string {
+  return dedupeGeneratorSkips(skips)
+    .map((s) => `; skipped: ${s.layer} — ${s.reason}: ${s.detail}`)
+    .join("");
+}
+
+/** The `# plan:` line's other `;`-clauses, in the order manifestTxt
+ * writes them — a `; skipped:` clause runs until the next one of
+ * these (or end of line) when an old surfacing is stripped. */
+const PLAN_CLAUSE_KEYWORDS = [
+  "overcut",
+  "reuse",
+  "cap-limited",
+  "load-warn",
+  "corner",
+  "load-rejected",
+  "stepdown",
+  "one-sided overhang",
+  "skipped",
+];
+
+/** Rewrite a manifest.txt with the generator skips (V4.24 slice 12g).
+ * The manifest is written at plan time, before toolpaths exist, so
+ * the toolpaths command applies this after generating toolpaths.
+ * Idempotent: any previous skip surfacing is stripped first, so
+ * re-running toolpaths reproduces the same manifest. `# skipped:`
+ * lines go after the last `# tool:` line (V3's position); the
+ * `# plan:` line gains one `; skipped:` clause per distinct skip.
+ * A manifest with no `# plan:` line (no plan — so no toolpaths
+ * either) is returned unchanged. */
+export function addGeneratorSkipsToManifest(
+  manifestText: string,
+  skips: readonly { layer: string; reason: string; detail?: string }[],
+): string {
+  const lines = manifestText.split("\n");
+  const kept: string[] = [];
+  for (const l of lines) {
+    if (l.startsWith("# skipped:")) continue;
+    kept.push(l);
+  }
+  const planIdx = kept.findIndex((l) => l.startsWith("# plan:"));
+  if (planIdx === -1) return manifestText;
+  // Strip any previous `; skipped:` clauses from the plan line:
+  // a clause runs to the next `; <known-clause>:` or end of line.
+  let planLine = kept[planIdx]!;
+  let at = planLine.indexOf("; skipped: ");
+  while (at !== -1) {
+    let end = planLine.length;
+    for (const kw of PLAN_CLAUSE_KEYWORDS) {
+      const nxt = planLine.indexOf(`; ${kw}: `, at + 1);
+      if (nxt !== -1 && nxt < end) end = nxt;
+    }
+    planLine = planLine.slice(0, at) + planLine.slice(end);
+    at = planLine.indexOf("; skipped: ");
+  }
+  kept[planIdx] = planLine;
+  const distinct = dedupeGeneratorSkips(skips);
+  if (distinct.length === 0) return kept.join("\n");
+  kept[planIdx] = planLine + skippedPlanClauses(distinct);
+  const skipLines = skippedManifestLines(distinct);
+  let toolIdx = -1;
+  for (let i = 0; i < kept.length; i++) {
+    if (kept[i]!.startsWith("# tool:")) toolIdx = i;
+  }
+  const insertAt = toolIdx === -1 ? planIdx + 1 : toolIdx + 1;
+  kept.splice(insertAt, 0, ...skipLines);
+  return kept.join("\n");
+}
+
 /** manifest.txt v2: # tool / # tabs / # plan comment lines,
  * then layer|operation|start|cut|part|tool_id|allowance|kind
  * per layer, in cut order. Old gadgets ignore the extra
@@ -2987,13 +3108,18 @@ export function postStepsFromFlags(flags: string[] | null | undefined): string[]
  * toolpaths on one layer differently). Tabs ride on
  * `# tabs: <layer>|<count>|<length_mm>|<thickness_mm>` lines,
  * one per tabbed profile layer. Post-processing steps ride on
- * `# post: [method] step (parts)` lines, one per unique step. */
+ * `# post: [method] step (parts)` lines, one per unique step.
+ * Generator skips (V4.24 slice 12g) ride on `# skipped:`
+ * lines plus `; skipped:` clauses on `# plan:` — see
+ * addGeneratorSkipsToManifest; the 6th parameter carries them
+ * when they are known at generation time. */
 export function manifestTxt(
   plan: Plan,
   layers: PlanInputLayer[],
   dxfName: string,
   st: ToolplanSettings,
   flags?: string[] | null,
+  generatorSkipped?: readonly { layer: string; reason: string; detail?: string }[],
 ): string {
   const byName = new Map(layers.map((L) => [L.layer, L]));
   const lines: string[] = [`# dxf: ${dxfName}`];
@@ -3010,6 +3136,7 @@ export function manifestTxt(
   for (const oc of plan.overcuts ?? []) {
     planLine += `; overcut: ${oc.layer} ${pyFormatFixed(oc.overcut_mm_per_side, 2)} mm/side with ${oc.tool_id}`;
   }
+  planLine += skippedPlanClauses(generatorSkipped ?? []);
   lines.push(planLine);
   for (const t of plan.tools) {
     lines.push(
@@ -3018,6 +3145,7 @@ export function manifestTxt(
         `${pyStrFloat(t.stepdown_mm)}|${pyStrFloat(t.stepover_mm)}`,
     );
   }
+  lines.push(...skippedManifestLines(generatorSkipped ?? []));
   for (const entry of plan.layers) {
     const L = byName.get(entry.layer)!;
     const tabs = entry.tabs ?? tabsForLayer(L, st);

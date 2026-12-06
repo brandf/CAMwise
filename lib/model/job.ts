@@ -479,10 +479,16 @@ export interface ToolpathStats {
 /** A loop the tool cannot fit (no offset ring at tool radius):
  * no moves for that loop, recorded here with reason
  * "tool_too_large". A recorded skip, never a silent omission
- * and never a job failure. */
+ * and never a job failure. The runtime entry also carries the
+ * loop index and a detail naming the mechanism — the filled-loop
+ * case rides under "tool_too_large" and only its detail tells it
+ * from "no ring fits" (V4.24 slice 12g); validate_job.ts requires
+ * {loop, reason, detail} on every entry. */
 export interface ToolpathSkipped {
   layer: string;
+  loop: number;
   reason: string;
+  detail: string;
 }
 
 /** The generated toolpaths (ts/toolpaths.ts, V3.1). Null until

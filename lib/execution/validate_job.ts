@@ -46,7 +46,10 @@ const OPERATIONS = ["drill", "bore", "pocket", "facing", "profile", "finish", "v
 // "island_clip_unresolved" and "finish_clipped_by_island"; V4.16
 // adds "vcarve_needs_clearing" (a wide V-carve region whose inward
 // offset pinched off — the flat has no boundary pass to trace).
-const SKIP_REASONS = ["tool_too_large", "offset_failed", "open_loop", "orphan_island", "island_too_small", "zero_depth", "island_clip_unresolved", "finish_clipped_by_island", "vcarve_needs_clearing", "contour_offset_vanished", "island_contour_vanished"] as const;
+// V4.24 slice 12 (g) adds "ledge_clip_unresolved" (a filled-loop
+// run that clips to nothing at a filled notch, even after the
+// 0.25 mm re-clip — the V3 clippedRuns port).
+const SKIP_REASONS = ["tool_too_large", "offset_failed", "open_loop", "orphan_island", "island_too_small", "zero_depth", "island_clip_unresolved", "ledge_clip_unresolved", "finish_clipped_by_island", "vcarve_needs_clearing", "contour_offset_vanished", "island_contour_vanished"] as const;
 const MOVE_TYPES = ["rapid", "feed", "arc"] as const;
 const EXPECTED_GENERATOR = "ts/toolpaths.ts";
 const EXPECTED_TOOLPATHS_VERSION = 1;

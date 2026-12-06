@@ -963,6 +963,57 @@ function clipRing(ring: Seg[], keep: (p: Pt) => boolean, stepMm: number): Seg[][
   });
 }
 
+/** Distance from a segment to an axis-aligned rect; 0 when an
+ * endpoint is inside (V3 segRectDist). Uses the segSegDist above. */
+function segRectDist(a: Pt, b: Pt, r: { x0: number; y0: number; x1: number; y1: number }): number {
+  const inside = (p: Pt): boolean => p.x >= r.x0 && p.x <= r.x1 && p.y >= r.y0 && p.y <= r.y1;
+  if (inside(a) || inside(b)) return 0;
+  const c = [
+    { x: r.x0, y: r.y0 }, { x: r.x1, y: r.y0 }, { x: r.x1, y: r.y1 }, { x: r.x0, y: r.y1 },
+  ];
+  let md = Infinity;
+  for (let i = 0; i < 4; i++) md = Math.min(md, segSegDist(a, b, c[i]!, c[(i + 1) % 4]!));
+  return md;
+}
+
+/** Minimum distance from a centre path (a closed ring or an open run
+ * of segments) to a ledge rect; 0 if any segment enters a rect.
+ * Exact (segment-to-rect), unlike the sampled keep test in ringRuns
+ * — a sub-step DROP zone between two samples is invisible to the
+ * sampler but not to this check. Lines sampled at 2 mm, arcs chorded
+ * at 2 deg, as in ringIslandGap. A bounding-box pre-filter keeps the
+ * common far-apart case O(1). (V3 ringLedgeGap, ported; V4.24 slice
+ * 12g — V3's ledgeDropped recording was not in the V4 port.)
+ * Exported for the skip-surfacing tests, which pin the verification
+ * primitive the ledge-drop recorder is built on. */
+export function ringLedgeGap(segs: Seg[], ledges: { x0: number; y0: number; x1: number; y1: number }[], toolR: number): number {
+  const sampleSeg = (s: Seg): Pt[] => {
+    if (s.kind === "line") {
+      const len = segLength(s);
+      const n = Math.max(1, Math.ceil(len / 2));
+      const pts: Pt[] = [];
+      for (let i = 0; i <= n; i++) {
+        pts.push({ x: s.p1.x + ((s.p2.x - s.p1.x) * i) / n, y: s.p1.y + ((s.p2.y - s.p1.y) * i) / n });
+      }
+      return pts;
+    }
+    return segPoints(s, 2);
+  };
+  const pts: Pt[] = [];
+  segs.forEach((s, i) => {
+    const sp = sampleSeg(s);
+    pts.push(...(i === segs.length - 1 ? sp : sp.slice(0, -1)));
+  });
+  let md = Infinity;
+  for (const ledge of ledges) {
+    const rb = { x0: Math.min(...pts.map((p) => p.x)), y0: Math.min(...pts.map((p) => p.y)), x1: Math.max(...pts.map((p) => p.x)), y1: Math.max(...pts.map((p) => p.y)) };
+    const dx = Math.max(rb.x0 - ledge.x1, ledge.x0 - rb.x1, 0), dy = Math.max(rb.y0 - ledge.y1, ledge.y0 - rb.y1, 0);
+    if (Math.hypot(dx, dy) >= toolR - 0.01) continue;
+    for (let i = 0; i + 1 < pts.length; i++) md = Math.min(md, segRectDist(pts[i]!, pts[i + 1]!, ledge));
+  }
+  return md;
+}
+
 function ringRuns(ring: Seg[], regionPts: Pt[], ledges: { x0: number; y0: number; x1: number; y1: number }[], stepMm: number, toolR: number): Seg[][] {
   const distToRect = (p: Pt, r: { x0: number; y0: number; x1: number; y1: number }): number => {
     const dx = Math.max(r.x0 - p.x, 0, p.x - r.x1);
@@ -1040,10 +1091,33 @@ function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
     // the wall ring (k = 0) stops above the fillet zone — so the
     // runs must know which ring they came from.
     const runs: { k: number; run: Seg[] }[] = [];
+    const ledgeDropped: string[] = [];
     if (rough.filled) {
+      // V4.24 slice 12 (g): clipRing's sampling can miss a sub-step
+      // DROP zone (a filled notch's DROP stretch is ~notch height +
+      // 2*(toolR - 0.01), < ~1 mm), so each run is verified against
+      // the EXACT ledge gap and re-clipped at 0.25 mm if it still
+      // violates; a run failing even then is dropped and recorded
+      // (never silently) — it can only be a sub-0.25 mm sliver the
+      // tool cannot resolve. Pattern copied from the island path in
+      // pocketRings (1 mm step + 0.25 mm re-clip) and from V3's
+      // clippedRuns, whose ledgeDropped recording the V4 port had
+      // dropped — a ledge-clipped run vanished with no record at
+      // all. The 2 mm clip step is V4's (V3 clips at 1 mm); only
+      // the verification + re-clip + recording are ported, so the
+      // traversal changes only where a run grazes a ledge.
+      const clippedRuns = (input: Seg[], k: number): void => {
+        for (const r of ringRuns(input, o.pts, rough.ledges, 2, toolR)) {
+          if (ringLedgeGap(r, rough.ledges, toolR) >= toolR - 0.01) { runs.push({ k, run: r }); continue; }
+          for (const r2 of ringRuns(r, o.pts, rough.ledges, 0.25, toolR)) {
+            if (ringLedgeGap(r2, rough.ledges, toolR) >= toolR - 0.01) runs.push({ k, run: r2 });
+            else ledgeDropped.push(`ring k=${k} run near ledge dropped after 0.25 mm re-clip (gap below ${(toolR - 0.01).toFixed(3)} mm)`);
+          }
+        }
+      };
       for (const item of rough.rings) {
-        if (item.segs) runs.push(...ringRuns(item.segs, o.pts, rough.ledges, 2, toolR).map((run) => ({ k: item.k, run })));
-        else for (const run of item.runs) runs.push(...ringRuns(run, o.pts, rough.ledges, 2, toolR).map((r) => ({ k: item.k, run: r })));
+        if (item.segs) clippedRuns(item.segs, item.k);
+        else for (const run of item.runs) clippedRuns(run, item.k);
       }
     }
     return {
@@ -1052,6 +1126,7 @@ function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
       rough,
       finish: isFinish ? pocketRings(o, toolR, stepover, toolR, floorR) : null,
       runs,
+      ledgeDropped,
     };
   });
   for (const rs of ringSets) {
@@ -1067,6 +1142,9 @@ function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
     }
     for (const detail of rs.rough.droppedRuns) {
       skipped.push({ loop: geom.outers.indexOf(rs.outer), reason: "island_clip_unresolved", detail });
+    }
+    for (const detail of rs.ledgeDropped) {
+      skipped.push({ loop: geom.outers.indexOf(rs.outer), reason: "ledge_clip_unresolved", detail });
     }
   }
   const levels = zLevels(zTop, zBot, stepdown);

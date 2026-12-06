@@ -223,12 +223,9 @@ interface UiToolpathOperation extends ToolpathOperation {
 }
 
 /** One skipped loop as the wire carries it: the lib
- * ToolpathSkipped plus the loop index and detail the generator
- * records, which the lib type omits. */
-interface UiToolpathSkipped extends ToolpathSkipped {
-  loop?: number;
-  detail?: string;
-}
+ * ToolpathSkipped (which since V4.24 slice 12g carries the loop
+ * index and detail the generator records). */
+interface UiToolpathSkipped extends ToolpathSkipped {}
 
 /** The toolpaths section as the wire carries it: the lib
  * ToolpathSet with the wire's operation / skipped shapes. */

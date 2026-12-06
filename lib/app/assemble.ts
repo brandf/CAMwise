@@ -62,6 +62,8 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { pyFormatFixed } from "../geometry/index.ts";
 import {
   CAMWISE_VERSION,
+  addGeneratorSkipsToManifest,
+  dedupeGeneratorSkips,
   formatToolPlanReport,
   manifestTxt,
   toolplanSettings,
@@ -1076,6 +1078,26 @@ export function toolpathsMotionLines(job: Record<string, unknown>, indent = ""):
       );
     }
   }
+  // Generator skips (V4.24 slice 12g): loops the generator could not
+  // cut, recorded in toolpaths.skipped — the same distinct skips the
+  // manifest carries on its # skipped: lines, so the report and the
+  // manifest agree. A job with no skips adds no line noise.
+  const rawSkipped = t["skipped"];
+  if (Array.isArray(rawSkipped) && rawSkipped.length > 0) {
+    const skipped = dedupeGeneratorSkips(
+      (rawSkipped as Record<string, unknown>[]).map((s) => ({
+        layer: String(s["layer"] ?? "?"),
+        reason: String(s["reason"] ?? "?"),
+        detail: typeof s["detail"] === "string" ? s["detail"] : "",
+      })),
+    );
+    if (skipped.length > 0) {
+      lines.push(`${indent}${skipped.length} skipped loop(s) left uncut by the generator (see manifest.txt # skipped: lines):`);
+      for (const s of skipped) {
+        lines.push(`${indent}  - ${s.layer}: ${s.reason}: ${s.detail}`);
+      }
+    }
+  }
   lines.push(
     `${indent}motion time is the toolpath clock, not a machine measurement — the live cut settles what the machine actually takes`,
   );
@@ -1112,6 +1134,36 @@ export function updateReportToolpaths(jobDir: string, job: Record<string, unknow
   if (text !== "" && !text.endsWith("\n")) text += "\n";
   writeFileSync(reportPath, text + section.join("\n"));
   job["outputs"] = collectOutputs(jobDir);
+}
+
+/** Rewrite manifest.txt with the generator skips (V4.24 slice 12g).
+ * The manifest is written at plan time, before toolpaths exist, so
+ * the toolpaths command (and the rerun's toolpaths round-trip) call
+ * this after generating toolpaths. No-op when the job has no
+ * toolpaths or the dir has no manifest.txt; idempotent (see
+ * addGeneratorSkipsToManifest). The fallback manifest_plan_<id>.txt
+ * files describe un-generated plans and are left alone — toolpaths
+ * exist only for the chosen plan. Call BEFORE updateReportToolpaths
+ * so the refreshed outputs hashes cover the rewritten manifest. */
+export function updateManifestSkips(jobDir: string, job: Record<string, unknown>): void {
+  const tp = job["toolpaths"];
+  if (tp === null || tp === undefined) return;
+  const t = tp as Record<string, unknown>;
+  const skipped = Array.isArray(t["skipped"]) ? (t["skipped"] as Record<string, unknown>[]) : [];
+  const manifestPath = join(jobDir, "manifest.txt");
+  if (!existsSync(manifestPath)) return;
+  const text = readFileSync(manifestPath, "utf-8");
+  writeFileSync(
+    manifestPath,
+    addGeneratorSkipsToManifest(
+      text,
+      skipped.map((s) => ({
+        layer: String(s["layer"] ?? "?"),
+        reason: String(s["reason"] ?? "?"),
+        detail: typeof s["detail"] === "string" ? s["detail"] : "",
+      })),
+    ),
+  );
 }
 
 function repoRoot(): string {
