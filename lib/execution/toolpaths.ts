@@ -1089,9 +1089,14 @@ function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
       pass: { kind: "rough", stepdown_index: li }, z_mm: r3(levelZ), z_top_mm: r3(zTop), z_bottom_mm: r3(bottomZ),
       tabs: null, moves: [], skipped: [], notes: [],
     };
-    // Layer-level skips (no ring fits, open loops) are recorded once,
-    // on the first level entry; per-entry skips (island contours that
-    // vanish) are recorded on the entry where they happen.
+    // Layer-level skips (no ring fits, open loops) are recorded on
+    // the first level entry; per-entry skips (island contours that
+    // vanish) are recorded on the entry where they happen. A level
+    // entry that cuts nothing ALSO carries the layer skips (added
+    // after the traversal below): without them it is an empty op
+    // with no recorded reason and the job validator refuses it
+    // (kookabus P03 D49.00: 21 levels, only level 0 recorded the
+    // tool_too_large skip — V4.24 slice 2).
     if (li === 0) entry.skipped.push(...skipped);
     let cur: Pt | null = null;
     for (const rs of ringSets) {
@@ -1291,6 +1296,13 @@ function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
       }
     }
     if (cur) entry.moves.push(mvRapid(cur.x, cur.y, clearanceZ));
+    // A level that cuts nothing carries the layer-level skips too:
+    // otherwise it is an empty op with no recorded reason and the
+    // job validator refuses it (see the comment at the entry
+    // construction above). When `skipped` is empty there is nothing
+    // to record, and the entry still fails validation — correctly:
+    // a genuinely empty op with no reason must fail.
+    if (entry.moves.length === 0 && li !== 0) entry.skipped.push(...skipped);
     entries.push(entry);
   });
   // Finish pass (single full-depth contour) where the plan calls for
@@ -2356,6 +2368,11 @@ function buildFacing(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
     // End at clearance (the next operation's first rapid must not
     // be a diagonal from depth — see the pocket's final retract).
     if (cur) entry.moves.push(mvRapid(cur.x, cur.y, clearanceZ));
+    // A level that cuts nothing carries the layer-level skips too —
+    // same rule as buildPocket (V4.24 slice 2): without them it is
+    // an empty op with no recorded reason and the job validator
+    // refuses it. Level 0 already carries them (above).
+    if (entry.moves.length === 0 && li !== 0) entry.skipped.push(...skipped);
     entries.push(entry);
   });
   return entries;
