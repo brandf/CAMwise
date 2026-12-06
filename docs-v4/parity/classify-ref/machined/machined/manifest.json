@@ -156,6 +156,7 @@
         "shrink": 8.0,
         "corner_angles_deg": [90.0, 90.0, 90.0, 90.0],
         "notches": [],
+        "loop_rings": [{"perim_mm": 80, "shrink": 8, "notches": [], "collapse_mm": 10.026}],
         "loop_count": 1
       }
     },
@@ -182,6 +183,7 @@
         "shrink": 8.0,
         "corner_angles_deg": [90.0, 90.0, 90.0, 90.0, 270.0, 90.0],
         "notches": [],
+        "loop_rings": [{"perim_mm": 200, "shrink": 8, "notches": [], "collapse_mm": 18.501}],
         "loop_count": 1
       }
     },
@@ -208,6 +210,7 @@
         "shrink": 8.0,
         "corner_angles_deg": [90.0, 90.0, 90.0, 90.0],
         "notches": [],
+        "loop_rings": [{"perim_mm": 100, "shrink": 8, "notches": [], "collapse_mm": 10.026}],
         "loop_count": 1
       },
       "depends_on": "POCKET_D5.00"

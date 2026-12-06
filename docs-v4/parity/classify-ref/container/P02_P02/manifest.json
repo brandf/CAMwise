@@ -46,6 +46,7 @@
         "shrink": 6.431,
         "corner_angles_deg": [],
         "notches": [],
+        "loop_rings": [{"perim_mm": 188.496, "shrink": 6.283, "notches": [], "collapse_mm": 9999}],
         "loop_count": 1
       }
     },
