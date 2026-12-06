@@ -923,7 +923,11 @@ export function traversedRingGaps(nRings: number, _stepover: number, _toolR: num
  * sum is the true traversal whenever the rings do not tile
  * the area. V3's kept-ring sum is NOT applied: it prices
  * only the rings a finding-13 drop keeps, and V4's
- * generator drops none.) */
+ * generator drops none.)
+ * (V4.24 slice 9, finding-6 (3): a level with no moves
+ * prices nothing — when no ring fits at the wall offset
+ * the whole estimate is 0, not just the cut term. See the
+ * no-ring guard below.) */
 /** One entry of the island model: a maximal chain starting at
  * a re-entry from clearance — its first item plus the
  * consecutive closed rings chained after it at depth. */
@@ -1243,7 +1247,6 @@ function estPocketIsland(
   }
   return total;
 }
-
 export function estPocket(
   layer: PlanInputLayer,
   tool: PlanTool,
@@ -1294,13 +1297,45 @@ export function estPocket(
   if (ledges.length > 0 && bbox !== null && shrink !== null && shrink !== undefined && contours === 1) {
     return estPocketFilled(layer, tool, st, ledges, bbox, shrink, allowance);
   }
+  // No-ring guard (V4.24 slice 9, finding-6 (3)): the
+  // generator emits no ring when the k=0 offset vanishes —
+  // wallOff = toolR + allowance - overcutMm - 0.01 (the 0.01
+  // centreline nudge, overcutMm pockets only; buildPocket) —
+  // and a level with no moves prices no cut AND no
+  // plunge/rapid. The test is the ring-0 length,
+  // perim - shrink * genWallOff <= 0: a surviving offset
+  // has positive true length, and the Steiner length equals
+  // it while the offset is simple, so the test never fires
+  // on a pocket the generator cuts. The overcutMm MUST enter
+  // it: the estimator's wall offset (toolR + allowance) is
+  // larger than the generator's, so a guard without the
+  // overcutMm would zero pockets that fit only via it.
+  // Unfilled path only: the generator fills notches before
+  // offsetting, so a filled loop can survive where the raw
+  // loop does not. The epsilon absorbs float noise at the
+  // exact-collapse boundary (the generator's own 0.01 nudge
+  // already moves a point-collapse off the boundary, so a
+  // length at/below it is genuinely empty). The test sums
+  // over the layer's loops (perim and shrink both add on
+  // merge), so it fires only when the layer's total ring-0
+  // length is non-positive — a layer mixing a cuttable
+  // pocket with many uncuttable ones could in principle
+  // mis-fire; no such layer exists in the five jobs (the
+  // milestone-1 scan found only single-loop D49.00).
+  // Known limitation: the test under-detects skinny shapes
+  // (a long narrow slot's Steiner length stays positive
+  // while its offset is empty) — the exact test needs the
+  // classifier to emit inradius_mm (V3 has it; V4 does not).
+  const genWallOff = toolR + allowance - overcutMm - (overcutMm > 0 ? 0.01 : 0);
+  if (perim - sFactor * genWallOff <= 1e-9) {
+    return 0;
+  }
   // Island branch (V4.24 slice 8): an island pocket is priced
   // by its entries, never by the slot/MRR area sweep — the
   // MRR charges the uncut island disc and prices every ring
   // once. Guards fail safe to the slot/MRR path below.
   const islandT = estPocketIsland(layer, tool, st, overcutMm, allowance);
-  if (islandT !== null) return islandT;
-  // cutting time: MRR, or the ring sum for a slot-like pocket.
+  if (islandT !== null) return islandT;  // cutting time: MRR, or the ring sum for a slot-like pocket.
   // The MRR prices WHOLE levels (V4.24 slice 5, V3 gap-check
   // fix): passes x area / (feed x stepover). The old formula
   // divided by the full stepdown and priced FRACTIONAL levels —
