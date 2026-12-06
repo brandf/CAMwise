@@ -20,6 +20,8 @@ const INPUTS = [
   "lib/execution/sim_gpu_v2.ts",
   "lib/execution/sim_grid.ts",
   "lib/execution/clamp_check.ts",
+  "lib/execution/compute.ts",
+  "lib/execution/dawn.ts",
   "lib/model/index.ts",
   "lib/model/errors.ts",
   "lib/model/progress.ts",
