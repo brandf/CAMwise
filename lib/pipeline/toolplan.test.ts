@@ -692,28 +692,27 @@ describe("approach span (V4.23, finding-6 (n) port)", () => {
   // numbers): slot_r = 37.31/(45.2x0.9) = 0.917, so the slot
   // branch; rings = floor((0.9-0.25)/0.2)+1 = 4, lens with the
   // classifier shrink 8.0: 43.2/41.6/40.0/38.4, cut = 163.2x85/8
-  // = 1734.00 s; inter-ring feeds 3 x 0.2 x 1.0 x 85/8 = 6.375 s
-  // (factor 1.0 — the classifier emits no corner_angles_deg
-  // yet; the true factor is sqrt(2), see below); plunge
-  // (85x83.2 + 0.25x3570)/2.67 = 2982.9588 s; vertical retracts
-  // (7072+913.7)/50 = 159.714 s; approaches 0.20 s (level 0
-  // nominal 10 mm) + 84 x 0.6/50 = 1.008 s (levels 1+ span
-  // 3 x 0.2 x 1.0 = 0.6 mm); ring0 (45.2-8x0.25)/8 = 5.4 s.
-  // Total 4889.6558 s against V4 motion 4898.5270 s (gap
-  // -8.87 s — NOT within the +/-2 s bar, and the reason is
-  // named, not hidden: the level-0 inter-op entry rapid is
-  // 300.272 mm = 6.005 s vs the nominal 10 mm = 0.2 s (-5.8 s,
-  // E3's domain — the layer estimator cannot see the previous
-  // operation's end), and the factor-1.0 fallback under-prices
-  // the true sqrt(2) inter-ring feeds by 2.65 s and the span
-  // by 0.42 s (-3.06 s, recovered when the classifier emits
-  // corner_angles_deg). Net of those two known residuals the
-  // layer-estimator gap is ~0 s. The pin discriminates the
-  // span: without it (and without the shrink port and the feed
-  // term — the pre-fix value) the total is 4939.20 s; with the
-  // span charged twice on levels 1+ it would be 4888.6478 s;
-  // with the span on level 0 too (the inter-op approach is
-  // E3's, not the span's) it would be 4889.4678 s.
+  // = 1734.00 s; inter-ring feeds 3 x 0.2 x sqrt(2) x 85/8 =
+  // 9.0155 s (factor sqrt(2) — the classifier emits
+  // corner_angles_deg [90, 90, 90, 90] since V4.24 slice 1, and
+  // the all-lines check passes: 4 x 2*tan(45deg) = 8.0 =
+  // shrink); plunge (85x83.2 + 0.25x3570)/2.67 = 2982.9588 s;
+  // vertical retracts (7072+913.7)/50 = 159.714 s; approaches
+  // 0.20 s (level 0 nominal 10 mm) + 84 x 0.8485/50 = 1.4255 s
+  // (levels 1+ span 3 x 0.2 x sqrt(2) = 0.8485 mm); ring0
+  // (45.2-8x0.25)/8 = 5.4 s. Total 4892.7139 s against V4
+  // motion 4898.5270 s (gap -5.81 s — NOT within the +/-2 s
+  // bar, and the reason is named, not hidden: the level-0
+  // inter-op entry rapid is 300.272 mm = 6.005 s vs the
+  // nominal 10 mm = 0.2 s (-5.8 s, E3's domain — the layer
+  // estimator cannot see the previous operation's end). Net
+  // of that known residual the layer-estimator gap is ~0 s.
+  // The pin discriminates the span: without it (and without
+  // the shrink port and the feed term — the pre-fix value) the
+  // total is 4939.20 s; with the span charged twice on levels
+  // 1+ it would be 4891.2884 s; with the span on level 0 too
+  // (the inter-op approach is E3's, not the span's) it would
+  // be 4892.5309 s.
   const D2120_MOTION = 4898.5270;
   function d2120Layer(): PlanInputLayer {
     return {
@@ -731,6 +730,10 @@ describe("approach span (V4.23, finding-6 (n) port)", () => {
         corner_radius_mm: 0,
         bbox_mm: [33.9, 75.05, 35.7, 95.85],
         shrink: 8.0,
+        // V4.24: the classifier emits the four 90-degree
+        // corners, so the ring-feed factor is sqrt(2) (the
+        // all-lines check passes: 4 x 2*tan(45deg) = 8.0).
+        corner_angles_deg: [90, 90, 90, 90],
         loop_count: 1,
         notches: [],
       },
@@ -742,23 +745,22 @@ describe("approach span (V4.23, finding-6 (n) port)", () => {
     return st;
   }
 
-  test("D21.20 absolute pin (span + shrink + feed, factor 1.0)", () => {
+  test("D21.20 absolute pin (span + shrink + feed, factor sqrt(2))", () => {
     const got = estPocket(d2120Layer(), makeEndmill(0.5, d2120Settings()), d2120Settings());
-    expect(got).toBeCloseTo(4889.6558, 2);
-    // Gap against V4 motion, with the known residuals named in
-    // the comment above: -5.8 s level-0 inter-op entry (E3),
-    // -3.06 s factor-1.0 under-price (classifier follow-up).
-    expect(got - D2120_MOTION).toBeCloseTo(-8.8712, 2);
+    expect(got).toBeCloseTo(4892.7139, 2);
+    // Gap against V4 motion, with the known residual named in
+    // the comment above: -5.8 s level-0 inter-op entry (E3).
+    expect(got - D2120_MOTION).toBeCloseTo(-5.8131, 2);
     expect(Math.abs(got - 4939.20)).toBeGreaterThan(2.0);
-    expect(Math.abs(got - 4888.6478)).toBeGreaterThan(0.05);
-    expect(Math.abs(got - 4889.4678)).toBeGreaterThan(0.05);
+    expect(Math.abs(got - 4891.2884)).toBeGreaterThan(0.05);
+    expect(Math.abs(got - 4892.5309)).toBeGreaterThan(0.05);
   });
 
   test("ringFeedFactor: 1.0 without angles, sqrt(2) for 90-degree first corners", () => {
-    expect(ringFeedFactor(d2120Layer())).toBe(1.0);
-    const angled = d2120Layer();
-    angled.est.corner_angles_deg = [90, 90, 90, 90];
-    expect(ringFeedFactor(angled)).toBeCloseTo(Math.SQRT2, 10);
+    const plain = d2120Layer();
+    delete plain.est.corner_angles_deg;
+    expect(ringFeedFactor(plain)).toBe(1.0);
+    expect(ringFeedFactor(d2120Layer())).toBeCloseTo(Math.SQRT2, 10);
     // Arc loop: the all-lines check fails (sum 2*tan(45deg) =
     // 8.0 vs shrink 2*pi), so the factor falls back to 1.0.
     const arced = d2120Layer();
@@ -805,6 +807,9 @@ describe("approach span (V4.23, finding-6 (n) port)", () => {
         corner_radius_mm: 0,
         bbox_mm: [0, 0, 60, 60],
         shrink: 6.431,
+        // V4.24: a lone circle has no corners — the classifier
+        // emits [], so the factor stays 1.0.
+        corner_angles_deg: [],
         loop_count: 1,
         notches: [],
       },

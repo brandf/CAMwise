@@ -942,6 +942,70 @@ function pocketCornerRadius(segs: ClassSeg[]): number | null {
   return null;
 }
 
+/** Interior angle (degrees) of each counted corner of a pocket
+ * outline — one entry per corner counted by the corner count
+ * (arcs + sharp line-line vertices), in wire order.
+ * (step_to_vcarve.py _pocket_corner_angles, finding-6 (c);
+ * V4.24 slice 1.) A sharp line-line vertex gets its exact
+ * interior angle from the turn between the two direction
+ * vectors and the loop's orientation (signed area): theta =
+ * pi - phi for a CCW loop, pi + phi for a CW loop, where phi
+ * is the signed turn. An arc segment (a filleted corner) gets
+ * 90.0 — the scorer behaviour for filleted corners is
+ * preserved (the design radius already accounts for the fillet;
+ * the angle correction matters for sharp corners). A lone
+ * circle has no corners ([]) and an empty outline has none.
+ * Angles are rounded to 3 decimals, like the other est
+ * measurements. The estimator reads these as the ring-feed
+ * factor input (ringFeedFactor takes angles[-1], the first
+ * vertex's interior angle, when the all-lines check passes). */
+export function pocketCornerAngles(segs: ClassSeg[]): number[] {
+  if (!segs.length) return [];
+  if (segs.length === 1 && segs[0]!.kind === "circle") return [];
+  // Loop orientation from the signed area of the wire vertices
+  // (arc endpoints stand in for arcs — only the sign matters).
+  const pts = segs.map((s) => segEnds(s)[0]!);
+  let area2 = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const p0 = pts[i]!;
+    const p1 = pts[(i + 1) % pts.length]!;
+    area2 += p0.x * p1.y - p1.x * p0.y;
+  }
+  const ccw = area2 > 1e-12;
+  const angles: number[] = [];
+  const n = segs.length;
+  for (let i = 0; i < n; i++) {
+    const s = segs[i]!;
+    if (s.kind === "arc") {
+      angles.push(90.0);
+      continue;
+    }
+    const a = segs[i]!;
+    const b = segs[(i + 1) % n]!;
+    if (a.kind !== "line" || b.kind !== "line") continue;
+    const d1: [number, number] = [a.p2.x - a.p1.x, a.p2.y - a.p1.y];
+    const d2: [number, number] = [b.p2.x - b.p1.x, b.p2.y - b.p1.y];
+    const n1 = Math.hypot(d1[0], d1[1]);
+    const n2 = Math.hypot(d2[0], d2[1]);
+    if (n1 < 1e-9 || n2 < 1e-9) continue;
+    const cosang = (d1[0] * d2[0] + d1[1] * d2[1]) / (n1 * n2);
+    if (cosang < Math.cos((10 * Math.PI) / 180)) {
+      if (Math.abs(area2) < 1e-12) {
+        angles.push(90.0);
+        continue;
+      }
+      const u: [number, number] = [d1[0] / n1, d1[1] / n1];
+      const w: [number, number] = [d2[0] / n2, d2[1] / n2];
+      const phi = Math.atan2(u[0] * w[1] - u[1] * w[0], u[0] * w[0] + u[1] * w[1]);
+      const theta = ccw ? Math.PI - phi : Math.PI + phi;
+      let deg = ((theta * 180) / Math.PI) % 360;
+      if (deg <= 0) deg = 360 + deg;
+      angles.push(pyRound(deg, 3));
+    }
+  }
+  return angles;
+}
+
 /** Narrowest CUTTABLE passage of a pocket outline (mm), from
  * pairs of parallel straight edges facing each other across
  * the interior (B24 kookabus fix, step_to_vcarve.py
@@ -1937,6 +2001,22 @@ async function classifySolid(
             }
           } else if (k === "shrink") {
             (e0 as Record<string, number>)[k] = pyRound(((e0[k] as number) ?? 0) + (v as number), 3);
+          } else if (k === "corner_angles_deg") {
+            // V4.24: corner angles concatenate (per pocket),
+            // like V3 (step_to_vcarve.py est merge) — a side
+            // without the field leaves the merged list unknown
+            // (the key is dropped) and the estimator falls back
+            // to factor 1.0. Without this case the merge
+            // silently drops the field and every merged pocket
+            // loses its factor.
+            const cur = e0[k] as number[] | undefined;
+            if (Array.isArray(cur) && Array.isArray(v)) {
+              (e0 as Record<string, unknown>)[k] = [...cur, ...(v as number[])];
+            } else if (cur === undefined && Array.isArray(v)) {
+              (e0 as Record<string, unknown>)[k] = [...(v as number[])];
+            } else if (!Array.isArray(cur)) {
+              delete (e0 as Record<string, unknown>)[k];
+            }
           }
         }
         if (operation === "profile") {
@@ -2112,6 +2192,14 @@ async function classifySolid(
           ? [pyRound(Math.min(...xs), 3), pyRound(Math.min(...ys), 3), pyRound(Math.max(...xs), 3), pyRound(Math.max(...ys), 3)]
           : null,
         shrink: pyRound(loopShrink(poly), 3),
+        // V4.24: the corner angles, in wire order — the
+        // estimator's ring-feed factor input (ringFeedFactor
+        // reads angles[-1]). Always present, matching V3
+        // (which emits the key on every pocket est, [] for a
+        // lone circle); the parity reference manifests predate
+        // the field, so this is a re-baseline the parent
+        // verifies — see battery_v424 §1.
+        corner_angles_deg: pocketCornerAngles(segs),
         notches,
       },
     };
