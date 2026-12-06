@@ -97,17 +97,23 @@ function distToLoopExact(p: Pt, loop: Loop): number {
  *   endpoints sit at clearance ~toolR - 0.01, below the connect
  *   threshold toolR - 0.005 — plus one per intra-line re-entry).
  * - acrossMm: total horizontal rapid length between consecutive
- *   raster runs at clearance, EXCLUDING the first run's entry
- *   (that rapid starts at the previous entry's end — inter-entry
- *   travel, priced at the plan level by E3, not in the layer est).
+ *   raster runs at clearance, EXCLUDING the first run's entry.
+ *   The rapid into the first run starts at the previous section's
+ *   end — within the vcarve entry, priced by the vcarve_entry_mm
+ *   chain (V4.16 F12), not here; only the entry's very first
+ *   section's entry rapid is inter-entry travel (E3's domain).
  * - lines: number of raster lines (informational; equals plunges
  *   when every line has one run and no run connects at depth).
+ * - firstPt / lastPt: the first run's start and the last run's end
+ *   in the traversal's zigzag order (V4.16 F12) — the section's
+ *   entry and exit, for chaining the inter-section rapids.
+ *   Undefined when the loop has no raster line.
  * The mirror is kept honest by the fixture test, which pins these
  * numbers against the toolpaths the generator actually emits for
  * the same loop. */
 export function vcarveFlatStats(
   loop: Loop, toolR: number, step: number,
-): { feedMm: number; plunges: number; acrossMm: number; lines: number } {
+): { feedMm: number; plunges: number; acrossMm: number; lines: number; firstPt?: { x: number; y: number }; lastPt?: { x: number; y: number } } {
   const pts = loopPoints(loop);
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
   for (const p of pts) {
@@ -218,12 +224,15 @@ export function vcarveFlatStats(
   let plunges = 0;
   let acrossMm = 0;
   let cur: Pt | null = null;
+  let firstPt: Pt | undefined;
+  let lastPt: Pt | undefined;
   let dir = 1;
   for (const line of lines) {
     const runs = dir === 1 ? line.runs : [...line.runs].reverse().map(([a, b]) => [b, a] as [number, number]);
     for (const [rx0, rx1] of runs) {
       const start: Pt = { x: rx0, y: line.y };
       const end: Pt = { x: rx1, y: line.y };
+      if (!firstPt) firstPt = start;
       if (!cur) {
         plunges++;
       } else if (cur.x === start.x && cur.y === start.y) {
@@ -236,10 +245,11 @@ export function vcarveFlatStats(
       }
       feedMm += Math.abs(rx1 - rx0);
       cur = end;
+      lastPt = end;
     }
     dir = -dir;
   }
-  return { feedMm, plunges, acrossMm, lines: lines.length };
+  return { feedMm, plunges, acrossMm, lines: lines.length, firstPt, lastPt };
 }
 
 // ---------- exact offset ----------

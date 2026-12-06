@@ -2668,6 +2668,10 @@ export function fixFacingLayers(
  *   depth), the vertical rapids back up, and the horizontal
  *   rapids between lines. The first entry's horizontal rapid is
  *   inter-entry travel — priced at the plan level, not here.
+ * - The inter-section entry rapids (V4.16 F12, vcarve_entry_mm):
+ *   the jumps between the sections buildVCarve emits in order,
+ *   priced at the rapid rate. E3 never sees them (they are WITHIN
+ *   the vcarve entry); only the entry's very first op is E3's.
  * - Otherwise (no measured stats) the old area-based flat term,
  *   gated on the layer being wide (min_width >= bit diameter):
  *   the flat area, roughly the outline area, swept on the
@@ -2701,6 +2705,15 @@ export function estVCarve(L: PlanInputLayer, tool: PlanTool, st: ToolplanSetting
   } else {
     seconds = perim / feed;
   }
+  // Inter-section entry rapids (V4.16 F12): the jumps between the
+  // sections buildVCarve emits in order (centerline -> raster
+  // within a loop, raster -> next loop's centerline), summed in
+  // vcarve_entry_mm by the layer builder. E3 never sees them (they
+  // are WITHIN the vcarve entry); the entry's very first op is
+  // excluded from the sum (E3's domain). Priced at the rapid rate.
+  // Added here, before the flat branch, so both return paths below
+  // carry it.
+  seconds += (e.vcarve_entry_mm ?? 0) / 50;
   const flatFeed = e.flat_feed_mm;
   const flatPlunges = e.flat_plunges ?? 0;
   if (flatPlunges > 0 && flatFeed !== undefined) {

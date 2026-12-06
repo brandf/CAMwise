@@ -32,7 +32,8 @@
         "centerline_runs": 7,
         "centerline_first_depth_mm": 19.848,
         "centerline_last_depth_mm": 10.16,
-        "centerline_across_mm": 173.434
+        "centerline_across_mm": 173.434,
+        "vcarve_entry_mm": 122.543
       }
     },
     {
@@ -82,7 +83,7 @@
         "id": "A",
         "variant": "single",
         "change_seconds": 120,
-        "cutting_seconds": 443.9,
+        "cutting_seconds": 446.3,
         "dependency_warnings": [],
         "finish_pockets": 0,
         "layers": [
@@ -91,7 +92,7 @@
             "operation": "vcarve",
             "kind": "v-bit",
             "tool_id": "VB90-12.00",
-            "seconds": 389.2,
+            "seconds": 391.6,
             "allowance_mm": 0,
             "overcut_mm_per_side": 0,
             "tabs": null,
@@ -151,7 +152,7 @@
         "id": "B",
         "variant": "single",
         "change_seconds": 120,
-        "cutting_seconds": 445.4,
+        "cutting_seconds": 447.9,
         "dependency_warnings": [],
         "finish_pockets": 0,
         "layers": [
@@ -160,7 +161,7 @@
             "operation": "vcarve",
             "kind": "v-bit",
             "tool_id": "VB90-12.00",
-            "seconds": 389.2,
+            "seconds": 391.6,
             "allowance_mm": 0,
             "overcut_mm_per_side": 0,
             "tabs": null,
@@ -220,7 +221,7 @@
         "id": "C",
         "variant": "single",
         "change_seconds": 120,
-        "cutting_seconds": 447,
+        "cutting_seconds": 449.4,
         "dependency_warnings": [],
         "finish_pockets": 0,
         "layers": [
@@ -229,7 +230,7 @@
             "operation": "vcarve",
             "kind": "v-bit",
             "tool_id": "VB90-12.00",
-            "seconds": 389.2,
+            "seconds": 391.6,
             "allowance_mm": 0,
             "overcut_mm_per_side": 0,
             "tabs": null,

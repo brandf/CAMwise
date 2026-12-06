@@ -1808,19 +1808,26 @@ function refineVCarveChains(
  *   lastDepth, where gap is the clearance gap the estimator adds.
  * - acrossMm: Σ dist(end of run k, start of run k+1) WITHIN the
  *   loop — the horizontal rapids between runs. The rapid into a
- *   loop's first run is inter-entry travel (E3's plan-level
- *   domain) and is excluded, like the flat raster's line-1 across.
+ *   loop's first run is excluded from acrossMm: the first section's
+ *   is inter-entry travel (E3's plan-level domain); later sections'
+ *   are the vcarve_entry_mm chain (V4.16 F12).
+ * - firstPt / lastPt: the first emitted run's first point and the
+ *   last emitted run's last point (V4.16 F12) — the section's entry
+ *   and exit, for chaining the inter-section rapids in buildVCarve's
+ *   emission order. Undefined when the loop emits no run.
  * The mirror is kept honest by the fixture test, which pins these
  * numbers against the toolpaths the generator actually emits for
  * the same loop. */
 export function vcarveCenterlineStats(
   loop: Loop, toolR: number, angleDeg: number, pitchMm = 0.125,
-): { feedMm: number; runs: number; firstDepthMm: number; lastDepthMm: number; acrossMm: number } {
+): { feedMm: number; runs: number; firstDepthMm: number; lastDepthMm: number; acrossMm: number; firstPt?: { x: number; y: number }; lastPt?: { x: number; y: number } } {
   const pitch = pitchMm > 0 ? pitchMm : 0.125;
   const { chains: rawChains } = vcarveCenterline(loop, pitch);
   const chains = extendVCarveChainEnds(rawChains, loop);
   const tanHalf = Math.tan(((angleDeg / 2) * Math.PI) / 180);
   let feedMm = 0, runs = 0, firstDepthMm = 0, lastDepthMm = 0, acrossMm = 0;
+  let firstPt: { x: number; y: number } | undefined;
+  let lastPt: { x: number; y: number } | undefined;
   let prevEnd: { x: number; y: number } | null = null;
   for (const chain of chains) {
     const { narrow } = splitVCarveChain(chain, toolR);
@@ -1840,13 +1847,44 @@ export function vcarveCenterlineStats(
       runs += 1;
       firstDepthMm += run[0]!.clearance / tanHalf;
       lastDepthMm += run[run.length - 1]!.clearance / tanHalf;
+      if (!firstPt) firstPt = { x: run[0]!.x, y: run[0]!.y };
+      lastPt = { x: run[run.length - 1]!.x, y: run[run.length - 1]!.y };
       if (prevEnd !== null) {
         acrossMm += Math.hypot(run[0]!.x - prevEnd.x, run[0]!.y - prevEnd.y);
       }
       prevEnd = { x: run[run.length - 1]!.x, y: run[run.length - 1]!.y };
     }
   }
-  return { feedMm, runs, firstDepthMm, lastDepthMm, acrossMm };
+  return { feedMm, runs, firstDepthMm, lastDepthMm, acrossMm, firstPt, lastPt };
+}
+
+/** Inter-section entry rapids for one V-carve layer (V4.16 F12):
+ * the horizontal rapids buildVCarve charges between the sections it
+ * emits in order (per loop: centerline then raster; loops in order),
+ * chained from the sections' first/last points (the stats'
+ * firstPt/lastPt). The rapid into the FIRST section is excluded —
+ * that rapid starts at the previous entry's end, so it is inter-entry
+ * travel (E3's plan-level domain). A section with no emitted runs or
+ * lines has no endpoints and emits no op, so it is skipped. The
+ * chain is exact when every section between two chained sections is
+ * itself a stats section; a flat-boundary pass is NOT a stats
+ * section (F10's domain — the boundary pass itself is unpriced), so
+ * with a boundary pass between the centerline and the raster the
+ * chain under-prices by the triangle slack between the direct jump
+ * and the via-boundary route. On the fixture there is no boundary
+ * pass (the taper's whole-loop offset collapses) and the chain is
+ * exact: 59.706 + 62.836 = 122.542 mm. */
+export function vcarveEntryMm(
+  sections: ReadonlyArray<{ firstPt?: { x: number; y: number }; lastPt?: { x: number; y: number } }>,
+): number {
+  let mm = 0;
+  let prevEnd: { x: number; y: number } | null = null;
+  for (const s of sections) {
+    if (!s.firstPt || !s.lastPt) continue;
+    if (prevEnd !== null) mm += Math.hypot(s.firstPt.x - prevEnd.x, s.firstPt.y - prevEnd.y);
+    prevEnd = s.lastPt;
+  }
+  return mm;
 }
 
 /** Ridge-bounded raster step for V-bit flat clearing (V4.16 slice B):

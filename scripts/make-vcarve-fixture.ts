@@ -20,7 +20,7 @@ import {
   parseDxf, entitiesToSegs, parseLwpl, repairArcsInLayer, assemble, loopPoints,
 } from "../lib/geometry/index.ts";
 import { vcarveFlatStats } from "../lib/geometry/offset.ts";
-import { vcarveCenterlineStats } from "../lib/execution/toolpaths.ts";
+import { vcarveCenterlineStats, vcarveEntryMm } from "../lib/execution/toolpaths.ts";
 import { planTools, toolplanSettings, type FacingFixupLayer } from "../lib/pipeline/toolplan.ts";
 import type { ToolplanConfig } from "../lib/model/index.ts";
 
@@ -193,6 +193,31 @@ const vcarveCenterline = (() => {
   };
 })();
 
+// Inter-section entry rapids for the vcarve est (V4.16 F12):
+// the jumps between the sections buildVCarve emits in order —
+// per loop centerline then raster, loops in assemble order
+// (taper first, then rect, the generator's order) — chained from
+// the sections' first/last points. The taper's centerline ->
+// raster (59.706 mm) plus raster -> rect centerline (62.836 mm)
+// = 122.542 mm; the rect has no raster, so the chain ends at its
+// centerline. The entry's very first op (taper centerline op 0)
+// is excluded (E3's domain).
+const vcarveEntry = (() => {
+  const parsed = parseDxf(dxfText);
+  const byLayer = entitiesToSegs(parsed);
+  const segs = byLayer.get(VCARVE_LAYER)!;
+  repairArcsInLayer(segs);
+  const loops = assemble(segs);
+  if (loops.length !== 2) throw new Error(`entry stats: expected 2 vcarve loops, got ${loops.length}`);
+  const step = 2 * 0.05 * Math.tan(((90 / 2) * Math.PI) / 180); // ridge step, 90 deg bit
+  const sections = [];
+  for (const loop of loops) {
+    sections.push(vcarveCenterlineStats(loop, 12 / 2, 90));
+    sections.push(vcarveFlatStats(loop, 12 / 2, step));
+  }
+  return { vcarve_entry_mm: Math.round(vcarveEntryMm(sections) * 1000) / 1000 };
+})();
+
 const layers: FacingFixupLayer[] = [
   {
     layer: VCARVE_LAYER,
@@ -212,6 +237,7 @@ const layers: FacingFixupLayer[] = [
       vbit_dia_mm: 12,
       ...vcarveFlat,
       ...vcarveCenterline,
+      ...vcarveEntry,
     },
   },
   {

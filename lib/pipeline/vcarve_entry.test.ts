@@ -24,12 +24,12 @@
 // order, excluding the entry's very first op — E3's domain) at
 // 50 mm/s; the layer then prices 391.62 vs motion 391.621.
 //
-// M1: RED — this file asserts the fixed behaviour from the
-// EXISTING est fields only (the M2 field is not referenced here;
-// it lands with the pricing in M2). Test 1 fails by 2.45 s on the
-// base tree; test 3 pins the generator's own section endpoints
-// and the chained entry length from the generator's ops, the
-// ground truth the M2 stats must reproduce.
+// M2: the field is carried in the layer est and priced by
+// estVCarve; the stats expose each section's first/last points
+// and vcarveEntryMm chains them. Test 1 passes (391.62); test 3
+// pins the generator's own section endpoints and the chained
+// entry length from the generator's ops; tests 4–5 pin the stats
+// endpoints and the chain from the stats.
 //
 // Run: bun test lib/pipeline/vcarve_entry.test.ts (pure, no kernel).
 import { describe, test, expect } from "bun:test";
@@ -41,7 +41,8 @@ import {
   toolplanSettings,
   type PlanInputLayer,
 } from "./toolplan.ts";
-import { buildVCarve } from "../execution/toolpaths.ts";
+import { buildVCarve, vcarveCenterlineStats, vcarveEntryMm } from "../execution/toolpaths.ts";
+import { vcarveFlatStats } from "../geometry/offset.ts";
 import {
   parseDxf,
   entitiesToSegs,
@@ -76,9 +77,9 @@ function settingsWithTops(tops: Record<string, number>) {
 }
 
 // The fixture's vcarve layer as classified (job.json est, F6+F7
-// stats included) — existing fields only; the M2 entry field is
-// not carried yet, so the estimator prices 389.17 and the 2.45 s
-// gap stands until M2.
+// stats included) plus the F12 entry length, chained from the
+// sections' endpoints (122.542 mm — test 3's ground truth, test
+// 5's chain from the stats).
 function taperLayer(): PlanInputLayer {
   return {
     layer: "P01_P01__VCARVE_D6",
@@ -103,6 +104,7 @@ function taperLayer(): PlanInputLayer {
       centerline_first_depth_mm: 19.848,
       centerline_last_depth_mm: 10.16,
       centerline_across_mm: 173.434,
+      vcarve_entry_mm: 122.542,
     },
   };
 }
@@ -137,15 +139,15 @@ describe("vcarve inter-section entry rapids (V4.16 F12)", () => {
     const tool = makeVBitPlanTool(90, 12, st);
     // 389.17 (F6 centerline + F7 flat) + 122.542/50 = 2.451 for
     // the two entry rapids -> 391.62 vs motion 391.621 (gap +0.00).
-    // M2 supplies the entry length; on the base tree this fails
-    // by 2.45 s (est 389.17).
     expect(estVCarve(taperLayer(), tool, st)).toBeCloseTo(391.62, 0);
   });
 
-  test("control: the gap stands on the base tree (389.17)", () => {
+  test("control: without the entry field the gap stands (389.17)", () => {
     const st = settingsWithTops({ P01_P01: 12 });
     const tool = makeVBitPlanTool(90, 12, st);
-    expect(estVCarve(taperLayer(), tool, st)).toBeCloseTo(389.17, 2);
+    const layer = taperLayer();
+    delete (layer.est as Record<string, unknown>).vcarve_entry_mm;
+    expect(estVCarve(layer, tool, st)).toBeCloseTo(389.17, 2);
   });
 
   test("generator's section endpoints + chained entry length (ground truth)", () => {
@@ -187,5 +189,55 @@ describe("vcarve inter-section entry rapids (V4.16 F12)", () => {
     const entryMm =
       d(last(entries[3]!), first(entries[4]!)) + d(last(entries[4]!), first(entries[5]!));
     expect(entryMm).toBeCloseTo(122.542, 2);
+  });
+
+  test("stats expose each section's entry and exit points", () => {
+    const { taper, rect } = fixtureLoops();
+    const step = 2 * 0.05 * Math.tan(((90 / 2) * Math.PI) / 180);
+    const cl = vcarveCenterlineStats(taper, 12 / 2, 90);
+    const fl = vcarveFlatStats(taper, 12 / 2, step);
+    const clRect = vcarveCenterlineStats(rect, 12 / 2, 90);
+    const flRect = vcarveFlatStats(rect, 12 / 2, step);
+    // The stats' endpoints must match the generator's own op
+    // endpoints (test 3's ground truth) — the chain is only as
+    // honest as the endpoints it chains.
+    expect(cl.firstPt).toBeDefined();
+    expect(cl.lastPt).toBeDefined();
+    expect(cl.firstPt!.x).toBeCloseTo(88.64, 0);
+    expect(cl.firstPt!.y).toBeCloseTo(60.0, 0);
+    expect(cl.lastPt!.x).toBeCloseTo(99.89, 0);
+    expect(cl.lastPt!.y).toBeCloseTo(63.91, 0);
+    expect(fl.firstPt).toBeDefined();
+    expect(fl.lastPt).toBeDefined();
+    expect(fl.firstPt!.x).toBeCloseTo(41.49, 0);
+    expect(fl.firstPt!.y).toBeCloseTo(51.5, 0);
+    expect(fl.lastPt!.x).toBeCloseTo(42.24, 0);
+    expect(fl.lastPt!.y).toBeCloseTo(68.5, 0);
+    expect(clRect.firstPt).toBeDefined();
+    expect(clRect.lastPt).toBeDefined();
+    expect(clRect.firstPt!.x).toBeCloseTo(105.05, 0);
+    expect(clRect.firstPt!.y).toBeCloseTo(70.05, 0);
+    expect(clRect.lastPt!.x).toBeCloseTo(114.95, 0);
+    expect(clRect.lastPt!.y).toBeCloseTo(94.95, 0);
+    // The rect has no flat region: no raster lines, no endpoints.
+    expect(flRect.firstPt).toBeUndefined();
+    expect(flRect.lastPt).toBeUndefined();
+  });
+
+  test("chained entry length from the fixture loops' stats is 122.542", () => {
+    const { taper, rect } = fixtureLoops();
+    const step = 2 * 0.05 * Math.tan(((90 / 2) * Math.PI) / 180);
+    const sections = [
+      vcarveCenterlineStats(taper, 12 / 2, 90),
+      vcarveFlatStats(taper, 12 / 2, step),
+      vcarveCenterlineStats(rect, 12 / 2, 90),
+      vcarveFlatStats(rect, 12 / 2, step),
+    ];
+    // Sections in buildVCarve's emission order (per loop centerline
+    // then raster, loops in order); the rect's flat section has no
+    // endpoints and is skipped; the entry's very first op (taper
+    // centerline op 0) is excluded. Must equal test 3's chain from
+    // the generator's own ops.
+    expect(vcarveEntryMm(sections)).toBeCloseTo(122.542, 2);
   });
 });

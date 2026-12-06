@@ -342,6 +342,16 @@ export interface LayerEstimate {
   centerline_first_depth_mm?: number;
   centerline_last_depth_mm?: number;
   centerline_across_mm?: number;
+  /** V-carve inter-section entry rapids, summed over the layer's
+   * sections in buildVCarve's emission order (V4.16 F12): the
+   * horizontal rapid into each section after the first (centerline
+   * -> raster within a loop, raster -> next loop's centerline),
+   * chained from the sections' first/last points (vcarveEntryMm,
+   * lib/execution/toolpaths.ts). The entry's very first op is
+   * excluded (E3's plan-level domain). The estimator prices it at
+   * the rapid rate in estVCarve; layers without it price 0 (the
+   * F6/F7 stats without the chain). */
+  vcarve_entry_mm?: number;
 }
 
 /** One layer in a job: a named cut on one part at one Z band.
