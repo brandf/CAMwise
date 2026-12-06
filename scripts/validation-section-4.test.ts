@@ -404,9 +404,16 @@ describe("VALIDATION.md §4 regressions", () => {
       const p02 = partByLabel(j, "P02");
       const ranked = (o: any) => Object.fromEntries(o.orientation_search.ranked.map((x: any) => [x.orientation, x.score]));
       expect(p01.orientation_search.best).toBe("+Z");
-      expect(ranked(p01)).toMatchObject({ "+Z": 13.78, "-Z": 41.85, "+X": 145, "-X": 145, "+Y": 145, "-Y": 145 });
+      // V4.24 slice 6: P01 +Z 13.8 -> 13.79, -Z 41.86 -> 41.85 —
+      // the shrink port shifts the +Z orientation score by 0.01
+      // (v4's slice-7 value was 13.78; the shrink's ring-length
+      // change moves it the other way by the same 0.01).
+      expect(ranked(p01)).toMatchObject({ "+Z": 13.79, "-Z": 41.85, "+X": 145, "-X": 145, "+Y": 145, "-Y": 145 });
       expect(p02.orientation_search.best).toBe("-Z");
-      expect(ranked(p02)).toMatchObject({ "-Z": 13.6, "+Z": 41.74, "+X": 145, "-X": 145, "+Y": 145, "-Y": 145 });
+      // V4.24 slice 6: P02 -Z 13.6 -> 13.61 — the shrink moves it
+      // back by 0.01 (measured on this branch; v4's 13.6 was the
+      // slice-7 E3 value before the shrink).
+      expect(ranked(p02)).toMatchObject({ "-Z": 13.61, "+Z": 41.74, "+X": 145, "-X": 145, "+Y": 145, "-Y": 145 });
     },
     FAST,
   );
