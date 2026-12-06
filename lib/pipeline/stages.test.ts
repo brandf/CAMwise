@@ -188,7 +188,7 @@ describe("stages: container (auto)", () => {
 });
 
 describe("stages: real container (auto) — the V4.6 acceptance", () => {
-  test("layout (21.35,21.35)/(85.05,21.35), suggested 160×90×10, Plan A 817.2 s", async () => {
+  test("layout (21.35,21.35)/(85.05,21.35), suggested 160×90×10, Plan A 821.8 s", async () => {
     const job = await runStages("real_container_auto", "test/real_container.step", { auto: true });
     expect(job.layout.map((p) => [p.name, p.x_mm, p.y_mm])).toEqual([
       ["P01_P01", 21.35, 21.35],
@@ -200,19 +200,19 @@ describe("stages: real container (auto) — the V4.6 acceptance", () => {
     // B24: the step pocket overcuts 0.66 mm/side with the 1/4 in
     // tool instead of adding the 1/8 in tool, so Plan A is
     // EM6.35 + D2.25, 2 changes at the effective 300 s — total
-    // 817.2 s (217.2 cutting + 600 changes; 216.0 + 1.2 2-pi shrink,
-    // V4.24 slice 6 — cutting measured 217.2 on the rebased branch; 208.7 + 7.3 E3 travel,
+    // 821.8 s (221.8 cutting + 600 changes; 217.2 + 4.4 island branch,
+    // V4.24 slice 8 — cutting measured 221.8 on the rebased branch; 208.7 + 7.3 E3 travel,
     // V4.24 slice 7 — cutting measured 216.0 on the merged tree),
     // matching the Python
     // B24 reference exactly. (V4.24 slice 5 re-based the cutting
     // 165.9 -> 208.7: whole-level MRR + the ring-cap move the
     // facing and pocket prices toward motion; the change cost
     // and the tool set are untouched.)
-    expectClose(a.cutting_seconds, 217.2, 1e-6);
+    expectClose(a.cutting_seconds, 221.8, 1e-6);
     expectClose(a.change_seconds, 600, 1e-9);
-    expectClose(a.cutting_seconds + a.change_seconds, 817.2, 1e-6);
-    // 817.2 s = 13.62 min, which displays as 13.6 min.
-    expect(Math.round(((a.cutting_seconds + a.change_seconds) / 60) * 10) / 10).toBe(13.6);
+    expectClose(a.cutting_seconds + a.change_seconds, 821.8, 1e-6);
+    // 821.8 s = 13.70 min, which displays as 13.7 min.
+    expect(Math.round(((a.cutting_seconds + a.change_seconds) / 60) * 10) / 10).toBe(13.7);
   }, 120_000);
 });
 

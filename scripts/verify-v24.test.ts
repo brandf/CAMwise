@@ -10,7 +10,7 @@
 //       any plan — B24 overcuts the narrow pocket with EM6.35,
 //       so Plan A is EM6.35 + D2.25.)
 //   T2. empty inventory: Plan A is exactly the no-inventory numbers
-//       (2 tools / 13.6 min / 817.2 s), all tools owned:false, no
+//       (2 tools / 13.7 min / 821.8 s), all tools owned:false, no
 //       ranking change; the report says plainly that no inventory is
 //       recorded instead of alarming about every tool.
 //   T2b. V4 re-proof of the deleted direct-v1 parity check (T4): the
@@ -153,13 +153,13 @@ describe("verify_v24 — inventory-aware plan display", () => {
       const job = loadJson(join(jobTest, "job.json"));
       const pa = planA(job);
       // Tool order is first-use order: the facing runs EM6.35 first.
-      // B24 (2f02bc2): Plan A is EM6.35 + D2.25, 2 changes, 817.2 s (816.0 + 1.2 2-pi shrink, V4.24 slice 6 — measured on the rebased branch)
+      // B24 (2f02bc2): Plan A is EM6.35 + D2.25, 2 changes, 821.8 s (817.2 + 4.4 island branch, V4.24 slice 8 — measured on the rebased branch)
       // — the narrow pocket is overcut with EM6.35 (0.66 mm/side),
       // so EM3.17 is in no plan.
       expect(pa.tools.map((t: Json) => t.id)).toEqual(["EM6.35", "D2.25"]);
       expect(pa.tools.length).toBe(2);
       expect(pa.tool_changes).toBe(2);
-      expect(Math.abs(pa.total_seconds / 60 - 13.6)).toBeLessThan(0.05);
+      expect(Math.abs(pa.total_seconds / 60 - 13.7)).toBeLessThan(0.05);
       expect(ownedFlags(pa)).toEqual([
         ["EM6.35", true],
         ["D2.25", false],
@@ -167,9 +167,9 @@ describe("verify_v24 — inventory-aware plan display", () => {
       const allTools = job.tool_plan.plans.flatMap((p: Json) => p.tools);
       expect(allTools.length).toBeGreaterThan(0);
       expect(allTools.every((t: Json) => typeof t.owned === "boolean")).toBe(true);
-      // Ranking untouched: Plan A 817.2 s, B 13.8 min, C 15.3 min (V4.24 slice 6: +1.2 s shrink on A; B 830.9, C 915.1 measured on the rebased branch).
-      expect(Math.abs(pa.total_seconds - 817.2)).toBeLessThan(0.01);
-      expect(Math.abs(job.tool_plan.plans[1].total_seconds / 60 - 13.8)).toBeLessThan(0.05);
+      // Ranking untouched: Plan A 821.8 s, B 13.9 min, C 15.3 min (V4.24 slice 8: +4.4 s island on A; B 835.6, C 919.7 measured on the rebased branch).
+      expect(Math.abs(pa.total_seconds - 821.8)).toBeLessThan(0.01);
+      expect(Math.abs(job.tool_plan.plans[1].total_seconds / 60 - 13.9)).toBeLessThan(0.05);
       expect(Math.abs(job.tool_plan.plans[2].total_seconds / 60 - 15.3)).toBeLessThan(0.05);
 
       const j = await cli(homeTest, "job", jobTest);
@@ -193,7 +193,7 @@ describe("verify_v24 — inventory-aware plan display", () => {
       expect(report).toContain("End Mill 1/4in (owned)");
       expect(report).toContain("not in your inventory — check before you cut");
       expect(planStdoutTest).toContain(
-        "Plan A: End Mill 1/4in (owned) + Drill 2.25 mm (not in your inventory — check before you cut) — 2 tools, 2 changes, 13.6 min",
+        "Plan A: End Mill 1/4in (owned) + Drill 2.25 mm (not in your inventory — check before you cut) — 2 tools, 2 changes, 13.7 min",
       );
     },
     600_000,
@@ -209,12 +209,12 @@ describe("verify_v24 — inventory-aware plan display", () => {
       const job = loadJson(join(jobEmpty, "job.json"));
       const pa = planA(job);
       expect(pa.tools.map((t: Json) => t.id)).toEqual(["EM6.35", "D2.25"]);
-      expect(Math.abs(pa.total_seconds - 817.2)).toBeLessThan(0.01);
+      expect(Math.abs(pa.total_seconds - 821.8)).toBeLessThan(0.01);
       expect(
         job.tool_plan.plans.every((p: Json) => p.tools.every((t: Json) => t.owned === false)),
       ).toBe(true);
       expect(planStdoutEmpty).toContain(
-        "Plan A: End Mill 1/4in + Drill 2.25 mm — 2 tools, 2 changes, 13.6 min",
+        "Plan A: End Mill 1/4in + Drill 2.25 mm — 2 tools, 2 changes, 13.7 min",
       );
       const report = readFileSync(join(jobEmpty, "report.md"), "utf-8");
       expect(report).toContain("No tool inventory recorded yet (tools.json is empty)");
@@ -266,7 +266,7 @@ describe("verify_v24 — inventory-aware plan display", () => {
       expect(jobR.tool_plan.plans.map(ownedFlags)).toEqual(flagsBefore);
       const reportR = readFileSync(join(jobTest, "report.md"), "utf-8");
       expect(reportR.split("## Tool inventory (advisory")[1]).toBe(sectionBefore);
-      expect(Math.abs(planA(jobR).total_seconds - 817.2)).toBeLessThan(0.01);
+      expect(Math.abs(planA(jobR).total_seconds - 821.8)).toBeLessThan(0.01);
     },
     600_000,
   );

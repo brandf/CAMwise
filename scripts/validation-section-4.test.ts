@@ -14,6 +14,7 @@
 //     13.5 min with V4.24 slice 5's whole-level MRR + ring-cap
 //     -> 816.0 s / 13.6 min with V4.24 slice 7's E3 travel pricing
 //     -> 817.2 s / 13.6 min with V4.24 slice 6's 2-pi shrink,
+//     -> 821.8 s / 13.7 min with V4.24 slice 8's island branch,
 //     square 89 -> 88.1 -> 89.3 -> 89.8 s / 1.5 min, container A/B/C
 //     406.5/421.8/436.7 -> 571.2/586.4/601.7 -> 580.6/595.9/619.3 s
 //     -> 592.7/607.9/631.3 s -> 594.4/609.6/633.6 s / 9.9/10.2/10.6 min,
@@ -346,7 +347,7 @@ describe("VALIDATION.md §4 regressions", () => {
   );
 
   test(
-    "12. real_container --auto: 2 parts, 10 layers, 6 flags; Plan A 2 tools / 817.2 s",
+    "12. real_container --auto: 2 parts, 10 layers, 6 flags; Plan A 2 tools / 821.8 s",
     () => {
       const r = plan("test/real_container.step", "rc_auto", ["--auto"]);
       expect(r.code).toBe(0);
@@ -361,7 +362,7 @@ describe("VALIDATION.md §4 regressions", () => {
       const drill = (j.layers as any[]).find((l) => l.layer === "P01_P01__DRILL_D2.25_D1.55_START1.50")!;
       expect(drill.depends_on).toBe("P01_P01__POCKET_D1.50");
       expect(drill.start_depth).toBe(1.5);
-      // Plan A: EM 1/4 + Drill 2.25, 2 tools, 2 changes, 817.2 s (816.0 + 1.2 2-pi shrink, V4.24 slice 6)
+      // Plan A: EM 1/4 + Drill 2.25, 2 tools, 2 changes, 821.8 s (817.2 + 4.4 island branch, V4.24 slice 8)
       // (B24: the 5.03 mm step-pocket rib is cut with the 1/4"
       // tool at 0.66 mm/side overcut, so the EM3.17 drops out
       // of the set; total is the B24 proof case).
@@ -369,7 +370,7 @@ describe("VALIDATION.md §4 regressions", () => {
       const plans = j.tool_plan.plans as any[];
       expect(plans[0]!.tools.map((t: any) => t.id)).toEqual(["EM6.35", "D2.25"]);
       expect(plans[0]!.tool_changes).toBe(2);
-      expect(plans[0]!.total_seconds).toBe(817.2);
+      expect(plans[0]!.total_seconds).toBe(821.8);
       // Cut order: facings first, then pockets and drills
       // interleaved, profiles last. (B24: the overcut puts all
       // four pockets on the 1/4 in tool, so the tool-grouping
@@ -408,7 +409,9 @@ describe("VALIDATION.md §4 regressions", () => {
       // the shrink port shifts the +Z orientation score by 0.01
       // (v4's slice-7 value was 13.78; the shrink's ring-length
       // change moves it the other way by the same 0.01).
-      expect(ranked(p01)).toMatchObject({ "+Z": 13.79, "-Z": 41.85, "+X": 145, "-X": 145, "+Y": 145, "-Y": 145 });
+      // V4.24 slice 8: P01 +Z 13.79 -> 13.87 — the island branch
+      // prices the annulus 25.8 -> 30.2, shifting the +Z score by 0.08.
+      expect(ranked(p01)).toMatchObject({ "+Z": 13.87, "-Z": 41.85, "+X": 145, "-X": 145, "+Y": 145, "-Y": 145 });
       expect(p02.orientation_search.best).toBe("-Z");
       // V4.24 slice 6: P02 -Z 13.6 -> 13.61 — the shrink moves it
       // back by 0.01 (measured on this branch; v4's 13.6 was the
