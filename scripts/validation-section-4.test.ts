@@ -10,18 +10,23 @@
 // Numbers that moved since the doc's last verification (Nov 21–23)
 // and why — each is asserted at its current value, and
 // VALIDATION.md §4 was updated with the same figures:
-//   * Plan times (rc-auto 723.1 -> 765.9 s / 12.8 min, square 89 ->
-//     88.1 s / 1.5 min, container A/B/C 406.5/421.8/436.7 ->
-//     571.2/586.4/601.7 s / 9.5/9.8/10.0 min, eight 1085.6 ->
-//     1381.2 s / 23.0 min, kookabus A 16522.8 -> 8982.4 s /
-//     149.7 min, rc Plan B 805.1 s — no longer exists as a
-//     smaller-tools plan) and plan rankings moved with B23's 3D
-//     ramped tabs and B24's 300 s change cost + cost-aware
-//     overcut. total_seconds includes 300 s per change
-//     (the manifest's "cutting X + changes Y" adds up to it).
+//   * Plan times (rc-auto 723.1 -> 765.9 s / 12.8 min -> 808.7 s /
+//     13.5 min with V4.24 slice 5's whole-level MRR + ring-cap,
+//     square 89 -> 88.1 -> 89.3 s / 1.5 min, container A/B/C
+//     406.5/421.8/436.7 -> 571.2/586.4/601.7 -> 580.6/595.9/619.3 s
+//     / 9.7/9.9/10.3 min, eight 1085.6 -> 1421.9 s / 23.7 min,
+//     kookabus A 16522.8 -> 8982.4 -> 9158.7 s / 152.6 min, rc Plan B
+//     805.1 s — no longer exists as a smaller-tools plan) and plan
+//     rankings moved with B23's 3D ramped tabs and B24's 300 s
+//     change cost + cost-aware overcut. total_seconds includes
+//     300 s per change (the manifest's "cutting X + changes Y"
+//     adds up to it). The second arrow on each figure is the
+//     V4.24 slice 5 re-base (whole-level MRR + ring-cap; the
+//     deltas decompose exactly per layer — see the slice-5
+//     parent record in battery_v424e_2026-12-05.log).
 //   * Orientation scores moved a little with the same changes
-//     (rc Bottom +Z 8.36 -> 13.34, Top -Z 5.17 -> 13.24; eight P08
-//     +X 1.72 -> 1.53); X/Y stay 145.0.
+//     (rc Bottom +Z 8.36 -> 13.34 -> 13.8, Top -Z 5.17 -> 13.24 ->
+//     13.61; eight P08 +X 1.72 -> 1.53 -> 1.48); X/Y stay 145.0.
 //   * Positions, suggested material, pins and the 150x100x10 fit
 //     moved with Brandon's Nov 25 clamp-margin default 15 mm
 //     (was 20 when §4 was verified) and the V4 layout's
@@ -261,7 +266,12 @@ describe("VALIDATION.md §4 regressions", () => {
       expect(j.layers.length).toBe(3);
       expect((j.holes as unknown[]).length).toBe(8);
       expect(j.pocket_count).toBe(1);
-      expect(layerNames(j)).toEqual(["DRILL_D5.00_THRU", "POCKET_D6.00", "PROFILE_THRU"]);
+      // The pocket runs first: BRA-15 tool-grouping starts with
+      // the tool holding the most work — EM12.70 (pocket rough +
+      // profile, 93.0 s) over EM3.17 (drill, 44.7 s). The per-part
+      // classifier order stays drill-first (test 7); the job order
+      // follows the chosen plan's cut order.
+      expect(layerNames(j)).toEqual(["POCKET_D6.00", "DRILL_D5.00_THRU", "PROFILE_THRU"]);
       expect(postSet(j)).toEqual(
         new Set(["fillet:router_table", "chamfer:hand_router", "fillet:cnc_3d"]),
       );
@@ -308,7 +318,7 @@ describe("VALIDATION.md §4 regressions", () => {
       expect(pocket.est.corner_radius_mm).toBe(0);
       const plans = j.tool_plan.plans as any[];
       expect(plans[0]!.tools.map((t: any) => t.id)).toEqual(["EM6.35"]);
-      expect(plans[0]!.total_seconds).toBe(88.1);
+      expect(plans[0]!.total_seconds).toBe(89.3);
       const pocketLines = manifest(r.dir).filter((l) => l.startsWith("POCKET_D5.00|"));
       expect(pocketLines.length).toBe(1);
     },
@@ -332,7 +342,7 @@ describe("VALIDATION.md §4 regressions", () => {
   );
 
   test(
-    "12. real_container --auto: 2 parts, 10 layers, 6 flags; Plan A 2 tools / 765.9 s",
+    "12. real_container --auto: 2 parts, 10 layers, 6 flags; Plan A 2 tools / 808.7 s",
     () => {
       const r = plan("test/real_container.step", "rc_auto", ["--auto"]);
       expect(r.code).toBe(0);
@@ -347,7 +357,7 @@ describe("VALIDATION.md §4 regressions", () => {
       const drill = (j.layers as any[]).find((l) => l.layer === "P01_P01__DRILL_D2.25_D1.55_START1.50")!;
       expect(drill.depends_on).toBe("P01_P01__POCKET_D1.50");
       expect(drill.start_depth).toBe(1.5);
-      // Plan A: EM 1/4 + Drill 2.25, 2 tools, 2 changes, 765.9 s
+      // Plan A: EM 1/4 + Drill 2.25, 2 tools, 2 changes, 808.7 s
       // (B24: the 5.03 mm step-pocket rib is cut with the 1/4"
       // tool at 0.66 mm/side overcut, so the EM3.17 drops out
       // of the set; total is the B24 proof case).
@@ -355,7 +365,7 @@ describe("VALIDATION.md §4 regressions", () => {
       const plans = j.tool_plan.plans as any[];
       expect(plans[0]!.tools.map((t: any) => t.id)).toEqual(["EM6.35", "D2.25"]);
       expect(plans[0]!.tool_changes).toBe(2);
-      expect(plans[0]!.total_seconds).toBe(765.9);
+      expect(plans[0]!.total_seconds).toBe(808.7);
       // Cut order: facings first, then pockets and drills
       // interleaved, profiles last. (B24: the overcut puts all
       // four pockets on the 1/4 in tool, so the tool-grouping
@@ -380,16 +390,17 @@ describe("VALIDATION.md §4 regressions", () => {
         "P02_P02__PROFILE_THRU",
       ]);
       // Orientation search: Bottom +Z, Top -Z; X/Y score 145.0.
-      // The scores rose with facing (P01 +Z 8.36 -> 10.5, P02 -Z
-      // 5.17 -> 7.36 — the scorer counts the facing layer); the
-      // best orientations are unchanged.
+      // The scores rose with facing (P01 +Z 8.36 -> 10.5 -> 13.8,
+      // P02 -Z 5.17 -> 7.36 -> 13.61 — the scorer counts the
+      // facing layer; the last step is V4.24 slice 5's
+      // whole-level MRR); the best orientations are unchanged.
       const p01 = partByLabel(j, "P01");
       const p02 = partByLabel(j, "P02");
       const ranked = (o: any) => Object.fromEntries(o.orientation_search.ranked.map((x: any) => [x.orientation, x.score]));
       expect(p01.orientation_search.best).toBe("+Z");
-      expect(ranked(p01)).toMatchObject({ "+Z": 13.34, "-Z": 41.57, "+X": 145, "-X": 145, "+Y": 145, "-Y": 145 });
+      expect(ranked(p01)).toMatchObject({ "+Z": 13.8, "-Z": 41.86, "+X": 145, "-X": 145, "+Y": 145, "-Y": 145 });
       expect(p02.orientation_search.best).toBe("-Z");
-      expect(ranked(p02)).toMatchObject({ "-Z": 13.24, "+Z": 41.51, "+X": 145, "-X": 145, "+Y": 145, "-Y": 145 });
+      expect(ranked(p02)).toMatchObject({ "-Z": 13.61, "+Z": 41.74, "+X": 145, "-X": 145, "+Y": 145, "-Y": 145 });
     },
     FAST,
   );
@@ -504,7 +515,7 @@ describe("VALIDATION.md §4 regressions", () => {
   );
 
   test(
-    "19. eight_parts --auto: 8 parts, 29 layers, 4 flags; P08 orients +X; Plan A 2 tools / 1381.2 s",
+    "19. eight_parts --auto: 8 parts, 29 layers, 4 flags; P08 orients +X; Plan A 2 tools / 1421.9 s",
     () => {
       const r = plan("test/eight_parts.step", "eight_auto", ["--auto"]);
       expect(r.code).toBe(0);
@@ -518,7 +529,7 @@ describe("VALIDATION.md §4 regressions", () => {
       const p08 = partByLabel(j, "P08");
       expect(p08.orientation_search.best).toBe("+X");
       const ranked = Object.fromEntries(p08.orientation_search.ranked.map((x: any) => [x.orientation, x.score]));
-      expect(ranked).toMatchObject({ "+X": 1.53, "-X": 31.1, "+Z": 36.86 });
+      expect(ranked).toMatchObject({ "+X": 1.48, "-X": 31.1, "+Z": 36.7 });
       // P08's per-part list is the classifier's (per-part stock
       // 15 mm == its height, so no per-part facing); the FACING
       // comes from the merged-stock fix-up and lives in
@@ -529,7 +540,7 @@ describe("VALIDATION.md §4 regressions", () => {
       // Tool order is first-use order: the facing runs EM6.35 first.
       expect(plans[0]!.tools.map((t: any) => t.id)).toEqual(["EM6.35", "EM3.17"]);
       expect(plans[0]!.tool_changes).toBe(2);
-      expect(plans[0]!.total_seconds).toBe(1381.2);
+      expect(plans[0]!.total_seconds).toBe(1421.9);
       expect(j.suggested_material).toEqual({ thickness: 15, x: 600, y: 110 });
       const layout = Object.fromEntries((j.layout as any[]).map((p) => [p.name, p]));
       expect(layout["P02_P02"].x_mm - layout["P01_P01"].x_mm - 60).toBeCloseTo(17.7, 2);
@@ -582,16 +593,16 @@ describe("VALIDATION.md §4 regressions", () => {
   );
 
   test(
-    "23. container tool plan: A/B/C 571.2/586.4/601.7 s; # tool + # tabs lines; plan B/C manifests exist",
+    "23. container tool plan: A/B/C 580.6/595.9/619.3 s; # tool + # tabs lines; plan B/C manifests exist",
     () => {
       const r = plan("test/container.step", "container_auto", ["--auto"]);
       expect(r.code).toBe(0);
       const j = job(r.dir);
       const plans = j.tool_plan.plans as any[];
       expect(plans.map((p) => [p.id, p.tools.map((t: any) => t.id), p.tool_changes, p.total_seconds])).toEqual([
-        ["A", ["EM3.17", "EM12.70"], 1, 571.2],
-        ["B", ["D5.00", "EM12.70"], 1, 586.4],
-        ["C", ["EM3.17", "EM9.53"], 1, 601.7],
+        ["A", ["EM3.17", "EM12.70"], 1, 580.6],
+        ["B", ["D5.00", "EM12.70"], 1, 595.9],
+        ["C", ["EM3.17", "EM9.53"], 1, 619.3],
       ]);
       const lines = manifest(r.dir);
       expect(lines.filter((l) => l.startsWith("# tool:")).length).toBe(2);
@@ -638,7 +649,7 @@ describe("VALIDATION.md §4 regressions", () => {
       // Tool order is first-use order: the facing runs EM9.53 first.
       expect(planA.tools.map((t: any) => t.id)).toEqual(["EM9.53", "EM0.50", "EM1.00"]);
       expect(planA.tool_changes).toBe(4);
-      expect(planA.total_seconds).toBe(8982.4);
+      expect(planA.total_seconds).toBe(9158.7);
       expect(j.spacing.profile_tools_from).toBe("plan A");
       expect(j.flags.some((f: string) => f.includes("TOOL PLAN"))).toBe(false);
       expect(partByLabel(j, "P01").layers.length).toBe(9);
