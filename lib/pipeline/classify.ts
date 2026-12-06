@@ -1309,7 +1309,7 @@ export function pocketNarrowestGap(segs: ClassSeg[], poly: Pt[]): number | null 
  * sweep, else the nearer endpoint; a circle is its circumference;
  * a poly is its discretised chain). The sampled-poly
  * distToPolyBoundary is cheaper per call but its chord error
- * (~0.034 * R on a 30-degree arc sample) is a systematic bias in
+ * (~0.00095 * R per 5-degree arc sample in V4) is a systematic bias in
  * an inradius the guard trusts as a lower bound — this form
  * measures against the true boundary, like distToLoopExact. */
 export function distToClassSegs(px: number, py: number, segs: ClassSeg[]): number {
@@ -1391,7 +1391,8 @@ export function triangleInradius(segs: ClassSeg[], poly: Pt[]): number | null {
  * Measured by a 0.1 mm grid over the outline's bbox (max exact
  * distance to the true segments among interior cell centres) —
  * accurate to ~0.07 mm (the 0.1/sqrt(2) half-diagonal bound) and
- * an UNDERESTIMATE (the true incenter may fall between samples),
+ * an underestimate to within 0.001 mm (pyRound can overstate by at
+ * most that, absorbed 70× by the 0.071 margin),
  * so it never admits a tool that cannot form a ring. Only called
  * for small non-rectangular outlines (the caller bounds the grid);
  * rectangles use min_width/2 exactly and need no grid. Returns
