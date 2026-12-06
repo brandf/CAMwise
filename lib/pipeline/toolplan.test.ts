@@ -8,7 +8,9 @@
 // Run: bun test lib/pipeline/toolplan.test.ts (pure, no kernel).
 import { describe, test, expect } from "bun:test";
 import {
+  entryPos,
   estPocket,
+  firstApproachCount,
   fixFacingLayers,
   formatToolPlanReport,
   makeEndmill,
@@ -16,10 +18,13 @@ import {
   makeBullNosePlanTool,
   manifestTxt,
   orderEntries,
+  orderTravelMm,
   planTools,
+  pricedTravelSeconds,
   ringFeedFactor,
   toolplanSettings,
   traversedRingGaps,
+  type AssignedEntry,
   type FacingFixupLayer,
   type PlanInputLayer,
 } from "./toolplan.ts";
@@ -847,5 +852,121 @@ describe("approach span (V4.23, finding-6 (n) port)", () => {
     const island = d6Layer();
     island.est.island_count = 1;
     expect(estPocket(island, makeEndmill(12.7, d6Settings()), d6Settings())).toBeCloseTo(42.4350, 2);
+  });
+});
+
+describe("E3 travel proxy (V4.24 slice 7, milestone 1 — measurement)", () => {
+  // The proxy functions are pure measurement of an ordered entry
+  // list: they change no estimate until the planner wires them in
+  // (milestone 2). The pins below are the real five-job numbers
+  // from the slice-7 measurement (battery_v424g §1,
+  // probe_travel.ts): the container Plan A centroid sequence and
+  // the kookabus D21.20 jump (drill centres centroid (334.1,
+  // 67.7) -> D21.20 bbox centroid (34.8, 85.45)).
+  function entry(
+    layer: string,
+    operation: AssignedEntry["operation"],
+    kind: AssignedEntry["kind"],
+    est: PlanInputLayer["est"],
+    centres?: [number, number][],
+  ): AssignedEntry {
+    return {
+      layer,
+      operation,
+      tool: makeEndmill(6.35, SETTINGS),
+      tool_id: "EM6.35",
+      kind,
+      note: "",
+      seconds: 0,
+      allowance_mm: 0,
+      overcut_mm_per_side: 0,
+      depends_on_entry: null,
+      _L: {
+        layer,
+        operation,
+        start_depth: 0,
+        cut_depth: 1,
+        est,
+        ...(centres ? { centres } : {}),
+      },
+    };
+  }
+
+  test("entryPos: bbox centroid, else centres centroid, else null", () => {
+    const bb = entry("A", "pocket", "endmill", { bbox_mm: [0, 0, 10, 20] });
+    expect(entryPos(bb)).toEqual([5, 10]);
+    const c = entry("B", "drill", "drill", {}, [[0, 0], [10, 20]]);
+    expect(entryPos(c)).toEqual([5, 10]);
+    const none = entry("C", "profile", "endmill", {});
+    expect(entryPos(none)).toBeNull();
+  });
+
+  test("orderTravelMm sums centroid jumps; unpositioned entries are skipped over", () => {
+    const ordered = [
+      entry("A", "pocket", "endmill", { bbox_mm: [0, 0, 10, 10] }),
+      entry("B", "profile", "endmill", {}), // unpositioned: no bbox, no centres
+      entry("C", "pocket", "endmill", { bbox_mm: [100, 0, 110, 10] }),
+    ];
+    const t = orderTravelMm(ordered);
+    expect(t.travelMm).toBeCloseTo(100, 9);
+    expect(t.maxJumpMm).toBeCloseTo(100, 9);
+    expect(t.jumpsOver100Mm).toBe(0);
+    const big = [
+      entry("A", "pocket", "endmill", { bbox_mm: [0, 0, 10, 10] }),
+      entry("C", "pocket", "endmill", { bbox_mm: [300, 400, 310, 410] }),
+    ];
+    const t2 = orderTravelMm(big);
+    expect(t2.travelMm).toBeCloseTo(500, 9);
+    expect(t2.jumpsOver100Mm).toBe(1);
+  });
+
+  test("firstApproachCount: one per positioned approach-carrying entry", () => {
+    const ordered = [
+      entry("DRILL", "drill", "drill", {}, [[0, 0]]), // positioned, not carrying
+      entry("BORE", "drill", "bore", {}, [[0, 0]]), // positioned, not carrying
+      entry("FACE", "facing", "endmill", { bbox_mm: [0, 0, 10, 10] }),
+      entry("POCK", "pocket", "endmill", { bbox_mm: [0, 0, 10, 10] }),
+      entry("PROF", "profile", "endmill", { bbox_mm: [0, 0, 10, 10] }),
+      entry("FIN", "pocket", "finish", { bbox_mm: [0, 0, 10, 10] }), // kind finish
+      entry("SCULPT", "finish", "endmill", { bbox_mm: [0, 0, 10, 10] }), // operation finish
+      entry("VCARVE", "vcarve", "v-bit", { bbox_mm: [0, 0, 10, 10] }), // positioned, not carrying
+      entry("NOPOS", "pocket", "endmill", {}), // carrying but unpositioned: not counted
+    ];
+    expect(firstApproachCount(ordered)).toBe(5);
+  });
+
+  test("container Plan A: travel 652.00 mm, count 5, priced 12.04 s", () => {
+    // Real centroids from the container job (v424e-fivejob/home-new):
+    // P01 (82.7, 82.7), P02 (213.1, 82.7) — every jump is 130.4 mm.
+    const p01: [number, number, number, number] = [0, 0, 165.4, 165.4];
+    const p02: [number, number, number, number] = [130.4, 0, 295.8, 165.4];
+    const ordered = [
+      entry("P01_P01__DRILL_D5.00_THRU", "drill", "bore", {}, [[82.7, 82.7]]),
+      entry("P02_P02__FACING", "facing", "endmill", { bbox_mm: p02 }),
+      entry("P01_P01__POCKET_D6.00", "pocket", "endmill", { bbox_mm: p01 }),
+      entry("P02_P02__POCKET_D5.00", "pocket", "endmill", { bbox_mm: p02 }),
+      entry("P01_P01__PROFILE_THRU", "profile", "endmill", { bbox_mm: p01 }),
+      entry("P02_P02__PROFILE_THRU", "profile", "endmill", { bbox_mm: p02 }),
+    ];
+    const t = pricedTravelSeconds(ordered);
+    expect(t.travelMm).toBeCloseTo(652.0, 2);
+    expect(t.maxJumpMm).toBeCloseTo(130.4, 2);
+    expect(t.jumpsOver100Mm).toBe(5);
+    expect(t.firstApproachCount).toBe(5);
+    expect(t.travelPricedS).toBeCloseTo(12.04, 2);
+  });
+
+  test("kookabus D21.20: proxy jump 299.83 mm, priced 5.80 s", () => {
+    // Real positions: P02 drill centres centroid (334.1, 67.7) ->
+    // D21.20 bbox [33.9, 75.05, 35.7, 95.85], centroid (34.8, 85.45).
+    // True motion entry rapid is 300.27 mm — the proxy is 0.44 mm off.
+    const ordered = [
+      entry("P02_P02__DRILL_D3.40_THRU", "drill", "drill", {}, [[334.1, 67.7]]),
+      entry("P01_P01__POCKET_D21.20", "pocket", "endmill", { bbox_mm: [33.9, 75.05, 35.7, 95.85] }),
+    ];
+    const t = pricedTravelSeconds(ordered);
+    expect(t.travelMm).toBeCloseTo(299.83, 2);
+    expect(t.firstApproachCount).toBe(1);
+    expect(t.travelPricedS).toBeCloseTo(5.8, 2);
   });
 });

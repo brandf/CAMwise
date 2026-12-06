@@ -1463,6 +1463,103 @@ export function orderEntries<T extends { layer: string; operation: string; depen
   return [rest.concat(prof), warnings];
 }
 
+/** E3 travel (V4.24 slice 7, V3 E3 port — toolplan.py
+ * _entry_pos / _order_travel_mm / _first_approach_count /
+ * _build_candidate): the inter-entry travel of a plan, priced
+ * net of the nominal first-approach already charged per entry.
+ *
+ * The travel proxy is centroid-to-centroid jumps between
+ * consecutive POSITIONED entries in the plan's cut order
+ * (finding 9): the planner can see only the layer bbox, not
+ * the entry's first/last move. The first entry's jump is 0
+ * (the tool starts parked above it — the motion-model
+ * convention, confirmed in V4's generator: op 0's first rapid
+ * is 0-length). Unpositioned entries are skipped — the jump
+ * goes from the last positioned entry to the next positioned
+ * one (a through-cut layer carries no bbox_mm in V4, so it is
+ * unpositioned; see the slice-7 log for why pricing its travel
+ * would worsen its already-positive gap).
+ *
+ * firstApproachCount is ONE per approach-carrying POSITIONED
+ * entry: kind "finish", or operation pocket / profile /
+ * facing — their estimators charge one nominal 10 mm approach
+ * per level per loop, and the first level's first loop IS the
+ * entry's first rapid-in. V4 extension: operation "finish"
+ * (the sculpted-surface finish) counts too — estFinishSurface
+ * charges exactly one APPROACH_MM. Drill / bore entries charge
+ * inter-hole traverses exactly and no approach; v-carve
+ * charges no approach (estVCarve is perim/feed + area only).
+ * A split through-cut entry counts ONE, not one per tool
+ * group: the travel proxy measures a single jump into the
+ * entry (its first group's first-in).
+ *
+ * The level-1+ horizontal spans are WITHIN-layer — E3 travel
+ * never sees them, and the netting never touches them, so
+ * pricing the span (V4.23) does NOT double-count E3 travel.
+ * These are pure functions of the ordered entry list: they
+ * change no estimate until the planner wires them in (slice 7
+ * milestone 2). */
+export function entryPos(e: Pick<AssignedEntry, "operation" | "kind" | "_L">): [number, number] | null {
+  const bb = e._L.est.bbox_mm;
+  if (bb) return [(bb[0] + bb[2]) / 2.0, (bb[1] + bb[3]) / 2.0];
+  const centres = e._L.centres ?? [];
+  if (centres.length > 0) {
+    return [
+      centres.reduce((s, c) => s + c[0], 0) / centres.length,
+      centres.reduce((s, c) => s + c[1], 0) / centres.length,
+    ];
+  }
+  return null;
+}
+
+export function orderTravelMm(ordered: readonly Pick<AssignedEntry, "operation" | "kind" | "_L">[]): {
+  travelMm: number;
+  maxJumpMm: number;
+  jumpsOver100Mm: number;
+} {
+  let total = 0.0;
+  let maxJump = 0.0;
+  let big = 0;
+  let prev: [number, number] | null = null;
+  for (const e of ordered) {
+    const pos = entryPos(e);
+    if (pos === null) continue;
+    if (prev !== null) {
+      const d = Math.hypot(pos[0] - prev[0], pos[1] - prev[1]);
+      total += d;
+      maxJump = Math.max(maxJump, d);
+      if (d > 100.0) big += 1;
+    }
+    prev = pos;
+  }
+  return { travelMm: total, maxJumpMm: maxJump, jumpsOver100Mm: big };
+}
+
+export function firstApproachCount(ordered: readonly Pick<AssignedEntry, "operation" | "kind" | "_L">[]): number {
+  let n = 0;
+  for (const e of ordered) {
+    if (entryPos(e) === null) continue;
+    if (e.kind === "finish") n += 1;
+    else if (e.operation === "pocket" || e.operation === "profile" || e.operation === "facing" || e.operation === "finish") n += 1;
+  }
+  return n;
+}
+
+/** The priced travel for one ordered entry list: the proxy
+ * travel at rapid feed, net of one nominal approach per
+ * approach-carrying positioned entry. */
+export function pricedTravelSeconds(ordered: readonly Pick<AssignedEntry, "operation" | "kind" | "_L">[]): {
+  travelMm: number;
+  maxJumpMm: number;
+  jumpsOver100Mm: number;
+  firstApproachCount: number;
+  travelPricedS: number;
+} {
+  const t = orderTravelMm(ordered);
+  const count = firstApproachCount(ordered);
+  return { ...t, firstApproachCount: count, travelPricedS: t.travelMm / RAPID_MM_S - (count * APPROACH_MM) / RAPID_MM_S };
+}
+
 /** Two-pass variant of an assigned entry list (BRA-14):
  * every pocket whose corners the roughing tool would round
  * beyond their design radius gets a rough pass (with a wall
