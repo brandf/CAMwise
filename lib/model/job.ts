@@ -259,6 +259,16 @@ export interface LayerEstimate {
    * precedent: hole_dia_mm -> drill tool), never a default. */
   vbit_angle_deg?: number;
   vbit_dia_mm?: number;
+  /** V-carve flat raster, summed over the layer's loops (V4.16 F7):
+   * the geometry buildVCarve's flat raster actually covers, as
+   * measured by vcarveFlatStats (lib/geometry/offset.ts) from the
+   * loops themselves — the layer builder carries them (the fixture
+   * builder now; the classifier's future F2 rule later). The
+   * estimator prices them in estVCarve; layers without them fall
+   * back to the old area-based flat term. */
+  flat_feed_mm?: number;
+  flat_plunges?: number;
+  flat_across_mm?: number;
 }
 
 /** One layer in a job: a named cut on one part at one Z band.

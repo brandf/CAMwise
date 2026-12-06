@@ -2415,7 +2415,7 @@ export function fixFacingLayers(
  * layer (a constant offset); the fixture's sim-verify is the
  * real proof. Only called from the vcarve branch, with the
  * pre-check's angle already validated. */
-function estVCarve(L: PlanInputLayer, tool: PlanTool): number {
+export function estVCarve(L: PlanInputLayer, tool: PlanTool): number {
   const feed = tool.feed_mm_s > 0 ? tool.feed_mm_s : 10;
   const perim = L.est.perimeter_mm ?? 0;
   let seconds = perim / feed;

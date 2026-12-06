@@ -78,6 +78,144 @@ function distToLoopExact(p: Pt, loop: Loop): number {
   return md;
 }
 
+/** Flat-raster stats for one V-carve loop (V4.16 F7) — the geometry
+ * buildVCarve's flat raster actually covers, for the estimator.
+ *
+ * This mirrors vcarveFlatRaster + the raster traversal in
+ * lib/execution/toolpaths.ts buildVCarve EXACTLY: the same 0.5 mm
+ * sample, the same keep predicate (inside the loop, at least a bit
+ * radius from the boundary), the same y-grid at the ridge step over
+ * [y0, y1] plus the yBot/yTop boundary lines, the same endpoint
+ * snap by bisection, the same zigzag order, and the same
+ * flatConnectSafe rule for joining runs at depth. It returns the
+ * quantities estVCarve prices, not the lines themselves:
+ * - feedMm: total feed length at the flat depth (raster runs plus
+ *   the at-depth connects between runs that stay in the flat).
+ * - plunges: number of entries from clearance (one per raster line
+ *   in practice — every line re-enters, because the snapped
+ *   endpoints sit at clearance ~toolR - 0.01, below the connect
+ *   threshold toolR - 0.005 — plus one per intra-line re-entry).
+ * - acrossMm: total horizontal rapid length between consecutive
+ *   raster runs at clearance, EXCLUDING the first run's entry
+ *   (that rapid starts at the previous entry's end — inter-entry
+ *   travel, priced at the plan level by E3, not in the layer est).
+ * - lines: number of raster lines (informational; equals plunges
+ *   when every line has one run and no run connects at depth).
+ * The mirror is kept honest by the fixture test, which pins these
+ * numbers against the toolpaths the generator actually emits for
+ * the same loop. */
+export function vcarveFlatStats(
+  loop: Loop, toolR: number, step: number,
+): { feedMm: number; plunges: number; acrossMm: number; lines: number } {
+  const pts = loopPoints(loop);
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const p of pts) {
+    x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x);
+    y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y);
+  }
+  const keep = (x: number, y: number): boolean => {
+    const p = { x, y };
+    if (!pointInLoop(p, pts)) return false;
+    return distToLoopExact(p, loop) >= toolR - 0.01;
+  };
+  const sample = 0.5;
+  const snapLeft = (x: number, y: number): number => {
+    let lo = Math.max(x0, x - sample);
+    let hi = x;
+    if (keep(lo, y)) return lo;
+    for (let i = 0; i < 10; i++) {
+      const mid = (lo + hi) / 2;
+      if (keep(mid, y)) hi = mid;
+      else lo = mid;
+    }
+    return hi;
+  };
+  const snapRight = (x: number, y: number): number => {
+    let lo = x;
+    let hi = Math.min(x1, x + sample);
+    if (keep(hi, y)) return hi;
+    for (let i = 0; i < 10; i++) {
+      const mid = (lo + hi) / 2;
+      if (keep(mid, y)) lo = mid;
+      else hi = mid;
+    }
+    return lo;
+  };
+  const runsAt = (y: number): [number, number][] => {
+    const runs: [number, number][] = [];
+    let runStart: number | null = null;
+    let prevX = x0;
+    for (let x = x0; x <= x1 + 1e-9; x += sample) {
+      const ok = keep(x, y);
+      if (ok && runStart === null) runStart = x;
+      if (!ok && runStart !== null) {
+        runs.push([runStart, prevX]);
+        runStart = null;
+      }
+      prevX = x;
+    }
+    if (runStart !== null) runs.push([runStart, prevX]);
+    return runs.map(([a, b]) => [snapLeft(a, y), snapRight(b, y)] as [number, number]);
+  };
+  const lines: { y: number; runs: [number, number][] }[] = [];
+  const n = Math.max(0, Math.ceil((y1 - y0) / step));
+  for (let k = 0; k <= n; k++) {
+    const y = Math.min(y0 + k * step, y1);
+    const runs = runsAt(y);
+    if (runs.length) lines.push({ y, runs });
+  }
+  const yBot = y0 + toolR;
+  const yTop = y1 - toolR;
+  if (lines.length === 0 || lines[0]!.y > yBot + 0.05) {
+    const runs = runsAt(yBot);
+    if (runs.length) lines.unshift({ y: yBot, runs });
+  }
+  if (lines.length === 0 || lines[lines.length - 1]!.y < yTop - 0.05) {
+    const runs = runsAt(yTop);
+    if (runs.length) lines.push({ y: yTop, runs });
+  }
+  // The traversal, as generated: zigzag (direction alternates per
+  // line); between runs, feed at depth only while the straight path
+  // stays inside the flat region (clearance >= R), else re-enter
+  // from clearance (one plunge + one horizontal rapid at clearance).
+  const flatConnectSafe = (from: Pt, to: Pt): boolean => {
+    const d = dist(from, to);
+    const m = Math.max(1, Math.ceil(d / 0.5));
+    for (let i = 0; i <= m; i++) {
+      const p = { x: from.x + (to.x - from.x) * (i / m), y: from.y + (to.y - from.y) * (i / m) };
+      if (!pointInLoop(p, pts)) return false;
+      if (distToLoopExact(p, loop) < toolR - 0.005) return false;
+    }
+    return true;
+  };
+  let feedMm = 0;
+  let plunges = 0;
+  let acrossMm = 0;
+  let cur: Pt | null = null;
+  let dir = 1;
+  for (const line of lines) {
+    const runs = dir === 1 ? line.runs : [...line.runs].reverse().map(([a, b]) => [b, a] as [number, number]);
+    for (const [rx0, rx1] of runs) {
+      const start: Pt = { x: rx0, y: line.y };
+      const end: Pt = { x: rx1, y: line.y };
+      if (!cur) {
+        plunges++;
+      } else if (cur.x === start.x && cur.y === start.y) {
+        // already there
+      } else if (flatConnectSafe(cur, start)) {
+        feedMm += dist(cur, start);
+      } else {
+        plunges++;
+        acrossMm += dist(cur, start);
+      }
+      feedMm += Math.abs(rx1 - rx0);
+      cur = end;
+    }
+    dir = -dir;
+  }
+  return { feedMm, plunges, acrossMm, lines: lines.length };
+}
+
 // ---------- exact offset ----------
 function offsetSeg(s: Seg, d: number): Seg | null {
   if (s.kind === "line") {
