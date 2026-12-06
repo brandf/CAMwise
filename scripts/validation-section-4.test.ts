@@ -396,11 +396,13 @@ describe("VALIDATION.md §4 regressions", () => {
       // P02 -Z 5.17 -> 7.36 -> 13.61 — the scorer counts the
       // facing layer; the last step is V4.24 slice 5's
       // whole-level MRR); the best orientations are unchanged.
+      // V4.24 slice 7: P01 +Z 13.8 -> 13.78 — the E3 travel term
+      // shifts orientation scoring by 0.01, best still +Z.
       const p01 = partByLabel(j, "P01");
       const p02 = partByLabel(j, "P02");
       const ranked = (o: any) => Object.fromEntries(o.orientation_search.ranked.map((x: any) => [x.orientation, x.score]));
       expect(p01.orientation_search.best).toBe("+Z");
-      expect(ranked(p01)).toMatchObject({ "+Z": 13.8, "-Z": 41.86, "+X": 145, "-X": 145, "+Y": 145, "-Y": 145 });
+      expect(ranked(p01)).toMatchObject({ "+Z": 13.78, "-Z": 41.86, "+X": 145, "-X": 145, "+Y": 145, "-Y": 145 });
       expect(p02.orientation_search.best).toBe("-Z");
       expect(ranked(p02)).toMatchObject({ "-Z": 13.61, "+Z": 41.74, "+X": 145, "-X": 145, "+Y": 145, "-Y": 145 });
     },
