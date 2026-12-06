@@ -861,6 +861,62 @@ describe("approach span (V4.23, finding-6 (n) port)", () => {
     island.est.island_count = 1;
     expect(estPocket(island, makeEndmill(12.7, d6Settings()), d6Settings())).toBeCloseTo(42.4664, 2);
   });
+
+  // Kookabus P02_P02__POCKET_D0.60 as classified — the comb: 11 loops
+  // merged into one layer (area 19.385, perim 88.777, shrink 88,
+  // min_width 0.402, depth 0.6 in 3 passes, EM0.50 feed 8 / plunge
+  // 2.67 / stepdown 0.25 / stepover 0.2, loop_count 11). Slot branch
+  // (slot_r 1.086): one ring per level, ringT = 66.777 x 3 / 8 =
+  // 25.0414 s, feedT 0 (one ring, no gaps). The tail is the story:
+  // the generator traverses ring0 flat at the floor on the bottom
+  // level once per traversed loop — but the estimator charged the
+  // MERGED ring0 sum (66.777 mm, already the sum over all 11 loops)
+  // once per loop: 11 x 66.777 / 8 = 91.8184 s. The motion actually
+  // cuts a 4.548 s bottom flat (only 6 of the 9 traversed loops —
+  // loops 0/4/9 are filled, their runs flatten at every level, so
+  // no extra flat; loops 5/6 are skipped outright, "no ring fits
+  // at wall offset 0.191 mm"). Measured cut gap +87.86 s
+  // decomposes exactly: tail over-charge +87.27 s + ring-term
+  // over-charge +0.59 s. The fix charges the merged ring0 sum ONCE:
+  // tail 8.3471 s, total 1255.4955 s. The remaining cut gap (+4.39 s)
+  // is the per-loop remainder — skipped loops' share (+0.95 s) and
+  // filled loops' share (+3.22 s) of the merged sums, net of the
+  // overcut adjustment (-0.35 s) — which the estimator cannot see
+  // without per-loop ring-fit data (filed follow-up, not this slice).
+  function d060Layer(): PlanInputLayer {
+    return {
+      layer: "P02_P02__POCKET_D0.60",
+      part: "P02_P02",
+      operation: "pocket",
+      start_depth: 0,
+      cut_depth: 0.6,
+      est: {
+        area_mm2: 19.385,
+        perimeter_mm: 88.777,
+        min_width_mm: 0.402,
+        depth_mm: 0.6,
+        corner_radius_mm: 0,
+        bbox_mm: [246.47, 62.611, 336.443, 88.237],
+        shrink: 88,
+        corner_angles_deg: [90, 90, 90, 90, 270, 270, 90, 90, 270, 270, 90, 90, 90, 90, 90, 90, 270, 90, 90, 90, 90, 90, 270, 90, 90, 90, 90, 90, 90, 90, 90, 90, 270, 270, 90, 90, 270, 270, 90, 90, 90, 90, 90, 90, 270, 90, 90, 90, 90, 90, 270, 90, 90, 90, 90, 90, 270, 90, 90, 90, 270, 90, 90, 270, 90, 90, 90, 90, 90, 90, 270, 270, 90, 90, 270, 270, 90, 90, 90, 90, 270, 90, 90, 270, 90, 90],
+        loop_count: 11,
+        notches: [
+          { bbox_mm: [247.1, 63.086, 248.206, 63.644], mouth_mm: 0.567, orig_mm: 2.67, width_mm: 0.558 },
+          { bbox_mm: [247.1, 64.119, 248.17, 64.579], mouth_mm: 0.465, orig_mm: 2.537, width_mm: 0.461 },
+          { bbox_mm: [335.728, 75.62, 336.115, 76.386], mouth_mm: 0.393, orig_mm: 1.849, width_mm: 0.387 },
+          { bbox_mm: [335.081, 75.62, 335.399, 76.361], mouth_mm: 0.322, orig_mm: 1.756, width_mm: 0.319 },
+          { bbox_mm: [311.902, 86.571, 312.838, 87.043], mouth_mm: 0.48, orig_mm: 2.26, width_mm: 0.472 },
+          { bbox_mm: [311.902, 87.445, 312.808, 87.835], mouth_mm: 0.394, orig_mm: 2.146, width_mm: 0.39 },
+        ],
+      },
+    };
+  }
+
+  test("D0.60 multi-loop tail: the merged ring0 sum is charged once, not once per loop", () => {
+    const got = estPocket(d060Layer(), makeEndmill(0.5, d2120Settings()), d2120Settings());
+    expect(got).toBeCloseTo(1255.4955, 2);
+    expect(Math.abs(got - 1338.9668)).toBeGreaterThan(0.05);
+  });
 });
 
 describe("E3 travel proxy (V4.24 slice 7, milestone 1 — measurement)", () => {
@@ -1033,59 +1089,4 @@ describe("E3 travel wiring (V4.24 slice 7, milestone 2)", () => {
     expect(plan.first_entry_approach_seconds).toBe(0);
   });
 
-  // Kookabus P02_P02__POCKET_D0.60 as classified — the comb: 11 loops
-  // merged into one layer (area 19.385, perim 88.777, shrink 88,
-  // min_width 0.402, depth 0.6 in 3 passes, EM0.50 feed 8 / plunge
-  // 2.67 / stepdown 0.25 / stepover 0.2, loop_count 11). Slot branch
-  // (slot_r 1.086): one ring per level, ringT = 66.777 x 3 / 8 =
-  // 25.0414 s, feedT 0 (one ring, no gaps). The tail is the story:
-  // the generator traverses ring0 flat at the floor on the bottom
-  // level once per traversed loop — but the estimator charged the
-  // MERGED ring0 sum (66.777 mm, already the sum over all 11 loops)
-  // once per loop: 11 x 66.777 / 8 = 91.8184 s. The motion actually
-  // cuts a 4.548 s bottom flat (only 6 of the 9 traversed loops —
-  // loops 0/4/9 are filled, their runs flatten at every level, so
-  // no extra flat; loops 5/6 are skipped outright, "no ring fits
-  // at wall offset 0.191 mm"). Measured cut gap +87.86 s
-  // decomposes exactly: tail over-charge +87.27 s + ring-term
-  // over-charge +0.59 s. The fix charges the merged ring0 sum ONCE:
-  // tail 8.3471 s, total 1255.4955 s. The remaining cut gap (+4.39 s)
-  // is the per-loop remainder — skipped loops' share (+0.95 s) and
-  // filled loops' share (+3.22 s) of the merged sums, net of the
-  // overcut adjustment (-0.35 s) — which the estimator cannot see
-  // without per-loop ring-fit data (filed follow-up, not this slice).
-  function d060Layer(): PlanInputLayer {
-    return {
-      layer: "P02_P02__POCKET_D0.60",
-      part: "P02_P02",
-      operation: "pocket",
-      start_depth: 0,
-      cut_depth: 0.6,
-      est: {
-        area_mm2: 19.385,
-        perimeter_mm: 88.777,
-        min_width_mm: 0.402,
-        depth_mm: 0.6,
-        corner_radius_mm: 0,
-        bbox_mm: [246.47, 62.611, 336.443, 88.237],
-        shrink: 88,
-        corner_angles_deg: [90, 90, 90, 90, 270, 270, 90, 90, 270, 270, 90, 90, 90, 90, 90, 90, 270, 90, 90, 90, 90, 90, 270, 90, 90, 90, 90, 90, 90, 90, 90, 90, 270, 270, 90, 90, 270, 270, 90, 90, 90, 90, 90, 90, 270, 90, 90, 90, 90, 90, 270, 90, 90, 90, 90, 90, 270, 90, 90, 90, 270, 90, 90, 270, 90, 90, 90, 90, 90, 90, 270, 270, 90, 90, 270, 270, 90, 90, 90, 90, 270, 90, 90, 270, 90, 90],
-        loop_count: 11,
-        notches: [
-          { bbox_mm: [247.1, 63.086, 248.206, 63.644], mouth_mm: 0.567, orig_mm: 2.67, width_mm: 0.558 },
-          { bbox_mm: [247.1, 64.119, 248.17, 64.579], mouth_mm: 0.465, orig_mm: 2.537, width_mm: 0.461 },
-          { bbox_mm: [335.728, 75.62, 336.115, 76.386], mouth_mm: 0.393, orig_mm: 1.849, width_mm: 0.387 },
-          { bbox_mm: [335.081, 75.62, 335.399, 76.361], mouth_mm: 0.322, orig_mm: 1.756, width_mm: 0.319 },
-          { bbox_mm: [311.902, 86.571, 312.838, 87.043], mouth_mm: 0.48, orig_mm: 2.26, width_mm: 0.472 },
-          { bbox_mm: [311.902, 87.445, 312.808, 87.835], mouth_mm: 0.394, orig_mm: 2.146, width_mm: 0.39 },
-        ],
-      },
-    };
-  }
-
-  test("D0.60 multi-loop tail: the merged ring0 sum is charged once, not once per loop", () => {
-    const got = estPocket(d060Layer(), makeEndmill(0.5, d2120Settings()), d2120Settings());
-    expect(got).toBeCloseTo(1255.4955, 2);
-    expect(Math.abs(got - 1338.9668)).toBeGreaterThan(0.05);
-  });
 });
