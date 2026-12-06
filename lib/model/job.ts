@@ -189,6 +189,20 @@ export interface ChildOuterRecord {
  * perimeter / depth. Every field is optional because no one
  * operation carries them all — a drill est has no area, a
  * pocket est has no hole_count. */
+/** One pocket loop's ring-fit record (V4.24 ringfit): the per-loop
+ * geometry the estimator needs to price the bottom-level flat.
+ * `perim_mm` / `shrink` are the loop's own perimeter and shrink
+ * (the merged layer values are the sums over loops); `notches`
+ * are the loop's own narrow-slot notches (the merged layer
+ * value is the concatenation); `collapse_mm` is the largest
+ * wall offset at which the loop still forms a ring. */
+export interface LoopRingFit {
+  perim_mm: number;
+  shrink: number;
+  notches: PocketNotch[];
+  collapse_mm: number;
+}
+
 export interface LayerEstimate {
   area_mm2?: number;
   perimeter_mm?: number;
@@ -208,6 +222,19 @@ export interface LayerEstimate {
   loop_count?: number;
   notches?: PocketNotch[];
   shrink?: number;
+  /** Per-loop ring-fit records (V4.24 ringfit): one record per
+   * pocket outline, in classifier order — the geometry the
+   * estimator needs to price the bottom-level flat per loop
+   * instead of charging the merged ring-0 sum once. Emitted
+   * ONLY on pocket layers; an absent field means the layer
+   * predates the records, and the estimator falls back to the
+   * merged tail. `collapse_mm` is the largest wall offset at
+   * which this loop still forms a ring (bisection on the
+   * generator's own offsetLoop, rounded UP to 3 dp — rounding
+   * down could skip a ring-forming loop); a loop whose
+   * collapse is at or below the plan's wall offset has no
+   * ring 0 and contributes no flat. */
+  loop_rings?: LoopRingFit[];
   /** Island count (V4.23): the number of rib/boss islands rising
    * above this pocket's floor, as the classifier found them.
    * Emitted ONLY when nonzero (the V4.17 conditional-emission

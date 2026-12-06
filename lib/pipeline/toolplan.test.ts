@@ -942,6 +942,45 @@ describe("approach span (V4.23, finding-6 (n) port)", () => {
     expect(got).toBeCloseTo(1255.4955, 2);
     expect(Math.abs(got - 1338.9668)).toBeGreaterThan(0.05);
   });
+
+  test("D0.60 per-loop ring-fit tail: filled and skipped loops contribute no flat", () => {
+    // V4.24 ringfit, milestone 1: the per-loop records for the
+    // fresh kookabus D0.60 layer (probe perloop.ts +
+    // collapse.ts on parts/P02_P02/P02_P02.dxf; collapse ceiled
+    // to 3 dp, as the classifier emits it). Loops 0/4/9 are
+    // filled (ledges in notches); loops 5/6 are skipped
+    // (collapse 0.165 <= wallOff 0.191); loops 1/2/3/7/8/10
+    // are closed and keep their ring-0 flat: genR0 36.283 / 8
+    // = 4.5354 s, vs the merged tail 66.777 / 8 = 8.3471 s
+    // today. Post-fix total: 1255.4955 - 3.8117 = 1251.68.
+    // RED on the base tree: estPocket ignores loop_rings and
+    // returns 1255.4955.
+    const layer = d060Layer();
+    layer.est.loop_rings = [
+      { perim_mm: 12.509, shrink: 8, collapse_mm: 0.238, notches: [
+        { bbox_mm: [228.05, 56.736, 229.156, 57.294], mouth_mm: 0.567, orig_mm: 2.67, width_mm: 0.558 },
+        { bbox_mm: [228.05, 57.769, 229.12, 58.229], mouth_mm: 0.465, orig_mm: 2.537, width_mm: 0.461 },
+      ] },
+      { perim_mm: 8.357, shrink: 8, collapse_mm: 0.238, notches: [] },
+      { perim_mm: 8.357, shrink: 8, collapse_mm: 0.238, notches: [] },
+      { perim_mm: 5.777, shrink: 8, collapse_mm: 0.482, notches: [] },
+      { perim_mm: 8.66, shrink: 8, collapse_mm: 0.165, notches: [
+        { bbox_mm: [316.678, 69.27, 317.065, 70.036], mouth_mm: 0.393, orig_mm: 1.849, width_mm: 0.387 },
+        { bbox_mm: [316.031, 69.27, 316.349, 70.011], mouth_mm: 0.322, orig_mm: 1.756, width_mm: 0.319 },
+      ] },
+      { perim_mm: 5.786, shrink: 8, collapse_mm: 0.165, notches: [] },
+      { perim_mm: 5.786, shrink: 8, collapse_mm: 0.165, notches: [] },
+      { perim_mm: 7.072, shrink: 8, collapse_mm: 0.201, notches: [] },
+      { perim_mm: 7.944, shrink: 8, collapse_mm: 0.201, notches: [] },
+      { perim_mm: 10.585, shrink: 8, collapse_mm: 0.201, notches: [
+        { bbox_mm: [292.852, 80.221, 293.788, 80.693], mouth_mm: 0.48, orig_mm: 2.26, width_mm: 0.472 },
+        { bbox_mm: [292.852, 81.095, 293.758, 81.485], mouth_mm: 0.394, orig_mm: 2.146, width_mm: 0.39 },
+      ] },
+      { perim_mm: 7.944, shrink: 8, collapse_mm: 0.201, notches: [] },
+    ];
+    const got = estPocket(layer, makeEndmill(0.5, d2120Settings()), d2120Settings());
+    expect(got).toBeCloseTo(1251.68, 2);
+  });
 });
 
 describe("E3 travel proxy (V4.24 slice 7, milestone 1 — measurement)", () => {
