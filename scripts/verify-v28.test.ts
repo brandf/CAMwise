@@ -375,8 +375,8 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       ]);
       expect(plan.code).toBe(0);
       cliJob = JSON.parse(plan.out).job;
-      // B24 (2f02bc2): Plan A is EM6.35 + D2.25, 2 changes, 821.8 s (817.2 + 4.4 island branch, V4.24 slice 8).
-      expect(cliJob.tool_plan.plans[0].total_seconds).toBe(821.8);
+      // B24 (2f02bc2): Plan A is EM6.35 + D2.25, 2 changes, 842.3 s (821.8 + 20.5 E1 facing).
+      expect(cliJob.tool_plan.plans[0].total_seconds).toBe(842.3);
       // A manifest.json-only dir: the old v1 job file, proving the
       // cutover — a dir without job.json is not a job at all, and
       // the manifest is never read (T4, V4.14).
@@ -437,7 +437,7 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       expect(plan.id).toBe("A");
       expect(plan.tools.length).toBe(2);
       expect(plan.tool_changes).toBe(2);
-      expect(plan.minutes).toBe(13.7);
+      expect(plan.minutes).toBe(14);
       expect((cliEntry.summary ?? {}).parts).toBe(2);
       expect((cliEntry.summary ?? {}).layers).toBe(10);
       const nonjobEntry = byId[NONJOB_ID] ?? {};
@@ -449,7 +449,7 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
   );
 
   test(
-    "3. GET v2 job: layout, material, Plan A 821.8 s, outputs listed",
+    "3. GET v2 job: layout, material, Plan A 842.3 s, outputs listed",
     async () => {
       const { status, body } = await getJson(`/api/jobs/${CLI_JOB_ID}`);
       expect(status).toBe(200);
@@ -467,7 +467,7 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       expect(job.clamp_margin_mm).toBe(15.0);
       expect(job.workholding).toBeNull();
       const plans = (job.tool_plan ?? {}).plans ?? [];
-      expect(plans[0].total_seconds).toBe(821.8);
+      expect(plans[0].total_seconds).toBe(842.3);
       expect(plans[0].tools.length).toBe(2);
       const files = new Set((job.outputs ?? []).map((o: any) => o.file));
       expect(files.has("real_container.dxf")).toBe(true);
@@ -633,7 +633,7 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
   );
 
   test(
-    "9. job via the UI (multipart, auto) completes with Plan A 821.8 s, same layout",
+    "9. job via the UI (multipart, auto) completes with Plan A 842.3 s, same layout",
     async () => {
       const form = new FormData();
       form.append("auto", "true");
@@ -649,7 +649,7 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       const { body } = await getJson(`/api/jobs/${uiId}`);
       const uiJob = body.job ?? {};
       const uiPlans = (uiJob.tool_plan ?? {}).plans ?? [];
-      expect(uiPlans[0].total_seconds).toBe(821.8);
+      expect(uiPlans[0].total_seconds).toBe(842.3);
       expect(uiPlans[0].tools.length).toBe(2);
       expect(uiJob.layout).toEqual(cliLayout);
       expect(uiJob.job_version).toBe(2);
