@@ -82,12 +82,14 @@ function distToLoopExact(p: Pt, loop: Loop): number {
  * buildVCarve's flat raster actually covers, for the estimator.
  *
  * This mirrors vcarveFlatRaster + the raster traversal in
- * lib/execution/toolpaths.ts buildVCarve EXACTLY: the same 0.5 mm
- * sample, the same keep predicate (inside the loop, at least a bit
- * radius from the boundary), the same y-grid at the ridge step over
- * [y0, y1] plus the yBot/yTop boundary lines, the same endpoint
- * snap by bisection, the same zigzag order, and the same
- * flatConnectSafe rule for joining runs at depth. It returns the
+ * lib/execution/toolpaths.ts buildVCarve in sampling, keep predicate,
+ * y-grid, endpoint snap, zigzag order, and flatConnectSafe — but NOT
+ * the generator's edgeYs inset lines (ey ± toolR for horizontal
+ * edges, toolpaths.ts:1801–1815): for outlines with intermediate
+ * horizontal edges it undercounts ~1 line per edge. On the fixture
+ * it is exact (the taper has no horizontal edges; the rect's
+ * coincide with yBot/yTop), and the 171-line agreement is exact
+ * there. Filed follow-up (V4.16 F7): port the edgeYs inset lines. It returns the
  * quantities estVCarve prices, not the lines themselves:
  * - feedMm: total feed length at the flat depth (raster runs plus
  *   the at-depth connects between runs that stay in the flat).
