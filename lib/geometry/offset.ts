@@ -7,9 +7,11 @@
 // ./dxf_read.ts — this file is only the offset + the queries
 // the generator and the sim ask about loops: point-in-polygon,
 // point-to-segment/loop distance, the exact offsetter
-// (offsetLoop, Candidate B — see docs-v3/offset_spike.md),
+// (offsetLoop, Candidate B — see docs-v3/offset_spike.md) and
+// its trimming/splitting form (offsetLoopAll, V4.14 follow-up —
+// a pinched offset splits into lobes instead of returning null),
 // and nesting depth. The toolpath generator (execution/) is
-// the only consumer of offsetLoop.
+// the only consumer of offsetLoop / offsetLoopAll.
 
 import {
   TAU,
@@ -20,6 +22,7 @@ import {
   segDirEnd,
   segDirStart,
   segEnd,
+  segPoints,
   segReverse,
   segStart,
   type Loop,
@@ -157,8 +160,13 @@ const trace = (m: string) => { if (TRACE) console.error("  [offsetLoop d=" + m +
  * SOLID boundary takes (two wall planes meet at a miter, not a
  * round): the classifier's pocket-wall outline (V4.17) is the
  * mitered outward offset of the floor outline, and a round join
- * would round the pocket's plan corners by the fillet radius. */
-function offsetLoop(loop: Loop, d: number, opts?: { join?: "round" | "miter" }): Seg[] | null {
+ * would round the pocket's plan corners by the fillet radius.
+ *
+ * This is the RAW offset: the joined parallel curve with no
+ * validity guards. It self-intersects when the loop pinches at a
+ * neck narrower than |d| — that is the input offsetLoopAll splits
+ * into lobes. offsetLoop (below) is the guarded single-loop form. */
+function offsetLoopRaw(loop: Loop, d: number, opts?: { join?: "round" | "miter" }): Seg[] | null {
   const pts = loopPoints(loop);
   const ccw = areaOf(pts) > 0;
   let segs = loop.segs;
@@ -289,6 +297,18 @@ function offsetLoop(loop: Loop, d: number, opts?: { join?: "round" | "miter" }):
     }
   }
   if (Math.abs(areaOf(loopPoints({ segs: out }))) < 1e-6) { trace(`${d} zero area`); return null; }
+  return out;
+}
+
+/** The guarded single-loop offset: the raw offset, rejected when
+ * it self-intersects or violates the parallel-curve / side
+ * guards. All existing callers keep this meaning; the trimming
+ * offsetter (offsetLoopAll) is the one that recovers lobes from
+ * a rejected offset instead of returning null. */
+function offsetLoop(loop: Loop, d: number, opts?: { join?: "round" | "miter" }): Seg[] | null {
+  const out = offsetLoopRaw(loop, d, opts);
+  if (!out) return null;
+  const pts = loopPoints(loop);
   if (out.length > 1 && selfIntersects(out)) {
     trace(`${d} self-intersects`);
     if (TRACE) for (const o of out) console.error("    si", o.kind === "line" ? `L(${fmtTrace(o.p1.x)},${fmtTrace(o.p1.y)})->(${fmtTrace(o.p2.x)},${fmtTrace(o.p2.y)})` : `A c(${fmtTrace(o.c.x)},${fmtTrace(o.c.y)}) r${fmtTrace(o.r)} a0=${fmtTrace(o.a0)} a1=${fmtTrace(o.a1)} ccw=${o.ccw}`);
@@ -309,6 +329,368 @@ function offsetLoop(loop: Loop, d: number, opts?: { join?: "round" | "miter" }):
   }
   return out;
 }
+
+// Parameter t in (0,1) when p lies on segment ab (within 1e-7 mm),
+// else null. A point at/near an endpoint is already a vertex of
+// the walk, so it is not an intersection to insert.
+function onSegStrict(p: Pt, a: Pt, b: Pt): number | null {
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const L2 = dx * dx + dy * dy;
+  if (L2 < 1e-18) return null;
+  const t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / L2;
+  if (t <= 1e-7 || t >= 1 - 1e-7) return null;
+  const qx = a.x + t * dx, qy = a.y + t * dy;
+  if (Math.hypot(p.x - qx, p.y - qy) > 1e-7) return null;
+  return t;
+}
+
+// A sampled-polygon vertex key, 1e-7 mm: two vertices are the same
+// point iff their keys match. A crossing point is inserted into
+// both edges from one computed point, so the two copies key equal.
+function vkey(p: Pt): string {
+  return `${p.x.toFixed(7)},${p.y.toFixed(7)}`;
+}
+
+/** The trimming offsetter's pieces (Clipper-style): the offset of
+ * a loop, built WITHOUT the join logic — offsetLoopRaw's joins are
+ * what scramble a pinched walk (a far miter past a sharp peak, a
+ * 5.5 mm join tolerance against 0.01 mm discretised segments), so
+ * the split path does not use them at all. Each original segment
+ * contributes its exact parallel offset (sampled at 2°), and each
+ * vertex where the two neighbouring offsets diverge contributes
+ * the arc of radius |d| around the vertex joining them — the
+ * offset boundary's round corner. At a vertex where the offsets
+ * converge (a concave vertex for an inward offset) they cross
+ * instead, and the crossing — found by the intersection pass —
+ * is the join; no arc is added there. Which sweep the vertex arc
+ * takes is decided by distance: the sweep whose midpoint sits
+ * farther from the original boundary is the offset side (the
+ * other sweep dives into the strip between the walls). */
+function offsetPieces(loop: Loop, d: number): Pt[][] {
+  const ccw = areaOf(loopPoints(loop)) > 0;
+  const segs = ccw ? loop.segs : [...loop.segs].reverse().map(segReverse);
+  const origPts = loopPoints(loop);
+  const offs: (Seg | null)[] = segs.map((s) => offsetSeg(s, d));
+  const pieces: Pt[][] = [];
+  for (const o of offs) {
+    if (!o) continue;
+    const pts = segPoints(o, 2);
+    if (pts.length >= 2) pieces.push(pts);
+  }
+  const n = segs.length;
+  for (let i = 0; i < n; i++) {
+    const prev = offs[(i + n - 1) % n]!;
+    const cur = offs[i]!;
+    if (!prev || !cur) continue;
+    const pe = segEnd(prev), cs = segStart(cur);
+    if (dist(pe, cs) <= 1e-6) continue;
+    // The arc is needed only when the two offset segments do not
+    // meet: their lines' intersection must lie within BOTH
+    // segments to be the join. A 90° corner's miter does (no arc);
+    // a sharp peak's far miter and a concave gap's crossing do
+    // not (the arc bridges the gap). When either offset is an arc
+    // there is no line intersection to test, so the arc is added
+    // and the validity filter drops it if it is spurious.
+    let meet = false;
+    if (prev.kind === "line" && cur.kind === "line") {
+      const m = lineLineIntersect(prev.p1, prev.p2, cur.p1, cur.p2);
+      if (m) meet = onSeg(m, prev, 1e-6) && onSeg(m, cur, 1e-6);
+    }
+    if (meet) continue;
+    const v = segEnd(segs[(i + n - 1) % n]!);
+    const a0 = Math.atan2(pe.y - v.y, pe.x - v.x);
+    const a1 = Math.atan2(cs.y - v.y, cs.x - v.x);
+    // The arc spans the smaller angle between the two offset
+    // directions: the offset boundary wraps the vertex on the
+    // offset side, which is always the <180° sweep (a larger
+    // sweep dives back through the strip between the walls — a
+    // midpoint-distance rule picks it whenever the long way runs
+    // outside the loop, where the distance reads large).
+    let span = norm(a1 - a0);
+    if (span > Math.PI) span -= TAU;
+    const steps = Math.max(1, Math.ceil(Math.abs(span) / ((2 * Math.PI) / 180)));
+    const arc: Pt[] = [];
+    for (let k = 0; k <= steps; k++) {
+      const a = a0 + (span * k) / steps;
+      arc.push({ x: v.x + Math.abs(d) * Math.cos(a), y: v.y + Math.abs(d) * Math.sin(a) });
+    }
+    // Snap the ends exactly onto the offset segments' endpoints
+    // so the chain matches by key.
+    arc[0] = pe;
+    arc[arc.length - 1] = cs;
+    pieces.push(arc);
+  }
+  return pieces;
+}
+
+/** Split every piece at every intersection with every other piece
+ * (proper crossings with an epsilon, plus T-junctions / collinear
+ * overlaps: a pinched offset's branches meet all three ways).
+ * A piece that meets nothing comes back whole; a split at an
+ * existing vertex leaves no zero-length run behind. */
+function splitPiecesAtIntersections(pieces: Pt[][]): Pt[][] {
+  const splits: { seg: number; t: number; p: Pt }[][] = pieces.map(() => []);
+  const orient = (p: Pt, q: Pt, r: Pt) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+  const addSplit = (pi: number, seg: number, t: number, p: Pt) => {
+    const list = splits[pi]!;
+    if (list.some((s) => s.seg === seg && Math.abs(s.t - t) < 1e-9)) return;
+    list.push({ seg, t, p });
+  };
+  for (let pi = 0; pi < pieces.length; pi++) {
+    for (let pj = pi; pj < pieces.length; pj++) {
+      const A = pieces[pi]!, B = pieces[pj]!;
+      for (let i = 0; i + 1 < A.length; i++) {
+        const a1 = A[i]!, a2 = A[i + 1]!;
+        const j0 = pj === pi ? i + 1 : 0;
+        for (let j = j0; j + 1 < B.length; j++) {
+          const b1 = B[j]!, b2 = B[j + 1]!;
+          // Adjacent edges of the same piece share a vertex;
+          // the shared endpoint is not an intersection.
+          if (pj === pi && j === i + 1) continue;
+          const d1 = orient(b1, b2, a1), d2 = orient(b1, b2, a2);
+          const d3 = orient(a1, a2, b1), d4 = orient(a1, a2, b2);
+          const eps = 1e-9;
+          if (Math.min(Math.abs(d1), Math.abs(d2), Math.abs(d3), Math.abs(d4)) > eps
+            && ((d1 > 0) !== (d2 > 0)) && ((d3 > 0) !== (d4 > 0))) {
+            const p = lineLineIntersect(a1, a2, b1, b2);
+            if (!p) continue;
+            const dx1 = a2.x - a1.x, dy1 = a2.y - a1.y;
+            const dx2 = b2.x - b1.x, dy2 = b2.y - b1.y;
+            const t1 = ((p.x - a1.x) * dx1 + (p.y - a1.y) * dy1) / (dx1 * dx1 + dy1 * dy1);
+            const t2 = ((p.x - b1.x) * dx2 + (p.y - b1.y) * dy2) / (dx2 * dx2 + dy2 * dy2);
+            if (t1 <= 1e-9 || t1 >= 1 - 1e-9 || t2 <= 1e-9 || t2 >= 1 - 1e-9) continue;
+            addSplit(pi, i, t1, p);
+            addSplit(pj, j, t2, p);
+            continue;
+          }
+          // T-junction / collinear overlap: an endpoint lying
+          // strictly inside the other edge is a split point.
+          for (const [p, a, b, e, s] of [[a1, b1, b2, pj, j], [a2, b1, b2, pj, j], [b1, a1, a2, pi, i], [b2, a1, a2, pi, i]] as [Pt, Pt, Pt, number, number][]) {
+            const t = onSegStrict(p, a, b);
+            if (t !== null) addSplit(e, s, t, p);
+          }
+        }
+      }
+    }
+  }
+  const out: Pt[][] = [];
+  for (let pi = 0; pi < pieces.length; pi++) {
+    const P = pieces[pi]!;
+    const ss = [...splits[pi]!].sort((a, b) => (a.seg - b.seg) || (a.t - b.t));
+    const pts: Pt[] = [P[0]!];
+    let si = 0;
+    for (let i = 0; i + 1 < P.length; i++) {
+      while (si < ss.length && ss[si]!.seg === i) { pts.push(ss[si]!.p); si++; }
+      pts.push(P[i + 1]!);
+    }
+    const cutKeys = new Set(ss.map((s) => vkey(s.p)));
+    let cur: Pt[] = [pts[0]!];
+    for (let k = 1; k < pts.length; k++) {
+      cur.push(pts[k]!);
+      if (k < pts.length - 1 && cutKeys.has(vkey(pts[k]!))) {
+        out.push(cur);
+        cur = [pts[k]!];
+      }
+    }
+    out.push(cur);
+  }
+  return out.filter((p) => {
+    const dd: Pt[] = [];
+    for (const q of p) if (!dd.length || dist(q, dd[dd.length - 1]!) > 1e-9) dd.push(q);
+    if (dd.length < 2) return false;
+    // A two-point piece shorter than 1e-7 mm is a degenerate run
+    // between two detections of the same crossing (near-tangent
+    // arcs cross twice a hair apart); its endpoints key equal to
+    // the neighbours' endpoints, so dropping it breaks no chain.
+    if (dd.length === 2 && dist(dd[0]!, dd[1]!) <= 1e-7) return false;
+    return true;
+  });
+}
+
+/** True when a split piece lies on the offset boundary: every
+ * interior sample point (segment midpoints sampled at <= 0.25 mm
+ * plus interior vertices — the endpoints are crossings or joints
+ * shared with the next piece, and a pinch crossing sits closer
+ * than |d| to the wall by construction) is at distance
+ * >= |d| - 0.02 from the original boundary and on the right side
+ * of it. A piece that leaves the loop between two inside vertices
+ * (the snake's bridge edge) fails on its interior samples. */
+function pieceIsValid(piece: Pt[], origPts: Pt[], d: number): boolean {
+  const check = (p: Pt): boolean => {
+    const dd = distToLoop(p, origPts);
+    if (dd < Math.abs(d) - 0.02) return false;
+    if (d < 0 ? !pointInLoop(p, origPts) && dd > 0.01 : pointInLoop(p, origPts) && dd > 0.01) return false;
+    return true;
+  };
+  for (let i = 0; i + 1 < piece.length; i++) {
+    const a = piece[i]!, b = piece[i + 1]!;
+    const len = dist(a, b);
+    const steps = Math.max(1, Math.ceil(len / 0.25));
+    for (let k = 1; k < steps; k++) {
+      if (!check({ x: a.x + ((b.x - a.x) * k) / steps, y: a.y + ((b.y - a.y) * k) / steps })) return false;
+    }
+    if (!check({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })) return false;
+  }
+  for (let i = 1; i + 1 < piece.length; i++) {
+    if (!check(piece[i]!)) return false;
+  }
+  return true;
+}
+
+/** Chain kept pieces into closed faces (the lobes): a half-edge
+ * walk — at each vertex the outgoing edges are sorted by angle
+ * and the walk takes the edge next clockwise from the direction
+ * it arrived on, which keeps the face on the left. Each directed
+ * edge is walked once, so every face of the arrangement is found
+ * exactly once per direction; a dangling piece end retraces
+ * itself (a zero-area spur the caller drops). */
+function extractFaces(pieces: Pt[][]): Pt[][] {
+  type DEdge = { from: Pt; to: Pt; pts: Pt[]; angle: number };
+  const edges: DEdge[] = [];
+  const byVertex = new Map<string, number[]>();
+  const addDir = (pts: Pt[], flip: boolean) => {
+    const p = flip ? [...pts].reverse() : pts;
+    const from = p[0]!, to = p[p.length - 1]!;
+    const angle = norm(Math.atan2(to.y - from.y, to.x - from.x));
+    const idx = edges.length;
+    edges.push({ from, to, pts: p, angle });
+    const k = vkey(from);
+    if (!byVertex.has(k)) byVertex.set(k, []);
+    byVertex.get(k)!.push(idx);
+  };
+  for (const piece of pieces) {
+    if (piece.length < 2) continue;
+    addDir(piece, false);
+    addDir(piece, true);
+  }
+  for (const list of byVertex.values()) list.sort((a, b) => edges[a]!.angle - edges[b]!.angle);
+  const visited = new Set<number>();
+  const faces: Pt[][] = [];
+  for (let start = 0; start < edges.length; start++) {
+    if (visited.has(start)) continue;
+    const face: Pt[] = [];
+    let e = start;
+    for (let guard = 0; guard < edges.length + 2; guard++) {
+      if (visited.has(e)) break;
+      visited.add(e);
+      const edge = edges[e]!;
+      face.push(...edge.pts.slice(0, -1));
+      // Next edge at `to`: the outgoing edge next clockwise from
+      // the reverse direction (back to `from`).
+      const backAngle = norm(Math.atan2(edge.from.y - edge.to.y, edge.from.x - edge.to.x));
+      const outs = byVertex.get(vkey(edge.to)) ?? [];
+      let next = -1;
+      for (let k = outs.length - 1; k >= 0; k--) {
+        if (edges[outs[k]!]!.angle < backAngle - 1e-12) { next = outs[k]!; break; }
+      }
+      if (next === -1) next = outs.length ? outs[outs.length - 1]! : -1;
+      if (next === -1) break;
+      e = next;
+      if (e === start) break;
+    }
+    if (face.length >= 3) faces.push(face);
+  }
+  return faces;
+}
+
+/** True when every segment midpoint of an offset sits at distance
+ * >= |d| - 0.02 from the original boundary and on the right side
+ * of it (mid-arc point for arcs — the chord midpoint of a round
+ * join would sit inside the arc and read short). The vertex
+ * guards in offsetLoop cannot see an edge that leaves the loop
+ * between two inside vertices: a pinched offset can pass them as
+ * a snake whose bridge edges cross outside the loop (a 0.36 mm
+ * neck takes the snake: bridge midpoints 0.11 mm from the wall).
+ * A single offset that fails here is not returned as-is; the
+ * caller splits it instead. */
+function offsetMidpointsValid(off: Seg[], loop: Loop, d: number): boolean {
+  const pts = loopPoints(loop);
+  for (const s of off) {
+    let mid: Pt;
+    if (s.kind === "line") {
+      mid = { x: (s.p1.x + s.p2.x) / 2, y: (s.p1.y + s.p2.y) / 2 };
+    } else {
+      const span = s.ccw ? norm(s.a1 - s.a0) || TAU : -(norm(s.a0 - s.a1) || TAU);
+      const a = s.a0 + span / 2;
+      mid = { x: s.c.x + s.r * Math.cos(a), y: s.c.y + s.r * Math.sin(a) };
+    }
+    const dd = distToLoop(mid, pts);
+    if (dd < Math.abs(d) - 0.02) return false;
+    if (d < 0 ? !pointInLoop(mid, pts) && dd > 0.01 : pointInLoop(mid, pts) && dd > 0.01) return false;
+  }
+  return true;
+}
+
+/** Offset a closed loop by d, trimming/splitting when it pinches
+ * (Clipper-style): the plain offset is returned when it is valid;
+ * when it self-intersects at a neck narrower than the tool, the
+ * offset is rebuilt from pieces (offsetPieces), split at every
+ * crossing, kept only where it lies on the true offset boundary,
+ * and chained into lobes — so the cuttable parts still cut
+ * instead of the whole loop dropping. Loops that still cannot be
+ * cut after trimming return [] — the caller records offset_failed
+ * exactly as before; nothing here fakes a cut.
+ *
+ * A lobe is kept only if it has the original's winding (an
+ * inverted sliver is the offset's shadow, not a lobe) and real
+ * area (>= 0.001 mm2 — a 0.03 mm feature, below anything the tool
+ * can resolve; smaller faces are crossing artifacts, e.g. the
+ * 0.004 mm lens where a peak's arc grazes the top edge's offset).
+ * The pinch itself is where the two offset branches cross at the
+ * neck: the tool disc kisses the wall there (|d| - neck/2 away —
+ * 0.005 mm at a 0.01 mm waist) over a point, not a span. Lobes
+ * come back as line segments (sampled at 2° — chord error
+ * ~0.0003 mm at the tool radii this serves); the un-pinched fast
+ * path below keeps the exact arcs. */
+function offsetLoopAll(loop: Loop, d: number, opts?: { join?: "round" | "miter" }): Seg[][] {
+  const single = offsetLoop(loop, d, opts);
+  if (single && offsetMidpointsValid(single, loop, d)) return [single];
+  // The split path does not use the raw walk (its joins scramble a
+  // pinched offset — see offsetPieces) — it rebuilds the offset
+  // from pieces and chains the valid ones into lobes.
+  const pieces = offsetPieces(loop, d);
+  if (!pieces.length) return [];
+  // The pieces normalise the loop to CCW; the lobe-winding check
+  // must use the same orientation.
+  const ccw = areaOf(loopPoints(loop)) > 0;
+  const normLoop = ccw ? loop : { ...loop, segs: [...loop.segs].reverse().map(segReverse) };
+  const origPts = loopPoints(normLoop);
+  const split = splitPiecesAtIntersections(pieces);
+  const kept = split.filter((p) => pieceIsValid(p, origPts, d));
+  const faces = extractFaces(kept);
+  const lobes: Seg[][] = [];
+  for (const face of faces) {
+    if (face.length < 3) continue;
+    const a = areaOf(face);
+    if (Math.abs(a) < 1e-3) continue;
+    if (Math.sign(a) !== Math.sign(areaOf(origPts))) continue;
+    // Mean-width filter: a lobe narrower than 0.01 mm mean width
+    // (2A/P — the width of a long thin lobe) is a lens sliver
+    // between two nearly-parallel offset branches that cross twice
+    // (e.g. the 0.004 mm2 lens where two steep diagonals' offsets
+    // meet at a miter and again at the tooth arc) — genuinely in
+    // the eroded set, but 1/50 of the tool and below the DXF's own
+    // precision; cutting it would be a meaningless contour. The
+    // real pockets (0.022 mm2, mean width ~0.05) pass easily.
+    let per = 0;
+    for (let i = 0; i < face.length; i++) per += dist(face[i]!, face[(i + 1) % face.length]!);
+    if (per > 0 && (2 * Math.abs(a)) / per < 0.01) continue;
+    // Edge-midpoint side check (backstop — the piece filter
+    // already checked these, but a chained face can join pieces
+    // across a gap the pieces never saw).
+    let ok = true;
+    for (let i = 0; i < face.length; i++) {
+      const p = face[i]!, q = face[(i + 1) % face.length]!;
+      const mid = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
+      const dd = distToLoop(mid, origPts);
+      if (d < 0 ? !pointInLoop(mid, origPts) && dd > 0.01 : pointInLoop(mid, origPts) && dd > 0.01) { ok = false; break; }
+    }
+    if (!ok) continue;
+    lobes.push(face.map((p, i) => ({ kind: "line", p1: p, p2: face[(i + 1) % face.length]! }) as Seg));
+  }
+  return lobes;
+}
+
 function segsCross(a1: Pt, a2: Pt, b1: Pt, b2: Pt): boolean {
   const d = (p: Pt, q: Pt, r: Pt) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
   const d1 = d(b1, b2, a1), d2 = d(b1, b2, a2), d3 = d(a1, a2, b1), d4 = d(a1, a2, b2);
@@ -348,6 +730,12 @@ export {
   lineLineIntersect,
   nestingDepth,
   offsetLoop,
+  offsetLoopAll,
+  offsetLoopRaw,
+  offsetPieces,
+  splitPiecesAtIntersections,
+  pieceIsValid,
+  extractFaces,
   offsetSeg,
   onSeg,
   pointInLoop,

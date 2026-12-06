@@ -91,7 +91,8 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join, basename } from "node:path";
 import {
   parseDxf, entitiesToSegs, parseLwpl, repairArcsInLayer, assemble,
-  offsetLoop, loopPoints, segPoints, areaOf, pointInLoop, distToLoop, distToLoopExact, distToSeg, dist,
+  offsetLoop,
+  offsetLoopAll, loopPoints, segPoints, areaOf, pointInLoop, distToLoop, distToLoopExact, distToSeg, dist,
   TAU, norm, segStart, segEnd, segReverse, nestingDepth,
 } from "../geometry/index.ts";
 import { finishRasterToolpaths } from "../geometry/index.ts";
@@ -2424,35 +2425,37 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
       // stock_oopsie 2845.3 mm³, eight_parts P04/P06 (F10, Nov 29
       // 2026). A hole narrower than the tool has no inward offset
       // at all: skip it as tool_too_large, never centre it.
-      // But a null offset is NOT always "too small": offsetLoop
-      // also gives up (self-intersects) when the loop pinches at a
-      // neck narrower than the tool diameter — the offset region
-      // splits into lobes and the offsetter returns null instead
-      // of the lobes (kookabus P02 loops 0/2: 0.01 mm waists;
+      // But an empty offset is NOT always "too small": offsetLoopAll
+      // also gives up when the loop pinches at a neck narrower
+      // than the tool diameter AND no lobe survives trimming —
+      // the offset region splits into lobes and the offsetter
+      // returns those (kookabus P02 loops 0/2: 0.01 mm waists;
       // P02 loop 3 / P03 loop 0: 0.36/0.40 mm necks vs a 0.50 mm
-      // tool — measured Dec 1 2026). Those are offset_failed, not
-      // tool_too_large: the hole is bigger than the tool, the
-      // offsetter cannot split a pinched offset (see
+      // tool — measured Dec 1 2026; the trimming offsetter
+      // recovers the lobes, V4.14 follow-up). When no lobe
+      // survives trimming the loop is offset_failed, not
+      // tool_too_large: the hole is bigger than the tool, it is
+      // the pinch that defeats the offset (see
       // docs-v3/offset_spike.md known limits). The bbox test
       // separates the two: a hole whose smallest dimension is
       // under the tool diameter genuinely cannot fit the tool.
-      const off = offsetLoop(loop, -toolR);
-      if (!off) {
+      const offs = offsetLoopAll(loop, -toolR);
+      if (!offs.length) {
         const pts = loopPoints(loop);
         const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
         const minDim = Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
         if (minDim < 2 * toolR) {
           skipped.push({ loop: li, reason: "tool_too_large", detail: `inward offset by tool radius ${toolR} mm vanished (hole ${minDim.toFixed(2)} mm across, narrower than the ${tool.dia_mm} mm tool)` });
         } else {
-          skipped.push({ loop: li, reason: "offset_failed", detail: `inward offset by tool radius ${toolR} mm self-intersects (loop pinches at a neck narrower than the ${tool.dia_mm} mm tool; the offsetter cannot split a pinched offset — see docs-v3/offset_spike.md known limits)` });
+          skipped.push({ loop: li, reason: "offset_failed", detail: `inward offset by tool radius ${toolR} mm produced no cuttable lobe (loop pinches at a neck narrower than the ${tool.dia_mm} mm tool; the trimming offsetter recovers lobes where any survive — see docs-v3/offset_spike.md known limits)` });
         }
         return;
       }
-      contours.push({ segs: off, perim: contourLength(off), loopIndex: li });
+      for (const off of offs) contours.push({ segs: off, perim: contourLength(off), loopIndex: li });
     } else {
-      const off = offsetLoop(loop, toolR);
-      if (!off) { skipped.push({ loop: li, reason: "offset_failed", detail: `outward offset by tool radius ${toolR} mm failed (see docs-v3/offset_spike.md known limits)` }); return; }
-      contours.push({ segs: reverseContour(off), perim: contourLength(off), loopIndex: li });
+      const offs = offsetLoopAll(loop, toolR);
+      if (!offs.length) { skipped.push({ loop: li, reason: "offset_failed", detail: `outward offset by tool radius ${toolR} mm failed (see docs-v3/offset_spike.md known limits)` }); return; }
+      for (const off of offs) contours.push({ segs: reverseContour(off), perim: contourLength(off), loopIndex: li });
     }
   });
   // Outer profiles: rotate each contour to start at its farthest
@@ -2640,26 +2643,26 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
     // Finish contour: offset by exactly toolR (the wall), not the
     // rough offset. For through-cuts the finish is the inward
     // offset, as the rough pass — a centred finish would re-gouge
-    // the band the rough pass just saved.
+    // the band the rough pass just saved. A pinched loop finishes
+    // lobe by lobe, like the rough pass.
     loops.forEach((loop, li) => {
       if (!loop.closed) return;
-      let contour: Seg[];
+      let lobes: Seg[][];
       if (isThroughCut) {
-        const off = offsetLoop(loop, -toolR);
-        if (!off) return;
-        contour = off;
+        lobes = offsetLoopAll(loop, -toolR);
       } else {
-        const off = offsetLoop(loop, toolR);
-        if (!off) return;
-        contour = reverseContour(off);
+        lobes = offsetLoopAll(loop, toolR);
       }
-      const start = segStart(contour[0]);
-      const at = lastXY(entry.moves);
-      if (at) entry.moves.push(mvRapid(at.x, at.y, clearanceZ));
-      entry.moves.push(mvRapid(start.x, start.y, clearanceZ));
-      entry.moves.push(mvFeed(start.x, start.y, zTop));
-      entry.moves.push(...contourMoves(contour, zTop, zBot));
-      entry.moves.push(...contourMoves(contour, zBot, zBot));
+      for (const off of lobes) {
+        const contour = isThroughCut ? off : reverseContour(off);
+        const start = segStart(contour[0]);
+        const at = lastXY(entry.moves);
+        if (at) entry.moves.push(mvRapid(at.x, at.y, clearanceZ));
+        entry.moves.push(mvRapid(start.x, start.y, clearanceZ));
+        entry.moves.push(mvFeed(start.x, start.y, zTop));
+        entry.moves.push(...contourMoves(contour, zTop, zBot));
+        entry.moves.push(...contourMoves(contour, zBot, zBot));
+      }
       void li;
     });
     {
