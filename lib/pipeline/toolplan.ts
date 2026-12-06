@@ -1247,6 +1247,133 @@ function estPocketIsland(
   }
   return total;
 }
+/** Facing clearance gap (V4.24 E1): the generator's clearance
+ * plane sits stockTop + 5.0 mm (toolpaths.ts cmdToolpaths) and a
+ * facing layer's levels hang below the STOCK top, so every entry
+ * plunges 5.0 + cumDrop. This is NOT clearanceGapMm (clearance
+ * minus PART top — right for pockets, wrong for facing on short
+ * parts in merged jobs: kook P02's clearanceGapMm is 93.1 mm
+ * because a third part sits at z=100). Keep in lockstep with
+ * the generator's `clearanceZ = stockTop + 5.0`. */
+const FACING_CLEARANCE_MM = 5.0;
+
+/** Facing estimator (V4.24 E1, port of V3's _est_facing).
+ * Mirrors V4's buildFacing (toolpaths.ts) move for move, in V4's
+ * terms:
+ * - one contour pass per outer loop per level (V4.14), length
+ *   the Steiner offset perimeter (perim - 2*pi*toolR; the
+ *   classifier emits no shrink on facing layers, so rectangular
+ *   outlines over-price by up to (8-2*pi)*toolR per level, ~1%
+ *   of the layer — accepted, filed not fixed);
+ * - a raster of horizontal runs at stepover, one per line
+ *   (grid ys inside the inset band plus the yBot/yTop boundary
+ *   lines, mirroring facingRaster's line set minus the edgeYs
+ *   inset lines the est cannot see — P04 +2 lines, kook P02 +4,
+ *   a known residual: -10.8% and -8.4% on those two layers);
+ * - every raster run re-enters from clearance (connectSafe never
+ *   passes on the five jobs: the zigzag connect is a chord
+ *   across a curved wall, and the snapped endpoints sit in the
+ *   [toolR-0.01, toolR-0.005) band the connect test rejects), so
+ *   entries/level = lines + hasContour, each entry a plunge feed
+ *   of (clearance + cumDrop) at plunge rate — V4 has no
+ *   rapid-to-approach, and V3's (1+drop) term must NOT be
+ *   ported (it is off by ~47x in V4);
+ * - vertical rapids down to approach and up to clearance per
+ *   entry, plus one horizontal traverse per level boundary.
+ * On the five jobs' 12 facing layers this prices motion at
+ * mean |error| 2.8%, max 10.8% (old estPocket: 35.4%). */
+export function estFacing(
+  layer: PlanInputLayer,
+  tool: PlanTool,
+  st: ToolplanSettings,
+): number {
+  const e = layer.est;
+  const area = e.area_mm2 ?? 0;
+  const perim = e.perimeter_mm ?? 0;
+  const depth = e.depth_mm ?? layer.cut_depth;
+  const bbox = e.bbox_mm ?? null;
+  const feed = Math.max(tool.feed_mm_s, 0.1);
+  const plunge = Math.max(tool.plunge_mm_s, 0.1);
+  const stepdown = Math.max(tool.stepdown_mm, 0.1);
+  const stepover = Math.max(tool.stepover_mm, 0.1);
+  const toolR = tool.dia_mm / 2.0;
+  void st;
+  const n = passes(depth, stepdown);
+  // Level drops: stepdown except the last, which lands exactly
+  // on the part top (sum of drops = depth). cumDrop_li is the
+  // depth reached at level li — the entry plunges
+  // FACING_CLEARANCE_MM + cumDrop_li.
+  const cumDrops: number[] = [];
+  let cum = 0;
+  for (let li = 0; li < n; li++) {
+    cum += li === n - 1 ? depth - (n - 1) * stepdown : stepdown;
+    cumDrops.push(cum);
+  }
+  // Raster line count (mirror facingRaster's line set, minus the
+  // edgeYs inset lines the est cannot see): grid lines at
+  // y0 + k*stepover whose y lies in the inset band, plus the
+  // yBot/yTop boundary lines when no grid line covers them.
+  // No raster line fits when the outline is narrower than the
+  // tool diameter (h <= 2*toolR).
+  let nLines = 0;
+  let h = 0;
+  if (bbox !== null) {
+    const y0 = bbox[1];
+    const y1 = bbox[3];
+    h = Math.max(0, y1 - y0);
+    if (h > 2 * toolR) {
+      const nGrid = Math.max(0, Math.ceil(h / stepover));
+      const valid: number[] = [];
+      for (let k = 0; k <= nGrid; k++) {
+        const y = Math.min(y0 + k * stepover, y1);
+        if (y >= y0 + toolR - 1e-9 && y <= y1 - toolR + 1e-9) valid.push(y);
+      }
+      const yBot = y0 + toolR;
+      const yTop = y1 - toolR;
+      if (!valid.some((y) => Math.abs(y - yBot) <= 0.05)) valid.push(yBot);
+      if (!valid.some((y) => Math.abs(y - yTop) <= 0.05)) valid.push(yTop);
+      nLines = valid.length;
+    }
+  }
+  // Contour pass (V4.14): one inset contour per outer loop per
+  // level.
+  const contourLen = Math.max(0, perim - 2 * Math.PI * toolR);
+  const hasContour = contourLen > 0 ? 1 : 0;
+  // Raster length: nLines actual lines of mean run length
+  // inset/(h-2*toolR). (The V3 area form, inset/stepover,
+  // misses the boundary lines, which pack extra lines at the
+  // edges: -26% on eight_parts P08.)
+  const inset = Math.max(0, area - perim * toolR + Math.PI * toolR * toolR);
+  const meanRun = h > 2 * toolR ? inset / (h - 2 * toolR) : 0;
+  const rasterLen = nLines * meanRun;
+  const entries = nLines + hasContour;
+  // A facing with no raster lines and no surviving contour
+  // emits no moves (tool too large for the outline).
+  if (entries === 0) return 0;
+  // Cutting feed: raster runs + contour, every level.
+  const cutT = (n * (rasterLen + contourLen)) / feed;
+  // Plunge feeds: one entry per line + contour per level, each
+  // a feed of (facing clearance + cumDrop) at plunge rate.
+  let plungeLen = 0;
+  for (const c of cumDrops) plungeLen += entries * (FACING_CLEARANCE_MM + c);
+  const plungeT = plungeLen / plunge;
+  // Rapids: per entry a vertical retract to clearance, plus the
+  // final retract per level; horizontal traverses at clearance
+  // between entries (~stepover, except the contour-to-first-line
+  // traverse ~h-2*toolR) plus the nominal approach per level.
+  let rapidLen = 0;
+  for (const c of cumDrops) {
+    rapidLen += (entries + 1) * (FACING_CLEARANCE_MM + c);
+    rapidLen +=
+      APPROACH_MM +
+      (hasContour
+        ? (entries - 2) * stepover + (h - 2 * toolR)
+        : (entries - 1) * stepover);
+  }
+  const rapidT = rapidLen / RAPID_MM_S;
+  return cutT + plungeT + rapidT;
+}
+
 export function estPocket(
   layer: PlanInputLayer,
   tool: PlanTool,
@@ -1266,6 +1393,19 @@ export function estPocket(
   overcutMm = 0.0,
 ): number {
   const e = layer.est;
+  // Facing (V4.24 E1): a facing layer is a raster + contour pass,
+  // not concentric rings — price it by its own estimator (see
+  // estFacing). The dispatch is by operation, from every call
+  // site: the pocket's filled/island/ring models do not apply.
+  // The raster model needs the outline bbox; without one the
+  // layer falls through to the pocket model (the pre-E1
+  // behaviour) — a bbox-less facing priced contour-only would
+  // drop its raster entirely (32.1 s -> 4.9 s on the B24
+  // fixture). The classifier always emits bbox_mm on real
+  // facing layers.
+  if (layer.operation === "facing" && layer.est.bbox_mm) {
+    return estFacing(layer, tool, st);
+  }
   if (area === null) area = e.area_mm2 ?? 0;
   const fullArea = e.area_mm2 ?? 0;
   const perim = e.perimeter_mm ?? 0;

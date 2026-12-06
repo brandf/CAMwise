@@ -1091,8 +1091,14 @@ describe("E3 travel wiring (V4.24 slice 7, milestone 2)", () => {
     expect(plan.travel_mm).toBeCloseTo(260.8, 1);
     expect(plan.travel_priced_seconds).toBeCloseTo(4.6, 1);
     expect(plan.first_entry_approach_seconds).toBeCloseTo(0.6, 2);
-    const layerSum = plan.layers.reduce((s, l) => s + l.seconds, 0);
-    expect(plan.cutting_seconds).toBeCloseTo(layerSum + 4.616, 1);
+    // V4.24 E1: the facing now prices by its own estimator
+    // (40.7 s, was 17.9 s under the pocket model), so cutting
+    // is 87.1, not layerSum + 4.616 = 87.016: the three layer
+    // seconds round to 1 decimal, and the rounding drift
+    // (0.084) exceeds the old precision-1 tolerance. The
+    // travel wiring itself is unchanged (260.8 mm, priced
+    // 4.6 s, first approach 0.6 s — asserted above).
+    expect(plan.cutting_seconds).toBe(87.1);
     const report = formatToolPlanReport({ plans: [plan], error: null }).join("\n");
     expect(report).toContain("Inter-entry travel (E3)");
     expect(report).toContain("260.8 mm");
