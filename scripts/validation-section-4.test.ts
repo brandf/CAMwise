@@ -12,10 +12,12 @@
 // VALIDATION.md §4 was updated with the same figures:
 //   * Plan times (rc-auto 723.1 -> 765.9 s / 12.8 min -> 808.7 s /
 //     13.5 min with V4.24 slice 5's whole-level MRR + ring-cap
-//     -> 816.0 s / 13.6 min with V4.24 slice 7's E3 travel pricing,
+//     -> 816.0 s / 13.6 min with V4.24 slice 7's E3 travel pricing
+//     -> 817.2 s / 13.6 min with V4.24 slice 6's 2-pi shrink,
 //     square 89 -> 88.1 -> 89.3 -> 89.8 s / 1.5 min, container A/B/C
 //     406.5/421.8/436.7 -> 571.2/586.4/601.7 -> 580.6/595.9/619.3 s
-//     -> 592.7/607.9/631.3 s / 9.9/10.1/10.5 min, eight 1085.6 -> 1421.9
+//     -> 592.7/607.9/631.3 s -> 594.4/609.6/633.6 s / 9.9/10.2/10.6 min,
+//     eight 1085.6 -> 1421.9
 //     -> 1483.9 s / 24.7 min, kookabus A 16522.8 -> 8982.4 -> 9158.7
 //     -> 9210.1 s / 153.5 min, rc Plan B
 //     805.1 s — no longer exists as a smaller-tools plan) and plan
@@ -344,7 +346,7 @@ describe("VALIDATION.md §4 regressions", () => {
   );
 
   test(
-    "12. real_container --auto: 2 parts, 10 layers, 6 flags; Plan A 2 tools / 816.0 s",
+    "12. real_container --auto: 2 parts, 10 layers, 6 flags; Plan A 2 tools / 817.2 s",
     () => {
       const r = plan("test/real_container.step", "rc_auto", ["--auto"]);
       expect(r.code).toBe(0);
@@ -359,7 +361,7 @@ describe("VALIDATION.md §4 regressions", () => {
       const drill = (j.layers as any[]).find((l) => l.layer === "P01_P01__DRILL_D2.25_D1.55_START1.50")!;
       expect(drill.depends_on).toBe("P01_P01__POCKET_D1.50");
       expect(drill.start_depth).toBe(1.5);
-      // Plan A: EM 1/4 + Drill 2.25, 2 tools, 2 changes, 816.0 s (808.7 + 7.3 E3 travel, V4.24 slice 7)
+      // Plan A: EM 1/4 + Drill 2.25, 2 tools, 2 changes, 817.2 s (816.0 + 1.2 2-pi shrink, V4.24 slice 6)
       // (B24: the 5.03 mm step-pocket rib is cut with the 1/4"
       // tool at 0.66 mm/side overcut, so the EM3.17 drops out
       // of the set; total is the B24 proof case).
@@ -367,7 +369,7 @@ describe("VALIDATION.md §4 regressions", () => {
       const plans = j.tool_plan.plans as any[];
       expect(plans[0]!.tools.map((t: any) => t.id)).toEqual(["EM6.35", "D2.25"]);
       expect(plans[0]!.tool_changes).toBe(2);
-      expect(plans[0]!.total_seconds).toBe(816.0);
+      expect(plans[0]!.total_seconds).toBe(817.2);
       // Cut order: facings first, then pockets and drills
       // interleaved, profiles last. (B24: the overcut puts all
       // four pockets on the 1/4 in tool, so the tool-grouping
@@ -597,16 +599,16 @@ describe("VALIDATION.md §4 regressions", () => {
   );
 
   test(
-    "23. container tool plan: A/B/C 592.7/607.9/631.3 s; # tool + # tabs lines; plan B/C manifests exist",
+    "23. container tool plan: A/B/C 594.4/609.6/633.6 s; # tool + # tabs lines; plan B/C manifests exist",
     () => {
       const r = plan("test/container.step", "container_auto", ["--auto"]);
       expect(r.code).toBe(0);
       const j = job(r.dir);
       const plans = j.tool_plan.plans as any[];
       expect(plans.map((p) => [p.id, p.tools.map((t: any) => t.id), p.tool_changes, p.total_seconds])).toEqual([
-        ["A", ["EM3.17", "EM12.70"], 1, 592.7],
-        ["B", ["D5.00", "EM12.70"], 1, 607.9],
-        ["C", ["EM3.17", "EM9.53"], 1, 631.3],
+        ["A", ["EM3.17", "EM12.70"], 1, 594.4],
+        ["B", ["D5.00", "EM12.70"], 1, 609.6],
+        ["C", ["EM3.17", "EM9.53"], 1, 633.6],
       ]);
       const lines = manifest(r.dir);
       expect(lines.filter((l) => l.startsWith("# tool:")).length).toBe(2);
