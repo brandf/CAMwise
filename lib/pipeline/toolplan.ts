@@ -2356,7 +2356,20 @@ export function planTools(
           continue;
         }
         const [ordered, depWarnings] = orderEntries(entries, (e) => e.tool_id, (e) => e._L.part);
-        const cutting = ordered.reduce((s, e) => s + e.seconds, 0);
+        // E3 (V4.24 slice 7): price the inter-entry travel of
+        // this order, net of the nominal first-approach already
+        // charged per entry — the estimator charges one nominal
+        // 10 mm approach per approach-carrying entry, and the
+        // first entry's jump is 0 (the tool starts parked above
+        // it), so the net correction is travel_seconds minus one
+        // approach per approach-carrying entry. The travel rides
+        // in cutting (V3 _build_candidate adds it there), so
+        // ranking and totals see it; the plan records it (see
+        // Plan.travel_*). The level-1+ spans are within-layer
+        // and are never double-counted: the netting touches only
+        // the level-0 first approaches.
+        const travel = pricedTravelSeconds(ordered);
+        const cutting = ordered.reduce((s, e) => s + e.seconds, 0) + travel.travelPricedS;
         let changes = 0;
         let prev: string | null = null;
         const toolsInOrder: PlanTool[] = [];
@@ -2390,6 +2403,12 @@ export function planTools(
           })),
           tool_changes: changes,
           tools: toolsInOrder.map((t, i) => ({ ...t, tool_number: i + 1 })),
+          // E3 (V4.24 slice 7): the priced travel rides in
+          // cutting_seconds (see above); these fields state the
+          // basis — never silent (B24).
+          travel_mm: pyRound(travel.travelMm, 1),
+          travel_priced_seconds: pyRound(travel.travelPricedS, 1),
+          first_entry_approach_seconds: pyRound((travel.firstApproachCount * APPROACH_MM) / RAPID_MM_S, 1),
           // B24: the plan carries the change cost it was ranked
           // under and every deliberate overcut, so the manifest
           // and the report state the basis — never silent.
@@ -2660,6 +2679,13 @@ export function formatToolPlanReport(toolPlan: { plans: Plan[]; error: string | 
       `(cutting ${pyFormatFixed(chosen.cutting_seconds / 60, 1)} + changes ${pyFormatFixed(chosen.change_seconds / 60, 1)} @ ${pyFormatFixed(rate, 0)} s/change). ` +
       `Times are estimates, not promises.${variantNote}`,
   );
+  if ((chosen.travel_mm ?? 0) > 0) {
+    out.push(
+      `Inter-entry travel (E3): ${pyFormatFixed(chosen.travel_mm ?? 0, 1)} mm at rapid, ` +
+        `net ${pyFormatFixed(chosen.travel_priced_seconds ?? 0, 1)} s after ` +
+        `${pyFormatFixed(chosen.first_entry_approach_seconds ?? 0, 1)} s of nominal first approaches.`,
+    );
+  }
   for (const oc of chosen.overcuts ?? []) {
     out.push(
       `Overcut (deliberate — avoids a tool change): ${oc.layer} cut with ${oc.tool_id}, ` +

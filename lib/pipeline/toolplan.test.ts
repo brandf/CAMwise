@@ -970,3 +970,58 @@ describe("E3 travel proxy (V4.24 slice 7, milestone 1 — measurement)", () => {
     expect(t.travelPricedS).toBeCloseTo(5.8, 2);
   });
 });
+
+describe("E3 travel wiring (V4.24 slice 7, milestone 2)", () => {
+  test("planTools prices the travel into cutting and records it on the plan", () => {
+    // Three layers on two centroids (real container geometry):
+    // P01 (82.7, 82.7), P02 (213.1, 82.7) — every jump 130.4 mm.
+    // Order is facing, pocket, profile (OP_RANK), so travel is
+    // 130.4 + 130.4 = 260.8 mm, count 3, priced 260.8/50 − 0.6
+    // = 4.616 s. The span term must not move: estPocket is
+    // untouched by the wiring — the travel is plan-level only.
+    const layers: PlanInputLayer[] = [
+      {
+        layer: "P01_FACING", operation: "facing", part: "P01",
+        start_depth: 0, cut_depth: 0.5,
+        est: { area_mm2: 2070.0, min_width_mm: 46.0, depth_mm: 0.5, perimeter_mm: 144.513, bbox_mm: [0, 0, 165.4, 165.4] },
+      },
+      {
+        layer: "P02_POCKET_D5.00", operation: "pocket", part: "P01",
+        start_depth: 0, cut_depth: 5.0,
+        est: { area_mm2: 675.0, min_width_mm: 30.0, depth_mm: 5.0, perimeter_mm: 94.248, bbox_mm: [130.4, 0, 295.8, 165.4] },
+      },
+      {
+        layer: "P01_PROFILE_THRU", operation: "profile", part: "P01",
+        start_depth: 0, cut_depth: 9.5,
+        est: { perimeter_mm: 144.513, depth_mm: 9.5, min_width_mm: 46.0, bbox_mm: [0, 0, 165.4, 165.4] },
+      },
+    ];
+    const result = planTools(layers, SETTINGS);
+    expect(result.error).toBeNull();
+    const plan = result.plans[0]!;
+    expect(plan.travel_mm).toBeCloseTo(260.8, 1);
+    expect(plan.travel_priced_seconds).toBeCloseTo(4.6, 1);
+    expect(plan.first_entry_approach_seconds).toBeCloseTo(0.6, 2);
+    const layerSum = plan.layers.reduce((s, l) => s + l.seconds, 0);
+    expect(plan.cutting_seconds).toBeCloseTo(layerSum + 4.616, 1);
+    const report = formatToolPlanReport({ plans: [plan], error: null }).join("\n");
+    expect(report).toContain("Inter-entry travel (E3)");
+    expect(report).toContain("260.8 mm");
+  });
+
+  test("a plan with no positioned entries prices zero travel", () => {
+    const layers: PlanInputLayer[] = [
+      {
+        layer: "P01_POCKET_D5.00", operation: "pocket", part: "P01",
+        start_depth: 0, cut_depth: 5.0,
+        est: { area_mm2: 675.0, min_width_mm: 30.0, depth_mm: 5.0, perimeter_mm: 94.248 },
+      },
+    ];
+    const result = planTools(layers, SETTINGS);
+    expect(result.error).toBeNull();
+    const plan = result.plans[0]!;
+    expect(plan.travel_mm).toBe(0);
+    expect(plan.travel_priced_seconds).toBe(0);
+    expect(plan.first_entry_approach_seconds).toBe(0);
+  });
+});

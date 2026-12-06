@@ -371,6 +371,16 @@ export interface Plan {
   tools: PlanTool[];
   tool_change_seconds: number;
   overcuts: PlanOvercut[];
+  /** E3 inter-entry travel (V4.24 slice 7): the centroid-proxy
+   * travel of the plan's cut order (travel_mm), priced net of
+   * the nominal first approaches (travel_priced_seconds), and
+   * the netted nominal approaches (first_entry_approach_seconds).
+   * Absent on plans built before the E3 port. cutting_seconds
+   * INCLUDES travel_priced_seconds (V3 _build_candidate adds it
+   * to cutting), so the total needs no extra term. */
+  travel_mm?: number;
+  travel_priced_seconds?: number;
+  first_entry_approach_seconds?: number;
 }
 
 /** A plan's total time in seconds: cutting + tool changes. */
