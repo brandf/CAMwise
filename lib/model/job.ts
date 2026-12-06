@@ -269,6 +269,23 @@ export interface LayerEstimate {
   flat_feed_mm?: number;
   flat_plunges?: number;
   flat_across_mm?: number;
+  /** V-carve centerline runs, summed over the layer's loops (V4.16
+   * F6): the geometry buildVCarve's centerline passes actually cut,
+   * as measured by vcarveCenterlineStats (lib/execution/toolpaths.ts)
+   * from the loops themselves — the layer builder carries them (the
+   * fixture builder now; the classifier's future F2 rule later).
+   * feed = Σ run polyline lengths (incl. the end extensions);
+   * runs = emitted narrow-run count; first/last depth = Σ depth
+   * (clearance / tan(θ/2)) of each run's first/last point; across
+   * = Σ dist(end of run k, start of run k+1) WITHIN each loop —
+   * the rapid into a loop's first run is inter-entry travel (E3's
+   * plan-level domain) and is excluded. The estimator prices them
+   * in estVCarve; layers without them fall back to the perim term. */
+  centerline_feed_mm?: number;
+  centerline_runs?: number;
+  centerline_first_depth_mm?: number;
+  centerline_last_depth_mm?: number;
+  centerline_across_mm?: number;
 }
 
 /** One layer in a job: a named cut on one part at one Z band.
