@@ -188,7 +188,7 @@ describe("stages: container (auto)", () => {
 });
 
 describe("stages: real container (auto) — the V4.6 acceptance", () => {
-  test("layout (21.35,21.35)/(85.05,21.35), suggested 160×90×10, Plan A 808.7 s", async () => {
+  test("layout (21.35,21.35)/(85.05,21.35), suggested 160×90×10, Plan A 816.0 s", async () => {
     const job = await runStages("real_container_auto", "test/real_container.step", { auto: true });
     expect(job.layout.map((p) => [p.name, p.x_mm, p.y_mm])).toEqual([
       ["P01_P01", 21.35, 21.35],
@@ -200,16 +200,18 @@ describe("stages: real container (auto) — the V4.6 acceptance", () => {
     // B24: the step pocket overcuts 0.66 mm/side with the 1/4 in
     // tool instead of adding the 1/8 in tool, so Plan A is
     // EM6.35 + D2.25, 2 changes at the effective 300 s — total
-    // 808.7 s (208.7 cutting + 600 changes), matching the Python
+    // 816.0 s (216.0 cutting + 600 changes; 208.7 + 7.3 E3 travel,
+    // V4.24 slice 7 — cutting measured 216.0 on the merged tree),
+    // matching the Python
     // B24 reference exactly. (V4.24 slice 5 re-based the cutting
     // 165.9 -> 208.7: whole-level MRR + the ring-cap move the
     // facing and pocket prices toward motion; the change cost
     // and the tool set are untouched.)
-    expectClose(a.cutting_seconds, 208.7, 1e-6);
+    expectClose(a.cutting_seconds, 216.0, 1e-6);
     expectClose(a.change_seconds, 600, 1e-9);
-    expectClose(a.cutting_seconds + a.change_seconds, 808.7, 1e-6);
-    // 808.7 s = 13.48 min, which displays as 13.5 min.
-    expect(Math.round(((a.cutting_seconds + a.change_seconds) / 60) * 10) / 10).toBe(13.5);
+    expectClose(a.cutting_seconds + a.change_seconds, 816.0, 1e-6);
+    // 816.0 s = 13.60 min, which displays as 13.6 min.
+    expect(Math.round(((a.cutting_seconds + a.change_seconds) / 60) * 10) / 10).toBe(13.6);
   }, 120_000);
 });
 
