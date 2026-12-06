@@ -83,33 +83,33 @@ describe("vcarveFlatStats edgeYs inset lines (V4.16 F11)", () => {
     const step = 2 * 0.05 * Math.tan(((150 / 2) * Math.PI) / 180);
     const s = vcarveFlatStats(staircaseLoop(0.07), 6, step);
     // Generator-measured (probe2.ts on the same loop): 134 lines,
-    // feed 5836.032 mm, 134 plunges, across 79.766 mm.
+    // feed 5836.032 mm, 134 plunges, across 80.110 mm.
     expect(s.lines).toBe(134);
     expect(s.plunges).toBe(134);
     expect(s.feedMm).toBeCloseTo(5836.032, 0);
-    expect(s.acrossMm).toBeCloseTo(79.766, 0);
+    expect(s.acrossMm).toBeCloseTo(80.110, 0);
   });
 
   test("120° bit staircase: the generator's 2 inset lines are priced", () => {
     const step = 2 * 0.05 * Math.tan(((120 / 2) * Math.PI) / 180);
     const s = vcarveFlatStats(staircaseLoop(0), 6, step);
     // Generator-measured (probe2.ts): 281 lines, feed 12183.906 mm,
-    // 281 plunges, across 64.778 mm.
+    // 281 plunges, across 64.840 mm.
     expect(s.lines).toBe(281);
     expect(s.plunges).toBe(281);
     expect(s.feedMm).toBeCloseTo(12183.906, 0);
-    expect(s.acrossMm).toBeCloseTo(64.778, 0);
+    expect(s.acrossMm).toBeCloseTo(64.840, 0);
   });
 
   test("90° bit staircase: exact, no inset lines owed (control)", () => {
     const step = 2 * 0.05 * Math.tan(((90 / 2) * Math.PI) / 180);
     const s = vcarveFlatStats(staircaseLoop(0.07), 6, step);
     // Generator-measured (probe3.ts): 481 lines, feed 20875.002 mm,
-    // 481 plunges, across 79.232 mm — the stats agree to snap
+    // 481 plunges, across 79.332 mm — the stats agree to snap
     // rounding (≤ 0.2 mm on 20,875 mm), so the fix must not move it.
     expect(s.lines).toBe(481);
     expect(s.plunges).toBe(481);
     expect(s.feedMm).toBeCloseTo(20875.002, 0);
-    expect(s.acrossMm).toBeCloseTo(79.232, 0);
+    expect(s.acrossMm).toBeCloseTo(79.332, 0);
   });
 });

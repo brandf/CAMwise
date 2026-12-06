@@ -83,13 +83,12 @@ function distToLoopExact(p: Pt, loop: Loop): number {
  *
  * This mirrors vcarveFlatRaster + the raster traversal in
  * lib/execution/toolpaths.ts buildVCarve in sampling, keep predicate,
- * y-grid, endpoint snap, zigzag order, and flatConnectSafe — but NOT
- * the generator's edgeYs inset lines (ey ± toolR for horizontal
- * edges, toolpaths.ts:1801–1815): for outlines with intermediate
- * horizontal edges it undercounts ~1 line per edge. On the fixture
- * it is exact (the taper has no horizontal edges; the rect's
- * coincide with yBot/yTop), and the 171-line agreement is exact
- * there. Filed follow-up (V4.16 F7): port the edgeYs inset lines. It returns the
+ * y-grid, endpoint snap, zigzag order, flatConnectSafe, AND the
+ * edgeYs inset lines (ey ± toolR for horizontal edges — V4.16 F11):
+ * an inset line is added whenever no kept grid line sits within
+ * 0.05 mm of it, which with the ridge step 0.1·tan(angle/2) fires
+ * only for bit angles above ~90° (at 60°/90° the grid is finer than
+ * the tolerance and the inset is always covered). It returns the
  * quantities estVCarve prices, not the lines themselves:
  * - feedMm: total feed length at the flat depth (raster runs plus
  *   the at-depth connects between runs that stay in the flat).
@@ -176,6 +175,31 @@ export function vcarveFlatStats(
     const runs = runsAt(yTop);
     if (runs.length) lines.push({ y: yTop, runs });
   }
+  // Interior horizontal edges (V4.16 F11 — mirrors vcarveFlatRaster):
+  // the quantized grid + the two boundary lines cover the OUTER
+  // top/bottom, but a concave edge falls between grid lines, and the
+  // lines on either side are both too far away — their discs do not
+  // meet across the edge, leaving a strip along it uncut. Add an
+  // inset line on each side of every horizontal line segment; keep()
+  // drops the side that lies in empty space and clips the line to
+  // the valid runs. Lines are re-sorted into Y order for the zigzag
+  // traversal. (With the ridge step this fires only above ~90° —
+  // see the doc comment above.)
+  const edgeYs = new Set<number>();
+  for (const s of loop.segs) {
+    if (s.kind !== "line" || !s.p1 || !s.p2) continue;
+    if (Math.abs(s.p1.y - s.p2.y) < 1e-9) edgeYs.add(Math.round(s.p1.y * 1e6) / 1e6);
+  }
+  const hasLineNear = (y: number): boolean => lines.some((l) => Math.abs(l.y - y) <= 0.05);
+  for (const ey of edgeYs) {
+    for (const y of [ey + toolR, ey - toolR]) {
+      if (y < y0 - 1e-9 || y > y1 + 1e-9) continue;
+      if (hasLineNear(y)) continue;
+      const runs = runsAt(y);
+      if (runs.length) lines.push({ y, runs });
+    }
+  }
+  lines.sort((a, b) => a.y - b.y);
   // The traversal, as generated: zigzag (direction alternates per
   // line); between runs, feed at depth only while the straight path
   // stays inside the flat region (clearance >= R), else re-enter
