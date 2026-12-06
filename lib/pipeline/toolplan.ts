@@ -889,22 +889,20 @@ export function ringFeedFactor(layer: PlanInputLayer): number {
 }
 
 /** Gaps (k2-k1) between consecutive rings the generator
- * traverses, in traversal order (V4.23, finding-6 (b) port):
- * the generator drops every odd ring when n >= 3 and stepover
- * < toolR (dropKs), keeping the even rings plus the last ring
- * when the count is odd — so the gaps are 2 between kept evens
- * and 1 across the last ring when the count is even. Otherwise
- * (n < 3, or stepover >= toolR) every ring is traversed and the
- * gaps are all 1. The gaps telescope: their sum is n-1 whenever
- * ring 0 and ring n-1 are both kept (they always are), so the
- * span and the inter-ring feed depend only on the ring COUNT —
- * the drop pattern changes the distribution, never the sum. */
-export function traversedRingGaps(nRings: number, stepover: number, toolR: number): number[] {
+ * traverses, in traversal order (V4.24 slice 5): V4's
+ * generator traverses EVERY ring — there is no finding-13
+ * drop in V4 (the drop was never ported: flatRetraceDroppable
+ * / feedChordSafe do not exist in V4, and buildPocket walks
+ * every ring in k order) — so the gaps are all 1 and their
+ * sum is n-1. (V4.23's version of this function returned the
+ * V3 drop pattern — gaps of 2 between kept evens — which
+ * telescopes to the same sum n-1, so no number changes; the
+ * pattern itself was a false model of V4's generator and is
+ * removed, not preserved.) The span and the inter-ring feed
+ * depend only on the ring COUNT, never on the distribution. */
+export function traversedRingGaps(nRings: number, _stepover: number, _toolR: number): number[] {
   const n = Math.max(1, Math.trunc(nRings));
-  if (n < 3 || stepover >= toolR) return Array.from({ length: n - 1 }, () => 1);
-  const kept: number[] = [];
-  for (let k = 0; k < n; k++) if (k % 2 === 0 || k === n - 1) kept.push(k);
-  return kept.slice(1).map((k, i) => k - kept[i]!);
+  return Array.from({ length: n - 1 }, () => 1);
 }
 
 /** Pocket, as generated: the cutting time is the ring length,
@@ -918,7 +916,14 @@ export function traversedRingGaps(nRings: number, stepover: number, toolR: numbe
  *   length per level is area/stepover (the MRR term, kept).
  * - Narrow slot-like pocket: the cutting length per level is
  *   the sum of its concentric rings, not area/stepover.
- * The estimate takes the smaller of the two cutting times. */
+ * The estimate takes the smaller of the two cutting times.
+ * (V4.24 slice 5: the broad branch is ALSO capped by the
+ * full ring sum — cutT = min(mrrT, fullT) — because the
+ * generator traverses every ring once per level, so the ring
+ * sum is the true traversal whenever the rings do not tile
+ * the area. V3's kept-ring sum is NOT applied: it prices
+ * only the rings a finding-13 drop keeps, and V4's
+ * generator drops none.) */
 export function estPocket(
   layer: PlanInputLayer,
   tool: PlanTool,
@@ -961,8 +966,14 @@ export function estPocket(
   if (ledges.length > 0 && bbox !== null && shrink !== null && shrink !== undefined && contours === 1) {
     return estPocketFilled(layer, tool, st, ledges, bbox, shrink, allowance);
   }
-  // cutting time: MRR, or the ring sum for a slot-like pocket
-  const mrrT = (area * depth) / Math.max(feed * stepover * stepdown, 0.01);
+  // cutting time: MRR, or the ring sum for a slot-like pocket.
+  // The MRR prices WHOLE levels (V4.24 slice 5, V3 gap-check
+  // fix): passes x area / (feed x stepover). The old formula
+  // divided by the full stepdown and priced FRACTIONAL levels —
+  // a pocket 1.5 mm deep with a 3.0 mm stepdown was charged
+  // 0.5 levels while the generator still runs one full level
+  // (real-container P02 D1.50: 6.38 s vs the true 12.76 s).
+  const mrrT = (nPasses * area) / Math.max(feed * stepover, 0.01);
   const slotR = perim > 0 && minWidth > 0 ? fullArea / ((perim * minWidth) / 2.0) : 0.0;
 
   // Level-boundary horizontal span (V4.23, finding-6 (n) port):
@@ -982,13 +993,17 @@ export function estPocket(
   // The inter-ring feed term (finding-6 (m)) is priced from
   // the same gaps/factor — the generator feeds between ring
   // starts at feed, not at rapid — but ONLY when the cut term
-  // is the ring sum: MRR's area sweep already prices the
-  // traversal between rings (container D6.00: MRR 35.43 s vs
-  // motion cut+feed 35.86 s), so a feed term on top of MRR
-  // double-counts the jogs. The else branch's cut is always
-  // MRR, so it prices the span and no feed term; the
-  // else-branch feed term belongs with the kept-sum cut port
-  // (V4.24), where the cut becomes a ring traversal again.
+  // is the ring sum: on top of a winning MRR it would
+  // double-count the jogs (the MRR's area sweep already
+  // prices the traversal between rings). V4.23 withheld the
+  // feed term from the else branch on that ground, citing
+  // "MRR 35.43 vs motion cut+feed 35.86" for container D6.00
+  // — that comparison mixed the plunge feeds into the motion
+  // cut (motion cut net of plunges is 34.56 s, and the ring
+  // sum + tail + feed is 33.72 s). V4.24 slice 5 re-derived
+  // the else-branch cut as the ring sum (see below), so the
+  // feed term lands here with it: the cut becomes a ring
+  // traversal again, and the feed between its rings is real.
   let spanMm: number | null = null;
   let feedT = 0.0;
   let cutT: number;
@@ -1006,13 +1021,25 @@ export function estPocket(
     if (ringT <= mrrT) feedT = (gapSum * stepover * fac * nPasses) / feed;
   } else {
     cutT = mrrT;
-    // Else-branch span (V4.23): no ring set exists for a
-    // non-slot pocket, so the ring count is derived from the
-    // bounding box (V3 (A) shape) and the span is priced only
-    // under V3's guards — single contour, no islands (an island
-    // pocket's rings clip into runs re-entered from clearance),
-    // and the bbox + shrink present. island_count is emitted
-    // only when nonzero (V4.17 pattern), so absent means 0.
+    // Else-branch ring structure (V4.23 span, V4.24 slice 5
+    // cap + feed): no ring set exists for a non-slot pocket,
+    // so the ring count is derived from the bounding box (V3
+    // (A) shape) and the span is priced only under V3's
+    // guards — single contour, no islands (an island pocket's
+    // rings clip into runs re-entered from clearance), and the
+    // bbox + shrink present. island_count is emitted only when
+    // nonzero (V4.17 pattern), so absent means 0.
+    // Ring-cap (V4.24 slice 5, V3 (j)/(k) re-derived): the
+    // generator traverses every ring once per level (plus the
+    // bottom-level ring-0 flat, which the tail below already
+    // adds once), so the per-level traversal is the FULL ring
+    // sum — cutT = min(mrrT, fullT). V3's kept-ring sum is
+    // deliberately NOT ported: its premise is the finding-13
+    // drop, which does not exist in V4's generator, and the
+    // measurement refutes it on every layer (kookabus D33.00:
+    // kept 132.04 s vs motion cut 210.13 s; full 193.83 s).
+    // The feed term is added OUTSIDE the min — the generator
+    // feeds between the rings whichever cut formula wins.
     if (
       contours === 1 &&
       (e.island_count ?? 0) === 0 &&
@@ -1027,6 +1054,13 @@ export function estPocket(
       const gapSum = traversedRingGaps(nRings, stepover, toolR).reduce((a, b) => a + b, 0);
       const fac = ringFeedFactor(layer);
       spanMm = gapSum * stepover * fac;
+      let ringLen = 0.0;
+      for (let k = 0; k < nRings; k++) {
+        ringLen += Math.max(0.0, perim - sFactor * (toolR + allowance + k * stepover));
+      }
+      const fullT = (ringLen * nPasses) / feed;
+      feedT = (gapSum * stepover * fac * nPasses) / feed;
+      cutT = Math.min(mrrT, fullT);
     }
   }
   // entry plunges: one plunge feed per level per loop, from

@@ -298,8 +298,13 @@ describe("B24 cost-aware tool selection", () => {
     expect(plan.tool_change_seconds).toBe(300);
     expect(plan.tool_changes).toBe(2);
     expect(plan.change_seconds).toBe(600);
-    expect(plan.cutting_seconds).toBe(84.2);
-    expect(planTotalSeconds(plan)).toBe(684.2);
+    // V4.24 slice 5: the whole-level MRR prices the 0.5 mm
+    // facing at one full level (was 0.167 levels, 9.5 s) and
+    // the 1.5 mm pockets at one full level (was 0.5 levels):
+    // facing 32.1 + D1.50 25.8 + D6.50 22.3 + drill 14.1 +
+    // profile 25.9 = 120.2. The tool set is unchanged.
+    expect(plan.cutting_seconds).toBe(120.2);
+    expect(planTotalSeconds(plan)).toBe(720.2);
     expect(plan.tools.map((t) => t.id)).toEqual(["EM6.35", "D2.25"]);
   });
 
@@ -307,11 +312,11 @@ describe("B24 cost-aware tool selection", () => {
     const plan120 = planA({ ...B24_CFG, tool_change_seconds: 120 });
     expect(plan120.tool_change_seconds).toBe(120);
     expect(plan120.change_seconds).toBe(240);
-    expect(planTotalSeconds(plan120)).toBe(324.2);
+    expect(planTotalSeconds(plan120)).toBe(360.2);
     // 0 disables the change cost entirely (the overcut still
     // applies — it is a time saving, not a cost).
     const plan0 = planA({ ...B24_CFG, tool_change_seconds: 0 });
-    expect(planTotalSeconds(plan0)).toBe(84.2);
+    expect(planTotalSeconds(plan0)).toBe(120.2);
   });
 
   test("step pocket overcuts with the 1/4 in tool (0.66 mm/side)", () => {
@@ -769,9 +774,15 @@ describe("approach span (V4.23, finding-6 (n) port)", () => {
     expect(ringFeedFactor(arced)).toBe(1.0);
   });
 
-  test("traversedRingGaps follows the drop rule", () => {
-    expect(traversedRingGaps(4, 0.2, 0.25)).toEqual([2, 1]);
-    expect(traversedRingGaps(5, 5.08, 6.35)).toEqual([2, 2]);
+  test("traversedRingGaps: every ring is traversed (V4.24 slice 5)", () => {
+    // V4's generator traverses EVERY ring — there is no
+    // finding-13 drop in V4 — so every gap is 1. (V4.23 pinned
+    // the V3 drop pattern [2, 1] / [2, 2]; that pattern was a
+    // false model of V4's generator and is removed. The sums
+    // are unchanged — the gaps telescope to n-1 either way —
+    // so no priced number moves on this change alone.)
+    expect(traversedRingGaps(4, 0.2, 0.25)).toEqual([1, 1, 1]);
+    expect(traversedRingGaps(5, 5.08, 6.35)).toEqual([1, 1, 1, 1]);
     expect(traversedRingGaps(2, 0.32, 0.4)).toEqual([1]);
     expect(traversedRingGaps(3, 0.4, 0.4)).toEqual([1, 1]);
     // The gaps telescope: the sum is always n-1, so the span
@@ -785,13 +796,18 @@ describe("approach span (V4.23, finding-6 (n) port)", () => {
   // circle, area 2700, perim 188.496, shrink 6.431, depth 6 in
   // 2 passes, EM12.70 (feed 30, plunge 10, stepdown 3,
   // stepover 5.08), loop_count 1. Else branch (slot_r 0.477):
-  // cut MRR 35.4331 + plunge 1.3 + rapids 0.78 + ring0 4.922 =
-  // 42.4350 without the span; the span is 4 x 5.08 x 1.0 =
-  // 20.32 mm, so level 1 charges 20.32/50 instead of 10/50
-  // (+0.2064 s) = 42.6414 s. No feed term here: the cut is
-  // MRR, whose area sweep already prices the traversal between
-  // rings (MRR 35.43 vs motion cut+feed 35.86) — a feed term on
-  // top of MRR would double-count the jogs.
+  // the ring-cap (V4.24 slice 5) prices the cut as the FULL
+  // ring sum, not the MRR: cut min(35.4331, 27.4400) = 27.44
+  // + inter-ring feed 1.3547 + plunge 1.3 + rapids 0.9864
+  // (0.78 nominal + the 20.32 mm span on level 1, 4 x 5.08 x
+  // 1.0, instead of 10/50) + ring0 tail 4.922 = 36.0031 s.
+  // The kept-ring sum is NOT applied: V4's generator
+  // traverses all 5 rings (kept would be 16.46 s — the
+  // finding-13 drop does not exist in V4), and the motion cut
+  // is 34.56 s, i.e. the full ring sum + tail + feed, not the
+  // kept sum. The feed term belongs here now that the cut is
+  // a ring traversal: the generator feeds between the ring
+  // starts at feed, and the MRR no longer wins the min.
   function d6Layer(): PlanInputLayer {
     return {
       layer: "P01_P01__POCKET_D6.00",
@@ -823,8 +839,8 @@ describe("approach span (V4.23, finding-6 (n) port)", () => {
 
   test("D6.00 else-branch span pin, and the island guard", () => {
     const got = estPocket(d6Layer(), makeEndmill(12.7, d6Settings()), d6Settings());
-    expect(got).toBeCloseTo(42.6414, 2);
-    expect(Math.abs(got - 42.4350)).toBeGreaterThan(0.05);
+    expect(got).toBeCloseTo(36.0031, 2);
+    expect(Math.abs(got - 42.6414)).toBeGreaterThan(0.05);
     // An island pocket's rings clip into runs re-entered from
     // clearance, so no inter-ring span applies: the nominal
     // stands and the total is the no-span value.
