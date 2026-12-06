@@ -833,7 +833,18 @@ export function pocketRings(outer: PocketGeom["outers"][number], wallOff: number
   // it the ring offsets pinch off at the bridge between facing
   // notches and the interior is never cut.
   const { loop: filledLoop, ledges } = fillNarrowSlots(outer.loop, 2 * toolR);
-  const filled = filledLoop.segs.length !== outer.loop.segs.length;
+  // `filled` means a slot was actually filled (ledges exist) —
+  // the rings must then split into runs outside the ledges.
+  // The old test (seg count changed) also fired on a pure
+  // collinear merge, which changes no geometry: eight-parts P08
+  // (a 5-seg loop whose right side is split into two collinear
+  // segments) merged to 4 segs with ledges [], was treated as
+  // filled, and its single ring was traversed twice per level
+  // (ramp + backward flat) for no reason — the estimator prices
+  // it from the notches ([]) as unfilled and cannot see the
+  // flag (V4.24 slice 4). A loop whose count changed only by
+  // merging collinear segments is not filled.
+  const filled = ledges.length > 0;
   const loop = filledLoop;
   const islandKeep = (p: Pt): boolean =>
     outer.islands.every((isl) => !pointInLoop(p, isl.pts) && distToLoopExact(p, isl.loop) >= wallOff - 0.01);
