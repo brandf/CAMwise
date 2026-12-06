@@ -1396,7 +1396,19 @@ export function estPocket(
   let feedT = 0.0;
   let cutT: number;
   if (slotR >= 0.7 && slotR <= 1.3 && perim > 0 && minWidth > 0) {
-    const rings = Math.max(1, Math.floor((minWidth / 2.0 - toolR) / stepover) + 1);
+    // Ring count (V4.24 slot residuals): a ring at offset d survives
+    // only while d < minWidth/2 — at d = minWidth/2 exactly the loop
+    // has collapsed to a zero-width segment and offsetLoop returns
+    // null, so pocketRings stops there and the generator never
+    // traverses it. The old floor(x)+1 counted that degenerate ring
+    // whenever (minWidth/2 - toolR)/stepover landed exactly on an
+    // integer (kookabus D21.20 on EM1.00: (0.9-0.5)/0.4 = 1.0, so it
+    // charged a second ring of 38.0 mm/level that does not exist —
+    // +207.29 s of cut over-price). ceil(x) counts exactly the
+    // k with toolR + k*stepover < minWidth/2, and equals floor(x)+1
+    // for every non-integer x, so only the exact hit changes. The
+    // 1e-9 absorbs float noise at the exact-collapse boundary.
+    const rings = Math.max(1, Math.ceil((minWidth / 2.0 - toolR) / stepover - 1e-9));
     let ringLen = 0.0;
     for (let k = 0; k < rings; k++) {
       ringLen += Math.max(0.0, perim - sFactor * (toolR + k * stepover));
