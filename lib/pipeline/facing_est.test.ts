@@ -1,0 +1,152 @@
+// V4.24 E1: port the V3 facing estimator to V4 — M1 regression test.
+// The facing estimator mirrors V4's buildFacing move for move (a
+// zigzag raster + a contour pass per level, every run re-entered
+// from clearance with a full feed down), not V3's: V4 has no
+// rapid-to-approach, so V3's (1+drop)/level plunge term is off by
+// ~47x here and is deliberately NOT ported. Expected values are
+// from the first-hand audit in battery_v424e1 §1 (five jobs,
+// re-planned + toolpaths regenerated on the base tree; candidate
+// model validated at mean |error| 2.8%, max 10.8% vs motion).
+//
+// Run: bun test lib/pipeline/facing_est.test.ts (pure, no kernel).
+import { describe, test, expect } from "bun:test";
+import {
+  estPocket,
+  makeEndmill,
+  toolplanSettings,
+  type PlanInputLayer,
+} from "./toolplan.ts";
+import type { ToolplanConfig } from "../model/index.ts";
+
+const CFG: ToolplanConfig = {
+  feed_mm_s: null,
+  finish_allowance_mm: 0.5,
+  finish_corners: true,
+  max_corner_radius_mm: null,
+  max_plans: 3,
+  plunge_mm_s: null,
+  spindle_rpm: 20000,
+  standard_endmills_in: [0.5, 0.375, 0.25, 0.1875, 0.125, 0.0625],
+  standard_endmills_mm: [1, 0.8, 0.5],
+  stepdown_mm: 3,
+  stepover_pct: 40,
+  tool_change_seconds: 120,
+  tabs: { count: 4, enabled: true, length_mm: 5, thickness_mm: 3 },
+  max_endmill_ratio: 1 / 6,
+  max_endmill_floor_mm: 6.35,
+};
+
+function facingLayer(
+  layer: string,
+  part: string,
+  cutDepth: number,
+  est: PlanInputLayer["est"],
+): PlanInputLayer {
+  return { layer, part, operation: "facing", start_depth: 0, cut_depth: cutDepth, est };
+}
+
+describe("facing estimator (V4.24 E1)", () => {
+  const st = toolplanSettings(CFG);
+  st._part_z_top = {};
+
+  test("container P02 circle, 1 level: raster + contour + full feed-down entries", () => {
+    // Ø100 circle, depth 2, EM12.70 (feed 30, plunge 10, stepdown 3,
+    // stepover 5.08). Motion 71.97 s (feed 39.46 + plunge 14.0 +
+    // rapid 9.37 + arc 9.14); the old pocket-MRR price was 59.4 s.
+    const L = facingLayer("P02_P02__FACING", "P02_P02", 2, {
+      area_mm2: 7500,
+      perimeter_mm: 314.159,
+      min_width_mm: 100,
+      depth_mm: 2,
+      bbox_mm: [163.1, 32.7, 263.1, 132.7],
+      loop_count: 1,
+    });
+    expect(estPocket(L, makeEndmill(12.7, st), st)).toBeCloseTo(70.7, 0);
+  });
+
+  test("machined rectangle, 1 level: contour priced by Steiner, raster by line count", () => {
+    // 120x80, depth 1, EM12.70. Motion 79.20 s; old price 75.0 s.
+    // Contour 346.4 mm = perim - 2*pi*toolR exactly (smooth outline).
+    const L = facingLayer("FACING", "MACHINED", 1, {
+      area_mm2: 9543.895,
+      perimeter_mm: 386.265,
+      min_width_mm: 80,
+      depth_mm: 1,
+      bbox_mm: [-60, -40, 60, 40],
+      loop_count: 1,
+    });
+    expect(estPocket(L, makeEndmill(12.7, st), st)).toBeCloseTo(79.8, 0);
+  });
+
+  test("eight_parts P08 small rectangle, 1 level", () => {
+    // 30x20, depth 3, EM6.35. Motion 17.00 s; old price 11.7 s.
+    // Contour 74.6 mm = perim - 8*toolR (rectangular corners);
+    // Steiner 2*pi over-prices it by 5.45 mm — accepted, ~1% of layer.
+    const L = facingLayer("P08_P08__FACING", "P08_P08", 3, {
+      area_mm2: 597.917,
+      perimeter_mm: 100,
+      min_width_mm: 20,
+      depth_mm: 3,
+      bbox_mm: [550.25, 26.35, 580.25, 46.35],
+      loop_count: 1,
+    });
+    expect(estPocket(L, makeEndmill(6.35, st), st)).toBeCloseTo(16.6, 0);
+  });
+
+  test("kookabus P02 deep facing, 30 levels: plunge dominates", () => {
+    // Depth 88.1 in 30 levels, EM6.35. Motion 15072.99 s (feed
+    // 6389 + plunge 7098 + rapid 1581); old price 6255.7 s.
+    // Known residual: 4 edgeYs inset lines the est cannot see,
+    // so the model prices 41 lines + 1 contour vs 45 + 1 true
+    // (-8.4% vs motion — inside the +/-25% bar, filed not fixed).
+    const L = facingLayer("P02_P02__FACING", "P02_P02", 88.1, {
+      area_mm2: 14580.925,
+      perimeter_mm: 490.133,
+      min_width_mm: 105.5,
+      depth_mm: 88.1,
+      bbox_mm: [183.05, 26.35, 322.05, 131.85],
+      loop_count: 1,
+    });
+    expect(estPocket(L, makeEndmill(6.35, st), st)).toBeCloseTo(13803.7, 0);
+  });
+
+  test("kookabus P02 prices the same with the merged-job part tops", () => {
+    // The facing gap is clearance minus STOCK top (5.0 mm — the
+    // generator's `clearanceZ = stockTop + 5.0`), not clearance
+    // minus part top: kookabus has a third part P03 at z=100, so
+    // clearanceGapMm is 93.1 mm for P02, and the old estimator
+    // priced its plunges/rapids from that (plan 6255.7 s vs
+    // 5938.6 s with empty tops). The true entry plunge is
+    // 5 + cumDrop per level (verified: 46 entries x 1543.1 mm =
+    // 70,982.6 mm exactly). A facing price must not move with
+    // the part-top map.
+    const stTops = toolplanSettings(CFG);
+    stTops._part_z_top = { P01_P01: 21.8, P02_P02: 11.9, P03_P03: 100 };
+    const L = facingLayer("P02_P02__FACING", "P02_P02", 88.1, {
+      area_mm2: 14580.925,
+      perimeter_mm: 490.133,
+      min_width_mm: 105.5,
+      depth_mm: 88.1,
+      bbox_mm: [183.05, 26.35, 322.05, 131.85],
+      loop_count: 1,
+    });
+    expect(estPocket(L, makeEndmill(6.35, stTops), stTops)).toBeCloseTo(13803.7, 0);
+  });
+
+  test("control: the same geometry as a pocket still prices by the pocket model", () => {
+    // The dispatch is by operation, not by geometry: a pocket
+    // layer with the container facing's outline keeps the old
+    // MRR-based price (59.4 s in the plan; pinned here to the
+    // value estPocket computes on the base tree).
+    const L = facingLayer("P02_P02__FACING", "P02_P02", 2, {
+      area_mm2: 7500,
+      perimeter_mm: 314.159,
+      min_width_mm: 100,
+      depth_mm: 2,
+      bbox_mm: [163.1, 32.7, 263.1, 132.7],
+      loop_count: 1,
+    });
+    const pocket = { ...L, operation: "pocket" as const };
+    expect(estPocket(pocket, makeEndmill(12.7, st), st)).toBeCloseTo(59.4, 0);
+  });
+});
