@@ -76,6 +76,8 @@ const INPUTS = [
   "lib/execution/sim_gpu_v2.ts",
   "lib/execution/sim_grid.ts",
   "lib/execution/clamp_check.ts",
+  "lib/execution/compute.ts",
+  "lib/execution/dawn.ts",
   "lib/model/index.ts",
   "lib/model/errors.ts",
   "lib/model/progress.ts",
@@ -137,6 +139,23 @@ export async function ensureView3dBundle(
     // itself, so no module exports are needed.
     format: "iife",
     minify: true,
+    // The `webgpu` npm package stays OUT of the browser bundle
+    // (V4.20 slice 4 regression, found by the V4.18 walkthrough):
+    // lib/execution/dawn.ts dynamically imports it, and the
+    // bundle reaches dawn.ts via the execution barrel
+    // (sim_gpu.ts / compute.ts), so a plain browser build tries
+    // to bundle webgpu/index.js — which imports the Node
+    // builtins `module`, `node:path`, `node:url` — and Bun
+    // refuses ("Browser build cannot import Node.js builtin").
+    // The browser never calls acquireDawn (detectBackend
+    // returns "browser-webgpu" when Bun is undefined; the Dawn
+    // path is Bun-only), so the specifier is never evaluated
+    // there — and Bun tree-shakes the unreachable import out of
+    // the bundle entirely. Without this the build fails, the
+    // server serves no view, and the 3D view falls back to the
+    // toolpath list on every fresh checkout (the Nov 27 bundle
+    // predates slice 4, which is why older trees still worked).
+    external: ["webgpu"],
   });
   if (!result.success) {
     const detail = result.logs.map((l) => l.message).join("; ");

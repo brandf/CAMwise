@@ -145,7 +145,8 @@ function branchAngle(a: number, ref: number): number {
   return a;
 }
 
-const TRACE = !!process.env.TOOLPATHS_DEBUG;
+const TRACE =
+  typeof process !== "undefined" && !!process.env.TOOLPATHS_DEBUG;
 const trace = (m: string) => { if (TRACE) console.error("  [offsetLoop d=" + m + "]"); };
 /** Offset a closed loop by d (positive = outward for a CCW loop;
  * the loop is normalised to CCW first, so the sign is

@@ -19,6 +19,10 @@
  * (the V2 steps). For the V3 walkthrough — the same V2 steps plus
  * the 3D view / sim / seek steps:
  *   bun server/run-screenshots.ts --label V3 --out ~/workspace/goals/onshape-to-vcarve-2-5d-automation/files/V3_WEBSITE_WALKTHROUGH.html
+ * For the V4 walkthrough — the same steps on the V4 tree (Plan A is
+ * 12.8 min and the job has 10 layers / 338 moves, so the step-01 and
+ * step-10 captions carry the V4 numbers):
+ *   bun server/run-screenshots.ts --label V4 --out ~/workspace/goals/onshape-to-vcarve-2-5d-automation/files/V4_WEBSITE_WALKTHROUGH.html
  *
  * Headless Chromium runs with SwiftShader WebGL + WebGPU
  * (--use-angle=swiftshader --enable-unsafe-webgpu, never
@@ -73,7 +77,7 @@
  *   3. Re-run. The new shot lands in order in the HTML. No other
  *      file needs to change.
  *
- * Usage: bun server/run-screenshots.ts [--out PATH] [--label V2|V3]
+ * Usage: bun server/run-screenshots.ts [--out PATH] [--label V2|V3|V4]
  *        [--app-port N] [--debug-port N] [--keep-home] [--keep-pngs]
  * Exit code 0 when every step captured what it claims; non-zero
  * otherwise (no HTML is written on failure).
@@ -240,7 +244,7 @@ const STEPS: Step[] = [
     id: "01-job-prep-fresh",
     title: "1 — Job prep, fresh form",
     caption:
-      "The app as it opens: the Job prep tab, blank form. Auto-orient is checked by default (settled Nov 23, 2026) — a default container run shows the 7.6 min plan (V3.14 leftovers estimate). Scratch test home, not Brandon's real setup.",
+      "The app as it opens: the Job prep tab, blank form. Auto-orient is checked by default (settled Nov 23, 2026) — a default container run shows the 12.8 min plan (V4 Plan A, 765.9 s). Scratch test home, not Brandon's real setup.",
     action: async (ctx) => {
       await ctx.showTab("job-prep");
       // Minor 9 (confirmation judge): the profile is fresh per run
@@ -456,7 +460,7 @@ const STEPS: Step[] = [
     caption: (ctx) => {
       const moves = ctx.moves ?? "?";
       return (
-        `The one 3D view (V3.3) for the real container job, mounted by the real Job prep tab above the operations table — not the standalone probe page: ${moves} moves as 3D paths (rapids faint, feed solid, arcs as true arcs, coloured by operation), the tool cylinder on the path, playback controls (play, scrub, speed, jump-to-operation, timeline), and one toggleable plane per DXF layer at its Z depth (8 planes). ` +
+        `The one 3D view (V3.3) for the real container job, mounted by the real Job prep tab above the operations table — not the standalone probe page: ${moves} moves as 3D paths (rapids faint, feed solid, arcs as true arcs, coloured by operation), the tool cylinder on the path, playback controls (play, scrub, speed, jump-to-operation, timeline), and one toggleable plane per DXF layer at its Z depth (10 planes — the V4 job has 10 layers, the 2 FACING layers added). ` +
         `The guided clamps also show as red boxes from the bed to the stock top (toggle 'Clamps' in the Layer planes panel). The job origin is the red / green / blue crosshair at the top corner of the stock: Z-zero is on the stock top by default (XY zeroed on the corner, Z probed on top of the workpiece), so the stock extends downward from zero and the bed sits 10 mm below it. ` +
         `The sim has not run yet, so the wireframe stock box is still showing. Same scratch home as the rest of this walkthrough.`
       );
@@ -488,8 +492,8 @@ const STEPS: Step[] = [
         60_000,
       );
       await ctx.waitFor(
-        `document.querySelectorAll('[data-role="view3d-layer-toggle"]').length === 8`,
-        "8 layer planes loaded",
+        `document.querySelectorAll('[data-role="view3d-layer-toggle"]').length === 10`,
+        "10 layer planes loaded",
         60_000,
       );
       const fallback = await ctx.evalJs(`!!document.querySelector('[data-role="view3d-fallback"]')`);
@@ -497,7 +501,7 @@ const STEPS: Step[] = [
       const info = await ctx.evalJs(
         `(function(){var h=document.querySelector('[data-role="view3d"] .view3d-mount'); return h && h._view3d ? h._view3d.sceneInfo() : null;})()`,
       );
-      if (!info || info.webgl !== true || info.layerObjects !== 8 || info.layers !== 8) {
+      if (!info || info.webgl !== true || info.layerObjects !== 10 || info.layers !== 10) {
         throw new Error(`3D view scene not as expected: ${JSON.stringify(info)}`);
       }
       ctx.moves = info.moves;
