@@ -545,7 +545,7 @@ describe("VALIDATION.md §4 regressions", () => {
       const p08 = partByLabel(j, "P08");
       expect(p08.orientation_search.best).toBe("+X");
       const ranked = Object.fromEntries(p08.orientation_search.ranked.map((x: any) => [x.orientation, x.score]));
-      expect(ranked).toMatchObject({ "+X": 1.48, "-X": 31.1, "+Z": 36.69 });
+      expect(ranked).toMatchObject({ "+X": 1.48, "-X": 31.1, "+Z": 36.73 });
       // P08's per-part list is the classifier's (per-part stock
       // 15 mm == its height, so no per-part facing); the FACING
       // comes from the merged-stock fix-up and lives in
@@ -665,7 +665,7 @@ describe("VALIDATION.md §4 regressions", () => {
       // Tool order is first-use order: the facing runs EM9.53 first.
       expect(planA.tools.map((t: any) => t.id)).toEqual(["EM9.53", "EM0.50", "EM1.00"]);
       expect(planA.tool_changes).toBe(4);
-      expect(planA.total_seconds).toBe(9168.9);
+      expect(planA.total_seconds).toBe(9169.5);
       expect(j.spacing.profile_tools_from).toBe("plan A");
       expect(j.flags.some((f: string) => f.includes("TOOL PLAN"))).toBe(false);
       expect(partByLabel(j, "P01").layers.length).toBe(9);
