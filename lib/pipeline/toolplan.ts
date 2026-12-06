@@ -1459,9 +1459,22 @@ export function estPocket(
   // this is unfilled only). Ring 0 sits toolR + allowance inside
   // the outline; its length uses the classifier's shrink factor
   // (Steiner 2*pi when the classifier did not emit one). One
-  // traversal per loop, on the bottom level only.
+  // traversal per loop, on the bottom level only — and ring0Len
+  // is ALREADY that sum: perim and shrink are the classifier's
+  // MERGED sums over all loops, so ring0Len is the sum of every
+  // loop's ring-0 length, and charging it once IS one traversal
+  // per loop. (V4.24 slice 10: the old code multiplied by
+  // contours, charging the merged sum once PER loop — kookabus
+  // D0.60's 11 loops were charged 11 x 66.777 / 8 = 91.82 s for
+  // a 4.55 s true bottom flat. The V3 tail this ports added
+  // ring0_len / feed once per pocket for the same reason.)
+  // The once-charged sum still over-prices the loops the
+  // generator never flattens (skipped loops, and filled loops
+  // whose runs flatten at every level) — that remainder needs
+  // per-loop ring-fit data the estimator does not carry, and is
+  // a filed follow-up, not a term this function can price.
   const ring0Len = Math.max(0.0, perim - sFactor * (toolR + allowance));
-  total += (contours * ring0Len) / feed;
+  total += ring0Len / feed;
   return total;
 }
 
