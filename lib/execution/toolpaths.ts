@@ -1517,6 +1517,61 @@ export function vcarveNeedsClearing(halfWidthMm: number, diameterMm: number): bo
   return halfWidthMm >= diameterMm / 2;
 }
 
+/** Second foot for the centerline's ridge test: the nearest boundary
+ * point that is a second wall — at least 60° away in direction from
+ * the first foot, or on a different segment (see vcarveCenterline's
+ * doc comment: the angle alone misses the branches at a shallow
+ * corner). The per-segment foot math is closestBoundaryPoint's,
+ * per segment. Returns null when no second wall exists. */
+function closestSecondFoot(
+  p: Pt, loop: Loop, b1: { d: number; foot: Pt; seg: number },
+): { d: number; foot: Pt; seg: number } | null {
+  const v1x = b1.foot.x - p.x, v1y = b1.foot.y - p.y;
+  const v1len = Math.hypot(v1x, v1y);
+  if (v1len <= 0) return null;
+  let best: { d: number; foot: Pt; seg: number } | null = null;
+  for (let si = 0; si < loop.segs.length; si++) {
+    const s = loop.segs[si]!;
+    let foot: Pt;
+    if (s.kind === "line") {
+      const dx = s.p2.x - s.p1.x, dy = s.p2.y - s.p1.y;
+      const len2 = dx * dx + dy * dy;
+      const t = len2 > 0 ? Math.max(0, Math.min(1, ((p.x - s.p1.x) * dx + (p.y - s.p1.y) * dy) / len2)) : 0;
+      foot = { x: s.p1.x + t * dx, y: s.p1.y + t * dy };
+    } else {
+      const a = Math.atan2(p.y - s.c.y, p.x - s.c.x);
+      const rel = s.ccw ? norm(a - s.a0) : norm(s.a0 - a);
+      if (rel <= arcSpan(s) + 1e-9) {
+        foot = { x: s.c.x + s.r * Math.cos(a), y: s.c.y + s.r * Math.sin(a) };
+      } else {
+        foot = dist(p, segStart(s)) <= dist(p, segEnd(s)) ? segStart(s) : segEnd(s);
+      }
+    }
+    const vx = foot.x - p.x, vy = foot.y - p.y;
+    const vl = Math.hypot(vx, vy);
+    if (vl <= 0) continue;
+    const cosA = Math.max(-1, Math.min(1, (v1x * vx + v1y * vy) / (v1len * vl)));
+    if (Math.acos(cosA) < Math.PI / 3 && si === b1.seg) continue;
+    const d = dist(p, foot);
+    if (best === null || d < best.d) best = { d, foot, seg: si };
+  }
+  return best;
+}
+
+/** The two boundary feet of a point near the medial axis: the
+ * nearest foot and the nearest second-wall foot (V4.16 F6 — the
+ * refinement and its test need the same feet the ridge test uses).
+ * Returns null when the point has no second wall (not a ridge
+ * point). */
+export function vcarveRidgeFeet(
+  p: Pt, loop: Loop,
+): { first: { d: number; foot: Pt; seg: number }; second: { d: number; foot: Pt; seg: number } } | null {
+  const first = closestBoundaryPoint(p, loop);
+  const second = closestSecondFoot(p, loop, first);
+  if (second === null) return null;
+  return { first, second };
+}
+
 /** Closest point on a loop's boundary to p, exactly (arcs honoured
  * — the radial foot when the projection falls inside the span, else
  * the nearer endpoint). Returns the distance, the foot, and the
@@ -1593,9 +1648,9 @@ export type VCarveCenterPoint = { x: number; y: number; clearance: number };
  * axis (nearest chain point (41.52, 51.25), clearance 5.832,
  * against the true axis (41.60, 51.30), clearance 5.908). The
  * 0.125 mm grid halves that again to ~0.06 mm. The principled
- * fix — refining chain points off-grid onto the true ridge —
- * is filed as a follow-up; the grid pitch is what the fixture
- * measures, and 0.125 mm clears it with margin. */
+ * fix (V4.16 F6) refines the chain points off-grid onto the true
+ * ridge — refineVCarveChains below, a post-pass on the chained
+ * points, so it cannot change chain membership. */
 export function vcarveCenterline(loop: Loop, pitchMm = 0.125): { chains: VCarveCenterPoint[][]; pitchMm: number } {
   const pitch = pitchMm > 0 ? pitchMm : 0.125;
   const pts = loopPoints(loop);
@@ -1616,41 +1671,8 @@ export function vcarveCenterline(loop: Loop, pitchMm = 0.125): { chains: VCarveC
       if (!pointInLoop(p, pts)) continue;
       const b1 = closestBoundaryPoint(p, loop);
       if (!(b1.d >= pitch)) continue;
-      // Second foot: the nearest boundary point that is a second
-      // wall — at least 60° away in direction from the first foot,
-      // or on a different segment (see the doc comment: the angle
-      // alone misses the branches at a shallow corner).
-      const v1x = b1.foot.x - p.x, v1y = b1.foot.y - p.y;
-      const v1len = Math.hypot(v1x, v1y);
-      if (v1len <= 0) continue;
-      let d2 = Infinity;
-      for (let si = 0; si < loop.segs.length; si++) {
-        const s = loop.segs[si]!;
-        // Closest point on this segment (same math as
-        // closestBoundaryPoint, per segment).
-        let foot: Pt;
-        if (s.kind === "line") {
-          const dx = s.p2.x - s.p1.x, dy = s.p2.y - s.p1.y;
-          const len2 = dx * dx + dy * dy;
-          const t = len2 > 0 ? Math.max(0, Math.min(1, ((p.x - s.p1.x) * dx + (p.y - s.p1.y) * dy) / len2)) : 0;
-          foot = { x: s.p1.x + t * dx, y: s.p1.y + t * dy };
-        } else {
-          const a = Math.atan2(p.y - s.c.y, p.x - s.c.x);
-          const rel = s.ccw ? norm(a - s.a0) : norm(s.a0 - a);
-          if (rel <= arcSpan(s) + 1e-9) {
-            foot = { x: s.c.x + s.r * Math.cos(a), y: s.c.y + s.r * Math.sin(a) };
-          } else {
-            foot = dist(p, segStart(s)) <= dist(p, segEnd(s)) ? segStart(s) : segEnd(s);
-          }
-        }
-        const vx = foot.x - p.x, vy = foot.y - p.y;
-        const vl = Math.hypot(vx, vy);
-        if (vl <= 0) continue;
-        const cosA = Math.max(-1, Math.min(1, (v1x * vx + v1y * vy) / (v1len * vl)));
-        if (Math.acos(cosA) < Math.PI / 3 && si === b1.seg) continue;
-        const d = dist(p, foot);
-        if (d < d2) d2 = d;
-      }
+      const b2 = closestSecondFoot(p, loop, b1);
+      const d2 = b2 === null ? Infinity : b2.d;
       if (d2 - b1.d <= 0.5 * pitch) ridge.set(key(ix, iy), { x: p.x, y: p.y, clearance: b1.d });
     }
   }
@@ -1702,7 +1724,126 @@ export function vcarveCenterline(loop: Loop, pitchMm = 0.125): { chains: VCarveC
     if (chain.length >= 2 || maxClear >= 2 * pitch) chains.push(chain);
   }
   chains.sort((a, b) => b.length - a.length);
-  return { chains, pitchMm: pitch };
+  return { chains: refineVCarveChains(chains, loop, pitch), pitchMm: pitch };
+}
+
+/** Refine centerline chain points off-grid onto the true ridge
+ * (V4.16 F6). A grid chain point sits up to a pitch off the medial
+ * axis, and the cone cuts at depth = clearance, so the point cuts
+ * up to ~0.1 mm shallow there (on the fixture's taper loop the
+ * worst grid point is 0.080 mm off-ridge under the feet-based
+ * measure — past the 0.06 mm the 0.125 grid was credited with).
+ *
+ * The ridge normal comes from the point's two feet, not from the
+ * chain: the chain is a grid staircase, so its neighbour direction
+ * zigzags and its perpendicular has an along-ridge component — the
+ * search then runs to the boundary instead of finding the ridge
+ * (measured: 66 points still off-ridge after a chain-direction
+ * refinement). The ridge direction t keeps the distances to the
+ * two walls equal to first order (t·u1 = t·u2 for the unit vectors
+ * u1, u2 from the point to its feet), so the ridge normal is
+ * u1 − u2, normalised. For each point, maximise the clearance
+ * along that normal (t in [-pitch, +pitch], 0.005 mm steps,
+ * distToLoopExact — the true segments, not the sampled polygon)
+ * and take the argmax with its clearance. Points with no second
+ * foot, or feet nearly in the same direction (|u1 − u2| < 0.1 —
+ * no reliable normal), are left alone. Single-point chains are
+ * left alone (the grid point is already the local max there).
+ * This is a post-pass on the chained points, so it cannot change
+ * chain membership — the greedy walk already ran on the grid —
+ * and it cannot gouge: a cone cut at depth = clearance(p) is at
+ * or above the intended surface everywhere (clearance is
+ * 1-Lipschitz, the F5 argument), and the refined clearance is
+ * the true local maximum, so the refined depth is the intended
+ * depth at that point. */
+function refineVCarveChains(
+  chains: VCarveCenterPoint[][],
+  loop: Loop,
+  pitch: number,
+): VCarveCenterPoint[][] {
+  return chains.map((chain) => {
+    if (chain.length < 2) return chain;
+    return chain.map((p) => {
+      const feet = vcarveRidgeFeet(p, loop);
+      if (feet === null) return p;
+      const u1x = (feet.first.foot.x - p.x) / feet.first.d;
+      const u1y = (feet.first.foot.y - p.y) / feet.first.d;
+      const u2x = (feet.second.foot.x - p.x) / feet.second.d;
+      const u2y = (feet.second.foot.y - p.y) / feet.second.d;
+      let nx = u1x - u2x, ny = u1y - u2y;
+      const nl = Math.hypot(nx, ny);
+      if (nl < 0.1) return p;
+      nx /= nl; ny /= nl;
+      let bestT = 0, bestC = p.clearance;
+      for (let t = -pitch; t <= pitch + 1e-9; t += 0.005) {
+        const c = distToLoopExact({ x: p.x + t * nx, y: p.y + t * ny }, loop);
+        if (c > bestC) { bestC = c; bestT = t; }
+      }
+      if (bestT === 0) return p;
+      return { x: p.x + bestT * nx, y: p.y + bestT * ny, clearance: bestC };
+    });
+  });
+}
+
+/** Centerline-run stats for one V-carve loop (V4.16 F6) — the
+ * geometry buildVCarve's centerline passes actually cut, for the
+ * estimator. Mirrors buildVCarve's centerline traversal for one
+ * loop (refined chains → extend ends → split narrow/wide → the
+ * emitted narrow runs, same emission rule: a <2-point run only
+ * when its max clearance is at least two pitches) and returns the
+ * quantities estVCarve prices, not the runs themselves:
+ * - feedMm: total feed length at depth (run polylines including
+ *   the end extensions), in 3D: consecutive points differ in
+ *   depth as well as in x/y (depth = clearance / tan(θ/2)), and
+ *   the generator's feed moves charge the 3D length — the 2D
+ *   polyline under-prices the fixture's feed by 15.2 mm.
+ * - runs: number of emitted narrow runs (one entry each: one
+ *   plunge + one up-rapid + the feed).
+ * - firstDepthMm / lastDepthMm: Σ depth (clearance / tan(θ/2),
+ *   the generator's own heightAt) of each run's first/last point
+ *   — the plunge down is gap + firstDepth, the up-rapid is gap +
+ *   lastDepth, where gap is the clearance gap the estimator adds.
+ * - acrossMm: Σ dist(end of run k, start of run k+1) WITHIN the
+ *   loop — the horizontal rapids between runs. The rapid into a
+ *   loop's first run is inter-entry travel (E3's plan-level
+ *   domain) and is excluded, like the flat raster's line-1 across.
+ * The mirror is kept honest by the fixture test, which pins these
+ * numbers against the toolpaths the generator actually emits for
+ * the same loop. */
+export function vcarveCenterlineStats(
+  loop: Loop, toolR: number, angleDeg: number, pitchMm = 0.125,
+): { feedMm: number; runs: number; firstDepthMm: number; lastDepthMm: number; acrossMm: number } {
+  const pitch = pitchMm > 0 ? pitchMm : 0.125;
+  const { chains: rawChains } = vcarveCenterline(loop, pitch);
+  const chains = extendVCarveChainEnds(rawChains, loop);
+  const tanHalf = Math.tan(((angleDeg / 2) * Math.PI) / 180);
+  let feedMm = 0, runs = 0, firstDepthMm = 0, lastDepthMm = 0, acrossMm = 0;
+  let prevEnd: { x: number; y: number } | null = null;
+  for (const chain of chains) {
+    const { narrow } = splitVCarveChain(chain, toolR);
+    for (const run of narrow) {
+      const maxClear = Math.max(...run.map((c) => c.clearance));
+      if (run.length < 2 && maxClear < 2 * pitch) continue;
+      // 3D feed length: consecutive points differ in depth as well
+      // as in x/y (depth = clearance / tan(θ/2), the generator's
+      // own heightAt) — the moves charge the 3D length.
+      let len = 0;
+      for (let i = 1; i < run.length; i++) {
+        const a = run[i - 1]!, b = run[i]!;
+        const dz = (b.clearance - a.clearance) / tanHalf;
+        len += Math.hypot(b.x - a.x, b.y - a.y, dz);
+      }
+      feedMm += len;
+      runs += 1;
+      firstDepthMm += run[0]!.clearance / tanHalf;
+      lastDepthMm += run[run.length - 1]!.clearance / tanHalf;
+      if (prevEnd !== null) {
+        acrossMm += Math.hypot(run[0]!.x - prevEnd.x, run[0]!.y - prevEnd.y);
+      }
+      prevEnd = { x: run[run.length - 1]!.x, y: run[run.length - 1]!.y };
+    }
+  }
+  return { feedMm, runs, firstDepthMm, lastDepthMm, acrossMm };
 }
 
 /** Ridge-bounded raster step for V-bit flat clearing (V4.16 slice B):

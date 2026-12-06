@@ -45,10 +45,10 @@ function settingsWithTops(tops: Record<string, number>) {
 }
 
 // The fixture's vcarve layer as classified (job.json est), plus the
-// centerline stats the generator's own runs measure on the base tree
-// (probe ~/workspace/v416f6-probe/probe2.ts: 7 runs, feed 98.4 mm,
-// first depths sum 19.66 mm, last depths sum 10.12 mm, within-loop
-// inter-run rapids 173.68 mm) and the flat stats (F7).
+// centerline stats the generator's own runs measure on the refined
+// tree (probe ~/workspace/v416f6-probes/probe6.ts: 7 runs, feed
+// 95.431 mm, first depths sum 19.848 mm, last depths sum 10.160 mm,
+// within-loop inter-run rapids 173.434 mm) and the flat stats (F7).
 function taperLayer(): PlanInputLayer {
   return {
     layer: "P01_P01__VCARVE_D6",
@@ -68,11 +68,11 @@ function taperLayer(): PlanInputLayer {
       flat_feed_mm: 4478.425,
       flat_plunges: 171,
       flat_across_mm: 56.567,
-      centerline_feed_mm: 98.4,
+      centerline_feed_mm: 95.431,
       centerline_runs: 7,
-      centerline_first_depth_mm: 19.66,
-      centerline_last_depth_mm: 10.12,
-      centerline_across_mm: 173.68,
+      centerline_first_depth_mm: 19.848,
+      centerline_last_depth_mm: 10.16,
+      centerline_across_mm: 173.434,
     },
   };
 }
@@ -83,11 +83,11 @@ describe("vcarve centerline pricing (V4.16 F6)", () => {
     const tool = makeVBitPlanTool(90, 12, st);
     expect(tool.feed_mm_s).toBe(30);
     expect(tool.plunge_mm_s).toBe(10);
-    // Centerline: feed 98.4/30 = 3.28; plunges (7*5 + 19.66)/10 =
-    // 5.466; up-rapids (7*5 + 10.12)/50 = 0.9024; across 173.68/50
-    // = 3.4736; total 13.122. Flat (F7): 376.132. Layer: 389.25.
-    // The perim term (7.85) must NOT also be charged.
-    expect(estVCarve(taperLayer(), tool, st)).toBeCloseTo(389.25, 1);
+    // Centerline: feed 95.431/30 = 3.181; plunges (7*5 + 19.848)/10
+    // = 5.485; up-rapids (7*5 + 10.16)/50 = 0.903; across
+    // 173.434/50 = 3.469; total 13.038. Flat (F7): 376.132. Layer:
+    // 389.17. The perim term (7.85) must NOT also be charged.
+    expect(estVCarve(taperLayer(), tool, st)).toBeCloseTo(389.17, 2);
   });
 
   test("centerline alone: no flat stats, no perim term", () => {
@@ -98,7 +98,7 @@ describe("vcarve centerline pricing (V4.16 F6)", () => {
     delete layer.est.flat_plunges;
     delete layer.est.flat_across_mm;
     // min_width 8 < dia 12, so the old flat fallback does not apply.
-    expect(estVCarve(layer, tool, st)).toBeCloseTo(13.12, 1);
+    expect(estVCarve(layer, tool, st)).toBeCloseTo(13.04, 2);
   });
 
   test("no centerline stats: the perim fallback is preserved", () => {

@@ -20,6 +20,7 @@ import {
   parseDxf, entitiesToSegs, parseLwpl, repairArcsInLayer, assemble, loopPoints,
 } from "../lib/geometry/index.ts";
 import { vcarveFlatStats } from "../lib/geometry/offset.ts";
+import { vcarveCenterlineStats } from "../lib/execution/toolpaths.ts";
 import { planTools, toolplanSettings, type FacingFixupLayer } from "../lib/pipeline/toolplan.ts";
 import type { ToolplanConfig } from "../lib/model/index.ts";
 
@@ -166,6 +167,32 @@ const vcarveFlat = (() => {
   };
 })();
 
+// Centerline-run stats for the vcarve est (V4.16 F6): measured
+// from the assembled loops through the loader's own path (the same
+// loops the generator consumes), so the estimator prices the runs
+// the generator actually emits — not the outline perimeter. The
+// taper's spine + branches are 4 runs; the narrow rect is 3 runs.
+const vcarveCenterline = (() => {
+  const parsed = parseDxf(dxfText);
+  const byLayer = entitiesToSegs(parsed);
+  const segs = byLayer.get(VCARVE_LAYER)!;
+  repairArcsInLayer(segs);
+  const loops = assemble(segs);
+  if (loops.length !== 2) throw new Error(`centerline stats: expected 2 vcarve loops, got ${loops.length}`);
+  let feed = 0, runs = 0, first = 0, last = 0, across = 0;
+  for (const loop of loops) {
+    const s = vcarveCenterlineStats(loop, 12 / 2, 90);
+    feed += s.feedMm; runs += s.runs; first += s.firstDepthMm; last += s.lastDepthMm; across += s.acrossMm;
+  }
+  return {
+    centerline_feed_mm: Math.round(feed * 1000) / 1000,
+    centerline_runs: runs,
+    centerline_first_depth_mm: Math.round(first * 1000) / 1000,
+    centerline_last_depth_mm: Math.round(last * 1000) / 1000,
+    centerline_across_mm: Math.round(across * 1000) / 1000,
+  };
+})();
+
 const layers: FacingFixupLayer[] = [
   {
     layer: VCARVE_LAYER,
@@ -184,6 +211,7 @@ const layers: FacingFixupLayer[] = [
       vbit_angle_deg: 90,
       vbit_dia_mm: 12,
       ...vcarveFlat,
+      ...vcarveCenterline,
     },
   },
   {

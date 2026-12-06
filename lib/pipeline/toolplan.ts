@@ -2428,8 +2428,26 @@ export function fixFacingLayers(
 export function estVCarve(L: PlanInputLayer, tool: PlanTool, st: ToolplanSettings): number {
   const feed = tool.feed_mm_s > 0 ? tool.feed_mm_s : 10;
   const perim = L.est.perimeter_mm ?? 0;
-  let seconds = perim / feed;
   const e = L.est;
+  // Centerline runs (V4.16 F6): when the layer carries the runs'
+  // own stats, price them and drop the perim term — the perim
+  // over-prices the chain feed (7.85 s vs 3.18 s) and charges no
+  // per-run plunge or rapid. Each run costs its feed, one plunge
+  // down (gap + first depth) and one up-rapid (gap + last depth),
+  // plus the within-loop inter-run rapids. Without the stats, the
+  // perim term stays as the fallback.
+  const clRuns = e.centerline_runs ?? 0;
+  let seconds: number;
+  if (clRuns > 0 && e.centerline_feed_mm !== undefined) {
+    const gap = clearanceGapMm(L, st);
+    const plunge = tool.plunge_mm_s > 0 ? tool.plunge_mm_s : 10;
+    seconds = e.centerline_feed_mm / feed;
+    seconds += (clRuns * gap + (e.centerline_first_depth_mm ?? 0)) / plunge;
+    seconds += (clRuns * gap + (e.centerline_last_depth_mm ?? 0)) / 50;
+    seconds += (e.centerline_across_mm ?? 0) / 50;
+  } else {
+    seconds = perim / feed;
+  }
   const flatFeed = e.flat_feed_mm;
   const flatPlunges = e.flat_plunges ?? 0;
   if (flatPlunges > 0 && flatFeed !== undefined) {
