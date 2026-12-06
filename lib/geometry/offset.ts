@@ -470,6 +470,39 @@ function offsetLoop(loop: Loop, d: number, opts?: { join?: "round" | "miter" }):
   return out;
 }
 
+/** The collapse distance of a loop (V4.24 ringfit): the largest
+ * wall offset at which the loop still forms a ring — the offset
+ * of the loop by -d is non-null. Found by bisection on the
+ * guarded offsetLoop itself, so it agrees with pocketRings by
+ * construction: a loop whose collapse is at or below the plan's
+ * wall offset forms no ring at that offset, and the estimator's
+ * skip test (collapse <= genWallOff) charges exactly the loops
+ * the generator flattens.
+ * Returns the smallest d proven null — an UPPER bound on the
+ * true collapse, within ~0.05 of it: past the true collapse
+ * offsetLoop returns an inverted sliver for ~0.05 mm (its
+ * min-dist guard tolerates 0.05) before going null, so the
+ * bracket top starts at min(bw,bh)/2 + 0.1 and doubles until
+ * null. Callers round the result UP (ceil to 3 dp) — the skip
+ * test must err toward charging a skipped loop, never toward
+ * skipping a real ring. Returns Infinity when the offset
+ * never goes null (a degenerate loop) — the caller must not
+ * skip such a loop. */
+export function loopCollapseMm(loop: Loop, pts: Pt[]): number {
+  const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+  let lo = 0;
+  let hi = Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) / 2 + 0.1;
+  let guard = 0;
+  while (offsetLoop(loop, -hi) && guard < 10) { hi = hi * 2 + 0.1; guard++; }
+  if (offsetLoop(loop, -hi)) return Infinity;
+  for (let i = 0; i < 16; i++) {
+    const mid = (lo + hi) / 2;
+    if (offsetLoop(loop, -mid)) lo = mid; else hi = mid;
+    if (hi - lo < 1e-4) break;
+  }
+  return hi;
+}
+
 // Parameter t in (0,1) when p lies on segment ab (within 1e-7 mm),
 // else null. A point at/near an endpoint is already a vertex of
 // the walk, so it is not an intersection to insert.

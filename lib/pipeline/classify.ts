@@ -74,6 +74,7 @@ import {
   unionBoundingBoxes,
   surfaceTopHeightfieldMinZ,
   offsetLoop,
+  loopCollapseMm,
   loopPoints,
   type ClassSeg,
   type Pt,
@@ -89,6 +90,7 @@ import type {
   Job,
   JobLayer,
   LayerEstimate,
+  LoopRingFit,
   IslandRecord,
   ChildOuterRecord,
   LayerOperation,
@@ -846,6 +848,42 @@ const POST_TABLE: Record<string, [string, string, string | null]> = {
  * or null if the outline has no corners (round / spline
  * outline). (step_to_vcarve.py _pocket_corner_radius.) */
 
+/** ClassSeg outline -> geometry Segs for the offsetter (V4.24
+ * ringfit): lines carry over; an arc's traversal direction
+ * comes from whether its centre is inside the loop (convex arc:
+ * same sense as the loop; concave arc: opposite) — the stored
+ * a0->a1 always runs CCW, so the direction is not in the
+ * angles. Returns null for a circle/poly outline, which the
+ * offsetter cannot carry as segments (the caller falls back —
+ * a circle's collapse is its radius and its ring-0 length test
+ * already decides it, so a null here is safe, never a skip). */
+function classSegsToGeomSegs(segs: ClassSeg[], poly: Pt[]): Seg[] | null {
+  if (!segs.length || !poly.length) return null;
+  if (segs.some((s) => s.kind === "circle" || s.kind === "poly")) return null;
+  const loopCCW = polyArea(poly) > 0;
+  const geomSegs: Seg[] = [];
+  for (const s of segs) {
+    if (s.kind === "line") {
+      geomSegs.push({ kind: "line", p1: s.p1, p2: s.p2 });
+    } else if (s.kind === "arc") {
+      // Convex arc (centre inside the loop) runs with the loop;
+      // concave arc (centre outside) runs against it.
+      const ccw = pointInPolygon(s.c.x, s.c.y, poly) === loopCCW;
+      geomSegs.push({
+        kind: "arc",
+        c: s.c,
+        r: s.r,
+        a0: (s.a0 * Math.PI) / 180,
+        a1: (s.a1 * Math.PI) / 180,
+        ccw,
+      });
+    } else {
+      return null;
+    }
+  }
+  return geomSegs;
+}
+
 /** Expand a pocket floor outline outward by d (V4.17): the
  * pocket's WALL outline is the floor outline offset outward by
  * the floor-fillet radius — the generator cuts the wall at the
@@ -880,27 +918,8 @@ function expandPocketOutline(
     });
     return { segs: expanded, poly: expandedPoly };
   }
-  const loopCCW = polyArea(poly) > 0;
-  const geomSegs: Seg[] = [];
-  for (const s of segs) {
-    if (s.kind === "line") {
-      geomSegs.push({ kind: "line", p1: s.p1, p2: s.p2 });
-    } else if (s.kind === "arc") {
-      // Convex arc (centre inside the loop) runs with the loop;
-      // concave arc (centre outside) runs against it.
-      const ccw = pointInPolygon(s.c.x, s.c.y, poly) === loopCCW;
-      geomSegs.push({
-        kind: "arc",
-        c: s.c,
-        r: s.r,
-        a0: (s.a0 * Math.PI) / 180,
-        a1: (s.a1 * Math.PI) / 180,
-        ccw,
-      });
-    } else {
-      return null;
-    }
-  }
+  const geomSegs = classSegsToGeomSegs(segs, poly);
+  if (!geomSegs) return null;
   const off = offsetLoop({ layer: "", segs: geomSegs, closed: true }, d, { join: "miter" });
   if (!off) return null;
   const outSegs: ClassSeg[] = off.map((s) => {
@@ -1182,6 +1201,11 @@ export function mergeLayerEstimate(e0: LayerEstimate, incoming: LayerEstimate): 
       }
     } else if (k === "notches") {
       e0.notches = [...(e0.notches ?? []), ...((v as PocketNotch[]) ?? [])];
+    } else if (k === "loop_rings") {
+      // V4.24 ringfit: per-loop records concatenate in
+      // classifier order, like notches — the estimator reads
+      // them positionally against loop_count.
+      e0.loop_rings = [...(e0.loop_rings ?? []), ...((v as LoopRingFit[]) ?? [])];
     } else if (k === "bbox_mm") {
       if (v !== null && v !== undefined) {
         const curB = e0.bbox_mm;
@@ -2482,6 +2506,28 @@ async function classifySolid(
         // verifies — see battery_v424 §1.
         corner_angles_deg: pocketCornerAngles(segs),
         notches,
+        // V4.24 ringfit: this outline's own ring-fit record —
+        // the per-loop geometry the estimator needs to price
+        // the bottom-level flat. The merged layer concatenates
+        // the records (mergeLayerEstimate, like notches), so a
+        // multi-loop layer carries one record per loop in
+        // classifier order. collapse_mm is the bisection result
+        // rounded UP to 3 dp (ceil — rounding down could skip
+        // a ring-forming loop); a degenerate loop that never
+        // collapses is capped at 9999, i.e. never skipped.
+        loop_rings: [
+          {
+            perim_mm: pyRound(segsPerimeter(segs), 3),
+            shrink: pyRound(loopShrink(poly), 3),
+            notches,
+            collapse_mm: (() => {
+              const geom = classSegsToGeomSegs(segs, poly);
+              if (!geom) return 9999;
+              const c = loopCollapseMm({ layer: "", segs: geom, closed: true }, poly);
+              return Number.isFinite(c) ? Math.ceil(c * 1000) / 1000 : 9999;
+            })(),
+          },
+        ],
       },
     };
     if (p.parent !== null) {

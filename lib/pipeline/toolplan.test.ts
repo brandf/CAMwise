@@ -954,7 +954,10 @@ describe("approach span (V4.23, finding-6 (n) port)", () => {
     // = 4.5354 s, vs the merged tail 66.777 / 8 = 8.3471 s
     // today. Post-fix total: 1255.4955 - 3.8117 = 1251.68.
     // RED on the base tree: estPocket ignores loop_rings and
-    // returns 1255.4955.
+    // returns 1255.4955. The overcutMm 0.049 is the real plan's
+    // (planTools passes e.overcut_mm_per_side) — it sets
+    // genWallOff 0.191, which the collapse test reads; without
+    // it the test would use 0.25 and wrongly skip loops 1/2/7/8/10.
     const layer = d060Layer();
     layer.est.loop_rings = [
       { perim_mm: 12.509, shrink: 8, collapse_mm: 0.238, notches: [
@@ -978,7 +981,7 @@ describe("approach span (V4.23, finding-6 (n) port)", () => {
       ] },
       { perim_mm: 7.944, shrink: 8, collapse_mm: 0.201, notches: [] },
     ];
-    const got = estPocket(layer, makeEndmill(0.5, d2120Settings()), d2120Settings());
+    const got = estPocket(layer, makeEndmill(0.5, d2120Settings()), d2120Settings(), null, 0, 0.049);
     expect(got).toBeCloseTo(1251.68, 2);
   });
 });

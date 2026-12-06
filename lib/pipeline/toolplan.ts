@@ -1663,13 +1663,36 @@ export function estPocket(
   // ring0_len / feed once per pocket for the same reason.)
   // The once-charged sum still over-prices the loops the
   // generator never flattens (skipped loops, and filled loops
-  // whose runs flatten at every level) — that remainder needs
-  // per-loop ring-fit data the estimator does not carry, and is
-  // a filed follow-up, not a term this function can price.
+  // whose runs flatten at every level) — V4.24 ringfit prices
+  // that remainder per loop when the classifier emitted one
+  // record per loop (multi-loop layers only; a single-loop
+  // layer's filled/skipped cases are already priced by the
+  // filled branch and the no-ring/inradius guards above).
+  // A loop contributes its own ring-0 length, perim_i -
+  // shrink_i * genWallOff, iff the generator flattens it: not
+  // filled (any of its notches a ledge for this tool — the
+  // estimator's existing test, applied per loop) and not
+  // skipped (its collapse — the largest wall offset at which
+  // it still forms a ring — above the plan's wall offset).
+  // The fallback (no records, a length mismatch against
+  // loop_count, or a single-loop layer) keeps the merged tail
+  // as today.
   // The tail is a FLAT traversal, so it prices the XY ring length
   // (not the ramp length — the ramp term above is per-level only).
-  const ring0Len = Math.max(0.0, perim - sFactor * genWallOff);
-  total += ring0Len / feed;
+  const rings = e.loop_rings;
+  if (rings !== undefined && rings.length === contours && contours > 1) {
+    let tailLen = 0;
+    for (const r of rings) {
+      const filled = r.notches.some((n) => n.width_mm < 2 * toolR && n.mouth_mm <= 2 * toolR);
+      const skipped = r.collapse_mm <= genWallOff;
+      if (filled || skipped) continue;
+      tailLen += Math.max(0, r.perim_mm - r.shrink * genWallOff);
+    }
+    total += tailLen / feed;
+  } else {
+    const ring0Len = Math.max(0.0, perim - sFactor * genWallOff);
+    total += ring0Len / feed;
+  }
   return total;
 }
 
