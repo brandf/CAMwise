@@ -930,6 +930,16 @@ export function estPocket(
   st: ToolplanSettings,
   area: number | null = null,
   allowance = 0.0,
+  // Deliberate wall overcut, mm/side (B24, V4.24 slice 8
+  // plumbing): the island model's ring radii depend on the
+  // generator's wallOff (toolR + allowance - overcut), and
+  // without it the model would miss by ~1.15 s on the annulus
+  // (8 ring traversals x 0.66 mm). UNUSED in M1 — the island
+  // case that reads it lands in M2; the slot/else branches
+  // keep their overcut-blind ring lengths (a pre-existing
+  // residual, filed not fixed). Defaults to 0.0 (today's
+  // behaviour everywhere).
+  overcutMm = 0.0,
 ): number {
   const e = layer.est;
   if (area === null) area = e.area_mm2 ?? 0;
@@ -1628,7 +1638,7 @@ function finishVariant(
       kind: "rough",
       allowance_mm: allow,
       note: `rough, ${pyFormatG(allow, 6)} mm wall allowance (corners left R${pyFormatFixed(roughR, 2)} mm)`,
-      seconds: estPocket(L, e.tool, st, Math.max(0.0, area - perim * allow), allow),
+      seconds: estPocket(L, e.tool, st, Math.max(0.0, area - perim * allow), allow, e.overcut_mm_per_side ?? 0),
     };
     out.push(rough);
     const finish: AssignedEntry = {
@@ -2193,7 +2203,7 @@ export function planTools(
                 tool,
                 "rough",
                 `rough, ${pyFormatG(allow, 6)} mm wall allowance (floor fillet R${pyFormatFixed(filletRc, 2)} mm left for the bull-nose finish)`,
-                estPocket(L, tool, st, Math.max(0.0, area - perim * allow), allow),
+                estPocket(L, tool, st, Math.max(0.0, area - perim * allow), allow, overcut),
                 overcut,
               ),
               // entry() hardcodes allowance 0 — the rough leaves
@@ -2231,7 +2241,7 @@ export function planTools(
                   ? `; floor fillet R${pyFormatFixed(filletRc, 2)} mm NOT cut (overcut pocket takes no finish pass)`
                   : `; floor fillet R${pyFormatFixed(filletRc, 2)} mm NOT cut (no bull-nose of this diameter carries it — needs R > ${pyFormatFixed(filletRc, 2)} mm)`;
             }
-            assigned.push(entry(tool, "endmill", singleNote, estPocket(L, tool, st), overcut));
+            assigned.push(entry(tool, "endmill", singleNote, estPocket(L, tool, st, null, 0.0, overcut), overcut));
           }
         } else if (op === "facing") {
           // Facing keeps the HARD fit rule (B24): its width is

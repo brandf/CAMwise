@@ -1,0 +1,141 @@
+// V4.24 slice 8: the island branch — port V3's (B) island-pocket
+// pricing to the V4 estimator, re-derived from V4's actual island
+// layers. V4 has NO island branch: an island pocket falls through
+// to the MRR cut, which sweeps the full outer disc (island included)
+// and prices every ring once — while the generator re-enters from
+// clearance (ring 0 ramp + flat, island contours ramp + flat, each
+// run ramp + backward flat).
+//
+// MILESTONE 1 (this file, RED): the annulus pin. Real-container
+// P01_P01__POCKET_D1.50 as classified — the ONLY island layer in
+// the five jobs (kookabus P03 D6.00, the V3 live instance, has no
+// V4 instance). Outer circle R23, concentric island boss R17.97,
+// child pocket Ø30 (R15) nested in the island, EM6.35, overcut
+// 0.66 mm/side, 1 level. Motion (probe, 23 moves): cut 28.164 s,
+// plunge 1.65, rapid 1.568, total 31.382. Current est: 25.8
+// (mrrT 20.827 + tail 4.136 + plunge 0.50 + rapid 0.33) — cut gap
+// -3.20, total gap -5.58.
+//
+// The filed -24.03 cut gap does NOT reproduce: it compares the
+// motion cut against the tail alone (4.136 - 28.164), dropping
+// the 20.827 mrrT. Under the standard cut definition (mrrT +
+// tail, as for every other layer) the current cut gap is -3.20.
+//
+// Hand-computed island-model prediction (battery_v424h §1):
+// feed E1 2x128.403 + E2 2x132.856 + E3 2x78.138 + chain 149.206
+// + inter-ring feeds 10.16 = 838.161 mm / 30 = 27.939 s; plunge
+// 3 x 0.5 = 1.50; rapid 3 x 0.13 + (0.2 + 0.013 + 0.173) =
+// 0.776; TOTAL 30.21 s. Residuals after the model (filed):
+// first-approach rapid (E3, -0.76), gap-definition
+// plunge/retract (-0.18), shrink error (folded in — sFactor
+// 6.431 until slice 6 lands 2*pi).
+//
+// Run: bun test lib/pipeline/island_branch.test.ts (pure, no kernel).
+import { describe, test, expect } from "bun:test";
+import {
+  estPocket,
+  makeEndmill,
+  toolplanSettings,
+  type PlanInputLayer,
+} from "./toolplan.ts";
+import type { ToolplanConfig } from "../model/index.ts";
+
+const CFG: ToolplanConfig = {
+  feed_mm_s: null,
+  finish_allowance_mm: 0.5,
+  finish_corners: true,
+  max_corner_radius_mm: null,
+  max_plans: 3,
+  plunge_mm_s: null,
+  spindle_rpm: 20000,
+  standard_endmills_in: [0.5, 0.375, 0.25, 0.1875, 0.125, 0.0625],
+  standard_endmills_mm: [1, 0.8, 0.5],
+  stepdown_mm: 3,
+  stepover_pct: 40,
+  tool_change_seconds: 120,
+  tabs: { count: 4, enabled: true, length_mm: 5, thickness_mm: 3 },
+  max_endmill_ratio: 1 / 6,
+  max_endmill_floor_mm: 6.35,
+};
+
+function settingsWithTops(tops: Record<string, number>) {
+  const st = toolplanSettings(CFG);
+  st._part_z_top = tops;
+  return st;
+}
+
+describe("island branch (V4.24 slice 8)", () => {
+  // Real-container P01_P01__POCKET_D1.50 as classified, with
+  // the island-branch inputs the classifier will emit in M2
+  // (V3 shape: per-island records, outer start + winding,
+  // child outers). Values are the real job's: outer bbox
+  // [26.35,26.35,72.35,72.35], island bbox
+  // [31.38,31.38,67.32,67.32] (gap 5.03 all round), child
+  // bbox [34.35,34.35,64.35,64.35] (the D6.50 pocket).
+  function annulusLayer(): PlanInputLayer {
+    return {
+      layer: "P01_P01__POCKET_D1.50",
+      part: "P01_P01",
+      operation: "pocket",
+      start_depth: 0,
+      cut_depth: 1.5,
+      est: {
+        area_mm2: 1587,
+        perimeter_mm: 144.513,
+        min_width_mm: 5.03,
+        depth_mm: 1.5,
+        corner_angles_deg: [],
+        corner_radius_mm: 23,
+        bbox_mm: [26.35, 26.35, 72.35, 72.35],
+        shrink: 6.431,
+        loop_count: 1,
+        notches: [],
+        island_count: 1,
+        islands: [
+          {
+            perim_mm: 112.907,
+            bbox_mm: [31.38, 31.38, 67.32, 67.32],
+            start_mm: [67.32, 49.35],
+            outward_mm: [1, 0],
+          },
+        ],
+        start_mm: [72.35, 49.35],
+        winding_ccw: true,
+        child_outers: [
+          {
+            bbox_mm: [34.35, 34.35, 64.35, 64.35],
+            perimeter_mm: 94.248,
+            shrink: 6.431,
+            start_mm: [64.35, 49.35],
+          },
+        ],
+      },
+    };
+  }
+
+  test("annulus prices its entries, not the MRR area sweep", () => {
+    const st = settingsWithTops({ P01_P01: 9.5, P02_P02: 8 });
+    const got = estPocket(annulusLayer(), makeEndmill(6.35, st), st, null, 0.0, 0.66);
+    // RED in M1 (base returns 25.8: mrrT 20.827 + tail 4.136 +
+    // plunge 0.50 + rapid 0.33). Goes green in M2 when the
+    // island case lands. The +/-0.5 band absorbs the hand
+    // computation's rounding (bbox/perim to 3dp) and the
+    // shrink error (sFactor 6.431 vs true 2*pi, ~0.24 s).
+    expect(got).toBeCloseTo(30.21, 0);
+    expect(got).toBeGreaterThan(28);
+  });
+
+  test("no island records, no island model — the MRR path stands", () => {
+    // The same layer without the island-branch inputs must
+    // price exactly as today (25.8): the guards fail safe to
+    // the MRR. Passes in M1 and must keep passing in M2.
+    const st = settingsWithTops({ P01_P01: 9.5, P02_P02: 8 });
+    const layer = annulusLayer();
+    delete layer.est.islands;
+    delete layer.est.start_mm;
+    delete layer.est.winding_ccw;
+    delete layer.est.child_outers;
+    const got = estPocket(layer, makeEndmill(6.35, st), st, null, 0.0, 0.66);
+    expect(got).toBeCloseTo(25.8, 1);
+  });
+});

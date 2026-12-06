@@ -156,6 +156,31 @@ export interface PartInfo {
  * both sides of the outline. */
 export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" | "facing" | "vcarve";
 
+/** One rib/boss island inside a pocket (V4.24 slice 8): the
+ * V3 per-island record shape (step_to_vcarve.py, finding-6
+ * (i)). `bbox_mm` locates the island for the ring-clip test;
+ * `start_mm` + `outward_mm` locate the island contour's entry
+ * (the generator offsets the contour from the start along the
+ * outward normal by toolR + allowance). */
+export interface IslandRecord {
+  perim_mm: number;
+  bbox_mm: [number, number, number, number];
+  start_mm: [number, number];
+  outward_mm: [number, number];
+}
+
+/** One child pocket outline nested inside an island (V4.24
+ * slice 8): the generator cuts its rings as a second ring set
+ * in the parent pocket's layer. `shrink` is the child's loop
+ * shrink (the ring-length factor); `start_mm` is the child's
+ * first vertex, which its ring starts derive from. */
+export interface ChildOuterRecord {
+  bbox_mm: [number, number, number, number];
+  perimeter_mm: number;
+  shrink: number;
+  start_mm: [number, number];
+}
+
 /** The classifier's per-layer estimate. The shape depends on
  * the operation (read off the real job): a drill layer carries
  * hole_count / hole_dia_mm / depth_mm; a pocket layer carries
@@ -192,6 +217,33 @@ export interface LayerEstimate {
    * island pocket: its rings clip into runs re-entered from
    * clearance and are never dropped. */
   island_count?: number;
+  /** Per-island records (V4.24 slice 8): the geometry the
+   * island-branch estimator needs to price the clipped rings
+   * and the island contours, in inner-wire order (V3's
+   * `islands` shape, step_to_vcarve.py). `outward_mm` is the
+   * unit outward normal at the island loop's start — the
+   * generator offsets the island contour from the start along
+   * it. Emitted ONLY when island_count is nonzero; a pocket
+   * with islands but no records falls back to the MRR.
+   * Type-only in M1; the classifier emits them in M2. */
+  islands?: IslandRecord[];
+  /** Outer loop start + winding (V4.24 slice 8): the outer
+   * loop's first vertex and its winding, which the island
+   * model needs for the ring starts (rings start on the first
+   * vertex's bisector ray, shifted inward). Emitted ONLY on
+   * island pockets. Type-only in M1; the classifier emits
+   * them in M2. */
+  start_mm?: [number, number];
+  winding_ccw?: boolean;
+  /** Child pocket outlines nested inside an island (V4.24
+   * slice 8): a child pocket re-opens the cut region inside
+   * the island, and the generator cuts its rings as a second
+   * ring set in this layer — the island model prices them
+   * with the outer set. One record per child outer, in the
+   * order the classifier found them. Emitted ONLY when a
+   * child exists. Type-only in M1; the classifier emits them
+   * in M2. */
+  child_outers?: ChildOuterRecord[];
   /** Corner interior angles, degrees, wire order (V4.23): the
    * classifier does not emit this yet (parity: the reference
    * manifests predate the field) — the estimator's ring feed
