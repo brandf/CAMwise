@@ -113,3 +113,72 @@ describe("vcarveFlatStats edgeYs inset lines (V4.16 F11)", () => {
     expect(s.acrossMm).toBeCloseTo(79.332, 0);
   });
 });
+
+// V4.16 F10: the flat-boundary pass is unpriced when the whole-loop
+// offset survives. buildVCarve emits it whenever the offset survives
+// AND the loop has a wide region (toolpaths.ts:2219–2248: rapid to the
+// offset-loop start at clearance, feed plunge to zFlat, contourMoves
+// around the offset loop at zFlat, rapid back to clearance) — but
+// vcarveFlatStats returns no boundary term, so estVCarve prices zero
+// for it. Measured first-hand in battery_v424f10 §1 (probe.ts /
+// probe2.ts / estgap.ts, 90° bit dia 12, feed 30, plunge 10, gap 5):
+// rect 80x40 — boundary feed 192.000 mm (= the offset loop's
+// perimeter, 2×(68+28)) + 1 plunge of 11 mm = 7.720 s (estgap.ts:
+// pre-fix 1016.596 s vs generator-priced 1024.316 s); rect 60x40 —
+// 152.000 mm + 1 plunge = 6.387 s; rect 120x60 — 312.000 mm + 1 =
+// 11.720 s. The filed "~5–7 s on a wide layer" reproduces (60x40:
+// 6.39 s, 80x40: 7.72 s). The raster agrees exactly on the same loops
+// (probe2.ts: 281 lines, feed +0.132 mm snap rounding, plunges and
+// across exact), so the layer gap is the boundary pass alone. The
+// fixture taper has no boundary pass (its offset collapses), so the
+// fixture layer is untouched by the fix.
+// M1: RED — the stats return no boundary term on the base tree
+// (boundaryFeedMm / boundaryPlunges are undefined there, hence the
+// casts below; M2 types them).
+function rectLoop(x1: number, y1: number): Loop {
+  return {
+    layer: "",
+    segs: [
+      { x: 0, y: 0 }, { x: x1, y: 0 }, { x: x1, y: y1 }, { x: 0, y: y1 },
+    ].map((p, i, pts) => ({ kind: "line" as const, p1: p, p2: pts[(i + 1) % pts.length]! })),
+    closed: true,
+  };
+}
+
+describe("vcarveFlatStats flat-boundary pass (V4.16 F10)", () => {
+  test("rect 80x40: the generator's boundary pass is priced", () => {
+    const s = vcarveFlatStats(rectLoop(80, 40), 6, 0.1);
+    // Generator-measured (probe.ts on the same loop): boundary feed
+    // 192.000 mm, 1 plunge of 11 mm — 7.720 s at the est rates.
+    expect((s as any).boundaryFeedMm).toBeCloseTo(192.0, 0);
+    expect((s as any).boundaryPlunges).toBe(1);
+  });
+
+  test("rect 60x40: the generator's boundary pass is priced", () => {
+    const s = vcarveFlatStats(rectLoop(60, 40), 6, 0.1);
+    // Generator-measured (probe.ts): boundary feed 152.000 mm,
+    // 1 plunge of 11 mm — 6.387 s at the est rates.
+    expect((s as any).boundaryFeedMm).toBeCloseTo(152.0, 0);
+    expect((s as any).boundaryPlunges).toBe(1);
+  });
+
+  test("rect 80x40 raster guard: the fix must not move the raster", () => {
+    const s = vcarveFlatStats(rectLoop(80, 40), 6, 0.1);
+    // Generator-measured (probe2.ts): 281 lines, feed 19113.620 mm,
+    // 281 plunges, across 28.000 mm — the stats agree to snap
+    // rounding (≤ 0.132 mm on 19,113 mm).
+    expect(s.lines).toBe(281);
+    expect(s.plunges).toBe(281);
+    expect(s.feedMm).toBeCloseTo(19113.488, 0);
+    expect(s.acrossMm).toBeCloseTo(28.0, 0);
+  });
+
+  test("fixture taper: no boundary pass owed (control)", () => {
+    const [taper] = vcarveLoops();
+    const s = vcarveFlatStats(taper!, 6, 0.1);
+    // The taper's whole-loop offset collapses at the narrow end, so
+    // buildVCarve emits no boundary pass (probe.ts: boundary=false).
+    expect((s as any).boundaryFeedMm ?? 0).toBe(0);
+    expect((s as any).boundaryPlunges ?? 0).toBe(0);
+  });
+});
