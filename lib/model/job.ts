@@ -181,6 +181,21 @@ export interface ChildOuterRecord {
   start_mm: [number, number];
 }
 
+/** One through-cut wire (V4.24 Finding-6 start_mm port): the
+ * V3 per-loop record shape (step_to_vcarve.py, finding-6) — one
+ * record per through-cut wire, in wire order, extended across
+ * wires on merge. `start_mm` is the wire's first vertex (V3's
+ * `_loop_start_mm`), so the estimator prices the inter-loop
+ * rapids at the real distances instead of the nominal 10 mm.
+ * `min_width_mm` / `perimeter_mm` are the per-loop width and
+ * perimeter (the layer's min_width is the narrowest loop only).
+ * Emitted ONLY on through-cut layers. */
+export interface ThroughCutLoopRecord {
+  min_width_mm: number;
+  perimeter_mm: number;
+  start_mm: [number, number];
+}
+
 /** The classifier's per-layer estimate. The shape depends on
  * the operation (read off the real job): a drill layer carries
  * hole_count / hole_dia_mm / depth_mm; a pocket layer carries
@@ -220,6 +235,13 @@ export interface LayerEstimate {
   hole_dia_mm?: number;
   bbox_mm?: [number, number, number, number] | null;
   loop_count?: number;
+  /** Per-loop records on a through-cut layer (V4.24 Finding-6
+   * start_mm port): one record per through-cut wire, in wire
+   * order (V3's `loops` shape, step_to_vcarve.py). The estimator
+   * prices the inter-loop rapids from `start_mm` when present
+   * and its length matches `loop_count`; layers without it fall
+   * back to the nominal 10 mm approach. */
+  loops?: ThroughCutLoopRecord[];
   notches?: PocketNotch[];
   shrink?: number;
   /** Per-loop ring-fit records (V4.24 ringfit): one record per

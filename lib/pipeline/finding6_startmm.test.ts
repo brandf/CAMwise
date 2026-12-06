@@ -47,15 +47,33 @@ import type { ToolplanConfig } from "../model/index.ts";
 const REPO = new URL("../../", import.meta.url).pathname;
 
 // The four contour starts, measured first-hand from the motion
-// (decompose_thrucut.ts on the base tree): the generator rapids to
-// the offset contour starts, identical every op. The classifier
-// emits the DESIGN loop starts via loopStartMm — within wallOff
-// (0.17 mm) of these, so the test allows 0.5 mm.
+// (decompose_thrucut.ts on the base tree) — in JOB coords, where
+// P02 is placed at ≈(186.05, 29.18). The classifier emits the
+// DESIGN loop starts via loopStartMm in the classified frame, so
+// the test asserts them two ways: (a) the exact emitted values in
+// the fixture frame (the P02 fixture STEP is translated by
+// (186.05, 23.0) from the assembly frame — the 6.18 mm Y gap
+// between the fixture starts and the motion starts is the layout
+// placement offset, NOT a different vertex); (b) the path/ret the
+// emitted starts imply, which is translation-invariant and must
+// match the motion's path 121.301 / ret 77.963 within 1 mm —
+// this is what the estimator actually prices. The generator
+// rapids to the OFFSET contour's start, within wallOff (0.17 mm)
+// of the design start, so the design-start path/ret lands within
+// 0.36 mm of the motion's.
 const MOTION_STARTS: [number, number][] = [
   [226.73, 58.458],
   [220.782, 67.536],
   [315.869, 67.711],
   [302.759, 75.717],
+];
+// The design loop starts in the fixture frame, as the classifier
+// emits them (loopStartMm on the through-cut wires).
+const FIXTURE_STARTS: [number, number][] = [
+  [226.9, 52.215],
+  [220.612, 61.356],
+  [315.798, 62.124],
+  [302.543, 69.537],
 ];
 
 // --- Test 1: the classifier emits one start_mm per through-cut wire -----
@@ -120,12 +138,29 @@ describe("classifyStep: kookabus P02 through-cut carries per-loop starts", () =>
     const loops = (tc!.est as { loops?: { start_mm: [number, number] }[] }).loops;
     expect(loops).toBeDefined();
     expect(loops!.length).toBe(4);
+    // (a) The emitted starts are the design loop starts, in wire
+    // order, in the fixture frame.
     for (let i = 0; i < 4; i++) {
       const s = loops![i]!.start_mm;
       expect(s.length).toBe(2);
-      expect(Math.abs(s[0] - MOTION_STARTS[i]![0])).toBeLessThanOrEqual(0.5);
-      expect(Math.abs(s[1] - MOTION_STARTS[i]![1])).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(s[0] - FIXTURE_STARTS[i]![0])).toBeLessThanOrEqual(0.01);
+      expect(Math.abs(s[1] - FIXTURE_STARTS[i]![1])).toBeLessThanOrEqual(0.01);
     }
+    // (b) The path/ret the emitted starts imply matches the motion's
+    // (translation-invariant — the frame difference cancels).
+    let path = 0;
+    for (let i = 1; i < 4; i++) {
+      path += Math.hypot(
+        loops![i]!.start_mm[0] - loops![i - 1]!.start_mm[0],
+        loops![i]!.start_mm[1] - loops![i - 1]!.start_mm[1],
+      );
+    }
+    const ret = Math.hypot(
+      loops![3]!.start_mm[0] - loops![0]!.start_mm[0],
+      loops![3]!.start_mm[1] - loops![0]!.start_mm[1],
+    );
+    expect(Math.abs(path - 121.301)).toBeLessThanOrEqual(1);
+    expect(Math.abs(ret - 77.963)).toBeLessThanOrEqual(1);
   }, 60000);
 });
 

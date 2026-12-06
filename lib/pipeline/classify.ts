@@ -93,6 +93,7 @@ import type {
   LoopRingFit,
   IslandRecord,
   ChildOuterRecord,
+  ThroughCutLoopRecord,
   LayerOperation,
   PartInfo,
   HoleInfo,
@@ -1243,6 +1244,25 @@ export function mergeLayerEstimate(e0: LayerEstimate, incoming: LayerEstimate): 
         (e0 as Record<string, unknown>)[k] = [...cur, ...(v as number[])];
       } else if (cur === undefined && Array.isArray(v)) {
         (e0 as Record<string, unknown>)[k] = [...(v as number[])];
+      } else if (!Array.isArray(cur)) {
+        delete (e0 as Record<string, unknown>)[k];
+      }
+    } else if (k === "loops") {
+      // V4.24 Finding-6 start_mm: per-loop records
+      // concatenate (per through-cut wire), like V3
+      // (step_to_vcarve.py est merge: e0.setdefault
+      // ("loops", []).extend(v)) — a merged through-cut
+      // layer's list is the union of its wires' records, in
+      // wire order. A side without the field leaves the
+      // merged list unknown (the key is dropped) and the
+      // estimator falls back to the nominal approach.
+      // Without this case the merge silently drops the
+      // field and every merged through-cut loses its starts.
+      const cur = e0[k] as ThroughCutLoopRecord[] | undefined;
+      if (Array.isArray(cur) && Array.isArray(v)) {
+        (e0 as Record<string, unknown>)[k] = [...cur, ...(v as ThroughCutLoopRecord[])];
+      } else if (cur === undefined && Array.isArray(v)) {
+        (e0 as Record<string, unknown>)[k] = [...(v as ThroughCutLoopRecord[])];
       } else if (!Array.isArray(cur)) {
         delete (e0 as Record<string, unknown>)[k];
       }
@@ -2742,6 +2762,26 @@ async function classifySolid(
       min_width_mm: pyRound(Math.min(tbb[2] - tbb[0], tbb[3] - tbb[1]), 3),
       depth_mm: pyRound(thickness, 3),
     };
+    // Finding-6 start_mm (V4.24, V3's est "loops"): one record per
+    // through-cut wire, so the planner prices the inter-loop rapids
+    // at the real distances instead of the nominal 10 mm (kookabus
+    // P02: the true starts are 121.301 mm of inter-loop path per
+    // level, 77.963 mm of level-boundary return — the nominal
+    // charges 36.0 s for 180.086 s of real horizontal rapid).
+    // The merge branch in addLayer extends "loops" across wires.
+    // start_mm is the DESIGN loop's start (V3's _loop_start_mm);
+    // the generator rapids to the offset contour's start, within
+    // wallOff (0.17 mm here) of it — negligible at 50 mm/s.
+    const tcStart = loopStartMm(tc.segs);
+    if (tcStart !== null) {
+      tcEst.loops = [
+        {
+          min_width_mm: pyRound(Math.min(tbb[2] - tbb[0], tbb[3] - tbb[1]), 3),
+          perimeter_mm: pyRound(segsPerimeter(tc.segs), 3),
+          start_mm: tcStart,
+        },
+      ];
+    }
     // Narrowest passage of the outline (V4.24 slice 11): the same
     // B24 fold the pocket path applies (see the pocket block above)
     // -- a tab narrower than the bbox width makes the bbox min width

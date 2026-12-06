@@ -1745,12 +1745,41 @@ function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings,
   total += contours * plungeS;
   // rapids: per level, one vertical retract per loop (the
   // inter-loop retracts plus the final one) and one horizontal
-  // approach per loop (nominal — the planner cannot see where
-  // the loops start)
+  // approach per loop. Finding-6 start_mm (V4.24): when the
+  // classifier emitted the loops' starts, the horizontal
+  // approaches price the TRUE path the generator rapids —
+  // `path` = Σ consecutive start distances (the inter-loop
+  // jumps, once per level) and `ret` = last start → first
+  // start (the level-boundary return — V4's buildProfile
+  // traverses the contours in the SAME order every level, it
+  // does not snake, so the boundary jump is real; V3's model
+  // omits it because V3's comment assumes the snake order
+  // alternates per level). The level-0 first approach stays
+  // nominal: the previous op's end is invisible to the layer
+  // estimator (E3's domain — the through-cut carries no
+  // bbox_mm in V4, so E3's travel proxy skips it). Without
+  // the starts (or when their count disagrees with the loop
+  // count) the nominal stands.
+  const loops = e.loops;
+  const hasStarts =
+    Array.isArray(loops) && loops.length === contours && contours > 0;
+  let path = 0;
+  let ret = 0;
+  if (hasStarts) {
+    for (let i = 1; i < loops!.length; i++) {
+      path += Math.hypot(
+        loops![i]!.start_mm[0] - loops![i - 1]!.start_mm[0],
+        loops![i]!.start_mm[1] - loops![i - 1]!.start_mm[1],
+      );
+    }
+    const first = loops![0]!.start_mm;
+    const last = loops![loops!.length - 1]!.start_mm;
+    ret = Math.hypot(last[0] - first[0], last[1] - first[1]);
+  }
   for (let li = 0; li < levels; li++) {
     const levelDepth = Math.min((li + 1) * stepdown, depth - tabThick);
     total += (contours * (gap + levelDepth)) / RAPID_MM_S;
-    total += (contours * APPROACH_MM) / RAPID_MM_S;
+    total += (hasStarts ? (li === 0 ? APPROACH_MM : ret) + path : contours * APPROACH_MM) / RAPID_MM_S;
   }
   // level-0 lead-in ramp on outer profiles (from outside the part
   // to the contour start; through-cuts ramp along the slot)
@@ -1767,7 +1796,13 @@ function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings,
   if (useTabs) {
     total += contourPerim / feed;
     if (contours > 1) {
-      total += contours * ((gap + depth) / RAPID_MM_S + APPROACH_MM / RAPID_MM_S + (gap + depth) / plunge);
+      // Tab-pass reposition: the tool re-enters each loop from
+      // the opposite end — one return (last start → first) plus
+      // the inter-loop path (Finding-6, V3's `approach_len +=
+      // path + ret`). With no starts the nominal stands.
+      total +=
+        contours * ((gap + depth) / RAPID_MM_S + (gap + depth) / plunge) +
+        (hasStarts ? path + ret : contours * APPROACH_MM) / RAPID_MM_S;
     }
   }
   return total;
