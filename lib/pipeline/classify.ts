@@ -1006,6 +1006,89 @@ export function pocketCornerAngles(segs: ClassSeg[]): number[] {
   return angles;
 }
 
+/** Merge a second pocket/profile estimate into an existing
+ * layer estimate — the est fold of `addLayer` (V4.24 slice 3):
+ * two pockets/slots sharing one layer (same depth) merge into
+ * one toolpath entry; time estimates add, the fit test takes
+ * the narrowest. A line-for-line port of V3's est merge
+ * (step_to_vcarve.py, the `_layer_index` branch). Extracted
+ * from `addLayer` so the fold is directly testable — the merge
+ * concatenate case for `corner_angles_deg` was covered-by-
+ * construction only, and the `island_count` case was missing
+ * entirely (a merged island pocket silently lost its estimator
+ * guard). Mutates `e0` in place. */
+export function mergeLayerEstimate(e0: LayerEstimate, incoming: LayerEstimate): void {
+  for (const [k, v] of Object.entries(incoming) as [keyof LayerEstimate, unknown][]) {
+    if (k === "perimeter_mm" || k === "area_mm2") {
+      (e0 as Record<string, number>)[k] = pyRound(((e0[k] as number) ?? 0) + (v as number), 3);
+    } else if (k === "min_width_mm") {
+      (e0 as Record<string, number>)[k] = pyRound(Math.min((e0[k] as number) ?? (v as number), v as number), 3);
+    } else if (k === "corner_radius_mm") {
+      const cur = e0[k] as number | null | undefined;
+      if (v === null || v === undefined) {
+        if (cur === undefined) (e0 as Record<string, unknown>)[k] = null;
+      } else if (cur === null || cur === undefined) {
+        (e0 as Record<string, unknown>)[k] = v;
+      } else {
+        (e0 as Record<string, unknown>)[k] = pyRound(Math.min(cur, v as number), 3);
+      }
+    } else if (k === "floor_fillet_radius_mm") {
+      // V4.17: same min-fold as corner_radius_mm — the
+      // tightest floor fillet governs the bull-nose.
+      const cur = e0[k] as number | null | undefined;
+      if (v === null || v === undefined) {
+        if (cur === undefined) (e0 as Record<string, unknown>)[k] = null;
+      } else if (cur === null || cur === undefined) {
+        (e0 as Record<string, unknown>)[k] = v;
+      } else {
+        (e0 as Record<string, unknown>)[k] = pyRound(Math.min(cur, v as number), 3);
+      }
+    } else if (k === "notches") {
+      e0.notches = [...(e0.notches ?? []), ...((v as PocketNotch[]) ?? [])];
+    } else if (k === "bbox_mm") {
+      if (v !== null && v !== undefined) {
+        const curB = e0.bbox_mm;
+        const vb = v as [number, number, number, number];
+        e0.bbox_mm =
+          curB === undefined || curB === null
+            ? vb
+            : [
+                pyRound(Math.min(curB[0], vb[0]), 3),
+                pyRound(Math.min(curB[1], vb[1]), 3),
+                pyRound(Math.max(curB[2], vb[2]), 3),
+                pyRound(Math.max(curB[3], vb[3]), 3),
+              ];
+      }
+    } else if (k === "shrink") {
+      (e0 as Record<string, number>)[k] = pyRound(((e0[k] as number) ?? 0) + (v as number), 3);
+    } else if (k === "island_count") {
+      // V4.24 slice 3: island counts add (per pocket), like V3
+      // (step_to_vcarve.py est merge) — a merged layer with any
+      // island is not a plain pocket, so the kept-ring sum must
+      // not apply to it. Without this case the merge silently
+      // dropped the field and a merged island pocket lost its
+      // estimator guard (estPocket reads island_count ?? 0).
+      (e0 as Record<string, number>)[k] = ((e0[k] as number) ?? 0) + ((v as number) ?? 0);
+    } else if (k === "corner_angles_deg") {
+      // V4.24: corner angles concatenate (per pocket),
+      // like V3 (step_to_vcarve.py est merge) — a side
+      // without the field leaves the merged list unknown
+      // (the key is dropped) and the estimator falls back
+      // to factor 1.0. Without this case the merge
+      // silently drops the field and every merged pocket
+      // loses its factor.
+      const cur = e0[k] as number[] | undefined;
+      if (Array.isArray(cur) && Array.isArray(v)) {
+        (e0 as Record<string, unknown>)[k] = [...cur, ...(v as number[])];
+      } else if (cur === undefined && Array.isArray(v)) {
+        (e0 as Record<string, unknown>)[k] = [...(v as number[])];
+      } else if (!Array.isArray(cur)) {
+        delete (e0 as Record<string, unknown>)[k];
+      }
+    }
+  }
+}
+
 /** Narrowest CUTTABLE passage of a pocket outline (mm), from
  * pairs of parallel straight edges facing each other across
  * the interior (B24 kookabus fix, step_to_vcarve.py
@@ -1958,67 +2041,7 @@ async function classifySolid(
       }
       if (extra && extra.est) {
         const e0 = d.est;
-        for (const [k, v] of Object.entries(extra.est) as [keyof LayerEstimate, unknown][]) {
-          if (k === "perimeter_mm" || k === "area_mm2") {
-            (e0 as Record<string, number>)[k] = pyRound(((e0[k] as number) ?? 0) + (v as number), 3);
-          } else if (k === "min_width_mm") {
-            (e0 as Record<string, number>)[k] = pyRound(Math.min((e0[k] as number) ?? (v as number), v as number), 3);
-          } else if (k === "corner_radius_mm") {
-            const cur = e0[k] as number | null | undefined;
-            if (v === null || v === undefined) {
-              if (cur === undefined) (e0 as Record<string, unknown>)[k] = null;
-            } else if (cur === null || cur === undefined) {
-              (e0 as Record<string, unknown>)[k] = v;
-            } else {
-              (e0 as Record<string, unknown>)[k] = pyRound(Math.min(cur, v as number), 3);
-            }
-          } else if (k === "floor_fillet_radius_mm") {
-            // V4.17: same min-fold as corner_radius_mm — the
-            // tightest floor fillet governs the bull-nose.
-            const cur = e0[k] as number | null | undefined;
-            if (v === null || v === undefined) {
-              if (cur === undefined) (e0 as Record<string, unknown>)[k] = null;
-            } else if (cur === null || cur === undefined) {
-              (e0 as Record<string, unknown>)[k] = v;
-            } else {
-              (e0 as Record<string, unknown>)[k] = pyRound(Math.min(cur, v as number), 3);
-            }
-          } else if (k === "notches") {
-            e0.notches = [...(e0.notches ?? []), ...((v as PocketNotch[]) ?? [])];
-          } else if (k === "bbox_mm") {
-            if (v !== null && v !== undefined) {
-              const curB = e0.bbox_mm;
-              const vb = v as [number, number, number, number];
-              e0.bbox_mm =
-                curB === undefined || curB === null
-                  ? vb
-                  : [
-                      pyRound(Math.min(curB[0], vb[0]), 3),
-                      pyRound(Math.min(curB[1], vb[1]), 3),
-                      pyRound(Math.max(curB[2], vb[2]), 3),
-                      pyRound(Math.max(curB[3], vb[3]), 3),
-                    ];
-            }
-          } else if (k === "shrink") {
-            (e0 as Record<string, number>)[k] = pyRound(((e0[k] as number) ?? 0) + (v as number), 3);
-          } else if (k === "corner_angles_deg") {
-            // V4.24: corner angles concatenate (per pocket),
-            // like V3 (step_to_vcarve.py est merge) — a side
-            // without the field leaves the merged list unknown
-            // (the key is dropped) and the estimator falls back
-            // to factor 1.0. Without this case the merge
-            // silently drops the field and every merged pocket
-            // loses its factor.
-            const cur = e0[k] as number[] | undefined;
-            if (Array.isArray(cur) && Array.isArray(v)) {
-              (e0 as Record<string, unknown>)[k] = [...cur, ...(v as number[])];
-            } else if (cur === undefined && Array.isArray(v)) {
-              (e0 as Record<string, unknown>)[k] = [...(v as number[])];
-            } else if (!Array.isArray(cur)) {
-              delete (e0 as Record<string, unknown>)[k];
-            }
-          }
-        }
+        mergeLayerEstimate(e0, extra.est);
         if (operation === "profile") {
           e0.loop_count = (e0.loop_count ?? 0) + 1;
         }

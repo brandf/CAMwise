@@ -104,8 +104,14 @@ function jsonDiff(a: unknown, b: unknown, path: string, out: string[]): void {
       const ra = a as Record<string, unknown>;
       const rb = b as Record<string, unknown>;
       for (const k of new Set([...Object.keys(ra), ...Object.keys(rb)])) {
-        if (!(k in ra)) out.push(`${path}.${k}: missing in TS`);
-        else if (!(k in rb)) out.push(`${path}.${k}: missing in python`);
+        // `a` is the Python ref, `b` is the TS manifest: a key
+        // absent from `a` is missing in python (present only in
+        // TS), a key absent from `b` is missing in TS (present
+        // only in the ref). The labels were swapped here before
+        // V4.24 slice 3 — "missing in TS" fired when the key was
+        // absent from the ref, not from TS.
+        if (!(k in ra)) out.push(`${path}.${k}: missing in python`);
+        else if (!(k in rb)) out.push(`${path}.${k}: missing in TS`);
         else jsonDiff(ra[k], rb[k], `${path}.${k}`, out);
       }
       return;
@@ -272,4 +278,28 @@ describe("classifier parity vs Python (V4.4)", () => {
       expect(report).toBe(readFileSync(join(REF, fixture, part, "report.md"), "utf8"));
     },
   );
+});
+
+describe("jsonDiff labels (V4.24 slice 3)", () => {
+  test("a key present only in TS is missing in python, not in TS", () => {
+    const diffs: string[] = [];
+    // jsonDiff(ref, manifest): `a` is the Python ref, `b` is
+    // the TS manifest. A key in the manifest but not the ref
+    // is missing from the ref — the old label said the
+    // opposite ("missing in TS").
+    jsonDiff({}, { corner_angles_deg: [90, 90, 90, 90] }, "", diffs);
+    expect(diffs).toEqual([".corner_angles_deg: missing in python"]);
+  });
+
+  test("a key present only in the ref is missing in TS", () => {
+    const diffs: string[] = [];
+    jsonDiff({ island_count: 2 }, {}, "", diffs);
+    expect(diffs).toEqual([".island_count: missing in TS"]);
+  });
+
+  test("identical objects produce no diffs", () => {
+    const diffs: string[] = [];
+    jsonDiff({ a: 1, b: [1, 2] }, { a: 1, b: [1, 2] }, "", diffs);
+    expect(diffs).toEqual([]);
+  });
 });
