@@ -125,12 +125,15 @@ describe("ring-cap (V4.24 slice 5)", () => {
   });
 
   // Real-container P02_P02__POCKET_D1.50 as classified — a
-  // Ø36 circle, area 972, perim 113.097, shrink 6.431, depth
-  // 1.5 in 1 pass, EM6.35, loop_count 1. Else branch: the
-  // whole-level MRR is 12.76 s (1 full level, not 0.5), so
-  // the cap binds at fullT 10.37 s: cut 10.37 + feed 0.42 +
-  // plunges/rapids/tail. Base (fractional MRR) was 10.5 s
-  // against motion total 16.59 s.
+  // Ø36 circle, area 972, perim 113.097, shrink 6.283 (V4.24
+  // slice 6: exact 2*pi for the fully-curved loop; was
+  // 6.431), depth 1.5 in 1 pass, EM6.35, loop_count 1. Else
+  // branch: the whole-level MRR is 12.76 s (1 full level, not
+  // 0.5), so the cap binds at fullT 10.65 s: cut 10.65 + feed
+  // 0.42 + plunges/rapids/tail. Base (fractional MRR) was
+  // 10.5 s against motion total 16.59 s. The slice-6 move
+  // (+0.30) decomposes exactly: fullT +0.2819 and the ring0
+  // tail +0.0157.
   function d150Layer(): PlanInputLayer {
     return {
       layer: "P02_P02__POCKET_D1.50",
@@ -146,7 +149,7 @@ describe("ring-cap (V4.24 slice 5)", () => {
         corner_angles_deg: [],
         corner_radius_mm: 18,
         bbox_mm: [95.05, 31.35, 131.05, 67.35],
-        shrink: 6.431,
+        shrink: 6.283,
         loop_count: 1,
         notches: [],
       },
@@ -156,7 +159,7 @@ describe("ring-cap (V4.24 slice 5)", () => {
   test("whole-level MRR: a 1.5 mm pocket prices one full level", () => {
     const st = settingsWithTops({ P01_P01: 9.5, P02_P02: 8 });
     const got = estPocket(d150Layer(), makeEndmill(6.35, st), st);
-    expect(got).toBeCloseTo(14.89, 2);
+    expect(got).toBeCloseTo(15.19, 2);
     // The fractional-level price was 10.5 s — half a level
     // for a pocket the generator cuts in one full level.
     expect(got).toBeGreaterThan(14);
@@ -164,10 +167,13 @@ describe("ring-cap (V4.24 slice 5)", () => {
 
   // Real-container P02_P02__POCKET_D5.00_START1.50 as
   // classified — a Ø30 circle, area 675, perim 94.248,
-  // shrink 6.431, depth 3.5 in 2 passes, EM6.35. The
-  // whole-level MRR is 17.72 s (2 levels, not 1.167), so the
-  // cap binds at fullT 13.72 s: cut 13.72 + feed 0.68.
-  // Base was 15.2 s against motion total 20.15 s.
+  // shrink 6.283 (V4.24 slice 6: exact 2*pi; was 6.431),
+  // depth 3.5 in 2 passes, EM6.35. The whole-level MRR is
+  // 17.72 s (2 levels, not 1.167), so the cap binds at fullT
+  // 14.13 s: cut 14.13 + feed 0.68. Base was 15.2 s against
+  // motion total 20.15 s. The slice-6 move (+0.42)
+  // decomposes exactly: fullT +0.4100 and the ring0 tail
+  // +0.0157.
   function d500Layer(): PlanInputLayer {
     return {
       layer: "P02_P02__POCKET_D5.00_START1.50",
@@ -183,7 +189,7 @@ describe("ring-cap (V4.24 slice 5)", () => {
         corner_angles_deg: [],
         corner_radius_mm: 15,
         bbox_mm: [98.05, 34.35, 128.05, 64.35],
-        shrink: 6.431,
+        shrink: 6.283,
         loop_count: 1,
         notches: [],
       },
@@ -193,6 +199,6 @@ describe("ring-cap (V4.24 slice 5)", () => {
   test("D5.00_START1.50 ring-cap + whole-level MRR pin", () => {
     const st = settingsWithTops({ P01_P01: 9.5, P02_P02: 8 });
     const got = estPocket(d500Layer(), makeEndmill(6.35, st), st);
-    expect(got).toBeCloseTo(19.25, 2);
+    expect(got).toBeCloseTo(19.67, 2);
   });
 });

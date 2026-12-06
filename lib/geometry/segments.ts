@@ -318,8 +318,17 @@ export function segsBbox(segs: ClassSeg[]): [number, number, number, number] {
  * value the offset actually sees once the small fillet is
  * consumed, which it is for every ring here: the first ring
  * already sits a tool radius out). A fully curved loop (a
- * circle, no straight runs) keeps the per-vertex sum, which is
- * the smooth value 2*pi. A notch's four corners cancel
+ * circle, no straight runs and no single turn above the
+ * densification step — 30deg for the 12-sample circle) returns
+ * 2*pi exactly: the total turning of a simple closed curve is
+ * 2*pi (turning-tangent theorem), and the per-vertex sum
+ * 2*tan(turn/2) only approaches it asymptotically — for the
+ * 12-point circle the classifier emits it reads 6.431, not
+ * 2*pi = 6.283 (container D6.00, finding-6 (k)(a)). The turn
+ * cap is what separates a smooth loop from a sparse polygon:
+ * a 4-point rectangle also has no zero turn, but its 90deg
+ * corner turns exceed 30deg, so it falls through to the
+ * per-vertex sum below (8.0). A notch's four corners cancel
  * (-2+2+2-2), so the filled outline and the original share S —
  * either poly gives the same number. */
 export function loopShrink(poly: Pt[]): number {
@@ -357,6 +366,22 @@ export function loopShrink(poly: Pt[]): number {
   // Rotate so the list starts on a straight run (turn 0) if one
   // exists, so no curved run straddles the wrap-around.
   const zero = turns.findIndex((t) => Math.abs(t) <= 1e-9);
+  if (zero < 0 && Math.max(...turns.map((t) => Math.abs(t))) <= (30 * Math.PI) / 180 + 1e-9) {
+    // No straight run anywhere, and no single turn above the
+    // densification step: the loop is fully curved (a circle —
+    // one closed edge, 12 samples, every turn 30deg). One edge
+    // spans at most 360deg over 12 samples, so an arc-sample
+    // turn is at most 30deg; a larger turn is a genuine corner,
+    // and a sparse polygon (a 4-point rectangle: four 90deg
+    // turns, no zero turn) falls through to the per-vertex sum
+    // below instead. The whole loop is a single run whose total
+    // turning is exactly 2*pi, so the shrink is 2*pi exactly;
+    // the per-vertex sum would read 6.431 here (see the
+    // docstring). A sharp vertex smaller than the step would
+    // also pass the cap, but its error is third-order
+    // (2*tan(t/2) - t ~ t^3/12) — negligible.
+    return 2 * Math.PI;
+  }
   const ordered = zero >= 0 ? [...turns.slice(zero), ...turns.slice(0, zero)] : turns;
   let total = 0;
   let i = 0;
@@ -369,8 +394,9 @@ export function loopShrink(poly: Pt[]): number {
     // by straight runs on both sides (cyclically — the list was
     // rotated to start on one), so it is a single corner (a
     // fillet or a sharp vertex) and takes 2*tan(run/2); a run
-    // past 180deg, or a loop with no straight run at all (a
-    // circle), keeps the per-vertex sum, the smooth value.
+    // past 180deg keeps the per-vertex sum, the smooth value.
+    // (A loop with no straight run at all returns 2*pi above,
+    // before this loop.)
     let j = i;
     let run = 0;
     while (j < n && Math.abs(ordered[j]!) > 1e-9) {

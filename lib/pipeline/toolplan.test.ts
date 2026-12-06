@@ -798,14 +798,19 @@ describe("approach span (V4.23, finding-6 (n) port)", () => {
   });
 
   // Container P01_P01__POCKET_D6.00 as classified — a Ø60
-  // circle, area 2700, perim 188.496, shrink 6.431, depth 6 in
-  // 2 passes, EM12.70 (feed 30, plunge 10, stepdown 3,
+  // circle, area 2700, perim 188.496, shrink 6.283 (V4.24
+  // slice 6: the classifier returns exactly 2*pi for the
+  // fully-curved loop; was 6.431, the per-vertex sum), depth 6
+  // in 2 passes, EM12.70 (feed 30, plunge 10, stepdown 3,
   // stepover 5.08), loop_count 1. Else branch (slot_r 0.477):
   // the ring-cap (V4.24 slice 5) prices the cut as the FULL
-  // ring sum, not the MRR: cut min(35.4331, 27.4400) = 27.44
+  // ring sum, not the MRR: cut min(35.4331, 28.2546) = 28.2546
   // + inter-ring feed 1.3547 + plunge 1.3 + rapids 0.9864
   // (0.78 nominal + the 20.32 mm span on level 1, 4 x 5.08 x
-  // 1.0, instead of 10/50) + ring0 tail 4.922 = 36.0031 s.
+  // 1.0, instead of 10/50) + ring0 tail 4.9533 = 36.8489 s.
+  // The slice-6 move (+0.8458) decomposes exactly: fullT
+  // +0.8145 (longer rings under 2*pi) and the ring0 tail
+  // +0.0313.
   // The kept-ring sum is NOT applied: V4's generator
   // traverses all 5 rings (kept would be 16.46 s — the
   // finding-13 drop does not exist in V4), and the motion cut
@@ -827,7 +832,7 @@ describe("approach span (V4.23, finding-6 (n) port)", () => {
         depth_mm: 6.0,
         corner_radius_mm: 0,
         bbox_mm: [0, 0, 60, 60],
-        shrink: 6.431,
+        shrink: 6.283,
         // V4.24: a lone circle has no corners — the classifier
         // emits [], so the factor stays 1.0.
         corner_angles_deg: [],
@@ -844,14 +849,17 @@ describe("approach span (V4.23, finding-6 (n) port)", () => {
 
   test("D6.00 else-branch span pin, and the island guard", () => {
     const got = estPocket(d6Layer(), makeEndmill(12.7, d6Settings()), d6Settings());
-    expect(got).toBeCloseTo(36.0031, 2);
+    expect(got).toBeCloseTo(36.8489, 2);
     expect(Math.abs(got - 42.6414)).toBeGreaterThan(0.05);
     // An island pocket's rings clip into runs re-entered from
     // clearance, so no inter-ring span applies: the nominal
-    // stands and the total is the no-span value.
+    // stands and the total is the no-span value. The island
+    // branch prices its cut off the MRR, not the ring-cap
+    // fullT, so the slice-6 move here is the ring0 tail only
+    // (+0.0313; was 42.4350).
     const island = d6Layer();
     island.est.island_count = 1;
-    expect(estPocket(island, makeEndmill(12.7, d6Settings()), d6Settings())).toBeCloseTo(42.4350, 2);
+    expect(estPocket(island, makeEndmill(12.7, d6Settings()), d6Settings())).toBeCloseTo(42.4664, 2);
   });
 });
 
