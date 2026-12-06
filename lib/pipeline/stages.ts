@@ -904,6 +904,65 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
             })),
           };
         }
+        // The island-branch inputs are absolute XY too
+        // (V4.24 slice 8): the island records' bboxes and
+        // starts, the outer loop's start, and the child
+        // outers' bboxes and starts all move with the part,
+        // or the estimator prices the rings from local-frame
+        // starts against a sheet-frame bbox (the real-
+        // container annulus priced 25.8, not 30.2, until
+        // this landed). The outward normals do NOT move
+        // (directions, and the pack rotation was applied
+        // before classification, so they are already in the
+        // final rotated frame) — same reasoning as the NURBS
+        // poles below. Re-rounded to the 3 dp the classifier
+        // writes them at. winding_ccw is a boolean and does
+        // not move.
+        if (L.est.islands !== undefined) {
+          L.est = {
+            ...L.est,
+            islands: L.est.islands.map((r) => ({
+              ...r,
+              bbox_mm: [
+                pyRound(r.bbox_mm[0] + dx, 3),
+                pyRound(r.bbox_mm[1] + dy, 3),
+                pyRound(r.bbox_mm[2] + dx, 3),
+                pyRound(r.bbox_mm[3] + dy, 3),
+              ] as [number, number, number, number],
+              start_mm: [
+                pyRound(r.start_mm[0] + dx, 3),
+                pyRound(r.start_mm[1] + dy, 3),
+              ] as [number, number],
+            })),
+          };
+        }
+        if (L.est.start_mm !== undefined) {
+          L.est = {
+            ...L.est,
+            start_mm: [
+              pyRound(L.est.start_mm[0] + dx, 3),
+              pyRound(L.est.start_mm[1] + dy, 3),
+            ] as [number, number],
+          };
+        }
+        if (L.est.child_outers !== undefined) {
+          L.est = {
+            ...L.est,
+            child_outers: L.est.child_outers.map((c) => ({
+              ...c,
+              bbox_mm: [
+                pyRound(c.bbox_mm[0] + dx, 3),
+                pyRound(c.bbox_mm[1] + dy, 3),
+                pyRound(c.bbox_mm[2] + dx, 3),
+                pyRound(c.bbox_mm[3] + dy, 3),
+              ] as [number, number, number, number],
+              start_mm: [
+                pyRound(c.start_mm[0] + dx, 3),
+                pyRound(c.start_mm[1] + dy, 3),
+              ] as [number, number],
+            })),
+          };
+        }
         // The finish layer's NURBS poles are absolute XY too
         // (V4.15): translate them by the same (dx, dy), and
         // the surface bbox with them — re-rounded to the 3 dp

@@ -924,21 +924,339 @@ export function traversedRingGaps(nRings: number, _stepover: number, _toolR: num
  * the area. V3's kept-ring sum is NOT applied: it prices
  * only the rings a finding-13 drop keeps, and V4's
  * generator drops none.) */
+/** One entry of the island model: a maximal chain starting at
+ * a re-entry from clearance — its first item plus the
+ * consecutive closed rings chained after it at depth. */
+interface IslandEntry {
+  /** First item's traversal length (mm): a ring, a run, or an
+   * island contour. */
+  firstLen: number;
+  /** "first-ring": the ring set's first ring — it enters
+   * without a ramp (feed down to prevZ) and flattens only on
+   * the bottom level. "reentered": a ring after a run/gap, a
+   * run, or an island contour — ramp + flat at every level. */
+  firstKind: "first-ring" | "reentered";
+  /** Chained closed rings after the first item: each is a
+   * planar traversal (1x) plus the inter-ring feed at depth
+   * (stepover x ringFeedFactor), in mm. */
+  chain: number[];
+  /** Entry start = the first item's start; entry end = the
+   * last item's start (every item is a closed loop or a run
+   * whose backward flat ends at its start). */
+  start: { x: number; y: number };
+  end: { x: number; y: number };
+}
+
+/** Island branch (V4.24 slice 8, V3 (B) re-derived from V4's
+ * actual island layers): price an island pocket the way
+ * buildPocket's unfilled branch cuts it — entries (chains of
+ * consecutive closed rings, clipped runs, island contours),
+ * each re-entered from clearance with a plunge + retract +
+ * horizontal rapid, instead of the MRR area sweep (which
+ * charges the uncut island disc and prices every ring once
+ * while the generator doubles ring 0, the island contours,
+ * and every re-entered run). Returns null when the guards
+ * fail — the caller falls through to the slot/MRR path.
+ *
+ * Guards (fail safe to the MRR): single contour; bbox +
+ * shrink present; island_count >= 1 with a matching `islands`
+ * list, every record complete with a unit outward normal;
+ * outer `start_mm` + `winding_ccw` present; every child-outer
+ * record complete; CIRCULAR outlines only
+ * (corner_angles_deg == [] — the rectangular construction
+ * has no live instance in V4 and is a filed follow-up, not
+ * ported); exactly one island (multi-island interval unions
+ * are untested — filed follow-up, not ported).
+ *
+ * Rings are circles: ring k of a set sits at radius R - d_k
+ * (d_k = wallOff + k*stepover), length perim - sFactor*d_k
+ * (each set's own perim/shrink). A ring is CLOSED when every
+ * point clears the island (min distance to the island centre
+ * >= islandR + wallOff - 0.01, the generator's islandKeep
+ * with its tolerance), EMPTY when no point does, else a RUN
+ * — the kept arc between the blocked interval's ends (law of
+ * cosines), entered from clearance with ramp + flat BACKWARD
+ * (2x). No drop set: V4 has no ring drop (slice 5) — the V3
+ * drop_set must NOT be ported. No separate tail: ring 0's
+ * bottom flat is folded into its entry. */
+function estPocketIsland(
+  layer: PlanInputLayer,
+  tool: PlanTool,
+  st: ToolplanSettings,
+  overcutMm: number,
+  allowance: number,
+): number | null {
+  const e = layer.est;
+  const perim = e.perimeter_mm ?? 0;
+  if (perim <= 0) return null;
+  if (loopCount(layer) !== 1) return null;
+  const bbox = e.bbox_mm ?? null;
+  const shrink = e.shrink ?? null;
+  if (bbox === null || shrink === null || shrink === undefined) return null;
+  const islandCount = e.island_count ?? 0;
+  if (islandCount < 1) return null;
+  const islands = e.islands ?? null;
+  if (islands === null || islands.length !== islandCount) return null;
+  // Single island only (see the header note).
+  if (islands.length !== 1) return null;
+  const isl = islands[0]!;
+  if (
+    !(isl.perim_mm > 0) ||
+    !isl.bbox_mm ||
+    !isl.start_mm ||
+    !isl.outward_mm ||
+    Math.abs(Math.hypot(isl.outward_mm[0], isl.outward_mm[1]) - 1) > 0.01
+  ) {
+    return null;
+  }
+  const outerStart = e.start_mm ?? null;
+  const windingCcw = e.winding_ccw ?? null;
+  if (outerStart === null || windingCcw === null || windingCcw === undefined) return null;
+  // Circular outlines only.
+  const angles = e.corner_angles_deg ?? null;
+  if (angles === null || angles.length !== 0) return null;
+  const childOuters = e.child_outers ?? [];
+  for (const c of childOuters) {
+    if (!c.bbox_mm || !(c.perimeter_mm > 0) || c.shrink === null || c.shrink === undefined || !c.start_mm) {
+      return null;
+    }
+  }
+
+  const feed = Math.max(tool.feed_mm_s, 0.1);
+  const plunge = Math.max(tool.plunge_mm_s, 0.1);
+  const stepdown = Math.max(tool.stepdown_mm, 0.1);
+  const stepover = Math.max(tool.stepover_mm, 0.1);
+  const toolR = tool.dia_mm / 2.0;
+  const gap = clearanceGapMm(layer, st);
+  const depth = e.depth_mm ?? layer.cut_depth;
+  const nPasses = passes(depth, stepdown);
+  const fac = ringFeedFactor(layer);
+  // The generator's exact wall offset (buildPocket): a
+  // deliberate overcut moves the rings into the walls, plus a
+  // 0.01 mm centreline nudge when overcut > 0.
+  const wallOff = toolR + allowance - overcutMm - (overcutMm > 0 ? 0.01 : 0);
+  const sFactorOuter = shrink;
+
+  // Ring sets: the outer set plus one per child outer. A set's
+  // centre/radius come from its bbox (a circle's bbox is its
+  // diameter square). The island belongs to the smallest set
+  // containing it (pocketGeometry's parent rule — an island
+  // inside a child pocket belongs to the child set, never to
+  // the outer set).
+  interface RingSet {
+    cx: number;
+    cy: number;
+    r: number;
+    perim: number;
+    sFactor: number;
+    startDir: { x: number; y: number };
+    islands: typeof isl[];
+  }
+  const bboxArea = (b: [number, number, number, number]) => (b[2] - b[0]) * (b[3] - b[1]);
+  const contains = (outer: [number, number, number, number], inner: [number, number, number, number]) =>
+    outer[0] <= inner[0] + 1e-9 && outer[1] <= inner[1] + 1e-9 && outer[2] >= inner[2] - 1e-9 && outer[3] >= inner[3] - 1e-9;
+  const sets: RingSet[] = [];
+  const outerCx = (bbox[0] + bbox[2]) / 2;
+  const outerCy = (bbox[1] + bbox[3]) / 2;
+  const outerR = (bbox[2] - bbox[0]) / 2;
+  const outerDirLen = Math.hypot(outerStart[0] - outerCx, outerStart[1] - outerCy);
+  if (outerDirLen <= 1e-9) return null;
+  sets.push({
+    cx: outerCx,
+    cy: outerCy,
+    r: outerR,
+    perim,
+    sFactor: sFactorOuter,
+    startDir: { x: (outerStart[0] - outerCx) / outerDirLen, y: (outerStart[1] - outerCy) / outerDirLen },
+    islands: [],
+  });
+  for (const c of childOuters) {
+    const ccx = (c.bbox_mm[0] + c.bbox_mm[2]) / 2;
+    const ccy = (c.bbox_mm[1] + c.bbox_mm[3]) / 2;
+    const cr = (c.bbox_mm[2] - c.bbox_mm[0]) / 2;
+    const dirLen = Math.hypot(c.start_mm[0] - ccx, c.start_mm[1] - ccy);
+    if (dirLen <= 1e-9) return null;
+    sets.push({
+      cx: ccx,
+      cy: ccy,
+      r: cr,
+      perim: c.perimeter_mm,
+      sFactor: c.shrink,
+      startDir: { x: (c.start_mm[0] - ccx) / dirLen, y: (c.start_mm[1] - ccy) / dirLen },
+      islands: [],
+    });
+  }
+  // Assign the island to its smallest containing set.
+  let host: RingSet | null = null;
+  let hostArea = Infinity;
+  for (const s of sets) {
+    const b: [number, number, number, number] = [s.cx - s.r, s.cy - s.r, s.cx + s.r, s.cy + s.r];
+    if (contains(b, isl.bbox_mm) && bboxArea(b) < hostArea) {
+      host = s;
+      hostArea = bboxArea(b);
+    }
+  }
+  if (host === null) return null;
+  host.islands.push(isl);
+
+  // Classify one ring against one island: CLOSED when every
+  // point clears the island, EMPTY when no point does, else a
+  // RUN (the kept arc). t is the keep threshold (island
+  // radius + wallOff, less the generator's 0.01 tolerance).
+  const islandCx = (isl.bbox_mm[0] + isl.bbox_mm[2]) / 2;
+  const islandCy = (isl.bbox_mm[1] + isl.bbox_mm[3]) / 2;
+  const islandR = (isl.bbox_mm[2] - isl.bbox_mm[0]) / 2;
+  const t = islandR + wallOff - 0.01;
+  const classify = (
+    set: RingSet,
+    rK: number,
+  ): { kind: "closed" } | { kind: "empty" } | { kind: "run"; len: number; start: { x: number; y: number } } => {
+    const dCI = Math.hypot(islandCx - set.cx, islandCy - set.cy);
+    const minD = Math.abs(rK - dCI);
+    const maxD = rK + dCI;
+    if (minD >= t) return { kind: "closed" };
+    if (maxD < t) return { kind: "empty" };
+    // Blocked where dist(P, island centre) < t: by the law of
+    // cosines, cos(alpha) = (rK^2 + dCI^2 - t^2) / (2 rK dCI).
+    const cosA = Math.max(-1, Math.min(1, (rK * rK + dCI * dCI - t * t) / (2 * rK * dCI)));
+    const alpha = Math.acos(cosA);
+    const phi = Math.atan2(islandCy - set.cy, islandCx - set.cx);
+    // The kept arc's first point in traversal order: the
+    // blocked interval is (phi - alpha, phi + alpha); a CCW
+    // traversal enters the kept arc at phi + alpha, a CW one
+    // at phi - alpha.
+    const theta = windingCcw ? phi + alpha : phi - alpha;
+    const len = rK * (2 * Math.PI - 2 * alpha);
+    return { kind: "run", len, start: { x: set.cx + rK * Math.cos(theta), y: set.cy + rK * Math.sin(theta) } };
+  };
+
+  // Build the entries, in generator order: each set's rings
+  // in k order (grouped into chains), then that set's island
+  // contours. A run is its own entry; a non-consecutive closed
+  // ring re-enters (ramp + flat every level).
+  const entries: IslandEntry[] = [];
+  for (const set of sets) {
+    let entry: IslandEntry | null = null;
+    let prevK = -1;
+    let lastWasRun = false;
+    let firstItem = true;
+    for (let k = 0; k <= 200; k++) {
+      const dK = wallOff + k * stepover;
+      const rK = set.r - dK;
+      if (rK <= 0) break;
+      const ringLen = Math.max(0.0, set.perim - set.sFactor * dK);
+      const ringStart = { x: set.cx + rK * set.startDir.x, y: set.cy + rK * set.startDir.y };
+      if (set.islands.length === 0) {
+        // No island clips this set: every ring is closed.
+        if (firstItem) {
+          entry = { firstLen: ringLen, firstKind: "first-ring", chain: [], start: ringStart, end: ringStart };
+          entries.push(entry);
+        } else if (!lastWasRun && k === prevK + 1 && entry !== null) {
+          entry.chain.push(ringLen + stepover * fac);
+          entry.end = ringStart;
+        } else {
+          entry = { firstLen: ringLen, firstKind: "reentered", chain: [], start: ringStart, end: ringStart };
+          entries.push(entry);
+        }
+        prevK = k;
+        lastWasRun = false;
+        firstItem = false;
+        continue;
+      }
+      const cls = classify(set, rK);
+      if (cls.kind === "empty") {
+        // An empty ring produces NO item in the generator's
+        // ring list (pocketRings does not push it), so it
+        // consumes neither the set's first entry nor the
+        // chain: the next non-empty ring is still the first
+        // item, and the k+1 chain check still reads the last
+        // TRAVERSED ring's k. Touch nothing here.
+        continue;
+      }
+      if (cls.kind === "closed") {
+        if (firstItem) {
+          entry = { firstLen: ringLen, firstKind: "first-ring", chain: [], start: ringStart, end: ringStart };
+          entries.push(entry);
+        } else if (!lastWasRun && k === prevK + 1 && entry !== null) {
+          entry.chain.push(ringLen + stepover * fac);
+          entry.end = ringStart;
+        } else {
+          entry = { firstLen: ringLen, firstKind: "reentered", chain: [], start: ringStart, end: ringStart };
+          entries.push(entry);
+        }
+        prevK = k;
+        lastWasRun = false;
+        firstItem = false;
+      } else {
+        // A clipped run: its own entry, ramp + flat backward.
+        entry = { firstLen: cls.len, firstKind: "reentered", chain: [], start: cls.start, end: cls.start };
+        entries.push(entry);
+        prevK = k;
+        lastWasRun = true;
+        firstItem = false;
+      }
+    }
+    // This set's island contours (outward offset toolR +
+    // allowance, CW): always re-entered from clearance, ramp
+    // + flat (2x) at every level. The contour length is the
+    // island perim + 2*pi*(toolR + allowance) (Steiner); its
+    // start is the island start + (toolR + allowance)*outward.
+    for (const island of set.islands) {
+      const contourLen = island.perim_mm + 2 * Math.PI * (toolR + allowance);
+      const cStart = {
+        x: island.start_mm[0] + (toolR + allowance) * island.outward_mm[0],
+        y: island.start_mm[1] + (toolR + allowance) * island.outward_mm[1],
+      };
+      entries.push({ firstLen: contourLen, firstKind: "reentered", chain: [], start: cStart, end: cStart });
+    }
+  }
+  if (!entries.length) return null;
+
+  // Price the entries per level: feed + one plunge feed +
+  // one retract + one horizontal rapid per entry per level.
+  // The first entry of level 0 takes the nominal 10 mm
+  // approach (its true horizontal is the approach from the
+  // previous operation's end — E3's domain); every later
+  // horizontal is the real start-to-start distance (the
+  // previous entry ends at its last item's start).
+  let total = 0.0;
+  let prevEnd: { x: number; y: number } | null = null;
+  for (let li = 0; li < nPasses; li++) {
+    const isBottom = li === nPasses - 1;
+    const levelDepth = Math.min((li + 1) * stepdown, depth);
+    for (let ei = 0; ei < entries.length; ei++) {
+      const en = entries[ei]!;
+      let feedLen = en.firstKind === "first-ring" ? en.firstLen * (isBottom ? 2 : 1) : en.firstLen * 2;
+      for (const c of en.chain) feedLen += c;
+      total += feedLen / feed;
+      total += (gap + li * stepdown) / plunge;
+      total += (gap + levelDepth) / RAPID_MM_S;
+      const horiz =
+        li === 0 && ei === 0
+          ? APPROACH_MM
+          : prevEnd === null
+            ? APPROACH_MM
+            : Math.hypot(en.start.x - prevEnd.x, en.start.y - prevEnd.y);
+      total += horiz / RAPID_MM_S;
+      prevEnd = en.end;
+    }
+  }
+  return total;
+}
+
 export function estPocket(
   layer: PlanInputLayer,
   tool: PlanTool,
   st: ToolplanSettings,
   area: number | null = null,
   allowance = 0.0,
-  // Deliberate wall overcut, mm/side (B24, V4.24 slice 8
-  // plumbing): the island model's ring radii depend on the
-  // generator's wallOff (toolR + allowance - overcut), and
-  // without it the model would miss by ~1.15 s on the annulus
-  // (8 ring traversals x 0.66 mm). UNUSED in M1 — the island
-  // case that reads it lands in M2; the slot/else branches
-  // keep their overcut-blind ring lengths (a pre-existing
-  // residual, filed not fixed). Defaults to 0.0 (today's
-  // behaviour everywhere).
+  // Deliberate wall overcut, mm/side (B24, V4.24 slice 8):
+  // the island model's ring radii depend on the generator's
+  // wallOff (toolR + allowance - overcut), and without it the
+  // model would miss by ~1.15 s on the annulus (8 ring
+  // traversals x 0.66 mm). The slot/else branches keep their
+  // overcut-blind ring lengths (a pre-existing residual, filed
+  // not fixed). Defaults to 0.0 (today's behaviour everywhere).
   overcutMm = 0.0,
 ): number {
   const e = layer.est;
@@ -976,6 +1294,12 @@ export function estPocket(
   if (ledges.length > 0 && bbox !== null && shrink !== null && shrink !== undefined && contours === 1) {
     return estPocketFilled(layer, tool, st, ledges, bbox, shrink, allowance);
   }
+  // Island branch (V4.24 slice 8): an island pocket is priced
+  // by its entries, never by the slot/MRR area sweep — the
+  // MRR charges the uncut island disc and prices every ring
+  // once. Guards fail safe to the slot/MRR path below.
+  const islandT = estPocketIsland(layer, tool, st, overcutMm, allowance);
+  if (islandT !== null) return islandT;
   // cutting time: MRR, or the ring sum for a slot-like pocket.
   // The MRR prices WHOLE levels (V4.24 slice 5, V3 gap-check
   // fix): passes x area / (feed x stepover). The old formula

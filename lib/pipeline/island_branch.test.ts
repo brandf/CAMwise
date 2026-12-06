@@ -38,6 +38,8 @@ import {
   toolplanSettings,
   type PlanInputLayer,
 } from "./toolplan.ts";
+import { loopStartMm, loopCcw, loopStartOutwardMm } from "./classify.ts";
+import type { ClassSeg, Pt } from "../geometry/index.ts";
 import type { ToolplanConfig } from "../model/index.ts";
 
 const CFG: ToolplanConfig = {
@@ -93,7 +95,7 @@ describe("island branch (V4.24 slice 8)", () => {
         island_count: 1,
         islands: [
           {
-            perim_mm: 112.907,
+            perim_mm: 112.909,
             bbox_mm: [31.38, 31.38, 67.32, 67.32],
             start_mm: [67.32, 49.35],
             outward_mm: [1, 0],
@@ -123,6 +125,24 @@ describe("island branch (V4.24 slice 8)", () => {
     // shrink error (sFactor 6.431 vs true 2*pi, ~0.24 s).
     expect(got).toBeCloseTo(30.21, 0);
     expect(got).toBeGreaterThan(28);
+  });
+
+  test("loop helpers on a lone circle (the annulus outer loop)", () => {
+    // A lone circle has one segment and one start point, so
+    // the segment-start signed area degenerates to zero —
+    // loopCcw falls back to the densified poly (same wire,
+    // same order). Without the fallback the annulus has no
+    // winding_ccw and the island guard fails safe to the MRR.
+    const circle: ClassSeg = { kind: "circle", c: { x: 49.35, y: 49.35 }, r: 23 };
+    const poly: Pt[] = [];
+    for (let i = 0; i < 12; i++) {
+      const a = (i * 30 * Math.PI) / 180;
+      poly.push({ x: 49.35 + 23 * Math.cos(a), y: 49.35 + 23 * Math.sin(a) });
+    }
+    expect(loopStartMm([circle])).toEqual([72.35, 49.35]);
+    expect(loopCcw([circle])).toBeNull();
+    expect(loopCcw([circle], poly)).toBe(true);
+    expect(loopStartOutwardMm([circle], poly)).toEqual([[72.35, 49.35], [1, 0]]);
   });
 
   test("no island records, no island model — the MRR path stands", () => {

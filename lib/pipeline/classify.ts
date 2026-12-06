@@ -89,6 +89,8 @@ import type {
   Job,
   JobLayer,
   LayerEstimate,
+  IslandRecord,
+  ChildOuterRecord,
   LayerOperation,
   PartInfo,
   HoleInfo,
@@ -1004,6 +1006,133 @@ export function pocketCornerAngles(segs: ClassSeg[]): number[] {
     }
   }
   return angles;
+}
+
+/** Start point [x, y] (mm) of a loop's entry point — the point
+ * the generator rapids to for the contour's entry
+ * (step_to_vcarve.py _loop_start_mm, finding-6 rapid
+ * residual; V4.24 slice 8). The first NON-poly segment's start,
+ * falling back to the first segment's start when the wire is
+ * all poly — a wire that opens with spline discretisations
+ * starts at its first straight segment, not at its first point.
+ * A circle's start is its east point (segEnds). null when the
+ * wire has no segments. */
+export function loopStartMm(segs: ClassSeg[]): [number, number] | null {
+  if (!segs.length) return null;
+  for (const s of segs) {
+    if (s.kind !== "poly") {
+      const p = segEnds(s)[0]!;
+      return [pyRound(p.x, 3), pyRound(p.y, 3)];
+    }
+  }
+  const p = segEnds(segs[0]!)[0]!;
+  return [pyRound(p.x, 3), pyRound(p.y, 3)];
+}
+
+/** Winding of a loop: true when counter-clockwise, false when
+ * clockwise, null when the wire has no segments or is
+ * degenerate (step_to_vcarve.py _loop_ccw; V4.24 slice 8). The
+ * signed area of the wire vertices (arc endpoints stand in for
+ * arcs — only the sign matters), the same rule
+ * pocketCornerAngles uses for its theta. A lone circle has one
+ * segment and one start point, so the segment-start area
+ * degenerates to zero — fall back to the densified poly's
+ * signed area (same wire, same order) when `poly` is given.
+ * Without it a circular island pocket has no winding and the
+ * island model falls back to the MRR (the real-container
+ * annulus: its outer loop is a lone circle). */
+export function loopCcw(segs: ClassSeg[], poly?: Pt[]): boolean | null {
+  if (!segs.length) return null;
+  const pts = segs.map((s) => segEnds(s)[0]!);
+  let area2 = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const p0 = pts[i]!;
+    const p1 = pts[(i + 1) % pts.length]!;
+    area2 += p0.x * p1.y - p1.x * p0.y;
+  }
+  if (Math.abs(area2) > 1e-12) return area2 > 0;
+  if (poly !== undefined && poly.length >= 3) {
+    let pArea2 = 0;
+    for (let i = 0; i < poly.length; i++) {
+      const p0 = poly[i]!;
+      const p1 = poly[(i + 1) % poly.length]!;
+      pArea2 += p0.x * p1.y - p1.x * p0.y;
+    }
+    if (Math.abs(pArea2) > 1e-12) return pArea2 > 0;
+  }
+  return null;
+}
+
+/** (start, outward) of a loop: the entry start from
+ * loopStartMm and the unit OUTWARD normal at that start (out
+ * of the loop's interior), or (start, null) when the normal
+ * cannot be determined (step_to_vcarve.py
+ * _loop_start_outward_mm; V4.24 slice 8). The normal comes
+ * from the densified poly's local direction at the start vertex
+ * (uniform across segment kinds) combined with the loop's
+ * winding: for a CW loop the outward normal is the LEFT normal
+ * of the travel direction, for a CCW loop the RIGHT normal.
+ * The planner offsets an island's loop start by toolR along
+ * this normal to get the island contour's entry point (the
+ * generator's reverseContour(offsetLoop(isl.loop, toolR))
+ * starts there). A lone circle has no travel direction; its
+ * outward normal is the radial from the centre to the start.
+ * null (either element) when the wire has no segments or the
+ * start is not a poly vertex — the planner then falls back to
+ * the MRR. */
+export function loopStartOutwardMm(
+  segs: ClassSeg[],
+  poly: Pt[],
+): [[number, number] | null, [number, number] | null] {
+  const start = loopStartMm(segs);
+  if (start === null) return [null, null];
+  if (segs.length === 1 && segs[0]!.kind === "circle") {
+    const { c, r } = segs[0]!;
+    const dx = start[0] - c.x;
+    const dy = start[1] - c.y;
+    const n = Math.hypot(dx, dy);
+    if (n <= 1e-9) return [start, null];
+    return [start, [pyRound(dx / n, 3), pyRound(dy / n, 3)]];
+  }
+  if (!poly || poly.length < 3) return [start, null];
+  let area2 = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const p0 = poly[i]!;
+    const p1 = poly[(i + 1) % poly.length]!;
+    area2 += p0.x * p1.y - p1.x * p0.y;
+  }
+  if (Math.abs(area2) <= 1e-12) return [start, null];
+  const ccw = area2 > 0;
+  // The start is a segment endpoint, hence a poly vertex; find
+  // it (0.01 mm — the same tolerance the generator's
+  // islandKeep uses for its wallOff test).
+  let bi: number | null = null;
+  let bd: number | null = null;
+  for (let i = 0; i < poly.length; i++) {
+    const p = poly[i]!;
+    const d = Math.hypot(p.x - start[0], p.y - start[1]);
+    if (bd === null || d < bd) {
+      bi = i;
+      bd = d;
+    }
+  }
+  if (bi === null || (bd ?? Infinity) > 0.01) return [start, null];
+  const n = poly.length;
+  let dx = poly[(bi + 1) % n]!.x - poly[bi]!.x;
+  let dy = poly[(bi + 1) % n]!.y - poly[bi]!.y;
+  if (Math.hypot(dx, dy) <= 1e-9) {
+    dx = poly[bi]!.x - poly[(bi - 1 + n) % n]!.x;
+    dy = poly[bi]!.y - poly[(bi - 1 + n) % n]!.y;
+  }
+  const m = Math.hypot(dx, dy);
+  if (m <= 1e-9) return [start, null];
+  const ux = dx / m;
+  const uy = dy / m;
+  // CW loop: outward is the left normal of travel; CCW loop:
+  // the right normal (the void is on the loop's outside, and
+  // the interior sits on the left for CCW, on the right for CW).
+  if (ccw) return [start, [pyRound(uy, 3), pyRound(-ux, 3)]];
+  return [start, [pyRound(-uy, 3), pyRound(ux, 3)]];
 }
 
 /** Merge a second pocket/profile estimate into an existing
@@ -2247,6 +2376,13 @@ async function classifySolid(
     // a child pocket nested inside an island gets its outline
     // added too (BRA-8).
     const islandPolys: Pt[][] = [];
+    // V4.24 slice 8: the island-branch inputs for the
+    // estimator — one record per island (V3's island_recs).
+    // A record is appended only when its start AND outward
+    // normal are both known; an incomplete record is skipped
+    // (the estimator's guard requires islands.length to match
+    // island_count, so the layer falls back to the MRR).
+    const islandRecs: IslandRecord[] = [];
     for (let wi = 0; wi < p.inner.length; wi++) {
       const innerSegs = p.inner[wi]!;
       const innerPoly = p.innerPolys[wi]!;
@@ -2279,6 +2415,27 @@ async function classifySolid(
       if (explained === null && wireIsIsland(kernel, solid, innerPoly, p.z)) {
         explained = "island";
         islandPolys.push(innerPoly);
+        // V4.24 slice 8: the island's record for the estimator
+        // — perimeter (the contour length is perim +
+        // 2*pi*toolR), bbox (the blocked-interval model), start
+        // and outward normal at the start (the contour's entry
+        // point is start + toolR * outward).
+        const [istart, iout] = loopStartOutwardMm(innerSegs, innerPoly);
+        if (istart !== null && iout !== null) {
+          const ixs = innerPoly.map((pt) => pt.x);
+          const iys = innerPoly.map((pt) => pt.y);
+          islandRecs.push({
+            perim_mm: pyRound(segsPerimeter(innerSegs), 3),
+            bbox_mm: [
+              pyRound(Math.min(...ixs), 3),
+              pyRound(Math.min(...iys), 3),
+              pyRound(Math.max(...ixs), 3),
+              pyRound(Math.max(...iys), 3),
+            ],
+            start_mm: istart,
+            outward_mm: iout,
+          });
+        }
         addLayer(name, "pocket", p.start, p.cut, innerSegs);
         // The island narrows the pocket: fold the narrowest
         // annulus gap into the layer's fit width.
@@ -2315,19 +2472,67 @@ async function classifySolid(
     // read it: an island pocket's rings clip into runs and are
     // never dropped, so no inter-ring span applies. Same
     // post-hoc mutation pattern as the min_width fold above.
+    // V4.24 slice 8: accumulate, don't overwrite (V3's rule —
+    // two pockets sharing one layer each add their islands;
+    // the slice-3 post-hoc assignment overwrote the first
+    // pocket's count). The island-branch inputs ride the same
+    // block: the per-island records, and the outer loop's
+    // start + winding (V3's merge rule: keep only when
+    // identical across merged pockets, else drop — the island
+    // model then falls back to the MRR).
     if (islandPolys.length > 0) {
       const rec = layers[layerIndex.get(name)!]!;
-      rec.est.island_count = islandPolys.length;
+      rec.est.island_count = (rec.est.island_count ?? 0) + islandPolys.length;
+      rec.est.islands = [...(rec.est.islands ?? []), ...islandRecs];
+      const s = loopStartMm(segs);
+      const w = loopCcw(segs, poly);
+      if (s !== null) {
+        if (rec.est.start_mm === undefined) rec.est.start_mm = s;
+        else if (rec.est.start_mm[0] !== s[0] || rec.est.start_mm[1] !== s[1]) {
+          delete rec.est.start_mm;
+        }
+      }
+      if (w !== null) {
+        if (rec.est.winding_ccw === undefined) rec.est.winding_ccw = w;
+        else if (rec.est.winding_ccw !== w) delete rec.est.winding_ccw;
+      }
     }
     // A child pocket nested inside an island needs its outline
     // in the parent's layer, or the slab above the child's start
     // would never be cleared.
+    // V4.24 slice 8: the child outlines are the parent layer's
+    // second ring set — the island model prices their rings, so
+    // each child contributes a record (bbox / perimeter /
+    // shrink / start of its outline as added to this layer).
+    // Accumulated like the islands (a merged layer's list is
+    // the union of its pockets' children).
+    const childRecs: ChildOuterRecord[] = [];
     for (const q of pockets) {
       if (q.parent !== p || !q.segs.length) continue;
       const qc = q.face.center;
       if (islandPolys.some((ipoly) => pointInPolygon(qc.x, qc.y, ipoly))) {
         addLayer(name, "pocket", p.start, p.cut, q.segs);
+        const cstart = loopStartMm(q.segs);
+        if (cstart !== null && q.poly.length) {
+          const cxs = q.poly.map((pt) => pt.x);
+          const cys = q.poly.map((pt) => pt.y);
+          childRecs.push({
+            bbox_mm: [
+              pyRound(Math.min(...cxs), 3),
+              pyRound(Math.min(...cys), 3),
+              pyRound(Math.max(...cxs), 3),
+              pyRound(Math.max(...cys), 3),
+            ],
+            perimeter_mm: pyRound(segsPerimeter(q.segs), 3),
+            shrink: pyRound(loopShrink(q.poly), 3),
+            start_mm: cstart,
+          });
+        }
       }
+    }
+    if (childRecs.length > 0) {
+      const rec = layers[layerIndex.get(name)!]!;
+      rec.est.child_outers = [...(rec.est.child_outers ?? []), ...childRecs];
     }
   }
 
