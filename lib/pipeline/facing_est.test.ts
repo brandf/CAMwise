@@ -150,3 +150,74 @@ describe("facing estimator (V4.24 E1)", () => {
     expect(estPocket(pocket, makeEndmill(12.7, st), st)).toBeCloseTo(59.4, 0);
   });
 });
+
+// V4.16 facing-edgeYs (F12 follow-up (b) / E1 follow-up (a)): the
+// facing estimator does not mirror facingRaster's edgeYs inset lines
+// (ey ± toolR for horizontal edges), so outlines with intermediate
+// horizontal edges under-price by ~1 line per edge — kookabus P02 by
+// 4 lines / −1205 s, eight_parts P04 by 2 lines / −15 s (measured
+// first-hand, battery_v424facing_edgeys §1). The `edge_ys_mm` field
+// reaches the estimator through a cast here (RED on the base tree —
+// the field is not typed yet); M2 types it and the casts go away.
+// Expected values are the probe-computed post-fix model prices
+// (predict.ts, an independent reimplementation of estFacing's
+// arithmetic that reproduces all 13 base plan prices within
+// ±0.045 s) — NOT motion: the fix prices the inset lines, and the
+// residual vs motion is the pre-existing E1 rapid model (+47.39 s
+// on P02: a phantom retract per level + the horizontal mis-split —
+// filed as a follow-up, §1/§4), so P02 pins 8240.95 against motion
+// 8193.56, and P04 pins 136.97 against motion 138.45 (−1.47 s).
+describe("facing estimator edgeYs inset lines (V4.16 facing-edgeYs)", () => {
+  const st = toolplanSettings(CFG);
+  st._part_z_top = {};
+
+  test("kookabus P02, EM12.70, 30 levels: 4 inset lines from 2 edges", () => {
+    // Depth 88.1 in 30 levels. Generator lines 24 = 20 grid+boundary
+    // + 4 inset (edges at local y 43.025 / 60.475, each giving both
+    // sides). Base prices 6988.3 (20 lines) — RED by 1252.7 s.
+    const L = facingLayer("P02_P02__FACING", "P02_P02", 88.1, {
+      area_mm2: 14580.925,
+      perimeter_mm: 490.133,
+      min_width_mm: 105.5,
+      depth_mm: 88.1,
+      bbox_mm: [183.05, 26.35, 322.05, 131.85],
+      loop_count: 1,
+      edge_ys_mm: [43.025, 60.475],
+    } as PlanInputLayer["est"]);
+    expect(estPocket(L, makeEndmill(12.7, st), st)).toBeCloseTo(8240.95, 0);
+  });
+
+  test("eight_parts P04, EM6.35, 3 levels: 2 inset lines from 1 edge", () => {
+    // Depth 7 in 3 levels. Generator lines 17 = 15 grid+boundary +
+    // 2 inset (edge at y 46.35, giving 43.175 / 49.525). Base prices
+    // 123.5 (15 lines) — RED by 13.4 s.
+    const L = facingLayer("P04_P04__FACING", "P04_P04", 7, {
+      area_mm2: 1496.528,
+      perimeter_mm: 180,
+      min_width_mm: 40,
+      depth_mm: 7,
+      bbox_mm: [269.45, 26.35, 319.45, 66.35],
+      loop_count: 1,
+      edge_ys_mm: [46.35],
+    } as PlanInputLayer["est"]);
+    expect(estPocket(L, makeEndmill(6.35, st), st)).toBeCloseTo(136.97, 0);
+  });
+
+  test("control: rectangle edges at the bbox gate to the boundary lines", () => {
+    // 120x80, depth 1, EM12.70. The outline's horizontal edges are
+    // its top/bottom (y ±40); their insets coincide with yBot/yTop
+    // and the near-line gate suppresses them — the price must not
+    // move. Passes on the base tree (the field is ignored there)
+    // AND after the fix (the gate suppresses both insets).
+    const L = facingLayer("FACING", "MACHINED", 1, {
+      area_mm2: 9543.895,
+      perimeter_mm: 386.265,
+      min_width_mm: 80,
+      depth_mm: 1,
+      bbox_mm: [-60, -40, 60, 40],
+      loop_count: 1,
+      edge_ys_mm: [-40, 40],
+    } as PlanInputLayer["est"]);
+    expect(estPocket(L, makeEndmill(12.7, st), st)).toBeCloseTo(79.8, 0);
+  });
+});
