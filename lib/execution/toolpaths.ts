@@ -2751,7 +2751,39 @@ function distributeTabs(perims: number[], count: number, length: number): number
   return out;
 }
 
-function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart, clearanceZ: number, loops: Loop[]): ToolpathEntry[] {
+/** Largest lead-in approach length L in [0, maxLen] such that the
+ * disc (radius toolR) swept along the lead-in segment from
+ * start + dir*L to start clears every keep-out rect (the other
+ * parts' footprints). Binary search: the segment only grows with
+ * L, so the min segment-to-rect distance is non-increasing in L
+ * and feasibility is monotone. Returns maxLen when nothing is in
+ * the way; 0 when even the contour start's disc touches a
+ * keep-out (a layout problem — the contour itself is within
+ * toolR of a neighbour — the entry then plunges at the start,
+ * the least-bad option, since the disc there is tangent to the
+ * part's own outline). Stock-triage M2: an uncapped 12.7 mm
+ * approach gouged the neighbour — eight_parts P06's entry cut
+ * 7.7 mm³ off P07's left edge (P01→P02 20.5, P05→P06 3.4 mm³).
+ * The contour start does not move, so the E3 entry/exit anchors
+ * and start_mm are unchanged by the cap. */
+function capLeadIn(start: Pt, ux: number, uy: number, maxLen: number, toolR: number, keepOut: { x0: number; y0: number; x1: number; y1: number }[]): number {
+  if (!keepOut.length || maxLen <= 0) return maxLen;
+  const clear = (L: number): boolean => {
+    const a = { x: start.x + ux * L, y: start.y + uy * L };
+    for (const r of keepOut) if (segRectDist(a, start, r) < toolR - 1e-9) return false;
+    return true;
+  };
+  if (clear(maxLen)) return maxLen;
+  if (!clear(0)) return 0;
+  let lo = 0, hi = maxLen;
+  for (let i = 0; i < 30; i++) {
+    const mid = (lo + hi) / 2;
+    if (clear(mid)) lo = mid; else hi = mid;
+  }
+  return lo;
+}
+
+function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart, clearanceZ: number, loops: Loop[], keepOut: { name: string; x0: number; y0: number; x1: number; y1: number }[] = []): ToolpathEntry[] {
   const zTop = part.top_z - layer.start_depth;
   const zBot = part.top_z - layer.start_depth - layer.cut_depth;
   const toolR = tool.dia_mm / 2;
@@ -2925,7 +2957,19 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
         const { c: cen } = farthestPoint(c.segs);
         const dx = start.x - cen.x, dy = start.y - cen.y;
         const dl = Math.hypot(dx, dy) || 1;
-        const ax = start.x + (dx / dl) * rampLen, ay = start.y + (dy / dl) * rampLen;
+        const ux = dx / dl, uy = dy / dl;
+        // Neighbour-aware lead-in (stock-triage M2): cap the
+        // approach so the entry disc clears the other parts'
+        // footprints. The cap is per contour (the contour's own
+        // part is excluded — its disc is tangent to its own
+        // outline by construction).
+        const mine = keepOut.filter((k) => k.name !== part.name);
+        const approachLen = capLeadIn(start, ux, uy, rampLen, toolR, mine);
+        if (approachLen < rampLen - 1e-9) {
+          const binding = mine.map((k) => ({ k, d: segRectDist({ x: start.x + ux * rampLen, y: start.y + uy * rampLen }, start, k) })).sort((a, b) => a.d - b.d)[0];
+          entry.notes.push(`lead-in capped to ${r3(approachLen)} mm (was ${r3(rampLen)} mm): neighbour ${binding?.k.name ?? "?"} within ${r3(binding?.d ?? 0)} mm of the uncapped approach`);
+        }
+        const ax = start.x + ux * approachLen, ay = start.y + uy * approachLen;
         // Retract vertically to clearance at the current XY before
         // the horizontal rapid to the approach point: a diagonal
         // rapid from the previous contour's end (at the level) drags
@@ -3233,6 +3277,18 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
     const partByName = new Map(parts.map((p) => [p.name, p]));
     const cutOrder = (job.cut_order as string[] | undefined) ?? ["drill", "pocket", "vcarve", "profile"];
     const clearanceZ = stockTop + 5.0;
+    // Keep-out rects for the neighbour-aware profile lead-in
+    // (stock-triage M2): every part's footprint rect, by name.
+    // buildProfile excludes the contour's own part. Parts without
+    // a usable footprint (single-part jobs carry parts: null)
+    // contribute nothing — there is no neighbour to gouge.
+    const keepOutRects: { name: string; x0: number; y0: number; x1: number; y1: number }[] = (Array.isArray(job.parts) ? (job.parts as Record<string, unknown>[]) : [])
+      .map((p) => {
+        const fp = p["footprint_mm"];
+        if (typeof p["x_mm"] !== "number" || typeof p["y_mm"] !== "number" || !Array.isArray(fp) || fp.length < 2 || typeof fp[0] !== "number" || typeof fp[1] !== "number") return null;
+        return { name: String(p["name"] ?? ""), x0: p["x_mm"] as number, y0: p["y_mm"] as number, x1: (p["x_mm"] as number) + (fp[0] as number), y1: (p["y_mm"] as number) + (fp[1] as number) };
+      })
+      .filter((r): r is { name: string; x0: number; y0: number; x1: number; y1: number } => r !== null);
     // The job's root DXF: prefer the file named after the job dir.
     const rootFiles = readdirSync(jobDir).filter((f: string) => f.toLowerCase().endsWith(".dxf"));
     let dxfName = rootFiles.find((f: string) => f === `${basename(jobDir)}.dxf`) ?? (rootFiles.length === 1 ? rootFiles[0] : undefined);
@@ -3306,7 +3362,7 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
       }
       else if (pl.operation === "pocket") made = buildPocket(jl, pl, tool, part, clearanceZ, cutLoops);
       else if (pl.operation === "facing") made = buildFacing(jl, pl, tool, part, clearanceZ, stockTop, cutLoops);
-      else if (pl.operation === "profile") made = buildProfile(jl, pl, tool, part, clearanceZ, cutLoops);
+      else if (pl.operation === "profile") made = buildProfile(jl, pl, tool, part, clearanceZ, cutLoops, keepOutRects);
       else if (pl.operation === "vcarve") made = buildVCarve(jl, pl, tool, part, clearanceZ, cutLoops);
       else if (pl.operation === "finish") made = [buildFinish(jl, pl, tool, part, clearanceZ)];
       else fail("operation_unknown", `plan layer ${pl.layer} has unknown operation ${pl.operation}`);
