@@ -942,18 +942,14 @@ describe("heavy-region mid-slice resim (v424sweep)", () => {
     // directly, min of 3 reps on a fresh grid each rep. The resim
     // result must stay bit-identical to a fresh sim (gridsEqual).
     //
-    // NOTE (v424sweep continuation): this test originally asserted
-    // the 0.5 s seek bar (min < 500 ms). The garbage removal does
-    // NOT close the time bar on this workload — the remaining cost
-    // is per-column math (~260 ns/column: toolInterval's sqrt +
-    // divides), and the math floor for this range is ~1000 ms on a
-    // loaded machine (base min 1118 ms, branch min 1002 ms — the
-    // synthetic live heap is small, so the GC never dominated
-    // here; the test measures mostly math). The time bar is §4
-    // follow-up #1 (a different sweep strategy, its own slice with
-    // its own RED test). The time is still measured and logged here
-    // as evidence; the gate for THIS slice is the garbage test
-    // below (peak-RSS delta on the real heavy-region resim).
+    // NOTE (v424sweepmath): this test originally asserted the 0.5 s
+    // seek bar (min < 500 ms); the v424sweep slice removed the
+    // assertion because garbage removal alone left the math floor
+    // at ~1000 ms (base min 1118 ms, branch min 1002 ms). The
+    // v424sweepmath slice owns the math optimization, so the
+    // assertion is restored here: the test is RED until the
+    // per-column math is ~2x faster. The time is load-dependent
+    // on this VM — the bar is the min of 3 reps.
     const prep = prepareSim(rampJob());
     const total = prep.flat.moves.length;
     expect(prep.pitch.pitch_mm).toBe(0.05);
@@ -969,9 +965,9 @@ describe("heavy-region mid-slice resim (v424sweep)", () => {
     }
     times.sort((a, b) => a - b);
     const minMs = times[0]!;
-    console.log(`heavy-region resim: min/med/max = ${times.map((t) => t.toFixed(0)).join("/")} ms (0.5 s bar NOT asserted here — see §4 follow-up #1)`);
+    console.log(`heavy-region resim: min/med/max = ${times.map((t) => t.toFixed(0)).join("/")} ms (0.5 s bar, v424sweepmath)`);
     expect(gridsEqual(resimGrid!, freshTo(prep, total))).toBe(true);
-    expect(minMs).toBeGreaterThan(0); // the resim ran; the time is evidence, not the gate
+    expect(minMs).toBeLessThan(500); // the 0.5 s seek bar (v424sweepmath M1)
   }, 120000);
 
   test("heavy-region mid-slice resim allocates no per-column garbage", async () => {
