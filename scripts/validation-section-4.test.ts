@@ -557,7 +557,7 @@ describe("VALIDATION.md §4 regressions", () => {
       // Tool order is first-use order: the facing runs EM6.35 first.
       expect(plans[0]!.tools.map((t: any) => t.id)).toEqual(["EM6.35", "EM3.17"]);
       expect(plans[0]!.tool_changes).toBe(2);
-      expect(plans[0]!.total_seconds).toBe(1749.9);
+      expect(plans[0]!.total_seconds).toBe(1748.1);
       expect(j.suggested_material).toEqual({ thickness: 15, x: 600, y: 110 });
       const layout = Object.fromEntries((j.layout as any[]).map((p) => [p.name, p]));
       expect(layout["P02_P02"].x_mm - layout["P01_P01"].x_mm - 60).toBeCloseTo(17.7, 2);
@@ -666,13 +666,15 @@ describe("VALIDATION.md §4 regressions", () => {
       // Tool order is first-use order: the facing runs EM9.53 first.
       expect(planA.tools.map((t: any) => t.id)).toEqual(["EM9.53", "EM0.50", "EM1.00"]);
       expect(planA.tool_changes).toBe(4);
-      // V4.24 entry-count fix: kookabus P02 D0.60 prices 9 entries/
-      // level instead of 11 contours, so Plan A moves 9680.1 ->
-      // 9643.0 (measured fresh on the branch with this test's own
-      // invocation; the D0.60 layer is 196.5 s here vs 1029.5 s
-      // under the home config — the default plan's gap is smaller).
-      // Tools, changes, layers, and flags are unchanged.
-      expect(planA.total_seconds).toBe(9643.0);
+      // Combined re-pin (rebase onto the entry-count tip cc25441):
+      // entry-count moves Plan A 9680.1 -> 9643.0 (-37.1, D0.60
+      // 9 entries/level instead of 11 contours; the D0.60 layer
+      // is 196.5 s here vs 1029.5 s under the home config) and
+      // facing-shrink moves it -0.5 (facing contour exact);
+      // measured fresh on the rebased tree with this test's own
+      // invocation: 9642.5 = 9680.1 - 37.1 - 0.5, the deltas add
+      // exactly. Tools, changes, layers, and flags are unchanged.
+      expect(planA.total_seconds).toBe(9642.5);
       expect(j.spacing.profile_tools_from).toBe("plan A");
       expect(j.flags.some((f: string) => f.includes("TOOL PLAN"))).toBe(false);
       expect(partByLabel(j, "P01").layers.length).toBe(9);
