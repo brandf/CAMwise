@@ -373,9 +373,17 @@ export function splitF32(v: number): [number, number] {
   return [hi, lo];
 }
 
-function toolInterval(
+/** Tool interval [ta, tb] for a column, written into `out` (scalar
+ * form — v424sweep: the interval oracle's per-column call used to
+ * allocate a [ta, tb] array here, 1 of the ~4 objects per bbox
+ * column). Returns false when the column is outside the tool.
+ * The math is unchanged from toolInterval below — the single
+ * implementation; toolInterval is the allocating wrapper for the
+ * heightfield sweep. */
+function toolIntervalInto(
   ux: number, uy: number, dx: number, dy: number, dd: number, rSq: number,
-): [number, number] | null {
+  out: [number, number],
+): boolean {
   const s = ux * dx + uy * dy;
   // The discriminant via the w-formulation: w = u·dd − d·s is the
   // (unnormalised) perpendicular offset, and
@@ -401,15 +409,16 @@ function toolInterval(
     // endpoint and cut a column the tool never reaches (the
     // machined through-cut's descent grazed three such columns
     // to its end Z).
-    if (disc < -1e-9) return null;
+    if (disc < -1e-9) return false;
     let t = s / dd;
     // Exact-endpoint tangent: clamp a t within DS_EPS_T of an
     // endpoint onto it, so the oracle and the kernel's DS
     // interval agree instead of coin-flipping the boundary.
     if (t > 1 && t <= 1 + DS_EPS_T) t = 1;
     else if (t < 0 && t >= -DS_EPS_T) t = 0;
-    if (t < 0 || t > 1) return null;
-    return [t, t];
+    if (t < 0 || t > 1) return false;
+    out[0] = t; out[1] = t;
+    return true;
   }
   const root = Math.sqrt(Math.max(0, disc));
   let ta = (s - root) / dd;
@@ -418,37 +427,64 @@ function toolInterval(
   if (tb < 0 && tb >= -DS_EPS_T) tb = 0;
   ta = Math.max(0, ta);
   tb = Math.min(1, tb);
-  if (tb < ta) return null;
-  return [ta, tb];
+  if (tb < ta) return false;
+  out[0] = ta; out[1] = tb;
+  return true;
+}
+
+/** Allocating form of toolIntervalInto, for the heightfield sweep
+ * (which keeps the [ta, tb] pair as a value). */
+function toolInterval(
+  ux: number, uy: number, dx: number, dy: number, dd: number, rSq: number,
+): [number, number] | null {
+  const out: [number, number] = [0, 0];
+  if (!toolIntervalInto(ux, uy, dx, dy, dd, rSq, out)) return null;
+  return out;
 }
 
 /** Lowest envelope height over the segment for a column inside the
  * tool interval [ta, tb]. Flat tools: exact endpoint minimum.
  * Profiled tools: ternary search on the convex envelope (16
- * iterations — the interval is already short). */
+ * iterations — the interval is already short). Scalar form — no
+ * closures, so the interval oracle's per-column call allocates
+ * nothing (v424sweep: envelopeMin's zAt/f closures were 2 of the
+ * ~4 objects per bbox column). The arithmetic is unchanged from
+ * envelopeMin below — the single implementation. */
+function envelopeMinScalar(
+  profile: ToolProfile, ta: number, tb: number,
+  p0x: number, p0y: number, p0z: number, dx: number, dy: number, dz: number,
+  cx: number, cy: number,
+): number {
+  if (profile.kind === "flat") {
+    return Math.min(p0z + dz * ta, p0z + dz * tb);
+  }
+  let lo = ta, hi = tb;
+  for (let k = 0; k < 16; k++) {
+    const m1 = lo + (hi - lo) / 3;
+    const m2 = hi - (hi - lo) / 3;
+    const px1 = p0x + dx * m1;
+    const py1 = p0y + dy * m1;
+    const f1 = p0z + dz * m1 + profile.heightAt(Math.hypot(cx - px1, cy - py1));
+    const px2 = p0x + dx * m2;
+    const py2 = p0y + dy * m2;
+    const f2 = p0z + dz * m2 + profile.heightAt(Math.hypot(cx - px2, cy - py2));
+    if (f1 < f2) hi = m2;
+    else lo = m1;
+  }
+  const tm = (lo + hi) / 2;
+  const pxm = p0x + dx * tm;
+  const pym = p0y + dy * tm;
+  return p0z + dz * tm + profile.heightAt(Math.hypot(cx - pxm, cy - pym));
+}
+
+/** Object form of envelopeMinScalar, for the heightfield sweep
+ * (which passes the segment endpoints as objects). */
 function envelopeMin(
   profile: ToolProfile, ta: number, tb: number,
   p0: { x: number; y: number; z: number }, dx: number, dy: number, dz: number,
   cx: number, cy: number,
 ): number {
-  const zAt = (t: number) => p0.z + dz * t;
-  if (profile.kind === "flat") {
-    return Math.min(zAt(ta), zAt(tb));
-  }
-  const f = (t: number) => {
-    const px = p0.x + dx * t;
-    const py = p0.y + dy * t;
-    const r = Math.hypot(cx - px, cy - py);
-    return zAt(t) + profile.heightAt(r);
-  };
-  let lo = ta, hi = tb;
-  for (let k = 0; k < 16; k++) {
-    const m1 = lo + (hi - lo) / 3;
-    const m2 = hi - (hi - lo) / 3;
-    if (f(m1) < f(m2)) hi = m2;
-    else lo = m1;
-  }
-  return f((lo + hi) / 2);
+  return envelopeMinScalar(profile, ta, tb, p0.x, p0.y, p0.z, dx, dy, dz, cx, cy);
 }
 
 /** Sweep one straight segment (p0 -> p1, tool tip Z in p.z) across
@@ -609,8 +645,8 @@ function sweepSegment(
 // the limit of 8 it refuses with sim_intervals_exceeded).
 
 import {
-  CHUNK_COLUMNS, MAX_INTERVALS, SimIntervalsExceededError,
-  allocateChunk, chunkIndex, chunkOfColumn, createSimGrid, promoteChunk,
+  CHUNK_COLS, CHUNK_COLUMNS, MAX_INTERVALS, SimIntervalsExceededError,
+  allocateChunk, chunkIndex, createSimGrid, promoteChunk,
 } from "./sim_grid.ts";
 import type { SimGrid, ChunkPlanes } from "./sim_grid.ts";
 import { isReentrant } from "../model/index.ts";
@@ -709,12 +745,21 @@ function recordIntervalWrite(
  * vertical segment (a plunge) it is the head's swept union over
  * the move's z-range: [zMin+headBottom, zMax+headTop] (§4.6
  * step 1, §3.5 — the cross-section swept along the segment). */
-function tslotBand(
+/** T-slot band [lo, hi] for a column, written into `out` (scalar
+ * form — v424sweep: the interval oracle's per-column call used to
+ * allocate the [lo, hi] array, the toolInterval [ta, tb] array,
+ * and the zAt closure — 3 objects per bbox column on the reentrant
+ * path). Returns false when the column is outside the head. The
+ * arithmetic is unchanged from tslotBand — the single
+ * implementation, with the interval written into the caller-owned
+ * `iv` scratch instead of a fresh array. */
+function tslotBandInto(
   profile: ToolProfile,
-  p0: { x: number; y: number; z: number },
+  p0x: number, p0y: number, p0z: number,
   dx: number, dy: number, dz: number, dd: number,
   cx: number, cy: number,
-): [number, number] | null {
+  iv: [number, number], out: [number, number],
+): boolean {
   const headR = profile.headRadiusMm!;
   const hb = profile.headBottomMm!;
   const ht = profile.headTopMm!;
@@ -724,8 +769,8 @@ function tslotBand(
   // one — and the two sides agree on it exactly.
   const headR32 = Math.fround(headR);
   const headRsq = headR32 * headR32;
-  const ux = cx - p0.x;
-  const uy = cy - p0.y;
+  const ux = cx - p0x;
+  const uy = cy - p0y;
   if (dd < 1e-18) {
     // Vertical (or stationary) move: one disc at the XY. The
     // band is the head's SWEPT union over the move (§4.6 step 1):
@@ -734,18 +779,18 @@ function tslotBand(
     // used the lowest tip for both ends — [zMin+hb, zMin+ht] —
     // so a plunge under-cut by the plunge depth: the head's path
     // above the final tip was never removed.)
-    const zMin = Math.min(p0.z, p0.z + dz);
-    const zMax = Math.max(p0.z, p0.z + dz);
+    const zMin = Math.min(p0z, p0z + dz);
+    const zMax = Math.max(p0z, p0z + dz);
     const d2 = ux * ux + uy * uy;
-    if (d2 > headRsq + DS_EPS_Q) return null;
-    return [zMin + hb, zMax + ht];
+    if (d2 > headRsq + DS_EPS_Q) return false;
+    out[0] = zMin + hb; out[1] = zMax + ht;
+    return true;
   }
-  const headIv = toolInterval(ux, uy, dx, dy, dd, headRsq);
-  if (!headIv) return null;
-  const zAt = (t: number) => p0.z + dz * t;
-  const zLoHead = Math.min(zAt(headIv[0]), zAt(headIv[1]));
-  const zHiHead = Math.max(zAt(headIv[0]), zAt(headIv[1]));
-  return [zLoHead + hb, zHiHead + ht];
+  if (!toolIntervalInto(ux, uy, dx, dy, dd, headRsq, iv)) return false;
+  const zLoHead = Math.min(p0z + dz * iv[0], p0z + dz * iv[1]);
+  const zHiHead = Math.max(p0z + dz * iv[0], p0z + dz * iv[1]);
+  out[0] = zLoHead + hb; out[1] = zHiHead + ht;
+  return true;
 }
 
 /** Apply a top-side non-reentrant cut (height c) to one column's
@@ -957,13 +1002,17 @@ function sweepSegmentIntervals(
   j0 = Math.max(0, j0); j1 = Math.min(ny - 1, j1);
   // DS-split geometry (V4.12) — as in sweepSegment: the bbox
   // above stays on the original f64, z stays f64, and the sweep
-  // runs on hi+lo. cutHeightForColumn splits the radius itself
-  // (it reads it from the profile); tslotBand takes the f32 head
-  // radius (see its note).
-  const [p0xHi, p0xLo] = splitF32(p0.x);
-  const [p0yHi, p0yLo] = splitF32(p0.y);
-  const [p1xHi, p1xLo] = splitF32(p1.x);
-  const [p1yHi, p1yLo] = splitF32(p1.y);
+  // runs on hi+lo. Scalar form (v424sweep): splitF32 IS
+  // Math.fround twice, so the splits are written inline — the old
+  // form allocated 8 [hi, lo] arrays per segment plus the p0s/p1s
+  // point objects. The radius is split once here and the squared
+  // radius passed to cutHeightForColumn (it used to split it again
+  // on every column); tslotBand takes the f32 head radius (see its
+  // note).
+  const p0xHi = Math.fround(p0.x); const p0xLo = Math.fround(p0.x - p0xHi);
+  const p0yHi = Math.fround(p0.y); const p0yLo = Math.fround(p0.y - p0yHi);
+  const p1xHi = Math.fround(p1.x); const p1xLo = Math.fround(p1.x - p1xHi);
+  const p1yHi = Math.fround(p1.y); const p1yLo = Math.fround(p1.y - p1yHi);
   const p0sx = p0xHi + p0xLo;
   const p0sy = p0yHi + p0yLo;
   const p1sx = p1xHi + p1xLo;
@@ -971,21 +1020,33 @@ function sweepSegmentIntervals(
   const dxs = p1sx - p0sx;
   const dys = p1sy - p0sy;
   const dds = dxs * dxs + dys * dys;
-  const [rHi, rLo] = splitF32(R);
+  const rHi = Math.fround(R); const rLo = Math.fround(R - rHi);
   const rSq = (rHi + rLo) * (rHi + rLo);
-  const [x0Hi, x0Lo] = splitF32(x0);
-  const [y0Hi, y0Lo] = splitF32(y0);
-  const [pitchHi, pitchLo] = splitF32(pitch);
+  const x0Hi = Math.fround(x0); const x0Lo = Math.fround(x0 - x0Hi);
+  const y0Hi = Math.fround(y0); const y0Lo = Math.fround(y0 - y0Hi);
+  const pitchHi = Math.fround(pitch); const pitchLo = Math.fround(pitch - pitchHi);
   const pitchS = pitchHi + pitchLo;
   const x0S = x0Hi + x0Lo;
   const y0S = y0Hi + y0Lo;
-  const p0s = { x: p0sx, y: p0sy, z: p0.z };
-  const p1s = { x: p1sx, y: p1sy, z: p1.z };
+  // Caller-owned scratch for the per-column tool interval and the
+  // T-slot band (one pair per segment, not per column — the old
+  // form allocated both fresh on every column).
+  const iv: [number, number] = [0, 0];
+  const band: [number, number] = [0, 0];
+  // The bottom side's flipped Z, per segment (the old form built
+  // the fp0/fp1 point objects on every column — they do not depend
+  // on the column at all).
+  const fp0z = grid.topMm - p0.z;
+  const fp1z = grid.topMm - p1.z;
   // The tier this segment needs in any chunk it touches.
   const needTier = Math.max(reentrant ? 2 : 0, side === "bottom" ? 1 : 0);
   let changed = 0;
   const applyColumn = (i: number, j: number, cx: number, cy: number): void => {
-    const { cx: ccx, cy: ccy, localCol } = chunkOfColumn(grid, i, j);
+    // chunkOfColumn's arithmetic inline (v424sweep — the call
+    // allocated a {cx, cy, localCol} object on every column).
+    const ccx = (i / CHUNK_COLS) | 0;
+    const ccy = (j / CHUNK_COLS) | 0;
+    const localCol = (j - ccy * CHUNK_COLS) * CHUNK_COLS + (i - ccx * CHUNK_COLS);
     const chunkIdx = chunkIndex(grid, ccx, ccy);
     let chunk = grid.chunks[chunkIdx];
     if (!chunk) {
@@ -995,8 +1056,7 @@ function sweepSegmentIntervals(
     }
     const gridCol = j * nx + i;
     if (reentrant) {
-      const band = tslotBand(profile, p0s, dxs, dys, dz, dds, cx, cy);
-      if (!band) return;
+      if (!tslotBandInto(profile, p0sx, p0sy, p0.z, dxs, dys, dz, dds, cx, cy, iv, band)) return;
       // The band edges are f32 in the GPU kernel (WGSL) — round
       // them here so the oracle sees the same edges the GPU
       // sees. Without this, the f64 edge sits a sub-f32 sliver
@@ -1025,7 +1085,7 @@ function sweepSegmentIntervals(
       return;
     }
     if (side === "top") {
-      const cut = cutHeightForColumn(profile, p0s, p1s, dxs, dys, dz, dds, cx, cy);
+      const cut = cutHeightForColumn(profile, p0sx, p0sy, p0.z, p1.z, dxs, dys, dz, dds, rSq, cx, cy, iv);
       if (cut === null) return;
       if (applyTopCut(chunk, localCol, cut, grid, gridCol, chunkIdx, rec)) changed++;
     } else {
@@ -1039,9 +1099,7 @@ function sweepSegmentIntervals(
       // generator must anchor bottom ops below the stock (a
       // separate setup after the part flip); the sim does not
       // paper over the transit.
-      const fp0 = { x: p0sx, y: p0sy, z: grid.topMm - p0.z };
-      const fp1 = { x: p1sx, y: p1sy, z: grid.topMm - p1.z };
-      const cut = cutHeightForColumn(profile, fp0, fp1, dxs, dys, -dz, dds, cx, cy);
+      const cut = cutHeightForColumn(profile, p0sx, p0sy, fp0z, fp1z, dxs, dys, -dz, dds, rSq, cx, cy, iv);
       if (cut === null) return;
       if (applyBottomCut(chunk, localCol, cut, grid, gridCol, chunkIdx, rec)) changed++;
     }
@@ -1078,25 +1136,28 @@ function sweepSegmentIntervals(
 /** The cut height for one column under one segment, or null when
  * the column is outside the tool. The heightfield sweep's math
  * (vertical disc / flat level fast path / general tool-interval +
- * envelope-min), factored out so the interval oracle shares it. */
+ * envelope-min), factored out so the interval oracle shares it.
+ * Scalar form (v424sweep): every input is a scalar, the squared
+ * DS-split radius is passed in (the caller splits it once per
+ * segment), and the tool interval is written into the caller-owned
+ * `iv` scratch — so the per-column call allocates NOTHING. The
+ * old form split the radius from the profile on every column (1
+ * array), allocated the tool interval (1 array), and closed over
+ * zAt/f in envelopeMin (1-2 closures) — 4 objects per bbox column
+ * on the general path. The arithmetic is unchanged. */
 function cutHeightForColumn(
   profile: ToolProfile,
-  p0: { x: number; y: number; z: number },
-  p1: { x: number; y: number; z: number },
-  dx: number, dy: number, dz: number, dd: number,
+  p0x: number, p0y: number, p0z: number, p1z: number,
+  dx: number, dy: number, dz: number, dd: number, rSq: number,
   cx: number, cy: number,
+  iv: [number, number],
 ): number | null {
-  const R = profile.radiusMm;
-  // DS-split radius (V4.12): the callers pass split p0/p1/dx/dy/dd
-  // and split centres; the radius is split here from the profile.
-  const [rHi, rLo] = splitF32(R);
-  const rSq = (rHi + rLo) * (rHi + rLo);
-  const ux = cx - p0.x;
-  const uy = cy - p0.y;
+  const ux = cx - p0x;
+  const uy = cy - p0y;
   if (dd < 1e-18) {
     const d2 = ux * ux + uy * uy;
     if (d2 > rSq + DS_EPS_Q) return null;
-    const zMin = Math.min(p0.z, p1.z);
+    const zMin = Math.min(p0z, p1z);
     return profile.kind === "flat" ? zMin : zMin + profile.heightAt(Math.sqrt(d2));
   }
   if (profile.kind === "flat" && dz === 0) {
@@ -1106,11 +1167,10 @@ function cutHeightForColumn(
     const qx = ux - dx * t;
     const qy = uy - dy * t;
     if (qx * qx + qy * qy > rSq + DS_EPS_Q) return null;
-    return p0.z;
+    return p0z;
   }
-  const iv = toolInterval(ux, uy, dx, dy, dd, rSq);
-  if (!iv) return null;
-  return envelopeMin(profile, iv[0], iv[1], p0, dx, dy, dz, cx, cy);
+  if (!toolIntervalInto(ux, uy, dx, dy, dd, rSq, iv)) return null;
+  return envelopeMinScalar(profile, iv[0], iv[1], p0x, p0y, p0z, dx, dy, dz, cx, cy);
 }
 
 /** Build an interval grid for a prepared sim (all chunks
