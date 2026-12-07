@@ -1414,7 +1414,25 @@ export function estFacing(
       const miter = 2 * Math.tan(theta / 2);
       contourLen -= toolR * miter - (miter - theta) * r;
     }
-    contourLen = pinched ? 0 : Math.max(0, contourLen);
+    // Sharp-side vanish (V4.24 facing-vanish): when the tool
+    // diameter reaches the outline's shortest side, the inset
+    // has zero area — offsetLoop returns null — but perim −
+    // d·sharp stays positive (P07 20×12 at d=6.35 prices 13.2 mm
+    // the generator never emits). The θ≥π pinch above is the
+    // arc-side test; this is the sharp-side test. The shortest
+    // side is the classifier's min_width_mm (min bbox side on
+    // facing/profile ests), falling back to the bbox min side
+    // when the field is absent. At 2d == min_width the inset is
+    // a degenerate line (zero area), so the test is >=. The bound
+    // is geometric, not sharp-specific (inradius <= min bbox
+    // side / 2, so no outline survives 2d >= min side), but the
+    // test lives here, on the sharp sum — the 2π fallback shares
+    // the hole pre-existing (out of scope).
+    const minSide =
+      e.min_width_mm ??
+      (bbox ? Math.min(bbox[2] - bbox[0], bbox[3] - bbox[1]) : undefined);
+    const vanished = minSide !== undefined && 2 * toolR >= minSide;
+    contourLen = pinched || vanished ? 0 : Math.max(0, contourLen);
   }
   const hasContour = contourLen > 0 ? 1 : 0;
   // Raster length: nLines actual lines of mean run length
