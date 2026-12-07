@@ -812,6 +812,70 @@ describe("validateStockJob (real jobs, CPU oracle)", () => {
     console.log(`eight_parts validation: ${v!.verdict} — ` + v!.parts.map((p) => `${p.part}: ${p.verdict} ${p.error ?? ""}`).join(", "));
   }, 900_000);
 
+// Home-config fixture (preferences/machine/tools/clamps) pinned
+// inline — the tests must not read the user's home dir. Shared by
+// the two fresh-plan eight_parts tests below (stock-triage M1,
+// kerf/voids M1); the values are the home config.
+const HOME_PREFS = {
+  clamp_margin_mm: 20, inventory_mode: "advisory", material: null,
+  min_tool_mm: 3.0, only: null,
+  orientation_penalties: {
+    flip: 25.0, hole_not_from_top: 0.5, no_plan: 60.0,
+    pocket_not_from_top: 5.0, post_cnc_3d: 30.0,
+    post_decision_needed: 5.0, post_drill_press: 3.0,
+    post_hand_router: 3.0, post_router_table: 2.0,
+  },
+  orientation_tie_minutes: 0.5, pin_clearance_mm: 3,
+  pin_diameter_mm: 6, tol_mm: 0.01,
+  toolplan: {
+    feed_mm_s: null, finish_allowance_mm: 0.5, finish_corners: true,
+    max_corner_radius_mm: null, max_plans: 3, plunge_mm_s: null,
+    spindle_rpm: 20000,
+    standard_endmills_in: [0.5, 0.375, 0.25, 0.1875, 0.125, 0.0625],
+    standard_endmills_mm: [1.0, 0.8, 0.5],
+    stepdown_mm: 3.0, stepover_pct: 40,
+    tabs: { count: 4, enabled: true, length_mm: 5.0, thickness_mm: 1.0 },
+    tool_change_seconds: 120,
+  },
+  two_sided: false, units: "mm",
+  vcarve: {
+    gadget_mode: "full", material_thickness_from_step: true,
+    post_processor: "CHANGE_ME — e.g. GRBL (mm) / Mach3 / ShopBot",
+    z_zero: "top",
+  },
+  web_min_mm: 5,
+};
+const HOME_MACHINE = {
+  bed: { depth_mm: 1222.4, width_mm: 1222.4 }, controller: "masso",
+  default_material: null, id: "onefinity-elite-foreman",
+  name: "Onefinity Elite (Masso) Foreman",
+  t_track: {
+    placeholder: false, slot_width_mm: 8.0,
+    slots: [
+      { at_y_mm: 6.0, axis: "x", from_x_mm: 0.0, placeholder: false, to_x_mm: 1222.4 },
+      { at_y_mm: 84.0, axis: "x", from_x_mm: 0.0, placeholder: false, to_x_mm: 1222.4 },
+      { at_x_mm: 144.0, axis: "y", from_y_mm: 0.0, placeholder: false, to_y_mm: 1222.4 },
+    ],
+  },
+  version: 1,
+};
+const HOME_TOOLS = {
+  tools: [
+    { dia_mm: 6.35, feeds: { feed_mm_s: 30.0, plunge_mm_s: 10.0, spindle_rpm: 20000 }, id: "EM6.35", kind: "endmill", native_label: "1/4in", notes: "1/4 in endmill." },
+    { dia_mm: 3.175, id: "EM3.17", kind: "endmill", native_label: "1/8in", notes: "1/8 in endmill." },
+    { dia_mm: 9.525, id: "EM9.53", kind: "endmill", native_label: "3/8in", notes: "3/8 in endmill." },
+    { dia_mm: 0.5, id: "EM0.50", kind: "endmill", native_label: "0.50 mm", notes: "0.50 mm metric fine endmill." },
+    { dia_mm: 2.25, id: "D2.25", kind: "drill", native_label: "2.25 mm", notes: "2.25 mm drill — the real container's magnet holes." },
+  ],
+  version: 1,
+};
+const HOME_CLAMPS = {
+  clamps: [
+    { count: 4, footprint_mm: [20, 12], id: "test-tt-clamp", keep_out_mm: 5, method: "t_track_clamp", notes: "SCRATCH TEST FIXTURE ONLY — not a real clamp measurement.", t_track: true, type: "top_down" },
+  ],
+  version: 1,
+};
+
   test("eight_parts fresh (stock-triage M1): neighbour profile entries gouge P02/P06/P07 — pocket-corner kerf/voids pinned", () => {
     // V4.14 follow-up (stock-triage): the fresh-job triage of the
     // P03/P07/P08 stock_extra filing, measured 2026-12-07 on the
@@ -844,65 +908,6 @@ describe("validateStockJob (real jobs, CPU oracle)", () => {
     // the user's home dir. The plan + toolpaths run through the
     // CLI (the production path); the sim + validation run
     // in-process via runCpuSim, as the other e2e tests do.
-    const HOME_PREFS = {
-      clamp_margin_mm: 20, inventory_mode: "advisory", material: null,
-      min_tool_mm: 3.0, only: null,
-      orientation_penalties: {
-        flip: 25.0, hole_not_from_top: 0.5, no_plan: 60.0,
-        pocket_not_from_top: 5.0, post_cnc_3d: 30.0,
-        post_decision_needed: 5.0, post_drill_press: 3.0,
-        post_hand_router: 3.0, post_router_table: 2.0,
-      },
-      orientation_tie_minutes: 0.5, pin_clearance_mm: 3,
-      pin_diameter_mm: 6, tol_mm: 0.01,
-      toolplan: {
-        feed_mm_s: null, finish_allowance_mm: 0.5, finish_corners: true,
-        max_corner_radius_mm: null, max_plans: 3, plunge_mm_s: null,
-        spindle_rpm: 20000,
-        standard_endmills_in: [0.5, 0.375, 0.25, 0.1875, 0.125, 0.0625],
-        standard_endmills_mm: [1.0, 0.8, 0.5],
-        stepdown_mm: 3.0, stepover_pct: 40,
-        tabs: { count: 4, enabled: true, length_mm: 5.0, thickness_mm: 1.0 },
-        tool_change_seconds: 120,
-      },
-      two_sided: false, units: "mm",
-      vcarve: {
-        gadget_mode: "full", material_thickness_from_step: true,
-        post_processor: "CHANGE_ME — e.g. GRBL (mm) / Mach3 / ShopBot",
-        z_zero: "top",
-      },
-      web_min_mm: 5,
-    };
-    const HOME_MACHINE = {
-      bed: { depth_mm: 1222.4, width_mm: 1222.4 }, controller: "masso",
-      default_material: null, id: "onefinity-elite-foreman",
-      name: "Onefinity Elite (Masso) Foreman",
-      t_track: {
-        placeholder: false, slot_width_mm: 8.0,
-        slots: [
-          { at_y_mm: 6.0, axis: "x", from_x_mm: 0.0, placeholder: false, to_x_mm: 1222.4 },
-          { at_y_mm: 84.0, axis: "x", from_x_mm: 0.0, placeholder: false, to_x_mm: 1222.4 },
-          { at_x_mm: 144.0, axis: "y", from_y_mm: 0.0, placeholder: false, to_y_mm: 1222.4 },
-        ],
-      },
-      version: 1,
-    };
-    const HOME_TOOLS = {
-      tools: [
-        { dia_mm: 6.35, feeds: { feed_mm_s: 30.0, plunge_mm_s: 10.0, spindle_rpm: 20000 }, id: "EM6.35", kind: "endmill", native_label: "1/4in", notes: "1/4 in endmill." },
-        { dia_mm: 3.175, id: "EM3.17", kind: "endmill", native_label: "1/8in", notes: "1/8 in endmill." },
-        { dia_mm: 9.525, id: "EM9.53", kind: "endmill", native_label: "3/8in", notes: "3/8 in endmill." },
-        { dia_mm: 0.5, id: "EM0.50", kind: "endmill", native_label: "0.50 mm", notes: "0.50 mm metric fine endmill." },
-        { dia_mm: 2.25, id: "D2.25", kind: "drill", native_label: "2.25 mm", notes: "2.25 mm drill — the real container's magnet holes." },
-      ],
-      version: 1,
-    };
-    const HOME_CLAMPS = {
-      clamps: [
-        { count: 4, footprint_mm: [20, 12], id: "test-tt-clamp", keep_out_mm: 5, method: "t_track_clamp", notes: "SCRATCH TEST FIXTURE ONLY — not a real clamp measurement.", t_track: true, type: "top_down" },
-      ],
-      version: 1,
-    };
     const home = mkdtempSync(join(tmpdir(), "v424stock-triage-home-"));
     const work = mkdtempSync(join(tmpdir(), "v424stock-triage-work-"));
     writeFileSync(join(home, "preferences.json"), JSON.stringify(HOME_PREFS));
@@ -936,6 +941,64 @@ describe("validateStockJob (real jobs, CPU oracle)", () => {
     expect(byPart.get("P01_P01")!.verdict).toBe("pass");
     expect(byPart.get("P05_P05")!.verdict).toBe("pass");
     console.log(`eight_parts fresh (stock-triage): ` + v!.parts.map((p) => `${p.part}: ${p.verdict} ${p.error ?? ""} oopsie ${p.oopsie_volume_mm3.toFixed(1)} extra ${p.extra_volume_mm3.toFixed(1)} kerf/void ${p.extra_kerf_void_mm3.toFixed(1)}`).join(", "));
+  }, 900_000);
+
+  test("eight_parts fresh (kerf/voids M1): P02/P04/P06 kerf/voids + P04 not-released — RED, pins the remaining residuals", () => {
+    // V4.14 follow-up (c): the residuals that remain on the merged
+    // tree (c8a4db1) after the facing wedge (above-top 0 on every
+    // part) and the stock-triage lead-in cap (oopsies P02/P06/P07
+    // all 0) — measured fresh 2026-12-07 with `sim --verify` on a
+    // fresh home-config job (Plan A 1460.1 s), pitch 0.1 mm,
+    // 15116 probes, 0 failed, 0 gouge columns:
+    //   P02 kerf/voids 26.325 mm³ (max 5.00), cluster (153.336, 37.064)
+    //   P04 kerf/voids 24.863 mm³ (max 15.00), cluster (295.164, 47.064)
+    //       + not released, attachment 44.8 mm² at (294.57, 46.48)
+    //   P06 kerf/voids 12.16 mm³ (max 8.00), cluster (453.75, 32.546)
+    // The P03/P08 pocket wedges (26.52 mm³ each) are already pinned
+    // as known residuals by the stock-triage test above; this test
+    // pins the three UNPINNED residuals. RED on the base: each
+    // assertion below fails with the measured value. M2 triages the
+    // mechanism per part (sharp 90° concave corner vs the round
+    // EM6.35 disc — pocket corners P02, slot-end corners P06, the
+    // profile reflex corner P04) and either fixes it or converts
+    // these assertions to exact-value known-residual pins.
+    // Same fresh-plan path as the stock-triage test (checked-in
+    // bench fixture is stale Nov-27, no facing layers): the home
+    // config is the shared module-scope fixture above; the plan +
+    // toolpaths run through the CLI, the sim + validation run
+    // in-process via runCpuSim.
+    const home = mkdtempSync(join(tmpdir(), "v424kerfvoids-home-"));
+    const work = mkdtempSync(join(tmpdir(), "v424kerfvoids-work-"));
+    writeFileSync(join(home, "preferences.json"), JSON.stringify(HOME_PREFS));
+    writeFileSync(join(home, "machine.json"), JSON.stringify(HOME_MACHINE));
+    writeFileSync(join(home, "tools.json"), JSON.stringify(HOME_TOOLS));
+    writeFileSync(join(home, "clamps.json"), JSON.stringify(HOME_CLAMPS));
+    const env = { ...process.env, MLDXF_HOME: home };
+    const repo = join(import.meta.dir, "..", "..");
+    const jobDir = join(work, "eight_parts_fresh");
+    const runBun = (args: string[]) => {
+      const res = Bun.spawnSync(["bun", "camwise.ts", ...args], { cwd: repo, env, stdout: "pipe", stderr: "pipe" });
+      return { code: res.exitCode ?? 1, out: res.stdout.toString(), err: res.stderr.toString() };
+    };
+    const plan = runBun(["plan", "test/eight_parts.step", "-o", jobDir, "--auto", "--config", join(home, "preferences.json")]);
+    expect(plan.code).toBe(0);
+    const tp = runBun(["toolpaths", jobDir]);
+    expect(tp.code).toBe(0);
+    const { jobDir: jd, prep, grid, loaded } = runCpuSim(jobDir);
+    const v = validateStockJob(jd, prep, grid, loaded);
+    expect(v).not.toBeNull();
+    const byPart = new Map(v!.parts.map((p) => [p.part, p]));
+    // Largest remaining residual first: P02 kerf/voids 26.325.
+    expect(byPart.get("P02_P02")!.extra_kerf_void_mm3).toBeCloseTo(0, 6);
+    // P04: not released (attachment 44.8 mm²) + kerf/voids 24.863.
+    expect(byPart.get("P04_P04")!.released).toBe(true);
+    expect(byPart.get("P04_P04")!.extra_kerf_void_mm3).toBeCloseTo(0, 6);
+    // P06: kerf/voids 12.16.
+    expect(byPart.get("P06_P06")!.extra_kerf_void_mm3).toBeCloseTo(0, 6);
+    // P07 passes clean on the fresh job (oopsie fixed by the
+    // stock-triage cap, kerf was already 0).
+    expect(byPart.get("P07_P07")!.verdict).toBe("pass");
+    console.log(`eight_parts fresh (kerf/voids): ` + v!.parts.map((p) => `${p.part}: ${p.verdict} ${p.error ?? ""} oopsie ${p.oopsie_volume_mm3.toFixed(1)} extra ${p.extra_volume_mm3.toFixed(1)} kerf/void ${p.extra_kerf_void_mm3.toFixed(1)} released ${p.released}`).join(", "));
   }, 900_000);
 
   test("container, skinned by fault injection: FAIL stock_not_released", () => {
