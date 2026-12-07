@@ -239,6 +239,31 @@ describe("delta log + seek (v2)", () => {
     }
   }, 60000);
 
+  // V4.20 seek gap — checkpoint grid snapshots (§6.5): a full
+  // jump on the base tree applies the whole log (4 slices here,
+  // 469 on Kookabus ≈ 0.7–2.3 s under load, over the 0.5 s bar).
+  // The build captures a grid snapshot at the final slice (and
+  // every 50 slices), so a full jump restores the snapshot and
+  // applies nothing — and a jump back to 0 restores the empty
+  // grid instead of reverting every slice. RED on base (applied 4,
+  // reverted 4); GREEN on the branch (applied 0, reverted 0).
+  // The grid must still be bit-identical to a fresh sim.
+  test("a full jump restores the nearest snapshot instead of applying the log", () => {
+    const prep = prepareSim(longJob());
+    const total = prep.flat.moves.length;
+    const { data } = buildSeekData(prep, { checkpointCutSeconds: 30 });
+    const grid = seekGridFor(prep, data);
+    const state = createSeekState();
+    const rep = seekTo(data, prep, grid, state, total);
+    expect(state.move).toBe(total);
+    expect(rep.appliedSlices).toBe(0);
+    expect(gridsEqual(grid, freshTo(prep, total))).toBe(true);
+    // Back to the start restores the empty grid: nothing reverts.
+    const back = seekTo(data, prep, grid, state, 0);
+    expect(back.revertedSlices).toBe(0);
+    expect(gridsEqual(grid, freshTo(prep, 0))).toBe(true);
+  }, 60000);
+
   test("seek clamps out-of-range targets", () => {
     const prep = prepareSim(longJob());
     const total = prep.flat.moves.length;
