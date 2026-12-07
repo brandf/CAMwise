@@ -304,6 +304,52 @@ describe("facing estimator sharp-rect vanish (V4.24 facing-vanish)", () => {
   });
 });
 
+// V4.14 follow-up (a): P02 estimator over-price — the estimator prices the
+// facing round joins unconditionally (+22.674 mm per level at d=3.175), but
+// the generator's gouge guard refuses both of kookabus P02's notch corners
+// (the join arc, radius d centred at the vertex, would come within d−0.05
+// of the opposite notch wall 4 mm away), so the generator emits NO join arc
+// on kookabus at all — the plan over-prices a contour the generator never
+// cuts (battery_v424facing_wedge §3–§4: +45.4 s on the home-config kookabus
+// plan, motion byte-identical). The fix is per-junction clearance
+// (contour_round_joins): the estimator charges a round join only where the
+// generator will actually emit one. This test pins the gap at the estFacing
+// level: the as-classified P02 facing est (contour_round 7.142 — two 90°
+// notch joins, 2×3.5708) must price the contour at 470.184 mm/level — the
+// no-round price 13803.7, the E1 pin above — not the 492.858 mm/level the
+// scalar round term prices. RED on the base tree, which prices the scalar
+// unconditionally (13826.4). M2 adds the contour_round_joins list to the
+// fixture (both joins refused at d=3.175) and the pin holds without moving.
+describe("facing estimator P02 over-price (V4.14 follow-up (a))", () => {
+  const st = toolplanSettings(CFG);
+  st._part_z_top = {};
+
+  test("kookabus P02, EM6.35: the two shadowed notch joins price 0", () => {
+    // Depth 88.1 in 30 levels, EM6.35 — the E1 P02 fixture plus the
+    // as-classified contour_round. The r=4 arcs survive (3.175 < 4),
+    // so the true contour is perim − 2π·toolR = 470.184 mm/level and
+    // the price is the E1 pin 13803.7; the scalar round term adds
+    // 30 × 22.674 / 30 = 22.7 s of contour the generator never cuts.
+    const L = facingLayer("P02_P02__FACING", "P02_P02", 88.1, {
+      area_mm2: 14580.925,
+      perimeter_mm: 490.133,
+      min_width_mm: 105.5,
+      depth_mm: 88.1,
+      bbox_mm: [183.05, 26.35, 322.05, 131.85],
+      loop_count: 1,
+      contour_sharp: 0,
+      contour_round: 7.142,
+      contour_arcs: [
+        [1.571, 4],
+        [1.571, 4],
+        [1.571, 4],
+        [1.571, 4],
+      ],
+    });
+    expect(estPocket(L, makeEndmill(6.35, st), st)).toBeCloseTo(13803.7, 0);
+  });
+});
+
 // V4.16 facing-edgeYs (F12 follow-up (b) / E1 follow-up (a)): the
 // facing estimator does not mirror facingRaster's edgeYs inset lines
 // (ey ± toolR for horizontal edges), so outlines with intermediate
