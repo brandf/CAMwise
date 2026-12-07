@@ -8,10 +8,13 @@
 //                   (region-scoped), wall, wave dispatches, bails.
 //   kookabus-cpu  — Kookabus CPU log build, peak RSS sampled per slice:
 //                   (a) the in-memory buildSeekData (packed log,
-//                   measured 1,696 MB / 111,159,665 entries — the
-//                   Slice 6 "443 MB / 27.7M" figure was a
-//                   fresh-recorder-per-slice count, not the
-//                   per-slice sum the log holds). The in-memory
+//                   measured 1,121.3 MB / 73,483,092 entries — the
+//                   111,159,665 / 1,696 MB figure counted 37.7M CPU
+//                   phantom entries (level re-passes recording
+//                   old==new), and the Slice 6 "443 MB / 27.7M"
+//                   figure was a fresh-recorder-per-slice count,
+//                   not the per-slice sum the log holds). The
+//                   in-memory
 //                   peak is the log itself + grid + marks; the old
 //                   object build OOMed at ~6 GB.
 //   kookabus-cpu-stream — the streaming buildSeekDataToFile

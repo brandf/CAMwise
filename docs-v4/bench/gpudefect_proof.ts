@@ -4,7 +4,9 @@
 //
 //  1. CPU reference log (in-memory, buildSeekData) — the
 //     per-slice entry sets + the entry total (post-phantom-fix:
-//     ~73.4M, not the brief's 111,159,665).
+//     73,483,092 entries, not the brief's 111,159,665 — the
+//     brief's figure counted 37.7M CPU phantom entries;
+//     re-measured Dec 7, 2026, fresh Kookabus CPU build).
 //  2. GPU run, streaming each slice's entries into
 //     docs-v4/bench/runs/staging_proof_kookabus/sim/delta.bin
 //     (StreamingDeltaWriter — the GPU-built log, rebuilt with
