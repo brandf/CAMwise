@@ -69,9 +69,9 @@
 
 import { prepareSim, simulateRange, createGrid, choosePitch } from "./sim.ts";
 import { throwIfCancelled } from "../model/index.ts";
-import type { PreparedSim, StockSpec, PitchChoice } from "./sim.ts";
+import type { PreparedSim, StockSpec, PitchChoice, GeomBounds } from "./sim.ts";
 import { flattenToolpaths } from "./moves.ts";
-import type { ToolpathsIn } from "./moves.ts";
+import type { ToolpathsIn, FlatToolpaths } from "./moves.ts";
 import type { ParsedGcode } from "./gcode_parse.ts";
 
 /** The stock the toolpath sim recorded for this job
@@ -129,6 +129,9 @@ function pitchFor(stock: StockSpec, pitchMm: number | null, smallestToolDiaMm: n
 
 export type RoundTripResult = {
   verified: boolean;
+  /** The stock both sims ran against (recorded `sim.stock`, or
+   * the fallback derivation — auditable, never just a boolean). */
+  stock: StockSpec;
   /** Dexel columns compared. */
   columns: number;
   /** Columns differing by more than the tolerance, before the band test. */
@@ -239,6 +242,73 @@ function compareGrids(
   };
 }
 
+const TAU = 2 * Math.PI;
+
+/** XY bounds of the cuts the toolpath actually makes, for the
+ * round-trip fallback (a job with no `sim` section yet):
+ * the below-stock-top portion of every feed/arc move, in job
+ * coordinates. Rapids never cut and moves entirely above the
+ * stock top never cut, so neither contributes. A linear move
+ * descending from above the stock contributes its top-plane
+ * crossing point, not its start (the air above the stock must
+ * not drag the bounds); an arc contributes its swept extent —
+ * the endpoints of its below-top portion plus the cardinal
+ * extremes inside that sweep — so a 180° arc's bulge (a full
+ * radius past its chord) is inside the bounds, and a helical
+ * arc contributes only the part below the top plane. Null
+ * when nothing cuts (then the caller keeps prepareSim's
+ * derivation). Exported for the round-trip tests. */
+export function toolpathCutBounds(flat: FlatToolpaths, topMm: number): GeomBounds | null {
+  let xMin = Infinity, xMax = -Infinity, yMin = Infinity, yMax = -Infinity;
+  const include = (x: number, y: number): void => {
+    if (x < xMin) xMin = x;
+    if (x > xMax) xMax = x;
+    if (y < yMin) yMin = y;
+    if (y > yMax) yMax = y;
+  };
+  for (const m of flat.moves) {
+    if (m.t !== "feed" && m.t !== "arc") continue;
+    const startBelow = m.start.z < topMm;
+    const endBelow = m.end.z < topMm;
+    if (!startBelow && !endBelow) continue;
+    if (m.t === "arc" && m.center !== null && m.radius !== null && m.sweep !== null) {
+      // Swept angular range of the below-top portion: z varies
+      // linearly with the sweep fraction, so a straddling arc
+      // is split at the top-plane crossing.
+      const a0 = Math.atan2(m.start.y - m.center.y, m.start.x - m.center.x);
+      let aFrom = a0;
+      let aTo = a0 + m.sweep;
+      if (m.start.z !== m.end.z && startBelow !== endBelow) {
+        const tCross = (m.start.z - topMm) / (m.start.z - m.end.z);
+        const aCross = a0 + m.sweep * tCross;
+        if (startBelow) aTo = aCross; else aFrom = aCross;
+      }
+      const includeAngle = (a: number): void => {
+        include(m.center!.x + m.radius! * Math.cos(a), m.center!.y + m.radius! * Math.sin(a));
+      };
+      includeAngle(aFrom);
+      includeAngle(aTo);
+      const sweep = aTo - aFrom;
+      for (const c of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+        const d = sweep >= 0
+          ? (((c - aFrom) % TAU) + TAU) % TAU
+          : (((aFrom - c) % TAU) + TAU) % TAU;
+        if (d <= Math.abs(sweep) + 1e-9) includeAngle(c);
+      }
+    } else {
+      // Linear feed: the below-top portion of the segment.
+      if (endBelow) include(m.end.x, m.end.y);
+      if (startBelow) include(m.start.x, m.start.y);
+      if (m.start.z !== m.end.z && startBelow !== endBelow) {
+        const t = (m.start.z - topMm) / (m.start.z - m.end.z);
+        include(m.start.x + t * (m.end.x - m.start.x), m.start.y + t * (m.end.y - m.start.y));
+      }
+    }
+  }
+  if (!Number.isFinite(xMin)) return null;
+  return { x_min: xMin, x_max: xMax, y_min: yMin, y_max: yMax };
+}
+
 /** Re-simulate parsed G-code moves against the toolpath sim and
  * compare the two stocks. `job` is the job object (with
  * toolpaths + tool_plan); `parsed` is the parser's output for a
@@ -324,6 +394,7 @@ export function roundTripVerify(
   const cmp = compareGrids(gridA.heights, gridB.heights, gridA.nx, gridA.ny, tolerance);
   return {
     verified: cmp.maxCluster <= ROUND_TRIP_MAX_CLUSTER,
+    stock,
     columns: gridA.heights.length,
     rawMismatched: cmp.rawMismatched,
     mismatched: cmp.mismatched,
