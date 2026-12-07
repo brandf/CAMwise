@@ -181,6 +181,25 @@ export interface StockOverlay {
    * residual PLUS the other part's — 0.207 + 0.759 = 0.966). */
   kerfPartAt: Uint8Array;
   kerfMm: number;
+  /** Hole interiors: the through-cut windows — a profile mask
+   * that is a strict subset of another profile mask of the same
+   * part. The hole is intended empty (it is not solid and not
+   * kerf), so sim stock inside it is extra stock the validator
+   * must flag (the machined window's uncut web — F10 follow-up:
+   * the web sits in the hole, neither solid nor kerf, so no
+   * check flagged it). `holePartAt` is the owning part index +
+   * 1 (first wins where two holes overlap), 0 outside every
+   * hole — the extra loop counts a hole column only for its
+   * owning part, mirroring kerfPartAt. `holeSkippedAt` marks
+   * the columns of a hole layer with a skipped loop (recorded
+   * in toolpaths.skipped): their extra is expected-extra, not
+   * FAIL, per design calibration (2) — the deviation is
+   * recorded, not silent. The flood fill does NOT use these
+   * masks: a web inside a hole joins part to part, not part to
+   * sheet, so hole columns are never traversable sheet. */
+  holeAt: Uint8Array;
+  holePartAt: Uint8Array;
+  holeSkippedAt: Uint8Array;
   /** Boundary excuse: 1 = within one column of a solid
    * boundary (a footprint edge or any void edge). Dexel
    * quantization makes the rasterized solid and the sim's swept
@@ -1148,6 +1167,25 @@ export function buildStockOverlay(
       if (pm.mask[c] && partAt[c] === pm.part + 1) partAt[c] = 0;
     }
   }
+  // Hole interiors (see the holeAt field doc): every masked
+  // column of a hole layer was solid before the removal above
+  // (the hole mask is a strict subset of an outer profile mask
+  // of the same part), so the hole interior is intended empty.
+  // A hole layer with a skipped loop marks its columns skipped
+  // (expected-extra, not FAIL — design calibration (2)).
+  const holeAt = new Uint8Array(nx * ny);
+  const holePartAt = new Uint8Array(nx * ny);
+  const holeSkippedAt = new Uint8Array(nx * ny);
+  for (const pm of profileMasks) {
+    if (!holeLayers.has(pm.layer)) continue;
+    const skipped = (skippedByLayer.get(pm.layer)?.size ?? 0) > 0;
+    for (let c = 0; c < pm.mask.length; c++) {
+      if (!pm.mask[c]) continue;
+      holeAt[c] = 1;
+      if (!holePartAt[c]) holePartAt[c] = pm.part + 1;
+      if (skipped) holeSkippedAt[c] = 1;
+    }
+  }
   // The footprint boundary ring is excused (see the edgeAt
   // field doc): mark both sides of every partAt change
   // (including a boundary between two parts).
@@ -1363,7 +1401,7 @@ export function buildStockOverlay(
       }
     }
   }
-  return { nx, ny, pitchMm, x0, y0, topMm, partAt, edgeAt, parts, voids, kerfAt, kerfCoreAt, kerfPartAt, kerfMm, tabAt, zoneIdAt, tabs, topHeights };
+  return { nx, ny, pitchMm, x0, y0, topMm, partAt, edgeAt, parts, voids, kerfAt, kerfCoreAt, kerfPartAt, kerfMm, holeAt, holePartAt, holeSkippedAt, tabAt, zoneIdAt, tabs, topHeights };
 }
 
 // ---------------------------------------------------------------- classify
@@ -1698,7 +1736,11 @@ export function validateStock(
         // extra loop will look: sheet columns outside the kerf
         // carry a full-height extraLen the extra loop ignores,
         // so excusing them would burn the whole grid for nothing.
-        if ((oopsieLen[col] > 0 || extraLen[col] > 0) && (part || overlay.kerfAt[col]) && nearEdge(col)) {
+        // Hole columns are excused the same way (the disc's edge
+        // vs the column grid leaves the same fuzz at a hole's
+        // boundary) — without it every hole's rim would read as
+        // extra.
+        if ((oopsieLen[col] > 0 || extraLen[col] > 0) && (part || overlay.kerfAt[col] || overlay.holeAt[col]) && nearEdge(col)) {
           oopsieLen[col] = 0;
           oopsieRun[col] = 0;
           extraLen[col] = 0;
@@ -2016,17 +2058,27 @@ export function validateStock(
     const extraCols = new Uint8Array(n);
     for (let col = 0; col < n; col++) {
       const inFootprint = overlay.partAt[col] === p + 1;
-      if (!inFootprint && !overlay.kerfAt[col]) continue;
+      // A hole column counts for its owning part: the hole is
+      // intended empty, so sim stock inside it is extra (the
+      // window's uncut web — F10 follow-up). It is neither
+      // footprint nor kerf, so the kerf-only rules below (the
+      // full-height-outside-core skip, the band-edge excuse)
+      // must not apply to it: a full-height web in a hole is
+      // the defect, and the hole's boundary fuzz is already
+      // excused by the nearEdge rule in the per-column loop.
+      const inHole = !inFootprint && overlay.holePartAt[col] === p + 1;
+      if (!inFootprint && !overlay.kerfAt[col] && !inHole) continue;
       // A kerf column counts only for its owning part (see the
-      // kerfPartAt field doc).
-      if (!inFootprint && overlay.kerfPartAt[col] !== p + 1) continue;
+      // kerfPartAt field doc); a hole column likewise only for
+      // its owning part.
+      if (!inFootprint && !inHole && overlay.kerfPartAt[col] !== p + 1) continue;
       if (extraLen[col] <= 0) continue;
       // Kerf columns outside the footprint: a full-height
       // column counts only inside the CORE band (the band's
       // outer ring holds legitimate uncut sheet — see the
       // StockOverlay field docs). A partial column anywhere
       // in the band is a genuine partial cut.
-      if (!inFootprint && simTop[col] >= topMm - tol && !overlay.kerfCoreAt[col]) continue;
+      if (!inFootprint && !inHole && simTop[col] >= topMm - tol && !overlay.kerfCoreAt[col]) continue;
       // Band-edge excuse: a kerf column on the band's outer
       // boundary (a 4-neighbour that is neither footprint nor
       // kerf) is the disc's edge quantization, not a partial
@@ -2035,7 +2087,7 @@ export function validateStock(
       // at 1.1–2.7 mm, all on the band's edge). A real partial
       // cut extends inward past the edge, so its interior still
       // counts.
-      if (!inFootprint) {
+      if (!inFootprint && !inHole) {
         const i = col % nx, j = (col / nx) | 0;
         const onBandEdge =
           (i === 0 || (!overlay.partAt[col - 1] && !overlay.kerfAt[col - 1])) ||
@@ -2055,6 +2107,10 @@ export function validateStock(
           if (v.skipped && v.mask[col]) { skippedVol += extraLen[col] * colArea; break; }
         }
       }
+      // Extra inside a skipped hole is expected, not a failure
+      // — the same rule (design calibration (2)): the deviation
+      // is recorded in toolpaths.skipped, not silent.
+      if (inHole && overlay.holeSkippedAt[col]) skippedVol += extraLen[col] * colArea;
     }
     // The above-top extra is inside extraVol (it is sim length
     // outside the solid); subtract it so the remainder is the

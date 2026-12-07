@@ -139,6 +139,11 @@ function syntheticOverlay(opts: {
     partAt, edgeAt: new Uint8Array(nx * ny),
     parts: [{ name: "P01", heightMm: H, facing: opts.facing ?? false }],
     voids, kerfAt, kerfCoreAt, kerfPartAt, kerfMm: 2 * PITCH,
+    // No through-cut holes in these synthetic overlays — the
+    // window-hole tests below build theirs via buildStockOverlay.
+    holeAt: new Uint8Array(nx * ny),
+    holePartAt: new Uint8Array(nx * ny),
+    holeSkippedAt: new Uint8Array(nx * ny),
     tabAt, zoneIdAt, tabs,
     // V4.15: no finish surface in these synthetic overlays —
     // the flat height governs everywhere.
@@ -795,7 +800,13 @@ describe("buildStockOverlay window hole", () => {
 
   /** One part (1.0 mm tall), an outer profile [0.2,1.8]² with a
    * through-cut window [0.6,1.4]² (8×8 columns at pitch 0.1) —
-   * the machined window at synthetic scale. */
+   * the machined window at synthetic scale. The tool radius is
+   * 0.1 mm on purpose: the kerf band (0.2 mm diameter) must stay
+   * clear of the window (0.4 mm from the outer outline), as the
+   * real machined window sits far outside the kerf band — with
+   * the B24 test's 0.5 mm radius the band swallows the whole
+   * 2 mm part and the window reads as kerf, which the filed
+   * defect is not. */
   function windowJob(skippedWindow: boolean): { loaded: LoadedJobGeometry; entries: ToolpathEntryIn[] } {
     const loaded: LoadedJobGeometry = {
       job: {}, job_id: "synthetic", dxf: "synthetic.dxf",
@@ -843,7 +854,7 @@ describe("buildStockOverlay window hole", () => {
     // invisible: verdict pass, extra 0); GREEN after M2.
     const { loaded, entries } = windowJob(false);
     const heights = new Map([["P01", 1.0]]);
-    const toolRadiusById = new Map([["EM1", 0.5]]);
+    const toolRadiusById = new Map([["EM1", 0.1]]);
     const spec = { nx: 20, ny: 20, pitchMm: 0.1, x0: 0, y0: 0, topMm: 1.0 };
     const overlay = buildStockOverlay(loaded, heights, spec, entries, toolRadiusById);
     const grid = windowGrid(overlay, (i, j) => i >= 9 && i < 11 && j >= 6 && j < 14);
@@ -863,7 +874,7 @@ describe("buildStockOverlay window hole", () => {
     // stay PASS — the fix must not false-fire on a clean hole.
     const { loaded, entries } = windowJob(false);
     const heights = new Map([["P01", 1.0]]);
-    const toolRadiusById = new Map([["EM1", 0.5]]);
+    const toolRadiusById = new Map([["EM1", 0.1]]);
     const spec = { nx: 20, ny: 20, pitchMm: 0.1, x0: 0, y0: 0, topMm: 1.0 };
     const overlay = buildStockOverlay(loaded, heights, spec, entries, toolRadiusById);
     const grid = windowGrid(overlay, () => false);
@@ -885,7 +896,7 @@ describe("buildStockOverlay window hole", () => {
     // hole is invisible either way); GREEN after M2.
     const { loaded, entries } = windowJob(true);
     const heights = new Map([["P01", 1.0]]);
-    const toolRadiusById = new Map([["EM1", 0.5]]);
+    const toolRadiusById = new Map([["EM1", 0.1]]);
     const spec = { nx: 20, ny: 20, pitchMm: 0.1, x0: 0, y0: 0, topMm: 1.0 };
     const overlay = buildStockOverlay(loaded, heights, spec, entries, toolRadiusById);
     const grid = windowGrid(overlay, (i, j) => i >= 6 && i < 14 && j >= 6 && j < 14);
@@ -1193,8 +1204,23 @@ const HOME_CLAMPS = {
     expect(byPart.get("P03_P03")!.extra_kerf_void_mm3).toBeCloseTo(26.5, 0);
     expect(byPart.get("P08_P08")!.extra_kerf_void_mm3).toBeCloseTo(26.5, 0);
     expect(byPart.get("P07_P07")!.extra_kerf_void_mm3).toBeCloseTo(0, 6);
-    // P01/P05 already pass clean on the fresh job.
-    expect(byPart.get("P01_P01")!.verdict).toBe("pass");
+    // P05 passes clean on the fresh job. P01 no longer does —
+    // windowweb M2 re-pin: the hole rule flags the stock the
+    // ring-only through-cut leaves inside P01's r15 window —
+    // the separated slug core (disc r<8.65, full 10 mm height,
+    // ~94k columns) + the tab bridges (1.0 mm) — 2332.4 mm³
+    // after the boundary excuse (column dump probe_holes.log:
+    // raw 2468.32 mm³ over 142,309 uncut columns). The slug is
+    // cut free by the annular pass and held only by the tabs,
+    // so it must be knocked out for the hole to be empty — the
+    // validator reports what the sim says is in the hole, and a
+    // generator hole-clearing pass (or a separated-slug
+    // carve-out) is filed in the windowweb battery log §4, not
+    // built here. P01 stays released (attach 0.0); the failure
+    // is the hole extra alone.
+    expect(byPart.get("P01_P01")!.verdict).toBe("fail");
+    expect(byPart.get("P01_P01")!.error).toBe("stock_extra");
+    expect(byPart.get("P01_P01")!.extra_volume_mm3).toBeCloseTo(2332.4, 0);
     expect(byPart.get("P05_P05")!.verdict).toBe("pass");
     console.log(`eight_parts fresh (stock-triage): ` + v!.parts.map((p) => `${p.part}: ${p.verdict} ${p.error ?? ""} oopsie ${p.oopsie_volume_mm3.toFixed(1)} extra ${p.extra_volume_mm3.toFixed(1)} kerf/void ${p.extra_kerf_void_mm3.toFixed(1)}`).join(", "));
   }, 900_000);
@@ -1210,7 +1236,18 @@ const HOME_CLAMPS = {
     //   P02 kerf/voids 26.325 mm³ (max 5.00), cluster (153.336, 37.064)
     //   P04 kerf/voids 24.863 mm³ (max 15.00), cluster (295.164, 47.064)
     //       + not released, attachment 44.8 mm² at (294.57, 46.48)
-    //   P06 kerf/voids 12.16 mm³ (max 8.00), cluster (453.75, 32.546)
+    //   P06 kerf/voids 49.56 mm³ (max 8.00) — windowweb M2
+    //   re-pin (was 12.16): the hole rule now counts the slot
+    //   interior the kerf band never reached. Column dump
+    //   (probe_holes2.log): 36,057 uncut columns at full 8.0 mm
+    //   depth across the 40x8 slot (raw 151.11 mm³, 49.56 after
+    //   the 2-column boundary excuse) — two bands at the slot
+    //   ends + the corner wedges, NOT just the 4 corners (which
+    //   account for ~12 mm³). The remainder's shape is filed
+    //   in §4 of the windowweb battery log as a sim/generator
+    //   triage item, not a validator question: the sim leaves
+    //   full-height stock the ring toolpath should have swept,
+    //   and the validator's job is to report it.
     // TRIAGE (§2 of the battery log): ONE mechanism — a sharp 90°
     // concave corner vs the round EM6.35 disc (r 3.175). Every
     // contributing column has len == the feature depth (P02 5.0,
@@ -1268,7 +1305,13 @@ const HOME_CLAMPS = {
     // Sharp-concave-corner wedge — pinned known residuals (M2; M1
     // asserted 0 and was RED). Per-corner volumes: P02 ~6.6 mm³
     // (4 pocket corners × 5 deep), P04 24.9 (1 reflex corner ×
-    // 15 deep), P06 ~3.0 (4 slot-end corners × 8 deep).
+    // 15 deep), P06 49.6 — windowweb M2 re-pin (was ~3.0, 4
+    // slot-end corners × 8 deep): the hole rule counts the
+    // slot interior beyond the kerf band, 36,057 full-height
+    // columns across the 40x8 slot (raw 151.11 mm³, 49.56
+    // after the boundary excuse); the corner wedges are only
+    // ~12 mm³ of it, the rest is filed as a sim/generator
+    // triage item in the windowweb battery log §4.
     expect(byPart.get("P02_P02")!.error).toBe("stock_extra");
     expect(byPart.get("P02_P02")!.extra_kerf_void_mm3).toBeCloseTo(26.3, 0);
     // P04: not released (attachment 44.8 mm² — the wedge bridges
@@ -1277,9 +1320,9 @@ const HOME_CLAMPS = {
     expect(byPart.get("P04_P04")!.released).toBe(false);
     expect(byPart.get("P04_P04")!.attachment_area_mm2).toBeCloseTo(44.8, 0);
     expect(byPart.get("P04_P04")!.extra_kerf_void_mm3).toBeCloseTo(24.9, 0);
-    // P06: kerf/voids 12.2.
+    // P06: kerf/voids 49.6 (windowweb M2 re-pin from 12.2).
     expect(byPart.get("P06_P06")!.error).toBe("stock_extra");
-    expect(byPart.get("P06_P06")!.extra_kerf_void_mm3).toBeCloseTo(12.2, 0);
+    expect(byPart.get("P06_P06")!.extra_kerf_void_mm3).toBeCloseTo(49.6, 0);
     // P07 passes clean on the fresh job (oopsie fixed by the
     // stock-triage cap, kerf was already 0).
     expect(byPart.get("P07_P07")!.verdict).toBe("pass");
