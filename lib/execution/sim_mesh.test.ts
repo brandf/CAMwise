@@ -29,6 +29,18 @@ function stock256(topMm = 10, pitchMm = 0.1): SimGrid {
   return createSimGrid(stock, pitchMm, 256, 256);
 }
 
+/** An 8×8-column stock (one chunk), pitch 0.1 mm, top 10 mm —
+ * the pinch-surgery tests. Chunk planes are indexed by the
+ * chunk-local column j * 256 + i (CHUNK_COLS stride), not by
+ * the 8-wide grid. */
+function stock8(): SimGrid {
+  const stock: StockSpec = {
+    x_min: 0, y_min: 0, x_mm: 0.8, y_mm: 0.8,
+    top_mm: 10, suggested_thickness_mm: null,
+  };
+  return createSimGrid(stock, 0.1, 8, 8);
+}
+
 /** A 512×256-column stock (two chunks side by side), pitch
  * 0.1 mm, top 10 mm — the chunk-boundary seam test. */
 function stock512x256(): SimGrid {
@@ -233,5 +245,92 @@ describe("meshTriangleCount", () => {
     const counted = meshTriangleCount(grid);
     const tris = collect(grid);
     expect(counted).toBe(tris.length / 12);
+  });
+});
+
+describe("pinch repair: conflicting hi-clips (interval surgery)", () => {
+  test("two slabs clip one column hi to 4 and to 6 — the repair takes the min, mesh stays watertight", () => {
+    const grid = stock8();
+    const chunk = allocateChunk(grid, 0, 0, 0);
+    for (let j = 0; j < 8; j++) {
+      for (let i = 0; i < 8; i++) chunk.planes[0][j * 256 + i] = 10;
+    }
+    const set = (i: number, j: number, h: number): void => {
+      chunk.planes[0][j * 256 + i] = h;
+    };
+    // Corner (1,1) slab [4,8] (SW 10, SE 3, NW 4, NE 8) clips
+    // (1,1) hi to 4; corner (2,1) slab [6,8] (SW 3, SE 10,
+    // NW 8, NE 6) clips the same endpoint to 6. On the base
+    // tree the dedupe throws mesh_pinch_unrepairable here.
+    set(1, 0, 3);
+    set(0, 1, 4);
+    set(1, 1, 8);
+    set(2, 1, 6);
+    const tris = collect(grid);
+    const check = checkSolidMesh(tris);
+    // The repair removes the union [4,8] from (1,1): heights
+    // sum to 617, i.e. 6.17 mm³; the unrepaired grid sums to
+    // 621, i.e. 6.21 mm³.
+    expect(check.watertight).toBe(true);
+    expect(check.manifold).toBe(true);
+    expect(check.badEdges).toBe(0);
+    expect(check.degenerate).toBe(0);
+    expect(Math.abs(check.volume - 6.17) / 6.17).toBeLessThan(1e-6);
+    expect(Math.abs(meshVolume(grid) - 6.21) / 6.21).toBeLessThan(1e-6);
+  });
+});
+
+describe("pinch repair: conflicting lo-clips (interval surgery)", () => {
+  test("one slab removes [6,8] and another adds [4,6] on one slot — the repair splits the interval, volume preserved", () => {
+    const grid = stock8();
+    const chunk = allocateChunk(grid, 0, 0, 2);
+    for (let j = 0; j < 8; j++) {
+      for (let i = 0; i < 8; i++) {
+        const c = j * 256 + i;
+        chunk.planes[0][c] = 0;
+        chunk.planes[1][c] = 10;
+        chunk.planes[2][c] = 10; // empty slot (§3.3: lo topMm)
+        chunk.planes[3][c] = 0; // hi 0
+      }
+    }
+    const set2 = (i: number, j: number, lo0: number, hi0: number, lo1: number, hi1: number): void => {
+      const c = j * 256 + i;
+      chunk.planes[0][c] = lo0;
+      chunk.planes[1][c] = hi0;
+      chunk.planes[2][c] = lo1;
+      chunk.planes[3][c] = hi1;
+    };
+    // Corner (1,1) slab [6,8] (SW [0,10], SE [0,6]+[8,10],
+    // NW [0,5], NE (1,1) [0,4]+[6,10]) clips (1,1) slot 1 lo
+    // to 8 (removal); corner (2,2) slab [4,6] (SW (1,1),
+    // SE [0,10], NW [0,10], NE [0,3]+[6,10]) clips the same
+    // endpoint to 4 (addition). On the base tree the dedupe
+    // throws mesh_pinch_unrepairable here. The neighbours are
+    // chosen so the surgery introduces no new pinch: SE covers
+    // [5,6] at (1,1) and NE covers [6,8] at (2,2), so the
+    // added [4,6] and the removed [6,8] meet solid columns on
+    // both adjacent corners. (Without that cover the single
+    // pass leaves a new pinch at the adjacent corner — a
+    // separate single-pass non-closure, recorded in the
+    // battery log §5: the first draft of this test, with
+    // SE [0,5] and NE [0,3], meshed at volume 6.23 with two
+    // bad edges, the vertical lines (0.1,0.1,5–6) and
+    // (0.2,0.2,6–8).)
+    set2(1, 0, 0, 6, 8, 10);
+    set2(0, 1, 0, 5, 10, 0);
+    set2(1, 1, 0, 4, 6, 10);
+    set2(2, 2, 0, 3, 6, 10);
+    const tris = collect(grid);
+    const check = checkSolidMesh(tris);
+    // The surgery splits (1,1) slot 1 [6,10] into [4,6] +
+    // [8,10]: the column keeps 8 mm of material (4 + 2 + 2),
+    // so the volume is unchanged at 6.28 mm³ (heights sum
+    // 628), on the repaired mesh and on the unrepaired grid.
+    expect(check.watertight).toBe(true);
+    expect(check.manifold).toBe(true);
+    expect(check.badEdges).toBe(0);
+    expect(check.degenerate).toBe(0);
+    expect(Math.abs(check.volume - 6.28) / 6.28).toBeLessThan(1e-6);
+    expect(Math.abs(meshVolume(grid) - 6.28) / 6.28).toBeLessThan(1e-6);
   });
 });
