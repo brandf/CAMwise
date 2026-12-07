@@ -50,7 +50,7 @@
 // independent checker; the §12 Python-vs-TS tolerances are gone
 // (both sides are the library — the compare is exact); the sim
 // numbers are the V4 numbers for this job (11 ops / 274 moves,
-// 7 slices, 53,280,652 bytes, 186.86250331829905 s — the V4.20
+// 7 slices, 53,255,708 bytes, 186.79230119601155 s — the V4.20
 // delta log is format 2, not the V3.5 format 1 the Python
 // harness pinned). The v1-job checks are kept: the V4 server
 // still reads a v1 manifest.json-only dir (T4 deletes that with
@@ -795,8 +795,8 @@ describe("verify_v25 — server API + CLI parity", () => {
       const simBody = JSON.parse(r.out);
       const sim = (simBody.job ?? {}).sim ?? {};
       const cps = sim.checkpoints ?? {};
-      // The API-defaults job: 274 moves, 7 slices, 53,280,652
-      // bytes, 186.86250331829905 s (V4.20 format 2 — the facing
+      // The API-defaults job: 274 moves, 7 slices, 53,255,708
+      // bytes, 186.79230119601155 s (V4.20 format 2 — the facing
       // layers add 144 moves and 2 slices over the pre-facing
       // 148 moves / 6 slices / 41,439,832 bytes /
       // 168.08622722369077 s). Re-pinned 2026-12-02 for the B24
@@ -813,10 +813,10 @@ describe("verify_v25 — server API + CLI parity", () => {
       expect(cps.format).toBe(2);
       expect(cps.moves).toBe(274);
       expect(cps.slices).toBe(7);
-      expect(cps.bytes).toBe(53280652);
+      expect(cps.bytes).toBe(53255708);
       expect(cps.checkpoints).toEqual([
         { move: 0, slice: -1, time_s: 0 },
-        { move: 274, slice: 6, time_s: 186.86250331829905 },
+        { move: 274, slice: 6, time_s: 186.79230119601155 },
       ]);
       expect(existsSync(join(apiDir, "sim", "delta.bin"))).toBe(true);
       expect(statSync(join(apiDir, "sim", "delta.bin")).size).toBe(cps.bytes);

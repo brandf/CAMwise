@@ -55,7 +55,7 @@
 // computeGuides (no venv subprocess); the UI source checks read
 // the .ts sources (V4.10 converted the UI); the toolpaths counts
 // are the V4 numbers — 15 ops / 338 moves (138 rapid, 140 feed,
-// 60 arc), motion 248.5 s (the Python harness's 217 moves /
+// 60 arc), motion 248.4 s (the Python harness's 217 moves /
 // 214.5 s were the Python pipeline's — the lib port matches
 // ts/toolpaths.ts byte-for-byte on the same job, so the delta is
 // in the job inputs, not the toolpaths port; see the battery log).
@@ -63,8 +63,10 @@
 // motion 300.9 s before B24 — the narrow pocket is now overcut
 // with EM6.35 instead of EM3.17);
 // the sim numbers are the V4 numbers (338 moves, 9 slices,
-// 61,492,788 bytes, 248.45638562035478 s — re-pinned 2026-12-05
-// for the V4.17 sim-stock fix, see test 14). The v1 compat paths are
+// 61,467,844 bytes, 248.4401834980673 s — re-pinned 2026-12-07
+// for the V4.14 stock-triage lead-in cap (the capped P01 approach
+// no longer sweeps the neighbour gap: 1559 fewer delta entries;
+// see test 14). The v1 compat paths are
 // gone (T4, V4.14): a manifest.json-only dir is not a job — the
 // list marks it interrupted, GET / rerun / toolpaths / geometry /
 // downloads refuse it with the job's named errors, and the
@@ -793,7 +795,7 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
   );
 
   test(
-    "13. cut-time feedback (V3.14): motion 248.5 s, breakdowns sum, report section once, pre-V3.14 rerun gains motion",
+    "13. cut-time feedback (V3.14): motion 248.4 s, breakdowns sum, report section once, pre-V3.14 rerun gains motion",
     async () => {
       const { body } = await getJson(`/api/jobs/${CLI_JOB_ID}`);
       const tp = (body.job ?? {}).toolpaths ?? {};
@@ -804,12 +806,12 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       expect(Math.abs(Object.values(mbt).reduce((a: number, b: any) => a + b, 0) - 248.5)).toBeLessThan(0.3);
       expect(Math.abs(Object.values(mbo).reduce((a: number, b: any) => a + b, 0) - 248.5)).toBeLessThan(0.3);
       const r = runBun(["camwise.ts", "job", CLI_DIR]);
-      expect(r.out).toContain("motion time (measured from the toolpaths): 248.5 s");
+      expect(r.out).toContain("motion time (measured from the toolpaths): 248.4 s");
       expect(r.out).toContain("plan estimate (Plan A):");
       expect(r.out).toContain("motion time is the toolpath clock, not a machine measurement");
       const report = readFileSync(join(CLI_DIR, "report.md"), "utf-8");
       expect(report).toContain("## Toolpaths (V3.14)");
-      expect(report).toContain("motion time (measured from the toolpaths): 248.5 s");
+      expect(report).toContain("motion time (measured from the toolpaths): 248.4 s");
       expect(report.split("## Toolpaths (V3.14)").length - 1).toBe(1);
       const cut = runBun(["lib/execution/cuttime.ts", CLI_DIR, "--json"]);
       expect(cut.code).toBe(0);
@@ -846,8 +848,8 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       const simBody = JSON.parse(r.out);
       const sim = (simBody.job ?? {}).sim ?? {};
       const cps = sim.checkpoints ?? {};
-      // The --auto job: 338 moves, 9 slices, 61,492,788 bytes,
-      // 248.45638562035478 s (V4.20 format 2 — the facing layers
+      // The --auto job: 338 moves, 9 slices, 61,467,844 bytes,
+      // 248.4401834980673 s (V4.20 format 2 — the facing layers
       // add 144 moves and 2 slices over the pre-facing 212 moves
       // / 8 slices / 47,813,050 bytes / 228.9267095257467 s).
       // Re-pinned 2026-12-02 for the B24 port (2f02bc2): the
@@ -872,10 +874,10 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       expect(cps.format).toBe(2);
       expect(cps.moves).toBe(338);
       expect(cps.slices).toBe(9);
-      expect(cps.bytes).toBe(61492788);
+      expect(cps.bytes).toBe(61467844);
       expect(cps.checkpoints).toEqual([
         { move: 0, slice: -1, time_s: 0 },
-        { move: 338, slice: 8, time_s: 248.45638562035478 },
+        { move: 338, slice: 8, time_s: 248.4401834980673 },
       ]);
       expect(existsSync(join(CLI_DIR, "sim", "delta.bin"))).toBe(true);
       expect(statSync(join(CLI_DIR, "sim", "delta.bin")).size).toBe(cps.bytes);
