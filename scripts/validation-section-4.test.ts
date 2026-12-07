@@ -557,7 +557,7 @@ describe("VALIDATION.md §4 regressions", () => {
       // Tool order is first-use order: the facing runs EM6.35 first.
       expect(plans[0]!.tools.map((t: any) => t.id)).toEqual(["EM6.35", "EM3.17"]);
       expect(plans[0]!.tool_changes).toBe(2);
-      expect(plans[0]!.total_seconds).toBe(1747.5);
+      expect(plans[0]!.total_seconds).toBe(1763.8);
       expect(j.suggested_material).toEqual({ thickness: 15, x: 600, y: 110 });
       const layout = Object.fromEntries((j.layout as any[]).map((p) => [p.name, p]));
       expect(layout["P02_P02"].x_mm - layout["P01_P01"].x_mm - 60).toBeCloseTo(17.7, 2);
@@ -682,8 +682,10 @@ describe("VALIDATION.md §4 regressions", () => {
       // it +13.1 to 9741.2, measured fresh on the rebased tree
       // (base a3871b4) with this test's own invocation (+13.0 on
       // the a62aa8d base; the 0.1 is rounding in the per-layer
-      // sums).
-      expect(planA.total_seconds).toBe(9741.2);
+      // sums). Facing corner wedge (this slice) moves it +4.5 to
+      // 9745.7, measured fresh on the rebased tree (base d16fc15)
+      // with this test's own invocation.
+      expect(planA.total_seconds).toBe(9745.7);
       expect(j.spacing.profile_tools_from).toBe("plan A");
       expect(j.flags.some((f: string) => f.includes("TOOL PLAN"))).toBe(false);
       expect(partByLabel(j, "P01").layers.length).toBe(9);
