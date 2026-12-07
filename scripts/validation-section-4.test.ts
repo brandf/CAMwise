@@ -666,7 +666,13 @@ describe("VALIDATION.md §4 regressions", () => {
       // Tool order is first-use order: the facing runs EM9.53 first.
       expect(planA.tools.map((t: any) => t.id)).toEqual(["EM9.53", "EM0.50", "EM1.00"]);
       expect(planA.tool_changes).toBe(4);
-      expect(planA.total_seconds).toBe(9680.1);
+      // V4.24 entry-count fix: kookabus P02 D0.60 prices 9 entries/
+      // level instead of 11 contours, so Plan A moves 9680.1 ->
+      // 9643.0 (measured fresh on the branch with this test's own
+      // invocation; the D0.60 layer is 196.5 s here vs 1029.5 s
+      // under the home config — the default plan's gap is smaller).
+      // Tools, changes, layers, and flags are unchanged.
+      expect(planA.total_seconds).toBe(9643.0);
       expect(j.spacing.profile_tools_from).toBe("plan A");
       expect(j.flags.some((f: string) => f.includes("TOOL PLAN"))).toBe(false);
       expect(partByLabel(j, "P01").layers.length).toBe(9);

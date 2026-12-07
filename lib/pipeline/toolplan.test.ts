@@ -979,6 +979,13 @@ describe("approach span (V4.23, finding-6 (n) port)", () => {
     // (planTools passes e.overcut_mm_per_side) — it sets
     // genWallOff 0.191, which the collapse test reads; without
     // it the test would use 0.25 and wrongly skip loops 1/2/7/8/10.
+    // V4.24 entry-count fix: the entry terms (plunge + vertical
+    // retracts + horizontal approaches) now charge 9 entries/
+    // level (the cutting loops) instead of 11 contours, so the
+    // total moves 1251.68 -> 1029.48 (delta 222.20 = 2/11 of the
+    // entry terms). The ringfit TAIL itself is unchanged — the
+    // delta is purely the entry count. The cut + tail + feed
+    // terms are identical to the ringfit pin.
     const layer = d060Layer();
     layer.est.loop_rings = [
       { perim_mm: 12.509, shrink: 8, collapse_mm: 0.238, notches: [
@@ -1003,7 +1010,7 @@ describe("approach span (V4.23, finding-6 (n) port)", () => {
       { perim_mm: 7.944, shrink: 8, collapse_mm: 0.201, notches: [] },
     ];
     const got = estPocket(layer, makeEndmill(0.5, d2120Settings()), d2120Settings(), null, 0, 0.049);
-    expect(got).toBeCloseTo(1251.68, 2);
+    expect(got).toBeCloseTo(1029.48, 2);
   });
 });
 

@@ -1408,6 +1408,45 @@ export function estFacing(
   return cutT + plungeT + rapidT;
 }
 
+/** Clearance entries per level for a multi-loop pocket (V4.24
+ * entry-count fix, kookabus D0.60): the generator enters once
+ * per CUTTING loop per level — one entry per loop whose filled
+ * outline forms a ring — not once per contour. A loop cuts iff
+ * its raw outline forms a ring at the plan's wall offset
+ * (collapse_mm > genWallOff, the ringfit skip test) OR it is
+ * filled (a ledge notch for this tool — the filled outline
+ * forms a ring where the raw outline collapses; D0.60 loop 4:
+ * collapse 0.165 ≤ 0.191 but filled, and the generator cuts
+ * it). The ledge test is the estimator's existing one, identical
+ * to fillNarrowSlots' criterion (width < 2*toolR and mouth ≤
+ * 2*toolR). Each cutting loop contributes exactly 1 entry: an
+ * unfilled loop feeds between its consecutive rings at depth,
+ * and a filled loop's runs are one per loop on every measured
+ * layer (D0.60: 9 cutting loops, 9 entries/level, verified
+ * against the generated toolpaths entry-for-entry). A filled
+ * loop with 2+ runs would be under-counted — no live instance
+ * in the corpus; filed, not built here. Applies only when
+ * loop_rings is present, one record per loop, and contours > 1
+ * (the ringfit guard pattern): single-loop layers keep entries
+ * == contours == 1, byte-identical behaviour. A 0 count falls
+ * back to contours — never price zero entries on a layer that
+ * cuts (the merged no-ring guard's mixed-layer limitation). */
+function pocketEntryCount(
+  layer: PlanInputLayer,
+  toolR: number,
+  genWallOff: number,
+  contours: number,
+): number {
+  const rings = layer.est.loop_rings;
+  if (rings === undefined || rings.length !== contours || contours <= 1) return contours;
+  let entries = 0;
+  for (const r of rings) {
+    const filled = r.notches.some((n) => n.width_mm < 2 * toolR && n.mouth_mm <= 2 * toolR);
+    if (r.collapse_mm > genWallOff || filled) entries++;
+  }
+  return entries > 0 ? entries : contours;
+}
+
 export function estPocket(
   layer: PlanInputLayer,
   tool: PlanTool,
@@ -1657,23 +1696,28 @@ export function estPocket(
       cutT = Math.min(mrrT, fullT);
     }
   }
-  // entry plunges: one plunge feed per level per loop, from
-  // clearance to the previous level (gap + li*stepdown at plunge)
+  // entry plunges: one plunge feed per level per ACTUAL
+  // clearance entry (pocketEntryCount), not per contour — the
+  // generator enters once per cutting loop per level, and the
+  // loops it never enters (collapsed, unfilled) charge no
+  // plunge, no retract, and no approach (V4.24 entry-count
+  // fix: kookabus D0.60 est charged 33 feeds, motion has 27).
+  const entries = pocketEntryCount(layer, toolR, genWallOff, contours);
   let plungeS = 0.0;
   for (let li = 0; li < nPasses; li++) {
     plungeS += (gap + li * stepdown) / plunge;
   }
-  let total = cutT + contours * plungeS + feedT;
-  // rapids: per level per loop, one vertical retract (gap +
+  let total = cutT + entries * plungeS + feedT;
+  // rapids: per level per entry, one vertical retract (gap +
   // level_depth) and one horizontal approach — the nominal 10 mm
   // on level 0, the span on levels 1+ when it is derivable
   for (let li = 0; li < nPasses; li++) {
     const levelDepth = Math.min((li + 1) * stepdown, depth);
-    total += (contours * (gap + levelDepth)) / RAPID_MM_S;
+    total += (entries * (gap + levelDepth)) / RAPID_MM_S;
     if (li === 0 || spanMm === null) {
-      total += (contours * APPROACH_MM) / RAPID_MM_S;
+      total += (entries * APPROACH_MM) / RAPID_MM_S;
     } else {
-      total += (contours * spanMm) / RAPID_MM_S;
+      total += (entries * spanMm) / RAPID_MM_S;
     }
   }
   // Bottom-level outer-ring traversal (V3.14 leftovers, item 2,
