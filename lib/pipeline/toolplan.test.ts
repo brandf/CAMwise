@@ -1081,6 +1081,7 @@ describe("E3 travel proxy (V4.24 slice 7, milestone 1 — measurement)", () => {
     kind: AssignedEntry["kind"],
     est: PlanInputLayer["est"],
     centres?: [number, number][],
+    seconds = 1,
   ): AssignedEntry {
     return {
       layer,
@@ -1089,7 +1090,10 @@ describe("E3 travel proxy (V4.24 slice 7, milestone 1 — measurement)", () => {
       tool_id: "EM6.35",
       kind,
       note: "",
-      seconds: 0,
+      // Nonzero by default: E3 skips zero-second entries (they
+      // generate no motion), so a helper entry that means "a
+      // moving entry" must carry time (V4.24 E3 redesign).
+      seconds,
       allowance_mm: 0,
       overcut_mm_per_side: 0,
       depends_on_entry: null,

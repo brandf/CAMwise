@@ -93,7 +93,7 @@
         "shrink": 6.283,
         "corner_angles_deg": [],
         "notches": [],
-        "loop_rings": [{"perim_mm": 188.496, "shrink": 6.283, "notches": [], "collapse_mm": 9999, "start_mm": [107.7, 77.7]}],
+        "loop_rings": [{"perim_mm": 188.496, "shrink": 6.283, "notches": [], "collapse_mm": 9999, "start_mm": [107.7, 77.7], "outward_mm": [1, 0]}],
         "loop_count": 1
       }
     },
@@ -116,7 +116,9 @@
           127.7
         ],
         "contour_sharp": 0,
-        "contour_arcs": [[6.283, 50]]
+        "contour_arcs": [[6.283, 50]],
+        "start_mm": [127.7, 77.7],
+        "outward_mm": [1, 0]
       }
     }
   ],

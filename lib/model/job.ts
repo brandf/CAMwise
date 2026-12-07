@@ -223,7 +223,17 @@ export interface LoopRingFit {
   shrink: number;
   notches: PocketNotch[];
   collapse_mm: number;
+  /** Entry anchor (V4.24 E3 entry/exit redesign): the outline's
+   * start point (loopStartMm) and the unit OUTWARD normal there
+   * (loopStartOutwardMm), in the classifier's local frame — the
+   * layout translation shifts `start_mm` into sheet frame (the
+   * outward normal is a direction and does not move). E3 reads
+   * the pair to price the entry's entry/exit: entry =
+   * rings[0].start - wallOff*u0, exit = rings[last].start -
+   * wallOff*uLast. Absent when the normal cannot be determined
+   * (E3 falls back to the centroid). */
   start_mm?: [number, number];
+  outward_mm?: [number, number];
 }
 
 export interface LayerEstimate {
@@ -331,8 +341,34 @@ export interface LayerEstimate {
    * model needs for the ring starts (rings start on the first
    * vertex's bisector ray, shifted inward). Emitted ONLY on
    * island pockets. Type-only in M1; the classifier emits
-   * them in M2. */
+   * them in M2.
+   *
+   * The same field carries the E3 entry anchor (V4.24 E3
+   * entry/exit redesign) on profile and facing layers: the
+   * design loop's farthest point (profile, profileFarthestMm)
+   * or the design loop's start (facing, loopStartMm). The
+   * meanings do not collide — a layer is one operation, and
+   * the island use is pocket-only. The layout translation
+   * shifts `start_mm` into sheet frame on every layer that
+   * carries it. */
   start_mm?: [number, number];
+  /** Unit outward normal at `start_mm` (V4.24 E3 entry/exit
+   * redesign): the direction from the loop centroid to the
+   * farthest point (profile) or the loop's outward normal at
+   * its start (facing). E3 reads the pair to price the
+   * entry's entry/exit; a direction, so the layout
+   * translation does NOT move it. Absent when the anchor
+   * cannot be determined (E3 falls back to the centroid). */
+  outward_mm?: [number, number];
+  /** Exact entry/exit points (V4.24 E3 entry/exit redesign):
+   * the entry's first and last move, in sheet frame. Set
+   * ONLY by a producer that knows the exact points (the
+   * vcarve fixture script, from the F12 stats); E3 reads
+   * them in preference to every anchor. Real vcarve layers
+   * do not carry them yet and fall back to the centroid
+   * (follow-up (e) — real-layer stats emission). */
+  entry_mm?: [number, number];
+  exit_mm?: [number, number];
   winding_ccw?: boolean;
   /** Child pocket outlines nested inside an island (V4.24
    * slice 8): a child pocket re-opens the cut region inside

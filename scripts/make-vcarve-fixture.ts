@@ -221,7 +221,23 @@ const vcarveEntry = (() => {
     sections.push(vcarveCenterlineStats(loop, 12 / 2, 90));
     sections.push(vcarveFlatStats(loop, 12 / 2, step));
   }
-  return { vcarve_entry_mm: Math.round(vcarveEntryMm(sections) * 1000) / 1000 };
+  // Exact entry/exit points (V4.24 E3 entry/exit redesign): the
+  // first section's first point (taper centerline start (88.64,
+  // 60.0)) and the last section's last point (rect centerline
+  // end (114.95, 94.95)) — the same endpoints the fixture
+  // toolpaths end on (F12 test 4, first-hand). E3 reads them in
+  // preference to every anchor; the entry's very first op is
+  // E3's domain, so the entry point IS the first section's
+  // first point (unlike vcarve_entry_mm, which excludes it).
+  const firstPts = sections.map((s) => s.firstPt).filter((p) => p !== undefined);
+  const lastPts = sections.map((s) => s.lastPt).filter((p) => p !== undefined);
+  const first = firstPts[0]!;
+  const last = lastPts[lastPts.length - 1]!;
+  return {
+    vcarve_entry_mm: Math.round(vcarveEntryMm(sections) * 1000) / 1000,
+    entry_mm: [Math.round(first.x * 1000) / 1000, Math.round(first.y * 1000) / 1000] as [number, number],
+    exit_mm: [Math.round(last.x * 1000) / 1000, Math.round(last.y * 1000) / 1000] as [number, number],
+  };
 })();
 
 const layers: FacingFixupLayer[] = [

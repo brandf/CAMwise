@@ -48,7 +48,9 @@
           40.0
         ],
         "contour_sharp": 0,
-        "contour_arcs": [[1.571, 8], [1.571, 8], [1.571, 8], [1.571, 8]]
+        "contour_arcs": [[1.571, 8], [1.571, 8], [1.571, 8], [1.571, 8]],
+        "start_mm": [-60, 32],
+        "outward_mm": [-1, 0]
       }
     },
     {
@@ -162,7 +164,7 @@
         "shrink": 8.0,
         "corner_angles_deg": [90.0, 90.0, 90.0, 90.0],
         "notches": [],
-        "loop_rings": [{"perim_mm": 80, "shrink": 8, "notches": [], "collapse_mm": 10.026, "start_mm": [25, 25]}],
+        "loop_rings": [{"perim_mm": 80, "shrink": 8, "notches": [], "collapse_mm": 10.026, "start_mm": [25, 25], "outward_mm": [-1, 0]}],
         "loop_count": 1
       }
     },
@@ -189,7 +191,7 @@
         "shrink": 8.0,
         "corner_angles_deg": [90.0, 90.0, 90.0, 90.0, 270.0, 90.0],
         "notches": [],
-        "loop_rings": [{"perim_mm": 200, "shrink": 8, "notches": [], "collapse_mm": 18.501, "start_mm": [-45, 18]}],
+        "loop_rings": [{"perim_mm": 200, "shrink": 8, "notches": [], "collapse_mm": 18.501, "start_mm": [-45, 18], "outward_mm": [-1, 0]}],
         "loop_count": 1
       }
     },
@@ -216,7 +218,7 @@
         "shrink": 8.0,
         "corner_angles_deg": [90.0, 90.0, 90.0, 90.0],
         "notches": [],
-        "loop_rings": [{"perim_mm": 100, "shrink": 8, "notches": [], "collapse_mm": 10.026, "start_mm": [-30, 10]}],
+        "loop_rings": [{"perim_mm": 100, "shrink": 8, "notches": [], "collapse_mm": 10.026, "start_mm": [-30, 10], "outward_mm": [-1, 0]}],
         "loop_count": 1
       },
       "depends_on": "POCKET_D5.00"
@@ -244,7 +246,9 @@
           40.0
         ],
         "contour_sharp": 0,
-        "contour_arcs": [[1.571, 8], [1.571, 8], [1.571, 8], [1.571, 8]]
+        "contour_arcs": [[1.571, 8], [1.571, 8], [1.571, 8], [1.571, 8]],
+        "start_mm": [-58.928, -36],
+        "outward_mm": [-0.853, -0.521]
       }
     },
     {

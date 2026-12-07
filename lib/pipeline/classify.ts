@@ -77,6 +77,8 @@ import {
   offsetLoop,
   loopCollapseMm,
   loopPoints,
+  areaOf,
+  segPoints,
   type ClassSeg,
   type Pt,
   type Seg,
@@ -1137,7 +1139,53 @@ export function loopStartOutwardMm(
       bd = d;
     }
   }
-  if (bi === null || (bd ?? Infinity) > 0.01) return [start, null];
+  if (bi === null || (bd ?? Infinity) > 0.01) {
+    // Fallback: the start vertex is missing from the poly by one
+    // sample step — wireSamplePoints samples i/12 of the way,
+    // NOT including the endpoint, so a REVERSED edge's oriented
+    // start (its underlying end) is never sampled, and the
+    // nearest poly point sits a full step away (measured 0.125
+    // mm on a 1.5 mm edge, 0.52 mm on the P02 facing arc).
+    // Compute the direction from the start SEG instead: the
+    // segs are chained, so the start seg leaves the start
+    // vertex in traversal direction. The outward is the same
+    // left/right normal rule as the poly path. (V4.24 E3
+    // entry/exit redesign: the P02 facing and D35 pocket anchors
+    // were null without this — the facing fell back to its
+    // centroid and over-priced its two jumps by +92 mm.)
+    const sSeg = segs.find((s) => s.kind !== "poly") ?? segs[0]!;
+    if (sSeg.kind === "line") {
+      const dx = sSeg.p2.x - sSeg.p1.x;
+      const dy = sSeg.p2.y - sSeg.p1.y;
+      const m = Math.hypot(dx, dy);
+      if (m <= 1e-9) return [start, null];
+      const ux = dx / m;
+      const uy = dy / m;
+      if (ccw) return [start, [pyRound(uy, 3), pyRound(-ux, 3)]];
+      return [start, [pyRound(-uy, 3), pyRound(ux, 3)]];
+    }
+    if (sSeg.kind === "arc") {
+      // Traversal sense: a convex arc (centre inside the loop)
+      // runs with the loop; a concave arc runs against it
+      // (classSegsToGeomSegs). CCW traversal enters at a0 with
+      // the CCW tangent; CW traversal enters at a1 with the CW
+      // tangent (which also corrects the start when loopStartMm's
+      // a0-point is the arc's exit, not its entry).
+      const inside = pointInPolygon(sSeg.c.x, sSeg.c.y, poly);
+      const travCcw = inside === ccw;
+      const aDeg = travCcw ? sSeg.a0 : sSeg.a1;
+      const a = (aDeg * Math.PI) / 180;
+      const ux = travCcw ? -Math.sin(a) : Math.sin(a);
+      const uy = travCcw ? Math.cos(a) : -Math.cos(a);
+      const entry: [number, number] = [
+        pyRound(sSeg.c.x + sSeg.r * Math.cos(a), 3),
+        pyRound(sSeg.c.y + sSeg.r * Math.sin(a), 3),
+      ];
+      if (ccw) return [entry, [pyRound(uy, 3), pyRound(-ux, 3)]];
+      return [entry, [pyRound(-uy, 3), pyRound(ux, 3)]];
+    }
+    return [start, null];
+  }
   const n = poly.length;
   let dx = poly[(bi + 1) % n]!.x - poly[bi]!.x;
   let dy = poly[(bi + 1) % n]!.y - poly[bi]!.y;
@@ -1154,6 +1202,112 @@ export function loopStartOutwardMm(
   // the interior sits on the left for CCW, on the right for CW).
   if (ccw) return [start, [pyRound(uy, 3), pyRound(-ux, 3)]];
   return [start, [pyRound(-uy, 3), pyRound(ux, 3)]];
+}
+
+/** The profile loop's farthest point + outward unit (V4.24 E3
+ * entry/exit redesign): the design loop's entry anchor — the
+ * point the generator's profile contour starts at, and the
+ * direction the lead-in ramp leaves along.
+ *
+ * The generator (buildProfile) rotates the outer contour to
+ * start at farthestPoint(reverseContour(offsetLoopAll(loop,
+ * toolR))): the offset normalizes winding to CCW and the
+ * reversal visits the corners in design order rotated by one
+ * vertex. The classifier reproduces that traversal WITHOUT the
+ * offset (the tool is not chosen at classify time): on the
+ * densified point list, with the design centroid, R = the
+ * farthest distance, eps = 1e-6 * max(R, 1) (farthestPoint's
+ * band — first point in traversal order within it):
+ * - CW design: rotate the list left by the first seg's
+ *   contributed points and take the first tied point.
+ * - CCW design: take the first tied point in the unrotated
+ *   list, EXCEPT when the first seg contains a tied point,
+ *   take the LAST tied point.
+ * Verified first-hand on all four corpus profiles (kookabus
+ * P01/P02/P03 + the vcarve fixture): P01 TL, P02 TL, P03 BR,
+ * fixture TL. Circles are safe: a lone circle's rotation is
+ * the identity and the first tied point is the east point.
+ *
+ * The point list is the geometry loopPoints of the converted
+ * segs (the same sampling farthestPoint uses) when the loop
+ * converts, else the classifier's own densified poly. A loop
+ * whose farthest point is an arc interior point is priced
+ * from that point, not from a vertex — the vertex-only rule
+ * was measured WRONG on P01 by 136 mm (the TL arc's
+ * densified peak (34.24, 135.92) beats the farthest vertex
+ * (170.70, 134.28) by 0.5 mm).
+ *
+ * Caveats (filed, follow-up (f)): the offset loop's sampled
+ * centroid can break ties strictly in ways the design loop
+ * cannot see (P01's offset centroid is shifted +0.93/-0.71,
+ * favouring TL) — the rule coincides with the generator on
+ * the corpus but is not proven on a wider one. null when the
+ * loop is empty, the winding is unknown, or the farthest
+ * point coincides with the centroid. */
+export function profileFarthestMm(
+  segs: ClassSeg[],
+  poly: Pt[],
+): { start_mm: [number, number]; outward_mm: [number, number] } | null {
+  if (!segs.length || !poly.length) return null;
+  // A lone circle: the east point, radial outward. The
+  // rotation is the identity (k = the point count) and the
+  // first tied point is the east point either way.
+  if (segs.length === 1 && segs[0]!.kind === "circle") {
+    const circ = segs[0]!;
+    return {
+      start_mm: [pyRound(circ.c.x + circ.r, 3), pyRound(circ.c.y, 3)],
+      outward_mm: [1, 0],
+    };
+  }
+  // The densified traversal-order point list: the geometry
+  // loopPoints when the loop converts (the generator's own
+  // sampling), else the classifier's poly.
+  let pts: Pt[];
+  let k: number;
+  const geom = classSegsToGeomSegs(segs, poly);
+  if (geom !== null) {
+    pts = loopPoints({ segs: geom });
+    k = segPoints(geom[0]!).length - 1;
+  } else {
+    pts = poly;
+    k = Math.max(1, Math.round(poly.length / segs.length));
+  }
+  if (!pts.length) return null;
+  const area = areaOf(pts);
+  if (Math.abs(area) <= 1e-12) return null;
+  const ccw = area > 0;
+  const c = {
+    x: pts.reduce((a, p) => a + p.x, 0) / pts.length,
+    y: pts.reduce((a, p) => a + p.y, 0) / pts.length,
+  };
+  const ds = pts.map((p) => Math.hypot(p.x - c.x, p.y - c.y));
+  const R = Math.max(...ds);
+  if (R <= 1e-9) return null;
+  const eps = 1e-6 * Math.max(R, 1);
+  const isTied = ds.map((d) => d >= R - eps);
+  let F: Pt;
+  if (!ccw) {
+    const rot = [...pts.slice(k), ...pts.slice(0, k)];
+    const dsr = rot.map((p) => Math.hypot(p.x - c.x, p.y - c.y));
+    const idx = dsr.findIndex((d) => d >= R - eps);
+    if (idx < 0) return null;
+    F = rot[idx]!;
+  } else {
+    const firstIdx = isTied.indexOf(true);
+    if (firstIdx < 0) return null;
+    F = pts[firstIdx]!;
+    if (segs.length > 1 && isTied.slice(0, k).some(Boolean)) {
+      F = pts[isTied.lastIndexOf(true)]!;
+    }
+  }
+  const dx = F.x - c.x;
+  const dy = F.y - c.y;
+  const m = Math.hypot(dx, dy);
+  if (m <= 1e-9) return null;
+  return {
+    start_mm: [pyRound(F.x, 3), pyRound(F.y, 3)],
+    outward_mm: [pyRound(dx / m, 3), pyRound(dy / m, 3)],
+  };
 }
 
 /** Merge a second pocket/profile estimate into an existing
@@ -2587,6 +2741,20 @@ async function classifySolid(
               return Number.isFinite(c) ? Math.ceil(c * 1000) / 1000 : 9999;
             })(),
             ...(loopStartMm(segs) !== null ? { start_mm: loopStartMm(segs)! } : {}),
+            // V4.24 E3 entry/exit redesign: this outline's
+            // entry anchor — the outward normal at the design
+            // loop's start (the generator's ring 0 starts
+            // there, shifted inward by wallOff). E3 reads
+            // rings[0] for the entry and rings[last] for the
+            // exit (start_mm is the same loopStartMm value the
+            // pocket port emits above). Absent when the normal
+            // cannot be determined (E3 falls back to the
+            // centroid).
+            ...(() => {
+              const [, u] = loopStartOutwardMm(segs, poly);
+              if (u === null) return {};
+              return { outward_mm: u };
+            })(),
           },
         ],
       },
@@ -2913,6 +3081,17 @@ async function classifySolid(
   if (edgeYsMm.length) profEst.edge_ys_mm = edgeYsMm;
   profEst.contour_sharp = contourSharp;
   if (contourArcs.length) profEst.contour_arcs = contourArcs;
+  // V4.24 E3 entry/exit redesign: the profile's entry anchor —
+  // the design loop's farthest point + outward unit (the
+  // generator's contour starts there, and the lead-in ramp
+  // leaves along the outward). E3 reads the pair to price the
+  // entry's entry/exit. Absent when the anchor cannot be
+  // determined (E3 falls back to the centroid).
+  const profAnchor = profileFarthestMm(profileSegs, profilePoly);
+  if (profAnchor !== null) {
+    profEst.start_mm = profAnchor.start_mm;
+    profEst.outward_mm = profAnchor.outward_mm;
+  }
   addLayer("PROFILE_THRU", "profile", 0.0, thickness, profileSegs, { est: profEst });
 
   // ---- facing (B16): stock thicker than the part gets a facing
@@ -2963,6 +3142,18 @@ async function classifySolid(
         ...(edgeYsMm.length ? { edge_ys_mm: edgeYsMm } : {}),
         contour_sharp: contourSharp,
         ...(contourArcs.length ? { contour_arcs: contourArcs } : {}),
+        // V4.24 E3 entry/exit redesign: the facing's entry
+        // anchor — the design loop's start + outward normal
+        // (the generator's outer contour starts there). E3
+        // reads the pair for the entry (contour start) and
+        // the last raster line end for the exit. Absent when
+        // the normal cannot be determined (E3 falls back to
+        // the centroid).
+        ...(() => {
+          const [s, u] = loopStartOutwardMm(profileSegs, profilePoly);
+          if (s === null || u === null) return {};
+          return { start_mm: s, outward_mm: u };
+        })(),
       },
     });
   }

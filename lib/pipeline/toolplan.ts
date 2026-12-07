@@ -1290,6 +1290,50 @@ const FACING_CLEARANCE_MM = 5.0;
  * two deep kookabus layers sit at -62.0 s / +47.4 s — the
  * rapid model (a phantom retract per level + the horizontal
  * mis-split, filed as a follow-up), not the line count. */
+/** The facing raster line Ys (V4.24 E3 entry/exit redesign):
+ * the sorted Ys of the raster lines the generator runs —
+ * grid lines at y0 + k*stepover in the inset band, plus the
+ * yBot/yTop boundary lines when no grid line covers them,
+ * plus an inset line on each side of every horizontal edge
+ * (edge_ys_mm ± toolR). A verbatim port of facingRaster's
+ * line set (the same collection estFacing mirrors, including
+ * the edgeYs inset lines — V4.16 facing-edgeYs); estFacing
+ * takes only its length, so its numbers do not change. E3
+ * reads the sorted list for the facing exit: the last raster
+ * line end is (xEnd, yLast) with yLast the topmost Y. [] when
+ * the outline is narrower than the tool diameter (h <=
+ * 2*toolR) or there is no bbox. */
+export function facingLineYs(
+  bbox: [number, number, number, number] | null,
+  edgeYsMm: number[],
+  toolR: number,
+  stepover: number,
+): number[] {
+  if (bbox === null) return [];
+  const y0 = bbox[1];
+  const y1 = bbox[3];
+  const h = Math.max(0, y1 - y0);
+  if (h <= 2 * toolR) return [];
+  const nGrid = Math.max(0, Math.ceil(h / stepover));
+  const valid: number[] = [];
+  for (let k = 0; k <= nGrid; k++) {
+    const y = Math.min(y0 + k * stepover, y1);
+    if (y >= y0 + toolR - 1e-9 && y <= y1 - toolR + 1e-9) valid.push(y);
+  }
+  const yBot = y0 + toolR;
+  const yTop = y1 - toolR;
+  if (!valid.some((y) => Math.abs(y - yBot) <= 0.05)) valid.push(yBot);
+  if (!valid.some((y) => Math.abs(y - yTop) <= 0.05)) valid.push(yTop);
+  for (const ey of edgeYsMm) {
+    for (const y of [ey + toolR, ey - toolR]) {
+      if (y < y0 - 1e-9 || y > y1 + 1e-9) continue;
+      if (valid.some((l) => Math.abs(l - y) <= 0.05)) continue;
+      valid.push(y);
+    }
+  }
+  return valid.sort((a, b) => a - b);
+}
+
 export function estFacing(
   layer: PlanInputLayer,
   tool: PlanTool,
@@ -1336,40 +1380,13 @@ export function estFacing(
   // empty space (a shallow notch). A layer without the field
   // prices the grid+boundary lines only (the pre-fix behaviour).
   // No raster line fits when the outline is narrower than the
-  // tool diameter (h <= 2*toolR).
-  let nLines = 0;
+  // tool diameter (h <= 2*toolR). The line set itself lives in
+  // facingLineYs (shared with E3's facing exit); estFacing
+  // takes only its length, so the count — and every number
+  // below — is unchanged.
   let h = 0;
-  if (bbox !== null) {
-    const y0 = bbox[1];
-    const y1 = bbox[3];
-    h = Math.max(0, y1 - y0);
-    if (h > 2 * toolR) {
-      const nGrid = Math.max(0, Math.ceil(h / stepover));
-      const valid: number[] = [];
-      for (let k = 0; k <= nGrid; k++) {
-        const y = Math.min(y0 + k * stepover, y1);
-        if (y >= y0 + toolR - 1e-9 && y <= y1 - toolR + 1e-9) valid.push(y);
-      }
-      const yBot = y0 + toolR;
-      const yTop = y1 - toolR;
-      if (!valid.some((y) => Math.abs(y - yBot) <= 0.05)) valid.push(yBot);
-      if (!valid.some((y) => Math.abs(y - yTop) <= 0.05)) valid.push(yTop);
-      // Interior horizontal edges (V4.16 facing-edgeYs — mirrors
-      // facingRaster): an inset line on each side of every
-      // horizontal edge; keep() in the generator drops the side
-      // that lies in empty space, and the est's no-runs-check
-      // caveat above applies. Lines already covered within a
-      // hair are skipped, as in the generator.
-      for (const ey of e.edge_ys_mm ?? []) {
-        for (const y of [ey + toolR, ey - toolR]) {
-          if (y < y0 - 1e-9 || y > y1 + 1e-9) continue;
-          if (valid.some((l) => Math.abs(l - y) <= 0.05)) continue;
-          valid.push(y);
-        }
-      }
-      nLines = valid.length;
-    }
-  }
+  if (bbox !== null) h = Math.max(0, bbox[3] - bbox[1]);
+  const nLines = facingLineYs(bbox, e.edge_ys_mm ?? [], toolR, stepover).length;
   // Contour pass (V4.14): one inset contour per outer loop per
   // level. The contour length is the generator's
   // offsetLoop(loop, -toolR) length, priced from the
@@ -2301,42 +2318,87 @@ export function orderEntries<T extends { layer: string; operation: string; depen
   return [rest.concat(prof), warnings];
 }
 
-/** E3 travel (V4.24 slice 7, V3 E3 port — toolplan.py
- * _entry_pos / _order_travel_mm / _first_approach_count /
- * _build_candidate): the inter-entry travel of a plan, priced
- * net of the nominal first-approach already charged per entry.
+/** E3 travel (V4.24 slice 7 + the E3 entry/exit redesign,
+ * V3 E3 port — toolplan.py _entry_pos / _order_travel_mm /
+ * _first_approach_count / _build_candidate): the inter-entry
+ * travel of a plan, priced net of the nominal first-approach
+ * already charged per entry.
  *
- * The travel proxy is centroid-to-centroid jumps between
- * consecutive POSITIONED entries in the plan's cut order
- * (finding 9): the planner can see only the layer bbox, not
- * the entry's first/last move. The first entry's jump is 0
- * (the tool starts parked above it — the motion-model
- * convention, confirmed in V4's generator: op 0's first rapid
- * is 0-length). Unpositioned entries are skipped — the jump
- * goes from the last positioned entry to the next positioned
- * one (a through-cut layer carries no bbox_mm in V4, so it is
- * unpositioned; see the slice-7 log for why pricing its travel
- * would worsen its already-positive gap).
+ * The travel is exit-to-entry jumps between consecutive
+ * MOVING positioned entries in the plan's cut order: each
+ * entry's [entry, exit] comes from entryExit (below), and the
+ * jump into an entry starts at the previous entry's EXIT, not
+ * at a shared centroid. The first entry's jump is 0 (the tool
+ * starts parked above it — the motion-model convention,
+ * confirmed in V4's generator: op 0's first rapid is
+ * 0-length). Unpositioned entries are skipped — the jump goes
+ * from the last positioned entry to the next positioned one.
+ * Zero-second entries generate no motion (their estimator
+ * priced 0 — e.g. a pocket whose tool is too large for every
+ * level) and are skipped in BOTH the travel and the approach
+ * count: the jump goes from the last moving entry's exit
+ * straight to the next moving entry's entry.
  *
- * firstApproachCount is ONE per approach-carrying POSITIONED
- * entry: kind "finish", or operation pocket / profile /
- * facing — their estimators charge one nominal 10 mm approach
- * per level per loop, and the first level's first loop IS the
- * entry's first rapid-in. V4 extension: operation "finish"
- * (the sculpted-surface finish) counts too — estFinishSurface
- * charges exactly one APPROACH_MM. Drill / bore entries charge
- * inter-hole traverses exactly and no approach; v-carve
- * charges no approach (estVCarve prices its flat entries itself).
- * A split through-cut entry counts ONE, not one per tool
- * group: the travel proxy measures a single jump into the
- * entry (its first group's first-in).
+ * firstApproachCount is ONE per approach-carrying MOVING
+ * POSITIONED entry: kind "finish", or operation pocket /
+ * profile / facing — their estimators charge one nominal 10 mm
+ * approach per level per loop, and the first level's first
+ * loop IS the entry's first rapid-in. V4 extension: operation
+ * "finish" (the sculpted-surface finish) counts too —
+ * estFinishSurface charges exactly one APPROACH_MM. Drill /
+ * bore entries charge inter-hole traverses exactly and no
+ * approach; v-carve charges no approach (estVCarve prices its
+ * flat entries itself). A split through-cut entry counts ONE,
+ * not one per tool group: the travel measures a single jump
+ * into the entry (its first group's first-in).
  *
  * The level-1+ horizontal spans are WITHIN-layer — E3 travel
  * never sees them, and the netting never touches them, so
  * pricing the span (V4.23) does NOT double-count E3 travel.
- * These are pure functions of the ordered entry list: they
- * change no estimate until the planner wires them in (slice 7
- * milestone 2). */
+ * The layer-level terms (estProfile's path/ret, estPocket's
+ * rapids, the F12 vcarve_entry_mm chain) are WITHIN-entry;
+ * E3 is BETWEEN-entry — the two never overlap. These are pure
+ * functions of the ordered entry list.
+ *
+ * Design stress-test (derived fresh, V4.24 E3 redesign):
+ * - Assumes: the classifier's anchors match the generator's
+ *   entry/exit points (validated first-hand on the kookabus
+ *   corpus: per-entry jump errors <= 2.95 mm, the through-cut
+ *   pair -0.49 mm, total +6.78 mm = +0.14 s over 15 jumps);
+ *   the layout translation shifts the anchors into sheet
+ *   frame (loops[].start_mm, loop_rings[].start_mm); the
+ *   facing raster Ys mirror the generator's (facing-edgeYs:
+ *   0 mismatches on 13 layers).
+ * - Costs: the priced travel rises where the centroid proxy
+ *   under-priced (kookabus +2.56 s: travel +137.69 mm and the
+ *   approach count 14 -> 15 as the through-cut becomes
+ *   positioned); the parity manifests gain fields (re-baseline).
+ * - Weakens: entries without anchors fall back to the centroid
+ *   (finish layers, facings appended by the fix-up, real
+ *   vcarve layers) — no worse than before for them, but a
+ *   plan whose winner depends on an unanchored entry's travel
+ *   is ranked on a mix of anchored and centroid jumps. The
+ *   pocket exit uses the last ring's START, not its END (up to
+ *   3.30 mm short — filed). The facing entry uses the edge
+ *   normal, not the corner bisector (up to 3.35 mm transverse
+ *   — filed). The profile farthest tie-break is
+ *   corpus-verified, not proven on a wider corpus (filed).
+ * - Depends on: the classifier emitting the anchors
+ *   (profileFarthestMm, loopStartOutwardMm, the facing
+ *   start/outward); the layout translating the point fields;
+ *   the fixture script emitting vcarve entry_mm/exit_mm;
+ *   estFacing's line set (facingLineYs) staying in step with
+ *   facingRaster.
+ * - Affects: every plan's travel_mm / travel_priced_seconds
+ *   (all five jobs move); the T19/T24 pins; the parity
+ *   manifests (re-baseline); plan ranking where the travel
+ *   differs by tool (the anchor depends on the tool diameter
+ *   — the centroid proxy did not). */
+export type E3Entry = Pick<
+  AssignedEntry,
+  "operation" | "kind" | "tool" | "seconds" | "allowance_mm" | "overcut_mm_per_side" | "_L"
+>;
+
 export function entryPos(e: Pick<AssignedEntry, "operation" | "kind" | "_L">): [number, number] | null {
   const bb = e._L.est.bbox_mm;
   if (bb) return [(bb[0] + bb[2]) / 2.0, (bb[1] + bb[3]) / 2.0];
@@ -2350,7 +2412,101 @@ export function entryPos(e: Pick<AssignedEntry, "operation" | "kind" | "_L">): [
   return null;
 }
 
-export function orderTravelMm(ordered: readonly Pick<AssignedEntry, "operation" | "kind" | "_L">[]): {
+/** One entry's [entry, exit] in sheet frame (V4.24 E3
+ * entry/exit redesign): the points the generator's first and
+ * last moves touch. Precedence: (1) explicit est entry_mm /
+ * exit_mm when present (a producer that knows the exact points
+ * sets them — the vcarve fixture, from the F12 stats; real
+ * vcarve layers do not carry them yet); (2) the
+ * per-operation anchors below; (3) the centroid fallback
+ * (entryPos — entry = exit = centroid). null when the entry
+ * is unpositioned (no bbox, no centres, no anchors). */
+export function entryExit(e: E3Entry): { entry: [number, number]; exit: [number, number] } | null {
+  const est = e._L.est;
+  if (est.entry_mm !== undefined && est.exit_mm !== undefined) {
+    return { entry: est.entry_mm, exit: est.exit_mm };
+  }
+  const toolR = e.tool.dia_mm / 2.0;
+  const op = e.operation;
+  // Drill/bore: first and last hole in the generator's centre
+  // order (sorted by x, then y) — exact (0.00 mm on the corpus).
+  if (op === "drill" || op === "bore") {
+    const cs = sortedCentres(e._L);
+    if (cs.length > 0) return { entry: cs[0]!, exit: cs[cs.length - 1]! };
+  }
+  // Through-cut: the first and last wires' placed starts (the
+  // layout translation shifts loops[].start_mm into sheet frame;
+  // the F6 path/ret pricing is translation-invariant, so the
+  // translation does not change it).
+  if (op === "profile" && est.loops !== undefined && est.loops.length > 0) {
+    return { entry: est.loops[0]!.start_mm, exit: est.loops[est.loops.length - 1]!.start_mm };
+  }
+  // Profile: lead-in start and contour start from the
+  // farthest-point anchor. exit = F + toolR*u (the contour
+  // start); entry = exit + rampLen*u, rampLen = max(2*dia, 10)
+  // (buildProfile's ramp length).
+  if (op === "profile" && est.start_mm !== undefined && est.outward_mm !== undefined) {
+    const [fx, fy] = est.start_mm;
+    const [ux, uy] = est.outward_mm;
+    const exit: [number, number] = [fx + toolR * ux, fy + toolR * uy];
+    const rampLen = Math.max(2 * e.tool.dia_mm, 10);
+    return { entry: [exit[0] + rampLen * ux, exit[1] + rampLen * uy], exit };
+  }
+  // Pocket: first and last rings' starts, shifted inward by the
+  // entry's own wall offset (toolR + allowance - overcut).
+  // Single-loop pockets exit ~= entry (the last-ring march,
+  // <= 3.3 mm — filed).
+  if (op === "pocket" && est.loop_rings !== undefined && est.loop_rings.length > 0) {
+    const first = est.loop_rings[0]!;
+    const last = est.loop_rings[est.loop_rings.length - 1]!;
+    if (
+      first.start_mm !== undefined &&
+      first.outward_mm !== undefined &&
+      last.start_mm !== undefined &&
+      last.outward_mm !== undefined
+    ) {
+      const wallOff = toolR + e.allowance_mm - e.overcut_mm_per_side;
+      return {
+        entry: [first.start_mm[0] - wallOff * first.outward_mm[0], first.start_mm[1] - wallOff * first.outward_mm[1]],
+        exit: [last.start_mm[0] - wallOff * last.outward_mm[0], last.start_mm[1] - wallOff * last.outward_mm[1]],
+      };
+    }
+  }
+  // Facing: the contour start (entry = start - toolR*u), else
+  // the first raster line start when no contour survives
+  // (perim - 2*pi*toolR <= 0); the exit is the last raster line
+  // end — (xEnd, yLast) from facingLineYs, zigzag from the
+  // bottom, first line left->right: the last line ends at the
+  // left when the count is even, at the right when odd.
+  if (op === "facing" && est.start_mm !== undefined && est.outward_mm !== undefined) {
+    const [sx, sy] = est.start_mm;
+    const [ux, uy] = est.outward_mm;
+    const perim = est.perimeter_mm ?? 0;
+    const bb = est.bbox_mm ?? null;
+    const ys = facingLineYs(bb, est.edge_ys_mm ?? [], toolR, Math.max(e.tool.stepover_mm, 0.1));
+    const xEndOf = (): [number, number] | null => {
+      if (ys.length === 0 || bb === null) return null;
+      const yLast = ys[ys.length - 1]!;
+      const xEnd = ys.length % 2 === 0 ? bb[0] + toolR : bb[2] - toolR;
+      return [xEnd, yLast];
+    };
+    if (perim - 2 * Math.PI * toolR > 0) {
+      const entry: [number, number] = [sx - toolR * ux, sy - toolR * uy];
+      const exit = xEndOf();
+      return { entry, exit: exit ?? entry };
+    }
+    if (bb === null || ys.length === 0) return null;
+    const entry: [number, number] = [bb[0] + toolR, ys[0]!];
+    const exit = xEndOf();
+    return { entry, exit: exit ?? entry };
+  }
+  // Centroid fallback (entryPos, unchanged).
+  const pos = entryPos(e);
+  if (pos === null) return null;
+  return { entry: pos, exit: pos };
+}
+
+export function orderTravelMm(ordered: readonly E3Entry[]): {
   travelMm: number;
   maxJumpMm: number;
   jumpsOver100Mm: number;
@@ -2358,35 +2514,37 @@ export function orderTravelMm(ordered: readonly Pick<AssignedEntry, "operation" 
   let total = 0.0;
   let maxJump = 0.0;
   let big = 0;
-  let prev: [number, number] | null = null;
+  let prevExit: [number, number] | null = null;
   for (const e of ordered) {
-    const pos = entryPos(e);
-    if (pos === null) continue;
-    if (prev !== null) {
-      const d = Math.hypot(pos[0] - prev[0], pos[1] - prev[1]);
+    if (e.seconds === 0) continue;
+    const ee = entryExit(e);
+    if (ee === null) continue;
+    if (prevExit !== null) {
+      const d = Math.hypot(ee.entry[0] - prevExit[0], ee.entry[1] - prevExit[1]);
       total += d;
       maxJump = Math.max(maxJump, d);
       if (d > 100.0) big += 1;
     }
-    prev = pos;
+    prevExit = ee.exit;
   }
   return { travelMm: total, maxJumpMm: maxJump, jumpsOver100Mm: big };
 }
 
-export function firstApproachCount(ordered: readonly Pick<AssignedEntry, "operation" | "kind" | "_L">[]): number {
+export function firstApproachCount(ordered: readonly E3Entry[]): number {
   let n = 0;
   for (const e of ordered) {
-    if (entryPos(e) === null) continue;
+    if (e.seconds === 0) continue;
+    if (entryExit(e) === null) continue;
     if (e.kind === "finish") n += 1;
     else if (e.operation === "pocket" || e.operation === "profile" || e.operation === "facing" || e.operation === "finish") n += 1;
   }
   return n;
 }
 
-/** The priced travel for one ordered entry list: the proxy
- * travel at rapid feed, net of one nominal approach per
- * approach-carrying positioned entry. */
-export function pricedTravelSeconds(ordered: readonly Pick<AssignedEntry, "operation" | "kind" | "_L">[]): {
+/** The priced travel for one ordered entry list: the
+ * entry/exit travel at rapid feed, net of one nominal
+ * approach per approach-carrying moving positioned entry. */
+export function pricedTravelSeconds(ordered: readonly E3Entry[]): {
   travelMm: number;
   maxJumpMm: number;
   jumpsOver100Mm: number;

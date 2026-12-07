@@ -957,6 +957,48 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
             ] as [number, number],
           };
         }
+        // The through-cut wires' starts are absolute XY too
+        // (V4.24 E3 entry/exit redesign): the classifier emits
+        // loops[].start_mm in the local frame, and E3 reads the
+        // first/last wire's placed starts — untranslated starts
+        // price the travel from the wrong frame (the kookabus
+        // through-cut would price from local starts 205 mm off).
+        // The F6 path/ret pricing is translation-invariant
+        // (relative distances), so the translation does not
+        // change it.
+        if (L.est.loops !== undefined) {
+          L.est = {
+            ...L.est,
+            loops: L.est.loops.map((r) => ({
+              ...r,
+              start_mm: [
+                pyRound(r.start_mm[0] + dx, 3),
+                pyRound(r.start_mm[1] + dy, 3),
+              ] as [number, number],
+            })),
+          };
+        }
+        // The pocket rings' starts are absolute XY too (V4.24
+        // E3 entry/exit redesign): E3 reads rings[0]/rings[last]
+        // for the pocket's entry/exit. The outward normals do
+        // NOT move (directions — same reasoning as the island
+        // outward_mm above).
+        if (L.est.loop_rings !== undefined) {
+          L.est = {
+            ...L.est,
+            loop_rings: L.est.loop_rings.map((r) => ({
+              ...r,
+              ...(r.start_mm !== undefined
+                ? {
+                    start_mm: [
+                      pyRound(r.start_mm[0] + dx, 3),
+                      pyRound(r.start_mm[1] + dy, 3),
+                    ] as [number, number],
+                  }
+                : {}),
+            })),
+          };
+        }
         if (L.est.child_outers !== undefined) {
           L.est = {
             ...L.est,
