@@ -1393,6 +1393,11 @@ export function mergeLayerEstimate(e0: LayerEstimate, incoming: LayerEstimate): 
       // (per outline), like loop_rings — the estimator reads
       // them per arc, so the merged list is the union.
       e0.contour_arcs = [...(e0.contour_arcs ?? []), ...((v as [number, number][]) ?? [])];
+    } else if (k === "contour_round_joins") {
+      // V4.14 follow-up (a): round-join records concatenate
+      // (per outline), like contour_arcs — the estimator reads
+      // them per junction, so the merged list is the union.
+      e0.contour_round_joins = [...(e0.contour_round_joins ?? []), ...((v as [number, number][]) ?? [])];
     } else if (k === "island_count") {
       // V4.24 slice 3: island counts add (per pocket), like V3
       // (step_to_vcarve.py est merge) — a merged layer with any
@@ -3049,9 +3054,13 @@ async function classifySolid(
   // only when non-empty. `contour_round` (V4.14 facing corner
   // wedge) is the round-join sum over convex line-line
   // junctions — always emitted like `contour_sharp`, for the
-  // same reason. Rounded like the other est fields
-  // (sharp to 3 dp, round to 3 dp, sweep to 3 dp, radius to
-  // 3 dp — the estimator's contour length is exact to <1e-3 mm
+  // same reason. `contour_round_joins` (V4.14 follow-up (a)) is
+  // the per-junction form of the round sum — [θ, dMax] per
+  // convex line-line junction, dMax the largest tool radius at
+  // which the generator emits the join there — emitted only when
+  // non-empty, like `contour_arcs`. Rounded like the other est
+  // fields (sharp to 3 dp, round to 3 dp, sweep to 3 dp, radius
+  // to 3 dp — the estimator's contour length is exact to <1e-3 mm
   // at that rounding). Both the profile est and the facing est
   // carry them (the B16 area_mm2 pattern: the facing fix-up
   // copies the profile est for an appended facing layer).
@@ -3061,6 +3070,10 @@ async function classifySolid(
   const contourArcs: [number, number][] = contour.arcs.map(([a, r]) => [
     pyRound(a, 3),
     pyRound(r, 3),
+  ]);
+  const contourRoundJoins: [number, number][] = contour.roundJoins.map(([t, d]) => [
+    pyRound(t, 3),
+    pyRound(d, 3),
   ]);
 
   // Profile last. (Python's _pest carries the full estimate:
@@ -3091,6 +3104,7 @@ async function classifySolid(
   profEst.contour_sharp = contourSharp;
   profEst.contour_round = contourRound;
   if (contourArcs.length) profEst.contour_arcs = contourArcs;
+  if (contourRoundJoins.length) profEst.contour_round_joins = contourRoundJoins;
   // V4.24 E3 entry/exit redesign: the profile's entry anchor —
   // the design loop's farthest point + outward unit (the
   // generator's contour starts there, and the lead-in ramp
@@ -3153,6 +3167,7 @@ async function classifySolid(
         contour_sharp: contourSharp,
         contour_round: contourRound,
         ...(contourArcs.length ? { contour_arcs: contourArcs } : {}),
+        ...(contourRoundJoins.length ? { contour_round_joins: contourRoundJoins } : {}),
         // V4.24 E3 entry/exit redesign: the facing's entry
         // anchor — the design loop's start + outward normal
         // (the generator's outer contour starts there). E3

@@ -275,3 +275,85 @@ describe("contourFactors (V4.24 facing contour-shrink)", () => {
     expect(f.arcs).toEqual([]);
   });
 });
+
+// contourFactors roundJoins (V4.14 follow-up (a)): the per-junction
+// form of `round` — [θ, dMax] per convex line-line junction, dMax
+// the largest tool radius at which the generator emits the join
+// arc there (bisection on the generator's gouge guard). A free
+// corner's dMax is ~half the part size (the arc reaches the far
+// wall); a corner shadowed by a nearby wall reads the wall
+// distance: dMax = (wall + 0.05)/2. Expectations are analytic
+// (the guard threshold), cross-checked against offsetLoop in the
+// verify_round sweep (exact to 1e-6 on all 13 real outlines).
+describe("contourFactors roundJoins (V4.14 follow-up (a))", () => {
+  const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
+    kind: "line",
+    p1: { x: x1, y: y1 },
+    p2: { x: x2, y: y2 },
+  });
+
+  test("20x20 square: four joins, dMax (20+0.05)/2", () => {
+    const sq: ClassSeg[] = [
+      line(0, 0, 20, 0),
+      line(20, 0, 20, 20),
+      line(20, 20, 0, 20),
+      line(0, 20, 0, 0),
+    ];
+    const f = contourFactors(sq);
+    expect(f.round).toBeCloseTo(4 * (Math.PI / 2 + 2), 9);
+    expect(f.roundJoins.length).toBe(4);
+    for (const [theta, dMax] of f.roundJoins) {
+      expect(theta).toBeCloseTo(Math.PI / 2, 9);
+      expect(dMax).toBeCloseTo(10.025, 2);
+    }
+  });
+
+  test("4 mm notch: the two notch joins read 2.026, the free corners stay free", () => {
+    // The P02 shape in miniature: 40x20 with a 4 mm-deep notch on
+    // the east edge. The notch's outer corners (40,5) and (40,15)
+    // are convex joins shadowed by the opposite notch wall 4 mm
+    // away, so the guard refuses them at d ≥ (4+0.05)/2 = 2.025
+    // (the inner corners (36,5)/(36,15) are concave — no join).
+    // The bottom/top outer corners (40,0)/(40,20) are shadowed
+    // in turn by the notch's outer corners 5 mm away (dMax 2.525);
+    // only the far corners (0,20)/(0,0) are free at every tool
+    // radius the plan uses. Wire order: (40,0), (40,5), (40,15),
+    // (40,20), (0,20), (0,0).
+    const notch: ClassSeg[] = [
+      line(0, 0, 40, 0),
+      line(40, 0, 40, 5),
+      line(40, 5, 36, 5),
+      line(36, 5, 36, 15),
+      line(36, 15, 40, 15),
+      line(40, 15, 40, 20),
+      line(40, 20, 0, 20),
+      line(0, 20, 0, 0),
+    ];
+    const f = contourFactors(notch);
+    expect(f.round).toBeCloseTo(6 * (Math.PI / 2 + 2), 9);
+    expect(f.roundJoins.length).toBe(6);
+    expect(f.roundJoins[0]![1]).toBeCloseTo(2.525, 2);
+    expect(f.roundJoins[1]![1]).toBeCloseTo(2.026, 2);
+    expect(f.roundJoins[2]![1]).toBeCloseTo(2.026, 2);
+    expect(f.roundJoins[3]![1]).toBeCloseTo(2.525, 2);
+    for (const k of [4, 5]) {
+      expect(f.roundJoins[k]![0]).toBeCloseTo(Math.PI / 2, 9);
+      expect(f.roundJoins[k]![1]).toBeGreaterThan(6.35);
+    }
+  });
+
+  test("rounded rect and circle: no line-line junctions, no joins", () => {
+    const rounded: ClassSeg[] = [
+      line(8, 0, 112, 0),
+      { kind: "arc", c: { x: 112, y: 8 }, r: 8, a0: -90, a1: 0 },
+      line(120, 8, 120, 72),
+      { kind: "arc", c: { x: 112, y: 72 }, r: 8, a0: 0, a1: 90 },
+      line(112, 80, 8, 80),
+      { kind: "arc", c: { x: 8, y: 72 }, r: 8, a0: 90, a1: 180 },
+      line(0, 72, 0, 8),
+      { kind: "arc", c: { x: 8, y: 8 }, r: 8, a0: 180, a1: 270 },
+    ];
+    expect(contourFactors(rounded).roundJoins).toEqual([]);
+    expect(contourFactors([{ kind: "circle", c: { x: 0, y: 0 }, r: 50 }]).roundJoins).toEqual([]);
+  });
+});

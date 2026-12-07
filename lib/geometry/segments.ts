@@ -427,6 +427,103 @@ export function loopShrink(poly: Pt[]): number {
   return Math.abs(total);
 }
 
+/** Distance from a point to one classifier segment's TRUE shape
+ * (lines and arcs honoured — the radial foot when the projection
+ * falls inside the span, else the nearer endpoint; a circle reads
+ * |dist − r|). Mirrors offset.ts's distToSegFull (the generator's
+ * form), on ClassSeg angles (degrees, CCW span a0 → a1). */
+function distToClassSeg(p: Pt, s: ClassSeg): number {
+  if (s.kind === "line") {
+    const dx = s.p2.x - s.p1.x;
+    const dy = s.p2.y - s.p1.y;
+    const L2 = dx * dx + dy * dy;
+    let t = L2 ? ((p.x - s.p1.x) * dx + (p.y - s.p1.y) * dy) / L2 : 0;
+    t = Math.max(0, Math.min(1, t));
+    return Math.hypot(p.x - (s.p1.x + t * dx), p.y - (s.p1.y + t * dy));
+  }
+  if (s.kind === "circle") return Math.abs(Math.hypot(p.x - s.c.x, p.y - s.c.y) - s.r);
+  if (s.kind === "poly") {
+    let md = Infinity;
+    for (let i = 0; i + 1 < s.pts.length; i++) {
+      md = Math.min(md, distToClassSeg(p, { kind: "line", p1: s.pts[i]!, p2: s.pts[i + 1]! }));
+    }
+    return md;
+  }
+  // Arc: radial foot when the angle falls inside the CCW span.
+  const a = (Math.atan2(p.y - s.c.y, p.x - s.c.x) * 180) / Math.PI;
+  const span = pyMod(s.a1 - s.a0, 360) || 360;
+  const rel = pyMod(a - s.a0, 360);
+  if (rel <= span + 1e-9) return Math.abs(Math.hypot(p.x - s.c.x, p.y - s.c.y) - s.r);
+  const [e0, e1] = segEnds(s);
+  return Math.min(Math.hypot(p.x - e0.x, p.y - e0.y), Math.hypot(p.x - e1.x, p.y - e1.y));
+}
+
+/**
+ * The generator's round-join gouge guard, as a predicate (V4.14
+ * follow-up (a)): does the join arc of radius d centred at
+ * `vertex` — swinging from the incoming edge's inward normal
+ * `nIn` through the signed turn `turn` — gouge the rest of the
+ * boundary? A verbatim mirror of offsetLoopRaw's guard: the same
+ * 5° sampling (steps = ceil(|turn| / (π/36))), the same threshold
+ * (d − 0.05), the same rest set (every segment except the two
+ * incident, passed in as `rest`). The sample directions are
+ * d-independent (the arc spans the inward normals), so the
+ * predicate is monotone in d: dist to a fixed set is 1-Lipschitz
+ * along the arc ray, so dist − d is non-increasing per sample,
+ * and the min over samples preserves it — a single crossing, so
+ * roundJoinDMax can bisect on it. (The generator samples the
+ * same arc CCW on its CCW-oriented loop; here the rotation
+ * follows the signed turn, so the sample SET is the same arc
+ * either way — the predicate takes the min over samples, so the
+ * traversal order does not matter.)
+ */
+function joinArcGouges(vertex: Pt, turn: number, nIn: Pt, d: number, rest: ClassSeg[]): boolean {
+  const steps = Math.max(1, Math.ceil(Math.abs(turn) / (Math.PI / 36)));
+  for (let k = 0; k <= steps; k++) {
+    const a = (turn * k) / steps;
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    const ux = nIn.x * ca - nIn.y * sa;
+    const uy = nIn.x * sa + nIn.y * ca;
+    const p = { x: vertex.x + d * ux, y: vertex.y + d * uy };
+    let guardD = Infinity;
+    for (const s of rest) guardD = Math.min(guardD, distToClassSeg(p, s));
+    if (guardD < d - 0.05) return true;
+  }
+  return false;
+}
+
+/**
+ * The largest tool radius at which the generator emits the round
+ * join at one junction (V4.14 follow-up (a)): the threshold where
+ * joinArcGouges flips from false to true, found by bisection on
+ * the guard predicate itself — so it agrees with offsetLoopRaw by
+ * construction. Bracket like loopCollapseMm (offset.ts): the top
+ * starts at bboxMinSide/2 + 0.1 and doubles until refused; 9999
+ * when the guard never refuses (no wall within reach — the
+ * collapse_mm convention). Returns the smallest radius proven
+ * refused (an upper bound on the true threshold, within ~1e-4);
+ * callers round to 3 dp.
+ */
+function roundJoinDMax(vertex: Pt, turn: number, nIn: Pt, rest: ClassSeg[], bboxMinSide: number): number {
+  const refused = (d: number): boolean => joinArcGouges(vertex, turn, nIn, d, rest);
+  let lo = 0;
+  let hi = bboxMinSide / 2 + 0.1;
+  let guard = 0;
+  while (!refused(hi) && guard < 10) {
+    hi = hi * 2 + 0.1;
+    guard++;
+  }
+  if (!refused(hi)) return 9999;
+  for (let i = 0; i < 16; i++) {
+    const mid = (lo + hi) / 2;
+    if (refused(mid)) hi = mid;
+    else lo = mid;
+    if (hi - lo < 1e-4) break;
+  }
+  return hi;
+}
+
 /** Facing-contour factors of a closed outline, from its segments
  * (V4.24 facing contour-shrink): the two numbers estFacing needs
  * to price the generator's `offsetLoop(loop, -toolR)` contour
@@ -463,6 +560,26 @@ export function loopShrink(poly: Pt[]): number {
  * junction has no wedge (the disc already covers the vertex).
  * θ is the winding-normalised turn angle (positive convex).
  *
+ * `roundJoins` (V4.14 follow-up (a)) is the per-junction form
+ * of `round`: one [θ, dMax] pair per convex LINE-LINE junction,
+ * in wire order. `round` prices every join unconditionally, but
+ * the generator only EMITS a join where its gouge guard passes
+ * — a corner shadowed by a nearby wall (kookabus P02's 4 mm
+ * notch: both joins refused at d ≥ 2.025) keeps its miter, so
+ * the estimator must not charge it. dMax is the largest tool
+ * radius at which the generator emits the join at that junction,
+ * found by bisection on the guard predicate itself
+ * (joinArcGouges — the generator's sampling and threshold,
+ * mirrored here), so it agrees with offsetLoopRaw by
+ * construction; the predicate is monotone in d (dist to a fixed
+ * set is 1-Lipschitz along the arc ray, so dist − d is
+ * non-increasing per sample and the min over samples preserves
+ * it), so the bisection has a single crossing. 9999 means the
+ * guard never refuses (no wall within reach — the collapse_mm
+ * convention). estFacing charges the junction's term only when
+ * toolR ≤ dMax (and the miter stands off the vertex — see
+ * there). A junction's term is θ + 2·tan(θ/2), as in `round`.
+ *
  * This differs from loopShrink in the arc rule: loopShrink's
  * curved-run value 2·tan(run/2) is the MITER value, so it reads
  * 8.0 on any rounded outline, while the generator's offset
@@ -486,6 +603,7 @@ export function contourFactors(segs: ClassSeg[]): {
   sharp: number;
   arcs: [number, number][];
   round: number;
+  roundJoins: [number, number][];
 } {
   // Expand polys into their chord lines (see the docstring) and
   // drop empty segs, keeping wire order.
@@ -506,7 +624,7 @@ export function contourFactors(segs: ClassSeg[]): {
     }
   }
   const n = flat.length;
-  if (n === 0) return { sharp: 0, arcs: [], round: 0 };
+  if (n === 0) return { sharp: 0, arcs: [], round: 0, roundJoins: [] };
   // A lone full circle (one arc seg spanning 360deg, or a circle
   // seg) has coincident ends, so the chaining below is
   // degenerate — the entry/exit choice would be float noise and
@@ -514,11 +632,11 @@ export function contourFactors(segs: ClassSeg[]): {
   // way, so return it directly (winding-independent).
   if (n === 1) {
     const s = flat[0]!;
-    if (s.kind === "circle") return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0 };
+    if (s.kind === "circle") return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [] };
     if (s.kind === "arc") {
       let sweep = pyMod(s.a1 - s.a0, 360);
       if (sweep === 0) sweep = 360;
-      if (sweep >= 360 - 1e-9) return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0 };
+      if (sweep >= 360 - 1e-9) return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [] };
     }
   }
   // Winding from the chord-polygon signed area (arcs chorded by
@@ -542,10 +660,15 @@ export function contourFactors(segs: ClassSeg[]): {
   // walk. Taking the wrong one would traverse the first seg
   // backwards and pollute the first junction (a kook P01 CW test
   // caught exactly that: sharp −2, one arc flipped).
-  const run = (firstEntryIsE0: boolean): { sharp: number; arcs: [number, number][]; round: number; closes: boolean } => {
+  const run = (firstEntryIsE0: boolean): { sharp: number; arcs: [number, number][]; round: number; closes: boolean; junctions: { i: number; v: Pt; turn: number; theta: number; exitTan: Pt }[] } => {
     let sharp = 0;
     let round = 0;
     const arcs: [number, number][] = [];
+    // Convex line-line junctions, in wire order — the round-join
+    // candidates (V4.14 follow-up (a)): the clearance bisection
+    // runs on the CHOSEN walk's junctions only, after the walk
+    // is picked below, so the discarded walk pays no bisection.
+    const junctions: { i: number; v: Pt; turn: number; theta: number; exitTan: Pt }[] = [];
     let cur: Pt | null = null;
     let firstEntry: Pt | null = null;
     let lastExit: Pt | null = null;
@@ -588,7 +711,10 @@ export function contourFactors(segs: ClassSeg[]): {
       // above.
       if (s.kind === "line" && next.kind === "line") {
         const theta = sign * turn;
-        if (theta > 0) round += theta + 2 * Math.tan(theta / 2);
+        if (theta > 0) {
+          round += theta + 2 * Math.tan(theta / 2);
+          junctions.push({ i, v: exit, turn, theta, exitTan });
+        }
       }
       if (s.kind === "arc") {
         // Sweep in traversal direction: CCW span when entered at
@@ -607,7 +733,7 @@ export function contourFactors(segs: ClassSeg[]): {
       firstEntry !== null &&
       lastExit !== null &&
       Math.hypot(lastExit.x - firstEntry.x, lastExit.y - firstEntry.y) <= 1e-9;
-    return { sharp, arcs, round, closes };
+    return { sharp, arcs, round, closes, junctions };
   };
   const first = run(true);
   const result = first.closes ? first : run(false);
@@ -615,7 +741,42 @@ export function contourFactors(segs: ClassSeg[]): {
   // seg's entry by the wrap-around above). Normalise the winding.
   // `round` is already winding-normalised (θ = sign·turn inside
   // the walk), so it is returned as-is.
-  return { sharp: sign * result.sharp, arcs: result.arcs.map(([a, r]) => [sign * a, r] as [number, number]), round: result.round };
+  // Per-junction clearance (V4.14 follow-up (a)): the largest tool
+  // radius at which the generator emits the join at each convex
+  // line-line junction — bisection on the guard predicate, over
+  // the rest of the boundary (every flat seg except the two
+  // incident, the generator's exclusion). The inward normal of
+  // the incoming edge is left of the traversal on a CCW loop,
+  // right on a CW one; the guard rotates it through the signed
+  // turn. The bracket scale is the loop's bbox min side
+  // (loopCollapseMm's convention).
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const s of flat) {
+    const [a, b] = segEnds(s);
+    minX = Math.min(minX, a.x, b.x);
+    maxX = Math.max(maxX, a.x, b.x);
+    minY = Math.min(minY, a.y, b.y);
+    maxY = Math.max(maxY, a.y, b.y);
+    if (s.kind === "arc" || s.kind === "circle") {
+      minX = Math.min(minX, s.c.x - s.r);
+      maxX = Math.max(maxX, s.c.x + s.r);
+      minY = Math.min(minY, s.c.y - s.r);
+      maxY = Math.max(maxY, s.c.y + s.r);
+    }
+  }
+  const bboxMinSide = Math.min(maxX - minX, maxY - minY);
+  const roundJoins: [number, number][] = result.junctions.map((j) => {
+    const nIn =
+      sign > 0
+        ? { x: -j.exitTan.y, y: j.exitTan.x }
+        : { x: j.exitTan.y, y: -j.exitTan.x };
+    const rest = flat.filter((_, idx) => idx !== j.i && idx !== (j.i + 1) % n);
+    return [j.theta, roundJoinDMax(j.v, j.turn, nIn, rest, bboxMinSide)] as [number, number];
+  });
+  return { sharp: sign * result.sharp, arcs: result.arcs.map(([a, r]) => [sign * a, r] as [number, number]), round: result.round, roundJoins };
 }
 
 /** Tangent of a segment at one of its ends, in traversal

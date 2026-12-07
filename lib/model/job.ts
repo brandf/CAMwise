@@ -292,10 +292,28 @@ export interface LayerEstimate {
    * M1's single-number `contour_shrink` was replaced by this
    * pair in M2 — the measurement showed the factor is
    * tool-dependent, so the single number was the wrong form
-   * (see the battery log §1). */
+   * (see the battery log §1).
+   * `contour_round_joins` (V4.14 follow-up (a)) is the
+   * per-junction form of `contour_round`: one [θ, dMax] pair
+   * per convex LINE-LINE junction ([radians, mm], θ the
+   * winding-normalised turn angle, in wire order) — dMax is the
+   * largest tool radius at which the generator emits the round
+   * join at that junction (bisection on the generator's own
+   * gouge guard: a corner shadowed by a nearby wall keeps its
+   * miter — kookabus P02's 4 mm notch joins read dMax 2.026,
+   * so they price at no tool the plan uses; a free corner reads
+   * ~half the part size, 9999 when the guard never refuses).
+   * estFacing charges a junction's term only when toolR ≤ dMax
+   * (and the miter stands off the vertex — see estFacing); an
+   * absent field means the layer predates it and the estimator
+   * falls back to the scalar `contour_round` (the unconditional
+   * price — the P02 over-price — for old estimates). Emitted
+   * only when non-empty, like `contour_arcs`; the merge case
+   * concatenates per outline. */
   contour_sharp?: number;
   contour_arcs?: [number, number][];
   contour_round?: number;
+  contour_round_joins?: [number, number][];
   /** Per-loop ring-fit records (V4.24 ringfit): one record per
    * pocket outline, in classifier order — the geometry the
    * estimator needs to price the bottom-level flat per loop

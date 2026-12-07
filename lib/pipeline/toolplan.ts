@@ -1413,13 +1413,44 @@ export function estFacing(
   // A convex arc of sweep θ ≥ π (semicircle+) pinches when it
   // vanishes (2·tan(π/2) is unbounded) — offsetLoop returns
   // null there, so the contour is priced 0, not the miter.
-  // Absent contour_sharp (a layer predating the fields) falls
-  // back to the old 2π form.
+  // The round term is per-junction (V4.14 follow-up (a)):
+  // the generator emits the join arc only where its gouge
+  // guard passes AND the miter stands off the vertex — a corner
+  // shadowed by a nearby wall keeps its miter (kookabus P02's
+  // 4 mm notch: both joins refused at d ≥ 2.025, so the scalar
+  // round sum over-prices the plan by 22.674 mm per level at
+  // d=3.175). `contour_round_joins` carries [θ, dMax] per
+  // convex line-line junction (dMax the largest tool radius at
+  // which the generator emits the join there); the junction's
+  // term is charged only when toolR ≤ dMax. The second half of
+  // the emission rule is the generator's far-miter condition
+  // (offsetLoopRaw: the join clears only when
+  // dist(miter, vertex) > |d| + 0.01 — the miter sits
+  // d/cos(θ/2) from the vertex, so the condition is
+  // d·(sec(θ/2) − 1) > 0.01): at a shallow corner (θ < ~9° at
+  // d=3.175) the miter is kept even though the guard passes.
+  // Absent contour_round_joins (a layer predating the field)
+  // falls back to the scalar contour_round — the unconditional
+  // price. Absent contour_sharp (a layer predating the fields)
+  // falls back to the old 2π form.
   let contourLen: number;
   if (e.contour_sharp === undefined) {
     contourLen = Math.max(0, perim - 2 * Math.PI * toolR);
   } else {
-    contourLen = perim - toolR * e.contour_sharp + toolR * (e.contour_round ?? 0);
+    // Per-junction round price (V4.14 follow-up (a)): the
+    // scalar contour_round prices every join unconditionally;
+    // the list charges only the joins the generator emits.
+    let round = e.contour_round ?? 0;
+    const joins = e.contour_round_joins;
+    if (joins !== undefined) {
+      round = 0;
+      for (const [theta, dMax] of joins) {
+        if (toolR <= dMax && toolR * (1 / Math.cos(theta / 2) - 1) > 0.01) {
+          round += theta + 2 * Math.tan(theta / 2);
+        }
+      }
+    }
+    contourLen = perim - toolR * e.contour_sharp + toolR * round;
     let pinched = false;
     for (const [theta, r] of e.contour_arcs ?? []) {
       if (theta < 0) {
@@ -3009,6 +3040,7 @@ export function fixFacingLayers(
         ...(pest.contour_sharp !== undefined ? { contour_sharp: pest.contour_sharp } : {}),
         ...(pest.contour_round !== undefined ? { contour_round: pest.contour_round } : {}),
         ...(pest.contour_arcs ? { contour_arcs: [...pest.contour_arcs] } : {}),
+        ...(pest.contour_round_joins ? { contour_round_joins: [...pest.contour_round_joins] } : {}),
       },
     });
     added.push(facingName);

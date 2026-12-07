@@ -319,7 +319,9 @@ describe("facing estimator sharp-rect vanish (V4.24 facing-vanish)", () => {
 // no-round price 13803.7, the E1 pin above — not the 492.858 mm/level the
 // scalar round term prices. RED on the base tree, which prices the scalar
 // unconditionally (13826.4). M2 adds the contour_round_joins list to the
-// fixture (both joins refused at d=3.175) and the pin holds without moving.
+// fixture (both joins refused at d=3.175 — dMax 2.026, the guard threshold
+// (4+0.05)/2 = 2.025 as bisected on the sampled guard, see contourFactors'
+// roundJoins) and the pin holds without moving.
 describe("facing estimator P02 over-price (V4.14 follow-up (a))", () => {
   const st = toolplanSettings(CFG);
   st._part_z_top = {};
@@ -339,6 +341,10 @@ describe("facing estimator P02 over-price (V4.14 follow-up (a))", () => {
       loop_count: 1,
       contour_sharp: 0,
       contour_round: 7.142,
+      contour_round_joins: [
+        [1.571, 2.026],
+        [1.571, 2.026],
+      ],
       contour_arcs: [
         [1.571, 4],
         [1.571, 4],
@@ -347,6 +353,62 @@ describe("facing estimator P02 over-price (V4.14 follow-up (a))", () => {
       ],
     });
     expect(estPocket(L, makeEndmill(6.35, st), st)).toBeCloseTo(13803.7, 0);
+  });
+
+  test("kookabus P02, EM12.70: the joins stay refused and the arcs vanish", () => {
+    // The same outline at EM12.70 (toolR 6.35): the joins are refused
+    // a fortiori (6.35 > 2.026) and the r=4 arcs VANISH, so the contour
+    // miters to 446.200 mm — the E1 EM12.70 pin 6984.2, unchanged by
+    // the round list (the scalar would have added 6.35 × 7.142 = 45.4 mm
+    // per level, +45.4 s over 30 levels at feed 30).
+    const L = facingLayer("P02_P02__FACING", "P02_P02", 88.1, {
+      area_mm2: 14580.925,
+      perimeter_mm: 490.133,
+      min_width_mm: 105.5,
+      depth_mm: 88.1,
+      bbox_mm: [183.05, 26.35, 322.05, 131.85],
+      loop_count: 1,
+      contour_sharp: 0,
+      contour_round: 7.142,
+      contour_round_joins: [
+        [1.571, 2.026],
+        [1.571, 2.026],
+      ],
+      contour_arcs: [
+        [1.571, 4],
+        [1.571, 4],
+        [1.571, 4],
+        [1.571, 4],
+      ],
+    });
+    expect(estPocket(L, makeEndmill(12.7, st), st)).toBeCloseTo(6984.2, 0);
+  });
+
+  test("control: free joins price the round term (eight_parts P08 rectangle)", () => {
+    // The same shape as the E1 P08 test (30x20, depth 3, EM6.35, 1 level)
+    // with its four 90° joins free (dMax 9999 — no wall within reach):
+    // the contour is perim − 8·toolR + 14.283·toolR = 119.9 mm and the
+    // price rises by the round term, 3.175 × 14.283 / 30 ≈ 1.51 s over
+    // the no-round 16.44. This is the wedge's eight_parts behaviour —
+    // the estimator must still price the fix exactly where the generator
+    // emits the arcs (est +16.2 vs motion +16.3 on the plan).
+    const L = facingLayer("P08_P08__FACING", "P08_P08", 3, {
+      area_mm2: 597.917,
+      perimeter_mm: 100,
+      min_width_mm: 20,
+      depth_mm: 3,
+      bbox_mm: [550.25, 26.35, 580.25, 46.35],
+      loop_count: 1,
+      contour_sharp: 8,
+      contour_round: 14.283,
+      contour_round_joins: [
+        [1.571, 9999],
+        [1.571, 9999],
+        [1.571, 9999],
+        [1.571, 9999],
+      ],
+    });
+    expect(estPocket(L, makeEndmill(6.35, st), st)).toBeCloseTo(17.95, 1);
   });
 });
 
