@@ -906,3 +906,65 @@ describe("seek on the real container job", () => {
     expect(performance.now() - t0).toBeLessThan(1000);
   }, 120000);
 });
+
+describe("heavy-region mid-slice resim (v424sweep)", () => {
+  /** A heavy-region resim workload: 12 straight ramps with a flat
+   * EM9.53, each descending 0.25 mm (dz != 0), serpentine across a
+   * 100x60 stock at 0.05 mm pitch. Every ramp's segment takes the
+   * interval oracle's GENERAL path (flat tool, dz != 0 ->
+   * toolInterval + envelopeMin per bbox column), the same path the
+   * Kookabus heavy slices take (their arcs ramp +-1 mm with the
+   * same EM9.53). The resim range is ~4.8M bbox columns. */
+  function rampJob(): ReturnType<typeof fakeJob> {
+    const moves: { t: string; x: number; y: number; z: number }[] = [
+      { t: "rapid", x: 2, y: 2, z: 15 },
+      { t: "feed", x: 2, y: 2, z: 9 },
+    ];
+    let x = 2;
+    let z = 9;
+    for (let r = 0; r < 12; r++) {
+      const nx = x === 2 ? 98 : 2;
+      const y = 2 + r * 5;
+      moves.push({ t: "feed", x: nx, y, z: z - 0.25 });
+      z -= 0.25;
+      x = nx;
+    }
+    return fakeJob(
+      [{ tool_id: "EM9.53", moves }],
+      [{ id: "EM9.53", kind: "endmill", dia_mm: 9.525 }],
+      { x: 100, y: 60, thickness: 10 },
+    );
+  }
+
+  test("mid-slice resim in a heavy region is under the 0.5 s bar", () => {
+    // The resim a mid-slice seek performs (resimCpu calls
+    // simulateRangeIntervals over the target slice's moves): time
+    // it directly, min of 3 reps on a fresh grid each rep, against
+    // the 0.5 s seek bar. Base (v4 c5e48e5) measures min ~1312 ms
+    // (med ~2085 ms) on this VM — RED. The branch must bring the
+    // min under 500 ms by removing the sweep's per-column small-
+    // object garbage (4 objects per bbox column on this path:
+    // chunkOfColumn + splitF32(R) + toolInterval + envelopeMin's
+    // closure — ~19M objects for this range, ~1.5 GB of garbage
+    // the collector must trace through the live heap). The resim
+    // result must stay bit-identical to a fresh sim (gridsEqual).
+    const prep = prepareSim(rampJob());
+    const total = prep.flat.moves.length;
+    expect(prep.pitch.pitch_mm).toBe(0.05);
+    const times: number[] = [];
+    let resimGrid: SimGrid | undefined;
+    for (let n = 0; n < 3; n++) {
+      const grid = prepareSimGrid(prep);
+      simulateRangeIntervals(grid, prep.flat, prep.tools, 0, 2); // prefix: rapid + plunge
+      const t0 = performance.now();
+      simulateRangeIntervals(grid, prep.flat, prep.tools, 2, total);
+      times.push(performance.now() - t0);
+      resimGrid = grid;
+    }
+    times.sort((a, b) => a - b);
+    const minMs = times[0]!;
+    console.log(`heavy-region resim: min/med/max = ${times.map((t) => t.toFixed(0)).join("/")} ms (bar 500 ms)`);
+    expect(gridsEqual(resimGrid!, freshTo(prep, total))).toBe(true);
+    expect(minMs).toBeLessThan(500);
+  }, 120000);
+});
