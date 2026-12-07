@@ -156,13 +156,17 @@ function seekGridFor(prep: PreparedSim, data: SeekData): SimGrid {
 describe("delta log + seek (v2)", () => {
   // The "slices tile" test's configured timeout (Bun per-test
   // option, third arg — the same pattern every other test in this
-  // file uses). It carries NO explicit timeout yet, so its effective
-  // timeout is Bun's 5000 ms default — and the workload itself takes
-  // 3.1–5.7 s (solo 3.09–4.65 s, 5.72 s under load), so the default
-  // has no headroom: the test flakes on the timeout under load,
-  // never on an assertion (V4.13). M2 raises this; the headroom test
-  // below pins that it stays ≥ 2× the measured runtime.
-  const SLICES_TILE_TIMEOUT_MS = 5000;
+  // file uses). It used to carry NO explicit timeout, so it ran on
+  // Bun's 5000 ms default while its workload takes 3.1–5.7 s (solo
+  // 3.09–4.65 s, 5.72 s under load) — the default had no headroom
+  // and the test flaked on the timeout under load, never on an
+  // assertion (V4.13). 20_000 ms is 3.5× the worst case measured
+  // (5719.94 ms under load) and ~4.5× the solo runtime, in line
+  // with the file's other tests (60_000 ms for 2–10 s workloads)
+  // and sim_slices.test.ts (120_000 ms for a ~30 s workload). The
+  // headroom test below pins that it stays ≥ 2× the measured
+  // runtime in every run.
+  const SLICES_TILE_TIMEOUT_MS = 20_000;
 
   test("slices tile [0, moves) and checkpoints bracket the job", () => {
     const prep = prepareSim(longJob());
@@ -211,12 +215,12 @@ describe("delta log + seek (v2)", () => {
     expect(stats.bytes).toBe(
       headerBytes + data.slices.length * 20 + stats.entries * 16 + cps.length * 12,
     );
-  });
+  }, SLICES_TILE_TIMEOUT_MS);
 
   test("slices tile timeout has 2x headroom over its measured runtime (V4.13)", () => {
-    // RED on base: the slices-tile test runs on Bun's 5000 ms
-    // default while its workload takes 3.1–5.7 s in this run's
-    // conditions, so 2× the runtime exceeds the timeout. This test
+    // RED on base (SLICES_TILE_TIMEOUT_MS = 5000, Bun's default):
+    // the workload takes 3.1–5.7 s in this run's conditions, so 2×
+    // the runtime exceeds the timeout and this test fails. This test
     // re-runs the same workload (prepareSim + buildSeekData on the
     // longJob — the same calls the slices-tile test makes) and
     // asserts the configured timeout is at least twice the runtime
@@ -229,7 +233,12 @@ describe("delta log + seek (v2)", () => {
     const ms = performance.now() - t0;
     console.log(`slices-tile workload: ${ms.toFixed(0)} ms vs timeout ${SLICES_TILE_TIMEOUT_MS} ms`);
     expect(SLICES_TILE_TIMEOUT_MS).toBeGreaterThanOrEqual(2 * ms);
-  });
+    // This test runs the same workload as the slices-tile test, so
+    // it carries the same timeout — otherwise it would itself flake
+    // on Bun's 5 s default under the load that flakes the test it
+    // guards (the workload measured 6.27 s for a sibling test in
+    // the M2 proof run; see the battery log §4).
+  }, SLICES_TILE_TIMEOUT_MS);
 
   test("seek to every slice boundary equals a fresh sim, exactly", () => {
     const prep = prepareSim(longJob());
