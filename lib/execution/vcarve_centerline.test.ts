@@ -15,6 +15,7 @@ import { readFileSync } from "node:fs";
 import { parseDxf, entitiesToSegs, repairArcsInLayer, assemble } from "../geometry/index.ts";
 import type { Loop } from "../geometry/index.ts";
 import { distToLoopExact } from "../geometry/offset.ts";
+import { vcarveFlatStats } from "../geometry/offset.ts";
 import { vcarveCenterline, vcarveCenterlineStats, vcarveRidgeFeet, buildVCarve, type VCarveCenterPoint } from "./toolpaths.ts";
 
 const dxfText = readFileSync("test/fixtures/vcarve-job/vcarve-job.dxf", "utf8");
@@ -145,6 +146,100 @@ function triLoop(ax: number, ay: number, halfDeg: number, rin: number): Loop {
     ],
   };
 }
+
+// V4.16 F10 follow-up (a) — single-arc circle: a loop built from
+// one full-circle arc seg gets ZERO entries from buildVCarve.
+// The chain machinery finds no chains for it: closestSecondFoot
+// computes one foot per segment, and on the single arc that foot
+// IS the first foot (radial projection, 0° away, same segment),
+// so it is skipped and no second wall exists — the centre is
+// never a ridge point, no chain forms, hasWide stays false, and
+// the loop is silently uncut (no raster, no boundary pass, not
+// even a skipped record). The chorded 64-gon cuts fine, so this
+// is the single-arc form, not circular outlines. M1: RED — the
+// base tree returns 0 chains / null feet / 0 entries (probe
+// ~/workspace/v424vcircle-arc-probe/probe.ts: stats 481 lines,
+// feed 18110.705 mm; offset perimeter 150.796 mm).
+
+const TAU = Math.PI * 2;
+
+/** Circle r30 as ONE arc seg (un-chorded full circle). */
+function circleArcLoop(r: number): Loop {
+  return {
+    layer: "L",
+    closed: true,
+    segs: [{ kind: "arc", c: { x: 0, y: 0 }, r, a0: 0, a1: TAU, ccw: true }],
+  };
+}
+
+/** Feed length of an entry's moves, arcs at r × sweep (a full
+ * circle returns to its start, so a zero sweep is 2π). */
+function entryFeedMm(e: { moves: { t: string; x: number; y: number; i?: number; j?: number; cw?: boolean }[] }): number {
+  let total = 0;
+  let prev: { x: number; y: number } | null = null;
+  for (const m of e.moves) {
+    if (m.t === "feed" && prev) total += Math.hypot(m.x - prev.x, m.y - prev.y);
+    else if (m.t === "arc" && prev) {
+      const r = Math.hypot(m.i ?? 0, m.j ?? 0);
+      const cx = prev.x + (m.i ?? 0), cy = prev.y + (m.j ?? 0);
+      const a0 = Math.atan2(prev.y - cy, prev.x - cx);
+      const a1 = Math.atan2(m.y - cy, m.x - cx);
+      let sweep = m.cw ? a0 - a1 : a1 - a0;
+      sweep = ((sweep % TAU) + TAU) % TAU;
+      if (sweep === 0) sweep = TAU;
+      total += r * sweep;
+    }
+    prev = { x: m.x, y: m.y };
+  }
+  return total;
+}
+
+describe("single-arc circle (V4.16 vcircle-arc)", () => {
+  const layer = { layer: "VCARVE", operation: "vcarve", part: "P1", start_depth: 0, cut_depth: 12 } as never;
+  const plan = { operation: "vcarve", kind: "finish", layer: "VCARVE", tool_id: "T1", allowance_mm: 0, tabs: null } as never;
+  const part = { name: "P1", z_top: 12, top_z: 12 } as never;
+  const tool = { id: "T1", kind: "v-bit", dia_mm: 12, feed_mm_s: 30, plunge_mm_s: 10, spindle_rpm: 12000, stepdown_mm: 1, stepover_mm: 1, angle_deg: 90 } as never;
+
+  test("centerline: the centre is a single-point chain at clearance r", () => {
+    const loop = circleArcLoop(30);
+    const { chains } = vcarveCenterline(loop, 0.125);
+    expect(chains.length).toBe(1);
+    expect(chains[0]!.length).toBe(1);
+    expect(chains[0]![0]!.x).toBeCloseTo(0, 2);
+    expect(chains[0]![0]!.y).toBeCloseTo(0, 2);
+    expect(chains[0]![0]!.clearance).toBeCloseTo(30, 2);
+  });
+
+  test("ridge feet: the centre has a second wall on the same arc", () => {
+    const loop = circleArcLoop(30);
+    const feet = vcarveRidgeFeet({ x: 0, y: 0 }, loop);
+    expect(feet).not.toBeNull();
+    expect(feet!.first.d).toBeCloseTo(30, 9);
+    expect(feet!.second.d).toBeCloseTo(30, 2);
+  });
+
+  test("buildVCarve: raster + boundary, feed agreeing with the stats", () => {
+    const loop = circleArcLoop(30);
+    const entries = buildVCarve(layer, plan, tool, part, 17, [loop]);
+    expect(entries.flatMap((e) => e.skipped)).toEqual([]);
+    const cut = entries.filter((e) => e.moves.length > 0);
+    expect(cut.length).toBe(2);
+    const raster = cut.filter((e) => e.notes[0]?.includes("flat raster"));
+    const boundary = cut.filter((e) => e.notes[0]?.includes("flat-boundary pass"));
+    expect(raster.length).toBe(1);
+    expect(boundary.length).toBe(1);
+    // No centerline entry: the single centre point is wide
+    // (clearance 30 >= R 6), so the flat clearing covers it.
+    expect(cut.filter((e) => e.notes[0]?.includes("centerline points")).length).toBe(0);
+    const s = vcarveFlatStats(loop, 6, 0.1);
+    expect(s.lines).toBe(481);
+    expect(raster[0]!.notes[0]).toContain("481 lines");
+    expect(entryFeedMm(raster[0]!)).toBeCloseTo(s.feedMm, 0);
+    expect(entryFeedMm(boundary[0]!)).toBeCloseTo(2 * Math.PI * 24, 2);
+    expect(boundary[0]!.z_bottom_mm).toBeCloseTo(6, 0);
+    expect(raster[0]!.z_bottom_mm).toBeCloseTo(6, 0);
+  });
+});
 
 describe("single-point chains (V4.16 F13)", () => {
   test("narrow triangle: the single-point chain sits on the true ridge", () => {
