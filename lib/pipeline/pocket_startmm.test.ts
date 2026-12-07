@@ -45,6 +45,15 @@
 // The horizontal remainder is filed (battery §5.5a/b): pocket
 // start_mm port (closes to ~-3.4 s) + E3 first-approach pricing.
 //
+// V4.16 pocket-side start_mm port (this slice, battery
+// _v424pocket_starts_2026-12-06 §1): the second test below pins
+// motion parity |est - 1038.272| <= 2 s. It is RED on the base
+// (est 1029.500, gap -8.772 s) and goes green only when the port
+// lands — restated to the port model's measured prediction
+// (~1034.8 ± 2 s) in M2, since the remaining ~-3.4 s is the
+// level-0 first approach (E3's domain), unachievable under ANY
+// honest layer-level model here (entry-count log §5.3).
+//
 // Run: bun test lib/pipeline/pocket_startmm.test.ts
 import { describe, test, expect } from "bun:test";
 import { planTools, toolplanSettings } from "./toolplan.ts";
@@ -427,5 +436,38 @@ describe("planTools: D0.60 multi-loop pocket prices per actual entry", () => {
     // remainder. Tighten it only when the start_mm port / E3
     // first-approach pricing lands.
     expect(Math.abs((entry as any).seconds - MOTION_TOTAL_S)).toBeLessThanOrEqual(10);
+  });
+
+  test("EM0.50 at overcut 0.049, priced within ±2 s of MOTION 1038.272 (start_mm port — RED until the port lands)", () => {
+    const st = toolplanSettings(PLAN_CFG);
+    const layers = [
+      {
+        layer: "P02_P02__POCKET_D0.60",
+        operation: "pocket",
+        part: "P02_P02",
+        start_depth: 0,
+        cut_depth: 0.6,
+        segment_count: 86,
+        est: D060_EST,
+      },
+    ] as never;
+    const { plans, error } = planTools(
+      layers,
+      st,
+      46.0,
+      { P01_P01: 21.8, P02_P02: 11.9, P03_P03: 100 },
+      null,
+    );
+    expect(error).toBeNull();
+    expect(plans.length).toBeGreaterThan(0);
+    const entry = plans[0]!.layers[0]!;
+    expect((entry as any).tool_id).toBe("EM0.50");
+    // RED on the base: est 1029.500, gap -8.772 s — the nominal
+    // 10 mm/approach vs the true 747.07 mm of inter-loop jumps.
+    // The port's measured prediction is ~1034.8 (gap ~-3.4 s,
+    // battery §1.3); this band is restated to that model
+    // prediction in M2, since the remaining ~-3.4 s is the
+    // level-0 first approach (E3's domain).
+    expect(Math.abs((entry as any).seconds - MOTION_TOTAL_S)).toBeLessThanOrEqual(2);
   });
 });
