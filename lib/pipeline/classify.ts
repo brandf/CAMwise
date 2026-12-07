@@ -664,6 +664,25 @@ function wireIsIsland(kernel: Kernel, solid: ShapeHandle, poly: Pt[], floorZ: nu
   return false;
 }
 
+/** Arc-agreement tolerance for a single circle (V4.14
+ * follow-up (f), the fillDisc double-tolerance corner): at 0.05
+ * the classifier admits wires whose arcs disagree by the full
+ * tolerance in centre AND radius at once, so the verifier's
+ * disc can sit 0.05 from the generator's drill centre with the
+ * radius 0.05 under the tool — and the fine-grid sim cuts stock
+ * columns the pitch/2-expanded fillDisc leaves at the stock
+ * top, past the 0.075 mm boundary band (4 reported survivors
+ * on the worst config, 42 at R=9.525 on the diagonal). At 0.03
+ * the worst fully-cut column sits at v-r <= 0.037 (diagonal
+ * bound t(1+sqrt2) - 0.025*sqrt2), inside the 0.05 expansion,
+ * and the full sweep shows 0 survivors and 0 raw mismatches;
+ * 0.035 would clear the discrete sweep too but its diagonal
+ * bound (0.0491) sits 0.0009 under the expansion — no margin.
+ * Real wires measure 0.0000 spread on all 243 candidate wires
+ * across the five acceptance jobs, so 0.03 rejects nothing
+ * real. */
+const SINGLE_CIRCLE_TOL_MM = 0.03;
+
 /** A circle is often ONE edge — but OCC splits some circles
  * into two semicircular edges (a seam). Accept any set of
  * circle/arc edges that share one centre and radius and sweep
@@ -700,9 +719,9 @@ export function wireIsSingleCircle(
         centre = { x: cx, y: cy };
         radius = r;
       } else if (
-        Math.abs(cx - centre.x) > 0.05 ||
-        Math.abs(cy - centre.y) > 0.05 ||
-        Math.abs(r - radius!) > 0.05
+        Math.abs(cx - centre.x) > SINGLE_CIRCLE_TOL_MM ||
+        Math.abs(cy - centre.y) > SINGLE_CIRCLE_TOL_MM ||
+        Math.abs(r - radius!) > SINGLE_CIRCLE_TOL_MM
       ) {
         return null;
       }
