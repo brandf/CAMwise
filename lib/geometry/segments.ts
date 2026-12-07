@@ -427,6 +427,200 @@ export function loopShrink(poly: Pt[]): number {
   return Math.abs(total);
 }
 
+/** Facing-contour factors of a closed outline, from its segments
+ * (V4.24 facing contour-shrink): the two numbers estFacing needs
+ * to price the generator's `offsetLoop(loop, -toolR)` contour
+ * exactly, at any tool radius. `sharp` is the miter sum over the
+ * loop's junctions — Σ 2·tan(θ/2), θ the signed turn between the
+ * incoming seg's exit tangent and the outgoing seg's entry
+ * tangent (tangent junctions contribute ~0) — and `arcs` is one
+ * [sweep, radius] pair per arc segment (sweep in radians, signed
+ * in traversal direction: positive for a convex arc, negative for
+ * a concave one; a lone circle reads [2π, r]). The contour length
+ * at tool radius d is perim − d·sharp, minus d·θ per surviving
+ * arc (d < r) and minus the miter term per vanished arc (d ≥ r)
+ * — see estFacing. The split is what makes the vanish exact: a
+ * rounded corner's arc survives while the tool is smaller than
+ * its radius and drops to a miter once the tool reaches it
+ * (kookabus P01: r=3 arcs vanish at EM12.70, factor 7.189; the
+ * same arcs survive at EM6.35, factor 2π — the factor is
+ * tool-dependent, so no single number carries it).
+ *
+ * This differs from loopShrink in the arc rule: loopShrink's
+ * curved-run value 2·tan(run/2) is the MITER value, so it reads
+ * 8.0 on any rounded outline, while the generator's offset
+ * shrinks an arc by its angle (a rounded rect reads 2π). The
+ * sharp sum here is the same miter rule loopShrink uses — a
+ * sharp rectangle reads 8, an L-shape reads 8 — but it is taken
+ * from the TRUE seg tangents, not the chorded poly: the poly's
+ * arc-sample half-steps (3.75° at a tangent junction) would
+ * pollute it. Arc traversal follows the chaining (wireSegments
+ * orders the segs end-to-end; a reversed arc keeps its CCW
+ * (a0, a1) span, so the entry endpoint — the one nearer the
+ * previous seg's exit — decides the direction, not the angle
+ * order). ClassSeg arc angles are in degrees; sweeps are
+ * returned in radians. A `poly` seg (a discretised BSpline edge)
+ * expands into its chord lines: its internal turns flow into the
+ * sharp sum at ~their angle (third-order error), and it
+ * contributes no arc entry — no such seg occurs in the five-job
+ * profiles. Values are winding-normalised (CCW-positive) via the
+ * chord-polygon area sign, like loopShrink's absolute value. */
+export function contourFactors(segs: ClassSeg[]): {
+  sharp: number;
+  arcs: [number, number][];
+} {
+  // Expand polys into their chord lines (see the docstring) and
+  // drop empty segs, keeping wire order.
+  const flat: ClassSeg[] = [];
+  for (const s of segs) {
+    if (s.kind === "poly") {
+      for (let i = 0; i + 1 < s.pts.length; i++) {
+        flat.push({ kind: "line", p1: s.pts[i]!, p2: s.pts[i + 1]! });
+      }
+    } else if (s.kind === "line" && Math.hypot(s.p2.x - s.p1.x, s.p2.y - s.p1.y) <= 1e-12) {
+      continue;
+    } else if (s.kind === "arc" && s.r <= 1e-12) {
+      continue;
+    } else if (s.kind === "circle" && s.r <= 1e-12) {
+      continue;
+    } else {
+      flat.push(s);
+    }
+  }
+  const n = flat.length;
+  if (n === 0) return { sharp: 0, arcs: [] };
+  // A lone full circle (one arc seg spanning 360deg, or a circle
+  // seg) has coincident ends, so the chaining below is
+  // degenerate — the entry/exit choice would be float noise and
+  // the chord-polygon area ~0. Its offset is a circle either
+  // way, so return it directly (winding-independent).
+  if (n === 1) {
+    const s = flat[0]!;
+    if (s.kind === "circle") return { sharp: 0, arcs: [[2 * Math.PI, s.r]] };
+    if (s.kind === "arc") {
+      let sweep = pyMod(s.a1 - s.a0, 360);
+      if (sweep === 0) sweep = 360;
+      if (sweep >= 360 - 1e-9) return { sharp: 0, arcs: [[2 * Math.PI, s.r]] };
+    }
+  }
+  // Winding from the chord-polygon signed area (arcs chorded by
+  // their endpoints — the sign is what matters, and it is robust).
+  // A ~zero area (degenerate chord polygon) defaults to +1.
+  let area2 = 0;
+  for (const s of flat) {
+    const [a, b] = segEnds(s);
+    area2 += a.x * b.y - b.x * a.y;
+  }
+  const sign = area2 < -1e-9 ? -1 : 1;
+  // Walk the segs in wire order, tracking the current point (the
+  // exit of the previous seg) so each seg's entry endpoint — and
+  // hence a reversed arc's traversal direction — is decided by the
+  // chaining, as in wireSegments. The first seg's entry is
+  // ambiguous from the chaining alone (nothing precedes it), so
+  // the walk is tried both ways and the one that closes is kept:
+  // wireSegments orients seg[0] with its stored start at the loop
+  // start, so the stored-start walk closes there; a CW-wound
+  // loop (segs listed in reverse) closes only on the stored-end
+  // walk. Taking the wrong one would traverse the first seg
+  // backwards and pollute the first junction (a kook P01 CW test
+  // caught exactly that: sharp −2, one arc flipped).
+  const run = (firstEntryIsE0: boolean): { sharp: number; arcs: [number, number][]; closes: boolean } => {
+    let sharp = 0;
+    const arcs: [number, number][] = [];
+    let cur: Pt | null = null;
+    let firstEntry: Pt | null = null;
+    let lastExit: Pt | null = null;
+    for (let i = 0; i < n; i++) {
+      const s = flat[i]!;
+      const [e0, e1] = segEnds(s);
+      // Entry endpoint: the one nearer the current point. A
+      // near-tie (coincident ends, e.g. a full-circle arc)
+      // prefers the stored start, so the choice is deterministic
+      // rather than float noise.
+      let entryIsE0 = i === 0 ? firstEntryIsE0 : true;
+      if (cur !== null) {
+        const d0 = Math.hypot(e0.x - cur.x, e0.y - cur.y);
+        const d1 = Math.hypot(e1.x - cur.x, e1.y - cur.y);
+        entryIsE0 = d0 <= d1 + 1e-9;
+      }
+      const entry = entryIsE0 ? e0 : e1;
+      const exit = entryIsE0 ? e1 : e0;
+      if (i === 0) firstEntry = entry;
+      // Exit / entry tangents in traversal direction. The next
+      // seg's entry is the end nearer this seg's exit (the
+      // chaining).
+      const exitTan = segTangent(s, exit, entryIsE0);
+      const next = flat[(i + 1) % n]!;
+      const [n0, n1] = segEnds(next);
+      const nd0 = Math.hypot(n0.x - exit.x, n0.y - exit.y);
+      const nd1 = Math.hypot(n1.x - exit.x, n1.y - exit.y);
+      const nextEntryIsE0 = nd0 <= nd1 + 1e-9;
+      const nextEntryTan = segTangent(next, nextEntryIsE0 ? n0 : n1, nextEntryIsE0);
+      const turn = Math.atan2(
+        exitTan.x * nextEntryTan.y - exitTan.y * nextEntryTan.x,
+        exitTan.x * nextEntryTan.x + exitTan.y * nextEntryTan.y,
+      );
+      sharp += 2 * Math.tan(turn / 2);
+      if (s.kind === "arc") {
+        // Sweep in traversal direction: CCW span when entered at
+        // a0, the complementary CW sweep when entered at a1.
+        let sweep = pyMod(s.a1 - s.a0, 360);
+        if (sweep === 0) sweep = 360;
+        const rad = (sweep * Math.PI) / 180;
+        arcs.push([entryIsE0 ? rad : -rad, s.r]);
+      } else if (s.kind === "circle") {
+        arcs.push([2 * Math.PI, s.r]);
+      }
+      cur = exit;
+      lastExit = exit;
+    }
+    const closes =
+      firstEntry !== null &&
+      lastExit !== null &&
+      Math.hypot(lastExit.x - firstEntry.x, lastExit.y - firstEntry.y) <= 1e-9;
+    return { sharp, arcs, closes };
+  };
+  const first = run(true);
+  const result = first.closes ? first : run(false);
+  // Every vertex is covered (the last seg's exit joins the first
+  // seg's entry by the wrap-around above). Normalise the winding.
+  return { sharp: sign * result.sharp, arcs: result.arcs.map(([a, r]) => [sign * a, r] as [number, number]) };
+}
+
+/** Tangent of a segment at one of its ends, in traversal
+ * direction: `entryIsE0` says the traversal entered at the
+ * seg's first end (segEnds[0]) — for a reversed arc that means
+ * the traversal runs a1 -> a0 (clockwise). `at` is the end
+ * point the tangent is taken at (the entry or the exit). */
+function segTangent(s: ClassSeg, at: Pt, entryIsE0: boolean): Pt {
+  if (s.kind === "line") {
+    const d = { x: s.p2.x - s.p1.x, y: s.p2.y - s.p1.y };
+    const l = Math.hypot(d.x, d.y) || 1;
+    const fwd = { x: d.x / l, y: d.y / l };
+    // Traversal direction is uniform along a line: p1 -> p2
+    // when entered at p1, p2 -> p1 otherwise (`at` is irrelevant).
+    return entryIsE0 ? fwd : { x: -fwd.x, y: -fwd.y };
+  }
+  if (s.kind === "arc") {
+    // Angle of `at` on the circle, and the traversal direction
+    // (CCW when entered at a0).
+    const a = Math.atan2(at.y - s.c.y, at.x - s.c.x);
+    const ccw = entryIsE0;
+    const dx = -Math.sin(a);
+    const dy = Math.cos(a);
+    return ccw ? { x: dx, y: dy } : { x: -dx, y: -dy };
+  }
+  if (s.kind === "circle") {
+    const a = Math.atan2(at.y - s.c.y, at.x - s.c.x);
+    const dx = -Math.sin(a);
+    const dy = Math.cos(a);
+    return entryIsE0 ? { x: dx, y: dy } : { x: -dx, y: -dy };
+  }
+  // Poly is expanded to lines before this is called — unreachable.
+  void at;
+  return { x: 1, y: 0 };
+}
+
 /** One candidate slot mouth in a pocket outline. */
 export interface PocketNotch {
   width_mm: number;

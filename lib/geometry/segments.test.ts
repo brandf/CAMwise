@@ -11,7 +11,7 @@
 // 90deg corner turns exceed 30deg, so it falls through to the
 // per-vertex sum (8.0).
 import { describe, expect, test } from "bun:test";
-import { loopShrink } from "./segments.ts";
+import { loopShrink, contourFactors, type ClassSeg } from "./segments.ts";
 import type { Pt } from "./loops.ts";
 
 function circlePts(n: number, r = 30): Pt[] {
@@ -122,5 +122,156 @@ describe("loopShrink fully-curved loops (V4.24 slice 6)", () => {
       { x: 0, y: 60 },
     ];
     expect(loopShrink(house)).toBeCloseTo(7.679216, 5);
+  });
+});
+
+// contourFactors (V4.24 facing contour-shrink): the (sharp, arcs)
+// pair estFacing prices the generator's offsetLoop contour with.
+// Unlike loopShrink, whose curved-run rule is the MITER value
+// (2*tan(run/2) — it reads 8.0 on any rounded outline), the arc
+// rule here is the arc's angle: a rounded rect reads sharp 0
+// with four [pi/2, r] arcs (factor 2*pi), a sharp rectangle
+// reads sharp 8 with no arcs. Arc angles are degrees, CCW span
+// (the ClassSeg contract); sweeps come back in radians, signed
+// in traversal direction. Expectations are the DXF-measured
+// values (battery_v424facing_shrink §1), cross-checked against
+// offsetLoop over the tool-radius sweep in the probe
+// verify_contour_factors.ts (exact to 1e-6 on all 13 real
+// outlines).
+describe("contourFactors (V4.24 facing contour-shrink)", () => {
+  const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
+    kind: "line",
+    p1: { x: x1, y: y1 },
+    p2: { x: x2, y: y2 },
+  });
+  const arc = (cx: number, cy: number, r: number, a0: number, a1: number): ClassSeg => ({
+    kind: "arc",
+    c: { x: cx, y: cy },
+    r,
+    a0,
+    a1,
+  });
+  // 30x20 sharp rectangle (eight_parts P08).
+  const rect: ClassSeg[] = [
+    line(0, 0, 30, 0),
+    line(30, 0, 30, 20),
+    line(30, 20, 0, 20),
+    line(0, 20, 0, 0),
+  ];
+  // 120x80 rounded rect, R8 corners (machined): lines end where
+  // the arcs start; arcs stored CCW (a0 -> a1).
+  const rounded: ClassSeg[] = [
+    line(8, 0, 112, 0),
+    arc(112, 8, 8, -90, 0),
+    line(120, 8, 120, 72),
+    arc(112, 72, 8, 0, 90),
+    line(112, 80, 8, 80),
+    arc(8, 72, 8, 90, 180),
+    line(0, 72, 0, 8),
+    arc(8, 8, 8, 180, 270),
+  ];
+
+  test("sharp rectangle reads sharp 8, no arcs", () => {
+    const f = contourFactors(rect);
+    expect(f.sharp).toBeCloseTo(8, 9);
+    expect(f.arcs).toEqual([]);
+  });
+
+  test("rounded rect reads sharp 0, four quarter-circle arcs", () => {
+    const f = contourFactors(rounded);
+    expect(f.sharp).toBeCloseTo(0, 9);
+    expect(f.arcs).toEqual([
+      [Math.PI / 2, 8],
+      [Math.PI / 2, 8],
+      [Math.PI / 2, 8],
+      [Math.PI / 2, 8],
+    ]);
+  });
+
+  test("lone full-circle arc reads sharp 0, one [2pi, r] arc", () => {
+    const f = contourFactors([arc(0, 0, 50, 0, 360)]);
+    expect(f.sharp).toBe(0);
+    expect(f.arcs).toEqual([[2 * Math.PI, 50]]);
+  });
+
+  test("L-shape reads sharp 8 (two reflex corners cancel two convex ones)", () => {
+    // 40x40 with a 20x20 bite: 4 convex 90deg turns (+2 each)
+    // and 2 reflex -90deg turns (-2 each) — the miter sum is 8.
+    const l: ClassSeg[] = [
+      line(0, 0, 40, 0),
+      line(40, 0, 40, 40),
+      line(40, 40, 20, 40),
+      line(20, 40, 20, 20),
+      line(20, 20, 0, 20),
+      line(0, 20, 0, 0),
+    ];
+    const f = contourFactors(l);
+    expect(f.sharp).toBeCloseTo(8, 9);
+    expect(f.arcs).toEqual([]);
+  });
+
+  test("CW-wound loop normalises to the same factors", () => {
+    // The same rounded rect, listed in reverse with each seg's
+    // ends swapped (arcs keep their CCW span — the traversal
+    // direction comes from the chaining, not the angle order).
+    const cw: ClassSeg[] = [...rounded].reverse().map((s) =>
+      s.kind === "line"
+        ? { kind: "line" as const, p1: s.p2, p2: s.p1 }
+        : s,
+    );
+    const f = contourFactors(cw);
+    expect(f.sharp).toBeCloseTo(0, 9);
+    expect(f.arcs).toEqual([
+      [Math.PI / 2, 8],
+      [Math.PI / 2, 8],
+      [Math.PI / 2, 8],
+      [Math.PI / 2, 8],
+    ]);
+  });
+
+  test("stadium reads sharp 0, two semicircle arcs", () => {
+    const st: ClassSeg[] = [
+      line(5, 0, 15, 0),
+      arc(15, 5, 5, -90, 90),
+      line(15, 10, 5, 10),
+      arc(5, 5, 5, 90, 270),
+    ];
+    const f = contourFactors(st);
+    expect(f.sharp).toBeCloseTo(0, 9);
+    expect(f.arcs).toEqual([
+      [Math.PI, 5],
+      [Math.PI, 5],
+    ]);
+  });
+
+  test("concave arc reads a negative sweep, sharp 12", () => {
+    // 40x30 rect with a semicircular bite (r=5) in the top edge:
+    // the bite's arc is concave (sweep -pi) and its two junctions
+    // each turn +90deg (the outline turns INTO the bite), so the
+    // sharp sum is 4 corners x 2 + 2 x 2 = 12. The arc is stored
+    // with its CCW span (180 -> 0) and entered at a1, so it
+    // traverses clockwise.
+    const bite: ClassSeg[] = [
+      line(0, 0, 40, 0),
+      line(40, 0, 40, 30),
+      line(40, 30, 25, 30),
+      arc(20, 30, 5, 180, 0),
+      line(15, 30, 0, 30),
+      line(0, 30, 0, 0),
+    ];
+    const f = contourFactors(bite);
+    expect(f.sharp).toBeCloseTo(12, 9);
+    expect(f.arcs).toEqual([[-Math.PI, 5]]);
+  });
+
+  test("triangle reads sharp ~10.392 (three 120deg turns)", () => {
+    const tri: ClassSeg[] = [
+      line(0, 0, 30, 0),
+      line(30, 0, 15, 30 * Math.sin(Math.PI / 3)),
+      line(15, 30 * Math.sin(Math.PI / 3), 0, 0),
+    ];
+    const f = contourFactors(tri);
+    expect(f.sharp).toBeCloseTo(3 * 2 * Math.tan(Math.PI / 3), 9);
+    expect(f.arcs).toEqual([]);
   });
 });

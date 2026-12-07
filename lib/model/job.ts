@@ -244,22 +244,31 @@ export interface LayerEstimate {
   loops?: ThroughCutLoopRecord[];
   notches?: PocketNotch[];
   shrink?: number;
-  /** Facing contour shrink (V4.24 facing contour-shrink): the
-   * outline's offset-contraction factor for the facing contour
-   * pass — the perim loss per unit tool radius of the generator's
-   * `offsetLoop(loop, -toolR)` (buildFacing). Sharp vertices
-   * contribute 2·tan(θ/2) (miter), arc runs contribute their total
-   * angle θ, reflex vertices as `shrink` does — so a sharp
-   * rectangle reads 8, a circle or rounded rect reads 2π, and a
-   * mixed outline reads between (kookabus P01 7.189, P02 6.919).
-   * `shrink` (loopShrink) is the WRONG factor here: its arc-run
-   * rule is the miter value 2·tan(θ/2), so it reads 8.0 on any
-   * rounded outline. Emitted on the facing est and on the profile
-   * est (the facing fix-up copies the profile est for an appended
-   * facing layer). Absent means the layer predates the field and
-   * the estimator falls back to 2π. Type-only in M1; the
-   * classifier emits it in M2. */
-  contour_shrink?: number;
+  /** Facing contour factors (V4.24 facing contour-shrink): the
+   * two numbers estFacing needs to price the generator's
+   * `offsetLoop(loop, -toolR)` contour exactly, at ANY tool
+   * radius — a single number cannot carry it, because the
+   * factor is tool-dependent: an arc survives while the tool
+   * radius is below its radius and drops to a miter once the
+   * tool reaches it (kookabus P01: r=3 arcs vanish at EM12.70,
+   * factor 7.189; the same arcs survive at EM6.35, factor 2π).
+   * `contour_sharp` is the miter sum over the outline's
+   * junctions — Σ 2·tan(θ/2) — so a sharp rectangle reads 8, a
+   * circle or rounded rect reads 0; `contour_arcs` is one
+   * [sweep, radius] pair per arc ([radians, mm], sweep signed
+   * in traversal direction: positive convex, negative concave;
+   * a lone circle reads [[2π, r]]). Emitted on the facing est
+   * and on the profile est (the facing fix-up copies the
+   * profile est for an appended facing layer). `contour_sharp`
+   * is ALWAYS emitted (even 0 — it signals the fields exist);
+   * `contour_arcs` only when non-empty. Absent `contour_sharp`
+   * means the layer predates the fields and the estimator falls
+   * back to 2π. M1's single-number `contour_shrink` was
+   * replaced by this pair in M2 — the measurement showed the
+   * factor is tool-dependent, so the single number was the
+   * wrong form (see the battery log §1). */
+  contour_sharp?: number;
+  contour_arcs?: [number, number][];
   /** Per-loop ring-fit records (V4.24 ringfit): one record per
    * pocket outline, in classifier order — the geometry the
    * estimator needs to price the bottom-level flat per loop

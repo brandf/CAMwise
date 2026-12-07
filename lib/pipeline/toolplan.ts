@@ -1370,8 +1370,52 @@ export function estFacing(
     }
   }
   // Contour pass (V4.14): one inset contour per outer loop per
-  // level.
-  const contourLen = Math.max(0, perim - 2 * Math.PI * toolR);
+  // level. The contour length is the generator's
+  // offsetLoop(loop, -toolR) length, priced from the
+  // classifier's (contour_sharp, contour_arcs) pair (V4.24
+  // facing contour-shrink): perim − d·sharp, minus d·θ per
+  // surviving arc (d < r) and minus the miter term per vanished
+  // arc (d ≥ r — the arc drops and its neighbours miter, so the
+  // contraction is 2·tan(θ/2)·d minus the add-back
+  // (2·tan(θ/2)−θ)·r, continuous at d = r). The pair is what
+  // makes the vanish exact — a single factor cannot carry it,
+  // because the factor is tool-dependent (kookabus P01: r=3
+  // arcs vanish at EM12.70, factor 7.189; the same arcs survive
+  // at EM6.35, factor 2π). Concave arcs (θ < 0) never vanish —
+  // their offset radius grows — so they price the survive
+  // branch only (never compute 2·tan(θ/2)−θ for them:
+  // tan(−π/2) explodes; the concave form is approximate —
+  // a synthetic concave bite reads −0.158/−0.527/−1.017 mm
+  // at d=1/2/3, a known limitation, filed as a follow-up).
+  // A convex arc of sweep θ ≥ π (semicircle+) pinches when it
+  // vanishes (2·tan(π/2) is unbounded) — offsetLoop returns
+  // null there, so the contour is priced 0, not the miter.
+  // Absent contour_sharp (a layer predating the fields) falls
+  // back to the old 2π form.
+  let contourLen: number;
+  if (e.contour_sharp === undefined) {
+    contourLen = Math.max(0, perim - 2 * Math.PI * toolR);
+  } else {
+    contourLen = perim - toolR * e.contour_sharp;
+    let pinched = false;
+    for (const [theta, r] of e.contour_arcs ?? []) {
+      if (theta < 0) {
+        contourLen -= toolR * theta;
+        continue;
+      }
+      if (toolR < r) {
+        contourLen -= toolR * theta;
+        continue;
+      }
+      if (theta >= Math.PI) {
+        pinched = true;
+        break;
+      }
+      const miter = 2 * Math.tan(theta / 2);
+      contourLen -= toolR * miter - (miter - theta) * r;
+    }
+    contourLen = pinched ? 0 : Math.max(0, contourLen);
+  }
   const hasContour = contourLen > 0 ? 1 : 0;
   // Raster length: nLines actual lines of mean run length
   // inset/(h-2*toolR). (The V3 area form, inset/stepover,
@@ -2722,6 +2766,15 @@ export function fixFacingLayers(
         // elsewhere). A profile without them prices
         // grid+boundary lines only.
         ...(pest.edge_ys_mm ? { edge_ys_mm: [...pest.edge_ys_mm] } : {}),
+        // V4.24 facing contour-shrink: the profile est carries
+        // the contour factors so an appended facing prices the
+        // generator's contour exactly (copied, not aliased).
+        // contour_sharp is checked against undefined, not
+        // truthiness — 0 is a valid value (a circle or rounded
+        // rect reads 0). A profile without the fields prices
+        // the 2π fallback.
+        ...(pest.contour_sharp !== undefined ? { contour_sharp: pest.contour_sharp } : {}),
+        ...(pest.contour_arcs ? { contour_arcs: [...pest.contour_arcs] } : {}),
       },
     });
     added.push(facingName);

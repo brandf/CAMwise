@@ -192,6 +192,59 @@ describe("fixFacingLayers (merged-stock fix-up)", () => {
     expect(f.est.edge_ys_mm).not.toBe(pest.edge_ys_mm);
   });
 
+  test("an appended facing carries the profile est's contour factors (V4.24 facing contour-shrink)", () => {
+    // The classifier emits contour_sharp / contour_arcs on the
+    // profile est too, so an appended facing prices the
+    // generator's contour exactly — copied, not aliased (the ests
+    // are mutated elsewhere). contour_sharp 0 is a valid value
+    // (a rounded outline reads 0) and must still be copied: the
+    // copy checks undefined, not truthiness.
+    const pest = {
+      area_mm2: 1587,
+      min_width_mm: 46,
+      depth_mm: 8.0,
+      perimeter_mm: 144.513,
+      bbox_mm: [0, 0, 46, 46] as [number, number, number, number],
+      loop_count: 1,
+      contour_sharp: 0,
+      contour_arcs: [
+        [1.571, 8],
+        [1.571, 8],
+      ] as [number, number][],
+    };
+    const layers = [layer("P01_P01__PROFILE_THRU", "profile", "P01_P01", 8.0, pest)];
+    const out = fixFacingLayers(layers, [{ name: "P01_P01", z_top: 8.0 }], 10);
+    expect(out.added).toEqual(["P01_P01__FACING"]);
+    const f = layers.find((L) => L.layer === "P01_P01__FACING")!;
+    expect(f.est.contour_sharp).toBe(0);
+    expect(f.est.contour_arcs).toEqual([
+      [1.571, 8],
+      [1.571, 8],
+    ]);
+    expect(f.est.contour_arcs).not.toBe(pest.contour_arcs);
+  });
+
+  test("an appended facing without contour factors prices the 2pi fallback", () => {
+    // A profile predating the fields carries neither — the
+    // appended facing must not gain them, so estFacing falls
+    // back to 2π (the old price) instead of reading undefined.
+    const layers = [
+      layer("P01_P01__PROFILE_THRU", "profile", "P01_P01", 8.0, {
+        area_mm2: 1587,
+        min_width_mm: 46,
+        depth_mm: 8.0,
+        perimeter_mm: 144.513,
+        bbox_mm: [0, 0, 46, 46],
+        loop_count: 1,
+      }),
+    ];
+    const out = fixFacingLayers(layers, [{ name: "P01_P01", z_top: 8.0 }], 10);
+    expect(out.added).toEqual(["P01_P01__FACING"]);
+    const f = layers.find((L) => L.layer === "P01_P01__FACING")!;
+    expect(f.est.contour_sharp).toBeUndefined();
+    expect(f.est.contour_arcs).toBeUndefined();
+  });
+
   test("derives the width from the bbox when the profile est has no min_width", () => {
     const layers = [
       layer("P01_P01__PROFILE_THRU", "profile", "P01_P01", 8.0, {

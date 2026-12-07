@@ -69,6 +69,7 @@ import {
   segsPerimeter,
   segsBbox,
   loopShrink,
+  contourFactors,
   pocketNotches,
   sharesEdge,
   unionBoundingBoxes,
@@ -1223,6 +1224,16 @@ export function mergeLayerEstimate(e0: LayerEstimate, incoming: LayerEstimate): 
       }
     } else if (k === "shrink") {
       (e0 as Record<string, number>)[k] = pyRound(((e0[k] as number) ?? 0) + (v as number), 3);
+    } else if (k === "contour_sharp") {
+      // V4.24 facing contour-shrink: sharp sums add (per
+      // outline), like shrink — a merged facing layer's sharp
+      // is the sum of its outlines' sharps.
+      (e0 as Record<string, number>)[k] = pyRound(((e0[k] as number) ?? 0) + (v as number), 3);
+    } else if (k === "contour_arcs") {
+      // V4.24 facing contour-shrink: arc records concatenate
+      // (per outline), like loop_rings — the estimator reads
+      // them per arc, so the merged list is the union.
+      e0.contour_arcs = [...(e0.contour_arcs ?? []), ...((v as [number, number][]) ?? [])];
     } else if (k === "island_count") {
       // V4.24 slice 3: island counts add (per pocket), like V3
       // (step_to_vcarve.py est merge) — a merged layer with any
@@ -2845,6 +2856,24 @@ async function classifySolid(
   }
   const edgeYsMm = [...edgeYs].sort((a, b) => a - b);
 
+  // Facing contour factors (V4.24 facing contour-shrink): the
+  // (sharp, arcs) pair estFacing prices the generator's
+  // offsetLoop contour with, from the profile segs — the same
+  // collection edge_ys_mm comes from. `contour_sharp` is always
+  // emitted (even 0 — it signals the fields exist); the arcs
+  // only when non-empty. Rounded like the other est fields
+  // (sharp to 3 dp, sweep to 3 dp, radius to 3 dp — the
+  // estimator's contour length is exact to <1e-3 mm at that
+  // rounding). Both the profile est and the facing est carry
+  // them (the B16 area_mm2 pattern: the facing fix-up copies
+  // the profile est for an appended facing layer).
+  const contour = contourFactors(profileSegs);
+  const contourSharp = pyRound(contour.sharp, 3);
+  const contourArcs: [number, number][] = contour.arcs.map(([a, r]) => [
+    pyRound(a, 3),
+    pyRound(r, 3),
+  ]);
+
   // Profile last. (Python's _pest carries the full estimate:
   // area / min width / bbox from the profile polygon — B16
   // added area_mm2 to it alongside the facing layer, and the
@@ -2870,6 +2899,8 @@ async function classifySolid(
     ];
   }
   if (edgeYsMm.length) profEst.edge_ys_mm = edgeYsMm;
+  profEst.contour_sharp = contourSharp;
+  if (contourArcs.length) profEst.contour_arcs = contourArcs;
   addLayer("PROFILE_THRU", "profile", 0.0, thickness, profileSegs, { est: profEst });
 
   // ---- facing (B16): stock thicker than the part gets a facing
@@ -2918,6 +2949,8 @@ async function classifySolid(
         ],
         loop_count: 1,
         ...(edgeYsMm.length ? { edge_ys_mm: edgeYsMm } : {}),
+        contour_sharp: contourSharp,
+        ...(contourArcs.length ? { contour_arcs: contourArcs } : {}),
       },
     });
   }
