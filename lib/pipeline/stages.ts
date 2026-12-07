@@ -885,6 +885,18 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
             ],
           };
         }
+        // The facing edgeYs are absolute Y too (V4.16
+        // facing-edgeYs): the estimator gates the ey ± toolR
+        // insets against the (placed) bbox, so untranslated
+        // edgeYs corrupt the gate by the placement offset
+        // (kookabus P02: dy +6.35 mm — its insets would land
+        // 6.35 mm off and the count would be wrong).
+        if (L.est.edge_ys_mm !== undefined) {
+          L.est = {
+            ...L.est,
+            edge_ys_mm: L.est.edge_ys_mm.map((y) => pyRound(y + dy, 3)),
+          };
+        }
         // The pocket notch bboxes are absolute XY too — and
         // the pocket estimator (estPocketFilled) reads their
         // positions against the pocket bbox, so untranslated

@@ -1266,6 +1266,24 @@ export function mergeLayerEstimate(e0: LayerEstimate, incoming: LayerEstimate): 
       } else if (!Array.isArray(cur)) {
         delete (e0 as Record<string, unknown>)[k];
       }
+    } else if (k === "edge_ys_mm") {
+      // V4.16 facing-edgeYs: horizontal-edge Ys concatenate
+      // (per profile outline), like corner_angles_deg — a
+      // merged profile layer's list is the union of its
+      // outlines' edge Ys. A duplicate Y is harmless: the
+      // estimator's near-line gate suppresses the second copy
+      // (the first copy's inset is already in its line set).
+      // A side without the field leaves the merged list
+      // unknown (the key is dropped) and the estimator falls
+      // back to the grid+boundary lines only.
+      const cur = e0[k] as number[] | undefined;
+      if (Array.isArray(cur) && Array.isArray(v)) {
+        (e0 as Record<string, unknown>)[k] = [...cur, ...(v as number[])];
+      } else if (cur === undefined && Array.isArray(v)) {
+        (e0 as Record<string, unknown>)[k] = [...(v as number[])];
+      } else if (!Array.isArray(cur)) {
+        delete (e0 as Record<string, unknown>)[k];
+      }
     }
   }
 }
@@ -2809,6 +2827,24 @@ async function classifySolid(
   // fit check and the manifest.
   let suggestedMaterial: SuggestedMaterial | null = null;
 
+  // Horizontal-edge Ys (V4.16 facing-edgeYs — a verbatim port
+  // of facingRaster's collection in lib/execution/toolpaths.ts):
+  // the Y of every horizontal line seg, rounded to 1e-6, deduped,
+  // sorted ascending. The facing estimator prices the ey ± toolR
+  // inset lines from these; the profile est carries them too so
+  // the facing fix-up can copy them for an appended facing layer
+  // (the B16 area_mm2 pattern). A facing layer carries a single
+  // outer loop and no islands, so the profile segs are the whole
+  // collection — the generator's island edges have no facing
+  // counterpart. Emitted only when non-empty (the V4.17
+  // conditional-emission pattern).
+  const edgeYs = new Set<number>();
+  for (const s of profileSegs) {
+    if (s.kind !== "line" || !s.p1 || !s.p2) continue;
+    if (Math.abs(s.p1.y - s.p2.y) < 1e-9) edgeYs.add(Math.round(s.p1.y * 1e6) / 1e6);
+  }
+  const edgeYsMm = [...edgeYs].sort((a, b) => a - b);
+
   // Profile last. (Python's _pest carries the full estimate:
   // area / min width / bbox from the profile polygon — B16
   // added area_mm2 to it alongside the facing layer, and the
@@ -2833,6 +2869,7 @@ async function classifySolid(
       pyRound(Math.max(...pys), 3),
     ];
   }
+  if (edgeYsMm.length) profEst.edge_ys_mm = edgeYsMm;
   addLayer("PROFILE_THRU", "profile", 0.0, thickness, profileSegs, { est: profEst });
 
   // ---- facing (B16): stock thicker than the part gets a facing
@@ -2880,6 +2917,7 @@ async function classifySolid(
           pyRound(Math.max(...fpy), 3),
         ],
         loop_count: 1,
+        ...(edgeYsMm.length ? { edge_ys_mm: edgeYsMm } : {}),
       },
     });
   }

@@ -1267,9 +1267,12 @@ const FACING_CLEARANCE_MM = 5.0;
  *   of the layer — accepted, filed not fixed);
  * - a raster of horizontal runs at stepover, one per line
  *   (grid ys inside the inset band plus the yBot/yTop boundary
- *   lines, mirroring facingRaster's line set minus the edgeYs
- *   inset lines the est cannot see — P04 +2 lines, kook P02 +4,
- *   a known residual: -10.8% and -8.4% on those two layers);
+ *   lines plus the edgeYs inset lines (ey ± toolR, V4.16
+ *   facing-edgeYs) the classifier ships in `edge_ys_mm`,
+ *   mirroring facingRaster's line set: P04 +2 lines, kook P02
+ *   +4 — the E1 model's largest residual, closed by this port
+ *   (P04 gap -14.95 -> -1.47 s; P02 -1205.26 -> +47.39 s, the
+ *   remainder being the rapid model below, not the lines);
  * - every raster run re-enters from clearance (connectSafe never
  *   passes on the five jobs: the zigzag connect is a chord
  *   across a curved wall, and the snapped endpoints sit in the
@@ -1280,8 +1283,12 @@ const FACING_CLEARANCE_MM = 5.0;
  *   ported (it is off by ~47x in V4);
  * - vertical rapids down to approach and up to clearance per
  *   entry, plus one horizontal traverse per level boundary.
- * On the five jobs' 12 facing layers this prices motion at
- * mean |error| 2.8%, max 10.8% (old estPocket: 35.4%). */
+ * On the five jobs' 13 facing layers this prices motion at
+ * mean |error| 1.4%, max 3.0% (E1's model before the edgeYs
+ * port: 2.8% / 10.8%; old estPocket: 35.4%). In seconds the
+ * two deep kookabus layers sit at -62.0 s / +47.4 s — the
+ * rapid model (a phantom retract per level + the horizontal
+ * mis-split, filed as a follow-up), not the line count. */
 export function estFacing(
   layer: PlanInputLayer,
   tool: PlanTool,
@@ -1309,10 +1316,24 @@ export function estFacing(
     cum += li === n - 1 ? depth - (n - 1) * stepdown : stepdown;
     cumDrops.push(cum);
   }
-  // Raster line count (mirror facingRaster's line set, minus the
-  // edgeYs inset lines the est cannot see): grid lines at
+  // Raster line count (mirror facingRaster's line set, INCLUDING
+  // the edgeYs inset lines — V4.16 facing-edgeYs): grid lines at
   // y0 + k*stepover whose y lies in the inset band, plus the
-  // yBot/yTop boundary lines when no grid line covers them.
+  // yBot/yTop boundary lines when no grid line covers them, plus
+  // an inset line on each side of every horizontal edge (ey ±
+  // toolR) the classifier shipped in `edge_ys_mm`. The collection
+  // is the classifier's (a verbatim port of facingRaster's: a
+  // line seg with |p1.y - p2.y| < 1e-9, rounded to 1e-6); the
+  // bounds check (y in [y0, y1]) and the 0.05 near-line gate are
+  // facingRaster's verbatim. Where the geometry differs, say so:
+  // the generator gates against the ACTUAL lines (a grid line
+  // that produced no runs is not in its set) and drops an inset
+  // whose runsAt returns no runs; the est gates against its
+  // grid+boundary Ys — which it assumes all produce runs (exact
+  // on the five jobs, E1 §1) — and counts the inset without a
+  // runs check, so it can over-count where an inset y falls in
+  // empty space (a shallow notch). A layer without the field
+  // prices the grid+boundary lines only (the pre-fix behaviour).
   // No raster line fits when the outline is narrower than the
   // tool diameter (h <= 2*toolR).
   let nLines = 0;
@@ -1332,6 +1353,19 @@ export function estFacing(
       const yTop = y1 - toolR;
       if (!valid.some((y) => Math.abs(y - yBot) <= 0.05)) valid.push(yBot);
       if (!valid.some((y) => Math.abs(y - yTop) <= 0.05)) valid.push(yTop);
+      // Interior horizontal edges (V4.16 facing-edgeYs — mirrors
+      // facingRaster): an inset line on each side of every
+      // horizontal edge; keep() in the generator drops the side
+      // that lies in empty space, and the est's no-runs-check
+      // caveat above applies. Lines already covered within a
+      // hair are skipped, as in the generator.
+      for (const ey of e.edge_ys_mm ?? []) {
+        for (const y of [ey + toolR, ey - toolR]) {
+          if (y < y0 - 1e-9 || y > y1 + 1e-9) continue;
+          if (valid.some((l) => Math.abs(l - y) <= 0.05)) continue;
+          valid.push(y);
+        }
+      }
       nLines = valid.length;
     }
   }
@@ -2638,6 +2672,12 @@ export function fixFacingLayers(
         perimeter_mm: pest.perimeter_mm,
         bbox_mm: pest.bbox_mm,
         loop_count: 1,
+        // V4.16 facing-edgeYs: the profile est carries the
+        // edgeYs so an appended facing prices its inset lines
+        // too (copied, not aliased — the ests are mutated
+        // elsewhere). A profile without them prices
+        // grid+boundary lines only.
+        ...(pest.edge_ys_mm ? { edge_ys_mm: [...pest.edge_ys_mm] } : {}),
       },
     });
     added.push(facingName);

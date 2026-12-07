@@ -171,6 +171,27 @@ describe("fixFacingLayers (merged-stock fix-up)", () => {
     expect(f.segment_count).toBe(1);
   });
 
+  test("an appended facing carries the profile est's edgeYs (V4.16 facing-edgeYs)", () => {
+    // The classifier emits edge_ys_mm on the profile est too, so
+    // an appended facing prices its inset lines — copied, not
+    // aliased (the ests are mutated elsewhere).
+    const pest = {
+      area_mm2: 1587,
+      min_width_mm: 46,
+      depth_mm: 8.0,
+      perimeter_mm: 144.513,
+      bbox_mm: [0, 0, 46, 46] as [number, number, number, number],
+      loop_count: 1,
+      edge_ys_mm: [10, 30],
+    };
+    const layers = [layer("P01_P01__PROFILE_THRU", "profile", "P01_P01", 8.0, pest)];
+    const out = fixFacingLayers(layers, [{ name: "P01_P01", z_top: 8.0 }], 10);
+    expect(out.added).toEqual(["P01_P01__FACING"]);
+    const f = layers.find((L) => L.layer === "P01_P01__FACING")!;
+    expect(f.est.edge_ys_mm).toEqual([10, 30]);
+    expect(f.est.edge_ys_mm).not.toBe(pest.edge_ys_mm);
+  });
+
   test("derives the width from the bbox when the profile est has no min_width", () => {
     const layers = [
       layer("P01_P01__PROFILE_THRU", "profile", "P01_P01", 8.0, {

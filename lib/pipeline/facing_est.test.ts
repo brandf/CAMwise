@@ -167,6 +167,7 @@ describe("facing estimator (V4.24 E1)", () => {
 // on P02: a phantom retract per level + the horizontal mis-split —
 // filed as a follow-up, §1/§4), so P02 pins 8240.95 against motion
 // 8193.56, and P04 pins 136.97 against motion 138.45 (−1.47 s).
+// The `edge_ys_mm` field is typed now (M2); the M1 casts are gone.
 describe("facing estimator edgeYs inset lines (V4.16 facing-edgeYs)", () => {
   const st = toolplanSettings(CFG);
   st._part_z_top = {};
@@ -183,8 +184,29 @@ describe("facing estimator edgeYs inset lines (V4.16 facing-edgeYs)", () => {
       bbox_mm: [183.05, 26.35, 322.05, 131.85],
       loop_count: 1,
       edge_ys_mm: [43.025, 60.475],
-    } as PlanInputLayer["est"]);
+    });
     expect(estPocket(L, makeEndmill(12.7, st), st)).toBeCloseTo(8240.95, 0);
+  });
+
+  test("kookabus P02, EM6.35, 30 levels: the same edges at the finer stepover", () => {
+    // The same outline at the finer tool (stepover 2.54, toolR
+    // 3.175): the grid+boundary predictor counts 41 lines and the
+    // generator runs 45 — the same 4 inset lines (the insets sit
+    // at 39.85/46.20 and 57.30/63.65, none near a grid line).
+    // Base prices 13803.7 (41 lines) — the E1 test below pins the
+    // no-field fallback at that value. Motion 15072.99 s; the fix
+    // lands +4.27 s off it (the rapid model again, smaller here
+    // because the horizontal proxy errs less at the fine stepover).
+    const L = facingLayer("P02_P02__FACING", "P02_P02", 88.1, {
+      area_mm2: 14580.925,
+      perimeter_mm: 490.133,
+      min_width_mm: 105.5,
+      depth_mm: 88.1,
+      bbox_mm: [183.05, 26.35, 322.05, 131.85],
+      loop_count: 1,
+      edge_ys_mm: [43.025, 60.475],
+    });
+    expect(estPocket(L, makeEndmill(6.35, st), st)).toBeCloseTo(15077.26, 0);
   });
 
   test("eight_parts P04, EM6.35, 3 levels: 2 inset lines from 1 edge", () => {
@@ -199,7 +221,7 @@ describe("facing estimator edgeYs inset lines (V4.16 facing-edgeYs)", () => {
       bbox_mm: [269.45, 26.35, 319.45, 66.35],
       loop_count: 1,
       edge_ys_mm: [46.35],
-    } as PlanInputLayer["est"]);
+    });
     expect(estPocket(L, makeEndmill(6.35, st), st)).toBeCloseTo(136.97, 0);
   });
 
@@ -217,7 +239,7 @@ describe("facing estimator edgeYs inset lines (V4.16 facing-edgeYs)", () => {
       bbox_mm: [-60, -40, 60, 40],
       loop_count: 1,
       edge_ys_mm: [-40, 40],
-    } as PlanInputLayer["est"]);
+    });
     expect(estPocket(L, makeEndmill(12.7, st), st)).toBeCloseTo(79.8, 0);
   });
 });

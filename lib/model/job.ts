@@ -257,6 +257,20 @@ export interface LayerEstimate {
    * collapse is at or below the plan's wall offset has no
    * ring 0 and contributes no flat. */
   loop_rings?: LoopRingFit[];
+  /** Horizontal-edge Ys (V4.16 facing-edgeYs): the Y coordinates
+   * of the outline's horizontal line segments, as the classifier
+   * found them in the profile segs — the same collection the
+   * generator runs in facingRaster (toolpaths.ts): a line seg
+   * with |p1.y - p2.y| < 1e-9, rounded to 1e-6, deduped. The
+   * facing estimator needs them to price the edgeYs inset lines
+   * (ey ± toolR) it cannot see from area/perimeter/bbox alone.
+   * Emitted ONLY when non-empty (the V4.17 conditional-emission
+   * pattern) — an absent field means no horizontal edges, so the
+   * estimator prices the grid+boundary lines only. Emitted on
+   * the profile est as well as the facing est (the facing fix-up
+   * copies the profile est for an appended facing layer, so the
+   * field must ride along — the B16 area_mm2 pattern). */
+  edge_ys_mm?: number[];
   /** Island count (V4.23): the number of rib/boss islands rising
    * above this pocket's floor, as the classifier found them.
    * Emitted ONLY when nonzero (the V4.17 conditional-emission
