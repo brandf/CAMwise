@@ -28,6 +28,7 @@ import {
   planTotalSeconds,
   type LayerEstimate,
   type LayerOperation,
+  type LoopRingFit,
   type Plan,
   type PlanLayer,
   type PlanLayerTabs,
@@ -1492,21 +1493,33 @@ export function estFacing(
  * (the ringfit guard pattern): single-loop layers keep entries
  * == contours == 1, byte-identical behaviour. A 0 count falls
  * back to contours — never price zero entries on a layer that
- * cuts (the merged no-ring guard's mixed-layer limitation). */
+ * cuts (the merged no-ring guard's mixed-layer limitation).
+ * Shared with the start_mm horizontal pricing below so the
+ * entry count and the start list can never disagree about
+ * which loops cut. */
+function pocketCuttingRings(
+  layer: PlanInputLayer,
+  toolR: number,
+  genWallOff: number,
+  contours: number,
+): LoopRingFit[] | null {
+  const rings = layer.est.loop_rings;
+  if (rings === undefined || rings.length !== contours || contours <= 1) return null;
+  return rings.filter((r) => {
+    const filled = r.notches.some((n) => n.width_mm < 2 * toolR && n.mouth_mm <= 2 * toolR);
+    return r.collapse_mm > genWallOff || filled;
+  });
+}
+
 function pocketEntryCount(
   layer: PlanInputLayer,
   toolR: number,
   genWallOff: number,
   contours: number,
 ): number {
-  const rings = layer.est.loop_rings;
-  if (rings === undefined || rings.length !== contours || contours <= 1) return contours;
-  let entries = 0;
-  for (const r of rings) {
-    const filled = r.notches.some((n) => n.width_mm < 2 * toolR && n.mouth_mm <= 2 * toolR);
-    if (r.collapse_mm > genWallOff || filled) entries++;
-  }
-  return entries > 0 ? entries : contours;
+  const cutting = pocketCuttingRings(layer, toolR, genWallOff, contours);
+  if (cutting === null) return contours;
+  return cutting.length > 0 ? cutting.length : contours;
 }
 
 export function estPocket(
@@ -1772,11 +1785,49 @@ export function estPocket(
   let total = cutT + entries * plungeS + feedT;
   // rapids: per level per entry, one vertical retract (gap +
   // level_depth) and one horizontal approach — the nominal 10 mm
-  // on level 0, the span on levels 1+ when it is derivable
+  // on level 0, the span on levels 1+ when it is derivable.
+  // V4.16 pocket start_mm (Finding-6 port, F6 model): when the
+  // classifier emitted the cutting loops' starts, the horizontal
+  // approaches price the TRUE path the generator rapids —
+  // `path` = Σ consecutive cutting-start distances (the
+  // inter-loop jumps, once per level) and `ret` = last cutting
+  // start → first cutting start (the level-boundary return —
+  // buildPocket traverses the loops in the SAME order every
+  // level, it does not snake, so the boundary jump is real).
+  // Level 0 keeps the nominal first approach (APPROACH_MM):
+  // the previous operation's end is invisible to the layer
+  // estimator (E3's domain). Without the starts — or with a
+  // single cutting loop, whose level-boundary return is a
+  // within-loop span this model cannot see — the nominal stands.
+  const cuttingStarts = (() => {
+    const cutting = pocketCuttingRings(layer, toolR, genWallOff, contours);
+    if (cutting === null) return null;
+    const starts: [number, number][] = [];
+    for (const r of cutting) {
+      if (r.start_mm === undefined) return null;
+      starts.push(r.start_mm);
+    }
+    return starts.length > 1 ? starts : null;
+  })();
+  let pathMm = 0;
+  let retMm = 0;
+  if (cuttingStarts !== null) {
+    for (let i = 1; i < cuttingStarts.length; i++) {
+      pathMm += Math.hypot(
+        cuttingStarts[i]![0] - cuttingStarts[i - 1]![0],
+        cuttingStarts[i]![1] - cuttingStarts[i - 1]![1],
+      );
+    }
+    const first = cuttingStarts[0]!;
+    const last = cuttingStarts[cuttingStarts.length - 1]!;
+    retMm = Math.hypot(last[0] - first[0], last[1] - first[1]);
+  }
   for (let li = 0; li < nPasses; li++) {
     const levelDepth = Math.min((li + 1) * stepdown, depth);
     total += (entries * (gap + levelDepth)) / RAPID_MM_S;
-    if (li === 0 || spanMm === null) {
+    if (cuttingStarts !== null) {
+      total += (li === 0 ? APPROACH_MM + pathMm : retMm + pathMm) / RAPID_MM_S;
+    } else if (li === 0 || spanMm === null) {
       total += (entries * APPROACH_MM) / RAPID_MM_S;
     } else {
       total += (entries * spanMm) / RAPID_MM_S;

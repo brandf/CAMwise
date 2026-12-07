@@ -2564,6 +2564,17 @@ async function classifySolid(
         // rounded UP to 3 dp (ceil — rounding down could skip
         // a ring-forming loop); a degenerate loop that never
         // collapses is capped at 9999, i.e. never skipped.
+        // V4.16 pocket start_mm: this loop's DESIGN start
+        // (loopStartMm, the same function the F6 through-cut
+        // `loops` records use) — the estimator prices the
+        // inter-loop rapids from the cutting loops' starts.
+        // The generator rapids to the ring-0 start (offset
+        // inward by genWallOff); the design start is within
+        // wallOff of it, negligible at 50 mm/s (D0.60: design
+        // path 126.358 vs motion 127.32, ret exact — battery
+        // _v424pocket_starts §1.3). Emitted only when known
+        // (V4.17 pattern); without it the estimator keeps the
+        // nominal 10 mm approach.
         loop_rings: [
           {
             perim_mm: pyRound(segsPerimeter(segs), 3),
@@ -2575,6 +2586,7 @@ async function classifySolid(
               const c = loopCollapseMm({ layer: "", segs: geom, closed: true }, poly);
               return Number.isFinite(c) ? Math.ceil(c * 1000) / 1000 : 9999;
             })(),
+            ...(loopStartMm(segs) !== null ? { start_mm: loopStartMm(segs)! } : {}),
           },
         ],
       },

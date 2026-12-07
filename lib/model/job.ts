@@ -210,12 +210,20 @@ export interface ThroughCutLoopRecord {
  * (the merged layer values are the sums over loops); `notches`
  * are the loop's own narrow-slot notches (the merged layer
  * value is the concatenation); `collapse_mm` is the largest
- * wall offset at which the loop still forms a ring. */
+ * wall offset at which the loop still forms a ring. `start_mm`
+ * (V4.16 pocket start_mm port) is the DESIGN loop's start
+ * (loopStartMm — the same function the F6 through-cut `loops`
+ * records use); the estimator prices the inter-loop rapids
+ * from the cutting loops' starts when present. Emitted only
+ * when known — an absent field means the layer predates the
+ * records' starts, and the estimator falls back to the nominal
+ * 10 mm approach. */
 export interface LoopRingFit {
   perim_mm: number;
   shrink: number;
   notches: PocketNotch[];
   collapse_mm: number;
+  start_mm?: [number, number];
 }
 
 export interface LayerEstimate {
@@ -280,7 +288,10 @@ export interface LayerEstimate {
    * generator's own offsetLoop, rounded UP to 3 dp — rounding
    * down could skip a ring-forming loop); a loop whose
    * collapse is at or below the plan's wall offset has no
-   * ring 0 and contributes no flat. */
+   * ring 0 and contributes no flat. Each record also carries
+   * the loop's DESIGN start (`start_mm`, V4.16 pocket start_mm
+   * port) when known; the estimator prices the inter-loop
+   * rapids from the cutting loops' starts. */
   loop_rings?: LoopRingFit[];
   /** Horizontal-edge Ys (V4.16 facing-edgeYs): the Y coordinates
    * of the outline's horizontal line segments, as the classifier
