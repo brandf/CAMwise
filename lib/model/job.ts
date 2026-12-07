@@ -940,6 +940,14 @@ export interface ValidationPartResult {
   /** Footprint-local extra stock (mm³) + its max thickness
    * (mm) — the sheet beyond the kerf is scrap, not counted. */
   extra_volume_mm3: number;
+  /** The kerf/voids portion of extra_volume_mm3 (mm³): extra
+   * stock below the part top, excluding the above-top wedge
+   * and skipped-loop voids. This is the decomposition the
+   * stock-triage slice pins: the pocket-corner wedge (a round
+   * tool cannot clear a sharp internal corner) lives here,
+   * while the facing corner wedge lives in the above-top
+   * portion (extra_volume_mm3 minus this field). */
+  extra_kerf_void_mm3: number;
   extra_max_thickness_mm: number;
   /** The worst extra cluster's centroid (job-frame mm), for
    * debugging — the extra verdict names no location without it. */

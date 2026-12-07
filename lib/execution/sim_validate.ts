@@ -1993,6 +1993,7 @@ export function validateStock(
       oopsie_max_depth_mm: r3(oopsieMax),
       oopsie_worst_cluster: worstCluster,
       extra_volume_mm3: r3(extraVol),
+      extra_kerf_void_mm3: r3(extraRemaining),
       extra_max_thickness_mm: r3(extraMax),
       extra_worst_cluster: extraWorstCluster,
       attachment_area_mm2: r3(attachment),
