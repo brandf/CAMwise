@@ -12,6 +12,7 @@ import {
   heightAt, prepareSim, simulateAll, arcStepDeg,
 } from "./sim.ts";
 import { fillDisc, capsuleRowInterval } from "./sim_verify.ts";
+import { downsampleHeights } from "./sim_grid.ts";
 import type { DexelGrid } from "./sim.ts";
 
 // ---------------------------------------------------------------- profiles
@@ -347,6 +348,71 @@ describe("verifier raster helpers", () => {
     fillDisc(grid, F, -48.675, 0.025, 2.5, 0);
     const i = 176, j = 800;
     expect(F[j * grid.nx + i]).toBe(0);
+  });
+
+  test("fillDisc covers a column the fine-grid sim cut when the disc edge sits ~pitch/2 away", () => {
+    // V4.14 follow-up (fillDisc pitch/2 expansion): the same class
+    // as the rasteriseCapsule false gouge (ac5d88a) — the sim runs
+    // on the fine prepass grid while F is rasterised on the stock
+    // grid, so a disc edge can pass within half a stock column of
+    // a stock column centre while the fine block under it is fully
+    // inside the cut. Here the generator's drill centre
+    // (10.1025, 10.05) sits 0.04 mm from the verifier's disc
+    // centre (10.0625, 10.05) and the verifier's radius (3.145)
+    // is 0.03 under the tool radius (3.175) — the classifier's
+    // tolerance corner (wireIsSingleCircle accepts arc centres /
+    // radii within 0.05 of the first arc). The stock column at
+    // (13.25, 9.95) is 0.0441 mm outside the verifier's disc —
+    // just inside pitch/2 (0.05) — but all four fine columns
+    // under it are cut to the floor, so the downsampled sim height
+    // is the floor while fillDisc leaves F at the stock top: a
+    // false gouge in the (sim, F) pair. (The global check's
+    // boundary band excuses this column — it sits 0.056 mm from
+    // the loop wall, inside the 0.075 mm band — so no check-A
+    // verdict changes on this config; the test pins the F-map
+    // defect itself, which is what fillDisc controls. The
+    // double-tolerance corner, where columns peek past the band,
+    // is a follow-up — see the battery log.)
+    const cx = 10.0625, cy = 10.05, rVer = 3.145;
+    const gx = 10.1025, gy = 10.05;
+    const prep = prepareSim(fakeJob(
+      [{ tool_id: "EM6.35", moves: [
+        { t: "rapid", x: gx, y: gy, z: 15 },
+        { t: "feed", x: gx, y: gy, z: 0 },
+        { t: "rapid", x: gx, y: gy, z: 15 },
+      ] }],
+      [{ id: "EM6.35", kind: "endmill", dia_mm: 6.35 }],
+    ));
+    simulateAll(prep);
+    // Stock grid at the coarsened pitch (0.1), same origin as the
+    // fine grid — the kookabus/eight_parts configuration.
+    const grid = createGrid(prep.stock, {
+      pitch_mm: 0.1, nx: 200, ny: 200, columns: 40000,
+      coarse: true, coarse_reason: "test",
+    });
+    const simDown = downsampleHeights(prep.grid.heights, prep.grid.nx, prep.grid.ny, grid.nx, grid.ny);
+    const F = new Float32Array(grid.nx * grid.ny).fill(10);
+    fillDisc(grid, F, cx, cy, rVer, 0);
+    // Column (132, 99), centre (13.25, 9.95): the sim cut it clean.
+    const col = 99 * grid.nx + 132;
+    expect(simDown[col]).toBe(0);
+    // All four fine columns under it are at the floor.
+    for (let fj = 2 * 99; fj < 2 * 99 + 2; fj++) {
+      for (let fi = 2 * 132; fi < 2 * 132 + 2; fi++) {
+        expect(prep.grid.heights[fj * prep.grid.nx + fi]).toBe(0);
+      }
+    }
+    // ...and fillDisc must cover it: the disc edge is 0.0441 mm
+    // away — inside pitch/2 — and the fine block under it is
+    // fully cut, so F must read the floor, not the stock top.
+    expect(F[col]).toBe(0);
+    // No column the sim cut to the floor is left at the stock top
+    // (17 such columns on the unexpanded disc).
+    let missed = 0;
+    for (let k = 0; k < grid.nx * grid.ny; k++) {
+      if (simDown[k]! < 1 && F[k]! > 9) missed++;
+    }
+    expect(missed).toBe(0);
   });
 
   test("capsuleRowInterval returns the edge row exactly R from a horizontal segment", () => {
