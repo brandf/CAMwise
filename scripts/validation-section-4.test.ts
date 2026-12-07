@@ -684,8 +684,12 @@ describe("VALIDATION.md §4 regressions", () => {
       // the a62aa8d base; the 0.1 is rounding in the per-layer
       // sums). Facing corner wedge (this slice) moves it +4.5 to
       // 9745.7, measured fresh on the rebased tree (base d16fc15)
-      // with this test's own invocation.
-      expect(planA.total_seconds).toBe(9745.7);
+      // with this test's own invocation. P02 estimator over-price
+      // (V4.14 follow-up (a)) moves it −4.5 to 9741.2, measured
+      // fresh on the rebased tree (base 42210dd) with this test's
+      // own invocation — the per-junction round-join clearance
+      // stops pricing shadowed notch joins on the P02 facing.
+      expect(planA.total_seconds).toBe(9741.2);
       expect(j.spacing.profile_tools_from).toBe("plan A");
       expect(j.flags.some((f: string) => f.includes("TOOL PLAN"))).toBe(false);
       expect(partByLabel(j, "P01").layers.length).toBe(9);
