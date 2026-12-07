@@ -154,6 +154,16 @@ function seekGridFor(prep: PreparedSim, data: SeekData): SimGrid {
 }
 
 describe("delta log + seek (v2)", () => {
+  // The "slices tile" test's configured timeout (Bun per-test
+  // option, third arg — the same pattern every other test in this
+  // file uses). It carries NO explicit timeout yet, so its effective
+  // timeout is Bun's 5000 ms default — and the workload itself takes
+  // 3.1–5.7 s (solo 3.09–4.65 s, 5.72 s under load), so the default
+  // has no headroom: the test flakes on the timeout under load,
+  // never on an assertion (V4.13). M2 raises this; the headroom test
+  // below pins that it stays ≥ 2× the measured runtime.
+  const SLICES_TILE_TIMEOUT_MS = 5000;
+
   test("slices tile [0, moves) and checkpoints bracket the job", () => {
     const prep = prepareSim(longJob());
     const total = prep.flat.moves.length;
@@ -201,6 +211,24 @@ describe("delta log + seek (v2)", () => {
     expect(stats.bytes).toBe(
       headerBytes + data.slices.length * 20 + stats.entries * 16 + cps.length * 12,
     );
+  });
+
+  test("slices tile timeout has 2x headroom over its measured runtime (V4.13)", () => {
+    // RED on base: the slices-tile test runs on Bun's 5000 ms
+    // default while its workload takes 3.1–5.7 s in this run's
+    // conditions, so 2× the runtime exceeds the timeout. This test
+    // re-runs the same workload (prepareSim + buildSeekData on the
+    // longJob — the same calls the slices-tile test makes) and
+    // asserts the configured timeout is at least twice the runtime
+    // measured in THIS run, so it holds solo and under load alike.
+    // It does not weaken any assertion: the slices-tile test keeps
+    // its own expects; this one only pins the timeout headroom.
+    const t0 = performance.now();
+    const prep = prepareSim(longJob());
+    buildSeekData(prep, { checkpointCutSeconds: 60 });
+    const ms = performance.now() - t0;
+    console.log(`slices-tile workload: ${ms.toFixed(0)} ms vs timeout ${SLICES_TILE_TIMEOUT_MS} ms`);
+    expect(SLICES_TILE_TIMEOUT_MS).toBeGreaterThanOrEqual(2 * ms);
   });
 
   test("seek to every slice boundary equals a fresh sim, exactly", () => {
