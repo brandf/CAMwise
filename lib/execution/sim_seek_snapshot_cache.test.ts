@@ -103,8 +103,10 @@ function seekGridFor(prep: PreparedSim, data: SeekData): SimGrid {
 
 /** Build the long job with a snapshot at every slice, write all
  * snapshot files into a temp dir, and drop them from memory —
- * the file-loaded shape the view starts from. */
-async function fileLoadedData(): Promise<{ prep: PreparedSim; data: SeekData; dir: string }> {
+ * the file-loaded shape the view starts from. The checkpoint
+ * index is built BEFORE the drop (it lists the snapshot files,
+ * so it must be taken while data.snapshots still holds them). */
+async function fileLoadedData(): Promise<{ prep: PreparedSim; data: SeekData; dir: string; index: ReturnType<typeof checkpointIndex> }> {
   const prep = prepareSim(longJob());
   const { data } = buildSeekData(prep, { checkpointCutSeconds: 30, snapshotSliceInterval: 1 });
   expect(data.snapshots.map((s) => s.slice)).toEqual([0, 1, 2, 3]);
@@ -112,14 +114,14 @@ async function fileLoadedData(): Promise<{ prep: PreparedSim; data: SeekData; di
   for (const snap of data.snapshots) {
     await writeGridSnapshotFile(dir, snap, data.tierDigest);
   }
+  const index = checkpointIndex(data);
   data.snapshots = [];
-  return { prep, data, dir };
+  return { prep, data, dir, index };
 }
 
 describe("snapshot cache for the view (lazy/on-demand)", () => {
   test("ensureSnapshotFor loads only the nearest snapshot and evicts past maxSnapshots", async () => {
-    const { data, dir } = await fileLoadedData();
-    const index = checkpointIndex(data);
+    const { data, dir, index } = await fileLoadedData();
     const cache = createSnapshotCache(dir, index, 2);
     try {
       // Target at the end of slice 3: only slice 3 is loaded.
@@ -139,19 +141,18 @@ describe("snapshot cache for the view (lazy/on-demand)", () => {
       const s0 = await ensureSnapshotFor(cache, data, data.slices[0].endMove);
       expect(s0?.slice).toBe(0);
       expect(data.snapshots.map((s) => s.slice)).toEqual([0, 1]);
-      // And loading slice 2 evicts slice 0 (its use is older than
-      // slice 1's refreshed use).
+      // And loading slice 2 evicts slice 1: slice 1's refreshed
+      // use (3) is older than slice 0's use (4).
       const s2 = await ensureSnapshotFor(cache, data, data.slices[2].endMove);
       expect(s2?.slice).toBe(2);
-      expect(data.snapshots.map((s) => s.slice)).toEqual([1, 2]);
+      expect(data.snapshots.map((s) => s.slice)).toEqual([0, 2]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   }, 60000);
 
   test("ensureSnapshotFor returns null when no snapshot is at-or-before the target", async () => {
-    const { data, dir } = await fileLoadedData();
-    const index = checkpointIndex(data);
+    const { data, dir, index } = await fileLoadedData();
     const cache = createSnapshotCache(dir, index, 2);
     try {
       // Mid-slice-0: the first snapshot sits at slice 0's END,
@@ -165,8 +166,7 @@ describe("snapshot cache for the view (lazy/on-demand)", () => {
   }, 60000);
 
   test("ensureSnapshotFor returns null for a missing file and keeps the cache intact", async () => {
-    const { data, dir } = await fileLoadedData();
-    const index = checkpointIndex(data);
+    const { data, dir, index } = await fileLoadedData();
     const cache = createSnapshotCache(dir, index, 2);
     try {
       // Load slice 3 first so the cache holds something.
@@ -182,8 +182,7 @@ describe("snapshot cache for the view (lazy/on-demand)", () => {
   }, 60000);
 
   test("seekToWithSnapshots seeks exactly while holding at most maxSnapshots", async () => {
-    const { prep, data, dir } = await fileLoadedData();
-    const index = checkpointIndex(data);
+    const { prep, data, dir, index } = await fileLoadedData();
     const cache = createSnapshotCache(dir, index, 2);
     try {
       const total = prep.flat.moves.length;

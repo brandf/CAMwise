@@ -42,7 +42,14 @@
 // snapshot and applies at most 50 slices instead of the whole
 // log. A snapshot is derived data — a missing, corrupt, or stale
 // snapshot file falls back to the apply-from-0 path, which is
-// always correct, just slower.
+// always correct, just slower. The view holds snapshots through
+// a bounded lazy cache (SnapshotCache — the nearest snapshot per
+// seek, evicted LRU past maxSnapshots), never all at once:
+// loading all 10 Kookabus snapshots up front costs 294.5 MB
+// retained and peaked the fresh process at 1806 MB against the
+// 1.5 GB bar. The restore copies the snapshot's values into the
+// grid's existing planes instead of cloning them, so a repeat
+// restore allocates nothing.
 //
 // The binary format (sim/delta.bin, see serializeSeekData): a
 // header (magic + grid dims + pitch + slice/checkpoint intervals
@@ -75,7 +82,7 @@ import { prepareSim, simulateRangeIntervals } from "./sim.ts";
 import type { PreparedSim } from "./sim.ts";
 import {
   CHUNK_COLUMNS, CHUNK_COLS, MAX_INTERVALS, allocateChunk, allocatedChunkCount, allocatedPlanesBytes,
-  cloneSimGrid, createSimGrid, promoteChunk, readChunkIntervals, tierDepth, tierSummary,
+  cloneSimGrid, createSimGrid, initChunkPlanes, readChunkIntervals, tierDepth, tierPlanes, tierSummary,
 } from "./sim_grid.ts";
 import type { ChunkPlanes, ChunkTier, SimGrid } from "./sim_grid.ts";
 import { runPrepass, SLICE_CUT_SECONDS } from "./sim_prepass.ts";
@@ -210,7 +217,9 @@ export type SeekData = {
    * delta.bin: snapshots live in their own files and are listed
    * in the checkpoint index. Empty for a log loaded from a file
    * until the caller loads the snapshot files (loadGridSnapshotFile)
-   * or rebuilds them offline (buildGridSnapshots). */
+   * or rebuilds them offline (buildGridSnapshots). The view loads
+   * them through the bounded lazy cache (SnapshotCache) instead
+   * of all at once — see ensureSnapshotFor. */
   snapshots: GridSnapshot[];
 };
 
@@ -771,14 +780,64 @@ export function snapshotAtOrBefore(data: SeekData, move: number): GridSnapshot |
   return best >= 0 ? snaps[best] : null;
 }
 
+/** Copy one snapshot chunk's values into a chunk at the FINAL
+ * tier (in place — the destination's planes are reused, never
+ * re-allocated): the snapshot's slots land in the same slots,
+ * and slots above the snapshot's tier start empty (lo = topMm,
+ * hi = 0 — the same empty slots initChunkPlanes/promoteChunk
+ * produce). Every plane of the destination is either set or
+ * filled, so no stale value survives from the grid's previous
+ * position. The snapshot's planes are only read, never aliased
+ * or written — the cached snapshot stays valid for reuse. */
+function copySnapshotChunkInto(dst: ChunkPlanes, src: ChunkPlanes, finalTier: ChunkTier, topMm: number): void {
+  dst.tier = finalTier;
+  dst.depth = tierDepth(finalTier);
+  if (finalTier === 0) {
+    // The snapshot tier must be 0 too (final >= snapshot, and
+    // tier 0 is the only tier with a single plane).
+    dst.planes[0].set(src.planes[0]);
+    return;
+  }
+  if (src.tier === 0) {
+    // Tier 0 -> tier N: slot 0's lo is 0, hi is the snapshot's hi0
+    // (the promoteChunk tier-0 branch, verbatim).
+    dst.planes[0].fill(0);
+    dst.planes[1].set(src.planes[0]);
+    for (let s = 1; s < dst.depth; s++) {
+      dst.planes[2 * s].fill(topMm);
+      dst.planes[2 * s + 1].fill(0);
+    }
+    return;
+  }
+  for (let s = 0; s < src.depth; s++) {
+    dst.planes[2 * s].set(src.planes[2 * s]);
+    dst.planes[2 * s + 1].set(src.planes[2 * s + 1]);
+  }
+  for (let s = src.depth; s < dst.depth; s++) {
+    dst.planes[2 * s].fill(topMm);
+    dst.planes[2 * s + 1].fill(0);
+  }
+}
+
 /** Restore a snapshot INTO the caller's grid (in place): the
  * grid becomes the snapshot's grid, with each allocated chunk
- * promoted to the log's FINAL tier (promoteChunk — the values
- * are preserved, extra slots start empty). Throws when the
- * snapshot's dims do not match the log's, or when a chunk's
- * snapshot tier is above its final tier (tiers only grow during
- * the sim — that would mean the snapshot is not from this log).
- * After the restore the grid holds state at snap.move. */
+ * at the log's FINAL tier (the values are preserved, extra slots
+ * start empty — the promoteChunk contract, done in one step).
+ * The restore allocates only for chunks the grid does not
+ * already hold at the final tier's shape: a chunk the grid
+ * already holds is restored by copying the snapshot's values
+ * into its existing planes (copySnapshotChunkInto), so a repeat
+ * restore allocates nothing — the old code cloned every plane
+ * and then promoted (two fresh grids per restore, ~60 MB of
+ * garbage per Kookabus restore, accumulating to +240 MB over 4
+ * full jumps under GC lag). A chunk the grid does not hold is
+ * taken from the grid's spare (stashed by restoreEmptyGrid or a
+ * previous restore) when one of matching shape is stashed.
+ * Throws when the snapshot's dims do
+ * not match the log's, or when a chunk's snapshot tier is above
+ * its final tier (tiers only grow during the sim — that would
+ * mean the snapshot is not from this log). After the restore
+ * the grid holds state at snap.move. */
 export function restoreSnapshotGrid(grid: SimGrid, data: SeekData, snap: GridSnapshot): void {
   const src = snap.grid;
   // The header scalars are compared with a 1e-9 tolerance, not
@@ -795,21 +854,70 @@ export function restoreSnapshotGrid(grid: SimGrid, data: SeekData, snap: GridSna
   if (grid.nx !== data.nx || grid.ny !== data.ny) {
     throw new Error(`cannot restore a snapshot into a ${grid.nx}x${grid.ny} grid (log is ${data.nx}x${data.ny})`);
   }
-  grid.chunks = src.chunks.map((c) =>
-    c ? { tier: c.tier, depth: c.depth, planes: c.planes.map((p) => p.slice()) } : null,
-  );
   grid.tiers.set(data.tierTable);
-  for (let idx = 0; idx < grid.chunks.length; idx++) {
-    const c = grid.chunks[idx];
-    if (!c) continue;
-    const finalTier = data.tierTable[idx];
-    if (finalTier < c.tier) {
-      throw new Error(`snapshot chunk ${idx} is tier ${c.tier}, above its final tier ${finalTier} — not from this log`);
+  for (let idx = 0; idx < src.chunks.length; idx++) {
+    const sc = src.chunks[idx];
+    const finalTier = data.tierTable[idx] as ChunkTier;
+    const gc = grid.chunks[idx];
+    if (!sc) {
+      // No snapshot chunk here: displace the live chunk into the
+      // spare when it is at final-tier shape (reusable by the
+      // next restore); a mid-seek chunk is dropped instead.
+      if (gc && gc.planes.length === tierPlanes(finalTier)) {
+        stashSpare(grid, idx, gc);
+      }
+      grid.chunks[idx] = null;
+      continue;
     }
-    if (finalTier > c.tier) {
-      promoteChunk(grid, idx % grid.chunksX, Math.floor(idx / grid.chunksX), finalTier as ChunkTier);
+    if (finalTier < sc.tier) {
+      throw new Error(`snapshot chunk ${idx} is tier ${sc.tier}, above its final tier ${finalTier} — not from this log`);
+    }
+    if (gc && gc.planes.length === tierPlanes(finalTier)) {
+      // The grid already holds this chunk at the final tier's
+      // shape: copy the values in, allocate nothing.
+      copySnapshotChunkInto(gc, sc, finalTier, grid.topMm);
+      continue;
+    }
+    // No chunk, or one at a smaller tier's shape (a mid-seek
+    // chunk — it is not reusable at the final tier, so it is
+    // dropped): take a spare chunk of matching shape when one is
+    // stashed, else allocate a fresh chunk at the final tier,
+    // values copied in once — no clone-then-promote double
+    // allocation.
+    const sp = takeSpare(grid, idx, finalTier);
+    if (sp) {
+      copySnapshotChunkInto(sp, sc, finalTier, grid.topMm);
+      grid.chunks[idx] = sp;
+    } else {
+      const next = initChunkPlanes(finalTier, grid.topMm);
+      copySnapshotChunkInto(next, sc, finalTier, grid.topMm);
+      grid.chunks[idx] = next;
     }
   }
+}
+
+/** Stash a chunk as a spare for the grid's next restore (only
+ * final-tier-shaped chunks are reusable — see
+ * restoreSnapshotGrid). Keeps any spare already stashed at the
+ * index: one spare per index is enough. */
+function stashSpare(grid: SimGrid, idx: number, chunk: ChunkPlanes): void {
+  if (!grid.spare) grid.spare = new Array<ChunkPlanes | null>(grid.chunks.length).fill(null);
+  if (!grid.spare[idx]) grid.spare[idx] = chunk;
+}
+
+/** Take a stashed spare chunk of the final tier's shape for a
+ * restore (or null when none is stashed). A spare chunk that
+ * does not match the shape is dropped — the final tier for an
+ * index is fixed for the log, so it can never match later. */
+function takeSpare(grid: SimGrid, idx: number, finalTier: ChunkTier): ChunkPlanes | null {
+  const sp = grid.spare?.[idx] ?? null;
+  if (!sp) return null;
+  if (sp.planes.length !== tierPlanes(finalTier)) {
+    grid.spare![idx] = null;
+    return null;
+  }
+  grid.spare![idx] = null;
+  return sp;
 }
 
 /** Restore the implicit move-0 snapshot (the empty grid: no
@@ -819,6 +927,19 @@ export function restoreSnapshotGrid(grid: SimGrid, data: SeekData, snap: GridSna
 export function restoreEmptyGrid(grid: SimGrid, data: SeekData): void {
   if (grid.nx !== data.nx || grid.ny !== data.ny) {
     throw new Error(`cannot restore the empty grid into a ${grid.nx}x${grid.ny} grid (log is ${data.nx}x${data.ny})`);
+  }
+  // Stash the grid's chunks as spares for the next restore
+  // instead of freeing them (see restoreSnapshotGrid): a full
+  // restore re-allocates ~60 MB otherwise, and the garbage
+  // accumulates under GC lag. Only final-tier-shaped chunks are
+  // reusable; a mid-seek chunk is dropped. A spare chunk the
+  // grid does not replace is kept.
+  if (!grid.spare) grid.spare = new Array<ChunkPlanes | null>(grid.chunks.length).fill(null);
+  for (let idx = 0; idx < grid.chunks.length; idx++) {
+    const c = grid.chunks[idx];
+    if (c && !grid.spare[idx] && c.planes.length === tierPlanes(data.tierTable[idx] as ChunkTier)) {
+      grid.spare[idx] = c;
+    }
   }
   grid.chunks.fill(null);
   grid.tiers.set(data.tierTable);
@@ -953,6 +1074,123 @@ export async function loadNearestSnapshot(
   if (!snap) return null;
   data.snapshots = [...data.snapshots, snap].sort((a, b) => a.slice - b.slice);
   return snap;
+}
+
+// ---------------------------------------------------------------- lazy snapshot cache (§6.5 fix round)
+//
+// The view used to load every snapshot up front (loadGridSnapshots:
+// all 10 Kookabus snapshots, 294.5 MB retained) and every restore
+// cloned the grid's planes — the fresh-process peak was 1806 MB
+// against the 1.5 GB bar. The view now holds a bounded cache
+// instead: the snapshot nearest the seek at hand is loaded on
+// demand, and snapshots past maxSnapshots are evicted
+// least-recently-used. A far seek still restores the nearest
+// snapshot and applies at most SNAPSHOT_SLICE_INTERVAL slices;
+// a snapshot that fails validation simply is not cached, and the
+// seek falls back to apply-from-0 — same as a missing snapshot.
+// The cache owns data.snapshots' eviction in a process that uses
+// it: do not mix it with loadGridSnapshots in one process (that
+// loader fills data.snapshots without recency, so the cache
+// evicts those snapshots first).
+
+/** A bounded, on-demand snapshot cache for the view: which job
+ * dir and checkpoint index the snapshots come from, how many
+ * snapshots stay in memory at once, and the last-use counter
+ * per loaded slice (LRU order). maxSnapshots 2 is the working
+ * set for scrubbing — the snapshot bracketing the playhead from
+ * each side — at ~120 MB worst case for Kookabus. */
+export type SnapshotCache = {
+  jobDir: string;
+  index: CheckpointIndex;
+  maxSnapshots: number;
+  /** slice -> monotonically increasing use counter. */
+  lastUsed: Map<number, number>;
+  uses: number;
+};
+
+/** Create a lazy snapshot cache for a job dir (no file is read
+ * until the first seek needs one). */
+export function createSnapshotCache(
+  jobDir: string,
+  index: CheckpointIndex,
+  maxSnapshots = 2,
+): SnapshotCache {
+  if (!(maxSnapshots >= 1) || !Number.isInteger(maxSnapshots)) {
+    throw new Error("snapshot cache must hold at least 1 snapshot");
+  }
+  return { jobDir, index, maxSnapshots, lastUsed: new Map(), uses: 0 };
+}
+
+/** Ensure the snapshot nearest at-or-before `targetMove` is in
+ * data.snapshots (chosen from the checkpoint index — no file is
+ * read to choose it), loading it from its file when it is not
+ * already cached, and evicting the least-recently-used snapshots
+ * past maxSnapshots. Returns the snapshot, or null when no
+ * snapshot is at-or-before the target or the file fails
+ * validation (the seek then falls back to apply-from-0 — the
+ * cache is left exactly as it was, nothing evicted on a failed
+ * load). A cache hit returns the in-memory snapshot and refreshes
+ * its recency — no file is read. */
+export async function ensureSnapshotFor(
+  cache: SnapshotCache,
+  data: SeekData,
+  targetMove: number,
+): Promise<GridSnapshot | null> {
+  const entries = (cache.index.snapshots ?? []).filter((e) => e.move <= targetMove);
+  if (!entries.length) return null;
+  const best = entries.reduce((a, b) => (b.move > a.move ? b : a));
+  const hit = data.snapshots.find((s) => s.slice === best.slice);
+  cache.uses++;
+  if (hit) {
+    cache.lastUsed.set(best.slice, cache.uses);
+    return hit;
+  }
+  const snap = await loadGridSnapshotFile(cache.jobDir, data, best.slice);
+  if (!snap) return null;
+  cache.lastUsed.set(best.slice, cache.uses);
+  data.snapshots = [...data.snapshots, snap].sort((a, b) => a.slice - b.slice);
+  // Evict the least-recently-used snapshots past the bound. A
+  // snapshot the cache never loaded (no recency entry — e.g. one
+  // loadGridSnapshots filled in) counts as oldest and is evicted
+  // first; the snapshot just loaded is the most recent and is
+  // never the eviction victim.
+  while (data.snapshots.length > cache.maxSnapshots) {
+    let victim = -1;
+    let victimUse = Infinity;
+    for (let i = 0; i < data.snapshots.length; i++) {
+      const use = cache.lastUsed.get(data.snapshots[i].slice) ?? -1;
+      if (use < victimUse) {
+        victimUse = use;
+        victim = i;
+      }
+    }
+    if (victim < 0) break;
+    cache.lastUsed.delete(data.snapshots[victim].slice);
+    data.snapshots.splice(victim, 1);
+  }
+  return snap;
+}
+
+/** Seek the grid asynchronously through the lazy snapshot cache:
+ * ensure the snapshot for the target is cached, then step with
+ * seekToAsync (same path, same re-simulation bound). The seek
+ * report's snapshotSlice names the snapshot the seek restored
+ * (-1 when it applied the log from the initial stock). A seek
+ * to the current position loads nothing. */
+export async function seekToWithSnapshots(
+  cache: SnapshotCache,
+  data: SeekData,
+  prep: PreparedSim,
+  grid: SimGrid,
+  state: SeekState,
+  targetMove: number,
+  resim?: (grid: SimGrid, startMove: number, endMove: number) => Promise<void>,
+): Promise<SeekReport> {
+  const target = Math.max(0, Math.min(data.moves, Math.floor(targetMove)));
+  if (target !== state.move) {
+    await ensureSnapshotFor(cache, data, target);
+  }
+  return seekToAsync(data, prep, grid, state, target, resim);
 }
 
 // ---------------------------------------------------------------- binary format

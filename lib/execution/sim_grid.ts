@@ -106,6 +106,18 @@ export type SimGrid = {
   /** Final tier per chunk (0 for unallocated). The per-chunk tier
    * table (§6.4) is this array, serialised. */
   tiers: Uint8Array;
+  /** Spare chunk planes for the seek restores (§6.5): chunks a
+   * restore displaced (or emptied) are stashed here instead of
+   * freed, and the next restore reuses a spare chunk of matching
+   * shape instead of allocating — a full Kookabus restore
+   * allocates ~60 MB fresh otherwise, and the garbage accumulates
+   * to +240 MB over 4 full jumps under GC lag. The spare holds
+   * at most one grid's worth of chunks, only at final-tier shape
+   * (a mid-seek chunk is dropped, never stashed), and a chunk
+   * leaves the spare when it enters the grid — it is never
+   * aliased to a live grid. Null when empty (a fresh grid, or a
+   * clone). Not serialised, not compared by gridsEqual. */
+  spare: (ChunkPlanes | null)[] | null;
 };
 
 /** Chunk index from chunk coordinates. */
@@ -134,6 +146,7 @@ export function createSimGrid(stock: StockSpec, pitchMm: number, nx: number, ny:
     chunksX, chunksY,
     chunks: new Array<ChunkPlanes | null>(n).fill(null),
     tiers: new Uint8Array(n),
+    spare: null,
   };
 }
 
@@ -386,6 +399,10 @@ export function cloneSimGrid(grid: SimGrid): SimGrid {
       c ? { tier: c.tier, depth: c.depth, planes: c.planes.map((p) => p.slice()) } : null,
     ),
     tiers: new Uint8Array(grid.tiers),
+    // A clone is a fresh grid: it does not share the source's
+    // spare (a spare chunk is a reusable buffer, and sharing it
+    // would let two grids fight over one chunk).
+    spare: null,
   };
 }
 
