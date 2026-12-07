@@ -67,8 +67,8 @@
 // here (a coarser mesh means a coarser-pitch grid, not a
 // decimated one).
 
-import { CHUNK_COLS, CHUNK_COLUMNS, MAX_INTERVALS, chunkIndex, chunkOfColumn, readChunkIntervals } from "./sim_grid.ts";
-import type { ChunkIntervals, ChunkPlanes, SimGrid } from "./sim_grid.ts";
+import { CHUNK_COLS, CHUNK_COLUMNS, MAX_INTERVALS, SimIntervalsExceededError, chunkIndex, chunkOfColumn, readChunkIntervals } from "./sim_grid.ts";
+import type { ChunkIntervals, ChunkPlanes, ChunkTier, SimGrid } from "./sim_grid.ts";
 
 /** One triangle in the builder's sink: 12 f32 — the outward
  * normal (3) + 3 vertices (9). The normal is the face's normal
@@ -1106,59 +1106,188 @@ function findPinchClips(grid: SimGrid): PinchClip[] {
   return clips;
 }
 
+/** One endpoint's resolved clips: the endpoint after the
+ * resolution (the removal extremal, or the addition extremal
+ * when there are additions only), plus the added interval when
+ * the same endpoint has both a removal and additions (a mixed
+ * conflict — the interval splits). */
+type ResolvedPinchEnd = {
+  value: number;
+  addition: [number, number] | null;
+};
+
+/** Resolve the clip values on one endpoint of one interval
+ * (original endpoint `orig`): a removal moves the endpoint
+ * toward the interval interior, an addition moves it outward
+ * (the interval grows). Same-direction values resolve to the
+ * extremal one — the union of the slabs, which is the least
+ * material moved that breaks every pinch: two hi-removals to
+ * v1 < v2 remove [v1, hi] (v2's slab lies inside it), two
+ * hi-additions to w1 < w2 add [hi, w2]. A removal and an
+ * addition on the same endpoint cannot both apply to one
+ * interval, so the removal wins the endpoint and the addition
+ * is returned separately: the interval splits into the clipped
+ * original plus the added interval. Values equal to the
+ * original endpoint are no-ops (a zero-height slab, which the
+ * corner scan never emits).
+ * Deterministic: min/max over the value set, independent of
+ * the order the slabs were found in. */
+function resolvePinchEnd(values: number[], orig: number, end: "hi" | "lo"): ResolvedPinchEnd {
+  let value = orig;
+  let addition: [number, number] | null = null;
+  if (end === "hi") {
+    let minRemoval = Infinity;
+    let maxAddition = -Infinity;
+    for (const v of values) {
+      if (v < orig && v < minRemoval) minRemoval = v;
+      if (v > orig && v > maxAddition) maxAddition = v;
+    }
+    if (minRemoval !== Infinity) {
+      value = minRemoval;
+      if (maxAddition !== -Infinity) addition = [orig, maxAddition];
+    } else if (maxAddition !== -Infinity) {
+      // Additions only: a plain extension, no split needed.
+      value = maxAddition;
+    }
+  } else {
+    let maxRemoval = -Infinity;
+    let minAddition = Infinity;
+    for (const v of values) {
+      if (v > orig && v > maxRemoval) maxRemoval = v;
+      if (v < orig && v < minAddition) minAddition = v;
+    }
+    if (maxRemoval !== -Infinity) {
+      value = maxRemoval;
+      if (minAddition !== Infinity) addition = [minAddition, orig];
+    } else if (minAddition !== Infinity) {
+      // Additions only: a plain extension, no split needed.
+      value = minAddition;
+    }
+  }
+  return { value, addition };
+}
+
+/** One clipped (column, slot): its resolved ends, and whether
+ * either end was clipped at all. */
+type ResolvedPinchSlot = {
+  gi: number;
+  gj: number;
+  slot: number;
+  hasLo: boolean;
+  hasHi: boolean;
+  lo: ResolvedPinchEnd;
+  hi: ResolvedPinchEnd;
+};
+
 /** A copy of the grid with the pinch clips applied (only the
  * chunks containing a clip are copied — the rest share the
- * grid's planes). Two clips on the same (column, slot, end)
- * must agree (they're computed from the same grid); a hi-clip
- * and a lo-clip on the same interval together leave the
- * material between the two slabs, and if there is none the
- * interval is emptied with the §3.3 empty-slot encoding
- * (lo topMm, hi 0) — never a zero-height interval, which
- * gridColumnTop would read as live. A lo-clip on a tier-0
- * chunk converts that chunk to tier 1 (a lo0 plane of zeros —
- * the intervals are unchanged, only the representation). */
+ * grid's planes). Two slabs may target the same (column, slot,
+ * end) with different values — a real case, not a scan bug:
+ * one column can be the solid diagonal at two adjacent corners
+ * over different slabs. Same-direction values resolve to the
+ * extremal one (the union of the slabs); a removal and an
+ * addition on the same endpoint split the interval — the
+ * clipped original keeps the removal, a new interval carries
+ * the addition (see repairChunkPinches). A hi-clip and a
+ * lo-clip on the same interval together leave the material
+ * between the two slabs, and if there is none the interval is
+ * emptied with the §3.3 empty-slot encoding (lo topMm, hi 0)
+ * — never a zero-height interval, which gridColumnTop would
+ * read as live. A lo-clip on a tier-0 chunk converts that
+ * chunk to tier 1 (a lo0 plane of zeros — the intervals are
+ * unchanged, only the representation). */
 function repairGridPinches(grid: SimGrid, clips: PinchClip[]): SimGrid {
   if (clips.length === 0) return grid;
-  // Dedupe by (column, slot, end); conflicting values are a
-  // scan bug, not a real case — fail loudly.
-  const byKey = new Map<string, PinchClip>();
+  // Group clip values by (column, slot, end).
+  const byKey = new Map<string, { gi: number; gj: number; slot: number; end: "lo" | "hi"; values: number[] }>();
   for (const c of clips) {
     const key = `${c.gi},${c.gj},${c.slot},${c.end}`;
-    const prev = byKey.get(key);
-    if (prev) {
-      if (prev.value !== c.value) {
-        throw new Error(
-          `mesh_pinch_unrepairable: column (${c.gi},${c.gj}) slot ${c.slot} ${c.end} clipped to both ${prev.value} and ${c.value} — two pinch slabs target the same endpoint; the repair needs interval surgery`,
-        );
-      }
-      continue;
-    }
-    byKey.set(key, c);
+    const entry = byKey.get(key);
+    if (entry) entry.values.push(c.value);
+    else byKey.set(key, { gi: c.gi, gj: c.gj, slot: c.slot, end: c.end, values: [c.value] });
   }
   // Group by (column, slot) so a hi-clip and a lo-clip on the
-  // same interval are applied together.
-  const byColSlot = new Map<string, { hi?: PinchClip; lo?: PinchClip }>();
-  for (const c of byKey.values()) {
-    const key = `${c.gi},${c.gj},${c.slot}`;
-    const entry = byColSlot.get(key) ?? {};
-    if (c.end === "hi") entry.hi = c;
-    else entry.lo = c;
+  // same interval are resolved together.
+  type ColSlot = { gi: number; gj: number; slot: number; hi: number[]; lo: number[] };
+  const byColSlot = new Map<string, ColSlot>();
+  for (const e of byKey.values()) {
+    const key = `${e.gi},${e.gj},${e.slot}`;
+    const entry = byColSlot.get(key) ?? { gi: e.gi, gj: e.gj, slot: e.slot, hi: [], lo: [] };
+    if (e.end === "hi") entry.hi = e.values;
+    else entry.lo = e.values;
     byColSlot.set(key, entry);
   }
   // Group by chunk.
-  const byChunk = new Map<number, { gi: number; gj: number; slot: number; hi?: PinchClip; lo?: PinchClip }[]>();
-  for (const [key, entry] of byColSlot) {
-    const [gi, gj, slot] = key.split(",").map(Number);
-    const { cx, cy } = chunkOfColumn(grid, gi, gj);
+  const byChunk = new Map<number, ColSlot[]>();
+  for (const entry of byColSlot.values()) {
+    const { cx, cy } = chunkOfColumn(grid, entry.gi, entry.gj);
     const ci = chunkIndex(grid, cx, cy);
     const list = byChunk.get(ci) ?? [];
-    list.push({ gi, gj, slot, hi: entry.hi, lo: entry.lo });
+    list.push(entry);
     byChunk.set(ci, list);
   }
   const newChunks = grid.chunks.slice();
   for (const [ci, list] of byChunk) {
-    let chunk = newChunks[ci];
-    if (!chunk) {
+    newChunks[ci] = repairChunkPinches(grid, ci, list);
+  }
+  return { ...grid, chunks: newChunks };
+}
+
+/** One chunk's pinch clips applied. The original interval of
+ * each clipped slot decides whether a clip value is a removal
+ * or an addition; a slot whose one end has both splits — the
+ * chunk is rebuilt with the added intervals as new slots (see
+ * below). A chunk with no mixed conflict takes the direct
+ * path: the resolved (extremal) values are written into a copy
+ * of the chunk's planes, exactly as the single-clip code did.
+ *
+ * The split rebuild: for each clipped column the final live
+ * intervals are computed from the original slots (the clipped
+ * slot contributes its clipped original plus its added
+ * interval(s); unclipped slots keep their original interval),
+ * sorted by lo with strictly overlapping intervals merged —
+ * two facing additions can overlap across a gap, and the union
+ * is the demanded material (a merge never moves material: it
+ * only joins two added intervals that already overlap). The
+ * new depth is the old depth or the longest final list,
+ * whichever is larger, so unaffected columns keep their slots
+ * verbatim and new slots are padded with the §3.3 empty
+ * encoding. The rebuilt chunk is tier max(1, depth) — a tier-0
+ * chunk with a split becomes tier 1+, its intervals unchanged
+ * in value, only the representation. */
+function repairChunkPinches(
+  grid: SimGrid,
+  ci: number,
+  list: { gi: number; gj: number; slot: number; hi: number[]; lo: number[] }[],
+): ChunkPlanes {
+  const origChunk = grid.chunks[ci];
+  const oldDepth = origChunk ? origChunk.depth : 1;
+  /** The original interval of one slot of one column: tier 0
+   * reads [0, hi0], tier ≥ 1 reads the slot's planes, an
+   * unallocated chunk reads solid stock [0, topMm]. */
+  const origSlotInterval = (localCol: number, slot: number): [number, number] => {
+    if (!origChunk) return [0, grid.topMm];
+    if (origChunk.tier === 0) return [0, origChunk.planes[0][localCol]];
+    return [origChunk.planes[2 * slot][localCol], origChunk.planes[2 * slot + 1][localCol]];
+  };
+  // Resolve each clipped slot against its original interval.
+  const resolved: ResolvedPinchSlot[] = [];
+  let needsSplit = false;
+  for (const e of list) {
+    const { localCol } = chunkOfColumn(grid, e.gi, e.gj);
+    const [origLo, origHi] = origSlotInterval(localCol, e.slot);
+    const lo = e.lo.length > 0 ? resolvePinchEnd(e.lo, origLo, "lo") : { value: origLo, addition: null };
+    const hi = e.hi.length > 0 ? resolvePinchEnd(e.hi, origHi, "hi") : { value: origHi, addition: null };
+    // A split is needed exactly when one end has both a
+    // removal and an addition (resolvePinchEnd returns a
+    // separate addition only in that case; additions alone
+    // fold into the endpoint as a plain extension).
+    if (lo.addition || hi.addition) needsSplit = true;
+    resolved.push({ gi: e.gi, gj: e.gj, slot: e.slot, hasLo: e.lo.length > 0, hasHi: e.hi.length > 0, lo, hi });
+  }
+  if (!needsSplit) {
+    let chunk: ChunkPlanes;
+    if (!origChunk) {
       // An unallocated chunk: materialise a Tier 0 solid-stock
       // chunk, then clip the one column. (A lo-clip on it is
       // impossible — its interval is [0, topMm], so lo is 0
@@ -1168,24 +1297,22 @@ function repairGridPinches(grid: SimGrid, clips: PinchClip[]): SimGrid {
       hi0.fill(grid.topMm);
       chunk = { tier: 0, depth: 1, planes: [hi0] };
     } else {
-      chunk = { tier: chunk.tier, depth: chunk.depth, planes: chunk.planes.map((p) => p.slice()) };
+      chunk = { tier: origChunk.tier, depth: origChunk.depth, planes: origChunk.planes.map((p) => p.slice()) };
     }
-    if (chunk.tier === 0 && list.some((e) => e.lo)) {
+    if (chunk.tier === 0 && resolved.some((e) => e.hasLo)) {
       // Tier 0 has one plane (hi0); a lo-clip needs a lo plane.
       const lo0 = new Float32Array(CHUNK_COLUMNS);
       chunk = { tier: 1, depth: 1, planes: [lo0, chunk.planes[0]] };
     }
-    for (const e of list) {
+    for (const e of resolved) {
       const { localCol } = chunkOfColumn(grid, e.gi, e.gj);
       if (chunk.tier === 0) {
         // Only a hi-clip is possible (lo is pinned at 0).
-        chunk.planes[0][localCol] = e.hi!.value;
+        chunk.planes[0][localCol] = e.hi.value;
         continue;
       }
-      const lo = chunk.planes[2 * e.slot][localCol];
-      const hi = chunk.planes[2 * e.slot + 1][localCol];
-      const newLo = e.lo ? e.lo.value : lo;
-      const newHi = e.hi ? e.hi.value : hi;
+      const newLo = e.lo.value;
+      const newHi = e.hi.value;
       if (newLo >= newHi) {
         // The clips together empty the interval — its material
         // was only pinch material. Write the empty encoding.
@@ -1196,9 +1323,74 @@ function repairGridPinches(grid: SimGrid, clips: PinchClip[]): SimGrid {
         chunk.planes[2 * e.slot + 1][localCol] = newHi;
       }
     }
-    newChunks[ci] = chunk;
+    return chunk;
   }
-  return { ...grid, chunks: newChunks };
+  // The split rebuild: final live intervals per clipped column.
+  const byCol = new Map<number, ResolvedPinchSlot[]>();
+  for (const e of resolved) {
+    const { localCol } = chunkOfColumn(grid, e.gi, e.gj);
+    const arr = byCol.get(localCol) ?? [];
+    arr.push(e);
+    byCol.set(localCol, arr);
+  }
+  const finalByCol = new Map<number, [number, number][]>();
+  let newDepth = oldDepth;
+  for (const [localCol, entries] of byCol) {
+    const clippedSlots = new Set(entries.map((e) => e.slot));
+    const out: [number, number][] = [];
+    for (let s = 0; s < oldDepth; s++) {
+      if (clippedSlots.has(s)) continue;
+      const [lo, hi] = origSlotInterval(localCol, s);
+      if (lo < hi) out.push([lo, hi]);
+    }
+    for (const e of entries) {
+      if (e.lo.addition) out.push(e.lo.addition);
+      if (e.lo.value < e.hi.value) out.push([e.lo.value, e.hi.value]);
+      if (e.hi.addition) out.push(e.hi.addition);
+    }
+    out.sort((a, b) => a[0] - b[0]);
+    const merged: [number, number][] = [];
+    for (const [lo, hi] of out) {
+      const last = merged[merged.length - 1];
+      if (last && lo < last[1]) {
+        if (hi > last[1]) last[1] = hi;
+      } else {
+        merged.push([lo, hi]);
+      }
+    }
+    finalByCol.set(localCol, merged);
+    if (merged.length > newDepth) newDepth = merged.length;
+  }
+  if (newDepth > MAX_INTERVALS) {
+    throw new SimIntervalsExceededError(ci, newDepth);
+  }
+  const newTier = Math.max(1, newDepth) as ChunkTier;
+  const planes: Float32Array[] = [];
+  for (let s = 0; s < 2 * newDepth; s++) planes.push(new Float32Array(CHUNK_COLUMNS));
+  for (let localCol = 0; localCol < CHUNK_COLUMNS; localCol++) {
+    const finals = finalByCol.get(localCol);
+    if (finals) {
+      for (let s = 0; s < finals.length; s++) {
+        planes[2 * s][localCol] = finals[s][0];
+        planes[2 * s + 1][localCol] = finals[s][1];
+      }
+      for (let s = finals.length; s < newDepth; s++) {
+        planes[2 * s][localCol] = grid.topMm;
+        planes[2 * s + 1][localCol] = 0;
+      }
+    } else {
+      for (let s = 0; s < oldDepth; s++) {
+        const [lo, hi] = origSlotInterval(localCol, s);
+        planes[2 * s][localCol] = lo;
+        planes[2 * s + 1][localCol] = hi;
+      }
+      for (let s = oldDepth; s < newDepth; s++) {
+        planes[2 * s][localCol] = grid.topMm;
+        planes[2 * s + 1][localCol] = 0;
+      }
+    }
+  }
+  return { tier: newTier, depth: newDepth, planes };
 }
 
 /** The global mesh prep: all chunks' merged quads + the line
