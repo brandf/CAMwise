@@ -949,13 +949,17 @@ describe("heavy-region mid-slice resim (v424sweep)", () => {
     // v424sweepmath slice owns the math optimization, so the
     // assertion is restored here: the test is RED until the
     // per-column math is ~2x faster. The time is load-dependent
-    // on this VM — the bar is the min of 3 reps.
+    // on this VM — the bar is the min of 5 reps (5, not 3: the
+    // code now sits near the bar, so min-of-3 is a noisy estimator
+    // under contention — a 20-rep probe puts P(rep < 500 ms) at
+    // ~0.55 under load 7, so min-of-5 flakes ~1.8% there; the bar
+    // itself is unchanged).
     const prep = prepareSim(rampJob());
     const total = prep.flat.moves.length;
     expect(prep.pitch.pitch_mm).toBe(0.05);
     const times: number[] = [];
     let resimGrid: SimGrid | undefined;
-    for (let n = 0; n < 3; n++) {
+    for (let n = 0; n < 5; n++) {
       const grid = prepareSimGrid(prep);
       simulateRangeIntervals(grid, prep.flat, prep.tools, 0, 2); // prefix: rapid + plunge
       const t0 = performance.now();

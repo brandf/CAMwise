@@ -1118,6 +1118,230 @@ function sweepSegmentIntervals(
     }
     return changed;
   }
+  // Fast scanline loop (v424sweepmath): the general path's hot
+  // case — flat tool, top side, non-reentrant, ramping or level —
+  // Kookabus heavy slices and the M1 workload. Three changes,
+  // all bit-identical (the per-column FP ops are toolIntervalInto
+  // + the flat envelopeMin, copied verbatim below; only the loop
+  // scaffolding changes):
+  // (1) Per row, the swept capsule's cross-section (the exact
+  // stadium interval: shaft ∩ foot-range ∪ the two endpoint
+  // discs, widened by one column each side) replaces the bbox
+  // row — columns outside the capsule pay nothing at all.
+  // (2) The chunk is resolved once per 256-column band per row,
+  // not per column (two float divisions + chunkIndex per column
+  // today); localCol/gridCol advance by 1 within a band.
+  // (3) The per-column body is inlined (no closure call, no
+  // cutHeightForColumn/toolIntervalInto/envelopeMinScalar/
+  // applyTopCut calls, no iv-array traffic) for tier-0 chunks.
+  // Tier>0 bands fall back to applyColumn (the multi-slot
+  // applyTopCut loop). The row range is a SUPERSET of the
+  // columns that can cut: the range is derived from the
+  // direct-form disc while toolIntervalInto evaluates the w-form
+  // disc, and the two differ by ~1e-9 in disc units — a full
+  // column (0.05 mm) of widening covers that by orders of
+  // magnitude, plus the tangent-dust band (disc in [-1e-9, 0))
+  // and the DS_EPS_T endpoint clamps — and the range uses the
+  // tolerance-expanded radius rSqTol (see below), so rows whose
+  // strict cross-section is empty but whose tolerance band holds
+  // a column are not skipped. Skipped columns provably return
+  // false from toolIntervalInto.
+  if (!reentrant && side === "top" && profile.kind === "flat") {
+    const p0z = p0.z;
+    // The row range uses the tolerance-expanded squared radius:
+    // the per-column membership tests accept a column within
+    // DS_EPS_Q of the tool edge (|q|² <= rSq + DS_EPS_Q on the
+    // level path; the disc dust band on the ramp path), so a row
+    // whose strict cross-section is empty can still hold columns
+    // the per-column test passes (a column exactly at distance R
+    // from a segment — sim_oracle's flat top-side job missed 72
+    // such columns before this). rSqTol covers both tolerances
+    // (the dust band is ~100x narrower than the DS_EPS_Q band in
+    // distance terms). The per-column bodies below still use the
+    // strict rSq, verbatim.
+    const rSqTol = rSq + DS_EPS_Q;
+    const sqrtDdRTol = Math.sqrt(rSqTol * dds);
+    // (dds*dds)*rSq is loop-invariant (it is the first term of
+    // the per-column discPrime) — computed once per segment
+    // instead of once per column. Same expression, same value.
+    const ddSqRsq = dds * dds * rSq;
+    // A level segment's membership test needs 1/dd (cutHeight-
+    // ForColumn computes it per column — the value is identical
+    // for every column of the segment, so it is hoisted here),
+    // and its cut is the constant f32(p0z).
+    const invDd = 1 / dds;
+    const level = dz === 0;
+    const levelCut32 = Math.fround(p0z);
+    for (let j = j0; j <= j1; j++) {
+      const cy = y0S + (j + 0.5) * pitchS;
+      const uy = cy - p0sy;
+      // uy*dys and uy*dds are loop-invariant per row (they recur
+      // in every column's s/wy and in the foot-range below) —
+      // computed once per row. Same expressions, same values.
+      const uyDy = uy * dys;
+      const uyDd = uy * dds;
+      // Row range: the capsule cross-section at height cy.
+      let xLo = Infinity;
+      let xHi = -Infinity;
+      if (dys === 0 || Math.abs(dys) < 1e-9) {
+        // (Near-)horizontal segment: [min(p0x,p1x) - s,
+        // max(p0x,p1x) + s]. For |dy| < 1e-9 the segment is
+        // horizontal to within 1e-9 mm over its length, so the
+        // horizontal cross-section covers the true one (and the
+        // one-column widening below covers the residual); this
+        // also keeps the shaft arithmetic below away from a
+        // denormal dy (where (dx·uy)/dy overflows).
+        const s2 = rSqTol - uy * uy;
+        if (s2 >= 0) {
+          const s = Math.sqrt(s2);
+          xLo = Math.min(p0sx, p1sx) - s;
+          xHi = Math.max(p0sx, p1sx) + s;
+        }
+      } else {
+        // Shaft: points at height cy within R of the segment
+        // LINE, with the perpendicular foot on the segment.
+        const xc = p0sx + (dxs * uy) / dys;
+        const hw = sqrtDdRTol / Math.abs(dys);
+        let sLo = xc - hw;
+        let sHi = xc + hw;
+        if (dxs === 0) {
+          // Vertical segment: the foot parameter is independent
+          // of x — the shaft applies only when the row crosses
+          // the segment's span.
+          const t = uy / dys;
+          if (t < 0 || t > 1) { sLo = Infinity; sHi = -Infinity; }
+        } else {
+          // Foot parameter t(x) in [0, 1].
+          const xT0 = p0sx - uyDy / dxs;
+          const xT1 = p0sx + (dds - uyDy) / dxs;
+          const tLo = Math.min(xT0, xT1);
+          const tHi = Math.max(xT0, xT1);
+          sLo = Math.max(sLo, tLo);
+          sHi = Math.min(sHi, tHi);
+        }
+        if (sLo <= sHi) { xLo = sLo; xHi = sHi; }
+        // Endpoint discs.
+        const d02 = rSqTol - uy * uy;
+        if (d02 >= 0) {
+          const s0 = Math.sqrt(d02);
+          xLo = Math.min(xLo, p0sx - s0);
+          xHi = Math.max(xHi, p0sx + s0);
+        }
+        const uy1 = cy - p1sy;
+        const d12 = rSqTol - uy1 * uy1;
+        if (d12 >= 0) {
+          const s1 = Math.sqrt(d12);
+          xLo = Math.min(xLo, p1sx - s1);
+          xHi = Math.max(xHi, p1sx + s1);
+        }
+      }
+      if (xLo > xHi) continue;
+      // One column of widening each side (see the note above).
+      let iLo = colOf(xLo, x0) - 1;
+      let iHi = colOf(xHi, x0) + 1;
+      if (iLo < i0) iLo = i0;
+      if (iHi > i1) iHi = i1;
+      if (iLo > iHi) continue;
+      const ccy = (j / CHUNK_COLS) | 0;
+      const ccxLo = (iLo / CHUNK_COLS) | 0;
+      const ccxHi = (iHi / CHUNK_COLS) | 0;
+      for (let ccx = ccxLo; ccx <= ccxHi; ccx++) {
+        const bandLo = Math.max(iLo, ccx * CHUNK_COLS);
+        const bandHi = Math.min(iHi, (ccx + 1) * CHUNK_COLS - 1);
+        const chunkIdx = chunkIndex(grid, ccx, ccy);
+        let chunk = grid.chunks[chunkIdx];
+        if (!chunk) {
+          chunk = allocateChunk(grid, ccx, ccy, 0);
+        }
+        if (chunk.tier !== 0) {
+          // Tier>0 band: the existing path (multi-slot apply).
+          for (let i = bandLo; i <= bandHi; i++) {
+            const cx = x0S + (i + 0.5) * pitchS;
+            applyColumn(i, j, cx, cy);
+          }
+          continue;
+        }
+        const plane0 = chunk.planes[0];
+        let localCol = (j - ccy * CHUNK_COLS) * CHUNK_COLS + (bandLo - ccx * CHUNK_COLS);
+        let gridCol = j * nx + bandLo;
+        // The level/ramp dispatch is per band (256 columns), not
+        // per column: a per-column branch on the loop-invariant
+        // level flag costs ~1.7x on the ramp loop (m2_m1b/c vs
+        // m2_m1). Each inner loop below is the verbatim per-column
+        // math for its case (see the fast-loop note above).
+        if (level) {
+          for (let i = bandLo; i <= bandHi; i++) {
+            const cx = x0S + (i + 0.5) * pitchS;
+            const ux = cx - p0sx;
+            // cutHeightForColumn, flat level branch, verbatim.
+            let t = (ux * dxs + uyDy) * invDd;
+            t = t < 0 ? 0 : t > 1 ? 1 : t;
+            const qx = ux - dxs * t;
+            const qy = uy - dys * t;
+            if (qx * qx + qy * qy <= rSq + DS_EPS_Q) {
+              // applyTopCut, tier-0 branch, verbatim (the cut
+              // is the constant f32(p0z) here).
+              const hi = plane0[localCol];
+              if (levelCut32 < hi) {
+                if (rec) recordIntervalWrite(rec, chunkIdx, localCol, 1, gridCol, hi);
+                plane0[localCol] = levelCut32;
+                changed++;
+              }
+            }
+            localCol++;
+            gridCol++;
+          }
+        } else {
+          for (let i = bandLo; i <= bandHi; i++) {
+            const cx = x0S + (i + 0.5) * pitchS;
+            const ux = cx - p0sx;
+            // toolIntervalInto, verbatim (w-form disc, tangent
+            // dust branch, endpoint clamps) — sim.ts:383. ta/tb
+            // stay at their initial (invalid) values when the
+            // column is outside the tool.
+            const s = ux * dxs + uyDy;
+            const wx = ux * dds - dxs * s;
+            const wy = uyDd - dys * s;
+            const discPrime = ddSqRsq - (wx * wx + wy * wy);
+            const disc = discPrime / dds;
+            let ta = 0;
+            let tb = -1;
+            if (disc < 0) {
+              if (disc >= -1e-9) {
+                let t = s / dds;
+                if (t > 1 && t <= 1 + DS_EPS_T) t = 1;
+                else if (t < 0 && t >= -DS_EPS_T) t = 0;
+                if (t >= 0 && t <= 1) { ta = t; tb = t; }
+              }
+            } else {
+              const root = Math.sqrt(Math.max(0, disc));
+              ta = (s - root) / dds;
+              tb = (s + root) / dds;
+              if (ta > 1 && ta <= 1 + DS_EPS_T) ta = 1;
+              if (tb < 0 && tb >= -DS_EPS_T) tb = 0;
+              ta = Math.max(0, ta);
+              tb = Math.min(1, tb);
+            }
+            if (tb >= ta) {
+              // envelopeMinScalar, flat branch, verbatim.
+              const cut = Math.min(p0z + dz * ta, p0z + dz * tb);
+              // applyTopCut, tier-0 branch, verbatim.
+              const cut32 = Math.fround(cut);
+              const hi = plane0[localCol];
+              if (cut32 < hi) {
+                if (rec) recordIntervalWrite(rec, chunkIdx, localCol, 1, gridCol, hi);
+                plane0[localCol] = cut32;
+                changed++;
+              }
+            }
+            localCol++;
+            gridCol++;
+          }
+        }
+      }
+    }
+    return changed;
+  }
   // General / fast paths share the column loop; the cut height is
   // per-column (the fast path's membership-only test is the
   // general path with a flat level segment — the oracle keeps the
