@@ -29,7 +29,9 @@ import {
   checkpointIndex, loadSeekDataIfFresh, tierDigestFor, createSeekCache,
   materializeGrid, seekToFromCheckpoint, checkpointAtOrBefore,
   writeDeltaLogStreaming,
-  CHECKPOINT_CUT_SECONDS, DELTA_FORMAT_VERSION, DELTA_MAGIC,
+  buildGridSnapshots, serializeGridSnapshot, parseGridSnapshot,
+  writeGridSnapshotFile, loadGridSnapshotFile, snapshotFileName,
+  SNAPSHOT_SLICE_INTERVAL, CHECKPOINT_CUT_SECONDS, DELTA_FORMAT_VERSION, DELTA_MAGIC,
   type SeekData,
 } from "./sim_seek.ts";
 
@@ -262,6 +264,117 @@ describe("delta log + seek (v2)", () => {
     const back = seekTo(data, prep, grid, state, 0);
     expect(back.revertedSlices).toBe(0);
     expect(gridsEqual(grid, freshTo(prep, 0))).toBe(true);
+  }, 60000);
+
+  test("a mid-target jump applies at most the snapshot interval", () => {
+    const prep = prepareSim(longJob());
+    const total = prep.flat.moves.length;
+    const { data } = buildSeekData(prep, { checkpointCutSeconds: 30, snapshotSliceInterval: 2 });
+    // Snapshots at slices 1 and 3 (every 2nd slice + the final).
+    expect(data.snapshots.map((s) => s.slice)).toEqual([1, 3]);
+    expect(SNAPSHOT_SLICE_INTERVAL).toBe(50);
+    const grid = seekGridFor(prep, data);
+    const state = createSeekState();
+    // Jump to the end of slice 2: the snapshot at slice 1 is
+    // nearest, so exactly 1 slice applies.
+    const t2 = data.slices[2].endMove;
+    const rep = seekTo(data, prep, grid, state, t2);
+    expect(rep.snapshotSlice).toBe(1);
+    expect(rep.appliedSlices).toBe(1);
+    expect(gridsEqual(grid, freshTo(prep, t2))).toBe(true);
+    // Back to the middle of slice 1: no snapshot is at-or-before
+    // the target (the slice-1 snapshot sits at the slice's END,
+    // ahead of it), so the empty grid wins over reverting 2
+    // slices — the seek restores it, applies slice 0, and re-sims
+    // forward within slice 1. Nothing reverts.
+    const mid1 = Math.floor((data.slices[1].startMove + data.slices[1].endMove) / 2);
+    const back = seekTo(data, prep, grid, state, mid1);
+    expect(back.revertedSlices).toBe(0);
+    expect(back.appliedSlices).toBe(1);
+    expect(gridsEqual(grid, freshTo(prep, mid1))).toBe(true);
+  }, 60000);
+
+  test("buildGridSnapshots rebuilds the same snapshots offline", () => {
+    const prep = prepareSim(longJob());
+    const total = prep.flat.moves.length;
+    const { data } = buildSeekData(prep, { checkpointCutSeconds: 30 });
+    // The default build captures only the final snapshot.
+    expect(data.snapshots.map((s) => s.slice)).toEqual([3]);
+    // Drop the in-build snapshots and rebuild offline from the log.
+    data.snapshots = [];
+    const rebuilt = buildGridSnapshots(data, prep, 2);
+    expect(rebuilt.map((s) => s.slice)).toEqual([1, 3]);
+    expect(data.snapshots).toBe(rebuilt);
+    // A full jump uses the rebuilt snapshots and stays exact.
+    const grid = seekGridFor(prep, data);
+    const state = createSeekState();
+    const rep = seekTo(data, prep, grid, state, total);
+    expect(rep.snapshotSlice).toBe(3);
+    expect(rep.appliedSlices).toBe(0);
+    expect(gridsEqual(grid, freshTo(prep, total))).toBe(true);
+  }, 60000);
+
+  test("snapshot files round-trip exactly; corrupt or stale files are refused", async () => {
+    const prep = prepareSim(longJob());
+    const { data } = buildSeekData(prep, { checkpointCutSeconds: 30, snapshotSliceInterval: 2 });
+    const dir = mkdtempSync(join(tmpdir(), "seek-snap-"));
+    const staleDir = mkdtempSync(join(tmpdir(), "seek-snap-stale-"));
+    try {
+      const snap = data.snapshots[0];
+      const file = await writeGridSnapshotFile(dir, snap, data.tierDigest);
+      expect(file).toBe(snapshotFileName(snap.slice));
+      const loaded = await loadGridSnapshotFile(dir, data, snap.slice);
+      expect(loaded).not.toBeNull();
+      expect(gridsEqual(loaded!.grid, snap.grid)).toBe(true);
+      // The byte round-trip is exact.
+      const bytes = serializeGridSnapshot(snap, data.tierDigest);
+      const { snapshot: parsed, tierDigest } = parseGridSnapshot(bytes);
+      expect(tierDigest).toBe(data.tierDigest);
+      expect(parsed.slice).toBe(snap.slice);
+      expect(parsed.move).toBe(snap.move);
+      expect(gridsEqual(parsed.grid, snap.grid)).toBe(true);
+      // Corruptions are refused (parse throws; the loader returns null).
+      const badMagic = Buffer.from(bytes);
+      badMagic.write("XXXXXXXX", 0, "ascii");
+      expect(() => parseGridSnapshot(badMagic)).toThrow(/bad magic/);
+      const truncated = bytes.subarray(0, bytes.length - 5);
+      expect(() => parseGridSnapshot(truncated)).toThrow(/truncated/);
+      const badFormat = Buffer.from(bytes);
+      badFormat.writeUInt32LE(99, 8);
+      expect(() => parseGridSnapshot(badFormat)).toThrow(/not supported/);
+      // A missing file loads as null (the seek falls back).
+      expect(await loadGridSnapshotFile(dir, data, snap.slice + 99)).toBeNull();
+      // A snapshot written for different toolpaths (wrong digest)
+      // is stale and refused.
+      await writeGridSnapshotFile(staleDir, snap, "0000000000000000");
+      expect(await loadGridSnapshotFile(staleDir, data, snap.slice)).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(staleDir, { recursive: true, force: true });
+    }
+  }, 60000);
+
+  test("seekToFromCheckpoint starts from the nearest snapshot", () => {
+    const prep = prepareSim(longJob());
+    const total = prep.flat.moves.length;
+    const { data } = buildSeekData(prep, { checkpointCutSeconds: 30, snapshotSliceInterval: 2 });
+    const cache = createSeekCache(4);
+    // The last checkpoint is the final move; the snapshot at slice 3
+    // is exactly there, so the materialisation restores it and the
+    // step to the target applies nothing.
+    const end = seekToFromCheckpoint(data, prep, cache, total);
+    expect(end.state.move).toBe(total);
+    expect(end.snapshotSlice).toBe(3);
+    expect(end.report.appliedSlices).toBe(0);
+    expect(gridsEqual(end.grid, freshTo(prep, total))).toBe(true);
+    // A mid-job checkpoint (the 60 s one, at slice 1 or 2)
+    // materialises from the snapshot at slice 1.
+    const cpMid = data.checkpoints.find((c) => c.slice >= 1 && c.move < total);
+    expect(cpMid).toBeDefined();
+    const mid = seekToFromCheckpoint(data, prep, cache, cpMid!.move);
+    expect(mid.state.move).toBe(cpMid!.move);
+    expect(mid.snapshotSlice).toBe(1);
+    expect(gridsEqual(mid.grid, freshTo(prep, cpMid!.move))).toBe(true);
   }, 60000);
 
   test("seek clamps out-of-range targets", () => {

@@ -18,8 +18,9 @@ import { prepareSim } from "./sim.ts";
 import { createSimGrid } from "./sim_grid.ts";
 import {
   buildSeekData, seekTo, createSeekState, stockStats, moveAtTime,
-  loadSeekDataIfFresh, readDeltaLog, DELTA_FILE,
+  loadSeekDataIfFresh, loadGridSnapshots, readDeltaLog, DELTA_FILE,
 } from "./sim_seek.ts";
+import type { CheckpointIndex } from "./sim_seek.ts";
 import type { PreparedSim } from "./sim.ts";
 
 class NamedError extends Error {
@@ -81,6 +82,14 @@ export async function simSeekEnvelope(jobDir: string, move: number | null, timeS
     let deltaLog: "loaded" | "rebuilt";
     if (data) {
       deltaLog = "loaded";
+      // Grid snapshots (§6.5): the job's sim section lists the
+      // snapshot files written next to the log — load the valid
+      // ones so the seek restores the nearest snapshot instead
+      // of applying the whole log. A stale or absent index loads
+      // nothing (each snapshot is validated against the log, and
+      // the fallback is always correct).
+      const index = (job as { sim?: { checkpoints?: CheckpointIndex } }).sim?.checkpoints;
+      if (index) await loadGridSnapshots(jobDir, data, index);
     } else {
       // Cancellation lands before the rebuild (V4.10 slice C) —
       // the rebuild itself checks between slices.
@@ -130,6 +139,9 @@ export async function simSeekEnvelope(jobDir: string, move: number | null, timeS
         // the slice counts.
         applied_chunks: rep.appliedSlices,
         reverted_chunks: rep.revertedSlices,
+        // §6.5: the slice index of the grid snapshot the seek
+        // restored (-1 when none was used).
+        snapshot_slice: rep.snapshotSlice,
         seek_ms: r3(rep.seekMs),
       },
     };

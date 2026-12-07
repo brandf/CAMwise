@@ -60,7 +60,7 @@ import {
   prepareSim, heightAt, arcStepDeg,
 } from "./sim.ts";
 import type { DexelGrid, PreparedSim } from "./sim.ts";
-import { buildSeekData, checkpointIndex, serializeSeekData, DELTA_FILE, seekTo, createSeekState } from "./sim_seek.ts";
+import { buildSeekData, checkpointIndex, serializeSeekData, serializeGridSnapshot, snapshotFileName, DELTA_FILE, seekTo, createSeekState } from "./sim_seek.ts";
 import { createSimGrid, downsampleHeights, gridToHeights } from "./sim_grid.ts";
 import { buildSimSection } from "./sim_verify_kernel.ts";
 import { toolpathsSha256 } from "./toolpaths_hash.ts";
@@ -1276,6 +1276,18 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
       try {
         mkdirSync(join(jobDir, "sim"), { recursive: true });
         writeFileSync(join(jobDir, DELTA_FILE), serializeSeekData(seekData));
+        // Grid snapshots (§6.5): write the in-memory snapshots
+        // next to the log, so a later `sim --seek` loads the
+        // nearest one instead of applying the whole log. Same
+        // sync-write rule as the log (a failure is an internal
+        // error — the index lists the files, so a missing file
+        // would be a lie).
+        for (const snap of seekData.snapshots) {
+          writeFileSync(
+            join(jobDir, "sim", snapshotFileName(snap.slice)),
+            serializeGridSnapshot(snap, seekData.tierDigest),
+          );
+        }
       } catch (e) {
         const err = e as Error;
         throw new Error(`failed to write the delta log (${DELTA_FILE}): ${err?.message ?? String(e)}`);

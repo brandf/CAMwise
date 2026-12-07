@@ -35,7 +35,14 @@
 // and materialised grids are cached with a bounded count (LRU)
 // by the caller, never all at once. Full checkpoints alone were
 // evaluated and rejected: a checkpoint every 30 s of a 215-minute
-// job at 21.6 MB/grid is ~9.3 GB.
+// job at 21.6 MB/grid is ~9.3 GB. Grid SNAPSHOTS (§6.5) are the
+// middle ground that landed: one stored grid every 50 slices
+// (~10 for Kookabus, ~200 MB on disk next to the 1,121 MB log)
+// plus one at the final slice, so a far seek loads the nearest
+// snapshot and applies at most 50 slices instead of the whole
+// log. A snapshot is derived data — a missing, corrupt, or stale
+// snapshot file falls back to the apply-from-0 path, which is
+// always correct, just slower.
 //
 // The binary format (sim/delta.bin, see serializeSeekData): a
 // header (magic + grid dims + pitch + slice/checkpoint intervals
@@ -67,8 +74,8 @@ import type { FileHandle } from "node:fs/promises";
 import { prepareSim, simulateRangeIntervals } from "./sim.ts";
 import type { PreparedSim } from "./sim.ts";
 import {
-  CHUNK_COLUMNS, CHUNK_COLS, allocateChunk, cloneSimGrid, createSimGrid,
-  readChunkIntervals, tierSummary,
+  CHUNK_COLUMNS, CHUNK_COLS, MAX_INTERVALS, allocateChunk, allocatedChunkCount, allocatedPlanesBytes,
+  cloneSimGrid, createSimGrid, promoteChunk, readChunkIntervals, tierDepth, tierSummary,
 } from "./sim_grid.ts";
 import type { ChunkPlanes, ChunkTier, SimGrid } from "./sim_grid.ts";
 import { runPrepass, SLICE_CUT_SECONDS } from "./sim_prepass.ts";
@@ -119,6 +126,56 @@ export type CheckpointEntry = {
   slice: number;
 };
 
+/** Grid snapshots (§6.5): a stored grid at a slice boundary, so
+ * a far seek loads the nearest snapshot and applies at most
+ * SNAPSHOT_SLICE_INTERVAL slices instead of the whole log. The
+ * grid is a clone at snapshot-time tiers; restoring it promotes
+ * each chunk to the log's FINAL tier table (promoteChunk —
+ * value-preserving, extra slots start empty) and copies the
+ * snapshot planes in. Unallocated chunks stay unallocated (solid
+ * stock). A snapshot is derived data, not serialised into
+ * delta.bin — it lives in its own file (sim/snap-<slice>.bin)
+ * and is listed in the checkpoint index, or held in memory in
+ * SeekData.snapshots for the view's in-memory build. */
+export const SNAPSHOT_SLICE_INTERVAL = 50;
+/** Snapshot file name inside the job dir's `sim/` directory. */
+export const SNAPSHOT_FILE_PREFIX = "snap-";
+export const SNAPSHOT_MAGIC = "MLDXFSN1";
+export const SNAPSHOT_FORMAT_VERSION = 1;
+
+export type GridSnapshot = {
+  /** Slice index the snapshot sits after (the grid holds slices
+   * [0, slice]). */
+  slice: number;
+  /** Moves applied (slices[slice].endMove). */
+  move: number;
+  /** Cut time at the snapshot (seconds). */
+  time_s: number;
+  /** The grid at that boundary, at snapshot-time tiers. */
+  grid: SimGrid;
+};
+
+/** One snapshot's entry in the checkpoint index (job.json
+ * `sim.checkpoints.snapshots`): which snapshot files exist, so
+ * a loader knows what to load without scanning the directory. */
+export type SnapshotIndexEntry = {
+  slice: number;
+  move: number;
+  file: string;
+  bytes: number;
+};
+
+export function snapshotFileName(slice: number): string {
+  return `${SNAPSHOT_FILE_PREFIX}${slice}.bin`;
+}
+
+/** Serialised size of a snapshot's grid (the header + the
+ * allocated chunks' planes) — the accounting for the index and
+ * for the §6.5 size claim. */
+export function snapshotBytes(grid: SimGrid): number {
+  return 64 + allocatedChunkCount(grid) * 5 + allocatedPlanesBytes(grid);
+}
+
 export type SeekData = {
   format: 2;
   nx: number;
@@ -147,6 +204,14 @@ export type SeekData = {
   tierTable: Uint8Array;
   /** Serialized size in bytes (serializeSeekData length). */
   bytes: number;
+  /** Grid snapshots (§6.5), in slice order — held in memory for
+   * the view's in-memory build (and for the streaming build
+   * until each snapshot is written out). NOT serialised into
+   * delta.bin: snapshots live in their own files and are listed
+   * in the checkpoint index. Empty for a log loaded from a file
+   * until the caller loads the snapshot files (loadGridSnapshotFile)
+   * or rebuilds them offline (buildGridSnapshots). */
+  snapshots: GridSnapshot[];
 };
 
 /** The job.json `sim.checkpoints` object for a built log: the
@@ -165,6 +230,10 @@ export type CheckpointIndex = {
   tier_digest: string;
   final_tiers: Record<string, number>;
   checkpoints: CheckpointEntry[];
+  /** Grid snapshots (§6.5) written next to the log — empty when
+   * the build captured none (e.g. the GPU path, which leaves
+   * snapshots for the offline builder). */
+  snapshots: SnapshotIndexEntry[];
 };
 
 // ---------------------------------------------------------------- digest
@@ -285,6 +354,13 @@ export type SeekBuilder = {
   manager: SliceManager;
   slices: SeekSlice[];
   checkpoints: CheckpointEntry[];
+  /** Grid snapshots (§6.5) captured during the build, in slice
+   * order — every snapshotSliceInterval slices plus the final
+   * slice. The streaming build writes each one out and drops it
+   * (buildSeekDataToFile); the in-memory build keeps them in the
+   * returned SeekData. */
+  snapshots: GridSnapshot[];
+  snapshotSliceInterval: number;
   nextCheckpointAt: number;
   move: number;
   loweredWrites: number;
@@ -299,11 +375,15 @@ export type SeekBuilder = {
 
 export function createSeekBuilder(
   prep: PreparedSim,
-  opts: { checkpointCutSeconds?: number; signal?: AbortSignal | null } = {},
+  opts: { checkpointCutSeconds?: number; signal?: AbortSignal | null; snapshotSliceInterval?: number } = {},
 ): SeekBuilder {
   const checkpointCutSeconds = opts.checkpointCutSeconds ?? CHECKPOINT_CUT_SECONDS;
   if (!(checkpointCutSeconds > 0)) {
     throw new Error("checkpoint interval must be positive seconds");
+  }
+  const snapshotSliceInterval = opts.snapshotSliceInterval ?? SNAPSHOT_SLICE_INTERVAL;
+  if (!(snapshotSliceInterval >= 1) || !Number.isInteger(snapshotSliceInterval)) {
+    throw new Error("snapshot slice interval must be a positive integer");
   }
   const prepass = runPrepass(prep);
   const manager = createSliceManager(prep, prepass, createCpuSliceEngine());
@@ -313,6 +393,8 @@ export function createSeekBuilder(
     manager,
     slices: [],
     checkpoints: [{ move: 0, time_s: 0, slice: -1 }],
+    snapshots: [],
+    snapshotSliceInterval,
     nextCheckpointAt: checkpointCutSeconds,
     move: 0,
     loweredWrites: 0,
@@ -356,6 +438,18 @@ export function stepSeekBuilder(b: SeekBuilder): boolean {
     } while (b.nextCheckpointAt <= slice.endTimeS + 1e-9);
   }
   b.move = slice.endMove;
+  // Grid snapshots (§6.5): capture the manager's grid at every
+  // snapshotSliceInterval-th slice boundary, plus the final slice
+  // (a full jump to `moves` is then a pure load). The clone is
+  // the whole grid at snapshot-time tiers — ~20 MB for Kookabus
+  // — so the streaming build writes each one out and drops it
+  // (buildSeekDataToFile) rather than retaining it.
+  if ((slice.index + 1) % b.snapshotSliceInterval === 0 || b.move >= totalMoves) {
+    b.snapshots.push({
+      slice: slice.index, move: b.move, time_s: slice.endTimeS,
+      grid: cloneSimGrid(manager.grid),
+    });
+  }
   if (b.move >= totalMoves) {
     const last = b.checkpoints[b.checkpoints.length - 1];
     if (last.move !== totalMoves) {
@@ -393,6 +487,7 @@ export function finishSeekBuilder(b: SeekBuilder): { data: SeekData; stats: Buil
     tierDigest: tierDigestFor(prep),
     tierTable: new Uint8Array(manager.grid.tiers),
     bytes: 0,
+    snapshots: b.snapshots,
   };
   data.bytes = serializedSize(data);
   const stats: BuildSeekStats = {
@@ -409,7 +504,7 @@ export function finishSeekBuilder(b: SeekBuilder): { data: SeekData; stats: Buil
 
 export function buildSeekData(
   prep: PreparedSim,
-  opts: { checkpointCutSeconds?: number; signal?: AbortSignal | null } = {},
+  opts: { checkpointCutSeconds?: number; signal?: AbortSignal | null; snapshotSliceInterval?: number } = {},
 ): { data: SeekData; stats: BuildSeekStats } {
   const b = createSeekBuilder(prep, opts);
   while (!stepSeekBuilder(b)) {
@@ -423,7 +518,7 @@ export function buildSeekData(
  * is called after each slice for progress. */
 export async function buildSeekDataAsync(
   prep: PreparedSim,
-  opts: { checkpointCutSeconds?: number; signal?: AbortSignal | null } = {},
+  opts: { checkpointCutSeconds?: number; signal?: AbortSignal | null; snapshotSliceInterval?: number } = {},
   onChunk?: (doneMoves: number, totalMoves: number) => void,
 ): Promise<{ data: SeekData; stats: BuildSeekStats }> {
   const b = createSeekBuilder(prep, opts);
@@ -441,7 +536,11 @@ export async function buildSeekDataAsync(
  * manager's per-slice delta entries (gathered on the device,
  * §6.2), the checkpoints from buildCheckpoints, the tier table
  * from the manager's grid (the final tiers after bail upgrades).
- * Throws when the manager has not finished all slices. */
+ * The manager is already finished, so no intermediate grids
+ * exist to snapshot — snapshots stay empty here and are built
+ * offline (buildGridSnapshots) or captured during a future GPU
+ * run (§4 follow-up). Throws when the manager has not finished
+ * all slices. */
 export function buildSeekDataFromManager(
   prep: PreparedSim,
   prepass: PrepassResult,
@@ -476,6 +575,9 @@ export function buildSeekDataFromManager(
     tierDigest: tierDigestFor(prep),
     tierTable: new Uint8Array(manager.grid.tiers),
     bytes: 0,
+    // No snapshots: the manager is finished (see the header
+    // comment above) — buildGridSnapshots fills them offline.
+    snapshots: [],
   };
   data.bytes = serializedSize(data);
   return data;
@@ -494,7 +596,336 @@ export function checkpointIndex(data: SeekData): CheckpointIndex {
     tier_digest: data.tierDigest,
     final_tiers: tierSummaryFromTable(data.tierTable),
     checkpoints: data.checkpoints.map((c) => ({ ...c })),
+    snapshots: data.snapshots.map((s) => ({
+      slice: s.slice, move: s.move, file: snapshotFileName(s.slice), bytes: snapshotBytes(s.grid),
+    })),
   };
+}
+
+// ---------------------------------------------------------------- grid snapshots (§6.5)
+//
+// The snapshot file (sim/snap-<slice>.bin, little-endian):
+//   0   8  magic "MLDXFSN1"
+//   8   4  u32 format (= 1)
+//   12  4  u32 slice
+//   16  4  u32 move
+//   20  4  f32 time_s
+//   24  4  u32 nx
+//   28  4  u32 ny
+//   32  4  f32 pitchMm
+//   36  4  f32 topMm
+//   40  4  f32 x0
+//   44  4  f32 y0
+//   48  8  u64 tierDigest
+//   56  4  u32 chunkCount
+//   60  per allocated chunk: u32 chunkIndex, u8 tier, then the
+//       chunk's planes as raw f32 (tier 0: 1 plane; tier N ≥ 1:
+//       2 × tierDepth(N) planes, 65,536 columns each).
+// A snapshot is derived data: the loader validates it against
+// the log (dims, pitch, digest, slice, move) and returns null
+// on ANY failure — a missing, corrupt, or stale snapshot falls
+// back to the apply-from-0 path, which is always correct.
+
+export const SNAPSHOT_HEADER_BYTES = 64;
+
+/** Serialise a snapshot (the grid's planes as raw f32). The
+ * tier digest comes from the log — the snapshot file carries it
+ * so the loader can refuse a snapshot from different toolpaths. */
+export function serializeGridSnapshot(snap: GridSnapshot, tierDigest: string): Uint8Array {
+  const g = snap.grid;
+  const out = new Uint8Array(snapshotBytes(g));
+  const dv = new DataView(out.buffer);
+  const enc = new TextEncoder();
+  out.set(enc.encode(SNAPSHOT_MAGIC), 0);
+  dv.setUint32(8, SNAPSHOT_FORMAT_VERSION, true);
+  dv.setUint32(12, snap.slice, true);
+  dv.setUint32(16, snap.move, true);
+  dv.setFloat32(20, snap.time_s, true);
+  dv.setUint32(24, g.nx, true);
+  dv.setUint32(28, g.ny, true);
+  dv.setFloat32(32, g.pitchMm, true);
+  dv.setFloat32(36, g.topMm, true);
+  dv.setFloat32(40, g.x0, true);
+  dv.setFloat32(44, g.y0, true);
+  dv.setBigUint64(48, BigInt(`0x${tierDigest}`), true);
+  const chunks: { idx: number; planes: Float32Array[]; tier: number }[] = [];
+  for (let idx = 0; idx < g.chunks.length; idx++) {
+    const c = g.chunks[idx];
+    if (c) chunks.push({ idx, planes: c.planes, tier: c.tier });
+  }
+  dv.setUint32(56, chunks.length, true);
+  let off = SNAPSHOT_HEADER_BYTES;
+  for (const c of chunks) {
+    dv.setUint32(off, c.idx, true);
+    out[off + 4] = c.tier;
+    off += 5;
+    for (const p of c.planes) {
+      out.set(new Uint8Array(p.buffer, p.byteOffset, p.byteLength), off);
+      off += p.byteLength;
+    }
+  }
+  if (off !== out.length) {
+    throw new Error(`serializeGridSnapshot: wrote ${off} bytes, expected ${out.length}`);
+  }
+  return out;
+}
+
+/** Parse a snapshot file. Throws on a bad magic, an unknown
+ * format, a truncated file, an out-of-range tier, a duplicate or
+ * out-of-range chunk, or trailing bytes — a corrupt snapshot is
+ * refused, never applied (loadGridSnapshotFile turns the throw
+ * into null, so the seek falls back to apply-from-0). */
+export function parseGridSnapshot(bytes: Uint8Array): { snapshot: GridSnapshot; tierDigest: string } {
+  if (bytes.length < SNAPSHOT_HEADER_BYTES) {
+    throw new Error(`snapshot is ${bytes.length} bytes, shorter than the ${SNAPSHOT_HEADER_BYTES}-byte header`);
+  }
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const magic = new TextDecoder().decode(bytes.slice(0, 8));
+  if (magic !== SNAPSHOT_MAGIC) {
+    throw new Error(`snapshot has bad magic ${JSON.stringify(magic)}, expected ${JSON.stringify(SNAPSHOT_MAGIC)}`);
+  }
+  const format = dv.getUint32(8, true);
+  if (format !== SNAPSHOT_FORMAT_VERSION) {
+    throw new Error(`snapshot format ${format} is not supported (this build reads ${SNAPSHOT_FORMAT_VERSION})`);
+  }
+  const slice = dv.getUint32(12, true);
+  const move = dv.getUint32(16, true);
+  const time_s = dv.getFloat32(20, true);
+  const nx = dv.getUint32(24, true);
+  const ny = dv.getUint32(28, true);
+  const pitchMm = dv.getFloat32(32, true);
+  const topMm = dv.getFloat32(36, true);
+  const x0 = dv.getFloat32(40, true);
+  const y0 = dv.getFloat32(44, true);
+  const tierDigest = dv.getBigUint64(48, true).toString(16).padStart(16, "0");
+  const chunkCount = dv.getUint32(56, true);
+  if (nx <= 0 || ny <= 0 || !(pitchMm > 0) || !(topMm > 0)) {
+    throw new Error(`snapshot has impossible grid dims (nx=${nx} ny=${ny} pitch=${pitchMm} top=${topMm})`);
+  }
+  const chunksX = Math.max(1, Math.ceil(nx / CHUNK_COLS));
+  const chunksY = Math.max(1, Math.ceil(ny / CHUNK_COLS));
+  const totalChunks = chunksX * chunksY;
+  if (chunkCount > totalChunks) {
+    throw new Error(`snapshot names ${chunkCount} chunks for a ${totalChunks}-chunk grid`);
+  }
+  // createSimGrid only reads x_min/y_min/top_mm; the sheet size
+  // is recovered from the grid dims (the snapshot stores no stock
+  // spec of its own).
+  const grid = createSimGrid(
+    { x_min: x0, y_min: y0, x_mm: nx * pitchMm, y_mm: ny * pitchMm, top_mm: topMm, suggested_thickness_mm: null },
+    pitchMm, nx, ny,
+  );
+  const seen = new Set<number>();
+  let off = SNAPSHOT_HEADER_BYTES;
+  for (let k = 0; k < chunkCount; k++) {
+    if (off + 5 > bytes.length) {
+      throw new Error(`snapshot is truncated inside chunk ${k}'s header`);
+    }
+    const idx = dv.getUint32(off, true);
+    const tier = bytes[off + 4];
+    off += 5;
+    if (idx >= totalChunks) {
+      throw new Error(`snapshot chunk ${k} has index ${idx} (grid has ${totalChunks} chunks)`);
+    }
+    if (tier > MAX_INTERVALS) {
+      throw new Error(`snapshot chunk ${idx} has tier ${tier} (max ${MAX_INTERVALS})`);
+    }
+    if (seen.has(idx)) {
+      throw new Error(`snapshot lists chunk ${idx} twice`);
+    }
+    seen.add(idx);
+    const planeCount = tier === 0 ? 1 : 2 * tierDepth(tier as ChunkTier);
+    const planeBytes = planeCount * CHUNK_COLUMNS * 4;
+    if (off + planeBytes > bytes.length) {
+      throw new Error(`snapshot is truncated inside chunk ${idx}'s planes`);
+    }
+    const planes: Float32Array[] = [];
+    for (let p = 0; p < planeCount; p++) {
+      planes.push(new Float32Array(bytes.slice(off, off + CHUNK_COLUMNS * 4).buffer));
+      off += CHUNK_COLUMNS * 4;
+    }
+    grid.chunks[idx] = { tier: tier as ChunkTier, depth: tier === 0 ? 1 : tierDepth(tier as ChunkTier), planes };
+    grid.tiers[idx] = tier;
+  }
+  if (off !== bytes.length) {
+    throw new Error(`snapshot has ${bytes.length - off} trailing bytes after its chunks`);
+  }
+  return { snapshot: { slice, move, time_s, grid }, tierDigest };
+}
+
+/** The snapshot with the largest move at or before `move`
+ * (binary search — snapshots are in slice order, hence move
+ * order), or null when no snapshot is at-or-before it. */
+export function snapshotAtOrBefore(data: SeekData, move: number): GridSnapshot | null {
+  const snaps = data.snapshots;
+  let lo = 0, hi = snaps.length - 1, best = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (snaps[mid].move <= move) {
+      best = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return best >= 0 ? snaps[best] : null;
+}
+
+/** Restore a snapshot INTO the caller's grid (in place): the
+ * grid becomes the snapshot's grid, with each allocated chunk
+ * promoted to the log's FINAL tier (promoteChunk — the values
+ * are preserved, extra slots start empty). Throws when the
+ * snapshot's dims do not match the log's, or when a chunk's
+ * snapshot tier is above its final tier (tiers only grow during
+ * the sim — that would mean the snapshot is not from this log).
+ * After the restore the grid holds state at snap.move. */
+export function restoreSnapshotGrid(grid: SimGrid, data: SeekData, snap: GridSnapshot): void {
+  const src = snap.grid;
+  // The header scalars are compared with a 1e-9 tolerance, not
+  // exactly: a snapshot loaded from its file carries them as f32
+  // (0.05000000074505806 where the sim grid holds f64 0.05) —
+  // the same tolerance as gridsEqual's header check.
+  if (src.nx !== data.nx || src.ny !== data.ny
+    || Math.abs(src.pitchMm - data.pitchMm) > 1e-9 || Math.abs(src.topMm - data.topMm) > 1e-9
+    || Math.abs(src.x0 - data.x0) > 1e-9 || Math.abs(src.y0 - data.y0) > 1e-9) {
+    throw new Error(
+      `snapshot slice ${snap.slice} has dims ${src.nx}x${src.ny} @ ${src.pitchMm}, expected ${data.nx}x${data.ny} @ ${data.pitchMm}`,
+    );
+  }
+  if (grid.nx !== data.nx || grid.ny !== data.ny) {
+    throw new Error(`cannot restore a snapshot into a ${grid.nx}x${grid.ny} grid (log is ${data.nx}x${data.ny})`);
+  }
+  grid.chunks = src.chunks.map((c) =>
+    c ? { tier: c.tier, depth: c.depth, planes: c.planes.map((p) => p.slice()) } : null,
+  );
+  grid.tiers.set(data.tierTable);
+  for (let idx = 0; idx < grid.chunks.length; idx++) {
+    const c = grid.chunks[idx];
+    if (!c) continue;
+    const finalTier = data.tierTable[idx];
+    if (finalTier < c.tier) {
+      throw new Error(`snapshot chunk ${idx} is tier ${c.tier}, above its final tier ${finalTier} — not from this log`);
+    }
+    if (finalTier > c.tier) {
+      promoteChunk(grid, idx % grid.chunksX, Math.floor(idx / grid.chunksX), finalTier as ChunkTier);
+    }
+  }
+}
+
+/** Restore the implicit move-0 snapshot (the empty grid: no
+ * slices applied) into the caller's grid, at the log's final
+ * tiers. Used by backward seeks to move 0 when no snapshot
+ * file/in-memory snapshot covers the target. */
+export function restoreEmptyGrid(grid: SimGrid, data: SeekData): void {
+  if (grid.nx !== data.nx || grid.ny !== data.ny) {
+    throw new Error(`cannot restore the empty grid into a ${grid.nx}x${grid.ny} grid (log is ${data.nx}x${data.ny})`);
+  }
+  grid.chunks.fill(null);
+  grid.tiers.set(data.tierTable);
+}
+
+/** Build snapshots offline from an existing log, by applying
+ * slices forward from the initial stock (no re-sim — the log
+ * already holds every entry). Retrofits logs built before
+ * snapshots existed (e.g. the staging Kookabus log) and serves
+ * the GPU path, whose manager is finished so in-build capture
+ * is impossible. Sets data.snapshots (in slice order) and
+ * returns them. */
+export function buildGridSnapshots(
+  data: SeekData,
+  prep: PreparedSim,
+  interval: number = SNAPSHOT_SLICE_INTERVAL,
+): GridSnapshot[] {
+  if (!(interval >= 1) || !Number.isInteger(interval)) {
+    throw new Error("snapshot slice interval must be a positive integer");
+  }
+  const grid = createSimGrid(prep.stock, data.pitchMm, data.nx, data.ny);
+  grid.tiers.set(data.tierTable);
+  const snaps: GridSnapshot[] = [];
+  for (let i = 0; i < data.slices.length; i++) {
+    applySliceForward(grid, data.slices[i]);
+    if ((i + 1) % interval === 0 || i === data.slices.length - 1) {
+      snaps.push({
+        slice: i, move: data.slices[i].endMove, time_s: data.slices[i].endTimeS,
+        grid: cloneSimGrid(grid),
+      });
+    }
+  }
+  data.snapshots = snaps;
+  return snaps;
+}
+
+/** Write one snapshot file (sim/snap-<slice>.bin) into a job
+ * dir. Returns the file name (for the checkpoint index). */
+export async function writeGridSnapshotFile(
+  jobDir: string,
+  snap: GridSnapshot,
+  tierDigest: string,
+): Promise<string> {
+  const { mkdir, writeFile } = await import("node:fs/promises");
+  const { join } = await import("node:path");
+  const file = snapshotFileName(snap.slice);
+  await mkdir(join(jobDir, "sim"), { recursive: true });
+  await writeFile(join(jobDir, "sim", file), serializeGridSnapshot(snap, tierDigest));
+  return file;
+}
+
+/** Load one snapshot file for a log, or null when it is absent,
+ * corrupt, or stale (any failure falls back to apply-from-0 —
+ * snapshots are derived data, so the fallback is always
+ * correct, just slower). Validates the snapshot against the log:
+ * dims, pitch, origin, top, tier digest, slice, and move. */
+export async function loadGridSnapshotFile(
+  jobDir: string,
+  data: SeekData,
+  slice: number,
+): Promise<GridSnapshot | null> {
+  const { readFile } = await import("node:fs/promises");
+  const { join } = await import("node:path");
+  let bytes: Uint8Array;
+  try {
+    bytes = new Uint8Array(await readFile(join(jobDir, "sim", snapshotFileName(slice))));
+  } catch {
+    return null;
+  }
+  let parsed: { snapshot: GridSnapshot; tierDigest: string };
+  try {
+    parsed = parseGridSnapshot(bytes);
+  } catch {
+    return null;
+  }
+  const { snapshot, tierDigest } = parsed;
+  if (tierDigest !== data.tierDigest) return null;
+  if (snapshot.slice !== slice || snapshot.slice >= data.slices.length) return null;
+  if (snapshot.move !== data.slices[snapshot.slice].endMove) return null;
+  const g = snapshot.grid;
+  // Header scalars with the 1e-9 f32 tolerance (see
+  // restoreSnapshotGrid): a file-loaded snapshot carries them
+  // as f32, the log holds f64.
+  if (g.nx !== data.nx || g.ny !== data.ny
+    || Math.abs(g.pitchMm - data.pitchMm) > 1e-9 || Math.abs(g.topMm - data.topMm) > 1e-9
+    || Math.abs(g.x0 - data.x0) > 1e-9 || Math.abs(g.y0 - data.y0) > 1e-9) {
+    return null;
+  }
+  return snapshot;
+}
+
+/** Load every snapshot the checkpoint index lists for a log
+ * (skipping the ones that fail validation) and attach them to
+ * data.snapshots, in slice order. Returns the loaded count. */
+export async function loadGridSnapshots(
+  jobDir: string,
+  data: SeekData,
+  index: CheckpointIndex,
+): Promise<number> {
+  const snaps: GridSnapshot[] = [];
+  for (const entry of index.snapshots ?? []) {
+    const snap = await loadGridSnapshotFile(jobDir, data, entry.slice);
+    if (snap) snaps.push(snap);
+  }
+  snaps.sort((a, b) => a.slice - b.slice);
+  data.snapshots = snaps;
+  return snaps.length;
 }
 
 // ---------------------------------------------------------------- binary format
@@ -733,6 +1164,10 @@ export function parseSeekData(bytes: Uint8Array): SeekData {
     moves, totalSeconds, slices, checkpoints,
     tierDigest, tierTable,
     bytes: bytes.length,
+    // A parsed log carries no snapshots (they live in their own
+    // files) — the caller loads them (loadGridSnapshotFile) or
+    // rebuilds them offline (buildGridSnapshots).
+    snapshots: [],
   };
 }
 
@@ -756,6 +1191,11 @@ export type SeekReport = {
   appliedSlices: number;
   /** Whole slices reverted backward (old values). */
   revertedSlices: number;
+  /** Slice index of the grid snapshot the seek restored (-1
+   * when no snapshot was used — the seek applied/reverted the
+   * log from the caller's grid, or restored the implicit empty
+   * grid on a backward jump to move 0). */
+  snapshotSlice: number;
   seekMs: number;
 };
 
@@ -901,21 +1341,55 @@ export function seekTo(
   const from = state.move;
   const rep: SeekReport = {
     targetMove: target, fromMove: from,
-    resimulatedMoves: 0, appliedSlices: 0, revertedSlices: 0, seekMs: 0,
+    resimulatedMoves: 0, appliedSlices: 0, revertedSlices: 0, snapshotSlice: -1, seekMs: 0,
   };
   if (target === from) {
     rep.seekMs = performance.now() - t0;
     return rep;
   }
+  let cur = from;
   if (target > from) {
+    // Forward: a snapshot ahead of `from` and at-or-before the
+    // target jumps the grid straight there (§6.5) instead of
+    // applying the whole log from `from` — restore it and step
+    // forward from its move (at most SNAPSHOT_SLICE_INTERVAL
+    // slices + one slice of re-simulation).
+    const snap = snapshotAtOrBefore(data, target);
+    if (snap && snap.move > from) {
+      restoreSnapshotGrid(grid, data, snap);
+      rep.snapshotSlice = snap.slice;
+      cur = snap.move;
+    }
+  } else {
+    // Backward: a snapshot at-or-before the target can be
+    // cheaper than reverting every slice back — restore it and
+    // step forward when it applies fewer whole slices than the
+    // reverts would (the implicit empty grid at move 0 always
+    // exists, so a jump back to 0 restores it and reverts
+    // nothing). Otherwise revert as before.
+    const snap = snapshotAtOrBefore(data, target);
+    const snapSlice = snap ? snap.slice : -1;
+    const applies = Math.max(0, sliceForMove(data, target) - snapSlice - 1);
+    const reverts = sliceForMove(data, cur - 1) - sliceForMove(data, target) + 1;
+    if (applies < reverts) {
+      if (snap) {
+        restoreSnapshotGrid(grid, data, snap);
+        rep.snapshotSlice = snap.slice;
+        cur = snap.move;
+      } else {
+        restoreEmptyGrid(grid, data);
+        cur = 0;
+      }
+    }
+  }
+  if (cur < target) {
     // Forward: re-simulate to the end of the current slice, then
     // apply whole slices, then re-simulate within the target slice.
-    // When `from` sits exactly on a slice boundary and the whole
+    // When `cur` sits exactly on a slice boundary and the whole
     // current slice is crossed, apply the slice's log entries
     // instead of re-simulating it — exact, and it avoids the
     // re-simulator's allocation + wall (V4.12 seek fix: the full
     // jump from move 0 used to re-simulate slice 0's 141 moves).
-    let cur = from;
     const curSlice = sliceForMove(data, cur);
     if (curSlice < data.slices.length) {
       const s = data.slices[curSlice];
@@ -945,11 +1419,9 @@ export function seekTo(
         cur = target;
       }
     }
-    state.move = cur;
-  } else {
+  } else if (cur > target) {
     // Backward: revert whole slices until the slice containing
     // the target, then re-simulate forward within that slice.
-    let cur = from;
     while (cur > target) {
       const k = sliceForMove(data, cur - 1);
       const s = data.slices[k];
@@ -962,8 +1434,8 @@ export function seekTo(
       resimCpu(grid, prep, cur, target);
       cur = target;
     }
-    state.move = cur;
   }
+  state.move = cur;
   rep.seekMs = performance.now() - t0;
   return rep;
 }
@@ -989,7 +1461,7 @@ export async function seekToAsync(
   const from = state.move;
   const rep: SeekReport = {
     targetMove: target, fromMove: from,
-    resimulatedMoves: 0, appliedSlices: 0, revertedSlices: 0, seekMs: 0,
+    resimulatedMoves: 0, appliedSlices: 0, revertedSlices: 0, snapshotSlice: -1, seekMs: 0,
   };
   const resimulate = async (start: number, end: number): Promise<void> => {
     if (resim) {
@@ -1002,8 +1474,36 @@ export async function seekToAsync(
     rep.seekMs = performance.now() - t0;
     return rep;
   }
+  let cur = from;
   if (target > from) {
-    let cur = from;
+    // Forward: a snapshot ahead of `from` jumps the grid straight
+    // there (§6.5) — same rule as seekTo.
+    const snap = snapshotAtOrBefore(data, target);
+    if (snap && snap.move > from) {
+      restoreSnapshotGrid(grid, data, snap);
+      rep.snapshotSlice = snap.slice;
+      cur = snap.move;
+    }
+  } else {
+    // Backward: a snapshot at-or-before the target can be cheaper
+    // than reverting — same rule as seekTo (the implicit empty
+    // grid at move 0 always exists).
+    const snap = snapshotAtOrBefore(data, target);
+    const snapSlice = snap ? snap.slice : -1;
+    const applies = Math.max(0, sliceForMove(data, target) - snapSlice - 1);
+    const reverts = sliceForMove(data, cur - 1) - sliceForMove(data, target) + 1;
+    if (applies < reverts) {
+      if (snap) {
+        restoreSnapshotGrid(grid, data, snap);
+        rep.snapshotSlice = snap.slice;
+        cur = snap.move;
+      } else {
+        restoreEmptyGrid(grid, data);
+        cur = 0;
+      }
+    }
+  }
+  if (cur < target) {
     const curSlice = sliceForMove(data, cur);
     if (curSlice < data.slices.length) {
       const s = data.slices[curSlice];
@@ -1035,9 +1535,7 @@ export async function seekToAsync(
         cur = target;
       }
     }
-    state.move = cur;
-  } else {
-    let cur = from;
+  } else if (cur > target) {
     while (cur > target) {
       const k = sliceForMove(data, cur - 1);
       const s = data.slices[k];
@@ -1050,8 +1548,8 @@ export async function seekToAsync(
       await resimulate(cur, target);
       cur = target;
     }
-    state.move = cur;
   }
+  state.move = cur;
   rep.seekMs = performance.now() - t0;
   return rep;
 }
@@ -1111,11 +1609,13 @@ export function checkpointAtOrBefore(data: SeekData, move: number): CheckpointEn
 
 /** Materialise the grid at a checkpoint move (the checkpoint's
  * slice is applied from the initial stock — slices [0, slice]
- * inclusive). Returns a CLONE the caller may mutate; the cache
- * keeps its own snapshot. A cache hit returns a clone of the
- * snapshot; a miss builds the grid, stores a clone in the cache
- * (evicting the least-recently-used snapshot past maxGrids), and
- * returns a clone of the built grid. */
+ * inclusive — or from the nearest grid snapshot at or before it
+ * (§6.5), so the materialisation applies at most
+ * SNAPSHOT_SLICE_INTERVAL slices). Returns a CLONE the caller may
+ * mutate; the cache keeps its own snapshot. A cache hit returns a
+ * clone of the snapshot; a miss builds the grid, stores a clone in
+ * the cache (evicting the least-recently-used snapshot past
+ * maxGrids), and returns a clone of the built grid. */
 export function materializeGrid(
   data: SeekData,
   prep: PreparedSim,
@@ -1135,7 +1635,13 @@ export function materializeGrid(
   }
   const grid = createSimGrid(prep.stock, data.pitchMm, data.nx, data.ny);
   grid.tiers.set(data.tierTable);
-  for (let i = 0; i <= cp.slice; i++) {
+  const snap = snapshotAtOrBefore(data, cp.move);
+  let startSlice = 0;
+  if (snap && snap.slice <= cp.slice) {
+    restoreSnapshotGrid(grid, data, snap);
+    startSlice = snap.slice + 1;
+  }
+  for (let i = startSlice; i <= cp.slice; i++) {
     applySliceForward(grid, data.slices[i]);
   }
   cache.grids.set(checkpointMove, cloneSimGrid(grid));
@@ -1153,18 +1659,21 @@ export function materializeGrid(
  * clone — the caller owns it), the seek state at the target, and
  * the report. The re-simulation bound is still one slice: the
  * checkpoint sits on a slice boundary, so the step from the
- * checkpoint re-sims only within the target slice. */
+ * checkpoint re-sims only within the target slice. `snapshotSlice`
+ * is the slice index of the grid snapshot the materialisation
+ * restored (-1 when it applied the log from the initial stock). */
 export function seekToFromCheckpoint(
   data: SeekData,
   prep: PreparedSim,
   cache: SeekCache,
   targetMove: number,
-): { grid: SimGrid; state: SeekState; report: SeekReport } {
+): { grid: SimGrid; state: SeekState; report: SeekReport; snapshotSlice: number } {
   const cp = checkpointAtOrBefore(data, targetMove);
   const grid = materializeGrid(data, prep, cache, cp.move);
   const state: SeekState = { move: cp.move };
   const report = seekTo(data, prep, grid, state, targetMove);
-  return { grid, state, report };
+  const snap = snapshotAtOrBefore(data, cp.move);
+  return { grid, state, report, snapshotSlice: snap && snap.slice <= cp.slice ? snap.slice : -1 };
 }
 
 /** The async version of seekToFromCheckpoint (the GPU path):
@@ -1175,12 +1684,13 @@ export async function seekToFromCheckpointAsync(
   cache: SeekCache,
   targetMove: number,
   resim?: (grid: SimGrid, startMove: number, endMove: number) => Promise<void>,
-): Promise<{ grid: SimGrid; state: SeekState; report: SeekReport }> {
+): Promise<{ grid: SimGrid; state: SeekState; report: SeekReport; snapshotSlice: number }> {
   const cp = checkpointAtOrBefore(data, targetMove);
   const grid = materializeGrid(data, prep, cache, cp.move);
   const state: SeekState = { move: cp.move };
   const report = await seekToAsync(data, prep, grid, state, targetMove, resim);
-  return { grid, state, report };
+  const snap = snapshotAtOrBefore(data, cp.move);
+  return { grid, state, report, snapshotSlice: snap && snap.slice <= cp.slice ? snap.slice : -1 };
 }
 
 // ---------------------------------------------------------------- stock stats
@@ -1502,6 +2012,7 @@ export async function buildSeekDataToFile(
   opts: {
     checkpointCutSeconds?: number;
     signal?: AbortSignal | null;
+    snapshotSliceInterval?: number;
     /** Called after each slice is written (sliceIndex, sliceCount)
      * — a progress hook (the bench samples peak RSS per slice). */
     onSlice?: (sliceIndex: number, sliceCount: number) => void;
@@ -1510,6 +2021,7 @@ export async function buildSeekDataToFile(
   const { join } = await import("node:path");
   const b = createSeekBuilder(prep, opts);
   const filePath = join(jobDir, DELTA_FILE);
+  const digest = tierDigestFor(prep);
   // The header describes the manager's (prepass) grid — see
   // finishSeekBuilder. prep.grid is the stock grid, which can be
   // smaller than the grid the sim ran on (Kookabus).
@@ -1518,11 +2030,13 @@ export async function buildSeekDataToFile(
     nx: g.nx, ny: g.ny, pitchMm: g.pitchMm, topMm: g.topMm,
     x0: g.x0, y0: g.y0, sliceCutSeconds: SLICE_CUT_SECONDS,
     checkpointCutSeconds: b.checkpointCutSeconds, moves: prep.flat.moves.length,
-    sliceCount: b.prepass.slices.length, tierDigest: tierDigestFor(prep),
+    sliceCount: b.prepass.slices.length, tierDigest: digest,
   });
   // The slice headers (for the checkpoints) — the only per-slice
-  // data retained (20 B per slice, not the entries).
+  // data retained (20 B per slice, not the entries). The snapshot
+  // index entries (§6.5) are collected the same way.
   const sliceHeaders: { endMove: number; endTimeS: number }[] = [];
+  const snapshotIndex: SnapshotIndexEntry[] = [];
   let sliceIndex = 0;
   for (;;) {
     const finished = stepSeekBuilder(b);
@@ -1539,6 +2053,21 @@ export async function buildSeekDataToFile(
       sliceIndex++;
       b.slices.length = 0;
       if (opts.onSlice) opts.onSlice(sliceIndex, b.prepass.slices.length);
+    }
+    // Grid snapshots (§6.5): stepSeekBuilder captured one at this
+    // slice boundary (every snapshotSliceInterval slices + the
+    // final slice) — write it out and drop it, so the streaming
+    // build never retains more than one snapshot grid (~20 MB for
+    // Kookabus) in memory.
+    if (b.snapshots.length > 0) {
+      for (const snap of b.snapshots) {
+        await writeGridSnapshotFile(jobDir, snap, digest);
+        snapshotIndex.push({
+          slice: snap.slice, move: snap.move,
+          file: snapshotFileName(snap.slice), bytes: snapshotBytes(snap.grid),
+        });
+      }
+      b.snapshots.length = 0;
     }
     if (finished) break;
   }
@@ -1564,9 +2093,10 @@ export async function buildSeekDataToFile(
     slices: sliceIndex,
     bytes,
     moves: prep.flat.moves.length,
-    tier_digest: tierDigestFor(prep),
+    tier_digest: digest,
     final_tiers: tierSummaryFromTable(tierTable),
     checkpoints: checkpoints.map((c) => ({ ...c })),
+    snapshots: snapshotIndex,
   };
   return { stats, index, bytes };
 }
@@ -1743,6 +2273,7 @@ export async function parseSeekDataFromFile(filePath: string): Promise<SeekData>
       moves, totalSeconds, slices, checkpoints,
       tierDigest, tierTable,
       bytes: size,
+      snapshots: [],
     };
   } finally {
     await fh.close();
