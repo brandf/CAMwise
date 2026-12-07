@@ -1451,6 +1451,111 @@ function columnsConnected(
   return false;
 }
 
+/** Whether a tab zone's below-thickness core columns sever it
+ * across its full width — the majority-of-core rule's blind
+ * spot (the V4.14 follow-up this build closes). A tab is a
+ * bridge from the part to the sheet across the kerf: its width
+ * runs along the contour (the span), its length runs radially.
+ * A narrow slot cut ALONG the tab (parallel to the contour)
+ * that spans the full width divides the zone into an inner
+ * strip (touching the part, not the sheet) and an outer strip
+ * (touching the sheet, not the part), so no standing path
+ * connects part to sheet — the tab is destroyed — while the
+ * slot covers only one core row (<50%), so the majority rule
+ * passes it. The test is the dual of the majority test: the
+ * below core columns contain a connected chain joining the
+ * two span-ends of the zone (such a chain divides the zone,
+ * so the standing set is split inner/outer). A slot ACROSS
+ * the tab (perpendicular to the contour, spanning the radial
+ * width) merely narrows it — each side still bridges — and its
+ * chain joins the two long edges, not the span-ends, so it
+ * does not fire. A graze at the span's end (eight_parts P07:
+ * a one-column row at the end) sits in one end region only
+ * and does not fire.
+ *
+ * The span-ends are the extremes of the zone's long axis (the
+ * first principal component of the core columns — the chord
+ * for a curved tab); the end regions are bands at each
+ * extreme. The band width is 2 columns plus 20% of the zone's
+ * radial extent (the core's extent along the second principal
+ * axis): the 2 columns cover the core's 1-column erosion from
+ * the zone, and the 20% covers the chord-tilt spread on a
+ * curved tab (a circular tab's slot endpoint can sit
+ * ~W·sin(half-angle) inside the chord extreme — ~16% of the
+ * radial width for the container's 18° tabs). The cost is
+ * that a slot stopping within the band of the span end reads
+ * as a sever (a residual bridge that narrow is treated as
+ * severed); a zone shorter than the two bands has no
+ * meaningful span and the test is skipped. The chain is
+ * 8-connected: a diagonal slot still severs (it divides the
+ * 4-connected standing set — the digital-topology dual). */
+export function tabWidthSpanningSever(
+  coreCols: number[],
+  belowCore: ReadonlySet<number>,
+  nx: number,
+  ny: number,
+): boolean {
+  if (coreCols.length < 2 || belowCore.size === 0) return false;
+  // First principal component of the core columns (the zone's
+  // long axis — the span direction).
+  let mx = 0, my = 0;
+  for (const c of coreCols) { mx += c % nx; my += ((c / nx) | 0); }
+  mx /= coreCols.length;
+  my /= coreCols.length;
+  let cxx = 0, cyy = 0, cxy = 0;
+  for (const c of coreCols) {
+    const dx = (c % nx) - mx;
+    const dy = ((c / nx) | 0) - my;
+    cxx += dx * dx;
+    cyy += dy * dy;
+    cxy += dx * dy;
+  }
+  if (cxx + cyy <= 0) return false;
+  const theta = 0.5 * Math.atan2(2 * cxy, cxx - cyy);
+  const ax = Math.cos(theta), ay = Math.sin(theta);
+  // Second-axis extent (the radial width) sets the end-band
+  // width; projections along the long axis set the extremes.
+  let pMin = Infinity, pMax = -Infinity;
+  let qMin = Infinity, qMax = -Infinity;
+  const proj = new Map<number, number>();
+  for (const c of coreCols) {
+    const dx = (c % nx) - mx, dy = ((c / nx) | 0) - my;
+    const p = dx * ax + dy * ay;
+    const q = -dx * ay + dy * ax;
+    proj.set(c, p);
+    if (p < pMin) pMin = p;
+    if (p > pMax) pMax = p;
+    if (q < qMin) qMin = q;
+    if (q > qMax) qMax = q;
+  }
+  const margin = Math.max(2, 0.2 * (qMax - qMin));
+  if (pMax - pMin <= 2 * margin) return false;
+  // BFS over the below core columns, 8-connected, seeded from
+  // the start end region; reaching the end region is a sever.
+  const seen = new Set<number>();
+  const stack: number[] = [];
+  for (const c of belowCore) {
+    if (proj.get(c)! <= pMin + margin) { seen.add(c); stack.push(c); }
+  }
+  while (stack.length) {
+    const c = stack.pop()!;
+    if (proj.get(c)! >= pMax - margin) return true;
+    const i = c % nx, j = (c / nx) | 0;
+    for (let dj = -1; dj <= 1; dj++) {
+      for (let di = -1; di <= 1; di++) {
+        if (di === 0 && dj === 0) continue;
+        const ni = i + di, nj = j + dj;
+        if (ni < 0 || ni >= nx || nj < 0 || nj >= ny) continue;
+        const d = nj * nx + ni;
+        if (!belowCore.has(d) || seen.has(d)) continue;
+        seen.add(d);
+        stack.push(d);
+      }
+    }
+  }
+  return false;
+}
+
 // ---------------------------------------------------------------- validate
 
 /** Whether a post-plan entry names facing / router-table work
@@ -1780,10 +1885,11 @@ export function validateStock(
     // at the span's end nicked by the adjacent z=0 corner
     // arc's disc, while 97% stands at the 1 mm thickness and
     // the tab still holds. A tab cut through (the synthetic
-    // case) has its whole core at 0 and still fails. (Known
-    // limitation: a narrow slot severing the tab across its
-    // full width but covering <50% of the core would pass
-    // this test — a width-spanning test is the follow-up.)
+    // case) has its whole core at 0 and still fails. The
+    // majority rule has a blind spot the width-spanning test
+    // below closes: a narrow slot along the tab spanning its
+    // full width severs the bridge while covering <50% of the
+    // core (the synthetic sever: 10/30, 33%).
     let tabDestroyed: ValidationPartResult["tab_destroyed"] = null;
     for (let ti = 0; ti < overlay.tabs.length; ti++) {
       const t = overlay.tabs[ti]!;
@@ -1792,6 +1898,8 @@ export function validateStock(
       let minTop = Infinity;
       let coreCount = 0;
       let belowCount = 0;
+      const coreCols: number[] = [];
+      const belowCore = new Set<number>();
       for (const c of t.cols) {
         const i = c % nx, j = (c / nx) | 0;
         const core =
@@ -1801,13 +1909,15 @@ export function validateStock(
           (j + 1 >= ny || overlay.zoneIdAt[c + nx] === zid);
         if (!core) continue;
         coreCount++;
+        coreCols.push(c);
         minTop = Math.min(minTop, simTop[c]);
-        if (simTop[c] < t.thicknessMm - tol) belowCount++;
+        if (simTop[c] < t.thicknessMm - tol) { belowCount++; belowCore.add(c); }
       }
       if (coreCount === 0) {
         for (const c of t.cols) {
+          coreCols.push(c);
           minTop = Math.min(minTop, simTop[c]);
-          if (simTop[c] < t.thicknessMm - tol) belowCount++;
+          if (simTop[c] < t.thicknessMm - tol) { belowCount++; belowCore.add(c); }
         }
         coreCount = t.cols.length;
       }
@@ -1820,6 +1930,22 @@ export function validateStock(
         };
         failures.push("stock_tab_destroyed");
         notes.push(`tab destroyed at (${tabDestroyed.x_mm}, ${tabDestroyed.y_mm}): ${belowCount}/${coreCount} core columns below ${t.thicknessMm} mm (min top ${minTop.toFixed(2)} mm)`);
+        break;
+      }
+      // Width-spanning sever (the majority rule's blind spot):
+      // a below-thickness chain joining the two span-ends
+      // divides the zone inner/outer, so the tab no longer
+      // bridges part to sheet — even though the majority of
+      // the core still stands.
+      if (belowCount > 0 && tabWidthSpanningSever(coreCols, belowCore, nx, ny)) {
+        tabDestroyed = {
+          loop: t.loop,
+          s_mm: Math.round(t.sMm * 1000) / 1000,
+          x_mm: Math.round(t.cxMm * 1000) / 1000,
+          y_mm: Math.round(t.cyMm * 1000) / 1000,
+        };
+        failures.push("stock_tab_destroyed");
+        notes.push(`tab severed across its full width at (${tabDestroyed.x_mm}, ${tabDestroyed.y_mm}): a below-thickness chain spans the zone end to end (${belowCount}/${coreCount} core columns below ${t.thicknessMm} mm, min top ${minTop.toFixed(2)} mm)`);
         break;
       }
     }
