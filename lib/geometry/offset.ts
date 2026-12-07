@@ -53,6 +53,18 @@ function distToLoop(p: Pt, loopPts: Pt[]): number {
   return md;
 }
 
+/** Distance from a point to one segment's TRUE shape (lines and
+ * arcs honoured — the radial foot when the projection falls inside
+ * the span, else the nearer endpoint). */
+function distToSegFull(p: Pt, s: Seg): number {
+  if (s.kind === "line") return distToSeg(p, s.p1, s.p2);
+  const a = Math.atan2(p.y - s.c.y, p.x - s.c.x);
+  const span = norm(s.ccw ? s.a1 - s.a0 : s.a0 - s.a1) || TAU;
+  const rel = s.ccw ? norm(a - s.a0) : norm(s.a0 - a);
+  if (rel <= span + 1e-9) return Math.abs(dist(p, s.c) - s.r);
+  return Math.min(dist(p, segStart(s)), dist(p, segEnd(s)));
+}
+
 /** Exact distance from a point to a loop's TRUE segments (lines and
  * arcs honoured — the radial foot when the projection falls inside
  * the span, else the nearer endpoint). The sampled-polygon distToLoop
@@ -61,20 +73,7 @@ function distToLoop(p: Pt, loopPts: Pt[]): number {
  * use this form so the checked surface is the generated surface. */
 function distToLoopExact(p: Pt, loop: Loop): number {
   let md = Infinity;
-  for (const s of loop.segs) {
-    if (s.kind === "line") {
-      md = Math.min(md, distToSeg(p, s.p1, s.p2));
-    } else {
-      const a = Math.atan2(p.y - s.c.y, p.x - s.c.x);
-      const span = norm(s.ccw ? s.a1 - s.a0 : s.a0 - s.a1) || TAU;
-      const rel = s.ccw ? norm(a - s.a0) : norm(s.a0 - a);
-      if (rel <= span + 1e-9) {
-        md = Math.min(md, Math.abs(dist(p, s.c) - s.r));
-      } else {
-        md = Math.min(md, dist(p, segStart(s)), dist(p, segEnd(s)));
-      }
-    }
-  }
+  for (const s of loop.segs) md = Math.min(md, distToSegFull(p, s));
   return md;
 }
 
@@ -371,6 +370,17 @@ const trace = (m: string) => { if (TRACE) console.error("  [offsetLoop d=" + m +
  * round): the classifier's pocket-wall outline (V4.17) is the
  * mitered outward offset of the floor outline, and a round join
  * would round the pocket's plan corners by the fillet radius.
+ * Inward (d < 0) offsets miter by default: an inward round join
+ * is opt-in (opts.join === "round") — only the facing contour
+ * takes one (V4.14 facing corner wedge: the tool stays at or
+ * above the part top there, so the disc's swing around a convex
+ * vertex removes stock above the part top, never the wall
+ * below; a round join on a pocket ring or profile would cut
+ * into the wall). An inward join arc's points sit closer than
+ * |d| to the two incident edges by construction, so the gouge
+ * guard, the trim-arcs block, and the guarded wrapper's
+ * min-dist guard all exempt join arcs (each in its own way —
+ * see the comments there).
  *
  * This is the RAW offset: the joined parallel curve with no
  * validity guards. It self-intersects when the loop pinches at a
@@ -390,6 +400,10 @@ function offsetLoopRaw(loop: Loop, d: number, opts?: { join?: "round" | "miter" 
   }
   if (!kept.length) { trace(`${d} empty after arc drops`); return null; }
   const out: Seg[] = [];
+  // Round-join arcs, by identity: the trim-arcs block below must
+  // not re-miter them (see there), and a splice must not shift
+  // their identity — hence objects, not indices.
+  const joinArcs = new Set<Seg>();
   const n = kept.length;
   for (let i = 0; i < n; i++) {
     const prev = kept[(i + n - 1) % n].off!, cur = kept[i].off!;
@@ -399,16 +413,36 @@ function offsetLoopRaw(loop: Loop, d: number, opts?: { join?: "round" | "miter" 
       .filter((p) => onSeg(p, prev, joinTol) && onSeg(p, cur, joinTol));
     cands.sort((a, b) => dist(a, vertex) - dist(b, vertex));
     let join = cands[0];
+    // The miter point, kept for the detour branch below: the
+    // round-join block may clear `join`, but the detour needs the
+    // point the two offset lines meet at.
+    const miterPt = join;
     const adjacent = kept[i].idx === (kept[(i + n - 1) % n].idx + 1) % segs.length;
     // A round join is only valid if the arc stays clear of the rest
     // of the boundary ... (miter joins keep the sharp corner — see
     // the header comment — so this block is skipped for them).
-    if (join && d > 0 && adjacent && opts?.join !== "miter") {
+    // Inward round joins are opt-in (opts.join === "round"): the
+    // miter-for-inward is load-bearing for pockets and profiles
+    // (a round join on a pocket ring would cut into the wall),
+    // and only the facing contour takes one (V4.14 facing corner
+    // wedge — the tool stays at or above the part top there, so
+    // the disc's swing around the vertex removes stock above the
+    // part top, never the wall below).
+    if (join && (d > 0 || opts?.join === "round") && adjacent && opts?.join !== "miter") {
       // A round join is only valid if the arc stays clear of the rest
       // of the boundary: a convex corner shadowed by a nearby wall
       // (Kookabus P02 profile: the corner next to the 4 mm notch)
       // gouges with a round join, but the miter is clear — keep the
       // miter then. (The min-distance guard remains the backstop.)
+      // An INWARD arc sits closer than |d| to its two incident
+      // edges BY CONSTRUCTION (it is centred on their shared
+      // vertex, so a point on the arc is |d|·sin φ from an
+      // incident edge) — measuring against them would trip every
+      // inward join. The guard measures the arc against the REST
+      // of the boundary only, on the true segments. (An outward
+      // arc needs no exclusion: its points sit outside the loop,
+      // where the vertex is the nearest loop point, so they never
+      // read closer than |d|.)
       const pe = segEnd(prev), cs = segStart(cur);
       const v = vertex;
       const a0 = Math.atan2(pe.y - v.y, pe.x - v.x);
@@ -419,7 +453,17 @@ function offsetLoopRaw(loop: Loop, d: number, opts?: { join?: "round" | "miter" 
       for (let k = 0; k <= steps; k++) {
         const a = a0 + (span * k) / steps;
         const p = { x: v.x + Math.abs(d) * Math.cos(a), y: v.y + Math.abs(d) * Math.sin(a) };
-        if (distToLoop(p, pts) < Math.abs(d) - 0.05) { gouges = true; break; }
+        let guardD: number;
+        if (d < 0) {
+          guardD = Infinity;
+          for (const s of segs) {
+            if (s === kept[(i + n - 1) % n].orig || s === kept[i].orig) continue;
+            guardD = Math.min(guardD, distToSegFull(p, s));
+          }
+        } else {
+          guardD = distToLoop(p, pts);
+        }
+        if (guardD < Math.abs(d) - 0.05) { gouges = true; break; }
       }
       if (!gouges) {
       // convex corner? (CCW loop: left turn at the vertex). Only at a
@@ -441,12 +485,55 @@ function offsetLoopRaw(loop: Loop, d: number, opts?: { join?: "round" | "miter" 
       }
       if (cur.kind === "line") out.push({ kind: "line", p1: join, p2: cur.p2 });
       else out.push({ kind: "arc", c: cur.c, r: cur.r, a0: branchAngle(Math.atan2(join.y - cur.c.y, join.x - cur.c.x), cur.a0), a1: cur.a1, ccw: cur.ccw });
+    } else if (miterPt && onSeg(miterPt, prev, 0.01) && onSeg(miterPt, cur, 0.01)) {
+      // Detour: the two offset lines run PAST their miter point
+      // (an inward offset's lines run wall to wall), so the plain
+      // arc branch would leave them crossing at the miter — a
+      // self-intersecting contour the guarded offsetLoop rejects.
+      // Split both lines at the miter and detour out to the arc
+      // and back: ...→miter→arc-start→arc→arc-end→miter→...
+      // The stubs tile the lines exactly once (no retrace), the
+      // arc is unchanged, and the path touches itself at the
+      // miter but never crosses (segsCross is a proper-crossing
+      // test, so the shared vertex passes). At i=0 the previous
+      // line is not in `out` yet — the close step trims the last
+      // segment's end to this first segment's start (the miter),
+      // which is the same trim. (For an outward join the miter
+      // lies outside both segments' spans, so this branch never
+      // fires there and the plain arc branch is unchanged.)
+      const M = miterPt;
+      // Read the raw ends BEFORE trimming `last`: the previous
+      // join may have pushed `cur` itself (the plain arc branch
+      // pushes the offset seg, not a copy), so `last` can alias
+      // `prev` — trimming it first would move `pe` to M, the arc
+      // would start at M's angle instead of pe's, the M→pe stub
+      // would go degenerate, and the path would gap (kookabus
+      // P02 at d=1.9: the offset went null on the gap).
+      const pe = segEnd(prev), cs = segStart(cur);
+      if (out.length) {
+        const last = out[out.length - 1];
+        if (last.kind === "line") last.p2 = M;
+        else last.a1 = branchAngle(Math.atan2(M.y - last.c.y, M.x - last.c.x), last.a1);
+      }
+      if (dist(M, pe) > 1e-6) out.push({ kind: "line", p1: M, p2: pe });
+      if (dist(pe, cs) > 1e-6) {
+        const a0 = Math.atan2(pe.y - vertex.y, pe.x - vertex.x);
+        const a1 = Math.atan2(cs.y - vertex.y, cs.x - vertex.x);
+        const arc: Seg = { kind: "arc", c: vertex, r: Math.abs(d), a0, a1, ccw: true };
+        joinArcs.add(arc);
+        out.push(arc);
+      }
+      if (dist(cs, M) > 1e-6) out.push({ kind: "line", p1: cs, p2: M });
+      if (cur.kind === "line") out.push({ kind: "line", p1: M, p2: cur.p2 });
+      else out.push({ kind: "arc", c: cur.c, r: cur.r, a0: branchAngle(Math.atan2(M.y - cur.c.y, M.x - cur.c.x), cur.a0), a1: cur.a1, ccw: cur.ccw });
     } else {
       const pe = segEnd(prev), cs = segStart(cur);
       if (dist(pe, cs) > 1e-6) {
         const a0 = Math.atan2(pe.y - vertex.y, pe.x - vertex.x);
         const a1 = Math.atan2(cs.y - vertex.y, cs.x - vertex.x);
-        out.push({ kind: "arc", c: vertex, r: Math.abs(d), a0, a1, ccw: true });
+        const arc: Seg = { kind: "arc", c: vertex, r: Math.abs(d), a0, a1, ccw: true };
+        joinArcs.add(arc);
+        out.push(arc);
       }
       out.push(cur);
     }
@@ -486,12 +573,21 @@ function offsetLoopRaw(loop: Loop, d: number, opts?: { join?: "round" | "miter" 
   // on their own segments and the arc lies closer than |d| to the
   // other wall — the true boundary is the miter, not the arc.
   // Drop the arc and join the lines at their intersection.
+  // Round-JOIN arcs are exempt: their two neighbouring lines meet
+  // at the miter point BY CONSTRUCTION (the lines are the two
+  // offset lines of the incident edges), so for an inward join
+  // the trim condition is always met and would re-miter every
+  // join — undoing the round join. (For an outward join the
+  // miter point lies outside both segments, so the trim never
+  // fires there.) A join arc's validity is the gouge guard's
+  // job, not the trim's: the guard measures the arc against the
+  // rest of the boundary, and the trim must not second-guess it.
   let trimmed = true;
   while (trimmed) {
     trimmed = false;
     for (let i = 0; i < out.length; i++) {
       const o = out[i];
-      if (o.kind !== "arc") continue;
+      if (o.kind !== "arc" || joinArcs.has(o)) continue;
       const prev = out[(i + out.length - 1) % out.length];
       const next = out[(i + 1) % out.length];
       if (prev.kind !== "line" || next.kind !== "line") continue;
@@ -530,12 +626,37 @@ function offsetLoop(loop: Loop, d: number, opts?: { join?: "round" | "miter" }):
   // When the offset distance exceeds the local half-width the offset
   // lines cross and the joins build a spurious inverted loop whose
   // points sit closer than |d| to the wall — reject it here.
-  for (const p of loopPoints({ segs: out })) {
-    if (distToLoop(p, pts) < Math.abs(d) - 0.05) { trace(`${d} min-dist guard at (${fmtTrace(p.x)},${fmtTrace(p.y)}) dist=${fmtTrace(distToLoop(p, pts))}`); return null; }
-    // an inward offset must stay inside the loop, an outward one
-    // outside it: at a tooth where the strip is ~2|d| wide the
-    // erosion pinches off and the miter lands on the wrong side.
-    if (d < 0 ? !pointInLoop(p, pts) && distToLoop(p, pts) > 0.01 : pointInLoop(p, pts) && distToLoop(p, pts) > 0.01) { trace(`${d} side guard at (${fmtTrace(p.x)},${fmtTrace(p.y)})`); return null; }
+  // Round-JOIN arcs are exempt from this guard, and so are their
+  // endpoints (which are also the adjacent lines' endpoints): a
+  // join arc is centred on its vertex, so its points sit closer
+  // than |d| to the two incident edges BY CONSTRUCTION — its
+  // endpoints lie ON them — and the guard would reject every
+  // inward join. The join-block gouge guard (offsetLoopRaw) is
+  // the validity check for join arcs: it measures the arc
+  // against the REST of the boundary. Join arcs are identified
+  // structurally here — centre on a loop vertex, radius |d| —
+  // because the raw function's join set does not cross the
+  // return boundary; a false match is harmless (an offset arc
+  // that coincided with a vertex at radius |d| would pass this
+  // guard anyway — its points sit at distance |d|).
+  const joinPts: Pt[] = [];
+  for (const o of out) {
+    if (o.kind === "arc" && Math.abs(o.r - Math.abs(d)) < 0.01 && pts.some((q) => dist(q, o.c) < 0.01)) {
+      joinPts.push(segStart(o), segEnd(o));
+    }
+  }
+  const isJoinArc = (o: Seg): boolean =>
+    o.kind === "arc" && Math.abs(o.r - Math.abs(d)) < 0.01 && pts.some((q) => dist(q, o.c) < 0.01);
+  for (const o of out) {
+    if (isJoinArc(o)) continue;
+    for (const p of segPoints(o)) {
+      if (joinPts.some((q) => dist(p, q) < 0.01)) continue;
+      if (distToLoop(p, pts) < Math.abs(d) - 0.05) { trace(`${d} min-dist guard at (${fmtTrace(p.x)},${fmtTrace(p.y)}) dist=${fmtTrace(distToLoop(p, pts))}`); return null; }
+      // an inward offset must stay inside the loop, an outward one
+      // outside it: at a tooth where the strip is ~2|d| wide the
+      // erosion pinches off and the miter lands on the wrong side.
+      if (d < 0 ? !pointInLoop(p, pts) && distToLoop(p, pts) > 0.01 : pointInLoop(p, pts) && distToLoop(p, pts) > 0.01) { trace(`${d} side guard at (${fmtTrace(p.x)},${fmtTrace(p.y)})`); return null; }
+    }
   }
   return out;
 }
@@ -935,6 +1056,22 @@ function offsetLoopAll(loop: Loop, d: number, opts?: { join?: "round" | "miter" 
 }
 
 function segsCross(a1: Pt, a2: Pt, b1: Pt, b2: Pt): boolean {
+  // A touch at a shared endpoint is not a crossing: the strict
+  // orientation test below reports it as one (a zero determinant
+  // counts as "not >0" on one side while the other side is
+  // strictly positive), so a round-join contour, which touches
+  // itself at its miter points (the detour returns to the miter
+  // it left), was rejected as self-intersecting. Only a shared
+  // ENDPOINT is excluded — a collinear overlap (the dogbone
+  // waist: two offset lines on one line, overlapping over a
+  // range, no shared endpoint) and a T-touch are still crossings
+  // for this test, and a genuine crossing meets at a point
+  // interior to both segments. The 1e-9 tolerance covers the
+  // arc sampling's float noise around a shared endpoint.
+  if (
+    dist(a1, b1) < 1e-9 || dist(a1, b2) < 1e-9 ||
+    dist(a2, b1) < 1e-9 || dist(a2, b2) < 1e-9
+  ) return false;
   const d = (p: Pt, q: Pt, r: Pt) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
   const d1 = d(b1, b2, a1), d2 = d(b1, b2, a2), d3 = d(a1, a2, b1), d4 = d(a1, a2, b2);
   return ((d1 > 0) !== (d2 > 0)) && ((d3 > 0) !== (d4 > 0));

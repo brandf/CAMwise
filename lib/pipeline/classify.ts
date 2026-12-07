@@ -1383,6 +1383,11 @@ export function mergeLayerEstimate(e0: LayerEstimate, incoming: LayerEstimate): 
       // outline), like shrink — a merged facing layer's sharp
       // is the sum of its outlines' sharps.
       (e0 as Record<string, number>)[k] = pyRound(((e0[k] as number) ?? 0) + (v as number), 3);
+    } else if (k === "contour_round") {
+      // V4.14 facing corner wedge: round sums add (per outline),
+      // like the sharp sums — a merged facing layer's round is
+      // the sum of its outlines' rounds.
+      (e0 as Record<string, number>)[k] = pyRound(((e0[k] as number) ?? 0) + (v as number), 3);
     } else if (k === "contour_arcs") {
       // V4.24 facing contour-shrink: arc records concatenate
       // (per outline), like loop_rings — the estimator reads
@@ -3041,14 +3046,18 @@ async function classifySolid(
   // offsetLoop contour with, from the profile segs — the same
   // collection edge_ys_mm comes from. `contour_sharp` is always
   // emitted (even 0 — it signals the fields exist); the arcs
-  // only when non-empty. Rounded like the other est fields
-  // (sharp to 3 dp, sweep to 3 dp, radius to 3 dp — the
-  // estimator's contour length is exact to <1e-3 mm at that
-  // rounding). Both the profile est and the facing est carry
-  // them (the B16 area_mm2 pattern: the facing fix-up copies
-  // the profile est for an appended facing layer).
+  // only when non-empty. `contour_round` (V4.14 facing corner
+  // wedge) is the round-join sum over convex line-line
+  // junctions — always emitted like `contour_sharp`, for the
+  // same reason. Rounded like the other est fields
+  // (sharp to 3 dp, round to 3 dp, sweep to 3 dp, radius to
+  // 3 dp — the estimator's contour length is exact to <1e-3 mm
+  // at that rounding). Both the profile est and the facing est
+  // carry them (the B16 area_mm2 pattern: the facing fix-up
+  // copies the profile est for an appended facing layer).
   const contour = contourFactors(profileSegs);
   const contourSharp = pyRound(contour.sharp, 3);
+  const contourRound = pyRound(contour.round, 3);
   const contourArcs: [number, number][] = contour.arcs.map(([a, r]) => [
     pyRound(a, 3),
     pyRound(r, 3),
@@ -3080,6 +3089,7 @@ async function classifySolid(
   }
   if (edgeYsMm.length) profEst.edge_ys_mm = edgeYsMm;
   profEst.contour_sharp = contourSharp;
+  profEst.contour_round = contourRound;
   if (contourArcs.length) profEst.contour_arcs = contourArcs;
   // V4.24 E3 entry/exit redesign: the profile's entry anchor —
   // the design loop's farthest point + outward unit (the
@@ -3141,6 +3151,7 @@ async function classifySolid(
         loop_count: 1,
         ...(edgeYsMm.length ? { edge_ys_mm: edgeYsMm } : {}),
         contour_sharp: contourSharp,
+        contour_round: contourRound,
         ...(contourArcs.length ? { contour_arcs: contourArcs } : {}),
         // V4.24 E3 entry/exit redesign: the facing's entry
         // anchor — the design loop's start + outward normal

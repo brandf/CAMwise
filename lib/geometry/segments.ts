@@ -446,6 +446,23 @@ export function loopShrink(poly: Pt[]): number {
  * same arcs survive at EM6.35, factor 2π — the factor is
  * tool-dependent, so no single number carries it).
  *
+ * `round` is the V4.14 facing-corner-wedge factor: the facing
+ * contour takes a round join at its convex corners (the tool
+ * centre swings around the vertex on an arc of radius toolR, so
+ * the disc clears the wedge), and a round join is LONGER than
+ * the miter by toolR·(θ + 2·tan(θ/2)) per convex junction — the
+ * two offset lines run past the miter point to the walls (the
+ * stubs, 2·tan(θ/2)·toolR) plus the arc (θ·toolR) — so the
+ * contour length is perim − toolR·sharp + toolR·round (plus the
+ * arc terms). `round` sums ONLY over convex LINE-LINE junctions:
+ * a junction next to an arc gets no round join (a surviving
+ * arc's junctions are tangent-continuous, so the offset line
+ * and arc already meet exactly; a vanished arc's junctions stay
+ * miters — the join block skips non-adjacent neighbours — so
+ * the vanish term already accounts for them), and a concave
+ * junction has no wedge (the disc already covers the vertex).
+ * θ is the winding-normalised turn angle (positive convex).
+ *
  * This differs from loopShrink in the arc rule: loopShrink's
  * curved-run value 2·tan(run/2) is the MITER value, so it reads
  * 8.0 on any rounded outline, while the generator's offset
@@ -468,6 +485,7 @@ export function loopShrink(poly: Pt[]): number {
 export function contourFactors(segs: ClassSeg[]): {
   sharp: number;
   arcs: [number, number][];
+  round: number;
 } {
   // Expand polys into their chord lines (see the docstring) and
   // drop empty segs, keeping wire order.
@@ -488,7 +506,7 @@ export function contourFactors(segs: ClassSeg[]): {
     }
   }
   const n = flat.length;
-  if (n === 0) return { sharp: 0, arcs: [] };
+  if (n === 0) return { sharp: 0, arcs: [], round: 0 };
   // A lone full circle (one arc seg spanning 360deg, or a circle
   // seg) has coincident ends, so the chaining below is
   // degenerate — the entry/exit choice would be float noise and
@@ -496,11 +514,11 @@ export function contourFactors(segs: ClassSeg[]): {
   // way, so return it directly (winding-independent).
   if (n === 1) {
     const s = flat[0]!;
-    if (s.kind === "circle") return { sharp: 0, arcs: [[2 * Math.PI, s.r]] };
+    if (s.kind === "circle") return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0 };
     if (s.kind === "arc") {
       let sweep = pyMod(s.a1 - s.a0, 360);
       if (sweep === 0) sweep = 360;
-      if (sweep >= 360 - 1e-9) return { sharp: 0, arcs: [[2 * Math.PI, s.r]] };
+      if (sweep >= 360 - 1e-9) return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0 };
     }
   }
   // Winding from the chord-polygon signed area (arcs chorded by
@@ -524,8 +542,9 @@ export function contourFactors(segs: ClassSeg[]): {
   // walk. Taking the wrong one would traverse the first seg
   // backwards and pollute the first junction (a kook P01 CW test
   // caught exactly that: sharp −2, one arc flipped).
-  const run = (firstEntryIsE0: boolean): { sharp: number; arcs: [number, number][]; closes: boolean } => {
+  const run = (firstEntryIsE0: boolean): { sharp: number; arcs: [number, number][]; round: number; closes: boolean } => {
     let sharp = 0;
+    let round = 0;
     const arcs: [number, number][] = [];
     let cur: Pt | null = null;
     let firstEntry: Pt | null = null;
@@ -561,6 +580,16 @@ export function contourFactors(segs: ClassSeg[]): {
         exitTan.x * nextEntryTan.x + exitTan.y * nextEntryTan.y,
       );
       sharp += 2 * Math.tan(turn / 2);
+      // Round join (V4.14 facing corner wedge): a convex
+      // LINE-LINE junction takes a round join on the facing
+      // contour, longer than the miter by θ + 2·tan(θ/2) — see
+      // the docstring. θ is the winding-normalised turn
+      // (positive convex); `sign` is the loop's winding, computed
+      // above.
+      if (s.kind === "line" && next.kind === "line") {
+        const theta = sign * turn;
+        if (theta > 0) round += theta + 2 * Math.tan(theta / 2);
+      }
       if (s.kind === "arc") {
         // Sweep in traversal direction: CCW span when entered at
         // a0, the complementary CW sweep when entered at a1.
@@ -578,13 +607,15 @@ export function contourFactors(segs: ClassSeg[]): {
       firstEntry !== null &&
       lastExit !== null &&
       Math.hypot(lastExit.x - firstEntry.x, lastExit.y - firstEntry.y) <= 1e-9;
-    return { sharp, arcs, closes };
+    return { sharp, arcs, round, closes };
   };
   const first = run(true);
   const result = first.closes ? first : run(false);
   // Every vertex is covered (the last seg's exit joins the first
   // seg's entry by the wrap-around above). Normalise the winding.
-  return { sharp: sign * result.sharp, arcs: result.arcs.map(([a, r]) => [sign * a, r] as [number, number]) };
+  // `round` is already winding-normalised (θ = sign·turn inside
+  // the walk), so it is returned as-is.
+  return { sharp: sign * result.sharp, arcs: result.arcs.map(([a, r]) => [sign * a, r] as [number, number]), round: result.round };
 }
 
 /** Tangent of a segment at one of its ends, in traversal

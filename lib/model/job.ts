@@ -275,18 +275,27 @@ export interface LayerEstimate {
    * circle or rounded rect reads 0; `contour_arcs` is one
    * [sweep, radius] pair per arc ([radians, mm], sweep signed
    * in traversal direction: positive convex, negative concave;
-   * a lone circle reads [[2π, r]]). Emitted on the facing est
-   * and on the profile est (the facing fix-up copies the
-   * profile est for an appended facing layer). `contour_sharp`
-   * is ALWAYS emitted (even 0 — it signals the fields exist);
-   * `contour_arcs` only when non-empty. Absent `contour_sharp`
-   * means the layer predates the fields and the estimator falls
-   * back to 2π. M1's single-number `contour_shrink` was
-   * replaced by this pair in M2 — the measurement showed the
-   * factor is tool-dependent, so the single number was the
-   * wrong form (see the battery log §1). */
+   * a lone circle reads [[2π, r]]). `contour_round` (V4.14
+   * facing corner wedge) is the round-join sum over the
+   * outline's convex LINE-LINE junctions — Σ (θ + 2·tan(θ/2)),
+   * θ the winding-normalised turn angle — so a sharp rectangle
+   * reads 4·(π/2 + 2) = 14.283, a circle or rounded rect reads
+   * 0: the facing contour takes a round join at those junctions
+   * (the tool centre swings around the vertex), and a round join
+   * is longer than the miter by toolR·(θ + 2·tan(θ/2)). Emitted
+   * on the facing est and on the profile est (the facing fix-up
+   * copies the profile est for an appended facing layer).
+   * `contour_sharp` and `contour_round` are ALWAYS emitted
+   * (even 0 — they signal the fields exist); `contour_arcs`
+   * only when non-empty. Absent `contour_sharp` means the layer
+   * predates the fields and the estimator falls back to 2π.
+   * M1's single-number `contour_shrink` was replaced by this
+   * pair in M2 — the measurement showed the factor is
+   * tool-dependent, so the single number was the wrong form
+   * (see the battery log §1). */
   contour_sharp?: number;
   contour_arcs?: [number, number][];
+  contour_round?: number;
   /** Per-loop ring-fit records (V4.24 ringfit): one record per
    * pocket outline, in classifier order — the geometry the
    * estimator needs to price the bottom-level flat per loop

@@ -2658,7 +2658,19 @@ function buildFacing(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
       // self-intersects on pinches — see the facing comment above
       // — but a single outermost offset has no march to fail.)
       const contours: Seg[][] = [];
-      const outerOff = offsetLoop(rs.outer.loop, -toolR);
+      // Corner wedge (V4.14 facing corner wedge): the contour
+      // takes a round join at convex corners — the tool centre
+      // swings around the vertex on an arc of radius toolR, so
+      // the disc clears the wedge a miter leaves (2.16 mm² per
+      // 90° corner at EM6.35). The arc's centre path stays inside
+      // the outline; the disc necessarily overlaps the walls
+      // while swinging, but the contour cuts at or above the part
+      // top, so it removes stock above the part top, never the
+      // wall below (the sim validator is the arbiter — check B).
+      // Only the facing contour takes an inward round join: a
+      // round join on a pocket ring or profile would cut into
+      // the wall, so those keep the miter (offsetLoop's default).
+      const outerOff = offsetLoop(rs.outer.loop, -toolR, { join: "round" });
       if (outerOff) contours.push(outerOff);
       else if (li === 0) entry.skipped.push({ loop: geom.outers.indexOf(rs.outer), reason: "contour_offset_vanished", detail: `facing contour offset ${toolR.toFixed(3)} mm vanished (tool ${tool.id}); raster only` });
       for (const isl of rs.outer.islands) {
