@@ -244,6 +244,22 @@ export interface LayerEstimate {
   loops?: ThroughCutLoopRecord[];
   notches?: PocketNotch[];
   shrink?: number;
+  /** Facing contour shrink (V4.24 facing contour-shrink): the
+   * outline's offset-contraction factor for the facing contour
+   * pass — the perim loss per unit tool radius of the generator's
+   * `offsetLoop(loop, -toolR)` (buildFacing). Sharp vertices
+   * contribute 2·tan(θ/2) (miter), arc runs contribute their total
+   * angle θ, reflex vertices as `shrink` does — so a sharp
+   * rectangle reads 8, a circle or rounded rect reads 2π, and a
+   * mixed outline reads between (kookabus P01 7.189, P02 6.919).
+   * `shrink` (loopShrink) is the WRONG factor here: its arc-run
+   * rule is the miter value 2·tan(θ/2), so it reads 8.0 on any
+   * rounded outline. Emitted on the facing est and on the profile
+   * est (the facing fix-up copies the profile est for an appended
+   * facing layer). Absent means the layer predates the field and
+   * the estimator falls back to 2π. Type-only in M1; the
+   * classifier emits it in M2. */
+  contour_shrink?: number;
   /** Per-loop ring-fit records (V4.24 ringfit): one record per
    * pocket outline, in classifier order — the geometry the
    * estimator needs to price the bottom-level flat per loop

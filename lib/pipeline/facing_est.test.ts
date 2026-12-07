@@ -53,6 +53,9 @@ describe("facing estimator (V4.24 E1)", () => {
     // Ø100 circle, depth 2, EM12.70 (feed 30, plunge 10, stepdown 3,
     // stepover 5.08). Motion 71.97 s (feed 39.46 + plunge 14.0 +
     // rapid 9.37 + arc 9.14); the old pocket-MRR price was 59.4 s.
+    // Contour shrink 6.283 (== 2π: a circle's offset shrinks by its
+    // angle) — the contour-shrink slice's guard: the factor must not
+    // move a circular outline (see the P08 test below).
     const L = facingLayer("P02_P02__FACING", "P02_P02", 2, {
       area_mm2: 7500,
       perimeter_mm: 314.159,
@@ -60,6 +63,7 @@ describe("facing estimator (V4.24 E1)", () => {
       depth_mm: 2,
       bbox_mm: [163.1, 32.7, 263.1, 132.7],
       loop_count: 1,
+      contour_shrink: 6.283,
     });
     expect(estPocket(L, makeEndmill(12.7, st), st)).toBeCloseTo(70.7, 0);
   });
@@ -67,6 +71,11 @@ describe("facing estimator (V4.24 E1)", () => {
   test("machined rectangle, 1 level: contour priced by Steiner, raster by line count", () => {
     // 120x80, depth 1, EM12.70. Motion 79.20 s; old price 75.0 s.
     // Contour 346.4 mm = perim - 2*pi*toolR exactly (smooth outline).
+    // Contour shrink 6.283 (== 2π: the outline is a rounded rect —
+    // its arcs shrink by their angle, its straight edges do not
+    // shorten — so the factor is 2π, NOT the classifier shrink 8.0:
+    // the contour-shrink slice's guard against the naive
+    // shrink-port, which would price this contour 335.5 mm).
     const L = facingLayer("FACING", "MACHINED", 1, {
       area_mm2: 9543.895,
       perimeter_mm: 386.265,
@@ -74,6 +83,7 @@ describe("facing estimator (V4.24 E1)", () => {
       depth_mm: 1,
       bbox_mm: [-60, -40, 60, 40],
       loop_count: 1,
+      contour_shrink: 6.283,
     });
     expect(estPocket(L, makeEndmill(12.7, st), st)).toBeCloseTo(79.8, 0);
   });
@@ -81,7 +91,12 @@ describe("facing estimator (V4.24 E1)", () => {
   test("eight_parts P08 small rectangle, 1 level", () => {
     // 30x20, depth 3, EM6.35. Motion 17.00 s; old price 11.7 s.
     // Contour 74.6 mm = perim - 8*toolR (rectangular corners);
-    // Steiner 2*pi over-prices it by 5.45 mm — accepted, ~1% of layer.
+    // Steiner 2*pi over-prices it by 5.45 mm — the E1 follow-up (b)
+    // gap (battery_v424facing_shrink §1: the generator's offset
+    // loop measures 74.600, true factor 8.0000, on the real DXF
+    // loop). Contour shrink 8, priced at precision 1: base exact
+    // 16.620970, corrected = base + (2π−8)·3.175/30 = 16.439274
+    // (RED on the base tree, which ignores the field).
     const L = facingLayer("P08_P08__FACING", "P08_P08", 3, {
       area_mm2: 597.917,
       perimeter_mm: 100,
@@ -89,8 +104,9 @@ describe("facing estimator (V4.24 E1)", () => {
       depth_mm: 3,
       bbox_mm: [550.25, 26.35, 580.25, 46.35],
       loop_count: 1,
+      contour_shrink: 8,
     });
-    expect(estPocket(L, makeEndmill(6.35, st), st)).toBeCloseTo(16.6, 0);
+    expect(estPocket(L, makeEndmill(6.35, st), st)).toBeCloseTo(16.4, 1);
   });
 
   test("kookabus P02 deep facing, 30 levels: plunge dominates", () => {
@@ -99,6 +115,11 @@ describe("facing estimator (V4.24 E1)", () => {
     // Known residual: 4 edgeYs inset lines the est cannot see,
     // so the model prices 41 lines + 1 contour vs 45 + 1 true
     // (-8.4% vs motion — inside the +/-25% bar, filed not fixed).
+    // Contour shrink 6.919 (true factor 6.9185 on the real DXF
+    // loop — mixed arcs+lines, neither 2π nor 8 — measured
+    // first-hand, battery_v424facing_shrink §1). Base exact
+    // 13803.744593, corrected = base + (2π−6.919)·3.175
+    // = 13801.725881 (RED on the base tree, which ignores it).
     const L = facingLayer("P02_P02__FACING", "P02_P02", 88.1, {
       area_mm2: 14580.925,
       perimeter_mm: 490.133,
@@ -106,8 +127,9 @@ describe("facing estimator (V4.24 E1)", () => {
       depth_mm: 88.1,
       bbox_mm: [183.05, 26.35, 322.05, 131.85],
       loop_count: 1,
+      contour_shrink: 6.919,
     });
-    expect(estPocket(L, makeEndmill(6.35, st), st)).toBeCloseTo(13803.7, 0);
+    expect(estPocket(L, makeEndmill(6.35, st), st)).toBeCloseTo(13801.7, 1);
   });
 
   test("kookabus P02 prices the same with the merged-job part tops", () => {
@@ -129,8 +151,9 @@ describe("facing estimator (V4.24 E1)", () => {
       depth_mm: 88.1,
       bbox_mm: [183.05, 26.35, 322.05, 131.85],
       loop_count: 1,
+      contour_shrink: 6.919,
     });
-    expect(estPocket(L, makeEndmill(6.35, stTops), stTops)).toBeCloseTo(13803.7, 0);
+    expect(estPocket(L, makeEndmill(6.35, stTops), stTops)).toBeCloseTo(13801.7, 1);
   });
 
   test("control: the same geometry as a pocket still prices by the pocket model", () => {
