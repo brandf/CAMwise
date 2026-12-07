@@ -241,12 +241,32 @@ export function outlineSpansByRow(grid: DexelGrid, polys: Pt[][]): Map<number, S
   return out;
 }
 
-/** Fill a disc (a drill/bore hole) with F = min(F, value). */
-export function fillDisc(grid: DexelGrid, F: Float32Array, cx: number, cy: number, r: number, value: number): void {
+/** Fill a disc (a drill/bore hole) with F = min(F, value).
+ * `expand` widens the disc by half a column — host verifier
+ * floor path only. The sim runs on the fine prepass grid while
+ * F is rasterised on the stock grid, so a disc edge can pass
+ * within half a stock column of a stock column centre while the
+ * fine block under it is fully inside the cut — measured on a
+ * synthetic EM6.35 drill (verifier disc 0.04 mm off-centre and
+ * 0.03 under the tool radius, the classifier-tolerance corner):
+ * the edge passes 0.0441 mm from a stock centre, all four fine
+ * columns cut to 0, F = stock top, 17 such columns on the
+ * config. Same pitch/2 convention as fillEvenOdd's span
+ * expansion and rasteriseCapsule's expand, and the same class
+ * as capsuleRowInterval's 1e-9 slack.
+ * The expansion is NOT the default: the exact disc is the
+ * contract for every other reader (the kernel verifier keeps
+ * the exact disc, as it does for the capsule), and the
+ * expansion is opted into only at the host floor path below.
+ * Over-covering a floor is one-sided-safe there: it can only
+ * lower F at edge columns, and the drill probes sit at the
+ * centre + r/2, out of reach of the half-column widening. */
+export function fillDisc(grid: DexelGrid, F: Float32Array, cx: number, cy: number, r: number, value: number, expand = false): void {
   const { nx, pitchMm: pitch, x0, y0 } = grid;
-  const [i0, i1] = colsInSpan(grid, cx - r, cx + r);
-  const [j0, j1] = rowsInSpan(grid, cy - r, cy + r);
-  const rSq = r * r;
+  const re = expand ? r + pitch / 2 : r;
+  const [i0, i1] = colsInSpan(grid, cx - re, cx + re);
+  const [j0, j1] = rowsInSpan(grid, cy - re, cy + re);
+  const rSq = re * re;
   for (let j = j0; j <= j1; j++) {
     const dy = (y0 + (j + 0.5) * pitch) - cy;
     const row = j * nx;
@@ -716,7 +736,10 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
           let r = 0;
           for (const p of pts) r += Math.hypot(p.x - cx, p.y - cy);
           r /= pts.length;
-          fillDisc(grid, F, cx, cy, r, floor);
+          // expand=true: the host floor path (see fillDisc's doc
+          // comment — the same pitch/2 convention as
+          // rasteriseCapsule's expand on the profile-kerf path).
+          fillDisc(grid, F, cx, cy, r, floor, true);
           // Probes: centre + 4 points at r/2.
           const probes: Pt[] = [
             { x: cx, y: cy },

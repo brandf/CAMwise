@@ -392,7 +392,9 @@ describe("verifier raster helpers", () => {
     });
     const simDown = downsampleHeights(prep.grid.heights, prep.grid.nx, prep.grid.ny, grid.nx, grid.ny);
     const F = new Float32Array(grid.nx * grid.ny).fill(10);
-    fillDisc(grid, F, cx, cy, rVer, 0);
+    // The host verifier's drill path expands the disc (see
+    // fillDisc's doc comment); the test exercises that path.
+    fillDisc(grid, F, cx, cy, rVer, 0, true);
     // Column (132, 99), centre (13.25, 9.95): the sim cut it clean.
     const col = 99 * grid.nx + 132;
     expect(simDown[col]).toBe(0);
