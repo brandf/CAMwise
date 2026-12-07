@@ -166,6 +166,20 @@ describe("delta log + seek (v2)", () => {
   // and sim_slices.test.ts (120_000 ms for a ~30 s workload). The
   // headroom test below pins that it stays ≥ 2× the measured
   // runtime in every run.
+  // Fix round (verifier §5 NOT READY): the same constant now also
+  // covers the six sibling tests that run the identical
+  // prepareSim(longJob()) + buildSeekData workload on Bun's 5 s
+  // default — binary round-trip, loadSeekDataIfFresh,
+  // checkpointIndex, moveAtTime, stockStats, sliceForMove. Three
+  // of them had actually timed out (worst observed 6894.99 ms);
+  // the other three sit at 62–80% of the default. 20_000 ms is
+  // 2.9× the worst observed case across all six and 3.4× the
+  // worst binary round-trip (5890.43 ms), covering the ~4.6×
+  // run-to-run swing observed for this workload. One shared
+  // constant so a future headroom change moves all seven tests
+  // together; 60_000 ms (the file's other tests) would give more
+  // headroom but would also mask a genuine 10× slowdown, while
+  // 20_000 ms still fails loudly on a real regression.
   const SLICES_TILE_TIMEOUT_MS = 20_000;
 
   test("slices tile [0, moves) and checkpoints bracket the job", () => {
@@ -629,7 +643,7 @@ describe("delta log + seek (v2)", () => {
     expect(() => parseSeekData(bytes.subarray(0, 20))).toThrow(/shorter than/); // truncated header
     expect(() => parseSeekData(bytes.subarray(0, bytes.length - 5))).toThrow(/truncated/); // truncated body
     expect(() => parseSeekData(Buffer.alloc(0))).toThrow(/shorter than/);
-  });
+  }, SLICES_TILE_TIMEOUT_MS);
 
   test("streaming parse reads the same log as the in-memory parse, and refuses corrupt files (V4.12 seek fix)", async () => {
     const dir = mkdtempSync(join(tmpdir(), "seek-stream-"));
@@ -786,7 +800,7 @@ describe("delta log + seek (v2)", () => {
     expect(idx.final_tiers).toEqual({ "0": data.tierTable.length });
     expect(idx.checkpoints[0]).toEqual({ move: 0, time_s: 0, slice: -1 });
     expect(idx.checkpoints[idx.checkpoints.length - 1].move).toBe(stats.movesSimulated);
-  });
+  }, SLICES_TILE_TIMEOUT_MS);
 
   test("moveAtTime maps cut seconds to the first move at/past that time", () => {
     const prep = prepareSim(longJob());
@@ -804,7 +818,7 @@ describe("delta log + seek (v2)", () => {
       if (m < total) expect(prep.flat.timeAtMoveStart[m]).toBeGreaterThanOrEqual(t - 1e-6);
       if (m > 0) expect(prep.flat.timeAtMoveStart[m - 1]).toBeLessThan(t + 1e-6);
     }
-  });
+  }, SLICES_TILE_TIMEOUT_MS);
 
   test("sliceForMove finds the slice containing each move", () => {
     const prep = prepareSim(longJob());
@@ -817,7 +831,7 @@ describe("delta log + seek (v2)", () => {
     // move clamps to the first slice.
     expect(sliceForMove(data, data.moves)).toBe(data.slices.length);
     expect(sliceForMove(data, -1)).toBe(0);
-  });
+  }, SLICES_TILE_TIMEOUT_MS);
 
   test("stockStats: untouched grid is zero, simmed grid counts lowered columns", () => {
     const prep = prepareSim(multiChunkJob());
@@ -841,7 +855,7 @@ describe("delta log + seek (v2)", () => {
     // and the deep pass cuts y=5..7 to z=2.
     expect(gridHeightAt(full, 10, 11)).toBeCloseTo(5, 2);
     expect(gridHeightAt(full, 10, 5)).toBeCloseTo(2, 2);
-  });
+  }, SLICES_TILE_TIMEOUT_MS);
 
   test("loadSeekDataIfFresh refuses a log built for different toolpaths", () => {
     const prep = prepareSim(longJob());
@@ -869,7 +883,7 @@ describe("delta log + seek (v2)", () => {
     const corrupt = Buffer.from(bytes);
     corrupt.write("XXXXXXX1", 0, "ascii");
     expect(loadSeekDataIfFresh(prep, corrupt)).toBeNull();
-  });
+  }, SLICES_TILE_TIMEOUT_MS);
 
   test("tierDigestFor is deterministic and changes with the tool table", () => {
     const prep = prepareSim(longJob());
