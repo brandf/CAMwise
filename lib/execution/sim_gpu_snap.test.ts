@@ -32,7 +32,10 @@ describe("GPU-path snapshot capture (V4.20 seek gap follow-up #3)", () => {
     try {
       const prep = prepareSim(job);
       const res = await simulateGpu(prep, handle.device);
-      const data = res.seekData;
+      // The v2 path always sets seekData (the v1 path does not —
+      // its type is optional); assert it is present, then use it.
+      expect(res.seekData).toBeDefined();
+      const data = res.seekData!;
       // The gap (battery §4(3)): buildSeekDataFromManager left
       // snapshots empty — a GPU-built log had no fast path.
       expect(data.snapshots.length).toBeGreaterThan(0);
