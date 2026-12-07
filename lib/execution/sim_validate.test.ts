@@ -761,6 +761,146 @@ describe("buildStockOverlay B24 overcut", () => {
   });
 });
 
+// ---------------------------------------------------------------- window hole (F10 follow-up)
+//
+// A through-cut window is a hole in the part: the overlay removes
+// it from the solid, and it is not kerf (the kerf band is built
+// from the OUTER profiles only). So uncut stock inside the hole
+// was invisible to every check — not solid (not oopsie), not
+// footprint/kerf (not extra), not kerf-core (the flood fill
+// cannot enter it). The machined window's 1.65 mm web (the 8 mm
+// window is wider than the 6.35 mm tool; the outline-centred pass
+// left sim [0,15] at the window centre — F10 diag 7, Nov 29 2026)
+// was the filed case; on the current tree the inward-offset pass
+// clears the web and what remains is the corner wedges the round
+// disc cannot reach, but the validator gap is the same: hole
+// stock is unflagged either way. These tests pin the gap through
+// buildStockOverlay (the real hole path — a profile mask that is
+// a strict subset of another profile mask of the same part).
+
+describe("buildStockOverlay window hole", () => {
+  /** A square loop (CCW outer) in mm. */
+  function squareLoop(layer: string, x0: number, y0: number, x1: number, y1: number): Loop {
+    return {
+      layer,
+      closed: true,
+      segs: [
+        { kind: "line", p1: { x: x0, y: y0 }, p2: { x: x1, y: y0 } },
+        { kind: "line", p1: { x: x1, y: y0 }, p2: { x: x1, y: y1 } },
+        { kind: "line", p1: { x: x1, y: y1 }, p2: { x: x0, y: y1 } },
+        { kind: "line", p1: { x: x0, y: y1 }, p2: { x: x0, y: y0 } },
+      ],
+    };
+  }
+
+  /** One part (1.0 mm tall), an outer profile [0.2,1.8]² with a
+   * through-cut window [0.6,1.4]² (8×8 columns at pitch 0.1) —
+   * the machined window at synthetic scale. */
+  function windowJob(skippedWindow: boolean): { loaded: LoadedJobGeometry; entries: ToolpathEntryIn[] } {
+    const loaded: LoadedJobGeometry = {
+      job: {}, job_id: "synthetic", dxf: "synthetic.dxf",
+      layers: [
+        { layer: "PROFILE", operation: "profile", part: "P01", z_top_mm: 1.0, z_bottom_mm: 0, loops: [squareLoop("PROFILE", 0.2, 0.2, 1.8, 1.8)] },
+        { layer: "THROUGH_CUT", operation: "profile", part: "P01", z_top_mm: 1.0, z_bottom_mm: 0, loops: [squareLoop("THROUGH_CUT", 0.6, 0.6, 1.4, 1.4)] },
+      ],
+      bounds: { x_min: 0, x_max: 2, y_min: 0, y_max: 2, z_min: 0, z_max: 1 },
+    };
+    const entries: ToolpathEntryIn[] = [
+      { layer: "PROFILE", operation: "profile", tool_id: "EM1" },
+      {
+        layer: "THROUGH_CUT", operation: "profile", tool_id: "EM1",
+        ...(skippedWindow
+          ? { skipped: [{ loop: 0, reason: "tool_too_large", detail: "hole narrower than the tool" }] }
+          : {}),
+      },
+    ];
+    return { loaded, entries };
+  }
+
+  /** The sim for the window job: the footprint stands at the
+   * part top, the kerf is cut through, the sheet stands at the
+   * top, and the window interior is cut to 0 except for
+   * `webAt(col)` columns left at full height (the uncut web). */
+  function windowGrid(overlay: StockOverlay, webAt: (i: number, j: number) => boolean): SimGrid {
+    return tier0Grid(20, 20, (c) => {
+      if (overlay.partAt[c]) return 1.0;
+      if (overlay.kerfAt[c]) return 0;
+      const i = c % 20, j = (c / 20) | 0;
+      if (webAt(i, j)) return 1.0;
+      // The window interior, cut clean — and the sheet, standing.
+      if (i >= 6 && i < 14 && j >= 6 && j < 14) return 0;
+      return 1.0;
+    });
+  }
+
+  test("an uncut web in the window is flagged stock_extra", () => {
+    // The filed web at synthetic scale: a 2-column strip down
+    // the window's middle (cols i=9,10, the full window height)
+    // left at the part top. The 2-column boundary excuse clears
+    // the strip's end rows (j=6,7,12,13 — within two columns of
+    // the hole edge), so 2×4 = 8 columns survive: 8 × 1.0 mm ×
+    // 0.01 mm² = 0.08 mm³ of extra. RED on the base (the web is
+    // invisible: verdict pass, extra 0); GREEN after M2.
+    const { loaded, entries } = windowJob(false);
+    const heights = new Map([["P01", 1.0]]);
+    const toolRadiusById = new Map([["EM1", 0.5]]);
+    const spec = { nx: 20, ny: 20, pitchMm: 0.1, x0: 0, y0: 0, topMm: 1.0 };
+    const overlay = buildStockOverlay(loaded, heights, spec, entries, toolRadiusById);
+    const grid = windowGrid(overlay, (i, j) => i >= 9 && i < 11 && j >= 6 && j < 14);
+    const v = validateStock(grid, overlay);
+    expect(v.verdict).toBe("fail");
+    const p = v.parts[0]!;
+    expect(p.verdict).toBe("fail");
+    expect(p.error).toBe("stock_extra");
+    expect(p.extra_volume_mm3).toBeCloseTo(0.08, 6);
+    expect(p.extra_kerf_void_mm3).toBeCloseTo(0.08, 6);
+    expect(p.oopsie_volume_mm3).toBe(0);
+    expect(p.released).toBe(true);
+  });
+
+  test("a cleanly cut window passes (control)", () => {
+    // The same overlay with the window cut to 0 everywhere must
+    // stay PASS — the fix must not false-fire on a clean hole.
+    const { loaded, entries } = windowJob(false);
+    const heights = new Map([["P01", 1.0]]);
+    const toolRadiusById = new Map([["EM1", 0.5]]);
+    const spec = { nx: 20, ny: 20, pitchMm: 0.1, x0: 0, y0: 0, topMm: 1.0 };
+    const overlay = buildStockOverlay(loaded, heights, spec, entries, toolRadiusById);
+    const grid = windowGrid(overlay, () => false);
+    const v = validateStock(grid, overlay);
+    expect(v.verdict).toBe("pass");
+    expect(v.parts[0]!.extra_volume_mm3).toBe(0);
+    expect(v.parts[0]!.released).toBe(true);
+  });
+
+  test("a skipped window (tool too large) is expected-extra, not fail", () => {
+    // Design calibration (2): a loop the toolpath deliberately
+    // skipped (recorded in toolpaths.skipped) still voids the
+    // solid, but the extra it leaves is EXPECTED-EXTRA (citing
+    // the skip), not FAIL — the deviation is recorded, not
+    // silent. The whole window is uncut (the tool cannot fit);
+    // the surviving interior after the boundary excuse is 4×4
+    // = 16 columns: 16 × 1.0 mm × 0.01 mm² = 0.16 mm³, all of
+    // it skipped volume. RED on the base (verdict pass — the
+    // hole is invisible either way); GREEN after M2.
+    const { loaded, entries } = windowJob(true);
+    const heights = new Map([["P01", 1.0]]);
+    const toolRadiusById = new Map([["EM1", 0.5]]);
+    const spec = { nx: 20, ny: 20, pitchMm: 0.1, x0: 0, y0: 0, topMm: 1.0 };
+    const overlay = buildStockOverlay(loaded, heights, spec, entries, toolRadiusById);
+    const grid = windowGrid(overlay, (i, j) => i >= 6 && i < 14 && j >= 6 && j < 14);
+    const v = validateStock(grid, overlay);
+    expect(v.verdict).toBe("expected_extra");
+    const p = v.parts[0]!;
+    expect(p.verdict).toBe("expected_extra");
+    expect(p.error).toBeNull();
+    expect(p.extra_volume_mm3).toBeCloseTo(0.16, 6);
+    expect(p.extra_kerf_void_mm3).toBeCloseTo(0, 6);
+    expect(p.oopsie_volume_mm3).toBe(0);
+    expect(p.released).toBe(true);
+  });
+});
+
 // ---------------------------------------------------------------- end-to-end (CPU oracle)
 
 const JOBS_DIR = "docs-v4/bench/runs/jobs";
