@@ -155,15 +155,21 @@ const vcarveFlat = (() => {
   const loops = assemble(segs);
   if (loops.length !== 2) throw new Error(`flat stats: expected 2 vcarve loops, got ${loops.length}`);
   const step = 2 * 0.05 * Math.tan(((90 / 2) * Math.PI) / 180); // ridge step, 90 deg bit
-  let feed = 0, plunges = 0, across = 0;
+  let feed = 0, plunges = 0, across = 0, bFeed = 0, bPlunges = 0;
   for (const loop of loops) {
     const s = vcarveFlatStats(loop, 12 / 2, step);
     feed += s.feedMm; plunges += s.plunges; across += s.acrossMm;
+    bFeed += s.boundaryFeedMm; bPlunges += s.boundaryPlunges;
   }
   return {
     flat_feed_mm: Math.round(feed * 1000) / 1000,
     flat_plunges: plunges,
     flat_across_mm: Math.round(across * 1000) / 1000,
+    // Flat-boundary pass (V4.16 F10): 0 here — the taper's offset
+    // collapses at the narrow end and the narrow rect has no flat
+    // region, so buildVCarve emits no boundary pass on this fixture.
+    flat_boundary_feed_mm: Math.round(bFeed * 1000) / 1000,
+    flat_boundary_plunges: bPlunges,
   };
 })();
 

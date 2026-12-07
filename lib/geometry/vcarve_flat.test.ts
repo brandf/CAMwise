@@ -39,7 +39,7 @@ describe("vcarveFlatStats (V4.16 F7)", () => {
   test("narrow rect loop: no flat region, all zeros", () => {
     const [, rect] = vcarveLoops();
     const s = vcarveFlatStats(rect!, 6, 0.1);
-    expect(s).toEqual({ feedMm: 0, plunges: 0, acrossMm: 0, lines: 0 });
+    expect(s).toEqual({ feedMm: 0, plunges: 0, acrossMm: 0, lines: 0, boundaryFeedMm: 0, boundaryPlunges: 0 });
   });
 
   test("layer sums: what the fixture builder carries in the est", () => {
@@ -132,9 +132,8 @@ describe("vcarveFlatStats edgeYs inset lines (V4.16 F11)", () => {
 // across exact), so the layer gap is the boundary pass alone. The
 // fixture taper has no boundary pass (its offset collapses), so the
 // fixture layer is untouched by the fix.
-// M1: RED — the stats return no boundary term on the base tree
-// (boundaryFeedMm / boundaryPlunges are undefined there, hence the
-// casts below; M2 types them).
+// M2: the stats return the boundary term (typed now — the M1 casts
+// are removed).
 function rectLoop(x1: number, y1: number): Loop {
   return {
     layer: "",
@@ -150,16 +149,16 @@ describe("vcarveFlatStats flat-boundary pass (V4.16 F10)", () => {
     const s = vcarveFlatStats(rectLoop(80, 40), 6, 0.1);
     // Generator-measured (probe.ts on the same loop): boundary feed
     // 192.000 mm, 1 plunge of 11 mm — 7.720 s at the est rates.
-    expect((s as any).boundaryFeedMm).toBeCloseTo(192.0, 0);
-    expect((s as any).boundaryPlunges).toBe(1);
+    expect(s.boundaryFeedMm).toBeCloseTo(192.0, 0);
+    expect(s.boundaryPlunges).toBe(1);
   });
 
   test("rect 60x40: the generator's boundary pass is priced", () => {
     const s = vcarveFlatStats(rectLoop(60, 40), 6, 0.1);
     // Generator-measured (probe.ts): boundary feed 152.000 mm,
     // 1 plunge of 11 mm — 6.387 s at the est rates.
-    expect((s as any).boundaryFeedMm).toBeCloseTo(152.0, 0);
-    expect((s as any).boundaryPlunges).toBe(1);
+    expect(s.boundaryFeedMm).toBeCloseTo(152.0, 0);
+    expect(s.boundaryPlunges).toBe(1);
   });
 
   test("rect 80x40 raster guard: the fix must not move the raster", () => {
@@ -178,7 +177,7 @@ describe("vcarveFlatStats flat-boundary pass (V4.16 F10)", () => {
     const s = vcarveFlatStats(taper!, 6, 0.1);
     // The taper's whole-loop offset collapses at the narrow end, so
     // buildVCarve emits no boundary pass (probe.ts: boundary=false).
-    expect((s as any).boundaryFeedMm ?? 0).toBe(0);
-    expect((s as any).boundaryPlunges ?? 0).toBe(0);
+    expect(s.boundaryFeedMm).toBe(0);
+    expect(s.boundaryPlunges).toBe(0);
   });
 });

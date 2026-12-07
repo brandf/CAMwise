@@ -28,6 +28,8 @@
         "flat_feed_mm": 4478.425,
         "flat_plunges": 171,
         "flat_across_mm": 56.567,
+        "flat_boundary_feed_mm": 0,
+        "flat_boundary_plunges": 0,
         "centerline_feed_mm": 95.431,
         "centerline_runs": 7,
         "centerline_first_depth_mm": 19.848,

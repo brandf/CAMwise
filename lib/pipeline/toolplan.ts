@@ -2672,6 +2672,14 @@ export function fixFacingLayers(
  *   the jumps between the sections buildVCarve emits in order,
  *   priced at the rapid rate. E3 never sees them (they are WITHIN
  *   the vcarve entry); only the entry's very first op is E3's.
+ * - The flat-boundary pass (V4.16 F10: flat_boundary_feed_mm /
+ *   flat_boundary_plunges, from the same stats) is priced whenever
+ *   present, independent of the raster: the tip traces the offset
+ *   loop once at the flat depth (one plunge down, one up-rapid),
+ *   and the sliver case has a boundary pass with no raster lines,
+ *   so this term is not gated on the raster. The entry's
+ *   horizontal rapid is inter-entry travel, priced at the plan
+ *   level, not here.
  * - Otherwise (no measured stats) the old area-based flat term,
  *   gated on the layer being wide (min_width >= bit diameter):
  *   the flat area, roughly the outline area, swept on the
@@ -2716,6 +2724,22 @@ export function estVCarve(L: PlanInputLayer, tool: PlanTool, st: ToolplanSetting
   seconds += (e.vcarve_entry_mm ?? 0) / 50;
   const flatFeed = e.flat_feed_mm;
   const flatPlunges = e.flat_plunges ?? 0;
+  // Flat-boundary pass (V4.16 F10): priced whenever present,
+  // independent of the raster — the sliver case has a boundary pass
+  // and no raster lines, so this term stands outside the flat block
+  // below. One plunge down (gap + hMax) and one up-rapid per pass;
+  // the entry's horizontal rapid is inter-entry travel (E3).
+  const bFeed = e.flat_boundary_feed_mm;
+  const bPlunges = e.flat_boundary_plunges ?? 0;
+  if (bPlunges > 0 && bFeed !== undefined) {
+    const angle = e.vbit_angle_deg!;
+    const hMax = (tool.dia_mm / 2) / Math.tan(((angle / 2) * Math.PI) / 180);
+    const drop = clearanceGapMm(L, st) + hMax;
+    const plunge = tool.plunge_mm_s > 0 ? tool.plunge_mm_s : 10;
+    seconds += bFeed / feed;
+    seconds += (bPlunges * drop) / plunge;
+    seconds += (bPlunges * drop) / 50;
+  }
   if (flatPlunges > 0 && flatFeed !== undefined) {
     const angle = e.vbit_angle_deg!;
     const hMax = (tool.dia_mm / 2) / Math.tan(((angle / 2) * Math.PI) / 180);
@@ -2727,7 +2751,7 @@ export function estVCarve(L: PlanInputLayer, tool: PlanTool, st: ToolplanSetting
     seconds += (e.flat_across_mm ?? 0) / 50;
     return seconds;
   }
-  if ((L.est.min_width_mm ?? 0) >= tool.dia_mm) {
+  if ((L.est.min_width_mm ?? 0) >= tool.dia_mm && bPlunges === 0) {
     const angle = L.est.vbit_angle_deg!;
     const step = 2 * 0.05 * Math.tan(((angle / 2) * Math.PI) / 180);
     seconds += (L.est.area_mm2 ?? 0) / (step * feed);

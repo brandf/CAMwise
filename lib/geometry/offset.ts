@@ -78,6 +78,14 @@ function distToLoopExact(p: Pt, loop: Loop): number {
   return md;
 }
 
+/** Segment length (verbatim port of execution/toolpaths.ts's
+ * segLength): a line is its chord, an arc is radius x sweep. */
+function segLength(s: Seg): number {
+  if (s.kind === "line") return dist(s.p1, s.p2);
+  const span = norm(s.ccw ? s.a1 - s.a0 : s.a0 - s.a1) || TAU;
+  return s.r * span;
+}
+
 /** Flat-raster stats for one V-carve loop (V4.16 F7) — the geometry
  * buildVCarve's flat raster actually covers, for the estimator.
  *
@@ -108,12 +116,31 @@ function distToLoopExact(p: Pt, loop: Loop): number {
  *   in the traversal's zigzag order (V4.16 F12) — the section's
  *   entry and exit, for chaining the inter-section rapids.
  *   Undefined when the loop has no raster line.
+ * - boundaryFeedMm / boundaryPlunges (V4.16 F10): the flat-boundary
+ *   pass buildVCarve emits when the whole-loop offset survives
+ *   (offsetLoop(loop, -toolR) non-null — the identical call the
+ *   generator makes, so the gate matches by construction): the tip
+ *   traces the offset loop once at the flat depth, so the feed is
+ *   the offset loop's perimeter and the pass costs one plunge of
+ *   gap + hMax. The generator additionally requires a wide region
+ *   (hasWide, from its centerline chains). The two gates agree on
+ *   every loop form the chain machinery handles (rects, tapers,
+ *   staircases, stadiums, chorded circles); they diverge only
+ *   where the chains find nothing at all — a single full-circle
+ *   arc loop, for which the generator emits zero entries (the
+ *   stats price the clearing the geometry would need, the same
+ *   pre-existing divergence F7's raster term already has there)
+ *   — and in the sampling corner where the inradius sits within
+ *   ~0.09 mm of toolR (no grid sample reaches clearance toolR);
+ *   neither is gated here.
+ *   The entry's horizontal rapid is inter-entry travel (E3) and is
+ *   excluded, like the raster's first entry.
  * The mirror is kept honest by the fixture test, which pins these
  * numbers against the toolpaths the generator actually emits for
  * the same loop. */
 export function vcarveFlatStats(
   loop: Loop, toolR: number, step: number,
-): { feedMm: number; plunges: number; acrossMm: number; lines: number; firstPt?: { x: number; y: number }; lastPt?: { x: number; y: number } } {
+): { feedMm: number; plunges: number; acrossMm: number; lines: number; firstPt?: { x: number; y: number }; lastPt?: { x: number; y: number }; boundaryFeedMm: number; boundaryPlunges: number } {
   const pts = loopPoints(loop);
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
   for (const p of pts) {
@@ -249,7 +276,16 @@ export function vcarveFlatStats(
     }
     dir = -dir;
   }
-  return { feedMm, plunges, acrossMm, lines: lines.length, firstPt, lastPt };
+  // Flat-boundary pass (V4.16 F10): the generator emits it when the
+  // whole-loop offset survives — the identical offsetLoop call it
+  // makes (toolpaths.ts:2174), so the gate matches by construction.
+  // contourMoves traces the offset loop once at the flat depth, so
+  // the feed is the offset loop's perimeter; the pass costs one
+  // plunge (gap + hMax, priced by estVCarve from boundaryPlunges).
+  const flatBoundary = offsetLoop(loop, -toolR);
+  const boundaryFeedMm = flatBoundary ? flatBoundary.reduce((a, s) => a + segLength(s), 0) : 0;
+  const boundaryPlunges = flatBoundary ? 1 : 0;
+  return { feedMm, plunges, acrossMm, lines: lines.length, firstPt, lastPt, boundaryFeedMm, boundaryPlunges };
 }
 
 // ---------- exact offset ----------

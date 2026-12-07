@@ -325,6 +325,17 @@ export interface LayerEstimate {
   flat_feed_mm?: number;
   flat_plunges?: number;
   flat_across_mm?: number;
+  /** V-carve flat-boundary pass, summed over the layer's loops (V4.16
+   * F10): the pass buildVCarve emits when a loop's whole-loop offset
+   * survives, as measured by vcarveFlatStats (lib/geometry/offset.ts)
+   * from the loops themselves — the layer builder carries them (the
+   * fixture builder now; the classifier's future F2 rule later).
+   * feed = Σ offset-loop perimeters (the tip traces the offset loop
+   * once at the flat depth); plunges = 1 per loop whose offset
+   * survives, else 0. The estimator prices them in estVCarve; layers
+   * without them price zero for the pass (the old behaviour). */
+  flat_boundary_feed_mm?: number;
+  flat_boundary_plunges?: number;
   /** V-carve centerline runs, summed over the layer's loops (V4.16
    * F6): the geometry buildVCarve's centerline passes actually cut,
    * as measured by vcarveCenterlineStats (lib/execution/toolpaths.ts)

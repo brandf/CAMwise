@@ -99,3 +99,65 @@ describe("vcarve flat clearing (V4.16 F7)", () => {
     expect(estVCarve(layer, tool, st)).toBeCloseTo(7.85, 1);
   });
 });
+
+// V4.16 F10: estVCarve prices no flat-boundary pass when the
+// whole-loop offset survives — the generator emits one (rapid in,
+// feed plunge to zFlat, contourMoves around the offset loop, rapid
+// back) but the layer carries no boundary term, so the pass is free
+// in the estimate.
+//
+// The wide rect 80x40 as classified (est area 3200, perim 240,
+// min_width 40, angle 90, dia 12) with the raster's own stats
+// (281 lines, feed 19113.488 mm, 281 plunges, across 28.000 mm)
+// prices 1016.596 s — the generator's boundary pass on the same
+// loop is 192.000 mm of feed + 1 plunge of 11 mm = 7.720 s
+// (measured first-hand in battery_v424f10 §1). The layer carries
+// the boundary term now (flat_boundary_feed_mm /
+// flat_boundary_plunges, as vcarveFlatStats measures them from the
+// loops); the estimator must price it. M1: RED — the stats return
+// no boundary term on the base tree.
+function wideRectLayer(): PlanInputLayer {
+  return {
+    layer: "V",
+    part: "P01_P01",
+    operation: "vcarve",
+    start_depth: 0,
+    cut_depth: 6,
+    est: {
+      area_mm2: 3200,
+      bbox_mm: [0, 0, 80, 40],
+      loop_count: 1,
+      min_width_mm: 40,
+      depth_mm: 6,
+      perimeter_mm: 240,
+      vbit_angle_deg: 90,
+      vbit_dia_mm: 12,
+      flat_feed_mm: 19113.488,
+      flat_plunges: 281,
+      flat_across_mm: 28,
+      flat_boundary_feed_mm: 192,
+      flat_boundary_plunges: 1,
+    },
+  };
+}
+
+describe("vcarve flat-boundary pass (V4.16 F10)", () => {
+  test("wide rect: the boundary pass is priced", () => {
+    const st = settingsWithTops({ P01_P01: 12 });
+    const tool = makeVBitPlanTool(90, 12, st);
+    const got = estVCarve(wideRectLayer(), tool, st);
+    // Perim/centerline 8.00 + flat 1008.60 + boundary: feed 192/30
+    // = 6.40, plunge 1 x 11/10 = 1.10, up-rapid 1 x 11/50 = 0.22 —
+    // total 1024.316 s (estgap.ts: pre-fix 1016.596 s).
+    expect(got).toBeCloseTo(1024.316, 1);
+  });
+
+  test("control: without the boundary fields the gap stands", () => {
+    const st = settingsWithTops({ P01_P01: 12 });
+    const tool = makeVBitPlanTool(90, 12, st);
+    const layer = wideRectLayer();
+    delete (layer.est as Record<string, unknown>).flat_boundary_feed_mm;
+    delete (layer.est as Record<string, unknown>).flat_boundary_plunges;
+    expect(estVCarve(layer, tool, st)).toBeCloseTo(1016.596, 1);
+  });
+});
