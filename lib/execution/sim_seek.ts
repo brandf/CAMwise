@@ -239,9 +239,11 @@ export type CheckpointIndex = {
   tier_digest: string;
   final_tiers: Record<string, number>;
   checkpoints: CheckpointEntry[];
-  /** Grid snapshots (§6.5) written next to the log — empty when
-   * the build captured none (e.g. the GPU path, which leaves
-   * snapshots for the offline builder). */
+  /** Grid snapshots (§6.5) written next to the log — empty only
+   * when the build captured none (e.g. a log loaded from a file
+   * before its snapshots were written); both builders capture
+   * them (the CPU build in-build, the GPU build via the offline
+   * rebuild in buildSeekDataFromManager). */
   snapshots: SnapshotIndexEntry[];
 };
 
@@ -546,10 +548,16 @@ export async function buildSeekDataAsync(
  * §6.2), the checkpoints from buildCheckpoints, the tier table
  * from the manager's grid (the final tiers after bail upgrades).
  * The manager is already finished, so no intermediate grids
- * exist to snapshot — snapshots stay empty here and are built
- * offline (buildGridSnapshots) or captured during a future GPU
- * run (§4 follow-up). Throws when the manager has not finished
- * all slices. */
+ * exist to snapshot — the snapshots are built offline from the
+ * log instead (buildGridSnapshots, the §6.5 follow-up #3: the
+ * log's own entries are the GPU's post-slice values, so applying
+ * them reproduces the GPU grid exactly at every slice boundary).
+ * That rebuild costs one apply-from-0 pass over the log
+ * (measured: 210 ms on the container job vs a 20.6 s GPU sim,
+ * ~1%) and runs here, inside the builder, so every GPU-built
+ * log carries snapshots by construction — a seek against it
+ * takes the fast snapshot path. Throws when the manager has not
+ * finished all slices. */
 export function buildSeekDataFromManager(
   prep: PreparedSim,
   prepass: PrepassResult,
@@ -584,11 +592,15 @@ export function buildSeekDataFromManager(
     tierDigest: tierDigestFor(prep),
     tierTable: new Uint8Array(manager.grid.tiers),
     bytes: 0,
-    // No snapshots: the manager is finished (see the header
-    // comment above) — buildGridSnapshots fills them offline.
+    // Snapshots (§6.5 follow-up #3): the manager is finished,
+    // so the snapshots are rebuilt offline from the log's own
+    // entries (buildGridSnapshots) — the entries are the GPU's
+    // post-slice values, so the rebuild reproduces the GPU grid
+    // exactly at every slice boundary.
     snapshots: [],
   };
   data.bytes = serializedSize(data);
+  buildGridSnapshots(data, prep);
   return data;
 }
 
@@ -948,10 +960,11 @@ export function restoreEmptyGrid(grid: SimGrid, data: SeekData): void {
 /** Build snapshots offline from an existing log, by applying
  * slices forward from the initial stock (no re-sim — the log
  * already holds every entry). Retrofits logs built before
- * snapshots existed (e.g. the staging Kookabus log) and serves
- * the GPU path, whose manager is finished so in-build capture
- * is impossible. Sets data.snapshots (in slice order) and
- * returns them. */
+ * snapshots existed (e.g. the staging Kookabus log) and IS the
+ * GPU path's capture: the manager is finished so in-build
+ * capture is impossible, and buildSeekDataFromManager calls
+ * this right after building the log. Sets data.snapshots (in
+ * slice order) and returns them. */
 export function buildGridSnapshots(
   data: SeekData,
   prep: PreparedSim,
