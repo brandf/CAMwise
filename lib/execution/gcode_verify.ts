@@ -17,8 +17,11 @@
 // (0,0) — a stock that does not even cover the cuts. The
 // round-trip re-simulates against the stock the toolpath sim
 // actually verified against; when the job has no `sim` section
-// yet (posted before any sim run), it falls back to prepareSim's
-// derivation. The pitch is likewise the recorded `sim.pitch_mm`
+// yet (posted before any sim run), it falls back to prepareSim
+// with geometry bounds derived from the cuts themselves
+// (toolpathCutBounds — the below-top portion of every feed/arc
+// move), so the stock shifts to cover the cuts instead of
+// anchoring at (0,0). The pitch is likewise the recorded `sim.pitch_mm`
 // when present, else choosePitch on the same stock. The
 // comparison is the verifier's tolerance (pitch_mm + 0.05 mm,
 // the same tolerance ts/sim_verify.ts uses) on column heights —
@@ -320,7 +323,7 @@ export function roundTripVerify(
   parsed: ParsedGcode,
   signal?: AbortSignal | null,
 ): RoundTripResult {
-  const prep: PreparedSim = prepareSim(job);
+  let prep: PreparedSim = prepareSim(job);
   // Stock + pitch: the recorded sim's, when the job has one
   // (see the header — an off-origin job's derived stock does not
   // cover its cuts). Both grids are built on it, and the
@@ -328,6 +331,17 @@ export function roundTripVerify(
   // (simulateRange) rather than via simulateAll(prep), whose
   // grid is prepareSim's.
   const recStock = recordedSimStock(job);
+  if (recStock === null) {
+    // Fallback path only (no `sim` section yet): re-prepare
+    // with geometry bounds derived from the cuts themselves
+    // (toolpathCutBounds), so the stock shifts to cover them
+    // instead of anchoring at (0,0). A job WITH a recorded
+    // stock never takes this path — its stock is recorded, not
+    // re-derived. When nothing cuts, the bounds are null and
+    // the unbounded derivation stands.
+    const bounds = toolpathCutBounds(prep.flat, prep.stock.top_mm);
+    if (bounds !== null) prep = prepareSim(job, bounds);
+  }
   const stock = recStock ?? prep.stock;
   const pitchChoice = recStock
     ? pitchFor(stock, recordedSimPitchMm(job), prep.smallestToolDiaMm)
