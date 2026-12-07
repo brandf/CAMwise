@@ -31,6 +31,7 @@ import {
   writeDeltaLogStreaming,
   buildGridSnapshots, serializeGridSnapshot, parseGridSnapshot,
   writeGridSnapshotFile, loadGridSnapshotFile, loadNearestSnapshot, snapshotFileName,
+  restoreSnapshotGrid,
   SNAPSHOT_SLICE_INTERVAL, CHECKPOINT_CUT_SECONDS, DELTA_FORMAT_VERSION, DELTA_MAGIC,
   type SeekData,
 } from "./sim_seek.ts";
@@ -377,6 +378,33 @@ describe("delta log + seek (v2)", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  }, 60000);
+
+  test("restoreSnapshotGrid reuses the grid's planes on a repeat restore (no per-restore allocation)", () => {
+    const prep = prepareSim(longJob());
+    const { data } = buildSeekData(prep, { checkpointCutSeconds: 30, snapshotSliceInterval: 2 });
+    const snap = data.snapshots[0]; // slice 1
+    const grid = seekGridFor(prep, data);
+    restoreSnapshotGrid(grid, data, snap);
+    // Record the plane arrays the first restore installed.
+    const first = grid.chunks.map((c) => (c ? c.planes : null));
+    expect(first.some((p) => p !== null)).toBe(true);
+    // A repeat restore of the same snapshot must copy values into
+    // the planes already there, not allocate a fresh set — the
+    // view-path peak is one fresh grid per restore otherwise (the
+    // verifier's §5: each restore clones ~60 MB of planes on
+    // Kookabus, and the garbage accumulates to +240 MB over 4
+    // full jumps).
+    restoreSnapshotGrid(grid, data, snap);
+    for (let idx = 0; idx < grid.chunks.length; idx++) {
+      const c = grid.chunks[idx];
+      if (!c || !first[idx]) continue;
+      expect(c.planes.length).toBe(first[idx]!.length);
+      for (let p = 0; p < c.planes.length; p++) {
+        expect(c.planes[p]).toBe(first[idx]![p]);
+      }
+    }
+    expect(gridsEqual(grid, freshTo(prep, snap.move))).toBe(true);
   }, 60000);
 
   test("seekToFromCheckpoint starts from the nearest snapshot", () => {
