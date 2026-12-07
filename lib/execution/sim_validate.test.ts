@@ -58,6 +58,13 @@ function tier0Grid(nx: number, ny: number, h: (col: number) => number): SimGrid 
   return grid;
 }
 
+/** Column indices of the rectangle [x0,x1) × [y0,y1) in the
+ * 20×20 synthetic grid. */
+function rectCols(nx: number, x0: number, y0: number, x1: number, y1: number): number[] {
+  const out: number[] = [];
+  for (let j = y0; j < y1; j++) for (let i = x0; i < x1; i++) out.push(j * nx + i);
+  return out;
+}
 /** A rectangular mask [x0,x1) × [y0,y1) in column space. */
 function rectMask(nx: number, ny: number, x0: number, y0: number, x1: number, y1: number): Uint8Array {
   const m = new Uint8Array(nx * ny);
@@ -69,26 +76,32 @@ function rectMask(nx: number, ny: number, x0: number, y0: number, x1: number, y1
  * optional pocket void, optional tab zones, and a kerf band
  * (the 1-column ring around the footprint — the synthetic
  * analogue of the profile radius). The grid is 20×20; the part
- * is the 10×10 square [5,15) × [5,15). */
+ * is the 10×10 square [5,15) × [5,15) unless `part` says
+ * otherwise, and the kerf ring is `kerf` columns wide (default
+ * 1). */
 function syntheticOverlay(opts: {
   heightMm?: number;
   pocket?: { x0: number; y0: number; x1: number; y1: number; floorMm: number; island?: { x0: number; y0: number; x1: number; y1: number } };
   tabs?: { cols: number[]; thicknessMm: number }[];
   facing?: boolean;
+  part?: { x0: number; y0: number; x1: number; y1: number };
+  kerf?: number;
 } = {}): StockOverlay {
   const nx = 20, ny = 20;
   const H = opts.heightMm ?? 10;
+  const part = opts.part ?? { x0: 5, y0: 5, x1: 15, y1: 15 };
+  const kerfW = opts.kerf ?? 1;
   const partAt = new Uint8Array(nx * ny);
   for (let c = 0; c < partAt.length; c++) {
     const i = c % nx, j = (c / nx) | 0;
-    if (i >= 5 && i < 15 && j >= 5 && j < 15) partAt[c] = 1;
+    if (i >= part.x0 && i < part.x1 && j >= part.y0 && j < part.y1) partAt[c] = 1;
   }
   const kerfAt = new Uint8Array(nx * ny);
   const kerfCoreAt = new Uint8Array(nx * ny);
   const kerfPartAt = new Uint8Array(nx * ny);
   for (let c = 0; c < kerfAt.length; c++) {
     const i = c % nx, j = (c / nx) | 0;
-    const inRing = i >= 4 && i < 16 && j >= 4 && j < 16 && !partAt[c];
+    const inRing = i >= part.x0 - kerfW && i < part.x1 + kerfW && j >= part.y0 - kerfW && j < part.y1 + kerfW && !partAt[c];
     if (inRing) { kerfAt[c] = 1; kerfCoreAt[c] = 1; kerfPartAt[c] = 1; }
   }
   const tabAt = new Uint8Array(nx * ny);
@@ -336,6 +349,41 @@ describe("scanTabRuns (tab spans from the moves)", () => {
   });
 });
 
+/** A synthetic overlay with a WIDE tab zone (a real core): the
+ * part is the 4×4 square [8,12) × [8,12), the kerf ring is 5
+ * columns wide, and the tab zone is the 12×5 strip in the top
+ * kerf band (i ∈ [4,16), j ∈ [3,8)) — core 10×3 = 30 columns.
+ * The 1-column kerf ring of syntheticOverlay has no core (a
+ * 1-row zone falls back to all its columns), so a
+ * width-spanning sever — a 1-column slot along the span covering
+ * 10/30 core columns — cannot be built on it. Returns the
+ * overlay and the zone's columns. */
+function wideTabOverlay(): { overlay: StockOverlay; tabCols: number[] } {
+  const tabCols = rectCols(20, 4, 3, 16, 8);
+  const overlay = syntheticOverlay({
+    part: { x0: 8, y0: 8, x1: 12, y1: 12 },
+    kerf: 5,
+    tabs: [{ cols: tabCols, thicknessMm: 1 }],
+  });
+  return { overlay, tabCols };
+}
+
+/** A tier-0 grid for a wide-tab overlay: the part at its top
+ * (10), the tab zone at the tab thickness (1), the cut columns
+ * at 0, the rest of the kerf cut through (0), the sheet at the
+ * stock top. */
+function wideTabGrid(overlay: StockOverlay, tabCols: number[], cutCols: number[]): SimGrid {
+  const cut = new Set(cutCols);
+  const tab = new Set(tabCols);
+  return tier0Grid(20, 20, (c) => {
+    if (overlay.partAt[c]) return 10;
+    if (cut.has(c)) return 0;
+    if (tab.has(c)) return 1;
+    if (overlay.kerfAt[c]) return 0;
+    return TOP;
+  });
+}
+
 describe("validateStock (synthetic)", () => {
   test("skin under the part: FAIL stock_not_released, attachment > 0", () => {
     const overlay = syntheticOverlay();
@@ -507,6 +555,74 @@ describe("validateStock (synthetic)", () => {
     expect(v.verdict).toBe("fail");
     expect(v.parts[0]!.error).toBe("stock_tab_destroyed");
     expect(v.parts[0]!.tab_destroyed).not.toBeNull();
+  });
+
+  test("tab severed across its full width: FAIL stock_tab_destroyed", () => {
+    // The majority-of-core rule's blind spot (V4.14 follow-up):
+    // a 1-column slot cut ALONG the tab (parallel to the
+    // contour) spanning the tab's full 12-column width severs
+    // the bridge part→sheet, but it covers only the middle core
+    // row — 10 of the 30 core columns (33%) — so the majority
+    // rule passes it. RED on the base (verdict pass); GREEN
+    // after M2 (the width-spanning test).
+    const { overlay, tabCols } = wideTabOverlay();
+    const slot = rectCols(20, 4, 5, 16, 6); // the middle row, full span
+    const grid = wideTabGrid(overlay, tabCols, slot);
+    const v = validateStock(grid, overlay);
+    expect(v.verdict).toBe("fail");
+    const p = v.parts[0]!;
+    expect(p.error).toBe("stock_tab_destroyed");
+    expect(p.tab_destroyed).not.toBeNull();
+    expect(p.note).toMatch(/severed across its full width/);
+    expect(p.note).toMatch(/10\/30 core columns below 1 mm/);
+  });
+
+  test("tab severed diagonally across its full width: FAIL stock_tab_destroyed", () => {
+    // Same sever, cut diagonally: a staircase of
+    // below-thickness core columns joining the two span-ends
+    // still divides the tab (the chain is 8-connected; it
+    // divides the 4-connected standing set). RED on the base;
+    // GREEN after M2.
+    const { overlay, tabCols } = wideTabOverlay();
+    const slot: number[] = [];
+    for (let i = 4; i < 16; i++) slot.push(col(i, 4 + Math.floor((i - 4) / 4)));
+    const grid = wideTabGrid(overlay, tabCols, slot);
+    const v = validateStock(grid, overlay);
+    expect(v.verdict).toBe("fail");
+    const p = v.parts[0]!;
+    expect(p.error).toBe("stock_tab_destroyed");
+    expect(p.tab_destroyed).not.toBeNull();
+    expect(p.note).toMatch(/severed across its full width/);
+  });
+
+  test("tab narrowed by a radial slot: PASS", () => {
+    // A 1-column slot ACROSS the tab (perpendicular to the
+    // contour, spanning the radial width) merely narrows it:
+    // the tab splits into two side-by-side bridges, each still
+    // connecting part to sheet. The width-spanning test must
+    // not fire on it — its below-chain joins the two long
+    // edges, not the span-ends. Green on the base and after M2
+    // (it guards the fix against false positives).
+    const { overlay, tabCols } = wideTabOverlay();
+    const slot = rectCols(20, 10, 3, 11, 8); // one column, full radial width
+    const grid = wideTabGrid(overlay, tabCols, slot);
+    const v = validateStock(grid, overlay);
+    expect(v.verdict).toBe("pass");
+    expect(v.parts[0]!.tab_destroyed).toBeNull();
+  });
+
+  test("tab grazed at the span's end: PASS", () => {
+    // The eight_parts P07 case in miniature: a one-column row
+    // at the span's end nicked below thickness (3/30 core
+    // columns) while the tab still holds. The below-chain sits
+    // in one end region only and must not fire the
+    // width-spanning test. Green on the base and after M2.
+    const { overlay, tabCols } = wideTabOverlay();
+    const slot = rectCols(20, 4, 3, 6, 8); // the end columns, full radial width
+    const grid = wideTabGrid(overlay, tabCols, slot);
+    const v = validateStock(grid, overlay);
+    expect(v.verdict).toBe("pass");
+    expect(v.parts[0]!.tab_destroyed).toBeNull();
   });
 
   test("boundary excuse: a 1-column oopsie ring at a void edge is excused", () => {
