@@ -161,18 +161,20 @@ describe("single-point chains (V4.16 F13)", () => {
   });
 
   test("narrow triangle: the stats mirror the generator's runs", () => {
-    // Base-tree values (probe measure3.ts): 2 runs — a 12-point run
-    // (after end extension) plus the 1-point dot, which contributes
-    // one plunge + one up-rapid and zero feed. M2 re-pins
-    // firstDepth/lastDepth/across: the refined dot is 0.0241 mm
-    // deeper and moves 0.030 mm (the F6 re-pin pattern).
+    // Refined-tree values (probe measure3.ts, re-run after the fix):
+    // 2 runs — a 12-point run (after end extension) plus the
+    // 1-point dot, which contributes one plunge + one up-rapid and
+    // zero feed. M1 pinned the base values (firstD 0.4466, lastD
+    // 0.4514, across 0.6904); the refined dot is 0.0241 mm deeper
+    // and moves 0.030 mm, so firstD/lastD rise by 0.0241 and
+    // across by 0.0259. Feed is unchanged (the dot contributes 0).
     const loop = triLoop(10, 10, 21, 0.46);
     const s = vcarveCenterlineStats(loop, 6, 90);
     expect(s.runs).toBe(2);
     expect(s.feedMm).toBeCloseTo(1.296, 2);
-    expect(s.firstDepthMm).toBeCloseTo(0.4466, 2);
-    expect(s.lastDepthMm).toBeCloseTo(0.4514, 2);
-    expect(s.acrossMm).toBeCloseTo(0.6904, 2);
+    expect(s.firstDepthMm).toBeCloseTo(0.4707, 2);
+    expect(s.lastDepthMm).toBeCloseTo(0.4755, 2);
+    expect(s.acrossMm).toBeCloseTo(0.7163, 2);
   });
 
   test("all-single triangle: the generator emits one dot entry per chain", () => {
@@ -194,7 +196,8 @@ describe("single-point chains (V4.16 F13)", () => {
       expect(e.moves[0]!.t).toBe("rapid");
       expect(e.moves[0]!.z).toBe(17);
       expect(e.moves[1]!.t).toBe("feed");
-      // Tip Z = surface 12 − depth; depths 0.349 / 0.327 mm.
+      // Tip Z = surface 12 − depth; depths 0.349 / 0.336 mm
+      // (refined; the second dot was 0.327 mm on the base tree).
       expect(e.moves[1]!.z).toBeGreaterThan(11.6);
       expect(e.moves[1]!.z).toBeLessThan(11.7);
       expect(e.moves[2]!.t).toBe("rapid");

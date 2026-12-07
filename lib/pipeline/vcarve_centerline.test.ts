@@ -116,13 +116,16 @@ describe("vcarve centerline pricing (V4.16 F6)", () => {
 
   test("single-point triangle: centerline-alone pricing (V4.16 F13)", () => {
     // The [2,1] triangle's stats as vcarveCenterlineStats measures
-    // them on the base tree (probe measure3.ts): 2 runs, feed
-    // 1.296 mm, first depths 0.4466 mm, last depths 0.4514 mm,
-    // across 0.6904 mm. The 1-point dot contributes one plunge +
-    // one up-rapid and zero feed. Centerline term: 1.296/30 = 0.043
-    // + (2·5 + 0.4466)/10 = 1.045 + (2·5 + 0.4514)/50 = 0.209 +
-    // 0.6904/50 = 0.014 → 1.31 s. No flat stats, no perim term
-    // (min_width 0.7 < dia 12, so the flat fallback does not apply).
+    // them on the refined tree (probe measure3.ts, re-run after the
+    // fix): 2 runs, feed 1.296 mm, first depths 0.4707 mm, last
+    // depths 0.4755 mm, across 0.7163 mm. The 1-point dot
+    // contributes one plunge + one up-rapid and zero feed.
+    // Centerline term: 1.296/30 = 0.043 + (2·5 + 0.4707)/10 = 1.047
+    // + (2·5 + 0.4755)/50 = 0.210 + 0.7163/50 = 0.014 → 1.31 s.
+    // (M1 pinned the base-tree stats: firstD 0.4466, lastD 0.4514,
+    // across 0.6904 → 1.3107 s; the refined est is 1.3141 s, still
+    // 1.31 at 2 decimals.) No flat stats, no perim term (min_width
+    // 0.7 < dia 12, so the flat fallback does not apply).
     const st = settingsWithTops({ P01_P01: 12 });
     const tool = makeVBitPlanTool(90, 12, st);
     const layer: PlanInputLayer = {
@@ -142,9 +145,9 @@ describe("vcarve centerline pricing (V4.16 F6)", () => {
         vbit_dia_mm: 12,
         centerline_feed_mm: 1.296,
         centerline_runs: 2,
-        centerline_first_depth_mm: 0.4466,
-        centerline_last_depth_mm: 0.4514,
-        centerline_across_mm: 0.6904,
+        centerline_first_depth_mm: 0.4707,
+        centerline_last_depth_mm: 0.4755,
+        centerline_across_mm: 0.7163,
       },
     };
     expect(estVCarve(layer, tool, st)).toBeCloseTo(1.31, 2);

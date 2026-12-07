@@ -1747,12 +1747,16 @@ export function vcarveCenterline(loop: Loop, pitchMm = 0.125): { chains: VCarveC
  * distToLoopExact — the true segments, not the sampled polygon)
  * and take the argmax with its clearance. Points with no second
  * foot, or feet nearly in the same direction (|u1 − u2| < 0.1 —
- * no reliable normal), are left alone. Single-point chains are
- * left alone (the grid point is already the local max there).
- * This is a post-pass on the chained points, so it cannot change
- * chain membership — the greedy walk already ran on the grid —
- * and it cannot gouge: a cone cut at depth = clearance(p) is at
- * or above the intended surface everywhere (clearance is
+ * no reliable normal), are left alone. Single-point chains refine
+ * with the same feet-based normal — the normal needs no chain
+ * direction, and a single grid point is NOT already the local max
+ * (V4.16 F13: worst 0.030 mm off-ridge, 0.0241 mm short on
+ * clearance, across 133 measured single-point chains, 49 over the
+ * 0.01 mm bar — the old "already the local max" claim was measured
+ * false). This is a post-pass on the chained points, so it cannot
+ * change chain membership — the greedy walk already ran on the
+ * grid — and it cannot gouge: a cone cut at depth = clearance(p)
+ * is at or above the intended surface everywhere (clearance is
  * 1-Lipschitz, the F5 argument), and the refined clearance is
  * the true local maximum, so the refined depth is the intended
  * depth at that point. */
@@ -1761,9 +1765,8 @@ function refineVCarveChains(
   loop: Loop,
   pitch: number,
 ): VCarveCenterPoint[][] {
-  return chains.map((chain) => {
-    if (chain.length < 2) return chain;
-    return chain.map((p) => {
+  return chains.map((chain) =>
+    chain.map((p) => {
       const feet = vcarveRidgeFeet(p, loop);
       if (feet === null) return p;
       const u1x = (feet.first.foot.x - p.x) / feet.first.d;
@@ -1781,8 +1784,8 @@ function refineVCarveChains(
       }
       if (bestT === 0) return p;
       return { x: p.x + bestT * nx, y: p.y + bestT * ny, clearance: bestC };
-    });
-  });
+    }),
+  );
 }
 
 /** Centerline-run stats for one V-carve loop (V4.16 F6) — the
