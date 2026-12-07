@@ -30,7 +30,7 @@ import {
   materializeGrid, seekToFromCheckpoint, checkpointAtOrBefore,
   writeDeltaLogStreaming,
   buildGridSnapshots, serializeGridSnapshot, parseGridSnapshot,
-  writeGridSnapshotFile, loadGridSnapshotFile, snapshotFileName,
+  writeGridSnapshotFile, loadGridSnapshotFile, loadNearestSnapshot, snapshotFileName,
   SNAPSHOT_SLICE_INTERVAL, CHECKPOINT_CUT_SECONDS, DELTA_FORMAT_VERSION, DELTA_MAGIC,
   type SeekData,
 } from "./sim_seek.ts";
@@ -351,6 +351,31 @@ describe("delta log + seek (v2)", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
       rmSync(staleDir, { recursive: true, force: true });
+    }
+  }, 60000);
+
+  test("loadNearestSnapshot loads only the snapshot at-or-before the target", async () => {
+    const prep = prepareSim(longJob());
+    const { data } = buildSeekData(prep, { checkpointCutSeconds: 30, snapshotSliceInterval: 2 });
+    const dir = mkdtempSync(join(tmpdir(), "seek-snap-near-"));
+    try {
+      // Write both snapshots to files, then drop them from memory.
+      for (const snap of data.snapshots) {
+        await writeGridSnapshotFile(dir, snap, data.tierDigest);
+      }
+      const index = checkpointIndex(data);
+      data.snapshots = [];
+      // Target at the end of slice 2: the nearest snapshot is slice 1.
+      const target = data.slices[2].endMove;
+      const loaded = await loadNearestSnapshot(dir, data, index, target);
+      expect(loaded?.slice).toBe(1);
+      expect(data.snapshots.map((s) => s.slice)).toEqual([1]);
+      // A target before the first snapshot loads nothing.
+      data.snapshots = [];
+      expect(await loadNearestSnapshot(dir, data, index, data.slices[0].endMove)).toBeNull();
+      expect(data.snapshots).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   }, 60000);
 

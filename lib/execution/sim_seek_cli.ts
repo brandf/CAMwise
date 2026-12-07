@@ -18,7 +18,7 @@ import { prepareSim } from "./sim.ts";
 import { createSimGrid } from "./sim_grid.ts";
 import {
   buildSeekData, seekTo, createSeekState, stockStats, moveAtTime,
-  loadSeekDataIfFresh, loadGridSnapshots, readDeltaLog, DELTA_FILE,
+  loadSeekDataIfFresh, loadNearestSnapshot, readDeltaLog, DELTA_FILE,
 } from "./sim_seek.ts";
 import type { CheckpointIndex } from "./sim_seek.ts";
 import type { PreparedSim } from "./sim.ts";
@@ -82,14 +82,10 @@ export async function simSeekEnvelope(jobDir: string, move: number | null, timeS
     let deltaLog: "loaded" | "rebuilt";
     if (data) {
       deltaLog = "loaded";
-      // Grid snapshots (§6.5): the job's sim section lists the
-      // snapshot files written next to the log — load the valid
-      // ones so the seek restores the nearest snapshot instead
-      // of applying the whole log. A stale or absent index loads
-      // nothing (each snapshot is validated against the log, and
-      // the fallback is always correct).
-      const index = (job as { sim?: { checkpoints?: CheckpointIndex } }).sim?.checkpoints;
-      if (index) await loadGridSnapshots(jobDir, data, index);
+      // Grid snapshots (§6.5) are loaded after the target is
+      // known (below): the one nearest at-or-before it, from
+      // the job's sim section. A rebuilt log already carries
+      // its snapshots in memory.
     } else {
       // Cancellation lands before the rebuild (V4.10 slice C) —
       // the rebuild itself checks between slices.
@@ -110,6 +106,14 @@ export async function simSeekEnvelope(jobDir: string, move: number | null, timeS
     const grid = createSimGrid(prep.stock, data.pitchMm, data.nx, data.ny);
     grid.tiers.set(data.tierTable);
     const target = move !== null ? move : moveAtTime(data, prep, timeS!);
+    // Grid snapshots (§6.5): when the log was loaded (not
+    // rebuilt — a rebuild already captured snapshots in memory),
+    // load the one snapshot nearest at-or-before the target, so
+    // the seek restores it instead of applying the whole log.
+    if (deltaLog === "loaded") {
+      const index = (job as { sim?: { checkpoints?: CheckpointIndex } }).sim?.checkpoints;
+      if (index) await loadNearestSnapshot(jobDir, data, index, target);
+    }
     const rep = seekTo(data, prep, grid, state, target);
     const st = stockStats(grid);
     const r3 = (n: number) => Math.round(n * 1000) / 1000;

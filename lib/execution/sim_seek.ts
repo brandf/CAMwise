@@ -912,7 +912,11 @@ export async function loadGridSnapshotFile(
 
 /** Load every snapshot the checkpoint index lists for a log
  * (skipping the ones that fail validation) and attach them to
- * data.snapshots, in slice order. Returns the loaded count. */
+ * data.snapshots, in slice order. Returns the loaded count. The
+ * view loads them all and seeks repeatedly; a one-seek caller
+ * (the CLI) should use loadNearestSnapshot instead — loading
+ * all of Kookabus's snapshots up front costs ~19 s, more than
+ * the one seek it saves. */
 export async function loadGridSnapshots(
   jobDir: string,
   data: SeekData,
@@ -926,6 +930,29 @@ export async function loadGridSnapshots(
   snaps.sort((a, b) => a.slice - b.slice);
   data.snapshots = snaps;
   return snaps.length;
+}
+
+/** Load the single snapshot nearest at-or-before a target move
+ * (chosen from the checkpoint index — no file is read to choose
+ * it), attach it to data.snapshots, and return it (or null when
+ * no snapshot is at-or-before the target or the file fails
+ * validation). For a caller that does one seek per load (the
+ * CLI): the seek restores that snapshot and applies at most
+ * SNAPSHOT_SLICE_INTERVAL slices, without paying to load the
+ * snapshots it will never use. */
+export async function loadNearestSnapshot(
+  jobDir: string,
+  data: SeekData,
+  index: CheckpointIndex,
+  targetMove: number,
+): Promise<GridSnapshot | null> {
+  const entries = (index.snapshots ?? []).filter((e) => e.move <= targetMove);
+  if (!entries.length) return null;
+  const best = entries.reduce((a, b) => (b.move > a.move ? b : a));
+  const snap = await loadGridSnapshotFile(jobDir, data, best.slice);
+  if (!snap) return null;
+  data.snapshots = [...data.snapshots, snap].sort((a, b) => a.slice - b.slice);
+  return snap;
 }
 
 // ---------------------------------------------------------------- binary format
