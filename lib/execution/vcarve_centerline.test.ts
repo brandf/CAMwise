@@ -200,14 +200,24 @@ describe("single-arc circle (V4.16 vcircle-arc)", () => {
   const part = { name: "P1", z_top: 12, top_z: 12 } as never;
   const tool = { id: "T1", kind: "v-bit", dia_mm: 12, feed_mm_s: 30, plunge_mm_s: 10, spindle_rpm: 12000, stepdown_mm: 1, stepover_mm: 1, angle_deg: 90 } as never;
 
-  test("centerline: the centre is a single-point chain at clearance r", () => {
+  test("centerline: the centre is one chain at clearance r", () => {
     const loop = circleArcLoop(30);
     const { chains } = vcarveCenterline(loop, 0.125);
+    // The ridge is the centre plus its four axis neighbours (a
+    // grid point 0.125 mm from the centre passes the ridge test
+    // by 0.0002 mm: d2 − d1 = 0.06230 against the 0.0625 bar),
+    // chained into one 5-point cross and refined toward the
+    // centre — the medial axis of a circle is a point, and the
+    // grid's plus-shape is its discrete form. All five points
+    // are wide (clearance ~30 >= R 6), so the flat clearing
+    // covers them and no centerline entry is emitted.
     expect(chains.length).toBe(1);
-    expect(chains[0]!.length).toBe(1);
-    expect(chains[0]![0]!.x).toBeCloseTo(0, 2);
-    expect(chains[0]![0]!.y).toBeCloseTo(0, 2);
-    expect(chains[0]![0]!.clearance).toBeCloseTo(30, 2);
+    expect(chains[0]!.length).toBe(5);
+    expect(Math.max(...chains[0]!.map((p) => p.clearance))).toBeCloseTo(30, 2);
+    for (const p of chains[0]!) {
+      expect(Math.hypot(p.x, p.y)).toBeLessThanOrEqual(0.13);
+      expect(p.clearance).toBeGreaterThanOrEqual(29.8);
+    }
   });
 
   test("ridge feet: the centre has a second wall on the same arc", () => {

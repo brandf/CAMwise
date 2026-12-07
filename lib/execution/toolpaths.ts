@@ -1517,6 +1517,48 @@ export function vcarveNeedsClearing(halfWidthMm: number, diameterMm: number): bo
   return halfWidthMm >= diameterMm / 2;
 }
 
+/** Foot on an arc at a given angle from a unit direction (ux, uy)
+ * as seen from p: the ray from p in the direction rotated by
+ * `angle` meets the arc's circle; the nearer intersection, when
+ * it lies on the arc's span. Null when the ray misses the circle
+ * or the intersection is off-span.
+ *
+ * closestSecondFoot needs this because it computes one foot per
+ * segment — the nearest — and on a single-arc loop that foot IS
+ * the first foot (the radial projection, 0° away on the same
+ * segment), so the angle test never sees a second distinct point
+ * on the arc and the loop has no second wall at all: its centre
+ * is never a ridge point and buildVCarve emits nothing for it.
+ * The nearest boundary point on the arc at >= 60° from the first
+ * foot is at exactly 60° (distance from p grows monotonically
+ * with angular separation from the radial foot), so the ±60° feet
+ * are the right candidates — a second wall on the same arc, valid
+ * by construction, so they take the distance comparison directly
+ * with no angle re-test. A ±60° foot only passes the ridge test
+ * (d2 − d1 <= 0.5·pitch) when p sits within ~a pitch of the
+ * arc's centre — the arc's own medial axis — so it cannot turn
+ * a point hugging the arc into a ridge point. */
+function arcFootAtAngle(
+  p: Pt, s: Extract<Seg, { kind: "arc" }>, ux: number, uy: number, angle: number,
+): Pt | null {
+  const ca = Math.cos(angle), sa = Math.sin(angle);
+  const dx = ux * ca - uy * sa, dy = ux * sa + uy * ca;
+  const wx = p.x - s.c.x, wy = p.y - s.c.y;
+  const b = dx * wx + dy * wy;
+  const c = wx * wx + wy * wy - s.r * s.r;
+  const disc = b * b - c;
+  if (disc < 0) return null;
+  const sq = Math.sqrt(disc);
+  let t = -b - sq;
+  if (t <= 0) t = -b + sq;
+  if (t <= 0) return null;
+  const foot = { x: p.x + t * dx, y: p.y + t * dy };
+  const a = Math.atan2(foot.y - s.c.y, foot.x - s.c.x);
+  const rel = s.ccw ? norm(a - s.a0) : norm(s.a0 - a);
+  if (rel > arcSpan(s) + 1e-9) return null;
+  return foot;
+}
+
 /** Second foot for the centerline's ridge test: the nearest boundary
  * point that is a second wall — at least 60° away in direction from
  * the first foot, or on a different segment (see vcarveCenterline's
@@ -1530,6 +1572,11 @@ function closestSecondFoot(
   const v1len = Math.hypot(v1x, v1y);
   if (v1len <= 0) return null;
   let best: { d: number; foot: Pt; seg: number } | null = null;
+  // A foot counts as a second wall; keep the nearest one.
+  const take = (si: number, foot: Pt): void => {
+    const d = dist(p, foot);
+    if (best === null || d < best.d) best = { d, foot, seg: si };
+  };
   for (let si = 0; si < loop.segs.length; si++) {
     const s = loop.segs[si]!;
     let foot: Pt;
@@ -1551,9 +1598,21 @@ function closestSecondFoot(
     const vl = Math.hypot(vx, vy);
     if (vl <= 0) continue;
     const cosA = Math.max(-1, Math.min(1, (v1x * vx + v1y * vy) / (v1len * vl)));
-    if (Math.acos(cosA) < Math.PI / 3 && si === b1.seg) continue;
-    const d = dist(p, foot);
-    if (best === null || d < best.d) best = { d, foot, seg: si };
+    if (Math.acos(cosA) < Math.PI / 3 && si === b1.seg) {
+      // Same-segment foot at < 60°: not a second wall — unless
+      // the segment is an arc, where a second distinct foot on
+      // the same arc can still be one (arcFootAtAngle above).
+      // The ±60° feet are valid by construction, so they take
+      // the distance comparison directly.
+      if (s.kind === "arc") {
+        for (const sgn of [1, -1]) {
+          const f2 = arcFootAtAngle(p, s, v1x / v1len, v1y / v1len, sgn * Math.PI / 3);
+          if (f2 !== null) take(si, f2);
+        }
+      }
+      continue;
+    }
+    take(si, foot);
   }
   return best;
 }
