@@ -673,8 +673,13 @@ describe("VALIDATION.md §4 regressions", () => {
       // facing-shrink moves it -0.5 (facing contour exact);
       // measured fresh on the rebased tree with this test's own
       // invocation: 9642.5 = 9680.1 - 37.1 - 0.5, the deltas add
-      // exactly. Tools, changes, layers, and flags are unchanged.
-      expect(planA.total_seconds).toBe(9642.5);
+      // exactly. Pocket-side start_mm port (this slice) moves it
+      // +85.6: D0.60 +5.3, D13.80 +68.8, D4.20 +11.6 — all
+      // motion-verified (verifier §7.5); measured fresh on the
+      // rebased tree (base 4d1db6c) with this test's own
+      // invocation: 9728.1. Tools, changes, layers, and flags
+      // are unchanged.
+      expect(planA.total_seconds).toBe(9728.1);
       expect(j.spacing.profile_tools_from).toBe("plan A");
       expect(j.flags.some((f: string) => f.includes("TOOL PLAN"))).toBe(false);
       expect(partByLabel(j, "P01").layers.length).toBe(9);
