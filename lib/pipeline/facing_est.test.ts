@@ -230,6 +230,80 @@ describe("facing estimator (V4.24 E1)", () => {
   });
 });
 
+// V4.24 facing-vanish (facing-shrink follow-up (a)): when the tool
+// radius exceeds half the shortest side of a sharp-cornered facing
+// outline, estFacing's contour formula stays positive after the
+// generator's offsetLoop returns null — eight_parts P07 20x12 at
+// d=6.35 prices a 13.2 mm contour the generator never emits
+// (battery_v424facing_shrink §5(a); reproduced first-hand in
+// probe_vanish.ts: formula 13.200 mm, offsetLoop null). The fix is
+// a vanish test on the sharp sum: the contour is 0 when the offset
+// collapses (the theta>=pi arc pinch already exists; the sharp
+// case needs its own). Expected values are the corrected prices
+// measured with contour_sharp=16 on the BASE tree (which forces
+// the contour to 0 with everything else identical) — NOT motion:
+// the generator emits no contour here, and no raster lines in
+// orientation A either (tool too large for the outline), so the
+// true price is 0. RED on the base tree, which prices the phantom
+// contour. The P08 guard (above) must NOT move: its min_width
+// 20 mm exceeds 2d = 6.35 mm.
+describe("facing estimator sharp-rect vanish (V4.24 facing-vanish)", () => {
+  const st = toolplanSettings(CFG);
+  st._part_z_top = {};
+
+  test("eight_parts P07 20x12, EM12.70: the contour has vanished, price 0", () => {
+    // Depth 3, 1 level. The 12 mm side is y (h=12 <= 2d=12.7),
+    // so the raster has no lines either — entries 0, the whole
+    // facing emits no moves. Base prices the phantom 13.2 mm
+    // contour at 1.644400 s — RED by 1.64 s.
+    const L = facingLayer("P07_P07__FACING", "P07_P07", 3, {
+      area_mm2: 240,
+      perimeter_mm: 64,
+      min_width_mm: 12,
+      depth_mm: 3,
+      bbox_mm: [0, 0, 20, 12],
+      loop_count: 1,
+      contour_sharp: 8,
+    });
+    expect(estPocket(L, makeEndmill(12.7, st), st)).toBeCloseTo(0, 0);
+  });
+
+  test("eight_parts P07 20x12, EM12.70, long side vertical: only the contour vanishes", () => {
+    // The same outline with the 12 mm side on x (h=20 > 2d): the
+    // raster lines survive and only the contour term vanishes —
+    // this isolates the contour fix. Base 4.989200 s, corrected
+    // 3.443200 s (probe_vanish.ts, sharp=16 measurement) — RED
+    // by 1.546 s, the contour term exactly (cut 0.44 + plunge
+    // 0.8 + rapid 0.306).
+    const L = facingLayer("P07_P07__FACING", "P07_P07", 3, {
+      area_mm2: 240,
+      perimeter_mm: 64,
+      min_width_mm: 12,
+      depth_mm: 3,
+      bbox_mm: [0, 0, 12, 20],
+      loop_count: 1,
+      contour_sharp: 8,
+    });
+    expect(estPocket(L, makeEndmill(12.7, st), st)).toBeCloseTo(3.4, 1);
+  });
+
+  test("boundary: 20x12.7 at EM12.70, 2d == min_width exactly, price 0", () => {
+    // 2d == min_width: the inset degenerates to a 7.3x0 line
+    // (zero area), offsetLoop returns null — the vanish test is
+    // >=, not >. Base 1.705067 s — RED by 1.71 s.
+    const L = facingLayer("X__FACING", "X", 3, {
+      area_mm2: 254,
+      perimeter_mm: 65.4,
+      min_width_mm: 12.7,
+      depth_mm: 3,
+      bbox_mm: [0, 0, 20, 12.7],
+      loop_count: 1,
+      contour_sharp: 8,
+    });
+    expect(estPocket(L, makeEndmill(12.7, st), st)).toBeCloseTo(0, 0);
+  });
+});
+
 // V4.16 facing-edgeYs (F12 follow-up (b) / E1 follow-up (a)): the
 // facing estimator does not mirror facingRaster's edgeYs inset lines
 // (ey ± toolR for horizontal edges), so outlines with intermediate
