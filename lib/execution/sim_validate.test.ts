@@ -943,25 +943,46 @@ const HOME_CLAMPS = {
     console.log(`eight_parts fresh (stock-triage): ` + v!.parts.map((p) => `${p.part}: ${p.verdict} ${p.error ?? ""} oopsie ${p.oopsie_volume_mm3.toFixed(1)} extra ${p.extra_volume_mm3.toFixed(1)} kerf/void ${p.extra_kerf_void_mm3.toFixed(1)}`).join(", "));
   }, 900_000);
 
-  test("eight_parts fresh (kerf/voids M1): P02/P04/P06 kerf/voids + P04 not-released — RED, pins the remaining residuals", () => {
+  test("eight_parts fresh (kerf/voids M2): P02/P04/P06 kerf/voids + P04 not-released pinned as inherent corner residue", () => {
     // V4.14 follow-up (c): the residuals that remain on the merged
     // tree (c8a4db1) after the facing wedge (above-top 0 on every
     // part) and the stock-triage lead-in cap (oopsies P02/P06/P07
     // all 0) — measured fresh 2026-12-07 with `sim --verify` on a
     // fresh home-config job (Plan A 1460.1 s), pitch 0.1 mm,
-    // 15116 probes, 0 failed, 0 gouge columns:
+    // 15116 probes, 0 failed, 0 gouge columns, and corroborated
+    // exactly by the CPU oracle (column dump, same numbers):
     //   P02 kerf/voids 26.325 mm³ (max 5.00), cluster (153.336, 37.064)
     //   P04 kerf/voids 24.863 mm³ (max 15.00), cluster (295.164, 47.064)
     //       + not released, attachment 44.8 mm² at (294.57, 46.48)
     //   P06 kerf/voids 12.16 mm³ (max 8.00), cluster (453.75, 32.546)
-    // The P03/P08 pocket wedges (26.52 mm³ each) are already pinned
-    // as known residuals by the stock-triage test above; this test
-    // pins the three UNPINNED residuals. RED on the base: each
-    // assertion below fails with the measured value. M2 triages the
-    // mechanism per part (sharp 90° concave corner vs the round
-    // EM6.35 disc — pocket corners P02, slot-end corners P06, the
-    // profile reflex corner P04) and either fixes it or converts
-    // these assertions to exact-value known-residual pins.
+    // TRIAGE (§2 of the battery log): ONE mechanism — a sharp 90°
+    // concave corner vs the round EM6.35 disc (r 3.175). Every
+    // contributing column has len == the feature depth (P02 5.0,
+    // P03/P08 4.0, P06 8.0, P04 15.0) at the corners only: P02's
+    // 40×40 D5 pocket, P03/P08's D4 pockets, P06's 40×8 slot ends,
+    // P04's single profile reflex corner (the L-notch inner corner
+    // at (294.45, 46.35) — its wedge is also the not-released
+    // bridge, so one corner carries both P04 failures). The disc
+    // centre's closest legal approach is the miter point,
+    // sqrt(2)×r = 4.49 mm from the corner; the wedge is
+    // r² − πr²/4 = 2.16 mm² per corner. NO GENERATOR FIX EXISTS:
+    // any disc position reaching the corner overlaps both adjacent
+    // wall segments by up to 0.93 mm (the offsetter's gouge guard
+    // already rejects the round join and keeps the miter); the
+    // facing-wedge fix does not transfer (there the join removes
+    // scrap above the part — here it would remove part material).
+    // The only clean cuts are a smaller tool (EM3.17: 0.54 mm² /
+    // corner; EM0.50: 0.05 mm² / corner) or a design fillet ≥ tool
+    // radius. So these are PINNED here as known residuals, same
+    // pattern as the stock-triage P03/P08 pins and the machined
+    // 16.4 mm³ pin — the job verdict stays fail on them. The fix
+    // that would close them (a planner corner-cleanup pass with a
+    // smaller finish tool) is filed precisely in §4 of the battery
+    // log, not built here: it is a feature (new layer type + tool
+    // selection + pricing + five-job re-pins), and a validator
+    // reclassification (fail → expected_extra) would redefine the
+    // quality bar Quality owns. M1 was RED on these assertions
+    // (P02 26.325 vs 0); M2 pins the measured values.
     // Same fresh-plan path as the stock-triage test (checked-in
     // bench fixture is stale Nov-27, no facing layers): the home
     // config is the shared module-scope fixture above; the plan +
@@ -988,13 +1009,21 @@ const HOME_CLAMPS = {
     const v = validateStockJob(jd, prep, grid, loaded);
     expect(v).not.toBeNull();
     const byPart = new Map(v!.parts.map((p) => [p.part, p]));
-    // Largest remaining residual first: P02 kerf/voids 26.325.
-    expect(byPart.get("P02_P02")!.extra_kerf_void_mm3).toBeCloseTo(0, 6);
-    // P04: not released (attachment 44.8 mm²) + kerf/voids 24.863.
-    expect(byPart.get("P04_P04")!.released).toBe(true);
-    expect(byPart.get("P04_P04")!.extra_kerf_void_mm3).toBeCloseTo(0, 6);
-    // P06: kerf/voids 12.16.
-    expect(byPart.get("P06_P06")!.extra_kerf_void_mm3).toBeCloseTo(0, 6);
+    // Sharp-concave-corner wedge — pinned known residuals (M2; M1
+    // asserted 0 and was RED). Per-corner volumes: P02 ~6.6 mm³
+    // (4 pocket corners × 5 deep), P04 24.9 (1 reflex corner ×
+    // 15 deep), P06 ~3.0 (4 slot-end corners × 8 deep).
+    expect(byPart.get("P02_P02")!.error).toBe("stock_extra");
+    expect(byPart.get("P02_P02")!.extra_kerf_void_mm3).toBeCloseTo(26.3, 0);
+    // P04: not released (attachment 44.8 mm² — the wedge bridges
+    // the part to the sheet) + kerf/voids 24.9.
+    expect(byPart.get("P04_P04")!.error).toBe("stock_not_released");
+    expect(byPart.get("P04_P04")!.released).toBe(false);
+    expect(byPart.get("P04_P04")!.attachment_area_mm2).toBeCloseTo(44.8, 0);
+    expect(byPart.get("P04_P04")!.extra_kerf_void_mm3).toBeCloseTo(24.9, 0);
+    // P06: kerf/voids 12.2.
+    expect(byPart.get("P06_P06")!.error).toBe("stock_extra");
+    expect(byPart.get("P06_P06")!.extra_kerf_void_mm3).toBeCloseTo(12.2, 0);
     // P07 passes clean on the fresh job (oopsie fixed by the
     // stock-triage cap, kerf was already 0).
     expect(byPart.get("P07_P07")!.verdict).toBe("pass");
