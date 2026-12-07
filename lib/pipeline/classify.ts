@@ -668,8 +668,10 @@ function wireIsIsland(kernel: Kernel, solid: ShapeHandle, poly: Pt[], floorZ: nu
  * into two semicircular edges (a seam). Accept any set of
  * circle/arc edges that share one centre and radius and sweep
  * the full 360 degrees (step_to_vcarve.py
- * wire_is_single_circle). */
-function wireIsSingleCircle(
+ * wire_is_single_circle). Exported for the tolerance test
+ * (lib/pipeline/wire_is_single_circle.test.ts) — the tolerance
+ * is the fillDisc corner's reachable band. */
+export function wireIsSingleCircle(
   kernel: Kernel,
   wire: ShapeHandle,
 ): { cx: number; cy: number; r: number } | null {
