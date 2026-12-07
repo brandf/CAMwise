@@ -21,6 +21,7 @@ import {
   pocketGeometry,
   toolpathsEnvelope,
 } from "./toolpaths.ts";
+import { readDxfLoops } from "../geometry/dxf_read.ts";
 import type { Loop, Seg } from "../geometry/index.ts";
 
 type ToolIn = {
@@ -257,5 +258,73 @@ describe("bull-nose pocket end to end (toolpathsEnvelope)", () => {
     const rough = out.toolpaths!.operations.filter((o) => o.operation === "pocket" && o.pass.kind === "rough");
     expect(rough.length).toBe(10);
     expect(rough.map((o) => o.z_mm)).toEqual([4.5, 4, 3.5, 3, 2.5, 2, 1.5, 1, 0.5, 0]);
+  });
+});
+
+// ---- V4.14 follow-up F1: a closed LWPOLYLINE must close in the generator ----
+// makePocketJob repeats the first point at the end because
+// toolpathsEnvelope's parseLwpl loop chains consecutive points and does
+// NOT add a closing segment for a closed LWPOLYLINE (readDxfLoops does).
+// This job is the same 20x20 pocket with the repeat removed: the closed
+// flag (70 = 1) is the only thing saying the loop closes.
+function makePocketJobUnclosed(toolEntry: Record<string, unknown>): { dir: string; dxf: string } {
+  const dir = mkdtempSync(join(tmpdir(), "f1-unclosed-"));
+  SYNTH_DIRS.push(dir);
+  const square: [number, number][] = [[0, 0], [20, 0], [20, 20], [0, 20]];
+  const dxf = `  0\nSECTION\n  2\nENTITIES\n${lwpolyline("POCKET_D5.00", square)}  0\nENDSEC\n  0\nEOF\n`;
+  writeFileSync(join(dir, "job.dxf"), dxf);
+  const job = {
+    job_version: 2,
+    job_id: "f1-unclosed",
+    z_top: 5.0,
+    parts: null,
+    material: null,
+    suggested_material: { x: 100, y: 100, thickness: 5 },
+    layers: [
+      { layer: "POCKET_D5.00", operation: "pocket", start_depth: 0, cut_depth: 5.0,
+        floor_z: 0, est: { depth_mm: 5.0, area_mm2: 400, min_width_mm: 20, perimeter_mm: 80 } },
+    ],
+    tool_plan: {
+      chosen: "A",
+      plans: [{
+        id: "A",
+        tools: [toolEntry],
+        layers: [
+          { operation: "pocket", kind: "rough", layer: "POCKET_D5.00", tool_id: toolEntry.id as string, allowance_mm: 0, tabs: null },
+        ],
+      }],
+    },
+    cut_order: ["drill", "pocket", "profile"],
+  };
+  writeFileSync(join(dir, "job.json"), JSON.stringify(job, null, 2));
+  return { dir, dxf };
+}
+
+describe("closed LWPOLYLINE without a repeated first point (toolpathsEnvelope)", () => {
+  const flatTool = {
+    id: "EM6.35", kind: "endmill", dia_mm: 6.35,
+    feed_mm_s: 30, plunge_mm_s: 10, spindle_rpm: 20000,
+    stepdown_mm: 0.5, stepover_mm: 2.54,
+  };
+
+  test("the view already closes it — readDxfLoops assembles 1 closed loop", () => {
+    const { dxf } = makePocketJobUnclosed(flatTool);
+    const loops = readDxfLoops(dxf).get("POCKET_D5.00")!;
+    expect(loops.length).toBe(1);
+    expect(loops[0]!.closed).toBe(true);
+    expect(loops[0]!.segs.length).toBe(4);
+  });
+
+  test("the generator closes it too — the pocket cuts, not open_loop", () => {
+    const { dir } = makePocketJobUnclosed(flatTool);
+    const out = toolpathsEnvelope(dir) as unknown as { ok: boolean; toolpaths?: { operations: OpOut[] } };
+    expect(out.ok).toBe(true);
+    const rough = out.toolpaths!.operations.filter((o) => o.operation === "pocket" && o.pass.kind === "rough");
+    expect(rough.length).toBe(10);
+    expect(rough.map((o) => o.z_mm)).toEqual([4.5, 4, 3.5, 3, 2.5, 2, 1.5, 1, 0.5, 0]);
+    for (const o of rough) {
+      expect(o.moves.length).toBeGreaterThan(0);
+      expect(o.skipped).toEqual([]);
+    }
   });
 });
