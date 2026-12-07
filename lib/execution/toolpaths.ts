@@ -2844,11 +2844,20 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
   // Tabs (bottom pass only) are distributed across the loops.
   const tabCounts = useTabs ? distributeTabs(contours.map((c) => c.perim), plan.tabs!.count, plan.tabs!.length_mm) : contours.map(() => 0);
   const tabPositions: { loop: number; s_mm: number }[] = [];
-  contours.forEach((c, ci) => {
-    for (const [s0, s1] of tabSpans(c.perim, tabCounts[ci], plan.tabs!.length_mm)) {
-      tabPositions.push({ loop: c.loopIndex, s_mm: r3((s0 + s1) / 2) });
-    }
-  });
+  // Guarded: tabSpans reads plan.tabs.length_mm as an argument, so
+  // the loop must not run when the plan carries no tabs at all —
+  // with tabCounts all 0 the spans are empty anyway. (V4.14 F1:
+  // the closed-loop fix lets a tabs:null profile reach this point
+  // for the first time — on the open loop it returned early at the
+  // no-contour branch above — and the unguarded read crashed the
+  // envelope with `plan.tabs.length_mm` on null.)
+  if (useTabs) {
+    contours.forEach((c, ci) => {
+      for (const [s0, s1] of tabSpans(c.perim, tabCounts[ci], plan.tabs!.length_mm)) {
+        tabPositions.push({ loop: c.loopIndex, s_mm: r3((s0 + s1) / 2) });
+      }
+    });
+  }
   // count is the tabs actually PLACED, not the plan's request:
   // distributeTabs caps each loop by fit (perimeter / 1.5×length),
   // so a layer whose surviving contours are short places fewer
@@ -3225,6 +3234,7 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
     for (const l of parseLwpl(dxfText)) {
       const segs: Seg[] = [];
       for (let i = 0; i + 1 < l.pts.length; i++) segs.push({ kind: "line", p1: l.pts[i], p2: l.pts[i + 1] });
+      if (l.closed && l.pts.length > 2) segs.push({ kind: "line", p1: l.pts[l.pts.length - 1], p2: l.pts[0] });
       if (!byLayer.has(l.layer)) byLayer.set(l.layer, []);
       byLayer.get(l.layer)!.push(...segs);
     }
