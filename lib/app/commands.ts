@@ -1190,7 +1190,20 @@ export async function cmdSim(ctx: CmdCtx, args: Record<string, unknown>): Promis
   const body = simVerifyEnvelope(jobDir, ctx.signal);
   throwIfNotOk(body);
   const { job } = loadJobFile(jobDir);
-  job["sim"] = body["sim"];
+  // B17 gate (fix M3): the fingerprint means "a FULLY passing sim
+  // ran for exactly these toolpaths" (Check A AND Check B). A
+  // Check B failure still publishes the `validation` section (for
+  // diagnosis, as F10 intends) and the sim section's diagnostics —
+  // but WITHOUT the fingerprint, so the failed sim can never gate
+  // a post open. Assigning the stripped section also replaces any
+  // fingerprint a previous passing sim left, so a re-run that now
+  // fails cannot ride on the old stamp. Only "fail" strips it:
+  // "pass" and "expected_extra" are passing verdicts.
+  const validationFailed =
+    isObj(body["validation"]) && (body["validation"] as Obj)["verdict"] === "fail";
+  const simSection = isObj(body["sim"]) ? { ...(body["sim"] as Obj) } : {};
+  if (validationFailed) delete simSection["toolpaths_sha256"];
+  job["sim"] = simSection;
   // Check B (F10): the validation section lands beside `sim`
   // once check A passes — a failed check A is never diagnosed
   // by B, so the section is null then.
@@ -1218,8 +1231,10 @@ export async function cmdSim(ctx: CmdCtx, args: Record<string, unknown>): Promis
     );
   }
   // Check B (F10): report the per-part verdicts. A FAIL verdict
-  // fails the command (after publishing — both verdicts land in
-  // job.json) so the job never proceeds to G-code posting.
+  // fails the command (after publishing — the validation section
+  // lands in job.json, and the sim section lands WITHOUT its
+  // fingerprint, so the failed sim can never gate a post open)
+  // so the job never proceeds to G-code posting.
   const validation = isObj(body["validation"]) ? (body["validation"] as Obj) : null;
   if (validation !== null) {
     const parts = Array.isArray(validation["parts"]) ? (validation["parts"] as Obj[]) : [];

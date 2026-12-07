@@ -18,11 +18,16 @@
 //
 // The gate (simGate, the _sim_gate of mldxf.py): open only when the
 // job's sim section carries a fingerprint equal to the sha256 of the
-// current toolpaths' identity bytes. `sim` is written only by cmd_sim
-// on a PASS, so a matching fingerprint means a passing sim ran for
-// exactly these toolpaths. Closed when there is no sim section
-// (sim_missing), when the sim predates the fingerprint (sim_stale),
-// or when the toolpaths changed since the sim ran (sim_stale). A sim
+// current toolpaths' identity bytes AND the job carries no failing
+// stock validation (Check B). `sim` is written by cmd_sim with its
+// fingerprint only on a fully passing sim (Check A and Check B —
+// fix M3: a Check B failure strips the fingerprint before
+// publishing, so a failed sim can never gate a post open). Closed
+// when there is no sim section (sim_missing), when the sim predates
+// the fingerprint (sim_stale), when the toolpaths changed since the
+// sim ran (sim_stale), or when the recorded sim failed stock
+// validation (sim_failed — the defense in depth for jobs published
+// with a fingerprint + failing validation before the fix). A sim
 // recorded before the fingerprint existed has none and can never gate
 // a post open — absence is closed, not skipped (the validator says
 // so: validate_job.ts).
@@ -89,12 +94,17 @@ export function toolpathsSha256(toolpaths: unknown): string | null {
 
 /** Why the gate is closed. `sim_missing`: no sim section at all;
  * `sim_stale`: a sim exists but its fingerprint is absent or does
- * not match the current toolpaths. */
-export type SimGateReason = "sim_missing" | "sim_stale";
+ * not match the current toolpaths; `sim_failed`: the recorded sim
+ * failed stock validation (Check B) — its fingerprint, matching or
+ * not, never opens the gate. */
+export type SimGateReason = "sim_missing" | "sim_stale" | "sim_failed";
 
 /** The B17 verified-gate: (open, reason, message). Open only when
  * job["sim"] carries a toolpaths fingerprint equal to the sha256 of
- * the current toolpaths' identity bytes. */
+ * the current toolpaths' identity bytes AND the job carries no
+ * failing stock validation. A matching fingerprint alone is not
+ * enough: a Check B failure means the finished stock is not the
+ * part, so the sim did not pass, whatever the fingerprint says. */
 export type SimGateResult = {
   open: boolean;
   reason: SimGateReason | null;
@@ -112,6 +122,33 @@ export function simGate(job: Record<string, unknown>): SimGateResult {
         "fingerprint to match against; run `camwise sim --verify` " +
         "to record one",
     };
+  }
+  // B17 gate (fix M3): a sim that FAILED stock validation (Check B)
+  // never opens the gate, even when its fingerprint matches the
+  // current toolpaths. cmdSim no longer stamps a fingerprint on a
+  // Check B failure, but a fingerprint stamped by the old code (or
+  // any other writer) must not open the gate while the job carries
+  // a failing validation section. Only "fail" closes it: "pass"
+  // and "expected_extra" are passing verdicts (sim_validate.ts
+  // verdict ladder), and a null/absent validation section (no
+  // Check B run) leaves the fingerprint decision to the checks
+  // below.
+  const validation = job.validation;
+  if (typeof validation === "object" && validation !== null && !Array.isArray(validation)) {
+    const v = validation as Record<string, unknown>;
+    if (v.verdict === "fail") {
+      const parts = Array.isArray(v.parts) ? (v.parts as Record<string, unknown>[]) : [];
+      const firstFail = parts.find((p) => typeof p === "object" && p !== null && p.verdict === "fail");
+      const code = typeof firstFail?.error === "string" ? (firstFail.error as string) : null;
+      return {
+        open: false,
+        reason: "sim_failed",
+        message:
+          `the recorded sim failed stock validation${code ? ` (${code})` : ""} — ` +
+          "its toolpaths fingerprint does not open the gate; fix the " +
+          "stock validation, then re-run `camwise sim --verify`",
+      };
+    }
   }
   const recorded = (sim as Record<string, unknown>).toolpaths_sha256;
   if (typeof recorded !== "string" || recorded === "") {

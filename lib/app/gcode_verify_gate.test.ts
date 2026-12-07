@@ -21,7 +21,7 @@ import { describe, test, expect } from "bun:test";
 import { existsSync, readFileSync, rmSync, cpSync, writeFileSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cmdGcode } from "./commands.ts";
+import { cmdGcode, cmdSim } from "./commands.ts";
 import type { CmdCtx } from "./commands.ts";
 import { CamwiseError } from "../model/errors.ts";
 import {
@@ -35,6 +35,12 @@ import { toolpathsIdentityBytes as appIdentityBytes, canonicalJsonBytes } from "
 
 /** The r3 evidence job (SmallContainer). Read-only. */
 const R3_JOB = "/home/hatch/workspace/v310r3-home/jobs/20261127-141856-real-container/job.json";
+
+/** The r4 job whose sim fails Check B (P02 stock_extra_above,
+ * extra 131.2 mm³ — the verifier's jobB). Read-only. */
+const R4_JOB = "/home/hatch/workspace/v310r4-home/jobs/20261127-221723-real-container/job.json";
+/** The r4 home (machine/tools as the verifier's CLI probe used). */
+const R4_HOME = "/home/hatch/workspace/v310r4-home";
 
 /** The rebuilt fixture dir (prepared once per file run). */
 let PREPARED = "";
@@ -227,6 +233,77 @@ describe("B17 gate in cmdGcodeVerify", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
       rmSync(home, { recursive: true, force: true });
+    }
+  }, 300_000);
+
+  test("a failing validation section closes the gate even with a matching fingerprint (pre-fix published jobs)", async () => {
+    ensurePrepared();
+    if (!PREPARED) {
+      console.log("r3 evidence job not present — skipping the gate test");
+      return;
+    }
+    const dir = freshCopy();
+    const home = mkdtempSync(join(tmpdir(), "b17-gate-home-"));
+    try {
+      // The pre-fix state (the verifier's jobB): a fingerprint
+      // stamped by a sim whose Check B failed. The fingerprint
+      // matches, but the validation verdict is fail — the gate
+      // must refuse with sim_failed, not open on the fingerprint.
+      const job = readJob(dir);
+      job.validation = {
+        ok: false,
+        verdict: "fail",
+        tolerance_mm: 0.05,
+        parts: [
+          {
+            part: "P02",
+            verdict: "fail",
+            error: "stock_extra_above",
+            note: "extra 131.2 mm³ above the part top after facing (max 2.00 mm)",
+          },
+        ],
+      };
+      writeJob(dir, job);
+      await expectGateRefusal(dir, home, "sim_failed");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(home, { recursive: true, force: true });
+    }
+  }, 300_000);
+
+  test("a sim that FAILS Check B leaves no gate-opening fingerprint, and gcode --verify refuses (real cmdSim path)", async () => {
+    if (!existsSync(R4_JOB)) {
+      console.log("r4 job not present — skipping the Check B regression test");
+      return;
+    }
+    const dir = mkdtempSync(join(tmpdir(), "b17-checkb-"));
+    try {
+      cpSync(join(R4_JOB, ".."), dir, { recursive: true });
+      // The real `camwise sim --verify`: Check A passes, Check B
+      // fails (P02 stock_extra_above, extra 131.2 mm³).
+      let thrown: unknown = null;
+      try {
+        await cmdSim(ctx(R4_HOME), { job_dir: dir, verify: true });
+      } catch (e) {
+        thrown = e;
+      }
+      expect(thrown).toBeInstanceOf(CamwiseError);
+      const err = thrown as CamwiseError;
+      // stock_extra_above is thrown by cmdSim via a cast (it is a
+      // Check B code, not a CamwiseErrorName union member), so
+      // compare as a string.
+      expect(err.errorName as string).toBe("stock_extra_above");
+      const after = readJob(dir);
+      expect((after.validation as Record<string, unknown>).verdict).toBe("fail");
+      // The gate-opening fingerprint is gone: the sim section
+      // keeps its diagnostics, but carries no fingerprint.
+      const sim = after.sim as Record<string, unknown>;
+      expect(sim.toolpaths_sha256).toBeUndefined();
+      expect(sim.pitch_mm).toBeDefined();
+      // And the follow-up gcode --verify refuses with the named error.
+      await expectGateRefusal(dir, R4_HOME, "sim_failed");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   }, 300_000);
 });

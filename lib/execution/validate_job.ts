@@ -728,7 +728,7 @@ function validateGcode(job: Record<string, unknown>, hasTp: boolean, checks: Che
       fail(`gcode[${i}].generated_at is ${JSON.stringify(e.generated_at)}, expected an ISO-8601 timestamp`); return;
     }
     // B17 verified-gate: verified_reason names why the stamp is
-    // false (sim_missing / sim_stale). It must be a string when
+    // false (sim_missing / sim_stale / sim_failed). It must be a string when
     // present, and a verified entry carrying one is contradictory
     // data — the reason names why the stamp is false.
     if (e.verified_reason !== undefined && e.verified_reason !== null && typeof e.verified_reason !== "string") {

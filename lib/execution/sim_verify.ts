@@ -1270,9 +1270,13 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
       // B17 verified-gate: the section also carries the
       // fingerprint of the toolpaths this sim verified, so a
       // later gcode verification can prove the sim is for the
-      // CURRENT toolpaths. The fingerprint is stamped on PASS
-      // only (cmdSim writes job.sim only when the envelope is
-      // ok); a failing verification's section is never written.
+      // CURRENT toolpaths. The fingerprint is stamped on a fully
+      // passing sim only (Check A AND Check B): cmdSim strips
+      // it before publishing when the Check B verdict is "fail",
+      // and simGate refuses on a failing validation section even
+      // when a fingerprint is present. A Check A failure never
+      // reaches the publish (throwIfNotOk above), so its section
+      // is never written.
       ...buildSimSection(prep, seekData, "cpu", toolpathsSha256(job.toolpaths)),
       checkpoints,
     };

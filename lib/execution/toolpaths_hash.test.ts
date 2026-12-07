@@ -119,4 +119,46 @@ describe("simGate", () => {
     expect(gate.open).toBe(false);
     expect(gate.reason).toBe("sim_stale");
   });
+
+  test("is closed sim_failed when the sim failed stock validation (Check B), even with a matching fingerprint", () => {
+    const tp = section();
+    const job = {
+      sim: { toolpaths_sha256: toolpathsSha256(tp) },
+      toolpaths: tp,
+      validation: {
+        ok: false,
+        verdict: "fail",
+        parts: [{ part: "P02", verdict: "fail", error: "stock_extra_above" }],
+      },
+    };
+    const gate = simGate(job);
+    expect(gate.open).toBe(false);
+    expect(gate.reason).toBe("sim_failed");
+    expect(gate.message).toContain("fingerprint");
+    expect(gate.message).toContain("stock_extra_above");
+  });
+
+  test("is closed sim_failed on a failing validation even when the sim predates the fingerprint", () => {
+    const gate = simGate({
+      sim: { pitch_mm: 0.05 },
+      toolpaths: section(),
+      validation: { ok: false, verdict: "fail", parts: [] },
+    });
+    expect(gate.open).toBe(false);
+    expect(gate.reason).toBe("sim_failed");
+  });
+
+  test("still opens when the validation verdict is a passing one (pass / expected_extra)", () => {
+    const tp = section();
+    for (const verdict of ["pass", "expected_extra"]) {
+      const job = {
+        sim: { toolpaths_sha256: toolpathsSha256(tp) },
+        toolpaths: tp,
+        validation: { ok: true, verdict, parts: [] },
+      };
+      const gate = simGate(job);
+      expect(gate.open).toBe(true);
+      expect(gate.reason).toBeNull();
+    }
+  });
 });
