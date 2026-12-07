@@ -533,7 +533,10 @@ function roundJoinDMax(vertex: Pt, turn: number, nIn: Pt, rest: ClassSeg[], bbox
  * tangent (tangent junctions contribute ~0) — and `arcs` is one
  * [sweep, radius] pair per arc segment (sweep in radians, signed
  * in traversal direction: positive for a convex arc, negative for
- * a concave one; a lone circle reads [2π, r]). The contour length
+ * a concave one; a lone circle reads [2π, r], a lone partial arc
+ * reads its own CCW sweep — a single segment has no junction
+ * with itself, so its sharp factor is 0 rather than the spurious
+ * ±π self-turn, V4.14 follow-up (b)). The contour length
  * at tool radius d is perim − d·sharp, minus d·θ per surviving
  * arc (d < r) and minus the miter term per vanished arc (d ≥ r)
  * — see estFacing. The split is what makes the vanish exact: a
@@ -625,11 +628,24 @@ export function contourFactors(segs: ClassSeg[]): {
   }
   const n = flat.length;
   if (n === 0) return { sharp: 0, arcs: [], round: 0, roundJoins: [] };
-  // A lone full circle (one arc seg spanning 360deg, or a circle
-  // seg) has coincident ends, so the chaining below is
-  // degenerate — the entry/exit choice would be float noise and
-  // the chord-polygon area ~0. Its offset is a circle either
-  // way, so return it directly (winding-independent).
+  // A lone segment has no junction with itself, so it never
+  // reaches the walk below: the wrap-around "next" seg would be
+  // the seg itself, and the next-entry lookup picks the exit end
+  // (distance 0), so the lone turn compares the exit tangent
+  // with its own negation — a spurious ±π whose tan is
+  // 2·tan(π/2) = 3.27e16 (V4.14 follow-up (b): every lone
+  // partial arc and lone line read exactly that, and the DXF
+  // facing-layer single-arc loop with it). A lone full circle
+  // (one arc seg spanning 360deg, or a circle seg) has
+  // coincident ends, so the chaining below is degenerate — the
+  // entry/exit choice would be float noise and the chord-polygon
+  // area ~0. Its offset is a circle either way, so return it
+  // directly (winding-independent). A partial arc is not a
+  // closed loop and has no junction either: sharp 0, and the arc
+  // entry carries its CCW sweep in radians. The miter formula
+  // itself is untouched — a genuine ~180° reversal between two
+  // distinct segs genuinely diverges, so no clamp belongs on
+  // tan.
   if (n === 1) {
     const s = flat[0]!;
     if (s.kind === "circle") return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [] };
@@ -637,7 +653,9 @@ export function contourFactors(segs: ClassSeg[]): {
       let sweep = pyMod(s.a1 - s.a0, 360);
       if (sweep === 0) sweep = 360;
       if (sweep >= 360 - 1e-9) return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [] };
+      return { sharp: 0, arcs: [[(sweep * Math.PI) / 180, s.r]], round: 0, roundJoins: [] };
     }
+    return { sharp: 0, arcs: [], round: 0, roundJoins: [] };
   }
   // Winding from the chord-polygon signed area (arcs chorded by
   // their endpoints — the sign is what matters, and it is robust).
