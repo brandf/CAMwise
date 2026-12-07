@@ -2,13 +2,20 @@
 // --verify` (cmdGcodeVerify) refuses toolpaths whose hash does not
 // match the verified sim's toolpaths.
 //
-// Runs on a COPY of the r3 evidence job (SmallContainer,
-// 20261127-141856-real-container: 14 ops / 220 moves, posted
-// masso-mm .nc on disk, pre-gate sim section with no fingerprint),
-// never on the read-only evidence job itself. The fingerprint is
-// hand-stamped from toolpathsSha256 (fast) rather than re-running
-// the sim — the stamping itself is proven by the sim-section test
-// in sim_verify_kernel.test.ts.
+// Fixture: a copy of the r3 evidence job (SmallContainer,
+// 20261127-141856-real-container), rebuilt with the CURRENT pipeline
+// and hand-stamped — the evidence job as it stands does NOT validate
+// under the current validator (its operations carry pre-B16
+// z_top_mm/z_bottom_mm, part top 10 vs the B16 model's 9.5/8), so a
+// refusal's stamp-flip publish would fail job_invalid and mask the
+// gate error. The rebuild (once per file): regenerate the toolpaths
+// with the current generator, re-post masso-mm, and hand-build the
+// sim section from prepareSim's stock/pitch with checkpoints null and
+// the fingerprint stamped from toolpathsSha256. The hand stamp stands
+// in for `camwise sim --verify` here — the real stamping is proven
+// by the envelope test in sim_verify_kernel.test.ts; this file proves
+// the enforcement. The prepared dir is copied per test, never
+// mutated in place.
 
 import { describe, test, expect } from "bun:test";
 import { existsSync, readFileSync, rmSync, cpSync, writeFileSync, mkdtempSync } from "node:fs";
@@ -17,11 +24,20 @@ import { join } from "node:path";
 import { cmdGcode } from "./commands.ts";
 import type { CmdCtx } from "./commands.ts";
 import { CamwiseError } from "../model/errors.ts";
+import {
+  toolpathsEnvelope,
+  gcodeEnvelope,
+  validateJobEnvelope,
+  prepareSim,
+} from "../execution/index.ts";
 import { toolpathsSha256, toolpathsIdentityBytes } from "../execution/toolpaths_hash.ts";
 import { toolpathsIdentityBytes as appIdentityBytes, canonicalJsonBytes } from "./assemble.ts";
 
 /** The r3 evidence job (SmallContainer). Read-only. */
 const R3_JOB = "/home/hatch/workspace/v310r3-home/jobs/20261127-141856-real-container/job.json";
+
+/** The rebuilt fixture dir (prepared once per file run). */
+let PREPARED = "";
 
 function readJob(dir: string): Record<string, unknown> {
   return JSON.parse(readFileSync(join(dir, "job.json"), "utf-8")) as Record<string, unknown>;
@@ -37,7 +53,7 @@ function writeJob(dir: string, job: Record<string, unknown>): void {
 
 function freshCopy(): string {
   const dir = mkdtempSync(join(tmpdir(), "b17-gate-"));
-  cpSync(join(R3_JOB, ".."), dir, { recursive: true });
+  cpSync(PREPARED, dir, { recursive: true });
   return dir;
 }
 
@@ -51,15 +67,6 @@ function gcodeEntry(job: Record<string, unknown>): Record<string, unknown> {
   const e = entries.find((x) => x.post_id === "masso-mm");
   if (!e) throw new Error("no masso-mm entry on the job copy");
   return e;
-}
-
-/** Stamp the sim section with the fingerprint of the toolpaths as
- * they sit now (what `camwise sim --verify` writes on a PASS). */
-function stampSim(dir: string): void {
-  const job = readJob(dir);
-  const sim = job.sim as Record<string, unknown>;
-  sim.toolpaths_sha256 = toolpathsSha256(job.toolpaths);
-  writeJob(dir, job);
 }
 
 /** Move one feed move +0.001 mm — the tamper the round-trip cannot
@@ -100,16 +107,62 @@ async function expectGateRefusal(
   expect(entry.verified_reason).toBe(reason);
 }
 
+/** Build the prepared fixture once (lazily, inside the first
+ * test's timeout — the rebuild takes ~10 s, past Bun's 5 s hook
+ * timeout, so it cannot live in beforeAll). Rebuild: regenerate
+ * the toolpaths with the current generator (the evidence job's
+ * are pre-B16), re-post, and hand-build the sim section with
+ * the fingerprint stamped. */
+function ensurePrepared(): void {
+  if (PREPARED || !existsSync(R3_JOB)) return;
+  const dir = mkdtempSync(join(tmpdir(), "b17-gate-prepared-"));
+  cpSync(join(R3_JOB, ".."), dir, { recursive: true });
+  rmSync(join(dir, "gcode"), { recursive: true, force: true });
+  rmSync(join(dir, "sim"), { recursive: true, force: true });
+  const tp = toolpathsEnvelope(dir);
+  if (!tp.ok) throw new Error(`fixture toolpaths regen failed: ${tp.message}`);
+  let job = readJob(dir);
+  job.toolpaths = tp.toolpaths;
+  job.gcode = [];
+  delete job.sim;
+  writeJob(dir, job);
+  const post = gcodeEnvelope(dir, "masso-mm", false);
+  if (!post.ok) throw new Error(`fixture gcode post failed: ${post.message}`);
+  job = readJob(dir);
+  const entry = { ...((post as Record<string, unknown>).gcode as Record<string, unknown>), generated_at: new Date().toISOString() };
+  job.gcode = [entry];
+  const prep = prepareSim(job);
+  job.sim = {
+    stock: {
+      x_min: prep.stock.x_min,
+      y_min: prep.stock.y_min,
+      x_mm: prep.stock.x_mm,
+      y_mm: prep.stock.y_mm,
+      top_mm: prep.stock.top_mm,
+      suggested_thickness_mm: prep.stock.suggested_thickness_mm,
+    },
+    pitch_mm: prep.pitch.pitch_mm,
+    pitch_coarse: prep.pitch.coarse,
+    coarse_reason: prep.pitch.coarse_reason,
+    checkpoints: null,
+    toolpaths_sha256: toolpathsSha256(job.toolpaths),
+  };
+  writeJob(dir, job);
+  const v = validateJobEnvelope(join(dir, "job.json"));
+  if (v.ok !== true) throw new Error(`fixture job does not validate: ${v.message}`);
+  PREPARED = dir;
+}
+
 describe("B17 gate in cmdGcodeVerify", () => {
   test("matching toolpaths pass verification", async () => {
-    if (!existsSync(R3_JOB)) {
+    ensurePrepared();
+    if (!PREPARED) {
       console.log("r3 evidence job not present — skipping the gate test");
       return;
     }
     const dir = freshCopy();
     const home = mkdtempSync(join(tmpdir(), "b17-gate-home-"));
     try {
-      stampSim(dir);
       const res = await cmdGcode(ctx(home), { job_dir: dir, post: "masso-mm", verify: true });
       const entry = gcodeEntry(readJob(dir));
       expect(entry.verified).toBe(true);
@@ -122,14 +175,14 @@ describe("B17 gate in cmdGcodeVerify", () => {
   }, 300_000);
 
   test("tampered toolpaths fail with the named error (the round-trip cannot catch +0.001 mm)", async () => {
-    if (!existsSync(R3_JOB)) {
+    ensurePrepared();
+    if (!PREPARED) {
       console.log("r3 evidence job not present — skipping the gate test");
       return;
     }
     const dir = freshCopy();
     const home = mkdtempSync(join(tmpdir(), "b17-gate-home-"));
     try {
-      stampSim(dir);
       tamperOneMove(dir);
       await expectGateRefusal(dir, home, "sim_stale");
     } finally {
@@ -139,15 +192,18 @@ describe("B17 gate in cmdGcodeVerify", () => {
   }, 300_000);
 
   test("a pre-gate sim (no fingerprint) can never gate a post open", async () => {
-    if (!existsSync(R3_JOB)) {
+    ensurePrepared();
+    if (!PREPARED) {
       console.log("r3 evidence job not present — skipping the gate test");
       return;
     }
     const dir = freshCopy();
     const home = mkdtempSync(join(tmpdir(), "b17-gate-home-"));
     try {
-      // No stamp: the copy's sim section predates the fingerprint.
-      expect((readJob(dir).sim as Record<string, unknown>).toolpaths_sha256).toBeUndefined();
+      // Drop the fingerprint: the sim now predates it.
+      const job = readJob(dir);
+      delete (job.sim as Record<string, unknown>).toolpaths_sha256;
+      writeJob(dir, job);
       await expectGateRefusal(dir, home, "sim_stale");
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -156,7 +212,8 @@ describe("B17 gate in cmdGcodeVerify", () => {
   }, 300_000);
 
   test("no sim at all refuses as sim_missing", async () => {
-    if (!existsSync(R3_JOB)) {
+    ensurePrepared();
+    if (!PREPARED) {
       console.log("r3 evidence job not present — skipping the gate test");
       return;
     }

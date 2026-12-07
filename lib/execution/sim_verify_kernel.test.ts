@@ -58,6 +58,7 @@ import {
 } from "./sim_verify_kernel.ts";
 import type { VerifyProbe } from "./sim_verify_kernel.ts";
 import { simVerifyEnvelope, rasteriseCapsule } from "./sim_verify.ts";
+import { toolpathsSha256 } from "./toolpaths_hash.ts";
 import { sampleMove } from "./moves.ts";
 import { createGpuSliceEngine } from "./sim_gpu_v2.ts";
 import { compareGrids, compareGridsBanded, simulateGpuV1 } from "./sim_gpu.ts";
@@ -577,11 +578,15 @@ describe("sim section (§7.4)", () => {
       FLAT_TOOLS,
     );
     const { prep, grid, seekData } = cpuSim(job);
-    const section = buildSimSection(prep, seekData, "cpu");
+    const section = buildSimSection(prep, seekData, "cpu", toolpathsSha256(job.toolpaths));
     expect(section.backend).toBe("cpu");
     expect(section.tiers).toEqual({ "0": 4 });
     expect(section.tiers).toEqual(tierSummary(grid));
     expect(section.pitch_mm).toBe(prep.pitch.pitch_mm);
+    // B17 verified-gate: the section carries the fingerprint of the
+    // toolpaths it verified; a caller that passes none records none.
+    expect(section.toolpaths_sha256).toBe(toolpathsSha256(job.toolpaths));
+    expect(buildSimSection(prep, seekData, "cpu").toolpaths_sha256).toBeUndefined();
     const cps = section.checkpoints as {
       moves: number; slices: number; tier_digest: string;
       final_tiers: Record<string, number>;
@@ -609,10 +614,15 @@ describe("sim section (§7.4)", () => {
     try {
       const body = simVerifyEnvelope(copyDir);
       expect(body.ok).toBe(true);
-      const sim = body.sim as { backend?: unknown; tiers?: unknown; checkpoints?: unknown };
+      const sim = body.sim as { backend?: unknown; tiers?: unknown; checkpoints?: unknown; toolpaths_sha256?: unknown };
       expect(sim.backend).toBe("cpu");
       expect(sim.tiers).toEqual({ "0": 104 });
       expect(sim.checkpoints).not.toBeNull();
+      // B17 verified-gate: the envelope stamps the fingerprint of
+      // the toolpaths it verified (recomputed from the copy's
+      // toolpaths as they sit now).
+      const copyJob = JSON.parse(readFileSync(join(copyDir, "job.json"), "utf-8")) as Record<string, unknown>;
+      expect(sim.toolpaths_sha256).toBe(toolpathsSha256(copyJob.toolpaths));
       expect(existsSync(join(copyDir, "sim", "delta.bin"))).toBe(true);
       console.log(
         `envelope on the r3 copy: ok, backend ${String(sim.backend)}, tiers ${JSON.stringify(sim.tiers)}`,

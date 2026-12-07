@@ -48,6 +48,7 @@ import { CAMWISE_VERSION, guides, pyStrFloat } from "../pipeline/index.ts";
 import {
   gcodeEnvelope,
   geometryEnvelope,
+  simGate,
   simSeekEnvelope,
   simVerifyEnvelope,
   toolpathsEnvelope,
@@ -976,14 +977,44 @@ async function cmdGcodeVerify(
   );
   const entry = isObj(body["gcode"]) ? { ...(body["gcode"] as Obj) } : {};
   const roundtrip = isObj(body["roundtrip"]) ? (body["roundtrip"] as Obj) : {};
-  const observed = body["ok"] === true && entry["verified"] === true;
+  // B17 verified-gate: the round-trip passing is necessary, not
+  // sufficient — the stamp also needs a passing sim for the
+  // CURRENT toolpaths. The round-trip still runs (its numbers are
+  // still recorded); the gate only decides what `verified` means.
+  // The gate catches what the round-trip cannot: a +0.001 mm move
+  // replays identically, but its fingerprint differs.
+  const roundtripOk = body["ok"] === true && entry["verified"] === true;
   const { job } = loadJobFile(jobDir);
+  const gate = simGate(job);
+  const observed = roundtripOk && gate.open;
+  // When the round-trip passed but the gate closed, the failure
+  // message is the gate's (it names the fingerprint); when the
+  // round-trip itself failed, the envelope's message stands.
+  const gateFailMessage =
+    roundtripOk && !gate.open
+      ? `recorded G-code through ${postId} round-trips, but it is NOT verified: ${gate.message} — the entry is ` +
+        `recorded unverified in job.json + manifest.json; the file is for inspection only, never ready to run`
+      : null;
   const entries = Array.isArray(job["gcode"]) ? (job["gcode"] as Obj[]) : [];
   const recorded = entries.find((e) => isObj(e) && e["post_id"] === postId) ?? null;
   if (recorded !== null) {
     let changed = false;
     if (Boolean(recorded["verified"]) !== observed) {
       recorded["verified"] = observed;
+      changed = true;
+    }
+    // The reason rides with the stamp: set it when the gate
+    // (not the round-trip) closed the stamp; clear it when the
+    // stamp is true, and when the round-trip itself failed (the
+    // round-trip failure is the reason there, carried in the
+    // error message as before — no new code for it).
+    if (observed || !roundtripOk) {
+      if ("verified_reason" in recorded) {
+        delete recorded["verified_reason"];
+        changed = true;
+      }
+    } else if (recorded["verified_reason"] !== gate.reason) {
+      recorded["verified_reason"] = gate.reason;
       changed = true;
     }
     const actualSha = body["sha256"];
@@ -1031,9 +1062,10 @@ async function cmdGcodeVerify(
   const name = typeof body["error"] === "string" ? body["error"] : "gcode_unverified";
   throw new CamwiseError(
     name as CamwiseError["errorName"],
-    typeof body["message"] === "string"
-      ? body["message"]
-      : `recorded G-code through ${postId} does NOT verify — the entry is recorded unverified in job.json + manifest.json; the file is for inspection only, never ready to run`,
+    gateFailMessage ??
+      (typeof body["message"] === "string"
+        ? body["message"]
+        : `recorded G-code through ${postId} does NOT verify — the entry is recorded unverified in job.json + manifest.json; the file is for inspection only, never ready to run`),
     1,
   );
 }

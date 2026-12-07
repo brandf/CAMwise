@@ -63,6 +63,7 @@ import type { DexelGrid, PreparedSim } from "./sim.ts";
 import { buildSeekData, checkpointIndex, serializeSeekData, DELTA_FILE, seekTo, createSeekState } from "./sim_seek.ts";
 import { createSimGrid, downsampleHeights, gridToHeights } from "./sim_grid.ts";
 import { buildSimSection } from "./sim_verify_kernel.ts";
+import { toolpathsSha256 } from "./toolpaths_hash.ts";
 import { validateStockJob } from "./sim_validate.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -1266,7 +1267,13 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
       // failure (nothing was written), overriding the helper's
       // index — the section must not reference a log that does
       // not exist.
-      ...buildSimSection(prep, seekData, "cpu"),
+      // B17 verified-gate: the section also carries the
+      // fingerprint of the toolpaths this sim verified, so a
+      // later gcode verification can prove the sim is for the
+      // CURRENT toolpaths. The fingerprint is stamped on PASS
+      // only (cmdSim writes job.sim only when the envelope is
+      // ok); a failing verification's section is never written.
+      ...buildSimSection(prep, seekData, "cpu", toolpathsSha256(job.toolpaths)),
       checkpoints,
     };
     // Check B (F10): the stock validation runs on the same

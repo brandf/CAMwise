@@ -311,12 +311,17 @@ export function buildTieredF(
 /** The §7.4 `sim` section for job.json: the §1.4 shape plus the
  * `backend` actually used and the per-chunk tier table's summary
  * (`tiers`). Built from the prepared sim + the v2 delta log +
- * the backend label. The caller writes it on PASS only, as
- * today; a failed verification writes nothing. */
+ * the backend label. `toolpathsSha256` is the B17 fingerprint of
+ * the toolpaths this sim verified (sha256 of the toolpaths
+ * identity bytes); recorded when the caller passes it — the
+ * caller (simVerifyEnvelope) computes it from the job's
+ * toolpaths. The caller writes it on PASS only, as today; a
+ * failed verification writes nothing. */
 export function buildSimSection(
   prep: PreparedSim,
   seekData: SeekData,
   backend: VerifyBackendLabel,
+  toolpathsSha256?: string | null,
 ): Record<string, unknown> {
   return {
     stock: {
@@ -333,6 +338,12 @@ export function buildSimSection(
     checkpoints: checkpointIndex(seekData),
     backend,
     tiers: tierSummaryFromTable(seekData.tierTable),
+    // B17 verified-gate: the fingerprint of the toolpaths this
+    // sim verified. Absent when the caller passes none (a
+    // pre-gate caller) — never a placeholder value.
+    ...(typeof toolpathsSha256 === "string" && toolpathsSha256 !== ""
+      ? { toolpaths_sha256: toolpathsSha256 }
+      : {}),
   };
 }
 
