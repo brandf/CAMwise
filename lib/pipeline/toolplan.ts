@@ -2370,9 +2370,10 @@ export function orderEntries<T extends { layer: string; operation: string; depen
  *   facing raster Ys mirror the generator's (facing-edgeYs:
  *   0 mismatches on 13 layers).
  * - Costs: the priced travel rises where the centroid proxy
- *   under-priced (kookabus +2.56 s: travel +137.69 mm and the
- *   approach count 14 -> 15 as the through-cut becomes
- *   positioned); the parity manifests gain fields (re-baseline).
+ *   under-priced (kookabus +2.7 s: travel +134.7 mm, measured
+ *   fresh on the rebased branch; the approach count stays 14 —
+ *   the D49 skip removes one and the positioned through-cut
+ *   adds one); the parity manifests gain fields (re-baseline).
  * - Weakens: entries without anchors fall back to the centroid
  *   (finish layers, facings appended by the fix-up, real
  *   vcarve layers) — no worse than before for them, but a
