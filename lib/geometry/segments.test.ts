@@ -194,6 +194,59 @@ describe("contourFactors (V4.24 facing contour-shrink)", () => {
     expect(f.arcs).toEqual([[2 * Math.PI, 50]]);
   });
 
+  test("lone partial arc reads sharp 0, not 2*tan(pi/2) (V4.14 follow-up (b))", () => {
+    // A single arc has no junction with itself: the wrap-around
+    // "next" seg is the arc itself, and the next-entry lookup
+    // picks the exit end (distance 0), so the turn compares the
+    // exit tangent with its own negation — a spurious ±π whose
+    // tan is 2*tan(pi/2) = 32662478706390740. A circle has no
+    // sharp corner; the factor is 0 and the arc entry carries
+    // the CCW sweep in radians. Reproduced first-hand on the
+    // base: every lone partial arc (90/180/270 deg) reads
+    // ±32662478706390740, as does the DXF facing-layer
+    // single-arc loop (eight_parts P01 r30, a0=0, a1=2π rad
+    // read as degrees — see the next test).
+    for (const [a0, a1, sweep] of [
+      [0, 90, Math.PI / 2],
+      [0, 180, Math.PI],
+      [0, 270, (3 * Math.PI) / 2],
+    ] as const) {
+      const f = contourFactors([arc(0, 0, 50, a0, a1)]);
+      expect(f.sharp).toBe(0);
+      expect(f.arcs).toEqual([[sweep, 50]]);
+      expect(f.round).toBe(0);
+      expect(f.roundJoins).toEqual([]);
+    }
+  });
+
+  test("DXF single-arc circle loop reads sharp 0 (V4.14 follow-up (b))", () => {
+    // The exact reported loop, first-hand: readDxfLoops on the
+    // eight_parts facing DXF returns one Seg arc a0=0, a1=2π
+    // (radians — a full circle in Seg terms); read as a ClassSeg
+    // (degrees) it is a 6.283° arc, below the 360° guard, and
+    // the base returns sharp +32662478706390740 with arcs
+    // [[-0.10966, 30]]. The factor is 0; the arc entry carries
+    // the 6.283° sweep in radians.
+    const f = contourFactors([arc(56.35, 56.35, 30, 0, 2 * Math.PI)]);
+    expect(f.sharp).toBe(0);
+    expect(f.arcs).toHaveLength(1);
+    expect(f.arcs[0]![0]).toBeCloseTo(0.1096622711232147, 12);
+    expect(f.arcs[0]![1]).toBe(30);
+    expect(f.round).toBe(0);
+    expect(f.roundJoins).toEqual([]);
+  });
+
+  test("lone line reads sharp 0 (V4.14 follow-up (b))", () => {
+    // Same degenerate self-junction: a single line's exit
+    // tangent is compared with its own negation — the base
+    // reads +32662478706390740. One segment has no junction.
+    const f = contourFactors([line(0, 0, 10, 0)]);
+    expect(f.sharp).toBe(0);
+    expect(f.arcs).toEqual([]);
+    expect(f.round).toBe(0);
+    expect(f.roundJoins).toEqual([]);
+  });
+
   test("L-shape reads sharp 8 (two reflex corners cancel two convex ones)", () => {
     // 40x40 with a 20x20 bite: 4 convex 90deg turns (+2 each)
     // and 2 reflex -90deg turns (-2 each) — the miter sum is 8.
