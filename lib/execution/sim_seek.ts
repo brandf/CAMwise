@@ -2654,6 +2654,19 @@ export async function parseSeekDataFromFile(filePath: string): Promise<SeekData>
   }
 }
 
+/** f32-storage-aware scalar comparison for log headers: the header
+ * stores pitch/top as f32, so a stored value differs from the f64
+ * sim value by the f32 rounding — 1.5e-9 at 0.1 mm pitch, over
+ * the old 1e-9 absolute bar, which rejected every 0.1 mm-pitch
+ * log as stale (the Kookabus stock-grid log: prep 0.1 vs stored
+ * f32(0.1)). A relative 1e-6 bar covers the f32 error (~6e-8
+ * relative) with 10x margin at any pitch the doubler produces,
+ * and still rejects a genuinely different pitch (the doubler
+ * steps by 2x, six orders above the bar). */
+function headerScalarClose(stored: number, sim: number): boolean {
+  return Math.abs(stored - sim) <= 1e-6 * Math.max(1, Math.abs(sim));
+}
+
 /** Load a delta log from its file for a prepared sim, or null when
  * it is absent, corrupt, or stale (same freshness rule as
  * loadSeekDataIfFresh — dims / pitch / move count / tier digest
@@ -2669,8 +2682,8 @@ export async function loadSeekDataFromFile(prep: PreparedSim, filePath: string):
   const g = prep.grid;
   if (
     data.nx !== g.nx || data.ny !== g.ny ||
-    Math.abs(data.pitchMm - g.pitchMm) > 1e-9 ||
-    Math.abs(data.topMm - g.topMm) > 1e-9 ||
+    !headerScalarClose(data.pitchMm, g.pitchMm) ||
+    !headerScalarClose(data.topMm, g.topMm) ||
     data.moves !== prep.flat.moves.length ||
     data.tierDigest !== tierDigestFor(prep)
   ) {
@@ -2694,8 +2707,8 @@ export function loadSeekDataIfFresh(prep: PreparedSim, bytes: Uint8Array | null)
   const g = prep.grid;
   if (
     data.nx !== g.nx || data.ny !== g.ny ||
-    Math.abs(data.pitchMm - g.pitchMm) > 1e-9 ||
-    Math.abs(data.topMm - g.topMm) > 1e-9 ||
+    !headerScalarClose(data.pitchMm, g.pitchMm) ||
+    !headerScalarClose(data.topMm, g.topMm) ||
     data.moves !== prep.flat.moves.length ||
     data.tierDigest !== tierDigestFor(prep)
   ) {

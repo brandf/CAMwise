@@ -21,11 +21,12 @@ import {
 import { createSimGrid, gridHeightAt, allocateChunk, CHUNK_COLUMNS } from "./sim_grid.ts";
 import type { SimGrid } from "./sim_grid.ts";
 import { SLICE_CUT_SECONDS, runPrepass } from "./sim_prepass.ts";
+import { createSliceManager, createCpuSliceEngine } from "./sim_slices.ts";
 import { loadJobGeometry } from "./geometry.ts";
 import {
   buildSeekData, buildSeekDataToFile, createSeekState, seekTo, seekToAsync, sliceForMove,
   moveAtTime, stockStats, gridsEqual, serializeSeekData, parseSeekData, parseSeekDataFromFile,
-  loadSeekDataFromFile,
+  loadSeekDataFromFile, stepSeekBuilder, finishSeekBuilder,
   checkpointIndex, loadSeekDataIfFresh, tierDigestFor, createSeekCache,
   materializeGrid, seekToFromCheckpoint, checkpointAtOrBefore,
   writeDeltaLogStreaming,
@@ -34,7 +35,7 @@ import {
   restoreSnapshotGrid, restoreEmptyGrid,
   SNAPSHOT_SLICE_INTERVAL, CHECKPOINT_CUT_SECONDS, DELTA_FORMAT_VERSION, DELTA_MAGIC, DELTA_FILE,
   SNAPSHOT_MAGIC, SNAPSHOT_HEADER_BYTES, SNAPSHOT_FORMAT_VERSION,
-  type SeekData, type CheckpointIndex,
+  type SeekData, type CheckpointIndex, type SeekBuilder,
 } from "./sim_seek.ts";
 
 // ---------------------------------------------------------------- synthetic job
@@ -780,6 +781,67 @@ describe("delta log + seek (v2)", () => {
       expect(parsed.slices.length).toBe(data.slices.length);
       expect(parsed.tierTable.length).toBe(data.tierTable.length);
       expect(parsed.tierDigest).toBe(data.tierDigest);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  test("a stock-grid (0.1 mm pitch) log loads fresh (f32 header tolerance)", async () => {
+    // Same 260×260 mm stock as the §9.4 coarse-stock test: prepareSim picks
+    // 0.1 mm, but the prepass stays at 0.05 mm. A log built at the stock
+    // grid (forced prepass — the Kookabus stock-grid log regeneration)
+    // must load fresh: the header stores pitch as f32, and f32(0.1)
+    // differs from f64 0.1 by 1.5e-9 — over the old 1e-9 absolute bar,
+    // which rejected every 0.1 mm-pitch log as stale. The pitch/top
+    // comparison must cover the f32 rounding.
+    const dir = mkdtempSync(join(tmpdir(), "cwsim-stock-fresh-"));
+    try {
+      const job = fakeJob(
+        [{ tool_id: "EM6.00", moves: serpentineMoves(5, 4) }],
+        [{ id: "EM6.00", kind: "endmill", dia_mm: 6 }],
+        { x: 260, y: 260, thickness: 10 },
+      );
+      const prep = prepareSim(job);
+      expect(prep.grid.pitchMm).toBe(0.1);
+      // Build at the stock grid: the seek builder with a forced prepass
+      // (createSeekBuilder has no injection point for it, so the builder
+      // is assembled here in its shape — the same mechanism the Kookabus
+      // stock-grid log regeneration uses).
+      const prepass = runPrepass(prep, { forcePitchMm: 0.1 });
+      expect(prepass.grid.pitchMm).toBe(0.1);
+      expect(prepass.grid.nx).toBe(prep.grid.nx);
+      expect(prepass.grid.ny).toBe(prep.grid.ny);
+      const b: SeekBuilder = {
+        prep, prepass,
+        manager: createSliceManager(prep, prepass, createCpuSliceEngine()),
+        slices: [],
+        checkpoints: [{ move: 0, time_s: 0, slice: -1 }],
+        snapshots: [],
+        snapshotSliceInterval: SNAPSHOT_SLICE_INTERVAL,
+        nextCheckpointAt: CHECKPOINT_CUT_SECONDS,
+        move: 0, loweredWrites: 0, entries: 0,
+        t0: performance.now(),
+        checkpointCutSeconds: CHECKPOINT_CUT_SECONDS,
+        signal: null,
+      };
+      while (!stepSeekBuilder(b)) { /* synchronous: the whole build runs in one call */ }
+      const { data } = finishSeekBuilder(b);
+      expect(data.pitchMm).toBe(0.1);
+      expect(data.nx).toBe(prep.grid.nx);
+      // The serialized header stores pitch as f32: f32(0.1) is
+      // 0.10000000149011612, 1.5e-9 off f64 0.1 — the old 1e-9 bar
+      // rejected this log as stale.
+      const bytes = serializeSeekData(data);
+      expect(loadSeekDataIfFresh(prep, bytes)).not.toBeNull();
+      // And via the file loader.
+      const filePath = join(dir, "delta.bin");
+      writeFileSync(filePath, bytes);
+      expect(await loadSeekDataFromFile(prep, filePath)).not.toBeNull();
+      // A genuinely stale log is still refused: the prepass-grid build
+      // (0.05 mm) must not load against the 0.1 mm stock grid.
+      const { data: stale } = buildSeekData(prep, { checkpointCutSeconds: 60 });
+      expect(stale.pitchMm).toBe(0.05);
+      expect(loadSeekDataIfFresh(prep, serializeSeekData(stale))).toBeNull();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
