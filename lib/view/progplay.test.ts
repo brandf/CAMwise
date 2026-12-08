@@ -22,8 +22,14 @@
 // Correctness anchor throughout: the driver grid at any playhead
 // is bit-identical (gridsEqual) to a fresh simulation of
 // [0, playhead) on the same prepass grid.
+// (two clocks, one playhead: tick(dt) advances the tool marker cheaply
+// and clamps the index at the frontier; the stock grid follows through
+// syncStock(), throttled in the view — a slice re-simulation is ~0.3 s
+// worst case, so seeking the grid on every animation frame would jank
+// playback. Scrub / jump seek the grid immediately.)
 import { describe, test, expect } from "bun:test";
 import { readFileSync } from "node:fs";
+import { createPlayback } from "../execution/moves.ts";
 import { prepareSim, simulateRangeIntervals, type PreparedSim } from "../execution/sim.ts";
 import { createSimGrid, cloneSimGrid, type SimGrid } from "../execution/sim_grid.ts";
 import { gridsEqual } from "../execution/sim_seek.ts";
@@ -42,7 +48,11 @@ function freshGridTo(d: ProgplayDriver, n: number): SimGrid {
 
 function containerDriver(): ProgplayDriver {
   const job = JSON.parse(readFileSync(CONTAINER_JOB, "utf8")) as Record<string, unknown>;
-  return createProgplayDriver(prepareSim(job));
+  const prep = prepareSim(job);
+  // The driver wraps the view's own playback instance (one playhead):
+  // the view passes its createPlayback(flat) in; the test builds the
+  // same shape here.
+  return createProgplayDriver(prep, createPlayback(prep.flat));
 }
 
 describe("progressive playback driver on the real container job", () => {
@@ -69,9 +79,11 @@ describe("progressive playback driver on the real container job", () => {
     expect(d.status().waitingAtFrontier).toBe(true);
     expect(d.status().complete).toBe(false);
     // Playing on at the frontier advances nothing until the next
-    // slice lands.
+    // slice lands (the grid follows through syncStock — the
+    // throttled stock-follow, not the per-frame tick).
     d.tick(1000);
     expect(d.status().playheadMove).toBe(107);
+    d.syncStock();
     expect(gridsEqual(d.session.grid, freshGridTo(d, 107))).toBe(true);
   }, 300_000);
 
@@ -88,6 +100,7 @@ describe("progressive playback driver on the real container job", () => {
     expect(st.waitingAtFrontier).toBe(false);
     d.tick(1000);
     expect(d.status().playheadMove).toBe(st.frontierMove);
+    d.syncStock();
     expect(gridsEqual(d.session.grid, freshGridTo(d, st.frontierMove))).toBe(true);
   }, 300_000);
 
@@ -108,6 +121,7 @@ describe("progressive playback driver on the real container job", () => {
     d.stepCompute();
     expect(d.status().frontierMove).toBeGreaterThan(107);
     expect(d.status().playheadMove).toBe(at);
+    d.syncStock();
     expect(gridsEqual(d.session.grid, freshGridTo(d, at))).toBe(true);
   }, 300_000);
 
@@ -119,6 +133,11 @@ describe("progressive playback driver on the real container job", () => {
     d.play();
     d.tick(1000);
     expect(d.status().playheadMove).toBe(frontier);
+    // Bring the grid to the playhead first (the tick moves the tool
+    // index; the grid follows through syncStock): the held seek
+    // below must leave the grid exactly at the frontier.
+    d.syncStock();
+    expect(gridsEqual(d.session.grid, freshGridTo(d, frontier))).toBe(true);
     const before = cloneSimGrid(d.session.grid);
     const rep = d.seek(frontier + 50);
     expect(rep.held).toBe(true);
@@ -159,6 +178,7 @@ describe("progressive playback driver on the real container job", () => {
     d.tick(1000);
     expect(d.status().playheadMove).toBe(293);
     expect(d.status().playing).toBe(false);
+    d.syncStock();
     expect(gridsEqual(d.session.grid, d.session.builder.manager.grid)).toBe(true);
   }, 300_000);
 
@@ -173,6 +193,7 @@ describe("progressive playback driver on the real container job", () => {
     d.play();
     expect(d.status().playheadMove).toBe(0);
     expect(d.status().playing).toBe(true);
+    d.syncStock();
     expect(gridsEqual(d.session.grid, freshGridTo(d, 0))).toBe(true);
   }, 300_000);
 

@@ -30,6 +30,12 @@
 // tool over the final stock. The GPU backend (lib/execution/sim_gpu.ts) is
 // used when WebGPU exists; otherwise the CPU backend runs and the
 // UI says so — the CPU fallback is labelled, never silent.
+// V4.22 follow-up: the CPU sim is progressive
+// (lib/execution/sim_playback.ts, driven by lib/view/progplay.ts)
+// — the stock appears once slice 0 lands and Play drives the
+// session from slice 0 while later slices compute, the playhead
+// held at the computed frontier. The GPU path keeps its full-build
+// seek flow (GPU progressive playback is a separate slice).
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import {
@@ -38,8 +44,10 @@ import {
   checkClamps, formatClampCheck,
   prepareSim, prepareSimGrid, dexelToMesh,
   buildSeekDataAsync, seekTo, createSeekState,
+  finishSeekBuilder, partialSeekData,
   isWebGpuAvailable, simulateGpu, gridToHeights,
 } from "../execution/index.ts";
+import { createProgplayDriver, type ProgplayDriver } from "./progplay.ts";
 import type { ClampCheckSummary } from "../execution/index.ts";
 import type { FlatToolpaths, LayerPlane, ClampBox, PlanTotal } from "../execution/index.ts";
 import type { DexelGrid, GeomBounds, PreparedSim } from "../execution/index.ts";
@@ -414,6 +422,16 @@ export function mount(container: HTMLElement, opts: MountOpts): ViewApi {
   let seekReady = false;
   let backend: "cpu" | "gpu" | null = null;
   let lastSeekMs = 0;
+  // Progressive playback (V4.22 follow-up): the driver wrapping the
+  // ProgressivePlayback session (CPU sim only). While it exists, the
+  // Play button drives the driver (not the bare tool playback), the
+  // scrubber seeks through it (held at the frontier), and the stock
+  // follows the playhead up to the computed frontier. Null on the GPU
+  // path (GPU progressive playback is a separate slice) and before
+  // any sim runs.
+  let progDriver: ProgplayDriver | null = null;
+  // Slices still computing for the progressive session.
+  let progRunning = false;
   // Throttled stock-mesh rebuilds (scrubbing seeks the grid
   // synchronously; the mesh follows at most every 120 ms, and the
   // playback loop seeks the stock at most every 250 ms — a chunk
@@ -454,6 +472,7 @@ export function mount(container: HTMLElement, opts: MountOpts): ViewApi {
       render();
     },
     sceneInfo() {
+      const progSt = progDriver ? progDriver.status() : null;
       return {
         webgl: hasWebGL,
         moves: flat.moves.length,
@@ -495,10 +514,27 @@ export function mount(container: HTMLElement, opts: MountOpts): ViewApi {
         // whether scrubbing can seek the stock, which backend ran
         // the headline sim, the last seek's wall time, and the
         // lowest height in the shown stock (stock top when uncut).
-        stockMove: seekReady && seekGrid ? seekState.move : -1,
+        // Progressive (V4.22 follow-up): while a session exists the
+        // stock move is the session grid's move — valid mid-sim,
+        // not only after seekReady.
+        stockMove: (progDriver || seekReady) && seekGrid ? seekState.move : -1,
         seekReady,
         backend,
         seekMs: Math.round(lastSeekMs),
+        // Progressive playback (V4.22 follow-up): the frontier the
+        // playhead cannot pass, while the sim is still computing
+        // (null on the GPU path and before any sim).
+        prog: progSt ? {
+          playing: progSt.playing,
+          playheadMove: progSt.playheadMove,
+          frontierMove: progSt.frontierMove,
+          frontierSlice: progSt.frontierSlice,
+          totalMoves: progSt.totalMoves,
+          totalSlices: progSt.totalSlices,
+          complete: progSt.complete,
+          running: progRunning,
+          waitingAtFrontier: progSt.waitingAtFrontier,
+        } : null,
         stockMinHeight: seekMirror
           ? (() => {
               let m = Infinity;
@@ -541,9 +577,17 @@ export function mount(container: HTMLElement, opts: MountOpts): ViewApi {
     const planBit = planTotal
       ? ` · plan total ${formatCutTime(planTotal.totalS)} incl. ${planTotal.changes} tool change${planTotal.changes === 1 ? "" : "s"}`
       : "";
+    // Progressive playback (V4.22 follow-up): while the sim is still
+    // computing, the timeline names the frontier the playhead cannot
+    // pass — a scrub past it snaps the playhead back here, and the
+    // note says why instead of leaving a silently wrong position.
+    const progSt = progDriver ? progDriver.status() : null;
+    const progBit = progSt && !progSt.complete
+      ? ` · frontier ${progSt.frontierMove}/${progSt.totalMoves}`
+      : "";
     timeline.textContent = done
-      ? `Done — ${flat.moves.length} moves · ${formatCutTime(flat.totalSeconds)} cutting time${planBit}`
-      : `Move ${idx + 1}/${flat.moves.length} · ${op ? humanOpLabel(op) : "?"} · ${formatCutTime(playback.elapsedS())} / ${formatCutTime(flat.totalSeconds)} cutting time${planBit}`;
+      ? `Done — ${flat.moves.length} moves · ${formatCutTime(flat.totalSeconds)} cutting time${planBit}${progBit}`
+      : `Move ${idx + 1}/${flat.moves.length} · ${op ? humanOpLabel(op) : "?"} · ${formatCutTime(playback.elapsedS())} / ${formatCutTime(flat.totalSeconds)} cutting time${planBit}${progBit}`;
     timeline.title = op ? `${op.layer} (${op.toolId})` : "";
     playBtn.textContent = st.playing ? "Pause" : "Play";
     if (document.activeElement !== scrub) scrub.value = String(idx);
@@ -1089,6 +1133,21 @@ export function mount(container: HTMLElement, opts: MountOpts): ViewApi {
    * immediately; the playback loop passes false and is throttled
    * to one seek per 250 ms. */
   function seekStockTo(move: number, force = false) {
+    if (progDriver) {
+      // Progressive: the grid follows the playhead through the
+      // driver (held at the frontier) — `move` is the playhead
+      // index the callers pass, and syncStock reads it from the
+      // shared playback, so the two cannot disagree. Throttled
+      // during playback like the full-log path below.
+      const now = performance.now();
+      if (!force && now - lastStockSeekAt < 250) return;
+      lastStockSeekAt = now;
+      void move;
+      const rep = progDriver.syncStock();
+      lastSeekMs = rep.seekMs;
+      scheduleStockMeshUpdate();
+      return;
+    }
     if (!seekReady || !seekData || !seekGrid || !seekPrep) return;
     const now = performance.now();
     if (!force && now - lastStockSeekAt < 250) return;
@@ -1116,39 +1175,69 @@ export function mount(container: HTMLElement, opts: MountOpts): ViewApi {
     simDetails.hidden = false;
   }
 
-  /** CPU backend: the seek data is built as part of the sim
-   * itself (one chunk per macrotask, so the page stays
-   * responsive), and the display grid is the seek grid — sought
-   * to the end first, so Simulate shows the final stock, and
-   * scrubbing seeks it from there. `gpuFailure` names the WebGPU
-   * error that led here (null on the plain no-WebGPU path); the
-   * status reports the fallback honestly instead of "Sim failed".
-   * A failure here is genuine — it propagates to runSim's
-   * catch. */
+  /** CPU backend, progressive (V4.22 follow-up): the session
+   * computes one slice per macrotask, so the page stays responsive
+   * AND the viewer plays from slice 0 while later slices compute
+   * — the stock mesh appears once slice 0 lands, the playhead
+   * cannot pass the frontier (the driver holds it), and a slice
+   * completing extends the frontier live. At completion the full
+   * seek data + stats come out of the finished builder (the
+   * session's partial view is the full view then), and Simulate
+   * shows the final stock when the user never moved the playhead
+   * (the standing behaviour); a playing or scrubbed playhead stays
+   * where it is. `gpuFailure` names the WebGPU error that led here
+   * (null on the plain no-WebGPU path); the status reports the
+   * fallback honestly instead of "Sim failed". A failure here is
+   * genuine — it propagates to runSim's catch. */
   async function runCpuSim(prep: PreparedSim, t0: number, gpuFailure: string | null): Promise<void> {
-    const { data, stats } = await buildSeekDataAsync(
-      prep,
-      {},
-      (done, total) => {
-        simStatus.textContent = `Simulating… ${done}/${total} moves`;
-      },
-    );
+    const driver = createProgplayDriver(prep, playback);
+    progDriver = driver;
+    progRunning = true;
+    // The view's seek machinery points at the session from the
+    // start: the grid is the session grid (initial stock at move 0),
+    // the state the session state, the data the honest partial view.
+    seekPrep = prep;
+    seekGrid = driver.session.grid;
+    seekState = driver.session.state;
+    seekData = partialSeekData(driver.session);
+    let meshShown = false;
+    for (;;) {
+      const done = driver.stepCompute();
+      const st = driver.status();
+      if (!done) {
+        simStatus.textContent =
+          `Simulating… slice ${st.frontierSlice}/${st.totalSlices} · frontier move ${st.frontierMove}/${st.totalMoves} — press Play to watch it cut`;
+      }
+      if (!meshShown && st.frontierSlice >= 1) {
+        // The stock mesh appears once slice 0 is computed: the
+        // session grid is the stock at the playhead and the mesh
+        // follows it from here (the play loop's throttled seeks).
+        const mirror = refreshSeekMirror();
+        if (mirror) {
+          showStockMesh(mirror, prep);
+          meshShown = true;
+          render();
+        }
+      }
+      if (done) break;
+      if (destroyed) return;
+      await new Promise((r) => setTimeout(r, 0));
+    }
     if (destroyed) return;
+    progRunning = false;
+    const { data, stats } = finishSeekBuilder(driver.session.builder);
     seekData = data;
     seekPrep = prep;
-    // The seek grid: an empty interval grid at the log's final
-    // tier table, sought to the end (the build simmed the
-    // pre-pass grid, not prep.grid — the view owns its seek grid).
-    seekGrid = prepareSimGrid(prep);
-    seekGrid.tiers.set(data.tierTable);
-    seekState = createSeekState();
-    seekTo(seekData, prep, seekGrid, seekState, prep.flat.moves.length);
-    const mirror = refreshSeekMirror();
-    if (!mirror) return;
-    const facts = showStockMesh(mirror, prep);
+    seekGrid = driver.session.grid;
+    seekState = driver.session.state;
     backend = "cpu";
     seekReady = true;
     const simMs = performance.now() - t0;
+    driver.seekToEndIfUnplayed();
+    const mirror = refreshSeekMirror();
+    const facts = mirror
+      ? showStockMesh(mirror, prep)
+      : { vertices: 0, triangles: 0, stride: 0 };
     simInfo = {
       pitchMm: prep.pitch.pitch_mm,
       coarse: prep.pitch.coarse,
@@ -1277,6 +1366,12 @@ export function mount(container: HTMLElement, opts: MountOpts): ViewApi {
     seekReady = false;
     backend = null;
     simInfo = null;
+    // Progressive: a re-run drops the old session (its grid/state
+    // belong to the old sim); runCpuSim builds a fresh one, wrapping
+    // the same tool playback — a play loop already running keeps
+    // going and the new driver clamps it at the new frontier.
+    progDriver = null;
+    progRunning = false;
     // Round 16 (m4) — a re-run clears the old sim's details, so a
     // failed re-run never shows stale facts.
     simDetails.hidden = true;
@@ -1469,7 +1564,15 @@ export function mount(container: HTMLElement, opts: MountOpts): ViewApi {
 
   // ---- wiring ------------------------------------------------------------
   playBtn.addEventListener("click", () => {
-    if (playback.state.playing) playback.pause();
+    // Progressive: the Play button drives the driver — play starts
+    // from slice 0 while later slices compute, pause halts it, and
+    // the playhead cannot pass the frontier (the driver's tick
+    // clamps it). Without a session the button is the bare tool
+    // playback, as before.
+    if (progDriver) {
+      if (progDriver.status().playing) progDriver.pause();
+      else progDriver.play();
+    } else if (playback.state.playing) playback.pause();
     else playback.play();
     updateTimeline();
     render();
@@ -1479,7 +1582,8 @@ export function mount(container: HTMLElement, opts: MountOpts): ViewApi {
         if (destroyed || !playback.state.playing) return;
         const dt = Math.min(0.25, Math.max(0, (t - lastTickAt) / 1000));
         lastTickAt = t;
-        playback.tick(dt);
+        if (progDriver) progDriver.tick(dt);
+        else playback.tick(dt);
         updateTimeline();
         // The stock follows playback (throttled — see seekStockTo).
         seekStockTo(playback.state.index, false);
@@ -1492,7 +1596,8 @@ export function mount(container: HTMLElement, opts: MountOpts): ViewApi {
     }
   });
   scrub.addEventListener("input", () => {
-    playback.seek(Number(scrub.value));
+    if (progDriver) progDriver.seek(Number(scrub.value));
+    else playback.seek(Number(scrub.value));
     updateTimeline();
     // Scrubbing seeks the stock immediately (force): the stock
     // follows the scrubber, not just the tool.
@@ -1508,7 +1613,8 @@ export function mount(container: HTMLElement, opts: MountOpts): ViewApi {
   opSelect.addEventListener("change", () => {
     const v = Number(opSelect.value);
     if (v >= 0) {
-      playback.jumpToOperation(v);
+      if (progDriver) progDriver.jumpToOperation(v);
+      else playback.jumpToOperation(v);
       updateTimeline();
       seekStockTo(playback.state.index, true);
       render();

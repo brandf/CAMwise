@@ -16,6 +16,8 @@ const INPUTS = [
   "lib/execution/sim.ts",
   "lib/model/tools.ts",
   "lib/execution/sim_seek.ts",
+  "lib/execution/sim_playback.ts",
+  "lib/view/progplay.ts",
   "lib/execution/sim_gpu.ts",
   "lib/execution/sim_gpu_v2.ts",
   "lib/execution/sim_grid.ts",

@@ -316,6 +316,25 @@
                     return;
                   }
                   btn.click();
+                  // V4.22 follow-up — progressive playback: the
+                  // re-run is the CPU path (the stubbed GPU falls
+                  // back), so its sim computes slice by slice
+                  // under a ProgressivePlayback session. Play is
+                  // pressed as soon as the driver appears and the
+                  // observations below are recorded while the sim
+                  // is still running: the playhead advancing
+                  // before completion, the frontier advancing
+                  // live, the stock cut before completion, and a
+                  // seek ahead of the frontier held there.
+                  var playClicked = false;
+                  var progFrontiers = {};
+                  var progSawPlaying = false;
+                  var progSawParked = false;
+                  var progSawStockCut = false;
+                  var progMinStockHeight = null;
+                  var progTimelineFrontier = false;
+                  var progHoldTried = false;
+                  var progHoldOk = false;
                   var fbWaited = 0;
                   var fbTimer = setInterval(function () {
                     fbWaited += 250;
@@ -330,8 +349,66 @@
                     // still read off the status line itself.
                     var detailsEl = mount.querySelector('[data-role="view3d-sim-details"]');
                     var details = detailsEl ? detailsEl.textContent : "";
+                    var prog = info.prog;
+                    if (prog && !playClicked) {
+                      // 32x so the playhead reaches the frontier
+                      // and parks there instead of crawling at 1x.
+                      var speedSel = mount.querySelector('[data-role="view3d-speed"]');
+                      if (speedSel) {
+                        speedSel.value = '32';
+                        speedSel.dispatchEvent(new Event('change', { bubbles: true }));
+                      }
+                      var playBtn = mount.querySelector('[data-role="view3d-play"]');
+                      if (playBtn) playBtn.click();
+                      playClicked = true;
+                    }
+                    if (prog && !prog.complete) {
+                      progFrontiers[prog.frontierMove] = true;
+                      if (prog.playing && prog.playheadMove > 0) progSawPlaying = true;
+                      if (prog.waitingAtFrontier) progSawParked = true;
+                      if (info.stockMove > 0 && info.stockMove <= prog.frontierMove) {
+                        progSawStockCut = true;
+                        if (info.stockMinHeight !== null &&
+                            (progMinStockHeight === null || info.stockMinHeight < progMinStockHeight)) {
+                          progMinStockHeight = info.stockMinHeight;
+                        }
+                      }
+                      var tl = mount.querySelector('[data-role="view3d-timeline"]');
+                      if (tl && tl.textContent.indexOf('frontier ') !== -1) progTimelineFrontier = true;
+                      if (!progHoldTried && prog.frontierMove > 0 && prog.frontierMove < 217) {
+                        progHoldTried = true;
+                        var scrub = mount.querySelector('[data-role="view3d-scrub"]');
+                        var frontierAtTry = prog.frontierMove;
+                        scrub.value = '217';
+                        scrub.dispatchEvent(new Event('input', { bubbles: true }));
+                        // Held: the scrubber snaps back to the
+                        // frontier and the playhead sits there —
+                        // never past it, never silently wrong.
+                        var heldProg = api.sceneInfo().prog;
+                        progHoldOk = scrub.value === String(frontierAtTry) &&
+                          !!heldProg && heldProg.playheadMove === frontierAtTry;
+                      }
+                    }
                     if ((info.sim && info.seekReady && info.backend === "cpu") || fbWaited >= 120000) {
                       clearInterval(fbTimer);
+                      check('progressive: play started before the sim completed (playhead advanced while incomplete)',
+                        playClicked && progSawPlaying,
+                        JSON.stringify({ playClicked: playClicked, sawPlaying: progSawPlaying }));
+                      check('progressive: the frontier advanced live as slices completed',
+                        Object.keys(progFrontiers).length >= 2,
+                        JSON.stringify({ frontiersSeen: Object.keys(progFrontiers) }));
+                      check('progressive: the playhead parked at the frontier waiting for the sim',
+                        progSawParked,
+                        'never saw waitingAtFrontier');
+                      check('progressive: the stock showed cut material before completion',
+                        progSawStockCut && progMinStockHeight !== null && progMinStockHeight < 10,
+                        JSON.stringify({ sawStockCut: progSawStockCut, minHeight: progMinStockHeight }));
+                      check('progressive: the timeline named the frontier live',
+                        progTimelineFrontier,
+                        'timeline never showed a frontier');
+                      check('progressive: a seek ahead of the frontier was held there',
+                        progHoldTried && progHoldOk,
+                        JSON.stringify({ holdTried: progHoldTried, holdOk: progHoldOk }));
                       check('GPU fallback: no-adapter WebGPU falls back to the CPU backend',
                         info.backend === "cpu" && !!info.sim && info.sim.backend === "cpu",
                         JSON.stringify({ backend: info.backend, sim: info.sim }));
