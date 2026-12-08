@@ -37,7 +37,7 @@ import { readFileSync } from "node:fs";
 import { prepareSim, simulateRangeIntervals, type PreparedSim } from "./sim.ts";
 import { createSimGrid, cloneSimGrid, gridToHeights, type SimGrid } from "./sim_grid.ts";
 import { compareGridsBanded } from "./sim_gpu.ts";
-import { runPrepass } from "./sim_prepass.ts";
+import { runPrepass, type PrepassResult } from "./sim_prepass.ts";
 import { acquireDawn } from "./dawn.ts";
 import { gridsEqual } from "./sim_seek.ts";
 import type { ToolpathsIn } from "./moves.ts";
@@ -92,7 +92,7 @@ function containerPrep(): PreparedSim {
 
 /** Create a GPU session on a fresh Dawn device. The caller owns
  * both — dispose the session first, then the device. */
-async function gpuSession(prep: PreparedSim, prepass?: Parameters<typeof createGpuProgressivePlayback>[2]["prepass"]) {
+async function gpuSession(prep: PreparedSim, prepass?: PrepassResult) {
   const dawn = await acquireDawn();
   const p = createGpuProgressivePlayback(prep, dawn.device, prepass ? { prepass } : {});
   return { dawn, p };
@@ -218,12 +218,27 @@ describe("GPU progressive playback on the real container job", () => {
       expect(fwdMid.held).toBe(false);
       expect(fwdMid.targetMove).toBe(mid1);
       expectBandedVsFreshCpu(p, mid1);
-      // Forward to the frontier: back on a slice boundary,
-      // bit-identical to the engine again.
+      // Forward to the frontier: the round trip (back to 50,
+      // forward through mid-slice 1) re-simulated the slices'
+      // prefixes on the CPU, so the grid now holds CPU values
+      // for those ranges — it IS a pure CPU sim of [0, frontier)
+      // (the reverts restored empty stock exactly), bit-identical
+      // to a fresh CPU sim. Against the GPU engine it is banded
+      // 0/0 (the f32/f64 ULP noise lives in the resimmed ranges).
+      // Bit-identity against the engine holds only for grids
+      // reached by whole-slice application, as the earlier legs
+      // pin — a resimmed range is CPU-valued by construction.
       const fwd = seekPlaybackGpu(p, frontier);
       expect(fwd.held).toBe(false);
       expect(fwd.targetMove).toBe(frontier);
-      expect(gridsEqual(p.grid, await boundaryGrid(p))).toBe(true);
+      expect(gridsEqual(p.grid, freshCpuGridTo(p, frontier))).toBe(true);
+      const bg = await boundaryGrid(p);
+      const banded = compareGridsBanded(
+        gridToHeights(p.grid), gridToHeights(bg), p.grid.nx, p.grid.ny, 0.1,
+      );
+      expect(banded.mismatched).toBe(0);
+      expect(banded.clusters).toBe(0);
+      expect(banded.maxCluster).toBe(0);
     } finally {
       disposeGpuPlayback(p);
       dawn.dispose();
