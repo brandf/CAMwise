@@ -365,6 +365,23 @@ export function makeVBitPlanTool(angleDeg: number, diaMm: number, st: ToolplanSe
   };
 }
 
+/** The flat-clearing endmill for a V-carve layer (V4.25 F1):
+ * the largest standard endmill no wider than the V-bit, so the
+ * strip it leaves is a V-bit strip raster away from the boundary
+ * (the strip is a bit radius wide at most, and the flat regimes
+ * overlap: the strip raster covers a flat up to 2R wide, the
+ * endmill needs one at least 2 r_em wide, and r_em <= R). Null when no
+ * standard endmill fits the bit (a bit narrower than the smallest
+ * standard size) — the generator then falls back to the V-bit
+ * raster. The layer builder carries the choice in
+ * est.flat_endmill_dia_mm; the planner builds the tool from it
+ * (makeEndmill) and the generator looks it up in the chosen plan
+ * by diameter. */
+export function vcarveFlatEndmillDiaMm(vbitDiaMm: number, st: ToolplanSettings): number | null {
+  const fitting = standardEndmillSizesMm(st).filter((d) => d <= vbitDiaMm + 1e-9);
+  return fitting.length ? fitting[fitting.length - 1]! : null;
+}
+
 /** The ball-nose finishing tool (V4.15) — same feed/plunge
  * rules as makeEndmill (diameter-scaled), but the stepover is
  * the FINISH raster stepover from the scallop target
@@ -3200,6 +3217,14 @@ export function fixFacingLayers(
  *   depth), the vertical rapids back up, and the horizontal
  *   rapids between lines. The first entry's horizontal rapid is
  *   inter-entry travel — priced at the plan level, not here.
+ *   (V4.25 F1: when the layer names a flat endmill
+ *   (flat_endmill_dia_mm), the raster is the endmill's — feed
+ *   and plunge at its rates, stepover-measured stats — and the
+ *   boundary term below stays the V-bit's. The strip raster
+ *   (flat_strip_feed_mm / flat_strip_plunges /
+ *   flat_strip_across_mm, the V-bit raster over the band the
+ *   endmill cannot reach) is priced at the V-bit's rates
+ *   alongside it.)
  * - The inter-section entry rapids (V4.16 F12, vcarve_entry_mm):
  *   the jumps between the sections buildVCarve emits in order,
  *   priced at the rapid rate. E3 never sees them (they are WITHIN
@@ -3272,13 +3297,41 @@ export function estVCarve(L: PlanInputLayer, tool: PlanTool, st: ToolplanSetting
     seconds += (bPlunges * drop) / plunge;
     seconds += (bPlunges * drop) / 50;
   }
+  // Flat strip raster (V4.25 F1, corrected design): the V-bit
+  // raster over the band the flat endmill cannot reach, priced at
+  // the V-bit's rates — feed at the flat depth, one plunge per
+  // entry from clearance, the up-rapids, the horizontal rapids
+  // between runs. Priced before the flat block's early return so
+  // both rasters are priced; layers without the strip fields
+  // price zero for it (the old behaviour — the V-bit raster
+  // covered the whole flat).
+  const stripFeed = e.flat_strip_feed_mm;
+  const stripPlunges = e.flat_strip_plunges ?? 0;
+  if (stripPlunges > 0 && stripFeed !== undefined) {
+    const angle = e.vbit_angle_deg!;
+    const hMax = (tool.dia_mm / 2) / Math.tan(((angle / 2) * Math.PI) / 180);
+    const drop = clearanceGapMm(L, st) + hMax;
+    const plunge = tool.plunge_mm_s > 0 ? tool.plunge_mm_s : 10;
+    seconds += stripFeed / feed;
+    seconds += (stripPlunges * drop) / plunge;
+    seconds += (stripPlunges * drop) / 50;
+    seconds += (e.flat_strip_across_mm ?? 0) / 50;
+  }
   if (flatPlunges > 0 && flatFeed !== undefined) {
     const angle = e.vbit_angle_deg!;
     const hMax = (tool.dia_mm / 2) / Math.tan(((angle / 2) * Math.PI) / 180);
     const drop = clearanceGapMm(L, st) + hMax;
     const plunge = tool.plunge_mm_s > 0 ? tool.plunge_mm_s : 10;
-    seconds += flatFeed / feed;
-    seconds += (flatPlunges * drop) / plunge;
+    // V4.25 F1: the flat raster runs on the flat endmill when the
+    // layer names one — price its feed at the endmill's feed and
+    // its plunges at the endmill's plunge; without the field the
+    // V-bit raster rates stand (an unmeasured / old layer).
+    const flatDia = e.flat_endmill_dia_mm;
+    const flatTool = typeof flatDia === "number" ? makeEndmill(flatDia, st) : null;
+    const flatFeedRate = flatTool !== null ? flatTool.feed_mm_s : feed;
+    const flatPlungeRate = flatTool !== null && flatTool.plunge_mm_s > 0 ? flatTool.plunge_mm_s : plunge;
+    seconds += flatFeed / flatFeedRate;
+    seconds += (flatPlunges * drop) / flatPlungeRate;
     seconds += (flatPlunges * drop) / 50;
     seconds += (e.flat_across_mm ?? 0) / 50;
     return seconds;
@@ -3704,11 +3757,23 @@ export function planTools(
         // the level-0 first approaches.
         const travel = pricedTravelSeconds(ordered);
         const cutting = ordered.reduce((s, e) => s + e.seconds, 0) + travel.travelPricedS;
+        // V4.25 F1: a vcarve layer's flat-clearing endmill rides
+        // inside the vcarve entry (it is not a plan layer), so the
+        // tool sequence for changes/tools splices it in right after
+        // its V-bit — the generator switches V-bit -> endmill
+        // mid-entry, then the next entry continues from the
+        // endmill. A candidate whose next tool IS the flat endmill
+        // pays no extra change for it (its profile reuses the bit).
+        const toolSeq: PlanTool[] = [];
+        for (const e of ordered) {
+          toolSeq.push(e.tool);
+          const dia = e.operation === "vcarve" ? e._L.est.flat_endmill_dia_mm : undefined;
+          if (typeof dia === "number") toolSeq.push(makeEndmill(dia, st));
+        }
         let changes = 0;
         let prev: string | null = null;
         const toolsInOrder: PlanTool[] = [];
-        for (const e of ordered) {
-          const tool = e.tool;
+        for (const tool of toolSeq) {
           if (!toolsInOrder.some((t) => t.id === tool.id)) toolsInOrder.push(tool);
           if (prev !== null && tool.id !== prev) changes += 1;
           prev = tool.id;

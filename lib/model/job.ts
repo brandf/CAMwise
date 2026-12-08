@@ -444,6 +444,18 @@ export interface LayerEstimate {
    * precedent: hole_dia_mm -> drill tool), never a default. */
   vbit_angle_deg?: number;
   vbit_dia_mm?: number;
+  /** V-carve flat-clearing endmill (V4.25 F1): the diameter in mm
+   * of the flat endmill that clears the flat region — the largest
+   * standard endmill no wider than the V-bit, so the strip it
+   * leaves is a V-bit strip raster away from the boundary. The
+   * layer builder carries it (the fixture builder now; the
+   * classifier's future F2 rule later). The generator looks the
+   * tool up in the chosen plan by this diameter and clears the
+   * flat's interior with it (its centre inset by its radius from
+   * the flat boundary, on its own stepover); without it the V-bit
+   * raster stands. The estimator prices flat_feed_mm at this
+   * tool's feed. */
+  flat_endmill_dia_mm?: number;
   /** V-carve flat raster, summed over the layer's loops (V4.16 F7):
    * the geometry buildVCarve's flat raster actually covers, as
    * measured by vcarveFlatStats (lib/geometry/offset.ts) from the
@@ -465,6 +477,21 @@ export interface LayerEstimate {
    * without them price zero for the pass (the old behaviour). */
   flat_boundary_feed_mm?: number;
   flat_boundary_plunges?: number;
+  /** V-carve flat STRIP raster, summed over the layer's loops
+   * (V4.25 F1, corrected design): the V-bit raster buildVCarve
+   * emits over the band the flat endmill cannot reach (clearance
+   * R..R+r_em) on the ridge step, as measured by vcarveFlatStats
+   * (lib/geometry/offset.ts) with maxInsetMm — the layer builder
+   * carries them (the fixture builder now; the classifier's future
+   * F2 rule later). feed = Σ strip-run lengths (incl. the
+   * at-depth connects); plunges = entries from clearance; across
+   * = Σ horizontal rapids between strip runs at clearance. The
+   * estimator prices them in estVCarve at the V-bit's rates;
+   * layers without them price zero for the strip (the old
+   * behaviour — the V-bit raster covered the whole flat). */
+  flat_strip_feed_mm?: number;
+  flat_strip_plunges?: number;
+  flat_strip_across_mm?: number;
   /** V-carve centerline runs, summed over the layer's loops (V4.16
    * F6): the geometry buildVCarve's centerline passes actually cut,
    * as measured by vcarveCenterlineStats (lib/execution/toolpaths.ts)

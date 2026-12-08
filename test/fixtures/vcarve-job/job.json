@@ -25,17 +25,21 @@
         "perimeter_mm": 235.389,
         "vbit_angle_deg": 90,
         "vbit_dia_mm": 12,
-        "flat_feed_mm": 4478.425,
-        "flat_plunges": 171,
-        "flat_across_mm": 56.567,
-        "flat_boundary_feed_mm": 0,
-        "flat_boundary_plunges": 0,
+        "flat_endmill_dia_mm": 9.525,
+        "flat_feed_mm": 18.125,
+        "flat_plunges": 1,
+        "flat_across_mm": 0,
+        "flat_strip_feed_mm": 4478.425,
+        "flat_strip_plunges": 171,
+        "flat_strip_across_mm": 56.567,
+        "flat_boundary_feed_mm": 114.597,
+        "flat_boundary_plunges": 1,
         "centerline_feed_mm": 95.431,
         "centerline_runs": 7,
         "centerline_first_depth_mm": 19.848,
         "centerline_last_depth_mm": 10.16,
         "centerline_across_mm": 173.434,
-        "vcarve_entry_mm": 122.543,
+        "vcarve_entry_mm": 113.233,
         "entry_mm": [
           88.641,
           60
@@ -93,7 +97,7 @@
         "id": "A",
         "variant": "single",
         "change_seconds": 120,
-        "cutting_seconds": 447.3,
+        "cutting_seconds": 455.7,
         "dependency_warnings": [],
         "finish_pockets": 0,
         "layers": [
@@ -102,76 +106,7 @@
             "operation": "vcarve",
             "kind": "v-bit",
             "tool_id": "VB90-12.00",
-            "seconds": 391.6,
-            "allowance_mm": 0,
-            "overcut_mm_per_side": 0,
-            "tabs": null,
-            "note": "V-bit 90° dia 12.00 mm"
-          },
-          {
-            "layer": "P01_P01__PROFILE_THRU",
-            "operation": "profile",
-            "kind": "endmill",
-            "tool_id": "EM6.35",
-            "seconds": 54.7,
-            "allowance_mm": 0,
-            "overcut_mm_per_side": 0,
-            "tabs": {
-              "count": 4,
-              "length_mm": 5,
-              "thickness_mm": 3
-            },
-            "note": "largest endmill that fits"
-          }
-        ],
-        "tool_changes": 1,
-        "tools": [
-          {
-            "id": "VB90-12.00",
-            "kind": "v-bit",
-            "dia_mm": 12,
-            "angle_deg": 90,
-            "name": "V-Bit 90° 12.00 mm",
-            "feed_mm_s": 30,
-            "plunge_mm_s": 10,
-            "spindle_rpm": 20000,
-            "stepdown_mm": 3,
-            "stepover_mm": 4.8,
-            "tool_number": 1
-          },
-          {
-            "id": "EM6.35",
-            "kind": "endmill",
-            "dia_mm": 6.35,
-            "name": "End Mill 1/4in",
-            "feed_mm_s": 30,
-            "plunge_mm_s": 10,
-            "spindle_rpm": 20000,
-            "stepdown_mm": 3,
-            "stepover_mm": 2.54,
-            "tool_number": 2
-          }
-        ],
-        "travel_mm": 56.9,
-        "travel_priced_seconds": 0.9,
-        "first_entry_approach_seconds": 0.2,
-        "tool_change_seconds": 120,
-        "overcuts": []
-      },
-      {
-        "id": "B",
-        "variant": "single",
-        "change_seconds": 120,
-        "cutting_seconds": 448.8,
-        "dependency_warnings": [],
-        "finish_pockets": 0,
-        "layers": [
-          {
-            "layer": "P01_P01__VCARVE_D6",
-            "operation": "vcarve",
-            "kind": "v-bit",
-            "tool_id": "VB90-12.00",
-            "seconds": 391.6,
+            "seconds": 398.5,
             "allowance_mm": 0,
             "overcut_mm_per_side": 0,
             "tabs": null,
@@ -225,13 +160,14 @@
         "travel_priced_seconds": 0.9,
         "first_entry_approach_seconds": 0.2,
         "tool_change_seconds": 120,
+        "skipped": [],
         "overcuts": []
       },
       {
-        "id": "C",
+        "id": "B",
         "variant": "single",
-        "change_seconds": 120,
-        "cutting_seconds": 450.3,
+        "change_seconds": 240,
+        "cutting_seconds": 454.1,
         "dependency_warnings": [],
         "finish_pockets": 0,
         "layers": [
@@ -240,7 +176,89 @@
             "operation": "vcarve",
             "kind": "v-bit",
             "tool_id": "VB90-12.00",
-            "seconds": 391.6,
+            "seconds": 398.5,
+            "allowance_mm": 0,
+            "overcut_mm_per_side": 0,
+            "tabs": null,
+            "note": "V-bit 90° dia 12.00 mm"
+          },
+          {
+            "layer": "P01_P01__PROFILE_THRU",
+            "operation": "profile",
+            "kind": "endmill",
+            "tool_id": "EM6.35",
+            "seconds": 54.7,
+            "allowance_mm": 0,
+            "overcut_mm_per_side": 0,
+            "tabs": {
+              "count": 4,
+              "length_mm": 5,
+              "thickness_mm": 3
+            },
+            "note": "largest endmill that fits"
+          }
+        ],
+        "tool_changes": 2,
+        "tools": [
+          {
+            "id": "VB90-12.00",
+            "kind": "v-bit",
+            "dia_mm": 12,
+            "angle_deg": 90,
+            "name": "V-Bit 90° 12.00 mm",
+            "feed_mm_s": 30,
+            "plunge_mm_s": 10,
+            "spindle_rpm": 20000,
+            "stepdown_mm": 3,
+            "stepover_mm": 4.8,
+            "tool_number": 1
+          },
+          {
+            "id": "EM9.53",
+            "kind": "endmill",
+            "dia_mm": 9.525,
+            "name": "End Mill 3/8in",
+            "feed_mm_s": 30,
+            "plunge_mm_s": 10,
+            "spindle_rpm": 20000,
+            "stepdown_mm": 3,
+            "stepover_mm": 3.81,
+            "tool_number": 2
+          },
+          {
+            "id": "EM6.35",
+            "kind": "endmill",
+            "dia_mm": 6.35,
+            "name": "End Mill 1/4in",
+            "feed_mm_s": 30,
+            "plunge_mm_s": 10,
+            "spindle_rpm": 20000,
+            "stepdown_mm": 3,
+            "stepover_mm": 2.54,
+            "tool_number": 3
+          }
+        ],
+        "travel_mm": 56.9,
+        "travel_priced_seconds": 0.9,
+        "first_entry_approach_seconds": 0.2,
+        "tool_change_seconds": 120,
+        "skipped": [],
+        "overcuts": []
+      },
+      {
+        "id": "C",
+        "variant": "single",
+        "change_seconds": 240,
+        "cutting_seconds": 457.2,
+        "dependency_warnings": [],
+        "finish_pockets": 0,
+        "layers": [
+          {
+            "layer": "P01_P01__VCARVE_D6",
+            "operation": "vcarve",
+            "kind": "v-bit",
+            "tool_id": "VB90-12.00",
+            "seconds": 398.5,
             "allowance_mm": 0,
             "overcut_mm_per_side": 0,
             "tabs": null,
@@ -262,7 +280,7 @@
             "note": "largest endmill that fits"
           }
         ],
-        "tool_changes": 1,
+        "tool_changes": 2,
         "tools": [
           {
             "id": "VB90-12.00",
@@ -278,6 +296,18 @@
             "tool_number": 1
           },
           {
+            "id": "EM9.53",
+            "kind": "endmill",
+            "dia_mm": 9.525,
+            "name": "End Mill 3/8in",
+            "feed_mm_s": 30,
+            "plunge_mm_s": 10,
+            "spindle_rpm": 20000,
+            "stepdown_mm": 3,
+            "stepover_mm": 3.81,
+            "tool_number": 2
+          },
+          {
             "id": "EM12.70",
             "kind": "endmill",
             "dia_mm": 12.7,
@@ -287,13 +317,14 @@
             "spindle_rpm": 20000,
             "stepdown_mm": 3,
             "stepover_mm": 5.08,
-            "tool_number": 2
+            "tool_number": 3
           }
         ],
         "travel_mm": 56.9,
         "travel_priced_seconds": 0.9,
         "first_entry_approach_seconds": 0.2,
         "tool_change_seconds": 120,
+        "skipped": [],
         "overcuts": []
       }
     ]

@@ -20,8 +20,8 @@ import {
   parseDxf, entitiesToSegs, parseLwpl, repairArcsInLayer, assemble, loopPoints,
 } from "../lib/geometry/index.ts";
 import { vcarveFlatStats } from "../lib/geometry/offset.ts";
-import { vcarveCenterlineStats, vcarveEntryMm } from "../lib/execution/toolpaths.ts";
-import { planTools, toolplanSettings, type FacingFixupLayer } from "../lib/pipeline/toolplan.ts";
+import { vcarveCenterlineStats, vcarveEntryMm, vcarveFlatRidgeStepMm } from "../lib/execution/toolpaths.ts";
+import { planTools, toolplanSettings, makeEndmill, vcarveFlatEndmillDiaMm, type FacingFixupLayer } from "../lib/pipeline/toolplan.ts";
 import type { ToolplanConfig } from "../lib/model/index.ts";
 
 const OUT_DIR = join(import.meta.dir, "..", "test", "fixtures", "vcarve-job");
@@ -142,11 +142,20 @@ const rectStats = loopStats([
 const vcarveArea = taperStats.area + rectStats.area;
 const vcarvePerim = taperStats.perimeter + rectStats.perimeter;
 
-// Flat-raster stats for the vcarve est (V4.16 F7): measured from the
-// assembled loops through the loader's own path (the same loops the
-// generator consumes), so the estimator prices the raster the
-// generator actually runs — not the whole outline area. The taper's
-// wide end has a flat (171 lines); the narrow rect has none.
+// Flat-clearing stats for the vcarve est (V4.16 F7, F1 V4.25): measured
+// from the assembled loops through the loader's own path (the same loops
+// the generator consumes), so the estimator prices the clearing the
+// generator actually runs — not the whole outline area. F1: the flat is
+// cleared by the flat endmill (largest standard endmill no wider than
+// the 12 mm V-bit: EM9.53) for the interior — stats measured on its
+// stepover (3.81 mm) at the endmill inset (6 + 4.7625 mm) — plus a
+// V-bit STRIP raster over the band the endmill cannot reach
+// (clearance 6..10.7625, ridge step 0.1 mm), and the boundary is the
+// offset's lobes — the taper's wide-end lens counts now (its offset
+// collapses but its lobe survives); the narrow rect has no flat region.
+const flatDia = vcarveFlatEndmillDiaMm(12, SETTINGS);
+if (flatDia === null) throw new Error("no standard endmill fits the 12 mm V-bit");
+const flatTool = makeEndmill(flatDia, SETTINGS);
 const vcarveFlat = (() => {
   const parsed = parseDxf(dxfText);
   const byLayer = entitiesToSegs(parsed);
@@ -154,20 +163,33 @@ const vcarveFlat = (() => {
   repairArcsInLayer(segs);
   const loops = assemble(segs);
   if (loops.length !== 2) throw new Error(`flat stats: expected 2 vcarve loops, got ${loops.length}`);
-  const step = 2 * 0.05 * Math.tan(((90 / 2) * Math.PI) / 180); // ridge step, 90 deg bit
+  const step = flatTool.stepover_mm;
+  const inset = 12 / 2 + flatTool.dia_mm / 2;
+  const ridgeStep = vcarveFlatRidgeStepMm(90);
   let feed = 0, plunges = 0, across = 0, bFeed = 0, bPlunges = 0;
+  let stripFeed = 0, stripPlunges = 0, stripAcross = 0;
   for (const loop of loops) {
-    const s = vcarveFlatStats(loop, 12 / 2, step);
+    const s = vcarveFlatStats(loop, 12 / 2, step, { rasterInsetMm: inset, boundaryLobes: true });
     feed += s.feedMm; plunges += s.plunges; across += s.acrossMm;
     bFeed += s.boundaryFeedMm; bPlunges += s.boundaryPlunges;
+    const strip = vcarveFlatStats(loop, 12 / 2, ridgeStep, { rasterInsetMm: 12 / 2, maxInsetMm: inset, boundaryLobes: true });
+    stripFeed += strip.feedMm; stripPlunges += strip.plunges; stripAcross += strip.acrossMm;
   }
   return {
+    flat_endmill_dia_mm: flatDia,
     flat_feed_mm: Math.round(feed * 1000) / 1000,
     flat_plunges: plunges,
     flat_across_mm: Math.round(across * 1000) / 1000,
-    // Flat-boundary pass (V4.16 F10): 0 here — the taper's offset
-    // collapses at the narrow end and the narrow rect has no flat
-    // region, so buildVCarve emits no boundary pass on this fixture.
+    // Flat strip raster (V4.25 F1, corrected design): the V-bit
+    // raster over the band the endmill cannot reach, priced at the
+    // V-bit's rates. The taper's flat is mostly band; the narrow
+    // rect contributes nothing (no flat region).
+    flat_strip_feed_mm: Math.round(stripFeed * 1000) / 1000,
+    flat_strip_plunges: stripPlunges,
+    flat_strip_across_mm: Math.round(stripAcross * 1000) / 1000,
+    // Flat-boundary pass (V4.16 F10, lobes V4.25 F1): the taper's
+    // wide-end lens counts now; the narrow rect has no flat region,
+    // so it contributes no boundary pass.
     flat_boundary_feed_mm: Math.round(bFeed * 1000) / 1000,
     flat_boundary_plunges: bPlunges,
   };
@@ -201,13 +223,15 @@ const vcarveCenterline = (() => {
 
 // Inter-section entry rapids for the vcarve est (V4.16 F12):
 // the jumps between the sections buildVCarve emits in order —
-// per loop centerline then raster, loops in assemble order
-// (taper first, then rect, the generator's order) — chained from
-// the sections' first/last points. The taper's centerline ->
-// raster (59.706 mm) plus raster -> rect centerline (62.836 mm)
-// = 122.542 mm; the rect has no raster, so the chain ends at its
-// centerline. The entry's very first op (taper centerline op 0)
-// is excluded (E3's domain).
+// per loop centerline, strip raster, endmill raster (F1: the
+// boundary pass sits between the centerline and the strip in
+// emission order, so the centerline -> strip jump carries one
+// triangle slack — the pre-existing F12 approximation, the
+// boundary's detour unpriced), loops in assemble order (taper
+// first, then rect, the generator's order) — chained from the
+// sections' first/last points. The rect has no raster, so the
+// chain ends at its centerline. The entry's very first op (taper
+// centerline op 0) is excluded (E3's domain).
 const vcarveEntry = (() => {
   const parsed = parseDxf(dxfText);
   const byLayer = entitiesToSegs(parsed);
@@ -215,11 +239,14 @@ const vcarveEntry = (() => {
   repairArcsInLayer(segs);
   const loops = assemble(segs);
   if (loops.length !== 2) throw new Error(`entry stats: expected 2 vcarve loops, got ${loops.length}`);
-  const step = 2 * 0.05 * Math.tan(((90 / 2) * Math.PI) / 180); // ridge step, 90 deg bit
+  const step = flatTool.stepover_mm;
+  const inset = 12 / 2 + flatTool.dia_mm / 2;
+  const ridgeStep = vcarveFlatRidgeStepMm(90);
   const sections = [];
   for (const loop of loops) {
     sections.push(vcarveCenterlineStats(loop, 12 / 2, 90));
-    sections.push(vcarveFlatStats(loop, 12 / 2, step));
+    sections.push(vcarveFlatStats(loop, 12 / 2, ridgeStep, { rasterInsetMm: 12 / 2, maxInsetMm: inset, boundaryLobes: true }));
+    sections.push(vcarveFlatStats(loop, 12 / 2, step, { rasterInsetMm: inset, boundaryLobes: true }));
   }
   // Exact entry/exit points (V4.24 E3 entry/exit redesign): the
   // first section's first point (taper centerline start (88.64,

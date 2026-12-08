@@ -91,7 +91,7 @@ function segLength(s: Seg): number {
  * This mirrors vcarveFlatRaster + the raster traversal in
  * lib/execution/toolpaths.ts buildVCarve in sampling, keep predicate,
  * y-grid, endpoint snap, zigzag order, flatConnectSafe, AND the
- * edgeYs inset lines (ey ± toolR for horizontal edges — V4.16 F11):
+ * edgeYs inset lines (ey ± inset for horizontal edges — V4.16 F11):
  * an inset line is added whenever no kept grid line sits within
  * 0.05 mm of it, which with the ridge step 0.1·tan(angle/2) fires
  * only for bit angles above ~90° (at 60°/90° the grid is finer than
@@ -101,8 +101,8 @@ function segLength(s: Seg): number {
  *   the at-depth connects between runs that stay in the flat).
  * - plunges: number of entries from clearance (one per raster line
  *   in practice — every line re-enters, because the snapped
- *   endpoints sit at clearance ~toolR - 0.01, below the connect
- *   threshold toolR - 0.005 — plus one per intra-line re-entry).
+ *   endpoints sit at clearance ~inset - 0.01, below the connect
+ *   threshold inset - 0.005 — plus one per intra-line re-entry).
  * - acrossMm: total horizontal rapid length between consecutive
  *   raster runs at clearance, EXCLUDING the first run's entry.
  *   The rapid into the first run starts at the previous section's
@@ -121,8 +121,13 @@ function segLength(s: Seg): number {
  *   generator makes, so the gate matches by construction): the tip
  *   traces the offset loop once at the flat depth, so the feed is
  *   the offset loop's perimeter and the pass costs one plunge of
- *   gap + hMax. The generator additionally requires a wide region
- *   (hasWide, from its centerline chains). The two gates agree on
+ *   gap + hMax. Under V4.25 F1 the boundary is the offset's LOBES
+ *   (offsetLoopAll(loop, -toolR) — the identical call the generator
+ *   makes on the flat-endmill path, so the gate matches by
+ *   construction): the whole-loop offset collapses on a taper, but
+ *   the flat region's boundary survives as a lobe, and the tip
+ *   traces each lobe once at the flat depth — feed is the summed
+ *   lobe perimeters, plunges one per lobe. The two gates agree on
  *   every loop form the chain machinery handles (rects, tapers,
  *   staircases, stadiums, chorded circles); they diverge only
  *   where the chains find nothing at all — a single full-circle
@@ -134,12 +139,32 @@ function segLength(s: Seg): number {
  *   neither is gated here.
  *   The entry's horizontal rapid is inter-entry travel (E3) and is
  *   excluded, like the raster's first entry.
+ * - rasterInsetMm (V4.25 F1): the raster's keep threshold. On the
+ *   V-bit path it IS toolR (the tip must stay in the flat region);
+ *   on the flat-endmill path it is toolR + flatR (the endmill's
+ *   centre stays its own radius inside the flat boundary, so its
+ *   disc reaches exactly the flat boundary and never the slope).
+ *   The boundary offset stays toolR either way.
+ * - maxInsetMm (V4.25 F1): when set, the keep is the BAND
+ *   {rasterInsetMm <= clearance <= maxInsetMm} — the V-bit STRIP
+ *   raster, the band the flat endmill cannot reach. The strip call
+ *   passes rasterInsetMm = toolR (the tip must stay in the flat
+ *   region) and maxInsetMm = toolR + flatR (the endmill's centre
+ *   region), on the ridge step.
+ * - boundaryLobes (V4.25 F1): when set, the boundary is the
+ *   offset's LOBES (offsetLoopAll) — the call the generator makes
+ *   on the flat-endmill path; unset, it is the whole-loop offset
+ *   (the V-bit path). The fixture script sets it on every F1 call
+ *   (strip and endmill), so the mirror holds on both paths.
  * The mirror is kept honest by the fixture test, which pins these
  * numbers against the toolpaths the generator actually emits for
  * the same loop. */
 export function vcarveFlatStats(
   loop: Loop, toolR: number, step: number,
+  opts?: { rasterInsetMm?: number; maxInsetMm?: number; boundaryLobes?: boolean },
 ): { feedMm: number; plunges: number; acrossMm: number; lines: number; firstPt?: { x: number; y: number }; lastPt?: { x: number; y: number }; boundaryFeedMm: number; boundaryPlunges: number } {
+  const inset = opts?.rasterInsetMm ?? toolR;
+  const maxInset = opts?.maxInsetMm;
   const pts = loopPoints(loop);
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
   for (const p of pts) {
@@ -149,7 +174,10 @@ export function vcarveFlatStats(
   const keep = (x: number, y: number): boolean => {
     const p = { x, y };
     if (!pointInLoop(p, pts)) return false;
-    return distToLoopExact(p, loop) >= toolR - 0.01;
+    const c = distToLoopExact(p, loop);
+    if (c < inset - 0.01) return false;
+    if (maxInset !== undefined && c > maxInset) return false;
+    return true;
   };
   const sample = 0.5;
   const snapLeft = (x: number, y: number): number => {
@@ -197,8 +225,8 @@ export function vcarveFlatStats(
     const runs = runsAt(y);
     if (runs.length) lines.push({ y, runs });
   }
-  const yBot = y0 + toolR;
-  const yTop = y1 - toolR;
+  const yBot = y0 + inset;
+  const yTop = y1 - inset;
   if (lines.length === 0 || lines[0]!.y > yBot + 0.05) {
     const runs = runsAt(yBot);
     if (runs.length) lines.unshift({ y: yBot, runs });
@@ -224,7 +252,7 @@ export function vcarveFlatStats(
   }
   const hasLineNear = (y: number): boolean => lines.some((l) => Math.abs(l.y - y) <= 0.05);
   for (const ey of edgeYs) {
-    for (const y of [ey + toolR, ey - toolR]) {
+    for (const y of [ey + inset, ey - inset]) {
       if (y < y0 - 1e-9 || y > y1 + 1e-9) continue;
       if (hasLineNear(y)) continue;
       const runs = runsAt(y);
@@ -242,7 +270,7 @@ export function vcarveFlatStats(
     for (let i = 0; i <= m; i++) {
       const p = { x: from.x + (to.x - from.x) * (i / m), y: from.y + (to.y - from.y) * (i / m) };
       if (!pointInLoop(p, pts)) return false;
-      if (distToLoopExact(p, loop) < toolR - 0.005) return false;
+      if (distToLoopExact(p, loop) < inset - 0.005) return false;
     }
     return true;
   };
@@ -275,15 +303,20 @@ export function vcarveFlatStats(
     }
     dir = -dir;
   }
-  // Flat-boundary pass (V4.16 F10): the generator emits it when the
-  // whole-loop offset survives — the identical offsetLoop call it
-  // makes (toolpaths.ts:2174), so the gate matches by construction.
-  // contourMoves traces the offset loop once at the flat depth, so
-  // the feed is the offset loop's perimeter; the pass costs one
-  // plunge (gap + hMax, priced by estVCarve from boundaryPlunges).
-  const flatBoundary = offsetLoop(loop, -toolR);
-  const boundaryFeedMm = flatBoundary ? flatBoundary.reduce((a, s) => a + segLength(s), 0) : 0;
-  const boundaryPlunges = flatBoundary ? 1 : 0;
+  // Flat-boundary pass (V4.16 F10, lobes V4.25 F1): the generator
+  // emits it when the flat region's boundary survives — the
+  // whole-loop offset on the V-bit path, the offset's lobes on
+  // the flat-endmill path (the identical calls it makes, so the
+  // gate matches by construction — the caller sets boundaryLobes
+  // exactly when it is measuring the F1 path). The tip traces each
+  // lobe once at the flat depth, so the feed is the summed lobe
+  // perimeters and the pass costs one plunge (gap + hMax) per lobe,
+  // priced by estVCarve from boundaryPlunges.
+  const flatLobes: Seg[][] = opts?.boundaryLobes
+    ? offsetLoopAll(loop, -toolR)
+    : (() => { const b = offsetLoop(loop, -toolR); return b ? [b] : []; })();
+  const boundaryFeedMm = flatLobes.reduce((a, lobe) => a + lobe.reduce((s, seg) => s + segLength(seg), 0), 0);
+  const boundaryPlunges = flatLobes.length;
   return { feedMm, plunges, acrossMm, lines: lines.length, firstPt, lastPt, boundaryFeedMm, boundaryPlunges };
 }
 

@@ -766,13 +766,22 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
         // only the flat's depth — the per-column floor is the groove
         // surface, so the probes below compare against the groove
         // floor at each probe point, not the flat.
-        const tool = tools.get(entries[0].tool_id);
-        if (!tool || tool.kind !== "v-bit" || typeof tool.angleDeg !== "number") {
+        // The V-bit is the first entry whose tool resolves to one
+        // (V4.25 F1: the flat-clearing entry carries an endmill, so
+        // entries[0] is the V-bit only when the loop has a
+        // centerline pass first — a pure-wide loop with a collapsed
+        // offset puts the endmill raster first).
+        const vbitEntry = entries.find((e) => {
+          const t = tools.get(e.tool_id);
+          return !!t && t.kind === "v-bit" && typeof t.angleDeg === "number";
+        });
+        const tool = vbitEntry ? tools.get(vbitEntry.tool_id) : undefined;
+        if (!vbitEntry || !tool || tool.kind !== "v-bit" || typeof tool.angleDeg !== "number") {
           fail("tool_unknown", `layer ${jl.layer} uses a tool with no V-bit profile`);
         } else {
           const angleDeg = tool.angleDeg;
           const diaMm = tool.diameterMm;
-          const zTop = entries[0].z_top_mm;
+          const zTop = vbitEntry.z_top_mm;
           jl.loops.forEach((loop, li) => {
             if (!loop.closed || skipped.has(li)) return;
             fillVCarve(grid, F, loop, loopPtsFineList[li]!, angleDeg, diaMm, zTop);
