@@ -24,7 +24,7 @@ import { SLICE_CUT_SECONDS, runPrepass } from "./sim_prepass.ts";
 import { createSliceManager, createCpuSliceEngine } from "./sim_slices.ts";
 import { loadJobGeometry } from "./geometry.ts";
 import {
-  buildSeekData, buildSeekDataToFile, createSeekState, seekTo, seekToAsync, sliceForMove,
+  buildSeekData, buildSeekDataToFile, createSeekBuilder, createSeekState, seekTo, seekToAsync, sliceForMove,
   moveAtTime, stockStats, gridsEqual, serializeSeekData, parseSeekData, parseSeekDataFromFile,
   loadSeekDataFromFile, stepSeekBuilder, finishSeekBuilder,
   checkpointIndex, loadSeekDataIfFresh, tierDigestFor, createSeekCache,
@@ -1353,4 +1353,53 @@ describe("snapshot load-all parse speed (v424snapparse)", () => {
       rmSync(tmp, { recursive: true, force: true });
     }
   }, 300000);
+});
+
+describe("lying header (v424seekhdr)", () => {
+  // The real container job (docs-v4/bench/runs/jobs/container):
+  // 293 moves, 243.0 s cut, 8 slices, slice 0 ends at move 107
+  // (same job the progressive-playback tests use).
+  const CONTAINER_JOB = "docs-v4/bench/runs/jobs/container/job.json";
+
+  /** A mid-build finishSeekBuilder view: the header claims the
+   * total, the slices cover only the computed prefix. One slice
+   * stepped, so the frontier is the end of slice 0. */
+  function lyingView(): { prep: PreparedSim; data: SeekData; frontier: number } {
+    const job = JSON.parse(readFileSync(CONTAINER_JOB, "utf8"));
+    const prep = prepareSim(job);
+    const b = createSeekBuilder(prep);
+    expect(stepSeekBuilder(b)).toBe(false);
+    const { data } = finishSeekBuilder(b);
+    return { prep, data, frontier: b.move };
+  }
+
+  test("seekTo past the computed prefix reports the frontier, not the header's claim", () => {
+    const { prep, data, frontier } = lyingView();
+    // The lie, pinned: the header claims the total while the
+    // slices cover only the computed prefix.
+    expect(data.moves).toBe(293);
+    expect(frontier).toBe(107);
+    expect(data.slices[data.slices.length - 1]!.endMove).toBe(frontier);
+    const grid = seekGridFor(prep, data);
+    const state = createSeekState();
+    const rep = seekTo(data, prep, grid, state, 200);
+    // The report must match what was actually computed: the grid
+    // holds the frontier state, so the report says the frontier.
+    expect(rep.targetMove).toBe(frontier);
+    expect(state.move).toBe(frontier);
+    expect(gridsEqual(grid, freshTo(prep, frontier))).toBe(true);
+  }, 120000);
+
+  test("seekToAsync past the computed prefix reports the frontier, not the header's claim", async () => {
+    const { prep, data, frontier } = lyingView();
+    expect(data.moves).toBe(293);
+    expect(frontier).toBe(107);
+    expect(data.slices[data.slices.length - 1]!.endMove).toBe(frontier);
+    const grid = seekGridFor(prep, data);
+    const state = createSeekState();
+    const rep = await seekToAsync(data, prep, grid, state, 200);
+    expect(rep.targetMove).toBe(frontier);
+    expect(state.move).toBe(frontier);
+    expect(gridsEqual(grid, freshTo(prep, frontier))).toBe(true);
+  }, 120000);
 });
