@@ -2877,15 +2877,14 @@ export function profileCapMm(
  * for the layer. A tool narrower than the channel that
  * fails fits is NOT rescued (clearance is a hard rule —
  * only a too-wide tool overcuts). Returns [tool, overcut]
- * or [null, null]. The tool-size cap applies, and a layer
- * the cap alone rules out is recorded in capBlocked (the
- * no-plan error names it). The profile cap (B24 kookabus
- * fix — the packed layout's per-part profile-tool limit)
- * applies after it, and a layer it alone rules out is
- * recorded in profileCapBlocked, so the no-plan error names
- * the right cap. Facing never reaches here (its width is
- * the part outline — an overcut there would cut outside
- * the part); callers pass facing layers through the hard
+ * or [null, null]. The tool-size cap applies, and the profile cap
+ * (B24 kookabus fix — the packed layout's per-part profile-tool
+ * limit) applies after it. Neither records anything here: which
+ * layers a cap blocks is recomputed at the no-plan error over the
+ * FULL standard set (B11), so a layer is named only when no tool
+ * fits it under the cap in any combination. Facing never reaches
+ * here (its width is the part outline — an overcut there would cut
+ * outside the part); callers pass facing layers through the hard
  * fit rule instead. */
 export function pickPocketTool(
   emSet: Set<number>,
@@ -2893,10 +2892,7 @@ export function pickPocketTool(
   minWidthMm: number,
   cap: number | null,
   st: ToolplanSettings,
-  capBlocked?: string[] | null,
-  layerName?: string | null,
   profileCap?: number | null,
-  profileCapBlocked?: string[] | null,
 ): [PlanTool | null, number | null] {
   const mw = minWidthMm;
   const limit = overcutLimitMmPerSide(mw, st);
@@ -2904,14 +2900,10 @@ export function pickPocketTool(
     (d) => fits(d, mw) || (d > mw && overcutMmPerSide(d, mw) <= limit + 1e-9),
   );
   if (cap !== null) {
-    const capped = cands.filter((d) => d <= cap + 1e-9);
-    if (capped.length === 0 && cands.length > 0 && capBlocked && layerName) capBlocked.push(layerName);
-    cands = capped;
+    cands = cands.filter((d) => d <= cap + 1e-9);
   }
   if (profileCap !== null && profileCap !== undefined) {
-    const capped = cands.filter((d) => d <= profileCap + 1e-9);
-    if (capped.length === 0 && cands.length > 0 && profileCapBlocked && layerName) profileCapBlocked.push(layerName);
-    cands = capped;
+    cands = cands.filter((d) => d <= profileCap + 1e-9);
   }
   if (cands.length === 0) return [null, null];
   const d = cands[0]!;
@@ -3342,8 +3334,6 @@ export function planTools(
   const maxCorner = st.max_corner_radius_mm ?? null;
   const wantFinish = st.finish_corners ?? true;
   const candidates: Plan[] = [];
-  const capBlocked: string[] = []; // layers the tool-size cap alone ruled out
-  const profileCapBlocked: string[] = []; // layers the packed profile cap alone ruled out
   for (const emSet of emSets) {
     for (const drillSet of drillModes) {
       const assigned: AssignedEntry[] = [];
@@ -3377,9 +3367,7 @@ export function planTools(
             let fitting = [...emSet].sort((a, b) => b - a).filter((d) => d <= 0.8 * dia);
             const cap = toolCapMm(L, partMinDim, st);
             if (cap !== null) {
-              const capped = fitting.filter((d) => d <= cap + 1e-9);
-              if (capped.length === 0 && fitting.length > 0) capBlocked.push(L.layer);
-              fitting = capped;
+              fitting = fitting.filter((d) => d <= cap + 1e-9);
             }
             if (fitting.length === 0) {
               ok = false;
@@ -3406,7 +3394,7 @@ export function planTools(
           // silent.
           const mw = e.min_width_mm ?? 0;
           const cap = toolCapMm(L, partMinDim, st);
-          const [tool, overcut] = pickPocketTool(emSet, emTools, mw, cap, st, capBlocked, L.layer);
+          const [tool, overcut] = pickPocketTool(emSet, emTools, mw, cap, st);
           if (tool === null || overcut === null) {
             ok = false;
             break;
@@ -3486,9 +3474,7 @@ export function planTools(
           let fitting = [...emSet].sort((a, b) => b - a).filter((d) => fits(d, mw));
           const cap = toolCapMm(L, partMinDim, st);
           if (cap !== null) {
-            const capped = fitting.filter((d) => d <= cap + 1e-9);
-            if (capped.length === 0 && fitting.length > 0) capBlocked.push(L.layer);
-            fitting = capped;
+            fitting = fitting.filter((d) => d <= cap + 1e-9);
           }
           if (fitting.length === 0) {
             ok = false;
@@ -3505,14 +3491,10 @@ export function planTools(
             // layout was spaced for the pre-plan's profile tools).
             let fitting = [...emSet].sort((a, b) => b - a);
             if (cap !== null) {
-              const capped = fitting.filter((d) => d <= cap + 1e-9);
-              if (capped.length === 0 && fitting.length > 0) capBlocked.push(L.layer);
-              fitting = capped;
+              fitting = fitting.filter((d) => d <= cap + 1e-9);
             }
             if (pcap !== null) {
-              const capped = fitting.filter((d) => d <= pcap + 1e-9);
-              if (capped.length === 0 && fitting.length > 0) profileCapBlocked.push(L.layer);
-              fitting = capped;
+              fitting = fitting.filter((d) => d <= pcap + 1e-9);
             }
             if (fitting.length === 0) {
               ok = false;
@@ -3532,7 +3514,7 @@ export function planTools(
             // -- and the estimator prices that offset contour
             // (estProfile's overcut argument), not the centreline.
             const mw = e.min_width_mm ?? 0;
-            const [plainTool, overcut] = pickPocketTool(emSet, emTools, mw, cap, st, capBlocked, L.layer, pcap, profileCapBlocked);
+            const [plainTool, overcut] = pickPocketTool(emSet, emTools, mw, cap, st, pcap);
             if (plainTool === null || overcut === null) {
               ok = false;
               break;
@@ -3692,6 +3674,48 @@ export function planTools(
   }
   if (candidates.length === 0) {
     const bad: string[] = [];
+    // B11: which layers a cap blocks is recomputed HERE over the
+    // FULL standard set — never accumulated across combinations.
+    // A layer is cap-blocked only when NO standard tool fits it
+    // under the cap in any combination (any single tool appears in
+    // some singleton set, so "some combination" is "some standard
+    // tool"). The old accumulation named a layer whenever one
+    // combination's set held only tools above the cap, even though
+    // another set fit it — e.g. POCKET_D6.00 (EM6.35 fits it by
+    // _fits and by the 6.35 cap) listed as cap-blocked. Drill,
+    // vcarve and finish layers never appear here: a drill layer
+    // always has its drill tool, and vcarve/finish carry their own
+    // bit — the caps do not apply to them. A layer no tool fits
+    // even uncapped is not cap-blocked either; the per-layer
+    // no-fit lines below name it.
+    const capBlocked: string[] = [];
+    const profileCapBlocked: string[] = [];
+    for (const L of layers) {
+      const op = L.operation;
+      if (op === "drill" || op === "vcarve" || op === "finish") continue;
+      if (skippedByLayer.has(L.layer)) continue;
+      const mw = L.est.min_width_mm ?? 0;
+      const fitsFeature = (d: number): boolean => {
+        if (op === "profile" && isOuterProfile(L)) return true;
+        if (op === "facing") return fits(d, mw);
+        return fits(d, mw) || (d > mw && overcutMmPerSide(d, mw) <= overcutLimitMmPerSide(mw, st) + 1e-9);
+      };
+      if (!emSizes.some(fitsFeature)) continue;
+      const cap = toolCapMm(L, partMinDim, st);
+      if (cap !== null && !emSizes.some((d) => fitsFeature(d) && d <= cap + 1e-9)) {
+        capBlocked.push(L.layer);
+        continue; // the tool cap already rules it out; the profile cap is moot
+      }
+      if (op === "profile") {
+        const pcap = profileCapMm(L, profileCaps);
+        if (
+          pcap !== null &&
+          !emSizes.some((d) => fitsFeature(d) && (cap === null || d <= cap + 1e-9) && d <= pcap + 1e-9)
+        ) {
+          profileCapBlocked.push(L.layer);
+        }
+      }
+    }
     if (capBlocked.length > 0) {
       const ratio = st.max_endmill_ratio;
       bad.push(
