@@ -359,4 +359,34 @@ describe("corpus-b2: ColletWrench profile from the silhouette union (V4.25)", ()
     expect(report).toContain("silhouette (union of all planar Z faces)");
     expect(report).not.toContain("profile taken from Z ");
   }, 20_000);
+
+  test("the 1.34 mm2 wall-connected slab is pinned as a known residual (B2 residual)", async () => {
+    // V4.25 B2 residual (V4_BACKLOG.md line 1397): the fused
+    // silhouette union has 2 faces — the main 1988.265 mm2 face
+    // plus a 1.344 mm2 slab at (0, -9.209), solid z 0..~4.9,
+    // bounded by slanted vertical walls + a cylinder + a torus
+    // fillet, so no planar-Z outer wire covers its XY and the
+    // emitted PROFILE_THRU (2070.829 mm2) misses it — a profile
+    // cut leaves the ~5 mm tall rib standing. The slab is
+    // inherent to the planar-Z-union method (the fuse does what
+    // corpus-b2 specified); capturing it needs a section-based
+    // full-silhouette union, filed as a follow-up, not built
+    // here. What this slice pins is the exact value: the flag
+    // must carry the leftover area exactly (1.344), not rounded
+    // to the integer ("1"), so a future silhouette change trips
+    // this pin instead of silently moving the residual.
+    // Measured first-hand on the base tree, see the battery log
+    // §0 (hidden_files/battery_v424corpus-b2residual_2026-12-08.log).
+    const { manifest, report } = await classifyFixture(
+      "colletwrench",
+      "ColletWrench",
+      join(REPO, "test/external/ColletWrench.step"),
+    );
+    const prof = manifest.layers.find((l) => l.layer === "PROFILE_THRU");
+    expect(prof).toBeDefined();
+    expect(prof!.est.area_mm2).toBeCloseTo(2070.829, 0);
+    expect(report).toContain("SILHOUETTE UNION HAS 2 DISJOINT REGIONS");
+    expect(report).toContain("other areas 1.344 mm2");
+    expect(report).toContain("profile takes the largest");
+  }, 20_000);
 });
