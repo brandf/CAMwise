@@ -503,6 +503,7 @@ export async function runPlan(args: PlanArgs): Promise<PlanOutcome> {
       });
       const check = checkJobFromCounts(args.step, pathKind, parts);
       check.job_dir = outdirGiven;
+      if (job.excluded_parts !== undefined) check.excluded_parts = job.excluded_parts;
       return { kind: "check", check };
     }
     job = plan(ctx, job, { plan: args.plan, material });
@@ -639,7 +640,9 @@ export async function runCheck(args: PlanArgs): Promise<CheckJob> {
         flag_text: flagText,
       };
     });
-    return checkJobFromCounts(args.step, pathKind, parts);
+    const check = checkJobFromCounts(args.step, pathKind, parts);
+    if (job.excluded_parts !== undefined) check.excluded_parts = job.excluded_parts;
+    return check;
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

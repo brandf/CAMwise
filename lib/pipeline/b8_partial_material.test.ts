@@ -34,7 +34,8 @@
 //
 // Run: bun test lib/pipeline/b8_partial_material.test.ts
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
-import { rmSync, mkdirSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, rmSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { createKernel, type Kernel } from "../kernel/index.ts";
 import { jobDirFromPath } from "../model/job-store.ts";
@@ -42,7 +43,16 @@ import type { ResolvedConfig } from "../model/config.ts";
 import type { Job } from "../model/job.ts";
 import { CamwiseError } from "../model/index.ts";
 import { classifyStep } from "./classify.ts";
-import { classify, layout, orient, plan, type PipelineOptions, type StageContext } from "./stages.ts";
+import { compareSortKey, solidSortKey } from "./multipart.ts";
+import {
+  classify,
+  layout,
+  matchPartsByStock,
+  orient,
+  plan,
+  type PipelineOptions,
+  type StageContext,
+} from "./stages.ts";
 
 const REPO = new URL("../../", import.meta.url).pathname;
 const TMP = "/tmp/b8-partial-material-test";
@@ -102,7 +112,7 @@ beforeAll(async () => {
   kernel = await createKernel();
   rmSync(TMP, { recursive: true, force: true });
   mkdirSync(TMP, { recursive: true });
-});
+}, 60000);
 
 afterAll(() => {
   kernel[Symbol.dispose]();
@@ -180,4 +190,35 @@ describe("corpus-b8: partial material fit", () => {
       "part does not fit material 30.0 x 30.0 x 5.0 mm: height 12.00 mm > material thickness 5.00 mm",
     );
   });
+
+  test("Bartop match: all 18 solids match their classified parts", async () => {
+    // Pre-existing blocker found by the B8 proof: matchPartsByStock
+    // compared the kernel bbox against the 3 dp-rounded stock with
+    // a 1e-6 tolerance, so Bartop (true bboxes not 3 dp-clean; max
+    // gap 5.0e-4) failed orient() with internal_error before the
+    // search ran — on the base tree, with or without --material.
+    // The corpus STEP is read read-only (sha256-pinned).
+    const step = "/home/hatch/workspace/camwise-corpus/jobs/b2six-bartop/inputs/input.step";
+    expect(existsSync(step)).toBe(true);
+    const sha = createHash("sha256").update(readFileSync(step)).digest("hex");
+    expect(sha).toBe("717f2d989f4b80ee7e94071b8f2c9a78d24d0dc50b6448436d6c25acc89b6a8c");
+    const dir = jobDirFromPath(join(TMP, "bartop-match"));
+    const res = await classifyStep(kernel, step, BASE_CONFIG, dir, { mode: "manifest" });
+    expect(res.job.parts.length).toBe(18);
+    const data = readFileSync(step);
+    const bytes = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer;
+    const shape = kernel.importStep(bytes);
+    const solids = kernel.getSubShapes(shape, "solid");
+    const sorted = [...solids].sort((a, b) =>
+      compareSortKey(solidSortKey(kernel, a), solidSortKey(kernel, b)),
+    );
+    const matched = matchPartsByStock(kernel, sorted, res.job.parts, step);
+    expect(matched.length).toBe(18);
+    expect(new Set(matched.map((p) => p.name)).size).toBe(18);
+    // The match is by bbox value — spot-check the twin panels
+    // (identical dims, different scene positions) match distinctly.
+    expect(matched.map((p) => p.name).sort()).toEqual(
+      Array.from({ length: 18 }, (_, i) => `P${String(i + 1).padStart(2, "0")}_P${String(i + 1).padStart(2, "0")}`),
+    );
+  }, 120000);
 });

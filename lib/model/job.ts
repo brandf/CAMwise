@@ -108,6 +108,17 @@ export interface PartStock {
   z_min: number;
 }
 
+/** A part excluded from a job for not fitting the given
+ * material (B8, V4.25): `part` is the name the part would
+ * have had in the job (its P<nn>_<label> prefix), `reason`
+ * is the fit failure that excluded it (the orientation
+ * search's "no orientation fits" message, or the
+ * prepare-phase height / footprint message). */
+export interface ExcludedPart {
+  part: string;
+  reason: string;
+}
+
 /** One part in a job (classifier output). */
 export interface PartInfo {
   name: string;
@@ -1159,6 +1170,18 @@ export interface Job {
   cut_direction?: CutDirection;
   material: MaterialSpec | null;
   parts: PartInfo[];
+  /** Parts that did not fit the given material (B8, V4.25):
+   * per-part fit failures (no orientation fits the material,
+   * or the searched footprint exceeds the usable area) exclude
+   * the part instead of failing the whole run; the job is the
+   * fitting parts, and this names the rest with the reason
+   * each does not fit. ABSENT when nothing was excluded (the
+   * V4.17 conditional-emission pattern), so a job without
+   * exclusions is byte-identical to before. The single-part
+   * path never sets it (one part that does not fit is still a
+   * hard fit_error); all parts excluded is still a hard
+   * fit_error, never an empty job. */
+  excluded_parts?: ExcludedPart[];
   layers: JobLayer[];
   layout: LayoutPlacement[];
   /** Null until layout() (V4.6) records the spacing it used. */

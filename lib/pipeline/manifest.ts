@@ -409,6 +409,7 @@ export async function convertJobToManifest(
       partsOut: job.parts,
       toolPlan: { plans: toolPlan.plans, error: toolPlan.error },
       combinedFlags,
+      excludedParts: job.excluded_parts ?? [],
     }),
   );
 

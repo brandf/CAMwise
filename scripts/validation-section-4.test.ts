@@ -45,9 +45,10 @@
 //     same packing error now (B24: every candidate profiles
 //     with EM6.35, so no --plan rescues the narrow sheet);
 //     the bra20 small-tools config fails the same
-//     way; eight_parts 500x300x19 FAILS (the fit check uses the
-//     unoriented height 30.00 mm — v1 checked after
-//     orientation); suggested material is 160x90x10 for the
+//     way; eight_parts 500x300x19 PLANS all 8 (B8: the fit
+//     check is orientation-aware — the 12x20x30 part lays
+//     flat at 12 — not the as-is height 30.00 mm); suggested
+//     material is 160x90x10 for the
 //     real container and 600x110x15 for eight parts.
 //   * Kookabus P02: 5 layers (was 7), flags 83 check / 123 full
 //     (was 82 / 122) — two pocket layers are now suppressed
@@ -573,14 +574,16 @@ describe("VALIDATION.md §4 regressions", () => {
   );
 
   test(
-    "20. eight_parts --material 500x300x19: exit 1 — the fit check uses the unoriented height 30.00 mm",
+    "20. eight_parts --material 500x300x19: exit 0 — the 12x20x30 part lays flat at 12 (B8: orientation-aware fit, not the as-is height)",
     () => {
       const dir = join(WORK, "eight_bra16");
       const r = runBun(["plan", "test/eight_parts.step", "-o", dir, "--auto", "--material", "500x300x19"]);
-      expect(r.code).toBe(1);
-      expect(r.err + r.out).toContain("fit_error");
-      expect(r.err + r.out).toContain("height 30.00 mm > material thickness 19.00 mm");
-      expect(existsSync(dir)).toBe(false);
+      expect(r.code).toBe(0);
+      const j = job(dir);
+      expect(j.parts.length).toBe(8);
+      expect(j.excluded_parts).toBeUndefined();
+      expect(j.layers.length).toBe(30);
+      expect(j.material).toEqual({ thickness: 19, x: 500, y: 300 });
     },
     SLOW,
   );

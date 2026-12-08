@@ -42,6 +42,7 @@ import {
   yieldToEventLoop,
   writeJob,
   type ClampsFile,
+  type ExcludedPart,
   type Job,
   type JobDir,
   type JobLayer,
@@ -146,9 +147,12 @@ export interface PipelineOptions {
  * by classifyStep; this function is the stage entry point.)
  * The mode comes from opts (check writes nothing); the other
  * selectors (min-tool, only, material) already live in
- * ctx.config, resolved by the CLI. */
+ * ctx.config, resolved by the CLI. The material fit check is
+ * deferred (B8): this is a pre-pass — orient() decides fit per
+ * part in the searched orientation, and the as-is check would
+ * kill parts the search lays flat (Bartop P01/P02). */
 export async function classify(ctx: StageContext, stepPath: string, opts: PipelineOptions = {}): Promise<Job> {
-  return (await classifyStep(ctx.kernel, stepPath, ctx.config, ctx.dir, { mode: opts.mode, signal: ctx.signal })).job;
+  return (await classifyStep(ctx.kernel, stepPath, ctx.config, ctx.dir, { mode: opts.mode, signal: ctx.signal, deferMaterialFit: true })).job;
 }
 
 /** sha256 of a file's bytes (classify.ts has its own copy;
@@ -193,8 +197,19 @@ function checkPartFits(
  * for it, by the as-is stock bbox — which must be unique
  * among the job's parts (it is, on all five fixtures).
  * The match is by bbox value, not by position: classify()
- * orders parts by import order, the search by bbox-min. */
-function matchPartsByStock(
+ * orders parts by import order, the search by bbox-min.
+ * The tolerance is 1e-3, not 1e-6: the stock is rounded to
+ * 3 dp, so a part whose true bbox is not 3 dp-clean sits up
+ * to 5e-4 from its rounded stock on a coordinate (Bartop,
+ * measured first-hand: max 5.0e-4 over all 18 solids — the
+ * failing solid's kernel ymin -427.68711234 vs stock
+ * -427.687) — a 1e-6 tolerance refuses the match and
+ * orient() fails with internal_error before the search runs
+ * (B8: the Bartop plan never reached orient() on the base
+ * tree for exactly this). The five fixtures' bboxes are
+ * exact, so nothing moves there. Exported for the B8
+ * regression test. */
+export function matchPartsByStock(
   kernel: Kernel,
   solids: ShapeHandle[],
   parts: PartInfo[],
@@ -207,12 +222,12 @@ function matchPartsByStock(
       if (used.has(i)) continue;
       const st = parts[i]!.stock;
       if (
-        Math.abs(st.x_min - bb.xmin) <= 1e-6 &&
-        Math.abs(st.y_min - bb.ymin) <= 1e-6 &&
-        Math.abs(st.z_min - bb.zmin) <= 1e-6 &&
-        Math.abs(st.x_max - bb.xmax) <= 1e-6 &&
-        Math.abs(st.y_max - bb.ymax) <= 1e-6 &&
-        Math.abs(st.z_max - bb.zmax) <= 1e-6
+        Math.abs(st.x_min - bb.xmin) <= 1e-3 &&
+        Math.abs(st.y_min - bb.ymin) <= 1e-3 &&
+        Math.abs(st.z_min - bb.zmin) <= 1e-3 &&
+        Math.abs(st.x_max - bb.xmax) <= 1e-3 &&
+        Math.abs(st.y_max - bb.ymax) <= 1e-3 &&
+        Math.abs(st.z_max - bb.zmax) <= 1e-3
       ) {
         used.add(i);
         return parts[i]!;
@@ -468,10 +483,12 @@ export async function orient(ctx: StageContext, job: Job, opts: PipelineOptions 
   };
 
   // Orientation search up front (BRA-17), before any layout:
-  // a material prune failure fails the whole run before any
+  // a material prune failure excludes the part (B8) instead
+  // of failing the whole run — the search runs before any
   // part is classified, and the footprint sort below uses the
-  // CHOSEN orientation's footprint. Explicit parts.json
-  // entries skip the search for that part.
+  // CHOSEN orientation's footprint (an excluded part has no
+  // chosen orientation, so its as-is footprint sorts it).
+  // Explicit parts.json entries skip the search for that part.
   const items = sortedSolids.map((solid, idx) => ({
     solid,
     part: matched[idx]!,
@@ -479,6 +496,9 @@ export async function orient(ctx: StageContext, job: Job, opts: PipelineOptions 
     prefix: "",
     label: "",
     entry: {} as PartEntry,
+    /** B8: the search's "no orientation fits" reason, or
+     * null when the part was not excluded at search time. */
+    excludedReason: null as string | null,
   }));
   if (autoMode) {
     for (let idx = 0; idx < items.length; idx++) {
@@ -492,7 +512,13 @@ export async function orient(ctx: StageContext, job: Job, opts: PipelineOptions 
       if (explicit) continue;
       const res = await searchOrientations(ctx.kernel, items[idx]!.solid, { config, material, oracle, signal: ctx.signal });
       if (res.error !== null) {
-        throw new CamwiseError("fit_error", `[part ${idx + 1}] orientation search: ${res.error}`, 1);
+        // B8: no orientation fits this material — exclude
+        // the part (named, with the reason) and keep the
+        // rest; the prepare loop below records it under its
+        // final prefix. (Pre-B8 this threw fit_error here
+        // and killed the whole assembly.)
+        items[idx]!.excludedReason = res.error;
+        continue;
       }
       items[idx]!.search = res;
     }
@@ -533,17 +559,26 @@ export async function orient(ctx: StageContext, job: Job, opts: PipelineOptions 
   // Prepare phase (BRA-16): apply the orientation search
   // result + the part's own transform, then measure the
   // footprint and height, check the fit, bottom-align, and
-  // re-classify. NOTHING is written before the fit check for
-  // that part, so a fit-or-error failure fails the run
-  // before that part's output exists.
+  // re-classify. A per-part fit failure excludes the part
+  // (B8) instead of failing the run — the part's output is
+  // dropped (below) before the job is written, so a failed
+  // part leaves no trace in the finished job.
   const partsDir = join(ctx.dir.root, "parts");
   mkdirSync(partsDir, { recursive: true });
   const newParts: PartInfo[] = [];
   const newLayers: JobLayer[] = [];
   const newFlags: string[] = [];
+  const excludedParts: ExcludedPart[] = [];
   for (let i = 0; i < items.length; i++) {
     const it = items[i]!;
     const entry = it.entry;
+    // B8: excluded at search time — record under the final
+    // prefix and skip (its stale artifacts are removed after
+    // the loop, with the other exclusions).
+    if (it.excludedReason !== null) {
+      excludedParts.push({ part: it.prefix, reason: it.excludedReason });
+      continue;
+    }
     const flipX = entry.flip_x ?? false;
     const flipY = entry.flip_y ?? false;
     const rotZ = entry.rotate_z_deg ?? 0;
@@ -555,26 +590,38 @@ export async function orient(ctx: StageContext, job: Job, opts: PipelineOptions 
     const fw = bb.xmax - bb.xmin;
     const fd = bb.ymax - bb.ymin;
     const height = bb.zmax - bb.zmin;
-    checkPartFits(it.prefix, fw, fd, height, material, usable);
-    // Bottom-align (align_z=bottom) + export the part STEP.
-    // The placement origin is the part's own frame here —
-    // the sheet translation is layout()'s job.
-    let placed = solid;
-    if (alignZ === "bottom" && bb.zmin !== 0) {
-      placed = ctx.kernel.located(placed, translationMatrix(0, 0, -bb.zmin));
+    // B8: the fit check + re-classification are the per-part
+    // fit gate for non-search parts (explicit entries) and the
+    // safety net for searched ones. A fit_error here excludes
+    // the part instead of failing the run; anything else
+    // propagates.
+    let man: PartManifest;
+    try {
+      checkPartFits(it.prefix, fw, fd, height, material, usable);
+      // Bottom-align (align_z=bottom) + export the part STEP.
+      // The placement origin is the part's own frame here —
+      // the sheet translation is layout()'s job.
+      let placed = solid;
+      if (alignZ === "bottom" && bb.zmin !== 0) {
+        placed = ctx.kernel.located(placed, translationMatrix(0, 0, -bb.zmin));
+      }
+      const partStep = join(partsDir, `${it.prefix}.step`);
+      writeFileSync(partStep, ctx.kernel.exportStep(placed));
+      const partOutDir = join(partsDir, it.prefix);
+      // Classify the in-memory placed solid, not the STEP just
+      // written: the export/import round-trip flips the
+      // profile-face pick at the 1-ULP level (see
+      // classifySolids).
+      ({ manifest: man } = await classifySolidPart(ctx.kernel, placed, partStep, config, partOutDir, {
+        mode,
+        minTool,
+        only,
+      }));
+    } catch (e) {
+      if (!(e instanceof CamwiseError) || e.errorName !== "fit_error") throw e;
+      excludedParts.push({ part: it.prefix, reason: e.message });
+      continue;
     }
-    const partStep = join(partsDir, `${it.prefix}.step`);
-    writeFileSync(partStep, ctx.kernel.exportStep(placed));
-    const partOutDir = join(partsDir, it.prefix);
-    // Classify the in-memory placed solid, not the STEP just
-    // written: the export/import round-trip flips the
-    // profile-face pick at the 1-ULP level (see
-    // classifySolids).
-    const { manifest: man } = await classifySolidPart(ctx.kernel, placed, partStep, config, partOutDir, {
-      mode,
-      minTool,
-      only,
-    });
     const searchResult =
       it.search !== null ? toOrientationSearchResult(it.search) : undefined;
     newParts.push(
@@ -600,6 +647,38 @@ export async function orient(ctx: StageContext, job: Job, opts: PipelineOptions 
     // REGISTRATION PINS flags are added by plan()/layout()
     // later and stay unprefixed, as in runMultiPart.
     newFlags.push(...man.flags.map((f) => `[${it.prefix}] ${f}`));
+  }
+  // B8: drop the excluded parts' stale artifacts — the
+  // classify-time per-part dir (renamed to the final prefix
+  // above when a rename fired) and the part STEP the prepare
+  // loop wrote before a fit failure — so the finished job
+  // carries no orphan part dirs. refreshOutputs below drops
+  // their job.outputs entries (the names are gone from
+  // job.parts).
+  for (const ex of excludedParts) {
+    rmSync(join(partsDir, ex.part), { recursive: true, force: true });
+    rmSync(join(partsDir, `${ex.part}.step`), { force: true });
+  }
+  if (newParts.length === 0) {
+    // Every part was excluded: there is no job to produce.
+    // Still a hard fit_error (the temp dir is removed and
+    // no dir is swapped into place), naming every part with
+    // its reason — the per-part reasons keep the old pins'
+    // substrings (e.g. "height 8.00 mm > material thickness
+    // 5.00 mm" inside the search's pruned list).
+    const mat =
+      material !== null
+        ? `${pyFormatFixed(material.x, 1)} x ${pyFormatFixed(material.y, 1)} x ${pyFormatFixed(material.thickness, 1)} mm`
+        : "no material given";
+    throw new CamwiseError(
+      "fit_error",
+      `no part fits material ${mat} — all ${excludedParts.length} part(s) excluded:\n` +
+        excludedParts.map((e) => `${e.part}: ${e.reason}`).join("\n"),
+      1,
+    );
+  }
+  if (excludedParts.length > 0) {
+    job.excluded_parts = excludedParts;
   }
   job.parts = newParts;
   job.layers = newLayers;

@@ -110,6 +110,16 @@ export function summarizePlanHuman(manifest: Obj, jobDir: string): string {
   const nLayers = asArr(manifest["layers"]).length;
   const nFlags = asArr(manifest["flags"]).length;
   const lines = [`wrote ${jobDir}`, `${nParts} part(s), ${nLayers} layers, ${nFlags} flags`];
+  const excluded = asArr(manifest["excluded_parts"]);
+  if (excluded.length > 0) {
+    // B8: the named list of the parts that do not fit — the
+    // job is the fitting parts only (reasons: job.json
+    // excluded_parts, report.md).
+    lines.push(
+      `excluded ${excluded.length} part(s) — do not fit the given material: ` +
+        excluded.map((e) => asObj(e)["part"] ?? "?").join(", "),
+    );
+  }
   const plan = planSummary(manifest);
   if (plan !== "") lines.push(plan);
   return lines.join("\n");
@@ -175,6 +185,10 @@ export interface CheckJob {
   }[];
   totals: { layers: number; holes: number; pockets: number; flags: number };
   job_dir?: string;
+  /** Parts excluded for not fitting the given material (B8):
+   * the named list of the rest, with the reason each does
+   * not fit. Absent when nothing was excluded. */
+  excluded_parts?: { part: string; reason: string }[];
 }
 
 /** Human-readable `camwise check` output (mldxf.py
@@ -190,6 +204,10 @@ export function formatCheckHuman(job: CheckJob): string {
   }
   const t = job.totals;
   lines.push(`total: ${t.layers} layers, ${t.holes} holes, ${t.pockets} pockets, ${t.flags} flags`);
+  if (job.excluded_parts !== undefined && job.excluded_parts.length > 0) {
+    lines.push(`excluded ${job.excluded_parts.length} part(s) — do not fit the given material:`);
+    for (const ex of job.excluded_parts) lines.push(`  ${ex.part}: ${ex.reason}`);
+  }
   return lines.join("\n");
 }
 

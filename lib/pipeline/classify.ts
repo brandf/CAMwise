@@ -133,6 +133,17 @@ export interface ClassifyOptions {
   /** Material WxDxT spec (CLI wins over config); null = none
    * given, suggest a sheet instead. */
   material?: string | null;
+  /** B8 (V4.25): defer the material fit-or-error to the
+   * caller. The stages multi-part path sets this: classify()
+   * is a pre-pass there, and orient() decides fit per part in
+   * the SEARCHED orientation — the as-is check would kill
+   * parts the search lays flat (Bartop P01/P02 are 518 mm
+   * tall as-is, 19.05 mm searched). The single-part path and
+   * the search oracle leave it off: their fit check is the
+   * authority (a single part that does not fit has no partial
+   * job; the oracle only classifies orientations that
+   * survived the prune). Default false. */
+  deferMaterialFit?: boolean;
   /** config "post_method_overrides": "kind/location" -> method. */
   postMethodOverrides?: Record<string, string>;
   /** full (default): DXF + manifest + report. check: classify
@@ -3405,8 +3416,12 @@ async function classifySolid(
   // before anything is written. A part that cannot be cut from
   // the given material fails here, named, with no outputs.
   // (suggestedMaterial was computed above, in the facing block,
-  // and is reused here instead of recomputed.)
-  if (material) {
+  // and is reused here instead of recomputed.) Skipped when
+  // the caller deferred the fit decision (B8: the stages
+  // multi-part pre-pass — orient() decides per part in the
+  // searched orientation, and the as-is height would condemn
+  // parts the search lays flat).
+  if (material && !opts.deferMaterialFit) {
     const reason = pruneReason(bb, material);
     if (reason !== null) {
       // The caller maps this to the fit_error / exit 1 path.
@@ -3634,6 +3649,7 @@ export async function classifySolids(
     maxDrill: opts.maxDrill ?? 20.0,
     only: opts.only ?? config.only ?? "",
     material: opts.material ?? config.material,
+    deferMaterialFit: opts.deferMaterialFit ?? false,
     postMethodOverrides: opts.postMethodOverrides ?? {},
     mode: opts.mode ?? "full",
     autoOrient: opts.autoOrient ?? false,

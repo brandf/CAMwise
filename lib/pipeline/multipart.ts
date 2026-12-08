@@ -64,6 +64,7 @@ import {
 import {
   CamwiseError,
   jobDirFromPath,
+  type ExcludedPart,
   type LayoutPlacement,
   type MaterialSpec,
   type OrientationSearchResult,
@@ -1049,6 +1050,10 @@ export function buildReport(args: {
   partsOut: PartInfo[];
   toolPlan: { plans: Plan[]; error: string | null };
   combinedFlags: string[];
+  /** Parts excluded for not fitting the material (B8) — the
+   * named list of the rest. Absent / empty on jobs without
+   * exclusions. */
+  excludedParts?: ExcludedPart[];
 }): string {
   const {
     stem,
@@ -1069,6 +1074,7 @@ export function buildReport(args: {
     partsOut,
     toolPlan,
     combinedFlags,
+    excludedParts = [],
   } = args;
   const report: string[] = [`# ${stem} — multi-part VCarve report\n`];
   if (material !== null && usable !== null) {
@@ -1136,6 +1142,21 @@ export function buildReport(args: {
       line += `]`;
     }
     report.push(line);
+  }
+  if (excludedParts.length > 0) {
+    // B8: the named list of the parts that do not fit — the
+    // job above is the fitting parts only. The reason is the
+    // fit failure that excluded the part.
+    report.push(
+      `\nExcluded parts — do not fit material ` +
+        (material !== null
+          ? `${pyFormatFixed(material.x, 1)} x ${pyFormatFixed(material.y, 1)} x ${pyFormatFixed(material.thickness, 1)} mm`
+          : `given`) +
+        ` (${excludedParts.length} part(s), not in this job — cut separately or from thicker stock):`,
+    );
+    for (const ex of excludedParts) {
+      report.push(`- ${ex.part}: ${ex.reason}`);
+    }
   }
   report.push("\nTool plan (recommendations from standard sizes — review against your VCarve library):");
   report.push(...formatToolPlanReport(toolPlan));
