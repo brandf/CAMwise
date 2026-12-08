@@ -87,6 +87,9 @@ export interface PlanArgs {
   material: string | null;
   plan: string;
   auto: boolean;
+  /** B15: the recorded answer to an AUTO-ORIENT AMBIGUOUS
+   * question (--orient-choice), null when none was given. */
+  orientChoice: string | null;
   noEmbed: boolean;
   /** The --config path as given (null when none). */
   configPath: string | null;
@@ -248,6 +251,7 @@ function cliFlagsFor(args: PlanArgs, pathKind: string): CliFlags {
     material: args.material,
     plan: args.plan,
     auto: args.auto,
+    orientChoice: args.orientChoice,
     parts: args.parts,
     pathKind,
   };
@@ -368,6 +372,7 @@ export async function runPlan(args: PlanArgs): Promise<PlanOutcome> {
         only: args.only,
         material,
         autoOrient: args.auto,
+        autoOrientChoice: args.orientChoice,
         // B4 (V4.25): the single-part path has no orient step, so
         // the classifier bottom-aligns the solid itself (z_min=0)
         // — otherwise the job publishes the STEP's raw Z frame.
@@ -595,6 +600,7 @@ export async function runCheck(args: PlanArgs): Promise<CheckJob> {
         only: args.only,
         material,
         autoOrient: args.auto,
+        autoOrientChoice: args.orientChoice,
         // B4 (V4.25): same normalization as the plan path, so
         // `check` and `plan` report the same (normalized) Z.
         normalizeZ: true,

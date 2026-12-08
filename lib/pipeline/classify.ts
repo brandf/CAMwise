@@ -88,7 +88,7 @@ import {
   solidBoundingBox,
 } from "../geometry/index.ts";
 import { writeDxf, type DxfEntity } from "../geometry/index.ts";
-import { parseMaterial, pruneReason, analyzeOrientation, orientSolid } from "./orient.ts";
+import { parseMaterial, pruneReason, analyzeOrientation, orientSolid, autoOrientChoices, applyAutoOrientChoice } from "./orient.ts";
 import { orderEntries } from "./toolplan.ts";
 import { suggestMaterial } from "./layout.ts";
 import type {
@@ -105,6 +105,7 @@ import type {
   MaterialSpec,
   SuggestedMaterial,
   JobOutput,
+  OrientationChoiceRecord,
 } from "../model/index.ts";
 import { writeJob, type JobDir } from "../model/index.ts";
 import { compareRelPaths } from "../model/index.ts";
@@ -156,6 +157,17 @@ export interface ClassifyOptions {
    * --auto-orient). Ambiguous parts classify as-is with an
    * AUTO-ORIENT AMBIGUOUS flag first. */
   autoOrient?: boolean;
+  /** B15 (V4.25): the recorded answer to an AUTO-ORIENT
+   * AMBIGUOUS question — which side faces up ("+X" | "-X" |
+   * "+Y" | "-Y" | "+Z" | "-Z") or "as-is" to keep the modelled
+   * orientation (--orient-choice). Only the options the
+   * ambiguity offers are accepted; anything else is refused
+   * with a named usage_error. A choice with autoOrient false,
+   * or on an unambiguous decision, is refused the same way —
+   * a choice that silently did nothing would be worse than no
+   * choice. Null (default) leaves the as-is guess in place,
+   * labeled a GUESS in the flag. */
+  autoOrientChoice?: string | null;
   /** B4 (V4.25): bottom-align the single solid before
    * classifying — translate it so its z_min is 0. The
    * single-part path has no orient step, so without this the
@@ -3772,6 +3784,7 @@ export async function classifySolids(
     postMethodOverrides: opts.postMethodOverrides ?? {},
     mode: opts.mode ?? "full",
     autoOrient: opts.autoOrient ?? false,
+    autoOrientChoice: opts.autoOrientChoice ?? null,
     normalizeZ: opts.normalizeZ ?? false,
     signal: opts.signal ?? null,
   };
@@ -3785,25 +3798,67 @@ export async function classifySolids(
   if (solids.length !== 1) {
     progress(`WARNING: ${solids.length} solids in STEP, using first / all faces merged`);
   }
+  const stem = basename(stepPath).replace(/\.step$/i, "");
   // Auto-orient (auto_orient.py, --auto-orient): analyze the
   // FIRST solid only (Python analyzes solids[0]), with the
   // analysis's own 0.01 default tol — the run's tol is not
   // passed. Dominant and unambiguous: rotate/flip it in place.
-  // Ambiguous: classify as-is and seed the AUTO-ORIENT
-  // AMBIGUOUS flag first. Neither dominant nor ambiguous:
-  // as-is, no note. The rotated solid is a fresh handle; the
-  // input handle stays alive until the caller's checkpoint
-  // release, like the search's best solid.
+  // Ambiguous: B15 answers the question instead of leaving it
+  // as a dead-end flag — a recorded choice (ClassifyOptions.
+  // autoOrientChoice, --orient-choice) orients the solid with
+  // orientSolid and is recorded on the job; no choice leaves
+  // the as-is classification in place, labeled a GUESS in the
+  // flag, with the options named so the user can answer on a
+  // re-run. A choice with nothing to answer (auto-orient off,
+  // or a decision that is not ambiguous) is refused with a
+  // named usage_error — a choice that silently did nothing
+  // would be worse than no choice. The rotated solid is a fresh
+  // handle; the input handle stays alive until the caller's
+  // checkpoint release, like the search's best solid.
   let autoOrientNote: string | null = null;
+  let orientationChoice: OrientationChoiceRecord | null = null;
   if (resolved.autoOrient) {
     const decision = await analyzeOrientation(kernel, solids[0]!, 0.01, resolved.signal);
-    if (decision.dominant && !decision.ambiguous) {
+    if (decision.ambiguous) {
+      const question = decision.notes.join("; ");
+      const options = autoOrientChoices(decision);
+      const choice = resolved.autoOrientChoice;
+      if (choice === null) {
+        autoOrientNote =
+          `AUTO-ORIENT AMBIGUOUS — classified as-is (GUESS — no orientation choice recorded), check orientation: ` +
+          `${question}; answer with --orient-choice ${options.join(" | ")}`;
+        orientationChoice = { part: stem, question, options, choice: null, applied: null };
+      } else {
+        const resolvedChoice = applyAutoOrientChoice(decision, choice);
+        if (resolvedChoice === null) {
+          autoOrientNote =
+            `AUTO-ORIENT CHOICE RECORDED — as-is (user confirmed the as-modelled orientation): ${question}`;
+          orientationChoice = { part: stem, question, options, choice: "as-is", applied: null };
+        } else {
+          const oriented = orientSolid(kernel, solids[0]!, { ...decision, ...resolvedChoice });
+          solids[0] = oriented.solid;
+          const appliedText =
+            oriented.applied.length > 0 ? oriented.applied.join("; ") : "already up — no rotation";
+          autoOrientNote =
+            `AUTO-ORIENT CHOICE RECORDED — ${choice} side up (${appliedText}): ${question}`;
+          orientationChoice = { part: stem, question, options, choice, applied: oriented.applied };
+        }
+      }
+    } else if (resolved.autoOrientChoice !== null) {
+      throw new CamwiseError(
+        "usage_error",
+        `orientation is not ambiguous — auto-orient decided ${decision.axis}${decision.flip ? " (flipped)" : ""}; --orient-choice has nothing to answer`,
+        1,
+      );
+    } else if (decision.dominant) {
       solids[0] = orientSolid(kernel, solids[0]!, decision).solid;
-    } else if (decision.ambiguous) {
-      autoOrientNote =
-        `AUTO-ORIENT AMBIGUOUS — classified as-is, check orientation: ` +
-        decision.notes.join("; ");
     }
+  } else if (resolved.autoOrientChoice !== null) {
+    throw new CamwiseError(
+      "usage_error",
+      `--orient-choice ${resolved.autoOrientChoice} needs --auto: without auto-orient there is no orientation question to answer`,
+      1,
+    );
   }
   // B4 (V4.25): bottom-align the single solid (translate so
   // z_min = 0) BEFORE classifying, so the manifest / job / DXF /
@@ -3824,7 +3879,6 @@ export async function classifySolids(
       solids[0] = kernel.translate(solids[0]!, 0, 0, -zmin);
     }
   }
-  const stem = basename(stepPath).replace(/\.step$/i, "");
   const mode = resolved.mode;
 
   const partManifests: PartManifest[] = [];
@@ -3962,6 +4016,11 @@ export async function classifySolids(
     sim: null,
     validation: null,
     flags: jobFlags,
+    // B15: the recorded answer to an AUTO-ORIENT AMBIGUOUS
+    // question, emitted only when auto-orient was ambiguous —
+    // a job without one is byte-identical to before (the V4.17
+    // conditional-emission pattern).
+    ...(orientationChoice !== null ? { orientation_choice: orientationChoice } : {}),
     cut_order: ["drill", "pocket", "profile"],
     inputs_embedded: false,
     registration_pins: null,

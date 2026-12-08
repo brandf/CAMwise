@@ -1130,6 +1130,22 @@ export interface MaterialSpec {
   thickness: number;
 }
 
+/** The recorded answer to an AUTO-ORIENT AMBIGUOUS question
+ * (B15, V4.25). `part` is the part the question was asked
+ * about (auto-orient analyzes solids[0] only); `question` is
+ * the analysis's notes; `options` are the choices the
+ * ambiguity offered; `choice` is the recorded answer, null
+ * when none was given; `applied` is orientSolid's applied
+ * descriptions when a rotation/flip ran, null when the solid
+ * stayed as-is (a guess, or an explicit "as-is"). */
+export interface OrientationChoiceRecord {
+  part: string;
+  question: string;
+  options: string[];
+  choice: string | null;
+  applied: string[] | null;
+}
+
 /** A job (job.json, job_version 2 at plan time, 3 once
  * toolpaths are present). Fields are present once the
  * stage that writes them has run; the nulls below are the
@@ -1198,6 +1214,14 @@ export interface Job {
    * after check A passes. */
   validation: ValidationSection | null;
   flags: string[];
+  /** The recorded answer to an AUTO-ORIENT AMBIGUOUS question
+   * (B15, V4.25): which side the user chose up, or null when
+   * no choice was given (the run's as-is classification is
+   * then a labeled guess, not a decision). ABSENT when
+   * auto-orient was not ambiguous (the V4.17
+   * conditional-emission pattern), so a job without an
+   * ambiguous orientation is byte-identical to before. */
+  orientation_choice?: OrientationChoiceRecord;
   cut_order: string[];
   inputs_embedded: boolean;
   registration_pins: unknown;

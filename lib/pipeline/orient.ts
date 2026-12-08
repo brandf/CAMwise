@@ -52,6 +52,7 @@ import {
 } from "../model/index.ts";
 import type { OrientationPenalties, ResolvedConfig } from "../model/index.ts";
 import type { PartManifest } from "./classify.ts";
+import { CamwiseError } from "../model/index.ts";
 import { planTools, choosePlan, toolplanSettings } from "./toolplan.ts";
 
 /** The six orientations (orient_search.py ORIENTATIONS):
@@ -463,6 +464,46 @@ export async function analyzeOrientation(kernel: Kernel, solid: ShapeHandle, tol
  * the prismatic axis to Z, then flip 180 deg about X if the
  * down side won. Rotations are about the bbox centre.
  * Returns the oriented solid and the applied descriptions. */
+
+/** The answer to an AUTO-ORIENT AMBIGUOUS question (B15):
+ * which side faces up, or "as-is" to keep the modelled
+ * orientation. A signed axis names the side that ends up +Z
+ * up; "as-is" applies nothing. */
+export type AutoOrientChoice = "+X" | "-X" | "+Y" | "-Y" | "+Z" | "-Z" | "as-is";
+
+/** The options an ambiguous decision actually offers (B15):
+ * a flip tie offers the two sides of its axis; a part with
+ * no dominant axis offers all six signed axes. "as-is" is
+ * always offered — declining to choose is itself an answer,
+ * recorded as such, never a silent guess. An unambiguous
+ * decision offers nothing. */
+export function autoOrientChoices(decision: AutoOrientDecision): string[] {
+  if (!decision.ambiguous) return [];
+  if (decision.dominant) return [`+${decision.axis}`, `-${decision.axis}`, "as-is"];
+  return ["+X", "-X", "+Y", "-Y", "+Z", "-Z", "as-is"];
+}
+
+/** Resolve a recorded choice against the decision it answers
+ * (B15): the axis + flip orientSolid needs, or null for
+ * "as-is" (nothing applied). Refuses — named usage_error —
+ * a choice outside the offered set, so a mistyped answer can
+ * never silently re-orient the part. */
+export function applyAutoOrientChoice(
+  decision: AutoOrientDecision,
+  choice: string,
+): { axis: "X" | "Y" | "Z"; flip: boolean } | null {
+  const offered = autoOrientChoices(decision);
+  if (!offered.includes(choice)) {
+    throw new CamwiseError(
+      "usage_error",
+      `--orient-choice ${choice} does not answer this orientation question — valid choices: ${offered.join(", ")}`,
+      1,
+    );
+  }
+  if (choice === "as-is") return null;
+  return { axis: choice[1] as "X" | "Y" | "Z", flip: choice.startsWith("-") };
+}
+
 export function orientSolid(
   kernel: Kernel,
   solid: ShapeHandle,

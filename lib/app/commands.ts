@@ -511,6 +511,7 @@ function planArgsFrom(ctx: CmdCtx, args: Record<string, unknown>, mode: PlanMode
     material: asOptStr(args["material"]),
     plan: typeof args["plan"] === "string" ? args["plan"] : "",
     auto: asBool(args["auto"]),
+    orientChoice: asOptStr(args["orient-choice"]),
     noEmbed: asBool(args["no-embed"]),
     configPath: ctx.configPath,
     configFile,
@@ -694,6 +695,11 @@ export async function cmdRerun(ctx: CmdCtx, args: Record<string, unknown>): Prom
   const material = typeof cliFlags["material"] === "string" ? cliFlags["material"] : null;
   const planId = typeof cliFlags["plan"] === "string" ? cliFlags["plan"] : "";
   const auto = cliFlags["auto"] === true;
+  // B15: the recorded orientation choice rides the snapshot's
+  // cli_flags, so a rerun re-applies it instead of silently
+  // re-planning the as-is guess.
+  const orientChoice =
+    typeof cliFlags["orient_choice"] === "string" ? cliFlags["orient_choice"] : null;
   const replayConfig = resolveConfig({
     configFile: replayConfigFile,
     preferences: loadPreferences(ctx.home),
@@ -710,6 +716,7 @@ export async function cmdRerun(ctx: CmdCtx, args: Record<string, unknown>): Prom
     material,
     plan: planId,
     auto,
+    orientChoice,
     noEmbed: !inputsEmbedded,
     configPath: null,
     configFile: replayConfigFile,

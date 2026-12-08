@@ -101,8 +101,8 @@ export function topUsage(): string {
 
 function commandUsage(command: string): string {
   const specs: Record<string, string> = {
-    plan: "Usage: camwise plan <step> [-o OUT] [--parts FILE] [--mode full|check|dxf|manifest] [--only LIST] [--min-tool MM] [--material WxDxT] [--plan A|B|C] [--auto] [--no-embed]",
-    check: "Usage: camwise check <step> [--parts FILE] [--only LIST] [--min-tool MM] [--material WxDxT] [--plan A|B|C] [--auto]",
+    plan: "Usage: camwise plan <step> [-o OUT] [--parts FILE] [--mode full|check|dxf|manifest] [--only LIST] [--min-tool MM] [--material WxDxT] [--plan A|B|C] [--auto] [--orient-choice +X|-X|+Y|-Y|+Z|-Z|as-is] [--no-embed]",
+    check: "Usage: camwise check <step> [--parts FILE] [--only LIST] [--min-tool MM] [--material WxDxT] [--plan A|B|C] [--auto] [--orient-choice +X|-X|+Y|-Y|+Z|-Z|as-is]",
     job: "Usage: camwise job <job-dir>",
     rerun: "Usage: camwise rerun <job-dir>",
     guides: "Usage: camwise guides <job-dir>",
@@ -177,6 +177,7 @@ const COMMAND_SPECS: Record<string, CommandSpec> = {
       { long: "material", kind: "string", dest: "material", default: null },
       { long: "plan", kind: "string", dest: "plan", default: "" },
       { long: "auto", kind: "bool", dest: "auto" },
+      { long: "orient-choice", kind: "string", dest: "orient-choice", default: null },
       { long: "no-embed", kind: "bool", dest: "no-embed" },
     ],
   },
@@ -190,6 +191,7 @@ const COMMAND_SPECS: Record<string, CommandSpec> = {
       { long: "material", kind: "string", dest: "material", default: null },
       { long: "plan", kind: "string", dest: "plan", default: "" },
       { long: "auto", kind: "bool", dest: "auto" },
+      { long: "orient-choice", kind: "string", dest: "orient-choice", default: null },
       // Hidden (mldxf.py: the check subparser defines --mode
       // with default "check"; main() forces "check" anyway).
       { long: "mode", kind: "string", dest: "mode", choices: ["full", "check", "dxf", "manifest"], default: "check" },

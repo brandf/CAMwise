@@ -275,6 +275,9 @@ export interface CliFlags {
   material: string | null;
   plan: string;
   auto: boolean;
+  /** B15: the recorded orientation choice (--orient-choice),
+   * null when none was given. */
+  orientChoice: string | null;
   parts: string | null;
   pathKind: string;
 }
@@ -391,6 +394,9 @@ export function buildConfigSnapshot(
       material: flags.material,
       plan: flags.plan || "",
       auto: Boolean(flags.auto),
+      // B15: recorded only when a choice was given, so a run
+      // without one keeps its snapshot byte-identical to before.
+      ...(flags.orientChoice !== null ? { orient_choice: flags.orientChoice } : {}),
       parts,
       path: flags.pathKind,
     },
@@ -770,6 +776,12 @@ export function assembleSinglePart(
     material: job.material,
     layers: flatLayers,
     flags: job.flags,
+    // B15: the recorded orientation answer rides the flat job
+    // like the multi job (emitted only when auto-orient was
+    // ambiguous — a job without one is byte-identical to before).
+    ...(job.orientation_choice !== undefined
+      ? { orientation_choice: job.orientation_choice }
+      : {}),
     cut_order: job.cut_order,
     inputs_embedded: input.inputsEmbedded,
     machine_profile: input.machineProfile,

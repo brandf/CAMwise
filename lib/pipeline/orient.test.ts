@@ -438,7 +438,7 @@ describe("classifyStep autoOrient", () => {
       autoOrient: true,
     });
     expect(res.parts[0]!.flags[0]).toBe(
-      "AUTO-ORIENT AMBIGUOUS — classified as-is, check orientation: no dominant prismatic axis (best X 49% of face area) — part is not clearly 2.5D along one axis",
+      "AUTO-ORIENT AMBIGUOUS — classified as-is (GUESS — no orientation choice recorded), check orientation: no dominant prismatic axis (best X 49% of face area) — part is not clearly 2.5D along one axis; answer with --orient-choice +X | -X | +Y | -Y | +Z | -Z | as-is",
     );
   });
 
