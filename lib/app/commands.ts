@@ -887,6 +887,25 @@ export async function cmdToolpaths(
       lines.push(`    - ${s["layer"]}: ${s["reason"]}: ${s["detail"] ?? ""}`);
     }
   }
+  // Tear-out risk (V4.21e): a warning, never a refusal — the
+  // flagged loops, de-duplicated (every level + the finish pass of
+  // one loop carry the same record). Silent when nothing flags.
+  const riskLines: string[] = [];
+  const seenRisk = new Set<string>();
+  if (Array.isArray(tp["operations"])) {
+    for (const e of tp["operations"] as Obj[]) {
+      if (!isObj(e) || !Array.isArray(e["tear_out_risks"])) continue;
+      for (const r of e["tear_out_risks"] as Obj[]) {
+        if (!isObj(r)) continue;
+        const line = `    - ${e["layer"]}: loop ${r["loop"]}: long edges along ${String(r["long_axis"]).toUpperCase()}, ${r["long_edge_length_mm"]} mm, vs grain ${String(r["grain"]).toUpperCase()} — cross-grain (cross ${r["cross_angle_deg"]}°, risk ${Number(r["risk"]).toFixed(2)})`;
+        if (!seenRisk.has(line)) { seenRisk.add(line); riskLines.push(line); }
+      }
+    }
+  }
+  if (riskLines.length > 0) {
+    lines.push(`  WARNING: tear-out risk on ${riskLines.length} high-risk exit edge(s) (cross-grain long edges; the toolpaths entries carry the numbers):`);
+    lines.push(...riskLines);
+  }
   return { payload: { job: finalJob }, human: lines.join("\n") };
 }
 

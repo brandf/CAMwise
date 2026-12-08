@@ -588,6 +588,36 @@ function validateToolpaths(
       fail("toolpaths.motion", `cannot recompute motion: ${(e as Error).message}`);
     }
   }
+
+  // Tear-out risk (V4.21e): a WARNING, never a refusal — this
+  // check always passes; its detail carries the flagged loops (or
+  // the all-clear) so the warning surfaces in the validation
+  // report. The generator records tear_out_risks on the entries
+  // whose loops flag; an entry without the key flags nothing (no
+  // grain recorded, no risk, or a pre-(e) generator).
+  const flagged: string[] = [];
+  if (Array.isArray(tp.operations)) {
+    for (const entry of tp.operations) {
+      if (!isObj(entry) || !Array.isArray(entry.tear_out_risks)) continue;
+      const layer = typeof entry.layer === "string" ? entry.layer : "?";
+      for (const r of entry.tear_out_risks) {
+        if (!isObj(r) || !Number.isInteger(r.loop) || typeof r.long_axis !== "string"
+            || typeof r.grain !== "string" || !isFiniteNumber(r.long_edge_length_mm)
+            || !isFiniteNumber(r.cross_angle_deg) || !isFiniteNumber(r.risk)) continue;
+        flagged.push(`${layer} loop ${r.loop}: long edges along ${r.long_axis.toUpperCase()}, ${r.long_edge_length_mm} mm, vs grain ${r.grain.toUpperCase()} — cross-grain (cross ${r.cross_angle_deg}°, risk ${r.risk.toFixed(2)})`);
+      }
+    }
+  }
+  // De-duplicated: every level + the finish pass of one loop carry
+  // the same record, so the report names each flagged loop once.
+  const seen = new Set<string>();
+  const once = flagged.filter((f) => (seen.has(f) ? false : (seen.add(f), true)));
+  checks.push({
+    name: "toolpaths.tear_out_risk", ok: true,
+    detail: once.length
+      ? `WARNING: ${once.length} high-risk exit edge(s): ${once.join("; ")}`
+      : "no high-risk exit edges",
+  });
 }
 
 /** The `sim` section (V3.4, docs-v3/job_model_v3.md §6.2): the stock

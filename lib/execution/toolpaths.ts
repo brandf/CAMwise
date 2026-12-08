@@ -133,6 +133,15 @@ type ToolpathEntry = {
    * recorded; absent otherwise, so a no-grain entry is
    * byte-identical to before. */
   cut_directions?: LoopCutDirection[];
+  /** High-risk exit edges (V4.21e), one record per flagged source
+   * loop that produced contours on this entry (profiles and
+   * through-cuts only — pockets never separate a part, so they
+   * have no breakthrough edge). Present only when grain is
+   * recorded AND at least one loop flags; absent otherwise, so a
+   * no-grain entry — and a grain entry with no risk — is
+   * byte-identical to before. A warning, never a refusal: the
+   * job still cuts. */
+  tear_out_risks?: LoopTearOutRisk[];
 };
 
 type NamedError = { code: string; message: string };
@@ -243,9 +252,10 @@ export type LoopCutDirection = {
   long_axis: "x" | "y" | null;
 };
 
-/** The long axis of a loop's bounding box, or null when the loop is
- * (near-)square and has no long axis. */
-function loopLongAxis(loop: Loop): "x" | "y" | null {
+/** The bounding-box extents of a loop's points, or null for a
+ * degenerate loop. Shared by the long-axis decision and the
+ * tear-out risk record, which also needs the long side's length. */
+function loopBBoxExtents(loop: Loop): { dx: number; dy: number } | null {
   const pts = loopPoints(loop);
   if (pts.length < 2) return null;
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
@@ -255,9 +265,16 @@ function loopLongAxis(loop: Loop): "x" | "y" | null {
     if (p.y < y0) y0 = p.y;
     if (p.y > y1) y1 = p.y;
   }
-  const dx = x1 - x0, dy = y1 - y0;
-  if (Math.max(dx, dy) - Math.min(dx, dy) < GRAIN_SQUARE_TOL_MM) return null;
-  return dx >= dy ? "x" : "y";
+  return { dx: x1 - x0, dy: y1 - y0 };
+}
+
+/** The long axis of a loop's bounding box, or null when the loop is
+ * (near-)square and has no long axis. */
+function loopLongAxis(loop: Loop): "x" | "y" | null {
+  const ext = loopBBoxExtents(loop);
+  if (ext === null) return null;
+  if (Math.max(ext.dx, ext.dy) - Math.min(ext.dx, ext.dy) < GRAIN_SQUARE_TOL_MM) return null;
+  return ext.dx >= ext.dy ? "x" : "y";
 }
 
 /** The cut direction for one loop under the recorded grain:
@@ -271,6 +288,82 @@ export function decideLoopCutDirection(
   const longAxis = loopLongAxis(loop);
   const aligned = grain != null && longAxis !== null && longAxis === grain;
   return { direction: aligned ? "conventional" : layerDefault, grain_aligned: aligned, long_axis: longAxis };
+}
+
+// ---------------------------------------------------------------- tear-out risk flag (V4.21e)
+//
+// A profile/through-cut loop whose long (critical) edges run
+// cross-grain is flagged: the tooth splits the top ply along the
+// fibre on exit through a cross-grain edge, and the split runs
+// from that edge into the part along the grain; on a with-grain
+// edge any split runs along the edge line, least visible (the
+// (b) model: "the long edges run cross-grain, the tear-out
+// risk"). The rule is loop-level, the same critical-edge
+// definition (b) and (c) use — an edge-level rule driven by the
+// emitted contour's last traversed segment was probed and
+// rejected: that segment is a split corner arc whose end tangent
+// is the diagonal at the farthest point, and the last straight
+// edge is the short edge under one cut direction and the long
+// edge under the other, so it flags the grain-aligned loop and
+// spares the cross-grain one, the opposite of the V4.21
+// acceptance. The cut direction is recorded, not gating: no
+// direction-dependent rule can agree with the acceptance on both
+// directions, and flagged loops are exactly the ones (c) left on
+// climb (it flips only grain-aligned loops), except under a
+// conventional layer default. Pockets are excluded: a pocket
+// never separates a part from the sheet, so there is no
+// breakthrough edge for the top ply to split on. The flag is a
+// WARNING, never a refusal: the record carries the numbers and
+// the job still cuts.
+
+/** One loop's tear-out risk record (V4.21e): the loop, its decided
+ * cut direction, the long axis the decision read, the recorded
+ * grain, the long edges' angle vs the grain, the long side's
+ * length, and the risk score (sin of the cross angle: 1.00 when
+ * flagged — the axes are x/y, so a flagged loop is always 90 deg
+ * across). Only flagged loops are recorded. */
+export type LoopTearOutRisk = {
+  loop: number;
+  direction: CutDirection;
+  long_axis: "x" | "y";
+  grain: GrainDirection;
+  long_edge_angle_deg: number;
+  grain_angle_deg: number;
+  cross_angle_deg: number;
+  long_edge_length_mm: number;
+  risk: number;
+};
+
+/** The tear-out risk for one loop under the recorded grain, or null
+ * when the loop is not high-risk (no grain recorded, no long axis,
+ * or the long edges run with the grain). */
+export function decideLoopTearOutRisk(
+  loopIndex: number,
+  loop: Loop,
+  grain: GrainDirection | null | undefined,
+  direction: CutDirection,
+): LoopTearOutRisk | null {
+  if (grain == null) return null;
+  const ext = loopBBoxExtents(loop);
+  if (ext === null) return null;
+  if (Math.max(ext.dx, ext.dy) - Math.min(ext.dx, ext.dy) < GRAIN_SQUARE_TOL_MM) return null;
+  const longAxis = ext.dx >= ext.dy ? "x" : "y";
+  if (longAxis === grain) return null;
+  const longAngle = longAxis === "x" ? 0 : 90;
+  const grainAngle = grain === "x" ? 0 : 90;
+  let cross = Math.abs(longAngle - grainAngle) % 180;
+  if (cross > 90) cross = 180 - cross;
+  return {
+    loop: loopIndex,
+    direction,
+    long_axis: longAxis,
+    grain,
+    long_edge_angle_deg: longAngle,
+    grain_angle_deg: grainAngle,
+    cross_angle_deg: cross,
+    long_edge_length_mm: r3(Math.max(ext.dx, ext.dy)),
+    risk: Math.round(Math.sin((cross * Math.PI) / 180) * 100) / 100,
+  };
 }
 // The point on a loop farthest from its centroid: a convex extreme
 // point, safe to approach from outside the part.
@@ -2947,6 +3040,17 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
       });
     return recs.length ? recs : undefined;
   };
+  // Tear-out risk (V4.21e): one record per flagged source loop,
+  // same indices and conditional emission as dirsFor — undefined
+  // when no grain is recorded or no loop flags, so the key stays
+  // absent on those entries.
+  const risksFor = (indices: number[]): LoopTearOutRisk[] | undefined => {
+    if (grain == null) return undefined;
+    const recs = [...new Set(indices)].sort((a, b) => a - b)
+      .map((li) => decideLoopTearOutRisk(li, loops[li]!, grain, loopDirs.get(li)!.direction))
+      .filter((r): r is LoopTearOutRisk => r !== null);
+    return recs.length ? recs : undefined;
+  };
   const allowance = plan.allowance_mm > 0 ? plan.allowance_mm : 0;
   loops.forEach((loop, li) => {
     if (!loop.closed) { skipped.push({ loop: li, reason: "open_loop", detail: `loop ${li} did not close during assembly` }); return; }
@@ -3066,8 +3170,10 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
   const levels = zLevels(zTop, roughBot, stepdown);
   const rampLen = Math.max(2 * tool.dia_mm, 10);
   // The rough entries' direction record: the loops that produced
-  // contours (V4.21c).
+  // contours (V4.21c). The tear-out record covers the same loops
+  // (V4.21e).
   const roughDirs = dirsFor(contours.map((c) => c.loopIndex));
+  const roughRisks = risksFor(contours.map((c) => c.loopIndex));
   levels.forEach((levelZ, li) => {
     const prevZ = li === 0 ? zTop : levels[li - 1];
     const isBottom = li === levels.length - 1;
@@ -3087,6 +3193,7 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
       pass: { kind: "rough", stepdown_index: li }, z_mm: r3(levelZ), z_top_mm: r3(zTop), z_bottom_mm: r3(zBot),
       tabs: isBottom ? tabsField : null, moves: [], skipped: li === 0 ? [...skipped] : [], notes: [],
       ...(roughDirs ? { cut_directions: roughDirs } : {}),
+      ...(roughRisks ? { tear_out_risks: roughRisks } : {}),
     };
     contours.forEach((c, ci) => {
       const start = segStart(c.segs[0]);
@@ -3247,9 +3354,12 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
       if (at) entry.moves.push(mvRapid(at.x, at.y, clearanceZ));
     }
     // The finish entry's direction record covers the loops it
-    // actually finished (V4.21c).
+    // actually finished (V4.21c). The tear-out record covers the
+    // same loops (V4.21e).
     const finishDirs = dirsFor(finishLoopIndices);
     if (finishDirs) entry.cut_directions = finishDirs;
+    const finishRisks = risksFor(finishLoopIndices);
+    if (finishRisks) entry.tear_out_risks = finishRisks;
     entries.push(entry);
   }
   return entries;
