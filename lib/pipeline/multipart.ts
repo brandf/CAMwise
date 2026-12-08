@@ -125,6 +125,7 @@ import {
   profileToolDiameter,
   pyStrFloat,
   toolplanSettings,
+  zeroDepthFacingSkips,
   type PlanInputLayer,
   type ToolplanSettings,
 } from "./toolplan.ts";
@@ -969,15 +970,26 @@ export async function runMultiPart(
   if (mode === "full" || mode === "manifest") {
     writeFileSync(join(outdir, "manifest.json"), JSON.stringify(manifest, null, 2));
     if (toolPlan.plans.length > 0 && chosen !== null) {
+      // B7 (M3 follow-up): a zero-depth facing is known at plan
+      // time — carry its generator skip in the plan-time manifest
+      // (manifestTxt's 6th parameter), or the toolpaths-time
+      // rewrite adds it and the manifest changes after the plan
+      // (v25 test 14 byte-identity). The detail matches the
+      // generator's exactly, so the merge dedupes it.
+      const genSkipped = zeroDepthFacingSkips(
+        combinedLayers as PlanInputLayer[],
+        mergedStockMm,
+        partsOut,
+      );
       writeFileSync(
         join(outdir, "manifest.txt"),
-        manifestTxt(chosen, combinedLayers as PlanInputLayer[], `${stem}.dxf`, settings, combinedFlags),
+        manifestTxt(chosen, combinedLayers as PlanInputLayer[], `${stem}.dxf`, settings, combinedFlags, genSkipped),
       );
       for (const p of toolPlan.plans) {
         if (p.id !== chosen.id) {
           writeFileSync(
             join(outdir, `manifest_plan_${p.id}.txt`),
-            manifestTxt(p, combinedLayers as PlanInputLayer[], `${stem}.dxf`, settings, combinedFlags),
+            manifestTxt(p, combinedLayers as PlanInputLayer[], `${stem}.dxf`, settings, combinedFlags, genSkipped),
           );
         }
       }

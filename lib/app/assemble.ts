@@ -64,9 +64,11 @@ import {
   CAMWISE_VERSION,
   addGeneratorSkipsToManifest,
   dedupeGeneratorSkips,
+  facingStockTopMm,
   formatToolPlanReport,
   manifestTxt,
   toolplanSettings,
+  zeroDepthFacingSkips,
   type PartManifest,
 } from "../pipeline/index.ts";
 import {
@@ -858,15 +860,29 @@ export function assembleSinglePart(
     const flatChosen =
       flatToolPlan.plans.find((p) => p.id === toolPlan.chosen) ?? flatToolPlan.plans[0] ?? null;
     if (flatChosen !== null) {
+      // B7 (M3 follow-up): a zero-depth facing is known at plan
+      // time — carry its generator skip in the plan-time manifest
+      // (manifestTxt's 6th parameter), or the toolpaths-time
+      // rewrite adds it and the manifest changes after the plan
+      // (v25 test 14 byte-identity). The detail matches the
+      // generator's exactly, so the merge dedupes it. The flat
+      // layers are unprefixed; the single part's top is the
+      // fallback when a layer names no (matching) part.
+      const genSkipped = zeroDepthFacingSkips(
+        flatLayersForTxt,
+        facingStockTopMm(job.material?.thickness ?? null, flatLayersForTxt, job.parts),
+        job.parts,
+        job.parts.length === 1 ? (job.parts[0]?.z_top ?? null) : null,
+      );
       writeFileSync(
         join(tmpdir, "manifest.txt"),
-        manifestTxt(flatChosen, flatLayersForTxt, `${stem}.dxf`, settings, job.flags),
+        manifestTxt(flatChosen, flatLayersForTxt, `${stem}.dxf`, settings, job.flags, genSkipped),
       );
       for (const pl of flatToolPlan.plans) {
         if (pl.id !== flatChosen.id) {
           writeFileSync(
             join(tmpdir, `manifest_plan_${pl.id}.txt`),
-            manifestTxt(pl, flatLayersForTxt, `${stem}.dxf`, settings, job.flags),
+            manifestTxt(pl, flatLayersForTxt, `${stem}.dxf`, settings, job.flags, genSkipped),
           );
         }
       }

@@ -4092,6 +4092,54 @@ export function addGeneratorSkipsToManifest(
   return kept.join("\n");
 }
 
+/** Zero-depth facing skips, known at plan time (B7 M3 follow-up).
+ * A facing the B7 stock rule keeps at depth 0 (the part top IS
+ * the stock top) is emitted by the generator as a zero-move entry
+ * carrying a zero_depth skip — and the section-level skipped list
+ * (hence the manifest, via updateManifestSkips) carries it too.
+ * The plan-time manifest must already carry it, or the manifest
+ * changes at toolpaths time and the v25 test 14 byte-identity
+ * breaks. The detail is built to match the generator's exactly
+ * (buildFacing: `facing ${layer} has no depth (top ${zTop}
+ * bottom ${zBot})`, zTop the B7 stockTop, zBot the part top), so
+ * the toolpaths-time merge dedupes it to the same single entry.
+ * Only facings the plan keeps at depth 0 are listed — a facing
+ * with positive depth is cut, not skipped. A layer naming no
+ * part belongs to the single implicit part (singleZTop). */
+export function zeroDepthFacingSkips(
+  layers: readonly PlanInputLayer[],
+  stockTop: number,
+  parts: readonly { name?: unknown; z_top?: unknown }[],
+  singleZTop?: number | null,
+): { layer: string; reason: string; detail: string }[] {
+  const partTop = new Map<string, number>();
+  for (const p of parts) {
+    if (typeof p.name === "string" && typeof p.z_top === "number" && Number.isFinite(p.z_top)) {
+      partTop.set(p.name, p.z_top);
+    }
+  }
+  const out: { layer: string; reason: string; detail: string }[] = [];
+  for (const L of layers) {
+    if (L.operation !== "facing") continue;
+    const depth = L.est?.depth_mm ?? L.cut_depth;
+    if (depth !== 0) continue;
+    // A layer naming an unknown part (the flat single-part
+    // presentation strips the prefix) falls back to the single
+    // part's top when there is one.
+    const top =
+      typeof L.part === "string"
+        ? (partTop.get(L.part) ?? singleZTop ?? null)
+        : (singleZTop ?? null);
+    if (top === null) continue;
+    out.push({
+      layer: L.layer,
+      reason: "zero_depth",
+      detail: `facing ${L.layer} has no depth (top ${stockTop} bottom ${top})`,
+    });
+  }
+  return out;
+}
+
 /** manifest.txt v2: # tool / # tabs / # plan comment lines,
  * then layer|operation|start|cut|part|tool_id|allowance|kind
  * per layer, in cut order. Old gadgets ignore the extra

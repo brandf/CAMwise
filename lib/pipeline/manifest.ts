@@ -90,8 +90,10 @@ import { rotateAboutCentre, translationMatrix } from "./orient.ts";
 import { refreshOutputs } from "./stages.ts";
 import { type PinPosition } from "./layout.ts";
 import {
+  facingStockTopMm,
   manifestTxt,
   toolplanSettings,
+  zeroDepthFacingSkips,
   type PlanInputLayer,
 } from "./toolplan.ts";
 
@@ -331,16 +333,28 @@ export async function convertJobToManifest(
   if (mode === "full" || mode === "manifest") {
     const layers = job.layers as PlanInputLayer[];
     if (toolPlan.plans.length > 0 && chosen !== null) {
+      // B7 (M3 follow-up): a zero-depth facing is known at plan
+      // time — carry its generator skip in the plan-time manifest
+      // (manifestTxt's 6th parameter), or the toolpaths-time
+      // rewrite adds it and the manifest changes after the plan
+      // (v25 test 14 byte-identity). The detail matches the
+      // generator's exactly, so the merge dedupes it.
+      const genSkipped = zeroDepthFacingSkips(
+        layers,
+        facingStockTopMm(job.material?.thickness ?? null, job.layers, job.parts),
+        job.parts,
+        job.parts.length === 1 ? (job.parts[0]?.z_top ?? null) : null,
+      );
       manifestTxtPath = join(dir.root, "manifest.txt");
       writeFileSync(
         manifestTxtPath,
-        manifestTxt(chosen, layers, `${stem}.dxf`, settings, combinedFlags),
+        manifestTxt(chosen, layers, `${stem}.dxf`, settings, combinedFlags, genSkipped),
       );
       for (const pl of toolPlan.plans) {
         if (pl.id !== chosen.id) {
           writeFileSync(
             join(dir.root, `manifest_plan_${pl.id}.txt`),
-            manifestTxt(pl, layers, `${stem}.dxf`, settings, combinedFlags),
+            manifestTxt(pl, layers, `${stem}.dxf`, settings, combinedFlags, genSkipped),
           );
         }
       }
