@@ -363,7 +363,7 @@ describe("VALIDATION.md §4 regressions", () => {
       const drill = (j.layers as any[]).find((l) => l.layer === "P01_P01__DRILL_D2.25_D1.55_START1.50")!;
       expect(drill.depends_on).toBe("P01_P01__POCKET_D1.50");
       expect(drill.start_depth).toBe(1.5);
-      // Plan A: EM 1/4 + Drill 2.25, 2 tools, 2 changes, 842.3 s (821.8 + 20.5 E1 facing)
+      // Plan A: EM 1/4 + Drill 2.25, 2 tools, 2 changes, 840.3 s (821.8 + 20.5 E1 facing; corpus-b7 M3 re-pin 842.5 -> 840.3, -2.2 facing)
       // (B24: the 5.03 mm step-pocket rib is cut with the 1/4"
       // tool at 0.66 mm/side overcut, so the EM3.17 drops out
       // of the set; total is the B24 proof case).
@@ -371,7 +371,7 @@ describe("VALIDATION.md §4 regressions", () => {
       const plans = j.tool_plan.plans as any[];
       expect(plans[0]!.tools.map((t: any) => t.id)).toEqual(["EM6.35", "D2.25"]);
       expect(plans[0]!.tool_changes).toBe(2);
-      expect(plans[0]!.total_seconds).toBe(842.5);
+      expect(plans[0]!.total_seconds).toBe(840.3);
       // Cut order: facings first, then pockets and drills
       // interleaved, profiles last. (B24: the overcut puts all
       // four pockets on the 1/4 in tool, so the tool-grouping
@@ -707,7 +707,8 @@ describe("VALIDATION.md §4 regressions", () => {
       // are unchanged. Measured fresh on the branch with this test's
       // own invocation (throwaway home, --mode full, no --auto);
       // base re-runs 9741.2.
-      expect(planA.total_seconds).toBe(9656.8);
+      // corpus-b7 (V4.25) re-pin: 9656.8 -> 9655.1 (-1.7). The B7 facing-stock fix prices facing from the B7 stockTop (facingStockTopMm) instead of the suggested stock; the kookabus facing depths shrink. Measured fresh on the rebased tree with this test's own invocation (throwaway home, --mode full, no --auto).
+      expect(planA.total_seconds).toBe(9655.1);
       expect(j.spacing.profile_tools_from).toBe("plan A");
       expect(j.flags.some((f: string) => f.includes("TOOL PLAN"))).toBe(false);
       expect(partByLabel(j, "P01").layers.length).toBe(9);

@@ -202,18 +202,19 @@ describe("stages: real container (auto) — the V4.6 acceptance", () => {
     // B24: the step pocket overcuts 0.66 mm/side with the 1/4 in
     // tool instead of adding the 1/8 in tool, so Plan A is
     // EM6.35 + D2.25, 2 changes at the effective 300 s — total
-    // 842.3 s (242.3 cutting + 600 changes; 221.8 + 20.5 E1 facing,
-    // V4.24 E1 — cutting measured 242.3 on the rebased branch; 208.7 + 7.3 E3 travel,
+    // 840.3 s (240.3 cutting + 600 changes; 221.8 + 20.5 E1 facing
+    // pre-M3, V4.24 E1 — cutting measured 240.3 on the rebased branch; 208.7 + 7.3 E3 travel,
     // V4.24 slice 7 — cutting measured 216.0 on the merged tree),
     // matching the Python
     // B24 reference exactly. (V4.24 slice 5 re-based the cutting
     // 165.9 -> 208.7: whole-level MRR + the ring-cap move the
     // facing and pocket prices toward motion; the change cost
-    // and the tool set are untouched.)
-    expectClose(a.cutting_seconds, 242.3, 1e-6);
+    // and the tool set are untouched. Corpus-b7 M3 re-pin:
+    // cutting 242.3 -> 240.3, total 842.3 -> 840.3.)
+    expectClose(a.cutting_seconds, 240.3, 1e-6);
     expectClose(a.change_seconds, 600, 1e-9);
-    expectClose(a.cutting_seconds + a.change_seconds, 842.3, 1e-6);
-    // 842.3 s = 14.04 min, which displays as 14.0 min.
+    expectClose(a.cutting_seconds + a.change_seconds, 840.3, 1e-6);
+    // 840.3 s = 14.0 min, which displays as 14.0 min.
     expect(Math.round(((a.cutting_seconds + a.change_seconds) / 60) * 10) / 10).toBe(14);
   }, 120_000);
 });

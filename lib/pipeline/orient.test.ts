@@ -299,7 +299,7 @@ describe("searchOrientations determinism (v424orientdet)", () => {
   // search. First-hand re-measurement showed the delta is an
   // invocation difference, not nondeterminism: --auto WITHOUT
   // --config reproduces the run-1 triple exactly (container
-  // 603.7, real_container 842.5, machined 738.5), because the
+  // 603.7, real_container 840.3, machined 738.5), because the
   // run's effective config is code defaults + the --config file
   // (home preferences.json supplies only the Z-zero fallback) —
   // and the search still picks +Z in both variants. This test
