@@ -618,6 +618,12 @@ function toolpathsSummaryFromJob(job: any): any {
       layer: s.layer ?? null,
       loop: s.loop ?? null,
       reason: s.reason ?? null,
+      // B7 (M3 follow-up): the detail rides along — the listing
+      // summary mirrors the job's skipped entries (v25 test 14
+      // asserts equality), and a skip without its reason sentence
+      // is a bare label. The summary previously dropped it, which
+      // was invisible while no listed job carried a skip.
+      detail: s.detail ?? null,
     })),
   };
 }
