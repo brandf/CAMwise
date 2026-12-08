@@ -401,18 +401,21 @@ function tslotF(prep: PreparedSim): {
   return { topFloor, bottomCeil, tier2 };
 }
 
-/** The verify leg's pre-pass (v424gpueight M1): the prepass the GPU
- * sim verify leg runs on. `coarse` asks for the job's own stock
+/** The verify leg's pre-pass (v424gpueight M2): the prepass the GPU
+ * sim verify leg runs on. `coarse` runs it at the job's own stock
  * pitch (prep.pitch.pitch_mm — the pitch the stored CPU sim record
- * already uses) instead of the finest prepass pitch, so a wide sheet
- * like eight_parts (580x110 mm: 11600x2200 @ 0.05 mm, 475,670 bin
- * pairs) verifies at the pitch it was planned at. M1: the flag is
- * accepted but ignored — the leg still runs the fine prepass, so
- * the work-budget test below FAILS (RED). M2 wires the flag to
- * runPrepass's forcePitchMm hook. */
+ * already uses, sim.pitch_mm) instead of the finest prepass pitch,
+ * so a wide sheet like eight_parts (580x110 mm) verifies at the
+ * pitch it was planned at: 5800x1100 @ 0.1 mm, 138,053 bin pairs
+ * (vs 11600x2200 @ 0.05 mm, 475,670) — measured 3.1x faster
+ * end-to-end (diag 150 s -> 49 s). The stock pitch is an exact
+ * doubling of the fine pitch (0.05 -> 0.1 for eight_parts), which
+ * runPrepass's forcePitchMm hook requires. Only the eight_parts
+ * leg opts in; every other job keeps the fine prepass, so their
+ * tier pins do not move. */
 function verifyLegPrepass(prep: PreparedSim, coarse: boolean): PrepassResult {
-  void coarse;
-  return runPrepass(prep);
+  if (!coarse) return runPrepass(prep);
+  return runPrepass(prep, { forcePitchMm: prep.pitch.pitch_mm });
 }
 
 /** Drive the v2 GPU engine directly (the simulateGpu path, but
@@ -1002,14 +1005,16 @@ describe("verifySim (GPU)", () => {
     await verifyFlatJobPasses("machined", "docs-v4/bench/runs/jobs/machined/job.json");
   }, 300_000);
 
-  /** The eight_parts verify leg's work budget (v424gpueight M1 RED):
+  /** The eight_parts verify leg's work budget (v424gpueight M1/M2):
    * the leg's cost is the prepass work (bin pairs — one (tile,
    * segment) pair per kernel column-sweep), and at the fine 0.05 mm
    * pitch eight_parts carries 475,670 of them (11600x2200 grid, 414
    * chunks, 66,783 tiles), which measured 574 s quiet / 624 s loaded
    * on 2026-12-02 against the 600 s timeout — and 225 s solo on
    * 2026-12-07, so the cost is load-dependent and a wall-time bound
-   * would be flaky; the work budget is the deterministic pin. The
+   * would be flaky; the work budget is the deterministic pin. M2
+   * runs the leg at the job's stock pitch (0.1 mm): 138,053 bin
+   * pairs, 3.1x faster end-to-end (diag 150 s -> 49 s). The
    * bound (300,000) sits between the fine-pitch 475,670 and the
    * stock-pitch 138,053 measured 2026-12-07. Host-only (prepass,
    * no GPU): ~2 s. Skips when the bench fixture is absent, like
@@ -1033,7 +1038,12 @@ describe("verifySim (GPU)", () => {
     // 600 s, not 300 s: the facing moves nearly double the job
     // (4712 vs 2662 moves) and the GPU sim runs ~370 s on
     // lavapipe under shared-VM load — the 300 s timeout killed
-    // it twice before the sim finished.
+    // it twice before the sim finished. v424gpueight: the leg
+    // runs at the job's stock pitch (0.1 mm, coarseVerifyPitch)
+    // instead of the fine 0.05 mm prepass pitch — 138,053 vs
+    // 475,670 bin pairs, ~3x faster (225 s -> ~75 s solo) — and
+    // the 600 s timeout is UNCHANGED (no silent raise: the fix
+    // is the speedup, not the timeout).
   }, 600_000);
 
   test("real_container_auto: a good GPU sim passes", async () => {
