@@ -104,6 +104,24 @@ export const DEFAULT_PENALTIES: OrientationPenalties = {
  * DEFAULT_TIE_MINUTES). */
 export const DEFAULT_TIE_MINUTES = 0.5;
 
+/** The grain term's weight (V4.21b): equivalent minutes per
+ * mm of the part's long-edge length. An orientation whose
+ * long (critical) edges run with the grain is credited this
+ * rate times the long length; one whose long edges run
+ * cross-grain is charged the same. 0.15 min/mm puts a
+ * 100 mm cross-grain edge at 15 minutes — inside the
+ * existing penalty scale (a pocket-not-from-top is 5, a
+ * flip is 25), so grain alignment can decide a close call
+ * but cannot overturn a large cut-time gap. Named and
+ * exported so the weight can be tuned from one place. */
+export const GRAIN_MINUTES_PER_MM = 0.15;
+
+/** Footprints within this many mm of square have no long
+ * axis — their long edges run both ways, so no orientation
+ * can improve their grain alignment and the term is 0
+ * (the prune tolerance, 0.05 mm). */
+export const GRAIN_SQUARE_TOL_MM = 0.05;
+
 // ---------------------------------------------------------------------
 // Material (re-homed from classify.ts in V4.5)
 // ---------------------------------------------------------------------
@@ -471,9 +489,13 @@ export function orientSolid(
 // ---------------------------------------------------------------------
 
 /** One orientation's score breakdown (score_manifest's
- * breakdown dict). */
+ * breakdown dict). grain_minutes is the V4.21b grain term:
+ * negative (a credit) when the part's long edges run with
+ * the grain, positive (a charge) when they run cross-grain,
+ * 0 when no grain is recorded or the footprint is square. */
 export interface ScoreBreakdown {
   cut_minutes: number;
+  grain_minutes: number;
   holes_not_from_top: number;
   pockets_not_from_top: number;
   flip: boolean;
@@ -481,12 +503,45 @@ export interface ScoreBreakdown {
   no_plan: boolean;
 }
 
+/** The grain term for one orientation (V4.21b): how well
+ * this orientation's long (critical) edges align with the
+ * sheet grain. The part's long edges run along its
+ * footprint's long axis — the profile's long sides — so the
+ * term reads the oriented stock footprint: the long axis is
+ * the longer footprint side, the long length is its extent.
+ * Grain along that axis credits GRAIN_MINUTES_PER_MM per mm
+ * (the edges run with the grain, exit edges least visible);
+ * grain across it charges the same rate (the long edges run
+ * cross-grain, the tear-out risk). Square footprints have no
+ * long axis and no term; no recorded grain is no term — a
+ * no-grain job scores exactly as before. Short edges do not
+ * count: a side orientation's thin footprint shares the flat
+ * orientation's long axis and long length, so the two score
+ * the same grain term and the cut time still decides between
+ * them. */
+export function grainTermMinutes(
+  stock: PartManifest["stock"] | null,
+  grain: ResolvedConfig["grain_direction"],
+): number {
+  if (grain === null || stock === null) return 0;
+  const fx = stock.x_max - stock.x_min;
+  const fy = stock.y_max - stock.y_min;
+  const longLen = Math.max(fx, fy);
+  const shortLen = Math.min(fx, fy);
+  if (longLen - shortLen < GRAIN_SQUARE_TOL_MM) return 0;
+  const longAxis: ResolvedConfig["grain_direction"] = fx >= fy ? "x" : "y";
+  const sign = longAxis === grain ? -1 : 1;
+  return pyRound(sign * GRAIN_MINUTES_PER_MM * longLen, 2);
+}
+
 /** Score one orientation's classifier output (the
  * PartManifest). The cut time comes from a real tool plan
  * run in-process on these layers (toolplan.planTools); the
  * penalties price what the cut time leaves out — above all
  * holes with no toolpath, which is what makes an orientation
- * double-sided. */
+ * double-sided. The grain term (V4.21b, grainTermMinutes)
+ * prices the grain alignment alongside the cut time: it is
+ * 0 when no grain direction is recorded. */
 export function scoreManifest(
   man: PartManifest,
   config: ResolvedConfig,
@@ -495,6 +550,7 @@ export function scoreManifest(
   const penalties = config.orientation_penalties;
   const breakdown: ScoreBreakdown = {
     cut_minutes: 0.0,
+    grain_minutes: 0.0,
     holes_not_from_top: 0,
     pockets_not_from_top: 0,
     flip: false,
@@ -516,6 +572,11 @@ export function scoreManifest(
     breakdown.no_plan = true;
   }
   let score = breakdown.cut_minutes;
+  // The grain term (V4.21b): alongside cut time, from the
+  // resolved config's recorded grain — 0 when no grain is
+  // recorded, so a no-grain job scores exactly as before.
+  breakdown.grain_minutes = grainTermMinutes(stock, config.grain_direction);
+  score += breakdown.grain_minutes;
   if (breakdown.no_plan) score += penalties.no_plan;
   const nHole = (man.flags ?? []).filter((f) => f.startsWith("HOLE NOT FROM TOP")).length;
   const nPocket = (man.flags ?? []).filter((f) => f.startsWith("POCKET NOT FROM TOP")).length;
@@ -567,6 +628,9 @@ export interface OrientationEntry extends OrientationScore {
   footprint_mm: [number, number];
   holes: number;
   pockets: number;
+  /** The V4.21b grain term for this orientation (always
+   * present internally, 0 when no grain is recorded). */
+  grain_minutes: number;
 }
 
 /** The search result (orient_search.search's return dict).
@@ -662,6 +726,7 @@ export async function searchOrientations(
         score,
         flip: breakdown.flip,
         cut_minutes: breakdown.cut_minutes,
+        grain_minutes: breakdown.grain_minutes,
         holes_not_from_top: breakdown.holes_not_from_top,
         pockets_not_from_top: breakdown.pockets_not_from_top,
         post: breakdown.post,
@@ -728,6 +793,10 @@ export function toOrientationSearchResult(search: OrientationSearch): Orientatio
       orientation: e.orientation,
       flip: e.flip,
       cut_minutes: e.cut_minutes,
+      // The grain term is conditionally emitted (the V4.17
+      // pattern): a zero term emits no key, so a no-grain job's
+      // recorded search is byte-identical to before (b).
+      ...(e.grain_minutes !== 0 ? { grain_minutes: e.grain_minutes } : {}),
       score: e.score,
       flags: e.flags,
       layers: e.layers,

@@ -56,11 +56,15 @@ export interface HoleInfo {
 /** One orientation candidate, per part (the orientation search
  * ranks all six axis-aligned orientations). `score` is the
  * ranked minutes + penalties (the number the search sorts by);
- * cut_minutes is the plan time alone. */
+ * cut_minutes is the plan time alone. `grain_minutes` is the
+ * V4.21b grain term, conditionally present: absent when the term
+ * is zero (no grain recorded, or a square footprint), so a
+ * no-grain job's recorded search is byte-identical to before. */
 export interface OrientationScore {
   orientation: string;
   flip: boolean;
   cut_minutes: number;
+  grain_minutes?: number;
   score: number;
   flags: number;
   layers: number;
