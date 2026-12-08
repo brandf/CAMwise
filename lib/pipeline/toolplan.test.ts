@@ -1409,3 +1409,115 @@ describe("through-cut flute mixed plan (V4.21d, M2)", () => {
     expect(a.cutting_seconds).toBe(plain.cutting_seconds);
   });
 });
+
+describe("B11 tool-plan error over-reports cap-blocked layers", () => {
+  // BACKLOG.md:955 (B11, V4.25 corpus): the no-plan error listed
+  // ColletWrench's POCKET_D6.00 as cap-blocked although EM6.35
+  // fits it — cap = max(37/6, 6.35) = 6.35 and fits(6.35, 24.506)
+  // (6.35 <= 24.506 - 0.5) — and only the 0.28 mm pocket truly
+  // has no tool. The cap-blocked list accumulated across
+  // endmill-set combinations: a set holding only tools above the
+  // cap pushed the layer even though the {EM6.35} set fits it.
+  // Acceptance: the error lists only layers with no fitting tool
+  // in *any* combination.
+  //
+  // The live ColletWrench job no longer reaches the no-plan error
+  // on this base (the 0.28 mm D12.00 pocket is skipped by the B3
+  // unadmitted-pocket rule, so the job plans) — so the job-killer
+  // here is a facing no tool fits (facing keeps the hard fit rule
+  // and is never skipped), standing in for D12.00's role as the
+  // layer that truly has no tool. The D6.00 layer carries the
+  // spec's numbers (min_width 24.506, part smallest side 37).
+  // The pocket leads the layer list on purpose: a cap-failing
+  // candidate breaks at the first layer the cap empties, so a
+  // facing first would shield the pocket from ever being pushed
+  // (the same flaw, one layer earlier — the base error then lists
+  // the facing instead). The acceptance is order-independent: no
+  // layer with a fitting tool in any combination may be listed.
+  function colletLayers(): PlanInputLayer[] {
+    return [
+      {
+        layer: "ColletWrench__POCKET_D6.00", operation: "pocket", part: "ColletWrench",
+        start_depth: 0, cut_depth: 6.0,
+        est: { area_mm2: 432.625, min_width_mm: 24.506, depth_mm: 6.0, perimeter_mm: 175.549, corner_radius_mm: 0 },
+      },
+      {
+        layer: "ColletWrench__PROFILE_THRU", operation: "profile", part: "ColletWrench",
+        start_depth: 0, cut_depth: 30.0,
+        est: { perimeter_mm: 261.106, depth_mm: 30.0, min_width_mm: 37.0 },
+      },
+      {
+        layer: "ColletWrench__FACING", operation: "facing", part: "ColletWrench",
+        start_depth: 0, cut_depth: 1.0,
+        est: { area_mm2: 2070.829, min_width_mm: 37.0, depth_mm: 1.0, perimeter_mm: 261.106 },
+      },
+      // The job-killer: a facing 0.50 mm wide — no standard
+      // endmill fits it (smallest is 0.50 mm, and fits needs
+      // clearance), so no combination plans.
+      {
+        layer: "ColletWrench__FACING_NARROW", operation: "facing", part: "ColletWrench",
+        start_depth: 0, cut_depth: 0.5,
+        est: { area_mm2: 1.0, min_width_mm: 0.5, depth_mm: 0.5, perimeter_mm: 4.0 },
+      },
+    ];
+  }
+
+  test("cap-blocked error names only layers with no fitting tool in any combination", () => {
+    const result = planTools(colletLayers(), SETTINGS, 37.0);
+    expect(result.plans).toEqual([]);
+    expect(result.error).not.toBeNull();
+    // EM6.35 fits POCKET_D6.00 (fits + the 6.35 cap), so the
+    // pocket — and the facing / outer profile, which EM6.35 also
+    // fits — must not appear in a cap-blocked clause at all.
+    expect(result.error).not.toContain("tool cap");
+    expect(result.error).not.toContain("POCKET_D6.00");
+    // The only layer with no fitting tool is the narrow facing,
+    // and the error names it as the cause.
+    expect(result.error).toContain("ColletWrench__FACING_NARROW");
+  });
+
+  test("a layer the cap truly blocks in every combination is still named", () => {
+    // Positive control: floor off, part smallest side 2.9 mm, so
+    // the cap is 2.9/6 = 0.48 mm — below the smallest standard
+    // endmill (0.50 mm). The pocket fits tools but none under
+    // the cap, in any combination, so it IS cap-blocked.
+    const st = toolplanSettings({ ...CFG, max_endmill_floor_mm: null });
+    const result = planTools(colletLayers(), st, 2.9);
+    expect(result.plans).toEqual([]);
+    expect(result.error).not.toBeNull();
+    expect(result.error).toContain("tool cap");
+    expect(result.error).toContain("ColletWrench__POCKET_D6.00");
+  });
+
+  test("profile-cap clause names only layers the packed cap truly blocks", () => {
+    // Positive control for the packed profile cap: the tool-size
+    // cap admits every tool (part smallest side 200 mm) but the
+    // packed profile cap is 0.40 mm — below the smallest endmill —
+    // so the outer profile has no fitting tool under it in any
+    // combination. The pocket is unaffected (profileCaps caps
+    // profiles only), so no tool-cap clause may appear.
+    const layers: PlanInputLayer[] = [
+      {
+        layer: "P01__POCKET", operation: "pocket", part: "P01",
+        start_depth: 0, cut_depth: 10.0,
+        est: { area_mm2: 100000.0, min_width_mm: 30.0, depth_mm: 10.0, perimeter_mm: 1200.0, corner_radius_mm: null },
+      },
+      {
+        layer: "P01__PROFILE_THRU", operation: "profile", part: "P01",
+        start_depth: 0, cut_depth: 10.0,
+        est: { perimeter_mm: 1200.0, depth_mm: 10.0 },
+      },
+      {
+        layer: "P01__FACING_NARROW", operation: "facing", part: "P01",
+        start_depth: 0, cut_depth: 0.5,
+        est: { area_mm2: 1.0, min_width_mm: 0.5, depth_mm: 0.5, perimeter_mm: 4.0 },
+      },
+    ];
+    const result = planTools(layers, SETTINGS, 200.0, null, { P01: 0.4 });
+    expect(result.plans).toEqual([]);
+    expect(result.error).not.toBeNull();
+    expect(result.error).toContain("packed profile cap");
+    expect(result.error).toContain("P01__PROFILE_THRU");
+    expect(result.error).not.toContain("tool cap");
+  });
+});
