@@ -1,0 +1,369 @@
+// execution/sim_playback_gpu.test.ts — V4.22 GPU-engine progressive sim playback.
+//
+// The viewer plays while the GPU sim computes: the session renders
+// up to the computed slice and plays from slice 0 while later
+// slices compute; the playhead cannot pass the computed frontier
+// (a seek ahead is held at the frontier, never silently wrong);
+// a slice completing extends the frontier live. The GPU engine
+// upgrades chunk tiers on bails mid-run, so the session promotes
+// its seek grid to the live tiers as slices complete (see
+// sim_playback_gpu.ts) — a stale-tier grid cannot apply the new
+// slice's entries.
+//
+// M1 RED: the session does not exist yet — the tests below pin the
+// behaviour the current code cannot do (no playable view before GPU
+// completion, no frontier in the GPU seek path — see the battery
+// log §0). The container job is the real job for the proof: 293
+// moves, 243.0 s cut, 8 slices (slice 0 ends at move 107, same as
+// the CPU session).
+//
+// Correctness anchors — the GPU engine's two bars, exactly as
+// sim_gpu_v2.test.ts "GPU seek: slice boundary + mid-slice"
+// states them (the f32-vs-f64 ULP noise makes bit-identity
+// unachievable mid-slice, so the banded bar is the honest one
+// there, as the existing GPU seek test already accepts):
+//   - slice-boundary playheads: bit-identical (gridsEqual) to the
+//     GPU engine's own boundary grid (readbackGrid + clone of
+//     the manager grid after the slice);
+//   - mid-slice playheads: banded 0/0 (compareGridsBanded, 0.1 mm)
+//     vs a fresh CPU sim of [0, playhead).
+// The promotion proof is the synthetic T-slot job from
+// sim_bail.test.ts (seedTierCap 0 — 1 slice, exactly 1 bail,
+// chunk 0 Tier 0→2): the session must promote chunk 0 during
+// that single step and the frontier grid must be bit-identical
+// to the engine's boundary grid.
+import { describe, test, expect } from "bun:test";
+import { readFileSync } from "node:fs";
+import { prepareSim, simulateRangeIntervals, type PreparedSim } from "./sim.ts";
+import { createSimGrid, cloneSimGrid, gridToHeights, type SimGrid } from "./sim_grid.ts";
+import { compareGridsBanded } from "./sim_gpu.ts";
+import { runPrepass } from "./sim_prepass.ts";
+import { acquireDawn } from "./dawn.ts";
+import { gridsEqual } from "./sim_seek.ts";
+import type { ToolpathsIn } from "./moves.ts";
+import {
+  createGpuProgressivePlayback,
+  stepPlaybackGpu,
+  seekPlaybackGpu,
+  advancePlaybackGpu,
+  playbackStatusGpu,
+  partialSeekDataGpu,
+  finishGpuPlayback,
+  disposeGpuPlayback,
+  type GpuProgressivePlayback,
+} from "./sim_playback_gpu.ts";
+
+const CONTAINER_JOB = "docs-v4/bench/runs/jobs/container/job.json";
+
+/** The GPU engine's own grid at the current frontier: sync the
+ * manager grid from the device's planes buffer, then clone it.
+ * The session never resims on the device, so the device holds
+ * the post-frontier state. */
+async function boundaryGrid(p: GpuProgressivePlayback): Promise<SimGrid> {
+  await p.handle.readbackGrid();
+  return cloneSimGrid(p.manager.grid);
+}
+
+/** Fresh CPU simulation of moves [0, n) on the session's prepass
+ * grid (same dims + tiers as the manager grid). */
+function freshCpuGridTo(p: GpuProgressivePlayback, n: number): SimGrid {
+  const g = p.manager.grid;
+  const grid = createSimGrid(p.prep.stock, g.pitchMm, g.nx, g.ny);
+  grid.tiers.set(g.tiers);
+  simulateRangeIntervals(grid, p.prep.flat, p.prep.tools, 0, n);
+  return grid;
+}
+
+/** Banded 0/0 vs a fresh CPU sim of [0, n) — the mid-slice bar. */
+function expectBandedVsFreshCpu(p: GpuProgressivePlayback, n: number): void {
+  const fresh = freshCpuGridTo(p, n);
+  const banded = compareGridsBanded(
+    gridToHeights(p.grid), gridToHeights(fresh), p.grid.nx, p.grid.ny, 0.1,
+  );
+  expect(banded.mismatched).toBe(0);
+  expect(banded.clusters).toBe(0);
+  expect(banded.maxCluster).toBe(0);
+}
+
+function containerPrep(): PreparedSim {
+  const job = JSON.parse(readFileSync(CONTAINER_JOB, "utf8")) as Record<string, unknown>;
+  return prepareSim(job);
+}
+
+/** Create a GPU session on a fresh Dawn device. The caller owns
+ * both — dispose the session first, then the device. */
+async function gpuSession(prep: PreparedSim, prepass?: Parameters<typeof createGpuProgressivePlayback>[2]["prepass"]) {
+  const dawn = await acquireDawn();
+  const p = createGpuProgressivePlayback(prep, dawn.device, prepass ? { prepass } : {});
+  return { dawn, p };
+}
+
+describe("GPU progressive playback on the real container job", () => {
+  test("play starts before the GPU sim completes", async () => {
+    const { dawn, p } = await gpuSession(containerPrep());
+    try {
+      const st0 = playbackStatusGpu(p);
+      expect(st0.totalMoves).toBe(293);
+      expect(st0.totalSlices).toBe(8);
+      expect(st0.playheadMove).toBe(0);
+      expect(st0.frontierMove).toBe(0);
+      expect(st0.complete).toBe(false);
+
+      // One GPU slice computed — 7 still to go — and the viewer
+      // can already play up to the computed frontier.
+      expect(await stepPlaybackGpu(p)).toBe(false);
+      const st1 = playbackStatusGpu(p);
+      expect(st1.frontierSlice).toBe(1);
+      expect(st1.frontierMove).toBe(107);
+      expect(st1.complete).toBe(false);
+      const played = advancePlaybackGpu(p, 200);
+      expect(played.hitFrontier).toBe(true);
+      expect(played.held).toBe(false);
+      expect(playbackStatusGpu(p).playheadMove).toBe(107);
+      expect(gridsEqual(p.grid, await boundaryGrid(p))).toBe(true);
+    } finally {
+      disposeGpuPlayback(p);
+      dawn.dispose();
+    }
+  }, 600_000);
+
+  test("the frontier advances live as slices complete", async () => {
+    const { dawn, p } = await gpuSession(containerPrep());
+    try {
+      await stepPlaybackGpu(p);
+      advancePlaybackGpu(p, 200);
+      expect(playbackStatusGpu(p).playheadMove).toBe(107);
+      expect(gridsEqual(p.grid, await boundaryGrid(p))).toBe(true);
+      await stepPlaybackGpu(p);
+      const st = playbackStatusGpu(p);
+      expect(st.frontierSlice).toBe(2);
+      expect(st.frontierMove).toBeGreaterThan(107);
+      expect(st.complete).toBe(false);
+      advancePlaybackGpu(p, 200);
+      expect(playbackStatusGpu(p).playheadMove).toBe(st.frontierMove);
+      expect(gridsEqual(p.grid, await boundaryGrid(p))).toBe(true);
+    } finally {
+      disposeGpuPlayback(p);
+      dawn.dispose();
+    }
+  }, 600_000);
+
+  test("pause halts the playhead while the GPU sim keeps computing", async () => {
+    const { dawn, p } = await gpuSession(containerPrep());
+    try {
+      await stepPlaybackGpu(p);
+      advancePlaybackGpu(p, 200);
+      expect(playbackStatusGpu(p).playheadMove).toBe(107);
+      // The sim computes a slice while the playhead stays put:
+      // stepping never moves the playhead, only the frontier.
+      await stepPlaybackGpu(p);
+      const st = playbackStatusGpu(p);
+      expect(st.frontierSlice).toBe(2);
+      expect(st.frontierMove).toBeGreaterThan(107);
+      expect(playbackStatusGpu(p).playheadMove).toBe(107);
+      // Play resumes from the parked playhead to the new frontier.
+      advancePlaybackGpu(p, 200);
+      expect(playbackStatusGpu(p).playheadMove).toBe(st.frontierMove);
+      expect(gridsEqual(p.grid, await boundaryGrid(p))).toBe(true);
+    } finally {
+      disposeGpuPlayback(p);
+      dawn.dispose();
+    }
+  }, 600_000);
+
+  test("a seek ahead of the frontier is held at the frontier", async () => {
+    const { dawn, p } = await gpuSession(containerPrep());
+    try {
+      await stepPlaybackGpu(p);
+      await stepPlaybackGpu(p);
+      const frontier = playbackStatusGpu(p).frontierMove;
+      advancePlaybackGpu(p, 200);
+      expect(playbackStatusGpu(p).playheadMove).toBe(frontier);
+      const before = cloneSimGrid(p.grid);
+      const rep = seekPlaybackGpu(p, frontier + 50);
+      expect(rep.held).toBe(true);
+      expect(rep.requestedMove).toBe(frontier + 50);
+      expect(rep.targetMove).toBe(frontier);
+      expect(playbackStatusGpu(p).playheadMove).toBe(frontier);
+      // Held, never silently wrong: the grid is exactly the
+      // frontier state, unchanged by the refused seek.
+      expect(gridsEqual(p.grid, before)).toBe(true);
+      expect(gridsEqual(p.grid, await boundaryGrid(p))).toBe(true);
+    } finally {
+      disposeGpuPlayback(p);
+      dawn.dispose();
+    }
+  }, 600_000);
+
+  test("seeking back within the frontier works, then forward again", async () => {
+    const { dawn, p } = await gpuSession(containerPrep());
+    try {
+      await stepPlaybackGpu(p);
+      await stepPlaybackGpu(p);
+      const frontier = playbackStatusGpu(p).frontierMove;
+      advancePlaybackGpu(p, 200);
+      // Back to move 50 (inside slice 0): the revert + CPU
+      // resim path is a pure CPU sim from empty stock, so the
+      // grid is bit-identical to a fresh CPU sim.
+      const back = seekPlaybackGpu(p, 50);
+      expect(back.held).toBe(false);
+      expect(back.targetMove).toBe(50);
+      expect(gridsEqual(p.grid, freshCpuGridTo(p, 50))).toBe(true);
+      // Forward to the middle of slice 1: GPU entries for slice
+      // 0 + a CPU resim of slice 1's prefix — banded 0/0 vs a
+      // fresh CPU sim (the f32/f64 ULP noise lives in the
+      // GPU-applied region).
+      const mid1 = 107 + ((frontier - 107) >> 1);
+      const fwdMid = seekPlaybackGpu(p, mid1);
+      expect(fwdMid.held).toBe(false);
+      expect(fwdMid.targetMove).toBe(mid1);
+      expectBandedVsFreshCpu(p, mid1);
+      // Forward to the frontier: back on a slice boundary,
+      // bit-identical to the engine again.
+      const fwd = seekPlaybackGpu(p, frontier);
+      expect(fwd.held).toBe(false);
+      expect(fwd.targetMove).toBe(frontier);
+      expect(gridsEqual(p.grid, await boundaryGrid(p))).toBe(true);
+    } finally {
+      disposeGpuPlayback(p);
+      dawn.dispose();
+    }
+  }, 600_000);
+
+  test("completion: the playhead reaches the end and the final grid matches the full GPU sim", async () => {
+    const { dawn, p } = await gpuSession(containerPrep());
+    try {
+      while (!(await stepPlaybackGpu(p))) {
+        // The loop is the work; the frontier extends per slice.
+      }
+      const st = playbackStatusGpu(p);
+      expect(st.complete).toBe(true);
+      expect(st.frontierMove).toBe(293);
+      const rep = seekPlaybackGpu(p, 293);
+      expect(rep.held).toBe(false);
+      expect(rep.targetMove).toBe(293);
+      expect(playbackStatusGpu(p).playheadMove).toBe(293);
+      expect(gridsEqual(p.grid, await boundaryGrid(p))).toBe(true);
+      // The finished log: the full move count, all 8 slices,
+      // the final tier table.
+      const { data } = finishGpuPlayback(p);
+      expect(data.moves).toBe(293);
+      expect(data.slices.length).toBe(8);
+      expect([...data.tierTable]).toEqual([...p.manager.tiers]);
+      // Play restarts from slice 0 after the end.
+      expect(seekPlaybackGpu(p, 0).targetMove).toBe(0);
+      const played = advancePlaybackGpu(p, 200);
+      expect(played.hitFrontier).toBe(false);
+      expect(played.held).toBe(false);
+      expect(playbackStatusGpu(p).playheadMove).toBe(200);
+      expectBandedVsFreshCpu(p, 200);
+    } finally {
+      disposeGpuPlayback(p);
+      dawn.dispose();
+    }
+  }, 600_000);
+
+  test("partialSeekData never claims the total", async () => {
+    const { dawn, p } = await gpuSession(containerPrep());
+    try {
+      await stepPlaybackGpu(p);
+      const data = partialSeekDataGpu(p);
+      expect(data.slices.length).toBe(1);
+      expect(data.moves).toBe(107);
+      expect(data.totalSeconds).toBeCloseTo(data.slices[0].endTimeS, 9);
+      expect(data.checkpoints[0]).toEqual({ move: 0, time_s: 0, slice: -1 });
+      // The tier table is the live tiers — a first touch after
+      // an upgrade allocates at the new tier.
+      expect([...data.tierTable]).toEqual([...p.manager.tiers]);
+    } finally {
+      disposeGpuPlayback(p);
+      dawn.dispose();
+    }
+  }, 600_000);
+});
+
+// The T-slot bail job (sim_bail.test.ts shape): one T-slot op on a
+// 20×20×10 stock, seeds capped at Tier 0, so the kernel bails once
+// (chunk 0 Tier 0→2) on the single slice. The session must promote
+// its seek grid during that step and the frontier grid must be
+// bit-identical to the engine's boundary grid.
+function syntheticTslotJob(): Record<string, unknown> {
+  const op: ToolpathsIn["operations"][number] = {
+    operation: "pocket", layer: "L1", tool_id: "TSLOT",
+    feed_mm_s: 10, plunge_mm_s: 5, spindle_rpm: 20000,
+    pass: { kind: "rough", stepdown_index: null },
+    side: "top",
+    moves: [
+      { t: "rapid", x: 2, y: 2, z: 15 },
+      { t: "feed", x: 2, y: 2, z: 5 },
+      { t: "feed", x: 4, y: 2, z: 5 },
+      { t: "rapid", x: 4, y: 2, z: 15 },
+    ],
+  };
+  return {
+    parts: [{ z_top: 10 }],
+    material: { thickness: 10 },
+    suggested_material: { x: 20, y: 20, thickness: 10 },
+    tool_plan: {
+      chosen: "A",
+      plans: [{
+        id: "A",
+        tools: [
+          { id: "EM3.00", kind: "endmill", dia_mm: 3 },
+          {
+            id: "TSLOT", kind: "t-slot", dia_mm: 6,
+            neck_dia_mm: 3, head_dia_mm: 6, head_height_mm: 2, head_bottom_mm: 1,
+          },
+        ],
+      }],
+    },
+    toolpaths: {
+      version: 1, plan: "A", clearance_z_mm: 15,
+      operations: [op],
+      skipped: [],
+      stats: { operations: 1, moves: 4, rapid: 0, feed: 4, arc: 0 },
+    },
+  };
+}
+
+describe("GPU progressive playback across a tier upgrade", () => {
+  test("a bail mid-run promotes the session grid and the frontier stays exact", async () => {
+    const prep = prepareSim(syntheticTslotJob());
+    const pp = runPrepass(prep, { seedTierCap: 0 });
+    expect([...pp.seedTiers]).toEqual([0, 0, 0, 0]);
+    const { dawn, p } = await gpuSession(prep, pp);
+    try {
+      expect(playbackStatusGpu(p).totalMoves).toBe(4);
+      expect(playbackStatusGpu(p).totalSlices).toBe(1);
+      // The single slice bails (chunk 0 → Tier 2) and the redo
+      // completes it — one step finishes the run.
+      expect(await stepPlaybackGpu(p)).toBe(true);
+      const st = playbackStatusGpu(p);
+      expect(st.complete).toBe(true);
+      expect(st.frontierMove).toBe(4);
+      expect(st.bailsResolved).toBe(1);
+      expect(p.manager.sliceOutcomes[0].bails).toHaveLength(1);
+      expect(p.manager.sliceOutcomes[0].bails[0].chunkIdx).toBe(0);
+      expect(p.manager.sliceOutcomes[0].bails[0].requiredTier).toBe(2);
+      // The session grid was promoted with the live tiers —
+      // without the promotion the slice's Tier 2 entries could
+      // not have applied at all.
+      expect(p.manager.tiers[0]).toBe(2);
+      expect(p.grid.tiers[0]).toBe(2);
+      // Play to the frontier: bit-identical to the engine. The
+      // advance asks for 200 moves against a 4-move frontier,
+      // so it parks at the frontier (hitFrontier).
+      const played = advancePlaybackGpu(p, 200);
+      expect(played.hitFrontier).toBe(true);
+      expect(playbackStatusGpu(p).playheadMove).toBe(4);
+      expect(gridsEqual(p.grid, await boundaryGrid(p))).toBe(true);
+      // The finished log carries the final tier table.
+      const { data } = finishGpuPlayback(p);
+      expect(data.tierTable[0]).toBe(2);
+      expect(data.moves).toBe(4);
+    } finally {
+      disposeGpuPlayback(p);
+      dawn.dispose();
+    }
+  }, 600_000);
+});
