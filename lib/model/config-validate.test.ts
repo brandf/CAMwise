@@ -18,6 +18,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { CamwiseError } from "./errors.ts";
+import type { RunConfig } from "./config.ts";
 import {
   assertRealTTrack,
   checkClampMountable,
@@ -255,6 +256,51 @@ describe("loadTools", () => {
       rmSync(home, { recursive: true, force: true });
     }
   });
+
+  // Flute geometry (V4.21d) — RED (M1): "flute" is not in TOOL_KEYS,
+  // so a compression bit in the inventory is rejected as an unknown key.
+  test("a compression-flute endmill loads with its flute recorded", () => {
+    const home = makeHome();
+    try {
+      const data = readJson(home, "tools.json");
+      const tools = data["tools"] as Record<string, unknown>[];
+      const em635 = tools.find((t) => t["id"] === "EM6.35")!;
+      em635["flute"] = "compression";
+      writeJson(home, "tools.json", data);
+      const loaded = loadTools(home).tools;
+      expect(loaded.find((t) => t.id === "EM6.35")!.flute).toBe("compression");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("a flute outside up-cut / down-cut / compression fails naming the allowed values", () => {
+    const home = makeHome();
+    try {
+      const data = readJson(home, "tools.json");
+      const tools = data["tools"] as Record<string, unknown>[];
+      const em635 = tools.find((t) => t["id"] === "EM6.35")!;
+      em635["flute"] = "spiral";
+      writeJson(home, "tools.json", data);
+      expect(() => loadTools(home)).toThrow("up-cut");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("a flute on a drill fails — a drill has no flutes", () => {
+    const home = makeHome();
+    try {
+      const data = readJson(home, "tools.json");
+      const tools = data["tools"] as Record<string, unknown>[];
+      const drill = tools.find((t) => t["id"] === "D2.25")!;
+      drill["flute"] = "compression";
+      writeJson(home, "tools.json", data);
+      expect(() => loadTools(home)).toThrow("drill");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("loadClamps + clampContactType + checkClampMountable", () => {
@@ -463,6 +509,43 @@ describe("grain_direction (V4.21a)", () => {
       resolveConfig({ configFile: { grain_direction: "y" } }).grain_direction,
     ).toBe("y");
     expect(resolveConfig().grain_direction).toBeNull();
+  });
+});
+
+describe("through_cut_flute (V4.21d)", () => {
+  // RED (M1): "through_cut_flute" is not in TOOLPLAN_KEYS, so a
+  // config requesting a compression bit for through-cuts is
+  // rejected as an unknown key and never reaches the planner.
+  test("a config carrying toolplan.through_cut_flute validates and keeps it", () => {
+    const out = validatePreferences(
+      { toolplan: { through_cut_flute: "compression" } },
+      "config file test.json",
+    );
+    expect((out.toolplan as Record<string, unknown>)["through_cut_flute"]).toBe("compression");
+    const outDown = validatePreferences(
+      { toolplan: { through_cut_flute: "down-cut" } },
+      "config file test.json",
+    );
+    expect((outDown.toolplan as Record<string, unknown>)["through_cut_flute"]).toBe("down-cut");
+  });
+
+  test("a through_cut_flute outside up-cut / down-cut / compression fails naming the allowed values", () => {
+    expect(() =>
+      validatePreferences({ toolplan: { through_cut_flute: "spiral" } }, "config file test.json"),
+    ).toThrow("compression");
+    expect(() =>
+      validatePreferences({ toolplan: { through_cut_flute: 45 } }, "config file test.json"),
+    ).toThrow("compression");
+  });
+
+  test("resolveConfig resolves through_cut_flute from the config file, null by default", () => {
+    // Cast: the field does not exist on ToolplanConfig until M2.
+    const fromFile = resolveConfig({
+      configFile: { toolplan: { through_cut_flute: "compression" } } as unknown as RunConfig,
+    }).toolplan as unknown as Record<string, unknown>;
+    expect(fromFile["through_cut_flute"]).toBe("compression");
+    const byDefault = resolveConfig().toolplan as unknown as Record<string, unknown>;
+    expect(byDefault["through_cut_flute"]).toBeNull();
   });
 });
 

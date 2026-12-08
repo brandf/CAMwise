@@ -27,6 +27,7 @@ import {
   type AssignedEntry,
   type FacingFixupLayer,
   type PlanInputLayer,
+  type ToolplanSettings,
 } from "./toolplan.ts";
 import { pocketNarrowestGap } from "./classify.ts";
 import type { ToolplanConfig } from "../model/index.ts";
@@ -1247,4 +1248,74 @@ describe("E3 travel wiring (V4.24 slice 7, milestone 2)", () => {
     expect(plan.first_entry_approach_seconds).toBe(0);
   });
 
+});
+
+// Through-cut flute (V4.21d): the tool model gains flute geometry —
+// a compression bit for through-cuts in plywood (down-cut for top-face
+// finish, up-cut for chip evacuation are the same field's other values).
+// RED (M1): no flute concept exists anywhere on the base tree — the
+// planner has no through_cut_flute setting, no fluted endmill maker,
+// and PlanTool carries no flute, so a through-cut layer cannot select
+// a compression bit and no plan carries one.
+describe("through-cut flute (V4.21d)", () => {
+  // One outer profile layer: a through-cut by construction
+  // (isOuterProfile — PROFILE_THRU, cut_depth the full 9.5 mm).
+  // The tool-size cap (46 mm part, ratio 1/6) admits up to 7.67 mm,
+  // so the largest standard endmill is EM6.35.
+  function thruLayers(): PlanInputLayer[] {
+    return [
+      {
+        layer: "P01_P01__PROFILE_THRU", operation: "profile", part: "P01_P01",
+        start_depth: 0, cut_depth: 9.5,
+        est: { perimeter_mm: 144.513, depth_mm: 9.5 },
+      },
+    ];
+  }
+
+  function planWithFlute(): { plans: ReturnType<typeof planTools>["plans"]; error: string | null } {
+    // The setting does not exist on the base tree — the cast is the
+    // test stating the shape the fix must accept; planTools ignores
+    // the unknown key today, so the profile keeps its plain endmill.
+    const st = {
+      ...toolplanSettings(CFG),
+      through_cut_flute: "compression",
+    } as unknown as ToolplanSettings;
+    return planTools(thruLayers(), st, 46.0);
+  }
+
+  test("a through-cut layer selects the compression bit when requested", () => {
+    const { plans, error } = planWithFlute();
+    expect(error).toBeNull();
+    expect(plans.length).toBeGreaterThan(0);
+    const a = plans[0]!;
+    const prof = a.layers.find((l) => l.layer === "P01_P01__PROFILE_THRU")!;
+    expect(prof).toBeDefined();
+    expect(prof.tool_id).toBe("EC6.35");
+    const tool = a.tools.find((t) => t.id === "EC6.35")!;
+    expect(tool).toBeDefined();
+    expect(tool.kind).toBe("endmill");
+    expect(tool.dia_mm).toBe(6.35);
+    expect(tool.flute).toBe("compression");
+  });
+
+  test("without the setting the through-cut keeps its plain endmill (default-off)", () => {
+    const { plans, error } = planTools(thruLayers(), SETTINGS, 46.0);
+    expect(error).toBeNull();
+    expect(plans.length).toBeGreaterThan(0);
+    const a = plans[0]!;
+    const prof = a.layers.find((l) => l.layer === "P01_P01__PROFILE_THRU")!;
+    expect(prof.tool_id).toBe("EM6.35");
+    const tool = a.tools.find((t) => t.id === "EM6.35")!;
+    expect(tool.flute).toBeUndefined();
+  });
+
+  test("the compression through-cut costs the same cutting seconds as the plain one", () => {
+    const { plans: compPlans } = planWithFlute();
+    const { plans: plainPlans } = planTools(thruLayers(), SETTINGS, 46.0);
+    // Same feeds, same diameter, same estimator (feeds/speeds do not
+    // model grain — stated limit): only the tool identity moves, and
+    // a single-tool plan takes no extra change either way.
+    expect(compPlans[0]!.cutting_seconds).toBe(plainPlans[0]!.cutting_seconds);
+    expect(compPlans[0]!.tool_changes).toBe(plainPlans[0]!.tool_changes);
+  });
 });
