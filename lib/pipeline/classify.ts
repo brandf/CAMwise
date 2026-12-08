@@ -632,6 +632,68 @@ function wireSamplePoints(kernel: Kernel, wire: ShapeHandle, perEdge = 12): Pt[]
   return pts;
 }
 
+/** Outer wire of the XY silhouette = union of the outer wires
+ * of all planar Z faces, fused as faces at Z=0 (V3 corpus-b2,
+ * step_to_vcarve.py silhouette_outer_wire). Returns the largest
+ * fused face's outer wire plus the areas of any other disjoint
+ * fused faces — or null if the fuse fails (the caller falls
+ * back to the largest single face).
+ *
+ * A single face (the old "largest outer wire") misses regions
+ * that exist only at other Z levels: ColletWrench (B2) takes
+ * its profile from the Z 6.00 handle face while the head lives
+ * on the Z 18 top halves + the Z -12 bottom face — the emitted
+ * profile came out 21.29 mm short and would sever the head.
+ * The union covers the full wall footprint. Every face is part
+ * of the solid so its projection lies inside the silhouette;
+ * pocket floors and other interior wires are subsets and do
+ * not move the outer boundary. Faces under 0.01 mm2 are
+ * slivers, skipped. Only outer wires are fused (a holed face's
+ * holes are interior — they do not move the outer boundary).
+ * The biggest face is picked by INDEX, not handle identity:
+ * getSubShapes returns fresh handles that never ===-match. */
+function silhouetteOuterWire(
+  kernel: Kernel,
+  planarZ: { z: number; face: FaceRec }[],
+): { wire: ShapeHandle; restAreas: number[] } | null {
+  const faces: ShapeHandle[] = [];
+  for (const { z, face } of planarZ) {
+    try {
+      // The ORIENTATION-AWARE outer wire (kernel.outerWire),
+      // not the stored wire (face.outer): a reversed face's
+      // stored wire traverses clockwise, so makeFace builds a
+      // -Z face, and the fuse's same-domain unification will
+      // not merge -Z faces with +Z faces — the union comes
+      // back as its general-fuse cells (verified first-hand on
+      // ColletWrench: 9 cells from stored wires, 2 unified
+      // faces from outerWire). V3 reads f.outer_wire(), which
+      // is orientation-aware the same way.
+      const outer = kernel.outerWire(face.handle);
+      const pts = wireSamplePoints(kernel, outer);
+      if (Math.abs(polyArea(pts)) < 0.01) continue;
+      const moved = kernel.translate(outer, 0, 0, -z);
+      faces.push(kernel.makeFace(moved));
+    } catch {
+      continue;
+    }
+  }
+  if (!faces.length) return null;
+  try {
+    const fused = kernel.fuseFaces(faces);
+    const fl = kernel
+      .getSubShapes(fused, "face")
+      .map((fc) => ({ fc, area: kernel.getSurfaceArea(fc) }))
+      .filter(({ area }) => area > 0.01);
+    if (!fl.length) return null;
+    let best = 0;
+    for (let i = 1; i < fl.length; i++) if (fl[i]!.area > fl[best]!.area) best = i;
+    const restAreas = fl.filter((_, i) => i !== best).map(({ area }) => area);
+    return { wire: kernel.outerWire(fl[best]!.fc), restAreas };
+  } catch {
+    return null;
+  }
+}
+
 /** True if material rises above the floor inside this inner
  * wire (a rib / boss island the pocket must preserve) —
  * tested by asking the solid whether points just above the
@@ -2076,7 +2138,25 @@ async function classifySolid(
     pocketsByFloorZ.set(pyRound(p.z, 3), lst);
   }
 
-  // ---- profile: largest outer wire among ALL planar Z faces
+  // ---- profile: the silhouette — the union of the outer
+  // wires of ALL planar Z faces, fused at Z=0 (V3 corpus-b2).
+  // The old largest-single-face pick missed regions that exist
+  // only at other Z levels (ColletWrench's head lives on the
+  // Z 18 top halves + the Z -12 bottom face, not on the Z 6.00
+  // handle face — the profile came out 21.29 mm short). The
+  // fuse replaces the pick entirely, so the 1-ULP tie-break
+  // discussion below the old pick is moot for the profile: the
+  // fused wire is one wire, and the moved solid is still
+  // classified in memory (classifySolidPart) so no
+  // export/import round-trip adds its own noise on top. The
+  // largest-face pick survives ONLY as the fallback when the
+  // fuse fails — and there it keeps the plain first-max
+  // (matching Python's max() on the same input), because the
+  // top/bottom areas of a straight extrusion differ by ~1 ULP
+  // in the sampled-polygon area and which is larger flips
+  // between STEP exporters and between the local and moved
+  // solids, and no tie-break rule reproduces Python's pick
+  // (see the old comment, kept with the fallback below).
   const outerWireArea = (f: FaceRec): number => {
     try {
       return Math.abs(polyArea(wireSamplePoints(kernel, f.outer)));
@@ -2089,42 +2169,53 @@ async function classifySolid(
   let profileSource = "";
   let topInner: ShapeHandle[] = [];
   if (planarZ.length) {
-    // Largest outer wire wins (Python: max(..., key=
-    // _outer_wire_area) — first maximal in face order).
-    // The top/bottom areas of a straight extrusion differ
-    // by ~1 ULP in the sampled-polygon area, and which is
-    // larger flips between STEP exporters (build123d vs
-    // occt-wasm exportStep) and between the local and moved
-    // solids (the location transform rounds the sample
-    // points) — Python itself picks the bottom face for
-    // eight_parts P03 on its own moved STEP and the top face
-    // on the TS-exported one. A tie-break does NOT fix this:
-    // "prefer the lower face" matches eight_parts P03 and
-    // kookabus P03 but breaks machined (Python picks its top
-    // face on the same kind of near-tie), and "prefer the
-    // first in face order" matches machined and container
-    // P01 but breaks eight_parts P03 — the picks are decided
-    // by 1-ULP sampled-area noise that no rule reproduces.
-    // So the pick stays a plain first-max (matching Python's
-    // max() on the same input), and the moved solid is
-    // classified in memory (classifySolidPart) so the
-    // export/import round-trip does not add its own 1-ULP
-    // flip on top. The one remaining flip is kookabus P03's
-    // profile direction (Z 6.00 vs Z 9.00 faces, same
-    // outline) — geometry identical, decisions identical,
-    // documented in docs-v4/cli-port.md.
-    let profFace = planarZ[0]!.face;
-    let bestArea = -1;
-    for (const { face } of planarZ) {
-      const a = outerWireArea(face);
-      if (a > bestArea) {
-        bestArea = a;
-        profFace = face;
+    const sil = silhouetteOuterWire(kernel, planarZ);
+    if (sil !== null) {
+      profileSegs = wireSegments(kernel, sil.wire);
+      profilePoly = wireSamplePoints(kernel, sil.wire);
+      profileSource = "silhouette (union of all planar Z faces)";
+      if (sil.restAreas.length) {
+        flags.push(
+          `SILHOUETTE UNION HAS ${sil.restAreas.length + 1} DISJOINT REGIONS (other areas ${sil.restAreas.map((a) => pyFormatFixed(a, 0)).join(", ")} mm2) — profile takes the largest; check the rest before cutting`,
+        );
       }
+    } else {
+      // Fuse failed — fall back to the largest single face
+      // (Python: max(..., key=_outer_wire_area) — first
+      // maximal in face order). The top/bottom areas of a
+      // straight extrusion differ by ~1 ULP in the
+      // sampled-polygon area, and which is larger flips
+      // between STEP exporters (build123d vs occt-wasm
+      // exportStep) and between the local and moved solids
+      // (the location transform rounds the sample points) —
+      // Python itself picks the bottom face for eight_parts
+      // P03 on its own moved STEP and the top face on the
+      // TS-exported one. A tie-break does NOT fix this:
+      // "prefer the lower face" matches eight_parts P03 and
+      // kookabus P03 but breaks machined (Python picks its
+      // top face on the same kind of near-tie), and "prefer
+      // the first in face order" matches machined and
+      // container P01 but breaks eight_parts P03 — the picks
+      // are decided by 1-ULP sampled-area noise that no rule
+      // reproduces. So the fallback pick stays a plain
+      // first-max (matching Python's max() on the same
+      // input). The one remaining flip is kookabus P03's
+      // profile direction (Z 6.00 vs Z 9.00 faces, same
+      // outline) — geometry identical, decisions identical,
+      // documented in docs-v4/cli-port.md.
+      let profFace = planarZ[0]!.face;
+      let bestArea = -1;
+      for (const { face } of planarZ) {
+        const a = outerWireArea(face);
+        if (a > bestArea) {
+          bestArea = a;
+          profFace = face;
+        }
+      }
+      profileSegs = wireSegments(kernel, profFace.outer);
+      profilePoly = wireSamplePoints(kernel, profFace.outer);
+      profileSource = `Z ${fmt(profFace.center.z)} face`;
     }
-    profileSegs = wireSegments(kernel, profFace.outer);
-    profilePoly = wireSamplePoints(kernel, profFace.outer);
-    profileSource = `Z ${fmt(profFace.center.z)} face`;
     const topArea = topFaces.length ? Math.max(...topFaces.map(outerWireArea)) : 0;
     const botArea = bottomFaces.length ? Math.max(...bottomFaces.map(outerWireArea)) : 0;
     if (topArea > 0 && botArea > 0) {

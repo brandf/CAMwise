@@ -32,7 +32,7 @@
 //     of which the classifier needs — so a worker-based kernel
 //     cannot run the classifier. Print injection is the solve;
 //     it is verified by lib/kernel/kernel.test.ts.
-import { OcctKernel, type InitOptions, type OcctModuleFactory } from "occt-wasm";
+import { OcctKernel, BooleanOp, type InitOptions, type OcctModuleFactory } from "occt-wasm";
 // @ts-expect-error -- occt-wasm.js is generated at build time, no .d.ts
 import factoryDefault from "occt-wasm/dist/occt-wasm.js";
 //
@@ -154,6 +154,28 @@ export interface Kernel {
   /** The face's outer wire (orientation-aware). */
   outerWire(face: ShapeHandle): ShapeHandle;
 
+  /** Build a planar face bounded by a closed planar wire (on
+   * the wire's plane — the wire's inner wires are NOT carried,
+   * so the face is the wire's outline filled: a holed face's
+   * outer-wire face is larger than the face). */
+  makeFace(wire: ShapeHandle): ShapeHandle;
+  /** Translate a shape by (dx, dy, dz). Returns a new shape;
+   * the input is left untouched. A pure translation (unlike a
+   * general transform) preserves wire orientation. */
+  translate(shape: ShapeHandle, dx: number, dy: number, dz: number): ShapeHandle;
+  /** Boolean union of coplanar faces, as the silhouette fuse
+   * needs it: the result's faces are the union's connected
+   * components, one face per component (disjoint faces stay
+   * separate). The plain fuse/fuseAll keep every general-fuse
+   * cell — a partial overlap comes back as the overlap plus the
+   * two remainders (three faces) instead of one union face —
+   * so this folds booleanOp with simplifyAngularTolerance,
+   * which unifies same-domain faces and edges (verified
+   * first-hand on container P01: a half-overlap fuse is 3
+   * cells without it, 1 face with it, area the exact union).
+   * One face is returned as-is (no boolean needed). */
+  fuseFaces(faces: ShapeHandle[]): ShapeHandle;
+
   /** Apply a 3x4 transform matrix to a shape. */
   transform(shape: ShapeHandle, matrix: number[]): ShapeHandle;
   /** Re-tag a shape with a TopLoc_Location from a 3x4 matrix
@@ -241,6 +263,22 @@ export async function createKernel(options?: KernelOptions): Promise<Kernel> {
     projectPointOnFace: (face, point) => raw.projectPointOnFace(face, point),
     getFaceCylinderData: (face) => raw.getFaceCylinderData(face),
     outerWire: (face) => raw.outerWire(face),
+    makeFace: (wire) => raw.makeFace(wire),
+    translate: (shape, dx, dy, dz) => raw.translate(shape, dx, dy, dz),
+    fuseFaces: (faces) => {
+      if (faces.length === 0) throw new Error("fuseFaces: no faces");
+      let acc = faces[0]!;
+      for (const f of faces.slice(1)) {
+        // booleanOp needs at least one argument and one tool;
+        // the accumulator is the argument, the next face the
+        // tool. simplifyAngularTolerance unifies the
+        // same-domain cells (coplanar faces are 0 apart, so
+        // 1e-6 rad unifies them while leaving any real dihedral
+        // — degrees, not microradians — alone).
+        acc = raw.booleanOp(BooleanOp.Fuse, [acc], [f], { simplifyAngularTolerance: 1e-6 }).result;
+      }
+      return acc;
+    },
     transform: (shape, matrix) => raw.transform(shape, matrix),
     located: (shape, matrix) => raw.located(shape, matrix),
     exportStep: (shape, options) => raw.exportStep(shape, options),
