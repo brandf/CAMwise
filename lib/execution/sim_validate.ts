@@ -926,6 +926,13 @@ export function buildStockOverlay(
   // back to the flat floor and the groove's sides read as
   // oopsie, i.e. the job fails loudly, never silently.
   toolProfileById: Map<string, { angleDeg: number | null; diameterMm: number }> = new Map(),
+  // B3 (V4.25 corpus-b3): layers the planner skipped — pockets
+  // no standard endmill admits, left uncut by design. Their
+  // voids are marked skipped (whole-layer), so the uncut volume
+  // reads as expected-extra, not a failure. Absent/empty means
+  // no planner skips (pre-B3 plans, synthetic overlays built
+  // without a plan) — the job fails loudly, never silently.
+  plannerSkippedLayers: Set<string> = new Set(),
 ): StockOverlay {
   const { nx, ny, pitchMm, x0, y0, topMm } = grid;
   const partNames: string[] = [];
@@ -1044,7 +1051,9 @@ export function buildStockOverlay(
         hiMm: l.z_top_mm,
         layer: l.layer,
         part: p,
-        skipped: l.loops.some((_, li) => skipped.has(li)),
+        // B3: a planner-skipped layer is skipped whole — its
+        // uncut volume is expected-extra, not a failure.
+        skipped: plannerSkippedLayers.has(l.layer) || l.loops.some((_, li) => skipped.has(li)),
         ...(loAt ? { loAt } : {}),
       });
       // The void's boundary ring is excused (see the edgeAt
@@ -1102,7 +1111,9 @@ export function buildStockOverlay(
         hiMm: l.z_top_mm,
         layer: l.layer,
         part: p,
-        skipped: l.loops.some((_, li) => skipped.has(li)),
+        // B3: a planner-skipped layer is skipped whole (see the
+        // pocket branch above).
+        skipped: plannerSkippedLayers.has(l.layer) || l.loops.some((_, li) => skipped.has(li)),
         ...(loMap ? { loMap } : {}),
       });
       // The void's boundary ring is excused (see the edgeAt
@@ -2278,6 +2289,28 @@ export function validateStockJob(
   } else if (typeof job["z_top"] === "number") {
     heights.set("__single__", job["z_top"]);
   }
-  const overlay = buildStockOverlay(loaded, heights, simGrid, entries, toolRadiusById, overcutByLayer, toolProfileById);
+  // B3: the chosen plan's skipped layers (pockets no tool
+  // admits) — their voids are marked skipped in the overlay,
+  // so the uncut volume reads as expected-extra.
+  const plannerSkippedLayers = new Set<string>();
+  {
+    const plan = job["tool_plan"] as
+      | { chosen?: unknown; plans?: { id?: unknown; skipped?: { layer?: unknown }[] }[] }
+      | undefined;
+    const chosenPlan = (plan?.plans ?? []).find((p) => p.id === plan?.chosen);
+    for (const s of chosenPlan?.skipped ?? []) {
+      if (typeof s.layer === "string") plannerSkippedLayers.add(s.layer);
+    }
+  }
+  const overlay = buildStockOverlay(
+    loaded,
+    heights,
+    simGrid,
+    entries,
+    toolRadiusById,
+    overcutByLayer,
+    toolProfileById,
+    plannerSkippedLayers,
+  );
   return validateStock(simGrid, overlay, { postPlan: readPostPlan(jobDir) });
 }

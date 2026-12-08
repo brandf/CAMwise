@@ -1168,6 +1168,16 @@ export function updateManifestSkips(jobDir: string, job: Record<string, unknown>
   if (tp === null || tp === undefined) return;
   const t = tp as Record<string, unknown>;
   const skipped = Array.isArray(t["skipped"]) ? (t["skipped"] as Record<string, unknown>[]) : [];
+  // B3: the chosen plan's skipped layers ride on the manifest
+  // too (manifestTxt renders them at plan time) — merge them
+  // with the generator skips, or the toolpaths-time rewrite
+  // strips them (addGeneratorSkipsToManifest drops every
+  // `# skipped:` line and re-adds only the skips it is given).
+  const plan = job["tool_plan"] as
+    | { chosen?: unknown; plans?: { id?: unknown; skipped?: Record<string, unknown>[] }[] }
+    | undefined;
+  const chosenPlan = (plan?.plans ?? []).find((p) => p.id === plan?.chosen);
+  const planSkipped = Array.isArray(chosenPlan?.skipped) ? chosenPlan.skipped : [];
   const manifestPath = join(jobDir, "manifest.txt");
   if (!existsSync(manifestPath)) return;
   const text = readFileSync(manifestPath, "utf-8");
@@ -1175,11 +1185,18 @@ export function updateManifestSkips(jobDir: string, job: Record<string, unknown>
     manifestPath,
     addGeneratorSkipsToManifest(
       text,
-      skipped.map((s) => ({
-        layer: String(s["layer"] ?? "?"),
-        reason: String(s["reason"] ?? "?"),
-        detail: typeof s["detail"] === "string" ? s["detail"] : "",
-      })),
+      [
+        ...planSkipped.map((s) => ({
+          layer: String(s["layer"] ?? "?"),
+          reason: String(s["reason"] ?? "?"),
+          detail: typeof s["detail"] === "string" ? s["detail"] : "",
+        })),
+        ...skipped.map((s) => ({
+          layer: String(s["layer"] ?? "?"),
+          reason: String(s["reason"] ?? "?"),
+          detail: typeof s["detail"] === "string" ? s["detail"] : "",
+        })),
+      ],
     ),
   );
 }

@@ -271,6 +271,50 @@ function validateToolpaths(
     checks.push({ name: "toolpaths.order", ok: true, detail: "job names no chosen plan; order not cross-checked" });
   }
 
+  // B3 (V4.25 corpus-b3): the chosen plan's skipped layers —
+  // pockets no standard tool admits, left uncut by design. The
+  // record must be self-consistent: every skipped layer names a
+  // job layer, is a pocket, carries a non-empty reason and detail
+  // plus the numeric fields, and is NOT in the plan's layers (a
+  // planned layer cannot be skipped). Absent skipped means no
+  // skips (pre-B3 plans) — passes. This is a shape check only:
+  // the admission itself (no tool fits) is the planner's job.
+  {
+    const planSkipped: unknown[] = [];
+    if (Array.isArray(toolPlan.plans)) {
+      for (const p of toolPlan.plans) {
+        if (isObj(p) && p.id === chosen && Array.isArray(p.skipped)) {
+          for (const s of p.skipped) planSkipped.push(s);
+        }
+      }
+    }
+    if (planSkipped.length === 0) {
+      checks.push({ name: "toolplan.skipped", ok: true, detail: "chosen plan skips no layers" });
+    } else {
+      const planned = new Set(planLayers);
+      const problems: string[] = [];
+      for (const s of planSkipped) {
+        if (!isObj(s)) { problems.push("a skipped entry is not an object"); continue; }
+        const sl = s.layer;
+        if (typeof sl !== "string" || sl === "") { problems.push("a skipped entry names no layer"); continue; }
+        if (s.operation !== "pocket") problems.push(`${sl}: operation is ${JSON.stringify(s.operation)}, expected "pocket"`);
+        if (typeof s.reason !== "string" || s.reason === "") problems.push(`${sl}: reason is empty`);
+        if (typeof s.detail !== "string" || s.detail === "") problems.push(`${sl}: detail is empty`);
+        if (!isFiniteNumber(s.min_width_mm)) problems.push(`${sl}: min_width_mm is not a finite number`);
+        if (!isFiniteNumber(s.required_overcut_mm_per_side)) problems.push(`${sl}: required_overcut_mm_per_side is not a finite number`);
+        if (!isFiniteNumber(s.overcut_limit_mm_per_side)) problems.push(`${sl}: overcut_limit_mm_per_side is not a finite number`);
+        if (typeof s.closest_tool_id !== "string" || s.closest_tool_id === "") problems.push(`${sl}: closest_tool_id is empty`);
+        if (!layerNames.has(sl)) problems.push(`${sl}: names no layer in the job`);
+        if (planned.has(sl)) problems.push(`${sl}: is in the chosen plan's layers and skipped at once`);
+      }
+      if (problems.length) fail("toolplan.skipped", problems.join("; "));
+      else {
+        const names = planSkipped.map((s) => (isObj(s) ? String(s.layer) : "?")).join(", ");
+        checks.push({ name: "toolplan.skipped", ok: true, detail: `${planSkipped.length} layer(s) skipped, no tool fits: ${names}` });
+      }
+    }
+  }
+
   let nMoves = 0, nRapid = 0, nFeed = 0, nArc = 0;
   const aggSkipped: unknown[] = [];
   let opBad = false;

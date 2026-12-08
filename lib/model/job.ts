@@ -625,6 +625,26 @@ export interface PlanOvercut {
   min_width_mm: number;
 }
 
+/** One layer the planner skipped (V4.25 corpus-b3 — the B3 port):
+ * a pocket no standard endmill admits — too narrow to fit, and
+ * overcutting it would exceed the B24 limit. The plan covers the
+ * cuttable layers; the skipped layer stays uncut by design, and
+ * the record names the mechanism (never silently dropped). The
+ * tool-size cap is deliberately NOT an admission test: a pocket
+ * the cap alone blocks still refuses the job (V3's rule — the cap
+ * is a layout constraint, not a geometry verdict). `detail` is the
+ * full sentence (V3's reason text); `reason` is the stable code. */
+export interface PlannerSkip {
+  layer: string;
+  operation: "pocket";
+  reason: "no_tool_fits";
+  detail: string;
+  min_width_mm: number;
+  required_overcut_mm_per_side: number;
+  overcut_limit_mm_per_side: number;
+  closest_tool_id: string;
+}
+
 /** One candidate plan. total_seconds is DERIVED (cutting +
  * change), never stored — see planTotalSeconds. variant is
  * "single" (one pass per layer) or "finish" (rough + finish
@@ -644,6 +664,13 @@ export interface Plan {
   tools: PlanTool[];
   tool_change_seconds: number;
   overcuts: PlanOvercut[];
+  /** B3 (V4.25 corpus-b3): the layers this plan skips — pockets
+   * no standard endmill admits, left uncut by design. Optional
+   * so plan literals built before the port still compile; always
+   * set by planTools (possibly empty). Every plan from one
+   * planTools call carries the same list — the skip is a property
+   * of the layers, not the candidate. */
+  skipped?: PlannerSkip[];
   /** E3 inter-entry travel (V4.24 slice 7): the centroid-proxy
    * travel of the plan's cut order (travel_mm), priced net of
    * the nominal first approaches (travel_priced_seconds), and

@@ -33,6 +33,7 @@ import {
   type PlanLayer,
   type PlanLayerTabs,
   type PlanTool,
+  type PlannerSkip,
 } from "../model/index.ts";
 import type { ToolplanConfig, ToolplanTabs } from "../model/index.ts";
 
@@ -3162,6 +3163,56 @@ export function estVCarve(L: PlanInputLayer, tool: PlanTool, st: ToolplanSetting
   return seconds;
 }
 
+/** The pockets no standard endmill admits (B3, V4.25 corpus-b3):
+ * too narrow to fit, and overcutting them would exceed the B24
+ * limit — so they are SKIPPED, not refused. The admission test is
+ * the pick's own predicate (fits, or B24 overcut within the
+ * limit) over the FULL standard set: a pocket that fits no tool
+ * in any candidate set can never be cut, so it never kills a
+ * candidate — the plan covers the cuttable layers and the skip
+ * rides on every plan. The tool-size cap is deliberately NOT
+ * applied (a pocket the cap alone blocks still refuses the job —
+ * V3's rule). A pocket with min_width <= 0 is corrupt, not
+ * uncuttable: it is not skipped, so it still refuses. The detail
+ * is V3's reason sentence, with the numbers (required overcut vs
+ * the limit) and the closest tool's id. */
+export function unadmittedPockets(
+  layers: PlanInputLayer[],
+  emSizes: number[],
+  emTools: Map<number, PlanTool>,
+  st: ToolplanSettings,
+): PlannerSkip[] {
+  const out: PlannerSkip[] = [];
+  if (emSizes.length === 0) return out;
+  const smallest = Math.min(...emSizes);
+  const closest = emTools.get(smallest);
+  if (!closest) return out;
+  for (const L of layers) {
+    if (L.operation !== "pocket") continue;
+    const mw = L.est.min_width_mm ?? 0;
+    if (!(mw > 0)) continue;
+    const admitted = emSizes.some(
+      (d) => fits(d, mw) || (d > mw && overcutMmPerSide(d, mw) <= overcutLimitMmPerSide(mw, st) + 1e-9),
+    );
+    if (admitted) continue;
+    out.push({
+      layer: L.layer,
+      operation: "pocket",
+      reason: "no_tool_fits",
+      detail:
+        `no standard endmill fits: pocket ${pyFormatFixed(mw, 2)} mm wide — ` +
+        `smallest standard endmill ${closest.id} needs ` +
+        `${pyFormatFixed(overcutMmPerSide(smallest, mw), 3)} mm/side overcut vs ` +
+        `${pyFormatFixed(overcutLimitMmPerSide(mw, st), 3)} mm/side limit`,
+      min_width_mm: pyRound(mw, 3),
+      required_overcut_mm_per_side: pyRound(overcutMmPerSide(smallest, mw), 3),
+      overcut_limit_mm_per_side: pyRound(overcutLimitMmPerSide(mw, st), 3),
+      closest_tool_id: closest.id,
+    });
+  }
+  return out;
+}
+
 export function planTools(
   layers: PlanInputLayer[],
   settings: ToolplanSettings,
@@ -3206,6 +3257,14 @@ export function planTools(
       .map((L) => pyRound(L.est.hole_dia_mm!, 3)),
   )].sort((a, b) => a - b);
   const drillTools = new Map(holeDias.map((d) => [d, makeDrill(d, st)]));
+
+  // B3: pockets no standard endmill admits are skipped, not
+  // refused (see unadmittedPockets). The skip is a property of
+  // the layers, not the candidate — every plan carries the same
+  // list, and a skipped pocket never kills a candidate.
+  const skippedPockets = unadmittedPockets(layers, emSizes, emTools, st);
+  const skippedByLayer = new Map(skippedPockets.map((s) => [s.layer, s]));
+  const allLayersSkipped = layers.length > 0 && skippedPockets.length === layers.length;
 
   const hasCutting = layers.some((L) => L.operation === "pocket" || L.operation === "profile");
   // Endmill subsets of size 0..3 (0 only valid when nothing needs one).
@@ -3284,6 +3343,9 @@ export function planTools(
             ));
           }
         } else if (op === "pocket") {
+          // B3: no standard endmill admits this pocket — record
+          // the skip and move on; it never kills a candidate.
+          if (skippedByLayer.has(L.layer)) continue;
           // B24: the pocket takes the largest tool in the set
           // that fits OR overcuts within the limit — a too-wide
           // tool already in the set runs down the channel
@@ -3478,6 +3540,12 @@ export function planTools(
         }
       }
       if (!ok) continue;
+      // B3: a job with nothing cuttable has no plan to cover —
+      // no vacuous empty plan. (assigned is empty exactly when
+      // every layer is skipped: every other op either assigns
+      // or fails the candidate.) The error block below then names
+      // the skipped layers as the cause.
+      if (assigned.length === 0) continue;
       const variants: ["single" | "finish", AssignedEntry[]][] = [["single", assigned]];
       if (wantFinish) {
         const fin = finishVariant(assigned, emSet, emTools, st);
@@ -3545,6 +3613,9 @@ export function planTools(
           // under and every deliberate overcut, so the manifest
           // and the report state the basis — never silent.
           tool_change_seconds: st.tool_change_seconds,
+          // B3: the same skip list on every plan (a property of
+          // the layers, not the candidate).
+          skipped: [...skippedPockets],
           overcuts: ordered
             .filter((e) => e.overcut_mm_per_side > 0)
             .map((e) => ({
@@ -3575,6 +3646,12 @@ export function planTools(
       );
     }
     for (const L of layers) {
+      // B3: a skipped pocket is never the cause of a still-empty
+      // candidate list — it is already recorded as skipped on
+      // every plan that exists. The one exception is the
+      // all-skipped job (no candidate at all): then the skipped
+      // layers ARE the cause, and the error names them.
+      if (skippedByLayer.has(L.layer) && !allLayersSkipped) continue;
       if (L.operation === "pocket" || L.operation === "facing") {
         const mw = L.est.min_width_mm ?? 0;
         // Facing keeps the hard fit rule in the error text too
@@ -3616,7 +3693,7 @@ export function planTools(
   // entry for that layer with a bull-nose tool (a flat finish
   // variant's small endmill does not cut it).
   const filletedLayers = layers.filter(
-    (L) => L.operation === "pocket" && (L.est.floor_fillet_radius_mm ?? 0) > 0,
+    (L) => L.operation === "pocket" && (L.est.floor_fillet_radius_mm ?? 0) > 0 && !skippedByLayer.has(L.layer),
   );
   if (filletedLayers.length > 0) {
     const cutsFillet = (c: Plan): boolean => {
@@ -3871,7 +3948,7 @@ export function manifestTxt(
   for (const oc of plan.overcuts ?? []) {
     planLine += `; overcut: ${oc.layer} ${pyFormatFixed(oc.overcut_mm_per_side, 2)} mm/side with ${oc.tool_id}`;
   }
-  planLine += skippedPlanClauses(generatorSkipped ?? []);
+  planLine += skippedPlanClauses([...(plan.skipped ?? []), ...(generatorSkipped ?? [])]);
   lines.push(planLine);
   for (const t of plan.tools) {
     lines.push(
@@ -3880,7 +3957,11 @@ export function manifestTxt(
         `${pyStrFloat(t.stepdown_mm)}|${pyStrFloat(t.stepover_mm)}`,
     );
   }
-  lines.push(...skippedManifestLines(generatorSkipped ?? []));
+  // B3: planner-skipped layers ride on the same `# skipped:`
+  // lines as the generator skips, ahead of them (the plan is
+  // written before toolpaths exist; updateManifestSkips merges
+  // both lists back at toolpaths time).
+  lines.push(...skippedManifestLines([...(plan.skipped ?? []), ...(generatorSkipped ?? [])]));
   for (const entry of plan.layers) {
     const L = byName.get(entry.layer)!;
     const tabs = entry.tabs ?? tabsForLayer(L, st);
@@ -3952,6 +4033,11 @@ export function formatToolPlanReport(toolPlan: { plans: Plan[]; error: string | 
         `walls overcut by ${pyFormatFixed(oc.overcut_mm_per_side, 2)} mm/side ` +
         `(pocket ${pyFormatFixed(oc.min_width_mm, 2)} mm wide).`,
     );
+  }
+  // B3: the skipped layers stay uncut by design — one line each,
+  // naming the layer and the mechanism, never silent.
+  for (const s of chosen.skipped ?? []) {
+    out.push(`${s.layer} skipped (stays uncut): ${s.detail}.`);
   }
   for (const w of chosen.dependency_warnings ?? []) {
     out.push(`Cut-order warning: ${w}`);

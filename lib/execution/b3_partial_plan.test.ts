@@ -49,6 +49,8 @@ import {
 import { gcodeEnvelope } from "./gcode.ts";
 import type { PreparedSim } from "./sim.ts";
 import type { SimGrid } from "./sim_grid.ts";
+import { updateManifestSkips } from "../app/assemble.ts";
+import { manifestTxt } from "../pipeline/toolplan.ts";
 
 const CFG: ToolplanConfig = {
   feed_mm_s: null,
@@ -321,6 +323,41 @@ describe("B3 end-to-end: the cuttable part flows, the slot stays uncut", () => {
       const ghost = failedChecks(corrupt([{ ...goodSkip[0]!, layer: "POCKET_D9.99" }]));
       expect(ghost.length).toBeGreaterThan(0);
       expect(ghost.some((c) => c.includes("skipped"))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("updateManifestSkips merges plan skips with generator skips", () => {
+    // The manifest is written at plan time (carrying the plan
+    // skips); the toolpaths-time rewrite must keep them and add
+    // the generator skips — not strip the plan skips (the
+    // addGeneratorSkipsToManifest rewrite drops every
+    // `# skipped:` line and re-adds only the skips it is given).
+    const dir = join(tmpdir(), `b3-manifest-${process.pid}`);
+    rmSync(dir, { recursive: true, force: true });
+    try {
+      const { plans, error } = planTools(LAYERS, SETTINGS, 60);
+      expect(error).toBeNull();
+      const chosen = plans[0]!;
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "manifest.txt"), manifestTxt(chosen, LAYERS, "b3.dxf", SETTINGS), "utf-8");
+      const before = readFileSync(join(dir, "manifest.txt"), "utf-8");
+      expect(before).toContain("# skipped: POCKET_D1.50|no_tool_fits|");
+      const job: Record<string, unknown> = {
+        tool_plan: { chosen: chosen.id, plans },
+        toolpaths: {
+          skipped: [{ layer: "POCKET_D2.00", loop: 0, reason: "tool_too_large", detail: "no ring fits" }],
+        },
+      };
+      updateManifestSkips(dir, job);
+      const after = readFileSync(join(dir, "manifest.txt"), "utf-8");
+      // The plan skip survives the rewrite, and the generator
+      // skip is added alongside it (both clauses on # plan:).
+      expect(after).toContain("# skipped: POCKET_D1.50|no_tool_fits|");
+      expect(after).toContain("# skipped: POCKET_D2.00|tool_too_large|no ring fits");
+      expect(after).toContain("; skipped: POCKET_D1.50 — no_tool_fits:");
+      expect(after).toContain("; skipped: POCKET_D2.00 — tool_too_large:");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
