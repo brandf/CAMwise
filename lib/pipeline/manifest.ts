@@ -88,7 +88,7 @@ import {
 } from "./multipart.ts";
 import { rotateAboutCentre, translationMatrix } from "./orient.ts";
 import { refreshOutputs } from "./stages.ts";
-import { type PinPosition } from "./layout.ts";
+import { type BedDims, type PinPosition } from "./layout.ts";
 import {
   facingStockTopMm,
   manifestTxt,
@@ -108,6 +108,11 @@ export interface ConvertOptions {
   plan?: string;
   partsCfg?: PartsConfig | null;
   cfgFile?: RunConfig | null;
+  /** B14 (V4.25): the machine's bed, for the absurd-suggestion
+   * warning on the report's Material line. Null / absent =
+   * bed unknown — the bed leg is skipped, the thickness leg
+   * still runs. */
+  bed?: BedDims | null;
 }
 
 export interface ConvertResult {
@@ -424,6 +429,7 @@ export async function convertJobToManifest(
       toolPlan: { plans: toolPlan.plans, error: toolPlan.error },
       combinedFlags,
       excludedParts: job.excluded_parts ?? [],
+      bed: opts.bed ?? null,
     }),
   );
 

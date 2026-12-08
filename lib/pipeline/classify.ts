@@ -90,7 +90,7 @@ import {
 import { writeDxf, type DxfEntity } from "../geometry/index.ts";
 import { parseMaterial, pruneReason, analyzeOrientation, orientSolid, autoOrientChoices, applyAutoOrientChoice } from "./orient.ts";
 import { orderEntries } from "./toolplan.ts";
-import { suggestMaterial } from "./layout.ts";
+import { suggestMaterial, suggestedMaterialWarning, type BedDims } from "./layout.ts";
 import type {
   Job,
   JobLayer,
@@ -183,6 +183,12 @@ export interface ClassifyOptions {
    * re-classification does. A solid already at z_min 0 is left
    * untouched (no kernel call at all). */
   normalizeZ?: boolean;
+  /** B14 (V4.25): the machine's bed, for the absurd-suggestion
+   * warning on the report's Material line. Null / absent =
+   * bed unknown — the bed leg is skipped, the thickness leg
+   * still runs. The CLI threads the loaded machine's bed in;
+   * direct callers pass it when they know it. */
+  bed?: BedDims | null;
   /** Cancellation for the server's in-process runs (V4.10
    * slice C): checked per solid below. Absent on the CLI. */
   signal?: AbortSignal | null;
@@ -3641,6 +3647,12 @@ async function classifySolid(
     report.push(
       `Material: none given — suggested ${pyFormatFixed(suggestedMaterial.x, 0)} x ${pyFormatFixed(suggestedMaterial.y, 0)} x ${pyFormatFixed(suggestedMaterial.thickness, 0)} mm (footprint rounded up to 10 mm).\n`,
     );
+    // B14: an absurd suggestion does not pass as a straight
+    // suggestion — the warning names the violation and points
+    // at the multi-sheet split. Null when sane, so the report
+    // stays byte-identical for sane suggestions.
+    const absurdWarning = suggestedMaterialWarning(suggestedMaterial, opts.bed);
+    if (absurdWarning !== null) report.push(`${absurdWarning}\n`);
   }
   report.push(`Layers (${finalLayers.length}):\n`);
   for (const L of finalLayers) {
@@ -3786,6 +3798,7 @@ export async function classifySolids(
     autoOrient: opts.autoOrient ?? false,
     autoOrientChoice: opts.autoOrientChoice ?? null,
     normalizeZ: opts.normalizeZ ?? false,
+    bed: opts.bed ?? null,
     signal: opts.signal ?? null,
   };
   let material: MaterialSpec | null;

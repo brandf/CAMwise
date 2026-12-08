@@ -104,12 +104,14 @@ import {
   pinPositions,
   requiredUsableExtents,
   suggestMaterial,
+  suggestedMaterialWarning,
   TOL_MM,
   usableArea,
   verifyEdgeInsets,
   verifySpacing,
   webMinMm,
   PackError,
+  type BedDims,
   type LayoutTuning,
   type PackPlacement,
   type PinPosition,
@@ -171,6 +173,11 @@ export interface MultiPartOptions {
   cfgFile?: RunConfig | null;
   material?: string | MaterialSpec | null;
   auto?: boolean;
+  /** B14 (V4.25): the machine's bed, for the absurd-suggestion
+   * warning on the report's Material line. Null / absent =
+   * bed unknown — the bed leg is skipped, the thickness leg
+   * still runs. */
+  bed?: BedDims | null;
   mode?: "full" | "check" | "dxf" | "manifest";
   only?: string | null;
   minTool?: number;
@@ -1031,6 +1038,7 @@ export async function runMultiPart(
       partsOut,
       toolPlan: toolPlanOut,
       combinedFlags,
+      bed: opts.bed ?? null,
     }),
   );
 
@@ -1070,6 +1078,10 @@ export function buildReport(args: {
    * named list of the rest. Absent / empty on jobs without
    * exclusions. */
   excludedParts?: ExcludedPart[];
+  /** B14: the machine's bed, for the absurd-suggestion warning
+   * on the Material line. Absent / null = bed unknown — the
+   * bed leg is skipped, the thickness leg still runs. */
+  bed?: BedDims | null;
 }): string {
   const {
     stem,
@@ -1091,6 +1103,7 @@ export function buildReport(args: {
     toolPlan,
     combinedFlags,
     excludedParts = [],
+    bed = null,
   } = args;
   const report: string[] = [`# ${stem} — multi-part VCarve report\n`];
   if (material !== null && usable !== null) {
@@ -1110,6 +1123,12 @@ export function buildReport(args: {
         `${pyFormatFixed(suggestedMaterial.thickness, 0)} mm ` +
         `(required usable — parts + kerf — + ${pyFormatFixed(margin, 0)} mm clamp margin, rounded up to 10 mm).`,
     );
+    // B14: an absurd suggestion does not pass as a straight
+    // suggestion — the warning names the violation and points
+    // at the multi-sheet split. Null when sane, so the report
+    // stays byte-identical for sane suggestions.
+    const absurdWarning = suggestedMaterialWarning(suggestedMaterial, bed);
+    if (absurdWarning !== null) report.push(absurdWarning);
   }
   if (placements !== null) {
     const toolsTxt = prepared

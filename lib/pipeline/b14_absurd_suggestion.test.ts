@@ -17,10 +17,12 @@
 //
 // M1 uses existing APIs only (buildReport + classifyStep, no bed
 // parameter yet), so it loads and REDs on the base tree: the
-// thickness leg fires with bed unknown, the bed leg is added in M2
-// with its own tests. The sane cases are guards — they pass on base
-// and must keep passing (the report line stays byte-identical
-// when the suggestion is sane).
+// thickness leg fires with bed unknown. M2 adds the bed parameter
+// (ClassifyOptions / MultiPartOptions / ConvertOptions / buildReport
+// args, threaded from plan.ts's best-effort loadMachine) with its
+// own unit + report tests below. The sane cases are guards — they
+// pass on base and must keep passing (the report line stays
+// byte-identical when the suggestion is sane).
 //
 // Run: bun test lib/pipeline/b14_absurd_suggestion.test.ts
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
@@ -31,6 +33,11 @@ import { jobDirFromPath } from "../model/job-store.ts";
 import type { ResolvedConfig } from "../model/config.ts";
 import { buildReport } from "./multipart.ts";
 import { classifyStep } from "./classify.ts";
+import {
+  MAX_SANE_SHEET_THICKNESS_MM,
+  suggestedMaterialWarning,
+  type BedDims,
+} from "./layout.ts";
 
 const REPO = new URL("../../", import.meta.url).pathname;
 const TMP = "/tmp/b14-absurd-suggestion-test";
@@ -92,7 +99,10 @@ afterAll(() => {
 
 /** Minimal buildReport args: no material, no placements, no parts,
  * no tool plan — only the Material line and the warning under test. */
-function bartopReport(suggested: { x: number; y: number; thickness: number }): string {
+function bartopReport(
+  suggested: { x: number; y: number; thickness: number },
+  bed: BedDims | null = null,
+): string {
   return buildReport({
     stem: "input",
     material: null,
@@ -112,8 +122,57 @@ function bartopReport(suggested: { x: number; y: number; thickness: number }): s
     partsOut: [],
     toolPlan: { plans: [], error: null },
     combinedFlags: [],
+    bed,
   });
 }
+
+const FOREMAN: BedDims = { width_mm: 1222.4, depth_mm: 1222.4 };
+
+describe("B14 suggestedMaterialWarning (unit)", () => {
+  test("sane sheet: null (no warning)", () => {
+    expect(suggestedMaterialWarning({ x: 520, y: 430, thickness: 20 }, FOREMAN)).toBeNull();
+    expect(suggestedMaterialWarning({ x: 520, y: 430, thickness: 20 }, null)).toBeNull();
+  });
+
+  test("bed exceeded only: names the bed + the split, not the thickness", () => {
+    const w = suggestedMaterialWarning({ x: 2000, y: 500, thickness: 20 }, FOREMAN);
+    expect(w).toContain("2000 x 500 mm exceeds the bed 1222 x 1222 mm");
+    expect(w).toContain("split the job across multiple sheets");
+    expect(w).not.toContain("thicker than sane sheet stock");
+  });
+
+  test("thickness exceeded only: names the thickness + the split, not the bed", () => {
+    const w = suggestedMaterialWarning({ x: 400, y: 300, thickness: 60 }, null);
+    expect(w).toContain("60 mm is thicker than sane sheet stock (50 mm)");
+    expect(w).toContain("split the job across multiple sheets");
+    expect(w).not.toContain("exceeds the bed");
+  });
+
+  test("both exceeded: names both violations", () => {
+    const w = suggestedMaterialWarning({ x: 6520, y: 520, thickness: 277 }, FOREMAN);
+    expect(w).toContain("6520 x 520 mm exceeds the bed 1222 x 1222 mm");
+    expect(w).toContain("277 mm is thicker than sane sheet stock (50 mm)");
+    expect(w).toContain("split the job across multiple sheets");
+    expect(w).toContain("WARNING: the suggested material is not a sheet you can buy");
+  });
+
+  test("boundaries: exactly the bed / exactly 50 mm is sane", () => {
+    expect(MAX_SANE_SHEET_THICKNESS_MM).toBe(50);
+    expect(suggestedMaterialWarning({ x: 1222, y: 1222, thickness: 50 }, FOREMAN)).toBeNull();
+    expect(suggestedMaterialWarning({ x: 1222, y: 1222, thickness: 51 }, FOREMAN)).not.toBeNull();
+    expect(suggestedMaterialWarning({ x: 1223, y: 1222, thickness: 50 }, FOREMAN)).not.toBeNull();
+  });
+
+  test("bed unknown or invalid: the bed leg is skipped, never guessed", () => {
+    expect(suggestedMaterialWarning({ x: 2000, y: 500, thickness: 20 }, null)).toBeNull();
+    expect(
+      suggestedMaterialWarning({ x: 2000, y: 500, thickness: 20 }, { width_mm: 0, depth_mm: 1222.4 }),
+    ).toBeNull();
+    expect(
+      suggestedMaterialWarning({ x: 2000, y: 500, thickness: 60 }, { width_mm: 0, depth_mm: 1222.4 }),
+    ).toContain("60 mm is thicker than sane sheet stock (50 mm)");
+  });
+});
 
 describe("B14 absurd suggested material", () => {
   test("multi-part report: Bartop suggestion names the absurd thickness + the split", () => {
@@ -132,6 +191,14 @@ describe("B14 absurd suggested material", () => {
     expect(report).not.toContain("WARNING");
   });
 
+  test("multi-part report: with a bed, the Bartop suggestion names the bed too", () => {
+    const report = bartopReport({ x: 6520, y: 520, thickness: 277 }, FOREMAN);
+    expect(report).toContain("Material: none given — suggested 6520 x 520 x 277 mm");
+    expect(report).toContain("6520 x 520 mm exceeds the bed 1222 x 1222 mm");
+    expect(report).toContain("277 mm is thicker than sane sheet stock (50 mm)");
+    expect(report).toContain("split the job across multiple sheets");
+  });
+
   test(
     "single-part report: Bartop P07 (277 mm tall) names the absurd thickness + the split",
     async () => {
@@ -145,6 +212,21 @@ describe("B14 absurd suggested material", () => {
       expect(report).toContain("WARNING: the suggested material is not a sheet you can buy");
       expect(report).toContain("277 mm is thicker than sane sheet stock (50 mm)");
       expect(report).toContain("split the job across multiple sheets");
+    },
+    180000,
+  );
+
+  test(
+    "single-part report: P07 with a bed names the thickness only (470 x 140 fits the bed)",
+    async () => {
+      const dir = join(TMP, "p07-bed");
+      rmSync(dir, { recursive: true, force: true });
+      mkdirSync(dir, { recursive: true });
+      await classifyStep(kernel, BARTOP_P07, CONFIG, jobDirFromPath(dir), { bed: FOREMAN });
+      const report = readFileSync(join(dir, "parts", "P07_P07", "report.md"), "utf8");
+      expect(report).toContain("Material: none given — suggested 470 x 140 x 277 mm");
+      expect(report).toContain("277 mm is thicker than sane sheet stock (50 mm)");
+      expect(report).not.toContain("exceeds the bed");
     },
     180000,
   );

@@ -152,7 +152,18 @@ export interface PipelineOptions {
  * part in the searched orientation, and the as-is check would
  * kill parts the search lays flat (Bartop P01/P02). */
 export async function classify(ctx: StageContext, stepPath: string, opts: PipelineOptions = {}): Promise<Job> {
-  return (await classifyStep(ctx.kernel, stepPath, ctx.config, ctx.dir, { mode: opts.mode, signal: ctx.signal, deferMaterialFit: true })).job;
+  return (
+    await classifyStep(ctx.kernel, stepPath, ctx.config, ctx.dir, {
+      mode: opts.mode,
+      signal: ctx.signal,
+      deferMaterialFit: true,
+      // B14: the per-part reports carry the absurd-suggestion
+      // warning too — the bed rides in the stage context's
+      // machine when the caller loaded it (null = bed unknown,
+      // thickness leg still runs).
+      bed: ctx.machine?.bed ?? null,
+    })
+  ).job;
 }
 
 /** sha256 of a file's bytes (classify.ts has its own copy;

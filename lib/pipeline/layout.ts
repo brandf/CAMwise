@@ -155,6 +155,66 @@ export function suggestMaterial(
   };
 }
 
+/** Thickest sheet stock worth suggesting (mm, B14): plywood,
+ * MDF, hardwood boards and butcher block top out around
+ * 50 mm (2 in); anything thicker is a glued lamination or
+ * a timber, not a sheet you buy. A suggestion thicker than
+ * this is absurd, not a size. */
+export const MAX_SANE_SHEET_THICKNESS_MM = 50;
+
+/** Bed dims for the absurd-suggestion check (B14): the
+ * machine's bed (`Machine["bed"]`), or null when unknown —
+ * a hand-built machine without bed dims. The bed leg is
+ * skipped rather than guessed when null (B9's rule); the
+ * thickness leg still runs. */
+export interface BedDims {
+  width_mm: number;
+  depth_mm: number;
+}
+
+/** Warning line for a suggested material that is not a sheet
+ * you can buy (B14): the sheet exceeds the bed, or is
+ * thicker than sane sheet stock — or both. Returns null when
+ * the suggestion is sane, so the report line stays
+ * byte-identical. The bed comparison is as-oriented, the
+ * same comparison as the B9 guides refusal (x > bedW ||
+ * y > bedD — the packed layout already chose the
+ * orientation, so a spun sheet would need re-packing).
+ * The remedy is the multi-sheet split (F1 territory — not
+ * built; the report points at it) or a fitting --material. */
+export function suggestedMaterialWarning(
+  sug: MaterialSpec,
+  bed: BedDims | null,
+): string | null {
+  const reasons: string[] = [];
+  if (
+    bed !== null &&
+    typeof bed.width_mm === "number" &&
+    Number.isFinite(bed.width_mm) &&
+    bed.width_mm > 0 &&
+    typeof bed.depth_mm === "number" &&
+    Number.isFinite(bed.depth_mm) &&
+    bed.depth_mm > 0 &&
+    (sug.x > bed.width_mm || sug.y > bed.depth_mm)
+  ) {
+    reasons.push(
+      `${pyFormatFixed(sug.x, 0)} x ${pyFormatFixed(sug.y, 0)} mm exceeds the bed ` +
+        `${pyFormatFixed(bed.width_mm, 0)} x ${pyFormatFixed(bed.depth_mm, 0)} mm`,
+    );
+  }
+  if (sug.thickness > MAX_SANE_SHEET_THICKNESS_MM) {
+    reasons.push(
+      `${pyFormatFixed(sug.thickness, 0)} mm is thicker than sane sheet stock ` +
+        `(${MAX_SANE_SHEET_THICKNESS_MM} mm)`,
+    );
+  }
+  if (reasons.length === 0) return null;
+  return (
+    `WARNING: the suggested material is not a sheet you can buy — ${reasons.join("; ")}; ` +
+    `split the job across multiple sheets, or plan with a fitting --material.`
+  );
+}
+
 /** Ceil to a multiple, with the 1e-9 nudge that keeps an exact
  * multiple from rounding up (layout.py _ceil_to). */
 export function ceilTo(value: number, step: number): number {

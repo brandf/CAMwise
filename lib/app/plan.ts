@@ -45,6 +45,7 @@ import { createKernel, type Kernel } from "../kernel/index.ts";
 import {
   CamwiseError,
   jobDirFromPath,
+  loadMachine,
   throwIfCancelled,
   type ConfigSnapshot,
   type Machine,
@@ -344,7 +345,33 @@ export async function runPlan(args: PlanArgs): Promise<PlanOutcome> {
   try {
     const partsCfg =
       pathKind === "multi" && args.parts !== null ? loadPartsConfig(args.parts) : null;
-    const ctx = { kernel, config: args.config, dir: jobDirFromPath(tmp), signal: args.signal };
+    // B14: the machine for the absurd-suggestion warning — the
+    // bed rides in the stage context (stages.classify threads
+    // it into the per-part reports) and into the manifest
+    // conversion (the top-level report). A replay is
+    // authoritative, so it uses the recorded machine profile,
+    // not the live home; otherwise the load is best-effort —
+    // a missing/unreadable machine.json means bed unknown
+    // (the warning's bed leg is skipped, the thickness leg
+    // still runs; a missing home never fails a plan —
+    // snapshotLibraries' rule).
+    let machine: Machine | null = null;
+    if (args.replay) {
+      machine = args.replay.machineProfile;
+    } else {
+      try {
+        machine = loadMachine(args.home);
+      } catch {
+        machine = null;
+      }
+    }
+    const ctx = {
+      kernel,
+      config: args.config,
+      dir: jobDirFromPath(tmp),
+      signal: args.signal,
+      machine: machine ?? undefined,
+    };
     const mode = args.mode;
     const material = args.material ?? args.config.material;
 
@@ -377,6 +404,8 @@ export async function runPlan(args: PlanArgs): Promise<PlanOutcome> {
         // the classifier bottom-aligns the solid itself (z_min=0)
         // — otherwise the job publishes the STEP's raw Z frame.
         normalizeZ: true,
+        // B14: the bed for the absurd-suggestion warning.
+        bed: machine?.bed ?? null,
         signal: args.signal,
       });
       const man = res.parts[0]!;
@@ -521,6 +550,8 @@ export async function runPlan(args: PlanArgs): Promise<PlanOutcome> {
       plan: args.plan,
       partsCfg,
       cfgFile: args.configFile,
+      // B14: the bed for the absurd-suggestion warning.
+      bed: machine?.bed ?? null,
     });
     if (mode === "dxf" && args.replay) {
       // A replay in dxf mode produces no manifest: the child
