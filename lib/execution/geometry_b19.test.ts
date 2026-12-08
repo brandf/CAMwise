@@ -71,7 +71,12 @@ describe("B19: verify loader adds no closing segment on open chains", () => {
     expect(loops.length).toBe(1);
     expect(loops[0]!.closed).toBe(false);
     expect(loops[0]!.segs.length).toBe(2);
-    expect(loopPoints(loops[0]!).map((p) => [p.x, p.y])).toEqual([[0, 0], [10, 0], [10, 10]]);
+    // loopPoints yields each seg's start point (the open chain's
+    // final endpoint is the last seg's p2, asserted below).
+    expect(loopPoints(loops[0]!).map((p) => [p.x, p.y])).toEqual([[0, 0], [10, 0]]);
+    const last = loops[0]!.segs[1]!;
+    expect(last.kind).toBe("line");
+    if (last.kind === "line") expect([last.p2.x, last.p2.y]).toEqual([10, 10]);
   });
 
   test("two open chains joining end-to-end assemble into one open loop", () => {
@@ -87,8 +92,11 @@ describe("B19: verify loader adds no closing segment on open chains", () => {
     expect(loops[0]!.closed).toBe(false);
     expect(loops[0]!.segs.length).toBe(4);
     expect(loopPoints(loops[0]!).map((p) => [p.x, p.y])).toEqual(
-      [[0, 0], [10, 0], [10, 10], [20, 10], [20, 0]],
+      [[0, 0], [10, 0], [10, 10], [20, 10]],
     );
+    const last = loops[0]!.segs[3]!;
+    expect(last.kind).toBe("line");
+    if (last.kind === "line") expect([last.p2.x, last.p2.y]).toEqual([20, 0]);
   });
 
   test("control: a genuinely closed chain (first point repeated) still closes", () => {
