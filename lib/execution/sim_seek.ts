@@ -923,13 +923,15 @@ function copySnapshotChunkInto(dst: ChunkPlanes, src: ChunkPlanes, finalTier: Ch
  * the grid holds state at snap.move. */
 export function restoreSnapshotGrid(grid: SimGrid, data: SeekData, snap: GridSnapshot): void {
   const src = snap.grid;
-  // The header scalars are compared with a 1e-9 tolerance, not
-  // exactly: a snapshot loaded from its file carries them as f32
-  // (0.05000000074505806 where the sim grid holds f64 0.05) —
-  // the same tolerance as gridsEqual's header check.
+  // The header scalars are compared with the f32-aware relative
+  // tolerance (headerScalarClose, 1e-6), not exactly: a snapshot
+  // loaded from its file carries them as f32 (0.10000000149011612
+  // where the sim grid holds f64 0.1 — 1.49e-9 apart, over the old
+  // 1e-9 absolute bar) — the same tolerance as gridsEqual's header
+  // check and the log-freshness check.
   if (src.nx !== data.nx || src.ny !== data.ny
-    || Math.abs(src.pitchMm - data.pitchMm) > 1e-9 || Math.abs(src.topMm - data.topMm) > 1e-9
-    || Math.abs(src.x0 - data.x0) > 1e-9 || Math.abs(src.y0 - data.y0) > 1e-9) {
+    || !headerScalarClose(src.pitchMm, data.pitchMm) || !headerScalarClose(src.topMm, data.topMm)
+    || !headerScalarClose(src.x0, data.x0) || !headerScalarClose(src.y0, data.y0)) {
     throw new Error(
       `snapshot slice ${snap.slice} has dims ${src.nx}x${src.ny} @ ${src.pitchMm}, expected ${data.nx}x${data.ny} @ ${data.pitchMm}`,
     );
@@ -1107,12 +1109,12 @@ export async function loadGridSnapshotFile(
   if (snapshot.slice !== slice || snapshot.slice >= data.slices.length) return null;
   if (snapshot.move !== data.slices[snapshot.slice].endMove) return null;
   const g = snapshot.grid;
-  // Header scalars with the 1e-9 f32 tolerance (see
-  // restoreSnapshotGrid): a file-loaded snapshot carries them
-  // as f32, the log holds f64.
+  // Header scalars with the f32-aware relative tolerance
+  // (headerScalarClose, 1e-6 — see restoreSnapshotGrid): a
+  // file-loaded snapshot carries them as f32, the log holds f64.
   if (g.nx !== data.nx || g.ny !== data.ny
-    || Math.abs(g.pitchMm - data.pitchMm) > 1e-9 || Math.abs(g.topMm - data.topMm) > 1e-9
-    || Math.abs(g.x0 - data.x0) > 1e-9 || Math.abs(g.y0 - data.y0) > 1e-9) {
+    || !headerScalarClose(g.pitchMm, data.pitchMm) || !headerScalarClose(g.topMm, data.topMm)
+    || !headerScalarClose(g.x0, data.x0) || !headerScalarClose(g.y0, data.y0)) {
     return null;
   }
   return snapshot;
@@ -2213,22 +2215,22 @@ function chunkEndpointValue(
  * endpoint count.
  *
  * The HEADER SCALARS (pitchMm, topMm, x0, y0) are compared with
- * a 1e-9 tolerance, not exactly: the §6 log header stores them
- * as f32, so a grid built from a log carries 0.05000000074505806
- * where the sim grid holds f64 0.05, and a strict comparison
- * fails with no endpoint differing (the Kookabus integrity
- * replay failed exactly this way once the DS fix removed the
- * genuine endpoint difference). Same tolerance as
- * verifySimIntegrity's grid check (sim_verify_kernel.ts:689).
- * The endpoint values stay an EXACT comparison — a ULP
+ * the f32-aware relative tolerance (headerScalarClose, 1e-6), not
+ * exactly: the §6 log header stores them as f32, so a grid built
+ * from a log carries 0.10000000149011612 where the sim grid holds
+ * f64 0.1 — 1.49e-9 apart, over the old 1e-9 absolute bar — and a
+ * strict comparison fails with no endpoint differing (the Kookabus
+ * integrity replay failed exactly this way once the DS fix removed
+ * the genuine endpoint difference). Same bar as the log-freshness
+ * check. The endpoint values stay an EXACT comparison — a ULP
  * difference there is a real disagreement. */
 export function gridsEqual(a: SimGrid, b: SimGrid): boolean {
   if (
     a.nx !== b.nx || a.ny !== b.ny ||
-    Math.abs(a.pitchMm - b.pitchMm) > 1e-9 ||
-    Math.abs(a.topMm - b.topMm) > 1e-9 ||
-    Math.abs(a.x0 - b.x0) > 1e-9 ||
-    Math.abs(a.y0 - b.y0) > 1e-9
+    !headerScalarClose(a.pitchMm, b.pitchMm) ||
+    !headerScalarClose(a.topMm, b.topMm) ||
+    !headerScalarClose(a.x0, b.x0) ||
+    !headerScalarClose(a.y0, b.y0)
   ) return false;
   if (a.chunks.length !== b.chunks.length) return false;
   for (let idx = 0; idx < a.chunks.length; idx++) {
