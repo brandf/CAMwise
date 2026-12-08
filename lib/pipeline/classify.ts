@@ -2191,6 +2191,57 @@ async function classifySolid(
       return 0;
     }
   };
+  // ---- end outline: the convex hull of an end's faces' outer-wire
+  // points (B10). The flag below used to compare the largest single
+  // face's outer-wire area at each end — but that number is an OUTLINE
+  // area only when the outer wire is a simple loop. When the top face
+  // is a wall-top ring or strip, its outer wire traces the ring/strip
+  // itself, so the shoelace returns the FACE area (kookabus P01's top
+  // ring: 1365 mm2; the 18650 case's top strips: 179 mm2), while the
+  // bottom number is the part outline (14172 / 6537 mm2) — an
+  // unlike-quantity comparison, presented as "top vs bottom outline".
+  // The hull is the outer boundary at that end, the same measure on
+  // both ends: for a ring face it is the ring's outer perimeter (P01
+  // top hull 14651 mm2 = the silhouette extent), for strips it spans
+  // them (case top hull 4919 mm2). It is a convex approximation — a
+  // concave end outline reads larger than its true outline — but the
+  // flag asks whether the part's EXTENT changes end to end, which is
+  // exactly what the hull measures; when both ends share the extent
+  // the flag stays silent even if one end is concave.
+  const hullAreaOfPoints = (pts: Pt[]): number => {
+    if (pts.length < 3) return 0;
+    const sorted = [...pts].sort((a, b) => a.x - b.x || a.y - b.y);
+    const uniq: Pt[] = [];
+    for (const p of sorted) {
+      const last = uniq[uniq.length - 1];
+      if (!last || Math.hypot(p.x - last.x, p.y - last.y) > 1e-9) uniq.push(p);
+    }
+    if (uniq.length < 3) return 0;
+    const cross = (o: Pt, a: Pt, b: Pt): number => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+    const lower: Pt[] = [];
+    for (const p of uniq) {
+      while (lower.length >= 2 && cross(lower[lower.length - 2]!, lower[lower.length - 1]!, p) <= 0) lower.pop();
+      lower.push(p);
+    }
+    const upper: Pt[] = [];
+    for (let i = uniq.length - 1; i >= 0; i--) {
+      const p = uniq[i]!;
+      while (upper.length >= 2 && cross(upper[upper.length - 2]!, upper[upper.length - 1]!, p) <= 0) upper.pop();
+      upper.push(p);
+    }
+    return polyArea([...lower.slice(0, -1), ...upper.slice(0, -1)]);
+  };
+  const endOutlineArea = (faces: FaceRec[]): number => {
+    const pts: Pt[] = [];
+    for (const f of faces) {
+      try {
+        pts.push(...wireSamplePoints(kernel, f.outer));
+      } catch {
+        continue;
+      }
+    }
+    return hullAreaOfPoints(pts);
+  };
   let profileSegs: ClassSeg[] = [];
   let profilePoly: Pt[] = [];
   let profileSource = "";
@@ -2243,13 +2294,21 @@ async function classifySolid(
       profilePoly = wireSamplePoints(kernel, profFace.outer);
       profileSource = `Z ${fmt(profFace.center.z)} face`;
     }
-    const topArea = topFaces.length ? Math.max(...topFaces.map(outerWireArea)) : 0;
-    const botArea = bottomFaces.length ? Math.max(...bottomFaces.map(outerWireArea)) : 0;
-    if (topArea > 0 && botArea > 0) {
-      const diff = Math.abs(topArea - botArea) / Math.max(topArea, botArea);
+    // The taken outline's own area + the end outlines, all as outline
+    // areas (B10): the taken profile is the silhouette union (or the
+    // fallback Z face) — its area is polyArea(profilePoly) — and each
+    // end's outline is the hull of that end's faces (endOutlineArea),
+    // so the comparison is outline vs outline, never a wall-top face
+    // area against an outline. The flag names the taken outline's area
+    // and the face/region it was taken from (profileSource).
+    const takenArea = polyArea(profilePoly);
+    const topOutline = endOutlineArea(topFaces);
+    const botOutline = endOutlineArea(bottomFaces);
+    if (topOutline > 0 && botOutline > 0) {
+      const diff = Math.abs(topOutline - botOutline) / Math.max(topOutline, botOutline);
       if (diff > 0.01) {
         flags.push(
-          `PROFILE OUTLINE DIFFERS top vs bottom by ${fmtPct(diff)} (top ${pyFormatFixed(topArea, 0)} mm2, bottom ${pyFormatFixed(botArea, 0)} mm2) — profile taken from ${profileSource}; an edge fillet/chamfer is in the post-processing plan, not in the DXF`,
+          `PROFILE OUTLINE DIFFERS top vs bottom by ${fmtPct(diff)} (top outline ${pyFormatFixed(topOutline, 0)} mm2, bottom outline ${pyFormatFixed(botOutline, 0)} mm2) — profile taken from ${profileSource}, area ${pyFormatFixed(takenArea, 0)} mm2; an edge fillet/chamfer is in the post-processing plan, not in the DXF`,
         );
       }
     }
