@@ -330,6 +330,88 @@ describe("searchOrientations determinism (v424orientdet)", () => {
   }
 });
 
+describe("searchOrientations grain alignment (V4.21b)", () => {
+  // eight_parts solid 1 (P01): a 50 x 40 x 8 mm plate — the long
+  // edges run along X as modelled, so +Z/-Z/+Y/-Y run them along
+  // the sheet X and +X/-X along the sheet Y. Base (no grain):
+  // +Z best at 0.69. The grain term (scoreManifest, 0.15
+  // equivalent minutes per mm of long-edge length, credited when
+  // the long axis runs with the grain, charged when cross-grain)
+  // must flip the winner under grain "y": +X (base 12.72, long
+  // axis Y, grain -6.00) beats +Z (base 0.69, long axis X, grain
+  // +7.50) at 6.72 vs 8.19 — and must NOT flip it under grain
+  // "x", where +Z is credited -7.50 and stays best at -6.81.
+  // The no-grain run must be byte-identical to the pre-(b)
+  // result (no grain_minutes key anywhere).
+  //
+  // No-grain ranked list measured on the base tree
+  // (w_solid1.ts, the search's own invocation); the grain lists
+  // are the base list + the hand-computed term (0.15 x long
+  // length: +Z/-Z/+Y/-Y long 50 mm, +X/-X long 40 mm), re-pinned
+  // from the M2 run if the measurement differs.
+  const solid1 = () => sortedSolids(join(REPO, "test/eight_parts.step"))[0]!;
+  const grainCfg = (g: "x" | "y" | null): ResolvedConfig => ({ ...CONFIG, grain_direction: g });
+  const run = async (g: "x" | "y" | null) => {
+    const res = await searchOrientations(kernel, solid1(), {
+      config: grainCfg(g),
+      material: null,
+      oracle,
+    });
+    expect(res.error).toBeNull();
+    const job = toOrientationSearchResult(res);
+    if (res.bestSolid !== null && res.best?.orientation !== "+Z") {
+      kernel.release(res.bestSolid);
+    }
+    return job;
+  };
+  const noGrainRanked = [
+    { orientation: "+Z", flip: false, cut_minutes: 0.69, score: 0.69, flags: 0, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: {} },
+    { orientation: "-Z", flip: false, cut_minutes: 0.7, score: 0.7, flags: 0, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: {} },
+    { orientation: "+Y", flip: false, cut_minutes: 2.1, score: 10.1, flags: 3, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: { decision_needed: 1, hand_router: 1 } },
+    { orientation: "+X", flip: false, cut_minutes: 2.72, score: 12.72, flags: 3, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: { decision_needed: 2 } },
+    { orientation: "-Y", flip: true, cut_minutes: 1.72, score: 41.72, flags: 4, layers: 1, holes_not_from_top: 0, pockets_not_from_top: 1, post: { decision_needed: 2 } },
+    { orientation: "-X", flip: true, cut_minutes: 2.22, score: 42.22, flags: 4, layers: 1, holes_not_from_top: 0, pockets_not_from_top: 1, post: { decision_needed: 2 } },
+  ];
+
+  test("grain y: the grain-aligned +X orientation wins, term in the decomposition", async () => {
+    const job = await run("y");
+    expect(job.best).toBe("+X");
+    expect(job.best_score).toBe(6.72);
+    expect(job.pruned).toEqual([]);
+    expect(job.ranked).toEqual([
+      { orientation: "+X", flip: false, cut_minutes: 2.72, score: 6.72, flags: 3, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: { decision_needed: 2 }, grain_minutes: -6 },
+      { orientation: "+Z", flip: false, cut_minutes: 0.69, score: 8.19, flags: 0, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: {}, grain_minutes: 7.5 },
+      { orientation: "-Z", flip: false, cut_minutes: 0.7, score: 8.2, flags: 0, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: {}, grain_minutes: 7.5 },
+      { orientation: "+Y", flip: false, cut_minutes: 2.1, score: 17.6, flags: 3, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: { decision_needed: 1, hand_router: 1 }, grain_minutes: 7.5 },
+      { orientation: "-X", flip: true, cut_minutes: 2.22, score: 36.22, flags: 4, layers: 1, holes_not_from_top: 0, pockets_not_from_top: 1, post: { decision_needed: 2 }, grain_minutes: -6 },
+      { orientation: "-Y", flip: true, cut_minutes: 1.72, score: 49.22, flags: 4, layers: 1, holes_not_from_top: 0, pockets_not_from_top: 1, post: { decision_needed: 2 }, grain_minutes: 7.5 },
+    ]);
+  }, 60000);
+
+  test("grain x: +Z stays best, credited for running with the grain", async () => {
+    const job = await run("x");
+    expect(job.best).toBe("+Z");
+    expect(job.best_score).toBe(-6.81);
+    expect(job.pruned).toEqual([]);
+    expect(job.ranked).toEqual([
+      { orientation: "+Z", flip: false, cut_minutes: 0.69, score: -6.81, flags: 0, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: {}, grain_minutes: -7.5 },
+      { orientation: "-Z", flip: false, cut_minutes: 0.7, score: -6.8, flags: 0, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: {}, grain_minutes: -7.5 },
+      { orientation: "+Y", flip: false, cut_minutes: 2.1, score: 2.6, flags: 3, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: { decision_needed: 1, hand_router: 1 }, grain_minutes: -7.5 },
+      { orientation: "+X", flip: false, cut_minutes: 2.72, score: 18.72, flags: 3, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: { decision_needed: 2 }, grain_minutes: 6 },
+      { orientation: "-Y", flip: true, cut_minutes: 1.72, score: 34.22, flags: 4, layers: 1, holes_not_from_top: 0, pockets_not_from_top: 1, post: { decision_needed: 2 }, grain_minutes: -7.5 },
+      { orientation: "-X", flip: true, cut_minutes: 2.22, score: 48.22, flags: 4, layers: 1, holes_not_from_top: 0, pockets_not_from_top: 1, post: { decision_needed: 2 }, grain_minutes: 6 },
+    ]);
+  }, 60000);
+
+  test("no grain: identical to the pre-(b) result, no grain term anywhere", async () => {
+    const job = await run(null);
+    expect(job.best).toBe("+Z");
+    expect(job.best_score).toBe(0.69);
+    expect(job.pruned).toEqual([]);
+    expect(job.ranked).toEqual(noGrainRanked);
+  }, 60000);
+});
+
 describe("classifyStep autoOrient", () => {
   test("container P02 alone: flip removes the pocket-not-from-top flag", async () => {
     const step = join(REPO, "test/container-p02.step");
