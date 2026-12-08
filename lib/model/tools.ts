@@ -63,12 +63,37 @@ export interface ToolProfile {
  * ball-nose / V-bit / bull-nose kinds the sim already has. */
 export type InventoryToolKind = "endmill" | "drill" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot";
 
+/** The flute direction of an endmill (V4.21d): which way the
+ * flutes push the chips. "up-cut" lifts chips out of the cut
+ * (chip evacuation, but a fuzzy top edge); "down-cut" pushes
+ * chips down (clean top face, but packed chips in a blind cut);
+ * "compression" is up-cut at the tip and down-cut above it, so a
+ * through-cut gets a clean face on BOTH sides — the bit for
+ * through-cuts in plywood. A compression bit is geometrically a
+ * flat endmill (r(z) = R), so it keeps kind "endmill" and maps
+ * to the flat profile in profileForPlanTool; the flute is a
+ * property of the tool, not a new kind. Feeds/speeds do not model
+ * grain — the flute changes which tool cuts, never the estimate. */
+export type FluteDirection = "up-cut" | "down-cut" | "compression";
+
+/** The flute directions a tool entry or a config value may name. */
+export const FLUTE_DIRECTIONS: readonly FluteDirection[] = ["up-cut", "down-cut", "compression"];
+
+/** True when the value is one of the three flute directions. */
+export function isFluteDirection(value: unknown): value is FluteDirection {
+  return value === "up-cut" || value === "down-cut" || value === "compression";
+}
+
 /** One entry in a plan's tool list (job.json tool_plan.plans[].layers[]
  * tool_id resolves to one of these; ts/tools.ts PlanToolIn). */
 export interface PlanToolEntry {
   id: string;
   kind: string;
   dia_mm: number;
+  /** Flute direction (V4.21d), endmills only: "compression" is the
+   * through-cut bit. Absent = unspecified (a plain endmill). The
+   * profile is the kind's profile — a compression endmill is flat. */
+  flute?: FluteDirection | null;
   /** Ball-nose / bull-nose: present when the inventory records it. */
   corner_radius_mm?: number | null;
   /** V-bit included angle in degrees, when the inventory records it. */
@@ -103,6 +128,11 @@ export interface ToolEntry {
   native_label: string;
   notes?: string;
   feeds?: ToolFeeds;
+  /** Flute direction (V4.21d), endmill-only: a compression bit
+   * records as an EM id with kind "endmill" and flute
+   * "compression" — no new kind, no new id prefix in the
+   * inventory. Absent = unspecified (a plain endmill). */
+  flute?: FluteDirection | null;
   /** Ball-nose / bull-nose corner radius, when the inventory records it. */
   corner_radius_mm?: number | null;
   /** V-bit included angle in degrees, when the inventory records it. */

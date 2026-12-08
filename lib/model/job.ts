@@ -26,6 +26,7 @@
 // (docs-v3/z_zero.md).
 
 import type { ClampContactType, ClampEntry, GrainDirection, Machine, ZZero } from "./config.ts";
+import type { FluteDirection } from "./tools.ts";
 import type { FinishSurface, PocketNotch } from "../geometry/index.ts";
 
 /** The job format version. JOB_VERSION is the latest (3);
@@ -616,6 +617,11 @@ export interface PlanTool {
   id: string;
   kind: "endmill" | "drill" | "v-bit" | "ball-nose" | "bull-nose";
   dia_mm: number;
+  /** Flute direction (V4.21d), endmills only: "compression" is the
+   * through-cut bit (up-cut at the tip, down-cut above — clean faces
+   * top and bottom). Absent = unspecified (a plain endmill). The
+   * profile stays the kind's profile — a compression endmill is flat. */
+  flute?: FluteDirection | null;
   angle_deg?: number | null;
   corner_radius_mm?: number | null;
   name: string;

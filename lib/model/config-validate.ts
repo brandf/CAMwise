@@ -65,6 +65,7 @@ import type {
   ZZero,
 } from "./config.ts";
 import type { ToolEntry, ToolsFile } from "./tools.ts";
+import { isFluteDirection } from "./tools.ts";
 
 export const INCH_TO_MM = 25.4;
 
@@ -496,7 +497,7 @@ export function assertRealTTrack(machine: Machine): void {
 const TOOL_ID_RE = /^(EM|D)(\d+\.\d+)$/;
 const NATIVE_LABEL_RE = /^(\d+\/\d+)in$|^(\d+(?:\.\d+)?)\s*mm$/;
 
-const TOOL_KEYS = new Set(["id", "kind", "dia_mm", "native_label", "feeds", "notes"]);
+const TOOL_KEYS = new Set(["id", "kind", "dia_mm", "native_label", "feeds", "notes", "flute"]);
 const FEEDS_KEYS = new Set(["feed_mm_s", "plunge_mm_s", "spindle_rpm", "stepdown_mm", "stepover_pct"]);
 const TOOLS_FILE_KEYS = new Set(["version", "tools"]);
 
@@ -562,6 +563,23 @@ function validateTool(entry: Record<string, unknown>, where: string, keyId?: str
     configFail(
       `${where}: tool ${toolId}: 'kind' must be ${JSON.stringify(expectedKind)} for a ${prefix} id, got ${JSON.stringify(kind)}`,
     );
+  }
+  // V4.21d: the flute direction is an endmill property — a drill
+  // has no flutes, and a value outside the three directions is a
+  // hard error, never a silent default: a wrong flute would
+  // mis-record which bit cuts the through-cuts.
+  if ("flute" in entry) {
+    const flute = entry["flute"];
+    if (flute !== null && !isFluteDirection(flute)) {
+      configFail(
+        `${where}: tool ${toolId}: 'flute' must be "up-cut", "down-cut" or "compression", got ${JSON.stringify(flute)}`,
+      );
+    }
+    if (flute !== null && flute !== undefined && kind !== "endmill") {
+      configFail(
+        `${where}: tool ${toolId}: 'flute' is an endmill property — a drill has no flutes`,
+      );
+    }
   }
   checkNativeLabel(entry["native_label"], dia, where);
   if ("feeds" in entry) {
@@ -836,7 +854,7 @@ const TOOLPLAN_KEYS = new Set([
   "plunge_mm_s", "spindle_rpm", "stepdown_mm", "stepover_pct", "tool_change_seconds",
   "max_overcut_mm_per_side",
   "tabs", "finish_allowance_mm", "finish_corners", "max_corner_radius_mm",
-  "max_endmill_ratio", "max_endmill_floor_mm",
+  "max_endmill_ratio", "max_endmill_floor_mm", "through_cut_flute",
 ]);
 const PREF_KEYS = new Set([
   "units", "gadget_mode", "clamp_margin_mm", "pin_diameter_mm", "pin_clearance_mm",
@@ -908,6 +926,16 @@ function validateToolplan(value: unknown, where: string): Record<string, unknown
       out[key] = v;
     } else if (key === "tool_change_seconds" || key === "finish_allowance_mm" || key === "max_endmill_ratio" || key === "max_endmill_floor_mm" || key === "max_overcut_mm_per_side") {
       requireNum(value, key, where, 0);
+      out[key] = v;
+    } else if (key === "through_cut_flute") {
+      // V4.21d: the flute direction the through-cut tools carry —
+      // null is the default (a plain endmill). A value outside the
+      // three directions is a hard error, never a silent default.
+      if (v !== null && !isFluteDirection(v)) {
+        configFail(
+          `${where}: 'through_cut_flute' must be null or one of "up-cut", "down-cut", "compression", got ${JSON.stringify(v)}`,
+        );
+      }
       out[key] = v;
     }
   }
@@ -1219,6 +1247,7 @@ export const DEFAULT_RESOLVED_CONFIG: ResolvedConfig = {
     max_corner_radius_mm: null,
     max_endmill_ratio: 1 / 6,
     max_endmill_floor_mm: 6.35,
+    through_cut_flute: null,
   },
   web_min_mm: 5,
   z_zero: "top",

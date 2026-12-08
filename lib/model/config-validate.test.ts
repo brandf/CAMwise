@@ -517,16 +517,18 @@ describe("through_cut_flute (V4.21d)", () => {
   // config requesting a compression bit for through-cuts is
   // rejected as an unknown key and never reaches the planner.
   test("a config carrying toolplan.through_cut_flute validates and keeps it", () => {
+    // Cast: toolplan is not a Preferences field — validatePreferences returns the raw
+    // validated dict shape, and the toolplan sub-dict rides inside it.
     const out = validatePreferences(
       { toolplan: { through_cut_flute: "compression" } },
       "config file test.json",
-    );
-    expect((out.toolplan as Record<string, unknown>)["through_cut_flute"]).toBe("compression");
+    ) as unknown as Record<string, unknown>;
+    expect((out["toolplan"] as Record<string, unknown>)["through_cut_flute"]).toBe("compression");
     const outDown = validatePreferences(
       { toolplan: { through_cut_flute: "down-cut" } },
       "config file test.json",
-    );
-    expect((outDown.toolplan as Record<string, unknown>)["through_cut_flute"]).toBe("down-cut");
+    ) as unknown as Record<string, unknown>;
+    expect((outDown["toolplan"] as Record<string, unknown>)["through_cut_flute"]).toBe("down-cut");
   });
 
   test("a through_cut_flute outside up-cut / down-cut / compression fails naming the allowed values", () => {

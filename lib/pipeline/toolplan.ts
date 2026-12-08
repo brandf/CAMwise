@@ -35,7 +35,7 @@ import {
   type PlanTool,
   type PlannerSkip,
 } from "../model/index.ts";
-import type { ToolplanConfig, ToolplanTabs } from "../model/index.ts";
+import type { ToolplanConfig, ToolplanTabs, FluteDirection } from "../model/index.ts";
 
 const INCH_TO_MM = 25.4;
 
@@ -74,6 +74,9 @@ export interface ToolplanSettings {
   ball_nose_dia_mm: number;
   /** V4.15: the target scallop height for the finish raster (mm) — the stepover is sqrt(8*R*h). */
   ball_nose_scallop_mm: number;
+  /** V4.21d: the flute direction the through-cut (profile) tools carry, or null for a
+   * plain endmill (the default). Only the profile layers swap — pockets keep plain endmills. */
+  through_cut_flute: FluteDirection | null;
   _part_z_top?: Record<string, number>;
   _layer_names?: Set<string>;
   _layer_op?: Record<string, string>;
@@ -109,6 +112,7 @@ export const TOOLPLAN_DEFAULTS: ToolplanSettings = {
   // target is 0.01 mm (a 0.504 mm stepover at R 3.175).
   ball_nose_dia_mm: 6.35,
   ball_nose_scallop_mm: 0.01,
+  through_cut_flute: null,
   finish_corners: true,
   finish_allowance_mm: 0.5,
   max_corner_radius_mm: null,
@@ -139,6 +143,7 @@ export function toolplanSettings(cfg: ToolplanConfig): ToolplanSettings {
   if (cfg.max_endmill_floor_mm !== undefined) st.max_endmill_floor_mm = cfg.max_endmill_floor_mm;
   if (cfg.ball_nose_dia_mm !== undefined) st.ball_nose_dia_mm = cfg.ball_nose_dia_mm;
   if (cfg.ball_nose_scallop_mm !== undefined) st.ball_nose_scallop_mm = cfg.ball_nose_scallop_mm;
+  if (cfg.through_cut_flute !== undefined) st.through_cut_flute = cfg.through_cut_flute;
   return st;
 }
 
@@ -293,6 +298,30 @@ export function makeEndmill(diaMm: number, st: ToolplanSettings): PlanTool {
     stepdown_mm: pyRound(stepdown, 3),
     stepover_mm: pyRound((diaMm * st.stepover_pct) / 100.0, 3),
     tool_number: 0,
+  };
+}
+
+/** A fluted endmill (V4.21d) — the same tool as makeEndmill's,
+ * with a flute direction recorded: "compression" is the
+ * through-cut bit for plywood (up-cut at the tip, down-cut
+ * above — clean faces top and bottom), "down-cut" the top-face
+ * finish bit, "up-cut" the chip-evacuation bit. Built from
+ * makeEndmill, so the feeds, stepdown and stepover are
+ * identical by construction — the flute changes which tool
+ * cuts, never the estimate (feeds/speeds do not model grain).
+ * The id carries the flute (EC6.35 / EU6.35 / ED6.35) so a
+ * plan can carry both a plain EM6.35 and a fluted 6.35 mm bit
+ * without an id collision; the name states the flute, so the
+ * report and the manifest name the bit on the shelf. */
+export function makeFlutedEndmill(diaMm: number, flute: FluteDirection, st: ToolplanSettings): PlanTool {
+  const plain = makeEndmill(diaMm, st);
+  const prefix = flute === "compression" ? "EC" : flute === "up-cut" ? "EU" : "ED";
+  const word = flute === "compression" ? "Compression" : flute === "up-cut" ? "Up-Cut" : "Down-Cut";
+  return {
+    ...plain,
+    id: `${prefix}${pyFormatFixed(diaMm, 2)}`,
+    flute,
+    name: `${word} ${plain.name}`,
   };
 }
 
@@ -3258,6 +3287,16 @@ export function planTools(
   )].sort((a, b) => a - b);
   const drillTools = new Map(holeDias.map((d) => [d, makeDrill(d, st)]));
 
+  // V4.21d: the fluted variant of a plain endmill, for through-cut
+  // (profile) layers when the config names a through-cut flute —
+  // same diameter, same feeds, so the estimator prices it
+  // identically; only the tool identity moves. Null (the default)
+  // returns the plain tool, so default plans are byte-identical.
+  const fluteTool = (plain: PlanTool): PlanTool =>
+    st.through_cut_flute === null || st.through_cut_flute === undefined
+      ? plain
+      : makeFlutedEndmill(plain.dia_mm, st.through_cut_flute, st);
+
   // B3: pockets no standard endmill admits are skipped, not
   // refused (see unadmittedPockets). The skip is a property of
   // the layers, not the candidate — every plan carries the same
@@ -3467,7 +3506,10 @@ export function planTools(
               ok = false;
               break;
             }
-            const tool = emTools.get(fitting[0]!)!;
+            // V4.21d: an outer profile IS a through-cut — it takes
+            // the fluted variant of the chosen diameter when the
+            // config names a through-cut flute.
+            const tool = fluteTool(emTools.get(fitting[0]!)!);
             assigned.push(entry(tool, "endmill", "largest endmill that fits", estProfile(L, tool, st)));
           } else {
             // Through-cut slot: the tool may be overcut like a
@@ -3478,11 +3520,14 @@ export function planTools(
             // -- and the estimator prices that offset contour
             // (estProfile's overcut argument), not the centreline.
             const mw = e.min_width_mm ?? 0;
-            const [tool, overcut] = pickPocketTool(emSet, emTools, mw, cap, st, capBlocked, L.layer, pcap, profileCapBlocked);
-            if (tool === null || overcut === null) {
+            const [plainTool, overcut] = pickPocketTool(emSet, emTools, mw, cap, st, capBlocked, L.layer, pcap, profileCapBlocked);
+            if (plainTool === null || overcut === null) {
               ok = false;
               break;
             }
+            // V4.21d: a through-cut slot takes the fluted variant
+            // of the chosen diameter when the config names one.
+            const tool = fluteTool(plainTool);
             const note =
               overcut > 0
                 ? `overcuts walls by ${pyFormatFixed(overcut, 2)} mm/side (slot ${pyFormatFixed(mw, 2)} mm wide, ${tool.name}) — avoids a tool change`

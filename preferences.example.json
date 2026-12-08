@@ -26,6 +26,7 @@
   "finish_corners": true,
   "max_corner_radius_mm": null,
   "max_overcut_mm_per_side": 1.0,
+  "through_cut_flute": null,
   "max_plans": 3,
   "plunge_mm_s": null,
   "spindle_rpm": 20000,

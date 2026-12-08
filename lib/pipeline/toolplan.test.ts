@@ -1319,3 +1319,46 @@ describe("through-cut flute (V4.21d)", () => {
     expect(compPlans[0]!.tool_changes).toBe(plainPlans[0]!.tool_changes);
   });
 });
+
+describe("through-cut flute mixed plan (V4.21d, M2)", () => {
+  // A pocket + a through-cut on one part: the pocket keeps its plain
+  // endmill, the profile takes the fluted variant of the same diameter,
+  // and the plan pays the one honest extra tool change. Cutting seconds
+  // are identical to the default plan (same feeds, same diameters).
+  function mixedLayers(): PlanInputLayer[] {
+    return [
+      {
+        layer: "P01_P01__POCKET_D5.00", operation: "pocket", part: "P01_P01",
+        start_depth: 0, cut_depth: 5.0,
+        est: { area_mm2: 675.0, min_width_mm: 30.0, depth_mm: 5.0, perimeter_mm: 94.248 },
+      },
+      {
+        layer: "P01_P01__PROFILE_THRU", operation: "profile", part: "P01_P01",
+        start_depth: 0, cut_depth: 9.5,
+        est: { perimeter_mm: 144.513, depth_mm: 9.5 },
+      },
+    ];
+  }
+
+  test("pockets keep plain endmills while through-cuts take the compression bit", () => {
+    const st = {
+      ...toolplanSettings(CFG),
+      through_cut_flute: "compression",
+    } as unknown as ToolplanSettings;
+    const { plans, error } = planTools(mixedLayers(), st, 46.0);
+    expect(error).toBeNull();
+    const a = plans[0]!;
+    const pocket = a.layers.find((l) => l.layer === "P01_P01__POCKET_D5.00")!;
+    const prof = a.layers.find((l) => l.layer === "P01_P01__PROFILE_THRU")!;
+    expect(pocket.tool_id).toBe("EM6.35");
+    expect(prof.tool_id).toBe("EC6.35");
+    expect(a.tools.find((t) => t.id === "EM6.35")!.flute).toBeUndefined();
+    expect(a.tools.find((t) => t.id === "EC6.35")!.flute).toBe("compression");
+    // The mixed plan carries both bits of one diameter: one change.
+    expect(a.tool_changes).toBe(1);
+    // Same cutting seconds as the default single-tool plan.
+    const plain = planTools(mixedLayers(), SETTINGS, 46.0).plans[0]!;
+    expect(plain.tool_changes).toBe(0);
+    expect(a.cutting_seconds).toBe(plain.cutting_seconds);
+  });
+});

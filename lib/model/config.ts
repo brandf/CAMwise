@@ -11,6 +11,8 @@
 // is recorded for provenance only — no pipeline code reads it
 // except the z_zero fallback.
 
+import type { FluteDirection } from "./tools.ts";
+
 /** How a clamp holds the sheet (V3.16 contact-balance model).
  * top_down = hold-down at a point + lateral resistance via
  * friction (mu x hold-down); edge_push = push-only lateral force
@@ -198,6 +200,13 @@ export interface ToolplanConfig {
   ball_nose_dia_mm?: number;
   /** V4.15: the target scallop height for the finish raster (mm, default 0.01). */
   ball_nose_scallop_mm?: number;
+  /** V4.21d: the flute direction the through-cut (profile) tools carry — "compression"
+   * is the through-cut bit for plywood (clean faces top and bottom). Null / absent means
+   * a plain endmill (the default — plans are unchanged). The planner swaps the profile
+   * layers' tool for the fluted variant of the chosen diameter; pockets keep plain
+   * endmills. Feeds/speeds do not model grain, so the flute changes which tool cuts,
+   * never the estimate. */
+  through_cut_flute?: FluteDirection | null;
 }
 
 /** The --config file (mldxf_config.py). Every field is optional:
