@@ -84,6 +84,7 @@ import {
   type Seg,
   type PocketNotch,
   type FinishSurface,
+  solidBoundingBox,
 } from "../geometry/index.ts";
 import { writeDxf, type DxfEntity } from "../geometry/index.ts";
 import { parseMaterial, pruneReason, analyzeOrientation, orientSolid } from "./orient.ts";
@@ -143,6 +144,21 @@ export interface ClassifyOptions {
    * --auto-orient). Ambiguous parts classify as-is with an
    * AUTO-ORIENT AMBIGUOUS flag first. */
   autoOrient?: boolean;
+  /** B4 (V4.25): bottom-align the single solid before
+   * classifying — translate it so its z_min is 0. The
+   * single-part path has no orient step, so without this the
+   * job publishes the STEP's raw Z frame (z_top = raw zmax,
+   * floor_z = raw floor Z) while the generator / sim / post
+   * all assume the B16 bottom-aligned frame (part bottom = 0).
+   * The multi-part path must NOT pass this: orient() matches
+   * searched solids against the job's RAW part.stock bboxes,
+   * and its own bottom-align + re-classify already normalizes.
+   * Translating the solid (rather than shifting fields after
+   * classify) regenerates flags / post_process text / floor_z /
+   * z_top / stock consistently, exactly as orient's
+   * re-classification does. A solid already at z_min 0 is left
+   * untouched (no kernel call at all). */
+  normalizeZ?: boolean;
   /** Cancellation for the server's in-process runs (V4.10
    * slice C): checked per solid below. Absent on the CLI. */
   signal?: AbortSignal | null;
@@ -3621,6 +3637,7 @@ export async function classifySolids(
     postMethodOverrides: opts.postMethodOverrides ?? {},
     mode: opts.mode ?? "full",
     autoOrient: opts.autoOrient ?? false,
+    normalizeZ: opts.normalizeZ ?? false,
     signal: opts.signal ?? null,
   };
   let material: MaterialSpec | null;
@@ -3651,6 +3668,25 @@ export async function classifySolids(
       autoOrientNote =
         `AUTO-ORIENT AMBIGUOUS — classified as-is, check orientation: ` +
         decision.notes.join("; ");
+    }
+  }
+  // B4 (V4.25): bottom-align the single solid (translate so
+  // z_min = 0) BEFORE classifying, so the manifest / job / DXF /
+  // report are all generated in the bottom-aligned frame the
+  // generator, sim, post, and validator assume (B16). Runs after
+  // auto-orient, so the shift is measured on the oriented solid
+  // (the oriented solid's z_min, like orient()'s bottom-align
+  // after its transform). Single-solid only: a multi-solid call
+  // classifies the solids in their shared frame, and translating
+  // each would destroy their relative Z positions. Already
+  // bottom-aligned (|z_min| <= 1e-9, e.g. the machined plate at
+  // exactly 0) is left untouched — no kernel call, no 1-ULP
+  // perturbation of the geometry. The translated solid is a
+  // fresh handle, like the auto-oriented one above.
+  if (resolved.normalizeZ && solids.length === 1) {
+    const zmin = solidBoundingBox(kernel, solids[0]!).zmin;
+    if (Math.abs(zmin) > 1e-9) {
+      solids[0] = kernel.translate(solids[0]!, 0, 0, -zmin);
     }
   }
   const stem = basename(stepPath).replace(/\.step$/i, "");

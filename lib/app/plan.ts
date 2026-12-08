@@ -368,6 +368,10 @@ export async function runPlan(args: PlanArgs): Promise<PlanOutcome> {
         only: args.only,
         material,
         autoOrient: args.auto,
+        // B4 (V4.25): the single-part path has no orient step, so
+        // the classifier bottom-aligns the solid itself (z_min=0)
+        // — otherwise the job publishes the STEP's raw Z frame.
+        normalizeZ: true,
         signal: args.signal,
       });
       const man = res.parts[0]!;
@@ -590,6 +594,9 @@ export async function runCheck(args: PlanArgs): Promise<CheckJob> {
         only: args.only,
         material,
         autoOrient: args.auto,
+        // B4 (V4.25): same normalization as the plan path, so
+        // `check` and `plan` report the same (normalized) Z.
+        normalizeZ: true,
       });
       const man = res.parts[0]!;
       return checkJobFromCounts(args.step, pathKind, [
