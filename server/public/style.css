@@ -1101,6 +1101,14 @@ dialog.about-dialog dd { margin: 0 0 0.4em; color: var(--muted); }
   background: #eef1f4; overflow: hidden;
 }
 .view3d-canvas { display: block; max-width: 100%; }
+/* Hover readout (V4.26): the toolpath/clamp under the cursor,
+   one line under the canvas; min-height keeps the legend from
+   jumping when the hint and a hit trade places. */
+.view3d-hover-readout {
+  font-size: 0.9rem; color: var(--muted); margin: 0.4em 0 0;
+  min-height: 1.2em; overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
 .view3d-fallback { padding: 0.7em 0.9em; }
 .view3d-fallback p { margin: 0 0 0.5em; }
 .view3d-op-list { margin: 0.2em 0 0.2em 1.2em; }

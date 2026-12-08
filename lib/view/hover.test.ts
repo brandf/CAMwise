@@ -34,7 +34,7 @@ function makeFlat(): FlatToolpaths {
     move({
       index: 2, opIndex: 0, t: "arc",
       start: { x: 10, y: 5, z: -2 }, end: { x: 20, y: 5, z: -2 },
-      center: { x: 15, y: 5 }, radius: 5, cw: false, sweep: Math.PI,
+      center: { x: 15, y: 5 }, radius: 5, cw: true, sweep: -Math.PI,
     }),
     move({
       index: 3, opIndex: 1, t: "rapid",

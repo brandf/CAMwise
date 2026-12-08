@@ -36,7 +36,9 @@
 // session from slice 0 while later slices compute, the playhead
 // held at the computed frontier. The GPU sim is progressive the
 // same way (lib/execution/sim_playback_gpu.ts, driven by the
-// same progplay.ts driver with an async stepCompute).
+// same progplay.ts driver with an async stepCompute). Hovering
+// the canvas names the toolpath move or clamp under the cursor
+// with its X/Y/Z (V4.26, lib/view/hover.ts).
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import {
@@ -53,6 +55,10 @@ import {
   createProgplayDriver, createGpuProgplayDriver,
   type ProgplayDriver, type GpuProgplayDriver,
 } from "./progplay.ts";
+import {
+  createHoverIndex, formatHoverReadout, pickHover,
+  type HoverHit,
+} from "./hover.ts";
 import type { ClampCheckSummary } from "../execution/index.ts";
 import type { FlatToolpaths, LayerPlane, ClampBox, PlanTotal } from "../execution/index.ts";
 import type { DexelGrid, GeomBounds, PreparedSim } from "../execution/index.ts";
@@ -60,7 +66,7 @@ import type { SeekData, SeekState } from "../execution/index.ts";
 import type { SimGrid } from "../execution/index.ts";
 import { zZeroOf } from "../model/index.ts";
 
-export const VIEW3D_VERSION = "7";
+export const VIEW3D_VERSION = "8";
 
 export function isWebGLAvailable(): boolean {
   try {
@@ -263,6 +269,19 @@ export function mount(container: HTMLElement, opts: MountOpts): ViewApi {
   host.setAttribute("data-role", "view3d-host");
   container.appendChild(host);
 
+  // ---- hover readout (V4.26) ---------------------------------------
+  // What is under the cursor: the toolpath move (operation, tool,
+  // layer, move #) or clamp box the pointer ray touches, with the
+  // hit point's X/Y/Z in the display frame. The pure picker is
+  // lib/view/hover.ts; buildScene wires pointermove through it.
+  // Built always (like the controls) so the fallback keeps the
+  // same DOM shape; without WebGL it stays at the hint.
+  const hoverReadout = document.createElement("div");
+  hoverReadout.className = "view3d-hover-readout";
+  hoverReadout.setAttribute("data-role", "view3d-hover-readout");
+  hoverReadout.textContent = formatHoverReadout(null);
+  container.appendChild(hoverReadout);
+
   // ---- toolpath colour legend (m2) ---------------------------------
   // Rapids vs feed vs arcs are colour-coded in the canvas but
   // nothing on screen said which was which. Feed and arc moves
@@ -391,6 +410,10 @@ export function mount(container: HTMLElement, opts: MountOpts): ViewApi {
   let geometryPromise: Promise<void> | null = null;
   let destroyed = false;
   let rafId = 0;
+  // Hover readout (V4.26): the last pick (for sceneInfo) and the
+  // pending pointermove frame (picks are rAF-throttled).
+  let hoverHit: HoverHit | null = null;
+  let hoverRafId = 0;
   let lastTickAt = 0;
   // Sim state (V3.4): the simmed stock mesh + its facts, once run.
   // V3.5: the seek state — the delta log + checkpoints built during
@@ -507,6 +530,18 @@ export function mount(container: HTMLElement, opts: MountOpts): ViewApi {
         } : null,
         originMarker: originGroup !== null,
         origin: { x: 0, y: 0, z: 0 },
+        // Hover readout (V4.26, for the render probe): the last
+        // pick under the cursor, or null when nothing is hovered.
+        hover: hoverHit
+          ? hoverHit.kind === "move"
+            ? {
+                kind: "move", moveIndex: hoverHit.moveIndex,
+                operation: hoverHit.operation, layer: hoverHit.layer,
+                toolId: hoverHit.toolId, moveType: hoverHit.moveType,
+                point: hoverHit.point,
+              }
+            : { kind: "clamp", clampId: hoverHit.clampId, point: hoverHit.point }
+          : null,
         // Z-zero frame (docs-v3/z_zero.md, for the render probe):
         // the setting, and the display-frame Z of the stock top
         // (0 under top, the stock top under bottom).
@@ -560,6 +595,7 @@ export function mount(container: HTMLElement, opts: MountOpts): ViewApi {
     destroy() {
       destroyed = true;
       cancelAnimationFrame(rafId);
+      cancelAnimationFrame(hoverRafId);
       if (resizeObserver) resizeObserver.disconnect();
       if (renderer) {
         renderer.dispose();
@@ -705,6 +741,57 @@ export function mount(container: HTMLElement, opts: MountOpts): ViewApi {
       controls.update();
       render();
     });
+
+    // Hover readout (V4.26): pointermove picks the toolpath move
+    // or clamp box under the cursor (lib/view/hover.ts) and names
+    // it under the canvas. Picks are rAF-throttled (the index scan
+    // is linear in sampled segments) and skipped while a button
+    // is held — during an orbit drag the readout would chase a
+    // moving scene, so pointerdown clears it instead. The pick
+    // threshold is ~8 px at the controls-target depth, so it
+    // feels constant across zoom instead of shrinking to nothing
+    // zoomed out or grabbing half the sheet zoomed in.
+    const hoverIndex = createHoverIndex(flat, clamps, zShift);
+    const hoverRaycaster = new THREE.Raycaster();
+    let hoverClientX = 0;
+    let hoverClientY = 0;
+    const clearHover = () => {
+      hoverHit = null;
+      hoverReadout.textContent = formatHoverReadout(null);
+    };
+    const runHoverPick = () => {
+      hoverRafId = 0;
+      if (destroyed || !camera || !controls || !renderer) return;
+      const rect = renderer.domElement.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return;
+      const ndc = new THREE.Vector2(
+        ((hoverClientX - rect.left) / rect.width) * 2 - 1,
+        -((hoverClientY - rect.top) / rect.height) * 2 + 1,
+      );
+      hoverRaycaster.setFromCamera(ndc, camera);
+      const ray = hoverRaycaster.ray;
+      const distToTarget = camera.position.distanceTo(controls.target);
+      const worldPerPixel =
+        (2 * distToTarget * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) / rect.height;
+      const maxDistanceMm = Math.min(10, Math.max(0.2, 8 * worldPerPixel));
+      hoverHit = pickHover(
+        hoverIndex,
+        {
+          origin: { x: ray.origin.x, y: ray.origin.y, z: ray.origin.z },
+          direction: { x: ray.direction.x, y: ray.direction.y, z: ray.direction.z },
+        },
+        maxDistanceMm,
+      );
+      hoverReadout.textContent = formatHoverReadout(hoverHit);
+    };
+    renderer.domElement.addEventListener("pointermove", (ev: PointerEvent) => {
+      if (ev.buttons !== 0) return;
+      hoverClientX = ev.clientX;
+      hoverClientY = ev.clientY;
+      if (!hoverRafId) hoverRafId = requestAnimationFrame(runHoverPick);
+    });
+    renderer.domElement.addEventListener("pointerdown", clearHover);
+    renderer.domElement.addEventListener("pointerleave", clearHover);
 
     // Bounds from the toolpath extents, extended to the clamp
     // boxes: the clamps sit on the sheet OUTSIDE the parts (the
@@ -1663,7 +1750,8 @@ export function mount(container: HTMLElement, opts: MountOpts): ViewApi {
       status.textContent =
         `${flat.moves.length} moves · ${flat.operations.length} operations · ` +
         `${formatCutTime(flat.totalSeconds)} cut time (rapids at ${50} mm/s) · ` +
-        `drag to orbit, scroll to zoom, arrow keys orbit when the canvas is focused.`;
+        `drag to orbit, scroll to zoom, hover a toolpath for its position, ` +
+        `arrow keys orbit when the canvas is focused.`;
     } catch (e) {
       // A WebGL context that exists but fails to render is the
       // fallback case, not a crash: degrade honestly.
