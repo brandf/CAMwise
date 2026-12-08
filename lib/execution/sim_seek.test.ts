@@ -154,6 +154,41 @@ function seekGridFor(prep: PreparedSim, data: SeekData): SimGrid {
   return grid;
 }
 
+/** A 0.1 mm-pitch seek build (the stock-grid build): prepareSim on a
+ * 260×260 stock picks 0.1 mm, and the seek builder runs with a forced
+ * 0.1 mm prepass — the same assembly the Kookabus stock-grid log
+ * regeneration uses (see the "stock-grid log loads fresh" test). */
+function buildStockGridSeekData(): { prep: PreparedSim; data: SeekData } {
+  const job = fakeJob(
+    [{ tool_id: "EM6.00", moves: serpentineMoves(5, 4) }],
+    [{ id: "EM6.00", kind: "endmill", dia_mm: 6 }],
+    { x: 260, y: 260, thickness: 10 },
+  );
+  const prep = prepareSim(job);
+  expect(prep.grid.pitchMm).toBe(0.1);
+  const prepass = runPrepass(prep, { forcePitchMm: 0.1 });
+  expect(prepass.grid.pitchMm).toBe(0.1);
+  expect(prepass.grid.nx).toBe(prep.grid.nx);
+  expect(prepass.grid.ny).toBe(prep.grid.ny);
+  const b: SeekBuilder = {
+    prep, prepass,
+    manager: createSliceManager(prep, prepass, createCpuSliceEngine()),
+    slices: [],
+    checkpoints: [{ move: 0, time_s: 0, slice: -1 }],
+    snapshots: [],
+    snapshotSliceInterval: SNAPSHOT_SLICE_INTERVAL,
+    nextCheckpointAt: CHECKPOINT_CUT_SECONDS,
+    move: 0, loweredWrites: 0, entries: 0,
+    t0: performance.now(),
+    checkpointCutSeconds: CHECKPOINT_CUT_SECONDS,
+    signal: null,
+  };
+  while (!stepSeekBuilder(b)) { /* synchronous: the whole build runs in one call */ }
+  const { data } = finishSeekBuilder(b);
+  expect(data.pitchMm).toBe(0.1);
+  return { prep, data };
+}
+
 describe("delta log + seek (v2)", () => {
   // The "slices tile" test's configured timeout (Bun per-test
   // option, third arg — the same pattern every other test in this
@@ -842,6 +877,63 @@ describe("delta log + seek (v2)", () => {
       const { data: stale } = buildSeekData(prep, { checkpointCutSeconds: 60 });
       expect(stale.pitchMm).toBe(0.05);
       expect(loadSeekDataIfFresh(prep, serializeSeekData(stale))).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  test("gridsEqual tolerates f32 header rounding at 0.1 mm pitch", () => {
+    // f32(0.1) is 0.10000000149011612 — 1.49e-9 off f64 0.1, over the
+    // old 1e-9 absolute bar, so a grid built from a log (f32 header)
+    // compared unequal to the fresh sim grid with no endpoint
+    // differing. The header scalars must use the same relative 1e-6
+    // bar as the log-freshness check (headerScalarClose).
+    const job = fakeJob(
+      [{ tool_id: "EM6.00", moves: serpentineMoves(5, 4) }],
+      [{ id: "EM6.00", kind: "endmill", dia_mm: 6 }],
+      { x: 260, y: 260, thickness: 10 },
+    );
+    const prep = prepareSim(job);
+    expect(prep.grid.pitchMm).toBe(0.1);
+    const f32Pitch = new Float32Array([0.1])[0];
+    expect(f32Pitch).not.toBe(0.1);
+    expect(Math.abs(f32Pitch - 0.1)).toBeGreaterThan(1e-9);
+    const a = createSimGrid(prep.stock, 0.1, prep.grid.nx, prep.grid.ny);
+    const b = createSimGrid(prep.stock, f32Pitch, prep.grid.nx, prep.grid.ny);
+    expect(gridsEqual(a, b)).toBe(true);
+    // A genuinely different pitch is still unequal.
+    const c = createSimGrid(prep.stock, 0.05, prep.grid.nx, prep.grid.ny);
+    expect(gridsEqual(a, c)).toBe(false);
+  }, 60_000);
+
+  test("restoreSnapshotGrid accepts a file-round-tripped snapshot at 0.1 mm pitch", () => {
+    // The file round-trip stores the header scalars as f32 (the
+    // serializer writes them with setFloat32, sim_seek.ts:685-688),
+    // so the parsed snapshot carries f32(0.1) where the log holds
+    // f64 0.1 — 1.49e-9 apart, over the old 1e-9 bar.
+    const { prep, data } = buildStockGridSeekData();
+    const snap = data.snapshots[0];
+    expect(snap).toBeDefined();
+    const { snapshot: parsed } = parseGridSnapshot(serializeGridSnapshot(snap, data.tierDigest));
+    expect(parsed.grid.pitchMm).not.toBe(0.1);
+    const grid = seekGridFor(prep, data);
+    expect(() => restoreSnapshotGrid(grid, data, parsed)).not.toThrow();
+    expect(gridsEqual(grid, freshTo(prep, parsed.move))).toBe(true);
+  }, 60_000);
+
+  test("loadGridSnapshotFile accepts a 0.1 mm-pitch snapshot file (f32 header)", async () => {
+    // Same f32(0.1) header as the restore test, through the file
+    // loader's own check (sim_seek.ts:1110): on the old bar the
+    // loader returns null and the seek falls back to apply-from-0.
+    const { prep, data } = buildStockGridSeekData();
+    const snap = data.snapshots[0];
+    expect(snap).toBeDefined();
+    const dir = mkdtempSync(join(tmpdir(), "seek-snap-f32-"));
+    try {
+      await writeGridSnapshotFile(dir, snap, data.tierDigest);
+      const loaded = await loadGridSnapshotFile(dir, data, snap.slice);
+      expect(loaded).not.toBeNull();
+      expect(gridsEqual(loaded!.grid, snap.grid)).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
