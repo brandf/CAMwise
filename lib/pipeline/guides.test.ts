@@ -28,7 +28,7 @@ import { jobDirFromPath, readJob } from "../model/job-store.ts";
 import type { Job } from "../model/job.ts";
 import type { ClampEntry, ClampsFile, Machine } from "../model/config.ts";
 import { CamwiseError } from "../model/errors.ts";
-import { extractEntities } from "../geometry/index.ts";
+import { extractEntities, writeDxf } from "../geometry/index.ts";
 import {
   computeGuides,
   contactsForClamp,
@@ -304,6 +304,93 @@ describe("computeGuides: refusals", () => {
     job.clamp_margin_mm = 5.0;
     expect(errorName(() => computeGuides(job, fixtureDxf(), fixtureMachine(), fixtureClamps()))).toBe(
       "guides_margin_too_small",
+    );
+  });
+
+  /** The CamwiseError message a call throws, or "no-error". */
+  function errorMessage(fn: () => unknown): string {
+    try {
+      fn();
+    } catch (e) {
+      if (e instanceof CamwiseError) return e.message;
+      throw e;
+    }
+    return "no-error";
+  }
+
+  test("B9: a sheet wider than the bed is refused", () => {
+    const job = fixtureJob();
+    job.material = { x: 6450, y: 510, thickness: 19.05 };
+    expect(errorName(() => computeGuides(job, fixtureDxf(), fixtureMachine(), fixtureClamps()))).toBe(
+      "guides_sheet_exceeds_bed",
+    );
+  });
+
+  test("B9: a sheet deeper than the bed is refused", () => {
+    const job = fixtureJob();
+    job.material = { x: 1000, y: 1300, thickness: 19.05 };
+    expect(errorName(() => computeGuides(job, fixtureDxf(), fixtureMachine(), fixtureClamps()))).toBe(
+      "guides_sheet_exceeds_bed",
+    );
+  });
+
+  test("B9: the refusal names the sheet, the bed, and the overhang", () => {
+    const job = fixtureJob();
+    job.material = { x: 6450, y: 510, thickness: 19.05 };
+    const msg = errorMessage(() => computeGuides(job, fixtureDxf(), fixtureMachine(), fixtureClamps()));
+    expect(msg).toContain("6450");
+    expect(msg).toContain("510");
+    expect(msg).toContain("1222.4");
+    expect(msg).toContain("5227.6");
+  });
+
+  test("B9: a sheet exactly the bed size is accepted", () => {
+    const job = fixtureJob();
+    job.material = { x: 1222.4, y: 1222.4, thickness: 10 };
+    const wh = computeGuides(job, fixtureDxf(), fixtureMachine(), fixtureClamps());
+    expect(wh.sheet_mm).toEqual([1222.4, 1222.4]);
+  });
+
+  test("B9: the Bartop shape — a far cut on an oversize sheet — is refused", () => {
+    // The V3 case in miniature, with the V4 numbers from the §0
+    // probe: one profile rectangle at x 6300..6340 on a 6450x510
+    // sheet (worst cut (6340, 150), 5117.6 mm past the last clamp
+    // at x=1222.4 on base). The guides must refuse the oversize
+    // sheet instead of placing clamps and reporting the far cut
+    // as an ordinary unproven balance.
+    const dxf = writeDxf(
+      [
+        {
+          layer: "P01_P01__PROFILE_THRU",
+          type: "LWPOLYLINE",
+          pts: [
+            { x: 6300, y: 100 },
+            { x: 6340, y: 100 },
+            { x: 6340, y: 200 },
+            { x: 6300, y: 200 },
+          ],
+          closed: true,
+        },
+      ],
+      ["P01_P01__PROFILE_THRU"],
+    );
+    const job = fixtureJob();
+    job.material = { x: 6450, y: 510, thickness: 19.05 };
+    job.layers = job.layers.filter((l) => l.layer === "P01_P01__PROFILE_THRU");
+    const part = job.parts.find((p) => p.name === "P01_P01")!;
+    part.x_mm = 6300;
+    part.y_mm = 100;
+    part.footprint_mm = [40, 100];
+    part.height_mm = 19.05;
+    job.parts = [part];
+    const placement = job.layout.find((e) => e.name === "P01_P01")!;
+    placement.x_mm = 6300;
+    placement.y_mm = 100;
+    placement.w_mm = 40;
+    placement.d_mm = 100;
+    job.layout = [placement];
+    expect(errorName(() => computeGuides(job, dxf, fixtureMachine(), fixtureClamps()))).toBe(
+      "guides_sheet_exceeds_bed",
     );
   });
 });
