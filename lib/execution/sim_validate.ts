@@ -441,7 +441,14 @@ export function filletLoAt(
 
 /** Mark both sides of a mask's boundary (within the given
  * column range, already expanded by one column so the outside
- * ring is included) into `edgeAt`. */
+ * ring is included) into `edgeAt`. A mask that runs off the
+ * grid edge is a boundary there too: the grid ends, so the
+ * last column has no outside neighbour to differ from, and
+ * the ring would otherwise go unmarked (B6: a bartop P02
+ * footprint column 0.022 mm inside the outline at the grid's
+ * right edge read as oopsie — the chord-dip graze the ring
+ * exists to excuse). Only where the range edge coincides with
+ * the grid edge, and only where the mask is set. */
 function markMaskEdges(mask: Uint8Array, edgeAt: Uint8Array, nx: number, i0: number, i1: number, j0: number, j1: number): void {
   for (let j = j0; j <= j1; j++) {
     for (let i = i0; i <= i1; i++) {
@@ -450,6 +457,11 @@ function markMaskEdges(mask: Uint8Array, edgeAt: Uint8Array, nx: number, i0: num
       if (j < j1 && mask[c] !== mask[c + nx]) { edgeAt[c] = 1; edgeAt[c + nx] = 1; }
     }
   }
+  const ny = mask.length / nx;
+  if (i0 === 0) for (let j = j0; j <= j1; j++) if (mask[j * nx]) edgeAt[j * nx] = 1;
+  if (i1 === nx - 1) for (let j = j0; j <= j1; j++) if (mask[j * nx + i1]) edgeAt[j * nx + i1] = 1;
+  if (j0 === 0) for (let i = i0; i <= i1; i++) if (mask[i]) edgeAt[i] = 1;
+  if (j1 === ny - 1) for (let i = i0; i <= i1; i++) if (mask[j1 * nx + i]) edgeAt[j1 * nx + i] = 1;
 }
 
 /** Euclidean dilation of an outline: the columns whose distance
