@@ -1,7 +1,9 @@
 // execution/moves.ts — the toolpath move math (re-homed from
 // ts/view3d/model.ts in V4.10, no logic change — this copy carries
-// the B1 top-alignment rule: stockTopMm is the board thickness,
-// material else suggested else tallest part z_top).
+// the B16 bottom-alignment rule + B7: stockTopMm is the board
+// thickness, explicit material else tallest CUT part z_top).
+
+import { stockTopMm as sharedStockTopMm } from "./stock_top.ts";
 //
 // Flattening the job's toolpaths into one move list with true
 // arcs, durations, colours, and the playback state machine. The
@@ -473,23 +475,15 @@ export function formatCutTime(seconds: number): string {
 
 // ---------------------------------------------------------------- clamps + plan total
 
-/** Stock top in mm (B1, top-aligned Z): the board thickness — the
- * given material's thickness, else the suggested thickness, else
- * the tallest part's z_top (the same rule the renderer uses for
- * the stock box). A job without parts falls back to job.z_top,
- * then 10. */
+/** Stock top in mm (B16, bottom-aligned Z): the board thickness —
+ * the given material's thickness, else the tallest CUT part's
+ * z_top (the same rule the generator uses for the stock box). A
+ * job without parts falls back to job.z_top, then 10. The rule
+ * lives in lib/execution/stock_top.ts (B7: an uncuttable part
+ * never sets the board, and the suggested material never sets it
+ * either). */
 export function stockTopMm(job: Record<string, unknown>): number {
-  const parts = job.parts as { z_top?: number }[] | null | undefined;
-  const mat = job.material as { thickness?: unknown } | null | undefined;
-  const sug = job.suggested_material as { thickness?: unknown } | null | undefined;
-  const named = (typeof mat?.thickness === "number" && Number.isFinite(mat.thickness)) ? mat.thickness
-    : (typeof sug?.thickness === "number" && Number.isFinite(sug.thickness)) ? sug.thickness : null;
-  if (Array.isArray(parts) && parts.length) {
-    const maxZ = Math.max(...parts.map((p) => (typeof p.z_top === "number" ? p.z_top : 0)));
-    return named === null ? maxZ : Math.max(named, maxZ);
-  }
-  if (named !== null) return named;
-  return typeof job.z_top === "number" ? (job.z_top as number) : 10;
+  return sharedStockTopMm(job) ?? (typeof job.z_top === "number" ? (job.z_top as number) : 10);
 }
 
 export type ClampBox = {

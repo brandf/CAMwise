@@ -71,7 +71,12 @@ function makeSyntheticJob(): string {
     job_id: "wedge-synthetic",
     z_top: 2.0,
     parts: null,
-    material: null,
+    // B7: the 5 mm stock is EXPLICIT material — the suggested 5
+    // below is a planning hint and never sets the board. (Before
+    // B7 this fixture's facing depth came from suggested_material;
+    // without this the facing is zero-depth and the contour pass
+    // has no moves.)
+    material: { thickness: 5 },
     suggested_material: { x: 100, y: 100, thickness: 5 },
     layers: [
       { layer: "FACING", operation: "facing", start_depth: 0, cut_depth: 3.0,

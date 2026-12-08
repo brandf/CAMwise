@@ -22,12 +22,14 @@
 
 import { describe, test, expect, afterAll } from "bun:test";
 import { join } from "node:path";
-import { readFileSync, writeFileSync, mkdtempSync, rmSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { stockTopMm } from "./gcode";
 import { stockTopMm as movesStockTopMm } from "./moves";
 import { toolpathsEnvelope } from "./toolpaths";
-import { gcodeEnvelope } from "./gcode";
+import { validateJob } from "./validate_job";
+import { postJob } from "./posts/common.ts";
+import { getPost } from "./posts/registry.ts";
 
 const SYNTH_DIRS: string[] = [];
 afterAll(() => {
@@ -46,6 +48,8 @@ const TOOL = {
   id: "EM6.35", kind: "endmill", dia_mm: 6.35,
   feed_mm_s: 30, plunge_mm_s: 10, spindle_rpm: 20000,
   stepdown_mm: 3.0, stepover_mm: 2.54,
+  // The post refuses a tool with no T number (post_tool_missing).
+  tool_number: 1,
 };
 
 /** Bartop-like job object: P07 uncuttable (no layers), P17 cut. */
@@ -58,7 +62,12 @@ function bartopLikeJob(material: Record<string, unknown> | null = null): Record<
       { name: "P17_P17", z_top: 101.6 },
     ],
     material,
-    suggested_material: { x: 6450, y: 510, thickness: 277 },
+    // Suggested 277 (ceil of P07's 276.814 — the full-assembly
+    // suggestion). The sheet XY is small on purpose: the post's
+    // round-trip re-simulates the job, and the sim stock is the
+    // suggested sheet — a 6450x510 sheet would make the test
+    // slow for no benefit (the span check is Z-only).
+    suggested_material: { x: 100, y: 100, thickness: 277 },
     layers: [
       { layer: "P17_P17__FACING", operation: "facing", part: "P17_P17", start_depth: 0, cut_depth: 0,
         floor_z: 101.6, est: { depth_mm: 0, area_mm2: 1600, min_width_mm: 40, perimeter_mm: 160 } },
@@ -94,7 +103,10 @@ function makeBartopLikeJobDir(job: Record<string, unknown>): string {
 type Op = {
   layer: string;
   operation: string;
+  z_top_mm: number;
+  z_bottom_mm: number;
   moves: { t: string; z: number }[];
+  skipped: { loop: number; reason: string; detail: string }[];
 };
 
 function runGenerator(jobDir: string): { clearance_z_mm: number; operations: Op[] } {
@@ -129,24 +141,53 @@ describe("B7 uncuttable parts do not drive the Z span", () => {
     expect(Math.max(...rapidZs)).toBeCloseTo(106.6, 6);
   });
 
-  test("G-code posts through masso-mm: span 106.6 < 165", () => {
-    const job = bartopLikeJob();
-    const dir = makeBartopLikeJobDir(job);
+  test("zero-depth facing (tallest cut part) is recorded as skipped, not vanished", () => {
+    // B7 makes this the normal case for the tallest cut part: the
+    // stock top IS its top, so its facing layer has no depth. The
+    // layer must still be recorded (one zero-move entry carrying
+    // the zero_depth skip) — otherwise the job validator refuses
+    // the plan layer and the rest of the job never cuts.
+    const dir = makeBartopLikeJobDir(bartopLikeJob());
     const section = runGenerator(dir);
-    const stored = JSON.parse(readFileSync(join(dir, "job.json"), "utf8")) as Record<string, unknown>;
-    stored.toolpaths = section;
-    writeFileSync(join(dir, "job.json"), JSON.stringify(stored, null, 2));
-    const out = gcodeEnvelope(dir, "masso-mm", false) as {
-      ok: boolean;
-      error?: string;
-      message?: string;
-      post_id?: string;
-      file?: string;
+    const facing = section.operations.filter((o) => o.operation === "facing");
+    expect(facing.length).toBe(1);
+    expect(facing[0]!.moves).toEqual([]);
+    expect(facing[0]!.z_top_mm).toBe(101.6);
+    expect(facing[0]!.z_bottom_mm).toBe(101.6);
+    expect(facing[0]!.skipped.some((s) => s.reason === "zero_depth")).toBe(true);
+    const job = JSON.parse(readFileSync(join(dir, "job.json"), "utf8")) as Record<string, unknown>;
+    job.toolpaths = section;
+    const { checks } = validateJob(job) as unknown as {
+      checks: { name: string; ok: boolean; detail: string }[];
     };
-    expect(out.ok).toBe(true);
-    expect(out.post_id).toBe("masso-mm");
-    expect(out.file).toBeDefined();
-    expect(existsSync(join(dir, out.file!))).toBe(true);
+    const order = checks.filter((c) => c.name === "toolpaths.order");
+    expect(order.length).toBeGreaterThan(0);
+    expect(order.every((c) => c.ok)).toBe(true);
+  });
+
+  test("G-code posts through masso-mm: span 106.6 < 165", () => {
+    // postJob is the Z-span check (posts/common.ts: the clearance
+    // plane down to the stock bottom must fit the Z travel) — it
+    // throws post_limit_exceeded on the base. The full
+    // gcodeEnvelope adds a ~56 s round-trip re-simulation for a
+    // 101.6 mm-deep cut, so the test posts directly; the full CLI
+    // post on the real Bartop job is the §2 proof, not this test.
+    const dir = makeBartopLikeJobDir(bartopLikeJob());
+    const section = runGenerator(dir);
+    const job = JSON.parse(readFileSync(join(dir, "job.json"), "utf8")) as Record<string, unknown>;
+    const jobIn = {
+      toolpaths: section,
+      planTools: [{ id: "EM6.35", name: "EM6.35", toolNumber: 1, diaMm: 6.35, kind: "endmill" }],
+      stockTopMm: stockTopMm(job),
+      zZero: "top" as const,
+    };
+    const posted = postJob(jobIn as never, getPost("masso-mm"));
+    expect(posted.text.length).toBeGreaterThan(0);
+    // The clearance rapid sits at machine Z +5.000 under top-zero
+    // (jobZ 106.6 - stockTop 101.6) — the tool never travels to
+    // the 281.814 the uncuttable part would have demanded.
+    expect(posted.text).toContain(" Z5.000");
+    expect(posted.text).not.toContain("Z281");
   });
 
   test("explicit material still sets the board when it is thicker (control)", () => {

@@ -13,12 +13,16 @@
 // in-process via toolpathsEnvelope — the library's entry point,
 // read-only) on two frozen jobs and on a synthetic job built
 // inline, and checks the Z values it produces: the drone job
-// (2 mm and 4 mm parts in 5 mm stock) and the V3.10 refresh
-// container job (9.5 / 8.0 mm parts, suggested 10 mm stock). The
-// frozen jobs predate B16, so they carry no facing layers — they
-// pin the bottom-alignment; the synthetic job carries a facing
-// layer and pins the facing operation (its Z range and its order
-// before the profile).
+// (2 mm and 4 mm parts in 5 mm stock — explicit material) and the
+// V3.10 refresh container job (9.5 / 8.0 mm parts; the suggested
+// 10 mm stock does NOT set the board — B7 — the stock is the
+// tallest cut part, 9.5, which is also what the job's stored
+// toolpaths carry, clearance 14.5). The frozen jobs predate B16,
+// so they carry no facing layers — they pin the bottom-alignment;
+// the synthetic job carries a facing layer and pins the facing
+// operation (its Z range and its order before the profile). The
+// synthetic job's 5 mm stock is an EXPLICIT material, not a
+// suggestion: a suggestion never sets the board (B7).
 //
 // Ported from ts/b16_bottom_align.test.ts (commit 6aeee41); the
 // only changes are the import paths and the in-process generator
@@ -113,8 +117,12 @@ function makeSyntheticJob(): string {
     job_id: "b16-synthetic",
     z_top: 2.0,
     parts: null,
-    material: null,
-    suggested_material: { x: 100, y: 100, thickness: 5 },
+    // The 5 mm stock is an EXPLICIT material: the operator chose
+    // 5 mm stock for a 2 mm part, so the facing (5 -> 2) is real.
+    // A suggested thickness never sets the board (B7) — a
+    // suggested 5 here would read as "tallest cut part is 2.0".
+    material: { thickness: 5, x: 100, y: 100 },
+    suggested_material: null,
     layers: [
       { layer: "FACING", operation: "facing", start_depth: 0, cut_depth: 3.0,
         floor_z: 2.0, est: { depth_mm: 3.0, area_mm2: 1600, min_width_mm: 40, perimeter_mm: 160 } },
@@ -141,7 +149,11 @@ function makeSyntheticJob(): string {
 describe("B16 bottom-aligned Z + facing", () => {
   test("stock top is the board thickness in both jobs", () => {
     expect(stockTopMm(readJob(DRONE_JOB))).toBe(5.0);
-    expect(stockTopMm(readJob(CONTAINER_JOB))).toBe(10.0);
+    // The container job suggests 10 mm stock, but the suggestion
+    // never sets the board (B7): the tallest cut part is 9.5,
+    // which is also what the job's stored toolpaths carry
+    // (clearance 14.5, generated pre-B1).
+    expect(stockTopMm(readJob(CONTAINER_JOB))).toBe(9.5);
   });
 
   test("drone 2 mm parts sit on the stock bottom, not buried", () => {
@@ -173,28 +185,33 @@ describe("B16 bottom-aligned Z + facing", () => {
         expect(machineZ(op.z_bottom_mm, stockTop)).toBe(-5.0);
       }
     }
-  });
+    // Generating the drone job takes 5–12 s on the shared-CPU VM
+    // (measured 5.1 s on the base, 6.5–11.5 s on the branch — the
+    // same work, the same stockTop 5.0, machine variance), over
+    // the 5 s default timeout. The timeout is headroom, not a
+    // behaviour change.
+  }, 30000);
 
   test("container Top and Bottom sit on the stock bottom, no skin", () => {
     const job = readJob(CONTAINER_JOB);
     const stockTop = stockTopMm(job);
     const section = runGenerator(CONTAINER_JOB);
-    expect(section.clearance_z_mm).toBe(15.0);
+    expect(section.clearance_z_mm).toBe(14.5);
     // Bottom (9.5 mm): profile from the part top (9.5) down to
-    // the stock bottom (0.0) — machine Z -10.0. The B1 defect
+    // the stock bottom (0.0) — machine Z -9.5. The B1 defect
     // stopped 0.5 mm short of the part bottom and left a ~0.5 mm
     // membrane under the Top.
     for (const op of profileOps(section, "P01_P01")) {
       expect(op.z_top_mm).toBe(9.5);
       expect(op.z_bottom_mm).toBe(0.0);
-      expect(machineZ(op.z_bottom_mm, stockTop)).toBe(-10.0);
+      expect(machineZ(op.z_bottom_mm, stockTop)).toBe(-9.5);
       expect(op.z_top_mm - op.z_bottom_mm).toBe(9.5);
     }
     // Top (8.0 mm): profile from the part top (8.0) down to 0.0.
     for (const op of profileOps(section, "P02_P02")) {
       expect(op.z_top_mm).toBe(8.0);
       expect(op.z_bottom_mm).toBe(0.0);
-      expect(machineZ(op.z_bottom_mm, stockTop)).toBe(-10.0);
+      expect(machineZ(op.z_bottom_mm, stockTop)).toBe(-9.5);
       expect(op.z_top_mm - op.z_bottom_mm).toBe(8.0);
     }
     // Pocket floors sit at their floor_z with no lift, depths

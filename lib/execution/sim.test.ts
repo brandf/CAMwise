@@ -105,9 +105,11 @@ describe("pitch selection", () => {
       parts: [{ z_top: 9.5 }],
       suggested_material: { x: 150, y: 90, thickness: 10 },
     });
-    // B1, top-aligned Z: the stock top is the board thickness (10),
-    // not the tallest part (9.5).
-    expect(stock.top_mm).toBe(10);
+    // B7: no explicit material, so the stock top is the tallest
+    // part (9.5) — the suggested thickness 10 never sets the board
+    // (B1 rule retired). The container sheet still takes the base
+    // pitch: the pitch assertion is the point of this test.
+    expect(stock.top_mm).toBe(9.5);
     const p = choosePitch(stock, 3.17);
     expect(p.pitch_mm).toBe(BASE_PITCH_MM);
     expect(p.coarse).toBe(false);
@@ -126,15 +128,19 @@ describe("pitch selection", () => {
     expect(p.columns).toBeLessThanOrEqual(MAX_COLUMNS);
   });
 
-  test("stock top is the board thickness, not the tallest part (B1)", () => {
+  test("stock top is the explicit board thickness (B7)", () => {
     const stock = stockSpecFromJob({
       parts: [{ z_top: 14 }],
+      // B7: the board is the EXPLICIT material (15) — the suggested
+      // thickness below is a planning hint and never sets the board
+      // (B1 rule retired). A 14 mm part in 15 mm stock sims against
+      // a 15 mm stock top, not 14.
+      material: { thickness: 15 },
       suggested_material: { x: 120, y: 80, thickness: 15 },
     });
-    // B1, top-aligned Z: the given material's thickness, else the
-    // suggested thickness, else the tallest part's z_top — the board
-    // the job was planned for, so a 14 mm part in 15 mm stock sims
-    // against a 15 mm stock top, not 14.
+    // B7: the given material's thickness, else the tallest part's
+    // z_top — the board the job was planned for, so a 14 mm part in
+    // 15 mm stock sims against a 15 mm stock top, not 14.
     expect(stock.top_mm).toBe(15);
     expect(stock.suggested_thickness_mm).toBe(15);
   });

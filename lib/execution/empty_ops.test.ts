@@ -107,7 +107,13 @@ function makeFacingJob(toolEntry: ToolIn): string {
     config_snapshot: {},
     z_top: 5.0,
     parts: null,
-    material: null,
+    // B7: the 10 mm stock is EXPLICIT material — the suggested 10
+    // below is a planning hint and never sets the board. (Before
+    // B7 this fixture's facing depth came from suggested_material;
+    // the generator now reads stockTop from explicit material or
+    // the tallest cut part, so without this the facing is zero-depth
+    // and collapses to one skipped entry.)
+    material: { thickness: 10 },
     suggested_material: { x: 100, y: 100, thickness: 10 },
     layers: [
       { layer: "FACING", operation: "facing", start_depth: 0, cut_depth: 5.0,

@@ -48,6 +48,7 @@ import { parseGcode, GcodeParseError } from "./gcode_parse.ts";
 import { roundTripVerify } from "./gcode_verify.ts";
 import { throwIfCancelled, zZeroOf } from "../model/index.ts";
 import type { ZZero } from "../model/index.ts";
+import { stockTopMm as sharedStockTopMm } from "./stock_top.ts";
 
 class NamedError extends Error {
   code: string;
@@ -66,45 +67,18 @@ function isObj(v: unknown): v is Record<string, unknown> {
 
 /** The stock top in job coords (B16, bottom-aligned Z): the board
  * the job was planned for — the given material's thickness, else the
- * suggested thickness, else the tallest part's z_top (or the
- * top-level z_top for a single-part job). The stock top is the
- * BOARD top, not the part top (parts are bottom-aligned; stock
- * thicker than a part is faced off by that part's FACING layer).
- * The max() guard keeps an inconsistent job (material thinner
- * than its tallest part — the planner refuses it) on the old
- * behaviour. Exported for the B16 regression test; the same rule
- * lives in lib/execution/toolpaths.ts, lib/execution/sim.ts,
- * lib/execution/moves.ts, and lib/execution/validate_job.ts. */
+ * tallest CUT part's z_top (or the top-level z_top for a
+ * single-part job). The stock top is the BOARD top, not the part
+ * top (parts are bottom-aligned; stock thicker than a part is
+ * faced off by that part's FACING layer). The rule lives in
+ * lib/execution/stock_top.ts (B7: a part with no layers in the
+ * chosen plan never sets the board, and the suggested material
+ * never sets it either); this is the throwing shell around it.
+ * Exported for the B16 regression test. */
 export function stockTopMm(job: Record<string, unknown>): number {
-  const mat = job.material as { thickness?: unknown } | null | undefined;
-  const sug = job.suggested_material as { thickness?: unknown } | null | undefined;
-  if (typeof mat?.thickness === "number" && Number.isFinite(mat.thickness)) {
-    const maxZ = maxPartZTop(job);
-    return maxZ === null ? mat.thickness : Math.max(mat.thickness, maxZ);
-  }
-  if (typeof sug?.thickness === "number" && Number.isFinite(sug.thickness)) {
-    const maxZ = maxPartZTop(job);
-    return maxZ === null ? sug.thickness : Math.max(sug.thickness, maxZ);
-  }
-  const top = maxPartZTop(job);
+  const top = sharedStockTopMm(job);
   if (top !== null) return top;
-  if (typeof job.z_top === "number" && Number.isFinite(job.z_top)) return job.z_top;
   fail("post_no_stock_top", "job has no part z_top (or top-level z_top) — cannot determine the stock top");
-}
-
-/** Tallest part z_top, or null when the job names no part height. */
-function maxPartZTop(job: Record<string, unknown>): number | null {
-  const parts = job.parts;
-  if (Array.isArray(parts) && parts.length) {
-    let top: number | null = null;
-    for (const p of parts) {
-      if (isObj(p) && typeof p.z_top === "number" && Number.isFinite(p.z_top)) {
-        top = top === null ? p.z_top : Math.max(top, p.z_top);
-      }
-    }
-    return top;
-  }
-  return null;
 }
 
 /** Post (or re-verify) a job's G-code, in-process. Returns

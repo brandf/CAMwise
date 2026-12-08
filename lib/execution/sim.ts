@@ -56,6 +56,7 @@ import { flattenToolpaths, sampleMove } from "./moves.ts";
 import type { FlatMove, FlatToolpaths } from "./moves.ts";
 import { throwIfCancelled, toolTableFromPlan } from "../model/index.ts";
 import type { ToolProfile, PlanToolIn } from "../model/index.ts";
+import { stockTopMm as sharedStockTopMm } from "./stock_top.ts";
 
 export const BASE_PITCH_MM = 0.05;
 export const MAX_COLUMNS = 25_000_000;
@@ -84,7 +85,7 @@ export type StockSpec = {
  * Sheet XY comes from suggested_material (the sheet the parts were
  * laid out on); the stock TOP is the board thickness (B16,
  * bottom-aligned Z): the given material's thickness, else the
- * suggested thickness, else the tallest part's z_top. The stock
+ * tallest CUT part's z_top (B7 — lib/execution/stock_top.ts). The stock
  * top is the BOARD top, not the part top — parts sit on the stock
  * bottom (Z=0) with their own tops at their own z_top, and stock
  * thicker than a part is faced off by that part's FACING layer
@@ -99,10 +100,12 @@ export type GeomBounds = { x_min: number; x_max: number; y_min: number; y_max: n
 
 /** Stock spec from a job. The stock is the suggested sheet
  * (x_mm x y_mm), and its top is the board thickness (B16): the
- * given material's thickness, else the suggested thickness, else
- * the tallest part's z_top. The stock top is the BOARD top, not
- * the part top — parts are bottom-aligned, their tops at their
- * own z_top.
+ * given material's thickness, else the tallest CUT part's z_top.
+ * The rule lives in lib/execution/stock_top.ts (B7: an uncuttable
+ * part never sets the board, and the suggested material never sets
+ * it either — the suggestion still sizes the sheet in X/Y). The
+ * stock top is the BOARD top, not the part top — parts are
+ * bottom-aligned, their tops at their own z_top.
  * Placement: anchored at (0,0) when the geometry fits inside the
  * (0,0)-anchored sheet (the container case: parts laid out at
  * (21.35,21.35) on a 160x90 sheet). When the geometry extends outside
@@ -126,8 +129,6 @@ export function stockSpecFromJob(job: Record<string, unknown>, geomBounds?: Geom
     throw new Error("job has no part z_top (or top-level z_top) — cannot determine the stock top");
   }
   const mat = job.material as { thickness?: unknown; x?: unknown; y?: unknown } | null | undefined;
-  const matThick = (mat && typeof mat === "object" && typeof mat.thickness === "number" && Number.isFinite(mat.thickness))
-    ? mat.thickness : null;
   const sug = job.suggested_material as { x?: unknown; y?: unknown; thickness?: unknown } | null | undefined;
   let xMm: number | null = null;
   let yMm: number | null = null;
@@ -148,11 +149,14 @@ export function stockSpecFromJob(job: Record<string, unknown>, geomBounds?: Geom
   // packed sheet for jobs planned without --material).
   if (xMm === null && mat && typeof mat === "object" && typeof mat.x === "number" && Number.isFinite(mat.x) && mat.x > 0) xMm = mat.x;
   if (yMm === null && mat && typeof mat === "object" && typeof mat.y === "number" && Number.isFinite(mat.y) && mat.y > 0) yMm = mat.y;
-  // B16: the stock top is the board thickness. The max() guard keeps
-  // an inconsistent job (material thinner than its tallest part —
-  // the planner refuses it) on the old behaviour.
-  const topMm = matThick !== null ? Math.max(matThick, maxZ)
-    : sugThick !== null ? Math.max(sugThick, maxZ) : maxZ;
+  // B16: the stock top is the board thickness — the shared rule
+  // (lib/execution/stock_top.ts, B7). The maxZ check above still
+  // throws when no part height exists at all, as before.
+  const sharedTop = sharedStockTopMm(job);
+  if (sharedTop === null) {
+    throw new Error("job has no part z_top (or top-level z_top) — cannot determine the stock top");
+  }
+  const topMm = sharedTop;
   if (xMm === null || yMm === null) {
     // No suggested sheet: fall back to the laid-out footprint.
     const layout = job.layout as { x_mm?: unknown; y_mm?: unknown; w_mm?: unknown; d_mm?: unknown }[] | null | undefined;

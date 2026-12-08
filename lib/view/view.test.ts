@@ -42,9 +42,11 @@ describe("viewJobData", () => {
     expect(v.plan?.id).toBe("A");
     expect(v.toolpaths).toBeNull();
     expect(v.workholding).toBeNull();
-    // Stock: the suggested sheet (160x90); top is the B1 rule —
-    // max(sheet thickness 10, tallest part 9.5) = 10.
-    expect(v.view3d.stock).toEqual({ xMm: 160, yMm: 90, topMm: 10 });
+    // Stock: the suggested sheet (160x90) for XY; top is the B7
+    // rule — the tallest CUT part (9.5). The plan here carries no
+    // layers, so the fallback (tallest part overall) applies; the
+    // suggested thickness 10 never sets the board (B1 rule retired).
+    expect(v.view3d.stock).toEqual({ xMm: 160, yMm: 90, topMm: 9.5 });
     expect(v.sim).toBeNull();
   });
 

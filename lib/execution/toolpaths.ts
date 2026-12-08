@@ -40,8 +40,9 @@
 // (B16 — the B1 top-alignment was a regression): a part's top in
 // job coords is its own z_top and its bottom is 0 (the stock
 // bottom), so a part's top is NOT the stock top. The stock top
-// (stockTop — the given material's thickness, else the suggested
-// thickness, else the tallest part's z_top) is the top of the
+// (stockTop — the given material's thickness, else the tallest
+// CUT part's z_top; the suggested material never sets it — B7,
+// lib/execution/stock_top.ts) is the top of the
 // BOARD, and stock thicker than a part is faced off by a FACING
 // operation (a pocket over the part's outer outline, from the
 // stock top down to the part top) before any other cut of that
@@ -104,6 +105,7 @@ import { throwIfCancelled, makeVBit, profileForPlanTool } from "../model/index.t
 import type { ToolProfile, GrainDirection, CutDirection } from "../model/index.ts";
 import { flattenToolpaths, summarizeMotion } from "./moves.ts";
 import type { ToolpathsIn } from "./moves.ts";
+import { stockTopMm } from "./stock_top.ts";
 
 // ---------------------------------------------------------------- types
 type Move =
@@ -572,28 +574,13 @@ function str(v: unknown, name: string): string {
   return v;
 }
 
-// The stock top in job coords (B16, bottom-aligned Z): the board
-// the job was planned for — the given material's thickness, else the
-// suggested thickness, else the tallest part's z_top. The
-// stock top is the BOARD top, not the part top (parts are
-// bottom-aligned; stock thicker than a part is faced off by that
-// part's FACING layer). The max() guard keeps an inconsistent job
-// (material thinner than its tallest part — the planner refuses
-// it, so a planned job cannot carry one) on the old behaviour
-// instead of producing geometry below the stock bottom. The same
-// rule lives in lib/execution/gcode.ts,
-// lib/execution/posts/common.ts (as the caller's value), lib/execution/sim.ts,
-// lib/execution/moves.ts, and lib/execution/validate_job.ts — they must agree,
-// because the generator, the post, the sim, the view, and the
-// validator all convert through this one number.
-function stockTopMm(job: Record<string, unknown>, parts: { z_top: number }[]): number {
-  const mat = job.material as { thickness?: unknown } | null | undefined;
-  const sug = job.suggested_material as { thickness?: unknown } | null | undefined;
-  const named = (typeof mat?.thickness === "number" && Number.isFinite(mat.thickness)) ? mat.thickness
-    : (typeof sug?.thickness === "number" && Number.isFinite(sug.thickness)) ? sug.thickness : null;
-  const maxZ = Math.max(...parts.map((p) => p.z_top));
-  return named === null ? maxZ : Math.max(named, maxZ);
-}
+// The stock top lives in lib/execution/stock_top.ts (B16 + B7):
+// max(explicit material, tallest CUT part) — the generator, post,
+// sim, view, verifier, and validator must agree, because the
+// generator, the post, the sim, the view, and the validator all
+// convert through this one number. A part with no layers in the
+// chosen plan (uncuttable) never sets the board. The suggested
+// material never sets it either (B7).
 
 // Z levels for a feature from top Z to bottom Z with a fixed
 // stepdown; the last level lands exactly on the bottom.
@@ -2934,6 +2921,20 @@ function buildFacing(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
     if (entry.moves.length === 0 && li !== 0) entry.skipped.push(...skipped);
     entries.push(entry);
   });
+  // No levels at all (zero depth — the stock top IS the part top,
+  // which B7 makes the normal case for the tallest cut part): emit
+  // one zero-move entry carrying the skip record, so the layer is
+  // recorded as skipped rather than vanishing. Without it the job
+  // validator refuses the plan layer ("no operations and no
+  // recorded skip") and the rest of the job never cuts.
+  if (!entries.length) {
+    entries.push({
+      operation: "facing", layer: layer.layer, tool_id: tool.id,
+      feed_mm_s: tool.feed_mm_s, plunge_mm_s: tool.plunge_mm_s, spindle_rpm: tool.spindle_rpm,
+      pass: { kind: "rough", stepdown_index: 0 }, z_mm: r3(zBot), z_top_mm: r3(zTop), z_bottom_mm: r3(zBot),
+      tabs: null, moves: [], skipped: [...skipped], notes: [],
+    });
+  }
   return entries;
 }
 
@@ -3533,7 +3534,11 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
     // own z_top; its bottom is the stock bottom (Z=0). The stock
     // top is the board top, not the part top — stock thicker than
     // a part is faced off by that part's FACING layer.
-    const stockTop = stockTopMm(job, baseParts);
+    // (B7: the board is the tallest CUT part's top — a part with
+    // no layers in the chosen plan never sets it.)
+    const stockTopOrNull = stockTopMm(job);
+    if (stockTopOrNull === null) fail("job_invalid", "job has no part z_top (or top-level z_top) — cannot determine the stock top");
+    const stockTop = stockTopOrNull;
     const parts: JobPart[] = baseParts.map((p) => ({ ...p, top_z: p.z_top }));
     const toolPlan = job.tool_plan as { chosen?: string; plans: { tools: JobTool[]; layers: PlanLayer[] }[] };
     if (!toolPlan?.plans?.length) fail("no_plan", `${jobDir} has no tool plan in job.json`);
@@ -3662,7 +3667,7 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
       generator: "ts/toolpaths.ts",
       plan: chosenLetter,
       clearance_z_mm: r3(clearanceZ),
-      z_model: "Z=0 at bottom of stock; part tops at own z_top (bottom-aligned); stock top is stockTop (material, else suggested, else max z_top); facing cuts stockTop down to the part top; cut-bottom Z = z_top - start_depth - cut_depth",
+      z_model: "Z=0 at bottom of stock; part tops at own z_top (bottom-aligned); stock top is stockTop (material, else tallest CUT part z_top — B7, suggested never sets it); facing cuts stockTop down to the part top; cut-bottom Z = z_top - start_depth - cut_depth",
       cut_order: cutOrder,
       operations,
       skipped: skippedAll,

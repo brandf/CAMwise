@@ -50,6 +50,7 @@ import {
   loopPoints, areaOf,
 } from "../geometry/index.ts";
 import type { Seg, Loop, FinishSurface } from "../geometry/index.ts";
+import { stockTopMm } from "./stock_top.ts";
 
 // Round to 0.001 mm for deterministic output; normalise -0 to 0.
 const r3 = (n: number) => {
@@ -77,20 +78,11 @@ function num(v: unknown, name: string): number {
   return v;
 }
 
-// The stock top: the given material's thickness, else the
-// suggested thickness, else the tallest part's z_top — the same
-// rule as lib/execution/toolpaths.ts, lib/execution/gcode.ts, lib/execution/sim.ts,
-// lib/execution/moves.ts, and lib/execution/validate_job.ts. A facing layer's
-// cut top is this number (B16); every other layer's cut top is
-// the part top.
-function stockTopMm(job: Record<string, unknown>, parts: { z_top: number }[]): number {
-  const mat = job.material as { thickness?: unknown } | null | undefined;
-  const sug = job.suggested_material as { thickness?: unknown } | null | undefined;
-  const named = (typeof mat?.thickness === "number" && Number.isFinite(mat.thickness)) ? mat.thickness
-    : (typeof sug?.thickness === "number" && Number.isFinite(sug.thickness)) ? sug.thickness : null;
-  const maxZ = Math.max(...parts.map((p) => p.z_top));
-  return named === null ? maxZ : Math.max(named, maxZ);
-}
+// The stock top: the given material's thickness, else the tallest
+// CUT part's z_top — the rule lives in lib/execution/stock_top.ts
+// (B7: an uncuttable part never sets the board, and the suggested
+// material never sets it either). A facing layer's cut top is this
+// number (B16); every other layer's cut top is the part top.
 
 export type JobLayerGeometry = {
   layer: string;
@@ -233,6 +225,10 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
   const outLayers: JobLayerGeometry[] = [];
   let xMin = Infinity, xMax = -Infinity, yMin = Infinity, yMax = -Infinity;
   let zMin = Infinity, zMax = -Infinity;
+  // The stock top, for facing layers only (B16): computed once
+  // when the job has a facing layer; a job without one never
+  // needs it, so an undeterminable stock top fails only there.
+  const facingStockTop: number | null = layers.some((jl) => jl.operation === "facing") ? stockTopMm(job) : null;
   for (const jl of layers) {
     const name = String(jl.layer);
     const part = (jl.part ? partByName.get(String(jl.part)) : parts[0]) ?? parts[0];
@@ -245,7 +241,7 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
     // (B16) — its cut top is stockTop, not the part top. Every
     // other layer cuts from the part top down.
     const zTop = jl.operation === "facing"
-      ? r3(stockTopMm(job, parts))
+      ? r3(facingStockTop ?? fail("job_invalid", "job has no part z_top (or top-level z_top) — cannot determine the stock top"))
       : r3(part.z_top - startDepth);
     const floorZ = typeof jl.floor_z === "number" && Number.isFinite(jl.floor_z)
       ? r3(jl.floor_z as number)

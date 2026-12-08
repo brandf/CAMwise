@@ -36,6 +36,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { flattenToolpaths, summarizeMotion } from "./moves.ts";
 import type { ToolpathsIn } from "./moves.ts";
+import { stockTopMm as sharedStockTopMm } from "./stock_top.ts";
 
 const OPERATIONS = ["drill", "bore", "pocket", "facing", "profile", "finish", "vcarve"] as const;
 // The generator's skip vocabulary (lib/execution/toolpaths.ts):
@@ -103,23 +104,15 @@ function partZTops(job: Record<string, unknown>): Map<string, number> | number {
 }
 
 /** The stock top in job coords (B16, bottom-aligned Z): the board
- * thickness — the given material's thickness, else the suggested
- * thickness, else the tallest part's z_top. The stock top is the
- * BOARD top, not the part top (parts are bottom-aligned; stock
- * thicker than a part is faced off by that part's FACING layer).
- * The max() guard keeps an inconsistent job on the old
- * behaviour. Returns null when no part height can be determined. */
+ * thickness — the given material's thickness, else the tallest CUT
+ * part's z_top. The stock top is the BOARD top, not the part top
+ * (parts are bottom-aligned; stock thicker than a part is faced
+ * off by that part's FACING layer). The rule lives in
+ * lib/execution/stock_top.ts (B7: an uncuttable part never sets the
+ * board, and the suggested material never sets it either).
+ * Returns null when no part height can be determined. */
 function stockTopMm(job: Record<string, unknown>): number | null {
-  const zTops = partZTops(job);
-  let maxZ: number | null = null;
-  if (typeof zTops === "number") maxZ = zTops;
-  else for (const z of zTops.values()) maxZ = maxZ === null ? z : Math.max(maxZ, z);
-  if (maxZ === null) return null;
-  const mat = job.material as { thickness?: unknown } | null | undefined;
-  const sug = job.suggested_material as { thickness?: unknown } | null | undefined;
-  const named = (typeof mat?.thickness === "number" && Number.isFinite(mat.thickness)) ? mat.thickness
-    : (typeof sug?.thickness === "number" && Number.isFinite(sug.thickness)) ? sug.thickness : null;
-  return named === null ? maxZ : Math.max(named, maxZ);
+  return sharedStockTopMm(job);
 }
 
 /** Owning part's top in job coords for a layer name: "P01_P01__POCKET_D1.50"

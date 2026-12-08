@@ -24,14 +24,16 @@
 //   BOTTOM (the bed) when the job says so. machineZ = jobZ -
 //   stockTop under top, machineZ = jobZ under bottom, where
 //   stockTop is the board thickness (B16, bottom-aligned Z):
-//   the given material's thickness, else the suggested thickness,
-//   else the tallest part's z_top. stockTop is the BOARD top,
+//   the given material's thickness, else the tallest CUT part's
+//   z_top (B7 — lib/execution/stock_top.ts; an uncuttable part
+//   never sets the board, and the suggested material never sets
+//   it either). stockTop is the BOARD top,
 //   not the part top (parts are bottom-aligned; stock thicker
 //   than a part is faced off by that part's FACING layer). So
 //   under top the clearance plane (jobZ = stockTop + 5) becomes
 //   machine Z +5.000, a cut at the stock bottom (jobZ = 0)
 //   becomes machine Z -stockTop, and a pocket floor at jobZ =
-//   8.0 on the container (stockTop 10) becomes -2.000;
+//   8.0 on the container (stockTop 9.5) becomes -1.500;
 //   under bottom the same cut stays machine Z 0 and the clearance
 //   plane is machine Z stockTop + 5. X/Y are unchanged: the
 //   operator zeroes X/Y at the sheet corner (the job origin) and Z
@@ -138,8 +140,8 @@ export type JobIn = {
    * numbers, names, and diameters from here. */
   planTools: ToolEntry[];
   /** The stock top in job coords (B16) — the board thickness: the
-   * given material's thickness, else the suggested thickness,
-   * else the tallest part's z_top. It is the machine's Z-zero
+   * given material's thickness, else the tallest CUT part's z_top
+   * (B7 — lib/execution/stock_top.ts). It is the machine's Z-zero
    * under top (under bottom the machine's Z-zero is the bed).
    * The caller (lib/execution/gcode.ts) derives it from the job. */
   stockTopMm: number;
