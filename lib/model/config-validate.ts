@@ -54,6 +54,7 @@ import type {
   ClampEntry,
   ClampMethod,
   ClampsFile,
+  GrainDirection,
   HomePaths,
   Machine,
   MachineSlot,
@@ -839,7 +840,7 @@ const TOOLPLAN_KEYS = new Set([
 ]);
 const PREF_KEYS = new Set([
   "units", "gadget_mode", "clamp_margin_mm", "pin_diameter_mm", "pin_clearance_mm",
-  "web_min_mm", "material", "stock_size_mm", "toolplan", "orientation_penalties",
+  "web_min_mm", "material", "grain_direction", "stock_size_mm", "toolplan", "orientation_penalties",
   "orientation_tie_minutes", "inventory_mode", "min_tool_mm", "only", "tol_mm",
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides",
 ]);
@@ -947,6 +948,18 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
       }
       if (typeof value === "string" && !/^\d+(\.\d+)?x\d+(\.\d+)?x\d+(\.\d+)?$/.test(value.trim())) {
         configFail(`${where}: 'material' must be a 'WxDxT' string in mm, got ${JSON.stringify(value)}`);
+      }
+      out[key] = value;
+    } else if (key === "grain_direction") {
+      // V4.21a: the sheet's grain direction — "x" (grain along
+      // the sheet's X axis) or "y" (along Y); null means the
+      // sheet's grain is not recorded. A value outside x/y is
+      // a hard error, never a silent default: a wrong grain
+      // would mis-score every orientation in step (b).
+      if (value !== null && value !== "x" && value !== "y") {
+        configFail(
+          `${where}: 'grain_direction' must be "x" or "y" (grain runs along the sheet's X or Y axis), got ${JSON.stringify(value)}`,
+        );
       }
       out[key] = value;
     } else if (key === "stock_size_mm") {
@@ -1134,6 +1147,9 @@ export function loadRunConfigFile(path: string): { config: RunConfig; raw: Recor
   const config: RunConfig = {};
   if (typeof validated["clamp_margin_mm"] === "number") config.clamp_margin_mm = validated["clamp_margin_mm"];
   if (typeof validated["material"] === "string") config.material = validated["material"];
+  if (typeof validated["grain_direction"] === "string") {
+    config.grain_direction = validated["grain_direction"] as GrainDirection;
+  }
   if (typeof validated["min_tool_mm"] === "number") config.min_tool_mm = validated["min_tool_mm"];
   if (Array.isArray(validated["only"])) config.only = (validated["only"] as string[]).join(",");
   if (isObj(validated["orientation_penalties"])) {
@@ -1168,6 +1184,7 @@ export function loadRunConfigFile(path: string): { config: RunConfig; raw: Recor
 export const DEFAULT_RESOLVED_CONFIG: ResolvedConfig = {
   clamp_margin_mm: 15,
   material: null,
+  grain_direction: null,
   min_tool_mm: 0,
   only: null,
   orientation_penalties: {
@@ -1245,6 +1262,11 @@ export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
   if (file?.pin_clearance_mm !== undefined) base.pin_clearance_mm = file.pin_clearance_mm;
   if (file?.tol_mm !== undefined) base.tol_mm = file.tol_mm;
   if (file?.min_tool_mm !== undefined) base.min_tool_mm = file.min_tool_mm;
+  // Grain direction: the config file's value, or null (no
+  // default — a default grain would be wrong). There is no
+  // home-preferences fallback: grain is per sheet, not per
+  // shop, and no CLI flag overrides it.
+  if (file?.grain_direction !== undefined) base.grain_direction = file.grain_direction;
   if (cli.minTool !== undefined && cli.minTool !== null && cli.minTool > 0) base.min_tool_mm = cli.minTool;
   if (file?.orientation_tie_minutes !== undefined) base.orientation_tie_minutes = file.orientation_tie_minutes;
   if (file?.max_drill_mm !== undefined) base.max_drill_mm = file.max_drill_mm;
@@ -1310,4 +1332,16 @@ export function effectiveZZero(
   const prefZ = preferences?.vcarve?.z_zero;
   if (prefZ === "top" || prefZ === "bottom") return { zZero: prefZ, source: "home preferences" };
   return { zZero: "top", source: "default" };
+}
+
+/** The effective grain direction from a --config file (the
+ * same rule resolveConfig applies, exposed for the job
+ * snapshot): the file's grain_direction when it names an
+ * axis, else null — no home fallback, no default. */
+export function effectiveGrainDirection(
+  configFile?: RunConfig | null,
+): GrainDirection | null {
+  const g = configFile?.grain_direction;
+  if (g === "x" || g === "y") return g;
+  return null;
 }

@@ -80,6 +80,7 @@ const FIXTURE_STARTS: [number, number][] = [
 const CLASSIFY_CONFIG: ResolvedConfig = {
   clamp_margin_mm: 15,
   material: null,
+  grain_direction: null,
   min_tool_mm: 0,
   only: null,
   orientation_penalties: {

@@ -72,6 +72,7 @@ import {
 import {
   CamwiseError,
   compareRelPaths,
+  effectiveGrainDirection,
   effectiveZZero,
   loadClamps,
   loadMachine,
@@ -361,6 +362,11 @@ export function buildConfigSnapshot(
     configFile?.contents as RunConfig | null,
     prefsContents,
   );
+  // V4.21a: the sheet's grain direction, resolved from the
+  // --config file — recorded on the snapshot (and, below, on
+  // the job) only when supplied, so a job without grain keeps
+  // its snapshot byte-identical to before.
+  const grainDirection = effectiveGrainDirection(configFile?.contents as RunConfig | null);
   const snapshot: ConfigSnapshot = {
     precedence: [
       "code defaults (lib/model/config.ts / lib/pipeline/toolplan.ts)",
@@ -369,6 +375,7 @@ export function buildConfigSnapshot(
     ],
     z_zero: zZero,
     z_zero_source: source,
+    ...(grainDirection !== null ? { grain_direction: grainDirection } : {}),
     cli_flags: {
       mode: flags.mode,
       only: flags.only || "",
@@ -640,6 +647,12 @@ export function assembleJob(
   published["config_snapshot"] = input.configSnapshot;
   published["machine_profile"] = input.machineProfile;
   published["z_zero"] = input.configSnapshot.z_zero;
+  // V4.21a: the snapshot is the authority at assembly (the
+  // z_zero precedent) — the job's grain comes from it, not
+  // from the stages-built Job, so both agree by construction.
+  if (input.configSnapshot.grain_direction !== undefined) {
+    published["grain_direction"] = input.configSnapshot.grain_direction;
+  }
   published["workholding"] = null;
 
   const inputsDir = join(tmpdir, "inputs");
@@ -732,6 +745,11 @@ export function assembleSinglePart(
     units: "mm",
     config_snapshot: input.configSnapshot,
     z_zero: input.configSnapshot.z_zero,
+    // V4.21a: the flat job carries the grain like the multi
+    // job (emitted only when supplied).
+    ...(input.configSnapshot.grain_direction !== undefined
+      ? { grain_direction: input.configSnapshot.grain_direction }
+      : {}),
     material: job.material,
     layers: flatLayers,
     flags: job.flags,

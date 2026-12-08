@@ -18,7 +18,6 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { CamwiseError } from "./errors.ts";
-import type { RunConfig } from "./config.ts";
 import {
   assertRealTTrack,
   checkClampMountable,
@@ -433,9 +432,9 @@ describe("grain_direction (V4.21a)", () => {
   // field, so the sheet's grain never reaches the job.
   test("a config carrying grain_direction validates and keeps it", () => {
     const out = validatePreferences({ grain_direction: "x" }, "config file test.json");
-    expect((out as unknown as Record<string, unknown>)["grain_direction"]).toBe("x");
+    expect(out.grain_direction).toBe("x");
     const outY = validatePreferences({ grain_direction: "y" }, "config file test.json");
-    expect((outY as unknown as Record<string, unknown>)["grain_direction"]).toBe("y");
+    expect(outY.grain_direction).toBe("y");
   });
 
   test("a grain_direction outside x/y fails naming the allowed values", () => {
@@ -453,16 +452,17 @@ describe("grain_direction (V4.21a)", () => {
       const path = join(dir, "c.json");
       writeFileSync(path, JSON.stringify({ material: "600x400x18", grain_direction: "y" }));
       const { config } = loadRunConfigFile(path);
-      expect((config as unknown as Record<string, unknown>)["grain_direction"]).toBe("y");
+      expect(config.grain_direction).toBe("y");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });
 
   test("resolveConfig resolves grain from the config file, null by default", () => {
-    const resolved = resolveConfig({ configFile: { grain_direction: "y" } as unknown as RunConfig });
-    expect((resolved as unknown as Record<string, unknown>)["grain_direction"]).toBe("y");
-    expect((resolveConfig() as unknown as Record<string, unknown>)["grain_direction"]).toBeNull();
+    expect(
+      resolveConfig({ configFile: { grain_direction: "y" } }).grain_direction,
+    ).toBe("y");
+    expect(resolveConfig().grain_direction).toBeNull();
   });
 });
 

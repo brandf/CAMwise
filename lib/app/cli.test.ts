@@ -333,6 +333,75 @@ describe("single-part flat rendering + z-zero precedence (end to end)", () => {
   }, 60000);
 });
 
+describe("grain_direction (V4.21a, end to end)", () => {
+  test("--config grain_direction lands on the flat job and its snapshot", async () => {
+    const home = freshHome();
+    const cfg = join(mkdtempSync(join(tmpdir(), "camwise-cli-test-grain-")), "c.json");
+    writeFileSync(cfg, JSON.stringify({ grain_direction: "y" }));
+    const outdir = join(mkdtempSync(join(tmpdir(), "camwise-cli-test-grainout-")), "machined");
+    const prevHome = process.env["MLDXF_HOME"];
+    process.env["MLDXF_HOME"] = home;
+    try {
+      const { code } = await runCli([
+        "--json",
+        "--config",
+        cfg,
+        "plan",
+        "test/machined.step",
+        "--out",
+        outdir,
+      ]);
+      expect(code).toBe(0);
+      const job = JSON.parse(readFileSync(join(outdir, "job.json"), "utf-8")) as Record<
+        string,
+        unknown
+      >;
+      // End to end: config -> job -> stored record. The flat
+      // job carries the grain at the top level, next to the
+      // stock it describes, and the snapshot records it too
+      // (plus the verbatim config file contents).
+      expect(job["grain_direction"]).toBe("y");
+      const snap = job["config_snapshot"] as Record<string, unknown>;
+      expect(snap["grain_direction"]).toBe("y");
+      const cfgFile = snap["config_file"] as Record<string, unknown>;
+      expect((cfgFile["contents"] as Record<string, unknown>)["grain_direction"]).toBe("y");
+      // Surfaced where the job's stock is described.
+      const { code: jobCode, out: jobOut } = await runCli(["job", outdir]);
+      expect(jobCode).toBe(0);
+      expect(jobOut).toContain("grain direction: along Y");
+    } finally {
+      if (prevHome === undefined) delete process.env["MLDXF_HOME"];
+      else process.env["MLDXF_HOME"] = prevHome;
+    }
+  }, 120000);
+
+  test("no grain supplied: the job carries no grain key anywhere", async () => {
+    const home = freshHome();
+    const outdir = join(mkdtempSync(join(tmpdir(), "camwise-cli-test-nograin-")), "machined");
+    const prevHome = process.env["MLDXF_HOME"];
+    process.env["MLDXF_HOME"] = home;
+    try {
+      const { code } = await runCli(["--json", "plan", "test/machined.step", "--out", outdir]);
+      expect(code).toBe(0);
+      const job = JSON.parse(readFileSync(join(outdir, "job.json"), "utf-8")) as Record<
+        string,
+        unknown
+      >;
+      // Absent grain changes nothing: no top-level key, no
+      // snapshot key — the published job is byte-identical
+      // in shape to before.
+      expect("grain_direction" in job).toBe(false);
+      const snap = job["config_snapshot"] as Record<string, unknown>;
+      expect("grain_direction" in snap).toBe(false);
+      const { out: jobOut } = await runCli(["job", outdir]);
+      expect(jobOut).not.toContain("grain direction");
+    } finally {
+      if (prevHome === undefined) delete process.env["MLDXF_HOME"];
+      else process.env["MLDXF_HOME"] = prevHome;
+    }
+  }, 120000);
+});
+
 // Referenced so the import is not dead: the CLI reads the
 // STEP relative to the repo root, and the tests above run
 // from the worktree root.

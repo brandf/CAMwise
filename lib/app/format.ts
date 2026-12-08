@@ -259,6 +259,12 @@ export function formatJobHuman(manifest: Obj, jobDir: string): string {
       `suggested material: ${pyFormatFixed(num(sug["x"]), 0)} x ${pyFormatFixed(num(sug["y"]), 0)} x ${pyFormatFixed(num(sug["thickness"]), 0)} mm`,
     );
   }
+  // V4.21a: the sheet's grain direction, where the job's stock
+  // is described — shown only when the sheet's grain was
+  // recorded, so jobs without grain print exactly as before.
+  if (manifest["grain_direction"] === "x" || manifest["grain_direction"] === "y") {
+    lines.push(`grain direction: along ${manifest["grain_direction"] === "x" ? "X" : "Y"}`);
+  }
   if (manifest["registration_pins"]) {
     const pins = asArr(manifest["registration_pins"]);
     lines.push(

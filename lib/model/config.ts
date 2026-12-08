@@ -26,6 +26,17 @@ export type ClampContactType = "top_down" | "edge_push" | "pin";
  * field (the job file carries no top-level z_zero). */
 export type ZZero = "top" | "bottom";
 
+/** The sheet's grain direction (V4.21a): the axis the grain
+ * runs along — "x" is the sheet's X axis, "y" its Y axis.
+ * User-supplied per sheet (sheet length = grain direction
+ * for a plywood top ply); there is no default and no home
+ * fallback — a sheet with no recorded grain is just a sheet
+ * with no grain. Recorded on the job (job.grain_direction,
+ * config_snapshot.grain_direction) so the orient search (b)
+ * can score against it later; feeds/speeds do not model
+ * grain, and knots and figure are invisible. */
+export type GrainDirection = "x" | "y";
+
 /** A T-track slot: one straight slot along one bed axis. The
  * `at_*_mm` coordinate is the slot's fixed position; the
  * `from_*_mm` / `to_*_mm` pair is its run. A slot whose
@@ -117,6 +128,11 @@ export interface ClampsFile {
 export interface Preferences {
   units?: "mm";
   inventory_mode?: "advisory";
+  /** The sheet's grain direction (V4.21a) — validated and
+   * carried for the snapshot, like the non-z_zero vcarve
+   * keys; only the --config file's value is read by the
+   * pipeline (grain is per sheet, not per shop). */
+  grain_direction?: GrainDirection | null;
   /** The vcarve section (mldxf_config.py _VCARVE_KEYS): the
    * gadget mode, whether the material thickness comes from
    * the STEP, the VCarve post-processor name, and the Z-zero.
@@ -190,6 +206,10 @@ export interface ToolplanConfig {
 export interface RunConfig {
   clamp_margin_mm?: number;
   material?: string | null;
+  /** The sheet's grain direction (V4.21a) — "x" | "y", or
+   * null/absent when the sheet's grain is not recorded.
+   * User-supplied per sheet in the --config file. */
+  grain_direction?: GrainDirection | null;
   min_tool_mm?: number;
   only?: string | null;
   orientation_penalties?: Partial<OrientationPenalties>;
@@ -234,6 +254,10 @@ export interface RunConfig {
 export interface ResolvedConfig {
   clamp_margin_mm: number;
   material: string | null;
+  /** The sheet's grain direction (V4.21a), resolved from the
+   * --config file; null when the sheet's grain is not
+   * recorded. No default — a default grain would be wrong. */
+  grain_direction: GrainDirection | null;
   min_tool_mm: number;
   only: string | null;
   orientation_penalties: OrientationPenalties;

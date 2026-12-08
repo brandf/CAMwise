@@ -775,6 +775,16 @@ export function validateJob(job: unknown): { job: Record<string, unknown>; check
   } else {
     checks.push({ name: "job.z_zero", ok: false, detail: `z_zero is ${JSON.stringify(zz)}, expected "top" or "bottom"` });
   }
+  // Grain direction (V4.21a): absent/null reads as "not
+  // recorded" everywhere, so only a present-but-wrong value
+  // fails — a job carrying any other value must never be
+  // published as if it named an axis.
+  const gd = (job as { grain_direction?: unknown }).grain_direction;
+  if (gd === undefined || gd === null || gd === "x" || gd === "y") {
+    checks.push({ name: "job.grain_direction", ok: true });
+  } else {
+    checks.push({ name: "job.grain_direction", ok: false, detail: `grain_direction is ${JSON.stringify(gd)}, expected "x" or "y"` });
+  }
   const hasTp = job.toolpaths !== undefined && job.toolpaths !== null;
   if (version === 3 && !hasTp) {
     checks.push({ name: "job.toolpaths_present", ok: false, detail: "job_version is 3 but toolpaths is absent" });

@@ -25,7 +25,7 @@
 // and the posts render in the job's Z-zero frame
 // (docs-v3/z_zero.md).
 
-import type { ClampContactType, ClampEntry, Machine, ZZero } from "./config.ts";
+import type { ClampContactType, ClampEntry, GrainDirection, Machine, ZZero } from "./config.ts";
 import type { FinishSurface, PocketNotch } from "../geometry/index.ts";
 
 /** The job format version. JOB_VERSION is the latest (3);
@@ -1035,6 +1035,12 @@ export interface ConfigSnapshot {
   precedence: string[];
   z_zero: ZZero;
   z_zero_source: string;
+  /** The sheet's grain direction (V4.21a), resolved from the
+   * --config file — the same value as job.grain_direction.
+   * ABSENT when no grain was supplied (the V4.17
+   * conditional-emission pattern): a job without grain keeps
+   * its snapshot byte-identical to before. */
+  grain_direction?: GrainDirection;
   cli_flags: Record<string, unknown>;
   config_file: { path: string; sha256: string; contents: unknown } | null;
   home: string | null;
@@ -1080,6 +1086,13 @@ export interface Job {
   /** The job's Z-zero, resolved by the CLI from the config
    * (same value as config_snapshot.z_zero when that exists). */
   z_zero: ZZero;
+  /** The sheet's grain direction (V4.21a) — "x" if the grain
+   * runs along the sheet's X axis, "y" if along Y.
+   * User-supplied per sheet in the --config file; ABSENT when
+   * no grain was supplied (the V4.17 conditional-emission
+   * pattern), so a job without grain is byte-identical to
+   * before. The orient search (b) scores against this. */
+  grain_direction?: GrainDirection;
   material: MaterialSpec | null;
   parts: PartInfo[];
   layers: JobLayer[];

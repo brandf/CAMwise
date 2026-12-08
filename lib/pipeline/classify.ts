@@ -3683,6 +3683,10 @@ export async function classifySolids(
     clamp_margin_mm: config.clamp_margin_mm,
     config_snapshot: null,
     z_zero: config.z_zero,
+    // V4.21a: the sheet's grain direction, emitted only when
+    // supplied — a job without grain is byte-identical to
+    // before (the V4.17 conditional-emission pattern).
+    ...(config.grain_direction !== null ? { grain_direction: config.grain_direction } : {}),
     material,
     parts: partInfos,
     layers: jobLayers,
