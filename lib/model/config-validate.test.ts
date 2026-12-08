@@ -18,6 +18,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { CamwiseError } from "./errors.ts";
+import type { RunConfig } from "./config.ts";
 import {
   assertRealTTrack,
   checkClampMountable,
@@ -422,6 +423,46 @@ describe("resolveConfig", () => {
       source: "home preferences",
     });
     expect(effectiveZZero(null, null)).toEqual({ zZero: "top", source: "default" });
+  });
+});
+
+describe("grain_direction (V4.21a)", () => {
+  // RED (M1): a config carrying a grain direction today has
+  // nowhere to put it — validatePreferences rejects the key
+  // outright (unknown key) and resolveConfig has no such
+  // field, so the sheet's grain never reaches the job.
+  test("a config carrying grain_direction validates and keeps it", () => {
+    const out = validatePreferences({ grain_direction: "x" }, "config file test.json");
+    expect((out as unknown as Record<string, unknown>)["grain_direction"]).toBe("x");
+    const outY = validatePreferences({ grain_direction: "y" }, "config file test.json");
+    expect((outY as unknown as Record<string, unknown>)["grain_direction"]).toBe("y");
+  });
+
+  test("a grain_direction outside x/y fails naming the allowed values", () => {
+    expect(() => validatePreferences({ grain_direction: "diagonal" }, "config file test.json")).toThrow(
+      '"x" or "y"',
+    );
+    expect(() => validatePreferences({ grain_direction: 45 }, "config file test.json")).toThrow(
+      '"x" or "y"',
+    );
+  });
+
+  test("a --config file loads and its grain_direction reaches the run config", () => {
+    const dir = mkdtempSync(join(tmpdir(), "camwise_cfg_"));
+    try {
+      const path = join(dir, "c.json");
+      writeFileSync(path, JSON.stringify({ material: "600x400x18", grain_direction: "y" }));
+      const { config } = loadRunConfigFile(path);
+      expect((config as unknown as Record<string, unknown>)["grain_direction"]).toBe("y");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("resolveConfig resolves grain from the config file, null by default", () => {
+    const resolved = resolveConfig({ configFile: { grain_direction: "y" } as unknown as RunConfig });
+    expect((resolved as unknown as Record<string, unknown>)["grain_direction"]).toBe("y");
+    expect((resolveConfig() as unknown as Record<string, unknown>)["grain_direction"]).toBeNull();
   });
 });
 
