@@ -28,6 +28,10 @@ const CONFIG: ResolvedConfig = {
   clamp_margin_mm: 15,
   material: null,
   grain_direction: null,
+  // B10 (merge-turn rebase fix): ResolvedConfig.cut_direction is required
+  // since the f11cfg slice; the b10 test literal predates it (the b10 branch
+  // was cut from d318b84, before f11cfg landed). Same one-line fix as b8 M3.
+  cut_direction: null,
   min_tool_mm: 0,
   only: null,
   orientation_penalties: {
