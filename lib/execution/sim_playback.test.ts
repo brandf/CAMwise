@@ -20,7 +20,7 @@ import { describe, test, expect } from "bun:test";
 import { readFileSync } from "node:fs";
 import { prepareSim, simulateRangeIntervals, type PreparedSim } from "./sim.ts";
 import { createSimGrid, cloneSimGrid, type SimGrid } from "./sim_grid.ts";
-import { gridsEqual } from "./sim_seek.ts";
+import { gridsEqual, finishSeekBuilder, createSeekState, seekTo } from "./sim_seek.ts";
 import {
   createProgressivePlayback,
   stepPlayback,
@@ -145,4 +145,30 @@ describe("progressive playback on the real container job", () => {
     expect(data.totalSeconds).toBeCloseTo(data.slices[0].endTimeS, 9);
     expect(data.checkpoints[0]).toEqual({ move: 0, time_s: 0, slice: -1 });
   }, 300_000);
+});
+
+describe("seekTo guard on partial logs (V4.22)", () => {
+  test("seeking past the last slice of a mid-build log terminates at the frontier", () => {
+    // The lying header: finishSeekBuilder mid-build claims the
+    // total moves while only one slice is computed. Before the
+    // V4.22 guard this seek HUNG (the forward loop re-applied
+    // slice 0 forever — the §0 probe spun 4+ minutes). The guard
+    // guarantees termination; the honest header is the session's
+    // job (partialSeekData), not seekTo's — so this test asserts
+    // termination + the grid at the frontier, and documents that
+    // the report still claims the requested target.
+    const p = createProgressivePlayback(containerPrep());
+    stepPlayback(p);
+    const data = finishSeekBuilder(p.builder).data;
+    expect(data.moves).toBe(293);
+    expect(data.slices.length).toBe(1);
+    const grid = createSimGrid(p.prep.stock, data.pitchMm, data.nx, data.ny);
+    grid.tiers.set(data.tierTable);
+    const state = createSeekState();
+    const rep = seekTo(data, p.prep, grid, state, 200);
+    expect(state.move).toBe(107);
+    expect(rep.targetMove).toBe(200);
+    expect(rep.appliedSlices).toBe(1);
+    expect(gridsEqual(grid, freshGridTo(p, 107))).toBe(true);
+  }, 60_000);
 });

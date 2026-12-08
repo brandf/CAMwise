@@ -1769,6 +1769,13 @@ export function seekTo(
       const next = sliceForMove(data, cur);
       if (next >= data.slices.length) break;
       const s = data.slices[next];
+      // A slice that does not advance cur (a target past the
+      // last slice of a PARTIAL log — sliceForMove clamps a move
+      // past the last slice's end back to that slice, V4.22):
+      // stop instead of re-applying the same slice forever.
+      // Unreachable on a complete log, where every slice crossed
+      // advances cur to its endMove.
+      if (s.endMove <= cur) break;
       if (s.endMove <= target) {
         applySliceForward(grid, s);
         rep.appliedSlices++;
@@ -1885,6 +1892,13 @@ export async function seekToAsync(
       const next = sliceForMove(data, cur);
       if (next >= data.slices.length) break;
       const s = data.slices[next];
+      // A slice that does not advance cur (a target past the
+      // last slice of a PARTIAL log — sliceForMove clamps a move
+      // past the last slice's end back to that slice, V4.22):
+      // stop instead of re-applying the same slice forever.
+      // Unreachable on a complete log, where every slice crossed
+      // advances cur to its endMove.
+      if (s.endMove <= cur) break;
       if (s.endMove <= target) {
         applySliceForward(grid, s);
         rep.appliedSlices++;
