@@ -282,6 +282,45 @@ describe("searchOrientations on container (Python reference)", () => {
   }
 });
 
+describe("searchOrientations determinism (v424orientdet)", () => {
+  // The range-vs-brute-force slice's five-job proof ran the same
+  // invocation twice and got different container totals (603.7 vs
+  // 437.4 s), which looked like a load-sensitive orientation
+  // search. First-hand re-measurement showed the delta is an
+  // invocation difference, not nondeterminism: --auto WITHOUT
+  // --config reproduces the run-1 triple exactly (container
+  // 603.7, real_container 842.5, machined 738.5), because the
+  // run's effective config is code defaults + the --config file
+  // (home preferences.json supplies only the Z-zero fallback) —
+  // and the search still picks +Z in both variants. This test
+  // pins the search itself: two identical searches of the same
+  // solid must agree exactly, so a future nondeterminism is
+  // caught here instead of surfacing as a five-job total that
+  // moves between runs.
+  // This test asserts repeatability only — not the reference
+  // scores, which the neighbouring Python-reference test pins
+  // (and which moved on the merged tree; see M2's re-pin).
+  // Two identical searches of the same solid must agree
+  // exactly, best orientation and every ranked entry.
+  for (const [name, idx] of [["P01", 0], ["P02", 1]] as const) {
+    test(`container ${name}: two identical searches agree exactly`, async () => {
+      const run = async () => {
+        const solid = sortedSolids(join(REPO, "test/container.step"))[idx]!;
+        const res = await searchOrientations(kernel, solid, { config: CONFIG, material: null, oracle });
+        expect(res.error).toBeNull();
+        const job = toOrientationSearchResult(res);
+        if (res.bestSolid !== null && res.best?.orientation !== "+Z") {
+          kernel.release(res.bestSolid);
+        }
+        return job;
+      };
+      const first = await run();
+      const second = await run();
+      expect(JSON.stringify(second)).toBe(JSON.stringify(first));
+    }, 60000);
+  }
+});
+
 describe("classifyStep autoOrient", () => {
   test("container P02 alone: flip removes the pocket-not-from-top flag", async () => {
     const step = join(REPO, "test/container-p02.step");
