@@ -153,10 +153,10 @@ describe("seekTo guard on partial logs (V4.22)", () => {
     // total moves while only one slice is computed. Before the
     // V4.22 guard this seek HUNG (the forward loop re-applied
     // slice 0 forever — the §0 probe spun 4+ minutes). The guard
-    // guarantees termination; the honest header is the session's
-    // job (partialSeekData), not seekTo's — so this test asserts
-    // termination + the grid at the frontier, and documents that
-    // the report still claims the requested target.
+    // guarantees termination; since v424seekhdr the report is
+    // honest too — it says the frontier (107), never the header's
+    // claim (200). This test asserts termination + the grid at
+    // the frontier + the honest report.
     const p = createProgressivePlayback(containerPrep());
     stepPlayback(p);
     const data = finishSeekBuilder(p.builder).data;
@@ -167,7 +167,7 @@ describe("seekTo guard on partial logs (V4.22)", () => {
     const state = createSeekState();
     const rep = seekTo(data, p.prep, grid, state, 200);
     expect(state.move).toBe(107);
-    expect(rep.targetMove).toBe(200);
+    expect(rep.targetMove).toBe(107);
     expect(rep.appliedSlices).toBe(1);
     expect(gridsEqual(grid, freshGridTo(p, 107))).toBe(true);
   }, 60_000);

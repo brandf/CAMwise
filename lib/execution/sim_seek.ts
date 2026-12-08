@@ -1543,6 +1543,11 @@ export function createSeekState(): SeekState {
 }
 
 export type SeekReport = {
+  /** The move the grid actually reached — the honest view, never
+   * the header's claim: on a view whose header lies past the
+   * computed slices (a mid-build finishSeekBuilder view), a seek
+   * past the last slice stops at the frontier and this is the
+   * frontier. On a complete log it is the requested target. */
   targetMove: number;
   fromMove: number;
   /** Moves re-simulated (at most one slice's worth, both ways). */
@@ -1802,6 +1807,14 @@ export function seekTo(
       cur = target;
     }
   }
+  // The report says where the grid actually is (cur), never the
+  // header's claim: on a view whose header lies past the computed
+  // slices (a mid-build finishSeekBuilder view — moves claims the
+  // total, the slices cover only the prefix), the forward loop
+  // stops at the frontier and cur is the frontier, while target
+  // still holds the header's claim. On a complete log cur ==
+  // target always, so this changes nothing there.
+  rep.targetMove = cur;
   state.move = cur;
   rep.seekMs = performance.now() - t0;
   return rep;
@@ -1923,6 +1936,10 @@ export async function seekToAsync(
       cur = target;
     }
   }
+  // The report says where the grid actually is (cur), never the
+  // header's claim — same rule as seekTo (a lying header past
+  // the computed slices stops the forward loop at the frontier).
+  rep.targetMove = cur;
   state.move = cur;
   rep.seekMs = performance.now() - t0;
   return rep;
