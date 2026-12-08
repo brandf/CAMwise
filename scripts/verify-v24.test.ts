@@ -167,10 +167,10 @@ describe("verify_v24 — inventory-aware plan display", () => {
       const allTools = job.tool_plan.plans.flatMap((p: Json) => p.tools);
       expect(allTools.length).toBeGreaterThan(0);
       expect(allTools.every((t: Json) => typeof t.owned === "boolean")).toBe(true);
-      // Ranking untouched: Plan A 840.3 s, B 14.3 min, C 15.7 min (V4.24 E1: +20.5 s facing on A; B 856.1, C 940.2 measured on the rebased branch; corpus-b7 M3 re-pin 842.5 -> 840.3).
+      // Ranking untouched: Plan A 840.3 s, B 14.2 min, C 15.6 min (V4.24 E1: +20.5 s facing on A; B 854.0, C 938.2 measured on the rebased branch; corpus-b7 M3 re-pin 842.5 -> 840.3; M5 re-pin B 14.3 -> 14.2, C 15.7 -> 15.6 — M3 moves B/C with A).
       expect(Math.abs(pa.total_seconds - 840.3)).toBeLessThan(0.01);
-      expect(Math.abs(job.tool_plan.plans[1].total_seconds / 60 - 14.3)).toBeLessThan(0.05);
-      expect(Math.abs(job.tool_plan.plans[2].total_seconds / 60 - 15.7)).toBeLessThan(0.05);
+      expect(Math.abs(job.tool_plan.plans[1].total_seconds / 60 - 14.2)).toBeLessThan(0.05);
+      expect(Math.abs(job.tool_plan.plans[2].total_seconds / 60 - 15.6)).toBeLessThan(0.05);
 
       const j = await cli(homeTest, "job", jobTest);
       expect(j.code).toBe(0);
