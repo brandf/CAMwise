@@ -304,3 +304,58 @@ describe("jsonDiff labels (V4.24 slice 3)", () => {
     expect(diffs).toEqual([]);
   });
 });
+
+describe("corpus-b2: ColletWrench profile from the silhouette union (V4.25)", () => {
+  // V3 corpus-b2 (eac547d): the profile was the largest outer wire
+  // among ALL planar Z faces — a single face. ColletWrench's
+  // largest face is the Z 6.00 handle face (1359.5 mm2); the head
+  // lives on the Z 18 top halves + the Z -12 bottom face, so the
+  // emitted PROFILE_THRU came out 21.29 mm short (bbox y
+  // -89.04..-15.23 vs stock -89.04..+6.06) with a VERTICAL WALLS
+  // EXTEND flag. The fix takes the profile from the silhouette —
+  // the union of all planar-Z outer wires fused at Z=0
+  // (silhouette_outer_wire). V3 post-fix: PROFILE_THRU
+  // (-18.50,-89.04)..(18.50,6.06), area 2070.829 mm2, no wall
+  // flag, profile source names the silhouette.
+  //
+  // NOTE (scope): V3's fourth check (the D12.00 pocket outline
+  // lies on/inside the profile) is NOT ported here — V4's D12
+  // pocket on this part is a pre-existing pocket-floor
+  // divergence, independent of the fuse (V4 picks the two Z 6.00
+  // sliver faces as the D12 floors where V3 picks the 178.2 mm2
+  // loop face, and the V4.17 wall expansion sweeps their 16deg
+  // arcs the long way round, so the emitted pocket reaches
+  // x +/-20.50 against the +/-18.50 profile even with the fuse;
+  // measured first-hand on the base, see the battery log §4).
+  // It is a follow-up for a pocket-classification slice, not
+  // this one.
+  // (5 s default: the ColletWrench classify alone measures
+  // 4.6–5.1 s — the 102-face solid is the slowest classify in
+  // this file — so this test carries an explicit timeout like
+  // the long tests in sim_seek.test.ts.)
+  test("PROFILE_THRU is the fused silhouette, not the largest single face", async () => {
+    const { manifest, report } = await classifyFixture(
+      "colletwrench",
+      "ColletWrench",
+      join(REPO, "test/external/ColletWrench.step"),
+    );
+    const prof = manifest.layers.find((l) => l.layer === "PROFILE_THRU");
+    expect(prof).toBeDefined();
+    const [px0, py0, px1, py1] = prof!.est.bbox_mm!;
+    const s = manifest.stock;
+    // The fused silhouette covers the whole stock bbox (the
+    // 21.29 mm shortfall is gone).
+    expect(px0).toBeLessThanOrEqual(s.x_min + 0.05);
+    expect(py0).toBeLessThanOrEqual(s.y_min + 0.05);
+    expect(px1).toBeGreaterThanOrEqual(s.x_max - 0.05);
+    expect(py1).toBeGreaterThanOrEqual(s.y_max - 0.05);
+    // The silhouette's shape, not just its bbox: V3 post-fix
+    // area 2070.829 mm2 (vs 1359.519 for the Z 6.00 handle face).
+    expect(prof!.est.area_mm2).toBeCloseTo(2070.829, 0);
+    // No wall flag, and the profile source names the silhouette
+    // (guards against a silent fallback to the largest-face path).
+    expect(report).not.toContain("VERTICAL WALLS EXTEND");
+    expect(report).toContain("silhouette (union of all planar Z faces)");
+    expect(report).not.toContain("profile taken from Z ");
+  }, 20_000);
+});
