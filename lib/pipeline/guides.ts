@@ -1053,6 +1053,47 @@ export function computeGuides(job: Job, dxfText: string, machine: Machine, clamp
   const sheetW = material.x;
   const sheetD = material.y;
 
+  // B9 (V4.25 corpus-b9): the sheet must fit the bed. The
+  // guides place clamps on the bed's T-track slots and balance
+  // the worst cut about them; a sheet that hangs off the bed
+  // puts cuts beyond the machine's travel — unreachable, and the
+  // balance has no meaning for them (the long moment arm even
+  // prices a 5 m-distant cut cheaply — the Bartop worst cut
+  // demands only 50 N). A sheet larger than the bed is
+  // uncuttable as placed, so this refuses with a named error
+  // before any clamp is placed, like the margin refusal above —
+  // a warn would exit 0 on `camwise guides` with the overhang
+  // buried in a paragraph, and `camwise plan` never runs guides
+  // or prints workholding at all. Split the job across sheets,
+  // or plan with a fitting --material. machine.bed is required
+  // by config validation; on a hand-built machine without bed
+  // dims the check cannot run and is skipped rather than guessed.
+  const bedW = machine.bed?.width_mm;
+  const bedD = machine.bed?.depth_mm;
+  if (
+    typeof bedW === "number" &&
+    Number.isFinite(bedW) &&
+    bedW > 0 &&
+    typeof bedD === "number" &&
+    Number.isFinite(bedD) &&
+    bedD > 0
+  ) {
+    const overX = sheetW - bedW;
+    const overY = sheetD - bedD;
+    if (overX > 0 || overY > 0) {
+      const overParts: string[] = [];
+      if (overX > 0) overParts.push(`overhang ${pyFormatG(overX, 6)} mm in x`);
+      if (overY > 0) overParts.push(`overhang ${pyFormatG(overY, 6)} mm in y`);
+      throw new CamwiseError(
+        "guides_sheet_exceeds_bed",
+        `sheet ${pyFormatG(sheetW, 6)} x ${pyFormatG(sheetD, 6)} mm exceeds the bed ` +
+          `${pyFormatG(bedW, 6)} x ${pyFormatG(bedD, 6)} mm (${overParts.join(", ")}) — ` +
+          "the sheet hangs off the bed, so cuts past the bed cannot be reached and the guides cannot place clamps there; " +
+          "split the job across sheets, or plan with a fitting --material",
+      );
+    }
+  }
+
   const layerOperation = new Map<string, "profile" | "pocket" | "drill">();
   const layerPart = new Map<string, string>();
   for (const entry of job.layers ?? []) {

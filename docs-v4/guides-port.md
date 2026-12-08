@@ -39,7 +39,10 @@ DXF reader (V4.9). The guides stage is now wired into
 - `lib/model/errors.ts` — five new names under workholding,
   verified against `mldxf_guides.py`'s GuidesError names:
   `guides_margin_too_small`, `guides_no_material`,
-  `guides_no_clamps`, `guides_no_dxf`, `guides_inputs_missing`.
+  `guides_no_clamps`, `guides_no_dxf`, `guides_inputs_missing`;
+  plus `guides_sheet_exceeds_bed` (B9, V4.25 corpus-b9 — a V4
+  refusal with no Python counterpart: the sheet is larger than
+  the bed).
 - `lib/model/job.ts` — `Workholding` types widened to match
   the Python output exactly: nullable `required_hold_down_n`
   / `required_lateral_n` / `worst_force_n`, `PlacedClamp`
@@ -212,7 +215,9 @@ no-slots → placeholder flag → per-slot placeholder).
   margin 5 mm vs the 12 mm across-slot clamp →
   `guides_margin_too_small`; missing context
   machine/clamps → `guides_inputs_missing`; no DXF in the
-  dir → `guides_no_dxf`. (The no-DXF test strips the DXF
+  dir → `guides_no_dxf`; sheet larger than the bed →
+  `guides_sheet_exceeds_bed` (B9 — the sheet, the bed, and the
+  per-axis overhang are named in the message). (The no-DXF test strips the DXF
   entries from the job's outputs list first — `findJobDxf`
   trusts the outputs entry, as Python does, so a job whose
   outputs name a DXF that is not on disk fails reading it,
