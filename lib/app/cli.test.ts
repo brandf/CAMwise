@@ -483,6 +483,70 @@ describe("cut_direction (F11, end to end)", () => {
   }, 120000);
 });
 
+describe("z_zero (V4.26, end to end)", () => {
+  test("--config vcarve.z_zero bottom: the job summary shows bottom", async () => {
+    const home = freshHome();
+    const cfg = join(mkdtempSync(join(tmpdir(), "camwise-cli-test-zz-")), "c.json");
+    writeFileSync(cfg, JSON.stringify({ vcarve: { z_zero: "bottom" } }));
+    const outdir = join(mkdtempSync(join(tmpdir(), "camwise-cli-test-zzout-")), "machined");
+    const prevHome = process.env["MLDXF_HOME"];
+    process.env["MLDXF_HOME"] = home;
+    try {
+      const { code, out: planOut } = await runCli([
+        "--config",
+        cfg,
+        "plan",
+        "test/machined.step",
+        "--out",
+        outdir,
+      ]);
+      expect(code).toBe(0);
+      const job = JSON.parse(readFileSync(join(outdir, "job.json"), "utf-8")) as Record<
+        string,
+        unknown
+      >;
+      // Recorded on the job: the setting, not a derived placement.
+      expect(job["z_zero"]).toBe("bottom");
+      // Surfaced in the plan summary (the one-paragraph human
+      // summary) and in the job summary (camwise job).
+      expect(planOut).toContain("z-zero: bottom");
+      const { code: jobCode, out: jobOut } = await runCli(["job", outdir]);
+      expect(jobCode).toBe(0);
+      expect(jobOut).toContain("z-zero: bottom");
+    } finally {
+      if (prevHome === undefined) delete process.env["MLDXF_HOME"];
+      else process.env["MLDXF_HOME"] = prevHome;
+    }
+  }, 120000);
+
+  test("no z_zero supplied: the job summary shows the top default", async () => {
+    const home = freshHome();
+    const outdir = join(mkdtempSync(join(tmpdir(), "camwise-cli-test-zztop-")), "machined");
+    const prevHome = process.env["MLDXF_HOME"];
+    process.env["MLDXF_HOME"] = home;
+    try {
+      const { code, out: planOut } = await runCli([
+        "plan",
+        "test/machined.step",
+        "--out",
+        outdir,
+      ]);
+      expect(code).toBe(0);
+      const job = JSON.parse(readFileSync(join(outdir, "job.json"), "utf-8")) as Record<
+        string,
+        unknown
+      >;
+      expect(job["z_zero"]).toBe("top");
+      expect(planOut).toContain("z-zero: top");
+      const { out: jobOut } = await runCli(["job", outdir]);
+      expect(jobOut).toContain("z-zero: top");
+    } finally {
+      if (prevHome === undefined) delete process.env["MLDXF_HOME"];
+      else process.env["MLDXF_HOME"] = prevHome;
+    }
+  }, 120000);
+});
+
 // Referenced so the import is not dead: the CLI reads the
 // STEP relative to the repo root, and the tests above run
 // from the worktree root.
