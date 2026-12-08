@@ -2296,8 +2296,16 @@ async function classifySolid(
       profilePoly = wireSamplePoints(kernel, sil.wire);
       profileSource = "silhouette (union of all planar Z faces)";
       if (sil.restAreas.length) {
+        // The leftover areas are the known residual's exact
+        // value (B2 residual: ColletWrench's 1.344 mm2 slab) —
+        // print them exactly (3 decimals, trailing zeros
+        // trimmed), not rounded to the integer, so the flag
+        // pins the residual instead of hiding whether it is
+        // 1.344 or 1.499 mm2.
+        const exactArea = (a: number): string =>
+          pyFormatFixed(a, 3).replace(/0+$/, "").replace(/\.$/, "");
         flags.push(
-          `SILHOUETTE UNION HAS ${sil.restAreas.length + 1} DISJOINT REGIONS (other areas ${sil.restAreas.map((a) => pyFormatFixed(a, 0)).join(", ")} mm2) — profile takes the largest; check the rest before cutting`,
+          `SILHOUETTE UNION HAS ${sil.restAreas.length + 1} DISJOINT REGIONS (other areas ${sil.restAreas.map(exactArea).join(", ")} mm2) — profile takes the largest; check the rest before cutting`,
         );
       }
     } else {
