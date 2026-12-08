@@ -859,6 +859,41 @@ export function validateJob(job: unknown): { job: Record<string, unknown>; check
   } else {
     checks.push({ name: "job.grain_direction", ok: false, detail: `grain_direction is ${JSON.stringify(gd)}, expected "x" or "y"` });
   }
+  // Cut direction (F11): the job-level record, absent/null
+  // reads as "not recorded" (climb by default), so only a
+  // present-but-wrong value fails — same rule as the grain.
+  const cd = (job as { cut_direction?: unknown }).cut_direction;
+  if (cd === undefined || cd === null || cd === "climb" || cd === "conventional") {
+    checks.push({ name: "job.cut_direction", ok: true });
+  } else {
+    checks.push({ name: "job.cut_direction", ok: false, detail: `cut_direction is ${JSON.stringify(cd)}, expected "climb" or "conventional"` });
+  }
+  // Cut direction on the plan layers (F11): the planner emits
+  // it from the resolved config, so a layer carrying anything
+  // outside climb/conventional is tampered or hand-written —
+  // absent reads as climb (the builders' `?? "climb"`), so
+  // only a present-but-wrong value fails.
+  {
+    const bad: string[] = [];
+    const tp = (job as { tool_plan?: unknown }).tool_plan;
+    if (isObj(tp) && Array.isArray(tp["plans"])) {
+      for (const plan of tp["plans"] as unknown[]) {
+        if (!isObj(plan) || !Array.isArray(plan["layers"])) continue;
+        for (const layer of plan["layers"] as unknown[]) {
+          if (!isObj(layer)) continue;
+          const v = layer["cut_direction"];
+          if (v !== undefined && v !== null && v !== "climb" && v !== "conventional") {
+            bad.push(`${String(plan["id"] ?? "?")}/${String(layer["layer"] ?? "?")}: ${JSON.stringify(v)}`);
+          }
+        }
+      }
+    }
+    if (bad.length === 0) {
+      checks.push({ name: "job.tool_plan.cut_direction", ok: true });
+    } else {
+      checks.push({ name: "job.tool_plan.cut_direction", ok: false, detail: `layer cut_direction outside "climb" or "conventional": ${bad.join("; ")}` });
+    }
+  }
   const hasTp = job.toolpaths !== undefined && job.toolpaths !== null;
   if (version === 3 && !hasTp) {
     checks.push({ name: "job.toolpaths_present", ok: false, detail: "job_version is 3 but toolpaths is absent" });

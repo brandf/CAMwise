@@ -650,7 +650,7 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
   const pinDia =
     cfgFile?.pin_diameter_mm ?? partsCfg?.pin_diameter_mm ?? DEFAULT_PIN_DIAMETER_MM;
 
-  const settings = toolplanSettings(config.toolplan);
+  const settings = toolplanSettings(config.toolplan, config.cut_direction);
   const partMinDims: Record<string, number> = Object.fromEntries(
     job.parts.map((p) => [p.name, Math.min(p.footprint_mm[0], p.footprint_mm[1])]),
   );
@@ -1114,7 +1114,7 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
 export function plan(ctx: StageContext, job: Job, opts: PipelineOptions = {}): Job {
   const config = ctx.config;
   const planId = opts.plan ?? "";
-  const settings = toolplanSettings(config.toolplan);
+  const settings = toolplanSettings(config.toolplan, config.cut_direction);
   const partMinDims: Record<string, number> = Object.fromEntries(
     job.parts.map((p) => [p.name, Math.min(p.footprint_mm[0], p.footprint_mm[1])]),
   );

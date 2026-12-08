@@ -54,6 +54,7 @@ import type {
   ClampEntry,
   ClampMethod,
   ClampsFile,
+  CutDirection,
   GrainDirection,
   HomePaths,
   Machine,
@@ -858,7 +859,7 @@ const TOOLPLAN_KEYS = new Set([
 ]);
 const PREF_KEYS = new Set([
   "units", "gadget_mode", "clamp_margin_mm", "pin_diameter_mm", "pin_clearance_mm",
-  "web_min_mm", "material", "grain_direction", "stock_size_mm", "toolplan", "orientation_penalties",
+  "web_min_mm", "material", "grain_direction", "cut_direction", "stock_size_mm", "toolplan", "orientation_penalties",
   "orientation_tie_minutes", "inventory_mode", "min_tool_mm", "only", "tol_mm",
   "two_sided", "vcarve", "max_drill_mm", "post_method_overrides",
 ]);
@@ -987,6 +988,20 @@ export function validatePreferences(raw: unknown, where: string): Preferences {
       if (value !== null && value !== "x" && value !== "y") {
         configFail(
           `${where}: 'grain_direction' must be "x" or "y" (grain runs along the sheet's X or Y axis), got ${JSON.stringify(value)}`,
+        );
+      }
+      out[key] = value;
+    } else if (key === "cut_direction") {
+      // F11: the per-layer cut direction — "climb" (the
+      // generator's convention) or "conventional" (every loop
+      // the other way round); null means unconfigured (climb
+      // by default, with no key emitted). A value outside
+      // climb/conventional is a hard error, never a silent
+      // default: a wrong direction would cut every layer
+      // against the user's choice.
+      if (value !== null && value !== "climb" && value !== "conventional") {
+        configFail(
+          `${where}: 'cut_direction' must be "climb" or "conventional", got ${JSON.stringify(value)}`,
         );
       }
       out[key] = value;
@@ -1178,6 +1193,9 @@ export function loadRunConfigFile(path: string): { config: RunConfig; raw: Recor
   if (typeof validated["grain_direction"] === "string") {
     config.grain_direction = validated["grain_direction"] as GrainDirection;
   }
+  if (typeof validated["cut_direction"] === "string") {
+    config.cut_direction = validated["cut_direction"] as CutDirection;
+  }
   if (typeof validated["min_tool_mm"] === "number") config.min_tool_mm = validated["min_tool_mm"];
   if (Array.isArray(validated["only"])) config.only = (validated["only"] as string[]).join(",");
   if (isObj(validated["orientation_penalties"])) {
@@ -1213,6 +1231,7 @@ export const DEFAULT_RESOLVED_CONFIG: ResolvedConfig = {
   clamp_margin_mm: 15,
   material: null,
   grain_direction: null,
+  cut_direction: null,
   min_tool_mm: 0,
   only: null,
   orientation_penalties: {
@@ -1296,6 +1315,12 @@ export function resolveConfig(input: ResolveConfigInput = {}): ResolvedConfig {
   // home-preferences fallback: grain is per sheet, not per
   // shop, and no CLI flag overrides it.
   if (file?.grain_direction !== undefined) base.grain_direction = file.grain_direction;
+  // Cut direction (F11): the config file's value, or null
+  // (null = unconfigured = climb by default, with no key
+  // emitted). Same rule as grain: no home-preferences
+  // fallback — the direction is per job, not per shop — and
+  // no CLI flag overrides it.
+  if (file?.cut_direction !== undefined) base.cut_direction = file.cut_direction;
   if (cli.minTool !== undefined && cli.minTool !== null && cli.minTool > 0) base.min_tool_mm = cli.minTool;
   if (file?.orientation_tie_minutes !== undefined) base.orientation_tie_minutes = file.orientation_tie_minutes;
   if (file?.max_drill_mm !== undefined) base.max_drill_mm = file.max_drill_mm;
@@ -1372,5 +1397,17 @@ export function effectiveGrainDirection(
 ): GrainDirection | null {
   const g = configFile?.grain_direction;
   if (g === "x" || g === "y") return g;
+  return null;
+}
+
+/** The effective cut direction from a --config file (F11,
+ * the same rule resolveConfig applies, exposed for the job
+ * snapshot): the file's cut_direction when it names a
+ * direction, else null — no home fallback, no default. */
+export function effectiveCutDirection(
+  configFile?: RunConfig | null,
+): CutDirection | null {
+  const c = configFile?.cut_direction;
+  if (c === "climb" || c === "conventional") return c;
   return null;
 }

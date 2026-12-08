@@ -1091,6 +1091,13 @@ export interface ConfigSnapshot {
    * conditional-emission pattern): a job without grain keeps
    * its snapshot byte-identical to before. */
   grain_direction?: GrainDirection;
+  /** The per-layer cut direction (F11), resolved from the
+   * --config file — the same value as job.cut_direction.
+   * ABSENT when no direction was supplied (the V4.17
+   * conditional-emission pattern): a job without a
+   * configured direction keeps its snapshot byte-identical
+   * to before. */
+  cut_direction?: CutDirection;
   cli_flags: Record<string, unknown>;
   config_file: { path: string; sha256: string; contents: unknown } | null;
   home: string | null;
@@ -1143,6 +1150,13 @@ export interface Job {
    * pattern), so a job without grain is byte-identical to
    * before. The orient search (b) scores against this. */
   grain_direction?: GrainDirection;
+  /** The per-layer cut direction (F11) — "climb" or
+   * "conventional". User-supplied per job in the --config
+   * file; ABSENT when unconfigured (the V4.17
+   * conditional-emission pattern), so a job without a
+   * configured direction is byte-identical to before. The
+   * planner carries this onto every plan layer it emits. */
+  cut_direction?: CutDirection;
   material: MaterialSpec | null;
   parts: PartInfo[];
   layers: JobLayer[];

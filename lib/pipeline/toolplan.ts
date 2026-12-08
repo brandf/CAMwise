@@ -35,7 +35,7 @@ import {
   type PlanTool,
   type PlannerSkip,
 } from "../model/index.ts";
-import type { ToolplanConfig, ToolplanTabs, FluteDirection } from "../model/index.ts";
+import type { CutDirection, ToolplanConfig, ToolplanTabs, FluteDirection } from "../model/index.ts";
 
 const INCH_TO_MM = 25.4;
 
@@ -77,6 +77,11 @@ export interface ToolplanSettings {
   /** V4.21d: the flute direction the through-cut (profile) tools carry, or null for a
    * plain endmill (the default). Only the profile layers swap — pockets keep plain endmills. */
   through_cut_flute: FluteDirection | null;
+  /** F11: the per-layer cut direction from the resolved config
+   * (toolplanSettings' second argument). Absent/null = unconfigured:
+   * planTools emits NO cut_direction key and the layer defaults to
+   * climb in the generator — conditional emission, like grain. */
+  cut_direction?: CutDirection | null;
   _part_z_top?: Record<string, number>;
   _layer_names?: Set<string>;
   _layer_op?: Record<string, string>;
@@ -123,8 +128,15 @@ export const TOOLPLAN_DEFAULTS: ToolplanSettings = {
  * separately). An explicit null overrides the default
  * with null (the cap fields); an absent field keeps the
  * default. */
-export function toolplanSettings(cfg: ToolplanConfig): ToolplanSettings {
+export function toolplanSettings(
+  cfg: ToolplanConfig,
+  /** F11: the resolved cut direction (ResolvedConfig.cut_direction).
+   * Carried onto the settings so planTools can emit it on every plan
+   * layer; absent/null leaves the settings without the field. */
+  cutDirection?: CutDirection | null,
+): ToolplanSettings {
   const st: ToolplanSettings = { ...TOOLPLAN_DEFAULTS, tabs: { ...TOOLPLAN_DEFAULTS.tabs } };
+  if (cutDirection !== undefined && cutDirection !== null) st.cut_direction = cutDirection;
   if (cfg.feed_mm_s !== undefined) st.feed_mm_s = cfg.feed_mm_s;
   if (cfg.finish_allowance_mm !== undefined) st.finish_allowance_mm = cfg.finish_allowance_mm;
   if (cfg.finish_corners !== undefined) st.finish_corners = cfg.finish_corners;
@@ -3643,6 +3655,11 @@ export function planTools(
             // (V4.17 bull-nose) — absent keeps other plans
             // byte-identical.
             ...(e.floor_stock_mm ? { floor_stock_mm: pyRound(e.floor_stock_mm, 3) } : {}),
+            // F11: only present when the resolved config names a
+            // cut direction — absent keeps plans without a
+            // configured direction byte-identical (climb by
+            // default in the generator).
+            ...(st.cut_direction ? { cut_direction: st.cut_direction } : {}),
             tabs: tabsForLayer(e._L, st),
             note: e.note,
           })),

@@ -3,6 +3,8 @@
 // §3.2). The validation rules live in mldxf_config.py; V4.7 ports
 // them with the rules intact. This file is the shape those rules
 // validate — the types, not the validators.
+import type { CutDirection } from "./job.ts";
+export type { CutDirection };
 //
 // Precedence (verified, docs-v3/z_zero.md): the --config file's
 // values win over home preferences.json, which wins over code
@@ -135,6 +137,14 @@ export interface Preferences {
    * keys; only the --config file's value is read by the
    * pipeline (grain is per sheet, not per shop). */
   grain_direction?: GrainDirection | null;
+  /** The per-layer cut direction (F11): "climb" (the
+   * generator's convention) or "conventional" (every loop
+   * the other way round). Validated and carried for the
+   * snapshot, like grain_direction; only the --config file's
+   * value is read by the pipeline (the direction is per job,
+   * not per shop). Null/absent = unconfigured = climb by
+   * default, with no key emitted anywhere. */
+  cut_direction?: CutDirection | null;
   /** The vcarve section (mldxf_config.py _VCARVE_KEYS): the
    * gadget mode, whether the material thickness comes from
    * the STEP, the VCarve post-processor name, and the Z-zero.
@@ -219,6 +229,12 @@ export interface RunConfig {
    * null/absent when the sheet's grain is not recorded.
    * User-supplied per sheet in the --config file. */
   grain_direction?: GrainDirection | null;
+  /** The per-layer cut direction (F11) — "climb" |
+   * "conventional", or null/absent when unconfigured (climb
+   * by default, with no key emitted). User-supplied per job
+   * in the --config file; the planner carries it onto every
+   * plan layer it emits. */
+  cut_direction?: CutDirection | null;
   min_tool_mm?: number;
   only?: string | null;
   orientation_penalties?: Partial<OrientationPenalties>;
@@ -267,6 +283,13 @@ export interface ResolvedConfig {
    * --config file; null when the sheet's grain is not
    * recorded. No default — a default grain would be wrong. */
   grain_direction: GrainDirection | null;
+  /** The per-layer cut direction (F11), resolved from the
+   * --config file; null when unconfigured. The null is the
+   * climb default in stored form: the builders read an
+   * absent layer key as climb, so null emits no key anywhere
+   * and a job without a configured direction is
+   * byte-identical to before. */
+  cut_direction: CutDirection | null;
   min_tool_mm: number;
   only: string | null;
   orientation_penalties: OrientationPenalties;

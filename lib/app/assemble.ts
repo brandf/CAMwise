@@ -72,6 +72,7 @@ import {
 import {
   CamwiseError,
   compareRelPaths,
+  effectiveCutDirection,
   effectiveGrainDirection,
   effectiveZZero,
   loadClamps,
@@ -367,6 +368,10 @@ export function buildConfigSnapshot(
   // the job) only when supplied, so a job without grain keeps
   // its snapshot byte-identical to before.
   const grainDirection = effectiveGrainDirection(configFile?.contents as RunConfig | null);
+  // F11: the per-layer cut direction, resolved the same way —
+  // recorded only when supplied, so a job without a configured
+  // direction keeps its snapshot byte-identical to before.
+  const cutDirection = effectiveCutDirection(configFile?.contents as RunConfig | null);
   const snapshot: ConfigSnapshot = {
     precedence: [
       "code defaults (lib/model/config.ts / lib/pipeline/toolplan.ts)",
@@ -376,6 +381,7 @@ export function buildConfigSnapshot(
     z_zero: zZero,
     z_zero_source: source,
     ...(grainDirection !== null ? { grain_direction: grainDirection } : {}),
+    ...(cutDirection !== null ? { cut_direction: cutDirection } : {}),
     cli_flags: {
       mode: flags.mode,
       only: flags.only || "",
@@ -653,6 +659,11 @@ export function assembleJob(
   if (input.configSnapshot.grain_direction !== undefined) {
     published["grain_direction"] = input.configSnapshot.grain_direction;
   }
+  // F11: the job's cut direction comes from the snapshot the
+  // same way — recorded only when the run configured one.
+  if (input.configSnapshot.cut_direction !== undefined) {
+    published["cut_direction"] = input.configSnapshot.cut_direction;
+  }
   published["workholding"] = null;
 
   const inputsDir = join(tmpdir, "inputs");
@@ -750,6 +761,10 @@ export function assembleSinglePart(
     ...(input.configSnapshot.grain_direction !== undefined
       ? { grain_direction: input.configSnapshot.grain_direction }
       : {}),
+    // F11: the flat job carries the cut direction the same way.
+    ...(input.configSnapshot.cut_direction !== undefined
+      ? { cut_direction: input.configSnapshot.cut_direction }
+      : {}),
     material: job.material,
     layers: flatLayers,
     flags: job.flags,
@@ -833,7 +848,7 @@ export function assembleSinglePart(
   // the flat layers above; the settings come from the
   // resolved config the run used.
   const toolPlan = job.tool_plan;
-  const settings = toolplanSettings(input.config.toolplan);
+  const settings = toolplanSettings(input.config.toolplan, input.config.cut_direction);
   const flatLayersForTxt = flatLayers as unknown as Parameters<typeof manifestTxt>[1];
   if (mode !== "dxf" && toolPlan.plans.length > 0) {
     // manifestTxt looks the plan's layers up by name, so the
