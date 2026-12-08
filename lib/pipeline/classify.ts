@@ -2583,9 +2583,44 @@ async function classifySolid(
     else feature = kind;
     let params: string;
     let tool: string;
+    // B12 (V4.25): a torus "fillet" that is a full half-torus channel
+    // is a circular groove, not an edge roundover. A roundover bit
+    // cannot cut a channel — the groove needs a ball-nose following
+    // the circular path. Detection, from the face record alone: the
+    // face centre (the UV-box-centre surface point) sits at the Z
+    // extreme of the face's bbox — the channel floor for an upward
+    // groove, the channel crest for a downward one — the Z-span is
+    // one minor radius (half the tube), and the oriented normal at
+    // the centre points along ±Z (the channel opens up/down). A
+    // convex bead fails it (centre at the Z MAX with an upward
+    // normal — the crest, not a floor), and a quarter-torus edge
+    // roundover fails it (centre strictly inside the Z span). The
+    // face is named from the opening direction: +Z → top face,
+    // −Z → bottom face. (The ring's R5 groove: centre at the Z MIN,
+    // Z-span 5.00 = minor, normal +Z → top face. Its filing said
+    // "bottom face" — that read the groove FLOOR's Z as the face's Z;
+    // the floor is deep because the groove is 5 mm deep. See the
+    // battery log §0.)
+    let grooveFace: "top face" | "bottom face" | null = null;
     if (kind === "fillet") {
-      params = `R${fmt(info.radius ?? 0)} mm`;
-      tool = `roundover bit R${fmt(info.radius ?? 0)} mm`;
+      const r = info.radius ?? 0;
+      const zSpan = f.bbox.zmax - f.bbox.zmin;
+      const atFloor = Math.abs(f.center.z - f.bbox.zmin) <= 0.05;
+      const atCrest = Math.abs(f.center.z - f.bbox.zmax) <= 0.05;
+      if (typeof info.majorRadius === "number" && Math.abs(zSpan - r) <= 0.05) {
+        if (atFloor && f.normal.z > 0.9) grooveFace = "top face";
+        else if (atCrest && f.normal.z < -0.9) grooveFace = "bottom face";
+      }
+      if (grooveFace !== null) {
+        const R = info.majorRadius!;
+        feature = "circular groove";
+        locText = grooveFace;
+        params = `R${fmt(r)} mm, ${fmt(2 * r)} mm wide, ${fmt(r)} mm deep, centreline R${fmt(R)} mm`;
+        tool = `ball-nose endmill R${fmt(r)} mm — radius-matched (${fmt(2 * r)} mm ball nose), one circular pass at R${fmt(R)} mm`;
+      } else {
+        params = `R${fmt(info.radius ?? 0)} mm`;
+        tool = `roundover bit R${fmt(info.radius ?? 0)} mm`;
+      }
     } else if (kind === "chamfer") {
       params = `${pyFormatFixed(info.angleDeg ?? 0, 0)} deg, ${fmt(info.zSpan ?? 0)} mm tall`;
       tool = `chamfer bit ${pyFormatFixed(info.angleDeg ?? 0, 0)} deg`;
@@ -2635,6 +2670,19 @@ async function classifySolid(
         POST_TABLE[`${kind}/other`] ??
         (["decision_needed", "No automatic call — decide CNC vs post-process by hand for this feature.", null] as [string, string, string | null]);
       [method, step, alt] = found;
+    }
+    if (grooveFace !== null) {
+      // B12: the step names the groove, the face, and the ball-nose —
+      // and why the roundover bit is wrong. The method stays whatever
+      // the table gave (decision_needed: no automated cut exists yet,
+      // F5/F6), so orientation penalties and plan totals are untouched.
+      const r = info.radius ?? 0;
+      const R = info.majorRadius ?? 0;
+      step =
+        `Circular groove in the ${grooveFace} — R${fmt(r)} mm cross-section, ${fmt(2 * r)} mm wide, ` +
+        `${fmt(r)} mm deep, centreline R${fmt(R)} mm. Cut with a radius-matched R${fmt(r)} mm ` +
+        `(${fmt(2 * r)} mm) ball-nose endmill in one circular pass at R${fmt(R)} mm (or a smaller ` +
+        `ball-nose 3D finish). A roundover bit cannot cut a groove — it only rounds an edge.`;
     }
     const overrideKey = `${kind}/${locKey}`;
     if (overrideKey in overrides) {
