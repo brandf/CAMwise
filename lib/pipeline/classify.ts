@@ -77,6 +77,7 @@ import {
   offsetLoop,
   loopCollapseMm,
   loopPoints,
+  dist,
   areaOf,
   segPoints,
   type ClassSeg,
@@ -253,7 +254,8 @@ export interface ClassifyResult {
  * classifier's ClassSeg → DxfEntity mapping, shared with the
  * merged DXF in multipart.ts — one definition, so the merged
  * DXF's signature matches the per-part DXFs'). A poly segment
- * becomes a closed LWPOLYLINE; onPoly fires once per poly
+ * becomes an LWPOLYLINE, closed only when the chain actually
+ * closes (its endpoints coincide — B20); onPoly fires once per
  * segment (the classifier appends its SPLINE flag there — the
  * merge does not, its flags already carry it). Layer names are
  * the map's insertion order. */
@@ -273,7 +275,17 @@ export function segmentsToDxfEntities(
       } else if (s.kind === "arc") {
         ents.push({ type: "ARC", layer: name, cx: s.c.x, cy: s.c.y, r: s.r, a0: s.a0, a1: s.a1 });
       } else {
-        ents.push({ type: "LWPOLYLINE", layer: name, pts: s.pts, closed: true });
+        // B20: closed only when the chain actually closes — its
+        // endpoints coincide within the 0.01 mm tolerance
+        // `assemble` uses to decide closed-ness (loops.ts). An
+        // open discretised edge (one of SlingShot's 8 FACING
+        // chains) was written closed, and the gadget selects
+        // closed vectors; a genuinely closed edge (first point
+        // repeated at the end) still closes. A degenerate
+        // one-point poly has no chain to close.
+        const pts = s.pts;
+        const closed = pts.length >= 2 && dist(pts[0]!, pts[pts.length - 1]!) < 0.01;
+        ents.push({ type: "LWPOLYLINE", layer: name, pts: s.pts, closed });
         onPoly?.(name);
       }
     }
