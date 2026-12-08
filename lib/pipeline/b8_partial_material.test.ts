@@ -65,6 +65,10 @@ const BASE_CONFIG: ResolvedConfig = {
   clamp_margin_mm: 15,
   material: null,
   grain_direction: null,
+  // F11 (merge-turn stack fix): ResolvedConfig.cut_direction is required
+  // since the f11cfg slice; the b8 test literal predates it (the b8 branch
+  // was cut from 0b718f0, before f11cfg landed on the stack base).
+  cut_direction: null,
   min_tool_mm: 0,
   only: null,
   orientation_penalties: {
