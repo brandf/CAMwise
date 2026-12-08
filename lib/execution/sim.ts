@@ -1191,7 +1191,19 @@ function sweepSegmentIntervals(
         // one-column widening below covers the residual); this
         // also keeps the shaft arithmetic below away from a
         // denormal dy (where (dx·uy)/dy overflows).
-        const s2 = rSqTol - uy * uy;
+        // The half-width carries uy at BOTH ends (v424rangebf):
+        // the p1-end disc can cover a row the p0-side range
+        // calls empty (uy^2 > rSqTol while uy1^2 < rSqTol) —
+        // the |dys| < 1e-9 razor, which skipped a whole row
+        // (101 ramp / 138 level columns in sim_range.test.ts).
+        // Where it matters (the row near the disc edge, so the
+        // segment cannot cross the row height) the endpoint
+        // minimum IS the true minimum over the segment; where
+        // the segment crosses the row height the residual is
+        // ~dys^2, covered by the widening below. When dys = 0
+        // the two ends coincide — no change.
+        const uy1 = cy - p1sy;
+        const s2 = rSqTol - Math.min(uy * uy, uy1 * uy1);
         if (s2 >= 0) {
           const s = Math.sqrt(s2);
           xLo = Math.min(p0sx, p1sx) - s;
