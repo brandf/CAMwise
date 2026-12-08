@@ -2986,6 +2986,80 @@ export function planProfileTools(plan: Plan): Record<string, number> {
  * copied under the facing name (copyFacingDxf), a dropped one
  * needs its entities removed. Returns what changed, for the
  * log. mergedStockMm is the merged stock thickness (mm). */
+/** Tallest z_top among the parts that have >= 1 layer in the given
+ * layer list (the pre-plan CUT set). A layer names its part via its
+ * `part` field, else the `PART__LAYER` prefix. A part with zero
+ * layers (Bartop P07) is not cut, so it must not set the board —
+ * that is the B7 rule applied before the plan exists. Returns null
+ * when no part has a layer (a job with no layers at all) — the
+ * caller falls back to the tallest part overall.
+ *
+ * This is the pre-plan projection of the B7 stockTop rule whose
+ * post-plan home is lib/execution/stock_top.ts (stockTopMm: max
+ * (explicit material, tallest CUT part)). The CUT set here is
+ * approximate: a part with a layer is cut unless the planner
+ * skips ALL of its layers (a part whose only layers are
+ * unplannable pockets — the B3 skip). In practice every layered
+ * part carries a PROFILE_THRU, and a profile is never skipped
+ * (its tool is capped to fit), so the approximation is exact on
+ * every real job. The validator is the backstop: if a part ever
+ * were skipped wholesale, the facing depths would mismatch and
+ * the job would fail validation rather than cut wrong. It lives
+ * here (pipeline) rather than in stock_top.ts because the layer
+ * rule forbids pipeline → execution imports — the fix-up call
+ * sites are in the pipeline and must price from the same rule
+ * the generator reads. */
+export function tallestLayeredPartZTop(
+  layers: readonly { layer?: unknown; part?: unknown }[],
+  parts: readonly { name?: unknown; z_top?: unknown }[],
+): number | null {
+  const layered = new Set<string>();
+  for (const l of layers) {
+    if (typeof l.part === "string" && l.part) {
+      layered.add(l.part);
+    } else if (typeof l.layer === "string") {
+      const idx = l.layer.indexOf("__");
+      if (idx > 0) layered.add(l.layer.slice(0, idx));
+    }
+  }
+  let max: number | null = null;
+  for (const p of parts) {
+    if (typeof p.name !== "string" || !layered.has(p.name)) continue;
+    if (typeof p.z_top !== "number" || !Number.isFinite(p.z_top)) continue;
+    if (max === null || p.z_top > max) max = p.z_top;
+  }
+  return max;
+}
+
+/** The stock top the facing fix-up prices from (B7, M3): the
+ * explicit material's thickness when given, else the tallest part
+ * with >= 1 layer in the layer list. The suggested material NEVER
+ * sets the board (B1) — it is the classifier's suggestion for the
+ * full assembly, cut parts or not. The material is a floor, not a
+ * ceiling (the same max as stockTopMm): when the given material
+ * is thinner than the tallest cut part, the board is the part
+ * top, so the fix-up and the generator agree. Falls back to the
+ * tallest part overall when no part has a layer, and to 0 when
+ * there are no parts. */
+export function facingStockTopMm(
+  materialThickness: number | null,
+  layers: readonly { layer?: unknown; part?: unknown }[],
+  parts: readonly { name?: unknown; z_top?: unknown }[],
+): number {
+  const layered = tallestLayeredPartZTop(layers, parts);
+  let tallest = layered;
+  if (tallest === null) {
+    for (const p of parts) {
+      if (typeof p.z_top !== "number" || !Number.isFinite(p.z_top)) continue;
+      if (tallest === null || p.z_top > tallest) tallest = p.z_top;
+    }
+  }
+  const board = Math.max(0, tallest ?? 0);
+  return materialThickness !== null && Number.isFinite(materialThickness)
+    ? Math.max(materialThickness, board)
+    : board;
+}
+
 export interface FacingFixupLayer {
   layer: string;
   part?: string;
@@ -3021,7 +3095,28 @@ export function fixFacingLayers(
           L.est = { ...L.est, depth_mm: pyRound(excess, 3) };
           corrected.push(facingName);
         }
+      } else if (excess >= -0.01) {
+        // B7 (M3): the part top IS the stock top — a zero-depth
+        // facing. KEEP the layer at depth 0 (do not drop it):
+        // the generator emits a zero-move entry for it and the
+        // validator cross-checks its z_bottom against the plan
+        // (stockTop − 0 = the part top), so plan, generator, and
+        // validator agree. Dropping it would remove the op the
+        // toolpaths count and the validator's cross-check for
+        // this part — and under the B7 stock rule the tallest
+        // cut part ALWAYS has excess 0, so dropping would strip
+        // the facing from every tallest part on every job.
+        if (L.cut_depth !== 0) {
+          L.cut_depth = 0;
+          L.depth_total = 0;
+          L.est = { ...L.est, depth_mm: 0 };
+          corrected.push(facingName);
+        }
       } else {
+        // The part sits above the merged stock (impossible under
+        // the B7 stock rule — the stock is the tallest layered
+        // part) — a data error; drop the facing rather than emit
+        // a negative one.
         layers.splice(idx, 1);
         dropped.push(facingName);
       }

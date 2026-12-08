@@ -74,7 +74,6 @@ import {
   checkFitsUsable,
   checkMarginWeb,
   clampMarginMm,
-  ceilTo,
   DEFAULT_PIN_DIAMETER_MM,
   DEFAULT_PIN_KEEP_OUT_MM,
   packShelf,
@@ -92,6 +91,7 @@ import {
 } from "./layout.ts";
 import {
   choosePlan,
+  facingStockTopMm,
   fixFacingLayers,
   planProfileTools,
   planTools,
@@ -745,22 +745,16 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
   // for the per-part facing (or none) and the re-check would
   // fail on the re-plan's bigger tools (223514: packed gap
   // 24.05 mm against plan A's 12.7+12.7+5 = 30.40 mm). The
-  // merged stock thickness is the material's, else the merged
-  // suggested thickness — ceilTo(max raw height, 1), the same
-  // rule layout() uses for the suggested material below, so
-  // this fix-up and the one in plan() agree (the second is a
-  // no-op). Python fixes the facing up before planning at
-  // all, so its pre-plan sees final layers.
-  const maxRawH = Math.max(
-    0,
-    ...job.parts.map((p) =>
-      p.raw_bbox_mm !== undefined ? p.raw_bbox_mm.z_max - p.raw_bbox_mm.z_min : p.height_mm,
-    ),
-  );
+  // stock is the B7 stockTop (M3) — the explicit material's
+  // thickness, else the tallest part with >= 1 layer — never
+  // the suggested thickness (B1), so this fix-up and the one
+  // in plan() agree (the second is a no-op). Python fixes the
+  // facing up before planning at all, so its pre-plan sees
+  // final layers.
   fixFacingLayers(
     job.layers,
     job.parts,
-    material !== null ? material.thickness : ceilTo(maxRawH, 1),
+    facingStockTopMm(material !== null ? material.thickness : null, job.layers, job.parts),
   );
 
   // ---- profile tools first (BRA-16 spacing, BRA-20
@@ -1239,14 +1233,16 @@ export function plan(ctx: StageContext, job: Job, opts: PipelineOptions = {}): J
   // ---- facing fix-up (B16, multi_part.py:609-618): the per-part
   // classifier sized each part's facing layer against its own
   // suggested thickness, but the merged stock is one board —
-  // the given material's thickness, else the merged suggested
-  // thickness (layout()), else the tallest part's z_top.
-  const mergedStockMm =
-    job.material !== null
-      ? job.material.thickness
-      : job.suggested_material !== null
-        ? job.suggested_material.thickness
-        : Math.max(0, ...job.parts.map((p) => p.z_top));
+  // the B7 stockTop (M3): the given material's thickness, else
+  // the tallest part with >= 1 layer. Never the suggested
+  // thickness (B1) — the generator faces from the B7 stockTop,
+  // so the plan must price from it or the validator refuses
+  // the job (facing z_bottom = stockTop − est.depth_mm).
+  const mergedStockMm = facingStockTopMm(
+    job.material !== null ? job.material.thickness : null,
+    job.layers,
+    job.parts,
+  );
   fixFacingLayers(job.layers, job.parts, mergedStockMm);
 
   const toolPlan =

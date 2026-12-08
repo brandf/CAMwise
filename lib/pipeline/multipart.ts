@@ -116,6 +116,7 @@ import {
 } from "./layout.ts";
 import {
   choosePlan,
+  facingStockTopMm,
   fixFacingLayers,
   formatToolPlanReport,
   manifestTxt,
@@ -826,16 +827,19 @@ export async function runMultiPart(
   // ---- facing fix-up (B16, multi_part.py:609-618): the
   // per-part classifier sized each part's facing layer against
   // its own suggested thickness, but the merged stock is one
-  // board — the given material's thickness, else the merged
-  // suggested thickness, else the tallest part's z_top. The
-  // DXF follows the layers (syncFacingDxf copies a new facing
-  // layer's outline from its PROFILE_THRU entities).
-  const mergedStockMm =
-    material !== null
-      ? material.thickness
-      : suggestedMaterial !== null
-        ? suggestedMaterial.thickness
-        : Math.max(0, ...partsOut.map((p) => p.z_top));
+  // board — the B7 stockTop (M3): the given material's
+  // thickness, else the tallest part with >= 1 layer. Never
+  // the suggested thickness (B1) — the generator faces from
+  // the B7 stockTop, so the plan must price from it or the
+  // validator refuses the job (facing z_bottom =
+  // stockTop − est.depth_mm). The DXF follows the layers
+  // (syncFacingDxf copies a new facing layer's outline from
+  // its PROFILE_THRU entities).
+  const mergedStockMm = facingStockTopMm(
+    material !== null ? material.thickness : null,
+    combinedLayers,
+    partsOut,
+  );
   const facingFix = fixFacingLayers(combinedLayers, partsOut, mergedStockMm);
   if (facingFix.corrected.length || facingFix.added.length || facingFix.dropped.length) {
     syncFacingDxf(

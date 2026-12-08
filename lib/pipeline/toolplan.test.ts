@@ -10,6 +10,7 @@ import { describe, test, expect } from "bun:test";
 import {
   entryPos,
   estPocket,
+  facingStockTopMm,
   firstApproachCount,
   fixFacingLayers,
   formatToolPlanReport,
@@ -22,6 +23,7 @@ import {
   planTools,
   pricedTravelSeconds,
   ringFeedFactor,
+  tallestLayeredPartZTop,
   toolplanSettings,
   traversedRingGaps,
   type AssignedEntry,
@@ -263,12 +265,36 @@ describe("fixFacingLayers (merged-stock fix-up)", () => {
     expect(f.est.loop_count).toBe(1);
   });
 
-  test("drops a facing layer with no excess in the merged stock", () => {
+  test("keeps a facing layer at depth 0 when the part top is the stock top (B7 M3)", () => {
+    // The B7 stockTop IS the tallest cut part's top, so that
+    // part's facing excess is 0 by construction — the layer is
+    // kept at depth 0 (the generator emits a zero-move entry
+    // and the validator cross-checks z_bottom = stockTop − 0),
+    // not dropped.
     const layers = [
       layer("P01_P01__FACING", "facing", "P01_P01", 0.5, { ...facingEst }, { floor_z: 9.5 }),
       layer("P01_P01__PROFILE_THRU", "profile", "P01_P01", 9.5, { perimeter_mm: 144.513, depth_mm: 9.5 }),
     ];
     const out = fixFacingLayers(layers, [{ name: "P01_P01", z_top: 9.5 }], 9.5);
+    expect(out.corrected).toEqual(["P01_P01__FACING"]);
+    expect(out.dropped).toEqual([]);
+    expect(layers.map((L) => L.layer)).toEqual(["P01_P01__FACING", "P01_P01__PROFILE_THRU"]);
+    const f = layers.find((L) => L.layer === "P01_P01__FACING")!;
+    expect(f.cut_depth).toBe(0);
+    expect(f.depth_total).toBe(0);
+    expect(f.est.depth_mm).toBe(0);
+    expect(f.floor_z).toBe(9.5);
+  });
+
+  test("drops a facing layer when the part sits above the merged stock", () => {
+    // Negative excess is impossible under the B7 stock rule
+    // (the stock is the tallest layered part) — a data error;
+    // the facing is dropped rather than emitted negative.
+    const layers = [
+      layer("P01_P01__FACING", "facing", "P01_P01", 0.5, { ...facingEst }, { floor_z: 9.5 }),
+      layer("P01_P01__PROFILE_THRU", "profile", "P01_P01", 9.5, { perimeter_mm: 144.513, depth_mm: 9.5 }),
+    ];
+    const out = fixFacingLayers(layers, [{ name: "P01_P01", z_top: 9.5 }], 9.0);
     expect(out.dropped).toEqual(["P01_P01__FACING"]);
     expect(layers.map((L) => L.layer)).toEqual(["P01_P01__PROFILE_THRU"]);
   });
@@ -278,6 +304,59 @@ describe("fixFacingLayers (merged-stock fix-up)", () => {
     const out = fixFacingLayers(layers, [{ name: "P01_P01", z_top: 8.0 }], 10);
     expect(out).toEqual({ corrected: [], added: [], dropped: [] });
     expect(layers).toEqual([]);
+  });
+});
+
+describe("facingStockTopMm (B7 M3 — the plan prices facing from the B7 stockTop)", () => {
+  const BARTOP_PARTS = [
+    { name: "P07_P07", z_top: 276.814 },
+    { name: "P17_P17", z_top: 101.6 },
+  ];
+  const BARTOP_LAYERS = [
+    { layer: "P17_P17__FACING", part: "P17_P17" },
+    { layer: "P17_P17__PROFILE_THRU", part: "P17_P17" },
+  ];
+
+  test("tallestLayeredPartZTop excludes a part with zero layers", () => {
+    expect(tallestLayeredPartZTop(BARTOP_LAYERS, BARTOP_PARTS)).toBe(101.6);
+  });
+
+  test("tallestLayeredPartZTop names the part from the __ prefix when part is absent", () => {
+    const layers = [{ layer: "P17_P17__PROFILE_THRU" }];
+    expect(tallestLayeredPartZTop(layers, BARTOP_PARTS)).toBe(101.6);
+  });
+
+  test("tallestLayeredPartZTop is null when no part has a layer", () => {
+    expect(tallestLayeredPartZTop([], BARTOP_PARTS)).toBeNull();
+  });
+
+  test("facingStockTopMm is the tallest cut part, never the suggestion (container)", () => {
+    // The v25 API container job: suggested 10, tallest cut part
+    // 9.5 — the plan must price facing from 9.5 (depths 0 / 1.5),
+    // or the validator refuses the job.
+    const layers = [
+      { layer: "P01_P01__FACING", part: "P01_P01" },
+      { layer: "P01_P01__PROFILE_THRU", part: "P01_P01" },
+      { layer: "P02_P02__FACING", part: "P02_P02" },
+      { layer: "P02_P02__PROFILE_THRU", part: "P02_P02" },
+    ];
+    const parts = [
+      { name: "P01_P01", z_top: 9.5 },
+      { name: "P02_P02", z_top: 8.0 },
+    ];
+    expect(facingStockTopMm(null, layers, parts)).toBe(9.5);
+  });
+
+  test("facingStockTopMm takes the explicit material when it is thicker", () => {
+    expect(facingStockTopMm(150, BARTOP_LAYERS, BARTOP_PARTS)).toBe(150);
+  });
+
+  test("facingStockTopMm does not shrink below the tallest cut part", () => {
+    expect(facingStockTopMm(25.4, BARTOP_LAYERS, BARTOP_PARTS)).toBe(101.6);
+  });
+
+  test("facingStockTopMm falls back to the tallest part when no part has a layer", () => {
+    expect(facingStockTopMm(null, [], BARTOP_PARTS)).toBe(276.814);
   });
 });
 
