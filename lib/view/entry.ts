@@ -34,20 +34,25 @@
 // (lib/execution/sim_playback.ts, driven by lib/view/progplay.ts)
 // — the stock appears once slice 0 lands and Play drives the
 // session from slice 0 while later slices compute, the playhead
-// held at the computed frontier. The GPU path keeps its full-build
-// seek flow (GPU progressive playback is a separate slice).
+// held at the computed frontier. The GPU sim is progressive the
+// same way (lib/execution/sim_playback_gpu.ts, driven by the
+// same progplay.ts driver with an async stepCompute).
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import {
   flattenToolpaths, sampleMove, positionAt, createPlayback,
   layerPlanes, formatCutTime, clampBoxes, chosenPlanTotal, stockTopMm,
   checkClamps, formatClampCheck,
-  prepareSim, prepareSimGrid, dexelToMesh,
-  buildSeekDataAsync, seekTo, createSeekState,
+  prepareSim, dexelToMesh,
+  seekTo, createSeekState,
   finishSeekBuilder, partialSeekData,
-  isWebGpuAvailable, simulateGpu, gridToHeights,
+  partialSeekDataGpu, finishGpuPlayback, disposeGpuPlayback,
+  isWebGpuAvailable, requestGpuDevice, gridToHeights,
 } from "../execution/index.ts";
-import { createProgplayDriver, type ProgplayDriver } from "./progplay.ts";
+import {
+  createProgplayDriver, createGpuProgplayDriver,
+  type ProgplayDriver, type GpuProgplayDriver,
+} from "./progplay.ts";
 import type { ClampCheckSummary } from "../execution/index.ts";
 import type { FlatToolpaths, LayerPlane, ClampBox, PlanTotal } from "../execution/index.ts";
 import type { DexelGrid, GeomBounds, PreparedSim } from "../execution/index.ts";
@@ -422,14 +427,18 @@ export function mount(container: HTMLElement, opts: MountOpts): ViewApi {
   let seekReady = false;
   let backend: "cpu" | "gpu" | null = null;
   let lastSeekMs = 0;
-  // Progressive playback (V4.22 follow-up): the driver wrapping the
-  // ProgressivePlayback session (CPU sim only). While it exists, the
-  // Play button drives the driver (not the bare tool playback), the
-  // scrubber seeks through it (held at the frontier), and the stock
-  // follows the playhead up to the computed frontier. Null on the GPU
-  // path (GPU progressive playback is a separate slice) and before
-  // any sim runs.
-  let progDriver: ProgplayDriver | null = null;
+  // Progressive playback (V4.22 follow-up): the driver wrapping
+  // the ProgressivePlayback session (CPU) or the
+  // GpuProgressivePlayback session (GPU). While it exists, the
+  // Play button drives the driver (not the bare tool playback),
+  // the scrubber seeks through it (held at the frontier), and
+  // the stock follows the playhead up to the computed frontier.
+  // Null before any sim runs.
+  let progDriver: ProgplayDriver | GpuProgplayDriver | null = null;
+  // Which backend the live driver computes on (null with no
+  // driver) — sceneInfo's prog block carries it so the probe
+  // can tell the GPU run from the CPU fallback.
+  let progBackend: "cpu" | "gpu" | null = null;
   // Slices still computing for the progressive session.
   let progRunning = false;
   // Throttled stock-mesh rebuilds (scrubbing seeks the grid
@@ -523,8 +532,11 @@ export function mount(container: HTMLElement, opts: MountOpts): ViewApi {
         seekMs: Math.round(lastSeekMs),
         // Progressive playback (V4.22 follow-up): the frontier the
         // playhead cannot pass, while the sim is still computing
-        // (null on the GPU path and before any sim).
+        // (null before any sim). `backend` names the driver
+        // behind it — cpu or gpu — so the probe can tell the
+        // GPU run from the CPU fallback.
         prog: progSt ? {
+          backend: progBackend,
           playing: progSt.playing,
           playheadMove: progSt.playheadMove,
           frontierMove: progSt.frontierMove,
@@ -1192,6 +1204,7 @@ export function mount(container: HTMLElement, opts: MountOpts): ViewApi {
   async function runCpuSim(prep: PreparedSim, t0: number, gpuFailure: string | null): Promise<void> {
     const driver = createProgplayDriver(prep, playback);
     progDriver = driver;
+    progBackend = "cpu";
     progRunning = true;
     // The view's seek machinery points at the session from the
     // start: the grid is the session grid (initial stock at move 0),
@@ -1263,82 +1276,101 @@ export function mount(container: HTMLElement, opts: MountOpts): ViewApi {
     render();
   }
 
-  /** GPU backend: the headline sim runs on the GPU (the v2 sweep
-   * kernel — one workgroup per tile, no atomics), then a
-   * background CPU build of the seek data makes scrubbing seek
-   * the stock. The GPU sim now returns its own v2 delta log
-   * (Slice 6), but the view's scrubbing still uses the CPU log
-   * until Slice 9 unifies them (the GPU log + the GPU
-   * re-simulator + the ray-caster). Throws on any WebGPU failure
-   * (navigator.gpu present but no adapter, device request
-   * failed, dispatch error); the caller falls back to the CPU
-   * backend. */
-  async function runGpuSim(prep: PreparedSim): Promise<void> {
-    simStatus.textContent = "Simulating on the GPU…";
-    const gpu = await simulateGpu(prep);
-    const gpuGrid: DexelGrid = {
-      nx: prep.grid.nx, ny: prep.grid.ny, pitchMm: prep.grid.pitchMm,
-      x0: prep.grid.x0, y0: prep.grid.y0, topMm: prep.grid.topMm,
-      heights: gpu.heights,
-    };
-    const facts = showStockMesh(gpuGrid, prep);
-    backend = "gpu";
-    simInfo = {
-      pitchMm: prep.pitch.pitch_mm,
-      coarse: prep.pitch.coarse,
-      simMs: Math.round(gpu.ms),
-      ratioVsPlan: gpu.ratioVsPlan,
-      vertices: facts.vertices,
-      triangles: facts.triangles,
-      stride: facts.stride,
-      backend: "gpu",
-      slices: 0, entries: 0, bytes: 0,
-    };
-    simStatus.textContent =
-      `GPU simmed stock: pitch ${prep.pitch.pitch_mm} mm${prep.pitch.coarse ? " (coarse)" : ""} · ` +
-      `${facts.vertices} verts · simmed in ${(gpu.ms / 1000).toFixed(1)} s (cut would take ${formatCutTime(prep.flat.totalSeconds)}) · ` +
-      `building seek data for scrubbing…`;
-    render();
-    // Background CPU build for seeking (a second prep: its grid
-    // becomes the seek grid once built).
-    const seekPrepLocal = prepareSim(job, geometryBounds);
-    const { data, stats } = await buildSeekDataAsync(
-      seekPrepLocal,
-      {},
-      (done, total) => {
-        simStatus.textContent =
-          `GPU simmed stock: pitch ${prep.pitch.pitch_mm} mm${prep.pitch.coarse ? " (coarse)" : ""} · ` +
-          `${facts.vertices} verts · simmed in ${(gpu.ms / 1000).toFixed(1)} s (cut would take ${formatCutTime(prep.flat.totalSeconds)}) · ` +
-          `building seek data ${done}/${total} moves…`;
-      },
-    );
-    if (destroyed) return;
-    seekData = data;
-    seekPrep = seekPrepLocal;
-    // The seek grid: an empty interval grid at the log's final
-    // tier table, sought to the end — the background build simmed
-    // the pre-pass grid, not seekPrepLocal.grid (the untouched
-    // DexelGrid), so the view owns its seek grid here too.
-    seekGrid = prepareSimGrid(seekPrepLocal);
-    seekGrid.tiers.set(data.tierTable);
-    seekState = createSeekState();
-    seekTo(data, seekPrepLocal, seekGrid, seekState, seekPrepLocal.flat.moves.length);
-    seekReady = true;
-    if (simInfo) {
-      simInfo.slices = stats.slices;
-      simInfo.entries = stats.entries;
-      simInfo.bytes = stats.bytes;
+  /** GPU backend, progressive (V4.22 follow-up): the mirror of
+   * runCpuSim over the GpuProgressivePlayback session — the
+   * session computes one GPU slice per macrotask, so the page
+   * stays responsive AND the viewer plays from slice 0 while
+   * later slices compute (the stock mesh appears once slice 0
+   * lands, the playhead cannot pass the frontier — the driver
+   * holds it — and a slice completing extends the frontier
+   * live). The driver's step is async (GPU dispatches +
+   * readbacks), so the loop awaits it. At completion the full
+   * seek data + run stats come out of the finished session
+   * (finishGpuPlayback), and Simulate shows the final stock
+   * when the user never moved the playhead (the standing
+   * behaviour); a playing or scrubbed playhead stays where it
+   * is. The session handle is disposed once the finished log
+   * is read out (or the run is abandoned) — the view's seek
+   * grid is a CPU SimGrid, so nothing after this needs the
+   * engine; the device itself is left as simulateGpu left it
+   * (the caller never destroys it). Throws on any WebGPU
+   * failure (no adapter, device request failed, dispatch
+   * error); the caller falls back to the CPU backend. */
+  async function runGpuSim(prep: PreparedSim, t0: number): Promise<void> {
+    const device = await requestGpuDevice();
+    const driver = createGpuProgplayDriver(prep, playback, device);
+    progDriver = driver;
+    progBackend = "gpu";
+    progRunning = true;
+    // The view's seek machinery points at the session from the
+    // start: the grid is the session grid (initial stock at move 0),
+    // the state the session state, the data the honest partial view.
+    seekPrep = prep;
+    seekGrid = driver.session.grid;
+    seekState = driver.session.state;
+    seekData = partialSeekDataGpu(driver.session);
+    let meshShown = false;
+    try {
+      for (;;) {
+        const done = await driver.stepCompute();
+        const st = driver.status();
+        if (!done) {
+          simStatus.textContent =
+            `Simulating on the GPU… slice ${st.frontierSlice}/${st.totalSlices} · frontier move ${st.frontierMove}/${st.totalMoves} — press Play to watch it cut`;
+        }
+        if (!meshShown && st.frontierSlice >= 1) {
+          // The stock mesh appears once slice 0 is computed: the
+          // session grid is the stock at the playhead and the mesh
+          // follows it from here (the play loop's throttled seeks).
+          const mirror = refreshSeekMirror();
+          if (mirror) {
+            showStockMesh(mirror, prep);
+            meshShown = true;
+            render();
+          }
+        }
+        if (done) break;
+        if (destroyed) return;
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      if (destroyed) return;
+      progRunning = false;
+      const { data, run } = finishGpuPlayback(driver.session);
+      seekData = data;
+      seekPrep = prep;
+      seekGrid = driver.session.grid;
+      seekState = driver.session.state;
+      backend = "gpu";
+      seekReady = true;
+      const simMs = performance.now() - t0;
+      driver.seekToEndIfUnplayed();
+      const mirror = refreshSeekMirror();
+      const facts = mirror
+        ? showStockMesh(mirror, prep)
+        : { vertices: 0, triangles: 0, stride: 0 };
+      simInfo = {
+        pitchMm: prep.pitch.pitch_mm,
+        coarse: prep.pitch.coarse,
+        simMs: Math.round(simMs),
+        ratioVsPlan: prep.flat.totalSeconds > 0 ? prep.flat.totalSeconds / (simMs / 1000) : 0,
+        vertices: facts.vertices,
+        triangles: facts.triangles,
+        stride: facts.stride,
+        backend: "gpu",
+        slices: run.sliceOutcomes.length,
+        entries: run.totalEntries,
+        bytes: run.deltaLogBytes,
+      };
+      setSimDoneStatus(
+        simMs / 1000,
+        `GPU backend · pitch ${prep.pitch.pitch_mm} mm${prep.pitch.coarse ? " (coarse)" : ""} · ` +
+          `${facts.vertices} verts · simmed in ${(simMs / 1000).toFixed(1)} s (cut would take ${formatCutTime(prep.flat.totalSeconds)}) · ` +
+          `seek ready (${run.sliceOutcomes.length} slices, ${(run.deltaLogBytes / 1048576).toFixed(1)} MB delta log)`,
+      );
+      render();
+    } finally {
+      disposeGpuPlayback(driver.session);
     }
-    // Swap the display to the CPU seek grid (same stock within
-    // the f32-vs-f64 tolerance) so scrubbing seeks it.
-    rebuildStockMesh();
-    setSimDoneStatus(
-      gpu.ms / 1000,
-      `GPU backend · pitch ${prep.pitch.pitch_mm} mm${prep.pitch.coarse ? " (coarse)" : ""} · ` +
-      `${facts.vertices} verts · simmed in ${(gpu.ms / 1000).toFixed(1)} s (cut would take ${formatCutTime(prep.flat.totalSeconds)}) · ` +
-      `seek ready (${stats.slices} slices, ${(stats.bytes / 1048576).toFixed(1)} MB delta log)`,
-    );
-    render();
   }
 
   async function runSim() {
@@ -1367,10 +1399,12 @@ export function mount(container: HTMLElement, opts: MountOpts): ViewApi {
     backend = null;
     simInfo = null;
     // Progressive: a re-run drops the old session (its grid/state
-    // belong to the old sim); runCpuSim builds a fresh one, wrapping
-    // the same tool playback — a play loop already running keeps
-    // going and the new driver clamps it at the new frontier.
+    // belong to the old sim); the sim builder builds a fresh one,
+    // wrapping the same tool playback — a play loop already
+    // running keeps going and the new driver clamps it at the new
+    // frontier.
     progDriver = null;
+    progBackend = null;
     progRunning = false;
     // Round 16 (m4) — a re-run clears the old sim's details, so a
     // failed re-run never shows stale facts.
@@ -1381,7 +1415,7 @@ export function mount(container: HTMLElement, opts: MountOpts): ViewApi {
       const prep = prepareSim(job, geometryBounds);
       if (isWebGpuAvailable()) {
         try {
-          await runGpuSim(prep);
+          await runGpuSim(prep, t0);
         } catch (gpuErr) {
           // navigator.gpu exists but the GPU path failed (e.g.
           // requestAdapter() returned no adapter) — the CPU

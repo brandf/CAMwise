@@ -26,11 +26,13 @@
 //     GPU engine's own boundary grid (readbackGrid + clone of
 //     the manager grid after the slice);
 //   - mid-slice playheads: bit-identical to a fresh CPU sim of
-//     [0, playhead) AND banded 0/0 vs the engine boundary — a
-//     grid reached by a CPU resim holds CPU values in the
-//     resimmed range (see sim_playback_gpu.test.ts §2: bit-identity
-//     against the engine holds only for grids reached by
-//     whole-slice application).
+//     [0, playhead) (a grid reached by a CPU resim holds CPU
+//     values in the resimmed range) and banded 0/0 vs that fresh
+//     CPU sim — never banded vs the engine boundary, which sits
+//     at the frontier, past a mid-slice playhead (see
+//     sim_playback_gpu.test.ts §2: bit-identity against the
+//     engine holds only for grids reached by whole-slice
+//     application).
 // (two clocks, one playhead: tick(dt) advances the tool marker
 // cheaply and clamps the index at the frontier; the stock grid
 // follows through syncStock(), throttled in the view. Scrub /
@@ -69,7 +71,21 @@ function freshCpuGridTo(d: GpuDriver, n: number): SimGrid {
   return grid;
 }
 
-/** Banded 0/0 vs the engine boundary grid — the mid-slice bar. */
+/** Banded 0/0 vs a fresh CPU sim of [0, n) — the mid-slice bar. */
+function expectBandedVsFreshCpu(d: GpuDriver, n: number): void {
+  const fresh = freshCpuGridTo(d, n);
+  const banded = compareGridsBanded(
+    gridToHeights(d.session.grid), gridToHeights(fresh), d.session.grid.nx, d.session.grid.ny, 0.1,
+  );
+  expect(banded.mismatched).toBe(0);
+  expect(banded.clusters).toBe(0);
+  expect(banded.maxCluster).toBe(0);
+}
+
+/** Banded 0/0 vs the engine boundary grid — only comparable when
+ * the session grid sits AT the frontier (both grids are the same
+ * move then). At a mid-slice playhead the boundary sits past the
+ * playhead, so this bar does not apply there. */
 async function expectBandedVsBoundary(d: GpuDriver): Promise<void> {
   const boundary = await boundaryGrid(d);
   const banded = compareGridsBanded(
@@ -171,10 +187,11 @@ describe("GPU progressive playback driver on the real container job", () => {
       expect(d.status().frontierMove).toBeGreaterThan(107);
       expect(d.status().playheadMove).toBe(at);
       d.syncStock();
-      // Mid-slice playhead: CPU-valued grid — exact vs a fresh
-      // CPU sim, banded 0/0 vs the engine boundary.
+      // Mid-slice playhead: the grid is a CPU resim of [0, at) —
+      // exact vs a fresh CPU sim. (Banded vs the engine boundary
+      // is the wrong bar here: the boundary sits at the frontier,
+      // past this playhead.)
       expect(gridsEqual(d.session.grid, freshCpuGridTo(d, at))).toBe(true);
-      await expectBandedVsBoundary(d);
     } finally {
       disposeGpuPlayback(d.session);
       dawn.dispose();
@@ -219,13 +236,22 @@ describe("GPU progressive playback driver on the real container job", () => {
       const frontier = d.status().frontierMove;
       d.play();
       d.tick(1000);
+      // Back to move 50 (inside slice 0): the revert + CPU
+      // resim path is a pure CPU sim from empty stock, so the
+      // grid is bit-identical to a fresh CPU sim.
       const back = d.seek(50);
       expect(back.held).toBe(false);
       expect(back.targetMove).toBe(50);
-      // Mid-slice: CPU-valued grid — exact vs a fresh CPU sim,
-      // banded 0/0 vs the engine boundary.
       expect(gridsEqual(d.session.grid, freshCpuGridTo(d, 50))).toBe(true);
-      await expectBandedVsBoundary(d);
+      // Forward to the middle of slice 1: GPU entries for slice
+      // 0 + a CPU resim of slice 1's prefix — banded 0/0 vs a
+      // fresh CPU sim (the f32/f64 ULP noise lives in the
+      // GPU-applied region).
+      const mid1 = 107 + ((frontier - 107) >> 1);
+      const fwdMid = d.seek(mid1);
+      expect(fwdMid.held).toBe(false);
+      expect(fwdMid.targetMove).toBe(mid1);
+      expectBandedVsFreshCpu(d, mid1);
       const fwd = d.seek(frontier);
       expect(fwd.held).toBe(false);
       expect(fwd.targetMove).toBe(frontier);

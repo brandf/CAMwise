@@ -235,10 +235,75 @@
             check('Simulate button present', !!btn, '');
             if (!btn) { finish(); return; }
             btn.click();
+            // V4.22 follow-up — GPU progressive playback: the
+            // first run is the GPU path (WebGPU enabled), so its
+            // sim computes slice by slice under a
+            // GpuProgressivePlayback session. Play is pressed
+            // as soon as the GPU driver appears and the
+            // observations below are recorded while the sim is
+            // still running — the same six observations the
+            // CPU fallback block records for its re-run. The
+            // checks are emitted only when a GPU prog session
+            // was actually observed AND the run completed on
+            // the GPU backend: a GPU failure falls back to the
+            // CPU driver mid-run, and a no-WebGPU environment
+            // never starts a GPU run — neither is a GPU
+            // failure to report.
+            var gpuPlayClicked = false;
+            var gpuProgSeen = false;
+            var gpuProgFrontiers = {};
+            var gpuProgSawPlaying = false;
+            var gpuProgSawParked = false;
+            var gpuProgSawStockCut = false;
+            var gpuProgMinStockHeight = null;
+            var gpuProgTimelineFrontier = false;
+            var gpuProgHoldTried = false;
+            var gpuProgHoldOk = false;
             var simWaited = 0;
             var simTimer = setInterval(function () {
               simWaited += 250;
               var info = api.sceneInfo();
+              var gpuProg = info.prog;
+              if (gpuProg && gpuProg.backend === 'gpu' && !gpuProg.complete) {
+                gpuProgSeen = true;
+                if (!gpuPlayClicked) {
+                  // 32x so the playhead reaches the frontier
+                  // and parks there instead of crawling at 1x.
+                  var gpuSpeedSel = mount.querySelector('[data-role="view3d-speed"]');
+                  if (gpuSpeedSel) {
+                    gpuSpeedSel.value = '32';
+                    gpuSpeedSel.dispatchEvent(new Event('change', { bubbles: true }));
+                  }
+                  var gpuPlayBtn = mount.querySelector('[data-role="view3d-play"]');
+                  if (gpuPlayBtn) gpuPlayBtn.click();
+                  gpuPlayClicked = true;
+                }
+                gpuProgFrontiers[gpuProg.frontierMove] = true;
+                if (gpuProg.playing && gpuProg.playheadMove > 0) gpuProgSawPlaying = true;
+                if (gpuProg.waitingAtFrontier) gpuProgSawParked = true;
+                if (info.stockMove > 0 && info.stockMove <= gpuProg.frontierMove) {
+                  gpuProgSawStockCut = true;
+                  if (info.stockMinHeight !== null &&
+                      (gpuProgMinStockHeight === null || info.stockMinHeight < gpuProgMinStockHeight)) {
+                    gpuProgMinStockHeight = info.stockMinHeight;
+                  }
+                }
+                var gpuTl = mount.querySelector('[data-role="view3d-timeline"]');
+                if (gpuTl && gpuTl.textContent.indexOf('frontier ') !== -1) gpuProgTimelineFrontier = true;
+                if (!gpuProgHoldTried && gpuProg.frontierMove > 0 && gpuProg.frontierMove < 217) {
+                  gpuProgHoldTried = true;
+                  var gpuScrub = mount.querySelector('[data-role="view3d-scrub"]');
+                  var gpuFrontierAtTry = gpuProg.frontierMove;
+                  gpuScrub.value = '217';
+                  gpuScrub.dispatchEvent(new Event('input', { bubbles: true }));
+                  // Held: the scrubber snaps back to the
+                  // frontier and the playhead sits there —
+                  // never past it, never silently wrong.
+                  var gpuHeldProg = api.sceneInfo().prog;
+                  gpuProgHoldOk = gpuScrub.value === String(gpuFrontierAtTry) &&
+                    !!gpuHeldProg && gpuHeldProg.playheadMove === gpuFrontierAtTry;
+                }
+              }
               if ((info.sim && info.seekReady) || simWaited >= 120000) {
                 clearInterval(simTimer);
                 check('sim completes and shows the stock mesh',
@@ -297,6 +362,33 @@
                   check('seek is ready and the sim records its chunks',
                     i217.seekReady === true && !!i217.sim && i217.sim.chunks > 0,
                     JSON.stringify(i217.sim));
+                  // V4.22 follow-up — GPU progressive playback:
+                  // the six observations recorded while the GPU
+                  // sim was still computing (above). Emitted only
+                  // when a GPU prog session was observed and the
+                  // run completed on the GPU backend — otherwise
+                  // this environment never ran the GPU path and
+                  // there is nothing to assert.
+                  if (gpuProgSeen && i217.backend === 'gpu') {
+                    check('progressive (GPU): play started before the sim completed (playhead advanced while incomplete)',
+                      gpuPlayClicked && gpuProgSawPlaying,
+                      JSON.stringify({ playClicked: gpuPlayClicked, sawPlaying: gpuProgSawPlaying }));
+                    check('progressive (GPU): the frontier advanced live as slices completed',
+                      Object.keys(gpuProgFrontiers).length >= 2,
+                      JSON.stringify({ frontiersSeen: Object.keys(gpuProgFrontiers) }));
+                    check('progressive (GPU): the playhead parked at the frontier waiting for the sim',
+                      gpuProgSawParked,
+                      'never saw waitingAtFrontier');
+                    check('progressive (GPU): the stock showed cut material before completion',
+                      gpuProgSawStockCut && gpuProgMinStockHeight !== null && gpuProgMinStockHeight < 10,
+                      JSON.stringify({ sawStockCut: gpuProgSawStockCut, minHeight: gpuProgMinStockHeight }));
+                    check('progressive (GPU): the timeline named the frontier live',
+                      gpuProgTimelineFrontier,
+                      'timeline never showed a frontier');
+                    check('progressive (GPU): a seek ahead of the frontier was held there',
+                      gpuProgHoldTried && gpuProgHoldOk,
+                      JSON.stringify({ holdTried: gpuProgHoldTried, holdOk: gpuProgHoldOk }));
+                  }
                 })();
                 // V3.5 GPU fallback: navigator.gpu present but no
                 // adapter (requestAdapter() -> null) must fall back
