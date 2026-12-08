@@ -557,7 +557,13 @@ describe("VALIDATION.md §4 regressions", () => {
       // Tool order is first-use order: the facing runs EM6.35 first.
       expect(plans[0]!.tools.map((t: any) => t.id)).toEqual(["EM6.35", "EM3.17"]);
       expect(plans[0]!.tool_changes).toBe(2);
-      expect(plans[0]!.total_seconds).toBe(1763.8);
+      // corpus-b2 (V4.25) re-pin: 1763.8 -> 1764.4 (+0.6, travel only).
+      // The fused silhouette's profile start vertices differ from the
+      // largest-single-face wire's (P04/P06/P07 PROFILE_THRU start_mm
+      // moved); per-layer cut seconds are identical, travel_mm +30.0
+      // on every plan. Measured fresh on the branch with this test's
+      // own invocation (throwaway home, --auto); base re-runs 1763.8.
+      expect(plans[0]!.total_seconds).toBe(1764.4);
       expect(j.suggested_material).toEqual({ thickness: 15, x: 600, y: 110 });
       const layout = Object.fromEntries((j.layout as any[]).map((p) => [p.name, p]));
       expect(layout["P02_P02"].x_mm - layout["P01_P01"].x_mm - 60).toBeCloseTo(17.7, 2);
