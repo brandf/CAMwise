@@ -148,7 +148,16 @@ export const SNAPSHOT_SLICE_INTERVAL = 50;
 /** Snapshot file name inside the job dir's `sim/` directory. */
 export const SNAPSHOT_FILE_PREFIX = "snap-";
 export const SNAPSHOT_MAGIC = "MLDXFSN1";
-export const SNAPSHOT_FORMAT_VERSION = 1;
+/** Current snapshot format (v2, v424snapparse): chunk headers are
+ * 8 bytes (u32 chunkIndex + u8 tier + 3 zero pad bytes) so every
+ * plane starts 4-aligned and the parser can view the planes
+ * directly out of the file buffer instead of copying them. v1
+ * files (5-byte chunk headers, planes mostly misaligned) are
+ * still READ by parseGridSnapshot via the copy path — the writer
+ * only ever writes v2. */
+export const SNAPSHOT_FORMAT_VERSION = 2;
+/** Bytes per chunk header in the v2 format (v1 used 5). */
+export const SNAPSHOT_CHUNK_HEADER_BYTES = 8;
 
 export type GridSnapshot = {
   /** Slice index the snapshot sits after (the grid holds slices
@@ -180,7 +189,7 @@ export function snapshotFileName(slice: number): string {
  * allocated chunks' planes) — the accounting for the index and
  * for the §6.5 size claim. */
 export function snapshotBytes(grid: SimGrid): number {
-  return 64 + allocatedChunkCount(grid) * 5 + allocatedPlanesBytes(grid);
+  return 64 + allocatedChunkCount(grid) * SNAPSHOT_CHUNK_HEADER_BYTES + allocatedPlanesBytes(grid);
 }
 
 export type SeekData = {
@@ -639,9 +648,18 @@ export function checkpointIndex(data: SeekData): CheckpointIndex {
 //   44  4  f32 y0
 //   48  8  u64 tierDigest
 //   56  4  u32 chunkCount
-//   60  per allocated chunk: u32 chunkIndex, u8 tier, then the
-//       chunk's planes as raw f32 (tier 0: 1 plane; tier N ≥ 1:
-//       2 × tierDepth(N) planes, 65,536 columns each).
+//   60  per allocated chunk: u32 chunkIndex, u8 tier, 3 zero pad
+//       bytes, then the chunk's planes as raw f32 (tier 0: 1 plane;
+//       tier N ≥ 1: 2 × tierDepth(N) planes, 65,536 columns each).
+//       The 8-byte chunk header (v2, v424snapparse) keeps every
+//       plane 4-aligned, so parseGridSnapshot views the planes
+//       directly out of the file buffer. v1 files used a 5-byte
+//       chunk header (u32 + u8, no padding) — most planes were
+//       misaligned, so the parser had to copy each plane (§7
+//       ruling, re-checked first-hand in v424snapparse: 69 of 92
+//       planes in snap-49.bin are misaligned and a Float32Array
+//       view at each throws). v1 files are still READ via the
+//       copy path; only v2 is written.
 // A snapshot is derived data: the loader validates it against
 // the log (dims, pitch, digest, slice, move) and returns null
 // on ANY failure — a missing, corrupt, or stale snapshot falls
@@ -679,7 +697,10 @@ export function serializeGridSnapshot(snap: GridSnapshot, tierDigest: string): U
   for (const c of chunks) {
     dv.setUint32(off, c.idx, true);
     out[off + 4] = c.tier;
-    off += 5;
+    out[off + 5] = 0;
+    out[off + 6] = 0;
+    out[off + 7] = 0;
+    off += SNAPSHOT_CHUNK_HEADER_BYTES;
     for (const p of c.planes) {
       out.set(new Uint8Array(p.buffer, p.byteOffset, p.byteLength), off);
       off += p.byteLength;
@@ -695,20 +716,60 @@ export function serializeGridSnapshot(snap: GridSnapshot, tierDigest: string): U
  * format, a truncated file, an out-of-range tier, a duplicate or
  * out-of-range chunk, or trailing bytes — a corrupt snapshot is
  * refused, never applied (loadGridSnapshotFile turns the throw
- * into null, so the seek falls back to apply-from-0). */
-export function parseGridSnapshot(bytes: Uint8Array): { snapshot: GridSnapshot; tierDigest: string } {
-  if (bytes.length < SNAPSHOT_HEADER_BYTES) {
-    throw new Error(`snapshot is ${bytes.length} bytes, shorter than the ${SNAPSHOT_HEADER_BYTES}-byte header`);
+ * into null, so the seek falls back to apply-from-0).
+ *
+ * v2 files (the writer's format since v424snapparse) are parsed
+ * ZERO-COPY: the planes are Float32Array views directly into the
+ * file buffer — the 8-byte chunk headers keep every plane
+ * 4-aligned. The views alias the file buffer, so the caller must
+ * keep the buffer alive as long as the snapshot lives (a view
+ * holds its ArrayBuffer alive automatically) and must never write
+ * through the planes (restores only read them). v1 files keep the
+ * copy path: their 5-byte headers leave most planes misaligned,
+ * so each plane is copied via bytes.slice (§7 ruling).
+ *
+ * The input is normalized once up front, and the normalization is
+ * format-aware — a blind copy would cost ~500 ms on the Kookabus
+ * load-all (probe_parse4: parse-from-Buffer 504 ms, views not
+ * aliasing). For v2, views need only a 4-aligned byteOffset, so
+ * a readFile Buffer (dedicated allocation, byteOffset 0) is used
+ * as-is with no copy. For v1, the copy path needs plain-
+ * Uint8Array slice semantics (Buffer.slice returns a view, so
+ * .buffer is the shared pool and the Float32Array constructor
+ * throws), so any Buffer or non-covering view is copied once.
+ * readFile returns a dedicated buffer for files this size, so
+ * the common path copies nothing in either format. */
+export function parseGridSnapshot(input: Uint8Array): { snapshot: GridSnapshot; tierDigest: string } {
+  if (input.length < SNAPSHOT_HEADER_BYTES) {
+    throw new Error(`snapshot is ${input.length} bytes, shorter than the ${SNAPSHOT_HEADER_BYTES}-byte header`);
+  }
+  // Peek the format before normalizing: the normalization depends
+  // on it (DataView reads work on any buffer, including a Buffer).
+  const format = new DataView(input.buffer, input.byteOffset, input.byteLength).getUint32(8, true);
+  let bytes: Uint8Array;
+  if (format === SNAPSHOT_FORMAT_VERSION) {
+    bytes = input.byteOffset % 4 === 0 ? input : new Uint8Array(input);
+  } else if (format === 1) {
+    bytes = (input.constructor === Uint8Array && input.byteOffset === 0 && input.buffer.byteLength === input.byteLength)
+      ? input
+      : new Uint8Array(input);
+  } else {
+    // Unknown format — the validation below throws; a copy here is
+    // harmless since we never parse the file.
+    bytes = input;
   }
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const magic = new TextDecoder().decode(bytes.slice(0, 8));
   if (magic !== SNAPSHOT_MAGIC) {
     throw new Error(`snapshot has bad magic ${JSON.stringify(magic)}, expected ${JSON.stringify(SNAPSHOT_MAGIC)}`);
   }
-  const format = dv.getUint32(8, true);
-  if (format !== SNAPSHOT_FORMAT_VERSION) {
-    throw new Error(`snapshot format ${format} is not supported (this build reads ${SNAPSHOT_FORMAT_VERSION})`);
+  if (format !== 1 && format !== SNAPSHOT_FORMAT_VERSION) {
+    throw new Error(`snapshot format ${format} is not supported (this build reads 1 and ${SNAPSHOT_FORMAT_VERSION})`);
   }
+  // v1 chunk headers are 5 bytes (u32 + u8); v2 headers are 8
+  // (u32 + u8 + 3 pad bytes). The header size is the only layout
+  // difference — dims, digest, and plane order are identical.
+  const headerBytes = format === 1 ? 5 : SNAPSHOT_CHUNK_HEADER_BYTES;
   const slice = dv.getUint32(12, true);
   const move = dv.getUint32(16, true);
   const time_s = dv.getFloat32(20, true);
@@ -739,12 +800,12 @@ export function parseGridSnapshot(bytes: Uint8Array): { snapshot: GridSnapshot; 
   const seen = new Set<number>();
   let off = SNAPSHOT_HEADER_BYTES;
   for (let k = 0; k < chunkCount; k++) {
-    if (off + 5 > bytes.length) {
+    if (off + headerBytes > bytes.length) {
       throw new Error(`snapshot is truncated inside chunk ${k}'s header`);
     }
     const idx = dv.getUint32(off, true);
     const tier = bytes[off + 4];
-    off += 5;
+    off += headerBytes;
     if (idx >= totalChunks) {
       throw new Error(`snapshot chunk ${k} has index ${idx} (grid has ${totalChunks} chunks)`);
     }
@@ -761,9 +822,19 @@ export function parseGridSnapshot(bytes: Uint8Array): { snapshot: GridSnapshot; 
       throw new Error(`snapshot is truncated inside chunk ${idx}'s planes`);
     }
     const planes: Float32Array[] = [];
-    for (let p = 0; p < planeCount; p++) {
-      planes.push(new Float32Array(bytes.slice(off, off + CHUNK_COLUMNS * 4).buffer));
-      off += CHUNK_COLUMNS * 4;
+    if (format === SNAPSHOT_FORMAT_VERSION) {
+      // Zero-copy: every v2 plane starts 4-aligned (64-byte header
+      // + 8-byte chunk headers + 262144-byte planes), and the input
+      // was normalized to byteOffset 0, so the view cannot throw.
+      for (let p = 0; p < planeCount; p++) {
+        planes.push(new Float32Array(bytes.buffer, bytes.byteOffset + off, CHUNK_COLUMNS));
+        off += CHUNK_COLUMNS * 4;
+      }
+    } else {
+      for (let p = 0; p < planeCount; p++) {
+        planes.push(new Float32Array(bytes.slice(off, off + CHUNK_COLUMNS * 4).buffer));
+        off += CHUNK_COLUMNS * 4;
+      }
     }
     grid.chunks[idx] = { tier: tier as ChunkTier, depth: tier === 0 ? 1 : tierDepth(tier as ChunkTier), planes };
     grid.tiers[idx] = tier;
@@ -1018,7 +1089,10 @@ export async function loadGridSnapshotFile(
   const { join } = await import("node:path");
   let bytes: Uint8Array;
   try {
-    bytes = new Uint8Array(await readFile(join(jobDir, "sim", snapshotFileName(slice))));
+    // No wrap copy: parseGridSnapshot normalizes the buffer itself
+    // (a readFile Buffer is passed straight through; the parser
+    // copies once only when the buffer is pooled or misaligned).
+    bytes = await readFile(join(jobDir, "sim", snapshotFileName(slice)));
   } catch {
     return null;
   }
@@ -1049,18 +1123,26 @@ export async function loadGridSnapshotFile(
  * data.snapshots, in slice order. Returns the loaded count. The
  * view loads them all and seeks repeatedly; a one-seek caller
  * (the CLI) should use loadNearestSnapshot instead — loading
- * all of Kookabus's snapshots up front costs ~19 s, more than
- * the one seek it saves. */
+ * all of Kookabus's snapshots up front costs ~0.2 s fresh
+ * (v424snapparse M1: min-of-5 174 ms), more than the one seek
+ * it saves, and retains the 294 MB of planes.
+ *
+ * The files are read in parallel (v424snapparse): sequential
+ * reads of the 10 Kookabus files cost ~500-1100 ms, parallel
+ * reads ~200-400 ms on this machine (probe_parse3). Each file's
+ * parse is independent, so the per-file results are collected
+ * and sorted by slice after. Peak memory is unchanged — the
+ * retained planes total the same 294.5 MB either way (v2 views
+ * alias the file buffers instead of copying them). */
 export async function loadGridSnapshots(
   jobDir: string,
   data: SeekData,
   index: CheckpointIndex,
 ): Promise<number> {
-  const snaps: GridSnapshot[] = [];
-  for (const entry of index.snapshots ?? []) {
-    const snap = await loadGridSnapshotFile(jobDir, data, entry.slice);
-    if (snap) snaps.push(snap);
-  }
+  const loaded = await Promise.all(
+    (index.snapshots ?? []).map((entry) => loadGridSnapshotFile(jobDir, data, entry.slice)),
+  );
+  const snaps = loaded.filter((snap): snap is GridSnapshot => snap !== null);
   snaps.sort((a, b) => a.slice - b.slice);
   data.snapshots = snaps;
   return snaps.length;

@@ -18,7 +18,7 @@ import {
   prepareSim, simulateRangeIntervals, prepareSimGrid,
   type PreparedSim,
 } from "./sim.ts";
-import { createSimGrid, gridHeightAt, allocateChunk } from "./sim_grid.ts";
+import { createSimGrid, gridHeightAt, allocateChunk, CHUNK_COLUMNS } from "./sim_grid.ts";
 import type { SimGrid } from "./sim_grid.ts";
 import { SLICE_CUT_SECONDS, runPrepass } from "./sim_prepass.ts";
 import { loadJobGeometry } from "./geometry.ts";
@@ -33,6 +33,7 @@ import {
   writeGridSnapshotFile, loadGridSnapshotFile, loadGridSnapshots, loadNearestSnapshot, snapshotFileName,
   restoreSnapshotGrid, restoreEmptyGrid,
   SNAPSHOT_SLICE_INTERVAL, CHECKPOINT_CUT_SECONDS, DELTA_FORMAT_VERSION, DELTA_MAGIC, DELTA_FILE,
+  SNAPSHOT_MAGIC, SNAPSHOT_HEADER_BYTES, SNAPSHOT_FORMAT_VERSION,
   type SeekData, type CheckpointIndex,
 } from "./sim_seek.ts";
 
@@ -354,6 +355,96 @@ describe("delta log + seek (v2)", () => {
       rmSync(staleDir, { recursive: true, force: true });
     }
   }, 60000);
+
+  test("v1 snapshot files still parse; the writer emits v2", () => {
+    // Back-compat (v424snapparse): v1 files (5-byte chunk headers,
+    // planes mostly misaligned) must still read through the copy
+    // path, and the writer must emit v2 (8-byte headers). The v1
+    // bytes are hand-built — no v1 writer remains to produce them.
+    const prep = prepareSim(longJob());
+    const { data } = buildSeekData(prep, { checkpointCutSeconds: 30, snapshotSliceInterval: 2 });
+    const snap = data.snapshots[0];
+    // The writer emits v2.
+    const v2bytes = serializeGridSnapshot(snap, data.tierDigest);
+    expect(new DataView(v2bytes.buffer).getUint32(8, true)).toBe(SNAPSHOT_FORMAT_VERSION);
+    expect(SNAPSHOT_FORMAT_VERSION).toBe(2);
+    // A minimal v1 file: 1 chunk (tier 0), 1 plane, known values.
+    const pattern = new Float32Array(CHUNK_COLUMNS);
+    for (let i = 0; i < CHUNK_COLUMNS; i++) pattern[i] = (i % 11) * 0.25;
+    const v1bytes = new Uint8Array(SNAPSHOT_HEADER_BYTES + 5 + CHUNK_COLUMNS * 4);
+    const dv = new DataView(v1bytes.buffer);
+    new TextEncoder().encodeInto(SNAPSHOT_MAGIC, v1bytes.subarray(0, 8));
+    dv.setUint32(8, 1, true);
+    dv.setUint32(12, snap.slice, true);
+    dv.setUint32(16, snap.move, true);
+    dv.setFloat32(20, snap.time_s, true);
+    dv.setUint32(24, 256, true);
+    dv.setUint32(28, 256, true);
+    dv.setFloat32(32, 0.05, true);
+    dv.setFloat32(36, 10, true);
+    dv.setFloat32(40, 0, true);
+    dv.setFloat32(44, 0, true);
+    dv.setBigUint64(48, BigInt(`0x${data.tierDigest}`), true);
+    dv.setUint32(56, 1, true);
+    dv.setUint32(64, 0, true);
+    v1bytes[68] = 0;
+    // Copy the plane bytes in (no Float32Array view: offset 69 is
+    // misaligned by construction — that is what the copy path is for).
+    v1bytes.set(new Uint8Array(pattern.buffer, pattern.byteOffset, pattern.byteLength), 69);
+    const { snapshot: parsed, tierDigest } = parseGridSnapshot(v1bytes);
+    expect(tierDigest).toBe(data.tierDigest);
+    expect(parsed.slice).toBe(snap.slice);
+    expect(parsed.move).toBe(snap.move);
+    const chunk = parsed.grid.chunks[0];
+    expect(chunk).not.toBeNull();
+    expect(chunk!.tier).toBe(0);
+    expect(chunk!.planes[0]!.length).toBe(CHUNK_COLUMNS);
+    for (const i of [0, 1, 100, 4095, 65535]) {
+      expect(chunk!.planes[0]![i]).toBe(pattern[i]);
+    }
+    // The v1 file's planes sit at misaligned offsets (69 % 4 = 1)
+    // — the copy path, not views, is what reads them.
+    expect(69 % 4).toBe(1);
+    // Cross-format bit-identity: the same grid encoded as v1 and
+    // as v2 parses to identical grids (no silent value drift
+    // between the copy path and the view path).
+    const grid = snap.grid;
+    const realChunks: { idx: number; tier: number; planes: Float32Array[] }[] = [];
+    for (let idx = 0; idx < grid.chunks.length; idx++) {
+      const c = grid.chunks[idx];
+      if (c) realChunks.push({ idx, tier: c.tier, planes: c.planes });
+    }
+    const planeBytesTotal = realChunks.reduce((n, c) => n + c.planes.length * CHUNK_COLUMNS * 4, 0);
+    const cross = new Uint8Array(SNAPSHOT_HEADER_BYTES + realChunks.length * 5 + planeBytesTotal);
+    const cdv = new DataView(cross.buffer);
+    new TextEncoder().encodeInto(SNAPSHOT_MAGIC, cross.subarray(0, 8));
+    cdv.setUint32(8, 1, true);
+    cdv.setUint32(12, snap.slice, true);
+    cdv.setUint32(16, snap.move, true);
+    cdv.setFloat32(20, snap.time_s, true);
+    cdv.setUint32(24, grid.nx, true);
+    cdv.setUint32(28, grid.ny, true);
+    cdv.setFloat32(32, grid.pitchMm, true);
+    cdv.setFloat32(36, grid.topMm, true);
+    cdv.setFloat32(40, grid.x0, true);
+    cdv.setFloat32(44, grid.y0, true);
+    cdv.setBigUint64(48, BigInt(`0x${data.tierDigest}`), true);
+    cdv.setUint32(56, realChunks.length, true);
+    let coff = SNAPSHOT_HEADER_BYTES;
+    for (const c of realChunks) {
+      cdv.setUint32(coff, c.idx, true);
+      cross[coff + 4] = c.tier;
+      coff += 5;
+      for (const p of c.planes) {
+        cross.set(new Uint8Array(p.buffer, p.byteOffset, p.byteLength), coff);
+        coff += p.byteLength;
+      }
+    }
+    const { snapshot: fromV1 } = parseGridSnapshot(cross);
+    const { snapshot: fromV2 } = parseGridSnapshot(v2bytes);
+    expect(gridsEqual(fromV1.grid, fromV2.grid)).toBe(true);
+    expect(gridsEqual(fromV1.grid, snap.grid)).toBe(true);
+  });
 
   test("loadNearestSnapshot loads only the snapshot at-or-before the target", async () => {
     const prep = prepareSim(longJob());
