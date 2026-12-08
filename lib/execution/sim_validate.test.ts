@@ -766,6 +766,89 @@ describe("buildStockOverlay B24 overcut", () => {
   });
 });
 
+// ---------------------------------------------------------------- B6: footprint at the grid edge
+//
+// Bartop P02 (corpus B6): `sim --verify` fails Check B with a
+// 1-column oopsie (0.154 mm3, max depth 15.39 mm) at sheet
+// (1094.13, 310.537) — a column 0.022 mm inside the PROFILE_THRU
+// outline at the part's extreme right edge, which coincides with
+// the stock/grid right edge (loop x_max = stock x_max). The exact
+// toolpath misses it by 0.022 mm; the sim's arc chord dip
+// (sagitta <= pitch/4 = 0.025 mm) cuts it. The boundary excuse
+// exists for exactly this quantization, but edgeAt is never marked
+// there: markMaskEdges only marks changes between adjacent
+// columns, and the last column has no outside neighbour to differ
+// from. NOT a real undercut — the toolpath is exactly tangent and
+// 0.022 mm is sub-tolerance (0.15 mm).
+
+describe("B6: footprint at the grid edge", () => {
+  /** A square loop (CCW outer) in mm. */
+  function squareLoopB6(layer: string, x0: number, y0: number, x1: number, y1: number): Loop {
+    return {
+      layer,
+      closed: true,
+      segs: [
+        { kind: "line", p1: { x: x0, y: y0 }, p2: { x: x1, y: y0 } },
+        { kind: "line", p1: { x: x1, y: y0 }, p2: { x: x1, y: y1 } },
+        { kind: "line", p1: { x: x1, y: y1 }, p2: { x: x0, y: y1 } },
+        { kind: "line", p1: { x: x0, y: y1 }, p2: { x: x0, y: y0 } },
+      ],
+    };
+  }
+
+  /** One part, 1.0 mm tall, whose profile square [0.2,0.2]–[2.0,1.8]
+   * touches the grid's right edge exactly (x = 2.0 = 20 cols x 0.1 mm)
+   * — the bartop P02 geometry in miniature. */
+  function edgeFootprint(): StockOverlay {
+    const loaded: LoadedJobGeometry = {
+      job: {}, job_id: "synthetic", dxf: "synthetic.dxf",
+      layers: [
+        { layer: "PROFILE", operation: "profile", part: "P01", z_top_mm: 1.0, z_bottom_mm: 0, loops: [squareLoopB6("PROFILE", 0.2, 0.2, 2.0, 1.8)] },
+      ],
+      bounds: { x_min: 0, x_max: 2, y_min: 0, y_max: 2, z_min: 0, z_max: 1 },
+    };
+    const entries: ToolpathEntryIn[] = [
+      { layer: "PROFILE", operation: "profile", tool_id: "EM1" },
+    ];
+    const toolRadiusById = new Map([["EM1", 0.5]]);
+    const heights = new Map([["P01", 1.0]]);
+    const spec = { nx: 20, ny: 20, pitchMm: 0.1, x0: 0, y0: 0, topMm: 1.0 };
+    return buildStockOverlay(loaded, heights, spec, entries, toolRadiusById);
+  }
+
+  test("buildStockOverlay marks the footprint ring where it meets the grid edge", () => {
+    const overlay = edgeFootprint();
+    // The footprint's right edge IS the grid edge (column i=19, the
+    // last column); the ring must be marked there even though the
+    // column has no outside neighbour for markMaskEdges to differ from.
+    for (let j = 2; j <= 17; j++) expect(overlay.edgeAt[col(19, j)]).toBe(1);
+    // The interior stays unmarked: the ring is one column wide.
+    expect(overlay.edgeAt[col(18, 10)]).toBe(0);
+    // And the ring is marked on the left edge too (sanity: the
+    // footprint changes against the sheet there).
+    expect(overlay.edgeAt[col(2, 10)]).toBe(1);
+  });
+
+  test("validateStock: a 1-column chord-dip graze at the grid-edge footprint passes", () => {
+    const overlay = edgeFootprint();
+    // The sim cuts the kerf through (0) and grazes ONE edge column
+    // 0.5 mm too deep — the chord-dip cut, in miniature. The sheet
+    // stays at the top.
+    const grid = tier0Grid(20, 20, (c) => {
+      if (overlay.partAt[c]) {
+        if (c === col(19, 10)) return 0.5;
+        return 1.0;
+      }
+      if (overlay.kerfAt[c]) return 0;
+      return 1.0;
+    });
+    const v = validateStock(grid, overlay);
+    expect(v.verdict).toBe("pass");
+    expect(v.parts[0]!.oopsie_volume_mm3).toBe(0);
+    expect(v.parts[0]!.released).toBe(true);
+  });
+});
+
 // ---------------------------------------------------------------- window hole (F10 follow-up)
 //
 // A through-cut window is a hole in the part: the overlay removes
