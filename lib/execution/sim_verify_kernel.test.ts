@@ -43,6 +43,7 @@ import {
 } from "./sim_grid.ts";
 import type { SimGrid } from "./sim_grid.ts";
 import { runPrepass } from "./sim_prepass.ts";
+import type { PrepassResult } from "./sim_prepass.ts";
 import {
   buildSeekData, buildSeekDataFromManager, createSeekState,
   gridsEqual, seekTo, tierDigestFor,
@@ -400,10 +401,24 @@ function tslotF(prep: PreparedSim): {
   return { topFloor, bottomCeil, tier2 };
 }
 
+/** The verify leg's pre-pass (v424gpueight M1): the prepass the GPU
+ * sim verify leg runs on. `coarse` asks for the job's own stock
+ * pitch (prep.pitch.pitch_mm — the pitch the stored CPU sim record
+ * already uses) instead of the finest prepass pitch, so a wide sheet
+ * like eight_parts (580x110 mm: 11600x2200 @ 0.05 mm, 475,670 bin
+ * pairs) verifies at the pitch it was planned at. M1: the flag is
+ * accepted but ignored — the leg still runs the fine prepass, so
+ * the work-budget test below FAILS (RED). M2 wires the flag to
+ * runPrepass's forcePitchMm hook. */
+function verifyLegPrepass(prep: PreparedSim, coarse: boolean): PrepassResult {
+  void coarse;
+  return runPrepass(prep);
+}
+
 /** Drive the v2 GPU engine directly (the simulateGpu path, but
  * keeping the grid + the log instead of just the heights).
  * Read-only on the job object. */
-async function runGpuDirect(job: Record<string, unknown>, device: GPUDevice): Promise<{
+async function runGpuDirect(job: Record<string, unknown>, device: GPUDevice, opts: { coarseVerifyPitch?: boolean } = {}): Promise<{
   prep: PreparedSim;
   grid: SimGrid;
   seekData: SeekData;
@@ -415,7 +430,7 @@ async function runGpuDirect(job: Record<string, unknown>, device: GPUDevice): Pr
   expectedWaves: number;
 }> {
   const prep = prepareSim(job);
-  const pp = runPrepass(prep);
+  const pp = verifyLegPrepass(prep, opts.coarseVerifyPitch ?? false);
   const handle = createGpuSliceEngine(pp, device);
   try {
     const manager = createSliceManager(prep, pp, handle.engine);
@@ -920,11 +935,11 @@ describe("verifySim (GPU)", () => {
    * the five jobs verify on the GPU with the same verdicts as the
    * CPU verifier). moveBasedF applies: these jobs use flat endmills
    * + drills only. */
-  async function verifyFlatJobPasses(jobName: string, jobPath: string): Promise<void> {
+  async function verifyFlatJobPasses(jobName: string, jobPath: string, opts: { coarseVerifyPitch?: boolean } = {}): Promise<void> {
     const job = JSON.parse(readFileSync(jobPath, "utf8")) as Record<string, unknown>;
     const handle = await acquireDawn();
     try {
-      const { prep, grid, seekData, dispatches, bails, expectedWaves } = await runGpuDirect(job, handle.device);
+      const { prep, grid, seekData, dispatches, bails, expectedWaves } = await runGpuDirect(job, handle.device, opts);
       const backend = backendFor(handle.device);
       expect(backend).toBe("lavapipe");
       expect(expectedWaves).toBeGreaterThan(0);
@@ -987,8 +1002,34 @@ describe("verifySim (GPU)", () => {
     await verifyFlatJobPasses("machined", "docs-v4/bench/runs/jobs/machined/job.json");
   }, 300_000);
 
+  /** The eight_parts verify leg's work budget (v424gpueight M1 RED):
+   * the leg's cost is the prepass work (bin pairs — one (tile,
+   * segment) pair per kernel column-sweep), and at the fine 0.05 mm
+   * pitch eight_parts carries 475,670 of them (11600x2200 grid, 414
+   * chunks, 66,783 tiles), which measured 574 s quiet / 624 s loaded
+   * on 2026-12-02 against the 600 s timeout — and 225 s solo on
+   * 2026-12-07, so the cost is load-dependent and a wall-time bound
+   * would be flaky; the work budget is the deterministic pin. The
+   * bound (300,000) sits between the fine-pitch 475,670 and the
+   * stock-pitch 138,053 measured 2026-12-07. Host-only (prepass,
+   * no GPU): ~2 s. Skips when the bench fixture is absent, like
+   * the envelope test above. */
+  test("eight_parts verify leg stays within its prepass work budget (the 600 s timeout defect)", () => {
+    const jobPath = "docs-v4/bench/runs/jobs/eight_parts/job.json";
+    if (!existsSync(jobPath)) {
+      console.log("bench eight_parts job not present — skipping the work-budget test");
+      return;
+    }
+    const job = JSON.parse(readFileSync(jobPath, "utf8")) as Record<string, unknown>;
+    const prep = prepareSim(job);
+    const pp = verifyLegPrepass(prep, true);
+    console.log(`eight_parts verify prepass: pitch=${pp.pitchMm} grid=${pp.grid.nx}x${pp.grid.ny} binPairs=${pp.binPairCount}`);
+    expect(pp.pitchMm).toBe(0.1);
+    expect(pp.binPairCount).toBeLessThan(300_000);
+  });
+
   test("eight_parts: a good GPU sim passes", async () => {
-    await verifyFlatJobPasses("eight_parts", "docs-v4/bench/runs/jobs/eight_parts/job.json");
+    await verifyFlatJobPasses("eight_parts", "docs-v4/bench/runs/jobs/eight_parts/job.json", { coarseVerifyPitch: true });
     // 600 s, not 300 s: the facing moves nearly double the job
     // (4712 vs 2662 moves) and the GPU sim runs ~370 s on
     // lavapipe under shared-VM load — the 300 s timeout killed
