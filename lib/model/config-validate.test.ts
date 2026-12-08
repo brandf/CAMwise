@@ -551,6 +551,49 @@ describe("through_cut_flute (V4.21d)", () => {
   });
 });
 
+describe("cut_direction (F11)", () => {
+  // RED (M1): the per-layer cut direction has no config surface
+  // today — validatePreferences rejects the key outright (unknown
+  // key) and resolveConfig has no such field, so the user cannot
+  // choose a cut direction and the planner cannot emit one.
+  test("a config carrying cut_direction validates and keeps it", () => {
+    const out = validatePreferences({ cut_direction: "conventional" }, "config file test.json");
+    expect(out.cut_direction).toBe("conventional");
+    const outClimb = validatePreferences({ cut_direction: "climb" }, "config file test.json");
+    expect(outClimb.cut_direction).toBe("climb");
+    const outNull = validatePreferences({ cut_direction: null }, "config file test.json");
+    expect(outNull.cut_direction).toBeNull();
+  });
+
+  test("a cut_direction outside climb/conventional fails naming the allowed values", () => {
+    expect(() => validatePreferences({ cut_direction: "diagonal" }, "config file test.json")).toThrow(
+      '"climb" or "conventional"',
+    );
+    expect(() => validatePreferences({ cut_direction: 45 }, "config file test.json")).toThrow(
+      '"climb" or "conventional"',
+    );
+  });
+
+  test("a --config file loads and its cut_direction reaches the run config", () => {
+    const dir = mkdtempSync(join(tmpdir(), "camwise_cfg_"));
+    try {
+      const path = join(dir, "c.json");
+      writeFileSync(path, JSON.stringify({ material: "600x400x18", cut_direction: "conventional" }));
+      const { config } = loadRunConfigFile(path);
+      expect(config.cut_direction).toBe("conventional");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("resolveConfig resolves cut direction from the config file, null by default", () => {
+    expect(
+      resolveConfig({ configFile: { cut_direction: "conventional" } }).cut_direction,
+    ).toBe("conventional");
+    expect(resolveConfig().cut_direction).toBeNull();
+  });
+});
+
 describe("configErrorName", () => {
   test("an init hint maps to home_not_initialized, anything else to config_error", () => {
     expect(configErrorName("run 'camwise init' to create it")).toBe("home_not_initialized");

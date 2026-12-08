@@ -315,6 +315,53 @@ describe("planTools prices facing like a pocket", () => {
   });
 });
 
+// F11 config/planner surface: planTools carries the resolved cut
+// direction onto every PlanLayer it emits — but only when the
+// resolved config names one. Absent config emits NO key (absent =
+// climb by default, the builders' `?? "climb"`), so a job without
+// a configured cut direction keeps its plan byte-identical.
+describe("planTools emits cut_direction (F11)", () => {
+  function twoLayers() {
+    return [
+      layer("P01_P01__FACING", "facing", "P01_P01", 0.5, {
+        area_mm2: 1587,
+        min_width_mm: 46,
+        depth_mm: 0.5,
+        perimeter_mm: 144.513,
+        bbox_mm: [21.35, 21.35, 67.35, 67.35],
+        loop_count: 1,
+      }, { floor_z: 9.5 }),
+      layer("P01_P01__PROFILE_THRU", "profile", "P01_P01", 9.5, {
+        area_mm2: 1587,
+        min_width_mm: 46,
+        depth_mm: 9.5,
+        perimeter_mm: 144.513,
+        bbox_mm: [21.35, 21.35, 67.35, 67.35],
+        loop_count: 1,
+      }),
+    ];
+  }
+
+  test("settings carrying cut_direction emit it on every plan layer", () => {
+    const st = toolplanSettings(CFG, "conventional");
+    const { plans, error } = planTools(twoLayers(), st, { P01_P01: 46 }, { P01_P01: 9.5 });
+    expect(error).toBeNull();
+    expect(plans.length).toBeGreaterThan(0);
+    const a = plans[0]!;
+    expect(a.layers.length).toBeGreaterThan(0);
+    for (const l of a.layers) expect(l.cut_direction).toBe("conventional");
+  });
+
+  test("settings without cut_direction emit no cut_direction key", () => {
+    const { plans, error } = planTools(twoLayers(), SETTINGS, { P01_P01: 46 }, { P01_P01: 9.5 });
+    expect(error).toBeNull();
+    expect(plans.length).toBeGreaterThan(0);
+    for (const plan of plans) {
+      for (const l of plan.layers) expect("cut_direction" in l).toBe(false);
+    }
+  });
+});
+
 // B24: cost-aware tool selection — a tool change costs its
 // effective 300 s (120 s wall clock + the stop/swap/re-zero
 // hassle, Brandon Nov 28, 2026), and a pocket whose narrowest

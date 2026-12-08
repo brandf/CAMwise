@@ -402,6 +402,87 @@ describe("grain_direction (V4.21a, end to end)", () => {
   }, 120000);
 });
 
+describe("cut_direction (F11, end to end)", () => {
+  test("--config cut_direction lands on the plan layers, the job, and its snapshot", async () => {
+    const home = freshHome();
+    const cfg = join(mkdtempSync(join(tmpdir(), "camwise-cli-test-cutdir-")), "c.json");
+    writeFileSync(cfg, JSON.stringify({ cut_direction: "conventional" }));
+    const outdir = join(mkdtempSync(join(tmpdir(), "camwise-cli-test-cutdirout-")), "machined");
+    const prevHome = process.env["MLDXF_HOME"];
+    process.env["MLDXF_HOME"] = home;
+    try {
+      const { code } = await runCli([
+        "--json",
+        "--config",
+        cfg,
+        "plan",
+        "test/machined.step",
+        "--out",
+        outdir,
+      ]);
+      expect(code).toBe(0);
+      const job = JSON.parse(readFileSync(join(outdir, "job.json"), "utf-8")) as Record<
+        string,
+        unknown
+      >;
+      // End to end: config -> planner -> plan layers. Every
+      // layer of every plan carries the configured direction.
+      const toolPlan = job["tool_plan"] as Record<string, unknown>;
+      const plans = toolPlan["plans"] as Record<string, unknown>[];
+      expect(plans.length).toBeGreaterThan(0);
+      for (const plan of plans) {
+        const layers = plan["layers"] as Record<string, unknown>[];
+        expect(layers.length).toBeGreaterThan(0);
+        for (const l of layers) expect(l["cut_direction"]).toBe("conventional");
+      }
+      // Recorded on the job and its snapshot, like the grain.
+      expect(job["cut_direction"]).toBe("conventional");
+      const snap = job["config_snapshot"] as Record<string, unknown>;
+      expect(snap["cut_direction"]).toBe("conventional");
+      // Surfaced where the job's stock is described.
+      const { code: jobCode, out: jobOut } = await runCli(["job", outdir]);
+      expect(jobCode).toBe(0);
+      expect(jobOut).toContain("cut direction: conventional");
+    } finally {
+      if (prevHome === undefined) delete process.env["MLDXF_HOME"];
+      else process.env["MLDXF_HOME"] = prevHome;
+    }
+  }, 120000);
+
+  test("no cut_direction supplied: no plan layer carries the key", async () => {
+    const home = freshHome();
+    const outdir = join(mkdtempSync(join(tmpdir(), "camwise-cli-test-nocutdir-")), "machined");
+    const prevHome = process.env["MLDXF_HOME"];
+    process.env["MLDXF_HOME"] = home;
+    try {
+      const { code } = await runCli(["--json", "plan", "test/machined.step", "--out", outdir]);
+      expect(code).toBe(0);
+      const job = JSON.parse(readFileSync(join(outdir, "job.json"), "utf-8")) as Record<
+        string,
+        unknown
+      >;
+      // Absent cut direction changes nothing: no top-level
+      // key, no snapshot key, no key on any plan layer — the
+      // published job is byte-identical in shape to before.
+      expect("cut_direction" in job).toBe(false);
+      const snap = job["config_snapshot"] as Record<string, unknown>;
+      expect("cut_direction" in snap).toBe(false);
+      const toolPlan = job["tool_plan"] as Record<string, unknown>;
+      const plans = toolPlan["plans"] as Record<string, unknown>[];
+      for (const plan of plans) {
+        for (const l of plan["layers"] as Record<string, unknown>[]) {
+          expect("cut_direction" in l).toBe(false);
+        }
+      }
+      const { out: jobOut } = await runCli(["job", outdir]);
+      expect(jobOut).not.toContain("cut direction");
+    } finally {
+      if (prevHome === undefined) delete process.env["MLDXF_HOME"];
+      else process.env["MLDXF_HOME"] = prevHome;
+    }
+  }, 120000);
+});
+
 // Referenced so the import is not dead: the CLI reads the
 // STEP relative to the repo root, and the tests above run
 // from the worktree root.
