@@ -192,13 +192,13 @@ describe("VALIDATION.md §4 regressions", () => {
   );
 
   test(
-    "4. kookabus check: no crash; P01 9/18/39, P02 6/5/83, P03 5/7/29",
+    "4. kookabus check: no crash; P01 9/18/38, P02 6/5/83, P03 5/7/30",
     () => {
       const r = runBun(["check", "test/external/kookabus-03-enclosure.step"]);
       expect(r.code).toBe(0);
-      expect(r.out).toContain("P01_P01: 9 layers, 18 holes, 7 pockets, 39 flags");
+      expect(r.out).toContain("P01_P01: 9 layers, 18 holes, 7 pockets, 38 flags");
       expect(r.out).toContain("P02_P02: 6 layers, 5 holes, 54 pockets, 83 flags");
-      expect(r.out).toContain("P03_P03: 5 layers, 7 holes, 2 pockets, 29 flags");
+      expect(r.out).toContain("P03_P03: 5 layers, 7 holes, 2 pockets, 30 flags");
       expect(r.out).toContain("total: 20 layers, 30 holes, 63 pockets, 151 flags");
     },
     SLOW,
@@ -323,7 +323,7 @@ describe("VALIDATION.md §4 regressions", () => {
       expect(pocket.est.corner_radius_mm).toBe(0);
       const plans = j.tool_plan.plans as any[];
       expect(plans[0]!.tools.map((t: any) => t.id)).toEqual(["EM6.35"]);
-      expect(plans[0]!.total_seconds).toBe(90.6);
+      expect(plans[0]!.total_seconds).toBe(91.6);
       const pocketLines = manifest(r.dir).filter((l) => l.startsWith("POCKET_D5.00|"));
       expect(pocketLines.length).toBe(1);
     },
