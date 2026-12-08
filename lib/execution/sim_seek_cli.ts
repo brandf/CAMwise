@@ -18,7 +18,7 @@ import { prepareSim } from "./sim.ts";
 import { createSimGrid } from "./sim_grid.ts";
 import {
   buildSeekData, seekTo, createSeekState, stockStats, moveAtTime,
-  loadSeekDataIfFresh, loadNearestSnapshot, readDeltaLog, DELTA_FILE,
+  loadSeekDataFromFile, loadNearestSnapshot, DELTA_FILE,
 } from "./sim_seek.ts";
 import type { CheckpointIndex } from "./sim_seek.ts";
 import type { PreparedSim } from "./sim.ts";
@@ -77,8 +77,16 @@ export async function simSeekEnvelope(jobDir: string, move: number | null, timeS
     const state = createSeekState();
     // The delta log, when present and fresh; otherwise rebuild in
     // memory (same build the verifier runs — the log is a cache).
-    const bytes = await readDeltaLog(jobDir);
-    let data = loadSeekDataIfFresh(prep, bytes);
+    // The load streams straight from the file (loadSeekDataFromFile,
+    // v424cliseek): the whole-file readFile + parseSeekData path
+    // peaked past ~3.8 GB on the 1.17 GB Kookabus log and OOMed
+    // under sibling load — the raw bytes stayed referenced while
+    // the parsed copy sat uncollected and the rebuild allocated.
+    // The streaming parse peaks at the parsed data (~1.2 GB) +
+    // one slice's raw bytes, and returns null on a missing,
+    // corrupt, or stale log (same contract as before).
+    const { join } = await import("node:path");
+    let data = await loadSeekDataFromFile(prep, join(jobDir, DELTA_FILE));
     let deltaLog: "loaded" | "rebuilt";
     if (data) {
       deltaLog = "loaded";

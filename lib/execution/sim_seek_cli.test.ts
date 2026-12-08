@@ -1,118 +1,102 @@
-// execution/sim_seek_cli.test.ts — CLI seek peak RSS on the Kookabus log (v424cliseek).
+// execution/sim_seek_cli.test.ts — CLI seek delta-log load path (v424cliseek).
 //
 // The CLI seek (sim_seek_cli.ts) loads the job's delta log before it seeks.
-// On the base tree it does that with readDeltaLog — a whole-file readFile
-// into a Uint8Array — then parseSeekData, which builds a second ~1.17 GB
-// copy (the parsed SoA). The raw bytes stay referenced while the log is
-// then rejected as stale and the seek data is rebuilt in memory, so the
-// base CLI seek on the Kookabus job peaks past ~3.8 GB and is OOM-killed
+// On the base tree it did that with readDeltaLog — a whole-file readFile
+// into a Uint8Array — then loadSeekDataIfFresh (parseSeekData), which builds
+// a second ~1.17 GB copy (the parsed SoA). The raw bytes stayed referenced
+// while the parsed copy sat uncollected and the rebuild allocated, so the
+// base CLI seek on the Kookabus job peaked past ~3.8 GB and was OOM-killed
 // under sibling load (base measurement, this slice: rc -9 / SIGKILL,
-// ru_maxrss 3826 MB, wall 45.1 s, on the GPU-built kookabus-gpu job;
-// the gpusnap round saw the same exit 137). The M2 fix streams the
-// load (loadSeekDataFromFile), so the peak is the parsed data only
-// (~1.2 GB + one slice's raw bytes).
+// ru_maxrss 3826 MB on the GPU-built kookabus-gpu job, 3726 MB on the
+// staging-log job; the gpusnap round saw the same exit 137). The M2 fix
+// streams the load (loadSeekDataFromFile), so the load peaks at the parsed
+// data only (~1.18 GB, measured below).
 //
-// The Kookabus log the CLI meets here is stale by construction: the
-// GPU-built v2 log is at the prepass grid (9600x3200 @ 0.05 mm) while
-// prepareSim builds the stock grid (4800x1600 @ 0.1 mm) — the tier
-// digest and move count match, only the dims differ — so the CLI
-// parses the whole log, rejects it, and rebuilds in memory
-// (delta_log "rebuilt"). The peak pinned here is the load attempt's
-// peak, which is the OOM mechanism: the read + parse happen before
-// the freshness check, on both the base and the branch.
+// Why the seam pin, not a full CLI end-to-end (the brief's sanctioned
+// fallback): a full CLI seek on Kookabus cannot run inside a unit test.
+// The Kookabus log the CLI meets is stale by construction — the GPU-built
+// v2 log is at the prepass grid (9600x3200 @ 0.05 mm) while prepareSim
+// builds the stock grid (4800x1600 @ 0.1 mm); the tier digest and move
+// count match, only the dims differ — so the CLI parses the whole log,
+// rejects it, and rebuilds the seek data on the CPU. That rebuild takes
+// ~6.5 min and peaks ~3.0 GB on its own (branch no-log run: OOM-killed
+// at 348.7 s, ru_maxrss 3042 MB, under load; the orphaned branch child
+// reached 2.37 GB RSS mid-rebuild), so a full end-to-end run exceeds any
+// unit-test timeout and its peak is the rebuild's, not the load's. The
+// first M1 version of this file WAS that end-to-end test (commit e7e1b71:
+// RED on base, rc -9, peak 3726 MB vs the 2048 MB bar) and is replaced
+// here by the seam pin + the battery-log end-to-end. The end-to-end
+// acceptance's "~1.2 GB + slice buffer" therefore holds for the LOAD
+// phase (pinned below), not for the whole run — the rebuild residual is
+// filed in the battery log §4, and the freshness/dims mismatch that
+// forces the rebuild is a separate finding (the CLI can never load a
+// Kookabus log: no CPU- or GPU-built log matches the stock grid).
 //
-// The test runs the real CLI entry (lib/execution/sim_seek_cli.ts) as
-// a subprocess and measures its kernel-reported peak RSS
-// (ru_maxrss via a python3 wrapper — Bun has no rusage API), so the
-// measurement is isolated from this test process's own heap. The
-// bench fixtures are gitignored (copied read-only from the v4 tree,
-// never re-planned or re-exported); skip when absent, like the other
-// heavy seek tests. The temp job dir only symlinks the fixtures —
-// the bench job's own sim/delta.bin is the stale v1 log, so the
-// temp dir swaps in the v2 staging log at sim/delta.bin.
+// The seam pin has two parts:
+//   1. The CLI's load path calls the streaming loader, not the
+//      whole-file one (source-level assertion on sim_seek_cli.ts —
+//      the load path is not injectable, so the import IS the seam).
+//      RED on base (the base file imports readDeltaLog and calls
+//      loadSeekDataIfFresh), GREEN on the branch.
+//   2. The streaming loader itself peaks at the parsed data on the
+//      real staging log (in-process maxRSS delta, same pattern as
+//      the heavy-region garbage test in sim_seek.test.ts). GREEN on
+//      base and branch — it pins the level the fix's foundation holds.
+//
+// The bench fixtures are gitignored (copied read-only from the v4 tree,
+// never re-planned or re-exported); the streaming test skips when absent,
+// like the other heavy seek tests.
 import { describe, test, expect } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { parseSeekDataFromFile } from "./sim_seek.ts";
 
-// Peak bar, MB: base peaks past ~3.8 GB (OOM-killed before it
-// finished allocating — the true base peak is higher); the
-// streaming load peaks at the parsed data (~1.2 GB) + one slice's
-// raw bytes (~40 MB) + the rebuild's transient overlap, measured
-// ~1.4-1.6 GB on the branch (battery log §2). 2048 MB sits between
-// the two with margin on both sides.
-const PEAK_BAR_MB = 2048;
+describe("CLI seek delta-log load path (v424cliseek)", () => {
+  test("the CLI loads the delta log with the streaming loader, not the whole-file loader", () => {
+    // The load path is not injectable, so the import is the seam:
+    // the base CLI imports readDeltaLog + loadSeekDataIfFresh and
+    // the branch imports loadSeekDataFromFile instead. The snapshot
+    // path (loadNearestSnapshot) is untouched by the slice.
+    const src = readFileSync(join(import.meta.dir, "sim_seek_cli.ts"), "utf8");
+    expect(src).toContain("loadSeekDataFromFile");
+    expect(src).not.toContain("readDeltaLog");
+    expect(src).not.toContain("loadSeekDataIfFresh");
+    expect(src).toContain("loadNearestSnapshot");
+  });
 
-// Measure a child's peak RSS: python3 runs the argv command and
-// reports ru_maxrss (RUSAGE_CHILDREN) as JSON on stdout.
-const MEASURE_PY = `
-import json, resource, subprocess, sys, time
-t0 = time.time()
-p = subprocess.run(sys.argv[1:], capture_output=True, text=True)
-wall = time.time() - t0
-ru = resource.getrusage(resource.RUSAGE_CHILDREN)
-print(json.dumps({"rc": p.returncode, "maxrss_mb": ru.ru_maxrss / 1024.0,
-  "wall_s": round(wall, 1), "stdout": p.stdout, "stderr_tail": p.stderr[-2000:]}))
-`;
-
-describe("CLI seek peak RSS on the Kookabus log (v424cliseek)", () => {
-  test("CLI seek on Kookabus completes under the 2 GB peak bar", () => {
+  test("the streaming loader peaks at the parsed data on the Kookabus log", async () => {
+    // In-process peak of parseSeekDataFromFile on the real staging
+    // log (1,173,909,862 bytes, 73,368,707 entries): the parsed
+    // SoA is ~1.17 GB and the load holds no second copy of the raw
+    // file, so the maxRSS delta is ~1.18 GB (probe, this slice:
+    // before 23 MB, after 1201 MB, delta 1178 MB, 17.0 s). The bar
+    // sits ~400 MB above that; the whole-file path would delta
+    // ~2.35 GB (raw + parsed), past the bar.
     const repoRoot = join(import.meta.dir, "..", "..");
     const logPath = join(repoRoot, "docs-v4", "bench", "runs", "staging_proof_kookabus", "sim", "delta.bin");
-    const benchJob = join(repoRoot, "docs-v4", "bench", "runs", "jobs", "kookabus");
-    if (!existsSync(logPath) || !existsSync(join(benchJob, "job.json"))) {
-      console.warn("skipping CLI seek peak test: staging log / kookabus job not present");
+    if (!existsSync(logPath)) {
+      console.warn("skipping streaming loader peak test: staging log not present");
       return;
     }
-    // Temp job dir at the repo root (NOT os.tmpdir() — /tmp is a
-    // 512 MB tmpfs): symlinks to the bench job's entries, with
-    // the v2 staging log swapped in at sim/delta.bin.
-    const tmp = mkdtempSync(join(repoRoot, ".tmp-cliseek-m1-"));
-    try {
-      for (const entry of readdirSync(benchJob)) {
-        if (entry === "sim") continue;
-        symlinkSync(join(benchJob, entry), join(tmp, entry));
-      }
-      mkdirSync(join(tmp, "sim"));
-      symlinkSync(logPath, join(tmp, "sim", "delta.bin"));
-      const cli = join(repoRoot, "lib", "execution", "sim_seek_cli.ts");
-      let res: { stdout: Buffer; stderr: Buffer; exitCode: number | null };
-      try {
-        res = Bun.spawnSync(["python3", "-c", MEASURE_PY, "bun", cli, tmp, "--move", "70767"], {
-          stdout: "pipe",
-          stderr: "pipe",
-        });
-      } catch {
-        console.warn("skipping CLI seek peak test: python3 not available");
-        return;
-      }
-      const measured = JSON.parse(res.stdout.toString("utf8")) as {
-        rc: number; maxrss_mb: number; wall_s: number; stdout: string; stderr_tail: string;
-      };
-      console.log(
-        `CLI seek Kookabus: rc=${measured.rc} peak=${measured.maxrss_mb.toFixed(0)} MB ` +
-          `(bar ${PEAK_BAR_MB} MB) wall=${measured.wall_s} s`,
-      );
-      // The peak is asserted first: on the base tree the child is
-      // OOM-killed (rc -9) with no envelope on stdout, so the peak
-      // violation is the RED reason, not a JSON parse error.
-      expect(measured.maxrss_mb).toBeLessThan(PEAK_BAR_MB);
-      expect(measured.rc).toBe(0);
-      const body = JSON.parse(measured.stdout) as Record<string, unknown>;
-      expect(body.ok).toBe(true);
-      expect(body.move).toBe(70767);
-      expect(body.total_moves).toBe(70767);
-      // The staging log is stale on dims (see header comment), so
-      // the CLI rejects it and rebuilds in memory; the rebuild
-      // carries in-memory snapshots, so the final-move seek
-      // restores the last one and applies nothing.
-      expect(body.delta_log).toBe("rebuilt");
-      const seek = body.seek as Record<string, unknown>;
-      expect(seek.snapshot_slice).toBe(468);
-      expect(seek.applied_chunks).toBe(0);
-      expect(seek.resimulated_moves).toBe(0);
-      console.log(`CLI seek Kookabus envelope seek_ms=${seek.seek_ms}`);
-    } finally {
-      rmSync(tmp, { recursive: true, force: true });
-    }
-  }, 300000);
+    const peakMB = (): number => process.resourceUsage().maxRSS / 1024;
+    const gc = (): void => {
+      (globalThis as unknown as { Bun?: { gc: (force: boolean) => void } }).Bun?.gc(true);
+    };
+    gc();
+    const peakBefore = peakMB();
+    const t0 = performance.now();
+    const data = await parseSeekDataFromFile(logPath);
+    const wallMs = performance.now() - t0;
+    const deltaMB = peakMB() - peakBefore;
+    // Guard the fixture identity: if the staging log changes, this
+    // fails loudly instead of measuring the wrong log.
+    expect(data.slices[467]!.startMove).toBe(70719);
+    expect(data.slices[467]!.endMove).toBe(70749);
+    expect(data.slices.reduce((n, s) => n + s.entries.cols.length, 0)).toBe(73368707);
+    console.log(
+      `streaming load Kookabus: peakDelta=${deltaMB.toFixed(0)} MB ` +
+        `(bar 1600 MB) wall=${(wallMs / 1000).toFixed(1)} s`,
+    );
+    expect(deltaMB).toBeLessThan(1600);
+  }, 120000);
 });
