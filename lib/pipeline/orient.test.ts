@@ -234,16 +234,24 @@ describe("analyzeOrientation vs Python analyze_orientation", () => {
 describe("searchOrientations on container (Python reference)", () => {
   // Ranked entries from the multipart reference manifest
   // (docs-v4/parity/multipart-ref/container/manifest.json).
+  // RE-PIN (v424orientdet M2, 2026-12-07): the four cut_minutes
+  // values below moved on the merged tree since the Nov 27
+  // capture (P01 +Z 4.73 -> 4.65, -Z 3.77 -> 3.74; P02 -Z 1.48
+  // -> 1.49, +Z 0.82 -> 0.81) — estimator landings since then
+  // (V4.16/V4.24 ports, P02 over-price) moved the toolplan cut
+  // times by seconds; orientations, layers, flags, and posts
+  // are unchanged, and the P01 +Z 4.65 is corroborated by the
+  // CLI --auto --config container run (Plan A 437.4).
   const expected: Record<
     string,
     { best: string; bestScore: number; ranked: OrientationScore[] }
   > = {
     P01: {
       best: "+Z",
-      bestScore: 4.73,
+      bestScore: 4.65,
       ranked: [
-        { orientation: "+Z", score: 4.73, layers: 3, flags: 0, cut_minutes: 4.73, holes_not_from_top: 0, pockets_not_from_top: 0, flip: false, post: {} },
-        { orientation: "-Z", score: 33.77, layers: 2, flags: 1, cut_minutes: 3.77, holes_not_from_top: 0, pockets_not_from_top: 1, flip: true, post: {} },
+        { orientation: "+Z", score: 4.65, layers: 3, flags: 0, cut_minutes: 4.65, holes_not_from_top: 0, pockets_not_from_top: 0, flip: false, post: {} },
+        { orientation: "-Z", score: 33.74, layers: 2, flags: 1, cut_minutes: 3.74, holes_not_from_top: 0, pockets_not_from_top: 1, flip: true, post: {} },
         { orientation: "+X", score: 110.0, layers: 0, flags: 11, cut_minutes: 0.0, holes_not_from_top: 0, pockets_not_from_top: 0, flip: false, post: { decision_needed: 10 } },
         { orientation: "-X", score: 110.0, layers: 0, flags: 11, cut_minutes: 0.0, holes_not_from_top: 0, pockets_not_from_top: 0, flip: false, post: { decision_needed: 10 } },
         { orientation: "+Y", score: 110.0, layers: 0, flags: 11, cut_minutes: 0.0, holes_not_from_top: 0, pockets_not_from_top: 0, flip: false, post: { decision_needed: 10 } },
@@ -252,10 +260,10 @@ describe("searchOrientations on container (Python reference)", () => {
     },
     P02: {
       best: "-Z",
-      bestScore: 1.48,
+      bestScore: 1.49,
       ranked: [
-        { orientation: "-Z", score: 1.48, layers: 2, flags: 0, cut_minutes: 1.48, holes_not_from_top: 0, pockets_not_from_top: 0, flip: false, post: {} },
-        { orientation: "+Z", score: 30.82, layers: 1, flags: 1, cut_minutes: 0.82, holes_not_from_top: 0, pockets_not_from_top: 1, flip: true, post: {} },
+        { orientation: "-Z", score: 1.49, layers: 2, flags: 0, cut_minutes: 1.49, holes_not_from_top: 0, pockets_not_from_top: 0, flip: false, post: {} },
+        { orientation: "+Z", score: 30.81, layers: 1, flags: 1, cut_minutes: 0.81, holes_not_from_top: 0, pockets_not_from_top: 1, flip: true, post: {} },
         { orientation: "+X", score: 70.0, layers: 0, flags: 3, cut_minutes: 0.0, holes_not_from_top: 0, pockets_not_from_top: 0, flip: false, post: { decision_needed: 2 } },
         { orientation: "-X", score: 70.0, layers: 0, flags: 3, cut_minutes: 0.0, holes_not_from_top: 0, pockets_not_from_top: 0, flip: false, post: { decision_needed: 2 } },
         { orientation: "+Y", score: 70.0, layers: 0, flags: 3, cut_minutes: 0.0, holes_not_from_top: 0, pockets_not_from_top: 0, flip: false, post: { decision_needed: 2 } },
