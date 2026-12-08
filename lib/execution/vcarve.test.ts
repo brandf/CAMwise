@@ -190,6 +190,98 @@ describe("buildVCarve", () => {
   });
 });
 
+// ---------------------------------------------------------------- V4.25 F1
+// Flat-endmill clearing as a planner optimisation: a wide outline's
+// flat region is cleared by a flat endmill (inset by its radius from
+// the flat region's boundary), not by the V-bit raster — keeping a
+// V-bit boundary pass for the strip. M1 RED: buildVCarve takes no
+// flat tool yet, so the raster stays a V-bit raster and these fail.
+describe("buildVCarve flat-endmill clearing (V4.25 F1)", () => {
+  const layer = { layer: "VCARVE", operation: "vcarve", part: "P1", start_depth: 0, cut_depth: 12 };
+  const plan = { operation: "vcarve", kind: "finish", layer: "VCARVE", tool_id: "T1", allowance_mm: 0, tabs: null };
+  const part = { name: "P1", z_top: 12, top_z: 12 };
+  // Largest standard endmill that fits a 12 mm V-bit (r 4.7625 <= R 6),
+  // so the V-bit boundary pass covers the strip it leaves.
+  const flatTool = {
+    id: "EM9.53", kind: "endmill", dia_mm: 9.525,
+    feed_mm_s: 30, plunge_mm_s: 10, spindle_rpm: 20000,
+    stepdown_mm: 3, stepover_mm: 3.81,
+  };
+  const withFlat = { flatTool } as never;
+
+  test("wide outline: flat endmill clears the flat, no V-bit raster, boundary pass stays V-bit", () => {
+    // 40x60 rect, 90° 12 mm bit (R = 6, hMax = 6): the flat is z = 6.
+    const entries = buildVCarve(layer, plan, vbit(90, 12), part, 17, [rectLoop(0, 0, 40, 60)], withFlat);
+    expect(entries.flatMap((e) => e.skipped)).toEqual([]);
+    // The V-bit raster is gone.
+    expect(entries.filter((e) => e.notes[0]?.includes("flat raster")).length).toBe(0);
+    // One flat-endmill clearing entry at the flat depth.
+    const clearing = entries.filter((e) => e.tool_id === "EM9.53");
+    expect(clearing.length).toBe(1);
+    expect(clearing[0].z_bottom_mm).toBeCloseTo(6, 0);
+    expect(clearing[0].notes[0]).toContain("stepover 3.81 mm");
+    expect(clearing[0].moves.length).toBeGreaterThan(0);
+    // The endmill centre stays inset by its radius from the flat
+    // boundary: clearance >= R + r_em (6 + 4.7625), never below the flat.
+    const loop = rectLoop(0, 0, 40, 60);
+    const loopPts = loopPoints(loop);
+    for (const m of clearing[0].moves) {
+      if (m.t !== "feed") continue;
+      expect(m.z).toBeCloseTo(6, 9);
+      expect(distToLoop({ x: m.x, y: m.y }, loopPts)).toBeGreaterThanOrEqual(6 + 4.7625 - 0.05);
+    }
+    // The V-bit boundary pass still cuts the strip.
+    const boundary = entries.filter((e) => e.notes[0]?.includes("flat-boundary pass"));
+    expect(boundary.length).toBe(1);
+    expect(boundary[0].tool_id).toBe("VB90-12.00");
+    expect(boundary[0].z_bottom_mm).toBeCloseTo(6, 0);
+    // The narrow-end centerline passes are untouched (4 runs, as before).
+    const centerline = entries.filter((e) => e.notes[0]?.includes("centerline points"));
+    expect(centerline.length).toBe(4);
+    for (const e of centerline) {
+      for (const m of e.moves) {
+        if (m.t === "feed") { expect(m.z).toBeLessThanOrEqual(12); expect(m.z).toBeGreaterThanOrEqual(6); }
+      }
+    }
+  });
+
+  test("tapered outline: endmill raster + V-bit boundary pass on the collapsed offset, centerline untouched", () => {
+    const entries = buildVCarve(layer, plan, vbit(90, 12), part, 17, [taperLoop], withFlat);
+    expect(entries.flatMap((e) => e.skipped)).toEqual([]);
+    expect(entries.filter((e) => e.notes[0]?.includes("flat raster")).length).toBe(0);
+    const clearing = entries.filter((e) => e.tool_id === "EM9.53");
+    expect(clearing.length).toBe(1);
+    expect(clearing[0].z_bottom_mm).toBeCloseTo(6, 0);
+    expect(clearing[0].moves.length).toBeGreaterThan(0);
+    // The boundary pass now exists on the taper: the flat region's
+    // boundary is the wide-end lens (offsetLoopAll), and the V-bit
+    // tip tracing it cuts the strip the endmill leaves.
+    const boundary = entries.filter((e) => e.notes[0]?.includes("flat-boundary pass"));
+    expect(boundary.length).toBe(1);
+    expect(boundary[0].tool_id).toBe("VB90-12.00");
+    expect(boundary[0].z_bottom_mm).toBeCloseTo(6, 0);
+    // The narrow end still gets its centerline passes.
+    expect(entries.filter((e) => e.notes[0]?.includes("centerline points")).length).toBeGreaterThan(0);
+    // No move ever goes below the flat.
+    for (const e of entries) {
+      for (const m of e.moves) {
+        if (m.t === "feed") { expect(m.z).toBeLessThanOrEqual(12); expect(m.z).toBeGreaterThanOrEqual(6); }
+      }
+    }
+  });
+
+  test("narrow outline: no flat clearing at all, centerline only", () => {
+    // 10x25 rect, half-width 5 < R 6: no wide region, so no flat
+    // clearing of either kind — the flat tool changes nothing.
+    const entries = buildVCarve(layer, plan, vbit(90, 12), part, 17, [rectLoop(105, 70, 115, 95)], withFlat);
+    expect(entries.flatMap((e) => e.skipped)).toEqual([]);
+    expect(entries.filter((e) => e.tool_id === "EM9.53").length).toBe(0);
+    expect(entries.filter((e) => e.notes[0]?.includes("flat-boundary pass")).length).toBe(0);
+    expect(entries.filter((e) => e.notes[0]?.includes("flat raster")).length).toBe(0);
+    expect(entries.filter((e) => e.notes[0]?.includes("centerline points")).length).toBeGreaterThan(0);
+  });
+});
+
 // ---------------------------------------------------------------- slice C
 // V4.16-C: the floor rule, check A's fillVCarve, the shallow-corner
 // ridge branch (F5), and the flat raster on a collapsed whole-loop
