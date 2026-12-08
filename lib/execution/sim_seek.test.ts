@@ -18,7 +18,7 @@ import {
   prepareSim, simulateRangeIntervals, prepareSimGrid,
   type PreparedSim,
 } from "./sim.ts";
-import { createSimGrid, gridHeightAt } from "./sim_grid.ts";
+import { createSimGrid, gridHeightAt, allocateChunk } from "./sim_grid.ts";
 import type { SimGrid } from "./sim_grid.ts";
 import { SLICE_CUT_SECONDS, runPrepass } from "./sim_prepass.ts";
 import { loadJobGeometry } from "./geometry.ts";
@@ -30,10 +30,10 @@ import {
   materializeGrid, seekToFromCheckpoint, checkpointAtOrBefore,
   writeDeltaLogStreaming,
   buildGridSnapshots, serializeGridSnapshot, parseGridSnapshot,
-  writeGridSnapshotFile, loadGridSnapshotFile, loadNearestSnapshot, snapshotFileName,
+  writeGridSnapshotFile, loadGridSnapshotFile, loadGridSnapshots, loadNearestSnapshot, snapshotFileName,
   restoreSnapshotGrid, restoreEmptyGrid,
-  SNAPSHOT_SLICE_INTERVAL, CHECKPOINT_CUT_SECONDS, DELTA_FORMAT_VERSION, DELTA_MAGIC,
-  type SeekData,
+  SNAPSHOT_SLICE_INTERVAL, CHECKPOINT_CUT_SECONDS, DELTA_FORMAT_VERSION, DELTA_MAGIC, DELTA_FILE,
+  type SeekData, type CheckpointIndex,
 } from "./sim_seek.ts";
 
 // ---------------------------------------------------------------- synthetic job
@@ -1046,5 +1046,107 @@ describe("heavy-region mid-slice resim (v424sweep)", () => {
         `peakDeltas ${peakDeltas.map((t) => t.toFixed(0)).join("/")} MB (garbage bar 256 MB)`,
     );
     expect(maxPeakDelta).toBeLessThan(256);
+  }, 300000);
+});
+
+describe("snapshot load-all parse speed (v424snapparse)", () => {
+  test("loading all 10 Kookabus snapshots is under the 750 ms bar", async () => {
+    // THE gate for this slice (§4 follow-up #4 — snapshot parse
+    // speed): loading all 10 Kookabus snapshot files must take
+    // under 750 ms (min-of-5). Base (v4 46c5c9e) measures min
+    // ~990 ms (probe_m1 log, this turn, load avg ~3-6: reps
+    // 988/993/1000/1200/1503 ms) — sequential reads + a wrap copy
+    // + a per-plane slice copy per file. The M2 win (parallel
+    // reads + zero-copy views) should land ~250-450 ms.
+    // The bar sits ~25% below the base floor: the components
+    // (warm sequential read ~500 ms + wrap ~100 ms + parse
+    // ~500 ms) do not go below ~950 ms on this machine, so a
+    // base run cannot flake GREEN; min-of-5 takes the best rep
+    // so a loaded branch run cannot flake RED either.
+    //
+    // The fixture is byte-exact with the real snapshots: the real
+    // files are ALL tier-0 chunks (verified: every file's byte
+    // count equals 64 + 5*chunks + 262144*chunks exactly), with
+    // chunk counts [92, 101, 101, 101, 101, 101, 105, 115, 119,
+    // 242] = 1178 chunks / 294.5 MB. The test builds the files
+    // itself (first N chunks row-major, tier 0, constant fill —
+    // parse time depends on bytes, not values or indices) from
+    // the staging log's SeekData, so no snapshot fixture file is
+    // needed on disk — only the staging log + kookabus job, the
+    // same guard as the garbage test above.
+    const repoRoot = join(import.meta.dir, "..", "..");
+    const logPath = join(repoRoot, "docs-v4", "bench", "runs", "staging_proof_kookabus", "sim", "delta.bin");
+    const jobPath = join(repoRoot, "docs-v4", "bench", "runs", "jobs", "kookabus", "job.json");
+    if (!existsSync(logPath) || !existsSync(jobPath)) {
+      console.warn("skipping snapshot load-all test: staging log / kookabus job not present");
+      return;
+    }
+    const job = JSON.parse(readFileSync(jobPath, "utf8"));
+    const prep = prepareSim(job);
+    const data = await parseSeekDataFromFile(logPath);
+    // Guard the fixture identity: if the staging log changes,
+    // this fails loudly instead of measuring the wrong slices.
+    expect(data.slices[467]!.startMove).toBe(70719);
+    expect(data.slices[467]!.endMove).toBe(70749);
+    const SLICES = [49, 99, 149, 199, 249, 299, 349, 399, 449, 468];
+    const COUNTS: Record<number, number> = {
+      49: 92, 99: 101, 149: 101, 199: 101, 249: 101,
+      299: 101, 349: 105, 399: 115, 449: 119, 468: 242,
+    };
+    // Temp dir at the repo root, NOT os.tmpdir(): /tmp is a 512 MB
+    // tmpfs and the fixture is ~300 MB.
+    const tmp = mkdtempSync(join(repoRoot, ".tmp-snapparse-m1-"));
+    try {
+      const chunksX = Math.ceil(data.nx / 256);
+      for (const s of SLICES) {
+        const grid = createSimGrid(prep.stock, data.pitchMm, data.nx, data.ny);
+        grid.tiers.set(data.tierTable);
+        for (let idx = 0; idx < COUNTS[s]; idx++) {
+          const chunk = allocateChunk(grid, idx % chunksX, Math.floor(idx / chunksX), 0 as never);
+          for (const p of chunk.planes) p.fill(1.5);
+        }
+        const sl = data.slices[s];
+        await writeGridSnapshotFile(tmp, { slice: s, move: sl.endMove, time_s: sl.endTimeS, grid }, data.tierDigest);
+      }
+      // Drop the log entries before timing: ~1.2 GB (73.5M x 16 B
+      // SoA) that loadGridSnapshots never reads (tierDigest,
+      // slice moves, and dims only). Holding them OOM'd the probe
+      // twice at load avg 12-17 (rc=137) — the 6 GB cell is shared
+      // with the other agents' processes.
+      for (const s of data.slices) {
+        s.entries = { cols: new Uint32Array(0), endpoints: new Uint32Array(0), olds: new Float32Array(0), news: new Float32Array(0) };
+      }
+      (globalThis as unknown as { Bun?: { gc: (force: boolean) => void } }).Bun?.gc(true);
+      // The index is built by hand: checkpointIndex reads
+      // data.snapshots, which is empty until buildGridSnapshots
+      // runs — the test writes the files itself, so it lists them.
+      const index: CheckpointIndex = {
+        file: DELTA_FILE, format: DELTA_FORMAT_VERSION, slice_cut_seconds: 0,
+        checkpoint_cut_seconds: 0, slices: data.slices.length, bytes: data.bytes,
+        moves: data.moves, tier_digest: data.tierDigest, final_tiers: {},
+        checkpoints: [],
+        snapshots: SLICES.map((s) => ({ slice: s, move: data.slices[s].endMove, file: snapshotFileName(s), bytes: 0 })),
+      };
+      const times: number[] = [];
+      for (let r = 0; r < 5; r++) {
+        const t0 = performance.now();
+        const n = await loadGridSnapshots(tmp, data, index);
+        times.push(performance.now() - t0);
+        expect(n).toBe(10);
+        // Drop the retained planes and force gc between reps:
+        // without it each rep adds ~300 MB to the heap until a
+        // major GC triggers, and the shared cell OOMs under load.
+        data.snapshots = [];
+        (globalThis as unknown as { Bun?: { gc: (force: boolean) => void } }).Bun?.gc(true);
+      }
+      times.sort((a, b) => a - b);
+      console.log(
+        `snapshot load-all: min ${times[0]!.toFixed(0)} ms, ` +
+          `reps ${times.map((t) => t.toFixed(0)).join("/")} ms (bar 750 ms)`,
+      );
+      expect(times[0]).toBeLessThan(750);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   }, 300000);
 });
