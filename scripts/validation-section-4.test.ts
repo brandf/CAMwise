@@ -695,7 +695,16 @@ describe("VALIDATION.md §4 regressions", () => {
       // fresh on the rebased tree (base 42210dd) with this test's
       // own invocation — the per-junction round-join clearance
       // stops pricing shadowed notch joins on the P02 facing.
-      expect(planA.total_seconds).toBe(9741.2);
+      // corpus-b2 (V4.25) re-pin: 9741.2 -> 9656.8 (-84.4). The fused
+      // silhouette recovers outline the largest-single-face profiles
+      // missed (a 1 mm rim on P01, a 69.6 mm2 region on P02); P02
+      // FACING -89.8 s is the corrected (larger) facing area
+      // re-selecting its ring/tool path, P01 FACING +7.0 s, P01/P02
+      // PROFILE_THRU +1.7/-1.0 s; tools, changes, layers, and flags
+      // are unchanged. Measured fresh on the branch with this test's
+      // own invocation (throwaway home, --mode full, no --auto);
+      // base re-runs 9741.2.
+      expect(planA.total_seconds).toBe(9656.8);
       expect(j.spacing.profile_tools_from).toBe("plan A");
       expect(j.flags.some((f: string) => f.includes("TOOL PLAN"))).toBe(false);
       expect(partByLabel(j, "P01").layers.length).toBe(9);
