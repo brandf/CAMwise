@@ -70,7 +70,10 @@
 // feature to the tool going around it). All contours are emitted
 // CCW by offsetLoop; outer profiles and island contours are
 // reversed before emission. The sim (V3.2+) verifies the cut, not
-// the convention.
+// the convention. Per-loop cut direction (V4.21c) flips individual
+// loops to conventional when their critical edges run with the
+// recorded grain — the convention above is the layer default; see
+// decideLoopCutDirection.
 //
 // Tabs: count/length/thickness come from the plan entry (the planner
 // already resolved the config toolplan.tabs). Tabs apply ONLY on the
@@ -98,7 +101,7 @@ import {
 import { finishRasterToolpaths } from "../geometry/index.ts";
 import type { Pt, Seg, Loop, FinishSurface } from "../geometry/index.ts";
 import { throwIfCancelled, makeVBit, profileForPlanTool } from "../model/index.ts";
-import type { ToolProfile } from "../model/index.ts";
+import type { ToolProfile, GrainDirection, CutDirection } from "../model/index.ts";
 import { flattenToolpaths, summarizeMotion } from "./moves.ts";
 import type { ToolpathsIn } from "./moves.ts";
 
@@ -123,6 +126,13 @@ type ToolpathEntry = {
   moves: Move[];
   skipped: { loop: number; reason: string; detail: string }[];
   notes: string[];
+  /** Per-loop cut directions (V4.21c), one record per source loop
+   * that produced contours on this entry (profiles: the source loop
+   * index; pockets: the pocket-outer index, the same numbering as
+   * the entry's skipped records) — present only when grain is
+   * recorded; absent otherwise, so a no-grain entry is
+   * byte-identical to before. */
+  cut_directions?: LoopCutDirection[];
 };
 
 type NamedError = { code: string; message: string };
@@ -199,6 +209,68 @@ function lastXY(moves: Move[]): Pt | null {
 // island contours). Segment order reverses and each segment flips.
 function reverseContour(segs: Seg[]): Seg[] {
   return [...segs].reverse().map(segReverse);
+}
+
+// ---------------------------------------------------------------- per-loop cut direction (V4.21c)
+//
+// Each loop's cut direction is chosen so the loop's critical edges
+// run with the recorded grain: a loop whose long axis is the grain
+// axis cuts conventional (the favored direction — on an outer
+// profile climb pulls the cutter into the finished edge while
+// conventional pushes it away, and on a grain-aligned edge the
+// pull-in lets the tooth split the top ply along the fibre); every
+// other loop keeps the layer default (climb, the hard-coded
+// convention above). With no grain recorded nothing changes: the
+// layer default applies to every loop and no record is emitted.
+//
+// The loop's critical edges are its long axis — the longer side of
+// the loop's own bounding box, with the orient term's square
+// tolerance (long-short < 0.05 mm means no long axis, so no
+// alignment). Climb vs conventional is a traversal sense, and the
+// sense is opposite by loop kind (outer profiles climb CW, pockets /
+// through-cuts climb CCW), so the decision records the DIRECTION
+// and each builder translates it to a reversal for its own kind.
+// Square tolerance shared with the orient grain term (V4.21b).
+const GRAIN_SQUARE_TOL_MM = 0.05;
+
+/** One loop's cut-direction record (V4.21c): the direction the loop
+ * was cut in, whether the grain decided it, and the long axis the
+ * decision read (null = no long axis). */
+export type LoopCutDirection = {
+  loop: number;
+  direction: CutDirection;
+  grain_aligned: boolean;
+  long_axis: "x" | "y" | null;
+};
+
+/** The long axis of a loop's bounding box, or null when the loop is
+ * (near-)square and has no long axis. */
+function loopLongAxis(loop: Loop): "x" | "y" | null {
+  const pts = loopPoints(loop);
+  if (pts.length < 2) return null;
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const p of pts) {
+    if (p.x < x0) x0 = p.x;
+    if (p.x > x1) x1 = p.x;
+    if (p.y < y0) y0 = p.y;
+    if (p.y > y1) y1 = p.y;
+  }
+  const dx = x1 - x0, dy = y1 - y0;
+  if (Math.max(dx, dy) - Math.min(dx, dy) < GRAIN_SQUARE_TOL_MM) return null;
+  return dx >= dy ? "x" : "y";
+}
+
+/** The cut direction for one loop under the recorded grain:
+ * grain-aligned critical edges take the favored (conventional)
+ * direction; anything else keeps the layer default. */
+export function decideLoopCutDirection(
+  loop: Loop,
+  grain: GrainDirection | null | undefined,
+  layerDefault: CutDirection = "climb",
+): { direction: CutDirection; grain_aligned: boolean; long_axis: "x" | "y" | null } {
+  const longAxis = loopLongAxis(loop);
+  const aligned = grain != null && longAxis !== null && longAxis === grain;
+  return { direction: aligned ? "conventional" : layerDefault, grain_aligned: aligned, long_axis: longAxis };
 }
 // The point on a loop farthest from its centroid: a convex extreme
 // point, safe to approach from outside the part.
@@ -391,7 +463,7 @@ function tabbedContourMoves(segs: Seg[], zBot: number, thickness: number, spans:
 
 // ---------------------------------------------------------------- job model
 type JobTool = { id: string; kind: string; dia_mm: number; feed_mm_s: number; plunge_mm_s: number; spindle_rpm: number; stepdown_mm: number; stepover_mm: number; corner_radius_mm?: number | null; angle_deg?: number | null };
-type PlanLayer = { operation: string; kind: string; layer: string; tool_id: string; allowance_mm: number; overcut_mm_per_side?: number; floor_stock_mm?: number; tabs: { count: number; length_mm: number; thickness_mm: number } | null };
+type PlanLayer = { operation: string; kind: string; layer: string; tool_id: string; allowance_mm: number; overcut_mm_per_side?: number; floor_stock_mm?: number; cut_direction?: CutDirection; tabs: { count: number; length_mm: number; thickness_mm: number } | null };
 type JobLayer = { layer: string; operation: string; part: string; start_depth: number; cut_depth: number; floor_z?: number | null; centres?: [number, number][]; diameter?: number; est?: Record<string, number>; depends_on?: string | null; surface?: FinishSurface };
 // z_top is the part's own height (from job.json); top_z is the
 // part's top in job coords — its own z_top (bottom-aligned, B16),
@@ -1025,7 +1097,7 @@ function ringRuns(ring: Seg[], regionPts: Pt[], ledges: { x0: number; y0: number
   return clipRing(ring, keep, stepMm);
 }
 
-function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart, clearanceZ: number, loops: Loop[], zOverride?: { zTop: number; zBot: number }): ToolpathEntry[] {
+function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart, clearanceZ: number, loops: Loop[], zOverride?: { zTop: number; zBot: number }, grain?: GrainDirection | null): ToolpathEntry[] {
   const zTop = zOverride?.zTop ?? part.top_z - layer.start_depth;
   // floor_z is an absolute Z in the part frame (part bottom = 0),
   // which IS the job frame under bottom-alignment (B16) — no
@@ -1067,13 +1139,35 @@ function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
   const geom = pocketGeometry(loops);
   const entries: ToolpathEntry[] = [];
   const skipped = [...geom.skipped];
+  // Per-loop cut direction (V4.21c), decided per pocket outer loop
+  // from its own outline; all rings + island contours of that outer
+  // loop share it (islands follow their pocket's outer loop). The
+  // record's loop is the pocket-outer index — the same numbering as
+  // the entry's skipped records.
+  const layerDefault: CutDirection = plan.cut_direction ?? "climb";
+  const loopDirs = new Map<number, { direction: CutDirection; grain_aligned: boolean; long_axis: "x" | "y" | null }>();
+  geom.outers.forEach((o, i) => loopDirs.set(i, decideLoopCutDirection(o.loop, grain, layerDefault)));
+  const dirsFor = (indices: number[]): LoopCutDirection[] | undefined => {
+    if (grain == null) return undefined;
+    const recs = [...new Set(indices)].sort((a, b) => a - b)
+      .map((li) => {
+        const d = loopDirs.get(li)!;
+        return { loop: li, direction: d.direction, grain_aligned: d.grain_aligned, long_axis: d.long_axis };
+      });
+    return recs.length ? recs : undefined;
+  };
+  // Island contours take their pocket outer loop's direction:
+  // climb islands are CW (reversed, as before); a conventional
+  // outer loop's islands stay CCW.
+  const islandContour = (ic: Seg[], oi: number): Seg[] =>
+    loopDirs.get(oi)?.direction === "conventional" ? ic : reverseContour(ic);
   // Ring sets are Z-independent: compute once per outer loop.
   // Runs are Z-independent too: a filled loop's rings are split
   // into runs once and reused at every level (and the split is
   // known here, so a loop whose rings clip to nothing is recorded
   // as skipped instead of silently cutting nothing — V3.4 fix
   // round: Kookabus D0.60 loop 4).
-  const ringSets = geom.outers.map((o) => {
+  const ringSets = geom.outers.map((o, oi) => {
     // B24: a deliberate overcut moves the rough rings INTO the
     // walls by overcut mm/side (the tool is wider than the
     // pocket, so it runs down the centreline) — plus a 0.01 mm
@@ -1086,6 +1180,22 @@ function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
     const overcut = plan.overcut_mm_per_side ?? 0;
     const wallOff = toolR + allowance - overcut - (overcut > 0 ? 0.01 : 0);
     const rough = pocketRings(o, wallOff, stepover, toolR, floorR);
+    const finishRings = isFinish ? pocketRings(o, toolR, stepover, toolR, floorR) : null;
+    // Per-loop direction (V4.21c): a conventional outer loop's
+    // rings run reversed. The ring machinery is sense-independent
+    // (clipRing/ringRuns are point-based; the backward flat
+    // reverses whatever sense the run has), so this changes the
+    // traversal sense only. The reversal happens here, before the
+    // runs are derived from the rings, so the runs inherit it.
+    const flipRings = (rings: PocketRing[]): void => {
+      if (loopDirs.get(oi)?.direction !== "conventional") return;
+      for (const r of rings) {
+        if (r.segs) r.segs = reverseContour(r.segs);
+        r.runs = r.runs.map((run) => reverseContour(run));
+      }
+    };
+    flipRings(rough.rings);
+    if (finishRings) flipRings(finishRings.rings);
     // Runs carry their ring's k (V4.17): the floor level of a
     // bull-nose rough traverses the inner rings only (k >= 1) —
     // the wall ring (k = 0) stops above the fillet zone — so the
@@ -1124,11 +1234,16 @@ function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
       outer: o,
       wallOff,
       rough,
-      finish: isFinish ? pocketRings(o, toolR, stepover, toolR, floorR) : null,
+      finish: finishRings,
       runs,
       ledgeDropped,
     };
   });
+  // The rough entries' direction record: outer loops that produced
+  // rings (a loop whose rings clip to nothing is listed in skipped
+  // on the same entry, so the record + the skip together are the
+  // honest account of the loop).
+  const roughDirs = dirsFor(ringSets.map((rs, i) => i).filter((i) => ringSets[i]!.rough.rings.length > 0));
   for (const rs of ringSets) {
     if (!rs.rough.rings.length) {
       skipped.push({ loop: geom.outers.indexOf(rs.outer), reason: "tool_too_large", detail: `no ring fits at wall offset ${rs.wallOff.toFixed(3)} mm (tool ${tool.id})` });
@@ -1177,6 +1292,7 @@ function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
       feed_mm_s: tool.feed_mm_s, plunge_mm_s: tool.plunge_mm_s, spindle_rpm: tool.spindle_rpm,
       pass: { kind: "rough", stepdown_index: li }, z_mm: r3(levelZ), z_top_mm: r3(zTop), z_bottom_mm: r3(bottomZ),
       tabs: null, moves: [], skipped: [], notes: [],
+      ...(roughDirs ? { cut_directions: roughDirs } : {}),
     };
     // Layer-level skips (no ring fits, open loops) are recorded on
     // the first level entry; per-entry skips (island contours that
@@ -1189,6 +1305,7 @@ function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
     if (li === 0) entry.skipped.push(...skipped);
     let cur: Pt | null = null;
     for (const rs of ringSets) {
+      const oi = geom.outers.indexOf(rs.outer);
       const rings = rs.rough.rings;
       if (!rings.length) continue;
       if (!rs.rough.filled) {
@@ -1304,7 +1421,7 @@ function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
         for (const isl of rs.outer.islands) {
           const ic = offsetLoop(isl.loop, toolR + allowance);
           if (!ic) { entry.skipped.push({ loop: geom.outers.indexOf(rs.outer), reason: "island_too_small", detail: `island contour at offset ${(toolR + allowance).toFixed(3)} mm vanished` }); continue; }
-          const rev = reverseContour(ic);
+          const rev = islandContour(ic, oi);
           const ns = segStart(rev[0]);
           if (cur && dist(cur, ns) > 0.001) {
             const entryZ = enterRingFromClearance(ns, true);
@@ -1369,7 +1486,7 @@ function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
       for (const isl of rs.outer.islands) {
         const ic = offsetLoop(isl.loop, toolR + allowance);
         if (!ic) { entry.skipped.push({ loop: geom.outers.indexOf(rs.outer), reason: "island_too_small", detail: `island contour at offset ${(toolR + allowance).toFixed(3)} mm vanished` }); continue; }
-        const rev = reverseContour(ic);
+        const rev = islandContour(ic, oi);
         const ns = segStart(rev[0]);
         if (cur && dist(cur, ns) > 0.001) {
           entry.moves.push(mvRapid(cur.x, cur.y, clearanceZ));
@@ -1414,7 +1531,9 @@ function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
     // and the entry ends with one. The inter-loop retracts are
     // already in the finish estimate (the diagonal term); the
     // final retract is charged there too.
+    const finishLoopIndices: number[] = [];
     for (const rs of ringSets) {
+      const oi = geom.outers.indexOf(rs.outer);
       const fr = rs.finish?.rings ?? [];
       // The finish contour is the outermost (k=0) ring at the wall.
       // If that ring was clipped by an island there is no closed
@@ -1426,6 +1545,7 @@ function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
         if (fr.length) entry.skipped.push({ loop: geom.outers.indexOf(rs.outer), reason: "finish_clipped_by_island", detail: `outermost finish ring clipped by an island (tool ${tool.id}); no closed wall contour` });
         continue;
       }
+      finishLoopIndices.push(oi);
       const contour = first.segs; // outermost = the wall contour
       const start = segStart(contour[0]);
       const at = lastXY(entry.moves);
@@ -1437,7 +1557,7 @@ function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
       for (const isl of rs.outer.islands) {
         const ic = offsetLoop(isl.loop, toolR);
         if (!ic) { entry.skipped.push({ loop: geom.outers.indexOf(rs.outer), reason: "island_too_small", detail: `finish island contour at offset ${toolR.toFixed(3)} mm vanished` }); continue; }
-        const rev = reverseContour(ic);
+        const rev = islandContour(ic, oi);
         const ns = segStart(rev[0]);
         const atIsl = lastXY(entry.moves);
         if (atIsl) entry.moves.push(mvRapid(atIsl.x, atIsl.y, clearanceZ));
@@ -1451,6 +1571,10 @@ function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
       const at = lastXY(entry.moves);
       if (at) entry.moves.push(mvRapid(at.x, at.y, clearanceZ));
     }
+    // The finish entry's direction record covers the loops it
+    // actually finished (V4.21c).
+    const finishDirs = dirsFor(finishLoopIndices);
+    if (finishDirs) entry.cut_directions = finishDirs;
     entries.push(entry);
   }
   return entries;
@@ -2783,7 +2907,7 @@ function capLeadIn(start: Pt, ux: number, uy: number, maxLen: number, toolR: num
   return lo;
 }
 
-function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart, clearanceZ: number, loops: Loop[], keepOut: { name: string; x0: number; y0: number; x1: number; y1: number }[] = []): ToolpathEntry[] {
+function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart, clearanceZ: number, loops: Loop[], keepOut: { name: string; x0: number; y0: number; x1: number; y1: number }[] = [], grain?: GrainDirection | null): ToolpathEntry[] {
   const zTop = part.top_z - layer.start_depth;
   const zBot = part.top_z - layer.start_depth - layer.cut_depth;
   const toolR = tool.dia_mm / 2;
@@ -2802,12 +2926,34 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
   const skipped: ToolpathEntry["skipped"] = [];
   // One contour per closed loop: outward by tool radius for an outer
   // profile, inward by tool radius for a through-cut (a hole).
-  // Outer profiles traverse CW (climb); through-cuts CCW.
+  // Outer profiles traverse CW (climb); through-cuts CCW — the
+  // layer default. A loop whose critical edges run with the grain
+  // takes the favored (conventional) direction instead (V4.21c).
   type Contour = { segs: Seg[]; perim: number; loopIndex: number };
   const contours: Contour[] = [];
+  // Per-loop cut direction (V4.21c), decided per source loop from
+  // its own outline; the finish pass is the same loop's wall cut,
+  // so it takes the same decision. The record's loop is the source
+  // loop index.
+  const layerDefault: CutDirection = plan.cut_direction ?? "climb";
+  const loopDirs = new Map<number, { direction: CutDirection; grain_aligned: boolean; long_axis: "x" | "y" | null }>();
+  loops.forEach((loop, li) => { if (loop.closed) loopDirs.set(li, decideLoopCutDirection(loop, grain, layerDefault)); });
+  const dirsFor = (indices: number[]): LoopCutDirection[] | undefined => {
+    if (grain == null) return undefined;
+    const recs = [...new Set(indices)].sort((a, b) => a - b)
+      .map((li) => {
+        const d = loopDirs.get(li)!;
+        return { loop: li, direction: d.direction, grain_aligned: d.grain_aligned, long_axis: d.long_axis };
+      });
+    return recs.length ? recs : undefined;
+  };
   const allowance = plan.allowance_mm > 0 ? plan.allowance_mm : 0;
   loops.forEach((loop, li) => {
     if (!loop.closed) { skipped.push({ loop: li, reason: "open_loop", detail: `loop ${li} did not close during assembly` }); return; }
+    // A through-cut climbs CCW (the offset as emitted) and an outer
+    // profile climbs CW (reversed); a grain-aligned loop cuts
+    // conventional instead (V4.21c) — the reversal flips.
+    const climb = loopDirs.get(li)!.direction === "climb";
     if (isThroughCut) {
       // A through-cut is a hole: the toolpath sits INSIDE the
       // design outline, so the disc's edge is tangent to the outline
@@ -2855,11 +3001,11 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
         }
         return;
       }
-      for (const off of offs) contours.push({ segs: off, perim: contourLength(off), loopIndex: li });
+      for (const off of offs) contours.push({ segs: climb ? off : reverseContour(off), perim: contourLength(off), loopIndex: li });
     } else {
       const offs = offsetLoopAll(loop, toolR);
       if (!offs.length) { skipped.push({ loop: li, reason: "offset_failed", detail: `outward offset by tool radius ${toolR} mm failed (see docs-v3/offset_spike.md known limits)` }); return; }
-      for (const off of offs) contours.push({ segs: reverseContour(off), perim: contourLength(off), loopIndex: li });
+      for (const off of offs) contours.push({ segs: climb ? reverseContour(off) : off, perim: contourLength(off), loopIndex: li });
     }
   });
   // Outer profiles: rotate each contour to start at its farthest
@@ -2919,6 +3065,9 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
   const roughBot = useTabs ? zBot + tabThick : zBot;
   const levels = zLevels(zTop, roughBot, stepdown);
   const rampLen = Math.max(2 * tool.dia_mm, 10);
+  // The rough entries' direction record: the loops that produced
+  // contours (V4.21c).
+  const roughDirs = dirsFor(contours.map((c) => c.loopIndex));
   levels.forEach((levelZ, li) => {
     const prevZ = li === 0 ? zTop : levels[li - 1];
     const isBottom = li === levels.length - 1;
@@ -2937,6 +3086,7 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
       feed_mm_s: tool.feed_mm_s, plunge_mm_s: tool.plunge_mm_s, spindle_rpm: tool.spindle_rpm,
       pass: { kind: "rough", stepdown_index: li }, z_mm: r3(levelZ), z_top_mm: r3(zTop), z_bottom_mm: r3(zBot),
       tabs: isBottom ? tabsField : null, moves: [], skipped: li === 0 ? [...skipped] : [], notes: [],
+      ...(roughDirs ? { cut_directions: roughDirs } : {}),
     };
     contours.forEach((c, ci) => {
       const start = segStart(c.segs[0]);
@@ -3067,7 +3217,10 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
     // rough offset. For through-cuts the finish is the inward
     // offset, as the rough pass — a centred finish would re-gouge
     // the band the rough pass just saved. A pinched loop finishes
-    // lobe by lobe, like the rough pass.
+    // lobe by lobe, like the rough pass. The finish is the same
+    // loop's wall cut, so it takes the same per-loop direction as
+    // the rough (V4.21c).
+    const finishLoopIndices: number[] = [];
     loops.forEach((loop, li) => {
       if (!loop.closed) return;
       let lobes: Seg[][];
@@ -3076,8 +3229,10 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
       } else {
         lobes = offsetLoopAll(loop, toolR);
       }
+      if (lobes.length) finishLoopIndices.push(li);
+      const climb = loopDirs.get(li)!.direction === "climb";
       for (const off of lobes) {
-        const contour = isThroughCut ? off : reverseContour(off);
+        const contour = isThroughCut ? (climb ? off : reverseContour(off)) : (climb ? reverseContour(off) : off);
         const start = segStart(contour[0]);
         const at = lastXY(entry.moves);
         if (at) entry.moves.push(mvRapid(at.x, at.y, clearanceZ));
@@ -3086,12 +3241,15 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
         entry.moves.push(...contourMoves(contour, zTop, zBot));
         entry.moves.push(...contourMoves(contour, zBot, zBot));
       }
-      void li;
     });
     {
       const at = lastXY(entry.moves);
       if (at) entry.moves.push(mvRapid(at.x, at.y, clearanceZ));
     }
+    // The finish entry's direction record covers the loops it
+    // actually finished (V4.21c).
+    const finishDirs = dirsFor(finishLoopIndices);
+    if (finishDirs) entry.cut_directions = finishDirs;
     entries.push(entry);
   }
   return entries;
@@ -3273,6 +3431,12 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
     const planIndex = Math.max(0, Math.min(toolPlan.plans.length - 1, chosenLetter.charCodeAt(0) - 65));
     const plan = toolPlan.plans[planIndex];
     const tools = new Map(plan.tools.map((t) => [t.id, t]));
+    // Grain direction (V4.21a/c): the sheet's grain, recorded on the
+    // job by classify(); the toolpath builders choose each loop's
+    // cut direction against it. Anything other than "x"/"y" (a
+    // hand-edited job) reads as no grain — never a failure.
+    const grain: GrainDirection | null =
+      job.grain_direction === "x" || job.grain_direction === "y" ? job.grain_direction : null;
     const layerByName = new Map(layers.map((l) => [l.layer, l]));
     const partByName = new Map(parts.map((p) => [p.name, p]));
     const cutOrder = (job.cut_order as string[] | undefined) ?? ["drill", "pocket", "vcarve", "profile"];
@@ -3360,9 +3524,9 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
         }
         made = [buildDrill(jl, pl, tool, part, clearanceZ, rapidDown)];
       }
-      else if (pl.operation === "pocket") made = buildPocket(jl, pl, tool, part, clearanceZ, cutLoops);
+      else if (pl.operation === "pocket") made = buildPocket(jl, pl, tool, part, clearanceZ, cutLoops, undefined, grain);
       else if (pl.operation === "facing") made = buildFacing(jl, pl, tool, part, clearanceZ, stockTop, cutLoops);
-      else if (pl.operation === "profile") made = buildProfile(jl, pl, tool, part, clearanceZ, cutLoops, keepOutRects);
+      else if (pl.operation === "profile") made = buildProfile(jl, pl, tool, part, clearanceZ, cutLoops, keepOutRects, grain);
       else if (pl.operation === "vcarve") made = buildVCarve(jl, pl, tool, part, clearanceZ, cutLoops);
       else if (pl.operation === "finish") made = [buildFinish(jl, pl, tool, part, clearanceZ)];
       else fail("operation_unknown", `plan layer ${pl.layer} has unknown operation ${pl.operation}`);

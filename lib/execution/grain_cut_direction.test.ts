@@ -167,7 +167,8 @@ describe("per-loop cut direction favors the critical edges (V4.21c)", () => {
     expect(rough0.cut_directions).toEqual([
       { loop: 0, direction: "climb", grain_aligned: false, long_axis: null },
     ]);
-    expect(contourSense(rough0, rough0.z_mm!)).toBeLessThan(-4000);
+    // 50x50 + tool radius: contour area ~(56.35^2 - corner arcs) ~3157.
+    expect(contourSense(rough0, rough0.z_mm!)).toBeLessThan(-3000);
   });
 
   test("grain x, 10x8 pocket: outer loop flips to conventional", () => {

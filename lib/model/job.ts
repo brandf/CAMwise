@@ -559,6 +559,14 @@ export interface PlanLayerTabs {
   thickness_mm: number;
 }
 
+/** Cut direction for one plan layer (V4.21c / the F11 hook): "climb"
+ * is the generator's hard-coded convention (outer profiles CW,
+ * pockets / through-cuts CCW); "conventional" cuts every loop of
+ * the layer the other way round. Absent = climb. The planner never
+ * sets it today (no config surface); the generator reads it as the
+ * layer default that the per-loop grain rule overrides. */
+export type CutDirection = "climb" | "conventional";
+
 /** One layer's assignment inside a plan. kind is the tool
  * the layer runs with: "endmill" for profile / pocket cuts,
  * "drill" for drilled holes, "bore" for holes bored with an
@@ -585,6 +593,11 @@ export interface PlanLayer {
    * allowance, and the finish cannot put material back.
    * 0 / absent = cut to the floor. */
   floor_stock_mm?: number;
+  /** Cut direction for this layer (F11 hook, V4.21c): the layer
+   * default the per-loop grain rule overrides — a loop whose
+   * critical edges run with the grain cuts conventional, every
+   * other loop cuts this. Absent = "climb". */
+  cut_direction?: CutDirection;
   tabs: PlanLayerTabs | null;
   note: string;
 }
