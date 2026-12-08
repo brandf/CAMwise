@@ -2501,14 +2501,232 @@ async function classifySolid(
     }
   }
 
+  // ---- B13: the measured profile of a BSpline/Bezier freeform face.
+  // A roundover's profile is a circular arc; a vertical wall's is a
+  // straight line; anything else is unmeasured, never guessed.
+  // fitCircle3D is the Kasa algebraic fit over 3D points (the points'
+  // best-fit plane supplies the 2D frame): null when the points are
+  // collinear / the system is singular (a straight wall).
+  const fitCircle3D = (
+    pts: Vec3[],
+  ): { radius: number; rms: number; maxErr: number } | null => {
+    const n = pts.length;
+    if (n < 5) return null;
+    const c = pts.reduce(
+      (a, p) => ({ x: a.x + p.x / n, y: a.y + p.y / n, z: a.z + p.z / n }),
+      { x: 0, y: 0, z: 0 },
+    );
+    // Newell normal of the point polygon = the fit plane's normal.
+    let nx = 0;
+    let ny = 0;
+    let nz = 0;
+    for (let i = 0; i < n; i++) {
+      const a = pts[i]!;
+      const b = pts[(i + 1) % n]!;
+      nx += (a.y - b.y) * (a.z + b.z);
+      ny += (a.z - b.z) * (a.x + b.x);
+      nz += (a.x - b.x) * (a.y + b.y);
+    }
+    const nn = Math.hypot(nx, ny, nz);
+    if (nn < 1e-12) return null;
+    const u: Vec3 = { x: nx / nn, y: ny / nn, z: nz / nn };
+    const ref: Vec3 = Math.abs(u.z) < 0.9 ? { x: 0, y: 0, z: 1 } : { x: 1, y: 0, z: 0 };
+    const e1: Vec3 = {
+      x: u.y * ref.z - u.z * ref.y,
+      y: u.z * ref.x - u.x * ref.z,
+      z: u.x * ref.y - u.y * ref.x,
+    };
+    const e1n = Math.hypot(e1.x, e1.y, e1.z);
+    if (e1n < 1e-12) return null;
+    e1.x /= e1n;
+    e1.y /= e1n;
+    e1.z /= e1n;
+    const e2: Vec3 = {
+      x: u.y * e1.z - u.z * e1.y,
+      y: u.z * e1.x - u.x * e1.z,
+      z: u.x * e1.y - u.y * e1.x,
+    };
+    const xy = pts.map((p) => {
+      const d = { x: p.x - c.x, y: p.y - c.y, z: p.z - c.z };
+      return [d.x * e1.x + d.y * e1.y + d.z * e1.z, d.x * e2.x + d.y * e2.y + d.z * e2.z] as const;
+    });
+    let sx = 0;
+    let sy = 0;
+    let sxx = 0;
+    let syy = 0;
+    let sxy = 0;
+    let sxz = 0;
+    let syz = 0;
+    let sz = 0;
+    for (const [x, y] of xy) {
+      const z = x * x + y * y;
+      sx += x;
+      sy += y;
+      sxx += x * x;
+      syy += y * y;
+      sxy += x * y;
+      sxz += x * z;
+      syz += y * z;
+      sz += z;
+    }
+    const A = [
+      [sxx, sxy, sx],
+      [sxy, syy, sy],
+      [sx, sy, n],
+    ];
+    const B = [sxz, syz, sz];
+    const det3 = (M: number[][]): number =>
+      M[0]![0]! * (M[1]![1]! * M[2]![2]! - M[1]![2]! * M[2]![1]!) -
+      M[0]![1]! * (M[1]![0]! * M[2]![2]! - M[1]![2]! * M[2]![0]!) +
+      M[0]![2]! * (M[1]![0]! * M[2]![1]! - M[1]![1]! * M[2]![0]!);
+    const det = det3(A);
+    if (Math.abs(det) < 1e-12) return null;
+    const repl = (j: number): number => {
+      const M = A.map((r) => [...r]);
+      for (let k = 0; k < 3; k++) M[k]![j] = B[k]!;
+      return det3(M);
+    };
+    const a = repl(0) / det;
+    const b = repl(1) / det;
+    const cc = repl(2) / det;
+    const cx = a / 2;
+    const cy = b / 2;
+    const radius = Math.sqrt(Math.max(0, cc + cx * cx + cy * cy));
+    let se = 0;
+    let maxErr = 0;
+    for (const [x, y] of xy) {
+      const e = Math.abs(Math.hypot(x - cx, y - cy) - radius);
+      se += e * e;
+      maxErr = Math.max(maxErr, e);
+    }
+    return { radius, rms: Math.sqrt(se / n), maxErr };
+  };
+  // Max perpendicular deviation of points from their end-to-end chord
+  // (the straightness test: a vertical wall's profile is a straight line).
+  const chordDeviation = (pts: Vec3[]): number => {
+    if (pts.length < 2) return 0;
+    const a = pts[0]!;
+    const b = pts[pts.length - 1]!;
+    const ab = { x: b.x - a.x, y: b.y - a.y, z: b.z - a.z };
+    const L = Math.hypot(ab.x, ab.y, ab.z);
+    if (L < 1e-12) return 0;
+    let m = 0;
+    for (const p of pts) {
+      const ap = { x: p.x - a.x, y: p.y - a.y, z: p.z - a.z };
+      const cr = {
+        x: ap.y * ab.z - ap.z * ab.y,
+        y: ap.z * ab.x - ap.x * ab.z,
+        z: ap.x * ab.y - ap.y * ab.x,
+      };
+      m = Math.max(m, Math.hypot(cr.x, cr.y, cr.z) / L);
+    }
+    return m;
+  };
+  /** The measured profile of a BSpline/Bezier freeform face (B13):
+   * - "roundover": the profile is a circular arc of the returned radius
+   *   (clean fit: rms <= 0.01 AND the fitted radius is the band height
+   *   within 5%), or a corner wrap of one (cornerWrap: the section is
+   *   not a clean arc — the face turns a tight plan corner, so its
+   *   iso-line / seam curves are space curves, not planar arcs — and the
+   *   radius is the profile-band height, corroborated by a Z-spanning
+   *   seam edge fitting within 25% of the band with rms <= 0.10).
+   * - "wall": the profile is straight — a vertical wall, no radius.
+   * - "unknown": neither, and no radius is named (never guessed).
+   * SlingShot first-hand: straight-run roundovers fit R=5.000 rms 0.0000
+   * at every station; corner wraps fit R 5.98–6.68 (iso-line) / 5.19–5.71
+   * (seam) with rms <= 0.08 on a 5.000 mm band; walls are straight
+   * (deviation 0.0000, arc length = Z span). */
+  type BsplineProfile =
+    | { kind: "roundover"; radius: number; cornerWrap: boolean }
+    | { kind: "wall" }
+    | { kind: "unknown" };
+  const measureBsplineProfile = (face: FaceRec, zmin: number, zmax: number): BsplineProfile => {
+    const uv = kernel.uvBounds(face.handle);
+    const midU = (uv.uMin + uv.uMax) / 2;
+    const midV = (uv.vMin + uv.vMax) / 2;
+    const iso = (dir: "u" | "v"): Vec3[] => {
+      const pts: Vec3[] = [];
+      for (let i = 0; i <= 12; i++) {
+        const t = i / 12;
+        pts.push(
+          kernel.surfacePoint(
+            face.handle,
+            dir === "u" ? uv.uMin + (uv.uMax - uv.uMin) * t : midU,
+            dir === "v" ? uv.vMin + (uv.vMax - uv.vMin) * t : midV,
+          ),
+        );
+      }
+      return pts;
+    };
+    const zRange = (pts: Vec3[]): number =>
+      pts.length ? Math.max(...pts.map((p) => p.z)) - Math.min(...pts.map((p) => p.z)) : 0;
+    const isoU = iso("u");
+    const isoV = iso("v");
+    // The profile direction is the iso-direction with the large Z range;
+    // the other runs along the edge at near-constant Z.
+    const prof = zRange(isoU) >= zRange(isoV) ? isoU : isoV;
+    if (zRange(prof) < 1.0) return { kind: "unknown" };
+    const fit = fitCircle3D(prof);
+    // Clean arc: the fit is near-exact AND the fitted radius is the band
+    // height (a quarter-round's radius is its profile height). Both
+    // guards matter: a corner wrap's oblique section can fit a circle
+    // with rms 0.047 yet read R 5.98 on a 5.000 mm band — that reading
+    // is the section, not the radius, and naming it would be false
+    // precision. Clean faces fit R=5.000 rms 0.0000 on SlingShot.
+    const zSpan0 = face.bbox.zmax - face.bbox.zmin;
+    if (
+      fit !== null &&
+      fit.rms <= 0.01 &&
+      fit.radius >= 0.5 &&
+      fit.radius <= 500 &&
+      Math.abs(fit.radius - zSpan0) / zSpan0 <= 0.05
+    ) {
+      return { kind: "roundover", radius: pyRound(fit.radius, 3), cornerWrap: false };
+    }
+    if (chordDeviation(prof) <= 0.02) return { kind: "wall" };
+    // Corner wrap: the profile band height IS the roundover radius for a
+    // quarter-round tangent to the flat face and the vertical wall — but
+    // only when the band starts at the stock face and a Z-spanning seam
+    // edge corroborates it (same order as the band, near-circular).
+    const zSpan = face.bbox.zmax - face.bbox.zmin;
+    const bandAtFace =
+      Math.abs(face.bbox.zmin - zmin) < 0.05 || Math.abs(face.bbox.zmax - zmax) < 0.05;
+    if (!bandAtFace || zSpan < 0.5 || zSpan > 50) return { kind: "unknown" };
+    let bestSeam: { radius: number; rms: number } | null = null;
+    for (const e of kernel.getSubShapes(face.handle, "edge")) {
+      const { first, last } = kernel.curveParameters(e);
+      const pts: Vec3[] = [];
+      for (let i = 0; i <= 12; i++) {
+        pts.push(kernel.curvePointAtParam(e, first + ((last - first) * i) / 12));
+      }
+      if (zRange(pts) < 0.9 * zSpan) continue;
+      const f = fitCircle3D(pts);
+      if (f !== null && (bestSeam === null || f.rms < bestSeam.rms)) bestSeam = f;
+    }
+    if (
+      bestSeam !== null &&
+      Math.abs(bestSeam.radius - zSpan) / zSpan <= 0.25 &&
+      bestSeam.rms <= 0.1
+    ) {
+      return { kind: "roundover", radius: pyRound(zSpan, 3), cornerWrap: true };
+    }
+    return { kind: "unknown" };
+  };
+
   // ---- post-processing plan
   const locateFeature = (
     cx: number,
     cy: number,
     cz: number,
     zLow?: number,
+    // B13: a freeform face's CENTRE can sit millimetres inside the
+    // silhouette (a roundover's centre is ~R/2 in from the wall, and the
+    // silhouette is the flat faces' outline, inset R from the wall), so
+    // the centre test misses it. The caller may instead pass the
+    // boundary test: the face's outer wire touches the silhouette.
+    outerByBoundary = false,
   ): { key: string; text: string; pocket: PocketRec | null } => {
-    if (profilePoly.length && distToPolyBoundary(cx, cy, profilePoly) < 2.0) {
+    if (profilePoly.length && (outerByBoundary || distToPolyBoundary(cx, cy, profilePoly) < 2.0)) {
       if (cz > zmax - 3.0) return { key: "outer_top", text: "outer top edge", pocket: null };
       if (cz < zmin + 3.0) return { key: "outer_bottom", text: "outer bottom edge", pocket: null };
       return { key: "outer_edge", text: "outer edge", pocket: null };
@@ -2583,7 +2801,21 @@ async function classifySolid(
       }
     } else {
       const c = f.center;
-      ({ key: locKey, text: locText, pocket } = locateFeature(c.x, c.y, c.z, f.bbox.zmin));
+      // B13: for a freeform face the centre test above can miss the outer
+      // edge (SlingShot roundover centres sit 3.5–4.1 mm from the
+      // silhouette) — test the face's boundary instead: its flat-face
+      // tangent edge lies ON the silhouette. Fillet/chamfer/taper keep
+      // the centre test (their centres hug the edge).
+      let touchesOuter = false;
+      if (kind === "freeform" && profilePoly.length) {
+        for (const p of wireSamplePoints(kernel, f.outer)) {
+          if (distToPolyBoundary(p.x, p.y, profilePoly) < 2.0) {
+            touchesOuter = true;
+            break;
+          }
+        }
+      }
+      ({ key: locKey, text: locText, pocket } = locateFeature(c.x, c.y, c.z, f.bbox.zmin, touchesOuter));
     }
     // V4.17: a fillet at a pocket floor is the bull-nose signal —
     // its radius is recorded on the pocket (below), so the
@@ -2665,11 +2897,22 @@ async function classifySolid(
     if (feature === "tapered wall") {
       [method, step, alt] = POST_TABLE[`taper/${locKey}`] ?? POST_TABLE["taper/pocket_top"]!;
     } else if (kind === "freeform") {
-      // A sculpted surface on the OUTER edge is a roundover in
+      // B13: a sculpted surface on the OUTER edge is a roundover in
       // practice: router table is the default (fast, and the CNC
       // alternative would need a two-sided setup when the face
-      // is on the bottom of the stock — Brandon 2026-11-08).
-      if (locKey === "outer_top" || locKey === "outer_bottom" || locKey === "outer_edge") {
+      // is on the bottom of the stock — Brandon 2026-11-08). But the
+      // call is only a roundover when the profile MEASURES as one:
+      // an unmeasured face keeps the STL text and says so, and a
+      // straight profile is a wall the profile pass cuts, not a
+      // roundover. Only "sculpted surface" faces measure — a freeform
+      // tapered wall keeps its own call above.
+      const prof: BsplineProfile =
+        feature === "sculpted surface" ? measureBsplineProfile(f, zmin, zmax) : { kind: "unknown" };
+      const outer = locKey === "outer_top" || locKey === "outer_bottom" || locKey === "outer_edge";
+      if (prof.kind === "roundover" && outer) {
+        feature = "roundover";
+        params = `R${fmt(prof.radius)} mm${prof.cornerWrap ? " (corner wrap)" : ""}`;
+        tool = `roundover bit R${fmt(prof.radius)} mm`;
         if (locKey === "outer_bottom") {
           alt =
             "CNC 3D instead: 3D rough + finish from an STL in VCarve — but this face is on the bottom of the stock, so that needs a two-sided setup (flip + registration).";
@@ -2677,8 +2920,43 @@ async function classifySolid(
           alt = "CNC 3D instead: 3D rough + finish from an STL in VCarve.";
         }
         method = "router_table";
+        const edgeWord =
+          locKey === "outer_top" ? "top outer edge" : locKey === "outer_bottom" ? "bottom outer edge" : "outer edge";
+        const flipWord = locKey === "outer_bottom" ? " (flip the part over)" : "";
         step =
-          "Round over the outer edge on the router table after the CNC cut — pick a roundover bit close to the modelled profile; it does not have to match exactly.";
+          `Round over the ${edgeWord} on the router table${flipWord} after the CNC cut — ` +
+          `measured R${fmt(prof.radius)} mm; use an R${fmt(prof.radius)} mm roundover bit.`;
+      } else if (prof.kind === "wall") {
+        // Straight profile on the stock outline: a vertical wall the
+        // CNC profile pass already cuts — no 3D rough/finish, no bit.
+        // (Gated on touching the stock bbox in X/Y so an interior
+        // straight BSpline wall keeps its existing call.)
+        const onStockOutline =
+          Math.abs(f.bbox.xmin - bb.xmin) < 0.05 ||
+          Math.abs(f.bbox.xmax - bb.xmax) < 0.05 ||
+          Math.abs(f.bbox.ymin - bb.ymin) < 0.05 ||
+          Math.abs(f.bbox.ymax - bb.ymax) < 0.05;
+        if (onStockOutline) {
+          feature = "vertical wall";
+          params = `straight, Z ${fmt(f.bbox.zmin)}–${fmt(f.bbox.zmax)}`;
+          tool = "CNC profile pass (PROFILE_THRU)";
+          method = "cnc_3d";
+          step =
+            "Vertical wall — cut by the CNC profile pass (PROFILE_THRU follows the spline outline); no 3D rough/finish needed.";
+          alt = null;
+        } else {
+          [method, step, alt] = POST_TABLE["freeform/other"]!;
+        }
+      } else if (prof.kind === "roundover") {
+        // Measured roundover, not on the outer edge: name the radius,
+        // keep the STL recommendation (no router-table option there).
+        params = `R${fmt(prof.radius)} mm roundover${prof.cornerWrap ? " (corner wrap)" : ""}`;
+        [method, step, alt] = POST_TABLE["freeform/other"]!;
+      } else if (outer) {
+        // Outer edge but no measurable radius: do NOT call it a
+        // roundover — keep the STL text and say the radius is unmeasured.
+        params = `${info.surfaceType ?? "freeform"} (roundover radius not measurable from the profile)`;
+        [method, step, alt] = POST_TABLE["freeform/other"]!;
       } else {
         [method, step, alt] = POST_TABLE["freeform/other"]!;
       }

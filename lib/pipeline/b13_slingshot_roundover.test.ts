@@ -105,7 +105,10 @@ describe("corpus-b13: SlingShot roundovers name a measured radius", () => {
       expect(e.step).toContain("R5.00 mm");
       expect(e.cnc_alternative).toContain("CNC 3D instead");
     }
-    const byLocation = new Map(roundovers.map((e) => [e.location, facesOf(e)]));
+    const byLocation = new Map<string, number>();
+    for (const e of roundovers) {
+      byLocation.set(e.location, (byLocation.get(e.location) ?? 0) + facesOf(e));
+    }
     expect(byLocation.get("outer top edge")).toBe(14);
     expect(byLocation.get("outer bottom edge")).toBe(14);
   });
@@ -121,18 +124,21 @@ describe("corpus-b13: SlingShot roundovers name a measured radius", () => {
 
   test("the straight walls are named as walls, not roundovers", () => {
     const walls = manifest.post_process.filter((e) => e.feature === "vertical wall");
-    expect(walls.length).toBe(1);
-    expect(facesOf(walls[0]!)).toBe(2);
-    expect(walls[0]!.params).toContain("straight, Z 5.00");
-    expect(walls[0]!.step).toContain("profile pass");
-    expect(walls[0]!.step).not.toContain("3D rough + finish from an STL");
+    // One entry per wall face (their locations differ: the two half-part walls).
+    expect(walls.length).toBe(2);
+    expect(walls.reduce((n, e) => n + facesOf(e), 0)).toBe(2);
+    for (const w of walls) {
+      expect(w.params).toContain("straight, Z 5.00");
+      expect(w.step).toContain("profile pass");
+      expect(w.step).not.toContain("3D rough + finish from an STL");
+    }
     // No roundover entry claims the mid-height wall faces.
     expect(manifest.post_process.filter((e) => e.feature === "roundover" && e.location.includes("Z 10.00"))).toEqual([]);
   });
 
   test("the post-processing plan collapses to the counted entries", () => {
-    // 4 roundover entries (top/bottom x clean/corner-wrap) + 1 wall entry.
-    expect(manifest.post_process.length).toBe(5);
-    expect(manifest.flags.filter((f) => f.startsWith("POST-PROCESS")).length).toBe(5);
+    // 4 roundover entries (top/bottom x clean/corner-wrap) + 2 wall entries.
+    expect(manifest.post_process.length).toBe(6);
+    expect(manifest.flags.filter((f) => f.startsWith("POST-PROCESS")).length).toBe(6);
   });
 });
