@@ -564,6 +564,9 @@ function planSummaryFromJob(job: any): any {
     parts: Array.isArray(job?.parts) ? job.parts.length : 0,
     layers: Array.isArray(job?.layers) ? job.layers.length : 0,
     flags: Array.isArray(job?.flags) ? job.flags.length : 0,
+    // V4.26: the job's Z-zero ("top" default / "bottom" = bed
+    // zero) — missing reads as "top", like everywhere else.
+    z_zero: job?.z_zero === "bottom" ? "bottom" : "top",
     plan: first
       ? {
           id: first.id ?? "A",

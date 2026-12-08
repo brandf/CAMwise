@@ -25,7 +25,7 @@
  *
  *   GET  /api/jobs            -> { jobs: [{ id, created, status,
  *                             job_version, summary: { parts, layers,
- *                             flags, plan: { id, tools[], tool_changes,
+ *                             flags, z_zero, plan: { id, tools[], tool_changes,
  *                             total_seconds, minutes } } | null,
  *                             can_rerun_from_inputs? }] } — newest first.
  *   GET  /api/jobs/:id       -> { job, status, cancelled,

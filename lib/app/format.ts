@@ -102,6 +102,16 @@ export function planSummary(manifest: Obj): string {
   );
 }
 
+/** The job's Z-zero setting (docs-v3/z_zero.md): "top" by
+ * default, "bottom" = bed zero. Missing reads as "top"
+ * everywhere (lib/model/z_zero.ts), so an old job without
+ * the key prints the default. The setting only — never a
+ * derived part placement (Nov 27: Z-zero is independent of
+ * part alignment). */
+function zZeroLine(manifest: Obj): string {
+  return manifest["z_zero"] === "bottom" ? "z-zero: bottom (bed zero)" : "z-zero: top";
+}
+
 /** One-paragraph human summary of a finished plan
  * (mldxf.py summarize_plan_human). */
 export function summarizePlanHuman(manifest: Obj, jobDir: string): string {
@@ -110,6 +120,7 @@ export function summarizePlanHuman(manifest: Obj, jobDir: string): string {
   const nLayers = asArr(manifest["layers"]).length;
   const nFlags = asArr(manifest["flags"]).length;
   const lines = [`wrote ${jobDir}`, `${nParts} part(s), ${nLayers} layers, ${nFlags} flags`];
+  lines.push(zZeroLine(manifest));
   const excluded = asArr(manifest["excluded_parts"]);
   if (excluded.length > 0) {
     // B8: the named list of the parts that do not fit — the
@@ -289,6 +300,10 @@ export function formatJobHuman(manifest: Obj, jobDir: string): string {
   if (manifest["cut_direction"] === "climb" || manifest["cut_direction"] === "conventional") {
     lines.push(`cut direction: ${manifest["cut_direction"]}`);
   }
+  // V4.26: the job's Z-zero, in the same place — always
+  // printed (missing reads as "top"), so the summary states
+  // the setting the job was planned under.
+  lines.push(zZeroLine(manifest));
   if (manifest["registration_pins"]) {
     const pins = asArr(manifest["registration_pins"]);
     lines.push(
