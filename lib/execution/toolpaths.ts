@@ -3490,6 +3490,27 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
         entry.moves.push(...tabbedContourMoves(c.segs, zBot, tabThick, lifted, startZ));
       });
     }
+    // Bottom pass, tab-less: one more full traversal flat at
+    // zBot. Without it the last level is only the helical
+    // descent prevZ->zBot (and a single-level through-cut only
+    // its entry ramp), leaving a ramp floor along the contour —
+    // reachable today via config tabs.enabled=false
+    // (p06residue §4.1: slot residue 262.3 vs wedge-only 69.7).
+    // The descent ends at each contour's start, so a single
+    // contour needs no reposition; later contours re-enter
+    // from clearance, mirroring the tabbed traversal.
+    if (isBottom && !useTabs) {
+      contours.forEach((c) => {
+        const start = segStart(c.segs[0]);
+        const at = lastXY(entry.moves);
+        if (at && dist(at, start) > 0.001) {
+          entry.moves.push(mvRapid(at.x, at.y, clearanceZ));
+          entry.moves.push(mvRapid(start.x, start.y, clearanceZ));
+          entry.moves.push(mvFeed(start.x, start.y, zBot));
+        }
+        entry.moves.push(...contourMoves(c.segs, zBot, zBot));
+      });
+    }
     const at = lastXY(entry.moves);
     if (at) entry.moves.push(mvRapid(at.x, at.y, clearanceZ));
     entries.push(entry);

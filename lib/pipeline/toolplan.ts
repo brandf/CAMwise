@@ -2016,8 +2016,8 @@ export function estPocket(
  * closed loop, plus an entry plunge from clearance at every
  * level, the rapids that go with it, the level-0 lead-in ramp
  * on outer profiles (through-cuts ramp along the slot itself,
- * so no extra length there), and the tabbed bottom traversal
- * when the layer takes tabs. */
+ * so no extra length there), and the bottom traversal flat
+ * at zBot (tabbed or tab-less). */
 function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings, overcut = 0.0): number {
   const e = layer.est;
   const perim = e.perimeter_mm ?? 0;
@@ -2102,20 +2102,23 @@ function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings,
   if (!isThroughCut(layer)) {
     total += (contours * Math.max(2 * tool.dia_mm, 10.0)) / feed;
   }
-  // Tabbed bottom traversal: one more full contour, and a
-  // reposition per loop (none when the layer is a single loop —
-  // the tool already ends at its start). The ramps over the tab
-  // spans ride the contour at feed rate (B23: no vertical plunge
-  // at a tab boundary), so they add no plunge time — the old
-  // 2*count*tab_thick/plunge term counted vertical lifts that no
-  // longer exist.
-  if (useTabs) {
+  // Bottom traversal: one more full contour flat at zBot, and
+  // a reposition per loop (none when the layer is a single
+  // loop — the tool already ends at its start). Flown with
+  // tabs (riding tab_thickness high over each span; the ramps
+  // over the spans ride the contour at feed rate, B23: no
+  // vertical plunge at a tab boundary, so they add no plunge
+  // time — the old 2*count*tab_thick/plunge term counted
+  // vertical lifts that no longer exist) and without tabs
+  // (flat at zBot, clearing the final helical descent's ramp
+  // floor — v426tablesszbot).
+  {
     total += contourPerim / feed;
     if (contours > 1) {
-      // Tab-pass reposition: the tool re-enters each loop from
-      // the opposite end — one return (last start → first) plus
-      // the inter-loop path (Finding-6, V3's `approach_len +=
-      // path + ret`). With no starts the nominal stands.
+      // Bottom-pass reposition: the tool re-enters each loop
+      // from the opposite end — one return (last start → first)
+      // plus the inter-loop path (Finding-6, V3's `approach_len
+      // += path + ret`). With no starts the nominal stands.
       total +=
         contours * ((gap + depth) / RAPID_MM_S + (gap + depth) / plunge) +
         (hasStarts ? path + ret : contours * APPROACH_MM) / RAPID_MM_S;
