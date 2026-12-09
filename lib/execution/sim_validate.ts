@@ -213,7 +213,19 @@ export interface StockOverlay {
    * eight_parts P01 window-slug mechanism. Closure is the
    * windowweb §4 item 1 decision (generator hole-clearing
    * or a separated-slug carve-out), pinned minimally in
-   * hole_slug_core.test.ts; no validator change here. */
+   * hole_slug_core.test.ts; no validator change here.
+   *
+   * Census (v426slugcensus, windowweb §4.1 prep): across
+   * fresh home-config jobs for all five bench parts, counted
+   * slug total is 2789.07 mm³ — eight_parts P01 window slug
+   * 2312.40 (83%), eight P06 36.72, machined 92.82 (4 slugs),
+   * kookabus P02 28.44 + P03 318.69; container and
+   * real_container have no slugs. Counted slug equals
+   * extra_kerf_void wherever a part's extra is hole-only, so
+   * nothing is silently hidden. Clearing cost is negligible
+   * on the EM6.35 jobs holding 83%+ of volume and dominated
+   * by EM0.50 kookabus; battery v426slugcensus §3 prices it
+   * per slug. Totals pinned in slug_census.test.ts. */
   holeAt: Uint8Array;
   holePartAt: Uint8Array;
   holeSkippedAt: Uint8Array;
