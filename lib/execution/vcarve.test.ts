@@ -553,3 +553,69 @@ describe("buildVCarve collapsed-offset flat (slice C)", () => {
     }
   });
 });
+
+// ---------------------------------------------------------------- F4 §4
+// No-flat-tool fallback contouring (battery_v424f4raster §4 residual):
+// without a flat endmill (no standard endmill fits the bit, or a stale
+// plan names none) the whole flat still rasters — 40x60 rect 481 lines /
+// 1924 moves / 962 rapids / 18768.620 mm feed incl. plunges, 120x120
+// 1081 lines / 128660.620 mm (probe §0, base tree). The fallback clears
+// contour-parallel instead: boundary lobes at clearance R plus tip
+// paths at R+step, R+2step, ... until the lobes vanish (40x60: 139
+// passes / 13344.000 mm contour feed), mirroring the F4 strip
+// construction. Hostile shapes measured in §0: a circle's direct
+// insets vanish past 21 mm (chord-bias validity rejection) and a
+// dumbbell's at the exact neck pinch (d = 8), and mitered concave
+// corners leave a 1.68 mm ridge pocket on a staircase — the family
+// construction must cover all three (split-path lobes at concave
+// vertices, skip isolated empty insets, exact-validated single-offset
+// rescue, supplement raster where the family leaves a hole).
+// M1 RED: the fallback entry is still the raster on the base tree.
+describe("buildVCarve fallback contours (F4 §4)", () => {
+  const layer = { layer: "VCARVE", operation: "vcarve", part: "P1", start_depth: 0, cut_depth: 12 };
+  const plan = { operation: "vcarve", kind: "finish", layer: "VCARVE", tool_id: "T1", allowance_mm: 0, tabs: null };
+  const part = { name: "P1", z_top: 12, top_z: 12 };
+  const feedMm = (moves: { t: string; x: number; y: number; z: number }[]) => {
+    let feed = 0;
+    for (let i = 1; i < moves.length; i++) {
+      if (moves[i]!.t === "feed") {
+        feed += Math.hypot(moves[i]!.x - moves[i - 1]!.x, moves[i]!.y - moves[i - 1]!.y, moves[i]!.z - moves[i - 1]!.z);
+      }
+    }
+    return feed;
+  };
+
+  test("40x60 rect, no flat tool: 139 contour passes, no raster", () => {
+    const entries = buildVCarve(layer, plan, vbit(90, 12), part, 17, [rectLoop(0, 0, 40, 60)]);
+    expect(entries.flatMap((e) => e.skipped)).toEqual([]);
+    expect(entries.filter((e) => e.notes[0]?.includes("flat raster")).length).toBe(0);
+    const contours = entries.filter((e) => e.notes[0]?.includes("flat contours"));
+    expect(contours.length).toBe(1);
+    expect(contours[0]!.notes[0]).toContain("139 passes");
+    // Contour feed 13344.000 + 139 plunges of 11 mm; the raster it
+    // replaces fed 18768.620 with 962 rapids.
+    expect(feedMm(contours[0]!.moves)).toBeCloseTo(13344 + 139 * 11, 0);
+    expect(contours[0]!.moves.filter((m) => m.t === "rapid").length).toBe(278);
+    expect(entries.filter((e) => e.notes[0]?.includes("flat-boundary pass")).length).toBe(1);
+    // Every contour feed target stays in the flat region.
+    const loopPts = loopPoints(rectLoop(0, 0, 40, 60));
+    for (const m of contours[0]!.moves) {
+      if (m.t !== "feed" || m.z !== 6) continue;
+      expect(distToLoop({ x: m.x, y: m.y }, loopPts)).toBeGreaterThanOrEqual(6 - 0.05);
+    }
+  }, 60_000);
+
+  test("taper, no flat tool: boundary lobe + 77 contour passes, no raster", () => {
+    // The taper's whole-loop offset collapses, so the raster path had
+    // no boundary pass; the contour family takes the offset's lobe
+    // (the F1 construction) and marches it inward.
+    const entries = buildVCarve(layer, plan, vbit(90, 12), part, 17, [taperLoop]);
+    expect(entries.flatMap((e) => e.skipped)).toEqual([]);
+    expect(entries.filter((e) => e.notes[0]?.includes("flat raster")).length).toBe(0);
+    expect(entries.filter((e) => e.notes[0]?.includes("flat-boundary pass")).length).toBe(1);
+    const contours = entries.filter((e) => e.notes[0]?.includes("flat contours"));
+    expect(contours.length).toBe(1);
+    expect(contours[0]!.notes[0]).toContain("77 passes");
+    expect(feedMm(contours[0]!.moves)).toBeCloseTo(4409.880 + 77 * 11, 0);
+  }, 60_000);
+});

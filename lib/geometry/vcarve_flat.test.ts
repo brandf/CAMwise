@@ -313,3 +313,90 @@ describe("strip contour moves (V4.26 F4 §4)", () => {
     expect(price(s)).toBeCloseTo(380.571, 2);
   }, 60_000);
 });
+// F4 §4: the no-flat-tool fallback stats price the contour family
+// buildVCarve emits (boundary lobes + contours at R+step, R+2step, ...
+// until the lobes vanish), not the whole-flat raster. Measured
+// first-hand in battery_v426f4fallback §0 (probe5, base tree):
+// 40x60 rect 139 passes / 13344.000 mm / across 19.516, boundary
+// 152.000/1; fixture taper 77 / 4409.880 / 9.448, boundary lobe
+// 114.597/1 (the raster stats were 171 / 4478.425 / 56.567, boundary
+// 0 — the whole-loop offset collapses); dumbbell 276 / 15450.918 /
+// 100.981, boundary 225.514/2 (direct insets vanish at the exact neck
+// pinch d = 8 and must be skipped, not stop the family; greedy
+// pass ordering keeps across at 100.981, not the interleaved
+// 22015.341); staircase 174 / 20713.933 / 24.466, boundary 226.849/1
+// (split-path lobes arc around the concave vertices — mitered lobes
+// leave a 1.68 mm ridge pocket); circle r30 239 / 18020.175 / 23.800,
+// boundary 150.796/1 (direct insets past 21 mm are rejected by the
+// sampled-chord validity check and rescued by the exact-validated
+// single offset). M1 RED: default mode still returns the raster scan.
+describe("vcarveFlatStats fallback contours (F4 §4)", () => {
+  test("40x60 rect: 139 contour passes priced, not 481 raster lines", () => {
+    const s = vcarveFlatStats(rectLoop(40, 60), 6, 0.1);
+    expect(s.lines).toBe(139);
+    expect(s.plunges).toBe(139);
+    expect(s.feedMm).toBeCloseTo(13344.0, 2);
+    expect(s.acrossMm).toBeCloseTo(19.516, 2);
+    expect(s.boundaryFeedMm).toBeCloseTo(152.0, 2);
+    expect(s.boundaryPlunges).toBe(1);
+    expect(s.boundarySections).toEqual([{ firstPt: { x: 6, y: 6 }, lastPt: { x: 6, y: 6 } }]);
+    expect(s.firstPt!.x).toBeCloseTo(6.1, 3);
+    expect(s.lastPt!.x).toBeCloseTo(19.9, 3);
+  }, 60_000);
+
+  test("fixture taper: boundary lobe + 77 contour passes priced", () => {
+    const [taper] = vcarveLoops();
+    const s = vcarveFlatStats(taper!, 6, 0.1);
+    expect(s.lines).toBe(77);
+    expect(s.plunges).toBe(77);
+    expect(s.feedMm).toBeCloseTo(4409.880, 2);
+    expect(s.acrossMm).toBeCloseTo(9.448, 2);
+    expect(s.boundaryFeedMm).toBeCloseTo(114.597, 2);
+    expect(s.boundaryPlunges).toBe(1);
+    expect(s.boundarySections.length).toBe(1);
+  }, 60_000);
+
+  test("dumbbell: family survives the neck pinch, two boundary lobes", () => {
+    const pts: Pt[] = [
+      { x: 0, y: 0 }, { x: 40, y: 0 }, { x: 40, y: 16 }, { x: 80, y: 16 },
+      { x: 80, y: 0 }, { x: 120, y: 0 }, { x: 120, y: 40 }, { x: 80, y: 40 },
+      { x: 80, y: 24 }, { x: 40, y: 24 }, { x: 40, y: 40 }, { x: 0, y: 40 },
+    ];
+    const loop: Loop = {
+      layer: "", closed: true,
+      segs: pts.map((p, i) => ({ kind: "line" as const, p1: p, p2: pts[(i + 1) % pts.length]! })),
+    };
+    const s = vcarveFlatStats(loop, 6, 0.1);
+    expect(s.lines).toBe(276);
+    expect(s.plunges).toBe(276);
+    expect(s.feedMm).toBeCloseTo(15450.918, 2);
+    expect(s.acrossMm).toBeCloseTo(100.981, 2);
+    expect(s.boundaryFeedMm).toBeCloseTo(225.514, 2);
+    expect(s.boundaryPlunges).toBe(2);
+    expect(s.boundarySections.length).toBe(2);
+  }, 60_000);
+
+  test("staircase: concave vertices arc, no ridge pocket priced away", () => {
+    const s = vcarveFlatStats(staircaseLoop(0.07), 6, 0.1);
+    expect(s.lines).toBe(174);
+    expect(s.plunges).toBe(174);
+    expect(s.feedMm).toBeCloseTo(20713.933, 2);
+    expect(s.acrossMm).toBeCloseTo(24.466, 2);
+    expect(s.boundaryFeedMm).toBeCloseTo(226.849, 2);
+    expect(s.boundaryPlunges).toBe(1);
+  }, 60_000);
+
+  test("circle r30: family reaches the centre, not inset 21", () => {
+    const loop: Loop = {
+      layer: "", closed: true,
+      segs: [{ kind: "arc", c: { x: 0, y: 0 }, r: 30, a0: 0, a1: 2 * Math.PI, ccw: true }],
+    };
+    const s = vcarveFlatStats(loop, 6, 0.1);
+    expect(s.lines).toBe(239);
+    expect(s.plunges).toBe(239);
+    expect(s.feedMm).toBeCloseTo(18020.175, 2);
+    expect(s.acrossMm).toBeCloseTo(23.8, 2);
+    expect(s.boundaryFeedMm).toBeCloseTo(150.796, 2);
+    expect(s.boundaryPlunges).toBe(1);
+  }, 60_000);
+});
