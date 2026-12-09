@@ -3520,6 +3520,30 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
     entries.push(entry);
   });
   // Finish pass for a profile where the plan calls for one.
+  // Decision record (v426roughfinish, tablesszbot §4.2): the
+  // rough bottom traversal flat at zBot (tabbed, and tab-less
+  // since v426tablesszbot) is NOT skipped when allowance > 0,
+  // even though this finish also flat-traverses. The finish
+  // contour sits allowance closer to the wall than the rough
+  // contour, so its disc reach stops allowance short of the
+  // rough disc's reach into the interior: in a hole wider than
+  // two tool diameters the opposite wall's finish disc cannot
+  // cover that strip, and skipping the rough traversal leaves
+  // its ramp floor there (measured 40x40 hole, allowance 0.5:
+  // ramp/other residue 52.37 mm3, max height 1.94). In a narrow
+  // slot the finish does cover the ramp (40x8: wedge-only,
+  // ramp 0) and the rough traversal is duplicated waste — one
+  // rough contour per loop, accepted over a per-loop coverage
+  // proof. The planner never emits a profile allowance
+  // (toolplan entry() hardcodes allowance_mm 0; the finish
+  // variant splits pockets only), so this pass is reachable
+  // only from stored/hand-written plans, and no estimator term
+  // prices it — there is no estimator double-count to mirror.
+  // Known residual: this entry carries tabs:null and
+  // flat-traverses through any tab spans, cutting the tabs
+  // away (40x8 tabbed allowance 0.5: tab floor 81.43 -> 0).
+  // Making the finish respect tabs is a separate slice.
+  // Pins: lib/execution/rough_finish_allowance.test.ts.
   if (allowance > 0) {
     const entry: ToolpathEntry = {
       operation: "profile", layer: layer.layer, tool_id: tool.id,
