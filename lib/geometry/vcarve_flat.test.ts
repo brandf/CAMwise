@@ -271,7 +271,11 @@ describe("strip contour moves (V4.26 F4 §4)", () => {
     expect(segs + 3 * contours.length).toBe(2122);
     expect(collinearPairs(contours)).toBe(0);
     const strip = vcarveFlatStats(taper!, 6, 0.1, { rasterInsetMm: 6, maxInsetMm: 10.7625, boundaryLobes: true });
-    const raster = vcarveFlatStats(taper!, 6, 0.1);
+    // Raster mode explicitly: default mode became the fallback
+    // contour family in F4 §4 (77 passes / 248.825 s on this
+    // taper), which left this pin comparing strip against the
+    // family instead of the whole-flat raster it names.
+    const raster = vcarveFlatStats(taper!, 6, 0.1, { rasterInsetMm: 6 });
     expect(price(strip)).toBeCloseTo(189.499, 2);
     expect(price(raster)).toBeCloseTo(376.132, 2);
     expect(raster.lines * 4).toBe(684);

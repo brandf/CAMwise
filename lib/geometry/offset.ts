@@ -205,13 +205,35 @@ function coalesceCollinear(segs: Seg[]): Seg[] {
  *
  * The supplement raster is the safety net: horizontal runs on the
  * ridge step over flat-region points farther than one step from
- * every family path. It is empty on every measured shape (rect,
- * taper, circle, dumbbell, staircase, L, slivers) and stands as
+ * every family path. It is empty on the rect, taper, circle,
+ * dumbbell, staircase, L and sliver shapes above, and stands as
  * the whole-flat raster when the family finds nothing at all, so
  * coverage never depends on the offsetter's completeness — only
- * the cost does. Shared by buildVCarve (emission) and
- * vcarveFlatStats default mode (the estimator mirror): mirror by
- * construction, boundary sections included. */
+ * the cost does. The measured non-empty case
+ * (battery_v426supplemente2e §0) is a neck/arm exactly one bit
+ * diameter wide adjoining a wide region: the flat set there is
+ * the spine segment at clearance exactly toolR, the boundary
+ * lobes stop at the neck mouths (the inset at toolR pinches to
+ * that segment and the offsetter drops it) and every contour at
+ * d > toolR lives in the wide region, so the supplement owes the
+ * spine (E outline, two 12 mm arms, dia 12: 2 lines / 35.769 mm
+ * feed / 2 plunges / 32.000 mm across; dumbbell, 12 mm neck:
+ * 1 line / 15.749 / 1 / 0). A neck 0.2 mm wider lets the
+ * boundary lobe trace through and the supplement is empty again;
+ * 0.2 mm narrower has no flat in the neck. A spine that misses
+ * the y-grid is caught by the edgeYs inset line. Stats price the
+ * flown supplement traversal exactly (feed/across to the moves'
+ * r3 rounding, plunges exact), with the contours->supplement
+ * jump inside acrossMm — the fallback stats are one entry-chain
+ * section, so the chain does not carry that jump separately.
+ * Known cost residual, not a coverage or pricing divergence: a
+ * VERTICAL exact-width spine meets the horizontal raster as one
+ * hairline run per ridge step (189 lines / 189 plunges / 3.780 mm
+ * feed on a 25 mm stem at step 0.1) — correct and exactly
+ * priced, but an orientation choice a future slice may revisit.
+ * Shared by buildVCarve (emission) and vcarveFlatStats default
+ * mode (the estimator mirror): mirror by construction, boundary
+ * sections included. */
 export function vcarveFallbackContours(
   loop: Loop, toolR: number, step: number,
 ): {
