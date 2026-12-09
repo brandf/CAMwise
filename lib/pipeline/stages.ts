@@ -93,6 +93,7 @@ import {
   choosePlan,
   facingStockTopMm,
   fixFacingLayers,
+  planJobLayers,
   planProfileTools,
   planTools,
   profileToolDiameter,
@@ -1199,67 +1200,21 @@ export function plan(ctx: StageContext, job: Job, opts: PipelineOptions = {}): J
   const config = ctx.config;
   const planId = opts.plan ?? "";
   const settings = toolplanSettings(config.toolplan, config.cut_direction);
-  const partMinDims: Record<string, number> = Object.fromEntries(
-    job.parts.map((p) => [p.name, Math.min(p.footprint_mm[0], p.footprint_mm[1])]),
-  );
-  const partZTops: Record<string, number> = Object.fromEntries(
-    job.parts.map((p) => [p.name, p.z_top]),
-  );
-  // B24: the profile cap (the packed layout's per-part profile
-  // tools) — layout() stored each part's packed profile tool on
-  // its layout entry, and the combined plan must not exceed it,
-  // or the packed gaps don't fit (the kookabus failure). This is
-  // the same profileDias multi_part.py passes for every job,
-  // single-part included; without it the profile takes the
-  // largest tool in the set and the plan mis-ranks (machined:
-  // the profile took EM12.70 at 77.4 s instead of EM3.17 at
-  // 216.1 s, so the EM12.70 plan won at 857.7 s instead of
-  // losing at 696.4 s). A job with no layout stage (the
-  // single-part CLI path skips layout()) derives the caps from
-  // the pre-plan instead, exactly as layout() does — the packed
-  // profile tools are the pre-plan's, or the fit-rule maxima
-  // when no merged plan exists.
-  let profileCaps: Record<string, number | null> = Object.fromEntries(
-    (job.layout ?? []).map((p) => [p.name, p.profile_tool_dia_mm ?? null]),
-  );
-  if (Object.keys(profileCaps).length === 0 && job.layers.length > 0) {
-    const prePlan = planTools(job.layers, settings, partMinDims, partZTops);
-    if (prePlan.plans.length > 0) {
-      const chosenPre = choosePlan(prePlan.plans, planId)!;
-      profileCaps = planProfileTools(chosenPre);
-      for (const p of job.parts) {
-        if (!(p.name in profileCaps)) profileCaps[p.name] = null;
-      }
-    } else {
-      for (const p of job.parts) {
-        profileCaps[p.name] = profileToolDiameter(
-          job.layers.filter((L) => L.part === p.name),
-          settings,
-          Math.min(p.footprint_mm[0], p.footprint_mm[1]),
-        );
-      }
-    }
-  }
-
-  // ---- facing fix-up (B16, multi_part.py:609-618): the per-part
-  // classifier sized each part's facing layer against its own
-  // suggested thickness, but the merged stock is one board —
-  // the B7 stockTop (M3): the given material's thickness, else
-  // the tallest part with >= 1 layer. Never the suggested
-  // thickness (B1) — the generator faces from the B7 stockTop,
-  // so the plan must price from it or the validator refuses
-  // the job (facing z_bottom = stockTop − est.depth_mm).
-  const mergedStockMm = facingStockTopMm(
-    job.material !== null ? job.material.thickness : null,
+  // The argument derivation (part min-dims/z-tops, B24 profile
+  // caps from the packed layout or the pre-plan, B16 facing
+  // fix-up against the B7 stockTop, then planTools) lives in
+  // toolplan.planJobLayers — the same core replanJob() exposes
+  // for stored/fresh job re-plans, so the harness recipe cannot
+  // drift from the pipeline again (v424storedplan). It mutates
+  // job.layers (facing fix-up), as this stage always has.
+  const toolPlan = planJobLayers(
     job.layers,
     job.parts,
+    job.layout,
+    job.material !== null ? job.material.thickness : null,
+    settings,
+    planId,
   );
-  fixFacingLayers(job.layers, job.parts, mergedStockMm);
-
-  const toolPlan =
-    job.layers.length > 0
-      ? planTools(job.layers, settings, partMinDims, partZTops, profileCaps)
-      : { plans: [], error: "no layers" };
   let chosen: ReturnType<typeof choosePlan> = null;
   if (toolPlan.plans.length > 0) {
     const chosenPlan = choosePlan(toolPlan.plans, planId)!;

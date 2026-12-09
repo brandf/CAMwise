@@ -4012,6 +4012,114 @@ export function choosePlan(plans: Plan[], wantedId?: string | null): Plan | null
   return plans[0]!;
 }
 
+/** The job shape replanJob / planJobLayers read: the layers plus
+ * the per-part facts the plan stage derives its arguments from.
+ * A stored job.json and the in-memory Job both satisfy it. */
+export interface ReplanJobInput {
+  layers: (PlanInputLayer & FacingFixupLayer)[];
+  parts?: { name: string; footprint_mm: [number, number]; z_top: number }[];
+  layout?: { name: string; profile_tool_dia_mm?: number | null }[] | null;
+  material?: { thickness: number } | null;
+}
+
+export interface PlanJobLayersResult {
+  plans: Plan[];
+  error: string | null;
+  profileCaps: Record<string, number | null>;
+  facingFix: { corrected: string[]; added: string[]; dropped: string[] };
+}
+
+/** The plan stage's argument derivation, in ONE place
+ * (v424storedplan): settings already resolved by the caller;
+ * part min-dims + z-tops from the parts; profile caps from the
+ * packed layout, or — a job with no layout stage (single-part
+ * CLI) — from the pre-plan's chosen profile tools, falling back
+ * to the fit-rule maxima when no merged plan exists (B24: the
+ * combined plan must not exceed the packed profile tools, or
+ * the packed gaps don't fit — the kookabus failure; without
+ * caps the profile takes the largest tool in the set and the
+ * plan mis-ranks, machined EM12.70 winning at 857.7 s instead
+ * of losing at 696.4 s); facing fix-up against the B7
+ * stockTop (material thickness, else tallest layered part —
+ * never the suggested thickness, B1/B16); then planTools.
+ * MUTATES layers (the facing fix-up) — stages.plan() relies on
+ * that; replanJob clones first. */
+export function planJobLayers(
+  layers: (PlanInputLayer & FacingFixupLayer)[],
+  parts: NonNullable<ReplanJobInput["parts"]>,
+  layout: ReplanJobInput["layout"],
+  materialThicknessMm: number | null,
+  settings: ToolplanSettings,
+  planId = "",
+): PlanJobLayersResult {
+  const partMinDims: Record<string, number> = Object.fromEntries(
+    parts.map((p) => [p.name, Math.min(p.footprint_mm[0], p.footprint_mm[1])]),
+  );
+  const partZTops: Record<string, number> = Object.fromEntries(
+    parts.map((p) => [p.name, p.z_top]),
+  );
+  let profileCaps: Record<string, number | null> = Object.fromEntries(
+    (layout ?? []).map((p) => [p.name, p.profile_tool_dia_mm ?? null]),
+  );
+  if (Object.keys(profileCaps).length === 0 && layers.length > 0) {
+    const prePlan = planTools(layers, settings, partMinDims, partZTops);
+    if (prePlan.plans.length > 0) {
+      const chosenPre = choosePlan(prePlan.plans, planId)!;
+      profileCaps = planProfileTools(chosenPre);
+      for (const p of parts) {
+        if (!(p.name in profileCaps)) profileCaps[p.name] = null;
+      }
+    } else {
+      for (const p of parts) {
+        profileCaps[p.name] = profileToolDiameter(
+          layers.filter((L) => L.part === p.name),
+          settings,
+          Math.min(p.footprint_mm[0], p.footprint_mm[1]),
+        );
+      }
+    }
+  }
+  const mergedStockMm = facingStockTopMm(materialThicknessMm, layers, parts);
+  const facingFix = fixFacingLayers(layers, parts, mergedStockMm);
+  const toolPlan =
+    layers.length > 0
+      ? planTools(layers, settings, partMinDims, partZTops, profileCaps)
+      : { plans: [], error: "no layers" };
+  return { plans: toolPlan.plans, error: toolPlan.error, profileCaps, facingFix };
+}
+
+/** The canonical re-plan of a stored or fresh job's layers
+ * (v424storedplan, F1 §4): planJobLayers over a CLONE, so the
+ * input job is never mutated. cfg is the toolplan config the
+ * job ran under — for the bench jobs, the preferences toolplan
+ * recorded in config_snapshot (tool_change_seconds 120, tabs
+ * thickness 1.0; code defaults give a different, wrong recipe).
+ *
+ * This reproduces a FRESH CLI job's Plan A exactly (all five
+ * home-series jobs, battery log §3). It does NOT reproduce the
+ * stored bench tool_plans, and nothing can: those are Nov-27
+ * cli 2.0.0 Python-era plans (D-drill tools, EM0.50 pockets,
+ * pre-B24 overcut eligibility, an older estimator) over layers
+ * the current classifier no longer emits. The stored numbers
+ * are provenance; the proof recipe is branch-vs-base under
+ * this one helper (docs-v4/stages-port.md §Re-plan proof). */
+export function replanJob(
+  job: ReplanJobInput,
+  cfg: ToolplanConfig,
+  cutDirection?: CutDirection | null,
+  planId = "",
+): PlanJobLayersResult {
+  const settings = toolplanSettings(cfg, cutDirection);
+  return planJobLayers(
+    structuredClone(job.layers),
+    job.parts ?? [],
+    job.layout ?? null,
+    job.material !== null && job.material !== undefined ? job.material.thickness : null,
+    settings,
+    planId,
+  );
+}
+
 /** Post-processing steps for manifest.txt, from the
  * POST-PROCESS flags: "[PART] POST-PROCESS [method]:
  * <detail> — <step>". Groups identical (method, step)

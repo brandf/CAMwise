@@ -496,3 +496,42 @@ change; watch for recurrence in the full suite run.
 - **`toolplan.ts` contains 2 literal NUL bytes** (intentional
   `\x00` key separators in template literals) — grep treats
   it as binary; use `grep -a`. Not an encoding problem.
+
+## Re-plan proof (v424storedplan, F1 §4)
+
+The five-job re-plan proof has ONE entry point:
+`replanJob(job, toolplanCfg)` in `lib/pipeline/toolplan.ts`
+(non-mutating; `planJobLayers` is the mutating core
+`stages.plan()` itself calls, so the recipe cannot drift from
+the pipeline). It derives part min-dims/z-tops, B24 profile
+caps (packed layout, else pre-plan, else fit-rule maxima),
+runs the B16 facing fix-up against the B7 stockTop, then
+`planTools`. For the bench jobs the cfg is the preferences
+toolplan recorded in each job's `config_snapshot`
+(`tool_change_seconds` 120, tabs thickness 1.0) — code
+defaults (300 / 3.0, no caps/min-dims/z-tops) are a different,
+wrong recipe (container 223.0/300 vs the canonical 238.0/120).
+
+What it proves, and what it does not:
+
+- **Fresh CLI job → exact reproduction.** Re-planning a fresh
+  home-series job's layers returns its Plan A exactly (all
+  five: container 437.4, real_container_auto 487.5, machined
+  505.4, eight_parts 1460.7, kookabus 36987.7 total). This is
+  the sanity bar for the recipe itself.
+- **Stored bench jobs → pinned drift, not reproduction.** The
+  stored `tool_plan`s are Nov-27 cli 2.0.0 Python-era plans
+  (D-drill tools, EM0.50 pockets, pre-B24 overcut eligibility,
+  an older estimator) over layers the current classifier no
+  longer emits. Canonical re-plan vs stored (cutting/change):
+  container 238.0/120 vs 243.5/120, real_container_auto
+  165.8/240 vs 215.6/240, machined 208.3/120 vs 228.7/120,
+  eight_parts 671.8/120 vs 674.0/120, kookabus 5353.7/360 vs
+  15296.3/480. Pinned in `lib/pipeline/replan_job.test.ts`;
+  a move there is an estimator/eligibility change to
+  decompose per layer, never a harness bug to "fix" toward
+  the stored numbers.
+- **The slice proof is branch-vs-base under this helper**
+  (same stored job files both sides), plus fresh-CLI totals
+  branch == base when the estimator/classifier is touched.
+  Stored totals are provenance, never the bar.
