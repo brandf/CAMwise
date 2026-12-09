@@ -197,6 +197,50 @@ export function dxfLayers(text: string): string[] {
   return out;
 }
 
+/** A raw LINE/CIRCLE/ARC entity in typed form; null for
+ * LWPOLYLINE (merged from parseLwpl by extractEntities) and
+ * for entity types the pipeline ignores. The one raw->typed
+ * field extraction — extractEntities and entitiesToSegs
+ * share it, so the group codes each type reads cannot drift
+ * between the signature stream and the segment stream. */
+function rawSegEntity(
+  e: RawDxfEntity,
+): Exclude<DxfEntity, { type: "LWPOLYLINE" }> | null {
+  const v = e.vals;
+  if (e.ent === "LINE") {
+    return { layer: e.layer, type: "LINE", x1: f(v, 10), y1: f(v, 20), x2: f(v, 11), y2: f(v, 21) };
+  } else if (e.ent === "CIRCLE") {
+    return { layer: e.layer, type: "CIRCLE", cx: f(v, 10), cy: f(v, 20), r: f(v, 40) };
+  } else if (e.ent === "ARC") {
+    return { layer: e.layer, type: "ARC", cx: f(v, 10), cy: f(v, 20), r: f(v, 40), a0: f(v, 50), a1: f(v, 51) };
+  }
+  return null;
+}
+
+/** The one LINE/CIRCLE/ARC -> segment conversion, shared by
+ * every DXF-to-loops path (entitiesToSegs on raw entities,
+ * dxfEntitiesToLoops on typed ones): CIRCLEs become full
+ * arcs; ARC angles are degrees in the entity, radians in
+ * the segment, CCW from a0 to a1. LWPOLYLINEs return null —
+ * they enter as line chains through appendLwplSegs. */
+function segOfEntity(e: DxfEntity): Seg | null {
+  if (e.type === "LINE") {
+    return { kind: "line", p1: { x: e.x1, y: e.y1 }, p2: { x: e.x2, y: e.y2 } };
+  } else if (e.type === "CIRCLE") {
+    return { kind: "arc", c: { x: e.cx, y: e.cy }, r: e.r, a0: 0, a1: TAU, ccw: true };
+  } else if (e.type === "ARC") {
+    return {
+      kind: "arc",
+      c: { x: e.cx, y: e.cy },
+      r: e.r,
+      a0: (e.a0 * Math.PI) / 180,
+      a1: (e.a1 * Math.PI) / 180,
+      ccw: true,
+    };
+  }
+  return null;
+}
+
 /** Entities in file order, with LWPOLYLINEs merged in from
  * parseLwpl. No arc repair, no loop assembly — the entities
  * exactly as written, because the canonical signature is
@@ -207,18 +251,14 @@ export function extractEntities(text: string): DxfEntity[] {
   let pi = 0;
   const out: DxfEntity[] = [];
   for (const e of ents) {
-    const v = e.vals;
-    if (e.ent === "LINE") {
-      out.push({ layer: e.layer, type: "LINE", x1: f(v, 10), y1: f(v, 20), x2: f(v, 11), y2: f(v, 21) });
-    } else if (e.ent === "CIRCLE") {
-      out.push({ layer: e.layer, type: "CIRCLE", cx: f(v, 10), cy: f(v, 20), r: f(v, 40) });
-    } else if (e.ent === "ARC") {
-      out.push({ layer: e.layer, type: "ARC", cx: f(v, 10), cy: f(v, 20), r: f(v, 40), a0: f(v, 50), a1: f(v, 51) });
-    } else if (e.ent === "LWPOLYLINE") {
+    if (e.ent === "LWPOLYLINE") {
       const p = pls[pi++];
       if (!p) throw new Error(`LWPOLYLINE without parseLwpl entry on layer ${e.layer}`);
       out.push({ layer: e.layer, type: "LWPOLYLINE", pts: p.pts, closed: p.closed });
+      continue;
     }
+    const typed = rawSegEntity(e);
+    if (typed) out.push(typed);
     // Any other entity type is ignored by the pipeline writer
     // and by the signature (which records it as (layer, type)
     // only) — the fixture DXFs contain only the four types
@@ -244,30 +284,15 @@ export function countByType(ents: DxfEntity[]): Record<string, number> {
 /** The toolpath reader's view: per-layer segments from the raw
  * entities (LINE / CIRCLE / ARC only — LWPOLYLINEs come
  * through parseLwpl, exactly as ts/geometry.ts assembles
- * them). CIRCLEs become full arcs; ARC angles are degrees in
- * the file, radians here, CCW from a0 to a1. */
+ * them). Conversion is segOfEntity, shared with the typed
+ * path so the two cannot drift. */
 export function entitiesToSegs(ents: RawDxfEntity[]): Map<string, Seg[]> {
   const byLayer = new Map<string, Seg[]>();
-  const push = (layer: string, s: Seg) => {
-    if (!byLayer.has(layer)) byLayer.set(layer, []);
-    byLayer.get(layer)!.push(s);
-  };
   for (const e of ents) {
-    const v = e.vals;
-    if (e.ent === "CIRCLE") {
-      push(e.layer, { kind: "arc", c: { x: f(v, 10), y: f(v, 20) }, r: f(v, 40), a0: 0, a1: TAU, ccw: true });
-    } else if (e.ent === "LINE") {
-      push(e.layer, { kind: "line", p1: { x: f(v, 10), y: f(v, 20) }, p2: { x: f(v, 11), y: f(v, 21) } });
-    } else if (e.ent === "ARC") {
-      push(e.layer, {
-        kind: "arc",
-        c: { x: f(v, 10), y: f(v, 20) },
-        r: f(v, 40),
-        a0: (f(v, 50) * Math.PI) / 180,
-        a1: (f(v, 51) * Math.PI) / 180,
-        ccw: true,
-      });
-    }
+    const typed = rawSegEntity(e);
+    if (!typed) continue;
+    if (!byLayer.has(e.layer)) byLayer.set(e.layer, []);
+    byLayer.get(e.layer)!.push(segOfEntity(typed)!);
   }
   return byLayer;
 }
@@ -320,13 +345,19 @@ export function appendLwplSegs(
   }
 }
 
-/** A DXF file back to the loops the toolpaths were cut from:
- * per-layer segments (LWPOLYLINEs as line chains), then loop
- * assembly — the same pipeline ts/geometry.ts runs for the 3D
- * view. The returned loops carry their layer name. */
-export function readDxfLoops(text: string): Map<string, Loop[]> {
-  const byLayer = entitiesToSegs(parseDxf(text));
-  appendLwplSegs(byLayer, parseLwpl(text));
+/** The shared DXF-to-loops tail: LWPOLYLINE chains appended
+ * to the per-layer segment map (appendLwplSegs dangling-endpoint
+ * rule), then loop assembly per layer, loops carrying their
+ * layer name. Both entry points — readDxfLoops on file text,
+ * dxfEntitiesToLoops on typed entities — finish here, so the
+ * assembly cannot drift between them (the v426verifyclose
+ * divergence class). Equivalence of the two entry points is
+ * pinned in dxf_loops_equiv.test.ts. */
+function finishLoops(
+  byLayer: Map<string, Seg[]>,
+  pls: { layer: string; pts: Pt[]; closed: boolean }[],
+): Map<string, Loop[]> {
+  appendLwplSegs(byLayer, pls);
   const out = new Map<string, Loop[]>();
   for (const [name, segs] of byLayer) {
     out.set(name, assemble(segs).map((loop) => ({ ...loop, layer: name })));
@@ -334,42 +365,29 @@ export function readDxfLoops(text: string): Map<string, Loop[]> {
   return out;
 }
 
+/** A DXF file back to the loops the toolpaths were cut from:
+ * per-layer segments (LWPOLYLINEs as line chains), then loop
+ * assembly — the same pipeline ts/geometry.ts runs for the 3D
+ * view. The returned loops carry their layer name. */
+export function readDxfLoops(text: string): Map<string, Loop[]> {
+  return finishLoops(entitiesToSegs(parseDxf(text)), parseLwpl(text));
+}
+
 /** Typed DXF entities (the pipeline's in-memory form) back to
- * per-layer loops: the same segment conversion and assembly
- * readDxfLoops runs on file text, for callers that hold
- * the entities before the DXF is written (the planner's F13
- * manifest mirror). ARC angles are degrees in the entity,
- * radians in the segment, CCW from a0 to a1; CIRCLEs become
- * full arcs; LWPOLYLINEs become line chains. */
+ * per-layer loops: the same segment conversion (segOfEntity)
+ * and assembly tail (finishLoops) readDxfLoops runs on file
+ * text, for callers that hold the entities before the DXF is
+ * written (the planner's F13 manifest mirror). */
 export function dxfEntitiesToLoops(ents: DxfEntity[]): Map<string, Loop[]> {
   const byLayer = new Map<string, Seg[]>();
-  const push = (layer: string, s: Seg): void => {
-    if (!byLayer.has(layer)) byLayer.set(layer, []);
-    byLayer.get(layer)!.push(s);
-  };
   for (const e of ents) {
-    if (e.type === "LINE") {
-      push(e.layer, { kind: "line", p1: { x: e.x1, y: e.y1 }, p2: { x: e.x2, y: e.y2 } });
-    } else if (e.type === "CIRCLE") {
-      push(e.layer, { kind: "arc", c: { x: e.cx, y: e.cy }, r: e.r, a0: 0, a1: TAU, ccw: true });
-    } else if (e.type === "ARC") {
-      push(e.layer, {
-        kind: "arc",
-        c: { x: e.cx, y: e.cy },
-        r: e.r,
-        a0: (e.a0 * Math.PI) / 180,
-        a1: (e.a1 * Math.PI) / 180,
-        ccw: true,
-      });
-    }
+    const seg = segOfEntity(e);
+    if (!seg) continue;
+    if (!byLayer.has(e.layer)) byLayer.set(e.layer, []);
+    byLayer.get(e.layer)!.push(seg);
   }
-  appendLwplSegs(
+  return finishLoops(
     byLayer,
     ents.filter((e) => e.type === "LWPOLYLINE").map((e) => ({ layer: e.layer, pts: e.pts, closed: e.closed })),
   );
-  const out = new Map<string, Loop[]>();
-  for (const [name, segs] of byLayer) {
-    out.set(name, assemble(segs).map((loop) => ({ ...loop, layer: name })));
-  }
-  return out;
 }
