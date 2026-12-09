@@ -59,6 +59,7 @@ import {
   pyFormatFixed,
   pointInPolygon,
   polyArea,
+  polySignedArea,
   distToPolyBoundary,
   segEnds,
   reverseSegs,
@@ -993,14 +994,22 @@ const POST_TABLE: Record<string, [string, string, string | null]> = {
  * comes from whether its centre is inside the loop (convex arc:
  * same sense as the loop; concave arc: opposite) — the stored
  * a0->a1 always runs CCW, so the direction is not in the
- * angles. Returns null for a circle/poly outline, which the
- * offsetter cannot carry as segments (the caller falls back —
- * a circle's collapse is its radius and its ring-0 length test
- * already decides it, so a null here is safe, never a skip). */
+ * angles. The loop's winding is the SIGNED area: pocket floors
+ * are CCW (+Z faces), but a profile from the silhouette
+ * fuse-failure fallback can be CW (a bottom face's stored
+ * wire), and polyArea's abs would decide its arcs as if CCW.
+ * A CW-traversed arc also swaps a0/a1: geom Segs carry entry
+ * at a0 (loops.ts segReverse), so emitting the stored angles
+ * with ccw=false would trace the complementary arc — the same
+ * swap expandPocketOutline applies on the way back. Returns
+ * null for a circle/poly outline, which the offsetter cannot
+ * carry as segments (the caller falls back — a circle's
+ * collapse is its radius and its ring-0 length test already
+ * decides it, so a null here is safe, never a skip). */
 function classSegsToGeomSegs(segs: ClassSeg[], poly: Pt[]): Seg[] | null {
   if (!segs.length || !poly.length) return null;
   if (segs.some((s) => s.kind === "circle" || s.kind === "poly")) return null;
-  const loopCCW = polyArea(poly) > 0;
+  const loopCCW = polySignedArea(poly) > 0;
   const geomSegs: Seg[] = [];
   for (const s of segs) {
     if (s.kind === "line") {
@@ -1009,12 +1018,14 @@ function classSegsToGeomSegs(segs: ClassSeg[], poly: Pt[]): Seg[] | null {
       // Convex arc (centre inside the loop) runs with the loop;
       // concave arc (centre outside) runs against it.
       const ccw = pointInPolygon(s.c.x, s.c.y, poly) === loopCCW;
+      const a0 = (s.a0 * Math.PI) / 180;
+      const a1 = (s.a1 * Math.PI) / 180;
       geomSegs.push({
         kind: "arc",
         c: s.c,
         r: s.r,
-        a0: (s.a0 * Math.PI) / 180,
-        a1: (s.a1 * Math.PI) / 180,
+        a0: ccw ? a0 : a1,
+        a1: ccw ? a1 : a0,
         ccw,
       });
     } else {

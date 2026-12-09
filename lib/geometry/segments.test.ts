@@ -11,7 +11,13 @@
 // 90deg corner turns exceed 30deg, so it falls through to the
 // per-vertex sum (8.0).
 import { describe, expect, test } from "bun:test";
-import { loopShrink, contourFactors, type ClassSeg } from "./segments.ts";
+import {
+  loopShrink,
+  contourFactors,
+  polyArea,
+  polySignedArea,
+  type ClassSeg,
+} from "./segments.ts";
 import type { Pt } from "./loops.ts";
 
 function circlePts(n: number, r = 30): Pt[] {
@@ -408,5 +414,31 @@ describe("contourFactors roundJoins (V4.14 follow-up (a))", () => {
     ];
     expect(contourFactors(rounded).roundJoins).toEqual([]);
     expect(contourFactors([{ kind: "circle", c: { x: 0, y: 0 }, r: 50 }]).roundJoins).toEqual([]);
+  });
+});
+
+describe("polySignedArea (v426loopccw)", () => {
+  // polyArea is abs by design (Python poly_area parity);
+  // winding decisions need the sign. Same summation, sign kept:
+  // magnitude must match polyArea exactly on both windings.
+  const ccw: Pt[] = [
+    { x: 0, y: 0 },
+    { x: 40, y: 0 },
+    { x: 40, y: 20 },
+    { x: 0, y: 20 },
+  ];
+  const cw = [...ccw].reverse();
+
+  test("CCW positive, CW negative, magnitude == polyArea", () => {
+    expect(polySignedArea(ccw)).toBe(800);
+    expect(polySignedArea(cw)).toBe(-800);
+    expect(polyArea(ccw)).toBe(800);
+    expect(polyArea(cw)).toBe(800);
+    expect(Math.abs(polySignedArea(cw))).toBe(polyArea(cw));
+  });
+
+  test("degenerate loop is zero, not positive", () => {
+    expect(polySignedArea([{ x: 1, y: 1 }, { x: 2, y: 2 }])).toBe(0);
+    expect(polySignedArea([])).toBe(0);
   });
 });

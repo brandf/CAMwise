@@ -198,6 +198,26 @@ export function polyArea(poly: Pt[]): number {
   return Math.abs(a) / 2;
 }
 
+/** Shoelace area (signed: positive = CCW, negative = CW).
+ * Same naive summation as polyArea, sign kept — for winding
+ * decisions, where polyArea's abs would silently answer
+ * "CCW" for every loop (the classSegsToGeomSegs loopCCW bug:
+ * a CW profile from the fuse-failure fallback got its arc
+ * directions decided as if CCW). Use polyArea where the
+ * Python-parity magnitude is the point; use this where the
+ * direction is. */
+export function polySignedArea(poly: Pt[]): number {
+  let a = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const x1 = poly[i]!.x;
+    const y1 = poly[i]!.y;
+    const x2 = poly[(i + 1) % poly.length]!.x;
+    const y2 = poly[(i + 1) % poly.length]!.y;
+    a += x1 * y2 - x2 * y1;
+  }
+  return a / 2;
+}
+
 /** Min distance from a point to the polyline through poly's
  * points (closed loop). */
 export function distToPolyBoundary(px: number, py: number, poly: Pt[]): number {
