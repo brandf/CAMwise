@@ -18,10 +18,10 @@
 // mutated in place.
 
 import { describe, test, expect } from "bun:test";
-import { existsSync, readFileSync, rmSync, cpSync, writeFileSync, mkdtempSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, cpSync, writeFileSync, mkdtempSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, basename } from "node:path";
-import { cmdGcode, cmdSim } from "./commands.ts";
+import { cmdGcode, cmdSim, cmdToolpaths } from "./commands.ts";
 import type { CmdCtx } from "./commands.ts";
 import { CamwiseError } from "../model/errors.ts";
 import {
@@ -437,6 +437,185 @@ describe("stale verified stamp on a stored invalid job (v426stampsync)", () => {
         thrown = e;
       }
       expectStampsSynced(dir, thrown);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(home, { recursive: true, force: true });
+    }
+  }, 300_000);
+});
+
+/** A pre-B7 job carrying a sim section (v426simckpt, B17 §4
+ * residual 1): bench machined copy with clearance_z_mm recorded
+ * 0.5 mm above the current stock model, the sim fingerprint
+ * stamped to the stored (invalid) toolpaths, a passing validation
+ * section, gcode entries verified=true as stored, and a stale
+ * delta log + snapshot planted under sim/. With `trimMoves` the
+ * stored toolpaths are the old generator's — 4 fewer moves than
+ * regen produces, checkpoints matching the stored count (the r4
+ * 280-vs-284 shape: regen publish fails on the stale checkpoint
+ * index). Without it the move count is unchanged by regen and
+ * only the stamps go stale. Read-only bench; copy per test. */
+function preB7SimCopy(trimMoves: boolean): string {
+  const dir = mkdtempSync(join(tmpdir(), "b17-simckpt-"));
+  cpSync(MACHINED_JOB, dir, {
+    recursive: true,
+    filter: (src) => basename(src) !== "sim" && basename(src) !== "delta.bin",
+  });
+  const job = readJob(dir);
+  const tp = job.toolpaths as Record<string, unknown>;
+  tp.clearance_z_mm = (tp.clearance_z_mm as number) + 0.5;
+  if (trimMoves) {
+    const ops = tp.operations as Record<string, unknown>[];
+    const last = ops[ops.length - 1];
+    const moves = last.moves as Record<string, unknown>[];
+    const removed = moves.splice(moves.length - 4, 4);
+    const stats = tp.stats as Record<string, number>;
+    for (const m of removed) {
+      stats.moves--;
+      stats[m.t as string]--;
+    }
+    delete tp.motion_time_s;
+    delete tp.motion_by_tool;
+    delete tp.motion_by_operation;
+    const cp = (job.sim as Record<string, unknown>).checkpoints as Record<string, unknown>;
+    cp.moves = stats.moves;
+    const cps = cp.checkpoints as Record<string, unknown>[];
+    cps[cps.length - 1].move = stats.moves;
+  }
+  (job.sim as Record<string, unknown>).toolpaths_sha256 = toolpathsSha256(tp);
+  job.validation = {
+    ok: true,
+    verdict: "pass",
+    tolerance_mm: 0.05,
+    parts: [{ part: "P01", verdict: "pass" }],
+  };
+  mkdirSync(join(dir, "sim"), { recursive: true });
+  writeFileSync(join(dir, "sim", "delta.bin"), "stale-delta");
+  writeFileSync(join(dir, "sim", "snap-0.bin"), "stale-snap");
+  writeJob(dir, job);
+  const v = validateJobEnvelope(join(dir, "job.json"));
+  if (v.ok === true || v.error !== "toolpaths_invalid") {
+    throw new Error(`pre-B7 fixture does not fail as toolpaths_invalid: ${v.error} ${v.message}`);
+  }
+  return dir;
+}
+
+/** The regen contract: fresh toolpaths publish, the job validates,
+ * and no stamp describing the old toolpaths survives — sim and
+ * validation sections dropped, every gcode entry unverified with
+ * the reason recorded, the stale delta log + snapshots gone, and
+ * manifest.json byte-identical to job.json. */
+function expectRegenDroppedStaleStamps(dir: string): void {
+  const after = readJob(dir);
+  const tp = after.toolpaths as Record<string, unknown>;
+  expect(tp.clearance_z_mm).toBe(19);
+  expect(after.sim ?? null).toBeNull();
+  expect(after.validation ?? null).toBeNull();
+  const entries = after.gcode as Record<string, unknown>[];
+  expect(entries.length).toBeGreaterThan(0);
+  for (const e of entries) {
+    expect(e.verified).toBe(false);
+    expect(e.verified_reason).toBe("sim_stale");
+  }
+  expect(existsSync(join(dir, "sim", "delta.bin"))).toBe(false);
+  expect(existsSync(join(dir, "sim", "snap-0.bin"))).toBe(false);
+  expect(readFileSync(join(dir, "manifest.json"), "utf-8"))
+    .toBe(readFileSync(join(dir, "job.json"), "utf-8"));
+  const v = validateJobEnvelope(join(dir, "job.json"));
+  expect(v.ok).toBe(true);
+}
+
+describe("toolpaths regen on a pre-B7 job with a sim section (v426simckpt)", () => {
+  test("regen publishes past stale sim checkpoints and drops the stale stamps", async () => {
+    if (!existsSync(join(MACHINED_JOB, "job.json"))) {
+      console.log("machined bench job not present — skipping the simckpt regen test");
+      return;
+    }
+    const dir = preB7SimCopy(true);
+    const home = mkdtempSync(join(tmpdir(), "b17-simckpt-home-"));
+    try {
+      // The remedy path the stampsync refusal names must work on
+      // the jobs that need it: regen succeeds (no sim_invalid
+      // publish refusal on the 429-vs-433 checkpoint index).
+      await cmdToolpaths(ctx(home), { job_dir: dir });
+      expectRegenDroppedStaleStamps(dir);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(home, { recursive: true, force: true });
+    }
+  }, 300_000);
+
+  test("same-count regen still drops fingerprint/validation/verified stamps", async () => {
+    if (!existsSync(join(MACHINED_JOB, "job.json"))) {
+      console.log("machined bench job not present — skipping the simckpt regen test");
+      return;
+    }
+    const dir = preB7SimCopy(false);
+    const home = mkdtempSync(join(tmpdir(), "b17-simckpt-home-"));
+    try {
+      // Move count unchanged by regen, so publish never blocked —
+      // but the fingerprint, validation pass, verified stamps,
+      // and delta log all describe the old toolpaths and must go.
+      await cmdToolpaths(ctx(home), { job_dir: dir });
+      expectRegenDroppedStaleStamps(dir);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(home, { recursive: true, force: true });
+    }
+  }, 300_000);
+
+  test("a no-change regen keeps the sim section and verified stamps", async () => {
+    if (!existsSync(join(MACHINED_JOB, "job.json"))) {
+      console.log("machined bench job not present — skipping the simckpt regen test");
+      return;
+    }
+    const dir = mkdtempSync(join(tmpdir(), "b17-simckpt-fresh-"));
+    const home = mkdtempSync(join(tmpdir(), "b17-simckpt-home-"));
+    try {
+      cpSync(MACHINED_JOB, dir, {
+        recursive: true,
+        filter: (src) => basename(src) !== "sim" && basename(src) !== "delta.bin",
+      });
+      // Fresh toolpaths first, then hand-build the sim section
+      // the way a passing sim --verify would: the stored section's
+      // stock/pitch/checkpoint index (its move count matches the
+      // regenerated toolpaths) with the fingerprint stamped to
+      // the current toolpaths, validation pass, delta log planted.
+      await cmdToolpaths(ctx(home), { job_dir: dir });
+      const job = readJob(dir);
+      job.sim = {
+        ...(readJob(MACHINED_JOB).sim as Record<string, unknown>),
+        toolpaths_sha256: toolpathsSha256(job.toolpaths),
+      };
+      job.validation = {
+        ok: true,
+        verdict: "pass",
+        tolerance_mm: 0.05,
+        parts: [{ part: "P01", verdict: "pass" }],
+      };
+      for (const e of job.gcode as Record<string, unknown>[]) {
+        e.verified = true;
+        delete e.verified_reason;
+      }
+      mkdirSync(join(dir, "sim"), { recursive: true });
+      writeFileSync(join(dir, "sim", "delta.bin"), "fresh-delta");
+      writeJob(dir, job);
+      // Regen again: identity unchanged, so nothing is stale and
+      // the verified state carries over exactly as today.
+      await cmdToolpaths(ctx(home), { job_dir: dir });
+      const after = readJob(dir);
+      const sim = after.sim as Record<string, unknown>;
+      expect(sim.toolpaths_sha256).toBe(toolpathsSha256(after.toolpaths));
+      expect((sim.checkpoints as Record<string, unknown>).moves)
+        .toBe(((after.toolpaths as Record<string, unknown>).stats as Record<string, unknown>).moves);
+      expect((after.validation as Record<string, unknown>).verdict).toBe("pass");
+      for (const e of after.gcode as Record<string, unknown>[]) {
+        expect(e.verified).toBe(true);
+        expect(e.verified_reason).toBeUndefined();
+      }
+      expect(existsSync(join(dir, "sim", "delta.bin"))).toBe(true);
+      const v = validateJobEnvelope(join(dir, "job.json"));
+      expect(v.ok).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
       rmSync(home, { recursive: true, force: true });
