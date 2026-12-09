@@ -300,8 +300,14 @@ export function tierSummary(grid: SimGrid): Record<string, number> {
 // ---------------------------------------------------------------- reading
 
 /** One interval [lo, hi] of one grid column. An unallocated chunk
- * reads as solid stock: slot 0 is [0, topMm], higher slots are
- * empty (§3.2 — a rule in the reader, not data). */
+ * reads as solid stock: slot 0 is [0, f32(topMm)], higher slots
+ * are empty (§3.2 — a rule in the reader, not data). The top is
+ * the f32 value the planes hold (initChunkPlanes fills f32), not
+ * the f64 topMm: at a top that is not f32-exact (Kookabus 21.8)
+ * the two differ by 7.6e-7 mm, and allocated-solid must read
+ * identically to unallocated (v426snapprune — snapshot pruning
+ * drops solid chunks; stockStats already compares against
+ * Math.fround(topMm) for the same reason). */
 export function gridColumnInterval(
   grid: SimGrid, col: number, slot: number,
 ): [number, number] {
@@ -309,12 +315,13 @@ export function gridColumnInterval(
   const j = (col / grid.nx) | 0;
   const { cx, cy, localCol } = chunkOfColumn(grid, i, j);
   const chunk = grid.chunks[chunkIndex(grid, cx, cy)];
+  const top = Math.fround(grid.topMm);
   if (!chunk) {
-    return slot === 0 ? [0, grid.topMm] : [grid.topMm, 0];
+    return slot === 0 ? [0, top] : [top, 0];
   }
-  if (slot >= chunk.depth) return [grid.topMm, 0];
+  if (slot >= chunk.depth) return [top, 0];
   if (chunk.tier === 0) {
-    return slot === 0 ? [0, chunk.planes[0][localCol]] : [grid.topMm, 0];
+    return slot === 0 ? [0, chunk.planes[0][localCol]] : [top, 0];
   }
   return [chunk.planes[2 * slot][localCol], chunk.planes[2 * slot + 1][localCol]];
 }
@@ -324,8 +331,9 @@ export function gridColumnInterval(
  * Tier 0 stores only hi0 (plane 0) — its §6.3 endpoint is 1, and
  * lo0 is pinned at 0 (the stock bottom); at tier ≥ 1 the endpoint
  * IS the plane index. An unallocated chunk reads as solid stock
- * (endpoint 0 → 0, endpoint 1 → topMm; any higher endpoint → the
- * empty-slot convention, lo topMm / hi 0). A plane past the
+ * (endpoint 0 → 0, endpoint 1 → f32(topMm); any higher endpoint →
+ * the empty-slot convention, lo f32(topMm) / hi 0 — the f32 top
+ * the planes hold, see gridColumnInterval). A plane past the
  * chunk's depth reads the same empty convention. (Slice 6: the
  * first draft treated the endpoint as a plane index, so a Tier 0
  * entry's `new` read as 0 — the delta log's Tier 0 values were
@@ -335,18 +343,19 @@ export function gridEndpointValue(grid: SimGrid, gridCol: number, endpoint: numb
   const j = (gridCol / grid.nx) | 0;
   const { cx, cy, localCol } = chunkOfColumn(grid, i, j);
   const chunk = grid.chunks[chunkIndex(grid, cx, cy)];
+  const top = Math.fround(grid.topMm);
   if (!chunk) {
     if (endpoint === 0) return 0;
-    if (endpoint === 1) return grid.topMm;
-    return endpoint % 2 === 0 ? grid.topMm : 0;
+    if (endpoint === 1) return top;
+    return endpoint % 2 === 0 ? top : 0;
   }
   if (chunk.tier === 0) {
     if (endpoint === 0) return 0;
     if (endpoint === 1) return chunk.planes[0][localCol];
-    return endpoint % 2 === 0 ? grid.topMm : 0;
+    return endpoint % 2 === 0 ? top : 0;
   }
   const plane = chunk.planes[endpoint];
-  if (!plane) return endpoint % 2 === 0 ? grid.topMm : 0;
+  if (!plane) return endpoint % 2 === 0 ? top : 0;
   return plane[localCol];
 }
 
@@ -406,14 +415,75 @@ export function cloneSimGrid(grid: SimGrid): SimGrid {
   };
 }
 
+/** Is this chunk still solid stock — its planes exactly the
+ * initChunkPlanes(tier, topMm) pattern (tier 0: hi0 all
+ * f32(topMm); tier ≥ 1: lo0 all 0, hi0 all f32(topMm), higher
+ * slots empty lo f32(topMm) / hi 0)? Whole-chunk exact equality,
+ * every plane, every column: a single cut column (an undercut
+ * lo0 under an untouched hi0, one filled higher slot, one hi0 a
+ * hair below top, a NaN — NaN fails equality) makes it not
+ * solid. A solid chunk represents exactly the unallocated
+ * reading (§3.2) at any tier, so it can be dropped wherever an
+ * unallocated chunk is accepted (snapshot capture,
+ * cloneSimGridForSnapshot) and restore / first-touch allocation
+ * (allocateChunk at grid.tiers[idx] = initChunkPlanes) reproduces
+ * its planes value-for-value. */
+export function isSolidChunk(chunk: ChunkPlanes, topMm: number): boolean {
+  const top = Math.fround(topMm);
+  if (chunk.tier === 0) {
+    if (chunk.planes.length !== 1) return false;
+    const hi0 = chunk.planes[0];
+    if (hi0.length !== CHUNK_COLUMNS) return false;
+    for (let i = 0; i < hi0.length; i++) if (hi0[i] !== top) return false;
+    return true;
+  }
+  if (chunk.planes.length !== 2 * chunk.tier) return false;
+  for (let s = 0; s < chunk.tier; s++) {
+    const loWant = s === 0 ? 0 : top;
+    const hiWant = s === 0 ? top : 0;
+    const lo = chunk.planes[2 * s];
+    const hi = chunk.planes[2 * s + 1];
+    if (lo.length !== CHUNK_COLUMNS || hi.length !== CHUNK_COLUMNS) return false;
+    for (let i = 0; i < lo.length; i++) if (lo[i] !== loWant) return false;
+    for (let i = 0; i < hi.length; i++) if (hi[i] !== hiWant) return false;
+  }
+  return true;
+}
+
+/** Clone a grid for a retained snapshot (§6.5), pruning
+ * solid-stock chunks (isSolidChunk): the prepass seeds every
+ * chunk any cut may touch, so a capture otherwise retains — and
+ * serialises — planes for chunks no cut has reached yet
+ * (container slice 2: 125 of 196 chunks, 32.8 MB of 51.4 MB).
+ * A pruned chunk is unallocated in the clone; its tiers entry is
+ * KEPT (null chunk + tier > 0 is the seek-grid shape —
+ * restoreEmptyGrid), so restore promotes/allocates it at the
+ * right tier and a direct apply to the clone allocates at the
+ * snapshot-time tier. gridsEqual(clone, grid) holds exactly, at
+ * every tier and top (the readers return f32(topMm) for solid
+ * stock). Solid planes are never copied, so capture does not
+ * transiently allocate the reclaimable bytes either. */
+export function cloneSimGridForSnapshot(grid: SimGrid): SimGrid {
+  return {
+    ...grid,
+    chunks: grid.chunks.map((c) =>
+      c && !isSolidChunk(c, grid.topMm)
+        ? { tier: c.tier, depth: c.depth, planes: c.planes.map((p) => p.slice()) }
+        : null,
+    ),
+    tiers: new Uint8Array(grid.tiers),
+    spare: null,
+  };
+}
+
 /** The topmost live interval's hi at a grid column — the column's
- * current top height (unallocated: topMm). */
+ * current top height (unallocated: f32(topMm), the plane value). */
 export function gridColumnTop(grid: SimGrid, col: number): number {
   const i = col % grid.nx;
   const j = (col / grid.nx) | 0;
   const { cx, cy, localCol } = chunkOfColumn(grid, i, j);
   const chunk = grid.chunks[chunkIndex(grid, cx, cy)];
-  if (!chunk) return grid.topMm;
+  if (!chunk) return Math.fround(grid.topMm);
   if (chunk.tier === 0) return chunk.planes[0][localCol];
   // The topmost live slot: the highest slot whose interval is
   // non-empty (slots are in Z order, §3.1).

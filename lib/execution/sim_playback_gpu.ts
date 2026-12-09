@@ -50,7 +50,7 @@
 // The caller owns the device itself (acquireDawn / requestGpuDevice)
 // and disposes it after the session.
 
-import { cloneSimGrid, createSimGrid, promoteChunk, type ChunkTier, type SimGrid } from "./sim_grid.ts";
+import { cloneSimGridForSnapshot, createSimGrid, promoteChunk, type ChunkTier, type SimGrid } from "./sim_grid.ts";
 import type { PreparedSim } from "./sim.ts";
 import { runPrepass, SLICE_CUT_SECONDS, type PrepassResult } from "./sim_prepass.ts";
 import { createGpuSliceEngine, type GpuSliceEngineHandle } from "./sim_gpu_v2.ts";
@@ -292,7 +292,7 @@ export async function stepPlaybackGpu(p: GpuProgressivePlayback): Promise<boolea
     await p.handle.readbackGrid();
     p.snapshots.push({
       slice: slice.index, move: frontierMove(p), time_s: slice.endTimeS,
-      grid: cloneSimGrid(manager.grid),
+      grid: cloneSimGridForSnapshot(manager.grid),
     });
   }
   return manager.nextSlice >= prepass.slices.length;

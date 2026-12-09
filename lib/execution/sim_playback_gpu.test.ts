@@ -35,7 +35,7 @@
 import { describe, test, expect } from "bun:test";
 import { readFileSync } from "node:fs";
 import { prepareSim, simulateRangeIntervals, type PreparedSim } from "./sim.ts";
-import { createSimGrid, cloneSimGrid, gridToHeights, type SimGrid } from "./sim_grid.ts";
+import { createSimGrid, cloneSimGrid, gridToHeights, allocatedChunkCount, type SimGrid } from "./sim_grid.ts";
 import { compareGridsBanded } from "./sim_gpu.ts";
 import { runPrepass, type PrepassResult } from "./sim_prepass.ts";
 import { acquireDawn } from "./dawn.ts";
@@ -321,6 +321,11 @@ describe("GPU progressive playback on the real container job", () => {
       const data = partialSeekDataGpu(p);
       expect(data.snapshots.map((s) => s.slice)).toEqual([7]);
       expect(data.snapshots[0].move).toBe(293);
+      // v426snapprune: capture prunes the 15 solid-stock chunks —
+      // 181 allocated / 47,449,576 B (rebuilt shape), not the
+      // prepass-seeded 196 / 51,381,856 B.
+      expect(allocatedChunkCount(data.snapshots[0].grid)).toBe(181);
+      expect(snapshotBytes(data.snapshots[0].grid)).toBe(47449576);
       // A full jump restores the snapshot: nothing applies, and
       // the grid is bit-identical to the engine's boundary grid.
       const rep = seekPlaybackGpu(p, 293);

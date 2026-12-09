@@ -82,7 +82,7 @@ import { prepareSim, simulateRangeIntervals } from "./sim.ts";
 import type { PreparedSim } from "./sim.ts";
 import {
   CHUNK_COLUMNS, CHUNK_COLS, MAX_INTERVALS, allocateChunk, allocatedChunkCount, allocatedPlanesBytes,
-  cloneSimGrid, createSimGrid, initChunkPlanes, readChunkIntervals, tierDepth, tierPlanes, tierSummary,
+  cloneSimGrid, cloneSimGridForSnapshot, createSimGrid, initChunkPlanes, readChunkIntervals, tierDepth, tierPlanes, tierSummary,
 } from "./sim_grid.ts";
 import type { ChunkPlanes, ChunkTier, SimGrid } from "./sim_grid.ts";
 import { runPrepass, SLICE_CUT_SECONDS } from "./sim_prepass.ts";
@@ -140,8 +140,11 @@ export type CheckpointEntry = {
  * each chunk to the log's FINAL tier table (promoteChunk —
  * value-preserving, extra slots start empty) and copies the
  * snapshot planes in. Unallocated chunks stay unallocated (solid
- * stock). A snapshot is derived data, not serialised into
- * delta.bin — it lives in its own file (sim/snap-<slice>.bin)
+ * stock), and solid-stock chunks are pruned at capture
+ * (cloneSimGridForSnapshot, v426snapprune — a chunk no cut has
+ * reached yet retains no planes). A snapshot is derived data,
+ * not serialised into delta.bin — it lives in its own file
+ * (sim/snap-<slice>.bin)
  * and is listed in the checkpoint index, or held in memory in
  * SeekData.snapshots for the view's in-memory build. */
 export const SNAPSHOT_SLICE_INTERVAL = 50;
@@ -462,13 +465,15 @@ export function stepSeekBuilder(b: SeekBuilder): boolean {
   // Grid snapshots (§6.5): capture the manager's grid at every
   // snapshotSliceInterval-th slice boundary, plus the final slice
   // (a full jump to `moves` is then a pure load). The clone is
-  // the whole grid at snapshot-time tiers — ~20 MB for Kookabus
-  // — so the streaming build writes each one out and drops it
-  // (buildSeekDataToFile) rather than retaining it.
+  // the whole grid at snapshot-time tiers, solid-stock chunks
+  // pruned (cloneSimGridForSnapshot — the prepass seeds chunks no
+  // cut has reached yet) — so the streaming build writes each
+  // one out and drops it (buildSeekDataToFile) rather than
+  // retaining it.
   if ((slice.index + 1) % b.snapshotSliceInterval === 0 || b.move >= totalMoves) {
     b.snapshots.push({
       slice: slice.index, move: b.move, time_s: slice.endTimeS,
-      grid: cloneSimGrid(manager.grid),
+      grid: cloneSimGridForSnapshot(manager.grid),
     });
   }
   if (b.move >= totalMoves) {
@@ -1129,7 +1134,7 @@ export function buildGridSnapshots(
     if ((i + 1) % interval === 0 || i === data.slices.length - 1) {
       snaps.push({
         slice: i, move: data.slices[i].endMove, time_s: data.slices[i].endTimeS,
-        grid: cloneSimGrid(grid),
+        grid: cloneSimGridForSnapshot(grid),
       });
     }
   }
@@ -2275,26 +2280,28 @@ export function stockStats(grid: SimGrid): StockStats {
 /** One endpoint value at a chunk's local column, with the
  * solid-stock / empty-slot reading for endpoints the chunk does
  * not store (an unallocated chunk reads as solid stock: slot 0
- * is [0, topMm], higher slots empty; an endpoint past an
+ * is [0, f32(topMm)], higher slots empty; an endpoint past an
  * allocated chunk's planes reads the empty convention) — the
- * same rule as gridEndpointValue, inlined per chunk so the
- * comparison does not redo the chunk lookup per endpoint. */
+ * same rule as gridEndpointValue (f32 top, v426snapprune),
+ * inlined per chunk so the comparison does not redo the chunk
+ * lookup per endpoint. */
 function chunkEndpointValue(
   grid: SimGrid, chunk: ChunkPlanes | null, endpoint: number, localCol: number,
 ): number {
+  const top = Math.fround(grid.topMm);
   if (!chunk) {
     if (endpoint === 0) return 0;
-    if (endpoint === 1) return grid.topMm;
-    return endpoint % 2 === 0 ? grid.topMm : 0;
+    if (endpoint === 1) return top;
+    return endpoint % 2 === 0 ? top : 0;
   }
   if (chunk.tier === 0) {
     if (endpoint === 0) return 0;
     if (endpoint === 1) return chunk.planes[0][localCol];
-    return endpoint % 2 === 0 ? grid.topMm : 0;
+    return endpoint % 2 === 0 ? top : 0;
   }
   const p = chunk.planes[endpoint];
   if (p) return p[localCol];
-  return endpoint % 2 === 0 ? grid.topMm : 0;
+  return endpoint % 2 === 0 ? top : 0;
 }
 
 /** Exact grid equality (Float32 values element-wise): a seeked

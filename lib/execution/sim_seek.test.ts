@@ -1666,6 +1666,21 @@ describe("snapshot chunk pruning (v426snapprune)", () => {
     expect(gridsEqual(grid, freshTo(prep, total))).toBe(true);
   }, 60000);
 
+  test("gridsEqual: allocated-solid tier>0 equals unallocated at top 21.8", () => {
+    // The tier>0 solid-pattern proof at the equality anchor: a
+    // fresh tier-2 chunk (Kookabus top, not f32-exact) is the
+    // same grid as no chunk at all.
+    const stock = { x_min: 0, y_min: 0, x_mm: 20, y_mm: 20, top_mm: 21.8, suggested_thickness_mm: null };
+    const allocated = createSimGrid(stock, 0.05, 400, 400);
+    allocateChunk(allocated, 0, 0, 2);
+    allocateChunk(allocated, 1, 1, 3);
+    const empty = createSimGrid(stock, 0.05, 400, 400);
+    expect(gridsEqual(allocated, empty)).toBe(true);
+    // One cut column breaks it (the hostile direction).
+    allocated.chunks[0]!.planes[0][12345] = 0.5;
+    expect(gridsEqual(allocated, empty)).toBe(false);
+  });
+
   test("container captured snapshots prune to the rebuilt shape at every cadence slice", () => {
     const CONTAINER_JOB = "docs-v4/bench/runs/jobs/container/job.json";
     if (!existsSync(CONTAINER_JOB)) {

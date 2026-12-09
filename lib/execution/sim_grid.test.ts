@@ -4,7 +4,7 @@
 import { describe, test, expect } from "bun:test";
 import {
   CHUNK_COLS, CHUNK_COLUMNS, MAX_INTERVALS,
-  allocateChunk, chunkIndex, chunkOfColumn, cloneSimGrid, createSimGrid,
+  allocateChunk, chunkIndex, chunkOfColumn, cloneSimGrid, cloneSimGridForSnapshot, createSimGrid, isSolidChunk,
   downsampleHeights,
   gridColumnInterval, gridColumnTop, gridEndpointValue, gridHeightAt, gridToHeights,
   promoteChunk, readChunkIntervals, setGridEndpointValue, tierSummary,
@@ -257,6 +257,64 @@ describe("solid stock reads identically allocated or not (v426snapprune)", () =>
       expect(gridColumnInterval(g, col, 1)).toEqual([top, 0]);
       expect(gridColumnTop(g, col)).toBe(top);
     }
+  });
+});
+
+// v426snapprune M2: the solid predicate + snapshot clone.
+// Whole-chunk exact init pattern at any tier; any single cut
+// column keeps the chunk.
+describe("isSolidChunk / cloneSimGridForSnapshot (v426snapprune)", () => {
+  test("fresh chunks are solid at every tier, at f32-exact and inexact tops", () => {
+    for (const topMm of [10, 21.8]) {
+      for (const tier of [0, 1, 2, 3, 8] as const) {
+        const g = createSimGrid(stock(topMm), 0.05, 400, 400);
+        const c = allocateChunk(g, 0, 0, tier);
+        expect(isSolidChunk(c, topMm)).toBe(true);
+      }
+    }
+  });
+
+  test("hostiles: one cut column anywhere keeps the chunk", () => {
+    const topMm = 21.8;
+    const mk = (tier: 0 | 1 | 2) => {
+      const g = createSimGrid(stock(topMm), 0.05, 400, 400);
+      return allocateChunk(g, 0, 0, tier);
+    };
+    const undercut = mk(2); // hi0 = top everywhere, one lo0 raised
+    undercut.planes[0][12345] = 0.5;
+    expect(isSolidChunk(undercut, topMm)).toBe(false);
+    const slot1 = mk(2); // one filled higher slot
+    slot1.planes[2][999] = 3;
+    slot1.planes[3][999] = 5;
+    expect(isSolidChunk(slot1, topMm)).toBe(false);
+    const hairBelow = mk(1); // one hi0 a hair below top
+    hairBelow.planes[1][42] = Math.fround(topMm) - 1e-4;
+    expect(isSolidChunk(hairBelow, topMm)).toBe(false);
+    const nan = mk(2);
+    nan.planes[3][7] = NaN;
+    expect(isSolidChunk(nan, topMm)).toBe(false);
+    const tier0Cut = mk(0);
+    tier0Cut.planes[0][CHUNK_COLUMNS - 1] = 9; // last column
+    expect(isSolidChunk(tier0Cut, topMm)).toBe(false);
+  });
+
+  test("clone prunes solid chunks, keeps tiers, deep-copies cut chunks, source untouched", () => {
+    const g = createSimGrid(stock(21.8), 0.05, 400, 400);
+    allocateChunk(g, 0, 0, 2); // solid tier 2 -> pruned, tier kept
+    const cut = allocateChunk(g, 1, 0, 1);
+    cut.planes[1][100] = 5;
+    allocateChunk(g, 0, 1, 0); // solid tier 0 -> pruned
+    // chunk (1,1) unallocated stays unallocated
+    const snap = cloneSimGridForSnapshot(g);
+    expect(snap.chunks.map((c) => c !== null)).toEqual([false, true, false, false]);
+    expect([...snap.tiers]).toEqual([2, 1, 0, 0]);
+    expect(snap.chunks[1]!.planes[1][100]).toBe(5);
+    // Deep copy: mutating the clone does not touch the source.
+    snap.chunks[1]!.planes[1][100] = 1;
+    expect(g.chunks[1]!.planes[1][100]).toBe(5);
+    // Source still holds its solid chunks (capture is read-only).
+    expect(g.chunks.map((c) => c !== null)).toEqual([true, true, true, false]);
+    expect(snap.spare).toBeNull();
   });
 });
 
