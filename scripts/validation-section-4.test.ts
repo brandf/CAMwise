@@ -716,7 +716,16 @@ describe("VALIDATION.md §4 regressions", () => {
       // seconds (per-layer rounding). Measured with this
       // test's own invocation (throwaway home, --mode full,
       // no --auto): the verifier harness received 9661.9.
-      expect(planA.total_seconds).toBe(9661.9);
+      // v426kookgouge re-pin: 9661.9 -> 9442.1 (-219.8). Filled
+      // open runs flatten backward instead of chording across the
+      // filled notch; the estimator drops the chord term and
+      // prices rapids start-to-start. Only P01_P01__POCKET_D18.80
+      // moves (1976.8 -> 1757.0); facing layers carry the
+      // p02facing +6.8 (P01 153.2 / P02 707.2 / P03 444.8).
+      // Measured fresh on the rebased tree (base b91b5d5) with
+      // this test's own invocation (throwaway home, --mode full,
+      // no --auto) — not 9435.3 + 6.8 arithmetic.
+      expect(planA.total_seconds).toBe(9442.1);
       expect(j.spacing.profile_tools_from).toBe("plan A");
       expect(j.flags.some((f: string) => f.includes("TOOL PLAN"))).toBe(false);
       expect(partByLabel(j, "P01").layers.length).toBe(9);
