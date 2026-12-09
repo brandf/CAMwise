@@ -8,7 +8,7 @@
 //
 // Run: bun test lib/execution/pocket_filled.test.ts
 import { describe, test, expect } from "bun:test";
-import { pocketRings, pocketGeometry } from "./toolpaths.ts";
+import { pocketRings, pocketGeometry, buildPocket } from "./toolpaths.ts";
 import type { Loop } from "../geometry/index.ts";
 
 function loopFromPts(layer: string, pts: [number, number][]): Loop {
@@ -55,5 +55,133 @@ describe("pocketRings filled means a slot was filled (V4.24 slice 4)", () => {
     expect(r.ledges.length).toBe(1);
     expect(r.ledges[0]).toEqual({ x0: 8, y0: 6, x1: 10, y1: 10 });
     expect(r.filled).toBe(true);
+  });
+});
+
+// v426kookgouge: the filled-loop flat traversal must not chord
+// across the filled notch. A filled loop's ring is clipped to
+// the runs whose tool disc clears every ledge (ringRuns +
+// ringLedgeGap); each run ramps in from its start to its end,
+// then flattens. Flattening FORWARD (contourMoves(run)) starts
+// with a feed from the run's END back to its second vertex — a
+// chord that re-crosses the ledge the clip just avoided. On
+// kookabus P02_P02__POCKET_D0.60 loop 0 (EM0.50, overcut
+// 0.049/side, wallOff 0.191) that chord cuts the 8 sim-verify
+// gouge columns at (232.75-233.15, 56.15-56.25), h=11.30 vs
+// F=11.90 (filed Dec 5, 2026, trimming-offsetter follow-up).
+// The island-clipped run branch already flattens BACKWARD for
+// exactly this reason (B17); the filled branch must too.
+describe("filled-loop flat traversal stays clear of the ledge (v426kookgouge)", () => {
+  type Rect = { x0: number; y0: number; x1: number; y1: number };
+  // Segment-to-rect distance (0 when the segment touches/enters).
+  const segRectDist = (
+    a: { x: number; y: number }, b: { x: number; y: number }, r: Rect,
+  ): number => {
+    const inside = (p: { x: number; y: number }) =>
+      p.x >= r.x0 && p.x <= r.x1 && p.y >= r.y0 && p.y <= r.y1;
+    if (inside(a) || inside(b)) return 0;
+    const distToSeg = (
+      p: { x: number; y: number },
+      s: { x: number; y: number }, e: { x: number; y: number },
+    ): number => {
+      const dx = e.x - s.x, dy = e.y - s.y;
+      const len2 = dx * dx + dy * dy;
+      let t = len2 > 0 ? ((p.x - s.x) * dx + (p.y - s.y) * dy) / len2 : 0;
+      t = Math.max(0, Math.min(1, t));
+      return Math.hypot(p.x - (s.x + t * dx), p.y - (s.y + t * dy));
+    };
+    const corners = [
+      { x: r.x0, y: r.y0 }, { x: r.x1, y: r.y0 },
+      { x: r.x1, y: r.y1 }, { x: r.x0, y: r.y1 },
+    ];
+    // Crossing without an endpoint inside: a corner-to-segment
+    // distance of 0 only if the segment passes through a corner,
+    // so also test segment/edge intersection via orientation.
+    const cross = (
+      p: { x: number; y: number },
+      q: { x: number; y: number }, s: { x: number; y: number },
+    ) => (q.x - p.x) * (s.y - p.y) - (q.y - p.y) * (s.x - p.x);
+    let md = Infinity;
+    for (let i = 0; i < 4; i++) {
+      const c = corners[i]!, d = corners[(i + 1) % 4]!;
+      const d1 = cross(c, d, a), d2 = cross(c, d, b);
+      const d3 = cross(a, b, c), d4 = cross(a, b, d);
+      if (((d1 > 0) !== (d2 > 0)) && ((d3 > 0) !== (d4 > 0))) return 0;
+      md = Math.min(md, distToSeg(a, c, d), distToSeg(b, c, d),
+        distToSeg(c, a, b), distToSeg(d, a, b));
+    }
+    return md;
+  };
+  // Every feed segment's centre path must keep the ringRuns
+  // clearance from the ledge: toolR - 0.01 (the clip's own rule).
+  const expectLedgeClear = (
+    entries: ReturnType<typeof buildPocket>, ledge: Rect, toolR: number,
+  ) => {
+    let feeds = 0;
+    for (const e of entries) {
+      let prev: { x: number; y: number } | null = null;
+      for (const m of e.moves) {
+        if (prev && m.t !== "rapid") {
+          feeds++;
+          // -0.001: moves are rounded to 3 decimals, which can move
+          // a clip crossing that much closer to the ledge.
+          expect(segRectDist(prev, m, ledge)).toBeGreaterThanOrEqual(toolR - 0.01 - 0.001);
+        }
+        prev = m;
+      }
+    }
+    expect(feeds).toBeGreaterThan(0);
+  };
+
+  test("kookabus D0.60 loop 0 (overcut): no feed chords across the filled notch", () => {
+    // The real loop, stored bench coords (docs-v4/bench kookabus
+    // P02_P02__POCKET_D0.60 loop 0): a comb whose upper notch
+    // (0.461 mm wide) is filled for the EM0.50; the lower notch
+    // (0.558 mm) is not. Ledge = the filled notch's bbox.
+    const loop = loopFromPts("P02_P02__POCKET_D0.60", [
+      [233.64494966443, 56.879093959732],
+      [231.94524328859097, 56.879093959732],
+      [231.94524328859097, 54.436140939596996],
+      [233.680939597315, 54.436140939596996],
+      [233.680939597315, 54.910771812080995],
+      [232.575067114094, 54.910771812080995],
+      [232.575067114094, 55.469161073826],
+      [233.581149328859, 55.469161073826],
+      [233.581149328859, 55.943791946309],
+      [232.575067114094, 55.943791946309],
+      [232.575067114094, 56.404463087248],
+      [233.64494966443, 56.404463087248],
+    ]);
+    const entries = buildPocket(
+      { layer: "P02_P02__POCKET_D0.60", operation: "pocket", part: "P02_P02", start_depth: 0, cut_depth: 0.6, floor_z: 11.3 },
+      { operation: "pocket", kind: "endmill", layer: "P02_P02__POCKET_D0.60", tool_id: "EM0.50", allowance_mm: 0, overcut_mm_per_side: 0.049, tabs: null },
+      { id: "EM0.50", kind: "endmill", dia_mm: 0.5, feed_mm_s: 8, plunge_mm_s: 2.67, spindle_rpm: 20000, stepdown_mm: 0.25, stepover_mm: 0.2 },
+      { name: "P02_P02", z_top: 11.9, top_z: 11.9 },
+      26.8,
+      [loop],
+    );
+    expect(entries.length).toBe(3);
+    expect(entries[0]!.skipped).toEqual([]);
+    expectLedgeClear(entries,
+      { x0: 232.575067114094, y0: 55.943791946309, x1: 233.64494966443, y1: 56.404463087248 },
+      0.25);
+  });
+
+  test("synthetic slotted pocket: no feed chords across the filled slot", () => {
+    // The 20x10 / 2 mm slot above, cut with the EM6.35: the
+    // ring clips to a run around the slot ledge {8,6,10,10}.
+    const slotted = loopFromPts("P", [
+      [0, 0], [20, 0], [20, 10], [10, 10], [10, 6], [8, 6], [8, 10], [0, 10],
+    ]);
+    const entries = buildPocket(
+      { layer: "P", operation: "pocket", part: "P", start_depth: 0, cut_depth: 3, floor_z: 7 },
+      { operation: "pocket", kind: "endmill", layer: "P", tool_id: "EM6.35", allowance_mm: 0, tabs: null },
+      { id: "EM6.35", kind: "endmill", dia_mm: 6.35, feed_mm_s: 30, plunge_mm_s: 10, spindle_rpm: 20000, stepdown_mm: 3, stepover_mm: 2.54 },
+      { name: "P", z_top: 10, top_z: 10 },
+      15,
+      [slotted],
+    );
+    expect(entries.length).toBe(1);
+    expectLedgeClear(entries, { x0: 8, y0: 6, x1: 10, y1: 10 }, 3.175);
   });
 });
