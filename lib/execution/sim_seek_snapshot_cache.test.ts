@@ -21,7 +21,7 @@ import {
 import type { SimGrid } from "./sim_grid.ts";
 import {
   buildSeekData, createSeekState, checkpointIndex, gridsEqual,
-  writeGridSnapshotFile,
+  writeGridSnapshotFile, loadGridSnapshots,
   createSnapshotCache, ensureSnapshotFor, seekToWithSnapshots,
   type SeekData,
 } from "./sim_seek.ts";
@@ -236,6 +236,66 @@ describe("snapshot cache for the view (lazy/on-demand)", () => {
       expect(rep.snapshotSlice).toBe(-1);
       expect(rep.appliedSlices).toBe(data.slices.length);
       expect(gridsEqual(grid, freshTo(prep, total))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60000);
+
+  // v426seekrep0 (seek §8 residual 1, cold-load): the preload seam.
+  // No production path loads snapshots from disk at job-open today
+  // (the view's snapshots are in memory from the sim; the CLI loads
+  // the nearest before its one seek) — when a disk-backed view
+  // lands, ensureSnapshotFor at job-open IS the preload: the
+  // nearest snapshot is resident before the first seek, so the
+  // first seek pays no file load. Pinned by deleting every
+  // snapshot file after the preload: the first seek still restores
+  // the preloaded snapshot exactly, inside the cache bound.
+  test("preload at job-open: first seek restores the resident snapshot with no file load", async () => {
+    const { prep, data, dir, index } = await fileLoadedData();
+    const cache = createSnapshotCache(dir, index, 2);
+    try {
+      const total = prep.flat.moves.length;
+      // Job-open: nothing resident until the preload call.
+      expect(data.snapshots).toEqual([]);
+      const preloaded = await ensureSnapshotFor(cache, data, total);
+      expect(preloaded?.slice).toBe(3);
+      expect(data.snapshots.map((s) => s.slice)).toEqual([3]);
+      // The disk is gone before the first seek — a first seek that
+      // still needed the file would fall back to apply-from-0
+      // (snapshotSlice -1) instead of restoring slice 3.
+      rmSync(join(dir, "sim"), { recursive: true, force: true });
+      const grid = seekGridFor(prep, data);
+      const state = createSeekState();
+      const rep = await seekToWithSnapshots(cache, data, prep, grid, state, total);
+      expect(rep.snapshotSlice).toBe(3);
+      expect(rep.appliedSlices).toBe(0);
+      expect(gridsEqual(grid, freshTo(prep, total))).toBe(true);
+      expect(data.snapshots.length).toBeLessThanOrEqual(2);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60000);
+
+  // v426seekrep0 (seek §8 residual 2, load-all peak): the peak is
+  // the retained set, not the per-file load. loadGridSnapshots
+  // retains every listed snapshot (the offline/test path — no
+  // production caller); the bounded cache over the same index
+  // retains at most maxSnapshots however many seeks it serves.
+  test("load-all retains the whole listed set; the cache over the same index stays bounded", async () => {
+    const { data, dir, index } = await fileLoadedData();
+    try {
+      const n = await loadGridSnapshots(dir, data, index);
+      expect(n).toBe(4);
+      expect(data.snapshots.map((s) => s.slice)).toEqual([0, 1, 2, 3]);
+      // Same files, same index, through the cache: four ensures,
+      // never more than the bound retained.
+      data.snapshots = [];
+      const cache = createSnapshotCache(dir, index, 2);
+      for (const entry of index.snapshots ?? []) {
+        await ensureSnapshotFor(cache, data, entry.move);
+        expect(data.snapshots.length).toBeLessThanOrEqual(2);
+      }
+      expect(data.snapshots.map((s) => s.slice)).toEqual([2, 3]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
