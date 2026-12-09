@@ -2190,7 +2190,24 @@ export function moveAtTime(data: SeekData, prep: PreparedSim, timeS: number): nu
  * (apply the log from the initial stock), so the caller caches
  * a few and reuses them. The cache holds the snapshots; the
  * caller mutates only CLONES (materializeGrid clones on return),
- * so a snapshot never goes stale. */
+ * so a snapshot never goes stale.
+ *
+ * The cached clones are deliberately NOT pruned of solid-stock
+ * chunks (cloneSimGrid, not cloneSimGridForSnapshot —
+ * v426matgridprune decision): materializeGrid builds sparse
+ * (restore + allocate-on-entry-touch, never prepass-seeded), so
+ * a cached grid holds zero solid chunks — measured 0 solid B at
+ * every container slice boundary, snapshots kept or stripped
+ * (final grid 181 chunks / 47,448,064 B, solid 0) — and this
+ * cache has no production caller today (the view/playback seek
+ * their own grid via seekTo). Pruning would add an
+ * O(allocated-planes) isSolidChunk scan to every store and hit
+ * (container final grid: clone min 7.6 ms vs pruned-clone min
+ * 86.2 ms) for exactly 0 B. Re-measure before pruning if a live
+ * caller appears or legacy pre-snapprune snapshot files (the
+ * one path that can carry solid chunks into a materialisation)
+ * become a real source; the census pins in sim_seek.test.ts
+ * ("materializeGrid cache solid census") flip RED then. */
 export type SeekCache = {
   maxGrids: number;
   grids: Map<number, SimGrid>;
@@ -2225,11 +2242,11 @@ export function checkpointAtOrBefore(data: SeekData, move: number): CheckpointEn
  * slice is applied from the initial stock — slices [0, slice]
  * inclusive — or from the nearest grid snapshot at or before it
  * (§6.5), so the materialisation applies at most
- * SNAPSHOT_SLICE_INTERVAL slices). Returns a CLONE the caller may
+ * SNAPSHOT_SLICE_INTERVAL slices). Returns a grid the caller may
  * mutate; the cache keeps its own snapshot. A cache hit returns a
  * clone of the snapshot; a miss builds the grid, stores a clone in
  * the cache (evicting the least-recently-used snapshot past
- * maxGrids), and returns a clone of the built grid. */
+ * maxGrids), and returns the built grid itself. */
 export function materializeGrid(
   data: SeekData,
   prep: PreparedSim,
