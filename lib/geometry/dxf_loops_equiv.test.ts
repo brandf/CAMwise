@@ -218,3 +218,108 @@ describe("input-domain differences (pinned, intentional)", () => {
     expect(segs.every((s) => s.kind === "line")).toBe(true);
   });
 });
+
+// ---- v426dxfbulge M1 RED: bulge (code 42) honouring pins ----
+// bulge = tan(theta/4), theta the signed included angle: positive
+// bulge arcs CCW from vertex to next vertex (sagitta bulges right
+// of travel), negative CW. Centre = chord midpoint + left normal
+// * (L/2)(1-b^2)/(2b); r = L(1+b^2)/(4|b|). §0: corpus carries
+// zero code-42 values (152 DXFs, 867 LWPOLYLINE), so honouring
+// changes no corpus geometry; parseLwpl currently loses which
+// vertex a sparse bulge belongs to (bulges=[0.5] for vertex 0 or
+// vertex 2 alike) — the aligned per-vertex form is pinned here.
+describe("LWPOLYLINE bulge honouring (v426dxfbulge)", () => {
+  const segsOf = (text: string) => {
+    const viaText = readDxfLoops(text);
+    const viaTyped = dxfEntitiesToLoops(extractEntities(text));
+    expect(canon(viaTyped)).toBe(canon(viaText));
+    expect(canon(manualLoops(text))).toBe(canon(viaText));
+    return [...viaText.values()].flatMap((ls) => ls.flatMap((l) => l.segs));
+  };
+  const SQ: [number, number][] = [[0, 0], [20, 0], [20, 20], [0, 20]];
+
+  test("positive bulge 0.5: CCW arc, centre left of chord", () => {
+    const segs = segsOf(dxfOf(lwpl("L", SQ, 1, [0.5])));
+    expect(segs).toContainEqual({
+      kind: "arc", c: { x: 10, y: 7.5 }, r: 12.5,
+      a0: Math.atan2(-7.5, -10), a1: Math.atan2(-7.5, 10), ccw: true,
+    });
+    expect(segs.filter((s) => s.kind === "line")).toHaveLength(3);
+  });
+
+  test("bulge=1 semicircle CCW below chord; bulge=-1 CW above", () => {
+    expect(segsOf(dxfOf(lwpl("L", SQ, 1, [1])))).toContainEqual({
+      kind: "arc", c: { x: 10, y: 0 }, r: 10, a0: Math.PI, a1: 0, ccw: true,
+    });
+    expect(segsOf(dxfOf(lwpl("L", SQ, 1, [-1])))).toContainEqual({
+      kind: "arc", c: { x: 10, y: 0 }, r: 10, a0: Math.PI, a1: 0, ccw: false,
+    });
+  });
+
+  test("major arc bulge=-2 on vertical segment (CW, >180deg)", () => {
+    const segs = segsOf(dxfOf(lwpl("L", [[0, 0], [20, 0], [20, 20]], 1, [null, -2])));
+    expect(segs).toContainEqual({
+      kind: "arc", c: { x: 12.5, y: 10 }, r: 12.5,
+      a0: Math.atan2(-10, 7.5), a1: Math.atan2(10, 7.5), ccw: false,
+    });
+  });
+
+  test("closing-segment bulge: last vertex, closed-unrepeated", () => {
+    const segs = segsOf(dxfOf(lwpl("L", SQ, 1, [null, null, null, 0.5])));
+    expect(segs).toContainEqual({
+      kind: "arc", c: { x: 7.5, y: 10 }, r: 12.5,
+      a0: Math.atan2(10, -7.5), a1: Math.atan2(-10, -7.5), ccw: true,
+    });
+  });
+
+  test("sparse bulge stays on its vertex (parse aligned, arc on seg 2)", () => {
+    const text = dxfOf(lwpl("L", SQ, 1, [null, null, 0.5]));
+    expect(parseLwpl(text)[0]!.bulges).toEqual([0, 0, 0.5, 0]);
+    expect(segsOf(text)).toContainEqual({
+      kind: "arc", c: { x: 10, y: 12.5 }, r: 12.5,
+      a0: Math.atan2(7.5, 10), a1: Math.atan2(7.5, -10), ccw: true,
+    });
+  });
+
+  test("extractEntities carries bulges; zero-bulge form unchanged", () => {
+    expect(extractEntities(dxfOf(lwpl("L", SQ, 1, [0.5, null, -2])))).toEqual([
+      { layer: "L", type: "LWPOLYLINE", pts: P(SQ), closed: true, bulges: [0.5, 0, -2, 0] },
+    ]);
+    expect(extractEntities(dxfOf(lwpl("L", SQ, 1, [0, 0])))).toEqual([
+      { layer: "L", type: "LWPOLYLINE", pts: P(SQ), closed: true },
+    ]);
+  });
+
+  test("hand-built typed bulges honoured identically", () => {
+    // Cast until M2 adds the typed field.
+    const typed = [{ layer: "L", type: "LWPOLYLINE", pts: P(SQ), closed: true, bulges: [1] }] as unknown as DxfEntity[];
+    const text = dxfOf(lwpl("L", SQ, 1, [1]));
+    expect(canon(dxfEntitiesToLoops(typed))).toBe(canon(readDxfLoops(text)));
+  });
+
+  test("open chain honoured; dangling last-vertex bulge ignored", () => {
+    const segs = segsOf(dxfOf(lwpl("L", [[0, 0], [20, 0], [20, 20]], 0, [0.5, null, 0.5])));
+    expect(segs.filter((s) => s.kind === "arc")).toHaveLength(1);
+    expect(segs).toContainEqual({ kind: "line", p1: { x: 20, y: 0 }, p2: { x: 20, y: 20 } });
+  });
+
+  test("repeated-first chain: final repeated vertex bulge ignored", () => {
+    const segs = segsOf(dxfOf(lwpl("L", [...SQ, [0, 0]], 1, [null, null, null, null, 0.5])));
+    expect(segs.every((s) => s.kind === "line")).toBe(true);
+  });
+
+  test("hostile bulges chord on both paths (NaN/Inf/huge/zero chord)", () => {
+    for (const b of [NaN, 1e999, 1e308, -1e308]) {
+      const segs = segsOf(dxfOf(lwpl("L", [[0, 0], [20, 0], [20, 20]], 1, [b])));
+      expect(segs.every((s) => s.kind === "line")).toBe(true);
+    }
+    const zero = segsOf(dxfOf(lwpl("L", [[0, 0], [0, 0], [20, 20]], 0, [0.5])));
+    expect(zero.every((s) => s.kind === "line")).toBe(true);
+  });
+
+  test("writeDxf round-trip preserves bulged geometry", () => {
+    const text = dxfOf(lwpl("L", SQ, 1, [0.5, null, -1]));
+    const ents = extractEntities(text);
+    expect(canon(readDxfLoops(writeDxf(ents, ["L"])))).toBe(canon(readDxfLoops(text)));
+  });
+});
