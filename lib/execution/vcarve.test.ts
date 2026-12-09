@@ -378,6 +378,29 @@ describe("buildVCarve strip contours (V4.25 F4)", () => {
     expect(entries.filter((e) => e.tool_id === "EM9.53").length).toBe(1);
   });
 
+  // V4.26 F4 §4: a split-edge outline (each rect edge in 10
+  // collinear segs, same geometry) must not multiply the strip
+  // entry's moves — coalesced contours fly the unsplit outline's
+  // 336 moves (48 passes x (rapid+plunge+4 feeds+retract)), not
+  // the base tree's 1564. Feed is identical either way.
+  test("split-edge 40x60 rect: strip moves coalesce to the unsplit rect's", () => {
+    const pts: { x: number; y: number }[] = [];
+    for (let i = 0; i < 10; i++) pts.push({ x: i * 4, y: 0 });
+    for (let i = 0; i < 10; i++) pts.push({ x: 40, y: i * 6 });
+    for (let i = 0; i < 10; i++) pts.push({ x: 40 - i * 4, y: 60 });
+    for (let i = 0; i < 10; i++) pts.push({ x: 0, y: 60 - i * 6 });
+    const split: Loop = {
+      layer: "L", closed: true,
+      segs: pts.map((p, i) => ({ kind: "line" as const, p1: p, p2: pts[(i + 1) % pts.length]! })),
+    };
+    const entries = buildVCarve(layer, plan, vbit(90, 12), part, 17, [split], withFlat);
+    const strip = entries.filter((e) => e.notes[0]?.includes("flat strip contours"));
+    expect(strip.length).toBe(1);
+    expect(strip[0]!.notes[0]).toContain("48 passes");
+    expect(strip[0]!.moves.length).toBe(336);
+    expect(feedMm(strip[0]!.moves)).toBeLessThan(7000);
+  }, 60_000);
+
   test("120x120 rect: pass count is band/step, not flat height/step", () => {
     const entries = buildVCarve(layer, plan, vbit(90, 12), part, 17, [rectLoop(0, 0, 120, 120)], withFlat);
     const strip = entries.filter((e) => e.notes[0]?.includes("flat strip contours"));

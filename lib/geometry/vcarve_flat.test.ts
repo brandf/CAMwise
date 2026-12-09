@@ -9,7 +9,7 @@
 import { describe, test, expect } from "bun:test";
 import { readFileSync } from "node:fs";
 import { parseDxf, entitiesToSegs, assemble } from "./index.ts";
-import { vcarveFlatStats } from "./offset.ts";
+import { vcarveFlatStats, vcarveStripContours } from "./offset.ts";
 import type { Loop, Pt } from "./loops.ts";
 
 const dxfText = readFileSync("test/fixtures/vcarve-job/vcarve-job.dxf", "utf8");
@@ -216,4 +216,100 @@ describe("vcarveFlatStats strip contours (V4.25 F4)", () => {
     expect(s.feedMm).toBe(0);
     expect(s.plunges).toBe(0);
   });
+});
+
+// V4.26 F4 §4 follow-up: strip contour moves on many-seg outlines
+// exceed raster moves (fixture taper 2122 vs the F1 strip raster's
+// 818) while feed/plunges collapse. Measured first-hand in
+// battery_v426f4stripmoves §0 (90° bit dia 12, EM9.525 band
+// 6..10.7625, step 0.1, est rates feed 30 / plunge 10 / rapid 50,
+// drop 11 mm): the move count is one feed per contour segment plus
+// rapid+plunge+retract per pass, and it splits in two —
+// (a) arc-chord segs (fixture taper: outline 4 segs, offset lobes
+//     31-49 segs, 1978 contour feeds, ZERO collinear pairs; 120-gon
+//     circle: 5760 feeds, zero collinear) — irreducible without
+//     changing geometry, and flown/estimated time still wins big
+//     vs the raster (taper 189.499 s vs 376.132 s; 360-gon circle
+//     strip 380.63 s / 17424 moves vs raster 2112.22 s / 2724
+//     moves), estimator pricing the flown path exactly (stats secs
+//     == move-by-move flown secs on the taper, both 189.499);
+// (b) collinear split-edge segs (40x60 rect with each edge split in
+//     10: identical geometry/feed/time to the 4-seg rect, but 1420
+//     contour feeds / 1564 moves vs 192 / 336; split in 50: 6396
+//     feeds, 6204 of them collinear) — pure representation noise,
+//     coalescing adjacent collinear segs changes no geometry, no
+//     perimeter, no plunge/across/start, so the estimator price is
+//     untouched while the flown move count collapses to the
+//     unsplit outline's. M1 RED: the split rect's contours still
+//     carry every split seg.
+describe("strip contour moves (V4.26 F4 §4)", () => {
+  const price = (s: { feedMm: number; plunges: number; acrossMm: number }) =>
+    s.feedMm / 30 + (s.plunges * 11) / 10 + (s.plunges * 11) / 50 + s.acrossMm / 50;
+  const collinearPairs = (contours: ReturnType<typeof vcarveStripContours>) => {
+    let coll = 0;
+    for (const c of contours) for (let i = 0; i < c.length; i++) {
+      const a = c[i]!, b = c[(i + 1) % c.length]!;
+      if (a.kind !== "line" || b.kind !== "line") continue;
+      const v1 = [a.p2.x - a.p1.x, a.p2.y - a.p1.y], v2 = [b.p2.x - b.p1.x, b.p2.y - b.p1.y];
+      const sc = Math.hypot(v1[0]!, v1[1]!) * Math.hypot(v2[0]!, v2[1]!);
+      if (sc > 0 && Math.abs(v1[0]! * v2[1]! - v1[1]! * v2[0]!) / sc < 1e-9 && v1[0]! * v2[0]! + v1[1]! * v2[1]! > 0) coll++;
+    }
+    return coll;
+  };
+
+  test("fixture taper: 2122 moves decomposed, time still wins vs raster", () => {
+    const [taper] = vcarveLoops();
+    const contours = vcarveStripContours(taper!, 6, 10.7625, 0.1);
+    const segs = contours.reduce((a, c) => a + c.length, 0);
+    expect(contours.length).toBe(48);
+    expect(segs).toBe(1978);
+    // moves = contour feeds + per pass (rapid in + plunge + retract)
+    expect(segs + 3 * contours.length).toBe(2122);
+    expect(collinearPairs(contours)).toBe(0);
+    const strip = vcarveFlatStats(taper!, 6, 0.1, { rasterInsetMm: 6, maxInsetMm: 10.7625, boundaryLobes: true });
+    const raster = vcarveFlatStats(taper!, 6, 0.1);
+    expect(price(strip)).toBeCloseTo(189.499, 2);
+    expect(price(raster)).toBeCloseTo(376.132, 2);
+    expect(raster.lines * 4).toBe(684);
+    expect(price(strip)).toBeLessThan(price(raster) / 1.9);
+  }, 60_000);
+
+  test("split-edge rect: strip contours coalesce to the unsplit outline's", () => {
+    const pts: Pt[] = [];
+    for (let i = 0; i < 10; i++) pts.push({ x: i * 4, y: 0 });
+    for (let i = 0; i < 10; i++) pts.push({ x: 40, y: i * 6 });
+    for (let i = 0; i < 10; i++) pts.push({ x: 40 - i * 4, y: 60 });
+    for (let i = 0; i < 10; i++) pts.push({ x: 0, y: 60 - i * 6 });
+    const split: Loop = {
+      layer: "", closed: true,
+      segs: pts.map((p, i) => ({ kind: "line" as const, p1: p, p2: pts[(i + 1) % pts.length]! })),
+    };
+    const contours = vcarveStripContours(split, 6, 10.7625, 0.1);
+    expect(contours.length).toBe(48);
+    // 4 segs per pass, exactly the 4-seg rect's contours (336 moves).
+    expect(contours.reduce((a, c) => a + c.length, 0)).toBe(192);
+    // Estimator price untouched by coalescing: same feed/plunges/across.
+    const s = vcarveFlatStats(split, 6, 0.1, { rasterInsetMm: 6, maxInsetMm: 10.7625, boundaryLobes: true });
+    expect(s.feedMm).toBeCloseTo(6355.5, 2);
+    expect(s.plunges).toBe(48);
+    expect(s.acrossMm).toBeCloseTo(6.594, 2);
+  }, 60_000);
+
+  test("120-gon circle: many-seg pin, no collinear segs to coalesce", () => {
+    const pts: Pt[] = Array.from({ length: 120 }, (_, i) => {
+      const a = (i / 120) * 2 * Math.PI;
+      return { x: 50 + 40 * Math.cos(a), y: 50 + 40 * Math.sin(a) };
+    });
+    const circle: Loop = {
+      layer: "", closed: true,
+      segs: pts.map((p, i) => ({ kind: "line" as const, p1: p, p2: pts[(i + 1) % pts.length]! })),
+    };
+    const contours = vcarveStripContours(circle, 6, 10.7625, 0.1);
+    expect(contours.length).toBe(48);
+    expect(contours.reduce((a, c) => a + c.length, 0)).toBe(5760);
+    expect(collinearPairs(contours)).toBe(0);
+    const s = vcarveFlatStats(circle, 6, 0.1, { rasterInsetMm: 6, maxInsetMm: 10.7625, boundaryLobes: true });
+    expect(s.feedMm).toBeCloseTo(9513.531, 2);
+    expect(price(s)).toBeCloseTo(380.571, 2);
+  }, 60_000);
 });
