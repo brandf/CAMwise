@@ -147,8 +147,25 @@ describe("island branch (V4.24 slice 8)", () => {
 
   test("no island records, no island model — the MRR path stands", () => {
     // The same layer without the island-branch inputs must
-    // price exactly as today (25.8): the guards fail safe to
-    // the MRR. Passes in M1 and must keep passing in M2.
+    // price on the MRR path: the guards fail safe (island
+    // records absent; island_count stays 1, so the
+    // else-branch ring cap/feed guard also fails and the
+    // cut is mrrT alone). Decomposition (EM6.35: feed 30,
+    // plunge 10, stepover 2.54, gap 5, 1 pass):
+    //   mrrT   = 1587/(30*2.54)           = 20.826772
+    //   tail   = (144.513-6.431*3.175)/30 =  4.136486
+    //   plunge = 5/10                     =  0.50
+    //   rapid  = (5+1.5)/50 + 10/50       =  0.33
+    //   total                             = 25.793257 (25.8)
+    // RED since V4.24 D33.00 (d9bf518): the tail is now
+    // overcut-aware — ring 0 sits at the generator's
+    // genWallOff = 3.175-0.66-0.01 = 2.505, not toolR — so
+    // the received total is 25.936883, exactly the tail
+    // delta 6.431*0.67/30 = 0.143626 above this pin.
+    // mrrT/plunge/rapid are unchanged. Adjudication in
+    // battery_v426islandpin §0: estimator correct (the
+    // generator's wallOff, toolpaths.ts buildPocket), pin
+    // stale; M2 re-pins the tail term.
     const st = settingsWithTops({ P01_P01: 9.5, P02_P02: 8 });
     const layer = annulusLayer();
     delete layer.est.islands;
@@ -156,6 +173,10 @@ describe("island branch (V4.24 slice 8)", () => {
     delete layer.est.winding_ccw;
     delete layer.est.child_outers;
     const got = estPocket(layer, makeEndmill(6.35, st), st, null, 0.0, 0.66);
-    expect(got).toBeCloseTo(25.8, 1);
+    const mrrT = 20.826771654;
+    const tail = 4.136485833;
+    const plunge = 0.5;
+    const rapid = 0.33;
+    expect(got).toBeCloseTo(mrrT + tail + plunge + rapid, 6);
   });
 });
