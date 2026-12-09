@@ -3163,26 +3163,118 @@ function distributeTabs(perims: number[], count: number, length: number): number
   return out;
 }
 
+/** One neighbour part's lead-in keep-out: its true outline (the
+ * closed loops of its outer-profile layers, arcs honoured) when
+ * the job DXF carries one, else its footprint rect. The rect is
+ * the conservative fallback for an unknown shape — never a guess.
+ * bbox is the outline's exact bounding box (the footprint rect
+ * when there is no outline), the pre-filter that keeps the common
+ * far-apart case O(1): the outline lies inside its bbox, so a
+ * segment clearing the bbox by toolR clears the outline. */
+type LeadInKeepOut = {
+  name: string;
+  rect: { x0: number; y0: number; x1: number; y1: number };
+  bbox: { x0: number; y0: number; x1: number; y1: number };
+  loops: { segs: Seg[]; pts: Pt[] }[];
+};
+
+/** Exact distance from segment a-b to one outline segment. Lines
+ * are seg-seg. Arcs: the candidate minima are both endpoint pairs
+ * (approach endpoints to the arc, arc endpoints to the approach),
+ * the interior point of the approach closest to the arc centre
+ * when its angle falls in the arc's span, and a circle crossing
+ * inside the span (distance 0). A point of the approach on a
+ * span-boundary ray is |d-r| from that arc endpoint, so the
+ * endpoint-to-segment candidates already cover the constrained
+ * optimum there. No chording: a chorded concave arc understates
+ * the clearance by up to the sagitta and reintroduces the
+ * over-cap this exists to remove. */
+function segOutlineSegDist(a: Pt, b: Pt, s: Seg): number {
+  if (s.kind === "line") return segSegDist(a, b, s.p1, s.p2);
+  const span = norm(s.ccw ? s.a1 - s.a0 : s.a0 - s.a1) || TAU;
+  const inSpan = (p: Pt): boolean => {
+    const ang = Math.atan2(p.y - s.c.y, p.x - s.c.x);
+    const rel = s.ccw ? norm(ang - s.a0) : norm(s.a0 - ang);
+    return rel <= span + 1e-9;
+  };
+  const ptArc = (p: Pt): number =>
+    inSpan(p) ? Math.abs(dist(p, s.c) - s.r) : Math.min(dist(p, segStart(s)), dist(p, segEnd(s)));
+  let md = Math.min(
+    distToSeg(segStart(s), a, b), distToSeg(segEnd(s), a, b),
+    ptArc(a), ptArc(b),
+  );
+  const dx = b.x - a.x, dy = b.y - a.y, L2 = dx * dx + dy * dy;
+  if (L2 > 0) {
+    const tStar = ((s.c.x - a.x) * dx + (s.c.y - a.y) * dy) / L2;
+    if (tStar > 0 && tStar < 1) {
+      const p = { x: a.x + tStar * dx, y: a.y + tStar * dy };
+      if (inSpan(p)) md = Math.min(md, Math.abs(dist(p, s.c) - s.r));
+    }
+    const fx = a.x - s.c.x, fy = a.y - s.c.y;
+    const B = 2 * (fx * dx + fy * dy), C = fx * fx + fy * fy - s.r * s.r;
+    const disc = B * B - 4 * L2 * C;
+    if (disc >= 0) {
+      for (const sgn of [1, -1]) {
+        const t = (-B + sgn * Math.sqrt(disc)) / (2 * L2);
+        if (t >= 0 && t <= 1 && inSpan({ x: a.x + t * dx, y: a.y + t * dy })) return 0;
+      }
+    }
+  }
+  return md;
+}
+
+/** Distance from the lead-in segment a-b to a neighbour keep-out;
+ * 0 when either endpoint lies inside the neighbour's outline
+ * (distance to the boundary alone misses the both-inside case;
+ * a segment crossing the boundary already measures 0). The
+ * sampled loop polygon (2° chords) can misclassify an endpoint
+ * within a sagitta of the boundary, but there the exact outline
+ * distance is under the sagitta — far below any toolR — so the
+ * distance test still refuses it. */
+function segKeepOutDist(a: Pt, b: Pt, k: LeadInKeepOut): number {
+  if (!k.loops.length) return segRectDist(a, b, k.rect);
+  let md = Infinity;
+  for (const loop of k.loops) {
+    if (pointInLoop(a, loop.pts) || pointInLoop(b, loop.pts)) return 0;
+    for (const s of loop.segs) md = Math.min(md, segOutlineSegDist(a, b, s));
+  }
+  return md;
+}
+
 /** Largest lead-in approach length L in [0, maxLen] such that the
  * disc (radius toolR) swept along the lead-in segment from
- * start + dir*L to start clears every keep-out rect (the other
- * parts' footprints). Binary search: the segment only grows with
- * L, so the min segment-to-rect distance is non-increasing in L
- * and feasibility is monotone. Returns maxLen when nothing is in
- * the way; 0 when even the contour start's disc touches a
- * keep-out (a layout problem — the contour itself is within
- * toolR of a neighbour — the entry then plunges at the start,
- * the least-bad option, since the disc there is tangent to the
- * part's own outline). Stock-triage M2: an uncapped 12.7 mm
- * approach gouged the neighbour — eight_parts P06's entry cut
- * 7.7 mm³ off P07's left edge (P01→P02 20.5, P05→P06 3.4 mm³).
- * The contour start does not move, so the E3 entry/exit anchors
- * and start_mm are unchanged by the cap. */
-function capLeadIn(start: Pt, ux: number, uy: number, maxLen: number, toolR: number, keepOut: { x0: number; y0: number; x1: number; y1: number }[]): number {
+ * start + dir*L to start clears every neighbour keep-out (the
+ * other parts' outlines, footprint rect only when a part has no
+ * closed outer-profile loop in the job). Binary search: the
+ * segment only grows with L, so the min segment-to-keep-out
+ * distance is non-increasing in L and feasibility is monotone —
+ * an approach endpoint that has entered a neighbour's outline
+ * cannot become clear again without the segment crossing the
+ * boundary. Returns maxLen when nothing is in the way; 0 when
+ * even the contour start's disc touches a keep-out (a layout
+ * problem — the contour itself is within toolR of a neighbour —
+ * the entry then plunges at the start, the least-bad option,
+ * since the disc there is tangent to the part's own outline).
+ * Stock-triage M2: an uncapped 12.7 mm approach gouged the
+ * neighbour — eight_parts P06's entry cut 7.7 mm³ off P07's left
+ * edge (P01→P02 20.5, P05→P06 3.4 mm³). The keep-out was the
+ * footprint RECT until v426capleadin: for a non-rectangular
+ * neighbour the rect's empty corners counted as material, capping
+ * the approach shorter than the outline requires and, when the
+ * start disc touched only an empty corner, forcing a phantom
+ * 0-plunge. The outline distance is exact, so the cap never
+ * under-caps; the bench census (battery log §0) found rect ==
+ * outline on every live cap, so no bench approach moves. The
+ * contour start does not move, so the E3 entry/exit anchors and
+ * start_mm are unchanged by the cap. */
+function capLeadIn(start: Pt, ux: number, uy: number, maxLen: number, toolR: number, keepOut: LeadInKeepOut[]): number {
   if (!keepOut.length || maxLen <= 0) return maxLen;
   const clear = (L: number): boolean => {
     const a = { x: start.x + ux * L, y: start.y + uy * L };
-    for (const r of keepOut) if (segRectDist(a, start, r) < toolR - 1e-9) return false;
+    for (const k of keepOut) {
+      if (segRectDist(a, start, k.bbox) >= toolR - 1e-9) continue;
+      if (segKeepOutDist(a, start, k) < toolR - 1e-9) return false;
+    }
     return true;
   };
   if (clear(maxLen)) return maxLen;
@@ -3195,7 +3287,7 @@ function capLeadIn(start: Pt, ux: number, uy: number, maxLen: number, toolR: num
   return lo;
 }
 
-function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart, clearanceZ: number, loops: Loop[], keepOut: { name: string; x0: number; y0: number; x1: number; y1: number }[] = [], grain?: GrainDirection | null): ToolpathEntry[] {
+function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart, clearanceZ: number, loops: Loop[], keepOut: LeadInKeepOut[] = [], grain?: GrainDirection | null): ToolpathEntry[] {
   const zTop = part.top_z - layer.start_depth;
   const zBot = part.top_z - layer.start_depth - layer.cut_depth;
   const toolR = tool.dia_mm / 2;
@@ -3412,13 +3504,14 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
         const ux = dx / dl, uy = dy / dl;
         // Neighbour-aware lead-in (stock-triage M2): cap the
         // approach so the entry disc clears the other parts'
-        // footprints. The cap is per contour (the contour's own
-        // part is excluded — its disc is tangent to its own
-        // outline by construction).
+        // outlines (footprint rect only when a neighbour has no
+        // closed outer-profile loop). The cap is per contour (the
+        // contour's own part is excluded — its disc is tangent to
+        // its own outline by construction).
         const mine = keepOut.filter((k) => k.name !== part.name);
         const approachLen = capLeadIn(start, ux, uy, rampLen, toolR, mine);
         if (approachLen < rampLen - 1e-9) {
-          const binding = mine.map((k) => ({ k, d: segRectDist({ x: start.x + ux * rampLen, y: start.y + uy * rampLen }, start, k) })).sort((a, b) => a.d - b.d)[0];
+          const binding = mine.map((k) => ({ k, d: segKeepOutDist({ x: start.x + ux * rampLen, y: start.y + uy * rampLen }, start, k) })).sort((a, b) => a.d - b.d)[0];
           entry.notes.push(`lead-in capped to ${r3(approachLen)} mm (was ${r3(rampLen)} mm): neighbour ${binding?.k.name ?? "?"} within ${r3(binding?.d ?? 0)} mm of the uncapped approach`);
         }
         const ax = start.x + ux * approachLen, ay = start.y + uy * approachLen;
@@ -3795,18 +3888,6 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
     const partByName = new Map(parts.map((p) => [p.name, p]));
     const cutOrder = (job.cut_order as string[] | undefined) ?? ["drill", "pocket", "vcarve", "profile"];
     const clearanceZ = stockTop + 5.0;
-    // Keep-out rects for the neighbour-aware profile lead-in
-    // (stock-triage M2): every part's footprint rect, by name.
-    // buildProfile excludes the contour's own part. Parts without
-    // a usable footprint (single-part jobs carry parts: null)
-    // contribute nothing — there is no neighbour to gouge.
-    const keepOutRects: { name: string; x0: number; y0: number; x1: number; y1: number }[] = (Array.isArray(job.parts) ? (job.parts as Record<string, unknown>[]) : [])
-      .map((p) => {
-        const fp = p["footprint_mm"];
-        if (typeof p["x_mm"] !== "number" || typeof p["y_mm"] !== "number" || !Array.isArray(fp) || fp.length < 2 || typeof fp[0] !== "number" || typeof fp[1] !== "number") return null;
-        return { name: String(p["name"] ?? ""), x0: p["x_mm"] as number, y0: p["y_mm"] as number, x1: (p["x_mm"] as number) + (fp[0] as number), y1: (p["y_mm"] as number) + (fp[1] as number) };
-      })
-      .filter((r): r is { name: string; x0: number; y0: number; x1: number; y1: number } => r !== null);
     // The job's root DXF: prefer the file named after the job dir.
     const rootFiles = readdirSync(jobDir).filter((f: string) => f.toLowerCase().endsWith(".dxf"));
     let dxfName = rootFiles.find((f: string) => f === `${basename(jobDir)}.dxf`) ?? (rootFiles.length === 1 ? rootFiles[0] : undefined);
@@ -3827,6 +3908,58 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
     for (const [name, segs] of byLayer) {
       loopsByLayer.set(name, assemble(segs));
     }
+    // Keep-outs for the neighbour-aware profile lead-in
+    // (stock-triage M2, outline form v426capleadin): every part's
+    // true outline — the closed loops of its outer-profile layers
+    // (through-cut layers are interior slots, not the part
+    // outline) — by name; buildProfile excludes the contour's own
+    // part. A part with no closed outer-profile loop in the DXF
+    // falls back to its footprint rect (unknown shape, conservative
+    // — never a guess). A part with neither (single-part jobs carry
+    // parts: null) contributes nothing — no neighbour to gouge.
+    const keepOuts: LeadInKeepOut[] = (Array.isArray(job.parts) ? (job.parts as Record<string, unknown>[]) : [])
+      .map((p): LeadInKeepOut | null => {
+        const name = String(p["name"] ?? "");
+        const loops: LeadInKeepOut["loops"] = [];
+        for (const l of layers) {
+          if (l.part !== name || l.operation !== "profile" || /THROUGH_CUT/.test(l.layer)) continue;
+          for (const loop of loopsByLayer.get(l.layer) ?? []) {
+            if (!loop.closed) continue;
+            const pts: Pt[] = [];
+            for (const s of loop.segs) pts.push(...segPoints(s, 2).slice(0, -1));
+            loops.push({ segs: loop.segs, pts });
+          }
+        }
+        const fp = p["footprint_mm"];
+        const rect = (typeof p["x_mm"] === "number" && typeof p["y_mm"] === "number" && Array.isArray(fp) && fp.length >= 2 && typeof fp[0] === "number" && typeof fp[1] === "number")
+          ? { x0: p["x_mm"] as number, y0: p["y_mm"] as number, x1: (p["x_mm"] as number) + (fp[0] as number), y1: (p["y_mm"] as number) + (fp[1] as number) }
+          : null;
+        if (!loops.length && !rect) return null;
+        // Exact outline bbox: segment endpoints plus arc cardinal
+        // extrema inside the span (sampled points can miss an
+        // extremum by a sagitta, which would break the pre-filter's
+        // outline-inside-bbox premise).
+        let bbox = rect ?? { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+        if (loops.length) {
+          bbox = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+          const eat = (q: Pt) => {
+            bbox.x0 = Math.min(bbox.x0, q.x); bbox.y0 = Math.min(bbox.y0, q.y);
+            bbox.x1 = Math.max(bbox.x1, q.x); bbox.y1 = Math.max(bbox.y1, q.y);
+          };
+          for (const loop of loops) for (const s of loop.segs) {
+            eat(segStart(s)); eat(segEnd(s));
+            if (s.kind === "arc") {
+              const span = norm(s.ccw ? s.a1 - s.a0 : s.a0 - s.a1) || TAU;
+              for (const cardinal of [0, Math.PI / 2, Math.PI, (3 * Math.PI) / 2]) {
+                const rel = s.ccw ? norm(cardinal - s.a0) : norm(s.a0 - cardinal);
+                if (rel <= span) eat({ x: s.c.x + s.r * Math.cos(cardinal), y: s.c.y + s.r * Math.sin(cardinal) });
+              }
+            }
+          }
+        }
+        return { name, rect: rect ?? bbox, bbox, loops };
+      })
+      .filter((k): k is LeadInKeepOut => k !== null);
     // Emit in plan order (see the Cut order comment at the top):
     // the plan's layers list is the dependency-aware machining
     // order, and the generator must not re-sort it by operation.
@@ -3913,7 +4046,7 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
       }
       else if (pl.operation === "pocket") made = buildPocket(jl, pl, tool, part, clearanceZ, cutLoops, undefined, grain, deeperFor(jl), stepOvercutReport);
       else if (pl.operation === "facing") made = buildFacing(jl, pl, tool, part, clearanceZ, stockTop, cutLoops);
-      else if (pl.operation === "profile") made = buildProfile(jl, pl, tool, part, clearanceZ, cutLoops, keepOutRects, grain);
+      else if (pl.operation === "profile") made = buildProfile(jl, pl, tool, part, clearanceZ, cutLoops, keepOuts, grain);
       else if (pl.operation === "vcarve") {
         // V4.25 F1: the flat-clearing endmill, when the layer's est
         // names one and the chosen plan carries it — else the V-bit
