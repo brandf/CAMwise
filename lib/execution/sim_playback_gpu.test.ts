@@ -701,11 +701,9 @@ describe("GPU progressive playback across a bail after capture", () => {
   // at every cadence slice (slice/move/time_s exact, gridsEqual),
   // even though capture 49 sits at chunk-0 Tier 0 below the final
   // tier table [2,0,0,0] — the shape finish-time snapshot reuse
-  // (finishreuse) accepts and restore promotes. On a base without
-  // finish reuse the finished snapshots are the rebuild (chunk 0
-  // Tier 2 at slice 49); with reuse they are the captured objects
-  // (Tier 0) — equality and seek counts are the invariant either
-  // way, and identity-under-bail is assertable after that landing.
+  // (finishreuse, landed) accepts and restore promotes: the
+  // finished snapshot IS the captured object at each cadence
+  // slice (identity-under-bail), not a rebuild at final tiers.
   test("finished snapshots equal the pre-bail capture and the rebuild at every cadence slice", async () => {
     const prep = prepareSim(syntheticBailAfterCaptureJob());
     const pp = runPrepass(prep, { seedTierCap: 0, sliceCutSeconds: 1.5 });
@@ -726,6 +724,7 @@ describe("GPU progressive playback across a bail after capture", () => {
       const rebuilt = buildGridSnapshots({ ...data, snapshots: [] }, prep);
       expect(rebuilt.map((s) => s.slice)).toEqual([49, 51]);
       for (let i = 0; i < captured.length; i++) {
+        expect(data.snapshots[i]).toBe(captured[i]);
         expect(data.snapshots[i].move).toBe(captured[i].move);
         expect(data.snapshots[i].time_s).toBe(captured[i].time_s);
         expect(rebuilt[i].move).toBe(captured[i].move);
