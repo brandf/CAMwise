@@ -10,6 +10,7 @@ import {
 } from "./toolpaths.ts";
 import { fillVCarve } from "./sim_verify.ts";
 import { distToLoop, loopPoints } from "../geometry/index.ts";
+import { vcarveFlatStats } from "../geometry/offset.ts";
 import type { Loop } from "../geometry/index.ts";
 
 const rectLoop = (x0: number, y0: number, x1: number, y1: number): Loop => ({
@@ -620,5 +621,86 @@ describe("buildVCarve fallback contours (F4 §4)", () => {
     expect(contours.length).toBe(1);
     expect(contours[0]!.notes[0]).toContain("77 passes");
     expect(feedMm(contours[0]!.moves)).toBeCloseTo(4409.880 + 77 * 11, 0);
+  }, 60_000);
+});
+
+// F4 §4 supplement, non-empty end-to-end (battery_v426supplemente2e
+// §0): an E outline whose two arms are exactly one bit diameter
+// wide (12 mm, dia 12) leaves each arm's spine — flat at clearance
+// exactly R — farther than one ridge step from every boundary /
+// contour pass, so buildVCarve emits the supplement raster entry
+// after the contours. Measured first-hand on the base tree:
+// supplement 2 lines / feed 35.770 mm horizontal / 2 plunges /
+// 32.000 mm across (the connect between arm spines leaves the
+// loop, so the second line re-enters from clearance); contours
+// 64 passes / 4935.415 mm / 64 plunges / 36.572 mm rapids. The
+// estimator stats price the same traversal: feed 4971.187 vs
+// flown 4971.185, across 100.678 vs flown 100.679 (contour rapids
+// + contours->supplement jump 32.106 + supplement across),
+// plunges 66 == 66 — the gaps are the moves' r3 rounding.
+describe("buildVCarve fallback supplement (F4 §4, non-empty)", () => {
+  const layer = { layer: "VCARVE", operation: "vcarve", part: "P1", start_depth: 0, cut_depth: 12 };
+  const plan = { operation: "vcarve", kind: "finish", layer: "VCARVE", tool_id: "T1", allowance_mm: 0, tabs: null };
+  const part = { name: "P1", z_top: 12, top_z: 12 };
+  const eshape: Loop = {
+    layer: "L", closed: true,
+    segs: ([
+      [0, 0], [24, 0], [24, 4], [48, 4], [48, 16], [24, 16],
+      [24, 36], [48, 36], [48, 48], [24, 48], [24, 52], [0, 52],
+    ] as [number, number][]).map(([x, y], i, pts) => {
+      const [x2, y2] = pts[(i + 1) % pts.length]!;
+      return { kind: "line" as const, p1: { x, y }, p2: { x: x2, y: y2 } };
+    }),
+  };
+  type Move = { t: string; x: number; y: number; z: number };
+  const horiz = (moves: Move[]) => {
+    let feed = 0, plunges = 0, rapid = 0;
+    for (let i = 1; i < moves.length; i++) {
+      const a = moves[i - 1]!, b = moves[i]!;
+      const dh = Math.hypot(b.x - a.x, b.y - a.y);
+      if (b.t === "feed") {
+        feed += dh;
+        if (b.z < a.z - 1e-9 && dh < 1e-9) plunges++;
+      } else rapid += dh;
+    }
+    return { feed, plunges, rapid };
+  };
+
+  test("E-shape exact-width arms: supplement entry flown, stats == flown", () => {
+    const entries = buildVCarve(layer, plan, vbit(90, 12), part, 17, [eshape]);
+    expect(entries.flatMap((e) => e.skipped)).toEqual([]);
+    const boundary = entries.filter((e) => e.notes[0]?.includes("flat-boundary pass"));
+    const contours = entries.filter((e) => e.notes[0]?.includes("flat contours"));
+    const supplement = entries.filter((e) => e.notes[0]?.includes("flat supplement raster"));
+    expect(boundary.length).toBe(1);
+    expect(contours.length).toBe(1);
+    expect(contours[0]!.notes[0]).toContain("64 passes");
+    // The manifest entry: one supplement raster, after the contours.
+    expect(supplement.length).toBe(1);
+    expect(supplement[0]!.notes[0]).toContain("2 lines");
+    expect(entries.indexOf(supplement[0]!)).toBeGreaterThan(entries.indexOf(contours[0]!));
+    const cs = horiz(contours[0]!.moves);
+    const ss = horiz(supplement[0]!.moves);
+    expect(ss.feed).toBeCloseTo(35.770, 2);
+    expect(ss.plunges).toBe(2);
+    expect(ss.rapid).toBeCloseTo(32.0, 2);
+    expect(supplement[0]!.moves.length).toBe(8);
+    // Supplement feeds run at the flat depth along the arm spines.
+    for (const m of supplement[0]!.moves) {
+      if (m.t === "feed" && m.z === 6) {
+        expect([10, 42]).toContain(m.y);
+      }
+    }
+    // Stats == flown (r3 move rounding only).
+    const stats = vcarveFlatStats(eshape, 6, 0.1);
+    const jump = Math.hypot(
+      supplement[0]!.moves[0]!.x - contours[0]!.moves[contours[0]!.moves.length - 1]!.x,
+      supplement[0]!.moves[0]!.y - contours[0]!.moves[contours[0]!.moves.length - 1]!.y,
+    );
+    expect(jump).toBeCloseTo(32.106, 2);
+    expect(Math.abs(cs.feed + ss.feed - stats.feedMm)).toBeLessThan(0.01);
+    expect(cs.plunges + ss.plunges).toBe(stats.plunges);
+    expect(Math.abs(cs.rapid + jump + ss.rapid - stats.acrossMm)).toBeLessThan(0.01);
+    expect(stats.lines).toBe(66);
   }, 60_000);
 });

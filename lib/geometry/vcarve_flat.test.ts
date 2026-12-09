@@ -10,7 +10,7 @@
 import { describe, test, expect } from "bun:test";
 import { readFileSync } from "node:fs";
 import { parseDxf, entitiesToSegs, assemble } from "./index.ts";
-import { vcarveFlatStats, vcarveStripContours } from "./offset.ts";
+import { vcarveFallbackContours, vcarveFlatStats, vcarveStripContours } from "./offset.ts";
 import type { Loop, Pt } from "./loops.ts";
 
 const dxfText = readFileSync("test/fixtures/vcarve-job/vcarve-job.dxf", "utf8");
@@ -402,5 +402,115 @@ describe("vcarveFlatStats fallback contours (F4 §4)", () => {
     expect(s.acrossMm).toBeCloseTo(23.8, 2);
     expect(s.boundaryFeedMm).toBeCloseTo(150.796, 2);
     expect(s.boundaryPlunges).toBe(1);
+  }, 60_000);
+});
+
+// F4 §4 supplement, non-empty end-to-end (battery_v426supplemente2e
+// §0, measured first-hand on the base tree): the supplement was
+// empty on every shape the fallback slice measured (rect, taper,
+// circle, dumbbell, staircase, L, slivers), so its traversal stats
+// mirrored the generator by shared construction only. The shape
+// that forces it non-empty is a neck/arm exactly one bit diameter
+// wide adjoining a wide region: the flat set there is the spine
+// segment at clearance exactly R, the boundary lobes stop at the
+// neck mouths (the inset at R pinches to that segment and the
+// offsetter drops it), and every contour at d > R lives in the
+// wide region — so the spine sits farther than one step from
+// every family path and the supplement raster owes it. Controls
+// measured alongside: neck 12.2 mm (boundary lobe traces through
+// the neck, supplement empty) and neck 11.8 mm (no flat in the
+// neck, supplement empty) on the 30/30/20 dumbbell. An asymmetric
+// neck whose spine misses the y-grid (spine y = 14.03, grid
+// 14.0/14.1) is still caught, by the edgeYs inset line ey + R.
+describe("vcarveFlatStats fallback supplement (F4 §4, non-empty)", () => {
+  const poly = (arr: [number, number][]): Loop => {
+    const pts: Pt[] = arr.map(([x, y]) => ({ x, y }));
+    return {
+      layer: "", closed: true,
+      segs: pts.map((p, i) => ({ kind: "line" as const, p1: p, p2: pts[(i + 1) % pts.length]! })),
+    };
+  };
+  // E: spine 0..24 x 0..52, two arms x 24..48 exactly 12 wide
+  // (y 4..16 and 36..48) — two supplement lines, a re-entry
+  // between them (the straight connect leaves the loop).
+  const eshape = poly([
+    [0, 0], [24, 0], [24, 4], [48, 4], [48, 16], [24, 16],
+    [24, 36], [48, 36], [48, 48], [24, 48], [24, 52], [0, 52],
+  ]);
+  // Dumbbell: 24x24 chambers, neck 16 long exactly 12 high.
+  const dumbbell = poly([
+    [0, 0], [24, 0], [24, 6], [40, 6], [40, 0], [64, 0],
+    [64, 24], [40, 24], [40, 18], [24, 18], [24, 24], [0, 24],
+  ]);
+
+  test("E-shape exact-width arms: 2 supplement lines priced in the stats", () => {
+    const fam = vcarveFallbackContours(eshape, 6, 0.1);
+    expect(fam.boundary.length).toBe(1);
+    expect(fam.contours.length).toBe(64);
+    expect(fam.supplement.lines.length).toBe(2);
+    expect(fam.supplement.lines.map((l) => l.y)).toEqual([10, 42]);
+    expect(fam.supplement.feedMm).toBeCloseTo(35.769, 2);
+    expect(fam.supplement.plunges).toBe(2);
+    expect(fam.supplement.acrossMm).toBeCloseTo(32.0, 2);
+    const s = vcarveFlatStats(eshape, 6, 0.1);
+    // lines/plunges = 64 contours + 2 supplement; feed/across
+    // carry the supplement traversal and the contours->supplement
+    // jump (32.106 of the 100.678 across).
+    expect(s.lines).toBe(66);
+    expect(s.plunges).toBe(66);
+    expect(s.feedMm).toBeCloseTo(4971.187, 2);
+    expect(s.acrossMm).toBeCloseTo(100.678, 2);
+    expect(s.boundaryFeedMm).toBeCloseTo(118.307, 2);
+    expect(s.boundaryPlunges).toBe(1);
+    expect(s.firstPt!.x).toBeCloseTo(6.1, 3);
+    // The section ends at the supplement's zigzag end (second
+    // line flown right-to-left), not at the last contour.
+    expect(s.lastPt!.x).toBeCloseTo(24.125, 2);
+    expect(s.lastPt!.y).toBeCloseTo(42, 3);
+  }, 60_000);
+
+  test("dumbbell exact-width neck: 1 supplement line between the lobes", () => {
+    const fam = vcarveFallbackContours(dumbbell, 6, 0.1);
+    expect(fam.boundary.length).toBe(2);
+    expect(fam.contours.length).toBe(118);
+    expect(fam.supplement.lines.length).toBe(1);
+    expect(fam.supplement.lines[0]!.y).toBe(12);
+    expect(fam.supplement.feedMm).toBeCloseTo(15.749, 2);
+    expect(fam.supplement.plunges).toBe(1);
+    expect(fam.supplement.acrossMm).toBe(0);
+    const s = vcarveFlatStats(dumbbell, 6, 0.1);
+    expect(s.lines).toBe(119);
+    expect(s.plunges).toBe(119);
+    expect(s.feedMm).toBeCloseTo(3147.923, 2);
+    expect(s.acrossMm).toBeCloseTo(76.297, 2);
+    expect(s.boundaryFeedMm).toBeCloseTo(109.697, 2);
+    expect(s.boundaryPlunges).toBe(2);
+    expect(s.lastPt!.x).toBeCloseTo(39.875, 2);
+    expect(s.lastPt!.y).toBeCloseTo(12, 3);
+  }, 60_000);
+
+  test("neck 12.2 mm control: boundary traces through, supplement empty", () => {
+    const wide = poly([
+      [0, 0], [24, 0], [24, 5.9], [40, 5.9], [40, 0], [64, 0],
+      [64, 24], [40, 24], [40, 18.1], [24, 18.1], [24, 24], [0, 24],
+    ]);
+    const fam = vcarveFallbackContours(wide, 6, 0.1);
+    expect(fam.boundary.length).toBe(1);
+    expect(fam.supplement.lines).toEqual([]);
+    expect(fam.supplement.feedMm).toBe(0);
+    expect(fam.supplement.plunges).toBe(0);
+    expect(fam.supplement.acrossMm).toBe(0);
+  }, 60_000);
+
+  test("asymmetric exact neck off the y-grid: edgeYs inset line catches the spine", () => {
+    const asym = poly([
+      [0, 0], [30, 0], [30, 8.03], [50, 8.03], [50, 0], [80, 0],
+      [80, 30], [50, 30], [50, 20.03], [30, 20.03], [30, 30], [0, 30],
+    ]);
+    const fam = vcarveFallbackContours(asym, 6, 0.1);
+    expect(fam.supplement.lines.length).toBe(1);
+    expect(fam.supplement.lines[0]!.y).toBeCloseTo(14.03, 6);
+    expect(fam.supplement.feedMm).toBeCloseTo(19.749, 2);
+    expect(fam.supplement.plunges).toBe(1);
   }, 60_000);
 });

@@ -377,4 +377,48 @@ describe("vcarve entry chain prices the boundary detour (F12 slack)", () => {
     expect(flown).toBeCloseTo(276.579, 2);
     expect(Math.abs(chainMm([loop] as never[], flat) - flown)).toBeLessThan(0.002);
   }, 60_000);
+
+  // Non-empty supplement (battery_v426supplemente2e §0): the E
+  // outline's arms are exactly one bit diameter wide, so the
+  // fallback family leaves both arm spines to the supplement
+  // raster and buildVCarve emits it as its own entry after the
+  // contours. The fallback stats are ONE chain section (firstPt =
+  // first contour, lastPt = supplement zigzag end), so the
+  // contours->supplement jump (32.106 mm) is not in the chain —
+  // it is priced inside the stats' acrossMm instead (100.678 =
+  // contour rapids 36.572 + jump 32.106 + supplement across
+  // 32.000), and estVCarve sums chain + across at the same rapid
+  // rate, so the total priced rapid equals the flown rapid.
+  // Measured first-hand: flown section jumps 50.446, chain
+  // 18.339, difference 32.107 == the jump to r3 rounding.
+  test("E-shape supplement fallback: chain + stats across == flown rapids", () => {
+    const pts: [number, number][] = [
+      [0, 0], [24, 0], [24, 4], [48, 4], [48, 16], [24, 16],
+      [24, 36], [48, 36], [48, 48], [24, 48], [24, 52], [0, 52],
+    ];
+    const loop = {
+      segs: pts.map(([x, y], i) => {
+        const [x2, y2] = pts[(i + 1) % pts.length]!;
+        return { kind: "line", p1: { x, y }, p2: { x: x2, y: y2 } };
+      }),
+    };
+    const entries = buildVCarve(layer as never, plan as never, tool as never, part as never, 17, [loop] as never);
+    const supplement = entries.filter((e) => e.notes[0]?.includes("flat supplement raster"));
+    const contours = entries.filter((e) => e.notes[0]?.includes("flat contours"));
+    expect(supplement.length).toBe(1);
+    expect(contours.length).toBe(1);
+    const flown = flownSectionJumps(entries as never);
+    expect(flown).toBeCloseTo(50.446, 2);
+    const chain = chainMm([loop] as never[], null);
+    expect(chain).toBeCloseTo(18.339, 2);
+    const jump = Math.hypot(
+      supplement[0]!.moves[0]!.x - contours[0]!.moves[contours[0]!.moves.length - 1]!.x,
+      supplement[0]!.moves[0]!.y - contours[0]!.moves[contours[0]!.moves.length - 1]!.y,
+    );
+    expect(jump).toBeCloseTo(32.106, 2);
+    expect(Math.abs(flown - chain - jump)).toBeLessThan(0.002);
+    const stats = vcarveFlatStats(loop as never, 6, vcarveFlatRidgeStepMm(90));
+    expect(stats.acrossMm).toBeCloseTo(100.678, 2);
+    expect(stats.acrossMm - jump).toBeCloseTo(36.572 + 32.0, 2);
+  }, 60_000);
 });
