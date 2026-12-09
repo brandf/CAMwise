@@ -16,6 +16,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import {
   existsSync,
   readFileSync,
+  readdirSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -52,6 +53,7 @@ import {
   simSeekEnvelope,
   simVerifyEnvelope,
   toolpathsEnvelope,
+  toolpathsSha256,
   validateJobEnvelope,
 } from "../execution/index.ts";
 import {
@@ -856,6 +858,84 @@ export async function cmdGuides(ctx: CmdCtx, args: Record<string, unknown>): Pro
 
 // ---------------------------------------------------------------- toolpaths
 
+/** Drop the sim-derived stamps a toolpaths regen just staled
+ * (v426simckpt, B17 §4 residual 1): the sim section (checkpoint
+ * index + toolpaths fingerprint), the Check B validation verdict,
+ * and the gcode verified stamps all describe the toolpaths the
+ * sim ran against. Carrying them over a regen that changed the
+ * toolpaths either blocks publish outright (the validator
+ * cross-checks checkpoints.moves against the new stats.moves —
+ * the pre-B7 job whose regen is the remedy for its invalid
+ * stored toolpaths) or, when the move count happens to match,
+ * leaves a fingerprint / validation pass / verified=true stamps
+ * describing toolpaths that no longer exist. So: when the
+ * regenerated identity differs from the stored toolpaths, or the
+ * recorded checkpoints/fingerprint do not describe the new
+ * toolpaths (a job already stale against its own toolpaths),
+ * drop sim + validation to the plan-time null shape, flip
+ * verified entries to unverified (sim_stale — the gate reason
+ * for toolpaths changed since the sim ran), and remove the
+ * delta log + grid snapshots (seek freshness does not cover move
+ * content, so a same-count stale log would still load). Regen
+ * alone never stamps verified: the gate stays closed
+ * (sim_missing) until `camwise sim --verify` re-stamps fresh.
+ * A no-change regen whose stamps describe the toolpaths carries
+ * everything over exactly as before. Returns whether any stamp
+ * was dropped, for the human summary. */
+function dropStaleSimStamps(
+  jobDir: string,
+  job: Obj,
+  oldToolpaths: Obj | null,
+): boolean {
+  const newToolpaths = isObj(job["toolpaths"]) ? (job["toolpaths"] as Obj) : null;
+  const sim = isObj(job["sim"]) ? (job["sim"] as Obj) : null;
+  const identityChanged =
+    oldToolpaths === null ||
+    newToolpaths === null ||
+    toolpathsIdentityBytes(oldToolpaths) !== toolpathsIdentityBytes(newToolpaths);
+  const cp = sim !== null && isObj(sim["checkpoints"]) ? (sim["checkpoints"] as Obj) : null;
+  const stats = newToolpaths !== null && isObj(newToolpaths["stats"])
+    ? (newToolpaths["stats"] as Obj)
+    : null;
+  const checkpointsStale =
+    cp !== null && typeof stats?.["moves"] === "number" && cp["moves"] !== stats["moves"];
+  const fingerprint = sim?.["toolpaths_sha256"];
+  const fingerprintStale =
+    typeof fingerprint === "string" &&
+    fingerprint !== "" &&
+    fingerprint !== toolpathsSha256(newToolpaths);
+  if (!identityChanged && !checkpointsStale && !fingerprintStale) return false;
+  let dropped = false;
+  if (job["sim"] != null) {
+    job["sim"] = null;
+    dropped = true;
+  }
+  if (job["validation"] != null) {
+    job["validation"] = null;
+    dropped = true;
+  }
+  const entries = Array.isArray(job["gcode"]) ? (job["gcode"] as Obj[]) : [];
+  for (const e of entries) {
+    if (isObj(e) && e["verified"] === true) {
+      e["verified"] = false;
+      e["verified_reason"] = "sim_stale";
+      dropped = true;
+    }
+  }
+  // The checkpoint cache files go with the section, before the
+  // outputs refresh hashes the tree — a stale delta log left on
+  // disk is a checkpoint seek would silently apply.
+  const simDir = join(jobDir, "sim");
+  if (existsSync(simDir)) {
+    for (const name of readdirSync(simDir)) {
+      if (name === "delta.bin" || (name.startsWith("snap-") && name.endsWith(".bin"))) {
+        rmSync(join(simDir, name), { force: true });
+      }
+    }
+  }
+  return dropped;
+}
+
 export async function cmdToolpaths(
   ctx: CmdCtx,
   args: Record<string, unknown>,
@@ -866,8 +946,13 @@ export async function cmdToolpaths(
   const body = toolpathsEnvelope(jobDir, ctx.signal);
   throwIfNotOk(body);
   const { job } = loadJobFile(jobDir);
+  const oldToolpaths = isObj(job["toolpaths"]) ? (job["toolpaths"] as Obj) : null;
   job["toolpaths"] = body["toolpaths"];
   job["job_version"] = 3;
+  // Regen is the remedy for a stored job whose toolpaths no
+  // longer validate, so it must not publish against — or carry
+  // over — the sim stamps that described the old toolpaths.
+  const droppedStaleStamps = dropStaleSimStamps(jobDir, job, oldToolpaths);
   // Generator skips surface in manifest.txt (V4.24 slice 12g) —
   // before updateReportToolpaths, so the refreshed outputs hashes
   // cover the rewritten manifest.
@@ -887,6 +972,12 @@ export async function cmdToolpaths(
     `  ${stats["operations"] ?? "?"} operations, ${stats["moves"] ?? "?"} moves ` +
       `(${stats["rapid"] ?? "?"} rapid, ${stats["feed"] ?? "?"} feed, ${stats["arc"] ?? "?"} arc)`,
   ];
+  if (droppedStaleStamps) {
+    lines.push(
+      "  stale sim/validation stamps dropped (they described the previous toolpaths) " +
+        `and G-code entries marked unverified — run \`camwise sim --verify ${jobDir}\` before posting G-code`,
+    );
+  }
   const skipped = Array.isArray(tp["skipped"]) ? (tp["skipped"] as Obj[]) : [];
   if (skipped.length > 0) {
     lines.push(`  ${skipped.length} skipped loop(s):`);
