@@ -2202,8 +2202,9 @@ export function moveAtTime(data: SeekData, prep: PreparedSim, timeS: number): nu
  * cache has no production caller today (the view/playback seek
  * their own grid via seekTo). Pruning would add an
  * O(allocated-planes) isSolidChunk scan to every store and hit
- * (container final grid: clone min 7.6 ms vs pruned-clone min
- * 86.2 ms) for exactly 0 B. Re-measure before pruning if a live
+ * (container final grid, verifier warmup min-of-15: clone min
+ * ~2.9–3.5 ms vs pruned-clone min ~4.4–7.8 ms, ~1.5–2.2×) for
+ * exactly 0 B. Re-measure before pruning if a live
  * caller appears or legacy pre-snapprune snapshot files (the
  * one path that can carry solid chunks into a materialisation)
  * become a real source; the census pins in sim_seek.test.ts

@@ -1923,8 +1923,9 @@ describe("old snapshot files on load (v426snapoldload)", () => {
 // pinned below so a future prune decision re-measures against it
 // instead of assuming. Pruning the cache clones today would add
 // an O(allocated-planes) isSolidChunk scan to every store and
-// hit (container final grid: clone min 7.6 ms vs pruned-clone
-// min 86.2 ms, min-of-7) for exactly 0 B saved.
+// hit (container final grid, verifier warmup min-of-15: clone
+// min ~2.9–3.5 ms vs pruned-clone min ~4.4–7.8 ms, ~1.5–2.2×)
+// for exactly 0 B saved.
 describe("materializeGrid cache solid census (v426matgridprune)", () => {
   function solidCensus(grid: SimGrid): { solid: number; solidBytes: number } {
     let solid = 0;
