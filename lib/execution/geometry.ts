@@ -193,24 +193,25 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
   for (const l of parseLwpl(dxfText)) {
     const segs: Seg[] = [];
     for (let i = 0; i + 1 < l.pts.length; i++) segs.push({ kind: "line", p1: l.pts[i], p2: l.pts[i + 1] });
-    // No closing segment here — deliberately, matching the
-    // generator, which never adds one. The DXF writer marks
-    // EVERY discretised edge closed (close=True), even open
-    // chains: the 8 FACING polylines of a slingshot are 8 open
-    // edge-chains that join end-to-end into one outline, and a
-    // closing segment per chain is a bogus chord across the
-    // outline — `assemble` then builds a self-intersecting loop
-    // whose signed area cancels to ~0, so the sliver filter
-    // drops the whole FACING outline (0 loops), and the
-    // verify's even-odd F-fill inverts the centre (V3 B19,
-    // dcb9dbc: FACING probes above floor + global gouge, worst
-    // 1 mm, on a facing whose depth and floor agree at 20 mm).
-    // `assemble` determines closed-ness by endpoint
-    // coincidence, so a genuinely closed polyline needs no
-    // added segment. (Follow-up: the writer should only set
-    // close=True when the chain actually closes — that change
-    // needs a VCarve check first, because the gadget selects
-    // closed vectors.)
+    // No closing segment here — deliberately. The generator DOES
+    // add one for a closed-flag LWPOLYLINE (F1, toolpaths.ts);
+    // this verify loader does not trust the flag. History: the
+    // DXF writer marked EVERY discretised edge closed
+    // (close=True), even open chains — the 8 FACING polylines of
+    // a slingshot are 8 open edge-chains that join end-to-end
+    // into one outline, and a closing segment per chain is a
+    // bogus chord across the outline: `assemble` then builds a
+    // self-intersecting loop whose signed area cancels to ~0,
+    // so the sliver filter drops the whole FACING outline
+    // (0 loops), and the verify's even-odd F-fill inverts the
+    // centre (V3 B19, dcb9dbc: FACING probes above floor +
+    // global gouge, worst 1 mm, on a facing whose depth and
+    // floor agree at 20 mm). `assemble` determines closed-ness
+    // by endpoint coincidence, so a genuinely closed polyline
+    // (first point repeated) needs no added segment. The writer
+    // follow-up landed as B20 (only genuinely closed chains are
+    // marked closed now); the loader stays flag-blind, pinned
+    // by geometry_b19.test.ts.
     if (!byLayer.has(l.layer)) byLayer.set(l.layer, []);
     byLayer.get(l.layer)!.push(...segs);
   }

@@ -42,12 +42,12 @@ function lwpolyline(layer: string, pts: [number, number][]): string {
   const body = pts
     .map(([x, y]) => ` 10\n${x}\n 20\n${y}\n`)
     .join("");
-  // 70/0 + the first point repeated at the end: the loop closes by
-  // geometry (the assembler chains the last segment back to the
-  // first point), which works on the base tree too — the closed
-  // flag alone (70/1, no repeated point) assembles OPEN here until
-  // the F1 closed-LWPOLYLINE fix lands.
-  return `  0\nLWPOLYLINE\n  8\n${layer}\n 90\n${pts.length}\n 70\n0\n${body}`;
+  // Closed flag only (70 = 1), no repeated first point: the
+  // generator adds the closing segment for a closed LWPOLYLINE
+  // (toolpaths.ts parseLwpl loop, F1), so the loop assembles
+  // closed as written. (This fixture used 70/0 + a repeated first
+  // point until F1 landed; the workaround is gone — v424stalecmts.)
+  return `  0\nLWPOLYLINE\n  8\n${layer}\n 90\n${pts.length}\n 70\n1\n${body}`;
 }
 
 // The b16 synthetic job: a 2 mm part in 5 mm stock, 40x40 square,
@@ -55,8 +55,8 @@ function lwpolyline(layer: string, pts: [number, number][]): string {
 function makeSyntheticJob(): string {
   const dir = mkdtempSync(join(tmpdir(), "wedge-synth-"));
   SYNTH_DIRS.push(dir);
-  // 40x40 square, first point repeated to close it (see lwpolyline).
-  const square: [number, number][] = [[0, 0], [40, 0], [40, 40], [0, 40], [0, 0]];
+  // 40x40 square, closed by the flag alone (see lwpolyline).
+  const square: [number, number][] = [[0, 0], [40, 0], [40, 40], [0, 40]];
   writeFileSync(
     join(dir, "job.dxf"),
     `  0\nSECTION\n  2\nENTITIES\n${lwpolyline("FACING", square)}${lwpolyline("PROFILE_THRU", square)}  0\nENDSEC\n  0\nEOF\n`,

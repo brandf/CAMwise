@@ -51,16 +51,14 @@ function tool(over: Partial<ToolIn>): ToolIn {
   };
 }
 
-// A 1x1 mm square pocket, 5 mm deep, in a 5 mm part. The first point
-// repeats at the end: toolpathsEnvelope's parseLwpl loop chains
-// consecutive points and does not add a closing segment for a closed
-// LWPOLYLINE, so without the repeated point the loop assembles open.
-function makePocketJob(toolEntry: ToolIn, repeatFirstPoint = true): string {
+// A 1x1 mm square pocket, 5 mm deep, in a 5 mm part. Closed flag
+// only (70 = 1), no repeated first point: the generator adds the
+// closing segment for a closed LWPOLYLINE (toolpaths.ts parseLwpl
+// loop, F1), so the loop assembles closed as written.
+function makePocketJob(toolEntry: ToolIn): string {
   const dir = mkdtempSync(join(tmpdir(), "emptyops-pocket-"));
   SYNTH_DIRS.push(dir);
-  const square: [number, number][] = repeatFirstPoint
-    ? [[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]
-    : [[0, 0], [1, 0], [1, 1], [0, 1]];
+  const square: [number, number][] = [[0, 0], [1, 0], [1, 1], [0, 1]];
   writeFileSync(
     join(dir, "job.dxf"),
     `  0\nSECTION\n  2\nENTITIES\n${lwpolyline("POCKET_D5.00", square)}  0\nENDSEC\n  0\nEOF\n`,
@@ -98,7 +96,7 @@ function makePocketJob(toolEntry: ToolIn, repeatFirstPoint = true): string {
 function makeFacingJob(toolEntry: ToolIn): string {
   const dir = mkdtempSync(join(tmpdir(), "emptyops-facing-"));
   SYNTH_DIRS.push(dir);
-  const square: [number, number][] = [[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]];
+  const square: [number, number][] = [[0, 0], [1, 0], [1, 1], [0, 1]];
   writeFileSync(
     join(dir, "job.dxf"),
     `  0\nSECTION\n  2\nENTITIES\n${lwpolyline("FACING", square)}  0\nENDSEC\n  0\nEOF\n`,
@@ -228,12 +226,12 @@ describe("empty ops carry their skip record (V4.24 slice 2)", () => {
     expect(failedChecks(job)).toEqual([]);
   });
 
-  // v424stalecmts M1: the closed flag alone closes the loop in the
+  // v424stalecmts: the closed flag alone closes the loop in the
   // generator (toolpaths.ts adds the closing segment for a closed
-  // LWPOLYLINE) — no repeated first point needed. Exact moves,
-  // identical to the repeated-point fitting control above.
+  // LWPOLYLINE) — the fixture carries no repeated first point.
+  // Exact moves, identical to the old repeated-point fixture.
   test("closed-flag-only pocket fixture cuts every level (exact moves)", () => {
-    const dir = makePocketJob(tool({ id: "EM0.50", dia_mm: 0.5 }), false);
+    const dir = makePocketJob(tool({ id: "EM0.50", dia_mm: 0.5 }));
     const out = toolpathsEnvelope(dir) as unknown as EnvelopeOut;
     expect(out.ok).toBe(true);
     const rough = out.toolpaths!.operations.filter(

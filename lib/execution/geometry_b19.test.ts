@@ -10,10 +10,12 @@
 // the sliver filter dropped the whole FACING outline (0 loops) and the
 // verify's even-odd F-fill inverted the centre (V3 B19: FACING probes
 // above floor + global gouge, worst 1 mm, on a facing whose depth and
-// floor agree at 20 mm). The fix removes the closing-segment addition,
-// matching the generator, which never adds one; `assemble` determines
-// closed-ness by endpoint coincidence, so a genuinely closed polyline
-// (first point repeated at the end) needs no added segment.
+// floor agree at 20 mm). The fix removes the closing-segment addition
+// from the verify loader. (The generator does add one for a
+// closed-flag LWPOLYLINE — F1, toolpaths.ts; the loader deliberately
+// does not trust the flag.) `assemble` determines closed-ness by
+// endpoint coincidence, so a genuinely closed polyline (first point
+// repeated at the end) needs no added segment.
 //
 // Run: bun test lib/execution/geometry_b19.test.ts
 import { describe, test, expect, afterAll } from "bun:test";
