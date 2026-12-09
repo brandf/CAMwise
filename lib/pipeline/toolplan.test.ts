@@ -1228,6 +1228,54 @@ describe("approach span (V4.23, finding-6 (n) port)", () => {
     const got = estPocket(layer, makeEndmill(0.5, d2120Settings()), d2120Settings(), null, 0, 0.049);
     expect(got).toBeCloseTo(1029.50, 2);
   });
+
+  test("D18.80 filled clip model tracks motion (v426d1880clip)", () => {
+    // Kookabus P01 D18.80, the filled branch's live instance:
+    // 133x99.5 pocket, two 1.6 mm slot ledges at y 91.525-93.125,
+    // EM9.53 (feed 30, plunge 10, stepdown 3, stepover 3.81),
+    // 7 levels, 12 rings (7 straddle, 3 near, 2 closed), 22
+    // entries/level. First-hand (fresh plan --mode full, no
+    // --auto; stored-job envelope): est 1757.0 vs motion 1779.5.
+    // The -22.5 s gap decomposes exactly: cut 5458.2 vs feed
+    // 5500.2 mm/level (ring-length intercept: pFilled 463.283 is
+    // the filleted outline's perimeter, but the rings at
+    // d >= 4.7625 are sharp rectangles 465-8d — 1.717 mm/ring
+    // x 12 rings x 2 traversals = 41.2 of the 42.0 mm; the rest
+    // is the clip keep distance toolR vs the generator's
+    // toolR-0.01), horiz rapids 1542.9 vs 1552.1 mm/level
+    // (straddle within-ring is hypot(along, clip), not along;
+    // first/last run starts are swapped, which the
+    // straddle->near transition exposes), inter-level rapid
+    // 43.8 vs 84.9 mm (same swap), and no nominal approach term.
+    // Plunge + vertical retract terms are exact. The corrected
+    // model prices 1773.22; the residual vs motion is the true
+    // 281.6 mm approach from the previous op vs the nominal
+    // 10 mm (E3's domain) plus ramp-slope length.
+    // RED on the base tree: 1756.99.
+    const layer: PlanInputLayer = {
+      layer: "P01_P01__POCKET_D18.80",
+      part: "P01_P01",
+      operation: "pocket",
+      start_depth: 0,
+      cut_depth: 18.8,
+      est: {
+        area_mm2: 13032.435,
+        perimeter_mm: 705.283,
+        min_width_mm: 99.5,
+        depth_mm: 18.8,
+        corner_radius_mm: 0,
+        bbox_mm: [27.525, 27.525, 160.525, 127.025],
+        shrink: 8,
+        loop_count: 1,
+        notches: [
+          { bbox_mm: [100.025, 91.525, 160.525, 93.125], mouth_mm: 1.6, orig_mm: 122.6, width_mm: 1.6 },
+          { bbox_mm: [27.525, 91.525, 88.025, 93.125], mouth_mm: 1.6, orig_mm: 122.6, width_mm: 1.6 },
+        ],
+      },
+    };
+    const got = estPocket(layer, makeEndmill(9.525, SETTINGS), SETTINGS);
+    expect(got).toBeCloseTo(1773.22, 2);
+  });
 });
 
 describe("E3 travel proxy (V4.24 slice 7, milestone 1 — measurement)", () => {
