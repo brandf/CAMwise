@@ -241,10 +241,8 @@ export interface StockOverlay {
    * kookabus P02 28.44 + P03 318.69; container and
    * real_container have no slugs. Counted slug equals
    * extra_kerf_void wherever a part's extra is hole-only, so
-   * nothing is silently hidden. Clearing cost is negligible
-   * on the EM6.35 jobs holding 83%+ of volume and dominated
-   * by EM0.50 kookabus; battery v426slugcensus §3 prices it
-   * per slug. Totals pinned in slug_census.test.ts.
+   * nothing is silently hidden. Totals pinned in
+   * slug_census.test.ts.
    * (Accounting update, v426excuseasym: the tab excuse is
    * now band-bounded, so the above-band share of tab-dropped
    * stock counts as extra — eight_parts P06 extra 52.605,
@@ -266,7 +264,27 @@ export interface StockOverlay {
    * mechanism — corner caps take a centreline/corner pass,
    * a separated-slug carve-out does not apply to them.
    * Census volumes unchanged. Pinned in
-   * slug_loop_bbox.test.ts. */
+   * slug_loop_bbox.test.ts.
+   *
+   * Clearing priced with the estimator's own terms
+   * (v426clearprice, slugcensus §4.2; replaces the census
+   * battery §3 hand estimate at assumed 0.5-dia caps):
+   * makeEndmill terms (stepover 0.40-dia, stepdown
+   * min(3.0, 0.5-dia), feed min(30, max(8, 5-dia))) and
+   * estPocket's cut term min(MRR, ring sum) per counted
+   * slug, integrated at the contour's own levels (entry
+   * terms already charged by estProfile). Clear-all
+   * 686.64 s across the corpus — machined 0.57, eight_parts
+   * 12.64 (P01 window 12.27), kookabus 673.43 (P03 ring
+   * term 588.23, P02 85.20) — vs hybrid (clear when tool
+   * >= slug width or >= 3 mm) 16.51 s capturing 87.6% of
+   * counted volume, vs carve-out-all 0 s. As a standalone
+   * pocket layer (estPocket entry terms per loop group)
+   * clear-all is 1443.67 s, hybrid groups 36.86 s; even
+   * the in-plan EM1.00 clears kookabus only for 118.63 s
+   * integrated. Figures pinned in slug_clearprice.test.ts;
+   * the clear/carve-out decision itself is Brandon's
+   * (windowweb §4.1), not implemented here. */
   holeAt: Uint8Array;
   holePartAt: Uint8Array;
   holeSkippedAt: Uint8Array;
