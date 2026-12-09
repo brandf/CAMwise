@@ -683,7 +683,7 @@ interface FilledBand {
 interface FilledRing {
   runs: number;
   clipped: number;
-  chord: number;
+  along_len: number;
   type: "closed" | "straddle" | "near";
   a_lo: number;
   a_hi: number;
@@ -727,12 +727,14 @@ function filledBand(ledges: PocketNotch[], isH: boolean): FilledBand {
  * pocket's opening) that the generator fills as ledges,
  * then splits each ring into the runs outside the ledges.
  * Each run is traversed TWICE per level (ramp + flat) with
- * a clearance entry per run, and the flat traversal
- * re-enters from the run's end to its start across the
- * chord — so the cutting length per level is 2*sum(runLen)
- * + sum(chord), not the ring length, and the entries scale
- * with the run count. Rings shrink by the filled outline's
- * shrink factor S (P_filled - S*d), not 2*pi. */
+ * a clearance entry per run. An open run flattens BACKWARD
+ * (end -> start, v426kookgouge — forward chorded across the
+ * ledge and gouged), so the cutting length per level is
+ * 2*sum(runLen), not the ring length, the tool ends each
+ * run at its START (the horizontal rapids below run
+ * start-to-start), and the entries scale with the run
+ * count. Rings shrink by the filled outline's shrink
+ * factor S (P_filled - S*d), not 2*pi. */
 function estPocketFilled(
   layer: PlanInputLayer,
   tool: PlanTool,
@@ -795,7 +797,7 @@ function estPocketFilled(
       const aLo = x0 + d;
       const aHi = x1 - d;
       ringData.push({
-        runs: 1, clipped: 0.0, chord: 0.0, type: "closed",
+        runs: 1, clipped: 0.0, along_len: alongLen, type: "closed",
         a_lo: aLo, a_hi: aHi, cross_lo: crossLo, cross_hi: crossHi,
         first_start: [aLo, crossLo], last_end: [aLo, crossLo],
       });
@@ -807,7 +809,7 @@ function estPocketFilled(
       const aLo = (isH ? x0 : y0) + d;
       const aHi = (isH ? x1 : y1) - d;
       const rec: FilledRing = {
-        runs: 1, clipped: 0.0, chord: 0.0, type: "closed",
+        runs: 1, clipped: 0.0, along_len: alongLen, type: "closed",
         a_lo: aLo, a_hi: aHi, cross_lo: crossLo, cross_hi: crossHi,
         first_start: [aLo, crossLo], last_end: [aLo, crossLo],
       };
@@ -824,13 +826,16 @@ function estPocketFilled(
           // the blocked side-edge segment (clip) on the left side
           rec.runs += 1;
           rec.clipped += 2 * clip;
-          rec.chord += 2 * alongLen;
           rec.type = "straddle";
           rec.clip = clip;
           rec.clip_top = clipTop;
           rec.clip_bot = clipBot;
-          rec.first_start = [aHi, clipTop];
-          rec.last_end = [aHi, clipBot];
+          // Run starts (the tool ends each open run at its
+          // start after the backward flat): the first arc
+          // starts at the low-along clip crossing, the last
+          // at the high-along one.
+          rec.first_start = [aLo, clipBot];
+          rec.last_end = [aHi, clipTop];
         } else {
           // near the band on the top and/or bottom edge: a
           // fragment survives in each gap between the ledges;
@@ -853,7 +858,6 @@ function estPocketFilled(
             rec.runs += 1;
             const sideClip = Math.max(0.0, Math.min(crossHi, clipTop) - Math.max(crossLo, clipBot));
             rec.clipped += alongLen - frag + 2 * sideClip;
-            rec.chord += alongLen + frag;
             rec.type = "near";
             rec.clip_top = clipTop;
             rec.clip_bot = clipBot;
@@ -861,7 +865,10 @@ function estPocketFilled(
             rec.gap_c = gapC;
             rec.edge = edge;
             rec.first_start = [gapC + frag / 2, edge];
-            rec.last_end = [aHi, clipBot];
+            // The main run's start (where the backward flat
+            // leaves the tool), approximated at the low-along
+            // clip crossing.
+            rec.last_end = [aLo, clipBot];
           }
         }
       }
@@ -874,7 +881,7 @@ function estPocketFilled(
     const rec = ringData[k]!;
     const d = wallOff + k * stepover;
     const ringLen = Math.max(0.0, pFilled - shrink * d);
-    totalCut += 2 * Math.max(0.0, ringLen - rec.clipped) + rec.chord;
+    totalCut += 2 * Math.max(0.0, ringLen - rec.clipped);
     totalRuns += rec.runs;
   }
   // Horizontal rapids between consecutive runs, in traversal
@@ -883,10 +890,12 @@ function estPocketFilled(
   for (let k = 0; k < ringData.length; k++) {
     const rec = ringData[k]!;
     if (rec.type === "straddle") {
-      totalHoriz += rec.clip!;
+      // Start-to-start: the first arc leaves the tool at its
+      // start, the second arc starts an along-length away.
+      totalHoriz += rec.along_len;
     } else if (rec.type === "near") {
       totalHoriz += Math.hypot(
-        Math.abs(rec.gap_c! - rec.frag! / 2 - rec.a_lo),
+        Math.abs(rec.gap_c! + rec.frag! / 2 - rec.a_lo),
         Math.abs(rec.edge! - rec.clip_bot!),
       );
     }

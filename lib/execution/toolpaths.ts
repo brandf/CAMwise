@@ -1614,8 +1614,15 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
         // the ramp alone leaves a sloped floor (high at the run
         // start), and only the first run's slope used to be
         // flattened by the inner rings' overlap, so every run
-        // flattens itself. The flat traversal re-cuts exactly the
-        // run the ramp cut — no new material, no ledge contact.
+        // flattens itself. An OPEN run flattens BACKWARD (end ->
+        // start), exactly like an island-clipped run: flattening
+        // forward starts with a feed from the run's end back to
+        // its second vertex, a chord that re-crosses the ledge
+        // the clip just avoided (kookabus D0.60 loop 0: the chord
+        // cut the 8 sim-verify gouge columns below the part top,
+        // v426kookgouge). A closed run (the whole ring kept)
+        // flattens forward as before — the ramp ends at its
+        // start, so forward re-cuts exactly the ring.
         // entryZ is the higher of the floor the previous level cut
         // (prevZ) and one stepdown above this level, capped at the
         // stock top. They agree except on a partial final step,
@@ -1635,10 +1642,17 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
           const entryZ = Math.max(prevZ, Math.min(zTop, levelZ + stepdown));
           entry.moves.push(mvFeed(start.x, start.y, entryZ));
           entry.moves.push(...contourMoves(run, entryZ, levelZ));
-          entry.moves.push(...contourMoves(run, levelZ, levelZ));
-          // The tool ends at the run's end (for a closed ring that
-          // is its start; for a clipped run it is the far end).
-          cur = segEnd(run[run.length - 1]);
+          const runEnd = segEnd(run[run.length - 1]);
+          if (dist(runEnd, start) < 1e-9) {
+            entry.moves.push(...contourMoves(run, levelZ, levelZ));
+            cur = runEnd;
+          } else {
+            // Open run: flat backward, ending at the run's start
+            // (see the entry note above — forward would chord
+            // across the ledge).
+            entry.moves.push(...contourMoves(reverseContour(run), levelZ, levelZ));
+            cur = start;
+          }
         }
       }
       // Island contours (outward offset from the island, CW): the
