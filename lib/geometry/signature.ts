@@ -1,5 +1,5 @@
 // geometry/signature.ts — the canonical DXF signature (V4.9;
-// signature version 2, v426sigbulge).
+// signature version 3, v426implicitlayer).
 //
 // Version 1 was a faithful port of
 // mldxf_dxf.py::dxf_signature: the sha256
@@ -15,9 +15,19 @@
 // a bulged DXF no longer signs as its chorded twin.
 // Zero-bulge tuples are byte-identical to version 1, so
 // every recorded oracle/corpus hash stands (corpus census
-// at the version bump: 152 DXFs, zero nonzero bulges). The
-// independent checker (scripts/dxf-check.ts) implements
-// version 2 separately, as it did version 1.
+// at the version bump: 152 DXFs, zero nonzero bulges).
+// Version 3 (v426implicitlayer) fixes the canonical layer
+// rule: the layer list is the LAYER table names as a set,
+// union the implicit {"0", "Defpoints"} — ezdxf adds that
+// pair on load, so the oracle and the independent checker
+// always signed with it, while this signer hashed the table
+// as written and diverged on foreign DXFs missing the
+// records (census: 1 of 152 corpus files,
+// test/dxf-check-synthetic.dxf, lib c3744ae8... vs checker/
+// oracle 61df335c...). That one lib hash moves to the checker
+// golden; no checker/oracle hash moves. The independent
+// checker (scripts/dxf-check.ts) implements version 3
+// separately, as it did versions 1 and 2.
 //
 // The two joins are concatenated with NO separator between
 // them — that is the harness's exact hash input, kept so
@@ -219,15 +229,27 @@ export function entityTupleString(e: DxfEntity): string {
 
 /** The hash payload for a tuple-string list and a layer list:
  * sorted tuple strings joined with "\n", concatenated (no
- * separator) with sorted layer names joined with "\n". */
+ * separator) with sorted layer names joined with "\n". The
+ * canonical layer list (signature version 3) is the given
+ * names as a set, union the implicit "0" and "Defpoints"
+ * ezdxf adds on load — applied here, the one place both
+ * signer entry points share, so a table missing the records
+ * signs the same as one carrying them. */
 export function signaturePayload(tupleStrings: string[], layers: string[]): string {
   const byCodeUnit = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
-  return [...tupleStrings].sort(byCodeUnit).join("\n") + [...layers].sort(byCodeUnit).join("\n");
+  const canonicalLayers = new Set(layers);
+  canonicalLayers.add("0");
+  canonicalLayers.add("Defpoints");
+  return (
+    [...tupleStrings].sort(byCodeUnit).join("\n") +
+    [...canonicalLayers].sort(byCodeUnit).join("\n")
+  );
 }
 
 /** Canonical sha256 of a DXF's modelspace geometry + layer
- * names, from an already-extracted entity stream and the full
- * layer-table list (["0", "Defpoints", ...entity layers]). */
+ * names, from an already-extracted entity stream and its
+ * layer list (the implicit "0"/"Defpoints" are added
+ * canonically — see signaturePayload). */
 export function dxfSignatureOfEntities(ents: DxfEntity[], layers: string[]): string {
   const payload = signaturePayload(ents.map(entityTupleString), layers);
   return createHash("sha256").update(payload, "utf8").digest("hex");
@@ -237,7 +259,8 @@ export function dxfSignatureOfEntities(ents: DxfEntity[], layers: string[]): str
  * from the library's own reader (LWPOLYLINE points merged in
  * from parseLwpl, in file order); unknown entity types
  * contribute (layer, type) only, exactly as mldxf_dxf.py
- * records them; the layer list comes from the LAYER table. */
+ * records them; the layer list comes from the LAYER table,
+ * union the implicit "0"/"Defpoints" (signature version 3). */
 export function dxfSignature(text: string): string {
   const raw = parseDxf(text);
   const pls = parseLwpl(text);
@@ -262,19 +285,7 @@ export function dxfSignature(text: string): string {
     }
   }
   if (pi !== pls.length) throw new Error(`parseLwpl entries left over: ${pls.length - pi}`);
-  // ezdxf's layer table always carries "0" and "Defpoints",
-  // adding them on load when the file's table omits them —
-  // the checker already unions them; without this the lib
-  // signed test/dxf-check-synthetic.dxf (the one corpus DXF
-  // whose table omits Defpoints) differently from the
-  // checker/Python canonical hash (v426classifylocal census:
-  // lib == checker on 151/152 before, 152/152 after; no
-  // recorded hash moves — the synthetic's recorded pin is
-  // the checker's, which this now matches).
-  const layers = new Set(dxfLayers(text));
-  layers.add("0");
-  layers.add("Defpoints");
-  const payload = signaturePayload(tuples, [...layers]);
+  const payload = signaturePayload(tuples, dxfLayers(text));
   return createHash("sha256").update(payload, "utf8").digest("hex");
 }
 
