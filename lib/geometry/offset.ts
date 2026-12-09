@@ -85,6 +85,38 @@ function segLength(s: Seg): number {
   return s.r * span;
 }
 
+/** Contour-parallel strip passes for one V-carve loop (V4.25 F4):
+ * the band {toolR <= clearance <= maxInsetMm} the flat endmill
+ * cannot reach, cleared by tip paths parallel to the boundary at
+ * clearance toolR+step, toolR+2*step, ..., maxInsetMm — one ridge
+ * step apart in the clearance direction, so the ridge between
+ * adjacent paths is the same <= 0.05 mm bound the raster's step
+ * guarantees, but the feed is band area / step and the plunge count
+ * is band / step, independent of the flat's height. (The F1 strip
+ * RASTER it replaces put runs on every ridge line — the side bands
+ * — and fed at depth across the interior between them: 481 lines /
+ * 18,768.6 mm feed on a 40x60 rect, identical to the pre-F1 full
+ * raster.) The boundary pass at clearance toolR is the first
+ * contour and is emitted/priced separately; these start one step
+ * inside it and end exactly at maxInsetMm (the endmill's centre
+ * region edge), so no ridge wider than the step is left against
+ * either neighbour. Each inset's lobes come from offsetLoopAll —
+ * the identical call the boundary pass makes — so a pinched band
+ * splits into lobes instead of vanishing. Shared by buildVCarve
+ * (emission) and vcarveFlatStats maxInset mode (the estimator
+ * mirror): mirror by construction. */
+export function vcarveStripContours(
+  loop: Loop, toolR: number, maxInsetMm: number, step: number,
+): Seg[][] {
+  const contours: Seg[][] = [];
+  if (!(step > 0) || !(maxInsetMm > toolR)) return contours;
+  const insets: number[] = [];
+  for (let d = toolR + step; d < maxInsetMm - 1e-9; d += step) insets.push(d);
+  insets.push(maxInsetMm);
+  for (const d of insets) contours.push(...offsetLoopAll(loop, -d));
+  return contours;
+}
+
 /** Flat-raster stats for one V-carve loop (V4.16 F7) — the geometry
  * buildVCarve's flat raster actually covers, for the estimator.
  *
@@ -153,12 +185,17 @@ function segLength(s: Seg): number {
  *   centre stays its own radius inside the flat boundary, so its
  *   disc reaches exactly the flat boundary and never the slope).
  *   The boundary offset stays toolR either way.
- * - maxInsetMm (V4.25 F1): when set, the keep is the BAND
- *   {rasterInsetMm <= clearance <= maxInsetMm} — the V-bit STRIP
- *   raster, the band the flat endmill cannot reach. The strip call
- *   passes rasterInsetMm = toolR (the tip must stay in the flat
- *   region) and maxInsetMm = toolR + flatR (the endmill's centre
- *   region), on the ridge step.
+ * - maxInsetMm (V4.25 F1, contours V4.25 F4): when set, the stats
+ *   price the BAND {toolR <= clearance <= maxInsetMm} — the strip
+ *   the flat endmill cannot reach — as the contour-parallel passes
+ *   buildVCarve emits (vcarveStripContours, the identical call, so
+ *   the mirror holds by construction): feedMm is the summed contour
+ *   perimeters, plunges one per pass, acrossMm the horizontal rapids
+ *   between consecutive pass starts (first entry excluded, as for
+ *   the raster), lines = passes, firstPt/lastPt the first/last pass
+ *   starts (a closed contour ends where it starts). The strip call
+ *   passes rasterInsetMm = toolR and maxInsetMm = toolR + flatR (the
+ *   endmill's centre region), on the ridge step.
  * - boundaryLobes (V4.25 F1): when set, the boundary is the
  *   offset's LOBES (offsetLoopAll) — the call the generator makes
  *   on the flat-endmill path; unset, it is the whole-loop offset
@@ -173,6 +210,38 @@ export function vcarveFlatStats(
 ): { feedMm: number; plunges: number; acrossMm: number; lines: number; firstPt?: { x: number; y: number }; lastPt?: { x: number; y: number }; boundaryFeedMm: number; boundaryPlunges: number; boundarySections: { firstPt: { x: number; y: number }; lastPt: { x: number; y: number } }[] } {
   const inset = opts?.rasterInsetMm ?? toolR;
   const maxInset = opts?.maxInsetMm;
+  if (maxInset !== undefined) {
+    // Strip contours (V4.25 F4) — see the doc bullet above. The
+    // boundary term is the same lobe computation as the raster
+    // path's, below.
+    const contours = vcarveStripContours(loop, toolR, maxInset, step);
+    let feedMm = 0;
+    let acrossMm = 0;
+    let prev: Pt | undefined;
+    let firstPt: Pt | undefined;
+    let lastPt: Pt | undefined;
+    for (const lobe of contours) {
+      feedMm += lobe.reduce((a, seg) => a + segLength(seg), 0);
+      const start = segStart(lobe[0]!);
+      if (!firstPt) firstPt = start;
+      if (prev) acrossMm += dist(prev, start);
+      prev = start;
+      lastPt = start;
+    }
+    const flatLobes: Seg[][] = opts?.boundaryLobes
+      ? offsetLoopAll(loop, -toolR)
+      : (() => { const b = offsetLoop(loop, -toolR); return b ? [b] : []; })();
+    return {
+      feedMm, plunges: contours.length, acrossMm, lines: contours.length,
+      firstPt, lastPt,
+      boundaryFeedMm: flatLobes.reduce((a, lobe) => a + lobe.reduce((s, seg) => s + segLength(seg), 0), 0),
+      boundaryPlunges: flatLobes.length,
+      boundarySections: flatLobes.map((lobe) => {
+        const start = segStart(lobe[0]!);
+        return { firstPt: { x: start.x, y: start.y }, lastPt: { x: start.x, y: start.y } };
+      }),
+    };
+  }
   const pts = loopPoints(loop);
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
   for (const p of pts) {

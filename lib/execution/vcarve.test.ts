@@ -226,7 +226,7 @@ describe("buildVCarve flat-endmill clearing (V4.25 F1)", () => {
     expect(entries.filter((e) => e.notes[0]?.includes("flat raster")).length).toBe(0);
     // A V-bit strip raster remains over the band the endmill cannot
     // reach (clearance R..R+r_em), on the ridge step.
-    const strip = entries.filter((e) => e.notes[0]?.includes("flat strip raster"));
+    const strip = entries.filter((e) => e.notes[0]?.includes("flat strip contours"));
     expect(strip.length).toBe(1);
     expect(strip[0].tool_id).toBe("T1");
     expect(strip[0].z_bottom_mm).toBeCloseTo(6, 0);
@@ -282,7 +282,7 @@ describe("buildVCarve flat-endmill clearing (V4.25 F1)", () => {
     // The strip raster covers the band the endmill cannot reach —
     // on the taper the flat is mostly band, so the strip is the
     // bulk of the clearing and the endmill raster is a single line.
-    const strip = entries.filter((e) => e.notes[0]?.includes("flat strip raster"));
+    const strip = entries.filter((e) => e.notes[0]?.includes("flat strip contours"));
     expect(strip.length).toBe(1);
     expect(strip[0].tool_id).toBe("T1");
     expect(strip[0].z_bottom_mm).toBeCloseTo(6, 0);
@@ -318,7 +318,7 @@ describe("buildVCarve flat-endmill clearing (V4.25 F1)", () => {
     expect(entries.filter((e) => e.tool_id === "EM9.53").length).toBe(0);
     expect(entries.filter((e) => e.notes[0]?.includes("flat-boundary pass")).length).toBe(0);
     expect(entries.filter((e) => e.notes[0]?.includes("flat raster")).length).toBe(0);
-    expect(entries.filter((e) => e.notes[0]?.includes("flat strip raster")).length).toBe(0);
+    expect(entries.filter((e) => e.notes[0]?.includes("flat strip contours")).length).toBe(0);
     expect(entries.filter((e) => e.notes[0]?.includes("centerline points")).length).toBeGreaterThan(0);
   });
 });

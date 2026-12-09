@@ -149,7 +149,7 @@ const vcarvePerim = taperStats.perimeter + rectStats.perimeter;
 // cleared by the flat endmill (largest standard endmill no wider than
 // the 12 mm V-bit: EM9.53) for the interior — stats measured on its
 // stepover (3.81 mm) at the endmill inset (6 + 4.7625 mm) — plus a
-// V-bit STRIP raster over the band the endmill cannot reach
+// V-bit STRIP contours over the band the endmill cannot reach (F4)
 // (clearance 6..10.7625, ridge step 0.1 mm), and the boundary is the
 // offset's lobes — the taper's wide-end lens counts now (its offset
 // collapses but its lobe survives); the narrow rect has no flat region.
@@ -179,8 +179,8 @@ const vcarveFlat = (() => {
     flat_feed_mm: Math.round(feed * 1000) / 1000,
     flat_plunges: plunges,
     flat_across_mm: Math.round(across * 1000) / 1000,
-    // Flat strip raster (V4.25 F1, corrected design): the V-bit
-    // raster over the band the endmill cannot reach, priced at the
+    // Flat strip contours (V4.25 F1 band, F4 contours): the V-bit
+    // passes over the band the endmill cannot reach, priced at the
     // V-bit's rates. The taper's flat is mostly band; the narrow
     // rect contributes nothing (no flat region).
     flat_strip_feed_mm: Math.round(stripFeed * 1000) / 1000,
@@ -222,7 +222,7 @@ const vcarveCenterline = (() => {
 // Inter-section entry rapids for the vcarve est (V4.16 F12):
 // the jumps between the sections buildVCarve emits in order —
 // per loop centerline, boundary (one section per lobe), strip
-// raster, endmill raster (F12 slack: the boundary sections price
+// contours, endmill raster (F12 slack: the boundary sections price
 // the flown detour; without them the centerline -> strip jump
 // under-priced by the triangle slack), loops in assemble order
 // (taper first, then rect, the generator's order) — chained from

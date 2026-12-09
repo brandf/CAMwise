@@ -380,9 +380,9 @@ export function makeVBitPlanTool(angleDeg: number, diaMm: number, st: ToolplanSe
 
 /** The flat-clearing endmill for a V-carve layer (V4.25 F1):
  * the largest standard endmill no wider than the V-bit, so the
- * strip it leaves is a V-bit strip raster away from the boundary
- * (the strip is a bit radius wide at most, and the flat regimes
- * overlap: the strip raster covers a flat up to 2R wide, the
+ * strip it leaves is a V-bit strip-contour band away from the
+ * boundary (the strip is a bit radius wide at most, and the flat
+ * regimes overlap: the strip contours cover a flat up to 2R wide, the
  * endmill needs one at least 2 r_em wide, and r_em <= R). Null when no
  * standard endmill fits the bit (a bit narrower than the smallest
  * standard size) — the generator then falls back to the V-bit
@@ -3233,7 +3233,7 @@ export function fixFacingLayers(
  *   (V4.25 F1: when the layer names a flat endmill
  *   (flat_endmill_dia_mm), the raster is the endmill's — feed
  *   and plunge at its rates, stepover-measured stats — and the
- *   boundary term below stays the V-bit's. The strip raster
+ *   boundary term below stays the V-bit's. The strip contours
  *   (flat_strip_feed_mm / flat_strip_plunges /
  *   flat_strip_across_mm, the V-bit raster over the band the
  *   endmill cannot reach) is priced at the V-bit's rates
@@ -3310,8 +3310,8 @@ export function estVCarve(L: PlanInputLayer, tool: PlanTool, st: ToolplanSetting
     seconds += (bPlunges * drop) / plunge;
     seconds += (bPlunges * drop) / 50;
   }
-  // Flat strip raster (V4.25 F1, corrected design): the V-bit
-  // raster over the band the flat endmill cannot reach, priced at
+  // Flat strip contours (V4.25 F1 band, F4 contours): the V-bit
+  // passes over the band the flat endmill cannot reach, priced at
   // the V-bit's rates — feed at the flat depth, one plunge per
   // entry from clearance, the up-rapids, the horizontal rapids
   // between runs. Priced before the flat block's early return so

@@ -96,7 +96,7 @@ import { join, basename } from "node:path";
 import {
   parseDxf, entitiesToSegs, parseLwpl, appendLwplSegs, assemble,
   offsetLoop,
-  offsetLoopAll, loopPoints, segPoints, areaOf, pointInLoop, distToLoop, distToLoopExact, distToSeg, dist,
+  offsetLoopAll, vcarveStripContours, loopPoints, segPoints, areaOf, pointInLoop, distToLoop, distToLoopExact, distToSeg, dist,
   TAU, norm, segStart, segEnd, segReverse, nestingDepth,
   stepOvercutOffsets, stepDeeperRegions,
 } from "../geometry/index.ts";
@@ -2260,7 +2260,7 @@ export function vcarveFlatRidgeStepMm(angleDeg: number): number {
  * apply to a V-bit flat. No islands: a simple outline, the same
  * assumption the centerline makes. */
 function vcarveFlatRaster(
-  loop: Loop, insetMm: number, step: number, maxInsetMm?: number,
+  loop: Loop, insetMm: number, step: number,
 ): { y: number; runs: [number, number][] }[] {
   const pts = loopPoints(loop);
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
@@ -2268,19 +2268,15 @@ function vcarveFlatRaster(
     x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x);
     y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y);
   }
-  // keep: the centre region for this raster. Without maxInsetMm it
-  // is the whole flat {clearance >= insetMm}; with it, the band
-  // {insetMm <= clearance <= maxInsetMm} — the V-bit STRIP raster
-  // (V4.25 F1), the band the flat endmill cannot reach. The snap
-  // bisection needs no change: it converges to whichever edge
-  // bounds the run (outer or inner), since it only assumes keep
-  // is true at hi and false at lo.
+  // keep: the centre region for this raster, {clearance >=
+  // insetMm} — the whole flat on the V-bit path, the endmill's
+  // interior on the F1 path (the band between is the strip
+  // contours', vcarveStripContours — V4.25 F4).
   const keep = (x: number, y: number): boolean => {
     const p = { x, y };
     if (!pointInLoop(p, pts)) return false;
     const c = distToLoopExact(p, loop);
     if (c < insetMm - 0.01) return false;
-    if (maxInsetMm !== undefined && c > maxInsetMm) return false;
     return true;
   };
   const sample = 0.5;
@@ -2573,12 +2569,13 @@ export function buildVCarve(
     // Only the boundary pass needs the offset.
     // V4.25 F1: when a flat endmill is supplied (opts.flatTool),
     // it clears the flat's INTERIOR — its centre inset by its
-    // radius from the flat boundary, on its own stepover — and a
-    // V-bit STRIP raster clears the band the endmill cannot reach
-    // (clearance R..R+r_em) on the ridge step; the V-bit boundary
-    // pass traces the flat region's boundary per offset lobe
-    // (offsetLoopAll), which survives a collapsed whole-loop
-    // offset (taper). The strip raster is not optional: a V-bit
+    // radius from the flat boundary, on its own stepover — and
+    // V-bit STRIP contours clear the band the endmill cannot reach
+    // (clearance R..R+r_em) on the ridge step (V4.25 F4; F1's strip
+    // raster fed across the interior on every ridge line); the
+    // V-bit boundary pass traces the flat region's boundary per
+    // offset lobe (offsetLoopAll), which survives a collapsed
+    // whole-loop offset (taper). The strip is not optional: a V-bit
     // tip tracing the boundary leaves the strip at 6+rho (the
     // cone rises 1:1 from the path — e2e-proven: 256 failed probes,
     // worst 3.894 mm on the endmill-only attempt), and no endmill
@@ -2636,17 +2633,20 @@ export function buildVCarve(
     }
     if (!hasWide) continue;
     // The rasters run whenever a wide region exists, offset or not.
-    // On the flat-endmill path: the strip raster over the band
-    // {R <= clearance < R + r_em} (ridge step) plus the endmill
-    // raster over the interior {clearance >= R + r_em} (stepover).
-    // On the fallback path the single V-bit raster covers the
-    // whole flat.
-    const stripLines = flatTool ? vcarveFlatRaster(loop, toolR, step, flatInset) : [];
+    // On the flat-endmill path: contour-parallel strip passes over
+    // the band {R <= clearance <= R + r_em} (V4.25 F4 — tip paths
+    // parallel to the boundary one ridge step apart in clearance;
+    // the F1 strip raster fed across the interior on every ridge
+    // line, 481 lines / 18,768.6 mm on a 40x60 rect, where the
+    // contours are 48 passes / 6,355.5 mm) plus the endmill raster
+    // over the interior {clearance >= R + r_em} (stepover). On the
+    // fallback path the single V-bit raster covers the whole flat.
+    const stripContours = flatTool ? vcarveStripContours(loop, toolR, flatInset, step) : [];
     const flatLines = vcarveFlatRaster(loop, flatInset, flatStep);
     // Boundary pass: the tip traces the flat region's boundary at
     // the flat depth, cutting the sloped sides exactly — the finish
     // of the flat's edge, not the strip's clearing (the cone leaves
-    // the strip at 6+rho; the strip raster cuts it). One entry per lobe.
+    // the strip at 6+rho; the strip contours cut it). One entry per lobe.
     for (let bi = 0; bi < flatLobes.length; bi++) {
       const lobe = flatLobes[bi]!;
       const bStart = segStart(lobe[0]);
@@ -2669,10 +2669,10 @@ export function buildVCarve(
         tabs: null,
         moves: bMoves,
         skipped: [],
-        notes: [`v-bit ${angleDeg}° dia ${tool.dia_mm} mm; flat-boundary pass at max depth ${r3(hMax)} mm, ${lobe.length} segs${flatLines.length || stripLines.length ? "" : flatTool ? "; flat is a sliver the boundary pass already cut" : "; flat is a sliver within the ridge bound of the boundary pass"}${flatLobes.length > 1 ? ` (lobe ${bi + 1} of ${flatLobes.length})` : ""}`],
+        notes: [`v-bit ${angleDeg}° dia ${tool.dia_mm} mm; flat-boundary pass at max depth ${r3(hMax)} mm, ${lobe.length} segs${flatLines.length || stripContours.length ? "" : flatTool ? "; flat is a sliver the boundary pass already cut" : "; flat is a sliver within the ridge bound of the boundary pass"}${flatLobes.length > 1 ? ` (lobe ${bi + 1} of ${flatLobes.length})` : ""}`],
       });
     }
-    if (!flatLines.length && !stripLines.length) {
+    if (!flatLines.length && !stripContours.length) {
       if (!flatLobes.length) {
         // A wide region exists but neither raster found a line to cut
         // (the flat is thinner than the raster's sampling) — the
@@ -2776,13 +2776,35 @@ export function buildVCarve(
       entries.push(entry);
     };
     // Strip first (V-bit), then the endmill — the tool sequence
-    // stays V-bit -> endmill -> profile, one change.
-    if (stripLines.length) {
-      emitRaster(
-        stripLines, tool.id, tool.feed_mm_s, tool.plunge_mm_s, tool.spindle_rpm,
-        `v-bit ${angleDeg}° dia ${tool.dia_mm} mm; flat strip raster at max depth ${r3(hMax)} mm, step ${r3(step)} mm (<= 0.05 mm ridge), ${stripLines.length} lines; clears the band the flat endmill cannot reach`,
-        toolR,
-      );
+    // stays V-bit -> endmill -> profile, one change. Each contour
+    // pass is entered from clearance and traced closed at the flat
+    // depth, like the boundary pass (which is the clearance-R
+    // contour of the same family).
+    if (stripContours.length) {
+      const moves: Move[] = [];
+      for (const lobe of stripContours) {
+        const start = segStart(lobe[0]);
+        moves.push(mvRapid(start.x, start.y, clearanceZ));
+        moves.push(mvFeed(start.x, start.y, zFlat));
+        moves.push(...contourMoves(lobe, zFlat, zFlat));
+        moves.push(mvRapid(start.x, start.y, clearanceZ));
+      }
+      entries.push({
+        operation: "vcarve",
+        layer: layer.layer,
+        tool_id: tool.id,
+        feed_mm_s: tool.feed_mm_s,
+        plunge_mm_s: tool.plunge_mm_s,
+        spindle_rpm: tool.spindle_rpm,
+        pass: { kind: "finish", stepdown_index: null },
+        z_mm: null,
+        z_top_mm: r3(zTop),
+        z_bottom_mm: r3(zFlat),
+        tabs: null,
+        moves,
+        skipped: [],
+        notes: [`v-bit ${angleDeg}° dia ${tool.dia_mm} mm; flat strip contours at max depth ${r3(hMax)} mm, step ${r3(step)} mm (<= 0.05 mm ridge), ${stripContours.length} passes; clears the band the flat endmill cannot reach`],
+      });
     }
     if (flatLines.length) {
       emitRaster(
@@ -2792,7 +2814,7 @@ export function buildVCarve(
         flatTool ? flatTool.plunge_mm_s : tool.plunge_mm_s,
         flatTool ? flatTool.spindle_rpm : tool.spindle_rpm,
         flatTool
-          ? `flat endmill ${flatTool.dia_mm} mm; flat clearing at max depth ${r3(hMax)} mm, stepover ${r3(flatTool.stepover_mm)} mm, ${flatLines.length} lines${flatLobes.length ? "; V-bit strip raster cuts the band the endmill cannot reach" : "; no boundary pass — flat region boundary unrecovered, endmill raster covers the flat"}`
+          ? `flat endmill ${flatTool.dia_mm} mm; flat clearing at max depth ${r3(hMax)} mm, stepover ${r3(flatTool.stepover_mm)} mm, ${flatLines.length} lines${flatLobes.length ? "; V-bit strip contours cut the band the endmill cannot reach" : "; no boundary pass — flat region boundary unrecovered, endmill raster covers the flat"}`
           : `v-bit ${angleDeg}° dia ${tool.dia_mm} mm; flat raster at max depth ${r3(hMax)} mm, step ${r3(step)} mm (<= 0.05 mm ridge), ${flatLines.length} lines${flatLobes.length ? "" : "; no boundary pass — whole-loop offset collapsed (tapered outline), raster covers the flat"}`,
         flatInset,
       );
