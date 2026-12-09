@@ -37,11 +37,18 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   estVCarve,
+  makeEndmill,
   makeVBitPlanTool,
   toolplanSettings,
+  vcarveFlatEndmillDiaMm,
   type PlanInputLayer,
 } from "./toolplan.ts";
-import { buildVCarve, vcarveCenterlineStats, vcarveEntryMm } from "../execution/toolpaths.ts";
+import {
+  buildVCarve,
+  vcarveCenterlineStats,
+  vcarveEntryMm,
+  vcarveFlatRidgeStepMm,
+} from "../execution/toolpaths.ts";
 import { vcarveFlatStats } from "../geometry/offset.ts";
 import {
   parseDxf,
@@ -238,4 +245,127 @@ describe("vcarve inter-section entry rapids (V4.16 F12)", () => {
     // the generator's own ops.
     expect(vcarveEntryMm(sections)).toBeCloseTo(122.542, 2);
   });
+});
+
+// F12 triangle slack (f1vcarve §4 residual): the boundary pass sits
+// between the centerline and the strip/raster in emission order (one
+// entry per offset lobe, first == last == lobe start), but the stats
+// chain carries no boundary section, so the priced jump is the direct
+// |A->C| while the generator flies |A->B| + |B->C|. On the fixture
+// B sits 0.16 mm from C and the slack is 0.063 mm; with two lobes
+// (dumbbell) it is 161 mm — each lobe adds a full inter-lobe detour.
+// The chain must price the flown path: boundary sections (from
+// vcarveFlatStats) inserted between centerline and strip/raster.
+describe("vcarve entry chain prices the boundary detour (F12 slack)", () => {
+  type Pt = { x: number; y: number };
+  type Section = { firstPt?: Pt; lastPt?: Pt };
+
+  // Boundary sections as the stats expose them (absent pre-fix: the
+  // chain then prices the direct jump and these tests fail by the
+  // measured slack, not by a type error).
+  function boundarySectionsOf(stats: unknown): Section[] {
+    return (stats as { boundarySections?: Section[] }).boundarySections ?? [];
+  }
+
+  // Section jumps the generator actually flies: jumps between
+  // consecutive entries whose section class changes, plus
+  // boundary->boundary (one entry per lobe). Within-section jumps
+  // (centerline run->run, raster re-entries) are priced by the
+  // sections' own across terms, not the entry chain.
+  function flownSectionJumps(entries: { moves: Pt[]; notes: string[] }[]): number {
+    const cls = (e: { notes: string[] }): string => {
+      const n = e.notes.join(" ");
+      if (n.includes("flat-boundary")) return "boundary";
+      if (n.includes("flat clearing")) return "endmill";
+      if (n.includes("strip raster")) return "strip";
+      if (n.includes("flat raster")) return "raster";
+      return "centerline";
+    };
+    let mm = 0;
+    let prev: Pt | null = null;
+    let prevCls = "";
+    for (const e of entries) {
+      const c = cls(e);
+      const first = e.moves[0]!;
+      if (prev && (c !== prevCls || c === "boundary")) {
+        mm += Math.hypot(first.x - prev.x, first.y - prev.y);
+      }
+      prev = e.moves[e.moves.length - 1]!;
+      prevCls = c;
+    }
+    return mm;
+  }
+
+  const layer = { layer: "P01_P01__VCARVE_D6", operation: "vcarve", part: "P01_P01", start_depth: 0, cut_depth: 6 };
+  const plan = { operation: "vcarve", kind: "finish", layer: "P01_P01__VCARVE_D6", tool_id: "T1", allowance_mm: 0, tabs: null };
+  const part = { name: "P01_P01", z_top: 12, top_z: 12 };
+  const tool = { id: "T1", kind: "v-bit", dia_mm: 12, feed_mm_s: 30, plunge_mm_s: 10, spindle_rpm: 20000, stepdown_mm: 1, stepover_mm: 1, angle_deg: 90 };
+
+  function flatTool() {
+    const st = toolplanSettings(CFG);
+    const dia = vcarveFlatEndmillDiaMm(12, st)!;
+    return makeEndmill(dia, st);
+  }
+
+  // The fixture script's chain assembly (per loop centerline ->
+  // boundary -> strip -> endmill on the F1 path; centerline ->
+  // boundary -> raster on the fallback path).
+  function chainMm(loops: never[], flat: ReturnType<typeof flatTool> | null): number {
+    const ridge = vcarveFlatRidgeStepMm(90);
+    const sections: Section[] = [];
+    for (const loop of loops) {
+      sections.push(vcarveCenterlineStats(loop, 6, 90));
+      if (flat) {
+        const inset = 6 + flat.dia_mm / 2;
+        const strip = vcarveFlatStats(loop, 6, ridge, { rasterInsetMm: 6, maxInsetMm: inset, boundaryLobes: true });
+        sections.push(...boundarySectionsOf(strip), strip);
+        sections.push(vcarveFlatStats(loop, 6, flat.stepover_mm, { rasterInsetMm: inset, boundaryLobes: true }));
+      } else {
+        const raster = vcarveFlatStats(loop, 6, ridge);
+        sections.push(...boundarySectionsOf(raster), raster);
+      }
+    }
+    return vcarveEntryMm(sections);
+  }
+
+  test("fixture F1 path: chain == flown (113.296, slack 0.063 pre-fix)", () => {
+    const dxfText = readFileSync(
+      join(import.meta.dir, "..", "..", "test", "fixtures", "vcarve-job", "vcarve-job.dxf"),
+      "utf8",
+    );
+    const loops = assemble(entitiesToSegs(parseDxf(dxfText)).get("P01_P01__VCARVE_D6")!);
+    const flat = flatTool();
+    const entries = buildVCarve(layer as never, plan as never, tool as never, part as never, 17, loops, { flatTool: flat as never });
+    const flown = flownSectionJumps(entries as never);
+    expect(flown).toBeCloseTo(113.296, 2);
+    expect(Math.abs(chainMm(loops as never[], flat) - flown)).toBeLessThan(0.002);
+  }, 60_000);
+
+  test("wide rect fallback: chain == flown (boundary before raster)", () => {
+    const line = (x1: number, y1: number, x2: number, y2: number) =>
+      ({ kind: "line", p1: { x: x1, y: y1 }, p2: { x: x2, y: y2 } });
+    const loop = { segs: [line(0, 0, 40, 0), line(40, 0, 40, 60), line(40, 60, 0, 60), line(0, 60, 0, 0)] };
+    const entries = buildVCarve(layer as never, plan as never, tool as never, part as never, 17, [loop] as never);
+    const flown = flownSectionJumps(entries as never);
+    expect(flown).toBeCloseTo(63.748, 2);
+    expect(Math.abs(chainMm([loop] as never[], null) - flown)).toBeLessThan(0.002);
+  }, 60_000);
+
+  test("dumbbell two lobes: chain == flown (slack 161 mm pre-fix)", () => {
+    const pts: [number, number][] = [
+      [0, 0], [40, 0], [40, 16], [80, 16], [80, 0], [120, 0], [120, 40],
+      [80, 40], [80, 24], [40, 24], [40, 40], [0, 40],
+    ];
+    const loop = {
+      segs: pts.map(([x, y], i) => {
+        const [x2, y2] = pts[(i + 1) % pts.length]!;
+        return { kind: "line", p1: { x, y }, p2: { x: x2, y: y2 } };
+      }),
+    };
+    const flat = flatTool();
+    const entries = buildVCarve(layer as never, plan as never, tool as never, part as never, 17, [loop] as never, { flatTool: flat as never });
+    const flown = flownSectionJumps(entries as never);
+    expect(flown).toBeCloseTo(302.359, 2);
+    expect(Math.abs(chainMm([loop] as never[], flat) - flown)).toBeLessThan(0.002);
+  }, 60_000);
 });
