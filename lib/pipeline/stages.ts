@@ -1042,6 +1042,19 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
             ] as [number, number],
           };
         }
+        // The profile est's facing anchor start is absolute XY
+        // too (V4.26 exitanchor): fixFacingLayers copies it
+        // onto an appended facing, and E3 reads it in sheet
+        // frame. The offset/outward directions do not move.
+        if (L.est.facing_start_mm !== undefined) {
+          L.est = {
+            ...L.est,
+            facing_start_mm: [
+              pyRound(L.est.facing_start_mm[0] + dx, 3),
+              pyRound(L.est.facing_start_mm[1] + dy, 3),
+            ] as [number, number],
+          };
+        }
         // The through-cut wires' starts are absolute XY too
         // (V4.24 E3 entry/exit redesign): the classifier emits
         // loops[].start_mm in the local frame, and E3 reads the

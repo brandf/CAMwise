@@ -236,6 +236,12 @@ export interface ThroughCutLoopRecord {
   min_width_mm: number;
   perimeter_mm: number;
   start_mm: [number, number];
+  /** Offset direction vector at the wire's start (V4.26
+   * exitanchor): v = fac*bisector (loopOffsetDirMm), so the
+   * generator's contour start is start_mm - wallOff*v, not
+   * the raw design start. A direction — layout does not move
+   * it. Absent on old estimates (E3 prices the raw start). */
+  offset_mm?: [number, number];
 }
 
 /** The classifier's per-layer estimate. The shape depends on
@@ -271,8 +277,11 @@ export interface LoopRingFit {
    * layout translation shifts `start_mm` into sheet frame (the
    * outward normal is a direction and does not move). E3 reads
    * the pair to price the entry's entry/exit: entry =
-   * rings[0].start - wallOff*u0, exit = rings[last].start -
-   * wallOff*uLast. Absent when the normal cannot be determined
+   * rings[0].start - wallOff*v0, exit = rings[last].start -
+   * (wallOff + march)*vLast (V4.26 exitanchor: v is the
+   * offset direction below and march is the innermost-ring
+   * march — the motion ends at the last ring's start, not
+   * ring 0's). Absent when the normal cannot be determined
    * (E3 falls back to the centroid). */
   start_mm?: [number, number];
   outward_mm?: [number, number];
@@ -288,6 +297,14 @@ export interface LoopRingFit {
    * Absent means no island attribution for this loop: the
    * estimator prices as today. */
   bbox_mm?: [number, number, number, number];
+  /** Offset direction vector at the outline's start (V4.26
+   * exitanchor): v = fac*bisector (loopOffsetDirMm) — the
+   * ring starts lie on the start vertex's bisector ray at
+   * start_mm - d*v for offset d. Unit only at a tangent /
+   * circle start; sqrt(2) at a 90-degree corner. A direction
+   * — layout does not move it. Absent on old estimates (E3
+   * falls back to the unit outward_mm). */
+  offset_mm?: [number, number];
 }
 
 export interface LayerEstimate {
@@ -457,6 +474,24 @@ export interface LayerEstimate {
    * translation does NOT move it. Absent when the anchor
    * cannot be determined (E3 falls back to the centroid). */
   outward_mm?: [number, number];
+  /** Offset direction vector at `start_mm` (V4.26 exitanchor,
+   * facing layers): v = fac*bisector (loopOffsetDirMm), so
+   * the facing contour starts at start_mm - toolR*v (the
+   * miter point), not start_mm - toolR*outward_mm. A
+   * direction — layout does not move it. Absent on old
+   * estimates (E3 falls back to outward_mm). */
+  offset_mm?: [number, number];
+  /** The facing entry anchor carried on the PROFILE est
+   * (V4.26 exitanchor): the design loop's start + offset
+   * direction + outward normal, so fixFacingLayers can copy
+   * them onto an appended facing layer (the B16 edge_ys
+   * pattern) instead of E3 pricing that facing from its
+   * centroid (measured entry error 13.7-52.8 mm). The layout
+   * translation shifts `facing_start_mm` into sheet frame;
+   * the directions do not move. */
+  facing_start_mm?: [number, number];
+  facing_offset_mm?: [number, number];
+  facing_outward_mm?: [number, number];
   /** Exact entry/exit points (V4.24 E3 entry/exit redesign):
    * the entry's first and last move, in sheet frame. Set
    * ONLY by a producer that knows the exact points (the

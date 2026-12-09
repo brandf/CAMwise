@@ -216,9 +216,10 @@ describe("stages: container (auto)", () => {
     // 300 s).
     const a = chosenPlan(job);
     expect(a.id).toBe("A");
-    expectClose(a.cutting_seconds, 303.7, 1e-6);
+    // v426exitanchor re-pin (travel only, pocket exit innermost-ring march + miter entries; measured fresh harness plans): container cutting 303.7 -> 305.6, total 603.7 -> 605.6.
+    expectClose(a.cutting_seconds, 305.6, 1e-6);
     expectClose(a.change_seconds, 300, 1e-9);
-    expectClose(a.cutting_seconds + a.change_seconds, 603.7, 1e-6);
+    expectClose(a.cutting_seconds + a.change_seconds, 605.6, 1e-6);
     expect(job.tool_plan.error).toBeNull();
     // The layers are sorted into the chosen plan's order,
     // the same order Python's merged manifest carries — the
@@ -261,9 +262,10 @@ describe("stages: real container (auto) — the V4.6 acceptance", () => {
     // facing and pocket prices toward motion; the change cost
     // and the tool set are untouched. Corpus-b7 M3 re-pin:
     // cutting 242.3 -> 240.3, total 842.3 -> 840.3.)
-    expectClose(a.cutting_seconds, 240.3, 1e-6);
+    // v426exitanchor re-pin (travel only, pocket exit innermost-ring march + miter entries; measured fresh harness plans): real cutting 240.3 -> 240.4, total 840.3 -> 840.4.
+    expectClose(a.cutting_seconds, 240.4, 1e-6);
     expectClose(a.change_seconds, 600, 1e-9);
-    expectClose(a.cutting_seconds + a.change_seconds, 840.3, 1e-6);
+    expectClose(a.cutting_seconds + a.change_seconds, 840.4, 1e-6);
     // 840.3 s = 14.0 min, which displays as 14.0 min.
     expect(Math.round(((a.cutting_seconds + a.change_seconds) / 60) * 10) / 10).toBe(14);
   }, 120_000);
@@ -425,7 +427,7 @@ describe("stages: eight_parts flags (prefix + sheet-frame coordinates)", () => {
 });
 
 describe("stages: kookabus (hole / centre / notch translation)", () => {
-  test("holes and drill centres re-round to 2 dp, notches translate, Plan A 9441.1 s", async () => {
+  test("holes and drill centres re-round to 2 dp, notches translate, Plan A 9440.2 s", async () => {
     const job = await runStages("kookabus", "test/external/kookabus-03-enclosure.step", {});
     const ref = refManifest("kookabus");
     expect(job.suggested_material).toEqual({ x: 480, y: 160, thickness: 22 });
@@ -487,11 +489,13 @@ describe("stages: kookabus (hole / centre / notch translation)", () => {
     // wallOff 0.19, feed 8, depth 9 tabs 3 stepdown 0.25 =
     // 24 levels + bottom = 25 contour charges, delta
     // -(8-2*pi)*0.19*25/8 = -1.019 s; P02 shrink ~7.06e15
-    // degenerate, Steiner fallback, unmoved). Measured
-    // fresh with this test's own CONFIG + stage calls
-    // (probe, scratch dir); still == the T24 pin.
-    expectClose(a.cutting_seconds, 8241.1, 1e-6);
-    expectClose(a.cutting_seconds + a.change_seconds, 9441.1, 1e-6);
+    // degenerate, Steiner fallback, unmoved).
+    // v426exitanchor combined re-pin on top (merge turn,
+    // measured fresh on the rebased tree, T24 invocation):
+    // cutting 8241.1 -> 8240.2, total 9441.1 -> 9440.2
+    // (-0.9, travel only; still == the T24 pin).
+    expectClose(a.cutting_seconds, 8240.2, 1e-6);
+    expectClose(a.cutting_seconds + a.change_seconds, 9440.2, 1e-6);
     // Layer order is the measured order: the ref's order with
     // the two THROUGH_CUTs swapped — both now ride EM0.50, so
     // manifest index puts P02 before P03 (the ref's P03 rode

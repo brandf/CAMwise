@@ -2896,15 +2896,20 @@ export function orderEntries<T extends { layer: string; operation: string; depen
  *   the D49 skip removes one and the positioned through-cut
  *   adds one); the parity manifests gain fields (re-baseline).
  * - Weakens: entries without anchors fall back to the centroid
- *   (finish layers, facings appended by the fix-up, real
- *   vcarve layers) — no worse than before for them, but a
- *   plan whose winner depends on an unanchored entry's travel
- *   is ranked on a mix of anchored and centroid jumps. The
- *   pocket exit uses the last ring's START, not its END (up to
- *   3.30 mm short — filed). The facing entry uses the edge
- *   normal, not the corner bisector (up to 3.35 mm transverse
- *   — filed). The profile farthest tie-break is
- *   corpus-verified, not proven on a wider corpus (filed).
+ *   (finish layers, real vcarve layers) — no worse than
+ *   before for them, but a plan whose winner depends on an
+ *   unanchored entry's travel is ranked on a mix of anchored
+ *   and centroid jumps. V4.26 exitanchor: the pocket exit is
+ *   the innermost ring's start (march along the offset
+ *   direction v) and pocket/facing/through-cut entries price
+ *   the miter point start - d*v; fix-up facings inherit the
+ *   profile's facing anchor. Still filed: the profile
+ *   farthest tie-break (exit error 44-148 mm when it picks
+ *   the wrong corner — machined/eight P04/kookabus P01+P02,
+ *   measured Dec 9), the facing exit chord error on curved
+ *   outlines (19.196 mm, real P02), filled-pocket run ends
+ *   (T24 D18.80 entry 141.619 mm), and the lead-in cap
+ *   (container P01 profile entry 7.700 mm).
  * - Depends on: the classifier emitting the anchors
  *   (profileFarthestMm, loopStartOutwardMm, the facing
  *   start/outward); the layout translating the point fields;
@@ -2956,12 +2961,22 @@ export function entryExit(e: E3Entry): { entry: [number, number]; exit: [number,
     const cs = sortedCentres(e._L);
     if (cs.length > 0) return { entry: cs[0]!, exit: cs[cs.length - 1]! };
   }
-  // Through-cut: the first and last wires' placed starts (the
-  // layout translation shifts loops[].start_mm into sheet frame;
-  // the F6 path/ret pricing is translation-invariant, so the
-  // translation does not change it).
+  // Through-cut: the first and last wires' contour starts —
+  // start - wallOff*v (V4.26 exitanchor; the layout
+  // translation shifts loops[].start_mm into sheet frame,
+  // and the F6 path/ret pricing is translation-invariant).
+  // wallOff is the generator's inward offset (buildProfile:
+  // toolR + allowance - overcut, less the 0.01 centreline
+  // nudge when an overcut applies). Old estimates without
+  // offset_mm price the raw design start, as before.
   if (op === "profile" && est.loops !== undefined && est.loops.length > 0) {
-    return { entry: est.loops[0]!.start_mm, exit: est.loops[est.loops.length - 1]!.start_mm };
+    const wallOff =
+      toolR + e.allowance_mm - e.overcut_mm_per_side - (e.overcut_mm_per_side > 0 ? 0.01 : 0);
+    const at = (r: (typeof est.loops)[number]): [number, number] =>
+      r.offset_mm !== undefined
+        ? [r.start_mm[0] - wallOff * r.offset_mm[0], r.start_mm[1] - wallOff * r.offset_mm[1]]
+        : r.start_mm;
+    return { entry: at(est.loops[0]!), exit: at(est.loops[est.loops.length - 1]!) };
   }
   // Profile: lead-in start and contour start from the
   // farthest-point anchor. exit = F + toolR*u (the contour
@@ -2974,35 +2989,82 @@ export function entryExit(e: E3Entry): { entry: [number, number]; exit: [number,
     const rampLen = Math.max(2 * e.tool.dia_mm, 10);
     return { entry: [exit[0] + rampLen * ux, exit[1] + rampLen * uy], exit };
   }
-  // Pocket: first and last rings' starts, shifted inward by the
-  // entry's own wall offset (toolR + allowance - overcut).
-  // Single-loop pockets exit ~= entry (the last-ring march,
-  // <= 3.3 mm — filed).
+  // Pocket (V4.26 exitanchor): entry = the first CUTTING
+  // loop's ring-0 start, start - wallOff*v (v the offset
+  // direction, fac*bisector — the unit outward normal alone
+  // is a toolR off at a corner start); exit = the last
+  // cutting loop's INNERMOST ring start,
+  // start - (wallOff + march)*v, march = (nRings-1)*pitch —
+  // closed rings end where they start and ring starts march
+  // inward along v, so the motion ends at the last ring's
+  // start, not ring 0's (measured exit error before: up to
+  // 23.903 mm, eight-parts P02; kookabus D33.00 3.304 mm).
+  // nRings counts the offsets wallOff + k*pitch below the
+  // loop's collapse bound — min(collapse_mm, perim/shrink):
+  // collapse is the bisection upper bound on the largest
+  // ring-forming offset, and perim/shrink caps a circle
+  // (whose offset never goes null, collapse 9999) at its
+  // radius. pitch is the generator's ring pitch: stepover,
+  // capped at the bull-nose floor radius when that is
+  // smaller (pocketRings). No march when the layer has
+  // islands (the last item is an island contour / clipped
+  // run) or the last loop is filled (its runs' ends are not
+  // derivable from the est — T24 D18.80 filed); exit then
+  // stays the ring-0 anchor. wallOff is the generator's
+  // (toolR + allowance - overcut, less the 0.01 centreline
+  // nudge when an overcut applies).
   if (op === "pocket" && est.loop_rings !== undefined && est.loop_rings.length > 0) {
-    const first = est.loop_rings[0]!;
-    const last = est.loop_rings[est.loop_rings.length - 1]!;
+    const wallOff =
+      toolR + e.allowance_mm - e.overcut_mm_per_side - (e.overcut_mm_per_side > 0 ? 0.01 : 0);
+    const cutting = pocketCuttingRings(e._L, toolR, wallOff, loopCount(e._L));
+    const rings = cutting !== null && cutting.length > 0 ? cutting : est.loop_rings;
+    const first = rings[0]!;
+    const last = rings[rings.length - 1]!;
+    const vOf = (r: (typeof rings)[number]) => r.offset_mm ?? r.outward_mm;
+    const vFirst = vOf(first);
+    const vLast = vOf(last);
     if (
       first.start_mm !== undefined &&
-      first.outward_mm !== undefined &&
+      vFirst !== undefined &&
       last.start_mm !== undefined &&
-      last.outward_mm !== undefined
+      vLast !== undefined
     ) {
-      const wallOff = toolR + e.allowance_mm - e.overcut_mm_per_side;
+      let march = 0;
+      const filled = last.notches.some(
+        (n) => n.width_mm < 2 * toolR && n.mouth_mm <= 2 * toolR,
+      );
+      if ((est.island_count ?? 0) === 0 && !filled) {
+        const dMax = Math.min(
+          last.collapse_mm,
+          last.shrink > 0 ? last.perim_mm / last.shrink : Infinity,
+        );
+        let pitch = Math.max(e.tool.stepover_mm, 0.1);
+        const floorR = toolR - (e.tool.corner_radius_mm ?? 0);
+        if (floorR > 0 && floorR < pitch) pitch = floorR;
+        const nRings = Math.max(1, Math.ceil((dMax - wallOff) / pitch - 1e-9));
+        march = (nRings - 1) * pitch;
+      }
       return {
-        entry: [first.start_mm[0] - wallOff * first.outward_mm[0], first.start_mm[1] - wallOff * first.outward_mm[1]],
-        exit: [last.start_mm[0] - wallOff * last.outward_mm[0], last.start_mm[1] - wallOff * last.outward_mm[1]],
+        entry: [first.start_mm[0] - wallOff * vFirst[0], first.start_mm[1] - wallOff * vFirst[1]],
+        exit: [
+          last.start_mm[0] - (wallOff + march) * vLast[0],
+          last.start_mm[1] - (wallOff + march) * vLast[1],
+        ],
       };
     }
   }
-  // Facing: the contour start (entry = start - toolR*u), else
-  // the first raster line start when no contour survives
+  // Facing: the contour start (entry = start - toolR*v, v
+  // the offset direction — the miter point, V4.26
+  // exitanchor; old estimates fall back to the unit outward
+  // normal), else the first raster line start when no
+  // contour survives
   // (perim - 2*pi*toolR <= 0); the exit is the last raster line
   // end — (xEnd, yLast) from facingLineYs, zigzag from the
   // bottom, first line left->right: the last line ends at the
   // left when the count is even, at the right when odd.
   if (op === "facing" && est.start_mm !== undefined && est.outward_mm !== undefined) {
     const [sx, sy] = est.start_mm;
-    const [ux, uy] = est.outward_mm;
+    const [ux, uy] = est.offset_mm ?? est.outward_mm;
     const perim = est.perimeter_mm ?? 0;
     const bb = est.bbox_mm ?? null;
     const ys = facingLineYs(bb, est.edge_ys_mm ?? [], toolR, Math.max(e.tool.stepover_mm, 0.1));
@@ -3653,6 +3715,22 @@ export function fixFacingLayers(
         ...(pest.contour_round !== undefined ? { contour_round: pest.contour_round } : {}),
         ...(pest.contour_arcs ? { contour_arcs: [...pest.contour_arcs] } : {}),
         ...(pest.contour_round_joins ? { contour_round_joins: [...pest.contour_round_joins] } : {}),
+        // V4.26 exitanchor: the profile est carries the
+        // facing entry anchor so an appended facing prices
+        // its contour start, not its centroid (measured
+        // centroid entry error 13.7-52.8 mm). Copied, not
+        // aliased, like the contour factors above.
+        ...(pest.facing_start_mm
+          ? {
+              start_mm: [...pest.facing_start_mm] as [number, number],
+              ...(pest.facing_outward_mm
+                ? { outward_mm: [...pest.facing_outward_mm] as [number, number] }
+                : {}),
+              ...(pest.facing_offset_mm
+                ? { offset_mm: [...pest.facing_offset_mm] as [number, number] }
+                : {}),
+            }
+          : {}),
       },
     });
     added.push(facingName);

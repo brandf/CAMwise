@@ -1353,6 +1353,90 @@ export function loopStartOutwardMm(
   return [start, [pyRound(-uy, 3), pyRound(ux, 3)]];
 }
 
+/** The offset direction vector v at a loop's start (V4.26
+ * exitanchor): the generator's inward-offset contour starts
+ * at start - d*v for offset d, where v = fac*bisector —
+ * fac = 1/sin(theta/2), theta the start vertex's interior
+ * angle, bisector the unit outward bisector. In terms of
+ * the adjacent edges' unit outward normals uPrev/uNext,
+ * v = 2*(uPrev + uNext)/|uPrev + uNext|^2 (tangent/circle
+ * start: v is the unit radial; 90-degree corner: |v| =
+ * sqrt(2), v = uPrev + uNext; concave notch: the same
+ * formula, verified against offsetLoop on synth loops).
+ * Ring starts march along this ray, so the pocket exit
+ * (innermost ring start) is start - (wallOff + march)*v.
+ * The unit outward normal alone (loopStartOutwardMm) prices
+ * the entry a full toolR off at a corner start (measured
+ * 6.350 mm at EM12.70, machined pockets).
+ *
+ * uPrev/uNext come from the densified poly's edges into and
+ * out of the start vertex, with the winding normal rule
+ * loopStartOutwardMm uses. When the start is not a poly
+ * vertex (the reversed-edge sampling gap) or the poly is
+ * degenerate, falls back to the unit outward normal — no
+ * worse than the pre-exitanchor anchor. |v| is capped at 4
+ * (a spike corner's miter runs far past where the
+ * generator's offset trim keeps it; the cap bounds the
+ * anchor error instead of pricing a phantom point). null
+ * when even the outward normal is unknown. */
+export function loopOffsetDirMm(segs: ClassSeg[], poly: Pt[]): [number, number] | null {
+  const [start, u] = loopStartOutwardMm(segs, poly);
+  if (start === null || u === null) return null;
+  if (segs.length === 1 && segs[0]!.kind === "circle") return u;
+  if (!poly || poly.length < 3) return u;
+  let area2 = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const p0 = poly[i]!;
+    const p1 = poly[(i + 1) % poly.length]!;
+    area2 += p0.x * p1.y - p1.x * p0.y;
+  }
+  if (Math.abs(area2) <= 1e-12) return u;
+  const ccw = area2 > 0;
+  let bi: number | null = null;
+  let bd: number | null = null;
+  for (let i = 0; i < poly.length; i++) {
+    const p = poly[i]!;
+    const d = Math.hypot(p.x - start[0], p.y - start[1]);
+    if (bd === null || d < bd) {
+      bi = i;
+      bd = d;
+    }
+  }
+  if (bi === null || (bd ?? Infinity) > 0.01) return u;
+  const n = poly.length;
+  const normalOf = (dx: number, dy: number): [number, number] | null => {
+    const m = Math.hypot(dx, dy);
+    if (m <= 1e-9) return null;
+    const ux = dx / m;
+    const uy = dy / m;
+    return ccw ? [uy, -ux] : [-uy, ux];
+  };
+  // Adjacent poly edges, skipping duplicate points.
+  let prev = poly[(bi - 1 + n) % n]!;
+  for (let k = 2; k <= n && Math.hypot(prev.x - start[0], prev.y - start[1]) <= 1e-9; k++) {
+    prev = poly[(bi - k + 2 * n) % n]!;
+  }
+  let next = poly[(bi + 1) % n]!;
+  for (let k = 2; k <= n && Math.hypot(next.x - start[0], next.y - start[1]) <= 1e-9; k++) {
+    next = poly[(bi + k) % n]!;
+  }
+  const uPrev = normalOf(start[0] - prev.x, start[1] - prev.y);
+  const uNext = normalOf(next.x - start[0], next.y - start[1]);
+  if (uPrev === null || uNext === null) return u;
+  const sx = uPrev[0] + uNext[0];
+  const sy = uPrev[1] + uNext[1];
+  const s2 = sx * sx + sy * sy;
+  if (s2 <= 1e-12) return u;
+  let vx = (2 * sx) / s2;
+  let vy = (2 * sy) / s2;
+  const vm = Math.hypot(vx, vy);
+  if (vm > 4) {
+    vx *= 4 / vm;
+    vy *= 4 / vm;
+  }
+  return [pyRound(vx, 3), pyRound(vy, 3)];
+}
+
 /** The profile loop's farthest point + outward unit (V4.24 E3
  * entry/exit redesign): the design loop's entry anchor — the
  * point the generator's profile contour starts at, and the
@@ -3398,19 +3482,22 @@ async function classifySolid(
               return Number.isFinite(c) ? Math.ceil(c * 1000) / 1000 : 9999;
             })(),
             ...(loopStartMm(segs) !== null ? { start_mm: loopStartMm(segs)! } : {}),
-            // V4.24 E3 entry/exit redesign: this outline's
-            // entry anchor — the outward normal at the design
-            // loop's start (the generator's ring 0 starts
-            // there, shifted inward by wallOff). E3 reads
-            // rings[0] for the entry and rings[last] for the
-            // exit (start_mm is the same loopStartMm value the
-            // pocket port emits above). Absent when the normal
-            // cannot be determined (E3 falls back to the
-            // centroid).
+            // V4.24 E3 entry/exit redesign + V4.26 exitanchor:
+            // this outline's entry anchor — the outward normal
+            // and offset direction v at the design loop's
+            // start (the generator's ring 0 starts at
+            // start - wallOff*v; ring starts march along v,
+            // so the exit is the innermost ring's start). E3
+            // reads rings[0] for the entry and rings[last]
+            // for the exit (start_mm is the same loopStartMm
+            // value the pocket port emits above). Absent when
+            // the normal cannot be determined (E3 falls back
+            // to the centroid).
             ...(() => {
               const [, u] = loopStartOutwardMm(segs, poly);
               if (u === null) return {};
-              return { outward_mm: u };
+              const v = loopOffsetDirMm(segs, poly);
+              return v === null ? { outward_mm: u } : { outward_mm: u, offset_mm: v };
             })(),
           },
         ],
@@ -3696,11 +3783,17 @@ async function classifySolid(
     // wallOff (0.17 mm here) of it — negligible at 50 mm/s.
     const tcStart = loopStartMm(tc.segs);
     if (tcStart !== null) {
+      // V4.26 exitanchor: the offset direction v at the
+      // wire's start — E3 prices the contour start at
+      // start - wallOff*v, not the raw design start
+      // (measured error up to sqrt(2)*toolR at a corner).
+      const tcOffset = loopOffsetDirMm(tc.segs, tc.poly);
       tcEst.loops = [
         {
           min_width_mm: pyRound(Math.min(tbb[2] - tbb[0], tbb[3] - tbb[1]), 3),
           perimeter_mm: pyRound(segsPerimeter(tc.segs), 3),
           start_mm: tcStart,
+          ...(tcOffset !== null ? { offset_mm: tcOffset } : {}),
         },
       ];
     }
@@ -3825,6 +3918,20 @@ async function classifySolid(
     profEst.start_mm = profAnchor.start_mm;
     profEst.outward_mm = profAnchor.outward_mm;
   }
+  // V4.26 exitanchor: the facing entry anchor on the profile
+  // est (the B16 edge_ys pattern) — a facing appended later
+  // by fixFacingLayers copies it instead of pricing from the
+  // centroid. The facing contour starts at the design loop's
+  // start shifted by -toolR*v (the miter point).
+  {
+    const [fs, fu] = loopStartOutwardMm(profileSegs, profilePoly);
+    if (fs !== null && fu !== null) {
+      profEst.facing_start_mm = fs;
+      profEst.facing_outward_mm = fu;
+      const fv = loopOffsetDirMm(profileSegs, profilePoly);
+      if (fv !== null) profEst.facing_offset_mm = fv;
+    }
+  }
   addLayer("PROFILE_THRU", "profile", 0.0, thickness, profileSegs, { est: profEst });
 
   // ---- facing (B16): stock thicker than the part gets a facing
@@ -3877,17 +3984,21 @@ async function classifySolid(
         contour_round: contourRound,
         ...(contourArcs.length ? { contour_arcs: contourArcs } : {}),
         ...(contourRoundJoins.length ? { contour_round_joins: contourRoundJoins } : {}),
-        // V4.24 E3 entry/exit redesign: the facing's entry
-        // anchor — the design loop's start + outward normal
-        // (the generator's outer contour starts there). E3
-        // reads the pair for the entry (contour start) and
-        // the last raster line end for the exit. Absent when
-        // the normal cannot be determined (E3 falls back to
-        // the centroid).
+        // V4.24 E3 entry/exit redesign + V4.26 exitanchor:
+        // the facing's entry anchor — the design loop's
+        // start + outward normal + offset direction v (the
+        // generator's contour starts at start - toolR*v, the
+        // miter point). E3 reads them for the entry and the
+        // last raster line end for the exit. Absent when the
+        // normal cannot be determined (E3 falls back to the
+        // centroid).
         ...(() => {
           const [s, u] = loopStartOutwardMm(profileSegs, profilePoly);
           if (s === null || u === null) return {};
-          return { start_mm: s, outward_mm: u };
+          const v = loopOffsetDirMm(profileSegs, profilePoly);
+          return v === null
+            ? { start_mm: s, outward_mm: u }
+            : { start_mm: s, outward_mm: u, offset_mm: v };
         })(),
       },
     });

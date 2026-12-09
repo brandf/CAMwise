@@ -378,7 +378,8 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       expect(plan.code).toBe(0);
       cliJob = JSON.parse(plan.out).job;
       // B24 (2f02bc2): Plan A is EM6.35 + D2.25, 2 changes, 842.3 s (821.8 + 20.5 E1 facing).
-      expect(cliJob.tool_plan.plans[0].total_seconds).toBe(842.5);
+      // v426exitanchor re-pin (travel only, pocket exit innermost-ring march + miter entries; measured fresh harness plans): 842.5 -> 842.6.
+      expect(cliJob.tool_plan.plans[0].total_seconds).toBe(842.6);
       // A manifest.json-only dir: the old v1 job file, proving the
       // cutover — a dir without job.json is not a job at all, and
       // the manifest is never read (T4, V4.14).
@@ -469,7 +470,7 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       expect(job.clamp_margin_mm).toBe(15.0);
       expect(job.workholding).toBeNull();
       const plans = (job.tool_plan ?? {}).plans ?? [];
-      expect(plans[0].total_seconds).toBe(842.5);
+      expect(plans[0].total_seconds).toBe(842.6);
       expect(plans[0].tools.length).toBe(2);
       const files = new Set((job.outputs ?? []).map((o: any) => o.file));
       expect(files.has("real_container.dxf")).toBe(true);
@@ -651,7 +652,7 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       const { body } = await getJson(`/api/jobs/${uiId}`);
       const uiJob = body.job ?? {};
       const uiPlans = (uiJob.tool_plan ?? {}).plans ?? [];
-      expect(uiPlans[0].total_seconds).toBe(842.5);
+      expect(uiPlans[0].total_seconds).toBe(842.6);
       expect(uiPlans[0].tools.length).toBe(2);
       expect(uiJob.layout).toEqual(cliLayout);
       expect(uiJob.job_version).toBe(2);

@@ -324,7 +324,8 @@ describe("VALIDATION.md §4 regressions", () => {
       expect(pocket.est.corner_radius_mm).toBe(0);
       const plans = j.tool_plan.plans as any[];
       expect(plans[0]!.tools.map((t: any) => t.id)).toEqual(["EM6.35"]);
-      expect(plans[0]!.total_seconds).toBe(91.6);
+      // v426exitanchor re-pin (travel only, pocket exit innermost-ring march + miter entries; measured fresh harness plans): 91.6 -> 91.5.
+      expect(plans[0]!.total_seconds).toBe(91.5);
       const pocketLines = manifest(r.dir).filter((l) => l.startsWith("POCKET_D5.00|"));
       expect(pocketLines.length).toBe(1);
     },
@@ -371,7 +372,8 @@ describe("VALIDATION.md §4 regressions", () => {
       const plans = j.tool_plan.plans as any[];
       expect(plans[0]!.tools.map((t: any) => t.id)).toEqual(["EM6.35", "D2.25"]);
       expect(plans[0]!.tool_changes).toBe(2);
-      expect(plans[0]!.total_seconds).toBe(840.3);
+      // v426exitanchor re-pin (travel only, pocket exit innermost-ring march + miter entries; measured fresh harness plans): 840.3 -> 840.4.
+      expect(plans[0]!.total_seconds).toBe(840.4);
       // Cut order: facings first, then pockets and drills
       // interleaved, profiles last. (B24: the overcut puts all
       // four pockets on the 1/4 in tool, so the tool-grouping
@@ -418,7 +420,9 @@ describe("VALIDATION.md §4 regressions", () => {
       // V4.24 slice 6: P02 -Z 13.6 -> 13.61 — the shrink moves it
       // back by 0.01 (measured on this branch; v4's 13.6 was the
       // slice-7 E3 value before the shrink).
-      expect(ranked(p02)).toMatchObject({ "-Z": 13.8, "+Z": 41.91, "+X": 145, "-X": 145, "+Y": 145, "-Y": 145 });
+      // v426exitanchor re-pin: P02 -Z 13.8 -> 13.79 (travel-only
+      // anchor change in the orientation scorer; measured harness).
+      expect(ranked(p02)).toMatchObject({ "-Z": 13.79, "+Z": 41.91, "+X": 145, "-X": 145, "+Y": 145, "-Y": 145 });
     },
     FAST,
   );
@@ -564,18 +568,15 @@ describe("VALIDATION.md §4 regressions", () => {
       // moved); per-layer cut seconds are identical, travel_mm +30.0
       // on every plan. Measured fresh on the branch with this test's
       // own invocation (throwaway home, --auto); base re-runs 1763.8.
-      // v426estprofileshrink re-pin: 1764.4 -> 1763.8 (-0.6).
-      // estProfile prices the through-cut contour from the
-      // classifier shrink (perim - shrink*wallOff) instead of
-      // Steiner per loop; the sharp-rectangle THROUGH_CUT
-      // (P06 under --auto, perim 96 shrink 8, EM6.35 feed 30,
-      // depth 8 tabs 3 stepdown 3 = 3 contour charges) drops
-      // (8-2*pi)*3.175*3/30 = 0.545 s unrounded, 0.6 at the
-      // entry's 0.1 s rounding; the rounded THROUGH_CUT
-      // (shrink 6.283) is unmoved. Measured fresh with this
-      // test's own invocation (throwaway home, --auto) and
-      // reproduced by a scratch CLI plan (total 1763.8).
-      expect(plans[0]!.total_seconds).toBe(1763.8);
+      // v426estprofileshrink re-pin: 1764.4 -> 1763.8 (-0.6,
+      // estProfile shrink-prices the through-cut contour).
+      // v426exitanchor combined re-pin on top (merge turn,
+      // measured fresh on the rebased tree with this test's
+      // own invocation): 1763.8 -> 1760.8 (-3.0, travel only:
+      // travel_mm 3303.1 -> 3152.4, priced 62.1 -> 59.0 s;
+      // pocket exit = innermost ring start, miter entries,
+      // fix-up facings inherit the facing anchor).
+      expect(plans[0]!.total_seconds).toBe(1760.8);
       expect(j.suggested_material).toEqual({ thickness: 15, x: 600, y: 110 });
       const layout = Object.fromEntries((j.layout as any[]).map((p) => [p.name, p]));
       expect(layout["P02_P02"].x_mm - layout["P01_P01"].x_mm - 60).toBeCloseTo(17.7, 2);
@@ -637,9 +638,9 @@ describe("VALIDATION.md §4 regressions", () => {
       const j = job(r.dir);
       const plans = j.tool_plan.plans as any[];
       expect(plans.map((p) => [p.id, p.tools.map((t: any) => t.id), p.tool_changes, p.total_seconds])).toEqual([
-        ["A", ["EM3.17", "EM12.70"], 1, 603.7],
-        ["B", ["D5.00", "EM12.70"], 1, 618.9],
-        ["C", ["EM3.17", "EM9.53"], 1, 646.7],
+        ["A", ["EM3.17", "EM12.70"], 1, 605.6],
+        ["B", ["D5.00", "EM12.70"], 1, 620.8],
+        ["C", ["EM3.17", "EM9.53"], 1, 648.7],
       ]);
       const lines = manifest(r.dir);
       expect(lines.filter((l) => l.startsWith("# tool:")).length).toBe(2);
@@ -736,16 +737,15 @@ describe("VALIDATION.md §4 regressions", () => {
       // Measured fresh on the rebased tree (base b91b5d5) with
       // this test's own invocation (throwaway home, --mode full,
       // no --auto) — not 9435.3 + 6.8 arithmetic.
-      // v426estprofileshrink re-pin: 9442.1 -> 9441.1 (-1.0).
-      // estProfile shrink-prices the through-cut contour;
-      // P03_P03__THROUGH_CUT only (shrink 8 sharp, EM0.50
-      // overcut 0.05 wallOff 0.19, feed 8, 25 contour
-      // charges, delta -(8-2*pi)*0.19*25/8 = -1.019 s; P02
-      // shrink ~7.06e15 degenerate, Steiner fallback,
-      // unmoved). Measured fresh with this test's own
-      // invocation (throwaway home, --mode full, no --auto);
-      // == the stages.test kookabus total.
-      expect(planA.total_seconds).toBe(9441.1);
+      // v426estprofileshrink re-pin: 9442.1 -> 9441.1 (-1.0,
+      // estProfile shrink-prices the through-cut contour,
+      // P03_P03__THROUGH_CUT only).
+      // v426exitanchor combined re-pin on top (merge turn,
+      // measured fresh on the rebased tree, own invocation):
+      // 9441.1 -> 9440.2 (-0.9, travel only: pocket exit =
+      // innermost ring start, miter entries, P03 fix-up
+      // facing inherits the facing anchor); == stages total.
+      expect(planA.total_seconds).toBe(9440.2);
       expect(j.spacing.profile_tools_from).toBe("plan A");
       expect(j.flags.some((f: string) => f.includes("TOOL PLAN"))).toBe(false);
       expect(partByLabel(j, "P01").layers.length).toBe(9);
