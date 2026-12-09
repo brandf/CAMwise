@@ -33,14 +33,33 @@
 //   stored bench/parity/test artifacts' flag texts (read-only
 //   outputs, not claims about current code).
 //
+// Fix round 2026-12-09 (§5 NOT READY, completeness only): the
+// §0 patterns missed "largest outer wire" (README.md:878) and
+// the classifySolidPart doc one-liner (multipart.ts:316-317);
+// orient.ts:20 + orient-port.md:23 were the same unscoped
+// 1-ULP tie-break class, scoped rather than filed. Broader
+// re-grep ("largest outer wire|profile pick|tie-break|1-ULP|
+// Z 9.00|one remaining" + "largest[- ]single|largest face|
+// first-max|profile-face|sampled-area pick", tracked tree,
+// bench/parity/test artifacts excluded): every other hit is
+// already pre-fuse/fallback-scoped, past-tense history, an
+// unrelated tie-break (cut order, entry point, farthest
+// point, orientation minutes), an unrelated 1-ULP quantity,
+// or a stored artifact flag text. Battery §6 lists them.
+//
 // Run: bun test lib/pipeline/profile_doc_refresh.test.ts
 import { describe, test, expect } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const REPO = new URL("../../", import.meta.url).pathname;
+// Whitespace-normalize and strip comment markers, so a phrase
+// wrapped across comment lines ("profile-face\n * pick")
+// asserts whole instead of passing vacuously.
 const read = (rel: string): string =>
-  readFileSync(join(REPO, rel), "utf8").replace(/\s+/g, " ");
+  readFileSync(join(REPO, rel), "utf8")
+    .replace(/\s+/g, " ")
+    .replace(/ (?:\/\/|\*) /g, " ");
 
 describe("profile doc refresh: no stale pre-fuse claims", () => {
   test("cli-port.md records the post-fuse decision, not a remaining divergence", () => {
@@ -78,5 +97,31 @@ describe("profile doc refresh: no stale pre-fuse claims", () => {
     ]) {
       expect(read(rel)).toContain("pre-fuse");
     }
+  });
+
+  // Fix round (§5): read() whitespace-normalizes, so phrases
+  // split across wrapped lines are assertable whole.
+  test("README profile claim is the fused silhouette, not the largest outer wire", () => {
+    const readme = read("README.md");
+    expect(readme).not.toContain(
+      "Profile: the largest outer wire among ALL planar Z faces",
+    );
+    expect(readme).toContain("fused silhouette");
+    expect(readme).toContain("fuse-failure fallback");
+  });
+
+  test("multipart classifySolidPart doc scopes the 1-ULP pick flip", () => {
+    expect(read("lib/pipeline/multipart.ts")).not.toContain(
+      "would flip the profile-face pick at the 1-ULP level",
+    );
+  });
+
+  test("orient rotation rationale scopes the 1-ULP tie-break to pre-fuse", () => {
+    expect(read("lib/pipeline/orient.ts")).not.toContain(
+      "the V4.4 profile tie-break is 1-ULP sensitive",
+    );
+    expect(read("docs-v4/orient-port.md")).not.toContain(
+      "different FP composition; 1-ULP tie-break sensitivity",
+    );
   });
 });
