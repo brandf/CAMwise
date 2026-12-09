@@ -180,3 +180,40 @@ describe("vcarveFlatStats flat-boundary pass (V4.16 F10)", () => {
     expect(s.boundaryPlunges).toBe(0);
   });
 });
+
+// V4.25 F4: the strip stats mirror the contour-parallel strip passes
+// buildVCarve now emits (battery_v424f4raster §0): maxInset mode is
+// the band {toolR <= clearance <= maxInsetMm}, cleared by contours at
+// toolR+step .. maxInsetMm, so feed is the summed contour perimeters,
+// plunges one per pass, lines = passes. Contour-measured (probe
+// contour2.ts): 40x60 rect 48 passes / 6355.500 mm / across 6.594;
+// fixture taper 48 passes / 3780.901 mm / across 5.468; narrow rect 0.
+// M1 RED: maxInset mode still returns the raster scan (481 lines on
+// the rect, 171 on the taper).
+describe("vcarveFlatStats strip contours (V4.25 F4)", () => {
+  test("40x60 rect strip: 48 contour passes priced, not 481 raster lines", () => {
+    const s = vcarveFlatStats(rectLoop(40, 60), 6, 0.1, { rasterInsetMm: 6, maxInsetMm: 10.7625, boundaryLobes: true });
+    expect(s.lines).toBe(48);
+    expect(s.plunges).toBe(48);
+    expect(s.feedMm).toBeCloseTo(6355.5, 2);
+    expect(s.acrossMm).toBeCloseTo(6.594, 2);
+    expect(s.boundaryPlunges).toBe(1);
+  });
+
+  test("fixture taper strip: 48 contour passes priced", () => {
+    const [taper] = vcarveLoops();
+    const s = vcarveFlatStats(taper!, 6, 0.1, { rasterInsetMm: 6, maxInsetMm: 10.7625, boundaryLobes: true });
+    expect(s.lines).toBe(48);
+    expect(s.plunges).toBe(48);
+    expect(s.feedMm).toBeCloseTo(3780.901, 2);
+    expect(s.acrossMm).toBeCloseTo(5.468, 2);
+  });
+
+  test("fixture narrow rect strip: no flat, all zeros (control)", () => {
+    const [, rect] = vcarveLoops();
+    const s = vcarveFlatStats(rect!, 6, 0.1, { rasterInsetMm: 6, maxInsetMm: 10.7625, boundaryLobes: true });
+    expect(s.lines).toBe(0);
+    expect(s.feedMm).toBe(0);
+    expect(s.plunges).toBe(0);
+  });
+});

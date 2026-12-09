@@ -323,6 +323,70 @@ describe("buildVCarve flat-endmill clearing (V4.25 F1)", () => {
   });
 });
 
+// ---------------------------------------------------------------- V4.25 F4
+// Raster cost on large flats (filed: 481 lines for a 40x60 rect at
+// 90°). F1 did not collapse it: measured first-hand on the base tree
+// (battery_v424f4raster §0), the EM9.525 strip raster on the 40x60
+// rect is still 481 lines / 2694 moves / 962 rapids / 18768.6 mm feed
+// — identical feed to the pre-F1 full raster, because the side bands
+// put runs on every ridge line and the at-depth connects feed across
+// the interior. The fix: contour-parallel strip passes — tip paths
+// parallel to the boundary at clearance R+step .. R+r_em, one ridge
+// step apart in the clearance direction (same 0.05 mm ridge bound),
+// 48 passes / 6355.5 mm feed on the rect. M1 RED: the strip entry is
+// still the raster on the base tree.
+describe("buildVCarve strip contours (V4.25 F4)", () => {
+  const layer = { layer: "VCARVE", operation: "vcarve", part: "P1", start_depth: 0, cut_depth: 12 };
+  const plan = { operation: "vcarve", kind: "finish", layer: "VCARVE", tool_id: "T1", allowance_mm: 0, tabs: null };
+  const part = { name: "P1", z_top: 12, top_z: 12 };
+  const flatTool = {
+    id: "EM9.53", kind: "endmill", dia_mm: 9.525,
+    feed_mm_s: 30, plunge_mm_s: 10, spindle_rpm: 20000,
+    stepdown_mm: 3, stepover_mm: 3.81,
+  };
+  const withFlat = { flatTool } as never;
+  const feedMm = (moves: { t: string; x: number; y: number; z: number }[]) => {
+    let feed = 0;
+    for (let i = 1; i < moves.length; i++) {
+      if (moves[i]!.t === "feed") {
+        feed += Math.hypot(moves[i]!.x - moves[i - 1]!.x, moves[i]!.y - moves[i - 1]!.y, moves[i]!.z - moves[i - 1]!.z);
+      }
+    }
+    return feed;
+  };
+
+  test("40x60 rect: 48 contour passes, feed collapses, band respected", () => {
+    const entries = buildVCarve(layer, plan, vbit(90, 12), part, 17, [rectLoop(0, 0, 40, 60)], withFlat);
+    expect(entries.flatMap((e) => e.skipped)).toEqual([]);
+    const strip = entries.filter((e) => e.notes[0]?.includes("flat strip contours"));
+    expect(strip.length).toBe(1);
+    expect(strip[0]!.tool_id).toBe("T1");
+    expect(strip[0]!.notes[0]).toContain("48 passes");
+    // Contour-measured (probe contour2.ts): feed 6355.500 mm of contour
+    // plus 48 plunges of 11 mm; the raster it replaces fed 18768.6 mm.
+    expect(feedMm(strip[0]!.moves)).toBeLessThan(7000);
+    expect(strip[0]!.moves.filter((m) => m.t === "rapid").length).toBeLessThanOrEqual(96);
+    const loopPts = loopPoints(rectLoop(0, 0, 40, 60));
+    for (const m of strip[0]!.moves) {
+      if (m.t !== "feed" || m.z !== 6) continue;
+      const c = distToLoop({ x: m.x, y: m.y }, loopPts);
+      expect(c).toBeGreaterThanOrEqual(6 - 0.05);
+      expect(c).toBeLessThanOrEqual(6 + 4.7625 + 0.05);
+    }
+    // Boundary pass + endmill clearing unchanged.
+    expect(entries.filter((e) => e.notes[0]?.includes("flat-boundary pass")).length).toBe(1);
+    expect(entries.filter((e) => e.tool_id === "EM9.53").length).toBe(1);
+  });
+
+  test("120x120 rect: pass count is band/step, not flat height/step", () => {
+    const entries = buildVCarve(layer, plan, vbit(90, 12), part, 17, [rectLoop(0, 0, 120, 120)], withFlat);
+    const strip = entries.filter((e) => e.notes[0]?.includes("flat strip contours"));
+    expect(strip.length).toBe(1);
+    expect(strip[0]!.notes[0]).toContain("48 passes");
+    expect(feedMm(strip[0]!.moves)).toBeLessThan(21000);
+  });
+});
+
 // ---------------------------------------------------------------- slice C
 // V4.16-C: the floor rule, check A's fillVCarve, the shallow-corner
 // ridge branch (F5), and the flat raster on a collapsed whole-loop
