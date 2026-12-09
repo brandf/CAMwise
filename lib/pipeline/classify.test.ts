@@ -33,6 +33,7 @@ import { classifyStep, type PartManifest } from "./classify.ts";
 import { jobDirFromPath } from "../model/job-store.ts";
 import type { ResolvedConfig } from "../model/config.ts";
 import { pyRound } from "../geometry/segments.ts";
+import { roundTo4Exact } from "../geometry/signature.ts";
 
 const REPO = new URL("../../", import.meta.url).pathname;
 const REF = join(REPO, "docs-v4/parity/classify-ref");
@@ -151,13 +152,19 @@ function pyTuple(items: unknown[]): string {
   return `(${inner}${items.length === 1 ? "," : ""})`;
 }
 
-/** Canonical DXF signature (mldxf_dxf.dxf_signature): sha256 of
+/** Canonical DXF signature (mldxf_dxf.dxf_signature, signature
+ * version 2 for bulged LWPOLYLINEs — v426sigbulge): sha256 of
  * the sorted modelspace entities (layer, type, geometry rounded
  * to 4 decimals) plus the sorted layer names, the two joins
  * concatenated with no separator. Minimal group-code parser for
  * the four entity types the pipeline emits. Every layer in these
  * fixtures carries at least one entity, so the layer set taken
- * from the entities equals the layer table. */
+ * from the entities equals the layer table. LWPOLYLINE points
+ * render np.float64-wrapped (ezdxf get_points) and an
+ * effectively-nonzero bulge appends the aligned bare bulge
+ * tuple, exactly as lib/geometry/signature.ts; the pinned
+ * fixture DXFs carry no ENTITIES LWPOLYLINE, so their
+ * signatures are unchanged. */
 function dxfSignature(text: string): string {
   const lines = text.split(/\r?\n/);
   const pairs: [number, string][] = [];
@@ -165,12 +172,12 @@ function dxfSignature(text: string): string {
     const code = Number.parseInt(lines[i]!.trim(), 10);
     if (!Number.isNaN(code)) pairs.push([code, lines[i + 1]!]);
   }
-  const ents: unknown[][] = [];
+  const ents: string[] = [];
   // Layer names come from the LAYER table (the writer always
   // adds the implicit "0" and "Defpoints", as ezdxf does — the
   // signature hashes the table, not the entities' layers).
   const layers = new Set<string>();
-  let cur: { type: string; g: Map<number, string[]> } | null = null;
+  let cur: { type: string; g: Map<number, string[]>; pairs: [number, string][] } | null = null;
   let inLayerEntry = false;
   const flush = () => {
     if (!cur) return;
@@ -179,15 +186,49 @@ function dxfSignature(text: string): string {
     const layer = get(8) ?? "0";
     const r4 = (v: string | undefined): number => pyRound(Number(v ?? 0), 4);
     if (cur.type === "LINE") {
-      ents.push([layer, "LINE", r4(get(10)), r4(get(20)), r4(get(11)), r4(get(21))]);
+      ents.push(pyTuple([layer, "LINE", r4(get(10)), r4(get(20)), r4(get(11)), r4(get(21))]));
     } else if (cur.type === "CIRCLE") {
-      ents.push([layer, "CIRCLE", r4(get(10)), r4(get(20)), r4(get(40))]);
+      ents.push(pyTuple([layer, "CIRCLE", r4(get(10)), r4(get(20)), r4(get(40))]));
     } else if (cur.type === "ARC") {
-      ents.push([layer, "ARC", r4(get(10)), r4(get(20)), r4(get(40)), r4(get(50)), r4(get(51))]);
+      ents.push(pyTuple([layer, "ARC", r4(get(10)), r4(get(20)), r4(get(40)), r4(get(50)), r4(get(51))]));
     } else if (cur.type === "LWPOLYLINE") {
-      const xs = g.get(10) ?? [];
-      const ys = g.get(20) ?? [];
-      ents.push([layer, "LWPOLYLINE", xs.map((x, i) => [r4(x), r4(ys[i])])]);
+      // Per-vertex walk (code 42 aligns to its vertex; the
+      // code->values map alone would lose sparse alignment).
+      const pts: [string, string][] = [];
+      const bulges: number[] = [];
+      let px: string | null = null;
+      let pendingBulge: number | null = null;
+      for (const [c, v] of cur.pairs) {
+        if (c === 10) px = v;
+        else if (c === 20 && px !== null) {
+          pts.push([px, v]);
+          bulges.push(pendingBulge ?? 0);
+          px = null;
+          pendingBulge = null;
+        } else if (c === 42) {
+          if (px !== null) pendingBulge = Number(v);
+          else if (pts.length > 0) bulges[pts.length - 1] = Number(v);
+        }
+      }
+      const points = pts.map(
+        ([x, y]) => `(np.float64(${pyFloat(r4(x))}), np.float64(${pyFloat(r4(y))}))`,
+      );
+      const inner =
+        points.length === 0 ? "()" : points.length === 1 ? `(${points[0]},)` : `(${points.join(", ")})`;
+      const eff = bulges.map((b) => {
+        if (!Number.isFinite(b)) return 0;
+        // Bulge rounding is the signature's exact rule, not
+        // the classifier's pyRound (they differ on near-ties).
+        const r = roundTo4Exact(b);
+        return r === 0 ? 0 : r;
+      });
+      if (!eff.some((b) => b !== 0)) {
+        ents.push(`('${layer}', 'LWPOLYLINE', ${inner})`);
+      } else {
+        const bulgeStr = eff.map((b) => pyFloat(b)).join(", ");
+        const bulgeInner = eff.length === 1 ? `(${bulgeStr},)` : `(${bulgeStr})`;
+        ents.push(`('${layer}', 'LWPOLYLINE', ${inner}, ${bulgeInner})`);
+      }
     }
     cur = null;
   };
@@ -196,7 +237,7 @@ function dxfSignature(text: string): string {
       flush();
       inLayerEntry = val === "LAYER";
       if (val === "LINE" || val === "CIRCLE" || val === "ARC" || val === "LWPOLYLINE") {
-        cur = { type: val, g: new Map() };
+        cur = { type: val, g: new Map(), pairs: [] };
       }
       continue;
     }
@@ -208,10 +249,11 @@ function dxfSignature(text: string): string {
       const arr = cur.g.get(code) ?? [];
       arr.push(val);
       cur.g.set(code, arr);
+      cur.pairs.push([code, val]);
     }
   }
   flush();
-  const payload = `${ents.map(pyTuple).sort().join("\n")}${[...layers].sort().join("\n")}`;
+  const payload = `${ents.sort().join("\n")}${[...layers].sort().join("\n")}`;
   return createHash("sha256").update(payload).digest("hex");
 }
 

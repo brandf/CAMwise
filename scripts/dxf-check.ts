@@ -7,7 +7,15 @@
 // A test in dxf-check.test.ts asserts that.
 //
 // The canonical signature is byte-for-byte the wave-1 harness's
-// definition (mldxf_dxf.py, now retired): sha256 of the sorted
+// definition (mldxf_dxf.py, now retired) for zero-bulge
+// entities, and signature version 2 (v426sigbulge) beyond
+// them: an LWPOLYLINE with an effectively nonzero bulge
+// (code 42) gains the aligned bare bulge tuple as a fourth
+// tuple element, implemented here separately from
+// lib/geometry/signature.ts so the two canonical signatures
+// keep agreeing without sharing code. Zero-bulge tuples are
+// unchanged, so the pinned goldens stand. The signature is
+// the sha256 of the sorted
 // modelspace entities (layer, type, geometry rounded to 4 decimals,
 // formatted exactly as Python str() of the tuple) plus the sorted
 // layer names, the two joins concatenated with no separator between
@@ -106,19 +114,45 @@ export function parseDxf(text: string): { entities: DxfEntity[]; layers: string[
   return { entities, layers };
 }
 
-/** Python round(x, 4): round-half-even, with -0 preserved. */
+/** Python round(x, 4): round-half-even on the exact binary
+ * double, with -0 preserved. Exact (BigInt-scaled) rather
+ * than scaled-float: x * 10000 in floating point lands on
+ * the wrong side of near-ties (104.15195 scales to a hair
+ * above the tie and rounds to 104.152; Python rounds the
+ * exact double to 104.1519), and the canonical signature
+ * must agree with the library's on bulges and coordinates
+ * alike. |x| >= 2^39 returns x: there the double spacing
+ * exceeds 1e-4, so 4-decimal rounding cannot move it. */
 export function roundPy4(x: number): number {
   if (!Number.isFinite(x)) return x;
-  const scaled = x * 10000;
-  const f = Math.floor(scaled);
-  const diff = scaled - f;
-  let r: number;
-  if (diff > 0.5) r = f + 1;
-  else if (diff < 0.5) r = f;
-  else r = f % 2 === 0 ? f : f + 1;
-  const out = r / 10000;
-  if (out === 0 && (x < 0 || Object.is(x, -0))) return -0;
-  return out;
+  if (x === 0) return x;
+  if (Math.abs(x) >= 2 ** 39) return x;
+  const buf = new ArrayBuffer(8);
+  const dv = new DataView(buf);
+  dv.setFloat64(0, x);
+  const bits = dv.getBigUint64(0);
+  const sign = bits >> 63n;
+  const expBits = Number((bits >> 52n) & 0x7ffn);
+  const frac = bits & ((1n << 52n) - 1n);
+  if (expBits === 0) return sign === 1n ? -0 : 0;
+  const m = (1n << 52n) + frac;
+  const e = expBits - 1075;
+  let q: bigint;
+  if (e >= 0) {
+    q = m * 10000n * (1n << BigInt(e));
+  } else {
+    const n = m * 10000n;
+    const d = 1n << BigInt(-e);
+    const div = n / d;
+    const rem = n % d;
+    const twice = rem * 2n;
+    if (twice > d) q = div + 1n;
+    else if (twice < d) q = div;
+    else q = div % 2n === 0n ? div : div + 1n;
+  }
+  if (q === 0n) return sign === 1n ? -0 : 0;
+  const v = Number(q) / 10000;
+  return sign === 1n ? -v : v;
 }
 
 /** Python str(float): shortest repr, integral floats print as "N.0",
@@ -128,6 +162,9 @@ export function roundPy4(x: number): number {
  *  to exponent form at different thresholds, so reformat from the
  *  digits rather than trusting String(x). */
 export function pyFloatStr(x: number): string {
+  if (Number.isNaN(x)) return "nan";
+  if (x === Infinity) return "inf";
+  if (x === -Infinity) return "-inf";
   if (Object.is(x, -0)) return "-0.0";
   if (x === 0) return "0.0";
   const sign = x < 0 ? "-" : "";
@@ -211,22 +248,48 @@ function entityTuple(e: DxfEntity): string {
     return pyTuple([layer, t, roundPy4(cx), roundPy4(cy), roundPy4(r), roundPy4(a0), roundPy4(a1)]);
   }
   if (t === "LWPOLYLINE") {
-    const points: string[] = [];
-    let xs: number[] = [];
-    let ys: number[] = [];
+    // Per-vertex walk: a code 42 belongs to the vertex whose
+    // 10/20 it follows (or sits between, in hostile files);
+    // before any vertex it has no segment and is dropped;
+    // duplicate 42 on one vertex: last wins.
+    const pts: Array<[number, number]> = [];
+    const bulges: number[] = [];
+    let px: number | null = null;
+    let pendingBulge: number | null = null;
     for (const [c, v] of e.codes) {
-      if (c === 10) xs.push(Number.parseFloat(v));
-      if (c === 20) ys.push(Number.parseFloat(v));
+      if (c === 10) px = Number.parseFloat(v);
+      else if (c === 20 && px !== null) {
+        pts.push([px, Number.parseFloat(v)]);
+        bulges.push(pendingBulge ?? 0);
+        px = null;
+        pendingBulge = null;
+      } else if (c === 42) {
+        if (px !== null) pendingBulge = Number.parseFloat(v);
+        else if (pts.length > 0) bulges[pts.length - 1] = Number.parseFloat(v);
+      }
     }
-    for (let i = 0; i < Math.min(xs.length, ys.length); i++) {
-      // ezdxf's get_points returns numpy float64 scalars, and
-      // str() of the tuple shows them as np.float64(x) — replicate
-      // that text exactly, or signatures disagree on polylines.
-      points.push(
-        `(np.float64(${pyFloatStr(roundPy4(xs[i]!))}), np.float64(${pyFloatStr(roundPy4(ys[i]!))}))`,
-      );
-    }
-    return `(${pyStr(layer)}, ${pyStr(t)}, (${points.join(", ")}))`;
+    const points = pts.map(
+      ([x, y]) =>
+        // ezdxf's get_points returns numpy float64 scalars, and
+        // str() of the tuple shows them as np.float64(x) — replicate
+        // that text exactly, or signatures disagree on polylines.
+        `(np.float64(${pyFloatStr(roundPy4(x))}), np.float64(${pyFloatStr(roundPy4(y))}))`,
+    );
+    const inner =
+      points.length === 0 ? "()" : points.length === 1 ? `(${points[0]},)` : `(${points.join(", ")})`;
+    // Signature version 2: effectively-nonzero bulges append
+    // as a bare aligned tuple (plain code-42 floats, rounded
+    // to 4 decimals). Non-finite reads as 0 (assembly chords
+    // it, the writer drops it); rounds-to-zero is zero.
+    const eff = bulges.map((b) => {
+      if (!Number.isFinite(b)) return 0;
+      const r = roundPy4(b);
+      return r === 0 ? 0 : r;
+    });
+    if (!eff.some((b) => b !== 0)) return `(${pyStr(layer)}, ${pyStr(t)}, ${inner})`;
+    const bulgeStr = eff.map((b) => pyFloatStr(b)).join(", ");
+    const bulgeInner = eff.length === 1 ? `(${bulgeStr},)` : `(${bulgeStr})`;
+    return `(${pyStr(layer)}, ${pyStr(t)}, ${inner}, ${bulgeInner})`;
   }
   return pyTuple([layer, t]);
 }

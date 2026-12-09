@@ -1,11 +1,23 @@
-// geometry/signature.ts — the canonical DXF signature (V4.9).
+// geometry/signature.ts — the canonical DXF signature (V4.9;
+// signature version 2, v426sigbulge).
 //
-// A faithful port of mldxf_dxf.py::dxf_signature: the sha256
+// Version 1 was a faithful port of
+// mldxf_dxf.py::dxf_signature: the sha256
 // of the sorted modelspace entities (layer, type, geometry
 // rounded to 4 decimals) plus the sorted layer names, in
 // exactly the form the wave-1 harness defined — signatures
 // computed here and there agree, so the signature stays the
-// oracle for the DXF the library writes.
+// oracle for the DXF the library writes. Version 2 scopes
+// that oracle parity to zero-bulge entities: an LWPOLYLINE
+// with an effectively nonzero bulge (code 42, honoured by
+// loop assembly since v426dxfbulge) gains the aligned bulge
+// tuple as a fourth tuple element (see lwplTupleString), so
+// a bulged DXF no longer signs as its chorded twin.
+// Zero-bulge tuples are byte-identical to version 1, so
+// every recorded oracle/corpus hash stands (corpus census
+// at the version bump: 152 DXFs, zero nonzero bulges). The
+// independent checker (scripts/dxf-check.ts) implements
+// version 2 separately, as it did version 1.
 //
 // The two joins are concatenated with NO separator between
 // them — that is the harness's exact hash input, kept so
@@ -148,8 +160,46 @@ function r4np(v: number): string {
 /** Python's str() of one modelspace entity tuple, exactly as
  * mldxf_dxf.py builds it: (layer, type, geometry rounded to
  * 4 decimals). LWPOLYLINE carries its point list as a tuple
- * of (x, y) tuples; any other type records (layer, type)
- * only. */
+ * of (x, y) tuples, plus the version-2 bulge tuple when
+ * some bulge is effectively nonzero; any other type
+ * records (layer, type) only. */
+/** Python's str() of an LWPOLYLINE entity tuple. Version 1
+ * (the Python oracle): (layer, 'LWPOLYLINE', pts). Version 2
+ * appends the per-vertex bulges as a fourth element, but
+ * only when some bulge is effectively nonzero, so a
+ * zero-bulge tuple is byte-identical to version 1. Bulges
+ * render bare (plain code-42 floats, rounded to 4 decimals
+ * like the coordinates; only the get_points coordinates
+ * carry the np.float64 wrapper), aligned to pts (short
+ * reads as zeros, past-the-last-point truncates, matching
+ * parseLwpl). Effective bulge: non-finite reads as 0 —
+ * assembly chords it and writeDxf drops it, so the
+ * extract->write round-trip must sign it as a chord — and
+ * a bulge rounding to zero at 4 decimals is zero, sign
+ * included, exactly as a coordinate move below the
+ * signature's precision is invisible. Finite huge bulges
+ * stay distinct: writeDxf preserves them, and the
+ * signature is raw-entity identity, not assembled-loop
+ * identity (the closed flag is not in the tuple either). */
+function lwplTupleString(
+  layer: string,
+  pts: { x: number; y: number }[],
+  bulges?: number[],
+): string {
+  const ptsStr = pts.map((p) => `(${r4np(p.x)}, ${r4np(p.y)})`).join(", ");
+  const inner = pts.length === 0 ? "()" : pts.length === 1 ? `(${ptsStr},)` : `(${ptsStr})`;
+  const eff = pts.map((_, i) => {
+    const b = bulges?.[i] ?? 0;
+    if (!Number.isFinite(b)) return 0;
+    const r = roundTo4Exact(b);
+    return r === 0 ? 0 : r;
+  });
+  if (!eff.some((b) => b !== 0)) return `(${layer}, 'LWPOLYLINE', ${inner})`;
+  const bulgeStr = eff.map((b) => pyFloatRepr(b)).join(", ");
+  const bulgeInner = eff.length === 1 ? `(${bulgeStr},)` : `(${bulgeStr})`;
+  return `(${layer}, 'LWPOLYLINE', ${inner}, ${bulgeInner})`;
+}
+
 export function entityTupleString(e: DxfEntity): string {
   const layer = pyStrRepr(e.layer);
   if (e.type === "CIRCLE") {
@@ -161,9 +211,7 @@ export function entityTupleString(e: DxfEntity): string {
   if (e.type === "ARC") {
     return `(${layer}, 'ARC', ${r4(e.cx)}, ${r4(e.cy)}, ${r4(e.r)}, ${r4(e.a0)}, ${r4(e.a1)})`;
   }
-  const pts = e.pts.map((p) => `(${r4np(p.x)}, ${r4np(p.y)})`).join(", ");
-  const inner = e.pts.length === 0 ? "()" : e.pts.length === 1 ? `(${pts},)` : `(${pts})`;
-  return `(${layer}, 'LWPOLYLINE', ${inner})`;
+  return lwplTupleString(layer, e.pts, e.bulges);
 }
 
 /** The hash payload for a tuple-string list and a layer list:
@@ -205,9 +253,7 @@ export function dxfSignature(text: string): string {
     } else if (e.ent === "LWPOLYLINE") {
       const p = pls[pi++];
       if (!p) throw new Error(`LWPOLYLINE without parseLwpl entry on layer ${e.layer}`);
-      const pts = p.pts.map((pt) => `(${r4np(pt.x)}, ${r4np(pt.y)})`).join(", ");
-      const inner = p.pts.length === 0 ? "()" : p.pts.length === 1 ? `(${pts},)` : `(${pts})`;
-      tuples.push(`(${layer}, 'LWPOLYLINE', ${inner})`);
+      tuples.push(lwplTupleString(layer, p.pts, p.bulges));
     } else {
       tuples.push(`(${layer}, '${e.ent}')`);
     }

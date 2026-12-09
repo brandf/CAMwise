@@ -95,6 +95,14 @@ describe("Python float formatting", () => {
     expect(roundPy4(2.00006)).toBe(2.0001);
     expect(roundPy4(0.00006)).toBe(0.0001);
     expect(roundPy4(-0.00001)).toBe(-0);
+    // Exact-binary near-ties: scaled-float rounding lands on
+    // the wrong side (104.15195 -> 104.152); Python rounds
+    // the exact double. The canonical signature must agree
+    // with the library's roundTo4Exact on these.
+    expect(roundPy4(104.15195)).toBe(104.1519);
+    expect(roundPy4(166.60655)).toBe(166.6065);
+    expect(roundPy4(388.44225)).toBe(388.4423);
+    expect(roundPy4(1e308)).toBe(1e308);
     expect(Object.is(roundPy4(-0.00001), -0)).toBe(true);
   });
   test("pyFloatStr matches Python str(float)", () => {
