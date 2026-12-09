@@ -94,7 +94,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join, basename } from "node:path";
 import {
-  parseDxf, entitiesToSegs, parseLwpl, assemble,
+  parseDxf, entitiesToSegs, parseLwpl, appendLwplSegs, assemble,
   offsetLoop,
   offsetLoopAll, loopPoints, segPoints, areaOf, pointInLoop, distToLoop, distToLoopExact, distToSeg, dist,
   TAU, norm, segStart, segEnd, segReverse, nestingDepth,
@@ -3736,13 +3736,11 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
     const dxfText = readFileSync(join(jobDir, dxfName), "utf-8");
     const ents = parseDxf(dxfText);
     const byLayer = entitiesToSegs(ents);
-    for (const l of parseLwpl(dxfText)) {
-      const segs: Seg[] = [];
-      for (let i = 0; i + 1 < l.pts.length; i++) segs.push({ kind: "line", p1: l.pts[i], p2: l.pts[i + 1] });
-      if (l.closed && l.pts.length > 2) segs.push({ kind: "line", p1: l.pts[l.pts.length - 1], p2: l.pts[0] });
-      if (!byLayer.has(l.layer)) byLayer.set(l.layer, []);
-      byLayer.get(l.layer)!.push(...segs);
-    }
+    // LWPOLYLINE chains via the shared reader rule: a closing
+    // segment only for a dangling endpoint (appendLwplSegs) — the
+    // legacy closed=true on joined edge-chains must not shortcut
+    // the loop (bra20 P02 THROUGH_CUT open_loop fragments).
+    appendLwplSegs(byLayer, parseLwpl(dxfText));
     // Assemble loops per layer.
     const loopsByLayer = new Map<string, Loop[]>();
     for (const [name, segs] of byLayer) {

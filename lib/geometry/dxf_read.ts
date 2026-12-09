@@ -14,7 +14,7 @@
 // ts/geometry.ts does it for the 3D view.
 
 import type { DxfEntity } from "./dxf.ts";
-import { assemble, TAU } from "./loops.ts";
+import { assemble, segEnd, segStart, TAU } from "./loops.ts";
 import type { Loop, Pt, Seg } from "./loops.ts";
 
 /** One entity as parsed from the ENTITIES section: its type,
@@ -272,19 +272,61 @@ export function entitiesToSegs(ents: RawDxfEntity[]): Map<string, Seg[]> {
   return byLayer;
 }
 
+/** Append LWPOLYLINEs to a per-layer segment map as line chains.
+ * A closed polyline's closing segment is added ONLY when one of
+ * its endpoints is dangling — fewer than two incident segment
+ * endpoints (within assemble's 0.01 mm tolerance) in the layer's
+ * whole segment set, its own chain included. The closed flag
+ * alone does not make the chord real: the legacy writer marked
+ * every discretised edge-chain closed (writer fixed by B20), and
+ * those chains join end-to-end into the true loops — a chord per
+ * chain shortcuts the loop at a degree-3 junction and strands the
+ * true boundary as open fragments (bra20 P02 THROUGH_CUT: 40
+ * chords, loops 386 -> 363 segs + 6 open fragments; V3 B19 hit
+ * the same chord in the verifier geometry). A lone closed
+ * polyline whose first point is not repeated (F1) has dangling
+ * endpoints and still gets its closing wall; a genuinely closed
+ * chain repeating its first point needs no chord. */
+export function appendLwplSegs(
+  byLayer: Map<string, Seg[]>,
+  pls: { layer: string; pts: Pt[]; closed: boolean }[],
+): void {
+  // Incident-endpoint census per layer, chords excluded.
+  const ends = new Map<string, Pt[]>();
+  const addEnd = (layer: string, p: Pt): void => {
+    if (!ends.has(layer)) ends.set(layer, []);
+    ends.get(layer)!.push(p);
+  };
+  for (const [layer, segs] of byLayer) {
+    for (const seg of segs) { addEnd(layer, segStart(seg)); addEnd(layer, segEnd(seg)); }
+  }
+  for (const l of pls) {
+    for (let i = 0; i + 1 < l.pts.length; i++) { addEnd(l.layer, l.pts[i]!); addEnd(l.layer, l.pts[i + 1]!); }
+  }
+  const incident = (layer: string, p: Pt): number =>
+    (ends.get(layer) ?? []).filter((q) => Math.hypot(q.x - p.x, q.y - p.y) < 0.01).length;
+  for (const l of pls) {
+    const segs: Seg[] = [];
+    for (let i = 0; i + 1 < l.pts.length; i++) segs.push({ kind: "line", p1: l.pts[i]!, p2: l.pts[i + 1]! });
+    if (l.closed && l.pts.length > 2) {
+      const first = l.pts[0]!;
+      const last = l.pts[l.pts.length - 1]!;
+      if (incident(l.layer, first) < 2 || incident(l.layer, last) < 2) {
+        segs.push({ kind: "line", p1: last, p2: first });
+      }
+    }
+    if (!byLayer.has(l.layer)) byLayer.set(l.layer, []);
+    byLayer.get(l.layer)!.push(...segs);
+  }
+}
+
 /** A DXF file back to the loops the toolpaths were cut from:
  * per-layer segments (LWPOLYLINEs as line chains), then loop
  * assembly — the same pipeline ts/geometry.ts runs for the 3D
  * view. The returned loops carry their layer name. */
 export function readDxfLoops(text: string): Map<string, Loop[]> {
   const byLayer = entitiesToSegs(parseDxf(text));
-  for (const l of parseLwpl(text)) {
-    const segs: Seg[] = [];
-    for (let i = 0; i + 1 < l.pts.length; i++) segs.push({ kind: "line", p1: l.pts[i]!, p2: l.pts[i + 1]! });
-    if (l.closed && l.pts.length > 2) segs.push({ kind: "line", p1: l.pts[l.pts.length - 1]!, p2: l.pts[0]! });
-    if (!byLayer.has(l.layer)) byLayer.set(l.layer, []);
-    byLayer.get(l.layer)!.push(...segs);
-  }
+  appendLwplSegs(byLayer, parseLwpl(text));
   const out = new Map<string, Loop[]>();
   for (const [name, segs] of byLayer) {
     out.set(name, assemble(segs).map((loop) => ({ ...loop, layer: name })));
@@ -319,15 +361,12 @@ export function dxfEntitiesToLoops(ents: DxfEntity[]): Map<string, Loop[]> {
         a1: (e.a1 * Math.PI) / 180,
         ccw: true,
       });
-    } else {
-      for (let i = 0; i + 1 < e.pts.length; i++) {
-        push(e.layer, { kind: "line", p1: e.pts[i]!, p2: e.pts[i + 1]! });
-      }
-      if (e.closed && e.pts.length > 2) {
-        push(e.layer, { kind: "line", p1: e.pts[e.pts.length - 1]!, p2: e.pts[0]! });
-      }
     }
   }
+  appendLwplSegs(
+    byLayer,
+    ents.filter((e) => e.type === "LWPOLYLINE").map((e) => ({ layer: e.layer, pts: e.pts, closed: e.closed })),
+  );
   const out = new Map<string, Loop[]>();
   for (const [name, segs] of byLayer) {
     out.set(name, assemble(segs).map((loop) => ({ ...loop, layer: name })));

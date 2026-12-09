@@ -94,7 +94,11 @@ describe("offsetLoopAll (trimming offsetter)", () => {
     );
     const p02 = byLayer.get("P02_P02__THROUGH_CUT")!;
     const p03 = byLayer.get("P03_P03__THROUGH_CUT")!;
-    expect(p02.length).toBe(10);
+    // 4 true loops. (Was pinned 10: the reader's spurious closing
+    // chords on the legacy closed=true edge-chains shortcut loops
+    // 0/2 and stranded 6 open fragments — overcut triage, battery
+    // §0. The lobe assertions below are unchanged on the true loops.)
+    expect(p02.length).toBe(4);
     expect(p03.length).toBe(1);
 
     // Loop 0: 0.01 mm waists — one cuttable pocket (~0.24 mm2).
