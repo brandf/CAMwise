@@ -37,12 +37,13 @@
 // prices the pocket finish variant. There is no estimator
 // double-count: each priced traversal is flown once.
 //
-// Named residual pinned below: tabbed allow0.5 tabFloor is 0 —
-// the finish entry carries tabs:null and flat-traverses through
-// the tab spans, cutting the tabs away (wide hole: tabFloor
-// 119.04 -> 10.62, the remainder outside the finish sweep).
-// Fixing the finish to respect tabs is a separate slice; this
-// pin moves intentionally when that lands.
+// Former residual, fixed in v426finishtabs: tabbed allow0.5
+// tabFloor was 0 — the finish entry carried tabs:null and
+// flat-traversed through the tab spans, cutting the tabs away
+// (wide hole: tabFloor 119.04 -> 10.62). The finish now
+// respects the spans (tabbed traversal + descent floor); the
+// pin below moved to the preserved figure, measured fresh.
+// Pins: lib/execution/finish_tabs.test.ts.
 //
 // Run: bun test lib/execution/rough_finish_allowance.test.ts
 import { describe, test, expect, afterAll } from "bun:test";
@@ -185,16 +186,17 @@ describe("rough + finish allowance: finish covers narrow slot, not in general", 
     );
   }, 300_000);
 
-  test("40x8 slot tabbed allow0.5: finish cuts tabs away (named residual)", () => {
+  test("40x8 slot tabbed allow0.5: finish respects tabs (tabFloor preserved)", () => {
     const { dir, job, ops } = buildJob(8, true, 0.5);
     const r = residue(dir, job, ops, 8);
     expect(r.p.oopsie_volume_mm3).toBeCloseTo(0, 6);
-    expect(r.p.extra_kerf_void_mm3).toBeCloseTo(53.0, 0);
+    expect(r.p.extra_kerf_void_mm3).toBeCloseTo(52.6, 0);
     expect(r.wedgeVol).toBeCloseTo(69.7, 0);
-    // Tab floor 81.43 at allow0 -> 0: the finish entry carries
-    // tabs:null and flat-traverses through the tab spans. This
-    // pin moves intentionally when the finish respects tabs.
-    expect(r.tabFloorVol).toBeCloseTo(0, 6);
+    // Tab floor 81.43 at allow0, preserved at 83.73 under
+    // allowance since v426finishtabs (was 0 when the finish
+    // flat-traversed through the spans; the excess over allow0
+    // is the allowance band left at tab height in the spans).
+    expect(r.tabFloorVol).toBeCloseTo(83.7, 0);
     expect(r.rampVol).toBeCloseTo(0, 6);
     console.log(
       `roughfinish tabbed allow0.5: extra ${r.p.extra_kerf_void_mm3} wedge ${r.wedgeVol.toFixed(2)} ` +

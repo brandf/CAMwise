@@ -77,8 +77,9 @@
 // decideLoopCutDirection.
 //
 // Tabs: count/length/thickness come from the plan entry (the planner
-// already resolved the config toolplan.tabs). Tabs apply ONLY on the
-// bottom profile pass. Per loop, tabs are placed evenly by arc
+// already resolved the config toolplan.tabs). Tabs apply on the
+// bottom profile pass, and the allowance finish pass respects the
+// same spans (v426finishtabs). Per loop, tabs are placed evenly by arc
 // length, centred at (i+0.5)/N of the loop, each length_mm long;
 // the per-loop counts sum to the layer's count (remainder to the
 // longest loop; a loop too short to hold a tab with a gap gets none).
@@ -3672,11 +3673,30 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
   // variant splits pockets only), so this pass is reachable
   // only from stored/hand-written plans, and no estimator term
   // prices it — there is no estimator double-count to mirror.
-  // Known residual: this entry carries tabs:null and
-  // flat-traverses through any tab spans, cutting the tabs
-  // away (40x8 tabbed allowance 0.5: tab floor 81.43 -> 0).
-  // Making the finish respect tabs is a separate slice.
   // Pins: lib/execution/rough_finish_allowance.test.ts.
+  //
+  // The finish respects tabs (v426finishtabs, roughfinish
+  // §4.1): it used to carry tabs:null and flat-traverse at zBot
+  // through the tab spans, cutting the tabs away (40x8 tabbed
+  // allowance 0.5: tab floor 81.43 -> 0; 40x40: 119.04 ->
+  // 10.62). Now, per finish contour paired with its rough
+  // contour (same loop, same lobe ordinal), the rough tab spans
+  // map onto the finish contour by arc fraction (the finish
+  // perimeter differs by the allowance offset; the span length
+  // scales with it), the helical descent floors at the tab
+  // height instead of zBot (descending to zBot would cut the
+  // spans in the second half of the contour, as on the rough
+  // bottom pass), and the bottom traversal is the tabbed
+  // traversal riding tab height over the radius-extended spans.
+  // A finish contour with no rough counterpart (the rough
+  // offset vanished where the finish fits) has no tab material
+  // to preserve and cuts flat as before. The entry declares the
+  // tabs with finish-contour positions so the validator's tab
+  // zones cover the allowance band the finish leaves at tab
+  // height inside the spans. The added flown length is the
+  // vertical lift/drop at each span boundary (2 x tabThick per
+  // tab); no estimator term prices a profile finish, so no
+  // estimate moves. Pins: lib/execution/finish_tabs.test.ts.
   if (allowance > 0) {
     const entry: ToolpathEntry = {
       operation: "profile", layer: layer.layer, tool_id: tool.id,
@@ -3692,6 +3712,14 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
     // loop's wall cut, so it takes the same per-loop direction as
     // the rough (V4.21c).
     const finishLoopIndices: number[] = [];
+    const finishTabPositions: { loop: number; s_mm: number }[] = [];
+    // Rough contours by loop, in emission order, for span pairing.
+    const roughByLoop = new Map<number, { ci: number; perim: number }[]>();
+    contours.forEach((c, ci) => {
+      const list = roughByLoop.get(c.loopIndex) ?? [];
+      list.push({ ci, perim: c.perim });
+      roughByLoop.set(c.loopIndex, list);
+    });
     loops.forEach((loop, li) => {
       if (!loop.closed) return;
       let lobes: Seg[][];
@@ -3702,17 +3730,50 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
       }
       if (lobes.length) finishLoopIndices.push(li);
       const climb = loopDirs.get(li)!.direction === "climb";
-      for (const off of lobes) {
-        const contour = isThroughCut ? (climb ? off : reverseContour(off)) : (climb ? reverseContour(off) : off);
+      lobes.forEach((off, lobeIdx) => {
+        let contour = isThroughCut ? (climb ? off : reverseContour(off)) : (climb ? reverseContour(off) : off);
+        // Outer rough contours are rotated to start at their
+        // farthest point; rotate the tabbed finish contour the
+        // same way so the arc-fraction span mapping starts from
+        // the same point (the outer finish contour is the rough
+        // contour — allowance is ignored there — so the spans
+        // then map exactly).
+        if (useTabs && !isThroughCut) {
+          const { p } = farthestPoint(contour);
+          contour = rotateLoopStart(contour, p);
+        }
+        const perim = contourLength(contour);
+        const rough = roughByLoop.get(li)?.[lobeIdx];
+        const spans: [number, number][] = useTabs && rough
+          ? tabSpans(rough.perim, tabCounts[rough.ci], plan.tabs!.length_mm)
+              .map(([s0, s1]): [number, number] => [s0 * perim / rough.perim, s1 * perim / rough.perim])
+          : [];
+        for (const [s0, s1] of spans) {
+          finishTabPositions.push({ loop: li, s_mm: r3((s0 + s1) / 2) });
+        }
         const start = segStart(contour[0]);
         const at = lastXY(entry.moves);
         if (at) entry.moves.push(mvRapid(at.x, at.y, clearanceZ));
         entry.moves.push(mvRapid(start.x, start.y, clearanceZ));
         entry.moves.push(mvFeed(start.x, start.y, zTop));
-        entry.moves.push(...contourMoves(contour, zTop, zBot));
-        entry.moves.push(...contourMoves(contour, zBot, zBot));
-      }
+        if (spans.length) {
+          const tabHeight = zBot + tabThick;
+          entry.moves.push(...contourMoves(contour, zTop, tabHeight));
+          entry.moves.push(...tabbedContourMoves(contour, zBot, tabThick, extendTabSpans(spans, toolR, perim), tabHeight));
+        } else {
+          entry.moves.push(...contourMoves(contour, zTop, zBot));
+          entry.moves.push(...contourMoves(contour, zBot, zBot));
+        }
+      });
     });
+    if (finishTabPositions.length) {
+      entry.tabs = {
+        count: finishTabPositions.length,
+        length_mm: plan.tabs!.length_mm,
+        thickness_mm: plan.tabs!.thickness_mm,
+        positions: finishTabPositions,
+      };
+    }
     {
       const at = lastXY(entry.moves);
       if (at) entry.moves.push(mvRapid(at.x, at.y, clearanceZ));

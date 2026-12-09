@@ -18,13 +18,18 @@
 // No estimator term prices a profile finish (estFinish prices
 // the pocket finish variant), so the fix moves no estimate.
 //
-// Acceptance pinned here: with allowance + tabs the tab floor
-// is preserved — at least the allowance-0 figure (the finish
-// disc sits allowance closer to the wall, so a tabbed finish
-// traversal also leaves the allowance band at tab height inside
-// the spans; the exact preserved figure is measured and pinned
-// tight when the fix lands). The roughfinish residual pin
-// (tabFloor 0) moves at the same time.
+// Fix (v426finishtabs): the finish pairs each contour with its
+// rough contour, maps the rough tab spans by arc fraction,
+// floors its helical descent at the tab height, and bottom-
+// traverses tabbed (riding tab height over the radius-extended
+// spans), declaring the tabs with finish-contour positions.
+// Measured post-fix, same probe: narrow tabFloor 83.73 (the
+// allowance band inside the spans also stands at tab height),
+// extra 52.60 — exactly the allow0 extra; wide tabFloor
+// 126.70, extra 5584.94. Finish feed length grows by the
+// lift/drop verticals (narrow 146.65 -> 153.55 mm); no
+// estimator term prices a profile finish, so no estimate
+// moves. The roughfinish residual pin moved to these figures.
 //
 // Run: bun test lib/execution/finish_tabs.test.ts
 import { describe, test, expect, afterAll } from "bun:test";
@@ -55,7 +60,7 @@ type Op = {
   z_bottom_mm: number; moves: Move[]; notes: string[];
 };
 
-function buildJob(slotW: number, allowance: number): { dir: string; job: Record<string, unknown>; ops: Op[] } {
+function buildJob(slotW: number, allowance: number, profileAllowance = 0): { dir: string; job: Record<string, unknown>; ops: Op[] } {
   const dir = mkdtempSync(join(SCRATCH, "job-"));
   DIRS.push(dir);
   const outer: [number, number][] = [[-20, -20], [60, -20], [60, 60], [-20, 60], [-20, -20]];
@@ -75,7 +80,7 @@ function buildJob(slotW: number, allowance: number): { dir: string; job: Record<
     tool_plan: { chosen: "A", plans: [{ id: "A",
       tools: [{ id: "EM6.35", kind: "endmill", dia_mm: 6.35, feed_mm_s: 30, plunge_mm_s: 10, spindle_rpm: 20000, stepdown_mm: 3.0, stepover_mm: 2.54 }],
       layers: [
-        { operation: "profile", kind: "rough", layer: "PROFILE", tool_id: "EM6.35", allowance_mm: 0,
+        { operation: "profile", kind: "rough", layer: "PROFILE", tool_id: "EM6.35", allowance_mm: profileAllowance,
           tabs: { count: 4, length_mm: 5.0, thickness_mm: 1.0 } },
         { operation: "profile", kind: "rough", layer: "THROUGH_CUT", tool_id: "EM6.35", allowance_mm: allowance,
           tabs: { count: 3, length_mm: 5.0, thickness_mm: 1.0 } },
@@ -127,36 +132,65 @@ function residue(dir: string, job: Record<string, unknown>, ops: Op[], slotW: nu
 }
 
 describe("finish pass respects tabs (allowance + tabs)", () => {
-  test("40x8 slot tabbed allow0.5: tabFloor preserved (>= 81.43 allow0)", () => {
+  test("40x8 slot tabbed allow0.5: tabFloor 83.7 preserved, extra 52.6", () => {
     const { dir, job, ops } = buildJob(8, 0.5);
     const finish = ops.find((o) => o.layer === "THROUGH_CUT" && o.pass.kind === "finish")!;
     expect(finish).toBeDefined();
+    expect(finish.tabs?.count).toBe(3);
     const r = residue(dir, job, ops, 8);
     expect(r.p.oopsie_volume_mm3).toBeCloseTo(0, 6);
     expect(r.wedgeVol).toBeCloseTo(69.7, 0);
     expect(r.rampVol).toBeCloseTo(0, 6);
-    // RED on base: 0.00 — the finish flat-traverses through the
-    // tab spans. Preserved means at least the allow0 figure.
-    expect(r.tabFloorVol).toBeGreaterThanOrEqual(81.4);
+    // Was 0.00 on base (finish flat-traversed through the spans);
+    // preserved is 83.73, above the 81.43 allow0 figure by the
+    // allowance band left at tab height inside the spans.
+    expect(r.tabFloorVol).toBeCloseTo(83.7, 0);
+    expect(r.p.extra_kerf_void_mm3).toBeCloseTo(52.6, 0);
     console.log(
       `finishtabs narrow allow0.5: extra ${r.p.extra_kerf_void_mm3} wedge ${r.wedgeVol.toFixed(2)} ` +
       `tabFloor ${r.tabFloorVol.toFixed(2)} ramp ${r.rampVol.toFixed(2)} pitch ${r.pitch}`,
     );
   }, 300_000);
 
-  test("40x40 hole tabbed allow0.5: tabFloor preserved (>= 119.04 allow0)", () => {
+  test("40x40 hole tabbed allow0.5: tabFloor 126.7 preserved", () => {
     const { dir, job, ops } = buildJob(40, 0.5);
     const finish = ops.find((o) => o.layer === "THROUGH_CUT" && o.pass.kind === "finish")!;
     expect(finish).toBeDefined();
+    expect(finish.tabs?.count).toBe(3);
     const r = residue(dir, job, ops, 40);
     expect(r.p.oopsie_volume_mm3).toBeCloseTo(0, 6);
     expect(r.rampVol).toBeCloseTo(0, 6);
-    // RED on base: 10.62 — only the tab material outside the
-    // finish sweep survives.
-    expect(r.tabFloorVol).toBeGreaterThanOrEqual(119.0);
+    // Was 10.62 on base (only tab material outside the finish
+    // sweep survived); preserved is 126.70, above the 119.04
+    // allow0 figure by the allowance band inside the spans.
+    expect(r.tabFloorVol).toBeCloseTo(126.7, 0);
+    expect(r.p.extra_kerf_void_mm3).toBeCloseTo(5584.9, 0);
     console.log(
       `finishtabs wide allow0.5: extra ${r.p.extra_kerf_void_mm3} wedge ${r.wedgeVol.toFixed(2)} ` +
       `tabFloor ${r.tabFloorVol.toFixed(2)} ramp ${r.rampVol.toFixed(2)} pitch ${r.pitch}`,
     );
+  }, 300_000);
+
+  test("outer profile tabbed allow0.5: finish declares tabs, rides tab height", () => {
+    // No sim: the outer finish contour is the rough contour
+    // (allowance ignored there), rotated to the rough start, so
+    // the spans map exactly. Structural pin: tabs declared,
+    // lifted runs at tab height z=1, still cuts to zBot outside
+    // the spans.
+    const { ops } = buildJob(8, 0, 0.5);
+    const finish = ops.find((o) => o.layer === "PROFILE" && o.pass.kind === "finish")!;
+    expect(finish).toBeDefined();
+    expect(finish.tabs?.count).toBe(4);
+    expect(finish.tabs?.positions.every((p) => p.loop === 0)).toBe(true);
+    let liftedLen = 0;
+    for (let k = 1; k < finish.moves.length; k++) {
+      const a = finish.moves[k - 1]!, b = finish.moves[k]!;
+      if (b.t === "rapid" || Math.abs(a.z - 1) > 1e-9 || Math.abs(b.z - 1) > 1e-9) continue;
+      liftedLen += Math.hypot(b.x - a.x, b.y - a.y);
+    }
+    // 4 spans of 5 mm extended by toolR per end: 4 x 11.35.
+    expect(liftedLen).toBeCloseTo(45.4, 0);
+    expect(Math.min(...finish.moves.map((m) => m.z))).toBe(0);
+    console.log(`finishtabs outer allow0.5: tabs ${finish.tabs?.count} liftedLen ${liftedLen.toFixed(2)}`);
   }, 300_000);
 });
