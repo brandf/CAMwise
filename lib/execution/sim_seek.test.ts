@@ -18,7 +18,7 @@ import {
   prepareSim, simulateRangeIntervals, prepareSimGrid,
   type PreparedSim,
 } from "./sim.ts";
-import { createSimGrid, gridHeightAt, allocateChunk, CHUNK_COLUMNS } from "./sim_grid.ts";
+import { createSimGrid, gridHeightAt, allocateChunk, allocatedChunkCount, CHUNK_COLUMNS } from "./sim_grid.ts";
 import type { SimGrid } from "./sim_grid.ts";
 import { SLICE_CUT_SECONDS, runPrepass } from "./sim_prepass.ts";
 import { createSliceManager, createCpuSliceEngine } from "./sim_slices.ts";
@@ -32,7 +32,7 @@ import {
   writeDeltaLogStreaming,
   buildGridSnapshots, serializeGridSnapshot, parseGridSnapshot,
   writeGridSnapshotFile, loadGridSnapshotFile, loadGridSnapshots, loadNearestSnapshot, snapshotFileName,
-  restoreSnapshotGrid, restoreEmptyGrid,
+  restoreSnapshotGrid, restoreEmptyGrid, snapshotBytes,
   SNAPSHOT_SLICE_INTERVAL, CHECKPOINT_CUT_SECONDS, DELTA_FORMAT_VERSION, DELTA_MAGIC, DELTA_FILE,
   SNAPSHOT_MAGIC, SNAPSHOT_HEADER_BYTES, SNAPSHOT_FORMAT_VERSION,
   type SeekData, type CheckpointIndex, type SeekBuilder,
@@ -1587,4 +1587,120 @@ describe("moveAtTime lying header (v424moveattime)", () => {
     expect(moveAtTime(under, prep, prep.flat.totalSeconds + 100)).toBe(50);
     expect(moveAtTime(under, prep, times[80]!)).toBe(50);
   }, 120000);
+});
+
+// v426snapprune M1 (RED): captured snapshots prune solid-stock
+// chunks. Captured snapshots clone the manager grid, which the
+// prepass seeded with every chunk any cut may touch — including
+// chunks still solid stock at the capture slice (container final:
+// 196 chunks / 51,381,856 B captured vs 181 / 47,449,576 B
+// rebuilt-shape; slice 2: 51,381,856 vs 18,612,856 B). A solid
+// chunk's planes are exactly the unallocated reading, so dropping
+// it at capture is value-preserving at any tier; the pruned shape
+// must equal the offline-rebuilt shape, restore/seek must stay
+// gridsEqual with applied/reverted counts unchanged, and a chunk
+// solid at capture but cut later must cut (never resurrect stock,
+// never stay stale-solid).
+describe("snapshot chunk pruning (v426snapprune)", () => {
+  /** Left half cut first, right half later (20x20x10, 0.05 pitch,
+   * 2x2 chunks): chunk 1 is solid at slice 0 and cut in slice 1;
+   * chunk 3 is solid at slices 0-1 and cut in slice 2. */
+  function twoHalfJob(): ReturnType<typeof fakeJob> {
+    const serp = (x0: number, x1: number) => {
+      const moves: { t: string; x: number; y: number; z: number }[] = [
+        { t: "rapid", x: x0, y: 2, z: 15 },
+        { t: "feed", x: x0, y: 2, z: 5 },
+      ];
+      let x = x0;
+      for (let y = 2; y < 18; y += 0.25) {
+        const nx = x === x0 ? x1 : x0;
+        moves.push({ t: "feed", x: nx, y, z: 5 });
+        moves.push({ t: "feed", x: nx, y: y + 0.25, z: 5 });
+        x = nx;
+      }
+      return moves;
+    };
+    return fakeJob(
+      [
+        { tool_id: "EM6.00", moves: serp(2, 8) },
+        { tool_id: "EM6.00", moves: serp(12, 18) },
+      ],
+      [{ id: "EM6.00", kind: "endmill", dia_mm: 6 }],
+    );
+  }
+
+  test("captured snapshots drop solid chunks; seek stays exact across the cut-later boundary", () => {
+    const prep = prepareSim(twoHalfJob());
+    const total = prep.flat.moves.length;
+    const { data } = buildSeekData(prep, { snapshotSliceInterval: 1 });
+    expect(data.snapshots.map((s) => s.slice)).toEqual([0, 1, 2]);
+    // Pruned shape == rebuilt shape (alloc 2/3/4, not 4/4/4).
+    expect(data.snapshots.map((s) => allocatedChunkCount(s.grid))).toEqual([2, 3, 4]);
+    expect(data.snapshots.map((s) => snapshotBytes(s.grid))).toEqual([524368, 786520, 1048672]);
+    const captured = data.snapshots;
+    const rebuilt = buildGridSnapshots(data, prep, 1);
+    for (let i = 0; i < captured.length; i++) {
+      expect(gridsEqual(captured[i].grid, rebuilt[i].grid)).toBe(true);
+    }
+    data.snapshots = captured;
+    // Seek: slice-0 boundary (right chunks solid-pruned), then the
+    // end (they are cut), back, and forward again — exact grids,
+    // pure snapshot restores, no resurrection either way.
+    const grid = seekGridFor(prep, data);
+    const state = createSeekState();
+    const m0 = data.slices[0].endMove;
+    const fwd0 = seekTo(data, prep, grid, state, m0);
+    expect(fwd0.snapshotSlice).toBe(0);
+    expect(fwd0.appliedSlices).toBe(0);
+    expect(gridsEqual(grid, freshTo(prep, m0))).toBe(true);
+    const fwdEnd = seekTo(data, prep, grid, state, total);
+    expect(fwdEnd.snapshotSlice).toBe(2);
+    expect(fwdEnd.appliedSlices).toBe(0);
+    expect(gridsEqual(grid, freshTo(prep, total))).toBe(true);
+    const back = seekTo(data, prep, grid, state, m0);
+    expect(back.snapshotSlice).toBe(0);
+    expect(back.appliedSlices).toBe(0);
+    expect(back.revertedSlices).toBe(0);
+    expect(gridsEqual(grid, freshTo(prep, m0))).toBe(true);
+    seekTo(data, prep, grid, state, total);
+    expect(gridsEqual(grid, freshTo(prep, total))).toBe(true);
+  }, 60000);
+
+  test("container captured snapshots prune to the rebuilt shape at every cadence slice", () => {
+    const CONTAINER_JOB = "docs-v4/bench/runs/jobs/container/job.json";
+    if (!existsSync(CONTAINER_JOB)) {
+      console.warn("skipping container snapshot-pruning test: fixture not present");
+      return;
+    }
+    const job = JSON.parse(readFileSync(CONTAINER_JOB, "utf8"));
+    const prep = prepareSim(job);
+    const { data } = buildSeekData(prep, { snapshotSliceInterval: 3 });
+    expect(data.snapshots.map((s) => s.slice)).toEqual([2, 5, 7]);
+    expect(data.snapshots.map((s) => s.move)).toEqual([196, 262, 293]);
+    // 125 / 34 / 15 solid tier-0 chunks pruned (51,381,856 B each
+    // unpruned); pruned bytes are the rebuilt-shape bytes.
+    expect(data.snapshots.map((s) => allocatedChunkCount(s.grid))).toEqual([71, 162, 181]);
+    expect(data.snapshots.map((s) => snapshotBytes(s.grid))).toEqual([18612856, 42468688, 47449576]);
+    const captured = data.snapshots;
+    const rebuilt = buildGridSnapshots(data, prep, 3);
+    for (let i = 0; i < captured.length; i++) {
+      expect(gridsEqual(captured[i].grid, rebuilt[i].grid)).toBe(true);
+    }
+    data.snapshots = captured;
+    const grid = seekGridFor(prep, data);
+    const state = createSeekState();
+    const fwd = seekTo(data, prep, grid, state, 196);
+    expect(fwd.snapshotSlice).toBe(2);
+    expect(fwd.appliedSlices).toBe(0);
+    expect(gridsEqual(grid, freshTo(prep, 196))).toBe(true);
+    const end = seekTo(data, prep, grid, state, 293);
+    expect(end.snapshotSlice).toBe(7);
+    expect(end.appliedSlices).toBe(0);
+    expect(gridsEqual(grid, freshTo(prep, 293))).toBe(true);
+    const back = seekTo(data, prep, grid, state, 196);
+    expect(back.snapshotSlice).toBe(2);
+    expect(back.appliedSlices).toBe(0);
+    expect(back.revertedSlices).toBe(0);
+    expect(gridsEqual(grid, freshTo(prep, 196))).toBe(true);
+  }, 240000);
 });

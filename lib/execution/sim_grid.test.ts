@@ -227,6 +227,39 @@ describe("endpoint read/write (§6.3 — the endpoint is not the plane index)", 
   });
 });
 
+// v426snapprune M1 (RED): allocated-solid == unallocated, exactly,
+// at a top that is not f32-exact (Kookabus top 21.8). The planes
+// hold f32(topMm); the scalar readers return f64 topMm for an
+// unallocated chunk / empty slot, so the two representations of
+// untouched stock differ by 7.6e-7 mm and gridsEqual calls them
+// different grids. Snapshot pruning (dropping solid chunks at
+// capture) needs the identity exact at every tier — the
+// represented endpoint value is f32(topMm) (stockStats already
+// compares against Math.fround(topMm) for the same reason).
+describe("solid stock reads identically allocated or not (v426snapprune)", () => {
+  test("tier 0 and tier 2 solid chunks read as unallocated at top 21.8", () => {
+    const top = Math.fround(21.8);
+    expect(top).not.toBe(21.8); // the crux: 21.8 is not f32-exact
+    const g = createSimGrid(stock(21.8), 0.05, 400, 400);
+    allocateChunk(g, 0, 0, 0);
+    allocateChunk(g, 1, 0, 2);
+    // Columns: chunk (0,0) tier 0, chunk (1,0) tier 2, chunk (1,1)
+    // unallocated. Same local column in each.
+    const colT0 = 10 * 400 + 10;
+    const colT2 = 10 * 400 + 266;
+    const colUn = 266 * 400 + 266;
+    for (const col of [colT0, colT2, colUn]) {
+      expect(gridEndpointValue(g, col, 0)).toBe(0);
+      expect(gridEndpointValue(g, col, 1)).toBe(top);
+      expect(gridEndpointValue(g, col, 2)).toBe(top); // empty slot lo
+      expect(gridEndpointValue(g, col, 3)).toBe(0); // empty slot hi
+      expect(gridColumnInterval(g, col, 0)).toEqual([0, top]);
+      expect(gridColumnInterval(g, col, 1)).toEqual([top, 0]);
+      expect(gridColumnTop(g, col)).toBe(top);
+    }
+  });
+});
+
 describe("downsampleHeights (verifier: fine prepass grid -> stock grid)", () => {
   test("each stock column takes the max of its fine block", () => {
     // Fine 4x4 (row-major), stock 2x2, ratio 2: the max of each 2x2 block.
