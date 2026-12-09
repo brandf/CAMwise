@@ -1202,8 +1202,16 @@ export async function loadGridSnapshotFile(
 
 /** Load every snapshot the checkpoint index lists for a log
  * (skipping the ones that fail validation) and attach them to
- * data.snapshots, in slice order. Returns the loaded count. The
- * view loads them all and seeks repeatedly; a one-seek caller
+ * data.snapshots, in slice order. Returns the loaded count.
+ * Offline/test path only (v426seekrep0 census: no production
+ * caller — the view's snapshots are in memory from the sim, the
+ * CLI loads the nearest, a disk-backed view should use the
+ * bounded SnapshotCache below); the retained set is its peak
+ * (~1764 MB fresh-process at Kookabus scale, seek §8 residual 2,
+ * pinned intentional: container-scale probe retained exactly the
+ * listed bytes, RSS delta == retained; buildGridSnapshots'
+ * rebuild retains the same cadence set by design for the
+ * scrubber/write-out, at entry-touched-chunk size). A one-seek caller
  * (the CLI) should use loadNearestSnapshot instead — loading
  * all of Kookabus's snapshots up front costs ~0.2 s fresh
  * (v424snapparse M1: min-of-5 174 ms), more than the one seek
@@ -1269,6 +1277,19 @@ export async function loadNearestSnapshot(
 // it: do not mix it with loadGridSnapshots in one process (that
 // loader fills data.snapshots without recency, so the cache
 // evicts those snapshots first).
+//
+// Cold-load decision (v426seekrep0, seek §8 residual 1, measured):
+// no production path loads snapshots from disk at job-open today
+// (view = in-memory from the sim; CLI = loadNearestSnapshot before
+// its one seek), so there is no job-open to preload at yet. When a
+// disk-backed view lands, ensureSnapshotFor(cache, data, target)
+// called at job-open IS the preload — the nearest snapshot is
+// resident before the first seek, which then pays no file load
+// (pinned in sim_seek_snapshot_cache.test.ts by deleting the
+// files after preload). Container-scale split of the cold first
+// seek: file read ~90 ms per 49 MiB snapshot, parse ~1 ms
+// (zero-copy), rep-0 restore alloc+copy the rest; warm cache-hit
+// seeks 4-5 ms. Preload moves the read, not the restore.
 
 /** A bounded, on-demand snapshot cache for the view: which job
  * dir and checkpoint index the snapshots come from, how many
