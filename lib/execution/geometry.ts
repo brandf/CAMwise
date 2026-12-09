@@ -46,10 +46,10 @@
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join, basename } from "node:path";
 import {
-  parseDxf, entitiesToSegs, parseLwpl, assemble,
+  parseDxf, entitiesToSegs, parseLwpl, appendLwplSegs, assemble,
   loopPoints, areaOf,
 } from "../geometry/index.ts";
-import type { Seg, Loop, FinishSurface } from "../geometry/index.ts";
+import type { Loop, FinishSurface } from "../geometry/index.ts";
 import { stockTopMm } from "./stock_top.ts";
 
 // Round to 0.001 mm for deterministic output; normalise -0 to 0.
@@ -190,31 +190,32 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
   const dxfText = readFileSync(join(jobDir, dxfName), "utf-8");
   const ents = parseDxf(dxfText);
   const byLayer = entitiesToSegs(ents);
-  for (const l of parseLwpl(dxfText)) {
-    const segs: Seg[] = [];
-    for (let i = 0; i + 1 < l.pts.length; i++) segs.push({ kind: "line", p1: l.pts[i], p2: l.pts[i + 1] });
-    // No closing segment here — deliberately. The generator DOES
-    // add one for a closed-flag LWPOLYLINE (F1, toolpaths.ts);
-    // this verify loader does not trust the flag. History: the
-    // DXF writer marked EVERY discretised edge closed
-    // (close=True), even open chains — the 8 FACING polylines of
-    // a slingshot are 8 open edge-chains that join end-to-end
-    // into one outline, and a closing segment per chain is a
-    // bogus chord across the outline: `assemble` then builds a
-    // self-intersecting loop whose signed area cancels to ~0,
-    // so the sliver filter drops the whole FACING outline
-    // (0 loops), and the verify's even-odd F-fill inverts the
-    // centre (V3 B19, dcb9dbc: FACING probes above floor +
-    // global gouge, worst 1 mm, on a facing whose depth and
-    // floor agree at 20 mm). `assemble` determines closed-ness
-    // by endpoint coincidence, so a genuinely closed polyline
-    // (first point repeated) needs no added segment. The writer
-    // follow-up landed as B20 (only genuinely closed chains are
-    // marked closed now); the loader stays flag-blind, pinned
-    // by geometry_b19.test.ts.
-    if (!byLayer.has(l.layer)) byLayer.set(l.layer, []);
-    byLayer.get(l.layer)!.push(...segs);
-  }
+  // LWPOLYLINE chains via the generator's shared reader rule
+  // (appendLwplSegs): a closing segment last->first only for a
+  // closed-flag chain with a dangling endpoint. History: the
+  // legacy DXF writer marked EVERY discretised edge closed
+  // (close=True), even open chains — the 8 FACING polylines of
+  // a slingshot are 8 open edge-chains that join end-to-end
+  // into one outline, and an unconditional closing segment per
+  // chain is a bogus chord across the outline: `assemble` then
+  // builds a self-intersecting loop whose signed area cancels
+  // to ~0, so the sliver filter drops the whole FACING outline
+  // (0 loops), and the verify's even-odd F-fill inverts the
+  // centre (V3 B19, dcb9dbc). B19 therefore made this loader
+  // flag-blind — but that diverged from the generator, which
+  // chords a dangling closed-flag chain: a lone
+  // closed-but-unrepeated chain (the standard external DXF
+  // form; census V4.26 verifyclose: 0/867 stored chains repeat
+  // the first point, bench chords all on the non-job
+  // GUIDE_CLAMP layer) cut closed and assembled open here,
+  // where the sim fills skip open loops. The dangling rule
+  // keeps B19's protection — joined chains have degree-2
+  // junctions and get no chord — while a genuinely lone closed
+  // chain closes, exactly as the generator cuts it. Post-B20
+  // the writer marks only genuinely closed chains closed.
+  // Pinned by geometry_b19.test.ts +
+  // geometry_verify_close.test.ts.
+  appendLwplSegs(byLayer, parseLwpl(dxfText));
   // Assemble loops per layer (the same assembly the generator
   // applies, so the planes show the same outlines the toolpaths
   // were cut from).

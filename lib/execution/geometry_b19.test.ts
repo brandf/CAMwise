@@ -10,12 +10,23 @@
 // the sliver filter dropped the whole FACING outline (0 loops) and the
 // verify's even-odd F-fill inverted the centre (V3 B19: FACING probes
 // above floor + global gouge, worst 1 mm, on a facing whose depth and
-// floor agree at 20 mm). The fix removes the closing-segment addition
-// from the verify loader. (The generator does add one for a
-// closed-flag LWPOLYLINE — F1, toolpaths.ts; the loader deliberately
-// does not trust the flag.) `assemble` determines closed-ness by
-// endpoint coincidence, so a genuinely closed polyline (first point
-// repeated at the end) needs no added segment.
+// floor agree at 20 mm). The B19 fix removed the closing-segment
+// addition from the verify loader entirely.
+//
+// V4.26 verifyclose update: flag-blindness diverged from the
+// generator, which chords a closed-flag chain with a dangling
+// endpoint (appendLwplSegs) — a lone closed-but-unrepeated chain
+// (standard external DXF form) cut closed and assembled open in
+// verify. The loader now reuses appendLwplSegs verbatim. B19's
+// protected shape is unchanged: chains joining end-to-end into an
+// outline have degree-2 junctions and get no chord (pinned in
+// geometry_verify_close.test.ts, slingshot 8-chain case). The two
+// shapes below are the legacy writer lying about the flag on an
+// open outline; post-B20 the writer marks only genuinely closed
+// chains closed, and the generator already chords these shapes, so
+// the assertions now pin verify == generator, not flag-blindness.
+// A genuinely closed chain (first point repeated at the end) still
+// needs no added segment (control, unchanged).
 //
 // Run: bun test lib/execution/geometry_b19.test.ts
 import { describe, test, expect, afterAll } from "bun:test";
@@ -66,39 +77,36 @@ function dxfWith(...chains: string[]): string {
   return `  0\nSECTION\n  2\nENTITIES\n${chains.join("")}  0\nENDSEC\n  0\nEOF\n`;
 }
 
-describe("B19: verify loader adds no closing segment on open chains", () => {
-  test("a single open chain flagged closed stays open, no closing chord", () => {
+describe("B19/verifyclose: verify loader closing matches the generator dangling rule", () => {
+  test("a single open chain flagged closed closes, as the generator cuts it", () => {
     const dir = makeFacingJob(dxfWith(lwpolyline("FACING", [[0, 0], [10, 0], [10, 10]])));
     const loops = facingLoops(dir);
+    // Both endpoints dangling: indistinguishable from a lone
+    // genuinely-closed unrepeated chain, and the generator
+    // chords it into a triangle. Verify now does the same.
     expect(loops.length).toBe(1);
-    expect(loops[0]!.closed).toBe(false);
-    expect(loops[0]!.segs.length).toBe(2);
-    // loopPoints yields each seg's start point (the open chain's
-    // final endpoint is the last seg's p2, asserted below).
-    expect(loopPoints(loops[0]!).map((p) => [p.x, p.y])).toEqual([[0, 0], [10, 0]]);
-    const last = loops[0]!.segs[1]!;
-    expect(last.kind).toBe("line");
-    if (last.kind === "line") expect([last.p2.x, last.p2.y]).toEqual([10, 10]);
+    expect(loops[0]!.closed).toBe(true);
+    expect(loops[0]!.segs.length).toBe(3);
+    expect(loopPoints(loops[0]!).map((p) => [p.x, p.y])).toEqual([[0, 0], [10, 0], [10, 10]]);
   });
 
-  test("two open chains joining end-to-end assemble into one open loop", () => {
+  test("two open chains joining end-to-end, outline open, flagged closed: chords cancel, as in the generator", () => {
     const dir = makeFacingJob(dxfWith(
       lwpolyline("FACING", [[0, 0], [10, 0], [10, 10]]),
       lwpolyline("FACING", [[10, 10], [20, 10], [20, 0]]),
     ));
     const loops = facingLoops(dir);
-    // Base failure mode (measured first-hand): the two bogus chords
-    // make one self-intersecting loop whose signed area cancels to 0,
-    // and the sliver filter drops it — 0 loops, the outline vanishes.
-    expect(loops.length).toBe(1);
-    expect(loops[0]!.closed).toBe(false);
-    expect(loops[0]!.segs.length).toBe(4);
-    expect(loopPoints(loops[0]!).map((p) => [p.x, p.y])).toEqual(
-      [[0, 0], [10, 0], [10, 10], [20, 10]],
-    );
-    const last = loops[0]!.segs[3]!;
-    expect(last.kind).toBe("line");
-    if (last.kind === "line") expect([last.p2.x, last.p2.y]).toEqual([20, 0]);
+    // Each chain has one dangling endpoint, so the dangling
+    // rule chords both — the two chords make one
+    // self-intersecting loop whose signed area cancels to 0,
+    // and the sliver filter drops it: 0 loops. That is exactly
+    // what the generator assembles from this legacy flag-lie
+    // input (measured V4.26 verifyclose §0); post-B20 the
+    // writer writes these chains open (70/0) and they assemble
+    // as one open loop on both sides. The protected B19 shape
+    // — chains joining into a CLOSED outline — gets no chord
+    // (geometry_verify_close.test.ts).
+    expect(loops.length).toBe(0);
   });
 
   test("control: a genuinely closed chain (first point repeated) still closes", () => {
