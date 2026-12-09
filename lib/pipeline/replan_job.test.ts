@@ -1,0 +1,74 @@
+// v424storedplan M1 RED: the five-job re-plan harness has no shared
+// entry point. Every slice hand-mirrors stages.plan() (prefs toolplan
+// settings + part min-dims/z-tops + layout profile caps + facing
+// fix-up) in a throwaway probe, and the resulting numbers match
+// neither the stored Nov-27 bench plans nor a naive planTools call —
+// so each slice re-derives (and re-litigates) the recipe.
+//
+// The fix (M2): export replanJob(job, toolplanCfg) from toolplan.ts —
+// the one canonical re-plan of a stored/fresh job's layers, mirroring
+// stages.plan() exactly, non-mutating. It must reproduce a fresh CLI
+// job's Plan A exactly (proven in the battery log §3 on all five
+// home-series jobs) and pin the stored-bench drift below as measured
+// provenance (Nov-27 Python-era plans vs the current estimator), not
+// a missing pipeline step.
+import { describe, test, expect } from "bun:test";
+import { readFileSync } from "fs";
+import { join } from "path";
+import * as toolplan from "./toolplan.ts";
+
+const replanJob = (toolplan as Record<string, unknown>)["replanJob"] as
+  | ((job: unknown, cfg: unknown) => { plans: any[]; error: string | null })
+  | undefined;
+
+const BENCH = join(import.meta.dir, "..", "..", "docs-v4", "bench", "runs", "jobs");
+function benchJob(name: string): any {
+  return JSON.parse(readFileSync(join(BENCH, name, "job.json"), "utf8"));
+}
+function prefsCfg(job: any): any {
+  return job.config_snapshot.libraries.preferences.contents.toolplan;
+}
+
+// Stored Plan A (Nov 27, cli 2.0.0) vs full-args re-plan on the same
+// stored layers with today's planner (measured §0, battery log).
+const PINS: Record<string, { stored: [number, number]; replan: [number, number] }> = {
+  container: { stored: [243.5, 120], replan: [238.0, 120] },
+  real_container_auto: { stored: [215.6, 240], replan: [165.8, 240] },
+  machined: { stored: [228.7, 120], replan: [208.3, 120] },
+  eight_parts: { stored: [674.0, 120], replan: [671.8, 120] },
+  kookabus: { stored: [15296.3, 480], replan: [5353.7, 360] },
+};
+
+describe("replanJob — canonical stored-job re-plan (v424storedplan)", () => {
+  test("replanJob is exported from toolplan.ts", () => {
+    expect(typeof replanJob).toBe("function");
+  });
+
+  for (const [name, pin] of Object.entries(PINS)) {
+    test(`${name}: full-args re-plan pins ${pin.replan[0]}/${pin.replan[1]}, stored ${pin.stored[0]}/${pin.stored[1]}`, () => {
+      const job = benchJob(name);
+      const stored = job.tool_plan.plans[0];
+      expect([stored.cutting_seconds, stored.change_seconds]).toEqual(pin.stored);
+      const before = JSON.stringify(job.layers);
+      const r = replanJob!(job, prefsCfg(job));
+      expect(r.error).toBeNull();
+      const a = r.plans[0];
+      expect([a.cutting_seconds, a.change_seconds]).toEqual(pin.replan);
+      // Non-mutating: the stored layers are read-only input.
+      expect(JSON.stringify(job.layers)).toBe(before);
+    });
+  }
+
+  test("container: naive planTools defaults are a different (wrong) recipe", () => {
+    const job = benchJob("container");
+    const naive = toolplan.planTools(
+      structuredClone(job.layers),
+      toolplan.toolplanSettings({} as never),
+    );
+    // Defaults: tool_change 300 (not prefs 120), tabs 3.0 (not 1.0),
+    // no min-dims/z-tops/caps.
+    expect([naive.plans[0]!.cutting_seconds, naive.plans[0]!.change_seconds]).toEqual([223, 300]);
+    const full = replanJob!(job, prefsCfg(job));
+    expect(full.plans[0].cutting_seconds).not.toBe(naive.plans[0]!.cutting_seconds);
+  });
+});
