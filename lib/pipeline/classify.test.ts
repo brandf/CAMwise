@@ -465,3 +465,91 @@ describe("local canonical signature — LWPOLYLINE bulges (v426sigbulge)", () =>
     );
   });
 });
+
+describe("canonical signature corners (v426classifylocal)", () => {
+  // sigbulge §4 residual 3: this file's test-local signature
+  // helper was a third implementation of the canonical form.
+  // Measured against lib/geometry/signature.ts and the
+  // independent checker (scripts/dxf-check.ts), which agree
+  // with each other on every input below:
+  //  (1) pyRound near-tie: AGREE — pyRound (21-digit
+  //      pyFormatFixed) matches exact-binary roundTo4Exact on
+  //      104.15195 and on ~440k differential values (random
+  //      near-ties + constructed k/20000 ties, magnitudes
+  //      1e-3..1e15); the 17-digit disagreement signature.ts
+  //      records does not reproduce with the current
+  //      pyFormatFixed. Pinned as agreement below.
+  //  (2) ENTITIES scoping: DIVERGE — the local parser counted
+  //      LINE/LWPOLYLINE outside ENTITIES (e.g. BLOCKS, where
+  //      ezdxf-written corpus DXFs carry geometry: local !=
+  //      lib/checker on 143 of 152 corpus DXFs, lib ==
+  //      checker on all 152). writeDxf's BLOCKS carries no
+  //      geometry, so classify-generated DXFs never tripped
+  //      it; the classifier does emit ENTITIES LWPOLYLINE
+  //      (poly segments, classify.ts segmentsToDxfEntities),
+  //      just not on the pinned fixtures.
+  //  (3) exponent formatting: DIVERGE — the local pyFloat
+  //      used JS String(): 1e16 printed fixed with ".0"
+  //      (Python: "1e+16") and 1e21 printed "1e+21.0".
+  // Two more divergences measured in the same census:
+  // unknown ENTITIES types were dropped locally (canonical
+  // form records (layer, type)) and layer names were not
+  // quote-escaped. The pins below are the canonical
+  // (lib == checker) hashes; they were RED against the local
+  // helper and stand as the acceptance for signing with the
+  // library signer instead (the checker remains the
+  // independent implementation; see M2).
+  const HEAD =
+    "  0\nSECTION\n  2\nTABLES\n  0\nTABLE\n  2\nLAYER\n" +
+    "  0\nLAYER\n  2\n0\n  0\nLAYER\n  2\nDefpoints\n  0\nLAYER\n  2\nL\n" +
+    "  0\nENDTAB\n  0\nENDSEC\n";
+  const line = (x: string): string =>
+    `  0\nLINE\n  8\nL\n 10\n${x}\n 20\n0\n 11\n1\n 21\n1\n`;
+  const lwpl = (bulge?: string): string =>
+    "  0\nLWPOLYLINE\n  8\nL\n 90\n2\n 70\n0\n 10\n0\n 20\n0\n" +
+    (bulge ? ` 42\n${bulge}\n` : "") +
+    " 10\n20\n 20\n0\n";
+  const ent = (body: string): string =>
+    HEAD + "  0\nSECTION\n  2\nENTITIES\n" + body + "  0\nENDSEC\n  0\nEOF\n";
+  const blocks = (body: string): string =>
+    HEAD +
+    "  0\nSECTION\n  2\nBLOCKS\n" +
+    body +
+    "  0\nENDSEC\n  0\nSECTION\n  2\nENTITIES\n" +
+    line("5") +
+    "  0\nENDSEC\n  0\nEOF\n";
+
+  test("(1) near-tie rounding agrees with the exact-binary rule", () => {
+    expect(dxfSignature(ent(line("104.15195")))).toBe(
+      "d0cd74ddce8d3a6a42daee2ef70053abdc32d8139df65fd6234cb00a718875e6",
+    );
+  });
+
+  test("(2) BLOCKS geometry is not signed — ENTITIES only", () => {
+    // Both sign as the lone ENTITIES line on layer L.
+    const lone = "958947b085124005b394ee04a387c631829b6fc548c1cce54c7cfaaf7e47a66f";
+    expect(dxfSignature(blocks(lwpl()))).toBe(lone);
+    expect(dxfSignature(blocks(line("7")))).toBe(lone);
+  });
+
+  test("(3) exponent formatting is Python's, not JS-shortest", () => {
+    expect(dxfSignature(ent(line("10000000000000000")))).toBe(
+      "020067b2ba2d55f6f46ea0f1eaf6b26c97d0d73f13213fcefa346ae5fe62e384",
+    );
+    expect(dxfSignature(ent(line("1e21")))).toBe(
+      "d80378b1ff78190f694eeb9933a1150a7b5d1619f106f1038f68877c16b8bc6d",
+    );
+    expect(dxfSignature(ent(lwpl("10000000000000000")))).toBe(
+      "ea07d0fcd7979266cf146a1d496d450b59ebdaec176ccc6f155377ffe0b60184",
+    );
+  });
+
+  test("unknown ENTITIES types sign as (layer, type); layer quotes escape", () => {
+    expect(dxfSignature(ent("  0\nSPLINE\n  8\nL\n 70\n8\n" + line("5")))).toBe(
+      "6016ca428454564d1dfb2428aa2c22bd5f3c93e23e52a3307ea77407ef5425f9",
+    );
+    expect(dxfSignature(ent(line("5")).replaceAll("\nL\n", "\nO'Brien\n"))).toBe(
+      "ba604ed9225a394ecc3c096bfeb1dd6baaa47bc87c191bc8f08626a4c53db36c",
+    );
+  });
+});
