@@ -295,6 +295,37 @@ describe("GPU progressive playback on the real container job", () => {
       dawn.dispose();
     }
   }, 600_000);
+
+  // v426gpucapture M1 (RED): snapshot capture during the GPU run.
+  // The finished GPU log carries snapshots (v424gpusnap, offline
+  // rebuild in buildSeekDataFromManager), but the progressive
+  // session's partial view hardcodes snapshots: [] — a seek
+  // within the frontier during the build applies/reverts every
+  // computed slice instead of restoring the nearest snapshot, as
+  // the CPU session's partial view does (builder.snapshots,
+  // captured at the SNAPSHOT_SLICE_INTERVAL cadence + the final
+  // slice). Container: 8 slices, default interval 50 — the final
+  // slice's snapshot is the one capture owed by completion.
+  test("the partial view carries snapshots captured during the GPU run", async () => {
+    const { dawn, p } = await gpuSession(containerPrep());
+    try {
+      while (!(await stepPlaybackGpu(p))) {}
+      // Complete but not finished: the partial view is what the
+      // viewer seeks on until finishGpuPlayback replaces it.
+      const data = partialSeekDataGpu(p);
+      expect(data.snapshots.map((s) => s.slice)).toEqual([7]);
+      expect(data.snapshots[0].move).toBe(293);
+      // A full jump restores the snapshot: nothing applies, and
+      // the grid is bit-identical to the engine's boundary grid.
+      const rep = seekPlaybackGpu(p, 293);
+      expect(rep.snapshotSlice).toBe(7);
+      expect(rep.appliedSlices).toBe(0);
+      expect(gridsEqual(p.grid, await boundaryGrid(p))).toBe(true);
+    } finally {
+      disposeGpuPlayback(p);
+      dawn.dispose();
+    }
+  }, 600_000);
 });
 
 // The T-slot bail job (sim_bail.test.ts shape): one T-slot op on a
