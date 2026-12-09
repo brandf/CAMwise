@@ -342,3 +342,55 @@ describe("DXF signature — unknown entity types", () => {
     expect(ents).toEqual([{ layer: "TEST_LAYER", type: "LINE", x1: 0, y1: 0, x2: 10, y2: 0 }]);
   });
 });
+
+// ---- closing segment: only for a dangling endpoint (overcut triage) ----
+// The legacy writer marked EVERY discretised edge-chain closed=true
+// (writer fixed by B20), so a closed flag alone does not mean the
+// closing chord is real geometry: on the bra20 P02 THROUGH_CUT the
+// 40 chains join end-to-end (every vertex degree 2) and the 40
+// spurious chords shortcut the 4 true loops (386 -> 363 segs) and
+// strand 86 segs in 6 open fragments. The chord is real only when
+// an endpoint is otherwise unconnected (the F1 single-polyline
+// square). readDxfLoops must assemble both forms correctly.
+describe("DXF reader — closed LWPOLYLINE closing segment", () => {
+  const lwpl = (layer: string, pts: [number, number][]): string =>
+    `  0\nLWPOLYLINE\n  8\n${layer}\n 90\n${pts.length}\n 70\n1\n` +
+    pts.map(([x, y]) => ` 10\n${x}\n 20\n${y}\n`).join("");
+  const dxfOf = (...ents: string[]): string =>
+    `  0\nSECTION\n  2\nENTITIES\n${ents.join("")}  0\nENDSEC\n  0\nEOF\n`;
+
+  test("bra20 P02 THROUGH_CUT: exactly the 4 true loops, no open fragments", () => {
+    const text = readFileSync(
+      new URL("../../test/external/kookabus_bra20_out/parts/P02_P02/P02_P02.dxf", import.meta.url).pathname,
+      "utf-8",
+    );
+    const loops = readDxfLoops(text).get("THROUGH_CUT")!;
+    expect(loops.length).toBe(4);
+    expect(loops.every((l) => l.closed)).toBe(true);
+    expect(loops.map((l) => l.segs.length).sort((a, b) => a - b)).toEqual([13, 198, 386, 386]);
+  });
+
+  test("closed-flagged chains joining end-to-end form one loop, no chord polygon", () => {
+    // A circle as four quarter-arc chains, all marked closed (the
+    // legacy writer form). The four spurious chords assemble into a
+    // second, bogus closed loop (the inscribed square).
+    const arc = (a0: number): [number, number][] =>
+      Array.from({ length: 9 }, (_, i) => {
+        const a = ((a0 + (90 * i) / 8) * Math.PI) / 180;
+        return [10 * Math.cos(a), 10 * Math.sin(a)];
+      });
+    const dxf = dxfOf(lwpl("L", arc(0)), lwpl("L", arc(90)), lwpl("L", arc(180)), lwpl("L", arc(270)));
+    const loops = readDxfLoops(dxf).get("L")!;
+    expect(loops.length).toBe(1);
+    expect(loops[0]!.closed).toBe(true);
+    expect(loops[0]!.segs.length).toBe(32);
+  });
+
+  test("a lone closed polyline without a repeated first point still closes (F1)", () => {
+    const dxf = dxfOf(lwpl("L", [[0, 0], [20, 0], [20, 20], [0, 20]]));
+    const loops = readDxfLoops(dxf).get("L")!;
+    expect(loops.length).toBe(1);
+    expect(loops[0]!.closed).toBe(true);
+    expect(loops[0]!.segs.length).toBe(4);
+  });
+});
