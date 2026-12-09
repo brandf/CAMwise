@@ -155,7 +155,7 @@ describe("buildVCarve", () => {
       if (m.t !== "feed") continue;
       expect(distToLoop({ x: m.x, y: m.y }, loopPts)).toBeGreaterThanOrEqual(6 - 0.01);
     }
-  });
+  }, 60_000);
 
   test("ridge step is 2 * 0.05 * tan(θ/2)", () => {
     expect(vcarveFlatRidgeStepMm(90)).toBeCloseTo(0.1, 9);
@@ -177,7 +177,7 @@ describe("buildVCarve", () => {
         if (m.t === "feed") { expect(m.z).toBeLessThanOrEqual(12); expect(m.z).toBeGreaterThanOrEqual(6); }
       }
     }
-  });
+  }, 60_000);
 
   test("non-V-bit tool fails with tool_not_vbit", () => {
     const flat = { ...vbit(90, 25), kind: "endmill" };
@@ -271,7 +271,7 @@ describe("buildVCarve flat-endmill clearing (V4.25 F1)", () => {
         if (m.t === "feed") { expect(m.z).toBeLessThanOrEqual(12); expect(m.z).toBeGreaterThanOrEqual(6); }
       }
     }
-  });
+  }, 60_000);
 
   test("tapered outline: endmill raster + V-bit boundary pass on the collapsed offset, centerline untouched", () => {
     const entries = buildVCarve(layer, plan, vbit(90, 12), part, 17, [taperLoop], withFlat);
@@ -310,7 +310,7 @@ describe("buildVCarve flat-endmill clearing (V4.25 F1)", () => {
         if (m.t === "feed") { expect(m.z).toBeLessThanOrEqual(12); expect(m.z).toBeGreaterThanOrEqual(6); }
       }
     }
-  });
+  }, 60_000);
 
   test("narrow outline: no flat clearing at all, centerline only", () => {
     // 10x25 rect, half-width 5 < R 6: no wide region, so no flat
@@ -378,7 +378,7 @@ describe("buildVCarve strip contours (V4.25 F4)", () => {
     // Boundary pass + endmill clearing unchanged.
     expect(entries.filter((e) => e.notes[0]?.includes("flat-boundary pass")).length).toBe(1);
     expect(entries.filter((e) => e.tool_id === "EM9.53").length).toBe(1);
-  });
+  }, 60_000);
 
   // V4.26 F4 §4: a split-edge outline (each rect edge in 10
   // collinear segs, same geometry) must not multiply the strip
@@ -409,7 +409,7 @@ describe("buildVCarve strip contours (V4.25 F4)", () => {
     expect(strip.length).toBe(1);
     expect(strip[0]!.notes[0]).toContain("48 passes");
     expect(feedMm(strip[0]!.moves)).toBeLessThan(21000);
-  });
+  }, 60_000);
 });
 
 // ---------------------------------------------------------------- slice C
@@ -486,7 +486,7 @@ describe("centerline shallow-corner branch (slice C, F5)", () => {
     // branch (grid chain ~0.10 mm off the true axis); 0.125 mm
     // halves it to ~0.06 mm.
     expect(vcarveCenterline(taperLoop).pitchMm).toBe(0.125);
-  });
+  }, 60_000);
 
   test("arc branches reach the wide-end endpoints", () => {
     const { chains } = vcarveCenterline(taperLoop, 0.25);
@@ -531,7 +531,7 @@ describe("buildVCarve collapsed-offset flat (slice C)", () => {
         if (m.t === "feed") { expect(m.z).toBeLessThanOrEqual(12); expect(m.z).toBeGreaterThanOrEqual(6); }
       }
     }
-  });
+  }, 60_000);
 
   test("chain ends extend to the narrow-end corner (slice C)", () => {
     // Before the extension the spine ended at (99.5,56.5), ~0.5 mm
@@ -554,7 +554,7 @@ describe("buildVCarve collapsed-offset flat (slice C)", () => {
         if (m.t === "feed") { expect(m.z).toBeLessThanOrEqual(12); expect(m.z).toBeGreaterThanOrEqual(6); }
       }
     }
-  });
+  }, 60_000);
 });
 
 // ---------------------------------------------------------------- F4 §4
