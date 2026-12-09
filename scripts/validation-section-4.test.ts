@@ -708,7 +708,15 @@ describe("VALIDATION.md §4 regressions", () => {
       // own invocation (throwaway home, --mode full, no --auto);
       // base re-runs 9741.2.
       // corpus-b7 (V4.25) re-pin: 9656.8 -> 9655.1 (-1.7). The B7 facing-stock fix prices facing from the B7 stockTop (facingStockTopMm) instead of the suggested stock; the kookabus facing depths shrink. Measured fresh on the rebased tree with this test's own invocation (throwaway home, --mode full, no --auto).
-      expect(planA.total_seconds).toBe(9655.1);
+      // v426p02facing re-pin: 9655.1 -> 9661.9 (+6.8). The
+      // vanished-arc facing swing (r=4 corner arcs under the
+      // EM9.53 tool, R=4.7625 <= 2r) prices its swing growth
+      // in the estimator — cutting only, change cost
+      // unchanged: P01 +0.6, P02 +2.7, P03 +3.4 facing
+      // seconds (per-layer rounding). Measured with this
+      // test's own invocation (throwaway home, --mode full,
+      // no --auto): the verifier harness received 9661.9.
+      expect(planA.total_seconds).toBe(9661.9);
       expect(j.spacing.profile_tools_from).toBe("plan A");
       expect(j.flags.some((f: string) => f.includes("TOOL PLAN"))).toBe(false);
       expect(partByLabel(j, "P01").layers.length).toBe(9);

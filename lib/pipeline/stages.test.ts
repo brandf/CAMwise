@@ -48,6 +48,9 @@
 // 4564.1 == the nocfg series. Winners, layouts, suggested
 // sheets, tool sets and layer sets still agree with the refs;
 // only prices moved. M2 re-pins the measured values.
+// v426p02facing: kookabus cutting 8455.1 -> 8461.9, total
+// 9655.1 -> 9661.9 (+6.8 vanished-arc facing swing growth,
+// cutting only; still == the T24 pin).
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { readFileSync, rmSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -408,7 +411,7 @@ describe("stages: eight_parts flags (prefix + sheet-frame coordinates)", () => {
 });
 
 describe("stages: kookabus (hole / centre / notch translation)", () => {
-  test("holes and drill centres re-round to 2 dp, notches translate, Plan A 9655.1 s", async () => {
+  test("holes and drill centres re-round to 2 dp, notches translate, Plan A 9661.9 s", async () => {
     const job = await runStages("kookabus", "test/external/kookabus-03-enclosure.step", {});
     const ref = refManifest("kookabus");
     expect(job.suggested_material).toEqual({ x: 480, y: 160, thickness: 22 });
@@ -450,9 +453,16 @@ describe("stages: kookabus (hole / centre / notch translation)", () => {
     // overcuts 0.049 mm/side with the 0.50 mm tool, and the
     // 3-endmill set + the effective 300 s change cost re-rank
     // the plan — 8455.1 s cutting + 1200 s changes (4 changes)
-    // = 9655.1 s total (== the T24 pin).
-    expectClose(a.cutting_seconds, 8455.1, 1e-6);
-    expectClose(a.cutting_seconds + a.change_seconds, 9655.1, 1e-6);
+    // = 9655.1 s total (== the T24 pin). v426p02facing
+    // re-pin: cutting 8455.1 -> 8461.9, total 9655.1 ->
+    // 9661.9 (+6.8 vanished-arc facing swing growth, cutting
+    // only: P01 +0.6, P02 +2.7, P03 +3.4 facing seconds,
+    // per-layer rounding; still == the T24 pin). Measured
+    // fresh with this test's own CONFIG + stage calls
+    // (probe, scratch dir): cutting 8461.9, changes 1200,
+    // facing P01 153.2 / P02 707.2 / P03 444.8.
+    expectClose(a.cutting_seconds, 8461.9, 1e-6);
+    expectClose(a.cutting_seconds + a.change_seconds, 9661.9, 1e-6);
     // Layer order is the measured order: the ref's order with
     // the two THROUGH_CUTs swapped — both now ride EM0.50, so
     // manifest index puts P02 before P03 (the ref's P03 rode
