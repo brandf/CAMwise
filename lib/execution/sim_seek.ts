@@ -82,7 +82,7 @@ import { prepareSim, simulateRangeIntervals } from "./sim.ts";
 import type { PreparedSim } from "./sim.ts";
 import {
   CHUNK_COLUMNS, CHUNK_COLS, MAX_INTERVALS, allocateChunk, allocatedChunkCount, allocatedPlanesBytes,
-  cloneSimGrid, cloneSimGridForSnapshot, createSimGrid, initChunkPlanes, readChunkIntervals, tierDepth, tierPlanes, tierSummary,
+  cloneSimGrid, cloneSimGridForSnapshot, createSimGrid, initChunkPlanes, isSolidChunk, readChunkIntervals, tierDepth, tierPlanes, tierSummary,
 } from "./sim_grid.ts";
 import type { ChunkPlanes, ChunkTier, SimGrid } from "./sim_grid.ts";
 import { runPrepass, SLICE_CUT_SECONDS } from "./sim_prepass.ts";
@@ -875,6 +875,27 @@ export function serializeGridSnapshot(snap: GridSnapshot, tierDigest: string): U
  * copy path: their 5-byte headers leave most planes misaligned,
  * so each plane is copied via bytes.slice (§7 ruling).
  *
+ * Old pre-prune files (snapprune §4.2, adjudicated
+ * v426snapoldload): a v1 file's planes are per-plane copies, so
+ * solid-stock chunks (isSolidChunk — the exact unallocated
+ * reading, f32 top) are dropped after the copy and their buffers
+ * actually freed (container slice-2 shape: retained 51,380,224 ->
+ * 18,612,224 B); the scan tax is confined to definitionally-old
+ * files, which already pay the copy. Tier entries are kept (null
+ * chunk + snapshot-time tier, the capture-prune shape). v2 files
+ * are NOT pruned on load, by decision: the planes are views into
+ * one buffer, so dropping views frees nothing while any view
+ * lives, and buffer compaction would scan (and, when solid chunks
+ * exist, copy) on every load forever — including already-pruned
+ * files, which are indistinguishable in the header — break the
+ * pinned zero-copy aliasing, and peak at old + compacted buffers,
+ * all for a retained win confined to the pre-prune v2 window
+ * (those files rewrite pruned on the next plan/write cycle, and
+ * prod retention is bounded by the lazy cache / load-nearest).
+ * Revisit only if a long-lived pre-prune staging log's retained
+ * set is measured hot. Values are identical either way: solid
+ * reads f32(topMm) allocated or not.
+ *
  * The input is normalized once up front, and the normalization is
  * format-aware — a blind copy would cost ~500 ms on the Kookabus
  * load-all (probe_parse4: parse-from-Buffer 504 ms, views not
@@ -983,7 +1004,18 @@ export function parseGridSnapshot(input: Uint8Array): { snapshot: GridSnapshot; 
         off += CHUNK_COLUMNS * 4;
       }
     }
-    grid.chunks[idx] = { tier: tier as ChunkTier, depth: tier === 0 ? 1 : tierDepth(tier as ChunkTier), planes };
+    const chunk: ChunkPlanes = {
+      tier: tier as ChunkTier, depth: tier === 0 ? 1 : tierDepth(tier as ChunkTier), planes,
+    };
+    // v1 prune-on-load (see the doc comment): the copied planes
+    // are per-plane buffers, so a solid chunk dropped here frees
+    // them; its tier entry below is kept. v2 views are never
+    // dropped — they pin the file buffer either way.
+    if (format === 1 && isSolidChunk(chunk, topMm)) {
+      grid.chunks[idx] = null;
+    } else {
+      grid.chunks[idx] = chunk;
+    }
     grid.tiers[idx] = tier;
   }
   if (off !== bytes.length) {
