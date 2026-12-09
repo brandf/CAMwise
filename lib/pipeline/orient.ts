@@ -17,8 +17,10 @@
 // translate +centre) with a Rodrigues matrix built from
 // Math.cos / Math.sin of the same radian doubles Python uses
 // — NOT the kernel's single rotate() call (different FP
-// composition; the V4.4 profile tie-break is 1-ULP
-// sensitive). The bbox is the per-face union (geometry/
+// composition; the V4.4 profile tie-break was 1-ULP
+// sensitive — pre-fuse, that pick is the fuse-failure
+// fallback now, and other sampled quantities keep the
+// sensitivity). The bbox is the per-face union (geometry/
 // bbox.ts), the same box Python's bounding_box() returns.
 //
 // Handle ownership: rotateSolid / the search create fresh

@@ -20,7 +20,9 @@ Python's on every parity-suite job.
   placement both go through `located`, never the kernel's
   copy-`transform` (which reverses the outer wire — see § "Found
   differences" 1) and never the single `rotate()` call (different
-  FP composition; 1-ULP tie-break sensitivity).
+  FP composition; the pre-fuse profile pick's 1-ULP tie-break
+  sensitivity — that pick is the fuse-failure fallback now,
+  other sampled quantities keep it).
 - `lib/geometry/bbox.ts` (new) — `unionBoundingBoxes`,
   `solidBoundingBox` (union of per-face precise boxes — bit-identical
   to Python's `solid.bounding_box()` via `BRepBndLib.AddOptimal`;

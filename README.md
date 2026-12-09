@@ -875,9 +875,12 @@ No rollback needed any more. Give the classifier a STEP of the
 FINISHED part — fillets, chamfers, bevels included — and it
 recovers the prismatic blank the CNC cuts, then proposes how to
 put each removed feature back:
-- Profile: the largest outer wire among ALL planar Z faces, not
-  just the top face. A filleted top edge shrinks the top face; the
-  bottom face still carries the true Ø100. If top and bottom
+- Profile: the fused silhouette — the outer wires of ALL planar Z
+  faces fused as a union at Z=0, not just the top face (the
+  largest single face's outer wire survives only as the
+  fuse-failure fallback). A filleted top edge shrinks the top
+  face; the bottom face still carries the true Ø100, and the
+  union keeps it. If top and bottom
   outlines differ by >1%, the report says so. If vertical walls
   stick out beyond the profile (both edges filleted), it flags
   that the profile may be undersized instead of guessing.

@@ -313,8 +313,10 @@ export async function classifyPart(
 /** Classify an already-imported solid (classifyPart's twin,
  * without the STEP round-trip). The callers that just moved
  * the solid and wrote its STEP pass the in-memory solid:
- * re-importing the written STEP would flip the profile-face
- * pick at the 1-ULP level (see classifySolids). `stepPath`
+ * re-importing the written STEP would flip 1-ULP sampled-area
+ * picks (pre-fuse, the profile-face pick; that pick is the
+ * fuse-failure fallback now, other sampled quantities keep
+ * the sensitivity — see classifySolids). `stepPath`
  * is the on-disk STEP the solid was written to — it names
  * the part and supplies source_step / its sha256. */
 export async function classifySolidPart(
