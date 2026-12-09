@@ -50,6 +50,7 @@
 import { describe, test, expect } from "bun:test";
 import {
   arcStepDeg, createGrid, simulateRange, simulateRangeIntervals,
+  cutHeightForColumn, splitF32, splitF32Sum,
   DS_EPS_Q, DS_EPS_T,
 } from "./sim.ts";
 import type { StockSpec } from "./sim.ts";
@@ -367,5 +368,50 @@ describe("range vs brute force (fast-loop row range guard)", () => {
       ],
       6.35,
     );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Shared per-column oracle (v426seekresid, seek §4 residual 1): the
+// brute-force oracle above must not transcribe production math — a
+// transcription drifts silently, and a cutHeightForColumn-only
+// mutation was invisible to every case above (flat/top/tier-0 runs
+// the fast loop's inline copy; the heightfield has its own
+// branches). The oracle shares splitF32Sum (the DS-split hi+lo the
+// production sweeps run on) and cutHeightForColumn itself; these
+// pins fix their exact values so the sharing cannot hollow out.
+// ---------------------------------------------------------------------------
+
+describe("shared per-column oracle primitives (v426seekresid)", () => {
+  test("splitF32Sum is exactly splitF32's hi + lo", () => {
+    for (const v of [0.05, 0.025, 3.175, -4.5e-10, 123.456789, 290, 0]) {
+      const [hi, lo] = splitF32(v);
+      expect(splitF32Sum(v)).toBe(hi + lo);
+    }
+    // The lo term is load-bearing at pitch scale: hi alone is a
+    // different value (f32(0.05) is 7.45e-10 above 0.05).
+    expect(splitF32Sum(0.05)).not.toBe(Math.fround(0.05));
+    expect(Math.abs(splitF32Sum(0.05) - 0.05)).toBeLessThan(1e-15);
+  });
+
+  test("cutHeightForColumn flat branches: level, ramp, vertical, outside", () => {
+    const profile = makeFlatEndmill(6.35);
+    const rSq = splitF32Sum(profile.radiusMm) ** 2;
+    const iv: [number, number] = [0, 0];
+    // Level segment (0,0,5)->(10,0,5): centre column cuts at 5,
+    // a column past R = 3.175 does not cut.
+    expect(cutHeightForColumn(profile, 0, 0, 5, 5, 10, 0, 0, 100, rSq, 5, 0, iv)).toBe(5);
+    expect(cutHeightForColumn(profile, 0, 0, 5, 5, 10, 0, 0, 100, rSq, 5, 3.2, iv)).toBeNull();
+    // Ramping segment (0,0,5)->(10,0,0): the centre column's tool
+    // interval ends at tb = (50 + 10*R)/100 = 0.8175, so the flat
+    // envelope minimum is 5 - 5*0.8175 = 0.9125.
+    const ramp = cutHeightForColumn(profile, 0, 0, 5, 0, 10, 0, -5, 100, rSq, 5, 0, iv);
+    expect(ramp).not.toBeNull();
+    expect(ramp!).toBeCloseTo(0.9125, 12);
+    expect(iv[0]).toBeCloseTo(0.1825, 12);
+    expect(iv[1]).toBeCloseTo(0.8175, 12);
+    // Vertical segment: disc membership, cut to the lowest tip Z.
+    expect(cutHeightForColumn(profile, 5, 5, 8, 3, 0, 0, -5, 0, rSq, 5, 5, iv)).toBe(3);
+    expect(cutHeightForColumn(profile, 5, 5, 8, 3, 0, 0, -5, 0, rSq, 5, 9, iv)).toBeNull();
   });
 });

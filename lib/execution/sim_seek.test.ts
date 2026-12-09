@@ -533,6 +533,45 @@ describe("delta log + seek (v2)", () => {
     expect(gridsEqual(fromV1.grid, snap.grid)).toBe(true);
   });
 
+  test("v2 snapshot parse is zero-copy: planes alias the input buffer (v426seekresid)", () => {
+    // Seek §4 residual 2 pin: v424snapparse made the v2 parse
+    // zero-copy, but nothing asserted it — a copy reintroduction
+    // would pass every value test and only the Kookabus load-all
+    // timing bar would notice. Pin the aliasing directly: every
+    // plane of an aligned v2 parse is a view into the input
+    // buffer at a 4-aligned offset; a misaligned v2 input pays
+    // the normalization copy (no aliasing, values exact).
+    const prep = prepareSim(longJob());
+    const { data } = buildSeekData(prep, { checkpointCutSeconds: 30, snapshotSliceInterval: 2 });
+    const snap = data.snapshots[0];
+    const bytes = serializeGridSnapshot(snap, data.tierDigest);
+    const { snapshot: parsed } = parseGridSnapshot(bytes);
+    let planes = 0;
+    for (const chunk of parsed.grid.chunks) {
+      if (!chunk) continue;
+      for (const plane of chunk.planes) {
+        planes++;
+        expect(plane.buffer).toBe(bytes.buffer);
+        expect(plane.byteOffset % 4).toBe(0);
+        expect(plane.length).toBe(CHUNK_COLUMNS);
+      }
+    }
+    expect(planes).toBeGreaterThan(0);
+    expect(gridsEqual(parsed.grid, snap.grid)).toBe(true);
+    // Misaligned input (byteOffset 1): normalization copy, so no
+    // plane aliases the padded buffer — and the grid is exact.
+    const padded = new Uint8Array(bytes.length + 1);
+    padded.set(bytes, 1);
+    const { snapshot: fromMisaligned } = parseGridSnapshot(padded.subarray(1));
+    for (const chunk of fromMisaligned.grid.chunks) {
+      if (!chunk) continue;
+      for (const plane of chunk.planes) {
+        expect(plane.buffer).not.toBe(padded.buffer);
+      }
+    }
+    expect(gridsEqual(fromMisaligned.grid, snap.grid)).toBe(true);
+  });
+
   test("loadNearestSnapshot loads only the snapshot at-or-before the target", async () => {
     const prep = prepareSim(longJob());
     const { data } = buildSeekData(prep, { checkpointCutSeconds: 30, snapshotSliceInterval: 2 });
