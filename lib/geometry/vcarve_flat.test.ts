@@ -2,9 +2,10 @@
 // the helper's numbers must match the toolpaths the generator
 // actually emits for the same loop. The fixture's taper loop is
 // the proof: the generator's fallback contour entry is 77 passes,
-// feed 4409.880 mm (F4 §4; the raster it replaced was 171 lines /
-// 4478.425 mm); the narrow rect has no flat region at all
-// (10 mm wide < dia 12).
+// feed 4419.327 mm incl. pass links, 1 plunge (V4.26 pass-linking;
+// F4 §4 contour feed 4409.880 / 77 plunges; the raster before that
+// was 171 lines / 4478.425 mm); the narrow rect has no flat region
+// at all (10 mm wide < dia 12).
 //
 // Run: bun test lib/geometry/vcarve_flat.test.ts (pure, no kernel).
 import { describe, test, expect } from "bun:test";
@@ -27,13 +28,14 @@ describe("vcarveFlatStats (V4.16 F7)", () => {
   test("taper loop: the contours the generator runs, to 3 decimals", () => {
     const [taper] = vcarveLoops();
     const s = vcarveFlatStats(taper!, 6, 0.1);
-    // Generator-measured (battery_v426f4fallback §0): 77 passes,
-    // feed length 4409.880 mm, inter-pass across 9.448 mm, plus the
-    // boundary lobe the whole-loop offset used to collapse away.
+    // Generator-measured (battery_v426passlink §0): 77 passes linked
+    // at depth into one entry — feed 4419.327 mm (4409.880 contour
+    // + 9.448 link), 1 plunge, no across rapids — plus the boundary
+    // lobe the whole-loop offset used to collapse away.
     expect(s.lines).toBe(77);
-    expect(s.plunges).toBe(77);
-    expect(s.feedMm).toBeCloseTo(4409.880, 2);
-    expect(s.acrossMm).toBeCloseTo(9.448, 2);
+    expect(s.plunges).toBe(1);
+    expect(s.feedMm).toBeCloseTo(4419.327, 2);
+    expect(s.acrossMm).toBeCloseTo(0, 2);
     expect(s.boundaryFeedMm).toBeCloseTo(114.597, 2);
     expect(s.boundaryPlunges).toBe(1);
   }, 60_000);
@@ -51,9 +53,9 @@ describe("vcarveFlatStats (V4.16 F7)", () => {
       const s = vcarveFlatStats(loop, 6, 0.1);
       feed += s.feedMm; plunges += s.plunges; across += s.acrossMm;
     }
-    expect(feed).toBeCloseTo(4409.880, 2);
-    expect(plunges).toBe(77);
-    expect(across).toBeCloseTo(9.448, 2);
+    expect(feed).toBeCloseTo(4419.327, 2);
+    expect(plunges).toBe(1);
+    expect(across).toBeCloseTo(0, 2);
   }, 60_000);
 });
 
@@ -165,13 +167,14 @@ describe("vcarveFlatStats flat-boundary pass (V4.16 F10)", () => {
 
   test("rect 80x40 contour guard: the fallback family, measured", () => {
     const s = vcarveFlatStats(rectLoop(80, 40), 6, 0.1);
-    // Family-measured (battery_v426f4fallback §0): 139 passes, feed
-    // 18904.000 mm, 139 plunges, across 19.516 mm (the raster was
-    // 281 lines / 19113.488 mm / 281 plunges / across 28.000).
+    // Family-measured (battery_v426passlink §0): 139 passes linked
+    // at depth — feed 18923.516 mm, 1 plunge, across 0 (unlinked:
+    // 18904.000 / 139 plunges / across 19.516; the raster before
+    // F4 was 281 lines / 19113.488 mm / 281 plunges).
     expect(s.lines).toBe(139);
-    expect(s.plunges).toBe(139);
-    expect(s.feedMm).toBeCloseTo(18904.0, 2);
-    expect(s.acrossMm).toBeCloseTo(19.516, 2);
+    expect(s.plunges).toBe(1);
+    expect(s.feedMm).toBeCloseTo(18923.516, 2);
+    expect(s.acrossMm).toBeCloseTo(0, 2);
   }, 60_000);
 
   test("fixture taper: boundary lobe owed (F4 §4)", () => {
@@ -188,19 +191,21 @@ describe("vcarveFlatStats flat-boundary pass (V4.16 F10)", () => {
 // V4.25 F4: the strip stats mirror the contour-parallel strip passes
 // buildVCarve now emits (battery_v424f4raster §0): maxInset mode is
 // the band {toolR <= clearance <= maxInsetMm}, cleared by contours at
-// toolR+step .. maxInsetMm, so feed is the summed contour perimeters,
-// plunges one per pass, lines = passes. Contour-measured (probe
-// contour2.ts): 40x60 rect 48 passes / 6355.500 mm / across 6.594;
-// fixture taper 48 passes / 3780.901 mm / across 5.468; narrow rect 0.
+// toolR+step .. maxInsetMm, lines = passes. V4.26 pass-linking: the
+// passes link at depth, so feed is contour perimeters + link lengths,
+// plunges = entries from clearance, across = unlinked rapids only.
+// Measured (battery_v426passlink §0): 40x60 rect 48 passes /
+// 6362.094 mm / 1 plunge / across 0; fixture taper 48 passes /
+// 3786.368 mm / 1 plunge / across 0; narrow rect 0.
 // M1 RED: maxInset mode still returns the raster scan (481 lines on
 // the rect, 171 on the taper).
 describe("vcarveFlatStats strip contours (V4.25 F4)", () => {
   test("40x60 rect strip: 48 contour passes priced, not 481 raster lines", () => {
     const s = vcarveFlatStats(rectLoop(40, 60), 6, 0.1, { rasterInsetMm: 6, maxInsetMm: 10.7625, boundaryLobes: true });
     expect(s.lines).toBe(48);
-    expect(s.plunges).toBe(48);
-    expect(s.feedMm).toBeCloseTo(6355.5, 2);
-    expect(s.acrossMm).toBeCloseTo(6.594, 2);
+    expect(s.plunges).toBe(1);
+    expect(s.feedMm).toBeCloseTo(6362.094, 2);
+    expect(s.acrossMm).toBeCloseTo(0, 2);
     expect(s.boundaryPlunges).toBe(1);
   });
 
@@ -208,9 +213,9 @@ describe("vcarveFlatStats strip contours (V4.25 F4)", () => {
     const [taper] = vcarveLoops();
     const s = vcarveFlatStats(taper!, 6, 0.1, { rasterInsetMm: 6, maxInsetMm: 10.7625, boundaryLobes: true });
     expect(s.lines).toBe(48);
-    expect(s.plunges).toBe(48);
-    expect(s.feedMm).toBeCloseTo(3780.901, 2);
-    expect(s.acrossMm).toBeCloseTo(5.468, 2);
+    expect(s.plunges).toBe(1);
+    expect(s.feedMm).toBeCloseTo(3786.368, 2);
+    expect(s.acrossMm).toBeCloseTo(0, 2);
   });
 
   test("fixture narrow rect strip: no flat, all zeros (control)", () => {
@@ -261,24 +266,32 @@ describe("strip contour moves (V4.26 F4 §4)", () => {
     return coll;
   };
 
-  test("fixture taper: 2122 moves decomposed, time still wins vs raster", () => {
+  test("fixture taper: linked moves decomposed, time still wins", () => {
     const [taper] = vcarveLoops();
     const contours = vcarveStripContours(taper!, 6, 10.7625, 0.1);
     const segs = contours.reduce((a, c) => a + c.length, 0);
     expect(contours.length).toBe(48);
     expect(segs).toBe(1978);
-    // moves = contour feeds + per pass (rapid in + plunge + retract)
-    expect(segs + 3 * contours.length).toBe(2122);
+    // Linked moves (V4.26 pass-linking): contour feeds + 47 link
+    // feeds + 1 plunge + rapid in/out = 2028 (unlinked was 2122:
+    // segs + 3 per pass). The whole-flat raster this replaced was
+    // 684 moves / 376.132 s; default stats are now the fallback
+    // family (F4 §4), linked 148.631 s.
+    expect(segs + 47 + 1 + 2).toBe(2028);
     expect(collinearPairs(contours)).toBe(0);
     const strip = vcarveFlatStats(taper!, 6, 0.1, { rasterInsetMm: 6, maxInsetMm: 10.7625, boundaryLobes: true });
-    // Raster mode explicitly: default mode became the fallback
-    // contour family in F4 §4 (77 passes / 248.825 s on this
-    // taper), which left this pin comparing strip against the
-    // family instead of the whole-flat raster it names.
+    // Raster mode explicitly (supplemente2e repair): default mode
+    // became the fallback contour family in F4 §4; linked strip
+    // 127.532 s vs linked fallback 148.631 s vs whole-flat raster
+    // 376.132 s / 684 moves.
     const raster = vcarveFlatStats(taper!, 6, 0.1, { rasterInsetMm: 6 });
-    expect(price(strip)).toBeCloseTo(189.499, 2);
+    const fallback = vcarveFlatStats(taper!, 6, 0.1);
+    expect(price(strip)).toBeCloseTo(127.532, 2);
     expect(price(raster)).toBeCloseTo(376.132, 2);
     expect(raster.lines * 4).toBe(684);
+    expect(price(fallback)).toBeCloseTo(148.631, 2);
+    expect(fallback.lines).toBe(77);
+    expect(price(strip)).toBeLessThan(price(fallback));
     expect(price(strip)).toBeLessThan(price(raster) / 1.9);
   }, 60_000);
 
@@ -296,11 +309,12 @@ describe("strip contour moves (V4.26 F4 §4)", () => {
     expect(contours.length).toBe(48);
     // 4 segs per pass, exactly the 4-seg rect's contours (336 moves).
     expect(contours.reduce((a, c) => a + c.length, 0)).toBe(192);
-    // Estimator price untouched by coalescing: same feed/plunges/across.
+    // Estimator price untouched by coalescing: same linked
+    // feed/plunges/across as the unsplit rect.
     const s = vcarveFlatStats(split, 6, 0.1, { rasterInsetMm: 6, maxInsetMm: 10.7625, boundaryLobes: true });
-    expect(s.feedMm).toBeCloseTo(6355.5, 2);
-    expect(s.plunges).toBe(48);
-    expect(s.acrossMm).toBeCloseTo(6.594, 2);
+    expect(s.feedMm).toBeCloseTo(6362.094, 2);
+    expect(s.plunges).toBe(1);
+    expect(s.acrossMm).toBeCloseTo(0, 2);
   }, 60_000);
 
   test("120-gon circle: many-seg pin, no collinear segs to coalesce", () => {
@@ -317,34 +331,37 @@ describe("strip contour moves (V4.26 F4 §4)", () => {
     expect(contours.reduce((a, c) => a + c.length, 0)).toBe(5760);
     expect(collinearPairs(contours)).toBe(0);
     const s = vcarveFlatStats(circle, 6, 0.1, { rasterInsetMm: 6, maxInsetMm: 10.7625, boundaryLobes: true });
-    expect(s.feedMm).toBeCloseTo(9513.531, 2);
-    expect(price(s)).toBeCloseTo(380.571, 2);
+    // Linked (V4.26): feed incl. 4.664 mm of links, 1 plunge.
+    expect(s.feedMm).toBeCloseTo(9518.195, 2);
+    expect(s.plunges).toBe(1);
+    expect(price(s)).toBeCloseTo(318.593, 2);
   }, 60_000);
 });
 // F4 §4: the no-flat-tool fallback stats price the contour family
 // buildVCarve emits (boundary lobes + contours at R+step, R+2step, ...
-// until the lobes vanish), not the whole-flat raster. Measured
-// first-hand in battery_v426f4fallback §0 (probe5, base tree):
-// 40x60 rect 139 passes / 13344.000 mm / across 19.516, boundary
-// 152.000/1; fixture taper 77 / 4409.880 / 9.448, boundary lobe
-// 114.597/1 (the raster stats were 171 / 4478.425 / 56.567, boundary
-// 0 — the whole-loop offset collapses); dumbbell 276 / 15450.918 /
-// 100.981, boundary 225.514/2 (direct insets vanish at the exact neck
-// pinch d = 8 and must be skipped, not stop the family; greedy
-// pass ordering keeps across at 100.981, not the interleaved
-// 22015.341); staircase 174 / 20713.933 / 24.466, boundary 226.849/1
-// (split-path lobes arc around the concave vertices — mitered lobes
-// leave a 1.68 mm ridge pocket); circle r30 239 / 18020.175 / 23.800,
-// boundary 150.796/1 (direct insets past 21 mm are rejected by the
-// sampled-chord validity check and rescued by the exact-validated
-// single offset). M1 RED: default mode still returns the raster scan.
+// until the lobes vanish), not the whole-flat raster. V4.26
+// pass-linking: passes link at depth where the guard allows, so
+// feed incl. links / plunges = entries / across = rejected jumps.
+// Measured first-hand in battery_v426passlink §0: 40x60 rect 139
+// passes / 13363.516 mm / 1 plunge / across 0, boundary 152.000/1;
+// fixture taper 77 / 4419.327 / 1 / 0, boundary lobe 114.597/1;
+// dumbbell 276 / 15485.584 / 2 / 66.315, boundary 225.514/2 (the
+// lobe-to-lobe jump across the 8 mm neck is guard-rejected —
+// clearance 4 < R — so the family enters twice; direct insets
+// vanish at the exact neck pinch d = 8 and must be skipped, not
+// stop the family); staircase 174 / 20738.398 / 1 / 0, boundary
+// 226.849/1 (split-path lobes arc around the concave vertices —
+// mitered lobes leave a 1.68 mm ridge pocket); circle r30 239 /
+// 18043.975 / 1 / 0, boundary 150.796/1 (direct insets past 21 mm
+// are rejected by the sampled-chord validity check and rescued by
+// the exact-validated single offset).
 describe("vcarveFlatStats fallback contours (F4 §4)", () => {
   test("40x60 rect: 139 contour passes priced, not 481 raster lines", () => {
     const s = vcarveFlatStats(rectLoop(40, 60), 6, 0.1);
     expect(s.lines).toBe(139);
-    expect(s.plunges).toBe(139);
-    expect(s.feedMm).toBeCloseTo(13344.0, 2);
-    expect(s.acrossMm).toBeCloseTo(19.516, 2);
+    expect(s.plunges).toBe(1);
+    expect(s.feedMm).toBeCloseTo(13363.516, 2);
+    expect(s.acrossMm).toBeCloseTo(0, 2);
     expect(s.boundaryFeedMm).toBeCloseTo(152.0, 2);
     expect(s.boundaryPlunges).toBe(1);
     expect(s.boundarySections).toEqual([{ firstPt: { x: 6, y: 6 }, lastPt: { x: 6, y: 6 } }]);
@@ -356,9 +373,9 @@ describe("vcarveFlatStats fallback contours (F4 §4)", () => {
     const [taper] = vcarveLoops();
     const s = vcarveFlatStats(taper!, 6, 0.1);
     expect(s.lines).toBe(77);
-    expect(s.plunges).toBe(77);
-    expect(s.feedMm).toBeCloseTo(4409.880, 2);
-    expect(s.acrossMm).toBeCloseTo(9.448, 2);
+    expect(s.plunges).toBe(1);
+    expect(s.feedMm).toBeCloseTo(4419.327, 2);
+    expect(s.acrossMm).toBeCloseTo(0, 2);
     expect(s.boundaryFeedMm).toBeCloseTo(114.597, 2);
     expect(s.boundaryPlunges).toBe(1);
     expect(s.boundarySections.length).toBe(1);
@@ -376,9 +393,12 @@ describe("vcarveFlatStats fallback contours (F4 §4)", () => {
     };
     const s = vcarveFlatStats(loop, 6, 0.1);
     expect(s.lines).toBe(276);
-    expect(s.plunges).toBe(276);
-    expect(s.feedMm).toBeCloseTo(15450.918, 2);
-    expect(s.acrossMm).toBeCloseTo(100.981, 2);
+    // Hostile guard case: 274 of 275 links accepted; the neck jump
+    // (clearance 4 < R=6) is rejected, so 2 entries and the jump
+    // stays an across rapid. Linking it would gouge the slope.
+    expect(s.plunges).toBe(2);
+    expect(s.feedMm).toBeCloseTo(15485.584, 2);
+    expect(s.acrossMm).toBeCloseTo(66.315, 2);
     expect(s.boundaryFeedMm).toBeCloseTo(225.514, 2);
     expect(s.boundaryPlunges).toBe(2);
     expect(s.boundarySections.length).toBe(2);
@@ -387,9 +407,9 @@ describe("vcarveFlatStats fallback contours (F4 §4)", () => {
   test("staircase: concave vertices arc, no ridge pocket priced away", () => {
     const s = vcarveFlatStats(staircaseLoop(0.07), 6, 0.1);
     expect(s.lines).toBe(174);
-    expect(s.plunges).toBe(174);
-    expect(s.feedMm).toBeCloseTo(20713.933, 2);
-    expect(s.acrossMm).toBeCloseTo(24.466, 2);
+    expect(s.plunges).toBe(1);
+    expect(s.feedMm).toBeCloseTo(20738.398, 2);
+    expect(s.acrossMm).toBeCloseTo(0, 2);
     expect(s.boundaryFeedMm).toBeCloseTo(226.849, 2);
     expect(s.boundaryPlunges).toBe(1);
   }, 60_000);
@@ -401,9 +421,9 @@ describe("vcarveFlatStats fallback contours (F4 §4)", () => {
     };
     const s = vcarveFlatStats(loop, 6, 0.1);
     expect(s.lines).toBe(239);
-    expect(s.plunges).toBe(239);
-    expect(s.feedMm).toBeCloseTo(18020.175, 2);
-    expect(s.acrossMm).toBeCloseTo(23.8, 2);
+    expect(s.plunges).toBe(1);
+    expect(s.feedMm).toBeCloseTo(18043.975, 2);
+    expect(s.acrossMm).toBeCloseTo(0, 2);
     expect(s.boundaryFeedMm).toBeCloseTo(150.796, 2);
     expect(s.boundaryPlunges).toBe(1);
   }, 60_000);
@@ -516,5 +536,61 @@ describe("vcarveFlatStats fallback supplement (F4 §4, non-empty)", () => {
     expect(fam.supplement.lines[0]!.y).toBeCloseTo(14.03, 6);
     expect(fam.supplement.feedMm).toBeCloseTo(19.749, 2);
     expect(fam.supplement.plunges).toBe(1);
+  }, 60_000);
+});
+// V4.26 pass-linking (f4stripmoves §4): nested contour passes link
+// at the flat depth instead of plunge+retract per pass, where the
+// straight link stays at clearance >= R (connectSafe sample check).
+// Measured first-hand in battery_v426passlink §0 (90° bit dia 12,
+// band 6..10.7625, step 0.1, est rates feed 30 / plunge 10 /
+// rapid 50, drop 11): fixture taper strip 189.499 -> 127.532 s
+// (save 61.967, 32.7%; all 47 links safe, max 0.124 mm, min
+// clearance 6.1000); rect strip 275.342 -> 213.390. Multi-lobe
+// strip passes must also ORDER lobe-grouped (greedy nearest-start,
+// the fallback family's construction): inset-major dumbbell strip
+// interleaved lobes at across 7469.217 mm with zero safe links;
+// grouped it is 94 passes / 2 plunges / across 75.519 / 294.999 s.
+// M1 RED: stats still price one plunge per pass and the dumbbell
+// strip across is the interleaved 7469.217.
+describe("contour pass-linking (V4.26 f4stripmoves §4)", () => {
+  const price = (s: { feedMm: number; plunges: number; acrossMm: number }) =>
+    s.feedMm / 30 + (s.plunges * 11) / 10 + (s.plunges * 11) / 50 + s.acrossMm / 50;
+  const dumbbellLoop = (): Loop => {
+    const pts: Pt[] = [
+      { x: 0, y: 0 }, { x: 40, y: 0 }, { x: 40, y: 16 }, { x: 80, y: 16 },
+      { x: 80, y: 0 }, { x: 120, y: 0 }, { x: 120, y: 40 }, { x: 80, y: 40 },
+      { x: 80, y: 24 }, { x: 40, y: 24 }, { x: 40, y: 40 }, { x: 0, y: 40 },
+    ];
+    return {
+      layer: "", closed: true,
+      segs: pts.map((p, i) => ({ kind: "line" as const, p1: p, p2: pts[(i + 1) % pts.length]! })),
+    };
+  };
+
+  test("dumbbell strip: lobe-grouped order, linked, one rejected jump", () => {
+    const s = vcarveFlatStats(dumbbellLoop(), 6, 0.1, { rasterInsetMm: 6, maxInsetMm: 10.7625, boundaryLobes: true });
+    expect(s.lines).toBe(94);
+    expect(s.plunges).toBe(2);
+    expect(s.feedMm).toBeCloseTo(8725.459, 2);
+    expect(s.acrossMm).toBeCloseTo(75.519, 2);
+    expect(price(s)).toBeCloseTo(294.999, 2);
+    expect(s.boundaryPlunges).toBe(2);
+  }, 60_000);
+
+  test("strip pass starts are lobe-grouped (no interleaving)", () => {
+    const contours = vcarveStripContours(dumbbellLoop(), 6, 10.7625, 0.1);
+    expect(contours.length).toBe(94);
+    // Consecutive starts: 92 short nested steps + 1 lobe jump.
+    const starts = contours.map((c) => {
+      const seg = c[0]!;
+      return seg.kind === "line" ? seg.p1 : { x: seg.c.x + seg.r * Math.cos(seg.a0), y: seg.c.y + seg.r * Math.sin(seg.a0) };
+    });
+    let short = 0, jumps = 0;
+    for (let i = 1; i < starts.length; i++) {
+      const d = Math.hypot(starts[i]!.x - starts[i - 1]!.x, starts[i]!.y - starts[i - 1]!.y);
+      if (d < 1) short++; else jumps++;
+    }
+    expect(short).toBe(92);
+    expect(jumps).toBe(1);
   }, 60_000);
 });

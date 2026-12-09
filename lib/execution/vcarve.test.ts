@@ -365,10 +365,17 @@ describe("buildVCarve strip contours (V4.25 F4)", () => {
     expect(strip.length).toBe(1);
     expect(strip[0]!.tool_id).toBe("T1");
     expect(strip[0]!.notes[0]).toContain("48 passes");
-    // Contour-measured (probe contour2.ts): feed 6355.500 mm of contour
-    // plus 48 plunges of 11 mm; the raster it replaces fed 18768.6 mm.
-    expect(feedMm(strip[0]!.moves)).toBeLessThan(7000);
-    expect(strip[0]!.moves.filter((m) => m.t === "rapid").length).toBeLessThanOrEqual(96);
+    // Contour-measured (battery_v426passlink §0): feed 6355.500 mm of
+    // contour + 6.594 mm of pass links + 1 plunge of 11 mm; the
+    // raster it replaces fed 18768.6 mm. Linked at depth: rapid in
+    // and out only, one plunge-down for 48 passes.
+    expect(feedMm(strip[0]!.moves)).toBeCloseTo(6373.094, 1);
+    expect(strip[0]!.moves.filter((m) => m.t === "rapid").length).toBe(2);
+    const plungeDowns = strip[0]!.moves.filter((m, i, ms) =>
+      m.t === "feed" && i > 0 && ms[i - 1]!.z > m.z).length;
+    expect(plungeDowns).toBe(1);
+    // 192 contour feeds + 47 link feeds + 1 plunge + 2 rapids.
+    expect(strip[0]!.moves.length).toBe(242);
     const loopPts = loopPoints(rectLoop(0, 0, 40, 60));
     for (const m of strip[0]!.moves) {
       if (m.t !== "feed" || m.z !== 6) continue;
@@ -384,8 +391,8 @@ describe("buildVCarve strip contours (V4.25 F4)", () => {
   // V4.26 F4 §4: a split-edge outline (each rect edge in 10
   // collinear segs, same geometry) must not multiply the strip
   // entry's moves — coalesced contours fly the unsplit outline's
-  // 336 moves (48 passes x (rapid+plunge+4 feeds+retract)), not
-  // the base tree's 1564. Feed is identical either way.
+  // moves (242 linked: 192 contour feeds + 47 links + plunge +
+  // 2 rapids; 336 unlinked), not the base tree's 1564.
   test("split-edge 40x60 rect: strip moves coalesce to the unsplit rect's", () => {
     const pts: { x: number; y: number }[] = [];
     for (let i = 0; i < 10; i++) pts.push({ x: i * 4, y: 0 });
@@ -400,8 +407,34 @@ describe("buildVCarve strip contours (V4.25 F4)", () => {
     const strip = entries.filter((e) => e.notes[0]?.includes("flat strip contours"));
     expect(strip.length).toBe(1);
     expect(strip[0]!.notes[0]).toContain("48 passes");
-    expect(strip[0]!.moves.length).toBe(336);
+    expect(strip[0]!.moves.length).toBe(242);
     expect(feedMm(strip[0]!.moves)).toBeLessThan(7000);
+  }, 60_000);
+
+  // V4.26 pass-linking hostile case: the dumbbell fallback family's
+  // lobe-to-lobe jump crosses the 8 mm neck at clearance 4 < R=6 —
+  // the link guard must reject it (feeding at depth there gouges
+  // the slope), so the entry enters twice: 2 plunge-downs, 4 rapids
+  // (in/out per entry), while the other 274 links fly at depth.
+  test("dumbbell fallback: neck jump not linked, two entries", () => {
+    const pts = [
+      { x: 0, y: 0 }, { x: 40, y: 0 }, { x: 40, y: 16 }, { x: 80, y: 16 },
+      { x: 80, y: 0 }, { x: 120, y: 0 }, { x: 120, y: 40 }, { x: 80, y: 40 },
+      { x: 80, y: 24 }, { x: 40, y: 24 }, { x: 40, y: 40 }, { x: 0, y: 40 },
+    ];
+    const loop: Loop = {
+      layer: "L", closed: true,
+      segs: pts.map((p, i) => ({ kind: "line" as const, p1: p, p2: pts[(i + 1) % pts.length]! })),
+    };
+    const entries = buildVCarve(layer, plan, vbit(90, 12), part, 17, [loop]);
+    const contours = entries.filter((e) => e.notes[0]?.includes("flat contours"));
+    expect(contours.length).toBe(1);
+    expect(contours[0]!.notes[0]).toContain("276 passes");
+    const moves = contours[0]!.moves;
+    expect(moves.filter((m) => m.t === "rapid").length).toBe(4);
+    const plungeDowns = moves.filter((m, i, ms) =>
+      m.t === "feed" && i > 0 && ms[i - 1]!.z > m.z).length;
+    expect(plungeDowns).toBe(2);
   }, 60_000);
 
   test("120x120 rect: pass count is band/step, not flat height/step", () => {
