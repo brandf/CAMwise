@@ -350,6 +350,20 @@ describe("searchOrientations grain alignment (V4.21b)", () => {
   // are the base list + the hand-computed term (0.15 x long
   // length: +Z/-Z/+Y/-Y long 50 mm, +X/-X long 40 mm), re-pinned
   // from the M2 run if the measurement differs.
+  //
+  // DRIFT ADJUDICATION (v424orientdrift M1, 2026-12-08): these
+  // pins are stale, the scorer is correct. The pins were measured
+  // on grain-b's original pre-corpus-b2 base (92a8a8c passes 3/3);
+  // the rebased grain-b M2 (148a91e) already receives +Z cut 0.70.
+  // Corpus-b2's silhouette_outer_wire fuse (d557b8f) moved the
+  // profile loop's start_mm (25,-20) -> (-25,20), so priced travel
+  // went 26.5 -> 62.4 mm / 0.3 -> 1.0 s and the +Z plan total
+  // 41.4 -> 42.1 s (cut_minutes pyRound(42.1/60, 2) = 0.70, not a
+  // rounding boundary; grain term exact at -7.50/+7.50). B2 already
+  // re-pinned the totals it moved (T19/T24); this describe, landed
+  // after b2 from a parallel line, was never re-pinned. M2 re-pins
+  // +Z 0.69 -> 0.70, grain-x best -6.81 -> -6.80, grain-y +Z
+  // 8.19 -> 8.20 from a fresh measurement; winners unchanged.
   const solid1 = () => sortedSolids(join(REPO, "test/eight_parts.step"))[0]!;
   const grainCfg = (g: "x" | "y" | null): ResolvedConfig => ({ ...CONFIG, grain_direction: g });
   const run = async (g: "x" | "y" | null) => {
