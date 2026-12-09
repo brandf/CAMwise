@@ -50,7 +50,8 @@ function makeJob(opts: {
   const dir = mkdtempSync(join(tmpdir(), "grain-cutdir-"));
   SYNTH_DIRS.push(dir);
   const layer = kind === "profile" ? "PROFILE" : "POCKET_D5.00";
-  const rect: [number, number][] = [[0, 0], [w, 0], [w, h], [0, h], [0, 0]];
+  // Closed by the 70/1 flag alone; no repeated first point.
+  const rect: [number, number][] = [[0, 0], [w, 0], [w, h], [0, h]];
   writeFileSync(
     join(dir, "job.dxf"),
     `  0\nSECTION\n  2\nENTITIES\n${lwpolyline(layer, rect)}  0\nENDSEC\n  0\nEOF\n`,
