@@ -93,9 +93,10 @@ describe("admission gap (V4.24 slice 9)", () => {
 
   // Kookabus P03_P03__POCKET_D33.00 as classified (slice-5
   // pin, shrink 8 — a slot, untouched by the slice-6 shrink
-  // change): cut min(273.94, 193.83) = 193.83 + feed + plunges
-  // /rapids/tail = 565.72 s. The guard must not fire on a
-  // pocket the generator cuts.
+  // change): cut min(276.83, 193.93) = 193.93 + feed + plunges
+  // /rapids/tail = 565.81 s (565.72 before the V4.24 D33.00
+  // ring-0 ramp term; kept_cap pins the same call). The guard
+  // must not fire on a pocket the generator cuts.
   function d33Layer(): PlanInputLayer {
     return {
       layer: "P03_P03__POCKET_D33.00",
@@ -122,28 +123,29 @@ describe("admission gap (V4.24 slice 9)", () => {
     // Decomposition (EM1.59: feed 8, plunge 2.67, stepdown
     // 0.794, stepover 0.635, gap 5, 42 passes, 4 rings of XY
     // length 16.85/11.77/6.69/1.61, span 2.694077):
-    //   cut     = 36.92*42/8                 = 193.83
+    //   cut     = (hypot(16.85,0.794)+11.77
+    //              +6.69+1.61)*42/8          = 193.928158864
     //   feed    = 2.694077*42/8              =  14.143903391
     //   plunges = sum_li (5+li*0.794)/2.67   = 334.694382022
     //   rapids  = sum_li (5+levelDepth)/50
     //             + 10/50 + 41*2.694077/50   =  20.941823006
     //   tail    = 16.85/8                    =   2.10625
-    //   total                                = 565.716358419
-    // RED since V4.24 D33.00 (d9bf518): ring 0 is traversed
-    // once per level as a 3D ramp, so the cut now prices
-    // hypot(16.85, 0.794) for ring 0, not its XY length —
-    // the received total is 565.814517283, exactly the ramp
-    // delta (hypot(16.85,0.794)-16.85)*42/8 = 0.098158864
-    // above this pin. feed/plunges/rapids/tail unchanged
-    // (overcut 0 here, so the overcut-aware half of d9bf518
-    // does not bite). Adjudication in
-    // battery_v426admissionpin §0: estimator correct (the
-    // generator's contourMoves(prevZ, levelZ) ramp,
-    // toolpaths.ts buildPocket; kept_cap already pins this
-    // call at 565.81), pin stale; M2 re-pins the cut term.
+    //   total                                = 565.814517283
+    // V4.24 D33.00 (d9bf518) moved this pin from 565.72:
+    // ring 0 is traversed once per level as a 3D ramp, so
+    // the cut prices hypot(16.85, 0.794) for ring 0, not
+    // its XY length — delta (hypot(16.85,0.794)-16.85)*42/8
+    // = 0.098158864, all in the cut. feed/plunges/rapids/
+    // tail unchanged (overcut 0 here, so the overcut-aware
+    // half of d9bf518 does not bite). d9bf518 re-pinned
+    // kept_cap's copy of this call (565.81) and missed this
+    // one; adjudication in battery_v426admissionpin §0:
+    // estimator correct (the generator's
+    // contourMoves(prevZ, levelZ) ramp, toolpaths.ts
+    // buildPocket), pin stale.
     const st = settingsWithTops({ P01_P01: 21.8, P02_P02: 11.9, P03_P03: 100 });
     const got = estPocket(d33Layer(), makeEndmill(1.5875, st), st);
-    const cut = 193.83;
+    const cut = 193.928158864;
     const feed = 14.143903391;
     const plunges = 334.694382022;
     const rapids = 20.941823006;
