@@ -92,6 +92,7 @@ import { type BedDims, type PinPosition } from "./layout.ts";
 import {
   facingStockTopMm,
   manifestTxt,
+  stepOvercutManifestLines,
   toolplanSettings,
   zeroDepthFacingSkips,
   type PlanInputLayer,
@@ -313,7 +314,10 @@ export async function convertJobToManifest(
     });
     crossCheckPart(p.name, man, p);
 
-    if (mode === "full" || mode === "dxf") {
+    // Entities are collected in every mode: manifest mode writes
+    // no DXF, but the F13 # overcut: lines are recomputed from
+    // the outlines, so the geometry must be in hand regardless.
+    {
       const { ents, layerNames } = segmentsToDxfEntities(dxfs);
       for (const name of layerNames) mergedLayerNames.push(`${p.name}__${name}`);
       for (const e of ents) mergedEnts.push({ ...e, layer: `${p.name}__${e.layer}` });
@@ -353,13 +357,13 @@ export async function convertJobToManifest(
       manifestTxtPath = join(dir.root, "manifest.txt");
       writeFileSync(
         manifestTxtPath,
-        manifestTxt(chosen, layers, `${stem}.dxf`, settings, combinedFlags, genSkipped),
+        manifestTxt(chosen, layers, `${stem}.dxf`, settings, combinedFlags, genSkipped, stepOvercutManifestLines(chosen, layers, mergedEnts)),
       );
       for (const pl of toolPlan.plans) {
         if (pl.id !== chosen.id) {
           writeFileSync(
             join(dir.root, `manifest_plan_${pl.id}.txt`),
-            manifestTxt(pl, layers, `${stem}.dxf`, settings, combinedFlags, genSkipped),
+            manifestTxt(pl, layers, `${stem}.dxf`, settings, combinedFlags, genSkipped, stepOvercutManifestLines(pl, layers, mergedEnts)),
           );
         }
       }

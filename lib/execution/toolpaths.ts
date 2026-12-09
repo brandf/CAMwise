@@ -98,9 +98,19 @@ import {
   offsetLoop,
   offsetLoopAll, loopPoints, segPoints, areaOf, pointInLoop, distToLoop, distToLoopExact, distToSeg, dist,
   TAU, norm, segStart, segEnd, segReverse, nestingDepth,
+  stepOvercutOffsets, stepDeeperRegions,
 } from "../geometry/index.ts";
 import { finishRasterToolpaths } from "../geometry/index.ts";
-import type { Pt, Seg, Loop, FinishSurface } from "../geometry/index.ts";
+import type { Pt, Seg, Loop, FinishSurface, StepDeeperRegion } from "../geometry/index.ts";
+
+// F13 step-boundary overcut: the geometry core lives in
+// lib/geometry/step_overcut.ts (shared with the planner's manifest
+// mirror); re-exported here because the generator is its primary
+// consumer and the tests pin it at this seam.
+export { stepOvercutOffsets };
+export type { StepDeeperRegion };
+/** One fired F13 step overcut, per pocket layer and pass. */
+export type StepOvercutReport = { layer: string; pass: string; into: string[]; maxMm: number };
 import { throwIfCancelled, makeVBit, profileForPlanTool } from "../model/index.ts";
 import type { ToolProfile, GrainDirection, CutDirection } from "../model/index.ts";
 import { flattenToolpaths, summarizeMotion } from "./moves.ts";
@@ -976,8 +986,8 @@ export function toolEffectiveStepdownMm(tool: JobTool): number {
   return Math.max(tool.stepdown_mm, profile.cornerRadiusMm ?? 0);
 }
 
-type PocketRing = { k: number; segs: Seg[] | null; runs: Seg[][] };
-export function pocketRings(outer: PocketGeom["outers"][number], wallOff: number, stepover: number, toolR: number, floorR: number = toolR): { rings: PocketRing[]; firstFailedD: number | null; filled: boolean; ledges: { x0: number; y0: number; x1: number; y1: number }[]; droppedRuns: string[] } {
+type PocketRing = { k: number; segs: Seg[] | null; runs: Seg[][]; overcut?: boolean };
+export function pocketRings(outer: PocketGeom["outers"][number], wallOff: number, stepover: number, toolR: number, floorR: number = toolR, deeper?: StepDeeperRegion[]): { rings: PocketRing[]; firstFailedD: number | null; filled: boolean; ledges: { x0: number; y0: number; x1: number; y1: number }[]; droppedRuns: string[]; stepOvercut?: { into: string[]; maxMm: number } } {
   const rings: PocketRing[] = [];
   const droppedRuns: string[] = [];
   let firstFailedD: number | null = null;
@@ -998,6 +1008,20 @@ export function pocketRings(outer: PocketGeom["outers"][number], wallOff: number
   // merging collinear segments is not filled.
   const filled = ledges.length > 0;
   const loop = filledLoop;
+  // F13: the k=0 ring overcuts the edges shared with a deeper
+  // removal region (see stepOvercutOffsets). The variable offset
+  // applies to the k=0 ring only; every deeper ring stays uniform.
+  // `stepOvercut` is reported only when an overcut actually fires.
+  let k0: { segs: Seg[]; ds: number[] } | null = null;
+  let stepOvercut: { into: string[]; maxMm: number } | undefined;
+  if (deeper && deeper.length) {
+    const oc = stepOvercutOffsets(loop, deeper, toolR);
+    const ringOff = oc.overcutDepth.map((od) => Math.min(wallOff, od));
+    if (ringOff.some((r) => r < wallOff - 1e-9)) {
+      k0 = { segs: oc.segs, ds: ringOff.map((r) => -r) };
+      stepOvercut = { into: oc.into, maxMm: Math.max(...ringOff.map((r) => wallOff - r)) };
+    }
+  }
   const islandKeep = (p: Pt): boolean =>
     outer.islands.every((isl) => !pointInLoop(p, isl.pts) && distToLoopExact(p, isl.loop) >= wallOff - 0.01);
   // Bull-nose floor coverage (V4.17): the rings are traversed at the
@@ -1013,10 +1037,30 @@ export function pocketRings(outer: PocketGeom["outers"][number], wallOff: number
   const pitch = floorR > 0 && floorR < stepover ? floorR : stepover;
   for (let k = 0; ; k++) {
     const d = -(wallOff + k * pitch);
-    const off = offsetLoop(loop, d);
+    let off = k === 0 && k0
+      ? offsetLoop({ layer: loop.layer, segs: k0.segs, closed: true }, k0.ds)
+      : offsetLoop(loop, d);
+    let overcutRing = k === 0 && k0 !== null && off !== null;
+    // F13: if the overcut ring is invalid, fall back to the uniform
+    // ring for k=0 — the pocket still cuts, it just does not
+    // overcut. An overcut ring can self-intersect around a notch
+    // the tool cannot enter (machined POCKET_D5.00: the overcut
+    // step lands exactly on the through slot's notch offset, so
+    // the ring retraces itself down the step and back up the same
+    // line). Never let a failed overcut skip the pocket: without
+    // the fallback the whole pocket was dropped as tool_too_large
+    // and the job failed validation on two empty-moves operations.
+    if (k === 0 && k0 && !off) {
+      off = offsetLoop(loop, d);
+      if (off) {
+        k0 = null;
+        stepOvercut = undefined;
+        overcutRing = false;
+      }
+    }
     if (!off) { firstFailedD = d; break; }
     if (!outer.islands.length || ringIslandGap(off, outer.islands, wallOff) >= wallOff - 0.01) {
-      rings.push({ k, segs: off, runs: [] });
+      rings.push({ k, segs: off, runs: [], ...(overcutRing ? { overcut: true } : {}) });
     } else {
       // Clip to the island-clear runs. A 1 mm sample step catches
       // any island crossing >= 1 mm wide; each run is then verified
@@ -1034,11 +1078,11 @@ export function pocketRings(outer: PocketGeom["outers"][number], wallOff: number
           else droppedRuns.push(`ring k=${k} run near island dropped after 0.25 mm re-clip (gap below ${(wallOff - 0.01).toFixed(3)} mm)`);
         }
       }
-      if (verified.length) rings.push({ k, segs: null, runs: verified });
+      if (verified.length) rings.push({ k, segs: null, runs: verified, ...(overcutRing ? { overcut: true } : {}) });
     }
     if (k > 200) { firstFailedD = d; break; }
   }
-  return { rings, firstFailedD, filled, ledges, droppedRuns };
+  return { rings, firstFailedD, filled, ledges, droppedRuns, ...(stepOvercut ? { stepOvercut } : {}) };
 }
 
 // Split a ring (or an open run) into the runs whose samples satisfy
@@ -1166,18 +1210,23 @@ export function ringLedgeGap(segs: Seg[], ledges: { x0: number; y0: number; x1: 
   return md;
 }
 
-function ringRuns(ring: Seg[], regionPts: Pt[], ledges: { x0: number; y0: number; x1: number; y1: number }[], stepMm: number, toolR: number): Seg[][] {
+function ringRuns(ring: Seg[], regionPts: Pt[], ledges: { x0: number; y0: number; x1: number; y1: number }[], stepMm: number, toolR: number, overcut = false, boundaryTolMm = 0.01): Seg[][] {
   const distToRect = (p: Pt, r: { x0: number; y0: number; x1: number; y1: number }): number => {
     const dx = Math.max(r.x0 - p.x, 0, p.x - r.x1);
     const dy = Math.max(r.y0 - p.y, 0, p.y - r.y1);
     return Math.hypot(dx, dy);
   };
+  // F13: an overcut k=0 ring rides ON the shared boundary, where
+  // pointInLoop is ambiguous; points within the boundary tolerance
+  // of the outline count as inside, or the filled-loop clip would
+  // silently drop the overcut it exists to cut.
   const keep = (p: Pt): boolean =>
-    pointInLoop(p, regionPts) && ledges.every((r) => distToRect(p, r) >= toolR - 0.01);
+    (pointInLoop(p, regionPts) || (overcut && distToLoop(p, regionPts) <= boundaryTolMm)) &&
+    ledges.every((r) => distToRect(p, r) >= toolR - 0.01);
   return clipRing(ring, keep, stepMm);
 }
 
-function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart, clearanceZ: number, loops: Loop[], zOverride?: { zTop: number; zBot: number }, grain?: GrainDirection | null): ToolpathEntry[] {
+export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart, clearanceZ: number, loops: Loop[], zOverride?: { zTop: number; zBot: number }, grain?: GrainDirection | null, deeper?: StepDeeperRegion[], report?: StepOvercutReport[]): ToolpathEntry[] {
   const zTop = zOverride?.zTop ?? part.top_z - layer.start_depth;
   // floor_z is an absolute Z in the part frame (part bottom = 0),
   // which IS the job frame under bottom-alignment (B16) — no
@@ -1259,8 +1308,8 @@ function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
     // skips overcut pockets).
     const overcut = plan.overcut_mm_per_side ?? 0;
     const wallOff = toolR + allowance - overcut - (overcut > 0 ? 0.01 : 0);
-    const rough = pocketRings(o, wallOff, stepover, toolR, floorR);
-    const finishRings = isFinish ? pocketRings(o, toolR, stepover, toolR, floorR) : null;
+    const rough = pocketRings(o, wallOff, stepover, toolR, floorR, deeper);
+    const finishRings = isFinish ? pocketRings(o, toolR, stepover, toolR, floorR, deeper) : null;
     // Per-loop direction (V4.21c): a conventional outer loop's
     // rings run reversed. The ring machinery is sense-independent
     // (clipRing/ringRuns are point-based; the backward flat
@@ -1296,18 +1345,18 @@ function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
       // all. The 2 mm clip step is V4's (V3 clips at 1 mm); only
       // the verification + re-clip + recording are ported, so the
       // traversal changes only where a run grazes a ledge.
-      const clippedRuns = (input: Seg[], k: number): void => {
-        for (const r of ringRuns(input, o.pts, rough.ledges, 2, toolR)) {
+      const clippedRuns = (input: Seg[], k: number, overcutRing = false): void => {
+        for (const r of ringRuns(input, o.pts, rough.ledges, 2, toolR, overcutRing)) {
           if (ringLedgeGap(r, rough.ledges, toolR) >= toolR - 0.01) { runs.push({ k, run: r }); continue; }
-          for (const r2 of ringRuns(r, o.pts, rough.ledges, 0.25, toolR)) {
+          for (const r2 of ringRuns(r, o.pts, rough.ledges, 0.25, toolR, overcutRing)) {
             if (ringLedgeGap(r2, rough.ledges, toolR) >= toolR - 0.01) runs.push({ k, run: r2 });
             else ledgeDropped.push(`ring k=${k} run near ledge dropped after 0.25 mm re-clip (gap below ${(toolR - 0.01).toFixed(3)} mm)`);
           }
         }
       };
       for (const item of rough.rings) {
-        if (item.segs) clippedRuns(item.segs, item.k);
-        else for (const run of item.runs) clippedRuns(run, item.k);
+        if (item.segs) clippedRuns(item.segs, item.k, item.overcut === true);
+        else for (const run of item.runs) clippedRuns(run, item.k, item.overcut === true);
       }
     }
     return {
@@ -1319,6 +1368,39 @@ function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
       ledgeDropped,
     };
   });
+  // F13: aggregate the fired step overcuts across this layer's
+  // outer loops for the pass being built. A ring set counts only
+  // when its k=0 ring actually reaches the moves (a filled loop
+  // whose runs all clip away, or a finish contour clipped by an
+  // island, cuts no overcut and must not report one).
+  const aggregateStepOvercut = (pass: "rough" | "finish"): { into: string[]; maxMm: number } | null => {
+    const into: string[] = [];
+    let maxMm = 0;
+    for (const rs of ringSets) {
+      const fired = pass === "rough" ? rs.rough.stepOvercut : rs.finish?.stepOvercut;
+      if (!fired) continue;
+      const reachesMoves = pass === "rough"
+        ? rs.rough.rings.some((item) => item.k === 0 && item.overcut) &&
+          (!rs.rough.filled || rs.runs.some((run) => run.k === 0))
+        : rs.finish?.rings[0]?.k === 0 && !!rs.finish.rings[0].segs;
+      if (!reachesMoves) continue;
+      for (const name of fired.into) if (!into.includes(name)) into.push(name);
+      maxMm = Math.max(maxMm, fired.maxMm);
+    }
+    return into.length ? { into, maxMm } : null;
+  };
+  const stepOvercutFired = aggregateStepOvercut(isFinish ? "finish" : "rough");
+  const stepOvercutNote = stepOvercutFired
+    ? `step overcut (F13): k=0 ring extended up to ${r3(stepOvercutFired.maxMm)} mm into ${stepOvercutFired.into.join(", ")} across the shared edge(s), capped at the deeper region's far wall`
+    : null;
+  if (stepOvercutFired && report) {
+    report.push({
+      layer: layer.layer,
+      pass: isFinish ? "finish" : "rough",
+      into: stepOvercutFired.into,
+      maxMm: stepOvercutFired.maxMm,
+    });
+  }
   // The rough entries' direction record: outer loops that produced
   // rings (a loop whose rings clip to nothing is listed in skipped
   // on the same entry, so the record + the skip together are the
@@ -1371,7 +1453,7 @@ function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
       operation: "pocket", layer: layer.layer, tool_id: tool.id,
       feed_mm_s: tool.feed_mm_s, plunge_mm_s: tool.plunge_mm_s, spindle_rpm: tool.spindle_rpm,
       pass: { kind: "rough", stepdown_index: li }, z_mm: r3(levelZ), z_top_mm: r3(zTop), z_bottom_mm: r3(bottomZ),
-      tabs: null, moves: [], skipped: [], notes: [],
+      tabs: null, moves: [], skipped: [], notes: li === 0 && stepOvercutNote ? [stepOvercutNote] : [],
       ...(roughDirs ? { cut_directions: roughDirs } : {}),
     };
     // Layer-level skips (no ring fits, open loops) are recorded on
@@ -1599,7 +1681,7 @@ function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
       operation: "pocket", layer: layer.layer, tool_id: tool.id,
       feed_mm_s: tool.feed_mm_s, plunge_mm_s: tool.plunge_mm_s, spindle_rpm: tool.spindle_rpm,
       pass: { kind: "finish", stepdown_index: null }, z_mm: null, z_top_mm: r3(zTop), z_bottom_mm: r3(zBot),
-      tabs: null, moves: [], skipped: [...skipped], notes: ["finish pass"],
+      tabs: null, moves: [], skipped: [...skipped], notes: stepOvercutNote ? ["finish pass", stepOvercutNote] : ["finish pass"],
     };
     // A finish entry ends at the bottom of its last contour, and
     // the next operation starts at clearance — without a retract
@@ -3685,6 +3767,42 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
     // fall back to the full-depth cut, which is safe in any order.
     const emitted = new Set<string>();
     const pocketSkippedOuters = new Map<string, Set<number>>();
+    // F13: the deeper removal regions adjacent to a pocket layer —
+    // deeper pockets and through-cut profiles of the SAME part
+    // only. A deeper pocket contributes its outers AND their island
+    // loops as boundaries (the island rule: the annulus surrounds
+    // the island, so the island's boundary is adjacent to the
+    // removal region; containment is outer-minus-islands). A
+    // profile contributes ALL its closed loops (its inner slots are
+    // removal regions too). Facing, drill, and bore layers are not
+    // removal regions for a step edge. Layers without a `part`
+    // field belong to the single part, so both undefined counts as
+    // the same part.
+    const deeperFor = (jl: JobLayer): StepDeeperRegion[] => {
+      const out: StepDeeperRegion[] = [];
+      const samePart = (other: JobLayer): boolean => (other.part ?? null) === (jl.part ?? null);
+      for (const other of layers) {
+        if (other.layer === jl.layer || !samePart(other)) continue;
+        const oloops = loopsByLayer.get(other.layer);
+        if (!oloops) continue;
+        if (
+          other.operation === "pocket" &&
+          other.floor_z != null &&
+          jl.floor_z != null &&
+          other.floor_z < jl.floor_z
+        ) {
+          out.push(...stepDeeperRegions(other.layer, oloops, "pocket"));
+        } else if (other.operation === "profile") {
+          out.push(...stepDeeperRegions(other.layer, oloops, "profile"));
+        }
+      }
+      return out;
+    };
+    // F13: one entry per pocket layer (per pass) where a step
+    // overcut fired; the section gains a step_overcut array only
+    // when non-empty, so jobs without an overcut keep a
+    // byte-identical toolpaths section.
+    const stepOvercutReport: StepOvercutReport[] = [];
     for (const pl of planLayers) {
       // Cancellation lands per plan layer (V4.10 slice C).
       throwIfCancelled(signal);
@@ -3715,7 +3833,7 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
         }
         made = [buildDrill(jl, pl, tool, part, clearanceZ, rapidDown)];
       }
-      else if (pl.operation === "pocket") made = buildPocket(jl, pl, tool, part, clearanceZ, cutLoops, undefined, grain);
+      else if (pl.operation === "pocket") made = buildPocket(jl, pl, tool, part, clearanceZ, cutLoops, undefined, grain, deeperFor(jl), stepOvercutReport);
       else if (pl.operation === "facing") made = buildFacing(jl, pl, tool, part, clearanceZ, stockTop, cutLoops);
       else if (pl.operation === "profile") made = buildProfile(jl, pl, tool, part, clearanceZ, cutLoops, keepOutRects, grain);
       else if (pl.operation === "vcarve") {
@@ -3760,6 +3878,7 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
       operations,
       skipped: skippedAll,
       stats,
+      ...(stepOvercutReport.length ? { step_overcut: stepOvercutReport } : {}),
     };
     // V3.14: motion time, from the same duration model the 3D view's
     // playback timeline uses (flattenToolpaths). It is derived data —

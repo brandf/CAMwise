@@ -22,8 +22,21 @@
 // is DERIVED (cutting + change), never stored — see
 // planTotalSeconds (model/job.ts), the V4.3 rule.
 import { pyRound, pyFormatFixed, fmt } from "../geometry/index.ts";
-import { finishRasterToolpaths } from "../geometry/index.ts";
-import type { FinishSurface, PocketNotch } from "../geometry/index.ts";
+import {
+  dxfEntitiesToLoops,
+  finishRasterToolpaths,
+  groupLoopsByNesting,
+  segEnd,
+  segStart,
+  stepDeeperRegions,
+  stepOvercutOffsets,
+} from "../geometry/index.ts";
+import type {
+  DxfEntity,
+  FinishSurface,
+  PocketNotch,
+  StepDeeperRegion,
+} from "../geometry/index.ts";
 import {
   planTotalSeconds,
   type LayerEstimate,
@@ -4219,6 +4232,111 @@ export function zeroDepthFacingSkips(
  * lines plus `; skipped:` clauses on `# plan:` — see
  * addGeneratorSkipsToManifest; the 6th parameter carries them
  * when they are known at generation time. */
+
+/** F13 manifest mirror: `# overcut:` lines for one plan, recomputed
+ * from the layer outlines in `ents` with the same geometry core
+ * the generator applies to its k=0 ring
+ * (lib/geometry/step_overcut.ts, island rule included). One line
+ * per pocket layer:
+ *   # overcut: <layer>|into=<deep>,...|L:x1,y1,x2,y2,ext|A:x1,y1,x2,y2,cx,cy,r,ext
+ * Segment values are the OUTLINE extension the gadget bulges by
+ * (tool radius minus the ring's overcut depth, capped by the
+ * deeper region's extent), rounded to 3 dp. Rough and finish
+ * entries share the layer's vectors, so the gadget applies the
+ * overcut once per layer: when both passes fire, the larger
+ * extension wins. No line when nothing overcuts, so no-overcut
+ * manifests stay byte-identical. */
+export function stepOvercutManifestLines(
+  plan: Plan,
+  layers: PlanInputLayer[],
+  ents: DxfEntity[],
+): string[] {
+  if (!ents.length) return [];
+  const loopsByLayer = dxfEntitiesToLoops(ents);
+  const byName = new Map(layers.map((L) => [L.layer, L]));
+  const tools = new Map(plan.tools.map((t) => [t.id, t]));
+  const fmt3 = (v: number): string => {
+    const text = pyFormatFixed(v, 3);
+    return text === "-0.000" ? "0.000" : text;
+  };
+  interface OvercutEntry {
+    layer: string;
+    into: string[];
+    maxMm: number;
+    segments: string[];
+  }
+  const byLayer = new Map<string, OvercutEntry>();
+  const order: string[] = [];
+  for (const entry of plan.layers) {
+    const layer = byName.get(entry.layer);
+    if (!layer || layer.operation !== "pocket") continue;
+    const tool = tools.get(entry.tool_id);
+    if (!tool) continue;
+    const toolR = tool.dia_mm / 2;
+    const outers = groupLoopsByNesting(loopsByLayer.get(layer.layer) ?? []);
+    if (!outers.length) continue;
+    const deeper: StepDeeperRegion[] = [];
+    const samePart = (other: PlanInputLayer): boolean =>
+      (other.part ?? null) === (layer.part ?? null);
+    for (const other of layers) {
+      if (other.layer === layer.layer || !samePart(other)) continue;
+      const oloops = loopsByLayer.get(other.layer);
+      if (!oloops) continue;
+      if (
+        other.operation === "pocket" &&
+        other.floor_z != null &&
+        layer.floor_z != null &&
+        other.floor_z < layer.floor_z
+      ) {
+        deeper.push(...stepDeeperRegions(other.layer, oloops, "pocket"));
+      } else if (other.operation === "profile") {
+        deeper.push(...stepDeeperRegions(other.layer, oloops, "profile"));
+      }
+    }
+    if (!deeper.length) continue;
+    const agg: OvercutEntry = { layer: layer.layer, into: [], maxMm: 0, segments: [] };
+    for (const outer of outers) {
+      const oc = stepOvercutOffsets(outer.loop, deeper, toolR);
+      oc.segs.forEach((seg, i) => {
+        const depth = oc.overcutDepth[i]!;
+        if (!Number.isFinite(depth)) return;
+        const ext = toolR - depth;
+        if (ext <= 0.0005) return;
+        agg.maxMm = Math.max(agg.maxMm, ext);
+        if (seg.kind === "line") {
+          agg.segments.push(
+            `L:${fmt3(seg.p1.x)},${fmt3(seg.p1.y)},${fmt3(seg.p2.x)},${fmt3(seg.p2.y)},${fmt3(ext)}`,
+          );
+        } else {
+          const a = segStart(seg);
+          const b = segEnd(seg);
+          agg.segments.push(
+            `A:${fmt3(a.x)},${fmt3(a.y)},${fmt3(b.x)},${fmt3(b.y)},${fmt3(seg.c.x)},${fmt3(seg.c.y)},${fmt3(seg.r)},${fmt3(ext)}`,
+          );
+        }
+      });
+      if (agg.segments.length) {
+        for (const name of oc.into) if (!agg.into.includes(name)) agg.into.push(name);
+      }
+    }
+    if (!agg.segments.length || !agg.into.length) continue;
+    const existing = byLayer.get(layer.layer);
+    if (!existing) {
+      byLayer.set(layer.layer, agg);
+      order.push(layer.layer);
+    } else if (agg.maxMm > existing.maxMm + 1e-9) {
+      byLayer.set(layer.layer, agg);
+    } else if (Math.abs(agg.maxMm - existing.maxMm) <= 1e-9) {
+      for (const name of agg.into) if (!existing.into.includes(name)) existing.into.push(name);
+      for (const seg of agg.segments) if (!existing.segments.includes(seg)) existing.segments.push(seg);
+    }
+  }
+  return order.map((name) => {
+    const e = byLayer.get(name)!;
+    return `# overcut: ${e.layer}|into=${e.into.join(",")}|${e.segments.join("|")}`;
+  });
+}
+
 export function manifestTxt(
   plan: Plan,
   layers: PlanInputLayer[],
@@ -4226,6 +4344,7 @@ export function manifestTxt(
   st: ToolplanSettings,
   flags?: string[] | null,
   generatorSkipped?: readonly { layer: string; reason: string; detail?: string }[],
+  stepOvercutLines?: readonly string[],
 ): string {
   const byName = new Map(layers.map((L) => [L.layer, L]));
   const lines: string[] = [`# dxf: ${dxfName}`];
@@ -4265,6 +4384,9 @@ export function manifestTxt(
       );
     }
   }
+  // F13: step-overcut lines ride after the # tabs: lines (V3's
+  // position); absent when nothing overcuts.
+  if (stepOvercutLines?.length) lines.push(...stepOvercutLines);
   lines.push(...postStepsFromFlags(flags));
   for (const entry of plan.layers) {
     const L = byName.get(entry.layer)!;

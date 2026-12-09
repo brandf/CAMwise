@@ -126,6 +126,7 @@ import {
   planTools,
   profileToolDiameter,
   pyStrFloat,
+  stepOvercutManifestLines,
   toolplanSettings,
   zeroDepthFacingSkips,
   type PlanInputLayer,
@@ -821,7 +822,10 @@ export async function runMultiPart(
     // merge in multi_part.py, rebuilt from the classifier's
     // segment maps — no DXF reader; the converter is the
     // classifier's own, so the signature matches).
-    if (mode === "full" || mode === "dxf") {
+    // Entities are collected in every mode: manifest mode writes
+    // no DXF, but the F13 # overcut: lines are recomputed from
+    // the outlines, so the geometry must be in hand regardless.
+    {
       const { ents, layerNames } = segmentsToDxfEntities(dxfs);
       for (const name of layerNames) mergedLayerNames.push(`${p.prefix}__${name}`);
       for (const e of ents) mergedEnts.push({ ...e, layer: `${p.prefix}__${e.layer}` });
@@ -990,13 +994,13 @@ export async function runMultiPart(
       );
       writeFileSync(
         join(outdir, "manifest.txt"),
-        manifestTxt(chosen, combinedLayers as PlanInputLayer[], `${stem}.dxf`, settings, combinedFlags, genSkipped),
+        manifestTxt(chosen, combinedLayers as PlanInputLayer[], `${stem}.dxf`, settings, combinedFlags, genSkipped, stepOvercutManifestLines(chosen, combinedLayers as PlanInputLayer[], mergedEnts)),
       );
       for (const p of toolPlan.plans) {
         if (p.id !== chosen.id) {
           writeFileSync(
             join(outdir, `manifest_plan_${p.id}.txt`),
-            manifestTxt(p, combinedLayers as PlanInputLayer[], `${stem}.dxf`, settings, combinedFlags, genSkipped),
+            manifestTxt(p, combinedLayers as PlanInputLayer[], `${stem}.dxf`, settings, combinedFlags, genSkipped, stepOvercutManifestLines(p, combinedLayers as PlanInputLayer[], mergedEnts)),
           );
         }
       }

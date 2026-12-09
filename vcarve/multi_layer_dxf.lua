@@ -1,5 +1,5 @@
 -- VECTRIC LUA SCRIPT
--- multi_layer_dxf.lua — VCarve Pro gadget (v1.1.0, live-tested in VCarve Pro V12.5)
+-- multi_layer_dxf.lua — VCarve Pro gadget (v1.2.0, live-tested in VCarve Pro V12.5)
 -- NOTE: the first line is required — VCarve refuses to load a gadget
 -- whose first line is not exactly "-- VECTRIC LUA SCRIPT".
 --
@@ -24,6 +24,12 @@
 --        # tool: <id>|<kind>|<dia>|<number>|<feed>|<plunge>|<spindle>|<stepdown>|<stepover>
 --        # tabs: <layer>|<count>|<length_mm>|<thickness_mm>|<3d>
 --               (field 5: 1 = ramped 3D tabs, B23; old manifests omit it, default 3D)
+--        # overcut: <layer>|into=<deep>,...|L:x1,y1,x2,y2,ext|...
+--               (F13 step overcut: the pocket's boundary segments
+--               shared with a deeper cut, with the outline extension
+--               in mm; arcs ride as A:x1,y1,x2,y2,cx,cy,r,ext. The
+--               gadget bulges those segments out before pocketing.
+--               Old manifests have no such line and cut as before.)
 --   2. Imports that DXF (full mode) via job:ImportDxfDwg().
 --   3. TOOLS: for each distinct tool in the plan it tries to match the
 --      recommendation to a tool in YOUR VCarve tool library
@@ -41,7 +47,11 @@
 --      profile, grouped by tool): select closed vectors on that layer
 --      (profile layers get their tabs placed on the vectors first),
 --      create the toolpath with start_depth / cut_depth
---      from the manifest and the resolved tool.
+--      from the manifest and the resolved tool. Pocket layers with
+--      an F13 # overcut line get their vectors extended across the
+--      shared edge(s) first (apply_step_overcut, once per layer —
+--      rough and finish share the layer), so the step corner comes
+--      out clean instead of filleted.
 --        drill   -> CreateDrillingToolpath, peck if configured
 --        pocket  -> CreatePocketingToolpath, raster clearance, profile last
 --        profile -> CreateProfilingToolpath, PROFILE_OUTSIDE for the outer
@@ -75,7 +85,7 @@
 --
 -- Install:
 --   Gadgets > Install New Gadget, pick multi_layer_dxf.vgadget
---   (build it with make_vgadget.py, or double-click the .vgadget),
+--   (build it with bun scripts/build-vgadget.ts, or double-click the .vgadget),
 --   or copy this file into Public Documents\Vectric\VCarve Pro\Gadgets\multi_layer_dxf\
 --   Restart VCarve, Gadgets menu > multi_layer_dxf. Run it in a job whose
 --   material size / thickness / Z-zero already match the manifest
@@ -610,6 +620,392 @@ local function create_profile(name, layer, start_depth, cut_depth, tool, tabs)
   return true
 end
 
+-- F13 step-boundary overcut: extend a pocket layer's vectors across
+-- the shared edge(s) with a deeper removal region, before VCarve
+-- pockets it. The manifest's `# overcut:` line lists the boundary
+-- segments (lines L: / arcs A:) with the outline extension E for
+-- each — the same rule the TS generator applies to its k=0 ring
+-- (up to one tool radius, capped by the deeper region's extent,
+-- the shared interval shortened by the tool radius at each end so
+-- the disc never reaches past the deeper region's side wall). The
+-- planner computes the segments; the gadget only applies them, so
+-- the extension always stays inside the deeper cut and never
+-- reaches solid material. A matched line span is spliced: the
+-- contour keeps its unshared shoulders and the shared middle bulges
+-- out (S1 -> S1' -> S2' -> S2, pushed outward by E); a matched arc
+-- is replaced whole by the same bulge, its outer edge an arc of the
+-- same centre (radius +/- E). The containing contour is rebuilt
+-- (Contour + AppendSpan + CreateCadContour) and swapped in on the
+-- layer; a standalone bulge object would be narrower than the tool
+-- and VCarve could not pocket it alone. Returns the count of
+-- contours rebuilt + a diagnostic string (nil when clean). Never
+-- fails the gadget: an unmatched segment, a degenerate bulge, or a
+-- failed span append is reported, not fatal — the layer then cuts
+-- without the overcut, exactly as before F13.
+local F13_MATCH_MM = 0.05
+
+local function f13_dist(ax, ay, bx, by)
+  local dx, dy = ax - bx, ay - by
+  return math.sqrt(dx * dx + dy * dy)
+end
+
+-- Parameter t of point P projected onto the segment A->B (0..1,
+-- clamped), and P's distance to the segment.
+local function f13_proj_t(ax, ay, bx, by, px, py)
+  local dx, dy = bx - ax, by - ay
+  local len2 = dx * dx + dy * dy
+  if len2 <= 0 then return 0, f13_dist(ax, ay, px, py) end
+  local t = ((px - ax) * dx + (py - ay) * dy) / len2
+  if t < 0 then t = 0 elseif t > 1 then t = 1 end
+  return t, f13_dist(ax + dx * t, ay + dy * t, px, py)
+end
+
+-- Outward unit normal of a directed edge of the contour: the right
+-- normal for a CCW contour, the left normal for a CW one.
+local function f13_edge_normal(ax, ay, bx, by, loop_ccw)
+  local dx, dy = bx - ax, by - ay
+  local len = math.sqrt(dx * dx + dy * dy)
+  if len <= 0 then return nil end
+  dx, dy = dx / len, dy / len
+  if loop_ccw then return dy, -dx end
+  return -dy, dx
+end
+
+-- Build the output spans for one closed contour (list of span
+-- tables {kind="line", p1={x,y}, p2={x,y}} /
+-- {kind="arc", p1, p2, mid={x,y}}), splicing the overcut bulges
+-- into the matched spans. matched_idx is filled with the indices
+-- (into oc.segs) that matched a span. Returns the output list, or
+-- nil + a reason when a bulge cannot be built.
+local function f13_rebuild_spans(spans, oc, loop_ccw, matched_idx)
+  local out = {}
+  for _, sp in ipairs(spans) do
+    local sx, sy = sp.p1.x, sp.p1.y
+    local ex, ey = sp.p2.x, sp.p2.y
+    if sp.kind == "line" then
+      -- All manifest line segments lying on this span, as
+      -- (t1, t2, ext) intervals along it, sorted by position.
+      local intervals = {}
+      for i, seg in ipairs(oc.segs) do
+        if seg.kind == "L" and matched_idx[i] == nil then
+          local t1, d1 = f13_proj_t(sx, sy, ex, ey, seg.x1, seg.y1)
+          local t2, d2 = f13_proj_t(sx, sy, ex, ey, seg.x2, seg.y2)
+          if d1 <= F13_MATCH_MM and d2 <= F13_MATCH_MM
+              and math.abs(t1 - t2) * f13_dist(sx, sy, ex, ey) > F13_MATCH_MM then
+            if t1 > t2 then t1, t2 = t2, t1 end
+            table.insert(intervals, { t1 = t1, t2 = t2, ext = seg.ext, idx = i })
+          end
+        end
+      end
+      table.sort(intervals, function(a, b) return a.t1 < b.t1 end)
+      local nx, ny = f13_edge_normal(sx, sy, ex, ey, loop_ccw)
+      if nx == nil then return nil, "zero-length line span" end
+      local cur_t = 0
+      local cur_x, cur_y = sx, sy
+      for _, iv in ipairs(intervals) do
+        if iv.t1 < cur_t then
+          -- Overlapping intervals cannot happen (the planner's
+          -- shared intervals on one edge are disjoint); skip the
+          -- second one rather than emitting a backwards bulge.
+        else
+          local s1x = sx + (ex - sx) * iv.t1
+          local s1y = sy + (ey - sy) * iv.t1
+          local s2x = sx + (ex - sx) * iv.t2
+          local s2y = sy + (ey - sy) * iv.t2
+          if f13_dist(cur_x, cur_y, s1x, s1y) > 1e-9 then
+            table.insert(out, { kind = "line",
+              p1 = { x = cur_x, y = cur_y }, p2 = { x = s1x, y = s1y } })
+          end
+          local a1x, a1y = s1x + nx * iv.ext, s1y + ny * iv.ext
+          local b1x, b1y = s2x + nx * iv.ext, s2y + ny * iv.ext
+          table.insert(out, { kind = "line",
+            p1 = { x = s1x, y = s1y }, p2 = { x = a1x, y = a1y } })
+          table.insert(out, { kind = "line",
+            p1 = { x = a1x, y = a1y }, p2 = { x = b1x, y = b1y } })
+          table.insert(out, { kind = "line",
+            p1 = { x = b1x, y = b1y }, p2 = { x = s2x, y = s2y } })
+          matched_idx[iv.idx] = true
+          cur_t = iv.t2
+          cur_x, cur_y = s2x, s2y
+        end
+      end
+      if f13_dist(cur_x, cur_y, ex, ey) > 1e-9 then
+        table.insert(out, { kind = "line",
+          p1 = { x = cur_x, y = cur_y }, p2 = { x = ex, y = ey } })
+      end
+    elseif sp.kind == "arc" then
+      -- Arcs are never split: the whole arc overcuts, or not at
+      -- all. Match on the endpoints (either direction) plus the
+      -- mid-point lying on the manifest arc's circle.
+      local matched_seg = nil
+      local matched_i = nil
+      for i, seg in ipairs(oc.segs) do
+        if seg.kind == "A" and matched_idx[i] == nil then
+          local ends = (f13_dist(seg.x1, seg.y1, sx, sy) <= F13_MATCH_MM
+              and f13_dist(seg.x2, seg.y2, ex, ey) <= F13_MATCH_MM)
+            or (f13_dist(seg.x1, seg.y1, ex, ey) <= F13_MATCH_MM
+              and f13_dist(seg.x2, seg.y2, sx, sy) <= F13_MATCH_MM)
+          local on_circle = ends and math.abs(
+            f13_dist(sp.mid.x, sp.mid.y, seg.cx, seg.cy) - seg.r) <= F13_MATCH_MM
+          if on_circle then matched_seg, matched_i = seg, i break end
+        end
+      end
+      if matched_seg == nil then
+        table.insert(out, sp)
+      else
+        -- Outward at the arc is radial, signed by whether the
+        -- arc turns the same way as the loop: same way, the
+        -- interior is toward the centre and outward is away
+        -- from it (radius + E); opposite way, outward is toward
+        -- the centre (radius - E).
+        local cx, cy, r = matched_seg.cx, matched_seg.cy, matched_seg.r
+        local cross = (sx - cx) * (sp.mid.y - cy) - (sy - cy) * (sp.mid.x - cx)
+        local arc_ccw = cross > 0
+        local sgn = (arc_ccw == loop_ccw) and 1 or -1
+        if f13_dist(sx, sy, ex, ey) <= F13_MATCH_MM then
+          -- A full circle (the F13 circles part: a circular pocket
+          -- surrounded by a deeper annulus) imports as one closed
+          -- arc span whose start and end coincide and whose
+          -- midpoint is opposite, so the cross product is 0 and
+          -- carries no direction. The arc's traversal is the
+          -- loop's: a CCW outer circle grows by E, a CW hole
+          -- circle shrinks by E (outward is toward the centre).
+          arc_ccw = loop_ccw
+          sgn = loop_ccw and 1 or -1
+        end
+        local r2 = r + sgn * matched_seg.ext
+        if r2 <= 0.05 then
+          return nil, "arc overcut would collapse the radius (r="
+            .. string.format("%.3f", r) .. ", ext="
+            .. string.format("%.3f", matched_seg.ext) .. ")"
+        end
+        local function pushed(px, py)
+          local ux, uy = (px - cx) / r, (py - cy) / r
+          return { x = cx + ux * r2, y = cy + uy * r2 }
+        end
+        local a1, b1 = pushed(sx, sy), pushed(ex, ey)
+        if f13_dist(sx, sy, ex, ey) > F13_MATCH_MM then
+          table.insert(out, { kind = "line",
+            p1 = { x = sx, y = sy }, p2 = a1 })
+        end
+        table.insert(out, { kind = "arc_c",
+          p1 = a1, p2 = b1, c = { x = cx, y = cy }, ccw = arc_ccw })
+        if f13_dist(sx, sy, ex, ey) > F13_MATCH_MM then
+          table.insert(out, { kind = "line",
+            p1 = b1, p2 = { x = ex, y = ey } })
+        end
+        matched_idx[matched_i] = true
+      end
+    else
+      -- A bezier or other span type: pass through untouched (the
+      -- planner only emits line/arc overcuts, so nothing matches).
+      table.insert(out, sp)
+    end
+  end
+  return out, nil
+end
+
+-- Whether a manifest segment's bulge is already present on the
+-- layer (a second application — rough then finish share the layer
+-- — must be a silent no-op, not a "matched no vector" warning).
+-- all_spans is the list of {spans, loop_ccw} collected per contour.
+local function f13_segment_applied(all_spans, seg)
+  for _, entry in ipairs(all_spans) do
+    local spans, loop_ccw = entry.spans, entry.loop_ccw
+    for _, sp in ipairs(spans) do
+      if seg.kind == "L" and sp.kind == "line" then
+        local nx, ny = f13_edge_normal(sp.p1.x, sp.p1.y, sp.p2.x, sp.p2.y, loop_ccw)
+        if nx ~= nil then
+          local a1x, a1y = seg.x1 + nx * seg.ext, seg.y1 + ny * seg.ext
+          local b1x, b1y = seg.x2 + nx * seg.ext, seg.y2 + ny * seg.ext
+          if (f13_dist(sp.p1.x, sp.p1.y, a1x, a1y) <= F13_MATCH_MM
+              and f13_dist(sp.p2.x, sp.p2.y, b1x, b1y) <= F13_MATCH_MM)
+            or (f13_dist(sp.p1.x, sp.p1.y, b1x, b1y) <= F13_MATCH_MM
+              and f13_dist(sp.p2.x, sp.p2.y, a1x, a1y) <= F13_MATCH_MM) then
+            return true
+          end
+        end
+      elseif seg.kind == "A" and sp.kind == "arc" then
+        local cx, cy, r = seg.cx, seg.cy, seg.r
+        local cross = (sp.p1.x - cx) * (sp.mid.y - cy)
+          - (sp.p1.y - cy) * (sp.mid.x - cx)
+        local arc_ccw = cross > 0
+        local sgn = (arc_ccw == loop_ccw) and 1 or -1
+        if f13_dist(seg.x1, seg.y1, seg.x2, seg.y2) <= F13_MATCH_MM then
+          -- Full circle: direction is the loop's (see rebuild).
+          sgn = loop_ccw and 1 or -1
+        end
+        local r2 = r + sgn * seg.ext
+        local function pushed(px, py)
+          return cx + (px - cx) / r * r2, cy + (py - cy) / r * r2
+        end
+        local a1x, a1y = pushed(seg.x1, seg.y1)
+        local b1x, b1y = pushed(seg.x2, seg.y2)
+        local ends = (f13_dist(sp.p1.x, sp.p1.y, a1x, a1y) <= F13_MATCH_MM
+            and f13_dist(sp.p2.x, sp.p2.y, b1x, b1y) <= F13_MATCH_MM)
+          or (f13_dist(sp.p1.x, sp.p1.y, b1x, b1y) <= F13_MATCH_MM
+            and f13_dist(sp.p2.x, sp.p2.y, a1x, a1y) <= F13_MATCH_MM)
+        if ends and math.abs(
+            f13_dist(sp.mid.x, sp.mid.y, cx, cy) - r2) <= F13_MATCH_MM then
+          return true
+        end
+      end
+    end
+  end
+  return false
+end
+
+-- Apply one layer's overcut (oc = {into={...}, segs={...}}) to the
+-- closed contours on layer_obj. Returns changed count + diagnostic.
+local function apply_step_overcut(layer_obj, oc)
+  if oc == nil or oc.segs == nil or #oc.segs == 0 then return 0, nil end
+  -- Snapshot the layer's objects first: Add/Remove during the
+  -- traversal would disturb the position walk.
+  local objects = {}
+  local pos = layer_obj:GetHeadPosition()
+  while pos ~= nil do
+    local object
+    object, pos = layer_obj:GetNext(pos)
+    table.insert(objects, object)
+  end
+  local matched_idx = {}
+  local all_spans = {}
+  local changed = 0
+  local diags = {}
+  for _, object in ipairs(objects) do
+    local contour = object:GetContour()
+    if contour ~= nil and not contour.IsOpen then
+      local spans = {}
+      local spos = contour:GetHeadPosition()
+      while spos ~= nil do
+        local span
+        span, spos = contour:GetNext(spos)
+        local entry = nil
+        if span.IsLineType then
+          entry = { kind = "line",
+            p1 = { x = span.StartPoint2D.x, y = span.StartPoint2D.y },
+            p2 = { x = span.EndPoint2D.x, y = span.EndPoint2D.y } }
+        elseif span.IsArcType then
+          local mid = span:GetControlPointPosition(0)
+          entry = { kind = "arc",
+            p1 = { x = span.StartPoint2D.x, y = span.StartPoint2D.y },
+            p2 = { x = span.EndPoint2D.x, y = span.EndPoint2D.y },
+            mid = { x = mid.x, y = mid.y } }
+        else
+          entry = { kind = "other",
+            p1 = { x = span.StartPoint2D.x, y = span.StartPoint2D.y },
+            p2 = { x = span.EndPoint2D.x, y = span.EndPoint2D.y } }
+        end
+        table.insert(spans, entry)
+      end
+      if #spans > 0 then
+        local loop_ccw = true
+        if contour.IsCCW ~= nil then
+          loop_ccw = contour.IsCCW
+        elseif contour.IsClockwise ~= nil then
+          loop_ccw = not contour.IsClockwise
+        end
+        table.insert(all_spans, { spans = spans, loop_ccw = loop_ccw })
+        local before = 0
+        for i in pairs(matched_idx) do before = before + 1 end
+        local out_spans, why = f13_rebuild_spans(spans, oc, loop_ccw, matched_idx)
+        if out_spans == nil then
+          table.insert(diags, "contour skipped: " .. tostring(why))
+        else
+          local after = 0
+          for i in pairs(matched_idx) do after = after + 1 end
+          if after > before then
+            -- Rebuild the contour from the output spans and swap
+            -- it in; a failed append leaves the original in place.
+            local new_ctr = Contour(0.0)
+            local ok = new_ctr:AppendPoint(Point2D(
+              out_spans[1].p1.x, out_spans[1].p1.y))
+            for _, os in ipairs(out_spans) do
+              local span = nil
+              if os.kind == "line" then
+                span = LineSpan(Point2D(os.p1.x, os.p1.y),
+                                Point2D(os.p2.x, os.p2.y))
+              elseif os.kind == "arc" then
+                span = ArcSpan(Point2D(os.p1.x, os.p1.y),
+                               Point2D(os.p2.x, os.p2.y),
+                               Point2D(os.mid.x, os.mid.y))
+              elseif os.kind == "arc_c" then
+                span = ArcSpan(Point2D(os.p1.x, os.p1.y),
+                               Point2D(os.p2.x, os.p2.y),
+                               Point2D(os.c.x, os.c.y), os.ccw)
+              else
+                -- A passed-through non-line/arc span cannot be
+                -- rebuilt from endpoints alone; keep the original
+                -- contour instead of emitting a wrong one.
+                ok = false
+                why = "contour carries a non-line/arc span"
+                break
+              end
+              if span == nil or not new_ctr:AppendSpan(span) then
+                ok = false
+                why = "AppendSpan failed"
+                break
+              end
+            end
+            if ok then
+              layer_obj:AddObject(CreateCadContour(new_ctr), true)
+              layer_obj:RemoveObject(object)
+              changed = changed + 1
+            else
+              table.insert(diags, "contour skipped: " .. tostring(why))
+            end
+          end
+        end
+      end
+    end
+  end
+  for i, seg in ipairs(oc.segs) do
+    if matched_idx[i] == nil and not f13_segment_applied(all_spans, seg) then
+      table.insert(diags, "overcut segment " .. seg.kind .. ":"
+        .. string.format("%.3f", seg.x1) .. ","
+        .. string.format("%.3f", seg.y1) .. " matched no vector")
+    end
+  end
+  if #diags > 0 then return changed, table.concat(diags, "; ") end
+  return changed, nil
+end
+
+-- Parse one `# overcut:` line's payload (after the "overcut:"
+-- prefix) into layer name + {into={...}, segs={...}}, or nil when
+-- it carries no usable segment. Kept out of main() so the gadget
+-- test can drive it with the real manifest line.
+local function parse_overcut_line(oc_txt)
+  local f = split(oc_txt, "|")
+  local oc_layer = trim(f[1] or "")
+  local oc = { into = {}, segs = {} }
+  for i = 2, #f do
+    local field = trim(f[i] or "")
+    local into_txt = field:match("^into=(.+)$")
+    if into_txt then
+      for _, name in ipairs(split(into_txt, ",")) do
+        table.insert(oc.into, trim(name))
+      end
+    elseif field:sub(1, 2) == "L:" then
+      local n = split(field:sub(3), ",")
+      table.insert(oc.segs, { kind = "L",
+        x1 = tonumber(n[1]), y1 = tonumber(n[2]),
+        x2 = tonumber(n[3]), y2 = tonumber(n[4]),
+        ext = tonumber(n[5]) or 0 })
+    elseif field:sub(1, 2) == "A:" then
+      local n = split(field:sub(3), ",")
+      table.insert(oc.segs, { kind = "A",
+        x1 = tonumber(n[1]), y1 = tonumber(n[2]),
+        x2 = tonumber(n[3]), y2 = tonumber(n[4]),
+        cx = tonumber(n[5]), cy = tonumber(n[6]),
+        r = tonumber(n[7]), ext = tonumber(n[8]) or 0 })
+    end
+  end
+  if oc_layer == "" or #oc.segs == 0 then return nil, nil end
+  return oc_layer, oc
+end
+
+-- Fallback tool for old manifests (no # tool lines): v0.2 behaviour.
+
 -- Fallback tool for old manifests (no # tool lines): v0.2 behaviour.
 local function fallback_tool(operation, layer)
   if operation == "drill" then
@@ -728,6 +1124,7 @@ function main()
   local plan_summary = nil
   local plan_tools = {}   -- ordered list of tool tables from # tool lines
   local tabs_by_layer = {} -- layer -> {count, length_mm, thickness_mm, is_3d}
+  local overcut_by_layer = {} -- layer -> {into={...}, segs={{kind,x1,y1,x2,y2,[cx,cy,r,]ext}}}
   local post_steps = {}   -- post-processing steps from # post: lines
   local lines = {}
   local fh = io.open(manifest_path, "r")
@@ -776,6 +1173,15 @@ function main()
       local post_txt = line:match("^#%s*post:%s*(.+)$")
       if post_txt then
         table.insert(post_steps, trim(post_txt))
+      end
+      -- F13: one # overcut line per pocket layer that overcuts.
+      -- Old manifests have none; the layer then cuts as before.
+      local oc_txt = line:match("^#%s*overcut:%s*(.+)$")
+      if oc_txt then
+        local oc_layer, oc = parse_overcut_line(oc_txt)
+        if oc_layer ~= nil then
+          overcut_by_layer[oc_layer] = oc
+        end
       end
     elseif line ~= "" then
       table.insert(lines, line)
@@ -833,6 +1239,11 @@ function main()
   -- --- one toolpath per manifest line, in manifest order ---
   local created = 0
   local skipped = 0
+  -- F13: a layer's overcut is applied once (rough and finish share
+  -- the layer, and the second application would be a no-op anyway —
+  -- the bulged spans no longer match the manifest segment).
+  local overcut_done = {}
+  local overcut_applied = {} -- layer -> {changed, into}
   for _, line in ipairs(lines) do
     local parts = split(line, "|")
     local layer = trim(parts[1] or "")
@@ -877,6 +1288,22 @@ function main()
         DisplayMessageBox("multi_layer_dxf: no layer named " .. layer
           .. " in the job. Import the DXF first, or check the manifest.")
         return false
+      end
+      -- F13: extend the pocket's vectors across the shared edge(s)
+      -- before selecting them for pocketing. Pocket layers only;
+      -- facing/drill/profile never carry an overcut.
+      if operation == "pocket" and overcut_by_layer[layer] ~= nil
+          and not overcut_done[layer] then
+        overcut_done[layer] = true
+        local changed, diag = apply_step_overcut(layer_obj, overcut_by_layer[layer])
+        if changed > 0 then
+          overcut_applied[layer] = { changed = changed,
+            into = overcut_by_layer[layer].into }
+        end
+        if diag ~= nil then
+          table.insert(tool_warnings, layer .. ": step overcut — " .. diag
+            .. " (the pocket still cuts, without the overcut there)")
+        end
       end
       local selection = job.Selection
       selection:Clear()
@@ -974,6 +1401,12 @@ function main()
   end
   for _, w in ipairs(tool_warnings) do
     msg = msg .. "\nWARNING: " .. w
+  end
+  for layer, applied in pairs(overcut_applied) do
+    msg = msg .. "\nStep overcut (F13): " .. layer .. " extended "
+      .. applied.changed .. " contour(s) into "
+      .. table.concat(applied.into, ", ")
+      .. " — the step corner cuts clean."
   end
   if #post_steps > 0 then
     msg = msg .. "\n\nAfter the CNC cut:"

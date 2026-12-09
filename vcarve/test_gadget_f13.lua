@@ -387,9 +387,9 @@ local test = [[
   -- blue disc (centre (-25,0), r=15) and the control pocket
   -- (centre (25,15), r=14). The blue circle is the island loop of
   -- the deeper annulus pocket POCKET_D6.00 (r=15..25), so the
-  -- whole full-circle span overcuts. With EM9.53 the extension is
-  -- one tool radius, 4.763 mm after manifest rounding, pushing the
-  -- blue outline to r=19.763 — still inside the annulus far wall
+  -- whole full-circle span overcuts. Plan A is EM6.35, so the
+  -- extension is one tool radius, 3.175 mm, pushing the
+  -- blue outline to r=18.175 — still inside the annulus far wall
   -- at r=25. A DXF CIRCLE imports as one closed arc span whose
   -- start and end coincide and whose midpoint is opposite; the
   -- gadget must grow that span, not shrink it or add degenerate
@@ -404,14 +404,14 @@ local test = [[
     CreateCadContour(blue), CreateCadContour(circles_control) })
   local oc6_layer, oc6 = parse_overcut_line(
     "POCKET_D3.00|into=POCKET_D6.00|"
-      .. "A:-10.000,0.000,-10.000,0.000,-25.000,0.000,15.000,4.763")
+      .. "A:-10.000,0.000,-10.000,0.000,-25.000,0.000,15.000,3.175")
   check("circles: real-part manifest line parses",
         oc6_layer == "POCKET_D3.00" and oc6 ~= nil
           and #oc6.into == 1 and oc6.into[1] == "POCKET_D6.00"
           and #oc6.segs == 1 and oc6.segs[1].kind == "A"
           and approx(oc6.segs[1].cx, -25)
           and approx(oc6.segs[1].r, 15)
-          and approx(oc6.segs[1].ext, 4.763),
+          and approx(oc6.segs[1].ext, 3.175),
         oc6_layer)
   changed, diag = apply_step_overcut(layer6, oc6)
   check("circles: blue disc rebuilt once, clean",
@@ -426,14 +426,14 @@ local test = [[
       control_spans = sp
     end
   end
-  check("circles: blue outline is one full arc at r=19.763",
-        blue_spans ~= nil and approx(blue_spans[1].radius, 19.763)
+  check("circles: blue outline is one full arc at r=18.175",
+        blue_spans ~= nil and approx(blue_spans[1].radius, 18.175)
           and approx(blue_spans[1].centre.y, 0)
-          and approx(blue_spans[1].x1, -5.237)
+          and approx(blue_spans[1].x1, -6.825)
           and approx(blue_spans[1].y1, 0)
-          and approx(blue_spans[1].x2, -5.237)
+          and approx(blue_spans[1].x2, -6.825)
           and approx(blue_spans[1].y2, 0)
-          and approx(blue_spans[1].mid.x, -44.763)
+          and approx(blue_spans[1].mid.x, -43.175)
           and approx(blue_spans[1].mid.y, 0),
         blue_spans and ("radius=" .. tostring(blue_spans[1].radius)
           .. " spans=" .. #blue_spans))

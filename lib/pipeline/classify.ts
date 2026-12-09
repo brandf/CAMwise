@@ -2117,7 +2117,24 @@ async function classifySolid(
   for (const p of pockets) {
     p.start = 0.0;
     p.parent = null;
-    const c = p.face.center;
+    // F13 circles: test a point ON the pocket face, not the face
+    // centre. An annular pocket's centre lies in its hole — for
+    // Brandon's concentric-circles part it lies inside the shallow
+    // blue disc, so the deeper annulus was parented to that disc
+    // and started at its floor instead of clearing from the top.
+    // Nudge the first outer-wire sample a hair toward the centre;
+    // if that leaves the outer wire (a very thin annulus), fall
+    // back to the centre, preserving the old behaviour there.
+    const c = (() => {
+      const first = p.poly[0];
+      if (!first) return p.face.center;
+      const dx = p.face.center.x - first.x;
+      const dy = p.face.center.y - first.y;
+      const len = Math.hypot(dx, dy);
+      if (len <= 1e-9) return p.face.center;
+      const probe = { x: first.x + (dx / len) * 0.1, y: first.y + (dy / len) * 0.1 };
+      return pointInPolygon(probe.x, probe.y, p.poly) ? probe : p.face.center;
+    })();
     for (const q of pockets) {
       if (q === p || q.depth >= p.depth) continue;
       if (pointInPolygon(c.x, c.y, q.poly)) {
@@ -3381,7 +3398,11 @@ async function classifySolid(
       const cy = innerPoly.reduce((s, pt) => s + pt.y, 0) / innerPoly.length;
       let explained: string | null = null;
       for (const q of pockets) {
-        if (q === p || !q.poly.length) continue;
+        // F13 circles: only a DEEPER pocket explains a floor inner
+        // wire. A shallower pocket with the same outline is the
+        // island rising through this floor (the blue disc inside
+        // the annulus), so its outline must stay in this layer.
+        if (q === p || !q.poly.length || q.depth <= p.depth) continue;
         if (sameBbox(innerPoly, q.poly)) {
           explained = "pocket";
           break;

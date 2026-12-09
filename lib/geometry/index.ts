@@ -11,5 +11,6 @@ export * from "./segments.ts";
 export * from "./dxf.ts";
 export * from "./dxf_read.ts";
 export * from "./offset.ts";
+export * from "./step_overcut.ts";
 export * from "./signature.ts";
 export * from "./nurbs.ts";

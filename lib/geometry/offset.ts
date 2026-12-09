@@ -393,6 +393,18 @@ function branchAngle(a: number, ref: number): number {
 const TRACE =
   typeof process !== "undefined" && !!process.env.TOOLPATHS_DEBUG;
 const trace = (m: string) => { if (TRACE) console.error("  [offsetLoop d=" + m + "]"); };
+
+// Two line segments are collinear when their directions are
+// parallel (adjacent loop segments share a vertex, so parallel
+// directions mean the same line). Used by the F13 step join: a
+// split point on a straight edge has collinear neighbours.
+function collinearLines(a: Seg & { kind: "line" }, b: Seg & { kind: "line" }): boolean {
+  const d1x = a.p2.x - a.p1.x, d1y = a.p2.y - a.p1.y;
+  const d2x = b.p2.x - b.p1.x, d2y = b.p2.y - b.p1.y;
+  const l1 = Math.hypot(d1x, d1y), l2 = Math.hypot(d2x, d2y);
+  if (l1 < 1e-9 || l2 < 1e-9) return false;
+  return Math.abs(d1x * d2y - d1y * d2x) / (l1 * l2) < 1e-9;
+}
 /** Offset a closed loop by d (positive = outward for a CCW loop;
  * the loop is normalised to CCW first, so the sign is
  * orientation-independent for the caller). Joins default to the
@@ -419,20 +431,54 @@ const trace = (m: string) => { if (TRACE) console.error("  [offsetLoop d=" + m +
  * validity guards. It self-intersects when the loop pinches at a
  * neck narrower than |d| — that is the input offsetLoopAll splits
  * into lobes. offsetLoop (below) is the guarded single-loop form. */
-function offsetLoopRaw(loop: Loop, d: number, opts?: { join?: "round" | "miter" }): Seg[] | null {
+function offsetLoopRawDetailed(
+  loop: Loop,
+  d: number | number[],
+  opts?: { join?: "round" | "miter" },
+): { segs: Seg[]; offsets: number[]; sources: number[] } | null {
   const pts = loopPoints(loop);
   const ccw = areaOf(pts) > 0;
   let segs = loop.segs;
-  if (!ccw) segs = [...segs].reverse().map(segReverse);
+  // F13: a scalar offsets every segment equally (the historical
+  // behaviour); an array offsets each segment individually — a
+  // pocket edge shared with a deeper cut offsets by 0 (the tool
+  // centre rides the shared edge) while the other edges offset by
+  // the wall offset. The array follows the CCW reversal below so
+  // each offset stays attached to its segment.
+  const ds: number[] = Array.isArray(d) ? [...d] : loop.segs.map(() => d);
+  if (ds.length !== loop.segs.length || ds.some((v) => !Number.isFinite(v))) {
+    trace("per-segment offset array does not match loop");
+    return null;
+  }
+  if (!ccw) {
+    segs = [...segs].reverse().map(segReverse);
+    ds.reverse();
+  }
+  const maxAbs = Math.max(0, ...ds.map((v) => Math.abs(v)));
+  const dLabel = Array.isArray(d) ? `[${ds.map((v) => fmtTrace(v)).join(",")}]` : fmtTrace(d);
   // Offset each segment; an arc whose offset radius vanishes is
   // dropped (its neighbours meet at a miter) — only an empty loop dies.
   const kept: { orig: Seg; off: Seg; idx: number }[] = [];
   for (let si = 0; si < segs.length; si++) {
-    const o = offsetSeg(segs[si], d);
+    const o = offsetSeg(segs[si], ds[si]!);
     if (o) kept.push({ orig: segs[si], off: o, idx: si });
   }
-  if (!kept.length) { trace(`${d} empty after arc drops`); return null; }
+  if (!kept.length) { trace(`${dLabel} empty after arc drops`); return null; }
   const out: Seg[] = [];
+  // Parallel to `out`: each output segment's own offset and source
+  // segment index (-1 for a join/step segment). The sweep-fix
+  // matches arcs by source index — centre+radius matching flips
+  // the second of two semicircular arcs (the annulus outer loop)
+  // and collapses the ring — and the guards check each segment
+  // against its own offset, so a 0-offset shared edge lying on
+  // the boundary never trips the min-distance guard.
+  const outDs: number[] = [];
+  const outSrc: number[] = [];
+  const pushOut = (seg: Seg, offset: number, source: number): void => {
+    out.push(seg);
+    outDs.push(offset);
+    outSrc.push(source);
+  };
   // Round-join arcs, by identity: the trim-arcs block below must
   // not re-miter them (see there), and a splice must not shift
   // their identity — hence objects, not indices.
@@ -440,8 +486,9 @@ function offsetLoopRaw(loop: Loop, d: number, opts?: { join?: "round" | "miter" 
   const n = kept.length;
   for (let i = 0; i < n; i++) {
     const prev = kept[(i + n - 1) % n].off!, cur = kept[i].off!;
+    const dPrev = ds[kept[(i + n - 1) % n].idx]!, dCur = ds[kept[i].idx]!;
     const vertex = segEnd(kept[(i + n - 1) % n].orig);
-    const joinTol = 2 * Math.abs(d) + 5;
+    const joinTol = 2 * maxAbs + 5;
     const cands = segIntersectCandidates(prev, cur)
       .filter((p) => onSeg(p, prev, joinTol) && onSeg(p, cur, joinTol));
     cands.sort((a, b) => dist(a, vertex) - dist(b, vertex));
@@ -461,7 +508,7 @@ function offsetLoopRaw(loop: Loop, d: number, opts?: { join?: "round" | "miter" 
     // wedge — the tool stays at or above the part top there, so
     // the disc's swing around the vertex removes stock above the
     // part top, never the wall below).
-    if (join && (d > 0 || opts?.join === "round") && adjacent && opts?.join !== "miter") {
+    if (join && ((dPrev > 0 && dCur > 0) || opts?.join === "round") && adjacent && opts?.join !== "miter") {
       // A round join is only valid if the arc stays clear of the rest
       // of the boundary: a convex corner shadowed by a nearby wall
       // (Kookabus P02 profile: the corner next to the 4 mm notch)
@@ -476,6 +523,7 @@ function offsetLoopRaw(loop: Loop, d: number, opts?: { join?: "round" | "miter" 
       // arc needs no exclusion: its points sit outside the loop,
       // where the vertex is the nearest loop point, so they never
       // read closer than |d|.)
+      const joinR = Math.min(Math.abs(dPrev), Math.abs(dCur));
       const pe = segEnd(prev), cs = segStart(cur);
       const v = vertex;
       const a0 = Math.atan2(pe.y - v.y, pe.x - v.x);
@@ -485,9 +533,9 @@ function offsetLoopRaw(loop: Loop, d: number, opts?: { join?: "round" | "miter" 
       let gouges = false;
       for (let k = 0; k <= steps; k++) {
         const a = a0 + (span * k) / steps;
-        const p = { x: v.x + Math.abs(d) * Math.cos(a), y: v.y + Math.abs(d) * Math.sin(a) };
+        const p = { x: v.x + joinR * Math.cos(a), y: v.y + joinR * Math.sin(a) };
         let guardD: number;
-        if (d < 0) {
+        if (dPrev < 0 || dCur < 0) {
           guardD = Infinity;
           for (const s of segs) {
             if (s === kept[(i + n - 1) % n].orig || s === kept[i].orig) continue;
@@ -496,7 +544,7 @@ function offsetLoopRaw(loop: Loop, d: number, opts?: { join?: "round" | "miter" 
         } else {
           guardD = distToLoop(p, pts);
         }
-        if (guardD < Math.abs(d) - 0.05) { gouges = true; break; }
+        if (guardD < joinR - 0.05) { gouges = true; break; }
       }
       if (!gouges) {
       // convex corner? (CCW loop: left turn at the vertex). Only at a
@@ -507,7 +555,7 @@ function offsetLoopRaw(loop: Loop, d: number, opts?: { join?: "round" | "miter" 
       const inDir = segDirEnd(kept[(i + n - 1) % n].orig);
       const outDir = segDirStart(kept[i].orig);
       const cross = inDir.x * outDir.y - inDir.y * outDir.x;
-      if (cross > 0 && dist(join, vertex) > Math.abs(d) + 0.01) join = undefined as unknown as Pt;
+      if (cross > 0 && dist(join, vertex) > joinR + 0.01) join = undefined as unknown as Pt;
       }
     }
     if (join) {
@@ -516,8 +564,8 @@ function offsetLoopRaw(loop: Loop, d: number, opts?: { join?: "round" | "miter" 
         if (last.kind === "line") last.p2 = join;
         else last.a1 = branchAngle(Math.atan2(join.y - last.c.y, join.x - last.c.x), last.a1);
       }
-      if (cur.kind === "line") out.push({ kind: "line", p1: join, p2: cur.p2 });
-      else out.push({ kind: "arc", c: cur.c, r: cur.r, a0: branchAngle(Math.atan2(join.y - cur.c.y, join.x - cur.c.x), cur.a0), a1: cur.a1, ccw: cur.ccw });
+      if (cur.kind === "line") pushOut({ kind: "line", p1: join, p2: cur.p2 }, dCur, kept[i].idx);
+      else pushOut({ kind: "arc", c: cur.c, r: cur.r, a0: branchAngle(Math.atan2(join.y - cur.c.y, join.x - cur.c.x), cur.a0), a1: cur.a1, ccw: cur.ccw }, dCur, kept[i].idx);
     } else if (miterPt && onSeg(miterPt, prev, 0.01) && onSeg(miterPt, cur, 0.01)) {
       // Detour: the two offset lines run PAST their miter point
       // (an inward offset's lines run wall to wall), so the plain
@@ -548,27 +596,38 @@ function offsetLoopRaw(loop: Loop, d: number, opts?: { join?: "round" | "miter" 
         if (last.kind === "line") last.p2 = M;
         else last.a1 = branchAngle(Math.atan2(M.y - last.c.y, M.x - last.c.x), last.a1);
       }
-      if (dist(M, pe) > 1e-6) out.push({ kind: "line", p1: M, p2: pe });
+      if (dist(M, pe) > 1e-6) pushOut({ kind: "line", p1: M, p2: pe }, dPrev, kept[(i + n - 1) % n].idx);
       if (dist(pe, cs) > 1e-6) {
         const a0 = Math.atan2(pe.y - vertex.y, pe.x - vertex.x);
         const a1 = Math.atan2(cs.y - vertex.y, cs.x - vertex.x);
-        const arc: Seg = { kind: "arc", c: vertex, r: Math.abs(d), a0, a1, ccw: true };
+        const arc: Seg = { kind: "arc", c: vertex, r: Math.abs(dCur), a0, a1, ccw: true };
         joinArcs.add(arc);
-        out.push(arc);
+        pushOut(arc, dCur, -1);
       }
-      if (dist(cs, M) > 1e-6) out.push({ kind: "line", p1: cs, p2: M });
-      if (cur.kind === "line") out.push({ kind: "line", p1: M, p2: cur.p2 });
-      else out.push({ kind: "arc", c: cur.c, r: cur.r, a0: branchAngle(Math.atan2(M.y - cur.c.y, M.x - cur.c.x), cur.a0), a1: cur.a1, ccw: cur.ccw });
+      if (dist(cs, M) > 1e-6) pushOut({ kind: "line", p1: cs, p2: M }, dCur, kept[i].idx);
+      if (cur.kind === "line") pushOut({ kind: "line", p1: M, p2: cur.p2 }, dCur, kept[i].idx);
+      else pushOut({ kind: "arc", c: cur.c, r: cur.r, a0: branchAngle(Math.atan2(M.y - cur.c.y, M.x - cur.c.x), cur.a0), a1: cur.a1, ccw: cur.ccw }, dCur, kept[i].idx);
     } else {
       const pe = segEnd(prev), cs = segStart(cur);
       if (dist(pe, cs) > 1e-6) {
-        const a0 = Math.atan2(pe.y - vertex.y, pe.x - vertex.x);
-        const a1 = Math.atan2(cs.y - vertex.y, cs.x - vertex.x);
-        const arc: Seg = { kind: "arc", c: vertex, r: Math.abs(d), a0, a1, ccw: true };
-        joinArcs.add(arc);
-        out.push(arc);
+        const prevOrig = kept[(i + n - 1) % n].orig, curOrig = kept[i].orig;
+        if (adjacent && prevOrig.kind === "line" && curOrig.kind === "line" && collinearLines(prevOrig, curOrig)) {
+          // F13 step join: collinear neighbours with different
+          // offsets have parallel offset lines and no miter; join
+          // them with the perpendicular step from pe to cs. For a
+          // uniform offset pe == cs and nothing is pushed, as
+          // before. The step carries the previous segment's
+          // offset: its first point lies |dPrev| from the edge.
+          pushOut({ kind: "line", p1: pe, p2: cs }, dPrev, -1);
+        } else {
+          const a0 = Math.atan2(pe.y - vertex.y, pe.x - vertex.x);
+          const a1 = Math.atan2(cs.y - vertex.y, cs.x - vertex.x);
+          const arc: Seg = { kind: "arc", c: vertex, r: Math.abs(dCur), a0, a1, ccw: true };
+          joinArcs.add(arc);
+          pushOut(arc, dCur, -1);
+        }
       }
-      out.push(cur);
+      pushOut(cur, dCur, kept[i].idx);
     }
   }
   // close: trim the last segment's end to the first segment's start
@@ -576,15 +635,20 @@ function offsetLoopRaw(loop: Loop, d: number, opts?: { join?: "round" | "miter" 
   const first = out[0], last = out[out.length - 1];
   const gap = dist(segEnd(last), segStart(first));
   if (gap > 0.01) {
-    if (gap > 2 * Math.abs(d) + 1) { trace(`${d} closing gap ${fmtTrace(gap)}`); return null; }
+    if (gap > 2 * maxAbs + 1) { trace(`${dLabel} closing gap ${fmtTrace(gap)}`); return null; }
     const p = segStart(first);
     if (last.kind === "line") last.p2 = p;
     else last.a1 = branchAngle(Math.atan2(p.y - last.c.y, p.x - last.c.x), last.a1);
   }
   // Fix arc sweep directions (see above) before the guards run.
-  for (const o of out) {
-    if (o.kind !== "arc") continue;
-    const orig = kept.find((k) => k.orig.kind === "arc" && dist(k.orig.c, o.c) < 0.01 && Math.abs(Math.abs(o.r - k.orig.r) - Math.abs(d)) < 0.05);
+  // Match by SOURCE segment index, never centre+radius: two
+  // semicircular arcs share centre and radius, and the old match
+  // flipped the second arc's sweep, collapsing the annulus outer
+  // ring to zero area (F13 circles, V3 bug B2).
+  for (let oi = 0; oi < out.length; oi++) {
+    const o = out[oi]!;
+    if (o.kind !== "arc" || outSrc[oi]! < 0) continue;
+    const orig = kept.find((k) => k.idx === outSrc[oi]);
     if (!orig || orig.orig.kind !== "arc") continue;
     const span = norm(o.a1 - o.a0) || TAU;
     if (span >= TAU - 1e-9) continue; // full circle: direction-free
@@ -615,6 +679,23 @@ function offsetLoopRaw(loop: Loop, d: number, opts?: { join?: "round" | "miter" 
   // fires there.) A join arc's validity is the gouge guard's
   // job, not the trim's: the guard measures the arc against the
   // rest of the boundary, and the trim must not second-guess it.
+  // Drop degenerate (zero-length) lines: a split sub-segment
+  // exactly wallOff long offsets to a point (an F13 shoulder: the
+  // shared interval is shortened by the tool radius, so the
+  // shoulder beside it is one radius long and its offset collapses
+  // onto the corner miter). The point is already a ring vertex
+  // through its neighbours, so dropping the line changes nothing
+  // about the ring's shape — but the duplicate polyline point it
+  // leaves behind trips selfIntersects. Keep the parallel arrays.
+  for (let oi = out.length - 1; oi >= 0; oi--) {
+    const o = out[oi]!;
+    if (o.kind === "line" && dist(o.p1, o.p2) < 1e-9) {
+      out.splice(oi, 1);
+      outDs.splice(oi, 1);
+      outSrc.splice(oi, 1);
+    }
+  }
+  if (!out.length) { trace(`${dLabel} all segments degenerate`); return null; }
   let trimmed = true;
   while (trimmed) {
     trimmed = false;
@@ -625,9 +706,15 @@ function offsetLoopRaw(loop: Loop, d: number, opts?: { join?: "round" | "miter" 
       const next = out[(i + 1) % out.length];
       if (prev.kind !== "line" || next.kind !== "line") continue;
       for (const p of segIntersectCandidates(prev, next)) {
-        if (onSeg(p, prev, 0.01) && onSeg(p, next, 0.01) && distToLoop(p, pts) >= Math.abs(d) - 0.05) {
+        const trimTol = Math.min(
+          Math.abs(outDs[(i + out.length - 1) % out.length]!),
+          Math.abs(outDs[(i + 1) % out.length]!),
+        );
+        if (onSeg(p, prev, 0.01) && onSeg(p, next, 0.01) && distToLoop(p, pts) >= trimTol - 0.05) {
           prev.p2 = p; next.p1 = p;
           out.splice(i, 1);
+          outDs.splice(i, 1);
+          outSrc.splice(i, 1);
           trimmed = true;
           break;
         }
@@ -635,8 +722,12 @@ function offsetLoopRaw(loop: Loop, d: number, opts?: { join?: "round" | "miter" 
       if (trimmed) break;
     }
   }
-  if (Math.abs(areaOf(loopPoints({ segs: out }))) < 1e-6) { trace(`${d} zero area`); return null; }
-  return out;
+  if (Math.abs(areaOf(loopPoints({ segs: out }))) < 1e-6) { trace(`${dLabel} zero area`); return null; }
+  return { segs: out, offsets: outDs, sources: outSrc };
+}
+
+function offsetLoopRaw(loop: Loop, d: number | number[], opts?: { join?: "round" | "miter" }): Seg[] | null {
+  return offsetLoopRawDetailed(loop, d, opts)?.segs ?? null;
 }
 
 /** The guarded single-loop offset: the raw offset, rejected when
@@ -644,21 +735,31 @@ function offsetLoopRaw(loop: Loop, d: number, opts?: { join?: "round" | "miter" 
  * guards. All existing callers keep this meaning; the trimming
  * offsetter (offsetLoopAll) is the one that recovers lobes from
  * a rejected offset instead of returning null. */
-function offsetLoop(loop: Loop, d: number, opts?: { join?: "round" | "miter" }): Seg[] | null {
-  const out = offsetLoopRaw(loop, d, opts);
-  if (!out) return null;
+function offsetLoop(loop: Loop, d: number | number[], opts?: { join?: "round" | "miter" }): Seg[] | null {
+  const detailed = offsetLoopRawDetailed(loop, d, opts);
+  if (!detailed) return null;
+  const out = detailed.segs;
+  const outDs = detailed.offsets;
+  const outSrc = detailed.sources;
+  const dLabel = Array.isArray(d) ? `[${d.map((v) => fmtTrace(v)).join(",")}]` : fmtTrace(d);
   const pts = loopPoints(loop);
   if (out.length > 1 && selfIntersects(out)) {
-    trace(`${d} self-intersects`);
+    trace(`${dLabel} self-intersects`);
     if (TRACE) for (const o of out) console.error("    si", o.kind === "line" ? `L(${fmtTrace(o.p1.x)},${fmtTrace(o.p1.y)})->(${fmtTrace(o.p2.x)},${fmtTrace(o.p2.y)})` : `A c(${fmtTrace(o.c.x)},${fmtTrace(o.c.y)}) r${fmtTrace(o.r)} a0=${fmtTrace(o.a0)} a1=${fmtTrace(o.a1)} ccw=${o.ccw}`);
     return null;
   }
   // Parallel-curve guard: every point of a valid offset lies at
-  // distance >= |d| from the original boundary (miter vertices lie
-  // farther; round-join points lie exactly |d| from the vertex).
-  // When the offset distance exceeds the local half-width the offset
-  // lines cross and the joins build a spurious inverted loop whose
-  // points sit closer than |d| to the wall — reject it here.
+  // distance >= its own segment's |d| from the original boundary
+  // (miter vertices lie farther; round-join points lie exactly
+  // |d| from the vertex). When the offset distance exceeds the
+  // local half-width the offset lines cross and the joins build a
+  // spurious inverted loop whose points sit closer than |d| to
+  // the wall — reject it here. A 0-offset F13 segment lies ON the
+  // boundary, so its threshold is 0 and the guard is vacuous for
+  // it; a shared endpoint between segments of different offsets
+  // is checked against the smallest incident offset (the corner
+  // where a wall-offset ring steps onto the shared edge sits on
+  // that edge by design).
   // Round-JOIN arcs are exempt from this guard, and so are their
   // endpoints (which are also the adjacent lines' endpoints): a
   // join arc is centred on its vertex, so its points sit closer
@@ -667,28 +768,57 @@ function offsetLoop(loop: Loop, d: number, opts?: { join?: "round" | "miter" }):
   // inward join. The join-block gouge guard (offsetLoopRaw) is
   // the validity check for join arcs: it measures the arc
   // against the REST of the boundary. Join arcs are identified
-  // structurally here — centre on a loop vertex, radius |d| —
-  // because the raw function's join set does not cross the
-  // return boundary; a false match is harmless (an offset arc
-  // that coincided with a vertex at radius |d| would pass this
-  // guard anyway — its points sit at distance |d|).
+  // by source index (-1: built by the join logic, not offset
+  // from an original segment).
+  const isJoinArc = (i: number): boolean => out[i]!.kind === "arc" && outSrc[i] === -1;
   const joinPts: Pt[] = [];
-  for (const o of out) {
-    if (o.kind === "arc" && Math.abs(o.r - Math.abs(d)) < 0.01 && pts.some((q) => dist(q, o.c) < 0.01)) {
-      joinPts.push(segStart(o), segEnd(o));
-    }
+  for (let i = 0; i < out.length; i++) {
+    if (isJoinArc(i)) joinPts.push(segStart(out[i]!), segEnd(out[i]!));
   }
-  const isJoinArc = (o: Seg): boolean =>
-    o.kind === "arc" && Math.abs(o.r - Math.abs(d)) < 0.01 && pts.some((q) => dist(q, o.c) < 0.01);
-  for (const o of out) {
-    if (isJoinArc(o)) continue;
-    for (const p of segPoints(o)) {
+  const incidentOffsets = (p: Pt): number[] => {
+    const offs: number[] = [];
+    for (let i = 0; i < out.length; i++) {
+      if (dist(p, segStart(out[i]!)) < 0.01 || dist(p, segEnd(out[i]!)) < 0.01) {
+        offs.push(outDs[i]!);
+      }
+    }
+    return offs;
+  };
+  for (let i = 0; i < out.length; i++) {
+    if (isJoinArc(i)) continue;
+    const o = out[i]!;
+    // segPoints: a line contributes its endpoints, an arc its
+    // sampled interior too. A line's midpoint is deliberately NOT
+    // checked: an F13 step segment runs from the wall offset down
+    // to the shared edge, so its midpoint sits half a wall offset
+    // from that edge by design.
+    const samples = segPoints(o);
+    for (const p of samples) {
       if (joinPts.some((q) => dist(p, q) < 0.01)) continue;
-      if (distToLoop(p, pts) < Math.abs(d) - 0.05) { trace(`${d} min-dist guard at (${fmtTrace(p.x)},${fmtTrace(p.y)}) dist=${fmtTrace(distToLoop(p, pts))}`); return null; }
-      // an inward offset must stay inside the loop, an outward one
+      const endpoint = dist(p, segStart(o)) < 0.01 || dist(p, segEnd(o)) < 0.01;
+      const offs = endpoint ? incidentOffsets(p) : [outDs[i]!];
+      if (!offs.length) offs.push(outDs[i]!);
+      const threshold = Math.min(...offs.map((v) => Math.abs(v))) - 0.05;
+      const distBoundary = distToLoop(p, pts);
+      if (distBoundary < threshold) {
+        trace(`${dLabel} min-dist guard at (${fmtTrace(p.x)},${fmtTrace(p.y)}) dist=${fmtTrace(distBoundary)}`);
+        return null;
+      }
+      // An inward offset must stay inside the loop, an outward one
       // outside it: at a tooth where the strip is ~2|d| wide the
       // erosion pinches off and the miter lands on the wrong side.
-      if (d < 0 ? !pointInLoop(p, pts) && distToLoop(p, pts) > 0.01 : pointInLoop(p, pts) && distToLoop(p, pts) > 0.01) { trace(`${d} side guard at (${fmtTrace(p.x)},${fmtTrace(p.y)})`); return null; }
+      // At a shared endpoint the point passes when ANY incident
+      // segment's side allows it (the step onto a shared edge ends
+      // inside the loop, which the inward neighbour allows and
+      // the 0-offset segment alone would forbid).
+      if (distBoundary > 0.01) {
+        const inside = pointInLoop(p, pts);
+        const sideOk = offs.some((v) => (v < 0 ? inside : !inside));
+        if (!sideOk) {
+          trace(`${dLabel} side guard at (${fmtTrace(p.x)},${fmtTrace(p.y)})`);
+          return null;
+        }
+      }
     }
   }
   return out;

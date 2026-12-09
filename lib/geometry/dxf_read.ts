@@ -294,3 +294,47 @@ export function readDxfLoops(text: string): Map<string, Loop[]> {
   }
   return out;
 }
+
+/** Typed DXF entities (the pipeline's in-memory form) back to
+ * per-layer loops: the same segment conversion, arc repair, and
+ * assembly readDxfLoops runs on file text, for callers that hold
+ * the entities before the DXF is written (the planner's F13
+ * manifest mirror). ARC angles are degrees in the entity,
+ * radians in the segment, CCW from a0 to a1; CIRCLEs become
+ * full arcs; LWPOLYLINEs become line chains. */
+export function dxfEntitiesToLoops(ents: DxfEntity[]): Map<string, Loop[]> {
+  const byLayer = new Map<string, Seg[]>();
+  const push = (layer: string, s: Seg): void => {
+    if (!byLayer.has(layer)) byLayer.set(layer, []);
+    byLayer.get(layer)!.push(s);
+  };
+  for (const e of ents) {
+    if (e.type === "LINE") {
+      push(e.layer, { kind: "line", p1: { x: e.x1, y: e.y1 }, p2: { x: e.x2, y: e.y2 } });
+    } else if (e.type === "CIRCLE") {
+      push(e.layer, { kind: "arc", c: { x: e.cx, y: e.cy }, r: e.r, a0: 0, a1: TAU, ccw: true });
+    } else if (e.type === "ARC") {
+      push(e.layer, {
+        kind: "arc",
+        c: { x: e.cx, y: e.cy },
+        r: e.r,
+        a0: (e.a0 * Math.PI) / 180,
+        a1: (e.a1 * Math.PI) / 180,
+        ccw: true,
+      });
+    } else {
+      for (let i = 0; i + 1 < e.pts.length; i++) {
+        push(e.layer, { kind: "line", p1: e.pts[i]!, p2: e.pts[i + 1]! });
+      }
+      if (e.closed && e.pts.length > 2) {
+        push(e.layer, { kind: "line", p1: e.pts[e.pts.length - 1]!, p2: e.pts[0]! });
+      }
+    }
+  }
+  const out = new Map<string, Loop[]>();
+  for (const [name, segs] of byLayer) {
+    repairArcsInLayer(segs);
+    out.set(name, assemble(segs).map((loop) => ({ ...loop, layer: name })));
+  }
+  return out;
+}

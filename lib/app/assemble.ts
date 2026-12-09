@@ -59,7 +59,7 @@ import {
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
-import { pyFormatFixed } from "../geometry/index.ts";
+import { extractEntities, pyFormatFixed } from "../geometry/index.ts";
 import {
   CAMWISE_VERSION,
   addGeneratorSkipsToManifest,
@@ -67,6 +67,7 @@ import {
   facingStockTopMm,
   formatToolPlanReport,
   manifestTxt,
+  stepOvercutManifestLines,
   toolplanSettings,
   zeroDepthFacingSkips,
   type PartManifest,
@@ -886,15 +887,44 @@ export function assembleSinglePart(
         job.parts,
         job.parts.length === 1 ? (job.parts[0]?.z_top ?? null) : null,
       );
+      // F13: recompute the # overcut: lines from the flat DXF
+      // when it exists; in manifest mode there is no DXF, so
+      // carry the conversion's prefixed lines across, stripped
+      // of the single part's prefix, rather than dropping them.
+      const flatDxfPath = join(tmpdir, `${stem}.dxf`);
+      const flatEnts = existsSync(flatDxfPath)
+        ? extractEntities(readFileSync(flatDxfPath, "utf-8"))
+        : null;
+      const carriedOvercut = (file: string): string[] => {
+        const path = join(tmpdir, file);
+        if (!existsSync(path)) return [];
+        const strip = (name: string): string =>
+          name.startsWith(prefix) ? name.slice(prefix.length) : name;
+        return readFileSync(path, "utf-8")
+          .split("\n")
+          .filter((line) => line.startsWith("# overcut: "))
+          .map((line) => {
+            const fields = line.slice("# overcut: ".length).split("|");
+            fields[0] = strip(fields[0]!);
+            if (fields[1]?.startsWith("into=")) {
+              fields[1] = `into=${fields[1].slice(5).split(",").map(strip).join(",")}`;
+            }
+            return `# overcut: ${fields.join("|")}`;
+          });
+      };
+      const overcutFor = (plan: typeof flatChosen, file: string): string[] =>
+        flatEnts
+          ? stepOvercutManifestLines(plan, flatLayersForTxt, flatEnts)
+          : carriedOvercut(file);
       writeFileSync(
         join(tmpdir, "manifest.txt"),
-        manifestTxt(flatChosen, flatLayersForTxt, `${stem}.dxf`, settings, job.flags, genSkipped),
+        manifestTxt(flatChosen, flatLayersForTxt, `${stem}.dxf`, settings, job.flags, genSkipped, overcutFor(flatChosen, "manifest.txt")),
       );
       for (const pl of flatToolPlan.plans) {
         if (pl.id !== flatChosen.id) {
           writeFileSync(
             join(tmpdir, `manifest_plan_${pl.id}.txt`),
-            manifestTxt(pl, flatLayersForTxt, `${stem}.dxf`, settings, job.flags, genSkipped),
+            manifestTxt(pl, flatLayersForTxt, `${stem}.dxf`, settings, job.flags, genSkipped, overcutFor(pl, `manifest_plan_${pl.id}.txt`)),
           );
         }
       }
