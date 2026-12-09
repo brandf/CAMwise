@@ -1090,6 +1090,74 @@ describe("delta log + seek (v2)", () => {
     expect(tierDigestFor(other)).not.toBe(tierDigestFor(prep));
   });
 
+  test("same-count move-content edit stales the delta log + snapshots (v426seekfresh)", async () => {
+    // The freshness identity must cover move CONTENT, not just the
+    // tool table + two-sided flag + move count: a delta log staled
+    // off the regen path (hand-edited toolpaths, a copied job dir,
+    // toolpaths replaced at the same move count) must be refused —
+    // the CLI then rebuilds — never silently applied. Measured on
+    // the machined bench job (scratch copy): one feed move shifted
+    // +3 mm at the same 433 moves loaded the kept cache and reported
+    // the old stock (23416.926 mm3) instead of the edited toolpaths'
+    // (23675.431 mm3), ok:true, no warning.
+    const job = multiChunkJob();
+    const prep = prepareSim(job);
+    const { data } = buildSeekData(prep, { checkpointCutSeconds: 60 });
+    const bytes = serializeSeekData(data);
+    // Identity pin: a fresh prep of the same job has the same digest
+    // and the log still loads (both loaders).
+    const prepAgain = prepareSim(structuredClone(job));
+    expect(tierDigestFor(prepAgain)).toBe(data.tierDigest);
+    expect(loadSeekDataIfFresh(prepAgain, bytes)).not.toBeNull();
+    const dir = mkdtempSync(join(tmpdir(), "seek-fresh-"));
+    try {
+      const filePath = join(dir, "delta.bin");
+      writeFileSync(filePath, bytes);
+      expect(await loadSeekDataFromFile(prepAgain, filePath)).not.toBeNull();
+      // Same-count edits: each changes what the sim computes (or when
+      // — slice/checkpoint times) without changing the move count,
+      // the tool table, or the two-sided flag.
+      const edits: [string, (j: ReturnType<typeof multiChunkJob>) => void][] = [
+        ["feed coordinate", (j) => { j.toolpaths.operations[0].moves[2].x += 2; }],
+        ["feed z", (j) => { j.toolpaths.operations[1].moves[2].z += 0.5; }],
+        ["arc direction", (j) => {
+          const arc = j.toolpaths.operations[2].moves[2] as { cw?: boolean };
+          arc.cw = !arc.cw;
+        }],
+        ["feed rate", (j) => { j.toolpaths.operations[0].feed_mm_s *= 2; }],
+        ["clearance", (j) => { j.toolpaths.clearance_z_mm += 1; }],
+      ];
+      for (const [name, edit] of edits) {
+        const edited = structuredClone(job);
+        edit(edited);
+        const prepEdited = prepareSim(edited);
+        expect(prepEdited.flat.moves.length, name).toBe(prep.flat.moves.length);
+        expect(tierDigestFor(prepEdited), name).not.toBe(data.tierDigest);
+        expect(loadSeekDataIfFresh(prepEdited, bytes), name).toBeNull();
+        expect(await loadSeekDataFromFile(prepEdited, filePath), name).toBeNull();
+      }
+      // Snapshot leg: a snapshot written for the original moves must
+      // not load against a log built for the edited moves (the
+      // snapshot header carries the same digest), and still loads
+      // against its own log.
+      const snap = data.snapshots[data.snapshots.length - 1];
+      await writeGridSnapshotFile(dir, snap, data.tierDigest);
+      expect(await loadGridSnapshotFile(dir, data, snap.slice)).not.toBeNull();
+      const edited = structuredClone(job);
+      edited.toolpaths.operations[0].moves[2].x += 2;
+      const { data: dataEdited } = buildSeekData(prepareSim(edited), { checkpointCutSeconds: 60 });
+      expect(await loadGridSnapshotFile(dir, dataEdited, snap.slice)).toBeNull();
+      // Origin leg: the same moves/dims/pitch/top on a shifted stock
+      // origin describe different columns — refused, not applied
+      // offset. (Header x0 is the f32 at byte 28.)
+      const shifted = Buffer.from(bytes);
+      new DataView(shifted.buffer).setFloat32(28, data.x0 + 5, true);
+      expect(loadSeekDataIfFresh(prep, shifted)).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, SLICES_TILE_TIMEOUT_MS);
+
   test("defaults: slice is 30 s of cut time, checkpoints every 300 s", () => {
     expect(SLICE_CUT_SECONDS).toBe(30);
     expect(CHECKPOINT_CUT_SECONDS).toBe(300);
