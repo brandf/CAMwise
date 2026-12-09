@@ -196,7 +196,24 @@ export interface StockOverlay {
    * FAIL, per design calibration (2) — the deviation is
    * recorded, not silent. The flood fill does NOT use these
    * masks: a web inside a hole joins part to part, not part to
-   * sheet, so hole columns are never traversable sheet. */
+   * sheet, so hole columns are never traversable sheet.
+   *
+   * Decision record (v426p02decomp, p06residue §4 item 2):
+   * the kookabus P02 hole-extra windowweb surfaced (+47.45
+   * branch−base) is slug-core interior, NOT corner wedges.
+   * Measured on a fresh home-config job (battery
+   * v426p02decomp §0): hole residue 40.97 = full-height
+   * 37.72 (counted 28.44 = the whole P02 extra_kerf_void,
+   * tab-dropped 5.35, nearEdge-excused 3.93) + tab floor
+   * 3.25 (all dropped) + ramp/other 0.00. EM0.50 wedge per
+   * sharp corner is 0.16 mm³ — two orders below the
+   * full-height residue; loop 1 (~4.0×4.8 mm) is wider than
+   * the tool, so the contour-only pass leaves the interior
+   * beyond disc reach standing full-height on its tabs, the
+   * eight_parts P01 window-slug mechanism. Closure is the
+   * windowweb §4 item 1 decision (generator hole-clearing
+   * or a separated-slug carve-out), pinned minimally in
+   * hole_slug_core.test.ts; no validator change here. */
   holeAt: Uint8Array;
   holePartAt: Uint8Array;
   holeSkippedAt: Uint8Array;
