@@ -363,8 +363,8 @@ function validateToolpaths(
       // so z_top_mm is the part top and z_bottom_mm = part top
       // − start_depth − cut_depth, with z_mm the hole bottom;
       // a facing layer cuts from the STOCK top down to the part
-      // top, so z_top_mm is stockTop and z_bottom_mm = stockTop
-      // − cut_depth. A vcarve entry cuts one centerline run or
+      // top, so z_top_mm is stockTop and z_bottom_mm is the
+      // part top. A vcarve entry cuts one centerline run or
       // one flat pass, so z_bottom_mm is the run's own max depth
       // — a range [z_top_mm − cut_depth, z_top_mm], not a point.
       // start_depth is parsed from the layer name's
@@ -412,13 +412,20 @@ function validateToolpaths(
                 // part top − start_depth − cut_depth. Pocket/profile
                 // already carry the start in z_top_mm, so the bottom
                 // is z_top_mm − cut_depth. Facing starts at the stock
-                // top: the bottom is stockTop − cut_depth. A rough
+                // top and cuts down TO the part top (buildFacing's
+                // z_bottom_mm = part.top_z): the bottom is the part
+                // top, NOT stockTop − est.depth_mm — est.depth is a
+                // plan-time estimate that stales when the stock-top
+                // rule changes (B7: a pre-B7 job's recorded facing
+                // depth no longer equals stock − part), and keying
+                // the check on it blocked rebuilt pre-B7 jobs at
+                // publish. On a fresh job the two agree. A rough
                 // with floor stock (V4.17 bull-nose) stops that much
                 // above the floor — the finish owns the fillet zone.
                 const floorStock = isObj(passObj) && typeof passObj.kind === "string" && typeof entry.layer === "string"
                   ? (planFloorStock.get(`${entry.layer}|${passObj.kind}`) ?? 0)
                   : 0;
-                const floorZ = (isFacing ? topBase : isDrillBore ? topBase - start : expTop) - estDepth;
+                const floorZ = isFacing ? partZ : (isDrillBore ? topBase - start : expTop) - estDepth;
                 // A rough entry whose level sits below the stock is
                 // the floor level (inner rings only, V4.17) — it
                 // reaches the floor; a level at/above the stock
@@ -428,7 +435,7 @@ function validateToolpaths(
                 const reachesFloor = isFiniteNumber(entry.z_mm) && entry.z_mm < floorZ + floorStock - 0.001;
                 const expBot = floorZ + (reachesFloor ? 0 : floorStock);
                 if (!approx(entry.z_bottom_mm, expBot))
-                  { fail(`${where}.z_bottom`, `z_bottom_mm is ${entry.z_bottom_mm} but the model gives ${expBot} (${isFacing ? `stock top ${topBase} − cut_depth ${estDepth}` : isDrillBore ? `part top ${topBase} − start_depth ${start} − cut_depth ${estDepth}` : `z_top_mm ${expTop} − cut_depth ${estDepth}`}${floorStock > 0 ? (reachesFloor ? ` (floor level; floor stock ${floorStock} not applied)` : ` + floor stock ${floorStock}`) : ""})`); opBad = true; }
+                  { fail(`${where}.z_bottom`, `z_bottom_mm is ${entry.z_bottom_mm} but the model gives ${expBot} (${isFacing ? `part top ${partZ} (facing cuts to the part top)` : isDrillBore ? `part top ${topBase} − start_depth ${start} − cut_depth ${estDepth}` : `z_top_mm ${expTop} − cut_depth ${estDepth}`}${floorStock > 0 ? (reachesFloor ? ` (floor level; floor stock ${floorStock} not applied)` : ` + floor stock ${floorStock}`) : ""})`); opBad = true; }
               }
             }
           }
