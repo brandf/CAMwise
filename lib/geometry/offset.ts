@@ -579,6 +579,72 @@ function offsetLoopRawDetailed(
     // point the two offset lines meet at.
     const miterPt = join;
     const adjacent = kept[i].idx === (kept[(i + n - 1) % n].idx + 1) % segs.length;
+    // Vanished-arc facing swing (v426p02facing): a convex corner
+    // arc whose radius is smaller than the tool (kookabus P02:
+    // r=4 corners, EM9.53 R=4.7625) drops out of the inward
+    // offset, its neighbours miter, and the disc on the miter
+    // path cannot reach the arc's diagonal point
+    // (√2·(R−r)+r > R) — a full-depth crescent above the part
+    // top at every corner (14.949 mm³ counted on P02). The sharp
+    // round join below never fires here (the neighbours are not
+    // adjacent — the dropped arc sat between them). On the
+    // facing contour only (join: "round", inward, uniform d,
+    // R ≤ 2r so the swing stays inside the corner square) the
+    // centre instead takes the detour shape around the ARC
+    // CENTRE: the offset lines run past the miter to their
+    // natural ends (tangent points, ρ = R−r past the miter) and
+    // the centre swings on radius ρ the long way (sweep 2π−θ,
+    // through the corner side), so the disc covers the whole
+    // corner arc. The gouge guard is the sharp join's: sample
+    // the swing arc (5° steps) against the rest of the boundary
+    // (incident segs + the dropped arc excluded), refuse within
+    // R−0.05 and keep the miter. The estimator prices the swing
+    // growth ρ·(2·tan(θ/2)+2π−θ) per vanished arc (estFacing);
+    // a guard-refused swing is over-priced by that term (filed,
+    // battery_v426p02facing §4).
+    let swingArc: Seg | null = null;
+    if (
+      join && opts?.join === "round" && !adjacent &&
+      dPrev < 0 && dCur === dPrev &&
+      (kept[i].idx - kept[(i + n - 1) % n].idx - 1 + segs.length) % segs.length === 1
+    ) {
+      const dropped = segs[(kept[(i + n - 1) % n].idx + 1) % segs.length]!;
+      const R = Math.abs(dCur);
+      if (dropped.kind === "arc" && dropped.ccw && R > dropped.r && R <= 2 * dropped.r) {
+        const theta = norm(dropped.a1 - dropped.a0);
+        const rho = R - dropped.r;
+        const pe = segEnd(prev), cs = segStart(cur);
+        if (
+          theta > 1e-9 && theta < Math.PI &&
+          Math.abs(dist(pe, dropped.c) - rho) < 0.01 &&
+          Math.abs(dist(cs, dropped.c) - rho) < 0.01 &&
+          onSeg(join, prev, 0.01) && onSeg(join, cur, 0.01)
+        ) {
+          const a0 = Math.atan2(pe.y - dropped.c.y, pe.x - dropped.c.x);
+          const sweep = TAU - theta;
+          const steps = Math.max(1, Math.ceil(sweep / (Math.PI / 36)));
+          let gouges = false;
+          for (let k = 0; k <= steps; k++) {
+            const a = a0 - (sweep * k) / steps;
+            const p = { x: dropped.c.x + rho * Math.cos(a), y: dropped.c.y + rho * Math.sin(a) };
+            let guardD = Infinity;
+            for (const s of segs) {
+              if (s === kept[(i + n - 1) % n].orig || s === kept[i].orig || s === dropped) continue;
+              guardD = Math.min(guardD, distToSegFull(p, s));
+            }
+            if (guardD < R - 0.05) { gouges = true; break; }
+          }
+          if (!gouges) {
+            swingArc = {
+              kind: "arc", c: dropped.c, r: rho,
+              a0, a1: Math.atan2(cs.y - dropped.c.y, cs.x - dropped.c.x),
+              ccw: false,
+            };
+            join = undefined as unknown as Pt;
+          }
+        }
+      }
+    }
     // A round join is only valid if the arc stays clear of the rest
     // of the boundary ... (miter joins keep the sharp corner — see
     // the header comment — so this block is skipped for them).
@@ -629,10 +695,8 @@ function offsetLoopRawDetailed(
       }
       if (!gouges) {
       // convex corner? (CCW loop: left turn at the vertex). Only at a
-      // genuine sharp vertex: where an arc was dropped between the two
-      // neighbours its offset radius went negative and the corner
-      // becomes sharp, so the miter IS the join (a round arc around
-      // the dropped arc's centre would gouge the corner).
+      // genuine sharp vertex: a dropped arc between the neighbours
+      // is the vanished-arc swing above, not this join.
       const inDir = segDirEnd(kept[(i + n - 1) % n].orig);
       const outDir = segDirStart(kept[i].orig);
       const cross = inDir.x * outDir.y - inDir.y * outDir.x;
@@ -679,9 +743,15 @@ function offsetLoopRawDetailed(
       }
       if (dist(M, pe) > 1e-6) pushOut({ kind: "line", p1: M, p2: pe }, dPrev, kept[(i + n - 1) % n].idx);
       if (dist(pe, cs) > 1e-6) {
-        const a0 = Math.atan2(pe.y - vertex.y, pe.x - vertex.x);
-        const a1 = Math.atan2(cs.y - vertex.y, cs.x - vertex.x);
-        const arc: Seg = { kind: "arc", c: vertex, r: Math.abs(dCur), a0, a1, ccw: true };
+        // The vanished-arc swing arc (around the dropped arc's
+        // centre) replaces the sharp join arc (around the vertex)
+        // when present; the detour shape is identical.
+        const arc: Seg = swingArc ?? {
+          kind: "arc", c: vertex, r: Math.abs(dCur),
+          a0: Math.atan2(pe.y - vertex.y, pe.x - vertex.x),
+          a1: Math.atan2(cs.y - vertex.y, cs.x - vertex.x),
+          ccw: true,
+        };
         joinArcs.add(arc);
         pushOut(arc, dCur, -1);
       }

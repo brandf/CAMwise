@@ -559,10 +559,12 @@ function roundJoinDMax(vertex: Pt, turn: number, nIn: Pt, rest: ClassSeg[], bbox
  * with itself, so its sharp factor is 0 rather than the spurious
  * ±π self-turn, V4.14 follow-up (b)). The contour length
  * at tool radius d is perim − d·sharp, minus d·θ per surviving
- * arc (d < r) and minus the miter term per vanished arc (d ≥ r)
+ * arc (d < r) and minus the miter term per vanished arc (d ≥ r),
+ * plus the vanished-arc swing growth when d ≤ 2r (v426p02facing)
  * — see estFacing. The split is what makes the vanish exact: a
  * rounded corner's arc survives while the tool is smaller than
- * its radius and drops to a miter once the tool reaches it
+ * its radius and drops once the tool reaches it (the generator
+ * then swings around the arc centre, or miters past 2r)
  * (kookabus P01: r=3 arcs vanish at EM12.70, factor 7.189; the
  * same arcs survive at EM6.35, factor 2π — the factor is
  * tool-dependent, so no single number carries it).
@@ -578,9 +580,8 @@ function roundJoinDMax(vertex: Pt, turn: number, nIn: Pt, rest: ClassSeg[], bbox
  * arc terms). `round` sums ONLY over convex LINE-LINE junctions:
  * a junction next to an arc gets no round join (a surviving
  * arc's junctions are tangent-continuous, so the offset line
- * and arc already meet exactly; a vanished arc's junctions stay
- * miters — the join block skips non-adjacent neighbours — so
- * the vanish term already accounts for them), and a concave
+ * and arc already meet exactly; a vanished arc takes the swing
+ * priced in the arc term, not a round join), and a concave
  * junction has no wedge (the disc already covers the vertex).
  * θ is the winding-normalised turn angle (positive convex).
  *

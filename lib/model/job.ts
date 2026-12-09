@@ -283,8 +283,9 @@ export interface LayerEstimate {
    * `offsetLoop(loop, -toolR)` contour exactly, at ANY tool
    * radius — a single number cannot carry it, because the
    * factor is tool-dependent: an arc survives while the tool
-   * radius is below its radius and drops to a miter once the
-   * tool reaches it (kookabus P01: r=3 arcs vanish at EM12.70,
+   * radius is below its radius and drops once the tool reaches
+   * it (the generator swings around the arc centre while
+   * toolR ≤ 2r, v426p02facing; kookabus P01: r=3 arcs vanish at EM12.70,
    * factor 7.189; the same arcs survive at EM6.35, factor 2π).
    * `contour_sharp` is the miter sum over the outline's
    * junctions — Σ 2·tan(θ/2) — so a sharp rectangle reads 8, a

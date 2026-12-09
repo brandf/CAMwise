@@ -1468,7 +1468,15 @@ export function estFacing(
   // per surviving arc (d < r) and minus the miter term per
   // vanished arc (d ≥ r — the arc drops and its neighbours
   // miter, so the contraction is 2·tan(θ/2)·d minus the add-back
-  // (2·tan(θ/2)−θ)·r, continuous at d = r). The round term is
+  // (2·tan(θ/2)−θ)·r, continuous at d = r), plus the vanished-arc
+  // swing growth per vanished arc with d ≤ 2r (v426p02facing:
+  // the generator detours around the arc centre on radius
+  // ρ = d−r, sweep 2π−θ, lines ρ·tan(θ/2) past the miter each
+  // side — growth ρ·(2·tan(θ/2)+2π−θ), continuous at d = r;
+  // past 2r the swing would exit the corner square and the
+  // miter stands, priced as before. A gouge-guard-refused swing
+  // is over-priced by the growth term — filed, battery §4).
+  // The round term is
   // the corner-arc price: at a convex line-line junction the
   // round join runs the two offset lines past the miter point
   // to the walls (the stubs, 2·tan(θ/2)·d) plus the arc (θ·d),
@@ -1539,6 +1547,10 @@ export function estFacing(
       }
       const miter = 2 * Math.tan(theta / 2);
       contourLen -= toolR * miter - (miter - theta) * r;
+      // Vanished-arc swing (v426p02facing, see above).
+      if (toolR <= 2 * r) {
+        contourLen += (toolR - r) * (miter + 2 * Math.PI - theta);
+      }
     }
     // Sharp-side vanish (V4.24 facing-vanish): when the tool
     // diameter reaches the outline's shortest side, the inset

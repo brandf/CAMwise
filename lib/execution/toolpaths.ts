@@ -3055,6 +3055,10 @@ function buildFacing(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
       // Only the facing contour takes an inward round join: a
       // round join on a pocket ring or profile would cut into
       // the wall, so those keep the miter (offsetLoop's default).
+      // A rounded corner smaller than the tool (arc radius <
+      // toolR ≤ 2×arc radius) takes the vanished-arc swing
+      // around the arc centre instead (v426p02facing — the
+      // kookabus P02 r4/EM9.53 crescent); same opt-in.
       const outerOff = offsetLoop(rs.outer.loop, -toolR, { join: "round" });
       if (outerOff) contours.push(outerOff);
       else if (li === 0) entry.skipped.push({ loop: geom.outers.indexOf(rs.outer), reason: "contour_offset_vanished", detail: `facing contour offset ${toolR.toFixed(3)} mm vanished (tool ${tool.id}); raster only` });
