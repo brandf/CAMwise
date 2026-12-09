@@ -169,7 +169,26 @@ export interface StockOverlay {
    * there is uncut sheet at the tool's reach limit, not a missed
    * cut. A partial column anywhere in the band is a genuine
    * partial cut (nothing reaches the overhang to cut it
-   * partway). */
+   * partway).
+   *
+   * Decision record (v426kerfextra, slugcensus §4.3): the
+   * kerf-class extra (zero hole columns) decomposes on fresh
+   * home-config jobs (battery v426kerfextra §0) as corner
+   * wedge only on eight_parts P02/P03/P04/P08 (counted
+   * 19.55/21.2/18.45/21.2; raw wedge matches geometric
+   * (r²−πr²/4)·depth, tab floor dropped, ramp ~0) and, on
+   * kookabus P01 (1491.099), a fixable D13.80 slot centre
+   * strip 969.31 (step overcut replacing the sole clearing
+   * ring — fixed in pocketRings, pinned in
+   * step_overcut_narrow_slot.test.ts; post-fix P01 extra
+   * 642.123, all D18.80: the overcut disc had also been
+   * clearing part of the divider-base strip to z8) plus
+   * D18.80 pocket residue (pre-fix counted 521.79:
+   * EM9.53 corner wedges ~347 + divider-base strip
+   * 170.18 + ramp/chamfer 4.49). The
+   * wedge/strip residue is unreachable material at the
+   * planned tool; closure is the HELD smaller-tool
+   * corner-cleanup decision (p04), not a validator change. */
   kerfAt: Uint8Array;
   kerfCoreAt: Uint8Array;
   /** Per column: the owning part index + 1 for kerf columns (the

@@ -1035,6 +1035,23 @@ export function pocketRings(outer: PocketGeom["outers"][number], wallOff: number
   // floorR — ball-nose / V-bit — must never cap, a zero pitch would
   // loop forever).
   const pitch = floorR > 0 && floorR < stepover ? floorR : stepover;
+  // The overcut must not replace the sole clearing ring
+  // (v426kerfextra, slugcensus §4.3): in a narrow pocket whose
+  // k=1 ring collapses, an overcut k=0 ring riding the shared
+  // walls leaves the centre strip beyond disc reach standing
+  // full depth (kookabus P01 D13.80 slot 60.5x1.6, EM1.00:
+  // 969.31 mm³ counted extra, a 0.6-wide strip per loop). The
+  // uniform k=0 ring clears such a pocket whole, and the
+  // estimator already prices that one ring — so when no inner
+  // ring survives and a uniform ring exists, the uniform ring
+  // wins and no overcut fires. When an inner ring survives the
+  // overcut stands (its disc plus the inner rings cover the
+  // interior); when no uniform ring exists either, the overcut
+  // ring is the only cut available and stands.
+  if (k0 && offsetLoop(loop, -(wallOff + pitch)) === null && offsetLoop(loop, -wallOff) !== null) {
+    k0 = null;
+    stepOvercut = undefined;
+  }
   for (let k = 0; ; k++) {
     const d = -(wallOff + k * pitch);
     let off = k === 0 && k0

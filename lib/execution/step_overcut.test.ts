@@ -195,7 +195,12 @@ describe("F13 buildPocket rings", () => {
   const PART = { name: "Part", z_top: 10, top_z: 10 };
   const layer = { layer: "P-shallow", operation: "pocket", part: "Part", start_depth: 0, cut_depth: 5, floor_z: 5 };
   const plan = { operation: "pocket", kind: "rough", layer: "P-shallow", tool_id: "EM6.35", allowance_mm: 0, overcut_mm_per_side: 0, tabs: null };
-  const shallowLoop = () => rectLoop(10, 15, 30, 25, "P-shallow");
+  // Height 16 (was 10, v426kerfextra): at height 10 with EM6.35
+  // the k=1 ring collapses, so the overcut k=0 ring was the sole
+  // clearing ring and left a 0.475-wide interior strip — the
+  // uniform ring now wins there (step_overcut_narrow_slot.test.ts).
+  // Height 16 keeps a surviving inner ring, the F13 case proper.
+  const shallowLoop = () => rectLoop(10, 15, 30, 31, "P-shallow");
   const deepRegion = () => rectRegion("P-deep", 10, 5, 30, 15);
 
   test("k=0 ring runs on the shared edge when a deeper region is adjacent", () => {
