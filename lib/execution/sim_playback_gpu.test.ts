@@ -566,3 +566,133 @@ describe("GPU progressive playback across a tier upgrade", () => {
     }
   }, 600_000);
 });
+
+// v426bailpin (finishreuse §4 residual 2): bail AFTER a cadence
+// capture. The container job bails=0 and the T-slot job above is
+// single-slice (bails before its only capture), so a capture taken
+// at a chunk tier BELOW the final tier table — restored/promoted
+// after a later bail, and reused by finish once finishreuse lands —
+// was proven only by construction. This synthetic is the smallest
+// shape that reaches it: 50 slow endmill feeds = slices 0–49 (the
+// canonical cadence capture lands at slice 49, chunk 0 Tier 0), then
+// a T-slot op in slices 50–51 bails chunk 0 Tier 0→2 in slice 50.
+// Seams are the established test hooks (seedTierCap 0, as above;
+// sliceCutSeconds 1.5, as sim_slices.test.ts) with the production
+// snapshot interval (50) — 57 moves, 52 slices, captures [49, 51].
+function syntheticBailAfterCaptureJob(): Record<string, unknown> {
+  const emMoves: ToolpathsIn["operations"][number]["moves"] = [
+    { t: "rapid", x: 2, y: 2, z: 15 },
+    { t: "feed", x: 2, y: 2, z: 8 },
+  ];
+  for (let i = 0; i < 50; i++) {
+    emMoves.push({ t: "feed", x: i % 2 === 0 ? 4 : 2, y: 2, z: 8 });
+  }
+  emMoves.push({ t: "rapid", x: 2, y: 2, z: 15 });
+  const em: ToolpathsIn["operations"][number] = {
+    operation: "pocket", layer: "L1", tool_id: "EM3.00",
+    feed_mm_s: 1, plunge_mm_s: 5, spindle_rpm: 20000,
+    pass: { kind: "rough", stepdown_index: null },
+    side: "top",
+    moves: emMoves,
+  };
+  const tslot: ToolpathsIn["operations"][number] = {
+    operation: "pocket", layer: "L1", tool_id: "TSLOT",
+    feed_mm_s: 10, plunge_mm_s: 5, spindle_rpm: 20000,
+    pass: { kind: "rough", stepdown_index: null },
+    side: "top",
+    moves: [
+      { t: "rapid", x: 2, y: 2, z: 15 },
+      { t: "feed", x: 2, y: 2, z: 5 },
+      { t: "feed", x: 4, y: 2, z: 5 },
+      { t: "rapid", x: 4, y: 2, z: 15 },
+    ],
+  };
+  return {
+    parts: [{ z_top: 10 }],
+    material: { thickness: 10 },
+    suggested_material: { x: 20, y: 20, thickness: 10 },
+    tool_plan: {
+      chosen: "A",
+      plans: [{
+        id: "A",
+        tools: [
+          { id: "EM3.00", kind: "endmill", dia_mm: 3 },
+          {
+            id: "TSLOT", kind: "t-slot", dia_mm: 6,
+            neck_dia_mm: 3, head_dia_mm: 6, head_height_mm: 2, head_bottom_mm: 1,
+          },
+        ],
+      }],
+    },
+    toolpaths: {
+      version: 1, plan: "A", clearance_z_mm: 15,
+      operations: [em, tslot],
+      skipped: [],
+      stats: { operations: 2, moves: emMoves.length + 4, rapid: 0, feed: 0, arc: 0 },
+    },
+  };
+}
+
+describe("GPU progressive playback across a bail after capture", () => {
+  test("a pre-bail cadence capture restores exactly after the bail", async () => {
+    const prep = prepareSim(syntheticBailAfterCaptureJob());
+    const pp = runPrepass(prep, { seedTierCap: 0, sliceCutSeconds: 1.5 });
+    expect([...pp.seedTiers]).toEqual([0, 0, 0, 0]);
+    expect(pp.slices).toHaveLength(52);
+    const { dawn, p } = await gpuSession(prep, pp);
+    try {
+      while (!(await stepPlaybackGpu(p))) {}
+      const st = playbackStatusGpu(p);
+      expect(st.complete).toBe(true);
+      expect(st.totalMoves).toBe(57);
+      // Exactly one bail, in slice 50 — after the slice-49 capture.
+      expect(st.bailsResolved).toBe(1);
+      expect(p.manager.sliceOutcomes[50].bails).toHaveLength(1);
+      expect(p.manager.sliceOutcomes[50].bails[0].chunkIdx).toBe(0);
+      expect(p.manager.sliceOutcomes[50].bails[0].requiredTier).toBe(2);
+      expect(p.manager.sliceOutcomes.reduce((a, o) => a + o.bails.length, 0)).toBe(1);
+      // Cadence captures: slice 49 at the pre-bail tier (chunk 0
+      // Tier 0, below the final table), final slice 51 at Tier 2.
+      expect(p.snapshots.map((s) => s.slice)).toEqual([49, 51]);
+      const cap49 = p.snapshots[0];
+      expect(cap49.move).toBe(52);
+      expect(cap49.grid.tiers[0]).toBe(0);
+      expect(cap49.grid.chunks[0]?.tier).toBe(0);
+      expect(p.snapshots[1].move).toBe(57);
+      expect(p.snapshots[1].grid.tiers[0]).toBe(2);
+      expect(p.manager.tiers[0]).toBe(2);
+      // Seek back to the pre-bail capture, after the bail: pure
+      // snapshot restore (nothing applied or reverted), the session
+      // grid promoted to the live tier, grid exact vs the capture.
+      const back = seekPlaybackGpu(p, cap49.move);
+      expect(back.snapshotSlice).toBe(49);
+      expect(back.appliedSlices).toBe(0);
+      expect(back.revertedSlices).toBe(0);
+      expect(back.resimulatedMoves).toBe(0);
+      expect(p.grid.tiers[0]).toBe(2);
+      expect(gridsEqual(p.grid, cap49.grid)).toBe(true);
+      // Forward to the frontier and back again: both pure restores.
+      const fwd = seekPlaybackGpu(p, 57);
+      expect(fwd.snapshotSlice).toBe(51);
+      expect(fwd.appliedSlices).toBe(0);
+      const back2 = seekPlaybackGpu(p, cap49.move);
+      expect(back2.snapshotSlice).toBe(49);
+      expect(back2.appliedSlices).toBe(0);
+      expect(back2.revertedSlices).toBe(0);
+      expect(gridsEqual(p.grid, cap49.grid)).toBe(true);
+      // Discrimination: with the captures dropped the same seek
+      // applies 50 slices from the empty grid — the counts above
+      // fail if capture/restore is forced off.
+      const dropped = { ...partialSeekDataGpu(p), snapshots: [] };
+      const grid = createSimGrid(prep.stock, dropped.pitchMm, dropped.nx, dropped.ny);
+      grid.tiers.set(dropped.tierTable);
+      const rep = seekTo(dropped, prep, grid, createSeekState(), cap49.move);
+      expect(rep.snapshotSlice).toBe(-1);
+      expect(rep.appliedSlices).toBe(50);
+      expect(gridsEqual(grid, cap49.grid)).toBe(true);
+    } finally {
+      disposeGpuPlayback(p);
+      dawn.dispose();
+    }
+  }, 600_000);
+});
