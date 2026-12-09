@@ -39,7 +39,9 @@ import { createSimGrid, cloneSimGrid, gridToHeights, type SimGrid } from "./sim_
 import { compareGridsBanded } from "./sim_gpu.ts";
 import { runPrepass, type PrepassResult } from "./sim_prepass.ts";
 import { acquireDawn } from "./dawn.ts";
-import { gridsEqual } from "./sim_seek.ts";
+import {
+  buildGridSnapshots, createSeekState, gridsEqual, seekTo, snapshotBytes,
+} from "./sim_seek.ts";
 import type { ToolpathsIn } from "./moves.ts";
 import {
   createGpuProgressivePlayback,
@@ -366,7 +368,118 @@ describe("GPU progressive playback on the real container job", () => {
       dawn.dispose();
     }
   }, 600_000);
+
+  // v426finishreuse M1 (RED): finish reuses the captured snapshots.
+  // The session captures at the default cadence during the run
+  // (v426gpucapture), but finishGpuPlayback rebuilds the same set
+  // offline (buildGridSnapshots in buildSeekDataFromManager), so
+  // finish briefly holds captured + rebuilt sets and pays the
+  // rebuild. The finished snapshots must BE the captured objects
+  // (identity — no second set), and the capture-vs-rebuild
+  // equality that licenses reuse is pinned here: same slice /
+  // move / time_s and gridsEqual vs the offline rebuild on the
+  // same finished log. Serialised snapshot bytes are NOT
+  // identical: the captured grid allocates every prepass-seeded
+  // chunk (the CPU builder's snapshot shape), the rebuild only
+  // entry-touched chunks — same endpoints, larger file. The
+  // delta log itself (data.bytes) is unchanged either way.
+  test("finish reuses the snapshots captured during the run", async () => {
+    const { dawn, p } = await gpuSession(containerPrep());
+    try {
+      while (!(await stepPlaybackGpu(p))) {}
+      const captured = [...p.snapshots];
+      expect(captured.map((s) => s.slice)).toEqual([7]);
+      const { data } = finishGpuPlayback(p);
+      expect(data.snapshots.map((s) => s.slice)).toEqual([7]);
+      // Identity: the finished set is the captured set, not a
+      // rebuilt copy held alongside it.
+      expect(data.snapshots[0]).toBe(captured[0]);
+      expect(data.snapshots[0].move).toBe(293);
+      expect(gridsEqual(data.snapshots[0].grid, await boundaryGrid(p))).toBe(true);
+      // A seek on the finished log restores the reused snapshot.
+      const grid = createSimGrid(p.prep.stock, data.pitchMm, data.nx, data.ny);
+      grid.tiers.set(data.tierTable);
+      const rep = seekTo(data, p.prep, grid, createSeekState(), data.moves);
+      expect(rep.snapshotSlice).toBe(7);
+      expect(rep.appliedSlices).toBe(0);
+      expect(gridsEqual(grid, await boundaryGrid(p))).toBe(true);
+      // Equality proof: the offline rebuild of the same log
+      // (buildGridSnapshots replaces data.snapshots) produces the
+      // same snapshot semantically — slice, move, time_s, grid —
+      // at a smaller serialised size (entry-touched chunks only).
+      const rebuilt = buildGridSnapshots(data, p.prep);
+      expect(rebuilt.map((s) => s.slice)).toEqual([7]);
+      expect(rebuilt[0].move).toBe(captured[0].move);
+      expect(rebuilt[0].time_s).toBe(captured[0].time_s);
+      expect(gridsEqual(rebuilt[0].grid, captured[0].grid)).toBe(true);
+      expect(snapshotBytes(captured[0].grid)).toBeGreaterThan(snapshotBytes(rebuilt[0].grid));
+    } finally {
+      disposeGpuPlayback(p);
+      dawn.dispose();
+    }
+  }, 600_000);
+
+  // v426finishreuse M1 (RED): a non-default session interval
+  // captures denser than the finished log's cadence (interval 3
+  // over 8 slices: [2, 5, 7] vs finished [7]). Finish reuses the
+  // captured subset covering the finished cadence — the slice-7
+  // object itself — and the finished set stays the canonical
+  // default-cadence set, semantically the rebuild path's set; the
+  // extra mid-build captures do not leak into the finished log
+  // (retained memory stays the one canonical set).
+  test("finish reuses the cadence subset of a denser capture", async () => {
+    const { dawn, p } = await gpuSession(containerPrep(), undefined, { snapshotSliceInterval: 3 });
+    try {
+      while (!(await stepPlaybackGpu(p))) {}
+      const captured = [...p.snapshots];
+      expect(captured.map((s) => s.slice)).toEqual([2, 5, 7]);
+      const { data } = finishGpuPlayback(p);
+      expect(data.snapshots.map((s) => s.slice)).toEqual([7]);
+      expect(data.snapshots[0]).toBe(captured[2]);
+      expect(data.snapshots[0].move).toBe(293);
+      // Equality at the session cadence too: the offline rebuild
+      // at interval 3 reproduces every captured snapshot.
+      const rebuilt3 = buildGridSnapshots(data, p.prep, 3);
+      expect(rebuilt3.map((s) => s.slice)).toEqual([2, 5, 7]);
+      for (let i = 0; i < captured.length; i++) {
+        expect(rebuilt3[i].move).toBe(captured[i].move);
+        expect(rebuilt3[i].time_s).toBe(captured[i].time_s);
+        expect(gridsEqual(rebuilt3[i].grid, captured[i].grid)).toBe(true);
+        expect(snapshotBytes(captured[i].grid)).toBeGreaterThan(snapshotBytes(rebuilt3[i].grid));
+      }
+    } finally {
+      disposeGpuPlayback(p);
+      dawn.dispose();
+    }
+  }, 600_000);
+
+  // v426finishreuse M1 guard pin: reuse never guesses. A captured
+  // set that does not cleanly cover the finished cadence — here a
+  // duplicate slice-7 capture (the trailing-empty-slice shape:
+  // two captures claiming the cadence slice) — falls back to the
+  // offline rebuild: the finished set is the single canonical
+  // snapshot, exact against the engine boundary grid, and is
+  // neither captured object.
+  test("finish falls back to the rebuild when captures do not cover the cadence cleanly", async () => {
+    const { dawn, p } = await gpuSession(containerPrep());
+    try {
+      while (!(await stepPlaybackGpu(p))) {}
+      const captured = [...p.snapshots];
+      expect(captured.map((s) => s.slice)).toEqual([7]);
+      p.snapshots.push({ ...captured[0], grid: cloneSimGrid(captured[0].grid) });
+      const { data } = finishGpuPlayback(p);
+      expect(data.snapshots.map((s) => s.slice)).toEqual([7]);
+      expect(data.snapshots[0]).not.toBe(captured[0]);
+      expect(data.snapshots[0]).not.toBe(p.snapshots[1]);
+      expect(data.snapshots[0].move).toBe(293);
+      expect(gridsEqual(data.snapshots[0].grid, await boundaryGrid(p))).toBe(true);
+    } finally {
+      disposeGpuPlayback(p);
+      dawn.dispose();
+    }
+  }, 600_000);
 });
+
 
 // The T-slot bail job (sim_bail.test.ts shape): one T-slot op on a
 // 20×20×10 stock, seeds capped at Tier 0, so the kernel bails once
