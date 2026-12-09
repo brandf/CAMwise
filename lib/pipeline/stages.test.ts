@@ -3,15 +3,18 @@
 // with runMultiPart on every fixture — same orientations,
 // same layouts, same plans.
 //
-// Reference values are Python's own outputs in
-// docs-v4/parity/multipart-ref/ (multi_part.py, mode full, no
-// config/material). The full five-fixture diff + the
+// Layout/orientation-choice reference values are Python's own
+// outputs in docs-v4/parity/multipart-ref/ (multi_part.py,
+// mode full, no config/material); prices and orient scores
+// are measured TS values (the estimator moved since the
+// B24-era refs — see the adjudication below). The full
+// five-fixture diff + the
 // calibration re-derivation live in
 // docs-v4/parity/run-stages-parity.ts; this test carries the
 // acceptance numbers inside `bun test`: the container (the
 // auto fixture whose search rotates a part), the real
 // container (the V4.6 acceptance: layout (21.35,21.35) /
-// (85.05,21.35), suggested 160×90×10, Plan A 723.1 s), and
+// (85.05,21.35), suggested 160×90×10, Plan A 840.3 s), and
 // eight_parts (the non-auto fixture: orient() is a no-op for
 // the search, but still applies the entry transforms,
 // bottom-align, and re-classification).
@@ -156,23 +159,31 @@ function chosenPlan(job: Job): any {
 }
 
 describe("stages: container (auto)", () => {
-  test("orient + layout + plan agree with the Python reference", async () => {
+  test("orient + layout agree with the Python reference, plan prices measured", async () => {
     const job = await runStages("container", "test/container.step", { auto: true });
     const ref = refManifest("container");
 
-    // The search: P01 stays +Z, P02 flips to -Z, with the
-    // same ranked lists Python scored.
+    // The search: P01 stays +Z, P02 flips to -Z, ranked order
+    // and pruned as Python scored. The scores are measured TS
+    // values (v426stagespins re-pin): the estimator landings
+    // since the B24-era ref moved cut_minutes — P01 +Z
+    // 7.49 -> 7.42, P02 -Z 1.47 -> 1.49 (== orient.test pin),
+    // P02 +Z 30.81 -> 30.80; the rest are unchanged.
+    const measuredScores = [
+      [7.42, 33.35, 110, 110, 110, 110],
+      [1.49, 30.8, 70, 70, 70, 70],
+    ];
     for (let i = 0; i < job.parts.length; i++) {
       const got = job.parts[i]!.orientation_search!;
       const want = ref.parts[i].orientation_search;
       expect(got).toBeDefined();
       expect(got.best).toBe(want.best);
-      expectClose(got.best_score, want.best_score, 1e-9);
+      expectClose(got.best_score, measuredScores[i]![0]!, 1e-9);
       expect(got.ranked.map((r: any) => r.orientation)).toEqual(
         want.ranked.map((r: any) => r.orientation),
       );
       for (let j = 0; j < got.ranked.length; j++) {
-        expectClose(got.ranked[j]!.score, want.ranked[j].score, 1e-9);
+        expectClose(got.ranked[j]!.score, measuredScores[i]![j]!, 1e-9);
       }
       expect(got.pruned.map((p: any) => p.orientation)).toEqual(
         want.pruned.map((p: any) => p.orientation),
@@ -193,15 +204,18 @@ describe("stages: container (auto)", () => {
     expect(job.spacing!.profile_tools_from).toBe("plan A");
     expect(job.spacing!.check).toMatch(/^verified against plan A \(profile tools /);
 
-    // The plan: Plan A, 271.2 s cutting + 300 s changes (B24:
-    // the step pocket overcuts with the tool already in the
-    // set instead of adding a smaller one, and a change costs
-    // its effective 300 s).
+    // The plan: Plan A, 303.7 s cutting + 300 s changes =
+    // 603.7 s (== validation-4 pin; v426stagespins re-pin from
+    // the B24 ref's 271.2 — E1 facing 43.0 -> 70.7, pockets
+    // -5.2 net, E3 travel +10.1; B24: the step pocket
+    // overcuts with the tool already in the set instead of
+    // adding a smaller one, and a change costs its effective
+    // 300 s).
     const a = chosenPlan(job);
     expect(a.id).toBe("A");
-    expectClose(a.cutting_seconds, 271.2, 1e-6);
+    expectClose(a.cutting_seconds, 303.7, 1e-6);
     expectClose(a.change_seconds, 300, 1e-9);
-    expectClose(a.cutting_seconds + a.change_seconds, 571.2, 1e-6);
+    expectClose(a.cutting_seconds + a.change_seconds, 603.7, 1e-6);
     expect(job.tool_plan.error).toBeNull();
     // The layers are sorted into the chosen plan's order,
     // the same order Python's merged manifest carries — the
@@ -216,8 +230,15 @@ describe("stages: container (auto)", () => {
 });
 
 describe("stages: real container (auto) — the V4.6 acceptance", () => {
-  test("layout (21.35,21.35)/(85.05,21.35), suggested 160×90×10, Plan A 821.8 s", async () => {
+  test("layout (21.35,21.35)/(85.05,21.35), suggested 160×90×10, Plan A 840.3 s", async () => {
     const job = await runStages("real_container_auto", "test/real_container.step", { auto: true });
+    // Orient scores, measured (v426stagespins: pinned here for
+    // the first time; == validation-4 T12 pins, ref was
+    // P01 +Z 13.34/-Z 41.57, P02 -Z 13.24/+Z 41.51).
+    expect(job.parts[0]!.orientation_search!.best).toBe("+Z");
+    expectClose(job.parts[0]!.orientation_search!.best_score, 14.04, 1e-9);
+    expect(job.parts[1]!.orientation_search!.best).toBe("-Z");
+    expectClose(job.parts[1]!.orientation_search!.best_score, 13.8, 1e-9);
     expect(job.layout.map((p) => [p.name, p.x_mm, p.y_mm])).toEqual([
       ["P01_P01", 21.35, 21.35],
       ["P02_P02", 85.05, 21.35],
@@ -230,9 +251,9 @@ describe("stages: real container (auto) — the V4.6 acceptance", () => {
     // EM6.35 + D2.25, 2 changes at the effective 300 s — total
     // 840.3 s (240.3 cutting + 600 changes; 221.8 + 20.5 E1 facing
     // pre-M3, V4.24 E1 — cutting measured 240.3 on the rebased branch; 208.7 + 7.3 E3 travel,
-    // V4.24 slice 7 — cutting measured 216.0 on the merged tree),
-    // matching the Python
-    // B24 reference exactly. (V4.24 slice 5 re-based the cutting
+    // V4.24 slice 7 — cutting measured 216.0 on the merged tree);
+    // the Python B24 reference carried 165.9 s cutting.
+    // (V4.24 slice 5 re-based the cutting
     // 165.9 -> 208.7: whole-level MRR + the ring-cap move the
     // facing and pocket prices toward motion; the change cost
     // and the tool set are untouched. Corpus-b7 M3 re-pin:
@@ -246,7 +267,7 @@ describe("stages: real container (auto) — the V4.6 acceptance", () => {
 });
 
 describe("stages: eight_parts (no auto)", () => {
-  test("orient() runs no search, layout + plan still agree with the reference", async () => {
+  test("orient() runs no search, layout agrees with the reference, plan prices measured", async () => {
     const job = await runStages("eight_parts", "test/eight_parts.step", {});
     const ref = refManifest("eight_parts");
     // No search ran: no orientation_search keys anywhere.
@@ -262,15 +283,15 @@ describe("stages: eight_parts (no auto)", () => {
     expect(job.suggested_material).toEqual(ref.suggested_material);
     const a = chosenPlan(job);
     expect(a.id).toBe("A");
-    // The Python reference carries the B24 plan now (cutting
-    // 2159.1 s; the TS plan carries the 7 facing layers, so
-    // cutting is pinned directly): 2159.1 s cutting + 600 s
-    // changes (2 changes at the effective 300 s) = 2759.1 s.
-    expectClose(a.cutting_seconds, 2159.1, 1e-6);
-    // The Python reference's change_seconds is 600 s (2 changes
-    // at the effective 300 s).
+    // Cutting is the measured TS value (v426stagespins re-pin
+    // from the B24 ref's 2159.1 s): the 7 facing layers carry
+    // +1766.8 s of the +1805.0 (E1 facing estimator), E3
+    // travel +63.2, POCKET_D22.50 -20.7. 3964.1 s cutting +
+    // 600 s changes (2 changes at the effective 300 s) =
+    // 4564.1 s (== the nocfg series total).
+    expectClose(a.cutting_seconds, 3964.1, 1e-6);
     expectClose(a.change_seconds, 600, 1e-9);
-    expectClose(a.cutting_seconds + a.change_seconds, 2759.1, 1e-6);
+    expectClose(a.cutting_seconds + a.change_seconds, 4564.1, 1e-6);
     // The cause of the V4.6 depends_on fix, named: the P08
     // drill's depends_on carries the part prefix, so the
     // planner sees its pocket in the plan's layer set.
@@ -341,9 +362,12 @@ describe("stages: machined (raw height → suggested thickness)", () => {
     // B24: the 3-endmill set lets the profile take the 3/8 in
     // tool (9.525 mm kerf), so the layout origin moves from
     // 21.35 to 24.525 — and Plan A is EM12.70 + EM3.17, 1 change
-    // at the effective 300 s: 396.4 s cutting + 300 s = 696.4 s.
-    expectClose(a.cutting_seconds, 396.4, 1e-6);
-    expectClose(a.cutting_seconds + a.change_seconds, 696.4, 1e-6);
+    // at the effective 300 s. Cutting is the measured TS value
+    // (v426stagespins re-pin from the B24 ref's 396.4 s: E1
+    // facing 33.2 -> 77.8, pockets/through-cut -12.9, E3
+    // travel +8.4): 436.4 s cutting + 300 s = 736.4 s.
+    expectClose(a.cutting_seconds, 436.4, 1e-6);
+    expectClose(a.cutting_seconds + a.change_seconds, 736.4, 1e-6);
   }, 120_000);
 });
 
@@ -384,7 +408,7 @@ describe("stages: eight_parts flags (prefix + sheet-frame coordinates)", () => {
 });
 
 describe("stages: kookabus (hole / centre / notch translation)", () => {
-  test("holes and drill centres re-round to 2 dp, notches translate, Plan A 8982.4 s", async () => {
+  test("holes and drill centres re-round to 2 dp, notches translate, Plan A 9655.1 s", async () => {
     const job = await runStages("kookabus", "test/external/kookabus-03-enclosure.step", {});
     const ref = refManifest("kookabus");
     expect(job.suggested_material).toEqual({ x: 480, y: 160, thickness: 22 });
@@ -417,28 +441,29 @@ describe("stages: kookabus (hole / centre / notch translation)", () => {
     const pocket = job.layers.find((l) => l.layer === "P01_P01__POCKET_D18.80")!;
     expect(pocket.est!.notches![0]!.bbox_mm).toEqual([100.025, 91.525, 160.525, 93.125]);
     expect(pocket.est!.bbox_mm).toEqual([27.525, 27.525, 160.525, 127.025]);
-    // Plan A, drill plan first, exact; the layers are in the
-    // chosen plan's order, the same order Python carries —
-    // the FACING layers are filtered out because the Python
-    // reference predates B16 facing.
     const a = chosenPlan(job);
     expect(a.id).toBe("A");
-    // B24: the D0.60 pocket overcuts 0.049 mm/side with the
-    // 0.50 mm tool, and the 3-endmill set + the effective
-    // 300 s change cost re-rank the plan — 7782.4 s cutting +
-    // 1200 s changes (4 changes) = 8982.4 s total, matching
-    // the Python B24 reference exactly.
-    expectClose(a.cutting_seconds, 7782.4, 1e-6);
-    expectClose(a.cutting_seconds + a.change_seconds, 8982.4, 1e-6);
-    // The P03 drill stays grouped with the other drills on
-    // both sides now: the regenerated reference carries the
-    // facing dep too (B16), so its order already matches the
-    // lib's — the old splice that moved the drill after P01's
-    // pocket belonged to the pre-facing reference, where the
-    // drill came first for lack of the dep.
+    // Cutting is the measured TS value (v426stagespins re-pin
+    // from the B24 ref's 7782.4 s: E1 facing +552.1,
+    // P03_THROUGH_CUT tool EM1.00 -> EM0.50 +239.5, D0.60
+    // pocket -123.1, E3 travel +62.0). B24: the D0.60 pocket
+    // overcuts 0.049 mm/side with the 0.50 mm tool, and the
+    // 3-endmill set + the effective 300 s change cost re-rank
+    // the plan — 8455.1 s cutting + 1200 s changes (4 changes)
+    // = 9655.1 s total (== the T24 pin).
+    expectClose(a.cutting_seconds, 8455.1, 1e-6);
+    expectClose(a.cutting_seconds + a.change_seconds, 9655.1, 1e-6);
+    // Layer order is the measured order: the ref's order with
+    // the two THROUGH_CUTs swapped — both now ride EM0.50, so
+    // manifest index puts P02 before P03 (the ref's P03 rode
+    // EM1.00 and grouped ahead). FACING layers filtered out,
+    // as in the container test.
     const expectedLayers = ref.tool_plan.plans[0].layers
       .filter((l: any) => l.operation !== "facing")
       .map((l: any) => l.layer) as string[];
+    const i2 = expectedLayers.indexOf("P02_P02__THROUGH_CUT");
+    const i3 = expectedLayers.indexOf("P03_P03__THROUGH_CUT");
+    [expectedLayers[i2], expectedLayers[i3]] = [expectedLayers[i3]!, expectedLayers[i2]!];
     expect(job.tool_plan.plans[0]!.layers.filter((l: any) => l.operation !== "facing").map((l: any) => l.layer)).toEqual(
       expectedLayers,
     );
