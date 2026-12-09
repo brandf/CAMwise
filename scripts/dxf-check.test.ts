@@ -125,3 +125,48 @@ describe("independence (§14.2)", () => {
     }
   });
 });
+
+describe("dxfSignature — LWPOLYLINE bulges (v426sigbulge)", () => {
+  // The independent checker implements signature version 2
+  // separately (no lib/ import): a bulged LWPOLYLINE tuple
+  // gains the aligned bare bulge tuple as a 4th element;
+  // zero / rounds-to-zero / non-finite bulges keep the
+  // version-1 tuple, so every golden above stands.
+  const SQ: [number, number][] = [[0, 0], [20, 0], [20, 20], [0, 20]];
+  const lwplB = (bulges: (number | null)[] = [], pts: [number, number][] = SQ): string =>
+    `  0\nLWPOLYLINE\n  8\nL\n 90\n${pts.length}\n 70\n1\n` +
+    pts.map(([x, y], i) => ` 10\n${x}\n 20\n${y}\n` + (bulges[i] != null ? ` 42\n${bulges[i]}\n` : "")).join("");
+  const dxfSigOf = (...ents: string[]): string =>
+    "  0\nSECTION\n  2\nTABLES\n  0\nTABLE\n  2\nLAYER\n" +
+    "  0\nLAYER\n  2\n0\n  0\nLAYER\n  2\nDefpoints\n  0\nLAYER\n  2\nL\n" +
+    `  0\nENDTAB\n  0\nENDSEC\n  0\nSECTION\n  2\nENTITIES\n${ents.join("")}  0\nENDSEC\n  0\nEOF\n`;
+  const CHORD_SIG = "dc6d029fd13e03f06b4adc1a287f201d704658df5bccc916975a362263608683";
+  const BULGED_SIG = "0e1041996362c02f5ee2291c3b16049380df108fc4bd4ebd22b9cad3afc2b63c";
+
+  test("bulged signs as version 2, chorded twin as version 1", () => {
+    expect(dxfSignatureText(dxfSigOf(lwplB()))).toBe(CHORD_SIG);
+    expect(dxfSignatureText(dxfSigOf(lwplB([0.5])))).toBe(BULGED_SIG);
+    expect(dxfSignatureText(dxfSigOf(lwplB([null, null, 0.5])))).not.toBe(BULGED_SIG);
+  });
+
+  test("zero / tiny / non-finite bulges keep the chord signature; huge finite differs, no crash", () => {
+    expect(dxfSignatureText(dxfSigOf(lwplB([0, 0])))).toBe(CHORD_SIG);
+    expect(dxfSignatureText(dxfSigOf(lwplB([1e-5])))).toBe(CHORD_SIG);
+    expect(dxfSignatureText(dxfSigOf(lwplB([-1e-5])))).toBe(CHORD_SIG);
+    for (const b of [NaN, Infinity, -Infinity]) {
+      expect(dxfSignatureText(dxfSigOf(lwplB([b])))).toBe(CHORD_SIG);
+    }
+    expect(dxfSignatureText(dxfSigOf(lwplB([1e308])))).not.toBe(CHORD_SIG);
+    expect(dxfSignatureText(dxfSigOf(lwplB([-1e308])))).not.toBe(CHORD_SIG);
+  });
+
+  test("one-point polyline tuple carries the Python trailing comma", () => {
+    // Canonical form (lib signature): ((np.float64(1.0),
+    // np.float64(2.0)),) — the checker omitted the trailing
+    // comma, so the two canonical signatures disagreed on
+    // one-point polylines (corpus carries none).
+    expect(dxfSignatureText(dxfSigOf(lwplB([], [[1, 2]])))).toBe(
+      "bb77a128d2d4f8fa27196d2ffa03ff0b1c5c32cc03bc1c3a83b7df6598712de6",
+    );
+  });
+});

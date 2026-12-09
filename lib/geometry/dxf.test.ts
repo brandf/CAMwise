@@ -394,3 +394,126 @@ describe("DXF reader — closed LWPOLYLINE closing segment", () => {
     expect(loops[0]!.segs.length).toBe(4);
   });
 });
+
+// ---- v426sigbulge: canonical signature honours bulges ----
+// dxfbulge made loop assembly honour code 42, but the
+// signature tuple stayed pts-only (Python-oracle parity), so
+// a bulged DXF and its chorded twin signed identically while
+// cutting differently. Signature version 2 (this slice):
+// when some per-vertex bulge is effectively nonzero, the
+// LWPOLYLINE tuple gains a fourth element, the aligned bulge
+// tuple, bare Python floats rounded to 4 decimals like the
+// coordinates (bulges are plain code-42 floats, not numpy
+// scalars — only the get_points coordinates carry the
+// np.float64 wrapper). Zero-bulge tuples are byte-identical
+// to version 1, so every recorded corpus/oracle hash stands
+// (corpus census: 152 DXFs, zero nonzero bulges). Effective
+// bulge: non-finite reads as 0 (assembly chords it and
+// writeDxf drops it, so the round-trip signature must too);
+// a bulge rounding to zero at 4 decimals is zero, like a
+// coordinate. Finite huge bulges stay distinct: writeDxf
+// preserves them and the signature is raw-entity identity,
+// not assembled-loop identity (the closed flag is not in
+// the tuple either).
+describe("DXF signature — LWPOLYLINE bulges (v426sigbulge)", () => {
+  const SQ: [number, number][] = [[0, 0], [20, 0], [20, 20], [0, 20]];
+  const lwplB = (bulges: (number | null)[] = [], pts: [number, number][] = SQ, closed = 1): string =>
+    `  0\nLWPOLYLINE\n  8\nL\n 90\n${pts.length}\n 70\n${closed}\n` +
+    pts.map(([x, y], i) => ` 10\n${x}\n 20\n${y}\n` + (bulges[i] != null ? ` 42\n${bulges[i]}\n` : "")).join("");
+  const dxfSigOf = (...ents: string[]): string =>
+    "  0\nSECTION\n  2\nTABLES\n  0\nTABLE\n  2\nLAYER\n" +
+    "  0\nLAYER\n  2\n0\n  0\nLAYER\n  2\nDefpoints\n  0\nLAYER\n  2\nL\n" +
+    `  0\nENDTAB\n  0\nENDSEC\n  0\nSECTION\n  2\nENTITIES\n${ents.join("")}  0\nENDSEC\n  0\nEOF\n`;
+  const chordText = dxfSigOf(lwplB());
+  const bulgedText = dxfSigOf(lwplB([0.5]));
+  // Hash literals from the intended tuple payloads (tuple +
+  // sorted layers "0\nDefpoints\nL", no separator), computed
+  // independently of the implementation.
+  const CHORD_SIG = "dc6d029fd13e03f06b4adc1a287f201d704658df5bccc916975a362263608683";
+  const BULGED_SIG = "0e1041996362c02f5ee2291c3b16049380df108fc4bd4ebd22b9cad3afc2b63c";
+
+  test("typed tuple: bulges append as a bare aligned 4th element", () => {
+    const pts = SQ.map(([x, y]) => ({ x, y }));
+    expect(entityTupleString({ layer: "L", type: "LWPOLYLINE", pts, closed: true, bulges: [0.5, 0, -2, 0] })).toBe(
+      "('L', 'LWPOLYLINE', ((np.float64(0.0), np.float64(0.0)), (np.float64(20.0), np.float64(0.0)), " +
+        "(np.float64(20.0), np.float64(20.0)), (np.float64(0.0), np.float64(20.0))), (0.5, 0.0, -2.0, 0.0))",
+    );
+    // Short bulges pad with zeros to the point count.
+    expect(entityTupleString({ layer: "L", type: "LWPOLYLINE", pts, closed: true, bulges: [0.5] })).toContain(
+      "(0.5, 0.0, 0.0, 0.0))",
+    );
+    // Bulges past the last point have no vertex: truncated,
+    // matching the text path's aligned parse.
+    expect(
+      entityTupleString({ layer: "L", type: "LWPOLYLINE", pts: pts.slice(0, 2), closed: false, bulges: [0, 0, 0.5] }),
+    ).toBe(entityTupleString({ layer: "L", type: "LWPOLYLINE", pts: pts.slice(0, 2), closed: false }));
+    // One point, one bulge: both inner tuples carry the
+    // Python trailing comma.
+    expect(
+      entityTupleString({ layer: "L", type: "LWPOLYLINE", pts: [{ x: 1, y: 2 }], closed: false, bulges: [0.5] }),
+    ).toBe("('L', 'LWPOLYLINE', ((np.float64(1.0), np.float64(2.0)),), (0.5,))");
+  });
+
+  test("bulged text signs differently from its chorded twin; loops differ too", () => {
+    expect(dxfSignature(chordText)).toBe(CHORD_SIG);
+    expect(dxfSignature(bulgedText)).toBe(BULGED_SIG);
+    expect(dxfEqual(bulgedText, chordText)).toBe(false);
+    const kinds = (t: string) =>
+      [...readDxfLoops(t).values()].flatMap((ls) => ls.flatMap((l) => l.segs.map((s) => s.kind)));
+    expect(kinds(chordText)).toEqual(["line", "line", "line", "line"]);
+    expect(kinds(bulgedText)).toContain("arc");
+  });
+
+  test("typed and text entry points agree; writeDxf round-trip preserves the signature", () => {
+    const ents = extractEntities(bulgedText);
+    expect(dxfSignatureOfEntities(ents, ["0", "Defpoints", "L"])).toBe(BULGED_SIG);
+    expect(dxfSignature(writeDxf(ents, ["L"]))).toBe(BULGED_SIG);
+  });
+
+  test("sparse bulge alignment matters: vertex 2 is not vertex 0", () => {
+    expect(dxfSignature(dxfSigOf(lwplB([null, null, 0.5])))).not.toBe(BULGED_SIG);
+    expect(dxfSignature(dxfSigOf(lwplB([null, null, 0.5])))).not.toBe(CHORD_SIG);
+  });
+
+  test("zero, explicit-zero, -0 and rounds-to-zero bulges keep the version-1 tuple", () => {
+    expect(dxfSignature(dxfSigOf(lwplB([0, 0, 0, 0])))).toBe(CHORD_SIG);
+    expect(dxfSignature(dxfSigOf(lwplB([-0])))).toBe(CHORD_SIG);
+    expect(dxfSignature(dxfSigOf(lwplB([1e-5])))).toBe(CHORD_SIG);
+    expect(dxfSignature(dxfSigOf(lwplB([-1e-5])))).toBe(CHORD_SIG);
+    // 0.00006 rounds to 0.0001 at the signature's precision:
+    // distinct, exactly as a coordinate move would be.
+    expect(dxfSignature(dxfSigOf(lwplB([0.00006])))).not.toBe(CHORD_SIG);
+    expect(
+      entityTupleString({
+        layer: "L", type: "LWPOLYLINE",
+        pts: SQ.map(([x, y]) => ({ x, y })), closed: true, bulges: [0.00006, -1e-5, 0, 0],
+      }),
+    ).toContain("(0.0001, 0.0, 0.0, 0.0))");
+  });
+
+  test("hostile bulges: NaN/Inf chord in the signature, huge finite stays distinct, nothing crashes", () => {
+    for (const b of [NaN, Infinity, -Infinity]) {
+      const t = dxfSigOf(lwplB([b]));
+      expect(dxfSignature(t)).toBe(CHORD_SIG);
+      expect(dxfSignature(writeDxf(extractEntities(t), ["L"]))).toBe(CHORD_SIG);
+      expect(
+        entityTupleString({
+          layer: "L", type: "LWPOLYLINE",
+          pts: SQ.map(([x, y]) => ({ x, y })), closed: true, bulges: [b],
+        }),
+      ).toBe(entityTupleString({
+        layer: "L", type: "LWPOLYLINE",
+        pts: SQ.map(([x, y]) => ({ x, y })), closed: true,
+      }));
+    }
+    const huge = dxfSigOf(lwplB([1e308]));
+    expect(dxfSignature(huge)).not.toBe(CHORD_SIG);
+    expect(dxfSignature(writeDxf(extractEntities(huge), ["L"]))).toBe(dxfSignature(huge));
+    expect(
+      entityTupleString({
+        layer: "L", type: "LWPOLYLINE",
+        pts: SQ.map(([x, y]) => ({ x, y })), closed: true, bulges: [1e308],
+      }),
+    ).toContain("(1e+308, 0.0, 0.0, 0.0))");
+  });
+});

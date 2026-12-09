@@ -390,3 +390,34 @@ describe("corpus-b2: ColletWrench profile from the silhouette union (V4.25)", ()
     expect(report).toContain("profile takes the largest");
   }, 20_000);
 });
+
+describe("local canonical signature — LWPOLYLINE bulges (v426sigbulge)", () => {
+  // The test-local signature above is the third implementation
+  // of the canonical form; it must implement signature
+  // version 2 too (np.float64-wrapped coordinates, aligned
+  // bare bulge tuple when some bulge is effectively nonzero),
+  // or a classifier DXF that ever gains a bulged polyline
+  // would sign differently here than in the library. The
+  // pinned fixture signatures carry no ENTITIES LWPOLYLINE,
+  // so they stand unchanged.
+  const SQ: [number, number][] = [[0, 0], [20, 0], [20, 20], [0, 20]];
+  const lwplB = (bulges: (number | null)[] = []): string =>
+    `  0\nLWPOLYLINE\n  8\nL\n 90\n${SQ.length}\n 70\n1\n` +
+    SQ.map(([x, y], i) => ` 10\n${x}\n 20\n${y}\n` + (bulges[i] != null ? ` 42\n${bulges[i]}\n` : "")).join("");
+  const dxfSigOf = (...ents: string[]): string =>
+    "  0\nSECTION\n  2\nTABLES\n  0\nTABLE\n  2\nLAYER\n" +
+    "  0\nLAYER\n  2\n0\n  0\nLAYER\n  2\nDefpoints\n  0\nLAYER\n  2\nL\n" +
+    `  0\nENDTAB\n  0\nENDSEC\n  0\nSECTION\n  2\nENTITIES\n${ents.join("")}  0\nENDSEC\n  0\nEOF\n`;
+
+  test("bulged polyline signs as version 2, chorded twin as version 1", () => {
+    expect(dxfSignature(dxfSigOf(lwplB()))).toBe(
+      "dc6d029fd13e03f06b4adc1a287f201d704658df5bccc916975a362263608683",
+    );
+    expect(dxfSignature(dxfSigOf(lwplB([0.5])))).toBe(
+      "0e1041996362c02f5ee2291c3b16049380df108fc4bd4ebd22b9cad3afc2b63c",
+    );
+    expect(dxfSignature(dxfSigOf(lwplB([NaN])))).toBe(
+      "dc6d029fd13e03f06b4adc1a287f201d704658df5bccc916975a362263608683",
+    );
+  });
+});
