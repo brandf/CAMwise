@@ -213,7 +213,7 @@ export interface StockOverlay {
    * eight_parts P01 window-slug mechanism. Closure is the
    * windowweb §4 item 1 decision (generator hole-clearing
    * or a separated-slug carve-out), pinned minimally in
-   * hole_slug_core.test.ts; no validator change here.
+   * hole_slug_core.test.ts.
    *
    * Census (v426slugcensus, windowweb §4.1 prep): across
    * fresh home-config jobs for all five bench parts, counted
@@ -225,7 +225,12 @@ export interface StockOverlay {
    * nothing is silently hidden. Clearing cost is negligible
    * on the EM6.35 jobs holding 83%+ of volume and dominated
    * by EM0.50 kookabus; battery v426slugcensus §3 prices it
-   * per slug. Totals pinned in slug_census.test.ts. */
+   * per slug. Totals pinned in slug_census.test.ts.
+   * (Accounting update, v426excuseasym: the tab excuse is
+   * now band-bounded, so the above-band share of tab-dropped
+   * stock counts as extra — eight_parts P06 extra 52.605,
+   * P01 2344.4 re-pinned measured; the decomposition and
+   * census totals above are the pre-fix record.) */
   holeAt: Uint8Array;
   holePartAt: Uint8Array;
   holeSkippedAt: Uint8Array;
@@ -242,8 +247,28 @@ export interface StockOverlay {
    * do NOT use it (the fill's attachment is the real signal;
    * the tab check has its own core rule below). */
   edgeAt: Uint8Array;
-  /** Tab-zone columns (1 = inside a tab zone). */
+  /** Tab-zone columns (1 = inside a tab zone). The mask is the
+   * FULL lifted run dilated by one column (the flood fill's
+   * blocking mask), so it is wider than the nominal tab span. */
   tabAt: Uint8Array;
+  /** Per column: the tab band [tabLoAt, tabHiAt] =
+   * [zBot, zBot + thickness] of the tab zone(s) covering the
+   * column (union where zones overlap; propagated through the
+   * one-column dilation), or tabHiAt <= tabLoAt outside every
+   * zone. The extra accumulation excuses only sim stock inside
+   * this band — tab material by design. Stock above the band
+   * in a tab column (a full-height corner wedge or slug core
+   * the disc cannot reach) is extra exactly as it is tab-less:
+   * the blanket isTab drop discarded it whole, which made
+   * counted extra depend on tab presence for identical stock
+   * (v426excuseasym: p06 slot wedge 69.680 both ways, counted
+   * 49.560 tabbed vs 53.040 tab-less; the 3.480 delta was
+   * full-height wedge inside the dilated tabAt, none of it in
+   * a nominal zone). Stored as Int16 centi-mm (lo rounded
+   * down, hi rounded up — generous by <0.01 mm, well under
+   * tol) to keep the overlay planes small on capped grids. */
+  tabLoAt: Int16Array;
+  tabHiAt: Int16Array;
   /** Per column: the tab zone's id (its index in `tabs` + 1),
    * or 0 outside every zone. The tab-integrity check takes the
    * min over a zone's CORE columns (all four neighbours in the
@@ -853,6 +878,10 @@ function markSegZone(
   nx: number, ny: number, x0: number, y0: number, pitchMm: number,
   partAt: Uint8Array,
   tabAt: Uint8Array,
+  tabLoAt: Int16Array,
+  tabHiAt: Int16Array,
+  bandLo: number, // centi-mm
+  bandHi: number, // centi-mm
   zoneIdAt: Uint16Array,
   zoneId: number,
   markZoneId: boolean,
@@ -879,7 +908,7 @@ function markSegZone(
   for (let j = j0; j <= j1; j++) {
     for (let i = i0; i <= i1; i++) {
       const col = j * nx + i;
-      if (partAt[col] || tabAt[col]) continue;
+      if (partAt[col]) continue;
       const p: Pt = { x: x0 + (i + 0.5) * pitchMm, y: y0 + (j + 0.5) * pitchMm };
       let best = Infinity, bestAtStart = false, bestAtEnd = false, bestIdx = -1;
       for (let k = 0; k < segs.length; k++) {
@@ -889,7 +918,16 @@ function markSegZone(
       if (best > r) continue;
       if (bestIdx === 0 && bestAtStart && (p.x - startPt.x) * tanStart.x + (p.y - startPt.y) * tanStart.y < 0) continue;
       if (bestIdx === segs.length - 1 && bestAtEnd && (p.x - endPt.x) * tanEnd.x + (p.y - endPt.y) * tanEnd.y > 0) continue;
+      if (tabAt[col]) {
+        // Already claimed by an earlier zone: still union this
+        // zone's band in, so the excuse covers either tab.
+        if (bandLo < tabLoAt[col]!) tabLoAt[col] = bandLo;
+        if (bandHi > tabHiAt[col]!) tabHiAt[col] = bandHi;
+        continue;
+      }
       tabAt[col] = 1;
+      tabLoAt[col] = bandLo;
+      tabHiAt[col] = bandHi;
       if (markZoneId) zoneIdAt[col] = zoneId;
       cols.push(col);
     }
@@ -1289,6 +1327,8 @@ export function buildStockOverlay(
   // is exact). Zones block the flood fill and carry the
   // tab-integrity check.
   const tabAt = new Uint8Array(nx * ny);
+  const tabLoAt = new Int16Array(nx * ny).fill(32767);
+  const tabHiAt = new Int16Array(nx * ny).fill(-32768);
   const zoneIdAt = new Uint16Array(nx * ny);
   const tabs: TabZone[] = [];
   for (const e of entries) {
@@ -1333,8 +1373,10 @@ export function buildStockOverlay(
         // the nominal marking records zoneIdAt (the core test).
         const nominalSegs = tabTrimSegs(run.segs, r, r);
         if (!nominalSegs.length) continue;
-        const cols = markSegZone(nominalSegs, r, nx, ny, x0, y0, pitchMm, partAt, tabAt, zoneIdAt, zoneId, true);
-        markSegZone(run.segs, r, nx, ny, x0, y0, pitchMm, partAt, tabAt, zoneIdAt, zoneId, false);
+        const bandLo = Math.max(-32768, Math.floor(zBot * 100));
+        const bandHi = Math.min(32767, Math.ceil((zBot + thickness) * 100));
+        const cols = markSegZone(nominalSegs, r, nx, ny, x0, y0, pitchMm, partAt, tabAt, tabLoAt, tabHiAt, bandLo, bandHi, zoneIdAt, zoneId, true);
+        markSegZone(run.segs, r, nx, ny, x0, y0, pitchMm, partAt, tabAt, tabLoAt, tabHiAt, bandLo, bandHi, zoneIdAt, zoneId, false);
         if (!cols.length) continue;
         const midPt = pointAlongSegs(run.segs, run.nominalStart + run.nominalLen / 2);
         const loop = nearestLoop(layer, midPt);
@@ -1393,6 +1435,10 @@ export function buildStockOverlay(
             if ((cx - px) * (cx - px) + (cy - py) * (cy - py) > r * r) continue;
             const col = j * nx + i;
             if (partAt[col]) continue; // kerf side only
+            const bandLo = Math.max(-32768, Math.floor(zBot * 100));
+            const bandHi = Math.min(32767, Math.ceil((zBot + thickness) * 100));
+            if (bandLo < tabLoAt[col]!) tabLoAt[col] = bandLo;
+            if (bandHi > tabHiAt[col]!) tabHiAt[col] = bandHi;
             if (!tabAt[col]) {
               tabAt[col] = 1;
               zoneIdAt[col] = zoneId;
@@ -1422,6 +1468,33 @@ export function buildStockOverlay(
   // min still runs over the nominal zones.
   {
     const dilated = dilateMask(tabAt, nx, ny, pitchMm, pitchMm);
+    // Propagate the tab band into the dilated ring (union of
+    // the 8-neighbours' bands — dilateMask is a square
+    // dilation, so diagonal ring columns have no 4-neighbour
+    // inside the zone) so the extra excuse stays band-bounded
+    // there too — the ring is where the p06 full-height wedge
+    // columns sat.
+    // Collect the ring bands before writing any (a ring
+    // column must not inherit from another ring column), but
+    // without copying the full band planes.
+    const ring: [number, number, number][] = [];
+    for (let c = 0; c < tabAt.length; c++) {
+      if (!dilated[c] || tabAt[c] || partAt[c]) continue;
+      const i = c % nx, j = (c / nx) | 0;
+      let lo = 32767, hi = -32768;
+      for (const d of [
+        i > 0 ? c - 1 : -1, i + 1 < nx ? c + 1 : -1,
+        j > 0 ? c - nx : -1, j + 1 < ny ? c + nx : -1,
+        i > 0 && j > 0 ? c - nx - 1 : -1, i + 1 < nx && j > 0 ? c - nx + 1 : -1,
+        i > 0 && j + 1 < ny ? c + nx - 1 : -1, i + 1 < nx && j + 1 < ny ? c + nx + 1 : -1,
+      ]) {
+        if (d < 0 || tabHiAt[d]! <= tabLoAt[d]!) continue;
+        if (tabLoAt[d]! < lo) lo = tabLoAt[d]!;
+        if (tabHiAt[d]! > hi) hi = tabHiAt[d]!;
+      }
+      if (hi > lo) ring.push([c, lo, hi]);
+    }
+    for (const [c, lo, hi] of ring) { tabLoAt[c] = lo; tabHiAt[c] = hi; }
     for (let c = 0; c < tabAt.length; c++) tabAt[c] = partAt[c] ? 0 : dilated[c];
   }
   // V4.15: a finish layer's surface is the part's top over its
@@ -1453,7 +1526,7 @@ export function buildStockOverlay(
       }
     }
   }
-  return { nx, ny, pitchMm, x0, y0, topMm, partAt, edgeAt, parts, voids, kerfAt, kerfCoreAt, kerfPartAt, kerfMm, holeAt, holePartAt, holeSkippedAt, tabAt, zoneIdAt, tabs, topHeights };
+  return { nx, ny, pitchMm, x0, y0, topMm, partAt, edgeAt, parts, voids, kerfAt, kerfCoreAt, kerfPartAt, kerfMm, holeAt, holePartAt, holeSkippedAt, tabAt, tabLoAt, tabHiAt, zoneIdAt, tabs, topHeights };
 }
 
 // ---------------------------------------------------------------- classify
@@ -1768,15 +1841,42 @@ export function validateStock(
           for (const [a, b] of runs) if (b - a >= tol) maxRun = Math.max(maxRun, b - a);
         }
         // Extra: sim length outside the solid, in portions ≥ tol.
-        // Tab columns' extra is tab material, not extra stock —
-        // it is dropped here (it was never read anywhere; the
-        // per-column tab array it used to feed is deleted).
+        // In a tab column only the tab band [tabLoAt, tabHiAt]
+        // is tab material and excused; stock above (or below)
+        // the band is extra exactly as it is tab-less — the
+        // blanket isTab drop discarded full-height wedge/slug
+        // stock inside the dilated tabAt whole, so counted
+        // extra depended on tab presence for identical stock
+        // (v426excuseasym, tablesszbot §4.1). The band is
+        // subtracted as a union with the solid so a band
+        // overlapping solid is never excused twice.
         let extra = 0;
-        const isTab = overlay.tabAt[col] === 1;
+        const tabLo = overlay.tabLoAt[col]! / 100, tabHi = overlay.tabHiAt[col]! / 100;
+        const hasBand = overlay.tabAt[col] === 1 && tabHi > tabLo;
         for (const m of sim) {
-          let outside = m[1] - m[0];
-          for (const s of solid) outside -= overlapLen(m, s);
-          if (outside >= tol && !isTab) extra += outside;
+          if (!hasBand) {
+            let outside = m[1] - m[0];
+            for (const s of solid) outside -= overlapLen(m, s);
+            if (outside >= tol) extra += outside;
+            continue;
+          }
+          const runs: [number, number][] = [[m[0], m[1]]];
+          const subtract = (a: number, b: number): void => {
+            for (let r = 0; r < runs.length; r++) {
+              const [x, y] = runs[r]!;
+              if (overlapLen([x, y], [a, b]) <= 0) continue;
+              const next: [number, number][] = [];
+              if (a > x) next.push([x, a]);
+              if (b < y) next.push([b, y]);
+              runs.splice(r, 1, ...next);
+              r += next.length - 1;
+            }
+          };
+          for (const s of solid) subtract(s[0], s[1]);
+          subtract(tabLo, tabHi);
+          let outside = 0;
+          for (const [a, b] of runs) outside += b - a;
+          if (outside >= tol) extra += outside;
         }
         oopsieLen[col] = uncovered >= tol ? uncovered : 0;
         oopsieRun[col] = maxRun;

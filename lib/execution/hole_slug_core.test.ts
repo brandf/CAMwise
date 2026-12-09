@@ -20,6 +20,10 @@
 // tabs — the eight_parts P01 window-slug mechanism
 // (windowweb §4 item 1: generator hole-clearing or a
 // separated-slug carve-out), not the P06 wedge mechanism.
+// Since v426excuseasym the tab excuse is band-bounded, so
+// slug stock above the tab band inside tabAt counts too:
+// minimal-case counted extra 131.9 -> 137.413 (the
+// above-band share of the tabAt slug columns).
 // This test pins that decomposition minimally: one
 // 4.05×4.79 through-cut hole (loop 1's bbox), EM0.50,
 // depth 11.9, tabs 2×5×1 (the real P02 plan shape), so a
@@ -128,7 +132,10 @@ describe("P02 hole extra: slug core + tab floor, counted extra is slug interior"
       const vol = len * pitchMm * pitchMm;
       if (len >= 11.8) {
         slugVol += vol;
-        if (len >= tol && !overlay.tabAt[col] && !nearEdge(col)) slugCountedVol += vol;
+        // Counted: beyond nearEdge, and in a tab column only
+        // the part above the 1.0 mm tab band (v426excuseasym).
+        if (len >= tol && !nearEdge(col))
+          slugCountedVol += overlay.tabAt[col] ? (len - 1.0) * pitchMm * pitchMm : vol;
       } else if (Math.abs(hi - 1.0) <= 0.05 && lo <= 0.05) {
         tabFloorVol += vol;
       } else {
@@ -140,11 +147,13 @@ describe("P02 hole extra: slug core + tab floor, counted extra is slug interior"
       `slugCounted ${slugCountedVol.toFixed(2)} tabFloor ${tabFloorVol.toFixed(2)} ` +
       `other ${otherVol.toFixed(2)} pitch ${pitchMm} released ${p02.released}`,
     );
-    // Pins measured on the base tree (see battery log §1).
+    // Pins measured on the base tree (see battery log §1);
+    // counted extra re-pinned 131.9 -> 137.4 in
+    // v426excuseasym (above-band slug in tabAt now counts).
     expect(slugVol).toBeCloseTo(138.6, 0);
-    expect(slugCountedVol).toBeCloseTo(131.9, 0);
+    expect(slugCountedVol).toBeCloseTo(137.4, 0);
     expect(tabFloorVol).toBeCloseTo(5.1, 0);
     expect(otherVol).toBeCloseTo(0, 6);
-    expect(p02.extra_kerf_void_mm3).toBeCloseTo(131.9, 0);
+    expect(p02.extra_kerf_void_mm3).toBeCloseTo(137.4, 0);
   }, 300_000);
 });

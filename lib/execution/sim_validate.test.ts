@@ -105,9 +105,15 @@ function syntheticOverlay(opts: {
     if (inRing) { kerfAt[c] = 1; kerfCoreAt[c] = 1; kerfPartAt[c] = 1; }
   }
   const tabAt = new Uint8Array(nx * ny);
+  const tabLoAt = new Int16Array(nx * ny).fill(32767);
+  const tabHiAt = new Int16Array(nx * ny).fill(-32768);
   const zoneIdAt = new Uint16Array(nx * ny);
   const tabs = (opts.tabs ?? []).map((t, k) => {
-    for (const c of t.cols) { tabAt[c] = 1; zoneIdAt[c] = k + 1; }
+    for (const c of t.cols) {
+      tabAt[c] = 1; zoneIdAt[c] = k + 1;
+      tabLoAt[c] = Math.min(tabLoAt[c]!, 0);
+      tabHiAt[c] = Math.max(tabHiAt[c]!, Math.ceil(t.thicknessMm * 100));
+    }
     return {
       part: 0, loop: k, sMm: 0,
       thicknessMm: t.thicknessMm,
@@ -144,7 +150,7 @@ function syntheticOverlay(opts: {
     holeAt: new Uint8Array(nx * ny),
     holePartAt: new Uint8Array(nx * ny),
     holeSkippedAt: new Uint8Array(nx * ny),
-    tabAt, zoneIdAt, tabs,
+    tabAt, tabLoAt, tabHiAt, zoneIdAt, tabs,
     // V4.15: no finish surface in these synthetic overlays —
     // the flat height governs everywhere.
     topHeights: new Float32Array(nx * ny).fill(Infinity),
@@ -1291,8 +1297,10 @@ const HOME_CLAMPS = {
     // windowweb M2 re-pin: the hole rule flags the stock the
     // ring-only through-cut leaves inside P01's r15 window —
     // the separated slug core (disc r<8.65, full 10 mm height,
-    // ~94k columns) + the tab bridges (1.0 mm) — 2332.4 mm³
-    // after the boundary excuse (column dump probe_holes.log:
+    // ~94k columns) + the tab bridges (1.0 mm) — 2344.4 mm³
+    // after the boundary excuse (2332.4 before v426excuseasym
+    // band-bounded the tab excuse; +12.0 is slug stock above
+    // the tab band inside tabAt; column dump probe_holes.log:
     // raw 2468.32 mm³ over 142,309 uncut columns). The slug is
     // cut free by the annular pass and held only by the tabs,
     // so it must be knocked out for the hole to be empty — the
@@ -1303,7 +1311,7 @@ const HOME_CLAMPS = {
     // is the hole extra alone.
     expect(byPart.get("P01_P01")!.verdict).toBe("fail");
     expect(byPart.get("P01_P01")!.error).toBe("stock_extra");
-    expect(byPart.get("P01_P01")!.extra_volume_mm3).toBeCloseTo(2332.4, 0);
+    expect(byPart.get("P01_P01")!.extra_volume_mm3).toBeCloseTo(2344.4, 0);
     expect(byPart.get("P05_P05")!.verdict).toBe("pass");
     console.log(`eight_parts fresh (stock-triage): ` + v!.parts.map((p) => `${p.part}: ${p.verdict} ${p.error ?? ""} oopsie ${p.oopsie_volume_mm3.toFixed(1)} extra ${p.extra_volume_mm3.toFixed(1)} kerf/void ${p.extra_kerf_void_mm3.toFixed(1)}`).join(", "));
   }, 900_000);
@@ -1399,8 +1407,10 @@ const HOME_CLAMPS = {
     // raw 151.11 is tab floor at 1 mm (~81.5 mm³, dropped
     // by the isTab rule) + the four corner wedges at full
     // height (~69.7 mm³; geometric 4 × (r² − πr²/4) × 8 =
-    // 69.2), no ramp/stepdown residue. The counted 49.56 is
-    // wedge interior beyond the 2-column nearEdge excuse
+    // 69.2), no ramp/stepdown residue. The counted 52.605
+    // (49.56 before v426excuseasym band-bounded the tab
+    // excuse) is wedge interior beyond the 2-column nearEdge
+    // excuse plus the above-band wedge inside tabAt
     // (the pre-windowweb ~12 was the kerf-band subset, not
     // the wedge total). Unreachable material: closure is a
     // smaller-tool corner-cleanup pass or a design fillet
@@ -1413,9 +1423,12 @@ const HOME_CLAMPS = {
     expect(byPart.get("P04_P04")!.released).toBe(false);
     expect(byPart.get("P04_P04")!.attachment_area_mm2).toBeCloseTo(44.8, 0);
     expect(byPart.get("P04_P04")!.extra_kerf_void_mm3).toBeCloseTo(24.9, 0);
-    // P06: kerf/voids 49.6 (windowweb M2 re-pin from 12.2).
+    // P06: kerf/voids 52.6 (windowweb M2 re-pin from 12.2 to
+    // 49.6; v426excuseasym band-bounded the tab excuse, so
+    // the above-band wedge inside tabAt counts: 52.605,
+    // exactly the slot_corner_wedge minimal case).
     expect(byPart.get("P06_P06")!.error).toBe("stock_extra");
-    expect(byPart.get("P06_P06")!.extra_kerf_void_mm3).toBeCloseTo(49.6, 0);
+    expect(byPart.get("P06_P06")!.extra_kerf_void_mm3).toBeCloseTo(52.6, 0);
     // P07 passes clean on the fresh job (oopsie fixed by the
     // stock-triage cap, kerf was already 0).
     expect(byPart.get("P07_P07")!.verdict).toBe("pass");

@@ -20,8 +20,12 @@
 //     cannot reach (geometric 4 x (r² - πr²/4) x 8 = 69.2).
 //   - nothing else: no ramp/stepdown floor (the tabbed
 //     traversal sweeps flat at zBot outside tab coverage).
-// The validator counts 49.56 mm³: the wedge interior beyond
-// the 2-column nearEdge excuse, tab floor dropped. Neither
+// The validator counts 52.605 mm³: the wedge interior beyond
+// the 2-column nearEdge excuse, plus the wedge above the tab
+// band inside tabAt (3.480 mm³ of full-height wedge there;
+// only its bottom 1 mm is tab material — v426excuseasym
+// band-bounded the tab excuse, was 49.56 under the blanket
+// isTab drop), tab floor dropped. Neither
 // side is defective; the residue is unreachable material
 // (closure = smaller-tool corner cleanup or a design fillet,
 // not a sim/generator fix). This test pins that decomposition
@@ -49,7 +53,7 @@ function lwpolyline(layer: string, pts: [number, number][]): string {
 }
 
 describe("P06 slot residue: tab floor + corner wedges, counted extra is wedge interior", () => {
-  test("40x8 slot, EM6.35, tabs 3x5x1: extra 49.6, tab floor dropped, no ramp floor", () => {
+  test("40x8 slot, EM6.35, tabs 3x5x1: extra 52.6, tab floor dropped, no ramp floor", () => {
     const dir = mkdtempSync(join(tmpdir(), "p06-slot-"));
     DIRS.push(dir);
     const outer: [number, number][] = [[-20, -20], [60, -20], [60, 28], [-20, 28], [-20, -20]];
@@ -106,10 +110,12 @@ describe("P06 slot residue: tab floor + corner wedges, counted extra is wedge in
     );
     const v = validateStock(grid, overlay);
     const p06 = v.parts.find((p) => p.part === "P06")!;
-    // The pin, reproduced on the minimal case to the digit.
+    // The pin, reproduced on the minimal case to the digit
+    // (52.605 since v426excuseasym band-bounded the tab
+    // excuse; 49.56 under the blanket isTab drop).
     expect(p06.oopsie_volume_mm3).toBeCloseTo(0, 6);
     expect(p06.released).toBe(true);
-    expect(p06.extra_kerf_void_mm3).toBeCloseTo(49.6, 0);
+    expect(p06.extra_kerf_void_mm3).toBeCloseTo(52.6, 0);
 
     // Decomposition of the slot-interior residue by sim floor
     // height and tab-zone membership.
