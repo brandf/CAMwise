@@ -212,9 +212,10 @@ export type SeekData = {
   slices: SeekSlice[];
   checkpoints: CheckpointEntry[];
   /** The log's identity (§6.4): FNV-1a 64-bit over the tool
-   * table + the two-sided flag + the move count (tierDigestFor).
-   * A log whose digest differs from the job's was built for
-   * different toolpaths. */
+   * table + the operations + every move's content
+   * (tierDigestFor). A log whose digest differs from the job's
+   * was built for different toolpaths — including a same-count
+   * hand edit or a cache copied from another job. */
   tierDigest: string;
   /** The final tier per chunk (§6.4), row-major chunk order
    * (cy * chunksX + cx) — the seek grid is built at these tiers,
@@ -262,14 +263,39 @@ export type CheckpointIndex = {
 
 // ---------------------------------------------------------------- digest
 
-/** The log's identity (§6.4): FNV-1a 64-bit over the tool table
+/** The log's identity (§6.4): FNV-1a 64-bit over everything the
+ * sim's result depends on in the toolpaths — the tool table
  * (tools sorted by id; each contributes its id + kind + diameter
  * + angle + corner radius + neck/head radii + head bottom/top +
- * radius + the re-entrant flag) plus the two-sided flag (any op
- * with side "bottom") plus the move count. Deterministic: same
- * job + same config snapshot -> same digest. Returned as a
- * 16-hex-digit string. */
+ * radius + the re-entrant flag), the clearance height, each
+ * operation (tool, side, feed, move range), and every move's
+ * content (type, operation, end point, arc centre + direction,
+ * duration — a move's start is the previous move's end, and its
+ * length/sweep/radius derive from those, so they need no
+ * separate term; the plunge feed enters through duration).
+ * Move content is the v426seekfresh term: without it a delta log
+ * staled off the regen path — hand-edited toolpaths, a copied
+ * job dir, toolpaths replaced at the same move count — loaded
+ * silently and applied checkpoints built for different moves
+ * (measured on machined: one feed move shifted 3 mm at the same
+ * 433 moves reported the old stock, 258.5 mm3 off, ok:true).
+ * The digest is stamped into the cache at build time (delta
+ * header, snapshot headers, checkpoint index, .cwsim header) and
+ * recomputed from the current toolpaths at load, so a cache
+ * copied from another job is refused even when the job's own
+ * sim stamp matches its toolpaths. A pre-fix cache carries the
+ * old digest and mismatches — refused and rebuilt, which is the
+ * missing-fingerprint shape: no format change, absence/oldness
+ * is never applied. Deterministic: same job + same config
+ * snapshot -> same digest. Returned as a 16-hex-digit string.
+ * Memoized per PreparedSim (a prep is immutable by construction
+ * — prepareSim builds it once): playback asks per seek
+ * (partialSeekData), and the move walk is O(moves). */
+const tierDigestCache = new WeakMap<PreparedSim, string>();
+
 export function tierDigestFor(prep: PreparedSim): string {
+  const cached = tierDigestCache.get(prep);
+  if (cached !== undefined) return cached;
   let h = 0xcbf29ce484222325n;
   const prime = 0x100000001b3n;
   const mask = 0xffffffffffffffffn;
@@ -277,6 +303,18 @@ export function tierDigestFor(prep: PreparedSim): string {
     for (let i = 0; i < s.length; i++) {
       h = ((h ^ BigInt(s.charCodeAt(i))) * prime) & mask;
     }
+  };
+  // Word-wise FNV-1a for the numeric move content: one step per
+  // value (a float mixes as its whole 64-bit pattern) instead of
+  // eight byte steps. Kookabus is 70,767 moves — the walk
+  // measures ~0.15 s once per prep, memoized after that.
+  const mixWord = (w: number): void => {
+    h = ((h ^ BigInt(w >>> 0)) * prime) & mask;
+  };
+  const f64 = new DataView(new ArrayBuffer(8));
+  const mixFloat = (v: number): void => {
+    f64.setFloat64(0, v, true);
+    h = ((h ^ f64.getBigUint64(0, true)) * prime) & mask;
   };
   const ids = [...prep.tools.keys()].sort();
   for (const id of ids) {
@@ -290,7 +328,37 @@ export function tierDigestFor(prep: PreparedSim): string {
   const twoSided = prep.flat.operations.some((op) => op.side === "bottom");
   mix(`two-sided|${twoSided ? 1 : 0}\n`);
   mix(`moves|${prep.flat.moves.length}\n`);
-  return h.toString(16).padStart(16, "0");
+  mixFloat(prep.flat.clearanceZ);
+  for (const op of prep.flat.operations) {
+    mix(`op|${op.toolId}|${op.side}\n`);
+    mixFloat(op.feedMmS);
+    mixWord(op.startMove);
+    mixWord(op.endMove);
+  }
+  for (const m of prep.flat.moves) {
+    mixWord(m.t === "rapid" ? 0 : m.t === "feed" ? 1 : 2);
+    mixWord(m.opIndex);
+    mixFloat(m.end.x);
+    mixFloat(m.end.y);
+    mixFloat(m.end.z);
+    if (m.center) {
+      mixFloat(m.center.x);
+      mixFloat(m.center.y);
+      mixWord(m.cw ? 1 : 0);
+    } else {
+      // Sentinels in place of the centre + direction words, so a
+      // line and an arc to the same end point never share a
+      // digest stream (the move-type word already separates
+      // them; this keeps the stream shape explicit).
+      mixWord(0xffffffff);
+      mixWord(0xffffffff);
+      mixWord(2);
+    }
+    mixFloat(m.durationS);
+  }
+  const digest = h.toString(16).padStart(16, "0");
+  tierDigestCache.set(prep, digest);
+  return digest;
 }
 
 /** The per-chunk tier summary (§7.4) from a tier table:
@@ -2809,11 +2877,30 @@ function headerScalarClose(stored: number, sim: number): boolean {
   return Math.abs(stored - sim) <= 1e-6 * Math.max(1, Math.abs(sim));
 }
 
+/** The freshness rule both loaders share: dims / pitch / top /
+ * stock origin / move count / tier digest must match the prepared
+ * sim. The digest covers move content (tierDigestFor), so a
+ * same-count edit stales the log; the origin terms cover the same
+ * moves on a shifted stock (the log's columns would land offset —
+ * the origin is stock-derived identically for the stock grid and
+ * the prepass grid the log was built on, so a legit log matches). */
+function seekDataFreshFor(prep: PreparedSim, data: SeekData): boolean {
+  const g = prep.grid;
+  return (
+    data.nx === g.nx && data.ny === g.ny &&
+    headerScalarClose(data.pitchMm, g.pitchMm) &&
+    headerScalarClose(data.topMm, g.topMm) &&
+    headerScalarClose(data.x0, g.x0) &&
+    headerScalarClose(data.y0, g.y0) &&
+    data.moves === prep.flat.moves.length &&
+    data.tierDigest === tierDigestFor(prep)
+  );
+}
+
 /** Load a delta log from its file for a prepared sim, or null when
- * it is absent, corrupt, or stale (same freshness rule as
- * loadSeekDataIfFresh — dims / pitch / move count / tier digest
- * must match the prepared sim). The streaming parse keeps the load
- * peak at the parsed data plus one slice's raw bytes. */
+ * it is absent, corrupt, or stale (seekDataFreshFor). The
+ * streaming parse keeps the load peak at the parsed data plus one
+ * slice's raw bytes. */
 export async function loadSeekDataFromFile(prep: PreparedSim, filePath: string): Promise<SeekData | null> {
   let data: SeekData;
   try {
@@ -2821,23 +2908,12 @@ export async function loadSeekDataFromFile(prep: PreparedSim, filePath: string):
   } catch {
     return null;
   }
-  const g = prep.grid;
-  if (
-    data.nx !== g.nx || data.ny !== g.ny ||
-    !headerScalarClose(data.pitchMm, g.pitchMm) ||
-    !headerScalarClose(data.topMm, g.topMm) ||
-    data.moves !== prep.flat.moves.length ||
-    data.tierDigest !== tierDigestFor(prep)
-  ) {
-    return null;
-  }
-  return data;
+  return seekDataFreshFor(prep, data) ? data : null;
 }
 
 /** Load a delta log for a prepared sim, or null when it is absent
- * or stale (dims / pitch / move count / tier digest differ from
- * the prepared sim — a log built for different toolpaths is
- * refused, never silently applied). */
+ * or stale (seekDataFreshFor — a log built for different
+ * toolpaths is refused, never silently applied). */
 export function loadSeekDataIfFresh(prep: PreparedSim, bytes: Uint8Array | null): SeekData | null {
   if (!bytes) return null;
   let data: SeekData;
@@ -2846,17 +2922,7 @@ export function loadSeekDataIfFresh(prep: PreparedSim, bytes: Uint8Array | null)
   } catch {
     return null;
   }
-  const g = prep.grid;
-  if (
-    data.nx !== g.nx || data.ny !== g.ny ||
-    !headerScalarClose(data.pitchMm, g.pitchMm) ||
-    !headerScalarClose(data.topMm, g.topMm) ||
-    data.moves !== prep.flat.moves.length ||
-    data.tierDigest !== tierDigestFor(prep)
-  ) {
-    return null;
-  }
-  return data;
+  return seekDataFreshFor(prep, data) ? data : null;
 }
 
 /** Build seek data for a job object (the CLI path): prepare the
