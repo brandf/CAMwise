@@ -1484,8 +1484,8 @@ describe("snapshot load-all parse speed (v424snapparse)", () => {
       console.warn("skipping snapshot load-all test: staging log / kookabus job not present");
       return;
     }
-    const job = JSON.parse(readFileSync(jobPath, "utf8"));
-    const prep = prepareSim(job);
+    // No prepareSim: the grids are built from the log header
+    // (below), so the job is only a fixture-presence guard.
     const data = await parseSeekDataFromFile(logPath);
     // Guard the fixture identity: if the staging log changes,
     // this fails loudly instead of measuring the wrong slices.
@@ -1502,7 +1502,20 @@ describe("snapshot load-all parse speed (v424snapparse)", () => {
     try {
       const chunksX = Math.ceil(data.nx / 256);
       for (const s of SLICES) {
-        const grid = createSimGrid(prep.stock, data.pitchMm, data.nx, data.ny);
+        // Grid from the LOG HEADER (top/pitch/origin), not
+        // prep.stock (v426snapfixture M2): the fixture pair has
+        // drifted — prep.stock top_mm is 21.8 while the staging
+        // log header top is 22 (origin 0/0 both) — and
+        // loadGridSnapshotFile validates the snapshot header
+        // against the log, so stock-built grids load 0/10 and
+        // the timing bar measures nothing. The snapshots this
+        // test synthesises stand in for the log's own snapshots,
+        // so they carry the log's header scalars (the same
+        // stock-spec shape parseGridSnapshot reconstructs).
+        const grid = createSimGrid(
+          { x_min: data.x0, y_min: data.y0, x_mm: data.nx * data.pitchMm, y_mm: data.ny * data.pitchMm, top_mm: data.topMm, suggested_thickness_mm: null },
+          data.pitchMm, data.nx, data.ny,
+        );
         grid.tiers.set(data.tierTable);
         for (let idx = 0; idx < COUNTS[s]; idx++) {
           const chunk = allocateChunk(grid, idx % chunksX, Math.floor(idx / chunksX), 0 as never);
