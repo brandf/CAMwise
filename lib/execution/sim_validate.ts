@@ -218,7 +218,7 @@ export interface StockOverlay {
    * Census (v426slugcensus, windowweb §4.1 prep): across
    * fresh home-config jobs for all five bench parts, counted
    * slug total is 2789.07 mm³ — eight_parts P01 window slug
-   * 2312.40 (83%), eight P06 36.72, machined 92.82 (4 slugs),
+   * 2312.40 (83%), eight P06 36.72, machined 92.82,
    * kookabus P02 28.44 + P03 318.69; container and
    * real_container have no slugs. Counted slug equals
    * extra_kerf_void wherever a part's extra is hole-only, so
@@ -230,7 +230,24 @@ export interface StockOverlay {
    * now band-bounded, so the above-band share of tab-dropped
    * stock counts as extra — eight_parts P06 extra 52.605,
    * P01 2344.4 re-pinned measured; the decomposition and
-   * census totals above are the pre-fix record.) */
+   * census totals above are the pre-fix record.)
+   *
+   * Loop-bbox correction (v426slugbbox, slugcensus §4.1):
+   * true THROUGH_CUT loop bboxes read DXF-side (est
+   * loops[].min_width_mm agrees) — eight P01 30×30 circle
+   * EM6.35 and kookabus P02 loop1 4.049×4.792 EM0.50 match
+   * the census inferred dims exactly, but eight P06 and
+   * machined are each ONE slot loop (40×8 / 26×8, EM6.35,
+   * min width 8 between dia and 2·dia) whose four residue
+   * components are corner caps, not four slugs in ~15.5 mm
+   * loops; kookabus P03 is a 22.4×4.6 channel (slug-bearing
+   * bar 2.6 tall), not 22.5×2.7. No hybrid clear/carve-out
+   * flip (the tool ≥ 3 mm clause keeps the EM6.35 rows
+   * clear, kookabus stays carve-out); the correction is
+   * mechanism — corner caps take a centreline/corner pass,
+   * a separated-slug carve-out does not apply to them.
+   * Census volumes unchanged. Pinned in
+   * slug_loop_bbox.test.ts. */
   holeAt: Uint8Array;
   holePartAt: Uint8Array;
   holeSkippedAt: Uint8Array;
