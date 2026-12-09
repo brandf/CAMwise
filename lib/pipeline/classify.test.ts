@@ -27,15 +27,30 @@
 // Run: bun test lib/pipeline/classify.test.ts (~5 s, kernel init
 // dominates; the classify itself is <1 s per part).
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
-import { createHash } from "node:crypto";
 import { readFileSync, rmSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { createKernel, type Kernel } from "../kernel/index.ts";
 import { classifyStep, type PartManifest } from "./classify.ts";
 import { jobDirFromPath } from "../model/job-store.ts";
 import type { ResolvedConfig } from "../model/config.ts";
-import { pyRound } from "../geometry/segments.ts";
-import { roundTo4Exact } from "../geometry/signature.ts";
+// The DXF signature is the library signer's (signature
+// version 2). This file used to carry a third, test-local
+// implementation; it diverged from lib/checker on BLOCKS
+// geometry, exponent formatting, unknown entity types and
+// layer quoting (v426classifylocal M1 pins below), while
+// agreeing on every classify-generated fixture — the worst
+// kind of drift, invisible exactly where it was exercised.
+// Independence trade, stated plainly: this parity test no
+// longer re-implements the canonical form, so a signer bug
+// that also moved the pinned Python hashes' comparison
+// would hide here. It cannot hide everywhere: the pins are
+// external Python-oracle hashes, dxf.test.ts pins the lib
+// signer against those oracles, and scripts/dxf-check.ts
+// remains a fully independent second implementation (its
+// own test asserts it imports no lib code) agreeing with
+// the lib on all 152 corpus DXFs. Two implementations with
+// oracle pins beat three with one silently drifting.
+import { dxfSignature } from "../geometry/signature.ts";
 
 const REPO = new URL("../../", import.meta.url).pathname;
 const REF = join(REPO, "docs-v4/parity/classify-ref");
@@ -129,134 +144,6 @@ function jsonDiff(a: unknown, b: unknown, path: string, out: string[]): void {
     return;
   }
   if (a !== b) out.push(`${path}: ${JSON.stringify(a)} vs ${JSON.stringify(b)}`);
-}
-
-/** Python float repr for a rounded value: integral floats
- * print as "12.0" (not "12"), -0.0 prints as "-0.0". */
-function pyFloat(v: number): string {
-  if (Object.is(v, -0)) return "-0.0";
-  if (Number.isInteger(v)) return `${v}.0`;
-  return String(v);
-}
-
-/** Python str(tuple): ('a', 'b', 1.5, (2.0, 3.0)) — single
- * quotes, ", " separators, nested parens. The signature hashes
- * these strings, so the format must match mldxf_dxf exactly. */
-function pyTuple(items: unknown[]): string {
-  const inner = items
-    .map((v) => {
-      if (typeof v === "string") return `'${v}'`;
-      if (typeof v === "number") return pyFloat(v);
-      if (Array.isArray(v)) return pyTuple(v);
-      return String(v);
-    })
-    .join(", ");
-  return `(${inner}${items.length === 1 ? "," : ""})`;
-}
-
-/** Canonical DXF signature (mldxf_dxf.dxf_signature, signature
- * version 2 for bulged LWPOLYLINEs — v426sigbulge): sha256 of
- * the sorted modelspace entities (layer, type, geometry rounded
- * to 4 decimals) plus the sorted layer names, the two joins
- * concatenated with no separator. Minimal group-code parser for
- * the four entity types the pipeline emits. Every layer in these
- * fixtures carries at least one entity, so the layer set taken
- * from the entities equals the layer table. LWPOLYLINE points
- * render np.float64-wrapped (ezdxf get_points) and an
- * effectively-nonzero bulge appends the aligned bare bulge
- * tuple, exactly as lib/geometry/signature.ts; the pinned
- * fixture DXFs carry no ENTITIES LWPOLYLINE, so their
- * signatures are unchanged. */
-function dxfSignature(text: string): string {
-  const lines = text.split(/\r?\n/);
-  const pairs: [number, string][] = [];
-  for (let i = 0; i + 1 < lines.length; i += 2) {
-    const code = Number.parseInt(lines[i]!.trim(), 10);
-    if (!Number.isNaN(code)) pairs.push([code, lines[i + 1]!]);
-  }
-  const ents: string[] = [];
-  // Layer names come from the LAYER table (the writer always
-  // adds the implicit "0" and "Defpoints", as ezdxf does — the
-  // signature hashes the table, not the entities' layers).
-  const layers = new Set<string>();
-  let cur: { type: string; g: Map<number, string[]>; pairs: [number, string][] } | null = null;
-  let inLayerEntry = false;
-  const flush = () => {
-    if (!cur) return;
-    const g = cur.g;
-    const get = (c: number): string | undefined => g.get(c)?.[0];
-    const layer = get(8) ?? "0";
-    const r4 = (v: string | undefined): number => pyRound(Number(v ?? 0), 4);
-    if (cur.type === "LINE") {
-      ents.push(pyTuple([layer, "LINE", r4(get(10)), r4(get(20)), r4(get(11)), r4(get(21))]));
-    } else if (cur.type === "CIRCLE") {
-      ents.push(pyTuple([layer, "CIRCLE", r4(get(10)), r4(get(20)), r4(get(40))]));
-    } else if (cur.type === "ARC") {
-      ents.push(pyTuple([layer, "ARC", r4(get(10)), r4(get(20)), r4(get(40)), r4(get(50)), r4(get(51))]));
-    } else if (cur.type === "LWPOLYLINE") {
-      // Per-vertex walk (code 42 aligns to its vertex; the
-      // code->values map alone would lose sparse alignment).
-      const pts: [string, string][] = [];
-      const bulges: number[] = [];
-      let px: string | null = null;
-      let pendingBulge: number | null = null;
-      for (const [c, v] of cur.pairs) {
-        if (c === 10) px = v;
-        else if (c === 20 && px !== null) {
-          pts.push([px, v]);
-          bulges.push(pendingBulge ?? 0);
-          px = null;
-          pendingBulge = null;
-        } else if (c === 42) {
-          if (px !== null) pendingBulge = Number(v);
-          else if (pts.length > 0) bulges[pts.length - 1] = Number(v);
-        }
-      }
-      const points = pts.map(
-        ([x, y]) => `(np.float64(${pyFloat(r4(x))}), np.float64(${pyFloat(r4(y))}))`,
-      );
-      const inner =
-        points.length === 0 ? "()" : points.length === 1 ? `(${points[0]},)` : `(${points.join(", ")})`;
-      const eff = bulges.map((b) => {
-        if (!Number.isFinite(b)) return 0;
-        // Bulge rounding is the signature's exact rule, not
-        // the classifier's pyRound (they differ on near-ties).
-        const r = roundTo4Exact(b);
-        return r === 0 ? 0 : r;
-      });
-      if (!eff.some((b) => b !== 0)) {
-        ents.push(`('${layer}', 'LWPOLYLINE', ${inner})`);
-      } else {
-        const bulgeStr = eff.map((b) => pyFloat(b)).join(", ");
-        const bulgeInner = eff.length === 1 ? `(${bulgeStr},)` : `(${bulgeStr})`;
-        ents.push(`('${layer}', 'LWPOLYLINE', ${inner}, ${bulgeInner})`);
-      }
-    }
-    cur = null;
-  };
-  for (const [code, val] of pairs) {
-    if (code === 0) {
-      flush();
-      inLayerEntry = val === "LAYER";
-      if (val === "LINE" || val === "CIRCLE" || val === "ARC" || val === "LWPOLYLINE") {
-        cur = { type: val, g: new Map(), pairs: [] };
-      }
-      continue;
-    }
-    if (code === 2 && inLayerEntry) {
-      layers.add(val);
-      inLayerEntry = false;
-    }
-    if (cur) {
-      const arr = cur.g.get(code) ?? [];
-      arr.push(val);
-      cur.g.set(code, arr);
-      cur.pairs.push([code, val]);
-    }
-  }
-  flush();
-  const payload = `${ents.sort().join("\n")}${[...layers].sort().join("\n")}`;
-  return createHash("sha256").update(payload).digest("hex");
 }
 
 async function classifyFixture(fixture: string, part: string, stepPath: string) {
@@ -435,15 +322,15 @@ describe("corpus-b2: ColletWrench profile from the silhouette union (V4.25)", ()
   }, 20_000);
 });
 
-describe("local canonical signature — LWPOLYLINE bulges (v426sigbulge)", () => {
-  // The test-local signature above is the third implementation
-  // of the canonical form; it must implement signature
-  // version 2 too (np.float64-wrapped coordinates, aligned
-  // bare bulge tuple when some bulge is effectively nonzero),
-  // or a classifier DXF that ever gains a bulged polyline
-  // would sign differently here than in the library. The
-  // pinned fixture signatures carry no ENTITIES LWPOLYLINE,
-  // so they stand unchanged.
+describe("canonical signature — LWPOLYLINE bulges (v426sigbulge)", () => {
+  // Signature version 2 (np.float64-wrapped coordinates,
+  // aligned bare bulge tuple when some bulge is effectively
+  // nonzero), signed here by the library signer since
+  // v426classifylocal deleted this file's local third
+  // implementation. The pinned fixture signatures carry no
+  // ENTITIES LWPOLYLINE, so they stand unchanged; the
+  // classifier does emit ENTITIES LWPOLYLINE for poly
+  // segments on other parts.
   const SQ: [number, number][] = [[0, 0], [20, 0], [20, 20], [0, 20]];
   const lwplB = (bulges: (number | null)[] = []): string =>
     `  0\nLWPOLYLINE\n  8\nL\n 90\n${SQ.length}\n 70\n1\n` +
@@ -541,6 +428,23 @@ describe("canonical signature corners (v426classifylocal)", () => {
     );
     expect(dxfSignature(ent(lwpl("10000000000000000")))).toBe(
       "ea07d0fcd7979266cf146a1d496d450b59ebdaec176ccc6f155377ffe0b60184",
+    );
+  });
+
+  test("a layer table omitting 0/Defpoints signs as ezdxf loads it", () => {
+    // The one corpus divergence on the lib side: the checker
+    // unions "0"/"Defpoints" (ezdxf adds them on load), the
+    // lib did not, so test/dxf-check-synthetic.dxf signed
+    // differently in the two. Canonical hash = the lone-line
+    // hash above (same entities, same effective layer table).
+    const noImplicit =
+      "  0\nSECTION\n  2\nTABLES\n  0\nTABLE\n  2\nLAYER\n" +
+      "  0\nLAYER\n  2\nL\n  0\nENDTAB\n  0\nENDSEC\n" +
+      "  0\nSECTION\n  2\nENTITIES\n" +
+      line("5") +
+      "  0\nENDSEC\n  0\nEOF\n";
+    expect(dxfSignature(noImplicit)).toBe(
+      "958947b085124005b394ee04a387c631829b6fc548c1cce54c7cfaaf7e47a66f",
     );
   });
 

@@ -27,13 +27,16 @@
 // is round-half-even on the exact binary double, and repr()
 // is the shortest round-trip decimal. JS Math.round/toFixed
 // differ on exact ties (round(1.125, 2) is 1.12 in Python,
-// 1.13 in JS), and the lib's pyRound rounds the 17-digit
-// decimal expansion — which disagrees with CPython on 169 of
-// 4008 differential-test values (doubles within a hair of a
-// tie, e.g. 104.15195 → Python 104.1519, pyRound 104.152).
-// So the signature rounds with roundTo4Exact (BigInt-exact
-// half-even on the binary double: 0 mismatches on the same
-// 4008 values, including 2000 constructed ties) and formats
+// 1.13 in JS). The classifier's pyRound rounds the 21-digit
+// decimal expansion (pyFormatFixed): measured agreeing with
+// the exact rule on ~440k differential values (random
+// near-ties + constructed k/20000 ties, 1e-3..1e15,
+// v426classifylocal), including 104.15195 → 104.1519 — but
+// 21-digit truncation is not exact by construction, so the
+// signature rounds with roundTo4Exact (BigInt-exact
+// half-even on the binary double: 0 mismatches on the
+// 4008-value differential, including 2000 constructed ties)
+// and formats
 // with pyFloatRepr (Python's repr rules: 0 mismatches on the
 // same values plus edge cases). The classifier's pyRound is
 // untouched — it is the classifier's rule, proven by its own
@@ -259,7 +262,19 @@ export function dxfSignature(text: string): string {
     }
   }
   if (pi !== pls.length) throw new Error(`parseLwpl entries left over: ${pls.length - pi}`);
-  const payload = signaturePayload(tuples, dxfLayers(text));
+  // ezdxf's layer table always carries "0" and "Defpoints",
+  // adding them on load when the file's table omits them —
+  // the checker already unions them; without this the lib
+  // signed test/dxf-check-synthetic.dxf (the one corpus DXF
+  // whose table omits Defpoints) differently from the
+  // checker/Python canonical hash (v426classifylocal census:
+  // lib == checker on 151/152 before, 152/152 after; no
+  // recorded hash moves — the synthetic's recorded pin is
+  // the checker's, which this now matches).
+  const layers = new Set(dxfLayers(text));
+  layers.add("0");
+  layers.add("Defpoints");
+  const payload = signaturePayload(tuples, [...layers]);
   return createHash("sha256").update(payload, "utf8").digest("hex");
 }
 
