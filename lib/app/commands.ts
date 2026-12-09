@@ -991,6 +991,70 @@ function gcodeHumanLines(
   ];
 }
 
+/** Stored-invalid refusal (v426stampsync, B17 §4 residual 2): a job
+ * whose stored toolpaths no longer validate under the current
+ * model (e.g. planned before a stock-rule change) must not keep
+ * its old verified stamps. Without this check the refusal left
+ * sim.toolpaths_sha256 + gcode verified=true on disk (the stamp
+ * flip's publish refuses the invalid job), and with a matching
+ * fingerprint gcode --verify returned "verified" outright — the
+ * envelope and simGate never validate the job model. So: validate
+ * the stored job first; on a failing toolpaths.* check, sync the
+ * stamps to unverified and throw the named refusal with the
+ * remedy. toolpaths.motion is excluded — it is the derived motion
+ * record the gcode/sim paths refresh before publish, so a
+ * motion-only-stale job is not an invalid-toolpaths job. Other
+ * invalid families keep their existing paths. The sync writes
+ * job.json + manifest.json directly (canonical bytes, stamp fields
+ * only): publishJobValidated cannot carry it, because the job is
+ * invalid — that is the point of the sync. */
+function refuseStoredInvalidToolpaths(jobDir: string): void {
+  const body = validateJobEnvelope(join(jobDir, "job.json"));
+  if (body["ok"] === true) return;
+  const checks = Array.isArray(body["checks"]) ? (body["checks"] as Obj[]) : [];
+  const failing = checks.filter(
+    (c) =>
+      isObj(c) &&
+      c["ok"] !== true &&
+      typeof c["name"] === "string" &&
+      (c["name"] as string).startsWith("toolpaths.") &&
+      c["name"] !== "toolpaths.motion",
+  );
+  if (failing.length === 0) return;
+  const { job } = loadJobFile(jobDir);
+  let changed = false;
+  const sim = job["sim"];
+  if (isObj(sim) && "toolpaths_sha256" in sim) {
+    delete sim["toolpaths_sha256"];
+    changed = true;
+  }
+  const entries = Array.isArray(job["gcode"]) ? (job["gcode"] as Obj[]) : [];
+  for (const e of entries) {
+    if (isObj(e) && e["verified"] === true) {
+      e["verified"] = false;
+      e["verified_reason"] = "toolpaths_invalid";
+      changed = true;
+    }
+  }
+  if (changed) {
+    const blob = canonicalJsonBytes(job);
+    writeFileSync(join(jobDir, "job.json"), blob);
+    writeFileSync(join(jobDir, "manifest.json"), blob);
+  }
+  const detail = failing
+    .slice(0, 3)
+    .map((c) => `${c["name"]}: ${typeof c["detail"] === "string" ? c["detail"] : "failed"}`)
+    .join("; ");
+  throw new CamwiseError(
+    "toolpaths_invalid" as CamwiseError["errorName"],
+    `stored toolpaths in ${jobDir} no longer validate (${detail}) — ` +
+      "the verified stamps are synced to unverified in job.json + manifest.json; " +
+      `regenerate toolpaths with \`camwise toolpaths ${jobDir}\`, then re-run ` +
+      `\`camwise sim --verify ${jobDir}\` before posting G-code`,
+    1,
+  );
+}
+
 async function cmdGcodeVerify(
   ctx: CmdCtx,
   jobDir: string,
@@ -1107,6 +1171,10 @@ export async function cmdGcode(ctx: CmdCtx, args: Record<string, unknown>): Prom
       1,
     );
   }
+  // A stored job whose toolpaths no longer validate refuses here
+  // (post and --verify alike) with its stamps synced unverified —
+  // never a verified stamp, or a fresh post, off invalid toolpaths.
+  refuseStoredInvalidToolpaths(jobDir);
   const postId = await resolvePostId(manifest, asOptStr(args["post"]), ctx.home);
   if (asBool(args["verify"])) return cmdGcodeVerify(ctx, jobDir, postId);
   const body = gcodeBodyOrThrow(gcodeEnvelope(jobDir, postId, false, ctx.signal), "gcode", ["gcode_unverified"]);
@@ -1213,6 +1281,10 @@ export async function cmdSim(ctx: CmdCtx, args: Record<string, unknown>): Promis
       1,
     );
   }
+  // Same stored-invalid refusal as cmdGcode, before the sim runs:
+  // the publish after a full sim would refuse anyway, leaving the
+  // old fingerprint + verified stamps on disk.
+  refuseStoredInvalidToolpaths(jobDir);
   const body = simVerifyEnvelope(jobDir, ctx.signal);
   throwIfNotOk(body);
   const { job } = loadJobFile(jobDir);
@@ -1234,6 +1306,10 @@ export async function cmdSim(ctx: CmdCtx, args: Record<string, unknown>): Promis
   // once check A passes — a failed check A is never diagnosed
   // by B, so the section is null then.
   if (body["validation"] != null) job["validation"] = body["validation"];
+  // Refresh the derived motion record first (the cmdGcode pattern):
+  // a motion-only-stale stored job sims and stamps fresh, instead
+  // of refusing at publish with the old stamps left on disk.
+  await refreshToolpathsMotion(jobDir, job);
   await publishJobValidated(jobDir, job, "sim_invalid");
   const { job: finalJob } = loadJobFile(jobDir);
   finalJob["job_dir"] = resolve(jobDir);
