@@ -370,18 +370,52 @@ diffs down to the two 0.01 centre texts, manifest.txt identical.
 
 ## Follow-ups (deliberately left, with reasons)
 
-- **Profile-face tie-break tolerance (V4.9/V4.10 cleanup):** the
-  exact-FP `max` on the top/bottom outer-wire area (§1) is the
-  known fragile pick the V4.4 note deferred. The decision —
-  treat areas within a small relative tolerance as tied, prefer
-  the first face (top) — changes the TS pick to deterministic
-  and is the right fix for the TS's own robustness, but it does
-  NOT close the Python parity gap (Python's ref is noise-driven
-  on its own exports) and it risks the V4.4 eight_parts P03
-  parity. It belongs with the full parity suite in view, not
-  rushed inside V4.5. The ARC-span repair retirement (0 repairs
-  on 16 TS DXFs, 97 ARC entities — verified vestigial) was
-  completed separately in V4.26.
+- **Profile-face tie-break tolerance (V4.9/V4.10 cleanup) —
+  DECIDED 2026-12-08: no tolerance; the pick is moot on the
+  normal path and plain first-max stays in the fallback.** The
+  exact-FP `max` on the top/bottom outer-wire area (§1) was the
+  known fragile pick the V4.4 note deferred. Since then the
+  corpus-b2 silhouette fuse (`silhouetteOuterWire` in
+  `lib/pipeline/classify.ts`) replaced the largest-single-face
+  pick: the profile is the fused union wire, whose direction
+  does not depend on which end face's sampled area was larger
+  by 1 ULP. Measured 2026-12-08 (battery
+  `battery_v426profiletie_2026-12-08.log` §0) over 67 solids —
+  the five bench jobs' parts, the test fixtures, and the
+  Python-exported multipart refs: the fuse succeeds on every
+  solid with planar Z faces (64/64; the other 3 have no planar
+  Z face and never reach the pick), including located (moved)
+  solids, so the largest-face first-max runs on no measurable
+  input. The §1 flips still reproduce in the fallback
+  candidates — machined top−bottom = +1.82e-12 on the original
+  STEP (top wins), bottom wins on the Python-exported STEP;
+  eight_parts P03 top wins on the original, bottom on the
+  bench/Python part, top again after a TS export round-trip —
+  but they no longer reach the emitted profile. The fallback
+  keeps plain first-max deliberately: it matches Python's
+  `max()` on the same input, and no tie-break rule reproduces
+  Python's noise-driven pick (prefer-lower breaks machined,
+  prefer-first breaks eight_parts P03). A relative tolerance
+  would make the fallback deterministic at the cost of Python
+  parity on exactly the inputs it fires for, and it fires on
+  none we can measure — so the robustness it buys is
+  hypothetical and the parity it costs is real. The other
+  exact-FP area picks were audited in the same pass: the fused
+  regions' largest-face pick (disjoint-region margins ≥ 0.97
+  relative on every measurable input), the per-face outer-wire
+  pick (margins ≥ 0.30 wherever the wire is consumed; the one
+  exact tie is a vertical face whose outer wire is never
+  read), and `analyzeOrientation`'s axis argmax (already
+  guarded by the dominant/ambiguous gates). Both halves are
+  pinned by `lib/pipeline/profile_tiebreak.test.ts`: CCW
+  profile direction via the fuse on machined / eight_parts P03
+  / kookabus P03, and the plain-first-max fallback picks under
+  a forced fuse failure. The Python parity gap itself —
+  Python's ref pick is noise-driven on its own exports — stays
+  open by design; it is Python-side and no TS change closes
+  it. The ARC-span repair retirement (0 repairs on 16 TS
+  DXFs, 97 ARC entities — verified vestigial) was completed
+  separately in V4.26.
 - **V4.6 re-scope:** `multi_part.py` needed essentially all of
   `layout.py` + most of `toolplan.py`, so V4.5 owns
   `lib/pipeline/layout.ts` + `lib/pipeline/toolplan.ts`. V4.6
