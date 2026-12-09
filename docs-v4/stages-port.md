@@ -520,6 +520,11 @@ toolplan recorded in each job's `config_snapshot`
 (`tool_change_seconds` 120, tabs thickness 1.0) — code
 defaults (300 / 3.0, no caps/min-dims/z-tops) are a different,
 wrong recipe (container 223.0/300 vs the canonical 238.0/120).
+Multipart's final plan calls the same core with caller-measured
+overrides (`opts.profileCaps` / `opts.partMinDims`, used
+verbatim — v426multipartplan): its caps are measured on
+pre-classify layers before packing (scene layout: `{}` no caps,
+never derived), and its min-dims are unrounded bbox minima.
 
 What it proves, and what it does not:
 

@@ -4027,6 +4027,23 @@ export interface PlanJobLayersResult {
   error: string | null;
   profileCaps: Record<string, number | null>;
   facingFix: { corrected: string[]; added: string[]; dropped: string[] };
+  /** The B7 stockTop the facing fix-up priced against
+   * (multipart's manifest writer needs it for the zero-depth
+   * facing skips). */
+  mergedStockMm: number;
+}
+
+/** Caller-measured inputs that replace the derivation
+ * (v426multipartplan): multipart measures its profile caps on
+ * PRE-classify layers before packing (they size the packed
+ * gaps; scene layout measures none — profileCaps {} means
+ * "no caps", never "derive") and its part min-dims from
+ * unrounded bbox footprints, not the rounded footprint_mm.
+ * Provided values are used verbatim; absent fields derive as
+ * before (stages.plan / replanJob pass no opts). */
+export interface PlanJobLayersOptions {
+  profileCaps?: Record<string, number | null>;
+  partMinDims?: Record<string, number>;
 }
 
 /** The plan stage's argument derivation, in ONE place
@@ -4042,8 +4059,10 @@ export interface PlanJobLayersResult {
  * of losing at 696.4 s); facing fix-up against the B7
  * stockTop (material thickness, else tallest layered part —
  * never the suggested thickness, B1/B16); then planTools.
- * MUTATES layers (the facing fix-up) — stages.plan() relies on
- * that; replanJob clones first. */
+ * Caller-measured opts (multipart's pre-classify caps / bbox
+ * min-dims) replace their derivations verbatim. MUTATES layers
+ * (the facing fix-up) — stages.plan() relies on that;
+ * replanJob clones first. */
 export function planJobLayers(
   layers: (PlanInputLayer & FacingFixupLayer)[],
   parts: NonNullable<ReplanJobInput["parts"]>,
@@ -4051,17 +4070,26 @@ export function planJobLayers(
   materialThicknessMm: number | null,
   settings: ToolplanSettings,
   planId = "",
+  opts: PlanJobLayersOptions = {},
 ): PlanJobLayersResult {
-  const partMinDims: Record<string, number> = Object.fromEntries(
-    parts.map((p) => [p.name, Math.min(p.footprint_mm[0], p.footprint_mm[1])]),
-  );
+  const partMinDims: Record<string, number> =
+    opts.partMinDims ??
+    Object.fromEntries(
+      parts.map((p) => [p.name, Math.min(p.footprint_mm[0], p.footprint_mm[1])]),
+    );
   const partZTops: Record<string, number> = Object.fromEntries(
     parts.map((p) => [p.name, p.z_top]),
   );
-  let profileCaps: Record<string, number | null> = Object.fromEntries(
-    (layout ?? []).map((p) => [p.name, p.profile_tool_dia_mm ?? null]),
-  );
-  if (Object.keys(profileCaps).length === 0 && layers.length > 0) {
+  let profileCaps: Record<string, number | null> =
+    opts.profileCaps ??
+    Object.fromEntries(
+      (layout ?? []).map((p) => [p.name, p.profile_tool_dia_mm ?? null]),
+    );
+  if (
+    opts.profileCaps === undefined &&
+    Object.keys(profileCaps).length === 0 &&
+    layers.length > 0
+  ) {
     const prePlan = planTools(layers, settings, partMinDims, partZTops);
     if (prePlan.plans.length > 0) {
       const chosenPre = choosePlan(prePlan.plans, planId)!;
@@ -4085,7 +4113,13 @@ export function planJobLayers(
     layers.length > 0
       ? planTools(layers, settings, partMinDims, partZTops, profileCaps)
       : { plans: [], error: "no layers" };
-  return { plans: toolPlan.plans, error: toolPlan.error, profileCaps, facingFix };
+  return {
+    plans: toolPlan.plans,
+    error: toolPlan.error,
+    profileCaps,
+    facingFix,
+    mergedStockMm,
+  };
 }
 
 /** The canonical re-plan of a stored or fresh job's layers

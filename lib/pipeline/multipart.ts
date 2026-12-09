@@ -118,10 +118,9 @@ import {
 } from "./layout.ts";
 import {
   choosePlan,
-  facingStockTopMm,
-  fixFacingLayers,
   formatToolPlanReport,
   manifestTxt,
+  planJobLayers,
   planProfileTools,
   planTools,
   profileToolDiameter,
@@ -838,23 +837,36 @@ export async function runMultiPart(
     return { manifest: null, outDir };
   }
 
-  // ---- facing fix-up (B16, multi_part.py:609-618): the
-  // per-part classifier sized each part's facing layer against
-  // its own suggested thickness, but the merged stock is one
-  // board — the B7 stockTop (M3): the given material's
-  // thickness, else the tallest part with >= 1 layer. Never
-  // the suggested thickness (B1) — the generator faces from
-  // the B7 stockTop, so the plan must price from it or the
-  // validator refuses the job (facing z_bottom =
-  // stockTop − est.depth_mm). The DXF follows the layers
-  // (syncFacingDxf copies a new facing layer's outline from
-  // its PROFILE_THRU entities).
-  const mergedStockMm = facingStockTopMm(
-    material !== null ? material.thickness : null,
+  // ---- facing fix-up + tool planning (B16/BRA-12) on the
+  // MERGED job, so tool changes are minimised across both
+  // parts, not per part. The argument derivation is the shared
+  // toolplan.planJobLayers core (v426multipartplan): B16 facing
+  // fix-up against the B7 stockTop (the given material's
+  // thickness, else the tallest part with >= 1 layer — never
+  // the suggested thickness, B1, or the validator refuses the
+  // job), then planTools. Multipart's caller-measured inputs
+  // replace the derivations verbatim: profileCaps are the
+  // pre-classify profileDias that sized the packed gaps (scene
+  // layout: {} — no caps, never derived from the final layers),
+  // and partMinDims are the unrounded bbox minima, not the
+  // rounded footprint_mm. Per-part runs used no toolplan; their
+  // layers carry the "est" inputs.
+  const toolPlan = planJobLayers(
     combinedLayers,
     partsOut,
+    null,
+    material !== null ? material.thickness : null,
+    settings,
+    planId,
+    { profileCaps: profileDias, partMinDims },
   );
-  const facingFix = fixFacingLayers(combinedLayers, partsOut, mergedStockMm);
+  // The DXF follows the facing fix-up (syncFacingDxf copies a
+  // new facing layer's outline from its PROFILE_THRU entities).
+  // planTools never touches DXF ents or layer names, so syncing
+  // here — before the chosen-plan sort below — is identical to
+  // the old sync between fix-up and planning.
+  const facingFix = toolPlan.facingFix;
+  const mergedStockMm = toolPlan.mergedStockMm;
   if (facingFix.corrected.length || facingFix.added.length || facingFix.dropped.length) {
     syncFacingDxf(
       mergedEnts,
@@ -862,18 +874,6 @@ export async function runMultiPart(
       combinedLayers.filter((L) => L.operation === "facing").map((L) => L.layer),
     );
   }
-
-  // ---- tool planning (BRA-12) on the MERGED job, so tool
-  // changes are minimised across both parts, not per part.
-  // Per-part runs used no toolplan; their layers carry the
-  // "est" inputs.
-  const partZTops: Record<string, number> = Object.fromEntries(
-    partsOut.map((p) => [p.name, p.z_top]),
-  );
-  const toolPlan =
-    combinedLayers.length > 0
-      ? planTools(combinedLayers as PlanInputLayer[], settings, partMinDims, partZTops, profileDias)
-      : { plans: [], error: "no layers" };
   let chosen: Plan | null = null;
   if (toolPlan.plans.length > 0) {
     chosen = choosePlan(toolPlan.plans, planId)!;
