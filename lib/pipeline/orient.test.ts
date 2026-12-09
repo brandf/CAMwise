@@ -335,15 +335,15 @@ describe("searchOrientations grain alignment (V4.21b)", () => {
   // eight_parts solid 1 (P01): a 50 x 40 x 8 mm plate — the long
   // edges run along X as modelled, so +Z/-Z/+Y/-Y run them along
   // the sheet X and +X/-X along the sheet Y. Base (no grain):
-  // +Z best at 0.69. The grain term (scoreManifest, 0.15
+  // +Z best at 0.70. The grain term (scoreManifest, 0.15
   // equivalent minutes per mm of long-edge length, credited when
   // the long axis runs with the grain, charged when cross-grain)
   // must flip the winner under grain "y": +X (base 12.72, long
-  // axis Y, grain -6.00) beats +Z (base 0.69, long axis X, grain
-  // +7.50) at 6.72 vs 8.19 — and must NOT flip it under grain
-  // "x", where +Z is credited -7.50 and stays best at -6.81.
-  // The no-grain run must be byte-identical to the pre-(b)
-  // result (no grain_minutes key anywhere).
+  // axis Y, grain -6.00) beats +Z (base 0.70, long axis X, grain
+  // +7.50) at 6.72 vs 8.20 — and must NOT flip it under grain
+  // "x", where +Z is credited -7.50 and stays best at -6.80.
+  // The no-grain run carries no grain term anywhere (no
+  // grain_minutes key in the ranked list).
   //
   // No-grain ranked list measured on the base tree
   // (w_solid1.ts, the search's own invocation); the grain lists
@@ -361,9 +361,12 @@ describe("searchOrientations grain alignment (V4.21b)", () => {
   // 41.4 -> 42.1 s (cut_minutes pyRound(42.1/60, 2) = 0.70, not a
   // rounding boundary; grain term exact at -7.50/+7.50). B2 already
   // re-pinned the totals it moved (T19/T24); this describe, landed
-  // after b2 from a parallel line, was never re-pinned. M2 re-pins
-  // +Z 0.69 -> 0.70, grain-x best -6.81 -> -6.80, grain-y +Z
-  // 8.19 -> 8.20 from a fresh measurement; winners unchanged.
+  // after b2 from a parallel line, was never re-pinned. RE-PIN
+  // (v424orientdrift M2, 2026-12-08): +Z 0.69 -> 0.70, grain-x
+  // best -6.81 -> -6.80, grain-y +Z 8.19 -> 8.20, each from the
+  // search's own invocation on this tree (raw +Z/-Z plan total
+  // 42.1 s both); every other ranked entry unchanged, winners
+  // unchanged.
   const solid1 = () => sortedSolids(join(REPO, "test/eight_parts.step"))[0]!;
   const grainCfg = (g: "x" | "y" | null): ResolvedConfig => ({ ...CONFIG, grain_direction: g });
   const run = async (g: "x" | "y" | null) => {
@@ -380,7 +383,7 @@ describe("searchOrientations grain alignment (V4.21b)", () => {
     return job;
   };
   const noGrainRanked = [
-    { orientation: "+Z", flip: false, cut_minutes: 0.69, score: 0.69, flags: 0, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: {} },
+    { orientation: "+Z", flip: false, cut_minutes: 0.7, score: 0.7, flags: 0, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: {} },
     { orientation: "-Z", flip: false, cut_minutes: 0.7, score: 0.7, flags: 0, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: {} },
     { orientation: "+Y", flip: false, cut_minutes: 2.1, score: 10.1, flags: 3, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: { decision_needed: 1, hand_router: 1 } },
     { orientation: "+X", flip: false, cut_minutes: 2.72, score: 12.72, flags: 3, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: { decision_needed: 2 } },
@@ -395,7 +398,7 @@ describe("searchOrientations grain alignment (V4.21b)", () => {
     expect(job.pruned).toEqual([]);
     expect(job.ranked).toEqual([
       { orientation: "+X", flip: false, cut_minutes: 2.72, score: 6.72, flags: 3, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: { decision_needed: 2 }, grain_minutes: -6 },
-      { orientation: "+Z", flip: false, cut_minutes: 0.69, score: 8.19, flags: 0, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: {}, grain_minutes: 7.5 },
+      { orientation: "+Z", flip: false, cut_minutes: 0.7, score: 8.2, flags: 0, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: {}, grain_minutes: 7.5 },
       { orientation: "-Z", flip: false, cut_minutes: 0.7, score: 8.2, flags: 0, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: {}, grain_minutes: 7.5 },
       { orientation: "+Y", flip: false, cut_minutes: 2.1, score: 17.6, flags: 3, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: { decision_needed: 1, hand_router: 1 }, grain_minutes: 7.5 },
       { orientation: "-X", flip: true, cut_minutes: 2.22, score: 36.22, flags: 4, layers: 1, holes_not_from_top: 0, pockets_not_from_top: 1, post: { decision_needed: 2 }, grain_minutes: -6 },
@@ -406,10 +409,10 @@ describe("searchOrientations grain alignment (V4.21b)", () => {
   test("grain x: +Z stays best, credited for running with the grain", async () => {
     const job = await run("x");
     expect(job.best).toBe("+Z");
-    expect(job.best_score).toBe(-6.81);
+    expect(job.best_score).toBe(-6.8);
     expect(job.pruned).toEqual([]);
     expect(job.ranked).toEqual([
-      { orientation: "+Z", flip: false, cut_minutes: 0.69, score: -6.81, flags: 0, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: {}, grain_minutes: -7.5 },
+      { orientation: "+Z", flip: false, cut_minutes: 0.7, score: -6.8, flags: 0, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: {}, grain_minutes: -7.5 },
       { orientation: "-Z", flip: false, cut_minutes: 0.7, score: -6.8, flags: 0, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: {}, grain_minutes: -7.5 },
       { orientation: "+Y", flip: false, cut_minutes: 2.1, score: 2.6, flags: 3, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: { decision_needed: 1, hand_router: 1 }, grain_minutes: -7.5 },
       { orientation: "+X", flip: false, cut_minutes: 2.72, score: 18.72, flags: 3, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: { decision_needed: 2 }, grain_minutes: 6 },
@@ -421,7 +424,7 @@ describe("searchOrientations grain alignment (V4.21b)", () => {
   test("no grain: identical to the pre-(b) result, no grain term anywhere", async () => {
     const job = await run(null);
     expect(job.best).toBe("+Z");
-    expect(job.best_score).toBe(0.69);
+    expect(job.best_score).toBe(0.7);
     expect(job.pruned).toEqual([]);
     expect(job.ranked).toEqual(noGrainRanked);
   }, 60000);
