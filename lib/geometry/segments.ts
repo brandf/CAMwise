@@ -177,9 +177,10 @@ export function pointInPolygon(px: number, py: number, poly: Pt[]): boolean {
 }
 
 /** Shoelace area (absolute). Naive summation, exactly as
- * Python's poly_area does it — the profile-face pick is
- * decided by ~1 ULP in this sum, and the pick must match
- * Python's, so the summation must match Python's too. A
+ * Python's poly_area does it — the fuse-failure fallback
+ * profile-face pick is decided by ~1 ULP in this sum, and
+ * that pick must match Python's, so the summation must match
+ * Python's too. A
  * compensated / relative-coordinate sum is more accurate in
  * the abstract, but it shifts the areas by ~1 ULP, which
  * flips exact ties into near-ties (and vice versa) and

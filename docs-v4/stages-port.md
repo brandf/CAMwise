@@ -267,19 +267,25 @@ bbox — bit-identical to Python's `bounding_box()` per
     identical except for coordinate pairs differing by ≤0.1
     mm in one component (`flagDiffAllowed`). A location note,
     not a cut coordinate.
-  - **The profile-face Z note** (kookabus P03 flags[172]):
-    "profile taken from Z 6.00 face" (ref) vs "Z 9.00 face"
-    (stages). The profile face is picked by largest outer-wire
-    area with a strict `>` (first max wins,
-    `classify.ts:1224-1248`); the Z 6.00 and Z 9.00 faces have
-    the same outer wire, so they tie and the pick is decided
+  - **The profile-face Z note** (kookabus P03 flags[172], at
+    the V4.6 measurement): "profile taken from Z 6.00 face"
+    (ref) vs "Z 9.00 face" (stages). Pre-fuse, the profile
+    face was picked by largest outer-wire area with a strict
+    `>` (first max wins); the Z 6.00 and Z 9.00 faces have
+    the same outer wire, so they tie and the pick was decided
     by face order, which differs between the local-part
     classify and the moved-solid classify. The outline is
     identical (the profile est and the DXF arcs match), so
-    only the flag's Z note differs. Same class as the V4.5
-    profile-face tie-break; a deliberate tie-break tolerance
-    is a V4.9/V4.10 cleanup. (The ARC repair retirement was
-    completed separately in V4.26.)
+    only the flag's Z note differed. Superseded: since the
+    corpus-b2 silhouette fuse the normal profile is the fused
+    CCW wire (the flag names the silhouette source), the
+    first-max pick is the fuse-failure fallback only, and the
+    tie-break tolerance was decided moot 2026-12-08 — no
+    tolerance, plain first-max in the fallback
+    (`docs-v4/orient-port.md` Follow-ups;
+    `lib/pipeline/profile_tiebreak.test.ts`). The Python
+    parity gap stays open by design. (The ARC repair
+    retirement was completed separately in V4.26.)
 - **The 1-ULP area** (kookabus layers[12].est.area_mm2:
   62.782 vs 62.781 on P03_P01__POCKET_D4.20 — the local
   classify rounds the area one way, the moved-solid classify
@@ -490,9 +496,12 @@ change; watch for recurrence in the full suite run.
   that invalidates the V4.1 baseline — out of scope for V4.6,
   a V4.9/V4.10 (or V3) decision.
 - **The profile-face tie-break tolerance** (kookabus P03 Z
-  6.00 vs Z 9.00) was deferred to the V4.9/V4.10 cleanup; the
-  **ARC-span repair retirement** (verified vestigial, 0/97 arcs,
-  in V4.4) was completed in V4.26.
+  6.00 vs Z 9.00) was deferred to the V4.9/V4.10 cleanup and
+  DECIDED 2026-12-08: no tolerance — the silhouette fuse
+  makes the pick moot on the normal path and plain first-max
+  stays in the fuse-failure fallback (`docs-v4/orient-port.md`
+  Follow-ups). The **ARC-span repair retirement** (verified
+  vestigial, 0/97 arcs, in V4.4) was completed in V4.26.
 - **`toolplan.ts` contains 2 literal NUL bytes** (intentional
   `\x00` key separators in template literals) — grep treats
   it as binary; use `grep -a`. Not an encoding problem.

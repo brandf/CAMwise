@@ -508,8 +508,10 @@ function edgeSegments(kernel: Kernel, edge: ShapeHandle): ClassSeg[] {
   for (let i = 0; i <= n; i++) {
     // Python's parameter form: p0 + (p1-p0)*i/n (multiply then
     // divide) — NOT (i/n) first; the two differ by 1 ULP, and
-    // the profile tie-break on eight_parts P03 is decided by
-    // exactly 1 ULP in the sampled-polygon area.
+    // the profile tie-break on eight_parts P03 was decided by
+    // exactly 1 ULP in the sampled-polygon area (pre-fuse;
+    // that pick is the fuse-failure fallback now, and the
+    // sampled areas feed other quantities too).
     const p = first + ((last - first) * i) / n;
     const v = kernel.curvePointAtParam(edge, p);
     pts.push({ x: v.x, y: v.y });
@@ -2339,10 +2341,17 @@ async function classifySolid(
       // are decided by 1-ULP sampled-area noise that no rule
       // reproduces. So the fallback pick stays a plain
       // first-max (matching Python's max() on the same
-      // input). The one remaining flip is kookabus P03's
-      // profile direction (Z 6.00 vs Z 9.00 faces, same
-      // outline) — geometry identical, decisions identical,
-      // documented in docs-v4/cli-port.md.
+      // input). This branch is the fuse-failure fallback
+      // only — the normal path is the fused CCW wire above
+      // (measured 2026-12-08: fuse ok on 64/64 solids with
+      // planar Z faces, fallback on no measurable input). A
+      // wild fuse failure could still flip the profile
+      // direction on 1-ULP noise (e.g. kookabus P03's
+      // Z 6.00 vs Z 9.00 faces, same outline) — geometry
+      // identical, decisions identical, pin-documented in
+      // lib/pipeline/profile_tiebreak.test.ts; decision
+      // record docs-v4/cli-port.md + orient-port.md
+      // Follow-ups.
       let profFace = planarZ[0]!.face;
       let bestArea = -1;
       for (const { face } of planarZ) {
@@ -4084,11 +4093,13 @@ export async function classifyStep(
  * reader recomputes a line's parameter range from the
  * absolute endpoints (71.35 - 21.35 = 49.99999999999999,
  * not 50), which shifts the wire sample points and flips
- * the profile-face pick (eight_parts P03: the moved DXF's
- * PROFILE_THRU ran the opposite way from Python's, and
- * both the multipart and CLI parities failed on it). The
- * in-memory solid keeps the exact [0, 50] range, so the
- * pick matches Python's. `stepPath` is the on-disk STEP the
+ * 1-ULP sampled-area picks (pre-fuse, the profile-face pick:
+ * eight_parts P03's moved DXF PROFILE_THRU ran the opposite
+ * way from Python's, and both the multipart and CLI parities
+ * failed on it; that pick is the fuse-failure fallback now,
+ * but other sampled quantities keep the same sensitivity).
+ * The in-memory solid keeps the exact [0, 50] range, so the
+ * sampled quantities match Python's. `stepPath` is the on-disk STEP the
  * solid came from (written before the call) — it names the
  * part and supplies source_step / its sha256, exactly as
  * classifyStep does. */

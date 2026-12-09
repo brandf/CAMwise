@@ -189,8 +189,9 @@ parity diffs and fixed at the root (never by fudging numbers):
 7. **Parameter interpolation form is multiply-then-divide** —
    Python samples `p0 + (p1-p0)*i/n`; the port had
    `first + (last-first)*(i/n)`. The two differ by 1 ULP, and the
-   profile tie-break on eight_parts P03 is decided by exactly
-   1 ULP in the sampled-polygon area (Python: top
+   profile tie-break on eight_parts P03 was decided by exactly
+   1 ULP in the sampled-polygon area (pre-fuse; that pick is
+   the fuse-failure fallback now — Python: top
    3487.847222222222, bottom ...223 — bottom wins; the port had
    both ...222 and picked the top face, flipping the profile loop
    CW↔CCW). Fix: Python's form in all three interpolation sites
@@ -243,13 +244,14 @@ parity diffs and fixed at the root (never by fudging numbers):
   in V4.4; a known V4.5 dependency (multi_part exports per-part
   STEPs; the server must not inherit the transfer-statistics
   chatter).
-- **The 1-ULP profile tie-break** (§7) is inherently fragile:
-  it depends on the two kernels' curve evaluation agreeing to
-  the last ULP. It holds on all five fixtures today; if a future
-  fixture breaks it, the robust fix is a tie-break tolerance in
-  the profile selection (prefer the first face when areas agree
-  within float noise) — but that would change Python's behaviour
-  too, so it needs a deliberate decision, not a silent drift.
+- **The 1-ULP profile tie-break** (§7) was inherently fragile:
+  it depended on the two kernels' curve evaluation agreeing to
+  the last ULP. DECIDED 2026-12-08 (pre-fuse claim superseded):
+  the corpus-b2 silhouette fuse replaced the pick on the normal
+  path, so no tie-break tolerance — plain first-max stays in the
+  fuse-failure fallback for Python `max()` parity
+  (`docs-v4/orient-port.md` Follow-ups;
+  `lib/pipeline/profile_tiebreak.test.ts`).
 
 ## How to run the parity
 

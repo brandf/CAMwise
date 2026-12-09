@@ -20,9 +20,9 @@
 // STEP back, and re-classifies the moved solid IN MEMORY
 // through classifySolidPart — overwriting the per-part
 // artifacts sheet-frame. (In memory, not the STEP just
-// written: the export/import round-trip flips the
-// profile-face pick at the 1-ULP level — see
-// classifySolids.) Then it
+// written: the export/import round-trip flips 1-ULP
+// sampled-area picks (pre-fuse profile-face pick, now
+// fallback-only — see classifySolids.) Then it
 // cross-checks the final classify against the Job's
 // translated fields (stock, layers, holes, z_top,
 // pocket_count) and fails internal_error on any disagreement,
@@ -304,9 +304,9 @@ export async function convertJobToManifest(
     }
 
     // Classify the in-memory moved solid, not the STEP just
-    // written: the export/import round-trip flips the
-    // profile-face pick at the 1-ULP level (see
-    // classifySolids).
+    // written: the export/import round-trip flips 1-ULP
+    // sampled-area picks (pre-fuse profile-face pick, now
+    // fallback-only — see classifySolids).
     const { manifest: man, dxfs } = await classifySolidPart(kernel, solid, partStepPath, config, partOutDir, {
       mode,
       minTool: opts.minTool,

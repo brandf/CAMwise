@@ -621,9 +621,9 @@ export async function orient(ctx: StageContext, job: Job, opts: PipelineOptions 
       writeFileSync(partStep, ctx.kernel.exportStep(placed));
       const partOutDir = join(partsDir, it.prefix);
       // Classify the in-memory placed solid, not the STEP just
-      // written: the export/import round-trip flips the
-      // profile-face pick at the 1-ULP level (see
-      // classifySolids).
+      // written: the export/import round-trip flips 1-ULP
+      // sampled-area picks (pre-fuse profile-face pick, now
+      // fallback-only — see classifySolids).
       ({ manifest: man } = await classifySolidPart(ctx.kernel, placed, partStep, config, partOutDir, {
         mode,
         minTool,

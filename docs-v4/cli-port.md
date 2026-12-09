@@ -218,8 +218,9 @@ libraries, error cases).
 - **Real_container_auto `plan` — CLEAN (41 notes).** HOLE-TOL (hole
   `z0`/`z1` ~1e-15 diffs) plus one NEGZERO P02 report line (`-0.00`
   vs `0.00`, equal in magnitude).
-- **Kookabus `plan` — the one remaining failure: P03's profile
-  direction.** See below.
+- **Kookabus `plan` — P03's profile direction differs from
+  Python's by design (post-fuse).** Geometry and decisions
+  identical; see below.
 - **Aux (init / libraries / error cases) — CLEAN.** Init into fresh
   homes: four library files byte-identical to the shipped examples.
   Libraries show/list/validate: human output exact bytes modulo home
@@ -253,17 +254,45 @@ script, not the job. The same delta appears in gcode (stock top 15 vs
 toolpaths is compensated by the stockTop change in the post, so the
 posted G-code body is unchanged.
 
-## Kookabus P03 — the one remaining divergence
+## Kookabus P03 — profile direction, decided post-fuse
 
-Python's profile is taken from the Z 6.00 face; TS's from the Z 9.00
-face. The two faces have the same outline (same bbox 6400 mm², 8
-edges; the DXF tuple diff is direction-only — same 4 LINEs reversed)
-and the same area to within ~4 ULP (6386.042209851989 vs
-6386.042209851988; on the moved solid the Z 6 area drops to …9875).
-Geometry identical, decisions identical; only the loop direction (and
-the flag naming the face) differs. The pick is decided by 1-ULP
-sampled-area noise that no rule reproduces — three tie-break rules
-were tried and reverted:
+Python's profile is taken from the Z 6.00 face; the pre-fuse TS
+profile was taken from the Z 9.00 face. The two faces have the same
+outline (same bbox 6400 mm², 8 edges; the DXF tuple diff is
+direction-only — same 4 LINEs reversed) and the same area to within
+~4 ULP (6386.042209851989 vs 6386.042209851988; on the moved solid
+the Z 6 area drops to …9875). Geometry identical, decisions
+identical; only the loop direction (and the flag naming the source)
+differs.
+
+Since the corpus-b2 silhouette fuse, the TS normal path takes
+neither face: the profile is the fused union wire
+(`silhouetteOuterWire` in `lib/pipeline/classify.ts`), CCW, its
+direction independent of which end face's sampled area was larger
+by 1 ULP. Measured 2026-12-08 over 67 solids: the fuse succeeds on
+every solid with planar Z faces (64/64; the other 3 have no planar
+Z face and never reach the pick), so the largest-single-face
+first-max survives only as the fuse-failure fallback, running on
+no measurable input (0/67). There it deliberately keeps plain
+first-max — matching Python's `max()` on the same input — because
+no tie-break rule reproduces Python's noise-driven pick, and a
+relative tolerance would trade real Python parity for determinism
+on exactly the inputs the fallback fires for. Both halves are
+pinned by `lib/pipeline/profile_tiebreak.test.ts`: CCW fuse
+direction on machined / eight_parts P03 / kookabus P03, and the
+forced-fuse-failure fallback picks (machined top CCW, eight_parts
+P03 bottom CW, kookabus P03 Z 6.00 face CW, named in the flag).
+Decision record: `docs-v4/orient-port.md` § "Follow-ups".
+
+The Python parity gap stays open by design: Python's own pick is
+noise-driven on its own exports, so its kookabus P03 loop runs CW
+from the Z 6.00 face where the TS fused wire runs CCW. That is a
+Python-side artefact no TS change closes; geometry and decisions
+are identical either way.
+
+Historical tie-break measurements (pre-fuse; fallback-only history
+now). The pick was decided by 1-ULP sampled-area noise that no rule
+reproduces — three tie-break rules were tried and reverted:
 
 - prefer-HIGHER on a 1e-9-relative tie — broke classifier parity
   (Python picks bottom on the bench STEP).
@@ -280,8 +309,9 @@ Reverted to plain first-max (`max()`), with a comment in
 `classify.ts` documenting that no Z-based rule works: prefer-lower
 matches eight_parts P03 + kookabus P03 but breaks machined;
 prefer-first matches machined + container P01 but breaks eight_parts
-P03. Classifier parity is 16/16 on the current code; multipart parity
-is 4/5 (kookabus P03 only).
+P03. At the time (pre-fuse) classifier parity was 16/16 and
+multipart parity 4/5 (kookabus P03 only); those are historical
+measurements, not current claims.
 
 ## Tolerances (all 1-ULP / rounding-boundary noise, decisions identical)
 

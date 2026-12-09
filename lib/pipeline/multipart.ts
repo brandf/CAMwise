@@ -779,9 +779,9 @@ export async function runMultiPart(
 
     const partOutDir = join(partsDir, p.prefix);
     // Classify the in-memory moved solid, not the STEP just
-    // written: the export/import round-trip flips the
-    // profile-face pick at the 1-ULP level (see
-    // classifySolids).
+    // written: the export/import round-trip flips 1-ULP
+    // sampled-area picks (pre-fuse profile-face pick, now
+    // fallback-only — see classifySolids).
     const { manifest: man, dxfs } = await classifySolidPart(kernel, s, partStep, config, partOutDir, {
       mode,
       minTool,

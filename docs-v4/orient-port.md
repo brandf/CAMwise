@@ -245,9 +245,11 @@ identical geometry and REVERSED direction (e.g. machined ref
 `(133.35, 21.35)->(29.35, 21.35)`, TS `(29.35, 21.35)->(133.35,
 21.35)`). Root cause, probe-proven end to end:
 
-- The profile is the largest outer wire among ALL planar Z faces
+- The profile was (pre-fuse; superseded by the corpus-b2
+  silhouette fuse — see the Follow-ups decision below) the
+  largest outer wire among ALL planar Z faces
   (`max(planar_z, key=outer_wire_area)` in Python; the same
-  first-max loop in TS). Top and bottom faces have
+  first-max loop in TS, now the fuse-failure fallback only). Top and bottom faces have
   (mathematically) identical outer wires, so the pick is decided
   by FP noise in the sampled-polygon area.
 - Measured on machined: top area − bottom area = **+1.82e-12**
