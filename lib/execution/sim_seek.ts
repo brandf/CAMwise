@@ -1948,12 +1948,32 @@ export async function seekToAsync(
 }
 
 /** Seek to a cut time (seconds): the first move whose start time
- * is at or past the time. Clamped to [0, moves]. */
+ * is at or past the time. Clamped to [0, frontier], where the
+ * frontier is where the slices stop tiling contiguously from
+ * move 0, capped at the header's moves claim. On an honest view
+ * (a complete log, or partialSeekData's computed prefix) the
+ * slices tile [0, moves) and the frontier IS moves, so nothing
+ * changes there. On a lying view (a mid-build finishSeekBuilder
+ * view — moves claims the total, the slices cover only the
+ * prefix) a time past the prefix returns the frontier, never
+ * the header's claim: the same honest-frontier rule seekTo's
+ * report follows (v424seekhdr). Clamp, not refusal — seekTo
+ * already accepts such a view and stops at the frontier, so a
+ * time-based seek composed from moveAtTime + seekTo must not
+ * throw where the move-based seek succeeds; corrupt logs are
+ * refused at the parse boundary, where slices must tile
+ * [0, moves) exactly. */
 export function moveAtTime(data: SeekData, prep: PreparedSim, timeS: number): number {
   const t = Math.max(0, timeS);
   const times = prep.flat.timeAtMoveStart;
-  if (t >= prep.flat.totalSeconds) return data.moves;
-  let lo = 0, hi = data.moves;
+  let frontier = 0;
+  for (const s of data.slices) {
+    if (s.startMove !== frontier || s.endMove <= frontier) break;
+    frontier = s.endMove;
+  }
+  const cap = Math.max(0, Math.min(data.moves, frontier));
+  if (t >= prep.flat.totalSeconds) return cap;
+  let lo = 0, hi = cap;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
     if (times[mid] < t) lo = mid + 1;
