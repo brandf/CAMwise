@@ -137,8 +137,16 @@ function segLength(s: Seg): number {
  *   — and in the sampling corner where the inradius sits within
  *   ~0.09 mm of toolR (no grid sample reaches clearance toolR);
  *   neither is gated here.
- *   The entry's horizontal rapid is inter-entry travel (E3) and is
- *   excluded, like the raster's first entry.
+ * - boundarySections (F12 slack): one {firstPt, lastPt} per boundary
+ *   lobe, both the lobe's start — the generator rapids to
+ *   segStart(lobe[0]), traces the lobe, and rapids up at the same
+ *   point, so the boundary pass is a chain section like any other.
+ *   Inserted between the centerline and the strip/raster in
+ *   buildVCarve's emission order, the vcarve_entry_mm chain prices
+ *   the flown detour (centerline -> boundary -> strip, lobe ->
+ *   lobe) instead of the direct jump's triangle slack — 0.063 mm
+ *   on the fixture (lobe start near the strip start), 161 mm on a
+ *   two-lobe dumbbell. Empty when no boundary pass is emitted.
  * - rasterInsetMm (V4.25 F1): the raster's keep threshold. On the
  *   V-bit path it IS toolR (the tip must stay in the flat region);
  *   on the flat-endmill path it is toolR + flatR (the endmill's
@@ -162,7 +170,7 @@ function segLength(s: Seg): number {
 export function vcarveFlatStats(
   loop: Loop, toolR: number, step: number,
   opts?: { rasterInsetMm?: number; maxInsetMm?: number; boundaryLobes?: boolean },
-): { feedMm: number; plunges: number; acrossMm: number; lines: number; firstPt?: { x: number; y: number }; lastPt?: { x: number; y: number }; boundaryFeedMm: number; boundaryPlunges: number } {
+): { feedMm: number; plunges: number; acrossMm: number; lines: number; firstPt?: { x: number; y: number }; lastPt?: { x: number; y: number }; boundaryFeedMm: number; boundaryPlunges: number; boundarySections: { firstPt: { x: number; y: number }; lastPt: { x: number; y: number } }[] } {
   const inset = opts?.rasterInsetMm ?? toolR;
   const maxInset = opts?.maxInsetMm;
   const pts = loopPoints(loop);
@@ -317,7 +325,11 @@ export function vcarveFlatStats(
     : (() => { const b = offsetLoop(loop, -toolR); return b ? [b] : []; })();
   const boundaryFeedMm = flatLobes.reduce((a, lobe) => a + lobe.reduce((s, seg) => s + segLength(seg), 0), 0);
   const boundaryPlunges = flatLobes.length;
-  return { feedMm, plunges, acrossMm, lines: lines.length, firstPt, lastPt, boundaryFeedMm, boundaryPlunges };
+  const boundarySections = flatLobes.map((lobe) => {
+    const start = segStart(lobe[0]!);
+    return { firstPt: { x: start.x, y: start.y }, lastPt: { x: start.x, y: start.y } };
+  });
+  return { feedMm, plunges, acrossMm, lines: lines.length, firstPt, lastPt, boundaryFeedMm, boundaryPlunges, boundarySections };
 }
 
 // ---------- exact offset ----------

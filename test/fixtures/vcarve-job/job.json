@@ -39,7 +39,7 @@
         "centerline_first_depth_mm": 19.848,
         "centerline_last_depth_mm": 10.16,
         "centerline_across_mm": 173.434,
-        "vcarve_entry_mm": 113.233,
+        "vcarve_entry_mm": 113.296,
         "entry_mm": [
           88.641,
           60

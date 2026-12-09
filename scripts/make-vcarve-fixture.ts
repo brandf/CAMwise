@@ -221,13 +221,12 @@ const vcarveCenterline = (() => {
 
 // Inter-section entry rapids for the vcarve est (V4.16 F12):
 // the jumps between the sections buildVCarve emits in order —
-// per loop centerline, strip raster, endmill raster (F1: the
-// boundary pass sits between the centerline and the strip in
-// emission order, so the centerline -> strip jump carries one
-// triangle slack — the pre-existing F12 approximation, the
-// boundary's detour unpriced), loops in assemble order (taper
-// first, then rect, the generator's order) — chained from the
-// sections' first/last points. The rect has no raster, so the
+// per loop centerline, boundary (one section per lobe), strip
+// raster, endmill raster (F12 slack: the boundary sections price
+// the flown detour; without them the centerline -> strip jump
+// under-priced by the triangle slack), loops in assemble order
+// (taper first, then rect, the generator's order) — chained from
+// the sections' first/last points. The rect has no raster, so the
 // chain ends at its centerline. The entry's very first op (taper
 // centerline op 0) is excluded (E3's domain).
 const vcarveEntry = (() => {
@@ -242,7 +241,8 @@ const vcarveEntry = (() => {
   const sections = [];
   for (const loop of loops) {
     sections.push(vcarveCenterlineStats(loop, 12 / 2, 90));
-    sections.push(vcarveFlatStats(loop, 12 / 2, ridgeStep, { rasterInsetMm: 12 / 2, maxInsetMm: inset, boundaryLobes: true }));
+    const strip = vcarveFlatStats(loop, 12 / 2, ridgeStep, { rasterInsetMm: 12 / 2, maxInsetMm: inset, boundaryLobes: true });
+    sections.push(...strip.boundarySections, strip);
     sections.push(vcarveFlatStats(loop, 12 / 2, step, { rasterInsetMm: inset, boundaryLobes: true }));
   }
   // Exact entry/exit points (V4.24 E3 entry/exit redesign): the

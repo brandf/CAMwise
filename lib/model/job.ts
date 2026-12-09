@@ -512,7 +512,8 @@ export interface LayerEstimate {
   /** V-carve inter-section entry rapids, summed over the layer's
    * sections in buildVCarve's emission order (V4.16 F12): the
    * horizontal rapid into each section after the first (centerline
-   * -> raster within a loop, raster -> next loop's centerline),
+   * -> boundary -> strip/raster within a loop, raster -> next
+   * loop's centerline; one boundary section per offset lobe),
    * chained from the sections' first/last points (vcarveEntryMm,
    * lib/execution/toolpaths.ts). The entry's very first op is
    * excluded (E3's plan-level domain). The estimator prices it at

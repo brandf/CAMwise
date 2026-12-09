@@ -38,7 +38,7 @@ describe("vcarveFlatStats (V4.16 F7)", () => {
   test("narrow rect loop: no flat region, all zeros", () => {
     const [, rect] = vcarveLoops();
     const s = vcarveFlatStats(rect!, 6, 0.1);
-    expect(s).toEqual({ feedMm: 0, plunges: 0, acrossMm: 0, lines: 0, boundaryFeedMm: 0, boundaryPlunges: 0 });
+    expect(s).toEqual({ feedMm: 0, plunges: 0, acrossMm: 0, lines: 0, boundaryFeedMm: 0, boundaryPlunges: 0, boundarySections: [] });
   });
 
   test("layer sums: what the fixture builder carries in the est", () => {

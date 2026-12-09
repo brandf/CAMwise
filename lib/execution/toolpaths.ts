@@ -2211,14 +2211,15 @@ export function vcarveCenterlineStats(
  * that rapid starts at the previous entry's end, so it is inter-entry
  * travel (E3's plan-level domain). A section with no emitted runs or
  * lines has no endpoints and emits no op, so it is skipped. The
- * chain is exact when every section between two chained sections is
- * itself a stats section; a flat-boundary pass is NOT a stats
- * section (F10's domain — the boundary pass itself is unpriced), so
- * with a boundary pass between the centerline and the raster the
- * chain under-prices by the triangle slack between the direct jump
- * and the via-boundary route. On the fixture there is no boundary
- * pass (the taper's whole-loop offset collapses) and the chain is
- * exact: 59.706 + 62.836 = 122.542 mm. */
+ * boundary pass IS a chain section (F12 slack: vcarveFlatStats'
+ * boundarySections, one per lobe, first == last == lobe start),
+ * inserted between the centerline and the strip/raster in emission
+ * order — without it the chain priced the direct jump and
+ * under-priced by the boundary detour's triangle slack (0.063 mm
+ * on the fixture, 161 mm on a two-lobe dumbbell). With it the
+ * chain is the flown path: fixture F1 59.610 + 0.160 + 8.276 +
+ * 45.250 = 113.296 mm; fixture fallback (no boundary — the taper's
+ * whole-loop offset collapses) 59.706 + 62.836 = 122.542 mm. */
 export function vcarveEntryMm(
   sections: ReadonlyArray<{ firstPt?: { x: number; y: number }; lastPt?: { x: number; y: number } }>,
 ): number {
