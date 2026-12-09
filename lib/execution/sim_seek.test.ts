@@ -1787,3 +1787,122 @@ describe("snapshot chunk pruning (v426snapprune)", () => {
     expect(gridsEqual(grid, freshTo(prep, 196))).toBe(true);
   }, 240000);
 });
+
+// v426snapoldload M1 (RED): old pre-prune snapshot files load with
+// solid chunks retained (snapprune §4.2). Adjudication measured in
+// battery_v426snapoldload_2026-12-09.log §0: v1 files already pay a
+// per-plane copy on parse, so dropping solid chunks there frees
+// their buffers outright (container slice-2 shape: retained
+// 51,380,224 -> 18,612,224 B) and the scan tax is confined to
+// definitionally-old files. v2 files are zero-copy views into one
+// buffer — dropping views frees nothing, compaction would tax every
+// future (already-pruned) load with a scan, break the pinned
+// zero-copy aliasing, and peak at old+new buffers, for a benefit
+// confined to the Dec 7-9 pre-prune v2 window (rewritten pruned on
+// the next plan/write cycle; prod retained is bounded by the lazy
+// cache / load-nearest). So: v1 prunes on load, v2 loads unpruned
+// zero-copy — pinned below so flipping either is a conscious act.
+describe("old snapshot files on load (v426snapoldload)", () => {
+  const DIGEST = "0123456789abcdef";
+  /** 4x2 chunks at f32-inexact top 21.8: solid tier0/2/1 (idx
+   * 0/2/5), cut tier0 last-column (1), hostile tier2 undercut lo0
+   * last-column (3), hostile tier0 hi0 a hair below top (4). */
+  function oldShapeGrid(): SimGrid {
+    const stock = { x_min: 0, y_min: 0, x_mm: 51.2, y_mm: 25.6, top_mm: 21.8, suggested_thickness_mm: null };
+    const grid = createSimGrid(stock, 0.05, 1024, 512);
+    allocateChunk(grid, 0, 0, 0);
+    const cut = allocateChunk(grid, 1, 0, 0);
+    cut.planes[0][CHUNK_COLUMNS - 1] = 5;
+    allocateChunk(grid, 2, 0, 2);
+    const undercut = allocateChunk(grid, 3, 0, 2);
+    undercut.planes[0][CHUNK_COLUMNS - 1] = 0.5;
+    const hair = allocateChunk(grid, 0, 1, 0);
+    hair.planes[0][12345] = Math.fround(21.8) - 0.001;
+    allocateChunk(grid, 1, 1, 1);
+    return grid;
+  }
+  /** Hand-built v1 encoding of a grid (5-byte chunk headers; no v1
+   * writer remains — same construction as the v1 back-compat test). */
+  function encodeV1(grid: SimGrid): Uint8Array {
+    const chunks: { idx: number; tier: number; planes: Float32Array[] }[] = [];
+    grid.chunks.forEach((c, idx) => { if (c) chunks.push({ idx, tier: c.tier, planes: c.planes }); });
+    const bytes = new Uint8Array(
+      SNAPSHOT_HEADER_BYTES + chunks.reduce((n, c) => n + 5 + c.planes.length * CHUNK_COLUMNS * 4, 0),
+    );
+    const dv = new DataView(bytes.buffer);
+    new TextEncoder().encodeInto(SNAPSHOT_MAGIC, bytes.subarray(0, 8));
+    dv.setUint32(8, 1, true);
+    dv.setUint32(12, 0, true);
+    dv.setUint32(16, 0, true);
+    dv.setFloat32(20, 0, true);
+    dv.setUint32(24, grid.nx, true);
+    dv.setUint32(28, grid.ny, true);
+    dv.setFloat32(32, grid.pitchMm, true);
+    dv.setFloat32(36, grid.topMm, true);
+    dv.setFloat32(40, grid.x0, true);
+    dv.setFloat32(44, grid.y0, true);
+    dv.setBigUint64(48, BigInt(`0x${DIGEST}`), true);
+    dv.setUint32(56, chunks.length, true);
+    let off = SNAPSHOT_HEADER_BYTES;
+    for (const c of chunks) {
+      dv.setUint32(off, c.idx, true);
+      bytes[off + 4] = c.tier;
+      off += 5;
+      for (const p of c.planes) {
+        bytes.set(new Uint8Array(p.buffer, p.byteOffset, p.byteLength), off);
+        off += p.byteLength;
+      }
+    }
+    return bytes;
+  }
+  /** Bytes actually retained by a parsed grid: distinct plane
+   * buffers (v2 views pin the whole file buffer; v1 copies are
+   * per-plane). Direct chunk/plane index, no sampling. */
+  function retainedBytes(grid: SimGrid): number {
+    const bufs = new Set<ArrayBufferLike>();
+    let sum = 0;
+    for (const c of grid.chunks) {
+      if (!c) continue;
+      for (const p of c.planes) {
+        if (!bufs.has(p.buffer)) { bufs.add(p.buffer); sum += p.buffer.byteLength; }
+      }
+    }
+    return sum;
+  }
+
+  test("v1 pre-prune file prunes solid chunks on load, tiers kept, values exact", () => {
+    const reference = oldShapeGrid();
+    const { snapshot: parsed } = parseGridSnapshot(encodeV1(reference));
+    // Solid tier0/2/1 dropped; cut + both hostiles kept.
+    expect(allocatedChunkCount(parsed.grid)).toBe(3);
+    expect(parsed.grid.chunks[0]).toBeNull();
+    expect(parsed.grid.chunks[2]).toBeNull();
+    expect(parsed.grid.chunks[5]).toBeNull();
+    expect(parsed.grid.chunks[1]).not.toBeNull();
+    expect(parsed.grid.chunks[3]).not.toBeNull();
+    expect(parsed.grid.chunks[4]).not.toBeNull();
+    // Tier entries survive the drop (capture-prune shape: null
+    // chunk + snapshot-time tier), unlike a pruned-file load.
+    expect([...parsed.grid.tiers]).toEqual([0, 0, 2, 2, 0, 1, 0, 0]);
+    // Retained = kept planes only (1 + 4 + 1 planes), the solid
+    // buffers are actually freed, not just unlisted.
+    expect(retainedBytes(parsed.grid)).toBe(6 * CHUNK_COLUMNS * 4);
+    // Semantics identical: solid reads f32 top unallocated.
+    expect(gridsEqual(parsed.grid, reference)).toBe(true);
+  });
+
+  test("v2 pre-prune file loads unpruned zero-copy (decision pin)", () => {
+    const reference = oldShapeGrid();
+    const bytes = serializeGridSnapshot(
+      { slice: 0, move: 0, time_s: 0, grid: reference }, DIGEST,
+    );
+    const { snapshot: parsed } = parseGridSnapshot(bytes);
+    expect(allocatedChunkCount(parsed.grid)).toBe(6);
+    expect(retainedBytes(parsed.grid)).toBe(bytes.length);
+    for (const c of parsed.grid.chunks) {
+      if (!c) continue;
+      for (const p of c.planes) expect(p.buffer).toBe(bytes.buffer);
+    }
+    expect(gridsEqual(parsed.grid, reference)).toBe(true);
+  });
+});
