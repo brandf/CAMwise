@@ -55,10 +55,12 @@ function tool(over: Partial<ToolIn>): ToolIn {
 // repeats at the end: toolpathsEnvelope's parseLwpl loop chains
 // consecutive points and does not add a closing segment for a closed
 // LWPOLYLINE, so without the repeated point the loop assembles open.
-function makePocketJob(toolEntry: ToolIn): string {
+function makePocketJob(toolEntry: ToolIn, repeatFirstPoint = true): string {
   const dir = mkdtempSync(join(tmpdir(), "emptyops-pocket-"));
   SYNTH_DIRS.push(dir);
-  const square: [number, number][] = [[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]];
+  const square: [number, number][] = repeatFirstPoint
+    ? [[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]
+    : [[0, 0], [1, 0], [1, 1], [0, 1]];
   writeFileSync(
     join(dir, "job.dxf"),
     `  0\nSECTION\n  2\nENTITIES\n${lwpolyline("POCKET_D5.00", square)}  0\nENDSEC\n  0\nEOF\n`,
@@ -224,5 +226,24 @@ describe("empty ops carry their skip record (V4.24 slice 2)", () => {
     ) as Record<string, unknown>;
     job["toolpaths"] = out.toolpaths;
     expect(failedChecks(job)).toEqual([]);
+  });
+
+  // v424stalecmts M1: the closed flag alone closes the loop in the
+  // generator (toolpaths.ts adds the closing segment for a closed
+  // LWPOLYLINE) — no repeated first point needed. Exact moves,
+  // identical to the repeated-point fitting control above.
+  test("closed-flag-only pocket fixture cuts every level (exact moves)", () => {
+    const dir = makePocketJob(tool({ id: "EM0.50", dia_mm: 0.5 }), false);
+    const out = toolpathsEnvelope(dir) as unknown as EnvelopeOut;
+    expect(out.ok).toBe(true);
+    const rough = out.toolpaths!.operations.filter(
+      (o) => o.operation === "pocket" && o.pass.kind === "rough",
+    );
+    expect(rough.length).toBe(10);
+    expect(rough.map((o) => o.moves.length)).toEqual([7, 7, 7, 7, 7, 7, 7, 7, 7, 11]);
+    for (const o of rough) {
+      expect(o.skipped).toEqual([]);
+    }
+    expect(out.toolpaths!.skipped).toEqual([]);
   });
 });

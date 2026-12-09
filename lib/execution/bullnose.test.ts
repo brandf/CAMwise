@@ -322,8 +322,11 @@ describe("closed LWPOLYLINE without a repeated first point (toolpathsEnvelope)",
     const rough = out.toolpaths!.operations.filter((o) => o.operation === "pocket" && o.pass.kind === "rough");
     expect(rough.length).toBe(10);
     expect(rough.map((o) => o.z_mm)).toEqual([4.5, 4, 3.5, 3, 2.5, 2, 1.5, 1, 0.5, 0]);
+    // Exact moves per level, identical to the repeated-point flat
+    // control above: the closed flag alone assembles the same loop
+    // the repeated first point used to (v424stalecmts M1).
+    expect(rough.map((o) => o.moves.length)).toEqual([17, 17, 17, 17, 17, 17, 17, 17, 17, 21]);
     for (const o of rough) {
-      expect(o.moves.length).toBeGreaterThan(0);
       expect(o.skipped).toEqual([]);
     }
   });
