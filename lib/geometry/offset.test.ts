@@ -14,7 +14,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { offsetLoop, offsetLoopAll } from "./offset.ts";
 import { readDxfLoops } from "./dxf_read.ts";
-import { areaOf, loopPoints, segReverse, type Loop, type Pt } from "./loops.ts";
+import { areaOf, loopPoints, segReverse, type Loop, type Pt, type Seg } from "./loops.ts";
 
 function polyLoop(pts: Pt[]): Loop {
   const segs = pts.map((p, i) => ({ kind: "line" as const, p1: p, p2: pts[(i + 1) % pts.length]! }));
@@ -120,5 +120,121 @@ describe("offsetLoopAll (trimming offsetter)", () => {
     const p3 = offsetLoopAll(p03[0]!, -0.5);
     expect(p3.length).toBe(1);
     expect(lobeAreas(p3)[0]!).toBeCloseTo(34.24, 1);
+  });
+});
+
+// v426p02facing (p02decomp §4 residual 2): the kookabus P02
+// above-top facing residue — 14.949 mm³ counted (151 cols, all
+// eat 9.90 = the full facing depth; raw 50.193 over 507 cols,
+// nearEdge-excused 35.244; battery_v426p02facing §0). P02's
+// outline is a rounded rect with r=4 corner arcs and the facing
+// tool is EM9.53 (R 4.7625 > 4): the corner arc's offset radius
+// R_arc − R_tool goes negative, the arc drops, and the inset
+// lines miter at (R_tool, R_tool) from the bbox corner — the
+// disc centred on the miter path cannot reach the corner arc's
+// diagonal point (distance √2·(R_tool−R_arc)+R_arc = 5.078 >
+// R_tool), leaving a full-depth crescent at every corner. P03
+// (same r=4 outline, depth 12.8) reads the identical 151 counted
+// cols / 19.328 mm³ — same area, scaled by depth. The sharp-
+// corner round join (facing wedge) does not fire here: the
+// junction neighbours are not adjacent (the dropped arc sat
+// between them), so the join block skips it and the miter stands.
+//
+// The fix: a vanished convex arc on the facing contour
+// (join: "round", inward only, R_tool ≤ 2·R_arc so the swing
+// stays inside the corner square) takes the sharp join's detour
+// shape around the ARC CENTRE: the inset lines run past the
+// miter to their natural ends (the tangent points, ρ =
+// R_tool − R_arc past the miter along each line) and the centre
+// swings around the arc centre on radius ρ the long way
+// (sweep 2π−θ, through the corner side) — the disc then covers
+// the whole corner arc (centre at angle φ, arc point at ψ:
+// dist² = ρ²+R_arc²−2ρR_arc·cos(ψ−φ) ≤ (ρ+R_arc)² = R_tool²).
+// The contour grows by ρ·(2·tan(θ/2)+2π−θ) per vanished arc —
+// the estimator prices exactly that (facing_est EM12.70 pin).
+// A swing whose arc comes within R_tool−0.05 of the rest of the
+// boundary keeps the miter (the sharp join's gouge guard, same
+// sampling/threshold).
+describe("offsetLoop vanished-arc facing swing (v426p02facing)", () => {
+  const R = 4.7625; // EM9.53
+  // 40x40 rounded rect, r=4 corners (the kookabus P02 corner).
+  function roundedRect(): Loop {
+    const line = (x1: number, y1: number, x2: number, y2: number): Seg =>
+      ({ kind: "line", p1: { x: x1, y: y1 }, p2: { x: x2, y: y2 } });
+    const arc = (cx: number, cy: number, a0: number, a1: number): Seg =>
+      ({ kind: "arc", c: { x: cx, y: cy }, r: 4, a0, a1, ccw: true });
+    return {
+      layer: "", closed: true,
+      segs: [
+        line(4, 0, 36, 0), arc(36, 4, -Math.PI / 2, 0),
+        line(40, 4, 40, 36), arc(36, 36, 0, Math.PI / 2),
+        line(36, 40, 4, 40), arc(4, 36, Math.PI / 2, Math.PI),
+        line(0, 36, 0, 4), arc(4, 4, Math.PI, 3 * Math.PI / 2),
+      ],
+    };
+  }
+  function segLen(s: Seg): number {
+    if (s.kind === "line") return Math.hypot(s.p2.x - s.p1.x, s.p2.y - s.p1.y);
+    const span = ((s.a1 - s.a0) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) || 2 * Math.PI;
+    return s.r * (s.ccw ? span : 2 * Math.PI - span);
+  }
+  function distToPath(p: Pt, segs: Seg[]): number {
+    let md = Infinity;
+    for (const s of segs) {
+      if (s.kind === "line") {
+        const dx = s.p2.x - s.p1.x, dy = s.p2.y - s.p1.y;
+        const L2 = dx * dx + dy * dy;
+        let t = L2 ? ((p.x - s.p1.x) * dx + (p.y - s.p1.y) * dy) / L2 : 0;
+        t = Math.max(0, Math.min(1, t));
+        md = Math.min(md, Math.hypot(p.x - (s.p1.x + t * dx), p.y - (s.p1.y + t * dy)));
+      } else {
+        for (let k = 0; k <= 360; k++) {
+          const a = s.a0 + ((s.a1 - s.a0) * k) / 360;
+          md = Math.min(md, Math.hypot(p.x - (s.c.x + s.r * Math.cos(a)), p.y - (s.c.y + s.r * Math.sin(a))));
+        }
+      }
+    }
+    return md;
+  }
+  // Corner-arc diagonal points (the crescent apexes).
+  const apexes: Pt[] = [
+    { x: 36 + 4 / Math.SQRT2, y: 4 - 4 / Math.SQRT2 },
+    { x: 36 + 4 / Math.SQRT2, y: 36 + 4 / Math.SQRT2 },
+    { x: 4 - 4 / Math.SQRT2, y: 36 + 4 / Math.SQRT2 },
+    { x: 4 - 4 / Math.SQRT2, y: 4 - 4 / Math.SQRT2 },
+  ];
+
+  test("r4 corners at EM9.53: the facing contour covers every corner arc", () => {
+    const off = offsetLoop(roundedRect(), -R, { join: "round" });
+    expect(off).not.toBeNull();
+    // Base (miter): apex distance 5.078 > R — crescent uncut, RED.
+    for (const p of apexes) expect(distToPath(p, off!)).toBeLessThanOrEqual(R + 0.01);
+    // Contour length: miter rect 4×30.475 = 121.900; the detour
+    // runs each line ρ=0.7625 past the miter to its natural end
+    // (32.000) and swings ρ·3π/2 per corner:
+    // 4×32 + 4×0.7625×3π/2 = 142.376.
+    const len = off!.reduce((a, s) => a + segLen(s), 0);
+    expect(len).toBeCloseTo(142.376, 2);
+  });
+
+  test("control: no round join (pocket/profile) keeps the miter", () => {
+    const off = offsetLoop(roundedRect(), -R);
+    expect(off).not.toBeNull();
+    const len = off!.reduce((a, s) => a + segLen(s), 0);
+    expect(len).toBeCloseTo(121.9, 2);
+    for (const p of apexes) expect(distToPath(p, off!)).toBeGreaterThan(R + 0.2);
+  });
+
+  test("control: tool radius past 2x arc radius keeps the miter", () => {
+    // d=9 > 2·r=8: the swing arc (ρ=5 around (4,4)) would exit
+    // the corner square (west point x=-1, outside the outline),
+    // so no swing is emitted and the miter stands — the crescent
+    // remains for a tool that oversized vs the corner (the
+    // estimator prices the same condition). Inset rect 22x22.
+    const off = offsetLoop(roundedRect(), -9, { join: "round" });
+    expect(off).not.toBeNull();
+    const len = off!.reduce((a, s) => a + segLen(s), 0);
+    expect(len).toBeCloseTo(88, 2);
+    for (const p of apexes) expect(distToPath(p, off!)).toBeGreaterThan(9 + 0.2);
   });
 });

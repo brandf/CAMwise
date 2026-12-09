@@ -154,16 +154,18 @@ describe("facing estimator (V4.24 E1)", () => {
     expect(estPocket(L, makeEndmill(6.35, st), st)).toBeCloseTo(13803.7, 0);
   });
 
-  test("kookabus P02, EM12.70: the r=4 arcs vanish and the contour miters", () => {
+  test("kookabus P02, EM12.70: the r=4 arcs vanish and the contour swings", () => {
     // The same outline at EM12.70 (toolR 6.35): the r=4 arcs
-    // VANISH (6.35 ≥ 4) and the contour miters to 446.200 mm —
-    // the generator's own offsetLoop length (audit_facing2).
-    // The two-field input is identical to the EM6.35 test above;
-    // only the tool changes, and the price moves by the vanish:
-    // scratch estPocket runs Dec 6, 2026 — no-field (2π) price
-    // 6988.278644, vanish price 6984.237041 (Δ −4.042 s over 30
-    // levels). This is the case the single-number form could not
-    // carry: one input, two tools, two different factors.
+    // VANISH (6.35 ≥ 4). The contour used to miter (446.200 mm,
+    // audit_facing2) and leave a full-depth crescent at every
+    // corner — the kookabus P02 above-top residue at EM9.53
+    // (14.949 mm³ counted, v426p02facing §0). The generator now
+    // swings the centre around each vanished arc's centre
+    // (ρ = toolR−r = 2.35, detour sweep 2π−θ, lines run ρ past
+    // the miter): contour +4·ρ·(2·tan(θ/2)+2π−θ) = +63.1 mm per
+    // level, +63.1 s over 30 levels at feed 30 on the miter
+    // price 6984.237041 (Dec 6 scratch runs) = 7047.3. RED on
+    // the base tree, which prices the miter.
     const L = facingLayer("P02_P02__FACING", "P02_P02", 88.1, {
       area_mm2: 14580.925,
       perimeter_mm: 490.133,
@@ -179,7 +181,7 @@ describe("facing estimator (V4.24 E1)", () => {
         [1.571, 4],
       ],
     });
-    expect(estPocket(L, makeEndmill(12.7, st), st)).toBeCloseTo(6984.2, 0);
+    expect(estPocket(L, makeEndmill(12.7, st), st)).toBeCloseTo(7047.3, 0);
   });
 
   test("kookabus P02 prices the same with the merged-job part tops", () => {
@@ -358,7 +360,7 @@ describe("facing estimator P02 over-price (V4.14 follow-up (a))", () => {
   test("kookabus P02, EM12.70: the joins stay refused and the arcs vanish", () => {
     // The same outline at EM12.70 (toolR 6.35): the joins are refused
     // a fortiori (6.35 > 2.026) and the r=4 arcs VANISH, so the contour
-    // miters to 446.200 mm — the E1 EM12.70 pin 6984.2, unchanged by
+    // swing (v426p02facing) — the E1 EM12.70 pin 7047.3, unchanged by
     // the round list (the scalar would have added 6.35 × 7.142 = 45.4 mm
     // per level, +45.4 s over 30 levels at feed 30).
     const L = facingLayer("P02_P02__FACING", "P02_P02", 88.1, {
@@ -381,7 +383,7 @@ describe("facing estimator P02 over-price (V4.14 follow-up (a))", () => {
         [1.571, 4],
       ],
     });
-    expect(estPocket(L, makeEndmill(12.7, st), st)).toBeCloseTo(6984.2, 0);
+    expect(estPocket(L, makeEndmill(12.7, st), st)).toBeCloseTo(7047.3, 0);
   });
 
   test("control: free joins price the round term (eight_parts P08 rectangle)", () => {
