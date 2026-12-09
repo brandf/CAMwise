@@ -3127,7 +3127,20 @@ function islandEntryConsistent(isl: IslandRec): boolean {
  * shrink by the filled outline's shrink factor S
  * (P_filled - S*d), not 2*pi. The caller passes the
  * guarded factor (shrinkFactor): a degenerate shrink
- * arrives as Steiner, never raw.
+ * arrives as Steiner, never raw. * Except when the
+ * filled outline fills its bbox (a rectangle, possibly with
+ * filleted corners): this model already prices the outline
+ * as the bbox rectangle (along/cross/clip all come from the
+ * bbox), and P_filled is the FILLETED perimeter, so
+ * P_filled - S*d double-counts the corner-fillet cut once
+ * the ring offset passes the fillet radius (the generator's
+ * rings are then sharp rectangles, 2(W+H) - 8d; kookabus
+ * D18.80 read 1.717 mm/ring short, v426d1880clip). The
+ * rectangle intercept applies only when the filled area
+ * (outline + ledge rects) fills >= 99% of the bbox — an
+ * L-shaped filled outline keeps P_filled, whose offset
+ * length it prices exactly. The clip keep distance is the
+ * generator's toolR - 0.01 (ringRuns), not toolR.
  * Island contours (v426filledisland, ramphoriz §4.5): the
  * generator flies every island contour after the runs, per
  * level, re-entered from clearance with the same ramp +
@@ -3268,12 +3281,28 @@ function estPocketFilled(
   // to the surviving runs and the interval model scales it
   // with the surviving fraction; which run an arc sits in is
   // not carried (filed bound, battery §4).
+  // Ring-length intercept (see the docstring): the bbox
+  // rectangle's perimeter when the filled outline fills the
+  // bbox, else the filled outline's own perimeter. An absent
+  // area_mm2 (a layer predating the field) keeps P_filled.
+  const filledArea =
+    (e.area_mm2 ?? 0) +
+    ledges.reduce(
+      (s, n) => s + (n.bbox_mm[2] - n.bbox_mm[0]) * (n.bbox_mm[3] - n.bbox_mm[1]),
+      0,
+    );
+  const bboxW = bbox[2] - bbox[0];
+  const bboxH = bbox[3] - bbox[1];
+  const pRing =
+    bboxW > 0 && bboxH > 0 && filledArea >= 0.99 * bboxW * bboxH
+      ? Math.max(pFilled, 2 * (bboxW + bboxH))
+      : pFilled;
   const filledTips =
     plausibleShrink(e.shrink) && shrink === shrinkFactor(e.shrink)
       ? e.filled_tip_arcs
       : undefined;
   const filledTipRingLen = (d: number): number => {
-    const linear = pFilled - shrink * d;
+    const linear = pRing - shrink * d;
     return linear > 0
       ? Math.max(0.0, linear + filledTipDelta(filledTips, d, pFilled))
       : 0.0;
@@ -4326,6 +4355,10 @@ function estPocketFilled(
         : seq[seq.length - 1]!.last_end;
     total += ((nPasses - 1) * Math.hypot(firstStart[0] - lastEnd[0], firstStart[1] - lastEnd[1])) / RAPID_MM_S;
   }
+  // Nominal approach for the first entry of level 0 (the
+  // island branch's convention; the true approach from the
+  // previous operation's end is E3's domain).
+  if (nPasses > 0 && totalRuns > 0) total += APPROACH_MM / RAPID_MM_S;
   return total;
 }
 
