@@ -695,4 +695,77 @@ describe("GPU progressive playback across a bail after capture", () => {
       dawn.dispose();
     }
   }, 600_000);
+
+  // The finished log on the same synthetic: its cadence snapshots
+  // [49, 51] must equal the in-run captures and the offline rebuild
+  // at every cadence slice (slice/move/time_s exact, gridsEqual),
+  // even though capture 49 sits at chunk-0 Tier 0 below the final
+  // tier table [2,0,0,0] — the shape finish-time snapshot reuse
+  // (finishreuse) accepts and restore promotes. On a base without
+  // finish reuse the finished snapshots are the rebuild (chunk 0
+  // Tier 2 at slice 49); with reuse they are the captured objects
+  // (Tier 0) — equality and seek counts are the invariant either
+  // way, and identity-under-bail is assertable after that landing.
+  test("finished snapshots equal the pre-bail capture and the rebuild at every cadence slice", async () => {
+    const prep = prepareSim(syntheticBailAfterCaptureJob());
+    const pp = runPrepass(prep, { seedTierCap: 0, sliceCutSeconds: 1.5 });
+    const { dawn, p } = await gpuSession(prep, pp);
+    try {
+      while (!(await stepPlaybackGpu(p))) {}
+      expect(playbackStatusGpu(p).bailsResolved).toBe(1);
+      const captured = [...p.snapshots];
+      expect(captured.map((s) => s.slice)).toEqual([49, 51]);
+      expect(captured[0].grid.tiers[0]).toBe(0);
+      const { data, run } = finishGpuPlayback(p);
+      expect(data.moves).toBe(57);
+      expect(data.slices).toHaveLength(52);
+      expect([...data.tierTable]).toEqual([2, 0, 0, 0]);
+      expect(run.sliceOutcomes.reduce((a, o) => a + o.bails.length, 0)).toBe(1);
+      expect(data.snapshots.map((s) => s.slice)).toEqual([49, 51]);
+      // Equality vs capture and vs offline rebuild, every cadence slice.
+      const rebuilt = buildGridSnapshots({ ...data, snapshots: [] }, prep);
+      expect(rebuilt.map((s) => s.slice)).toEqual([49, 51]);
+      for (let i = 0; i < captured.length; i++) {
+        expect(data.snapshots[i].move).toBe(captured[i].move);
+        expect(data.snapshots[i].time_s).toBe(captured[i].time_s);
+        expect(rebuilt[i].move).toBe(captured[i].move);
+        expect(rebuilt[i].time_s).toBe(captured[i].time_s);
+        expect(gridsEqual(data.snapshots[i].grid, captured[i].grid)).toBe(true);
+        expect(gridsEqual(rebuilt[i].grid, captured[i].grid)).toBe(true);
+        expect(gridsEqual(data.snapshots[i].grid, rebuilt[i].grid)).toBe(true);
+      }
+      // Finished-log seeks restore the pre-bail snapshot exactly:
+      // pure restores both ways, grid promoted to the final tier.
+      const grid = createSimGrid(prep.stock, data.pitchMm, data.nx, data.ny);
+      grid.tiers.set(data.tierTable);
+      const state = createSeekState();
+      const r1 = seekTo(data, prep, grid, state, captured[0].move);
+      expect(r1.snapshotSlice).toBe(49);
+      expect(r1.appliedSlices).toBe(0);
+      expect(r1.revertedSlices).toBe(0);
+      expect(r1.resimulatedMoves).toBe(0);
+      expect(grid.tiers[0]).toBe(2);
+      expect(gridsEqual(grid, captured[0].grid)).toBe(true);
+      const r2 = seekTo(data, prep, grid, state, data.moves);
+      expect(r2.snapshotSlice).toBe(51);
+      expect(r2.appliedSlices).toBe(0);
+      expect(gridsEqual(grid, captured[1].grid)).toBe(true);
+      const r3 = seekTo(data, prep, grid, state, captured[0].move);
+      expect(r3.snapshotSlice).toBe(49);
+      expect(r3.appliedSlices).toBe(0);
+      expect(r3.revertedSlices).toBe(0);
+      expect(gridsEqual(grid, captured[0].grid)).toBe(true);
+      // Discrimination: captures dropped from the finished log, the
+      // same seek applies 50 slices instead of restoring slice 49.
+      const dropped = { ...data, snapshots: [] };
+      const grid2 = createSimGrid(prep.stock, data.pitchMm, data.nx, data.ny);
+      grid2.tiers.set(data.tierTable);
+      const r4 = seekTo(dropped, prep, grid2, createSeekState(), captured[0].move);
+      expect(r4.snapshotSlice).toBe(-1);
+      expect(r4.appliedSlices).toBe(50);
+    } finally {
+      disposeGpuPlayback(p);
+      dawn.dispose();
+    }
+  }, 600_000);
 });
