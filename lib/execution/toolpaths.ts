@@ -97,7 +97,7 @@ import { join, basename } from "node:path";
 import {
   parseDxf, entitiesToSegs, parseLwpl, appendLwplSegs, assemble,
   offsetLoop,
-  offsetLoopAll, vcarveStripContours, vcarveFallbackContours, loopPoints, segPoints, areaOf, pointInLoop, distToLoop, distToLoopExact, distToSeg, dist,
+  offsetLoopAll, vcarveStripContours, vcarveFallbackContours, vcarveContourTraversal, loopPoints, segPoints, areaOf, pointInLoop, distToLoop, distToLoopExact, distToSeg, dist,
   TAU, norm, segStart, segEnd, segReverse, nestingDepth,
   stepOvercutOffsets, stepDeeperRegions,
 } from "../geometry/index.ts";
@@ -2815,19 +2815,31 @@ export function buildVCarve(
       entries.push(entry);
     };
     // Strip first (V-bit), then the endmill — the tool sequence
-    // stays V-bit -> endmill -> profile, one change. Each contour
-    // pass is entered from clearance and traced closed at the flat
-    // depth, like the boundary pass (which is the clearance-R
-    // contour of the same family).
+    // stays V-bit -> endmill -> profile, one change. Contour passes
+    // link at the flat depth (V4.26 pass-linking —
+    // vcarveContourTraversal, the identical computation the stats
+    // price): a linked pass feeds straight from the previous pass's
+    // start; a guard-rejected link (clearance < R on the way — the
+    // slope) retracts and re-enters from clearance, like the
+    // boundary pass (the clearance-R contour of the same family).
     if (stripContours.length) {
+      const trav = vcarveContourTraversal(loop, stripContours, toolR);
       const moves: Move[] = [];
-      for (const lobe of stripContours) {
+      let prevStart: Pt | null = null;
+      for (let i = 0; i < stripContours.length; i++) {
+        const lobe = stripContours[i]!;
         const start = segStart(lobe[0]);
-        moves.push(mvRapid(start.x, start.y, clearanceZ));
-        moves.push(mvFeed(start.x, start.y, zFlat));
+        if (trav.linked[i]) {
+          moves.push(mvFeed(start.x, start.y, zFlat));
+        } else {
+          if (prevStart) moves.push(mvRapid(prevStart.x, prevStart.y, clearanceZ));
+          moves.push(mvRapid(start.x, start.y, clearanceZ));
+          moves.push(mvFeed(start.x, start.y, zFlat));
+        }
         moves.push(...contourMoves(lobe, zFlat, zFlat));
-        moves.push(mvRapid(start.x, start.y, clearanceZ));
+        prevStart = start;
       }
+      if (prevStart) moves.push(mvRapid(prevStart.x, prevStart.y, clearanceZ));
       entries.push({
         operation: "vcarve",
         layer: layer.layer,
@@ -2843,8 +2855,8 @@ export function buildVCarve(
         moves,
         skipped: [],
         notes: [flatTool
-          ? `v-bit ${angleDeg}° dia ${tool.dia_mm} mm; flat strip contours at max depth ${r3(hMax)} mm, step ${r3(step)} mm (<= 0.05 mm ridge), ${stripContours.length} passes; clears the band the flat endmill cannot reach`
-          : `v-bit ${angleDeg}° dia ${tool.dia_mm} mm; flat contours at max depth ${r3(hMax)} mm, step ${r3(step)} mm (<= 0.05 mm ridge, <= 0.10 mm at the medial axis), ${stripContours.length} passes; no flat endmill — contour-parallel clearing of the whole flat`],
+          ? `v-bit ${angleDeg}° dia ${tool.dia_mm} mm; flat strip contours at max depth ${r3(hMax)} mm, step ${r3(step)} mm (<= 0.05 mm ridge), ${stripContours.length} passes linked at depth (${trav.plunges} ${trav.plunges === 1 ? "entry" : "entries"}); clears the band the flat endmill cannot reach`
+          : `v-bit ${angleDeg}° dia ${tool.dia_mm} mm; flat contours at max depth ${r3(hMax)} mm, step ${r3(step)} mm (<= 0.05 mm ridge, <= 0.10 mm at the medial axis), ${stripContours.length} passes linked at depth (${trav.plunges} ${trav.plunges === 1 ? "entry" : "entries"}); no flat endmill — contour-parallel clearing of the whole flat`],
       });
     }
     if (flatLines.length) {

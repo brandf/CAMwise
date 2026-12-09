@@ -91,8 +91,10 @@ function segLength(s: Seg): number {
  * clearance toolR+step, toolR+2*step, ..., maxInsetMm — one ridge
  * step apart in the clearance direction, so the ridge between
  * adjacent paths is the same <= 0.05 mm bound the raster's step
- * guarantees, but the feed is band area / step and the plunge count
- * is band / step, independent of the flat's height. (The F1 strip
+ * guarantees, but the feed is band area / step and the pass count
+ * is band / step, independent of the flat's height (passes link at
+ * depth — see vcarveContourTraversal — so entries are ~one per
+ * lobe, not one per pass). (The F1 strip
  * RASTER it replaces put runs on every ridge line — the side bands
  * — and fed at depth across the interior between them: 481 lines /
  * 18,768.6 mm feed on a 40x60 rect, identical to the pre-F1 full
@@ -125,7 +127,15 @@ function segLength(s: Seg): number {
  * estimator price is untouched, and only the flown move count
  * drops. No wrap merge: the lobe's start point (the pass entry,
  * priced in across/firstPt) stays exactly where offsetLoopAll
- * put it. */
+ * put it.
+ *
+ * Pass order (V4.26 pass-linking, battery_v426passlink §0): greedy
+ * nearest-start, the fallback family's construction. Inset-major
+ * order interleaves a pinched band's lobes (dumbbell strip across
+ * 7469.217 mm, zero linkable neighbours); grouped by lobe the
+ * passes nest, link at depth, and across collapses to the one
+ * lobe jump (75.519 mm). Single-lobe order is unchanged (identity
+ * on the fixture taper and the rect — first/last pass exact). */
 export function vcarveStripContours(
   loop: Loop, toolR: number, maxInsetMm: number, step: number,
 ): Seg[][] {
@@ -137,7 +147,91 @@ export function vcarveStripContours(
   for (const d of insets) {
     for (const lobe of offsetLoopAll(loop, -d)) contours.push(coalesceCollinear(lobe));
   }
-  return contours;
+  return orderContoursGreedy(contours);
+}
+
+/** Greedy nearest-start pass order (deterministic, ties by family
+ * order): a multi-lobe family interleaved by inset ping-pongs
+ * between lobes; grouped, consecutive passes nest and link at
+ * depth (vcarveContourTraversal). Shared by the strip and the
+ * fallback family. */
+function orderContoursGreedy(contours: Seg[][]): Seg[][] {
+  if (contours.length <= 1) return contours;
+  const starts = contours.map((lobe) => segStart(lobe[0]!));
+  const used = new Array<boolean>(contours.length).fill(false);
+  const ordered: Seg[][] = [contours[0]!];
+  used[0] = true;
+  let cur = 0;
+  for (let n = 1; n < contours.length; n++) {
+    let best = -1, bestD = Infinity;
+    for (let i = 0; i < contours.length; i++) {
+      if (used[i]) continue;
+      const dd = dist(starts[cur]!, starts[i]!);
+      if (dd < bestD) { bestD = dd; best = i; }
+    }
+    used[best] = true;
+    ordered.push(contours[best]!);
+    cur = best;
+  }
+  return ordered;
+}
+
+/** Traversal of a contour-pass family at the flat depth (V4.26
+ * pass-linking, f4stripmoves §4): consecutive passes LINK — feed
+ * at depth from pass k's start (a closed contour ends where it
+ * starts) to pass k+1's start — where the straight link stays in
+ * the flat region, clearance >= toolR sample-checked at 0.5 mm
+ * exactly like emitRaster's connectSafe (inside the loop, exact
+ * clearance >= toolR - 0.005); outside it the floor is the slope,
+ * shallower than the flat, and the tip at hMax would gouge it, so
+ * a rejected link re-enters from clearance (the dumbbell's neck
+ * jump, clearance 4 < R). Measured (battery_v426passlink §0):
+ * fixture taper strip 48 passes link into 1 entry, 189.499 ->
+ * 127.532 s at the est rates (plunge+retract was 63.360 s of it);
+ * fallback families save more (rect 139 passes, 628.670 ->
+ * 446.771 s). Shared by buildVCarve (emission, via `linked`) and
+ * vcarveFlatStats (the estimator mirror): feedMm is contour
+ * perimeters + link lengths, plunges the entries from clearance
+ * (estVCarve prices each entry's plunge down + rapid up), acrossMm
+ * the horizontal rapids of the rejected links only (the first
+ * entry's rapid is the entry chain's, excluded as before). */
+export function vcarveContourTraversal(
+  loop: Loop, contours: Seg[][], toolR: number,
+): {
+  feedMm: number; plunges: number; acrossMm: number;
+  linked: boolean[]; firstPt?: Pt; lastPt?: Pt;
+} {
+  const pts = loopPoints(loop);
+  const connectSafe = (from: Pt, to: Pt): boolean => {
+    const n = Math.max(1, Math.ceil(dist(from, to) / 0.5));
+    for (let i = 0; i <= n; i++) {
+      const p = { x: from.x + ((to.x - from.x) * i) / n, y: from.y + ((to.y - from.y) * i) / n };
+      if (!pointInLoop(p, pts)) return false;
+      if (distToLoopExact(p, loop) < toolR - 0.005) return false;
+    }
+    return true;
+  };
+  let feedMm = 0, plunges = 0, acrossMm = 0;
+  const linked: boolean[] = [];
+  let prev: Pt | undefined;
+  let firstPt: Pt | undefined;
+  let lastPt: Pt | undefined;
+  for (const lobe of contours) {
+    feedMm += lobe.reduce((a, seg) => a + segLength(seg), 0);
+    const start = segStart(lobe[0]!);
+    if (!firstPt) firstPt = start;
+    if (prev && connectSafe(prev, start)) {
+      linked.push(true);
+      feedMm += dist(prev, start);
+    } else {
+      linked.push(false);
+      plunges++;
+      if (prev) acrossMm += dist(prev, start);
+    }
+    prev = start;
+    lastPt = start;
+  }
+  return { feedMm, plunges, acrossMm, linked, firstPt, lastPt };
 }
 
 /** Merge adjacent collinear line segments (same direction, shared
@@ -304,25 +398,8 @@ export function vcarveFallbackContours(
       contours.push(...lobes);
     }
     // Greedy nearest-start ordering (see the doc comment).
-    if (contours.length > 1) {
-      const starts = contours.map((lobe) => segStart(lobe[0]!));
-      const used = new Array<boolean>(contours.length).fill(false);
-      const ordered: Seg[][] = [contours[0]!];
-      used[0] = true;
-      let cur = 0;
-      for (let n = 1; n < contours.length; n++) {
-        let best = -1, bestD = Infinity;
-        for (let i = 0; i < contours.length; i++) {
-          if (used[i]) continue;
-          const dd = dist(starts[cur]!, starts[i]!);
-          if (dd < bestD) { bestD = dd; best = i; }
-        }
-        used[best] = true;
-        ordered.push(contours[best]!);
-        cur = best;
-      }
-      contours.splice(0, contours.length, ...ordered);
-    }
+    const ordered = orderContoursGreedy(contours);
+    contours.splice(0, contours.length, ...ordered);
   }
   // Supplement raster (see the doc comment): runs where the flat
   // region sits farther than one step from every family path,
@@ -542,28 +619,31 @@ export function vcarveFallbackContours(
  *   either way.
  * - default mode (no rasterInsetMm, no maxInsetMm — F4 §4): the
  *   no-flat-tool fallback. The stats price the contour family
- *   buildVCarve emits (vcarveFallbackContours, the identical call):
- *   feedMm is the summed contour perimeters plus the supplement
- *   raster's traversal feed, plunges one per pass plus the
- *   supplement's entries, acrossMm the rapids between consecutive
- *   pass starts plus the jump into the supplement and its own
- *   across (first entry excluded, as for the raster), lines =
- *   passes + supplement lines, firstPt/lastPt the section's entry
- *   and exit, and the boundary term is the family's boundary lobes
- *   (split-path arcs at concave vertices included) with their
- *   boundarySections — so the entry chain prices the flown
- *   centerline -> boundary -> contours path.
+ *   buildVCarve emits (vcarveFallbackContours, the identical call)
+ *   through vcarveContourTraversal (V4.26 pass-linking): feedMm is
+ *   contour perimeters + link lengths plus the supplement raster's
+ *   traversal feed, plunges the linked entries plus the
+ *   supplement's entries, acrossMm the rejected links' rapids plus
+ *   the jump into the supplement and its own across (first entry
+ *   excluded, as for the raster), lines = passes + supplement
+ *   lines, firstPt/lastPt the section's entry and exit, and the
+ *   boundary term is the family's boundary lobes (split-path arcs
+ *   at concave vertices included) with their boundarySections —
+ *   so the entry chain prices the flown centerline -> boundary ->
+ *   contours path.
  * - maxInsetMm (V4.25 F1, contours V4.25 F4): when set, the stats
  *   price the BAND {toolR <= clearance <= maxInsetMm} — the strip
  *   the flat endmill cannot reach — as the contour-parallel passes
  *   buildVCarve emits (vcarveStripContours, the identical call, so
- *   the mirror holds by construction): feedMm is the summed contour
- *   perimeters, plunges one per pass, acrossMm the horizontal rapids
- *   between consecutive pass starts (first entry excluded, as for
- *   the raster), lines = passes, firstPt/lastPt the first/last pass
- *   starts (a closed contour ends where it starts). The strip call
- *   passes rasterInsetMm = toolR and maxInsetMm = toolR + flatR (the
- *   endmill's centre region), on the ridge step.
+ *   the mirror holds by construction) through
+ *   vcarveContourTraversal (V4.26 pass-linking): feedMm is contour
+ *   perimeters + link lengths, plunges the linked entries,
+ *   acrossMm the rejected links' horizontal rapids (first entry
+ *   excluded, as for the raster), lines = passes, firstPt/lastPt
+ *   the first/last pass starts (a closed contour ends where it
+ *   starts). The strip call passes rasterInsetMm = toolR and
+ *   maxInsetMm = toolR + flatR (the endmill's centre region), on
+ *   the ridge step.
  * - boundaryLobes (V4.25 F1): when set, the boundary is the
  *   offset's LOBES (offsetLoopAll) — the call the generator makes
  *   on the flat-endmill path; unset in raster mode, it is the
@@ -584,24 +664,13 @@ export function vcarveFlatStats(
     // boundary term is the same lobe computation as the raster
     // path's, below.
     const contours = vcarveStripContours(loop, toolR, maxInset, step);
-    let feedMm = 0;
-    let acrossMm = 0;
-    let prev: Pt | undefined;
-    let firstPt: Pt | undefined;
-    let lastPt: Pt | undefined;
-    for (const lobe of contours) {
-      feedMm += lobe.reduce((a, seg) => a + segLength(seg), 0);
-      const start = segStart(lobe[0]!);
-      if (!firstPt) firstPt = start;
-      if (prev) acrossMm += dist(prev, start);
-      prev = start;
-      lastPt = start;
-    }
+    const trav = vcarveContourTraversal(loop, contours, toolR);
+    const { feedMm, acrossMm, firstPt, lastPt } = trav;
     const flatLobes: Seg[][] = opts?.boundaryLobes
       ? offsetLoopAll(loop, -toolR)
       : (() => { const b = offsetLoop(loop, -toolR); return b ? [b] : []; })();
     return {
-      feedMm, plunges: contours.length, acrossMm, lines: contours.length,
+      feedMm, plunges: trav.plunges, acrossMm, lines: contours.length,
       firstPt, lastPt,
       boundaryFeedMm: flatLobes.reduce((a, lobe) => a + lobe.reduce((s, seg) => s + segLength(seg), 0), 0),
       boundaryPlunges: flatLobes.length,
@@ -616,25 +685,15 @@ export function vcarveFlatStats(
     // above. One section: contours then supplement, the internal
     // jump priced in acrossMm.
     const fam = vcarveFallbackContours(loop, toolR, step);
-    let feedMm = fam.supplement.feedMm;
-    let acrossMm = fam.supplement.acrossMm;
-    let prev: Pt | undefined;
-    let firstPt: Pt | undefined;
-    let lastPt: Pt | undefined;
-    for (const lobe of fam.contours) {
-      feedMm += lobe.reduce((a, seg) => a + segLength(seg), 0);
-      const start = segStart(lobe[0]!);
-      if (!firstPt) firstPt = start;
-      if (prev) acrossMm += dist(prev, start);
-      prev = start;
-      lastPt = start;
-    }
-    if (prev && fam.supplement.firstPt) acrossMm += dist(prev, fam.supplement.firstPt);
-    if (!firstPt) firstPt = fam.supplement.firstPt;
-    if (fam.supplement.lastPt) lastPt = fam.supplement.lastPt;
+    const trav = vcarveContourTraversal(loop, fam.contours, toolR);
+    let feedMm = trav.feedMm + fam.supplement.feedMm;
+    let acrossMm = trav.acrossMm + fam.supplement.acrossMm;
+    if (trav.lastPt && fam.supplement.firstPt) acrossMm += dist(trav.lastPt, fam.supplement.firstPt);
+    const firstPt = trav.firstPt ?? fam.supplement.firstPt;
+    const lastPt = fam.supplement.lastPt ?? trav.lastPt;
     return {
       feedMm,
-      plunges: fam.contours.length + fam.supplement.plunges,
+      plunges: trav.plunges + fam.supplement.plunges,
       acrossMm,
       lines: fam.contours.length + fam.supplement.lines.length,
       firstPt, lastPt,

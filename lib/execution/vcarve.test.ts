@@ -629,10 +629,11 @@ describe("buildVCarve fallback contours (F4 §4)", () => {
     const contours = entries.filter((e) => e.notes[0]?.includes("flat contours"));
     expect(contours.length).toBe(1);
     expect(contours[0]!.notes[0]).toContain("139 passes");
-    // Contour feed 13344.000 + 139 plunges of 11 mm; the raster it
-    // replaces fed 18768.620 with 962 rapids.
-    expect(feedMm(contours[0]!.moves)).toBeCloseTo(13344 + 139 * 11, 0);
-    expect(contours[0]!.moves.filter((m) => m.t === "rapid").length).toBe(278);
+    // Linked (V4.26): contour+link feed 13363.516 + 1 plunge of
+    // 11 mm, rapid in/out only; the raster it replaces fed
+    // 18768.620 with 962 rapids, unlinked contours 278 rapids.
+    expect(feedMm(contours[0]!.moves)).toBeCloseTo(13363.516 + 11, 0);
+    expect(contours[0]!.moves.filter((m) => m.t === "rapid").length).toBe(2);
     expect(entries.filter((e) => e.notes[0]?.includes("flat-boundary pass")).length).toBe(1);
     // Every contour feed target stays in the flat region.
     const loopPts = loopPoints(rectLoop(0, 0, 40, 60));
@@ -653,7 +654,9 @@ describe("buildVCarve fallback contours (F4 §4)", () => {
     const contours = entries.filter((e) => e.notes[0]?.includes("flat contours"));
     expect(contours.length).toBe(1);
     expect(contours[0]!.notes[0]).toContain("77 passes");
-    expect(feedMm(contours[0]!.moves)).toBeCloseTo(4409.880 + 77 * 11, 0);
+    // Linked (V4.26): contour+link feed 4419.327 + 1 plunge.
+    expect(feedMm(contours[0]!.moves)).toBeCloseTo(4419.327 + 11, 0);
+    expect(contours[0]!.moves.filter((m) => m.t === "rapid").length).toBe(2);
   }, 60_000);
 });
 

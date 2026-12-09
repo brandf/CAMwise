@@ -501,8 +501,9 @@ export interface LayerEstimate {
    * vcarveFlatStats (lib/geometry/offset.ts) with maxInsetMm — the
    * layer builder carries them (the fixture builder now; the
    * classifier's future F2 rule later). feed = Σ contour
-   * perimeters; plunges = passes; across = Σ horizontal rapids
-   * between pass starts at clearance. The
+   * perimeters + pass-link lengths (V4.26 pass-linking); plunges =
+   * entries from clearance; across = Σ horizontal rapids of the
+   * guard-rejected links. The
    * estimator prices them in estVCarve at the V-bit's rates;
    * layers without them price zero for the strip (the old
    * behaviour — the fallback family covered the whole flat). */
