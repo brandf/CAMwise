@@ -1530,6 +1530,18 @@ describe("snapshot load-all parse speed (v424snapparse)", () => {
         checkpoints: [],
         snapshots: SLICES.map((s) => ({ slice: s, move: data.slices[s].endMove, file: snapshotFileName(s), bytes: 0 })),
       };
+      // Count BEFORE timing (v426snapfixture M1 RED pin): the bar
+      // is meaningless if the loader refuses the fixture — on the
+      // primed base this loads 0/10 (grids built from prep.stock
+      // carry top_mm 21.8, the staging log header top is 22, and
+      // loadGridSnapshotFile's top check refuses every file), so
+      // the old in-loop count assertion failed on rep 0 and the
+      // 750 ms timing was never measured. Assert the full 10
+      // load untimed first; only then time min-of-5.
+      const loaded = await loadGridSnapshots(tmp, data, index);
+      expect(loaded).toBe(10);
+      data.snapshots = [];
+      (globalThis as unknown as { Bun?: { gc: (force: boolean) => void } }).Bun?.gc(true);
       const times: number[] = [];
       for (let r = 0; r < 5; r++) {
         const t0 = performance.now();
