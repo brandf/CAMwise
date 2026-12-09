@@ -2051,7 +2051,7 @@ export function estPocket(
  * on outer profiles (through-cuts ramp along the slot itself,
  * so no extra length there), and the bottom traversal flat
  * at zBot (tabbed or tab-less). */
-export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings, overcut = 0.0): number {
+export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings, overcut = 0.0, allowance = 0.0): number {
   const e = layer.est;
   const perim = e.perimeter_mm ?? 0;
   const depth = e.depth_mm ?? layer.cut_depth;
@@ -2064,12 +2064,18 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
   const useTabs = tabs !== null && tabs.thickness_mm < depth;
   const tabThick = useTabs ? tabs!.thickness_mm : 0.0;
   const levels = useTabs ? passes(depth - tabThick, stepdown) : passes(depth, stepdown);
-  // The contour the generator cuts is the loop offset by the tool
-  // radius: outward for an outer profile (+2*pi*toolR, Steiner),
-  // inward for a through-cut (wallOff per loop, where wallOff
-  // is the generator's inward offset -- toolR - overcut - the 0.01
-  // mm centreline nudge when an overcut applies, exactly as
-  // buildProfile computes it). The old through-cut term priced the
+  // The contour the generator cuts is the loop offset by toolR +
+  // allowance: outward for an outer profile
+  // (+2*pi*(toolR + allowance), Steiner), inward for a through-cut
+  // (-2*pi*wallOff per loop, where wallOff is the generator's
+  // inward offset -- toolR + allowance - overcut - the 0.01 mm
+  // centreline nudge when an overcut applies, exactly as
+  // buildProfile computes it). The planner never emits a profile
+  // allowance (entry() hardcodes 0; the finish variant splits
+  // pockets only), so no caller passes allowance today — the term
+  // mirrors the generator for stored/hand-written plans and for a
+  // future profile finish variant, and allowance 0 prices exactly
+  // as before (v426outerrough). The old through-cut term priced the
   // centreline (contourPerim = perim) -- the "centred" claim -- but
   // the generator never centres a too-wide tool (F10): it offsets
   // inward by the full tool radius for a fitting tool and by wallOff
@@ -2084,14 +2090,14 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
   // over-pricing a sharp rectangle by (8-2*pi)*wallOff per
   // traversal: minimal 40x8 flown 70.600/level vs Steiner
   // 76.051), priced exactly as estFinish prices its inward
-  // contour (wallOff == toolR when no overcut applies).
+  // contour (wallOff == toolR + allowance when no overcut).
   // Without a shrink (stored ests predating the field) the
   // fallback is Steiner per loop; a hairpin loop's shrink
   // explodes (turn ~pi: kookabus P02 reads ~7e15) and the
   // linear model collapses -- fall back to Steiner rather
   // than clamp the contour to 0 and price the cut free.
   const toolR = tool.dia_mm / 2.0;
-  const wallOff = toolR - overcut - (overcut > 0 ? 0.01 : 0);
+  const wallOff = toolR + allowance - overcut - (overcut > 0 ? 0.01 : 0);
   let contourPerim: number;
   if (isThroughCut(layer)) {
     const shrink = e.shrink ?? null;
@@ -2102,7 +2108,7 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
         ? shrunk
         : perim - 2 * Math.PI * wallOff * contours;
   } else {
-    contourPerim = perim + 2 * Math.PI * toolR;
+    contourPerim = perim + 2 * Math.PI * (toolR + allowance);
   }
   // one contour traversal per level per loop (the old term, kept)
   let total = (contourPerim * levels) / feed;

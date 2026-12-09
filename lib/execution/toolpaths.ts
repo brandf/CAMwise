@@ -3438,8 +3438,17 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
       }
       for (const off of offs) contours.push({ segs: climb ? off : reverseContour(off), perim: contourLength(off), loopIndex: li });
     } else {
-      const offs = offsetLoopAll(loop, toolR);
-      if (!offs.length) { skipped.push({ loop: li, reason: "offset_failed", detail: `outward offset by tool radius ${toolR} mm failed (see docs-v3/offset_spike.md known limits)` }); return; }
+      // Outer profile: the rough contour sits toolR + allowance
+      // outside the wall, leaving the allowance for the finish
+      // entry (offset exactly toolR) — mirroring the through-cut
+      // rough above. Offsetting by toolR alone (the pre-fix
+      // behaviour) cut the allowance away on the rough pass and
+      // made the finish entry an exact duplicate of the rough
+      // contour (roughfinish §4.2, v426outerrough). The planner
+      // never emits a profile allowance, so allowance > 0 here
+      // is a stored/hand-written plan; allowance 0 is unchanged.
+      const offs = offsetLoopAll(loop, toolR + allowance);
+      if (!offs.length) { skipped.push({ loop: li, reason: "offset_failed", detail: `outward offset by ${(toolR + allowance).toFixed(3)} mm (tool radius + allowance) failed (see docs-v3/offset_spike.md known limits)` }); return; }
       for (const off of offs) contours.push({ segs: climb ? reverseContour(off) : off, perim: contourLength(off), loopIndex: li });
     }
   });
