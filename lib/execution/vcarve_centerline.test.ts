@@ -12,7 +12,7 @@
 // Run: bun test lib/execution/vcarve_centerline.test.ts (pure, no kernel).
 import { describe, test, expect } from "bun:test";
 import { readFileSync } from "node:fs";
-import { parseDxf, entitiesToSegs, repairArcsInLayer, assemble } from "../geometry/index.ts";
+import { parseDxf, entitiesToSegs, assemble } from "../geometry/index.ts";
 import type { Loop } from "../geometry/index.ts";
 import { distToLoopExact } from "../geometry/offset.ts";
 import { vcarveFlatStats } from "../geometry/offset.ts";
@@ -23,7 +23,6 @@ const dxfText = readFileSync("test/fixtures/vcarve-job/vcarve-job.dxf", "utf8");
 function vcarveLoops(): Loop[] {
   const byLayer = entitiesToSegs(parseDxf(dxfText));
   const segs = byLayer.get("P01_P01__VCARVE_D6")!;
-  repairArcsInLayer(segs);
   const loops = assemble(segs);
   expect(loops.length).toBe(2);
   return loops as Loop[];

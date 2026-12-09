@@ -9,13 +9,12 @@
 //
 // The reader is deliberately minimal: it parses the four entity
 // types the pipeline writes (LINE, CIRCLE, ARC, LWPOLYLINE) and
-// the LAYER table, and ignores everything else. It never repairs
-// arcs itself — loop assembly (assemble in ./loops.ts, with the
-// classifier arc-span repair) is the caller's step, exactly as
+// the LAYER table, and ignores everything else. Loop assembly
+// (assemble in ./loops.ts) is the caller's step, exactly as
 // ts/geometry.ts does it for the 3D view.
 
 import type { DxfEntity } from "./dxf.ts";
-import { assemble, repairArcsInLayer, TAU } from "./loops.ts";
+import { assemble, TAU } from "./loops.ts";
 import type { Loop, Pt, Seg } from "./loops.ts";
 
 /** One entity as parsed from the ENTITIES section: its type,
@@ -274,10 +273,9 @@ export function entitiesToSegs(ents: RawDxfEntity[]): Map<string, Seg[]> {
 }
 
 /** A DXF file back to the loops the toolpaths were cut from:
- * per-layer segments (LWPOLYLINEs as line chains), the
- * classifier arc-span repair, then loop assembly — the same
- * pipeline ts/geometry.ts runs for the 3D view. The returned
- * loops carry their layer name. */
+ * per-layer segments (LWPOLYLINEs as line chains), then loop
+ * assembly — the same pipeline ts/geometry.ts runs for the 3D
+ * view. The returned loops carry their layer name. */
 export function readDxfLoops(text: string): Map<string, Loop[]> {
   const byLayer = entitiesToSegs(parseDxf(text));
   for (const l of parseLwpl(text)) {
@@ -289,15 +287,14 @@ export function readDxfLoops(text: string): Map<string, Loop[]> {
   }
   const out = new Map<string, Loop[]>();
   for (const [name, segs] of byLayer) {
-    repairArcsInLayer(segs);
     out.set(name, assemble(segs).map((loop) => ({ ...loop, layer: name })));
   }
   return out;
 }
 
 /** Typed DXF entities (the pipeline's in-memory form) back to
- * per-layer loops: the same segment conversion, arc repair, and
- * assembly readDxfLoops runs on file text, for callers that hold
+ * per-layer loops: the same segment conversion and assembly
+ * readDxfLoops runs on file text, for callers that hold
  * the entities before the DXF is written (the planner's F13
  * manifest mirror). ARC angles are degrees in the entity,
  * radians in the segment, CCW from a0 to a1; CIRCLEs become
@@ -333,7 +330,6 @@ export function dxfEntitiesToLoops(ents: DxfEntity[]): Map<string, Loop[]> {
   }
   const out = new Map<string, Loop[]>();
   for (const [name, segs] of byLayer) {
-    repairArcsInLayer(segs);
     out.set(name, assemble(segs).map((loop) => ({ ...loop, layer: name })));
   }
   return out;

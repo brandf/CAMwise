@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { writeDxf } from "../lib/geometry/dxf.ts";
 import type { DxfEntity } from "../lib/geometry/dxf.ts";
 import {
-  parseDxf, entitiesToSegs, parseLwpl, repairArcsInLayer, assemble, loopPoints,
+  parseDxf, entitiesToSegs, parseLwpl, assemble, loopPoints,
 } from "../lib/geometry/index.ts";
 import { vcarveFlatStats } from "../lib/geometry/offset.ts";
 import { vcarveCenterlineStats, vcarveEntryMm, vcarveFlatRidgeStepMm } from "../lib/execution/toolpaths.ts";
@@ -160,7 +160,6 @@ const vcarveFlat = (() => {
   const parsed = parseDxf(dxfText);
   const byLayer = entitiesToSegs(parsed);
   const segs = byLayer.get(VCARVE_LAYER)!;
-  repairArcsInLayer(segs);
   const loops = assemble(segs);
   if (loops.length !== 2) throw new Error(`flat stats: expected 2 vcarve loops, got ${loops.length}`);
   const step = flatTool.stepover_mm;
@@ -204,7 +203,6 @@ const vcarveCenterline = (() => {
   const parsed = parseDxf(dxfText);
   const byLayer = entitiesToSegs(parsed);
   const segs = byLayer.get(VCARVE_LAYER)!;
-  repairArcsInLayer(segs);
   const loops = assemble(segs);
   if (loops.length !== 2) throw new Error(`centerline stats: expected 2 vcarve loops, got ${loops.length}`);
   let feed = 0, runs = 0, first = 0, last = 0, across = 0;
@@ -236,7 +234,6 @@ const vcarveEntry = (() => {
   const parsed = parseDxf(dxfText);
   const byLayer = entitiesToSegs(parsed);
   const segs = byLayer.get(VCARVE_LAYER)!;
-  repairArcsInLayer(segs);
   const loops = assemble(segs);
   if (loops.length !== 2) throw new Error(`entry stats: expected 2 vcarve loops, got ${loops.length}`);
   const step = flatTool.stepover_mm;
@@ -350,7 +347,6 @@ const job = {
     byLayer.get(l.layer)!.push(...segs);
   }
   for (const [name, segs] of byLayer) {
-    repairArcsInLayer(segs);
     const loops = assemble(segs);
     const want = name === VCARVE_LAYER ? 2 : 1;
     if (loops.length !== want) {

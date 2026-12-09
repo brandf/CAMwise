@@ -2,7 +2,7 @@
 // (re-homed from ts/offset.ts in V4.10, no logic change).
 //
 // The loop primitives (Pt/Seg/Loop, segPoints, loopPoints,
-// areaOf, assemble, repairArcsInLayer) live in ./loops.ts and
+// areaOf, assemble) live in ./loops.ts and
 // the DXF parsing (parseDxf, entitiesToSegs, parseLwpl) in
 // ./dxf_read.ts — this file is only the offset + the queries
 // the generator and the sim ask about loops: point-in-polygon,

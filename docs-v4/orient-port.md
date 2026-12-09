@@ -380,8 +380,8 @@ diffs down to the two 0.01 centre texts, manifest.txt identical.
   on its own exports) and it risks the V4.4 eight_parts P03
   parity. It belongs with the full parity suite in view, not
   rushed inside V4.5. The ARC-span repair retirement (0 repairs
-  on 16 TS DXFs, 97 ARC entities — verified vestigial) rides
-  with it as a V4.9/V4.10 cleanup.
+  on 16 TS DXFs, 97 ARC entities — verified vestigial) was
+  completed separately in V4.26.
 - **V4.6 re-scope:** `multi_part.py` needed essentially all of
   `layout.py` + most of `toolplan.py`, so V4.5 owns
   `lib/pipeline/layout.ts` + `lib/pipeline/toolplan.ts`. V4.6

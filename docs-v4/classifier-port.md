@@ -199,18 +199,17 @@ parity diffs and fixed at the root (never by fudging numbers):
 
 ## Extra checks run in this port
 
-- **ARC-span repair (FOLLOW-UP 1, verified):** the V3
+- **ARC-span repair (FOLLOW-UP 1, verified; retired V4.26):** the V3
   `ts/offset.ts` reader (`parseDxf` + `entitiesToSegs` +
   `repairArcsInLayer` + `assemble`) run over all 16 TS-written
   DXFs: **0 arcs repaired** (97 ARC entities, 61 layers), and 0
   on the Python references too. The TS classifier's segment list
   carries the true span (global XY endpoint angles, CCW-vs-CW by
   span match), so the downstream repair is vestigial for current
-  classifier output — both Python and TS. Do NOT remove the
-  repair in V4.4 (it lives in `ts/`, used by the V3 pipeline on
-  Python-produced DXFs); removal is a V4.9/V4.10 cleanup when the
-  V3 pipeline retires. Filed as a proposed BACKLOG.md item (see
-  the V4.4 report).
+  classifier output — both Python and TS. The repair was not
+  removed in V4.4 (it lived in `ts/`, used by the V3 pipeline on
+  Python-produced DXFs); it was retired in V4.26 after V3 closed
+  and the current bench/parity DXFs re-measured at zero repairs.
 - **Rotated-classification parity (spike's V4.4 check):**
   container P01 rotated 180° about X through its bbox centre
   via `kernel.transform` (in-memory), exported, classified:
@@ -231,10 +230,10 @@ parity diffs and fixed at the root (never by fudging numbers):
 - **FOLLOW-UP 1 — ARC-span repair belongs in the classifier's
   output, not as a downstream repair** (V4_BACKLOG.md V4.4 known
   follow-up). Verified above: the TS classifier needs no repair
-  (0/97 arcs). The remaining work is the cleanup: retire
-  `repairArcsInLayer` / `repairArcSpans` from `ts/offset.ts`
-  when the V3 pipeline retires (V4.9/V4.10), not a classifier
-  change. Proposed as a BACKLOG.md item in the V4.4 report.
+  (0/97 arcs). DONE in V4.26: `repairArcsInLayer` /
+  `repairArcSpans` and every caller were retired after V3 closed;
+  legacy pre-fix kookabus DXFs under `test/external` are the known
+  incompatibility.
 - **Re-homes** (see § Scope boundaries): `suggestMaterial` →
   layout (V4.6); `parseMaterial` / `pruneReason` →
   orient search (V4.5); `orderEntries` → toolplan (V4.6).

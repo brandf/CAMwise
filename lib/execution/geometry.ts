@@ -46,7 +46,7 @@
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join, basename } from "node:path";
 import {
-  parseDxf, entitiesToSegs, parseLwpl, repairArcsInLayer, assemble,
+  parseDxf, entitiesToSegs, parseLwpl, assemble,
   loopPoints, areaOf,
 } from "../geometry/index.ts";
 import type { Seg, Loop, FinishSurface } from "../geometry/index.ts";
@@ -214,12 +214,11 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
     if (!byLayer.has(l.layer)) byLayer.set(l.layer, []);
     byLayer.get(l.layer)!.push(...segs);
   }
-  // Assemble loops per layer (with the classifier arc-span
-  // repair — the same repair the generator applies, so the
-  // planes show the same outlines the toolpaths were cut from).
+  // Assemble loops per layer (the same assembly the generator
+  // applies, so the planes show the same outlines the toolpaths
+  // were cut from).
   const loopsByLayer = new Map<string, Loop[]>();
   for (const [name, segs] of byLayer) {
-    repairArcsInLayer(segs);
     loopsByLayer.set(name, assemble(segs));
   }
   const outLayers: JobLayerGeometry[] = [];

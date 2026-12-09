@@ -278,7 +278,8 @@ bbox — bit-identical to Python's `bounding_box()` per
     identical (the profile est and the DXF arcs match), so
     only the flag's Z note differs. Same class as the V4.5
     profile-face tie-break; a deliberate tie-break tolerance
-    is a V4.9/V4.10 cleanup, with the ARC repair retirement.
+    is a V4.9/V4.10 cleanup. (The ARC repair retirement was
+    completed separately in V4.26.)
 - **The 1-ULP area** (kookabus layers[12].est.area_mm2:
   62.782 vs 62.781 on P03_P01__POCKET_D4.20 — the local
   classify rounds the area one way, the moved-solid classify
@@ -489,9 +490,9 @@ change; watch for recurrence in the full suite run.
   that invalidates the V4.1 baseline — out of scope for V4.6,
   a V4.9/V4.10 (or V3) decision.
 - **The profile-face tie-break tolerance** (kookabus P03 Z
-  6.00 vs Z 9.00) and the **ARC-span repair retirement**
-  (verified vestigial, 0/97 arcs, in V4.4) — both deferred to
-  the V4.9/V4.10 cleanup.
+  6.00 vs Z 9.00) was deferred to the V4.9/V4.10 cleanup; the
+  **ARC-span repair retirement** (verified vestigial, 0/97 arcs,
+  in V4.4) was completed in V4.26.
 - **`toolplan.ts` contains 2 literal NUL bytes** (intentional
   `\x00` key separators in template literals) — grep treats
   it as binary; use `grep -a`. Not an encoding problem.

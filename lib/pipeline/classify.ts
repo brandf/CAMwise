@@ -34,14 +34,10 @@
 // cut-and-paste; the parity suite proves the move.
 //
 // Known follow-ups (filed in docs-v4/classifier-port.md):
-//   1. ARC-span frame-mirror repair: the classifier's own
-//      segment list must carry the true span (edgeSegments
-//      computes global XY angles for that reason); verify the
-//      TS DXFs need no downstream repairArcsInLayer pass.
-//   2. Rotated-classification parity: classify after a
+//   1. Rotated-classification parity: classify after a
 //      kernel.transform rotation (the spike proved the bbox
 //      swap, not classification-after-rotation).
-//   3. exportStep stdout isolation (kernel worker) — not
+//   2. exportStep stdout isolation (kernel worker) — not
 //      needed here: the classifier never exports STEP (the
 //      per-part STEPs are V4.5's, via multi_part).
 

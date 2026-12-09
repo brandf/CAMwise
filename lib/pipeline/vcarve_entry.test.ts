@@ -46,7 +46,6 @@ import { vcarveFlatStats } from "../geometry/offset.ts";
 import {
   parseDxf,
   entitiesToSegs,
-  repairArcsInLayer,
   assemble,
   loopPoints,
 } from "../geometry/index.ts";
@@ -120,7 +119,6 @@ function fixtureLoops() {
   const parsed = parseDxf(dxfText);
   const byLayer = entitiesToSegs(parsed);
   const segs = byLayer.get("P01_P01__VCARVE_D6")!;
-  repairArcsInLayer(segs);
   const loops = assemble(segs);
   if (loops.length !== 2) throw new Error(`expected 2 vcarve loops, got ${loops.length}`);
   const span = (loop: { segs: unknown[] }) => {

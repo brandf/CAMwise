@@ -94,7 +94,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join, basename } from "node:path";
 import {
-  parseDxf, entitiesToSegs, parseLwpl, repairArcsInLayer, assemble,
+  parseDxf, entitiesToSegs, parseLwpl, assemble,
   offsetLoop,
   offsetLoopAll, loopPoints, segPoints, areaOf, pointInLoop, distToLoop, distToLoopExact, distToSeg, dist,
   TAU, norm, segStart, segEnd, segReverse, nestingDepth,
@@ -3743,10 +3743,9 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
       if (!byLayer.has(l.layer)) byLayer.set(l.layer, []);
       byLayer.get(l.layer)!.push(...segs);
     }
-    // Assemble loops per layer (with the classifier arc-span repair).
+    // Assemble loops per layer.
     const loopsByLayer = new Map<string, Loop[]>();
     for (const [name, segs] of byLayer) {
-      repairArcsInLayer(segs);
       loopsByLayer.set(name, assemble(segs));
     }
     // Emit in plan order (see the Cut order comment at the top):

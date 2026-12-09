@@ -126,88 +126,6 @@ export function loopIsCcw(loop: Loop): boolean {
   return loopArea(loop) > 0;
 }
 
-// Layer-level arc repair: the classifier stores some ARC spans
-// in a frame-mirrored quadrant (STEP truth: machined
-// PROFILE_THRU top-right corner is 0..90deg, the DXF stores
-// 90..180; POCKET_D18.80 fillets likewise). A stored endpoint
-// that coincides with no other segment's endpoint dangles; if
-// exactly two other endpoints lie on the arc's circle, the true
-// span runs between them — pick the sweep whose magnitude
-// equals the stored span (both sweeps can match at 90deg;
-// prefer CCW, the assembler reverses as needed). Returns the
-// count repaired; mutates the segments in place.
-export function repairArcsInLayer(segs: Seg[]): number {
-  const endpoints: { p: Pt; seg: number }[] = [];
-  segs.forEach((s, i) => {
-    if (s.kind === "line") {
-      endpoints.push({ p: s.p1, seg: i }, { p: s.p2, seg: i });
-    } else if (s.kind === "arc" && Math.abs(norm(s.a1 - s.a0) - TAU) > 1e-9) {
-      endpoints.push({ p: segStart(s), seg: i }, { p: segEnd(s), seg: i });
-    }
-  });
-  let repaired = 0;
-  for (let si = 0; si < segs.length; si++) {
-    const s = segs[si]!;
-    if (s.kind !== "arc" || Math.abs(norm(s.a1 - s.a0) - TAU) < 1e-9) continue;
-    const stored = [segStart(s), segEnd(s)];
-    const genuine = stored.map((p) => endpoints.some((e) => e.seg !== si && dist(p, e.p) < 0.01));
-    if (genuine[0] && genuine[1]) continue;
-    const cands = endpoints
-      .filter((e) => e.seg !== si && Math.abs(dist(e.p, s.c) - s.r) < 0.05)
-      .map((e) => e.p);
-    const uniq: Pt[] = [];
-    for (const p of cands) if (!uniq.some((q) => dist(p, q) < 0.01)) uniq.push(p);
-    if (uniq.length !== 2) continue;
-    const storedSpan = norm(s.a1 - s.a0) || TAU;
-    const aA = Math.atan2(uniq[0]!.y - s.c.y, uniq[0]!.x - s.c.x);
-    const aB = Math.atan2(uniq[1]!.y - s.c.y, uniq[1]!.x - s.c.x);
-    const ccwSpan = norm(aB - aA);
-    const cwSpan = norm(aA - aB);
-    const tol = (2 * Math.PI) / 180;
-    if (Math.abs(ccwSpan - storedSpan) < tol) {
-      s.a0 = aA;
-      s.a1 = aB;
-      s.ccw = true;
-      repaired++;
-    } else if (Math.abs(cwSpan - storedSpan) < tol) {
-      s.a0 = aA;
-      s.a1 = aB;
-      s.ccw = false;
-      repaired++;
-    }
-  }
-  return repaired;
-}
-
-// Re-derive arc spans from neighbour endpoints in the chain.
-// Returns true if any arc was changed.
-function repairArcSpans(chain: Seg[]): boolean {
-  const pts: Pt[] = [];
-  for (const s of chain) pts.push(segStart(s));
-  let area = 0;
-  for (let i = 0; i < pts.length; i++) {
-    const p = pts[i]!;
-    const q = pts[(i + 1) % pts.length]!;
-    area += p.x * q.y - q.x * p.y;
-  }
-  const ccw = area > 0;
-  let changed = false;
-  const n = chain.length;
-  for (let i = 0; i < n; i++) {
-    const s = chain[i]!;
-    if (s.kind !== "arc" || Math.abs(norm(s.a1 - s.a0) - TAU) < 1e-9) continue; // full circle
-    const prevEnd = segEnd(chain[(i + n - 1) % n]!);
-    const nextStart = segStart(chain[(i + 1) % n]!);
-    if (Math.abs(dist(prevEnd, s.c) - s.r) > 0.05 || Math.abs(dist(nextStart, s.c) - s.r) > 0.05) continue;
-    if (dist(segStart(s), prevEnd) < 0.01 && dist(segEnd(s), nextStart) < 0.01) continue; // already fine
-    const a0 = Math.atan2(prevEnd.y - s.c.y, prevEnd.x - s.c.x);
-    const a1 = Math.atan2(nextStart.y - s.c.y, nextStart.x - s.c.x);
-    chain[i] = { kind: "arc", c: s.c, r: s.r, a0, a1, ccw };
-    changed = true;
-  }
-  return changed;
-}
-
 /** Chain a layer's segments into loops (the toolpath
  * generator's loop assembly). At a junction (degree > 2) the
  * straightest continuation wins — a slot's two walls meet at
@@ -247,16 +165,6 @@ export function assemble(segs: Seg[]): Loop[] {
       const s = unused.splice(cands[0]!, 1)[0]!;
       chain.push(dist(segStart(s), end) < 0.01 ? s : segReverse(s));
     }
-    if (!closed) {
-      // Repair: an ARC whose stored span is the frame-mirrored
-      // one has both neighbour points on its circle but its
-      // stored endpoints elsewhere. Re-derive the span from the
-      // neighbours.
-      if (repairArcSpans(chain)) {
-        const end = segEnd(chain[chain.length - 1]!);
-        if (dist(end, segStart(chain[0]!)) < 0.01) closed = true;
-      }
-    }
     loops.push({ layer: "", segs: chain, closed });
   }
   return loops.filter((l) => !l.closed || Math.abs(areaOf(loopPoints(l))) > 1e-6);
@@ -270,10 +178,11 @@ export function assemble(segs: Seg[]): Loop[] {
 // the shape plus the helpers every stage shares.
 //
 // The assembler is a faithful port of ts/offset.ts (the V3.1
-// toolpath generator's loop assembly, including the classifier
-// arc-span repair): the same code, the same 0.01 mm chaining
-// tolerance, the same sliver filter — so a loop assembled here
-// is the loop the generator assembled there. The only
-// difference is the debug trace (ts/offset.ts reads
+// toolpath generator's loop assembly): the same 0.01 mm chaining
+// tolerance and sliver filter — so a loop assembled here is the
+// loop the generator assembled there. The downstream ARC-span
+// repair was retired in V4.26: current classifier DXFs carry true
+// ARC spans, and the five bench jobs need zero repairs. The only
+// other difference is the debug trace (ts/offset.ts reads
 // process.env.TOOLPATHS_DEBUG); the library has no tracing
 // hook — a future port can add diagnostics if it needs them.
