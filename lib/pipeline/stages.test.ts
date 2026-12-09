@@ -19,6 +19,32 @@
 // Run: bun test lib/pipeline/stages.test.ts (~30 s; the
 // searches run 6 oracle classifications per part, and orient()
 // re-classifies every part once).
+//
+// PIN-REFRESH ADJUDICATION (v426stagespins M1, 2026-12-08):
+// four tests fail on the base tree (4 pass / 4 fail) on stale
+// Python-reference pins — the pins are stale, the pipeline is
+// correct. Measured first-hand on ab91e70 (probe replicating
+// this file's CONFIG + stage calls, no assertions, so masked
+// values surface): container orient P01 +Z 7.42 vs ref 7.49
+// (P02 -Z 1.49 vs ref 1.47, masked), cutting 303.7 vs pin
+// 271.2; eight_parts cutting 3964.1 vs pin 2159.1; machined
+// cutting 436.4 vs pin 396.4; kookabus cutting 8455.1 vs pin
+// 7782.4 (plus a masked layer-order swap: P03_THROUGH_CUT now
+// rides EM0.50, not the ref's EM1.00, so it sorts after
+// P02_THROUGH_CUT by manifest index). The refs are B24/B16-era
+// captures (ref cutting == layer sum, no travel term); the
+// estimator landings since — V4.24 slice 5 MRR, E1 facing
+// estimator (the dominant term: eight_parts' 7 facing layers
+// are +1766.8 of its +1805.0), facing contour-shrink/edgeYs,
+// E3 travel, pocket slices 8/10/D33, P02 over-price, corpus-b7
+// facing-stock — re-pinned the totals they moved elsewhere
+// (home series, T19/T24, validation-4, orient.test, and the
+// real-container test below) but never these fixtures. The
+// measured totals are the accepted numbers: container 603.7
+// == validation-4 pin, kookabus 9655.1 == T24 pin, eight_parts
+// 4564.1 == the nocfg series. Winners, layouts, suggested
+// sheets, tool sets and layer sets still agree with the refs;
+// only prices moved. M2 re-pins the measured values.
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { readFileSync, rmSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
