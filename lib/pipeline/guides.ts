@@ -27,11 +27,14 @@
 import {
   dxfLayers,
   extractEntities,
+  lwplSeg,
+  norm,
   parseDxf,
   parseLwpl,
   pyFormatFixed,
   pyMod,
   pyRound,
+  TAU,
   writeDxf,
   type DxfEntity,
   type Pt,
@@ -334,6 +337,40 @@ export interface CutGeometry {
   ignored: number;
 }
 
+/** Points along an LWPOLYLINE for the chord list: vertices in
+ * order (closed polylines return to the first vertex), with each
+ * bulged segment's arc sampled into chords on the ARC/CIRCLE
+ * discretisation (ARC_SEGMENTS_PER_CIRCLE per full circle,
+ * minimum 2 chords per arc). The arc itself — centre, radius,
+ * direction, and the hostile-bulge chord fallback — is lwplSeg,
+ * the same geometry loop assembly cuts; sampled endpoints are
+ * the exact vertices, interior points on the circle. A
+ * zero-bulge polyline yields its exact vertex list (plus the
+ * closing repeat), byte-identical to the pre-bulge read. */
+function lwplPoints(pl: { pts: Pt[]; closed: boolean; bulges?: number[] }): Pt[] {
+  if (pl.pts.length === 0) return [];
+  const out: Pt[] = [pl.pts[0]!];
+  const segCount = pl.closed && pl.pts.length > 1 ? pl.pts.length : pl.pts.length - 1;
+  for (let i = 0; i < segCount; i++) {
+    const p1 = pl.pts[i]!;
+    const p2 = pl.pts[(i + 1) % pl.pts.length]!;
+    const seg = lwplSeg(p1, p2, pl.bulges?.[i] ?? 0);
+    if (seg.kind === "line") {
+      out.push(p2);
+      continue;
+    }
+    const sweep = norm(seg.ccw ? seg.a1 - seg.a0 : seg.a0 - seg.a1) || TAU;
+    const n = Math.max(2, Math.ceil((ARC_SEGMENTS_PER_CIRCLE * sweep) / TAU));
+    const dir = seg.ccw ? 1 : -1;
+    for (let k = 1; k < n; k++) {
+      const a = seg.a0 + (dir * sweep * k) / n;
+      out.push({ x: seg.c.x + seg.r * Math.cos(a), y: seg.c.y + seg.r * Math.sin(a) });
+    }
+    out.push(p2);
+  }
+  return out;
+}
+
 /** Cut geometry from the job DXF, per layer. Only layers
  * listed in the job's ``layers`` are cut geometry; '0' /
  * 'Defpoints' and anything else are not cuts. Entities the
@@ -342,8 +379,12 @@ export interface CutGeometry {
  * caller reports the count. A drill drawn as anything but a
  * circle has no centre to measure from; its outline still
  * counts as a pocket outline for keep-out (conservative: it
- * is a hole). ``layerOperation`` maps layer name to
- * "profile" | "pocket" | "drill". */
+ * is a hole). LWPOLYLINE bulges (code 42) are sampled into
+ * chords on the ARC/CIRCLE discretisation
+ * (ARC_SEGMENTS_PER_CIRCLE=32 per full circle; lwplPoints), so
+ * keep-out, ranking, and moment samples see the arc the
+ * generator cuts, not its chord. ``layerOperation`` maps layer
+ * name to "profile" | "pocket" | "drill". */
 export function readCutGeometry(dxfText: string, layerOperation: Map<string, "profile" | "pocket" | "drill">): CutGeometry {
   const perLayer: { profile: Map<string, Chord[]>; pocket: Map<string, Chord[]> } = {
     profile: new Map(),
@@ -361,7 +402,7 @@ export function readCutGeometry(dxfText: string, layerOperation: Map<string, "pr
     // polylines on every layer, so skipping a non-cut layer
     // must not desync the pairing (the same walk
     // extractEntities does).
-    let pl: { pts: Pt[]; closed: boolean } | null = null;
+    let pl: { pts: Pt[]; closed: boolean; bulges: number[] } | null = null;
     if (e.ent === "LWPOLYLINE") {
       pl = pls[pi++] ?? null;
       if (!pl) throw new CamwiseError("internal_error", `LWPOLYLINE without parseLwpl entry on layer ${e.layer}`, 2);
@@ -376,8 +417,7 @@ export function readCutGeometry(dxfText: string, layerOperation: Map<string, "pr
         { x: f(v, 11), y: f(v, 21) },
       ];
     } else if (e.ent === "LWPOLYLINE") {
-      pts = [...pl!.pts];
-      if (pl!.closed && pts.length > 1) pts = [...pts, pts[0]!];
+      pts = lwplPoints(pl!);
     } else if (e.ent === "ARC") {
       pts = circlePoints(f(v, 10), f(v, 20), f(v, 40), f(v, 50), f(v, 51), ARC_SEGMENTS_PER_CIRCLE);
     } else if (e.ent === "CIRCLE") {

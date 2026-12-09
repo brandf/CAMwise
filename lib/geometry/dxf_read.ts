@@ -323,8 +323,10 @@ export function entitiesToSegs(ents: RawDxfEntity[]): Map<string, Seg[]> {
  * (L/2)(1-b^2)/(2b) and L(1+b^2)/(4|b|). A bulge that cannot
  * describe a finite arc (zero, NaN/Inf, zero-length or
  * non-finite chord, centre/radius overflow) chords, exactly
- * as every bulge did before honouring. */
-function lwplSeg(p1: Pt, p2: Pt, bulge: number): Seg {
+ * as every bulge did before honouring. Exported for the guides
+ * chord sampler (readCutGeometry), so the hostile-chord
+ * predicate and arc geometry have one home. */
+export function lwplSeg(p1: Pt, p2: Pt, bulge: number): Seg {
   const line: Seg = { kind: "line", p1, p2 };
   if (!bulge || !Number.isFinite(bulge)) return line;
   const dx = p2.x - p1.x;
