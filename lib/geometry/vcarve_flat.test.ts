@@ -1,9 +1,10 @@
-// V4.16 F7: vcarveFlatStats mirrors buildVCarve's flat raster —
+// V4.16 F7: vcarveFlatStats mirrors buildVCarve's flat clearing —
 // the helper's numbers must match the toolpaths the generator
 // actually emits for the same loop. The fixture's taper loop is
-// the proof: the generator's raster entry is 171 lines, feed
-// 4478.4 mm (probe ~/workspace/v416f7-probe/probe.ts); the
-// narrow rect has no flat region at all (10 mm wide < dia 12).
+// the proof: the generator's fallback contour entry is 77 passes,
+// feed 4409.880 mm (F4 §4; the raster it replaced was 171 lines /
+// 4478.425 mm); the narrow rect has no flat region at all
+// (10 mm wide < dia 12).
 //
 // Run: bun test lib/geometry/vcarve_flat.test.ts (pure, no kernel).
 import { describe, test, expect } from "bun:test";
@@ -23,17 +24,19 @@ function vcarveLoops() {
 }
 
 describe("vcarveFlatStats (V4.16 F7)", () => {
-  test("taper loop: the raster the generator runs, to 3 decimals", () => {
+  test("taper loop: the contours the generator runs, to 3 decimals", () => {
     const [taper] = vcarveLoops();
     const s = vcarveFlatStats(taper!, 6, 0.1);
-    // Generator-measured (probe.ts on the same fixture): 171 lines,
-    // feed length 4478.4 mm; inter-line across 56.57 mm (116.28 total
-    // horizontal rapids minus line 1's 59.71 mm inter-entry rapid).
-    expect(s.lines).toBe(171);
-    expect(s.plunges).toBe(171);
-    expect(s.feedMm).toBeCloseTo(4478.425, 2);
-    expect(s.acrossMm).toBeCloseTo(56.567, 2);
-  });
+    // Generator-measured (battery_v426f4fallback §0): 77 passes,
+    // feed length 4409.880 mm, inter-pass across 9.448 mm, plus the
+    // boundary lobe the whole-loop offset used to collapse away.
+    expect(s.lines).toBe(77);
+    expect(s.plunges).toBe(77);
+    expect(s.feedMm).toBeCloseTo(4409.880, 2);
+    expect(s.acrossMm).toBeCloseTo(9.448, 2);
+    expect(s.boundaryFeedMm).toBeCloseTo(114.597, 2);
+    expect(s.boundaryPlunges).toBe(1);
+  }, 60_000);
 
   test("narrow rect loop: no flat region, all zeros", () => {
     const [, rect] = vcarveLoops();
@@ -48,13 +51,13 @@ describe("vcarveFlatStats (V4.16 F7)", () => {
       const s = vcarveFlatStats(loop, 6, 0.1);
       feed += s.feedMm; plunges += s.plunges; across += s.acrossMm;
     }
-    expect(feed).toBeCloseTo(4478.425, 2);
-    expect(plunges).toBe(171);
-    expect(across).toBeCloseTo(56.567, 2);
-  });
+    expect(feed).toBeCloseTo(4409.880, 2);
+    expect(plunges).toBe(77);
+    expect(across).toBeCloseTo(9.448, 2);
+  }, 60_000);
 });
 
-// V4.16 F11: vcarveFlatStats does not mirror the generator's edgeYs
+// V4.16 F11: the raster-mode stats do not mirror the generator's edgeYs
 // inset lines (ey ± toolR for horizontal edges). The generator adds an
 // inset line whenever no kept grid line sits within 0.05 mm of it —
 // which, with the ridge step 0.1·tan(angle/2), fires only when the
@@ -80,7 +83,7 @@ function staircaseLoop(eyOff: number): Loop {
 describe("vcarveFlatStats edgeYs inset lines (V4.16 F11)", () => {
   test("150° bit staircase: the generator's 4 inset lines are priced", () => {
     const step = 2 * 0.05 * Math.tan(((150 / 2) * Math.PI) / 180);
-    const s = vcarveFlatStats(staircaseLoop(0.07), 6, step);
+    const s = vcarveFlatStats(staircaseLoop(0.07), 6, step, { rasterInsetMm: 6 });
     // Generator-measured (probe2.ts on the same loop): 134 lines,
     // feed 5836.032 mm, 134 plunges, across 80.110 mm.
     expect(s.lines).toBe(134);
@@ -91,7 +94,7 @@ describe("vcarveFlatStats edgeYs inset lines (V4.16 F11)", () => {
 
   test("120° bit staircase: the generator's 2 inset lines are priced", () => {
     const step = 2 * 0.05 * Math.tan(((120 / 2) * Math.PI) / 180);
-    const s = vcarveFlatStats(staircaseLoop(0), 6, step);
+    const s = vcarveFlatStats(staircaseLoop(0), 6, step, { rasterInsetMm: 6 });
     // Generator-measured (probe2.ts): 281 lines, feed 12183.906 mm,
     // 281 plunges, across 64.840 mm.
     expect(s.lines).toBe(281);
@@ -102,7 +105,7 @@ describe("vcarveFlatStats edgeYs inset lines (V4.16 F11)", () => {
 
   test("90° bit staircase: exact, no inset lines owed (control)", () => {
     const step = 2 * 0.05 * Math.tan(((90 / 2) * Math.PI) / 180);
-    const s = vcarveFlatStats(staircaseLoop(0.07), 6, step);
+    const s = vcarveFlatStats(staircaseLoop(0.07), 6, step, { rasterInsetMm: 6 });
     // Generator-measured (probe3.ts): 481 lines, feed 20875.002 mm,
     // 481 plunges, across 79.332 mm — the stats agree to snap
     // rounding (≤ 0.2 mm on 20,875 mm), so the fix must not move it.
@@ -150,7 +153,7 @@ describe("vcarveFlatStats flat-boundary pass (V4.16 F10)", () => {
     // 192.000 mm, 1 plunge of 11 mm — 7.720 s at the est rates.
     expect(s.boundaryFeedMm).toBeCloseTo(192.0, 0);
     expect(s.boundaryPlunges).toBe(1);
-  });
+  }, 60_000);
 
   test("rect 60x40: the generator's boundary pass is priced", () => {
     const s = vcarveFlatStats(rectLoop(60, 40), 6, 0.1);
@@ -158,27 +161,28 @@ describe("vcarveFlatStats flat-boundary pass (V4.16 F10)", () => {
     // 1 plunge of 11 mm — 6.387 s at the est rates.
     expect(s.boundaryFeedMm).toBeCloseTo(152.0, 0);
     expect(s.boundaryPlunges).toBe(1);
-  });
+  }, 60_000);
 
-  test("rect 80x40 raster guard: the fix must not move the raster", () => {
+  test("rect 80x40 contour guard: the fallback family, measured", () => {
     const s = vcarveFlatStats(rectLoop(80, 40), 6, 0.1);
-    // Generator-measured (probe2.ts): 281 lines, feed 19113.620 mm,
-    // 281 plunges, across 28.000 mm — the stats agree to snap
-    // rounding (≤ 0.132 mm on 19,113 mm).
-    expect(s.lines).toBe(281);
-    expect(s.plunges).toBe(281);
-    expect(s.feedMm).toBeCloseTo(19113.488, 0);
-    expect(s.acrossMm).toBeCloseTo(28.0, 0);
-  });
+    // Family-measured (battery_v426f4fallback §0): 139 passes, feed
+    // 18904.000 mm, 139 plunges, across 19.516 mm (the raster was
+    // 281 lines / 19113.488 mm / 281 plunges / across 28.000).
+    expect(s.lines).toBe(139);
+    expect(s.plunges).toBe(139);
+    expect(s.feedMm).toBeCloseTo(18904.0, 2);
+    expect(s.acrossMm).toBeCloseTo(19.516, 2);
+  }, 60_000);
 
-  test("fixture taper: no boundary pass owed (control)", () => {
+  test("fixture taper: boundary lobe owed (F4 §4)", () => {
     const [taper] = vcarveLoops();
     const s = vcarveFlatStats(taper!, 6, 0.1);
-    // The taper's whole-loop offset collapses at the narrow end, so
-    // buildVCarve emits no boundary pass (probe.ts: boundary=false).
-    expect(s.boundaryFeedMm).toBe(0);
-    expect(s.boundaryPlunges).toBe(0);
-  });
+    // The taper's whole-loop offset collapses at the narrow end;
+    // the fallback family takes the wide-end lobe as its boundary
+    // (the F1 construction), so the pass is owed and priced.
+    expect(s.boundaryFeedMm).toBeCloseTo(114.597, 2);
+    expect(s.boundaryPlunges).toBe(1);
+  }, 60_000);
 });
 
 // V4.25 F4: the strip stats mirror the contour-parallel strip passes

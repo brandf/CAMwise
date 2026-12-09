@@ -212,7 +212,7 @@ describe("E3 entry/exit positions (V4.24 E3 redesign)", () => {
   });
 
   test("fixture profile lead-in: model 108.337 mm (base 10.6 mm)", () => {
-    // Vcarve (VB90-12.00, 391.6 s): entry (88.64, 60.0), exit
+    // Vcarve (VB90-12.00, 269.4 s fallback): entry (88.64, 60.0), exit
     // (114.95, 94.95) from the F12 stats (the fixture toolpaths
     // end the vcarve at (114.946, 94.946)). Profile (EM6.35,
     // 54.7 s): the rect loop's farthest corner F = (20, 100),
@@ -232,7 +232,7 @@ describe("E3 entry/exit positions (V4.24 E3 redesign)", () => {
         "v-bit",
         makeVBitPlanTool(90, 12, SETTINGS),
         "VB90-12.00",
-        391.6,
+        269.4,
         {
           bbox_mm: [32, 45, 115, 95],
           entry_mm: entryMm,
@@ -256,7 +256,7 @@ describe("E3 entry/exit positions (V4.24 E3 redesign)", () => {
     const t = orderTravelMm(ordered);
     expect(t.travelMm).toBeCloseTo(108.337, 0);
     expect(firstApproachCount(ordered)).toBe(1);
-  });
+  }, 60_000);
 
   test("zero-second entries generate no motion: D49 is skipped (count 2, travel 39.87)", () => {
     // D35 (472.6 s) -> D49 (0 s, tool_too_large on all 21 levels)

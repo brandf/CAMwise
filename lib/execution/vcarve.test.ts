@@ -124,7 +124,7 @@ describe("buildVCarve", () => {
     expect(e0.z_bottom_mm).toBeCloseTo(2, 0);
   });
 
-  test("wide outline: flat-boundary pass + raster at max depth, nothing skipped", () => {
+  test("wide outline: flat-boundary pass + contours at max depth, nothing skipped", () => {
     // 40x60 rect, 90° 12 mm bit (R = 6, hMax = 6): the outline is
     // wider than the bit at full depth, so slice B clears the flat
     // instead of slice A's skip. The flat is z = 12 − 6 = 6.
@@ -135,17 +135,19 @@ describe("buildVCarve", () => {
     const boundary = cut.filter((e) => e.notes[0]?.includes("flat-boundary pass"));
     expect(boundary.length).toBe(1);
     expect(boundary[0].z_bottom_mm).toBeCloseTo(6, 0);
-    const raster = cut.filter((e) => e.notes[0]?.includes("flat raster"));
+    // No flat tool: the whole flat clears contour-parallel (F4 §4).
+    const raster = cut.filter((e) => e.notes[0]?.includes("flat contours"));
     expect(raster.length).toBe(1);
     expect(raster[0].z_bottom_mm).toBeCloseTo(6, 0);
     expect(raster[0].notes[0]).toContain("step 0.1 mm");
+    expect(raster[0].notes[0]).toContain("139 passes");
     // No move ever goes below the flat: the tip never gouges it.
     for (const e of cut) {
       for (const m of e.moves) {
         if (m.t === "feed") { expect(m.z).toBeLessThanOrEqual(12); expect(m.z).toBeGreaterThanOrEqual(6); }
       }
     }
-    // The raster tip stays inside the flat region (clearance >= R):
+    // The contour tip stays inside the flat region (clearance >= R):
     // a feed at hMax outside it would cut below the slope.
     const loop = rectLoop(0, 0, 40, 60);
     const loopPts = loopPoints(loop);
@@ -169,7 +171,7 @@ describe("buildVCarve", () => {
     const cut = entries.filter((e) => e.moves.length > 0);
     expect(cut.filter((e) => e.notes[0]?.includes("centerline points")).length).toBeGreaterThan(0);
     expect(cut.filter((e) => e.notes[0]?.includes("flat-boundary pass")).length).toBe(1);
-    expect(cut.filter((e) => e.notes[0]?.includes("flat raster")).length).toBe(1);
+    expect(cut.filter((e) => e.notes[0]?.includes("flat contours")).length).toBe(1);
     for (const e of cut) {
       for (const m of e.moves) {
         if (m.t === "feed") { expect(m.z).toBeLessThanOrEqual(12); expect(m.z).toBeGreaterThanOrEqual(6); }
@@ -506,20 +508,21 @@ describe("buildVCarve collapsed-offset flat (slice C)", () => {
   const plan = { operation: "vcarve", kind: "finish", layer: "VCARVE", tool_id: "T1", allowance_mm: 0, tabs: null };
   const part = { name: "P1", z_top: 12, top_z: 12 };
 
-  test("tapered outline: raster runs without a boundary pass, nothing skipped", () => {
+  test("tapered outline: boundary lobe + contours, nothing skipped", () => {
     // The taper narrows to 8 mm, so the whole-loop inward offset
     // by R = 6 mm pinches off — before slice C the raster was
     // gated on that offset and the wide end was entirely uncut
-    // (0 raster moves + a vcarve_needs_clearing skip).
+    // (0 raster moves + a vcarve_needs_clearing skip). The F4 §4
+    // contour family takes the offset's wide-end lobe as its
+    // boundary and marches inward from it.
     const entries = buildVCarve(layer, plan, vbit(90, 12), part, 17, [taperLoop]);
     expect(entries.flatMap((e) => e.skipped)).toEqual([]);
-    const raster = entries.filter((e) => e.notes[0]?.includes("flat raster"));
+    const raster = entries.filter((e) => e.notes[0]?.includes("flat contours"));
     expect(raster.length).toBe(1);
     expect(raster[0].moves.length).toBeGreaterThan(0);
     expect(raster[0].z_bottom_mm).toBeCloseTo(6, 0);
-    expect(raster[0].notes[0]).toContain("no boundary pass");
-    // No boundary pass exists: the whole-loop offset collapsed.
-    expect(entries.filter((e) => e.notes[0]?.includes("flat-boundary pass")).length).toBe(0);
+    expect(raster[0].notes[0]).toContain("77 passes");
+    expect(entries.filter((e) => e.notes[0]?.includes("flat-boundary pass")).length).toBe(1);
     // The narrow end still gets its centerline passes.
     expect(entries.filter((e) => e.notes[0]?.includes("centerline points")).length).toBeGreaterThan(0);
     // No move ever goes below the flat.

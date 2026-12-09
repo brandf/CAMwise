@@ -454,11 +454,13 @@ export interface LayerEstimate {
    * tool up in the chosen plan by this diameter and clears the
    * flat's interior with it (its centre inset by its radius from
    * the flat boundary, on its own stepover); without it the V-bit
-   * raster stands. The estimator prices flat_feed_mm at this
-   * tool's feed. */
+   * contour family clears the whole flat (F4 §4). The estimator
+   * prices flat_feed_mm at this tool's feed. */
   flat_endmill_dia_mm?: number;
-  /** V-carve flat raster, summed over the layer's loops (V4.16 F7):
-   * the geometry buildVCarve's flat raster actually covers, as
+  /** V-carve flat clearing, summed over the layer's loops (V4.16
+   * F7, fallback contours F4 §4): the geometry buildVCarve's flat
+   * clearing actually covers — the endmill raster on the F1 path,
+   * the contour family plus supplement on the fallback — as
    * measured by vcarveFlatStats (lib/geometry/offset.ts) from the
    * loops themselves — the layer builder carries them (the fixture
    * builder now; the classifier's future F2 rule later). The
@@ -468,13 +470,12 @@ export interface LayerEstimate {
   flat_plunges?: number;
   flat_across_mm?: number;
   /** V-carve flat-boundary pass, summed over the layer's loops (V4.16
-   * F10): the pass buildVCarve emits when a loop's whole-loop offset
-   * survives, as measured by vcarveFlatStats (lib/geometry/offset.ts)
-   * from the loops themselves — the layer builder carries them (the
-   * fixture builder now; the classifier's future F2 rule later).
-   * feed = Σ offset-loop perimeters (the tip traces the offset loop
-   * once at the flat depth); plunges = 1 per loop whose offset
-   * survives, else 0. The estimator prices them in estVCarve; layers
+   * F10, lobes F1/F4 §4): the boundary lobes buildVCarve traces at
+   * the flat depth, as measured by vcarveFlatStats
+   * (lib/geometry/offset.ts) from the loops themselves — the layer
+   * builder carries them (the fixture builder now; the classifier's
+   * future F2 rule later). feed = Σ lobe perimeters; plunges = 1
+   * per lobe. The estimator prices them in estVCarve; layers
    * without them price zero for the pass (the old behaviour). */
   flat_boundary_feed_mm?: number;
   flat_boundary_plunges?: number;
@@ -489,7 +490,7 @@ export interface LayerEstimate {
    * between pass starts at clearance. The
    * estimator prices them in estVCarve at the V-bit's rates;
    * layers without them price zero for the strip (the old
-   * behaviour — the V-bit raster covered the whole flat). */
+   * behaviour — the fallback family covered the whole flat). */
   flat_strip_feed_mm?: number;
   flat_strip_plunges?: number;
   flat_strip_across_mm?: number;

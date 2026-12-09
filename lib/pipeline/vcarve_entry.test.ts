@@ -1,7 +1,8 @@
 // V4.16 F12: estVCarve prices the inter-section entry rapids the
 // per-loop stats exclude by design — the jumps BETWEEN the sections
-// buildVCarve emits in order (centerline -> raster within a loop,
-// raster -> next loop's centerline across loops). Each stats function
+// buildVCarve emits in order (centerline -> boundary -> contours
+// within a loop, contours -> next loop's centerline across loops).
+// Each stats function
 // restarts fresh per section (vcarveCenterlineStats restarts prevEnd
 // per loop; vcarveFlatStats starts with cur=null), so the two
 // section-entry rapids fall through the crack between the layer
@@ -10,23 +11,19 @@
 // vcarve entry, so E3 never sees them; the fixture's E3 priced
 // travel is 0.0 s).
 //
-// The fixture layer as planned (est 389.2 s) vs its motion
-// (391.621 s, probe1_fixture.ts, first-hand): gap -2.42 s.
-// Decomposition (closes to 0.03 s, the plan's 1dp rounding):
-// - centerline est 13.038 vs centerline motion 14.295 = -1.257 s,
-//   EXACTLY op 5's first rapid 62.836 mm (raster end (42.24,68.50)
-//   -> loop-1 first run (105.05,70.05)).
-// - flat est 376.132 vs raster motion 377.326 = -1.194 s, EXACTLY
-//   op 4's first rapid 59.706 mm (loop-0 centerline end
-//   (99.89,63.91) -> raster line-1 start (41.49,51.50)).
-// Sum 122.542 mm = 2.451 s. M2 prices that summed length (a new
-// `vcarve_entry_mm` est field, chained in buildVCarve's emission
-// order, excluding the entry's very first op — E3's domain) at
-// 50 mm/s; the layer then prices 391.62 vs motion 391.621.
+// Historical F12 decomposition (whole-flat raster): the two
+// section-entry rapids summed 122.542 mm = 2.451 s, and pricing
+// that length closed est 391.62 vs motion 391.621. F4 §4 replaced
+// the raster with boundary lobe + contour family; the current
+// chain is 59.610 + 0.113 + 60.203 = 119.926 mm and the measured
+// layer prices 269.401 vs motion 269.402 (probe6). M2 prices the
+// summed length (the `vcarve_entry_mm` est field, chained in
+// buildVCarve's emission order, excluding the entry's very first
+// op — E3's domain) at 50 mm/s.
 //
 // M2: the field is carried in the layer est and priced by
 // estVCarve; the stats expose each section's first/last points
-// and vcarveEntryMm chains them. Test 1 passes (391.62); test 3
+// and vcarveEntryMm chains them. Test 1 passes (269.40); test 3
 // pins the generator's own section endpoints and the chained
 // entry length from the generator's ops; tests 4–5 pin the stats
 // endpoints and the chain from the stats.
@@ -84,7 +81,7 @@ function settingsWithTops(tops: Record<string, number>) {
 
 // The fixture's vcarve layer as classified (job.json est, F6+F7
 // stats included) plus the F12 entry length, chained from the
-// sections' endpoints (122.542 mm — test 3's ground truth, test
+// sections' endpoints (119.926 mm — test 3's ground truth, test
 // 5's chain from the stats).
 function taperLayer(): PlanInputLayer {
   return {
@@ -102,15 +99,17 @@ function taperLayer(): PlanInputLayer {
       perimeter_mm: 235.389,
       vbit_angle_deg: 90,
       vbit_dia_mm: 12,
-      flat_feed_mm: 4478.425,
-      flat_plunges: 171,
-      flat_across_mm: 56.567,
+      flat_feed_mm: 4409.88,
+      flat_plunges: 77,
+      flat_across_mm: 9.448,
+      flat_boundary_feed_mm: 114.597,
+      flat_boundary_plunges: 1,
       centerline_feed_mm: 95.431,
       centerline_runs: 7,
       centerline_first_depth_mm: 19.848,
       centerline_last_depth_mm: 10.16,
       centerline_across_mm: 173.434,
-      vcarve_entry_mm: 122.542,
+      vcarve_entry_mm: 119.926,
     },
   };
 }
@@ -142,17 +141,18 @@ describe("vcarve inter-section entry rapids (V4.16 F12)", () => {
   test("taper layer: the two section-entry rapids are priced", () => {
     const st = settingsWithTops({ P01_P01: 12 });
     const tool = makeVBitPlanTool(90, 12, st);
-    // 389.17 (F6 centerline + F7 flat) + 122.542/50 = 2.451 for
-    // the two entry rapids -> 391.62 vs motion 391.621 (gap +0.00).
-    expect(estVCarve(taperLayer(), tool, st)).toBeCloseTo(391.62, 0);
+    // 267.00 (F6 centerline + F4 §4 fallback contours + boundary
+    // lobe) + 119.926/50 = 2.399 for the section-entry rapids ->
+    // 269.40 vs motion 269.402 (gap +0.00, probe6 decomposition).
+    expect(estVCarve(taperLayer(), tool, st)).toBeCloseTo(269.40, 0);
   });
 
-  test("control: without the entry field the gap stands (389.17)", () => {
+  test("control: without the entry field the gap stands (267.00)", () => {
     const st = settingsWithTops({ P01_P01: 12 });
     const tool = makeVBitPlanTool(90, 12, st);
     const layer = taperLayer();
     delete (layer.est as Record<string, unknown>).vcarve_entry_mm;
-    expect(estVCarve(layer, tool, st)).toBeCloseTo(389.17, 2);
+    expect(estVCarve(layer, tool, st)).toBeCloseTo(267.00, 2);
   });
 
   test("generator's section endpoints + chained entry length (ground truth)", () => {
@@ -162,39 +162,41 @@ describe("vcarve inter-section entry rapids (V4.16 F12)", () => {
     const part = { name: "P01_P01", z_top: 12, top_z: 12 };
     const tool = { id: "T1", kind: "v-bit", dia_mm: 12, feed_mm_s: 10, plunge_mm_s: 5, spindle_rpm: 12000, stepdown_mm: 1, stepover_mm: 1, angle_deg: 90 };
     const entries = buildVCarve(layer, plan, tool, part, 17, [taper, rect]);
-    // 4 taper centerline runs + 1 taper raster + 3 rect centerline
-    // runs; no boundary pass — the taper's whole-loop offset
-    // collapses, so the raster covers the flat (see the raster
-    // entry's notes).
-    expect(entries.length).toBe(8);
+    // 4 taper centerline runs + boundary lobe + contour entry + 3
+    // rect centerline runs (F4 §4 fallback family).
+    expect(entries.length).toBe(9);
     const first = (e: (typeof entries)[number]) => e.moves[0]!;
     const last = (e: (typeof entries)[number]) => e.moves[e.moves.length - 1]!;
-    // Endpoints are the generator's own op endpoints (probe1):
-    // taper centerline op 0 start -> op 3 end; taper raster
-    // line-1 start -> raster end; rect centerline op 5 start ->
-    // op 7 end (the vcarve layer's end).
+    // Endpoints are the generator's own op endpoints (probe6):
+    // taper centerline op 0 start -> op 3 end; boundary op 4;
+    // contour op 5 first pass start -> last pass start; rect
+    // centerline op 6 start -> op 8 end (the vcarve layer's end).
     expect(first(entries[0]!).x).toBeCloseTo(88.64, 0);
     expect(first(entries[0]!).y).toBeCloseTo(60.0, 0);
     expect(last(entries[3]!).x).toBeCloseTo(99.89, 0);
     expect(last(entries[3]!).y).toBeCloseTo(63.91, 0);
-    expect(first(entries[4]!).x).toBeCloseTo(41.49, 0);
-    expect(first(entries[4]!).y).toBeCloseTo(51.5, 0);
-    expect(last(entries[4]!).x).toBeCloseTo(42.24, 0);
-    expect(last(entries[4]!).y).toBeCloseTo(68.5, 0);
-    expect(first(entries[5]!).x).toBeCloseTo(105.05, 0);
-    expect(first(entries[5]!).y).toBeCloseTo(70.05, 0);
-    expect(last(entries[7]!).x).toBeCloseTo(114.95, 0);
-    expect(last(entries[7]!).y).toBeCloseTo(94.95, 0);
-    // The chained inter-section entry length M2 prices: the
-    // centerline end -> raster start rapid plus the raster end ->
-    // next loop's first run rapid (the entry's very first op is
-    // E3's domain and is excluded).
+    expect(first(entries[4]!).x).toBeCloseTo(41.61, 0);
+    expect(first(entries[4]!).y).toBeCloseTo(51.40, 0);
+    expect(first(entries[5]!).x).toBeCloseTo(41.64, 0);
+    expect(first(entries[5]!).y).toBeCloseTo(51.50, 0);
+    expect(last(entries[5]!).x).toBeCloseTo(45.70, 0);
+    expect(last(entries[5]!).y).toBeCloseTo(59.97, 0);
+    expect(first(entries[6]!).x).toBeCloseTo(105.05, 0);
+    expect(first(entries[6]!).y).toBeCloseTo(70.05, 0);
+    expect(last(entries[8]!).x).toBeCloseTo(114.95, 0);
+    expect(last(entries[8]!).y).toBeCloseTo(94.95, 0);
+    // The chained inter-section entry length M2 prices: centerline
+    // end -> boundary start, boundary -> contour first pass, and
+    // contour last pass -> next loop's first run (the entry's very
+    // first op is E3's domain and is excluded).
     const d = (a: { x: number; y: number }, b: { x: number; y: number }) =>
       Math.hypot(b.x - a.x, b.y - a.y);
     const entryMm =
-      d(last(entries[3]!), first(entries[4]!)) + d(last(entries[4]!), first(entries[5]!));
-    expect(entryMm).toBeCloseTo(122.542, 2);
-  });
+      d(last(entries[3]!), first(entries[4]!)) +
+      d(last(entries[4]!), first(entries[5]!)) +
+      d(last(entries[5]!), first(entries[6]!));
+    expect(entryMm).toBeCloseTo(119.926, 2);
+  }, 60_000);
 
   test("stats expose each section's entry and exit points", () => {
     const { taper, rect } = fixtureLoops();
@@ -214,10 +216,13 @@ describe("vcarve inter-section entry rapids (V4.16 F12)", () => {
     expect(cl.lastPt!.y).toBeCloseTo(63.91, 0);
     expect(fl.firstPt).toBeDefined();
     expect(fl.lastPt).toBeDefined();
-    expect(fl.firstPt!.x).toBeCloseTo(41.49, 0);
-    expect(fl.firstPt!.y).toBeCloseTo(51.5, 0);
-    expect(fl.lastPt!.x).toBeCloseTo(42.24, 0);
-    expect(fl.lastPt!.y).toBeCloseTo(68.5, 0);
+    expect(fl.firstPt!.x).toBeCloseTo(41.64, 0);
+    expect(fl.firstPt!.y).toBeCloseTo(51.50, 0);
+    expect(fl.lastPt!.x).toBeCloseTo(45.70, 0);
+    expect(fl.lastPt!.y).toBeCloseTo(59.97, 0);
+    expect(fl.boundarySections.length).toBe(1);
+    expect(fl.boundarySections[0]!.firstPt.x).toBeCloseTo(41.61, 0);
+    expect(fl.boundarySections[0]!.firstPt.y).toBeCloseTo(51.40, 0);
     expect(clRect.firstPt).toBeDefined();
     expect(clRect.lastPt).toBeDefined();
     expect(clRect.firstPt!.x).toBeCloseTo(105.05, 0);
@@ -227,24 +232,26 @@ describe("vcarve inter-section entry rapids (V4.16 F12)", () => {
     // The rect has no flat region: no raster lines, no endpoints.
     expect(flRect.firstPt).toBeUndefined();
     expect(flRect.lastPt).toBeUndefined();
-  });
+  }, 60_000);
 
-  test("chained entry length from the fixture loops' stats is 122.542", () => {
+  test("chained entry length from the fixture loops' stats is 119.926", () => {
     const { taper, rect } = fixtureLoops();
     const step = 2 * 0.05 * Math.tan(((90 / 2) * Math.PI) / 180);
+    const flTaper = vcarveFlatStats(taper, 12 / 2, step);
     const sections = [
       vcarveCenterlineStats(taper, 12 / 2, 90),
-      vcarveFlatStats(taper, 12 / 2, step),
+      ...flTaper.boundarySections,
+      flTaper,
       vcarveCenterlineStats(rect, 12 / 2, 90),
       vcarveFlatStats(rect, 12 / 2, step),
     ];
     // Sections in buildVCarve's emission order (per loop centerline
-    // then raster, loops in order); the rect's flat section has no
+    // boundary, contours, loops in order); the rect's flat section has no
     // endpoints and is skipped; the entry's very first op (taper
     // centerline op 0) is excluded. Must equal test 3's chain from
     // the generator's own ops.
-    expect(vcarveEntryMm(sections)).toBeCloseTo(122.542, 2);
-  });
+    expect(vcarveEntryMm(sections)).toBeCloseTo(119.926, 2);
+  }, 60_000);
 });
 
 // F12 triangle slack (f1vcarve §4 residual): the boundary pass sits
@@ -277,7 +284,9 @@ describe("vcarve entry chain prices the boundary detour (F12 slack)", () => {
       const n = e.notes.join(" ");
       if (n.includes("flat-boundary")) return "boundary";
       if (n.includes("flat clearing")) return "endmill";
-      if (n.includes("strip raster")) return "strip";
+      if (n.includes("strip contours")) return "strip";
+      if (n.includes("flat contours")) return "contours";
+      if (n.includes("supplement raster")) return "supplement";
       if (n.includes("flat raster")) return "raster";
       return "centerline";
     };
@@ -341,13 +350,13 @@ describe("vcarve entry chain prices the boundary detour (F12 slack)", () => {
     expect(Math.abs(chainMm(loops as never[], flat) - flown)).toBeLessThan(0.002);
   }, 60_000);
 
-  test("wide rect fallback: chain == flown (boundary before raster)", () => {
+  test("wide rect fallback: chain == flown (boundary before contours)", () => {
     const line = (x1: number, y1: number, x2: number, y2: number) =>
       ({ kind: "line", p1: { x: x1, y: y1 }, p2: { x: x2, y: y2 } });
     const loop = { segs: [line(0, 0, 40, 0), line(40, 0, 40, 60), line(40, 60, 0, 60), line(0, 60, 0, 0)] };
     const entries = buildVCarve(layer as never, plan as never, tool as never, part as never, 17, [loop] as never);
     const flown = flownSectionJumps(entries as never);
-    expect(flown).toBeCloseTo(63.748, 2);
+    expect(flown).toBeCloseTo(63.879, 2);
     expect(Math.abs(chainMm([loop] as never[], null) - flown)).toBeLessThan(0.002);
   }, 60_000);
 

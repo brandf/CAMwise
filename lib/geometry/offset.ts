@@ -162,10 +162,298 @@ function coalesceCollinear(segs: Seg[]): Seg[] {
   return out;
 }
 
-/** Flat-raster stats for one V-carve loop (V4.16 F7) — the geometry
- * buildVCarve's flat raster actually covers, for the estimator.
+/** Contour-parallel clearing for the no-flat-tool fallback (F4 §4):
+ * when no flat endmill clears the interior (no standard endmill fits
+ * the bit, or a stale plan names none), the V-bit clears the whole
+ * flat itself — boundary lobes at clearance toolR plus tip paths at
+ * toolR+step, toolR+2*step, ... until the lobes vanish, mirroring
+ * the F4 strip construction over the whole flat instead of the band.
+ * Adjacent paths are one ridge step apart in the clearance
+ * direction (<= 0.05 mm ridge between them); at the medial axis the
+ * last contour sits within one step of the ridge, so the centre
+ * ridge is at most step/tan(θ/2) = 0.10 mm — the sim's band
+ * tolerance. (The whole-flat raster it replaces: 481 lines / 481
+ * plunges on a 40x60 rect at 90°, where the family is 139 passes;
+ * 1081 lines on 120x120, where the family is 539 passes. Feed is
+ * flat area / step either way — the saving is plunges and rapids.)
  *
- * This mirrors vcarveFlatRaster + the raster traversal in
+ * Three measured offsetter artifacts shape the construction
+ * (battery_v426f4fallback §0, hostile shapes first-hand):
+ * - A concave vertex's clearance level set arcs around the vertex
+ *   at radius d, but the single offset miters the corner and cuts
+ *   across the level set, leaving the pocket between arc and miter
+ *   outside every contour (1.68 mm ridge on a staircase, 1.75 mm
+ *   on an L). Loops with a concave vertex take the split-path
+ *   lobes (offsetLoopSplit), whose vertex arcs are the level set.
+ * - Direct insets can vanish at isolated values while larger
+ *   insets survive: the exact neck pinch (dumbbell d = 8.0 empty,
+ *   8.1 two lobes) is one. An empty inset is skipped, not a stop;
+ *   the family stops after three consecutive empty insets (the
+ *   eroded set {clearance >= d} is nested, so a genuine vanish
+ *   never resumes — only artifacts do, at isolated values).
+ * - Past inset 21 on a circle r30 the lobes are rejected by the
+ *   sampled-chord validity check (chord bias ~0.03 mm against its
+ *   0.02 mm tolerance) while the single offset is exact. When both
+ *   lobe paths return nothing, the single offset is rescued if it
+ *   validates against the TRUE segments (dense samples, exact
+ *   clearance >= d - 0.02, inside) — the dumbbell's d = 8 single
+ *   offset traces the neck walls at clearance < d and is rejected
+ *   by the same check, so the rescue cannot gouge.
+ * Passes are ordered greedy nearest-start (deterministic, ties by
+ * family order): a two-lobe family interleaved by inset ping-pongs
+ * between lobes (dumbbell across 22015 mm), grouped it is 101 mm.
+ *
+ * The supplement raster is the safety net: horizontal runs on the
+ * ridge step over flat-region points farther than one step from
+ * every family path. It is empty on every measured shape (rect,
+ * taper, circle, dumbbell, staircase, L, slivers) and stands as
+ * the whole-flat raster when the family finds nothing at all, so
+ * coverage never depends on the offsetter's completeness — only
+ * the cost does. Shared by buildVCarve (emission) and
+ * vcarveFlatStats default mode (the estimator mirror): mirror by
+ * construction, boundary sections included. */
+export function vcarveFallbackContours(
+  loop: Loop, toolR: number, step: number,
+): {
+  boundary: Seg[][];
+  contours: Seg[][];
+  supplement: {
+    lines: { y: number; runs: [number, number][] }[];
+    feedMm: number; plunges: number; acrossMm: number;
+    firstPt?: Pt; lastPt?: Pt;
+  };
+} {
+  const pts = loopPoints(loop);
+  const ccw = areaOf(pts) > 0;
+  let concave = false;
+  for (let i = 0; i < loop.segs.length; i++) {
+    const a = segDirEnd(loop.segs[i]!);
+    const b = segDirStart(loop.segs[(i + 1) % loop.segs.length]!);
+    const cross = a.x * b.y - a.y * b.x;
+    if (ccw ? cross < -1e-9 : cross > 1e-9) { concave = true; break; }
+  }
+  const rescue = (d: number): Seg[] | null => {
+    const single = offsetLoop(loop, -d);
+    if (!single) return null;
+    for (const s of single) {
+      const sp = segPoints(s, 1);
+      for (let i = 0; i + 1 < sp.length; i++) {
+        const a = sp[i]!, b = sp[i + 1]!;
+        const n = Math.max(1, Math.ceil(dist(a, b) / 0.25));
+        for (let j = 0; j < n; j++) {
+          const p = { x: a.x + ((b.x - a.x) * j) / n, y: a.y + ((b.y - a.y) * j) / n };
+          const dd = distToLoopExact(p, loop);
+          if (dd < d - 0.02) return null;
+          if (!pointInLoop(p, pts) && dd > 0.01) return null;
+        }
+      }
+    }
+    return single;
+  };
+  const lobesAt = (d: number): Seg[][] => {
+    if (concave) {
+      const split = offsetLoopSplit(loop, -d);
+      if (split.length) return split;
+    }
+    const all = offsetLoopAll(loop, -d);
+    if (all.length) return all;
+    const single = rescue(d);
+    return single ? [single] : [];
+  };
+  const boundary = step > 0 ? lobesAt(toolR) : [];
+  const contours: Seg[][] = [];
+  if (step > 0) {
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const p of pts) {
+      x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x);
+      y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y);
+    }
+    const bound = Math.min(x1 - x0, y1 - y0) / 2;
+    let emptyRun = 0;
+    for (let k = 1; k < 100000; k++) {
+      const d = toolR + k * step;
+      if (d > bound + 3 * step) break;
+      const lobes = lobesAt(d);
+      if (!lobes.length) {
+        if (++emptyRun >= 3) break;
+        continue;
+      }
+      emptyRun = 0;
+      contours.push(...lobes);
+    }
+    // Greedy nearest-start ordering (see the doc comment).
+    if (contours.length > 1) {
+      const starts = contours.map((lobe) => segStart(lobe[0]!));
+      const used = new Array<boolean>(contours.length).fill(false);
+      const ordered: Seg[][] = [contours[0]!];
+      used[0] = true;
+      let cur = 0;
+      for (let n = 1; n < contours.length; n++) {
+        let best = -1, bestD = Infinity;
+        for (let i = 0; i < contours.length; i++) {
+          if (used[i]) continue;
+          const dd = dist(starts[cur]!, starts[i]!);
+          if (dd < bestD) { bestD = dd; best = i; }
+        }
+        used[best] = true;
+        ordered.push(contours[best]!);
+        cur = best;
+      }
+      contours.splice(0, contours.length, ...ordered);
+    }
+  }
+  // Supplement raster (see the doc comment): runs where the flat
+  // region sits farther than one step from every family path,
+  // sampled and snapped like the flat raster it backstops, with the
+  // same boundary lines and horizontal-edge inset lines.
+  const supplement = ((): {
+    lines: { y: number; runs: [number, number][] }[];
+    feedMm: number; plunges: number; acrossMm: number;
+    firstPt?: Pt; lastPt?: Pt;
+  } => {
+    const empty = { lines: [], feedMm: 0, plunges: 0, acrossMm: 0 };
+    if (!(step > 0)) return empty;
+    const cell = Math.max(0.125, step + 0.025);
+    const grid = new Map<string, Pt[]>();
+    for (const lobe of [...boundary, ...contours]) {
+      for (const s of lobe) {
+        const sp = segPoints(s, 1);
+        for (let i = 0; i + 1 < sp.length; i++) {
+          const a = sp[i]!, b = sp[i + 1]!;
+          const n = Math.max(1, Math.ceil(dist(a, b) / 0.05));
+          for (let j = 0; j < n; j++) {
+            const p = { x: a.x + ((b.x - a.x) * j) / n, y: a.y + ((b.y - a.y) * j) / n };
+            const key = `${Math.floor(p.x / cell)},${Math.floor(p.y / cell)}`;
+            const bucket = grid.get(key) ?? [];
+            bucket.push(p);
+            grid.set(key, bucket);
+          }
+        }
+      }
+    }
+    const nearFamily = (p: Pt): boolean => {
+      const cx = Math.floor(p.x / cell), cy = Math.floor(p.y / cell);
+      for (let i = cx - 1; i <= cx + 1; i++) {
+        for (let j = cy - 1; j <= cy + 1; j++) {
+          for (const q of grid.get(`${i},${j}`) ?? []) {
+            if (dist(p, q) <= step + 0.025) return true;
+          }
+        }
+      }
+      return false;
+    };
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const p of pts) {
+      x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x);
+      y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y);
+    }
+    const keep = (x: number, y: number): boolean => {
+      const p = { x, y };
+      if (nearFamily(p)) return false;
+      return pointInLoop(p, pts) && distToLoopExact(p, loop) >= toolR - 0.01;
+    };
+    const sample = 0.5;
+    const snap = (x: number, y: number, dir: number): number => {
+      let lo = x;
+      let hi = Math.max(x0, Math.min(x1, x + dir * sample));
+      if (keep(hi, y)) return hi;
+      for (let i = 0; i < 10; i++) {
+        const mid = (lo + hi) / 2;
+        if (keep(mid, y)) lo = mid;
+        else hi = mid;
+      }
+      return lo;
+    };
+    const runsAt = (y: number): [number, number][] => {
+      const runs: [number, number][] = [];
+      let runStart: number | null = null;
+      let prevX = x0;
+      for (let x = x0; x <= x1 + 1e-9; x += sample) {
+        const ok = keep(x, y);
+        if (ok && runStart === null) runStart = x;
+        if (!ok && runStart !== null) {
+          runs.push([snap(runStart, y, -1), snap(prevX, y, 1)]);
+          runStart = null;
+        }
+        prevX = x;
+      }
+      if (runStart !== null) runs.push([snap(runStart, y, -1), snap(prevX, y, 1)]);
+      return runs;
+    };
+    const lines: { y: number; runs: [number, number][] }[] = [];
+    const n = Math.max(0, Math.ceil((y1 - y0) / step));
+    for (let k = 0; k <= n; k++) {
+      const y = Math.min(y0 + k * step, y1);
+      const runs = runsAt(y);
+      if (runs.length) lines.push({ y, runs });
+    }
+    const yBot = y0 + toolR;
+    const yTop = y1 - toolR;
+    if (lines.length === 0 || lines[0]!.y > yBot + 0.05) {
+      const runs = runsAt(yBot);
+      if (runs.length) lines.unshift({ y: yBot, runs });
+    }
+    if (lines.length === 0 || lines[lines.length - 1]!.y < yTop - 0.05) {
+      const runs = runsAt(yTop);
+      if (runs.length) lines.push({ y: yTop, runs });
+    }
+    const edgeYs = new Set<number>();
+    for (const s of loop.segs) {
+      if (s.kind !== "line") continue;
+      if (Math.abs(s.p1.y - s.p2.y) < 1e-9) edgeYs.add(Math.round(s.p1.y * 1e6) / 1e6);
+    }
+    const hasLineNear = (y: number): boolean => lines.some((l) => Math.abs(l.y - y) <= 0.05);
+    for (const ey of edgeYs) {
+      for (const y of [ey + toolR, ey - toolR]) {
+        if (y < y0 - 1e-9 || y > y1 + 1e-9) continue;
+        if (hasLineNear(y)) continue;
+        const runs = runsAt(y);
+        if (runs.length) lines.push({ y, runs });
+      }
+    }
+    lines.sort((a, b) => a.y - b.y);
+    // The traversal, as generated: zigzag, feed at depth only while
+    // the straight path stays in the flat region, else re-enter.
+    const connectSafe = (from: Pt, to: Pt): boolean => {
+      const m = Math.max(1, Math.ceil(dist(from, to) / 0.5));
+      for (let i = 0; i <= m; i++) {
+        const p = { x: from.x + ((to.x - from.x) * i) / m, y: from.y + ((to.y - from.y) * i) / m };
+        if (!pointInLoop(p, pts)) return false;
+        if (distToLoopExact(p, loop) < toolR - 0.005) return false;
+      }
+      return true;
+    };
+    let feedMm = 0, plunges = 0, acrossMm = 0;
+    let cur: Pt | null = null;
+    let firstPt: Pt | undefined;
+    let lastPt: Pt | undefined;
+    let dir = 1;
+    for (const line of lines) {
+      const runs = dir === 1 ? line.runs : [...line.runs].reverse().map(([a, b]) => [b, a] as [number, number]);
+      for (const [rx0, rx1] of runs) {
+        const start: Pt = { x: rx0, y: line.y };
+        const end: Pt = { x: rx1, y: line.y };
+        if (!firstPt) firstPt = start;
+        if (!cur) plunges++;
+        else if (cur.x === start.x && cur.y === start.y) { /* already there */ }
+        else if (connectSafe(cur, start)) feedMm += dist(cur, start);
+        else { plunges++; acrossMm += dist(cur, start); }
+        feedMm += Math.abs(rx1 - rx0);
+        cur = end;
+        lastPt = end;
+      }
+      dir = -dir;
+    }
+    return { lines, feedMm, plunges, acrossMm, firstPt, lastPt };
+  })();
+  return { boundary, contours, supplement };
+}
+
+/** Flat-clearing stats for one V-carve loop (V4.16 F7; fallback
+ * contours F4 §4) — the geometry buildVCarve's flat clearing
+ * actually covers, for the estimator. Default mode mirrors the
+ * fallback contour family (see the mode bullets below); raster mode
+ * mirrors vcarveFlatRaster + the raster traversal in
  * lib/execution/toolpaths.ts buildVCarve in sampling, keep predicate,
  * y-grid, endpoint snap, zigzag order, flatConnectSafe, AND the
  * edgeYs inset lines (ey ± inset for horizontal edges — V4.16 F11):
@@ -224,12 +512,25 @@ function coalesceCollinear(segs: Seg[]): Seg[] {
  *   lobe) instead of the direct jump's triangle slack — 0.063 mm
  *   on the fixture (lobe start near the strip start), 161 mm on a
  *   two-lobe dumbbell. Empty when no boundary pass is emitted.
- * - rasterInsetMm (V4.25 F1): the raster's keep threshold. On the
- *   V-bit path it IS toolR (the tip must stay in the flat region);
- *   on the flat-endmill path it is toolR + flatR (the endmill's
- *   centre stays its own radius inside the flat boundary, so its
- *   disc reaches exactly the flat boundary and never the slope).
- *   The boundary offset stays toolR either way.
+ * - rasterInsetMm (V4.25 F1): the raster's keep threshold. Setting
+ *   it selects the raster mirror above — the flat-endmill path
+ *   passes toolR + flatR (the endmill's centre stays its own radius
+ *   inside the flat boundary, so its disc reaches exactly the flat
+ *   boundary and never the slope). The boundary offset stays toolR
+ *   either way.
+ * - default mode (no rasterInsetMm, no maxInsetMm — F4 §4): the
+ *   no-flat-tool fallback. The stats price the contour family
+ *   buildVCarve emits (vcarveFallbackContours, the identical call):
+ *   feedMm is the summed contour perimeters plus the supplement
+ *   raster's traversal feed, plunges one per pass plus the
+ *   supplement's entries, acrossMm the rapids between consecutive
+ *   pass starts plus the jump into the supplement and its own
+ *   across (first entry excluded, as for the raster), lines =
+ *   passes + supplement lines, firstPt/lastPt the section's entry
+ *   and exit, and the boundary term is the family's boundary lobes
+ *   (split-path arcs at concave vertices included) with their
+ *   boundarySections — so the entry chain prices the flown
+ *   centerline -> boundary -> contours path.
  * - maxInsetMm (V4.25 F1, contours V4.25 F4): when set, the stats
  *   price the BAND {toolR <= clearance <= maxInsetMm} — the strip
  *   the flat endmill cannot reach — as the contour-parallel passes
@@ -243,9 +544,10 @@ function coalesceCollinear(segs: Seg[]): Seg[] {
  *   endmill's centre region), on the ridge step.
  * - boundaryLobes (V4.25 F1): when set, the boundary is the
  *   offset's LOBES (offsetLoopAll) — the call the generator makes
- *   on the flat-endmill path; unset, it is the whole-loop offset
- *   (the V-bit path). The fixture script sets it on every F1 call
- *   (strip and endmill), so the mirror holds on both paths.
+ *   on the flat-endmill path; unset in raster mode, it is the
+ *   whole-loop offset. The fixture script sets it on every F1 call
+ *   (strip and endmill), so the mirror holds on both paths. The
+ *   fallback default mode takes its boundary from the family.
  * The mirror is kept honest by the fixture test, which pins these
  * numbers against the toolpaths the generator actually emits for
  * the same loop. */
@@ -282,6 +584,41 @@ export function vcarveFlatStats(
       boundaryFeedMm: flatLobes.reduce((a, lobe) => a + lobe.reduce((s, seg) => s + segLength(seg), 0), 0),
       boundaryPlunges: flatLobes.length,
       boundarySections: flatLobes.map((lobe) => {
+        const start = segStart(lobe[0]!);
+        return { firstPt: { x: start.x, y: start.y }, lastPt: { x: start.x, y: start.y } };
+      }),
+    };
+  }
+  if (opts?.rasterInsetMm === undefined) {
+    // No-flat-tool fallback contours (F4 §4) — see the doc bullet
+    // above. One section: contours then supplement, the internal
+    // jump priced in acrossMm.
+    const fam = vcarveFallbackContours(loop, toolR, step);
+    let feedMm = fam.supplement.feedMm;
+    let acrossMm = fam.supplement.acrossMm;
+    let prev: Pt | undefined;
+    let firstPt: Pt | undefined;
+    let lastPt: Pt | undefined;
+    for (const lobe of fam.contours) {
+      feedMm += lobe.reduce((a, seg) => a + segLength(seg), 0);
+      const start = segStart(lobe[0]!);
+      if (!firstPt) firstPt = start;
+      if (prev) acrossMm += dist(prev, start);
+      prev = start;
+      lastPt = start;
+    }
+    if (prev && fam.supplement.firstPt) acrossMm += dist(prev, fam.supplement.firstPt);
+    if (!firstPt) firstPt = fam.supplement.firstPt;
+    if (fam.supplement.lastPt) lastPt = fam.supplement.lastPt;
+    return {
+      feedMm,
+      plunges: fam.contours.length + fam.supplement.plunges,
+      acrossMm,
+      lines: fam.contours.length + fam.supplement.lines.length,
+      firstPt, lastPt,
+      boundaryFeedMm: fam.boundary.reduce((a, lobe) => a + lobe.reduce((t, seg) => t + segLength(seg), 0), 0),
+      boundaryPlunges: fam.boundary.length,
+      boundarySections: fam.boundary.map((lobe) => {
         const start = segStart(lobe[0]!);
         return { firstPt: { x: start.x, y: start.y }, lastPt: { x: start.x, y: start.y } };
       }),
@@ -1368,6 +1705,18 @@ function offsetMidpointsValid(off: Seg[], loop: Loop, d: number): boolean {
 function offsetLoopAll(loop: Loop, d: number, opts?: { join?: "round" | "miter" }): Seg[][] {
   const single = offsetLoop(loop, d, opts);
   if (single && offsetMidpointsValid(single, loop, d)) return [single];
+  return offsetLoopSplit(loop, d);
+}
+
+/** The split path alone (no single-offset fast path): rebuilds the
+ * offset from pieces and chains the valid ones into lobes. The
+ * V-carve fallback family calls it directly on loops with a concave
+ * vertex, where the single offset's mitered concave corner cuts
+ * across the clearance level set (the level set arcs around the
+ * vertex at radius |d|; the miter leaves the pocket between arc and
+ * miter outside every contour — a 1.68 mm ridge on a staircase
+ * outline, measured battery_v426f4fallback §0). */
+function offsetLoopSplit(loop: Loop, d: number): Seg[][] {
   // The split path does not use the raw walk (its joins scramble a
   // pinched offset — see offsetPieces) — it rebuilds the offset
   // from pieces and chains the valid ones into lobes.

@@ -227,13 +227,13 @@ describe("single-arc circle (V4.16 vcircle-arc)", () => {
     expect(feet!.second.d).toBeCloseTo(30, 2);
   });
 
-  test("buildVCarve: raster + boundary, feed agreeing with the stats", () => {
+  test("buildVCarve: contours + boundary, feed agreeing with the stats", () => {
     const loop = circleArcLoop(30);
     const entries = buildVCarve(layer, plan, tool, part, 17, [loop]);
     expect(entries.flatMap((e) => e.skipped)).toEqual([]);
     const cut = entries.filter((e) => e.moves.length > 0);
     expect(cut.length).toBe(2);
-    const raster = cut.filter((e) => e.notes[0]?.includes("flat raster"));
+    const raster = cut.filter((e) => e.notes[0]?.includes("flat contours"));
     const boundary = cut.filter((e) => e.notes[0]?.includes("flat-boundary pass"));
     expect(raster.length).toBe(1);
     expect(boundary.length).toBe(1);
@@ -241,13 +241,16 @@ describe("single-arc circle (V4.16 vcircle-arc)", () => {
     // (clearance 30 >= R 6), so the flat clearing covers it.
     expect(cut.filter((e) => e.notes[0]?.includes("centerline points")).length).toBe(0);
     const s = vcarveFlatStats(loop, 6, 0.1);
-    expect(s.lines).toBe(481);
-    expect(raster[0]!.notes[0]).toContain("481 lines");
+    // F4 §4 family: 239 passes to the centre (direct insets past
+    // 21 mm need the exact-validated rescue); the raster was 481
+    // lines / 18110.705 mm.
+    expect(s.lines).toBe(239);
+    expect(raster[0]!.notes[0]).toContain("239 passes");
     expect(entryFeedMm(raster[0]!)).toBeCloseTo(s.feedMm, 0);
     expect(entryFeedMm(boundary[0]!)).toBeCloseTo(2 * Math.PI * 24, 2);
     expect(boundary[0]!.z_bottom_mm).toBeCloseTo(6, 0);
     expect(raster[0]!.z_bottom_mm).toBeCloseTo(6, 0);
-  });
+  }, 60_000);
 });
 
 describe("single-point chains (V4.16 F13)", () => {

@@ -386,7 +386,7 @@ export function makeVBitPlanTool(angleDeg: number, diaMm: number, st: ToolplanSe
  * endmill needs one at least 2 r_em wide, and r_em <= R). Null when no
  * standard endmill fits the bit (a bit narrower than the smallest
  * standard size) — the generator then falls back to the V-bit
- * raster. The layer builder carries the choice in
+ * contour family over the whole flat (F4 §4). The layer builder carries the choice in
  * est.flat_endmill_dia_mm; the planner builds the tool from it
  * (makeEndmill) and the generator looks it up in the chosen plan
  * by diameter. */
@@ -3237,13 +3237,14 @@ export function fixFacingLayers(
  * classifier stats, so the outline perimeter stands in for it
  * (conservative — the centerline is shorter than the perimeter)
  * at the V-bit's feed, plus flat clearing:
- * - When the layer builder measured the raster (flat_feed_mm /
+ * - When the layer builder measured the clearing (flat_feed_mm /
  *   flat_plunges / flat_across_mm, from vcarveFlatStats on the
- *   loops themselves), the price is the raster the generator
- *   actually runs: feed at the flat depth, one plunge per entry
- *   from clearance (the clearance air gap plus the bit's max
- *   depth), the vertical rapids back up, and the horizontal
- *   rapids between lines. The first entry's horizontal rapid is
+ *   loops themselves), the price is the clearing the generator
+ *   actually runs — the fallback contour family (F4 §4) at the
+ *   V-bit's rates, or the endmill raster below: feed at the flat
+ *   depth, one plunge per entry from clearance (the clearance air
+ *   gap plus the bit's max depth), the vertical rapids back up,
+ *   and the horizontal rapids between passes/lines. The first entry's horizontal rapid is
  *   inter-entry travel — priced at the plan level, not here.
  *   (V4.25 F1: when the layer names a flat endmill
  *   (flat_endmill_dia_mm), the raster is the endmill's — feed
@@ -3270,7 +3271,10 @@ export function fixFacingLayers(
  *   the flat area, roughly the outline area, swept on the
  *   ridge-bounded step (the same rule as vcarveFlatRidgeStepMm
  *   in lib/execution/toolpaths.ts — the estimator mirrors the
- *   generator here, as estPocket mirrors buildPocket).
+ *   generator here, as estPocket mirrors buildPocket). Contour
+ *   feed is flat area / step to first order, so the term now
+ *   approximates the flown feed; the passes' plunges stay
+ *   unpriced on an unmeasured layer.
  * The estimate only ranks plans that all contain the same vcarve
  * layer (a constant offset); the fixture's sim-verify is the
  * real proof. Only called from the vcarve branch, with the
