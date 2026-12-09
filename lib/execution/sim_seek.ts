@@ -251,8 +251,9 @@ export type CheckpointIndex = {
   /** Grid snapshots (§6.5) written next to the log — empty only
    * when the build captured none (e.g. a log loaded from a file
    * before its snapshots were written); both builders capture
-   * them (the CPU build in-build, the GPU build via the offline
-   * rebuild in buildSeekDataFromManager). */
+   * them (the CPU build in-build, the GPU build in-build on the
+   * progressive path or via the offline rebuild in
+   * buildSeekDataFromManager). */
   snapshots: SnapshotIndexEntry[];
 };
 
@@ -551,14 +552,82 @@ export async function buildSeekDataAsync(
   return finishSeekBuilder(b);
 }
 
+/** The captured snapshots covering the finished log's snapshot
+ * cadence (every SNAPSHOT_SLICE_INTERVAL-th slice boundary plus
+ * the final slice — buildGridSnapshots' set), or null when the
+ * captures do not cover it cleanly. The progressive GPU session
+ * captures during the run at its own interval (v426gpucapture);
+ * a denser capture's extra snapshots are dropped here so the
+ * finished set stays the canonical cadence set, and a capture
+ * that misses a cadence slice, duplicates one (the
+ * trailing-empty-slice shape), or disagrees with the log on
+ * slice move/time, grid header, or chunk tiers is refused —
+ * the caller rebuilds offline instead of guessing. Captured
+ * grids allocate every prepass-seeded chunk where the rebuild
+ * allocates only entry-touched ones (the CPU builder's snapshot
+ * shape): same endpoints (gridsEqual, pinned in
+ * sim_playback_gpu.test.ts), larger serialised snapshot. */
+function capturedSnapshotsForCadence(
+  data: SeekData,
+  captured: GridSnapshot[],
+): GridSnapshot[] | null {
+  const bySlice = new Map<number, GridSnapshot>();
+  for (const snap of captured) {
+    if (bySlice.has(snap.slice)) {
+      // A duplicate capture of a cadence slice is ambiguous;
+      // a duplicate elsewhere is dropped with the extras.
+      const i = snap.slice;
+      if ((i + 1) % SNAPSHOT_SLICE_INTERVAL === 0 || i === data.slices.length - 1) {
+        return null;
+      }
+      continue;
+    }
+    bySlice.set(snap.slice, snap);
+  }
+  const reused: GridSnapshot[] = [];
+  for (let i = 0; i < data.slices.length; i++) {
+    if ((i + 1) % SNAPSHOT_SLICE_INTERVAL !== 0 && i !== data.slices.length - 1) continue;
+    const snap = bySlice.get(i);
+    if (!snap) return null;
+    if (snap.move !== data.slices[i].endMove || snap.time_s !== data.slices[i].endTimeS) {
+      return null;
+    }
+    const g = snap.grid;
+    if (g.nx !== data.nx || g.ny !== data.ny
+      || !headerScalarClose(g.pitchMm, data.pitchMm) || !headerScalarClose(g.topMm, data.topMm)
+      || !headerScalarClose(g.x0, data.x0) || !headerScalarClose(g.y0, data.y0)
+      || g.chunks.length !== data.tierTable.length
+      || g.tiers.length !== data.tierTable.length) {
+      return null;
+    }
+    for (let idx = 0; idx < g.chunks.length; idx++) {
+      const chunk = g.chunks[idx];
+      if (!chunk) continue;
+      // Restore promotes a snapshot chunk to the final tier and
+      // refuses one above it — reuse only what restore accepts.
+      if (chunk.tier > data.tierTable[idx]
+        || chunk.planes.length !== tierPlanes(chunk.tier)) {
+        return null;
+      }
+    }
+    reused.push(snap);
+  }
+  return reused;
+}
+
 /** Build seek data from a FINISHED slice manager (the GPU path —
  * simulateGpu): the slices come from the pre-pass + the
  * manager's per-slice delta entries (gathered on the device,
  * §6.2), the checkpoints from buildCheckpoints, the tier table
  * from the manager's grid (the final tiers after bail upgrades).
- * The manager is already finished, so no intermediate grids
- * exist to snapshot — the snapshots are built offline from the
- * log instead (buildGridSnapshots, the §6.5 follow-up #3: the
+ * Snapshots (§6.5): when the caller captured them during the run
+ * (opts.snapshots — the progressive session, v426gpucapture) and
+ * they cover the finished cadence cleanly
+ * (capturedSnapshotsForCadence), the captured objects are reused
+ * as-is — finish holds one snapshot set, not captured + rebuilt.
+ * Otherwise the manager is already finished, so no intermediate
+ * grids exist to snapshot — the snapshots are built offline from
+ * the log instead (buildGridSnapshots, the §6.5 follow-up #3: the
  * log's own entries are the GPU's post-slice values, so applying
  * them reproduces the GPU grid exactly at every slice boundary).
  * That rebuild costs one apply-from-0 pass over the log
@@ -571,7 +640,7 @@ export function buildSeekDataFromManager(
   prep: PreparedSim,
   prepass: PrepassResult,
   manager: SliceManager,
-  opts: { checkpointCutSeconds?: number } = {},
+  opts: { checkpointCutSeconds?: number; snapshots?: GridSnapshot[] } = {},
 ): SeekData {
   if (manager.nextSlice < prepass.slices.length) {
     throw new Error(
@@ -601,15 +670,20 @@ export function buildSeekDataFromManager(
     tierDigest: tierDigestFor(prep),
     tierTable: new Uint8Array(manager.grid.tiers),
     bytes: 0,
-    // Snapshots (§6.5 follow-up #3): the manager is finished,
-    // so the snapshots are rebuilt offline from the log's own
-    // entries (buildGridSnapshots) — the entries are the GPU's
-    // post-slice values, so the rebuild reproduces the GPU grid
-    // exactly at every slice boundary.
     snapshots: [],
   };
   data.bytes = serializedSize(data);
-  buildGridSnapshots(data, prep);
+  // Snapshots (§6.5): reuse the caller's in-run captures when
+  // they cover the finished cadence cleanly; otherwise rebuild
+  // offline from the log's own entries (buildGridSnapshots).
+  const reused = opts.snapshots
+    ? capturedSnapshotsForCadence(data, opts.snapshots)
+    : null;
+  if (reused) {
+    data.snapshots = reused;
+  } else {
+    buildGridSnapshots(data, prep);
+  }
   return data;
 }
 
@@ -1033,11 +1107,12 @@ export function restoreEmptyGrid(grid: SimGrid, data: SeekData): void {
 /** Build snapshots offline from an existing log, by applying
  * slices forward from the initial stock (no re-sim — the log
  * already holds every entry). Retrofits logs built before
- * snapshots existed (e.g. the staging Kookabus log) and IS the
- * GPU path's capture: the manager is finished so in-build
- * capture is impossible, and buildSeekDataFromManager calls
- * this right after building the log. Sets data.snapshots (in
- * slice order) and returns them. */
+ * snapshots existed (e.g. the staging Kookabus log) and is the
+ * GPU path's fallback capture: buildSeekDataFromManager calls
+ * this when no in-run captures cover the finished cadence (the
+ * simulateGpu path, or a progressive session whose captures do
+ * not cover it). Sets data.snapshots (in slice order) and
+ * returns them. */
 export function buildGridSnapshots(
   data: SeekData,
   prep: PreparedSim,

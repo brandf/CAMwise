@@ -328,14 +328,17 @@ export function advancePlaybackGpu(p: GpuProgressivePlayback, moves: number): Pl
 
 /** Read the finished result out of a session (after
  * stepPlaybackGpu returns true): the full SeekData, built from
- * the finished manager (its snapshots are rebuilt offline from
- * the log's own entries), plus the slice run result (per-slice
- * outcomes, final tiers, delta-log bytes). Throws until the run
- * is finished — buildSeekDataFromManager refuses an unfinished
- * manager. */
+ * the finished manager, plus the slice run result (per-slice
+ * outcomes, final tiers, delta-log bytes). The snapshots
+ * captured during the run are handed over for reuse: when they
+ * cover the finished log's cadence cleanly the finished set IS
+ * the captured subset (one set held at finish, no offline
+ * rebuild); otherwise buildSeekDataFromManager rebuilds them
+ * from the log's own entries. Throws until the run is finished
+ * — buildSeekDataFromManager refuses an unfinished manager. */
 export function finishGpuPlayback(p: GpuProgressivePlayback): { data: SeekData; run: SliceRunResult } {
   return {
-    data: buildSeekDataFromManager(p.prep, p.prepass, p.manager),
+    data: buildSeekDataFromManager(p.prep, p.prepass, p.manager, { snapshots: p.snapshots }),
     run: sliceRunResult(p.manager),
   };
 }
