@@ -3250,7 +3250,7 @@ export function fixFacingLayers(
  *   and plunge at its rates, stepover-measured stats — and the
  *   boundary term below stays the V-bit's. The strip contours
  *   (flat_strip_feed_mm / flat_strip_plunges /
- *   flat_strip_across_mm, the V-bit raster over the band the
+ *   flat_strip_across_mm, the V-bit strip contours over the band the
  *   endmill cannot reach) is priced at the V-bit's rates
  *   alongside it.)
  * - The inter-section entry rapids (V4.16 F12, vcarve_entry_mm):

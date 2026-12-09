@@ -328,7 +328,7 @@ describe("vcarve entry chain prices the boundary detour (F12 slack)", () => {
     return vcarveEntryMm(sections);
   }
 
-  test("fixture F1 path: chain == flown (113.296, slack 0.063 pre-fix)", () => {
+  test("fixture F1 path: chain == flown (108.708, slack 0.063 pre-fix; re-pinned V4.26 F4 §4 — F4 strip contours moved the section endpoints, chain still == flown)", () => {
     const dxfText = readFileSync(
       join(import.meta.dir, "..", "..", "test", "fixtures", "vcarve-job", "vcarve-job.dxf"),
       "utf8",
@@ -337,7 +337,7 @@ describe("vcarve entry chain prices the boundary detour (F12 slack)", () => {
     const flat = flatTool();
     const entries = buildVCarve(layer as never, plan as never, tool as never, part as never, 17, loops, { flatTool: flat as never });
     const flown = flownSectionJumps(entries as never);
-    expect(flown).toBeCloseTo(113.296, 2);
+    expect(flown).toBeCloseTo(108.708, 2);
     expect(Math.abs(chainMm(loops as never[], flat) - flown)).toBeLessThan(0.002);
   }, 60_000);
 
@@ -351,7 +351,7 @@ describe("vcarve entry chain prices the boundary detour (F12 slack)", () => {
     expect(Math.abs(chainMm([loop] as never[], null) - flown)).toBeLessThan(0.002);
   }, 60_000);
 
-  test("dumbbell two lobes: chain == flown (slack 161 mm pre-fix)", () => {
+  test("dumbbell two lobes: chain == flown (276.579, slack 161 mm pre-fix; re-pinned V4.26 F4 §4)", () => {
     const pts: [number, number][] = [
       [0, 0], [40, 0], [40, 16], [80, 16], [80, 0], [120, 0], [120, 40],
       [80, 40], [80, 24], [40, 24], [40, 40], [0, 40],
@@ -365,7 +365,7 @@ describe("vcarve entry chain prices the boundary detour (F12 slack)", () => {
     const flat = flatTool();
     const entries = buildVCarve(layer as never, plan as never, tool as never, part as never, 17, [loop] as never, { flatTool: flat as never });
     const flown = flownSectionJumps(entries as never);
-    expect(flown).toBeCloseTo(302.359, 2);
+    expect(flown).toBeCloseTo(276.579, 2);
     expect(Math.abs(chainMm([loop] as never[], flat) - flown)).toBeLessThan(0.002);
   }, 60_000);
 });

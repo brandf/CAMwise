@@ -104,7 +104,28 @@ function segLength(s: Seg): number {
  * the identical call the boundary pass makes — so a pinched band
  * splits into lobes instead of vanishing. Shared by buildVCarve
  * (emission) and vcarveFlatStats maxInset mode (the estimator
- * mirror): mirror by construction. */
+ * mirror): mirror by construction.
+ *
+ * Move count (V4.26 F4 §4, battery_v426f4stripmoves §0): one feed
+ * per contour seg plus rapid+plunge+retract per pass, so a
+ * many-seg outline flies more moves than the raster it replaces
+ * (fixture taper 2122 vs 684) — but the segs are arc chords
+ * (zero collinear pairs on the taper and on a 120-gon circle),
+ * irreducible without changing geometry, and flown/estimated
+ * time still wins (taper 189.499 s vs raster 376.132 s at the est
+ * rates; 360-gon circle strip 380.63 s / 17424 moves vs raster
+ * 2112.22 s / 2724 moves), with the estimator pricing the flown
+ * path exactly (stats secs == move-by-move flown secs). The one
+ * reducible case is a split-edge outline — collinear vertices
+ * along a straight edge inherit into every contour (40x60 rect
+ * split 10x per edge: 1420 contour segs / 1564 moves, identical
+ * geometry/feed/time to the 4-seg rect's 192 / 336) — so adjacent
+ * collinear line segs coalesce here, in the shared computation:
+ * perimeter, pass starts, plunges and across are unchanged, the
+ * estimator price is untouched, and only the flown move count
+ * drops. No wrap merge: the lobe's start point (the pass entry,
+ * priced in across/firstPt) stays exactly where offsetLoopAll
+ * put it. */
 export function vcarveStripContours(
   loop: Loop, toolR: number, maxInsetMm: number, step: number,
 ): Seg[][] {
@@ -113,8 +134,32 @@ export function vcarveStripContours(
   const insets: number[] = [];
   for (let d = toolR + step; d < maxInsetMm - 1e-9; d += step) insets.push(d);
   insets.push(maxInsetMm);
-  for (const d of insets) contours.push(...offsetLoopAll(loop, -d));
+  for (const d of insets) {
+    for (const lobe of offsetLoopAll(loop, -d)) contours.push(coalesceCollinear(lobe));
+  }
   return contours;
+}
+
+/** Merge adjacent collinear line segments (same direction, shared
+ * vertex) into one — geometry, perimeter and start point exact.
+ * Linear only, never wrapping last into first (see above). */
+function coalesceCollinear(segs: Seg[]): Seg[] {
+  const out: Seg[] = [];
+  for (const seg of segs) {
+    const prev = out[out.length - 1];
+    if (
+      prev?.kind === "line" && seg.kind === "line" &&
+      dist(prev.p2, seg.p1) < 1e-6 &&
+      collinearLines(prev, seg) &&
+      (prev.p2.x - prev.p1.x) * (seg.p2.x - seg.p1.x) +
+        (prev.p2.y - prev.p1.y) * (seg.p2.y - seg.p1.y) > 0
+    ) {
+      out[out.length - 1] = { kind: "line", p1: prev.p1, p2: seg.p2 };
+    } else {
+      out.push(seg);
+    }
+  }
+  return out;
 }
 
 /** Flat-raster stats for one V-carve loop (V4.16 F7) — the geometry
