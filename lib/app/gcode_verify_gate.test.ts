@@ -329,6 +329,121 @@ describe("B17 gate in cmdGcodeVerify", () => {
   }, 300_000);
 });
 
+/** A stored job whose toolpaths no longer validate (the pre-B7
+ * shape, v426stampsync): bench machined copy with clearance_z_mm
+ * recorded 0.5 mm above the current stock model, gcode entries
+ * verified=true as stored, and optionally the sim fingerprint
+ * stamped to match the invalid toolpaths (as a sim under the old
+ * rules would have stamped it). Read-only bench; copy per test,
+ * sim/ delta log excluded. */
+function storedInvalidCopy(stampFingerprint: boolean): string {
+  const dir = mkdtempSync(join(tmpdir(), "b17-stale-stamp-"));
+  cpSync(MACHINED_JOB, dir, {
+    recursive: true,
+    filter: (src) => basename(src) !== "sim" && basename(src) !== "delta.bin",
+  });
+  const job = readJob(dir);
+  const tp = job.toolpaths as Record<string, unknown>;
+  tp.clearance_z_mm = (tp.clearance_z_mm as number) + 0.5;
+  if (stampFingerprint) {
+    (job.sim as Record<string, unknown>).toolpaths_sha256 = toolpathsSha256(tp);
+  }
+  writeJob(dir, job);
+  const v = validateJobEnvelope(join(dir, "job.json"));
+  if (v.ok === true || v.error !== "toolpaths_invalid") {
+    throw new Error(`stored-invalid fixture does not fail as toolpaths_invalid: ${v.error} ${v.message}`);
+  }
+  return dir;
+}
+
+/** The stale-stamp refusal contract: named toolpaths_invalid, the
+ * error names the remedy (regenerate toolpaths), and the on-disk
+ * stamps are synced to unverified — no fingerprint, every gcode
+ * entry verified=false with the reason recorded. */
+function expectStampsSynced(dir: string, thrown: unknown): void {
+  expect(thrown).toBeInstanceOf(CamwiseError);
+  const err = thrown as CamwiseError;
+  expect(err.errorName as string).toBe("toolpaths_invalid");
+  expect(err.message).toContain("regenerate toolpaths");
+  const after = readJob(dir);
+  const sim = after.sim as Record<string, unknown> | undefined;
+  expect(sim?.toolpaths_sha256).toBeUndefined();
+  const entries = after.gcode as Record<string, unknown>[];
+  expect(entries.length).toBeGreaterThan(0);
+  for (const e of entries) {
+    expect(e.verified).toBe(false);
+    expect(e.verified_reason).toBe("toolpaths_invalid");
+  }
+  // manifest.json carries the same synced stamps (byte-identical).
+  expect(readFileSync(join(dir, "manifest.json"), "utf-8"))
+    .toBe(readFileSync(join(dir, "job.json"), "utf-8"));
+}
+
+describe("stale verified stamp on a stored invalid job (v426stampsync)", () => {
+  test("gcode --verify refuses a fingerprint-stamped invalid job and syncs the stamps", async () => {
+    if (!existsSync(join(MACHINED_JOB, "job.json"))) {
+      console.log("machined bench job not present — skipping the stale-stamp test");
+      return;
+    }
+    const dir = storedInvalidCopy(true);
+    const home = mkdtempSync(join(tmpdir(), "b17-stale-stamp-home-"));
+    try {
+      let thrown: unknown = null;
+      try {
+        await cmdGcode(ctx(home), { job_dir: dir, post: "masso-mm", verify: true });
+      } catch (e) {
+        thrown = e;
+      }
+      expectStampsSynced(dir, thrown);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(home, { recursive: true, force: true });
+    }
+  }, 300_000);
+
+  test("gcode --verify on a pre-gate invalid job (no fingerprint) syncs verified=true stamps", async () => {
+    if (!existsSync(join(MACHINED_JOB, "job.json"))) {
+      console.log("machined bench job not present — skipping the stale-stamp test");
+      return;
+    }
+    const dir = storedInvalidCopy(false);
+    const home = mkdtempSync(join(tmpdir(), "b17-stale-stamp-home-"));
+    try {
+      let thrown: unknown = null;
+      try {
+        await cmdGcode(ctx(home), { job_dir: dir, post: "masso-mm", verify: true });
+      } catch (e) {
+        thrown = e;
+      }
+      expectStampsSynced(dir, thrown);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(home, { recursive: true, force: true });
+    }
+  }, 300_000);
+
+  test("cmdSim refuses a stored invalid job and syncs the stamps", async () => {
+    if (!existsSync(join(MACHINED_JOB, "job.json"))) {
+      console.log("machined bench job not present — skipping the stale-stamp test");
+      return;
+    }
+    const dir = storedInvalidCopy(true);
+    const home = mkdtempSync(join(tmpdir(), "b17-stale-stamp-home-"));
+    try {
+      let thrown: unknown = null;
+      try {
+        await cmdSim(ctx(home), { job_dir: dir, verify: true });
+      } catch (e) {
+        thrown = e;
+      }
+      expectStampsSynced(dir, thrown);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(home, { recursive: true, force: true });
+    }
+  }, 300_000);
+});
+
 describe("identity bytes agree across layers", () => {
   test("execution helper == app helper on the same section (one fingerprint, two spellings)", () => {
     const tp = {
