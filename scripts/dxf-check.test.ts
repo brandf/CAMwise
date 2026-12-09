@@ -178,3 +178,35 @@ describe("dxfSignature — LWPOLYLINE bulges (v426sigbulge)", () => {
     );
   });
 });
+
+describe("dxfSignature — implicit layers (v426implicitlayer)", () => {
+  // Signature version 3 canonical layer rule: table names as a
+  // set, union {"0", "Defpoints"} (ezdxf adds the pair on load).
+  // The checker already implemented this; these literals are
+  // pinned identically in lib/geometry/dxf.test.ts so the two
+  // implementations agree by shared literal, no shared code.
+  const LINE_CUT =
+    "  0\nLINE\n  8\nCUT\n 10\n0.0\n 20\n0.0\n 11\n1.0\n 21\n1.0\n";
+  const withTable = (layers: string[]): string =>
+    "  0\nSECTION\n  2\nTABLES\n  0\nTABLE\n  2\nLAYER\n" +
+    layers.map((l) => `  0\nLAYER\n  2\n${l}\n 70\n0\n 62\n7\n  6\nContinuous\n`).join("") +
+    `  0\nENDTAB\n  0\nENDSEC\n  0\nSECTION\n  2\nENTITIES\n${LINE_CUT}  0\nENDSEC\n  0\nEOF\n`;
+  const IMPLICIT_SIG =
+    "679e3c1801ca9697a6922222675c7fa75074cb205afa5ea7b36233016ef94767";
+  const NO_TABLE_SIG =
+    "1a416e6362a08c6626c113cabd6325692e4cf0a99e9e27b9145b4086ecf7636e";
+
+  test("every table variant signs with the implicit pair present", () => {
+    expect(dxfSignatureText(withTable(["0", "Defpoints", "CUT"]))).toBe(IMPLICIT_SIG);
+    expect(dxfSignatureText(withTable(["0", "CUT"]))).toBe(IMPLICIT_SIG);
+    expect(dxfSignatureText(withTable(["Defpoints", "CUT"]))).toBe(IMPLICIT_SIG);
+    expect(dxfSignatureText(withTable(["CUT"]))).toBe(IMPLICIT_SIG);
+    expect(dxfSignatureText(withTable(["0", "0", "Defpoints", "CUT", "CUT"]))).toBe(IMPLICIT_SIG);
+  });
+
+  test("no layer table still signs with the implicit pair", () => {
+    expect(
+      dxfSignatureText(`  0\nSECTION\n  2\nENTITIES\n${LINE_CUT}  0\nENDSEC\n  0\nEOF\n`),
+    ).toBe(NO_TABLE_SIG);
+  });
+});

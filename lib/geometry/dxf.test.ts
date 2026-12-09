@@ -517,3 +517,62 @@ describe("DXF signature — LWPOLYLINE bulges (v426sigbulge)", () => {
     ).toContain("(1e+308, 0.0, 0.0, 0.0))");
   });
 });
+
+// ---- v426implicitlayer: implicit layers in the signature ----
+// The checker (scripts/dxf-check.ts) and the ezdxf oracle add
+// the implicit "0"/"Defpoints" layers on load; the lib signer
+// hashed the LAYER table as written, so a foreign DXF missing
+// the records had two canonical signatures (corpus census:
+// 1/152, test/dxf-check-synthetic.dxf). Signature version 3:
+// the canonical layer list is the table names as a set, union
+// {"0", "Defpoints"}. The literals below are pinned identically
+// in scripts/dxf-check.test.ts — lib/checker agreement by
+// shared literal (the checker imports no lib code).
+describe("DXF signature — implicit layers (v426implicitlayer)", () => {
+  const LINE_CUT =
+    "  0\nLINE\n  8\nCUT\n 10\n0.0\n 20\n0.0\n 11\n1.0\n 21\n1.0\n";
+  const withTable = (layers: string[]): string =>
+    "  0\nSECTION\n  2\nTABLES\n  0\nTABLE\n  2\nLAYER\n" +
+    layers.map((l) => `  0\nLAYER\n  2\n${l}\n 70\n0\n 62\n7\n  6\nContinuous\n`).join("") +
+    `  0\nENDTAB\n  0\nENDSEC\n  0\nSECTION\n  2\nENTITIES\n${LINE_CUT}  0\nENDSEC\n  0\nEOF\n`;
+  const NO_TABLE =
+    `  0\nSECTION\n  2\nENTITIES\n${LINE_CUT}  0\nENDSEC\n  0\nEOF\n`;
+  // LINE on CUT, canonical layers {0, CUT, Defpoints}.
+  const IMPLICIT_SIG =
+    "679e3c1801ca9697a6922222675c7fa75074cb205afa5ea7b36233016ef94767";
+  // No table: canonical layers {0, Defpoints} (ezdxf adds the
+  // pair, not the entity's CUT).
+  const NO_TABLE_SIG =
+    "1a416e6362a08c6626c113cabd6325692e4cf0a99e9e27b9145b4086ecf7636e";
+
+  test("every table variant signs with the implicit pair present", () => {
+    expect(dxfSignature(withTable(["0", "Defpoints", "CUT"]))).toBe(IMPLICIT_SIG);
+    expect(dxfSignature(withTable(["0", "CUT"]))).toBe(IMPLICIT_SIG);
+    expect(dxfSignature(withTable(["Defpoints", "CUT"]))).toBe(IMPLICIT_SIG);
+    expect(dxfSignature(withTable(["CUT"]))).toBe(IMPLICIT_SIG);
+    // Duplicate records: the canonical list is a set.
+    expect(dxfSignature(withTable(["0", "0", "Defpoints", "CUT", "CUT"]))).toBe(IMPLICIT_SIG);
+    expect(dxfEqual(withTable(["CUT"]), withTable(["0", "Defpoints", "CUT"]))).toBe(true);
+  });
+
+  test("no layer table still signs with the implicit pair", () => {
+    expect(dxfSignature(NO_TABLE)).toBe(NO_TABLE_SIG);
+  });
+
+  test("the corpus synthetic signs as the checker golden", () => {
+    const text = readFileSync(
+      new URL("../../test/dxf-check-synthetic.dxf", import.meta.url).pathname,
+      "utf-8",
+    );
+    expect([...dxfLayers(text)].sort()).toEqual(["0", "CUT"]);
+    expect(dxfSignature(text)).toBe(
+      "61df335cb0b5bede19c27857cda3bba4a84364e791ffa1fba1442f55c23cf626",
+    );
+  });
+
+  test("typed entry point adds the implicit pair too", () => {
+    const ents = extractEntities(withTable(["CUT"]));
+    expect(dxfSignatureOfEntities(ents, ["CUT"])).toBe(IMPLICIT_SIG);
+    expect(dxfSignatureOfEntities(ents, ["0", "Defpoints", "CUT"])).toBe(IMPLICIT_SIG);
+  });
+});
