@@ -52,7 +52,7 @@ describe("ring-cap (V4.24 slice 5)", () => {
   // slot, area 33.483, perim 23.2, shrink 8, depth 33 in 42
   // passes, EM1.59 (feed 8, plunge 2.67, stepdown 0.794,
   // stepover 0.635), loop_count 1. Else branch (slot_r
-  // 0.515): cut min(273.94, 193.83) = 193.83 + feed 14.14 +
+  // 0.515): cut min(276.83, 193.93) = 193.93 + feed 14.14 +
   // plunges/rapids/tail. Base (MRR cut) was 631.7 s; the
   // motion cut is 210.13 s and the motion total 569.62 s.
   function d33Layer(): PlanInputLayer {

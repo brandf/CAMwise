@@ -511,8 +511,9 @@ describe("B24 cost-aware tool selection", () => {
     // profile 25.9 = 120.4. V4.24 D33.00 moved D1.50 25.8 ->
     // 25.9: the bottom-traversal tail is now overcut-aware
     // (the step pocket overcuts 0.66 mm/side, so its ring 0
-    // sits further out and is longer by shrink x 0.66). The
-    // tool set is unchanged.
+    // sits further out and is longer by shrink x 0.67 (the
+    // 0.66 overcut + 0.01 centreline nudge)). The tool set
+    // is unchanged.
     expect(plan.cutting_seconds).toBe(120.4);
     expect(planTotalSeconds(plan)).toBe(720.4);
     expect(plan.tools.map((t) => t.id)).toEqual(["EM6.35", "D2.25"]);
