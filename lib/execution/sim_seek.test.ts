@@ -18,7 +18,7 @@ import {
   prepareSim, simulateRangeIntervals, prepareSimGrid,
   type PreparedSim,
 } from "./sim.ts";
-import { createSimGrid, gridHeightAt, allocateChunk, allocatedChunkCount, CHUNK_COLUMNS } from "./sim_grid.ts";
+import { createSimGrid, gridHeightAt, allocateChunk, allocatedChunkCount, allocatedPlanesBytes, isSolidChunk, cloneSimGrid, cloneSimGridForSnapshot, CHUNK_COLUMNS } from "./sim_grid.ts";
 import type { SimGrid } from "./sim_grid.ts";
 import { SLICE_CUT_SECONDS, runPrepass } from "./sim_prepass.ts";
 import { createSliceManager, createCpuSliceEngine } from "./sim_slices.ts";
@@ -1905,4 +1905,155 @@ describe("old snapshot files on load (v426snapoldload)", () => {
     }
     expect(gridsEqual(parsed.grid, reference)).toBe(true);
   });
+});
+
+// v426matgridprune M1 (measurement pins): materializeGrid's
+// checkpoint-cache clones (cloneSimGrid) are NOT pruned of
+// solid-stock chunks (snapprune §4 residual 3) — and §0 measured
+// there is nothing to prune: a materialised grid is built sparse
+// (restoreSnapshotGrid from a pruned snapshot, then
+// applySliceForward allocates only entry-touched chunks; the
+// prepass seeding that filled captured snapshots with solid
+// chunks never touches this path), so cached grids hold ZERO
+// solid chunks at every container slice boundary, snapshots kept
+// or stripped. SeekCache also has no production caller (tests
+// only; the view/playback seek their own grid via seekTo). The
+// one entry path for a solid chunk into the cache is a legacy
+// (pre-snapprune) snapshot grid that still carries solid chunks —
+// pinned below so a future prune decision re-measures against it
+// instead of assuming. Pruning the cache clones today would add
+// an O(allocated-planes) isSolidChunk scan to every store and
+// hit (container final grid: clone min 7.6 ms vs pruned-clone
+// min 86.2 ms, min-of-7) for exactly 0 B saved.
+describe("materializeGrid cache solid census (v426matgridprune)", () => {
+  function solidCensus(grid: SimGrid): { solid: number; solidBytes: number } {
+    let solid = 0;
+    let solidBytes = 0;
+    for (const c of grid.chunks) {
+      if (c && isSolidChunk(c, grid.topMm)) {
+        solid++;
+        solidBytes += c.planes.length * CHUNK_COLUMNS * 4;
+      }
+    }
+    return { solid, solidBytes };
+  }
+
+  /** Left half cut first, right half later (same shape as the
+   * snapprune two-half job): right chunks are unallocated-solid
+   * at the slice-0 checkpoint and cut afterwards. */
+  function twoHalfJob(): ReturnType<typeof fakeJob> {
+    const serp = (x0: number, x1: number) => {
+      const moves: { t: string; x: number; y: number; z: number }[] = [
+        { t: "rapid", x: x0, y: 2, z: 15 },
+        { t: "feed", x: x0, y: 2, z: 5 },
+      ];
+      let x = x0;
+      for (let y = 2; y < 18; y += 0.25) {
+        const nx = x === x0 ? x1 : x0;
+        moves.push({ t: "feed", x: nx, y, z: 5 });
+        moves.push({ t: "feed", x: nx, y: y + 0.25, z: 5 });
+        x = nx;
+      }
+      return moves;
+    };
+    return fakeJob(
+      [
+        { tool_id: "EM6.00", moves: serp(2, 8) },
+        { tool_id: "EM6.00", moves: serp(12, 18) },
+      ],
+      [{ id: "EM6.00", kind: "endmill", dia_mm: 6 }],
+    );
+  }
+
+  test("cached grids hold zero solid chunks; pruned clone saves 0 B; seek into later-cut chunks exact", () => {
+    const prep = prepareSim(twoHalfJob());
+    const total = prep.flat.moves.length;
+    const { data } = buildSeekData(prep, { snapshotSliceInterval: 1, checkpointCutSeconds: 1 });
+    expect(data.checkpoints.map((c) => c.move)).toEqual([0, 91, 183, 260]);
+    const cache = createSeekCache(4);
+    const alloc: number[] = [];
+    const bytes: number[] = [];
+    for (const cp of data.checkpoints) {
+      const returned = materializeGrid(data, prep, cache, cp.move);
+      const cached = cache.grids.get(cp.move)!;
+      // Miss-return, cached snapshot, and hit-return all carry
+      // the same sparse shape: no solid chunk anywhere, so a
+      // pruned clone is byte-identical in size to the plain one.
+      for (const g of [returned, cached, materializeGrid(data, prep, cache, cp.move)]) {
+        expect(solidCensus(g)).toEqual({ solid: 0, solidBytes: 0 });
+        expect(allocatedPlanesBytes(cloneSimGridForSnapshot(g))).toBe(allocatedPlanesBytes(g));
+        expect(gridsEqual(g, freshTo(prep, cp.move))).toBe(true);
+      }
+      alloc.push(allocatedChunkCount(cached));
+      bytes.push(allocatedPlanesBytes(cached));
+    }
+    expect(alloc).toEqual([0, 2, 3, 4]);
+    expect(bytes).toEqual([0, 524288, 786432, 1048576]);
+    // Seek from the slice-0 checkpoint (right chunks still
+    // unallocated-solid) to the end: the cut entering those
+    // chunks allocates and cuts exactly; the cached snapshot is
+    // untouched by the mutation.
+    const end = seekToFromCheckpoint(data, prep, cache, total);
+    expect(gridsEqual(end.grid, freshTo(prep, total))).toBe(true);
+    const again = materializeGrid(data, prep, cache, 91);
+    expect(gridsEqual(again, freshTo(prep, 91))).toBe(true);
+    expect(solidCensus(cache.grids.get(91)!)).toEqual({ solid: 0, solidBytes: 0 });
+  }, 60000);
+
+  test("hostile: a legacy snapshot carrying solid chunks puts them in the cache (the only entry path)", () => {
+    const prep = prepareSim(twoHalfJob());
+    const total = prep.flat.moves.length;
+    const { data } = buildSeekData(prep, { snapshotSliceInterval: 1, checkpointCutSeconds: 1 });
+    // A pre-snapprune capture shape: every chunk allocated, the
+    // two right chunks still solid at slice 0.
+    const legacyGrid = cloneSimGrid(data.snapshots[0].grid);
+    for (let idx = 0; idx < legacyGrid.chunks.length; idx++) {
+      if (!legacyGrid.chunks[idx]) {
+        allocateChunk(legacyGrid, idx % legacyGrid.chunksX, (idx / legacyGrid.chunksX) | 0, legacyGrid.tiers[idx] as never);
+      }
+    }
+    expect(solidCensus(legacyGrid)).toEqual({ solid: 2, solidBytes: 524288 });
+    const legacy: SeekData = { ...data, snapshots: [{ ...data.snapshots[0], grid: legacyGrid }] };
+    const cache = createSeekCache(4);
+    const returned = materializeGrid(legacy, prep, cache, 91);
+    // Today the solid chunks ride into the cache and the return
+    // value — value-exact either way (gridsEqual vs the pruned
+    // shape and vs a fresh sim), and seeking on into the later
+    // cut stays exact. If this pin goes RED because the cache
+    // started pruning, that change owes the re-measurement the
+    // M2 decision record names (a live caller + a legacy
+    // snapshot source), not a silent flip.
+    expect(solidCensus(cache.grids.get(91)!)).toEqual({ solid: 2, solidBytes: 524288 });
+    expect(solidCensus(returned)).toEqual({ solid: 2, solidBytes: 524288 });
+    expect(gridsEqual(returned, freshTo(prep, 91))).toBe(true);
+    const end = seekToFromCheckpoint(legacy, prep, cache, total);
+    expect(gridsEqual(end.grid, freshTo(prep, total))).toBe(true);
+  }, 60000);
+
+  test("container checkpoints cache zero solid bytes at default cadence", () => {
+    const CONTAINER_JOB = "docs-v4/bench/runs/jobs/container/job.json";
+    if (!existsSync(CONTAINER_JOB)) {
+      console.warn("skipping container cache-census test: fixture not present");
+      return;
+    }
+    const job = JSON.parse(readFileSync(CONTAINER_JOB, "utf8"));
+    const prep = prepareSim(job);
+    const { data } = buildSeekData(prep);
+    // 243 s of cut at the 300 s checkpoint cadence: move 0 and
+    // the final move only — the cache never even fills maxGrids 4
+    // on this job.
+    expect(data.checkpoints.map((c) => c.move)).toEqual([0, 293]);
+    const cache = createSeekCache(4);
+    const alloc: number[] = [];
+    const bytes: number[] = [];
+    for (const cp of data.checkpoints) {
+      materializeGrid(data, prep, cache, cp.move);
+      const cached = cache.grids.get(cp.move)!;
+      expect(solidCensus(cached)).toEqual({ solid: 0, solidBytes: 0 });
+      alloc.push(allocatedChunkCount(cached));
+      bytes.push(allocatedPlanesBytes(cached));
+    }
+    expect(alloc).toEqual([0, 181]);
+    expect(bytes).toEqual([0, 47448064]);
+  }, 240000);
 });
