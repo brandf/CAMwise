@@ -1495,3 +1495,57 @@ describe("lying header (v424seekhdr)", () => {
     expect(gridsEqual(grid, freshTo(prep, frontier))).toBe(true);
   }, 120000);
 });
+
+describe("moveAtTime lying header (v424moveattime)", () => {
+  // Same container job and lying-view construction as the
+  // v424seekhdr describe above: 293 moves claimed, slices cover
+  // only [0, 107).
+  const CONTAINER_JOB = "docs-v4/bench/runs/jobs/container/job.json";
+
+  function lyingView(): { prep: PreparedSim; data: SeekData; frontier: number } {
+    const job = JSON.parse(readFileSync(CONTAINER_JOB, "utf8"));
+    const prep = prepareSim(job);
+    const b = createSeekBuilder(prep);
+    expect(stepSeekBuilder(b)).toBe(false);
+    const { data } = finishSeekBuilder(b);
+    return { prep, data, frontier: b.move };
+  }
+
+  test("moveAtTime past the computed prefix returns the frontier, not the header's claim", () => {
+    const { prep, data, frontier } = lyingView();
+    expect(data.moves).toBe(293);
+    expect(frontier).toBe(107);
+    expect(data.slices[data.slices.length - 1]!.endMove).toBe(frontier);
+    const times = prep.flat.timeAtMoveStart;
+    // Within the computed prefix the mapping is exact, as on an
+    // honest view.
+    expect(moveAtTime(data, prep, times[50]!)).toBe(50);
+    expect(moveAtTime(data, prep, times[frontier]!)).toBe(frontier);
+    // Past the prefix — an intermediate time, the total, and
+    // beyond it — the answer is the frontier the slices tile to,
+    // never the header's 293 (the same honest-frontier rule
+    // seekTo's report follows, v424seekhdr).
+    expect(moveAtTime(data, prep, times[200]!)).toBe(frontier);
+    expect(moveAtTime(data, prep, prep.flat.totalSeconds)).toBe(frontier);
+    expect(moveAtTime(data, prep, prep.flat.totalSeconds + 100)).toBe(frontier);
+  }, 120000);
+
+  test("moveAtTime clamps to the tiled frontier: a gap stops it, an under-claim caps it", () => {
+    const { prep, data, frontier } = lyingView();
+    const times = prep.flat.timeAtMoveStart;
+    // Slices that do not tile from move 0 address nothing: the
+    // frontier is 0 however large the header's claim.
+    const gapped: SeekData = {
+      ...data,
+      slices: data.slices.map((s) => ({ ...s, startMove: 50 })),
+    };
+    expect(moveAtTime(gapped, prep, prep.flat.totalSeconds + 100)).toBe(0);
+    expect(moveAtTime(gapped, prep, times[50]!)).toBe(0);
+    // A header claiming FEWER moves than the slices tile caps the
+    // answer at the claim, as before (clamped to [0, moves]).
+    const under: SeekData = { ...data, moves: 50 };
+    expect(frontier).toBeGreaterThan(50);
+    expect(moveAtTime(under, prep, prep.flat.totalSeconds + 100)).toBe(50);
+    expect(moveAtTime(under, prep, times[80]!)).toBe(50);
+  }, 120000);
+});
