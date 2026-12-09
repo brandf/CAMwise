@@ -34,6 +34,7 @@ import {
   contactsForClamp,
   guidesReportSection,
   momentBalance,
+  readCutGeometry,
   type CutSample,
 } from "./guides.ts";
 import { guides, type StageContext } from "./stages.ts";
@@ -475,5 +476,106 @@ describe("momentBalance: verdicts on the degenerate inputs", () => {
     expect(b.requiredHoldDownMaxN).toBeNull();
     expect(b.perClamp["0"]!.required_hold_down_n).toBeNull();
     expect(b.perClamp["0"]!.required_lateral_n).toBeNull();
+  });
+});
+
+// ---- v426guidesbulge: readCutGeometry honours bulges ----
+// dxfbulge honours code-42 bulges in loop assembly (arc Segs),
+// but readCutGeometry chorded them: a bulged outline entered
+// the keep-out / ranking / moment-sample chord list as straight
+// chords while the generator cuts the arc (sagitta |b|*L/2 —
+// 5 mm at b=0.5, L=20; 10 mm semicircle). Bulge arcs sample on
+// the ARC/CIRCLE discipline (ARC_SEGMENTS_PER_CIRCLE=32:
+// n = max(2, ceil(32*sweep/360deg)) chords per segment).
+describe("readCutGeometry: LWPOLYLINE bulges sampled (v426guidesbulge)", () => {
+  const lwpl = (layer: string, pts: [number, number][], closed = 1, bulges: (number | null)[] = []) =>
+    `  0\nLWPOLYLINE\n  8\n${layer}\n 90\n${pts.length}\n 70\n${closed}\n` +
+    pts.map(([x, y], i) => ` 10\n${x}\n 20\n${y}\n` + (bulges[i] != null ? ` 42\n${bulges[i]}\n` : "")).join("");
+  const dxfOf = (...e: string[]) => `  0\nSECTION\n  2\nENTITIES\n${e.join("")}  0\nENDSEC\n  0\nEOF\n`;
+  const SQ: [number, number][] = [[0, 0], [20, 0], [20, 20], [0, 20]];
+  const chords = (text: string, op: "profile" | "pocket" | "drill" = "profile") => {
+    const cut = readCutGeometry(text, new Map([["P", op]]));
+    return (op === "profile" ? cut.profile : cut.pocket).get("P")!;
+  };
+
+  test("bulge 0.5: arc sampled, points on the assembly circle, sagitta honoured", () => {
+    const cs = chords(dxfOf(lwpl("P", SQ, 1, [0.5])));
+    // sweep 4*atan(0.5)=106.26deg -> ceil(32*106.26/360)=10 chords + 3 straight.
+    expect(cs).toHaveLength(13);
+    expect(cs[0]![0]).toEqual({ x: 0, y: 0 });
+    expect(cs[9]![1]).toEqual({ x: 20, y: 0 });
+    for (let i = 0; i < 10; i++) {
+      for (const p of cs[i]!) {
+        expect(Math.abs(Math.hypot(p.x - 10, p.y - 7.5) - 12.5)).toBeLessThan(1e-9);
+      }
+      if (i > 0) expect(cs[i]![0]).toEqual(cs[i - 1]![1]);
+    }
+    const minY = Math.min(...cs.slice(0, 10).flatMap((c) => [c[0].y, c[1].y]));
+    expect(minY).toBeLessThan(-4.9); // true sagitta point y=-5
+    expect(minY).toBeGreaterThanOrEqual(-5 - 1e-9);
+    // Straight segments after the arc are the exact square edges.
+    expect(cs.slice(10)).toEqual([
+      [{ x: 20, y: 0 }, { x: 20, y: 20 }],
+      [{ x: 20, y: 20 }, { x: 0, y: 20 }],
+      [{ x: 0, y: 20 }, { x: 0, y: 0 }],
+    ]);
+  });
+
+  test("semicircle bulge=1 below chord, bulge=-1 above (16 chords each)", () => {
+    const below = chords(dxfOf(lwpl("P", SQ, 1, [1])));
+    expect(below).toHaveLength(19);
+    const midB = below[8]![0];
+    expect(midB.x).toBeCloseTo(10, 9);
+    expect(midB.y).toBeCloseTo(-10, 9);
+    const above = chords(dxfOf(lwpl("P", SQ, 1, [-1])));
+    expect(above).toHaveLength(19);
+    const midA = above[8]![0];
+    expect(midA.x).toBeCloseTo(10, 9);
+    expect(midA.y).toBeCloseTo(10, 9);
+  });
+
+  test("closing-segment bulge: last vertex arcs back to first", () => {
+    const cs = chords(dxfOf(lwpl("P", SQ, 1, [null, null, null, 0.5])));
+    expect(cs).toHaveLength(13);
+    expect(cs[3]![0]).toEqual({ x: 0, y: 20 });
+    expect(cs[12]![1]).toEqual({ x: 0, y: 0 });
+    for (let i = 3; i < 13; i++) {
+      for (const p of cs[i]!) {
+        expect(Math.abs(Math.hypot(p.x - 7.5, p.y - 10) - 12.5)).toBeLessThan(1e-9);
+      }
+    }
+    const minX = Math.min(...cs.slice(3).flatMap((c) => [c[0].x, c[1].x]));
+    expect(minX).toBeLessThan(-4.9);
+    expect(minX).toBeGreaterThanOrEqual(-5 - 1e-9);
+  });
+
+  test("zero-bulge point list byte-identical (closed append + open chain)", () => {
+    expect(chords(dxfOf(lwpl("P", SQ, 1, [0, 0, 0, 0])))).toEqual([
+      [{ x: 0, y: 0 }, { x: 20, y: 0 }],
+      [{ x: 20, y: 0 }, { x: 20, y: 20 }],
+      [{ x: 20, y: 20 }, { x: 0, y: 20 }],
+      [{ x: 0, y: 20 }, { x: 0, y: 0 }],
+    ]);
+    // Open chain: dangling last-vertex bulge has no segment.
+    expect(chords(dxfOf(lwpl("P", [[0, 0], [20, 0], [20, 20]], 0, [null, null, 0.5])))).toEqual([
+      [{ x: 0, y: 0 }, { x: 20, y: 0 }],
+      [{ x: 20, y: 0 }, { x: 20, y: 20 }],
+    ]);
+  });
+
+  test("hostile bulges chord exactly as assembly (NaN/Inf/overflow/zero chord)", () => {
+    const twin = chords(dxfOf(lwpl("P", SQ, 1, [])));
+    for (const b of [NaN, 1e999, -1e999, 1e308, -1e308]) {
+      expect(chords(dxfOf(lwpl("P", SQ, 1, [b])))).toEqual(twin);
+    }
+    expect(chords(dxfOf(lwpl("P", [[0, 0], [0, 0], [20, 20]], 0, [0.5])))).toEqual([
+      [{ x: 0, y: 0 }, { x: 0, y: 0 }],
+      [{ x: 0, y: 0 }, { x: 20, y: 20 }],
+    ]);
+  });
+
+  test("bulged outline on pocket and drill layers lands sampled in pocket", () => {
+    expect(chords(dxfOf(lwpl("P", SQ, 1, [1])), "pocket")).toHaveLength(19);
+    expect(chords(dxfOf(lwpl("P", SQ, 1, [1])), "drill")).toHaveLength(19);
   });
 });
