@@ -33,7 +33,10 @@ export type DxfEntity =
   | { layer: string; type: "LINE"; x1: number; y1: number; x2: number; y2: number }
   | { layer: string; type: "CIRCLE"; cx: number; cy: number; r: number }
   | { layer: string; type: "ARC"; cx: number; cy: number; r: number; a0: number; a1: number }
-  | { layer: string; type: "LWPOLYLINE"; pts: Pt[]; closed: boolean };
+  // bulges: per-vertex code-42 values (bulge of the segment
+  // leaving that vertex), present only when some bulge is
+  // nonzero; absent/short reads as zeros.
+  | { layer: string; type: "LWPOLYLINE"; pts: Pt[]; closed: boolean; bulges?: number[] };
 
 const fmt = (n: number) => {
   if (Object.is(n, -0)) n = 0;
@@ -315,10 +318,12 @@ export function writeDxf(ents: DxfEntity[], layers: string[]): string {
       w.g(90, e.pts.length);
       w.g(70, e.closed ? 1 : 0);
       w.g(43, 0);
-      for (const p of e.pts) {
+      e.pts.forEach((p, i) => {
         w.g(10, fmt(p.x));
         w.g(20, fmt(p.y));
-      }
+        const b = e.bulges?.[i];
+        if (b && Number.isFinite(b)) w.g(42, fmt(b));
+      });
     }
   }
   w.endsec();

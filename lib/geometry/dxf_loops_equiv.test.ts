@@ -17,11 +17,12 @@
 // dxfEntitiesToLoops(extractEntities(text)), and the manual
 // entitiesToSegs+appendLwplSegs+assemble assembly; every
 // hostile synthetic below matches exactly too. The only
-// differences are input-domain, pinned at the bottom: the
+// difference is input-domain, pinned at the bottom: the
 // text parser trims layer names (typed entities are taken
-// verbatim) and LWPOLYLINE bulges (code 42) are parsed but
-// honoured by NEITHER path — both chord the vertex, and the
-// typed entity form cannot even express a bulge.
+// verbatim). LWPOLYLINE bulges (code 42) were chorded by
+// both paths at dedup time; v426dxfbulge honours them in
+// the shared appendLwplSegs (pins at the bottom), corpus
+// carrying zero code-42 values so no corpus geometry moved.
 //
 // These are green pins: they lock the equivalence the M2
 // dedup must preserve, so the shared-helper refactor cannot
@@ -104,9 +105,9 @@ const HOSTILES: [string, string, DxfEntity[], string][] = [
     [{ layer: "L", type: "LWPOLYLINE", pts: P([[0, 0], [20, 0], [20, 20], [0, 20]]), closed: true },
      { layer: "L", type: "LINE", x1: 0, y1: 0, x2: -10, y2: -10 }],
     "L=[O1,C4]"],
-  ["bulged LWPOLYLINE vertex (42=1) chords on both paths",
+  ["bulged LWPOLYLINE vertex (42=1) arcs on both paths",
     dxfOf(lwpl("L", [[0, 0], [20, 0], [20, 20], [0, 20]], 1, [1, null, null, null])),
-    [{ layer: "L", type: "LWPOLYLINE", pts: P([[0, 0], [20, 0], [20, 20], [0, 20]]), closed: true }],
+    [{ layer: "L", type: "LWPOLYLINE", pts: P([[0, 0], [20, 0], [20, 20], [0, 20]]), closed: true, bulges: [1, 0, 0, 0] }],
     "L=[C4]"],
   ["ARC/CIRCLE/LINE mix interleaved with LWPL, two layers",
     dxfOf(circle("A", 50, 50, 10), lwpl("B", [[0, 0], [10, 0], [10, 10]]),
@@ -205,21 +206,22 @@ describe("input-domain differences (pinned, intentional)", () => {
     expect([...dxfEntitiesToLoops(typed).keys()]).toEqual([" L "]);
   });
 
-  test("bulges are parsed but honoured by neither path (chorded)", () => {
+  test("bulges are parsed per-vertex and honoured by both paths", () => {
+    // v426dxfbulge deliberately replaces the dxfloopdedup
+    // bulge-chord pin: corpus carries zero code-42 values, so
+    // honouring moves no corpus geometry (battery log §0).
     const text = dxfOf(lwpl("L", [[0, 0], [20, 0], [20, 20]], 1, [0.5, -2, null]));
-    expect(parseLwpl(text)[0]!.bulges).toEqual([0.5, -2]);
-    // extractEntities drops bulges: the typed form cannot carry them.
+    expect(parseLwpl(text)[0]!.bulges).toEqual([0.5, -2, 0]);
     expect(extractEntities(text)).toEqual([
-      { layer: "L", type: "LWPOLYLINE", pts: P([[0, 0], [20, 0], [20, 20]]), closed: true },
+      { layer: "L", type: "LWPOLYLINE", pts: P([[0, 0], [20, 0], [20, 20]]), closed: true, bulges: [0.5, -2, 0] },
     ]);
-    // Both paths emit the straight chord for the bulged vertex.
     const segs = readDxfLoops(text).get("L")![0]!.segs;
-    expect(segs).toContainEqual({ kind: "line", p1: { x: 0, y: 0 }, p2: { x: 20, y: 0 } });
-    expect(segs.every((s) => s.kind === "line")).toBe(true);
+    expect(segs.filter((s) => s.kind === "arc")).toHaveLength(2);
+    expect(canon(dxfEntitiesToLoops(extractEntities(text)))).toBe(canon(readDxfLoops(text)));
   });
 });
 
-// ---- v426dxfbulge M1 RED: bulge (code 42) honouring pins ----
+// ---- v426dxfbulge: bulge (code 42) honouring pins ----
 // bulge = tan(theta/4), theta the signed included angle: positive
 // bulge arcs CCW from vertex to next vertex (sagitta bulges right
 // of travel), negative CW. Centre = chord midpoint + left normal
@@ -227,7 +229,8 @@ describe("input-domain differences (pinned, intentional)", () => {
 // zero code-42 values (152 DXFs, 867 LWPOLYLINE), so honouring
 // changes no corpus geometry; parseLwpl currently loses which
 // vertex a sparse bulge belongs to (bulges=[0.5] for vertex 0 or
-// vertex 2 alike) — the aligned per-vertex form is pinned here.
+// vertex 2 alike) — the aligned per-vertex form is pinned here
+// and implemented in M2 (parseLwpl aligns, appendLwplSegs arcs).
 describe("LWPOLYLINE bulge honouring (v426dxfbulge)", () => {
   const segsOf = (text: string) => {
     const viaText = readDxfLoops(text);
@@ -291,8 +294,7 @@ describe("LWPOLYLINE bulge honouring (v426dxfbulge)", () => {
   });
 
   test("hand-built typed bulges honoured identically", () => {
-    // Cast until M2 adds the typed field.
-    const typed = [{ layer: "L", type: "LWPOLYLINE", pts: P(SQ), closed: true, bulges: [1] }] as unknown as DxfEntity[];
+    const typed: DxfEntity[] = [{ layer: "L", type: "LWPOLYLINE", pts: P(SQ), closed: true, bulges: [1] }];
     const text = dxfOf(lwpl("L", SQ, 1, [1]));
     expect(canon(dxfEntitiesToLoops(typed))).toBe(canon(readDxfLoops(text)));
   });

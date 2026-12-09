@@ -27,7 +27,9 @@ export interface RawDxfEntity {
 }
 
 /** One LWPOLYLINE as parsed: its points in order, its closed
- * flag, and any bulge values (code 42) in vertex order. */
+ * flag, and per-vertex bulge values (code 42, aligned to pts,
+ * 0 where absent — bulges[i] arcs the segment leaving
+ * pts[i]). */
 export interface RawLwPolyline {
   layer: string;
   pts: Pt[];
@@ -100,6 +102,7 @@ export function parseLwpl(text: string): RawLwPolyline[] {
   let inEntities = false;
   let cur: RawLwPolyline | null = null;
   let px: number | null = null;
+  let pendingBulge: number | null = null;
   for (const [code, val] of pairs(text)) {
     if (code === 2 && val === "ENTITIES") {
       inEntities = true;
@@ -120,6 +123,7 @@ export function parseLwpl(text: string): RawLwPolyline[] {
         if (cur) out.push(cur);
         cur = val === "LWPOLYLINE" ? { layer: "", pts: [], closed: false, bulges: [] } : null;
         px = null;
+        pendingBulge = null;
         continue;
       }
     }
@@ -129,8 +133,16 @@ export function parseLwpl(text: string): RawLwPolyline[] {
     else if (code === 10) px = parseFloat(val);
     else if (code === 20 && px !== null) {
       cur.pts.push({ x: px, y: parseFloat(val) });
+      cur.bulges.push(pendingBulge ?? 0);
       px = null;
-    } else if (code === 42) cur.bulges.push(parseFloat(val));
+      pendingBulge = null;
+    } else if (code === 42) {
+      // A vertex's bulge follows its 10/20 (or sits between
+      // them in hostile files); before any vertex it has no
+      // segment and is dropped. Duplicate 42: last wins.
+      if (px !== null) pendingBulge = parseFloat(val);
+      else if (cur.pts.length > 0) cur.bulges[cur.pts.length - 1] = parseFloat(val);
+    }
   }
   if (cur) out.push(cur);
   return out;
@@ -222,7 +234,7 @@ function rawSegEntity(
  * dxfEntitiesToLoops on typed ones): CIRCLEs become full
  * arcs; ARC angles are degrees in the entity, radians in
  * the segment, CCW from a0 to a1. LWPOLYLINEs return null —
- * they enter as line chains through appendLwplSegs. */
+ * they enter as chains through appendLwplSegs. */
 function segOfEntity(e: DxfEntity): Seg | null {
   if (e.type === "LINE") {
     return { kind: "line", p1: { x: e.x1, y: e.y1 }, p2: { x: e.x2, y: e.y2 } };
@@ -254,7 +266,12 @@ export function extractEntities(text: string): DxfEntity[] {
     if (e.ent === "LWPOLYLINE") {
       const p = pls[pi++];
       if (!p) throw new Error(`LWPOLYLINE without parseLwpl entry on layer ${e.layer}`);
-      out.push({ layer: e.layer, type: "LWPOLYLINE", pts: p.pts, closed: p.closed });
+      out.push({
+        layer: e.layer, type: "LWPOLYLINE", pts: p.pts, closed: p.closed,
+        // Bulges ride along only when some vertex arcs, so a
+        // zero-bulge entity keeps its exact pre-bulge shape.
+        ...(p.bulges.some((b) => b !== 0) ? { bulges: p.bulges } : {}),
+      });
       continue;
     }
     const typed = rawSegEntity(e);
@@ -297,7 +314,40 @@ export function entitiesToSegs(ents: RawDxfEntity[]): Map<string, Seg[]> {
   return byLayer;
 }
 
-/** Append LWPOLYLINEs to a per-layer segment map as line chains.
+/** One LWPOLYLINE segment: a line, or the arc a vertex bulge
+ * (code 42) describes — bulge = tan(theta/4) for the signed
+ * included angle theta, positive arcing CCW from p1 to p2
+ * (sagitta right of travel), negative CW. Centre sits at the
+ * chord midpoint plus left-normal*(L/4)(1/b - b); radius
+ * (L/4)(|b| + 1/|b|) — the overflow-stable forms of
+ * (L/2)(1-b^2)/(2b) and L(1+b^2)/(4|b|). A bulge that cannot
+ * describe a finite arc (zero, NaN/Inf, zero-length or
+ * non-finite chord, centre/radius overflow) chords, exactly
+ * as every bulge did before honouring. */
+function lwplSeg(p1: Pt, p2: Pt, bulge: number): Seg {
+  const line: Seg = { kind: "line", p1, p2 };
+  if (!bulge || !Number.isFinite(bulge)) return line;
+  const dx = p2.x - p1.x;
+  const dy = p2.y - p1.y;
+  const L = Math.hypot(dx, dy);
+  if (!Number.isFinite(L) || L === 0) return line;
+  const offset = (L / 4) * (1 / bulge - bulge);
+  const r = (L / 4) * (Math.abs(bulge) + 1 / Math.abs(bulge));
+  const c = {
+    x: (p1.x + p2.x) / 2 + (-dy / L) * offset,
+    y: (p1.y + p2.y) / 2 + (dx / L) * offset,
+  };
+  if (!Number.isFinite(r) || !Number.isFinite(c.x) || !Number.isFinite(c.y)) return line;
+  return {
+    kind: "arc", c, r,
+    a0: Math.atan2(p1.y - c.y, p1.x - c.x),
+    a1: Math.atan2(p2.y - c.y, p2.x - c.x),
+    ccw: bulge > 0,
+  };
+}
+
+/** Append LWPOLYLINEs to a per-layer segment map as chains
+ * (line segments, arcs where a vertex carries a bulge).
  * A closed polyline's closing segment is added ONLY when one of
  * its endpoints is dangling — fewer than two incident segment
  * endpoints (within assemble's 0.01 mm tolerance) in the layer's
@@ -314,7 +364,7 @@ export function entitiesToSegs(ents: RawDxfEntity[]): Map<string, Seg[]> {
  * chain repeating its first point needs no chord. */
 export function appendLwplSegs(
   byLayer: Map<string, Seg[]>,
-  pls: { layer: string; pts: Pt[]; closed: boolean }[],
+  pls: { layer: string; pts: Pt[]; closed: boolean; bulges?: number[] }[],
 ): void {
   // Incident-endpoint census per layer, chords excluded.
   const ends = new Map<string, Pt[]>();
@@ -332,12 +382,15 @@ export function appendLwplSegs(
     (ends.get(layer) ?? []).filter((q) => Math.hypot(q.x - p.x, q.y - p.y) < 0.01).length;
   for (const l of pls) {
     const segs: Seg[] = [];
-    for (let i = 0; i + 1 < l.pts.length; i++) segs.push({ kind: "line", p1: l.pts[i]!, p2: l.pts[i + 1]! });
+    for (let i = 0; i + 1 < l.pts.length; i++) {
+      segs.push(lwplSeg(l.pts[i]!, l.pts[i + 1]!, l.bulges?.[i] ?? 0));
+    }
     if (l.closed && l.pts.length > 2) {
       const first = l.pts[0]!;
       const last = l.pts[l.pts.length - 1]!;
       if (incident(l.layer, first) < 2 || incident(l.layer, last) < 2) {
-        segs.push({ kind: "line", p1: last, p2: first });
+        // The closing segment carries the last vertex's bulge.
+        segs.push(lwplSeg(last, first, l.bulges?.[l.pts.length - 1] ?? 0));
       }
     }
     if (!byLayer.has(l.layer)) byLayer.set(l.layer, []);
@@ -355,7 +408,7 @@ export function appendLwplSegs(
  * pinned in dxf_loops_equiv.test.ts. */
 function finishLoops(
   byLayer: Map<string, Seg[]>,
-  pls: { layer: string; pts: Pt[]; closed: boolean }[],
+  pls: { layer: string; pts: Pt[]; closed: boolean; bulges?: number[] }[],
 ): Map<string, Loop[]> {
   appendLwplSegs(byLayer, pls);
   const out = new Map<string, Loop[]>();
@@ -366,7 +419,7 @@ function finishLoops(
 }
 
 /** A DXF file back to the loops the toolpaths were cut from:
- * per-layer segments (LWPOLYLINEs as line chains), then loop
+ * per-layer segments (LWPOLYLINE chains, bulges honoured), then loop
  * assembly — the same pipeline ts/geometry.ts runs for the 3D
  * view. The returned loops carry their layer name. */
 export function readDxfLoops(text: string): Map<string, Loop[]> {
@@ -388,6 +441,7 @@ export function dxfEntitiesToLoops(ents: DxfEntity[]): Map<string, Loop[]> {
   }
   return finishLoops(
     byLayer,
-    ents.filter((e) => e.type === "LWPOLYLINE").map((e) => ({ layer: e.layer, pts: e.pts, closed: e.closed })),
+    ents.filter((e) => e.type === "LWPOLYLINE")
+      .map((e) => ({ layer: e.layer, pts: e.pts, closed: e.closed, bulges: e.bulges })),
   );
 }
