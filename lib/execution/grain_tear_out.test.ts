@@ -135,6 +135,11 @@ describe("tear-out risk flag on high-risk exit edges (V4.21e)", () => {
     const ops = envelope(makeJob({ kind: "profile", w: 40, h: 100, grain: "x", allowance: 0.5 }));
     const rough = ops.filter((o) => o.operation === "profile" && o.pass.kind === "rough");
     expect(rough.length).toBe(10);
+    // Exact moves per op (10 rough + finish): the closed-flag-only
+    // fixture (no repeated first point) must emit identically.
+    expect(ops.map((o) => o.moves.length)).toEqual(
+      [13, 12, 12, 12, 12, 12, 12, 12, 12, 12, 19],
+    );
     const expected: TearOutRisk[] = [{
       loop: 0, direction: "climb", long_axis: "y", grain: "x",
       long_edge_angle_deg: 90, grain_angle_deg: 0, cross_angle_deg: 90,
@@ -169,6 +174,9 @@ describe("tear-out risk flag on high-risk exit edges (V4.21e)", () => {
 
   test("grain x, 40x100 through-cut: the hole flags too", () => {
     const ops = envelope(makeJob({ kind: "through", w: 40, h: 100, grain: "x" }));
+    expect(ops.map((o) => o.moves.length)).toEqual(
+      [7, 7, 7, 7, 7, 7, 7, 7, 7, 7],
+    );
     const rough0 = ops.find((o) => o.pass.kind === "rough" && o.pass.stepdown_index === 0)!;
     expect(rough0.tear_out_risks).toEqual([{
       loop: 0, direction: "climb", long_axis: "y", grain: "x",

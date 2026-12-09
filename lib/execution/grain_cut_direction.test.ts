@@ -134,6 +134,11 @@ describe("per-loop cut direction favors the critical edges (V4.21c)", () => {
     const ops = envelope(makeJob({ kind: "profile", w: 100, h: 40, grain: "x", allowance: 0.5 }));
     const rough = ops.filter((o) => o.operation === "profile" && o.pass.kind === "rough");
     expect(rough.length).toBe(10);
+    // Exact moves per op (10 rough + finish): the closed-flag-only
+    // fixture (no repeated first point) must emit identically.
+    expect(ops.map((o) => o.moves.length)).toEqual(
+      [13, 12, 12, 12, 12, 12, 12, 12, 12, 12, 19],
+    );
     const expected: CutDirRecord[] = [{ loop: 0, direction: "conventional", grain_aligned: true, long_axis: "x" }];
     for (const o of rough) expect(o.cut_directions).toEqual(expected);
     // Geometric anchor: the level-0 contour traverses CCW (was CW).
@@ -175,6 +180,9 @@ describe("per-loop cut direction favors the critical edges (V4.21c)", () => {
     const ops = envelope(makeJob({ kind: "pocket", w: 10, h: 8, grain: "x" }));
     const rough = ops.filter((o) => o.operation === "pocket" && o.pass.kind === "rough");
     expect(rough.length).toBe(10);
+    expect(ops.map((o) => o.moves.length)).toEqual(
+      [7, 7, 7, 7, 7, 7, 7, 7, 7, 11],
+    );
     const expected: CutDirRecord[] = [{ loop: 0, direction: "conventional", grain_aligned: true, long_axis: "x" }];
     for (const o of rough) expect(o.cut_directions).toEqual(expected);
     // Geometric anchor: pocket rings climb CCW, so the flip reads CW
