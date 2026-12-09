@@ -20,7 +20,7 @@
 import { describe, test, expect } from "bun:test";
 import { existsSync, readFileSync, rmSync, cpSync, writeFileSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, basename } from "node:path";
 import { cmdGcode, cmdSim } from "./commands.ts";
 import type { CmdCtx } from "./commands.ts";
 import { CamwiseError } from "../model/errors.ts";
@@ -36,11 +36,20 @@ import { toolpathsIdentityBytes as appIdentityBytes, canonicalJsonBytes } from "
 /** The r3 evidence job (SmallContainer). Read-only. */
 const R3_JOB = "/home/hatch/workspace/v310r3-home/jobs/20261127-141856-real-container/job.json";
 
-/** The r4 job whose sim fails Check B (P02 stock_extra_above,
- * extra 131.2 mm³ — the verifier's jobB). Read-only. */
-const R4_JOB = "/home/hatch/workspace/v310r4-home/jobs/20261127-221723-real-container/job.json";
-/** The r4 home (machine/tools as the verifier's CLI probe used). */
-const R4_HOME = "/home/hatch/workspace/v310r4-home";
+/** The bench job whose sim genuinely fails Check B through the real
+ * cmdSim path (machined: stock_oopsie on the stored toolpaths).
+ * Read-only; copied per test, sim/ delta log excluded.
+ *
+ * History (v426b17gate): this test used to run on the r4 evidence
+ * job (P02 stock_extra_above, extra 131.2 mm³). B7 (stock top from
+ * the tallest CUT part, never the suggestion) invalidated that
+ * job's stored toolpaths (clearance 15 vs the model's 14.5, facing
+ * z_top 10 vs 9.5), so cmdSim's publish threw toolpaths_invalid
+ * before the named Check B error; rebuilt under B7 the job's
+ * Check B passes outright — the failure was an artifact of the
+ * suggested-stock board, not a gate regression. The contract is
+ * re-pinned here on a job that validates and still fails Check B. */
+const MACHINED_JOB = "docs-v4/bench/runs/jobs/machined";
 
 /** The rebuilt fixture dir (prepared once per file run). */
 let PREPARED = "";
@@ -272,38 +281,50 @@ describe("B17 gate in cmdGcodeVerify", () => {
   }, 300_000);
 
   test("a sim that FAILS Check B leaves no gate-opening fingerprint, and gcode --verify refuses (real cmdSim path)", async () => {
-    if (!existsSync(R4_JOB)) {
-      console.log("r4 job not present — skipping the Check B regression test");
+    if (!existsSync(join(MACHINED_JOB, "job.json"))) {
+      console.log("machined bench job not present — skipping the Check B regression test");
       return;
     }
     const dir = mkdtempSync(join(tmpdir(), "b17-checkb-"));
+    const home = mkdtempSync(join(tmpdir(), "b17-checkb-home-"));
     try {
-      cpSync(join(R4_JOB, ".."), dir, { recursive: true });
+      // Exclude the sim/ delta log: cmdSim rewrites it, and the
+      // stored one is tens of MB of dead weight in a shared /tmp.
+      cpSync(MACHINED_JOB, dir, {
+        recursive: true,
+        filter: (src) => basename(src) !== "sim" && basename(src) !== "delta.bin",
+      });
       // The real `camwise sim --verify`: Check A passes, Check B
-      // fails (P02 stock_extra_above, extra 131.2 mm³).
+      // fails (stock_oopsie on the stored toolpaths — measured
+      // 2845.3 mm³ over 94519 columns, v426b17gate probe).
       let thrown: unknown = null;
       try {
-        await cmdSim(ctx(R4_HOME), { job_dir: dir, verify: true });
+        await cmdSim(ctx(home), { job_dir: dir, verify: true });
       } catch (e) {
         thrown = e;
       }
       expect(thrown).toBeInstanceOf(CamwiseError);
       const err = thrown as CamwiseError;
-      // stock_extra_above is thrown by cmdSim via a cast (it is a
+      // stock_oopsie is thrown by cmdSim via a cast (it is a
       // Check B code, not a CamwiseErrorName union member), so
       // compare as a string.
-      expect(err.errorName as string).toBe("stock_extra_above");
+      expect(err.errorName as string).toBe("stock_oopsie");
       const after = readJob(dir);
-      expect((after.validation as Record<string, unknown>).verdict).toBe("fail");
+      const validation = after.validation as Record<string, unknown>;
+      expect(validation.verdict).toBe("fail");
+      // The thrown name is the first failing part's Check B code.
+      const parts = validation.parts as Record<string, unknown>[];
+      expect(parts.find((p) => p.verdict === "fail")!.error).toBe("stock_oopsie");
       // The gate-opening fingerprint is gone: the sim section
       // keeps its diagnostics, but carries no fingerprint.
       const sim = after.sim as Record<string, unknown>;
       expect(sim.toolpaths_sha256).toBeUndefined();
       expect(sim.pitch_mm).toBeDefined();
       // And the follow-up gcode --verify refuses with the named error.
-      await expectGateRefusal(dir, R4_HOME, "sim_failed");
+      await expectGateRefusal(dir, home, "sim_failed");
     } finally {
       rmSync(dir, { recursive: true, force: true });
+      rmSync(home, { recursive: true, force: true });
     }
   }, 300_000);
 });

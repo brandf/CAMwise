@@ -90,3 +90,95 @@ describe("validateJob cut_direction (F11)", () => {
     expect(checks.filter((c) => !c.ok)).toEqual([]);
   });
 });
+
+// Facing z_bottom (v426b17gate): the generator's invariant is
+// z_bottom_mm = part top (buildFacing: facing cuts the stock down TO
+// the part top). The validator used to expect stockTop - est.depth_mm,
+// but est.depth_mm is a plan-time estimate: after the B7 stock-top
+// rule change (suggested material no longer sets the board) a pre-B7
+// job's recorded est.depth stales, and the rebuilt job then fails
+// publish in cmdSim/cmdToolpaths with an internal-error framing even
+// though the generator output is correct. The part top is the
+// invariant; on a fresh job stock - est.depth == part top, so the
+// expectation only changes for stale-est jobs.
+describe("validateJob facing z_bottom (part-top invariant)", () => {
+  function facingJob(estDepth: number): Record<string, unknown> {
+    return {
+      job_version: 3,
+      parts: [{ name: "P01", z_top: 9.5 }],
+      // Explicit 10 mm board over a 9.5 mm part: stock top 10.
+      material: { thickness: 10 },
+      layers: [
+        { layer: "P01__FACING", part: "P01", est: { depth_mm: estDepth } },
+      ],
+      cut_order: ["P01__FACING"],
+      tool_plan: {
+        chosen: "A",
+        plans: [
+          {
+            id: "A",
+            tools: [{ id: "EM6.35" }],
+            layers: [
+              { layer: "P01__FACING", operation: "facing", tool_id: "EM6.35" },
+            ],
+          },
+        ],
+      },
+      config_snapshot: {},
+      toolpaths: {
+        version: 1,
+        generator: "ts/toolpaths.ts",
+        plan: "A",
+        clearance_z_mm: 15,
+        cut_order: ["P01__FACING"],
+        z_model: "Z=0 at bottom of stock",
+        operations: [
+          {
+            layer: "P01__FACING",
+            operation: "facing",
+            tool_id: "EM6.35",
+            feed_mm_s: 10,
+            plunge_mm_s: 5,
+            spindle_rpm: 10000,
+            pass: { kind: "rough", stepdown_index: 0 },
+            z_mm: 9.5,
+            z_top_mm: 10,
+            z_bottom_mm: 9.5,
+            tabs: null,
+            moves: [
+              { t: "rapid", x: 0, y: 0, z: 15 },
+              { t: "feed", x: 10, y: 0, z: 9.5 },
+            ],
+            skipped: [],
+            notes: [],
+          },
+        ],
+        skipped: [],
+        stats: { operations: 1, moves: 2, rapid: 1, feed: 1, arc: 0 },
+      },
+    };
+  }
+
+  test("facing to the part top validates with a fresh est.depth", () => {
+    const { checks } = validateJob(facingJob(0.5));
+    expect(checks.filter((c) => !c.ok)).toEqual([]);
+  });
+
+  test("facing to the part top validates with a stale est.depth (pre-B7 job rebuilt)", () => {
+    // est.depth 1.0 was recorded when the board was planned at
+    // 10.5; the generator still faces to the part top (9.5).
+    const { checks } = validateJob(facingJob(1.0));
+    expect(checks.filter((c) => !c.ok)).toEqual([]);
+  });
+
+  test("facing below the part top still fails z_bottom", () => {
+    const job = facingJob(0.5);
+    const tp = job["toolpaths"] as Record<string, unknown>;
+    const ops = tp["operations"] as Record<string, unknown>[];
+    ops[0]!["z_bottom_mm"] = 9.0;
+    ops[0]!["z_mm"] = 9.0;
+    const { checks } = validateJob(job);
+    const failed = checks.filter((c) => !c.ok);
+    expect(failed.map((c) => c.name)).toContain("operations[0].z_bottom");
+  });
+});
