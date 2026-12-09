@@ -1390,11 +1390,21 @@ const HOME_CLAMPS = {
     // (4 pocket corners × 5 deep), P04 24.9 (1 reflex corner ×
     // 15 deep), P06 49.6 — windowweb M2 re-pin (was ~3.0, 4
     // slot-end corners × 8 deep): the hole rule counts the
-    // slot interior beyond the kerf band, 36,057 full-height
-    // columns across the 40x8 slot (raw 151.11 mm³, 49.56
-    // after the boundary excuse); the corner wedges are only
-    // ~12 mm³ of it, the rest is filed as a sim/generator
-    // triage item in the windowweb battery log §4.
+    // slot interior beyond the kerf band, 36,057 columns
+    // across the 40x8 slot (raw 151.11 mm³, 49.56 after the
+    // boundary excuse). Triaged v424p06residue (windowweb §4
+    // item 2, battery_v424p06residue_2026-12-08.log §0;
+    // minimal case in slot_corner_wedge.test.ts): sim floor
+    // == analytic disc sweep, generator loop correct — the
+    // raw 151.11 is tab floor at 1 mm (~81.5 mm³, dropped
+    // by the isTab rule) + the four corner wedges at full
+    // height (~69.7 mm³; geometric 4 × (r² − πr²/4) × 8 =
+    // 69.2), no ramp/stepdown residue. The counted 49.56 is
+    // wedge interior beyond the 2-column nearEdge excuse
+    // (the pre-windowweb ~12 was the kerf-band subset, not
+    // the wedge total). Unreachable material: closure is a
+    // smaller-tool corner-cleanup pass or a design fillet
+    // ≥ tool radius, not a sim/generator fix.
     expect(byPart.get("P02_P02")!.error).toBe("stock_extra");
     expect(byPart.get("P02_P02")!.extra_kerf_void_mm3).toBeCloseTo(26.3, 0);
     // P04: not released (attachment 44.8 mm² — the wedge bridges
