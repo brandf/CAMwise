@@ -121,6 +121,19 @@ describe("estFinish: the finish contour is offset, never centred", () => {
     expect(estFinish(L, tool, st)).toBeCloseTo(12.088, 3);
   });
 
+  test("degenerate shrink (hairpin loop): Steiner fallback, never zero", () => {
+    // Kookabus P02 through-cut loops hairpin (turn ~pi), so
+    // loopShrink reads ~7e15 and perim - shrink*toolR is
+    // hugely negative — the linear offset model has collapsed.
+    // The estimator must fall back to Steiner per loop, not
+    // clamp the contour to 0 and price the finish free.
+    // Same numbers as the no-shrink 2-loop case: 12.088 s.
+    const L = layer("THROUGH_CUT", "profile", {
+      perimeter_mm: 192, depth_mm: 8, loop_count: 2, shrink: 7.06e15,
+    });
+    expect(estFinish(L, tool, st)).toBeCloseTo(12.088, 3);
+  });
+
   test("outer profile rectangle (contour_sharp 8): outward miter, est 9.062 s", () => {
     // The outer finish offsets outward: 96 + 8*3.175 = 121.4
     // (sharp miter), not Steiner 96 + 2*pi*3.175 = 115.949.

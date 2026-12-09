@@ -3579,6 +3579,12 @@ async function classifySolid(
       perimeter_mm: pyRound(segsPerimeter(tc.segs), 3),
       min_width_mm: pyRound(Math.min(tbb[2] - tbb[0], tbb[3] - tbb[1]), 3),
       depth_mm: pyRound(thickness, 3),
+      // Loop shrink (v426estfinish, the pocket pattern): the
+      // inward offset contour is perim - shrink*toolR, so
+      // estFinish prices the contour the generator flies
+      // instead of the centred perimeter. The merge sums
+      // shrink across wires, like pockets.
+      shrink: pyRound(loopShrink(tc.poly), 3),
     };
     // Finding-6 start_mm (V4.24, V3's est "loops"): one record per
     // through-cut wire, so the planner prices the inter-loop rapids

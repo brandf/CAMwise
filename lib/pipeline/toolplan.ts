@@ -2183,24 +2183,51 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
   const plunge = Math.max(tool.plunge_mm_s, 0.1);
   const gap = clearanceGapMm(layer, st);
   const contours = loopCount(layer);
-  // the finish contour is the wall contour: the loop offset by
-  // exactly the tool radius — outward for an outer profile
-  // (+2*pi*toolR), inward for a pocket wall (-2*pi*toolR),
-  // centred for a through-cut
+  // The finish contour is the wall contour: the loop offset by
+  // exactly the tool radius — inward for a pocket wall and a
+  // through-cut, outward for an outer profile (buildPocket /
+  // buildProfile finish passes; a centred through-cut finish
+  // would re-gouge the band the rough pass saved, and pricing
+  // it centred over-charged the minimal 40x8 slot 6.40 s of
+  // contour feed against 4.72 s flown — roughfinish §4.3).
+  // The inward contour length is perim - shrink*toolR with the
+  // classifier's merged loop-shrink sum (sharp rectangle 8,
+  // rounded 2*pi — the Steiner term the old pocket branch
+  // charged every outline); without a shrink (stored ests
+  // predating the field) the fallback is Steiner per loop,
+  // estProfile's contour. The outward contour grows by the
+  // miter sum contour_sharp plus the arc sweeps (arcs always
+  // survive an outward offset), falling back to Steiner.
   const toolR = tool.dia_mm / 2.0;
   let contourPerim: number;
-  if (layer.operation === "pocket") {
-    contourPerim = perim - 2 * Math.PI * toolR;
-  } else if (isThroughCut(layer)) {
-    contourPerim = perim;
+  if (layer.operation === "pocket" || isThroughCut(layer)) {
+    const shrink = e.shrink ?? null;
+    const shrunk =
+      shrink !== null && shrink !== undefined ? perim - shrink * toolR : null;
+    // A hairpin loop's shrink explodes (turn ~pi: kookabus P02
+    // reads ~7e15) and the linear model collapses — fall back
+    // to Steiner rather than clamp the contour to 0 and price
+    // the finish free.
+    contourPerim =
+      shrunk !== null && shrunk > 0
+        ? shrunk
+        : perim - 2 * Math.PI * toolR * contours;
+  } else if (e.contour_sharp !== undefined) {
+    const arcSweep = (e.contour_arcs ?? []).reduce((s, [a]) => s + a, 0);
+    contourPerim = perim + (e.contour_sharp + arcSweep) * toolR;
   } else {
     contourPerim = perim + 2 * Math.PI * toolR;
   }
-  // Feed length is the flat revolution plus the helical
-  // descent's true length (the generator descends zTop->zBot
-  // over one revolution), split equally over the merged loops.
-  let total =
-    (contourPerim + contours * Math.hypot(contourPerim / contours, depth)) / feed;
+  contourPerim = Math.max(0, contourPerim);
+  // Feed length: the flat revolution plus the helical descent's
+  // true 3D length — per loop hypot(contour, depth), the merged
+  // contour split evenly across loops (exact for one loop, the
+  // minimal case: hypot(70.6, 8) + 70.6 = 141.652 mm flown).
+  const feedLen =
+    contourPerim > 0
+      ? contourPerim + contours * Math.hypot(contourPerim / contours, depth)
+      : 0;
+  let total = feedLen / feed;
   // Island finish contours (pocket only — a profile finish
   // flies none): each island record's contour is its perimeter
   // offset outward by the tool radius, perim + 2*pi*toolR

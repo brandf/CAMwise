@@ -13,7 +13,9 @@
 // The B21/B22/B23 Python drift (drill floor_z/through/
 // part_z_top, pocket min_width) is intentionally NOT in the
 // refs — the TS classifier does not implement it yet, and it
-// is a separate port, not this one.) The reference DXF
+// is a separate port, not this one. Re-baselined 2026-12-09
+// (v426estfinish): shrink 8.0 on the machined THROUGH_CUT est,
+// measured fresh — the only diff.) The reference DXF
 // signatures below are mldxf_dxf.dxf_signature() of those
 // reference DXFs. The full five-fixture diff lives in
 // docs-v4/parity/run-classify-parity.ts (16/16 parts clean);
