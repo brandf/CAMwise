@@ -92,9 +92,13 @@ function containerPrep(): PreparedSim {
 
 /** Create a GPU session on a fresh Dawn device. The caller owns
  * both — dispose the session first, then the device. */
-async function gpuSession(prep: PreparedSim, prepass?: PrepassResult) {
+async function gpuSession(
+  prep: PreparedSim,
+  prepass?: PrepassResult,
+  opts: { snapshotSliceInterval?: number } = {},
+) {
   const dawn = await acquireDawn();
-  const p = createGpuProgressivePlayback(prep, dawn.device, prepass ? { prepass } : {});
+  const p = createGpuProgressivePlayback(prep, dawn.device, { ...(prepass ? { prepass } : {}), ...opts });
   return { dawn, p };
 }
 
@@ -320,6 +324,42 @@ describe("GPU progressive playback on the real container job", () => {
       const rep = seekPlaybackGpu(p, 293);
       expect(rep.snapshotSlice).toBe(7);
       expect(rep.appliedSlices).toBe(0);
+      expect(gridsEqual(p.grid, await boundaryGrid(p))).toBe(true);
+    } finally {
+      disposeGpuPlayback(p);
+      dawn.dispose();
+    }
+  }, 600_000);
+
+  // v426gpucapture M2: capture at the CPU builder's cadence
+  // mid-build — interval 2 over the first 4 slices captures
+  // slices [1, 3], and seeks within the frontier restore them
+  // instead of applying/reverting every computed slice.
+  test("mid-build seeks restore snapshots captured at the interval cadence", async () => {
+    const { dawn, p } = await gpuSession(containerPrep(), undefined, { snapshotSliceInterval: 2 });
+    try {
+      for (let i = 0; i < 4; i++) expect(await stepPlaybackGpu(p)).toBe(false);
+      const data = partialSeekDataGpu(p);
+      expect(data.snapshots.map((s) => s.slice)).toEqual([1, 3]);
+      expect(data.snapshots[1].move).toBe(data.moves);
+      // Forward to the frontier: pure snapshot restore, exact grid.
+      const fwd = seekPlaybackGpu(p, data.moves);
+      expect(fwd.snapshotSlice).toBe(3);
+      expect(fwd.appliedSlices).toBe(0);
+      expect(gridsEqual(p.grid, await boundaryGrid(p))).toBe(true);
+      // Back to slice 1's end: restores that snapshot, no reverts.
+      const back = seekPlaybackGpu(p, data.slices[1].endMove);
+      expect(back.snapshotSlice).toBe(1);
+      expect(back.appliedSlices).toBe(0);
+      expect(back.revertedSlices).toBe(0);
+      expectBandedVsFreshCpu(p, data.slices[1].endMove);
+      // Capture does not disturb the build: the remaining slices
+      // complete and the final snapshot lands at slice 7.
+      while (!(await stepPlaybackGpu(p))) {}
+      expect(partialSeekDataGpu(p).snapshots.map((s) => s.slice)).toEqual([1, 3, 5, 7]);
+      const end = seekPlaybackGpu(p, 293);
+      expect(end.snapshotSlice).toBe(7);
+      expect(end.appliedSlices).toBe(0);
       expect(gridsEqual(p.grid, await boundaryGrid(p))).toBe(true);
     } finally {
       disposeGpuPlayback(p);

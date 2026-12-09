@@ -50,7 +50,7 @@
 // The caller owns the device itself (acquireDawn / requestGpuDevice)
 // and disposes it after the session.
 
-import { createSimGrid, promoteChunk, type ChunkTier, type SimGrid } from "./sim_grid.ts";
+import { cloneSimGrid, createSimGrid, promoteChunk, type ChunkTier, type SimGrid } from "./sim_grid.ts";
 import type { PreparedSim } from "./sim.ts";
 import { runPrepass, SLICE_CUT_SECONDS, type PrepassResult } from "./sim_prepass.ts";
 import { createGpuSliceEngine, type GpuSliceEngineHandle } from "./sim_gpu_v2.ts";
@@ -69,7 +69,9 @@ import {
   createSeekState,
   seekTo,
   serializedSize,
+  SNAPSHOT_SLICE_INTERVAL,
   tierDigestFor,
+  type GridSnapshot,
   type SeekData,
   type SeekReport,
   type SeekSlice,
@@ -104,6 +106,12 @@ export type GpuProgressivePlayback = {
    * slices). */
   bailsResolved: number;
   checkpointCutSeconds: number;
+  /** Grid snapshots (§6.5) captured during the run, in slice
+   * order — the partial view carries them so a seek within the
+   * frontier restores the nearest snapshot instead of applying
+   * every computed slice (the CPU session's builder.snapshots). */
+  snapshots: GridSnapshot[];
+  snapshotSliceInterval: number;
   disposed: boolean;
 };
 
@@ -123,11 +131,15 @@ export type GpuPlaybackStatus = PlaybackStatus & {
 export function createGpuProgressivePlayback(
   prep: PreparedSim,
   device: GPUDevice,
-  opts: { checkpointCutSeconds?: number; prepass?: PrepassResult } = {},
+  opts: { checkpointCutSeconds?: number; prepass?: PrepassResult; snapshotSliceInterval?: number } = {},
 ): GpuProgressivePlayback {
   const checkpointCutSeconds = opts.checkpointCutSeconds ?? CHECKPOINT_CUT_SECONDS;
   if (!(checkpointCutSeconds > 0)) {
     throw new Error("checkpoint interval must be positive seconds");
+  }
+  const snapshotSliceInterval = opts.snapshotSliceInterval ?? SNAPSHOT_SLICE_INTERVAL;
+  if (!(snapshotSliceInterval >= 1) || !Number.isInteger(snapshotSliceInterval)) {
+    throw new Error("snapshot slice interval must be a positive integer");
   }
   const prepass = opts.prepass ?? runPrepass(prep);
   const handle = createGpuSliceEngine(prepass, device);
@@ -146,6 +158,8 @@ export function createGpuProgressivePlayback(
     totalSlices: prepass.slices.length,
     bailsResolved: 0,
     checkpointCutSeconds,
+    snapshots: [],
+    snapshotSliceInterval,
     disposed: false,
   };
 }
@@ -183,10 +197,11 @@ export function playbackStatusGpu(p: GpuProgressivePlayback): GpuPlaybackStatus 
  * reading this view can only address computed state. The tier
  * table is the LIVE manager tiers (a chunk first touched after
  * an upgrade allocates at the new tier); the slices are the
- * manager's retained delta entries. No mid-build snapshots (the
- * finished log's snapshots are built offline by
- * buildSeekDataFromManager); seekTo handles a snapshot-less view
- * by applying/reverting whole slices. The checkpoints are the
+ * manager's retained delta entries. The snapshots are the ones
+ * captured during the run (stepPlaybackGpu, at the CPU builder's
+ * cadence) — the live array, growing as slices complete; restore
+ * promotes a snapshot's chunks to this view's live tier table,
+ * so a bail after capture does not stale it. The checkpoints are the
  * prefix's own set (buildCheckpoints over the computed slices,
  * ending at the frontier). */
 export function partialSeekDataGpu(p: GpuProgressivePlayback): SeekData {
@@ -217,7 +232,7 @@ export function partialSeekDataGpu(p: GpuProgressivePlayback): SeekData {
     tierDigest: tierDigestFor(p.prep),
     tierTable: new Uint8Array(manager.tiers),
     bytes: 0,
-    snapshots: [],
+    snapshots: p.snapshots,
   };
   data.bytes = serializedSize(data);
   return data;
@@ -253,7 +268,17 @@ function syncTiers(p: GpuProgressivePlayback): void {
  * Returns true when the sim is finished (all slices computed).
  * Async — a slice is GPU dispatches + readbacks. The caller
  * yields between steps (the browser view awaits a macrotask; the
- * CLI / test loop just calls again). */
+ * CLI / test loop just calls again).
+ *
+ * Snapshot capture (§6.5): at the CPU builder's cadence — every
+ * snapshotSliceInterval-th slice boundary, plus the final slice —
+ * the device planes are read back into the manager grid and
+ * cloned into p.snapshots. The host grid is stale during a GPU
+ * run (the delta entries come from the device gather), so the
+ * readback is what makes the clone the exact post-slice grid;
+ * it runs once per interval, not per slice. The readback only
+ * syncs host planes from the device — engine state is untouched,
+ * so the next slice's dispatch is unaffected. */
 export async function stepPlaybackGpu(p: GpuProgressivePlayback): Promise<boolean> {
   if (p.disposed) throw new Error("GPU progressive playback session is disposed");
   const { manager, prepass } = p;
@@ -262,6 +287,14 @@ export async function stepPlaybackGpu(p: GpuProgressivePlayback): Promise<boolea
   if (!outcome) return true;
   p.bailsResolved += outcome.bails.length;
   syncTiers(p);
+  const slice = prepass.slices[manager.nextSlice - 1];
+  if ((slice.index + 1) % p.snapshotSliceInterval === 0 || frontierMove(p) >= p.totalMoves) {
+    await p.handle.readbackGrid();
+    p.snapshots.push({
+      slice: slice.index, move: frontierMove(p), time_s: slice.endTimeS,
+      grid: cloneSimGrid(manager.grid),
+    });
+  }
   return manager.nextSlice >= prepass.slices.length;
 }
 
