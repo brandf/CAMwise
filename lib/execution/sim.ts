@@ -377,6 +377,20 @@ export function splitF32(v: number): [number, number] {
   return [hi, lo];
 }
 
+/** The DS-split value the CPU sweeps run on: splitF32's hi + lo,
+ * summed without allocating the pair. The single spelling of the
+ * split for every CPU consumer (sweepSegment,
+ * sweepSegmentIntervals, and the sim_range brute-force oracle) —
+ * v426seekresid: the three sites previously spelled it three ways
+ * (splitF32 destructures, inline Math.fround pairs, and a verbatim
+ * test transcription), so a split change could drift between the
+ * oracle and production silently. Identical arithmetic to
+ * splitF32(v)[0] + splitF32(v)[1]. */
+export function splitF32Sum(v: number): number {
+  const hi = Math.fround(v);
+  return hi + Math.fround(v - hi);
+}
+
 /** Tool interval [ta, tb] for a column, written into `out` (scalar
  * form — v424sweep: the interval oracle's per-column call used to
  * allocate a [ta, tb] array here, 1 of the ~4 objects per bbox
@@ -529,23 +543,16 @@ function sweepSegment(
   // (dd < 1e-18, dz === 0) stay on the original values — the
   // kernel tests the same conditions on its f32 values, and the
   // two agree for every real segment (dd = 0 or dd ≫ 1e-18).
-  const [p0xHi, p0xLo] = splitF32(p0.x);
-  const [p0yHi, p0yLo] = splitF32(p0.y);
-  const [p1xHi, p1xLo] = splitF32(p1.x);
-  const [p1yHi, p1yLo] = splitF32(p1.y);
-  const p0sx = p0xHi + p0xLo;
-  const p0sy = p0yHi + p0yLo;
-  const dxs = (p1xHi + p1xLo) - p0sx;
-  const dys = (p1yHi + p1yLo) - p0sy;
+  const p0sx = splitF32Sum(p0.x);
+  const p0sy = splitF32Sum(p0.y);
+  const dxs = splitF32Sum(p1.x) - p0sx;
+  const dys = splitF32Sum(p1.y) - p0sy;
   const dds = dxs * dxs + dys * dys;
-  const [rHi, rLo] = splitF32(R);
-  const rSq = (rHi + rLo) * (rHi + rLo);
-  const [x0Hi, x0Lo] = splitF32(x0);
-  const [y0Hi, y0Lo] = splitF32(y0);
-  const [pitchHi, pitchLo] = splitF32(pitch);
-  const pitchS = pitchHi + pitchLo;
-  const x0S = x0Hi + x0Lo;
-  const y0S = y0Hi + y0Lo;
+  const rS = splitF32Sum(R);
+  const rSq = rS * rS;
+  const pitchS = splitF32Sum(pitch);
+  const x0S = splitF32Sum(x0);
+  const y0S = splitF32Sum(y0);
   const p0s = { x: p0sx, y: p0sy, z: p0.z };
   let lowered = 0;
   if (dd < 1e-18) {
@@ -1006,32 +1013,25 @@ function sweepSegmentIntervals(
   j0 = Math.max(0, j0); j1 = Math.min(ny - 1, j1);
   // DS-split geometry (V4.12) — as in sweepSegment: the bbox
   // above stays on the original f64, z stays f64, and the sweep
-  // runs on hi+lo. Scalar form (v424sweep): splitF32 IS
-  // Math.fround twice, so the splits are written inline — the old
-  // form allocated 8 [hi, lo] arrays per segment plus the p0s/p1s
-  // point objects. The radius is split once here and the squared
-  // radius passed to cutHeightForColumn (it used to split it again
-  // on every column); tslotBand takes the f32 head radius (see its
-  // note).
-  const p0xHi = Math.fround(p0.x); const p0xLo = Math.fround(p0.x - p0xHi);
-  const p0yHi = Math.fround(p0.y); const p0yLo = Math.fround(p0.y - p0yHi);
-  const p1xHi = Math.fround(p1.x); const p1xLo = Math.fround(p1.x - p1xHi);
-  const p1yHi = Math.fround(p1.y); const p1yLo = Math.fround(p1.y - p1yHi);
-  const p0sx = p0xHi + p0xLo;
-  const p0sy = p0yHi + p0yLo;
-  const p1sx = p1xHi + p1xLo;
-  const p1sy = p1yHi + p1yLo;
+  // runs on hi+lo via splitF32Sum (v426seekresid: the shared
+  // spelling — no [hi, lo] array allocations, and the sim_range
+  // oracle runs the identical function, so the split cannot
+  // drift between oracle and production). The radius is split
+  // once here and the squared radius passed to
+  // cutHeightForColumn (it used to split it again on every
+  // column); tslotBand takes the f32 head radius (see its note).
+  const p0sx = splitF32Sum(p0.x);
+  const p0sy = splitF32Sum(p0.y);
+  const p1sx = splitF32Sum(p1.x);
+  const p1sy = splitF32Sum(p1.y);
   const dxs = p1sx - p0sx;
   const dys = p1sy - p0sy;
   const dds = dxs * dxs + dys * dys;
-  const rHi = Math.fround(R); const rLo = Math.fround(R - rHi);
-  const rSq = (rHi + rLo) * (rHi + rLo);
-  const x0Hi = Math.fround(x0); const x0Lo = Math.fround(x0 - x0Hi);
-  const y0Hi = Math.fround(y0); const y0Lo = Math.fround(y0 - y0Hi);
-  const pitchHi = Math.fround(pitch); const pitchLo = Math.fround(pitch - pitchHi);
-  const pitchS = pitchHi + pitchLo;
-  const x0S = x0Hi + x0Lo;
-  const y0S = y0Hi + y0Lo;
+  const rS = splitF32Sum(R);
+  const rSq = rS * rS;
+  const pitchS = splitF32Sum(pitch);
+  const x0S = splitF32Sum(x0);
+  const y0S = splitF32Sum(y0);
   // Caller-owned scratch for the per-column tool interval and the
   // T-slot band (one pair per segment, not per column — the old
   // form allocated both fresh on every column).
@@ -1384,8 +1384,14 @@ function sweepSegmentIntervals(
  * old form split the radius from the profile on every column (1
  * array), allocated the tool interval (1 array), and closed over
  * zAt/f in envelopeMin (1-2 closures) — 4 objects per bbox column
- * on the general path. The arithmetic is unchanged. */
-function cutHeightForColumn(
+ * on the general path. The arithmetic is unchanged.
+ * Exported for the sim_range brute-force oracle (v426seekresid):
+ * the oracle evaluates THIS function over the full bbox instead of
+ * transcribing it, so the per-column math cannot drift between
+ * oracle and production; the guard's subject is the fast loop's
+ * row range (and its deliberate inline copy of this math), which
+ * the full-bbox walk bypasses. */
+export function cutHeightForColumn(
   profile: ToolProfile,
   p0x: number, p0y: number, p0z: number, p1z: number,
   dx: number, dy: number, dz: number, dd: number, rSq: number,

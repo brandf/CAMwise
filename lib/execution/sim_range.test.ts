@@ -12,17 +12,20 @@
 // Every column the brute force cuts must be cut by the fast loop, and
 // vice versa — the comparison is bit-exact on the whole height array.
 //
-// The oracle is a verbatim transcription of the production per-column
-// math (sim.ts: toolIntervalInto, cutHeightForColumn, envelopeMinScalar
-// — flat branches only; every case here uses a flat endmill, top side,
-// non-reentrant, so the fast loop is eligible and the transcription is
-// the exact math the fast loop inlines). It is validated, per case,
-// against the heightfield oracle (simulateRange), which runs the same
-// production per-column functions through sweepSegment's general bbox
-// loop — no row range anywhere. If the transcription ever drifts from
-// the production math, the transcription-vs-heightfield expect fails
-// first and names itself; a fast-loop-vs-transcription failure names
-// the row range.
+// The oracle SHARES the production per-column math (v426seekresid,
+// seek §4 residual 1): it calls cutHeightForColumn directly on
+// DS-split geometry from splitF32Sum — the same functions both
+// production sweeps run — instead of transcribing them (the
+// transcription could drift silently, and a cutHeightForColumn-only
+// mutation was invisible here: flat/top/tier-0 cases run the fast
+// loop's deliberate inline copy, never the function). Every case
+// uses a flat endmill, top side, non-reentrant, so the fast loop is
+// eligible. The oracle is validated, per case, against the
+// heightfield oracle (simulateRange), which runs sweepSegment's own
+// branches through its general bbox loop — no row range anywhere.
+// A brute-vs-heightfield failure names cutHeightForColumn (or
+// sweepSegment); a fast-loop-vs-brute failure names the row range
+// or the fast loop's inline copy.
 //
 // Cases:
 //   level slot — level branch, axis-aligned (the fast loop's common case).
@@ -51,7 +54,6 @@ import { describe, test, expect } from "bun:test";
 import {
   arcStepDeg, createGrid, simulateRange, simulateRangeIntervals,
   cutHeightForColumn, splitF32, splitF32Sum,
-  DS_EPS_Q, DS_EPS_T,
 } from "./sim.ts";
 import type { StockSpec } from "./sim.ts";
 import { createSimGrid, gridToHeights } from "./sim_grid.ts";
@@ -109,73 +111,19 @@ function flatOf(moves: FlatMove[], toolId: string, toolDiaMm: number): FlatToolp
 }
 
 // ---------------------------------------------------------------------------
-// The brute-force oracle: cutHeightForColumn's flat branches, transcribed
-// verbatim from sim.ts (toolIntervalInto, cutHeightForColumn, the flat
-// envelopeMinScalar), evaluated over the FULL bbox — no row range.
+// The brute-force oracle: production cutHeightForColumn (shared, not
+// transcribed — v426seekresid) evaluated over the FULL bbox, on
+// DS-split geometry from the shared splitF32Sum. The fast loop's row
+// range is the only thing bypassed, which is the guard's subject;
+// its deliberate inline copy of the per-column math is then checked
+// against the shared function, and brute-vs-heightfield validates
+// cutHeightForColumn against sweepSegment's own branches.
 // ---------------------------------------------------------------------------
 
-/** toolIntervalInto, verbatim (sim.ts). Returns false outside the tool. */
-function oracleToolIntervalInto(
-  ux: number, uy: number, dx: number, dy: number, dd: number, rSq: number,
-  out: [number, number],
-): boolean {
-  const s = ux * dx + uy * dy;
-  const wx = ux * dd - dx * s;
-  const wy = uy * dd - dy * s;
-  const discPrime = dd * dd * rSq - (wx * wx + wy * wy);
-  const disc = discPrime / dd;
-  if (disc < 0) {
-    if (disc < -1e-9) return false;
-    let t = s / dd;
-    if (t > 1 && t <= 1 + DS_EPS_T) t = 1;
-    else if (t < 0 && t >= -DS_EPS_T) t = 0;
-    if (t < 0 || t > 1) return false;
-    out[0] = t; out[1] = t;
-    return true;
-  }
-  const root = Math.sqrt(Math.max(0, disc));
-  let ta = (s - root) / dd;
-  let tb = (s + root) / dd;
-  if (ta > 1 && ta <= 1 + DS_EPS_T) ta = 1;
-  if (tb < 0 && tb >= -DS_EPS_T) tb = 0;
-  ta = Math.max(0, ta);
-  tb = Math.min(1, tb);
-  if (tb < ta) return false;
-  out[0] = ta; out[1] = tb;
-  return true;
-}
-
-/** cutHeightForColumn, flat branches only, verbatim (sim.ts). */
-function oracleCutHeightForColumn(
-  p0x: number, p0y: number, p0z: number, p1z: number,
-  dx: number, dy: number, dz: number, dd: number, rSq: number,
-  cx: number, cy: number,
-  iv: [number, number],
-): number | null {
-  const ux = cx - p0x;
-  const uy = cy - p0y;
-  if (dd < 1e-18) {
-    const d2 = ux * ux + uy * uy;
-    if (d2 > rSq + DS_EPS_Q) return null;
-    return Math.min(p0z, p1z);
-  }
-  if (dz === 0) {
-    const invDd = 1 / dd;
-    let t = (ux * dx + uy * dy) * invDd;
-    t = t < 0 ? 0 : t > 1 ? 1 : t;
-    const qx = ux - dx * t;
-    const qy = uy - dy * t;
-    if (qx * qx + qy * qy > rSq + DS_EPS_Q) return null;
-    return p0z;
-  }
-  if (!oracleToolIntervalInto(ux, uy, dx, dy, dd, rSq, iv)) return null;
-  // envelopeMinScalar, flat branch, verbatim.
-  return Math.min(p0z + dz * iv[0], p0z + dz * iv[1]);
-}
-
 /** Brute-force heights for a move list: the DS-split segment setup
- * copied verbatim from sweepSegmentIntervals, but the per-column loop
- * walks the whole bbox — the fast loop's row range is never computed. */
+ * sweepSegmentIntervals runs (shared splitF32Sum), but the per-column
+ * loop walks the whole bbox — the fast loop's row range is never
+ * computed. */
 function bruteForceHeights(
   st: StockSpec, moves: FlatMove[], profile: ToolProfile,
 ): Float32Array {
@@ -206,32 +154,24 @@ function bruteForceHeights(
       i0 = Math.max(0, i0); i1 = Math.min(nx - 1, i1);
       j0 = Math.max(0, j0); j1 = Math.min(ny - 1, j1);
       const dz = p1.z - p0.z;
-      // DS-split geometry, verbatim from sweepSegmentIntervals.
-      const p0xHi = Math.fround(p0.x); const p0xLo = Math.fround(p0.x - p0xHi);
-      const p0yHi = Math.fround(p0.y); const p0yLo = Math.fround(p0.y - p0yHi);
-      const p1xHi = Math.fround(p1.x); const p1xLo = Math.fround(p1.x - p1xHi);
-      const p1yHi = Math.fround(p1.y); const p1yLo = Math.fround(p1.y - p1yHi);
-      const p0sx = p0xHi + p0xLo;
-      const p0sy = p0yHi + p0yLo;
-      const p1sx = p1xHi + p1xLo;
-      const p1sy = p1yHi + p1yLo;
-      const dxs = p1sx - p0sx;
-      const dys = p1sy - p0sy;
+      // DS-split geometry via the shared splitF32Sum — the same
+      // function sweepSegmentIntervals runs (v426seekresid).
+      const p0sx = splitF32Sum(p0.x);
+      const p0sy = splitF32Sum(p0.y);
+      const dxs = splitF32Sum(p1.x) - p0sx;
+      const dys = splitF32Sum(p1.y) - p0sy;
       const dds = dxs * dxs + dys * dys;
-      const rHi = Math.fround(R); const rLo = Math.fround(R - rHi);
-      const rSq = (rHi + rLo) * (rHi + rLo);
-      const x0Hi = Math.fround(x0); const x0Lo = Math.fround(x0 - x0Hi);
-      const y0Hi = Math.fround(y0); const y0Lo = Math.fround(y0 - y0Hi);
-      const pitchHi = Math.fround(PITCH); const pitchLo = Math.fround(PITCH - pitchHi);
-      const pitchS = pitchHi + pitchLo;
-      const x0S = x0Hi + x0Lo;
-      const y0S = y0Hi + y0Lo;
+      const rS = splitF32Sum(R);
+      const rSq = rS * rS;
+      const pitchS = splitF32Sum(PITCH);
+      const x0S = splitF32Sum(x0);
+      const y0S = splitF32Sum(y0);
       for (let j = j0; j <= j1; j++) {
         const cy = y0S + (j + 0.5) * pitchS;
         for (let i = i0; i <= i1; i++) {
           const cx = x0S + (i + 0.5) * pitchS;
-          const cut = oracleCutHeightForColumn(
-            p0sx, p0sy, p0.z, p1.z, dxs, dys, dz, dds, rSq, cx, cy, iv,
+          const cut = cutHeightForColumn(
+            profile, p0sx, p0sy, p0.z, p1.z, dxs, dys, dz, dds, rSq, cx, cy, iv,
           );
           if (cut === null) continue;
           const idx = j * nx + i;
@@ -261,16 +201,17 @@ function runRangeCase(
   simulateRangeIntervals(igrid, flat, tools, 0, moves.length);
   const fast = gridToHeights(igrid);
 
-  // (2) The transcribed per-column oracle (no row range).
+  // (2) The shared per-column oracle (no row range).
   const brute = bruteForceHeights(st, moves, profile);
 
-  // (3) The heightfield oracle (production per-column path, bbox loop).
+  // (3) The heightfield oracle (sweepSegment's own branches, bbox loop).
   const hgrid = createGrid(st, { pitch_mm: PITCH, nx, ny, columns: nx * ny, coarse: false, coarse_reason: null });
   simulateRange(hgrid, flat, tools, 0, moves.length);
 
-  // The transcription must agree with the production per-column path —
-  // otherwise the oracle itself drifted and the guard means nothing.
-  expect(brute, `${name}: brute-force transcription != heightfield oracle`).toEqual(hgrid.heights);
+  // cutHeightForColumn must agree with sweepSegment's branches —
+  // otherwise the shared function itself drifted from the
+  // heightfield semantics and the guard means nothing.
+  expect(brute, `${name}: brute-force (cutHeightForColumn) != heightfield oracle`).toEqual(hgrid.heights);
 
   const mismatches: Mismatch[] = [];
   for (let j = 0; j < ny; j++) {
