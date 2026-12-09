@@ -69,6 +69,7 @@ import { existsSync, statSync } from "node:fs";
 // writes one of these). The posts live in the library now
 // (lib/execution/), so the server imports them from there.
 import { listPosts } from "../lib/execution/index.ts";
+import { zZeroOf } from "../lib/model/index.ts";
 // The CLI, called in-process (V4.10 slice C): every endpoint
 // below is one invokeCli call with the endpoint's argv, never
 // a spawned process.
@@ -565,8 +566,11 @@ function planSummaryFromJob(job: any): any {
     layers: Array.isArray(job?.layers) ? job.layers.length : 0,
     flags: Array.isArray(job?.flags) ? job.flags.length : 0,
     // V4.26: the job's Z-zero ("top" default / "bottom" = bed
-    // zero) — missing reads as "top", like everywhere else.
-    z_zero: job?.z_zero === "bottom" ? "bottom" : "top",
+    // zero), shown explicitly — missing reads as "top", like
+    // everywhere else. Through zZeroOf: a corrupt z_zero
+    // throws rather than listing as "top" (scanJobs lists a
+    // corrupt disk job invalid instead of failing the list).
+    z_zero: zZeroOf(job ?? {}),
     plan: first
       ? {
           id: first.id ?? "A",
@@ -688,6 +692,23 @@ async function scanJobs(): Promise<any[]> {
     const found = await readJobFile(dir);
     if (found && found.data) {
       const job = found.data;
+      let summary: any;
+      try {
+        summary = planSummaryFromJob(job);
+      } catch {
+        // A corrupt z_zero (zZeroOf throws): list this job
+        // invalid, like an unreadable job.json below — one
+        // hand-corrupted job must not fail the whole list,
+        // and must never list as the "top" frame nobody chose.
+        out.push({
+          id: name,
+          created: job.created_at ?? (await dirMtime(dir)),
+          status: "invalid",
+          error: "job_invalid",
+          summary: null,
+        });
+        continue;
+      }
       out.push({
         id: name,
         created:
@@ -695,7 +716,7 @@ async function scanJobs(): Promise<any[]> {
           (await dirMtime(dir)),
         status: inMemory?.status ?? "complete",
         job_version: job.job_version ?? 2,
-        summary: planSummaryFromJob(job),
+        summary,
       });
     } else if (found && found.data === null) {
       out.push({

@@ -8,6 +8,7 @@
 // every access is guarded the way the Python .get()s are.
 
 import { pyFormatFixed } from "../geometry/index.ts";
+import { CamwiseError, zZeroOf } from "../model/index.ts";
 import { pyStrFloat } from "../pipeline/index.ts";
 import {
   displayTools,
@@ -105,11 +106,21 @@ export function planSummary(manifest: Obj): string {
 /** The job's Z-zero setting (docs-v3/z_zero.md): "top" by
  * default, "bottom" = bed zero. Missing reads as "top"
  * everywhere (lib/model/z_zero.ts), so an old job without
- * the key prints the default. The setting only — never a
- * derived part placement (Nov 27: Z-zero is independent of
- * part alignment). */
+ * the key prints the default — shown explicitly, since an
+ * absent line is what left the frame ambiguous. Read through
+ * zZeroOf: a corrupt z_zero throws (as the named job_invalid,
+ * the gcode.ts precedent) rather than printing "top" for a
+ * frame nobody chose. The setting only — never a derived
+ * part placement (Nov 27: Z-zero is independent of part
+ * alignment). */
 function zZeroLine(manifest: Obj): string {
-  return manifest["z_zero"] === "bottom" ? "z-zero: bottom (bed zero)" : "z-zero: top";
+  let zZero: ReturnType<typeof zZeroOf>;
+  try {
+    zZero = zZeroOf(manifest);
+  } catch (e) {
+    throw new CamwiseError("job_invalid", e instanceof Error ? e.message : String(e), 1);
+  }
+  return zZero === "bottom" ? "z-zero: bottom (bed zero)" : "z-zero: top";
 }
 
 /** One-paragraph human summary of a finished plan

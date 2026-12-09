@@ -108,6 +108,10 @@ import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool
     parts: number;
     layers: number;
     flags?: number;
+    // The job's Z-zero as the server summary carries it
+    // ("top" default / "bottom"); typed as the wire string so
+    // a corrupt value can be named, not assumed away.
+    z_zero?: string;
     plan?: JobListSummaryPlan | null;
   }
   interface JobListEntry {
@@ -710,7 +714,10 @@ import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool
       toolsLine = 'No tool plan';
     }
     factsLine = plural(s.parts, 'part', 'parts') + ' · ' + plural(s.layers, 'layer', 'layers') +
-      (s.flags ? ' · ' + plural(s.flags, 'flag', 'flags') : '');
+      (s.flags ? ' · ' + plural(s.flags, 'flag', 'flags') : '') +
+      // The frame the job's Z values are in, always shown —
+      // the "top" default included.
+      ' · z-zero: ' + zZeroLabel(s.z_zero);
     return { tools: toolsLine, facts: factsLine };
   }
 
@@ -1928,10 +1935,24 @@ import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool
     return box;
   }
 
+  /** The job's Z-zero for the summary (docs-v3/z_zero.md):
+   * "top" (the default — a job without the key reads as top,
+   * shown explicitly), "bottom (bed zero)", or an explicit
+   * corrupt label. The browser twin of lib/model/z_zero.ts
+   * zZeroOf, minus the throw: this module is self-contained,
+   * and a throw in render would blank the whole job view and
+   * hide the warning — a corrupt frame is named, never read
+   * as "top". */
+  function zZeroLabel(value: unknown): string {
+    if (value === undefined || value === null || value === 'top') return 'top';
+    if (value === 'bottom') return 'bottom (bed zero)';
+    return 'corrupt: ' + JSON.stringify(value) + ' — expected "top" or "bottom"';
+  }
+
   function buildSummary(job: UiJob): HTMLElement {
     var box = el('div', 'jobs-summary', '');
     box.appendChild(el('h4', '', 'Job'));
-    // A 4-up stat strip, not four undifferentiated text lines —
+    // A 5-up stat strip, not five undifferentiated text lines —
     // the same shared shape as job prep.
     var strip = el('div', 'stat-strip', '');
     function stat(label: string, value: string): void {
@@ -1955,6 +1976,9 @@ import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool
     }
     stat('Material', matVal);
     stat('Cut order', job.cut_order && job.cut_order.length ? job.cut_order.join(' → ') : '—');
+    // The frame every Z in this job is read in — always shown,
+    // the "top" default included (absence was the ambiguity).
+    stat('Z-zero', zZeroLabel(job.z_zero));
     box.appendChild(strip);
     return box;
   }

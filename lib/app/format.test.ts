@@ -65,6 +65,16 @@ describe("CLI job summary surfaces z_zero (behavioral)", () => {
       expect(() => summarizePlanHuman(job, "out")).toThrow(/z_zero.*corrupt/);
       expect(() => formatJobHuman(job, "out")).toThrow(/z_zero.*corrupt/);
     }
+    // Named job_invalid (the gcode.ts precedent), not an
+    // internal_error stack: the CLI envelope and the server's
+    // job detail both surface the corrupt-frame message.
+    let caught: unknown;
+    try {
+      formatJobHuman({ z_zero: "sideways" }, "out");
+    } catch (e) {
+      caught = e;
+    }
+    expect((caught as { errorName?: string }).errorName).toBe("job_invalid");
   });
 });
 
@@ -106,7 +116,7 @@ describe("web job summaries surface z_zero (source-scoped)", () => {
     const iface = segment(jobs, "interface JobListSummary {", "interface JobListEntry");
     expect(iface).toContain("z_zero");
     const body = segment(jobs, "function listPlanSummary", "// ---------------------------------------------------------------- state");
-    expect(body).toContain("'z-zero: ' + zZeroLabel(s.z_zero)");
+    expect(body).toContain("' · z-zero: ' + zZeroLabel(s.z_zero)");
   });
 
   test("browser corrupt value renders explicit, never as top (both tabs)", () => {
@@ -121,7 +131,9 @@ describe("web job summaries surface z_zero (source-scoped)", () => {
   test("job-prep G-code note: corrupt z_zero is named, not read as TOP", () => {
     const body = segment(jobPrep, "function buildGcode", "function buildDownloads");
     expect(body).toContain("CORRUPT");
-    expect(body).not.toContain("job.z_zero === 'bottom'\n        ?");
+    // The TOP sentence is gated on top/missing explicitly, so
+    // a corrupt value cannot fall through to it.
+    expect(body).toContain("job.z_zero === 'top'");
   });
 
   test("stat strip grid fits the fifth stat", () => {

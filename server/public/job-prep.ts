@@ -2344,10 +2344,24 @@ interface LoadOptions {
     return box;
   }
 
+  /** The job's Z-zero for the summary (docs-v3/z_zero.md):
+   * "top" (the default — a job without the key reads as top,
+   * shown explicitly), "bottom (bed zero)", or an explicit
+   * corrupt label. The browser twin of lib/model/z_zero.ts
+   * zZeroOf, minus the throw: this module is self-contained,
+   * and a throw in render would blank the whole job view and
+   * hide the warning — a corrupt frame is named, never read
+   * as "top". */
+  function zZeroLabel(value: unknown): string {
+    if (value === undefined || value === null || value === 'top') return 'top';
+    if (value === 'bottom') return 'bottom (bed zero)';
+    return 'corrupt: ' + JSON.stringify(value) + ' — expected "top" or "bottom"';
+  }
+
   function buildSummary(job: UiJob): HTMLElement {
     var box = el('div', 'jp-summary', '');
     box.appendChild(el('h4', '', 'Job'));
-    // A 4-up stat strip, not four undifferentiated text lines.
+    // A 5-up stat strip, not five undifferentiated text lines.
     // The exact harness substrings survive as the stat values.
     var strip = el('div', 'stat-strip', '');
     function stat(label: string, value: string): void {
@@ -2374,6 +2388,9 @@ interface LoadOptions {
     }
     stat('Material', matVal);
     stat('Cut order', job.cut_order && job.cut_order.length ? job.cut_order.join(' → ') : '—');
+    // The frame every Z in this job is read in — always shown,
+    // the "top" default included (absence was the ambiguity).
+    stat('Z-zero', zZeroLabel(job.z_zero));
     box.appendChild(strip);
     return box;
   }
@@ -3537,7 +3554,10 @@ interface LoadOptions {
     box.appendChild(textEl('p', 'jp-note',
       (job.z_zero === 'bottom'
         ? 'Machine Z-zero is the BOTTOM of the material (bed) — zero X/Y at the sheet corner, Z on the bed. '
-        : 'Machine Z-zero is the TOP of the material — zero X/Y at the sheet corner, Z on the stock top. ') +
+        : job.z_zero === undefined || job.z_zero === null || job.z_zero === 'top'
+          ? 'Machine Z-zero is the TOP of the material — zero X/Y at the sheet corner, Z on the stock top. '
+          : 'Machine Z-zero is CORRUPT (job z_zero is ' + JSON.stringify(job.z_zero) +
+            ', expected "top" or "bottom") — do not cut from this job until the frame is fixed. ') +
       'Dry-run before cutting — see docs-v3/dry_run_foreman.md. Unverified G-code is never ready to run.'));
     var ge2 = gcodeErrorEl();
     if (ge2) box.appendChild(ge2);
