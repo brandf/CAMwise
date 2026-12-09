@@ -182,6 +182,11 @@ describe("classifyStep: kookabus P02 through-cut carries the true width", () => 
     expect(tc!.est.min_width_mm).toBeCloseTo(0.361, 3);
     expect(tc!.est.perimeter_mm).toBeCloseTo(57.84, 2);
     expect(tc!.est.loop_count).toBe(4);
+    // v426estfinish: the through-cut est carries the loop shrink
+    // (merged sum, like pockets) so estFinish prices the inward
+    // offset contour, never the centred perimeter.
+    expect(typeof tc!.est.shrink).toBe("number");
+    expect(tc!.est.shrink!).toBeGreaterThan(0);
   }, 60000);
 });
 
