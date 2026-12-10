@@ -283,7 +283,8 @@ describe("classifier: islandWallGapMm measures the true gap", () => {
 // islands[].wall_gap_face_mm so the estimator's step guard
 // can tell a sibling sharing that wall from one reaching
 // the island on another wall. No line attaining the gap
-// (arc/circle proving wall) emits nothing.
+// (arc/circle proving wall) emits the tangent segment at
+// the proving point (v426arcwallface, below).
 describe("classifier: islandWallGapFaceMm names the proving face", () => {
   const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
     kind: "line",
@@ -311,10 +312,55 @@ describe("classifier: islandWallGapFaceMm names the proving face", () => {
       .toEqual([60, 0, 60, 60]);
   });
 
-  test("offset circles: no line attains the gap, no face", () => {
+  // Curved/poly proving wall (wallgapface §4.2,
+  // v426arcwallface): no line attains the gap, so no face was
+  // emitted and the estimator's reaching guard priced whenever
+  // a qualifying sibling reached within a diameter of the
+  // island — circular pocket R30 / island R10 east gap 6,
+  // deeper pocket west of the island flies 0 clipped, base
+  // est 18.694 phantom (probe ~/workspace/tmp-scratch/
+  // v426arcwallface/probe.ts). The face for a curved/poly
+  // wall is the tangent segment at the proving point (the
+  // outer-boundary point attaining the gap), 2 mm long: a
+  // step edge can rescue the channel only by sharing the
+  // boundary at that point, so only a sibling whose bbox
+  // reaches the tangent segment can be sharing it.
+  test("offset circles: tangent segment at the proving point", () => {
     const outer: ClassSeg[] = [{ kind: "circle", c: { x: 0, y: 0 }, r: 30 }];
     const island: ClassSeg[] = [{ kind: "circle", c: { x: 15, y: 0 }, r: 10 }];
-    expect(islandWallGapFaceMm(outer, island)).toBeNull();
+    const face = islandWallGapFaceMm(outer, island)!;
+    expect(face).not.toBeNull();
+    expect(face[0]).toBeCloseTo(30, 3);
+    expect(face[1]).toBeCloseTo(-1, 3);
+    expect(face[2]).toBeCloseTo(30, 3);
+    expect(face[3]).toBeCloseTo(1, 3);
+  });
+
+  test("arc proving wall: tangent segment at the proving point", () => {
+    const outer: ClassSeg[] = [
+      { kind: "arc", c: { x: 0, y: 0 }, r: 30, a0: -90, a1: 90 },
+      line(0, 30, 0, -30),
+    ];
+    const face = islandWallGapFaceMm(outer, rect(15, -10, 25, 10))!;
+    expect(face).not.toBeNull();
+    expect(face[0]).toBeCloseTo(30, 3);
+    expect(face[1]).toBeCloseTo(-1, 3);
+    expect(face[2]).toBeCloseTo(30, 3);
+    expect(face[3]).toBeCloseTo(1, 3);
+  });
+
+  test("poly proving wall: tangent segment at the proving point", () => {
+    const outer: ClassSeg[] = [{
+      kind: "poly",
+      pts: [{ x: 30, y: 0 }, { x: 0, y: 30 }, { x: -30, y: 0 }, { x: 0, y: -30 }],
+    }];
+    const face = islandWallGapFaceMm(outer, rect(19, -5, 24, 5))!;
+    expect(face).not.toBeNull();
+    // Proving point (24.5, 5.5) on the NE edge, tangent along it.
+    expect(face[0]).toBeCloseTo(25.207, 2);
+    expect(face[1]).toBeCloseTo(4.793, 2);
+    expect(face[2]).toBeCloseTo(23.793, 2);
+    expect(face[3]).toBeCloseTo(6.207, 2);
   });
 
   test("island touching the wall: the touched wall is the face", () => {

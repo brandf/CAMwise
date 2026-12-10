@@ -1582,3 +1582,119 @@ describe("generator hostile: hairline finish flies, est prices it", () => {
     expect(estS).toBeCloseTo(23.269, 3);
   });
 });
+
+// Arc proving wall (wallgapface §4.2, v426arcwallface): the
+// proving wall is an arc/circle/poly, so no line face was
+// emitted and the reaching guard priced whenever a qualifying
+// sibling reached within a diameter of the island. Measured
+// §0 (probe ~/workspace/tmp-scratch/v426arcwallface/probe.ts,
+// EM6.35 depth 8, circular pocket R30 c(35,35), island R10
+// c(49,35), east wall_gap 6, proving point (65,35)): deeper
+// pocket west of the island [25,25,39,45] flies 0 +
+// finish_clipped_by_island, base est 18.694 phantom; an
+// annular deeper pocket around the proving arc (R40 outer /
+// R30 island) also flies 0 in this form, but its bbox covers
+// the proving point and a shared-arc step edge cannot be
+// ruled out from stored fields, so it must still price. The
+// classifier now emits the tangent segment at the proving
+// point as wall_gap_face_mm; the estimator's face guard
+// (above) already narrows on any such segment.
+const TANGENT: [number, number, number, number] = [65, 34, 65, 36];
+const arcFace = (face: [number, number, number, number] | null = TANGENT) => ({
+  ...pocket({
+    perimeter_mm: 188.496, depth_mm: 8, loop_count: 1,
+    bbox_mm: [5, 5, 65, 65], island_count: 1,
+    islands: [{
+      perim_mm: 62.832, bbox_mm: [39, 25, 59, 45],
+      start_mm: [59, 35], outward_mm: [1, 0], wall_gap_mm: 6,
+      ...(face !== null ? { wall_gap_face_mm: face } : {}),
+    }],
+  }),
+  floor_z: 2,
+});
+
+describe("estFinish: arc proving-wall tangent face narrows the step guard", () => {
+  test("deeper pocket west of the island, away from the tangent: est 0", () => {
+    // Base (no face): 18.694 phantom, generator flies 0 (pin below).
+    expect(estFinish(arcFace(null), tool, st, [deeperBox([25, 25, 39, 45])]))
+      .toBeCloseTo(18.694, 3);
+    expect(estFinish(arcFace(), tool, st, [deeperBox([25, 25, 39, 45])])).toBe(0);
+  });
+
+  test("annular deeper pocket covering the proving point: priced as today", () => {
+    expect(estFinish(arcFace(), tool, st, [deeperBox([-5, -5, 75, 75])]))
+      .toBeCloseTo(18.694, 3);
+  });
+
+  test("east strip covering the tangent segment: priced as today", () => {
+    expect(estFinish(arcFace(), tool, st, [deeperBox([60, 25, 70, 45])]))
+      .toBeCloseTo(18.694, 3);
+  });
+
+  test("bogus tangent (far from the island): reaching guard, priced as today", () => {
+    expect(estFinish(arcFace([5, 34, 5, 36]), tool, st, [deeperBox([25, 25, 39, 45])]))
+      .toBeCloseTo(18.694, 3);
+  });
+});
+
+function flyArc(neighbour: "west" | "annular") {
+  const dir = mkdtempSync(join(SCRATCH, "arcface-" + neighbour + "-"));
+  DIRS.push(dir);
+  const circ = (layer: string, x: number, y: number, r: number) =>
+    `  0\nCIRCLE\n  8\n${layer}\n 10\n${x}\n 20\n${y}\n 40\n${r}\n`;
+  const poly = (layer: string, pts: [number, number][]) =>
+    `  0\nLWPOLYLINE\n  8\n${layer}\n 90\n${pts.length}\n 70\n1\n` +
+    pts.map(([x, y]) => ` 10\n${x}\n 20\n${y}\n`).join("");
+  let ents = circ("POCKET_D8.00", 35, 35, 30) + circ("POCKET_D8.00", 49, 35, 10);
+  const layers: PlanInputLayer[] = [arcFace()];
+  if (neighbour === "west") {
+    ents += poly("POCKET_D12.00", [[25, 25], [39, 25], [39, 45], [25, 45]]);
+    layers.push(sibling("POCKET_D12.00", "pocket", [25, 25, 39, 45],
+      { floor_z: 0, cut_depth: 12 }));
+  } else {
+    ents += circ("POCKET_D12.00", 35, 35, 40) + circ("POCKET_D12.00", 35, 35, 30);
+    layers.push(sibling("POCKET_D12.00", "pocket", [-5, -5, 75, 75],
+      { floor_z: 0, cut_depth: 12 }));
+  }
+  writeFileSync(join(dir, "job.dxf"),
+    `  0\nSECTION\n  2\nENTITIES\n${ents}  0\nENDSEC\n  0\nEOF\n`);
+  writeFileSync(join(dir, "job.json"), JSON.stringify({
+    job_version: 3, job_id: "arcface-" + neighbour, config_snapshot: {}, z_top: 10,
+    parts: [{ name: "P01", height_mm: 10, z_top: 10, top_z: 10 }],
+    material: null, suggested_material: { x: 200, y: 200, thickness: 10 },
+    layers,
+    tool_plan: { chosen: "A", plans: [{ id: "A",
+      tools: [{ id: "EM6.35", kind: "endmill", dia_mm: 6.35, feed_mm_s: 30,
+        plunge_mm_s: 10, spindle_rpm: 20000, stepdown_mm: 3.0, stepover_mm: 2.54 }],
+      layers: [{ operation: "pocket", kind: "finish", layer: "POCKET_D8.00",
+        tool_id: "EM6.35", allowance_mm: 0, tabs: null }] }] },
+    cut_order: ["drill", "pocket", "profile"],
+  }, null, 2));
+  const env = toolpathsEnvelope(dir) as {
+    ok: boolean;
+    toolpaths?: { operations: { moves: unknown[]; skipped?: { reason: string }[] }[] };
+  };
+  expect(env.ok).toBe(true);
+  const op = env.toolpaths!.operations[0]!;
+  return {
+    moves: op.moves.length,
+    skipped: (op.skipped ?? []).map((s) => s.reason),
+    estS: estFinish(layers[0]!, tool, st, layers.slice(1)),
+  };
+}
+
+describe("generator hostile: arc proving-wall finish flies nothing", () => {
+  test("deeper pocket west of the island: flies 0 clipped, est 0", () => {
+    const { moves, skipped, estS } = flyArc("west");
+    expect(moves).toBe(0);
+    expect(skipped).toContain("finish_clipped_by_island");
+    expect(estS).toBe(0);
+  });
+
+  test("annular deeper pocket: flies 0 here, est priced as today", () => {
+    const { moves, skipped, estS } = flyArc("annular");
+    expect(moves).toBe(0);
+    expect(skipped).toContain("finish_clipped_by_island");
+    expect(estS).toBeCloseTo(18.694, 3);
+  });
+});
