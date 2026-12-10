@@ -1,0 +1,314 @@
+// Degenerate contour-factor guard census (shrinkguard §4.3,
+// v426sharpcensus).
+//
+// contour_sharp / contour_round share shrink's miter-sum form
+// (contourFactors: sharp = sum 2*tan(turn/2) over all
+// junctions, signed; round = sum theta+2*tan(theta/2) over
+// convex line-line junctions) and were not censused for
+// degenerate values when shrink was guarded. Census on base
+// f9d3b6e (battery_v426sharpcensus §0, probe-measured):
+//   emission: a spike outline reads sharp 200004 / round
+//             200010.283 (facing cancels only while the tip
+//             join charges; gated off, the contour clamps
+//             to 0); a pointed-slit outline reads sharp
+//             -59988 with round 21.425 (no cancellation —
+//             the facing contour explodes).
+//   guarded:  outerContourPerim (estProfile/estFinish outer)
+//             caps the factor at 2*pi*loops and falls back
+//             to Steiner/loop on non-finite or <= 0 exact —
+//             EXCEPT exact > 0 at a huge negative factor
+//             (sharp -2000, perim 10000: 367.433 s vs
+//             Steiner 1004.428).
+//   unguarded: estFacing — sharp +7.06e15 clamps the contour
+//             to 0 (priced free), sharp -7.06e15 / scalar
+//             round +7.06e15 explode, NaN prices NaN, a
+//             charged join/kink theta ~ pi explodes, a
+//             hostile arc sweep explodes/NaNs. Scalar round
+//             under legit joins and NaN join theta/dMax are
+//             not charged and already safe.
+//
+// Guard semantics pinned here (plausibleShrink pattern,
+// signed): sharp finite and |sharp| <= 1000/loop, round
+// finite and 0 <= round <= 1000/loop, a charged join/kink
+// term <= 1000 with theta in (0, pi), an arc sweep finite
+// with |theta| <= 2*pi and r finite >= 0. Implausible prices
+// the absent-field fallback (facing contour perim -
+// 2*pi*toolR; outer Steiner per loop). Only charged forms
+// guard, so legit prices — including the arc pinch and the
+// plausible-but-large sharp -500 — do not move.
+//
+// Run: bun test lib/pipeline/contour_guard.test.ts
+import { describe, test, expect } from "bun:test";
+import {
+  estFacing,
+  estProfile,
+  estFinish,
+  makeEndmill,
+  toolplanSettings,
+  type PlanInputLayer,
+} from "./toolplan.ts";
+import type { ToolplanConfig } from "../model/index.ts";
+
+const CFG: ToolplanConfig = {
+  feed_mm_s: null,
+  finish_allowance_mm: 0.5,
+  finish_corners: true,
+  max_corner_radius_mm: null,
+  max_plans: 3,
+  plunge_mm_s: null,
+  spindle_rpm: 20000,
+  standard_endmills_in: [0.5, 0.375, 0.25, 0.1875, 0.125, 0.0625],
+  standard_endmills_mm: [1, 0.8, 0.5],
+  stepdown_mm: 3,
+  stepover_pct: 40,
+  tool_change_seconds: 120,
+  tabs: { count: 4, enabled: true, length_mm: 5, thickness_mm: 3 },
+  max_endmill_ratio: 1 / 6,
+  max_endmill_floor_mm: 6.35,
+};
+
+const st = toolplanSettings(CFG);
+st._part_z_top = {};
+const tool = makeEndmill(6.35, st); // feed 30, plunge 10, stepdown 3
+const D = 7.06e15; // hairpin miter-sum class (shrinkguard DEGEN)
+const joins = (n: number): [number, number][] =>
+  Array.from({ length: n }, () => [1.571, 10.025]);
+
+describe("contour guard: estFacing", () => {
+  // eight_parts P08 30x20 facing (facing_est pin), EM6.35.
+  // Absent-sharp fallback measured on base: 16.621.
+  function facing(est: PlanInputLayer["est"]): PlanInputLayer {
+    return {
+      layer: "FACING",
+      part: "P08",
+      operation: "facing",
+      start_depth: 0,
+      cut_depth: 3,
+      est: {
+        area_mm2: 597.917,
+        perimeter_mm: 100,
+        min_width_mm: 20,
+        depth_mm: 3,
+        bbox_mm: [550.25, 26.35, 580.25, 46.35],
+        loop_count: 1,
+        ...est,
+      },
+    };
+  }
+  const FALLBACK = 16.621;
+
+  test("controls: legit sharp/round/joins/kink/arc prices unmoved", () => {
+    expect(estFacing(facing({}), tool, st)).toBeCloseTo(FALLBACK, 3);
+    expect(
+      estFacing(
+        facing({ contour_sharp: 8, contour_round: 14.283, contour_round_joins: joins(4) }),
+        tool, st,
+      ),
+    ).toBeCloseTo(17.951, 3);
+    expect(
+      estFacing(facing({ contour_sharp: 8, contour_round: 14.283 }), tool, st),
+    ).toBeCloseTo(17.951, 3);
+    expect(estFacing(facing({ contour_sharp: 8 }), tool, st)).toBeCloseTo(16.439, 3);
+    // Scalar round is not charged under joins — hostile scalar
+    // with legit joins already prices legit and must stay.
+    expect(
+      estFacing(
+        facing({ contour_sharp: 8, contour_round: D, contour_round_joins: joins(4) }),
+        tool, st,
+      ),
+    ).toBeCloseTo(17.951, 3);
+    // NaN join theta/dMax: not charged, sharp-only price stands.
+    expect(
+      estFacing(
+        facing({ contour_sharp: 8, contour_round: 14.283, contour_round_joins: [[NaN, 9999]] }),
+        tool, st,
+      ),
+    ).toBeCloseTo(16.439, 3);
+    expect(
+      estFacing(
+        facing({ contour_sharp: 8, contour_round: 14.283, contour_round_joins: [[1.571, NaN]] }),
+        tool, st,
+      ),
+    ).toBeCloseTo(16.439, 3);
+    // Legit kink stub and arc pinch / circle arc.
+    expect(
+      estFacing(
+        facing({ contour_sharp: 8, contour_round: 0, contour_kink_joins: [[0.14, 0, 9999]] }),
+        tool, st,
+      ),
+    ).toBeCloseTo(16.469, 3);
+    expect(
+      estFacing(
+        facing({ contour_sharp: 0, contour_round: 0, contour_arcs: [[3.5, 2]] }),
+        tool, st,
+      ),
+    ).toBeCloseTo(12.72, 3);
+    expect(
+      estFacing(
+        facing({ contour_sharp: 0, contour_round: 0, contour_arcs: [[6.283, 50]] }),
+        tool, st,
+      ),
+    ).toBeCloseTo(16.621, 3);
+    // Plausible-but-large stands (linear-model limit, §4):
+    // sharp -500 is inside the cap and keeps its price.
+    expect(
+      estFacing(facing({ contour_sharp: -500, contour_round: 0 }), tool, st),
+    ).toBeCloseTo(70.203, 3);
+    // Merged cap scales with loop_count: sharp 1500 over 2
+    // loops is plausible and keeps the clamp-0 contour price.
+    expect(
+      estFacing(
+        facing({ loop_count: 2, contour_sharp: 1500, contour_round: 0 }),
+        tool, st,
+      ),
+    ).toBeCloseTo(12.72, 3);
+  });
+
+  test("degenerate sharp prices the Steiner-contour fallback", () => {
+    // Base: +D/+Inf 12.720 (contour free), -D 7.47e14 s,
+    // -Inf Infinity, NaN NaN, slit -59988 6368.284,
+    // spike-gated 200004 12.720, merged loop2 2500 12.720.
+    for (const sharp of [D, -D, NaN, Infinity, -Infinity, -59988, 200004]) {
+      expect(
+        estFacing(facing({ contour_sharp: sharp, contour_round: 0 }), tool, st),
+      ).toBeCloseTo(FALLBACK, 3);
+    }
+    expect(
+      estFacing(
+        facing({
+          contour_sharp: 200004,
+          contour_round: 200010.283,
+          contour_round_joins: [[3.141573, 0.01]],
+        }),
+        tool, st,
+      ),
+    ).toBeCloseTo(FALLBACK, 3);
+    expect(
+      estFacing(
+        facing({ loop_count: 2, contour_sharp: 2500, contour_round: 0 }),
+        tool, st,
+      ),
+    ).toBeCloseTo(FALLBACK, 3);
+  });
+
+  test("degenerate scalar round prices the fallback", () => {
+    // Base: +D 7.47e14 s, -D 12.720, NaN NaN, +Inf Infinity.
+    for (const round of [D, -D, NaN, Infinity]) {
+      expect(
+        estFacing(facing({ contour_sharp: 8, contour_round: round }), tool, st),
+      ).toBeCloseTo(FALLBACK, 3);
+    }
+  });
+
+  test("degenerate charged join/kink/arc prices the fallback", () => {
+    // Base: join pi 3.46e15 s, join 3.14 (term 2516) 282.575,
+    // kink pi 3.46e15 s, kink NaN NaN, arc -D 7.47e14 s,
+    // arc NaN NaN.
+    const cases: PlanInputLayer["est"][] = [
+      { contour_sharp: 8, contour_round: 14.283, contour_round_joins: [[Math.PI, 9999]] },
+      { contour_sharp: 8, contour_round: 14.283, contour_round_joins: [[3.14, 9999]] },
+      { contour_sharp: 8, contour_round: 0, contour_kink_joins: [[Math.PI, 0, 9999]] },
+      { contour_sharp: 8, contour_round: 0, contour_kink_joins: [[NaN, 0, 9999]] },
+      { contour_sharp: 0, contour_round: 0, contour_arcs: [[-D, 5]] },
+      { contour_sharp: 0, contour_round: 0, contour_arcs: [[NaN, 5]] },
+    ];
+    for (const est of cases) {
+      expect(estFacing(facing(est), tool, st)).toBeCloseTo(FALLBACK, 3);
+    }
+  });
+});
+
+describe("contour guard: outerContourPerim (estProfile/estFinish outer)", () => {
+  function profile(est: PlanInputLayer["est"]): PlanInputLayer {
+    return {
+      layer: "PROFILE_THRU",
+      operation: "profile",
+      part: "P06",
+      start_depth: 0,
+      cut_depth: 8,
+      est: { perimeter_mm: 160, depth_mm: 8, loop_count: 1, ...est },
+    };
+  }
+  // Steiner per loop, perim 160, measured on base.
+  const STEINER_P = 20.429;
+  const STEINER_F = 12.963;
+
+  test("controls: L40 legit and already-guarded degenerate price Steiner", () => {
+    const l40 = {
+      contour_sharp: 8,
+      contour_round: 17.854,
+      contour_round_joins: joins(5),
+    };
+    expect(estProfile(profile(l40), tool, st)).toBeCloseTo(20.291, 3);
+    expect(estFinish(profile(l40), tool, st)).toBeCloseTo(12.871, 3);
+    // Cap + finite/>0 check already guard these on base.
+    const cases: PlanInputLayer["est"][] = [
+      {},
+      { contour_sharp: -D, contour_round: 0 },
+      { contour_sharp: D, contour_round: 0 },
+      { contour_sharp: NaN, contour_round: 0 },
+      { contour_sharp: 8, contour_round: D, contour_round_joins: joins(5) },
+      { contour_sharp: 8, contour_round: -D, contour_round_joins: joins(5) },
+      { contour_sharp: 8, contour_round: NaN, contour_round_joins: joins(5) },
+      { contour_sharp: 8, contour_round: 17.854, contour_round_joins: [[NaN, 10]] },
+      { ...l40, contour_arcs: [[NaN, 5]] as [number, number][] },
+    ];
+    for (const est of cases) {
+      expect(estProfile(profile(est), tool, st)).toBeCloseTo(STEINER_P, 3);
+      expect(estFinish(profile(est), tool, st)).toBeCloseTo(STEINER_F, 3);
+    }
+  });
+
+  test("huge negative factor at large perim prices Steiner, not exact>0", () => {
+    // Base: sharp -2000/perim 10000 estProfile 367.433,
+    // round -2000+joins5 363.622, loop2 sharp -3000 55.887.
+    // Fallbacks measured on base with fields absent.
+    expect(
+      estProfile(
+        profile({ perimeter_mm: 10000, contour_sharp: -2000, contour_round: 0 }),
+        tool, st,
+      ),
+    ).toBeCloseTo(1004.428, 3);
+    expect(
+      estFinish(
+        profile({ perimeter_mm: 10000, contour_sharp: -2000, contour_round: 0 }),
+        tool, st,
+      ),
+    ).toBeCloseTo(668.957, 3);
+    expect(
+      estProfile(
+        profile({
+          perimeter_mm: 10000,
+          contour_sharp: 8,
+          contour_round: -2000,
+          contour_round_joins: joins(5),
+        }),
+        tool, st,
+      ),
+    ).toBeCloseTo(1004.428, 3);
+    expect(
+      estProfile(
+        profile({
+          perimeter_mm: 10000,
+          loop_count: 2,
+          contour_sharp: -3000,
+          contour_round: 0,
+        }),
+        tool, st,
+      ),
+    ).toBeCloseTo(1012.377, 3);
+    // Merged cap scales: loop2 sharp -1500 is plausible and
+    // keeps its exact price (measured on base).
+    expect(
+      estProfile(
+        profile({
+          perimeter_mm: 10000,
+          loop_count: 2,
+          contour_sharp: -1500,
+          contour_round: 0,
+        }),
+        tool, st,
+      ),
+    ).toBeCloseTo(532.137, 3);
+  });
+});
