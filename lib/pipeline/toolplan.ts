@@ -921,7 +921,21 @@ function filledBand(ledges: PocketNotch[], isH: boolean): FilledBand {
  * count. Rings shrink by the filled outline's shrink
  * factor S (P_filled - S*d), not 2*pi. The caller passes
  * the guarded factor (shrinkFactor): a degenerate shrink
- * arrives as Steiner, never raw. */
+ * arrives as Steiner, never raw.
+ * Island contours (v426filledisland, ramphoriz §4.5): the
+ * generator flies every island contour after the runs, per
+ * level, re-entered from clearance with the same ramp +
+ * flat entry as a run — priced here as one extra run per
+ * island (contour length island perim + 2*pi*(toolR +
+ * allowance), the island branch's Steiner form; start at
+ * start_mm + (toolR + allowance)*outward), with the
+ * sequence horizontals run-end -> contour -> ... -> next
+ * level's first run. Records must match island_count and
+ * be complete (the island branch's guards); otherwise the
+ * contours price as before — never invented. The rings'
+ * own island clipping is NOT modelled (the filled rings
+ * clip only against ledges here; pocketRings also clips
+ * against islands) — a filed over-price residual. */
 function estPocketFilled(
   layer: PlanInputLayer,
   tool: PlanTool,
@@ -1102,6 +1116,34 @@ function estPocketFilled(
     for (const len of runLens) cutLenPerLevel += Math.hypot(len, rampDrop) + len;
     totalRuns += rec.runs;
   }
+  // Island contours (see the header note): one extra
+  // re-entered run per island per level — cut ramp + flat
+  // here, entry plunge + retract via totalRuns below,
+  // horizontals in the sequence terms below.
+  const islandRecs = e.islands ?? null;
+  const islands =
+    islandRecs !== null &&
+    islandRecs.length > 0 &&
+    islandRecs.length === (e.island_count ?? 0) &&
+    islandRecs.every(
+      (isl) =>
+        isl.perim_mm > 0 &&
+        isl.bbox_mm &&
+        isl.start_mm &&
+        isl.outward_mm &&
+        Math.abs(Math.hypot(isl.outward_mm[0], isl.outward_mm[1]) - 1) <= 0.01,
+    )
+      ? islandRecs
+      : [];
+  const islandStarts: [number, number][] = islands.map((isl) => [
+    isl.start_mm[0] + (toolR + allowance) * isl.outward_mm[0],
+    isl.start_mm[1] + (toolR + allowance) * isl.outward_mm[1],
+  ]);
+  for (const isl of islands) {
+    const contourLen = isl.perim_mm + 2 * Math.PI * (toolR + allowance);
+    cutLenPerLevel += Math.hypot(contourLen, rampDrop) + contourLen;
+    totalRuns += 1;
+  }
   // Horizontal rapids between consecutive runs, in traversal
   // order (ring 0's runs, ring 1's runs, ...).
   let totalHoriz = 0.0;
@@ -1124,6 +1166,15 @@ function estPocketFilled(
       totalHoriz += Math.hypot(start[0] - end[0], start[1] - end[1]);
     }
   }
+  // Island contours follow the runs each level: horizontal
+  // rapids last run end -> first contour -> ... in order.
+  if (islandStarts.length > 0 && ringData.length > 0) {
+    let prev = ringData[ringData.length - 1]!.last_end;
+    for (const start of islandStarts) {
+      totalHoriz += Math.hypot(start[0] - prev[0], start[1] - prev[1]);
+      prev = start;
+    }
+  }
   // cutting: ramp (3D) + flat per run per level (above)
   const cutT = (nPasses * cutLenPerLevel) / feed;
   // entry plunges: one feed-down per run per level, exact per
@@ -1144,11 +1195,16 @@ function estPocketFilled(
     rapidS += (gap + levelDepth) / RAPID_MM_S;
   }
   total += totalRuns * rapidS + (nPasses * totalHoriz) / RAPID_MM_S;
-  // inter-level rapid: from the last ring's end (its start
-  // corner) to the first ring's first run, once per level boundary
+  // inter-level rapid: from the last item's end (the last
+  // island contour's start when islands fly, else the last
+  // ring's end) to the first ring's first run, once per
+  // level boundary
   if (nPasses > 1 && ringData.length > 0) {
     const firstStart = ringData[0]!.first_start;
-    const lastEnd = ringData[ringData.length - 1]!.last_end;
+    const lastEnd =
+      islandStarts.length > 0
+        ? islandStarts[islandStarts.length - 1]!
+        : ringData[ringData.length - 1]!.last_end;
     total += ((nPasses - 1) * Math.hypot(firstStart[0] - lastEnd[0], firstStart[1] - lastEnd[1])) / RAPID_MM_S;
   }
   return total;
