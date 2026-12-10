@@ -311,4 +311,106 @@ describe("contour guard: outerContourPerim (estProfile/estFinish outer)", () => 
       ),
     ).toBeCloseTo(534.537, 3);
   });
+
+  // v426kinkjoinbogus (kinkconcavejunction §4.4): hand/stored
+  // contour_kink_joins_out records were trusted as-is. The
+  // classifier only emits delta in (0, pi) (turn > 1e-4 next
+  // to an arc; delta can round to 0.000 at 3 dp), but a bogus
+  // charged delta near pi subtracts excess 2*tan(delta/2) -
+  // delta ~ 2513 at delta 3.14, pulling the factor far below
+  // the 2*pi cap: at perim 10000 exact stays > 0 and prices
+  // 210.577/137.923 against Steiner 1007.128/668.957 (base
+  // probe). Negative delta adds instead (delta -0.5 prices
+  // 22.994 over the legit 22.991; -2 caps to Steiner), and
+  // many plausible records sum unbounded (10000 x delta
+  // 1.571, excess 4292, at perim 100000 prices 8643.622
+  // against Steiner 10007.128). Guard semantics mirror
+  // estFacing's charged kink term: a charged record is
+  // plausible only for delta 0 (the rounded-to-zero form,
+  // excess 0) or a plausibleJoinTerm delta, and the charged
+  // excess sum stays under the same 1000/loop cap; implausible
+  // prices Steiner per loop. Gated-off records (window
+  // excludes d, NaN/inverted window) are not charged and keep
+  // the legit price, like estFacing.
+  test("bogus charged kink-out delta prices Steiner, controls unmoved", () => {
+    const l40 = {
+      contour_sharp: 8,
+      contour_round: 17.854,
+      contour_round_joins: joins(5),
+    };
+    const out = (delta: number): [number, number, number][] => [[delta, 0, 9999]];
+    // Controls: legit record, rounded-to-zero delta, and
+    // gated-off bogus records keep their base prices.
+    expect(
+      estProfile(profile({ ...l40, contour_kink_joins_out: [...out(0.524), ...out(0.524)] }), tool, st),
+    ).toBeCloseTo(22.983, 3);
+    expect(
+      estFinish(profile({ ...l40, contour_kink_joins_out: [...out(0.524), ...out(0.524)] }), tool, st),
+    ).toBeCloseTo(12.866, 3);
+    expect(estProfile(profile({ ...l40, contour_kink_joins_out: out(0) }), tool, st)).toBeCloseTo(22.991, 3);
+    for (const rec of [[3.14, 10, 9999], [3.14, NaN, 9999], [3.14, 9999, 0]] as [number, number, number][]) {
+      expect(estProfile(profile({ ...l40, contour_kink_joins_out: [rec] }), tool, st)).toBeCloseTo(22.991, 3);
+      expect(estFinish(profile({ ...l40, contour_kink_joins_out: [rec] }), tool, st)).toBeCloseTo(12.871, 3);
+    }
+    // Plausible-but-large stands (linear-model limit, like
+    // sharp -500): delta 3.137 has term 874 <= 1000 and keeps
+    // its exact price at perim 10000 (base probe).
+    expect(
+      estProfile(profile({ ...l40, perimeter_mm: 10000, contour_kink_joins_out: out(3.137) }), tool, st),
+    ).toBeCloseTo(731.459, 3);
+    // Bogus charged deltas price Steiner. Base: 3.14 at
+    // perim 10000 under-prices (above), -0.5 over-prices
+    // 22.994/12.873, malformed entries throw or charge a
+    // string delta (22.987); pi/>pi/NaN/Inf already fell
+    // back to Steiner through exact <= 0 / NaN / the cap.
+    for (const delta of [3.14, Math.PI, 3.2, -0.5, -2, NaN, Infinity]) {
+      expect(estProfile(profile({ ...l40, contour_kink_joins_out: out(delta) }), tool, st)).toBeCloseTo(STEINER_P, 3);
+      expect(estFinish(profile({ ...l40, contour_kink_joins_out: out(delta) }), tool, st)).toBeCloseTo(STEINER_F, 3);
+    }
+    expect(
+      estProfile(profile({ ...l40, perimeter_mm: 10000, contour_kink_joins_out: out(3.14) }), tool, st),
+    ).toBeCloseTo(1007.128, 3);
+    expect(
+      estFinish(profile({ ...l40, perimeter_mm: 10000, contour_kink_joins_out: out(3.14) }), tool, st),
+    ).toBeCloseTo(668.957, 3);
+    for (const bad of [[5], [null], [["0.524", 0, 9999]]] as unknown[]) {
+      const est = { ...l40, contour_kink_joins_out: bad } as PlanInputLayer["est"];
+      expect(estProfile(profile(est), tool, st)).toBeCloseTo(STEINER_P, 3);
+      expect(estFinish(profile(est), tool, st)).toBeCloseTo(STEINER_F, 3);
+    }
+  });
+
+  test("aggregate charged kink-out excess over 1000/loop prices Steiner", () => {
+    const l40 = {
+      contour_sharp: 8,
+      contour_round: 17.854,
+      contour_round_joins: joins(5),
+    };
+    const many = (n: number): [number, number, number][] =>
+      Array.from({ length: n }, () => [1.571, 0, 9999]);
+    // Base: 10000 records (excess 4292) at perim 100000
+    // price 8643.622/5759.953, not Steiner.
+    expect(
+      estProfile(profile({ ...l40, perimeter_mm: 100000, contour_kink_joins_out: many(10000) }), tool, st),
+    ).toBeCloseTo(10007.128, 3);
+    expect(
+      estFinish(profile({ ...l40, perimeter_mm: 100000, contour_kink_joins_out: many(10000) }), tool, st),
+    ).toBeCloseTo(6668.957, 3);
+    // Under the cap stands: 1000 records (excess 429) keep
+    // the base price; the cap scales with loops, so 3000
+    // records (excess 1288) stand at loop_count 2 but price
+    // Steiner at loop_count 1 (base loop2 price 9603.633).
+    expect(
+      estProfile(profile({ ...l40, perimeter_mm: 10000, contour_kink_joins_out: many(1000) }), tool, st),
+    ).toBeCloseTo(870.654, 3);
+    expect(
+      estProfile(
+        profile({ ...l40, perimeter_mm: 100000, loop_count: 2, contour_kink_joins_out: many(3000) }),
+        tool, st,
+      ),
+    ).toBeCloseTo(9603.633, 3);
+    expect(
+      estProfile(profile({ ...l40, perimeter_mm: 100000, contour_kink_joins_out: many(3000) }), tool, st),
+    ).toBeCloseTo(10007.128, 3);
+  });
 });
