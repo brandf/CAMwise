@@ -58,6 +58,11 @@ function totals(r: { plans: { cutting_seconds: number; change_seconds: number }[
   return [r.plans[0]!.cutting_seconds, r.plans[0]!.change_seconds];
 }
 
+// Explicit 30_000 on every leg (v426multiparttimeout,
+// drillcliff §4.4): bun's 5 s default flaked the kookabus legs
+// at 6.5-11.2 s under fleet load (no assert failure); fresh
+// base legs measured 1.24-4.46 s at loadavg ~19-20. Decision
+// record + measurements: multipart_timeout_pin.test.ts.
 describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
   test("kookabus: profileCaps override is used verbatim, not derived", () => {
     const job = benchJob("kookabus");
@@ -80,7 +85,7 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
     expect(r.error).toBeNull();
     expect(r.profileCaps).toEqual(packedCaps);
     expect(totals(r)).toEqual([5363.0, 360]);
-  });
+  }, 30_000);
 
   test("kookabus: empty profileCaps {} means scene no-caps, never derive", () => {
     const job = benchJob("kookabus");
@@ -101,7 +106,7 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
     expect(r.error).toBeNull();
     expect(r.profileCaps).toEqual({});
     expect(totals(r)).toEqual([5345.0, 360]);
-  });
+  }, 30_000);
 
   test("container: partMinDims override is used verbatim", () => {
     const job = benchJob("container");
@@ -120,7 +125,7 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
     );
     expect(r.error).toBeNull();
     expect(totals(r)).toEqual([307.8, 120]);
-  });
+  }, 30_000);
 
   test("no overrides: derivation unchanged (stages.plan path)", () => {
     const job = benchJob("kookabus");
@@ -139,7 +144,7 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
       P03_P03: 9.525,
     });
     expect(totals(r)).toEqual([5363.0, 360]);
-  });
+  }, 30_000);
 
   // v426kookpin adjudication (battery log §0): f6fe3db
   // (kookgouge M2) flattened filled open runs backward and
@@ -189,5 +194,5 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
     expect([nocaps.plans[1]!.cutting_seconds, nocaps.plans[1]!.change_seconds]).toEqual([
       5363.0, 360,
     ]);
-  });
+  }, 30_000);
 });
