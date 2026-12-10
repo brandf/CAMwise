@@ -130,9 +130,8 @@ function envelope(dir: string): OpOut[] {
 // one full contour traversal flat at z_bottom (v426tablesszbot —
 // tab-less bottom pass; without it the level is only the helical
 // descent and leaves a ramp floor). The exact-moves pins in this
-// file predate that traversal and are stale by exactly its move
-// count; this structural pin locks the adjudication so the re-pin
-// is measured against intended geometry, not blind.
+// file include that traversal (re-pinned measured, v426grainmoves
+// M2); this structural pin locks the semantics behind the count.
 function expectFlatBottomTraversal(op: OpOut, flatMoves: number): void {
   const flat = op.moves.slice(-(flatMoves + 1), -1);
   expect(flat.length).toBe(flatMoves);
@@ -158,7 +157,7 @@ describe("tear-out risk flag on high-risk exit edges (V4.21e)", () => {
     // Exact moves per op (10 rough + finish): the closed-flag-only
     // fixture (no repeated first point) must emit identically.
     expect(ops.map((o) => o.moves.length)).toEqual(
-      [13, 12, 12, 12, 12, 12, 12, 12, 12, 12, 19],
+      [13, 12, 12, 12, 12, 12, 12, 12, 12, 21, 19],
     );
     const expected: TearOutRisk[] = [{
       loop: 0, direction: "climb", long_axis: "y", grain: "x",
@@ -197,7 +196,7 @@ describe("tear-out risk flag on high-risk exit edges (V4.21e)", () => {
     // Bottom level: helical descent + 4-feed flat traversal.
     expectFlatBottomTraversal(ops.at(-1)!, 4);
     expect(ops.map((o) => o.moves.length)).toEqual(
-      [7, 7, 7, 7, 7, 7, 7, 7, 7, 7],
+      [7, 7, 7, 7, 7, 7, 7, 7, 7, 11],
     );
     const rough0 = ops.find((o) => o.pass.kind === "rough" && o.pass.stepdown_index === 0)!;
     expect(rough0.tear_out_risks).toEqual([{

@@ -127,9 +127,8 @@ function envelope(dir: string): OpOut[] {
 // one full contour traversal flat at z_bottom (v426tablesszbot —
 // tab-less bottom pass; without it the level is only the helical
 // descent and leaves a ramp floor). The exact-moves pins in this
-// file predate that traversal and are stale by exactly its move
-// count; this structural pin locks the adjudication so the re-pin
-// is measured against intended geometry, not blind.
+// file include that traversal (re-pinned measured, v426grainmoves
+// M2); this structural pin locks the semantics behind the count.
 function expectFlatBottomTraversal(op: OpOut, flatMoves: number): void {
   const flat = op.moves.slice(-(flatMoves + 1), -1);
   expect(flat.length).toBe(flatMoves);
@@ -157,7 +156,7 @@ describe("per-loop cut direction favors the critical edges (V4.21c)", () => {
     // Exact moves per op (10 rough + finish): the closed-flag-only
     // fixture (no repeated first point) must emit identically.
     expect(ops.map((o) => o.moves.length)).toEqual(
-      [13, 12, 12, 12, 12, 12, 12, 12, 12, 12, 19],
+      [13, 12, 12, 12, 12, 12, 12, 12, 12, 21, 19],
     );
     const expected: CutDirRecord[] = [{ loop: 0, direction: "conventional", grain_aligned: true, long_axis: "x" }];
     for (const o of rough) expect(o.cut_directions).toEqual(expected);
