@@ -116,18 +116,18 @@ const rectClip = (gap: number) => ({
 describe("estFinish: clipped-by-island finish prices zero", () => {
   test("circle island gap 5 < dia: est 0, generator flies 0", () => {
     // Base: 18.694 (outer + island contours, both skipped).
-    expect(estFinish(pocket({ ...CIRCLE_CLIP }), tool, st)).toBe(0);
+    expect(estFinish(pocket({ ...CIRCLE_CLIP }), tool, st, [])).toBe(0);
   });
 
   test("rect island gap 5: est 0", () => {
     // Base: 23.269.
-    expect(estFinish(pocket(rectClip(5)), tool, st)).toBe(0);
+    expect(estFinish(pocket(rectClip(5)), tool, st, [])).toBe(0);
   });
 
   test("boundary: gap 6.30 clipped, gap 6.34 flown at full price", () => {
     // Generator threshold dia - 0.01 = 6.34 (§0: 6.34 moves 30,
     // 6.30 moves 0). The flown price is the rect island price.
-    expect(estFinish(pocket(rectClip(6.3)), tool, st)).toBe(0);
+    expect(estFinish(pocket(rectClip(6.3)), tool, st, [])).toBe(0);
     expect(estFinish(pocket(rectClip(6.34)), tool, st)).toBeCloseTo(23.269, 3);
   });
 
@@ -151,7 +151,7 @@ describe("estFinish: clipped-by-island finish prices zero", () => {
       ...CIRCLE_CLIP, island_count: 2,
       islands: [island(31.416, [40, 40, 50, 50]), island(62.832, [55, 40, 75, 60])],
     });
-    expect(estFinish(L, tool, st)).toBe(0);
+    expect(estFinish(L, tool, st, [])).toBe(0);
   });
 
   test("multi-loop merged layer: priced as today (no attribution)", () => {
@@ -209,7 +209,8 @@ describe("estFinish: clipped-by-island finish prices zero", () => {
 
 // §5 step-edge guard: rect 60x60, island right gap 5 (proving
 // side = right), shallow floor_z 4. Full price-as-today 23.269.
-const shallow = (): PlanInputLayer => ({ ...pocket(rectClip(5)), floor_z: 4 });
+const shallow = (): PlanInputLayer =>
+  ({ ...pocket(rectClip(5)), layer: "POCKET_D4.00", floor_z: 4 });
 function sibling(
   layer: string,
   operation: PlanInputLayer["operation"],
@@ -306,7 +307,7 @@ describe("estFinish: step edge on the proving side guards the zero (§5)", () =>
         bbox_mm: [20, 20, 80, 80], island_count: 2,
         islands: [island(80, [55, 40, 75, 60]), island(80, [25, 40, 45, 60])],
       }),
-      floor_z: 4,
+      layer: "POCKET_D4.00", floor_z: 4,
     };
     expect(estFinish(L, tool, st, [deeperRight()])).toBe(0);
   });

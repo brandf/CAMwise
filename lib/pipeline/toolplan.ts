@@ -2186,21 +2186,39 @@ function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings,
  * the bbox side gap: the true wall-island gap never exceeds
  * it (the ray from the island's extreme point toward its bbox
  * side exits the pocket within the side gap), so a side gap
- * under dia - 0.01 is sufficient, never a false zero; it is
- * not necessary — a reentrant wall (island near a notch, bbox
- * gap wide) clips unseen and still over-prices, as do merged
- * multi-loop layers (no island-to-loop attribution in the
- * stored est) and child-outer layers (the child finish flies,
- * unpriced). Those price as today; the exact model needs a
+ * under dia - 0.01 proves the UNIFORM ring clips. It does not
+ * alone prove the finish flies nothing (battery §5): with a
+ * deeper neighbour — a deeper pocket or a through profile of
+ * the same part — the F13 step overcut rides the shared wall
+ * instead of offsetting toolR inside it, the ring-island gap
+ * becomes the wall-island gap, and the finish flies (rect gap
+ * 5 + deeper pocket on the island-side wall: 34 moves, flown
+ * nominal 23.422 s). The zero is therefore guarded by the
+ * sibling layers: it fires only when the sibling set is known
+ * and no qualifying deeper/profile sibling can put a step edge
+ * on the proving side (touching that side of the layer bbox,
+ * or reaching within a diameter of the proving island — the
+ * annular/notch forms; a sibling with no bbox, e.g. classify's
+ * THROUGH_CUT, cannot be ruled out). Unknown siblings price
+ * as today, never assumed none. The guard is an over-approx:
+ * a guarded finish that still clips over-prices (battery
+ * §4.5), it never zeroes a flown one on the guarded forms.
+ * The bbox proof is also not necessary — a reentrant wall
+ * (island near a notch, bbox gap wide) clips unseen and still
+ * over-prices, as do merged multi-loop layers (no
+ * island-to-loop attribution in the stored est) and
+ * child-outer layers (the child finish flies, unpriced).
+ * Those price as today; the exact model needs a
  * classifier-emitted true island-wall gap. */
-export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings, _siblings?: PlanInputLayer[]): number {
+export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings, siblings?: PlanInputLayer[]): number {
   const e = layer.est;
   if (
     layer.operation === "pocket" &&
     (e.loop_count ?? 1) === 1 &&
     !(e.child_outers?.length) &&
     tool.dia_mm > 0 &&
-    Number.isFinite(tool.dia_mm)
+    Number.isFinite(tool.dia_mm) &&
+    siblings !== undefined
   ) {
     const bb = e.bbox_mm;
     const validBox = (b: unknown): b is [number, number, number, number] =>
@@ -2208,6 +2226,58 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
       b.every((v) => typeof v === "number" && Number.isFinite(v)) &&
       b[2] > b[0] && b[3] > b[1];
     if (validBox(bb)) {
+      // Qualifying step-edge siblings, mirroring the generator's
+      // deeperFor: same part, a profile, or a pocket with a
+      // strictly lower floor_z (both floors known). Anything
+      // else cannot overcut this ring.
+      const qualifying = siblings.filter((other) =>
+        other.layer !== layer.layer &&
+        (other.part ?? null) === (layer.part ?? null) &&
+        (other.operation === "profile" ||
+          (other.operation === "pocket" &&
+            other.floor_z != null && layer.floor_z != null &&
+            other.floor_z < layer.floor_z)));
+      const TOL = 0.01; // bbox 3 dp rounding + shared-wall slack
+      // Can this sibling put a step edge where it rescues the
+      // proving island? Over-approx, safe direction only:
+      // no bbox proves nothing (classify's THROUGH_CUT carries
+      // none); touching the proving side of the layer bbox; or
+      // reaching within a diameter of the island (annular
+      // deeper pocket, notch wall) — except a profile bbox
+      // strictly containing the layer, which is the part
+      // outline (PROFILE_THRU), not a step edge at the island.
+      const stepPossible = (
+        ib: [number, number, number, number],
+        proving: boolean[],
+      ): boolean => qualifying.some((other) => {
+        const sb = other.est.bbox_mm;
+        if (!validBox(sb)) return true;
+        const overlap = (a0: number, a1: number, b0: number, b1: number) =>
+          a0 <= b1 + TOL && b0 <= a1 + TOL;
+        const touch = [
+          Math.abs(sb[2] - bb[0]) <= TOL || Math.abs(sb[0] - bb[0]) <= TOL,
+          Math.abs(sb[0] - bb[2]) <= TOL || Math.abs(sb[2] - bb[2]) <= TOL,
+          Math.abs(sb[3] - bb[1]) <= TOL || Math.abs(sb[1] - bb[1]) <= TOL,
+          Math.abs(sb[1] - bb[3]) <= TOL || Math.abs(sb[3] - bb[3]) <= TOL,
+        ];
+        const sideOverlap = [
+          overlap(sb[1], sb[3], bb[1], bb[3]),
+          overlap(sb[1], sb[3], bb[1], bb[3]),
+          overlap(sb[0], sb[2], bb[0], bb[2]),
+          overlap(sb[0], sb[2], bb[0], bb[2]),
+        ];
+        if (proving.some((pr, i) => pr && touch[i] && sideOverlap[i])) return true;
+        const dia = tool.dia_mm;
+        const reachesIsland =
+          overlap(sb[0], sb[2], ib[0] - dia, ib[2] + dia) &&
+          overlap(sb[1], sb[3], ib[1] - dia, ib[3] + dia);
+        if (!reachesIsland) return false;
+        const outlineProfile =
+          other.operation === "profile" &&
+          sb[0] < bb[0] - TOL && sb[1] < bb[1] - TOL &&
+          sb[2] > bb[2] + TOL && sb[3] > bb[3] + TOL;
+        return !outlineProfile;
+      });
       for (const isl of e.islands ?? []) {
         const ib = isl.bbox_mm;
         if (!validBox(ib)) continue;
@@ -2215,8 +2285,9 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
         // hand-written nonsense outside it proves nothing.
         if (ib[0] < bb[0] - 0.002 || ib[1] < bb[1] - 0.002 ||
             ib[2] > bb[2] + 0.002 || ib[3] > bb[3] + 0.002) continue;
-        const sideGap = Math.min(ib[0] - bb[0], bb[2] - ib[2], ib[1] - bb[1], bb[3] - ib[3]);
-        if (sideGap < tool.dia_mm - 0.01 - 1e-9) return 0;
+        const gaps = [ib[0] - bb[0], bb[2] - ib[2], ib[1] - bb[1], bb[3] - ib[3]];
+        const proving = gaps.map((g) => g < tool.dia_mm - 0.01 - 1e-9);
+        if (proving.some(Boolean) && !stepPossible(ib, proving)) return 0;
       }
     }
   }
@@ -2812,6 +2883,7 @@ function finishVariant(
   emSet: Set<number>,
   emTools: Map<number, PlanTool>,
   st: ToolplanSettings,
+  siblings: PlanInputLayer[],
 ): AssignedEntry[] | null {
   const allow = st.finish_allowance_mm ?? 0.5;
   const out: AssignedEntry[] = [];
@@ -2879,7 +2951,7 @@ function finishVariant(
       kind: "finish",
       allowance_mm: 0.0,
       note: `finish pass — corners to R${pyFormatFixed(ftool.dia_mm / 2, 2)} mm`,
-      seconds: estFinish(L, ftool, st),
+      seconds: estFinish(L, ftool, st, siblings),
       depends_on_entry: out.length - 1, // after its rough pass
       depends_on: undefined,
     };
@@ -3743,7 +3815,7 @@ export function planTools(
                 bnTool,
                 "finish",
                 `finish pass — floor fillet to R${pyFormatFixed(filletRc, 2)} mm (bull-nose)`,
-                estFinish(L, bnTool, st),
+                estFinish(L, bnTool, st, layers),
               ),
               depends_on_entry: assigned.length - 1, // after its rough pass
               depends_on: undefined,
@@ -3888,7 +3960,7 @@ export function planTools(
       if (assigned.length === 0) continue;
       const variants: ["single" | "finish", AssignedEntry[]][] = [["single", assigned]];
       if (wantFinish) {
-        const fin = finishVariant(assigned, emSet, emTools, st);
+        const fin = finishVariant(assigned, emSet, emTools, st, layers);
         if (fin !== null) variants.push(["finish", fin]);
       }
       for (const [variant, entries] of variants) {
