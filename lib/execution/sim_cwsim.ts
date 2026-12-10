@@ -1,12 +1,22 @@
 // execution/sim_cwsim.ts — V4.20 Slice 9 (§15.5): the native
 // `.cwsim` interval file.
 //
-// Uses: reload without re-simming (the raycaster reads it
-// directly), the validator's input, chunk-by-chunk diff,
-// archive/share. The file is written streaming, per chunk —
-// the writer never holds the whole file — and read back into a
-// SimGrid the raycaster (and the mesh builder) consume as if
-// it had just been simulated.
+// Intended uses: reload without re-simming (the raycaster
+// reads it directly), the validator's input, chunk-by-chunk
+// diff, archive/share. The file is written streaming, per
+// chunk — the writer never holds the whole file — and read
+// back into a SimGrid the raycaster (and the mesh builder)
+// consume as if it had just been simulated. None of those
+// production paths exists yet (v426firstcaller decision
+// record, cwsimcaller §4.1): the validator sims fresh and
+// writes delta.bin + snapshots, the raycaster's only callers
+// are benches on a fresh grid, stored-sim reload is
+// delta.bin, and the sole writer is the slice9 bench export
+// — so no job dir holds a .cwsim and there is no production
+// reader caller to wire. The trigger and the contract the
+// first caller must meet are recorded on readCwsimForJob
+// below; a census pin in sim_cwsim.test.ts goes RED when a
+// production/bench file first references the reader.
 //
 // Layout (all integers little-endian):
 //   header, 145 bytes:
@@ -86,7 +96,8 @@
 //
 // The reader refuses with named errors: cwsim_bad_magic,
 // cwsim_version, cwsim_truncated, cwsim_toolpaths_mismatch,
-// cwsim_stock_mismatch, cwsim_bad_chunk. The toolpaths hash is
+// cwsim_stock_mismatch, cwsim_pitch_mismatch, cwsim_bad_chunk.
+// The toolpaths hash is
 // checked on open — a file written for one job's toolpaths never
 // silently loads against another's. The header origin/top/extent
 // are self-describing, so a caller loading against a job also
@@ -732,7 +743,28 @@ export function readCwsim(
  * cwsim_stock_mismatch / cwsim_pitch_mismatch) before any chunk
  * is decoded. The pitch comparison is exact f64, like
  * origin/top: the header pitch is a bit-identical copy of the
- * writing grid's pitchMm, so no tolerance is owed. */
+ * writing grid's pitchMm, so no tolerance is owed.
+ *
+ * Decision record (v426firstcaller, cwsimcaller §4.1): no
+ * production caller exists yet, by adjudication, not
+ * oversight — the validator sims fresh in-run (writing
+ * delta.bin + snapshots, never a .cwsim), the raycaster runs
+ * bench-only on fresh grids, and stored-sim reload is
+ * delta.bin, so no path legitimately needs a stored .cwsim
+ * today and none was invented. Trigger: the first path that
+ * loads a stored .cwsim against a job (production
+ * raycast/render reload, validator-from-archive, view load,
+ * archive import) reads through here, stating all three
+ * expectations from their exact sources — toolpathsHash =
+ * tierDigestFor(prep) (the 16-hex header digest, not the sim
+ * section's toolpaths_sha256), stock = prep.stock, pitchMm =
+ * prep.pitch.pitch_mm (f64 source, never sheet/nx or an f32
+ * header) — and lands the production writer + job-dir
+ * contract (file location, write/invalidate/cleanup, F-map
+ * presence) in the same slice; a reader alone has nothing to
+ * read. Never readCwsim with partial expectations against a
+ * job. If that caller cannot state all three, re-adjudicate
+ * then; do not widen CwsimJobExpectation silently. */
 export function readCwsimForJob(bytes: Uint8Array, expected: CwsimJobExpectation): CwsimRead {
   if (
     !expected
