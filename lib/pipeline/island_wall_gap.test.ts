@@ -38,6 +38,8 @@ import {
   toolplanSettings,
   type PlanInputLayer,
 } from "./toolplan.ts";
+import { islandWallGapMm } from "./classify.ts";
+import type { ClassSeg } from "../geometry/index.ts";
 import type { ToolplanConfig } from "../model/index.ts";
 
 const CFG: ToolplanConfig = {
@@ -131,17 +133,33 @@ describe("planner: won't-fly island finish is not selected (L-notch)", () => {
   });
 
   test("bull-nose blocked by the gap: single pass names the uncut fillet", () => {
+    // wall_gap 4.5 also clips BR4.76, and R2 fits no smaller
+    // bull-nose, so every plan is a single pass and the note
+    // must name the island gap (at wall_gap 6 the planner
+    // returns only the flying BR4.76 pair).
     const { plans, error } = planTools(
-      [notchLayer({ fillet: 2, wallGap: 6 })],
+      [notchLayer({ fillet: 2, wallGap: 4.5 })],
       st,
       70,
       { P01: 10 },
     );
     expect(error).toBeNull();
-    const big = plans.find((p) => p.tools.some((t) => t.id === "EM9.53"))!;
-    expect(big.layers.some((l) => l.kind === "finish")).toBe(false);
-    expect(big.layers[0]!.note).toContain("NOT cut");
-    expect(big.layers[0]!.note).toContain("island");
+    expect(plans.length).toBeGreaterThan(0);
+    // No bull-nose finish, and no finish at all above the gap
+    // (a flat finishVariant finish at EM3.17 flies and stands).
+    for (const p of plans) {
+      for (const l of p.layers.filter((x) => x.kind === "finish")) {
+        expect(l.tool_id.startsWith("BR")).toBe(false);
+        expect(p.tools.find((t) => t.id === l.tool_id)!.dia_mm).toBeLessThanOrEqual(4.51);
+      }
+    }
+    // The single-pass plans name the uncut fillet and the gap.
+    const singles = plans.filter((p) => p.layers.length === 1);
+    expect(singles.length).toBeGreaterThan(0);
+    for (const p of singles) {
+      expect(p.layers[0]!.note).toContain("NOT cut");
+      expect(p.layers[0]!.note).toContain("island wall gap 4.50");
+    }
   });
 
   test("boundary: wall_gap 6.34 admits EM6.35 (generator flies gap >= dia - 0.01)", () => {
@@ -162,5 +180,39 @@ describe("planner: won't-fly island finish is not selected (L-notch)", () => {
   test("absent wall_gap_mm: selects as today, never invented", () => {
     const fin = finishEntries(notchLayer({}));
     expect(fin.some((f) => f.tool_id === "EM6.35" && Math.abs(f.seconds - 28.6) < 0.01)).toBe(true);
+  });
+});
+
+describe("classifier: islandWallGapMm measures the true gap", () => {
+  const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
+    kind: "line",
+    p1: { x: x1, y: y1 },
+    p2: { x: x2, y: y2 },
+  });
+  const rect = (x0: number, y0: number, x1: number, y1: number): ClassSeg[] => [
+    line(x0, y0, x1, y0),
+    line(x1, y0, x1, y1),
+    line(x1, y1, x0, y1),
+    line(x0, y1, x0, y0),
+  ];
+
+  test("L-notch: true gap 6 where the bbox gap reads 14", () => {
+    const pts: [number, number][] = [[0, 0], [70, 0], [70, 70], [44, 70], [44, 44], [0, 44]];
+    const outer = pts.map((p, i) => line(p[0], p[1], pts[(i + 1) % 6]![0], pts[(i + 1) % 6]![1]));
+    expect(islandWallGapMm(outer, rect(14, 18, 54, 38))).toBeCloseTo(6, 9);
+  });
+
+  test("rect island: gap is the side gap", () => {
+    expect(islandWallGapMm(rect(0, 0, 60, 60), rect(35, 20, 55, 40))).toBeCloseTo(5, 9);
+  });
+
+  test("offset circles: interior-interior arc minimum", () => {
+    const outer: ClassSeg[] = [{ kind: "circle", c: { x: 0, y: 0 }, r: 30 }];
+    const island: ClassSeg[] = [{ kind: "circle", c: { x: 15, y: 0 }, r: 10 }];
+    expect(islandWallGapMm(outer, island)).toBeCloseTo(5, 3);
+  });
+
+  test("island touching the wall: gap 0", () => {
+    expect(islandWallGapMm(rect(0, 0, 60, 60), rect(40, 20, 60, 40))).toBe(0);
   });
 });

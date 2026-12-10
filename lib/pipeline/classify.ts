@@ -1741,6 +1741,58 @@ export function distToClassSegs(px: number, py: number, segs: ClassSeg[]): numbe
   return best;
 }
 
+/** True island-to-wall gap (mm, v426notchgap): the minimum
+ * distance between the pocket outline boundary and an island
+ * boundary — the channel width the finish ring must fit. The
+ * bbox side gap the island fold used before overstates it at a
+ * reentrant wall (L-notch: bbox gap 14, true gap 6), admitting
+ * a finish tool whose ring the generator clips by the island
+ * (finish_clipped_by_island when true gap < dia - 0.01).
+ * Measured as the minimum over sampled points of each boundary
+ * of the exact distance to the other boundary
+ * (distToClassSegs): line endpoints are exact for line/arc
+ * pairs (a parallel pair's endpoint distance is the gap), arcs
+ * and circles are sampled every 2 degrees like the generator's
+ * ringIslandGap chord, so an interior-interior arc minimum is
+ * overstated only second-order in the sample step. The caller
+ * rounds DOWN to 3 dp, so the recorded gap never overstates
+ * the channel. Returns Infinity when either boundary is empty. */
+export function islandWallGapMm(outerSegs: ClassSeg[], islandSegs: ClassSeg[]): number {
+  const samples = (segs: ClassSeg[]): Pt[] => {
+    const pts: Pt[] = [];
+    for (const sg of segs) {
+      if (sg.kind === "line") {
+        pts.push(sg.p1, sg.p2);
+      } else if (sg.kind === "arc") {
+        const sweep = pyMod(sg.a1 - sg.a0, 360) || 360;
+        const n = Math.max(1, Math.ceil(sweep / 2));
+        for (let i = 0; i <= n; i++) {
+          const a = ((sg.a0 + (sweep * i) / n) * Math.PI) / 180;
+          pts.push({ x: sg.c.x + sg.r * Math.cos(a), y: sg.c.y + sg.r * Math.sin(a) });
+        }
+      } else if (sg.kind === "circle") {
+        for (let i = 0; i < 180; i++) {
+          const a = (i * 2 * Math.PI) / 180;
+          pts.push({ x: sg.c.x + sg.r * Math.cos(a), y: sg.c.y + sg.r * Math.sin(a) });
+        }
+      } else {
+        pts.push(...sg.pts);
+      }
+    }
+    return pts;
+  };
+  let best = Infinity;
+  for (const pt of samples(islandSegs)) {
+    best = Math.min(best, distToClassSegs(pt.x, pt.y, outerSegs));
+    if (best <= 0) return 0;
+  }
+  for (const pt of samples(outerSegs)) {
+    best = Math.min(best, distToClassSegs(pt.x, pt.y, islandSegs));
+    if (best <= 0) return 0;
+  }
+  return best;
+}
+
 /** Analytic inradius (mm) of a triangular pocket outline — r = A/s
  * (area over semiperimeter), exact and O(1) (V3's
  * _triangle_inradius, finding-6 (ii)). A triangle's inradius is
@@ -3450,6 +3502,16 @@ async function classifySolid(
       if (explained === null && wireIsIsland(kernel, solid, innerPoly, p.z)) {
         explained = "island";
         islandPolys.push(innerPoly);
+        // v426notchgap: the TRUE island-to-wall gap, rounded
+        // DOWN to 3 dp so it never overstates the channel. It
+        // rides the island record (the planner's won't-fly
+        // finish guard reads it) and folds into min_width
+        // below, subsuming the bbox side gap at a reentrant
+        // wall (L-notch bbox 14 / true 6).
+        const wallGapRaw = islandWallGapMm(segs, innerSegs);
+        const wallGap = Number.isFinite(wallGapRaw)
+          ? Math.floor((wallGapRaw + 1e-9) * 1000) / 1000
+          : null;
         // V4.24 slice 8: the island's record for the estimator
         // — perimeter (the contour length is perim +
         // 2*pi*toolR), bbox (the blocked-interval model), start
@@ -3469,6 +3531,7 @@ async function classifySolid(
             ],
             start_mm: istart,
             outward_mm: iout,
+            ...(wallGap !== null ? { wall_gap_mm: wallGap } : {}),
           });
         }
         addLayer(name, "pocket", p.start, p.cut, innerSegs);
@@ -3478,12 +3541,22 @@ async function classifySolid(
         const oys = p.poly.map((pt) => pt.y);
         const ixs = innerPoly.map((pt) => pt.x);
         const iys = innerPoly.map((pt) => pt.y);
-        const gap = Math.min(
+        const bboxGap = Math.min(
           Math.min(...ixs) - Math.min(...oxs),
           Math.max(...oxs) - Math.max(...ixs),
           Math.min(...iys) - Math.min(...oys),
           Math.max(...oys) - Math.max(...iys),
         );
+        // The true gap is never wider than the bbox gap (the
+        // ray from the island's extreme point to its bbox side
+        // exits the pocket within the bbox gap), so the min is
+        // the true gap; both stay in the fold so a degenerate
+        // true-gap measurement can never widen the fit width.
+        // A zero gap (island touching the wall) does not fold —
+        // min_width 0 would refuse the whole pocket; the
+        // planner's wall_gap_mm guard refuses the won't-fly
+        // finish instead.
+        const gap = Math.min(bboxGap, wallGap ?? Infinity);
         if (gap > 0) {
           const rec = layers[layerIndex.get(name)!]!;
           if (rec.est.min_width_mm !== undefined) {

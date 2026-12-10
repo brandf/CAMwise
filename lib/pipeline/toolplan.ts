@@ -2904,6 +2904,35 @@ export function pricedTravelSeconds(ordered: readonly E3Entry[]): {
   return { ...t, firstApproachCount: count, travelPricedS: t.travelMm / RAPID_MM_S - (count * APPROACH_MM) / RAPID_MM_S };
 }
 
+/** The island wall gap (mm) that clips a finish tool of this
+ * diameter on this layer, or null when no recorded island
+ * clips it (v426notchgap). Mirrors the generator's clip rule:
+ * the outermost finish ring at wall offset toolR is clipped by
+ * an island when the ring-island gap is under toolR - 0.01,
+ * i.e. when the TRUE island-to-wall gap (islands[].wall_gap_mm,
+ * classifier-emitted) is under dia - 0.01 — the whole loop's
+ * finish is then skipped (finish_clipped_by_island) and a
+ * selected finish prices a phantom. The bbox gap folded into
+ * min_width cannot see this at a reentrant wall (L-notch bbox
+ * gap 14 / true gap 6: EM6.35 finish priced 28.600 s, flown
+ * 0), and a stored layer's min_width may predate the true-gap
+ * fold, so the planner reads the field directly. An absent or
+ * non-finite wall_gap_mm never blocks — the layer predates the
+ * field and selects as today. Conservative on a merged
+ * multi-loop layer: one clipping island refuses the finish
+ * variant/pair for the layer, though the generator would fly
+ * the other loops' finish (the island->loop attribution the
+ * estimator also lacks, finishclipprice §4.2). */
+function islandFinishClipGapMm(layer: PlanInputLayer, diaMm: number): number | null {
+  if (layer.operation !== "pocket") return null;
+  for (const isl of layer.est.islands ?? []) {
+    const gap = isl.wall_gap_mm;
+    if (typeof gap !== "number" || !Number.isFinite(gap) || gap < 0) continue;
+    if (diaMm > gap + 0.01 + 1e-9) return gap;
+  }
+  return null;
+}
+
 /** Two-pass variant of an assigned entry list (BRA-14):
  * every pocket whose corners the roughing tool would round
  * beyond their design radius gets a rough pass (with a wall
@@ -2962,6 +2991,15 @@ function finishVariant(
     // single pass and the finish variant skips it.
     const minWidth = L.est.min_width_mm ?? null;
     if (minWidth !== null && minWidth !== undefined && minWidth <= 2 * (roughR + allow)) {
+      out.push(e);
+      continue;
+    }
+    // v426notchgap: the finish tool is the smallest smaller
+    // endmill in the set, so if the true island-wall gap clips
+    // it no finish tool in the set flies — the pocket stays a
+    // single pass rather than pricing a finish the generator
+    // skips whole (finish_clipped_by_island).
+    if (islandFinishClipGapMm(L, ftool.dia_mm) !== null) {
       out.push(e);
       continue;
     }
@@ -3809,7 +3847,12 @@ export function planTools(
               ? `overcuts walls by ${pyFormatFixed(overcut, 2)} mm/side (pocket ${pyFormatFixed(mw, 2)} mm wide, ${tool.name}) — avoids a tool change`
               : "largest endmill that fits";
           const filletRc = e.floor_fillet_radius_mm ?? null;
-          if (filletRc !== null && filletRc > 0 && overcut === 0 && filletRc < tool.dia_mm / 2.0) {
+          // v426notchgap: a bull-nose finish the true
+          // island-wall gap clips never flies
+          // (finish_clipped_by_island) — no pair, the fillet
+          // note below names the island gap.
+          const clipGap = islandFinishClipGapMm(L, tool.dia_mm);
+          if (filletRc !== null && filletRc > 0 && overcut === 0 && filletRc < tool.dia_mm / 2.0 && clipGap === null) {
             // V4.17: the pocket floor is filleted — the flat tool
             // leaves the fillet volume uncut, so the plan carries
             // a bull-nose finish (same diameter, corner radius =
@@ -3864,7 +3907,9 @@ export function planTools(
               singleNote +=
                 overcut > 0
                   ? `; floor fillet R${pyFormatFixed(filletRc, 2)} mm NOT cut (overcut pocket takes no finish pass)`
-                  : `; floor fillet R${pyFormatFixed(filletRc, 2)} mm NOT cut (no bull-nose of this diameter carries it — needs R > ${pyFormatFixed(filletRc, 2)} mm)`;
+                  : clipGap !== null && filletRc < tool.dia_mm / 2.0
+                    ? `; floor fillet R${pyFormatFixed(filletRc, 2)} mm NOT cut (island wall gap ${pyFormatFixed(clipGap, 2)} mm clips a ${pyFormatFixed(tool.dia_mm, 2)} mm finish — the finish ring would not fly)`
+                    : `; floor fillet R${pyFormatFixed(filletRc, 2)} mm NOT cut (no bull-nose of this diameter carries it — needs R > ${pyFormatFixed(filletRc, 2)} mm)`;
             }
             assigned.push(entry(tool, "endmill", singleNote, estPocket(L, tool, st, null, 0.0, overcut), overcut));
           }

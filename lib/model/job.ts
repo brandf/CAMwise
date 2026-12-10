@@ -196,7 +196,7 @@ export interface IslandRecord {
    * whose min_width predates the fold still cannot select a
    * won't-fly finish. Absent means the layer predates the
    * field: the planner prices/selects as today, never
-   * invented. Type-only in M1; the classifier emits it in M2. */
+   * invented. */
   wall_gap_mm?: number;
 }
 
