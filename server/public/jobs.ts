@@ -2359,7 +2359,11 @@ import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool
    * visible here, not only two tabs away. A job with no G-code
    * yet says so and points at Job prep → Downloads, with a
    * button that opens the job there. The data is the job's own
-   * `gcode` section (GET /api/jobs/:id returns the full job). */
+   * `gcode` section (GET /api/jobs/:id returns the full job).
+   * The machine Z-zero frame + dry-run note close the section
+   * either way, at parity with job-prep's G-code note — the
+   * .nc is never presented without the frame it was posted in,
+   * and a corrupt z_zero is named, never read as top. */
   function buildGcode(job: UiJob): HTMLElement {
     var box = el('div', 'jobs-gcode', '');
     box.appendChild(el('h4', '', 'G-code'));
@@ -2411,6 +2415,14 @@ import type { Job, JobLayer, JobsTab, LayoutPlacement, Plan, PlanLayer, PlanTool
         box.appendChild(prepBtn);
       }
     }
+    box.appendChild(textEl('p', 'jobs-note',
+      (job.z_zero === 'bottom'
+        ? 'Machine Z-zero is the BOTTOM of the material (bed) — zero X/Y at the sheet corner, Z on the bed. '
+        : job.z_zero === undefined || job.z_zero === null || job.z_zero === 'top'
+          ? 'Machine Z-zero is the TOP of the material — zero X/Y at the sheet corner, Z on the stock top. '
+          : 'Machine Z-zero is CORRUPT (job z_zero is ' + JSON.stringify(job.z_zero) +
+            ', expected "top" or "bottom") — do not cut from this job until the frame is fixed. ') +
+      'Dry-run before cutting — see docs-v3/dry_run_foreman.md. Unverified G-code is never ready to run.'));
     return box;
   }
 
