@@ -11,7 +11,7 @@ import {
 } from "./sim_grid.ts";
 import type { SimGrid } from "./sim_grid.ts";
 import type { StockSpec } from "./sim.ts";
-import { prepareSim, simulateAllIntervals } from "./sim.ts";
+import { BASE_PITCH_MM, choosePitch, prepareSim, simulateAllIntervals } from "./sim.ts";
 import { buildTieredF } from "./sim_verify_kernel.ts";
 import {
   CwsimError, createMemoryCwsimSink, parseToolpathsHash,
@@ -414,5 +414,80 @@ describe("job caller contract (v426cwsimcaller)", () => {
     // readCwsim still loads the self-describing file.
     expect(readCwsim(file).grid.pitchMm).toBe(0.1);
     expect(readCwsim(file, HASH).grid.pitchMm).toBe(0.1);
+describe("pitch derivation arithmetic (v426pitcharith, cwsimpitch §4.2)", () => {
+  // Decision pin: the header pitch compares EXACTLY (the
+  // expectedPitchMm seam, v426cwsimpitch), no tolerance. That is
+  // safe only if every canonical way a caller states its job
+  // pitch is bit-identical to the writing grid's pitchMm — and
+  // measured (Dec 10, 2026) it is: choosePitch only ever returns
+  // BASE_PITCH_MM doubled k times, and the decimal literal, the
+  // recorded sim.pitch_mm JSON round-trip, and BASE_PITCH_MM *
+  // (1 << k) all land on the same f64. The paths that do NOT
+  // are not pitch derivations: sheet/nx is the ceil-quantized
+  // extent quotient (exact for 2 of 5379 swept sheets at pitch
+  // 0.1, worst 0.80% off), extent/nx and an inch round-trip sit
+  // 1 ulp off, and an f32 snapshot pitch (sim_seek headers) is
+  // 1.49e-8 relative off. A tolerance wide enough for the f32
+  // path would silently accept those non-pitches; exact
+  // comparison refuses them loud, naming both pitches. The
+  // contract: state the expected pitch from its f64 source
+  // (prep pitch_mm / recorded sim.pitch_mm), never recompute it
+  // from sheet, extent, or an f32 header.
+  const ulpDiff = (a: number, b: number): bigint => {
+    const bits = (x: number): bigint => {
+      const v = new DataView(new ArrayBuffer(8));
+      v.setFloat64(0, x);
+      return v.getBigUint64(0);
+    };
+    const d = bits(a) - bits(b);
+    return d < 0n ? -d : d;
+  };
+
+  test("canonical pitch paths are bit-identical; non-pitch paths are measured off", () => {
+    const decimals = [0.05, 0.1, 0.2, 0.4, 0.8, 1.6, 3.2, 6.4];
+    let pitch = BASE_PITCH_MM;
+    for (let k = 0; k < decimals.length; k++) {
+      // choosePitch's own arithmetic: repeated doubling.
+      expect(pitch).toBe(decimals[k]);
+      expect(BASE_PITCH_MM * (1 << k)).toBe(pitch);
+      // The recorded sim.pitch_mm path: JSON round-trips f64.
+      expect(JSON.parse(JSON.stringify(pitch)) as number).toBe(pitch);
+      // The header round-trip at this pitch is bit-identical.
+      expect(roundTrip(stock256(10, pitch)).pitchMm).toBe(pitch);
+      // Distinct ladder resolutions are a factor of two apart —
+      // no near-miss resolution exists for a tolerance to hide.
+      if (k > 0) expect(pitch / decimals[k - 1]).toBe(2);
+      pitch *= 2;
+    }
+    // choosePitch itself lands on the ladder exactly.
+    const big: StockSpec = {
+      x_min: 0, y_min: 0, x_mm: 2000, y_mm: 2000,
+      top_mm: 10, suggested_thickness_mm: null,
+    };
+    expect(choosePitch(big, 1).pitch_mm).toBe(0.4);
+    expect(choosePitch(big, 1).pitch_mm).toBe(BASE_PITCH_MM * 8);
+
+    // Non-pitch paths, measured: extent/nx is 1 ulp off for
+    // 2003 of nx 1..20000 at every ladder pitch (max 1 ulp).
+    let extentDiff = 0;
+    for (let nx = 1; nx <= 20000; nx++) {
+      const q = (nx * 0.05) / nx;
+      if (q !== 0.05) {
+        extentDiff++;
+        expect(ulpDiff(q, 0.05)).toBe(1n);
+      }
+    }
+    expect(extentDiff).toBe(2003);
+    expect(ulpDiff((0.1 / 25.4) * 25.4, 0.1)).toBe(1n);
+    // sheet/nx: the ceil-quantized quotient, not the pitch.
+    expect(914.4 / Math.ceil(914.4 / 0.2)).not.toBe(0.2);
+    expect(ulpDiff(914.4 / 4572, 0.2)).toBe(1n);
+    const sheetQ = 100.03 / Math.ceil(100.03 / 0.1);
+    expect(Math.abs(sheetQ - 0.1) / 0.1).toBeGreaterThan(6e-4);
+    // f32 snapshot pitch: lossy by 1.49e-8 relative.
+    expect(Math.fround(0.1)).not.toBe(0.1);
+    const f32Rel = Math.abs(Math.fround(0.1) - 0.1) / 0.1;
+    expect(f32Rel).toBeGreaterThan(1e-8);
+    expect(f32Rel).toBeLessThan(2e-8);
   });
 });
