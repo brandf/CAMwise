@@ -655,3 +655,216 @@ describe("generator hostile: L-notch wall_gap finish flies nothing", () => {
     expect(estS).toBe(0);
   });
 });
+
+// Proving-face location (wallgapphantom §4.1, v426wallgapface):
+// wall_gap_mm names no proving side, so the step-edge guard
+// priced whenever a qualifying sibling reached within a
+// diameter of the island. Measured §0 (battery_v426wallgapface
+// _2026-12-10.log, probe ~/workspace/tmp-scratch/v426wallgapface
+// /probe.ts, EM6.35 depth 8, L-notch wall_gap 6, proving face
+// the y=44 segment x 0..44): deeper pockets east [54,18,70,38],
+// south [14,0,54,18] and west [0,18,14,38] of the island all
+// fly 0 + finish_clipped_by_island, base est 28.598 each —
+// their step edges are on other walls and cannot rescue the
+// y=44 channel. A deeper pocket sharing the proving face
+// (notch quadrant [0,44,44,70], top strip [0,44,70,70]) also
+// flies 0 in this form (the shared interval is shortened by
+// toolR at the reentrant end and the uniform tail still clips
+// the island top), but the same face-sharing sibling DOES
+// rescue a shorter island ([14,18,38,38]: 46 moves flown), so
+// a face-touching sibling must still price — face location
+// alone cannot distinguish the two, and that form stays the
+// measured residual. The classifier now emits the attaining
+// outer line segment as islands[].wall_gap_face_mm; the
+// estimator guards the wall_gap zero only on a qualifying
+// sibling whose bbox comes within step tolerance (0.02 mm,
+// step_overcut's boundary tolerance) of that segment.
+const FACE: [number, number, number, number] = [44, 44, 0, 44];
+const notchFace = (face: [number, number, number, number] | undefined = FACE) =>
+  notch(6, {
+    islands: [{
+      perim_mm: 120, bbox_mm: [14, 18, 54, 38],
+      start_mm: [54, 28], outward_mm: [1, 0], wall_gap_mm: 6,
+      ...(face !== undefined ? { wall_gap_face_mm: face } : {}),
+    }],
+  });
+const deeperBox = (bbox: [number, number, number, number]) =>
+  sibling("POCKET_D12.00", "pocket", bbox, { floor_z: 0 });
+
+describe("estFinish: wall_gap proving face narrows the step guard", () => {
+  test("deeper pocket east of the island, away from the face: est 0", () => {
+    // Base: 28.598 phantom, generator flies 0 (pin below).
+    expect(estFinish(notchFace(), tool, st, [deeperBox([54, 18, 70, 38])])).toBe(0);
+  });
+
+  test("deeper pocket south of the island, away from the face: est 0", () => {
+    expect(estFinish(notchFace(), tool, st, [deeperBox([14, 0, 54, 18])])).toBe(0);
+  });
+
+  test("deeper pocket west of the island, away from the face: est 0", () => {
+    expect(estFinish(notchFace(), tool, st, [deeperBox([0, 18, 14, 38])])).toBe(0);
+  });
+
+  test("through profile east of the island, away from the face: est 0", () => {
+    const p = sibling("PROFILE_THRU", "profile", [54, 18, 70, 38]);
+    expect(estFinish(notchFace(), tool, st, [p])).toBe(0);
+  });
+
+  test("sibling bbox clear of the face by more than step tolerance: est 0", () => {
+    // 0.03 mm north of the face: step_overcut's boundary
+    // tolerance is 0.02, so no shared interval can fire.
+    expect(estFinish(notchFace(), tool, st, [deeperBox([0, 44.03, 44, 70])])).toBe(0);
+  });
+
+  test("deeper pocket sharing the proving face: priced as today", () => {
+    // Notch quadrant flies 0 here but rescues the shorter
+    // island (generator pin below) — face location cannot
+    // distinguish, so the guard stands on a face touch.
+    expect(estFinish(notchFace(), tool, st, [deeperNotch()])).toBeCloseTo(28.598, 3);
+  });
+
+  test("deeper top strip covering the face: priced as today", () => {
+    expect(estFinish(notchFace(), tool, st, [deeperBox([0, 44, 70, 70])]))
+      .toBeCloseTo(28.598, 3);
+  });
+
+  test("sibling bbox within step tolerance of the face: priced as today", () => {
+    // 0.015 mm north of the face is inside step_overcut's
+    // 0.02 boundary tolerance — a shared interval may fire.
+    expect(estFinish(notchFace(), tool, st, [deeperBox([0, 44.015, 44, 70])]))
+      .toBeCloseTo(28.598, 3);
+  });
+
+  test("deeper pocket touching only the face endpoint: priced as today", () => {
+    // NE strip [44,44,70,70] shares the adjacent x=44 wall and
+    // touches the proving face at the reentrant corner only;
+    // it flies 0 (§0) but the bbox cannot rule a shared
+    // interval at the corner out, so it still guards.
+    expect(estFinish(notchFace(), tool, st, [deeperBox([44, 44, 70, 70])]))
+      .toBeCloseTo(28.598, 3);
+  });
+
+  test("containing deeper pocket (annular form): priced as today", () => {
+    // Its bbox contains the face segment — the annular island
+    // loop can be the shallow wall (F13 island rule).
+    expect(estFinish(notchFace(), tool, st, [deeperBox([-10, -10, 80, 80])]))
+      .toBeCloseTo(28.598, 3);
+  });
+
+  test("outer profile containing the layer: zero stands", () => {
+    const outer = sibling("PROFILE_THRU", "profile", [-10, -10, 80, 80]);
+    expect(estFinish(notchFace(), tool, st, [outer])).toBe(0);
+  });
+
+  test("qualifying sibling with no bbox: priced as today", () => {
+    const tc = sibling("THROUGH_CUT", "profile", null);
+    expect(estFinish(notchFace(), tool, st, [tc])).toBeCloseTo(28.598, 3);
+  });
+
+  test("absent face: reaching sibling priced as today, never invented", () => {
+    expect(estFinish(notchFace(undefined), tool, st, [deeperBox([54, 18, 70, 38])]))
+      .toBeCloseTo(28.598, 3);
+  });
+
+  test("inconsistent face (far from the island): priced as today", () => {
+    // A face whose distance from the island bbox exceeds
+    // wall_gap_mm cannot be the attaining segment — stale or
+    // hand-written nonsense falls back to the reaching guard.
+    expect(estFinish(notchFace([0, 70, 44, 70]), tool, st, [deeperBox([54, 18, 70, 38])]))
+      .toBeCloseTo(28.598, 3);
+  });
+
+  test("degenerate / non-finite face: priced as today", () => {
+    for (const face of [[44, 44, 44, 44], [44, 44, Number.NaN, 44]] as
+      [number, number, number, number][]) {
+      expect(estFinish(notchFace(face), tool, st, [deeperBox([54, 18, 70, 38])]))
+        .toBeCloseTo(28.598, 3);
+    }
+  });
+
+  test("face outside the layer bbox: priced as today", () => {
+    // Segment at the island's distance but outside the loop
+    // bbox cannot be this loop's outer boundary.
+    expect(estFinish(notchFace([-44, 44, 0, 44]), tool, st, [deeperBox([54, 18, 70, 38])]))
+      .toBeCloseTo(28.598, 3);
+  });
+});
+
+// Generator-level pins: east deeper pocket flies 0 and the
+// face-guarded est must agree; the face-sharing notch sibling
+// rescues a shorter island, so its price must stand.
+function flyNotchFace(
+  neighbour: "east" | "notch-short-island",
+) {
+  const dir = mkdtempSync(join(SCRATCH, "notchface-" + neighbour + "-"));
+  DIRS.push(dir);
+  const poly = (layer: string, pts: [number, number][]) =>
+    `  0\nLWPOLYLINE\n  8\n${layer}\n 90\n${pts.length}\n 70\n1\n` +
+    pts.map(([x, y]) => ` 10\n${x}\n 20\n${y}\n`).join("");
+  const short = neighbour === "notch-short-island";
+  const islandPts: [number, number][] = short
+    ? [[14, 18], [38, 18], [38, 38], [14, 38]]
+    : [[14, 18], [54, 18], [54, 38], [14, 38]];
+  let ents =
+    poly("POCKET_D8.00", [[0, 0], [70, 0], [70, 70], [44, 70], [44, 44], [0, 44]]) +
+    poly("POCKET_D8.00", islandPts);
+  const layer = short
+    ? notch(6, {
+        islands: [{
+          perim_mm: 88, bbox_mm: [14, 18, 38, 38],
+          start_mm: [38, 28], outward_mm: [1, 0], wall_gap_mm: 6,
+          wall_gap_face_mm: FACE,
+        }],
+      })
+    : notchFace();
+  const layers: PlanInputLayer[] = [layer];
+  if (short) {
+    ents += poly("POCKET_D12.00", [[0, 44], [44, 44], [44, 70], [0, 70]]);
+    layers.push(sibling("POCKET_D12.00", "pocket", [0, 44, 44, 70],
+      { floor_z: 0, cut_depth: 12 }));
+  } else {
+    ents += poly("POCKET_D12.00", [[54, 18], [70, 18], [70, 38], [54, 38]]);
+    layers.push(sibling("POCKET_D12.00", "pocket", [54, 18, 70, 38],
+      { floor_z: 0, cut_depth: 12 }));
+  }
+  writeFileSync(join(dir, "job.dxf"),
+    `  0\nSECTION\n  2\nENTITIES\n${ents}  0\nENDSEC\n  0\nEOF\n`);
+  writeFileSync(join(dir, "job.json"), JSON.stringify({
+    job_version: 3, job_id: "notchface-" + neighbour, config_snapshot: {}, z_top: 10,
+    parts: [{ name: "P01", height_mm: 10, z_top: 10, top_z: 10 }],
+    material: null, suggested_material: { x: 200, y: 200, thickness: 10 },
+    layers,
+    tool_plan: { chosen: "A", plans: [{ id: "A",
+      tools: [{ id: "EM6.35", kind: "endmill", dia_mm: 6.35, feed_mm_s: 30,
+        plunge_mm_s: 10, spindle_rpm: 20000, stepdown_mm: 3.0, stepover_mm: 2.54 }],
+      layers: [{ operation: "pocket", kind: "finish", layer: "POCKET_D8.00",
+        tool_id: "EM6.35", allowance_mm: 0, tabs: null }] }] },
+    cut_order: ["drill", "pocket", "profile"],
+  }, null, 2));
+  const env = toolpathsEnvelope(dir) as {
+    ok: boolean;
+    toolpaths?: { operations: { moves: unknown[]; skipped?: { reason: string }[] }[] };
+  };
+  expect(env.ok).toBe(true);
+  const op = env.toolpaths!.operations[0]!;
+  return {
+    moves: op.moves.length,
+    skipped: (op.skipped ?? []).map((s) => s.reason),
+    estS: estFinish(layers[0]!, tool, st, layers.slice(1)),
+  };
+}
+
+describe("generator hostile: proving-face guard vs flown finish", () => {
+  test("deeper pocket east of the island: flies 0 clipped, est 0", () => {
+    const { moves, skipped, estS } = flyNotchFace("east");
+    expect(moves).toBe(0);
+    expect(skipped).toContain("finish_clipped_by_island");
+    expect(estS).toBe(0);
+  });
+
+  test("face-sharing sibling rescues shorter island: flies 46, est priced", () => {
+    const { moves, estS } = flyNotchFace("notch-short-island");
+    expect(moves).toBe(46);
+    expect(estS).toBeGreaterThan(0);
+  });
+});

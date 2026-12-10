@@ -198,6 +198,23 @@ export interface IslandRecord {
    * field: the planner prices/selects as today, never
    * invented. */
   wall_gap_mm?: number;
+  /** Proving face for wall_gap_mm (v426wallgapface): the
+   * outer-boundary line segment [x1, y1, x2, y2] attaining
+   * the true gap, 3 dp. wall_gap_mm alone names no proving
+   * side, so the finish estimator's step-edge guard priced
+   * whenever a qualifying deeper/profile sibling reached
+   * within a diameter of the island — even on the far side
+   * of the island from the narrow channel, where its step
+   * edge cannot rescue the clipped ring (wallgapphantom
+   * §4.1: east/south/west deeper pockets flown 0, est
+   * 28.598). With the face, only a sibling whose bbox comes
+   * within step tolerance of that segment can be sharing
+   * it, so only that sibling guards the zero. Emitted only
+   * when a line segment attains the gap (an arc/circle
+   * proving wall carries no face); absent means the layer
+   * predates the field or no line attains it: the estimator
+   * prices as today, never invented. */
+  wall_gap_face_mm?: [number, number, number, number];
   /** Island-to-loop attribution (v426loopislandattr): the
    * index into the layer est's `loop_rings` of the outer
    * loop containing this island, in classifier order. The
