@@ -336,6 +336,17 @@ export function segsBbox(segs: ClassSeg[]): [number, number, number, number] {
   return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
 }
 
+/** Per-loop plausibility cap on shrink (shrinkguard §4.1,
+ * v426degenerateshrinkemit): a single corner contributes
+ * 2*cot(theta/2), so 1000 is a 0.23-degree interior angle — a
+ * hairpin sliver the linear offset model cannot price, not a
+ * corner. loopShrink emits the Steiner factor 2*pi past the
+ * cap instead of the exploded miter sum, and the estimator's
+ * consumer guard (toolplan plausibleShrink, for stored /
+ * hand-written ests) reads the same cap, so emission and
+ * consumption can never drift apart. */
+export const DEGENERATE_SHRINK_CAP = 1000;
+
 /** Shrink factor S for a closed polyline: the perimeter of an
  * inward offset at distance d is P - S*d (Steiner: S = 2*pi for
  * a smooth loop, 8 for a rectangle). Sum 2*tan(turn/2) over the
@@ -445,7 +456,18 @@ export function loopShrink(poly: Pt[]): number {
     }
     i = j;
   }
-  return Math.abs(total);
+  const shrink = Math.abs(total);
+  // Degenerate emission stops here (shrinkguard §4.1): a
+  // hairpin loop's turn approaches pi and 2*tan(run/2) explodes
+  // (kookabus P02 read ~7.06e15, a slit 3.27e16). Past the
+  // plausibility cap the loop emits the Steiner factor 2*pi —
+  // exactly what every estimator consumer already prices for an
+  // implausible shrink (toolplan shrinkFactor), so single-loop
+  // prices are unmoved, and a merged degenerate+legit layer
+  // keeps the legit loop's exact shrink in the merge sum
+  // instead of losing it to the all-Steiner consumer fallback.
+  // Plausible-but-large shrink (<= cap) is emitted untouched.
+  return Number.isFinite(shrink) && shrink <= DEGENERATE_SHRINK_CAP ? shrink : 2 * Math.PI;
 }
 
 /** The arc-regime contour factor of a hairpin loop

@@ -21,7 +21,7 @@
 // passed in — planTools does not re-resolve. total_seconds
 // is DERIVED (cutting + change), never stored — see
 // planTotalSeconds (model/job.ts), the V4.3 rule.
-import { pyRound, pyFormatFixed, fmt } from "../geometry/index.ts";
+import { pyRound, pyFormatFixed, fmt, DEGENERATE_SHRINK_CAP } from "../geometry/index.ts";
 import {
   distToLoopExact,
   capLeadIn,
@@ -591,10 +591,12 @@ function isThroughCut(layer: PlanInputLayer): boolean {
 
 /** Degenerate-shrink guard (estprofileshrink §4.2,
  * v426shrinkguard): loopShrink explodes on a hairpin loop
- * (turn ~pi: 2*tan(run/2) reads ~7e15 on kookabus P02) and
- * the classifier emits that value on pocket / loop_rings /
- * child_outers / THROUGH_CUT ests, merge summing it across
- * wires — so every shrink consumer guards through here. A
+ * (turn ~pi: 2*tan(run/2) reads ~7e15 on kookabus P02);
+ * emission now stops at the source (loopShrink emits Steiner
+ * 2*pi past DEGENERATE_SHRINK_CAP, v426degenerateshrinkemit),
+ * but stored / hand-written ests can still carry the exploded
+ * value, merge summing it across wires — so every shrink
+ * consumer still guards through here. A
  * shrink is plausible iff finite, non-negative (loopShrink
  * is abs-valued), and at most 1000 per loop: a single
  * corner contributes 2*cot(theta/2), so 1000 is a
@@ -618,7 +620,7 @@ function plausibleShrink(shrink: number | null | undefined, loops = 1): shrink i
     typeof shrink === "number" &&
     Number.isFinite(shrink) &&
     shrink >= 0 &&
-    shrink <= 1000 * Math.max(1, loops)
+    shrink <= DEGENERATE_SHRINK_CAP * Math.max(1, loops)
   );
 }
 
