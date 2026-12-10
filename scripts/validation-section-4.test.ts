@@ -564,7 +564,18 @@ describe("VALIDATION.md §4 regressions", () => {
       // moved); per-layer cut seconds are identical, travel_mm +30.0
       // on every plan. Measured fresh on the branch with this test's
       // own invocation (throwaway home, --auto); base re-runs 1763.8.
-      expect(plans[0]!.total_seconds).toBe(1764.4);
+      // v426estprofileshrink re-pin: 1764.4 -> 1763.8 (-0.6).
+      // estProfile prices the through-cut contour from the
+      // classifier shrink (perim - shrink*wallOff) instead of
+      // Steiner per loop; the sharp-rectangle THROUGH_CUT
+      // (P06 under --auto, perim 96 shrink 8, EM6.35 feed 30,
+      // depth 8 tabs 3 stepdown 3 = 3 contour charges) drops
+      // (8-2*pi)*3.175*3/30 = 0.545 s unrounded, 0.6 at the
+      // entry's 0.1 s rounding; the rounded THROUGH_CUT
+      // (shrink 6.283) is unmoved. Measured fresh with this
+      // test's own invocation (throwaway home, --auto) and
+      // reproduced by a scratch CLI plan (total 1763.8).
+      expect(plans[0]!.total_seconds).toBe(1763.8);
       expect(j.suggested_material).toEqual({ thickness: 15, x: 600, y: 110 });
       const layout = Object.fromEntries((j.layout as any[]).map((p) => [p.name, p]));
       expect(layout["P02_P02"].x_mm - layout["P01_P01"].x_mm - 60).toBeCloseTo(17.7, 2);
@@ -725,7 +736,16 @@ describe("VALIDATION.md §4 regressions", () => {
       // Measured fresh on the rebased tree (base b91b5d5) with
       // this test's own invocation (throwaway home, --mode full,
       // no --auto) — not 9435.3 + 6.8 arithmetic.
-      expect(planA.total_seconds).toBe(9442.1);
+      // v426estprofileshrink re-pin: 9442.1 -> 9441.1 (-1.0).
+      // estProfile shrink-prices the through-cut contour;
+      // P03_P03__THROUGH_CUT only (shrink 8 sharp, EM0.50
+      // overcut 0.05 wallOff 0.19, feed 8, 25 contour
+      // charges, delta -(8-2*pi)*0.19*25/8 = -1.019 s; P02
+      // shrink ~7.06e15 degenerate, Steiner fallback,
+      // unmoved). Measured fresh with this test's own
+      // invocation (throwaway home, --mode full, no --auto);
+      // == the stages.test kookabus total.
+      expect(planA.total_seconds).toBe(9441.1);
       expect(j.spacing.profile_tools_from).toBe("plan A");
       expect(j.flags.some((f: string) => f.includes("TOOL PLAN"))).toBe(false);
       expect(partByLabel(j, "P01").layers.length).toBe(9);

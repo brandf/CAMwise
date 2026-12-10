@@ -291,10 +291,17 @@ describe("stages: eight_parts (no auto)", () => {
     // +1766.8 s of the +1805.0 (E1 facing estimator), E3
     // travel +63.2, POCKET_D22.50 -20.7. 3964.1 s cutting +
     // 600 s changes (2 changes at the effective 300 s) =
-    // 4564.1 s (== the nocfg series total).
-    expectClose(a.cutting_seconds, 3964.1, 1e-6);
+    // 4564.1 s. v426estprofileshrink re-pin: cutting
+    // 3964.1 -> 3963.6, total 4564.1 -> 4563.6 (-0.5,
+    // P04_P04__THROUGH_CUT only: fresh shrink 8 sharp rect,
+    // EM6.35 feed 30, depth 8 tabs 3 stepdown 3 = 2 levels +
+    // bottom = 3 contour charges, delta
+    // -(8-2*pi)*3.175*3/30 = -0.545 s; P06 shrink 6.283
+    // rounded, unmoved). Measured fresh with this test's
+    // own CONFIG + stage calls (probe, scratch dir).
+    expectClose(a.cutting_seconds, 3963.6, 1e-6);
     expectClose(a.change_seconds, 600, 1e-9);
-    expectClose(a.cutting_seconds + a.change_seconds, 4564.1, 1e-6);
+    expectClose(a.cutting_seconds + a.change_seconds, 4563.6, 1e-6);
     // The cause of the V4.6 depends_on fix, named: the P08
     // drill's depends_on carries the part prefix, so the
     // planner sees its pocket in the plan's layer set.
@@ -369,8 +376,15 @@ describe("stages: machined (raw height → suggested thickness)", () => {
     // (v426stagespins re-pin from the B24 ref's 396.4 s: E1
     // facing 33.2 -> 77.8, pockets/through-cut -12.9, E3
     // travel +8.4): 436.4 s cutting + 300 s = 736.4 s.
-    expectClose(a.cutting_seconds, 436.4, 1e-6);
-    expectClose(a.cutting_seconds + a.change_seconds, 736.4, 1e-6);
+    // v426estprofileshrink re-pin: cutting 436.4 -> 435.0,
+    // total 736.4 -> 735.0 (-1.4, P01_P01__THROUGH_CUT only:
+    // fresh shrink 8 sharp, EM3.17 feed 15.88, depth 14
+    // tabs 3 stepdown 1.587 = 7 levels + bottom = 8 contour
+    // charges, delta -(8-2*pi)*1.5875*8/15.88 = -1.373 s).
+    // Measured fresh with this test's own CONFIG + stage
+    // calls (probe, scratch dir).
+    expectClose(a.cutting_seconds, 435.0, 1e-6);
+    expectClose(a.cutting_seconds + a.change_seconds, 735.0, 1e-6);
   }, 120_000);
 });
 
@@ -411,7 +425,7 @@ describe("stages: eight_parts flags (prefix + sheet-frame coordinates)", () => {
 });
 
 describe("stages: kookabus (hole / centre / notch translation)", () => {
-  test("holes and drill centres re-round to 2 dp, notches translate, Plan A 9442.1 s", async () => {
+  test("holes and drill centres re-round to 2 dp, notches translate, Plan A 9441.1 s", async () => {
     const job = await runStages("kookabus", "test/external/kookabus-03-enclosure.step", {});
     const ref = refManifest("kookabus");
     expect(job.suggested_material).toEqual({ x: 480, y: 160, thickness: 22 });
@@ -467,8 +481,17 @@ describe("stages: kookabus (hole / centre / notch translation)", () => {
     // estimator drops the chord term). Measured fresh on the
     // rebased tree (base b91b5d5), plan --mode full no --auto,
     // throwaway home; still == the T24 pin.
-    expectClose(a.cutting_seconds, 8242.1, 1e-6);
-    expectClose(a.cutting_seconds + a.change_seconds, 9442.1, 1e-6);
+    // v426estprofileshrink re-pin: cutting 8242.1 -> 8241.1,
+    // total 9442.1 -> 9441.1 (-1.0, P03_P03__THROUGH_CUT
+    // only: fresh shrink 8 sharp, EM0.50 overcut 0.05 so
+    // wallOff 0.19, feed 8, depth 9 tabs 3 stepdown 0.25 =
+    // 24 levels + bottom = 25 contour charges, delta
+    // -(8-2*pi)*0.19*25/8 = -1.019 s; P02 shrink ~7.06e15
+    // degenerate, Steiner fallback, unmoved). Measured
+    // fresh with this test's own CONFIG + stage calls
+    // (probe, scratch dir); still == the T24 pin.
+    expectClose(a.cutting_seconds, 8241.1, 1e-6);
+    expectClose(a.cutting_seconds + a.change_seconds, 9441.1, 1e-6);
     // Layer order is the measured order: the ref's order with
     // the two THROUGH_CUTs swapped — both now ride EM0.50, so
     // manifest index puts P02 before P03 (the ref's P03 rode

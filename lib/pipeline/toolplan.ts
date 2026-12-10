@@ -2066,7 +2066,7 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
   const levels = useTabs ? passes(depth - tabThick, stepdown) : passes(depth, stepdown);
   // The contour the generator cuts is the loop offset by the tool
   // radius: outward for an outer profile (+2*pi*toolR, Steiner),
-  // inward for a through-cut (-2*pi*wallOff per loop, where wallOff
+  // inward for a through-cut (wallOff per loop, where wallOff
   // is the generator's inward offset -- toolR - overcut - the 0.01
   // mm centreline nudge when an overcut applies, exactly as
   // buildProfile computes it). The old through-cut term priced the
@@ -2077,12 +2077,33 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
   // 2*pi*wallOff per loop per level (machined THROUGH_CUT: +3.99 s
   // on the contour+tab feed alone; kookabus P02: the phantom
   // closing chords in perim added another 44.54 s -- see the
-  // segsPerimeter poly fix).
+  // segsPerimeter poly fix). The inward contour length is
+  // perim - shrink*wallOff with the classifier's merged
+  // loop-shrink sum (sharp rectangle 8, rounded 2*pi -- the
+  // Steiner term this branch used to charge every outline,
+  // over-pricing a sharp rectangle by (8-2*pi)*wallOff per
+  // traversal: minimal 40x8 flown 70.600/level vs Steiner
+  // 76.051), priced exactly as estFinish prices its inward
+  // contour (wallOff == toolR when no overcut applies).
+  // Without a shrink (stored ests predating the field) the
+  // fallback is Steiner per loop; a hairpin loop's shrink
+  // explodes (turn ~pi: kookabus P02 reads ~7e15) and the
+  // linear model collapses -- fall back to Steiner rather
+  // than clamp the contour to 0 and price the cut free.
   const toolR = tool.dia_mm / 2.0;
   const wallOff = toolR - overcut - (overcut > 0 ? 0.01 : 0);
-  const contourPerim = isThroughCut(layer)
-    ? perim - 2 * Math.PI * wallOff * contours
-    : perim + 2 * Math.PI * toolR;
+  let contourPerim: number;
+  if (isThroughCut(layer)) {
+    const shrink = e.shrink ?? null;
+    const shrunk =
+      shrink !== null && shrink !== undefined ? perim - shrink * wallOff : null;
+    contourPerim =
+      shrunk !== null && shrunk > 0
+        ? shrunk
+        : perim - 2 * Math.PI * wallOff * contours;
+  } else {
+    contourPerim = perim + 2 * Math.PI * toolR;
+  }
   // one contour traversal per level per loop (the old term, kept)
   let total = (contourPerim * levels) / feed;
   // entry plunges: level 0 feeds to zTop + 0.5, later levels to
