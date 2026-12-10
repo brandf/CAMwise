@@ -232,6 +232,55 @@ describe("named refusals", () => {
     }
   });
 
+  test("sheet size: sub-pitch sheet change refused when the header records it (v426sheetceil)", () => {
+    // cwsimorigin section 4.2 residual: the header recorded only
+    // nx/ny + pitch, so the extent check accepts any sheet size in
+    // (extent-pitch, extent] — a sub-pitch sheet change at the same
+    // origin/top loads against the wrong sheet. The writer now
+    // records the exact sheet size (meta sheetXMm/sheetYMm, header
+    // reserved bytes as f32) and the reader compares it exactly
+    // (within f32 rounding) when expectedStock is given. A legacy
+    // file with no recorded sheet keeps the ceil-window check.
+    const grid = stock256(); // 256 cols @ 0.1, origin (0,0), top 10
+    allocateChunk(grid, 0, 0, 0);
+    const meta: CwsimMetadata = { ...META, sheetXMm: 25.55, sheetYMm: 25.52 };
+    const { sink, bytes } = createMemoryCwsimSink();
+    writeCwsim(grid, meta, null, sink);
+    const recorded = bytes();
+    const stock: StockSpec = {
+      x_min: 0, y_min: 0, x_mm: 25.55, y_mm: 25.52,
+      top_mm: 10, suggested_thickness_mm: null,
+    };
+    // The writing sheet loads, and the recorded size round-trips
+    // in meta (f32: within 1e-4 mm of the written f64).
+    const read = readCwsim(recorded, HASH, stock);
+    expect(read.grid.x0).toBe(0);
+    expect(Math.abs(read.meta.sheetXMm! - 25.55)).toBeLessThan(1e-4);
+    expect(Math.abs(read.meta.sheetYMm! - 25.52)).toBeLessThan(1e-4);
+    // Archive read (no expected stock) unchanged.
+    expect(readCwsim(recorded, HASH).grid.x0).toBe(0);
+    // Sub-pitch changes inside the old ceil window now refuse.
+    for (const changed of [
+      { ...stock, x_mm: 25.51 },
+      { ...stock, x_mm: 25.59 },
+      { ...stock, y_mm: 25.51 },
+      { ...stock, y_mm: 25.6 },
+    ]) {
+      try {
+        readCwsim(recorded, HASH, changed);
+        expect.unreachable();
+      } catch (err) {
+        expect((err as CwsimError).code).toBe("cwsim_stock_mismatch");
+      }
+    }
+    // Legacy file (no recorded sheet): the ceil window is all the
+    // header can state, so a sub-pitch size still loads — pinned
+    // as the documented fallback, not silently widened.
+    const legacy = goodBytes();
+    expect(readCwsim(legacy, HASH, { ...stock, x_mm: 25.51 }).grid.x0).toBe(0);
+    expect(readCwsim(legacy, HASH).meta.sheetXMm).toBeUndefined();
+  });
+
   test("bad chunk (a corrupted payload)", () => {
     const bytes = goodBytes();
     // Corrupt the first payload byte (the zstd stream) — the
