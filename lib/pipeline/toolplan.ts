@@ -2051,7 +2051,7 @@ export function estPocket(
  * on outer profiles (through-cuts ramp along the slot itself,
  * so no extra length there), and the bottom traversal flat
  * at zBot (tabbed or tab-less). */
-function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings, overcut = 0.0): number {
+export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings, overcut = 0.0): number {
   const e = layer.est;
   const perim = e.perimeter_mm ?? 0;
   const depth = e.depth_mm ?? layer.cut_depth;
