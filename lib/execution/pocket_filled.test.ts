@@ -196,3 +196,95 @@ describe("filled-loop flat traversal stays clear of the ledge (v426kookgouge)", 
     expectLedgeClear(entries, { x0: 8, y0: 6, x1: 10, y1: 10 }, 3.175);
   });
 });
+
+// v426kookgougefix: the backward flat (v426kookgouge) also
+// removed a CLEARING pass. On kookabus P01 POCKET_D18.80
+// (EM9.53) a 1.6 mm divider wall crosses the pocket with a
+// 12 mm gap; the filled ledges are the wall halves
+// y[91.53,93.13]. Each ring clips to a top arc and a bottom
+// arc whose ends sit on the clip lines y=97.88 / y=86.77 —
+// toolR-0.01 from the ledge. Flattening FORWARD fed a chord
+// along the clip line, and that chord's disc is the only
+// pass clearing the strip between the clip line and the
+// divider (the arcs have no divider-side edge). Backward
+// flattening left 4 divider strips full-height: counted
+// extra_kerf_void +2535.04 mm3 (censusdiv chain 1491.099
+// -> 4026.14 at kookgouge), unmeasured at that merge.
+// The chord there never approaches the ledge closer than
+// the clip's own clearance, so a ledge-safe chord (exact
+// seg-to-ledge distance >= toolR-0.01, the ringRuns keep
+// rule) must flatten forward again; a chord that would
+// cross the ledge (D0.60 above) still flattens backward.
+describe("filled-loop ledge-safe chord clears the divider strip (v426kookgougefix)", () => {
+  test("divider-wall pocket: clip-line chord feeds, every feed ledge-clear", () => {
+    // 100x60 pocket, 1.6 mm divider wall y[29.2,30.8] with a
+    // 12 mm gap x[44,56] — the D18.80 shape at EM9.53 scale.
+    // Ledges: {0,29.2,44,30.8} and {56,29.2,100,30.8}; clip
+    // lines y = 30.8 + (4.7625-0.01) = 35.5525 and
+    // y = 29.2 - 4.7525 = 24.4475.
+    const divider = loopFromPts("P", [
+      [0, 0], [100, 0], [100, 29.2], [56, 29.2], [56, 30.8],
+      [100, 30.8], [100, 60], [0, 60], [0, 30.8], [44, 30.8],
+      [44, 29.2], [0, 29.2],
+    ]);
+    const entries = buildPocket(
+      { layer: "P", operation: "pocket", part: "P", start_depth: 0, cut_depth: 18.8, floor_z: 3 },
+      { operation: "pocket", kind: "endmill", layer: "P", tool_id: "EM9.53", allowance_mm: 0, tabs: null },
+      { id: "EM9.53", kind: "endmill", dia_mm: 9.525, feed_mm_s: 30, plunge_mm_s: 10, spindle_rpm: 20000, stepdown_mm: 3, stepover_mm: 3.81 },
+      { name: "P", z_top: 21.8, top_z: 21.8 },
+      26.8,
+      [divider],
+    );
+    expect(entries.length).toBe(7);
+    // The clearing chord: a long feed hugging a clip line
+    // (both endpoints within 1 mm of y=35.5525 or y=24.4475,
+    // spanning most of the pocket width). Backward flattening
+    // emits no such feed — the arcs have no divider-side edge
+    // to retrace, so the strip stays full-height.
+    let chords = 0;
+    for (const e of entries) {
+      let prev: { x: number; y: number } | null = null;
+      for (const m of e.moves) {
+        if (prev && m.t !== "rapid") {
+          const nearClip = (y: number) =>
+            Math.abs(y - 35.5525) < 1 || Math.abs(y - 24.4475) < 1;
+          if (Math.abs(m.x - prev.x) > 80 && nearClip(prev.y) && nearClip(m.y)) chords++;
+        }
+        prev = m;
+      }
+    }
+    expect(chords).toBeGreaterThan(0);
+    // And the restored chord is ledge-safe: every feed keeps
+    // the clip clearance from both divider ledges.
+    const toolR = 9.525 / 2;
+    for (const ledge of [
+      { x0: 0, y0: 29.2, x1: 44, y1: 30.8 },
+      { x0: 56, y0: 29.2, x1: 100, y1: 30.8 },
+    ]) {
+      let feeds = 0;
+      for (const e of entries) {
+        let prev: { x: number; y: number } | null = null;
+        for (const m of e.moves) {
+          if (prev && m.t !== "rapid") {
+            feeds++;
+            // segRectDist is scoped to the kookgouge describe
+            // above; recompute the clearance inline via the
+            // same rule: distance from segment to rect.
+            const dx = Math.max(ledge.x0 - Math.max(prev.x, m.x), Math.min(prev.x, m.x) - ledge.x1, 0);
+            const dy = Math.max(ledge.y0 - Math.max(prev.y, m.y), Math.min(prev.y, m.y) - ledge.y1, 0);
+            // Bbox gap is a lower bound on segment-to-rect
+            // distance only when the segment does not cross
+            // the rect; crossing feeds have bbox gap 0 on the
+            // crossed axis and are caught by the exact check
+            // in the kookgouge tests. Here every feed is
+            // axis-aligned or a clip-line chord, so the bbox
+            // gap on the separating axis is exact.
+            expect(Math.hypot(dx, dy)).toBeGreaterThanOrEqual(toolR - 0.01 - 0.001);
+          }
+          prev = m;
+        }
+      }
+      expect(feeds).toBeGreaterThan(0);
+    }
+  });
+});
