@@ -1780,6 +1780,14 @@ export function mergeLayerEstimate(e0: LayerEstimate, incoming: LayerEstimate): 
               ];
       }
     } else if (k === "shrink") {
+      // Shrink sums add per loop. The degenerate cap belongs
+      // at emission (loopShrink, shrinkguard §4.1), not here:
+      // per-loop provenance is lost at the fold, so a hostile
+      // stored/hand sum (7.06e15 + 8) deliberately stays
+      // implausible and consumers price it through
+      // shrinkFactor's Steiner fallback, while capped
+      // classifier records sum exact (6.283 + 8 = 14.283).
+      // Pinned in shrink_source_cap_census.test.ts.
       (e0 as Record<string, number>)[k] = pyRound(((e0[k] as number) ?? 0) + (v as number), 3);
     } else if (k === "contour_sharp") {
       // V4.24 facing contour-shrink: sharp sums add (per
