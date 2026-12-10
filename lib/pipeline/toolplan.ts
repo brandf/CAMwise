@@ -3452,7 +3452,19 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
   // merged contour above keeps its all-Steiner fallback),
   // outer perim_i + (contourPerim - perim)/contours (equal
   // outward-factor share; the per-loop factor is not
-  // carried). Records price only when complete and
+  // carried — v426helicalouterfactor decision: exact only
+  // when the per-loop factors F_i are equal, synthetic
+  // bound 0.007174 s/later level at F = 0/2*pi, perim_i
+  // 10/190, EM6.35, but no producer emits a multi-loop
+  // outer profile — PROFILE_THRU is one silhouette wire
+  // per part, loop_count 1, no loop_rings/loops (16/16
+  // stored bench outer layers), and a scalar F_i would
+  // still miss that loop's d-windowed kink excess, notch
+  // trim correction, and per-loop 2*pi cap. Pinned in
+  // profile_helical_outer_factor.test.ts; revisit if a
+  // producer ever emits loop_count > 1 outer or loop_rings
+  // on one, carrying per-loop descriptors then). Records
+  // price only when complete and
   // consistent (length == contours > 1, perim/shrink sums
   // match the merged est within 3 dp rounding — the
   // estFinish attribution guard); without them,
