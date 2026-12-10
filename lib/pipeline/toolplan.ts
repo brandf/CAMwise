@@ -2199,7 +2199,30 @@ export function estFacing(
  * cuts (the merged no-ring guard's mixed-layer limitation).
  * Shared with the start_mm horizontal pricing below so the
  * entry count and the start list can never disagree about
- * which loops cut. */
+ * which loops cut.
+ * Exact-degeneracy band (v426loopringscollapse, decision
+ * record — no threshold change): the skip is non-monotonic in
+ * collapse_mm. At exact degeneracy (inradius/min-width ==
+ * genWallOff: tri side 11, square/rect width 6.35 at EM6.35)
+ * collapse reads genWallOff+0.018..0.026, so the loop prices
+ * an entry per level plus its ring-0 tail (3.640 s nominal /
+ * 12.640 s with starts 100 mm apart at depth 8; rect
+ * 6.35x20 4.550 / 13.550 s with its 27.300 mm tail) while
+ * pocketRings flies no ring. Flown loops bracket it on both
+ * sides at LOWER and HIGHER collapse (tri 10.99 collapse
+ * 3.190 flown, tri 11.001 collapse 3.193 — identical to the
+ * skipped tri 11 — flown; sq 6.351 collapse 3.201, identical
+ * to the skipped sq 6.35, flown), and a contour-length
+ * signal cannot separate them either (rect 6.35x20
+ * perim/shrink 6.588). Widening the skip to genWallOff+0.026
+ * would skip those flown brackets and under-price each by
+ * the same entry term, breaking the ceil/err-toward-charging
+ * convention (loopCollapseMm doc, offset.ts). Below the band
+ * the skip is exact (collapse <= genWallOff <=> no ring in
+ * every sweep, allowance/overcut genWallOff included). The
+ * bound stands pinned in est_pocket_loop_rings_collapse.test.ts;
+ * a fix needs a generator-side degeneracy ring or a record
+ * field distinguishing the exact point, not a threshold. */
 function pocketCuttingRings(
   layer: PlanInputLayer,
   toolR: number,
@@ -2703,7 +2726,8 @@ export function estPocket(
   // filled (any of its notches a ledge for this tool — the
   // estimator's existing test, applied per loop) and not
   // skipped (its collapse — the largest wall offset at which
-  // it still forms a ring — above the plan's wall offset).
+  // it still forms a ring — above the plan's wall offset;
+  // exact-degeneracy band: see pocketCuttingRings).
   // The fallback (no records, a length mismatch against
   // loop_count, or a single-loop layer) keeps the merged tail
   // as today.
