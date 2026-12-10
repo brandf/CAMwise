@@ -453,6 +453,40 @@ export interface ForceEstimate {
   skipped: string[];
 }
 
+/** The axial engagement the force model's MRR reads for one
+ * layer. A true bull-nose (0 < rc < dia/2) on a pocket/profile
+ * layer engages at least rc axially: buildPocket/buildProfile
+ * fly the effective stepdown max(stepdown, rc)
+ * (toolEffectiveStepdownMm in execution/toolpaths.ts, mirrored
+ * here — pipeline does not import execution), and a pocket
+ * finish removes the rc-high fillet band the rough left
+ * (floor_stock_mm = rc). Reading the raw stepdown there
+ * under-reads the force by rc/stepdown when stepdown < rc.
+ * Every other case reads raw: facing levels fly raw
+ * (buildFacing), finish/vcarve passes have no stepdown levels,
+ * rc == 0 / rc == dia/2 normalise to flat / ball-nose in the
+ * generator (unclamped), and a missing/invalid rc — which the
+ * generator refuses — reads raw so the guides stay total
+ * instead of crashing on a stored plan. */
+function forceStepdownMm(
+  tool: { kind: string; dia_mm: number; stepdown_mm: number; corner_radius_mm?: number | null },
+  operation: string,
+): number {
+  if (tool.kind !== "bull-nose") return tool.stepdown_mm;
+  if (operation !== "pocket" && operation !== "profile") return tool.stepdown_mm;
+  // A missing/non-finite stored stepdown passes through raw so
+  // the caller's missing-field skip still fires (Math.max
+  // would launder undefined into NaN and slip past it).
+  if (typeof tool.stepdown_mm !== "number" || !Number.isFinite(tool.stepdown_mm)) {
+    return tool.stepdown_mm;
+  }
+  const rc = tool.corner_radius_mm;
+  if (typeof rc !== "number" || !Number.isFinite(rc) || rc <= 0 || rc >= tool.dia_mm / 2) {
+    return tool.stepdown_mm;
+  }
+  return Math.max(tool.stepdown_mm, rc);
+}
+
 /** First-order tangential cutting force per endmill layer of
  * Plan A (plans[0]), from the plan's own numbers (see
  * FORCE_MODEL_NOTE). Drills are skipped (axial thrust, not
@@ -478,11 +512,11 @@ export function estimateForces(job: Job): ForceEstimate {
       continue;
     }
     // V4.17: a bull-nose finish estimates like an endmill of
-    // the same diameter (same feeds/stepdown/stepover) — its
-    // force is bounded by the same layer's flat rough pass.
+    // the same diameter (same feeds/stepover); its axial
+    // engagement is the effective stepdown (forceStepdownMm).
     if (tool.kind !== "endmill" && tool.kind !== "bull-nose") continue;
     const feed = tool.feed_mm_s;
-    const stepdown = tool.stepdown_mm;
+    const stepdown = forceStepdownMm(tool, layer.operation);
     const stepover = tool.stepover_mm;
     const rpm = tool.spindle_rpm;
     const dia = tool.dia_mm;

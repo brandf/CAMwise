@@ -141,6 +141,15 @@ describe("estimateForces: bull-nose effective stepdown (v426guidesbullforce)", (
     }
   });
 
+  test("hostile bull pocket with missing stepdown: skipped, not NaN force", () => {
+    const r = estimateForces(
+      jobWith([{ tool: { ...BULL, stepdown_mm: undefined }, operation: "pocket", kind: "finish" }]),
+    );
+    expect(r.perLayer.length).toBe(0);
+    expect(r.worstForceN).toBeNull();
+    expect(r.skipped.length).toBe(1);
+  });
+
   test("endmill carrying a stray corner_radius_mm: no clamp", () => {
     expect(force({ ...FLAT_RAW, corner_radius_mm: 2 }, "profile")).toBe(force(FLAT_RAW, "profile"));
   });
