@@ -728,6 +728,7 @@ export function contourFactors(segs: ClassSeg[]): {
   arcs: ([number, number] | [number, number, number])[];
   round: number;
   roundJoins: [number, number][];
+  kinkJoins: [number, number, number][];
 } {
   // Expand polys into their chord lines (see the docstring) and
   // drop empty segs, keeping wire order.
@@ -748,7 +749,7 @@ export function contourFactors(segs: ClassSeg[]): {
     }
   }
   const n = flat.length;
-  if (n === 0) return { sharp: 0, arcs: [], round: 0, roundJoins: [] };
+  if (n === 0) return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [] };
   // A lone segment has no junction with itself, so it never
   // reaches the walk below: the wrap-around "next" seg would be
   // the seg itself, and the next-entry lookup picks the exit end
@@ -769,14 +770,14 @@ export function contourFactors(segs: ClassSeg[]): {
   // tan.
   if (n === 1) {
     const s = flat[0]!;
-    if (s.kind === "circle") return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [] };
+    if (s.kind === "circle") return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [], kinkJoins: [] };
     if (s.kind === "arc") {
       let sweep = pyMod(s.a1 - s.a0, 360);
       if (sweep === 0) sweep = 360;
-      if (sweep >= 360 - 1e-9) return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [] };
-      return { sharp: 0, arcs: [[(sweep * Math.PI) / 180, s.r]], round: 0, roundJoins: [] };
+      if (sweep >= 360 - 1e-9) return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [], kinkJoins: [] };
+      return { sharp: 0, arcs: [[(sweep * Math.PI) / 180, s.r]], round: 0, roundJoins: [], kinkJoins: [] };
     }
-    return { sharp: 0, arcs: [], round: 0, roundJoins: [] };
+    return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [] };
   }
   // Winding from the chord-polygon signed area (arcs chorded by
   // their endpoints — the sign is what matters, and it is robust).
@@ -971,7 +972,7 @@ export function contourFactors(segs: ClassSeg[]): {
     const dMax = swingDMax(seg.c, r, theta, u0, rest);
     return Number.isFinite(dMax) ? [theta, r, dMax] as [number, number, number] : [theta, r] as [number, number];
   });
-  return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins };
+  return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, kinkJoins: [] };
 }
 
 /** Tangent of a segment at one of its ends, in traversal

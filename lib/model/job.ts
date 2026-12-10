@@ -408,6 +408,24 @@ export interface LayerEstimate {
   contour_arcs?: ([number, number] | [number, number, number])[];
   contour_round?: number;
   contour_round_joins?: [number, number][];
+  /** Kink-join records (v426kinkstub, miterkinkprice §4.1):
+   * one [δ, dMin, dMax] triple per convex kink junction next
+   * to an arc (line-arc, arc-line, arc-arc; δ the
+   * winding-normalised turn angle, radians) where the
+   * generator emits a round-join detour (stubs + join arc)
+   * while the arc survives — longer than the miter baseline
+   * the sharp sum prices by toolR·(δ + 2·tan(δ/2)) per
+   * junction, the round-join term. Emission is a WINDOW in
+   * tool radius (the offset curves' intersection must stand
+   * off the vertex by more than toolR + 0.01, and the join
+   * arc must pass the gouge guard), so the record carries
+   * both edges: estFacing charges the term only when
+   * dMin ≤ toolR ≤ dMax. Absent field (a layer predating it,
+   * or no kink junction emits at any radius) prices the
+   * miter baseline — the old under-price. Emitted only when
+   * non-empty, like `contour_arcs`; the merge case
+   * concatenates per outline. */
+  contour_kink_joins?: [number, number, number][];
   /** Per-loop ring-fit records (V4.24 ringfit): one record per
    * pocket outline, in classifier order — the geometry the
    * estimator needs to price the bottom-level flat per loop

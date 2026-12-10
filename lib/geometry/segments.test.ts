@@ -487,6 +487,143 @@ describe("contourFactors swing dMax (v426swingprice)", () => {
   });
 });
 
+// contourFactors kinkJoins (v426kinkstub, miterkinkprice §4.1):
+// a surviving arc whose line neighbours kink by delta (the
+// neighbour direction turns delta past the arc tangent) takes
+// a round-join detour at the kink junction — stubs plus a join
+// arc of radius toolR around the vertex — when the offset
+// curves' intersection stands off the vertex by more than
+// toolR + 0.01 and the join arc passes the gouge guard. The
+// detour is longer than the miter baseline the sharp sum
+// prices by toolR*(delta + 2*tan(delta/2)) per junction (the
+// round-join term), and emission is a WINDOW in tool radius:
+// kink8 (r4) flies the detour at R3/3.5 (est under by
+// 1.68/1.96 mm/level on the base, both junctions) but not at
+// R2.5 or R3.9; kink12.5 flies it at R2/2.5/3 (under by
+// 1.75/2.19/2.63) but not R3.5 (gouge guard — the join arc
+// nears the arc's other neighbour line). kinkJoins carries
+// [delta, dMin, dMax] per emitting junction, the window edges
+// bisected on the generator's own emission predicate
+// (intersection stand-off, detour on-segment, gouge guard —
+// the contour_round_joins pattern). Expectations are the
+// probe-measured windows (battery_v426kinkstub §0, predicate
+// vs flown offsetLoop sweep), cross-checked against flown
+// lengths there. RED on the base: kinkJoins is an empty stub.
+describe("contourFactors kinkJoins (v426kinkstub)", () => {
+  const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
+    kind: "line",
+    p1: { x: x1, y: y1 },
+    p2: { x: x2, y: y2 },
+  });
+  const arc = (cx: number, cy: number, r: number, a0: number, a1: number): ClassSeg => ({
+    kind: "arc",
+    c: { x: cx, y: cy },
+    r,
+    a0,
+    a1,
+  });
+  // 40x40 box, one r4 quarter arc, both line neighbours kinked
+  // d degrees past tangent (the miterkinkprice probe shape).
+  const kink = (d: number): ClassSeg[] => {
+    const t = Math.tan((d * Math.PI) / 180);
+    return [
+      line(0, 36 * t, 36, 0),
+      arc(36, 4, 4, -90, 0),
+      line(40, 4, 40 - 36 * t, 40),
+      line(40 - 36 * t, 40, 0, 40),
+      line(0, 40, 0, 36 * t),
+    ];
+  };
+
+  test("kink8: two junctions, window ~[2.592, 3.581]", () => {
+    const f = contourFactors(kink(8));
+    expect(f.kinkJoins.length).toBe(2);
+    for (const [delta, dMin, dMax] of f.kinkJoins) {
+      expect(delta).toBeCloseTo((8 * Math.PI) / 180, 9);
+      expect(dMin).toBeCloseTo(2.592, 2);
+      expect(dMax).toBeCloseTo(3.581, 2);
+    }
+  });
+
+  test("kink12.5: two junctions, window ~[1.369, 3.389]", () => {
+    const f = contourFactors(kink(12.5));
+    expect(f.kinkJoins.length).toBe(2);
+    for (const [delta, dMin, dMax] of f.kinkJoins) {
+      expect(delta).toBeCloseTo((12.5 * Math.PI) / 180, 9);
+      expect(dMin).toBeCloseTo(1.369, 2);
+      expect(dMax).toBeCloseTo(3.389, 2);
+    }
+  });
+
+  test("kink5: no window at any radius (stand-off never clears before the guard)", () => {
+    expect(contourFactors(kink(5)).kinkJoins).toEqual([]);
+  });
+
+  test("tangent neighbours: no kink joins", () => {
+    expect(contourFactors(kink(0)).kinkJoins).toEqual([]);
+  });
+
+  test("CW-wound kink8 reads the same windows", () => {
+    const cw: ClassSeg[] = [...kink(8)].reverse().map((s) =>
+      s.kind === "line" ? { kind: "line" as const, p1: s.p2, p2: s.p1 } : s,
+    );
+    const f = contourFactors(cw);
+    expect(f.kinkJoins.length).toBe(2);
+    for (const [delta, dMin, dMax] of f.kinkJoins) {
+      expect(delta).toBeCloseTo((8 * Math.PI) / 180, 9);
+      expect(dMin).toBeCloseTo(2.592, 2);
+      expect(dMax).toBeCloseTo(3.581, 2);
+    }
+  });
+
+  test("arc-arc kink12.5 (r4+r6): one junction, window ~[1.236, 2.746]", () => {
+    const u = { x: Math.cos(-Math.PI / 4), y: Math.sin(-Math.PI / 4) };
+    const J = { x: 36 + 4 * u.x, y: 4 + 4 * u.y };
+    const a = -Math.PI / 4 + (12.5 * Math.PI) / 180;
+    const w = { x: Math.cos(a), y: Math.sin(a) };
+    const c2 = { x: J.x - 6 * w.x, y: J.y - 6 * w.y };
+    const ex = c2.x + 6;
+    const shape: ClassSeg[] = [
+      line(0, 0, 36, 0),
+      arc(36, 4, 4, -90, -45),
+      arc(c2.x, c2.y, 6, (a * 180) / Math.PI, 0),
+      line(ex, c2.y, ex, 40),
+      line(ex, 40, 0, 40),
+      line(0, 40, 0, 0),
+    ];
+    const f = contourFactors(shape);
+    expect(f.kinkJoins.length).toBe(1);
+    const [delta, dMin, dMax] = f.kinkJoins[0]!;
+    expect(delta).toBeCloseTo((12.5 * Math.PI) / 180, 9);
+    expect(dMin).toBeCloseTo(1.236, 2);
+    expect(dMax).toBeCloseTo(2.746, 2);
+  });
+
+  test("concave fillet kink20 (r6): two junctions, window ~[0.686, 10.025]", () => {
+    const cd = Math.cos((20 * Math.PI) / 180);
+    const sd = Math.sin((20 * Math.PI) / 180);
+    const entryStart = { x: 26 + 14 * cd, y: 20 - 14 * sd };
+    const exitEnd = { x: 20 - 14 * sd, y: 26 + 14 * cd };
+    const shape: ClassSeg[] = [
+      line(0, 0, 40, 0),
+      line(40, 0, entryStart.x, entryStart.y),
+      line(entryStart.x, entryStart.y, 26, 20),
+      arc(26, 26, 6, 180, 270),
+      line(20, 26, exitEnd.x, exitEnd.y),
+      line(exitEnd.x, exitEnd.y, exitEnd.x, 44),
+      line(exitEnd.x, 44, 0, 44),
+      line(0, 44, 0, 0),
+    ];
+    const f = contourFactors(shape);
+    expect(f.kinkJoins.length).toBe(2);
+    for (const [delta, dMin, dMax] of f.kinkJoins) {
+      expect(delta).toBeCloseTo((20 * Math.PI) / 180, 9);
+      expect(dMin).toBeCloseTo(0.686, 2);
+      expect(dMax).toBeCloseTo(10.025, 2);
+    }
+  });
+});
+
 describe("polySignedArea (v426loopccw)", () => {
   // polyArea is abs by design (Python poly_area parity);
   // winding decisions need the sign. Same summation, sign kept:

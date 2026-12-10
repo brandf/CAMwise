@@ -554,3 +554,53 @@ describe("facing estimator refused swing (v426swingprice)", () => {
     expect(estPocket(narrow(), makeEndmill(8.8, st), st)).toBeCloseTo(8.01, 2);
   });
 });
+
+// v426kinkstub (miterkinkprice §4.1): surviving kink arc
+// round-join stubs. A 40x40 outline with one r4 quarter arc
+// whose line neighbours kink 8deg past tangent: at EM6.00
+// (R=3, inside the emission window [2.592, 3.581]) the
+// generator flies a round-join detour at both kink junctions,
+// 2*3*(delta + 2*tan(delta/2)) = 1.677 mm/level longer than
+// the miter baseline the estimator prices (flown contour
+// 158.296 vs est 156.620, probe-measured). The layer carries
+// the classifier's contour fields for that outline (rounded
+// 3dp as emitted, delta 0.14) plus contour_kink_joins; depth
+// 30 is 10 levels at feed 30, so the stub term is
+// 10*1.681/30 = 0.560 s on the base price 667.354. RED on
+// the base tree (the field is typed but not priced). The
+// EM5.00 control (R=2.5, below the window) must keep the
+// miter price.
+describe("facing estimator kink-join stubs (v426kinkstub)", () => {
+  const st = toolplanSettings(CFG);
+  st._part_z_top = {};
+  const kink8 = () =>
+    facingLayer("X__FACING", "X", 30, {
+      area_mm2: 1414.425,
+      perimeter_mm: 148.872,
+      min_width_mm: 40,
+      depth_mm: 30,
+      bbox_mm: [0, 0, 40, 40],
+      loop_count: 1,
+      edge_ys_mm: [40],
+      contour_sharp: 5.757,
+      contour_round: 9.91,
+      contour_arcs: [[1.571, 4]],
+      contour_round_joins: [
+        [1.431, 17.581],
+        [1.571, 17.495],
+        [1.431, 17.581],
+      ],
+      contour_kink_joins: [
+        [0.14, 2.592, 3.581],
+        [0.14, 2.592, 3.581],
+      ],
+    });
+
+  test("kink8, EM6.00: both stub detours price", () => {
+    expect(estPocket(kink8(), makeEndmill(6, st), st)).toBeCloseTo(667.91, 2);
+  });
+
+  test("control: kink8, EM5.00 (below the window): miter price stands", () => {
+    expect(estPocket(kink8(), makeEndmill(5, st), st)).toBeCloseTo(1090.04, 2);
+  });
+});
