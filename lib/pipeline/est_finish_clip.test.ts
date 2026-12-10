@@ -465,7 +465,7 @@ describe("generator hostile: step-overcut finish ring flies (§5)", () => {
 // plan carrying wall_gap_mm with a clipping finish dia is provably
 // clipped even at a reentrant wall where every bbox side gap is
 // wide (L-notch: bbox gaps 14/16/18/32, true gap 6). The planner
-// already refuses to SELECT such a finish (islandFinishClipGapMm);
+// already refuses to SELECT such a finish (islandFinishClip);
 // estFinish still priced it — the stored/hand phantom. Measured
 // §0 (battery_v426wallgapphantom_2026-12-10.log, probe
 // ~/workspace/tmp-scratch/v426wallgapphantom/probe.ts, EM6.35

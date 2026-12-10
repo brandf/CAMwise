@@ -5301,6 +5301,14 @@ export interface AssignedEntry {
    * neighbour, multi-loop profile). Internal to planning;
    * never serialised onto the PlanLayer. */
   lead_in_mm?: number;
+  /** Finish-only (v426loopislandplanner): a partial island
+   * clip — the finish flies the clean loops but the clipped
+   * loop keeps the rough allowance, so its effective corner
+   * radius is the rough radius + allowance, not the finish
+   * radius. cornerGateOk reads it; internal to planning,
+   * never serialised onto the PlanLayer (the finish note
+   * names the partial clip). */
+  finish_partial_corner_mm?: number;
   depends_on?: string;
   depends_on_entry: number | null;
   _L: PlanInputLayer;
@@ -6281,26 +6289,47 @@ export function pricedTravelSeconds(ordered: readonly E3Entry[]): {
   return { ...t, firstApproachCount: count, travelPricedS: t.travelMm / RAPID_MM_S - (count * APPROACH_MM) / RAPID_MM_S };
 }
 
-/** The island wall gap (mm) that clips a finish tool of this
- * diameter on this layer, or null when no recorded island
- * clips it (v426notchgap). Mirrors the generator's clip rule:
- * the outermost finish ring at wall offset toolR is clipped by
+/** The island clip on a finish tool of this diameter on
+ * this layer, or null when no recorded island clips it
+ * (v426notchgap). Mirrors the generator's clip rule: the
+ * outermost finish ring at wall offset toolR is clipped by
  * an island when the ring-island gap is under toolR - 0.01,
  * i.e. when the TRUE island-to-wall gap (islands[].wall_gap_mm,
- * classifier-emitted) is under dia - 0.01 — the whole loop's
+ * classifier-emitted) is under dia - 0.01 — that loop's
  * finish is then skipped (finish_clipped_by_island) and a
- * selected finish prices a phantom. The bbox gap folded into
- * min_width cannot see this at a reentrant wall (L-notch bbox
- * gap 14 / true gap 6: EM6.35 finish priced 28.600 s, flown
- * 0), and a stored layer's min_width may predate the true-gap
- * fold, so the planner reads the field directly. An absent or
- * non-finite wall_gap_mm never blocks — the layer predates the
- * field and selects as today. Conservative on a merged
- * multi-loop layer: one clipping island refuses the finish
- * variant/pair for the layer, though the generator would fly
- * the other loops' finish. The estimator prices that case
- * per loop now (v426loopislandattr attribution); the
- * planner refusal stands as the conservative residual.
+ * selected finish prices a phantom for it. The bbox gap
+ * folded into min_width cannot see this at a reentrant wall
+ * (L-notch bbox gap 14 / true gap 6: EM6.35 finish priced
+ * 28.600 s, flown 0), and a stored layer's min_width may
+ * predate the true-gap fold, so the planner reads the field
+ * directly. An absent or non-finite wall_gap_mm never
+ * blocks — the layer predates the field and selects as
+ * today.
+ *
+ * Per-loop admission (loopislandattr §4.1,
+ * v426loopislandplanner): on a merged multi-loop layer the
+ * generator skips only the clipped loop and flies the
+ * others, and estFinish prices that per loop
+ * (v426loopislandattr attribution), so the planner refuses
+ * only when EVERY loop clips. `partial` is that admission:
+ * complete, consistent attribution only (the estFinish
+ * subtraction guards — loop_rings per loop, perim/shrink
+ * sums matching the merged est, island_count matching the
+ * records, every island attributed in range with a valid
+ * bbox inside its loop bbox and a recorded wall_gap_mm,
+ * every loop contour forming at this dia), a clipped set
+ * short of every loop (wall_gap proof, or the bbox side
+ * gap against the loop bbox — inconsistent records read
+ * safe), and at least one clean loop whose finish ring
+ * forms (collapse above toolR when recorded). Absent or
+ * bogus attribution, a degenerate/collapsed clean loop, or
+ * every loop clipping refuses exactly as today. A child
+ * outer alone does not admit (its own island clip is
+ * unmodelled, loopislandattr §4.4): all loop_rings clipped
+ * refuses even when a child would fly. The clipped loop
+ * keeps the rough allowance (and, for a bull-nose pair, the
+ * floor fillet) — the finish note names it, never silent,
+ * and the corner gate reads the rough corner for it.
  *
  * Bogus records (v426boguswallgap): the true gap never
  * exceeds the island's bbox side gap against the layer bbox
@@ -6318,14 +6347,29 @@ export function pricedTravelSeconds(ordered: readonly E3Entry[]): {
  * layer bbox there is no bound to validate against and the
  * value is trusted as today; an absent wall_gap_mm still
  * never blocks. */
-function islandFinishClipGapMm(layer: PlanInputLayer, diaMm: number): number | null {
+interface IslandFinishClip {
+  /** First clipping island's wall gap in record order —
+   * the refusal note's gap, as before. */
+  gapMm: number;
+  /** Attributed clipped loop indices (partial only). */
+  clippedLoops: number[];
+  loopCount: number;
+  partial: boolean;
+}
+function islandFinishClip(
+  layer: PlanInputLayer,
+  diaMm: number,
+): IslandFinishClip | null {
   if (layer.operation !== "pocket") return null;
+  const e = layer.est;
+  const islands = e.islands ?? [];
+  let gapMm: number | null = null;
   const validBox = (b: unknown): b is [number, number, number, number] =>
     Array.isArray(b) && b.length === 4 &&
     b.every((v) => typeof v === "number" && Number.isFinite(v)) &&
     b[2] > b[0] && b[3] > b[1];
-  const lb = validBox(layer.est.bbox_mm) ? layer.est.bbox_mm : null;
-  for (const isl of layer.est.islands ?? []) {
+  const lb = validBox(e.bbox_mm) ? e.bbox_mm : null;
+  for (const isl of islands) {
     const gap = isl.wall_gap_mm;
     if (typeof gap !== "number" || !Number.isFinite(gap) || gap < 0) continue;
     const ib = isl.bbox_mm;
@@ -6339,9 +6383,83 @@ function islandFinishClipGapMm(layer: PlanInputLayer, diaMm: number): number | n
       );
       effective = Math.min(gap, bboxGap);
     }
-    if (diaMm > effective + 0.01 + 1e-9) return effective;
+    if (diaMm > effective + 0.01 + 1e-9) { gapMm = effective; break; }
   }
-  return null;
+  if (gapMm === null) return null;
+  const refuse: IslandFinishClip = {
+    gapMm, clippedLoops: [], loopCount: e.loop_count ?? 1, partial: false,
+  };
+  type Bbox = [number, number, number, number];
+  const validBox = (b: unknown): b is Bbox =>
+    Array.isArray(b) && b.length === 4 &&
+    b.every((v) => typeof v === "number" && Number.isFinite(v)) &&
+    b[2] > b[0] && b[3] > b[1];
+  const rings = e.loop_rings;
+  const loops = e.loop_count;
+  if (
+    rings === undefined || loops === undefined ||
+    !Number.isInteger(loops) || loops < 2 || rings.length !== loops ||
+    e.island_count !== islands.length ||
+    !islands.every((isl) =>
+      Number.isInteger(isl.loop_index) &&
+      isl.loop_index! >= 0 && isl.loop_index! < loops &&
+      isl.perim_mm > 0 && Number.isFinite(isl.perim_mm) &&
+      validBox(isl.bbox_mm) &&
+      typeof isl.wall_gap_mm === "number" &&
+      Number.isFinite(isl.wall_gap_mm) && isl.wall_gap_mm >= 0)
+  ) return refuse;
+  const toolR = diaMm / 2.0;
+  const tol = 0.0015 * loops + 0.001; // 3 dp rounding per record + merged
+  const perimSum = rings.reduce((s, r) => s + r.perim_mm, 0);
+  const shrinkSum = rings.reduce((s, r) => s + r.shrink, 0);
+  const consistent =
+    rings.every((r) =>
+      r.perim_mm > 0 && Number.isFinite(r.perim_mm) &&
+      Number.isFinite(r.shrink) &&
+      r.perim_mm - shrinkFactor(r.shrink) * toolR > 0 &&
+      Number.isFinite(r.collapse_mm) && r.collapse_mm >= 0 &&
+      (r.bbox_mm === undefined || validBox(r.bbox_mm))) &&
+    typeof e.perimeter_mm === "number" && Number.isFinite(e.perimeter_mm) &&
+    Math.abs(perimSum - e.perimeter_mm) <= tol &&
+    (e.shrink === undefined ||
+      (Number.isFinite(e.shrink) && Math.abs(shrinkSum - e.shrink) <= tol)) &&
+    islands.every((isl) => {
+      const lb = rings[isl.loop_index!]!.bbox_mm;
+      if (lb === undefined) return true;
+      const ib = isl.bbox_mm;
+      return ib[0] >= lb[0] - 0.002 && ib[1] >= lb[1] - 0.002 &&
+        ib[2] <= lb[2] + 0.002 && ib[3] <= lb[3] + 0.002;
+    });
+  if (!consistent) return refuse;
+  const clipped = new Set<number>();
+  for (const isl of islands) {
+    const lb = rings[isl.loop_index!]!.bbox_mm;
+    const bboxClips = lb !== undefined && Math.min(
+      isl.bbox_mm[0] - lb[0], lb[2] - isl.bbox_mm[2],
+      isl.bbox_mm[1] - lb[1], lb[3] - isl.bbox_mm[3],
+    ) < diaMm - 0.01 - 1e-9;
+    if (diaMm > isl.wall_gap_mm! + 0.01 + 1e-9 || bboxClips) {
+      clipped.add(isl.loop_index!);
+    }
+  }
+  const cleanForms = rings.some((r, i) =>
+    !clipped.has(i) && r.collapse_mm > toolR);
+  if (clipped.size === 0 || clipped.size >= loops || !cleanForms) {
+    return refuse;
+  }
+  return {
+    gapMm,
+    clippedLoops: [...clipped].sort((a, b) => a - b),
+    loopCount: loops,
+    partial: true,
+  };
+}
+
+/** The partial-clip finish note suffix: which loop(s) the
+ * finish ring does not fly, and what stays uncut there. */
+function partialClipNote(clip: IslandFinishClip, uncut: string): string {
+  const loops = clip.clippedLoops.map((i) => i + 1).join(", ");
+  return `; island wall gap ${pyFormatFixed(clip.gapMm, 2)} mm clips loop ${loops} of ${clip.loopCount} — ${uncut} uncut there`;
 }
 
 /** Two-pass variant of an assigned entry list (BRA-14):
@@ -6407,10 +6525,15 @@ function finishVariant(
     }
     // v426notchgap: the finish tool is the smallest smaller
     // endmill in the set, so if the true island-wall gap clips
-    // it no finish tool in the set flies — the pocket stays a
-    // single pass rather than pricing a finish the generator
-    // skips whole (finish_clipped_by_island).
-    if (islandFinishClipGapMm(L, ftool.dia_mm) !== null) {
+    // it on every loop no finish tool in the set flies — the
+    // pocket stays a single pass rather than pricing a finish
+    // the generator skips whole (finish_clipped_by_island).
+    // A partial clip (v426loopislandplanner) admits: the
+    // clean loops' finish flies and prices per loop, the
+    // clipped loop keeps the rough allowance (note + corner
+    // gate below).
+    const clip = islandFinishClip(L, ftool.dia_mm);
+    if (clip !== null && !clip.partial) {
       out.push(e);
       continue;
     }
@@ -6431,8 +6554,14 @@ function finishVariant(
       tool_id: ftool.id,
       kind: "finish",
       allowance_mm: 0.0,
-      note: `finish pass — corners to R${pyFormatFixed(ftool.dia_mm / 2, 2)} mm`,
+      note: `finish pass — corners to R${pyFormatFixed(ftool.dia_mm / 2, 2)} mm` +
+        (clip?.partial
+          ? partialClipNote(clip, "the rough allowance")
+          : ""),
       seconds: estFinish(L, ftool, st, siblings),
+      ...(clip?.partial
+        ? { finish_partial_corner_mm: roughR + allow }
+        : {}),
       depends_on_entry: out.length - 1, // after its rough pass
       depends_on: undefined,
     };
@@ -6458,7 +6587,14 @@ function cornerGateOk(entries: AssignedEntry[], maxCorner: number): boolean {
   for (const es of byLayer.values()) {
     const corner = es[0]!._L.est.corner_radius_mm ?? null;
     if (corner === null || corner === undefined) continue;
-    const finalR = Math.min(...es.map((e) => e.tool.dia_mm / 2.0));
+    // A partial island-clip finish (v426loopislandplanner)
+    // leaves the clipped loop at the rough corner +
+    // allowance — the gate reads that radius, not the
+    // finish tool's.
+    const finalR = Math.max(
+      Math.min(...es.map((e) => e.tool.dia_mm / 2.0)),
+      ...es.map((e) => e.finish_partial_corner_mm ?? 0),
+    );
     if (finalR > corner && finalR > maxCorner) return false;
   }
   return true;
@@ -7584,10 +7720,15 @@ export function planTools(
               : "largest endmill that fits";
           const filletRc = e.floor_fillet_radius_mm ?? null;
           // v426notchgap: a bull-nose finish the true
-          // island-wall gap clips never flies
+          // island-wall gap clips on every loop never flies
           // (finish_clipped_by_island) — no pair, the fillet
-          // note below names the island gap.
-          const clipGap = islandFinishClipGapMm(L, tool.dia_mm);
+          // note below names the island gap. A partial clip
+          // (v426loopislandplanner) admits the pair: the
+          // clean loops' fillet flies and prices per loop,
+          // the clipped loop keeps allowance + fillet (note
+          // + corner gate).
+          const clip = islandFinishClip(L, tool.dia_mm);
+          const clipGap = clip !== null && !clip.partial ? clip.gapMm : null;
           if (filletRc !== null && filletRc > 0 && overcut === 0 && filletRc < tool.dia_mm / 2.0 && clipGap === null) {
             // V4.17: the pocket floor is filleted — the flat tool
             // leaves the fillet volume uncut, so the plan carries
@@ -7625,9 +7766,15 @@ export function planTools(
               ...entry(
                 bnTool,
                 "finish",
-                `finish pass — floor fillet to R${pyFormatFixed(filletRc, 2)} mm (bull-nose)`,
+                `finish pass — floor fillet to R${pyFormatFixed(filletRc, 2)} mm (bull-nose)` +
+                  (clip?.partial
+                    ? partialClipNote(clip, "the allowance + fillet")
+                    : ""),
                 estFinish(L, bnTool, st, layers),
               ),
+              ...(clip?.partial
+                ? { finish_partial_corner_mm: tool.dia_mm / 2.0 + allow }
+                : {}),
               depends_on_entry: assigned.length - 1, // after its rough pass
               depends_on: undefined,
             });
