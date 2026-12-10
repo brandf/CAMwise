@@ -3183,7 +3183,16 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
  * provably clipped valid child (phantom 18.910 on the
  * rects above beside an invalid second child: base
  * 75.747, per-child 56.838) or a clipped parent (56.838
- * beside an invalid child, per-child 9.941). */
+ * beside an invalid child, per-child 9.941).
+ *
+ * Level-ceil audit (passeseps §4.2, v426levelceilaudit): no
+ * depth/stepdown level count here — stepdown is never read,
+ * depth enters only continuously (helical hypot, rapids),
+ * mirroring buildFinish's one helical + flat descent per
+ * contour (zLevels is rough/facing/profile-rough only). If a
+ * level count is ever added it must go through passes()/
+ * ceilEps in lockstep with zLevels; pinned in
+ * est_level_ceil_audit.test.ts. */
 export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings, siblings?: PlanInputLayer[]): number {
   layer = guardedDescriptorLayer(layer);
   const e = layer.est;
@@ -5286,7 +5295,14 @@ export function fixFacingLayers(
  * The estimate only ranks plans that all contain the same vcarve
  * layer (a constant offset); the fixture's sim-verify is the
  * real proof. Only called from the vcarve branch, with the
- * pre-check's angle already validated. */
+ * pre-check's angle already validated.
+ * Level-ceil audit (passeseps §4.2, v426levelceilaudit): no
+ * depth/stepdown level count here — stepdown is never read;
+ * the run/plunge counts are measured stats from the loops the
+ * generator flies, depth enters only continuously via the
+ * centerline first/last depths. If a level count is ever
+ * added it must go through passes()/ceilEps in lockstep with
+ * zLevels; pinned in est_level_ceil_audit.test.ts. */
 export function estVCarve(L: PlanInputLayer, tool: PlanTool, st: ToolplanSettings): number {
   L = guardedDescriptorLayer(L);
   const feed = tool.feed_mm_s > 0 ? tool.feed_mm_s : 10;
