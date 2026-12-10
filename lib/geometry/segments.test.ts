@@ -656,6 +656,23 @@ describe("contourFactors swing emission interval (v426swingnontangent)", () => {
 // rect carry no record. RED on the base: outerNotches is
 // undefined.
 describe("contourFactors outerNotches (v426trimrecord)", () => {
+// contourFactors kinkJoinsOut (v426kinkfinish, kinkstub
+// §4.3): the OUTWARD form of the kink junction. On the
+// outward offset the generator flies a plain join arc of
+// sweep delta at a convex kink junction once the offset
+// curves' intersection stands off the vertex by more than
+// d + 0.01 and the gouge guard passes — shorter than the
+// sharp sum's 2*tan(delta/2) miter term by
+// (2*tan(delta/2) - delta)*d per junction. The outward
+// window is NOT the inward detour window: kink8 detours
+// inward at R in [2.592, 3.581] but its outward join
+// emits only from d ~7.42; kink20 emits outward from
+// d ~0.71 with no upper edge (guard never refuses, dMax
+// 9999). Expectations are the probe-measured predicate
+// thresholds (battery_v426kinkfinish §0, cross-checked
+// against flown offsetLoopAll nsegs transitions there).
+// RED on the base: kinkJoinsOut is an empty stub.
+describe("contourFactors kinkJoinsOut (v426kinkfinish)", () => {
   const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
     kind: "line",
     p1: { x: x1, y: y1 },
@@ -807,6 +824,82 @@ describe("contourFactors outerNotches (v426trimrecord)", () => {
       line(23, 50, 0, 50), line(0, 50, 0, 0),
     ];
     expect(contourFactors(tab).outerNotches).toEqual([]);
+  const arc = (cx: number, cy: number, r: number, a0: number, a1: number): ClassSeg => ({
+    kind: "arc",
+    c: { x: cx, y: cy },
+    r,
+    a0,
+    a1,
+  });
+  const kink = (d: number): ClassSeg[] => {
+    const t = Math.tan((d * Math.PI) / 180);
+    return [
+      line(0, 36 * t, 36, 0),
+      arc(36, 4, 4, -90, 0),
+      line(40, 4, 40 - 36 * t, 40),
+      line(40 - 36 * t, 40, 0, 40),
+      line(0, 40, 0, 36 * t),
+    ];
+  };
+
+  test("kink20: two junctions, window ~[0.71, 9999]", () => {
+    const f = contourFactors(kink(20));
+    expect(f.kinkJoinsOut.length).toBe(2);
+    for (const [delta, dMin, dMax] of f.kinkJoinsOut) {
+      expect(delta).toBeCloseTo((20 * Math.PI) / 180, 9);
+      expect(dMin).toBeCloseTo(0.71, 2);
+      expect(dMax).toBe(9999);
+    }
+  });
+
+  test("kink8: outward window starts ~7.42, not the inward [2.592, 3.581]", () => {
+    const f = contourFactors(kink(8));
+    expect(f.kinkJoinsOut.length).toBe(2);
+    for (const [, dMin, dMax] of f.kinkJoinsOut) {
+      expect(dMin).toBeCloseTo(7.42, 2);
+      expect(dMax).toBe(9999);
+    }
+  });
+
+  test("kink5 / tangent neighbours: no outward window", () => {
+    expect(contourFactors(kink(5)).kinkJoinsOut).toEqual([]);
+    expect(contourFactors(kink(0)).kinkJoinsOut).toEqual([]);
+  });
+
+  test("CW-wound kink20 reads the same outward window", () => {
+    const cw: ClassSeg[] = [...kink(20)].reverse().map((s) =>
+      s.kind === "line" ? { kind: "line" as const, p1: s.p2, p2: s.p1 } : s,
+    );
+    const f = contourFactors(cw);
+    expect(f.kinkJoinsOut.length).toBe(2);
+    for (const [, dMin, dMax] of f.kinkJoinsOut) {
+      expect(dMin).toBeCloseTo(0.71, 2);
+      expect(dMax).toBe(9999);
+    }
+  });
+
+  test("concave fillet kink20 (r6): window ~[0.61, 5.82], ends before arc vanish", () => {
+    const cd = Math.cos((20 * Math.PI) / 180);
+    const sd = Math.sin((20 * Math.PI) / 180);
+    const entryStart = { x: 26 + 14 * cd, y: 20 - 14 * sd };
+    const exitEnd = { x: 20 - 14 * sd, y: 26 + 14 * cd };
+    const shape: ClassSeg[] = [
+      line(0, 0, 40, 0),
+      line(40, 0, entryStart.x, entryStart.y),
+      line(entryStart.x, entryStart.y, 26, 20),
+      arc(26, 26, 6, 180, 270),
+      line(20, 26, exitEnd.x, exitEnd.y),
+      line(exitEnd.x, exitEnd.y, exitEnd.x, 44),
+      line(exitEnd.x, 44, 0, 44),
+      line(0, 44, 0, 0),
+    ];
+    const f = contourFactors(shape);
+    expect(f.kinkJoinsOut.length).toBe(2);
+    for (const [delta, dMin, dMax] of f.kinkJoinsOut) {
+      expect(delta).toBeCloseTo((20 * Math.PI) / 180, 9);
+      expect(dMin).toBeCloseTo(0.61, 2);
+      expect(dMax).toBeCloseTo(5.82, 2);
+    }
   });
 });
 

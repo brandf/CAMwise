@@ -1341,6 +1341,27 @@ function kinkJoinWindows(
  * >= 2d) flies (4-pi)d over the factor. Any other notch
  * shape (V, arc bottom, unequal sides) carries no record
  * and prices the factor — the trim residual stands there.
+ * `kinkJoinsOut` (v426kinkfinish, kinkstub §4.3) is the
+ * OUTWARD form of the same junction: on the outward offset
+ * (outer profile rough/finish) the generator flies a plain
+ * join arc of sweep δ at a convex kink junction once the
+ * offset curves' intersection stands off the vertex by more
+ * than d + 0.01 and the gouge guard passes — no stub detour
+ * (the intersection lies off both offset spans there) — so
+ * the sharp sum's 2·tan(δ/2) over-prices the junction by
+ * (2·tan(δ/2) − δ)·d, the excess outerContourPerim's 2π cap
+ * absorbs only when no reflex corner pulls the factor
+ * below the cap (an r4 arc kinked 30° both sides on an
+ * L-outline over-prices 0.078 mm at d = 3.175). Emission is
+ * again a window in d, but a different one from the inward
+ * detour's (kink8 detours inward at toolR ∈ [2.592, 3.581]
+ * yet its outward join emits only from d ≈ 7.42; kink20
+ * emits outward from d ≈ 0.71 with no upper edge), so each
+ * record is its own [δ, dMin, dMax] triple, the window
+ * bisected on the generator's outward predicate
+ * (kinkJoinWindowsOut; dMax 9999 when the guard never
+ * refuses). outerContourPerim subtracts the excess per
+ * junction whose window contains d, before the cap.
  *
  * This differs from loopShrink in the arc rule: loopShrink's
  * curved-run value 2·tan(run/2) is the MITER value, so it reads
@@ -1368,6 +1389,7 @@ export function contourFactors(segs: ClassSeg[]): {
   roundJoins: [number, number][];
   kinkJoins: [number, number, number][];
   outerNotches: [number, number][];
+  kinkJoinsOut: [number, number, number][];
 } {
   // Expand polys into their chord lines (see the docstring) and
   // drop empty segs, keeping wire order.
@@ -1388,7 +1410,7 @@ export function contourFactors(segs: ClassSeg[]): {
     }
   }
   const n = flat.length;
-  if (n === 0) return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [] };
+  if (n === 0) return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], kinkJoinsOut: [] };
   // A lone segment has no junction with itself, so it never
   // reaches the walk below: the wrap-around "next" seg would be
   // the seg itself, and the next-entry lookup picks the exit end
@@ -1417,6 +1439,14 @@ export function contourFactors(segs: ClassSeg[]): {
       return { sharp: 0, arcs: [[(sweep * Math.PI) / 180, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [] };
     }
     return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [] };
+    if (s.kind === "circle") return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [], kinkJoins: [], kinkJoinsOut: [] };
+    if (s.kind === "arc") {
+      let sweep = pyMod(s.a1 - s.a0, 360);
+      if (sweep === 0) sweep = 360;
+      if (sweep >= 360 - 1e-9) return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [], kinkJoins: [], kinkJoinsOut: [] };
+      return { sharp: 0, arcs: [[(sweep * Math.PI) / 180, s.r]], round: 0, roundJoins: [], kinkJoins: [], kinkJoinsOut: [] };
+    }
+    return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], kinkJoinsOut: [] };
   }
   // Winding from the chord-polygon signed area (arcs chorded by
   // their endpoints — the sign is what matters, and it is robust).
@@ -1715,7 +1745,7 @@ export function contourFactors(segs: ClassSeg[]): {
       outerNotches.push([lbc, (lab + lcd) / 2]);
     }
   }
-  return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, kinkJoins, outerNotches };
+  return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, kinkJoins, outerNotches, kinkJoinsOut: [] };
 }
 
 /** Tangent of a segment at one of its ends, in traversal

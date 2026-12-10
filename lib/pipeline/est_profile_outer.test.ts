@@ -267,3 +267,75 @@ describe("estFinish outer contour: same exact factor, not miter", () => {
     expect(estFinish(L, tool, st)).toBeCloseTo(8.698, 3);
   });
 });
+
+// v426kinkfinish (kinkstub §4.3): estFinish's outward
+// contour prices the kink-join excess. Fixtures carry the
+// classifier-rounded fields of the probe outlines
+// (battery_v426kinkfinish §0): kinkL30 is a 40-wide
+// L-outline (one reflex corner, factor below the 2*pi
+// cap) with an r4 arc kinked 30deg both sides — flown
+// outward contour at R3.175 is 154.892, the miter factor
+// prices 154.966, excess 2*(2*tan(delta/2)-delta)*R =
+// 0.078 mm. contour_kink_joins_out carries the outward
+// window [0.295, 9999] per junction (delta rounded
+// 0.524). RED on the base: the field is typed but
+// outerContourPerim ignores it (estFinish 11.298,
+// estProfile 17.930). Controls: absent field and a
+// window that excludes R keep the miter price; kinkL20
+// at EM1.00 (R0.5 below its 0.706 window edge) keeps it
+// too. estProfile shares outerContourPerim and the flown
+// contour, so it corrects with estFinish.
+describe("estFinish/estProfile outward kink joins (v426kinkfinish)", () => {
+  const kinkL30 = (out?: [number, number, number][]) =>
+    layer({
+      perimeter_mm: 136.305, depth_mm: 8, loop_count: 1,
+      contour_sharp: 5.381, contour_round: 11.545,
+      contour_arcs: [[1.571, 4]],
+      contour_round_joins: [[1.047, 6.247], [1.571, 10.025], [1.571, 9.633], [1.047, 10.025]],
+      ...(out ? { contour_kink_joins_out: out } : {}),
+    });
+  const out30: [number, number, number][] = [[0.524, 0.295, 9999], [0.524, 0.295, 9999]];
+
+  test("kinkL30 EM6.35: estFinish subtracts the kink excess, 11.293 not 11.298", () => {
+    expect(estFinish(kinkL30(out30), tool, st)).toBeCloseTo(11.293, 3);
+  });
+
+  test("kinkL30 EM6.35: estProfile shares the correction, 17.923 not 17.930", () => {
+    expect(estProfile(kinkL30(out30), tool, st)).toBeCloseTo(17.923, 3);
+  });
+
+  test("control: absent field keeps the miter price", () => {
+    expect(estFinish(kinkL30(), tool, st)).toBeCloseTo(11.298, 3);
+  });
+
+  test("control: window excluding R keeps the miter price", () => {
+    const closed: [number, number, number][] = [[0.524, 0.295, 2.0], [0.524, 0.295, 2.0]];
+    expect(estFinish(kinkL30(closed), tool, st)).toBeCloseTo(11.298, 3);
+  });
+
+  test("kinkL20 EM6.35: estFinish 11.718; EM1.00 below window keeps miter 38.766", () => {
+    const L = layer({
+      perimeter_mm: 142.694, depth_mm: 8, loop_count: 1,
+      contour_sharp: 5.506, contour_round: 12.386,
+      contour_arcs: [[1.571, 4]],
+      contour_round_joins: [[1.222, 7.572], [1.571, 10.025], [1.571, 10.025], [1.222, 10.603]],
+      contour_kink_joins_out: [[0.349, 0.706, 9999], [0.349, 0.706, 9999]],
+    });
+    expect(estFinish(L, tool, st)).toBeCloseTo(11.718, 3);
+    expect(estFinish(L, makeEndmill(1, st), st)).toBeCloseTo(38.766, 3);
+  });
+
+  test("kink20 no reflex: correction before the cap, estFinish 11.409", () => {
+    // Uncapped factor 6.288, excess 0.007: corrected
+    // factor 6.281 sits a hair under the 2*pi cap on the
+    // rounded fields (exact fields land on the cap).
+    const L = layer({
+      perimeter_mm: 136.698, depth_mm: 8, loop_count: 1,
+      contour_sharp: 5.506, contour_round: 8.815,
+      contour_arcs: [[1.571, 4]],
+      contour_round_joins: [[1.222, 13.893], [1.571, 13.474], [1.222, 13.893]],
+      contour_kink_joins_out: [[0.349, 0.706, 9999], [0.349, 0.706, 9999]],
+    });
+    expect(estFinish(L, tool, st)).toBeCloseTo(11.409, 3);
+  });
+});

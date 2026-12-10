@@ -487,6 +487,25 @@ export interface LayerEstimate {
    * over-price. Emitted only when non-empty, like
    * `contour_arcs`; the merge case concatenates per outline. */
   contour_outer_notches?: [number, number][];
+  /** Outward kink-join records (v426kinkfinish, kinkstub
+   * §4.3): one [δ, dMin, dMax] triple per convex kink
+   * junction next to an arc where the generator's OUTWARD
+   * offset flies a plain join arc of sweep δ — shorter than
+   * the miter baseline the sharp sum prices by
+   * (2·tan(δ/2) − δ)·d per junction, the excess
+   * outerContourPerim's 2π cap absorbs only when no reflex
+   * corner pulls the factor below the cap. The outward
+   * emission window differs from contour_kink_joins' inward
+   * detour window (kink8: inward [2.592, 3.581], outward
+   * from d ≈ 7.42), so it carries its own edges:
+   * outerContourPerim subtracts the excess only when
+   * dMin ≤ d ≤ dMax (dMax 9999 when the gouge guard never
+   * refuses). Absent field (a layer predating it, or no
+   * kink junction emits outward at any radius) prices the
+   * miter baseline — the old over-price. Emitted only when
+   * non-empty, like `contour_kink_joins`; the merge case
+   * concatenates per outline. */
+  contour_kink_joins_out?: [number, number, number][];
   /** Per-loop ring-fit records (V4.24 ringfit): one record per
    * pocket outline, in classifier order — the geometry the
    * estimator needs to price the bottom-level flat per loop
