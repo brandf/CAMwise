@@ -1578,7 +1578,15 @@ function estPocketIsland(
           : Math.hypot(en.firstLen, reDrop) + en.firstLen;
       for (const c of en.chain) feedLen += c;
       total += feedLen / feed;
-      total += (gap + li * stepdown) / plunge;
+      // Entry plunge at its flown depth (v426plungeentry): the
+      // first ring feeds to prevZ (depth li*stepdown), a
+      // re-entered item only to entryZ — one stepdown above
+      // the level, capped at the top and never below prevZ —
+      // which is shallower than prevZ on a partial last level.
+      // Same entryDepth form as estPocketFilled.
+      const prevDepth = li === 0 ? 0.0 : Math.min(li * stepdown, depth);
+      const entryDepth = Math.min(prevDepth, Math.max(0.0, levelDepth - stepdown));
+      total += (gap + (en.firstKind === "first-ring" ? prevDepth : entryDepth)) / plunge;
       total += (gap + levelDepth) / RAPID_MM_S;
       const horiz =
         li === 0 && ei === 0
