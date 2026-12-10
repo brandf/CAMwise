@@ -157,8 +157,8 @@ describe("offsetLoopAll (trimming offsetter)", () => {
 // sampling/threshold).
 describe("offsetLoop vanished-arc facing swing (v426p02facing)", () => {
   const R = 4.7625; // EM9.53
-  // 40x40 rounded rect, r=4 corners (the kookabus P02 corner).
-  function roundedRect(): Loop {
+  // 40xH rounded rect, r=4 corners (the kookabus P02 corner).
+  function roundedRect(H = 40): Loop {
     const line = (x1: number, y1: number, x2: number, y2: number): Seg =>
       ({ kind: "line", p1: { x: x1, y: y1 }, p2: { x: x2, y: y2 } });
     const arc = (cx: number, cy: number, a0: number, a1: number): Seg =>
@@ -167,9 +167,9 @@ describe("offsetLoop vanished-arc facing swing (v426p02facing)", () => {
       layer: "", closed: true,
       segs: [
         line(4, 0, 36, 0), arc(36, 4, -Math.PI / 2, 0),
-        line(40, 4, 40, 36), arc(36, 36, 0, Math.PI / 2),
-        line(36, 40, 4, 40), arc(4, 36, Math.PI / 2, Math.PI),
-        line(0, 36, 0, 4), arc(4, 4, Math.PI, 3 * Math.PI / 2),
+        line(40, 4, 40, H - 4), arc(36, H - 4, 0, Math.PI / 2),
+        line(36, H, 4, H), arc(4, H - 4, Math.PI / 2, Math.PI),
+        line(0, H - 4, 0, 4), arc(4, 4, Math.PI, 3 * Math.PI / 2),
       ],
     };
   }
@@ -236,5 +236,29 @@ describe("offsetLoop vanished-arc facing swing (v426p02facing)", () => {
     const len = off!.reduce((a, s) => a + segLen(s), 0);
     expect(len).toBeCloseTo(88, 2);
     for (const p of apexes) expect(distToPath(p, off!)).toBeGreaterThan(9 + 0.2);
+  });
+
+  test("narrow 40x11 at EM9.53: the gouge guard refuses every swing, miter stands (v426swingprice)", () => {
+    // The rest wall is the opposite corner arc's endpoint:
+    // (40,7) sits 5.0 mm from the SE arc centre (36,4), so the
+    // swing sample nearest it reads ~5-rho from the rest and
+    // the guard refuses once 5-rho < R-0.05 (R > ~4.525). At
+    // EM9.53 the flown contour is the miter rect alone:
+    // 2*(30.475+1.475) = 63.900. The estimator priced the
+    // swing growth anyway (+20.473 mm/level) — the
+    // v426swingprice over-price, pinned in facing_est.test.ts.
+    const off = offsetLoop(roundedRect(11), -R, { join: "round" });
+    expect(off).not.toBeNull();
+    const len = off!.reduce((a, s) => a + segLen(s), 0);
+    expect(len).toBeCloseTo(63.9, 2);
+  });
+
+  test("control: narrow 40x11 at R=4.4 swings (below the guard flip)", () => {
+    // R=4.4 < ~4.525: the guard passes and the contour grows
+    // by 4*0.4*(2+3pi/2) = 10.740 over the 66.800 miter rect.
+    const off = offsetLoop(roundedRect(11), -4.4, { join: "round" });
+    expect(off).not.toBeNull();
+    const len = off!.reduce((a, s) => a + segLen(s), 0);
+    expect(len).toBeCloseTo(77.54, 2);
   });
 });

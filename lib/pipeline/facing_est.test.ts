@@ -506,3 +506,48 @@ describe("facing estimator edgeYs inset lines (V4.16 facing-edgeYs)", () => {
     expect(estPocket(L, makeEndmill(12.7, st), st)).toBeCloseTo(79.8, 0);
   });
 });
+
+// v426swingprice (p02facing §4.2): gouge-guard-refused swing
+// over-price. A 40x11 rounded rect with r=4 corners: at EM9.53
+// (R=4.7625) the vanished-arc swing's samples come within
+// R-0.05 of the opposite corner arc's endpoint (5.0 mm from the
+// arc centre; guard flips at R ~4.525), so the generator keeps
+// the miter at all four corners — flown contour 63.900 mm
+// (offset.test.ts). The estimator prices the swing growth
+// unconditionally: +4*0.7625*(2+3pi/2) = +20.473 mm/level,
+// +0.682 s at feed 30 on the 1-level price. RED on the base
+// tree (8.168 vs the flown-contour 7.486). M2 carries a per-arc
+// dMax on contour_arcs ([theta, r, dMax], the
+// contour_round_joins pattern) and the pin holds without
+// moving; the EM8.80 control (R=4.4, below the flip — the
+// generator swings, flown 77.540) must keep pricing the growth.
+describe("facing estimator refused swing (v426swingprice)", () => {
+  const st = toolplanSettings(CFG);
+  st._part_z_top = {};
+  const narrow = () =>
+    facingLayer("X__FACING", "X", 3, {
+      area_mm2: 426.265,
+      perimeter_mm: 95.133,
+      min_width_mm: 11,
+      depth_mm: 3,
+      bbox_mm: [0, 0, 40, 11],
+      loop_count: 1,
+      edge_ys_mm: [0, 11],
+      contour_sharp: 0,
+      contour_round: 0,
+      contour_arcs: [
+        [1.571, 4],
+        [1.571, 4],
+        [1.571, 4],
+        [1.571, 4],
+      ],
+    });
+
+  test("40x11 r4, EM9.53: the refused swings price 0", () => {
+    expect(estPocket(narrow(), makeEndmill(9.53, st), st)).toBeCloseTo(7.49, 2);
+  });
+
+  test("control: 40x11 r4, EM8.80: the accepted swings still price", () => {
+    expect(estPocket(narrow(), makeEndmill(8.8, st), st)).toBeCloseTo(8.01, 2);
+  });
+});
