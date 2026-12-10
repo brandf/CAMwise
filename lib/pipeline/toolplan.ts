@@ -3609,9 +3609,27 @@ export function estPocket(
  * the flown contour exceeds the factor by (4-pi)*d (the
  * shallow-notch detour the trim keeps). Both corrections
  * are exact on the measured w x h grid (err <= 0.001 mm,
- * battery_v426trimrecord §0) and additive over notches.
- * Non-rectangular trim carries no record and prices the
- * factor — that residual stands.
+ * battery_v426trimrecord §0) and additive over notches
+ * at every land gap measured (0.2..40 mm same-edge,
+ * opposite, near-corner — v426trimnotchinteract §0)
+ * EXCEPT filled+shallow: a notch that fills at d
+ * switches the generator to the trimming offsetter for
+ * the whole loop, and that path flies round mouth arcs
+ * at a shallow notch (h < d <= w/2) where the plain
+ * path flies the rectangular detour the (4-pi)d term
+ * prices — over-pricing each shallow notch by
+ * 2h + 2s - 2d*asin(s/d), s = sqrt(2dh - h^2) (h1 at
+ * d3.175: 1.444 mm/contour, any gap or edge, per
+ * shallow notch). The interaction subtracts that delta
+ * when a valid record fills at d, single-loop layers
+ * only: merged records concatenate across loops and a
+ * filled notch on one loop does not switch another
+ * loop's offset path, so merged layers keep the
+ * additive price (bounded residual, delta per shallow
+ * notch). Non-rectangular trim carries no record and
+ * prices the factor — that residual stands, and a
+ * non-record trim trigger likewise leaves the shallow
+ * delta unsubtracted.
  * Stored-bench decision (v426storedestfallback census, pinned
  * in stored_est_fallback.test.ts): all 16 stored PROFILE_THRU
  * ests lack the contour fields (loop_count 1 throughout), and
@@ -3686,8 +3704,15 @@ function outerContourPerim(
   // the kink excess elsewhere on the outline, the notch
   // correction is its own decomposition. Degenerate records
   // (non-positive/non-finite width or depth) price nothing.
-  for (const [w, h] of e.contour_outer_notches ?? []) {
-    if (!(w > 0) || !(h > 0) || !Number.isFinite(w) || !Number.isFinite(h)) continue;
+  const notches = (e.contour_outer_notches ?? []).filter(
+    ([w, h]) => w > 0 && h > 0 && Number.isFinite(w) && Number.isFinite(h),
+  );
+  // Filled+shallow interaction (v426trimnotchinteract,
+  // see the docstring): a filling notch puts the whole
+  // loop on the trimming offsetter, whose round mouth
+  // arcs shorten every shallow notch's detour by delta.
+  const trimPath = contours === 1 && notches.some(([w]) => d > w / 2);
+  for (const [w, h] of notches) {
     if (d > w / 2) {
       const s = h < d ? Math.sqrt(Math.max(0, 2 * d * h - h * h)) : Infinity;
       const bridge =
@@ -3695,6 +3720,10 @@ function outerContourPerim(
       exact -= 2 * h + (Math.PI - 4) * d - bridge;
     } else if (h < d) {
       exact += (4 - Math.PI) * d;
+      if (trimPath) {
+        const s = Math.sqrt(2 * d * h - h * h);
+        exact -= 2 * h + 2 * s - 2 * d * Math.asin(s / d);
+      }
     }
   }
   // Concave-arc vanish (see above): past d = r the arc drops

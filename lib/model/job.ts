@@ -577,7 +577,11 @@ export interface LayerEstimate {
    * factor 257.209 at d 3.175) and a shallow notch (depth
    * < d, width >= 2d) flies (4-pi)*d LONGER than the factor.
    * outerContourPerim applies both corrections from this
-   * record; absent field (a layer predating it, or no
+   * record, plus the filled+shallow interaction delta
+   * (v426trimnotchinteract: a filling notch switches the
+   * loop to the trimming offsetter, shortening each
+   * shallow notch's detour); absent field (a layer
+   * predating it, or no
    * rectangular notch) prices the factor — the old trim
    * over-price. Emitted only when non-empty, like
    * `contour_arcs`; the merge case concatenates per outline. */
