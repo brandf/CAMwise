@@ -1740,10 +1740,19 @@ export async function cmdServe(ctx: CmdCtx, args: Record<string, unknown>): Prom
       ]);
       if (outcome.exited) {
         // An occupant racing in after preflight kills the
-        // child EADDRINUSE; probe once so the failure names
-        // it instead of staying generic. Refused / same-home
-        // answering keeps the generic child-error message.
+        // child EADDRINUSE; probe once (5 s budget, as at
+        // preflight) so the outcome names it instead of
+        // staying generic. A proven same-home server that
+        // raced in reuses exactly like preflight reuse — our
+        // child is already dead and the answering server is
+        // proven same-home by the same probe. Refused keeps
+        // the generic child-error message.
         const verdict = assessServePreflight(await probeServeHealth(url), port, ctx.home);
+        if (verdict.action === "reuse") {
+          progress(`camwise server already running at ${url}`);
+          openBrowser(url);
+          return { payload: { server: url, reused: true }, human: "", noEnvelope: true };
+        }
         throw new CamwiseError(
           "server_failed",
           verdict.action === "fail"
@@ -1752,7 +1761,10 @@ export async function cmdServe(ctx: CmdCtx, args: Record<string, unknown>): Prom
           1,
         );
       }
-      const probe = await probeServeHealth(url);
+      // Spawned-phase probe at 2 s: the loop retries, so a
+      // shorter budget keeps child-exit detection responsive
+      // while our own child may still be coming up slowly.
+      const probe = await probeServeHealth(url, 2000);
       if (probe.outcome === "answered") {
         const verdict = assessServePreflight(probe, port, ctx.home);
         if (verdict.action === "reuse") break;
@@ -1776,6 +1788,23 @@ export async function cmdServe(ctx: CmdCtx, args: Record<string, unknown>): Prom
     progress(`camwise server running at ${url} (Ctrl-C to stop; stopping the CLI stops the server)`);
     openBrowser(url);
     const code = await exited;
+    if (!interrupted && code !== 0) {
+      // The answering server may not have been our child: a
+      // same-home server racing in can answer the loop probe
+      // while our child dies EADDRINUSE, and a supervisor may
+      // have restarted a crashed server. Re-probe once: proven
+      // same-home still answering reuses, a named occupant
+      // fails named, refused means our child simply died and
+      // its exit code stands.
+      const verdict = assessServePreflight(await probeServeHealth(url), port, ctx.home);
+      if (verdict.action === "reuse") {
+        progress(`camwise server already running at ${url}`);
+        return { payload: { server: url, reused: true }, human: "", noEnvelope: true };
+      }
+      if (verdict.action === "fail") {
+        throw new CamwiseError("server_failed", verdict.message, 1);
+      }
+    }
     return {
       payload: { server: url },
       human: "",

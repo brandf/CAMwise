@@ -21,6 +21,17 @@
 // home — anything else fails fast with the occupant named,
 // never spawned into, never adopted, never killed (killing a
 // foreign process by port remains deliberately absent).
+//
+// v426serveracedhome: the preflight / child-exit probe budget
+// is 5 s (was 2 s) so a same-home server answering health
+// slowly (busy planning, waking laptop) reuses instead of
+// reading hung; a truly hung occupant still fails named in
+// 5 s with one probe connection, and the hung message names
+// the slow-server rerun remedy. An answering camwise server
+// reporting no home is named unverifiable, not different-
+// home. A proven same-home server racing in after preflight
+// reuses (cmdServe child-exit / post-start paths) exactly
+// like preflight reuse.
 
 /** Classified /api/health probe outcome. */
 export interface ServeHealthProbe {
@@ -37,14 +48,19 @@ export interface ServeHealthProbe {
   timeoutMs: number;
 }
 
-/** One classified /api/health probe (default budget 2 s, the
- * budget healthOk always used — a legit server answering
- * slower than that previously got a child spawned into it and
- * an EADDRINUSE failure anyway, so naming it hung is no
- * outcome regression). */
+/** One classified /api/health probe. Default budget 5 s for
+ * the preflight / child-exit decisions: health is a trivial
+ * JSON reply, but a same-home server under load can take
+ * seconds, and at the old 2 s budget it read hung and failed
+ * named. Only a timeout outcome pays the longer budget —
+ * refused / reset / answered return at once — and a truly
+ * hung occupant still fails named in 5 s, one connection.
+ * The spawned-phase loop passes 2 s explicitly: it retries
+ * until the child answers or exits, so a shorter per-probe
+ * budget keeps exit detection responsive. */
 export async function probeServeHealth(
   url: string,
-  timeoutMs = 2000,
+  timeoutMs = 5000,
 ): Promise<ServeHealthProbe> {
   const base = { errorCode: null, status: null, service: null, home: null, timeoutMs };
   try {
@@ -65,8 +81,17 @@ export async function probeServeHealth(
       ...base,
       outcome: "answered",
       status: resp.status,
-      service: typeof rec?.["service"] === "string" ? rec["service"] : null,
-      home: typeof rec?.["home"] === "string" ? rec["home"] : null,
+      // Empty strings carry no identity: normalize to null so
+      // a blank home reads missing/unverifiable, not a
+      // different home named "".
+      service:
+        typeof rec?.["service"] === "string" && rec["service"] !== ""
+          ? rec["service"]
+          : null,
+      home:
+        typeof rec?.["home"] === "string" && rec["home"] !== ""
+          ? rec["home"]
+          : null,
     };
   } catch (e) {
     const err = e as { name?: unknown; code?: unknown; cause?: { code?: unknown } };
@@ -120,7 +145,9 @@ export function assessServePreflight(
       port,
       `port ${port} is held by a hung occupant: it accepts connections ` +
         `but did not answer /api/health within ${probe.timeoutMs / 1000} s ` +
-        `(probe timed out)`,
+        `(probe timed out). If it is your camwise server answering ` +
+        `slowly, wait for it to settle and rerun \`camwise serve\` to ` +
+        `reuse it`,
     );
   }
   if (probe.outcome === "error") {
@@ -134,10 +161,20 @@ export function assessServePreflight(
   // Answered.
   if (probe.status === 200 && probe.service === "mldxf-server") {
     if (probe.home === expectedHome) return { action: "reuse" };
+    if (probe.home === null) {
+      return occupantFail(
+        port,
+        `port ${port} already answers /api/health as a camwise server ` +
+          `but reports no home, so it cannot be verified as this ` +
+          `home's server (expected ${expectedHome}) — a current ` +
+          `camwise server reports its home in /api/health, so this ` +
+          `may be an older version`,
+      );
+    }
     return occupantFail(
       port,
       `port ${port} already answers /api/health as a camwise server for ` +
-        `a different home (${probe.home ?? "unknown"}, expected ${expectedHome})`,
+        `a different home (${probe.home}, expected ${expectedHome})`,
     );
   }
   return occupantFail(
