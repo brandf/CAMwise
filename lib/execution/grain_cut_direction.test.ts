@@ -123,6 +123,22 @@ function envelope(dir: string): OpOut[] {
   return out.toolpaths!.operations;
 }
 
+// Decision pin (v426grainmoves): the bottom rough level ends with
+// one full contour traversal flat at z_bottom (v426tablesszbot —
+// tab-less bottom pass; without it the level is only the helical
+// descent and leaves a ramp floor). The exact-moves pins in this
+// file predate that traversal and are stale by exactly its move
+// count; this structural pin locks the adjudication so the re-pin
+// is measured against intended geometry, not blind.
+function expectFlatBottomTraversal(op: OpOut, flatMoves: number): void {
+  const flat = op.moves.slice(-(flatMoves + 1), -1);
+  expect(flat.length).toBe(flatMoves);
+  for (const m of flat) expect(m.z).toBe(op.z_bottom_mm);
+  const descentEnd = op.moves[op.moves.length - flatMoves - 2]!;
+  expect(flat.at(-1)!.x).toBe(descentEnd.x);
+  expect(flat.at(-1)!.y).toBe(descentEnd.y);
+}
+
 function failedChecks(job: Record<string, unknown>): string[] {
   const { checks } = validateJob(job) as unknown as {
     checks: { name: string; ok: boolean; detail: string }[];
@@ -135,6 +151,9 @@ describe("per-loop cut direction favors the critical edges (V4.21c)", () => {
     const ops = envelope(makeJob({ kind: "profile", w: 100, h: 40, grain: "x", allowance: 0.5 }));
     const rough = ops.filter((o) => o.operation === "profile" && o.pass.kind === "rough");
     expect(rough.length).toBe(10);
+    // Bottom level: helical descent + 9-move flat traversal
+    // (4 feeds + 5 arcs, corner arc split at the start point).
+    expectFlatBottomTraversal(rough.at(-1)!, 9);
     // Exact moves per op (10 rough + finish): the closed-flag-only
     // fixture (no repeated first point) must emit identically.
     expect(ops.map((o) => o.moves.length)).toEqual(
