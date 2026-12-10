@@ -2805,10 +2805,14 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
  * touch for the bbox proof, reaching-only for the wall_gap
  * proof. A clipped loop prices neither its wall contour
  * nor its attributed islands; unattributed islands price
- * as today. Attribution engages only for a single parent
- * loop when every child bbox is valid, inside the layer
- * bbox, and smaller than it — otherwise the whole entry
- * prices as today. */
+ * as today. Attribution is per child (v426childattrib,
+ * childclipprice §4.4): a child whose bbox is invalid,
+ * outside the layer bbox, or layer-sized is simply not a
+ * host — it prices as today, and it no longer shields a
+ * provably clipped valid child (phantom 18.910 on the
+ * rects above beside an invalid second child: base
+ * 75.747, per-child 56.838) or a clipped parent (56.838
+ * beside an invalid child, per-child 9.941). */
 export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings, siblings?: PlanInputLayer[]): number {
   const e = layer.est;
   // Loops the clip proof below removes from the price: index
@@ -3137,42 +3141,48 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
       const inside = (inner: Bbox, outer: Bbox) =>
         inner[0] >= outer[0] - 0.002 && inner[1] >= outer[1] - 0.002 &&
         inner[2] <= outer[2] + 0.002 && inner[3] <= outer[3] + 0.002;
-      const loopBoxes: Bbox[] = [bb];
-      let attributionOk = true;
-      for (const child of childOuters) {
+      // Per-child hosts (v426childattrib): the parent plus
+      // each child whose bbox is valid, inside the layer
+      // bbox, and smaller than it. An invalid / outside /
+      // layer-sized child is not a host — it never enters
+      // clippedLoops, so its contour prices as today below,
+      // and it cannot shield a valid host's clip. The loop
+      // index rides with the box (0 parent, ci+1 child) so
+      // exclusion cannot shift the subtraction onto the
+      // wrong record.
+      const hosts: { index: number; box: Bbox }[] = [{ index: 0, box: bb }];
+      childOuters.forEach((child, ci) => {
         const cb = child.bbox_mm;
-        if (!validBox(cb) || !inside(cb, bb) || area(cb) >= area(bb)) {
-          attributionOk = false;
-          break;
+        if (validBox(cb) && inside(cb, bb) && area(cb) < area(bb)) {
+          hosts.push({ index: ci + 1, box: cb });
         }
-        loopBoxes.push(cb);
-      }
-      if (attributionOk) {
-        const islandLoop = new Map<number, number>();
-        islands.forEach((isl, ii) => {
-          const ib = isl.bbox_mm;
-          if (!validBox(ib)) return;
-          let host = -1;
-          let hostArea = Infinity;
-          loopBoxes.forEach((lb, li) => {
-            if (inside(ib, lb) && area(lb) < hostArea) {
-              host = li;
-              hostArea = area(lb);
-            }
-          });
-          if (host < 0) return;
-          islandLoop.set(ii, host);
-          // Same proof as every other form (v426childreentrant):
-          // bbox side gap against the host loop's bbox, or the
-          // true wall_gap_mm at a reentrant host wall, each
-          // under its step-edge guard.
-          if (islandProvesClip(isl, loopBoxes[host]!)) {
-            clippedLoops.add(host);
+      });
+      const islandLoop = new Map<number, number>();
+      islands.forEach((isl, ii) => {
+        const ib = isl.bbox_mm;
+        if (!validBox(ib)) return;
+        let host = -1;
+        let hostBox: Bbox | null = null;
+        let hostArea = Infinity;
+        for (const h of hosts) {
+          if (inside(ib, h.box) && area(h.box) < hostArea) {
+            host = h.index;
+            hostBox = h.box;
+            hostArea = area(h.box);
           }
-        });
-        for (const [ii, host] of islandLoop) {
-          if (clippedLoops.has(host)) clippedIslands.add(ii);
         }
+        if (host < 0 || hostBox === null) return;
+        islandLoop.set(ii, host);
+        // Same proof as every other form (v426childreentrant):
+        // bbox side gap against the host loop's bbox, or the
+        // true wall_gap_mm at a reentrant host wall, each
+        // under its step-edge guard.
+        if (islandProvesClip(isl, hostBox)) {
+          clippedLoops.add(host);
+        }
+      });
+      for (const [ii, host] of islandLoop) {
+        if (clippedLoops.has(host)) clippedIslands.add(ii);
       }
     }
   }
