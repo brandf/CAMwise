@@ -203,6 +203,89 @@ describe("hairpinArcFactor (v426hairpinsteiner)", () => {
   });
 });
 
+// Degenerate emission (shrinkguard §4.1, v426degenerateshrinkemit):
+// a hairpin/slit loop's turn approaches pi and 2*tan(run/2)
+// explodes (kookabus P02 fresh shrink ~7.06e15; the slit below
+// reads 3.27e16 on the base tree). Every estimator consumer now
+// guards (toolplan shrinkFactor: implausible -> Steiner 2*pi per
+// loop), but the classifier still EMITS the exploded value on
+// pocket / loop_rings / child_outers / THROUGH_CUT ests and the
+// merge sums it across wires — so a merged degenerate+legit layer
+// loses the legit loop's exact shrink to the all-Steiner
+// fallback, and any future consumer must re-derive the guard.
+// Emission stops at the source: a loop whose raw shrink exceeds
+// the consumer plausibility cap (1000 per loop, a 0.23-degree
+// interior angle) emits the Steiner factor 2*pi — exactly what
+// shrinkFactor already prices for it, so single-loop prices are
+// unmoved and merged layers keep per-loop exactness.
+describe("loopShrink degenerate emission (shrinkguard §4.1)", () => {
+  const slit: Pt[] = [
+    { x: 0, y: 0 },
+    { x: 40, y: 0 },
+    { x: 40, y: 8 },
+    { x: 20, y: 8 },
+    { x: 20, y: 20 },
+    { x: 20, y: 8 },
+    { x: 0, y: 8 },
+  ];
+  const rect: Pt[] = [
+    { x: 0, y: 0 },
+    { x: 40, y: 0 },
+    { x: 40, y: 8 },
+    { x: 0, y: 8 },
+  ];
+  // Spike of half-width w on a 60x40 body, 30 tall: raw shrink
+  // measured on the base tree (w=1: 64.131, w=0.5: 124.066,
+  // w=0.1: 604.013, w=0.05: 1204.007).
+  const spike = (w: number): Pt[] => [
+    { x: 0, y: 0 },
+    { x: 60, y: 0 },
+    { x: 60, y: 40 },
+    { x: 30 + w, y: 40 },
+    { x: 30, y: 70 },
+    { x: 30 - w, y: 40 },
+    { x: 0, y: 40 },
+  ];
+
+  test("slit (exact-pi turn) emits Steiner 2*pi, not ~3.27e16", () => {
+    expect(loopShrink(slit)).toBe(2 * Math.PI);
+  });
+
+  test("near-hairpin emits Steiner 2*pi, not ~4.8e8", () => {
+    const hairpin: Pt[] = [
+      { x: 0, y: 0 },
+      { x: 40, y: 0 },
+      { x: 40, y: 8 },
+      { x: 20, y: 8 },
+      { x: 20 + 1e-7, y: 20 },
+      { x: 20 - 1e-7, y: 8 },
+      { x: 0, y: 8 },
+    ];
+    expect(loopShrink(hairpin)).toBe(2 * Math.PI);
+  });
+
+  test("spike past the 1000 cap emits Steiner 2*pi (raw 1204.007)", () => {
+    expect(loopShrink(spike(0.05))).toBe(2 * Math.PI);
+  });
+
+  test("merged degenerate+legit keeps the legit loop exact (2*pi + 8)", () => {
+    // The merge sums shrink across wires; per-loop emission
+    // means the sum is Steiner for the slit plus the rect's
+    // exact 8 — not the exploded sum the consumer guard would
+    // replace with 2*pi per loop (4*pi), losing the rect.
+    expect(loopShrink(slit) + loopShrink(rect)).toBeCloseTo(2 * Math.PI + 8, 9);
+  });
+
+  test("plausible-but-large spike is untouched (raw 604.013 < cap)", () => {
+    expect(loopShrink(spike(0.1))).toBeCloseTo(604.0133111111586, 9);
+  });
+
+  test("legit spike and rect are untouched (64.131 / 8.0)", () => {
+    expect(loopShrink(spike(1))).toBeCloseTo(64.13111172805222, 9);
+    expect(Math.abs(loopShrink(rect) - 8.0)).toBeLessThan(1e-9);
+  });
+});
+
 // contourFactors (V4.24 facing contour-shrink): the (sharp, arcs)
 // pair estFacing prices the generator's offsetLoop contour with.
 // Unlike loopShrink, whose curved-run rule is the MITER value
