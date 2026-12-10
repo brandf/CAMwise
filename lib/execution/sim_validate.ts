@@ -264,7 +264,40 @@ export interface StockOverlay {
    * release-escape 2-column exclusion (P04 attachment
    * 44.8@0.05 vs 56.6@0.1) is a separate surface an
    * mm-ring change does not by itself settle. Not
-   * implemented here. */
+   * implemented here.
+   *
+   * Record qualification (v426kerfrecord, censusdiv
+   * §4.3; prior records above verbatim): the 642.123
+   * above is the kerfextra BRANCH figure, measured
+   * pre-kookgouge (kerfextra base 0126a8d, Plan A
+   * 159.1 min); it was never the merged-tree current.
+   * Kerfextra merged onto a tree already carrying
+   * kookgouge (f6fe3db), so merged-tree kookabus P01
+   * counted (census recipe, pitch 0.1) is 3551.696,
+   * not 642.123: 1491.099 (census) + 2535.041
+   * (kookgouge D18.80 divider-strip clearing loss)
+   * - 474.444 (kerfextra on the merged tree;
+   * branch-measured -848.976 was pre-kookgouge, the
+   * D13.80 overcut disc's divider clearing interacts)
+   * = 3551.696, re-measured fresh with a0f3ee6 code
+   * on the census-recipe job (Plan A 155.5 min, P02
+   * 33.346 / P03 327.81, oopsie 0; battery
+   * v426kerfrecord §0). The holeAt qualification
+   * below carries the same chain; this record was
+   * the unqualified copy. v426kookgougefix (READY,
+   * unmerged at this writing; not assumed here)
+   * restores the ledge-safe chord and measures P01
+   * back at 642.123 (-2909.573 = -2535.041 - 374.532
+   * interaction) — if/when it merges, 642.123
+   * becomes current again and the 3551.696-current
+   * figures here, on holeAt, and in
+   * census_divergence.test.ts need a dated
+   * re-qualification; until then 3551.696 is current
+   * and 642.123 is branch history, not a live pin.
+   * The D18.80 residue either way (642.123 post-fix:
+   * corner wedges + strip remainder) stays the HELD
+   * p04 smaller-tool class above. Pinned in
+   * kerf_record.test.ts. */
   kerfAt: Uint8Array;
   kerfCoreAt: Uint8Array;
   /** Per column: the owning part index + 1 for kerf columns (the
