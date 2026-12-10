@@ -1245,7 +1245,16 @@ const HOME_CLAMPS = {
     //    corner: the mitered ring-0 corner leaves r²−πr²/4 ≈ 2.16
     //    mm² per corner (EM6.35), 4 corners × 4 mm deep = 34.6
     //    mm³ geometric, 26.5 mm³ measured after the validator's
-    //    2-column boundary excuse. The generator cannot fix it
+    //    2-column boundary excuse. The counted share is
+    //    pitch-dependent (v426wedgepin adjudication, kerfextra
+    //    §4.2): this test's slice-manager grid is the prepass
+    //    grid at pitch 0.05, so the 2-column nearEdge ring is
+    //    0.1 mm wide and 26.52 counts; simulateAllIntervals on
+    //    the stock grid at pitch 0.1 has a 0.2 mm ring and
+    //    counts 21.2 of the same raw wedge (37.44 rasterized).
+    //    Same job, same validator — the pins are the
+    //    production-path (prepass-pitch) values and stand.
+    //    The generator cannot fix it
     //    without gouging the pocket walls (a round-join arc dips
     //    inside toolR of the adjacent wall — the offsetter's
     //    gouge guard keeps the miter), so it is PINNED here as a
@@ -1415,6 +1424,22 @@ const HOME_CLAMPS = {
     // the wedge total). Unreachable material: closure is a
     // smaller-tool corner-cleanup pass or a design fillet
     // ≥ tool radius, not a sim/generator fix.
+    // Counted-share adjudication (v426wedgepin, kerfextra
+    // §4.2): these pins reproduce exactly on this path
+    // (slice manager, prepass grid pitch 0.05 — P02 26.325,
+    // P04 24.863, attachment 44.8), while the kerfextra
+    // decomposition counted P02 19.55 / P03 21.2 / P04 18.45 /
+    // P08 21.2 on simulateAllIntervals (stock grid pitch
+    // 0.1), raw wedge geometric both ways (P03 raw 37.44 =
+    // counted 21.2 + nearEdge-excused 16.24 at pitch 0.1).
+    // The nearEdge excuse is column-denominated (edgeAt +
+    // 4-neighbour = 2 columns), so its ring is 0.2 mm wide
+    // at pitch 0.1 vs 0.1 mm at pitch 0.05 and excuses more
+    // wedge on the coarse grid. Verified same job / same
+    // code both engines (battery v426wedgepin §0); no pin
+    // moves — counted extra comparisons must name the grid
+    // pitch. P06/P01 show the same split (41.69/2336.4 at
+    // pitch 0.1 vs 52.605/2344.4 here).
     expect(byPart.get("P02_P02")!.error).toBe("stock_extra");
     expect(byPart.get("P02_P02")!.extra_kerf_void_mm3).toBeCloseTo(26.3, 0);
     // P04: not released (attachment 44.8 mm² — the wedge bridges
