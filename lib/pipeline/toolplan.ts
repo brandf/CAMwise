@@ -4249,15 +4249,69 @@ export function planTools(
     }
   }
   // Per hole diameter: drill it, or bore it. Cap the combinations.
+  // The cap is a cliff (v426drillcliff, machinedperf §4.2):
+  // every subset up to 4 choice diameters (16 modes, the
+  // uncapped maximum; 129 endmill sets x 16 = 2064 candidate
+  // slots per call at the default 9 sizes, machined pays it
+  // twice per replanJob), only the two extremes above 4
+  // (258 slots — a fifth diameter makes planning 8x cheaper
+  // in slots and can lose the mixed optimum).
+  //
+  // A diameter no standard endmill can bore — every size
+  // > 0.8*dia (D0.60 at the default sizes), or cap-blocked on
+  // some layer of that diameter — has no real choice: every
+  // mode boring it dies at that layer in every endmill set
+  // (the fitting gate below, over a subset of emSizes).
+  // Force-drill those and enumerate only the choice
+  // diameters. Dead modes are removed and no surviving
+  // candidate changes: output is identical at <= 4 diameters,
+  // and above 4 the candidate set only grows (the old
+  // all-bore extreme was dead whenever a forced diameter
+  // exists), so Plan A can only improve — measured infeas5
+  // 694.4 -> 358.1, infeas8 1057.8 -> 367.5, both the
+  // full-enumeration optimum (drill_cliff_pin.test.ts). The
+  // worst case is unchanged: 16 modes / 2064 slots per call.
+  const forcedDrillDias = new Set<number>();
+  for (const L of layers) {
+    if (L.operation !== "drill" || !L.est.hole_dia_mm) continue;
+    const dia = L.est.hole_dia_mm;
+    const cap = toolCapMm(L, partMinDim, st);
+    const boreable = emSizes.some((d) => d <= 0.8 * dia && (cap === null || d <= cap + 1e-9));
+    if (!boreable) forcedDrillDias.add(pyRound(dia, 3));
+  }
+  const choiceDias = holeDias.filter((d) => !forcedDrillDias.has(d));
   let drillModes: Set<number>[];
-  if (holeDias.length > 4) {
-    drillModes = [new Set(holeDias), new Set()];
+  if (choiceDias.length > 4) {
+    drillModes = [new Set(holeDias), new Set(forcedDrillDias)];
   } else {
     drillModes = [];
-    for (let r = 0; r <= holeDias.length; r++) {
-      for (const combo of combinations(holeDias, r)) drillModes.push(new Set(combo));
+    for (let r = 0; r <= choiceDias.length; r++) {
+      for (const combo of combinations(choiceDias, r)) {
+        drillModes.push(new Set([...forcedDrillDias, ...combo]));
+      }
     }
   }
+  // Decision record (v426drillcliff, not implemented): the
+  // remaining choice-diameter cliff. Smoothing above 4 to
+  // extremes + singleton + co-singleton modes (2+2n modes)
+  // is a superset of today's extremes, so Plan A can only
+  // improve, and it captured the full-enumeration result in
+  // every measured case (eight_parts Plan C 1014.2 -> 910.8;
+  // a synthetic 8-diameter Plan A 590.6 -> 587.8) at linear
+  // mode growth — but it is still not exact (a size-2 drill
+  // set at 5 diameters is not enumerated) and it moves
+  // fallback plans, so it is Brandon's call, with a 16-mode
+  // budget truncation to design for large n. Lowering the
+  // cap to 3 is rejected on measurement: machined's plans
+  // are identical (its optimum is an extreme) but a
+  // bore-infeasible diameter at 4 diameters loses exactness
+  // (Plan A 328.8 -> 573.1) and the cliff only moves.
+  // Full 2^n is rejected: 8 diameters = 33024 slots/call.
+  // Residual: holeDias rounds diameters to 3dp but the drill
+  // branch below looks up the unrounded dia, so a diameter
+  // with >3dp (0.6004) can never drill — bore-infeasible
+  // ones then have no valid plan at all. Filed, not fixed
+  // here (it changes which plans exist).
 
   const maxCorner = st.max_corner_radius_mm ?? null;
   const wantFinish = st.finish_corners ?? true;
