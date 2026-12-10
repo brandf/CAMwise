@@ -117,7 +117,9 @@ export const FORCE_MODEL_NOTE =
   "Kc = 30 N/mm^2 (specific cutting energy for wood, taken at " +
   "the top of the typically published 10-30 N/mm^2 range so the " +
   "estimate errs toward overestimating), MRR from the plan's own " +
-  "feed / stepdown / stepover per operation, and v_c = pi x tool " +
+  "feed / effective stepdown / stepover per operation (effective " +
+  "stepdown is max(stepdown, corner radius) for a bull-nose " +
+  "pocket/profile, otherwise the recorded stepdown), and v_c = pi x tool " +
   "diameter x spindle rpm / 60. Drill thrust is axial (into the " +
   "bed) and is not part of this lateral-force estimate. The " +
   "estimate ignores grain direction, moisture, tool wear, " +
@@ -1731,8 +1733,10 @@ export function computeGuides(job: Job, dxfText: string, machine: Machine, clamp
       worst_force_n: worstForce,
       worst_layer: worstLayer,
       formula:
-        "F = Kc x MRR / v_c; MRR = feed x stepdown x radial engagement (tool diameter for a " +
-        "profile slot, stepover for a pocket); v_c = pi x tool diameter x spindle rpm / 60",
+        "F = Kc x MRR / v_c; MRR = feed x effective stepdown x radial engagement " +
+        "(tool diameter for a profile slot, stepover for a pocket; effective stepdown is " +
+        "max(stepdown, corner radius) for a bull-nose pocket/profile, otherwise the recorded " +
+        "stepdown); v_c = pi x tool diameter x spindle rpm / 60",
       per_layer: perLayer,
       note: FORCE_MODEL_NOTE,
     },

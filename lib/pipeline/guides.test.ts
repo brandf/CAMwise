@@ -82,11 +82,33 @@ function storedSection(report: string): string {
   return nxt === -1 ? report.slice(start) : report.slice(start, start + heading.length + nxt);
 }
 
+
+/** Stored Python-oracle workholding re-pinned for the
+ * v426guideswording wording slice: only force_model.formula /
+ * .note change ("stepdown" -> "effective stepdown ..."); every
+ * numeric field stays oracle-identical. The fixture files
+ * themselves are untouched (stored old wording). */
+function expectedWorkholding() {
+  const wh = structuredClone(fixtureJob().workholding!);
+  wh.force_model.formula = wh.force_model.formula.replace(
+    "MRR = feed x stepdown x radial engagement (tool diameter for a profile slot, stepover for a pocket)",
+    "MRR = feed x effective stepdown x radial engagement (tool diameter for a profile slot, " +
+      "stepover for a pocket; effective stepdown is max(stepdown, corner radius) for a bull-nose " +
+      "pocket/profile, otherwise the recorded stepdown)",
+  );
+  wh.force_model.note = wh.force_model.note.replace(
+    "feed / stepdown / stepover per operation",
+    "feed / effective stepdown / stepover per operation (effective stepdown is " +
+      "max(stepdown, corner radius) for a bull-nose pocket/profile, otherwise the recorded stepdown)",
+  );
+  return wh;
+}
+
 describe("computeGuides: fixture parity with the Python oracle", () => {
   test("workholding is deep-equal to the Python workholding", () => {
     const job = fixtureJob();
-    const oracle = job.workholding!;
-    expect(oracle).toBeDefined();
+    const oracle = expectedWorkholding();
+    expect(job.workholding).toBeDefined();
     const got = computeGuides(job, fixtureDxf(), fixtureMachine(), fixtureClamps());
     expect(got).toEqual(oracle);
   });
@@ -154,7 +176,7 @@ describe("guides(): stage end-to-end", () => {
         machine: fixtureMachine(),
         clamps: fixtureClamps(),
       } as unknown as StageContext;
-      const oracle = fixtureJob().workholding;
+      const oracle = expectedWorkholding();
 
       const out1 = guides(ctx, readJob(jobDirFromPath(dir)));
       expect(out1.workholding).toEqual(oracle);
