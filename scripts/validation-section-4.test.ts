@@ -377,7 +377,10 @@ describe("VALIDATION.md §4 regressions", () => {
       // v426exitanchor re-pin (travel only, pocket exit innermost-ring march + miter entries; measured fresh harness plans): 840.3 -> 840.4.
       // v426tabbedbottom re-pin: 840.4 -> 844.6 (+4.2
       // tabbed-bottom verticals; measured fresh).
-      expect(plans[0]!.total_seconds).toBe(844.6);
+      // v426facingphantomzero re-pin: 844.6 -> 809.7 (-33.4
+      // P01 zero-depth facing phantom, -1.5 priced travel;
+      // measured fresh CLI --auto).
+      expect(plans[0]!.total_seconds).toBe(809.7);
       // Cut order: facings first, then pockets and drills
       // interleaved, profiles last. (B24: the overcut puts all
       // four pockets on the 1/4 in tool, so the tool-grouping
@@ -768,7 +771,10 @@ describe("VALIDATION.md §4 regressions", () => {
       // v426kookgougefix re-pin: +219.8 ledge-safe divider
       // chord restored. Stacked combined 9682.0 (fresh
       // re-measure at stack tip; == stages).
-      expect(planA.total_seconds).toBe(9682.0);
+      // v426facingphantomzero re-pin: 9682.0 -> 9527.0
+      // (-153.2 P01 zero-depth facing phantom, -1.8 priced
+      // travel; measured fresh CLI --mode full).
+      expect(planA.total_seconds).toBe(9527.0);
       expect(j.spacing.profile_tools_from).toBe("plan A");
       expect(j.flags.some((f: string) => f.includes("TOOL PLAN"))).toBe(false);
       expect(partByLabel(j, "P01").layers.length).toBe(9);

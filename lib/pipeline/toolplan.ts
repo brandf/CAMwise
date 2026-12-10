@@ -2070,6 +2070,22 @@ export function estFacing(
   const area = e.area_mm2 ?? 0;
   const perim = e.perimeter_mm ?? 0;
   const depth = e.depth_mm ?? layer.cut_depth;
+  // Zero-depth facing (V4.26 facingphantomzero): the part top
+  // IS the stock top, buildFacing's zLevels is empty and the
+  // generator flies nothing (zero-move entry, zero_depth skip)
+  // — price nothing. passes() floors at one level, so without
+  // this the full raster+contour was phantom-priced (kookabus
+  // P01 153.2 s, machined 77.8 s, real P01 33.4 s, Dec 10
+  // census) and, seconds > 0, its entry/exit anchored phantom
+  // E3 travel (real +85.233 mm, machined +25.670 mm as first
+  // entry). Seconds 0 is the existing orderTravelMm /
+  // firstApproachCount skip, so travel and approach netting
+  // drop with it; the facing tool (largest that fits) and cut
+  // order do not read seconds and are unchanged. A bogus
+  // depth (negative, NaN, infinite — stored/hand records)
+  // flies nothing either and prices 0, never NaN or an
+  // unbounded level loop. Positive finite depth is untouched.
+  if (!(depth > 0) || !Number.isFinite(depth)) return 0;
   const bbox = e.bbox_mm ?? null;
   const feed = Math.max(tool.feed_mm_s, 0.1);
   const plunge = Math.max(tool.plunge_mm_s, 0.1);
@@ -2528,6 +2544,16 @@ export function estPocket(
   }
   layer = guardedDescriptorLayer(layer);
   const e = layer.est;
+  // Zero-depth facing without a bbox (V4.26
+  // facingphantomzero): the pocket-model fallback below would
+  // phantom-price the same nothing — estFacing's guard, at the
+  // dispatch, so every facing path prices depth <= 0 (or a
+  // bogus depth) as the zero moves the generator flies.
+  if (layer.operation === "facing") {
+    const facingDepth = layer.est.depth_mm ?? layer.cut_depth;
+    if (!(facingDepth > 0) || !Number.isFinite(facingDepth)) return 0;
+  }
+  if (area === null) area = e.area_mm2 ?? 0;
   const fullArea = e.area_mm2 ?? 0;
   // The allowance-adjusted area parameter is computed by
   // call sites from raw est fields: a hostile value prices

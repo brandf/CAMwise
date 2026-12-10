@@ -248,7 +248,7 @@ describe("stages: container (auto)", () => {
 });
 
 describe("stages: real container (auto) — the V4.6 acceptance", () => {
-  test("layout (21.35,21.35)/(85.05,21.35), suggested 160×90×10, Plan A 844.6 s", async () => {
+  test("layout (21.35,21.35)/(85.05,21.35), suggested 160×90×10, Plan A 809.7 s", async () => {
     const job = await runStages("real_container_auto", "test/real_container.step", { auto: true });
     // Orient scores, measured (v426stagespins: pinned here for
     // the first time; == validation-4 T12 pins, ref was
@@ -280,11 +280,15 @@ describe("stages: real container (auto) — the V4.6 acceptance", () => {
     // v426tabbedbottom re-pin: cutting 240.4 -> 244.6 (+4.2
     // = 2 profile layers x 7 verticals x 3 mm / plunge 10;
     // scores 14.04 -> 14.07 / 13.79 -> 13.83, measured fresh).
-    expectClose(a.cutting_seconds, 244.6, 1e-6);
+    // v426facingphantomzero re-pin: cutting 244.6 -> 209.7,
+    // total 844.6 -> 809.7 (-33.4 P01 zero-depth facing
+    // phantom seconds, -1.5 priced travel; measured fresh,
+    // this test's own invocation).
+    expectClose(a.cutting_seconds, 209.7, 1e-6);
     expectClose(a.change_seconds, 600, 1e-9);
-    expectClose(a.cutting_seconds + a.change_seconds, 844.6, 1e-6);
-    // 844.6 s = 14.1 min, which displays as 14.1 min.
-    expect(Math.round(((a.cutting_seconds + a.change_seconds) / 60) * 10) / 10).toBe(14.1);
+    expectClose(a.cutting_seconds + a.change_seconds, 809.7, 1e-6);
+    // 809.7 s = 13.5 min, which displays as 13.5 min.
+    expect(Math.round(((a.cutting_seconds + a.change_seconds) / 60) * 10) / 10).toBe(13.5);
   }, 120_000);
 });
 
@@ -417,8 +421,12 @@ describe("stages: machined (raw height → suggested thickness)", () => {
     // (tabbed-bottom verticals; measured fresh).
     // v426facingexitchord: -0.1 (facing exit travel).
     // Stacked combined 443.3 (measured fresh, own test).
-    expectClose(a.cutting_seconds, 443.3, 1e-6);
-    expectClose(a.cutting_seconds + a.change_seconds, 743.3, 1e-6);
+    // v426facingphantomzero re-pin: cutting 443.3 -> 365.2,
+    // total 743.3 -> 665.2 (-77.8 zero-depth facing phantom
+    // seconds, -0.3 priced travel; measured fresh, this
+    // test's own invocation).
+    expectClose(a.cutting_seconds, 365.2, 1e-6);
+    expectClose(a.cutting_seconds + a.change_seconds, 665.2, 1e-6);
   }, 120_000);
 });
 
@@ -459,7 +467,7 @@ describe("stages: eight_parts flags (prefix + sheet-frame coordinates)", () => {
 });
 
 describe("stages: kookabus (hole / centre / notch translation)", () => {
-  test("holes and drill centres re-round to 2 dp, notches translate, Plan A 9682.0 s", async () => {
+  test("holes and drill centres re-round to 2 dp, notches translate, Plan A 9527.0 s", async () => {
     const job = await runStages("kookabus", "test/external/kookabus-03-enclosure.step", {});
     const ref = refManifest("kookabus");
     expect(job.suggested_material).toEqual({ x: 480, y: 160, thickness: 22 });
@@ -531,8 +539,12 @@ describe("stages: kookabus (hole / centre / notch translation)", () => {
     // v426kookgougefix re-pin: +219.8 ledge-safe divider
     // chord restored. Stacked combined cutting 8482.0,
     // total 9682.0 (fresh re-measure at stack tip).
-    expectClose(a.cutting_seconds, 8482.0, 1e-6);
-    expectClose(a.cutting_seconds + a.change_seconds, 9682.0, 1e-6);
+    // v426facingphantomzero re-pin: cutting 8482.0 -> 8327.0,
+    // total 9682.0 -> 9527.0 (-153.2 P01 zero-depth facing
+    // phantom seconds, -1.8 priced travel; measured fresh CLI
+    // plan --mode full, == validation-4 T24 pin).
+    expectClose(a.cutting_seconds, 8327.0, 1e-6);
+    expectClose(a.cutting_seconds + a.change_seconds, 9527.0, 1e-6);
     // Layer order is the measured order: the ref's order with
     // the two THROUGH_CUTs swapped — both now ride EM0.50, so
     // manifest index puts P02 before P03 (the ref's P03 rode
