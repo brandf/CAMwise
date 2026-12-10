@@ -154,13 +154,18 @@ describe("segment bins (§4.3)", () => {
     const job = JSON.parse(readFileSync(R3_JOB, "utf8")) as Record<string, unknown>;
     const prep = prepareSim(job);
     const pp = runPrepass(prep);
-    // The v2 packer agrees with the v1 packer on a top-only job
-    // (dawn.test.ts pins 3,637 segments for this job).
-    expect(pp.segments.count).toBe(3637);
-    expect(packSegments(prep, 0, prep.flat.moves.length).count).toBe(3637);
+    // The v2 packer agrees with the v1 packer on a top-only job.
+    // 3521 measured on this job under the B7 stock-top rule
+    // (stock top = tallest CUT part's z_top 9.5, never the
+    // suggested 10 — 6dddc6e); the pre-B7 pin counted the
+    // rapids/helical-arc heads above 9.5 as segments too.
+    // dawn.test.ts / sim_gpu_v2.test.ts still carry the pre-B7
+    // pin for this job — a separate slice (v426v414pins §4).
+    expect(pp.segments.count).toBe(3521);
+    expect(packSegments(prep, 0, prep.flat.moves.length).count).toBe(3521);
     // Every segment appears in at least one bin; the bins are in
     // cut order within each tile (checked without per-pair
-    // expects — the full set is 278k pairs).
+    // expects — the full set is 273k pairs).
     const seen = new Set<number>();
     let ordered = true;
     for (const list of pp.bins.values()) {
@@ -178,7 +183,7 @@ describe("segment bins (§4.3)", () => {
     expect(pp.binPairCount).toBeLessThan(2_000_000);
     // Every binned (chunk, tile, segment) triple is real: the
     // segment's inflated bbox intersects the tile (checked on a
-    // deterministic sample — the full set is 278k triples).
+    // deterministic sample — the full set is 273k triples).
     const dv = new DataView(pp.segments.bytes.buffer);
     let checked = 0;
     let pairNo = 0;
@@ -215,20 +220,22 @@ describe("segment bins (§4.3)", () => {
     const job = JSON.parse(readFileSync(BENCH_CONTAINER_JOB, "utf8")) as Record<string, unknown>;
     const prep = prepareSim(job);
     const pp = runPrepass(prep);
-    // 5799, not the 5608 pinned before the V4.14 facing port:
-    // the regenerated container has 364 moves (stored fixture
-    // 293 — the lead-in fix, Nov 27: approaches from the
-    // contour start, not a re-computed farthest point, so the
-    // 65 mm chords across the part are gone; plus 80 facing
-    // moves from the V4.14 raster/contour coverage fix) and
-    // 191 more prepass segments.
-    expect(pp.segments.count).toBe(5799);
+    // 5613 measured on the bench fixture in the tree: the
+    // Nov-27 generation (293 moves, cli 2.0.0, no FACING
+    // layers). The V4.14-era pins were measured on regenerated
+    // jobs (lead-in fix, then facing moves) that never became
+    // the bench fixture — docs-v4/bench/runs/ is gitignored and
+    // the canonical fixture stayed Nov-27 (envelopepin §4.3;
+    // sim_prepass_pin.test.ts guards the provenance record).
+    // A deliberate fixture regeneration must re-measure this
+    // pin and that record together.
+    expect(pp.segments.count).toBe(5613);
     // Measured 1,073,957 pairs (4.3 MB) — the bbox bins run ~17×
     // the spec's lowered-writes/256 lower bound (63k) on this job,
     // whose straight moves are long. The bins are bigger than the
-    // segment buffer (359 KB) — see the report: capsule-tight
-    // binning is a Slice 3 measurement-driven optimization, not a
-    // Slice 2 change.
+    // segment buffer (471 KB at 84 B/segment) — see the report:
+    // capsule-tight binning is a Slice 3 measurement-driven
+    // optimization, not a Slice 2 change.
     expect(pp.binPairCount).toBeGreaterThan(500_000);
     expect(pp.binPairCount).toBeLessThan(2_000_000);
   });
