@@ -573,6 +573,68 @@ function shrinkFactor(shrink: number | null | undefined, loops = 1): number {
   return plausibleShrink(shrink, loops) ? shrink : 2 * Math.PI * Math.max(1, loops);
 }
 
+/** Contour-factor plausibility (v426sharpcensus, shrinkguard
+ * §4.3): contour_sharp/contour_round share shrink's miter-sum
+ * form — sharp sums 2*tan(turn/2) over every junction
+ * (signed: a pointed-slit outline reads -59988, a spike
+ * +200004), round sums theta+2*tan(theta/2) over convex
+ * line-line junctions (never negative). Their only consumers
+ * are estFacing's contour and outerContourPerim; unguarded,
+ * estFacing clamped a spike's contour to 0 when its tip join
+ * gated off, exploded on a slit's negative sharp, and priced
+ * NaN on non-finite fields, while outerContourPerim's
+ * exact > 0 check let a huge negative factor at large perim
+ * under-price (sharp -2000, perim 10000). Same cap as shrink:
+ * 1000 per loop (a corner term of 1000 is a 0.23-degree
+ * hairpin sliver; the largest pins read sharp 16 / round
+ * 28.566 merged), merged caps scaling with loop_count.
+ * Implausible prices the absent-field fallback (facing
+ * contour perim - 2*pi*toolR, outer Steiner per loop). Only
+ * charged forms guard: scalar round under joins and gated-off
+ * join/kink terms are not charged and keep their prices. */
+function plausibleSharp(sharp: number | null | undefined, loops = 1): sharp is number {
+  return (
+    typeof sharp === "number" &&
+    Number.isFinite(sharp) &&
+    Math.abs(sharp) <= 1000 * Math.max(1, loops)
+  );
+}
+
+function plausibleRound(round: number | null | undefined, loops = 1): round is number {
+  return (
+    typeof round === "number" &&
+    Number.isFinite(round) &&
+    round >= 0 &&
+    round <= 1000 * Math.max(1, loops)
+  );
+}
+
+/** A charged round-join/kink term theta + 2*tan(theta/2):
+ * plausible only for a convex turn inside (0, pi) whose term
+ * stays under the same 1000 cap (theta within ~0.23 degrees
+ * of pi is the hairpin sliver). */
+function plausibleJoinTerm(theta: number): boolean {
+  return (
+    Number.isFinite(theta) &&
+    theta > 0 &&
+    theta < Math.PI &&
+    theta + 2 * Math.tan(theta / 2) <= 1000
+  );
+}
+
+/** A contour_arcs entry: sweep within one revolution (a lone
+ * circle reads 2*pi, a pinch arc up to 2*pi) and a usable
+ * radius. The swing dMax is not guarded — NaN there simply
+ * never charges the swing. */
+function plausibleArc(theta: number, r: number): boolean {
+  return (
+    Number.isFinite(theta) &&
+    Math.abs(theta) <= 2 * Math.PI &&
+    Number.isFinite(r) &&
+    r >= 0
+  );
+}
+
 /** Hole centres in the generator's order (sorted by x,
  * then y). */
 function sortedCentres(layer: PlanInputLayer): [number, number][] {
@@ -1676,18 +1738,35 @@ export function estFacing(
   // inside the window. Absent field prices the miter
   // baseline — the old under-price.
   let contourLen: number;
-  if (e.contour_sharp === undefined) {
+  // Degenerate contour factors (v426sharpcensus) price the
+  // absent-field fallback, never the exploded/clamped/NaN
+  // contour: implausible sharp, implausible scalar round when
+  // it is the charged form (no joins list), or an implausible
+  // arc entry. Charged join/kink terms are checked in their
+  // loops below (gated-off terms are not charged and do not
+  // trigger the fallback).
+  const contourLoops = loopCount(layer);
+  const degenerateFactors =
+    e.contour_sharp !== undefined &&
+    (!plausibleSharp(e.contour_sharp, contourLoops) ||
+      (e.contour_round_joins === undefined &&
+        e.contour_round !== undefined &&
+        !plausibleRound(e.contour_round, contourLoops)) ||
+      !(e.contour_arcs ?? []).every(([theta, r]) => plausibleArc(theta, r)));
+  if (e.contour_sharp === undefined || degenerateFactors) {
     contourLen = Math.max(0, perim - 2 * Math.PI * toolR);
   } else {
     // Per-junction round price (V4.14 follow-up (a)): the
     // scalar contour_round prices every join unconditionally;
     // the list charges only the joins the generator emits.
     let round = e.contour_round ?? 0;
+    let degenerateTerm = false;
     const joins = e.contour_round_joins;
     if (joins !== undefined) {
       round = 0;
       for (const [theta, dMax] of joins) {
         if (toolR <= dMax && toolR * (1 / Math.cos(theta / 2) - 1) > 0.01) {
+          if (!plausibleJoinTerm(theta)) degenerateTerm = true;
           round += theta + 2 * Math.tan(theta / 2);
         }
       }
@@ -1697,6 +1776,7 @@ export function estFacing(
     // term per junction whose emission window contains toolR.
     for (const [delta, dMin, dMax] of e.contour_kink_joins ?? []) {
       if (toolR >= dMin && toolR <= dMax) {
+        if (!plausibleJoinTerm(delta)) degenerateTerm = true;
         contourLen += toolR * (delta + 2 * Math.tan(delta / 2));
       }
     }
@@ -1745,7 +1825,11 @@ export function estFacing(
       e.min_width_mm ??
       (bbox ? Math.min(bbox[2] - bbox[0], bbox[3] - bbox[1]) : undefined);
     const vanished = minSide !== undefined && 2 * toolR >= minSide;
-    contourLen = pinched || vanished ? 0 : Math.max(0, contourLen);
+    contourLen = degenerateTerm
+      ? Math.max(0, perim - 2 * Math.PI * toolR)
+      : pinched || vanished
+        ? 0
+        : Math.max(0, contourLen);
   }
   const hasContour = contourLen > 0 ? 1 : 0;
   // Raster length: nLines actual lines of mean run length
@@ -2290,6 +2374,17 @@ function outerContourPerim(
 ): number {
   const steiner = perim + 2 * Math.PI * d * contours;
   if (e.contour_sharp === undefined || e.contour_round === undefined) {
+    return steiner;
+  }
+  // Degenerate factors (v426sharpcensus): the cap + finite/>0
+  // check below already catches exploded/non-finite factors,
+  // but a huge negative factor at large perim keeps exact > 0
+  // and under-prices (sharp -2000, perim 10000) — plausibility
+  // is checked on the factors themselves, like shrink.
+  if (
+    !plausibleSharp(e.contour_sharp, contours) ||
+    !plausibleRound(e.contour_round, contours)
+  ) {
     return steiner;
   }
   const joins = e.contour_round_joins;
