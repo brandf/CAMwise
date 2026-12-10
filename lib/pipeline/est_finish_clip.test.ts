@@ -171,6 +171,42 @@ describe("estFinish: clipped-by-island finish prices zero", () => {
     expect(estFinish(L, tool, st)).toBeCloseTo(30.897, 3);
   });
 
+  test("multi-loop shrink is per loop: 30.897 adjudicated (clipmultipin)", () => {
+    // Decision pin for the 32.226 -> 30.897 move: the mover is
+    // v426estfinish's per-loop Steiner fallback (bisect: estfinish
+    // M1 4874810 measures 32.226399 on this input, M2 104fb10
+    // 30.897165; finishclipprice be5c6a8, childouterprice M1/M2
+    // and notchgap HEAD all measure the identical 30.897165 —
+    // no child_outers here, the clip guard excludes loop_count
+    // 2, notchgap does not touch estFinish). Legitimate: two R30
+    // loops offset inward to R26.825 each, so the merged contour
+    // is 337.094, not the old single-shrink 357.043. Identities:
+    // the two-loop no-island price is exactly twice one R30 loop
+    // (24.406 = 2 x 12.203, the flown clean-loop nominal), the
+    // classifier's merged shrink for two circles (4*pi) reproduces
+    // the fallback price exactly, and a one-loop shrink (2*pi)
+    // reproduces the stale 32.226 — the old pin priced only one
+    // of the two loops' shrink. The attribution residual stands:
+    // 30.897 - 12.203 flown = 18.694, the clipped loop + island.
+    const twoLoops = pocket({
+      perimeter_mm: 376.992, depth_mm: 8, loop_count: 2,
+    });
+    const oneLoop = pocket({
+      perimeter_mm: 188.496, depth_mm: 8, loop_count: 1,
+    });
+    expect(estFinish(twoLoops, tool, st)).toBeCloseTo(24.406, 3);
+    expect(estFinish(oneLoop, tool, st)).toBeCloseTo(12.203, 3);
+    expect(estFinish(twoLoops, tool, st))
+      .toBeCloseTo(2 * estFinish(oneLoop, tool, st), 9);
+    const withShrink = (shrink: number) => pocket({
+      perimeter_mm: 376.992, depth_mm: 8, loop_count: 2, shrink,
+      bbox_mm: [20, 20, 200, 80], island_count: 1,
+      islands: [island(62.832, [55, 40, 75, 60])],
+    });
+    expect(estFinish(withShrink(4 * Math.PI), tool, st)).toBeCloseTo(30.897, 3);
+    expect(estFinish(withShrink(2 * Math.PI), tool, st)).toBeCloseTo(32.226, 3);
+  });
+
   test("child_outers present: priced, child contour included", () => {
     // The child loop's finish flies even when the main loop
     // clips — zeroing the whole entry would misprice it the
