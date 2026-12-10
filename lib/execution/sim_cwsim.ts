@@ -54,7 +54,14 @@
 //     115..122 fmap length u64 (the compressed length; 0 = no F-map)
 //     123..130 chunk-index offset u64
 //     131..134 chunk-index entries u32
-//     135..144 reserved (10 bytes, zero)
+//     135..138 sheetXMm f32 — the exact sheet size the grid was
+//              ceil-quantized from (0 = not recorded, legacy
+//              files). f32, not f64: the reserved tail is 10
+//              bytes, and f32 rounding (≤ ~3e-5 mm on a 600 mm
+//              sheet) is still three orders under the pitch
+//              window it closes (v426sheetceil, cwsimorigin 4.2)
+//     139..142 sheetYMm f32 (0 = not recorded)
+//     143..144 reserved (2 bytes, zero)
 //   chunk payloads (in chunk-index order, cy-major): one
 //   zstd-compressed blob per allocated chunk; unallocated
 //   chunks have no payload (the index carries the sentinel).
@@ -86,6 +93,10 @@
 // passes that job's stock (expectedStock): identical moves on a
 // shifted-origin stock pass the hash, and only the caller's stock
 // comparison refuses the copy (v426cwsimorigin, seekfresh 4.5).
+// The header also records the exact sheet size (f32 tail) when
+// the writer was given it, so a sub-pitch sheet change at the
+// same origin/top refuses too (v426sheetceil, cwsimorigin 4.2);
+// legacy files without it keep the ceil-window extent check.
 //
 // Compression is Bun's zstd (Bun.zstdCompressSync /
 // Bun.zstdDecompressSync) — the library runs in Bun, like the
@@ -134,6 +145,17 @@ export type CwsimMetadata = {
   sliceIndex: number;
   /** The move count. */
   moves: number;
+  /** The exact sheet size the grid was ceil-quantized from
+   * (the writing stock's x_mm / y_mm). The grid itself keeps
+   * only nx/ny + pitch, so without this the header extent
+   * cannot distinguish sheet sizes inside one pitch window
+   * (v426sheetceil). Optional on write — a caller with no
+   * stock (archive export) omits both and the file records
+   * none, keeping the reader's ceil-window fallback; on read
+   * they are present only when the file recorded them, as the
+   * f32 header values. Both or neither. */
+  sheetXMm?: number;
+  sheetYMm?: number;
 };
 
 /** The job stock a caller expects a `.cwsim` to describe — the
@@ -247,6 +269,8 @@ const OFF_FMAP_OFFSET = 107;
 const OFF_FMAP_LENGTH = 115;
 const OFF_INDEX_OFFSET = 123;
 const OFF_INDEX_ENTRIES = 131;
+const OFF_SHEET_X = 135;
+const OFF_SHEET_Y = 139;
 
 /** Parse a 16-hex-digit toolpaths hash into 8 bytes. */
 export function parseToolpathsHash(hash: string): Uint8Array {
@@ -430,6 +454,23 @@ export function writeCwsim(
   grid: SimGrid, meta: CwsimMetadata, fmap: TieredF | null, sink: CwsimSink,
 ): { bytes: number; chunks: number; payloadBytes: number; indexBytes: number } {
   const hash = parseToolpathsHash(meta.toolpathsHash);
+  // The recorded sheet size, when given, must be the size this
+  // grid was ceil-quantized from — a sheet outside the extent's
+  // pitch window would make the file refuse its own job on read.
+  const sheetGiven = meta.sheetXMm !== undefined || meta.sheetYMm !== undefined;
+  if (sheetGiven) {
+    const sheetOk = (size: number | undefined, extent: number): boolean =>
+      size !== undefined && Number.isFinite(size) && size > 0
+      && extent - size >= -1e-6 && extent - size < grid.pitchMm - 1e-9;
+    if (!sheetOk(meta.sheetXMm, grid.nx * grid.pitchMm)
+      || !sheetOk(meta.sheetYMm, grid.ny * grid.pitchMm)) {
+      throw new Error(
+        `writeCwsim: sheet ${meta.sheetXMm}x${meta.sheetYMm} is not the size this grid `
+        + `(${grid.nx}x${grid.ny} @ ${grid.pitchMm}) was ceil-quantized from — give both `
+        + `sheetXMm/sheetYMm inside the extent pitch window, or neither`,
+      );
+    }
+  }
   // 1. The header placeholder.
   sink.write(new Uint8Array(CWSIM_HEADER_BYTES));
   // 2. The chunk payloads (in index order, cy-major).
@@ -498,6 +539,10 @@ export function writeCwsim(
   hview.setBigUint64(OFF_FMAP_LENGTH, BigInt(fmapLength), true);
   hview.setBigUint64(OFF_INDEX_OFFSET, BigInt(indexOffset), true);
   hview.setUint32(OFF_INDEX_ENTRIES, entries.length, true);
+  if (sheetGiven) {
+    hview.setFloat32(OFF_SHEET_X, meta.sheetXMm!, true);
+    hview.setFloat32(OFF_SHEET_Y, meta.sheetYMm!, true);
+  }
   sink.patch(0, header);
   return {
     bytes: sink.tell(),
@@ -523,7 +568,10 @@ export type CwsimRead = {
  * the caller loading against a job, passing its stock — the
  * recorded origin/top must equal it and the recorded extent
  * must be its ceil-quantization, or the read refuses
- * (cwsim_stock_mismatch) before any chunk is decoded. Omitting
+ * (cwsim_stock_mismatch) before any chunk is decoded; when the
+ * header records the exact sheet size it must equal the job's
+ * within f32 rounding, else the extent ceil-window check stands.
+ * Omitting
  * either expectation is the self-describing archive read: the
  * file loads with its recorded hash/stock, unchecked. */
 export function readCwsim(
@@ -559,27 +607,51 @@ export function readCwsim(
   const fmapLength = Number(view.getBigUint64(OFF_FMAP_LENGTH, true));
   const indexOffset = Number(view.getBigUint64(OFF_INDEX_OFFSET, true));
   const indexEntries = view.getUint32(OFF_INDEX_ENTRIES, true);
+  // The recorded exact sheet size (f32 header tail); both zero
+  // is a legacy file that recorded none.
+  const recordedSheetX = view.getFloat32(OFF_SHEET_X, true);
+  const recordedSheetY = view.getFloat32(OFF_SHEET_Y, true);
+  const sheetRecorded = Number.isFinite(recordedSheetX) && recordedSheetX > 0
+    && Number.isFinite(recordedSheetY) && recordedSheetY > 0;
+  const sheetAbsent = recordedSheetX === 0 && recordedSheetY === 0;
   if (expectedStock !== undefined) {
     // Origin/top are exact f64 copies of the writing stock
     // (createSimGrid), so they compare exactly — no f32 tolerance
-    // is owed. Sheet size is not recorded: the extent nx*pitchMm
-    // is its ceil-quantization (choosePitch), in [size, size+pitch)
-    // for a legit file; a size inside that window is the same
-    // stock as far as the header can state.
+    // is owed. Sheet size: when the header records it (f32), it
+    // must equal the job's within f32 rounding — a sub-pitch
+    // sheet change inside the extent's ceil window refuses
+    // (v426sheetceil). A legacy file records none, and there the
+    // extent nx*pitchMm is the ceil-quantization (choosePitch),
+    // in [size, size+pitch) for a legit file; a size inside that
+    // window is the same stock as far as that header can state.
+    // A malformed recorded pair (one side zero/NaN/negative)
+    // cannot verify the sheet, so it refuses too.
     const extentX = nx * pitchMm;
     const extentY = ny * pitchMm;
     const extentOk = (extent: number, size: number): boolean =>
       size > 0 && pitchMm > 0
       && extent - size >= -1e-6 && extent - size < pitchMm - 1e-9;
+    const sheetOk = (extent: number, size: number, recorded: number): boolean => {
+      if (sheetAbsent) return extentOk(extent, size);
+      if (!sheetRecorded || !(size > 0) || !(pitchMm > 0)) return false;
+      // The recorded size must itself sit in the extent window
+      // (f32 slack) and equal the job's within f32 rounding
+      // (half-ulp is size*2^-24; 2^-22 leaves margin, still
+      // ~1e-4 mm on a 600 mm sheet, far under one pitch).
+      const slack = Math.max(1e-6, recorded * 2 ** -22);
+      return extent - recorded >= -slack && extent - recorded < pitchMm + slack
+        && Math.abs(recorded - size) <= Math.max(1e-6, size * 2 ** -22);
+    };
     if (
       x0 !== expectedStock.x_min || y0 !== expectedStock.y_min
       || topMm !== expectedStock.top_mm
-      || !extentOk(extentX, expectedStock.x_mm)
-      || !extentOk(extentY, expectedStock.y_mm)
+      || !sheetOk(extentX, expectedStock.x_mm, recordedSheetX)
+      || !sheetOk(extentY, expectedStock.y_mm, recordedSheetY)
     ) {
       throw new CwsimError(
         "cwsim_stock_mismatch",
-        `the file's stock (origin ${x0},${y0}, extent ${extentX}x${extentY}, top ${topMm}) `
+        `the file's stock (origin ${x0},${y0}, extent ${extentX}x${extentY}, `
+        + `sheet ${sheetRecorded ? `${recordedSheetX}x${recordedSheetY}` : "not recorded"}, top ${topMm}) `
         + `does not match the job stock (origin ${expectedStock.x_min},${expectedStock.y_min}, `
         + `sheet ${expectedStock.x_mm}x${expectedStock.y_mm}, top ${expectedStock.top_mm})`,
       );
@@ -638,7 +710,14 @@ export function readCwsim(
     fmap = decodeFmap(grid, blob);
   }
   void tierDepth;
-  return { grid, meta: { toolpathsHash: hash, sliceIndex, moves }, fmap };
+  return {
+    grid,
+    meta: {
+      toolpathsHash: hash, sliceIndex, moves,
+      ...(sheetRecorded ? { sheetXMm: recordedSheetX, sheetYMm: recordedSheetY } : {}),
+    },
+    fmap,
+  };
 }
 
 /** Read a `.cwsim` against a job — the entry point the first

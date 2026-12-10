@@ -231,7 +231,7 @@ try {
     const prep = prepareSim(containerJob);
     const { grid } = simulateAllIntervals(prep);
     const pp = runPrepass(prep, { sliceCutSeconds: 10 });
-    const meta: CwsimMetadata = { toolpathsHash: tierDigestFor(prep), sliceIndex: pp.slices.length, moves: prep.flat.moves.length };
+    const meta: CwsimMetadata = { toolpathsHash: tierDigestFor(prep), sliceIndex: pp.slices.length, moves: prep.flat.moves.length, sheetXMm: prep.stock.x_mm, sheetYMm: prep.stock.y_mm };
     const ray = await raycastJob("container", grid, dawn.device);
     const mesh = meshJob("container", grid, true);
     const cwsimSink = createFileCwsimSink(`${OUT_DIR}/container.cwsim`);
@@ -264,7 +264,7 @@ try {
   if (!rows.find((r) => r.job === "dense_pack")) {
     const doubled = tileJob(eightJob, 2, 1);
     const { grid, prep, pp } = await gpuSim("dense_pack", doubled, dawn.device, { sliceCutSeconds: 10 });
-    const meta: CwsimMetadata = { toolpathsHash: tierDigestFor(prep), sliceIndex: pp.slices.length, moves: prep.flat.moves.length };
+    const meta: CwsimMetadata = { toolpathsHash: tierDigestFor(prep), sliceIndex: pp.slices.length, moves: prep.flat.moves.length, sheetXMm: prep.stock.x_mm, sheetYMm: prep.stock.y_mm };
     const ray = await raycastJob("dense_pack", grid, dawn.device);
     const mesh = meshJob("dense_pack", grid, false);
     const cwsimSink = createFileCwsimSink(`${OUT_DIR}/dense_pack.cwsim`);
@@ -301,7 +301,7 @@ try {
   const RUN_KOOKABUS = false;
   if (RUN_KOOKABUS && !rows.find((r) => r.job === "kookabus_partial")) {
     const { grid, prep, pp } = await gpuSim("kookabus_partial", kookabusJob, dawn.device, { sliceCutSeconds: 10, maxSlices: 50 });
-    const meta: CwsimMetadata = { toolpathsHash: tierDigestFor(prep), sliceIndex: pp.slices.length, moves: prep.flat.moves.length };
+    const meta: CwsimMetadata = { toolpathsHash: tierDigestFor(prep), sliceIndex: pp.slices.length, moves: prep.flat.moves.length, sheetXMm: prep.stock.x_mm, sheetYMm: prep.stock.y_mm };
     const ray = await raycastJob("kookabus_partial", grid, dawn.device);
     const cwsimSink = createFileCwsimSink(`${OUT_DIR}/kookabus_partial.cwsim`);
     const cwsim = writeCwsim(grid, meta, null, cwsimSink.sink);
