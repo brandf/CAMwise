@@ -603,7 +603,11 @@ export interface LayerEstimate {
    * kink junction emits outward at any radius) prices the
    * miter baseline — the old over-price. Emitted only when
    * non-empty, like `contour_kink_joins`; the merge case
-   * concatenates per outline. */
+   * concatenates per outline. A hand/stored record whose
+   * charged δ is implausible (outside [0, π), term over the
+   * contour-guard cap, or charged excess summing over
+   * 1000/loop) prices Steiner per loop instead
+   * (v426kinkjoinbogus). */
   contour_kink_joins_out?: [number, number, number][];
   /** Per-loop ring-fit records (V4.24 ringfit): one record per
    * pocket outline, in classifier order — the geometry the

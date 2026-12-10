@@ -3829,10 +3829,31 @@ function outerContourPerim(
   const arcSweep = (e.contour_arcs ?? []).reduce((s, [a]) => s + a, 0);
   // Outward kink joins (v426kinkfinish, see above): subtract
   // the sharp sum's kink excess per junction emitting at d.
+  // Hand/stored records are not trusted as-is
+  // (v426kinkjoinbogus, kinkconcavejunction §4.4): the
+  // classifier only emits delta in (0, pi) (rounding to
+  // 0.000 at 3 dp for a hairline kink), but a bogus charged
+  // delta near pi subtracts an excess of ~2513 (delta 3.14),
+  // pulling the factor far below the cap so exact > 0 at
+  // large perim under-prices (perim 10000: 210.577 s against
+  // Steiner 1007.128), a negative delta adds, and many
+  // plausible records sum unbounded. Same guard as
+  // estFacing's charged kink term: a charged record is
+  // plausible only for delta 0 or a plausibleJoinTerm delta,
+  // the charged excess sum stays under the 1000/loop cap,
+  // and a malformed entry is bogus — implausible prices
+  // Steiner per loop. Gated-off records are not charged and
+  // do not trigger the fallback.
   let kinkExcess = 0;
-  for (const [delta, dMin, dMax] of e.contour_kink_joins_out ?? []) {
-    if (d >= dMin && d <= dMax) kinkExcess += 2 * Math.tan(delta / 2) - delta;
+  for (const rec of e.contour_kink_joins_out ?? []) {
+    if (!Array.isArray(rec)) return steiner;
+    const [delta, dMin, dMax] = rec;
+    if (d >= dMin && d <= dMax) {
+      if (delta !== 0 && !plausibleJoinTerm(delta)) return steiner;
+      kinkExcess += 2 * Math.tan(delta / 2) - delta;
+    }
   }
+  if (kinkExcess > 1000 * Math.max(1, contours)) return steiner;
   const factor = Math.min(
     e.contour_sharp + e.contour_round - 2 * b + arcSweep - kinkExcess,
     2 * Math.PI * contours,
