@@ -1571,7 +1571,22 @@ export function estFacing(
   // Absent contour_round_joins (a layer predating the field)
   // falls back to the scalar contour_round — the unconditional
   // price. Absent contour_sharp (a layer predating the fields)
-  // falls back to the old 2π form.
+  // falls back to the old 2π form. Kink joins (v426kinkstub,
+  // miterkinkprice §4.1): at a convex kink junction next to a
+  // surviving arc the generator can fly the round-join detour
+  // (stubs + join arc) instead of meeting at the offset
+  // curves' intersection the sharp sum prices — longer by
+  // toolR·(δ + 2·tan(δ/2)) per junction, the round-join term.
+  // Emission is a window in tool radius (the intersection
+  // must stand off the vertex by more than toolR + 0.01, and
+  // the join arc must pass the gouge guard — an r4 arc kinked
+  // 8° both sides detours at toolR 3/3.5, +1.68/+1.96
+  // mm/level, but not at 2.5 or 3.9), so
+  // `contour_kink_joins` carries [δ, dMin, dMax] per emitting
+  // junction (contourFactors bisects the window on the
+  // generator's own predicate) and the term is charged only
+  // inside the window. Absent field prices the miter
+  // baseline — the old under-price.
   let contourLen: number;
   if (e.contour_sharp === undefined) {
     contourLen = Math.max(0, perim - 2 * Math.PI * toolR);
@@ -1590,6 +1605,13 @@ export function estFacing(
       }
     }
     contourLen = perim - toolR * e.contour_sharp + toolR * round;
+    // Kink-join stubs (v426kinkstub, see above): the detour
+    // term per junction whose emission window contains toolR.
+    for (const [delta, dMin, dMax] of e.contour_kink_joins ?? []) {
+      if (toolR >= dMin && toolR <= dMax) {
+        contourLen += toolR * (delta + 2 * Math.tan(delta / 2));
+      }
+    }
     let pinched = false;
     for (const [theta, r, swingDMax] of e.contour_arcs ?? []) {
       if (theta < 0) {
@@ -3947,6 +3969,7 @@ export function fixFacingLayers(
         ...(pest.contour_round !== undefined ? { contour_round: pest.contour_round } : {}),
         ...(pest.contour_arcs ? { contour_arcs: [...pest.contour_arcs] } : {}),
         ...(pest.contour_round_joins ? { contour_round_joins: [...pest.contour_round_joins] } : {}),
+        ...(pest.contour_kink_joins ? { contour_kink_joins: [...pest.contour_kink_joins] } : {}),
         // V4.26 exitanchor: the profile est carries the
         // facing entry anchor so an appended facing prices
         // its contour start, not its centroid (measured

@@ -1631,6 +1631,12 @@ export function mergeLayerEstimate(e0: LayerEstimate, incoming: LayerEstimate): 
       // (per outline), like contour_arcs — the estimator reads
       // them per junction, so the merged list is the union.
       e0.contour_round_joins = [...(e0.contour_round_joins ?? []), ...((v as [number, number][]) ?? [])];
+    } else if (k === "contour_kink_joins") {
+      // v426kinkstub: kink-join records concatenate (per
+      // outline), like contour_round_joins — the estimator
+      // reads them per junction, so the merged list is the
+      // union.
+      e0.contour_kink_joins = [...(e0.contour_kink_joins ?? []), ...((v as [number, number, number][]) ?? [])];
     } else if (k === "island_count") {
       // V4.24 slice 3: island counts add (per pocket), like V3
       // (step_to_vcarve.py est merge) — a merged layer with any
@@ -3888,6 +3894,19 @@ async function classifySolid(
     pyRound(t, 3),
     pyRound(d, 3),
   ]);
+  // Kink joins (v426kinkstub): [delta, dMin, dMax] per convex
+  // kink junction next to a surviving arc where the generator
+  // flies the round-join detour inside the window. The window
+  // edges round INWARD (dMin up, dMax down) so the rounded
+  // descriptor never charges the stub term outside the
+  // measured window; delta rounds like the other angles.
+  const contourKinkJoins: [number, number, number][] = contour.kinkJoins.map(
+    ([delta, dMin, dMax]) => [
+      pyRound(delta, 3),
+      Math.ceil(dMin * 1000) / 1000,
+      Math.floor(dMax * 1000) / 1000,
+    ],
+  );
 
   // Profile last. (Python's _pest carries the full estimate:
   // area / min width / bbox from the profile polygon — B16
@@ -3918,6 +3937,7 @@ async function classifySolid(
   profEst.contour_round = contourRound;
   if (contourArcs.length) profEst.contour_arcs = contourArcs;
   if (contourRoundJoins.length) profEst.contour_round_joins = contourRoundJoins;
+  if (contourKinkJoins.length) profEst.contour_kink_joins = contourKinkJoins;
   // V4.24 E3 entry/exit redesign: the profile's entry anchor —
   // the design loop's farthest point + outward unit (the
   // generator's contour starts there, and the lead-in ramp
@@ -3995,6 +4015,7 @@ async function classifySolid(
         contour_round: contourRound,
         ...(contourArcs.length ? { contour_arcs: contourArcs } : {}),
         ...(contourRoundJoins.length ? { contour_round_joins: contourRoundJoins } : {}),
+        ...(contourKinkJoins.length ? { contour_kink_joins: contourKinkJoins } : {}),
         // V4.24 E3 entry/exit redesign + V4.26 exitanchor:
         // the facing's entry anchor — the design loop's
         // start + outward normal + offset direction v (the

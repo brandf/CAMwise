@@ -619,6 +619,300 @@ function swingDMax(c: Pt, r: number, theta: number, u0: Pt, rest: ClassSeg[]): n
   return hi;
 }
 
+/** One kink junction's geometry for the stub-emission
+ * predicate below: the vertex, the signed traversal turn, and
+ * each incident seg's traversal entry/exit (the chaining the
+ * contourFactors walk decided). */
+interface KinkJunction {
+  i: number;
+  v: Pt;
+  turn: number;
+  delta: number;
+  prevEntry: Pt;
+  prevEntryIsE0: boolean;
+  prevExitTan: Pt;
+  nextEntry: Pt;
+  nextExit: Pt;
+  nextEntryIsE0: boolean;
+}
+
+/** An incident seg's inward offset curve at tool radius R, in
+ * the form the generator's join logic sees it: a line's offset
+ * segment, or an arc's offset circle (radius r−R convex, r+R
+ * concave) with its traversal entry angle, direction, and
+ * span for the on-segment test. */
+type OffsetDesc =
+  | { kind: "line"; a: Pt; b: Pt }
+  | { kind: "arc"; c: Pt; r: number; rOrig: number; theta: number; entryAng: number; dir: number; span: number };
+
+function offsetDesc(
+  s: ClassSeg,
+  entry: Pt,
+  exit: Pt,
+  entryIsE0: boolean,
+  sign: number,
+  R: number,
+): OffsetDesc {
+  if (s.kind === "line") {
+    const dx = exit.x - entry.x;
+    const dy = exit.y - entry.y;
+    const l = Math.hypot(dx, dy) || 1;
+    const ux = dx / l;
+    const uy = dy / l;
+    // Inward normal: left of traversal on a CCW loop, right on
+    // a CW one (`sign` is the loop's winding).
+    const n = sign > 0 ? { x: -uy, y: ux } : { x: uy, y: -ux };
+    return {
+      kind: "line",
+      a: { x: entry.x + R * n.x, y: entry.y + R * n.y },
+      b: { x: exit.x + R * n.x, y: exit.y + R * n.y },
+    };
+  }
+  // Arc (circle junctions are not kink candidates — the caller
+  // filters them out).
+  const arc = s as Extract<ClassSeg, { kind: "arc" }>;
+  let spanDeg = pyMod(arc.a1 - arc.a0, 360);
+  if (spanDeg === 0) spanDeg = 360;
+  const span = (spanDeg * Math.PI) / 180;
+  const theta = sign * (entryIsE0 ? span : -span);
+  return {
+    kind: "arc",
+    c: arc.c,
+    r: theta > 0 ? arc.r - R : arc.r + R,
+    rOrig: arc.r,
+    theta,
+    entryAng: Math.atan2(entry.y - arc.c.y, entry.x - arc.c.x),
+    dir: entryIsE0 ? 1 : -1,
+    span,
+  };
+}
+
+/** Mirror of offset.ts onSeg for an OffsetDesc: is `p` on the
+ * offset curve's span, within `tol` mm along it? */
+function onOffsetDesc(p: Pt, d: OffsetDesc, tol: number): boolean {
+  if (d.kind === "line") {
+    const dx = d.b.x - d.a.x;
+    const dy = d.b.y - d.a.y;
+    const l = Math.hypot(dx, dy);
+    const t = l ? ((p.x - d.a.x) * dx + (p.y - d.a.y) * dy) / (l * l) : 0;
+    const slack = tol / Math.max(1e-9, l);
+    return t >= -slack && t <= 1 + slack;
+  }
+  const ang = Math.atan2(p.y - d.c.y, p.x - d.c.x);
+  const rel =
+    d.dir > 0
+      ? pyMod(ang - d.entryAng, 2 * Math.PI)
+      : pyMod(d.entryAng - ang, 2 * Math.PI);
+  const arcTol = tol / Math.max(1e-9, d.r);
+  return rel <= d.span + arcTol || rel >= 2 * Math.PI - arcTol;
+}
+
+/** Mirror of offset.ts segIntersectCandidates for two
+ * OffsetDescs (full line/circle intersections, unfiltered). */
+function offsetCandidates(a: OffsetDesc, b: OffsetDesc): Pt[] {
+  const lineCircle = (
+    ln: Extract<OffsetDesc, { kind: "line" }>,
+    ar: Extract<OffsetDesc, { kind: "arc" }>,
+  ): Pt[] => {
+    const dx = ln.b.x - ln.a.x;
+    const dy = ln.b.y - ln.a.y;
+    const l = Math.hypot(dx, dy);
+    const ux = dx / l;
+    const uy = dy / l;
+    const fx = ar.c.x - ln.a.x;
+    const fy = ar.c.y - ln.a.y;
+    const t = fx * ux + fy * uy;
+    const px = ln.a.x + t * ux;
+    const py = ln.a.y + t * uy;
+    const h2 = ar.r * ar.r - (px - ar.c.x) ** 2 - (py - ar.c.y) ** 2;
+    if (h2 < 0) return [];
+    const h = Math.sqrt(h2);
+    return [
+      { x: px + h * ux, y: py + h * uy },
+      { x: px - h * ux, y: py - h * uy },
+    ];
+  };
+  const circleCircle = (
+    a2: Extract<OffsetDesc, { kind: "arc" }>,
+    b2: Extract<OffsetDesc, { kind: "arc" }>,
+  ): Pt[] => {
+    const d = Math.hypot(a2.c.x - b2.c.x, a2.c.y - b2.c.y);
+    if (d < 1e-9 || d > a2.r + b2.r || d < Math.abs(a2.r - b2.r)) return [];
+    const t = (a2.r * a2.r - b2.r * b2.r + d * d) / (2 * d);
+    const h = Math.sqrt(Math.max(0, a2.r * a2.r - t * t));
+    const mx = a2.c.x + ((b2.c.x - a2.c.x) * t) / d;
+    const my = a2.c.y + ((b2.c.y - a2.c.y) * t) / d;
+    const rx = (-(b2.c.y - a2.c.y) * h) / d;
+    const ry = ((b2.c.x - a2.c.x) * h) / d;
+    return [
+      { x: mx + rx, y: my + ry },
+      { x: mx - rx, y: my - ry },
+    ];
+  };
+  if (a.kind === "line" && b.kind === "arc") return lineCircle(a, b);
+  if (a.kind === "arc" && b.kind === "line") return lineCircle(b, a);
+  if (a.kind === "arc" && b.kind === "arc") return circleCircle(a, b);
+  return [];
+}
+
+/** The kink-join emission windows at one junction
+ * (v426kinkstub, miterkinkprice §4.1): the tool radii at which
+ * the generator's inward round-join offset flies the detour
+ * (stubs + join arc around the vertex) at a convex kink
+ * junction next to a surviving arc, instead of meeting at the
+ * offset curves' intersection M (the miter baseline the sharp
+ * sum prices). The detour is longer by R·(δ + 2·tan(δ/2)) —
+ * the stubs sum to 2R·tan(δ/2) and the join arc is R·δ,
+ * measured exact across line-arc / arc-arc / concave-arc
+ * junctions — so estFacing charges that term inside the
+ * window and nothing outside it.
+ *
+ * Emission mirrors offsetLoopRaw's join logic verbatim: the
+ * candidate M is the offset curves' intersection nearest the
+ * vertex (filtered on-segment within the generator's
+ * 2R + 5 join tolerance); the detour flies only when M
+ * stands off the vertex by more than R + 0.01 (the far-miter
+ * condition), M lies on both offset spans within 0.01 (the
+ * detour branch — off-span, the plain join arc prices within
+ * R·(2·tan(δ/2) − δ) of the baseline, third-order), and the
+ * join arc passes the gouge guard (5° sampling against the
+ * rest of the boundary, threshold R − 0.05 — joinArcGouges'
+ * predicate, here over the kink arc). The stand-off condition
+ * makes emission a WINDOW in R, not a threshold: at small R
+ * the intersection hugs the vertex, at R near a convex arc's
+ * radius it falls back inside R + 0.01 (or the offset curves
+ * stop meeting, or the guard refuses as the join arc nears
+ * the arc's other neighbour). The window is found by scanning
+ * the cheap part of the predicate (everything but the guard)
+ * on a 1024-point grid over (0, cap] — cap the smaller of
+ * half the bbox min side (past it estFacing prices no
+ * contour) and any incident convex arc's radius (past it the
+ * arc vanishes and the junction is the swing/miter regime,
+ * not this one) — bisecting each run's edges, then truncating
+ * at the guard threshold (refusal is monotone in R, as in
+ * roundJoinDMax; the returned cap is the largest radius
+ * proven passing). A window narrower than the grid step
+ * (cap/1024) can be missed — that is the tangential
+ * threshold case, where the window width goes to zero with
+ * the kink angle. */
+function kinkJoinWindows(
+  j: KinkJunction,
+  flat: ClassSeg[],
+  sign: number,
+  bboxMinSide: number,
+): [number, number, number][] {
+  const n = flat.length;
+  const prev = flat[j.i]!;
+  const next = flat[(j.i + 1) % n]!;
+  let cap = bboxMinSide / 2;
+  for (const [s, entry, exit, entryIsE0] of [
+    [prev, j.prevEntry, j.v, j.prevEntryIsE0],
+    [next, j.nextEntry, j.nextExit, j.nextEntryIsE0],
+  ] as const) {
+    if (s.kind !== "arc") continue;
+    const d = offsetDesc(s, entry, exit, entryIsE0, sign, 0);
+    if (d.kind === "arc" && d.theta > 0) cap = Math.min(cap, s.r);
+  }
+  if (!(cap > 0)) return [];
+  const cheap = (R: number): boolean => {
+    if (R <= 0) return false;
+    const po = offsetDesc(prev, j.prevEntry, j.v, j.prevEntryIsE0, sign, R);
+    const no = offsetDesc(next, j.nextEntry, j.nextExit, j.nextEntryIsE0, sign, R);
+    for (const d of [po, no]) {
+      // A vanished convex arc drops out of the generator's
+      // kept set — the junction is not adjacent there.
+      if (d.kind === "arc" && d.theta > 0 && (R >= d.rOrig || d.r <= 1e-6)) return false;
+    }
+    const joinTol = 2 * R + 5;
+    const cands = offsetCandidates(po, no).filter(
+      (p) => onOffsetDesc(p, po, joinTol) && onOffsetDesc(p, no, joinTol),
+    );
+    cands.sort(
+      (a, b) =>
+        Math.hypot(a.x - j.v.x, a.y - j.v.y) - Math.hypot(b.x - j.v.x, b.y - j.v.y),
+    );
+    const m = cands[0];
+    if (!m) return false;
+    if (Math.hypot(m.x - j.v.x, m.y - j.v.y) <= R + 0.01) return false;
+    return onOffsetDesc(m, po, 0.01) && onOffsetDesc(m, no, 0.01);
+  };
+  const rest = flat.filter((_, idx) => idx !== j.i && idx !== (j.i + 1) % n);
+  const nPrev =
+    sign > 0
+      ? { x: -j.prevExitTan.y, y: j.prevExitTan.x }
+      : { x: j.prevExitTan.y, y: -j.prevExitTan.x };
+  const gougeRefused = (R: number): boolean => {
+    const steps = Math.max(1, Math.ceil(j.delta / (Math.PI / 36)));
+    for (let k = 0; k <= steps; k++) {
+      const a = (j.turn * k) / steps;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      const ux = nPrev.x * ca - nPrev.y * sa;
+      const uy = nPrev.x * sa + nPrev.y * ca;
+      const p = { x: j.v.x + R * ux, y: j.v.y + R * uy };
+      let guardD = Infinity;
+      for (const s of rest) guardD = Math.min(guardD, distToClassSeg(p, s));
+      if (guardD < R - 0.05) return true;
+    }
+    return false;
+  };
+  // Scan the cheap predicate for emitting runs, bisect the
+  // edges (dMin the smallest radius proven emitting, the cheap
+  // dMax the largest), then truncate at the guard threshold.
+  const grid = 1024;
+  const runs: [number, number][] = [];
+  let runStart: number | null = null;
+  let prevR = 0;
+  for (let k = 1; k <= grid; k++) {
+    const R = (cap * k) / grid;
+    const emits = cheap(R);
+    if (emits && runStart === null) runStart = prevR;
+    if (!emits && runStart !== null) {
+      runs.push([runStart, prevR]);
+      runStart = null;
+    }
+    prevR = R;
+  }
+  if (runStart !== null) runs.push([runStart, cap]);
+  if (!runs.length) return [];
+  let gougeMax = Infinity;
+  if (gougeRefused(cap)) {
+    let lo = 0;
+    let hi = cap;
+    for (let it = 0; it < 24; it++) {
+      const mid = (lo + hi) / 2;
+      if (gougeRefused(mid)) hi = mid;
+      else lo = mid;
+    }
+    gougeMax = lo;
+  }
+  const out: [number, number, number][] = [];
+  for (const [a, b] of runs) {
+    let lo = a;
+    let hi = Math.min(cap, a + cap / grid);
+    for (let it = 0; it < 24; it++) {
+      const mid = (lo + hi) / 2;
+      if (cheap(mid)) hi = mid;
+      else lo = mid;
+    }
+    const dMin = hi;
+    let dMaxCheap = cap;
+    if (b < cap) {
+      let lo2 = b;
+      let hi2 = Math.min(cap, b + cap / grid);
+      for (let it = 0; it < 24; it++) {
+        const mid = (lo2 + hi2) / 2;
+        if (cheap(mid)) lo2 = mid;
+        else hi2 = mid;
+      }
+      dMaxCheap = lo2;
+    }
+    const dMax = Math.min(dMaxCheap, gougeMax);
+    if (dMax > dMin) out.push([j.delta, dMin, dMax]);
+  }
+  return out;
+}
+
 /** Facing-contour factors of a closed outline, from its segments
  * (V4.24 facing contour-shrink): the two numbers estFacing needs
  * to price the generator's `offsetLoop(loop, -toolR)` contour
@@ -652,12 +946,13 @@ function swingDMax(c: Pt, r: number, theta: number, u0: Pt, rest: ClassSeg[]): n
  * stubs, 2·tan(θ/2)·toolR) plus the arc (θ·toolR) — so the
  * contour length is perim − toolR·sharp + toolR·round (plus the
  * arc terms). `round` sums ONLY over convex LINE-LINE junctions:
- * a junction next to an arc gets no round join (a surviving
- * arc's junctions are tangent-continuous, so the offset line
- * and arc already meet exactly; a vanished arc takes the swing
- * priced in the arc term, not a round join), and a concave
- * junction has no wedge (the disc already covers the vertex).
- * θ is the winding-normalised turn angle (positive convex).
+ * a tangent junction next to a surviving arc gets no round
+ * join (the offset line and arc already meet exactly; a
+ * vanished arc takes the swing priced in the arc term, not a
+ * round join), and a concave junction has no wedge (the disc
+ * already covers the vertex). A KINKED junction next to a
+ * surviving arc is the `kinkJoins` case below. θ is the
+ * winding-normalised turn angle (positive convex).
  *
  * `roundJoins` (V4.14 follow-up (a)) is the per-junction form
  * of `round`: one [θ, dMax] pair per convex LINE-LINE junction,
@@ -703,6 +998,28 @@ function swingDMax(c: Pt, r: number, theta: number, u0: Pt, rest: ClassSeg[]): n
  * natural ends on the ρ circle); any other arc keeps the
  * pair and the status-quo price. estFacing charges the
  * growth only when toolR ≤ dMax (on top of toolR ≤ 2r).
+ *
+ * `kinkJoins` (v426kinkstub, miterkinkprice §4.1) is the
+ * per-junction form for a convex KINK junction next to an arc
+ * (line-arc, arc-line, arc-arc; the neighbour direction turns
+ * δ past the arc tangent): while the arc survives, the
+ * generator can fly the same round-join detour there — stubs
+ * plus a join arc around the vertex — longer than the miter
+ * baseline the sharp sum prices by toolR·(δ + 2·tan(δ/2)),
+ * the round-join term (an r4 arc kinked 8° both sides reads
+ * 1.68 mm/level longer at toolR 3 than the baseline). Unlike
+ * a line-line join, emission is a WINDOW in tool radius (the
+ * offset curves' intersection must stand off the vertex by
+ * more than toolR + 0.01, which fails at small toolR and
+ * again as toolR nears the arc radius; the gouge guard caps
+ * it too), so each record is a [δ, dMin, dMax] triple, the
+ * window bisected on the generator's own emission predicate
+ * (kinkJoinWindows). estFacing charges the term only when
+ * dMin ≤ toolR ≤ dMax. A tangent junction (δ ≈ 0) and a kink
+ * whose window is empty carry no record — the baseline price
+ * is exact there. A vanished arc's kink junctions are not
+ * this case (the arc drops, the neighbours are not adjacent,
+ * and the swing/miter price governs).
  *
  * This differs from loopShrink in the arc rule: loopShrink's
  * curved-run value 2·tan(run/2) is the MITER value, so it reads
@@ -800,7 +1117,7 @@ export function contourFactors(segs: ClassSeg[]): {
   // walk. Taking the wrong one would traverse the first seg
   // backwards and pollute the first junction (a kook P01 CW test
   // caught exactly that: sharp −2, one arc flipped).
-  const run = (firstEntryIsE0: boolean): { sharp: number; arcs: [number, number][]; arcMeta: ({ i: number; entry: Pt; exit: Pt; entryTan: Pt; exitTan: Pt } | null)[]; round: number; closes: boolean; junctions: { i: number; v: Pt; turn: number; theta: number; exitTan: Pt }[] } => {
+  const run = (firstEntryIsE0: boolean): { sharp: number; arcs: [number, number][]; arcMeta: ({ i: number; entry: Pt; exit: Pt; entryTan: Pt; exitTan: Pt } | null)[]; round: number; closes: boolean; junctions: { i: number; v: Pt; turn: number; theta: number; exitTan: Pt }[]; kinkJunctions: KinkJunction[] } => {
     let sharp = 0;
     let round = 0;
     const arcs: [number, number][] = [];
@@ -814,6 +1131,13 @@ export function contourFactors(segs: ClassSeg[]): {
     // runs on the CHOSEN walk's junctions only, after the walk
     // is picked below, so the discarded walk pays no bisection.
     const junctions: { i: number; v: Pt; turn: number; theta: number; exitTan: Pt }[] = [];
+    // Convex kink junctions next to an arc, in wire order — the
+    // kink-join candidates (v426kinkstub): the emission-window
+    // scan runs on the CHOSEN walk's junctions only, like the
+    // round-join clearance above. The 1e-4 rad floor keeps
+    // tangent junctions (float-noise turns) out of the scan;
+    // a kink below it prices at most toolR*2e-4 of stub term.
+    const kinkJunctions: KinkJunction[] = [];
     let cur: Pt | null = null;
     let firstEntry: Pt | null = null;
     let lastExit: Pt | null = null;
@@ -861,6 +1185,28 @@ export function contourFactors(segs: ClassSeg[]): {
           junctions.push({ i, v: exit, turn, theta, exitTan });
         }
       }
+      // Kink join (v426kinkstub): a convex turn at a junction
+      // with an arc on either side (never a circle seg — its
+      // ends coincide, so it has no junction geometry here).
+      if (
+        sign * turn > 1e-4 &&
+        (s.kind === "arc" || next.kind === "arc") &&
+        s.kind !== "circle" &&
+        next.kind !== "circle"
+      ) {
+        kinkJunctions.push({
+          i,
+          v: exit,
+          turn,
+          delta: sign * turn,
+          prevEntry: entry,
+          prevEntryIsE0: entryIsE0,
+          prevExitTan: exitTan,
+          nextEntry: nextEntryIsE0 ? n0 : n1,
+          nextExit: nextEntryIsE0 ? n1 : n0,
+          nextEntryIsE0,
+        });
+      }
       if (s.kind === "arc") {
         // Sweep in traversal direction: CCW span when entered at
         // a0, the complementary CW sweep when entered at a1.
@@ -880,7 +1226,7 @@ export function contourFactors(segs: ClassSeg[]): {
       firstEntry !== null &&
       lastExit !== null &&
       Math.hypot(lastExit.x - firstEntry.x, lastExit.y - firstEntry.y) <= 1e-9;
-    return { sharp, arcs, arcMeta, round, closes, junctions };
+    return { sharp, arcs, arcMeta, round, closes, junctions, kinkJunctions };
   };
   const first = run(true);
   const result = first.closes ? first : run(false);
@@ -972,7 +1318,16 @@ export function contourFactors(segs: ClassSeg[]): {
     const dMax = swingDMax(seg.c, r, theta, u0, rest);
     return Number.isFinite(dMax) ? [theta, r, dMax] as [number, number, number] : [theta, r] as [number, number];
   });
-  return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, kinkJoins: [] };
+  // Per-junction kink-join windows (v426kinkstub): the tool
+  // radii at which the generator flies the round-join detour
+  // at each convex kink junction next to a surviving arc —
+  // the emission predicate mirrored in kinkJoinWindows, in
+  // wire order. A junction whose window is empty (tangent
+  // enough, or guard-refused throughout) carries no record.
+  const kinkJoins: [number, number, number][] = result.kinkJunctions.flatMap((j) =>
+    kinkJoinWindows(j, flat, sign, bboxMinSide),
+  );
+  return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, kinkJoins };
 }
 
 /** Tangent of a segment at one of its ends, in traversal
