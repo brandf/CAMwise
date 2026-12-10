@@ -9,12 +9,18 @@
 // exists — the finish plan buys sharp pocket corners at the
 // cost of an extra tool change.
 //
-// A plan is a TOOL SET: endmills (0-2 sizes) plus, per
+// A plan is a TOOL SET: endmills (0-3 sizes) plus, per
 // distinct hole diameter, "drill it" or "bore it with an
-// endmill". Enumerating tool sets (<= 46 sets x <= 4 drill
-// modes) is cheap and exact — no per-layer combinatorial
-// search. Cut order is dependency-aware (BRA-14) and the
-// profile is ALWAYS last.
+// endmill". Enumerating tool sets is exact — no per-layer
+// combinatorial search — but not always cheap: 9 standard
+// sizes give 129 endmill sets, drill modes are 2^holeDias
+// (capped to 2 only above 4 diameters), and a no-layout job
+// plans twice (pre-plan + capped final), so machined
+// enumerates 4128 candidate slots (v426machinedperf,
+// replan_perf_pin.test.ts). planTools therefore dedupes
+// identical variants and memoizes estimator results within
+// the call — exact-preserving, ranking untouched. Cut order
+// is dependency-aware (BRA-14) and the profile is ALWAYS last.
 //
 // The settings the planner reads are resolved once by the
 // caller (toolplanSettings over the Python DEFAULTS) and
@@ -20342,7 +20348,13 @@ function finishVariant(
   emTools: Map<number, PlanTool>,
   st: ToolplanSettings,
   siblings: PlanInputLayer[],
+  // v426machinedperf: planTools' per-call estimator memo
+  // (see estCache there); absent = price directly.
+  estMemo?: (key: string, compute: () => number) => number,
+  layerIndex?: Map<PlanInputLayer, number>,
 ): AssignedEntry[] | null {
+  const memo = estMemo ?? ((_key: string, compute: () => number) => compute());
+  const idxOf = (L: PlanInputLayer): number => layerIndex?.get(L) ?? -1;
   const allow = st.finish_allowance_mm ?? 0.5;
   const out: AssignedEntry[] = [];
   let anyFinish = false;
@@ -20433,7 +20445,10 @@ function finishVariant(
       allowance_mm: allow,
       ...(byLoop ? { allowance_by_loop_mm: byLoop } : {}),
       note: `rough, ${pyFormatG(allow, 6)} mm wall allowance (corners left R${pyFormatFixed(roughR, 2)} mm)`,
-      seconds: estPocket(L, e.tool, st, Math.max(0.0, area - perim * roughAllow), roughAllow, e.overcut_mm_per_side ?? 0, siblings),
+      seconds: memo(
+        `pocket|${idxOf(L)}|${e.tool_id}|${Math.max(0.0, area - perim * roughAllow)}|${roughAllow}|${e.overcut_mm_per_side ?? 0}`,
+        () => estPocket(L, e.tool, st, Math.max(0.0, area - perim * roughAllow), roughAllow, e.overcut_mm_per_side ?? 0, siblings),
+      ),
     };
     out.push(rough);
     const finish: AssignedEntry = {
@@ -20447,7 +20462,7 @@ function finishVariant(
           ? partialClipNote(clip, "the rough allowance")
           : "") +
         (clip !== null ? rescuedNote(clip) : ""),
-      seconds: estFinish(L, ftool, st, siblings),
+      seconds: memo(`finish|${idxOf(L)}|${ftool.id}`, () => estFinish(L, ftool, st, siblings)),
       ...(clip?.partial
         ? { finish_partial_corner_mm: roughR + allow }
         : {}),
@@ -21650,6 +21665,97 @@ export function planTools(
   const skippedByLayer = new Map(skippedPockets.map((s) => [s.layer, s]));
   const allLayersSkipped = layers.length > 0 && skippedPockets.length === layers.length;
 
+  // v426machinedperf: exact-preserving redundancy removal.
+  // The enumeration below revisits the same work many times
+  // (machined: 3738 variants per call, 2052 distinct;
+  // estPocket 11217 calls over 51 distinct keys — measured
+  // §0, replan_perf_pin.test.ts). Estimators are pure in
+  // (layer, tool, params) within this call — st (incl.
+  // _layer_names/_layer_op/_part_z_top) is fixed above and
+  // layers are not mutated during enumeration — so memoize
+  // per call. The cache boundary is one planTools call on
+  // purpose: planJobLayers' facing fix-up mutates layers
+  // between its pre-plan and final calls. Tool identity is
+  // tool.id: within a call it determines dia/feed/plunge/
+  // stepdown/stepover (flute, bull-nose radius and V-bit
+  // angle ride in the id). Tabs likewise memoize per layer
+  // (spread on use, so plans never share a tabs object).
+  const layerIndex = new Map<PlanInputLayer, number>(layers.map((L, i) => [L, i]));
+  const estCache = new Map<string, number>();
+  const estMemo = (key: string, compute: () => number): number => {
+    const hit = estCache.get(key);
+    if (hit !== undefined) return hit;
+    const v = compute();
+    estCache.set(key, v);
+    return v;
+  };
+  const tabsCache = new Map<number, PlanLayerTabs | null>();
+  const tabsMemo = (L: PlanInputLayer): PlanLayerTabs | null => {
+    const idx = layerIndex.get(L) ?? -1;
+    if (!tabsCache.has(idx)) tabsCache.set(idx, tabsForLayer(L, st));
+    const t = tabsCache.get(idx)!;
+    return t === null ? null : { ...t };
+  };
+  // Variant signatures already built into candidates in this
+  // call. A duplicate variant (extra unused endmill in the
+  // set, equivalent drill mode) builds a byte-identical
+  // candidate, and the byTools dedupe below never keeps a
+  // later identical total — so skipping it here cannot move
+  // ranking, tie-breaks, or any plan field. The signature
+  // covers everything order/travel/build read: layer identity
+  // (index, not name — duplicate names stay distinct), tool
+  // id, kind, note, seconds, allowance, overcut, floor stock,
+  // and both dependency fields.
+  const seenVariantSigs = new Set<string>();
+  // Same idea one level up: an identical assignment from an
+  // identical endmill set yields identical single AND finish
+  // variants (finishVariant is deterministic in assigned +
+  // emSet), so the whole candidate can skip finish pricing.
+  const seenAssignSigs = new Set<string>();
+  const sigOf = (entries: AssignedEntry[]): string =>
+    entries
+      .map(
+        (e) =>
+          `${layerIndex.get(e._L)}:${e.operation}:${e.kind}:${e.tool_id}:${e.note}:${e.seconds}:` +
+          `${e.allowance_mm}:${e.overcut_mm_per_side}:${e.floor_stock_mm ?? ""}:` +
+          `${e.depends_on ?? ""}:${e.depends_on_entry ?? ""}`,
+      )
+      .join(";");
+  // pickPocketTool is pure in (emSet, minWidth, caps) within
+  // the call; per-layer caps are likewise fixed. Precompute
+  // both instead of re-deriving per candidate (15336 pick
+  // calls on machined over ~129 sets x a few layer shapes).
+  const pickCache = new Map<string, [PlanTool | null, number | null]>();
+  const pickMemo = (
+    emSet: Set<number>,
+    emKey: string,
+    mw: number,
+    cap: number | null,
+    pcap?: number | null,
+  ): [PlanTool | null, number | null] => {
+    const key = `${emKey}|${mw}|${cap}|${pcap ?? ""}`;
+    const hit = pickCache.get(key);
+    if (hit !== undefined) return hit;
+    const v = pickPocketTool(emSet, emTools, mw, cap, st, pcap);
+    pickCache.set(key, v);
+    return v;
+  };
+  // Candidate build pyRounds every entry's seconds/overcut
+  // per variant; the values repeat across variants (same
+  // entry, same seconds) and pyRound is toPrecision(21)
+  // string parsing. Memoize per (ndigits, value).
+  const roundCache = new Map<string, number>();
+  const pyRoundMemo = (x: number, ndigits: number): number => {
+    const key = `${ndigits}|${x}`;
+    const hit = roundCache.get(key);
+    if (hit !== undefined) return hit;
+    const v = pyRound(x, ndigits);
+    roundCache.set(key, v);
+    return v;
+  };
+  const layerCaps = layers.map((L) => toolCapMm(L, partMinDim, st));
+  const layerProfileCaps = layers.map((L) => profileCapMm(L, profileCaps));
+
   const hasCutting = layers.some((L) => L.operation === "pocket" || L.operation === "profile");
   // Endmill subsets of size 0..3 (0 only valid when nothing needs one).
   // B24: the set grows 0-2 to 0-3 — the time ranking decides
@@ -21760,10 +21866,13 @@ export function planTools(
   const wantFinish = st.finish_corners ?? true;
   const candidates: Plan[] = [];
   for (const emSet of emSets) {
+    const emDesc = [...emSet].sort((a, b) => b - a);
+    const emKey = emDesc.join(",");
     for (const drillSet of drillModes) {
       const assigned: AssignedEntry[] = [];
       let ok = true;
-      for (const L of layers) {
+      for (let li = 0; li < layers.length; li++) {
+        const L = layers[li]!;
         const op = L.operation;
         const e = L.est;
         const entry = (tool: PlanTool, kind: AssignedEntry["kind"], note: string, seconds: number, overcut = 0.0): AssignedEntry => ({
@@ -21785,13 +21894,13 @@ export function planTools(
           const dia = e.hole_dia_mm ?? L.diameter ?? 0;
           if (drillSet.has(dia)) {
             const tool = drillTools.get(dia)!;
-            assigned.push(entry(tool, "drill", "drill", estDrill(L, tool, st)));
+            assigned.push(entry(tool, "drill", "drill", estMemo(`drill|${li}|${tool.id}`, () => estDrill(L, tool, st))));
           } else {
             // Bore with the largest endmill in the set that fits
             // inside the hole (needs room to orbit: ratio gate
             // plus the generator's rh > 0.05, v426borefallback).
-            let fitting = [...emSet].sort((a, b) => b - a).filter((d) => d <= 0.8 * dia && (dia - d) / 2 > 0.05);
-            const cap = toolCapMm(L, partMinDim, st);
+            let fitting = emDesc.filter((d) => d <= 0.8 * dia && (dia - d) / 2 > 0.05);
+            const cap = layerCaps[li]!;
             if (cap !== null) {
               fitting = fitting.filter((d) => d <= cap + 1e-9);
             }
@@ -21804,7 +21913,7 @@ export function planTools(
               tool,
               "bore",
               `bore with ${tool.name} (no drill in this plan)`,
-              estBore(L, tool, st),
+              estMemo(`bore|${li}|${tool.id}`, () => estBore(L, tool, st)),
             ));
           }
         } else if (op === "pocket") {
@@ -21819,8 +21928,8 @@ export function planTools(
           // the entry (and the plan, and the report) — never
           // silent.
           const mw = minWidthMm(e);
-          const cap = toolCapMm(L, partMinDim, st);
-          const [tool, overcut] = pickPocketTool(emSet, emTools, mw, cap, st);
+          const cap = layerCaps[li]!;
+          const [tool, overcut] = pickMemo(emSet, emKey, mw, cap);
           if (tool === null || overcut === null) {
             ok = false;
             break;
@@ -21874,7 +21983,10 @@ export function planTools(
                 tool,
                 "rough",
                 `rough, ${pyFormatG(allow, 6)} mm wall allowance (floor fillet R${pyFormatFixed(filletRc, 2)} mm left for the bull-nose finish)`,
-                estPocket(L, tool, st, Math.max(0.0, area - perim * meanAllowance(partialAllowanceByLoop(clip, allow), allow)), meanAllowance(partialAllowanceByLoop(clip, allow), allow), overcut, layers),
+                estMemo(
+                  `pocket|${li}|${tool.id}|${Math.max(0.0, area - perim * meanAllowance(partialAllowanceByLoop(clip, allow), allow))}|${meanAllowance(partialAllowanceByLoop(clip, allow), allow)}|${overcut}`,
+                  () => estPocket(L, tool, st, Math.max(0.0, area - perim * meanAllowance(partialAllowanceByLoop(clip, allow), allow)), meanAllowance(partialAllowanceByLoop(clip, allow), allow), overcut, layers),
+                ),
                 overcut,
               ),
               // entry() hardcodes allowance 0 — the rough leaves
@@ -21900,7 +22012,7 @@ export function planTools(
                     ? partialClipNote(clip, "the allowance + fillet")
                     : "") +
                   (clip !== null ? rescuedNote(clip) : ""),
-                estFinish(L, bnTool, st, layers),
+                estMemo(`finish|${li}|${bnTool.id}`, () => estFinish(L, bnTool, st, layers)),
               ),
               ...(clip?.partial
                 ? { finish_partial_corner_mm: tool.dia_mm / 2.0 + allow }
@@ -21924,7 +22036,7 @@ export function planTools(
                     ? `; floor fillet R${pyFormatFixed(filletRc, 2)} mm NOT cut (${clipGapLabel} clips a ${pyFormatFixed(tool.dia_mm, 2)} mm finish — the finish ring would not fly)`
                     : `; floor fillet R${pyFormatFixed(filletRc, 2)} mm NOT cut (no bull-nose of this diameter carries it — needs R > ${pyFormatFixed(filletRc, 2)} mm)`;
             }
-            assigned.push(entry(tool, "endmill", singleNote, estPocket(L, tool, st, null, 0.0, overcut, layers), overcut));
+            assigned.push(entry(tool, "endmill", singleNote, estMemo(`pocket|${li}|${tool.id}|null|0|${overcut}`, () => estPocket(L, tool, st, null, 0.0, overcut, layers)), overcut));
           }
         } else if (op === "facing") {
           // Facing keeps the HARD fit rule (B24): its width is
@@ -21934,8 +22046,8 @@ export function planTools(
           // differs: it cuts into a step that is cut away later,
           // not outside the part.)
           const mw = minWidthMm(e);
-          let fitting = [...emSet].sort((a, b) => b - a).filter((d) => fits(d, mw));
-          const cap = toolCapMm(L, partMinDim, st);
+          let fitting = emDesc.filter((d) => fits(d, mw));
+          const cap = layerCaps[li]!;
           if (cap !== null) {
             fitting = fitting.filter((d) => d <= cap + 1e-9);
           }
@@ -21944,15 +22056,15 @@ export function planTools(
             break;
           }
           const tool = emTools.get(fitting[0]!)!;
-          assigned.push(entry(tool, "endmill", "largest endmill that fits", estPocket(L, tool, st, null, 0.0, 0.0, layers)));
+          assigned.push(entry(tool, "endmill", "largest endmill that fits", estMemo(`pocket|${li}|${tool.id}|null|0|0`, () => estPocket(L, tool, st, null, 0.0, 0.0, layers))));
         } else if (op === "profile") {
-          const cap = toolCapMm(L, partMinDim, st);
-          const pcap = profileCapMm(L, profileCaps);
+          const cap = layerCaps[li]!;
+          const pcap = layerProfileCaps[li]!;
           if (isOuterProfile(L)) {
             // Outer profile: the largest tool in the set, under
             // the tool-size cap and the packed profile cap (the
             // layout was spaced for the pre-plan's profile tools).
-            let fitting = [...emSet].sort((a, b) => b - a);
+            let fitting = emDesc;
             if (cap !== null) {
               fitting = fitting.filter((d) => d <= cap + 1e-9);
             }
@@ -21974,7 +22086,7 @@ export function planTools(
             // undefined = full ramp.
             const leadIn = leadInFor(L, tool.dia_mm);
             assigned.push({
-              ...entry(tool, "endmill", "largest endmill that fits", estProfile(L, tool, st, 0, 0, leadIn?.total)),
+              ...entry(tool, "endmill", "largest endmill that fits", estMemo(`profile|${li}|${tool.id}|0|${leadIn?.total}`, () => estProfile(L, tool, st, 0, 0, leadIn?.total))),
               ...(leadIn !== undefined ? { lead_in_mm: leadIn.first } : {}),
             });
           } else {
@@ -21986,7 +22098,7 @@ export function planTools(
             // -- and the estimator prices that offset contour
             // (estProfile's overcut argument), not the centreline.
             const mw = minWidthMm(e);
-            const [plainTool, overcut] = pickPocketTool(emSet, emTools, mw, cap, st, pcap);
+            const [plainTool, overcut] = pickMemo(emSet, emKey, mw, cap, pcap);
             if (plainTool === null || overcut === null) {
               ok = false;
               break;
@@ -21998,7 +22110,7 @@ export function planTools(
               overcut > 0
                 ? `overcuts walls by ${pyFormatFixed(overcut, 2)} mm/side (slot ${pyFormatFixed(mw, 2)} mm wide, ${tool.name}) — avoids a tool change`
                 : "largest endmill that fits";
-            assigned.push(entry(tool, "endmill", note, estProfile(L, tool, st, pyRound(overcut, 3)), overcut));
+            assigned.push(entry(tool, "endmill", note, estMemo(`profile|${li}|${tool.id}|${pyRound(overcut, 3)}`, () => estProfile(L, tool, st, pyRound(overcut, 3))), overcut));
           }
         } else if (op === "vcarve") {
           // The bit comes from the layer's est (see the pre-check
@@ -22011,7 +22123,7 @@ export function planTools(
             tool,
             "v-bit",
             `V-bit ${e.vbit_angle_deg}° dia ${pyFormatFixed(e.vbit_dia_mm!, 2)} mm`,
-            estVCarve(L, tool, st),
+            estMemo(`vcarve|${li}|${tool.id}`, () => estVCarve(L, tool, st)),
           ));
         } else if (op === "finish") {
           // V4.15: a sculpted-surface finish layer. The ball-nose
@@ -22052,7 +22164,7 @@ export function planTools(
               tool,
               "endmill",
               `ball-nose finish over the sculpted surface (stepover ${pyFormatFixed(tool.stepover_mm, 2)} mm)`,
-              estFinishSurface(L, tool, st),
+              estMemo(`finishSurface|${li}|${tool.id}`, () => estFinishSurface(L, tool, st)),
             ),
           );
         } else {
@@ -22067,12 +22179,19 @@ export function planTools(
       // or fails the candidate.) The error block below then names
       // the skipped layers as the cause.
       if (assigned.length === 0) continue;
+      const assignSig = sigOf(assigned);
+      const assignKey = `${emKey}|${assignSig}`;
+      if (seenAssignSigs.has(assignKey)) continue;
+      seenAssignSigs.add(assignKey);
       const variants: ["single" | "finish", AssignedEntry[]][] = [["single", assigned]];
       if (wantFinish) {
-        const fin = finishVariant(assigned, emSet, emTools, st, layers);
+        const fin = finishVariant(assigned, emSet, emTools, st, layers, estMemo, layerIndex);
         if (fin !== null) variants.push(["finish", fin]);
       }
       for (const [variant, entries] of variants) {
+        const sig = variant + "|" + (variant === "single" ? assignSig : sigOf(entries));
+        if (seenVariantSigs.has(sig)) continue;
+        seenVariantSigs.add(sig);
         if (maxCorner !== null && maxCorner !== undefined && !cornerGateOk(entries, maxCorner)) {
           continue;
         }
@@ -22130,8 +22249,8 @@ export function planTools(
         candidates.push({
           id: "",
           variant,
-          change_seconds: pyRound(changes * st.tool_change_seconds, 1),
-          cutting_seconds: pyRound(cutting, 1),
+          change_seconds: pyRoundMemo(changes * st.tool_change_seconds, 1),
+          cutting_seconds: pyRoundMemo(cutting, 1),
           dependency_warnings: depWarnings,
           finish_pockets: ordered.filter((e) => e.kind === "finish").length,
           layers: ordered.map((e) => ({
@@ -22139,13 +22258,13 @@ export function planTools(
             operation: e.operation,
             kind: e.kind,
             tool_id: e.tool_id,
-            seconds: pyRound(e.seconds, 1),
+            seconds: pyRoundMemo(e.seconds, 1),
             allowance_mm: e.allowance_mm ?? 0.0,
-            overcut_mm_per_side: pyRound(e.overcut_mm_per_side, 3),
+            overcut_mm_per_side: pyRoundMemo(e.overcut_mm_per_side, 3),
             // Only present when the rough stops above the floor
             // (V4.17 bull-nose) — absent keeps other plans
             // byte-identical.
-            ...(e.floor_stock_mm ? { floor_stock_mm: pyRound(e.floor_stock_mm, 3) } : {}),
+            ...(e.floor_stock_mm ? { floor_stock_mm: pyRoundMemo(e.floor_stock_mm, 3) } : {}),
             // Per-loop rough allowance (v426loopislandroughallow):
             // only when set — absent keeps plans byte-identical.
             ...(e.allowance_by_loop_mm
@@ -22156,7 +22275,7 @@ export function planTools(
             // configured direction byte-identical (climb by
             // default in the generator).
             ...(st.cut_direction ? { cut_direction: st.cut_direction } : {}),
-            tabs: tabsForLayer(e._L, st),
+            tabs: tabsMemo(e._L),
             note: e.note,
           })),
           tool_changes: changes,
@@ -22164,9 +22283,9 @@ export function planTools(
           // E3 (V4.24 slice 7): the priced travel rides in
           // cutting_seconds (see above); these fields state the
           // basis — never silent (B24).
-          travel_mm: pyRound(travel.travelMm, 1),
-          travel_priced_seconds: pyRound(travel.travelPricedS, 1),
-          first_entry_approach_seconds: pyRound((travel.firstApproachCount * APPROACH_MM) / RAPID_MM_S, 1),
+          travel_mm: pyRoundMemo(travel.travelMm, 1),
+          travel_priced_seconds: pyRoundMemo(travel.travelPricedS, 1),
+          first_entry_approach_seconds: pyRoundMemo((travel.firstApproachCount * APPROACH_MM) / RAPID_MM_S, 1),
           // B24: the plan carries the change cost it was ranked
           // under and every deliberate overcut, so the manifest
           // and the report state the basis — never silent.
@@ -22179,8 +22298,8 @@ export function planTools(
             .map((e) => ({
               layer: e.layer,
               tool_id: e.tool_id,
-              overcut_mm_per_side: pyRound(e.overcut_mm_per_side, 3),
-              min_width_mm: pyRound(minWidthMm(e._L.est), 3),
+              overcut_mm_per_side: pyRoundMemo(e.overcut_mm_per_side, 3),
+              min_width_mm: pyRoundMemo(minWidthMm(e._L.est), 3),
             })),
         });
       }
