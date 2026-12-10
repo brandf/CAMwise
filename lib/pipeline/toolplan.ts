@@ -808,6 +808,39 @@ function guardedDescriptorLayer(layer: PlanInputLayer): PlanInputLayer {
       ...(areaBad ? { area_mm2: bboxArea } : {}),
     },
   };
+/** A child outer's wall-contour length at toolR
+ * (v426hairpinsteiner, steinerchild §4.1): the linear shrink
+ * contour, Steiner when degenerate — except a forming
+ * hairpin child carrying the classifier's arc factor: once
+ * toolR reaches hairpin_dmin_mm the generator's untrimmed
+ * offsetLoop join at the hairpin tip becomes an arc excursion
+ * up the spike and the contour is perimeter - factor*toolR
+ * (spike-body 104.88 flown vs Steiner 87.852; an intermediate
+ * spike whose linear contour is still positive flies 111.632
+ * vs linear 38.793; a two-spike child's factor is negative,
+ * its contour longer than its perimeter). Below the flip
+ * radius the linear contour is exact and stands. An absent,
+ * non-finite, or implausible factor/dMin (stored/hand
+ * records) is no signal and prices as before — the factor
+ * bound mirrors plausibleShrink's spirit: a legit arc factor
+ * is a sum of junction contributions, each in [-pi, ~6], so
+ * |factor| > 100 is hostile, not geometry. A non-positive
+ * contour prices nothing (the caller skips it). */
+function childContourLength(child: ChildOuterRecord, toolR: number): number {
+  const factor = child.hairpin_factor;
+  const dMin = child.hairpin_dmin_mm;
+  if (
+    typeof factor === "number" && Number.isFinite(factor) && Math.abs(factor) <= 100 &&
+    typeof dMin === "number" && Number.isFinite(dMin) && dMin >= 0 && dMin <= 25 &&
+    toolR >= dMin
+  ) {
+    return child.perimeter_mm - factor * toolR;
+  }
+  let contour = child.perimeter_mm - shrinkFactor(child.shrink) * toolR;
+  if (!(contour > 0) || !Number.isFinite(contour)) {
+    contour = child.perimeter_mm - 2 * Math.PI * toolR;
+  }
+  return contour;
 }
 
 /** Hole centres in the generator's order (sorted by x,
@@ -3649,6 +3682,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
             if (!(childContour > 0) || !Number.isFinite(childContour)) {
               childContour = filledChild.perim - 2 * Math.PI * toolR;
             }
+            const childContour = childContourLength(child, toolR);
             if (!(childContour > 0)) continue;
             total += (childContour + Math.hypot(childContour, depth)) / feed;
             entered += 1;
@@ -3840,6 +3874,12 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
     // (spike-body Steiner 87.852 vs flown flat 104.88,
     // decision pin in est_finish_child_outer.test.ts); a
     // child too small to form a contour at all prices
+    // prices as before. The contour length itself is
+    // childContourLength: linear shrink, Steiner when
+    // degenerate, and the classifier's arc factor for a
+    // forming hairpin past its flip radius (spike-body
+    // 104.88 flown vs Steiner 87.852 — v426hairpinsteiner);
+    // a child too small to form a contour at all prices
     // nothing, as the generator's offset vanishes and no
     // wall contour is flown. Records with no usable
     // perimeter price nothing (never invented); every usable
@@ -3862,6 +3902,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
       if (!(childContour > 0) || !Number.isFinite(childContour)) {
         childContour = filledChild.perim - 2 * Math.PI * toolR;
       }
+      const childContour = childContourLength(child, toolR);
       if (!(childContour > 0)) continue;
       total += (childContour + Math.hypot(childContour, depth)) / feed;
       entered += 1;

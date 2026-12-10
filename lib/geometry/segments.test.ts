@@ -13,6 +13,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   loopShrink,
+  hairpinArcFactor,
   contourFactors,
   polyArea,
   polySignedArea,
@@ -128,6 +129,77 @@ describe("loopShrink fully-curved loops (V4.24 slice 6)", () => {
       { x: 0, y: 60 },
     ];
     expect(loopShrink(house)).toBeCloseTo(7.679216, 5);
+  });
+});
+
+// hairpinArcFactor (v426hairpinsteiner): the arc-regime factor
+// F in contour = P - F*d once a hairpin tip's join flips from
+// far miter to arc excursion. Measured against offsetLoop
+// (battery v426hairpinsteiner §0): spike hw0.1/L13.9 F0.902
+// dMin0.138 (flown contour 104.735 at d3.175), hw2/L20 F1.438
+// dMin3.137, notch F8.844, two-spike F-6.198. No hairpin (rect,
+// circle) and a long-edged acute triangle (flip d~13.2, past
+// plan tools) return null.
+describe("hairpinArcFactor (v426hairpinsteiner)", () => {
+  const spike = (hw: number, L: number): Pt[] => [
+    { x: 30, y: 30 }, { x: 50, y: 30 }, { x: 50, y: 50 },
+    { x: 40 + hw, y: 50 }, { x: 40, y: 50 + L }, { x: 40 - hw, y: 50 },
+    { x: 30, y: 50 },
+  ];
+
+  test("spike-body: factor 0.901, flip radius 0.138", () => {
+    const h = hairpinArcFactor(spike(0.1, 13.9))!;
+    expect(h.factor).toBeCloseTo(0.901, 3);
+    expect(h.dMin).toBeCloseTo(0.138, 3);
+  });
+
+  test("wide spike: factor 1.438, flip radius 3.137", () => {
+    const h = hairpinArcFactor(spike(2, 20))!;
+    expect(h.factor).toBeCloseTo(1.438, 3);
+    expect(h.dMin).toBeCloseTo(3.137, 3);
+  });
+
+  test("notch (concave hairpin): factor 8.844", () => {
+    const notch: Pt[] = [
+      { x: 30, y: 30 }, { x: 50, y: 30 }, { x: 50, y: 50 },
+      { x: 40.1, y: 50 }, { x: 40, y: 36.1 }, { x: 39.9, y: 50 },
+      { x: 30, y: 50 },
+    ];
+    const h = hairpinArcFactor(notch)!;
+    expect(h.factor).toBeCloseTo(8.844, 3);
+    expect(h.dMin).toBeCloseTo(0.138, 3);
+  });
+
+  test("two spikes: negative factor (contour longer than perimeter)", () => {
+    const two: Pt[] = [
+      { x: 20, y: 20 }, { x: 60, y: 20 }, { x: 60, y: 40 },
+      { x: 50.1, y: 40 }, { x: 50, y: 54 }, { x: 49.9, y: 40 },
+      { x: 30.1, y: 40 }, { x: 30, y: 54 }, { x: 29.9, y: 40 },
+      { x: 20, y: 40 },
+    ];
+    expect(hairpinArcFactor(two)!.factor).toBeCloseTo(-6.198, 3);
+  });
+
+  test("winding-independent: CW spike reads the same factor", () => {
+    const cw = [...spike(0.1, 13.9)].reverse();
+    const h = hairpinArcFactor(cw)!;
+    expect(h.factor).toBeCloseTo(0.901, 3);
+    expect(h.dMin).toBeCloseTo(0.138, 3);
+  });
+
+  test("no hairpin: rectangle and circle return null", () => {
+    expect(hairpinArcFactor([
+      { x: 0, y: 0 }, { x: 20, y: 0 }, { x: 20, y: 20 }, { x: 0, y: 20 },
+    ])).toBeNull();
+    expect(hairpinArcFactor(circlePts(12))).toBeNull();
+  });
+
+  test("long-edged acute triangle flips past plan tools: null", () => {
+    // Tip turn 2.942 but edges ~100: flip radius ~13.2 > 12.7,
+    // the linear contour is exact at every plan tool.
+    expect(hairpinArcFactor([
+      { x: 30, y: 20 }, { x: 50, y: 20 }, { x: 40, y: 120 },
+    ])).toBeNull();
   });
 });
 

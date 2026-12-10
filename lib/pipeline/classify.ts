@@ -66,6 +66,7 @@ import {
   segsPerimeter,
   segsBbox,
   loopShrink,
+  hairpinArcFactor,
   contourFactors,
   pocketNotches,
   sharesEdge,
@@ -4070,6 +4071,26 @@ async function classifySolid(
             ...(() => {
               const cnotches = pocketNotches(q.segs, q.poly);
               return cnotches.length > 0 ? { notches: cnotches } : {};
+            })(),
+            // v426hairpinsteiner: a forming hairpin child's
+            // arc-regime contour factor + flip radius, emitted
+            // only when a hairpin junction flips within plan
+            // tool radii (hairpinArcFactor) — estFinish prices
+            // perimeter - factor*toolR past the flip instead
+            // of the Steiner fallback that under-priced the
+            // spike-body contour 87.852 vs flown 104.88. dMin
+            // rounds UP (ceil 3 dp, the collapse convention):
+            // applying the arc form a hair late under-prices
+            // by a hair; applying it before the flip would
+            // price an excursion the generator does not fly.
+            ...(() => {
+              const h = hairpinArcFactor(q.poly);
+              return h === null
+                ? {}
+                : {
+                    hairpin_factor: pyRound(h.factor, 3),
+                    hairpin_dmin_mm: Math.ceil(h.dMin * 1000) / 1000,
+                  };
             })(),
           });
         }

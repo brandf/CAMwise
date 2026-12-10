@@ -448,6 +448,82 @@ export function loopShrink(poly: Pt[]): number {
   return Math.abs(total);
 }
 
+/** The arc-regime contour factor of a hairpin loop
+ * (v426hairpinsteiner, steinerchild §4.1): the generator's
+ * untrimmed offsetLoop contour length is P - F*d, F piecewise
+ * constant in the wall offset d. In the miter regime F is the
+ * signed loopShrink sum; once d passes a hairpin junction's
+ * flip radius the junction's far miter falls outside
+ * offsetLoopRaw's join tolerance (joinTol = 2d + 5 beyond the
+ * incident segment ends) and the join becomes an arc around
+ * the tip — an excursion up the spike at d each side — so the
+ * junction's contribution to F becomes -|theta| instead of
+ * the miter 2*tan(theta/2) (theta the winding-normalised
+ * turn). The flip radius solves d*tan(|theta|/2) = Lmin + 2d
+ * + 5 for d, Lmin the shorter incident edge: a long-edged
+ * acute triangle (tip theta 2.942, edges ~100) flips at
+ * d ~ 13.2, past every plan tool, and stays in the exact
+ * linear regime; a short spike flips below 0.2. Returns the
+ * signed arc factor (all hairpin junctions flipped; a
+ * two-spike loop reads negative — its contour is longer than
+ * its perimeter) and dMin, the largest flip radius, or null
+ * when no junction flips within 12.7 mm (twice the largest
+ * standard tool radius) — no hairpin, no field owed. A
+ * filleted hairpin tip spreads its turn over the densified
+ * poly's samples, no single junction reads as a hairpin, and
+ * null stands (the estimator's fallback prices it as today). */
+export function hairpinArcFactor(
+  poly: Pt[],
+): { factor: number; dMin: number } | null {
+  const pts: Pt[] = [];
+  for (const p of poly) {
+    if (!pts.length || Math.hypot(p.x - pts[pts.length - 1]!.x, p.y - pts[pts.length - 1]!.y) > 1e-9) {
+      pts.push({ x: p.x, y: p.y });
+    }
+  }
+  if (pts.length > 1 && Math.hypot(pts[0]!.x - pts[pts.length - 1]!.x, pts[0]!.y - pts[pts.length - 1]!.y) <= 1e-9) {
+    pts.pop();
+  }
+  const n = pts.length;
+  if (n < 3) return null;
+  let area2 = 0;
+  for (let i = 0; i < n; i++) {
+    const a = pts[i]!;
+    const b = pts[(i + 1) % n]!;
+    area2 += a.x * b.y - b.x * a.y;
+  }
+  const sign = area2 < 0 ? -1 : 1;
+  let factor = 0;
+  let dMin = 0;
+  let hairpins = 0;
+  for (let i = 0; i < n; i++) {
+    const a = pts[(i - 1 + n) % n]!;
+    const p = pts[i]!;
+    const b = pts[(i + 1) % n]!;
+    const ax = p.x - a.x;
+    const ay = p.y - a.y;
+    const bx = b.x - p.x;
+    const by = b.y - p.y;
+    const la = Math.hypot(ax, ay);
+    const lb = Math.hypot(bx, by);
+    if (la < 1e-12 || lb < 1e-12) continue;
+    const theta = sign * Math.atan2(ax * by - ay * bx, ax * bx + ay * by);
+    const tanHalf = Math.tan(Math.abs(theta) / 2);
+    // A junction flips only when its miter outruns the join
+    // tolerance's 2d term (tan(|theta|/2) > 2) within reach.
+    const flip = tanHalf > 2 ? (Math.min(la, lb) + 5) / (tanHalf - 2) : Infinity;
+    if (flip <= 12.7) {
+      hairpins++;
+      dMin = Math.max(dMin, flip);
+      factor += -Math.abs(theta);
+    } else {
+      factor += 2 * Math.tan(theta / 2);
+    }
+  }
+  if (!hairpins || !Number.isFinite(factor)) return null;
+  return { factor, dMin };
+}
+
 /** Distance from a point to one classifier segment's TRUE shape
  * (lines and arcs honoured — the radial foot when the projection
  * falls inside the span, else the nearer endpoint; a circle reads

@@ -289,13 +289,13 @@ describe("estFinish: vanishing child (collapse <= toolR) prices nothing", () => 
     expect(incr(child(80, 8, 9999))).toBeCloseTo(4.619, 3);
   });
 
-  test("decision pin: forming hairpin keeps Steiner fallback", () => {
+  test("decision pin: forming hairpin without arc factor keeps Steiner", () => {
     // Spike-body collapse 5.065 > toolR, shrink contour
     // -793.988: Steiner 87.852 prices incr 6.829 against flown
-    // 7.966 (flat contour 104.88, §0) — under by 1.137 s, and
-    // no exact form exists from (perimeter, shrink, collapse).
-    // Pinned as the accepted guard, mirroring the parent-outer
-    // degenerate-shrink rule.
+    // 7.966 (flat contour 104.88, §0) — under by 1.137 s. A
+    // record carrying hairpin_factor prices the arc contour
+    // instead (v426hairpinsteiner below); a stored record
+    // without it keeps the Steiner guard, never invented.
     expect(incr(child(107.801, 284.028, 5.065))).toBeCloseTo(6.829, 3);
   });
 });
