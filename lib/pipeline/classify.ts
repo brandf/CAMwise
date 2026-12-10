@@ -2053,9 +2053,15 @@ export function distToClassSegs(px: number, py: number, segs: ClassSeg[]): numbe
  * (tangent/rect/circle) — the record then carries no
  * field and prices as today. */
 export function islandKinkJoinsOut(
-  _segs: ClassSeg[],
+  segs: ClassSeg[],
 ): [number, number, number][] {
-  return [];
+  return contourFactors(segs).kinkJoinsOut.map(
+    ([delta, dMin, dMax]) => [
+      pyRound(delta, 3),
+      Math.ceil(dMin * 1000) / 1000,
+      Math.floor(dMax * 1000) / 1000,
+    ],
+  );
 }
 
 /** True island-to-wall gap (mm, v426notchgap): the minimum
@@ -4356,6 +4362,16 @@ async function classifySolid(
             // prices perim + F*d (not Steiner) and no contour
             // at all past the notch pinch.
             ...islandContourFields(innerSegs, innerPoly),
+            // v426kinkislandjoins: outward kink joins on the
+            // island outline, so the estimator can subtract
+            // the sharp sum's kink excess from contour_factor
+            // (v426islandsteinerconcave) in the emission
+            // window. Empty (tangent/rect/circle) emits
+            // nothing and prices as today.
+            ...(() => {
+              const kj = islandKinkJoinsOut(innerSegs);
+              return kj.length ? { kink_joins_out: kj } : {};
+            })(),
           });
         }
         addLayer(name, "pocket", p.start, p.cut, innerSegs);

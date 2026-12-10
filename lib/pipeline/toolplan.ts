@@ -1095,6 +1095,68 @@ function filledBand(ledges: PocketNotch[], isH: boolean): FilledBand {
   return { isH, c0, c1, gaps };
 }
 
+/** The island contour length at outward offset d, or null
+ * when the contour vanishes (v426kinkislandjoins +
+ * v426islandsteinerconcave composition). The generator
+ * flies offsetLoop(island, +d): round joins at convex
+ * corners, miter trim at concave, so the length is
+ * perim + F*d with the classifier's contour_factor F
+ * (2*pi convex — the Steiner form — less at concave
+ * corners), except the sharp sum inside F prices a convex
+ * kink junction at 2*tan(delta/2) where the flown join
+ * arc is delta: kink_joins_out carries the emission
+ * window per junction and the excess 2*tan(delta/2)-delta
+ * subtracts before the 2*pi cap (kinkL30: flown 154.892
+ * at d = 3.175 vs factor price 154.971, Steiner 156.254).
+ * The subtraction needs F: without contour_factor the
+ * cap-absorbed convex case (kink30 flown == Steiner
+ * exact) is indistinguishable from the reflex case, and
+ * subtracting from Steiner would under-price the convex
+ * island by excess*d — so absent F prices Steiner as
+ * today. A factor at the cap (6.283, the capped emission)
+ * is likewise ambiguous — F_miter may sit above 2*pi with
+ * the excess already absorbed — so no subtraction within
+ * rounding of 2*pi (bounded over-price <= excess*d in
+ * the small-deficit band); an uncapped factor either side
+ * of the cap subtracts exactly. At d >= contour_max_mm
+ * offsetLoop is null and the generator skips the contour
+ * whole (island_too_small): null, no contour, no entry.
+ * Absent/degenerate fields (stored/hand records) price
+ * Steiner; bogus kink entries (non-finite, delta outside
+ * (0, pi), empty window) subtract nothing. */
+function islandContourLen(
+  isl: {
+    perim_mm: number;
+    contour_factor?: number;
+    contour_max_mm?: number;
+    kink_joins_out?: [number, number, number][];
+  },
+  d: number,
+): number | null {
+  const max = isl.contour_max_mm;
+  if (typeof max === "number" && Number.isFinite(max) && max > 0 && d >= max) {
+    return null;
+  }
+  const steiner = isl.perim_mm + 2 * Math.PI * d;
+  const f = isl.contour_factor;
+  if (typeof f !== "number" || !Number.isFinite(f) || f <= 0) return steiner;
+  let factor = f;
+  if (Math.abs(f - 2 * Math.PI) > 0.0005) {
+    let excess = 0;
+    for (const [delta, dMin, dMax] of isl.kink_joins_out ?? []) {
+      if (
+        Number.isFinite(delta) && delta > 0 && delta < Math.PI &&
+        Number.isFinite(dMin) && Number.isFinite(dMax) &&
+        d >= dMin && d <= dMax
+      ) {
+        excess += 2 * Math.tan(delta / 2) - delta;
+      }
+    }
+    if (Number.isFinite(excess)) factor = f - excess;
+  }
+  const exact = isl.perim_mm + Math.min(factor, 2 * Math.PI) * d;
+  return Number.isFinite(exact) && exact > 0 ? exact : steiner;
+}
 
 /** Signed distance to a rounded rect (bbox + corner radius):
  * negative inside. r=0 is a plain rect (a ledge). */
@@ -1560,12 +1622,18 @@ function estPocketFilled(
   // re-entered run per island per level — cut ramp + flat
   // here, entry plunge + retract via totalRuns below,
   // horizontals in the sequence terms below.
-  const islandStarts: [number, number][] = islands.map((isl) => [
+  // islandContourLen: perim + F*(toolR + allowance) less
+  // the kink excess in window, Steiner without the fields;
+  // null (vanished contour) prices no run and no start.
+  const islandContours = islands.flatMap((isl) => {
+    const contourLen = islandContourLen(isl, toolR + allowance);
+    return contourLen === null ? [] : [{ isl, contourLen }];
+  });
+  const islandStarts: [number, number][] = islandContours.map(({ isl }) => [
     isl.start_mm[0] + (toolR + allowance) * isl.outward_mm[0],
     isl.start_mm[1] + (toolR + allowance) * isl.outward_mm[1],
   ]);
-  for (const isl of islands) {
-    const contourLen = isl.perim_mm + 2 * Math.PI * (toolR + allowance);
+  for (const { contourLen } of islandContours) {
     cutLenPerLevel += Math.hypot(contourLen, rampDrop) + contourLen;
     totalRuns += 1;
   }
@@ -1775,36 +1843,6 @@ function childFilledPerim(
     }
   }
   return { perim, filled };
-}
-
-/** The island contour length at outward offset d, or null
- * when the contour vanishes (v426islandsteinerconcave). The
- * generator flies offsetLoop(island, +d): round joins at
- * convex corners, miter trim at concave, so the length is
- * perim + F*d with the classifier's contour_factor F
- * (2*pi convex — the Steiner form this replaced — less at
- * concave corners: U-notch 5.425, plus 4.566, measured flown
- * == factor price to 0.000). A notch narrower than 2d makes
- * offsetLoop null and the generator skips the contour whole
- * (island_too_small): at d >= contour_max_mm (the smallest
- * proven-null offset) this returns null and the caller
- * prices no contour and no entry. Absent/non-finite fields
- * (stored records) price Steiner as today; the factor is
- * capped at 2*pi and a degenerate factor (exact <= 0) falls
- * back to Steiner, never a negative price. */
-function islandContourLen(
-  isl: { perim_mm: number; contour_factor?: number; contour_max_mm?: number },
-  d: number,
-): number | null {
-  const max = isl.contour_max_mm;
-  if (typeof max === "number" && Number.isFinite(max) && max > 0 && d >= max) {
-    return null;
-  }
-  const steiner = isl.perim_mm + 2 * Math.PI * d;
-  const f = isl.contour_factor;
-  if (typeof f !== "number" || !Number.isFinite(f)) return steiner;
-  const exact = isl.perim_mm + Math.min(f, 2 * Math.PI) * d;
-  return exact > 0 ? exact : steiner;
 }
 
 /** Island branch (V4.24 slice 8, V3 (B) re-derived from V4's
@@ -2401,7 +2439,7 @@ function estPocketIsland(
     // (toolR + allowance)*outward.
     for (const island of set.islands) {
       const contourLen = islandContourLen(island, toolR + allowance);
-      if (contourLen === null) continue;
+      if (contourLen === null) continue; // vanished: no contour, no entry
       const cStart = {
         x: island.start_mm[0] + (toolR + allowance) * island.outward_mm[0],
         y: island.start_mm[1] + (toolR + allowance) * island.outward_mm[1],

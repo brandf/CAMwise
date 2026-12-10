@@ -70,8 +70,8 @@ st._part_z_top = {};
 const tool = makeEndmill(6.35, st);
 
 const KINK30: [number, number, number][] = [
-  [0.524, 0.294, 1347.116],
-  [0.524, 0.294, 1347.116],
+  [0.524, 0.295, 9999],
+  [0.524, 0.295, 1347.116],
 ];
 
 function island(extra: Record<string, unknown> = {}) {
