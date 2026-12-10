@@ -28,7 +28,8 @@
 // two rects 231.898 (Steiner-once 211.949), bite r5 145.657
 // (= Steiner; uncapped factor 148.383), U-notch4 flown 220.276
 // vs factor 257.209 (offset trim fills a notch narrower than
-// 2R — residual, pinned below as the estimator value).
+// 2R — v426trimrecord prices it from contour_outer_notches;
+// without the record the factor price stands, pinned below).
 //
 // Fixtures carry classifier-rounded (3 dp) fields, so priced
 // contours sit ~0.01-0.02 mm under the flown lengths above.
@@ -179,15 +180,55 @@ describe("estProfile outer contour: exact outward factor", () => {
     ).toBeCloseTo(20.429, 3);
   });
 
-  test("U-notch4 (notch < 2R): factor price pinned, trim residual", () => {
-    // Same fields as U-notch20 (the fields cannot see the
-    // notch width): est prices contour 257.209 while the
-    // generator's trim fills the notch and flies 220.276.
-    // Over-price residual (§4), still under Steiner 259.949.
+  test("U-notch4 without the record: factor price stands (stored)", () => {
+    // Same fields as U-notch20: without contour_outer_notches
+    // the estimator cannot see the notch width and prices
+    // contour 257.209 while the generator's trim flies
+    // 220.276 — the stored-est residual, unchanged.
     const L = layer({
       perimeter_mm: 240, depth_mm: 8, loop_count: 1,
       contour_sharp: 8, contour_round: 21.425,
       contour_round_joins: joins(6),
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(28.154, 3);
+  });
+
+  test("U-notch4 with the trim record: est 24.460 s, not 28.154", () => {
+    // v426trimrecord: [width 4, depth 20], d 3.175 > w/2 —
+    // the bridge correction -(2h + (pi-4)d - E), E the two
+    // mouth arcs' excess 0.327, prices contour 220.262
+    // (flown 220.276; field rounding). RED on the base: the
+    // record is ignored and est reads 28.154.
+    const L = layer({
+      perimeter_mm: 240, depth_mm: 8, loop_count: 1,
+      contour_sharp: 8, contour_round: 21.425,
+      contour_round_joins: joins(6),
+      contour_outer_notches: [[4, 20]],
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(24.460, 3);
+  });
+
+  test("shallow notch (w20 h1 < d): est 24.627 s, factor under-prices", () => {
+    // w >= 2d but depth < d: flown exceeds the factor by
+    // (4-pi)d = 2.725 (probe grid, battery §0) — contour
+    // 221.934 (flown 221.949), not the factor's 219.209.
+    const L = layer({
+      perimeter_mm: 202, depth_mm: 8, loop_count: 1,
+      contour_sharp: 8, contour_round: 21.425,
+      contour_round_joins: joins(6),
+      contour_outer_notches: [[20, 1]],
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(24.627, 3);
+  });
+
+  test("wide deep notch (w8 h20): record prices no correction", () => {
+    // w > 2d and h >= d: the factor is exact (flown
+    // 257.224) — the record must not move the price.
+    const L = layer({
+      perimeter_mm: 240, depth_mm: 8, loop_count: 1,
+      contour_sharp: 8, contour_round: 21.425,
+      contour_round_joins: joins(6),
+      contour_outer_notches: [[8, 20]],
     });
     expect(estProfile(L, tool, st)).toBeCloseTo(28.154, 3);
   });
@@ -203,6 +244,18 @@ describe("estFinish outer contour: same exact factor, not miter", () => {
       contour_round_joins: joins(5),
     });
     expect(estFinish(L, tool, st)).toBeCloseTo(12.871, 3);
+  });
+
+  test("U-notch4 with the trim record: est 15.649 s, not 18.111", () => {
+    // Same bridge correction at finish d = toolR: contour
+    // 220.262, feed (220.262 + hypot(220.262, 8))/30 + 0.96.
+    const L = layer({
+      perimeter_mm: 240, depth_mm: 8, loop_count: 1,
+      contour_sharp: 8, contour_round: 21.425,
+      contour_round_joins: joins(6),
+      contour_outer_notches: [[4, 20]],
+    });
+    expect(estFinish(L, tool, st)).toBeCloseTo(15.649, 3);
   });
 
   test("sharp rect full fields: est 8.698 s, not miter 9.062", () => {

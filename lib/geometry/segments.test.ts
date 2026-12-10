@@ -644,6 +644,18 @@ describe("contourFactors kinkJoins (v426kinkstub)", () => {
 // to R6 and refuses by R7.9. On the base tree every one of
 // these arcs is a pair (no dMax carried) — RED.
 describe("contourFactors swing emission interval (v426swingnontangent)", () => {
+// contourFactors outerNotches (v426trimrecord, outersteiner
+// §4.1): rectangular-notch records [width, depth] for the
+// outer contour's offset trim — a notch narrower than 2d
+// fills (U-notch4 flown 220.276 vs factor 257.209 at d
+// 3.175) and a shallow notch flies (4-pi)d over the factor.
+// Detection is the exact rectangle: three line segs with
+// turns +90/-90/-90/+90 (mouth/bottom), equal sides,
+// mouth == width, line mouth neighbours. A tab (convex
+// bottom corners), an L (one concave corner), and a plain
+// rect carry no record. RED on the base: outerNotches is
+// undefined.
+describe("contourFactors outerNotches (v426trimrecord)", () => {
   const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
     kind: "line",
     p1: { x: x1, y: y1 },
@@ -753,6 +765,48 @@ describe("contourFactors swing emission interval (v426swingnontangent)", () => {
     expect(f.arcs[1]!.length).toBe(3);
     expect(f.arcs[1]![2]).toBeGreaterThan(6);
     expect(f.arcs[1]![2]).toBeLessThan(7.9);
+  // 50x50, notch width w depth h centred on the top edge.
+  const uNotch = (w: number, h: number): ClassSeg[] => {
+    const x0 = 25 - w / 2;
+    const x1 = 25 + w / 2;
+    return [
+      line(0, 0, 50, 0),
+      line(50, 0, 50, 50),
+      line(50, 50, x1, 50),
+      line(x1, 50, x1, 50 - h),
+      line(x1, 50 - h, x0, 50 - h),
+      line(x0, 50 - h, x0, 50),
+      line(x0, 50, 0, 50),
+      line(0, 50, 0, 0),
+    ];
+  };
+
+  test("U-notch4x20 reads [[4, 20]], shallow 20x1 reads [[20, 1]]", () => {
+    expect(contourFactors(uNotch(4, 20)).outerNotches).toEqual([[4, 20]]);
+    expect(contourFactors(uNotch(20, 1)).outerNotches).toEqual([[20, 1]]);
+  });
+
+  test("CW-wound U-notch reads the same record", () => {
+    const cw: ClassSeg[] = [...uNotch(4, 20)].reverse().map((s) =>
+      s.kind === "line" ? { kind: "line" as const, p1: s.p2, p2: s.p1 } : s,
+    );
+    expect(contourFactors(cw).outerNotches).toEqual([[4, 20]]);
+  });
+
+  test("rect, L, and tab carry no record", () => {
+    const rect = [line(0, 0, 30, 0), line(30, 0, 30, 20), line(30, 20, 0, 20), line(0, 20, 0, 0)];
+    expect(contourFactors(rect).outerNotches).toEqual([]);
+    const l = [
+      line(0, 0, 40, 0), line(40, 0, 40, 40), line(40, 40, 20, 40),
+      line(20, 40, 20, 20), line(20, 20, 0, 20), line(0, 20, 0, 0),
+    ];
+    expect(contourFactors(l).outerNotches).toEqual([]);
+    const tab = [
+      line(0, 0, 50, 0), line(50, 0, 50, 50), line(50, 50, 27, 50),
+      line(27, 50, 27, 60), line(27, 60, 23, 60), line(23, 60, 23, 50),
+      line(23, 50, 0, 50), line(0, 50, 0, 0),
+    ];
+    expect(contourFactors(tab).outerNotches).toEqual([]);
   });
 });
 

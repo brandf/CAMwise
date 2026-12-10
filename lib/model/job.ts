@@ -473,6 +473,20 @@ export interface LayerEstimate {
    * non-empty, like `contour_arcs`; the merge case
    * concatenates per outline. */
   contour_kink_joins?: [number, number, number][];
+  /** Outer-notch trim records (v426trimrecord, outersteiner
+   * §4.1): one [width_mm, depth_mm] pair per rectangular
+   * notch in the outer outline (three line segs, turns
+   * +90/-90/-90/+90, equal sides, straight mouth neighbours).
+   * The exact outward factor cannot see the offset trim: a
+   * notch narrower than 2d fills (U-notch4 flown 220.276 vs
+   * factor 257.209 at d 3.175) and a shallow notch (depth
+   * < d, width >= 2d) flies (4-pi)*d LONGER than the factor.
+   * outerContourPerim applies both corrections from this
+   * record; absent field (a layer predating it, or no
+   * rectangular notch) prices the factor — the old trim
+   * over-price. Emitted only when non-empty, like
+   * `contour_arcs`; the merge case concatenates per outline. */
+  contour_outer_notches?: [number, number][];
   /** Per-loop ring-fit records (V4.24 ringfit): one record per
    * pocket outline, in classifier order — the geometry the
    * estimator needs to price the bottom-level flat per loop
