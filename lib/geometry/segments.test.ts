@@ -1163,3 +1163,120 @@ describe("polySignedArea (v426loopccw)", () => {
     expect(polySignedArea([])).toBe(0);
   });
 });
+
+// contourFactors degenerate source cap (v426sharpsourcecap,
+// degenerateshrinkemit §4.2): contour_sharp/contour_round
+// emission is uncapped at source — a spike outline reads
+// sharp 200004 / round 200010.283, a pointed slit sharp
+// -39988, a backtrack sharp -3.27e16 (probe-measured on base
+// 919b377) — and classify emits those values on the profile +
+// facing ests, merge summing them across outlines. The
+// consumers already guard (v426sharpcensus plausibleSharp:
+// |sharp| > 1000/loop prices the absent-field fallback at
+// BOTH estFacing — contour perim - 2*pi*toolR — and
+// outerContourPerim — Steiner per loop, for every tool
+// radius), so the source cap emits exactly that fallback as
+// a tuple: sharp 2*pi, round 0, no joins/arcs/kink/notches
+// (the loopShrink Steiner pattern). Single-loop consumer
+// prices are then unchanged; a merged degenerate+legit layer
+// keeps the legit loop exact instead of losing it to the
+// all-fallback guard. Round alone does NOT trigger: a
+// serrated sawtooth reads sharp 44.1 / round 1298.592
+// (a 140-tooth comb reads sharp 8 / round 1014.106), where facing
+// prices the exact cancellation (scalar round is not charged
+// under joins) and only the outer consumer falls back —
+// capping that loop at source would move the facing price,
+// so the consumer guard stands there.
+describe("contourFactors degenerate source cap (v426sharpsourcecap)", () => {
+  const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
+    kind: "line",
+    p1: { x: x1, y: y1 },
+    p2: { x: x2, y: y2 },
+  });
+  const poly = (pts: [number, number][]): ClassSeg[] =>
+    pts.map((p, i) => {
+      const q = pts[(i + 1) % pts.length]!;
+      return line(p[0], p[1], q[0], q[1]);
+    });
+  const steiner = {
+    sharp: 2 * Math.PI,
+    arcs: [],
+    round: 0,
+    roundJoins: [],
+    kinkJoins: [],
+    outerNotches: [],
+    kinkJoinsOut: [],
+  };
+
+  test("spike past the cap emits the Steiner tuple, not 200004/200010.283", () => {
+    expect(contourFactors(poly([[0, 0], [100, 0.001], [0, 0.002]]))).toEqual(steiner);
+    // CW winding reads the same degenerate sharp on base.
+    expect(contourFactors(poly([[0, 0], [0, 0.002], [100, 0.001]]))).toEqual(steiner);
+    // Just past the cap: spike 30x0.1 reads sharp 1204.007.
+    expect(contourFactors(poly([[0, 0], [30, 0.05], [0, 0.1]]))).toEqual(steiner);
+  });
+
+  test("pointed slit and backtrack emit the Steiner tuple", () => {
+    // Slit reads sharp -39988 / round 21.424 on base.
+    expect(
+      contourFactors(
+        poly([[0, 0], [40, 0], [40, 40], [20.001, 40], [20, 20], [19.999, 40], [0, 40]]),
+      ),
+    ).toEqual(steiner);
+    // Backtrack reads sharp -3.27e16 / round 2.0e9 on base.
+    expect(
+      contourFactors(poly([[0, 0], [50, 0], [0, 0.0000001], [0, 20]])),
+    ).toEqual(steiner);
+  });
+
+  test("controls: legit, plausible-large and round-only serrated unmoved", () => {
+    const rect = contourFactors(poly([[0, 0], [30, 0], [30, 20], [0, 20]]));
+    expect(rect.sharp).toBeCloseTo(8, 9);
+    expect(rect.round).toBeCloseTo(14.283185307179586, 9);
+    expect(rect.roundJoins.length).toBe(4);
+    // Plausible-but-large (<= 1000): spike 30x0.2 sharp
+    // 604.013 / round 610.297 stands, joins and all.
+    const large = contourFactors(poly([[0, 0], [30, 0.1], [0, 0.2]]));
+    expect(large.sharp).toBeCloseTo(604.0133555554794, 9);
+    expect(large.round).toBeCloseTo(610.2965408626591, 9);
+    expect(large.roundJoins.length).toBe(3);
+    // Round-only serrated: 30-tooth sawtooth sharp 44.1 /
+    // round 1298.592 — facing prices the exact cancellation,
+    // so emission stands and the outer consumer guard prices
+    // Steiner (see the describe comment).
+    const pts: [number, number][] = [[0, 0], [60, 0], [60, 10]];
+    for (let i = 29; i >= 0; i--) {
+      pts.push([i * 2 + 1, 30], [i * 2, 10]);
+    }
+    const saw = contourFactors(poly(pts));
+    expect(saw.sharp).toBeCloseTo(44.09993757800313, 9);
+    expect(saw.round).toBeCloseTo(1298.5917228874137, 9);
+    expect(saw.roundJoins.length).toBe(34);
+  });
+});
+
+describe("polySignedArea (v426loopccw)", () => {
+  // polyArea is abs by design (Python poly_area parity);
+  // winding decisions need the sign. Same summation, sign kept:
+  // magnitude must match polyArea exactly on both windings.
+  const ccw: Pt[] = [
+    { x: 0, y: 0 },
+    { x: 40, y: 0 },
+    { x: 40, y: 20 },
+    { x: 0, y: 20 },
+  ];
+  const cw = [...ccw].reverse();
+
+  test("CCW positive, CW negative, magnitude == polyArea", () => {
+    expect(polySignedArea(ccw)).toBe(800);
+    expect(polySignedArea(cw)).toBe(-800);
+    expect(polyArea(ccw)).toBe(800);
+    expect(polyArea(cw)).toBe(800);
+    expect(Math.abs(polySignedArea(cw))).toBe(polyArea(cw));
+  });
+
+  test("degenerate loop is zero, not positive", () => {
+    expect(polySignedArea([{ x: 1, y: 1 }, { x: 2, y: 2 }])).toBe(0);
+    expect(polySignedArea([])).toBe(0);
+  });
+});
