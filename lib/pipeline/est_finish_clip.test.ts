@@ -826,6 +826,144 @@ function flyNotchFace(
     ents += poly("POCKET_D12.00", [[54, 18], [70, 18], [70, 38], [54, 38]]);
     layers.push(sibling("POCKET_D12.00", "pocket", [54, 18, 70, 38],
       { floor_z: 0, cut_depth: 12 }));
+// Sub-toolR wall_gap (wallgapphantom §4.3, v426wallgapsubr):
+// 0.01 < wall_gap_mm < toolR - 0.01 cannot be rescued even by a
+// step ring riding the wall. The finish k=0 ring's offset d
+// from the wall is in [0, toolR] on every segment (uniform
+// toolR; F13 step min(toolR, overcutDepth)), so at the closest
+// wall/island pair the ring point is |d - g| from the island,
+// and |d - g| < toolR - 0.01 for every d iff 0.01 < g <
+// toolR - 0.01 — the ring clips whatever siblings exist, so
+// neither known siblings nor the step guard are needed in that
+// band. Measured §0 (battery_v426wallgapsubr_2026-12-10.log,
+// EM6.35 toolR 3.175): generator flies 0 clipped at gap 2 /
+// 3.16 with deeper / profile / notch / annular neighbours;
+// boundary exact — gap 3.165 + deeper flies 34. Below the band
+// the proof breaks: a hairline island (gap + thickness < 0.01)
+// escapes the uniform ring (sliver gap 0.004 / width 0.001
+// flies 26), so g <= 0.01 stays guarded as today. The bbox arm
+// stays guarded too: a bbox gap only bounds the true gap above,
+// so it cannot prove true > 0.01.
+describe("estFinish: sub-toolR wall_gap zeroes unconditionally", () => {
+  test("L-notch wall_gap 2, siblings unknown: est 0", () => {
+    // Base: 28.598 phantom; generator flies 0 (pin below).
+    expect(estFinish(notch(2), tool, st)).toBe(0);
+  });
+
+  test("L-notch wall_gap 2, deeper pocket in the notch: est 0", () => {
+    // The guard's reaching arm prices today; the step ring
+    // still clips at gap 2 (generator pin below).
+    expect(estFinish(notch(2), tool, st, [deeperNotch()])).toBe(0);
+  });
+
+  test("L-notch wall_gap 2, qualifying sibling with no bbox: est 0", () => {
+    const tc = sibling("THROUGH_CUT", "profile", null);
+    expect(estFinish(notch(2), tool, st, [tc])).toBe(0);
+  });
+
+  test("band top: wall_gap 3.16 zeroes unknown, 3.165 / 3.17 stay guarded", () => {
+    // toolR - 0.01 = 3.165: at/above it a step ring riding the
+    // wall clears the island (generator flies 34 at 3.165).
+    expect(estFinish(notch(3.16), tool, st)).toBe(0);
+    expect(estFinish(notch(3.165), tool, st, [deeperNotch()]))
+      .toBeCloseTo(28.598, 3);
+    expect(estFinish(notch(3.17), tool, st)).toBeCloseTo(28.598, 3);
+  });
+
+  test("band bottom: wall_gap 0.02 zeroes unknown, 0.01 / 0 stay guarded", () => {
+    // Hairline escape needs gap + thickness < 0.01, so at
+    // g <= 0.01 the unconditional proof does not fire.
+    expect(estFinish(notch(0.02), tool, st)).toBe(0);
+    expect(estFinish(notch(0.01), tool, st)).toBeCloseTo(28.598, 3);
+    expect(estFinish(notch(0), tool, st)).toBeCloseTo(28.598, 3);
+  });
+
+  test("rect gap 2 + wall_gap 2, deeper sharing the wall: est 0", () => {
+    const L: PlanInputLayer = {
+      ...pocket(rectClip(2)), layer: "POCKET_D4.00", floor_z: 4, cut_depth: 4,
+    };
+    L.est = {
+      ...L.est, depth_mm: 4,
+      islands: [{ ...island(80, [58, 40, 78, 60]), wall_gap_mm: 2 }],
+    };
+    expect(estFinish(L, tool, st, [deeperRight()])).toBe(0);
+    expect(estFinish(L, tool, st)).toBe(0);
+  });
+
+  test("bbox gap 2 without wall_gap: guard stands, priced as today", () => {
+    // True gap could be a hairline at a reentrant wall — the
+    // bbox arm cannot prove true > 0.01.
+    const L: PlanInputLayer = {
+      ...pocket(rectClip(2)), layer: "POCKET_D4.00", floor_z: 4, cut_depth: 4,
+    };
+    L.est = { ...L.est, depth_mm: 4 };
+    expect(estFinish(L, tool, st, [deeperRight()])).toBeCloseTo(23.097, 3);
+    expect(estFinish(L, tool, st)).toBeCloseTo(23.097, 3);
+  });
+
+  test("no layer bbox, wall_gap 2, siblings unknown: est 0", () => {
+    const L = notch(2);
+    const { bbox_mm: _drop, ...est } = L.est;
+    expect(estFinish({ ...L, est }, tool, st)).toBe(0);
+  });
+
+  test("multi-loop unattributed wall_gap 2: priced as today", () => {
+    // No loop to subtract from stored fields; other loops fly.
+    expect(estFinish(notch(2, { loop_count: 2 }), tool, st, []))
+      .toBeCloseTo(28.242, 3);
+    expect(estFinish(notch(2, { loop_count: 2 }), tool, st))
+      .toBeCloseTo(28.242, 3);
+  });
+
+  test("child_outers wall_gap 2: priced, child contour included", () => {
+    const L = notch(2, {
+      child_outers: [{
+        bbox_mm: [58, 43, 72, 57], perimeter_mm: 43.982,
+        shrink: 6.283, start_mm: [72, 50],
+      }],
+    });
+    expect(estFinish(L, tool, st, [])).toBeCloseTo(31.204, 3);
+    expect(estFinish(L, tool, st)).toBeCloseTo(31.204, 3);
+  });
+
+  test("degenerate island bbox wall_gap 2, siblings unknown: priced", () => {
+    const L = notch(2);
+    L.est.islands = [{
+      perim_mm: 120, bbox_mm: [54, 18, 14, 38],
+      start_mm: [54, 28], outward_mm: [1, 0], wall_gap_mm: 2,
+    }];
+    expect(estFinish(L, tool, st)).toBeCloseTo(28.598, 3);
+  });
+});
+
+// Generator-level pins: sub-toolR gap flies 0 even with the
+// rescuing neighbour; the 3.165 boundary flies; the hairline
+// sliver below the band flies and must stay priced unknown.
+function flyRectGap(
+  gap: number,
+  neighbour: "none" | "deeper-right",
+  islandBox?: [number, number, number, number],
+) {
+  const dir = mkdtempSync(join(SCRATCH, `subr-gap${gap}-${neighbour}-`));
+  DIRS.push(dir);
+  const rect = (layer: string, x0: number, y0: number, x1: number, y1: number) =>
+    `  0\nLWPOLYLINE\n  8\n${layer}\n 90\n5\n 70\n1\n` +
+    [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]
+      .map(([x, y]) => ` 10\n${x}\n 20\n${y}\n`).join("");
+  const ib = islandBox ?? [60 - gap, 40, 80 - gap, 60] as [number, number, number, number];
+  let ents = rect("POCKET_D4.00", 20, 20, 80, 80) + rect("POCKET_D4.00", ...ib);
+  const layers: PlanInputLayer[] = [{
+    layer: "POCKET_D4.00", operation: "pocket", part: "P01",
+    start_depth: 0, cut_depth: 4, floor_z: 4,
+    est: {
+      depth_mm: 4, perimeter_mm: 240, loop_count: 1,
+      bbox_mm: [20, 20, 80, 80], island_count: 1,
+      islands: [{ ...island(80, ib), wall_gap_mm: gap }],
+    },
+  }];
+  if (neighbour === "deeper-right") {
+    ents += rect("POCKET_D8.00", 80, 20, 140, 80);
+    layers.push(deeperRight());
   }
   writeFileSync(join(dir, "job.dxf"),
     `  0\nSECTION\n  2\nENTITIES\n${ents}  0\nENDSEC\n  0\nEOF\n`);
@@ -833,11 +971,15 @@ function flyNotchFace(
     job_version: 3, job_id: "notchface-" + neighbour, config_snapshot: {}, z_top: 10,
     parts: [{ name: "P01", height_mm: 10, z_top: 10, top_z: 10 }],
     material: null, suggested_material: { x: 200, y: 200, thickness: 10 },
+    job_version: 3, job_id: `subr-gap${gap}-${neighbour}`, config_snapshot: {}, z_top: 8.0,
+    parts: [{ name: "P01", height_mm: 8, z_top: 8, top_z: 8 }],
+    material: null, suggested_material: { x: 200, y: 200, thickness: 8 },
     layers,
     tool_plan: { chosen: "A", plans: [{ id: "A",
       tools: [{ id: "EM6.35", kind: "endmill", dia_mm: 6.35, feed_mm_s: 30,
         plunge_mm_s: 10, spindle_rpm: 20000, stepdown_mm: 3.0, stepover_mm: 2.54 }],
       layers: [{ operation: "pocket", kind: "finish", layer: "POCKET_D8.00",
+      layers: [{ operation: "pocket", kind: "finish", layer: "POCKET_D4.00",
         tool_id: "EM6.35", allowance_mm: 0, tabs: null }] }] },
     cut_order: ["drill", "pocket", "profile"],
   }, null, 2));
@@ -866,5 +1008,34 @@ describe("generator hostile: proving-face guard vs flown finish", () => {
     const { moves, estS } = flyNotchFace("notch-short-island");
     expect(moves).toBe(46);
     expect(estS).toBeGreaterThan(0);
+    estUnknown: estFinish(layers[0]!, tool, st),
+  };
+}
+
+describe("generator hostile: sub-toolR wall_gap finish flies nothing", () => {
+  test("rect gap 2 + deeper sharing the wall: flies 0 clipped, est 0", () => {
+    const { moves, skipped, estS, estUnknown } = flyRectGap(2, "deeper-right");
+    expect(moves).toBe(0);
+    expect(skipped).toContain("finish_clipped_by_island");
+    expect(estS).toBe(0);
+    expect(estUnknown).toBe(0);
+  });
+
+  test("rect gap 3.165 + deeper: flies 34, est priced (boundary)", () => {
+    const { moves, estS } = flyRectGap(3.165, "deeper-right");
+    expect(moves).toBe(34);
+    expect(estS).toBeCloseTo(23.097, 3);
+  });
+
+  test("hairline sliver gap 0.004: flies 26, est unknown priced", () => {
+    // Below the band: gap + width 0.005 < 0.01 escapes the
+    // uniform ring. Unknown siblings must price it; the
+    // known-empty zero is the pre-existing guarded false zero
+    // (battery §4 residual), pinned so a fix updates it openly.
+    const { moves, estS, estUnknown } =
+      flyRectGap(0.004, "none", [79.995, 40, 79.996, 60]);
+    expect(moves).toBe(26);
+    expect(estUnknown).toBeCloseTo(23.097, 3);
+    expect(estS).toBe(0);
   });
 });

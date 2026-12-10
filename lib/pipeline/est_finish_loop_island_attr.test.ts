@@ -508,3 +508,30 @@ describe("generator hostile: per-loop subtraction matches what flies", () => {
     expect(estS).toBeCloseTo(14.808, 3);
   });
 });
+
+// Sub-toolR wall_gap (wallgapphantom §4.3, v426wallgapsubr):
+// 0.01 < wall_gap_mm < toolR - 0.01 clips for every ring offset
+// d in [0, toolR] (|d - g| < toolR - 0.01), step ring included,
+// so the attributed subtraction needs neither known siblings
+// nor the step guard in that band. Measured §0
+// (battery_v426wallgapsubr_2026-12-10.log): two-loop wall_gap 2
+// est [] 12.203, unknown / no-bbox 30.897 on base.
+describe("estFinish: sub-toolR wall_gap subtracts unconditionally", () => {
+  const subR = () => pocket({
+    ...TWO_LOOPS,
+    islands: [island(62.832, [58, 40, 78, 60], { loop_index: 0, wall_gap_mm: 2 })],
+  });
+
+  test("wall_gap 2, siblings unknown: clean loop only (12.203)", () => {
+    expect(estFinish(subR(), tool, st)).toBeCloseTo(12.203, 3);
+  });
+
+  test("wall_gap 2, qualifying sibling with no bbox: subtracts", () => {
+    const tc = sibling("THROUGH_CUT", "profile", null);
+    expect(estFinish(subR(), tool, st, [tc])).toBeCloseTo(12.203, 3);
+  });
+
+  test("wall_gap 5, siblings unknown: priced as today (guard stands)", () => {
+    expect(estFinish(pocket({ ...TWO_LOOPS }), tool, st)).toBeCloseTo(30.897, 3);
+  });
+});
