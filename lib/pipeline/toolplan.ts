@@ -3619,8 +3619,31 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
   // reposition term below), so 2n. Guarded on
   // contourPerim > 0 so a degenerate through-cut the
   // generator skips prices no verticals.
+  // Placed-0 / full-coverage (v426tabbedplaced0): a single
+  // contour placing no tab (fit cap, count <= 0, or length
+  // <= 0.01 filtering every span in tabSpans) has empty
+  // lifted spans, so tabbedContourMoves falls through to
+  // contourMoves(zBot, zBot) flown from the descent's
+  // tabHeight end at the start — the first segment is
+  // diagonal hypot(seg, tabThick) at feed, extra
+  // hypot(seg,tabThick)-seg over the XY term. seg (the
+  // flown first segment) is invisible to the est, so the
+  // bound tabThick/feed is priced (extra < tabThick for
+  // every seg > 0; 8x8 slot seg 1.650 extra 0.0093 s vs
+  // bound 0.0333 s at feed 30). Multi-contour placed-0
+  // loops are repositioned and plunged to zBot (entryZ,
+  // firstTab false) and fly flat exact — no bound.
+  // Full-coverage spans ride flat at tabHeight and never
+  // reach zBot, but the XY length flown is contourPerim,
+  // so the term below is exact and no vertical/diagonal
+  // is owed (multi-contour plunge to tabHeight is the
+  // reposition term's own accounting). Bench census: no
+  // single placed-0, no full-coverage loop in any plan.
   {
     total += contourPerim / feed;
+    if (useTabs && contourPerim > 0 && tabThick > 0 && contours === 1 && tabs!.length_mm <= 0.01) {
+      total += tabThick / feed;
+    }
     if (useTabs && contourPerim > 0 && tabs!.length_mm > 0.01) {
       const perContour = contourPerim / contours;
       const length = tabs!.length_mm;
@@ -3643,6 +3666,9 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
       }
       if (contours === 1 && transitions > 0) transitions += 1;
       total += (transitions * tabThick) / plunge;
+      if (contours === 1 && placed[0] === 0 && tabThick > 0) {
+        total += tabThick / feed;
+      }
     }
     if (contours > 1) {
       // Bottom-pass reposition: the tool re-enters each loop
