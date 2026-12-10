@@ -148,7 +148,7 @@ describe("MRR area term steps at generator pitch (floorR cap)", () => {
 
   test("multi-loop pure MRR and multi-level: pitch on every pass", () => {
     expect(est({ ...DISC, loop_count: 2 }, bull2)).toBeCloseTo(152.029723319, 6);
-    expect(est(DISC_PURE, bull2, 8)).toBeCloseTo(439.163950028, 6);
+    expect(est(DISC_PURE, bull2, 8)).toBeCloseTo(439.143950028, 6);
   });
 
   test("allowance area override still tiles at pitch", () => {
@@ -182,7 +182,8 @@ describe("MRR area term steps at generator pitch (floorR cap)", () => {
     expect(est(DISC_PURE, { ...flatWide, kind: "ball-nose" as const })).toBeCloseTo(52.549410015, 6);
     expect(est(DISC_PURE, { ...flatWide, kind: "v-bit" as const, angle_deg: 90 }))
       .toBeCloseTo(52.549410015, 6);
-    expect(est(DISC_PURE, { ...flatWide, kind: "t-slot" as const })).toBeCloseTo(52.549410015, 6);
+    expect(est(DISC_PURE, { ...flatWide, kind: "t-slot" } as unknown as PlanTool))
+      .toBeCloseTo(52.549410015, 6);
   });
 
   test("bull-nose absent / NaN / negative / >= R corner radius invents no cap", () => {

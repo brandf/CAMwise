@@ -534,6 +534,34 @@ function estStepdownMm(tool: PlanTool): number {
   return tool.stepdown_mm;
 }
 
+/** Generator ring pitch for the pocket estimators
+ * (v426bullmrrpitch, bullpitchisland §4.2): mirrors
+ * toolpaths.ts pocketRings — pitch is the stepover capped at
+ * the tool's floor radius when 0 < floorR < stepover (bull-nose
+ * floor coverage, V4.17). Floor radius by kind, mirroring
+ * toolFloorRadiusMm/profileForPlanTool: endmill/drill toolR;
+ * bull-nose toolR - rc for finite rc in [0, toolR) (rc == 0
+ * normalises flat), else 0 — absent/NaN/negative rc is refused
+ * by the generator and rc == toolR is a ball-nose profile, so
+ * the estimator invents no cap for any of them; ball-nose /
+ * V-bit / T-slot floorR is 0, never capped. Planner endmills
+ * step 40% of dia (0.8*toolR < floorR), so pitch == stepover
+ * and production pricing is byte-identical; the cap binds only
+ * stored/hand bull-nose or wide-stepover pocket tools. */
+function estPocketPitchMm(tool: PlanTool, stepover: number): number {
+  const toolR = tool.dia_mm / 2.0;
+  let floorR = 0;
+  if (tool.kind === "endmill" || tool.kind === "drill") {
+    floorR = toolR;
+  } else if (tool.kind === "bull-nose") {
+    const rc = tool.corner_radius_mm;
+    if (typeof rc === "number" && Number.isFinite(rc) && rc >= 0 && rc < toolR) {
+      floorR = toolR - rc;
+    }
+  }
+  return floorR > 0 && floorR < stepover ? floorR : stepover;
+}
+
 // ---------------------------------------------------------------------
 // Estimators (mirror ts/toolpaths.ts move for move)
 // ---------------------------------------------------------------------
@@ -1440,9 +1468,11 @@ export function traversedRingGaps(nRings: number, _stepover: number, _toolR: num
  *
  * Two cutting regimes (V3.14 follow-up, item 2):
  * - Broad pocket: the rings tile the area, so the cutting
- *   length per level is area/stepover (the MRR term, kept).
+ *   length per level is area/pitch (the MRR term, kept; pitch
+ *   is the generator's floorR-capped ring pitch, not the raw
+ *   stepover — estPocketPitchMm).
  * - Narrow slot-like pocket: the cutting length per level is
- *   the sum of its concentric rings, not area/stepover.
+ *   the sum of its concentric rings, not area/pitch.
  * The estimate takes the smaller of the two cutting times.
  * (V4.24 slice 5: the broad branch is ALSO capped by the
  * full ring sum — cutT = min(mrrT, fullT) — because the
@@ -2641,7 +2671,15 @@ export function estPocket(
   const islandT = estPocketIsland(layer, tool, st, overcutMm, allowance);
   if (islandT !== null) return islandT;  // cutting time: MRR, or the ring sum for a slot-like pocket.
   // The MRR prices WHOLE levels (V4.24 slice 5, V3 gap-check
-  // fix): passes x area / (feed x stepover). The old formula
+  // fix): passes x area / (feed x pitch), pitch the generator's
+  // ring pitch (estPocketPitchMm, v426bullmrrpitch) — the rings
+  // tile the area at pitch, so area/stepover under-priced a
+  // bull-nose / wide-stepover tool and capped the ring sum
+  // below the flown traversal. area/pitch charges the wall
+  // band the rings do not tile, so where the MRR binds it is a
+  // bound on the traversal, not the traversal itself (pure-MRR
+  // disc R40 bull R2: 151.170 est vs 134.330 flown, old form
+  // 74.538). The old formula
   // divided by the full stepdown and priced FRACTIONAL levels —
   // a pocket 1.5 mm deep with a 3.0 mm stepdown was charged
   // 0.5 levels while the generator still runs one full level
@@ -2651,7 +2689,7 @@ export function estPocket(
   // and the slot/else branches likewise add no delta when the
   // MRR wins their min — the ramp's 3D excess is priced only
   // where the cut term is the ring traversal itself.
-  const mrrT = (nPasses * area) / Math.max(feed * stepover, 0.01);
+  const mrrT = (nPasses * area) / Math.max(feed * estPocketPitchMm(tool, stepover), 0.01);
   const slotR = perim > 0 && minWidth > 0 ? fullArea / ((perim * minWidth) / 2.0) : 0.0;
 
   // Level-boundary horizontal span (V4.23, finding-6 (n) port):
