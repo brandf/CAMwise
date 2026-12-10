@@ -390,7 +390,43 @@ export interface StockOverlay {
    * 372.47 mm³ left standing. Residue-alone standalone
    * 476.18 s — never a separate pocket layer. Pinned in
    * slug_zeroresidue.test.ts; decision still Brandon's
-   * (windowweb §4.1), not implemented here. */
+   * (windowweb §4.1), not implemented here.
+   *
+   * Record qualification (v426censusdiv, nearedgemm
+   * residual 4; prior records above verbatim, their
+   * figures are the census-rule record): census counted
+   * 2789.07 is the hole-slug subset, never validator
+   * counted. Census-era validator extra_kerf_void
+   * (mixed census pitches 0.05 machined/container/real,
+   * 0.1 eight/kookabus) was 4750.24; current is
+   * 6853.23. Delta +2102.99 = excuseasym +42.39
+   * (eight P01 +23.399, P06 +4.97, kook P02 +4.905,
+   * P03 +9.12 — above-band tab share, intended) +
+   * kookgouge +2535.04 - kerfextra 474.44 (merged-tree
+   * value). Superseded readings: machined validator
+   * extra was 481.89 already at census (hole slug
+   * 92.82 + EM12.70 pocket corner wedges 389.07), not
+   * 92.82 — the census counted==extra claim was wrong
+   * for machined and it has not moved; kookabus P01
+   * 1491.099 (census) / 642.123 (kerfextra branch,
+   * pre-kookgouge) are superseded by current 3551.696,
+   * all POCKET_D18.80 void: kookgouge's backward
+   * flattening (anti-gouge, intended) removed the
+   * chord that was also clearing the D18.80 filled-
+   * slot divider strips inside the void, leaving them
+   * full-height (4 strips 3009.50 + corner wedges);
+   * that clearing loss was unmeasured at merge and is
+   * a named defect candidate, not a §4.1 slug volume.
+   * Current hole-slug counted is 2829.05 (machined
+   * 92.82, eight P01 2336.397, P06 hole 38.68, kook
+   * P02 33.346, P03 327.81; container/real 0). The
+   * §4.1 policy shape survives on current volumes:
+   * hybrid (per-loop) captures 2467.90/2829.05 =
+   * 87.2% vs census 87.6% (~0.3 points, under the
+   * 5-point re-price trigger; slug areas unchanged),
+   * at 19.78 s vs clear-all 719.54 s integrated
+   * (2.75%). No full re-price owed; decision still
+   * Brandon's. Pinned in census_divergence.test.ts. */
   holeAt: Uint8Array;
   holePartAt: Uint8Array;
   holeSkippedAt: Uint8Array;
