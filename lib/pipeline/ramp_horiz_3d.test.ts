@@ -36,6 +36,12 @@
 // else branch's ring sum is single-contour guarded, so its
 // merged length IS the per-loop length; multi-loop else layers
 // price pure MRR (decision pin below).
+// v426plungeentry (ramphoriz §4.3): estPocketIsland charged the
+// entry plunge gap + li*stepdown for re-entered entries too, but
+// the generator feeds those only to entryZ — shallower than prevZ
+// on a partial last level — so the plunge overstates there. The
+// first ring feeds to prevZ, so its plunge stands. Island pins
+// below price each entry kind's plunge at its flown depth.
 //
 // Run: bun test lib/pipeline/ramp_horiz_3d.test.ts (pure).
 import { describe, test, expect } from "bun:test";
@@ -145,39 +151,64 @@ describe("pocket/bore ramp terms at true 3D length (v426ramphoriz)", () => {
     expect(got).toBeCloseTo(342.3123632545932, 6);
   });
 
-  test("island branch: first ring drops the level step, island contour drops min(stepdown, depth)", () => {
-    // Concentric annulus R20/R10, depth 7 (drops 3, 3, 1).
-    // Entries: first ring (chain: ring 1 flat) + island contour
-    // re-entered (ramp drop 3 every level + flat).
-    const first = 125.664 - 2 * Math.PI * 3.175;
-    const chain = 125.664 - 2 * Math.PI * 5.715 + 2.54;
-    const isl = 62.832 + 2 * Math.PI * 3.175;
-    const got = estPocket(
+  // Concentric annulus R20/R10. Entries: first ring (chain:
+  // ring 1 flat) + island contour re-entered (ramp + flat).
+  // Plunges: first ring feeds to prevZ (gap + li*stepdown);
+  // the re-entered contour feeds only to entryZ, whose depth
+  // below the top is min(li*stepdown, max(0, levelDepth -
+  // stepdown)) — equal on full levels, shallower on a partial
+  // last level (v426plungeentry).
+  function islandGot(depth: number): number {
+    return estPocket(
       layer({
-        area_mm2: 942.478, perimeter_mm: 125.664, min_width_mm: 10, depth_mm: 7,
+        area_mm2: 942.478, perimeter_mm: 125.664, min_width_mm: 10, depth_mm: depth,
         corner_angles_deg: [], bbox_mm: [0, 0, 40, 40], shrink: 2 * Math.PI,
         loop_count: 1, notches: [], island_count: 1,
         islands: [{ perim_mm: 62.832, bbox_mm: [10, 10, 30, 30], start_mm: [30, 20], outward_mm: [1, 0] }],
         start_mm: [40, 20], winding_ccw: true,
-      }, "pocket", 7),
+      }, "pocket", depth),
       tool, st,
     );
+  }
+  function islandExpected(depth: number): number {
+    const first = 125.664 - 2 * Math.PI * 3.175;
+    const chain = 125.664 - 2 * Math.PI * 5.715 + 2.54;
+    const isl = 62.832 + 2 * Math.PI * 3.175;
+    const nPasses = Math.ceil(depth / 3);
     let expected = 0;
-    const drops = [3, 3, 1];
-    const levelDepths = [3, 6, 7];
-    // Horizontals: nominal first approach, then start-to-start
-    // (first entry ends at ring-1 start x=34.285, island entry
-    // starts/ends x=33.175, first entry starts x=36.825).
-    const horiz = [10, 1.11, 3.65, 1.11, 3.65, 1.11];
-    let hi = 0;
-    for (let li = 0; li < 3; li++) {
-      const firstFeed = Math.hypot(first, drops[li]!) + (li === 2 ? first : 0) + chain;
-      const islFeed = Math.hypot(isl, 3) + isl;
-      for (const feedLen of [firstFeed, islFeed]) {
-        expected += feedLen / 30 + (5 + li * 3) / 10 + (5 + levelDepths[li]!) / 50 + horiz[hi++]! / 50;
-      }
+    for (let li = 0; li < nPasses; li++) {
+      const levelDepth = Math.min((li + 1) * 3, depth);
+      const drop = levelDepth - Math.min(li * 3, depth);
+      const entryDepth = Math.min(li * 3, Math.max(0, levelDepth - 3));
+      const firstFeed = Math.hypot(first, drop) + (li === nPasses - 1 ? first : 0) + chain;
+      const islFeed = Math.hypot(isl, Math.min(3, depth)) + isl;
+      // Horizontals: nominal first approach, then start-to-start
+      // (first entry ends at ring-1 start x=34.285, island entry
+      // starts/ends x=33.175, first entry starts x=36.825).
+      expected += firstFeed / 30 + (5 + li * 3) / 10 + (5 + levelDepth) / 50 + (li === 0 ? 10 : 3.65) / 50;
+      expected += islFeed / 30 + (5 + entryDepth) / 10 + (5 + levelDepth) / 50 + 1.11 / 50;
     }
-    expect(got).toBeCloseTo(expected, 6);
+    return expected;
+  }
+
+  test("island branch: first ring drops the level step, island contour drops min(stepdown, depth)", () => {
+    // Depth 7 (drops 3, 3, 1): last-level entryDepth 4, not
+    // li*stepdown 6 — base overstates the contour plunge by
+    // 2 mm / plunge 10 = 0.2 s.
+    expect(islandGot(7)).toBeCloseTo(islandExpected(7), 6);
+  });
+
+  test("island plunge: barely-partial last level feeds re-entered entry to entryZ (depth 3.1)", () => {
+    // entryDepth on level 1 is 0.1, not 3 — base overstates by
+    // 2.9 mm / plunge 10 = 0.29 s.
+    expect(islandGot(3.1)).toBeCloseTo(islandExpected(3.1), 6);
+  });
+
+  test("island plunge controls: exact-multiple and shallow depths unchanged", () => {
+    // Depth 6: entryDepth == li*stepdown every level. Depth
+    // 1.5: single level, entryDepth 0. Both pass on base.
+    expect(islandGot(6)).toBeCloseTo(islandExpected(6), 6);
+    expect(islandGot(1.5)).toBeCloseTo(islandExpected(1.5), 6);
   });
 
   test("filled branch: every run ramps min(stepdown, depth) then flats (60x40, depth 6)", () => {
