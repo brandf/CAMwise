@@ -159,18 +159,24 @@ describe("estFinish: clipped-by-island finish prices zero", () => {
     // clean loop only (§0: nominal 12.203), but the merged est
     // cannot attribute the island to a loop, so zeroing would
     // under-price the flown loop. Residual battery §4.2.
+    // Re-pinned measured 32.226 -> 30.897 at v426childouterprice
+    // merge (base be5c6a8 itself 27 pass / 1 fail on this pin:
+    // v426estfinish per-loop Steiner contour landed between the
+    // clip measurement and its landing; no child_outers here).
     const L = pocket({
       perimeter_mm: 376.992, depth_mm: 8, loop_count: 2,
       bbox_mm: [20, 20, 200, 80], island_count: 1,
       islands: [island(62.832, [55, 40, 75, 60])],
     });
-    expect(estFinish(L, tool, st)).toBeCloseTo(32.226, 3);
+    expect(estFinish(L, tool, st)).toBeCloseTo(30.897, 3);
   });
 
-  test("child_outers present: priced as today", () => {
-    // The child loop's finish flies (unpriced, estfinishisland
-    // §4.1) even when the main loop clips — zeroing the whole
-    // entry would misprice it the other way.
+  test("child_outers present: priced, child contour included", () => {
+    // The child loop's finish flies even when the main loop
+    // clips — zeroing the whole entry would misprice it the
+    // other way. Child contour priced per record since
+    // v426childouterprice (estfinishisland §4.1): 18.694 parent
+    // + island + child increment 2.606 = 21.300 measured.
     const L = pocket({
       ...CIRCLE_CLIP,
       child_outers: [{
@@ -178,7 +184,7 @@ describe("estFinish: clipped-by-island finish prices zero", () => {
         perimeter_mm: 43.982, shrink: 6.283, start_mm: [72, 50] as [number, number],
       }],
     });
-    expect(estFinish(L, tool, st)).toBeCloseTo(18.694, 3);
+    expect(estFinish(L, tool, st)).toBeCloseTo(21.300, 3);
   });
 
   test("no layer bbox: clip unprovable, priced as today", () => {

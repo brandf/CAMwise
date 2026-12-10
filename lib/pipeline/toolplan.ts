@@ -2174,7 +2174,13 @@ function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings,
  * per island record — perimeter_mm / loop_count exclude
  * islands, so without this term the island contour priced at
  * zero (estfinish §4.2, v426estfinishisland: circle island
- * pocket flown 18.694 s vs est 12.196 s).
+ * pocket flown 18.694 s vs est 12.196 s). A child pocket
+ * nested inside an island is likewise a second outer loop in
+ * the parent layer (its outline merges with no est, so
+ * perimeter_mm / loop_count exclude it too) and its wall
+ * contour is priced per child-outer record the same way
+ * (estfinishisland §4.1, v426childouterprice: circle child
+ * pocket flown 25.884 s vs est 22.041 s).
  *
  * Clipped by an island (estfinishisland §4.2,
  * v426finishclipprice): when the wall-island gap is under
@@ -2207,7 +2213,8 @@ function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings,
  * (island near a notch, bbox gap wide) clips unseen and still
  * over-prices, as do merged multi-loop layers (no
  * island-to-loop attribution in the stored est) and
- * child-outer layers (the child finish flies, unpriced).
+ * child-outer layers (excluded from the zero above; the
+ * child contour prices per record, clip unmodelled).
  * Those price as today; the exact model needs a
  * classifier-emitted true island-wall gap. */
 export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings, siblings?: PlanInputLayer[]): number {
@@ -2359,6 +2366,31 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
       if (!(isl.perim_mm > 0) || !Number.isFinite(isl.perim_mm)) continue;
       const islContour = isl.perim_mm + 2 * Math.PI * toolR;
       total += (islContour + Math.hypot(islContour, depth)) / feed;
+      entered += 1;
+    }
+    // Child-pocket outer contours (pocket only): each child
+    // record's wall contour is its perimeter offset inward by
+    // the tool radius, perimeter - shrink*toolR (exact: the
+    // inward offset trims sharp corners by the record's
+    // shrink — the form estPocketIsland prices its ring sets
+    // with), flown helical + flat and entered from clearance
+    // like a loop. A degenerate shrink (non-finite, or a
+    // hairpin outline whose shrink swallows the contour)
+    // falls back to the Steiner contour, never a negative
+    // price; a child too small to form a contour at all
+    // prices nothing, as the generator's offset vanishes and
+    // no wall contour is flown. Records with no usable
+    // perimeter price nothing (never invented); every usable
+    // record is priced, as the generator flies every child
+    // outer loop.
+    for (const child of e.child_outers ?? []) {
+      if (!(child.perimeter_mm > 0) || !Number.isFinite(child.perimeter_mm)) continue;
+      let childContour = child.perimeter_mm - child.shrink * toolR;
+      if (!(childContour > 0) || !Number.isFinite(childContour)) {
+        childContour = child.perimeter_mm - 2 * Math.PI * toolR;
+      }
+      if (!(childContour > 0)) continue;
+      total += (childContour + Math.hypot(childContour, depth)) / feed;
       entered += 1;
     }
   }
