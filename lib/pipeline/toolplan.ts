@@ -550,8 +550,10 @@ function isThroughCut(layer: PlanInputLayer): boolean {
  * stored bench shrink is 88 over 11 loops and the largest
  * single-loop pin 11.657, so the cap has ~85x headroom and
  * no legit price moves; a plausible-but-large shrink (an
- * acute corner whose ring-0 length is genuinely negative)
- * stays plausible and keeps its no-ring zero. An
+ * acute spike, 100-1000/loop) stays plausible — its
+ * consumers fall back to Steiner only where the linear
+ * ring-0 length is non-positive yet a ring is proven to
+ * form (trimmedShrinkFactor, v426shrinklarge). An
  * implausible shrink prices as the Steiner factor 2*pi per
  * loop — the fallback estFinish already took — never as
  * the exploded value (which zeroed estPocket through its
@@ -633,6 +635,41 @@ function plausibleArc(theta: number, r: number): boolean {
     Number.isFinite(r) &&
     r >= 0
   );
+}
+
+/** Plausible-but-large shrink (shrinkguard §4.2,
+ * v426shrinklarge): the linear offset model perim - shrink*d
+ * is exact only until the first offset trim. An acute spike
+ * on a broad pocket (tip 1.91deg: shrink 124.066, perim
+ * 259.008) makes the linear ring-0 length negative at
+ * toolR 3.175 while the trimmed-spike ring exists (true ring
+ * 174.60 mm, collapse 14.862) — pricing the linear factor
+ * zeroes the pocket (estPocket no-ring guard) or clamps its
+ * rings to 0 (filled/island/tail). Where the linear ring-0
+ * length is non-positive AND the caller proves a ring forms
+ * at d (collapse/inradius/min-width evidence in estPocket,
+ * collapse per ring in the tail, circle radius in the island
+ * branch), price the Steiner factor 2*pi per loop — the
+ * fallback estFinish/estProfile already take at the same
+ * crossing. Without proof the linear factor stands: an
+ * uncuttable thin triangle (shrink 204, collapse 0.99) keeps
+ * its no-ring zero, and a legit large shrink whose ring-0
+ * length is positive (triangle shrink 44.205, linear-exact)
+ * is untouched. The intermediate regime (linear ring-0
+ * positive but already trimmed) still under-prices — the
+ * filed bound, battery_v426shrinklarge §4. */
+function trimmedShrinkFactor(
+  shrink: number | null | undefined,
+  perim: number,
+  d: number,
+  ringProven: boolean,
+  loops = 1,
+): number {
+  const factor = shrinkFactor(shrink, loops);
+  if (ringProven && perim - factor * d <= 1e-9) {
+    return 2 * Math.PI * Math.max(1, loops);
+  }
+  return factor;
 }
 
 /** Hole centres in the generator's order (sorted by x,
@@ -1271,7 +1308,16 @@ function estPocketIsland(
   // deliberate overcut moves the rings into the walls, plus a
   // 0.01 mm centreline nudge when overcut > 0.
   const wallOff = toolR + allowance - overcutMm - (overcutMm > 0 ? 0.01 : 0);
-  const sFactorOuter = shrinkFactor(shrink);
+  // A large-plausible outer shrink whose linear ring-0 length
+  // is non-positive prices Steiner (trimmedShrinkFactor): the
+  // set is a circle of radius bbox-width/2, so radius >
+  // wallOff proves the ring forms.
+  const sFactorOuter = trimmedShrinkFactor(
+    shrink,
+    perim,
+    wallOff,
+    (bbox[2] - bbox[0]) / 2 > wallOff,
+  );
 
   // Ring sets: the outer set plus one per child outer. A set's
   // centre/radius come from its bbox (a circle's bbox is its
@@ -1323,7 +1369,9 @@ function estPocketIsland(
       cy: ccy,
       r: cr,
       perim: c.perimeter_mm,
-      sFactor: shrinkFactor(c.shrink),
+      // Same trimmed-spike fallback as the outer set: the
+      // child circle's radius proves its ring forms.
+      sFactor: trimmedShrinkFactor(c.shrink, c.perimeter_mm, wallOff, cr > wallOff),
       startDir: { x: (c.start_mm[0] - ccx) / dirLen, y: (c.start_mm[1] - ccy) / dirLen },
       islands: [],
       ...(c.collapse_mm !== undefined && Number.isFinite(c.collapse_mm)
@@ -2010,11 +2058,47 @@ export function estPocket(
   // below already used it; the slot branch did not.
   const shrink0 = e.shrink ?? null;
   const contours = loopCount(layer);
+  // The generator's wall offset (buildPocket), needed here
+  // for the trimmed-spike fallback and below for the no-ring
+  // guard: toolR + allowance - overcutMm - 0.01 (the 0.01
+  // centreline nudge, overcutMm pockets only).
+  const genWallOff = toolR + allowance - overcutMm - (overcutMm > 0 ? 0.01 : 0);
+  // Ring proof at genWallOff (v426shrinklarge): a loop_rings
+  // collapse above it (fresh classifier always emits the
+  // records; collapse > d means the offset forms a ring), a
+  // single-loop inradius above it (measured inradius
+  // underestimates by at most 0.071, so above is safe), or a
+  // min_width above the tool diameter 2*(toolR + allowance)
+  // (stored ests without ring records — a passage the tool
+  // fits without overcut credit; min_width > 2*genWallOff
+  // alone is NOT proof: D49.00's 1.5 mm triangle passes it
+  // via its 0.044 overcut yet forms no ring, inradius 0.44).
+  // An island pocket's min_width is its channel width, so
+  // there min_width > 2*genWallOff does prove the channel
+  // ring (annulus 5.03 > 2*2.505 with overcut). The
+  // tight-square / D49 / trap / thin-triangle zero pins all
+  // fail every arm.
+  const ringProven =
+    (e.loop_rings?.some((r) => r.collapse_mm > genWallOff) ?? false) ||
+    (contours === 1 && e.inradius_mm !== undefined && e.inradius_mm > genWallOff) ||
+    minWidth > 2 * (toolR + allowance) ||
+    ((e.island_count ?? 0) >= 1 && minWidth > 2 * genWallOff);
   // A present-but-degenerate shrink (hairpin ~7e15) prices
   // as Steiner per loop (shrinkFactor); an absent shrink
   // keeps the historical 2*pi total (stored ests predating
-  // the field price as before, merged or not).
-  const sFactor = shrink0 === null ? 2 * Math.PI : shrinkFactor(shrink0, contours);
+  // the field price as before, merged or not). A
+  // plausible-but-large shrink whose linear ring-0 length is
+  // non-positive with a proven ring (acute spike trimmed off
+  // a broad pocket) prices Steiner per loop instead of
+  // zeroing/clamping (trimmedShrinkFactor); the absent case
+  // keeps its 2*pi total unless the same crossing is proven,
+  // where per-loop Steiner is the fallback.
+  const sFactor =
+    shrink0 === null
+      ? ringProven && perim - 2 * Math.PI * genWallOff <= 1e-9
+        ? 2 * Math.PI * contours
+        : 2 * Math.PI
+      : trimmedShrinkFactor(shrink0, perim, genWallOff, ringProven, contours);
   const nPasses = passes(depth, stepdown);
   // Filled pocket (V3.14 leftovers, item 1): the outline
   // carries narrow notches that the generator fills as ledges
@@ -2027,10 +2111,10 @@ export function estPocket(
   );
   const bbox = e.bbox_mm ?? null;
   // The filled/else branches read the guarded factor, not
-  // the raw est value: a degenerate shrink reaches
-  // estPocketFilled as Steiner, so its rings price instead
-  // of clamping to 0. Absent stays absent (the branches'
-  // presence guards are unchanged).
+  // the raw est value: a degenerate or trimmed-spike shrink
+  // reaches estPocketFilled as Steiner, so its rings price
+  // instead of clamping to 0. Absent stays absent (the
+  // branches' presence guards are unchanged).
   const shrink = shrink0 === null ? null : sFactor;
   if (ledges.length > 0 && bbox !== null && shrink !== null && shrink !== undefined && contours === 1) {
     return estPocketFilled(layer, tool, st, ledges, bbox, shrink, allowance);
@@ -2042,9 +2126,13 @@ export function estPocket(
   // and a level with no moves prices no cut AND no
   // plunge/rapid. The test is the ring-0 length,
   // perim - shrink * genWallOff <= 0: a surviving offset
-  // has positive true length, and the Steiner length equals
-  // it while the offset is simple, so the test never fires
-  // on a pocket the generator cuts. The overcutMm MUST enter
+  // has positive true length, and the linear length equals
+  // it while the offset is simple — but past the first trim
+  // (acute spike on a broad pocket) the linear length goes
+  // negative while the trimmed ring survives, so the guard
+  // stands down when a ring is proven (ringProven above,
+  // v426shrinklarge; sFactor already prices Steiner there).
+  // The overcutMm MUST enter
   // it: the estimator's wall offset (toolR + allowance) is
   // larger than the generator's, so a guard without the
   // overcutMm would zero pockets that fit only via it.
@@ -2064,8 +2152,7 @@ export function estPocket(
   // (a long narrow slot's Steiner length stays positive
   // while its offset is empty) — the exact test needs the
   // classifier to emit inradius_mm (V3 has it; V4 does not).
-  const genWallOff = toolR + allowance - overcutMm - (overcutMm > 0 ? 0.01 : 0);
-  if (perim - sFactor * genWallOff <= 1e-9) {
+  if (!ringProven && perim - sFactor * genWallOff <= 1e-9) {
     return 0;
   }
   // Inradius guard (V4.24 inradius slice, finding-6 (3)): the
@@ -2360,7 +2447,13 @@ export function estPocket(
       const filled = r.notches.some((n) => n.width_mm < 2 * toolR && n.mouth_mm <= 2 * toolR);
       const skipped = r.collapse_mm <= genWallOff;
       if (filled || skipped) continue;
-      tailLen += Math.max(0, r.perim_mm - shrinkFactor(r.shrink) * genWallOff);
+      // A spiked ring's flat prices Steiner, not the clamped
+      // linear length: collapse > genWallOff (not skipped)
+      // is the per-ring proof (v426shrinklarge).
+      tailLen += Math.max(
+        0,
+        r.perim_mm - trimmedShrinkFactor(r.shrink, r.perim_mm, genWallOff, true) * genWallOff,
+      );
     }
     total += tailLen / feed;
   } else {
