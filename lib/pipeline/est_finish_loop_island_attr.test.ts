@@ -35,9 +35,12 @@
 // loop_rings record (which carries bbox_mm on island loops).
 // An island proves its loop clipped via the bbox side gap
 // against its loop bbox or via wall_gap_mm, each under the
-// finishclipprice step-edge sibling guard. Subtraction only
-// on complete, consistent attribution with known siblings;
-// absent/incomplete attribution prices exactly as today.
+// finishclipprice step-edge sibling guard — except the
+// sub-toolR wall_gap band (0.01 < g < toolR - 0.01,
+// v426wallgapsubr), which no step ring rescues and which
+// subtracts without known siblings. Subtraction only on
+// complete, consistent attribution; absent/incomplete
+// attribution prices exactly as today.
 //
 // Run: bun test lib/pipeline/est_finish_loop_island_attr.test.ts
 import { describe, test, expect, afterAll } from "bun:test";

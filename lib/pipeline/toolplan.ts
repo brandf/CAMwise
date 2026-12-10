@@ -2776,7 +2776,20 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
  * tolerance of that segment can be sharing it and guards
  * the zero; a sibling reaching within a diameter of the
  * island on another wall cannot rescue the channel and no
- * longer prices (wallgapphantom §4.1). A profile strictly
+ * longer prices (wallgapphantom §4.1). Exception (wallgapphantom §4.3, v426wallgapsubr):
+ * 0.01 < wall_gap_mm < toolR - 0.01 needs no guard and no
+ * known siblings — the k=0 ring's wall offset d is in
+ * [0, toolR] on every segment (uniform toolR; F13 step
+ * min(toolR, overcutDepth)), so at the closest wall/island
+ * pair the ring point is |d - g| from the island and
+ * |d - g| < toolR - 0.01 for every d in that band: even a
+ * step ring riding the wall clips (gap 2 + deeper neighbour
+ * flies 0; boundary gap toolR - 0.01 + deeper flies). At
+ * g <= 0.01 the proof breaks — a hairline island (gap +
+ * thickness < 0.01) escapes the uniform ring — so the low
+ * end stays guarded, and the bbox arm stays guarded at
+ * every gap (a bbox gap only bounds the true gap above,
+ * so it cannot prove true > 0.01). A profile strictly
  * containing the MERGED bbox is the part outline, exempt;
  * containing only the clipped loop is not. Subtraction
  * fires only on complete,
@@ -2825,7 +2838,6 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
     layer.operation === "pocket" &&
     tool.dia_mm > 0 &&
     Number.isFinite(tool.dia_mm) &&
-    siblings !== undefined &&
     (e.islands?.length ?? 0) > 0
   ) {
     type Bbox = [number, number, number, number];
@@ -2837,8 +2849,11 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
     // Qualifying step-edge siblings, mirroring the generator's
     // deeperFor: same part, a profile, or a pocket with a
     // strictly lower floor_z (both floors known). Anything
-    // else cannot overcut this ring.
-    const qualifying = siblings.filter((other) =>
+    // else cannot overcut this ring. Unknown siblings
+    // (undefined) qualify nothing here — stepPossible below
+    // blocks every guarded proof for them; only the
+    // sub-toolR wall_gap proof fires without siblings.
+    const qualifying = (siblings ?? []).filter((other) =>
       other.layer !== layer.layer &&
       (other.part ?? null) === (layer.part ?? null) &&
       (other.operation === "profile" ||
@@ -2863,7 +2878,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
       ib: Bbox,
       loopBb: Bbox | null,
       proving: boolean[] | null,
-    ): boolean => qualifying.some((other) => {
+    ): boolean => siblings === undefined || qualifying.some((other) => {
       const sb = other.est.bbox_mm;
       if (!validBox(sb)) return true;
       const overlap = (a0: number, a1: number, b0: number, b1: number) =>
@@ -3021,10 +3036,16 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
         if (proving.some(Boolean) && !stepPossible(ib, loopBb, proving)) return true;
       }
       const wallGap = isl.wall_gap_mm;
-      if (
-        typeof wallGap !== "number" || !Number.isFinite(wallGap) || wallGap < 0 ||
-        wallGap >= tool.dia_mm - 0.01 - 1e-9
-      ) return false;
+      if (typeof wallGap !== "number" || !Number.isFinite(wallGap) || wallGap < 0) {
+        return false;
+      }
+      // Sub-toolR band (wallgapphantom §4.3): no step ring
+      // rescues 0.01 < g < toolR - 0.01 (see doc), so neither
+      // known siblings nor the guard are needed. Recorded
+      // wall_gap_mm is rounded down, so recorded > 0.01
+      // proves true > 0.01.
+      if (wallGap > 0.01 && wallGap < tool.dia_mm / 2 - 0.01 - 1e-9) return true;
+      if (wallGap >= tool.dia_mm - 0.01 - 1e-9) return false;
       const face = isl.wall_gap_face_mm;
       return validFace(face, ib, loopBb, wallGap)
         ? !stepPossibleOnFace(face, loopBb)
