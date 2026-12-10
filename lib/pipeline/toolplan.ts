@@ -3158,6 +3158,31 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
  * contour with entered terms recomputed. Absent or
  * incomplete attribution prices exactly as today.
  *
+ * Hairline islands (wallgapsubr §4.1, v426hairlinisland):
+ * the clip premise is not monotone at the low end. The ring
+ * sits toolR from the wall and clips only within toolR - 0.01
+ * of the island, so an island with gap + thickness < 0.01
+ * lies inside that clearance band and the finish flies
+ * (sliver gap 0.004 / thickness 0.001: 26 moves; notch L
+ * strip wall_gap 0.004 with bbox top gap 5: 36 moves) — the
+ * guarded zero was a false zero there. Island thickness is
+ * not recorded, so the proof carries a measured bound
+ * instead: a recorded wall_gap_mm <= 0.01, or any bbox side
+ * gap <= 0.01, proves nothing and that island prices as
+ * today (per island — a second proving island still zeroes
+ * the loop). A bbox gap in the band alone cannot prove the
+ * true gap > 0.01 (the notch L strip), so the recorded
+ * wall_gap_mm blocks the bbox arm too; absent wall_gap_mm
+ * with a bbox gap in the band still zeroes, as the
+ * classifier always emits the field and that form is
+ * old/hand stored only. The cost is the thick touching
+ * island over-pricing (23.269 vs flown 0) until a thickness
+ * field exists. The planner's finish-selection refusal
+ * (islandFinishClipGapMm) and the min_width fold stand: they
+ * refuse a finish that might clip, the safe direction for
+ * selection, where the estimator must not zero one that
+ * flies.
+ *
  * Child loops (childouterprice §4.1, v426childclipprice):
  * with child_outers present and no complete loop_rings
  * attribution, the clip is per loop, not whole entry — the
@@ -3388,7 +3413,12 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
     // the step-edge guard? Bbox proof against the loop bbox,
     // or the classifier's true wall_gap_mm. An island bbox
     // outside its loop bbox (3 dp rounding slack) is
-    // hand-written nonsense and proves nothing.
+    // hand-written nonsense and proves nothing. Hairline
+    // bound (v426hairlinisland, see doc): a recorded
+    // wall_gap_mm <= 0.01 or any bbox side gap <= 0.01 proves
+    // nothing — gap + thickness < 0.01 escapes the ring and
+    // thickness is not recorded. Invalid wall_gap_mm is no
+    // signal and does not block the bbox proof.
     const islandProvesClip = (
       isl: NonNullable<typeof e.islands>[number],
       loopBb: Bbox | null,
@@ -3398,12 +3428,17 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
       if (loopBb !== null &&
           (ib[0] < loopBb[0] - 0.002 || ib[1] < loopBb[1] - 0.002 ||
            ib[2] > loopBb[2] + 0.002 || ib[3] > loopBb[3] + 0.002)) return false;
+      const wallGap = isl.wall_gap_mm;
+      if (
+        typeof wallGap === "number" && Number.isFinite(wallGap) &&
+        wallGap >= 0 && wallGap <= 0.01
+      ) return false;
       if (loopBb !== null) {
         const gaps = [ib[0] - loopBb[0], loopBb[2] - ib[2], ib[1] - loopBb[1], loopBb[3] - ib[3]];
+        if (gaps.some((g) => g <= 0.01)) return false;
         const proving = gaps.map((g) => g < tool.dia_mm - 0.01 - 1e-9);
         if (proving.some(Boolean) && !stepPossible(ib, loopBb, proving)) return true;
       }
-      const wallGap = isl.wall_gap_mm;
       if (typeof wallGap !== "number" || !Number.isFinite(wallGap) || wallGap < 0) {
         return false;
       }
