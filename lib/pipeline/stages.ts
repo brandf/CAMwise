@@ -1202,6 +1202,22 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
                 pyRound(c.start_mm[0] + dx, 3),
                 pyRound(c.start_mm[1] + dy, 3),
               ] as [number, number],
+              // The child's notch bboxes are absolute XY too
+              // (v426fillednotchchild) — same translation as
+              // the layer notches above.
+              ...(c.notches !== undefined
+                ? {
+                    notches: c.notches.map((n) => ({
+                      ...n,
+                      bbox_mm: [
+                        pyRound(n.bbox_mm[0] + dx, 3),
+                        pyRound(n.bbox_mm[1] + dy, 3),
+                        pyRound(n.bbox_mm[2] + dx, 3),
+                        pyRound(n.bbox_mm[3] + dy, 3),
+                      ] as [number, number, number, number],
+                    })),
+                  }
+                : {}),
             })),
           };
         }

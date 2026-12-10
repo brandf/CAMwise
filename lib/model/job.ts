@@ -238,13 +238,22 @@ export interface IslandRecord {
  * loop_rings collapse convention (bisection, rounded UP to
  * 3 dp, 9999 when it never collapses). Absent means the record
  * predates the field: the estimator prices as before, never
- * invented. */
+ * invented. `notches` (v426fillednotchchild) are the child
+ * outline's own narrow-slot notches (pocketNotches, the
+ * loop_rings record's shape): the generator fills a notch
+ * narrower than the tool before offsetting, so a ring can
+ * form on the filled outline where the raw outline's
+ * collapse_mm <= wall offset — a collapse-based skip without
+ * the notch data under-prices that child to zero. Emitted
+ * only when non-empty; absent means no notches or a record
+ * predating the field, priced as before. */
 export interface ChildOuterRecord {
   bbox_mm: [number, number, number, number];
   perimeter_mm: number;
   shrink: number;
   start_mm: [number, number];
   collapse_mm?: number;
+  notches?: PocketNotch[];
 }
 
 /** One through-cut wire (V4.24 Finding-6 start_mm port): the

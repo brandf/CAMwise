@@ -4059,6 +4059,18 @@ async function classifySolid(
               const c = loopCollapseMm({ layer: "", segs: geom, closed: true }, q.poly);
               return Number.isFinite(c) ? Math.ceil(c * 1000) / 1000 : 9999;
             })(),
+            // v426fillednotchchild: the child's own notches —
+            // the generator fills a slot narrower than the tool
+            // before offsetting, so a ring can form on the
+            // filled outline where the raw collapse above is
+            // at/below the wall offset; without the notch data
+            // the estimator's collapse skip prices that child
+            // at zero. Conditional emission (only when
+            // non-empty) keeps notch-less records byte-identical.
+            ...(() => {
+              const cnotches = pocketNotches(q.segs, q.poly);
+              return cnotches.length > 0 ? { notches: cnotches } : {};
+            })(),
           });
         }
       }

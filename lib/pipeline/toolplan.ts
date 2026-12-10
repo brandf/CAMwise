@@ -48,6 +48,7 @@ import type {
 } from "../geometry/index.ts";
 import {
   planTotalSeconds,
+  type ChildOuterRecord,
   type LayerEstimate,
   type LayerOperation,
   type LoopRingFit,
@@ -1396,6 +1397,48 @@ interface IslandEntry {
   end: { x: number; y: number };
 }
 
+/** A child outline's filled perimeter for this tool
+ * (v426fillednotchchild): the generator fills a notch with
+ * width < 2*toolR and mouth <= 2*toolR before offsetting
+ * (fillNarrowSlots' criterion, the pocketCuttingRings ledge
+ * test), replacing the notch's orig_mm of outline with its
+ * mouth_mm — so the outline actually offset has perimeter
+ * perimeter_mm - sum(orig - mouth) over the ledges, and a
+ * ring can form on it where the raw outline's collapse_mm is
+ * at/below the wall offset (16x20 child, 4-wide slot: raw
+ * collapse 3.026 <= toolR 3.175, filled collapse 8.025,
+ * generator flies rough +2.546 / finish +4.444). `filled`
+ * reports whether any ledge fired — the collapse skip's
+ * exception. Malformed notch data (non-finite, orig < mouth)
+ * is no signal and never fills; absent notches (stored
+ * records) price the raw perimeter as before. The shrink is
+ * unchanged by filling (a notch's corners cancel —
+ * pocketNotches), so ring/contour lengths keep the record's
+ * shrink against this perimeter. */
+function childFilledPerim(
+  child: ChildOuterRecord,
+  toolR: number,
+): { perim: number; filled: boolean } {
+  let perim = child.perimeter_mm;
+  let filled = false;
+  for (const n of child.notches ?? []) {
+    if (
+      !Number.isFinite(n.width_mm) ||
+      !Number.isFinite(n.mouth_mm) ||
+      !Number.isFinite(n.orig_mm) ||
+      n.mouth_mm < 0 ||
+      n.orig_mm < n.mouth_mm
+    ) {
+      continue;
+    }
+    if (n.width_mm < 2 * toolR && n.mouth_mm <= 2 * toolR) {
+      perim -= n.orig_mm - n.mouth_mm;
+      filled = true;
+    }
+  }
+  return { perim, filled };
+}
+
 /** Island branch (V4.24 slice 8, V3 (B) re-derived from V4's
  * actual island layers): price an island pocket the way
  * buildPocket's unfilled branch cuts it — entries (chains of
@@ -1544,10 +1587,13 @@ function estPocketIsland(
       cx: ccx,
       cy: ccy,
       r: cr,
-      perim: c.perimeter_mm,
+      // The filled outline's perimeter when this tool fills a
+      // child notch (v426fillednotchchild) — the outline the
+      // generator offsets; raw perimeter otherwise.
+      perim: childFilledPerim(c, toolR).perim,
       // Same trimmed-spike fallback as the outer set: the
       // child circle's radius proves its ring forms.
-      sFactor: trimmedShrinkFactor(c.shrink, c.perimeter_mm, wallOff, cr > wallOff),
+      sFactor: trimmedShrinkFactor(c.shrink, childFilledPerim(c, toolR).perim, wallOff, cr > wallOff),
       startDir: { x: (c.start_mm[0] - ccx) / dirLen, y: (c.start_mm[1] - ccy) / dirLen },
       islands: [],
       ...(c.collapse_mm !== undefined && Number.isFinite(c.collapse_mm)
@@ -3542,17 +3588,21 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
             // Vanishing child (collapse <= toolR) flies no
             // ring here either (v426steinerchild; sliver band
             // above toolR stays priced, v426steinersliver pin
-            // at the main child term below).
+            // at the main child term below) — unless a notch
+            // fills for this tool, when the filled outline
+            // forms the contour (v426fillednotchchild).
+            const filledChild = childFilledPerim(child, toolR);
             if (
+              !filledChild.filled &&
               child.collapse_mm !== undefined &&
               Number.isFinite(child.collapse_mm) &&
               child.collapse_mm <= toolR
             ) {
               continue;
             }
-            let childContour = child.perimeter_mm - shrinkFactor(child.shrink) * toolR;
+            let childContour = filledChild.perim - shrinkFactor(child.shrink) * toolR;
             if (!(childContour > 0) || !Number.isFinite(childContour)) {
-              childContour = child.perimeter_mm - 2 * Math.PI * toolR;
+              childContour = filledChild.perim - 2 * Math.PI * toolR;
             }
             if (!(childContour > 0)) continue;
             total += (childContour + Math.hypot(childContour, depth)) / feed;
@@ -3731,6 +3781,14 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
     // est_finish_child_outer.test.ts. Absent/non-finite collapse
     // (stored records predating the field) is no signal and
     // prices as before. A degenerate shrink (non-finite, or a
+    // generator never flies). The exception is a filled
+    // notch (v426fillednotchchild): a slot narrower than the
+    // tool is filled before offsetting, so the filled
+    // outline forms a contour where the raw collapse is
+    // at/below toolR — the contour priced is then the filled
+    // outline's (filled perimeter - shrink*toolR; the shrink
+    // is filling-invariant), as it is for a forming filled
+    // child whose raw contour overstates the flown one.
     // hairpin outline whose shrink swallows the contour)
     // falls back to the Steiner contour, never a negative
     // price — for a forming hairpin that under-prices
@@ -3746,16 +3804,18 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
     for (const [ci, child] of (e.child_outers ?? []).entries()) {
       if (clippedLoops.has(ci + 1)) continue;
       if (!(child.perimeter_mm > 0) || !Number.isFinite(child.perimeter_mm)) continue;
+      const filledChild = childFilledPerim(child, toolR);
       if (
+        !filledChild.filled &&
         child.collapse_mm !== undefined &&
         Number.isFinite(child.collapse_mm) &&
         child.collapse_mm <= toolR
       ) {
         continue;
       }
-      let childContour = child.perimeter_mm - shrinkFactor(child.shrink) * toolR;
+      let childContour = filledChild.perim - shrinkFactor(child.shrink) * toolR;
       if (!(childContour > 0) || !Number.isFinite(childContour)) {
-        childContour = child.perimeter_mm - 2 * Math.PI * toolR;
+        childContour = filledChild.perim - 2 * Math.PI * toolR;
       }
       if (!(childContour > 0)) continue;
       total += (childContour + Math.hypot(childContour, depth)) / feed;
