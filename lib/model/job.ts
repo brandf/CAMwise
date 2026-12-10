@@ -230,6 +230,28 @@ export interface IslandRecord {
    * means the layer predates the field: the estimator
    * prices as today, never invented. */
   loop_index?: number;
+  /** Exact outward-offset contour factor (v426islandsteiner-
+   * concave): the generator flies offsetLoop(island, +d), whose
+   * length is perim_mm + F*d — round joins at convex corners,
+   * miter trim at concave, so F = 2*pi for a convex/tangent
+   * island and less at concave corners (U-notch 5.425, plus
+   * 4.566; the outerContourPerim form, capped at 2*pi). The
+   * Steiner form perim + 2*pi*d over-priced every concave
+   * island contour by (2*pi - F)*d per traversal. Absent means
+   * the record predates the field: the estimator prices
+   * Steiner as today, never invented. */
+  contour_factor?: number;
+  /** Smallest proven-null outward offset (mm,
+   * v426islandsteinerconcave): a notch narrower than 2d makes
+   * offsetLoop(island, +d) return null and the generator
+   * skips the island contour whole (island_too_small) — the
+   * estimator priced the full Steiner contour + entry as a
+   * phantom. Bisected on offsetLoop itself (the collapse_mm
+   * convention mirrored outward), rounded UP to 3 dp, 9999
+   * when the offset never vanishes. The estimator prices no
+   * contour/entry at d >= contour_max_mm. Absent means the
+   * record predates the field: price as today. */
+  contour_max_mm?: number;
 }
 
 /** One child pocket outline nested inside an island (V4.24

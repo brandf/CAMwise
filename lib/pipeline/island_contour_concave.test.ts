@@ -36,6 +36,8 @@ import {
   toolplanSettings,
   type PlanInputLayer,
 } from "./toolplan.ts";
+import { islandContourFields } from "./classify.ts";
+import type { ClassSeg, Pt } from "../geometry/index.ts";
 import type { ToolplanConfig } from "../model/index.ts";
 
 const CFG: ToolplanConfig = {
@@ -178,5 +180,42 @@ describe("estPocketIsland contour: same factor form", () => {
     // leaves; the rings/child entries stand.
     expect(v).toBeLessThan(price() - 8);
     expect(v).toBeGreaterThan(15);
+  });
+});
+
+describe("classifier islandContourFields emission", () => {
+  const loop = (pts: [number, number][]): ClassSeg[] =>
+    pts.map((p, i) => ({
+      kind: "line" as const,
+      p1: { x: p[0], y: p[1] },
+      p2: { x: pts[(i + 1) % pts.length]![0], y: pts[(i + 1) % pts.length]![1] },
+    }));
+  const poly = (pts: [number, number][]): Pt[] => pts.map(([x, y]) => ({ x, y }));
+  const fields = (pts: [number, number][]) => islandContourFields(loop(pts), poly(pts));
+
+  test("convex rect / circle: factor 6.283 (Steiner), never vanishes", () => {
+    expect(fields([[0, 0], [20, 0], [20, 20], [0, 20]]))
+      .toEqual({ contour_factor: 6.283, contour_max_mm: 9999 });
+    expect(islandContourFields(
+      [{ kind: "circle", c: { x: 10, y: 10 }, r: 10 }],
+      poly([[20, 10], [10, 20], [0, 10], [10, 0]]),
+    )).toEqual({ contour_factor: 6.283, contour_max_mm: 9999 });
+  });
+
+  test("concave L / plus: factor below 2*pi, no pinch", () => {
+    expect(fields([[0, 0], [40, 0], [40, 40], [20, 40], [20, 20], [0, 20]]))
+      .toEqual({ contour_factor: 5.854, contour_max_mm: 9999 });
+    expect(fields([[20, 0], [40, 0], [40, 20], [60, 20], [60, 40], [40, 40],
+      [40, 60], [20, 60], [20, 40], [0, 40], [0, 20], [20, 20]]))
+      .toEqual({ contour_factor: 4.566, contour_max_mm: 9999 });
+  });
+
+  test("U-notch: vanish offset is half the notch width", () => {
+    // Notch20 forms up to d = 10, notch4 up to d = 2 (probe
+    // sweep); emitted smallest proven-null, ceil 3 dp.
+    expect(fields([[0, 0], [60, 0], [60, 40], [40, 40], [40, 20], [20, 20], [20, 40], [0, 40]]))
+      .toEqual({ contour_factor: 5.425, contour_max_mm: 10.001 });
+    expect(fields([[0, 0], [60, 0], [60, 40], [32, 40], [32, 20], [28, 20], [28, 40], [0, 40]]))
+      .toEqual({ contour_factor: 5.425, contour_max_mm: 2.001 });
   });
 });

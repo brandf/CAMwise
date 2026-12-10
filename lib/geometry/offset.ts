@@ -1474,6 +1474,36 @@ export function loopCollapseMm(loop: Loop, pts: Pt[]): number {
   return hi;
 }
 
+/** The outward vanish distance of a loop
+ * (v426islandsteinerconcave): the smallest outward offset d
+ * proven null — offsetLoop(loop, +d) forms below it and
+ * vanishes at/above it, as an island contour does when a
+ * notch is narrower than 2d (the generator then skips the
+ * contour whole, island_too_small). Bisection on the guarded
+ * offsetLoop itself, loopCollapseMm mirrored outward: the
+ * bracket top starts at max(bw, bh) + 0.1 (a notch threshold
+ * is at most half the bbox diagonal) and doubles while the
+ * offset still forms. Returns the smallest d proven null —
+ * an UPPER bound on the true threshold, so a caller rounding
+ * UP and skipping at d >= the result errs toward charging a
+ * vanished contour in the sub-0.001 window, never toward
+ * skipping a flown one. Infinity when the offset never
+ * vanishes (convex/tangent outlines) — never skip those. */
+export function loopOutwardMaxMm(loop: Loop, pts: Pt[]): number {
+  const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+  let lo = 0;
+  let hi = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) + 0.1;
+  let guard = 0;
+  while (offsetLoop(loop, hi) && guard < 6) { hi = hi * 2 + 0.1; guard++; }
+  if (offsetLoop(loop, hi)) return Infinity;
+  for (let i = 0; i < 16; i++) {
+    const mid = (lo + hi) / 2;
+    if (offsetLoop(loop, mid)) lo = mid; else hi = mid;
+    if (hi - lo < 1e-4) break;
+  }
+  return hi;
+}
+
 // Parameter t in (0,1) when p lies on segment ab (within 1e-7 mm),
 // else null. A point at/near an endpoint is already a vertex of
 // the walk, so it is not an intersection to insert.

@@ -74,6 +74,7 @@ import {
   surfaceTopHeightfieldMinZ,
   offsetLoop,
   loopCollapseMm,
+  loopOutwardMaxMm,
   loopPoints,
   dist,
   areaOf,
@@ -2165,6 +2166,38 @@ export function islandWallGapFaceMm(
   return best !== null && best.d <= gap + 0.001 ? best.face : null;
 }
 
+/** The island contour fields (v426islandsteinerconcave):
+ * contour_factor is the exact outward-offset factor F of
+ * offsetLoop(island, +d) — length perim + F*d, the
+ * outerContourPerim form F = sharp + round - 2B + arcSweep
+ * from contourFactors (B the 2*tan(theta/2) sum over the
+ * convex line-line joins), capped at 2*pi (a convex island
+ * reads 2*pi, the Steiner form; concave corners read less —
+ * U-notch 5.425, plus 4.566). contour_max_mm is the smallest
+ * proven-null outward offset (loopOutwardMaxMm bisection,
+ * ceil 3 dp, 9999 never-vanishes): a notch narrower than 2d
+ * vanishes the contour and the generator skips it whole.
+ * A circle/poly outline the offsetter cannot carry as
+ * segments reads 9999 (a circle never vanishes outward; a
+ * poly prices as today, never invented). A non-finite factor
+ * (hairpin turn arithmetic) reads 2*pi, the Steiner price. */
+export function islandContourFields(
+  segs: ClassSeg[],
+  poly: Pt[],
+): { contour_factor: number; contour_max_mm: number } {
+  const f = contourFactors(segs);
+  const b = f.roundJoins.reduce((a, [t]) => a + 2 * Math.tan(t / 2), 0);
+  const arcSweep = f.arcs.reduce((a, [sweep]) => a + sweep, 0);
+  const raw = f.sharp + f.round - 2 * b + arcSweep;
+  const factor = Number.isFinite(raw) ? Math.min(raw, 2 * Math.PI) : 2 * Math.PI;
+  const geom = classSegsToGeomSegs(segs, poly);
+  const max = geom ? loopOutwardMaxMm({ layer: "", segs: geom, closed: true }, poly) : Infinity;
+  return {
+    contour_factor: pyRound(factor, 3),
+    contour_max_mm: Number.isFinite(max) ? Math.ceil(max * 1000) / 1000 : 9999,
+  };
+}
+
 /** Analytic inradius (mm) of a triangular pocket outline — r = A/s
  * (area over semiperimeter), exact and O(1) (V3's
  * _triangle_inradius, finding-6 (ii)). A triangle's inradius is
@@ -3933,6 +3966,11 @@ async function classifySolid(
                 }
               : {}),
             ...(loopIndex >= 0 ? { loop_index: loopIndex } : {}),
+            // v426islandsteinerconcave: the exact outward
+            // contour factor + vanish offset, so the estimator
+            // prices perim + F*d (not Steiner) and no contour
+            // at all past the notch pinch.
+            ...islandContourFields(innerSegs, innerPoly),
           });
         }
         addLayer(name, "pocket", p.start, p.cut, innerSegs);

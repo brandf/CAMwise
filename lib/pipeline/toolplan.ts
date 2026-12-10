@@ -1520,6 +1520,36 @@ function childFilledPerim(
   return { perim, filled };
 }
 
+/** The island contour length at outward offset d, or null
+ * when the contour vanishes (v426islandsteinerconcave). The
+ * generator flies offsetLoop(island, +d): round joins at
+ * convex corners, miter trim at concave, so the length is
+ * perim + F*d with the classifier's contour_factor F
+ * (2*pi convex — the Steiner form this replaced — less at
+ * concave corners: U-notch 5.425, plus 4.566, measured flown
+ * == factor price to 0.000). A notch narrower than 2d makes
+ * offsetLoop null and the generator skips the contour whole
+ * (island_too_small): at d >= contour_max_mm (the smallest
+ * proven-null offset) this returns null and the caller
+ * prices no contour and no entry. Absent/non-finite fields
+ * (stored records) price Steiner as today; the factor is
+ * capped at 2*pi and a degenerate factor (exact <= 0) falls
+ * back to Steiner, never a negative price. */
+function islandContourLen(
+  isl: { perim_mm: number; contour_factor?: number; contour_max_mm?: number },
+  d: number,
+): number | null {
+  const max = isl.contour_max_mm;
+  if (typeof max === "number" && Number.isFinite(max) && max > 0 && d >= max) {
+    return null;
+  }
+  const steiner = isl.perim_mm + 2 * Math.PI * d;
+  const f = isl.contour_factor;
+  if (typeof f !== "number" || !Number.isFinite(f)) return steiner;
+  const exact = isl.perim_mm + Math.min(f, 2 * Math.PI) * d;
+  return exact > 0 ? exact : steiner;
+}
+
 /** Island branch (V4.24 slice 8, V3 (B) re-derived from V4's
  * actual island layers): price an island pocket the way
  * buildPocket's unfilled branch cuts it — entries (chains of
@@ -1808,11 +1838,14 @@ function estPocketIsland(
     }
     // This set's island contours (outward offset toolR +
     // allowance, CW): always re-entered from clearance, ramp
-    // + flat (2x) at every level. The contour length is the
-    // island perim + 2*pi*(toolR + allowance) (Steiner); its
-    // start is the island start + (toolR + allowance)*outward.
+    // + flat (2x) at every level. The contour length is
+    // islandContourLen (perim + F*(toolR + allowance), null
+    // when the notch pinch vanishes it — the generator skips
+    // it whole, no entry); its start is the island start +
+    // (toolR + allowance)*outward.
     for (const island of set.islands) {
-      const contourLen = island.perim_mm + 2 * Math.PI * (toolR + allowance);
+      const contourLen = islandContourLen(island, toolR + allowance);
+      if (contourLen === null) continue;
       const cStart = {
         x: island.start_mm[0] + (toolR + allowance) * island.outward_mm[0],
         y: island.start_mm[1] + (toolR + allowance) * island.outward_mm[1],
@@ -3758,7 +3791,8 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
           });
           for (const isl of islands) {
             if (clipped.has(isl.loop_index!)) continue;
-            const contour = isl.perim_mm + 2 * Math.PI * toolR;
+            const contour = islandContourLen(isl, toolR);
+            if (contour === null) continue; // vanished: no contour, no entry
             total += (contour + Math.hypot(contour, depth)) / feed;
             entered += 1;
           }
@@ -3918,10 +3952,9 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
   let total = feedLen / feed;
   // Island finish contours (pocket only — a profile finish
   // flies none): each island record's contour is its perimeter
-  // offset outward by the tool radius, perim + 2*pi*toolR
-  // (exact: the outward offset takes round joins at convex
-  // corners — the form estPocketIsland prices and the
-  // classifier's IslandRecord comment documents), flown
+  // offset outward by the tool radius, islandContourLen
+  // (perim + F*toolR, F = 2*pi convex; null past the notch
+  // pinch, where the generator skips it whole), flown
   // helical + flat and entered from clearance like a loop.
   // Records with no usable perimeter price nothing (an
   // island_count without records cannot be priced, never
@@ -3933,7 +3966,8 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
     for (const [ii, isl] of (e.islands ?? []).entries()) {
       if (clippedIslands.has(ii)) continue;
       if (!(isl.perim_mm > 0) || !Number.isFinite(isl.perim_mm)) continue;
-      const islContour = isl.perim_mm + 2 * Math.PI * toolR;
+      const islContour = islandContourLen(isl, toolR);
+      if (islContour === null) continue; // vanished: no contour, no entry
       total += (islContour + Math.hypot(islContour, depth)) / feed;
       entered += 1;
     }
