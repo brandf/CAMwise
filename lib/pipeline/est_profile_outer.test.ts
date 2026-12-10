@@ -242,6 +242,80 @@ describe("estProfile outer contour: exact outward factor", () => {
   });
 });
 
+// Convex kink + concave corner mix (v426kinkmixcap,
+// outersteiner §4.2): the 2*pi cap only BOUNDS the kink
+// excess. With reflex corners pulling the true factor
+// below the cap, the priced factor over-prices by
+//   d * min(sum_kinks (2*tan(delta/2) - delta),
+//           2*pi*loops - F_true)
+// in the emitting regime (headroom 2*pi - F_true is
+// 0.429 per -90deg reflex: -(theta - 2*tan(theta/2))).
+// Measured first-hand on base a0f3ee6 (probe
+// ~/workspace/tmp-scratch/v426kinkmixcap/probe.ts,
+// offsetLoopAll(+d) flown vs perim + F*d, d = 3.175):
+// bite r5 alone (two delta=90 kinks, no reflex) cap
+// exact, over 0 (uncapped excess 0.858*d = 2.725);
+// biteL (one reflex) flown 224.294 vs capped factor
+// 225.657, over 0.429*d = 1.363 — the headroom bound,
+// cap absorbs half the excess; biteU (two reflex)
+// flown 282.932 vs factor 285.657, over the full
+// 0.858*d = 2.725. kinkL45 (delta=45, one reflex)
+// flown 146.409 vs factor 146.682, over 0.273 =
+// 2*(2*tan(22.5deg) - 0.785)*3.175. Below a kink's
+// outward emission window the miter stands and the
+// factor is near-exact (kinkL8 over 0.001 at d3.175).
+// The exact form — subtract the excess per emitting
+// junction before the cap, via a per-junction outward
+// window descriptor — is owned by the open
+// v426kinkfinish line (DONE, verifier READY, unmerged
+// at this base; contour_kink_joins_out), so this slice
+// pins the bound instead of duplicating it. Fixtures
+// carry no outward-kink descriptor: the absent-field
+// price below is the bound, and it stands unchanged
+// when kinkfinish lands (its absent-field control
+// prices the same miter baseline).
+describe("kink + reflex mix: cap bounds, does not price (v426kinkmixcap)", () => {
+  test("biteL (one reflex): estProfile 24.999, headroom-bound over-price", () => {
+    // Uncapped F = 12 + 17.854 - 2*10.010 - 3.142 = 6.692,
+    // capped 2*pi: contour 225.657 vs flown 224.294.
+    const L = layer({
+      perimeter_mm: 205.708, depth_mm: 8, loop_count: 1,
+      contour_sharp: 12, contour_round: 17.854,
+      contour_round_joins: joins(5),
+      contour_arcs: [[-3.142, 5]],
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(24.999, 3);
+    expect(estFinish(L, tool, st)).toBeCloseTo(16.009, 3);
+  });
+
+  test("biteU (two reflex): estProfile 30.998, full excess over-price", () => {
+    // F = 12 + 21.425 - 2*12.012 - 3.142 = 6.259, under
+    // the cap on rounded fields (exact fields land on
+    // it): contour 285.578 vs flown 282.932.
+    const L = layer({
+      perimeter_mm: 265.708, depth_mm: 8, loop_count: 1,
+      contour_sharp: 12, contour_round: 21.425,
+      contour_round_joins: joins(6),
+      contour_arcs: [[-3.142, 5]],
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(30.998, 3);
+  });
+
+  test("kinkL45 (delta=45, one reflex): estProfile 17.102", () => {
+    // F = 5.314 + 10.369 - 2*4.829 + 1.571 = 5.938;
+    // contour 146.675 vs flown 146.409 (excess 0.273
+    // at R3.175, exact fields).
+    const L = layer({
+      perimeter_mm: 127.822, depth_mm: 8, loop_count: 1,
+      contour_sharp: 5.314, contour_round: 10.369,
+      contour_round_joins: [[0.785, 2.854], [1.571, 8.51], [1.571, 2.025], [0.785, 2.373]],
+      contour_arcs: [[1.571, 4]],
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(17.102, 3);
+    expect(estFinish(L, tool, st)).toBeCloseTo(10.746, 3);
+  });
+});
+
 describe("estFinish outer contour: same exact factor, not miter", () => {
   test("L40 full fields: est 12.871 s, not miter 13.326", () => {
     // Contour 178.574; feed (178.574 + hypot(178.574, 8))/30
