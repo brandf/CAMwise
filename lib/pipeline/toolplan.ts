@@ -4493,13 +4493,72 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
   // loops below still price theirs).
   if (clippedLoops.has(0)) contourPerim = 0;
   // Feed length: the flat revolution plus the helical descent's
-  // true 3D length — per loop hypot(contour, depth), the merged
-  // contour split evenly across loops (exact for one loop, the
-  // minimal case: hypot(70.6, 8) + 70.6 = 141.652 mm flown).
-  const feedLen =
-    contourPerim > 0
-      ? contourPerim + contours * Math.hypot(contourPerim / contours, depth)
-      : 0;
+  // true 3D length — per loop hypot(contour, depth) (exact for
+  // one loop, the minimal case: hypot(70.6, 8) + 70.6 =
+  // 141.652 mm flown). Per-loop contours when the est carries
+  // them (v426helicalunequalfinish, helicalunequal §4.2):
+  // hypot is convex in contour, so even-splitting the merged
+  // contour under-prices unequal loops (10+190 at depth 8 fly
+  // 202.975 mm helical, even split 200.639). loop_rings
+  // (classifier-emitted per pocket outline / through-cut wire,
+  // merge-concatenated) prices contour_i exactly —
+  // pocket/through-cut perim_i - shrinkFactor(shrink_i)*toolR
+  // (a hairpin shrink_i prices Steiner for that loop only, the
+  // merged contourPerim flat term keeps its all-Steiner
+  // fallback), outer perim_i + (contourPerim - perim)/contours
+  // (equal outward-factor share; the per-loop factor is not
+  // carried). Records price only when complete and consistent
+  // (length == contours > 1, perim/shrink sums match the merged
+  // est within 3 dp rounding — the estProfile guard); without
+  // them, loops[].perimeter_mm prices the same sum with the
+  // equal offset share, and with neither the even split stands.
+  // A contour_i <= 0 loop is one the generator skips: it
+  // contributes no helical length (the flat/entry bundle is
+  // unchanged, the estProfile precedent). contourPerim > 0
+  // guards the whole term, so a degenerate layer and a clipped
+  // parent (contourPerim zeroed above) price no helical length.
+  let helicalLen = 0;
+  if (contourPerim > 0) {
+    const tol = 0.0015 * contours + 0.001; // 3 dp rounding per record + merged
+    let loopContours: number[] | null = null;
+    const rings = e.loop_rings;
+    if (contours > 1 && rings !== undefined && rings.length === contours) {
+      const perimSum = rings.reduce((s, r) => s + r.perim_mm, 0);
+      const shrinkSum = rings.reduce((s, r) => s + r.shrink, 0);
+      const consistent =
+        rings.every(
+          (r) =>
+            r.perim_mm > 0 && Number.isFinite(r.perim_mm) && Number.isFinite(r.shrink),
+        ) &&
+        Math.abs(perimSum - perim) <= tol &&
+        (e.shrink === undefined ||
+          (Number.isFinite(e.shrink) && Math.abs(shrinkSum - e.shrink) <= tol));
+      if (consistent) {
+        loopContours = rings.map((r) =>
+          layer.operation === "pocket" || isThroughCut(layer)
+            ? r.perim_mm - shrinkFactor(r.shrink) * toolR
+            : r.perim_mm + (contourPerim - perim) / contours,
+        );
+      }
+    }
+    if (loopContours === null && contours > 1 && e.loops !== undefined && e.loops.length === contours) {
+      const perimSum = e.loops.reduce((s, l) => s + l.perimeter_mm, 0);
+      if (
+        e.loops.every((l) => l.perimeter_mm > 0 && Number.isFinite(l.perimeter_mm)) &&
+        Math.abs(perimSum - perim) <= tol
+      ) {
+        loopContours = e.loops.map((l) => l.perimeter_mm + (contourPerim - perim) / contours);
+      }
+    }
+    if (loopContours !== null) {
+      for (const c of loopContours) {
+        if (c > 0) helicalLen += Math.hypot(c, depth);
+      }
+    } else {
+      helicalLen = contours * Math.hypot(contourPerim / contours, depth);
+    }
+  }
+  const feedLen = contourPerim > 0 ? contourPerim + helicalLen : 0;
   let total = feedLen / feed;
   // Island finish contours (pocket only — a profile finish
   // flies none): each island record's contour is its perimeter

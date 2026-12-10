@@ -125,9 +125,11 @@ describe("estFinish: unequal loops price the per-loop hypot sum", () => {
       tool, st, [],
     );
     const per = (245.349 - 14.283 * 3.175) / 2;
+    const c1 = 35.4 - 8 * 3.175;
+    const c2 = 209.949 - 2 * Math.PI * 3.175;
     expect(perLoop - even).toBeCloseTo(
-      (Math.hypot(10, 8) + Math.hypot(190, 8) - 2 * Math.hypot(per, 8)) / 30, 9);
-    expect(perLoop - even).toBeCloseTo(0.077854, 6);
+      (Math.hypot(c1, 8) + Math.hypot(c2, 8) - 2 * Math.hypot(per, 8)) / 30, 9);
+    expect(perLoop - even).toBeCloseTo(0.077834, 6);
   });
 
   test("kookabus P03 pocket fresh rings at EM1.59: +0.015401 s", () => {
@@ -214,7 +216,12 @@ describe("estFinish: unequal loops price the per-loop hypot sum", () => {
   test("island term unchanged beside per-loop wall contours", () => {
     const est = {
       perimeter_mm: 250.8, loop_count: 2, shrink: 16,
-      islands: [{ perim_mm: 20 }],
+      islands: [{
+        perim_mm: 20,
+        bbox_mm: [0, 0, 5, 5] as [number, number, number, number],
+        start_mm: [0, 0] as [number, number],
+        outward_mm: [1, 0] as [number, number],
+      }],
     };
     const even = estFinish(pocket(est), tool, st, []);
     const perLoop = estFinish(

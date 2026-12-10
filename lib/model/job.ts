@@ -592,8 +592,9 @@ export interface LayerEstimate {
    * on pocket layers and, since v426helicalunequal, on
    * THROUGH_CUT layers (one record per wire: perim + shrink,
    * no start — estProfile prices the later-level helical
-   * delta as the per-loop hypot sum instead of even-splitting
-   * the merged contour); an absent field means the layer
+   * delta and estFinish (v426helicalunequalfinish) the finish
+   * helical term as per-loop hypot sums instead of
+   * even-splitting the merged contour); an absent field means the layer
    * predates the records, and the estimator falls back to the
    * merged tail / even split. `collapse_mm` is the largest wall offset at
    * which this loop still forms a ring (bisection on the

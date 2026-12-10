@@ -340,14 +340,23 @@ describe("estFinish: absent/incomplete attribution prices as today", () => {
     expect(estFinish(L, tool, st, [])).toBeCloseTo(today, 3);
   });
 
-  test("degenerate loop contour: today", () => {
+  test("degenerate loop contour: attribution today, helical per-loop", () => {
+    // Clip attribution stays inconsistent (contour_i <= 0), so
+    // no subtraction; the helical term prices per-loop since
+    // v426helicalunequalfinish: contour_i -129.004 (skipped,
+    // no helical length) + 168.547 vs the merged even split
+    // of contourPerim 39.543 — the only delta vs merged.
     const L = pocket({
       ...TWO_LOOPS, shrink: 106.283,
       loop_rings: [ring(188.496, 100, [20, 20, 80, 80]), ring(188.496, 6.283, [140, 20, 200, 80])],
     });
     const { loop_rings: _r, islands: _i, ...merged } = L.est;
-    expect(estFinish(L, tool, st, []))
-      .toBeCloseTo(estFinish(pocket({ ...merged, island_count: 1, islands: L.est.islands }), tool, st), 9);
+    const c2 = 188.496 - 6.283 * 3.175;
+    const per = (376.992 - 106.283 * 3.175) / 2;
+    expect(
+      estFinish(L, tool, st, []) -
+        estFinish(pocket({ ...merged, island_count: 1, islands: L.est.islands }), tool, st),
+    ).toBeCloseTo((Math.hypot(c2, 8) - 2 * Math.hypot(per, 8)) / 30, 9);
   });
 
   test("siblings absent: today, never assumed none", () => {
