@@ -230,10 +230,21 @@ describe("empty ops carry their skip record (V4.24 slice 2)", () => {
   // generator (toolpaths.ts adds the closing segment for a closed
   // LWPOLYLINE) — the fixture carries no repeated first point.
   // Exact moves, identical to the old repeated-point fixture.
+  // Decision pin (v426exactmovesaudit, grainmoves §4.2): this pin
+  // is pocket-only — the fixture has no profile layer, so the
+  // tab-less profile bottom traversal (buildProfile isBottom &&
+  // !useTabs, v426tablesszbot) that staled the grain exact-moves
+  // pins cannot move it. Measured [7x9, 11] unchanged at
+  // tablesszbot M1 parent, M2, and base 113410b; no re-pin owed.
+  // The pocket-only assert below fails if a profile op ever
+  // enters this fixture, forcing a re-audit of that conclusion.
   test("closed-flag-only pocket fixture cuts every level (exact moves)", () => {
     const dir = makePocketJob(tool({ id: "EM0.50", dia_mm: 0.5 }));
     const out = toolpathsEnvelope(dir) as unknown as EnvelopeOut;
     expect(out.ok).toBe(true);
+    expect(
+      out.toolpaths!.operations.every((o) => o.operation === "pocket"),
+    ).toBe(true);
     const rough = out.toolpaths!.operations.filter(
       (o) => o.operation === "pocket" && o.pass.kind === "rough",
     );
