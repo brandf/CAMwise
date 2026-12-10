@@ -230,7 +230,7 @@ describe("stages: container (auto)", () => {
     // flown last run end); v426outlinethread: -0.1 (P01
     // lead-in cap priced placed); v426tabbedbottom: +5.4
     // (2 profile layers x 9 verticals x 3 mm / plunge 10).
-    // Stacked combined 310.8 (fresh re-measure at stack tip).
+    // Stacked combined 310.8 (measured fresh CLI plan).
     expectClose(a.cutting_seconds, 310.8, 1e-6);
     expectClose(a.change_seconds, 300, 1e-9);
     expectClose(a.cutting_seconds + a.change_seconds, 610.8, 1e-6);
@@ -324,11 +324,12 @@ describe("stages: eight_parts (no auto)", () => {
     // pricing on fresh-plan layers).
     // v426outlinethread re-pin: 3962.3 -> 3962.2 (lead-in
     // caps priced placed). v426tabbedbottom re-pin: +24.0
-    // (80 verticals x 3 mm / plunge 10). Stacked combined:
-    // 3986.2 (fresh re-measure at stack tip).
-    expectClose(a.cutting_seconds, 3986.2, 1e-6);
+    // (80 verticals x 3 mm / plunge 10). v426facingexitchord
+    // +0.9 (facing exit = flown last run end, travel).
+    // Stacked combined: 3987.1 (measured fresh, own test).
+    expectClose(a.cutting_seconds, 3987.1, 1e-6);
     expectClose(a.change_seconds, 600, 1e-9);
-    expectClose(a.cutting_seconds + a.change_seconds, 4586.2, 1e-6);
+    expectClose(a.cutting_seconds + a.change_seconds, 4587.1, 1e-6);
     // The cause of the V4.6 depends_on fix, named: the P08
     // drill's depends_on carries the part prefix, so the
     // planner sees its pocket in the plan's layer set.
@@ -414,8 +415,10 @@ describe("stages: machined (raw height → suggested thickness)", () => {
     // 3D pricing over the estprofileshrink figure).
     // v426tabbedbottom re-pin: cutting 435.4 -> 443.4
     // (tabbed-bottom verticals; measured fresh).
-    expectClose(a.cutting_seconds, 443.4, 1e-6);
-    expectClose(a.cutting_seconds + a.change_seconds, 743.4, 1e-6);
+    // v426facingexitchord: -0.1 (facing exit travel).
+    // Stacked combined 443.3 (measured fresh, own test).
+    expectClose(a.cutting_seconds, 443.3, 1e-6);
+    expectClose(a.cutting_seconds + a.change_seconds, 743.3, 1e-6);
   }, 120_000);
 });
 
