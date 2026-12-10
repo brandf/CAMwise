@@ -963,10 +963,11 @@ describe("approach span (V4.23, finding-6 (n) port)", () => {
 
   test("D21.20 absolute pin (span + shrink + feed, factor sqrt(2))", () => {
     const got = estPocket(d2120Layer(), makeEndmill(0.5, d2120Settings()), d2120Settings());
-    expect(got).toBeCloseTo(4892.7139, 2);
+    // v426ramphoriz: slot ring-0 ramp at 3D length (+0.0077).
+    expect(got).toBeCloseTo(4892.7216, 2);
     // Gap against V4 motion, with the known residual named in
     // the comment above: -5.8 s level-0 inter-op entry (E3).
-    expect(got - D2120_MOTION).toBeCloseTo(-5.8131, 2);
+    expect(got - D2120_MOTION).toBeCloseTo(-5.8054, 2);
     expect(Math.abs(got - 4939.20)).toBeGreaterThan(2.0);
     expect(Math.abs(got - 4891.2884)).toBeGreaterThan(0.05);
     expect(Math.abs(got - 4892.5309)).toBeGreaterThan(0.05);
@@ -981,14 +982,15 @@ describe("approach span (V4.23, finding-6 (n) port)", () => {
   // charges the degenerate ring's Steiner length (38.0 mm x 43 levels
   // / 8 = 204.25 s) plus its feed term (3.04 s) and span (0.48 s),
   // over-pricing the cut by 207.29 s. Post-fix the ring count is
-  // ceil((minWidth/2 - toolR)/stepover) = 1 and the total is 1816.83.
-  // Motion total 1819.39 s; the remaining -2.56 s is the level-0
+  // ceil((minWidth/2 - toolR)/stepover) = 1 and the total is 1816.85
+  // (1816.83 + slot ring-0 3D ramp 0.016, v426ramphoriz).
+  // Motion total 1819.39 s; the remaining -2.54 s is the level-0
   // inter-op entry rapid (E3's domain — same story as the -5.8 s
   // residual in the EM0.50 pin above).
   test("D21.20 on EM1.00: no degenerate ring at the collapse point", () => {
     const got = estPocket(d2120Layer(), makeEndmill(1.0, d2120Settings()), d2120Settings());
-    expect(got).toBeCloseTo(1816.83, 2);
-    expect(got - 1819.39).toBeCloseTo(-2.56, 1);
+    expect(got).toBeCloseTo(1816.85, 2);
+    expect(got - 1819.39).toBeCloseTo(-2.54, 1);
     // Discrimination: the pre-fix value counts the degenerate ring.
     expect(Math.abs(got - 2024.6)).toBeGreaterThan(2.0);
   });

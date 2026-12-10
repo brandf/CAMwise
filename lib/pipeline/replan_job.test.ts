@@ -36,15 +36,20 @@ function prefsCfg(job: any): any {
 // chord from generator + estimator (D18.80 est -219.8, motion
 // -207.7); that slice re-pinned T24 but missed this pin. Battery
 // log §0 has the bisect + adjudication (legitimate, not regression).
-// 5133.9 -> 5134 (v426helical3d, measured fresh): estProfile
-// later-level helical contour at true 3D length (+0.127 s/job
-// analytic). Naive container 223 -> 223.1 same slice.
+// v426ramphoriz + v426helical3d stacked re-pins (combined
+// measured on the stacked tree, Dec 10 2026): pocket/bore ramp
+// terms + later-level profile contours at true 3D length —
+// container 238.0 -> 238.8, machined 208.3 -> 208.9, eight
+// 671.8 -> 672.7, kookabus 5133.9 -> 5135.6 (ramphoriz alone
+// 5135.5, helical alone 5134), naive container 223 -> 223.8;
+// real 165.8 unchanged inside rounding. Bore helix is the main
+// mover (kookabus also +0.9 filled-run ramps); no ranking flip.
 const PINS: Record<string, { stored: [number, number]; replan: [number, number] }> = {
-  container: { stored: [243.5, 120], replan: [238.0, 120] },
+  container: { stored: [243.5, 120], replan: [238.8, 120] },
   real_container_auto: { stored: [215.6, 240], replan: [165.8, 240] },
-  machined: { stored: [228.7, 120], replan: [208.3, 120] },
-  eight_parts: { stored: [674.0, 120], replan: [671.8, 120] },
-  kookabus: { stored: [15296.3, 480], replan: [5134, 360] },
+  machined: { stored: [228.7, 120], replan: [208.9, 120] },
+  eight_parts: { stored: [674.0, 120], replan: [672.7, 120] },
+  kookabus: { stored: [15296.3, 480], replan: [5135.6, 360] },
 };
 
 describe("replanJob — canonical stored-job re-plan (v424storedplan)", () => {
@@ -81,7 +86,7 @@ describe("replanJob — canonical stored-job re-plan (v424storedplan)", () => {
     );
     // Defaults: tool_change 300 (not prefs 120), tabs 3.0 (not 1.0),
     // no min-dims/z-tops/caps.
-    expect([naive.plans[0]!.cutting_seconds, naive.plans[0]!.change_seconds]).toEqual([223.1, 300]);
+    expect([naive.plans[0]!.cutting_seconds, naive.plans[0]!.change_seconds]).toEqual([223.8, 300]);
     const full = replanJob!(job, prefsCfg(job));
     expect(full.plans[0].cutting_seconds).not.toBe(naive.plans[0]!.cutting_seconds);
   });

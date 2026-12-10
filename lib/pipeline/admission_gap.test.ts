@@ -123,14 +123,15 @@ describe("admission gap (V4.24 slice 9)", () => {
     // Decomposition (EM1.59: feed 8, plunge 2.67, stepdown
     // 0.794, stepover 0.635, gap 5, 42 passes, 4 rings of XY
     // length 16.85/11.77/6.69/1.61, span 2.694077):
-    //   cut     = (hypot(16.85,0.794)+11.77
-    //              +6.69+1.61)*42/8          = 193.928158864
+    //   cut     = (41*hypot(16.85,0.794)
+    //              + hypot(16.85,0.446)   (partial last level)
+    //              + (11.77+6.69+1.61)*42)/8 = 193.926559438
     //   feed    = 2.694077*42/8              =  14.143903391
     //   plunges = sum_li (5+li*0.794)/2.67   = 334.694382022
     //   rapids  = sum_li (5+levelDepth)/50
     //             + 10/50 + 41*2.694077/50   =  20.941823006
     //   tail    = 16.85/8                    =   2.10625
-    //   total                                = 565.814517283
+    //   total                                = 565.812917857
     // V4.24 D33.00 (d9bf518) moved this pin from 565.72:
     // ring 0 is traversed once per level as a 3D ramp, so
     // the cut prices hypot(16.85, 0.794) for ring 0, not
@@ -145,7 +146,7 @@ describe("admission gap (V4.24 slice 9)", () => {
     // buildPocket), pin stale.
     const st = settingsWithTops({ P01_P01: 21.8, P02_P02: 11.9, P03_P03: 100 });
     const got = estPocket(d33Layer(), makeEndmill(1.5875, st), st);
-    const cut = 193.928158864;
+    const cut = 193.926559438; // v426ramphoriz: last-level drop 0.446, not 0.794
     const feed = 14.143903391;
     const plunges = 334.694382022;
     const rapids = 20.941823006;

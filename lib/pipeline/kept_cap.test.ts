@@ -128,7 +128,9 @@ describe("ring-cap (V4.24 slice 5)", () => {
     const got = estPocket(d6140Layer(), makeEndmill(1.5875, st), st);
     // V4.24 D33.00: the ring-0 ramp term (+0.347) moved this pin
     // from 1230.30 (same mechanism as D33.00 above).
-    expect(got).toBeCloseTo(1230.65, 2);
+    // v426ramphoriz: partial last level drop 0.262, not 0.794
+    // (-0.004) — 1230.65 -> 1230.64, measured.
+    expect(got).toBeCloseTo(1230.64, 2);
   });
 
   // Real-container P02_P02__POCKET_D1.50 as classified — a

@@ -687,8 +687,16 @@ export function estBore(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSetti
   const feed = Math.max(tool.feed_mm_s, 0.1);
   const plunge = Math.max(tool.plunge_mm_s, 0.1);
   const gap = clearanceGapMm(layer, st);
-  // one full circle per revolution plus the bottom circle, per helix
-  const arcS = radii.reduce((s, r) => s + ((revs + 1) * 2 * Math.PI * r) / feed, 0);
+  // Helix arcs at true 3D length (v426ramphoriz): the generator
+  // drops dzPerArc = helixDepth/(revs*2) per semicircle, so each
+  // semicircle flies hypot(pi*r, dzPerArc); the bottom circle is
+  // flat. The old (revs+1) horizontal circles under-priced every
+  // revolution by the hypot delta.
+  const dzPerArc = helixDepth / (revs * 2);
+  const arcS = radii.reduce(
+    (s, r) => s + (2 * revs * Math.hypot(Math.PI * r, dzPerArc) + 2 * Math.PI * r) / feed,
+    0,
+  );
   // one entry per helix: rapid down the cleared column to one
   // approach above the floor + a 1 mm plunge feed (rapid-down),
   // or an air feed-down at plunge from clearance (full-depth)
@@ -914,13 +922,44 @@ function estPocketFilled(
       ringData.push(rec);
     }
   }
-  let totalCut = 0.0;
+  // Cutting length per level at true 3D ramp length
+  // (v426ramphoriz): every run ramps in from entryZ (drop
+  // min(stepdown, depth) — the generator's entryZ is one
+  // stepdown above the level, capped at the stock top) then
+  // traverses flat, so a run of length L flies hypot(L, drop)
+  // + L, not 2*L. Run lengths per ring: a closed ring is one
+  // run; a straddle ring's two arcs split in the rect model's
+  // proportion (along + 2x the cross span outside the clip on
+  // each side), scaled to the ring's surviving length; a near
+  // ring's fragment is known (rec.frag) and the remainder
+  // splits evenly over the other runs (exact for the usual
+  // one-fragment case, a lower bound when two fragments share
+  // the stored last frag).
+  const rampDrop = Math.max(0.0, Math.min(stepdown, depth));
+  let cutLenPerLevel = 0.0;
   let totalRuns = 0;
   for (let k = 0; k < ringData.length; k++) {
     const rec = ringData[k]!;
     const d = wallOff + k * stepover;
     const ringLen = Math.max(0.0, pFilled - shrink * d);
-    totalCut += 2 * Math.max(0.0, ringLen - rec.clipped);
+    const surviving = Math.max(0.0, ringLen - rec.clipped);
+    let runLens: number[];
+    if (rec.runs <= 1) {
+      runLens = [surviving];
+    } else if (rec.type === "straddle" && rec.clip_bot !== undefined && rec.clip_top !== undefined) {
+      const bot = rec.along_len + 2 * (rec.clip_bot - rec.cross_lo);
+      const top = rec.along_len + 2 * (rec.cross_hi - rec.clip_top);
+      runLens =
+        bot > 0 && top > 0
+          ? [(surviving * bot) / (bot + top), (surviving * top) / (bot + top)]
+          : Array.from({ length: rec.runs }, () => surviving / rec.runs);
+    } else if (rec.type === "near" && rec.frag !== undefined) {
+      const frag = Math.min(rec.frag, surviving);
+      runLens = [frag, ...Array.from({ length: rec.runs - 1 }, () => (surviving - frag) / (rec.runs - 1))];
+    } else {
+      runLens = Array.from({ length: rec.runs }, () => surviving / rec.runs);
+    }
+    for (const len of runLens) cutLenPerLevel += Math.hypot(len, rampDrop) + len;
     totalRuns += rec.runs;
   }
   // Horizontal rapids between consecutive runs, in traversal
@@ -945,8 +984,8 @@ function estPocketFilled(
       totalHoriz += Math.hypot(start[0] - end[0], start[1] - end[1]);
     }
   }
-  // cutting: the runs are traversed twice per level (ramp + flat)
-  const cutT = nPasses * totalCut / feed;
+  // cutting: ramp (3D) + flat per run per level (above)
+  const cutT = (nPasses * cutLenPerLevel) / feed;
   // entry plunges: one feed-down per run per level, exact per
   // level (the partial last step feeds less than a full stepdown)
   let plungeS = 0.0;
@@ -1351,7 +1390,18 @@ function estPocketIsland(
     const levelDepth = Math.min((li + 1) * stepdown, depth);
     for (let ei = 0; ei < entries.length; ei++) {
       const en = entries[ei]!;
-      let feedLen = en.firstKind === "first-ring" ? en.firstLen * (isBottom ? 2 : 1) : en.firstLen * 2;
+      // Ramp traversals at true 3D length (v426ramphoriz): the
+      // first ring ramps prevZ -> levelZ (drop = the level step,
+      // partial last level less) and flats only on the bottom
+      // level; a re-entered item ramps from entryZ (drop
+      // min(stepdown, depth) every level) then flats. Chain
+      // rings are flat at levelZ.
+      const firstDrop = levelDepth - Math.min(li * stepdown, depth);
+      const reDrop = Math.max(0.0, Math.min(stepdown, depth));
+      let feedLen =
+        en.firstKind === "first-ring"
+          ? Math.hypot(en.firstLen, firstDrop) + (isBottom ? en.firstLen : 0)
+          : Math.hypot(en.firstLen, reDrop) + en.firstLen;
       for (const c of en.chain) feedLen += c;
       total += feedLen / feed;
       total += (gap + li * stepdown) / plunge;
@@ -1666,7 +1716,11 @@ export function estFacing(
   // A facing with no raster lines and no surviving contour
   // emits no moves (tool too large for the outline).
   if (entries === 0) return 0;
-  // Cutting feed: raster runs + contour, every level.
+  // Cutting feed: raster runs + contour, every level. Both are
+  // FLAT at levelZ (the entry plunge to levelZ is priced below),
+  // so the horizontal length is exact — no ramp hypot here
+  // (v426ramphoriz decision: the capramp3d census listed the
+  // facing contour as a horizontal ramp term; it is not one).
   const cutT = (n * (rasterLen + contourLen)) / feed;
   // Plunge feeds: one entry per line + contour per level, each
   // a feed of (facing clearance + cumDrop) at plunge rate.
@@ -1880,6 +1934,11 @@ export function estPocket(
   // a pocket 1.5 mm deep with a 3.0 mm stepdown was charged
   // 0.5 levels while the generator still runs one full level
   // (real-container P02 D1.50: 6.38 s vs the true 12.76 s).
+  // No ring-0 ramp delta on top of the MRR (v426ramphoriz
+  // decision): the MRR is an area sweep, not a traversal sum,
+  // and the slot/else branches likewise add no delta when the
+  // MRR wins their min — the ramp's 3D excess is priced only
+  // where the cut term is the ring traversal itself.
   const mrrT = (nPasses * area) / Math.max(feed * stepover, 0.01);
   const slotR = perim > 0 && minWidth > 0 ? fullArea / ((perim * minWidth) / 2.0) : 0.0;
 
@@ -1929,10 +1988,24 @@ export function estPocket(
     // 1e-9 absorbs float noise at the exact-collapse boundary.
     const rings = Math.max(1, Math.ceil((minWidth / 2.0 - toolR) / stepover - 1e-9));
     let ringLen = 0.0;
+    let ring0Len = 0.0;
     for (let k = 0; k < rings; k++) {
-      ringLen += Math.max(0.0, perim - sFactor * (toolR + k * stepover));
+      const lenK = Math.max(0.0, perim - sFactor * (toolR + k * stepover));
+      if (k === 0) ring0Len = lenK;
+      else ringLen += lenK;
     }
-    const ringT = (ringLen * nPasses) / feed;
+    // Ring 0 is the per-level ramp (prevZ -> levelZ, drop = the
+    // level step), rings k>=1 flat — price ring 0 at its 3D
+    // length per level (v426ramphoriz; the else branch's form).
+    // ring0Len is the merged sum over loops, so a multi-loop
+    // slot understates the per-loop hypot sum (same merged
+    // precedent as the else branch; filed residual).
+    let ring0Ramp = 0.0;
+    for (let li = 0; li < nPasses; li++) {
+      const drop = Math.min((li + 1) * stepdown, depth) - Math.min(li * stepdown, depth);
+      ring0Ramp += Math.hypot(ring0Len, drop);
+    }
+    const ringT = (ringLen * nPasses + ring0Ramp) / feed;
     cutT = Math.min(mrrT, ringT);
     const gapSum = traversedRingGaps(rings, stepover, toolR).reduce((a, b) => a + b, 0);
     const fac = ringFeedFactor(layer);
@@ -1983,18 +2056,29 @@ export function estPocket(
       const fac = ringFeedFactor(layer);
       spanMm = gapSum * stepover * fac;
       let ringLen = 0.0;
+      let ring0Len = 0.0;
       for (let k = 0; k < nRings; k++) {
         const lenK = Math.max(0.0, perim - sFactor * (genWallOff + k * stepover));
-        // Ring 0 is traversed once per level as a RAMP (the
-        // generator's contourMoves descends prevZ -> levelZ while
-        // tracing it), so its per-level length is the 3D ramp
-        // length, not the XY length (V4.24 D33.00: the sliver
-        // ring's ramp is 3.126 mm/level vs 0.88 mm XY). Rings k>=1
-        // are traversed flat at levelZ. For normal pockets
-        // ringLen >> stepdown and the ramp delta is negligible.
-        ringLen += k === 0 ? Math.hypot(lenK, stepdown) : lenK;
+        if (k === 0) ring0Len = lenK;
+        else ringLen += lenK;
       }
-      const fullT = (ringLen * nPasses) / feed;
+      // Ring 0 is traversed once per level as a RAMP (the
+      // generator's contourMoves descends prevZ -> levelZ while
+      // tracing it), so its per-level length is the 3D ramp
+      // length, not the XY length (V4.24 D33.00: the sliver
+      // ring's ramp is 3.126 mm/level vs 0.88 mm XY). Rings k>=1
+      // are traversed flat at levelZ. The drop is the level
+      // step — stepdown, less on a partial last level, the
+      // depth itself on a shallow single level (v426ramphoriz;
+      // the old hypot(len, stepdown) every level overstated
+      // both). ring0Len is the merged sum over loops (multi-loop
+      // understates the per-loop hypot sum; filed residual).
+      let ring0Ramp = 0.0;
+      for (let li = 0; li < nPasses; li++) {
+        const drop = Math.min((li + 1) * stepdown, depth) - Math.min(li * stepdown, depth);
+        ring0Ramp += Math.hypot(ring0Len, drop);
+      }
+      const fullT = (ringLen * nPasses + ring0Ramp) / feed;
       feedT = (gapSum * stepover * fac * nPasses) / feed;
       cutT = Math.min(mrrT, fullT);
     }
