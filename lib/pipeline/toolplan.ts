@@ -2883,7 +2883,20 @@ export function estPocket(
  * are exact on the measured w x h grid (err <= 0.001 mm,
  * battery_v426trimrecord §0) and additive over notches.
  * Non-rectangular trim carries no record and prices the
- * factor — that residual stands. */
+ * factor — that residual stands.
+ * Stored-bench decision (v426storedestfallback census, pinned
+ * in stored_est_fallback.test.ts): all 16 stored PROFILE_THRU
+ * ests lack the contour fields (loop_count 1 throughout), and
+ * the fallback is exact on 15 of them (flown factor F = 2*pi
+ * within 0.0006 — circles / round-join outlines); the sole
+ * deviant, eight_parts P01 (F = 5.854), over-prices by
+ * 1.363 mm per traversal, -0.2 s rounded on every eight_parts
+ * plan if backfilled, 0.0 s on the other four jobs. That bound
+ * does not justify re-classifying the read-only bench fixtures
+ * for the contour fields alone — the fallback stands as the
+ * stored-job price, and if the fixtures are ever regenerated
+ * (parent-owned) the fields arrive with them and the
+ * eight_parts replan pins re-pin by the measured -0.2 s. */
 function outerContourPerim(
   e: PlanInputLayer["est"],
   perim: number,
