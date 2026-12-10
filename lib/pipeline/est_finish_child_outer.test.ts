@@ -64,13 +64,21 @@ st._part_z_top = {};
 // minimal case's tool.
 const tool = makeEndmill(6.35, st);
 
-function child(perimeter: number, shrink: number, collapse?: number) {
+function child(
+  perimeter: number,
+  shrink: number,
+  collapse?: number,
+  hairpin?: { factor: number; dmin: number },
+) {
   return {
     bbox_mm: [40, 40, 60, 60] as [number, number, number, number],
     perimeter_mm: perimeter,
     shrink,
     start_mm: [60, 50] as [number, number],
     ...(collapse !== undefined ? { collapse_mm: collapse } : {}),
+    ...(hairpin !== undefined
+      ? { hairpin_factor: hairpin.factor, hairpin_dmin_mm: hairpin.dmin }
+      : {}),
   };
 }
 
@@ -346,5 +354,81 @@ describe("decision pin: collapse sliver band err-toward-charging", () => {
     // Collapse 3.206, generator flies the 0.04 contour:
     // entry term 1.228, as priced.
     expect(incr(child(25.44, 8, 3.206))).toBeCloseTo(1.228, 3);
+  });
+});
+
+// steinerchild §4.1 (v426hairpinsteiner): the forming-hairpin
+// Steiner fallback under-prices the wall contour the generator
+// actually flies — the UNTRIMMED offsetLoop contour, whose
+// hairpin tip join becomes an arc excursion up the spike once
+// toolR passes the junction's flip radius (far miter outside
+// the offsetter's join tolerance). Contour = perimeter -
+// F*toolR in the arc regime, F the signed arc factor (ordinary
+// junctions at their miter contribution 2*tan(theta/2),
+// hairpin junctions at -|theta|). Measured §0 (battery
+// v426hairpinsteiner, probes ~/workspace/tmp-scratch/
+// v426hairpinsteiner/probe*.ts, EM6.35 toolR 3.175):
+//   spike-body (source): P107.801 S284.028 F0.920 dMin0.138,
+//     flown contour 104.88, incr 7.962 form / 7.966 flown;
+//     base Steiner incr 6.829.
+//   spike hw2 (intermediate: linear contour positive but the
+//     spike already arc-joined): P116.200 S24.380 F1.438
+//     dMin3.137, flown contour 111.632, incr 8.412; base
+//     linear incr 3.573. Below dMin (EM3.175) the linear
+//     contour 77.496 is exact — the factor must not apply.
+//   two-spike: P175.601 S560.057 F-6.198 (contour longer than
+//     perimeter), flown 195.273, incr 13.984; base 11.344.
+//   notch (concave hairpin): P107.601 S266.029 F8.844, flown
+//     contour 79.609 vs factor form 79.521, incr 6.275;
+//     base Steiner 6.816 over-prices.
+describe("estFinish: forming hairpin child prices the arc contour", () => {
+  const base = { perimeter_mm: 320, depth_mm: 8, loop_count: 1, shrink: 8 };
+  const incr = (c: ReturnType<typeof child>, t = tool) =>
+    estFinish(pocket({ ...base, child_outers: [c] }), t, st) -
+    estFinish(pocket({ ...base }), t, st);
+
+  test("spike-body: arc factor prices the flown contour, not Steiner", () => {
+    // Base incr 6.829 (Steiner 87.852); flown contour 104.88.
+    expect(incr(child(107.801, 284.028, 5.065, { factor: 0.92, dmin: 0.138 })))
+      .toBeCloseTo(7.962, 3);
+  });
+
+  test("intermediate spike: arc factor beats the positive linear contour", () => {
+    // Base incr 3.573 (linear contour 38.793); flown 111.632.
+    expect(incr(child(116.2, 24.38, 6.299, { factor: 1.438, dmin: 3.137 })))
+      .toBeCloseTo(8.412, 3);
+  });
+
+  test("below the flip radius the linear contour stands", () => {
+    // EM3.175 toolR 1.5875 < dMin 3.137: linear contour
+    // 77.496 is the flown contour; factor must not apply.
+    expect(
+      incr(child(116.2, 24.38, 6.299, { factor: 1.438, dmin: 3.137 }),
+        makeEndmill(3.175, st)),
+    ).toBeCloseTo(11.191, 3);
+  });
+
+  test("two-spike child: negative factor, contour longer than perimeter", () => {
+    // Base incr 11.344 (Steiner 155.652); flown 195.273.
+    expect(incr(child(175.601, 560.057, 4.94, { factor: -6.198, dmin: 0.138 })))
+      .toBeCloseTo(13.984, 3);
+  });
+
+  test("notch child: arc factor removes the Steiner over-price", () => {
+    // Base incr 6.816 (Steiner 87.652); factor contour
+    // 79.521 vs flown 79.609.
+    expect(incr(child(107.601, 266.029, 4.968, { factor: 8.844, dmin: 0.138 })))
+      .toBeCloseTo(6.275, 3);
+  });
+
+  test("hostile hairpin fields fall back to today's pricing", () => {
+    // Non-finite / implausible factor or dMin is no signal:
+    // the Steiner fallback stands, never an invented contour.
+    expect(incr(child(107.601, 282.029, 5.068, { factor: Number.NaN, dmin: 0 })))
+      .toBeCloseTo(6.816, 3);
+    expect(incr(child(107.601, 282.029, 5.068, { factor: -1e9, dmin: 0 })))
+      .toBeCloseTo(6.816, 3);
+    expect(incr(child(107.601, 282.029, 5.068, { factor: 0.902, dmin: Number.NaN })))
+      .toBeCloseTo(6.816, 3);
   });
 });

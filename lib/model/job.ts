@@ -246,7 +246,21 @@ export interface IslandRecord {
  * collapse_mm <= wall offset — a collapse-based skip without
  * the notch data under-prices that child to zero. Emitted
  * only when non-empty; absent means no notches or a record
- * predating the field, priced as before. */
+ * predating the field, priced as before.
+ * `hairpin_factor` / `hairpin_dmin_mm` (v426hairpinsteiner,
+ * steinerchild §4.1): a forming hairpin child's wall contour
+ * is the generator's untrimmed offsetLoop length
+ * perimeter - hairpin_factor * toolR once toolR reaches
+ * hairpin_dmin_mm — past that radius the hairpin tip's far
+ * miter falls outside the offsetter's join tolerance and the
+ * join becomes an arc excursion up the spike, so the Steiner
+ * fallback (perimeter - 2*pi*toolR) under-prices it (spike-
+ * body contour 104.88 vs Steiner 87.852). The factor is
+ * signed (a two-spike child reads -6.198: its contour is
+ * LONGER than its perimeter). Emitted only when a hairpin
+ * junction flips within plan tool radii; absent means no
+ * hairpin (or a record predating the field) and the estimator
+ * prices the linear/Steiner form as before. */
 export interface ChildOuterRecord {
   bbox_mm: [number, number, number, number];
   perimeter_mm: number;
@@ -254,6 +268,8 @@ export interface ChildOuterRecord {
   start_mm: [number, number];
   collapse_mm?: number;
   notches?: PocketNotch[];
+  hairpin_factor?: number;
+  hairpin_dmin_mm?: number;
 }
 
 /** One through-cut wire (V4.24 Finding-6 start_mm port): the
