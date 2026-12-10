@@ -230,9 +230,12 @@ describe("estPocketIsland: child rings cap at collapse_mm", () => {
     // toolR 1.5875, stepover 1.27, stepdown 1.587, feed
     // 15.88, plunge 5.29, depth 3 = 2 levels. Rings at
     // d 1.5875/2.8575 form (< 3.026), d 4.1275 vanishes:
-    // incr 14.129. Base prices rings to d 9.2075: +19.284.
+    // incr 14.856 (child entry both levels, its horiz from
+    // the island contour end, plus the level-boundary
+    // re-approach delta on the outer entry). Base prices
+    // rings to d 9.2075: +19.284.
     expect(incr([rect(20, 6, 3.026)], makeEndmill(3.175, st)))
-      .toBeCloseTo(14.129, 3);
+      .toBeCloseTo(14.856, 3);
   });
 
   test("two children: vanishing one adds nothing beside a forming one", () => {

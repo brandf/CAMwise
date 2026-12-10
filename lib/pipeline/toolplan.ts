@@ -1220,6 +1220,12 @@ function estPocketIsland(
     sFactor: number;
     startDir: { x: number; y: number };
     islands: typeof isl[];
+    /** Child sets only (v426islandcollapse): the record's
+     * collapse_mm when finite — a ring at offset dK forms
+     * only while dK < collapseMm. Absent (the outer set, a
+     * stored child record, a non-finite value) keeps the
+     * bbox-radius bound alone, never invented. */
+    collapseMm?: number;
   }
   const bboxArea = (b: [number, number, number, number]) => (b[2] - b[0]) * (b[3] - b[1]);
   const contains = (outer: [number, number, number, number], inner: [number, number, number, number]) =>
@@ -1253,6 +1259,9 @@ function estPocketIsland(
       sFactor: shrinkFactor(c.shrink),
       startDir: { x: (c.start_mm[0] - ccx) / dirLen, y: (c.start_mm[1] - ccy) / dirLen },
       islands: [],
+      ...(c.collapse_mm !== undefined && Number.isFinite(c.collapse_mm)
+        ? { collapseMm: c.collapse_mm }
+        : {}),
     });
   }
   // Assign the island to its smallest containing set.
@@ -1313,6 +1322,20 @@ function estPocketIsland(
       const dK = wallOff + k * stepover;
       const rK = set.r - dK;
       if (rK <= 0) break;
+      // Child collapse cap (v426islandcollapse, steinerchild
+      // §4.4): the bbox half-width bounds a circular child's
+      // rings exactly, but a wide-but-thin child's rings
+      // vanish at its collapse_mm, well inside the bbox
+      // bound — a rect 20x6 child (collapse 3.026 <= wallOff
+      // 3.175) is skipped by the generator (tool_too_large,
+      // flown incr 0) yet priced +3.245/level here, and a
+      // rect 20x8 (collapse 4.026) priced its vanished inner
+      // rings (+0.239). A ring forms iff dK < collapse_mm —
+      // the loop_rings convention (collapse > genWallOff) at
+      // each ring's own offset, wallOff carrying allowance/
+      // overcut; deeper k only grows dK, so break. The set's
+      // island contours are not rings and stay priced below.
+      if (set.collapseMm !== undefined && dK >= set.collapseMm) break;
       const ringLen = Math.max(0.0, set.perim - set.sFactor * dK);
       const ringStart = { x: set.cx + rK * set.startDir.x, y: set.cy + rK * set.startDir.y };
       if (set.islands.length === 0) {
