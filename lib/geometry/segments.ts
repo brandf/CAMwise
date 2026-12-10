@@ -1328,6 +1328,20 @@ function kinkJoinWindows(
  * this case (the arc drops, the neighbours are not adjacent,
  * and the swing/miter price governs).
  *
+ * `outerNotches` (v426trimrecord, outersteiner §4.1) is the
+ * rectangular-notch record for the OUTWARD contour's offset
+ * trim, which no factor field can see: one [width, depth]
+ * pair (mm) per notch of three line segs whose turns read
+ * +90/-90/-90/+90 (convex mouth, concave bottom), sides
+ * equal, mouth == width, line mouth neighbours — the exact
+ * rectangle the estimator's bridge/shallow corrections are
+ * derived for (outerContourPerim). A notch narrower than 2d
+ * fills at offset d (U-notch4 flown 220.276 vs factor
+ * 257.209 at d 3.175); a shallow notch (depth < d, width
+ * >= 2d) flies (4-pi)d over the factor. Any other notch
+ * shape (V, arc bottom, unequal sides) carries no record
+ * and prices the factor — the trim residual stands there.
+ *
  * This differs from loopShrink in the arc rule: loopShrink's
  * curved-run value 2·tan(run/2) is the MITER value, so it reads
  * 8.0 on any rounded outline, while the generator's offset
@@ -1353,6 +1367,7 @@ export function contourFactors(segs: ClassSeg[]): {
   round: number;
   roundJoins: [number, number][];
   kinkJoins: [number, number, number][];
+  outerNotches: [number, number][];
 } {
   // Expand polys into their chord lines (see the docstring) and
   // drop empty segs, keeping wire order.
@@ -1373,7 +1388,7 @@ export function contourFactors(segs: ClassSeg[]): {
     }
   }
   const n = flat.length;
-  if (n === 0) return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [] };
+  if (n === 0) return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [] };
   // A lone segment has no junction with itself, so it never
   // reaches the walk below: the wrap-around "next" seg would be
   // the seg itself, and the next-entry lookup picks the exit end
@@ -1394,14 +1409,14 @@ export function contourFactors(segs: ClassSeg[]): {
   // tan.
   if (n === 1) {
     const s = flat[0]!;
-    if (s.kind === "circle") return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [], kinkJoins: [] };
+    if (s.kind === "circle") return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [] };
     if (s.kind === "arc") {
       let sweep = pyMod(s.a1 - s.a0, 360);
       if (sweep === 0) sweep = 360;
-      if (sweep >= 360 - 1e-9) return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [], kinkJoins: [] };
-      return { sharp: 0, arcs: [[(sweep * Math.PI) / 180, s.r]], round: 0, roundJoins: [], kinkJoins: [] };
+      if (sweep >= 360 - 1e-9) return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [] };
+      return { sharp: 0, arcs: [[(sweep * Math.PI) / 180, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [] };
     }
-    return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [] };
+    return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [] };
   }
   // Winding from the chord-polygon signed area (arcs chorded by
   // their endpoints — the sign is what matters, and it is robust).
@@ -1424,7 +1439,7 @@ export function contourFactors(segs: ClassSeg[]): {
   // walk. Taking the wrong one would traverse the first seg
   // backwards and pollute the first junction (a kook P01 CW test
   // caught exactly that: sharp −2, one arc flipped).
-  const run = (firstEntryIsE0: boolean): { sharp: number; arcs: [number, number][]; arcMeta: ({ i: number; entry: Pt; exit: Pt; entryTan: Pt; exitTan: Pt } | null)[]; round: number; closes: boolean; junctions: { i: number; v: Pt; turn: number; theta: number; exitTan: Pt }[]; segMeta: { entry: Pt; exit: Pt; entryTan: Pt; exitTan: Pt }[]; kinkJunctions: KinkJunction[] } => {
+  const run = (firstEntryIsE0: boolean): { sharp: number; arcs: [number, number][]; arcMeta: ({ i: number; entry: Pt; exit: Pt; entryTan: Pt; exitTan: Pt } | null)[]; round: number; closes: boolean; junctions: { i: number; v: Pt; turn: number; theta: number; exitTan: Pt }[]; segMeta: { entry: Pt; exit: Pt; entryTan: Pt; exitTan: Pt }[]; kinkJunctions: KinkJunction[]; walkSegs: { kind: ClassSeg["kind"]; entry: Pt; exit: Pt; turn: number }[] } => {
     let sharp = 0;
     let round = 0;
     const arcs: [number, number][] = [];
@@ -1449,6 +1464,10 @@ export function contourFactors(segs: ClassSeg[]): {
     // tangent junctions (float-noise turns) out of the scan;
     // a kink below it prices at most toolR*2e-4 of stub term.
     const kinkJunctions: KinkJunction[] = [];
+    // Traversal record per seg (entry/exit/turn at exit) —
+    // the outerNotches scan reads the chosen walk's, like
+    // the junctions above.
+    const walkSegs: { kind: ClassSeg["kind"]; entry: Pt; exit: Pt; turn: number }[] = [];
     let cur: Pt | null = null;
     let firstEntry: Pt | null = null;
     let lastExit: Pt | null = null;
@@ -1484,6 +1503,7 @@ export function contourFactors(segs: ClassSeg[]): {
         exitTan.x * nextEntryTan.x + exitTan.y * nextEntryTan.y,
       );
       sharp += 2 * Math.tan(turn / 2);
+      walkSegs.push({ kind: s.kind, entry, exit, turn });
       // Round join (V4.14 facing corner wedge): a convex
       // LINE-LINE junction takes a round join on the facing
       // contour, longer than the miter by θ + 2·tan(θ/2) — see
@@ -1538,7 +1558,7 @@ export function contourFactors(segs: ClassSeg[]): {
       firstEntry !== null &&
       lastExit !== null &&
       Math.hypot(lastExit.x - firstEntry.x, lastExit.y - firstEntry.y) <= 1e-9;
-    return { sharp, arcs, arcMeta, segMeta, round, closes, junctions, kinkJunctions };
+    return { sharp, arcs, arcMeta, segMeta, round, closes, junctions, kinkJunctions, walkSegs };
   };
   const first = run(true);
   const result = first.closes ? first : run(false);
@@ -1652,7 +1672,50 @@ export function contourFactors(segs: ClassSeg[]): {
   const kinkJoins: [number, number, number][] = result.kinkJunctions.flatMap((j) =>
     kinkJoinWindows(j, flat, sign, bboxMinSide),
   );
-  return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, kinkJoins };
+  // Rectangular outer notches (v426trimrecord): three
+  // consecutive line segs A->B->C->D with winding-normalised
+  // turns +90 (mouth A), -90 (bottom B), -90 (bottom C),
+  // +90 (mouth D), equal sides, mouth == width, and line
+  // mouth neighbours — read off the chosen walk, so a
+  // CW-wound outline records the same notch. The turn
+  // tolerance (~1.1deg) and length tolerances keep the
+  // record to the rectangle the estimator's correction is
+  // derived for; anything else prices the factor.
+  const outerNotches: [number, number][] = [];
+  if (n >= 5) {
+    const ws = result.walkSegs;
+    const near = (theta: number, target: number): boolean =>
+      Math.abs(theta - target) < 0.02;
+    for (let i = 0; i < n; i++) {
+      const prev = ws[(i + n - 1) % n]!;
+      const s0 = ws[i]!;
+      const s1 = ws[(i + 1) % n]!;
+      const s2 = ws[(i + 2) % n]!;
+      const next = ws[(i + 3) % n]!;
+      if ([prev, s0, s1, s2, next].some((s) => s.kind !== "line")) continue;
+      if (
+        !near(sign * prev.turn, Math.PI / 2) ||
+        !near(sign * s0.turn, -Math.PI / 2) ||
+        !near(sign * s1.turn, -Math.PI / 2) ||
+        !near(sign * s2.turn, Math.PI / 2)
+      ) {
+        continue;
+      }
+      const A = s0.entry;
+      const B = s0.exit;
+      const C = s1.exit;
+      const D = s2.exit;
+      const lab = Math.hypot(B.x - A.x, B.y - A.y);
+      const lbc = Math.hypot(C.x - B.x, C.y - B.y);
+      const lcd = Math.hypot(D.x - C.x, D.y - C.y);
+      const mouth = Math.hypot(D.x - A.x, D.y - A.y);
+      if (lab <= 1e-9 || lbc <= 1e-9 || lcd <= 1e-9) continue;
+      if (Math.abs(lab - lcd) > 0.01 + 0.001 * lab) continue;
+      if (Math.abs(mouth - lbc) > 0.01 + 0.001 * lbc) continue;
+      outerNotches.push([lbc, (lab + lcd) / 2]);
+    }
+  }
+  return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, kinkJoins, outerNotches };
 }
 
 /** Tangent of a segment at one of its ends, in traversal

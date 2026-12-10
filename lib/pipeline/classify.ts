@@ -1733,6 +1733,11 @@ export function mergeLayerEstimate(e0: LayerEstimate, incoming: LayerEstimate): 
       // reads them per junction, so the merged list is the
       // union.
       e0.contour_kink_joins = [...(e0.contour_kink_joins ?? []), ...((v as [number, number, number][]) ?? [])];
+    } else if (k === "contour_outer_notches") {
+      // v426trimrecord: outer-notch trim records concatenate
+      // (per outline), like contour_kink_joins — the estimator
+      // reads them per notch, so the merged list is the union.
+      e0.contour_outer_notches = [...(e0.contour_outer_notches ?? []), ...((v as [number, number][]) ?? [])];
     } else if (k === "island_count") {
       // V4.24 slice 3: island counts add (per pocket), like V3
       // (step_to_vcarve.py est merge) — a merged layer with any
@@ -4129,6 +4134,11 @@ async function classifySolid(
       Math.floor(dMax * 1000) / 1000,
     ],
   );
+  // Outer-notch trim records (v426trimrecord): [width, depth]
+  // per rectangular notch, rounded like the other est fields.
+  const contourOuterNotches: [number, number][] = contour.outerNotches.map(
+    ([w, h]) => [pyRound(w, 3), pyRound(h, 3)],
+  );
 
   // Profile last. (Python's _pest carries the full estimate:
   // area / min width / bbox from the profile polygon — B16
@@ -4160,6 +4170,7 @@ async function classifySolid(
   if (contourArcs.length) profEst.contour_arcs = contourArcs;
   if (contourRoundJoins.length) profEst.contour_round_joins = contourRoundJoins;
   if (contourKinkJoins.length) profEst.contour_kink_joins = contourKinkJoins;
+  if (contourOuterNotches.length) profEst.contour_outer_notches = contourOuterNotches;
   // V4.24 E3 entry/exit redesign: the profile's entry anchor —
   // the design loop's farthest point + outward unit (the
   // generator's contour starts there, and the lead-in ramp
@@ -4252,6 +4263,7 @@ async function classifySolid(
         ...(contourArcs.length ? { contour_arcs: contourArcs } : {}),
         ...(contourRoundJoins.length ? { contour_round_joins: contourRoundJoins } : {}),
         ...(contourKinkJoins.length ? { contour_kink_joins: contourKinkJoins } : {}),
+        ...(contourOuterNotches.length ? { contour_outer_notches: contourOuterNotches } : {}),
         // V4.24 E3 entry/exit redesign + V4.26 exitanchor:
         // the facing's entry anchor — the design loop's
         // start + outward normal + offset direction v (the

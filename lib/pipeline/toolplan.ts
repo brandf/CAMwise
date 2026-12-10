@@ -2266,8 +2266,22 @@ export function estPocket(
  * (v426outersteiner: two rects flown 231.898 vs Steiner-once
  * 211.949; L40 flown 178.586 vs Steiner 179.949 vs the miter
  * 185.400 estFinish once charged). The factor cannot see an
- * offset trim (a notch narrower than 2d fills: flown 220.276
- * vs factor 257.209) — that over-price stands as a residual. */
+ * offset trim, so rectangular notches carry a trim record
+ * (contour_outer_notches [width, depth], v426trimrecord):
+ * at d > width/2 the notch fills and the contour bridges
+ * the mouth on the two mouth-corner arcs, shorter than the
+ * factor by 2*depth + (pi-4)*d - E, E the bridge excess
+ * over the mouth (2d*asin(min(w/2,s)/d) + max(0,w-2s) - w,
+ * s = sqrt(2dh-h^2) when depth < d — the bridge then meets
+ * the bottom offset segment — else the arcs meet each
+ * other; U-notch4 flown 220.276 vs factor 257.209, model
+ * 220.262 on rounded fields); at width >= 2d but depth < d
+ * the flown contour exceeds the factor by (4-pi)*d (the
+ * shallow-notch detour the trim keeps). Both corrections
+ * are exact on the measured w x h grid (err <= 0.001 mm,
+ * battery_v426trimrecord §0) and additive over notches.
+ * Non-rectangular trim carries no record and prices the
+ * factor — that residual stands. */
 function outerContourPerim(
   e: PlanInputLayer["est"],
   perim: number,
@@ -2287,7 +2301,23 @@ function outerContourPerim(
     e.contour_sharp + e.contour_round - 2 * b + arcSweep,
     2 * Math.PI * contours,
   );
-  const exact = perim + factor * d;
+  let exact = perim + factor * d;
+  // Rectangular-notch trim corrections (v426trimrecord, see
+  // the docstring): applied after the cap — the cap bounds
+  // the kink excess elsewhere on the outline, the notch
+  // correction is its own decomposition. Degenerate records
+  // (non-positive/non-finite width or depth) price nothing.
+  for (const [w, h] of e.contour_outer_notches ?? []) {
+    if (!(w > 0) || !(h > 0) || !Number.isFinite(w) || !Number.isFinite(h)) continue;
+    if (d > w / 2) {
+      const s = h < d ? Math.sqrt(Math.max(0, 2 * d * h - h * h)) : Infinity;
+      const bridge =
+        2 * d * Math.asin(Math.min(w / 2, s) / d) + Math.max(0, w - 2 * s) - w;
+      exact -= 2 * h + (Math.PI - 4) * d - bridge;
+    } else if (h < d) {
+      exact += (4 - Math.PI) * d;
+    }
+  }
   return Number.isFinite(exact) && exact > 0 ? exact : steiner;
 }
 
@@ -4511,6 +4541,7 @@ export function fixFacingLayers(
         ...(pest.contour_arcs ? { contour_arcs: [...pest.contour_arcs] } : {}),
         ...(pest.contour_round_joins ? { contour_round_joins: [...pest.contour_round_joins] } : {}),
         ...(pest.contour_kink_joins ? { contour_kink_joins: [...pest.contour_kink_joins] } : {}),
+        ...(pest.contour_outer_notches ? { contour_outer_notches: [...pest.contour_outer_notches] } : {}),
         // V4.26 exitanchor: the profile est carries the
         // facing entry anchor so an appended facing prices
         // its contour start, not its centroid (measured
