@@ -125,6 +125,23 @@ describe("estProfile prices the threaded capped lead-in (outline threading)", ()
     expect(ee.entry[1]).toBe(20);
   });
 
+  test("FULL decomposition: bb113ec pin + helical3d later-level delta (adjudication pin)", () => {
+    // FULL was measured on bb113ec, before helical3d priced
+    // later profile levels at hypot(perContour, drop_i).
+    // Depth 10 / stepdown 3 = 4 levels, later drops 3/3/1;
+    // contourPerim = 180 + 2*pi*toolR (Steiner fallback).
+    // The whole stale-pin gap is that flown helical length —
+    // est minus the analytic delta returns the bb113ec pin.
+    for (const [dia, pin] of [
+      [6.35, 39.258185558382536],
+      [12.7, 43.00637111676507],
+    ] as const) {
+      const c = 180 + 2 * Math.PI * (dia / 2);
+      const helical = [3, 3, 1].reduce((a, d) => a + (Math.hypot(c, d) - c), 0) / 30;
+      expect(estProfile(p01, makeEndmill(dia, st), st) - helical).toBeCloseTo(pin, 9);
+    }
+  });
+
   test("planTools placed: capped neighbour prices under far neighbour; pre-plan gated", () => {
     const plan = (x0: number, placed: boolean) => {
       const p02 = profileLayer("P02_P02", [x0, 0, x0 + 40, 40], [x0 + 40, 20]);
