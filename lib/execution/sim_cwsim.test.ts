@@ -4,7 +4,8 @@
 // truncated, toolpaths mismatch, bad chunk), carries the F-map,
 // and raycasts identically from the file.
 
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
 import {
   allocateChunk, createSimGrid,
@@ -541,5 +542,85 @@ describe("pitch derivation arithmetic (v426pitcharith, cwsimpitch §4.2)", () =>
     const f32Rel = Math.abs(Math.fround(0.1) - 0.1) / 0.1;
     expect(f32Rel).toBeGreaterThan(1e-8);
     expect(f32Rel).toBeLessThan(2e-8);
+  });
+});
+
+describe("first production caller decision (v426firstcaller, cwsimcaller §4.1)", () => {
+  // Decision pin: there is NO legitimate production
+  // readCwsimForJob caller to wire yet, and none is invented
+  // here. Measured on base f9d3b6e (battery
+  // v426firstcaller §0): the validator (validateStockJob via
+  // simVerifyEnvelope) runs on a grid simmed fresh in the
+  // same run and writes delta.bin + snapshots on PASS, never
+  // a .cwsim; the raycaster's only callers are benches
+  // raycasting a fresh grid and writing the .cwsim after as
+  // an export; stored-sim reload is already delta.bin
+  // (sim --seek, view seekTo); no CLI/server/view path loads
+  // a stored .cwsim, and no job dir holds one. A same-run
+  // write+read round-trip would state its expectations from
+  // the prep that wrote the file and prove nothing.
+  //
+  // Trigger: the first path that loads a stored .cwsim
+  // against a job (production raycast/render reload,
+  // validator-from-archive, view load, archive import) must
+  // read through readCwsimForJob with all three expectations
+  // from their exact sources — toolpathsHash =
+  // tierDigestFor(prep) (the 16-hex header digest, not the
+  // sim section's toolpaths_sha256), stock = prep.stock,
+  // pitchMm = prep.pitch.pitch_mm (f64 source, never
+  // sheet/nx or an f32 header) — and land the production
+  // writer + job-dir contract in the same slice. Never
+  // readCwsim with partial expectations against a job. If
+  // that caller cannot state all three, re-adjudicate then;
+  // do not widen CwsimJobExpectation silently. This census
+  // goes RED the moment a production/bench file references
+  // the reader, forcing that adjudication.
+  const NAMES = ["readCwsimForJob", "readCwsim", "writeCwsim"] as const;
+  const refsIn = (src: string): string[] =>
+    NAMES.filter((n) => new RegExp(`\\b${n}\\b`).test(src));
+
+  function census(): Map<string, string[]> {
+    const root = join(import.meta.dir, "..", "..");
+    const walk = (dir: string, recursive: boolean): string[] => {
+      const out: string[] = [];
+      for (const e of readdirSync(join(root, dir), { withFileTypes: true })) {
+        const rel = `${dir}/${e.name}`;
+        if (e.isDirectory() && recursive) out.push(...walk(rel, true));
+        else if (e.isFile() && e.name.endsWith(".ts") && !e.name.endsWith(".test.ts")) out.push(rel);
+      }
+      return out;
+    };
+    const files = [
+      ...walk("lib", true), ...walk("server", true),
+      ...walk("scripts", true), ...walk("docs-v4/bench", false),
+    ].filter((f) => f !== "lib/execution/sim_cwsim.ts");
+    const hits = new Map<string, string[]>(NAMES.map((n) => [n, []]));
+    for (const f of files) {
+      for (const n of refsIn(readFileSync(join(root, f), "utf8"))) hits.get(n)!.push(f);
+    }
+    return hits;
+  }
+
+  test("no production/bench reader caller; sole writer is the slice9 bench export", () => {
+    const hits = census();
+    // The decision boundary: a first caller flips these RED
+    // and owes the trigger adjudication above, not a silent
+    // pin update.
+    expect(hits.get("readCwsimForJob")).toEqual([]);
+    expect(hits.get("readCwsim")).toEqual([]);
+    expect(hits.get("writeCwsim")).toEqual(["docs-v4/bench/slice9_render.ts"]);
+  });
+
+  test("hostile: the census discriminates — it flags a caller when one exists", () => {
+    // Synthetic first-caller shapes, incl. the partial
+    // archive read the trigger forbids against a job.
+    expect(refsIn("const r = readCwsimForJob(bytes, job);")).toEqual(["readCwsimForJob"]);
+    expect(refsIn("const r = readCwsim(bytes, hash);")).toEqual(["readCwsim"]);
+    expect(refsIn("writeCwsim(grid, meta, null, sink);")).toEqual(["writeCwsim"]);
+    // And on a real file that does call the reader: this test.
+    const self = readFileSync(join(import.meta.dir, "sim_cwsim.test.ts"), "utf8");
+    expect(refsIn(self)).toEqual(["readCwsimForJob", "readCwsim", "writeCwsim"]);
+    // Word-boundary: a longer identifier is not a caller.
+    expect(refsIn("readCwsimForJobLater(); myreadCwsim();")).toEqual([]);
   });
 });
