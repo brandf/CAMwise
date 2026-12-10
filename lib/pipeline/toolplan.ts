@@ -3381,7 +3381,26 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
  * nothing there — which parent loop clipped and its
  * perimeter share are unknown without loop_rings, and
  * zeroing the merged contour would under-price the flown
- * sibling loops. */
+ * sibling loops.
+ *
+ *
+ * Own deeper layer (childclipprice §4.3,
+ * v426childdeeperguard): the host loop's own deeper layer
+ * — a deeper pocket with the loop's exact outline, the
+ * classifier-shaped sibling for a stepped pocket — is
+ * exempt from the step-edge guard. The overcut fires only
+ * where the loop's outward normal marches into a deeper
+ * region; a same-outline region lies inside the loop, the
+ * march exits it at once, and the ring still clips (child
+ * clipped + own deeper: generator 30 moves + clip skip,
+ * flown 46.896, base est 65.806). Identity is by stored
+ * fields: bbox equal to the host loop bbox, loop_count 1,
+ * perimeter_mm and shrink matching the host loop's (child
+ * record / parent est / attributed ring). Bbox equality
+ * alone does not exempt — an equal-bbox multi-loop
+ * sibling (merged bbox coincidence, one loop a notch strip
+ * sharing a reentrant wall) can rescue, so
+ * identity-incomplete siblings guard as today. */
 export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings, siblings?: PlanInputLayer[]): number {
   layer = guardedDescriptorLayer(layer);
   const e = layer.est;
@@ -3418,6 +3437,30 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
           other.floor_z != null && layer.floor_z != null &&
           other.floor_z < layer.floor_z)));
     const TOL = 0.01; // bbox 3 dp rounding + shared-wall slack
+    // The host loop's stored-field identity, for the
+    // own-deeper-layer exemption in stepPossible below.
+    type LoopIdentity = { perim?: number; shrink?: number };
+    const ownDeeperLayer = (
+      other: PlanInputLayer,
+      sb: Bbox,
+      loopBb: Bbox | null,
+      identity: LoopIdentity | undefined,
+    ): boolean => {
+      if (other.operation !== "pocket" || loopBb === null || identity === undefined) {
+        return false;
+      }
+      const oe = other.est;
+      const match = (a: number | undefined, b: number | undefined): boolean =>
+        typeof a === "number" && Number.isFinite(a) && a > 0 &&
+        typeof b === "number" && Number.isFinite(b) &&
+        Math.abs(a - b) <= 0.002; // both 3 dp rounded
+      return (
+        oe.loop_count === 1 &&
+        sb.every((v, i) => Math.abs(v - loopBb[i]!) <= TOL) &&
+        match(identity.perim, oe.perimeter_mm) &&
+        match(identity.shrink, oe.shrink)
+      );
+    };
     // Can this sibling put a step edge where it rescues the
     // proving island? Over-approx, safe direction only:
     // no bbox proves nothing (classify's THROUGH_CUT carries
@@ -3435,9 +3478,13 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
       ib: Bbox,
       loopBb: Bbox | null,
       proving: boolean[] | null,
+      identity?: LoopIdentity,
     ): boolean => siblings === undefined || qualifying.some((other) => {
       const sb = other.est.bbox_mm;
       if (!validBox(sb)) return true;
+      // The host loop's own deeper layer cannot rescue the
+      // ring (see doc): exempt, whatever side it touches.
+      if (ownDeeperLayer(other, sb, loopBb, identity)) return false;
       const overlap = (a0: number, a1: number, b0: number, b1: number) =>
         a0 <= b1 + TOL && b0 <= a1 + TOL;
       if (proving !== null && loopBb !== null) {
@@ -3586,6 +3633,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
     const islandProvesClip = (
       isl: NonNullable<typeof e.islands>[number],
       loopBb: Bbox | null,
+      identity?: LoopIdentity,
     ): boolean => {
       const ib = isl.bbox_mm;
       if (!validBox(ib)) return false;
@@ -3601,7 +3649,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
         const gaps = [ib[0] - loopBb[0], loopBb[2] - ib[2], ib[1] - loopBb[1], loopBb[3] - ib[3]];
         if (gaps.some((g) => g <= 0.01)) return false;
         const proving = gaps.map((g) => g < tool.dia_mm - 0.01 - 1e-9);
-        if (proving.some(Boolean) && !stepPossible(ib, loopBb, proving)) return true;
+        if (proving.some(Boolean) && !stepPossible(ib, loopBb, proving, identity)) return true;
       }
       if (typeof wallGap !== "number" || !Number.isFinite(wallGap) || wallGap < 0) {
         return false;
@@ -3616,7 +3664,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
       const face = isl.wall_gap_face_mm;
       return validFace(face, ib, loopBb, wallGap)
         ? !stepPossibleOnFace(face, loopBb)
-        : !stepPossible(ib, loopBb, null);
+        : !stepPossible(ib, loopBb, null, identity);
     };
     const islands = e.islands!;
     // Single loop, no child outer: a proven clip flies no
@@ -3624,7 +3672,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
     // terms included). No attribution needed — there is
     // only one loop the island can belong to.
     if ((e.loop_count ?? 1) === 1 && !(e.child_outers?.length)) {
-      if (islands.some((isl) => islandProvesClip(isl, mergedBb))) return 0;
+      if (islands.some((isl) => islandProvesClip(isl, mergedBb, { perim: e.perimeter_mm, shrink: e.shrink }))) return 0;
     }
     // Attributed per-loop subtraction: complete, consistent
     // attribution only. Anything absent or inconsistent
@@ -3662,7 +3710,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
           const loopBb = validBox(ring.bbox_mm)
             ? ring.bbox_mm
             : loops === 1 ? mergedBb : null;
-          if (islandProvesClip(isl, loopBb)) clipped.add(isl.loop_index!);
+          if (islandProvesClip(isl, loopBb, { perim: ring.perim_mm, shrink: ring.shrink })) clipped.add(isl.loop_index!);
         }
         if (clipped.size > 0) {
           // Price what flies: remaining loops, their islands,
@@ -3751,11 +3799,13 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
       // index rides with the box (0 parent, ci+1 child) so
       // exclusion cannot shift the subtraction onto the
       // wrong record.
-      const hosts: { index: number; box: Bbox }[] = [{ index: 0, box: bb }];
+      const hosts: { index: number; box: Bbox; identity: LoopIdentity }[] = [
+        { index: 0, box: bb, identity: { perim: e.perimeter_mm, shrink: e.shrink } },
+      ];
       childOuters.forEach((child, ci) => {
         const cb = child.bbox_mm;
         if (validBox(cb) && inside(cb, bb) && area(cb) < area(bb)) {
-          hosts.push({ index: ci + 1, box: cb });
+          hosts.push({ index: ci + 1, box: cb, identity: { perim: child.perimeter_mm, shrink: child.shrink } });
         }
       });
       const islandLoop = new Map<number, number>();
@@ -3764,11 +3814,13 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
         if (!validBox(ib)) return;
         let host = -1;
         let hostBox: Bbox | null = null;
+        let hostIdentity: LoopIdentity | undefined;
         let hostArea = Infinity;
         for (const h of hosts) {
           if (inside(ib, h.box) && area(h.box) < hostArea) {
             host = h.index;
             hostBox = h.box;
+            hostIdentity = h.identity;
             hostArea = area(h.box);
           }
         }
@@ -3778,7 +3830,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
         // bbox side gap against the host loop's bbox, or the
         // true wall_gap_mm at a reentrant host wall, each
         // under its step-edge guard.
-        if (islandProvesClip(isl, hostBox) && (host > 0 || parentLoops === 1)) {
+        if (islandProvesClip(isl, hostBox, hostIdentity) && (host > 0 || parentLoops === 1)) {
           clippedLoops.add(host);
         }
       });
