@@ -34,7 +34,11 @@ const planJobLayers = toolplan.planJobLayers as unknown as (
     partMinDims?: Record<string, number>;
   },
 ) => {
-  plans: { cutting_seconds: number; change_seconds: number }[];
+  plans: {
+    cutting_seconds: number;
+    change_seconds: number;
+    tools: { id: string }[];
+  }[];
   error: string | null;
   profileCaps: Record<string, number | null>;
 };
@@ -129,5 +133,49 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
       P03_P03: 9.525,
     });
     expect(totals(r)).toEqual([5353.7, 360]);
+  });
+
+  // v426kookpin adjudication (battery log §0): f6fe3db
+  // (kookgouge M2) flattened filled open runs backward and
+  // dropped the estimator chord term — D18.80 est -219.8,
+  // motion -207.7 — so the EM9.53 variant fell 5353.7 ->
+  // 5133.9 and the EM12.70 variant 5333.3 -> 5180.2. The
+  // ranking flipped: EM9.53 is Plan A under both cap regimes
+  // and the three totals above converge at 5133.9. That is a
+  // ranking flip, not caps being ignored — pin the variant
+  // identity so it cannot be misread as a caps regression.
+  test("kookabus: caps still differentiate variants (ranking flip, not caps-ignored)", () => {
+    const job = benchJob("kookabus");
+    const packedCaps = { P01_P01: 9.525, P02_P02: 9.525, P03_P03: 9.525 };
+    const packed = planJobLayers(
+      structuredClone(job.layers),
+      job.parts,
+      null,
+      null,
+      settings(job),
+      "",
+      { profileCaps: packedCaps },
+    );
+    // Packed caps exclude EM12.70 from every variant.
+    for (const p of packed.plans) {
+      expect(p.tools.map((t) => t.id)).not.toContain("EM12.70");
+    }
+    expect(packed.plans[0]!.tools[0]!.id).toBe("EM9.53");
+    const nocaps = planJobLayers(
+      structuredClone(job.layers),
+      job.parts,
+      job.layout,
+      null,
+      settings(job),
+      "",
+      { profileCaps: {} },
+    );
+    // Scene no-caps: EM9.53 variant now wins A; the EM12.70
+    // variant (pre-f6fe3db A at 5333.3) is B at 5180.2/360.
+    expect(nocaps.plans[0]!.tools[0]!.id).toBe("EM9.53");
+    expect(nocaps.plans[1]!.tools[0]!.id).toBe("EM12.70");
+    expect([nocaps.plans[1]!.cutting_seconds, nocaps.plans[1]!.change_seconds]).toEqual([
+      5180.2, 360,
+    ]);
   });
 });
