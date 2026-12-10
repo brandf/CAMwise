@@ -2950,7 +2950,26 @@ export function estPocket(
  * for the contour fields alone — the fallback stands as the
  * stored-job price, and if the fixtures are ever regenerated
  * (parent-owned) the fields arrive with them and the
- * eight_parts replan pins re-pin by the measured -0.2 s. */
+ * eight_parts replan pins re-pin by the measured -0.2 s.
+ * Concave-arc vanish (v426concavearcvanish, kinkfinish §4.1):
+ * a concave arc (theta < 0, centre outside) has offset radius
+ * r-d outward, so past d = r it drops and its neighbours
+ * miter-trim — the local term theta*d becomes
+ * 2*tan(theta/2)*d + (theta-2*tan(theta/2))*r, continuous at
+ * d = r (the mirror of estFacing's convex vanish). Subtract
+ * (theta-2*tan(theta/2))*(d-r) per such arc, after the cap
+ * (the cap absorbs convex-kink excess, not the vanish:
+ * tangent fillet90 reads F = 2*pi exactly and corrects exact
+ * — flown 205.173 at d = 6.35 vs factor 207.013 for an r2
+ * fillet, corrected 205.145 on rounded fields; sweep over
+ * tangent fillets phi 30-150deg resid 0.0000). A kinked
+ * concave arc's exact term also carries its junction deltas
+ * and a pre-vanish trim, so the correction is approximate
+ * there (improves every probed case at d <= 6.35, the
+ * largest standard tool radius; kink45 stays trim-dominated
+ * +3.65 at d = 6.35). |theta| >= pi (semicircular bite) is
+ * excluded: 2*tan(theta/2) is unbounded and the generator
+ * trims the filled bite — that over-price stands. */
 function outerContourPerim(
   e: PlanInputLayer["est"],
   perim: number,
@@ -3002,6 +3021,13 @@ function outerContourPerim(
       exact -= 2 * h + (Math.PI - 4) * d - bridge;
     } else if (h < d) {
       exact += (4 - Math.PI) * d;
+    }
+  }
+  // Concave-arc vanish (see above): past d = r the arc drops
+  // and the neighbours miter-trim.
+  for (const [theta, r] of e.contour_arcs ?? []) {
+    if (theta < 0 && theta > -Math.PI && d > r) {
+      exact -= (theta - 2 * Math.tan(theta / 2)) * (d - r);
     }
   }
   return Number.isFinite(exact) && exact > 0 ? exact : steiner;
