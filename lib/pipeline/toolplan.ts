@@ -2157,7 +2157,7 @@ function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings,
  * the bottom (two contour traversals, not one per stepdown
  * as the old formula charged), entered from clearance once
  * per loop. */
-function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings): number {
+export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings): number {
   const e = layer.est;
   const perim = e.perimeter_mm ?? 0;
   const depth = e.depth_mm ?? layer.cut_depth;
