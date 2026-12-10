@@ -64,12 +64,13 @@ st._part_z_top = {};
 // minimal case's tool.
 const tool = makeEndmill(6.35, st);
 
-function child(perimeter: number, shrink: number) {
+function child(perimeter: number, shrink: number, collapse?: number) {
   return {
     bbox_mm: [40, 40, 60, 60] as [number, number, number, number],
     perimeter_mm: perimeter,
     shrink,
     start_mm: [60, 50] as [number, number],
+    ...(collapse !== undefined ? { collapse_mm: collapse } : {}),
   };
 }
 
@@ -198,5 +199,95 @@ describe("estFinish: child-pocket outer finish contours are priced", () => {
       est: { ...CIRCLE, child_outers: [child(62.832, 6.283)] },
     };
     expect(estFinish(L, tool, st)).toBeCloseTo(14.861, 3);
+  });
+});
+
+// childouterprice §4.2 (v426steinerchild): the degenerate-shrink
+// Steiner fallback over-prices a sharp/hairpin child whose ring
+// does not form at the tool radius at all — the generator skips
+// it (tool_too_large, no ring fits at wall offset toolR) while
+// estFinish prices the Steiner contour. Measured §0 (battery
+// v426steinerchild, probe ~/workspace/tmp-scratch/
+// v426steinerchild/probe.ts, outer rect 80 / island 40, EM6.35,
+// no-child flown = est 33.5662 s):
+//   rect 6x6 (P24 S8, shrink contour -1.400, Steiner 4.051):
+//     skipped, flown incr 0, est incr +1.394.
+//   hairpin 6x30 (P66.299 S24.420, Steiner 46.350): skipped,
+//     flown 0, est +4.073.
+//   tri 10.9 (P32.7 S10.392, Steiner 12.751): skipped, est +1.887.
+//   rect 6x20 (P52 S8, shrink contour +26.600): skipped,
+//     est +2.773 — vanishing is not fallback-only.
+//   spike-body (P107.801 S284.028, Steiner 87.852): FLIES, flat
+//     contour 104.88, flown incr 7.966, est Steiner incr 6.829 —
+//     the forming-hairpin fallback UNDER-prices; no exact contour
+//     is a function of (perimeter, shrink), so it stays (pin).
+// The exact signal is the record's collapse_mm (largest wall
+// offset forming a ring, loop_rings convention): measured
+// rect6/rect6x20 3.026, tri10.9 3.164, hairpin 2.720 — all
+// <= toolR 3.175, exactly the skipped set; spike-body 5.065 and
+// rect20 10.026 > toolR, flown.
+describe("estFinish: vanishing child (collapse <= toolR) prices nothing", () => {
+  const base = { perimeter_mm: 320, depth_mm: 8, loop_count: 1, shrink: 8 };
+  const incr = (c: ReturnType<typeof child>, t = tool) =>
+    estFinish(pocket({ ...base, child_outers: [c] }), t, st) -
+    estFinish(pocket({ ...base }), t, st);
+
+  test("sharp rect 6x6: Steiner fallback priced a skipped contour", () => {
+    // Base incr +1.394 (Steiner 4.051 helical+flat+entry);
+    // generator flies nothing.
+    expect(incr(child(24, 8, 3.026))).toBeCloseTo(0, 3);
+  });
+
+  test("hairpin child: Steiner fallback priced a skipped contour", () => {
+    // Base incr +4.073 (Steiner 46.350); generator flies nothing.
+    expect(incr(child(66.299, 24.42, 2.72))).toBeCloseTo(0, 3);
+  });
+
+  test("sharp tri 10.9: collapse just under toolR prices nothing", () => {
+    // Base incr +1.887 (Steiner 12.751); collapse 3.164 <= 3.175.
+    expect(incr(child(32.7, 10.392, 3.164))).toBeCloseTo(0, 3);
+  });
+
+  test("vanishing rect 6x20: positive shrink contour still skipped", () => {
+    // Shrink contour +26.600 priced +2.773 on base; the ring
+    // does not form (collapse 3.026 <= toolR), generator skips.
+    expect(incr(child(52, 8, 3.026))).toBeCloseTo(0, 3);
+  });
+
+  test("forming child (collapse > toolR) priced as today", () => {
+    // Rect 20x20 collapse 10.026: shrink contour 54.600,
+    // increment 4.619 — the collapse guard must not eat it.
+    expect(incr(child(80, 8, 10.026))).toBeCloseTo(4.619, 3);
+  });
+
+  test("collapse is tool-relative: rect 6x6 forms under EM3.175", () => {
+    // toolR 1.5875 < collapse 3.026: shrink contour
+    // 24 - 8*1.5875 = 11.300, feed 15.88 / plunge 5.29,
+    // increment 2.989 measured on base.
+    expect(incr(child(24, 8, 3.026), makeEndmill(3.175, st)))
+      .toBeCloseTo(2.989, 3);
+  });
+
+  test("absent collapse: stored record keeps Steiner fallback", () => {
+    // No collapse signal, never invented: rect 6x6 without the
+    // field prices the Steiner contour as today (+1.394).
+    expect(incr(child(24, 8))).toBeCloseTo(1.394, 3);
+  });
+
+  test("non-finite / never-collapse records price as today", () => {
+    // NaN collapse is no signal; 9999 is the degenerate
+    // never-collapses cap — neither may skip a priced contour.
+    expect(incr(child(80, 8, Number.NaN))).toBeCloseTo(4.619, 3);
+    expect(incr(child(80, 8, 9999))).toBeCloseTo(4.619, 3);
+  });
+
+  test("decision pin: forming hairpin keeps Steiner fallback", () => {
+    // Spike-body collapse 5.065 > toolR, shrink contour
+    // -793.988: Steiner 87.852 prices incr 6.829 against flown
+    // 7.966 (flat contour 104.88, §0) — under by 1.137 s, and
+    // no exact form exists from (perimeter, shrink, collapse).
+    // Pinned as the accepted guard, mirroring the parent-outer
+    // degenerate-shrink rule.
+    expect(incr(child(107.801, 284.028, 5.065))).toBeCloseTo(6.829, 3);
   });
 });

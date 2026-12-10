@@ -215,12 +215,19 @@ export interface IslandRecord {
  * slice 8): the generator cuts its rings as a second ring set
  * in the parent pocket's layer. `shrink` is the child's loop
  * shrink (the ring-length factor); `start_mm` is the child's
- * first vertex, which its ring starts derive from. */
+ * first vertex, which its ring starts derive from.
+ * `collapse_mm` (v426steinerchild) is the largest wall offset
+ * at which the child outline still forms a ring — the
+ * loop_rings collapse convention (bisection, rounded UP to
+ * 3 dp, 9999 when it never collapses). Absent means the record
+ * predates the field: the estimator prices as before, never
+ * invented. */
 export interface ChildOuterRecord {
   bbox_mm: [number, number, number, number];
   perimeter_mm: number;
   shrink: number;
   start_mm: [number, number];
+  collapse_mm?: number;
 }
 
 /** One through-cut wire (V4.24 Finding-6 start_mm port): the
