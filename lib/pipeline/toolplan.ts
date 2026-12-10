@@ -568,6 +568,27 @@ function isThroughCut(layer: PlanInputLayer): boolean {
   return layer.layer.includes("THROUGH_CUT");
 }
 
+/** Intermediate trim regime (shrinklarge §4.1,
+ * v426trimcapcensus): linear ring-0 positive but already
+ * trimmed (60x40 pocket + spike half-width 1: shrink 64.131,
+ * EM6.35 price 9.529 vs Steiner form 75.797) still
+ * under-prices. The proposed cap shrink <= perim/collapse was
+ * censused (34 shapes x 4 offsets, battery_v426trimcapcensus
+ * §0) and rejected: legit tangential shapes sit at
+ * shrink/cap 1.000-1.002 and non-tangential legit shapes at
+ * 0.11-0.98 (cap vacuous, never harmful there), but
+ * collapse_mm is pinch-collapse of the non-trimming
+ * offsetLoop — not inradius — and is non-monotonic in spike
+ * width (half-width 0.5/1/2/3/5: collapse 14.862/6.294/
+ * 14.287/9.901/5.902), so the capped price closes 13% of the
+ * gap at half-width 1 (18.453), never bites at half-width 3
+ * (cap 25.684 > shrink 24.380), and applied before the
+ * shrinklarge Steiner crossing fallback it would pre-empt it
+ * (49.253 instead of 75.436). No cap here. The fix needs
+ * d-aware inputs the est does not carry — classifier-emitted
+ * trim-event distance / post-trim shrink (piecewise-linear
+ * P(d)) — pinned in shrink_trim_cap_census.test.ts. */
+
 /** Degenerate-shrink guard (estprofileshrink §4.2,
  * v426shrinkguard): loopShrink explodes on a hairpin loop
  * (turn ~pi: 2*tan(run/2) reads ~7e15 on kookabus P02) and
