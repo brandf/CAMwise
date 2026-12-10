@@ -38,6 +38,21 @@
 // delta is the only term that moves. RED on base by
 // exactly the named delta, controls pass on both trees.
 //
+// Placed-0 / full-coverage (v426tabbedplaced0): a single
+// contour placing no tab (fit cap, count 0, or length
+// <= 0.01 filtering every span) flies its first bottom
+// segment diagonal hypot(seg, thick) at feed from the
+// descent's tabHeight end; seg is invisible to the est,
+// so the bound thick/feed is priced. Multi-contour
+// placed-0 loops reposition/plunge to zBot and fly flat
+// exact. Full-coverage spans ride flat at tabHeight and
+// never reach zBot, but the XY length flown is the priced
+// contourPerim — exact, no term (the multi-contour
+// reposition plunge to tabHeight is v426tabbedreposition).
+// Bench census: no single placed-0 and no full-coverage
+// loop in any plan of the five jobs; kookabus carries one
+// multi placed-0 loop per plan (exact).
+//
 // Run: bun test lib/pipeline/profile_tabbed_bottom.test.ts
 import { describe, test, expect } from "bun:test";
 import {
@@ -74,6 +89,9 @@ function settings(tabs: ToolplanConfig["tabs"]) {
 const stOff = settings({ count: 4, enabled: false, length_mm: 5, thickness_mm: 1 });
 const stTabs = settings({ count: 4, enabled: true, length_mm: 5, thickness_mm: 1 });
 const stThick3 = settings({ count: 4, enabled: true, length_mm: 5, thickness_mm: 3 });
+const stCount0 = settings({ count: 0, enabled: true, length_mm: 5, thickness_mm: 1 });
+const stCount1 = settings({ count: 1, enabled: true, length_mm: 5, thickness_mm: 1 });
+const stLen0 = settings({ count: 4, enabled: true, length_mm: 0, thickness_mm: 1 });
 // EM6.35: feed 30, plunge 10, stepdown 3 (makeEndmill).
 const tool = makeEndmill(6.35, stOff);
 // EM12.70: feed 30, plunge 10, stepdown 3 (capped).
@@ -175,14 +193,29 @@ function terms(
     helical += (contours * (Math.hypot(per, drop) - per)) / feed;
   }
   let tabbed = 0;
-  if (tabs && contourPerim > 0 && tabs.length > 0.01) {
-    const ns = distribute(per, contours, tabs.count, tabs.length);
-    let transitions = 0;
-    for (const n of ns) {
-      if (n > 0 && per / n > tabs.length + 2 * toolR) transitions += 2 * n;
+  if (tabs && contourPerim > 0 && tabs.thick > 0) {
+    if (tabs.length > 0.01) {
+      const ns = distribute(per, contours, tabs.count, tabs.length);
+      let transitions = 0;
+      for (const n of ns) {
+        if (n > 0 && per / n > tabs.length + 2 * toolR) transitions += 2 * n;
+      }
+      if (contours === 1 && transitions > 0) transitions += 1;
+      tabbed = (transitions * tabs.thick) / plunge;
+      // Placed-0 single contour (v426tabbedplaced0): spans
+      // empty, descent ends at tabHeight at the start, and
+      // contourMoves(zBot, zBot) flies the first segment
+      // diagonal hypot(seg, thick) at feed. seg is invisible
+      // to the est, so the bound thick/feed is priced
+      // (hypot(seg,thick)-seg < thick for every seg > 0).
+      // Multi-contour placed-0 loops are repositioned and
+      // plunged to zBot, flat exact, no bound.
+      if (contours === 1 && ns[0] === 0) tabbed += tabs.thick / feed;
+    } else if (contours === 1) {
+      // Length <= 0.01: tabSpans filters every span out
+      // (width > 0.01 required), same empty-span diagonal.
+      tabbed = tabs.thick / feed;
     }
-    if (contours === 1 && transitions > 0) transitions += 1;
-    tabbed = (transitions * tabs.thick) / plunge;
   }
   return { base, helical, tabbed };
 }
@@ -246,16 +279,58 @@ describe("estProfile: bottom tabbed traversal prices the lift/drop verticals", (
     expect(estProfile(L, tool, stTabs)).toBeCloseTo(base + helical, 9);
   });
 
-  test("hostile: fit cap places no tab — contour too short, delta 0", () => {
+  test("placed-0 fit cap, single contour: diagonal bound thick/feed priced", () => {
     // Through-cut perim 45, EM12.70: contour 5.102, count 2
     // length 5, fit cap floor(5.102/7.5) = 0, so
-    // distributeTabs places none and tabbedContourMoves
-    // traverses flat (the start-height diagonal over the
-    // first segment is a named residual, not priced here).
+    // distributeTabs places none, spans are empty, and the
+    // bottom traversal's first segment flies diagonal from
+    // tabHeight to zBot (generator pin:
+    // lib/execution/tabbed_placed0.test.ts, 8x8 slot first
+    // seg 1.650, extra hypot(1.65,1)-1.65 = 0.279 mm =
+    // 0.0093 s at feed 30). seg is invisible to the est;
+    // the bound 1/30 = 0.0333 s is priced.
     const L = layer("THROUGH_CUT", 45, 10);
     const { base, helical, tabbed } = terms(L, tool127, { count: 2, length: 5, thick: 1 });
+    expect(tabbed).toBeCloseTo(1 / 30, 9);
+    expect(estProfile(L, tool127, stTabs)).toBeCloseTo(base + helical + tabbed, 9);
+  });
+
+  test("placed-0 count 0, single contour: diagonal bound priced", () => {
+    // Config count 0 with tabs enabled: useTabs still holds
+    // (rough levels stop at tabHeight), spans empty, same
+    // first-segment diagonal on a full-size contour.
+    const L = layer("PROFILE_THRU", 96, 10);
+    const { base, helical, tabbed } = terms(L, tool, { count: 0, length: 5, thick: 1 });
+    expect(tabbed).toBeCloseTo(1 / 30, 9);
+    expect(estProfile(L, tool, stCount0)).toBeCloseTo(base + helical + tabbed, 9);
+  });
+
+  test("placed-0 thickness 3: bound scales with thickness", () => {
+    const L = layer("THROUGH_CUT", 45, 10);
+    const { base, helical, tabbed } = terms(L, tool127, { count: 2, length: 5, thick: 3 });
+    expect(tabbed).toBeCloseTo(3 / 30, 9);
+    expect(estProfile(L, tool127, stThick3)).toBeCloseTo(base + helical + tabbed, 9);
+  });
+
+  test("hostile: length 0, single contour — spans filtered, bound priced", () => {
+    // tabSpans keeps only spans wider than 0.01, so a zero
+    // (or negative) configured length flies the empty-span
+    // diagonal even though distributeTabs would place tabs.
+    const L = layer("PROFILE_THRU", 96, 10);
+    const { base, helical, tabbed } = terms(L, tool, { count: 4, length: 0, thick: 1 });
+    expect(tabbed).toBeCloseTo(1 / 30, 9);
+    expect(estProfile(L, tool, stLen0)).toBeCloseTo(base + helical + tabbed, 9);
+  });
+
+  test("control: multi-contour placed-0 loops — repositioned to zBot, no bound", () => {
+    // 2 contours, per-contour 2.551, fit cap 0 on both:
+    // each loop is repositioned and plunged to entryZ =
+    // zBot (firstTab false), then flat — exact, bound 0.
+    // (Bench form: kookabus P02 ns[0,1,1,1].)
+    const L = layer("THROUGH_CUT", 45, 10, 2);
+    const { base, helical, tabbed } = terms(L, tool127, { count: 1, length: 4.5, thick: 1 });
     expect(tabbed).toBe(0);
-    expect(estProfile(L, tool127, stTabs)).toBeCloseTo(base + helical, 9);
+    expect(estProfile(L, tool127, stCount1)).toBeCloseTo(base + helical, 9);
   });
 
   test("hostile: thickness >= depth — useTabs false, bottom flat, delta 0", () => {
