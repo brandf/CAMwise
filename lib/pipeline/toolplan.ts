@@ -2480,6 +2480,15 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
           }
           for (const child of e.child_outers ?? []) {
             if (!(child.perimeter_mm > 0) || !Number.isFinite(child.perimeter_mm)) continue;
+            // Vanishing child (collapse <= toolR) flies no
+            // ring here either (v426steinerchild).
+            if (
+              child.collapse_mm !== undefined &&
+              Number.isFinite(child.collapse_mm) &&
+              child.collapse_mm <= toolR
+            ) {
+              continue;
+            }
             let childContour = child.perimeter_mm - child.shrink * toolR;
             if (!(childContour > 0) || !Number.isFinite(childContour)) {
               childContour = child.perimeter_mm - 2 * Math.PI * toolR;
@@ -2628,12 +2637,23 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
     // inward offset trims sharp corners by the record's
     // shrink — the form estPocketIsland prices its ring sets
     // with), flown helical + flat and entered from clearance
-    // like a loop. A degenerate shrink (non-finite, or a
+    // like a loop. A child whose collapse distance is at or
+    // below the tool radius forms no ring at the wall offset
+    // — the generator skips it (tool_too_large) — so it
+    // prices nothing, whatever its shrink contour reads
+    // (v426steinerchild: rect 6x6 / hairpin / rect 6x20
+    // children priced 1.394 / 4.073 / 2.773 s of contour the
+    // generator never flies). Absent/non-finite collapse
+    // (stored records predating the field) is no signal and
+    // prices as before. A degenerate shrink (non-finite, or a
     // hairpin outline whose shrink swallows the contour)
     // falls back to the Steiner contour, never a negative
-    // price; a child too small to form a contour at all
-    // prices nothing, as the generator's offset vanishes and
-    // no wall contour is flown. Records with no usable
+    // price — for a forming hairpin that under-prices
+    // (spike-body Steiner 87.852 vs flown flat 104.88,
+    // decision pin in est_finish_child_outer.test.ts); a
+    // child too small to form a contour at all prices
+    // nothing, as the generator's offset vanishes and no
+    // wall contour is flown. Records with no usable
     // perimeter price nothing (never invented); every usable
     // record is priced, as the generator flies every child
     // outer loop — except a child loop clipped by its own
@@ -2641,6 +2661,13 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
     for (const [ci, child] of (e.child_outers ?? []).entries()) {
       if (clippedLoops.has(ci + 1)) continue;
       if (!(child.perimeter_mm > 0) || !Number.isFinite(child.perimeter_mm)) continue;
+      if (
+        child.collapse_mm !== undefined &&
+        Number.isFinite(child.collapse_mm) &&
+        child.collapse_mm <= toolR
+      ) {
+        continue;
+      }
       let childContour = child.perimeter_mm - child.shrink * toolR;
       if (!(childContour > 0) || !Number.isFinite(childContour)) {
         childContour = child.perimeter_mm - 2 * Math.PI * toolR;

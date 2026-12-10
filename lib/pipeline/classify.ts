@@ -3746,6 +3746,17 @@ async function classifySolid(
             perimeter_mm: pyRound(segsPerimeter(q.segs), 3),
             shrink: pyRound(loopShrink(q.poly), 3),
             start_mm: cstart,
+            // v426steinerchild: the child's collapse distance,
+            // the loop_rings convention (bisection, ceil 3 dp,
+            // 9999 never-collapses) — estFinish prices no wall
+            // contour when collapse <= toolR, the ring the
+            // generator skips as tool_too_large.
+            collapse_mm: (() => {
+              const geom = classSegsToGeomSegs(q.segs, q.poly);
+              if (!geom) return 9999;
+              const c = loopCollapseMm({ layer: "", segs: geom, closed: true }, q.poly);
+              return Number.isFinite(c) ? Math.ceil(c * 1000) / 1000 : 9999;
+            })(),
           });
         }
       }
