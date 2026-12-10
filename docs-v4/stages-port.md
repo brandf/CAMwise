@@ -519,7 +519,7 @@ runs the B16 facing fix-up against the B7 stockTop, then
 toolplan recorded in each job's `config_snapshot`
 (`tool_change_seconds` 120, tabs thickness 1.0) — code
 defaults (300 / 3.0, no caps/min-dims/z-tops) are a different,
-wrong recipe (container 223.0/300 vs the canonical 238.0/120).
+wrong recipe (container 223.8/300 vs the canonical 238.8/120).
 Multipart's final plan calls the same core with caller-measured
 overrides (`opts.profileCaps` / `opts.partMinDims`, used
 verbatim — v426multipartplan): its caps are measured on
@@ -538,9 +538,9 @@ What it proves, and what it does not:
   (D-drill tools, EM0.50 pockets, pre-B24 overcut eligibility,
   an older estimator) over layers the current classifier no
   longer emits. Canonical re-plan vs stored (cutting/change):
-  container 238.0/120 vs 243.5/120, real_container_auto
-  165.8/240 vs 215.6/240, machined 208.3/120 vs 228.7/120,
-  eight_parts 671.8/120 vs 674.0/120, kookabus 5133.9/360 vs
+  container 238.8/120 vs 243.5/120, real_container_auto
+  165.8/240 vs 215.6/240, machined 208.9/120 vs 228.7/120,
+  eight_parts 672.7/120 vs 674.0/120, kookabus 5135.6/360 vs
   15296.3/480. Pinned in `lib/pipeline/replan_job.test.ts`
   (this list pinned to it by
   `lib/pipeline/stages_doc_replan_pin.test.ts`); a move there
@@ -552,7 +552,10 @@ What it proves, and what it does not:
   generator + estimator (D18.80 est 1976.8 → 1757.0, −219.8;
   motion −207.7), and 5353.7 − 219.8 = 5133.9 exactly; that
   slice re-pinned T24 but missed the replan/multipart pins,
-  and this list lagged until v426stagesdoc5353.
+  and this list lagged until v426stagesdoc5353. Then
+  5133.9 → 5135.6 by the v426ramphoriz + v426helical3d
+  stacked 3D ramp/contour pricing (combined measured on the
+  stacked tree; container/machined/eight moved with it).
 - **The slice proof is branch-vs-base under this helper**
   (same stored job files both sides), plus fresh-CLI totals
   branch == base when the estimator/classifier is touched.
