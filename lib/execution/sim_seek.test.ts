@@ -1424,6 +1424,22 @@ describe("heavy-region mid-slice resim (v424sweep)", () => {
     // a range error (tier table 494 entries vs the prep grid's 133).
     // This mirrors probe_resim2 exactly.
     const grid = createSimGrid(prep.stock, data.pitchMm, data.nx, data.ny);
+    // The resim grid must carry the LOG HEADER's scalars — it
+    // seeks in this log, so origin/pitch/dims/top come from the
+    // header, not the job (v426snapheavygrid M1 pin): the fixture
+    // pair has drifted — prep.stock top_mm is 21.8 while the
+    // staging log header top is 22 (origin 0/0 both, pitch/dims
+    // already log-sourced above). This grid never serialises, so
+    // unlike the 750 ms bar test (v426snapfixture) no loader
+    // refuses it and the garbage/timing assertions below are
+    // unaffected — the pin exists so the grid source cannot
+    // silently disagree with the log again.
+    expect(grid.topMm).toBe(data.topMm);
+    expect(grid.x0).toBe(data.x0);
+    expect(grid.y0).toBe(data.y0);
+    expect(grid.pitchMm).toBe(data.pitchMm);
+    expect(grid.nx).toBe(data.nx);
+    expect(grid.ny).toBe(data.ny);
     grid.tiers.set(data.tierTable);
     const state = createSeekState();
     const peakMB = (): number => process.resourceUsage().maxRSS / 1024;
