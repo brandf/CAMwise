@@ -290,3 +290,134 @@ describe("generator hostile: clipped child loop flies nothing", () => {
     expect(estS).toBeCloseTo(65.806, 3);
   });
 });
+
+// Per-child attribution (childclipprice §4.4, v426childattrib):
+// an invalid / outside / layer-sized child bbox used to
+// disengage attribution for the WHOLE entry, so a second,
+// valid child provably clipped by its island still priced
+// child + island (phantom 18.910 on the rects above), and a
+// clipped parent beside an invalid child priced in full too.
+// Attribution is per child: valid hosts prove clips as above,
+// invalid children are absent from the host list and price
+// exactly as today in the fallthrough. Measured §0
+// (battery_v426childattrib_2026-12-10.log, probe
+// ~/workspace/tmp-scratch/v426childattrib/probe.ts): targets
+// are the same est with the clipped child + island2 removed,
+// measured on base f9d3b6e.
+describe("estFinish: invalid child bbox does not shield a valid clip", () => {
+  const validClipped = {
+    bbox_mm: [45, 45, 95, 95] as B,
+    perimeter_mm: 200, shrink: 8, start_mm: [95, 70] as [number, number],
+  };
+  const mixed = (extra: object, extraFirst = false) => pocket({
+    perimeter_mm: 400, depth_mm: 8, loop_count: 1, shrink: 8,
+    bbox_mm: [20, 20, 120, 120] as B,
+    island_count: 2,
+    islands: [
+      island(280, [35, 35, 105, 105]),
+      island(60, [80, 60, 90, 80]),
+    ],
+    child_outers: (extraFirst ? [extra, validClipped] : [validClipped, extra]) as never,
+  });
+  const invalid = {
+    bbox_mm: [95, 45, 45, 95] as B,
+    perimeter_mm: 160, shrink: 8, start_mm: [95, 70] as [number, number],
+  };
+
+  test("invalid second child: valid clip subtracts, invalid prices", () => {
+    // Base: 75.747 (today price); target parent + island +
+    // invalid child 56.838.
+    expect(estFinish(mixed(invalid), tool, st, [])).toBeCloseTo(56.838, 3);
+  });
+
+  test("invalid first child: index mapping subtracts the valid one", () => {
+    expect(estFinish(mixed(invalid, true), tool, st, [])).toBeCloseTo(56.838, 3);
+  });
+
+  test("NaN child bbox: same per-child subtraction", () => {
+    const nan = { ...invalid, bbox_mm: [NaN, 45, 95, 95] as B };
+    expect(estFinish(mixed(nan), tool, st, [])).toBeCloseTo(56.838, 3);
+  });
+
+  test("outside child bbox: valid clip subtracts, outside prices", () => {
+    // Base: 78.412; target 59.502.
+    const outside = {
+      bbox_mm: [100, 45, 150, 95] as B,
+      perimeter_mm: 200, shrink: 8, start_mm: [150, 70] as [number, number],
+    };
+    expect(estFinish(mixed(outside), tool, st, [])).toBeCloseTo(59.502, 3);
+  });
+
+  test("layer-sized child bbox: valid clip subtracts, layer-sized prices", () => {
+    // Base: 91.742; target 72.833. The layer-sized record
+    // contains both islands — excluded from hosts, island2
+    // still attributes to the valid child, island to parent.
+    const layerSized = {
+      bbox_mm: [20, 20, 120, 120] as B,
+      perimeter_mm: 400, shrink: 8, start_mm: [120, 70] as [number, number],
+    };
+    expect(estFinish(mixed(layerSized), tool, st, [])).toBeCloseTo(72.833, 3);
+  });
+
+  test("outside host-competitor containing island2 does not steal it", () => {
+    // Bbox [75,50,125,90] is smaller than the valid child and
+    // contains island2, but reaches outside the layer: not a
+    // host. Island2 attributes to the valid child (gap 5).
+    // Base: 77.079; target 58.170.
+    const competitor = {
+      bbox_mm: [75, 50, 125, 90] as B,
+      perimeter_mm: 180, shrink: 8, start_mm: [125, 70] as [number, number],
+    };
+    expect(estFinish(mixed(competitor), tool, st, [])).toBeCloseTo(58.170, 3);
+  });
+
+  test("parent clipped beside an invalid child: invalid child only", () => {
+    // Base: 56.838 (today price); child-only 9.941.
+    const L = pocket({
+      perimeter_mm: 400, depth_mm: 8, loop_count: 1, shrink: 8,
+      bbox_mm: [20, 20, 120, 120],
+      island_count: 1,
+      islands: [island(280, [45, 35, 115, 105])],
+      child_outers: [{
+        bbox_mm: [100, 50, 60, 90] as B,
+        perimeter_mm: 160, shrink: 8, start_mm: [100, 70] as [number, number],
+      }],
+    });
+    expect(estFinish(L, tool, st, [])).toBeCloseTo(9.941, 3);
+  });
+
+  test("parent + valid child clipped beside invalid: invalid only, not zero", () => {
+    // Base: 73.082; entered 1 (the invalid child), so the
+    // entered===0 zero must not fire. Target 9.941.
+    const L = pocket({
+      perimeter_mm: 400, depth_mm: 8, loop_count: 1, shrink: 8,
+      bbox_mm: [20, 20, 120, 120],
+      island_count: 2,
+      islands: [
+        island(280, [45, 35, 115, 105]),
+        island(60, [85, 60, 95, 80]),
+      ],
+      child_outers: [
+        {
+          bbox_mm: [60, 50, 100, 90] as B,
+          perimeter_mm: 160, shrink: 8, start_mm: [100, 70] as [number, number],
+        },
+        invalid,
+      ],
+    });
+    expect(estFinish(L, tool, st, [])).toBeCloseTo(9.941, 3);
+  });
+
+  test("step edge on the valid child wall still guards beside invalid", () => {
+    // Deeper pocket sharing the valid child's right wall
+    // rescues its ring: full today price, invalid included.
+    expect(estFinish(mixed(invalid), tool, st, [sibling([95, 45, 145, 95])]))
+      .toBeCloseTo(75.747, 3);
+  });
+
+  test("siblings unknown beside invalid: priced as today", () => {
+    expect(estFinish(mixed(invalid), tool, st)).toBeCloseTo(75.747, 3);
+    expect(estFinish(mixed(invalid), tool, st, []))
+      .not.toBeCloseTo(estFinish(mixed(invalid), tool, st), 3);
+  });
+});
