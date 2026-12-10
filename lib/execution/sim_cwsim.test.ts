@@ -18,7 +18,7 @@ import {
   CwsimError, createMemoryCwsimSink, parseToolpathsHash,
   readCwsim, readCwsimForJob, writeCwsim,
 } from "./sim_cwsim.ts";
-import type { CwsimJobExpectation, CwsimMetadata } from "./sim_cwsim.ts";
+import type { CwsimJobExpectation, CwsimWriteMetadata } from "./sim_cwsim.ts";
 import { acquireDawn } from "./dawn.ts";
 import {
   compareFrames, createRaycaster, orbitCamera, raycastFrameCpu, uploadSimGrid,
@@ -26,7 +26,11 @@ import {
 
 const BENCH_CONTAINER_JOB = "docs-v4/bench/runs/jobs/container/job.json";
 const HASH = "0123456789abcdef";
-const META: CwsimMetadata = { toolpathsHash: HASH, sliceIndex: 7, moves: 1234 };
+// Writer meta (sheet required, v426sheetwriter): the stock256
+// extent sheet; roundTrip re-derives it for other pitches.
+const META: CwsimWriteMetadata = {
+  toolpathsHash: HASH, sliceIndex: 7, moves: 1234, sheetXMm: 25.6, sheetYMm: 25.6,
+};
 
 /** A 256×256-column stock (one chunk), pitch 0.1 mm, top 10 mm. */
 function stock256(topMm = 10, pitchMm = 0.1): SimGrid {
@@ -67,12 +71,21 @@ function expectGridsIdentical(a: SimGrid, b: SimGrid): void {
   }
 }
 
-function roundTrip(grid: SimGrid, meta: CwsimMetadata = META, fmap: Parameters<typeof writeCwsim>[2] = null): SimGrid {
+function roundTrip(grid: SimGrid, meta?: CwsimWriteMetadata, fmap: Parameters<typeof writeCwsim>[2] = null): SimGrid {
+  // Default sheet = the grid extent (a sheet that ceil-quantizes
+  // to exactly this grid at any pitch).
+  const m: CwsimWriteMetadata = meta ?? {
+    ...META, sheetXMm: grid.nx * grid.pitchMm, sheetYMm: grid.ny * grid.pitchMm,
+  };
   const { sink, bytes } = createMemoryCwsimSink();
-  const written = writeCwsim(grid, meta, fmap, sink);
+  const written = writeCwsim(grid, m, fmap, sink);
   expect(written.bytes).toBe(bytes().length);
-  const read = readCwsim(bytes(), meta.toolpathsHash);
-  expect(read.meta).toEqual(meta);
+  const read = readCwsim(bytes(), m.toolpathsHash);
+  // Meta round-trips; the sheet comes back as the f32 header
+  // value, within f32 rounding of the written f64.
+  expect({ ...read.meta, sheetXMm: m.sheetXMm, sheetYMm: m.sheetYMm }).toEqual(m);
+  expect(Math.abs(read.meta.sheetXMm! - m.sheetXMm)).toBeLessThan(1e-3);
+  expect(Math.abs(read.meta.sheetYMm! - m.sheetYMm)).toBeLessThan(1e-3);
   return read.grid;
 }
 
@@ -149,7 +162,13 @@ describe("named refusals", () => {
     allocateChunk(grid, 0, 0, 0);
     const { sink, bytes } = createMemoryCwsimSink();
     writeCwsim(grid, META, null, sink);
-    return bytes();
+    // Legacy shape: zero the recorded sheet tail (135..142) —
+    // byte-identical to a pre-sheetceil file, which is what the
+    // refusal tests below were written against (the writer can
+    // no longer omit the sheet, v426sheetwriter).
+    const legacy = bytes().slice();
+    legacy.fill(0, 135, 143);
+    return legacy;
   }
 
   test("bad magic", () => {
@@ -244,7 +263,7 @@ describe("named refusals", () => {
     // file with no recorded sheet keeps the ceil-window check.
     const grid = stock256(); // 256 cols @ 0.1, origin (0,0), top 10
     allocateChunk(grid, 0, 0, 0);
-    const meta: CwsimMetadata = { ...META, sheetXMm: 25.55, sheetYMm: 25.52 };
+    const meta: CwsimWriteMetadata = { ...META, sheetXMm: 25.55, sheetYMm: 25.52 };
     const { sink, bytes } = createMemoryCwsimSink();
     writeCwsim(grid, meta, null, sink);
     const recorded = bytes();
@@ -414,9 +433,13 @@ describe("F-map section", () => {
 describe("bench container", () => {
   test("round-trip + raycast from the file, identical to the grid", async () => {
     const job = JSON.parse(readFileSync(BENCH_CONTAINER_JOB, "utf8")) as Record<string, unknown>;
-    const { grid } = simulateAllIntervals(prepareSim(job));
+    const prep = prepareSim(job);
+    const { grid } = simulateAllIntervals(prep);
     const { sink, bytes } = createMemoryCwsimSink();
-    const written = writeCwsim(grid, { toolpathsHash: HASH, sliceIndex: 3, moves: 320 }, null, sink);
+    const written = writeCwsim(grid, {
+      toolpathsHash: HASH, sliceIndex: 3, moves: 320,
+      sheetXMm: prep.stock.x_mm, sheetYMm: prep.stock.y_mm,
+    }, null, sink);
     console.log(`container .cwsim: ${(written.bytes / 1e6).toFixed(2)} MB (${written.chunks} chunks, ${(written.payloadBytes / 1e6).toFixed(2)} MB payloads)`);
     const read = readCwsim(bytes(), HASH);
     expectGridsIdentical(grid, read.grid);
@@ -480,7 +503,9 @@ describe("job caller contract (v426cwsimcaller)", () => {
 
     // The matching job loads, identical to the archive read.
     const read = readCwsimForJob(file, job);
-    expect(read.meta).toEqual(META);
+    // Meta round-trips (sheet as its f32 header value).
+    expect({ ...read.meta, sheetXMm: META.sheetXMm, sheetYMm: META.sheetYMm }).toEqual(META);
+    expect(Math.abs(read.meta.sheetXMm! - META.sheetXMm)).toBeLessThan(1e-4);
     expect(read.grid.pitchMm).toBe(0.1);
     expectGridsIdentical(grid, read.grid);
 

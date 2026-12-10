@@ -66,10 +66,12 @@
 //     131..134 chunk-index entries u32
 //     135..138 sheetXMm f32 — the exact sheet size the grid was
 //              ceil-quantized from (0 = not recorded, legacy
-//              files). f32, not f64: the reserved tail is 10
-//              bytes, and f32 rounding (≤ ~3e-5 mm on a 600 mm
-//              sheet) is still three orders under the pitch
-//              window it closes (v426sheetceil, cwsimorigin 4.2)
+//              files only: the writer requires the sheet in its
+//              meta, v426sheetwriter). f32, not f64: the
+//              reserved tail is 10 bytes, and f32 rounding
+//              (≤ ~3e-5 mm on a 600 mm sheet) is still three
+//              orders under the pitch window it closes
+//              (v426sheetceil, cwsimorigin 4.2)
 //     139..142 sheetYMm f32 (0 = not recorded)
 //     143..144 reserved (2 bytes, zero)
 //   chunk payloads (in chunk-index order, cy-major): one
@@ -104,10 +106,11 @@
 // passes that job's stock (expectedStock): identical moves on a
 // shifted-origin stock pass the hash, and only the caller's stock
 // comparison refuses the copy (v426cwsimorigin, seekfresh 4.5).
-// The header also records the exact sheet size (f32 tail) when
-// the writer was given it, so a sub-pitch sheet change at the
-// same origin/top refuses too (v426sheetceil, cwsimorigin 4.2);
-// legacy files without it keep the ceil-window extent check.
+// The header also records the exact sheet size (f32 tail) —
+// required in the writer meta (v426sheetwriter) — so a sub-pitch
+// sheet change at the same origin/top refuses too
+// (v426sheetceil, cwsimorigin 4.2); legacy files without it keep
+// the ceil-window extent check.
 //
 // Compression is Bun's zstd (Bun.zstdCompressSync /
 // Bun.zstdDecompressSync) — the library runs in Bun, like the
@@ -148,7 +151,8 @@ export class CwsimError extends Error {
   }
 }
 
-/** The file's metadata (the header, minus the magic/version). */
+/** The file's metadata as read back (the header, minus the
+ * magic/version). */
 export type CwsimMetadata = {
   /** 16 hex digits (the tierDigestFor string). */
   toolpathsHash: string;
@@ -160,13 +164,24 @@ export type CwsimMetadata = {
    * (the writing stock's x_mm / y_mm). The grid itself keeps
    * only nx/ny + pitch, so without this the header extent
    * cannot distinguish sheet sizes inside one pitch window
-   * (v426sheetceil). Optional on write — a caller with no
-   * stock (archive export) omits both and the file records
-   * none, keeping the reader's ceil-window fallback; on read
-   * they are present only when the file recorded them, as the
-   * f32 header values. Both or neither. */
+   * (v426sheetceil). Present only when the file recorded them
+   * (the f32 header values); a legacy zero-tail file reads
+   * back with both undefined and keeps the reader's
+   * ceil-window fallback. Writing requires them — see
+   * CwsimWriteMetadata. */
   sheetXMm?: number;
   sheetYMm?: number;
+};
+
+/** The metadata a writer must state — CwsimMetadata with the
+ * sheet size required (v426sheetwriter, sheetceil 4.1): omitting
+ * sheetXMm/sheetYMm is a compile error, and writeCwsim refuses
+ * a missing sheet at runtime for untyped callers, so a new file
+ * never silently becomes a legacy-window file. The read shape
+ * stays optional because legacy files recorded no sheet. */
+export type CwsimWriteMetadata = CwsimMetadata & {
+  sheetXMm: number;
+  sheetYMm: number;
 };
 
 /** The job stock a caller expects a `.cwsim` to describe — the
@@ -460,27 +475,28 @@ function decodeFmap(grid: SimGrid, blob: Uint8Array): TieredF {
 /** Write the grid as a `.cwsim` file, streaming per chunk. The
  * F-map is optional (null = no F-map section — the bench's
  * container export has none, because it is not a verified sim).
- * Returns the bytes written + the chunk/payload counts. */
+ * The sheet size is not optional (CwsimWriteMetadata): a missing
+ * or out-of-window sheet refuses before any byte reaches the
+ * sink. Returns the bytes written + the chunk/payload counts. */
 export function writeCwsim(
-  grid: SimGrid, meta: CwsimMetadata, fmap: TieredF | null, sink: CwsimSink,
+  grid: SimGrid, meta: CwsimWriteMetadata, fmap: TieredF | null, sink: CwsimSink,
 ): { bytes: number; chunks: number; payloadBytes: number; indexBytes: number } {
   const hash = parseToolpathsHash(meta.toolpathsHash);
-  // The recorded sheet size, when given, must be the size this
-  // grid was ceil-quantized from — a sheet outside the extent's
-  // pitch window would make the file refuse its own job on read.
-  const sheetGiven = meta.sheetXMm !== undefined || meta.sheetYMm !== undefined;
-  if (sheetGiven) {
-    const sheetOk = (size: number | undefined, extent: number): boolean =>
-      size !== undefined && Number.isFinite(size) && size > 0
-      && extent - size >= -1e-6 && extent - size < grid.pitchMm - 1e-9;
-    if (!sheetOk(meta.sheetXMm, grid.nx * grid.pitchMm)
-      || !sheetOk(meta.sheetYMm, grid.ny * grid.pitchMm)) {
-      throw new Error(
-        `writeCwsim: sheet ${meta.sheetXMm}x${meta.sheetYMm} is not the size this grid `
-        + `(${grid.nx}x${grid.ny} @ ${grid.pitchMm}) was ceil-quantized from — give both `
-        + `sheetXMm/sheetYMm inside the extent pitch window, or neither`,
-      );
-    }
+  // The recorded sheet size must be the size this grid was
+  // ceil-quantized from — a sheet outside the extent's pitch
+  // window would make the file refuse its own job on read, and
+  // a missing sheet (untyped caller) would silently produce a
+  // legacy-window file (v426sheetwriter).
+  const sheetOk = (size: number | undefined, extent: number): boolean =>
+    size !== undefined && Number.isFinite(size) && size > 0
+    && extent - size >= -1e-6 && extent - size < grid.pitchMm - 1e-9;
+  if (!sheetOk(meta.sheetXMm, grid.nx * grid.pitchMm)
+    || !sheetOk(meta.sheetYMm, grid.ny * grid.pitchMm)) {
+    throw new Error(
+      `writeCwsim: sheet ${meta.sheetXMm}x${meta.sheetYMm} is not the size this grid `
+      + `(${grid.nx}x${grid.ny} @ ${grid.pitchMm}) was ceil-quantized from — `
+      + `sheetXMm/sheetYMm are required, inside the extent pitch window`,
+    );
   }
   // 1. The header placeholder.
   sink.write(new Uint8Array(CWSIM_HEADER_BYTES));
@@ -550,10 +566,8 @@ export function writeCwsim(
   hview.setBigUint64(OFF_FMAP_LENGTH, BigInt(fmapLength), true);
   hview.setBigUint64(OFF_INDEX_OFFSET, BigInt(indexOffset), true);
   hview.setUint32(OFF_INDEX_ENTRIES, entries.length, true);
-  if (sheetGiven) {
-    hview.setFloat32(OFF_SHEET_X, meta.sheetXMm!, true);
-    hview.setFloat32(OFF_SHEET_Y, meta.sheetYMm!, true);
-  }
+  hview.setFloat32(OFF_SHEET_X, meta.sheetXMm, true);
+  hview.setFloat32(OFF_SHEET_Y, meta.sheetYMm, true);
   sink.patch(0, header);
   return {
     bytes: sink.tell(),
