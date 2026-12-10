@@ -247,3 +247,57 @@ describe("estPocketIsland: child rings cap at collapse_mm", () => {
       .toBeCloseTo(5.382, 3);
   });
 });
+
+// v426steinerchildrough census (base 919b377): the brief's
+// premise is already landed — v426islandcollapse (6546f5b,
+// ancestor of base) caps child ring sets at collapse_mm, and
+// the 12 pins above pass unchanged. The hostile remainder is
+// exact-decimal equality at an INNER offset: dK is computed
+// as wallOff + k*stepover in floats, so at k=2 with EM6.35
+// dK = 3.175 + 2*2.54 = 8.254999999999999, a hair below the
+// recorded collapse 8.255 (ceil-3dp, so the true collapse is
+// at most the record) — the strict dK >= collapse test slips
+// and prices ring 2's chain feed (clamped length 0 +
+// stepover) at +0.085/level for a ring that cannot form.
+// k=0/k=1 equality already breaks (the float sums land on
+// the literal). Bogus-record behaviour is pinned as the
+// decision: a finite negative collapse is a vanishing child
+// (the estFinish collapse <= toolR reading), while a
+// non-number stored value is no signal and keeps bbox
+// pricing like an absent field.
+describe("estPocketIsland child collapse: hostile records (steinerchildrough)", () => {
+  test("inner equality at k=2 skips the ring (float dK slip)", () => {
+    // Rect 20x8, collapse 8.255 = wallOff + 2*stepover
+    // exactly in decimal: rings 0/1 form, ring 2 does not.
+    // Ring-0 entry 3.132 + ring-1 chain (10.280+2.540)/30
+    // = 3.559. Base prices ring 2's chain feed too: 3.644.
+    expect(incr([rect(20, 8, 8.255)])).toBeCloseTo(3.559, 3);
+  });
+
+  test("inner equality at k=1 skips; just above forms", () => {
+    // Collapse 5.715 = wallOff + stepover: ring 1 vanishes,
+    // ring-0-only 3.132. Collapse 5.716 forms ring 1:
+    // 3.132 + (10.280+2.540)/30 = 3.559.
+    expect(incr([rect(20, 8, 5.715)])).toBeCloseTo(3.132, 3);
+    expect(incr([rect(20, 8, 5.716)])).toBeCloseTo(3.559, 3);
+  });
+
+  test("finite negative collapse is a vanishing child", () => {
+    // Impossible from the classifier (bisection >= 0), but a
+    // finite record at/below every dK reads as vanished,
+    // matching estFinish's collapse <= toolR skip.
+    expect(incr([rect(20, 6, -1)])).toBeCloseTo(0, 3);
+    expect(incr([rect(20, 6, 1e-9)])).toBeCloseTo(0, 3);
+  });
+
+  test("non-number stored collapse is no signal", () => {
+    // Hand/stored JSON with a string/null collapse: not a
+    // finite number, so bbox pricing stands as today (the
+    // absent-field price), never coerced.
+    const bogus = (v: unknown) =>
+      rect(20, 6, v as number);
+    expect(incr([bogus("3.026")])).toBeCloseTo(3.245, 3);
+    expect(incr([bogus(null)])).toBeCloseTo(3.245, 3);
+    expect(incr([bogus(true)])).toBeCloseTo(3.245, 3);
+  });
+});
