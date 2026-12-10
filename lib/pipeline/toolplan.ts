@@ -2174,9 +2174,52 @@ function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings,
  * per island record — perimeter_mm / loop_count exclude
  * islands, so without this term the island contour priced at
  * zero (estfinish §4.2, v426estfinishisland: circle island
- * pocket flown 18.694 s vs est 12.196 s). */
+ * pocket flown 18.694 s vs est 12.196 s).
+ *
+ * Clipped by an island (estfinishisland §4.2,
+ * v426finishclipprice): when the wall-island gap is under
+ * dia - 0.01 the generator's outermost finish ring clips and
+ * the loop is skipped whole — wall AND island contours,
+ * recorded finish_clipped_by_island, no moves at all — so a
+ * provably clipped single loop prices 0, approach/retract
+ * terms included. The stored fields prove the clip only via
+ * the bbox side gap: the true wall-island gap never exceeds
+ * it (the ray from the island's extreme point toward its bbox
+ * side exits the pocket within the side gap), so a side gap
+ * under dia - 0.01 is sufficient, never a false zero; it is
+ * not necessary — a reentrant wall (island near a notch, bbox
+ * gap wide) clips unseen and still over-prices, as do merged
+ * multi-loop layers (no island-to-loop attribution in the
+ * stored est) and child-outer layers (the child finish flies,
+ * unpriced). Those price as today; the exact model needs a
+ * classifier-emitted true island-wall gap. */
 export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings): number {
   const e = layer.est;
+  if (
+    layer.operation === "pocket" &&
+    (e.loop_count ?? 1) === 1 &&
+    !(e.child_outers?.length) &&
+    tool.dia_mm > 0 &&
+    Number.isFinite(tool.dia_mm)
+  ) {
+    const bb = e.bbox_mm;
+    const validBox = (b: unknown): b is [number, number, number, number] =>
+      Array.isArray(b) && b.length === 4 &&
+      b.every((v) => typeof v === "number" && Number.isFinite(v)) &&
+      b[2] > b[0] && b[3] > b[1];
+    if (validBox(bb)) {
+      for (const isl of e.islands ?? []) {
+        const ib = isl.bbox_mm;
+        if (!validBox(ib)) continue;
+        // Island inside the layer bbox (3 dp rounding slack);
+        // hand-written nonsense outside it proves nothing.
+        if (ib[0] < bb[0] - 0.002 || ib[1] < bb[1] - 0.002 ||
+            ib[2] > bb[2] + 0.002 || ib[3] > bb[3] + 0.002) continue;
+        const sideGap = Math.min(ib[0] - bb[0], bb[2] - ib[2], ib[1] - bb[1], bb[3] - ib[3]);
+        if (sideGap < tool.dia_mm - 0.01 - 1e-9) return 0;
+      }
+    }
+  }
   const perim = e.perimeter_mm ?? 0;
   const depth = e.depth_mm ?? layer.cut_depth;
   const feed = Math.max(tool.feed_mm_s, 0.1);
