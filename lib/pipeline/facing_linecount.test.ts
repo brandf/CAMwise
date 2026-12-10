@@ -338,7 +338,7 @@ describe("estFacing entry lines = flown raster lines (V4.26 facinglinecount)", (
     const facing = (layers as { layer: string; est: PlanInputLayer["est"] }[]).find(
       (l) => l.layer === "P__FACING",
     )!;
-    expect(facing.est.facing_outlines_mm).toEqual([tuples(tab)]);
+    expect(facing.est.facing_outlines_mm).toEqual([tuples(tab)] as never);
     const tool = makeEndmill(9.525, SETTINGS);
     expect(estFacing(layer(facing.est), tool, SETTINGS)).toBeCloseTo(58.541211, 6);
   });
