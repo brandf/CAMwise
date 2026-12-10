@@ -198,6 +198,17 @@ export interface IslandRecord {
    * field: the planner prices/selects as today, never
    * invented. */
   wall_gap_mm?: number;
+  /** Island-to-loop attribution (v426loopislandattr): the
+   * index into the layer est's `loop_rings` of the outer
+   * loop containing this island, in classifier order. The
+   * generator skips an island-clipped loop whole and flies
+   * the merged layer's other loops, so the finish estimator
+   * can only subtract the clipped loop's share when it knows
+   * which loop each island belongs to (finishclipprice
+   * §4.2: multi-loop over-price 18.694 minimal). Absent
+   * means the layer predates the field: the estimator
+   * prices as today, never invented. */
+  loop_index?: number;
 }
 
 /** One child pocket outline nested inside an island (V4.24
@@ -265,6 +276,18 @@ export interface LoopRingFit {
    * (E3 falls back to the centroid). */
   start_mm?: [number, number];
   outward_mm?: [number, number];
+  /** This loop's own bbox (v426loopislandattr): the merged
+   * layer bbox is the union over loops, so the finish
+   * estimator's clipped-by-island proof needs the loop's
+   * own sides to place the proving side and the step-edge
+   * guard on a multi-loop layer. Emitted ONLY on a loop
+   * carrying island(s) — the conditional-emission pattern
+   * (parity manifests carry loop_rings but no islands, so
+   * they stay byte-identical); the layout translation
+   * shifts it into sheet frame like the island bboxes.
+   * Absent means no island attribution for this loop: the
+   * estimator prices as today. */
+  bbox_mm?: [number, number, number, number];
 }
 
 export interface LayerEstimate {
