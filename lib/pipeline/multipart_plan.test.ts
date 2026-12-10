@@ -78,7 +78,7 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
     );
     expect(r.error).toBeNull();
     expect(r.profileCaps).toEqual(packedCaps);
-    expect(totals(r)).toEqual([5135.6, 360]);
+    expect(totals(r)).toEqual([5143.2, 360]);
   });
 
   test("kookabus: empty profileCaps {} means scene no-caps, never derive", () => {
@@ -98,7 +98,7 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
     );
     expect(r.error).toBeNull();
     expect(r.profileCaps).toEqual({});
-    expect(totals(r)).toEqual([5135.6, 360]);
+    expect(totals(r)).toEqual([5143.2, 360]);
   });
 
   test("container: partMinDims override is used verbatim", () => {
@@ -117,7 +117,7 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
       { partMinDims: { P01_P01: 5, P02_P02: 100 } },
     );
     expect(r.error).toBeNull();
-    expect(totals(r)).toEqual([306, 120]);
+    expect(totals(r)).toEqual([307.8, 120]);
   });
 
   test("no overrides: derivation unchanged (stages.plan path)", () => {
@@ -136,7 +136,7 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
       P02_P02: 9.525,
       P03_P03: 9.525,
     });
-    expect(totals(r)).toEqual([5135.6, 360]);
+    expect(totals(r)).toEqual([5143.2, 360]);
   });
 
   // v426kookpin adjudication (battery log §0): f6fe3db
@@ -175,14 +175,15 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
       { profileCaps: {} },
     );
     // Scene no-caps: EM9.53 variant now wins A; the EM12.70
-    // variant (pre-f6fe3db A at 5333.3) is B at 5181.9/360
-    // (5180.2 -> 5181.9 v426ramphoriz+v426helical3d stacked 3D pricing; the
-    // 5135.6 totals above likewise, container override
-    // 305.3 -> 306 — measured fresh, battery log).
+    // variant (pre-f6fe3db A at 5333.3) is B at 5191.9/360
+    // (5180.2 -> 5181.9 v426ramphoriz+v426helical3d stacked 3D pricing,
+    // -> 5191.9 v426tabbedbottom tabbed-bottom verticals; the
+    // 5143.2 totals above likewise, container override
+    // 305.3 -> 306 -> 307.8 — measured fresh, battery log).
     expect(nocaps.plans[0]!.tools[0]!.id).toBe("EM9.53");
     expect(nocaps.plans[1]!.tools[0]!.id).toBe("EM12.70");
     expect([nocaps.plans[1]!.cutting_seconds, nocaps.plans[1]!.change_seconds]).toEqual([
-      5181.9, 360,
+      5191.9, 360,
     ]);
   });
 });

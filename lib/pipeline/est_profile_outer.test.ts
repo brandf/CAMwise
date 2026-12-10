@@ -1,3 +1,8 @@
+// Re-pin (v426tabbedbottom, Dec 10 2026): bottom tabbed
+// lift/drop verticals move these pins +2.100 (3 tabs,
+// 7 verticals x 3 mm / plunge 10) / +2.400 (two loops,
+// 8 verticals) / +2.700 (4 tabs, 9 verticals), measured
+// fresh on the branch tree; comparisons move likewise.
 // Stacked re-pin (v426ramphoriz M3, Dec 10 2026): helical3d
 // later-level 3D contour delta moves these estProfile pins
 // +0.001..0.002 s; combined measured on the stacked tree.
@@ -83,7 +88,7 @@ const joins = (n: number): [number, number][] =>
   Array.from({ length: n }, () => [1.571, 10.025]);
 
 describe("estProfile outer contour: exact outward factor", () => {
-  test("L40 (one concave corner): est 20.291 s, not Steiner 20.429", () => {
+  test("L40 (one concave corner): est 22.991 s, not Steiner 23.129", () => {
     // F = 8 + 17.854 - 2*10.002 = 5.850; contour 178.574
     // (flown 178.586). Base Steiner contour 179.949.
     const L = layer({
@@ -91,10 +96,10 @@ describe("estProfile outer contour: exact outward factor", () => {
       contour_sharp: 8, contour_round: 17.854,
       contour_round_joins: joins(5),
     });
-    expect(estProfile(L, tool, st)).toBeCloseTo(20.291, 3);
+    expect(estProfile(L, tool, st)).toBeCloseTo(22.991, 3);
   });
 
-  test("U-notch20 (two concave corners): est 28.154 s, not 28.428", () => {
+  test("U-notch20 (two concave corners): est 30.854 s, not 31.128", () => {
     // F = 8 + 21.425 - 2*12.002 = 5.420; contour 257.209
     // (flown 257.224). Base Steiner contour 259.949.
     const L = layer({
@@ -102,10 +107,10 @@ describe("estProfile outer contour: exact outward factor", () => {
       contour_sharp: 8, contour_round: 21.425,
       contour_round_joins: joins(6),
     });
-    expect(estProfile(L, tool, st)).toBeCloseTo(28.154, 3);
+    expect(estProfile(L, tool, st)).toBeCloseTo(30.854, 3);
   });
 
-  test("two merged rects: est 31.575 s, not Steiner-once 29.582", () => {
+  test("two merged rects: est 33.975 s, not Steiner-once 31.982", () => {
     // Merged fields sum: F = 16 + 28.566 - 2*16.003 = 12.560;
     // contour 231.876 (flown 231.898). Base charged 2*pi*R
     // once: contour 211.949, under by 19.949/traversal.
@@ -114,17 +119,17 @@ describe("estProfile outer contour: exact outward factor", () => {
       contour_sharp: 16, contour_round: 28.566,
       contour_round_joins: joins(8),
     });
-    expect(estProfile(L, tool, st)).toBeCloseTo(31.575, 3);
+    expect(estProfile(L, tool, st)).toBeCloseTo(33.975, 3);
   });
 
-  test("two rects, no fields (stored): Steiner per loop, est 31.578 s", () => {
+  test("two rects, no fields (stored): Steiner per loop, est 33.978 s", () => {
     // The fallback still fixes once-not-per-loop: contour
     // 192 + 4*pi*3.175 = 231.898 == flown.
     const L = layer({ perimeter_mm: 192, depth_mm: 8, loop_count: 2 });
-    expect(estProfile(L, tool, st)).toBeCloseTo(31.578, 3);
+    expect(estProfile(L, tool, st)).toBeCloseTo(33.978, 3);
   });
 
-  test("sharp rect full fields: round joins, est 14.028 s (never miter)", () => {
+  test("sharp rect full fields: round joins, est 16.128 s (never miter)", () => {
     // F = 8 + 14.283 - 2*8.002 = 6.280; contour 115.938
     // (flown 115.949, Steiner; miter would be 121.400).
     const L = layer({
@@ -132,20 +137,20 @@ describe("estProfile outer contour: exact outward factor", () => {
       contour_sharp: 8, contour_round: 14.283,
       contour_round_joins: joins(4),
     });
-    expect(estProfile(L, tool, st)).toBeCloseTo(14.028, 3);
+    expect(estProfile(L, tool, st)).toBeCloseTo(16.128, 3);
   });
 
-  test("rounded rect (arcs only): Steiner stands, est 15.570 s", () => {
+  test("rounded rect (arcs only): Steiner stands, est 17.670 s", () => {
     // F = arcSweep 6.284 capped at 2*pi; contour 131.365 == flown.
     const L = layer({
       perimeter_mm: 111.416, depth_mm: 8, loop_count: 1,
       contour_sharp: 0, contour_round: 0,
       contour_arcs: [[1.571, 5], [1.571, 5], [1.571, 5], [1.571, 5]],
     });
-    expect(estProfile(L, tool, st)).toBeCloseTo(15.570, 3);
+    expect(estProfile(L, tool, st)).toBeCloseTo(17.670, 3);
   });
 
-  test("concave bite r5 (kinks): cap holds Steiner, est 17.000 s", () => {
+  test("concave bite r5 (kinks): cap holds Steiner, est 19.100 s", () => {
     // Uncapped F = 12 + 14.283 - 2*8.002 - 3.142 = 7.138 would
     // price contour 148.37; flown 145.657 == Steiner. The
     // 2*pi*loops cap is exact here.
@@ -155,29 +160,29 @@ describe("estProfile outer contour: exact outward factor", () => {
       contour_round_joins: joins(4),
       contour_arcs: [[-3.142, 5]],
     });
-    expect(estProfile(L, tool, st)).toBeCloseTo(17.000, 3);
+    expect(estProfile(L, tool, st)).toBeCloseTo(19.100, 3);
   });
 
   test("fallbacks price Steiner per loop, never invent a factor", () => {
     // No fields (stored), sharp without round, round without
     // joins (B unknown), degenerate sharp: all Steiner here.
     const base = { perimeter_mm: 160, depth_mm: 8, loop_count: 1 };
-    expect(estProfile(layer({ ...base }), tool, st)).toBeCloseTo(20.429, 3);
+    expect(estProfile(layer({ ...base }), tool, st)).toBeCloseTo(23.129, 3);
     expect(
       estProfile(layer({ ...base, contour_sharp: 8 }), tool, st),
-    ).toBeCloseTo(20.429, 3);
+    ).toBeCloseTo(23.129, 3);
     expect(
       estProfile(
         layer({ ...base, contour_sharp: 8, contour_round: 17.854 }),
         tool, st,
       ),
-    ).toBeCloseTo(20.429, 3);
+    ).toBeCloseTo(23.129, 3);
     expect(
       estProfile(
         layer({ ...base, contour_sharp: -1e15, contour_round: 0 }),
         tool, st,
       ),
-    ).toBeCloseTo(20.429, 3);
+    ).toBeCloseTo(23.129, 3);
   });
 
   test("U-notch4 without the record: factor price stands (stored)", () => {
@@ -190,7 +195,7 @@ describe("estProfile outer contour: exact outward factor", () => {
       contour_sharp: 8, contour_round: 21.425,
       contour_round_joins: joins(6),
     });
-    expect(estProfile(L, tool, st)).toBeCloseTo(28.154, 3);
+    expect(estProfile(L, tool, st)).toBeCloseTo(30.854, 3);
   });
 
   test("U-notch4 with the trim record: est 24.460 s, not 28.154", () => {

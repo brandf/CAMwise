@@ -2571,8 +2571,9 @@ function outerContourPerim(
  * length), plus an entry plunge from clearance at every
  * level, the rapids that go with it, the level-0 lead-in ramp
  * on outer profiles (through-cuts ramp along the slot itself,
- * so no extra length there), and the bottom traversal flat
- * at zBot (tabbed or tab-less). */
+ * so no extra length there), and the bottom traversal
+ * (flat at zBot tab-less; tabbed, flat either side of
+ * each span with vertical lift/drop at plunge rate). */
 export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings, overcut = 0.0, allowance = 0.0, leadInMm?: number): number {
   const e = layer.est;
   const perim = e.perimeter_mm ?? 0;
@@ -2779,18 +2780,58 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
         : rampLen;
     total += (contours * leadIn) / feed;
   }
-  // Bottom traversal: one more full contour flat at zBot, and
-  // a reposition per loop (none when the layer is a single
-  // loop — the tool already ends at its start). Flown with
-  // tabs (riding tab_thickness high over each span; the ramps
-  // over the spans ride the contour at feed rate, B23: no
-  // vertical plunge at a tab boundary, so they add no plunge
-  // time — the old 2*count*tab_thick/plunge term counted
-  // vertical lifts that no longer exist) and without tabs
-  // (flat at zBot, clearing the final helical descent's ramp
-  // floor — v426tablesszbot).
+  // Bottom traversal: one more full contour, and a
+  // reposition per loop (none when the layer is a single
+  // loop — the tool already ends at its start). Without
+  // tabs it flies flat at zBot, clearing the final helical
+  // descent's ramp floor (v426tablesszbot), and the XY term
+  // below is exact. With tabs the traversal rides flat at
+  // zBot + tabThick inside the radius-extended spans and
+  // flat at zBot outside, with a VERTICAL feed move at
+  // every span boundary (tabbedContourMoves) — Z-only feed
+  // flies at plunge rate, so the verticals price at
+  // plunge, not as a ramp hypot over the span at feed
+  // (the B23 ramp claim this comment used to make; no ramp
+  // is generated, v426tabbedbottom). Transition count:
+  // tabs distributed over the even-split loops exactly as
+  // distributeTabs does over the flown contours (perimeter
+  // share, fit cap floor(perim/(1.5*length))); equal-spaced
+  // extended spans (length + 2*toolR) either cover the
+  // whole loop (spacing <= extended length, atoms all at
+  // tab height, 0 transitions) or give 2 per placed tab. A
+  // single contour also drops from the descent's tabHeight
+  // end at its start — first-atom-in-tab iff spacing <=
+  // extended length, the full-coverage case — so 2n+1
+  // whenever transitions occur; multi-contour loops are
+  // repositioned and plunged to the first atom's z (the
+  // reposition term below), so 2n. Guarded on
+  // contourPerim > 0 so a degenerate through-cut the
+  // generator skips prices no verticals.
   {
     total += contourPerim / feed;
+    if (useTabs && contourPerim > 0 && tabs!.length_mm > 0.01) {
+      const perContour = contourPerim / contours;
+      const length = tabs!.length_mm;
+      const maxFit = Math.floor(perContour / (length * 1.5));
+      const placed = Array.from({ length: contours }, () =>
+        Math.max(0, Math.min(Math.round(tabs!.count / contours), maxFit)),
+      );
+      let placedTotal = placed.reduce((a, b) => a + b, 0);
+      for (let i = 0; i < contours && placedTotal < tabs!.count; i++) {
+        const add = Math.min(tabs!.count - placedTotal, maxFit - placed[i]!);
+        if (add > 0) { placed[i]! += add; placedTotal += add; }
+      }
+      for (let i = 0; i < contours && placedTotal > tabs!.count; i++) {
+        const cut = Math.min(placedTotal - tabs!.count, placed[i]!);
+        placed[i]! -= cut; placedTotal -= cut;
+      }
+      let transitions = 0;
+      for (const n of placed) {
+        if (n > 0 && perContour / n > length + 2 * toolR) transitions += 2 * n;
+      }
+      if (contours === 1 && transitions > 0) transitions += 1;
+      total += (transitions * tabThick) / plunge;
+    }
     if (contours > 1) {
       // Bottom-pass reposition: the tool re-enters each loop
       // from the opposite end — one return (last start → first)
@@ -4490,7 +4531,7 @@ export function tabsForLayer(layer: PlanInputLayer, st: ToolplanSettings): PlanL
   if (perim > 0) {
     count = Math.min(count, perim < 80 ? 2 : perim < 150 ? 3 : 4);
   }
-  // Peak (B23): 3D (ramped) tabs, 3 mm at the peak by default —
+  // Peak (B23): tab height 3 mm by default —
   // the 1.0 mm flat tabs lost the part on the first cut. The peak
   // is capped below the part thickness: a tab at or above the part
   // thickness leaves no separation (the profile never cuts through

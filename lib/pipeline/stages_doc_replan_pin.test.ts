@@ -31,20 +31,22 @@ const stages = readFileSync(join(REPO, "docs-v4/stages-port.md"), "utf8")
   .replace(/\s+/g, " ");
 
 describe("stages-port re-plan figures match the replan_job pins", () => {
-  test("canonical list carries current pins, kookabus 5135.6 not 5353.7", () => {
-    expect(stages).toContain("container 238.8/120 vs 243.5/120");
-    expect(stages).toContain("real_container_auto 165.8/240 vs 215.6/240");
-    expect(stages).toContain("machined 208.9/120 vs 228.7/120");
-    expect(stages).toContain("eight_parts 672.7/120 vs 674.0/120");
-    expect(stages).toContain("kookabus 5135.6/360 vs 15296.3/480");
+  test("canonical list carries current pins, kookabus 5143.2 not 5353.7", () => {
+    expect(stages).toContain("container 240.6/120 vs 243.5/120");
+    expect(stages).toContain("real_container_auto 167.2/240 vs 215.6/240");
+    expect(stages).toContain("machined 210.3/120 vs 228.7/120");
+    expect(stages).toContain("eight_parts 680.7/120 vs 674.0/120");
+    expect(stages).toContain("kookabus 5143.2/360 vs 15296.3/480");
     expect(stages).not.toContain("5353.7/360");
   });
 
-  test("kookabus figure carries its 5133.9 -> 5135.6 provenance", () => {
+  test("kookabus figure carries its 5133.9 -> 5135.6 -> 5143.2 provenance", () => {
     expect(stages).toContain("v426kookpin");
     expect(stages).toContain("f6fe3db");
     expect(stages).toContain("219.8");
     expect(stages).toContain("5133.9 → 5135.6");
     expect(stages).toContain("v426ramphoriz");
+    expect(stages).toContain("5135.6 → 5143.2");
+    expect(stages).toContain("v426tabbedbottom");
   });
 });

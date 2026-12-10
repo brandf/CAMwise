@@ -244,16 +244,19 @@ describe("searchOrientations on container (Python reference)", () => {
   // times by seconds; orientations, layers, flags, and posts
   // are unchanged, and the P01 +Z 4.65 is corroborated by the
   // CLI --auto --config container run (Plan A 437.4).
+  // RE-PIN (v426tabbedbottom, measured fresh): tabbed-bottom
+  // verticals (tabs thickness 1 here) P01 +Z 4.65 -> 4.68,
+  // -Z 3.74 -> 3.78; P02 -Z 1.49 -> 1.51, +Z 0.81 -> 0.82.
   const expected: Record<
     string,
     { best: string; bestScore: number; ranked: OrientationScore[] }
   > = {
     P01: {
       best: "+Z",
-      bestScore: 4.65,
+      bestScore: 4.68,
       ranked: [
-        { orientation: "+Z", score: 4.65, layers: 3, flags: 0, cut_minutes: 4.65, holes_not_from_top: 0, pockets_not_from_top: 0, flip: false, post: {} },
-        { orientation: "-Z", score: 33.74, layers: 2, flags: 1, cut_minutes: 3.74, holes_not_from_top: 0, pockets_not_from_top: 1, flip: true, post: {} },
+        { orientation: "+Z", score: 4.68, layers: 3, flags: 0, cut_minutes: 4.68, holes_not_from_top: 0, pockets_not_from_top: 0, flip: false, post: {} },
+        { orientation: "-Z", score: 33.78, layers: 2, flags: 1, cut_minutes: 3.78, holes_not_from_top: 0, pockets_not_from_top: 1, flip: true, post: {} },
         { orientation: "+X", score: 110.0, layers: 0, flags: 11, cut_minutes: 0.0, holes_not_from_top: 0, pockets_not_from_top: 0, flip: false, post: { decision_needed: 10 } },
         { orientation: "-X", score: 110.0, layers: 0, flags: 11, cut_minutes: 0.0, holes_not_from_top: 0, pockets_not_from_top: 0, flip: false, post: { decision_needed: 10 } },
         { orientation: "+Y", score: 110.0, layers: 0, flags: 11, cut_minutes: 0.0, holes_not_from_top: 0, pockets_not_from_top: 0, flip: false, post: { decision_needed: 10 } },
@@ -262,10 +265,10 @@ describe("searchOrientations on container (Python reference)", () => {
     },
     P02: {
       best: "-Z",
-      bestScore: 1.49,
+      bestScore: 1.51,
       ranked: [
-        { orientation: "-Z", score: 1.49, layers: 2, flags: 0, cut_minutes: 1.49, holes_not_from_top: 0, pockets_not_from_top: 0, flip: false, post: {} },
-        { orientation: "+Z", score: 30.81, layers: 1, flags: 1, cut_minutes: 0.81, holes_not_from_top: 0, pockets_not_from_top: 1, flip: true, post: {} },
+        { orientation: "-Z", score: 1.51, layers: 2, flags: 0, cut_minutes: 1.51, holes_not_from_top: 0, pockets_not_from_top: 0, flip: false, post: {} },
+        { orientation: "+Z", score: 30.82, layers: 1, flags: 1, cut_minutes: 0.82, holes_not_from_top: 0, pockets_not_from_top: 1, flip: true, post: {} },
         { orientation: "+X", score: 70.0, layers: 0, flags: 3, cut_minutes: 0.0, holes_not_from_top: 0, pockets_not_from_top: 0, flip: false, post: { decision_needed: 2 } },
         { orientation: "-X", score: 70.0, layers: 0, flags: 3, cut_minutes: 0.0, holes_not_from_top: 0, pockets_not_from_top: 0, flip: false, post: { decision_needed: 2 } },
         { orientation: "+Y", score: 70.0, layers: 0, flags: 3, cut_minutes: 0.0, holes_not_from_top: 0, pockets_not_from_top: 0, flip: false, post: { decision_needed: 2 } },
@@ -383,48 +386,48 @@ describe("searchOrientations grain alignment (V4.21b)", () => {
     return job;
   };
   const noGrainRanked = [
-    { orientation: "+Z", flip: false, cut_minutes: 0.7, score: 0.7, flags: 0, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: {} },
-    { orientation: "-Z", flip: false, cut_minutes: 0.7, score: 0.7, flags: 0, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: {} },
-    { orientation: "+Y", flip: false, cut_minutes: 2.1, score: 10.1, flags: 3, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: { decision_needed: 1, hand_router: 1 } },
-    { orientation: "+X", flip: false, cut_minutes: 2.72, score: 12.72, flags: 3, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: { decision_needed: 2 } },
-    { orientation: "-Y", flip: true, cut_minutes: 1.72, score: 41.72, flags: 4, layers: 1, holes_not_from_top: 0, pockets_not_from_top: 1, post: { decision_needed: 2 } },
-    { orientation: "-X", flip: true, cut_minutes: 2.22, score: 42.22, flags: 4, layers: 1, holes_not_from_top: 0, pockets_not_from_top: 1, post: { decision_needed: 2 } },
+    { orientation: "+Z", flip: false, cut_minutes: 0.72, score: 0.72, flags: 0, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: {} },
+    { orientation: "-Z", flip: false, cut_minutes: 0.72, score: 0.72, flags: 0, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: {} },
+    { orientation: "+Y", flip: false, cut_minutes: 2.12, score: 10.12, flags: 3, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: { decision_needed: 1, hand_router: 1 } },
+    { orientation: "+X", flip: false, cut_minutes: 2.73, score: 12.73, flags: 3, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: { decision_needed: 2 } },
+    { orientation: "-Y", flip: true, cut_minutes: 1.73, score: 41.73, flags: 4, layers: 1, holes_not_from_top: 0, pockets_not_from_top: 1, post: { decision_needed: 2 } },
+    { orientation: "-X", flip: true, cut_minutes: 2.23, score: 42.23, flags: 4, layers: 1, holes_not_from_top: 0, pockets_not_from_top: 1, post: { decision_needed: 2 } },
   ];
 
   test("grain y: the grain-aligned +X orientation wins, term in the decomposition", async () => {
     const job = await run("y");
     expect(job.best).toBe("+X");
-    expect(job.best_score).toBe(6.72);
+    expect(job.best_score).toBe(6.73);
     expect(job.pruned).toEqual([]);
     expect(job.ranked).toEqual([
-      { orientation: "+X", flip: false, cut_minutes: 2.72, score: 6.72, flags: 3, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: { decision_needed: 2 }, grain_minutes: -6 },
-      { orientation: "+Z", flip: false, cut_minutes: 0.7, score: 8.2, flags: 0, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: {}, grain_minutes: 7.5 },
-      { orientation: "-Z", flip: false, cut_minutes: 0.7, score: 8.2, flags: 0, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: {}, grain_minutes: 7.5 },
-      { orientation: "+Y", flip: false, cut_minutes: 2.1, score: 17.6, flags: 3, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: { decision_needed: 1, hand_router: 1 }, grain_minutes: 7.5 },
-      { orientation: "-X", flip: true, cut_minutes: 2.22, score: 36.22, flags: 4, layers: 1, holes_not_from_top: 0, pockets_not_from_top: 1, post: { decision_needed: 2 }, grain_minutes: -6 },
-      { orientation: "-Y", flip: true, cut_minutes: 1.72, score: 49.22, flags: 4, layers: 1, holes_not_from_top: 0, pockets_not_from_top: 1, post: { decision_needed: 2 }, grain_minutes: 7.5 },
+      { orientation: "+X", flip: false, cut_minutes: 2.73, score: 6.73, flags: 3, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: { decision_needed: 2 }, grain_minutes: -6 },
+      { orientation: "+Z", flip: false, cut_minutes: 0.72, score: 8.22, flags: 0, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: {}, grain_minutes: 7.5 },
+      { orientation: "-Z", flip: false, cut_minutes: 0.72, score: 8.22, flags: 0, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: {}, grain_minutes: 7.5 },
+      { orientation: "+Y", flip: false, cut_minutes: 2.12, score: 17.62, flags: 3, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: { decision_needed: 1, hand_router: 1 }, grain_minutes: 7.5 },
+      { orientation: "-X", flip: true, cut_minutes: 2.23, score: 36.23, flags: 4, layers: 1, holes_not_from_top: 0, pockets_not_from_top: 1, post: { decision_needed: 2 }, grain_minutes: -6 },
+      { orientation: "-Y", flip: true, cut_minutes: 1.73, score: 49.23, flags: 4, layers: 1, holes_not_from_top: 0, pockets_not_from_top: 1, post: { decision_needed: 2 }, grain_minutes: 7.5 },
     ]);
   }, 60000);
 
   test("grain x: +Z stays best, credited for running with the grain", async () => {
     const job = await run("x");
     expect(job.best).toBe("+Z");
-    expect(job.best_score).toBe(-6.8);
+    expect(job.best_score).toBe(-6.78);
     expect(job.pruned).toEqual([]);
     expect(job.ranked).toEqual([
-      { orientation: "+Z", flip: false, cut_minutes: 0.7, score: -6.8, flags: 0, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: {}, grain_minutes: -7.5 },
-      { orientation: "-Z", flip: false, cut_minutes: 0.7, score: -6.8, flags: 0, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: {}, grain_minutes: -7.5 },
-      { orientation: "+Y", flip: false, cut_minutes: 2.1, score: 2.6, flags: 3, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: { decision_needed: 1, hand_router: 1 }, grain_minutes: -7.5 },
-      { orientation: "+X", flip: false, cut_minutes: 2.72, score: 18.72, flags: 3, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: { decision_needed: 2 }, grain_minutes: 6 },
-      { orientation: "-Y", flip: true, cut_minutes: 1.72, score: 34.22, flags: 4, layers: 1, holes_not_from_top: 0, pockets_not_from_top: 1, post: { decision_needed: 2 }, grain_minutes: -7.5 },
-      { orientation: "-X", flip: true, cut_minutes: 2.22, score: 48.22, flags: 4, layers: 1, holes_not_from_top: 0, pockets_not_from_top: 1, post: { decision_needed: 2 }, grain_minutes: 6 },
+      { orientation: "+Z", flip: false, cut_minutes: 0.72, score: -6.78, flags: 0, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: {}, grain_minutes: -7.5 },
+      { orientation: "-Z", flip: false, cut_minutes: 0.72, score: -6.78, flags: 0, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: {}, grain_minutes: -7.5 },
+      { orientation: "+Y", flip: false, cut_minutes: 2.12, score: 2.62, flags: 3, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: { decision_needed: 1, hand_router: 1 }, grain_minutes: -7.5 },
+      { orientation: "+X", flip: false, cut_minutes: 2.73, score: 18.73, flags: 3, layers: 2, holes_not_from_top: 0, pockets_not_from_top: 0, post: { decision_needed: 2 }, grain_minutes: 6 },
+      { orientation: "-Y", flip: true, cut_minutes: 1.73, score: 34.23, flags: 4, layers: 1, holes_not_from_top: 0, pockets_not_from_top: 1, post: { decision_needed: 2 }, grain_minutes: -7.5 },
+      { orientation: "-X", flip: true, cut_minutes: 2.23, score: 48.23, flags: 4, layers: 1, holes_not_from_top: 0, pockets_not_from_top: 1, post: { decision_needed: 2 }, grain_minutes: 6 },
     ]);
   }, 60000);
 
   test("no grain: identical to the pre-(b) result, no grain term anywhere", async () => {
     const job = await run(null);
     expect(job.best).toBe("+Z");
-    expect(job.best_score).toBe(0.7);
+    expect(job.best_score).toBe(0.72);
     expect(job.pruned).toEqual([]);
     expect(job.ranked).toEqual(noGrainRanked);
   }, 60000);

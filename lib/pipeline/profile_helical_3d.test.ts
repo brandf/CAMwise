@@ -134,6 +134,30 @@ function terms(
       (contours * 10) / 50;
   }
   const per = contourPerim / contours;
+  // Bottom tabbed verticals (v426tabbedbottom): count
+  // scaled by perimeter (tabsForLayer), length 5, even
+  // split; 2 per placed tab + single-contour start drop.
+  if (tabThick > 0 && contourPerim > 0) {
+    const count = perim < 80 ? 2 : perim < 150 ? 3 : 4;
+    const maxFit = Math.floor(per / 7.5);
+    const placed = Array.from({ length: contours }, () =>
+      Math.max(0, Math.min(Math.round(count / contours), maxFit)));
+    let tot = placed.reduce((a, b) => a + b, 0);
+    for (let i = 0; i < contours && tot < count; i++) {
+      const add = Math.min(count - tot, maxFit - placed[i]!);
+      if (add > 0) { placed[i]! += add; tot += add; }
+    }
+    for (let i = 0; i < contours && tot > count; i++) {
+      const cut = Math.min(tot - count, placed[i]!);
+      placed[i]! -= cut; tot -= cut;
+    }
+    let transitions = 0;
+    for (const n of placed) {
+      if (n > 0 && per / n > 5 + 2 * toolR) transitions += 2 * n;
+    }
+    if (contours === 1 && transitions > 0) transitions += 1;
+    base += (transitions * tabThick) / plunge;
+  }
   let helical = 0;
   for (let li = 1; per > 0 && li < levels; li++) {
     const drop = Math.min((li + 1) * sd, D) - li * sd;
@@ -156,8 +180,9 @@ describe("estProfile: later levels price the helical 3D length", () => {
   test("outer, depth 10 tab 1: levels stop at tab height, drops 3/3, +0.002587 s", () => {
     // D = 9, levels 3: the rough levels never descend below
     // roughBot, so there is no fourth level and no drop into
-    // the tab band (the bottom tabbed traversal is flat-priced
-    // separately, unchanged).
+    // the tab band (the bottom tabbed traversal's verticals
+    // are priced separately, profile_tabbed_bottom.test.ts,
+    // and included in terms()).
     const L = layer("PROFILE_THRU", 96, 10);
     const { base, helical } = terms(L, tool, 1);
     expect(helical).toBeCloseTo(0.002587, 6);

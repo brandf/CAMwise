@@ -508,14 +508,16 @@ describe("B24 cost-aware tool selection", () => {
     // facing at one full level (was 0.167 levels, 9.5 s) and
     // the 1.5 mm pockets at one full level (was 0.5 levels):
     // facing 32.1 + D1.50 25.9 + D6.50 22.3 + drill 14.1 +
-    // profile 25.9 = 120.4. V4.24 D33.00 moved D1.50 25.8 ->
+    // profile 28.0 = 122.5 (v426tabbedbottom: profile
+    // 25.9 -> 28.0, tabbed-bottom verticals 7 x 3 mm /
+    // plunge 10 = 2.1; measured fresh). V4.24 D33.00 moved D1.50 25.8 ->
     // 25.9: the bottom-traversal tail is now overcut-aware
     // (the step pocket overcuts 0.66 mm/side, so its ring 0
     // sits further out and is longer by shrink x 0.67 (the
     // 0.66 overcut + 0.01 centreline nudge)). The tool set
     // is unchanged.
-    expect(plan.cutting_seconds).toBe(120.4);
-    expect(planTotalSeconds(plan)).toBe(720.4);
+    expect(plan.cutting_seconds).toBe(122.5);
+    expect(planTotalSeconds(plan)).toBe(722.5);
     expect(plan.tools.map((t) => t.id)).toEqual(["EM6.35", "D2.25"]);
   });
 
@@ -523,11 +525,11 @@ describe("B24 cost-aware tool selection", () => {
     const plan120 = planA({ ...B24_CFG, tool_change_seconds: 120 });
     expect(plan120.tool_change_seconds).toBe(120);
     expect(plan120.change_seconds).toBe(240);
-    expect(planTotalSeconds(plan120)).toBe(360.4);
+    expect(planTotalSeconds(plan120)).toBe(362.5);
     // 0 disables the change cost entirely (the overcut still
     // applies — it is a time saving, not a cost).
     const plan0 = planA({ ...B24_CFG, tool_change_seconds: 0 });
-    expect(planTotalSeconds(plan0)).toBe(120.4);
+    expect(planTotalSeconds(plan0)).toBe(122.5);
   });
 
   test("step pocket overcuts with the 1/4 in tool (0.66 mm/side)", () => {
@@ -1353,12 +1355,14 @@ describe("E3 travel wiring (V4.24 slice 7, milestone 2)", () => {
     expect(plan.first_entry_approach_seconds).toBeCloseTo(0.6, 2);
     // V4.24 E1: the facing now prices by its own estimator
     // (40.7 s, was 17.9 s under the pocket model), so cutting
-    // is 87.1, not layerSum + 4.616 = 87.016: the three layer
+    // is 89.2 (v426tabbedbottom: 87.1 -> 89.2, profile
+    // tabbed-bottom verticals +2.1; measured fresh), not
+    // layerSum + 4.616 = 87.016: the three layer
     // seconds round to 1 decimal, and the rounding drift
     // (0.084) exceeds the old precision-1 tolerance. The
     // travel wiring itself is unchanged (260.8 mm, priced
     // 4.6 s, first approach 0.6 s — asserted above).
-    expect(plan.cutting_seconds).toBe(87.1);
+    expect(plan.cutting_seconds).toBe(89.2);
     const report = formatToolPlanReport({ plans: [plan], error: null }).join("\n");
     expect(report).toContain("Inter-entry travel (E3)");
     expect(report).toContain("260.8 mm");
