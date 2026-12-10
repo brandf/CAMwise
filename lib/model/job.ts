@@ -183,6 +183,21 @@ export interface IslandRecord {
   bbox_mm: [number, number, number, number];
   start_mm: [number, number];
   outward_mm: [number, number];
+  /** True island-to-wall gap (mm, v426notchgap): the minimum
+   * distance from the island boundary to the pocket outline,
+   * rounded DOWN to 3 dp. The bbox side gap overstates it at a
+   * reentrant wall (L-notch: bbox gap 14, true gap 6), so a
+   * min_width folded from the bbox alone admits a finish tool
+   * whose outermost ring the generator clips by the island
+   * (finish_clipped_by_island, ring-island gap < toolR - 0.01,
+   * i.e. true gap < dia - 0.01) — a priced finish that never
+   * flies. The classifier emits it and folds it into
+   * min_width; the planner reads it directly so a stored layer
+   * whose min_width predates the fold still cannot select a
+   * won't-fly finish. Absent means the layer predates the
+   * field: the planner prices/selects as today, never
+   * invented. Type-only in M1; the classifier emits it in M2. */
+  wall_gap_mm?: number;
 }
 
 /** One child pocket outline nested inside an island (V4.24
