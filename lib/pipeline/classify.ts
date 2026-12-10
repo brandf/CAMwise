@@ -1541,7 +1541,7 @@ export function mergeLayerEstimate(e0: LayerEstimate, incoming: LayerEstimate): 
       // V4.24 facing contour-shrink: arc records concatenate
       // (per outline), like loop_rings — the estimator reads
       // them per arc, so the merged list is the union.
-      e0.contour_arcs = [...(e0.contour_arcs ?? []), ...((v as [number, number][]) ?? [])];
+      e0.contour_arcs = [...(e0.contour_arcs ?? []), ...((v as ([number, number] | [number, number, number])[]) ?? [])];
     } else if (k === "contour_round_joins") {
       // V4.14 follow-up (a): round-join records concatenate
       // (per outline), like contour_arcs — the estimator reads
@@ -3657,19 +3657,25 @@ async function classifySolid(
   // the per-junction form of the round sum — [θ, dMax] per
   // convex line-line junction, dMax the largest tool radius at
   // which the generator emits the join there — emitted only when
-  // non-empty, like `contour_arcs`. Rounded like the other est
+  // non-empty, like `contour_arcs`. An arc entry may carry a
+  // third element, the swing dMax (v426swingprice): the largest
+  // tool radius at which the generator emits the vanished-arc
+  // swing there, present only on a shadowed arc (dMax ≤ 2r) —
+  // a free arc stays a pair. Rounded like the other est
   // fields (sharp to 3 dp, round to 3 dp, sweep to 3 dp, radius
-  // to 3 dp — the estimator's contour length is exact to <1e-3 mm
-  // at that rounding). Both the profile est and the facing est
-  // carry them (the B16 area_mm2 pattern: the facing fix-up
-  // copies the profile est for an appended facing layer).
+  // to 3 dp, dMax to 3 dp — the estimator's contour length is
+  // exact to <1e-3 mm at that rounding). Both the profile est
+  // and the facing est carry them (the B16 area_mm2 pattern:
+  // the facing fix-up copies the profile est for an appended
+  // facing layer).
   const contour = contourFactors(profileSegs);
   const contourSharp = pyRound(contour.sharp, 3);
   const contourRound = pyRound(contour.round, 3);
-  const contourArcs: [number, number][] = contour.arcs.map(([a, r]) => [
-    pyRound(a, 3),
-    pyRound(r, 3),
-  ]);
+  const contourArcs: ([number, number] | [number, number, number])[] = contour.arcs.map((arc) =>
+    arc.length === 3
+      ? [pyRound(arc[0], 3), pyRound(arc[1], 3), pyRound(arc[2], 3)]
+      : [pyRound(arc[0], 3), pyRound(arc[1], 3)],
+  );
   const contourRoundJoins: [number, number][] = contour.roundJoins.map(([t, d]) => [
     pyRound(t, 3),
     pyRound(d, 3),

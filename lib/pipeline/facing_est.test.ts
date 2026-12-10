@@ -513,14 +513,17 @@ describe("facing estimator edgeYs inset lines (V4.16 facing-edgeYs)", () => {
 // R-0.05 of the opposite corner arc's endpoint (5.0 mm from the
 // arc centre; guard flips at R ~4.525), so the generator keeps
 // the miter at all four corners — flown contour 63.900 mm
-// (offset.test.ts). The estimator prices the swing growth
-// unconditionally: +4*0.7625*(2+3pi/2) = +20.473 mm/level,
-// +0.682 s at feed 30 on the 1-level price. RED on the base
-// tree (8.168 vs the flown-contour 7.486). M2 carries a per-arc
-// dMax on contour_arcs ([theta, r, dMax], the
-// contour_round_joins pattern) and the pin holds without
-// moving; the EM8.80 control (R=4.4, below the flip — the
-// generator swings, flown 77.540) must keep pricing the growth.
+// at R=4.7625 (offset.test.ts). The estimator prices the
+// swing growth unconditionally: at toolR 4.765 (EM9.53 dia
+// 9.53) +4*0.765*(2+3pi/2) = +20.541 mm/level, +0.685 s at
+// feed 30 on the 1-level price. RED on the base tree (8.168
+// vs the flown-contour 7.483). M2 carries a per-arc
+// dMax on contour_arcs ([theta, r, dMax] — 4.525 here, the
+// contourFactors bisection on the guard, rounded to 3 dp as
+// the classifier emits it; the contour_round_joins pattern)
+// and the pin holds without moving; the EM8.80 control
+// (R=4.4, below the flip — the generator swings, flown
+// 77.540) must keep pricing the growth.
 describe("facing estimator refused swing (v426swingprice)", () => {
   const st = toolplanSettings(CFG);
   st._part_z_top = {};
@@ -536,15 +539,15 @@ describe("facing estimator refused swing (v426swingprice)", () => {
       contour_sharp: 0,
       contour_round: 0,
       contour_arcs: [
-        [1.571, 4],
-        [1.571, 4],
-        [1.571, 4],
-        [1.571, 4],
+        [1.571, 4, 4.525],
+        [1.571, 4, 4.525],
+        [1.571, 4, 4.525],
+        [1.571, 4, 4.525],
       ],
     });
 
   test("40x11 r4, EM9.53: the refused swings price 0", () => {
-    expect(estPocket(narrow(), makeEndmill(9.53, st), st)).toBeCloseTo(7.49, 2);
+    expect(estPocket(narrow(), makeEndmill(9.53, st), st)).toBeCloseTo(7.48, 2);
   });
 
   test("control: 40x11 r4, EM8.80: the accepted swings still price", () => {

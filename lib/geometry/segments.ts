@@ -545,6 +545,80 @@ function roundJoinDMax(vertex: Pt, turn: number, nIn: Pt, rest: ClassSeg[], bbox
   return hi;
 }
 
+/**
+ * The generator's vanished-arc swing gouge guard, as a
+ * predicate (v426swingprice): does the swing arc of radius
+ * rho = d - r around the dropped arc's centre `c` — starting
+ * along `u0` (the incoming edge's inward normal, the natural
+ * end's direction from `c`) and rotating clockwise through
+ * sweep 2pi - theta, the long way through the corner side —
+ * gouge the rest of the boundary at tool radius d? A verbatim
+ * mirror of offsetLoopRaw's swing guard: the same 5-degree
+ * sampling (steps = ceil((2pi - theta) / (pi/36))), the same
+ * threshold (d - 0.05), the same rest set (every segment
+ * except the two incident and the dropped arc, passed in as
+ * `rest`). The sample directions are d-independent, and each
+ * sample point moves out along its ray at rate 1 in rho, so
+ * dist to a fixed set minus d is non-increasing per sample
+ * (dist is 1-Lipschitz along the ray) and the min over
+ * samples preserves it — the predicate is monotone in d, a
+ * single crossing, so swingDMax can bisect on it. The
+ * rotation is clockwise in the plane either way the loop is
+ * listed: the generator normalises to CCW before swinging
+ * (ccw: false), and `u0` is taken from the CCW traversal's
+ * entry end (see contourFactors).
+ */
+function swingArcGouges(c: Pt, r: number, theta: number, u0: Pt, d: number, rest: ClassSeg[]): boolean {
+  const rho = d - r;
+  const sweep = 2 * Math.PI - theta;
+  const steps = Math.max(1, Math.ceil(sweep / (Math.PI / 36)));
+  for (let k = 0; k <= steps; k++) {
+    const a = -(sweep * k) / steps;
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    const ux = u0.x * ca - u0.y * sa;
+    const uy = u0.x * sa + u0.y * ca;
+    const p = { x: c.x + rho * ux, y: c.y + rho * uy };
+    let guardD = Infinity;
+    for (const s of rest) guardD = Math.min(guardD, distToClassSeg(p, s));
+    if (guardD < d - 0.05) return true;
+  }
+  return false;
+}
+
+/**
+ * The largest tool radius at which the generator emits the
+ * vanished-arc swing at one arc (v426swingprice): the
+ * threshold where swingArcGouges flips from false to true,
+ * found by bisection on the guard predicate itself — so it
+ * agrees with offsetLoopRaw by construction. The swing only
+ * exists for r < d <= 2r, so the bracket is exactly that
+ * interval: refused at d = r (the swing point is the arc
+ * centre, within r - 0.05 of the rest) means refused at
+ * every larger d by monotonicity, and dMax = r prices no
+ * swing at any tool; accepted at d = 2r means accepted
+ * throughout the interval, returned as Infinity — the caller
+ * carries no dMax for a free arc, and the estimator's
+ * unconditional price is exact there. Otherwise returns the
+ * smallest radius proven refused (an upper bound on the true
+ * threshold, within ~1e-4, the roundJoinDMax convention);
+ * callers round to 3 dp.
+ */
+function swingDMax(c: Pt, r: number, theta: number, u0: Pt, rest: ClassSeg[]): number {
+  const refused = (d: number): boolean => swingArcGouges(c, r, theta, u0, d, rest);
+  if (refused(r)) return r;
+  if (!refused(2 * r)) return Infinity;
+  let lo = r;
+  let hi = 2 * r;
+  for (let i = 0; i < 20; i++) {
+    const mid = (lo + hi) / 2;
+    if (refused(mid)) hi = mid;
+    else lo = mid;
+    if (hi - lo < 1e-4) break;
+  }
+  return hi;
+}
+
 /** Facing-contour factors of a closed outline, from its segments
  * (V4.24 facing contour-shrink): the two numbers estFacing needs
  * to price the generator's `offsetLoop(loop, -toolR)` contour
@@ -605,6 +679,31 @@ function roundJoinDMax(vertex: Pt, turn: number, nIn: Pt, rest: ClassSeg[], bbox
  * toolR ≤ dMax (and the miter stands off the vertex — see
  * there). A junction's term is θ + 2·tan(θ/2), as in `round`.
  *
+ * An arc entry may carry a third element, the swing dMax
+ * (v426swingprice, p02facing §4.2): the vanished-arc swing
+ * growth is priced per arc in estFacing, but the generator
+ * only EMITS the swing where its gouge guard passes — a
+ * corner shadowed by a nearby wall (a 40x11 rounded rect's
+ * r=4 corners at EM9.53: the opposite arc's endpoint sits
+ * 5.0 mm from the arc centre, the guard flips at R ~4.525)
+ * keeps its miter, so the estimator must not charge the
+ * growth. The third element is the largest tool radius at
+ * which the generator emits the swing at that arc, found by
+ * bisection on the guard predicate itself (swingArcGouges —
+ * the generator's sampling and threshold, mirrored here),
+ * so it agrees with offsetLoopRaw by construction; the
+ * predicate is monotone in tool radius (see there), so the
+ * bisection has a single crossing. It is carried ONLY when
+ * dMax ≤ 2r — a free arc swings at every radius in (r, 2r],
+ * so no field is owed and the entry stays a pair (the
+ * estimator's unconditional price is exact there, and stored
+ * pairs / parity refs are untouched) — and only for a convex
+ * arc (0 < θ < π) with tangent line neighbours, the geometry
+ * the generator's swing emission checks (the offset lines'
+ * natural ends on the ρ circle); any other arc keeps the
+ * pair and the status-quo price. estFacing charges the
+ * growth only when toolR ≤ dMax (on top of toolR ≤ 2r).
+ *
  * This differs from loopShrink in the arc rule: loopShrink's
  * curved-run value 2·tan(run/2) is the MITER value, so it reads
  * 8.0 on any rounded outline, while the generator's offset
@@ -626,7 +725,7 @@ function roundJoinDMax(vertex: Pt, turn: number, nIn: Pt, rest: ClassSeg[], bbox
  * chord-polygon area sign, like loopShrink's absolute value. */
 export function contourFactors(segs: ClassSeg[]): {
   sharp: number;
-  arcs: [number, number][];
+  arcs: ([number, number] | [number, number, number])[];
   round: number;
   roundJoins: [number, number][];
 } {
@@ -700,10 +799,15 @@ export function contourFactors(segs: ClassSeg[]): {
   // walk. Taking the wrong one would traverse the first seg
   // backwards and pollute the first junction (a kook P01 CW test
   // caught exactly that: sharp −2, one arc flipped).
-  const run = (firstEntryIsE0: boolean): { sharp: number; arcs: [number, number][]; round: number; closes: boolean; junctions: { i: number; v: Pt; turn: number; theta: number; exitTan: Pt }[] } => {
+  const run = (firstEntryIsE0: boolean): { sharp: number; arcs: [number, number][]; arcMeta: ({ i: number; entry: Pt; exit: Pt; entryTan: Pt; exitTan: Pt } | null)[]; round: number; closes: boolean; junctions: { i: number; v: Pt; turn: number; theta: number; exitTan: Pt }[] } => {
     let sharp = 0;
     let round = 0;
     const arcs: [number, number][] = [];
+    // Per-arc walk geometry, parallel to `arcs` (null for a
+    // circle seg) — the swing-dMax candidates (v426swingprice):
+    // the clearance bisection runs on the CHOSEN walk's arcs
+    // only, after the walk is picked below, like the junctions.
+    const arcMeta: ({ i: number; entry: Pt; exit: Pt; entryTan: Pt; exitTan: Pt } | null)[] = [];
     // Convex line-line junctions, in wire order — the round-join
     // candidates (V4.14 follow-up (a)): the clearance bisection
     // runs on the CHOSEN walk's junctions only, after the walk
@@ -763,8 +867,10 @@ export function contourFactors(segs: ClassSeg[]): {
         if (sweep === 0) sweep = 360;
         const rad = (sweep * Math.PI) / 180;
         arcs.push([entryIsE0 ? rad : -rad, s.r]);
+        arcMeta.push({ i, entry, exit, entryTan: segTangent(s, entry, entryIsE0), exitTan });
       } else if (s.kind === "circle") {
         arcs.push([2 * Math.PI, s.r]);
+        arcMeta.push(null);
       }
       cur = exit;
       lastExit = exit;
@@ -773,7 +879,7 @@ export function contourFactors(segs: ClassSeg[]): {
       firstEntry !== null &&
       lastExit !== null &&
       Math.hypot(lastExit.x - firstEntry.x, lastExit.y - firstEntry.y) <= 1e-9;
-    return { sharp, arcs, round, closes, junctions };
+    return { sharp, arcs, arcMeta, round, closes, junctions };
   };
   const first = run(true);
   const result = first.closes ? first : run(false);
@@ -816,7 +922,56 @@ export function contourFactors(segs: ClassSeg[]): {
     const rest = flat.filter((_, idx) => idx !== j.i && idx !== (j.i + 1) % n);
     return [j.theta, roundJoinDMax(j.v, j.turn, nIn, rest, bboxMinSide)] as [number, number];
   });
-  return { sharp: sign * result.sharp, arcs: result.arcs.map(([a, r]) => [sign * a, r] as [number, number]), round: result.round, roundJoins };
+  // Per-arc swing clearance (v426swingprice): the largest tool
+  // radius at which the generator emits the vanished-arc swing
+  // at each convex arc with tangent line neighbours — bisection
+  // on the guard predicate, over the rest of the boundary
+  // (every flat seg except the two incident and the arc itself,
+  // the generator's exclusion). The swing starts along the
+  // incoming edge's inward normal: for a tangent neighbour that
+  // is the negation of the unit from the arc centre to the CCW
+  // traversal's entry end (the listed entry on a CCW loop, the
+  // listed exit on a CW one — the generator normalises to CCW
+  // before swinging), and rotates clockwise through 2pi - theta
+  // in the plane either way. Tangent means the neighbour lines'
+  // traversal directions continue the arc's entry/exit tangents
+  // (dot > 0.99): the geometry the generator's emission checks
+  // (natural ends on the rho circle). A dMax past 2r (Infinity)
+  // is not carried — the arc swings throughout (r, 2r] and the
+  // pair prices exactly as before.
+  const arcs: ([number, number] | [number, number, number])[] = result.arcs.map(([a, r], k) => {
+    const theta = sign * a;
+    const meta = result.arcMeta[k];
+    if (!meta || theta <= 0 || theta >= Math.PI) return [theta, r] as [number, number];
+    const seg = flat[meta.i]!;
+    if (seg.kind !== "arc") return [theta, r] as [number, number];
+    const prev = flat[(meta.i + n - 1) % n]!;
+    const next = flat[(meta.i + 1) % n]!;
+    if (prev.kind !== "line" || next.kind !== "line") return [theta, r] as [number, number];
+    // Neighbour traversal directions: the prev line runs INTO
+    // the arc entry, the next line runs OUT of the arc exit
+    // (the chaining decides which stored end is which).
+    const lineDir = (s: ClassSeg & { kind: "line" }, toward: Pt, into: boolean): Pt => {
+      const d = { x: s.p2.x - s.p1.x, y: s.p2.y - s.p1.y };
+      const l = Math.hypot(d.x, d.y) || 1;
+      const fwd = { x: d.x / l, y: d.y / l };
+      const endIsP2 = Math.hypot(s.p2.x - toward.x, s.p2.y - toward.y) <= Math.hypot(s.p1.x - toward.x, s.p1.y - toward.y);
+      // into: traversal ends at `toward`; out of: it starts there.
+      return endIsP2 === into ? fwd : { x: -fwd.x, y: -fwd.y };
+    };
+    const prevDir = lineDir(prev, meta.entry, true);
+    const nextDir = lineDir(next, meta.exit, false);
+    const dot = (u: Pt, v: Pt): number => u.x * v.x + u.y * v.y;
+    if (dot(prevDir, meta.entryTan) <= 0.99 || dot(nextDir, meta.exitTan) <= 0.99) {
+      return [theta, r] as [number, number];
+    }
+    const entryNorm = sign > 0 ? meta.entry : meta.exit;
+    const u0 = { x: -(entryNorm.x - seg.c.x) / r, y: -(entryNorm.y - seg.c.y) / r };
+    const rest = flat.filter((_, idx) => idx !== meta.i && idx !== (meta.i + n - 1) % n && idx !== (meta.i + 1) % n);
+    const dMax = swingDMax(seg.c, r, theta, u0, rest);
+    return Number.isFinite(dMax) ? [theta, r, dMax] as [number, number, number] : [theta, r] as [number, number];
+  });
+  return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins };
 }
 
 /** Tangent of a segment at one of its ends, in traversal

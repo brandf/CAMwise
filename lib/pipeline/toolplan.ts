@@ -1483,8 +1483,19 @@ export function estFacing(
   // ρ = d−r, sweep 2π−θ, lines ρ·tan(θ/2) past the miter each
   // side — growth ρ·(2·tan(θ/2)+2π−θ), continuous at d = r;
   // past 2r the swing would exit the corner square and the
-  // miter stands, priced as before. A gouge-guard-refused swing
-  // is over-priced by the growth term — filed, battery §4).
+  // miter stands, priced as before. The swing term is per-arc
+  // (v426swingprice, p02facing §4.2): the generator emits the
+  // swing only where its gouge guard passes — a corner
+  // shadowed by a nearby wall keeps its miter (a 40x11 rounded
+  // rect's r=4 corners: the guard flips at d ~4.525, so EM9.53
+  // flies the miter while the unconditional growth over-priced
+  // 20.54 mm per level). A contour_arcs entry may carry a
+  // third element, the swing dMax (the largest tool radius at
+  // which the generator emits the swing there, bisected on the
+  // guard itself — the contour_round_joins pattern); the
+  // growth is charged only when toolR ≤ dMax. An absent third
+  // element is a free arc (swings throughout (r, 2r], exact) or
+  // a layer predating the field (the unconditional price).
   // The round term is
   // the corner-arc price: at a convex line-line junction the
   // round join runs the two offset lines past the miter point
@@ -1541,7 +1552,7 @@ export function estFacing(
     }
     contourLen = perim - toolR * e.contour_sharp + toolR * round;
     let pinched = false;
-    for (const [theta, r] of e.contour_arcs ?? []) {
+    for (const [theta, r, swingDMax] of e.contour_arcs ?? []) {
       if (theta < 0) {
         contourLen -= toolR * theta;
         continue;
@@ -1556,8 +1567,9 @@ export function estFacing(
       }
       const miter = 2 * Math.tan(theta / 2);
       contourLen -= toolR * miter - (miter - theta) * r;
-      // Vanished-arc swing (v426p02facing, see above).
-      if (toolR <= 2 * r) {
+      // Vanished-arc swing (v426p02facing, see above), gated
+      // on the per-arc swing dMax when carried (v426swingprice).
+      if (toolR <= 2 * r && (swingDMax === undefined || toolR <= swingDMax)) {
         contourLen += (toolR - r) * (miter + 2 * Math.PI - theta);
       }
     }

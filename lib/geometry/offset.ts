@@ -1003,9 +1003,10 @@ function offsetLoopRawDetailed(
     // the swing arc (5° steps) against the rest of the boundary
     // (incident segs + the dropped arc excluded), refuse within
     // R−0.05 and keep the miter. The estimator prices the swing
-    // growth ρ·(2·tan(θ/2)+2π−θ) per vanished arc (estFacing);
-    // a guard-refused swing is over-priced by that term (filed,
-    // battery_v426p02facing §4).
+    // growth ρ·(2·tan(θ/2)+2π−θ) per vanished arc (estFacing),
+    // gated on the per-arc swing dMax contourFactors bisects
+    // from this guard (v426swingprice), so a guard-refused
+    // swing prices the miter it flies.
     let swingArc: Seg | null = null;
     if (
       join && opts?.join === "round" && !adjacent &&

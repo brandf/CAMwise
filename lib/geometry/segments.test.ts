@@ -417,6 +417,76 @@ describe("contourFactors roundJoins (V4.14 follow-up (a))", () => {
   });
 });
 
+// contourFactors swing dMax (v426swingprice): the per-arc form
+// of the vanished-arc swing price — a third element on the arc
+// entry, dMax the largest tool radius at which the generator
+// emits the swing there (bisection on the generator's gouge
+// guard), carried only when dMax <= 2r. A 40x11 rounded rect's
+// r=4 corners are shadowed by the opposite arc's endpoint
+// (5.0 mm from the arc centre): the guard flips at R ~4.525
+// (analytic 5-rho = R-0.05, sample grid shifts it slightly),
+// so EM9.53 (R=4.7625) flies the miter and must price no
+// swing, while R=4.4 swings. A free corner (40x40) swings
+// throughout (r, 2r] and stays a pair. Expectations are
+// analytic (the guard threshold), cross-checked against
+// offsetLoop in the probe sweep (660 HxR cases, 0 mismatches).
+describe("contourFactors swing dMax (v426swingprice)", () => {
+  const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
+    kind: "line",
+    p1: { x: x1, y: y1 },
+    p2: { x: x2, y: y2 },
+  });
+  const roundedRect = (H: number): ClassSeg[] => [
+    line(4, 0, 36, 0),
+    { kind: "arc", c: { x: 36, y: 4 }, r: 4, a0: -90, a1: 0 },
+    line(40, 4, 40, H - 4),
+    { kind: "arc", c: { x: 36, y: H - 4 }, r: 4, a0: 0, a1: 90 },
+    line(36, H, 4, H),
+    { kind: "arc", c: { x: 4, y: H - 4 }, r: 4, a0: 90, a1: 180 },
+    line(0, H - 4, 0, 4),
+    { kind: "arc", c: { x: 4, y: 4 }, r: 4, a0: 180, a1: 270 },
+  ];
+
+  test("40x11 r4: four shadowed arcs read dMax ~4.525", () => {
+    const f = contourFactors(roundedRect(11));
+    expect(f.arcs.length).toBe(4);
+    for (const arc of f.arcs) {
+      expect(arc.length).toBe(3);
+      expect(arc[0]).toBeCloseTo(Math.PI / 2, 9);
+      expect(arc[1]).toBe(4);
+      expect(arc[2]).toBeCloseTo(4.525, 2);
+    }
+  });
+
+  test("40x14 r4: dMax ~5.631 (EM9.53 swings, EM12.70 refused)", () => {
+    for (const arc of contourFactors(roundedRect(14)).arcs) {
+      expect(arc.length).toBe(3);
+      expect(arc[2]).toBeCloseTo(5.631, 2);
+    }
+  });
+
+  test("40x40 r4: free arcs stay pairs (no dMax owed)", () => {
+    expect(contourFactors(roundedRect(40)).arcs).toEqual([
+      [Math.PI / 2, 4],
+      [Math.PI / 2, 4],
+      [Math.PI / 2, 4],
+      [Math.PI / 2, 4],
+    ]);
+  });
+
+  test("CW-wound 40x11 reads the same dMax", () => {
+    const cw: ClassSeg[] = [...roundedRect(11)].reverse().map((s) =>
+      s.kind === "line" ? { kind: "line" as const, p1: s.p2, p2: s.p1 } : s,
+    );
+    const f = contourFactors(cw);
+    expect(f.arcs.length).toBe(4);
+    for (const arc of f.arcs) {
+      expect(arc.length).toBe(3);
+      expect(arc[2]).toBeCloseTo(4.525, 2);
+    }
+  });
+});
+
 describe("polySignedArea (v426loopccw)", () => {
   // polyArea is abs by design (Python poly_area parity);
   // winding decisions need the sign. Same summation, sign kept:
