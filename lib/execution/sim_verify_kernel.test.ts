@@ -659,11 +659,10 @@ describe("sim section (§7.4)", () => {
     // The envelope must build the replay from the log's own
     // header and map heights back to the stock grid. Runs on a
     // COPY under docs-v4/bench/runs (gitignored, on the big
-    // disk), never on the bench job itself — the copy's delta
-    // log is 861 MB with facing, which does NOT fit the 512 MB
-    // /tmp tmpfs (the pre-facing delta fit; the facing moves
-    // nearly doubled it). Expected values match main's verifier
-    // on the same job (15688 probes, 0 failed, 0 gouge).
+    // disk), never on the bench job itself. Expected values
+    // measured on the bench fixture in the tree (Nov-27
+    // generation, 1161 moves, no FACING layers): 3316 probes,
+    // 0 failed, 0 gouge (v426envelopepin §0, 2026-12-09).
     const jobPath = "docs-v4/bench/runs/jobs/eight_parts/job.json";
     if (!existsSync(jobPath)) {
       console.log("bench eight_parts job not present — skipping the envelope test");
@@ -680,11 +679,14 @@ describe("sim section (§7.4)", () => {
       expect(sim.tiers).toEqual({ "0": 414 });
       expect(sim.checkpoints).not.toBeNull();
       const counts = body.counts as { probes?: unknown; failed_probes?: unknown };
-      // 15688, not the 3304 pinned before the V4.14 facing port:
-      // the facing moves (4712 vs 2662) grow the replay probe
-      // count — the probes are sampled per move/slice on the
-      // coarsened replay grid.
-      expect(counts.probes).toBe(15688);
+      // 3316, measured 2026-12-09 on the Nov-27 bench fixture
+      // (1161 moves). The facing-era pin described a V4.14
+      // regenerated job that never became the bench fixture
+      // (seekfresh §4.2); the probes are sampled per move/slice
+      // on the coarsened replay grid, so the pin moves with
+      // the fixture generation — re-measure both together
+      // (eight_parts_envelope_pin.test.ts guards the pairing).
+      expect(counts.probes).toBe(3316);
       expect(counts.failed_probes).toBe(0);
       const global = body.global as { gouge_columns?: unknown };
       expect(global.gouge_columns).toBe(0);
@@ -1035,15 +1037,13 @@ describe("verifySim (GPU)", () => {
 
   test("eight_parts: a good GPU sim passes", async () => {
     await verifyFlatJobPasses("eight_parts", "docs-v4/bench/runs/jobs/eight_parts/job.json", { coarseVerifyPitch: true });
-    // 600 s, not 300 s: the facing moves nearly double the job
-    // (4712 vs 2662 moves) and the GPU sim runs ~370 s on
-    // lavapipe under shared-VM load — the 300 s timeout killed
-    // it twice before the sim finished. v424gpueight: the leg
-    // runs at the job's stock pitch (0.1 mm, coarseVerifyPitch)
-    // instead of the fine 0.05 mm prepass pitch — 138,053 vs
-    // 475,670 bin pairs, ~3x faster (225 s -> ~75 s solo) — and
-    // the 600 s timeout is UNCHANGED (no silent raise: the fix
-    // is the speedup, not the timeout).
+    // 600 s, not 300 s: v424gpueight runs the leg at the
+    // job's stock pitch (0.1 mm, coarseVerifyPitch) instead
+    // of the fine 0.05 mm prepass pitch — 138,053 vs 475,670
+    // bin pairs, ~3x faster (225 s -> ~75 s solo) — and the
+    // 600 s timeout is UNCHANGED (no silent raise: the fix
+    // is the speedup, not the timeout; at the fine pitch the
+    // leg measured 574-624 s, work-budget test above).
   }, 600_000);
 
   test("real_container_auto: a good GPU sim passes", async () => {
