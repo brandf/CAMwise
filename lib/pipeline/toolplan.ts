@@ -644,7 +644,7 @@ function estDrill(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings): 
  * depended-on pocket's cut region the generator falls
  * back to the full-depth helix and runs slower than
  * estimated (safe direction, bounded by the void depth). */
-function estBore(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings): number {
+export function estBore(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings): number {
   const e = layer.est;
   const centres = sortedCentres(layer);
   const n = centres.length > 0 ? centres.length : Math.trunc(e.hole_count ?? 1);
