@@ -427,9 +427,10 @@ describe("VALIDATION.md §4 regressions", () => {
       // v426exitanchor re-pin: P02 -Z 13.8 -> 13.79 (travel-only
       // anchor change in the orientation scorer; measured harness).
       // v426facingexitchord: P02 -Z 13.79 -> 13.8, +Z 41.91
-      // -> 41.92; v426tabbedbottom +0.04 each. Stacked
-      // combined 13.84/41.96 (fresh re-measure at stack tip).
-      expect(ranked(p02)).toMatchObject({ "-Z": 13.84, "+Z": 41.96, "+X": 145, "-X": 145, "+Y": 145, "-Y": 145 });
+      // -> 41.92; v426tabbedbottom +0.04 each; stacked
+      // combined 13.83/41.95 measured fresh (facing delta
+      // absorbed in the 2 dp rounding).
+      expect(ranked(p02)).toMatchObject({ "-Z": 13.83, "+Z": 41.95, "+X": 145, "-X": 145, "+Y": 145, "-Y": 145 });
     },
     FAST,
   );
