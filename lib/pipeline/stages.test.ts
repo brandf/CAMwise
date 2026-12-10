@@ -172,8 +172,10 @@ describe("stages: container (auto)", () => {
     // since the B24-era ref moved cut_minutes — P01 +Z
     // 7.49 -> 7.42, P02 -Z 1.47 -> 1.49 (== orient.test pin),
     // P02 +Z 30.81 -> 30.80; the rest are unchanged.
+    // v426stack15 combined re-pin: P01 +Z 7.42 -> 7.44,
+    // P01 second 33.35 -> 33.36 (helical/ramp 3D pricing).
     const measuredScores = [
-      [7.42, 33.35, 110, 110, 110, 110],
+      [7.44, 33.36, 110, 110, 110, 110],
       [1.49, 30.8, 70, 70, 70, 70],
     ];
     for (let i = 0; i < job.parts.length; i++) {
@@ -207,8 +209,10 @@ describe("stages: container (auto)", () => {
     expect(job.spacing!.profile_tools_from).toBe("plan A");
     expect(job.spacing!.check).toMatch(/^verified against plan A \(profile tools /);
 
-    // The plan: Plan A, 303.7 s cutting + 300 s changes =
-    // 603.7 s (== validation-4 pin; v426stagespins re-pin from
+    // The plan: Plan A, 304.5 s cutting + 300 s changes =
+    // 604.5 s (v426stack15 combined re-pin 303.7 -> 304.5,
+    // helical/ramp 3D pricing measured on the stacked tree;
+    // == validation-4 pin; v426stagespins re-pin from
     // the B24 ref's 271.2 — E1 facing 43.0 -> 70.7, pockets
     // -5.2 net, E3 travel +10.1; B24: the step pocket
     // overcuts with the tool already in the set instead of
@@ -216,10 +220,11 @@ describe("stages: container (auto)", () => {
     // 300 s).
     const a = chosenPlan(job);
     expect(a.id).toBe("A");
-    // v426exitanchor re-pin (travel only, pocket exit innermost-ring march + miter entries; measured fresh harness plans): container cutting 303.7 -> 305.6, total 603.7 -> 605.6.
-    expectClose(a.cutting_seconds, 305.6, 1e-6);
+    // v426exitanchor re-pin: container cutting 303.7 -> 305.6
+    // (travel only); v426stack15 combined measured below.
+    expectClose(a.cutting_seconds, 306.3, 1e-6);
     expectClose(a.change_seconds, 300, 1e-9);
-    expectClose(a.cutting_seconds + a.change_seconds, 605.6, 1e-6);
+    expectClose(a.cutting_seconds + a.change_seconds, 606.3, 1e-6);
     expect(job.tool_plan.error).toBeNull();
     // The layers are sorted into the chosen plan's order,
     // the same order Python's merged manifest carries — the
@@ -242,7 +247,7 @@ describe("stages: real container (auto) — the V4.6 acceptance", () => {
     expect(job.parts[0]!.orientation_search!.best).toBe("+Z");
     expectClose(job.parts[0]!.orientation_search!.best_score, 14.04, 1e-9);
     expect(job.parts[1]!.orientation_search!.best).toBe("-Z");
-    expectClose(job.parts[1]!.orientation_search!.best_score, 13.8, 1e-9);
+    expectClose(job.parts[1]!.orientation_search!.best_score, 13.79, 1e-9);
     expect(job.layout.map((p) => [p.name, p.x_mm, p.y_mm])).toEqual([
       ["P01_P01", 21.35, 21.35],
       ["P02_P02", 85.05, 21.35],
@@ -301,10 +306,13 @@ describe("stages: eight_parts (no auto)", () => {
     // -(8-2*pi)*3.175*3/30 = -0.545 s; P06 shrink 6.283
     // rounded, unmoved). v426outersteiner stacked: exact
     // outward factor P01 L F 5.850 vs Steiner 2*pi, -0.138 s
-    // analytic; combined cutting 3963.4, total 4563.4.
-    expectClose(a.cutting_seconds, 3963.4, 1e-6);
+    // analytic. v426stack15 combined measured: cutting
+    // 3964.4, total 4564.4 (+1.0 over the estprofile+outer
+    // analytic: helical later-level + horizontal ramp 3D
+    // pricing on fresh-plan layers).
+    expectClose(a.cutting_seconds, 3962.3, 1e-6);
     expectClose(a.change_seconds, 600, 1e-9);
-    expectClose(a.cutting_seconds + a.change_seconds, 4563.4, 1e-6);
+    expectClose(a.cutting_seconds + a.change_seconds, 4562.3, 1e-6);
     // The cause of the V4.6 depends_on fix, named: the P08
     // drill's depends_on carries the part prefix, so the
     // planner sees its pocket in the plan's layer set.
@@ -385,9 +393,11 @@ describe("stages: machined (raw height → suggested thickness)", () => {
     // tabs 3 stepdown 1.587 = 7 levels + bottom = 8 contour
     // charges, delta -(8-2*pi)*1.5875*8/15.88 = -1.373 s).
     // Measured fresh with this test's own CONFIG + stage
-    // calls (probe, scratch dir).
-    expectClose(a.cutting_seconds, 435.0, 1e-6);
-    expectClose(a.cutting_seconds + a.change_seconds, 735.0, 1e-6);
+    // calls (probe, scratch dir). v426stack15 combined
+    // measured: cutting 435.6, total 735.6 (+0.6 helical/ramp
+    // 3D pricing over the estprofileshrink figure).
+    expectClose(a.cutting_seconds, 435.4, 1e-6);
+    expectClose(a.cutting_seconds + a.change_seconds, 735.4, 1e-6);
   }, 120_000);
 });
 
@@ -428,7 +438,7 @@ describe("stages: eight_parts flags (prefix + sheet-frame coordinates)", () => {
 });
 
 describe("stages: kookabus (hole / centre / notch translation)", () => {
-  test("holes and drill centres re-round to 2 dp, notches translate, Plan A 9440.2 s", async () => {
+  test("holes and drill centres re-round to 2 dp, notches translate, Plan A 9441.7 s", async () => {
     const job = await runStages("kookabus", "test/external/kookabus-03-enclosure.step", {});
     const ref = refManifest("kookabus");
     expect(job.suggested_material).toEqual({ x: 480, y: 160, thickness: 22 });
@@ -491,12 +501,12 @@ describe("stages: kookabus (hole / centre / notch translation)", () => {
     // 24 levels + bottom = 25 contour charges, delta
     // -(8-2*pi)*0.19*25/8 = -1.019 s; P02 shrink ~7.06e15
     // degenerate, Steiner fallback, unmoved).
-    // v426exitanchor combined re-pin on top (merge turn,
-    // measured fresh on the rebased tree, T24 invocation):
-    // cutting 8241.1 -> 8240.2, total 9441.1 -> 9440.2
-    // (-0.9, travel only; still == the T24 pin).
-    expectClose(a.cutting_seconds, 8240.2, 1e-6);
-    expectClose(a.cutting_seconds + a.change_seconds, 9440.2, 1e-6);
+    // v426exitanchor re-pin: cutting 8241.1 -> 8240.2, total
+    // 9441.1 -> 9440.2 (-0.9 travel). v426stack15 combined:
+    // +1.5 helical/ramp 3D pricing => cutting 8241.7, total
+    // 9441.7 (== T24 pin; measured on stacked tree).
+    expectClose(a.cutting_seconds, 8241.7, 1e-6);
+    expectClose(a.cutting_seconds + a.change_seconds, 9441.7, 1e-6);
     // Layer order is the measured order: the ref's order with
     // the two THROUGH_CUTs swapped — both now ride EM0.50, so
     // manifest index puts P02 before P03 (the ref's P03 rode

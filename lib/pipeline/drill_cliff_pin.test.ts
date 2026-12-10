@@ -1,3 +1,5 @@
+// Stacked re-pin (v426ramphoriz M3): ramphoriz/helical3d 3D
+// pricing moves these totals +0.1..+1.3 s; combined measured.
 // pipeline/drill_cliff_pin.test.ts — drill-mode cliff decision
 // pin (v426drillcliff, machinedperf §4 residual 2).
 //
@@ -137,21 +139,21 @@ describe("drill-mode cliff (v426drillcliff)", () => {
     expect(planA(INFEAS4)).toEqual({ total: 328.8, tools: ["D0.60", "EM4.76"] });
   }, 30_000);
 
-  test("infeas5: bore-infeasible dia is force-drilled, Plan A 358.1 not extremes-only 694.4", () => {
-    expect(planA(INFEAS5)).toEqual({ total: 358.1, tools: ["D0.60", "EM3.17", "EM6.35"] });
+  test("infeas5: bore-infeasible dia is force-drilled, Plan A 358.2 not extremes-only 694.4", () => {
+    expect(planA(INFEAS5)).toEqual({ total: 358.2, tools: ["D0.60", "EM3.17", "EM6.35"] });
   }, 30_000);
 
-  test("infeas8: Plan A 367.5 not extremes-only 1057.8", () => {
-    expect(planA(INFEAS8)).toEqual({ total: 367.5, tools: ["D0.60", "EM3.17", "EM6.35"] });
+  test("infeas8: Plan A 367.7 not extremes-only 1057.8", () => {
+    expect(planA(INFEAS8)).toEqual({ total: 367.7, tools: ["D0.60", "EM3.17", "EM6.35"] });
   }, 30_000);
 
-  test("eight_parts residual: extremes-only Plan C 1014.2 (full enumeration 910.8, smoothing unimplemented)", () => {
+  test("eight_parts residual: extremes-only Plan C 1015.5 (full enumeration 910.8, smoothing unimplemented)", () => {
     const bench = join(import.meta.dir, "..", "..", "docs-v4", "bench", "runs", "jobs", "eight_parts", "job.json");
     const job = JSON.parse(readFileSync(bench, "utf8"));
     const r = replanJob(job, job.config_snapshot.libraries.preferences.contents.toolplan);
     expect(r.error).toBeNull();
     const totals = r.plans.map((p) => Math.round((p.cutting_seconds + p.change_seconds) * 10) / 10);
-    expect(totals).toEqual([791.8, 856.8, 1014.2, 1024.1]);
+    expect(totals).toEqual([792.7, 858.1, 1015.5, 1025.3]);
   }, 30_000);
 
   test("toolplan.ts carries the forced-drill enumeration + decision record", () => {

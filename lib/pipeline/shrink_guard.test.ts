@@ -1,3 +1,6 @@
+// Stacked re-pin (v426ramphoriz M3, Dec 10 2026): ramphoriz
+// 3D pocket/bore ramp pricing moves these estPocket pins
+// -0.002..+0.007 s; combined measured on the stacked tree.
 // Degenerate shrink guard census (estprofileshrink §4.2,
 // v426shrinkguard).
 //
@@ -108,14 +111,14 @@ describe("shrink guard: estPocket", () => {
   const st = settings({ P01_P01: 21.8, P02_P02: 11.9, P03_P03: 100 });
   const tool = makeEndmill(1.5875, st);
 
-  test("control: legit shrink 8 keeps its price 565.815", () => {
-    expect(estPocket(d33(8), tool, st)).toBeCloseTo(565.815, 3);
+  test("control: legit shrink 8 keeps its price 565.813", () => {
+    expect(estPocket(d33(8), tool, st)).toBeCloseTo(565.813, 3);
   });
 
-  test("degenerate shrink prices the Steiner fallback 624.146, never 0", () => {
+  test("degenerate shrink prices the Steiner fallback 624.144, never 0", () => {
     // Base: 0 (no-ring guard fires on perim - 7e15*wallOff).
     // Fallback measured on base at shrink 2*pi: 624.146.
-    expect(estPocket(d33(DEGEN), tool, st)).toBeCloseTo(624.146, 3);
+    expect(estPocket(d33(DEGEN), tool, st)).toBeCloseTo(624.144, 3);
     expect(estPocket(d33(DEGEN), tool, st)).toBeCloseTo(
       estPocket(d33(STEINER), tool, st),
       9,
@@ -125,7 +128,7 @@ describe("shrink guard: estPocket", () => {
   test("hostile shrink (-7e15 / NaN / Infinity) prices the same fallback", () => {
     // Base: -7e15 -> ~7.0e14 s, NaN -> NaN, Infinity -> 0.
     for (const s of [-DEGEN, NaN, Infinity]) {
-      expect(estPocket(d33(s), tool, st)).toBeCloseTo(624.146, 3);
+      expect(estPocket(d33(s), tool, st)).toBeCloseTo(624.144, 3);
     }
   });
 
@@ -183,8 +186,8 @@ describe("shrink guard: estPocket", () => {
         notches: [],
       },
     });
-    expect(estPocket(merged(16), em635, st0)).toBeCloseTo(26.107, 3);
-    expect(estPocket(merged(DEGEN), em635, st0)).toBeCloseTo(27.560, 3);
+    expect(estPocket(merged(16), em635, st0)).toBeCloseTo(26.109, 3);
+    expect(estPocket(merged(DEGEN), em635, st0)).toBeCloseTo(27.563, 3);
     expect(estPocket(merged(DEGEN), em635, st0)).toBeCloseTo(
       estPocket(merged(2 * STEINER), em635, st0),
       9,
@@ -216,8 +219,8 @@ describe("shrink guard: estPocket", () => {
         notches: [{ bbox_mm: [10, 0, 12, 2], mouth_mm: 2, orig_mm: 6, width_mm: 2 }],
       },
     });
-    expect(estPocket(filled(8), em635, st0)).toBeCloseTo(16.260, 3);
-    expect(estPocket(filled(DEGEN), em635, st0)).toBeCloseTo(17.350, 3);
+    expect(estPocket(filled(8), em635, st0)).toBeCloseTo(16.267, 3);
+    expect(estPocket(filled(DEGEN), em635, st0)).toBeCloseTo(17.356, 3);
   });
 
   test("loop_rings tail: a degenerate ring prices its Steiner flat", () => {
@@ -248,8 +251,8 @@ describe("shrink guard: estPocket", () => {
         ],
       },
     });
-    expect(estPocket(rings(8), em635, st0)).toBeCloseTo(30.107, 3);
-    expect(estPocket(rings(DEGEN), em635, st0)).toBeCloseTo(30.288, 3);
+    expect(estPocket(rings(8), em635, st0)).toBeCloseTo(30.109, 3);
+    expect(estPocket(rings(DEGEN), em635, st0)).toBeCloseTo(30.291, 3);
   });
 });
 
@@ -303,20 +306,20 @@ describe("shrink guard: island branch", () => {
   const tool = makeEndmill(6.35, st);
   const price = (o: number, c: number) => estPocket(annulus(o, c), tool, st, null, 0, 0.66);
 
-  test("control: legit annulus keeps its price 30.215", () => {
-    expect(price(6.431, 6.431)).toBeCloseTo(30.215, 3);
+  test("control: legit annulus keeps its price 30.216", () => {
+    expect(price(6.431, 6.431)).toBeCloseTo(30.216, 3);
   });
 
-  test("degenerate outer shrink prices the Steiner outer set 30.240", () => {
-    expect(price(DEGEN, 6.431)).toBeCloseTo(30.240, 3);
+  test("degenerate outer shrink prices the Steiner outer set 30.241", () => {
+    expect(price(DEGEN, 6.431)).toBeCloseTo(30.241, 3);
   });
 
-  test("degenerate child shrink prices the Steiner child set 30.414", () => {
-    expect(price(6.431, DEGEN)).toBeCloseTo(30.414, 3);
+  test("degenerate child shrink prices the Steiner child set 30.415", () => {
+    expect(price(6.431, DEGEN)).toBeCloseTo(30.415, 3);
   });
 
-  test("degenerate outer+child prices both Steiner 30.439", () => {
-    expect(price(DEGEN, DEGEN)).toBeCloseTo(30.439, 3);
+  test("degenerate outer+child prices both Steiner 30.440", () => {
+    expect(price(DEGEN, DEGEN)).toBeCloseTo(30.440, 3);
   });
 });
 

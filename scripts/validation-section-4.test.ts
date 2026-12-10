@@ -576,7 +576,9 @@ describe("VALIDATION.md §4 regressions", () => {
       // travel_mm 3303.1 -> 3152.4, priced 62.1 -> 59.0 s;
       // pocket exit = innermost ring start, miter entries,
       // fix-up facings inherit the facing anchor).
-      expect(plans[0]!.total_seconds).toBe(1760.8);
+      // v426stack15 combined re-pin: 1760.8 -> 1761.7 (+0.9
+      // helical/ramp 3D pricing, measured harness round 7).
+      expect(plans[0]!.total_seconds).toBe(1761.7);
       expect(j.suggested_material).toEqual({ thickness: 15, x: 600, y: 110 });
       const layout = Object.fromEntries((j.layout as any[]).map((p) => [p.name, p]));
       expect(layout["P02_P02"].x_mm - layout["P01_P01"].x_mm - 60).toBeCloseTo(17.7, 2);
@@ -637,10 +639,12 @@ describe("VALIDATION.md §4 regressions", () => {
       expect(r.code).toBe(0);
       const j = job(r.dir);
       const plans = j.tool_plan.plans as any[];
+      // v426stack15 combined re-pin: A 605.6 -> 606.3, C 648.7
+      // -> 649.5 (helical/ramp 3D pricing; B unmoved).
       expect(plans.map((p) => [p.id, p.tools.map((t: any) => t.id), p.tool_changes, p.total_seconds])).toEqual([
-        ["A", ["EM3.17", "EM12.70"], 1, 605.6],
+        ["A", ["EM3.17", "EM12.70"], 1, 606.3],
         ["B", ["D5.00", "EM12.70"], 1, 620.8],
-        ["C", ["EM3.17", "EM9.53"], 1, 648.7],
+        ["C", ["EM3.17", "EM9.53"], 1, 649.5],
       ]);
       const lines = manifest(r.dir);
       expect(lines.filter((l) => l.startsWith("# tool:")).length).toBe(2);
@@ -737,15 +741,11 @@ describe("VALIDATION.md §4 regressions", () => {
       // Measured fresh on the rebased tree (base b91b5d5) with
       // this test's own invocation (throwaway home, --mode full,
       // no --auto) — not 9435.3 + 6.8 arithmetic.
-      // v426estprofileshrink re-pin: 9442.1 -> 9441.1 (-1.0,
-      // estProfile shrink-prices the through-cut contour,
-      // P03_P03__THROUGH_CUT only).
-      // v426exitanchor combined re-pin on top (merge turn,
-      // measured fresh on the rebased tree, own invocation):
-      // 9441.1 -> 9440.2 (-0.9, travel only: pocket exit =
-      // innermost ring start, miter entries, P03 fix-up
-      // facing inherits the facing anchor); == stages total.
-      expect(planA.total_seconds).toBe(9440.2);
+      // v426estprofileshrink re-pin: 9442.1 -> 9441.1 (-1.0).
+      // v426exitanchor re-pin: 9441.1 -> 9440.2 (-0.9 travel).
+      // v426stack15 combined: 9440.2 -> 9441.7 (+1.5
+      // helical/ramp 3D pricing; == stages kookabus pin).
+      expect(planA.total_seconds).toBe(9441.7);
       expect(j.spacing.profile_tools_from).toBe("plan A");
       expect(j.flags.some((f: string) => f.includes("TOOL PLAN"))).toBe(false);
       expect(partByLabel(j, "P01").layers.length).toBe(9);
