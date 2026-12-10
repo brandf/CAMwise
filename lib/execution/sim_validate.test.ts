@@ -1430,7 +1430,8 @@ const HOME_CLAMPS = {
     // P04 24.863, attachment 44.8), while the kerfextra
     // decomposition counted P02 19.55 / P03 21.2 / P04 18.45 /
     // P08 21.2 on simulateAllIntervals (stock grid pitch
-    // 0.1), raw wedge geometric both ways (P03 raw 37.44 =
+    // 0.1), rasterized raw wedge identical both ways
+    // (P03 raw 37.44 rasterized, 34.56 geometric =
     // counted 21.2 + nearEdge-excused 16.24 at pitch 0.1).
     // The nearEdge excuse is column-denominated (edgeAt +
     // 4-neighbour = 2 columns), so its ring is 0.2 mm wide

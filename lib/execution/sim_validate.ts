@@ -188,7 +188,30 @@ export interface StockOverlay {
    * 170.18 + ramp/chamfer 4.49). The
    * wedge/strip residue is unreachable material at the
    * planned tool; closure is the HELD smaller-tool
-   * corner-cleanup decision (p04), not a validator change. */
+   * corner-cleanup decision (p04), not a validator change.
+   *
+   * Counted-share reconciliation (v426wedgepin, kerfextra
+   * §4.2): the counted values above are stock-grid values
+   * (simulateAllIntervals, pitch 0.1 on eight_parts). The
+   * Dec 7 pins in sim_validate.test (P02 26.3 / P03+P08
+   * 26.5 / P04 24.9) are slice-manager values on the
+   * prepass grid (pitch 0.05) and reproduce exactly there
+   * (26.325 / 26.52 / 24.863, P04 attachment 44.8 vs 56.6
+   * at pitch 0.1). Same job (moves identical), same
+   * validator, rasterized raw wedge identical both ways
+   * (37.44; geometric wedge 34.56) — the split
+   * is the nearEdge excuse ring, which is
+   * column-denominated (edgeAt + 4-neighbour = 2 columns):
+   * 0.2 mm wide at pitch 0.1, 0.1 mm at pitch 0.05, so
+   * the coarse grid excuses more wedge (P03 raw 37.44 =
+   * counted 21.2 + excused 16.24 at pitch 0.1; counted
+   * 26.52 at pitch 0.05). Counted extra_kerf_void is
+   * therefore pitch-dependent by construction; any
+   * comparison across paths must name the grid pitch.
+   * The pins stand as the production-path values; whether
+   * the excuse ring should be mm-denominated instead is a
+   * design/Quality call (it would move every counted pin),
+   * filed in battery v426wedgepin §4, not changed here. */
   kerfAt: Uint8Array;
   kerfCoreAt: Uint8Array;
   /** Per column: the owning part index + 1 for kerf columns (the
