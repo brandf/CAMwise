@@ -523,8 +523,9 @@ describe("DXF signature — LWPOLYLINE bulges (v426sigbulge)", () => {
 // the implicit "0"/"Defpoints" layers on load; the lib signer
 // hashed the LAYER table as written, so a foreign DXF missing
 // the records had two canonical signatures (corpus census:
-// 1/152, test/dxf-check-synthetic.dxf). Signature version 3:
-// the canonical layer list is the table names as a set, union
+// 1/152, test/dxf-check-synthetic.dxf). No version change:
+// the oracle defines the canonical layer list as the table
+// names as a set, union
 // {"0", "Defpoints"}. The literals below are pinned identically
 // in scripts/dxf-check.test.ts — lib/checker agreement by
 // shared literal (the checker imports no lib code).

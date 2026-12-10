@@ -8,17 +8,19 @@
 //
 // The canonical signature is byte-for-byte the wave-1 harness's
 // definition (mldxf_dxf.py, now retired) for zero-bulge
-// entities, signature version 2 (v426sigbulge) beyond them
-// (an LWPOLYLINE with an effectively nonzero bulge, code 42,
-// gains the aligned bare bulge tuple as a fourth tuple
-// element), and signature version 3 (v426implicitlayer) for
-// the layer list: the canonical layers are the LAYER table
-// names as a set, union the implicit {"0", "Defpoints"}
-// ezdxf adds on load — implemented here separately from
+// entities, and signature version 2 (v426sigbulge) beyond
+// them: an LWPOLYLINE with an effectively nonzero bulge
+// (code 42) gains the aligned bare bulge tuple as a fourth
+// tuple element, implemented here separately from
 // lib/geometry/signature.ts so the two canonical signatures
-// keep agreeing without sharing code. This checker already
-// signed with the implicit pair before v3 named the rule, so
-// zero-bulge tuples and every pinned golden stand unchanged. The signature is
+// keep agreeing without sharing code. The canonical layer
+// list (unchanged since version 1 — no version change,
+// v426implicitlayer) is the LAYER table names as a set,
+// union the implicit {"0", "Defpoints"} ezdxf adds on load;
+// the oracle defines the canonical list that way and this
+// checker always signed with the pair (the recorded pin is
+// this checker's hash), so zero-bulge tuples and every
+// pinned golden stand unchanged. The signature is
 // the sha256 of the sorted
 // modelspace entities (layer, type, geometry rounded to 4 decimals,
 // formatted exactly as Python str() of the tuple) plus the sorted
@@ -308,7 +310,7 @@ export function dxfSignature(path: string): string {
 export function dxfSignatureText(text: string): string {
   const { entities, layers: tableLayers } = parseDxf(text);
   const ents = entities.map(entityTuple).sort();
-  // Canonical layer rule (signature version 3): table names as
+  // Canonical layer rule: table names as
   // a set, union the implicit "0"/"Defpoints" ezdxf adds on
   // load when the file's table omits them.
   const layers = new Set(tableLayers);

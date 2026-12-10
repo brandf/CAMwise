@@ -180,7 +180,7 @@ describe("dxfSignature — LWPOLYLINE bulges (v426sigbulge)", () => {
 });
 
 describe("dxfSignature — implicit layers (v426implicitlayer)", () => {
-  // Signature version 3 canonical layer rule: table names as a
+  // Canonical layer rule (no version change): table names as a
   // set, union {"0", "Defpoints"} (ezdxf adds the pair on load).
   // The checker already implemented this; these literals are
   // pinned identically in lib/geometry/dxf.test.ts so the two

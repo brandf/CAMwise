@@ -1,5 +1,5 @@
 // geometry/signature.ts — the canonical DXF signature (V4.9;
-// signature version 3, v426implicitlayer).
+// signature version 2, v426sigbulge).
 //
 // Version 1 was a faithful port of
 // mldxf_dxf.py::dxf_signature: the sha256
@@ -16,18 +16,20 @@
 // Zero-bulge tuples are byte-identical to version 1, so
 // every recorded oracle/corpus hash stands (corpus census
 // at the version bump: 152 DXFs, zero nonzero bulges).
-// Version 3 (v426implicitlayer) fixes the canonical layer
-// rule: the layer list is the LAYER table names as a set,
-// union the implicit {"0", "Defpoints"} — ezdxf adds that
-// pair on load, so the oracle and the independent checker
-// always signed with it, while this signer hashed the table
-// as written and diverged on foreign DXFs missing the
-// records (census: 1 of 152 corpus files,
+// The canonical layer rule (unchanged since version 1 —
+// no version change, v426implicitlayer): the layer list is
+// the LAYER table names as a set, union the implicit
+// {"0", "Defpoints"} — ezdxf adds that pair on load, so the
+// oracle defines the canonical list with it and the
+// independent checker always signed with it (the recorded
+// pin is the checker's hash). This signer hashed the table
+// as written and was nonconformant on foreign DXFs missing
+// the records (census: 1 of 152 corpus files,
 // test/dxf-check-synthetic.dxf, lib c3744ae8... vs checker/
-// oracle 61df335c...). That one lib hash moves to the checker
-// golden; no checker/oracle hash moves. The independent
-// checker (scripts/dxf-check.ts) implements version 3
-// separately, as it did versions 1 and 2.
+// oracle 61df335c...); it now conforms, so that one lib hash
+// moves to the checker golden and no checker/oracle hash
+// moves. The independent checker (scripts/dxf-check.ts)
+// implements version 2 separately, as it did version 1.
 //
 // The two joins are concatenated with NO separator between
 // them — that is the harness's exact hash input, kept so
@@ -230,7 +232,7 @@ export function entityTupleString(e: DxfEntity): string {
 /** The hash payload for a tuple-string list and a layer list:
  * sorted tuple strings joined with "\n", concatenated (no
  * separator) with sorted layer names joined with "\n". The
- * canonical layer list (signature version 3) is the given
+ * canonical layer list is the given
  * names as a set, union the implicit "0" and "Defpoints"
  * ezdxf adds on load — applied here, the one place both
  * signer entry points share, so a table missing the records
@@ -260,7 +262,7 @@ export function dxfSignatureOfEntities(ents: DxfEntity[], layers: string[]): str
  * from parseLwpl, in file order); unknown entity types
  * contribute (layer, type) only, exactly as mldxf_dxf.py
  * records them; the layer list comes from the LAYER table,
- * union the implicit "0"/"Defpoints" (signature version 3). */
+ * union the implicit "0"/"Defpoints". */
 export function dxfSignature(text: string): string {
   const raw = parseDxf(text);
   const pls = parseLwpl(text);
