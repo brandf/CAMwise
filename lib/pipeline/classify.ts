@@ -97,6 +97,7 @@ import type {
   ChildOuterRecord,
   FacingSegTuple,
   ThroughCutLoopRecord,
+  OutlineSegRecord,
   LayerOperation,
   PartInfo,
   HoleInfo,
@@ -1601,6 +1602,30 @@ export function profileFarthestMm(
   };
 }
 
+/** The profile wire as est outline records (v426outlinethread):
+ * the classifier segment stream in the job-format tuple form
+ * (OutlineSegRecord), 3 dp like the other est fields. Arc
+ * angles stay in degrees with the CCW span the stream
+ * carries; a poly keeps its discretised chords (the same
+ * chords the DXF LWPOLYLINE carries to the generator). The
+ * planner prices the neighbour-outline lead-in cap from
+ * these records; the facing est does not carry them. */
+export function outlineSegRecords(segs: ClassSeg[]): OutlineSegRecord[] {
+  const r3 = (v: number) => pyRound(v, 3);
+  return segs.map((s): OutlineSegRecord => {
+    switch (s.kind) {
+      case "line":
+        return ["L", r3(s.p1.x), r3(s.p1.y), r3(s.p2.x), r3(s.p2.y)];
+      case "arc":
+        return ["A", r3(s.c.x), r3(s.c.y), r3(s.r), r3(s.a0), r3(s.a1)];
+      case "circle":
+        return ["C", r3(s.c.x), r3(s.c.y), r3(s.r)];
+      case "poly":
+        return ["P", ...s.pts.flatMap((p) => [r3(p.x), r3(p.y)])];
+    }
+  });
+}
+
 /** Merge a second pocket/profile estimate into an existing
  * layer estimate — the est fold of `addLayer` (V4.24 slice 3):
  * two pockets/slots sharing one layer (same depth) merge into
@@ -1783,8 +1808,24 @@ export function mergeLayerEstimate(e0: LayerEstimate, incoming: LayerEstimate): 
       } else {
         delete (e0 as Record<string, unknown>)[k];
       }
+    } else if (k === "outline_segs") {
+      // v426outlinethread: outline loops concatenate (per
+      // profile outline), like loops — but ONLY when both
+      // sides carry the field. Unlike loops, a one-sided
+      // list is an incomplete union: pricing the lead-in cap
+      // against part of a neighbour would under-cap, so a
+      // missing side drops the field and the planner prices
+      // the full ramp (the incoming-missing side is handled
+      // after the loop, below).
+      const cur = e0.outline_segs;
+      if (Array.isArray(cur) && Array.isArray(v)) {
+        e0.outline_segs = [...cur, ...(v as OutlineSegRecord[][])];
+      } else {
+        delete e0.outline_segs;
+      }
     }
   }
+  if (incoming.outline_segs === undefined) delete e0.outline_segs;
 }
 
 /** Narrowest CUTTABLE passage of a pocket outline (mm), from
@@ -4152,6 +4193,12 @@ async function classifySolid(
   // fallback). The facing est below carries the same list.
   const facingOutlines = facingOutlinesMm(profileSegs, profilePoly);
   if (facingOutlines !== null) profEst.facing_outlines_mm = facingOutlines;
+  // v426outlinethread: the outer outline itself, one loop of
+  // records — the planner builds neighbour keep-outs from
+  // every part's outline_segs and prices the capped lead-in
+  // capLeadIn flies (estProfile + entryExit together). The
+  // facing est below does not carry it.
+  if (profileSegs.length) profEst.outline_segs = [outlineSegRecords(profileSegs)];
   addLayer("PROFILE_THRU", "profile", 0.0, thickness, profileSegs, { est: profEst });
 
   // ---- facing (B16): stock thicker than the part gets a facing

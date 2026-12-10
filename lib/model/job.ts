@@ -340,6 +340,23 @@ export interface LoopRingFit {
   offset_mm?: [number, number];
 }
 
+/** One segment of a part's outer outline (v426outlinethread):
+ * the classifier's profile wire in est-record form, so the
+ * planner can price the generator's neighbour-outline
+ * lead-in cap (capLeadIn) instead of the full ramp.
+ * ["L", x1, y1, x2, y2] line; ["A", cx, cy, r, a0, a1] arc
+ * with angles in DEGREES, the span read CCW from a0 to a1
+ * (the classifier stream's convention — the geometric arc
+ * set, traversal direction is not carried); ["C", cx, cy, r]
+ * full circle; ["P", x1, y1, x2, y2, ...] a spline edge's
+ * discretised chords. Coordinates/radii/angles at 3 dp, the
+ * est rounding. */
+export type OutlineSegRecord =
+  | ["L", number, number, number, number]
+  | ["A", number, number, number, number, number]
+  | ["C", number, number, number]
+  | ["P", ...number[]];
+
 export interface LayerEstimate {
   area_mm2?: number;
   perimeter_mm?: number;
@@ -566,6 +583,20 @@ export interface LayerEstimate {
    * facing (v426facingisland decision record in toolplan.ts
    * facingContourStart; characterised in facing_island.test.ts). */
   facing_outlines_mm?: FacingSegTuple[][];
+  /** The part's outer outline (v426outlinethread): one inner
+   * array of OutlineSegRecords per outline loop, emitted by
+   * the classifier on the outer PROFILE_THRU est only (the
+   * facing est does not carry it — fixFacingLayers copies
+   * fields explicitly). The planner builds neighbour
+   * keep-outs from every other part's outline_segs and
+   * prices the capped lead-in length capLeadIn flies, in
+   * estProfile and entryExit together; without it (stored /
+   * old layers) the full ramp stands — the bbox rect is
+   * never priced. The layout translation shifts the
+   * coordinates into sheet frame; radii/angles do not move.
+   * Merge concatenates loops, and a merge side without the
+   * field drops it (an incomplete union would under-cap). */
+  outline_segs?: OutlineSegRecord[][];
   /** Exact entry/exit points (V4.24 E3 entry/exit redesign):
    * the entry's first and last move, in sheet frame. Set
    * ONLY by a producer that knows the exact points (the

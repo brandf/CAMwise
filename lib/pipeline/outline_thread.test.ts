@@ -29,7 +29,8 @@ import {
   toolplanSettings,
   type PlanInputLayer,
 } from "./toolplan.ts";
-import { mergeLayerEstimate } from "./classify.ts";
+import { mergeLayerEstimate, outlineSegRecords } from "./classify.ts";
+import { translateOutlineSegs } from "./stages.ts";
 import type { LayerEstimate } from "../model/index.ts";
 
 const st = toolplanSettings({
@@ -42,7 +43,7 @@ const st = toolplanSettings({
 const tool = makeEndmill(6.35, st);
 const FULL = 39.25976920971988; // measured fresh on base f9d3b6e
 
-type Rec = (string | number)[];
+type Rec = import("../model/index.ts").OutlineSegRecord;
 const rect = (x0: number, y0: number, x1: number, y1: number): Rec[][] => [
   [
     ["L", x0, y0, x1, y0],
@@ -94,7 +95,7 @@ const drill = (): PlanInputLayer =>
   }) as PlanInputLayer;
 
 function plan(layers: PlanInputLayer[], placed?: boolean) {
-  const r = (planTools as (...a: unknown[]) => ReturnType<typeof planTools>)(
+  const r = planTools(
     layers,
     st,
     { P01_P01: 40, P02_P02: 40 },
@@ -110,7 +111,7 @@ const p01Seconds = (p: ReturnType<typeof plan>) =>
 
 describe("outline threading: capped lead-in reaches estProfile + entryExit", () => {
   test("estProfile prices the threaded capped length, not the full ramp", () => {
-    const est = (estProfile as (...a: unknown[]) => number)(p01(), tool, st, 0, 0, 3.65);
+    const est = estProfile(p01(), tool, st, 0, 0, 3.65);
     // (12.7 - 3.65) / 30 = 0.301667 s under the full-ramp price.
     expect(est).toBeCloseTo(FULL - 9.05 / 30, 9);
     // No threaded length (stored/old layers): full ramp stands.
@@ -206,5 +207,67 @@ describe("outline threading: capped lead-in reaches estProfile + entryExit", () 
     const partial = { outline_segs: rect(0, 0, 50, 40) } as LayerEstimate;
     mergeLayerEstimate(partial, { area_mm2: 10 });
     expect((partial as { outline_segs?: unknown }).outline_segs).toBeUndefined();
+  });
+
+  test("classifier emit: ClassSeg stream -> outline records at 3 dp", () => {
+    const records = outlineSegRecords([
+      { kind: "line", p1: { x: 0.00049, y: 0 }, p2: { x: 50, y: 0 } },
+      { kind: "arc", c: { x: 50, y: 20 }, r: 20, a0: -90, a1: 90 },
+      { kind: "circle", c: { x: 10, y: 10 }, r: 5 },
+      { kind: "poly", pts: [{ x: 0, y: 0 }, { x: 1, y: 2 }, { x: 3, y: 2 }] },
+    ]);
+    expect(records).toEqual([
+      ["L", 0, 0, 50, 0],
+      ["A", 50, 20, 20, -90, 90],
+      ["C", 10, 10, 5],
+      ["P", 0, 0, 1, 2, 3, 2],
+    ]);
+  });
+
+  test("layout translate: coordinates move, radii/angles stand", () => {
+    const moved = translateOutlineSegs(
+      [
+        [
+          ["L", 0, 0, 50, 0],
+          ["A", 50, 20, 20, -90, 90],
+          ["C", 10, 10, 5],
+          ["P", 0, 0, 1, 2],
+        ],
+      ],
+      100.25,
+      -5.5,
+    );
+    expect(moved).toEqual([
+      [
+        ["L", 100.25, -5.5, 150.25, -5.5],
+        ["A", 150.25, 14.5, 20, -90, 90],
+        ["C", 110.25, 4.5, 5],
+        ["P", 100.25, -5.5, 101.25, -3.5],
+      ],
+    ]);
+  });
+
+  test("arc-segment neighbour: semicircle outline caps at its tangent edge", () => {
+    // P02 outline: left semicircle centre (72.3,20) r 12.3
+    // (a0=90 CCW to a1=270 through 180: leftmost x=60) closed
+    // by a right rect — cap 3.650 as the circle case.
+    const p02 = profileLayer("P02_P02", [60, 7.7, 100, 32.3], [100, 20], [
+      [
+        ["A", 72.3, 20, 12.3, 90, 270],
+        ["L", 72.3, 7.7, 100, 7.7],
+        ["L", 100, 7.7, 100, 32.3],
+        ["L", 100, 32.3, 72.3, 32.3],
+      ],
+    ]);
+    const placed = plan([drill(), p01(), p02], true);
+    expect(p01Seconds(placed)).toBe(39.0);
+  });
+
+  test("malformed neighbour outline: unknown, full ramp never guessed", () => {
+    const p02 = profileLayer("P02_P02", [60, 0, 100, 40], [100, 20], [
+      [["L", 60, 0, Number.NaN, 0]] as never,
+    ]);
+    const placed = plan([drill(), p01(), p02], true);
+    expect(p01Seconds(placed)).toBe(39.3);
   });
 });

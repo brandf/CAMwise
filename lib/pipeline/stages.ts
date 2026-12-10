@@ -49,6 +49,7 @@ import {
   type LayoutPlacement,
   type Machine,
   type MaterialSpec,
+  type OutlineSegRecord,
   type PartInfo,
   type ResolvedConfig,
   type RunConfig,
@@ -700,6 +701,36 @@ export async function orient(ctx: StageContext, job: Job, opts: PipelineOptions 
   return job;
 }
 
+/** Translate est outline records by a layout placement
+ * (v426outlinethread): coordinates move into sheet frame at
+ * the 3 dp the classifier wrote them; radii and arc angles
+ * do not move (layout is an XY translation; the pack
+ * rotation was applied before classification). */
+export function translateOutlineSegs(
+  loops: OutlineSegRecord[][],
+  dx: number,
+  dy: number,
+): OutlineSegRecord[][] {
+  const r3 = (v: number) => pyRound(v, 3);
+  return loops.map((loop) =>
+    loop.map((s): OutlineSegRecord => {
+      switch (s[0]) {
+        case "L":
+          return ["L", r3(s[1] + dx), r3(s[2] + dy), r3(s[3] + dx), r3(s[4] + dy)];
+        case "A":
+          return ["A", r3(s[1] + dx), r3(s[2] + dy), s[3], s[4], s[5]];
+        case "C":
+          return ["C", r3(s[1] + dx), r3(s[2] + dy), s[3]];
+        case "P":
+          return [
+            "P",
+            ...(s.slice(1) as number[]).map((v, i) => r3(v + (i % 2 === 0 ? dx : dy))),
+          ];
+      }
+    }),
+  );
+}
+
 /** layout: place the parts on the sheet inside the clamp
  * margin, enforcing the spacing rules (kerf + web + kerf
  * between parts, kerf only to the usable-area boundary).
@@ -778,7 +809,10 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
   if (layoutMode === "side_by_side") {
     const prePlan =
       job.layers.length > 0
-        ? planTools(job.layers, settings, partMinDims, partZTops)
+        ? // Pre-layout pre-plan: layers are unplaced, so the
+          // outline cap stays gated off (placed: false is the
+          // default; named here — v426outlinethread).
+          planTools(job.layers, settings, partMinDims, partZTops, null, { placed: false })
         : { plans: [], error: "no layers" };
     if (prePlan.plans.length > 0) {
       const chosenPre = choosePlan(prePlan.plans, planId)!;
@@ -1084,6 +1118,17 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
                     ] as typeof s),
               ),
             ),
+          };
+        }
+        // The outer outline is absolute XY too
+        // (v426outlinethread): the planner builds neighbour
+        // keep-outs from outline_segs in sheet frame —
+        // untranslated outlines would cap (or fail to cap)
+        // against local-frame phantom neighbours.
+        if (L.est.outline_segs !== undefined) {
+          L.est = {
+            ...L.est,
+            outline_segs: translateOutlineSegs(L.est.outline_segs, dx, dy),
           };
         }
         // The through-cut wires' starts are absolute XY too

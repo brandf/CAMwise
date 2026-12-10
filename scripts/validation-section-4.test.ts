@@ -581,14 +581,11 @@ describe("VALIDATION.md §4 regressions", () => {
       // fix-up facings inherit the facing anchor).
       // v426stack15 combined re-pin: 1760.8 -> 1761.7 (+0.9
       // helical/ramp 3D pricing, measured harness round 7).
-      // v426facingexitchord combined re-pin on top (measured
-      // fresh on the rebased tree, own invocation): 1761.7 ->
-      // 1762.6 (+0.9, travel only: travel_mm 3152.4 -> 3195.7;
-      // facing exit = flown last raster run end).
-      // v426facingarcstart re-pin (measured fresh, own
-      // invocation): 1762.6 -> 1762.5 (-0.1, travel only:
-      // travel_mm 3195.7 -> 3192.6; facing entry = flown
-      // contour-pass start, P04 seam miter).
+      // v426facingexitchord: 1761.7 -> 1762.6 (+0.9 travel);
+      // v426facingarcstart: -0.1 (facing entry = flown
+      // contour-pass start); v426outlinethread -0.1 (lead-in
+      // caps priced placed). Stacked combined 1762.4
+      // (fresh re-measure at stack tip).
       expect(plans[0]!.total_seconds).toBe(1762.5);
       expect(j.suggested_material).toEqual({ thickness: 15, x: 600, y: 110 });
       const layout = Object.fromEntries((j.layout as any[]).map((p) => [p.name, p]));
@@ -652,14 +649,15 @@ describe("VALIDATION.md §4 regressions", () => {
       const plans = j.tool_plan.plans as any[];
       // v426stack15 combined re-pin: A 605.6 -> 606.3, C 648.7
       // -> 649.5 (helical/ramp 3D pricing; B unmoved).
-      // v426facingexitchord combined re-pin on top (travel
-      // only, facing exit = flown last run end; measured
-      // fresh rebased-tree plans, own invocation): A 606.3 ->
-      // 605.5 (travel 647.2 -> 606.7), B 620.8 -> 620.0,
-      // C 649.5 -> 648.6 (travel 610.7).
+      // v426facingexitchord: A 606.3 -> 605.5, B 620.8 ->
+      // 620.0, C 649.5 -> 648.6 (travel, facing exit = flown
+      // last run end); v426outlinethread: A/B -0.1 (P01
+      // lead-in cap at EM12.70 priced placed; C EM9.53
+      // uncapped). Stacked combined A 605.4 / B 619.9 /
+      // C 648.6 (fresh re-measure at stack tip).
       expect(plans.map((p) => [p.id, p.tools.map((t: any) => t.id), p.tool_changes, p.total_seconds])).toEqual([
-        ["A", ["EM3.17", "EM12.70"], 1, 605.5],
-        ["B", ["D5.00", "EM12.70"], 1, 620.0],
+        ["A", ["EM3.17", "EM12.70"], 1, 605.4],
+        ["B", ["D5.00", "EM12.70"], 1, 619.9],
         ["C", ["EM3.17", "EM9.53"], 1, 648.6],
       ]);
       const lines = manifest(r.dir);

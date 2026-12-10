@@ -1,32 +1,24 @@
-// Estimator capped-ramp pricing (capleadin §4 residual 4,
-// v426caprampprice): characterisation pins for the decision
-// record at estProfile's level-0 lead-in term.
-//
-// The generator caps the level-0 outer-profile lead-in against
-// the neighbour OUTLINE (capLeadIn, toolpaths.ts); estProfile
-// prices the full rampLen = max(2*dia, 10) regardless. Census
-// at bb113ec (battery log §0): container P01 cap 17.700 of
-// 25.400 (EM12.70, over 7.700 mm = 0.2567 s), real_container
-// P01 + eight_parts P02 cap 11.350 of 12.700 (0.0450 s each),
+// Estimator capped-ramp pricing (v426outlinethread, retiring
+// the v426caprampprice decision record): estProfile prices
+// the capped lead-in length planTools threads from the
+// neighbour OUTLINE (est.outline_segs, shared capLeadIn),
+// and entryExit prices the same capped entry. Census at
+// bb113ec: container P01 cap 17.700 of 25.400 (EM12.70, over
+// 7.700 mm = 0.2567 s at feed 30), real_container P01 +
+// eight_parts P02 cap 11.350 of 12.700 (0.0450 s each),
 // eight P04 cap 11.813 (0.0296 s), machined/kookabus none —
-// mean 0.075 s/job, caps bind only at the largest dia, no
-// candidate ranking gap under 13.7 s. Exact pricing needs the
-// neighbour outline in est (not emitted; only bbox + farthest
-// anchor) threaded to estProfile AND the E3 entry anchor;
-// pricing the bbox-rect cap instead under-prices wherever the
-// outline recedes from its bbox corner (capleadin corner
-// synthetic: outline full 12.700, rect 10.373). Decision:
-// full-ramp pricing stands, recorded at the term; these pins
-// quantify the gap so an exact-threading slice flips them
-// deliberately.
+// mean 0.075 s/job, caps bind only at the largest dia.
+// Without a threaded length (stored/old layers, pre-layout
+// pre-plans, unknown neighbour) the full ramp stands; the
+// bbox-rect cap is never priced (rectCap <= outlineCap
+// under-prices where the outline recedes from its bbox
+// corner — outline_thread.test.ts pins the corner case).
 //
 // Geometry: P01 outline bbox [0,0,50,40], farthest anchor
-// (50,20) outward +x, EM6.35 (toolR 3.175, rampLen 12.7, feed
-// 30): contour start (53.175,20). A neighbour rect at
-// [x0,0,x0+40,40] caps the approach at x0 - 56.35 (segment
-// endpoint must clear the rect by toolR), clamped [0, 12.7] —
-// the bench caps bind on the facing edge where rect ==
-// outline, so the rect cap is the generator's cap here.
+// (50,20) outward +x, EM6.35 (toolR 3.175, rampLen 12.7,
+// feed 30): contour start (53.175,20). A neighbour outline
+// facing edge at x0 caps the approach at x0 - 56.35,
+// clamped [0, 12.7].
 //
 // Run: bun test lib/pipeline/cap_ramp_price.test.ts
 import { describe, test, expect } from "bun:test";
@@ -38,6 +30,7 @@ import {
   toolplanSettings,
   type PlanInputLayer,
 } from "./toolplan.ts";
+import type { OutlineSegRecord } from "../model/index.ts";
 
 const st = toolplanSettings({
   feed_mm_s: 30,
@@ -47,6 +40,15 @@ const st = toolplanSettings({
   tabs: { enabled: false, count: 4, length_mm: 5, thickness_mm: 3 },
 } as never);
 const tool = makeEndmill(6.35, st); // feed 30, rampLen 12.7
+
+const rect = (x0: number, y0: number, x1: number, y1: number): OutlineSegRecord[][] => [
+  [
+    ["L", x0, y0, x1, y0],
+    ["L", x1, y0, x1, y1],
+    ["L", x1, y1, x0, y1],
+    ["L", x0, y1, x0, y0],
+  ],
+];
 
 function profileLayer(part: string, bbox: [number, number, number, number], start: [number, number]): PlanInputLayer {
   return {
@@ -62,53 +64,50 @@ function profileLayer(part: string, bbox: [number, number, number, number], star
       bbox_mm: bbox,
       start_mm: start,
       outward_mm: [1, 0],
+      outline_segs: rect(bbox[0], bbox[1], bbox[2], bbox[3]),
     },
   } as PlanInputLayer;
 }
 
 const p01 = profileLayer("P01_P01", [0, 0, 50, 40], [50, 20]);
-// Full-ramp price of the P01 layer (measured on base bb113ec).
-const FULL = 39.258185558382536;
-// Rect cap for a neighbour rect starting at x0 (see header).
-const rectCap = (x0: number) => Math.max(0, Math.min(12.7, x0 - 56.35));
+// Full-ramp price of the P01 layer (measured fresh on base
+// f9d3b6e; the caprampprice-era pin went stale under later
+// stacked estProfile terms, the lead-in term unchanged).
+const FULL = 39.25976920971988;
+const capAt = (x0: number) => Math.max(0, Math.min(12.7, x0 - 56.35));
 
-describe("estProfile prices the full rampLen when the lead-in cap binds (decision record)", () => {
-  test("capped at 11.350 (bench cap): over-price 1.350 mm = 0.045 s at feed 30", () => {
-    expect(rectCap(67.7)).toBeCloseTo(11.35, 9);
-    const est = estProfile(p01, tool, st);
-    expect(est).toBeCloseTo(FULL, 9);
-    // The capped-length price would be 0.045 s lower.
-    expect((12.7 - rectCap(67.7)) / 30).toBeCloseTo(0.045, 9);
-    expect(est - 0.045).toBeCloseTo(FULL - 0.045, 9);
+describe("estProfile prices the threaded capped lead-in (outline threading)", () => {
+  test("capped at 11.350 (bench cap): threaded price is 0.045 s under full", () => {
+    expect(capAt(67.7)).toBeCloseTo(11.35, 9);
+    expect(estProfile(p01, tool, st, 0, 0, capAt(67.7))).toBeCloseTo(FULL - 0.045, 9);
+    // Unthreaded (stored/old layer, pre-plan): full stands.
+    expect(estProfile(p01, tool, st)).toBeCloseTo(FULL, 9);
   });
 
-  test("hostile uncapped (far neighbour): full ramp is the flown length, no gap", () => {
-    expect(rectCap(200)).toBe(12.7);
-    expect(estProfile(p01, tool, st)).toBeCloseTo(FULL, 9);
+  test("hostile uncapped (far neighbour): threaded full ramp, no gap", () => {
+    expect(capAt(200)).toBe(12.7);
+    expect(estProfile(p01, tool, st, 0, 0, capAt(200))).toBeCloseTo(FULL, 9);
   });
 
   test("hostile boundary cap == rampLen: neighbour exactly one ramp + toolR away", () => {
-    expect(rectCap(69.05)).toBeCloseTo(12.7, 9);
-    expect(estProfile(p01, tool, st)).toBeCloseTo(FULL, 9);
+    expect(capAt(69.05)).toBeCloseTo(12.7, 9);
+    expect(estProfile(p01, tool, st, 0, 0, capAt(69.05))).toBeCloseTo(FULL, 9);
   });
 
-  test("hostile zero-cap (start disc tangent to neighbour): still full ramp, over 0.423 s", () => {
-    expect(rectCap(56.35)).toBe(0);
-    expect(estProfile(p01, tool, st)).toBeCloseTo(FULL, 9);
-    expect(12.7 / 30).toBeCloseTo(0.42333333333333334, 9);
+  test("hostile zero-cap (start disc tangent to neighbour): lead-in prices 0", () => {
+    expect(capAt(56.35)).toBe(0);
+    expect(estProfile(p01, tool, st, 0, 0, 0)).toBeCloseTo(FULL - 12.7 / 30, 9);
   });
 
-  test("container scale EM12.70 cap 17.700 of 25.400: over-price 0.2567 s", () => {
+  test("container scale EM12.70 cap 17.700 of 25.400: threaded price 0.2567 s under full", () => {
     const big = makeEndmill(12.7, st); // feed 30, rampLen 25.4
-    // Contour start 50 + 6.35 = 56.35; neighbour rect at
-    // 56.35 + 17.7 + 6.35 = 80.4 caps at 17.7 (rect == outline
-    // on the container tangent bind).
-    expect(Math.max(0, Math.min(25.4, 80.4 - 56.35 - 6.35))).toBeCloseTo(17.7, 9);
-    expect(estProfile(p01, big, st)).toBeCloseTo(43.00637111676507, 9);
-    expect((25.4 - 17.7) / 30).toBeCloseTo(0.25666666666666665, 9);
+    const fullBig = estProfile(p01, big, st);
+    expect(fullBig).toBeCloseTo(43.00781111301859, 9);
+    expect(estProfile(p01, big, st, 0, 0, 17.7)).toBeCloseTo(fullBig - 7.7 / 30, 9);
+    expect(7.7 / 30).toBeCloseTo(0.25666666666666665, 9);
   });
 
-  test("E3 entry anchor also rides the full ramp (exitanchor interaction)", () => {
+  test("E3 entry anchor rides the same capped length (exitanchor interaction)", () => {
     const ee = entryExit({
       operation: "profile",
       kind: "endmill",
@@ -116,18 +115,18 @@ describe("estProfile prices the full rampLen when the lead-in cap binds (decisio
       seconds: 1,
       allowance_mm: 0,
       overcut_mm_per_side: 0,
+      lead_in_mm: 11.35,
       _L: p01,
     } as never)!;
     // exit = contour start (cap-invariant); entry = exit +
-    // rampLen*u even where the generator's approach point sits
-    // at exit + cap*u — E3 travel into a capped profile is off
-    // by <= (rampLen - cap) mm at the rapid rate.
+    // cap*u, the flown approach point.
     expect(ee.exit).toEqual([53.175, 20]);
-    expect(ee.entry).toEqual([65.875, 20]);
+    expect(ee.entry[0]).toBeCloseTo(64.525, 9);
+    expect(ee.entry[1]).toBe(20);
   });
 
-  test("planTools: capped vs far neighbour plan identically (no layout reaches estProfile)", () => {
-    const plan = (x0: number) => {
+  test("planTools placed: capped neighbour prices under far neighbour; pre-plan gated", () => {
+    const plan = (x0: number, placed: boolean) => {
       const p02 = profileLayer("P02_P02", [x0, 0, x0 + 40, 40], [x0 + 40, 20]);
       const r = planTools(
         [structuredClone(p01), p02],
@@ -135,17 +134,17 @@ describe("estProfile prices the full rampLen when the lead-in cap binds (decisio
         { P01_P01: 40, P02_P02: 40 },
         { P01_P01: 10, P02_P02: 10 },
         { P01_P01: 6.35, P02_P02: 6.35 },
+        { placed },
       );
       expect(r.error).toBeNull();
       return r.plans[0]!;
     };
-    const capped = plan(67.7); // P01 cap 11.350
-    const far = plan(200); // no cap
-    const p01Seconds = (p: typeof capped) =>
+    const p01Seconds = (p: ReturnType<typeof plan>) =>
       p.layers.find((l) => l.layer === "P01_P01__PROFILE_THRU")!.seconds;
-    expect(p01Seconds(capped)).toBe(p01Seconds(far));
-    // Travel differs (E3 anchors move with P02); the layer
-    // price does not — that is the recorded gap.
-    expect(capped.layers.map((l) => l.seconds)).toEqual(far.layers.map((l) => l.seconds));
+    // Bench cap 11.350: layer seconds round to 39.2 placed
+    // (FULL - 0.045 = 39.215) vs 39.3 far / gated.
+    expect(p01Seconds(plan(67.7, true))).toBe(39.2);
+    expect(p01Seconds(plan(200, true))).toBe(39.3);
+    expect(p01Seconds(plan(67.7, false))).toBe(39.3);
   });
 });

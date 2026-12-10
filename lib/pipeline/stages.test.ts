@@ -221,14 +221,14 @@ describe("stages: container (auto)", () => {
     const a = chosenPlan(job);
     expect(a.id).toBe("A");
     // v426exitanchor re-pin: container cutting 303.7 -> 305.6
-    // (travel only); v426stack15 combined measured below.
-    // v426facingexitchord combined re-pin on top (travel only,
-    // facing exit = flown last run end; measured fresh
-    // rebased-tree plan): cutting 306.3 -> 305.5, total
-    // 606.3 -> 605.5 (travel 647.2 -> 606.7).
-    expectClose(a.cutting_seconds, 305.5, 1e-6);
+    // (travel only); v426stack15 combined measured 306.3.
+    // v426facingexitchord: 306.3 -> 305.5 (facing exit =
+    // flown last run end); v426outlinethread: -0.1 (P01
+    // lead-in cap priced placed). Stacked combined 305.4
+    // (fresh re-measure at stack tip).
+    expectClose(a.cutting_seconds, 305.4, 1e-6);
     expectClose(a.change_seconds, 300, 1e-9);
-    expectClose(a.cutting_seconds + a.change_seconds, 605.5, 1e-6);
+    expectClose(a.cutting_seconds + a.change_seconds, 605.4, 1e-6);
     expect(job.tool_plan.error).toBeNull();
     // The layers are sorted into the chosen plan's order,
     // the same order Python's merged manifest carries — the
@@ -314,9 +314,13 @@ describe("stages: eight_parts (no auto)", () => {
     // 3964.4, total 4564.4 (+1.0 over the estprofile+outer
     // analytic: helical later-level + horizontal ramp 3D
     // pricing on fresh-plan layers).
-    expectClose(a.cutting_seconds, 3962.3, 1e-6);
+    // v426outlinethread re-pin: 3962.3 -> 3962.2 (P02/P04
+    // lead-in caps 11.350/11.813 of 12.700 priced in
+    // estProfile + entryExit on the placed final plan;
+    // measured fresh on this tree).
+    expectClose(a.cutting_seconds, 3962.2, 1e-6);
     expectClose(a.change_seconds, 600, 1e-9);
-    expectClose(a.cutting_seconds + a.change_seconds, 4562.3, 1e-6);
+    expectClose(a.cutting_seconds + a.change_seconds, 4562.2, 1e-6);
     // The cause of the V4.6 depends_on fix, named: the P08
     // drill's depends_on carries the part prefix, so the
     // planner sees its pocket in the plan's layer set.

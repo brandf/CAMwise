@@ -620,7 +620,9 @@ export async function runMultiPart(
       }
       const prePlan =
         preLayers.length > 0
-          ? planTools(preLayers, settings, partMinDims, preZTops)
+          ? // Pre-layout pre-plan (parts classified at the
+          // origin): outline cap gated off (v426outlinethread).
+          planTools(preLayers, settings, partMinDims, preZTops, null, { placed: false })
           : { plans: [], error: "no layers" };
       if (prePlan.plans.length > 0) {
         const chosenPre = choosePlan(prePlan.plans, planId)!;

@@ -24,6 +24,7 @@
 import { pyRound, pyFormatFixed, fmt } from "../geometry/index.ts";
 import {
   distToLoopExact,
+  capLeadIn,
   dxfEntitiesToLoops,
   finishRasterToolpaths,
   groupLoopsByNesting,
@@ -31,6 +32,7 @@ import {
   offsetLoop,
   pointInLoop,
   segEnd,
+  segPoints,
   segStart,
   stepDeeperRegions,
   stepOvercutOffsets,
@@ -38,7 +40,9 @@ import {
 import type {
   DxfEntity,
   FinishSurface,
+  LeadInKeepOut,
   PocketNotch,
+  Pt,
   Seg,
   StepDeeperRegion,
 } from "../geometry/index.ts";
@@ -47,6 +51,7 @@ import {
   type LayerEstimate,
   type LayerOperation,
   type LoopRingFit,
+  type OutlineSegRecord,
   type Plan,
   type PlanLayer,
   type PlanLayerTabs,
@@ -2293,7 +2298,7 @@ function outerContourPerim(
  * on outer profiles (through-cuts ramp along the slot itself,
  * so no extra length there), and the bottom traversal flat
  * at zBot (tabbed or tab-less). */
-export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings, overcut = 0.0, allowance = 0.0): number {
+export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings, overcut = 0.0, allowance = 0.0, leadInMm?: number): number {
   const e = layer.est;
   const perim = e.perimeter_mm ?? 0;
   const depth = e.depth_mm ?? layer.cut_depth;
@@ -2422,31 +2427,27 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
   }
   // level-0 lead-in ramp on outer profiles (from outside the part
   // to the contour start; through-cuts ramp along the slot).
-  // Decision record (v426caprampprice, capleadin §4.4): the
-  // generator caps this approach against the neighbour OUTLINE
-  // (capLeadIn) and this term prices the full rampLen anyway.
-  // Census at bb113ec: container P01 cap 17.700 of 25.400
-  // (EM12.70, over 7.700 mm = 0.2567 s at feed 30),
-  // real_container P01 / eight_parts P02 cap 11.350 of 12.700
-  // (0.0450 s), eight P04 cap 11.813 (0.0296 s),
-  // machined/kookabus uncapped — mean 0.075 s/job, caps bind
-  // only at the largest dia, candidate gaps >= 13.7 s, so no
-  // ranking flips. Pricing the capped length exactly needs the
-  // neighbour outline in est (only bbox_mm + the farthest
-  // anchor are emitted) threaded here AND to entryExit's
-  // full-ramp entry anchor, gated off the pre-layout pre-plans
-  // that see unplaced layers — a job-format change for
-  // <= 0.257 s/job. Pricing the bbox-rect cap instead is NOT
-  // the fix: rectCap <= outlineCap, so it under-prices where
-  // the outline recedes from its bbox corner (capleadin corner
-  // synthetic: outline full 12.700, rect 10.373 — today exact,
-  // rect pricing under by 0.078 s), reintroducing the model
-  // capleadin removed from the generator. Full-ramp pricing
-  // stands until outline segs are emitted for another reason;
-  // cap_ramp_price.test.ts pins the gap (capped / uncapped /
-  // cap == rampLen boundary / zero-cap / E3 anchor).
+  // The generator caps this approach against the neighbour
+  // OUTLINE (capLeadIn, geometry/lead_in.ts — shared, so the
+  // priced cap is the flown cap). planTools threads the
+  // capped length here as leadInMm when the plan is placed
+  // and every neighbour outline is known (est.outline_segs,
+  // v426outlinethread — retiring the v426caprampprice
+  // decision record: census container cap 17.700/25.400 over
+  // 0.2567 s, real/eight 11.350/12.700, mean 0.075 s/job).
+  // Without a threaded length (stored/old layers, pre-layout
+  // pre-plans, unknown neighbour, multi-loop profile) the
+  // full ramp stands; the bbox-rect cap is never priced
+  // (rectCap <= outlineCap under-prices where the outline
+  // recedes from its bbox corner). A threaded length outside
+  // [0, rampLen] is clamped — it can only shorten the ramp.
   if (!isThroughCut(layer)) {
-    total += (contours * Math.max(2 * tool.dia_mm, 10.0)) / feed;
+    const rampLen = Math.max(2 * tool.dia_mm, 10.0);
+    const leadIn =
+      leadInMm !== undefined && Number.isFinite(leadInMm)
+        ? Math.max(0, Math.min(rampLen, leadInMm))
+        : rampLen;
+    total += (contours * leadIn) / feed;
   }
   // Bottom traversal: one more full contour flat at zBot, and
   // a reposition per loop (none when the layer is a single
@@ -3164,6 +3165,15 @@ export interface AssignedEntry {
    * rough stops at — the fillet zone for a bull-nose finish.
    * Carried onto the PlanLayer by planTools. */
   floor_stock_mm?: number;
+  /** Outer-profile only (v426outlinethread): the capped
+   * level-0 lead-in length planTools computed from the
+   * neighbour outlines (est.outline_segs) on a placed plan —
+   * the same length estProfile priced, threaded here so
+   * entryExit prices the flown entry point. Absent = full
+   * ramp (pre-layout pre-plan, stored/old layers, unknown
+   * neighbour, multi-loop profile). Internal to planning;
+   * never serialised onto the PlanLayer. */
+  lead_in_mm?: number;
   depends_on?: string;
   depends_on_entry: number | null;
   _L: PlanInputLayer;
@@ -3403,12 +3413,14 @@ export function orderEntries<T extends { layer: string; operation: string; depen
  *   (facingContourStart replicates buildFacing's
  *   offsetLoop(outer, -toolR, round join) over the same
  *   outlines; start - toolR*v missed the seam by up to
- *   3.175 mm at a reentrant/arc seam). Still filed: the
- *   profile farthest tie-break (exit error 44-148 mm when
- *   it picks the wrong corner — machined/eight P04/
- *   kookabus P01+P02, measured Dec 9), filled-pocket run
- *   ends (T24 D18.80 entry 141.619 mm), and the lead-in cap
- *   (container P01 profile entry 7.700 mm).
+ *   3.175 mm at a reentrant/arc seam). The lead-in cap
+ *   (container P01 profile entry 7.700 mm) is priced since
+ *   v426outlinethread: outline_segs in est, capped length
+ *   threaded to entryExit + estProfile on placed plans.
+ *   Still filed: the profile farthest tie-break (exit error
+ *   44-148 mm when it picks the wrong corner —
+ *   machined/eight P04/kookabus P01+P02, measured Dec 9) and
+ *   filled-pocket run ends (T24 D18.80 entry 141.619 mm).
  * - Depends on: the classifier emitting the anchors
  *   (profileFarthestMm, loopStartOutwardMm, the facing
  *   start/outward); the layout translating the point fields;
@@ -3422,7 +3434,7 @@ export function orderEntries<T extends { layer: string; operation: string; depen
  *   — the centroid proxy did not). */
 export type E3Entry = Pick<
   AssignedEntry,
-  "operation" | "kind" | "tool" | "seconds" | "allowance_mm" | "overcut_mm_per_side" | "_L"
+  "operation" | "kind" | "tool" | "seconds" | "allowance_mm" | "overcut_mm_per_side" | "lead_in_mm" | "_L"
 >;
 
 export function entryPos(e: Pick<AssignedEntry, "operation" | "kind" | "_L">): [number, number] | null {
@@ -3723,42 +3735,30 @@ export function entryExit(e: E3Entry): { entry: [number, number]; exit: [number,
   }
   // Profile: lead-in start and contour start from the
   // farthest-point anchor. exit = F + toolR*u (the contour
-  // start); entry = exit + rampLen*u, rampLen = max(2*dia, 10)
-  // (buildProfile's ramp length).
-  //
-  // Decision record (v426entryrampprice, caprampprice §4.2):
-  // the entry is priced at the FULL rampLen, but the generator
-  // caps the level-0 lead-in against the neighbour outline
-  // (capLeadIn), so the flown entry sits (rampLen-cap) closer
-  // to the contour start and the jump INTO a capped profile
-  // is mispriced by <= (rampLen-cap)/50 s, sign by prev-exit
-  // geometry (exit is cap-invariant; the jump out is exact).
-  // Census on the five bench jobs (battery log §0): 4 of 16
-  // outer lead-ins capped — container EM12.70 cap 17.700/
-  // 25.400 err -0.1540 s (bound attained, prev exit collinear),
-  // real_container_auto -0.0270 s, eight_parts +0.0430 s
-  // (opposite sign), machined/kookabus 0; mean abs 0.0448
-  // s/job, max 0.1540 s. Caps bind only at the largest dia
-  // and candidate gaps are >=13.7 s, so no ranking flip is
-  // reachable. Stored layers carry no anchor (0/21 profile
-  // layers), so this branch never fires on a stored replan —
-  // fresh jobs only. Exact pricing needs the neighbour
-  // outline segs threaded into est (job-format + parity +
-  // pre-plan gating, shared with estProfile's lead-in term):
-  // disproportionate for <=0.154 s/job. The bbox-rect cap is
-  // NOT the fix — rectCap <= outlineCap displaces the priced
-  // entry past the flown point wherever the outline recedes
-  // from its bbox corner, creating error where full-ramp is
-  // exact. Full-ramp stands until outline segs are emitted
-  // for another reason; then thread the capped length to
-  // BOTH entryExit and estProfile in one slice. Characterised
-  // in entry_ramp_price.test.ts.
+  // start, cap-invariant); entry = exit + leadIn*u where
+  // leadIn is the capped length planTools threaded on a
+  // placed plan (lead_in_mm, from the neighbour outlines in
+  // est.outline_segs via the shared capLeadIn —
+  // v426outlinethread, retiring the v426entryrampprice
+  // decision record: census 4/16 lead-ins capped, mean abs
+  // entry-travel error 0.0448 s/job, max container
+  // 0.1540 s), else the full rampLen = max(2*dia, 10)
+  // (buildProfile's ramp length) — stored layers carry no
+  // anchor/outline, pre-layout pre-plans are gated, and the
+  // bbox-rect cap is never priced. The same capped length
+  // prices estProfile's lead-in term, so the entry point
+  // and the ramp feed agree. A threaded length outside
+  // [0, rampLen] is clamped.
   if (op === "profile" && est.start_mm !== undefined && est.outward_mm !== undefined) {
     const [fx, fy] = est.start_mm;
     const [ux, uy] = est.outward_mm;
     const exit: [number, number] = [fx + toolR * ux, fy + toolR * uy];
     const rampLen = Math.max(2 * e.tool.dia_mm, 10);
-    return { entry: [exit[0] + rampLen * ux, exit[1] + rampLen * uy], exit };
+    const leadIn =
+      e.lead_in_mm !== undefined && Number.isFinite(e.lead_in_mm)
+        ? Math.max(0, Math.min(rampLen, e.lead_in_mm))
+        : rampLen;
+    return { entry: [exit[0] + leadIn * ux, exit[1] + leadIn * uy], exit };
   }
   // Pocket (V4.26 exitanchor): entry = the first CUTTING
   // loop's ring-0 start, start - wallOff*v (v the offset
@@ -4749,12 +4749,193 @@ export function unadmittedPockets(
   return out;
 }
 
+/** Neighbour keep-outs from est.outline_segs
+ * (v426outlinethread): every part's outer outline as the
+ * shared LeadInKeepOut the generator caps against, built
+ * once per placed planTools call. A part is UNKNOWN when it
+ * has layers but no outer profile carrying valid outline
+ * records (stored/old layers, a profile filtered out, a
+ * malformed record) — the generator would cap against its
+ * footprint rect, which the planner must never price, so an
+ * unknown neighbour disables cap pricing (full ramp). The
+ * part key is layer.part, else the PART__LAYER prefix, else
+ * the single implicit part. */
+interface OutlineKeepOuts {
+  byPart: Map<string, LeadInKeepOut>;
+  unknownParts: Set<string>;
+  parts: Set<string>;
+}
+
+function outlinePartKey(layer: PlanInputLayer): string {
+  if (layer.part !== undefined) return layer.part;
+  const at = layer.layer.indexOf("__");
+  return at > 0 ? layer.layer.slice(0, at) : "";
+}
+
+/** One outline loop's records as geometry segs, or null when
+ * any record is malformed (unknown outline — never guessed). */
+function outlineLoopSegs(records: OutlineSegRecord[]): Seg[] | null {
+  const segs: Seg[] = [];
+  const fin = (...vs: number[]) => vs.every((v) => typeof v === "number" && Number.isFinite(v));
+  for (const r of records) {
+    if (!Array.isArray(r)) return null;
+    switch (r[0]) {
+      case "L":
+        if (r.length !== 5 || !fin(r[1], r[2], r[3], r[4])) return null;
+        segs.push({ kind: "line", p1: { x: r[1], y: r[2] }, p2: { x: r[3], y: r[4] } });
+        break;
+      case "A":
+        if (r.length !== 6 || !fin(r[1], r[2], r[3], r[4], r[5]) || r[3] <= 0) return null;
+        segs.push({
+          kind: "arc",
+          c: { x: r[1], y: r[2] },
+          r: r[3],
+          a0: (r[4] * Math.PI) / 180,
+          a1: (r[5] * Math.PI) / 180,
+          ccw: true,
+        });
+        break;
+      case "C":
+        if (r.length !== 4 || !fin(r[1], r[2], r[3]) || r[3] <= 0) return null;
+        // a0 == a1 reads as the full circle in the shared cap
+        // geometry (span norm(a1-a0) || TAU).
+        segs.push({ kind: "arc", c: { x: r[1], y: r[2] }, r: r[3], a0: 0, a1: 0, ccw: true });
+        break;
+      case "P": {
+        const vs = r.slice(1) as number[];
+        if (vs.length < 4 || vs.length % 2 !== 0 || !fin(...vs)) return null;
+        for (let i = 0; i + 3 < vs.length; i += 2) {
+          segs.push({
+            kind: "line",
+            p1: { x: vs[i]!, y: vs[i + 1]! },
+            p2: { x: vs[i + 2]!, y: vs[i + 3]! },
+          });
+        }
+        break;
+      }
+      default:
+        return null;
+    }
+  }
+  return segs.length ? segs : null;
+}
+
+function outlineKeepOuts(layers: PlanInputLayer[]): OutlineKeepOuts {
+  const parts = new Set(layers.map(outlinePartKey));
+  const loopsByPart = new Map<string, LeadInKeepOut["loops"]>();
+  const unknownParts = new Set<string>();
+  for (const L of layers) {
+    if (L.operation !== "profile" || !isOuterProfile(L)) continue;
+    const part = outlinePartKey(L);
+    const records = L.est.outline_segs;
+    if (!Array.isArray(records) || records.length === 0) {
+      unknownParts.add(part);
+      continue;
+    }
+    const loops: LeadInKeepOut["loops"] = [];
+    let valid = true;
+    for (const loop of records) {
+      const segs = Array.isArray(loop) ? outlineLoopSegs(loop) : null;
+      if (segs === null) {
+        valid = false;
+        break;
+      }
+      const pts: Pt[] = [];
+      for (const s of segs) pts.push(...segPoints(s, 2).slice(0, -1));
+      loops.push({ segs, pts });
+    }
+    if (!valid) {
+      unknownParts.add(part);
+      continue;
+    }
+    loopsByPart.set(part, [...(loopsByPart.get(part) ?? []), ...loops]);
+  }
+  for (const part of parts) {
+    if (!loopsByPart.has(part)) unknownParts.add(part);
+  }
+  const byPart = new Map<string, LeadInKeepOut>();
+  for (const [part, loops] of loopsByPart) {
+    if (unknownParts.has(part)) continue;
+    // Exact outline bbox (segment endpoints + arc cardinal
+    // extrema in span) — the cap's pre-filter premise, as in
+    // the generator's keep-out build.
+    const bbox = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+    const eat = (q: Pt) => {
+      bbox.x0 = Math.min(bbox.x0, q.x);
+      bbox.y0 = Math.min(bbox.y0, q.y);
+      bbox.x1 = Math.max(bbox.x1, q.x);
+      bbox.y1 = Math.max(bbox.y1, q.y);
+    };
+    for (const loop of loops) {
+      for (const s of loop.segs) {
+        eat(segStart(s));
+        eat(segEnd(s));
+        if (s.kind === "arc") {
+          const span = ((s.a1 - s.a0) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) || 2 * Math.PI;
+          for (const cardinal of [0, Math.PI / 2, Math.PI, (3 * Math.PI) / 2]) {
+            const rel = ((cardinal - s.a0) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
+            if (rel <= span) {
+              eat({ x: s.c.x + s.r * Math.cos(cardinal), y: s.c.y + s.r * Math.sin(cardinal) });
+            }
+          }
+        }
+      }
+    }
+    byPart.set(part, { name: part, rect: bbox, bbox, loops });
+  }
+  return { byPart, unknownParts, parts };
+}
+
+/** The capped lead-in length for one outer profile at one
+ * diameter, or undefined when the full ramp stands: no
+ * anchor, a multi-loop profile (per-contour caps are not
+ * derivable from one anchor), no neighbours, or an unknown
+ * neighbour outline. The cap start/direction are the
+ * entryExit anchor (exit = F + toolR*u, direction u) so
+ * estProfile and entryExit price the same approach point;
+ * the generator's start is the offset contour's farthest
+ * point, which the anchor models. */
+function cappedLeadInMm(
+  layer: PlanInputLayer,
+  diaMm: number,
+  keepOuts: OutlineKeepOuts,
+): number | undefined {
+  if (loopCount(layer) !== 1) return undefined;
+  const startMm = layer.est.start_mm;
+  const outward = layer.est.outward_mm;
+  if (startMm === undefined || outward === undefined) return undefined;
+  const own = outlinePartKey(layer);
+  const neighbours = [...keepOuts.byPart.values()].filter((k) => k.name !== own);
+  if (neighbours.length === 0) return undefined;
+  for (const part of keepOuts.parts) {
+    if (part !== own && keepOuts.unknownParts.has(part)) return undefined;
+  }
+  const m = Math.hypot(outward[0], outward[1]);
+  if (!(m > 0) || !Number.isFinite(m)) return undefined;
+  const toolR = diaMm / 2;
+  const start = {
+    x: startMm[0] + toolR * outward[0],
+    y: startMm[1] + toolR * outward[1],
+  };
+  if (!Number.isFinite(start.x) || !Number.isFinite(start.y)) return undefined;
+  return capLeadIn(start, outward[0] / m, outward[1] / m, Math.max(2 * diaMm, 10), toolR, neighbours);
+}
+
 export function planTools(
   layers: PlanInputLayer[],
   settings: ToolplanSettings,
   partMinDim?: Record<string, number> | number | null,
   partZTop?: Record<string, number> | null,
   profileCaps?: Record<string, number | null> | null,
+  opts?: {
+    /** The layers are placed in sheet frame (post-layout /
+     * stored job), so neighbour outlines in est.outline_segs
+     * may cap the profile lead-in (v426outlinethread).
+     * Default false: pre-layout pre-plans see unplaced local
+     * frames and must not read phantom neighbours — the full
+     * ramp stands there. */
+    placed?: boolean;
+  },
 ): { plans: Plan[]; error: string | null } {
   // plan_tools injects its private keys into its own fresh
   // settings copy — the caller's settings are never mutated.
@@ -4768,6 +4949,24 @@ export function planTools(
   // rapid-down model whenever the dependency is a planned pocket.
   st._layer_names = new Set(layers.map((L) => L.layer));
   st._layer_op = Object.fromEntries(layers.map((L) => [L.layer, L.operation]));
+  // Outline threading (v426outlinethread): neighbour
+  // keep-outs built once on a placed plan; the capped length
+  // is cached per (layer, dia) across candidate sets — the
+  // cap is a property of the layout and the diameter, not of
+  // the candidate. Unplaced (pre-layout pre-plan): no
+  // keep-outs, full ramp everywhere.
+  const keepOuts = opts?.placed ? outlineKeepOuts(layers) : null;
+  const leadInCache = new Map<PlanInputLayer, Map<number, number | undefined>>();
+  const leadInFor = (L: PlanInputLayer, diaMm: number): number | undefined => {
+    if (keepOuts === null) return undefined;
+    let byDia = leadInCache.get(L);
+    if (byDia === undefined) {
+      byDia = new Map();
+      leadInCache.set(L, byDia);
+    }
+    if (!byDia.has(diaMm)) byDia.set(diaMm, cappedLeadInMm(L, diaMm, keepOuts));
+    return byDia.get(diaMm);
+  };
   if (layers.length === 0) {
     return { plans: [], error: "no layers to plan" };
   }
@@ -5068,7 +5267,14 @@ export function planTools(
             // the fluted variant of the chosen diameter when the
             // config names a through-cut flute.
             const tool = fluteTool(emTools.get(fitting[0]!)!);
-            assigned.push(entry(tool, "endmill", "largest endmill that fits", estProfile(L, tool, st)));
+            // Thread the ONE capped lead-in length to
+            // estProfile here and entryExit via lead_in_mm
+            // (v426outlinethread); undefined = full ramp.
+            const leadIn = leadInFor(L, tool.dia_mm);
+            assigned.push({
+              ...entry(tool, "endmill", "largest endmill that fits", estProfile(L, tool, st, 0, 0, leadIn)),
+              ...(leadIn !== undefined ? { lead_in_mm: leadIn } : {}),
+            });
           } else {
             // Through-cut slot: the tool may be overcut like a
             // pocket (B24) — the generator runs the tool down the
@@ -5493,6 +5699,9 @@ export function planJobLayers(
     Object.keys(profileCaps).length === 0 &&
     layers.length > 0
   ) {
+    // No-layout pre-plan for profile caps: gated off the
+    // outline cap (placed defaults false — the layers' frame
+    // is not proven sheet frame here, v426outlinethread).
     const prePlan = planTools(layers, settings, partMinDims, partZTops);
     if (prePlan.plans.length > 0) {
       const chosenPre = choosePlan(prePlan.plans, planId)!;
@@ -5514,7 +5723,11 @@ export function planJobLayers(
   const facingFix = fixFacingLayers(layers, parts, mergedStockMm);
   const toolPlan =
     layers.length > 0
-      ? planTools(layers, settings, partMinDims, partZTops, profileCaps)
+      ? // Final plan: layers are placed in sheet frame
+        // (stages plan post-layout, multipart final,
+        // replanJob stored/fresh), so neighbour outlines cap
+        // the profile lead-in (v426outlinethread).
+        planTools(layers, settings, partMinDims, partZTops, profileCaps, { placed: true })
       : { plans: [], error: "no layers" };
   return {
     plans: toolPlan.plans,

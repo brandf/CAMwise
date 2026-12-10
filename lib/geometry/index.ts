@@ -14,3 +14,4 @@ export * from "./offset.ts";
 export * from "./step_overcut.ts";
 export * from "./signature.ts";
 export * from "./nurbs.ts";
+export * from "./lead_in.ts";

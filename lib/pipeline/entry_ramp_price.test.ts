@@ -1,37 +1,22 @@
-// v426entryrampprice M1: E3 entry anchor full-ramp pricing
-// characterised (caprampprice §4.2 residual). entryExit prices a
-// profile's entry at exit + rampLen*u, rampLen = max(2*dia, 10),
-// but the generator caps the level-0 lead-in against the
-// neighbour outline (capLeadIn, v426capleadin): the flown entry
-// sits (rampLen - cap) closer to the contour start. The jump
-// INTO a capped profile is therefore mispriced by at most
-// (rampLen - cap) mm at rapid 50, sign by prev-exit geometry;
-// the exit (contour start) is cap-invariant, so the jump OUT is
-// exact. Census on base 98bb04d (battery log §0): 16 outer
-// lead-ins, 4 capped first contours — container EM12.70 cap
-// 17.700/25.400 err -0.1540 s (bound attained, prev exit
-// collinear east), real_container_auto 11.350/12.700 -0.0270 s,
-// eight_parts P02 +0.0266 s and P04 11.813/12.700 +0.0164 s
-// (job +0.0430 s), machined/kookabus 0. Mean abs 0.0448 s/job,
-// max 0.1540 s, signed net -0.1380 s over the five jobs. Caps
-// bind only at the largest dia (dia-swap: container EM9.53/6.35,
-// eight/real one size down — no caps), so the mispricing
-// touches largest-tool candidates only, by <=0.154 s against
-// candidate gaps >=13.7 s on the corpus — no ranking flip.
-// Stored bench layers carry no start_mm/outward_mm (0/21 profile
-// layers), so this branch never fires on the five-job replan;
-// the error is fresh-jobs only (classifier anchor + layout
-// translation). Exact pricing needs the neighbour outline segs
-// threaded into est (job-format change, shared with the
-// estProfile lead-in term) — the bbox-rect cap is NOT the fix
-// (rectCap <= outlineCap: it displaces the entry past the flown
-// point wherever the outline recedes from its bbox corner,
-// creating error where full-ramp is exact).
-//
-// These pins characterise the current full-ramp anchor so the
-// gap is quantified in-tree; an exact-threading slice flips
-// them deliberately. Synthetic anchor F=(50,20), u=(+1,0):
-// EM6.35 exit (53.175,20), full entry (65.875,20), bench cap
+// v426outlinethread: E3 entry anchor capped pricing
+// (retiring the v426entryrampprice decision record).
+// entryExit prices a profile's entry at exit + leadIn*u:
+// leadIn is the capped length planTools threads from the
+// neighbour outline (est.outline_segs, shared capLeadIn) on
+// a placed plan — the flown approach point — and the full
+// rampLen = max(2*dia, 10) without a threaded length
+// (stored layers carry no anchor/outline, pre-layout
+// pre-plans are gated, unknown neighbour, multi-loop).
+// Census on base 98bb04d (entryrampprice battery §0): 16
+// outer lead-ins, 4 capped first contours — container
+// EM12.70 cap 17.700/25.400 err -0.1540 s unthreaded,
+// real_container_auto 11.350/12.700 -0.0270 s, eight_parts
+// +0.0430 s, machined/kookabus 0; mean abs 0.0448 s/job.
+// Threaded, those jump-in errors are 0 by construction
+// (same cap the generator flies); the pins below keep the
+// unthreaded fallback quantified and pin the threaded
+// exactness. Synthetic anchor F=(50,20), u=(+1,0): EM6.35
+// exit (53.175,20), full entry (65.875,20), bench cap
 // 11.350 flown entry (64.525,20).
 //
 // Run: bun test lib/pipeline/entry_ramp_price.test.ts
@@ -67,7 +52,7 @@ const CFG: ToolplanConfig = {
 const SETTINGS = toolplanSettings(CFG);
 const RAPID = 50;
 
-function profile(x = 50, dia = 6.35): AssignedEntry {
+function profile(x = 50, dia = 6.35, leadInMm?: number): AssignedEntry {
   const layer = `P${x}_PROFILE_THRU`;
   return {
     layer,
@@ -79,6 +64,7 @@ function profile(x = 50, dia = 6.35): AssignedEntry {
     seconds: 10,
     allowance_mm: 0,
     overcut_mm_per_side: 0,
+    ...(leadInMm !== undefined ? { lead_in_mm: leadInMm } : {}),
     depends_on_entry: null,
     _L: {
       layer,
@@ -118,7 +104,7 @@ function drill(x: number, y = 20): AssignedEntry {
   } as AssignedEntry;
 }
 
-describe("entry ramp price: E3 full-ramp entry anchor vs capped flown entry", () => {
+describe("entry ramp price: threaded cap exact, full-ramp fallback quantified", () => {
   test("anchor: exit cap-invariant, entry = exit + full rampLen*u", () => {
     expect(entryExit(profile())).toEqual({ entry: [65.875, 20], exit: [53.175, 20] });
     // Container scale EM12.70: rampLen 25.400, bench cap 17.700.
@@ -201,5 +187,23 @@ describe("entry ramp price: E3 full-ramp entry anchor vs capped flown entry", ()
     // -1.350 then +1.350 and cancel — priced == flown 172.700.
     const cancel = orderTravelMm([drill(125.875), profile(50), profile(150)]);
     expect(cancel.travelMm).toBeCloseTo(172.7, 9);
+  });
+
+  test("threaded bench cap: entry is the flown point, jump-in exact both signs", () => {
+    const threaded = entryExit(profile(50, 6.35, 11.35))!;
+    expect(threaded.entry[0]).toBeCloseTo(64.525, 9);
+    expect(threaded.entry[1]).toBe(20);
+    expect(threaded.exit).toEqual([53.175, 20]);
+    // Container scale threaded: cap 17.700, entry 74.050.
+    expect(entryExit(profile(50, 12.7, 17.7))!.entry[0]).toBeCloseTo(74.05, 9);
+    // East prev: jump 61.350 = flown (unthreaded priced 60).
+    expect(orderTravelMm([drill(125.875), profile(50, 6.35, 11.35)]).travelMm).toBeCloseTo(61.35, 9);
+    // West prev: jump 59.350 = flown (unthreaded priced 60.700).
+    expect(orderTravelMm([drill(5.175), profile(50, 6.35, 11.35)]).travelMm).toBeCloseTo(59.35, 9);
+    // Zero-cap threaded: entry at the contour start.
+    expect(entryExit(profile(50, 6.35, 0))).toEqual({ entry: [53.175, 20], exit: [53.175, 20] });
+    // Out-of-range threaded lengths clamp to [0, rampLen].
+    expect(entryExit(profile(50, 6.35, 99))!.entry).toEqual([65.875, 20]);
+    expect(entryExit(profile(50, 6.35, -1))!.entry).toEqual([53.175, 20]);
   });
 });
