@@ -655,3 +655,102 @@ describe("facing estimator swing interval (v426swingnontangent)", () => {
     expect(estPocket(layer(), makeEndmill(12.7, st), st)).toBeCloseTo(11.44, 2);
   });
 });
+
+// v426miterkinkprice (swingnontangent §4.1): miter-baseline
+// residual at non-tangent arc kinks. The vanished-arc miter
+// term prices a tangent-neighbour corner; a 5deg kink at an
+// r4 theta90 arc over-prices the flown miter contour by
+// 0.194 mm/level at EM9.53 (affine in R: 0.524 at EM12.70,
+// 1.053 at EM17.78 past 2r), and an adjacent r10+r4 pair
+// both dropped over-prices by 1.968 mm/level at EM25.40 —
+// measured flown-vs-estimator in battery_v426miterkinkprice
+// §0 (probe0/2, chain form exact). contour_arc_clusters
+// carries the cluster geometry (arcs + kink deltas +
+// contour_arcs indices, classifier-rounded 3dp here);
+// estFacing adds the exact offset-chain correction, gated
+// on no arc in the cluster charging swing growth — these
+// fixtures carry dMax=r (swing refused) so the miter price
+// is the flown price. 4 kink clusters / 2 adjacent clusters,
+// depth 30 = 10 levels at feed 30. RED on base: the field
+// is ignored (436.13 / 311.32 / 135.92).
+describe("facing estimator miter kink price (v426miterkinkprice)", () => {
+  const st = toolplanSettings(CFG);
+  st._part_z_top = {};
+  const kinkLayer = () =>
+    facingLayer("X__FACING", "X", 30, {
+      area_mm2: 1600,
+      perimeter_mm: 160,
+      min_width_mm: 40,
+      depth_mm: 30,
+      bbox_mm: [0, 0, 40, 40],
+      loop_count: 1,
+      edge_ys_mm: [0, 40],
+      contour_sharp: 5.84,
+      contour_round: 0,
+      contour_round_joins: [],
+      contour_arcs: [
+        [1.571, 4, 4],
+        [1.571, 4, 4],
+        [1.571, 4, 4],
+        [1.571, 4, 4],
+      ],
+      contour_arc_clusters: [0, 1, 2, 3].map((i) => ({
+        arcs: [[1.571, 4]] as [number, number][],
+        deltas: [0.087, 0.087],
+        arc_indices: [i],
+      })),
+    });
+  const adjLayer = () =>
+    facingLayer("X__FACING", "X", 30, {
+      area_mm2: 1600,
+      perimeter_mm: 160,
+      min_width_mm: 40,
+      depth_mm: 30,
+      bbox_mm: [0, 0, 40, 40],
+      loop_count: 1,
+      edge_ys_mm: [0, 40],
+      contour_sharp: 6,
+      contour_round: 0,
+      contour_round_joins: [],
+      contour_arcs: [
+        [0.785, 10, 10],
+        [0.785, 4, 4],
+        [0.785, 10, 10],
+        [0.785, 4, 4],
+      ],
+      contour_arc_clusters: [
+        {
+          arcs: [
+            [0.785, 10],
+            [0.785, 4],
+          ] as [number, number][],
+          deltas: [0, 0, 0],
+          arc_indices: [0, 1],
+        },
+        {
+          arcs: [
+            [0.785, 10],
+            [0.785, 4],
+          ] as [number, number][],
+          deltas: [0, 0, 0],
+          arc_indices: [2, 3],
+        },
+      ],
+    });
+
+  test("kink5 x4, EM9.53 refused swing: miter price exact", () => {
+    expect(estPocket(kinkLayer(), makeEndmill(9.53, st), st)).toBeCloseTo(435.87, 2);
+  });
+
+  test("kink5 x4, EM12.70: correction grows with R", () => {
+    expect(estPocket(kinkLayer(), makeEndmill(12.7, st), st)).toBeCloseTo(310.62, 2);
+  });
+
+  test("kink5 x4, EM17.78 past 2r: miter stands, correction applies", () => {
+    expect(estPocket(kinkLayer(), makeEndmill(17.78, st), st)).toBeCloseTo(216.38, 2);
+  });
+
+  test("adjacent r10+r4 x2, EM25.40 both dropped: exact", () => {
+    expect(estPocket(adjLayer(), makeEndmill(25.4, st), st)).toBeCloseTo(134.6, 2);
+  });
+});

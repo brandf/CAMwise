@@ -3398,3 +3398,129 @@ describe("contourFactors channel risers (v426twonotchchannel)", () => {
     expect(contourFactors(cw).outerNotches).toEqual([[4, 10, 1, 1, 30, 30]]);
   });
 });
+
+// contourFactors arc clusters (v426miterkinkprice,
+// swingnontangent §4.1): the vanished-arc miter term is
+// exact only for tangent line neighbours. A kink delta at
+// an arc junction leaves estNoSwing - flown +0.194 mm/level
+// at EM9.53 for delta=5deg r4 theta90 (+0.812 at 12.5deg,
+// affine in R, exact surviving), and adjacent arcs leave
+// +0.016-0.695 — contour_arcs [theta, r, dMax] plus the
+// aggregated sharp do not carry the deltas / neighbour
+// radii to correct either. contourFactors therefore emits
+// one arc cluster per maximal arc run whose correction can
+// be nonzero (2+ arcs, or a kinked junction): arcs
+// [theta, r], the kink delta at every cluster junction,
+// and each arc's contour_arcs index. A lone tangent arc
+// reads no cluster (its miter price is already exact).
+// Measured in battery_v426miterkinkprice §0. RED on base:
+// arcClusters is the empty stub.
+describe("contourFactors arc clusters (v426miterkinkprice)", () => {
+  const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
+    kind: "line",
+    p1: { x: x1, y: y1 },
+    p2: { x: x2, y: y2 },
+  });
+  const arc = (cx: number, cy: number, r: number, a0: number, a1: number): ClassSeg => ({
+    kind: "arc",
+    c: { x: cx, y: cy },
+    r,
+    a0,
+    a1,
+  });
+  // r4 theta90 corner, both line neighbours kinked by delta.
+  const kink = (deltaDeg: number): ClassSeg[] => {
+    const t = Math.tan((deltaDeg * Math.PI) / 180);
+    return [
+      line(0, 36 * t, 36, 0),
+      arc(36, 4, 4, -90, 0),
+      line(40, 4, 40 - 36 * t, 40),
+      line(40 - 36 * t, 40, 0, 40),
+      line(0, 40, 0, 36 * t),
+    ];
+  };
+
+  test("kink delta=5deg: one cluster, deltas 5deg both sides", () => {
+    const f = contourFactors(kink(5));
+    expect(f.arcClusters.length).toBe(1);
+    const c = f.arcClusters[0]!;
+    expect(c.arcs).toEqual([[Math.PI / 2, 4]]);
+    expect(c.arc_indices).toEqual([0]);
+    expect(c.deltas.length).toBe(2);
+    expect(c.deltas[0]).toBeCloseTo((5 * Math.PI) / 180, 9);
+    expect(c.deltas[1]).toBeCloseTo((5 * Math.PI) / 180, 9);
+  });
+
+  test("control: tangent lone arc reads no cluster", () => {
+    expect(contourFactors(kink(0)).arcClusters).toEqual([]);
+  });
+
+  test("CW-wound kink reads the same cluster", () => {
+    const cw: ClassSeg[] = [...kink(5)].reverse().map((s) =>
+      s.kind === "line" ? { kind: "line" as const, p1: s.p2, p2: s.p1 } : s,
+    );
+    const f = contourFactors(cw);
+    expect(f.arcClusters.length).toBe(1);
+    expect(f.arcClusters[0]!.deltas[0]).toBeCloseTo((5 * Math.PI) / 180, 9);
+    expect(f.arcClusters[0]!.deltas[1]).toBeCloseTo((5 * Math.PI) / 180, 9);
+  });
+
+  test("adjacent tangent arcs r10+r4: one cluster, deltas 0", () => {
+    const u = { x: Math.cos(-Math.PI / 4), y: Math.sin(-Math.PI / 4) };
+    const J = { x: 30 + 10 * u.x, y: 10 + 10 * u.y };
+    const cB = { x: J.x - 4 * u.x, y: J.y - 4 * u.y };
+    const ex = cB.x + 4;
+    const f = contourFactors([
+      line(0, 0, 30, 0),
+      arc(30, 10, 10, -90, -45),
+      arc(cB.x, cB.y, 4, -45, 0),
+      line(ex, cB.y, ex, 40),
+      line(ex, 40, 0, 40),
+      line(0, 40, 0, 0),
+    ]);
+    expect(f.arcClusters.length).toBe(1);
+    const c = f.arcClusters[0]!;
+    expect(c.arcs).toEqual([
+      [Math.PI / 4, 10],
+      [Math.PI / 4, 4],
+    ]);
+    expect(c.arc_indices).toEqual([0, 1]);
+    expect(c.deltas.length).toBe(3);
+    for (const d of c.deltas) expect(d).toBeCloseTo(0, 9);
+  });
+
+  test("concave fillet + convex arc: signed thetas, deltas 0", () => {
+    const f = contourFactors([
+      line(10, 0, 40, 0),
+      line(40, 0, 40, 40),
+      line(40, 40, 20, 40),
+      line(20, 40, 20, 26),
+      arc(14, 26, 6, -90, 0),
+      arc(14, 16, 4, 90, 180),
+      line(10, 16, 10, 0),
+    ]);
+    expect(f.arcClusters.length).toBe(1);
+    const c = f.arcClusters[0]!;
+    expect(c.arcs).toEqual([
+      [-Math.PI / 2, 6],
+      [Math.PI / 2, 4],
+    ]);
+    for (const d of c.deltas) expect(d).toBeCloseTo(0, 9);
+  });
+
+  test("concave bite: kink deltas 90deg both sides", () => {
+    const f = contourFactors([
+      line(0, 0, 40, 0),
+      line(40, 0, 40, 30),
+      line(40, 30, 25, 30),
+      arc(20, 30, 5, 180, 0),
+      line(15, 30, 0, 30),
+      line(0, 30, 0, 0),
+    ]);
+    expect(f.arcClusters.length).toBe(1);
+    const c = f.arcClusters[0]!;
+    expect(c.arcs).toEqual([[-Math.PI, 5]]);
+    expect(c.deltas[0]).toBeCloseTo(Math.PI / 2, 9);
+    expect(c.deltas[1]).toBeCloseTo(Math.PI / 2, 9);
+  });
+});

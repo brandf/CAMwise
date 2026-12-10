@@ -27,7 +27,7 @@
 
 import type { ClampContactType, ClampEntry, GrainDirection, Machine, ZZero } from "./config.ts";
 import type { FluteDirection } from "./tools.ts";
-import type { FilledTrimRecord, FinishSurface, PocketNotch } from "../geometry/index.ts";
+import type { ContourArcCluster, FilledTrimRecord, FinishSurface, PocketNotch } from "../geometry/index.ts";
 
 /** The job format version. JOB_VERSION is the latest (3);
  * a plan-time job is v2 (no toolpaths yet) and is readable —
@@ -1571,6 +1571,24 @@ export interface LayerEstimate {
    * `contour_kink_joins_out`; the merge case concatenates per
    * outline. */
   contour_arc_mouths?: [number, number, number][];
+  /** Arc clusters for the exact miter-baseline price
+   * (v426miterkinkprice, swingnontangent §4.1): the vanished-
+   * arc miter term is exact only for tangent line neighbours
+   * — a kink delta at an arc junction, or an adjacent arc
+   * neighbour, leaves estNoSwing - flown 0.016-0.812 mm/level
+   * at EM9.53 (growing with delta/R), and contour_arcs +
+   * contour_sharp do not carry the deltas/neighbour radii to
+   * correct it. One record per maximal arc run whose
+   * correction can be nonzero (2+ arcs, or a kinked junction);
+   * estFacing reconstructs the exact offset chain from the
+   * record and adds the difference, gated on no arc in the
+   * cluster charging swing growth (swing-emitted prices
+   * already exact). Absent means the layer predates the field
+   * and keeps the old miter price. Emitted only when
+   * non-empty, like contour_arcs; the merge case concatenates
+   * per outline, re-indexing arc_indices into the merged
+   * contour_arcs. */
+  contour_arc_clusters?: ContourArcCluster[];
   /** Per-loop ring-fit records (V4.24 ringfit): one record per
    * pocket outline, in classifier order — the geometry the
    * estimator needs to price the bottom-level flat per loop

@@ -2384,6 +2384,25 @@ function kinkJoinWindowsOut(
  * short-circuit in the walk below); toolplan reads this same
  * constant so source and consumer caps cannot drift. */
 export const DEGENERATE_CONTOUR_SHARP_CAP = 1000;
+/** One maximal run of consecutive arcs between line
+ * neighbours (or a closed all-arc loop), as the estimator
+ * needs it to price the exact miter/surviving offset chain
+ * (v426miterkinkprice): `arcs` is [theta, r] per arc in wire
+ * order (theta winding-normalised, signed like contour_arcs),
+ * `deltas` the kink turn at every cluster junction — before
+ * the first arc, between consecutive arcs, after the last
+ * (length arcs+1; 0 at a tangent junction) — and
+ * `arc_indices` each arc's index into contour_arcs, so the
+ * estimator can tell whether any arc in the cluster charges
+ * swing growth. The thetas/deltas/radii alone reconstruct
+ * the cluster's junction/centre geometry up to rigid motion,
+ * which is all the chain length needs. */
+export interface ContourArcCluster {
+  arcs: [number, number][];
+  deltas: number[];
+  arc_indices: number[];
+  closed?: boolean;
+}
 
 export function contourFactors(segs: ClassSeg[]): {
   sharp: number;
@@ -2408,6 +2427,7 @@ export function contourFactors(segs: ClassSeg[]): {
   arcBiteBoth: [number, number, number, number, number][];
   arcHooks: [number, number, number, number, number, number, number, number][];
   arcMouths: [number, number, number][];
+  arcClusters: ContourArcCluster[];
 } {
   // Expand polys into their chord lines (see the docstring) and
   // drop empty segs, keeping wire order.
@@ -2428,7 +2448,7 @@ export function contourFactors(segs: ClassSeg[]): {
     }
   }
   const n = flat.length;
-  if (n === 0) return { sharp: 0, arcs: [], round: 0, roundJoins: [], roundJoinsOut: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerBottomNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], arcBiteChains: [], stairTreads: [], landRisers: [], arcBiteBoth: [], arcHooks: [], arcMouths: [], islandShortSegments: [], outerLobes: [], outerTabs: [] };
+  if (n === 0) return { sharp: 0, arcs: [], round: 0, roundJoins: [], arcClusters: [], roundJoinsOut: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerBottomNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], arcBiteChains: [], stairTreads: [], landRisers: [], arcBiteBoth: [], arcHooks: [], arcMouths: [], islandShortSegments: [], outerLobes: [], outerTabs: [] };
   // A lone segment has no junction with itself, so it never
   // reaches the walk below: the wrap-around "next" seg would be
   // the seg itself, and the next-entry lookup picks the exit end
@@ -2449,14 +2469,14 @@ export function contourFactors(segs: ClassSeg[]): {
   // tan.
   if (n === 1) {
     const s = flat[0]!;
-    if (s.kind === "circle") return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [], roundJoinsOut: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerBottomNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [], arcBiteChains: [], stairTreads: [], landRisers: [], arcBiteBoth: [], arcHooks: [], arcMouths: [], islandShortSegments: [], outerLobes: [], outerTabs: [] };
+    if (s.kind === "circle") return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [], arcClusters: [], roundJoinsOut: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerBottomNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [], arcBiteChains: [], stairTreads: [], landRisers: [], arcBiteBoth: [], arcHooks: [], arcMouths: [], islandShortSegments: [], outerLobes: [], outerTabs: [] };
     if (s.kind === "arc") {
       let sweep = pyMod(s.a1 - s.a0, 360);
       if (sweep === 0) sweep = 360;
-      if (sweep >= 360 - 1e-9) return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [], roundJoinsOut: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerBottomNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [], arcBiteChains: [], stairTreads: [], landRisers: [], arcBiteBoth: [], arcHooks: [], arcMouths: [], islandShortSegments: [], outerLobes: [], outerTabs: [] };
-      return { sharp: 0, arcs: [[(sweep * Math.PI) / 180, s.r]], round: 0, roundJoins: [], roundJoinsOut: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerBottomNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [], arcBiteChains: [], stairTreads: [], landRisers: [], arcBiteBoth: [], arcHooks: [], arcMouths: [], islandShortSegments: [], outerLobes: [], outerTabs: [] };
+      if (sweep >= 360 - 1e-9) return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [], arcClusters: [], roundJoinsOut: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerBottomNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [], arcBiteChains: [], stairTreads: [], landRisers: [], arcBiteBoth: [], arcHooks: [], arcMouths: [], islandShortSegments: [], outerLobes: [], outerTabs: [] };
+      return { sharp: 0, arcs: [[(sweep * Math.PI) / 180, s.r]], round: 0, roundJoins: [], arcClusters: [], roundJoinsOut: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerBottomNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [], arcBiteChains: [], stairTreads: [], landRisers: [], arcBiteBoth: [], arcHooks: [], arcMouths: [], islandShortSegments: [], outerLobes: [], outerTabs: [] };
     }
-    return { sharp: 0, arcs: [], round: 0, roundJoins: [], roundJoinsOut: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerBottomNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], arcBiteChains: [], stairTreads: [], landRisers: [], arcBiteBoth: [], arcHooks: [], arcMouths: [], islandShortSegments: [], outerLobes: [], outerTabs: [] };
+    return { sharp: 0, arcs: [], round: 0, roundJoins: [], arcClusters: [], roundJoinsOut: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerBottomNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], arcBiteChains: [], stairTreads: [], landRisers: [], arcBiteBoth: [], arcHooks: [], arcMouths: [], islandShortSegments: [], outerLobes: [], outerTabs: [] };
   }
   // Winding from the chord-polygon signed area (arcs chorded by
   // their endpoints — the sign is what matters, and it is robust).
@@ -3846,7 +3866,7 @@ export function contourFactors(segs: ClassSeg[]): {
     }
     if (hi < 16) roundJoinsOut.push([j.theta, hi]);
   }
-  return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, roundJoinsOut, kinkJoins, outerNotches, outerVNotches, outerBottomNotches, outerChannels, shortSegments, stairTreads, landRisers, outerLobes: outerLobeRecords(result.walkSegs, sign), outerTabs, kinkJoinsOut, arcBites, arcBiteChains, arcBiteBoth, arcHooks, arcMouths, islandShortSegments };
+  return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, arcClusters: [], roundJoinsOut, kinkJoins, outerNotches, outerVNotches, outerBottomNotches, outerChannels, shortSegments, stairTreads, landRisers, outerLobes: outerLobeRecords(result.walkSegs, sign), outerTabs, kinkJoinsOut, arcBites, arcBiteChains, arcBiteBoth, arcHooks, arcMouths, islandShortSegments };
 }
 
 /** Elbow/chamber lobe-band records (v426elbowlobeband,
