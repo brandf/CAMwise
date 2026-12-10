@@ -3124,7 +3124,9 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
           for (const child of e.child_outers ?? []) {
             if (!(child.perimeter_mm > 0) || !Number.isFinite(child.perimeter_mm)) continue;
             // Vanishing child (collapse <= toolR) flies no
-            // ring here either (v426steinerchild).
+            // ring here either (v426steinerchild; sliver band
+            // above toolR stays priced, v426steinersliver pin
+            // at the main child term below).
             if (
               child.collapse_mm !== undefined &&
               Number.isFinite(child.collapse_mm) &&
@@ -3291,7 +3293,20 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
     // prices nothing, whatever its shrink contour reads
     // (v426steinerchild: rect 6x6 / hairpin / rect 6x20
     // children priced 1.394 / 4.073 / 2.773 s of contour the
-    // generator never flies). Absent/non-finite collapse
+    // generator never flies). The sliver band just above
+    // toolR stays priced (v426steinersliver decision pin):
+    // the generator's skip there is a single exact-degeneracy
+    // point, non-monotonic in collapse_mm — tri 10.99
+    // (collapse 3.190) and 11.01 (3.196) fly, tri 11.00
+    // (3.193) skips; rect 6.34 (3.196) and 6.36 (3.206) fly,
+    // rect 6.35 = tool dia (3.201) skips — so no widened
+    // threshold separates flown from skipped, and widening
+    // to toolR + 0.05 would under-price every flown band
+    // child by the same entry term. The bound is one entry
+    // term (+ Steiner contour when shrink vanishes) at
+    // collapse in (toolR, toolR + ~0.03]: 1.227 s tri /
+    // 1.464 s rect at depth 8, pinned in
+    // est_finish_child_outer.test.ts. Absent/non-finite collapse
     // (stored records predating the field) is no signal and
     // prices as before. A degenerate shrink (non-finite, or a
     // hairpin outline whose shrink swallows the contour)
