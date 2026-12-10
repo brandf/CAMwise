@@ -1579,10 +1579,15 @@ export function estFacing(
   // rect's r=4 corners: the guard flips at d ~4.525, so EM9.53
   // flies the miter while the unconditional growth over-priced
   // 20.54 mm per level). A contour_arcs entry may carry a
-  // third element, the swing dMax (the largest tool radius at
-  // which the generator emits the swing there, bisected on the
-  // guard itself — the contour_round_joins pattern); the
-  // growth is charged only when toolR ≤ dMax. An absent third
+  // third element, the swing dMax, and a fourth, the swing
+  // dMin (v426swingnontangent: the generator's full emission
+  // geometry — natural ends on the rho circle, miter on both
+  // offset neighbour segs, neighbour survival — refuses some
+  // arcs at every radius, e.g. a 5deg-kinked neighbour, and a
+  // small kink refuses below dMin while emitting above it;
+  // contourFactors scans+bisects the emission predicate
+  // itself — the contour_round_joins pattern); the growth is
+  // charged only when dMin ≤ toolR ≤ dMax. An absent third
   // element is a free arc (swings throughout (r, 2r], exact) or
   // a layer predating the field (the unconditional price).
   // The round term is
@@ -1663,7 +1668,7 @@ export function estFacing(
       }
     }
     let pinched = false;
-    for (const [theta, r, swingDMax] of e.contour_arcs ?? []) {
+    for (const [theta, r, swingDMax, swingDMin] of e.contour_arcs ?? []) {
       if (theta < 0) {
         contourLen -= toolR * theta;
         continue;
@@ -1679,8 +1684,13 @@ export function estFacing(
       const miter = 2 * Math.tan(theta / 2);
       contourLen -= toolR * miter - (miter - theta) * r;
       // Vanished-arc swing (v426p02facing, see above), gated
-      // on the per-arc swing dMax when carried (v426swingprice).
-      if (toolR <= 2 * r && (swingDMax === undefined || toolR <= swingDMax)) {
+      // on the per-arc swing interval when carried
+      // (v426swingprice dMax, v426swingnontangent dMin).
+      if (
+        toolR <= 2 * r &&
+        (swingDMax === undefined || toolR <= swingDMax) &&
+        (swingDMin === undefined || toolR >= swingDMin)
+      ) {
         contourLen += (toolR - r) * (miter + 2 * Math.PI - theta);
       }
     }

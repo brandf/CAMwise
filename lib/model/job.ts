@@ -390,20 +390,24 @@ export interface LayerEstimate {
    * only when non-empty, like `contour_arcs`; the merge case
    * concatenates per outline.
    * A `contour_arcs` entry may carry a third element, the
-   * swing dMax (v426swingprice, p02facing §4.2): [θ, r, dMax]
-   * with dMax the largest tool radius at which the generator
-   * emits the vanished-arc swing at that arc (bisection on
-   * the generator's own gouge guard: a corner shadowed by a
-   * nearby wall keeps its miter — a 40x11 rounded rect's r=4
-   * corners read dMax 4.525, so EM9.53 prices no swing there;
-   * a free arc swings at every radius in (r, 2r] and stays a
-   * pair). estFacing charges the swing growth only when
-   * toolR ≤ dMax (on top of toolR ≤ 2r); an absent third
-   * element means a free arc or a layer predating the field,
-   * and the estimator prices the growth unconditionally —
-   * exact for the free arc, the old over-price for old
-   * estimates. The merge case concatenates per outline, like
-   * the pairs. */
+   * swing dMax (v426swingprice), and a fourth, the swing
+   * dMin (v426swingnontangent): [θ, r, dMax] / [θ, r, dMax,
+   * dMin] with [dMin, dMax] the tool-radius interval on which
+   * the generator emits the vanished-arc swing at that arc
+   * (scan + bisection on the generator's emission predicate —
+   * natural ends, miter, neighbour survival, gouge guard: a
+   * 40x11 rounded rect's r=4 corners read dMax 4.525, so
+   * EM9.53 prices no swing there; a 5deg-kinked neighbour
+   * reads dMax = r, never emits; a 2deg kink reads
+   * [5.282, 8], refusing below dMin; a free arc swings at
+   * every radius in (r, 2r] and stays a pair). estFacing
+   * charges the swing growth only when dMin ≤ toolR ≤ dMax
+   * (on top of toolR ≤ 2r; absent dMin means r); an absent
+   * third element means a free arc or a layer predating the
+   * field, and the estimator prices the growth
+   * unconditionally — exact for the free arc, the old
+   * over-price for old estimates. The merge case concatenates
+   * per outline, like the pairs. */
   contour_sharp?: number;
   contour_arcs?: ([number, number] | [number, number, number] | [number, number, number, number])[];
   contour_round?: number;

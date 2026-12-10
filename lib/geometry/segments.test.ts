@@ -637,7 +637,7 @@ describe("contourFactors kinkJoins (v426kinkstub)", () => {
 // [theta, r, dMax, dMin]. Measured flown-vs-est in
 // battery_v426swingnontangent §0: delta=5deg never emits
 // (EM9.53 over-price +5.312 mm/level), delta=2deg emits only
-// R>=~5.2 (refused EM9.53 +5.180, exact R6), a tangent r10
+// R>=~5.282 (refused EM9.53 +5.180, exact R6), a tangent r10
 // arc neighbour swings exact to R5.6 then guard-refuses
 // (flip (5.6,5.65), R6 over-price +12.687), adjacent r4+r6
 // flips in (4.4,4.6), a concave fillet neighbour swings exact
@@ -692,23 +692,23 @@ describe("contourFactors swing emission interval (v426swingnontangent)", () => {
     expect(f.arcs[0]![2]).toBe(4);
   });
 
-  test("kink delta=2deg: emission interval [dMin ~5.2, dMax = 2r]", () => {
+  test("kink delta=2deg: emission interval [dMin ~5.282, dMax = 2r]", () => {
     const f = contourFactors(kink(2));
     expect(f.arcs.length).toBe(1);
     const a = f.arcs[0] as number[];
     expect(a.length).toBe(4);
     expect(a[2]).toBeCloseTo(8, 6);
-    expect(a[3]).toBeCloseTo(5.2, 1);
+    expect(a[3]).toBeCloseTo(5.282, 2);
   });
 
-  test("tangent arc neighbour r10: guard dMax ~5.62; r10 arc never swings", () => {
+  test("tangent arc neighbour r10: guard dMax ~5.601; r10 arc never swings", () => {
     const f = contourFactors(arcNeighbour());
     expect(f.arcs.length).toBe(2);
     // r10 arc: its r4 neighbour drops first (gap 2), so its
     // own swing can never emit — dMax = r.
     expect(f.arcs[0]).toEqual([Math.PI / 4, 10, 10]);
     expect(f.arcs[1]!.length).toBe(3);
-    expect(f.arcs[1]![2]).toBeCloseTo(5.62, 1);
+    expect(f.arcs[1]![2]).toBeCloseTo(5.601, 2);
   });
 
   test("CW-wound arc neighbour reads the same dMax", () => {
@@ -718,10 +718,10 @@ describe("contourFactors swing emission interval (v426swingnontangent)", () => {
     const f = contourFactors(cw);
     const r4 = f.arcs.find((a) => a[1] === 4)!;
     expect(r4.length).toBe(3);
-    expect(r4[2]).toBeCloseTo(5.62, 1);
+    expect(r4[2]).toBeCloseTo(5.601, 2);
   });
 
-  test("adjacent tangent arcs r4+r6: r4 flip ~4.5, r6 never swings", () => {
+  test("adjacent tangent arcs r4+r6: r4 flip ~4.425, r6 never swings", () => {
     const u = { x: Math.cos(-Math.PI / 4), y: Math.sin(-Math.PI / 4) };
     const J = { x: 36 + 4 * u.x, y: 4 + 4 * u.y };
     const c2 = { x: J.x - 6 * u.x, y: J.y - 6 * u.y };
@@ -735,7 +735,7 @@ describe("contourFactors swing emission interval (v426swingnontangent)", () => {
       line(0, 40, 0, 0),
     ]);
     expect(f.arcs[0]!.length).toBe(3);
-    expect(f.arcs[0]![2]).toBeCloseTo(4.5, 1);
+    expect(f.arcs[0]![2]).toBeCloseTo(4.425, 2);
     expect(f.arcs[1]).toEqual([Math.PI / 4, 6, 6]);
   });
 

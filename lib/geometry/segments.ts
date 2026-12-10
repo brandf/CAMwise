@@ -568,7 +568,38 @@ function roundJoinDMax(vertex: Pt, turn: number, nIn: Pt, rest: ClassSeg[], bbox
  * (ccw: false), and `u0` is taken from the CCW traversal's
  * entry end (see contourFactors).
  */
-function swingArcGouges(c: Pt, r: number, theta: number, u0: Pt, d: number, rest: ClassSeg[]): boolean {
+/** A rest seg with its bbox, for the guard's quick reject. */
+interface SwingRestSeg {
+  seg: ClassSeg;
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+}
+
+function swingPrepareRest(rest: ClassSeg[]): SwingRestSeg[] {
+  return rest.map((seg) => {
+    if (seg.kind === "arc" || seg.kind === "circle") {
+      return { seg, minX: seg.c.x - seg.r, maxX: seg.c.x + seg.r, minY: seg.c.y - seg.r, maxY: seg.c.y + seg.r };
+    }
+    const pts = seg.kind === "poly" ? seg.pts : [seg.p1, seg.p2];
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const q of pts) {
+      minX = Math.min(minX, q.x);
+      maxX = Math.max(maxX, q.x);
+      minY = Math.min(minY, q.y);
+      maxY = Math.max(maxY, q.y);
+    }
+    return { seg, minX, maxX, minY, maxY };
+  });
+}
+
+function swingArcGouges(c: Pt, r: number, theta: number, u0: Pt, d: number, rest: SwingRestSeg[]): boolean {
+  const threshold = d - 0.05;
+  if (threshold <= 0) return false;
   const rho = d - r;
   const sweep = 2 * Math.PI - theta;
   const steps = Math.max(1, Math.ceil(sweep / (Math.PI / 36)));
@@ -579,44 +610,313 @@ function swingArcGouges(c: Pt, r: number, theta: number, u0: Pt, d: number, rest
     const ux = u0.x * ca - u0.y * sa;
     const uy = u0.x * sa + u0.y * ca;
     const p = { x: c.x + rho * ux, y: c.y + rho * uy };
-    let guardD = Infinity;
-    for (const s of rest) guardD = Math.min(guardD, distToClassSeg(p, s));
-    if (guardD < d - 0.05) return true;
+    for (const s of rest) {
+      // Bbox quick reject: the seg cannot be within threshold.
+      const dx = Math.max(s.minX - p.x, 0, p.x - s.maxX);
+      const dy = Math.max(s.minY - p.y, 0, p.y - s.maxY);
+      if (dx * dx + dy * dy >= threshold * threshold) continue;
+      if (distToClassSeg(p, s.seg) < threshold) return true;
+    }
   }
   return false;
 }
 
 /**
- * The largest tool radius at which the generator emits the
- * vanished-arc swing at one arc (v426swingprice): the
- * threshold where swingArcGouges flips from false to true,
- * found by bisection on the guard predicate itself — so it
- * agrees with offsetLoopRaw by construction. The swing only
- * exists for r < d <= 2r, so the bracket is exactly that
- * interval: refused at d = r (the swing point is the arc
- * centre, within r - 0.05 of the rest) means refused at
- * every larger d by monotonicity, and dMax = r prices no
- * swing at any tool; accepted at d = 2r means accepted
- * throughout the interval, returned as Infinity — the caller
- * carries no dMax for a free arc, and the estimator's
- * unconditional price is exact there. Otherwise returns the
- * smallest radius proven refused (an upper bound on the true
- * threshold, within ~1e-4, the roundJoinDMax convention);
- * callers round to 3 dp.
+ * One neighbour of a vanished arc, in the generator's CCW
+ * traversal (offsetLoopRaw normalises to CCW before swinging):
+ * the seg plus its CCW entry/exit points and tangents.
  */
-function swingDMax(c: Pt, r: number, theta: number, u0: Pt, rest: ClassSeg[]): number {
-  const refused = (d: number): boolean => swingArcGouges(c, r, theta, u0, d, rest);
-  if (refused(r)) return r;
-  if (!refused(2 * r)) return Infinity;
-  let lo = r;
-  let hi = 2 * r;
-  for (let i = 0; i < 20; i++) {
-    const mid = (lo + hi) / 2;
-    if (refused(mid)) hi = mid;
-    else lo = mid;
-    if (hi - lo < 1e-4) break;
+interface SwingNeighbour {
+  seg: ClassSeg;
+  entry: Pt;
+  exit: Pt;
+  entryTan: Pt;
+  exitTan: Pt;
+}
+
+/** An offset neighbour seg, in offset.ts's vocabulary. */
+type SwingOffSeg =
+  | { kind: "line"; p1: Pt; p2: Pt }
+  | { kind: "arc"; c: Pt; r: number; a0: number; a1: number; ccw: boolean };
+
+/**
+ * Offset one neighbour inward by d, mirroring offsetSeg at
+ * -d on the CCW-normalised loop: a line shifts along its
+ * inward (left) normal; a convex arc (traversed CCW around
+ * its centre) shrinks and drops at d >= r2 (null — the
+ * neighbour vanishes too, the dropped gap is 2, and the
+ * generator's swing block never fires); a concave arc grows.
+ * A circle seg in a multi-seg loop is degenerate; it offsets
+ * as a convex full arc.
+ */
+function swingOffsetNeighbour(nb: SwingNeighbour, d: number): SwingOffSeg | null {
+  const s = nb.seg;
+  if (s.kind === "line") {
+    const dx = nb.exit.x - nb.entry.x;
+    const dy = nb.exit.y - nb.entry.y;
+    const L = Math.hypot(dx, dy);
+    if (L < 1e-9) return null;
+    const nx = (-dy / L) * d;
+    const ny = (dx / L) * d;
+    return {
+      kind: "line",
+      p1: { x: nb.entry.x + nx, y: nb.entry.y + ny },
+      p2: { x: nb.exit.x + nx, y: nb.exit.y + ny },
+    };
   }
-  return hi;
+  if (s.kind === "arc" || s.kind === "circle") {
+    // Convex iff the entry tangent is the CCW tangent around
+    // the centre (rot90 of the entry radial).
+    const ux = (nb.entry.x - s.c.x) / s.r;
+    const uy = (nb.entry.y - s.c.y) / s.r;
+    const convex = nb.entryTan.x * -uy + nb.entryTan.y * ux > 0;
+    const r2 = convex ? s.r - d : s.r + d;
+    if (r2 <= 1e-6) return null;
+    return {
+      kind: "arc",
+      c: s.c,
+      r: r2,
+      a0: Math.atan2(nb.entry.y - s.c.y, nb.entry.x - s.c.x),
+      a1: Math.atan2(nb.exit.y - s.c.y, nb.exit.x - s.c.x),
+      ccw: convex,
+    };
+  }
+  return null;
+}
+
+/** onSeg mirror (offset.ts): is p on the seg's span, tol mm? */
+function swingOnSeg(p: Pt, s: SwingOffSeg, tol: number): boolean {
+  if (s.kind === "line") {
+    const dx = s.p2.x - s.p1.x;
+    const dy = s.p2.y - s.p1.y;
+    const L2 = dx * dx + dy * dy;
+    const t = L2 ? ((p.x - s.p1.x) * dx + (p.y - s.p1.y) * dy) / L2 : 0;
+    const slack = tol / Math.max(1e-9, Math.sqrt(L2));
+    return t >= -slack && t <= 1 + slack;
+  }
+  const TAU = 2 * Math.PI;
+  const norm = (a: number): number => ((a % TAU) + TAU) % TAU;
+  const ang = Math.atan2(p.y - s.c.y, p.x - s.c.x);
+  const span = (s.ccw ? norm(s.a1 - s.a0) : norm(s.a0 - s.a1)) || TAU;
+  const rel = s.ccw ? norm(ang - s.a0) : norm(s.a0 - ang);
+  const arcTol = tol / Math.max(1e-9, s.r);
+  return rel <= span + arcTol || rel >= TAU - arcTol;
+}
+
+/** segIntersectCandidates mirror (offset.ts). */
+function swingIntersectCandidates(a: SwingOffSeg, b: SwingOffSeg): Pt[] {
+  if (a.kind === "line" && b.kind === "line") {
+    const d1x = a.p2.x - a.p1.x;
+    const d1y = a.p2.y - a.p1.y;
+    const d2x = b.p2.x - b.p1.x;
+    const d2y = b.p2.y - b.p1.y;
+    const den = d1x * d2y - d1y * d2x;
+    if (Math.abs(den) < 1e-12) return [];
+    const t = ((b.p1.x - a.p1.x) * d2y - (b.p1.y - a.p1.y) * d2x) / den;
+    return [{ x: a.p1.x + t * d1x, y: a.p1.y + t * d1y }];
+  }
+  const lineCircle = (ln: SwingOffSeg & { kind: "line" }, ar: SwingOffSeg & { kind: "arc" }): Pt[] => {
+    const dx = ln.p2.x - ln.p1.x;
+    const dy = ln.p2.y - ln.p1.y;
+    const L = Math.hypot(dx, dy);
+    const ux = dx / L;
+    const uy = dy / L;
+    const fx = ar.c.x - ln.p1.x;
+    const fy = ar.c.y - ln.p1.y;
+    const t = fx * ux + fy * uy;
+    const px = ln.p1.x + t * ux;
+    const py = ln.p1.y + t * uy;
+    const h2 = ar.r * ar.r - (px - ar.c.x) ** 2 - (py - ar.c.y) ** 2;
+    if (h2 < 0) return [];
+    const h = Math.sqrt(h2);
+    return [
+      { x: px + h * ux, y: py + h * uy },
+      { x: px - h * ux, y: py - h * uy },
+    ];
+  };
+  if (a.kind === "line" && b.kind === "arc") return lineCircle(a, b);
+  if (a.kind === "arc" && b.kind === "line") return lineCircle(b, a);
+  const aa = a as SwingOffSeg & { kind: "arc" };
+  const bb = b as SwingOffSeg & { kind: "arc" };
+  const d = Math.hypot(bb.c.x - aa.c.x, bb.c.y - aa.c.y);
+  if (d < 1e-9 || d > aa.r + bb.r || d < Math.abs(aa.r - bb.r)) return [];
+  const t = (aa.r * aa.r - bb.r * bb.r + d * d) / (2 * d);
+  const h = Math.sqrt(Math.max(0, aa.r * aa.r - t * t));
+  const mx = aa.c.x + ((bb.c.x - aa.c.x) * t) / d;
+  const my = aa.c.y + ((bb.c.y - aa.c.y) * t) / d;
+  const rx = (-(bb.c.y - aa.c.y) * h) / d;
+  const ry = ((bb.c.x - aa.c.x) * h) / d;
+  return [
+    { x: mx + rx, y: my + ry },
+    { x: mx - rx, y: my - ry },
+  ];
+}
+
+/**
+ * The generator's swing emission geometry at tool radius d,
+ * minus the gouge guard (v426swingnontangent, swingprice
+ * §4.1): both neighbours survive their offset, their natural
+ * ends sit on the rho circle (|dist(pe,c)-rho| < 0.01, same
+ * cs — exact tangent neighbours of any kind land there, a
+ * kink delta reads sqrt(rho^2+2dr(1-cos delta)) and passes
+ * only once rho is large enough), and the miter candidate
+ * (nearest the arc's entry junction, the generator's vertex)
+ * lies on both offset neighbour segs (onSeg tol 0.01).
+ * Mirrors offsetLoopRaw's swing block condition for condition.
+ */
+function swingEmissionCheap(
+  c: Pt,
+  r: number,
+  prev: SwingNeighbour,
+  next: SwingNeighbour,
+  d: number,
+): boolean {
+  const prevOff = swingOffsetNeighbour(prev, d);
+  const nextOff = swingOffsetNeighbour(next, d);
+  if (!prevOff || !nextOff) return false;
+  const rho = d - r;
+  const pe =
+    prevOff.kind === "line"
+      ? prevOff.p2
+      : { x: prevOff.c.x + prevOff.r * Math.cos(prevOff.a1), y: prevOff.c.y + prevOff.r * Math.sin(prevOff.a1) };
+  const cs =
+    nextOff.kind === "line"
+      ? nextOff.p1
+      : { x: nextOff.c.x + nextOff.r * Math.cos(nextOff.a0), y: nextOff.c.y + nextOff.r * Math.sin(nextOff.a0) };
+  if (Math.abs(Math.hypot(pe.x - c.x, pe.y - c.y) - rho) >= 0.01) return false;
+  if (Math.abs(Math.hypot(cs.x - c.x, cs.y - c.y) - rho) >= 0.01) return false;
+  const joinTol = 2 * d + 5;
+  const cands = swingIntersectCandidates(prevOff, nextOff).filter(
+    (p) => swingOnSeg(p, prevOff, joinTol) && swingOnSeg(p, nextOff, joinTol),
+  );
+  if (!cands.length) return false;
+  const vertex = prev.exit;
+  cands.sort(
+    (a, b) =>
+      Math.hypot(a.x - vertex.x, a.y - vertex.y) - Math.hypot(b.x - vertex.x, b.y - vertex.y),
+  );
+  const join = cands[0]!;
+  return swingOnSeg(join, prevOff, 0.01) && swingOnSeg(join, nextOff, 0.01);
+}
+
+/**
+ * The tool-radius interval [dMin, dMax] on which the
+ * generator emits the vanished-arc swing at one arc
+ * (v426swingnontangent), or null when it never emits on
+ * (r, 2r]. A clear kink is refused analytically (the
+ * natural-end deviation at 2r already past tolerance); the
+ * cheap emission geometry is otherwise scanned on a 48-point
+ * grid over [dMinNat, 2r] (a narrower miter window than
+ * (2r-dMinNat)/48 can be missed and reads as never — the
+ * growth at stake there is bounded by the window's rho),
+ * both ends
+ * bisected to ~1e-4; the gouge guard (monotone, see
+ * swingArcGouges) then caps the top by bisection on the
+ * guard predicate itself, so the interval agrees with
+ * offsetLoopRaw by construction. dMin is the smallest radius
+ * proven emitting, dMax the smallest proven refused above
+ * the interval (the roundJoinDMax convention); callers round
+ * to 3 dp. Disjoint cheap windows (not seen in practice)
+ * read as their outer interval — the gap prices as emitting.
+ */
+function swingInterval(
+  c: Pt,
+  r: number,
+  theta: number,
+  u0: Pt,
+  prev: SwingNeighbour,
+  next: SwingNeighbour,
+  rest: ClassSeg[],
+  cosDeltas: [number, number],
+): { dMin: number; dMax: number } | null {
+  // Analytic natural-end gate: a kink delta at a junction
+  // reads deviation sqrt(rho^2+2dr(1-cos delta))-rho at the
+  // natural end, strictly decreasing in d, so its minimum on
+  // (r, 2r] is at 2r — at or past the generator's 0.01
+  // tolerance there, the swing never emits and no scan or
+  // guard bisection is owed (the clear-kink case). Below it,
+  // solving deviation = 0.01 gives the exact lower bound the
+  // scan starts from.
+  let dMinNat = r;
+  for (const cosDelta of cosDeltas) {
+    const k = 2 * r * (1 - Math.max(-1, Math.min(1, cosDelta)));
+    if (Math.sqrt(r * r + 2 * r * k) - r >= 0.01) return null;
+    if (k > 1e-15) {
+      const rhoLo = (k * r - 0.0001) / (0.02 - k);
+      if (rhoLo > 0) dMinNat = Math.max(dMinNat, r + rhoLo);
+    }
+  }
+  if (dMinNat >= 2 * r) return null;
+  const cheap = (d: number): boolean => swingEmissionCheap(c, r, prev, next, d);
+  let dMin: number;
+  let dMax: number;
+  // Fast path, the common rounded-corner case: exact tangent
+  // line neighbours long enough for the miter stub
+  // (rho*tan(theta/2) <= r*tan(theta/2)) pass the cheap
+  // geometry at every radius — only the guard cap is owed,
+  // the v426swingprice cost.
+  const lineLen = (nb: SwingNeighbour): number =>
+    Math.hypot(nb.exit.x - nb.entry.x, nb.exit.y - nb.entry.y);
+  if (
+    cosDeltas[0] > 1 - 1e-12 &&
+    cosDeltas[1] > 1 - 1e-12 &&
+    prev.seg.kind === "line" &&
+    next.seg.kind === "line" &&
+    Math.min(lineLen(prev), lineLen(next)) >= r * Math.tan(theta / 2) - 0.01
+  ) {
+    dMin = r;
+    dMax = 2 * r;
+  } else {
+    const N = 48;
+    const grid = (k: number): number => dMinNat + ((2 * r - dMinNat) * k) / N;
+    let first = -1;
+    let last = -1;
+    for (let k = 0; k <= N; k++) {
+      if (cheap(grid(k))) {
+        if (first < 0) first = k;
+        last = k;
+      }
+    }
+    if (first < 0) return null;
+    if (first === 0) {
+      dMin = dMinNat;
+    } else {
+      let a = grid(first - 1);
+      let b = grid(first);
+      for (let i = 0; i < 24 && b - a >= 1e-4; i++) {
+        const mid = (a + b) / 2;
+        if (cheap(mid)) b = mid;
+        else a = mid;
+      }
+      dMin = b;
+    }
+    if (last === N) {
+      dMax = 2 * r;
+    } else {
+      let a = grid(last);
+      let b = grid(last + 1);
+      for (let i = 0; i < 24 && b - a >= 1e-4; i++) {
+        const mid = (a + b) / 2;
+        if (cheap(mid)) a = mid;
+        else b = mid;
+      }
+      dMax = b;
+    }
+  }
+  const prepared = swingPrepareRest(rest);
+  const refused = (d: number): boolean => swingArcGouges(c, r, theta, u0, d, prepared);
+  if (refused(dMin)) return null;
+  if (refused(dMax)) {
+    let lo = dMin;
+    let hi = dMax;
+    for (let i = 0; i < 24 && hi - lo >= 1e-4; i++) {
+      const mid = (lo + hi) / 2;
+      if (refused(mid)) hi = mid;
+      else lo = mid;
+    }
+    dMax = hi;
+  }
+  return { dMin, dMax };
 }
 
 /** One kink junction's geometry for the stub-emission
@@ -974,30 +1274,37 @@ function kinkJoinWindows(
  * toolR ≤ dMax (and the miter stands off the vertex — see
  * there). A junction's term is θ + 2·tan(θ/2), as in `round`.
  *
- * An arc entry may carry a third element, the swing dMax
- * (v426swingprice, p02facing §4.2): the vanished-arc swing
- * growth is priced per arc in estFacing, but the generator
- * only EMITS the swing where its gouge guard passes — a
- * corner shadowed by a nearby wall (a 40x11 rounded rect's
- * r=4 corners at EM9.53: the opposite arc's endpoint sits
- * 5.0 mm from the arc centre, the guard flips at R ~4.525)
- * keeps its miter, so the estimator must not charge the
- * growth. The third element is the largest tool radius at
- * which the generator emits the swing at that arc, found by
- * bisection on the guard predicate itself (swingArcGouges —
- * the generator's sampling and threshold, mirrored here),
- * so it agrees with offsetLoopRaw by construction; the
- * predicate is monotone in tool radius (see there), so the
- * bisection has a single crossing. It is carried ONLY when
- * dMax ≤ 2r — a free arc swings at every radius in (r, 2r],
- * so no field is owed and the entry stays a pair (the
- * estimator's unconditional price is exact there, and stored
- * pairs / parity refs are untouched) — and only for a convex
- * arc (0 < θ < π) with tangent line neighbours, the geometry
- * the generator's swing emission checks (the offset lines'
- * natural ends on the ρ circle); any other arc keeps the
- * pair and the status-quo price. estFacing charges the
- * growth only when toolR ≤ dMax (on top of toolR ≤ 2r).
+ * An arc entry may carry a third element, the swing dMax,
+ * and a fourth, the swing dMin (v426swingprice p02facing
+ * §4.2 + v426swingnontangent swingprice §4.1): the
+ * vanished-arc swing growth is priced per arc in estFacing,
+ * but the generator only EMITS the swing where its full
+ * emission geometry passes — natural ends of the offset
+ * neighbours on the rho circle, miter on both offset
+ * neighbour segs, neighbour survival, and the gouge guard —
+ * so a corner shadowed by a nearby wall (a 40x11 rounded
+ * rect's r=4 corners at EM9.53: the opposite arc's endpoint
+ * sits 5.0 mm from the arc centre, the guard flips at
+ * R ~4.525), a kinked neighbour (a 5deg kink's natural ends
+ * never land on the rho circle), or an arc neighbour that
+ * drops first keeps its miter, and the estimator must not
+ * charge the growth. Emission is an interval [dMin, dMax]
+ * in tool radius: the guard / miter / survival refusals cap
+ * the top, and a kink's natural-end deviation
+ * sqrt(rho^2+2Rr(1-cos delta))-rho decreases in R, so a
+ * small kink (2deg at r=4) refuses below dMin ~5.2 and
+ * emits above it. The interval is found by scanning +
+ * bisecting the generator's own emission predicate
+ * (swingInterval — swingEmissionCheap + swingArcGouges,
+ * mirrored here), so it agrees with offsetLoopRaw by
+ * construction. It is carried ONLY when it differs from the
+ * free interval (r, 2r] — a free arc swings at every radius
+ * in (r, 2r], so no field is owed and the entry stays a pair
+ * (the estimator's unconditional price is exact there, and
+ * stored pairs / parity refs are untouched); a never-emitting
+ * arc reads dMax = r. estFacing charges the growth only when
+ * dMin <= toolR <= dMax (on top of toolR <= 2r; absent dMin
+ * means r, absent both means free or pre-field).
  *
  * `kinkJoins` (v426kinkstub, miterkinkprice §4.1) is the
  * per-junction form for a convex KINK junction next to an arc
@@ -1042,7 +1349,7 @@ function kinkJoinWindows(
  * chord-polygon area sign, like loopShrink's absolute value. */
 export function contourFactors(segs: ClassSeg[]): {
   sharp: number;
-  arcs: ([number, number] | [number, number, number])[];
+  arcs: ([number, number] | [number, number, number] | [number, number, number, number])[];
   round: number;
   roundJoins: [number, number][];
   kinkJoins: [number, number, number][];
@@ -1117,7 +1424,7 @@ export function contourFactors(segs: ClassSeg[]): {
   // walk. Taking the wrong one would traverse the first seg
   // backwards and pollute the first junction (a kook P01 CW test
   // caught exactly that: sharp −2, one arc flipped).
-  const run = (firstEntryIsE0: boolean): { sharp: number; arcs: [number, number][]; arcMeta: ({ i: number; entry: Pt; exit: Pt; entryTan: Pt; exitTan: Pt } | null)[]; round: number; closes: boolean; junctions: { i: number; v: Pt; turn: number; theta: number; exitTan: Pt }[]; kinkJunctions: KinkJunction[] } => {
+  const run = (firstEntryIsE0: boolean): { sharp: number; arcs: [number, number][]; arcMeta: ({ i: number; entry: Pt; exit: Pt; entryTan: Pt; exitTan: Pt } | null)[]; round: number; closes: boolean; junctions: { i: number; v: Pt; turn: number; theta: number; exitTan: Pt }[]; segMeta: { entry: Pt; exit: Pt; entryTan: Pt; exitTan: Pt }[]; kinkJunctions: KinkJunction[] } => {
     let sharp = 0;
     let round = 0;
     const arcs: [number, number][] = [];
@@ -1126,6 +1433,10 @@ export function contourFactors(segs: ClassSeg[]): {
     // the clearance bisection runs on the CHOSEN walk's arcs
     // only, after the walk is picked below, like the junctions.
     const arcMeta: ({ i: number; entry: Pt; exit: Pt; entryTan: Pt; exitTan: Pt } | null)[] = [];
+    // Per-seg walk geometry, parallel to `flat` — the swing
+    // neighbours' entry/exit/tangent in listed traversal
+    // (v426swingnontangent).
+    const segMeta: { entry: Pt; exit: Pt; entryTan: Pt; exitTan: Pt }[] = [];
     // Convex line-line junctions, in wire order — the round-join
     // candidates (V4.14 follow-up (a)): the clearance bisection
     // runs on the CHOSEN walk's junctions only, after the walk
@@ -1161,6 +1472,7 @@ export function contourFactors(segs: ClassSeg[]): {
       // seg's entry is the end nearer this seg's exit (the
       // chaining).
       const exitTan = segTangent(s, exit, entryIsE0);
+      segMeta.push({ entry, exit, entryTan: segTangent(s, entry, entryIsE0), exitTan });
       const next = flat[(i + 1) % n]!;
       const [n0, n1] = segEnds(next);
       const nd0 = Math.hypot(n0.x - exit.x, n0.y - exit.y);
@@ -1226,7 +1538,7 @@ export function contourFactors(segs: ClassSeg[]): {
       firstEntry !== null &&
       lastExit !== null &&
       Math.hypot(lastExit.x - firstEntry.x, lastExit.y - firstEntry.y) <= 1e-9;
-    return { sharp, arcs, arcMeta, round, closes, junctions, kinkJunctions };
+    return { sharp, arcs, arcMeta, segMeta, round, closes, junctions, kinkJunctions };
   };
   const first = run(true);
   const result = first.closes ? first : run(false);
@@ -1269,55 +1581,68 @@ export function contourFactors(segs: ClassSeg[]): {
     const rest = flat.filter((_, idx) => idx !== j.i && idx !== (j.i + 1) % n);
     return [j.theta, roundJoinDMax(j.v, j.turn, nIn, rest, bboxMinSide)] as [number, number];
   });
-  // Per-arc swing clearance (v426swingprice): the largest tool
-  // radius at which the generator emits the vanished-arc swing
-  // at each convex arc with tangent line neighbours — bisection
-  // on the guard predicate, over the rest of the boundary
-  // (every flat seg except the two incident and the arc itself,
-  // the generator's exclusion). The swing starts along the
-  // incoming edge's inward normal: for a tangent neighbour that
-  // is the negation of the unit from the arc centre to the CCW
-  // traversal's entry end (the listed entry on a CCW loop, the
-  // listed exit on a CW one — the generator normalises to CCW
-  // before swinging), and rotates clockwise through 2pi - theta
-  // in the plane either way. Tangent means the neighbour lines'
-  // traversal directions continue the arc's entry/exit tangents
-  // (dot > 0.99): the geometry the generator's emission checks
-  // (natural ends on the rho circle). A dMax past 2r (Infinity)
-  // is not carried — the arc swings throughout (r, 2r] and the
-  // pair prices exactly as before.
-  const arcs: ([number, number] | [number, number, number])[] = result.arcs.map(([a, r], k) => {
-    const theta = sign * a;
-    const meta = result.arcMeta[k];
-    if (!meta || theta <= 0 || theta >= Math.PI) return [theta, r] as [number, number];
-    const seg = flat[meta.i]!;
-    if (seg.kind !== "arc") return [theta, r] as [number, number];
-    const prev = flat[(meta.i + n - 1) % n]!;
-    const next = flat[(meta.i + 1) % n]!;
-    if (prev.kind !== "line" || next.kind !== "line") return [theta, r] as [number, number];
-    // Neighbour traversal directions: the prev line runs INTO
-    // the arc entry, the next line runs OUT of the arc exit
-    // (the chaining decides which stored end is which).
-    const lineDir = (s: ClassSeg & { kind: "line" }, toward: Pt, into: boolean): Pt => {
-      const d = { x: s.p2.x - s.p1.x, y: s.p2.y - s.p1.y };
-      const l = Math.hypot(d.x, d.y) || 1;
-      const fwd = { x: d.x / l, y: d.y / l };
-      const endIsP2 = Math.hypot(s.p2.x - toward.x, s.p2.y - toward.y) <= Math.hypot(s.p1.x - toward.x, s.p1.y - toward.y);
-      // into: traversal ends at `toward`; out of: it starts there.
-      return endIsP2 === into ? fwd : { x: -fwd.x, y: -fwd.y };
-    };
-    const prevDir = lineDir(prev, meta.entry, true);
-    const nextDir = lineDir(next, meta.exit, false);
-    const dot = (u: Pt, v: Pt): number => u.x * v.x + u.y * v.y;
-    if (dot(prevDir, meta.entryTan) <= 0.99 || dot(nextDir, meta.exitTan) <= 0.99) {
-      return [theta, r] as [number, number];
-    }
-    const entryNorm = sign > 0 ? meta.entry : meta.exit;
-    const u0 = { x: -(entryNorm.x - seg.c.x) / r, y: -(entryNorm.y - seg.c.y) / r };
-    const rest = flat.filter((_, idx) => idx !== meta.i && idx !== (meta.i + n - 1) % n && idx !== (meta.i + 1) % n);
-    const dMax = swingDMax(seg.c, r, theta, u0, rest);
-    return Number.isFinite(dMax) ? [theta, r, dMax] as [number, number, number] : [theta, r] as [number, number];
-  });
+  // Per-arc swing emission interval (v426swingprice +
+  // v426swingnontangent): [dMin, dMax] in tool radius where
+  // the generator emits the vanished-arc swing at each convex
+  // arc (0 < theta < pi), any neighbours — scan + bisection
+  // on the generator's emission predicate (swingInterval),
+  // over the rest of the boundary (every flat seg except the
+  // two incident and the arc itself, the generator's guard
+  // exclusion). Neighbours are read in the generator's CCW
+  // traversal: on a CW-listed loop the listed next/prev swap
+  // roles and their entry/exit/tangents reverse. The swing
+  // starts along the negation of the unit from the arc centre
+  // to the CCW traversal's entry end and rotates clockwise
+  // through 2pi - theta in the plane either way. The free
+  // interval (r, 2r] is not carried — the arc swings
+  // throughout and the pair prices exactly as before; a
+  // never-emitting arc carries dMax = r (growth charged only
+  // at toolR <= r, where rho = 0).
+  const arcs: ([number, number] | [number, number, number] | [number, number, number, number])[] =
+    result.arcs.map(([a, r], k) => {
+      const theta = sign * a;
+      const meta = result.arcMeta[k];
+      if (!meta || theta <= 0 || theta >= Math.PI) return [theta, r] as [number, number];
+      const seg = flat[meta.i]!;
+      if (seg.kind !== "arc") return [theta, r] as [number, number];
+      const prevIdx = (meta.i + n - 1) % n;
+      const nextIdx = (meta.i + 1) % n;
+      const neighbour = (idx: number): SwingNeighbour => {
+        const m = result.segMeta[idx]!;
+        return sign > 0
+          ? { seg: flat[idx]!, entry: m.entry, exit: m.exit, entryTan: m.entryTan, exitTan: m.exitTan }
+          : {
+              seg: flat[idx]!,
+              entry: m.exit,
+              exit: m.entry,
+              entryTan: { x: -m.exitTan.x, y: -m.exitTan.y },
+              exitTan: { x: -m.entryTan.x, y: -m.entryTan.y },
+            };
+      };
+      const prev = neighbour(sign > 0 ? prevIdx : nextIdx);
+      const next = neighbour(sign > 0 ? nextIdx : prevIdx);
+      const entryNorm = sign > 0 ? meta.entry : meta.exit;
+      const u0 = { x: -(entryNorm.x - seg.c.x) / r, y: -(entryNorm.y - seg.c.y) / r };
+      const rest = flat.filter((_, idx) => idx !== meta.i && idx !== prevIdx && idx !== nextIdx);
+      // Kink cosines at the two junctions, CCW traversal: the
+      // prev neighbour's exit tangent vs the arc's entry
+      // tangent, the next neighbour's entry tangent vs the
+      // arc's exit tangent (1 = exact tangent).
+      const arcEntryTan =
+        sign > 0 ? meta.entryTan : { x: -meta.exitTan.x, y: -meta.exitTan.y };
+      const arcExitTan =
+        sign > 0 ? meta.exitTan : { x: -meta.entryTan.x, y: -meta.entryTan.y };
+      const cosDeltas: [number, number] = [
+        prev.exitTan.x * arcEntryTan.x + prev.exitTan.y * arcEntryTan.y,
+        next.entryTan.x * arcExitTan.x + next.entryTan.y * arcExitTan.y,
+      ];
+      const interval = swingInterval(seg.c, r, theta, u0, prev, next, rest, cosDeltas);
+      if (!interval) return [theta, r, r] as [number, number, number];
+      const { dMin, dMax } = interval;
+      if (dMin <= r + 1e-9 && dMax >= 2 * r - 1e-9) return [theta, r] as [number, number];
+      if (dMin <= r + 1e-9) return [theta, r, dMax] as [number, number, number];
+      return [theta, r, dMax, dMin] as [number, number, number, number];
+    });
   // Per-junction kink-join windows (v426kinkstub): the tool
   // radii at which the generator flies the round-join detour
   // at each convex kink junction next to a surviving arc —
