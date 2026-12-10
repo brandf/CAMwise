@@ -1656,6 +1656,14 @@ function estPocketIsland(
   const angles = e.corner_angles_deg ?? null;
   if (angles === null || angles.length !== 0) return null;
   const childOuters = e.child_outers ?? [];
+  // Whole-entry guard, deliberately NOT per-child
+  // (v426invalidchildperchild): this exact ring model
+  // prices every set the generator flies, so excluding an
+  // incomplete child record would drop its flown rings
+  // unpriced; falling through to the slot/MRR path prices
+  // the area instead. Unlike estFinish attribution, where
+  // a non-host child still prices in the fallthrough,
+  // there is no per-child fallthrough term here.
   for (const c of childOuters) {
     if (!c.bbox_mm || !(c.perimeter_mm > 0) || c.shrink === null || c.shrink === undefined || !c.start_mm) {
       return null;
@@ -3576,7 +3584,16 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
  * alone does not exempt — an equal-bbox multi-loop
  * sibling (merged bbox coincidence, one loop a notch strip
  * sharing a reentrant wall) can rescue, so
- * identity-incomplete siblings guard as today. */
+ * identity-incomplete siblings guard as today.
+ *
+ * Absent /
+ * null / short / non-array / degenerate / non-finite child
+ * bboxes are the same non-host form, the reentrant
+ * wall_gap proof composes per-child, and the loop_rings
+ * form never reads the child bbox at all
+ * (v426invalidchildperchild decision pins; bench census
+ * 0 child_outers in the five stored jobs, so the form is
+ * stored/hand-plan only). */
 export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings, siblings?: PlanInputLayer[]): number {
   layer = guardedDescriptorLayer(layer);
   const e = layer.est;
