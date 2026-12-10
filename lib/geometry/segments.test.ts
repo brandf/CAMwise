@@ -1074,6 +1074,70 @@ describe("contourFactors kinkJoinsOut (v426kinkfinish)", () => {
   });
 });
 
+// Concave kink junctions (v426kinkconcavejunction,
+// kinkfinish §4.2): turn delta < 0 next to an arc. No join
+// arc emits there (cross < 0); the generator flies the
+// miter trim of the offset line/arc, whose length differs
+// from the sharp sum's linear 2*tan(delta/2) term by a
+// third-order curvature residual (kinkNeg20 r4: est under
+// flown 0.008 mm at d 3.175, 0.024 at d 6.35, both
+// junctions; battery_v426kinkconcavejunction §0). Census
+// of the bench outlines (16 profile wires, fresh classify)
+// found zero kink junctions of either sign, so no
+// descriptor field is emitted for the concave form —
+// these pins hold that decision: contourFactors carries
+// no record for it and the sharp sum stands.
+describe("contourFactors concave kink junctions (v426kinkconcavejunction)", () => {
+  const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
+    kind: "line",
+    p1: { x: x1, y: y1 },
+    p2: { x: x2, y: y2 },
+  });
+  const arc = (cx: number, cy: number, r: number, a0: number, a1: number): ClassSeg => ({
+    kind: "arc",
+    c: { x: cx, y: cy },
+    r,
+    a0,
+    a1,
+  });
+  // Neighbour lines slanted the other way: turn -20deg at
+  // both arc junctions (the kinkfinish probe's kinkNeg20).
+  const kinkNeg = (d: number): ClassSeg[] => {
+    const t = Math.tan((d * Math.PI) / 180);
+    return [
+      line(0, -36 * t, 36, 0),
+      arc(36, 4, 4, -90, 0),
+      line(40, 4, 40 + 36 * t, 40),
+      line(40 + 36 * t, 40, 0, 40),
+      line(0, 40, 0, -36 * t),
+    ];
+  };
+
+  test("kinkNeg20: no kink record either direction, sharp 7.007", () => {
+    const f = contourFactors(kinkNeg(20));
+    expect(f.kinkJoins).toEqual([]);
+    expect(f.kinkJoinsOut).toEqual([]);
+    expect(f.sharp).toBeCloseTo(7.007, 3);
+    expect(f.arcs).toEqual([[Math.PI / 2, 4, 4]]);
+  });
+
+  test("kinkNeg30 / tangent: still no record", () => {
+    expect(contourFactors(kinkNeg(30)).kinkJoinsOut).toEqual([]);
+    expect(contourFactors(kinkNeg(0)).kinkJoinsOut).toEqual([]);
+    expect(contourFactors(kinkNeg(0)).sharp).toBeCloseTo(6, 9);
+  });
+
+  test("CW-wound kinkNeg20 reads the same (no record, sharp 7.007)", () => {
+    const cw: ClassSeg[] = [...kinkNeg(20)].reverse().map((s) =>
+      s.kind === "line" ? { kind: "line" as const, p1: s.p2, p2: s.p1 } : s,
+    );
+    const f = contourFactors(cw);
+    expect(f.kinkJoins).toEqual([]);
+    expect(f.kinkJoinsOut).toEqual([]);
+    expect(f.sharp).toBeCloseTo(7.007, 3);
+  });
+});
+
 describe("polySignedArea (v426loopccw)", () => {
   // polyArea is abs by design (Python poly_area parity);
   // winding decisions need the sign. Same summation, sign kept:

@@ -475,3 +475,55 @@ describe("concave-arc vanish outward (v426concavearcvanish, kinkfinish §4.1)", 
     expect(estProfile(bite, makeEndmill(12.7, st), st)).toBeCloseTo(19.418, 3);
   });
 });
+
+// v426kinkconcavejunction (kinkfinish §4.2): concave kink
+// junctions (turn -alpha next to an arc) fly the miter
+// trim, not a join arc; the sharp sum's linear term misses
+// the trim's curvature residual — est UNDER flown by
+// 0.008 mm/traversal at R3.175 and 0.024 at R6.35 for
+// kinkNeg20 (r4, both junctions; flown 209.045 / 228.987,
+// factor 209.036 / 228.963 on exact fields). A concave-arc
+// (fillet) kink misses the other way: filletNeg20 est OVER
+// flown 0.017 at R3.175. Census (battery
+// §0): all 16 bench profile outlines carry zero kink
+// junctions of either sign, so the residual has zero
+// production delta and no descriptor field is emitted —
+// the miter price below is the bound, pinned. Fixtures
+// carry classifier-rounded fields of the probe outlines.
+describe("estFinish/estProfile concave kink bound (v426kinkconcavejunction)", () => {
+  test("kinkNegL20 EM6.35: miter price stands, estProfile 25.044 / estFinish 14.239", () => {
+    // One reflex corner pulls F to 5.847, below the cap, so
+    // the 0.008 mm under-price is fully exposed (not
+    // cap-absorbed); 3 traversals at feed 30 move it by
+    // 0.001 s — below the pin's third decimal.
+    const L = layer({
+      perimeter_mm: 180.547, depth_mm: 8, loop_count: 1,
+      contour_sharp: 7.007, contour_round: 16.694,
+      contour_arcs: [[1.571, 4, 4]],
+      contour_round_joins: [[1.92, 8.538], [1.571, 10.025], [1.571, 10.025], [1.92, 19.18]],
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(25.044, 3);
+    expect(estFinish(L, tool, st)).toBeCloseTo(14.239, 3);
+  });
+
+  test("kinkNeg20 EM6.35 / EM12.70: estProfile 26.036 / 28.452", () => {
+    const L = layer({
+      perimeter_mm: 189.11, depth_mm: 8, loop_count: 1,
+      contour_sharp: 7.007, contour_round: 13.123,
+      contour_arcs: [[1.571, 4, 4]],
+      contour_round_joins: [[1.92, 19.181], [1.571, 24.976], [1.92, 19.181]],
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(26.036, 3);
+    expect(estProfile(L, makeEndmill(12.7, st), st)).toBeCloseTo(28.452, 3);
+  });
+
+  test("filletNeg20 (concave arc): estProfile 24.066, over-price bound", () => {
+    const L = layer({
+      perimeter_mm: 169.413, depth_mm: 8, loop_count: 1,
+      contour_sharp: 11.007, contour_round: 20.265,
+      contour_arcs: [[-1.571, 6]],
+      contour_round_joins: [[1.571, 11.816], [1.92, 7.474], [1.92, 7.474], [1.571, 11.816], [1.571, 15.41]],
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(24.066, 3);
+  });
+});
