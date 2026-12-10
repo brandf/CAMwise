@@ -34,7 +34,7 @@
 //
 // Run: bun test lib/pipeline/profile_helical_unequal.test.ts
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
-import { mkdirSync, rmSync } from "fs";
+import { mkdirSync, readFileSync, rmSync } from "fs";
 import { join } from "path";
 import {
   estProfile,
@@ -318,4 +318,32 @@ describe("classifier: THROUGH_CUT est carries loop_rings", () => {
     expect(tc.est.loop_rings![0]!.notches).toEqual([]);
     expect(tc.est.loop_rings![0]!.collapse_mm).toBeGreaterThan(0);
   }, 60_000);
+});
+
+// Decision pin (v426helicalhooktimeout): the classifier
+// describe's kernel beforeAll must carry an explicit
+// >= 60 s timeout, the sibling pattern (b8 60000;
+// b13/b14/b15 180000). Census at base 919b377: 18
+// createKernel beforeAll hooks in lib/**/*.test.ts, only
+// 4 with an explicit timeout, 14 on bun's 5 s hook
+// default. createKernel alone measures 2.62-2.69 s solo
+// and 2.82-5.94 s for the first call under 4-way parallel
+// load (Dec 10, 2026) — over half the default before any
+// contention, so the default hook times out under the
+// parallel harness load (base run: hook timeout at
+// 5000.92 ms, 6 pass / 2 fail, the second failure the
+// afterAll dispose of the never-assigned kernel). The
+// classifier test below already carries 60_000; the hook
+// that feeds it must not be the tighter bound. No
+// assertion/pin values change — test-infra only.
+describe("decision pin: kernel hook timeout >= 60 s", () => {
+  test("classifier beforeAll carries an explicit >= 60_000 ms timeout", () => {
+    const src = readFileSync(new URL(import.meta.url), "utf-8");
+    // The hook's closing `}, <timeout>);` right after the
+    // createKernel assignment; absent (5 s default) or a
+    // bogus smaller value both fail this pin.
+    const m = src.match(/createKernel\(\);\s*\},\s*([\d_]+)\)/);
+    expect(m).not.toBeNull();
+    expect(Number(m![1]!.replaceAll("_", ""))).toBeGreaterThanOrEqual(60_000);
+  });
 });
