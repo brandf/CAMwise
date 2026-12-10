@@ -703,6 +703,91 @@ function trimmedShrinkFactor(
   return factor;
 }
 
+/** Degenerate-descriptor guard (sharpcensus §4.3,
+ * v426swingdmaxnan): perimeter_mm / area_mm2 / bbox_mm are
+ * the primary geometry descriptors every estimator reads,
+ * and on stored/hand-written ests a hostile value poisons
+ * or explodes the price — perim/area NaN or Infinity reads
+ * NaN/Infinity seconds in facing/pocket/profile/finish/
+ * vcarve, negative facing perim inflates the raster inset,
+ * negative profile perim prices negative seconds, and a
+ * bbox height of Infinity OOM-kills facingLineYs (its grid
+ * loop is unbounded in h/stepover). The swing dMax beside
+ * them needs no guard: it is a pure gate (toolR <= dMax),
+ * so NaN/negative never charges and +Inf charges exactly
+ * the absent-field free-arc price (pinned in
+ * descriptor_guard.test.ts). A descriptor is plausible iff
+ * finite and inside generous physical caps — bbox sides at
+ * most 10 m (a 4x8 sheet is 2.44 m; the largest stored
+ * bench side is 133 mm), perim at most 1 km of contour
+ * (bench max 705 mm), area at most 100 m2 and, when the
+ * bbox is plausible, at most the bbox area (an outline's
+ * area cannot exceed its bbox; merged areas sum over
+ * disjoint outlines inside the union bbox). A present-but-
+ * implausible field prices from the cross-field fallback —
+ * perim as the bbox rectangle 2(w+h), area as the bbox
+ * w*h, bbox as absent — never the exploded value and never
+ * free; absent fields keep their absent semantics (the
+ * classifier's own emission is always plausible, so no
+ * legit price moves). */
+type EstBbox = [number, number, number, number];
+
+function plausibleBbox(
+  b: EstBbox | null | undefined,
+): b is EstBbox {
+  return (
+    Array.isArray(b) &&
+    b.length === 4 &&
+    b.every(
+      (v) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= 1e6,
+    ) &&
+    b[2] >= b[0] &&
+    b[3] >= b[1] &&
+    b[2] - b[0] <= 10000 &&
+    b[3] - b[1] <= 10000
+  );
+}
+
+/** The layer with implausible perimeter/area/bbox replaced
+ * by their cross-field fallbacks (see above); the layer
+ * itself when every present field is plausible. */
+function guardedDescriptorLayer(layer: PlanInputLayer): PlanInputLayer {
+  const e = layer.est;
+  const bbox = plausibleBbox(e.bbox_mm) ? e.bbox_mm : null;
+  const bboxBad = e.bbox_mm !== undefined && e.bbox_mm !== null && bbox === null;
+  const rectPerim = bbox ? 2 * (bbox[2] - bbox[0] + (bbox[3] - bbox[1])) : 0;
+  const bboxArea = bbox ? (bbox[2] - bbox[0]) * (bbox[3] - bbox[1]) : 0;
+  const perim = e.perimeter_mm;
+  const perimBad =
+    perim !== undefined &&
+    !(
+      typeof perim === "number" &&
+      Number.isFinite(perim) &&
+      perim >= 0 &&
+      perim <= 1e6
+    );
+  const area = e.area_mm2;
+  const areaBad =
+    area !== undefined &&
+    !(
+      typeof area === "number" &&
+      Number.isFinite(area) &&
+      area >= 0 &&
+      area <= 1e8 &&
+      (bbox === null || area <= bboxArea * (1 + 1e-6) + 0.01)
+    );
+  if (!bboxBad && !perimBad && !areaBad) return layer;
+  return {
+    ...layer,
+    est: {
+      ...e,
+      ...(bboxBad ? { bbox_mm: null } : {}),
+      ...(perimBad ? { perimeter_mm: rectPerim } : {}),
+      ...(areaBad ? { area_mm2: bboxArea } : {}),
+    },
+  };
+}
+
 /** Hole centres in the generator's order (sorted by x,
  * then y). */
 function sortedCentres(layer: PlanInputLayer): [number, number][] {
@@ -1723,7 +1808,9 @@ export function facingLineYs(
   toolR: number,
   stepover: number,
 ): number[] {
-  if (bbox === null) return [];
+  // Implausible bbox (v426swingdmaxnan): no raster lines —
+  // a hostile height must not unbound the grid loop below.
+  if (!plausibleBbox(bbox)) return [];
   const y0 = bbox[1];
   const y1 = bbox[3];
   const h = Math.max(0, y1 - y0);
@@ -1753,6 +1840,7 @@ export function estFacing(
   tool: PlanTool,
   st: ToolplanSettings,
 ): number {
+  layer = guardedDescriptorLayer(layer);
   const e = layer.est;
   const area = e.area_mm2 ?? 0;
   const perim = e.perimeter_mm ?? 0;
@@ -2147,7 +2235,6 @@ export function estPocket(
   // behaviour everywhere).
   overcutMm = 0.0,
 ): number {
-  const e = layer.est;
   // Facing (V4.24 E1): a facing layer is a raster + contour pass,
   // not concentric rings — price it by its own estimator (see
   // estFacing). The dispatch is by operation, from every call
@@ -2158,11 +2245,26 @@ export function estPocket(
   // drop its raster entirely (32.1 s -> 4.9 s on the B24
   // fixture). The classifier always emits bbox_mm on real
   // facing layers.
-  if (layer.operation === "facing" && layer.est.bbox_mm) {
+  if (layer.operation === "facing" && plausibleBbox(layer.est.bbox_mm)) {
     return estFacing(layer, tool, st);
   }
-  if (area === null) area = e.area_mm2 ?? 0;
+  layer = guardedDescriptorLayer(layer);
+  const e = layer.est;
   const fullArea = e.area_mm2 ?? 0;
+  // The allowance-adjusted area parameter is computed by
+  // call sites from raw est fields: a hostile value prices
+  // the guarded full area (v426swingdmaxnan).
+  if (
+    area === null ||
+    !(
+      Number.isFinite(area) &&
+      area >= 0 &&
+      area <= 1e8 &&
+      (e.area_mm2 === undefined || area <= fullArea * (1 + 1e-6) + 0.01)
+    )
+  ) {
+    area = fullArea;
+  }
   const perim = e.perimeter_mm ?? 0;
   const minWidth = e.min_width_mm ?? 0;
   const depth = e.depth_mm ?? layer.cut_depth;
@@ -2696,6 +2798,7 @@ function outerContourPerim(
  * (flat at zBot tab-less; tabbed, flat either side of
  * each span with vertical lift/drop at plunge rate). */
 export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings, overcut = 0.0, allowance = 0.0, leadInMm?: number): number {
+  layer = guardedDescriptorLayer(layer);
   const e = layer.est;
   const perim = e.perimeter_mm ?? 0;
   const depth = e.depth_mm ?? layer.cut_depth;
@@ -3082,6 +3185,7 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
  * 75.747, per-child 56.838) or a clipped parent (56.838
  * beside an invalid child, per-child 9.941). */
 export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings, siblings?: PlanInputLayer[]): number {
+  layer = guardedDescriptorLayer(layer);
   const e = layer.est;
   // Loops the clip proof below removes from the price: index
   // 0 is the parent loop, 1..n the child_outers in order;
@@ -3977,7 +4081,9 @@ export type E3Entry = Pick<
 
 export function entryPos(e: Pick<AssignedEntry, "operation" | "kind" | "_L">): [number, number] | null {
   const bb = e._L.est.bbox_mm;
-  if (bb) return [(bb[0] + bb[2]) / 2.0, (bb[1] + bb[3]) / 2.0];
+  // Implausible bbox (v426swingdmaxnan): no centroid — a
+  // NaN/Infinity side must not poison travel pricing.
+  if (plausibleBbox(bb)) return [(bb[0] + bb[2]) / 2.0, (bb[1] + bb[3]) / 2.0];
   const centres = e._L.centres ?? [];
   if (centres.length > 0) {
     return [
@@ -5182,6 +5288,7 @@ export function fixFacingLayers(
  * real proof. Only called from the vcarve branch, with the
  * pre-check's angle already validated. */
 export function estVCarve(L: PlanInputLayer, tool: PlanTool, st: ToolplanSettings): number {
+  L = guardedDescriptorLayer(L);
   const feed = tool.feed_mm_s > 0 ? tool.feed_mm_s : 10;
   const perim = L.est.perimeter_mm ?? 0;
   const e = L.est;

@@ -33,6 +33,7 @@
 // Run: bun test lib/pipeline/descriptor_guard.test.ts
 import { describe, test, expect } from "bun:test";
 import {
+  entryPos,
   estFinish,
   estPocket,
   estProfile,
@@ -65,7 +66,7 @@ const st = toolplanSettings(CFG);
 st._part_z_top = {};
 
 function layer(
-  operation: string,
+  operation: PlanInputLayer["operation"],
   est: PlanInputLayer["est"],
 ): PlanInputLayer {
   return {
@@ -296,5 +297,21 @@ describe("pocket/profile/finish/vcarve descriptor guard", () => {
       e.area_mm2 = v;
       expect(vc(e)).toBeCloseTo(203.333, 2);
     }
+  });
+});
+
+describe("entryPos hostile bbox", () => {
+  test("implausible bbox yields no centroid, legit stands", () => {
+    const mk = (bbox_mm: [number, number, number, number]) =>
+      entryPos({
+        operation: "pocket",
+        kind: "endmill",
+        _L: layer("pocket", { ...rect(), bbox_mm }),
+      } as Parameters<typeof entryPos>[0]);
+    expect(mk([0, 0, 30, 20])).toEqual([15, 10]);
+    // Base: [20, NaN] / [Infinity, 10] — travel poison.
+    expect(mk([0, 0, 30, NaN])).toBeNull();
+    expect(mk([0, 0, Infinity, 20])).toBeNull();
+    expect(mk([30, 20, 0, 0])).toBeNull();
   });
 });
