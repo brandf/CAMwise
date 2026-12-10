@@ -868,6 +868,7 @@ interface FilledBand {
 interface FilledRing {
   runs: number;
   clipped: number;
+  along_len: number;
   chord: number;
   type: "closed" | "straddle" | "near";
   a_lo: number;
@@ -1007,7 +1008,7 @@ function estPocketFilled(
       const aLo = x0 + d;
       const aHi = x1 - d;
       ringData.push({
-        runs: 1, clipped: 0.0, chord: 0.0, type: "closed",
+        runs: 1, clipped: 0.0, along_len: alongLen, chord: 0.0, type: "closed",
         a_lo: aLo, a_hi: aHi, cross_lo: crossLo, cross_hi: crossHi,
         first_start: [aLo, crossLo], last_end: [aLo, crossLo],
       });
@@ -1019,7 +1020,7 @@ function estPocketFilled(
       const aLo = (isH ? x0 : y0) + d;
       const aHi = (isH ? x1 : y1) - d;
       const rec: FilledRing = {
-        runs: 1, clipped: 0.0, chord: 0.0, type: "closed",
+        runs: 1, clipped: 0.0, along_len: alongLen, chord: 0.0, type: "closed",
         a_lo: aLo, a_hi: aHi, cross_lo: crossLo, cross_hi: crossHi,
         first_start: [aLo, crossLo], last_end: [aLo, crossLo],
       };

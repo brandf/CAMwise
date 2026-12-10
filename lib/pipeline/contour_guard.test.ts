@@ -230,7 +230,7 @@ describe("contour guard: outerContourPerim (estProfile/estFinish outer)", () => 
     };
   }
   // Steiner per loop, perim 160, measured on base.
-  const STEINER_P = 20.429;
+  const STEINER_P = 23.129; // +2.700 tabbed-bottom verticals (v426stack21 composition)
   const STEINER_F = 12.963;
 
   test("controls: L40 legit and already-guarded degenerate price Steiner", () => {
@@ -239,7 +239,7 @@ describe("contour guard: outerContourPerim (estProfile/estFinish outer)", () => 
       contour_round: 17.854,
       contour_round_joins: joins(5),
     };
-    expect(estProfile(profile(l40), tool, st)).toBeCloseTo(20.291, 3);
+    expect(estProfile(profile(l40), tool, st)).toBeCloseTo(22.991, 3);
     expect(estFinish(profile(l40), tool, st)).toBeCloseTo(12.871, 3);
     // Cap + finite/>0 check already guard these on base.
     const cases: PlanInputLayer["est"][] = [
@@ -268,7 +268,7 @@ describe("contour guard: outerContourPerim (estProfile/estFinish outer)", () => 
         profile({ perimeter_mm: 10000, contour_sharp: -2000, contour_round: 0 }),
         tool, st,
       ),
-    ).toBeCloseTo(1004.428, 3);
+    ).toBeCloseTo(1007.128, 3);
     expect(
       estFinish(
         profile({ perimeter_mm: 10000, contour_sharp: -2000, contour_round: 0 }),
@@ -285,7 +285,7 @@ describe("contour guard: outerContourPerim (estProfile/estFinish outer)", () => 
         }),
         tool, st,
       ),
-    ).toBeCloseTo(1004.428, 3);
+    ).toBeCloseTo(1007.128, 3);
     expect(
       estProfile(
         profile({
@@ -296,7 +296,7 @@ describe("contour guard: outerContourPerim (estProfile/estFinish outer)", () => 
         }),
         tool, st,
       ),
-    ).toBeCloseTo(1012.377, 3);
+    ).toBeCloseTo(1014.777, 3);
     // Merged cap scales: loop2 sharp -1500 is plausible and
     // keeps its exact price (measured on base).
     expect(
@@ -309,6 +309,6 @@ describe("contour guard: outerContourPerim (estProfile/estFinish outer)", () => 
         }),
         tool, st,
       ),
-    ).toBeCloseTo(532.137, 3);
+    ).toBeCloseTo(534.537, 3);
   });
 });

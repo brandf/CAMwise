@@ -64,8 +64,9 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
     const packedCaps = { P01_P01: 9.525, P02_P02: 9.525, P03_P03: 9.525 };
     // No layout: without an override the helper derives caps from
     // a pre-plan ({12.7, 12.7, 1.5875}). Multipart's pre-classify
-    // caps must win verbatim. Totals re-pinned 5133.9 -> 5353.7
-    // (v426kookgougefix): ledge-safe chord restored to generator
+    // caps must win verbatim. Totals re-pinned 5133.9 -> 5363.0
+    // stacked (v426kookgougefix + v426tabbedbottom): ledge-safe
+    // chord restored to generator
     // + estimator, see adjudication pin below.
     const r = planJobLayers(
       structuredClone(job.layers),
@@ -86,7 +87,8 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
     // Layout present (packed caps 9.525) but the caller measured
     // scene-style no caps: {} must reach planTools as-is, not fall
     // back to layout or derivation. Total re-pinned 5133.9 ->
-    // 5333.3 (v426kookgougefix ranking flip back, below).
+    // 5345.0 stacked (v426kookgougefix ranking flip back +
+    // v426tabbedbottom, below).
     const r = planJobLayers(
       structuredClone(job.layers),
       job.parts,
@@ -180,8 +182,8 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
     // Scene no-caps stacked combined (v426tabbedbottom +
     // v426kookgougefix): EM12.70 variant wins A at 5345.0
     // (5191.9 tabbed + chord restore); EM9.53 variant is B
-    // at 5363.0/360 (5143.2 tabbed + 219.8). Fresh
-    // re-measure at stack tip.
+    // at 5363.0/360 (5143.2 tabbed + 219.8). Measured
+    // fresh on the stacked tree.
     expect(nocaps.plans[0]!.tools[0]!.id).toBe("EM12.70");
     expect(nocaps.plans[1]!.tools[0]!.id).toBe("EM9.53");
     expect([nocaps.plans[1]!.cutting_seconds, nocaps.plans[1]!.change_seconds]).toEqual([

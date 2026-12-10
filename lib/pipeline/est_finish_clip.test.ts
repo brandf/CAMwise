@@ -214,7 +214,11 @@ describe("estFinish: clipped-by-island finish prices zero", () => {
     expect(estFinish(withShrink(2 * Math.PI), tool, st)).toBeCloseTo(32.226, 3);
   });
 
-  test("child_outers present: priced, child contour included", () => {
+  test("child_outers present: parent clipped, child contour included", () => {
+    // Stacked composition (v426childattrib): the child bbox
+    // [58,43,72,57] extends outside the layer bbox, so it is
+    // not a host and no longer shields the parent clip —
+    // parent prices 0, child contour 2.605 stands.
     // The child loop's finish flies even when the main loop
     // clips — zeroing the whole entry would misprice it the
     // other way. Child contour priced per record since
@@ -573,14 +577,18 @@ describe("estFinish: wall_gap_mm proves the clip at a reentrant wall", () => {
       .toBeCloseTo(28.242, 3);
   });
 
-  test("child_outers present: priced, child contour included", () => {
+  test("child_outers present: parent clipped, child contour included", () => {
+    // Stacked composition (v426childattrib): the child bbox
+    // [58,43,72,57] extends outside the layer bbox, so it is
+    // not a host and no longer shields the parent clip —
+    // parent prices 0, child contour 2.605 stands.
     const L = notch(6, {
       child_outers: [{
         bbox_mm: [58, 43, 72, 57], perimeter_mm: 43.982,
         shrink: 6.283, start_mm: [72, 50],
       }],
     });
-    expect(estFinish(L, tool, st, [])).toBeCloseTo(31.204, 3);
+    expect(estFinish(L, tool, st, [])).toBeCloseTo(2.605, 3);
   });
 
   test("wall_gap on an island with a degenerate bbox: priced as today", () => {
@@ -826,6 +834,49 @@ function flyNotchFace(
     ents += poly("POCKET_D12.00", [[54, 18], [70, 18], [70, 38], [54, 38]]);
     layers.push(sibling("POCKET_D12.00", "pocket", [54, 18, 70, 38],
       { floor_z: 0, cut_depth: 12 }));
+  }
+  writeFileSync(join(dir, "job.dxf"),
+    `  0\nSECTION\n  2\nENTITIES\n${ents}  0\nENDSEC\n  0\nEOF\n`);
+  writeFileSync(join(dir, "job.json"), JSON.stringify({
+    job_version: 3, job_id: "notchface-" + neighbour, config_snapshot: {}, z_top: 10,
+    parts: [{ name: "P01", height_mm: 10, z_top: 10, top_z: 10 }],
+    material: null, suggested_material: { x: 200, y: 200, thickness: 10 },
+    layers,
+    tool_plan: { chosen: "A", plans: [{ id: "A",
+      tools: [{ id: "EM6.35", kind: "endmill", dia_mm: 6.35, feed_mm_s: 30,
+        plunge_mm_s: 10, spindle_rpm: 20000, stepdown_mm: 3.0, stepover_mm: 2.54 }],
+      layers: [{ operation: "pocket", kind: "finish", layer: "POCKET_D8.00",
+        tool_id: "EM6.35", allowance_mm: 0, tabs: null }] }] },
+    cut_order: ["drill", "pocket", "profile"],
+  }, null, 2));
+  const env = toolpathsEnvelope(dir) as {
+    ok: boolean;
+    toolpaths?: { operations: { moves: unknown[]; skipped?: { reason: string }[] }[] };
+  };
+  expect(env.ok).toBe(true);
+  const op = env.toolpaths!.operations[0]!;
+  return {
+    moves: op.moves.length,
+    skipped: (op.skipped ?? []).map((s) => s.reason),
+    estS: estFinish(layers[0]!, tool, st, layers.slice(1)),
+  };
+}
+
+describe("generator hostile: proving-face guard vs flown finish", () => {
+  test("deeper pocket east of the island: flies 0 clipped, est 0", () => {
+    const { moves, skipped, estS } = flyNotchFace("east");
+    expect(moves).toBe(0);
+    expect(skipped).toContain("finish_clipped_by_island");
+    expect(estS).toBe(0);
+  });
+
+  test("face-sharing sibling rescues shorter island: flies 46, est priced", () => {
+    const { moves, estS } = flyNotchFace("notch-short-island");
+    expect(moves).toBe(46);
+    expect(estS).toBeGreaterThan(0);
+  });
+});
+
 // Sub-toolR wall_gap (wallgapphantom §4.3, v426wallgapsubr):
 // 0.01 < wall_gap_mm < toolR - 0.01 cannot be rescued even by a
 // step ring riding the wall. The finish k=0 ring's offset d
@@ -915,15 +966,17 @@ describe("estFinish: sub-toolR wall_gap zeroes unconditionally", () => {
       .toBeCloseTo(28.242, 3);
   });
 
-  test("child_outers wall_gap 2: priced, child contour included", () => {
+  test("child_outers wall_gap 2: parent clipped, child contour included", () => {
+    // v426childattrib composition as above: outside child is
+    // not a host; parent 0 + child contour 2.605.
     const L = notch(2, {
       child_outers: [{
         bbox_mm: [58, 43, 72, 57], perimeter_mm: 43.982,
         shrink: 6.283, start_mm: [72, 50],
       }],
     });
-    expect(estFinish(L, tool, st, [])).toBeCloseTo(31.204, 3);
-    expect(estFinish(L, tool, st)).toBeCloseTo(31.204, 3);
+    expect(estFinish(L, tool, st, [])).toBeCloseTo(2.605, 3);
+    expect(estFinish(L, tool, st)).toBeCloseTo(2.605, 3);
   });
 
   test("degenerate island bbox wall_gap 2, siblings unknown: priced", () => {
@@ -968,9 +1021,6 @@ function flyRectGap(
   writeFileSync(join(dir, "job.dxf"),
     `  0\nSECTION\n  2\nENTITIES\n${ents}  0\nENDSEC\n  0\nEOF\n`);
   writeFileSync(join(dir, "job.json"), JSON.stringify({
-    job_version: 3, job_id: "notchface-" + neighbour, config_snapshot: {}, z_top: 10,
-    parts: [{ name: "P01", height_mm: 10, z_top: 10, top_z: 10 }],
-    material: null, suggested_material: { x: 200, y: 200, thickness: 10 },
     job_version: 3, job_id: `subr-gap${gap}-${neighbour}`, config_snapshot: {}, z_top: 8.0,
     parts: [{ name: "P01", height_mm: 8, z_top: 8, top_z: 8 }],
     material: null, suggested_material: { x: 200, y: 200, thickness: 8 },
@@ -978,7 +1028,6 @@ function flyRectGap(
     tool_plan: { chosen: "A", plans: [{ id: "A",
       tools: [{ id: "EM6.35", kind: "endmill", dia_mm: 6.35, feed_mm_s: 30,
         plunge_mm_s: 10, spindle_rpm: 20000, stepdown_mm: 3.0, stepover_mm: 2.54 }],
-      layers: [{ operation: "pocket", kind: "finish", layer: "POCKET_D8.00",
       layers: [{ operation: "pocket", kind: "finish", layer: "POCKET_D4.00",
         tool_id: "EM6.35", allowance_mm: 0, tabs: null }] }] },
     cut_order: ["drill", "pocket", "profile"],
@@ -993,21 +1042,6 @@ function flyRectGap(
     moves: op.moves.length,
     skipped: (op.skipped ?? []).map((s) => s.reason),
     estS: estFinish(layers[0]!, tool, st, layers.slice(1)),
-  };
-}
-
-describe("generator hostile: proving-face guard vs flown finish", () => {
-  test("deeper pocket east of the island: flies 0 clipped, est 0", () => {
-    const { moves, skipped, estS } = flyNotchFace("east");
-    expect(moves).toBe(0);
-    expect(skipped).toContain("finish_clipped_by_island");
-    expect(estS).toBe(0);
-  });
-
-  test("face-sharing sibling rescues shorter island: flies 46, est priced", () => {
-    const { moves, estS } = flyNotchFace("notch-short-island");
-    expect(moves).toBe(46);
-    expect(estS).toBeGreaterThan(0);
     estUnknown: estFinish(layers[0]!, tool, st),
   };
 }

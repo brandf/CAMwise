@@ -16,7 +16,8 @@
 // plus island records. Filled-only total decomposes as in
 // ramp_horiz_3d.test.ts; each test pins the combo delta
 // term by term. Last ring end [18.415, 18.415], first run
-// start [3.175, 14.825] (allowance 0).
+// start [56.825, 25.175] (allowance 0; v426kookgougefix
+// forward flat ends runs at their end, chord priced).
 //
 // Run: bun test lib/pipeline/filled_island_contour.test.ts (pure).
 import { describe, test, expect } from "bun:test";
@@ -82,11 +83,15 @@ function contourTerm(perim: number): number {
 describe("filled branch prices island contours (v426filledisland)", () => {
   test("control: filled-only total unchanged (ramp_horiz decomposition)", () => {
     const runLens = [72.95, 72.95, 62.79, 62.79, 52.63, 52.63, 42.47, 42.47, 32.31, 32.31, 65.0, 44.68];
+    const chord = 2 * (53.65 + 48.57 + 43.49 + 38.41 + 33.33);
+    const horiz =
+      5 * 10.35 + 4 * Math.hypot(2.54, 10.35) +
+      Math.hypot(30.79, 1.05) + Math.hypot(2.54, 2.54);
     const expected =
-      (2 * runLens.reduce((s, len) => s + Math.hypot(len, 3) + len, 0)) / 30 +
+      (2 * (runLens.reduce((s, len) => s + Math.hypot(len, 3) + len, 0) + chord)) / 30 +
       12 * 1.3 + 12 * 0.38 +
-      (2 * 432.10374101662705) / 50 +
-      Math.hypot(15.24, 3.59) / 50;
+      (2 * horiz) / 50 +
+      Math.hypot(38.41, 6.76) / 50;
     expect(estPocket(layer(FILLED), tool, st)).toBeCloseTo(expected, 6);
   });
 
@@ -100,7 +105,7 @@ describe("filled branch prices island contours (v426filledisland)", () => {
     // last-run-end -> first run start.
     const horiz =
       (2 * Math.hypot(23.175 - 18.415, 18.415 - 14)) / 50 +
-      (Math.hypot(23.175 - 3.175, 14.825 - 14) - Math.hypot(15.24, 3.59)) / 50;
+      (Math.hypot(56.825 - 23.175, 25.175 - 14) - Math.hypot(38.41, 6.76)) / 50;
     expect(got).toBeCloseTo(filledOnly + contourTerm(ISL1.perim_mm) + horiz, 6);
   });
 
@@ -111,7 +116,7 @@ describe("filled branch prices island contours (v426filledisland)", () => {
     );
     const horiz =
       (2 * (Math.hypot(23.175 - 18.415, 18.415 - 14) + Math.hypot(55.175 - 23.175, 30 - 14))) / 50 +
-      (Math.hypot(55.175 - 3.175, 30 - 14.825) - Math.hypot(15.24, 3.59)) / 50;
+      (Math.hypot(56.825 - 55.175, 25.175 - 30) - Math.hypot(38.41, 6.76)) / 50;
     expect(got).toBeCloseTo(
       filledOnly + contourTerm(ISL1.perim_mm) + contourTerm(ISL2.perim_mm) + horiz, 6,
     );
@@ -119,7 +124,7 @@ describe("filled branch prices island contours (v426filledisland)", () => {
 
   test("allowance widens the contour (toolR + allowance offset)", () => {
     // wallOff 3.675: last ring end [18.915, 18.915], first run
-    // start [3.675, 14.825], contour start [23.675, 14],
+    // start [56.325, 25.175], contour start [23.675, 14],
     // contourLen = perim + 2*pi*3.675.
     const filledOnly = estPocket(layer(FILLED), tool, st, null, 0.5);
     const got = estPocket(
@@ -129,7 +134,7 @@ describe("filled branch prices island contours (v426filledisland)", () => {
     const term = (2 * (Math.hypot(len, 3) + len)) / 30 + 1.3 + 0.38;
     const horiz =
       (2 * Math.hypot(23.675 - 18.915, 18.915 - 14)) / 50 +
-      (Math.hypot(23.675 - 3.675, 14.825 - 14) - Math.hypot(18.915 - 3.675, 18.915 - 14.825)) / 50;
+      (Math.hypot(56.325 - 23.675, 25.175 - 14) - Math.hypot(56.325 - 18.915, 25.175 - 18.915)) / 50;
     expect(got).toBeCloseTo(filledOnly + term + horiz, 6);
   });
 

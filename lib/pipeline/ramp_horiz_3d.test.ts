@@ -223,13 +223,23 @@ describe("pocket/bore ramp terms at true 3D length (v426ramphoriz)", () => {
       }, "pocket", 6),
       tool, st,
     );
-    const cut = (2 * runLens.reduce((s, len) => s + Math.hypot(len, 3) + len, 0)) / 30;
+    // Stacked composition (v426kookgougefix): flat traversal
+    // re-enters across the chord (2*alongLen per straddle
+    // ring, along 53.65/48.57/43.49/38.41/33.33) and the
+    // horizontals run end-to-start (straddle clip 10.35,
+    // inter-ring hypot(2.54, 10.35) x4, then to the closed
+    // rings), first run start [56.825, 25.175].
+    const chord = 2 * (53.65 + 48.57 + 43.49 + 38.41 + 33.33);
+    const horiz =
+      5 * 10.35 + 4 * Math.hypot(2.54, 10.35) +
+      Math.hypot(30.79, 1.05) + Math.hypot(2.54, 2.54);
+    const cut = (2 * (runLens.reduce((s, len) => s + Math.hypot(len, 3) + len, 0) + chord)) / 30;
     const expected =
       cut +
       12 * 1.3 + // entry plunges per run (0.5 + 0.8)
       12 * 0.38 + // retracts per run ((8+11)/50)
-      (2 * 432.10374101662705) / 50 + // horizontal rapids, 2 levels
-      0.31314258733043643; // inter-level rapid
+      (2 * horiz) / 50 + // horizontal rapids, 2 levels
+      Math.hypot(38.41, 6.76) / 50; // inter-level rapid
     expect(got).toBeCloseTo(expected, 6);
   });
 

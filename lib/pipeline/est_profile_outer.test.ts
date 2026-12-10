@@ -1,3 +1,6 @@
+// Stacked re-pin (v426stack21): trim/kink estProfile pins
+// below also carry the +2.700 tabbed-bottom verticals
+// (their slices predated v426tabbedbottom).
 // Re-pin (v426tabbedbottom, Dec 10 2026): bottom tabbed
 // lift/drop verticals move these pins +2.100 (3 tabs,
 // 7 verticals x 3 mm / plunge 10) / +2.400 (two loops,
@@ -198,7 +201,7 @@ describe("estProfile outer contour: exact outward factor", () => {
     expect(estProfile(L, tool, st)).toBeCloseTo(30.854, 3);
   });
 
-  test("U-notch4 with the trim record: est 24.460 s, not 28.154", () => {
+  test("U-notch4 with the trim record: est 27.160 s, not 30.854", () => {
     // v426trimrecord: [width 4, depth 20], d 3.175 > w/2 —
     // the bridge correction -(2h + (pi-4)d - E), E the two
     // mouth arcs' excess 0.327, prices contour 220.262
@@ -210,10 +213,10 @@ describe("estProfile outer contour: exact outward factor", () => {
       contour_round_joins: joins(6),
       contour_outer_notches: [[4, 20]],
     });
-    expect(estProfile(L, tool, st)).toBeCloseTo(24.460, 3);
+    expect(estProfile(L, tool, st)).toBeCloseTo(27.160, 3);
   });
 
-  test("shallow notch (w20 h1 < d): est 24.627 s, factor under-prices", () => {
+  test("shallow notch (w20 h1 < d): est 27.327 s, factor under-prices", () => {
     // w >= 2d but depth < d: flown exceeds the factor by
     // (4-pi)d = 2.725 (probe grid, battery §0) — contour
     // 221.934 (flown 221.949), not the factor's 219.209.
@@ -223,7 +226,7 @@ describe("estProfile outer contour: exact outward factor", () => {
       contour_round_joins: joins(6),
       contour_outer_notches: [[20, 1]],
     });
-    expect(estProfile(L, tool, st)).toBeCloseTo(24.627, 3);
+    expect(estProfile(L, tool, st)).toBeCloseTo(27.327, 3);
   });
 
   test("wide deep notch (w8 h20): record prices no correction", () => {
@@ -235,7 +238,7 @@ describe("estProfile outer contour: exact outward factor", () => {
       contour_round_joins: joins(6),
       contour_outer_notches: [[8, 20]],
     });
-    expect(estProfile(L, tool, st)).toBeCloseTo(28.154, 3);
+    expect(estProfile(L, tool, st)).toBeCloseTo(30.854, 3);
   });
 });
 
@@ -305,8 +308,8 @@ describe("estFinish/estProfile outward kink joins (v426kinkfinish)", () => {
     expect(estFinish(kinkL30(out30), tool, st)).toBeCloseTo(11.293, 3);
   });
 
-  test("kinkL30 EM6.35: estProfile shares the correction, 17.923 not 17.930", () => {
-    expect(estProfile(kinkL30(out30), tool, st)).toBeCloseTo(17.923, 3);
+  test("kinkL30 EM6.35: estProfile shares the correction, 20.023 not 20.030", () => {
+    expect(estProfile(kinkL30(out30), tool, st)).toBeCloseTo(20.023, 3);
   });
 
   test("control: absent field keeps the miter price", () => {

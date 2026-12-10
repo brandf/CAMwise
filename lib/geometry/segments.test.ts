@@ -656,23 +656,6 @@ describe("contourFactors swing emission interval (v426swingnontangent)", () => {
 // rect carry no record. RED on the base: outerNotches is
 // undefined.
 describe("contourFactors outerNotches (v426trimrecord)", () => {
-// contourFactors kinkJoinsOut (v426kinkfinish, kinkstub
-// §4.3): the OUTWARD form of the kink junction. On the
-// outward offset the generator flies a plain join arc of
-// sweep delta at a convex kink junction once the offset
-// curves' intersection stands off the vertex by more than
-// d + 0.01 and the gouge guard passes — shorter than the
-// sharp sum's 2*tan(delta/2) miter term by
-// (2*tan(delta/2) - delta)*d per junction. The outward
-// window is NOT the inward detour window: kink8 detours
-// inward at R in [2.592, 3.581] but its outward join
-// emits only from d ~7.42; kink20 emits outward from
-// d ~0.71 with no upper edge (guard never refuses, dMax
-// 9999). Expectations are the probe-measured predicate
-// thresholds (battery_v426kinkfinish §0, cross-checked
-// against flown offsetLoopAll nsegs transitions there).
-// RED on the base: kinkJoinsOut is an empty stub.
-describe("contourFactors kinkJoinsOut (v426kinkfinish)", () => {
   const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
     kind: "line",
     p1: { x: x1, y: y1 },
@@ -824,6 +807,31 @@ describe("contourFactors kinkJoinsOut (v426kinkfinish)", () => {
       line(23, 50, 0, 50), line(0, 50, 0, 0),
     ];
     expect(contourFactors(tab).outerNotches).toEqual([]);
+  });
+});
+
+// contourFactors kinkJoinsOut (v426kinkfinish, kinkstub
+// §4.3): the OUTWARD form of the kink junction. On the
+// outward offset the generator flies a plain join arc of
+// sweep delta at a convex kink junction once the offset
+// curves' intersection stands off the vertex by more than
+// d + 0.01 and the gouge guard passes — shorter than the
+// sharp sum's 2*tan(delta/2) miter term by
+// (2*tan(delta/2) - delta)*d per junction. The outward
+// window is NOT the inward detour window: kink8 detours
+// inward at R in [2.592, 3.581] but its outward join
+// emits only from d ~7.42; kink20 emits outward from
+// d ~0.71 with no upper edge (guard never refuses, dMax
+// 9999). Expectations are the probe-measured predicate
+// thresholds (battery_v426kinkfinish §0, cross-checked
+// against flown offsetLoopAll nsegs transitions there).
+// RED on the base: kinkJoinsOut is an empty stub.
+describe("contourFactors kinkJoinsOut (v426kinkfinish)", () => {
+  const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
+    kind: "line",
+    p1: { x: x1, y: y1 },
+    p2: { x: x2, y: y2 },
+  });
   const arc = (cx: number, cy: number, r: number, a0: number, a1: number): ClassSeg => ({
     kind: "arc",
     c: { x: cx, y: cy },

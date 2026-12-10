@@ -540,7 +540,7 @@ What it proves, and what it does not:
   longer emits. Canonical re-plan vs stored (cutting/change):
   container 240.6/120 vs 243.5/120, real_container_auto
   167.2/240 vs 215.6/240, machined 210.3/120 vs 228.7/120,
-  eight_parts 680.7/120 vs 674.0/120, kookabus 5143.2/360 vs
+  eight_parts 680.7/120 vs 674.0/120, kookabus 5363.0/360 vs
   15296.3/480. Pinned in `lib/pipeline/replan_job.test.ts`
   (this list pinned to it by
   `lib/pipeline/stages_doc_replan_pin.test.ts`); a move there
@@ -558,7 +558,10 @@ What it proves, and what it does not:
   stacked tree; container/machined/eight moved with it),
   then 5135.6 → 5143.2 by v426tabbedbottom (bottom tabbed
   lift/drop verticals at plunge rate; all five moved:
-  container +1.8, real/machined +1.4, eight +8.0).
+  container +1.8, real/machined +1.4, eight +8.0), then
+  5143.2 → 5363.0 by v426kookgougefix (ledge-safe filled
+  chord restored to generator + estimator, +219.8;
+  stacked combined measured fresh on the 21-slice tree).
 - **The slice proof is branch-vs-base under this helper**
   (same stored job files both sides), plus fresh-CLI totals
   branch == base when the estimator/classifier is touched.

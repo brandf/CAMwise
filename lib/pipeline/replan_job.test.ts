@@ -52,7 +52,7 @@ function prefsCfg(job: any): any {
 // 2 layers x 9 verticals x 3 mm / plunge 10 = 5.4).
 // v426kookgougefix re-pin: ledge-safe chord restored,
 // kookabus 5143.2 -> 5363.0 stacked combined (standalone
-// 5133.9 -> 5353.7; fresh re-measure at stack tip).
+// 5133.9 -> 5353.7; measured fresh on the stacked tree).
 const PINS: Record<string, { stored: [number, number]; replan: [number, number] }> = {
   container: { stored: [243.5, 120], replan: [240.6, 120] },
   real_container_auto: { stored: [215.6, 240], replan: [167.2, 240] },

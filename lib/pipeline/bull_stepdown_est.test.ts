@@ -130,7 +130,7 @@ describe("bull-nose est stepdown aligns to toolEffectiveStepdownMm (v426bullstep
       "pocket",
       7,
     );
-    expect(estPocket(L, flatEff, st)).toBeCloseTo(60.473261, 6);
+    expect(estPocket(L, flatEff, st)).toBeCloseTo(60.373261, 6); // -0.100 v426plungeentry entryZ composition (v426stack21)
     expect(estPocket(L, bull, st)).toBeCloseTo(estPocket(L, flatEff, st), 9);
   });
 
@@ -144,7 +144,7 @@ describe("bull-nose est stepdown aligns to toolEffectiveStepdownMm (v426bullstep
       "pocket",
       6,
     );
-    expect(estPocket(L, flatEff, st)).toBeCloseTo(185.477290, 6);
+    expect(estPocket(L, flatEff, st)).toBeCloseTo(211.701501, 6); // +26.224 v426kookgougefix chord/end-rapids composition (v426stack21)
     expect(estPocket(L, bull, st)).toBeCloseTo(estPocket(L, flatEff, st), 9);
   });
 

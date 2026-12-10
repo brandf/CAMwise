@@ -650,6 +650,6 @@ describe("shrink large-plausible: trimmed-spike ring (shrinkguard §4.2)", () =>
       est: { perimeter_mm: perim, depth_mm: 8, loop_count: loops, shrink: LARGE },
     });
     expect(estFinish(tc(192, 2), em635, st0)).toBeCloseTo(12.088, 3);
-    expect(estProfile(tc(96, 1), em635, st0)).toBeCloseTo(9.616, 3);
+    expect(estProfile(tc(96, 1), em635, st0)).toBeCloseTo(11.716, 3); // +2.100 tabbed-bottom verticals (v426stack21)
   });
 });
