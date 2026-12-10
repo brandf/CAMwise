@@ -421,3 +421,57 @@ describe("estFinish/estProfile outward kink joins (v426kinkfinish)", () => {
     expect(estFinish(L, tool, st)).toBeCloseTo(11.409, 3);
   });
 });
+
+describe("concave-arc vanish outward (v426concavearcvanish, kinkfinish §4.1)", () => {
+  // Step notch with a tangent concave fillet r=2 at the inner
+  // corner: perim 167.142, sharp 10, round 17.854, 5 round
+  // joins, arcs [[-1.571, 2]] (classifier-rounded fields,
+  // contourFactors measured on the shape). Outward past d=r
+  // the fillet arc drops and its neighbours miter-trim, so
+  // the factor term theta*d becomes 2*tan(theta/2)*d +
+  // (theta-2*tan(theta/2))*r — the correction subtracted is
+  // (theta-2*tan(theta/2))*(d-r), 0.429*(d-r) here. Flown
+  // offsetLoopAll(+d): d=3.175 contour 186.586 (factor
+  // 187.078, over by 0.505), d=6.35 flown 205.173 (factor
+  // 207.013, over by 1.868); corrected contours 186.573 /
+  // 205.145 sit ~0.01-0.03 under flown on the rounded fields.
+  const fillet = (r: number, perim: number) =>
+    layer({
+      perimeter_mm: perim, depth_mm: 8, loop_count: 1,
+      contour_sharp: 10, contour_round: 17.854,
+      contour_round_joins: joins(5),
+      contour_arcs: [[-1.571, r]],
+    });
+
+  test("fillet r2, EM6.35 (d=3.175>r): estProfile 21.091 s, not factor 21.141", () => {
+    expect(estProfile(fillet(2, 167.142), tool, st)).toBeCloseTo(21.091, 3);
+  });
+
+  test("fillet r2, EM6.35: estFinish 13.404 s, not factor 13.438", () => {
+    expect(estFinish(fillet(2, 167.142), tool, st)).toBeCloseTo(13.404, 3);
+  });
+
+  test("fillet r2, EM12.70 (d=6.35): estProfile 23.372 s, estFinish 14.642 s", () => {
+    const big = makeEndmill(12.7, st);
+    expect(estProfile(fillet(2, 167.142), big, st)).toBeCloseTo(23.372, 3);
+    expect(estFinish(fillet(2, 167.142), big, st)).toBeCloseTo(14.642, 3);
+  });
+
+  test("fillet r6, EM6.35 (d<r, arc survives): factor price stands", () => {
+    expect(estProfile(fillet(6, 165.425), tool, st)).toBeCloseTo(20.970, 3);
+    expect(estFinish(fillet(6, 165.425), tool, st)).toBeCloseTo(13.323, 3);
+  });
+
+  test("semicircular bite theta=-3.142, EM12.70: no vanish term (pinch/trim residual)", () => {
+    // |theta| >= pi: 2*tan(theta/2) is unbounded/sign-flipped
+    // and the generator trims the filled bite instead — the
+    // factor price stands as the pinned residual bound.
+    const bite = layer({
+      perimeter_mm: 125.708, depth_mm: 8, loop_count: 1,
+      contour_sharp: 12, contour_round: 14.283,
+      contour_round_joins: joins(4),
+      contour_arcs: [[-3.142, 5]],
+    });
+    expect(estProfile(bite, makeEndmill(12.7, st), st)).toBeCloseTo(19.418, 3);
+  });
+});
