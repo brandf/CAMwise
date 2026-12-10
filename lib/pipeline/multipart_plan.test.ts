@@ -17,6 +17,8 @@
 // profileCaps {} means "no caps", never "derive" — and multipart
 // adopts the shared core with its pre-classify caps + bbox
 // min-dims. Pure refactor: five-job CLI totals must not move.
+// (Kookabus totals above are that slice's §0; since moved to
+// 5133.9/360 by f6fe3db — v426kookpin adjudication pin below.)
 import { describe, test, expect } from "bun:test";
 import { readFileSync } from "fs";
 import { join } from "path";
@@ -61,9 +63,10 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
     const job = benchJob("kookabus");
     const packedCaps = { P01_P01: 9.525, P02_P02: 9.525, P03_P03: 9.525 };
     // No layout: without an override the helper derives caps from
-    // a pre-plan ({12.7, 12.7, 1.5875} -> 5333.3/360). Multipart's
-    // pre-classify caps must win verbatim (-> 5353.7/360, the
-    // hand-derived final-plan output pinned in battery §0).
+    // a pre-plan ({12.7, 12.7, 1.5875}). Multipart's pre-classify
+    // caps must win verbatim. Totals re-pinned 5353.7 -> 5133.9
+    // (v426kookpin): f6fe3db chord removal, see adjudication pin
+    // below + battery log §0.
     const r = planJobLayers(
       structuredClone(job.layers),
       job.parts,
@@ -75,14 +78,15 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
     );
     expect(r.error).toBeNull();
     expect(r.profileCaps).toEqual(packedCaps);
-    expect(totals(r)).toEqual([5353.7, 360]);
+    expect(totals(r)).toEqual([5133.9, 360]);
   });
 
   test("kookabus: empty profileCaps {} means scene no-caps, never derive", () => {
     const job = benchJob("kookabus");
     // Layout present (packed caps 9.525) but the caller measured
-    // scene-style no caps: {} must reach planTools as-is
-    // (-> 5333.3/360), not fall back to layout or derivation.
+    // scene-style no caps: {} must reach planTools as-is, not fall
+    // back to layout or derivation. Total re-pinned 5333.3 ->
+    // 5133.9 (v426kookpin ranking flip, adjudication pin below).
     const r = planJobLayers(
       structuredClone(job.layers),
       job.parts,
@@ -94,7 +98,7 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
     );
     expect(r.error).toBeNull();
     expect(r.profileCaps).toEqual({});
-    expect(totals(r)).toEqual([5333.3, 360]);
+    expect(totals(r)).toEqual([5133.9, 360]);
   });
 
   test("container: partMinDims override is used verbatim", () => {
@@ -132,7 +136,7 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
       P02_P02: 9.525,
       P03_P03: 9.525,
     });
-    expect(totals(r)).toEqual([5353.7, 360]);
+    expect(totals(r)).toEqual([5133.9, 360]);
   });
 
   // v426kookpin adjudication (battery log §0): f6fe3db
