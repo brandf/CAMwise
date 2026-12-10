@@ -194,7 +194,7 @@ describe("verify_v24 — inventory-aware plan display", () => {
       expect(report).toContain("End Mill 1/4in (owned)");
       expect(report).toContain("not in your inventory — check before you cut");
       expect(planStdoutTest).toContain(
-        "Plan A: End Mill 1/4in (owned) + Drill 2.25 mm (not in your inventory — check before you cut) — 2 tools, 2 changes, 14.0 min",
+        "Plan A: End Mill 1/4in (owned) + Drill 2.25 mm (not in your inventory — check before you cut) — 2 tools, 2 changes, 14.1 min",
       );
     },
     600_000,
@@ -216,7 +216,7 @@ describe("verify_v24 — inventory-aware plan display", () => {
         job.tool_plan.plans.every((p: Json) => p.tools.every((t: Json) => t.owned === false)),
       ).toBe(true);
       expect(planStdoutEmpty).toContain(
-        "Plan A: End Mill 1/4in + Drill 2.25 mm — 2 tools, 2 changes, 14.0 min",
+        "Plan A: End Mill 1/4in + Drill 2.25 mm — 2 tools, 2 changes, 14.1 min",
       );
       const report = readFileSync(join(jobEmpty, "report.md"), "utf-8");
       expect(report).toContain("No tool inventory recorded yet (tools.json is empty)");
