@@ -66,7 +66,9 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
     // a pre-plan ({12.7, 12.7, 1.5875}). Multipart's pre-classify
     // caps must win verbatim. Totals re-pinned 5353.7 -> 5133.9
     // (v426kookpin): f6fe3db chord removal, see adjudication pin
-    // below + battery log §0.
+    // below + battery log §0; 5133.9 -> 5134 (v426helical3d):
+    // later-level helical contour at true 3D length, +0.127
+    // s/job analytic, measured fresh.
     const r = planJobLayers(
       structuredClone(job.layers),
       job.parts,
@@ -78,7 +80,7 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
     );
     expect(r.error).toBeNull();
     expect(r.profileCaps).toEqual(packedCaps);
-    expect(totals(r)).toEqual([5133.9, 360]);
+    expect(totals(r)).toEqual([5134, 360]);
   });
 
   test("kookabus: empty profileCaps {} means scene no-caps, never derive", () => {
@@ -98,7 +100,7 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
     );
     expect(r.error).toBeNull();
     expect(r.profileCaps).toEqual({});
-    expect(totals(r)).toEqual([5133.9, 360]);
+    expect(totals(r)).toEqual([5134, 360]);
   });
 
   test("container: partMinDims override is used verbatim", () => {
@@ -136,7 +138,7 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
       P02_P02: 9.525,
       P03_P03: 9.525,
     });
-    expect(totals(r)).toEqual([5133.9, 360]);
+    expect(totals(r)).toEqual([5134, 360]);
   });
 
   // v426kookpin adjudication (battery log §0): f6fe3db
@@ -175,11 +177,12 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
       { profileCaps: {} },
     );
     // Scene no-caps: EM9.53 variant now wins A; the EM12.70
-    // variant (pre-f6fe3db A at 5333.3) is B at 5180.2/360.
+    // variant (pre-f6fe3db A at 5333.3) is B at 5180.4/360
+    // (5180.2 -> 5180.4 v426helical3d, measured fresh).
     expect(nocaps.plans[0]!.tools[0]!.id).toBe("EM9.53");
     expect(nocaps.plans[1]!.tools[0]!.id).toBe("EM12.70");
     expect([nocaps.plans[1]!.cutting_seconds, nocaps.plans[1]!.change_seconds]).toEqual([
-      5180.2, 360,
+      5180.4, 360,
     ]);
   });
 });

@@ -45,7 +45,6 @@ import {
   makeEndmill,
   toolplanSettings,
   type PlanInputLayer,
-  type PlanTool,
 } from "./toolplan.ts";
 import type { ToolplanConfig } from "../model/index.ts";
 
@@ -101,7 +100,7 @@ function layer(
  * RAPID 50, APPROACH 10, no loop starts. */
 function terms(
   L: PlanInputLayer,
-  t: PlanTool,
+  t: ReturnType<typeof makeEndmill>,
   tabThick: number,
 ): { base: number; helical: number } {
   const e = L.est;

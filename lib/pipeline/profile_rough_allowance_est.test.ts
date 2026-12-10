@@ -23,6 +23,10 @@
 // contour perimeter by 2*pi*0.5 = pi per traversal, so the
 // estimate moves by 4*pi/30 = 0.4189 s — up on the outer
 // profile (longer contour), down on the through-cut (shorter).
+// v426stack15: later levels fly helical hypot(perContour,drop)
+// (v426helical3d), so the measured deltas are 0.418853 outer /
+// -0.418831 through — the XY delta less the helical-delta
+// change on the moved contour.
 //
 // Run: bun test lib/pipeline/profile_rough_allowance_est.test.ts
 import { describe, test, expect } from "bun:test";
@@ -46,22 +50,22 @@ function layer(name: string): PlanInputLayer {
 }
 
 describe("estProfile prices the toolR+allowance rough contour", () => {
-  test("outer profile: allowance 0.5 adds 4*pi/30 s over allowance 0", () => {
+  test("outer profile: allowance 0.5 adds 0.418853 s over allowance 0 (helical incl.)", () => {
     const base = estProfile(layer("PROFILE_THRU"), tool, st);
     const explicit0 = estProfile(layer("PROFILE_THRU"), tool, st, 0, 0);
     const allow = estProfile(layer("PROFILE_THRU"), tool, st, 0, 0.5);
     expect(explicit0).toBe(base);
-    expect(allow - base).toBeCloseTo((4 * Math.PI) / 30, 6);
+    expect(allow - base).toBeCloseTo(0.418853, 6);
     console.log(
       `outerrough est outer: allow0 ${base.toFixed(4)} s allow0.5 ${allow.toFixed(4)} s ` +
       `delta ${(allow - base).toFixed(4)} s`,
     );
   });
 
-  test("through-cut: allowance 0.5 subtracts 4*pi/30 s (contour shrinks)", () => {
+  test("through-cut: allowance 0.5 subtracts 0.418831 s (contour shrinks, helical incl.)", () => {
     const base = estProfile(layer("THROUGH_CUT"), tool, st);
     const allow = estProfile(layer("THROUGH_CUT"), tool, st, 0, 0.5);
-    expect(allow - base).toBeCloseTo((-4 * Math.PI) / 30, 6);
+    expect(allow - base).toBeCloseTo(-0.418831, 6);
     console.log(
       `outerrough est through: allow0 ${base.toFixed(4)} s allow0.5 ${allow.toFixed(4)} s ` +
       `delta ${(allow - base).toFixed(4)} s`,

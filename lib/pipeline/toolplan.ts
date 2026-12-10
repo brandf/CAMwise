@@ -2165,7 +2165,8 @@ function outerContourPerim(
 }
 
 /** Profile, as generated: one contour traversal per level per
- * closed loop, plus an entry plunge from clearance at every
+ * closed loop (later levels helical, priced at their true 3D
+ * length), plus an entry plunge from clearance at every
  * level, the rapids that go with it, the level-0 lead-in ramp
  * on outer profiles (through-cuts ramp along the slot itself,
  * so no extra length there), and the bottom traversal flat
@@ -2227,8 +2228,31 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
   } else {
     contourPerim = outerContourPerim(e, perim, contours, toolR + allowance);
   }
-  // one contour traversal per level per loop (the old term, kept)
+  // one contour traversal per level per loop (XY length; the
+  // later-level helical correction follows)
   let total = (contourPerim * levels) / feed;
+  // Later levels descend helically along the contour itself
+  // (buildProfile contourMoves(prevZ, bottomZ), z linear in
+  // arc length), so each flies hypot(perim_i, drop_i), not
+  // its XY length (capramp3d §4.2). The rough levels run to
+  // depth - tabThick (roughBot), so drop_i is stepdown except
+  // a partial last level. The merged contour splits evenly
+  // across loops (estFinish precedent; unequal loops
+  // under-price, hypot convex in perim). Priced as the delta
+  // over the XY term above — algebraically the hypot form
+  // replacing it — guarded on contourPerim > 0 so a
+  // degenerate through-cut the generator skips prices no
+  // helical length. Level 0 stays XY here: outer contours
+  // run flat after the lead-in ramp, through-cuts ramp along
+  // the slot (the ramp terms' own pricing, below).
+  if (contourPerim > 0) {
+    const perContour = contourPerim / contours;
+    const roughDepth = depth - tabThick;
+    for (let li = 1; li < levels; li++) {
+      const drop = Math.min((li + 1) * stepdown, roughDepth) - li * stepdown;
+      total += (contours * (Math.hypot(perContour, drop) - perContour)) / feed;
+    }
+  }
   // entry plunges: level 0 feeds to zTop + 0.5, later levels to
   // the previous level (gap + li * stepdown of plunge-rate feed)
   let plungeS = (gap - 0.5) / plunge;
