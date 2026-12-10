@@ -80,7 +80,10 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { inflateRawSync } from "node:zlib";
 import { dxfSignature } from "./dxf-check.ts";
 import { killProcessGroup, killServeTree } from "./process-group.ts";
-import { assessServeStartup } from "./serve-startup.ts";
+import {
+  assessServeStartup,
+  type HealthProbeOutcome,
+} from "./serve-startup.ts";
 
 const REPO = join(import.meta.dir, "..");
 const WORKSPACE = join(REPO, "..");
@@ -182,11 +185,19 @@ async function waitForHealthGone(timeoutMs = 30_000): Promise<boolean> {
   return false;
 }
 
-/** One /api/health probe for the test-1 startup guard:
- * answered = any HTTP response (a foreign occupant), vs
- * connection refused (port free / server not up yet). */
+/** One /api/health probe for the test-1 startup guard,
+ * classified (v426v25hungoccupant): "answered" = any HTTP
+ * response (a foreign occupant at preflight); "refused" =
+ * ECONNREFUSED (port free / server not up yet — the only
+ * outcome that proves it); "timeout" = the 2 s probe timed
+ * out (a hung occupant: accepts connections, never answers —
+ * the binary probe read this as a free port and spawned into
+ * it, failing ~16.8 s later as a generic wrapper exit);
+ * "error" = any other fetch failure (e.g. ECONNRESET from a
+ * resetting occupant), code carried for the named failure. */
 async function probeHealth(): Promise<{
-  answered: boolean;
+  outcome: HealthProbeOutcome;
+  errorCode: string | null;
   service: string | null;
   home: string | null;
 }> {
@@ -201,12 +212,30 @@ async function probeHealth(): Promise<{
       // Non-JSON occupant — answered, but not our service.
     }
     return {
-      answered: true,
+      outcome: "answered",
+      errorCode: null,
       service: typeof body?.service === "string" ? body.service : null,
       home: typeof body?.home === "string" ? body.home : null,
     };
-  } catch {
-    return { answered: false, service: null, home: null };
+  } catch (e: any) {
+    const code =
+      typeof e?.code === "string"
+        ? e.code
+        : typeof e?.cause?.code === "string"
+          ? e.cause.code
+          : null;
+    if (e?.name === "TimeoutError") {
+      return { outcome: "timeout", errorCode: null, service: null, home: null };
+    }
+    if (code === "ECONNREFUSED") {
+      return { outcome: "refused", errorCode: null, service: null, home: null };
+    }
+    return {
+      outcome: "error",
+      errorCode: code ?? (typeof e?.name === "string" ? e.name : "unknown"),
+      service: null,
+      home: null,
+    };
   }
 }
 
@@ -396,15 +425,18 @@ describe("verify_v25 — server API + CLI parity", () => {
   test(
     "1. server starts via camwise serve and answers /api/health",
     async () => {
-      // Fail fast on a broken precondition (v426v25reusefail):
-      // if a stale foreign server already holds the test port,
+      // Fail fast on a broken precondition (v426v25reusefail,
+      // hung occupant v426v25hungoccupant): if a stale foreign
+      // server already holds the test port,
       // cmdServe health-reuse-exits ({reused:true}) with no
       // child of ours, and a same-home stale server passes the
       // health/service/home assertions below — the failure then
-      // surfaces late at test 9's waitForHealthGone. The guard
-      // (scripts/serve-startup.ts) refuses to adopt the foreign
-      // server and never kills it; cmdServe's reuse behavior
-      // for real users is unchanged.
+      // surfaces late at test 9's waitForHealthGone; a hung
+      // occupant (accepts TCP, never answers) read as a free
+      // port and failed ~16.8 s later as a generic wrapper
+      // exit. The guard (scripts/serve-startup.ts) refuses to
+      // adopt the foreign server/occupant and never kills it;
+      // cmdServe's reuse behavior for real users is unchanged.
       const baseObs = {
         port: PORT,
         expectedHome: HOME,
@@ -419,7 +451,8 @@ describe("verify_v25 — server API + CLI parity", () => {
       const preVerdict = assessServeStartup({
         ...baseObs,
         phase: "preflight",
-        healthAnswered: pre.answered,
+        healthProbe: pre.outcome,
+        healthProbeError: pre.errorCode,
         healthService: pre.service,
         healthHome: pre.home,
       });
@@ -461,7 +494,7 @@ describe("verify_v25 — server API + CLI parity", () => {
         const liveChildPids = serveChildPids.filter(isServerChildPid);
         const health = await probeHealth();
         const healthMatch =
-          health.answered &&
+          health.outcome === "answered" &&
           health.service === "mldxf-server" &&
           health.home === HOME;
         if (healthMatch && healthOkSince === null) healthOkSince = Date.now();
@@ -469,7 +502,8 @@ describe("verify_v25 — server API + CLI parity", () => {
           phase: "spawned",
           port: PORT,
           expectedHome: HOME,
-          healthAnswered: health.answered,
+          healthProbe: health.outcome,
+          healthProbeError: health.errorCode,
           healthService: health.service,
           healthHome: health.home,
           wrapperExited,

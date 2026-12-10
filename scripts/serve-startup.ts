@@ -1,5 +1,6 @@
 // scripts/serve-startup.ts — verify-v25 test 1 fail-fast guard
-// on health-reuse exit (v426v25reusefail).
+// on health-reuse exit (v426v25reusefail) and hung occupant
+// (v426v25hungoccupant).
 //
 // If a stale foreign server holds test port 31171 at test 1,
 // cmdServe health-reuse-exits ({reused:true}, lib/app/commands.ts
@@ -9,27 +10,47 @@
 // against the foreign server. The broken precondition then
 // surfaces late and misleadingly at test 9's waitForHealthGone.
 //
+// A hung occupant on the test port (accepts TCP, never answers
+// /api/health) was the adjacent gap: the binary probe read its
+// 2 s timeout as not-answered = free port, test 1 spawned into
+// it, cmdServe's child died EADDRINUSE, and the named failure
+// arrived ~16.8 s later as a generic wrapper exit. A resetting
+// occupant (ECONNRESET) misread the same way. Only
+// ECONNREFUSED proves the port free.
+//
 // assessServeStartup is the pure decision table test 1 wires:
-//   preflight — /api/health already answering before spawn is a
-//     named precondition failure (never spawn, never adopt,
-//     never kill the foreign server);
+//   preflight — /api/health already answering before spawn, a
+//     probe timeout (hung occupant), or a probe error (e.g.
+//     ECONNRESET occupant) is a named precondition failure
+//     (never spawn, never adopt, never kill the foreign
+//     server); only a refused probe is ready to spawn;
 //   spawned — ready only when health service/home match AND a
 //     live captured server child exists (wrapper alive, or
 //     wrapper exited after capture with the child still live —
 //     the v426v25esrch path test 9 reaps from captured pids);
 //     wrapper exited before a live child was captured (reuse
-//     exit, server_failed, signal), foreign health home,
+//     exit, server_failed, signal — with the hung/reset
+//     occupant named when the probe timed out/errored, for an
+//     occupant racing in after preflight), foreign health home,
 //     health-ok with no live child after the capture grace, and
 //     the startup deadline are named precondition failures.
 // The assessor has no side effects: it returns a verdict, the
 // harness decides what to clean up (its own tree only).
 
+/** Classified /api/health probe outcome. Only "refused"
+ * (ECONNREFUSED) proves the port free / server not up yet;
+ * "timeout" is a hung occupant (accepts, never answers within
+ * the probe budget) and "error" (e.g. ECONNRESET) an occupant
+ * that does not answer HTTP — neither is a free port. */
+export type HealthProbeOutcome = "answered" | "refused" | "timeout" | "error";
+
 export interface ServeStartupObservation {
   phase: "preflight" | "spawned";
   port: number;
   expectedHome: string;
-  /** Any HTTP response from /api/health (vs connection refused). */
-  healthAnswered: boolean;
+  healthProbe: HealthProbeOutcome;
+  /** Probe error code/name when healthProbe is "error". */
+  healthProbeError: string | null;
   healthService: string | null;
   healthHome: string | null;
   wrapperExited: boolean;
@@ -66,13 +87,32 @@ function exitDesc(obs: ServeStartupObservation): string {
 export function assessServeStartup(
   obs: ServeStartupObservation,
 ): ServeStartupVerdict {
+  const answered = obs.healthProbe === "answered";
   const healthMatch =
-    obs.healthAnswered &&
+    answered &&
     obs.healthService === "mldxf-server" &&
     obs.healthHome === obs.expectedHome;
 
   if (obs.phase === "preflight") {
-    if (!obs.healthAnswered) return { status: "ready" };
+    if (obs.healthProbe === "timeout") {
+      return fail(
+        `port ${obs.port} did not answer /api/health within the preflight probe ` +
+          `(probe timed out) — a hung occupant holds the test port (accepts ` +
+          `connections but never answers); refusing to spawn into it, refusing ` +
+          `to adopt it and not killing it. Free port ${obs.port} ` +
+          `(stop the hung process) and rerun.`,
+      );
+    }
+    if (obs.healthProbe === "error") {
+      return fail(
+        `port ${obs.port} /api/health probe failed with ` +
+          `${obs.healthProbeError ?? "an unknown error"} before camwise serve ` +
+          `was spawned — an occupant holds the test port but does not answer ` +
+          `HTTP; refusing to spawn into it, refusing to adopt it and not ` +
+          `killing it. Free port ${obs.port} and rerun.`,
+      );
+    }
+    if (!answered) return { status: "ready" };
     return fail(
       `port ${obs.port} is already answering /api/health before camwise serve was spawned ` +
         `(service=${obs.healthService ?? "unknown"}, home=${obs.healthHome ?? "unknown"}, ` +
@@ -82,14 +122,14 @@ export function assessServeStartup(
     );
   }
 
-  if (obs.healthAnswered && obs.healthService !== "mldxf-server") {
+  if (answered && obs.healthService !== "mldxf-server") {
     return fail(
       `port ${obs.port} /api/health answered with service=${obs.healthService ?? "unknown"} ` +
         `(expected mldxf-server, home ${obs.expectedHome}) — a foreign process holds the ` +
         `test port; refusing to adopt it and not killing it. Free port ${obs.port} and rerun.`,
     );
   }
-  if (obs.healthAnswered && obs.healthHome !== obs.expectedHome) {
+  if (answered && obs.healthHome !== obs.expectedHome) {
     return fail(
       `port ${obs.port} /api/health reports home=${obs.healthHome ?? "unknown"}, ` +
         `expected home ${obs.expectedHome} — the answering server is not this run's; ` +
@@ -109,7 +149,16 @@ export function assessServeStartup(
       ? ` via health-reuse (a stale server with home ${obs.expectedHome} already ` +
         `holds port ${obs.port}; refusing to adopt it and not killing it — ` +
         `free port ${obs.port} and rerun)`
-      : "";
+      : obs.healthProbe === "timeout"
+        ? ` — a hung occupant holds port ${obs.port} (the /api/health probe ` +
+          `timed out: accepts connections but never answers); refusing to ` +
+          `adopt it and not killing it — free port ${obs.port} and rerun`
+        : obs.healthProbe === "error"
+          ? ` — the /api/health probe failed with ` +
+            `${obs.healthProbeError ?? "an unknown error"}: an occupant holds ` +
+            `port ${obs.port} but does not answer HTTP; refusing to adopt it ` +
+            `and not killing it — free port ${obs.port} and rerun`
+          : "";
     return fail(
       `camwise serve wrapper exited (${exitDesc(obs)}) before a live server child ` +
         `was captured on port ${obs.port}${reuse}.`,
@@ -130,7 +179,9 @@ export function assessServeStartup(
       `camwise serve on port ${obs.port} did not become ready before the startup deadline ` +
         `(wrapperExited=${obs.wrapperExited} ${exitDesc(obs)}, ` +
         `liveChildPids=${JSON.stringify(obs.liveChildPids)}, ` +
-        `healthAnswered=${obs.healthAnswered}, healthHome=${obs.healthHome ?? "unknown"}, ` +
+        `healthProbe=${obs.healthProbe}` +
+        `${obs.healthProbeError ? `(${obs.healthProbeError})` : ""}, ` +
+        `healthHome=${obs.healthHome ?? "unknown"}, ` +
         `expected home ${obs.expectedHome}).`,
     );
   }

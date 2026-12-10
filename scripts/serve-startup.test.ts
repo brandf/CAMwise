@@ -34,7 +34,6 @@ function obs(
     phase: "spawned",
     port: 31171,
     expectedHome: HOME,
-    healthAnswered: false,
     healthProbe: "refused",
     healthProbeError: null,
     healthService: null,
@@ -51,7 +50,6 @@ function obs(
 
 function healthOk(home: string = HOME): Partial<ServeStartupObservation> {
   return {
-    healthAnswered: true,
     healthProbe: "answered",
     healthService: "mldxf-server",
     healthHome: home,
@@ -88,7 +86,6 @@ describe("assessServeStartup preflight", () => {
     const v = assessServeStartup(
       obs({
         phase: "preflight",
-        healthAnswered: true,
         healthProbe: "answered",
         healthService: "something-else",
         healthHome: null,
