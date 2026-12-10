@@ -644,18 +644,6 @@ describe("contourFactors kinkJoins (v426kinkstub)", () => {
 // to R6 and refuses by R7.9. On the base tree every one of
 // these arcs is a pair (no dMax carried) — RED.
 describe("contourFactors swing emission interval (v426swingnontangent)", () => {
-// contourFactors outerNotches (v426trimrecord, outersteiner
-// §4.1): rectangular-notch records [width, depth] for the
-// outer contour's offset trim — a notch narrower than 2d
-// fills (U-notch4 flown 220.276 vs factor 257.209 at d
-// 3.175) and a shallow notch flies (4-pi)d over the factor.
-// Detection is the exact rectangle: three line segs with
-// turns +90/-90/-90/+90 (mouth/bottom), equal sides,
-// mouth == width, line mouth neighbours. A tab (convex
-// bottom corners), an L (one concave corner), and a plain
-// rect carry no record. RED on the base: outerNotches is
-// undefined.
-describe("contourFactors outerNotches (v426trimrecord)", () => {
   const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
     kind: "line",
     p1: { x: x1, y: y1 },
@@ -765,6 +753,26 @@ describe("contourFactors outerNotches (v426trimrecord)", () => {
     expect(f.arcs[1]!.length).toBe(3);
     expect(f.arcs[1]![2]).toBeGreaterThan(6);
     expect(f.arcs[1]![2]).toBeLessThan(7.9);
+  });
+});
+
+// contourFactors outerNotches (v426trimrecord, outersteiner
+// §4.1): rectangular-notch records [width, depth] for the
+// outer contour's offset trim — a notch narrower than 2d
+// fills (U-notch4 flown 220.276 vs factor 257.209 at d
+// 3.175) and a shallow notch flies (4-pi)d over the factor.
+// Detection is the exact rectangle: three line segs with
+// turns +90/-90/-90/+90 (mouth/bottom), equal sides,
+// mouth == width, line mouth neighbours. A tab (convex
+// bottom corners), an L (one concave corner), and a plain
+// rect carry no record. RED on the base: outerNotches is
+// undefined.
+describe("contourFactors outerNotches (v426trimrecord)", () => {
+  const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
+    kind: "line",
+    p1: { x: x1, y: y1 },
+    p2: { x: x2, y: y2 },
+  });
   // 50x50, notch width w depth h centred on the top edge.
   const uNotch = (w: number, h: number): ClassSeg[] => {
     const x0 = 25 - w / 2;
