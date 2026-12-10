@@ -2304,7 +2304,14 @@ function estPocketIsland(
       // each ring's own offset, wallOff carrying allowance/
       // overcut; deeper k only grows dK, so break. The set's
       // island contours are not rings and stay priced below.
-      if (set.collapseMm !== undefined && dK >= set.collapseMm) break;
+      // The 1e-9 absorbs float summation at exact-decimal
+      // equality (v426steinerchildrough: dK at k=2 under
+      // EM6.35 is 8.254999999999999 vs a recorded collapse
+      // of 8.255, pricing a clamped-zero ring's chain feed
+      // +0.085/level); collapse is ceil-3dp, so no ring
+      // whose recorded collapse exceeds dK by a real
+      // increment (>= 0.001) is eaten.
+      if (set.collapseMm !== undefined && dK >= set.collapseMm - 1e-9) break;
       const ringLen = Math.max(0.0, set.perim - set.sFactor * dK);
       // Rect child rings start at the offset corner
       // (v426islandchildshape), rect outer rings at the inset
