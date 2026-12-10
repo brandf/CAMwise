@@ -585,7 +585,11 @@ describe("VALIDATION.md §4 regressions", () => {
       // fresh on the rebased tree, own invocation): 1761.7 ->
       // 1762.6 (+0.9, travel only: travel_mm 3152.4 -> 3195.7;
       // facing exit = flown last raster run end).
-      expect(plans[0]!.total_seconds).toBe(1762.6);
+      // v426facingarcstart re-pin (measured fresh, own
+      // invocation): 1762.6 -> 1762.5 (-0.1, travel only:
+      // travel_mm 3195.7 -> 3192.6; facing entry = flown
+      // contour-pass start, P04 seam miter).
+      expect(plans[0]!.total_seconds).toBe(1762.5);
       expect(j.suggested_material).toEqual({ thickness: 15, x: 600, y: 110 });
       const layout = Object.fromEntries((j.layout as any[]).map((p) => [p.name, p]));
       expect(layout["P02_P02"].x_mm - layout["P01_P01"].x_mm - 60).toBeCloseTo(17.7, 2);

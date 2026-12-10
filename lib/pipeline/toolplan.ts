@@ -28,6 +28,7 @@ import {
   finishRasterToolpaths,
   groupLoopsByNesting,
   loopPoints,
+  offsetLoop,
   pointInLoop,
   segEnd,
   segStart,
@@ -3255,13 +3256,17 @@ export function orderEntries<T extends { layer: string; operation: string; depen
  *   facing exit is the flown last raster run end
  *   (facingRasterEnds replicates facingRaster over the
  *   classifier's facing_outlines_mm; old estimates keep the
- *   chord/parity price). Still filed: the profile farthest
- *   tie-break (exit error 44-148 mm when it picks the wrong
- *   corner — machined/eight P04/kookabus P01+P02, measured
- *   Dec 9), filled-pocket run ends (T24 D18.80 entry
- *   141.619 mm), the lead-in cap (container P01 profile
- *   entry 7.700 mm), and the facing arc-start entry
- *   (kookabus 0.606-2.350 mm by layout/tool).
+ *   chord/parity price). V4.26 facingarcstart: the facing
+ *   entry is the flown contour-pass start
+ *   (facingContourStart replicates buildFacing's
+ *   offsetLoop(outer, -toolR, round join) over the same
+ *   outlines; start - toolR*v missed the seam by up to
+ *   3.175 mm at a reentrant/arc seam). Still filed: the
+ *   profile farthest tie-break (exit error 44-148 mm when
+ *   it picks the wrong corner — machined/eight P04/
+ *   kookabus P01+P02, measured Dec 9), filled-pocket run
+ *   ends (T24 D18.80 entry 141.619 mm), and the lead-in cap
+ *   (container P01 profile entry 7.700 mm).
  * - Depends on: the classifier emitting the anchors
  *   (profileFarthestMm, loopStartOutwardMm, the facing
  *   start/outward); the layout translating the point fields;
@@ -3445,6 +3450,72 @@ export function facingRasterEnds(
   return result;
 }
 
+/** The flown facing contour-pass start (V4.26
+ * facingarcstart): buildFacing flies contours before the
+ * raster — per outer, offsetLoop(outer, -toolR,
+ * {join:"round"}), then island contours — so the first
+ * flown move is the first surviving outer contour's
+ * segStart. start - toolR*v (v the classifier's poly-chord
+ * offset direction) misses that seam point when the start
+ * lies on an arc or a reentrant vertex: eight P04 3.175 mm
+ * (v [0,1], seam miter [1,1]), kookabus P02/P03
+ * 0.762/0.606 mm home, machined phantom 0.210 mm. This
+ * replicates the generator's offsetLoop over
+ * facing_outlines_mm in outline order (the merged order;
+ * island contours are not in the est — an outer contour
+ * that vanishes while an island contour survives prices
+ * the next outer/raster start, a filed residual). Returns
+ * undefined when the est carries no outlines (old estimate:
+ * the caller keeps start - toolR*v byte-identical), null
+ * when outlines exist but every outer contour vanishes
+ * (the caller prices the first raster run start). Cached
+ * per est object + toolR, same discipline as
+ * facingRasterEnds. */
+const facingContourCache = new WeakMap<
+  object,
+  Map<number, [number, number] | null>
+>();
+
+export function facingContourStart(
+  est: PlanInputLayer["est"],
+  toolR: number,
+): [number, number] | null | undefined {
+  const outlines = est.facing_outlines_mm;
+  if (outlines === undefined || outlines.length === 0) return undefined;
+  let perEst = facingContourCache.get(est);
+  if (perEst === undefined) {
+    perEst = new Map();
+    facingContourCache.set(est, perEst);
+  }
+  const hit = perEst.get(toolR);
+  if (hit !== undefined) return hit;
+  let result: [number, number] | null = null;
+  for (const outline of outlines) {
+    const segs: Seg[] = outline.map((s) =>
+      s[0] === 0
+        ? { kind: "line", p1: { x: s[1], y: s[2] }, p2: { x: s[3], y: s[4] } }
+        : {
+            kind: "arc",
+            c: { x: s[1], y: s[2] },
+            r: s[3],
+            a0: s[4],
+            a1: s[5],
+            ccw: s[6] === 1,
+          },
+    );
+    const off = offsetLoop({ layer: "FACING", segs, closed: true }, -toolR, {
+      join: "round",
+    });
+    if (off !== null && off.length > 0) {
+      const p = segStart(off[0]!);
+      result = [p.x, p.y];
+      break;
+    }
+  }
+  perEst.set(toolR, result);
+  return result;
+}
+
 /** One entry's [entry, exit] in sheet frame (V4.24 E3
  * entry/exit redesign): the points the generator's first and
  * last moves touch. Precedence: (1) explicit est entry_mm /
@@ -3587,26 +3658,39 @@ export function entryExit(e: E3Entry): { entry: [number, number]; exit: [number,
       };
     }
   }
-  // Facing: the contour start (entry = start - toolR*v, v
-  // the offset direction — the miter point, V4.26
-  // exitanchor; old estimates fall back to the unit outward
-  // normal), else the first raster line start when no
-  // contour survives (perim - 2*pi*toolR <= 0). The exit is
-  // the flown last raster run end (V4.26 facingexitchord):
-  // facingRasterEnds replicates the generator's raster over
-  // facing_outlines_mm — serpentine parity over lines that
-  // actually have runs, snapped chord ends, direction reset
-  // per outer. No raster line anywhere: the contour end
+  // Facing: the flown contour-pass start (V4.26
+  // facingarcstart: facingContourStart replicates
+  // buildFacing's offsetLoop over facing_outlines_mm —
+  // start - toolR*v misses the seam at an arc/reentrant
+  // start), else the first raster run start when every
+  // outer contour vanishes. The exit is the flown last
+  // raster run end (V4.26 facingexitchord): facingRasterEnds
+  // replicates the generator's raster over the same
+  // outlines — serpentine parity over lines that actually
+  // have runs, snapped chord ends, direction reset per
+  // outer. No raster line anywhere: the contour end
   // (= entry, closed). Old estimates without outlines keep
-  // the chord/parity price: (xEnd, yLast) from facingLineYs,
-  // zigzag from the bottom, first line left->right, last
-  // line ends left when the count is even, right when odd.
+  // the exitanchor entry (start - toolR*v, v the offset
+  // direction; older still, the unit outward normal), the
+  // perim - 2*pi*toolR contour gate, and the chord/parity
+  // exit: (xEnd, yLast) from facingLineYs, zigzag from the
+  // bottom, first line left->right, last line ends left
+  // when the count is even, right when odd.
   if (op === "facing" && est.start_mm !== undefined && est.outward_mm !== undefined) {
     const [sx, sy] = est.start_mm;
     const [ux, uy] = est.offset_mm ?? est.outward_mm;
     const perim = est.perimeter_mm ?? 0;
     const stepover = Math.max(e.tool.stepover_mm, 0.1);
     const ends = facingRasterEnds(est, toolR, stepover);
+    const contour = facingContourStart(est, toolR);
+    if (contour !== undefined) {
+      const entry = contour ?? ends?.first ?? null;
+      if (entry !== null) return { entry, exit: ends?.last ?? entry };
+      // Outlines but no contour and no raster: nothing
+      // flies; keep the anchor point (phantom, as before).
+      const anchor: [number, number] = [sx - toolR * ux, sy - toolR * uy];
+      return { entry: anchor, exit: anchor };
+    }
     if (perim - 2 * Math.PI * toolR > 0) {
       const entry: [number, number] = [sx - toolR * ux, sy - toolR * uy];
       if (ends !== null) return { entry, exit: ends.last };

@@ -140,10 +140,14 @@ describe("facing exit = flown last run end (V4.26 facingexitchord)", () => {
     expect(ee.exit[1]).toBeCloseTo(93.65, 3);
   });
 
-  test("arc-start entry pin (residual 4, do not regress): entry formula unchanged, exit flown", () => {
-    // Start at the circle's top vertex: entry = start -
-    // toolR*v exactly as exitanchor priced it; only the exit
-    // moves to the flown chord end.
+  test("arc-start entry pin: entry follows the outline seam, exit flown", () => {
+    // start_mm at the circle's top vertex, but the outline
+    // tuple's seam is angle 0 (100,50): the flown contour
+    // start (facingarcstart) is (93.65,50), not start -
+    // toolR*v = (50,93.65). Real lone-circle ests carry
+    // start_mm at the seam (container (258.1,77.7) rightmost),
+    // where the two coincide; arc seams where v itself is
+    // off are pinned in facing_entry.test.ts.
     const e = facingEntry(12.7, {
       bbox_mm: [0, 0, 100, 100],
       perimeter_mm: 314.159,
@@ -153,8 +157,8 @@ describe("facing exit = flown last run end (V4.26 facingexitchord)", () => {
       facing_outlines_mm: [circle(50, 50, 50)],
     });
     const ee = entryExit(e)!;
-    expect(ee.entry[0]).toBeCloseTo(50, 3);
-    expect(ee.entry[1]).toBeCloseTo(93.65, 3);
+    expect(ee.entry[0]).toBeCloseTo(93.65, 3);
+    expect(ee.entry[1]).toBeCloseTo(50, 3);
     expect(ee.exit[0]).toBeCloseTo(50.934, 3);
     expect(ee.exit[1]).toBeCloseTo(93.65, 3);
   });
@@ -314,10 +318,14 @@ describe("facing exit = flown last run end (V4.26 facingexitchord)", () => {
     expect(ee.exit[1]).toBeCloseTo(26.825, 3);
   });
 
-  test("no contour priced: entry is the first flown run start, exit the last run end", () => {
-    // perim - 2*pi*toolR <= 0 branch (no contour): entry =
-    // first line's first run left end (4.753, 4.7625) incl.
-    // snap band, not (bbox left + toolR, yFirst).
+  test("perim gate under-prices contour: entry is the flown contour start, exit the last run end", () => {
+    // perimeter_mm 20 is inconsistent with the 40x20 outline
+    // (a surviving contour implies perim >= 2*pi*toolR); the
+    // generator flies the contour regardless of the est's
+    // perim gate, so entry = contour start (4.7625, 4.7625),
+    // not the first run start (4.753, 4.7625) facingexitchord
+    // priced. Contour truly vanished -> first run start is
+    // pinned in facing_entry.test.ts.
     const e = facingEntry(9.525, {
       bbox_mm: [0, 0, 40, 20],
       perimeter_mm: 20,
@@ -328,7 +336,7 @@ describe("facing exit = flown last run end (V4.26 facingexitchord)", () => {
       facing_outlines_mm: [rect(0, 0, 40, 20)],
     });
     const ee = entryExit(e)!;
-    expect(ee.entry[0]).toBeCloseTo(4.753, 3);
+    expect(ee.entry[0]).toBeCloseTo(4.7625, 3);
     expect(ee.entry[1]).toBeCloseTo(4.7625, 3);
     expect(ee.exit[0]).toBeCloseTo(4.753, 3);
     expect(ee.exit[1]).toBeCloseTo(15.24, 3);
