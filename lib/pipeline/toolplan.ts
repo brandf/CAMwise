@@ -2131,7 +2131,30 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
     total += (hasStarts ? (li === 0 ? APPROACH_MM : ret) + path : contours * APPROACH_MM) / RAPID_MM_S;
   }
   // level-0 lead-in ramp on outer profiles (from outside the part
-  // to the contour start; through-cuts ramp along the slot)
+  // to the contour start; through-cuts ramp along the slot).
+  // Decision record (v426caprampprice, capleadin §4.4): the
+  // generator caps this approach against the neighbour OUTLINE
+  // (capLeadIn) and this term prices the full rampLen anyway.
+  // Census at bb113ec: container P01 cap 17.700 of 25.400
+  // (EM12.70, over 7.700 mm = 0.2567 s at feed 30),
+  // real_container P01 / eight_parts P02 cap 11.350 of 12.700
+  // (0.0450 s), eight P04 cap 11.813 (0.0296 s),
+  // machined/kookabus uncapped — mean 0.075 s/job, caps bind
+  // only at the largest dia, candidate gaps >= 13.7 s, so no
+  // ranking flips. Pricing the capped length exactly needs the
+  // neighbour outline in est (only bbox_mm + the farthest
+  // anchor are emitted) threaded here AND to entryExit's
+  // full-ramp entry anchor, gated off the pre-layout pre-plans
+  // that see unplaced layers — a job-format change for
+  // <= 0.257 s/job. Pricing the bbox-rect cap instead is NOT
+  // the fix: rectCap <= outlineCap, so it under-prices where
+  // the outline recedes from its bbox corner (capleadin corner
+  // synthetic: outline full 12.700, rect 10.373 — today exact,
+  // rect pricing under by 0.078 s), reintroducing the model
+  // capleadin removed from the generator. Full-ramp pricing
+  // stands until outline segs are emitted for another reason;
+  // cap_ramp_price.test.ts pins the gap (capped / uncapped /
+  // cap == rampLen boundary / zero-cap / E3 anchor).
   if (!isThroughCut(layer)) {
     total += (contours * Math.max(2 * tool.dia_mm, 10.0)) / feed;
   }
