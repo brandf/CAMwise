@@ -1469,7 +1469,7 @@ interface IslandEntry {
   firstKind: "first-ring" | "reentered";
   /** Chained closed rings after the first item: each is a
    * planar traversal (1x) plus the inter-ring feed at depth
-   * (stepover x ringFeedFactor), in mm. */
+   * (pitch x ringFeedFactor), in mm. */
   chain: number[];
   /** Entry start = the first item's start; entry end = the
    * last item's start (every item is a closed loop or a run
@@ -1572,7 +1572,8 @@ function islandContourLen(
  * are untested — filed follow-up, not ported).
  *
  * Rings are circles: ring k of a set sits at radius R - d_k
- * (d_k = wallOff + k*stepover), length perim - sFactor*d_k
+ * (d_k = wallOff + k*pitch, pitch the generator's ring pitch
+ * below), length perim - sFactor*d_k
  * (each set's own perim/shrink). A ring is CLOSED when every
  * point clears the island (min distance to the island centre
  * >= islandR + wallOff - 0.01, the generator's islandKeep
@@ -1632,6 +1633,26 @@ function estPocketIsland(
   const toolR = tool.dia_mm / 2.0;
   const gap = clearanceGapMm(layer, st);
   const depth = e.depth_mm ?? layer.cut_depth;
+  // The generator's ring pitch (pocketRings, bull-nose floor
+  // coverage V4.17): stepover capped at the tool's floor
+  // radius when 0 < floorR < stepover. floorR by kind, as
+  // toolFloorRadiusMm derives it from profileForPlanTool:
+  // flat (endmill/drill) R, bull-nose R - rc, ball-nose /
+  // V-bit 0 (never capped — a zero pitch would loop). A
+  // bull-nose with absent/NaN/out-of-range rc is refused
+  // loud by the generator; the estimator invents no floor
+  // radius for it (rc == R is a ball profile, floorR 0), so
+  // stepover pricing stands. v426bullpitchisland: stepping
+  // raw stepover priced a BR6.35R2.00 island pocket at the
+  // flat tool's 48.969 s against 75.929 s flown.
+  const rc = tool.corner_radius_mm;
+  const floorR =
+    tool.kind === "endmill" || tool.kind === "drill"
+      ? toolR
+      : tool.kind === "bull-nose" && typeof rc === "number" && Number.isFinite(rc) && rc >= 0 && rc < toolR
+        ? toolR - rc
+        : 0;
+  const pitch = floorR > 0 && floorR < stepover ? floorR : stepover;
   const nPasses = passes(depth, stepdown);
   const fac = ringFeedFactor(layer);
   // The generator's exact wall offset (buildPocket): a
@@ -1767,7 +1788,7 @@ function estPocketIsland(
     let lastWasRun = false;
     let firstItem = true;
     for (let k = 0; k <= 200; k++) {
-      const dK = wallOff + k * stepover;
+      const dK = wallOff + k * pitch;
       const rK = set.r - dK;
       if (rK <= 0) break;
       // Child collapse cap (v426islandcollapse, steinerchild
@@ -1792,7 +1813,7 @@ function estPocketIsland(
           entry = { firstLen: ringLen, firstKind: "first-ring", chain: [], start: ringStart, end: ringStart };
           entries.push(entry);
         } else if (!lastWasRun && k === prevK + 1 && entry !== null) {
-          entry.chain.push(ringLen + stepover * fac);
+          entry.chain.push(ringLen + pitch * fac);
           entry.end = ringStart;
         } else {
           entry = { firstLen: ringLen, firstKind: "reentered", chain: [], start: ringStart, end: ringStart };
@@ -1818,7 +1839,7 @@ function estPocketIsland(
           entry = { firstLen: ringLen, firstKind: "first-ring", chain: [], start: ringStart, end: ringStart };
           entries.push(entry);
         } else if (!lastWasRun && k === prevK + 1 && entry !== null) {
-          entry.chain.push(ringLen + stepover * fac);
+          entry.chain.push(ringLen + pitch * fac);
           entry.end = ringStart;
         } else {
           entry = { firstLen: ringLen, firstKind: "reentered", chain: [], start: ringStart, end: ringStart };
