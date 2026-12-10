@@ -1055,6 +1055,37 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
             ] as [number, number],
           };
         }
+        // The facing outline tuples are absolute XY too
+        // (V4.26 facingexitchord): E3 replicates facingRaster
+        // over them in sheet frame — line endpoints and arc
+        // centres move with the part; angles/radius/ccw do
+        // not. Re-rounded to the classifier's 3 dp.
+        if (L.est.facing_outlines_mm !== undefined) {
+          L.est = {
+            ...L.est,
+            facing_outlines_mm: L.est.facing_outlines_mm.map((outline) =>
+              outline.map((s) =>
+                s[0] === 0
+                  ? ([
+                      0,
+                      pyRound(s[1] + dx, 3),
+                      pyRound(s[2] + dy, 3),
+                      pyRound(s[3] + dx, 3),
+                      pyRound(s[4] + dy, 3),
+                    ] as typeof s)
+                  : ([
+                      1,
+                      pyRound(s[1] + dx, 3),
+                      pyRound(s[2] + dy, 3),
+                      s[3],
+                      s[4],
+                      s[5],
+                      s[6],
+                    ] as typeof s),
+              ),
+            ),
+          };
+        }
         // The through-cut wires' starts are absolute XY too
         // (V4.24 E3 entry/exit redesign): the classifier emits
         // loops[].start_mm in the local frame, and E3 reads the

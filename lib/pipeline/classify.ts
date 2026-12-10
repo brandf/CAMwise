@@ -95,6 +95,7 @@ import type {
   LoopRingFit,
   IslandRecord,
   ChildOuterRecord,
+  FacingSegTuple,
   ThroughCutLoopRecord,
   LayerOperation,
   PartInfo,
@@ -1437,6 +1438,63 @@ export function loopOffsetDirMm(segs: ClassSeg[], poly: Pt[]): [number, number] 
   return [pyRound(vx, 3), pyRound(vy, 3)];
 }
 
+/** The facing outline as seg tuples (V4.26 facingexitchord):
+ * the profile loop E3 replicates facingRaster over to price
+ * the facing exit at the flown last run end. One outline
+ * (the profile loop); merged layers concatenate per outline
+ * in mergeLayerEstimate. Line [0, x1, y1, x2, y2], arc
+ * [1, cx, cy, r, a0, a1, ccw01] in radians — the geometry
+ * Seg form (classSegsToGeomSegs: ClassSeg arcs store a0->a1
+ * CCW in degrees, traversal direction from centre-in-poly).
+ * A lone circle is a full arc. Null for a freeform (poly)
+ * outline or no segs — E3 keeps the chord/parity price
+ * there (filed). Coords/radius rounded 3 dp, angles 6 dp. */
+export function facingOutlinesMm(
+  segs: ClassSeg[],
+  poly: Pt[],
+): FacingSegTuple[][] | null {
+  if (!segs.length) return null;
+  if (segs.length === 1 && segs[0]!.kind === "circle") {
+    const c = segs[0]!;
+    return [
+      [
+        [
+          1,
+          pyRound(c.c.x, 3),
+          pyRound(c.c.y, 3),
+          pyRound(c.r, 3),
+          0,
+          pyRound(Math.PI * 2, 6),
+          1,
+        ],
+      ],
+    ];
+  }
+  const geomSegs = classSegsToGeomSegs(segs, poly);
+  if (geomSegs === null) return null;
+  return [
+    geomSegs.map((s): FacingSegTuple =>
+      s.kind === "line"
+        ? [
+            0,
+            pyRound(s.p1.x, 3),
+            pyRound(s.p1.y, 3),
+            pyRound(s.p2.x, 3),
+            pyRound(s.p2.y, 3),
+          ]
+        : [
+            1,
+            pyRound(s.c.x, 3),
+            pyRound(s.c.y, 3),
+            pyRound(s.r, 3),
+            pyRound(s.a0, 6),
+            pyRound(s.a1, 6),
+            s.ccw ? 1 : 0,
+          ],
+    ),
+  ];
+}
+
 /** The profile loop's farthest point + outward unit (V4.24 E3
  * entry/exit redesign): the design loop's entry anchor — the
  * point the generator's profile contour starts at, and the
@@ -1555,6 +1613,19 @@ export function profileFarthestMm(
  * entirely (a merged island pocket silently lost its estimator
  * guard). Mutates `e0` in place. */
 export function mergeLayerEstimate(e0: LayerEstimate, incoming: LayerEstimate): void {
+  // V4.26 facingexitchord: the outline set is all-or-nothing
+  // — if either side lacks facing_outlines_mm (a freeform
+  // outline the classifier could not tuple-ize), the merged
+  // set is unknown and the key drops, so E3 falls back to
+  // the chord/parity price instead of pricing a subset.
+  // (The per-key loop below only sees incoming keys, so the
+  // missing-incoming side must be handled here.)
+  if (
+    (e0.facing_outlines_mm === undefined) !==
+    (incoming.facing_outlines_mm === undefined)
+  ) {
+    delete e0.facing_outlines_mm;
+  }
   for (const [k, v] of Object.entries(incoming) as [keyof LayerEstimate, unknown][]) {
     if (k === "perimeter_mm" || k === "area_mm2") {
       (e0 as Record<string, number>)[k] = pyRound(((e0[k] as number) ?? 0) + (v as number), 3);
@@ -1696,6 +1767,20 @@ export function mergeLayerEstimate(e0: LayerEstimate, incoming: LayerEstimate): 
       } else if (cur === undefined && Array.isArray(v)) {
         (e0 as Record<string, unknown>)[k] = [...(v as number[])];
       } else if (!Array.isArray(cur)) {
+        delete (e0 as Record<string, unknown>)[k];
+      }
+    } else if (k === "facing_outlines_mm") {
+      // V4.26 facingexitchord: outlines concatenate (per
+      // profile outline), like loops — a merged facing
+      // layer's list is the union of its outlines in order,
+      // and E3's raster replication runs outer by outer. A
+      // side without the field leaves the merged set unknown
+      // (the key is dropped) and E3 falls back to the
+      // chord/parity price.
+      const cur = e0[k] as FacingSegTuple[][] | undefined;
+      if (Array.isArray(cur) && Array.isArray(v)) {
+        (e0 as Record<string, unknown>)[k] = [...cur, ...(v as FacingSegTuple[][])];
+      } else {
         delete (e0 as Record<string, unknown>)[k];
       }
     }
@@ -3970,6 +4055,14 @@ async function classifySolid(
       if (fv !== null) profEst.facing_offset_mm = fv;
     }
   }
+  // V4.26 facingexitchord: the facing outline seg tuples on
+  // the profile est (the B16 edge_ys pattern) — E3 replicates
+  // facingRaster over them to price the facing exit at the
+  // flown last run end; fixFacingLayers copies them to an
+  // appended facing. Null for a freeform outline (chord
+  // fallback). The facing est below carries the same list.
+  const facingOutlines = facingOutlinesMm(profileSegs, profilePoly);
+  if (facingOutlines !== null) profEst.facing_outlines_mm = facingOutlines;
   addLayer("PROFILE_THRU", "profile", 0.0, thickness, profileSegs, { est: profEst });
 
   // ---- facing (B16): stock thicker than the part gets a facing
@@ -4039,6 +4132,13 @@ async function classifySolid(
             ? { start_mm: s, outward_mm: u }
             : { start_mm: s, outward_mm: u, offset_mm: v };
         })(),
+        // V4.26 facingexitchord: the outline seg tuples E3
+        // replicates facingRaster over for the exit anchor
+        // (same list as the profile est's; copied, not
+        // aliased — the layout translation rewrites tuples).
+        ...(facingOutlines !== null
+          ? { facing_outlines_mm: facingOutlines.map((o) => o.map((s) => [...s] as typeof s)) }
+          : {}),
       },
     });
   }

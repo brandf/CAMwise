@@ -251,6 +251,15 @@ export interface ThroughCutLoopRecord {
   offset_mm?: [number, number];
 }
 
+/** One facing outline segment (V4.26 facingexitchord): a
+ * compact tuple — line [0, x1, y1, x2, y2], arc
+ * [1, cx, cy, r, a0, a1, ccw01] (angles radians, ccw01 1 =
+ * counter-clockwise a0 -> a1). Coordinates/radius rounded
+ * 3 dp, angles 6 dp, as the classifier emits them. */
+export type FacingSegTuple =
+  | [0, number, number, number, number]
+  | [1, number, number, number, number, number, 0 | 1];
+
 /** The classifier's per-layer estimate. The shape depends on
  * the operation (read off the real job): a drill layer carries
  * hole_count / hole_dia_mm / depth_mm; a pocket layer carries
@@ -521,6 +530,22 @@ export interface LayerEstimate {
   facing_start_mm?: [number, number];
   facing_offset_mm?: [number, number];
   facing_outward_mm?: [number, number];
+  /** The facing outline(s) (V4.26 facingexitchord): one seg
+   * list per outer loop, in classifier order — the geometry
+   * E3 needs to price the facing EXIT at the flown last
+   * raster run end (serpentine parity over lines that
+   * actually have runs, snapped chord ends) instead of the
+   * bbox chord/parity approximation (measured exit error
+   * 42.716 mm container / 19.196 real P02 / 24.990 eight
+   * P04). Emitted on the facing est and the profile est
+   * (the B16 edge_ys pattern — fixFacingLayers copies it to
+   * an appended facing); merged layers concatenate per
+   * outline, a merge side without the field drops the key
+   * (merged outlines unknown). The layout translation
+   * shifts line endpoints and arc centres into sheet frame;
+   * angles/radius do not move. Absent on old estimates (E3
+   * keeps the chord/parity price). */
+  facing_outlines_mm?: FacingSegTuple[][];
   /** Exact entry/exit points (V4.24 E3 entry/exit redesign):
    * the entry's first and last move, in sheet frame. Set
    * ONLY by a producer that knows the exact points (the

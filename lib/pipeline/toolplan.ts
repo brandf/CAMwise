@@ -23,9 +23,12 @@
 // planTotalSeconds (model/job.ts), the V4.3 rule.
 import { pyRound, pyFormatFixed, fmt } from "../geometry/index.ts";
 import {
+  distToLoopExact,
   dxfEntitiesToLoops,
   finishRasterToolpaths,
   groupLoopsByNesting,
+  loopPoints,
+  pointInLoop,
   segEnd,
   segStart,
   stepDeeperRegions,
@@ -35,6 +38,7 @@ import type {
   DxfEntity,
   FinishSurface,
   PocketNotch,
+  Seg,
   StepDeeperRegion,
 } from "../geometry/index.ts";
 import {
@@ -3247,13 +3251,17 @@ export function orderEntries<T extends { layer: string; operation: string; depen
  *   the innermost ring's start (march along the offset
  *   direction v) and pocket/facing/through-cut entries price
  *   the miter point start - d*v; fix-up facings inherit the
- *   profile's facing anchor. Still filed: the profile
- *   farthest tie-break (exit error 44-148 mm when it picks
- *   the wrong corner — machined/eight P04/kookabus P01+P02,
- *   measured Dec 9), the facing exit chord error on curved
- *   outlines (19.196 mm, real P02), filled-pocket run ends
- *   (T24 D18.80 entry 141.619 mm), and the lead-in cap
- *   (container P01 profile entry 7.700 mm).
+ *   profile's facing anchor. V4.26 facingexitchord: the
+ *   facing exit is the flown last raster run end
+ *   (facingRasterEnds replicates facingRaster over the
+ *   classifier's facing_outlines_mm; old estimates keep the
+ *   chord/parity price). Still filed: the profile farthest
+ *   tie-break (exit error 44-148 mm when it picks the wrong
+ *   corner — machined/eight P04/kookabus P01+P02, measured
+ *   Dec 9), filled-pocket run ends (T24 D18.80 entry
+ *   141.619 mm), the lead-in cap (container P01 profile
+ *   entry 7.700 mm), and the facing arc-start entry
+ *   (kookabus 0.606-2.350 mm by layout/tool).
  * - Depends on: the classifier emitting the anchors
  *   (profileFarthestMm, loopStartOutwardMm, the facing
  *   start/outward); the layout translating the point fields;
@@ -3281,6 +3289,160 @@ export function entryPos(e: Pick<AssignedEntry, "operation" | "kind" | "_L">): [
     ];
   }
   return null;
+}
+
+/** The flown facing raster ends (V4.26 facingexitchord): a
+ * verbatim replication of the generator's facingRaster
+ * (toolpaths.ts) over the classifier's facing_outlines_mm,
+ * returning the first run start (first raster-bearing
+ * outer, first line, left end — direction starts
+ * left->right) and the last run end (last raster-bearing
+ * outer, last line, right end when its line count is odd,
+ * left when even — direction resets per outer). Only lines
+ * with runs exist: grid + boundary + horizontal-edge inset
+ * candidates whose runsAt is non-empty, so empty candidate
+ * lines flip neither parity nor yLast (the eight P04
+ * residual: chord short AND parity flipped, 24.990 mm).
+ * Run ends snap outward to the keep() boundary (inside the
+ * outline, dist to wall >= toolR - 0.01 — the 0.010 mm
+ * rect-facing residual). Null when no outer has a raster
+ * line (the contour end is the exit then). Cached per est
+ * object + tool: entryExit runs per candidate plan, the
+ * replication is per (layer, tool) — the est objects are
+ * shared across candidates, and a translated/cloned est is
+ * a new cache key, never a stale hit. */
+const facingEndsCache = new WeakMap<
+  object,
+  Map<string, { first: [number, number]; last: [number, number] } | null>
+>();
+
+export function facingRasterEnds(
+  est: PlanInputLayer["est"],
+  toolR: number,
+  stepover: number,
+): { first: [number, number]; last: [number, number] } | null {
+  const outlines = est.facing_outlines_mm;
+  if (outlines === undefined || outlines.length === 0) return null;
+  const key = `${toolR}|${stepover}`;
+  let perEst = facingEndsCache.get(est);
+  if (perEst === undefined) {
+    perEst = new Map();
+    facingEndsCache.set(est, perEst);
+  }
+  const hit = perEst.get(key);
+  if (hit !== undefined) return hit;
+  let first: [number, number] | null = null;
+  let last: [number, number] | null = null;
+  for (const outline of outlines) {
+    const segs: Seg[] = outline.map((s) =>
+      s[0] === 0
+        ? { kind: "line", p1: { x: s[1], y: s[2] }, p2: { x: s[3], y: s[4] } }
+        : {
+            kind: "arc",
+            c: { x: s[1], y: s[2] },
+            r: s[3],
+            a0: s[4],
+            a1: s[5],
+            ccw: s[6] === 1,
+          },
+    );
+    const loop = { layer: "FACING", segs, closed: true };
+    const pts = loopPoints(loop);
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const p of pts) {
+      x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x);
+      y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y);
+    }
+    const keep = (x: number, y: number): boolean => {
+      const p = { x, y };
+      if (!pointInLoop(p, pts)) return false;
+      return distToLoopExact(p, loop) >= toolR - 0.01;
+    };
+    const step = 0.5;
+    const snapLeft = (x: number, y: number): number => {
+      let lo = Math.max(x0, x - step);
+      let hi = x;
+      if (keep(lo, y)) return lo;
+      for (let i = 0; i < 10; i++) {
+        const mid = (lo + hi) / 2;
+        if (keep(mid, y)) hi = mid;
+        else lo = mid;
+      }
+      return hi;
+    };
+    const snapRight = (x: number, y: number): number => {
+      let lo = x;
+      let hi = Math.min(x1, x + step);
+      if (keep(hi, y)) return hi;
+      for (let i = 0; i < 10; i++) {
+        const mid = (lo + hi) / 2;
+        if (keep(mid, y)) lo = mid;
+        else hi = mid;
+      }
+      return lo;
+    };
+    const runsAt = (y: number): [number, number][] => {
+      const runs: [number, number][] = [];
+      let runStart: number | null = null;
+      let prevX = x0;
+      for (let x = x0; x <= x1 + 1e-9; x += step) {
+        const ok = keep(x, y);
+        if (ok && runStart === null) runStart = x;
+        if (!ok && runStart !== null) {
+          runs.push([runStart, prevX]);
+          runStart = null;
+        }
+        prevX = x;
+      }
+      if (runStart !== null) runs.push([runStart, prevX]);
+      return runs.map(([a, b]) => [snapLeft(a, y), snapRight(b, y)] as [number, number]);
+    };
+    const lines: { y: number; runs: [number, number][] }[] = [];
+    const n = Math.max(0, Math.ceil((y1 - y0) / stepover));
+    for (let k = 0; k <= n; k++) {
+      const y = Math.min(y0 + k * stepover, y1);
+      const runs = runsAt(y);
+      if (runs.length) lines.push({ y, runs });
+    }
+    const yBot = y0 + toolR;
+    const yTop = y1 - toolR;
+    if (lines.length === 0 || lines[0]!.y > yBot + 0.05) {
+      const runs = runsAt(yBot);
+      if (runs.length) lines.unshift({ y: yBot, runs });
+    }
+    if (lines.length === 0 || lines[lines.length - 1]!.y < yTop - 0.05) {
+      const runs = runsAt(yTop);
+      if (runs.length) lines.push({ y: yTop, runs });
+    }
+    const edgeYs = new Set<number>();
+    for (const s of segs) {
+      if (s.kind !== "line") continue;
+      if (Math.abs(s.p1.y - s.p2.y) < 1e-9) edgeYs.add(Math.round(s.p1.y * 1e6) / 1e6);
+    }
+    const hasLineNear = (y: number): boolean => lines.some((l) => Math.abs(l.y - y) <= 0.05);
+    for (const ey of edgeYs) {
+      for (const y of [ey + toolR, ey - toolR]) {
+        if (y < y0 - 1e-9 || y > y1 + 1e-9) continue;
+        if (hasLineNear(y)) continue;
+        const runs = runsAt(y);
+        if (runs.length) lines.push({ y, runs });
+      }
+    }
+    lines.sort((a, b) => a.y - b.y);
+    if (lines.length === 0) continue;
+    if (first === null) {
+      const f = lines[0]!;
+      first = [f.runs[0]![0], f.y];
+    }
+    const l = lines[lines.length - 1]!;
+    last =
+      lines.length % 2 === 1
+        ? [l.runs[l.runs.length - 1]![1], l.y]
+        : [l.runs[0]![0], l.y];
+  }
+  const result = first !== null && last !== null ? { first, last } : null;
+  perEst.set(key, result);
+  return result;
 }
 
 /** One entry's [entry, exit] in sheet frame (V4.24 E3
@@ -3429,32 +3591,43 @@ export function entryExit(e: E3Entry): { entry: [number, number]; exit: [number,
   // the offset direction — the miter point, V4.26
   // exitanchor; old estimates fall back to the unit outward
   // normal), else the first raster line start when no
-  // contour survives
-  // (perim - 2*pi*toolR <= 0); the exit is the last raster line
-  // end — (xEnd, yLast) from facingLineYs, zigzag from the
-  // bottom, first line left->right: the last line ends at the
-  // left when the count is even, at the right when odd.
+  // contour survives (perim - 2*pi*toolR <= 0). The exit is
+  // the flown last raster run end (V4.26 facingexitchord):
+  // facingRasterEnds replicates the generator's raster over
+  // facing_outlines_mm — serpentine parity over lines that
+  // actually have runs, snapped chord ends, direction reset
+  // per outer. No raster line anywhere: the contour end
+  // (= entry, closed). Old estimates without outlines keep
+  // the chord/parity price: (xEnd, yLast) from facingLineYs,
+  // zigzag from the bottom, first line left->right, last
+  // line ends left when the count is even, right when odd.
   if (op === "facing" && est.start_mm !== undefined && est.outward_mm !== undefined) {
     const [sx, sy] = est.start_mm;
     const [ux, uy] = est.offset_mm ?? est.outward_mm;
     const perim = est.perimeter_mm ?? 0;
-    const bb = est.bbox_mm ?? null;
-    const ys = facingLineYs(bb, est.edge_ys_mm ?? [], toolR, Math.max(e.tool.stepover_mm, 0.1));
-    const xEndOf = (): [number, number] | null => {
-      if (ys.length === 0 || bb === null) return null;
-      const yLast = ys[ys.length - 1]!;
-      const xEnd = ys.length % 2 === 0 ? bb[0] + toolR : bb[2] - toolR;
-      return [xEnd, yLast];
-    };
+    const stepover = Math.max(e.tool.stepover_mm, 0.1);
+    const ends = facingRasterEnds(est, toolR, stepover);
     if (perim - 2 * Math.PI * toolR > 0) {
       const entry: [number, number] = [sx - toolR * ux, sy - toolR * uy];
-      const exit = xEndOf();
-      return { entry, exit: exit ?? entry };
+      if (ends !== null) return { entry, exit: ends.last };
+      if (est.facing_outlines_mm !== undefined && est.facing_outlines_mm.length > 0) {
+        return { entry, exit: entry };
+      }
+      const bb = est.bbox_mm ?? null;
+      const ys = facingLineYs(bb, est.edge_ys_mm ?? [], toolR, stepover);
+      if (ys.length === 0 || bb === null) return { entry, exit: entry };
+      const yLast = ys[ys.length - 1]!;
+      const xEnd = ys.length % 2 === 0 ? bb[0] + toolR : bb[2] - toolR;
+      return { entry, exit: [xEnd, yLast] };
     }
+    if (ends !== null) return { entry: ends.first, exit: ends.last };
+    const bb = est.bbox_mm ?? null;
+    const ys = facingLineYs(bb, est.edge_ys_mm ?? [], toolR, stepover);
     if (bb === null || ys.length === 0) return null;
     const entry: [number, number] = [bb[0] + toolR, ys[0]!];
-    const exit = xEndOf();
-    return { entry, exit: exit ?? entry };
+    const yLast = ys[ys.length - 1]!;
+    const xEnd = ys.length % 2 === 0 ? bb[0] + toolR : bb[2] - toolR;
+    return { entry, exit: [xEnd, yLast] };
   }
   // Centroid fallback (entryPos, unchanged).
   const pos = entryPos(e);
@@ -4102,6 +4275,17 @@ export function fixFacingLayers(
               ...(pest.facing_offset_mm
                 ? { offset_mm: [...pest.facing_offset_mm] as [number, number] }
                 : {}),
+            }
+          : {}),
+        // V4.26 facingexitchord: the profile est carries the
+        // facing outlines so an appended facing prices its
+        // exit at the flown last run end, not the bbox chord
+        // (copied deep, not aliased).
+        ...(pest.facing_outlines_mm
+          ? {
+              facing_outlines_mm: pest.facing_outlines_mm.map((o) =>
+                o.map((s) => [...s] as typeof s),
+              ),
             }
           : {}),
       },

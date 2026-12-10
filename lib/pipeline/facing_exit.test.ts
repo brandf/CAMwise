@@ -385,7 +385,7 @@ describe("classifier facing outlines emission (V4.26 facingexitchord)", () => {
   test("facingOutlinesMm: seg tuples, rounded; merge concatenates / drops unknown", async () => {
     const classify = (await import("./classify.ts")) as Record<string, unknown>;
     const fn = classify.facingOutlinesMm as
-      | ((segs: unknown[]) => number[][][])
+      | ((segs: unknown[], poly: { x: number; y: number }[]) => number[][][] | null)
       | undefined;
     expect(typeof fn).toBe("function");
     const segLine = (x1: number, y1: number, x2: number, y2: number) => ({
@@ -393,16 +393,35 @@ describe("classifier facing outlines emission (V4.26 facingexitchord)", () => {
       p1: { x: x1, y: y1 },
       p2: { x: x2, y: y2 },
     });
-    const outlines = fn!([
-      segLine(0.12345, 0, 40, 0),
-      { kind: "arc", c: { x: 40, y: 10 }, r: 10, a0: -Math.PI / 2, a1: Math.PI / 2, ccw: true },
-    ]);
+    // ClassSeg arcs store a0->a1 CCW in DEGREES; the tuple
+    // carries radians + traversal ccw (classSegsToGeomSegs).
+    const outlines = fn!(
+      [
+        segLine(0.12345, 0, 40, 0),
+        { kind: "arc", c: { x: 40, y: 10 }, r: 10, a0: -90, a1: 90 },
+      ],
+      [
+        { x: 0, y: 0 },
+        { x: 40, y: 0 },
+        { x: 50, y: 10 },
+        { x: 40, y: 20 },
+        { x: 0, y: 20 },
+      ],
+    );
     expect(outlines).toEqual([
       [
         [0, 0.123, 0, 40, 0],
         [1, 40, 10, 10, -1.570796, 1.570796, 1],
       ],
     ]);
+    // Lone circle -> full arc tuple; poly (freeform) -> null
+    // (chord fallback, filed).
+    expect(fn!([{ kind: "circle", c: { x: 50, y: 50 }, r: 50 }], [{ x: 100, y: 50 }])).toEqual([
+      [[1, 50, 50, 50, 0, 6.283185, 1]],
+    ]);
+    expect(
+      fn!([{ kind: "poly", pts: [{ x: 0, y: 0 }, { x: 1, y: 1 }] }], [{ x: 0, y: 0 }]),
+    ).toBeNull();
     // Merge: outlines concatenate per outline; a side
     // without the field drops the key (unknown merged set).
     const merge = classify.mergeLayerEstimate as (
