@@ -62,9 +62,13 @@
 //
 // The reader refuses with named errors: cwsim_bad_magic,
 // cwsim_version, cwsim_truncated, cwsim_toolpaths_mismatch,
-// cwsim_bad_chunk. The toolpaths hash is checked on open — a
-// file written for one job's toolpaths never silently loads
-// against another's.
+// cwsim_stock_mismatch, cwsim_bad_chunk. The toolpaths hash is
+// checked on open — a file written for one job's toolpaths never
+// silently loads against another's. The header origin/top/extent
+// are self-describing, so a caller loading against a job also
+// passes that job's stock (expectedStock): identical moves on a
+// shifted-origin stock pass the hash, and only the caller's stock
+// comparison refuses the copy (v426cwsimorigin, seekfresh 4.5).
 //
 // Compression is Bun's zstd (Bun.zstdCompressSync /
 // Bun.zstdDecompressSync) — the library runs in Bun, like the
@@ -90,6 +94,7 @@ export type CwsimErrorCode =
   | "cwsim_version"
   | "cwsim_truncated"
   | "cwsim_toolpaths_mismatch"
+  | "cwsim_stock_mismatch"
   | "cwsim_bad_chunk";
 
 /** A named refusal (the reader's error shape — the code is the
@@ -111,6 +116,18 @@ export type CwsimMetadata = {
   sliceIndex: number;
   /** The move count. */
   moves: number;
+};
+
+/** The job stock a caller expects a `.cwsim` to describe — the
+ * StockSpec shape (lib/execution/sim.ts), structural so this
+ * module does not import the sim. suggested_thickness_mm is not
+ * part of it: purchase metadata, not grid geometry. */
+export type CwsimExpectedStock = {
+  x_min: number;
+  y_min: number;
+  x_mm: number;
+  y_mm: number;
+  top_mm: number;
 };
 
 /** A sink for the streaming writer: append + seek-back patch
@@ -472,8 +489,16 @@ export type CwsimRead = {
 /** Read a `.cwsim` file back into a SimGrid (the raycaster
  * reads it directly — no re-sim). When `expectedToolpathsHash`
  * is given, the file's hash must match it or the read refuses
- * (cwsim_toolpaths_mismatch). */
-export function readCwsim(bytes: Uint8Array, expectedToolpathsHash?: string): CwsimRead {
+ * (cwsim_toolpaths_mismatch). When `expectedStock` is given —
+ * the caller loading against a job, passing its stock — the
+ * recorded origin/top must equal it and the recorded extent
+ * must be its ceil-quantization, or the read refuses
+ * (cwsim_stock_mismatch) before any chunk is decoded. Omitting
+ * either expectation is the self-describing archive read: the
+ * file loads with its recorded hash/stock, unchecked. */
+export function readCwsim(
+  bytes: Uint8Array, expectedToolpathsHash?: string, expectedStock?: CwsimExpectedStock,
+): CwsimRead {
   if (bytes.length < CWSIM_HEADER_BYTES) {
     throw new CwsimError("cwsim_truncated", `the file is ${bytes.length} bytes, shorter than the ${CWSIM_HEADER_BYTES}-byte header`);
   }
@@ -504,6 +529,32 @@ export function readCwsim(bytes: Uint8Array, expectedToolpathsHash?: string): Cw
   const fmapLength = Number(view.getBigUint64(OFF_FMAP_LENGTH, true));
   const indexOffset = Number(view.getBigUint64(OFF_INDEX_OFFSET, true));
   const indexEntries = view.getUint32(OFF_INDEX_ENTRIES, true);
+  if (expectedStock !== undefined) {
+    // Origin/top are exact f64 copies of the writing stock
+    // (createSimGrid), so they compare exactly — no f32 tolerance
+    // is owed. Sheet size is not recorded: the extent nx*pitchMm
+    // is its ceil-quantization (choosePitch), in [size, size+pitch)
+    // for a legit file; a size inside that window is the same
+    // stock as far as the header can state.
+    const extentX = nx * pitchMm;
+    const extentY = ny * pitchMm;
+    const extentOk = (extent: number, size: number): boolean =>
+      size > 0 && pitchMm > 0
+      && extent - size >= -1e-6 && extent - size < pitchMm - 1e-9;
+    if (
+      x0 !== expectedStock.x_min || y0 !== expectedStock.y_min
+      || topMm !== expectedStock.top_mm
+      || !extentOk(extentX, expectedStock.x_mm)
+      || !extentOk(extentY, expectedStock.y_mm)
+    ) {
+      throw new CwsimError(
+        "cwsim_stock_mismatch",
+        `the file's stock (origin ${x0},${y0}, extent ${extentX}x${extentY}, top ${topMm}) `
+        + `does not match the job stock (origin ${expectedStock.x_min},${expectedStock.y_min}, `
+        + `sheet ${expectedStock.x_mm}x${expectedStock.y_mm}, top ${expectedStock.top_mm})`,
+      );
+    }
+  }
   if (indexEntries !== chunksX * chunksY) {
     throw new CwsimError("cwsim_bad_chunk", `the index has ${indexEntries} entries for a ${chunksX}×${chunksY} grid (${chunksX * chunksY})`);
   }
