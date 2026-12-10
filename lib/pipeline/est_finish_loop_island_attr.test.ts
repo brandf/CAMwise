@@ -538,3 +538,30 @@ describe("estFinish: sub-toolR wall_gap subtracts unconditionally", () => {
     expect(estFinish(pocket({ ...TWO_LOOPS }), tool, st)).toBeCloseTo(30.897, 3);
   });
 });
+
+// Hairline island attribution (wallgapsubr §4.1,
+// v426hairlinisland): a hairline island (gap + thickness
+// < 0.01, recorded wall_gap_mm <= 0.01) escapes the uniform
+// ring, so its loop flies — the attributed subtraction must
+// not remove it. Measured §0 on base a0f3ee6 (EM6.35 depth 8,
+// two rect loops, loop 0 sliver): wall_gap 0.004 est 15.272
+// (loop 1 only, false subtraction), unknown-siblings full
+// price 35.518; wall_gap 0.02 / 5 subtract to 15.272 as today.
+describe("estFinish: hairline island loop is not subtracted", () => {
+  const hairlineLoops = (wallGap: number) => pocket({
+    perimeter_mm: 480, depth_mm: 8, loop_count: 2, shrink: 16,
+    bbox_mm: [20, 20, 200, 80] as Bbox,
+    loop_rings: [ring(240, 8, [20, 20, 80, 80]), ring(240, 8, [140, 20, 200, 80])],
+    island_count: 1,
+    islands: [island(40.002, [79.999 - wallGap, 40, 80 - wallGap, 60],
+      { loop_index: 0, wall_gap_mm: wallGap })],
+  });
+
+  test("wall_gap 0.004: both loops price (35.518)", () => {
+    expect(estFinish(hairlineLoops(0.004), tool, st, [])).toBeCloseTo(35.518, 3);
+  });
+
+  test("wall_gap 0.02: subtraction stands (15.272)", () => {
+    expect(estFinish(hairlineLoops(0.02), tool, st, [])).toBeCloseTo(15.272, 3);
+  });
+});

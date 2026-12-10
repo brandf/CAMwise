@@ -514,8 +514,13 @@ describe("estFinish: wall_gap_mm proves the clip at a reentrant wall", () => {
     expect(estFinish(notch(6.34), tool, st, [])).toBeCloseTo(28.598, 3);
   });
 
-  test("island touching the wall (wall_gap 0): est 0", () => {
-    expect(estFinish(notch(0), tool, st, [])).toBe(0);
+  test("island touching the wall (wall_gap 0): priced (hairline bound)", () => {
+    // v426hairlinisland: wall_gap <= 0.01 cannot prove the clip
+    // — a hairline island (gap + thickness < 0.01) escapes the
+    // uniform ring and flies, and thickness is not recorded.
+    // The thick touching island over-prices instead of the
+    // hairline false zero (pins below).
+    expect(estFinish(notch(0), tool, st, [])).toBeCloseTo(28.598, 3);
   });
 
   test("absent wall_gap_mm: priced as today, never invented", () => {
@@ -1071,5 +1076,249 @@ describe("generator hostile: sub-toolR wall_gap finish flies nothing", () => {
     expect(moves).toBe(26);
     expect(estUnknown).toBeCloseTo(23.097, 3);
     expect(estS).toBe(0);
+  });
+});
+
+// Hairline island escape (wallgapsubr §4.1, v426hairlinisland):
+// the clip proof's premise "gap < dia - 0.01 => ring clips" is
+// not monotone at the low end. The uniform ring sits toolR from
+// the wall and clips only when it comes within toolR - 0.01 of
+// the island; an island whose gap + thickness < 0.01 lies
+// entirely inside that clearance band, so the ring passes
+// behind it and the finish FLIES — but the guarded known-empty
+// zero priced it 0. Measured §0 on base a0f3ee6 (battery
+// battery_v426hairlinisland_2026-12-10.log, probes
+// ~/workspace/tmp-scratch/v426hairlinisland/probe{,2}.ts, EM6.35
+// feed 30 plunge 10, depth 8): sliver gap 0.004 / thickness
+// 0.001 flies 26 moves, est known-empty 0 (unknown 20.609);
+// hairline L strip gap 0.004 flies 41, est 0 (28.597); notch
+// strip under the y=44 face gap 0.004 flies 30, est 0 (23.939,
+// wall_gap arm — every bbox gap wide); notch L strip following
+// both notch faces (bbox top gap 5, wall_gap 0.004) flies 36,
+// est 0 (27.400, bbox arm — a bbox gap in the band cannot
+// prove the true gap > 0.01). Boundary: sliver flies at gap
+// 0.0085 + 0.001, clips at 0.009 + 0.001 (gap + thickness
+// reaching 0.01); thick island clips at every gap 0..5.
+// Bound: a recorded wall_gap_mm <= 0.01, or any bbox side gap
+// <= 0.01, proves nothing — that island prices as today. The
+// thick touching island over-prices (23.269 vs flown 0); that
+// is the measured cost of not recording island thickness.
+// Absent wall_gap_mm with a bbox gap in the band still zeroes
+// (notch L strip, est 0): the classifier always emits
+// wall_gap_mm, so that form is old/hand stored only — residual.
+describe("estFinish: hairline island escapes the clip proof", () => {
+  const sliver = (gap: number, wallGap?: number): PlanInputLayer => pocket({
+    perimeter_mm: 240, depth_mm: 8, loop_count: 1,
+    bbox_mm: [20, 20, 80, 80], island_count: 1,
+    islands: [{
+      perim_mm: 40.002, bbox_mm: [79.999 - gap, 40, 80 - gap, 60],
+      start_mm: [80 - gap, 50], outward_mm: [1, 0],
+      ...(wallGap !== undefined ? { wall_gap_mm: wallGap } : {}),
+    }],
+  });
+
+  test("sliver gap 0.004 / thickness 0.001: priced, not zero", () => {
+    // Generator flies 26 moves (pin below). Base est 0.
+    expect(estFinish(sliver(0.004, 0.004), tool, st, [])).toBeCloseTo(20.609, 3);
+  });
+
+  test("sliver without wall_gap_mm: bbox gap 0.004 proves nothing", () => {
+    expect(estFinish(sliver(0.004), tool, st, [])).toBeCloseTo(20.609, 3);
+  });
+
+  test("sliver boundary: gap 0.011 / 0.02 clips, zero stands", () => {
+    // Gap + thickness past 0.01: generator clips (0 moves).
+    for (const g of [0.011, 0.02]) {
+      expect(estFinish(sliver(g, g), tool, st, [])).toBe(0);
+    }
+  });
+
+  test("hairline L strip gap 0.004: priced, not zero", () => {
+    const L = pocket({
+      perimeter_mm: 240, depth_mm: 8, loop_count: 1,
+      bbox_mm: [20, 20, 80, 80], island_count: 1,
+      islands: [{
+        perim_mm: 160, bbox_mm: [20.004, 20.004, 60, 60],
+        start_mm: [60, 30], outward_mm: [1, 0], wall_gap_mm: 0.004,
+      }],
+    });
+    // Generator flies 41 moves (§0). Base est 0.
+    expect(estFinish(L, tool, st, [])).toBeCloseTo(28.597, 3);
+  });
+
+  test("notch strip wall_gap 0.004, bbox gaps wide: priced", () => {
+    const L = notch(0.004);
+    L.est.islands = [{
+      perim_mm: 50.002, bbox_mm: [14, 43.995, 39, 43.996],
+      start_mm: [39, 43.996], outward_mm: [1, 0], wall_gap_mm: 0.004,
+    }];
+    // Generator flies 30 moves (§0). Base est 0 (wall_gap arm).
+    expect(estFinish(L, tool, st, [])).toBeCloseTo(23.939, 3);
+  });
+
+  test("notch L strip bbox top gap 5, wall_gap 0.004: priced", () => {
+    const L = notch(0.004);
+    L.est.islands = [{
+      perim_mm: 102, bbox_mm: [14, 43.995, 43.996, 65],
+      start_mm: [43.996, 54], outward_mm: [1, 0], wall_gap_mm: 0.004,
+    }];
+    // Generator flies 36 moves (pin below). Base est 0 (bbox arm).
+    expect(estFinish(L, tool, st, [])).toBeCloseTo(27.400, 3);
+  });
+
+  test("notch L strip without wall_gap_mm: zero stands (residual)", () => {
+    // Decision pin: bbox gap 5 in the band, no recorded true
+    // gap — indistinguishable from a thick island at gap 5 in
+    // stored fields. Classifier-emitted records always carry
+    // wall_gap_mm; old/hand stored form only.
+    const L = notch();
+    L.est.islands = [{
+      perim_mm: 102, bbox_mm: [14, 43.995, 43.996, 65],
+      start_mm: [43.996, 54], outward_mm: [1, 0],
+    }];
+    expect(estFinish(L, tool, st, [])).toBe(0);
+  });
+
+  test("wall_gap boundary: 0.01 priced, 0.011 zero stands", () => {
+    expect(estFinish(notch(0.01), tool, st, [])).toBeCloseTo(28.598, 3);
+    expect(estFinish(notch(0.011), tool, st, [])).toBe(0);
+    expect(estFinish(notch(0.02), tool, st, [])).toBe(0);
+  });
+
+  test("thick touching island: over-prices, never false-zeroes", () => {
+    // Generator flies 0 (pin below); the bound prices the full
+    // contour because thickness is not recorded.
+    const L = pocket({
+      perimeter_mm: 240, depth_mm: 8, loop_count: 1,
+      bbox_mm: [20, 20, 80, 80], island_count: 1,
+      islands: [{
+        perim_mm: 80, bbox_mm: [60, 40, 80, 60],
+        start_mm: [80, 50], outward_mm: [1, 0], wall_gap_mm: 0,
+      }],
+    });
+    expect(estFinish(L, tool, st, [])).toBeCloseTo(23.269, 3);
+  });
+
+  test("hairline island beside a proving island: zero stands", () => {
+    // The block is per island: the gap-5 island still proves
+    // the loop clipped whole.
+    const L = pocket({
+      perimeter_mm: 240, depth_mm: 8, loop_count: 1,
+      bbox_mm: [20, 20, 80, 80], island_count: 2,
+      islands: [
+        {
+          perim_mm: 40.002, bbox_mm: [79.995, 40, 79.996, 60],
+          start_mm: [79.996, 50], outward_mm: [1, 0], wall_gap_mm: 0.004,
+        },
+        island(80, [25, 40, 45, 60]),
+      ],
+    });
+    expect(estFinish(L, tool, st, [])).toBe(0);
+  });
+
+  test("invalid wall_gap_mm does not block the bbox proof", () => {
+    // Negative / NaN is no signal (bogus-record trust model is
+    // its own line); the bbox gap 5 proof stands as today.
+    for (const g of [-1, Number.NaN]) {
+      const L = pocket({
+        ...rectClip(5),
+        islands: [{ ...island(80, [55, 40, 75, 60]), wall_gap_mm: g }],
+      });
+      expect(estFinish(L, tool, st, [])).toBe(0);
+    }
+  });
+});
+
+// Generator-level pins: the hairline forms fly, the thick
+// touching form clips — est must price the first two and may
+// over-price (never zero) the third under the bound.
+function flyHairline(
+  name: string,
+  ents: [number, number][][],
+  layer: PlanInputLayer,
+) {
+  const dir = mkdtempSync(join(SCRATCH, "hairline-" + name + "-"));
+  DIRS.push(dir);
+  const poly = (pts: [number, number][]) =>
+    `  0\nLWPOLYLINE\n  8\nPOCKET_D8.00\n 90\n${pts.length}\n 70\n1\n` +
+    pts.map(([x, y]) => ` 10\n${x}\n 20\n${y}\n`).join("");
+  writeFileSync(join(dir, "job.dxf"),
+    `  0\nSECTION\n  2\nENTITIES\n${ents.map(poly).join("")}  0\nENDSEC\n  0\nEOF\n`);
+  writeFileSync(join(dir, "job.json"), JSON.stringify({
+    job_version: 3, job_id: "hairline-" + name, config_snapshot: {}, z_top: 10,
+    parts: [{ name: "P01", height_mm: 10, z_top: 10, top_z: 10 }],
+    material: null, suggested_material: { x: 200, y: 200, thickness: 10 },
+    layers: [layer],
+    tool_plan: { chosen: "A", plans: [{ id: "A",
+      tools: [{ id: "EM6.35", kind: "endmill", dia_mm: 6.35, feed_mm_s: 30,
+        plunge_mm_s: 10, spindle_rpm: 20000, stepdown_mm: 3.0, stepover_mm: 2.54 }],
+      layers: [{ operation: "pocket", kind: "finish", layer: "POCKET_D8.00",
+        tool_id: "EM6.35", allowance_mm: 0, tabs: null }] }] },
+    cut_order: ["drill", "pocket", "profile"],
+  }, null, 2));
+  const env = toolpathsEnvelope(dir) as {
+    ok: boolean;
+    toolpaths?: { operations: { moves: unknown[]; skipped?: { reason: string }[] }[] };
+  };
+  expect(env.ok).toBe(true);
+  const op = env.toolpaths!.operations[0]!;
+  return {
+    moves: op.moves.length,
+    skipped: (op.skipped ?? []).map((s) => s.reason),
+    estS: estFinish(layer, tool, st, []),
+  };
+}
+
+describe("generator hostile: hairline finish flies, est prices it", () => {
+  test("sliver gap 0.004: flies 26, est priced", () => {
+    const layer = pocket({
+      perimeter_mm: 240, depth_mm: 8, loop_count: 1,
+      bbox_mm: [20, 20, 80, 80], island_count: 1,
+      islands: [{
+        perim_mm: 40.002, bbox_mm: [79.995, 40, 79.996, 60],
+        start_mm: [79.996, 50], outward_mm: [1, 0], wall_gap_mm: 0.004,
+      }],
+    });
+    const { moves, skipped, estS } = flyHairline("sliver", [
+      [[20, 20], [80, 20], [80, 80], [20, 80], [20, 20]],
+      [[79.995, 40], [79.996, 40], [79.996, 60], [79.995, 60], [79.995, 40]],
+    ], layer);
+    expect(moves).toBe(26);
+    expect(skipped).not.toContain("finish_clipped_by_island");
+    expect(estS).toBeCloseTo(20.609, 3);
+  });
+
+  test("notch L strip wall_gap 0.004: flies 36, est priced", () => {
+    const layer = notch(0.004);
+    layer.est.islands = [{
+      perim_mm: 102, bbox_mm: [14, 43.995, 43.996, 65],
+      start_mm: [43.996, 54], outward_mm: [1, 0], wall_gap_mm: 0.004,
+    }];
+    const { moves, skipped, estS } = flyHairline("notch-l", [
+      [[0, 0], [70, 0], [70, 70], [44, 70], [44, 44], [0, 44], [0, 0]],
+      [[14, 43.995], [43.996, 43.995], [43.996, 65], [43.995, 65],
+       [43.995, 43.996], [14, 43.996], [14, 43.995]],
+    ], layer);
+    expect(moves).toBe(36);
+    expect(skipped).not.toContain("finish_clipped_by_island");
+    expect(estS).toBeCloseTo(27.400, 3);
+  });
+
+  test("thick touching island: flies 0 clipped, est over-prices", () => {
+    const layer = pocket({
+      perimeter_mm: 240, depth_mm: 8, loop_count: 1,
+      bbox_mm: [20, 20, 80, 80], island_count: 1,
+      islands: [{
+        perim_mm: 80, bbox_mm: [60, 40, 80, 60],
+        start_mm: [80, 50], outward_mm: [1, 0], wall_gap_mm: 0,
+      }],
+    });
+    const { moves, skipped, estS } = flyHairline("thick-touching", [
+      [[20, 20], [80, 20], [80, 80], [20, 80], [20, 20]],
+      [[60, 40], [80, 40], [80, 60], [60, 60], [60, 40]],
+    ], layer);
+    expect(moves).toBe(0);
+    expect(skipped).toContain("finish_clipped_by_island");
+    expect(estS).toBeCloseTo(23.269, 3);
   });
 });

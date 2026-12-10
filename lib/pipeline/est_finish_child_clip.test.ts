@@ -421,3 +421,44 @@ describe("estFinish: invalid child bbox does not shield a valid clip", () => {
       .not.toBeCloseTo(estFinish(mixed(invalid), tool, st), 3);
   });
 });
+
+// Hairline island in the child-loop form (wallgapsubr §4.1,
+// v426hairlinisland): the child-loop bbox proof has the same
+// non-monotone low end — a hairline island (gap + thickness
+// < 0.01, recorded wall_gap_mm <= 0.01) escapes the uniform
+// ring, so its loop flies and must price. Measured §0 on base
+// a0f3ee6 (EM6.35 depth 8): parent hairline gap 0.004 est
+// 9.941 (child only, false clip), full price 54.172; child
+// hairline gap 0.004 est 46.896, full price 64.477.
+describe("estFinish: hairline island loop prices in child form", () => {
+  test("parent hairline gap 0.004: parent + child price", () => {
+    const L = pocket({
+      perimeter_mm: 400, depth_mm: 8, loop_count: 1, shrink: 8,
+      bbox_mm: [20, 20, 120, 120] as B,
+      island_count: 1,
+      islands: [{ ...island(240.002, [119.995, 35, 119.996, 105]), wall_gap_mm: 0.004 }],
+      child_outers: [{
+        bbox_mm: [60, 50, 100, 90] as B,
+        perimeter_mm: 160, shrink: 8, start_mm: [100, 70] as [number, number],
+      }],
+    });
+    expect(estFinish(L, tool, st, [])).toBeCloseTo(54.172, 3);
+  });
+
+  test("child hairline gap 0.004: all contours price", () => {
+    const L = pocket({
+      perimeter_mm: 400, depth_mm: 8, loop_count: 1, shrink: 8,
+      bbox_mm: [20, 20, 120, 120] as B,
+      island_count: 2,
+      islands: [
+        island(280, [35, 35, 105, 105]),
+        { ...island(40.002, [94.995, 60, 94.996, 80]), wall_gap_mm: 0.004 },
+      ],
+      child_outers: [{
+        bbox_mm: [45, 45, 95, 95] as B,
+        perimeter_mm: 200, shrink: 8, start_mm: [95, 70] as [number, number],
+      }],
+    });
+    expect(estFinish(L, tool, st, [])).toBeCloseTo(64.477, 3);
+  });
+});
