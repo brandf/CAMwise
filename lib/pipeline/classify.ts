@@ -2114,10 +2114,10 @@ export function islandWallGapMm(outerSegs: ClassSeg[], islandSegs: ClassSeg[]): 
  * and x=44 both sit 6 from the island top), and the longer
  * face is the channel the ring clips along, not the corner
  * point. */
-export function islandWallGapFaceMm(
+function islandWallGapFaceSeg(
   outerSegs: ClassSeg[],
   islandSegs: ClassSeg[],
-): [number, number, number, number] | null {
+): { index: number; gap: number; face: [number, number, number, number] } | null {
   const gap = islandWallGapMm(outerSegs, islandSegs);
   if (!Number.isFinite(gap)) return null;
   const islandPts: Pt[] = [];
@@ -2140,8 +2140,9 @@ export function islandWallGapFaceMm(
       islandPts.push(...sg.pts);
     }
   }
-  let best: { d: number; len: number; face: [number, number, number, number] } | null = null;
-  for (const sg of outerSegs) {
+  let best: { d: number; len: number; index: number; face: [number, number, number, number] } | null = null;
+  for (let index = 0; index < outerSegs.length; index++) {
+    const sg = outerSegs[index]!;
     if (sg.kind !== "line") continue;
     const dx = sg.p2.x - sg.p1.x;
     const dy = sg.p2.y - sg.p1.y;
@@ -2160,10 +2161,213 @@ export function islandWallGapFaceMm(
       best === null || d < best.d - 1e-9 ||
       (Math.abs(d - best.d) <= 1e-9 && len > best.len)
     ) {
-      best = { d, len, face: [sg.p1.x, sg.p1.y, sg.p2.x, sg.p2.y] };
+      best = { d, len, index, face: [sg.p1.x, sg.p1.y, sg.p2.x, sg.p2.y] };
     }
   }
-  return best !== null && best.d <= gap + 0.001 ? best.face : null;
+  return best !== null && best.d <= gap + 0.001
+    ? { index: best.index, gap, face: best.face }
+    : null;
+}
+
+export function islandWallGapFaceMm(
+  outerSegs: ClassSeg[],
+  islandSegs: ClassSeg[],
+): [number, number, number, number] | null {
+  return islandWallGapFaceSeg(outerSegs, islandSegs)?.face ?? null;
+}
+
+/** Attaining interval + face-end ring trims for the proving
+ * face (v426facesharingexact), as islands[].wall_gap_clip_mm
+ * [t0, t1, trim0, trim1], or null when no face attains the
+ * gap, a face neighbour is not a line segment in loop order,
+ * or no attaining island point has its perpendicular foot
+ * on the face. t0..t1 is the largest contiguous interval
+ * (mm along the face from its first endpoint) of island
+ * boundary points attaining the gap: line/poly island
+ * pieces are clipped analytically (foot on the face,
+ * perpendicular distance within 0.0015 of the gap), arc /
+ * circle pieces contribute their 2-degree sample points
+ * only, so the interval never overstates attaining extent.
+ * trim0/trim1 are the worst-case trims of the face's ring
+ * segment at its ends, per tool radius, over the adjacent
+ * segment's ring offset in [0, toolR] (uniform toolR, or a
+ * step ring riding the adjacent wall at any depth): the
+ * offset-line intersection at adjacent offset 0 and toolR,
+ * clamped at 0 (a reentrant end extends the ring segment,
+ * never trims it). The estimator compares the attaining
+ * interval against the shared interval shortened by toolR
+ * at each end; attaining island past the shortened step
+ * interval meets the uniform ring tail and clips even when
+ * a deeper sibling shares the face. Interval rounded
+ * inward, trims rounded up, both 3 dp. */
+export function islandWallGapClipMm(
+  outerSegs: ClassSeg[],
+  islandSegs: ClassSeg[],
+): [number, number, number, number] | null {
+  const found = islandWallGapFaceSeg(outerSegs, islandSegs);
+  if (found === null) return null;
+  const { index, gap, face } = found;
+  const nSegs = outerSegs.length;
+  const prev = outerSegs[(index - 1 + nSegs) % nSegs]!;
+  const next = outerSegs[(index + 1) % nSegs]!;
+  if (prev.kind !== "line" || next.kind !== "line") return null;
+  const near = (a: Pt, x: number, y: number) =>
+    Math.hypot(a.x - x, a.y - y) <= 0.001;
+  if (!near(prev.p2, face[0], face[1]) || !near(next.p1, face[2], face[3])) {
+    return null;
+  }
+  const faceLen = Math.hypot(face[2] - face[0], face[3] - face[1]);
+  if (!(faceLen > 0)) return null;
+  const u = { x: (face[2] - face[0]) / faceLen, y: (face[3] - face[1]) / faceLen };
+  // Loop orientation from sampled outer points (signed area).
+  const outerPts: Pt[] = [];
+  const eat = (pt: Pt) => { outerPts.push(pt); };
+  for (const sg of outerSegs) {
+    if (sg.kind === "line") eat(sg.p1);
+    else if (sg.kind === "poly") sg.pts.forEach(eat);
+    else if (sg.kind === "circle") {
+      for (let i = 0; i < 36; i++) {
+        const a = (i * 2 * Math.PI) / 36;
+        eat({ x: sg.c.x + sg.r * Math.cos(a), y: sg.c.y + sg.r * Math.sin(a) });
+      }
+    } else {
+      const sweep = pyMod(sg.a1 - sg.a0, 360) || 360;
+      const n = Math.max(1, Math.ceil(sweep / 10));
+      for (let i = 0; i < n; i++) {
+        const a = ((sg.a0 + (sweep * i) / n) * Math.PI) / 180;
+        eat({ x: sg.c.x + sg.r * Math.cos(a), y: sg.c.y + sg.r * Math.sin(a) });
+      }
+    }
+  }
+  let area2 = 0;
+  for (let i = 0; i < outerPts.length; i++) {
+    const a = outerPts[i]!;
+    const b = outerPts[(i + 1) % outerPts.length]!;
+    area2 += a.x * b.y - b.x * a.y;
+  }
+  if (Math.abs(area2) < 1e-9) return null;
+  const ccw = area2 > 0;
+  const inward = (d: Pt): Pt => ccw ? { x: -d.y, y: d.x } : { x: d.y, y: -d.x };
+  const nrm = inward(u);
+  // Ring-segment trim at one face end, per tool radius: the
+  // face offset line (offset 1) meets the adjacent offset
+  // line (offset d in {0, 1}); trim is measured inward from
+  // the vertex along the face.
+  const trimAt = (
+    adj: { p1: Pt; p2: Pt },
+    atStart: boolean,
+  ): number | null => {
+    const adjLen = Math.hypot(adj.p2.x - adj.p1.x, adj.p2.y - adj.p1.y);
+    if (!(adjLen > 0)) return null;
+    const au = {
+      x: (adj.p2.x - adj.p1.x) / adjLen,
+      y: (adj.p2.y - adj.p1.y) / adjLen,
+    };
+    const an = inward(au);
+    const det = u.x * -au.y - u.y * -au.x;
+    if (Math.abs(det) < 1e-9) {
+      // Collinear neighbour: a same-direction continuation
+      // extends the ring segment (trim <= 0); a backtrack
+      // spike is degenerate and proves nothing.
+      return u.x * au.x + u.y * au.y > 0 ? 0 : null;
+    }
+    let worst = -Infinity;
+    for (const d of [0, 1]) {
+      const rhs = {
+        x: adj.p1.x + d * an.x - face[0] - nrm.x,
+        y: adj.p1.y + d * an.y - face[1] - nrm.y,
+      };
+      const t = (rhs.x * -au.y - rhs.y * -au.x) / det;
+      worst = Math.max(worst, atStart ? t : faceLen - t);
+    }
+    return Math.max(0, worst);
+  };
+  const trim0 = trimAt(prev, true);
+  const trim1 = trimAt(next, false);
+  if (trim0 === null || trim1 === null || trim0 > 1000 || trim1 > 1000) {
+    return null;
+  }
+  // Attaining pieces along the face.
+  const EPS = 0.0015;
+  const pieces: [number, number][] = [];
+  const th = (pt: Pt): [number, number] => [
+    (pt.x - face[0]) * u.x + (pt.y - face[1]) * u.y,
+    (pt.x - face[0]) * nrm.x + (pt.y - face[1]) * nrm.y,
+  ];
+  const linePiece = (a: Pt, b: Pt) => {
+    const [ta, ha] = th(a);
+    const [tb, hb] = th(b);
+    let s0 = 0;
+    let s1 = 1;
+    const constrain = (v0: number, v1: number, lo: number, hi: number): boolean => {
+      const dv = v1 - v0;
+      if (Math.abs(dv) < 1e-12) return v0 >= lo && v0 <= hi;
+      let loS = (lo - v0) / dv;
+      let hiS = (hi - v0) / dv;
+      if (loS > hiS) [loS, hiS] = [hiS, loS];
+      s0 = Math.max(s0, loS);
+      s1 = Math.min(s1, hiS);
+      return s0 <= s1;
+    };
+    if (!constrain(ta, tb, 0, faceLen)) return;
+    if (!constrain(ha, hb, -EPS, gap + EPS)) return;
+    const tA = ta + (tb - ta) * s0;
+    const tB = ta + (tb - ta) * s1;
+    pieces.push([Math.min(tA, tB), Math.max(tA, tB)]);
+  };
+  const pointPiece = (pt: Pt) => {
+    const [t, h] = th(pt);
+    if (t >= 0 && t <= faceLen && h >= -EPS && h <= gap + EPS) {
+      pieces.push([t, t]);
+    }
+  };
+  for (const sg of islandSegs) {
+    if (sg.kind === "line") {
+      linePiece(sg.p1, sg.p2);
+    } else if (sg.kind === "poly") {
+      for (let i = 0; i + 1 < sg.pts.length; i++) {
+        linePiece(sg.pts[i]!, sg.pts[i + 1]!);
+      }
+      if (sg.pts.length > 2) {
+        const a = sg.pts[sg.pts.length - 1]!;
+        const b = sg.pts[0]!;
+        if (Math.hypot(a.x - b.x, a.y - b.y) > 1e-9) linePiece(a, b);
+      }
+    } else if (sg.kind === "arc") {
+      const sweep = pyMod(sg.a1 - sg.a0, 360) || 360;
+      const n = Math.max(1, Math.ceil(sweep / 2));
+      for (let i = 0; i <= n; i++) {
+        const a = ((sg.a0 + (sweep * i) / n) * Math.PI) / 180;
+        pointPiece({ x: sg.c.x + sg.r * Math.cos(a), y: sg.c.y + sg.r * Math.sin(a) });
+      }
+    } else {
+      for (let i = 0; i < 180; i++) {
+        const a = (i * 2 * Math.PI) / 180;
+        pointPiece({ x: sg.c.x + sg.r * Math.cos(a), y: sg.c.y + sg.r * Math.sin(a) });
+      }
+    }
+  }
+  if (!pieces.length) return null;
+  pieces.sort((a, b) => a[0] - b[0]);
+  const merged: [number, number][] = [];
+  for (const pc of pieces) {
+    const last = merged[merged.length - 1];
+    if (last && pc[0] <= last[1] + 0.002) last[1] = Math.max(last[1], pc[1]);
+    else merged.push([...pc]);
+  }
+  merged.sort((a, b) => (b[1] - b[0]) - (a[1] - a[0]));
+  const [raw0, raw1] = merged[0]!;
+  let t0 = Math.ceil(raw0 * 1000) / 1000;
+  let t1 = Math.floor(raw1 * 1000) / 1000;
+  if (t0 > t1) {
+    t0 = t1 = Math.round(((raw0 + raw1) / 2) * 1000) / 1000;
+  }
+  return [
+    t0,
+    t1,
+    Math.ceil(trim0 * 1000) / 1000,
+    Math.ceil(trim1 * 1000) / 1000,
+  ];
 }
 
 /** The island contour fields (v426islandsteinerconcave):
@@ -3939,6 +4143,13 @@ async function classifySolid(
         const wallGapFace = wallGap !== null
           ? islandWallGapFaceMm(segs, innerSegs)
           : null;
+        // v426facesharingexact: the attaining interval +
+        // face-end trims, so a face-sharing sibling whose
+        // shortened step interval leaves attaining island
+        // on the uniform ring tail no longer prices.
+        const wallGapClip = wallGapFace !== null
+          ? islandWallGapClipMm(segs, innerSegs)
+          : null;
         // V4.24 slice 8: the island's record for the estimator
         // — perimeter (the contour length is perim +
         // 2*pi*toolR), bbox (the blocked-interval model), start
@@ -3964,6 +4175,9 @@ async function classifySolid(
                   wall_gap_face_mm: wallGapFace.map((v) => pyRound(v, 3)) as
                     [number, number, number, number],
                 }
+              : {}),
+            ...(wallGapClip !== null
+              ? { wall_gap_clip_mm: wallGapClip }
               : {}),
             ...(loopIndex >= 0 ? { loop_index: loopIndex } : {}),
             // v426islandsteinerconcave: the exact outward

@@ -38,7 +38,7 @@ import {
   toolplanSettings,
   type PlanInputLayer,
 } from "./toolplan.ts";
-import { islandWallGapMm, islandWallGapFaceMm } from "./classify.ts";
+import { islandWallGapMm, islandWallGapFaceMm, islandWallGapClipMm } from "./classify.ts";
 import type { ClassSeg } from "../geometry/index.ts";
 import type { ToolplanConfig } from "../model/index.ts";
 
@@ -320,5 +320,60 @@ describe("classifier: islandWallGapFaceMm names the proving face", () => {
   test("island touching the wall: the touched wall is the face", () => {
     expect(islandWallGapFaceMm(rect(0, 0, 60, 60), rect(40, 20, 60, 40)))
       .toEqual([60, 0, 60, 60]);
+  });
+});
+
+// Attaining interval + trims (wallgapface §4.1,
+// v426facesharingexact): [t0, t1, trim0, trim1] along the
+// proving face, so the estimator can compare attaining
+// island extent against the shared interval shortened by
+// toolR at each end instead of pricing every face touch.
+describe("classifier: islandWallGapClipMm measures the attaining interval", () => {
+  const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
+    kind: "line",
+    p1: { x: x1, y: y1 },
+    p2: { x: x2, y: y2 },
+  });
+  const rect = (x0: number, y0: number, x1: number, y1: number): ClassSeg[] => [
+    line(x0, y0, x1, y0),
+    line(x1, y0, x1, y1),
+    line(x1, y1, x0, y1),
+    line(x0, y1, x0, y0),
+  ];
+  const notchOuter = (): ClassSeg[] => {
+    const pts: [number, number][] = [[0, 0], [70, 0], [70, 70], [44, 70], [44, 44], [0, 44]];
+    return pts.map((p, i) => line(p[0], p[1], pts[(i + 1) % 6]![0], pts[(i + 1) % 6]![1]));
+  };
+
+  test("L-notch long island: attaining t 0..30, trims 0 / 1", () => {
+    // Face [44,44,0,44]; island top y38 attains for foot
+    // x 44..14 (t 0..30). Start end is the reentrant corner
+    // (trim 0), end is the right-angle convex corner (1).
+    expect(islandWallGapClipMm(notchOuter(), rect(14, 18, 54, 38)))
+      .toEqual([0, 30, 0, 1]);
+  });
+
+  test("L-notch short island: attaining t 6..30", () => {
+    expect(islandWallGapClipMm(notchOuter(), rect(14, 18, 38, 38)))
+      .toEqual([6, 30, 0, 1]);
+  });
+
+  test("rect right wall: attaining t 20..40, trims 1 / 1", () => {
+    expect(islandWallGapClipMm(rect(0, 0, 60, 60), rect(35, 20, 55, 40)))
+      .toEqual([20, 40, 1, 1]);
+  });
+
+  test("offset circles: no face, no clip interval", () => {
+    const outer: ClassSeg[] = [{ kind: "circle", c: { x: 0, y: 0 }, r: 30 }];
+    const island: ClassSeg[] = [{ kind: "circle", c: { x: 15, y: 0 }, r: 10 }];
+    expect(islandWallGapClipMm(outer, island)).toBeNull();
+  });
+
+  test("CW outer loop: same interval and trims", () => {
+    const cw = [...notchOuter()].reverse().map((sg) =>
+      sg.kind === "line" ? line(sg.p2.x, sg.p2.y, sg.p1.x, sg.p1.y) : sg);
+    // Face is now [0,44,44,44]; attaining foot x 14..44.
+    expect(islandWallGapFaceMm(cw, rect(14, 18, 54, 38))).toEqual([0, 44, 44, 44]);
+    expect(islandWallGapClipMm(cw, rect(14, 18, 54, 38))).toEqual([14, 44, 1, 0]);
   });
 });

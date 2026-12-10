@@ -3463,7 +3463,26 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
  * tolerance of that segment can be sharing it and guards
  * the zero; a sibling reaching within a diameter of the
  * island on another wall cannot rescue the channel and no
- * longer prices (wallgapphantom §4.1). Exception (wallgapphantom §4.3, v426wallgapsubr):
+ * longer prices (wallgapphantom §4.1). With the attaining
+ * interval too (islands[].wall_gap_clip_mm,
+ * v426facesharingexact: the contiguous island-boundary
+ * interval attaining the gap along the face, plus the
+ * face-end ring trims per toolR), even a face-sharing
+ * sibling cannot rescue when attaining island lies past
+ * the shared interval shortened by toolR at each end
+ * (step_overcutOffsets) — the uniform ring tail there
+ * still clips (L-notch attaining t 0..30, shortened step
+ * t 3.175..40.825, flown 0; the shorter island attaining
+ * t 6..30 inside the shortened interval flies 46 and
+ * prices). The attaining corner also clips at the
+ * step-transition corner within sqrt((t*-a)^2 +
+ * (g-toolR)^2) < toolR - 0.01. Unknown / no-bbox siblings
+ * get the maximal shortened interval [toolR, faceLen -
+ * toolR], so the interval proof fires without a known
+ * sibling set; without the interval, unknown siblings
+ * price as today (the face guard alone zeroed them — a
+ * false zero on the rescued short island).
+ * Exception (wallgapphantom §4.3, v426wallgapsubr):
  * 0.01 < wall_gap_mm < toolR - 0.01 needs no guard and no
  * known siblings — the k=0 ring's wall offset d is in
  * [0, toolR] on every segment (uniform toolR; F13 step
@@ -3738,9 +3757,12 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
     // No bbox still proves nothing; the outline-profile
     // exemption is the stepPossible one.
     type Face = [number, number, number, number];
-    // Length of the face segment clipped to a bbox expanded
-    // by `expand` (Liang-Barsky); 0 when it misses.
-    const segClipLen = (face: Face, box: Bbox, expand: number): number => {
+    // Interval (mm along the face from its first endpoint)
+    // of the face segment clipped to a bbox expanded by
+    // `expand` (Liang-Barsky); null when it misses.
+    const segClipInterval = (
+      face: Face, box: Bbox, expand: number,
+    ): [number, number] | null => {
       const dx = face[2] - face[0];
       const dy = face[3] - face[1];
       let t0 = 0;
@@ -3762,10 +3784,16 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
         clip(dx, box[2] + expand - face[0]) &&
         clip(-dy, face[1] - (box[1] - expand)) &&
         clip(dy, box[3] + expand - face[1]);
-      return ok ? Math.max(0, t1 - t0) * Math.hypot(dx, dy) : 0;
+      if (!ok || t1 < t0) return null;
+      const len = Math.hypot(dx, dy);
+      return [t0 * len, t1 * len];
+    };
+    const segClipLen = (face: Face, box: Bbox, expand: number): number => {
+      const iv = segClipInterval(face, box, expand);
+      return iv === null ? 0 : iv[1] - iv[0];
     };
     const stepPossibleOnFace = (face: Face, loopBb: Bbox | null): boolean =>
-      qualifying.some((other) => {
+      siblings === undefined || qualifying.some((other) => {
         const sb = other.est.bbox_mm;
         if (!validBox(sb)) return true;
         const outlineBb = mergedBb ?? ((e.loop_count ?? 1) === 1 ? loopBb : null);
@@ -3826,6 +3854,103 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
       );
       return dist <= wallGap + TOL;
     };
+    // Attaining-interval proof (v426facesharingexact): the
+    // step ring rides the face only on each shared interval
+    // shortened by toolR at each end (step_overcutOffsets;
+    // a shared portion lies inside the sibling bbox, within
+    // its 0.02 boundary tolerance). The maximal step
+    // intervals are therefore the bbox-clipped face
+    // intervals merged and shrunk by toolR (+ 0.05 for the
+    // generator's shared-boundary bisection), or the whole
+    // face shrunk the same way when siblings are unknown /
+    // a qualifying sibling has no bbox. Attaining island
+    // (wall_gap_clip_mm t0..t1) at a usable ring position —
+    // inside the face-end trims — outside every maximal
+    // step interval meets the uniform ring tail at distance
+    // |g - toolR| < toolR - 0.01 and clips; an attaining
+    // endpoint within that distance of a step-transition
+    // corner clips there too. Anything inconsistent (bogus
+    // interval / trims, gap inside the 0.02 margin bands)
+    // proves nothing and falls back to the face guard.
+    const intervalProvesClip = (
+      face: Face,
+      clip: unknown,
+      wallGap: number,
+      loopBb: Bbox | null,
+    ): boolean => {
+      const toolR = tool.dia_mm / 2;
+      if (!(wallGap > 0.02 && wallGap < tool.dia_mm - 0.02)) return false;
+      if (
+        !Array.isArray(clip) || clip.length !== 4 ||
+        !clip.every((v) => typeof v === "number" && Number.isFinite(v))
+      ) return false;
+      const [t0, t1, trim0, trim1] = clip as [number, number, number, number];
+      const faceLen = Math.hypot(face[2] - face[0], face[3] - face[1]);
+      if (
+        t0 > t1 || t0 < -0.002 || t1 > faceLen + 0.002 ||
+        trim0 < -0.001 || trim1 < -0.001
+      ) return false;
+      const outlineBb = mergedBb ?? ((e.loop_count ?? 1) === 1 ? loopBb : null);
+      const isOutline = (other: PlanInputLayer): boolean => {
+        const sb = other.est.bbox_mm;
+        return other.operation === "profile" && validBox(sb) &&
+          outlineBb !== null &&
+          sb[0] < outlineBb[0] - TOL && sb[1] < outlineBb[1] - TOL &&
+          sb[2] > outlineBb[2] + TOL && sb[3] > outlineBb[3] + TOL;
+      };
+      let shared: [number, number][];
+      if (siblings === undefined ||
+          qualifying.some((o) => !validBox(o.est.bbox_mm))) {
+        shared = [[0, faceLen]];
+      } else {
+        shared = [];
+        for (const other of qualifying) {
+          if (isOutline(other)) continue;
+          const iv = segClipInterval(face, other.est.bbox_mm as Bbox, 0.021);
+          if (iv !== null) shared.push(iv);
+        }
+        shared.sort((a, b) => a[0] - b[0]);
+        const merged: [number, number][] = [];
+        for (const iv of shared) {
+          const last = merged[merged.length - 1];
+          if (last && iv[0] <= last[1] + 0.1) last[1] = Math.max(last[1], iv[1]);
+          else merged.push([...iv]);
+        }
+        shared = merged;
+      }
+      const step: [number, number][] = [];
+      for (const [a, b] of shared) {
+        const lo = a + toolR + 0.05;
+        const hi = b - toolR - 0.05;
+        if (hi >= lo) step.push([lo, hi]);
+      }
+      const ringLo = Math.max(0, trim0) * toolR;
+      const ringHi = faceLen - Math.max(0, trim1) * toolR;
+      const u0 = Math.max(t0, ringLo) + 0.01;
+      const u1 = Math.min(t1, ringHi) - 0.01;
+      if (u0 <= u1) {
+        let cursor = u0;
+        for (const [a, b] of step) {
+          if (a - 0.05 > cursor) return true;
+          cursor = Math.max(cursor, b + 0.05);
+          if (cursor > u1) break;
+        }
+        if (cursor <= u1) return true;
+      }
+      // Step-transition corners: ring points at (a, toolR)
+      // and (b, toolR) in face coordinates; the attaining
+      // endpoints sit at (t0, wallGap) / (t1, wallGap).
+      for (const [a, b] of step) {
+        for (const corner of [a, b]) {
+          if (corner < ringLo - 0.01 || corner > ringHi + 0.01) continue;
+          for (const tStar of [t0, t1]) {
+            const d = Math.hypot(tStar - corner, wallGap - toolR);
+            if (d < toolR - 0.01 - 0.06) return true;
+          }
+        }
+      }
+      return false;
+    };
     // Does this island prove its loop's finish clipped, under
     // the step-edge guard? Bbox proof against the loop bbox,
     // or the classifier's true wall_gap_mm. An island bbox
@@ -3881,9 +4006,11 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
       if (wallGap > 0.01 && wallGap < tool.dia_mm / 2 - 0.01 - 1e-9) return true;
       if (wallGap >= tool.dia_mm - 0.01 - 1e-9) return false;
       const face = isl.wall_gap_face_mm;
-      return validFace(face, ib, loopBb, wallGap)
-        ? !stepPossibleOnFace(face, loopBb)
-        : !stepPossible(ib, loopBb, null, identity);
+      if (!validFace(face, ib, loopBb, wallGap)) {
+        return !stepPossible(ib, loopBb, null, identity);
+      }
+      return intervalProvesClip(face, isl.wall_gap_clip_mm, wallGap, loopBb) ||
+        !stepPossibleOnFace(face, loopBb);
     };
     const islands = e.islands!;
     // Single loop, no child outer: a proven clip flies no
