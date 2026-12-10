@@ -71,6 +71,17 @@ describe("pocketRings filled means a slot was filled (V4.24 slice 4)", () => {
 // F=11.90 (filed Dec 5, 2026, trimming-offsetter follow-up).
 // The island-clipped run branch already flattens BACKWARD for
 // exactly this reason (B17); the filled branch must too.
+//
+// The separate "9-column D0.60-teeth" residual carried in
+// the kookgouge brief is CLOSED (v426teeth9col, outcome B):
+// it was the Nov 29, 2026 B24 filing (9 columns, worst
+// 0.6 mm; 15 after re-classification, 16 at the Dec 4
+// d060-gouge fix, 16 -> 0), re-filed from memory with no
+// recipe. Census Dec 10, 2026 across throwaway-home-full,
+// home-config plain/auto, stored bench and stored-envelope
+// regen: global gouge 0, teeth 0 on every recipe. Record +
+// all-loops invariant: teeth9col_census.test.ts. Do not
+// re-file without a recipe that reproduces > 0.
 describe("filled-loop flat traversal stays clear of the ledge (v426kookgouge)", () => {
   type Rect = { x0: number; y0: number; x1: number; y1: number };
   // Segment-to-rect distance (0 when the segment touches/enters).
