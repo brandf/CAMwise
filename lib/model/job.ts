@@ -203,7 +203,7 @@ export interface IslandRecord {
    * trusted as emitted (v426boguswallgap). */
   wall_gap_mm?: number;
   /** Proving face for wall_gap_mm (v426wallgapface): the
-   * outer-boundary line segment [x1, y1, x2, y2] attaining
+   * outer-boundary segment [x1, y1, x2, y2] attaining
    * the true gap, 3 dp. wall_gap_mm alone names no proving
    * side, so the finish estimator's step-edge guard priced
    * whenever a qualifying deeper/profile sibling reached
@@ -213,11 +213,16 @@ export interface IslandRecord {
    * §4.1: east/south/west deeper pockets flown 0, est
    * 28.598). With the face, only a sibling whose bbox comes
    * within step tolerance of that segment can be sharing
-   * it, so only that sibling guards the zero. Emitted only
-   * when a line segment attains the gap (an arc/circle
-   * proving wall carries no face); absent means the layer
-   * predates the field or no line attains it: the estimator
-   * prices as today, never invented. */
+   * it, so only that sibling guards the zero. An
+   * arc/circle/poly proving wall (wallgapface §4.2,
+   * v426arcwallface) carries the tangent segment at the
+   * proving point instead — the boundary point attaining
+   * the gap, 2 mm long — which the same guard reads
+   * identically: only a sibling whose bbox reaches that
+   * segment can share the boundary there. Absent means the
+   * layer predates the field or no wall attains the gap to
+   * tolerance: the estimator prices as today, never
+   * invented. */
   wall_gap_face_mm?: [number, number, number, number];
   /** Attaining interval for wall_gap_mm on its proving face
    * (v426facesharingexact): [t0, t1, trim0, trim1]. t0..t1 is

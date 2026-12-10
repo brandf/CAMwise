@@ -339,9 +339,9 @@ describe("classifier: islandWallGapFaceMm names the proving face", () => {
   test("arc proving wall: tangent segment at the proving point", () => {
     const outer: ClassSeg[] = [
       { kind: "arc", c: { x: 0, y: 0 }, r: 30, a0: -90, a1: 90 },
-      line(0, 30, 0, -30),
+      line(0, 30, -20, 30), line(-20, 30, -20, -30), line(-20, -30, 0, -30),
     ];
-    const face = islandWallGapFaceMm(outer, rect(15, -10, 25, 10))!;
+    const face = islandWallGapFaceMm(outer, [{ kind: "circle", c: { x: 15, y: 0 }, r: 10 }])!;
     expect(face).not.toBeNull();
     expect(face[0]).toBeCloseTo(30, 3);
     expect(face[1]).toBeCloseTo(-1, 3);

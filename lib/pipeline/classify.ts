@@ -2094,9 +2094,19 @@ export function islandWallGapMm(outerSegs: ClassSeg[], islandSegs: ClassSeg[]): 
 
 /** Proving face for the true island-to-wall gap
  * (v426wallgapface): the outer-boundary LINE segment attaining
- * islandWallGapMm, as [x1, y1, x2, y2], or null when no line
- * segment attains it (an arc/circle/poly proving wall, or the
- * sampled minimum misses the attaining segment). wall_gap_mm
+ * islandWallGapMm, as [x1, y1, x2, y2]. When no line attains
+ * it (an arc/circle/poly proving wall, wallgapface §4.2,
+ * v426arcwallface), the face is the tangent segment at the
+ * proving point — the outer-boundary point attaining the
+ * gap — 2 mm long, shortened only to stay inside the outer
+ * bbox: a step edge can rescue the channel only by sharing
+ * the boundary at that point (the uniform ring clips there
+ * whenever the guarded band holds), so only a sibling whose
+ * bbox reaches the tangent segment can be sharing it, and
+ * the reaching guard's phantom (circular pocket east gap 6
+ * + deeper pocket west of the island: flown 0, est 18.694)
+ * prices zero. Null only when neither form attains the gap
+ * to tolerance. wall_gap_mm
  * alone names no proving side, so the finish estimator's
  * step-edge guard had to price whenever a qualifying sibling
  * reached within a diameter of the island, even with its step
@@ -2173,7 +2183,148 @@ export function islandWallGapFaceMm(
   outerSegs: ClassSeg[],
   islandSegs: ClassSeg[],
 ): [number, number, number, number] | null {
-  return islandWallGapFaceSeg(outerSegs, islandSegs)?.face ?? null;
+  return islandWallGapFaceSeg(outerSegs, islandSegs)?.face ??
+    islandWallGapTangentFaceMm(outerSegs, islandSegs);
+}
+
+/** Tangent-segment proving face for an arc/circle/poly
+ * proving wall (v426arcwallface): no line segment attains
+ * the gap, so emit the tangent at the proving point. The
+ * tangent face is clip-less by construction —
+ * islandWallGapClipMm reads only the line-segment face
+ * (islandWallGapFaceSeg), never this fallback. */
+function islandWallGapTangentFaceMm(
+  outerSegs: ClassSeg[],
+  islandSegs: ClassSeg[],
+): [number, number, number, number] | null {
+  const gap = islandWallGapMm(outerSegs, islandSegs);
+  if (!Number.isFinite(gap)) return null;
+  // Curved/poly proving wall: find the proving point (the
+  // outer-boundary point attaining the gap) on each
+  // arc/circle/poly-edge, coarse-sampled at ~1 mm then
+  // golden-section refined on the exact distance to the
+  // island boundary, and emit the tangent segment there.
+  type Cand = {
+    at: (t: number) => Pt;
+    tangent: (t: number) => Pt;
+    t0: number;
+    t1: number;
+    step: number;
+  };
+  const cands: Cand[] = [];
+  for (const sg of outerSegs) {
+    if (sg.kind === "arc" || sg.kind === "circle") {
+      if (!(sg.r > 0) || !Number.isFinite(sg.r)) continue;
+      const a0 = sg.kind === "arc" ? sg.a0 : 0;
+      const sweep = sg.kind === "arc" ? pyMod(sg.a1 - sg.a0, 360) || 360 : 360;
+      const at = (deg: number): Pt => {
+        const a = (deg * Math.PI) / 180;
+        return { x: sg.c.x + sg.r * Math.cos(a), y: sg.c.y + sg.r * Math.sin(a) };
+      };
+      cands.push({
+        at,
+        tangent: (deg) => {
+          const a = (deg * Math.PI) / 180;
+          return { x: -Math.sin(a), y: Math.cos(a) };
+        },
+        t0: a0,
+        t1: a0 + sweep,
+        step: Math.min(2, 180 / (Math.PI * sg.r)),
+      });
+    } else if (sg.kind === "poly") {
+      for (let i = 0; i + 1 < sg.pts.length; i++) {
+        const p1 = sg.pts[i]!;
+        const p2 = sg.pts[i + 1]!;
+        const len = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+        if (!(len > 0)) continue;
+        cands.push({
+          at: (t) => ({ x: p1.x + (p2.x - p1.x) * t, y: p1.y + (p2.y - p1.y) * t }),
+          tangent: () => ({ x: (p2.x - p1.x) / len, y: (p2.y - p1.y) / len }),
+          t0: 0,
+          t1: 1,
+          step: Math.min(1, 1 / len),
+        });
+      }
+    }
+  }
+  let proving: { d: number; p: Pt; tan: Pt } | null = null;
+  for (const cand of cands) {
+    const f = (t: number): number => {
+      const p = cand.at(t);
+      return distToClassSegs(p.x, p.y, islandSegs);
+    };
+    const n = Math.max(1, Math.ceil((cand.t1 - cand.t0) / cand.step));
+    let bt = cand.t0;
+    let bd = Infinity;
+    for (let i = 0; i <= n; i++) {
+      const t = cand.t0 + ((cand.t1 - cand.t0) * i) / n;
+      const d = f(t);
+      if (d < bd) { bd = d; bt = t; }
+    }
+    // Golden-section refinement on the coarse bracket; the
+    // distance is locally unimodal there, and a non-smooth
+    // minimum still shrinks the bracket onto it.
+    let lo = Math.max(cand.t0, bt - cand.step);
+    let hi = Math.min(cand.t1, bt + cand.step);
+    const gr = (Math.sqrt(5) - 1) / 2;
+    let x1 = hi - gr * (hi - lo);
+    let x2 = lo + gr * (hi - lo);
+    let f1 = f(x1);
+    let f2 = f(x2);
+    for (let i = 0; i < 60 && hi - lo > 1e-9; i++) {
+      if (f1 > f2) {
+        lo = x1; x1 = x2; f1 = f2;
+        x2 = lo + gr * (hi - lo); f2 = f(x2);
+      } else {
+        hi = x2; x2 = x1; f2 = f1;
+        x1 = hi - gr * (hi - lo); f1 = f(x1);
+      }
+    }
+    const t = (lo + hi) / 2;
+    const d = Math.min(bd, f(t));
+    const tt = f(t) <= bd ? t : bt;
+    if (proving === null || d < proving.d) {
+      proving = { d, p: cand.at(tt), tan: cand.tangent(tt) };
+    }
+  }
+  if (proving === null || proving.d > gap + 0.001) return null;
+  // Tangent half-length: 1 mm, shortened to keep both
+  // endpoints inside the outer bbox (the estimator rejects a
+  // face outside the loop bbox and falls back to the reaching
+  // guard — safe, but the gain would be lost at a fillet
+  // corner). Under 0.02 mm the segment cannot be told from
+  // degenerate; emit nothing and price as today.
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  const eat = (p: Pt): void => {
+    minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
+    minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
+  };
+  for (const sg of outerSegs) {
+    if (sg.kind === "line") { eat(sg.p1); eat(sg.p2); }
+    else if (sg.kind === "circle") {
+      eat({ x: sg.c.x - sg.r, y: sg.c.y - sg.r });
+      eat({ x: sg.c.x + sg.r, y: sg.c.y + sg.r });
+    } else if (sg.kind === "arc") {
+      const sweep = pyMod(sg.a1 - sg.a0, 360) || 360;
+      for (let i = 0; i <= 36; i++) {
+        const a = ((sg.a0 + (sweep * i) / 36) * Math.PI) / 180;
+        eat({ x: sg.c.x + sg.r * Math.cos(a), y: sg.c.y + sg.r * Math.sin(a) });
+      }
+    } else {
+      for (const p of sg.pts) eat(p);
+    }
+  }
+  const { p, tan } = proving;
+  // Clamp to the bbox expanded by 0.009: the estimator's
+  // face validation allows endpoints 0.01 outside the loop
+  // bbox, and at a bbox-extreme proving point the exact
+  // tangent runs along the bbox side while a numerically
+  // refined angle a hair off it would clamp h to ~0.
+  let h = 1;
+  if (Math.abs(tan.x) > 1e-9) h = Math.min(h, Math.min(p.x - minX + 0.009, maxX + 0.009 - p.x) / Math.abs(tan.x));
+  if (Math.abs(tan.y) > 1e-9) h = Math.min(h, Math.min(p.y - minY + 0.009, maxY + 0.009 - p.y) / Math.abs(tan.y));
+  if (!(h >= 0.02)) return null;
+  return [p.x - tan.x * h, p.y - tan.y * h, p.x + tan.x * h, p.y + tan.y * h];
 }
 
 /** Attaining interval + face-end ring trims for the proving
@@ -4138,8 +4289,10 @@ async function classifySolid(
         // that gap, when one does — the estimator's step-edge
         // guard reads it so a qualifying sibling away from
         // the proving face no longer prices the phantom
-        // (wallgapphantom §4.1). Null (arc/circle proving
-        // wall) emits nothing and prices as today.
+        // (wallgapphantom §4.1). An arc/circle/poly proving
+        // wall emits the tangent segment at the proving
+        // point instead (v426arcwallface); null emits nothing
+        // and prices as today.
         const wallGapFace = wallGap !== null
           ? islandWallGapFaceMm(segs, innerSegs)
           : null;
