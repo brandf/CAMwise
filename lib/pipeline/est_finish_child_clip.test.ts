@@ -188,10 +188,17 @@ describe("estFinish: clipped child loop prices nothing", () => {
       .toBeCloseTo(estFinish(pocket(est), tool, st), 9);
   });
 
-  test("multi-loop merged layer: priced as today (no attribution)", () => {
+  test("multi-loop merged layer: clipped child subtracts (childmultiloop)", () => {
+    // Was priced-as-today (childclipprice §4.2 residual);
+    // v426childmultiloop extends child attribution to merged
+    // layers — the clipped child + island2 subtract, the
+    // merged parent contour prices as today. Measured
+    // 47.865 vs siblings-unknown 66.774 (phantom 18.909);
+    // geometrically consistent form + generator hostile in
+    // est_finish_child_multiloop.test.ts.
     const est = { ...childGap(5), loop_count: 2 };
-    expect(estFinish(pocket(est), tool, st, []))
-      .toBeCloseTo(estFinish(pocket(est), tool, st), 9);
+    expect(estFinish(pocket(est), tool, st, [])).toBeCloseTo(47.865, 3);
+    expect(estFinish(pocket(est), tool, st)).toBeCloseTo(66.774, 3);
   });
 });
 

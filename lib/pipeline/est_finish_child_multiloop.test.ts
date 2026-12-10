@@ -173,7 +173,7 @@ describe("estFinish: clipped child in a multi-loop merged layer", () => {
       perimeter_mm: 120, shrink: 8, start_mm: [245, 50] as [number, number],
     });
     expect(estFinish(pocket(clean), tool, st, []) -
-      estFinish(pocket(est), tool, st, [])).toBeCloseTo(18.910, 3);
+      estFinish(pocket(est), tool, st, [])).toBeCloseTo(18.909, 3);
   });
 });
 

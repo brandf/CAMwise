@@ -3217,7 +3217,20 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
  * contour (zLevels is rough/facing/profile-rough only). If a
  * level count is ever added it must go through passes()/
  * ceilEps in lockstep with zLevels; pinned in
- * est_level_ceil_audit.test.ts. */
+ * est_level_ceil_audit.test.ts.
+ *
+ * merged layers engage too (childclipprice §4.2,
+ * v426childmultiloop: loop A outer 100 / island 70 / child
+ * 50 clipped by island2 + disjoint loop B 60x60 flies 41
+ * moves, nominal 62.167, base est 81.077 — phantom 18.910):
+ * the child record carries its own bbox/perimeter, so a
+ * clipped child subtracts without splitting the merged
+ * parent contour, which prices as today. A parent-host
+ * island proving a clip against the merged bbox subtracts
+ * nothing there — which parent loop clipped and its
+ * perimeter share are unknown without loop_rings, and
+ * zeroing the merged contour would under-price the flown
+ * sibling loops. */
 export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings, siblings?: PlanInputLayer[]): number {
   layer = guardedDescriptorLayer(layer);
   const e = layer.est;
@@ -3554,13 +3567,19 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
         }
       }
     }
-    // Child-loop attribution (v426childclipprice): single
-    // parent loop with child_outers and no complete
-    // loop_rings subtraction above. Bbox + wall_gap proof
-    // via islandProvesClip (v426childreentrant, see doc).
-    // Sets clippedLoops/clippedIslands for the fallthrough
-    // pricing below.
-    if ((e.loop_count ?? 1) === 1 && (e.child_outers?.length ?? 0) > 0 && mergedBb !== null) {
+    // Child-loop attribution (v426childclipprice, multi-loop
+    // merged layers v426childmultiloop): child_outers with
+    // no complete loop_rings subtraction above. Bbox +
+    // wall_gap proof via islandProvesClip (v426childreentrant,
+    // see doc). Sets clippedLoops/clippedIslands for the
+    // fallthrough pricing below; in a multi-loop layer only
+    // child hosts (index >= 1) can clip — the merged parent
+    // contour (index 0) prices as today.
+    const parentLoops = e.loop_count ?? 1;
+    if (
+      Number.isInteger(parentLoops) && parentLoops >= 1 &&
+      (e.child_outers?.length ?? 0) > 0 && mergedBb !== null
+    ) {
       const bb = mergedBb;
       const childOuters = e.child_outers!;
       const area = (b: Bbox) => (b[2] - b[0]) * (b[3] - b[1]);
@@ -3603,7 +3622,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
         // bbox side gap against the host loop's bbox, or the
         // true wall_gap_mm at a reentrant host wall, each
         // under its step-edge guard.
-        if (islandProvesClip(isl, hostBox)) {
+        if (islandProvesClip(isl, hostBox) && (host > 0 || parentLoops === 1)) {
           clippedLoops.add(host);
         }
       });
