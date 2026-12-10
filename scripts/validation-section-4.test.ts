@@ -588,9 +588,10 @@ describe("VALIDATION.md §4 regressions", () => {
       // v426facingexitchord: 1761.7 -> 1762.6 (+0.9 travel);
       // v426facingarcstart: -0.1 (facing entry = flown
       // contour-pass start); v426outlinethread -0.1;
-      // v426tabbedbottom +24.6. Stacked combined 1786.9
-      // (fresh re-measure at stack tip).
-      expect(plans[0]!.total_seconds).toBe(1786.9);
+      // v426tabbedbottom +24.6. Stacked combined 1787.0
+      // (measured fresh CLI plan; arcstart -0.1 absorbed in
+      // rounding at this recipe).
+      expect(plans[0]!.total_seconds).toBe(1787.0);
       expect(j.suggested_material).toEqual({ thickness: 15, x: 600, y: 110 });
       const layout = Object.fromEntries((j.layout as any[]).map((p) => [p.name, p]));
       expect(layout["P02_P02"].x_mm - layout["P01_P01"].x_mm - 60).toBeCloseTo(17.7, 2);
