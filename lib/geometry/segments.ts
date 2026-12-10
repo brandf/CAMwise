@@ -1213,6 +1213,208 @@ function kinkJoinWindows(
   return out;
 }
 
+/** The boundary as the generator's outward gouge guard sees
+ * it: loopPoints' chorded polyline (arcs sampled at 5°,
+ * offset.ts distToLoop over those points), as chord
+ * segments. Direction does not matter for a distance, so
+ * the ClassSeg CCW span is chorded as stored. */
+function guardChords(flat: ClassSeg[]): [Pt, Pt][] {
+  const chords: [Pt, Pt][] = [];
+  for (const s of flat) {
+    if (s.kind === "line") {
+      chords.push([s.p1, s.p2]);
+    } else if (s.kind === "arc" || s.kind === "circle") {
+      const spanDeg =
+        s.kind === "circle" ? 360 : pyMod(s.a1 - s.a0, 360) || 360;
+      const a0 = s.kind === "circle" ? 0 : s.a0;
+      const steps = Math.max(2, Math.ceil(spanDeg / 5));
+      let prev: Pt | null = null;
+      for (let i = 0; i <= steps; i++) {
+        const a = ((a0 + (spanDeg * i) / steps) * Math.PI) / 180;
+        const p = { x: s.c.x + s.r * Math.cos(a), y: s.c.y + s.r * Math.sin(a) };
+        if (prev) chords.push([prev, p]);
+        prev = p;
+      }
+    }
+  }
+  return chords;
+}
+
+function distToChord(p: Pt, a: Pt, b: Pt): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const l2 = dx * dx + dy * dy;
+  let t = l2 ? ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2 : 0;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+}
+
+/** The kink-join emission windows at one junction on the
+ * OUTWARD offset (v426kinkfinish, kinkstub §4.3): the tool
+ * radii at which the generator's outward round-join offset
+ * flies a plain join arc of sweep δ at a convex kink
+ * junction next to an arc, instead of trimming to the
+ * offset curves' intersection M (the miter baseline the
+ * sharp sum prices at 2·tan(δ/2)). The join arc is shorter
+ * than the baseline by (2·tan(δ/2) − δ)·d, so
+ * outerContourPerim subtracts that excess inside the
+ * window and nothing outside it. No stub detour outward:
+ * M lies off both offset spans in the emitting regime
+ * (probe-measured), so the plain arc branch flies — the
+ * predicate requires the off-span form, and a detour-form
+ * junction (none probed) keeps the baseline price.
+ *
+ * Emission mirrors offsetLoopRaw's outward join logic: the
+ * candidate M is the offset curves' intersection nearest
+ * the vertex (filtered on-segment within the generator's
+ * 2d + 5 join tolerance; offsetDesc at R = −d is the
+ * outward offset curve), the join flies only when M stands
+ * off the vertex by more than d + 0.01, and the join arc
+ * passes the gouge guard (5° sampling against the chorded
+ * boundary — the generator's distToLoop over loopPoints,
+ * incident segs included — threshold d − 0.05; refusal is
+ * monotone in d, as in roundJoinDMax). Unlike the inward
+ * window there is no vanish cap at a convex arc's radius
+ * (the offset arc grows); an incident CONCAVE arc caps the
+ * scan at its radius (past it the arc drops outward and
+ * the junction is not adjacent). The scan cap is otherwise
+ * max(bboxMinSide, 16) — a window starting past it starts
+ * past every estimator radius, so missing it prices the
+ * miter the generator flies there; a run reaching the cap
+ * extends to the guard cap (9999 when the guard never
+ * refuses, bracket-doubled like roundJoinDMax). */
+function kinkJoinWindowsOut(
+  j: KinkJunction,
+  flat: ClassSeg[],
+  sign: number,
+  bboxMinSide: number,
+  chords: [Pt, Pt][],
+): [number, number, number][] {
+  const n = flat.length;
+  const prev = flat[j.i]!;
+  const next = flat[(j.i + 1) % n]!;
+  let cap = Math.max(bboxMinSide, 16);
+  for (const [s, entry, exit, entryIsE0] of [
+    [prev, j.prevEntry, j.v, j.prevEntryIsE0],
+    [next, j.nextEntry, j.nextExit, j.nextEntryIsE0],
+  ] as const) {
+    if (s.kind !== "arc") continue;
+    const d = offsetDesc(s, entry, exit, entryIsE0, sign, 0);
+    if (d.kind === "arc" && d.theta < 0) cap = Math.min(cap, s.r);
+  }
+  if (!(cap > 0)) return [];
+  const cheap = (d: number): boolean => {
+    if (d <= 0) return false;
+    const po = offsetDesc(prev, j.prevEntry, j.v, j.prevEntryIsE0, sign, -d);
+    const no = offsetDesc(next, j.nextEntry, j.nextExit, j.nextEntryIsE0, sign, -d);
+    for (const o of [po, no]) {
+      // A vanished concave arc drops out of the generator's
+      // kept set — the junction is not adjacent there.
+      if (o.kind === "arc" && o.theta < 0 && d >= o.rOrig) return false;
+    }
+    const joinTol = 2 * d + 5;
+    const cands = offsetCandidates(po, no).filter(
+      (p) => onOffsetDesc(p, po, joinTol) && onOffsetDesc(p, no, joinTol),
+    );
+    cands.sort(
+      (a, b) =>
+        Math.hypot(a.x - j.v.x, a.y - j.v.y) - Math.hypot(b.x - j.v.x, b.y - j.v.y),
+    );
+    const m = cands[0];
+    if (!m) return false;
+    if (Math.hypot(m.x - j.v.x, m.y - j.v.y) <= d + 0.01) return false;
+    // Plain arc branch only: M on both spans is the detour
+    // form, whose length the excess term does not price.
+    return !(onOffsetDesc(m, po, 0.01) && onOffsetDesc(m, no, 0.01));
+  };
+  const nInPrev =
+    sign > 0
+      ? { x: -j.prevExitTan.y, y: j.prevExitTan.x }
+      : { x: j.prevExitTan.y, y: -j.prevExitTan.x };
+  const gougeRefused = (d: number): boolean => {
+    const steps = Math.max(1, Math.ceil(j.delta / (Math.PI / 36)));
+    for (let k = 0; k <= steps; k++) {
+      const a = (j.turn * k) / steps;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      // Outward normal is the inward normal negated; rotating
+      // it through the signed turn sweeps the join arc either
+      // winding (the sample set is the same arc).
+      const ux = -(nInPrev.x * ca - nInPrev.y * sa);
+      const uy = -(nInPrev.x * sa + nInPrev.y * ca);
+      const p = { x: j.v.x + d * ux, y: j.v.y + d * uy };
+      let guardD = Infinity;
+      for (const [a2, b2] of chords) guardD = Math.min(guardD, distToChord(p, a2, b2));
+      if (guardD < d - 0.05) return true;
+    }
+    return false;
+  };
+  // Guard cap: bracket-double like roundJoinDMax; 9999 when
+  // the guard never refuses. Returns the largest radius
+  // proven passing (the kinkJoinWindows convention).
+  let gougeMax = 9999;
+  {
+    let lo = 0;
+    let hi = bboxMinSide / 2 + 0.1;
+    let guard = 0;
+    while (!gougeRefused(hi) && guard < 10) {
+      hi = hi * 2 + 0.1;
+      guard++;
+    }
+    if (gougeRefused(hi)) {
+      for (let it = 0; it < 24; it++) {
+        const mid = (lo + hi) / 2;
+        if (gougeRefused(mid)) hi = mid;
+        else lo = mid;
+      }
+      gougeMax = lo;
+    }
+  }
+  // Scan the cheap predicate for emitting runs and bisect
+  // the edges, like kinkJoinWindows; a run reaching the
+  // scan cap extends to the guard cap.
+  const grid = 1024;
+  const runs: [number, number][] = [];
+  let runStart: number | null = null;
+  let prevR = 0;
+  for (let k = 1; k <= grid; k++) {
+    const R = (cap * k) / grid;
+    const emits = cheap(R);
+    if (emits && runStart === null) runStart = prevR;
+    if (!emits && runStart !== null) {
+      runs.push([runStart, prevR]);
+      runStart = null;
+    }
+    prevR = R;
+  }
+  if (runStart !== null) runs.push([runStart, cap]);
+  const out: [number, number, number][] = [];
+  for (const [a, b] of runs) {
+    let lo = a;
+    let hi = Math.min(cap, a + cap / grid);
+    for (let it = 0; it < 24; it++) {
+      const mid = (lo + hi) / 2;
+      if (cheap(mid)) hi = mid;
+      else lo = mid;
+    }
+    const dMin = hi;
+    let dMaxCheap = Infinity;
+    if (b < cap) {
+      let lo2 = b;
+      let hi2 = Math.min(cap, b + cap / grid);
+      for (let it = 0; it < 24; it++) {
+        const mid = (lo2 + hi2) / 2;
+        if (cheap(mid)) lo2 = mid;
+        else hi2 = mid;
+      }
+      dMaxCheap = lo2;
+    }
+    const dMax = Math.min(dMaxCheap, gougeMax);
+    if (dMax > dMin) out.push([j.delta, dMin, dMax]);
+  }
+  return out;
+}
+
 /** Facing-contour factors of a closed outline, from its segments
  * (V4.24 facing contour-shrink): the two numbers estFacing needs
  * to price the generator's `offsetLoop(loop, -toolR)` contour
@@ -1745,7 +1947,14 @@ export function contourFactors(segs: ClassSeg[]): {
       outerNotches.push([lbc, (lab + lcd) / 2]);
     }
   }
-  return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, kinkJoins, outerNotches, kinkJoinsOut: [] };
+  // Per-junction OUTWARD kink-join windows (v426kinkfinish):
+  // the same junctions on the outward offset, emission
+  // predicate mirrored in kinkJoinWindowsOut, in wire order.
+  const chords = result.kinkJunctions.length ? guardChords(flat) : [];
+  const kinkJoinsOut: [number, number, number][] = result.kinkJunctions.flatMap((j) =>
+    kinkJoinWindowsOut(j, flat, sign, bboxMinSide, chords),
+  );
+  return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, kinkJoins, outerNotches, kinkJoinsOut };
 }
 
 /** Tangent of a segment at one of its ends, in traversal

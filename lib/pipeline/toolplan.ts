@@ -2342,6 +2342,13 @@ export function estPocket(
  * >= 0 — so F is capped at 2*pi*loops, the true bound (the
  * concave correction 2*tan(theta/2) - theta is <= 0; a
  * semicircular bite prices Steiner exactly under the cap).
+ * The cap absorbs the kink excess only when no reflex corner
+ * pulls F below it; contour_kink_joins_out (v426kinkfinish)
+ * carries the outward emission window per kink junction, and
+ * the excess is subtracted per junction whose window contains
+ * d, before the cap (kinkL30: flown 154.892 at d = 3.175 vs
+ * the miter factor's 154.966). Absent the field the miter
+ * baseline stands — the old over-price, bounded by the cap.
  * The joins' dMax is the INWARD facing guard and never gates
  * here: outward joins emit even where dMax < d. Without the
  * fields (stored ests predating them), with contour_round > 0
@@ -2392,8 +2399,14 @@ function outerContourPerim(
   let b = 0;
   for (const [theta] of joins ?? []) b += 2 * Math.tan(theta / 2);
   const arcSweep = (e.contour_arcs ?? []).reduce((s, [a]) => s + a, 0);
+  // Outward kink joins (v426kinkfinish, see above): subtract
+  // the sharp sum's kink excess per junction emitting at d.
+  let kinkExcess = 0;
+  for (const [delta, dMin, dMax] of e.contour_kink_joins_out ?? []) {
+    if (d >= dMin && d <= dMax) kinkExcess += 2 * Math.tan(delta / 2) - delta;
+  }
   const factor = Math.min(
-    e.contour_sharp + e.contour_round - 2 * b + arcSweep,
+    e.contour_sharp + e.contour_round - 2 * b + arcSweep - kinkExcess,
     2 * Math.PI * contours,
   );
   let exact = perim + factor * d;
@@ -4637,6 +4650,7 @@ export function fixFacingLayers(
         ...(pest.contour_round_joins ? { contour_round_joins: [...pest.contour_round_joins] } : {}),
         ...(pest.contour_kink_joins ? { contour_kink_joins: [...pest.contour_kink_joins] } : {}),
         ...(pest.contour_outer_notches ? { contour_outer_notches: [...pest.contour_outer_notches] } : {}),
+        ...(pest.contour_kink_joins_out ? { contour_kink_joins_out: [...pest.contour_kink_joins_out] } : {}),
         // V4.26 exitanchor: the profile est carries the
         // facing entry anchor so an appended facing prices
         // its contour start, not its centroid (measured

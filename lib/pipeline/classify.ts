@@ -1738,6 +1738,10 @@ export function mergeLayerEstimate(e0: LayerEstimate, incoming: LayerEstimate): 
       // (per outline), like contour_kink_joins — the estimator
       // reads them per notch, so the merged list is the union.
       e0.contour_outer_notches = [...(e0.contour_outer_notches ?? []), ...((v as [number, number][]) ?? [])];
+    } else if (k === "contour_kink_joins_out") {
+      // v426kinkfinish: outward kink-join records concatenate
+      // (per outline), like contour_kink_joins.
+      e0.contour_kink_joins_out = [...(e0.contour_kink_joins_out ?? []), ...((v as [number, number, number][]) ?? [])];
     } else if (k === "island_count") {
       // V4.24 slice 3: island counts add (per pocket), like V3
       // (step_to_vcarve.py est merge) — a merged layer with any
@@ -4139,6 +4143,16 @@ async function classifySolid(
   const contourOuterNotches: [number, number][] = contour.outerNotches.map(
     ([w, h]) => [pyRound(w, 3), pyRound(h, 3)],
   );
+  // Outward kink joins (v426kinkfinish): same inward
+  // rounding, so the rounded descriptor never subtracts the
+  // excess outside the measured window.
+  const contourKinkJoinsOut: [number, number, number][] = contour.kinkJoinsOut.map(
+    ([delta, dMin, dMax]) => [
+      pyRound(delta, 3),
+      Math.ceil(dMin * 1000) / 1000,
+      Math.floor(dMax * 1000) / 1000,
+    ],
+  );
 
   // Profile last. (Python's _pest carries the full estimate:
   // area / min width / bbox from the profile polygon — B16
@@ -4171,6 +4185,7 @@ async function classifySolid(
   if (contourRoundJoins.length) profEst.contour_round_joins = contourRoundJoins;
   if (contourKinkJoins.length) profEst.contour_kink_joins = contourKinkJoins;
   if (contourOuterNotches.length) profEst.contour_outer_notches = contourOuterNotches;
+  if (contourKinkJoinsOut.length) profEst.contour_kink_joins_out = contourKinkJoinsOut;
   // V4.24 E3 entry/exit redesign: the profile's entry anchor —
   // the design loop's farthest point + outward unit (the
   // generator's contour starts there, and the lead-in ramp
@@ -4264,6 +4279,7 @@ async function classifySolid(
         ...(contourRoundJoins.length ? { contour_round_joins: contourRoundJoins } : {}),
         ...(contourKinkJoins.length ? { contour_kink_joins: contourKinkJoins } : {}),
         ...(contourOuterNotches.length ? { contour_outer_notches: contourOuterNotches } : {}),
+        ...(contourKinkJoinsOut.length ? { contour_kink_joins_out: contourKinkJoinsOut } : {}),
         // V4.24 E3 entry/exit redesign + V4.26 exitanchor:
         // the facing's entry anchor — the design loop's
         // start + outward normal + offset direction v (the
