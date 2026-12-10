@@ -23,6 +23,7 @@
 // planTotalSeconds (model/job.ts), the V4.3 rule.
 import { pyRound, pyFormatFixed, fmt, DEGENERATE_SHRINK_CAP } from "../geometry/index.ts";
 import {
+  DEGENERATE_CONTOUR_SHARP_CAP,
   distToLoopExact,
   capLeadIn,
   dxfEntitiesToLoops,
@@ -682,12 +683,16 @@ function shrinkFactor(shrink: number | null | undefined, loops = 1): number {
  * Implausible prices the absent-field fallback (facing
  * contour perim - 2*pi*toolR, outer Steiner per loop). Only
  * charged forms guard: scalar round under joins and gated-off
- * join/kink terms are not charged and keep their prices. */
+ * join/kink terms are not charged and keep their prices.
+ * Emission is capped at source past the same bound
+ * (contourFactors emits the Steiner tuple,
+ * v426sharpsourcecap); this guard stands for stored /
+ * hand-written ests and the round-only serrated form. */
 function plausibleSharp(sharp: number | null | undefined, loops = 1): sharp is number {
   return (
     typeof sharp === "number" &&
     Number.isFinite(sharp) &&
-    Math.abs(sharp) <= 1000 * Math.max(1, loops)
+    Math.abs(sharp) <= DEGENERATE_CONTOUR_SHARP_CAP * Math.max(1, loops)
   );
 }
 
@@ -696,7 +701,7 @@ function plausibleRound(round: number | null | undefined, loops = 1): round is n
     typeof round === "number" &&
     Number.isFinite(round) &&
     round >= 0 &&
-    round <= 1000 * Math.max(1, loops)
+    round <= DEGENERATE_CONTOUR_SHARP_CAP * Math.max(1, loops)
   );
 }
 

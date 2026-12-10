@@ -1688,6 +1688,15 @@ function kinkJoinWindowsOut(
  * contributes no arc entry — no such seg occurs in the five-job
  * profiles. Values are winding-normalised (CCW-positive) via the
  * chord-polygon area sign, like loopShrink's absolute value. */
+/** Degenerate contour-sharp cap (v426sharpsourcecap,
+ * degenerateshrinkemit §4.2): the per-loop |sharp| bound the
+ * consumers guard at (toolplan plausibleSharp, 1000/loop — a
+ * corner term of 1000 is a 0.23-degree hairpin sliver).
+ * contourFactors emits the Steiner tuple past it (see the
+ * short-circuit in the walk below); toolplan reads this same
+ * constant so source and consumer caps cannot drift. */
+export const DEGENERATE_CONTOUR_SHARP_CAP = 1000;
+
 export function contourFactors(segs: ClassSeg[]): {
   sharp: number;
   arcs: ([number, number] | [number, number, number] | [number, number, number, number])[];
@@ -1890,6 +1899,30 @@ export function contourFactors(segs: ClassSeg[]): {
   };
   const first = run(true);
   const result = first.closes ? first : run(false);
+  // Degenerate source cap (v426sharpsourcecap): a hairpin
+  // outline's sharp explodes (spike 200004, pointed slit
+  // -39988, backtrack -3.27e16) and classify would emit it on
+  // the profile + facing ests, merge summing it across
+  // outlines. Past DEGENERATE_CONTOUR_SHARP_CAP both consumers
+  // already price the absent-field fallback for every tool
+  // radius (estFacing contour perim - 2*pi*toolR,
+  // outerContourPerim Steiner per loop — v426sharpcensus
+  // plausibleSharp), so emit exactly that fallback as a
+  // tuple — sharp 2*pi, round 0, no joins/arcs/kink/notches,
+  // the loopShrink Steiner pattern — and skip the join/kink
+  // bisections below. Single-loop prices are unchanged; a
+  // merged degenerate+legit layer keeps the legit loop exact
+  // instead of losing it to the all-fallback guard. Round
+  // alone never triggers: a serrated outline (sharp 44.1,
+  // round 1298.592) prices facing's exact cancellation (the
+  // scalar round is not charged under joins) and only the
+  // outer consumer falls back, so capping it here would move
+  // the facing price — the consumer guard stands there, as
+  // it does for stored/hand-written ests. Plausible-but-large
+  // sharp (<= cap) is untouched.
+  if (!Number.isFinite(result.sharp) || Math.abs(result.sharp) > DEGENERATE_CONTOUR_SHARP_CAP) {
+    return { sharp: 2 * Math.PI, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], kinkJoinsOut: [] };
+  }
   // Every vertex is covered (the last seg's exit joins the first
   // seg's entry by the wrap-around above). Normalise the winding.
   // `round` is already winding-normalised (θ = sign·turn inside
