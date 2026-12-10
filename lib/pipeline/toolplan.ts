@@ -3520,7 +3520,13 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
  * child only 3.297 s, bbox-only est 31.895), each under the
  * same step-edge guard as the forms above — proving-side
  * touch for the bbox proof, reaching-only for the wall_gap
- * proof. A clipped loop prices neither its wall contour
+ * proof, narrowed to the proving face when the record
+ * carries one (v426wallgapface) and unguarded in the
+ * sub-toolR band (v426wallgapsubr); the face / sub-toolR /
+ * bogus-face / invalid-child compositions on the child
+ * host are pinned in est_finish_child_wall_gap.test.ts
+ * (v426childwallgapread census: no production delta owed).
+ * A clipped loop prices neither its wall contour
  * nor its attributed islands; unattributed islands price
  * as today. Attribution is per child (v426childattrib,
  * childclipprice §4.4): a child whose bbox is invalid,
