@@ -489,18 +489,32 @@ function forceStepdownMm(
   return Math.max(tool.stepdown_mm, rc);
 }
 
+/** The plan the guides price: the chosen plan
+ * (tool_plan.chosen — an explicit --plan X, or a stored/hand
+ * job), falling back to plans[0] when chosen is absent, empty
+ * or names no plan (the assemble.ts find(...) ?? plans[0]
+ * stance; guides never refuse on force). Null when the job
+ * carries no plans. v426forcechosenplan: this read plans[0]
+ * unconditionally, so a --plan D job reported Plan A's force
+ * (eight_parts 2.58 N for a 0.72 N cut) and the required
+ * hold-down derived from it. */
+export function chosenPlan(job: Job): Job["tool_plan"]["plans"][number] | null {
+  const toolPlan = job.tool_plan ?? {};
+  const plans = toolPlan.plans ?? [];
+  if (plans.length === 0) return null;
+  return plans.find((p) => p.id === toolPlan.chosen) ?? plans[0]!;
+}
+
 /** First-order tangential cutting force per endmill layer of
- * Plan A (plans[0]), from the plan's own numbers (see
+ * the chosen plan, from the plan's own numbers (see
  * FORCE_MODEL_NOTE). Drills are skipped (axial thrust, not
  * lateral force). A job with no tool plan yields nulls — the
  * guides still run; the force is reported as not estimated. */
 export function estimateForces(job: Job): ForceEstimate {
-  const toolPlan = job.tool_plan ?? {};
-  const plans = toolPlan.plans ?? [];
-  if (plans.length === 0) {
+  const plan = chosenPlan(job);
+  if (plan === null) {
     return { worstForceN: null, worstLayer: null, perLayer: [], skipped: ["no tool plan in job.json"] };
   }
-  const plan = plans[0]!;
   const tools = new Map<string, (typeof plan.tools)[number]>();
   for (const t of plan.tools ?? []) tools.set(t.id, t);
   const perLayer: ForceLayerEstimate[] = [];
@@ -559,7 +573,7 @@ export function estimateForces(job: Job): ForceEstimate {
       worstForceN: null,
       worstLayer: null,
       perLayer: [],
-      skipped: skipped.length > 0 ? skipped : ["no endmill layers in Plan A — force not estimated"],
+      skipped: skipped.length > 0 ? skipped : [`no endmill layers in Plan ${plan.id} — force not estimated`],
     };
   }
   let worst = perLayer[0]!;
@@ -1208,14 +1222,15 @@ export function computeGuides(job: Job, dxfText: string, machine: Machine, clamp
   }
 
   // Profile tool diameter: the largest endmill cutting a profile
-  // layer in Plan A (0 when there is no plan / no profile layer).
-  const toolPlan = job.tool_plan ?? { plans: [] };
-  const plans = toolPlan.plans ?? [];
-  const planTools = new Map<string, (typeof plans)[number]["tools"][number]>();
+  // layer in the chosen plan (0 when there is no plan / no
+  // profile layer) — same selection as estimateForces, so the
+  // clearance prices the tools that actually cut.
+  const guidePlan = chosenPlan(job);
+  const planTools = new Map<string, NonNullable<typeof guidePlan>["tools"][number]>();
   let dProfile = 0.0;
-  if (plans.length > 0) {
-    for (const t of plans[0]!.tools ?? []) planTools.set(t.id, t);
-    for (const layer of plans[0]!.layers ?? []) {
+  if (guidePlan !== null) {
+    for (const t of guidePlan.tools ?? []) planTools.set(t.id, t);
+    for (const layer of guidePlan.layers ?? []) {
       if (layer.operation === "profile") {
         const tool = planTools.get(layer.tool_id);
         if (tool && tool.dia_mm) {
