@@ -948,9 +948,15 @@ export function estBore(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSetti
   const rh = (dia - tool.dia_mm) / 2.0;
   if (!(rh > 0.05)) {
     // No room for a helix: the planner never assigns such a
-    // tool (the bore fitting gate requires tool dia <= 0.8 *
-    // hole dia), but stay total rather than crash if it ever
-    // happens.
+    // tool (v426borefallback: both bore gates require the
+    // generator's exact rh > 0.05 predicate on top of tool
+    // dia <= 0.8 * hole dia — the ratio alone admits rh <=
+    // 0.05 for a custom endmill dia <= 0.4, and the generator
+    // fails bore_too_small there), but stay total rather than
+    // crash for direct callers. The horizontal price is a
+    // decision pin (bore_rh_gate.test.ts): never assigned, so
+    // it cannot rank a plan; pricing it at true 3D would
+    // price a cut that never flies.
     const p = passes(e.depth_mm ?? layer.cut_depth, stepdown);
     const perHole =
       (Math.PI * dia * p) / Math.max(tool.feed_mm_s, 0.1) +
@@ -6093,7 +6099,9 @@ export function planTools(
   // in slots and can lose the mixed optimum).
   //
   // A diameter no standard endmill can bore — every size
-  // > 0.8*dia (D0.60 at the default sizes), or cap-blocked on
+  // > 0.8*dia (D0.60 at the default sizes), rh <= 0.05 at
+  // every fitting size (custom tiny endmills, v426borefallback),
+  // or cap-blocked on
   // some layer of that diameter — has no real choice: every
   // mode boring it dies at that layer in every endmill set
   // (the fitting gate below, over a subset of emSizes).
@@ -6111,7 +6119,7 @@ export function planTools(
     if (L.operation !== "drill" || !L.est.hole_dia_mm) continue;
     const dia = L.est.hole_dia_mm;
     const cap = toolCapMm(L, partMinDim, st);
-    const boreable = emSizes.some((d) => d <= 0.8 * dia && (cap === null || d <= cap + 1e-9));
+    const boreable = emSizes.some((d) => d <= 0.8 * dia && (dia - d) / 2 > 0.05 && (cap === null || d <= cap + 1e-9));
     if (!boreable) forcedDrillDias.add(pyRound(dia, 3));
   }
   const choiceDias = holeDias.filter((d) => !forcedDrillDias.has(d));
@@ -6208,8 +6216,9 @@ export function planTools(
             assigned.push(entry(tool, "drill", "drill", estDrill(L, tool, st)));
           } else {
             // Bore with the largest endmill in the set that fits
-            // inside the hole (needs room to orbit).
-            let fitting = [...emSet].sort((a, b) => b - a).filter((d) => d <= 0.8 * dia);
+            // inside the hole (needs room to orbit: ratio gate
+            // plus the generator's rh > 0.05, v426borefallback).
+            let fitting = [...emSet].sort((a, b) => b - a).filter((d) => d <= 0.8 * dia && (dia - d) / 2 > 0.05);
             const cap = toolCapMm(L, partMinDim, st);
             if (cap !== null) {
               fitting = fitting.filter((d) => d <= cap + 1e-9);
