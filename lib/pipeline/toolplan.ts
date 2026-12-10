@@ -3519,6 +3519,37 @@ export function estPocket(
  * d, before the cap (kinkL30: flown 154.892 at d = 3.175 vs
  * the miter factor's 154.966). Absent the field the miter
  * baseline stands — the old over-price, bounded by the cap.
+ * A CONCAVE kink junction (turn -alpha < 0 next to an arc,
+ * v426kinkconcavejunction, kinkfinish §4.2) emits no join
+ * arc (cross < 0); the generator flies the miter trim of
+ * the offset line/arc, and the sharp sum's linear
+ * 2*tan(delta/2) term misses the trim's curvature residual
+ * — third order in alpha, nonlinear in d/r. For a line
+ * next to a convex arc of radius r the flown contour
+ * exceeds the factor by, per junction,
+ * t - (r+d)*psi + 2*d*tan(alpha/2) with
+ * t = r*sin(alpha) - sqrt(r^2*sin^2(alpha)
+ * + 2*r*d*(1-cos(alpha))) the offset line's trim point
+ * along its direction and psi the offset arc's start-angle
+ * shift (kinkNeg20 r4, both junctions: under 0.008 mm at
+ * d 3.175, 0.024 at d 6.35; alpha <= 8deg bounds it at
+ * 0.001/junction at d 3.175, alpha <= 20deg at 0.008).
+ * A concave-arc (fillet) kink misses the other way
+ * (filletNeg20 r6: over 0.017 at d 3.175, both junctions,
+ * before the d >= r vanish regime), an arc-arc kink under
+ * by 0.006 (one junction, alpha 20, r4/r6, d 3.175), and
+ * the same junction on the INWARD facing contour under by
+ * 0.050 (kinkNeg20, d 3.175, estFacing — the larger form).
+ * No descriptor is carried for any of these: a fresh-
+ * classify census of all 16 bench profile outlines found
+ * zero kink junctions of either sign (circles, line
+ * polygons, tangent rounded rects), so the residual's
+ * production delta is zero and a field would be dead.
+ * If a production outline ever carries one, the exact
+ * form is an [alpha, r] record per junction priced by the
+ * residual above before the cap (and its inward twin in
+ * estFacing); until then the miter price is the bound,
+ * pinned in est_profile_outer.test.ts.
  * The joins' dMax is the INWARD facing guard and never gates
  * here: outward joins emit even where dMax < d. Without the
  * fields (stored ests predating them), with contour_round > 0

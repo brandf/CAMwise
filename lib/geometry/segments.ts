@@ -1662,6 +1662,12 @@ function kinkJoinWindowsOut(
  * (kinkJoinWindowsOut; dMax 9999 when the guard never
  * refuses). outerContourPerim subtracts the excess per
  * junction whose window contains d, before the cap.
+ * A concave kink (delta < 0 next to an arc) carries no
+ * record in either direction: no join emits there and the
+ * miter-trim curvature residual it leaves (kinkNeg20 under
+ * 0.008 mm at d 3.175) has zero bench production — the
+ * bound and the exact residual form are recorded at
+ * outerContourPerim (v426kinkconcavejunction).
  *
  * This differs from loopShrink in the arc rule: loopShrink's
  * curved-run value 2·tan(run/2) is the MITER value, so it reads
