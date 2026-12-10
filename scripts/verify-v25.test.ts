@@ -80,6 +80,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { inflateRawSync } from "node:zlib";
 import { dxfSignature } from "./dxf-check.ts";
 import { killProcessGroup, killServeTree } from "./process-group.ts";
+import { assessServeStartup } from "./serve-startup.ts";
 
 const REPO = join(import.meta.dir, "..");
 const WORKSPACE = join(REPO, "..");
@@ -179,6 +180,34 @@ async function waitForHealthGone(timeoutMs = 30_000): Promise<boolean> {
     await Bun.sleep(500);
   }
   return false;
+}
+
+/** One /api/health probe for the test-1 startup guard:
+ * answered = any HTTP response (a foreign occupant), vs
+ * connection refused (port free / server not up yet). */
+async function probeHealth(): Promise<{
+  answered: boolean;
+  service: string | null;
+  home: string | null;
+}> {
+  try {
+    const res = await fetch(`${BASE}/api/health`, {
+      signal: AbortSignal.timeout(2000),
+    });
+    let body: any = null;
+    try {
+      body = await res.json();
+    } catch {
+      // Non-JSON occupant — answered, but not our service.
+    }
+    return {
+      answered: true,
+      service: typeof body?.service === "string" ? body.service : null,
+      home: typeof body?.home === "string" ? body.home : null,
+    };
+  } catch {
+    return { answered: false, service: null, home: null };
+  }
 }
 
 async function waitForStatus(
@@ -367,6 +396,36 @@ describe("verify_v25 — server API + CLI parity", () => {
   test(
     "1. server starts via camwise serve and answers /api/health",
     async () => {
+      // Fail fast on a broken precondition (v426v25reusefail):
+      // if a stale foreign server already holds the test port,
+      // cmdServe health-reuse-exits ({reused:true}) with no
+      // child of ours, and a same-home stale server passes the
+      // health/service/home assertions below — the failure then
+      // surfaces late at test 9's waitForHealthGone. The guard
+      // (scripts/serve-startup.ts) refuses to adopt the foreign
+      // server and never kills it; cmdServe's reuse behavior
+      // for real users is unchanged.
+      const baseObs = {
+        port: PORT,
+        expectedHome: HOME,
+        wrapperExited: false,
+        exitCode: null,
+        exitSignal: null,
+        liveChildPids: [] as number[],
+        childGraceExpired: false,
+        deadlineExpired: false,
+      };
+      const pre = await probeHealth();
+      const preVerdict = assessServeStartup({
+        ...baseObs,
+        phase: "preflight",
+        healthAnswered: pre.answered,
+        healthService: pre.service,
+        healthHome: pre.home,
+      });
+      if (preVerdict.status === "precondition-failed") {
+        throw new Error(preVerdict.message);
+      }
       const logFd = openSync(SERVER_LOG, "w");
       serveProc = spawn("bun", ["camwise.ts", "serve", "--port", String(PORT)], {
         cwd: REPO,
@@ -374,20 +433,91 @@ describe("verify_v25 — server API + CLI parity", () => {
         detached: true,
         stdio: ["ignore", logFd, logFd],
       });
-      expect(await waitForHealth()).toBe(true);
-      // Capture the Bun server child pid(s) while the serve
-      // wrapper is alive, for test 9's kill (see serveChildPids).
-      // Poll briefly: health answering means the server exists,
-      // but the wrapper may still be between spawn and child
-      // visibility; stop early if the wrapper already exited
-      // (health-reuse — there is no child of ours to capture).
-      for (let i = 0; i < 10; i++) {
-        serveChildPids = childPids(serveProc.pid!);
-        if (serveChildPids.length > 0) break;
-        try {
-          process.kill(serveProc.pid!, 0);
-        } catch {
-          break;
+      const servePid = serveProc.pid!;
+      let exitCode: number | null = null;
+      let exitSignal: string | null = null;
+      let wrapperExited = false;
+      serveProc.on("exit", (code, signal) => {
+        wrapperExited = true;
+        exitCode = code;
+        exitSignal = signal;
+      });
+      // Startup loop: ready only when health service/home match
+      // AND a live server child was captured while the wrapper
+      // was alive (for test 9's kill — see serveChildPids).
+      // Wrapper exit before capture (reuse / server_failed /
+      // signal), foreign health home, health-ok with no live
+      // child after a 5 s grace, and the 60 s deadline all fail
+      // fast here with the named precondition error instead of
+      // waitForHealth timing out or test 9 failing late.
+      const deadline = Date.now() + 60_000;
+      let healthOkSince: number | null = null;
+      for (;;) {
+        if (!wrapperExited) {
+          for (const pid of childPids(servePid)) {
+            if (!serveChildPids.includes(pid)) serveChildPids.push(pid);
+          }
+        }
+        const liveChildPids = serveChildPids.filter(isServerChildPid);
+        const health = await probeHealth();
+        const healthMatch =
+          health.answered &&
+          health.service === "mldxf-server" &&
+          health.home === HOME;
+        if (healthMatch && healthOkSince === null) healthOkSince = Date.now();
+        const verdict = assessServeStartup({
+          phase: "spawned",
+          port: PORT,
+          expectedHome: HOME,
+          healthAnswered: health.answered,
+          healthService: health.service,
+          healthHome: health.home,
+          wrapperExited,
+          exitCode,
+          exitSignal,
+          liveChildPids,
+          childGraceExpired:
+            healthOkSince !== null &&
+            Date.now() - healthOkSince > 5_000 &&
+            liveChildPids.length === 0,
+          deadlineExpired: Date.now() >= deadline,
+        });
+        if (verdict.status === "ready") break;
+        if (verdict.status === "precondition-failed") {
+          // Clean up only OUR tree so a failed start leaves no
+          // orphan holding the port: wrapper alive => SIGTERM
+          // its group (cmdServe stops its child, then exits);
+          // wrapper dead with captured live children => kill
+          // those child groups (direct children, cmdline-
+          // checked); wrapper dead with no child (health-reuse)
+          // => touch nothing, the foreign server is not ours.
+          // Cleanup errors are appended, never mask the
+          // precondition failure.
+          let cleanupNote = "";
+          try {
+            if (!wrapperExited) {
+              killProcessGroup(servePid, "SIGTERM");
+              const giveUp = Date.now() + 5_000;
+              while (!wrapperExited && Date.now() < giveUp) {
+                await Bun.sleep(100);
+              }
+              if (!wrapperExited) killServeTree(servePid, liveChildPids);
+            } else if (liveChildPids.length > 0) {
+              killServeTree(servePid, liveChildPids);
+            }
+          } catch (e) {
+            cleanupNote = `\n(cleanup of own serve tree also failed: ${e instanceof Error ? e.message : String(e)})`;
+          }
+          let logTail = "";
+          try {
+            logTail = readFileSync(SERVER_LOG, "utf-8").slice(-2000);
+          } catch {
+            // Log unreadable — the verdict message stands alone.
+          }
+          throw new Error(
+            `${verdict.message}${cleanupNote}` +
+              (logTail ? `\nserve log tail:\n${logTail}` : ""),
+          );
         }
         await Bun.sleep(500);
       }
