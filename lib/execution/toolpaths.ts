@@ -635,6 +635,12 @@ function buildDrill(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPa
     const dia = num(layer.diameter, `layer ${layer.layer} diameter`);
     const rh = (dia - tool.dia_mm) / 2;
     if (!(rh > 0.05)) fail("bore_too_small", `bore ${layer.layer}: bore dia ${dia} leaves no room for a helix with tool ${tool.id} dia ${tool.dia_mm}`);
+    // Raw pitch, deliberately NOT toolEffectiveStepdownMm
+    // (v426bullfacingclamp decision pin): the helix descends
+    // continuously into a flat bottom pass at zBot, so the wall
+    // envelope above zBot + rc and the bottom fillet below it
+    // are pitch-independent — clamping the pitch up to rc only
+    // coarsens the helix. estBore mirrors this raw pitch.
     const pitch = tool.stepdown_mm;
     const depth = zTop - zBot;
     // Rapid-down: helix only the cut depth, starting on the pocket
@@ -973,6 +979,11 @@ export function toolFloorRadiusMm(tool: JobTool): number {
 // a flat tool — the clamp is safe from a load standpoint. Keyed to
 // kind == "bull-nose" only: flat tools (rc == 0) are unchanged, and
 // ball-nose roughing is V4.15 finish-layer territory, not pockets.
+// Scope is pocket/profile ONLY, by decision (v426bullfacingclamp,
+// bullstepdown §4.1): facing and bore fly raw stepdown because
+// their final pass sets the envelope regardless of stepdown (see
+// buildFacing and the bore helix), so clamping there would
+// override the configured axial engagement for no geometry gain.
 export function toolEffectiveStepdownMm(tool: JobTool): number {
   const profile = toolProfile(tool);
   if (profile.kind !== "bull-nose") return tool.stepdown_mm;
@@ -3039,6 +3050,13 @@ function buildFacing(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
       skipped.push({ loop: geom.outers.indexOf(rs.outer), reason: "tool_too_large", detail: `no raster line fits inside the outline at wall offset ${toolR.toFixed(3)} mm (tool ${tool.id})` });
     }
   }
+  // Raw stepdown, deliberately NOT toolEffectiveStepdownMm
+  // (v426bullfacingclamp decision pin): the XY above is
+  // Z-independent and zLevels lands the last level exactly on
+  // zBot, so the final planar pass sets the cut envelope at any
+  // stepdown — a bull-nose torus rim at the outline (heightAt(R)
+  // = rc) is final-level geometry a clamp cannot change, only
+  // the level count. estFacing mirrors this raw stepdown.
   const levels = zLevels(zTop, zBot, tool.stepdown_mm);
   if (!levels.length) {
     skipped.push({ loop: -1, reason: "zero_depth", detail: `facing ${layer.layer} has no depth (top ${zTop} bottom ${zBot})` });

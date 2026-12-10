@@ -514,7 +514,13 @@ function passes(cutMm: number, stepdownMm: number): number {
  * survives below the finish's reach. Only buildPocket and
  * buildProfile clamp; buildFacing and the bore helix fly
  * raw stepdown, so estFacing/estBore deliberately do NOT
- * call this. The classification mirrors the generator's
+ * call this — a decision, not an oversight
+ * (v426bullfacingclamp): facing/bore final passes set their
+ * envelopes at any stepdown, so a clamp there would override
+ * the configured engagement for no geometry gain; see
+ * buildFacing / the bore helix and
+ * bull_facing_bore_clamp.test.ts. The classification mirrors
+ * the generator's
  * profile derivation (makeBullNose): only 0 < rc < R is a
  * bull-nose profile — rc == 0 normalises flat and rc == R
  * normalises ball-nose, both unclamped; a missing/non-finite
