@@ -134,13 +134,18 @@ describe("estFinish: the finish contour is offset, never centred", () => {
     expect(estFinish(L, tool, st)).toBeCloseTo(12.088, 3);
   });
 
-  test("outer profile rectangle (contour_sharp 8): outward miter, est 9.062 s", () => {
-    // The outer finish offsets outward: 96 + 8*3.175 = 121.4
-    // (sharp miter), not Steiner 96 + 2*pi*3.175 = 115.949.
-    // Base: 2*115.949/30 + 0.96 = 8.690 — under-priced.
+  test("outer profile rectangle (contour_sharp only): Steiner, est 8.699 s", () => {
+    // The outer finish offsets outward with ROUND joins
+    // (offsetLoopAll default), so the flown contour is Steiner
+    // 96 + 2*pi*3.175 = 115.949, not the miter 96 + 8*3.175 =
+    // 121.4 this pin once charged (v426outersteiner §0: flown
+    // 115.949 first-hand). contour_sharp alone (no
+    // contour_round/joins) cannot carry the exact factor, so
+    // the Steiner-per-loop fallback prices it; full-field
+    // exact pricing is pinned in est_profile_outer.test.ts.
     const L = layer("PROFILE_THRU", "profile", {
       perimeter_mm: 96, depth_mm: 8, loop_count: 1, contour_sharp: 8,
     });
-    expect(estFinish(L, tool, st)).toBeCloseTo(9.062, 3);
+    expect(estFinish(L, tool, st)).toBeCloseTo(8.699, 3);
   });
 });

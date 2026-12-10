@@ -1,0 +1,213 @@
+// Outer-profile contour: Steiner once, not per loop, and not
+// exact at concave corners (estprofileshrink §4.1,
+// v426outersteiner).
+//
+// The generator's outer contour is offsetLoopAll(loop, +toolR)
+// with default joins — ROUND joins at convex corners (the true
+// parallel curve), miter trim at concave corners. estProfile
+// priced perim + 2*pi*toolR once regardless of loop count:
+// exact only for a single convex/tangent-arc outline, over at
+// concave corners, under by 2*pi*toolR per extra merged loop.
+// estFinish's outer branch priced the MITER form
+// perim + (contour_sharp + arcSweep)*toolR, which the generator
+// never flies (sharp rect: flown 115.949 = Steiner, miter
+// 121.400). Both terms now price the exact outward factor
+// F = contour_sharp + contour_round - 2B + arcSweep, B the
+// 2*tan(theta/2) sum over contour_round_joins, capped at
+// 2*pi*loops (convex line-arc kinks contribute theta flown but
+// 2*tan(theta/2) in sharp; the cap is the true bound). Without
+// the fields (stored ests) the fallback is Steiner PER LOOP.
+//
+// Measured §0 (battery_v426outersteiner_2026-12-10.log, probe
+// ~/workspace/tmp-scratch/v426outersteiner/probe.ts, EM6.35
+// R 3.175, offsetLoopAll flown): rect 115.949, L40 178.586
+// (Steiner 179.949), U-notch20 257.224 (Steiner 259.949),
+// two rects 231.898 (Steiner-once 211.949), bite r5 145.657
+// (= Steiner; uncapped factor 148.383), U-notch4 flown 220.276
+// vs factor 257.209 (offset trim fills a notch narrower than
+// 2R — residual, pinned below as the estimator value).
+//
+// Fixtures carry classifier-rounded (3 dp) fields, so priced
+// contours sit ~0.01-0.02 mm under the flown lengths above.
+// Minimal estimator case: depth 8, tabs thick 3, stepdown 3 —
+// 2 levels + bottom traversal = 3 contour charges at feed 30.
+//
+// Run: bun test lib/pipeline/est_profile_outer.test.ts
+import { describe, test, expect } from "bun:test";
+import {
+  estProfile,
+  estFinish,
+  makeEndmill,
+  toolplanSettings,
+  type PlanInputLayer,
+} from "./toolplan.ts";
+import type { ToolplanConfig } from "../model/index.ts";
+
+const CFG: ToolplanConfig = {
+  feed_mm_s: null,
+  finish_allowance_mm: 0.5,
+  finish_corners: true,
+  max_corner_radius_mm: null,
+  max_plans: 3,
+  plunge_mm_s: null,
+  spindle_rpm: 20000,
+  standard_endmills_in: [0.5, 0.375, 0.25, 0.1875, 0.125, 0.0625],
+  standard_endmills_mm: [1, 0.8, 0.5],
+  stepdown_mm: 3,
+  stepover_pct: 40,
+  tool_change_seconds: 120,
+  tabs: { count: 4, enabled: true, length_mm: 5, thickness_mm: 3 },
+  max_endmill_ratio: 1 / 6,
+  max_endmill_floor_mm: 6.35,
+};
+
+const st = toolplanSettings(CFG);
+st._part_z_top = {};
+const tool = makeEndmill(6.35, st); // feed 30, plunge 10, stepdown 3
+
+function layer(est: PlanInputLayer["est"]): PlanInputLayer {
+  return {
+    layer: "PROFILE_THRU",
+    operation: "profile",
+    part: "P06",
+    start_depth: 0,
+    cut_depth: 8,
+    est,
+  };
+}
+const joins = (n: number): [number, number][] =>
+  Array.from({ length: n }, () => [1.571, 10.025]);
+
+describe("estProfile outer contour: exact outward factor", () => {
+  test("L40 (one concave corner): est 20.291 s, not Steiner 20.428", () => {
+    // F = 8 + 17.854 - 2*10.002 = 5.850; contour 178.574
+    // (flown 178.586). Base Steiner contour 179.949.
+    const L = layer({
+      perimeter_mm: 160, depth_mm: 8, loop_count: 1,
+      contour_sharp: 8, contour_round: 17.854,
+      contour_round_joins: joins(5),
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(20.291, 3);
+  });
+
+  test("U-notch20 (two concave corners): est 28.154 s, not 28.428", () => {
+    // F = 8 + 21.425 - 2*12.002 = 5.420; contour 257.209
+    // (flown 257.224). Base Steiner contour 259.949.
+    const L = layer({
+      perimeter_mm: 240, depth_mm: 8, loop_count: 1,
+      contour_sharp: 8, contour_round: 21.425,
+      contour_round_joins: joins(6),
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(28.154, 3);
+  });
+
+  test("two merged rects: est 31.574 s, not Steiner-once 29.582", () => {
+    // Merged fields sum: F = 16 + 28.566 - 2*16.003 = 12.560;
+    // contour 231.876 (flown 231.898). Base charged 2*pi*R
+    // once: contour 211.949, under by 19.949/traversal.
+    const L = layer({
+      perimeter_mm: 192, depth_mm: 8, loop_count: 2,
+      contour_sharp: 16, contour_round: 28.566,
+      contour_round_joins: joins(8),
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(31.574, 3);
+  });
+
+  test("two rects, no fields (stored): Steiner per loop, est 31.577 s", () => {
+    // The fallback still fixes once-not-per-loop: contour
+    // 192 + 4*pi*3.175 = 231.898 == flown.
+    const L = layer({ perimeter_mm: 192, depth_mm: 8, loop_count: 2 });
+    expect(estProfile(L, tool, st)).toBeCloseTo(31.577, 3);
+  });
+
+  test("sharp rect full fields: round joins, est 14.027 s (never miter)", () => {
+    // F = 8 + 14.283 - 2*8.002 = 6.280; contour 115.938
+    // (flown 115.949, Steiner; miter would be 121.400).
+    const L = layer({
+      perimeter_mm: 96, depth_mm: 8, loop_count: 1,
+      contour_sharp: 8, contour_round: 14.283,
+      contour_round_joins: joins(4),
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(14.027, 3);
+  });
+
+  test("rounded rect (arcs only): Steiner stands, est 15.570 s", () => {
+    // F = arcSweep 6.284 capped at 2*pi; contour 131.365 == flown.
+    const L = layer({
+      perimeter_mm: 111.416, depth_mm: 8, loop_count: 1,
+      contour_sharp: 0, contour_round: 0,
+      contour_arcs: [[1.571, 5], [1.571, 5], [1.571, 5], [1.571, 5]],
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(15.570, 3);
+  });
+
+  test("concave bite r5 (kinks): cap holds Steiner, est 16.999 s", () => {
+    // Uncapped F = 12 + 14.283 - 2*8.002 - 3.142 = 7.138 would
+    // price contour 148.37; flown 145.657 == Steiner. The
+    // 2*pi*loops cap is exact here.
+    const L = layer({
+      perimeter_mm: 125.708, depth_mm: 8, loop_count: 1,
+      contour_sharp: 12, contour_round: 14.283,
+      contour_round_joins: joins(4),
+      contour_arcs: [[-3.142, 5]],
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(16.999, 3);
+  });
+
+  test("fallbacks price Steiner per loop, never invent a factor", () => {
+    // No fields (stored), sharp without round, round without
+    // joins (B unknown), degenerate sharp: all Steiner here.
+    const base = { perimeter_mm: 160, depth_mm: 8, loop_count: 1 };
+    expect(estProfile(layer({ ...base }), tool, st)).toBeCloseTo(20.428, 3);
+    expect(
+      estProfile(layer({ ...base, contour_sharp: 8 }), tool, st),
+    ).toBeCloseTo(20.428, 3);
+    expect(
+      estProfile(
+        layer({ ...base, contour_sharp: 8, contour_round: 17.854 }),
+        tool, st,
+      ),
+    ).toBeCloseTo(20.428, 3);
+    expect(
+      estProfile(
+        layer({ ...base, contour_sharp: -1e15, contour_round: 0 }),
+        tool, st,
+      ),
+    ).toBeCloseTo(20.428, 3);
+  });
+
+  test("U-notch4 (notch < 2R): factor price pinned, trim residual", () => {
+    // Same fields as U-notch20 (the fields cannot see the
+    // notch width): est prices contour 257.209 while the
+    // generator's trim fills the notch and flies 220.276.
+    // Over-price residual (§4), still under Steiner 259.949.
+    const L = layer({
+      perimeter_mm: 240, depth_mm: 8, loop_count: 1,
+      contour_sharp: 8, contour_round: 21.425,
+      contour_round_joins: joins(6),
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(28.154, 3);
+  });
+});
+
+describe("estFinish outer contour: same exact factor, not miter", () => {
+  test("L40 full fields: est 12.871 s, not miter 13.326", () => {
+    // Contour 178.574; feed (178.574 + hypot(178.574, 8))/30
+    // + plunge/approach/retract 0.96.
+    const L = layer({
+      perimeter_mm: 160, depth_mm: 8, loop_count: 1,
+      contour_sharp: 8, contour_round: 17.854,
+      contour_round_joins: joins(5),
+    });
+    expect(estFinish(L, tool, st)).toBeCloseTo(12.871, 3);
+  });
+
+  test("sharp rect full fields: est 8.698 s, not miter 9.062", () => {
+    const L = layer({
+      perimeter_mm: 96, depth_mm: 8, loop_count: 1,
+      contour_sharp: 8, contour_round: 14.283,
+      contour_round_joins: joins(4),
+    });
+    expect(estFinish(L, tool, st)).toBeCloseTo(8.698, 3);
+  });
+});
