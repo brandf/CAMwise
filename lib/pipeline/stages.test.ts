@@ -222,9 +222,13 @@ describe("stages: container (auto)", () => {
     expect(a.id).toBe("A");
     // v426exitanchor re-pin: container cutting 303.7 -> 305.6
     // (travel only); v426stack15 combined measured below.
-    expectClose(a.cutting_seconds, 306.3, 1e-6);
+    // v426facingexitchord combined re-pin on top (travel only,
+    // facing exit = flown last run end; measured fresh
+    // rebased-tree plan): cutting 306.3 -> 305.5, total
+    // 606.3 -> 605.5 (travel 647.2 -> 606.7).
+    expectClose(a.cutting_seconds, 305.5, 1e-6);
     expectClose(a.change_seconds, 300, 1e-9);
-    expectClose(a.cutting_seconds + a.change_seconds, 606.3, 1e-6);
+    expectClose(a.cutting_seconds + a.change_seconds, 605.5, 1e-6);
     expect(job.tool_plan.error).toBeNull();
     // The layers are sorted into the chosen plan's order,
     // the same order Python's merged manifest carries — the
