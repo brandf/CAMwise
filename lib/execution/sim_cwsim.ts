@@ -22,7 +22,24 @@
 //             must round-trip bit-identically (an f32 pitch of
 //             0.1 reads back as 0.10000000149011612, and the
 //             raycast from the file would then differ from the
-//             grid's by a rounding error, not be identical)
+//             grid's by a rounding error, not be identical).
+//             A caller comparing its job pitch against this
+//             field compares EXACTLY, no tolerance
+//             (v426pitcharith, cwsimpitch §4.2, measured): every
+//             canonical derivation is bit-identical — choosePitch
+//             returns only 0.05 doubled k times, and the decimal
+//             literal, BASE_PITCH_MM * (1 << k), and the recorded
+//             sim.pitch_mm JSON round-trip land on the same f64.
+//             The derivations that differ are not pitch: sheet/nx
+//             is the ceil-quantized extent quotient (worst 0.80%
+//             off at pitch 0.1 over swept sheets), extent/nx and
+//             an inch round-trip sit 1 ulp off, an f32 snapshot
+//             pitch (sim_seek headers) 1.49e-8 relative off. So
+//             state an expected pitch from its f64 source (prep
+//             pitch_mm / recorded sim.pitch_mm), never recompute
+//             it from sheet, extent, or an f32 header — exact
+//             comparison refuses those loud instead of silently
+//             accepting a non-pitch as the resolution.
 //     39..46  topMm f64
 //     47..54  x0 f64
 //     55..62  y0 f64

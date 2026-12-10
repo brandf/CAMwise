@@ -414,6 +414,9 @@ describe("job caller contract (v426cwsimcaller)", () => {
     // readCwsim still loads the self-describing file.
     expect(readCwsim(file).grid.pitchMm).toBe(0.1);
     expect(readCwsim(file, HASH).grid.pitchMm).toBe(0.1);
+  });
+});
+
 describe("pitch derivation arithmetic (v426pitcharith, cwsimpitch §4.2)", () => {
   // Decision pin: the header pitch compares EXACTLY (the
   // expectedPitchMm seam, v426cwsimpitch), no tolerance. That is
