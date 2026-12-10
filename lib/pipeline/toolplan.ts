@@ -2535,11 +2535,14 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
  * child clean: child flown 9.941, base 56.838). Islands
  * attribute to the smallest loop bbox containing them,
  * each loop's clip proves by the bbox side gap against its
- * own bbox (bbox proof only here — the wall_gap proof
- * above needs the attributed form; a wall_gap-only child
- * layer prices as today, v426wallgapphantom pin), and the
- * step-edge guard reads the proving side of that loop's
- * bbox. A clipped loop prices neither its wall contour
+ * own bbox or by wall_gap_mm at a reentrant host wall
+ * (v426childreentrant: child L-notch wall_gap 6 / bbox gaps
+ * 10+ flies parent + island 46.896 s, bbox-only est 67.802;
+ * parent L-notch wall_gap 6 beside a clean child flies the
+ * child only 3.297 s, bbox-only est 31.895), each under the
+ * same step-edge guard as the forms above — proving-side
+ * touch for the bbox proof, reaching-only for the wall_gap
+ * proof. A clipped loop prices neither its wall contour
  * nor its attributed islands; unattributed islands price
  * as today. Attribution engages only for a single parent
  * loop when every child bbox is valid, inside the layer
@@ -2862,9 +2865,10 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
     }
     // Child-loop attribution (v426childclipprice): single
     // parent loop with child_outers and no complete
-    // loop_rings subtraction above. Bbox proof only (see
-    // doc). Sets clippedLoops/clippedIslands for the
-    // fallthrough pricing below.
+    // loop_rings subtraction above. Bbox + wall_gap proof
+    // via islandProvesClip (v426childreentrant, see doc).
+    // Sets clippedLoops/clippedIslands for the fallthrough
+    // pricing below.
     if ((e.loop_count ?? 1) === 1 && (e.child_outers?.length ?? 0) > 0 && mergedBb !== null) {
       const bb = mergedBb;
       const childOuters = e.child_outers!;
@@ -2897,10 +2901,11 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
           });
           if (host < 0) return;
           islandLoop.set(ii, host);
-          const lb = loopBoxes[host]!;
-          const gaps = [ib[0] - lb[0], lb[2] - ib[2], ib[1] - lb[1], lb[3] - ib[3]];
-          const proving = gaps.map((g) => g < tool.dia_mm - 0.01 - 1e-9);
-          if (proving.some(Boolean) && !stepPossible(ib, lb, proving)) {
+          // Same proof as every other form (v426childreentrant):
+          // bbox side gap against the host loop's bbox, or the
+          // true wall_gap_mm at a reentrant host wall, each
+          // under its step-edge guard.
+          if (islandProvesClip(isl, loopBoxes[host]!)) {
             clippedLoops.add(host);
           }
         });
