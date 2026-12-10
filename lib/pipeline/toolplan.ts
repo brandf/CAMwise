@@ -2156,7 +2156,13 @@ function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings,
  * descent over the full contour plus one planar revolution at
  * the bottom (two contour traversals, not one per stepdown
  * as the old formula charged), entered from clearance once
- * per loop. */
+ * per loop. A pocket island's finish contour (the island loop
+ * offset outward by the tool radius, flown helical + flat and
+ * re-entered from clearance like the wall contour) is priced
+ * per island record — perimeter_mm / loop_count exclude
+ * islands, so without this term the island contour priced at
+ * zero (estfinish §4.2, v426estfinishisland: circle island
+ * pocket flown 18.694 s vs est 12.196 s). */
 export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings): number {
   const e = layer.est;
   const perim = e.perimeter_mm ?? 0;
@@ -2178,13 +2184,37 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
   } else {
     contourPerim = perim + 2 * Math.PI * toolR;
   }
-  let total = (2 * contourPerim) / feed;
-  total += (contours * gap) / plunge; // air feed-down per loop
+  // Feed length is the flat revolution plus the helical
+  // descent's true length (the generator descends zTop->zBot
+  // over one revolution), split equally over the merged loops.
+  let total =
+    (contourPerim + contours * Math.hypot(contourPerim / contours, depth)) / feed;
+  // Island finish contours (pocket only — a profile finish
+  // flies none): each island record's contour is its perimeter
+  // offset outward by the tool radius, perim + 2*pi*toolR
+  // (exact: the outward offset takes round joins at convex
+  // corners — the form estPocketIsland prices and the
+  // classifier's IslandRecord comment documents), flown
+  // helical + flat and entered from clearance like a loop.
+  // Records with no usable perimeter price nothing (an
+  // island_count without records cannot be priced, never
+  // invented); every usable record is priced, as the generator
+  // flies every island contour.
+  let entered = contours;
+  if (layer.operation === "pocket") {
+    for (const isl of e.islands ?? []) {
+      if (!(isl.perim_mm > 0) || !Number.isFinite(isl.perim_mm)) continue;
+      const islContour = isl.perim_mm + 2 * Math.PI * toolR;
+      total += (islContour + Math.hypot(islContour, depth)) / feed;
+      entered += 1;
+    }
+  }
+  total += (entered * gap) / plunge; // air feed-down per contour
   // approach rapids: the first from clearance (horizontal),
-  // later ones from the previous loop's bottom (diagonal,
+  // later ones from the previous contour's bottom (diagonal,
   // mostly vertical)
   total += APPROACH_MM / RAPID_MM_S;
-  total += ((contours - 1) * (gap + depth + APPROACH_MM)) / RAPID_MM_S;
+  total += ((entered - 1) * (gap + depth + APPROACH_MM)) / RAPID_MM_S;
   // final retract (V3.14 leftovers, item 2 — the gouge fix):
   // the generator retracts to clearance at the end of the
   // finish entry, so the next operation's first rapid does not
