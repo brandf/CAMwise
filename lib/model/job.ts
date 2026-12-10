@@ -405,7 +405,7 @@ export interface LayerEstimate {
    * estimates. The merge case concatenates per outline, like
    * the pairs. */
   contour_sharp?: number;
-  contour_arcs?: ([number, number] | [number, number, number])[];
+  contour_arcs?: ([number, number] | [number, number, number] | [number, number, number, number])[];
   contour_round?: number;
   contour_round_joins?: [number, number][];
   /** Kink-join records (v426kinkstub, miterkinkprice §4.1):

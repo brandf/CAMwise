@@ -624,6 +624,138 @@ describe("contourFactors kinkJoins (v426kinkstub)", () => {
   });
 });
 
+// contourFactors swing emission interval (v426swingnontangent,
+// swingprice §4.1): the generator emits the vanished-arc swing
+// only where its full emission geometry passes — natural ends
+// of the offset neighbours on the rho circle, miter on both
+// offset neighbour segs, neighbour survival, gouge guard —
+// not just the guard, and not only for tangent line
+// neighbours. A kink delta at a junction makes the natural-end
+// deviation sqrt(rho^2+2Rr(1-cos delta))-rho, decreasing in
+// R: refusal is a LOWER bound (dMin) as well as the guard's
+// upper bound (dMax), so the entry may carry a fourth element
+// [theta, r, dMax, dMin]. Measured flown-vs-est in
+// battery_v426swingnontangent §0: delta=5deg never emits
+// (EM9.53 over-price +5.312 mm/level), delta=2deg emits only
+// R>=~5.2 (refused EM9.53 +5.180, exact R6), a tangent r10
+// arc neighbour swings exact to R5.6 then guard-refuses
+// (flip (5.6,5.65), R6 over-price +12.687), adjacent r4+r6
+// flips in (4.4,4.6), a concave fillet neighbour swings exact
+// to R6 and refuses by R7.9. On the base tree every one of
+// these arcs is a pair (no dMax carried) — RED.
+describe("contourFactors swing emission interval (v426swingnontangent)", () => {
+  const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
+    kind: "line",
+    p1: { x: x1, y: y1 },
+    p2: { x: x2, y: y2 },
+  });
+  const arc = (cx: number, cy: number, r: number, a0: number, a1: number): ClassSeg => ({
+    kind: "arc",
+    c: { x: cx, y: cy },
+    r,
+    a0,
+    a1,
+  });
+  // r4 theta90 corner, both line neighbours kinked by delta.
+  const kink = (deltaDeg: number): ClassSeg[] => {
+    const t = Math.tan((deltaDeg * Math.PI) / 180);
+    return [
+      line(0, 36 * t, 36, 0),
+      arc(36, 4, 4, -90, 0),
+      line(40, 4, 40 - 36 * t, 40),
+      line(40 - 36 * t, 40, 0, 40),
+      line(0, 40, 0, 36 * t),
+    ];
+  };
+  // Tangent r10 arc + tangent line neighbours, r4 theta45.
+  const arcNeighbour = (): ClassSeg[] => {
+    const u = { x: Math.cos(-Math.PI / 4), y: Math.sin(-Math.PI / 4) };
+    const J = { x: 30 + 10 * u.x, y: 10 + 10 * u.y };
+    const cB = { x: J.x - 4 * u.x, y: J.y - 4 * u.y };
+    const ex = cB.x + 4;
+    return [
+      line(0, 0, 30, 0),
+      arc(30, 10, 10, -90, -45),
+      arc(cB.x, cB.y, 4, -45, 0),
+      line(ex, cB.y, ex, 40),
+      line(ex, 40, 0, 40),
+      line(0, 40, 0, 0),
+    ];
+  };
+
+  test("kink delta=5deg: never emits, dMax = r", () => {
+    const f = contourFactors(kink(5));
+    expect(f.arcs.length).toBe(1);
+    expect(f.arcs[0]!.length).toBe(3);
+    expect(f.arcs[0]![0]).toBeCloseTo(Math.PI / 2, 9);
+    expect(f.arcs[0]![1]).toBe(4);
+    expect(f.arcs[0]![2]).toBe(4);
+  });
+
+  test("kink delta=2deg: emission interval [dMin ~5.2, dMax = 2r]", () => {
+    const f = contourFactors(kink(2));
+    expect(f.arcs.length).toBe(1);
+    const a = f.arcs[0] as number[];
+    expect(a.length).toBe(4);
+    expect(a[2]).toBeCloseTo(8, 6);
+    expect(a[3]).toBeCloseTo(5.2, 1);
+  });
+
+  test("tangent arc neighbour r10: guard dMax ~5.62; r10 arc never swings", () => {
+    const f = contourFactors(arcNeighbour());
+    expect(f.arcs.length).toBe(2);
+    // r10 arc: its r4 neighbour drops first (gap 2), so its
+    // own swing can never emit — dMax = r.
+    expect(f.arcs[0]).toEqual([Math.PI / 4, 10, 10]);
+    expect(f.arcs[1]!.length).toBe(3);
+    expect(f.arcs[1]![2]).toBeCloseTo(5.62, 1);
+  });
+
+  test("CW-wound arc neighbour reads the same dMax", () => {
+    const cw: ClassSeg[] = [...arcNeighbour()].reverse().map((s) =>
+      s.kind === "line" ? { kind: "line" as const, p1: s.p2, p2: s.p1 } : s,
+    );
+    const f = contourFactors(cw);
+    const r4 = f.arcs.find((a) => a[1] === 4)!;
+    expect(r4.length).toBe(3);
+    expect(r4[2]).toBeCloseTo(5.62, 1);
+  });
+
+  test("adjacent tangent arcs r4+r6: r4 flip ~4.5, r6 never swings", () => {
+    const u = { x: Math.cos(-Math.PI / 4), y: Math.sin(-Math.PI / 4) };
+    const J = { x: 36 + 4 * u.x, y: 4 + 4 * u.y };
+    const c2 = { x: J.x - 6 * u.x, y: J.y - 6 * u.y };
+    const ex = c2.x + 6;
+    const f = contourFactors([
+      line(0, 0, 36, 0),
+      arc(36, 4, 4, -90, -45),
+      arc(c2.x, c2.y, 6, -45, 0),
+      line(ex, c2.y, ex, 40),
+      line(ex, 40, 0, 40),
+      line(0, 40, 0, 0),
+    ]);
+    expect(f.arcs[0]!.length).toBe(3);
+    expect(f.arcs[0]![2]).toBeCloseTo(4.5, 1);
+    expect(f.arcs[1]).toEqual([Math.PI / 4, 6, 6]);
+  });
+
+  test("concave fillet neighbour: dMax in (6, 7.9), fillet stays a pair", () => {
+    const f = contourFactors([
+      line(10, 0, 40, 0),
+      line(40, 0, 40, 40),
+      line(40, 40, 20, 40),
+      line(20, 40, 20, 26),
+      arc(14, 26, 6, -90, 0),
+      arc(14, 16, 4, 90, 180),
+      line(10, 16, 10, 0),
+    ]);
+    expect(f.arcs[0]).toEqual([-Math.PI / 2, 6]);
+    expect(f.arcs[1]!.length).toBe(3);
+    expect(f.arcs[1]![2]).toBeGreaterThan(6);
+    expect(f.arcs[1]![2]).toBeLessThan(7.9);
+  });
+});
+
 describe("polySignedArea (v426loopccw)", () => {
   // polyArea is abs by design (Python poly_area parity);
   // winding decisions need the sign. Same summation, sign kept:

@@ -253,6 +253,70 @@ describe("offsetLoop vanished-arc facing swing (v426p02facing)", () => {
     expect(len).toBeCloseTo(63.9, 2);
   });
 
+  test("kinked neighbours delta=5deg: swing never emits, miter stands (v426swingnontangent)", () => {
+    // r4 theta90 corner, both line neighbours kinked 5deg: the
+    // offset lines' natural ends sit sqrt(rho^2+2Rr(1-cos5deg))
+    // from the arc centre, >0.01 off the rho circle at every
+    // R in (r,2r], so the emission check refuses and the flown
+    // contour is the miter form (165.036 at EM9.53; the
+    // estimator charged the 5.118 mm/level swing growth on top
+    // — battery_v426swingnontangent §0). Delta=2deg refuses at
+    // EM9.53 (169.720) but emits at R=6 (186.392, growth
+    // included): refusal is a lower bound on R there.
+    const kink = (deltaDeg: number): Loop => {
+      const t = Math.tan((deltaDeg * Math.PI) / 180);
+      const line = (x1: number, y1: number, x2: number, y2: number): Seg =>
+        ({ kind: "line", p1: { x: x1, y: y1 }, p2: { x: x2, y: y2 } });
+      return {
+        layer: "", closed: true,
+        segs: [
+          line(0, 36 * t, 36, 0),
+          { kind: "arc", c: { x: 36, y: 4 }, r: 4, a0: -Math.PI / 2, a1: 0, ccw: true },
+          line(40, 4, 40 - 36 * t, 40),
+          line(40 - 36 * t, 40, 0, 40),
+          line(0, 40, 0, 36 * t),
+        ],
+      };
+    };
+    const len = (loop: Loop, r: number) =>
+      offsetLoop(loop, -r, { join: "round" })!.reduce((a, s) => a + segLen(s), 0);
+    expect(len(kink(5), R)).toBeCloseTo(165.036, 2);
+    expect(len(kink(2), R)).toBeCloseTo(169.72, 2);
+    expect(len(kink(2), 6)).toBeCloseTo(186.392, 2);
+  });
+
+  test("tangent arc neighbour: swings to R=5.5, guard-refused at R=6 (v426swingnontangent)", () => {
+    // r4 theta45 arc between a tangent r10 arc and a tangent
+    // line: natural ends land on the rho circle (tangent arc
+    // neighbour, pe = J-R*u), so the swing emits — flown
+    // 180.184 at R=5.5 — until the guard flips in (5.6,5.65)
+    // against the bottom wall; at R=6 the miter stands
+    // (172.210) while the estimator charged the 12.653
+    // mm/level growth (no dMax carried for arc neighbours on
+    // the base tree).
+    const u = { x: Math.cos(-Math.PI / 4), y: Math.sin(-Math.PI / 4) };
+    const J = { x: 30 + 10 * u.x, y: 10 + 10 * u.y };
+    const cB = { x: J.x - 4 * u.x, y: J.y - 4 * u.y };
+    const ex = cB.x + 4;
+    const line = (x1: number, y1: number, x2: number, y2: number): Seg =>
+      ({ kind: "line", p1: { x: x1, y: y1 }, p2: { x: x2, y: y2 } });
+    const loop: Loop = {
+      layer: "", closed: true,
+      segs: [
+        line(0, 0, 30, 0),
+        { kind: "arc", c: { x: 30, y: 10 }, r: 10, a0: -Math.PI / 2, a1: -Math.PI / 4, ccw: true },
+        { kind: "arc", c: cB, r: 4, a0: -Math.PI / 4, a1: 0, ccw: true },
+        line(ex, cB.y, ex, 40),
+        line(ex, 40, 0, 40),
+        line(0, 40, 0, 0),
+      ],
+    };
+    const len = (r: number) =>
+      offsetLoop(loop, -r, { join: "round" })!.reduce((a, s) => a + segLen(s), 0);
+    expect(len(5.5)).toBeCloseTo(180.184, 2);
+    expect(len(6)).toBeCloseTo(172.21, 2);
+  });
+
   test("control: narrow 40x11 at R=4.4 swings (below the guard flip)", () => {
     // R=4.4 < ~4.525: the guard passes and the contour grows
     // by 4*0.4*(2+3pi/2) = 10.740 over the 66.800 miter rect.

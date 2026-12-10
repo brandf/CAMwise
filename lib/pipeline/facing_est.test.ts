@@ -604,3 +604,54 @@ describe("facing estimator kink-join stubs (v426kinkstub)", () => {
     expect(estPocket(kink8(), makeEndmill(5, st), st)).toBeCloseTo(1090.04, 2);
   });
 });
+
+// v426swingnontangent (swingprice §4.1): non-tangent/arc-
+// neighbour swing refusal. The generator's emission geometry
+// (natural ends on the rho circle, miter on both offset
+// neighbour segs, neighbour survival, gouge guard) makes the
+// swing an interval [dMin, dMax] in tool radius: a 2deg kink
+// at an r4 corner refuses below R~5.2 (natural-end deviation
+// decreasing in R) and emits above it, a 5deg kink never
+// emits, a tangent arc neighbour guard-refuses above its
+// flip. contour_arcs carries [theta, r, dMax, dMin] when
+// dMin > r (quad), [theta, r, dMax] otherwise; estFacing
+// charges the growth only inside the interval. Fixture: 40x20
+// layer, four r4 arcs with interval [5.2, 8] — EM9.53
+// (toolR 4.765, below dMin) and EM8.80 (4.4) price no swing
+// (12.371 / 14.634, the dMax=r price), EM12.70 (6.35, inside)
+// prices the growth (11.444, the pair price). RED on base:
+// the fourth element is ignored, EM9.53 reads 13.055.
+describe("facing estimator swing interval (v426swingnontangent)", () => {
+  const st = toolplanSettings(CFG);
+  st._part_z_top = {};
+  const layer = () =>
+    facingLayer("X__FACING", "X", 3, {
+      area_mm2: 800,
+      perimeter_mm: 120,
+      min_width_mm: 20,
+      depth_mm: 3,
+      bbox_mm: [0, 0, 40, 20],
+      loop_count: 1,
+      edge_ys_mm: [0, 20],
+      contour_sharp: 0,
+      contour_round: 0,
+      contour_arcs: [
+        [1.571, 4, 8, 5.2],
+        [1.571, 4, 8, 5.2],
+        [1.571, 4, 8, 5.2],
+        [1.571, 4, 8, 5.2],
+      ],
+    });
+
+  test("EM9.53 below dMin: the refused swings price 0", () => {
+    expect(estPocket(layer(), makeEndmill(9.53, st), st)).toBeCloseTo(12.37, 2);
+  });
+
+  test("EM8.80 below dMin: the refused swings price 0", () => {
+    expect(estPocket(layer(), makeEndmill(8.8, st), st)).toBeCloseTo(14.63, 2);
+  });
+
+  test("control: EM12.70 inside [dMin, dMax]: the swings price", () => {
+    expect(estPocket(layer(), makeEndmill(12.7, st), st)).toBeCloseTo(11.44, 2);
+  });
+});
