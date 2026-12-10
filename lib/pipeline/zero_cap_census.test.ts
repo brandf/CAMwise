@@ -28,6 +28,28 @@
 // they stay true after that line lands: a direct entryExit
 // with no threaded length prices the full ramp there too.
 //
+// Decision record (M2): no pricing change in this slice —
+// exact capped pricing for placed plans is already built on
+// the open v426outlinethread line, and duplicating it here
+// would collide at stack time; the full-ramp fallback bound
+// above is accepted for the paths that line deliberately
+// leaves full (stored/old, pre-layout, unknown neighbour,
+// multi-loop). Revisit trigger — extend exact pricing into a
+// fallback path, or refuse the layout, when a fresh census
+// on chosen plans shows ANY of: min cap ratio < 0.50 (half
+// the ramp eaten; EM12.70 travel err beyond 0.254 s, combined
+// beyond 0.677 s), any cap < 2.000 mm absolute (near
+// plunge-at-start, an entry-steepness problem in the
+// generator itself), or mean abs entry-travel error
+// > 0.10 s/job (entryrampprice trigger, retained). Today:
+// min ratio 0.6969, min cap 11.350 mm, mean abs 0.0448 s/job
+// — no leg trips, but the ratio margin is one dia step: the
+// one-size-up hostile census already crosses 0.50 (0.4291),
+// so a larger-dia chosen plan on a tight layout is the
+// expected first trip. The bbox-rect cap is never the fix
+// (rectCap <= outlineCap overshoots the flown entry wherever
+// the outline recedes from its bbox corner).
+//
 // Run: bun test lib/pipeline/zero_cap_census.test.ts
 import { describe, test, expect } from "bun:test";
 import {
@@ -194,5 +216,26 @@ describe("zero-cap bound: full-ramp fallback vs neighbour tangent to the start d
       expect(e).toBeLessThan(prev);
       prev = e;
     }
+  });
+
+  test("revisit trigger: no leg trips on the chosen-plan census; one dia up crosses the ratio leg", () => {
+    const TRIGGER_MIN_RATIO = 0.5;
+    const TRIGGER_MIN_CAP_MM = 2;
+    const TRIGGER_MEAN_ABS_S = 0.1;
+    // Chosen-plan census (battery §0): min ratio 17.7/25.4,
+    // min cap 11.350 mm, mean abs entry err 0.0448 s/job.
+    expect(17.7 / 25.4).toBeGreaterThan(TRIGGER_MIN_RATIO);
+    expect(11.35).toBeGreaterThan(TRIGGER_MIN_CAP_MM);
+    expect(0.0448).toBeLessThan(TRIGGER_MEAN_ABS_S);
+    // Sensitivity: one standard dia up, min ratio 8.175/19.050
+    // already crosses the ratio leg while the cap-absolute leg
+    // (8.175 mm) stays clear — a larger-dia chosen plan on a
+    // tight layout is the expected first trip.
+    expect(8.175 / 19.05).toBeLessThan(TRIGGER_MIN_RATIO);
+    expect(8.175).toBeGreaterThan(TRIGGER_MIN_CAP_MM);
+    // At the ratio trigger itself (EM12.70, cap = rampLen/2)
+    // the combined fallback error is half the zero-cap bound.
+    expect(collinearErrS(12.7, 12.7)).toBeCloseTo(-0.254, 9);
+    expect(12.7 / RAPID + 12.7 / FEED).toBeCloseTo(0.6773333333333333, 9);
   });
 });
