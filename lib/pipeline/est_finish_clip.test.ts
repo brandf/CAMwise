@@ -163,6 +163,10 @@ describe("estFinish: clipped-by-island finish prices zero", () => {
     // merge (base be5c6a8 itself 27 pass / 1 fail on this pin:
     // v426estfinish per-loop Steiner contour landed between the
     // clip measurement and its landing; no child_outers here).
+    // Adjudicated legitimate at v426clipmultipin (decision pin
+    // below): the re-pin already stands on HEAD, so the
+    // notchgap battery §6 re-pin filing is stale — no further
+    // re-pin or fix is owed on this value.
     const L = pocket({
       perimeter_mm: 376.992, depth_mm: 8, loop_count: 2,
       bbox_mm: [20, 20, 200, 80], island_count: 1,
