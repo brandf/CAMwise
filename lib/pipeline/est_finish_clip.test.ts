@@ -455,3 +455,203 @@ describe("generator hostile: step-overcut finish ring flies (§5)", () => {
     expect(estS).toBe(0);
   });
 });
+
+// wall_gap_mm proof (notchgap §4.1, v426wallgapphantom): the
+// classifier now emits the TRUE island-wall gap, so a stored/hand
+// plan carrying wall_gap_mm with a clipping finish dia is provably
+// clipped even at a reentrant wall where every bbox side gap is
+// wide (L-notch: bbox gaps 14/16/18/32, true gap 6). The planner
+// already refuses to SELECT such a finish (islandFinishClipGapMm);
+// estFinish still priced it — the stored/hand phantom. Measured
+// §0 (battery_v426wallgapphantom_2026-12-10.log, probe
+// ~/workspace/tmp-scratch/v426wallgapphantom/probe.ts, EM6.35
+// feed 30 plunge 10, depth 8): L-notch wall_gap 6, known-empty
+// siblings, base est 28.598; generator hand finish flies 0 moves
+// + finish_clipped_by_island, also with a deeper pocket on the
+// far (left) wall. A deeper pocket in the notch quadrant
+// ([0,44,44,70], sharing the proving y=44 face) also flies 0 in
+// this form (the variable-offset ring falls back around the
+// reentrant corner), but the guard stays the §5 over-approx: a
+// qualifying sibling reaching within a diameter of the island
+// prices as today, since the wall_gap proof names no proving
+// side and a step edge on the proving face cannot be ruled out
+// from stored fields (rect gap 5 + deeper neighbour flies 34,
+// pin above). A sibling touching only a bbox side whose gap is
+// already >= dia - 0.01 cannot rescue: the uniform ring does not
+// clip on that side, and had that side's bbox gap been under
+// dia - 0.01 it would be a proving side and the touch arm of
+// the guard would fire.
+const notch = (wallGap?: number, extra: Partial<PlanInputLayer["est"]> = {}): PlanInputLayer => ({
+  layer: "POCKET_D8.00", operation: "pocket", part: "P01",
+  start_depth: 0, cut_depth: 8, floor_z: 2,
+  est: {
+    perimeter_mm: 280, area_mm2: 3756, depth_mm: 8, min_width_mm: 14,
+    corner_radius_mm: 0, bbox_mm: [0, 0, 70, 70], loop_count: 1,
+    island_count: 1,
+    islands: [{
+      perim_mm: 120, bbox_mm: [14, 18, 54, 38],
+      start_mm: [54, 28], outward_mm: [1, 0],
+      ...(wallGap !== undefined ? { wall_gap_mm: wallGap } : {}),
+    }],
+    ...extra,
+  },
+});
+const deeperNotch = () =>
+  sibling("POCKET_D12.00", "pocket", [0, 44, 44, 70], { floor_z: 0 });
+
+describe("estFinish: wall_gap_mm proves the clip at a reentrant wall", () => {
+  test("L-notch wall_gap 6, known-empty siblings: est 0", () => {
+    // Base: 28.598 phantom, generator flies 0 (pin below).
+    expect(estFinish(notch(6), tool, st, [])).toBe(0);
+  });
+
+  test("boundary: wall_gap 6.30 clipped, 6.34 flown at full price", () => {
+    expect(estFinish(notch(6.3), tool, st, [])).toBe(0);
+    expect(estFinish(notch(6.34), tool, st, [])).toBeCloseTo(28.598, 3);
+  });
+
+  test("island touching the wall (wall_gap 0): est 0", () => {
+    expect(estFinish(notch(0), tool, st, [])).toBe(0);
+  });
+
+  test("absent wall_gap_mm: priced as today, never invented", () => {
+    expect(estFinish(notch(), tool, st, [])).toBeCloseTo(28.598, 3);
+  });
+
+  test("invalid wall_gap_mm (negative / NaN): priced as today", () => {
+    for (const g of [-1, Number.NaN]) {
+      expect(estFinish(notch(g), tool, st, [])).toBeCloseTo(28.598, 3);
+    }
+  });
+
+  test("smaller tool fits the true gap: priced, not clipped", () => {
+    // EM4.76 dia < wall_gap 6: the generator flies both contours.
+    const small = makeEndmill(4.76, st);
+    expect(estFinish(notch(6), small, st, [])).toBeCloseTo(35.810, 3);
+  });
+
+  test("siblings unknown (absent): priced as today", () => {
+    expect(estFinish(notch(6), tool, st)).toBeCloseTo(28.598, 3);
+  });
+
+  test("deeper pocket in the notch quadrant: priced as today (§5 guard)", () => {
+    expect(estFinish(notch(6), tool, st, [deeperNotch()])).toBeCloseTo(28.598, 3);
+  });
+
+  test("qualifying sibling with no bbox: priced as today", () => {
+    const tc = sibling("THROUGH_CUT", "profile", null);
+    expect(estFinish(notch(6), tool, st, [tc])).toBeCloseTo(28.598, 3);
+  });
+
+  test("deeper pocket on the far wall only: zero stands", () => {
+    // Touches the left bbox side (gap 14, ring does not clip
+    // there) and reaches nowhere near the island; generator
+    // flies 0 (pin below).
+    const left = sibling("POCKET_D12.00", "pocket", [-60, 0, 0, 44], { floor_z: 0 });
+    expect(estFinish(notch(6), tool, st, [left])).toBe(0);
+  });
+
+  test("outer profile containing the layer: zero stands", () => {
+    const outer = sibling("PROFILE_THRU", "profile", [-10, -10, 80, 80]);
+    expect(estFinish(notch(6), tool, st, [outer])).toBe(0);
+  });
+
+  test("shallower / equal-floor pocket in the notch: zero stands", () => {
+    for (const floor_z of [2, 6]) {
+      const s = sibling("POCKET_D8.00", "pocket", [0, 44, 44, 70], { floor_z });
+      expect(estFinish(notch(6), tool, st, [s])).toBe(0);
+    }
+  });
+
+  test("deeper pocket in the notch on another part: zero stands", () => {
+    const s = { ...deeperNotch(), part: "P02" };
+    expect(estFinish(notch(6), tool, st, [s])).toBe(0);
+  });
+
+  test("multi-loop merged layer: priced as today (no attribution)", () => {
+    expect(estFinish(notch(6, { loop_count: 2 }), tool, st, []))
+      .toBeCloseTo(28.242, 3);
+  });
+
+  test("child_outers present: priced, child contour included", () => {
+    const L = notch(6, {
+      child_outers: [{
+        bbox_mm: [58, 43, 72, 57], perimeter_mm: 43.982,
+        shrink: 6.283, start_mm: [72, 50],
+      }],
+    });
+    expect(estFinish(L, tool, st, [])).toBeCloseTo(31.204, 3);
+  });
+
+  test("wall_gap on an island with a degenerate bbox: priced as today", () => {
+    // No usable island bbox => the step-edge guard cannot rule a
+    // rescue out, so the proof does not fire.
+    const L = notch(6);
+    L.est.islands = [{
+      perim_mm: 120, bbox_mm: [54, 18, 14, 38],
+      start_mm: [54, 28], outward_mm: [1, 0], wall_gap_mm: 6,
+    }];
+    expect(estFinish(L, tool, st, [])).toBeCloseTo(28.598, 3);
+  });
+});
+
+// Generator-level pin: L-notch hand finish EM6.35 flies 0 with
+// no neighbour and with a deeper pocket on the far wall; the
+// wall_gap est must agree (0), not price the 28.598 phantom.
+function flyNotch(neighbour: "none" | "farleft") {
+  const dir = mkdtempSync(join(SCRATCH, "notch-" + neighbour + "-"));
+  DIRS.push(dir);
+  const poly = (layer: string, pts: [number, number][]) =>
+    `  0\nLWPOLYLINE\n  8\n${layer}\n 90\n${pts.length}\n 70\n1\n` +
+    pts.map(([x, y]) => ` 10\n${x}\n 20\n${y}\n`).join("");
+  let ents =
+    poly("POCKET_D8.00", [[0, 0], [70, 0], [70, 70], [44, 70], [44, 44], [0, 44], [0, 0]]) +
+    poly("POCKET_D8.00", [[14, 18], [54, 18], [54, 38], [14, 38], [14, 18]]);
+  const layers: PlanInputLayer[] = [notch(6)];
+  if (neighbour === "farleft") {
+    ents += poly("POCKET_D12.00", [[-60, 0], [0, 0], [0, 44], [-60, 44], [-60, 0]]);
+    layers.push(sibling("POCKET_D12.00", "pocket", [-60, 0, 0, 44],
+      { floor_z: 0, cut_depth: 12 }));
+  }
+  writeFileSync(join(dir, "job.dxf"),
+    `  0\nSECTION\n  2\nENTITIES\n${ents}  0\nENDSEC\n  0\nEOF\n`);
+  writeFileSync(join(dir, "job.json"), JSON.stringify({
+    job_version: 3, job_id: "notch-" + neighbour, config_snapshot: {}, z_top: 10,
+    parts: [{ name: "P01", height_mm: 10, z_top: 10, top_z: 10 }],
+    material: null, suggested_material: { x: 200, y: 200, thickness: 10 },
+    layers,
+    tool_plan: { chosen: "A", plans: [{ id: "A",
+      tools: [{ id: "EM6.35", kind: "endmill", dia_mm: 6.35, feed_mm_s: 30,
+        plunge_mm_s: 10, spindle_rpm: 20000, stepdown_mm: 3.0, stepover_mm: 2.54 }],
+      layers: [{ operation: "pocket", kind: "finish", layer: "POCKET_D8.00",
+        tool_id: "EM6.35", allowance_mm: 0, tabs: null }] }] },
+    cut_order: ["drill", "pocket", "profile"],
+  }, null, 2));
+  const env = toolpathsEnvelope(dir) as {
+    ok: boolean;
+    toolpaths?: { operations: { moves: unknown[]; skipped?: { reason: string }[] }[] };
+  };
+  expect(env.ok).toBe(true);
+  const op = env.toolpaths!.operations[0]!;
+  return {
+    moves: op.moves.length,
+    skipped: (op.skipped ?? []).map((s) => s.reason),
+    estS: estFinish(layers[0]!, tool, st, layers.slice(1)),
+  };
+}
+
+describe("generator hostile: L-notch wall_gap finish flies nothing", () => {
+  test("no neighbour: flies 0 clipped, est 0", () => {
+    const { moves, skipped, estS } = flyNotch("none");
+    expect(moves).toBe(0);
+    expect(skipped).toContain("finish_clipped_by_island");
+    expect(estS).toBe(0);
+  });
+
+  test("deeper pocket on the far wall: flies 0 clipped, est 0", () => {
+    const { moves, skipped, estS } = flyNotch("farleft");
+    expect(moves).toBe(0);
+    expect(skipped).toContain("finish_clipped_by_island");
+    expect(estS).toBe(0);
+  });
+});
