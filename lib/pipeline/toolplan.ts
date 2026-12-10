@@ -502,6 +502,33 @@ function passes(cutMm: number, stepdownMm: number): number {
   return Math.max(1, Math.ceil(cutMm / Math.max(stepdownMm, 0.1)));
 }
 
+/** Effective rough stepdown for the pocket/profile
+ * estimators (v426bullstepdown, helical3d §4.3): mirrors
+ * toolpaths.ts toolEffectiveStepdownMm — a bull-nose rough
+ * step is clamped to >= its corner radius so no torus ridge
+ * survives below the finish's reach. Only buildPocket and
+ * buildProfile clamp; buildFacing and the bore helix fly
+ * raw stepdown, so estFacing/estBore deliberately do NOT
+ * call this. The classification mirrors the generator's
+ * profile derivation (makeBullNose): only 0 < rc < R is a
+ * bull-nose profile — rc == 0 normalises flat and rc == R
+ * normalises ball-nose, both unclamped; a missing/non-finite
+ * rc prices raw (the estimator stays total; the generator
+ * refuses such a tool outright). */
+function estStepdownMm(tool: PlanTool): number {
+  const rc = tool.corner_radius_mm;
+  if (
+    tool.kind === "bull-nose" &&
+    typeof rc === "number" &&
+    Number.isFinite(rc) &&
+    rc > 0 &&
+    rc < tool.dia_mm / 2
+  ) {
+    return Math.max(tool.stepdown_mm, rc);
+  }
+  return tool.stepdown_mm;
+}
+
 // ---------------------------------------------------------------------
 // Estimators (mirror ts/toolpaths.ts move for move)
 // ---------------------------------------------------------------------
@@ -905,7 +932,7 @@ function estPocketFilled(
   const depth = e.depth_mm ?? layer.cut_depth;
   const feed = Math.max(tool.feed_mm_s, 0.1);
   const plunge = Math.max(tool.plunge_mm_s, 0.1);
-  const stepdown = Math.max(tool.stepdown_mm, 0.1);
+  const stepdown = Math.max(estStepdownMm(tool), 0.1);
   const stepover = Math.max(tool.stepover_mm, 0.1);
   const toolR = tool.dia_mm / 2.0;
   const gap = clearanceGapMm(layer, st);
@@ -1297,7 +1324,7 @@ function estPocketIsland(
 
   const feed = Math.max(tool.feed_mm_s, 0.1);
   const plunge = Math.max(tool.plunge_mm_s, 0.1);
-  const stepdown = Math.max(tool.stepdown_mm, 0.1);
+  const stepdown = Math.max(estStepdownMm(tool), 0.1);
   const stepover = Math.max(tool.stepover_mm, 0.1);
   const toolR = tool.dia_mm / 2.0;
   const gap = clearanceGapMm(layer, st);
@@ -2047,7 +2074,7 @@ export function estPocket(
   const depth = e.depth_mm ?? layer.cut_depth;
   const feed = Math.max(tool.feed_mm_s, 0.1);
   const plunge = Math.max(tool.plunge_mm_s, 0.1);
-  const stepdown = Math.max(tool.stepdown_mm, 0.1);
+  const stepdown = Math.max(estStepdownMm(tool), 0.1);
   const stepover = Math.max(tool.stepover_mm, 0.1);
   const toolR = tool.dia_mm / 2.0;
   const gap = clearanceGapMm(layer, st);
@@ -2580,7 +2607,7 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
   const depth = e.depth_mm ?? layer.cut_depth;
   const feed = Math.max(tool.feed_mm_s, 0.1);
   const plunge = Math.max(tool.plunge_mm_s, 0.1);
-  const stepdown = Math.max(tool.stepdown_mm, 0.1);
+  const stepdown = Math.max(estStepdownMm(tool), 0.1);
   const gap = clearanceGapMm(layer, st);
   const contours = loopCount(layer);
   const tabs = tabsForLayer(layer, st);
