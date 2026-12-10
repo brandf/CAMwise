@@ -380,3 +380,67 @@ describe("multi-loop slot ring-0 ramp is per-loop (v426rampring0)", () => {
     expect(got).toBeCloseTo(62.6551345418668, 6);
   });
 });
+
+// v426ramphorizmultiloop census (base 919b377): the brief's
+// slot/else per-loop ring-0 hypot already landed as
+// v426rampring0 (ad8d0b4, in the 21-slice stack) — slot splits
+// per loop above, else is single-contour guarded (merged ==
+// per-loop) and multi-loop else prices pure MRR (control
+// above). Stored five-job layers carry no loop_rings at all,
+// so no production delta remains there. The hostile residual
+// in the same form: loop_rings is trusted on length alone, so
+// a stored/hand-written record set whose perim_mm values do
+// not sum to the layer's merged perimeter_mm (the classifier
+// merge sums both, 3 dp) prices a ramp — and tail/entry terms
+// — for geometry the layer does not have: two 30x12 slots
+// (merged fallback 30.860506) read 700.640 with perim 10000x2,
+// 15.830 with perim 0x2, NaN/Infinity with non-finite perim,
+// and throw on null/missing-notch records. Bogus records must
+// fall back to the merged form exactly, as absent records do.
+describe("bogus loop_rings fall back to merged (v426ramphorizmultiloop)", () => {
+  const twoSlots = (loop_rings?: unknown) =>
+    layer({
+      area_mm2: 720, perimeter_mm: 168, min_width_mm: 12, depth_mm: 9,
+      bbox_mm: [0, 0, 70, 12], shrink: 16, loop_count: 2,
+      ...(loop_rings !== undefined
+        ? { loop_rings: loop_rings as PlanInputLayer["est"]["loop_rings"] }
+        : {}),
+    });
+  const ring = (perim_mm: unknown, extra: Record<string, unknown> = {}) => ({
+    perim_mm, shrink: 8, collapse_mm: 6, notches: [], ...extra,
+  });
+  const merged = () => estPocket(twoSlots(), tool, st);
+
+  test("control: consistent records still split per loop", () => {
+    const got = estPocket(twoSlots([ring(84), ring(84)]), tool, st);
+    expect(got).toBeGreaterThan(merged());
+    expect(got - merged()).toBeCloseTo(0.011509, 6);
+  });
+
+  test.each([
+    ["huge perim", [ring(10000), ring(10000)]],
+    ["zero perim", [ring(0), ring(0)]],
+    ["negative perim", [ring(-84), ring(-84)]],
+    ["NaN perim", [ring(NaN), ring(84)]],
+    ["infinite perim", [ring(Infinity), ring(84)]],
+    ["string perim", [ring("84"), ring(84)]],
+    ["perim sum mismatch", [ring(84), ring(10)]],
+    ["null records", [null, null]],
+    ["missing notches", [
+      { perim_mm: 84, shrink: 8, collapse_mm: 6 },
+      { perim_mm: 84, shrink: 8, collapse_mm: 6 },
+    ]],
+    ["NaN collapse", [ring(84, { collapse_mm: NaN }), ring(84)]],
+    ["NaN start", [ring(84, { start_mm: [NaN, 0] }), ring(84, { start_mm: [40, 0] })]],
+  ])("%s: merged fallback, byte-identical to absent", (_name, rings) => {
+    expect(estPocket(twoSlots(rings), tool, st)).toBe(merged());
+  });
+
+  test("rounding-scale perim mismatch still splits (classifier 3 dp)", () => {
+    // Each record and the merged perimeter round to 3 dp, so a
+    // legit sum can differ by ~0.001/loop; that must not trip
+    // the fallback and lose the per-loop split.
+    const got = estPocket(twoSlots([ring(84.001), ring(84.001)]), tool, st);
+    expect(got).toBeGreaterThan(merged());
+  });
+});
