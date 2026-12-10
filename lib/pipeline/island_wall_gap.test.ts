@@ -68,6 +68,7 @@ function notchLayer(opts: {
   fillet?: number | null;
   wallGap?: number;
   minWidth?: number;
+  islandBbox?: [number, number, number, number];
 }): PlanInputLayer {
   return {
     layer: "POCKET_D8.00",
@@ -89,7 +90,7 @@ function notchLayer(opts: {
       islands: [
         {
           perim_mm: 120,
-          bbox_mm: [14, 18, 54, 38],
+          bbox_mm: opts.islandBbox ?? [14, 18, 54, 38],
           start_mm: [54, 28],
           outward_mm: [1, 0],
           ...(opts.wallGap !== undefined ? { wall_gap_mm: opts.wallGap } : {}),
@@ -180,6 +181,66 @@ describe("planner: won't-fly island finish is not selected (L-notch)", () => {
   test("absent wall_gap_mm: selects as today, never invented", () => {
     const fin = finishEntries(notchLayer({}));
     expect(fin.some((f) => f.tool_id === "EM6.35" && Math.abs(f.seconds - 28.6) < 0.01)).toBe(true);
+  });
+});
+
+// Bogus hand-written wall_gap_mm (wallgapphantom §4.4,
+// v426boguswallgap). The true gap never exceeds the island's
+// bbox side gap (the ray from the island's extreme point to
+// its bbox side exits the pocket within that gap — the
+// classifier's own fold comment), so a wall_gap_mm above the
+// bbox gap is geometrically impossible: the record is
+// inconsistent and earns no trust beyond the bbox bound.
+// Measured §0 (battery_v426boguswallgap_2026-12-10.log, probe
+// ~/workspace/tmp-scratch/v426boguswallgap/probe.ts): island
+// bbox [5,18,54,38] (bbox gap 5) carrying wall_gap 20, stale
+// min_width 14 — base planner selects an EM6.35 finish (priced
+// 0 by the estimator's bbox proof; the generator clips it
+// whole), exactly the phantom the guard exists to refuse. An
+// island record outside the layer bbox, or with a degenerate
+// bbox, carrying wall_gap 0 blocks every finish on base —
+// hand-written nonsense the estimator already refuses.
+// The understated direction is NOT refutable from stored
+// fields: wall_gap 0 against a bbox gap of 14 is geometrically
+// possible (a reentrant face touching the island), so it is
+// trusted exactly as a classifier value — that trust model is
+// pinned, not fixed. Classifier values are rounded down 3 dp
+// and never overstate the channel.
+describe("planner: bogus wall_gap_mm is validated against the bbox", () => {
+  test("overstated wall_gap 20 vs bbox gap 5: EM6.35 refused, EM4.76 remains", () => {
+    const fin = finishEntries(notchLayer({
+      wallGap: 20, islandBbox: [5, 18, 54, 38],
+    }));
+    expect(fin.filter((f) => f.dia > 5.01)).toEqual([]);
+    expect(fin.some((f) => f.tool_id === "EM4.76")).toBe(true);
+  });
+
+  test("overstated but bbox gap still wide (20 vs 14): EM6.35 stands", () => {
+    // The bbox bound is 14, which clips nothing at EM6.35 —
+    // validation clamps to the bound, it does not blanket-ban.
+    const fin = finishEntries(notchLayer({ wallGap: 20 }));
+    expect(fin.some((f) => f.tool_id === "EM6.35")).toBe(true);
+  });
+
+  test("island bbox outside the layer bbox, wall_gap 0: record refused", () => {
+    const fin = finishEntries(notchLayer({
+      wallGap: 0, islandBbox: [100, 18, 140, 38],
+    }));
+    expect(fin.some((f) => f.tool_id === "EM6.35")).toBe(true);
+  });
+
+  test("degenerate island bbox, wall_gap 0: record refused", () => {
+    const fin = finishEntries(notchLayer({
+      wallGap: 0, islandBbox: [54, 18, 14, 38],
+    }));
+    expect(fin.some((f) => f.tool_id === "EM6.35")).toBe(true);
+  });
+
+  test("understated wall_gap 0 vs bbox gap 14: trusted (unrefutable)", () => {
+    // A reentrant face can truly touch the island inside a
+    // wide bbox gap; no stored field refutes the value.
+    const fin = finishEntries(notchLayer({ wallGap: 0 }));
+    expect(fin).toEqual([]);
   });
 });
 

@@ -596,6 +596,52 @@ describe("estFinish: wall_gap_mm proves the clip at a reentrant wall", () => {
     expect(estFinish(L, tool, st, [])).toBeCloseTo(2.605, 3);
   });
 
+  // Bogus overstated wall_gap_mm (wallgapphantom §4.4,
+  // v426boguswallgap): the true gap never exceeds the bbox
+  // side gap, so wall_gap 6 against a bbox gap of 5 is
+  // geometrically impossible. The inconsistent record earns
+  // no wall proof (and its weaker reaching-only guard): only
+  // the bbox proof stands, with its proving-side touch guard.
+  // Measured §0 (probe ~/workspace/tmp-scratch/
+  // v426boguswallgap/probe.ts): island [5,18,54,38], deeper
+  // sibling touching the proving (left) side far from the
+  // island ([-60,60,0,70]) — base est 0 via the bogus wall
+  // proof; absent wall_gap prices 28.598 (bbox proof guarded);
+  // consistent wall_gap 5 zeroes via the wall proof.
+  const bogusNotch = (wallGap: number) => {
+    const L = notch(wallGap);
+    L.est.islands = [{
+      perim_mm: 120, bbox_mm: [5, 18, 54, 38],
+      start_mm: [54, 28], outward_mm: [1, 0], wall_gap_mm: wallGap,
+    }];
+    return L;
+  };
+  const touchFar = () =>
+    sibling("POCKET_D12.00", "pocket", [-60, 60, 0, 70], { floor_z: 0 });
+
+  test("bogus wall_gap 6 vs bbox gap 5: wall proof refused, priced", () => {
+    expect(estFinish(bogusNotch(6), tool, st, [touchFar()]))
+      .toBeCloseTo(28.598, 3);
+  });
+
+  test("consistent wall_gap 5 vs bbox gap 5: wall proof stands, est 0", () => {
+    expect(estFinish(bogusNotch(5), tool, st, [touchFar()])).toBe(0);
+  });
+
+  test("rounding slack: wall_gap 5.002 consistent, 5.01 refused", () => {
+    // Bboxes and wall_gap are 3 dp records; 0.002 slack
+    // mirrors the island-in-loop containment tolerance.
+    expect(estFinish(bogusNotch(5.002), tool, st, [touchFar()])).toBe(0);
+    expect(estFinish(bogusNotch(5.01), tool, st, [touchFar()]))
+      .toBeCloseTo(28.598, 3);
+  });
+
+  test("bogus wall_gap, no sibling: bbox proof still zeroes", () => {
+    // Refusing the wall proof does not resurrect the phantom:
+    // the bbox gap 5 alone proves the clip unguarded.
+    expect(estFinish(bogusNotch(20), tool, st, [])).toBe(0);
+  });
+
   test("wall_gap on an island with a degenerate bbox: priced as today", () => {
     // No usable island bbox => the step-edge guard cannot rule a
     // rescue out, so the proof does not fire.
