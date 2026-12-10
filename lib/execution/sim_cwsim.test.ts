@@ -198,6 +198,40 @@ describe("named refusals", () => {
     expect(() => readCwsim(bytes)).not.toThrow();
   });
 
+  test("stock mismatch: shifted-origin copy refused at the caller seam (v426cwsimorigin)", () => {
+    // seekfresh section 4.5: identical moves => identical toolpaths hash,
+    // so the hash check passes on a .cwsim copied to a shifted-origin
+    // job; the caller-supplied job stock is the only thing that can
+    // refuse it. goodBytes: origin (0,0), top 10, 256 cols @ 0.1.
+    const bytes = goodBytes();
+    const stock: StockSpec = {
+      x_min: 0, y_min: 0, x_mm: 25.6, y_mm: 25.6,
+      top_mm: 10, suggested_thickness_mm: null,
+    };
+    // Identical-origin path unchanged, and a sheet size the grid
+    // ceil-quantizes to the recorded extent (25.55 -> 256 @ 0.1)
+    // is the same stock as far as the header can state.
+    expect(readCwsim(bytes, HASH, stock).grid.x0).toBe(0);
+    expect(readCwsim(bytes, HASH, { ...stock, x_mm: 25.55, y_mm: 25.55 }).grid.y0).toBe(0);
+    // No expected stock = the self-describing archive read, unchanged.
+    expect(readCwsim(bytes, HASH).grid.x0).toBe(0);
+    for (const shifted of [
+      { ...stock, x_min: 5 },
+      { ...stock, y_min: 3 },
+      { ...stock, top_mm: 12 },
+      { ...stock, x_mm: 30 },
+      { ...stock, x_mm: 20 },
+      { ...stock, y_mm: 30 },
+    ]) {
+      try {
+        readCwsim(bytes, HASH, shifted);
+        expect.unreachable();
+      } catch (err) {
+        expect((err as CwsimError).code).toBe("cwsim_stock_mismatch");
+      }
+    }
+  });
+
   test("bad chunk (a corrupted payload)", () => {
     const bytes = goodBytes();
     // Corrupt the first payload byte (the zstd stream) — the
