@@ -196,7 +196,11 @@ export interface IslandRecord {
    * whose min_width predates the fold still cannot select a
    * won't-fly finish. Absent means the layer predates the
    * field: the planner prices/selects as today, never
-   * invented. */
+   * invented. Consumers validate it against the bbox side
+   * gap, which the true gap never exceeds: an overstated
+   * (bogus hand-written) value is clamped/refused, while an
+   * understated one is unrefutable from stored fields and
+   * trusted as emitted (v426boguswallgap). */
   wall_gap_mm?: number;
   /** Proving face for wall_gap_mm (v426wallgapface): the
    * outer-boundary line segment [x1, y1, x2, y2] attaining

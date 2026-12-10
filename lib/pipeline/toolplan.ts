@@ -3630,6 +3630,16 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
     // nothing — gap + thickness < 0.01 escapes the ring and
     // thickness is not recorded. Invalid wall_gap_mm is no
     // signal and does not block the bbox proof.
+    // wall_gap_mm above the bbox side gap (v426boguswallgap):
+    // the true gap never exceeds that bound, so an overstated
+    // value is geometrically impossible and earns no wall
+    // proof — in particular not its weaker reaching-only
+    // guard; only the bbox proof, with its proving-side touch
+    // guard, stands. An understated wall_gap_mm is not
+    // refutable from stored fields (a reentrant face can sit
+    // anywhere inside the bbox gap) and is trusted exactly as
+    // a classifier value; classifier values round down 3 dp
+    // and never overstate the channel.
     const islandProvesClip = (
       isl: NonNullable<typeof e.islands>[number],
       loopBb: Bbox | null,
@@ -3640,12 +3650,14 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
       if (loopBb !== null &&
           (ib[0] < loopBb[0] - 0.002 || ib[1] < loopBb[1] - 0.002 ||
            ib[2] > loopBb[2] + 0.002 || ib[3] > loopBb[3] + 0.002)) return false;
+      let bboxGap: number | null = null;
       const wallGap = isl.wall_gap_mm;
       if (
         typeof wallGap === "number" && Number.isFinite(wallGap) &&
         wallGap >= 0 && wallGap <= 0.01
       ) return false;
       if (loopBb !== null) {
+        bboxGap = Math.min(ib[0] - loopBb[0], loopBb[2] - ib[2], ib[1] - loopBb[1], loopBb[3] - ib[3]);
         const gaps = [ib[0] - loopBb[0], loopBb[2] - ib[2], ib[1] - loopBb[1], loopBb[3] - ib[3]];
         if (gaps.some((g) => g <= 0.01)) return false;
         const proving = gaps.map((g) => g < tool.dia_mm - 0.01 - 1e-9);
@@ -3654,6 +3666,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
       if (typeof wallGap !== "number" || !Number.isFinite(wallGap) || wallGap < 0) {
         return false;
       }
+      if (bboxGap !== null && wallGap > bboxGap + 0.002) return false;
       // Sub-toolR band (wallgapphantom §4.3): no step ring
       // rescues 0.01 < g < toolR - 0.01 (see doc), so neither
       // known siblings nor the guard are needed. Recorded
@@ -5063,13 +5076,46 @@ export function pricedTravelSeconds(ordered: readonly E3Entry[]): {
  * variant/pair for the layer, though the generator would fly
  * the other loops' finish. The estimator prices that case
  * per loop now (v426loopislandattr attribution); the
- * planner refusal stands as the conservative residual. */
+ * planner refusal stands as the conservative residual.
+ *
+ * Bogus records (v426boguswallgap): the true gap never
+ * exceeds the island's bbox side gap against the layer bbox
+ * (on a merged layer the loop bbox sits inside the merged
+ * bbox, so the merged bound still holds), so a wall_gap_mm
+ * above that bound is geometrically impossible — the
+ * effective gap clamps to the bound instead of trusting the
+ * overstated value and selecting a finish the generator
+ * clips. An island record with a degenerate bbox, or one
+ * outside the layer bbox, is hand-written nonsense and is
+ * refused outright, mirroring the estimator. An understated
+ * wall_gap_mm cannot be refuted from stored fields (a
+ * reentrant face can sit anywhere inside the bbox gap) and
+ * is trusted exactly as a classifier value. With no usable
+ * layer bbox there is no bound to validate against and the
+ * value is trusted as today; an absent wall_gap_mm still
+ * never blocks. */
 function islandFinishClipGapMm(layer: PlanInputLayer, diaMm: number): number | null {
   if (layer.operation !== "pocket") return null;
+  const validBox = (b: unknown): b is [number, number, number, number] =>
+    Array.isArray(b) && b.length === 4 &&
+    b.every((v) => typeof v === "number" && Number.isFinite(v)) &&
+    b[2] > b[0] && b[3] > b[1];
+  const lb = validBox(layer.est.bbox_mm) ? layer.est.bbox_mm : null;
   for (const isl of layer.est.islands ?? []) {
     const gap = isl.wall_gap_mm;
     if (typeof gap !== "number" || !Number.isFinite(gap) || gap < 0) continue;
-    if (diaMm > gap + 0.01 + 1e-9) return gap;
+    const ib = isl.bbox_mm;
+    if (!validBox(ib)) continue;
+    let effective = gap;
+    if (lb !== null) {
+      if (ib[0] < lb[0] - 0.002 || ib[1] < lb[1] - 0.002 ||
+          ib[2] > lb[2] + 0.002 || ib[3] > lb[3] + 0.002) continue;
+      const bboxGap = Math.min(
+        ib[0] - lb[0], lb[2] - ib[2], ib[1] - lb[1], lb[3] - ib[3],
+      );
+      effective = Math.min(gap, bboxGap);
+    }
+    if (diaMm > effective + 0.01 + 1e-9) return effective;
   }
   return null;
 }
