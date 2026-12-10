@@ -1422,8 +1422,16 @@ describe("heavy-region mid-slice resim (v424sweep)", () => {
     // (0.1) — the staging log was built by the GPU replay at 0.05,
     // so seekGridFor (prepareSimGrid + the log's tier table) throws
     // a range error (tier table 494 entries vs the prep grid's 133).
-    // This mirrors probe_resim2 exactly.
-    const grid = createSimGrid(prep.stock, data.pitchMm, data.nx, data.ny);
+    // This mirrors probe_resim2, except the stock spec also comes
+    // from the LOG HEADER (top/pitch/origin), not prep.stock
+    // (v426snapheavygrid M2, same shape as the 750 ms bar test):
+    // the fixture pair has drifted — prep.stock top_mm is 21.8
+    // while the staging log header top is 22 (origin 0/0 both).
+    // prep itself stays: seekTo resimulates the job's moves.
+    const grid = createSimGrid(
+      { x_min: data.x0, y_min: data.y0, x_mm: data.nx * data.pitchMm, y_mm: data.ny * data.pitchMm, top_mm: data.topMm, suggested_thickness_mm: null },
+      data.pitchMm, data.nx, data.ny,
+    );
     // The resim grid must carry the LOG HEADER's scalars — it
     // seeks in this log, so origin/pitch/dims/top come from the
     // header, not the job (v426snapheavygrid M1 pin): the fixture
