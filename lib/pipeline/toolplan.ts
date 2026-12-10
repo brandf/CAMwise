@@ -588,15 +588,113 @@ function clearanceGapMm(layer: PlanInputLayer, st: ToolplanSettings): number {
   return Math.max(...Object.values(zt)) + 5.0 - zt[part]!;
 }
 
+/** Descriptor-field plausibility (v426descriptorfields2,
+ * swingdmaxnan §4.3 — the fields beside perimeter/area/bbox):
+ * loop_count / depth_mm / min_width_mm / edge_ys_mm and the
+ * island / child / notch records were unguarded, so a stored
+ * or hand-written est could poison (NaN loop_count/depth),
+ * throw (Infinity loop_count array length), explode (1e6
+ * loops, 1e5 depth, 1e9 record perim), price negative
+ * seconds (depth -100), add phantom raster lines (NaN
+ * edge_y passes the bounds/dedupe gates), or admit any tool
+ * (min_width Infinity fits). Same pattern as plausibleShrink:
+ * finite and inside physical caps — loop_count 1..1000
+ * (bench max 11 merged), depth 0..1000 (bench max 30, 1 m
+ * stock), min_width 0<w<=10000 (bench max 99.5, 10 m sheet
+ * side), record perim 0<p<=1e6 (1 km contour), record
+ * bbox/start inside the sheet caps. Implausible prices the
+ * absent-field fallback (1 loop, cut_depth, width 0 / bbox
+ * min side, edge_y skipped, record ignored / island branch
+ * fails safe to the MRR, notch not a ledge); legit prices
+ * do not move. Producer-side sanitize is a separate slice
+ * (v426descriptorsanitize); wall_gap_mm is v426boguswallgap. */
+function plausibleLoopCount(v: unknown): v is number {
+  return typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 1000;
+}
+
 /** Closed contours in this layer (the classifier counts
- * merged profile loops in est["loop_count"]; 1 when
- * absent). */
+ * merged profile loops in est["loop_count"]; 1 when absent
+ * or implausible). */
 function loopCount(layer: PlanInputLayer): number {
-  try {
-    return Math.max(1, Math.trunc(layer.est.loop_count ?? 1));
-  } catch {
-    return 1;
-  }
+  const v = layer.est.loop_count;
+  return plausibleLoopCount(v) ? v : 1;
+}
+
+function plausibleDepth(v: unknown): v is number {
+  return typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1000;
+}
+
+/** The depth a consumer prices: est.depth_mm when plausible,
+ * else the layer's cut_depth, else 0. */
+function depthMm(layer: { est?: LayerEstimate; cut_depth: number }): number {
+  if (plausibleDepth(layer.est?.depth_mm)) return layer.est.depth_mm;
+  return plausibleDepth(layer.cut_depth) ? layer.cut_depth : 0;
+}
+
+function plausibleMinWidth(v: unknown): v is number {
+  return typeof v === "number" && Number.isFinite(v) && v > 0 && v <= 10000;
+}
+
+/** The min width a consumer prices/selects on: the field when
+ * plausible, else 0 (the absent-field form — no tool fits). */
+function minWidthMm(est: LayerEstimate): number {
+  return plausibleMinWidth(est.min_width_mm) ? est.min_width_mm : 0;
+}
+
+function plausibleRecordBox(b: unknown): b is [number, number, number, number] {
+  return (
+    Array.isArray(b) && b.length === 4 &&
+    b.every((v) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= 1e6) &&
+    b[2] > b[0] && b[3] > b[1] && b[2] - b[0] <= 10000 && b[3] - b[1] <= 10000
+  );
+}
+
+function plausibleRecordPoint(pt: unknown): pt is [number, number] {
+  return (
+    Array.isArray(pt) && pt.length === 2 &&
+    pt.every((v) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= 1e6)
+  );
+}
+
+function plausibleRecordPerim(v: unknown): v is number {
+  return typeof v === "number" && Number.isFinite(v) && v > 0 && v <= 1e6;
+}
+
+type IslandRec = NonNullable<LayerEstimate["islands"]>[number];
+type ChildRec = NonNullable<LayerEstimate["child_outers"]>[number];
+
+function plausibleIslandRecord(isl: IslandRec): boolean {
+  return (
+    plausibleRecordPerim(isl.perim_mm) &&
+    plausibleRecordBox(isl.bbox_mm) &&
+    plausibleRecordPoint(isl.start_mm) &&
+    plausibleRecordPoint(isl.outward_mm) &&
+    Math.abs(Math.hypot(isl.outward_mm[0], isl.outward_mm[1]) - 1) <= 0.01
+  );
+}
+
+function plausibleChildRecord(c: ChildRec): boolean {
+  return (
+    plausibleRecordPerim(c.perimeter_mm) &&
+    plausibleRecordBox(c.bbox_mm) &&
+    plausibleRecordPoint(c.start_mm) &&
+    c.shrink !== null && c.shrink !== undefined
+  );
+}
+
+/** The ledge test (width < 2*toolR and mouth <= 2*toolR, the
+ * generator's fillNarrowSlots criterion) on a plausible notch
+ * record: hostile width/mouth/orig/bbox is not a ledge, so it
+ * cannot poison or under-price the filled model. */
+function isLedgeNotch(n: PocketNotch, toolR: number): boolean {
+  return (
+    typeof n.width_mm === "number" && Number.isFinite(n.width_mm) && n.width_mm >= 0 &&
+    typeof n.mouth_mm === "number" && Number.isFinite(n.mouth_mm) && n.mouth_mm >= 0 &&
+    typeof n.orig_mm === "number" && Number.isFinite(n.orig_mm) &&
+    n.orig_mm >= 0 && n.orig_mm <= 1e6 &&
+    plausibleRecordBox(n.bbox_mm) &&
+    n.width_mm < 2 * toolR && n.mouth_mm <= 2 * toolR
+  );
 }
 
 function isThroughCut(layer: PlanInputLayer): boolean {
@@ -928,7 +1026,7 @@ function estDrill(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings): 
   const centres = sortedCentres(layer);
   const n = centres.length > 0 ? centres.length : Math.trunc(e.hole_count ?? 1);
   const startDepth = layer.start_depth ?? 0.0;
-  const cutDepth = e.depth_mm ?? layer.cut_depth;
+  const cutDepth = depthMm(layer);
   const fullDepth = startDepth + cutDepth;
   const peck = Math.max(tool.dia_mm, 0.1);
   const gap = clearanceGapMm(layer, st);
@@ -991,7 +1089,7 @@ export function estBore(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSetti
   const n = centres.length > 0 ? centres.length : Math.trunc(e.hole_count ?? 1);
   const dia = e.hole_dia_mm ?? layer.diameter ?? 0;
   const startDepth = layer.start_depth ?? 0.0;
-  const cutDepth = e.depth_mm ?? layer.cut_depth;
+  const cutDepth = depthMm(layer);
   const fullDepth = startDepth + cutDepth;
   const stepdown = Math.max(tool.stepdown_mm, 0.1);
   const dep = layer.depends_on;
@@ -1016,10 +1114,10 @@ export function estBore(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSetti
     // decision pin (bore_rh_gate.test.ts): never assigned, so
     // it cannot rank a plan; pricing it at true 3D would
     // price a cut that never flies.
-    const p = passes(e.depth_mm ?? layer.cut_depth, stepdown);
+    const p = passes(depthMm(layer), stepdown);
     const perHole =
       (Math.PI * dia * p) / Math.max(tool.feed_mm_s, 0.1) +
-      (e.depth_mm ?? layer.cut_depth) / Math.max(tool.plunge_mm_s, 0.1) +
+      (depthMm(layer)) / Math.max(tool.plunge_mm_s, 0.1) +
       0.5;
     return n * perHole;
   }
@@ -1291,7 +1389,7 @@ function estPocketFilled(
 ): number {
   const e = layer.est;
   const perim = e.perimeter_mm ?? 0;
-  const depth = e.depth_mm ?? layer.cut_depth;
+  const depth = depthMm(layer);
   const feed = Math.max(tool.feed_mm_s, 0.1);
   const plunge = Math.max(tool.plunge_mm_s, 0.1);
   const stepdown = Math.max(estStepdownMm(tool), 0.1);
@@ -1340,16 +1438,7 @@ function estPocketFilled(
     islandRecs !== null &&
     islandRecs.length > 0 &&
     islandRecs.length === (e.island_count ?? 0) &&
-    islandRecs.every(
-      (isl) =>
-        isl.perim_mm > 0 &&
-        isl.bbox_mm &&
-        isl.bbox_mm[2] > isl.bbox_mm[0] &&
-        isl.bbox_mm[3] > isl.bbox_mm[1] &&
-        isl.start_mm &&
-        isl.outward_mm &&
-        Math.abs(Math.hypot(isl.outward_mm[0], isl.outward_mm[1]) - 1) <= 0.01,
-    )
+    islandRecs.every((isl) => plausibleIslandRecord(isl))
       ? islandRecs
       : [];
   // Interval ring model (filled+island, see header): rect
@@ -1935,15 +2024,7 @@ function estPocketIsland(
   // Single island only (see the header note).
   if (islands.length !== 1) return null;
   const isl = islands[0]!;
-  if (
-    !(isl.perim_mm > 0) ||
-    !isl.bbox_mm ||
-    !isl.start_mm ||
-    !isl.outward_mm ||
-    Math.abs(Math.hypot(isl.outward_mm[0], isl.outward_mm[1]) - 1) > 0.01
-  ) {
-    return null;
-  }
+  if (!plausibleIslandRecord(isl)) return null;
   const outerStart = e.start_mm ?? null;
   const windingCcw = e.winding_ccw ?? null;
   if (outerStart === null || windingCcw === null || windingCcw === undefined) return null;
@@ -2002,9 +2083,7 @@ function estPocketIsland(
   // a non-host child still prices in the fallthrough,
   // there is no per-child fallthrough term here.
   for (const c of childOuters) {
-    if (!c.bbox_mm || !(c.perimeter_mm > 0) || c.shrink === null || c.shrink === undefined || !c.start_mm) {
-      return null;
-    }
+    if (!plausibleChildRecord(c)) return null;
   }
 
   const feed = Math.max(tool.feed_mm_s, 0.1);
@@ -2013,7 +2092,7 @@ function estPocketIsland(
   const stepover = Math.max(tool.stepover_mm, 0.1);
   const toolR = tool.dia_mm / 2.0;
   const gap = clearanceGapMm(layer, st);
-  const depth = e.depth_mm ?? layer.cut_depth;
+  const depth = depthMm(layer);
   // The generator's ring pitch (pocketRings, bull-nose floor
   // coverage V4.17): stepover capped at the tool's floor
   // radius when 0 < floorR < stepover. floorR by kind, as
@@ -2608,6 +2687,9 @@ export function facingLineYs(
   if (!valid.some((y) => Math.abs(y - yBot) <= 0.05)) valid.push(yBot);
   if (!valid.some((y) => Math.abs(y - yTop) <= 0.05)) valid.push(yTop);
   for (const ey of edgeYsMm) {
+    // A non-finite edge Y would pass both gates below (NaN
+    // comparisons are false) and add phantom lines.
+    if (typeof ey !== "number" || !Number.isFinite(ey)) continue;
     for (const y of [ey + toolR, ey - toolR]) {
       if (y < y0 - 1e-9 || y > y1 + 1e-9) continue;
       if (valid.some((l) => Math.abs(l - y) <= 0.05)) continue;
@@ -2626,7 +2708,7 @@ export function estFacing(
   const e = layer.est;
   const area = e.area_mm2 ?? 0;
   const perim = e.perimeter_mm ?? 0;
-  const depth = e.depth_mm ?? layer.cut_depth;
+  const depth = depthMm(layer);
   // Zero-depth facing (V4.26 facingphantomzero): the part top
   // IS the stock top, buildFacing's zLevels is empty and the
   // generator flies nothing (zero-move entry, zero_depth skip)
@@ -2869,9 +2951,11 @@ export function estFacing(
     // side / 2, so no outline survives 2d >= min side), but the
     // test lives here, on the sharp sum — the 2π fallback shares
     // the hole pre-existing (out of scope).
-    const minSide =
-      e.min_width_mm ??
-      (bbox ? Math.min(bbox[2] - bbox[0], bbox[3] - bbox[1]) : undefined);
+    const minSide = plausibleMinWidth(e.min_width_mm)
+      ? e.min_width_mm
+      : bbox
+        ? Math.min(bbox[2] - bbox[0], bbox[3] - bbox[1])
+        : undefined;
     const vanished = minSide !== undefined && 2 * toolR >= minSide;
     contourLen = degenerateTerm
       ? Math.max(0, perim - 2 * Math.PI * toolR)
@@ -2984,7 +3068,7 @@ function pocketCuttingRings(
   const rings = layer.est.loop_rings;
   if (rings === undefined || rings.length !== contours || contours <= 1) return null;
   return rings.filter((r) => {
-    const filled = r.notches.some((n) => n.width_mm < 2 * toolR && n.mouth_mm <= 2 * toolR);
+    const filled = r.notches.some((n) => isLedgeNotch(n, toolR));
     return r.collapse_mm > genWallOff || filled;
   });
 }
@@ -3127,8 +3211,8 @@ export function estPocket(
     area = fullArea;
   }
   const perim = e.perimeter_mm ?? 0;
-  const minWidth = e.min_width_mm ?? 0;
-  const depth = e.depth_mm ?? layer.cut_depth;
+  const minWidth = minWidthMm(e);
+  const depth = depthMm(layer);
   const feed = Math.max(tool.feed_mm_s, 0.1);
   const plunge = Math.max(tool.plunge_mm_s, 0.1);
   const stepdown = Math.max(estStepdownMm(tool), 0.1);
@@ -3193,9 +3277,7 @@ export function estPocket(
   // only — a merged layer's bbox/shrink span several pockets,
   // and the filled branch's single-outline model does not apply.
   const notches = e.notches ?? [];
-  const ledges = notches.filter(
-    (n) => n.width_mm < 2 * toolR && n.mouth_mm <= 2 * toolR,
-  );
+  const ledges = notches.filter((n) => isLedgeNotch(n, toolR));
   const bbox = e.bbox_mm ?? null;
   // The filled/else branches read the guarded factor, not
   // the raw est value: a degenerate or trimmed-spike shrink
@@ -3540,7 +3622,7 @@ export function estPocket(
   if (rings !== undefined && rings.length === contours && contours > 1) {
     let tailLen = 0;
     for (const r of rings) {
-      const filled = r.notches.some((n) => n.width_mm < 2 * toolR && n.mouth_mm <= 2 * toolR);
+      const filled = r.notches.some((n) => isLedgeNotch(n, toolR));
       const skipped = r.collapse_mm <= genWallOff;
       if (filled || skipped) continue;
       // A spiked ring's flat prices Steiner, not the clamped
@@ -3773,7 +3855,7 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
   layer = guardedDescriptorLayer(layer);
   const e = layer.est;
   const perim = e.perimeter_mm ?? 0;
-  const depth = e.depth_mm ?? layer.cut_depth;
+  const depth = depthMm(layer);
   const feed = Math.max(tool.feed_mm_s, 0.1);
   const plunge = Math.max(tool.plunge_mm_s, 0.1);
   const stepdown = Math.max(estStepdownMm(tool), 0.1);
@@ -4424,7 +4506,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
         overlap(sb[0], sb[2], ib[0] - dia, ib[2] + dia) &&
         overlap(sb[1], sb[3], ib[1] - dia, ib[3] + dia);
       if (!reachesIsland) return false;
-      const outlineBb = mergedBb ?? ((e.loop_count ?? 1) === 1 ? loopBb : null);
+      const outlineBb = mergedBb ?? (loopCount(layer) === 1 ? loopBb : null);
       const outlineProfile =
         other.operation === "profile" && outlineBb !== null &&
         sb[0] < outlineBb[0] - TOL && sb[1] < outlineBb[1] - TOL &&
@@ -4488,7 +4570,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
       siblings === undefined || qualifying.some((other) => {
         const sb = other.est.bbox_mm;
         if (!validBox(sb)) return true;
-        const outlineBb = mergedBb ?? ((e.loop_count ?? 1) === 1 ? loopBb : null);
+        const outlineBb = mergedBb ?? (loopCount(layer) === 1 ? loopBb : null);
         const outlineProfile =
           other.operation === "profile" && outlineBb !== null &&
           sb[0] < outlineBb[0] - TOL && sb[1] < outlineBb[1] - TOL &&
@@ -4709,7 +4791,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
     // moves at all, so the price is 0 (approach/retract
     // terms included). No attribution needed — there is
     // only one loop the island can belong to.
-    if ((e.loop_count ?? 1) === 1 && !(e.child_outers?.length)) {
+    if (loopCount(layer) === 1 && !(e.child_outers?.length)) {
       if (islands.some((isl) => islandProvesClip(isl, mergedBb, { perim: e.perimeter_mm, shrink: e.shrink }))) return 0;
     }
     // Attributed per-loop subtraction: complete, consistent
@@ -4720,12 +4802,12 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
     const toolR = tool.dia_mm / 2.0;
     if (
       rings !== undefined && loops !== undefined &&
-      Number.isInteger(loops) && loops >= 1 && rings.length === loops &&
+      plausibleLoopCount(loops) && rings.length === loops &&
       e.island_count === islands.length &&
       islands.every((isl) =>
         Number.isInteger(isl.loop_index) &&
         isl.loop_index! >= 0 && isl.loop_index! < loops &&
-        isl.perim_mm > 0 && Number.isFinite(isl.perim_mm) &&
+        plausibleRecordPerim(isl.perim_mm) &&
         validBox(isl.bbox_mm))
     ) {
       const contours = rings.map((r) => r.perim_mm - shrinkFactor(r.shrink) * toolR);
@@ -4756,7 +4838,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
           // its parent loop clips), per contour, with the
           // entered/approach/retract terms recomputed for
           // the contours actually entered.
-          const depth = e.depth_mm ?? layer.cut_depth;
+          const depth = depthMm(layer);
           const feed = Math.max(tool.feed_mm_s, 0.1);
           const plunge = Math.max(tool.plunge_mm_s, 0.1);
           const gap = clearanceGapMm(layer, st);
@@ -4776,7 +4858,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
             entered += 1;
           }
           for (const child of e.child_outers ?? []) {
-            if (!(child.perimeter_mm > 0) || !Number.isFinite(child.perimeter_mm)) continue;
+            if (!plausibleRecordPerim(child.perimeter_mm)) continue;
             // Vanishing child (collapse <= toolR) flies no
             // ring here either (v426steinerchild; sliver band
             // above toolR stays priced, v426steinersliver pin
@@ -4818,7 +4900,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
     // fallthrough pricing below; in a multi-loop layer only
     // child hosts (index >= 1) can clip — the merged parent
     // contour (index 0) prices as today.
-    const parentLoops = e.loop_count ?? 1;
+    const parentLoops = loopCount(layer);
     if (
       Number.isInteger(parentLoops) && parentLoops >= 1 &&
       (e.child_outers?.length ?? 0) > 0 && mergedBb !== null
@@ -4896,7 +4978,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
     }
   }
   const perim = e.perimeter_mm ?? 0;
-  const depth = e.depth_mm ?? layer.cut_depth;
+  const depth = depthMm(layer);
   const feed = Math.max(tool.feed_mm_s, 0.1);
   const plunge = Math.max(tool.plunge_mm_s, 0.1);
   const gap = clearanceGapMm(layer, st);
@@ -5020,7 +5102,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
   if (layer.operation === "pocket") {
     for (const [ii, isl] of (e.islands ?? []).entries()) {
       if (clippedIslands.has(ii)) continue;
-      if (!(isl.perim_mm > 0) || !Number.isFinite(isl.perim_mm)) continue;
+      if (!plausibleRecordPerim(isl.perim_mm)) continue;
       const islContour = islandContourLen(isl, toolR);
       if (islContour === null) continue; // vanished: no contour, no entry
       total += (islContour + Math.hypot(islContour, depth)) / feed;
@@ -5082,7 +5164,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
     // island, skipped whole with its islands above.
     for (const [ci, child] of (e.child_outers ?? []).entries()) {
       if (clippedLoops.has(ci + 1)) continue;
-      if (!(child.perimeter_mm > 0) || !Number.isFinite(child.perimeter_mm)) continue;
+      if (!plausibleRecordPerim(child.perimeter_mm)) continue;
       const filledChild = childFilledPerim(child, toolR);
       if (
         !filledChild.filled &&
@@ -6049,9 +6131,7 @@ export function entryExit(e: E3Entry): { entry: [number, number]; exit: [number,
       vLast !== undefined
     ) {
       let march = 0;
-      const filled = last.notches.some(
-        (n) => n.width_mm < 2 * toolR && n.mouth_mm <= 2 * toolR,
-      );
+      const filled = last.notches.some((n) => isLedgeNotch(n, toolR));
       if ((est.island_count ?? 0) === 0 && !filled) {
         const dMax = Math.min(
           last.collapse_mm,
@@ -6320,7 +6400,7 @@ function finishVariant(
     // at all — the generator would emit empty level entries
     // that fail job-model validation — so the pocket stays a
     // single pass and the finish variant skips it.
-    const minWidth = L.est.min_width_mm ?? null;
+    const minWidth = plausibleMinWidth(L.est.min_width_mm) ? L.est.min_width_mm : null;
     if (minWidth !== null && minWidth !== undefined && minWidth <= 2 * (roughR + allow)) {
       out.push(e);
       continue;
@@ -6460,7 +6540,8 @@ function toolCapMm(
  * BRA-22: the clearance is proportional to the tool — half
  * its diameter — capped at the old flat 0.5 mm. */
 export function fits(toolDia: number, minWidthMm: number): boolean {
-  return toolDia <= minWidthMm - Math.min(0.5, 0.5 * toolDia);
+  const mw = plausibleMinWidth(minWidthMm) ? minWidthMm : 0;
+  return toolDia <= mw - Math.min(0.5, 0.5 * toolDia);
 }
 
 /** How far a too-wide tool would cut into each wall of a
@@ -6471,7 +6552,8 @@ export function fits(toolDia: number, minWidthMm: number): boolean {
  * failing clearance stays a hard failure; only a too-wide
  * tool is rescued, by running down the channel centreline). */
 export function overcutMmPerSide(toolDia: number, minWidthMm: number): number {
-  return Math.max(0.0, (toolDia - minWidthMm) / 2.0);
+  const mw = plausibleMinWidth(minWidthMm) ? minWidthMm : 0;
+  return Math.max(0.0, (toolDia - mw) / 2.0);
 }
 
 /** The overcut a pocket/slot of this width may take (B24):
@@ -6483,7 +6565,8 @@ export function overcutMmPerSide(toolDia: number, minWidthMm: number): number {
  * the overcut never exceeds a quarter of the feature's
  * width. */
 export function overcutLimitMmPerSide(minWidthMm: number, st: ToolplanSettings): number {
-  return Math.min(st.max_overcut_mm_per_side, 0.25 * minWidthMm);
+  const mw = plausibleMinWidth(minWidthMm) ? minWidthMm : 0;
+  return Math.min(st.max_overcut_mm_per_side, 0.25 * mw);
 }
 
 /** Largest endmill this layer's part may use for a PROFILE
@@ -6533,7 +6616,7 @@ export function pickPocketTool(
   st: ToolplanSettings,
   profileCap?: number | null,
 ): [PlanTool | null, number | null] {
-  const mw = minWidthMm;
+  const mw = plausibleMinWidth(minWidthMm) ? minWidthMm : 0;
   const limit = overcutLimitMmPerSide(mw, st);
   let cands = [...emSet].sort((a, b) => b - a).filter(
     (d) => fits(d, mw) || (d > mw && overcutMmPerSide(d, mw) <= limit + 1e-9),
@@ -6576,7 +6659,7 @@ export function profileToolDiameter(
       fitting = emSizes;
     } else {
       // through-cut slot: the tool must fit the slot
-      const mw = L.est.min_width_mm ?? 0;
+      const mw = minWidthMm(L.est);
       fitting = emSizes.filter((d) => fits(d, mw));
     }
     if (cap !== null) fitting = fitting.filter((d) => d <= cap + 1e-9);
@@ -7000,7 +7083,7 @@ export function estVCarve(L: PlanInputLayer, tool: PlanTool, st: ToolplanSetting
     seconds += (e.flat_across_mm ?? 0) / 50;
     return seconds;
   }
-  if ((L.est.min_width_mm ?? 0) >= tool.dia_mm && bPlunges === 0) {
+  if (minWidthMm(L.est) >= tool.dia_mm && bPlunges === 0) {
     const angle = L.est.vbit_angle_deg!;
     const step = 2 * 0.05 * Math.tan(((angle / 2) * Math.PI) / 180);
     seconds += (L.est.area_mm2 ?? 0) / (step * feed);
@@ -7034,7 +7117,7 @@ export function unadmittedPockets(
   if (!closest) return out;
   for (const L of layers) {
     if (L.operation !== "pocket") continue;
-    const mw = L.est.min_width_mm ?? 0;
+    const mw = minWidthMm(L.est);
     if (!(mw > 0)) continue;
     const admitted = emSizes.some(
       (d) => fits(d, mw) || (d > mw && overcutMmPerSide(d, mw) <= overcutLimitMmPerSide(mw, st) + 1e-9),
@@ -7488,7 +7571,7 @@ export function planTools(
           // instead of costing a change. The overcut rides on
           // the entry (and the plan, and the report) — never
           // silent.
-          const mw = e.min_width_mm ?? 0;
+          const mw = minWidthMm(e);
           const cap = toolCapMm(L, partMinDim, st);
           const [tool, overcut] = pickPocketTool(emSet, emTools, mw, cap, st);
           if (tool === null || overcut === null) {
@@ -7573,7 +7656,7 @@ export function planTools(
           // stop. (That is also how F13's step-boundary overcut
           // differs: it cuts into a step that is cut away later,
           // not outside the part.)
-          const mw = e.min_width_mm ?? 0;
+          const mw = minWidthMm(e);
           let fitting = [...emSet].sort((a, b) => b - a).filter((d) => fits(d, mw));
           const cap = toolCapMm(L, partMinDim, st);
           if (cap !== null) {
@@ -7623,7 +7706,7 @@ export function planTools(
             // tool overcuts both walls symmetrically by construction
             // -- and the estimator prices that offset contour
             // (estProfile's overcut argument), not the centreline.
-            const mw = e.min_width_mm ?? 0;
+            const mw = minWidthMm(e);
             const [plainTool, overcut] = pickPocketTool(emSet, emTools, mw, cap, st, pcap);
             if (plainTool === null || overcut === null) {
               ok = false;
@@ -7788,7 +7871,7 @@ export function planTools(
               layer: e.layer,
               tool_id: e.tool_id,
               overcut_mm_per_side: pyRound(e.overcut_mm_per_side, 3),
-              min_width_mm: pyRound(e._L.est.min_width_mm ?? 0, 3),
+              min_width_mm: pyRound(minWidthMm(e._L.est), 3),
             })),
         });
       }
@@ -7816,7 +7899,7 @@ export function planTools(
       const op = L.operation;
       if (op === "drill" || op === "vcarve" || op === "finish") continue;
       if (skippedByLayer.has(L.layer)) continue;
-      const mw = L.est.min_width_mm ?? 0;
+      const mw = minWidthMm(L.est);
       const fitsFeature = (d: number): boolean => {
         if (op === "profile" && isOuterProfile(L)) return true;
         if (op === "facing") return fits(d, mw);
@@ -7861,7 +7944,7 @@ export function planTools(
       // layers ARE the cause, and the error names them.
       if (skippedByLayer.has(L.layer) && !allLayersSkipped) continue;
       if (L.operation === "pocket" || L.operation === "facing") {
-        const mw = L.est.min_width_mm ?? 0;
+        const mw = minWidthMm(L.est);
         // Facing keeps the hard fit rule in the error text too
         // (it never overcuts); a pocket may be rescued by an
         // overcut within the limit.
@@ -7876,7 +7959,7 @@ export function planTools(
         }
       }
       if (L.operation === "profile" && !isOuterProfile(L)) {
-        const mw = L.est.min_width_mm ?? 0;
+        const mw = minWidthMm(L.est);
         if (!emSizes.some((d) => fits(d, mw) || (d > mw && overcutMmPerSide(d, mw) <= overcutLimitMmPerSide(mw, st) + 1e-9))) {
           bad.push(`${L.layer} (slot only ${pyFormatFixed(mw, 2)} mm wide; overcut limit ${pyFormatFixed(overcutLimitMmPerSide(mw, st), 2)} mm/side)`);
         }
@@ -8297,7 +8380,7 @@ export function zeroDepthFacingSkips(
   const out: { layer: string; reason: string; detail: string }[] = [];
   for (const L of layers) {
     if (L.operation !== "facing") continue;
-    const depth = L.est?.depth_mm ?? L.cut_depth;
+    const depth = depthMm(L);
     if (depth !== 0) continue;
     // A layer naming an unknown part (the flat single-part
     // presentation strips the prefix) falls back to the single
