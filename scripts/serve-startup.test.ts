@@ -1,5 +1,6 @@
 // scripts/serve-startup.test.ts — verify-v25 test 1 fail-fast
-// pins (v426v25reusefail).
+// pins (v426v25reusefail; hung-occupant probe outcomes
+// v426v25hungoccupant).
 //
 // If a stale foreign server holds test port 31171 at test 1,
 // cmdServe health-reuse-exits ({reused:true}, lib/app/commands.ts),
@@ -11,8 +12,11 @@
 // preflight-occupied and wrapper-exited-before-a-live-child fail
 // fast with a named precondition error; the normal spawn path
 // and the wrapper-died-after-capture path (v426v25esrch) stay
-// ready; the foreign server is never adopted and never killed
-// (the assessor is pure — it only returns a verdict).
+// ready; preflight probe timeout (hung) / reset (error) fail
+// fast named instead of reading as a free port, while a spawned
+// timeout alone still waits (our own child may be slow); the
+// foreign server is never adopted and never killed (the
+// assessor is pure — it only returns a verdict).
 
 import { describe, expect, test } from "bun:test";
 import {
@@ -31,6 +35,8 @@ function obs(
     port: 31171,
     expectedHome: HOME,
     healthAnswered: false,
+    healthProbe: "refused",
+    healthProbeError: null,
     healthService: null,
     healthHome: null,
     wrapperExited: false,
@@ -44,11 +50,16 @@ function obs(
 }
 
 function healthOk(home: string = HOME): Partial<ServeStartupObservation> {
-  return { healthAnswered: true, healthService: "mldxf-server", healthHome: home };
+  return {
+    healthAnswered: true,
+    healthProbe: "answered",
+    healthService: "mldxf-server",
+    healthHome: home,
+  };
 }
 
 describe("assessServeStartup preflight", () => {
-  test("port free (no health answer) is ready to spawn", () => {
+  test("port free (probe refused) is ready to spawn", () => {
     expect(assessServeStartup(obs({ phase: "preflight" })).status).toBe("ready");
   });
 
@@ -78,11 +89,45 @@ describe("assessServeStartup preflight", () => {
       obs({
         phase: "preflight",
         healthAnswered: true,
+        healthProbe: "answered",
         healthService: "something-else",
         healthHome: null,
       }),
     );
     expect(v.status).toBe("precondition-failed");
+  });
+
+  test("hung occupant (probe timeout) fails fast, named, never spawns into it", () => {
+    // The §0 shape: TCP accepts, /api/health never answers, the
+    // 2 s probe times out. Binary answered=false read this as a
+    // free port and spawned; time-to-named was 16.8 s generic.
+    const v = assessServeStartup(
+      obs({ phase: "preflight", healthProbe: "timeout" }),
+    );
+    expect(v.status).toBe("precondition-failed");
+    if (v.status !== "precondition-failed") throw new Error("unreachable");
+    expect(v.message).toContain("serve_startup_precondition");
+    expect(v.message).toContain("31171");
+    expect(v.message).toContain("hung occupant");
+    expect(v.message).toContain("timed out");
+    expect(v.message).toContain("refusing to adopt");
+    expect(v.message).toContain("not killing");
+  });
+
+  test("resetting occupant (probe error) is occupied, not free", () => {
+    const v = assessServeStartup(
+      obs({
+        phase: "preflight",
+        healthProbe: "error",
+        healthProbeError: "ECONNRESET",
+      }),
+    );
+    expect(v.status).toBe("precondition-failed");
+    if (v.status !== "precondition-failed") throw new Error("unreachable");
+    expect(v.message).toContain("serve_startup_precondition");
+    expect(v.message).toContain("ECONNRESET");
+    expect(v.message).toContain("refusing to adopt");
+    expect(v.message).toContain("not killing");
   });
 });
 
@@ -173,6 +218,67 @@ describe("assessServeStartup spawned", () => {
     ).toBe("wait");
   });
 
+  test("spawned probe timeout alone waits (own child may be slow)", () => {
+    expect(
+      assessServeStartup(obs({ healthProbe: "timeout", liveChildPids: [4242] }))
+        .status,
+    ).toBe("wait");
+    expect(assessServeStartup(obs({ healthProbe: "timeout" })).status).toBe(
+      "wait",
+    );
+    expect(
+      assessServeStartup(
+        obs({ healthProbe: "error", healthProbeError: "ECONNRESET" }),
+      ).status,
+    ).toBe("wait");
+  });
+
+  test("hung occupant racing in after preflight: wrapper exit names it", () => {
+    // Preflight refused, then a hung occupant took the port:
+    // cmdServe healthOk times out, its child dies EADDRINUSE,
+    // wrapper exits code 1 with no live child and the probe
+    // still times out — name the hung occupant, not just the
+    // wrapper exit.
+    const v = assessServeStartup(
+      obs({ healthProbe: "timeout", wrapperExited: true, exitCode: 1 }),
+    );
+    expect(v.status).toBe("precondition-failed");
+    if (v.status !== "precondition-failed") throw new Error("unreachable");
+    expect(v.message).toContain("serve_startup_precondition");
+    expect(v.message).toContain("hung occupant");
+    expect(v.message).toContain("code=1");
+    expect(v.message).toContain("refusing to adopt");
+    expect(v.message).toContain("not killing");
+  });
+
+  test("resetting occupant racing in: wrapper exit names the probe error", () => {
+    const v = assessServeStartup(
+      obs({
+        healthProbe: "error",
+        healthProbeError: "ECONNRESET",
+        wrapperExited: true,
+        exitCode: 1,
+      }),
+    );
+    expect(v.status).toBe("precondition-failed");
+    if (v.status !== "precondition-failed") throw new Error("unreachable");
+    expect(v.message).toContain("ECONNRESET");
+    expect(v.message).toContain("code=1");
+  });
+
+  test("wrapper exited, live child, probe timeout: wait (child may answer)", () => {
+    expect(
+      assessServeStartup(
+        obs({
+          healthProbe: "timeout",
+          wrapperExited: true,
+          exitSignal: "SIGKILL",
+          liveChildPids: [4242],
+        }),
+      ).status,
+    ).toBe("wait");
+  });
+
   test("deadline expired without ready: named timeout failure", () => {
     const v = assessServeStartup(
       obs({ liveChildPids: [4242], deadlineExpired: true }),
@@ -181,6 +287,20 @@ describe("assessServeStartup spawned", () => {
     if (v.status !== "precondition-failed") throw new Error("unreachable");
     expect(v.message).toContain("serve_startup_precondition");
     expect(v.message).toContain("did not become ready");
+    expect(v.message).toContain("healthProbe=refused");
+  });
+
+  test("deadline with probe timeout names the hung probe outcome", () => {
+    const v = assessServeStartup(
+      obs({
+        healthProbe: "timeout",
+        liveChildPids: [4242],
+        deadlineExpired: true,
+      }),
+    );
+    expect(v.status).toBe("precondition-failed");
+    if (v.status !== "precondition-failed") throw new Error("unreachable");
+    expect(v.message).toContain("healthProbe=timeout");
   });
 
   test("ready beats deadline: health+child at the deadline is ready", () => {
