@@ -3094,6 +3094,34 @@ export function entryExit(e: E3Entry): { entry: [number, number]; exit: [number,
   // farthest-point anchor. exit = F + toolR*u (the contour
   // start); entry = exit + rampLen*u, rampLen = max(2*dia, 10)
   // (buildProfile's ramp length).
+  //
+  // Decision record (v426entryrampprice, caprampprice §4.2):
+  // the entry is priced at the FULL rampLen, but the generator
+  // caps the level-0 lead-in against the neighbour outline
+  // (capLeadIn), so the flown entry sits (rampLen-cap) closer
+  // to the contour start and the jump INTO a capped profile
+  // is mispriced by <= (rampLen-cap)/50 s, sign by prev-exit
+  // geometry (exit is cap-invariant; the jump out is exact).
+  // Census on the five bench jobs (battery log §0): 4 of 16
+  // outer lead-ins capped — container EM12.70 cap 17.700/
+  // 25.400 err -0.1540 s (bound attained, prev exit collinear),
+  // real_container_auto -0.0270 s, eight_parts +0.0430 s
+  // (opposite sign), machined/kookabus 0; mean abs 0.0448
+  // s/job, max 0.1540 s. Caps bind only at the largest dia
+  // and candidate gaps are >=13.7 s, so no ranking flip is
+  // reachable. Stored layers carry no anchor (0/21 profile
+  // layers), so this branch never fires on a stored replan —
+  // fresh jobs only. Exact pricing needs the neighbour
+  // outline segs threaded into est (job-format + parity +
+  // pre-plan gating, shared with estProfile's lead-in term):
+  // disproportionate for <=0.154 s/job. The bbox-rect cap is
+  // NOT the fix — rectCap <= outlineCap displaces the priced
+  // entry past the flown point wherever the outline recedes
+  // from its bbox corner, creating error where full-ramp is
+  // exact. Full-ramp stands until outline segs are emitted
+  // for another reason; then thread the capped length to
+  // BOTH entryExit and estProfile in one slice. Characterised
+  // in entry_ramp_price.test.ts.
   if (op === "profile" && est.start_mm !== undefined && est.outward_mm !== undefined) {
     const [fx, fy] = est.start_mm;
     const [ux, uy] = est.outward_mm;
