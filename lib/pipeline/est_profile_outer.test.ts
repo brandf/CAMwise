@@ -527,3 +527,77 @@ describe("estFinish/estProfile concave kink bound (v426kinkconcavejunction)", ()
     expect(estProfile(L, tool, st)).toBeCloseTo(24.066, 3);
   });
 });
+
+// v426trimnotchinteract (trimrecord §4.3): interacting
+// notch pairs. Same-edge / opposite / near-corner pairs
+// price additive-exact at every land gap measured
+// (0.2..40 mm, probe §0) EXCEPT filled+shallow: a notch
+// that fills at d (d > w/2) switches the generator to
+// the trimming offsetter for the whole loop, and that
+// path flies round mouth arcs at a shallow notch
+// (h < d <= w/2) where the plain path flies the
+// rectangular detour the +(4-pi)d correction prices.
+// Over-price per shallow notch:
+//   delta = 2h + 2s - 2d*asin(s/d), s = sqrt(2dh - h^2)
+// (h1 d3.175: delta 1.444; flown mixed 300.832 vs
+// additive model 302.276, any land gap, either edge;
+// two shallow notches each pay it). No filled notch ->
+// plain path, additive exact (wide-deep+shallow guard).
+// Merged layers (loop_count > 1) keep the additive
+// price: records concatenate across loops and a filled
+// notch on one loop does not switch another loop's
+// offset path — the merged same-loop pair stays a
+// bounded residual (delta per shallow notch).
+// RED on the base: mixed pins read the additive price.
+describe("estProfile/estFinish filled+shallow notch interaction (v426trimnotchinteract)", () => {
+  const mixed = (extra: object = {}) =>
+    layer({
+      perimeter_mm: 322, depth_mm: 8, loop_count: 1,
+      contour_sharp: 8, contour_round: 28.566,
+      contour_round_joins: joins(8),
+      contour_outer_notches: [[20, 1], [4, 20]],
+      ...extra,
+    });
+
+  test("mixed filled4x20 + shallow20x1: estProfile 35.215, not additive 35.359", () => {
+    expect(estProfile(mixed(), tool, st)).toBeCloseTo(35.215, 3);
+  });
+
+  test("mixed: estFinish shares the interaction, 21.018 not 21.114", () => {
+    expect(estFinish(mixed(), tool, st)).toBeCloseTo(21.018, 3);
+  });
+
+  test("two shallow + filled: delta per shallow notch, est 45.383 not 45.760", () => {
+    const L = layer({
+      perimeter_mm: 426, depth_mm: 8, loop_count: 1,
+      contour_sharp: 8, contour_round: 35.714,
+      contour_round_joins: joins(10),
+      contour_outer_notches: [[20, 2], [20, 1], [4, 20]],
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(45.383, 3);
+  });
+
+  test("guard: wide-deep + shallow (nothing fills) keeps additive 43.054", () => {
+    const L = layer({
+      perimeter_mm: 362, depth_mm: 8, loop_count: 1,
+      contour_sharp: 8, contour_round: 28.566,
+      contour_round_joins: joins(8),
+      contour_outer_notches: [[20, 20], [20, 1]],
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(43.054, 3);
+  });
+
+  test("guard: merged loop_count 2 keeps additive 41.013 (records may split across loops)", () => {
+    expect(estProfile(mixed({ loop_count: 2 }), tool, st)).toBeCloseTo(41.013, 3);
+  });
+
+  test("guard: degenerate filled record triggers nothing, shallow-only 35.327", () => {
+    const L = layer({
+      perimeter_mm: 282, depth_mm: 8, loop_count: 1,
+      contour_sharp: 8, contour_round: 21.425,
+      contour_round_joins: joins(6),
+      contour_outer_notches: [[0, 20], [Number.NaN, 20], [20, 1]],
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(35.327, 3);
+  });
+});
