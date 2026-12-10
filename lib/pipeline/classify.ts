@@ -4011,6 +4011,31 @@ async function classifySolid(
       // instead of the centred perimeter. The merge sums
       // shrink across wires, like pockets.
       shrink: pyRound(loopShrink(tc.poly), 3),
+      // Per-loop ring record (v426helicalunequal, helical3d
+      // §4.1): this wire's own perimeter + shrink, so
+      // estProfile prices the later-level helical delta as
+      // the per-loop hypot sum instead of even-splitting the
+      // merged contour (hypot convex in perim: unequal loops
+      // under-price — kookabus P02's four wires by ~0.148 s).
+      // The merge concatenates records across wires, like
+      // pockets. notches/collapse carry the pocket
+      // conventions (collapse bisection, ceil 3 dp, 9999
+      // never-collapses); no start_mm — loops[] below already
+      // carries the wire start, and E3's loop_rings read is
+      // pocket-gated.
+      loop_rings: [
+        {
+          perim_mm: pyRound(segsPerimeter(tc.segs), 3),
+          shrink: pyRound(loopShrink(tc.poly), 3),
+          notches: [],
+          collapse_mm: (() => {
+            const geom = classSegsToGeomSegs(tc.segs, tc.poly);
+            if (!geom) return 9999;
+            const c = loopCollapseMm({ layer: "", segs: geom, closed: true }, tc.poly);
+            return Number.isFinite(c) ? Math.ceil(c * 1000) / 1000 : 9999;
+          })(),
+        },
+      ],
     };
     // Finding-6 start_mm (V4.24, V3's est "loops"): one record per
     // through-cut wire, so the planner prices the inter-loop rapids

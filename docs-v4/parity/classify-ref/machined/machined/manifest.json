@@ -614,7 +614,15 @@
             ]
           }
         ],
-        "loop_count": 1
+        "loop_count": 1,
+        "loop_rings": [
+          {
+            "perim_mm": 68,
+            "shrink": 8,
+            "notches": [],
+            "collapse_mm": 4.026
+          }
+        ]
       }
     }
   ],

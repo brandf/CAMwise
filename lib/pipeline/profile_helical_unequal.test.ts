@@ -102,15 +102,10 @@ describe("estProfile: unequal loops price the per-loop hypot sum", () => {
     // drop 3. The equal offset share (loops[] allocation)
     // would price contours 12.725/187.275 — the shrink_i
     // form is the exact one and must win when rings exist.
-    const est = {
-      perimeter_mm: 245.349,
-      loop_count: 2,
-      shrink: 14.283,
-      loops: [
-        { min_width_mm: 5, perimeter_mm: 35.4, start_mm: [0, 0] as [number, number] },
-        { min_width_mm: 50, perimeter_mm: 209.949, start_mm: [100, 0] as [number, number] },
-      ],
-    };
+    // No loops[] either side: the baseline is the true even
+    // split (loops[] alone would already price the equal
+    // offset share — pinned separately below).
+    const est = { perimeter_mm: 245.349, loop_count: 2, shrink: 14.283 };
     const even = estProfile(layer("THROUGH_CUT", est, 6), tool, stOff);
     const perLoop = estProfile(
       layer("THROUGH_CUT", { ...est, loop_rings: [ring(35.4, 8), ring(209.949, 2 * Math.PI)] }, 6),
@@ -120,8 +115,11 @@ describe("estProfile: unequal loops price the per-loop hypot sum", () => {
     // Merged shrink rounds to 14.283 (14.283185...), so
     // contourPerim is 200.0006, not 200 — the diff carries
     // that rounding in both terms; pin the flown form.
+    const c1 = 35.4 - 8 * 3.175;
+    const c2 = 209.949 - 2 * Math.PI * 3.175;
+    const per = (245.349 - 14.283 * 3.175) / 2;
     const flown =
-      (Math.hypot(10, 3) - 10 + (Math.hypot(190, 3) - 190) - 2 * (Math.hypot(100.0003, 3) - 100.0003)) / 30;
+      (Math.hypot(c1, 3) - c1 + (Math.hypot(c2, 3) - c2) - 2 * (Math.hypot(per, 3) - per)) / 30;
     expect(perLoop - even).toBeCloseTo(flown, 9);
     expect(perLoop - even).toBeCloseTo(0.012467, 6);
   });
@@ -152,23 +150,25 @@ describe("estProfile: unequal loops price the per-loop hypot sum", () => {
     // 13 later levels, drops 0.79375 x12 + 0.58125.
     const perims = [10.688, 23.339, 7.399, 16.414];
     const shrinks = [8, 8, 7e15, 8];
-    const est = {
-      perimeter_mm: 57.84,
-      loop_count: 4,
-      shrink: 7e15 + 24,
-      loops: perims.map((p, i) => ({
-        min_width_mm: 2,
-        perimeter_mm: p,
-        start_mm: [i * 50, 0] as [number, number],
-      })),
-    };
+    const est = { perimeter_mm: 57.84, loop_count: 4, shrink: 7e15 + 24 };
     const even = estProfile(layer("THROUGH_CUT", est, 11.9), tool159, stTabs);
     const perLoop = estProfile(
       layer("THROUGH_CUT", { ...est, loop_rings: perims.map((p, i) => ring(p, shrinks[i]!)) }, 11.9),
       tool159,
       stTabs,
     );
-    expect(perLoop - even).toBeCloseTo(0.18233, 5);
+    const wall = tool159.dia_mm / 2;
+    const cs = perims.map((p, i) => p - (shrinks[i]! <= 1000 ? shrinks[i]! : 2 * Math.PI) * wall);
+    const perC = (57.84 - 2 * Math.PI * wall * 4) / 4;
+    let diffMm = 0;
+    for (let li = 1; li < 14; li++) {
+      const drop = Math.min((li + 1) * tool159.stepdown_mm, 10.9) - li * tool159.stepdown_mm;
+      diffMm +=
+        cs.reduce((s, c) => s + Math.hypot(c, drop) - c, 0) -
+        4 * (Math.hypot(perC, drop) - perC);
+    }
+    expect(perLoop - even).toBeCloseTo(diffMm / tool159.feed_mm_s, 9);
+    expect(perLoop - even).toBeCloseTo(0.182348, 6);
   });
 
   test("loops[]-only fallback: equal offset share prices 10+190", () => {

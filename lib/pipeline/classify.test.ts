@@ -17,9 +17,12 @@
 // (v426estfinish): shrink 8.0 on the machined THROUGH_CUT est,
 // measured fresh — the only diff. Re-baselined 2026-12-10
 // (v426outlinethread): outline_segs on the three fixtures'
-// PROFILE_THRU ests, measured fresh — the only diff.) The
-// reference DXF signatures below are mldxf_dxf.dxf_signature()
-// of those reference DXFs. The full five-fixture diff lives in
+// PROFILE_THRU ests, measured fresh. Re-baselined 2026-12-10
+// (v426helicalunequal): loop_rings [{perim 68, shrink 8,
+// collapse 4.026}] on the machined THROUGH_CUT est, measured
+// fresh — the only diffs.) The reference DXF
+// signatures below are mldxf_dxf.dxf_signature() of those
+// reference DXFs. The full five-fixture diff lives in
 // docs-v4/parity/run-classify-parity.ts (16/16 parts clean);
 // this test carries the proof inside `bun test` for the two
 // most covered fixtures: container P01 (multi-part: 8 holes,

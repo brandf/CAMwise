@@ -510,9 +510,13 @@ export interface LayerEstimate {
    * pocket outline, in classifier order — the geometry the
    * estimator needs to price the bottom-level flat per loop
    * instead of charging the merged ring-0 sum once. Emitted
-   * ONLY on pocket layers; an absent field means the layer
+   * on pocket layers and, since v426helicalunequal, on
+   * THROUGH_CUT layers (one record per wire: perim + shrink,
+   * no start — estProfile prices the later-level helical
+   * delta as the per-loop hypot sum instead of even-splitting
+   * the merged contour); an absent field means the layer
    * predates the records, and the estimator falls back to the
-   * merged tail. `collapse_mm` is the largest wall offset at
+   * merged tail / even split. `collapse_mm` is the largest wall offset at
    * which this loop still forms a ring (bisection on the
    * generator's own offsetLoop, rounded UP to 3 dp — rounding
    * down could skip a ring-forming loop); a loop whose

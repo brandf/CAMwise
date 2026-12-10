@@ -2501,21 +2501,76 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
   // arc length), so each flies hypot(perim_i, drop_i), not
   // its XY length (capramp3d §4.2). The rough levels run to
   // depth - tabThick (roughBot), so drop_i is stepdown except
-  // a partial last level. The merged contour splits evenly
-  // across loops (estFinish precedent; unequal loops
-  // under-price, hypot convex in perim). Priced as the delta
-  // over the XY term above — algebraically the hypot form
-  // replacing it — guarded on contourPerim > 0 so a
-  // degenerate through-cut the generator skips prices no
-  // helical length. Level 0 stays XY here: outer contours
-  // run flat after the lead-in ramp, through-cuts ramp along
-  // the slot (the ramp terms' own pricing, below).
-  if (contourPerim > 0) {
-    const perContour = contourPerim / contours;
+  // a partial last level. Priced as the delta over the XY
+  // term above — algebraically the hypot form replacing it.
+  // Per-loop contours when the est carries them
+  // (v426helicalunequal, helical3d §4.1): hypot is convex in
+  // perim, so even-splitting the merged contour under-prices
+  // unequal loops (10+190 at drop 3 fly 200.464, even split
+  // 200.090). loop_rings (classifier-emitted per through-cut
+  // wire, merge-concatenated) prices contour_i exactly —
+  // through-cut perim_i - shrinkFactor(shrink_i)*wallOff (a
+  // hairpin shrink_i prices Steiner for that loop only, the
+  // merged contour above keeps its all-Steiner fallback),
+  // outer perim_i + (contourPerim - perim)/contours (equal
+  // outward-factor share; the per-loop factor is not
+  // carried). Records price only when complete and
+  // consistent (length == contours > 1, perim/shrink sums
+  // match the merged est within 3 dp rounding — the
+  // estFinish attribution guard); without them,
+  // loops[].perimeter_mm prices the same sum with the equal
+  // offset share, and with neither the even split stands,
+  // guarded on contourPerim > 0 so a degenerate through-cut
+  // the generator skips prices no helical length. A
+  // per-loop contour_i <= 0 is a loop the generator skips:
+  // it contributes no helical length (the even split
+  // resurrects phantom length for it). Level 0 stays XY
+  // here: outer contours run flat after the lead-in ramp,
+  // through-cuts ramp along the slot (the ramp terms' own
+  // pricing, below).
+  {
     const roughDepth = depth - tabThick;
+    const tol = 0.0015 * contours + 0.001; // 3 dp rounding per record + merged
+    let loopContours: number[] | null = null;
+    const rings = e.loop_rings;
+    if (contours > 1 && rings !== undefined && rings.length === contours) {
+      const perimSum = rings.reduce((s, r) => s + r.perim_mm, 0);
+      const shrinkSum = rings.reduce((s, r) => s + r.shrink, 0);
+      const consistent =
+        rings.every(
+          (r) =>
+            r.perim_mm > 0 && Number.isFinite(r.perim_mm) && Number.isFinite(r.shrink),
+        ) &&
+        Math.abs(perimSum - perim) <= tol &&
+        (e.shrink === undefined ||
+          (Number.isFinite(e.shrink) && Math.abs(shrinkSum - e.shrink) <= tol));
+      if (consistent) {
+        loopContours = rings.map((r) =>
+          isThroughCut(layer)
+            ? r.perim_mm - shrinkFactor(r.shrink) * wallOff
+            : r.perim_mm + (contourPerim - perim) / contours,
+        );
+      }
+    }
+    if (loopContours === null && contours > 1 && e.loops !== undefined && e.loops.length === contours) {
+      const perimSum = e.loops.reduce((s, l) => s + l.perimeter_mm, 0);
+      if (
+        e.loops.every((l) => l.perimeter_mm > 0 && Number.isFinite(l.perimeter_mm)) &&
+        Math.abs(perimSum - perim) <= tol
+      ) {
+        loopContours = e.loops.map((l) => l.perimeter_mm + (contourPerim - perim) / contours);
+      }
+    }
     for (let li = 1; li < levels; li++) {
       const drop = Math.min((li + 1) * stepdown, roughDepth) - li * stepdown;
-      total += (contours * (Math.hypot(perContour, drop) - perContour)) / feed;
+      if (loopContours !== null) {
+        for (const c of loopContours) {
+          if (c > 0) total += (Math.hypot(c, drop) - c) / feed;
+        }
+      } else if (contourPerim > 0) {
+        const perContour = contourPerim / contours;
+        total += (contours * (Math.hypot(perContour, drop) - perContour)) / feed;
+      }
     }
   }
   // entry plunges: level 0 feeds to zTop + 0.5, later levels to
