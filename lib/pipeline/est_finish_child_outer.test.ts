@@ -291,3 +291,60 @@ describe("estFinish: vanishing child (collapse <= toolR) prices nothing", () => 
     expect(incr(child(107.801, 284.028, 5.065))).toBeCloseTo(6.829, 3);
   });
 });
+
+// steinerchild §4.2 (v426steinersliver): the collapse sliver
+// edge — tri side 11 collapse 3.193 > toolR priced +1.227
+// while the generator skips it. Measured §0 (battery
+// v426steinersliver, probes ~/workspace/tmp-scratch/
+// v426steinersliver/probe{,2,3,4}.ts, EM6.35, depth 8): the
+// generator skip is a single exact-degeneracy point per
+// family, non-monotonic in collapse_mm — tri 10.99 (collapse
+// 3.190) FLIES an inverted sliver, tri 11.00 (3.193) skips,
+// tri 11.01 (3.196) flies; rect 6.34 (3.196) flies, rect
+// 6.35 = tool dia (3.201) skips, rect 6.36 (3.206) flies.
+// No estimator threshold separates flown from skipped (the
+// skipped collapse is bracketed by flown values on both
+// sides); widening the skip test to toolR + 0.05 would
+// under-price every flown band child (tri 10.95..11.11,
+// rect 6.30..6.39 all form) by the same ~1.23 s entry term
+// to fix the exact points, breaking err-toward-charging.
+// Decision pin: the bound stands — priced-but-skipped only
+// at exact degeneracy, collapse in (toolR, toolR + ~0.03],
+// over-price one entry term (+ Steiner-fallback contour
+// when the shrink contour vanishes): 1.227 s tri / 1.464 s
+// rect in this minimal case. Outside the band the skip
+// test is exact (collapse <= toolR <=> offset null;
+// collapse > toolR + 0.05 always forms, both sweeps).
+describe("decision pin: collapse sliver band err-toward-charging", () => {
+  const base = { perimeter_mm: 320, depth_mm: 8, loop_count: 1, shrink: 8 };
+  const incr = (c: ReturnType<typeof child>) =>
+    estFinish(pocket({ ...base, child_outers: [c] }), tool, st) -
+    estFinish(pocket({ ...base }), tool, st);
+
+  test("tri 11.00 exact degeneracy: priced 1.227, generator skips", () => {
+    // Shrink contour 33 - 10.392*3.175 = +0.005: the price is
+    // the entry term (plunge 0.5 + rapid 0.46 + helical
+    // hypot(0.005, 8)/30 = 0.267). Flown incr 0 (§0).
+    expect(incr(child(33, 10.392, 3.193))).toBeCloseTo(1.227, 3);
+  });
+
+  test("tri 11.01 flown bracket above the skip prices the same", () => {
+    // Collapse 3.196 > 3.193 and the generator FLIES it — a
+    // threshold widened to catch tri 11.00 would skip this
+    // flown contour and under-price by the same entry term.
+    expect(incr(child(33.03, 10.392, 3.196))).toBeCloseTo(1.228, 3);
+  });
+
+  test("rect 6.35 = tool dia: Steiner fallback priced 1.464, skipped", () => {
+    // Shrink contour 25.4 - 8*3.175 = 0, so the Steiner
+    // contour 5.451 prices on top of the entry term — the
+    // rect-family bound. Flown incr 0 (§0).
+    expect(incr(child(25.4, 8, 3.201))).toBeCloseTo(1.464, 3);
+  });
+
+  test("rect 6.36 flown bracket above the skip prices entry only", () => {
+    // Collapse 3.206, generator flies the 0.04 contour:
+    // entry term 1.228, as priced.
+    expect(incr(child(25.44, 8, 3.206))).toBeCloseTo(1.228, 3);
+  });
+});
