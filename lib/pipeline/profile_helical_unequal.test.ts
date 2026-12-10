@@ -293,11 +293,17 @@ const CONFIG: ResolvedConfig = {
 
 describe("classifier: THROUGH_CUT est carries loop_rings", () => {
   let kernel: Kernel;
+  // 60 s, matching the test below and the sibling kernel
+  // hooks (b8 60000): createKernel alone is 2.6 s solo
+  // and overruns bun's 5 s hook default under parallel
+  // load — see the decision pin at the end of this file.
   beforeAll(async () => {
     kernel = await createKernel();
-  });
+  }, 60_000);
   afterAll(() => {
-    kernel[Symbol.dispose]();
+    // Guarded: if the hook ever fails, dispose must not
+    // mask it with a secondary undefined-kernel failure.
+    kernel?.[Symbol.dispose]();
   });
 
   test("machined THROUGH_CUT loop_rings = [{perim 68, shrink 8}]", async () => {
