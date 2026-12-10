@@ -223,7 +223,12 @@ describe("container v2 vs v1 + oracle (§12.1, §12.3)", () => {
       try {
         const v1 = await simulateGpuV1(prepareSim(job), handle.device);
         const v2 = await simulateGpu(prepareSim(job), handle.device);
-        expect(v2.segments).toBe(3637);
+        // Measured 3521 on lavapipe (v426r3gpupins §0): under the
+        // B7 stock-top rule (6dddc6e) the stock top is the tallest
+        // CUT part's z_top (9.5 mm), never the suggested thickness
+        // (10 mm) the pre-B7 pin was measured at. Provenance record:
+        // r3_gpu_segments_pin.test.ts.
+        expect(v2.segments).toBe(3521);
         expect(v2.segments).toBe(v1.segments);
         expect(v2.heights.length).toBe(v1.heights.length);
         // V4.12: v2 is NO LONGER bit-identical to v1, by design.
@@ -235,8 +240,9 @@ describe("container v2 vs v1 + oracle (§12.1, §12.3)", () => {
         // reference (the oracle is — §12.1, which still holds);
         // the v2-vs-v1 bar is the height bar instead: banded
         // 0/0 at 0.1 mm and max abs diff under the 0.001 mm
-        // delta-log bar. Measured on the container: 9,672
-        // columns differ, max 1.04e-4 mm, none over 0.001 mm —
+        // delta-log bar. Measured on the container (B7 stock
+        // top, v426r3gpupins): 9,337 columns differ, max
+        // 1.04e-4 mm, none over 0.001 mm —
         // height noise in the last bits, no membership flips.
         const v1Prep = prepareSim(job);
         const raw12 = compareGrids(v2.heights, v1.heights);
@@ -269,9 +275,11 @@ describe("container v2 vs v1 + oracle (§12.1, §12.3)", () => {
         expect(v2.dispatches).toBe(expectedWaves);
         expect(v2.sliceOutcomes?.length).toBe(8);
         expect(v2.finalTiers).toEqual({ "0": 104 });
-        // The delta log (Slice 6): 2,891,733 entries × 16 B
-        // (measured — the CPU log's count for this job).
-        expect(v2.deltaLogBytes).toBe(46267728);
+        // The delta log (Slice 6): 2,873,935 entries × 16 B
+        // (measured on lavapipe under the B7 stock top,
+        // v426r3gpupins — the pre-B7 pin was masked behind the
+        // segment pin above; the CPU log's count for this job).
+        expect(v2.deltaLogBytes).toBe(45982960);
         console.log(
           `CONTAINER v2 vs v1: v1 ${v1.ms.toFixed(0)} ms / v2 ${v2.ms.toFixed(0)} ms ` +
             `(gpu ${v2.gpuMs?.toFixed(0)} ms, readback ${v2.readbackMs?.toFixed(0)} ms, ` +

@@ -62,5 +62,10 @@ describe("r3 GPU segment pins describe the B7 stock top", () => {
     expect(dawn.includes("3,637")).toBe(false);
     expect(gpuV2.includes("3637")).toBe(false);
     expect(gpuV2.includes("3,637")).toBe(false);
+    // The delta-log byte pin behind the segment pin was the
+    // same pre-B7 figure (masked until the segment pin moved):
+    // measured 45,982,960 B = 2,873,935 entries × 16 B.
+    expect(gpuV2.includes("expect(v2.deltaLogBytes).toBe(45982960)")).toBe(true);
+    expect(gpuV2.includes("46267728")).toBe(false);
   });
 });

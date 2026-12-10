@@ -5,11 +5,12 @@
 // the library — createComputeBackend("dawn").run() — and the result
 // is compared against the CPU oracle (simulateAll) with the banded
 // comparison at tol 0.1 mm, as the probe measured (results-062.json:
-// banded 0/0). The raw numbers differ from the probe's — the library
-// carries B1's stock-top rule (topMm = board thickness 10 mm, not
-// max part z_top 9.5 mm), so it packs 3,637 segments where the probe
-// packed 3,521 — the banded verdict is what is reproduced, not the
-// raw counts.
+// banded 0/0). The raw numbers now match the probe's too: under the
+// B7 stock-top rule (6dddc6e — topMm = tallest CUT part's z_top
+// 9.5 mm, never the suggested board thickness 10 mm) the library
+// packs the same 3,521 segments the probe packed at topMm 9.5
+// (re-measured v426r3gpupins; the pre-B7 pin counted the above-top
+// rapids/arc heads at the board-thickness top).
 //
 // Requires the webgpu package + a computing Dawn adapter (lavapipe
 // via mesa-vulkan-drivers on this VM). When the backend is absent
@@ -72,19 +73,20 @@ describe("container GPU sim through the library", () => {
         expect(res.heights).toBeDefined();
         const heights = res.heights!;
         expect(heights.length).toBe(5_760_000);
-        // The library's packer produces 3,637 segments on this job —
-        // NOT the probe's 3,521. The difference is the stock top
-        // (B1, carried into the library by the V4.10 re-homing):
-        // lib/execution/sim.ts stockSpecFromJob sets topMm to the
-        // BOARD thickness (10 mm), while the probe's v4-compute
-        // ts/sim.ts used the pre-B1 rule (max part z_top, 9.5 mm).
-        // With topMm 9.5 the packer skips the rapids ending at 9.5
-        // and the first third of the helical arcs starting at z=10
-        // (116 segments); with topMm 10 nothing above the stock is
-        // skipped. The verdict criterion is the banded comparison,
-        // not the segment count — the count is asserted here only
-        // to pin the library's own packing.
-        expect(res.segments).toBe(3637);
+        // The library's packer produces 3,521 segments on this job —
+        // the probe's count. Under the B7 stock-top rule (6dddc6e)
+        // stockSpecFromJob sets topMm to the tallest CUT part's
+        // z_top (9.5 mm), never the suggested board thickness
+        // (10 mm) — the same top the probe's v4-compute ts/sim.ts
+        // used. With topMm 9.5 the packer skips the rapids ending
+        // at 9.5 and the first third of the helical arcs starting
+        // at z=10 (116 segments the pre-B7 board-thickness top
+        // packed). Measured on lavapipe, v426r3gpupins §0; the
+        // provenance record is r3_gpu_segments_pin.test.ts. The
+        // verdict criterion is the banded comparison, not the
+        // segment count — the count is asserted here only to pin
+        // the library's own packing.
+        expect(res.segments).toBe(3521);
         // V4.20 Slice 3: the v2 kernel dispatches one
         // dispatchWorkgroups call per slice (8 slices on this
         // job), not one call for the whole job (the v1 kernel's
