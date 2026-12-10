@@ -3644,6 +3644,15 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
     if (useTabs && contourPerim > 0 && tabThick > 0 && contours === 1 && tabs!.length_mm <= 0.01) {
       total += tabThick / feed;
     }
+  // tabHeight on a first-atom-in-tab loop (spacing <=
+  // extended length, the full-coverage case; a placed-0
+  // loop has no spans and plunges to zBot), so those
+  // loops price gap+depth-tabThick at plunge rate, not
+  // gap+depth (tabbedbottom §4.4, v426tabbedreposition).
+  // Guarded on contourPerim > 0 so a degenerate
+  // through-cut the generator skips prices no verticals
+  // and no tabHeight entry.
+    let firstTabLoops = 0;
     if (useTabs && contourPerim > 0 && tabs!.length_mm > 0.01) {
       const perContour = contourPerim / contours;
       const length = tabs!.length_mm;
@@ -3663,6 +3672,7 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
       let transitions = 0;
       for (const n of placed) {
         if (n > 0 && perContour / n > length + 2 * toolR) transitions += 2 * n;
+        else if (n > 0) firstTabLoops += 1;
       }
       if (contours === 1 && transitions > 0) transitions += 1;
       total += (transitions * tabThick) / plunge;
@@ -3676,7 +3686,8 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
       // plus the inter-loop path (Finding-6, V3's `approach_len
       // += path + ret`). With no starts the nominal stands.
       total +=
-        contours * ((gap + depth) / RAPID_MM_S + (gap + depth) / plunge) +
+        contours * ((gap + depth) / RAPID_MM_S + (gap + depth) / plunge) -
+        (firstTabLoops * tabThick) / plunge +
         (hasStarts ? path + ret : contours * APPROACH_MM) / RAPID_MM_S;
     }
   }
