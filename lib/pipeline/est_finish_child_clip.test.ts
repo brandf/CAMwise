@@ -1,0 +1,292 @@
+// estFinish prices a child loop the generator clips away
+// (childouterprice §4.1, v426childclipprice).
+//
+// v426finishclipprice taught estFinish the clipped-loop zero
+// for a single loop with no child_outers, and
+// v426childouterprice priced the child contour per record —
+// but the two never composed: with child_outers present the
+// clip guard disengages entirely, so a child loop whose
+// outermost finish ring is clipped by ITS island (the
+// generator skips that loop AND its islands,
+// finish_clipped_by_island) still prices child + island
+// contours, and a clipped parent loop still prices parent +
+// island contours beside the flown child. Planner guards
+// (finishVariant min_width / wall_gap, bull-nose fit) keep
+// live plans out of the clip; stored/hand plans reach it.
+//
+// Measured §0 (battery_v426childclipprice_2026-12-10.log,
+// probe ~/workspace/tmp-scratch/v426childclipprice/probe.ts,
+// EM6.35 feed 30 plunge 10, depth 8, gap 5, stored/hand plan,
+// sharp rects outer 100 / island 70 / child 50 / island2
+// 10x20): island2 gap 5 to the child wall — generator flies
+// outer + island contours only (30 moves, skipped
+// finish_clipped_by_island on the child loop), flown nominal
+// 46.896 s; base est 65.806, the clean-gap price — phantom
+// 18.910 (child + island2). Boundary exact: gap 6.30
+// clipped (30 moves), gap 6.34 flown (60 moves). Parent
+// clipped (island gap 5), child clean: generator flies the
+// child contour only (11 moves, nominal 9.941); base est
+// 56.838. A deeper pocket sharing the child's island-side
+// wall rescues the child ring via the F13 step overcut
+// (64 moves, no skip) — the subtraction needs the same
+// sibling step-edge guard as the parent zero; the child's
+// own deeper layer (same outline) does not rescue (30 moves,
+// still clipped).
+//
+// Model: single-loop pocket, known siblings, valid layer
+// bbox, every child bbox valid inside it. Islands attribute
+// to the smallest loop bbox containing them (parent or a
+// child — the containing island of a child is bigger than
+// the child, so it attributes to the parent; an island
+// inside the child attributes to the child). A loop whose
+// attributed island's bbox side gap proves the clip
+// (gap < dia - 0.01, the finishclipprice proof) and whose
+// proving side no qualifying sibling can step-overcut
+// prices nothing — neither its wall contour nor its
+// islands; the remaining loops price as today, entered
+// count included. Everything unprovable prices as today.
+//
+// Run: bun test lib/pipeline/est_finish_child_clip.test.ts
+import { describe, test, expect, afterAll } from "bun:test";
+import { join } from "node:path";
+import { writeFileSync, mkdtempSync, rmSync, mkdirSync } from "node:fs";
+import { toolpathsEnvelope } from "../execution/toolpaths.ts";
+import {
+  estFinish,
+  makeEndmill,
+  toolplanSettings,
+  type PlanInputLayer,
+} from "./toolplan.ts";
+import type { ToolplanConfig } from "../model/index.ts";
+
+const CFG: ToolplanConfig = {
+  feed_mm_s: null,
+  finish_allowance_mm: 0.5,
+  finish_corners: true,
+  max_corner_radius_mm: null,
+  max_plans: 3,
+  plunge_mm_s: null,
+  spindle_rpm: 20000,
+  standard_endmills_in: [0.5, 0.375, 0.25, 0.1875, 0.125, 0.0625],
+  standard_endmills_mm: [1, 0.8, 0.5],
+  stepdown_mm: 3,
+  stepover_pct: 40,
+  tool_change_seconds: 120,
+  tabs: { count: 4, enabled: true, length_mm: 5, thickness_mm: 3 },
+  max_endmill_ratio: 1 / 6,
+  max_endmill_floor_mm: 6.35,
+};
+
+const st = toolplanSettings(CFG);
+st._part_z_top = {};
+const tool = makeEndmill(6.35, st); // feed 30, plunge 10
+
+type B = [number, number, number, number];
+function island(perim: number, bbox: B) {
+  return {
+    perim_mm: perim,
+    bbox_mm: bbox,
+    start_mm: [bbox[2], (bbox[1] + bbox[3]) / 2] as [number, number],
+    outward_mm: [1, 0] as [number, number],
+  };
+}
+
+function pocket(est: PlanInputLayer["est"]): PlanInputLayer {
+  return {
+    layer: "POCKET_D8.00",
+    operation: "pocket",
+    part: "P01",
+    start_depth: 0,
+    cut_depth: 8,
+    floor_z: 0,
+    est,
+  };
+}
+
+// Rects outer 100 / island 70 / child 50 / island2 10x20 with
+// island2's right gap to the child wall variable. Contours:
+// outer 374.600, island 299.949, child 174.600, island2
+// 79.949 — clean price 65.806, child-clipped 46.896 (§0).
+const childGap = (gap: number) => ({
+  perimeter_mm: 400, depth_mm: 8, loop_count: 1, shrink: 8,
+  bbox_mm: [20, 20, 120, 120] as B,
+  island_count: 2,
+  islands: [
+    island(280, [35, 35, 105, 105]),
+    island(60, [85 - gap, 60, 95 - gap, 80]),
+  ],
+  child_outers: [{
+    bbox_mm: [45, 45, 95, 95] as B,
+    perimeter_mm: 200, shrink: 8, start_mm: [95, 70] as [number, number],
+  }],
+});
+
+describe("estFinish: clipped child loop prices nothing", () => {
+  test("child island gap 5 < dia: parent + island only", () => {
+    // Base: 65.806 (child + island2 phantom 18.910).
+    expect(estFinish(pocket(childGap(5)), tool, st, [])).toBeCloseTo(46.896, 3);
+  });
+
+  test("control gap 10: full four-contour price, no clip leak", () => {
+    expect(estFinish(pocket(childGap(10)), tool, st, [])).toBeCloseTo(65.806, 3);
+  });
+
+  test("boundary: gap 6.30 clipped, gap 6.34 flown at full price", () => {
+    // Generator threshold dia - 0.01 = 6.34 (§0: 6.34 moves
+    // 60, 6.30 moves 30).
+    expect(estFinish(pocket(childGap(6.3)), tool, st, [])).toBeCloseTo(46.896, 3);
+    expect(estFinish(pocket(childGap(6.34)), tool, st, [])).toBeCloseTo(65.806, 3);
+  });
+
+  test("parent clipped, child clean: child contour only", () => {
+    // Island gap 5 to the parent wall; generator flies the
+    // child only (11 moves, nominal 9.941). Base: 56.838.
+    const L = pocket({
+      perimeter_mm: 400, depth_mm: 8, loop_count: 1, shrink: 8,
+      bbox_mm: [20, 20, 120, 120],
+      island_count: 1,
+      islands: [island(280, [45, 35, 115, 105])],
+      child_outers: [{
+        bbox_mm: [60, 50, 100, 90] as B,
+        perimeter_mm: 160, shrink: 8, start_mm: [100, 70] as [number, number],
+      }],
+    });
+    expect(estFinish(L, tool, st, [])).toBeCloseTo(9.941, 3);
+  });
+
+  test("both loops clipped: est 0, no approach terms", () => {
+    const L = pocket({
+      perimeter_mm: 400, depth_mm: 8, loop_count: 1, shrink: 8,
+      bbox_mm: [20, 20, 120, 120],
+      island_count: 2,
+      islands: [
+        island(280, [45, 35, 115, 105]),
+        island(60, [85, 60, 95, 80]),
+      ],
+      child_outers: [{
+        bbox_mm: [60, 50, 100, 90] as B,
+        perimeter_mm: 160, shrink: 8, start_mm: [100, 70] as [number, number],
+      }],
+    });
+    expect(estFinish(L, tool, st, [])).toBe(0);
+  });
+
+  test("siblings unknown (absent): priced as today, never assumed none", () => {
+    expect(estFinish(pocket(childGap(5)), tool, st)).toBeCloseTo(65.806, 3);
+  });
+
+  test("smaller tool fits the child gap: priced, not clipped", () => {
+    const small = makeEndmill(3.175, st);
+    expect(estFinish(pocket(childGap(5)), small, st, []))
+      .toBeCloseTo(estFinish(pocket(childGap(10)), small, st, []), 9);
+  });
+
+  test("invalid child bbox: attribution unprovable, priced as today", () => {
+    const est = childGap(5);
+    est.child_outers[0]!.bbox_mm = [95, 45, 45, 95];
+    expect(estFinish(pocket(est), tool, st, []))
+      .toBeCloseTo(estFinish(pocket(est), tool, st), 9);
+  });
+
+  test("multi-loop merged layer: priced as today (no attribution)", () => {
+    const est = { ...childGap(5), loop_count: 2 };
+    expect(estFinish(pocket(est), tool, st, []))
+      .toBeCloseTo(estFinish(pocket(est), tool, st), 9);
+  });
+});
+
+// Step-edge guard: a deeper pocket sharing the child's
+// island-side (right) wall rescues the child ring (§0: 64
+// moves) — subtraction must not fire. A deeper pocket
+// elsewhere leaves the subtraction standing.
+function sibling(bbox: B): PlanInputLayer {
+  return {
+    layer: "POCKET_D12.00", operation: "pocket", part: "P01",
+    start_depth: 0, cut_depth: 12, floor_z: -4, est: { bbox_mm: bbox },
+  };
+}
+
+describe("estFinish: step edge on the child proving side guards", () => {
+  test("deeper pocket sharing the child wall: priced as today", () => {
+    const L = pocket(childGap(5));
+    expect(estFinish(L, tool, st, [sibling([95, 45, 145, 95])]))
+      .toBeCloseTo(65.806, 3);
+  });
+
+  test("deeper pocket disjoint: subtraction stands", () => {
+    const L = pocket(childGap(5));
+    expect(estFinish(L, tool, st, [sibling([200, 20, 260, 80])]))
+      .toBeCloseTo(46.896, 3);
+  });
+});
+
+// Generator-level hostile (§0 first-hand): the child-clip
+// rects fly 30 moves with finish_clipped_by_island; a deeper
+// pocket sharing the child's right wall flies 64 and must
+// price in full.
+const SCRATCH = join(process.env.HOME!, "workspace/tmp-scratch/v426childclipprice-fix");
+mkdirSync(SCRATCH, { recursive: true });
+const DIRS: string[] = [];
+afterAll(() => {
+  for (const d of DIRS) rmSync(d, { recursive: true, force: true });
+});
+
+function flyFinish(neighbour: "none" | "deeper-right") {
+  const dir = mkdtempSync(join(SCRATCH, neighbour + "-"));
+  DIRS.push(dir);
+  const rect = (layer: string, b: B) =>
+    `  0\nLWPOLYLINE\n  8\n${layer}\n 90\n5\n 70\n1\n` +
+    [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]], [b[0], b[1]]]
+      .map(([x, y]) => ` 10\n${x}\n 20\n${y}\n`).join("");
+  const loops: B[] = [
+    [20, 20, 120, 120], [35, 35, 105, 105],
+    [45, 45, 95, 95], [80, 60, 90, 80],
+  ];
+  let ents = loops.map((b) => rect("POCKET_D8.00", b)).join("");
+  const layers: PlanInputLayer[] = [pocket(childGap(5))];
+  if (neighbour === "deeper-right") {
+    ents += rect("POCKET_D12.00", [95, 45, 145, 95]);
+    layers.push(sibling([95, 45, 145, 95]));
+  }
+  writeFileSync(join(dir, "job.dxf"),
+    `  0\nSECTION\n  2\nENTITIES\n${ents}  0\nENDSEC\n  0\nEOF\n`);
+  writeFileSync(join(dir, "job.json"), JSON.stringify({
+    job_version: 3, job_id: neighbour, config_snapshot: {}, z_top: 8.0,
+    parts: [{ name: "P01", height_mm: 8, z_top: 8, top_z: 8 }],
+    material: null, suggested_material: { x: 200, y: 200, thickness: 8 },
+    layers,
+    tool_plan: { chosen: "A", plans: [{ id: "A",
+      tools: [{ id: "EM6.35", kind: "endmill", dia_mm: 6.35, feed_mm_s: 30,
+        plunge_mm_s: 10, spindle_rpm: 20000, stepdown_mm: 3.0, stepover_mm: 2.54 }],
+      layers: [{ operation: "pocket", kind: "finish", layer: "POCKET_D8.00",
+        tool_id: "EM6.35", allowance_mm: 0, tabs: null }] }] },
+    cut_order: ["drill", "pocket", "profile"],
+  }, null, 2));
+  const env = toolpathsEnvelope(dir) as {
+    ok: boolean;
+    toolpaths?: { operations: { moves: unknown[]; skipped: { reason: string }[] }[] };
+  };
+  expect(env.ok).toBe(true);
+  const op = env.toolpaths!.operations[0]!;
+  return {
+    moves: op.moves.length,
+    skipped: op.skipped.map((s) => s.reason),
+    estS: estFinish(layers[0]!, tool, st, layers.slice(1)),
+  };
+}
+
+describe("generator hostile: clipped child loop flies nothing", () => {
+  test("control, no neighbour: flies 30 + clip skip, est parent+island", () => {
+    const { moves, skipped, estS } = flyFinish("none");
+    expect(moves).toBe(30);
+    expect(skipped).toEqual(["finish_clipped_by_island"]);
+    expect(estS).toBeCloseTo(46.896, 3);
+  });
+
+  test("deeper pocket sharing the child wall: flies 64, est priced", () => {
+    const { moves, skipped, estS } = flyFinish("deeper-right");
+    expect(moves).toBe(64);
+    expect(skipped).toEqual([]);
+    expect(estS).toBeCloseTo(65.806, 3);
+  });
+});
