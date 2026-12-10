@@ -441,7 +441,7 @@ describe("verify_v28 — Jobs tab + toolpaths + gcode + geometry + posts", () =>
       expect(plan.id).toBe("A");
       expect(plan.tools.length).toBe(2);
       expect(plan.tool_changes).toBe(2);
-      expect(plan.minutes).toBe(14);
+      expect(plan.minutes).toBe(14.1); // v426tabbedbottom: 846.8 s = 14.1 min
       expect((cliEntry.summary ?? {}).parts).toBe(2);
       expect((cliEntry.summary ?? {}).layers).toBe(10);
       const nonjobEntry = byId[NONJOB_ID] ?? {};
