@@ -2193,7 +2193,7 @@ function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings,
  * stored est) and child-outer layers (the child finish flies,
  * unpriced). Those price as today; the exact model needs a
  * classifier-emitted true island-wall gap. */
-export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings): number {
+export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings, _siblings?: PlanInputLayer[]): number {
   const e = layer.est;
   if (
     layer.operation === "pocket" &&

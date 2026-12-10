@@ -30,8 +30,26 @@
 // the pocket within g). A clipped single loop flies no moves,
 // so the price is 0. Everything unprovable prices as today.
 //
+// Fix round (battery §5, verifier NOT READY): the ring is not
+// always the uniform toolR-offset ring — with a deeper neighbour
+// (deeper pocket or through profile, same part) the F13 step
+// overcut rides the shared wall, so ring-island gap = wall-island
+// gap on that side and the finish FLIES (rect gap 5 right +
+// deeper pocket sharing the right wall: 34 moves, flown nominal
+// 23.422 s, est was 0 — a full-price false zero). The zero is
+// therefore guarded: estFinish takes the sibling layers, and a
+// step edge on the proving side being possible (qualifying
+// deeper/profile sibling touching the proving side or reaching
+// within a diameter of the proving island, a sibling with no
+// bbox, or siblings unknown/absent) prices as today. Only a
+// known sibling set with no possible step edge on the proving
+// side zeroes. Generator-level pins below fly the hostile.
+//
 // Run: bun test lib/pipeline/est_finish_clip.test.ts
-import { describe, test, expect } from "bun:test";
+import { describe, test, expect, afterAll } from "bun:test";
+import { join } from "node:path";
+import { writeFileSync, mkdtempSync, rmSync, mkdirSync } from "node:fs";
+import { toolpathsEnvelope } from "../execution/toolpaths.ts";
 import {
   estFinish,
   makeEndmill,
@@ -186,5 +204,204 @@ describe("estFinish: clipped-by-island finish prices zero", () => {
       start_depth: 0, cut_depth: 8, est: { ...CIRCLE_CLIP },
     };
     expect(estFinish(L, tool, st)).toBeCloseTo(14.861, 3);
+  });
+});
+
+// §5 step-edge guard: rect 60x60, island right gap 5 (proving
+// side = right), shallow floor_z 4. Full price-as-today 23.269.
+const shallow = (): PlanInputLayer => ({ ...pocket(rectClip(5)), floor_z: 4 });
+function sibling(
+  layer: string,
+  operation: PlanInputLayer["operation"],
+  bbox: [number, number, number, number] | null,
+  extra: Partial<PlanInputLayer> = {},
+): PlanInputLayer {
+  return {
+    layer, operation, part: "P01", start_depth: 0, cut_depth: 8,
+    est: bbox ? { bbox_mm: bbox } : {}, ...extra,
+  };
+}
+const deeperRight = () =>
+  sibling("POCKET_D8.00", "pocket", [80, 20, 140, 80], { floor_z: 0 });
+const profileRight = () =>
+  sibling("PROFILE_THRU", "profile", [80, 20, 140, 80]);
+
+describe("estFinish: step edge on the proving side guards the zero (§5)", () => {
+  test("deeper pocket sharing the proving wall: priced as today", () => {
+    // Generator flies 34 moves (pin below); est 0 was the false zero.
+    expect(estFinish(shallow(), tool, st, [deeperRight()])).toBeCloseTo(23.269, 3);
+  });
+
+  test("through profile sharing the proving wall: priced as today", () => {
+    expect(estFinish(shallow(), tool, st, [profileRight()])).toBeCloseTo(23.269, 3);
+  });
+
+  test("siblings unknown (absent): priced as today, never assumed none", () => {
+    expect(estFinish(shallow(), tool, st)).toBeCloseTo(23.269, 3);
+  });
+
+  test("qualifying sibling with no bbox: priced as today", () => {
+    // Classify's THROUGH_CUT est carries no bbox_mm — its step
+    // edge cannot be ruled out from stored fields.
+    const tc = sibling("THROUGH_CUT", "profile", null);
+    expect(estFinish(shallow(), tool, st, [tc])).toBeCloseTo(23.269, 3);
+  });
+
+  test("annular deeper pocket containing the layer: priced as today", () => {
+    // Its island loop is the shallow wall (F13 island rule); the
+    // bbox edges touch no proving side, but it reaches the island.
+    const annulus = sibling("POCKET_D8.00", "pocket", [0, 0, 200, 200], { floor_z: 0 });
+    expect(estFinish(shallow(), tool, st, [annulus])).toBeCloseTo(23.269, 3);
+  });
+
+  test("deeper pocket in a notch near the proving island: priced as today", () => {
+    // Bbox reaches within a diameter of the island without
+    // touching the layer bbox side — a reentrant shared wall.
+    const notch = sibling("POCKET_D8.00", "pocket", [78, 40, 79, 60], { floor_z: 0 });
+    expect(estFinish(shallow(), tool, st, [notch])).toBeCloseTo(23.269, 3);
+  });
+
+  test("known empty sibling set: zero stands", () => {
+    expect(estFinish(shallow(), tool, st, [])).toBe(0);
+  });
+
+  test("deeper pocket on the far wall only: zero stands", () => {
+    // §5: still clipped (generator pin below), est 0 correct.
+    const left = sibling("POCKET_D8.00", "pocket", [-40, 20, 20, 80], { floor_z: 0 });
+    expect(estFinish(shallow(), tool, st, [left])).toBe(0);
+  });
+
+  test("outer profile containing the layer: zero stands", () => {
+    // PROFILE_THRU's bbox is the part outline — containing the
+    // pocket is not a step edge on the proving side.
+    const outer = sibling("PROFILE_THRU", "profile", [0, 0, 200, 200]);
+    expect(estFinish(shallow(), tool, st, [outer])).toBe(0);
+  });
+
+  test("shallower / equal-floor pocket on the proving wall: zero stands", () => {
+    // The generator's deeperFor is strict floor_z < — mirror it.
+    for (const floor_z of [4, 6]) {
+      const s = sibling("POCKET_D2.00", "pocket", [80, 20, 140, 80], { floor_z });
+      expect(estFinish(shallow(), tool, st, [s])).toBe(0);
+    }
+  });
+
+  test("deeper pocket on another part: zero stands", () => {
+    const s = { ...deeperRight(), part: "P02" };
+    expect(estFinish(shallow(), tool, st, [s])).toBe(0);
+  });
+
+  test("deeper pocket disjoint from the layer: zero stands", () => {
+    const s = sibling("POCKET_D8.00", "pocket", [200, 20, 260, 80], { floor_z: 0 });
+    expect(estFinish(shallow(), tool, st, [s])).toBe(0);
+  });
+
+  test("one island guarded, another proving unguarded: zero stands", () => {
+    // Right island gap 5 guarded by the deeper right pocket;
+    // left island gap 5 proves the clip on its own — the ring
+    // still clips on the left, so the loop still flies nothing.
+    const L: PlanInputLayer = {
+      ...pocket({
+        perimeter_mm: 240, depth_mm: 8, loop_count: 1,
+        bbox_mm: [20, 20, 80, 80], island_count: 2,
+        islands: [island(80, [55, 40, 75, 60]), island(80, [25, 40, 45, 60])],
+      }),
+      floor_z: 4,
+    };
+    expect(estFinish(L, tool, st, [deeperRight()])).toBe(0);
+  });
+});
+
+// Generator-level hostile (§5 first-hand): rect pocket depth 4,
+// island right gap 5, EM6.35 finish. Control flies 0; a deeper
+// pocket / through profile sharing the right wall flies 34 moves
+// (step_overcut maxMm 3.175) and must price > 0 — price-as-today
+// at depth 4 is 23.097. Deeper on the left still flies 0.
+const SCRATCH = join(process.env.HOME!, "workspace/tmp-scratch/v426finishclipprice-fix");
+mkdirSync(SCRATCH, { recursive: true });
+const DIRS: string[] = [];
+afterAll(() => {
+  for (const d of DIRS) rmSync(d, { recursive: true, force: true });
+});
+
+function flyFinish(neighbour: "none" | "deeper-right" | "profile-right" | "deeper-left") {
+  const dir = mkdtempSync(join(SCRATCH, neighbour + "-"));
+  DIRS.push(dir);
+  const rect = (layer: string, x0: number, y0: number, x1: number, y1: number) =>
+    `  0\nLWPOLYLINE\n  8\n${layer}\n 90\n5\n 70\n1\n` +
+    [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]
+      .map(([x, y]) => ` 10\n${x}\n 20\n${y}\n`).join("");
+  let ents = rect("POCKET_D4.00", 20, 20, 80, 80) + rect("POCKET_D4.00", 55, 40, 75, 60);
+  const est = {
+    depth_mm: 4, area_mm2: 3200, min_width_mm: 5, perimeter_mm: 240, loop_count: 1,
+    bbox_mm: [20, 20, 80, 80] as [number, number, number, number],
+    island_count: 1, islands: [island(80, [55, 40, 75, 60])],
+  };
+  const layers: PlanInputLayer[] = [{
+    layer: "POCKET_D4.00", operation: "pocket", part: "P01",
+    start_depth: 0, cut_depth: 4, floor_z: 4, est,
+  }];
+  if (neighbour === "deeper-right" || neighbour === "deeper-left") {
+    const [x0, x1] = neighbour === "deeper-right" ? [80, 140] : [-40, 20];
+    ents += rect("POCKET_D8.00", x0, 20, x1, 80);
+    layers.push({
+      layer: "POCKET_D8.00", operation: "pocket", part: "P01",
+      start_depth: 0, cut_depth: 8, floor_z: 0,
+      est: { bbox_mm: [x0, 20, x1, 80] },
+    });
+  } else if (neighbour === "profile-right") {
+    ents += rect("PROFILE_THRU", 80, 20, 140, 80);
+    layers.push({
+      layer: "PROFILE_THRU", operation: "profile", part: "P01",
+      start_depth: 0, cut_depth: 8, est: { bbox_mm: [80, 20, 140, 80] },
+    });
+  }
+  writeFileSync(join(dir, "job.dxf"),
+    `  0\nSECTION\n  2\nENTITIES\n${ents}  0\nENDSEC\n  0\nEOF\n`);
+  writeFileSync(join(dir, "job.json"), JSON.stringify({
+    job_version: 3, job_id: neighbour, config_snapshot: {}, z_top: 8.0,
+    parts: [{ name: "P01", height_mm: 8, z_top: 8, top_z: 8 }],
+    material: null, suggested_material: { x: 200, y: 200, thickness: 8 },
+    layers,
+    tool_plan: { chosen: "A", plans: [{ id: "A",
+      tools: [{ id: "EM6.35", kind: "endmill", dia_mm: 6.35, feed_mm_s: 30,
+        plunge_mm_s: 10, spindle_rpm: 20000, stepdown_mm: 3.0, stepover_mm: 2.54 }],
+      layers: [{ operation: "pocket", kind: "finish", layer: "POCKET_D4.00",
+        tool_id: "EM6.35", allowance_mm: 0, tabs: null }] }] },
+    cut_order: ["drill", "pocket", "profile"],
+  }, null, 2));
+  const env = toolpathsEnvelope(dir) as {
+    ok: boolean;
+    toolpaths?: { operations: { moves: unknown[] }[] };
+  };
+  expect(env.ok).toBe(true);
+  const moves = env.toolpaths!.operations[0]!.moves.length;
+  const estS = estFinish(layers[0]!, tool, st, layers.slice(1));
+  return { moves, estS };
+}
+
+describe("generator hostile: step-overcut finish ring flies (§5)", () => {
+  test("control, no neighbour: flies 0, est 0", () => {
+    const { moves, estS } = flyFinish("none");
+    expect(moves).toBe(0);
+    expect(estS).toBe(0);
+  });
+
+  test("deeper pocket sharing the island-side wall: flies 34, est priced", () => {
+    const { moves, estS } = flyFinish("deeper-right");
+    expect(moves).toBe(34);
+    expect(estS).toBeCloseTo(23.097, 3);
+  });
+
+  test("through profile sharing the island-side wall: flies 34, est priced", () => {
+    const { moves, estS } = flyFinish("profile-right");
+    expect(moves).toBe(34);
+    expect(estS).toBeCloseTo(23.097, 3);
+  });
+
+  test("deeper pocket on the far wall: flies 0, est 0", () => {
+    const { moves, estS } = flyFinish("deeper-left");
+    expect(moves).toBe(0);
+    expect(estS).toBe(0);
   });
 });
