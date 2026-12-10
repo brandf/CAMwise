@@ -158,7 +158,10 @@ describe("estFinish: clipped-by-island finish prices zero", () => {
     // Hostile: one loop clipped, one clean — generator flies the
     // clean loop only (§0: nominal 12.203), but the merged est
     // cannot attribute the island to a loop, so zeroing would
-    // under-price the flown loop. Residual battery §4.2.
+    // under-price the flown loop. Residual battery §4.2 —
+    // closed for attributed ests at v426loopislandattr
+    // (est_finish_loop_island_attr.test.ts); this input
+    // carries no attribution and still prices as today.
     // Re-pinned measured 32.226 -> 30.897 at v426childouterprice
     // merge (base be5c6a8 itself 27 pass / 1 fail on this pin:
     // v426estfinish per-loop Steiner contour landed between the

@@ -3466,6 +3466,16 @@ async function classifySolid(
     // (the estimator's guard requires islands.length to match
     // island_count, so the layer falls back to the MRR).
     const islandRecs: IslandRecord[] = [];
+    // v426loopislandattr: this pocket's index into the merged
+    // layer's loop_rings — its own record was appended by the
+    // addLayer above (merge concatenates in classifier order)
+    // and the island addLayers below carry no est, so the
+    // index is stable across the inner-wire loop. The island
+    // records carry it as loop_index so the finish estimator
+    // can attribute a clipped loop on a merged multi-loop
+    // layer (finishclipprice §4.2).
+    const loopIndex =
+      (layers[layerIndex.get(name)!]?.est.loop_rings?.length ?? 0) - 1;
     for (let wi = 0; wi < p.inner.length; wi++) {
       const innerSegs = p.inner[wi]!;
       const innerPoly = p.innerPolys[wi]!;
@@ -3532,6 +3542,7 @@ async function classifySolid(
             start_mm: istart,
             outward_mm: iout,
             ...(wallGap !== null ? { wall_gap_mm: wallGap } : {}),
+            ...(loopIndex >= 0 ? { loop_index: loopIndex } : {}),
           });
         }
         addLayer(name, "pocket", p.start, p.cut, innerSegs);
@@ -3592,6 +3603,20 @@ async function classifySolid(
       const rec = layers[layerIndex.get(name)!]!;
       rec.est.island_count = (rec.est.island_count ?? 0) + islandPolys.length;
       rec.est.islands = [...(rec.est.islands ?? []), ...islandRecs];
+      // v426loopislandattr: this loop's own bbox on its
+      // loop_rings record — the merged layer bbox is the
+      // union over loops, so the estimator's per-loop clip
+      // proof needs the loop's own sides. Emitted only on a
+      // loop carrying island(s): parity manifests carry
+      // loop_rings but no islands and stay byte-identical.
+      if (loopIndex >= 0 && poly.length && rec.est.loop_rings?.[loopIndex]) {
+        rec.est.loop_rings[loopIndex]!.bbox_mm = [
+          pyRound(Math.min(...xs), 3),
+          pyRound(Math.min(...ys), 3),
+          pyRound(Math.max(...xs), 3),
+          pyRound(Math.max(...ys), 3),
+        ];
+      }
       const s = loopStartMm(segs);
       const w = loopCcw(segs, poly);
       if (s !== null) {

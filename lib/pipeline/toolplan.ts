@@ -2209,92 +2209,216 @@ function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings,
  * as today, never assumed none. The guard is an over-approx:
  * a guarded finish that still clips over-prices (battery
  * §4.5), it never zeroes a flown one on the guarded forms.
- * The bbox proof is also not necessary — a reentrant wall
- * (island near a notch, bbox gap wide) clips unseen and still
- * over-prices, as do merged multi-loop layers (no
- * island-to-loop attribution in the stored est) and
- * child-outer layers (excluded from the zero above; the
- * child contour prices per record, clip unmodelled).
- * Those price as today; the exact model needs a
- * classifier-emitted true island-wall gap. */
+ *
+ * Per-loop attribution (v426loopislandattr): the classifier
+ * now emits islands[].loop_index (into loop_rings, which
+ * carries bbox_mm on island loops) and the true
+ * wall_gap_mm (v426notchgap). An island proves ITS loop
+ * clipped via the bbox side gap against its loop bbox or
+ * via wall_gap_mm under dia - 0.01 (the reentrant wall the
+ * bbox proof cannot see), each under the same step-edge
+ * guard — the wall_gap proof has no proving side, so its
+ * guard is the reaching test alone (a step edge touching
+ * the proving wall away from the island does not rescue
+ * the ring; one reaching within a diameter of the island
+ * can). A profile strictly containing the MERGED bbox is
+ * the part outline, exempt; containing only the clipped
+ * loop is not. Subtraction fires only on complete,
+ * consistent attribution (loop_rings per loop, perim/shrink
+ * sums matching the merged est, every island attributed):
+ * the clipped loops and their islands price zero, the
+ * remaining loops, islands, and child outers price per
+ * contour with entered terms recomputed. Absent or
+ * incomplete attribution prices exactly as today. */
 export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings, siblings?: PlanInputLayer[]): number {
   const e = layer.est;
   if (
     layer.operation === "pocket" &&
-    (e.loop_count ?? 1) === 1 &&
-    !(e.child_outers?.length) &&
     tool.dia_mm > 0 &&
     Number.isFinite(tool.dia_mm) &&
-    siblings !== undefined
+    siblings !== undefined &&
+    (e.islands?.length ?? 0) > 0
   ) {
-    const bb = e.bbox_mm;
-    const validBox = (b: unknown): b is [number, number, number, number] =>
+    type Bbox = [number, number, number, number];
+    const validBox = (b: unknown): b is Bbox =>
       Array.isArray(b) && b.length === 4 &&
       b.every((v) => typeof v === "number" && Number.isFinite(v)) &&
       b[2] > b[0] && b[3] > b[1];
-    if (validBox(bb)) {
-      // Qualifying step-edge siblings, mirroring the generator's
-      // deeperFor: same part, a profile, or a pocket with a
-      // strictly lower floor_z (both floors known). Anything
-      // else cannot overcut this ring.
-      const qualifying = siblings.filter((other) =>
-        other.layer !== layer.layer &&
-        (other.part ?? null) === (layer.part ?? null) &&
-        (other.operation === "profile" ||
-          (other.operation === "pocket" &&
-            other.floor_z != null && layer.floor_z != null &&
-            other.floor_z < layer.floor_z)));
-      const TOL = 0.01; // bbox 3 dp rounding + shared-wall slack
-      // Can this sibling put a step edge where it rescues the
-      // proving island? Over-approx, safe direction only:
-      // no bbox proves nothing (classify's THROUGH_CUT carries
-      // none); touching the proving side of the layer bbox; or
-      // reaching within a diameter of the island (annular
-      // deeper pocket, notch wall) — except a profile bbox
-      // strictly containing the layer, which is the part
-      // outline (PROFILE_THRU), not a step edge at the island.
-      const stepPossible = (
-        ib: [number, number, number, number],
-        proving: boolean[],
-      ): boolean => qualifying.some((other) => {
-        const sb = other.est.bbox_mm;
-        if (!validBox(sb)) return true;
-        const overlap = (a0: number, a1: number, b0: number, b1: number) =>
-          a0 <= b1 + TOL && b0 <= a1 + TOL;
+    const mergedBb = validBox(e.bbox_mm) ? e.bbox_mm : null;
+    // Qualifying step-edge siblings, mirroring the generator's
+    // deeperFor: same part, a profile, or a pocket with a
+    // strictly lower floor_z (both floors known). Anything
+    // else cannot overcut this ring.
+    const qualifying = siblings.filter((other) =>
+      other.layer !== layer.layer &&
+      (other.part ?? null) === (layer.part ?? null) &&
+      (other.operation === "profile" ||
+        (other.operation === "pocket" &&
+          other.floor_z != null && layer.floor_z != null &&
+          other.floor_z < layer.floor_z)));
+    const TOL = 0.01; // bbox 3 dp rounding + shared-wall slack
+    // Can this sibling put a step edge where it rescues the
+    // proving island? Over-approx, safe direction only:
+    // no bbox proves nothing (classify's THROUGH_CUT carries
+    // none); touching the proving side of the loop bbox
+    // (bbox proof only — the wall_gap proof has no proving
+    // side, and a step edge away from the island does not
+    // rescue the ring); or reaching within a diameter of
+    // the island (annular deeper pocket, notch wall) —
+    // except a profile bbox strictly containing the merged
+    // layer, which is the part outline (PROFILE_THRU), not
+    // a step edge at the island. Containing only the
+    // clipped loop does not exempt: that profile loop can
+    // share the island-side wall.
+    const stepPossible = (
+      ib: Bbox,
+      loopBb: Bbox | null,
+      proving: boolean[] | null,
+    ): boolean => qualifying.some((other) => {
+      const sb = other.est.bbox_mm;
+      if (!validBox(sb)) return true;
+      const overlap = (a0: number, a1: number, b0: number, b1: number) =>
+        a0 <= b1 + TOL && b0 <= a1 + TOL;
+      if (proving !== null && loopBb !== null) {
         const touch = [
-          Math.abs(sb[2] - bb[0]) <= TOL || Math.abs(sb[0] - bb[0]) <= TOL,
-          Math.abs(sb[0] - bb[2]) <= TOL || Math.abs(sb[2] - bb[2]) <= TOL,
-          Math.abs(sb[3] - bb[1]) <= TOL || Math.abs(sb[1] - bb[1]) <= TOL,
-          Math.abs(sb[1] - bb[3]) <= TOL || Math.abs(sb[3] - bb[3]) <= TOL,
+          Math.abs(sb[2] - loopBb[0]) <= TOL || Math.abs(sb[0] - loopBb[0]) <= TOL,
+          Math.abs(sb[0] - loopBb[2]) <= TOL || Math.abs(sb[2] - loopBb[2]) <= TOL,
+          Math.abs(sb[3] - loopBb[1]) <= TOL || Math.abs(sb[1] - loopBb[1]) <= TOL,
+          Math.abs(sb[1] - loopBb[3]) <= TOL || Math.abs(sb[3] - loopBb[3]) <= TOL,
         ];
         const sideOverlap = [
-          overlap(sb[1], sb[3], bb[1], bb[3]),
-          overlap(sb[1], sb[3], bb[1], bb[3]),
-          overlap(sb[0], sb[2], bb[0], bb[2]),
-          overlap(sb[0], sb[2], bb[0], bb[2]),
+          overlap(sb[1], sb[3], loopBb[1], loopBb[3]),
+          overlap(sb[1], sb[3], loopBb[1], loopBb[3]),
+          overlap(sb[0], sb[2], loopBb[0], loopBb[2]),
+          overlap(sb[0], sb[2], loopBb[0], loopBb[2]),
         ];
         if (proving.some((pr, i) => pr && touch[i] && sideOverlap[i])) return true;
-        const dia = tool.dia_mm;
-        const reachesIsland =
-          overlap(sb[0], sb[2], ib[0] - dia, ib[2] + dia) &&
-          overlap(sb[1], sb[3], ib[1] - dia, ib[3] + dia);
-        if (!reachesIsland) return false;
-        const outlineProfile =
-          other.operation === "profile" &&
-          sb[0] < bb[0] - TOL && sb[1] < bb[1] - TOL &&
-          sb[2] > bb[2] + TOL && sb[3] > bb[3] + TOL;
-        return !outlineProfile;
-      });
-      for (const isl of e.islands ?? []) {
-        const ib = isl.bbox_mm;
-        if (!validBox(ib)) continue;
-        // Island inside the layer bbox (3 dp rounding slack);
-        // hand-written nonsense outside it proves nothing.
-        if (ib[0] < bb[0] - 0.002 || ib[1] < bb[1] - 0.002 ||
-            ib[2] > bb[2] + 0.002 || ib[3] > bb[3] + 0.002) continue;
-        const gaps = [ib[0] - bb[0], bb[2] - ib[2], ib[1] - bb[1], bb[3] - ib[3]];
+      }
+      const dia = tool.dia_mm;
+      const reachesIsland =
+        overlap(sb[0], sb[2], ib[0] - dia, ib[2] + dia) &&
+        overlap(sb[1], sb[3], ib[1] - dia, ib[3] + dia);
+      if (!reachesIsland) return false;
+      const outlineBb = mergedBb ?? ((e.loop_count ?? 1) === 1 ? loopBb : null);
+      const outlineProfile =
+        other.operation === "profile" && outlineBb !== null &&
+        sb[0] < outlineBb[0] - TOL && sb[1] < outlineBb[1] - TOL &&
+        sb[2] > outlineBb[2] + TOL && sb[3] > outlineBb[3] + TOL;
+      return !outlineProfile;
+    });
+    // Does this island prove its loop's finish clipped, under
+    // the step-edge guard? Bbox proof against the loop bbox,
+    // or the classifier's true wall_gap_mm. An island bbox
+    // outside its loop bbox (3 dp rounding slack) is
+    // hand-written nonsense and proves nothing.
+    const islandProvesClip = (
+      isl: NonNullable<typeof e.islands>[number],
+      loopBb: Bbox | null,
+    ): boolean => {
+      const ib = isl.bbox_mm;
+      if (!validBox(ib)) return false;
+      if (loopBb !== null &&
+          (ib[0] < loopBb[0] - 0.002 || ib[1] < loopBb[1] - 0.002 ||
+           ib[2] > loopBb[2] + 0.002 || ib[3] > loopBb[3] + 0.002)) return false;
+      if (loopBb !== null) {
+        const gaps = [ib[0] - loopBb[0], loopBb[2] - ib[2], ib[1] - loopBb[1], loopBb[3] - ib[3]];
         const proving = gaps.map((g) => g < tool.dia_mm - 0.01 - 1e-9);
-        if (proving.some(Boolean) && !stepPossible(ib, proving)) return 0;
+        if (proving.some(Boolean) && !stepPossible(ib, loopBb, proving)) return true;
+      }
+      const wallGap = isl.wall_gap_mm;
+      return (
+        typeof wallGap === "number" && Number.isFinite(wallGap) && wallGap >= 0 &&
+        wallGap < tool.dia_mm - 0.01 - 1e-9 &&
+        !stepPossible(ib, loopBb, null)
+      );
+    };
+    const islands = e.islands!;
+    // Single loop, no child outer: a proven clip flies no
+    // moves at all, so the price is 0 (approach/retract
+    // terms included). No attribution needed — there is
+    // only one loop the island can belong to.
+    if ((e.loop_count ?? 1) === 1 && !(e.child_outers?.length)) {
+      if (islands.some((isl) => islandProvesClip(isl, mergedBb))) return 0;
+    }
+    // Attributed per-loop subtraction: complete, consistent
+    // attribution only. Anything absent or inconsistent
+    // prices as today below, never invented.
+    const rings = e.loop_rings;
+    const loops = e.loop_count;
+    const toolR = tool.dia_mm / 2.0;
+    if (
+      rings !== undefined && loops !== undefined &&
+      Number.isInteger(loops) && loops >= 1 && rings.length === loops &&
+      e.island_count === islands.length &&
+      islands.every((isl) =>
+        Number.isInteger(isl.loop_index) &&
+        isl.loop_index! >= 0 && isl.loop_index! < loops &&
+        isl.perim_mm > 0 && Number.isFinite(isl.perim_mm) &&
+        validBox(isl.bbox_mm))
+    ) {
+      const contours = rings.map((r) => r.perim_mm - r.shrink * toolR);
+      const tol = 0.0015 * loops + 0.001; // 3 dp rounding per record + merged
+      const perimSum = rings.reduce((s, r) => s + r.perim_mm, 0);
+      const shrinkSum = rings.reduce((s, r) => s + r.shrink, 0);
+      const consistent =
+        rings.every((r, i) =>
+          r.perim_mm > 0 && Number.isFinite(r.perim_mm) &&
+          Number.isFinite(r.shrink) && contours[i]! > 0 &&
+          (r.bbox_mm === undefined || validBox(r.bbox_mm))) &&
+        typeof e.perimeter_mm === "number" && Number.isFinite(e.perimeter_mm) &&
+        Math.abs(perimSum - e.perimeter_mm) <= tol &&
+        (e.shrink === undefined ||
+          (Number.isFinite(e.shrink) && Math.abs(shrinkSum - e.shrink) <= tol));
+      if (consistent) {
+        const clipped = new Set<number>();
+        for (const isl of islands) {
+          const ring = rings[isl.loop_index!]!;
+          const loopBb = validBox(ring.bbox_mm)
+            ? ring.bbox_mm
+            : loops === 1 ? mergedBb : null;
+          if (islandProvesClip(isl, loopBb)) clipped.add(isl.loop_index!);
+        }
+        if (clipped.size > 0) {
+          // Price what flies: remaining loops, their islands,
+          // and child outers (a child loop flies even when
+          // its parent loop clips), per contour, with the
+          // entered/approach/retract terms recomputed for
+          // the contours actually entered.
+          const depth = e.depth_mm ?? layer.cut_depth;
+          const feed = Math.max(tool.feed_mm_s, 0.1);
+          const plunge = Math.max(tool.plunge_mm_s, 0.1);
+          const gap = clearanceGapMm(layer, st);
+          let total = 0;
+          let entered = 0;
+          rings.forEach((r, i) => {
+            if (clipped.has(i)) return;
+            const contour = contours[i]!;
+            total += (contour + Math.hypot(contour, depth)) / feed;
+            entered += 1;
+          });
+          for (const isl of islands) {
+            if (clipped.has(isl.loop_index!)) continue;
+            const contour = isl.perim_mm + 2 * Math.PI * toolR;
+            total += (contour + Math.hypot(contour, depth)) / feed;
+            entered += 1;
+          }
+          for (const child of e.child_outers ?? []) {
+            if (!(child.perimeter_mm > 0) || !Number.isFinite(child.perimeter_mm)) continue;
+            let childContour = child.perimeter_mm - child.shrink * toolR;
+            if (!(childContour > 0) || !Number.isFinite(childContour)) {
+              childContour = child.perimeter_mm - 2 * Math.PI * toolR;
+            }
+            if (!(childContour > 0)) continue;
+            total += (childContour + Math.hypot(childContour, depth)) / feed;
+            entered += 1;
+          }
+          if (entered === 0) return 0;
+          total += (entered * gap) / plunge;
+          total += APPROACH_MM / RAPID_MM_S;
+          total += ((entered - 1) * (gap + depth + APPROACH_MM)) / RAPID_MM_S;
+          total += (gap + depth) / RAPID_MM_S;
+          return total;
+        }
       }
     }
   }
@@ -2921,8 +3045,9 @@ export function pricedTravelSeconds(ordered: readonly E3Entry[]): {
  * field and selects as today. Conservative on a merged
  * multi-loop layer: one clipping island refuses the finish
  * variant/pair for the layer, though the generator would fly
- * the other loops' finish (the island->loop attribution the
- * estimator also lacks, finishclipprice §4.2). */
+ * the other loops' finish. The estimator prices that case
+ * per loop now (v426loopislandattr attribution); the
+ * planner refusal stands as the conservative residual. */
 function islandFinishClipGapMm(layer: PlanInputLayer, diaMm: number): number | null {
   if (layer.operation !== "pocket") return null;
   for (const isl of layer.est.islands ?? []) {

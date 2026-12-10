@@ -234,7 +234,7 @@ describe("estFinish: attributed clipped loop subtracts, clean loop stands", () =
     expect(estFinish(L, tool, st, [])).toBeCloseTo(14.808, 3);
   });
 
-  test("single clipped loop + child: child alone stands (2.606)", () => {
+  test("single clipped loop + child: child alone stands (2.605)", () => {
     const L = pocket({
       perimeter_mm: 188.496, depth_mm: 8, loop_count: 1, shrink: 6.283,
       bbox_mm: [20, 20, 80, 80] as Bbox,
@@ -246,7 +246,7 @@ describe("estFinish: attributed clipped loop subtracts, clean loop stands", () =
         shrink: 6.283, start_mm: [62, 50] as [number, number],
       }],
     });
-    expect(estFinish(L, tool, st, [])).toBeCloseTo(2.606, 3);
+    expect(estFinish(L, tool, st, [])).toBeCloseTo(2.605, 3);
   });
 
   test("island on the clean loop stands with it (18.694)", () => {

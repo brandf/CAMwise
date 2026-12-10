@@ -1081,6 +1081,20 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
                     ] as [number, number],
                   }
                 : {}),
+              // The island loop's own bbox (v426loopislandattr)
+              // is absolute XY too — untranslated, the
+              // estimator's per-loop clip proof reads the
+              // island against a local-frame loop bbox.
+              ...(r.bbox_mm !== undefined
+                ? {
+                    bbox_mm: [
+                      pyRound(r.bbox_mm[0] + dx, 3),
+                      pyRound(r.bbox_mm[1] + dy, 3),
+                      pyRound(r.bbox_mm[2] + dx, 3),
+                      pyRound(r.bbox_mm[3] + dy, 3),
+                    ] as [number, number, number, number],
+                  }
+                : {}),
             })),
           };
         }
