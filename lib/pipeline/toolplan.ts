@@ -61,6 +61,7 @@ import {
   type PlannerSkip,
 } from "../model/index.ts";
 import type { CutDirection, ToolplanConfig, ToolplanTabs, FluteDirection } from "../model/index.ts";
+import { sanitizeDescriptors } from "./descriptors.ts";
 
 const INCH_TO_MM = 25.4;
 
@@ -7120,14 +7121,19 @@ export function fixFacingLayers(
     const prof = layers.find((L) => L.layer === `${p.name}__PROFILE_THRU`);
     if (prof === undefined) continue;
     const pest = prof.est ?? {};
+    // v426descriptorsanitize: the appended facing copies the
+    // profile descriptors sanitized — hostile perim/area fall
+    // back to the bbox rect/area, an implausible bbox drops
+    // (and cannot derive a min_width: inverted read -46).
+    const pdesc = sanitizeDescriptors(pest);
     // The width the facing tool must fit: the profile est's
     // min width, else the bbox's narrow side (multi_part.py).
     // No usable width (a degenerate profile outline) means the
     // facing tool cannot be priced — skip the layer rather
     // than emitting an unplannable one.
     let mw = pest.min_width_mm;
-    if ((mw === undefined || mw === null) && pest.bbox_mm) {
-      const b = pest.bbox_mm;
+    if ((mw === undefined || mw === null) && pdesc.bbox_mm) {
+      const b = pdesc.bbox_mm;
       mw = Math.min(b[2] - b[0], b[3] - b[1]);
     }
     if (mw === undefined || mw === null) continue;
@@ -7141,11 +7147,11 @@ export function fixFacingLayers(
       depth_total: pyRound(excess, 3),
       segment_count: prof.segment_count,
       est: {
-        area_mm2: pest.area_mm2,
+        area_mm2: pdesc.area_mm2,
         min_width_mm: pyRound(mw, 3),
         depth_mm: pyRound(excess, 3),
-        perimeter_mm: pest.perimeter_mm,
-        bbox_mm: pest.bbox_mm,
+        perimeter_mm: pdesc.perimeter_mm,
+        bbox_mm: pdesc.bbox_mm,
         loop_count: 1,
         // V4.16 facing-edgeYs: the profile est carries the
         // edgeYs so an appended facing prices its inset lines

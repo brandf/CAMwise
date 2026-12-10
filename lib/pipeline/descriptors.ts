@@ -1,0 +1,133 @@
+// pipeline/descriptors.ts — producer-side sanitize for the
+// layer-estimate descriptors (perimeter_mm / area_mm2 /
+// bbox_mm), v426descriptorsanitize (swingdmaxnan §4
+// residual 1).
+//
+// The consumer guard (v426swingdmaxnan) bounds hostile
+// descriptors at the estimators; the producer seams that
+// copy, fold, or translate stored records still propagated
+// them into the job: mergeLayerEstimate summed NaN/Infinity
+// and unioned an inverted bbox (shrinking the union),
+// layout shifted a raw bbox by the placement, and
+// fixFacingLayers copied raw values and derived min_width
+// from a raw bbox (inverted -> -46). A stored hostile record
+// (hand-edited job.json, a bogus upstream emit) therefore
+// survived every stage boundary. This module is the one
+// sanitize those seams share; caps and fallbacks mirror the
+// consumer guard so producer and consumer agree on what is
+// plausible:
+//   bbox: ordered, sides <= 10000 (10 m), |coords| <= 1e6
+//   perim: 0..1e6 (1 km contour)
+//   area: 0..1e8 (100 m2) and <= bbox area when the bbox is
+//     plausible (a geometric invariant for one outline)
+// Present-but-implausible perim/area fall back to the bbox
+// rect perimeter / bbox area; without a plausible bbox they
+// drop (absent semantics). An implausible bbox drops; an
+// explicit null bbox and absent fields stay as they are.
+// Legit records pass through byte-identical (the bbox is
+// copied, never aliased — the ests are mutated elsewhere).
+//
+// Classifier emission needs no sanitize: it derives all
+// three from the outline geometry (abs area, segment-length
+// sum, min/max bbox — ordered by construction).
+
+import { pyRound } from "../geometry/index.ts";
+import type { LayerEstimate } from "../model/index.ts";
+
+export type BboxMm = [number, number, number, number];
+
+export function plausibleBbox(b: unknown): b is BboxMm {
+  if (!Array.isArray(b) || b.length !== 4) return false;
+  const [x1, y1, x2, y2] = b as number[];
+  if (![x1, y1, x2, y2].every((v) => typeof v === "number" && Number.isFinite(v))) return false;
+  if (x2! < x1! || y2! < y1!) return false;
+  if (x2! - x1! > 10000 || y2! - y1! > 10000) return false;
+  return [x1, y1, x2, y2].every((v) => Math.abs(v!) <= 1e6);
+}
+
+function plausiblePerim(v: unknown): v is number {
+  return typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1e6;
+}
+
+function plausibleArea(v: unknown, bbox: BboxMm | undefined): v is number {
+  if (typeof v !== "number" || !Number.isFinite(v) || v < 0 || v > 1e8) return false;
+  return bbox === undefined || v <= (bbox[2] - bbox[0]) * (bbox[3] - bbox[1]);
+}
+
+export interface SanitizedDescriptors {
+  perimeter_mm?: number;
+  area_mm2?: number;
+  bbox_mm?: BboxMm | null;
+}
+
+/** The sanitized descriptor fields of an est record. Only
+ * fields present on the input appear (null bbox preserved);
+ * dropped fields are absent from the result. */
+export function sanitizeDescriptors(
+  est: Pick<LayerEstimate, "perimeter_mm" | "area_mm2" | "bbox_mm">,
+): SanitizedDescriptors {
+  const out: SanitizedDescriptors = {};
+  const bbox = plausibleBbox(est.bbox_mm) ? ([...est.bbox_mm] as BboxMm) : undefined;
+  if (est.bbox_mm === null) out.bbox_mm = null;
+  else if (bbox !== undefined) out.bbox_mm = bbox;
+  if (est.perimeter_mm !== undefined) {
+    if (plausiblePerim(est.perimeter_mm)) out.perimeter_mm = est.perimeter_mm;
+    else if (bbox !== undefined) out.perimeter_mm = 2 * (bbox[2] - bbox[0] + (bbox[3] - bbox[1]));
+  }
+  if (est.area_mm2 !== undefined) {
+    if (plausibleArea(est.area_mm2, bbox)) out.area_mm2 = est.area_mm2;
+    else if (bbox !== undefined) out.area_mm2 = (bbox[2] - bbox[0]) * (bbox[3] - bbox[1]);
+  }
+  return out;
+}
+
+/** Sanitize an est record's descriptors in place: dropped
+ * fields are deleted, fallbacks written, legit values
+ * untouched. */
+export function sanitizeDescriptorsInPlace(est: LayerEstimate): void {
+  const s = sanitizeDescriptors(est);
+  if (s.perimeter_mm === undefined) delete est.perimeter_mm;
+  else est.perimeter_mm = s.perimeter_mm;
+  if (s.area_mm2 === undefined) delete est.area_mm2;
+  else est.area_mm2 = s.area_mm2;
+  if (s.bbox_mm === undefined) delete est.bbox_mm;
+  else est.bbox_mm = s.bbox_mm;
+}
+
+/** Post-fold cap check for a merged est: two plausible sides
+ * can sum past the caps. The area cross-check against the
+ * union bbox does NOT apply here — merged outlines' bboxes
+ * may overlap, so a legit area sum can exceed the union
+ * bbox area. Out-of-cap sums fall back to the union rect /
+ * union area, or drop without a plausible union bbox. */
+export function sanitizeMergedSums(est: LayerEstimate): void {
+  const bbox = plausibleBbox(est.bbox_mm) ? est.bbox_mm : undefined;
+  if (est.perimeter_mm !== undefined && !plausiblePerim(est.perimeter_mm)) {
+    if (bbox !== undefined) est.perimeter_mm = 2 * (bbox[2] - bbox[0] + (bbox[3] - bbox[1]));
+    else delete est.perimeter_mm;
+  }
+  if (est.area_mm2 !== undefined && !plausibleArea(est.area_mm2, undefined)) {
+    if (bbox !== undefined) est.area_mm2 = (bbox[2] - bbox[0]) * (bbox[3] - bbox[1]);
+    else delete est.area_mm2;
+  }
+}
+
+/** Layout translation of an est bbox into sheet frame,
+ * re-rounded to the classifier's 3 dp. A hostile bbox or a
+ * hostile shift drops (undefined) instead of shifting raw;
+ * a legit shift is byte-identical to the raw translation. */
+export function translateBboxMm(
+  bbox: BboxMm,
+  dx: number,
+  dy: number,
+): BboxMm | undefined {
+  if (!plausibleBbox(bbox)) return undefined;
+  if (!Number.isFinite(dx) || !Number.isFinite(dy)) return undefined;
+  const moved: BboxMm = [
+    pyRound(bbox[0] + dx, 3),
+    pyRound(bbox[1] + dy, 3),
+    pyRound(bbox[2] + dx, 3),
+    pyRound(bbox[3] + dy, 3),
+  ];
+  return plausibleBbox(moved) ? moved : undefined;
+}

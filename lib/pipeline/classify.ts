@@ -89,6 +89,7 @@ import {
 import { writeDxf, type DxfEntity } from "../geometry/index.ts";
 import { parseMaterial, pruneReason, analyzeOrientation, orientSolid, autoOrientChoices, applyAutoOrientChoice } from "./orient.ts";
 import { orderEntries } from "./toolplan.ts";
+import { sanitizeDescriptorsInPlace, sanitizeMergedSums } from "./descriptors.ts";
 import { suggestMaterial, suggestedMaterialWarning, type BedDims } from "./layout.ts";
 import type {
   Job,
@@ -1711,7 +1712,16 @@ export function outlineSegRecords(segs: ClassSeg[]): OutlineSegRecord[] {
  * construction only, and the `island_count` case was missing
  * entirely (a merged island pocket silently lost its estimator
  * guard). Mutates `e0` in place. */
-export function mergeLayerEstimate(e0: LayerEstimate, incoming: LayerEstimate): void {
+export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate): void {
+  // v426descriptorsanitize: sanitize both sides' descriptors
+  // before the fold — a hostile stored record must not sum
+  // NaN/Infinity into the merged est or shrink the bbox union
+  // with an inverted box. The incoming side is copied first
+  // (the fold never mutates it); legit records fold exactly
+  // as before.
+  sanitizeDescriptorsInPlace(e0);
+  const incoming: LayerEstimate = { ...incomingIn };
+  sanitizeDescriptorsInPlace(incoming);
   // V4.26 facingexitchord: the outline set is all-or-nothing
   // — if either side lacks facing_outlines_mm (an old
   // estimate, or a degenerate wire), the merged
@@ -1921,6 +1931,9 @@ export function mergeLayerEstimate(e0: LayerEstimate, incoming: LayerEstimate): 
     }
   }
   if (incoming.outline_segs === undefined) delete e0.outline_segs;
+  // v426descriptorsanitize: two plausible sides can sum past
+  // the descriptor caps — bound the merged sums too.
+  sanitizeMergedSums(e0);
 }
 
 /** Narrowest CUTTABLE passage of a pocket outline (mm), from

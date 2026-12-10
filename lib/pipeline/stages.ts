@@ -101,6 +101,7 @@ import {
   toolplanSettings,
 } from "./toolplan.ts";
 import { addGuideLayer, computeGuides, guidesReportSection, replaceGuidesSection } from "./guides.ts";
+import { translateBboxMm } from "./descriptors.ts";
 
 /** What every stage receives: the kernel (classify and orient
  * — orient re-imports the STEP for the search), the resolved
@@ -993,16 +994,16 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
           L.centres = L.centres.map(([x, y]) => [pyRound(x + dx, 2), pyRound(y + dy, 2)]);
         }
         if (L.est.bbox_mm !== undefined && L.est.bbox_mm !== null) {
-          const b = L.est.bbox_mm;
-          L.est = {
-            ...L.est,
-            bbox_mm: [
-              pyRound(b[0] + dx, 3),
-              pyRound(b[1] + dy, 3),
-              pyRound(b[2] + dx, 3),
-              pyRound(b[3] + dy, 3),
-            ],
-          };
+          // v426descriptorsanitize: a hostile stored bbox (or
+          // shift) drops instead of translating raw into the
+          // sheet frame; a legit shift is byte-identical.
+          const moved = translateBboxMm(L.est.bbox_mm, dx, dy);
+          if (moved !== undefined) {
+            L.est = { ...L.est, bbox_mm: moved };
+          } else {
+            const { bbox_mm: _dropped, ...rest } = L.est;
+            L.est = rest;
+          }
         }
         // The facing edgeYs are absolute Y too (V4.16
         // facing-edgeYs): the estimator gates the ey ± toolR

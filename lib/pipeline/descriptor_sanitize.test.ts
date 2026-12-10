@@ -165,7 +165,7 @@ describe("fixFacingLayers descriptor sanitize", () => {
 
 describe("translateBboxMm (layout)", () => {
   test("legit translation re-rounded to 3 dp, identical to raw shift", () => {
-    expect(translateBboxMm([0.1234, 1, 30, 20], 10.00049, 5)).toEqual([10.123, 6, 40, 25]);
+    expect(translateBboxMm([0.1234, 1, 30, 20], 10.00049, 5)).toEqual([10.124, 6, 40.0, 25]);
   });
 
   test("hostile bbox or hostile shift drops instead of shifting raw", () => {
