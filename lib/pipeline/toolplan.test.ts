@@ -1251,7 +1251,10 @@ describe("approach span (V4.23, finding-6 (n) port)", () => {
     // model prices 1773.22; the residual vs motion is the true
     // 281.6 mm approach from the previous op vs the nominal
     // 10 mm (E3's domain) plus ramp-slope length.
-    // RED on the base tree: 1756.99.
+    // RED on the base tree: 1756.99. v426ramphoriz then priced
+    // filled runs at hypot(len, rampDrop): +0.89, exactly the
+    // ramp-slope residual above — pin 1774.11, residual is the
+    // approach term alone.
     const layer: PlanInputLayer = {
       layer: "P01_P01__POCKET_D18.80",
       part: "P01_P01",
@@ -1274,7 +1277,7 @@ describe("approach span (V4.23, finding-6 (n) port)", () => {
       },
     };
     const got = estPocket(layer, makeEndmill(9.525, SETTINGS), SETTINGS);
-    expect(got).toBeCloseTo(1773.22, 2);
+    expect(got).toBeCloseTo(1774.11, 2);
   });
 });
 
