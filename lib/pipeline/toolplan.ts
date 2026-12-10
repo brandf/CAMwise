@@ -1922,6 +1922,44 @@ function pocketEntryCount(
   return cutting.length > 0 ? cutting.length : contours;
 }
 
+/** Per-loop ring-0 lengths for the ramp term (v426rampring0,
+ * ramphoriz §4.1): each cutting loop ramps its OWN ring 0 per
+ * level (buildPocket contourMoves(prevZ, levelZ) per outer
+ * loop), so the ramp is sum_i hypot(len_i, drop), not
+ * hypot(sum_i len_i, drop) — the merged perim/shrink sums
+ * understated it on every multi-loop slot. Where the
+ * classifier emitted one loop_rings record per loop
+ * (contours > 1, the tail/entry-count guard), len_i is the
+ * loop's own perim_i - shrink_i * offset at the SAME offset
+ * the branch priced the merged length at (slot: toolR, its
+ * overcut/allowance-blind lengths stand; else: genWallOff),
+ * so the split is the only change — sum_i len_i == mergedLen
+ * wherever no length clamps. Every loop stays in the sum,
+ * skipped and filled included: the slot cut term is a merged
+ * bundle (ring k>=1 lengths and the MRR area likewise charge
+ * every loop, and no filled-run flat is priced), so dropping
+ * a skipped loop's ramp alone breaks the bundle's calibration
+ * — measured on kookabus D0.60 (slot branch, 11 loops, 2
+ * skipped): exclusion moved the entry 1034.8 -> 1031.9 s,
+ * away from motion 1038.272, because the phantom ramp was
+ * compensating the unpriced filled-run flats; the pure split
+ * moves it ~+0.015 s. Pricing skipped/filled loops exactly is
+ * the filed residual, not this split. Absent/mismatched
+ * records, or a single-loop layer (merged == per-loop), fall
+ * back to the merged length as one term. */
+function ring0LoopLens(
+  layer: PlanInputLayer,
+  contours: number,
+  offset: number,
+  mergedLen: number,
+): number[] {
+  const rings = layer.est.loop_rings;
+  if (rings === undefined || rings.length !== contours || contours <= 1) {
+    return [mergedLen];
+  }
+  return rings.map((r) => Math.max(0.0, r.perim_mm - shrinkFactor(r.shrink) * offset));
+}
+
 export function estPocket(
   layer: PlanInputLayer,
   tool: PlanTool,
@@ -2123,14 +2161,15 @@ export function estPocket(
     }
     // Ring 0 is the per-level ramp (prevZ -> levelZ, drop = the
     // level step), rings k>=1 flat — price ring 0 at its 3D
-    // length per level (v426ramphoriz; the else branch's form).
-    // ring0Len is the merged sum over loops, so a multi-loop
-    // slot understates the per-loop hypot sum (same merged
-    // precedent as the else branch; filed residual).
+    // length per level (v426ramphoriz; the else branch's form),
+    // per loop where loop_rings was emitted (v426rampring0:
+    // hypot(merged, drop) understated the per-loop hypot sum;
+    // merged fallback without records).
+    const ring0Lens = ring0LoopLens(layer, contours, toolR, ring0Len);
     let ring0Ramp = 0.0;
     for (let li = 0; li < nPasses; li++) {
       const drop = Math.min((li + 1) * stepdown, depth) - Math.min(li * stepdown, depth);
-      ring0Ramp += Math.hypot(ring0Len, drop);
+      for (const len of ring0Lens) ring0Ramp += Math.hypot(len, drop);
     }
     const ringT = (ringLen * nPasses + ring0Ramp) / feed;
     cutT = Math.min(mrrT, ringT);
@@ -2198,12 +2237,17 @@ export function estPocket(
       // step — stepdown, less on a partial last level, the
       // depth itself on a shallow single level (v426ramphoriz;
       // the old hypot(len, stepdown) every level overstated
-      // both). ring0Len is the merged sum over loops (multi-loop
-      // understates the per-loop hypot sum; filed residual).
+      // both). This ring sum is single-contour guarded above,
+      // so ring0Len IS the one loop's length — the per-loop
+      // split (v426rampring0, slot branch) cannot move it, and
+      // a multi-loop else layer prices pure MRR (no ramp delta
+      // on an area sweep, ramphoriz decision). The helper call
+      // keeps both branches on the one ramp form.
+      const ring0Lens = ring0LoopLens(layer, contours, genWallOff, ring0Len);
       let ring0Ramp = 0.0;
       for (let li = 0; li < nPasses; li++) {
         const drop = Math.min((li + 1) * stepdown, depth) - Math.min(li * stepdown, depth);
-        ring0Ramp += Math.hypot(ring0Len, drop);
+        for (const len of ring0Lens) ring0Ramp += Math.hypot(len, drop);
       }
       const fullT = (ringLen * nPasses + ring0Ramp) / feed;
       feedT = (gapSum * stepover * fac * nPasses) / feed;

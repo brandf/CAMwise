@@ -1169,6 +1169,9 @@ describe("approach span (V4.23, finding-6 (n) port)", () => {
     // entry terms). The ringfit TAIL itself is unchanged — the
     // delta is purely the entry count. The cut + tail + feed
     // terms are identical to the ringfit pin.
+    // v426rampring0 re-pin (measured fresh 1029.4994): the slot
+    // ring-0 ramp splits per loop over these records, +0.02 s
+    // at 2 dp; tail/entry terms unchanged.
     const layer = d060Layer();
     layer.est.loop_rings = [
       { perim_mm: 12.509, shrink: 8, collapse_mm: 0.238, notches: [
@@ -1193,7 +1196,7 @@ describe("approach span (V4.23, finding-6 (n) port)", () => {
       { perim_mm: 7.944, shrink: 8, collapse_mm: 0.201, notches: [] },
     ];
     const got = estPocket(layer, makeEndmill(0.5, d2120Settings()), d2120Settings(), null, 0, 0.049);
-    expect(got).toBeCloseTo(1029.48, 2);
+    expect(got).toBeCloseTo(1029.50, 2);
   });
 });
 

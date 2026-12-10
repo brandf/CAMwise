@@ -228,6 +228,11 @@ describe("shrink guard: estPocket", () => {
     // max(0, 96 - shrink*3.175)/30. Legit 8/8 -> 30.107,
     // ring2 Steiner -> 30.288 (base-measured), ring2
     // degenerate base -> 27.753 (flat clamped to 0).
+    // v426rampring0 re-pins (measured fresh): the slot ring-0
+    // ramp now splits per loop too — legit 30.109 -> 30.117
+    // (per-loop hypot sum), degenerate 30.291 -> 30.843 (the
+    // ramp reads the same per-loop Steiner ring-0 length the
+    // tail already read, 3 levels at feed 30).
     const st0 = settings({});
     const em635 = makeEndmill(6.35, st0);
     const rings = (ring2Shrink: number): PlanInputLayer => ({
@@ -251,8 +256,8 @@ describe("shrink guard: estPocket", () => {
         ],
       },
     });
-    expect(estPocket(rings(8), em635, st0)).toBeCloseTo(30.109, 3);
-    expect(estPocket(rings(DEGEN), em635, st0)).toBeCloseTo(30.291, 3);
+    expect(estPocket(rings(8), em635, st0)).toBeCloseTo(30.117, 3);
+    expect(estPocket(rings(DEGEN), em635, st0)).toBeCloseTo(30.843, 3);
   });
 });
 

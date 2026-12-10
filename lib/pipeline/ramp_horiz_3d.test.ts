@@ -26,9 +26,13 @@
 // buildPocket). Per-loop ring-0 lengths come from loop_rings
 // where emitted (one record per loop, contours > 1 — the tail /
 // entry-count guard pattern); absent/mismatched records keep the
-// merged form. A skipped unfilled loop (collapse <= genWallOff)
-// forms no ring and ramps nothing — the tail/entry-count
-// precedent; a filled loop's runs do ramp, so it stays in. The
+// merged form. Every loop stays in the split sum, skipped and
+// filled included: the slot cut term is a merged bundle (ring
+// k>=1 lengths and MRR area charge every loop, no filled-run
+// flat priced), and dropping a skipped loop's ramp alone moved
+// kookabus D0.60 1034.8 -> 1031.9 s, away from motion 1038.272
+// (the phantom compensated unpriced filled flats) — decision
+// pin below, exact skipped/filled pricing filed residual. The
 // else branch's ring sum is single-contour guarded, so its
 // merged length IS the per-loop length; multi-loop else layers
 // price pure MRR (decision pin below).
@@ -293,13 +297,16 @@ describe("multi-loop slot ring-0 ramp is per-loop (v426rampring0)", () => {
     expect(got).toBeCloseTo(expected, 6);
   });
 
-  test("skipped unfilled loop ramps nothing (collapse <= genWallOff)", () => {
-    // Loop 2's true offset is empty (collapse 3.0 <= 3.175) while
-    // its Steiner ring-0 length stays positive — the generator
-    // cuts no ring for it, so only loop 1 ramps (and only loop 1
-    // enters/flattens: entries 1, tail 58.6, as already priced).
+  test("skipped loop stays in the split sum (merged-bundle decision pin)", () => {
+    // Loop 2's true offset is empty (collapse 3.0 <= 3.175): it
+    // already contributes no entry and no tail flat (entries 1,
+    // tail 58.6), but its ring-0 length stays in the ramp split
+    // — the merged cut bundle charges every loop's ring lengths
+    // and prices no filled-run flat, and excluding the skipped
+    // ramp alone moved D0.60 away from motion (header). The
+    // split still applies: 2 per-loop hypots, not hypot(merged).
     const got = estPocket(twoSlots([ring(6), ring(3.0)]), tool, st);
-    const expected = shared(1, 58.6) + (3 * Math.hypot(58.6, 3)) / 30;
+    const expected = shared(1, 58.6) + (3 * 2 * Math.hypot(58.6, 3)) / 30;
     expect(got).toBeCloseTo(expected, 6);
   });
 
