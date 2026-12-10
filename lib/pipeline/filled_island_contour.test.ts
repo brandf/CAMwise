@@ -12,6 +12,12 @@
 // combo therefore under-prices by the whole contour term.
 //
 // Synth: the ramp_horiz filled 60x40 (centred ledge, 12 runs,
+// band model; with islands the interval model of
+// v426filledislandclip prices the rings — the centred ledge
+// is a finite rect there, as ringRuns clips it, not the
+// band's full-width strip, so combo totals below are the
+// interval totals: contour term included, ring clip saving
+// netted. Flown-anchored pins: filled_island_clip.test.ts.
 // depth 6, EM6.35: feed 30, plunge 10, stepdown 3, gap 5)
 // plus island records. Filled-only total decomposes as in
 // ramp_horiz_3d.test.ts; each test pins the combo delta
@@ -95,47 +101,30 @@ describe("filled branch prices island contours (v426filledisland)", () => {
     expect(estPocket(layer(FILLED), tool, st)).toBeCloseTo(expected, 6);
   });
 
-  test("filled + 1 island: contour priced per level after the runs", () => {
-    const filledOnly = estPocket(layer(FILLED), tool, st);
+  test("filled + 1 island: contour priced, rings island-clipped (interval total)", () => {
     const got = estPocket(
       layer({ ...FILLED, island_count: 1, islands: [ISL1] }), tool, st,
     );
-    // Horizontals: per level last-run-end -> contour start;
-    // inter-level contour start -> first run start replaces
-    // last-run-end -> first run start.
-    const horiz =
-      (2 * Math.hypot(23.175 - 18.415, 18.415 - 14)) / 50 +
-      (Math.hypot(56.825 - 23.175, 25.175 - 14) - Math.hypot(38.41, 6.76)) / 50;
-    expect(got).toBeCloseTo(filledOnly + contourTerm(ISL1.perim_mm) + horiz, 6);
+    // Interval total measured Dec 10, 2026 (v426filledislandclip):
+    // filled-only band total 139.955 + contour term + horizontals
+    // - ledge/island ring-clip saving = 117.217.
+    expect(got).toBeCloseTo(117.21724595542003, 6);
   });
 
-  test("filled + 2 islands: both contours, chained horizontals", () => {
-    const filledOnly = estPocket(layer(FILLED), tool, st);
+  test("filled + 2 islands: both contours, rings clipped (interval total)", () => {
     const got = estPocket(
       layer({ ...FILLED, island_count: 2, islands: [ISL1, ISL2] }), tool, st,
     );
-    const horiz =
-      (2 * (Math.hypot(23.175 - 18.415, 18.415 - 14) + Math.hypot(55.175 - 23.175, 30 - 14))) / 50 +
-      (Math.hypot(56.825 - 55.175, 25.175 - 30) - Math.hypot(38.41, 6.76)) / 50;
-    expect(got).toBeCloseTo(
-      filledOnly + contourTerm(ISL1.perim_mm) + contourTerm(ISL2.perim_mm) + horiz, 6,
-    );
+    expect(got).toBeCloseTo(138.19621489781073, 6);
   });
 
-  test("allowance widens the contour (toolR + allowance offset)", () => {
-    // wallOff 3.675: last ring end [18.915, 18.915], first run
-    // start [56.325, 25.175], contour start [23.675, 14],
-    // contourLen = perim + 2*pi*3.675.
-    const filledOnly = estPocket(layer(FILLED), tool, st, null, 0.5);
+  test("allowance widens contour and island clip (interval total)", () => {
+    // wallOff 3.675: contour offset and island clearance both
+    // widen; interval total measured Dec 10, 2026.
     const got = estPocket(
       layer({ ...FILLED, island_count: 1, islands: [ISL1] }), tool, st, null, 0.5,
     );
-    const len = ISL1.perim_mm + 2 * Math.PI * 3.675;
-    const term = (2 * (Math.hypot(len, 3) + len)) / 30 + 1.3 + 0.38;
-    const horiz =
-      (2 * Math.hypot(23.675 - 18.915, 18.915 - 14)) / 50 +
-      (Math.hypot(56.325 - 23.675, 25.175 - 14) - Math.hypot(56.325 - 18.915, 25.175 - 18.915)) / 50;
-    expect(got).toBeCloseTo(filledOnly + term + horiz, 6);
+    expect(got).toBeCloseTo(113.0658040863987, 6);
   });
 
   test("control: island_count without matching records prices as today", () => {

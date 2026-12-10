@@ -1066,6 +1066,10 @@ interface FilledRing {
   frags?: number[];
   gap_c?: number;
   edge?: number;
+  // Interval model (filled+island only): exact surviving run
+  // lengths and the within-ring horizontal rapids between runs.
+  run_lens?: number[];
+  horiz_within?: number;
 }
 
 /** One band from a group of ledges sharing a cross-range:
@@ -1089,6 +1093,52 @@ function filledBand(ledges: PocketNotch[], isH: boolean): FilledBand {
     if (xs[i + 1]![0] > xs[i]![1] + 1e-9) gaps.push([xs[i]![1], xs[i + 1]![0]]);
   }
   return { isH, c0, c1, gaps };
+}
+
+
+/** Signed distance to a rounded rect (bbox + corner radius):
+ * negative inside. r=0 is a plain rect (a ledge). */
+function roundedRectSdf(
+  x: number, y: number,
+  bbox: [number, number, number, number], r: number,
+): number {
+  const cx = (bbox[0] + bbox[2]) / 2, cy = (bbox[1] + bbox[3]) / 2;
+  const hw = (bbox[2] - bbox[0]) / 2, hh = (bbox[3] - bbox[1]) / 2;
+  const qx = Math.abs(x - cx) - (hw - r);
+  const qy = Math.abs(y - cy) - (hh - r);
+  return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) +
+    Math.min(Math.max(qx, qy), 0) - r;
+}
+
+/** Distance from a segment to a rect (0 on touch/cross). */
+function segRectDistEst(
+  a: [number, number], b: [number, number],
+  r: [number, number, number, number],
+): number {
+  const ptSeg = (p: [number, number], s: [number, number], e: [number, number]) => {
+    const dx = e[0] - s[0], dy = e[1] - s[1];
+    const len2 = dx * dx + dy * dy;
+    let t = len2 > 0 ? ((p[0] - s[0]) * dx + (p[1] - s[1]) * dy) / len2 : 0;
+    t = Math.max(0, Math.min(1, t));
+    return Math.hypot(p[0] - (s[0] + t * dx), p[1] - (s[1] + t * dy));
+  };
+  const corners: [number, number][] = [
+    [r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]],
+  ];
+  const inside = (p: [number, number]) =>
+    p[0] >= r[0] && p[0] <= r[2] && p[1] >= r[1] && p[1] <= r[3];
+  if (inside(a) || inside(b)) return 0;
+  let md = Infinity;
+  for (let i = 0; i < 4; i++) {
+    const c = corners[i]!, d = corners[(i + 1) % 4]!;
+    const cross = (p: [number, number], q: [number, number], s2: [number, number]) =>
+      (q[0] - p[0]) * (s2[1] - p[1]) - (q[1] - p[1]) * (s2[0] - p[0]);
+    const d1 = cross(c, d, a), d2 = cross(c, d, b);
+    const d3 = cross(a, b, c), d4 = cross(a, b, d);
+    if (((d1 > 0) !== (d2 > 0)) && ((d3 > 0) !== (d4 > 0))) return 0;
+    md = Math.min(md, ptSeg(a, c, d), ptSeg(b, c, d), ptSeg(c, a, b), ptSeg(d, a, b));
+  }
+  return md;
 }
 
 /** Filled pocket, as generated (V3.14 leftovers, item 1):
@@ -1125,10 +1175,24 @@ function filledBand(ledges: PocketNotch[], isH: boolean): FilledBand {
  * sequence horizontals run-end -> contour -> ... -> next
  * level's first run. Records must match island_count and
  * be complete (the island branch's guards); otherwise the
- * contours price as before — never invented. The rings'
- * own island clipping is NOT modelled (the filled rings
- * clip only against ledges here; pocketRings also clips
- * against islands) — a filed over-price residual. */
+ * contours price as before — never invented.
+ * Ring island clipping (v426filledislandclip, filledisland
+ * §4.1): with valid island records the rings price from an
+ * interval model instead of the band model — each rect ring
+ * (bbox inset d) minus the forbidden intervals where the
+ * centre path comes within toolR - 0.01 of a ledge rect
+ * (ringRuns' keep rule) or wallOff - 0.01 of an island
+ * (pocketRings' islandKeep), unioned on the ring perimeter.
+ * Surviving intervals are the runs (lengths scaled by
+ * ringLen/rectPerim, exact for a rect outline); each run's
+ * chord prices only when ledge-safe (seg-to-ledge >=
+ * toolR - 0.01, the generator's forward/backward decision),
+ * else the run flattens backward and ends at its start.
+ * An island's shape is the rounded rect its record implies:
+ * corner radius (2(W+H) - perim)/(8 - 2*pi) clamped to
+ * [0, min(W,H)/2] — exact for rect (r=0) and circle
+ * (r=min/2) islands, the two shapes the records carry.
+ * No valid islands: the band model, byte-identical. */
 function estPocketFilled(
   layer: PlanInputLayer,
   tool: PlanTool,
@@ -1180,10 +1244,177 @@ function estPocketFilled(
     }
     if (cur.length > 0) bands.push(filledBand(cur, isH));
   }
+  // Island records, validated once (the island branch's
+  // guards): complete records matching island_count, else
+  // no island term at all — never invented. A degenerate
+  // bbox cannot clip or contour, so it fails safe too.
+  const islandRecs = e.islands ?? null;
+  const islands =
+    islandRecs !== null &&
+    islandRecs.length > 0 &&
+    islandRecs.length === (e.island_count ?? 0) &&
+    islandRecs.every(
+      (isl) =>
+        isl.perim_mm > 0 &&
+        isl.bbox_mm &&
+        isl.bbox_mm[2] > isl.bbox_mm[0] &&
+        isl.bbox_mm[3] > isl.bbox_mm[1] &&
+        isl.start_mm &&
+        isl.outward_mm &&
+        Math.abs(Math.hypot(isl.outward_mm[0], isl.outward_mm[1]) - 1) <= 0.01,
+    )
+      ? islandRecs
+      : [];
+  // Interval ring model (filled+island, see header): rect
+  // ring at inset d, forbidden intervals from ledges and
+  // islands unioned on its perimeter; survivors are runs.
+  const intervalRing = (d: number): FilledRing => {
+    const rx0 = x0 + d, ry0 = y0 + d, rx1 = x1 - d, ry1 = y1 - d;
+    const corners: [number, number][] = [
+      [rx0, ry0], [rx1, ry0], [rx1, ry1], [rx0, ry1],
+    ];
+    const edges = corners.map((a, i) => {
+      const b = corners[(i + 1) % 4]!;
+      return { a, b, len: Math.hypot(b[0] - a[0], b[1] - a[1]) };
+    });
+    const rectPerim = edges.reduce((sum, ed) => sum + ed.len, 0);
+    const ringLen = Math.max(0.0, pFilled - shrink * d);
+    const base: FilledRing = {
+      runs: 0, clipped: ringLen, along_len: Math.max(0, rx1 - rx0),
+      chord: 0.0, type: "closed",
+      a_lo: rx0, a_hi: rx1, cross_lo: ry0, cross_hi: ry1,
+      first_start: [rx0, ry0], last_end: [rx0, ry0],
+      run_lens: [], horiz_within: 0.0,
+    };
+    if (rectPerim <= 0) return base;
+    const pointAt = (sv: number): [number, number] => {
+      let t = ((sv % rectPerim) + rectPerim) % rectPerim;
+      for (const ed of edges) {
+        if (t <= ed.len || ed === edges[edges.length - 1]) {
+          const u = ed.len > 0 ? Math.min(1, t / ed.len) : 0;
+          return [ed.a[0] + (ed.b[0] - ed.a[0]) * u,
+                  ed.a[1] + (ed.b[1] - ed.a[1]) * u];
+        }
+        t -= ed.len;
+      }
+      return [rx0, ry0];
+    };
+    const obstacles: {
+      bbox: [number, number, number, number]; r: number; clear: number;
+    }[] = [
+      ...ledges.map((n) => ({
+        bbox: n.bbox_mm, r: 0, clear: toolR - 0.01,
+      })),
+      ...islands.map((isl) => {
+        const iw = isl.bbox_mm[2] - isl.bbox_mm[0];
+        const ih = isl.bbox_mm[3] - isl.bbox_mm[1];
+        const r = Math.max(0, Math.min(Math.min(iw, ih) / 2,
+          (2 * (iw + ih) - isl.perim_mm) / (8 - 2 * Math.PI)));
+        return { bbox: isl.bbox_mm, r, clear: wallOff - 0.01 };
+      }),
+    ];
+    const forbidden: [number, number][] = [];
+    let s0 = 0;
+    for (const ed of edges) {
+      if (ed.len > 0) {
+        for (const ob of obstacles) {
+          // f(t) = sdf - clear along the edge is convex
+          // (distance to a convex set): ternary minimum,
+          // then bisect each root.
+          const f = (t: number) => roundedRectSdf(
+            ed.a[0] + (ed.b[0] - ed.a[0]) * t,
+            ed.a[1] + (ed.b[1] - ed.a[1]) * t, ob.bbox, ob.r) - ob.clear;
+          let lo = 0, hi = 1;
+          for (let i = 0; i < 80; i++) {
+            const m1 = lo + (hi - lo) / 3, m2 = hi - (hi - lo) / 3;
+            if (f(m1) < f(m2)) hi = m2; else lo = m1;
+          }
+          const tMin = (lo + hi) / 2;
+          if (f(tMin) > 0) continue;
+          const root = (a: number, b: number) => {
+            // f(a) > 0 >= f(b) or the mirror; bisect to f=0.
+            for (let i = 0; i < 60; i++) {
+              const m = (a + b) / 2;
+              if ((f(m) > 0) === (f(a) > 0)) a = m; else b = m;
+            }
+            return (a + b) / 2;
+          };
+          const t0 = f(0) <= 0 ? 0 : root(0, tMin);
+          const t1 = f(1) <= 0 ? 1 : root(1, tMin);
+          if (t1 > t0) forbidden.push([s0 + t0 * ed.len, s0 + t1 * ed.len]);
+        }
+      }
+      s0 += ed.len;
+    }
+    forbidden.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const merged: [number, number][] = [];
+    for (const iv of forbidden) {
+      const last = merged[merged.length - 1];
+      if (last && iv[0] <= last[1] + 1e-9) last[1] = Math.max(last[1], iv[1]);
+      else merged.push([...iv]);
+    }
+    // Surviving intervals on the circle; a wrap interval
+    // (forbidden touching both 0 and rectPerim) leaves one
+    // surviving arc, handled by the complement walk.
+    const surviving: [number, number][] = [];
+    if (merged.length === 0) {
+      surviving.push([0, rectPerim]);
+    } else {
+      for (let i = 0; i < merged.length; i++) {
+        const end = merged[i]![1];
+        const nxt = merged[(i + 1) % merged.length]!;
+        const nxtStart = i + 1 < merged.length ? nxt[0] : nxt[0] + rectPerim;
+        if (nxtStart > end + 1e-9) surviving.push([end, nxtStart]);
+      }
+    }
+    const scale = ringLen / rectPerim;
+    const runLens: number[] = [];
+    let chord = 0.0;
+    let horizWithin = 0.0;
+    let prevEnd: [number, number] | null = null;
+    let firstStart: [number, number] | null = null;
+    let lastEnd: [number, number] | null = null;
+    for (const [sv, ev] of surviving) {
+      const start = pointAt(sv);
+      const end = pointAt(ev);
+      if (prevEnd) {
+        horizWithin += Math.hypot(start[0] - prevEnd[0], start[1] - prevEnd[1]);
+      }
+      runLens.push((ev - sv) * scale);
+      // Whole ring kept: ramp ends at the start, no chord.
+      // Else forward chord only when ledge-safe (generator
+      // decision); backward flat ends at the run start.
+      const whole = merged.length === 0;
+      const ledgeSafe = ledges.every((n) =>
+        segRectDistEst(end, start, n.bbox_mm) >= toolR - 0.01 - 1e-9);
+      if (!whole && ledgeSafe) {
+        chord += Math.hypot(end[0] - start[0], end[1] - start[1]);
+        prevEnd = end;
+      } else {
+        prevEnd = whole ? end : start;
+      }
+      if (!firstStart) firstStart = start;
+      lastEnd = prevEnd;
+    }
+    return {
+      ...base,
+      runs: runLens.length,
+      clipped: Math.max(0.0, ringLen - runLens.reduce((a, b) => a + b, 0)),
+      chord,
+      first_start: firstStart ?? [rx0, ry0],
+      last_end: lastEnd ?? [rx0, ry0],
+      run_lens: runLens,
+      horiz_within: horizWithin,
+    };
+  };
   const rings = Math.max(1, Math.floor((Math.min(W, H) / 2.0 - wallOff) / stepover) + 1);
   const ringData: FilledRing[] = [];
   for (let k = 0; k < rings; k++) {
     const d = wallOff + k * stepover;
+    if (islands.length > 0) {
+      ringData.push(intervalRing(d));
+      continue;
+    }
     if (bands.length === 0) {
       const alongLen = W - 2 * d;
       const crossLo = y0 + d;
@@ -1300,7 +1531,9 @@ function estPocketFilled(
     const ringLen = Math.max(0.0, pFilled - shrink * d);
     const surviving = Math.max(0.0, ringLen - rec.clipped);
     let runLens: number[];
-    if (rec.runs <= 1) {
+    if (rec.run_lens) {
+      runLens = rec.run_lens;
+    } else if (rec.runs <= 1) {
       runLens = [surviving];
     } else if (rec.type === "straddle" && rec.clip_bot !== undefined && rec.clip_top !== undefined) {
       const bot = rec.along_len + 2 * (rec.clip_bot - rec.cross_lo);
@@ -1327,21 +1560,6 @@ function estPocketFilled(
   // re-entered run per island per level — cut ramp + flat
   // here, entry plunge + retract via totalRuns below,
   // horizontals in the sequence terms below.
-  const islandRecs = e.islands ?? null;
-  const islands =
-    islandRecs !== null &&
-    islandRecs.length > 0 &&
-    islandRecs.length === (e.island_count ?? 0) &&
-    islandRecs.every(
-      (isl) =>
-        isl.perim_mm > 0 &&
-        isl.bbox_mm &&
-        isl.start_mm &&
-        isl.outward_mm &&
-        Math.abs(Math.hypot(isl.outward_mm[0], isl.outward_mm[1]) - 1) <= 0.01,
-    )
-      ? islandRecs
-      : [];
   const islandStarts: [number, number][] = islands.map((isl) => [
     isl.start_mm[0] + (toolR + allowance) * isl.outward_mm[0],
     isl.start_mm[1] + (toolR + allowance) * isl.outward_mm[1],
@@ -1354,9 +1572,12 @@ function estPocketFilled(
   // Horizontal rapids between consecutive runs, in traversal
   // order (ring 0's runs, ring 1's runs, ...).
   let totalHoriz = 0.0;
-  for (let k = 0; k < ringData.length; k++) {
-    const rec = ringData[k]!;
-    if (rec.type === "straddle") {
+  const seq = ringData.filter((rec) => rec.runs > 0);
+  for (let k = 0; k < seq.length; k++) {
+    const rec = seq[k]!;
+    if (rec.horiz_within !== undefined) {
+      totalHoriz += rec.horiz_within;
+    } else if (rec.type === "straddle") {
       totalHoriz += rec.clip!;
     } else if (rec.type === "near") {
       totalHoriz += Math.hypot(
@@ -1364,8 +1585,8 @@ function estPocketFilled(
         Math.abs(rec.edge! - rec.clip_bot!),
       );
     }
-    if (k < ringData.length - 1) {
-      const nxt = ringData[k + 1]!;
+    if (k < seq.length - 1) {
+      const nxt = seq[k + 1]!;
       const end = rec.last_end;
       const start = nxt.first_start;
       totalHoriz += Math.hypot(start[0] - end[0], start[1] - end[1]);
@@ -1373,8 +1594,8 @@ function estPocketFilled(
   }
   // Island contours follow the runs each level: horizontal
   // rapids last run end -> first contour -> ... in order.
-  if (islandStarts.length > 0 && ringData.length > 0) {
-    let prev = ringData[ringData.length - 1]!.last_end;
+  if (islandStarts.length > 0 && seq.length > 0) {
+    let prev = seq[seq.length - 1]!.last_end;
     for (const start of islandStarts) {
       totalHoriz += Math.hypot(start[0] - prev[0], start[1] - prev[1]);
       prev = start;
@@ -1404,12 +1625,12 @@ function estPocketFilled(
   // island contour's start when islands fly, else the last
   // ring's end) to the first ring's first run, once per
   // level boundary
-  if (nPasses > 1 && ringData.length > 0) {
-    const firstStart = ringData[0]!.first_start;
+  if (nPasses > 1 && seq.length > 0) {
+    const firstStart = seq[0]!.first_start;
     const lastEnd =
       islandStarts.length > 0
         ? islandStarts[islandStarts.length - 1]!
-        : ringData[ringData.length - 1]!.last_end;
+        : seq[seq.length - 1]!.last_end;
     total += ((nPasses - 1) * Math.hypot(firstStart[0] - lastEnd[0], firstStart[1] - lastEnd[1])) / RAPID_MM_S;
   }
   return total;

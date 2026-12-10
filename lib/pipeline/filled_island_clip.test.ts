@@ -112,5 +112,22 @@ describe("filled rings clip against islands (v426filledislandclip)", () => {
       ...FILLED, island_count: 1,
       islands: [{ perim_mm: 12 * Math.PI, bbox_mm: [8, 8, 20, 20], start_mm: [20, 14], outward_mm: [0, 0] }],
     }), tool, st)).toBe(filledOnly);
+    // Degenerate bbox cannot clip or contour: fail safe.
+    expect(estPocket(withIsland(10, [10, 10, 10, 20], [10, 15]), tool, st))
+      .toBe(filledOnly);
+  });
+  test("hostile: island covering the pocket / inconsistent perim stay finite", () => {
+    // Every ring clips away: only the contour prices.
+    const covered = estPocket(withIsland(200, [0, 0, 60, 40], [60, 20]), tool, st);
+    expect(Number.isFinite(covered)).toBe(true);
+    expect(covered).toBeGreaterThan(0);
+    expect(covered).toBeLessThan(estPocket(layer(FILLED), tool, st));
+    // Perim inconsistent with bbox: corner radius clamps to
+    // [0, min(W,H)/2]; no NaN either way.
+    for (const perim of [0.001, 10000]) {
+      const got = estPocket(withIsland(perim, [8, 8, 20, 20], [20, 14]), tool, st);
+      expect(Number.isFinite(got)).toBe(true);
+      expect(got).toBeGreaterThan(0);
+    }
   });
 });
