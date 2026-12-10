@@ -3461,10 +3461,34 @@ export function facingRasterEnds(
  * (v [0,1], seam miter [1,1]), kookabus P02/P03
  * 0.762/0.606 mm home, machined phantom 0.210 mm. This
  * replicates the generator's offsetLoop over
- * facing_outlines_mm in outline order (the merged order;
- * island contours are not in the est — an outer contour
- * that vanishes while an island contour survives prices
- * the next outer/raster start, a filed residual). Returns
+ * facing_outlines_mm in outline order (the merged order).
+ * Island contours are not in the est — decision record
+ * (v426facingisland, census Dec 10, 2026): no production
+ * facing bears islands. The classifier's FACING layer is
+ * the single profile wire (silhouette / largest-Z-face
+ * outer wire, no inner wires), fixFacingLayers appends
+ * from the profile est, syncFacingDxf copies the single
+ * PROFILE_THRU wire — no producer can emit a nested loop
+ * on a facing layer (five-job facings: outlines=1,
+ * islands=0, entry/exit err 0.000; 82 corpus DXFs: 35
+ * facing layers, 0 islands). An island-bearing facing
+ * arrives only via a hand-edited DXF/job, which the est
+ * (written before the DXF) cannot see, or a future
+ * inner-wire FACING classifier. Synthetic misprice,
+ * characterised in facing_island.test.ts from the
+ * generator's primitives: outer vanishes + island
+ * survives prices the first raster run instead of the
+ * island contour start (7.744 mm EM6.35; multi-outer
+ * 96.591; no-raster exit 12.115; outer-survives and
+ * island-vanishes exact). Threading a facing_islands_mm
+ * field today would thread a field no producer can fill
+ * — dead record, parity churn, zero production delta —
+ * so outer-only pricing stands until a producer exists;
+ * then thread island outlines through classifier /
+ * layout / merge / fix-up all-or-nothing and price the
+ * flown island contour start/end (estFacing's island
+ * contour length and island-clipped raster are likewise
+ * unpriced until then). Returns
  * undefined when the est carries no outlines (old estimate:
  * the caller keeps start - toolR*v byte-identical), null
  * when outlines exist but every outer contour vanishes

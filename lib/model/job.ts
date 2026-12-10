@@ -544,7 +544,10 @@ export interface LayerEstimate {
    * (merged outlines unknown). The layout translation
    * shifts line endpoints and arc centres into sheet frame;
    * angles/radius do not move. Absent on old estimates (E3
-   * keeps the chord/parity price). */
+   * keeps the chord/parity price). Outer loops only — no
+   * island outlines: no producer emits an island-bearing
+   * facing (v426facingisland decision record in toolplan.ts
+   * facingContourStart; characterised in facing_island.test.ts). */
   facing_outlines_mm?: FacingSegTuple[][];
   /** Exact entry/exit points (V4.24 E3 entry/exit redesign):
    * the entry's first and last move, in sheet frame. Set
