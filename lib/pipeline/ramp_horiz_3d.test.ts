@@ -19,6 +19,20 @@
 //   no ramp delta on top of a winning MRR either. Decision pin
 //   (control below), magnitude in the battery log.
 //
+// v426rampring0 (ramphoriz §4.1): the slot branch's ring-0 ramp
+// priced hypot(merged ring0Len, drop) — perim/shrink are merged
+// sums over loops, so a multi-loop slot understates the per-loop
+// hypot sum (each cutting loop ramps its own ring 0 per level,
+// buildPocket). Per-loop ring-0 lengths come from loop_rings
+// where emitted (one record per loop, contours > 1 — the tail /
+// entry-count guard pattern); absent/mismatched records keep the
+// merged form. A skipped unfilled loop (collapse <= genWallOff)
+// forms no ring and ramps nothing — the tail/entry-count
+// precedent; a filled loop's runs do ramp, so it stays in. The
+// else branch's ring sum is single-contour guarded, so its
+// merged length IS the per-loop length; multi-loop else layers
+// price pure MRR (decision pin below).
+//
 // Run: bun test lib/pipeline/ramp_horiz_3d.test.ts (pure).
 import { describe, test, expect } from "bun:test";
 import {
@@ -238,6 +252,81 @@ describe("pocket/bore ramp terms at true 3D length (v426ramphoriz)", () => {
   test("pure-MRR control: multi-loop area sweep stands, no ramp delta on top", () => {
     const got = estPocket(
       layer({ area_mm2: 2000, perimeter_mm: 200, min_width_mm: 30, depth_mm: 6, loop_count: 2 }, "pocket", 6),
+      tool, st,
+    );
+    expect(got).toBeCloseTo(62.6551345418668, 6);
+  });
+});
+
+describe("multi-loop slot ring-0 ramp is per-loop (v426rampring0)", () => {
+  // Two 30x12 slots merged: area 720, perim 168, shrink 16,
+  // min_width 12, depth 9 (slotR 0.714, ringT wins over MRR).
+  // Per loop ring 0 = 84 - 8*3.175 = 58.6, merged 117.2; ring 1
+  // merged 76.56 flat. EM6.35 as above (feed 30, stepdown 3).
+  const twoSlots = (loop_rings?: PlanInputLayer["est"]["loop_rings"]) =>
+    layer({
+      area_mm2: 720, perimeter_mm: 168, min_width_mm: 12, depth_mm: 9,
+      bbox_mm: [0, 0, 70, 12], shrink: 16, loop_count: 2,
+      ...(loop_rings ? { loop_rings } : {}),
+    });
+  const ring = (collapse_mm: number, notches: { width_mm: number; mouth_mm: number; orig_mm: number; bbox_mm: [number, number, number, number] }[] = []) =>
+    ({ perim_mm: 84, shrink: 8, collapse_mm, notches });
+  // Shared terms: ring 1 flat x3 levels, inter-ring feed,
+  // plunges/retracts/approaches per entry, bottom tail.
+  const shared = (entries: number, tailLen: number) =>
+    (3 * 76.56) / 30 +
+    (2.54 * 3) / 30 +
+    entries * 2.4 +
+    (entries * (8 + 11 + 14)) / 50 +
+    (3 * entries * 10) / 50 +
+    tailLen / 30;
+
+  test("two cutting loops: ramp is sum of per-loop hypots, not hypot of merged", () => {
+    const got = estPocket(twoSlots([ring(6), ring(6)]), tool, st);
+    const expected = shared(2, 117.2) + (3 * 2 * Math.hypot(58.6, 3)) / 30;
+    expect(got).toBeCloseTo(expected, 6);
+  });
+
+  test("no loop_rings: merged hypot fallback stands (control)", () => {
+    const got = estPocket(twoSlots(), tool, st);
+    const expected = shared(2, 117.2) + (3 * Math.hypot(117.2, 3)) / 30;
+    expect(got).toBeCloseTo(expected, 6);
+  });
+
+  test("skipped unfilled loop ramps nothing (collapse <= genWallOff)", () => {
+    // Loop 2's true offset is empty (collapse 3.0 <= 3.175) while
+    // its Steiner ring-0 length stays positive — the generator
+    // cuts no ring for it, so only loop 1 ramps (and only loop 1
+    // enters/flattens: entries 1, tail 58.6, as already priced).
+    const got = estPocket(twoSlots([ring(6), ring(3.0)]), tool, st);
+    const expected = shared(1, 58.6) + (3 * Math.hypot(58.6, 3)) / 30;
+    expect(got).toBeCloseTo(expected, 6);
+  });
+
+  test("filled loop stays in the ramp sum (its runs ramp)", () => {
+    // Loop 2 is filled for this tool (notch 4x4 < 2*toolR) with
+    // collapse 3.0: the filled outline forms runs that ramp, so
+    // its ring-0 length stays in the per-loop sum even though
+    // the tail already excludes it (tail 58.6, entries 2).
+    const filled = ring(3.0, [{ width_mm: 4, mouth_mm: 4, orig_mm: 12, bbox_mm: [40, 4, 44, 8] }]);
+    const got = estPocket(twoSlots([ring(6), filled]), tool, st);
+    const expected = shared(2, 58.6) + (3 * 2 * Math.hypot(58.6, 3)) / 30;
+    expect(got).toBeCloseTo(expected, 6);
+  });
+
+  test("multi-loop else control: pure MRR stands even with loop_rings", () => {
+    // The else ring sum is single-contour guarded; a multi-loop
+    // else layer never reaches it. Records sized so the per-loop
+    // tail equals the merged tail (shrink pi + pi = 2*pi), entry
+    // count 2 either way — total identical to the pure-MRR pin.
+    const got = estPocket(
+      layer({
+        area_mm2: 2000, perimeter_mm: 200, min_width_mm: 30, depth_mm: 6, loop_count: 2,
+        loop_rings: [
+          { perim_mm: 100, shrink: Math.PI, collapse_mm: 10, notches: [] },
+          { perim_mm: 100, shrink: Math.PI, collapse_mm: 10, notches: [] },
+        ],
+      }, "pocket", 6),
       tool, st,
     );
     expect(got).toBeCloseTo(62.6551345418668, 6);
