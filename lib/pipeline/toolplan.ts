@@ -3593,7 +3593,20 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
  * form never reads the child bbox at all
  * (v426invalidchildperchild decision pins; bench census
  * 0 child_outers in the five stored jobs, so the form is
- * stored/hand-plan only). */
+ * stored/hand-plan only).
+ *
+ * Provenance
+ ** guard (v426islandnotchattrib, childclipprice §4.5): an
+ ** island carrying loop_index 0 is the classifier's parent
+ ** island — in a reentrant child notch it sits inside the
+ ** child bbox but outside the child loop, and smallest-bbox
+ ** attribution subtracted the flown child + island (L form
+ ** est 46.896 vs full 63.946, generator 70 moves no skip).
+ ** It hosts on the parent only; a genuine child island
+ ** rides the child layer and carries no loop_index here,
+ ** so its subtraction stands. Absent loop_index (old stored
+ ** notch form) still subtracts — bound is the child +
+ ** island contours and entries (17.050 on the L form). */
 export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings, siblings?: PlanInputLayer[]): number {
   layer = guardedDescriptorLayer(layer);
   const e = layer.est;
@@ -4023,7 +4036,24 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
         let hostBox: Bbox | null = null;
         let hostIdentity: LoopIdentity | undefined;
         let hostArea = Infinity;
+        // Provenance guard (v426islandnotchattrib,
+        // childclipprice §4.5): loop_index 0 is the
+        // classifier's attribution of this island to the
+        // parent loop — a parent island in a reentrant child
+        // notch is inside the child bbox but outside the
+        // child loop, and the smallest-bbox rule subtracted
+        // the flown child + island (L form: est 46.896 vs
+        // full 63.946, generator 70 moves no skip). Such an
+        // island hosts on the parent only; its proof reads
+        // the parent bbox / true wall_gap_mm. A genuine
+        // child island rides the child layer, so on this
+        // record it is hand/stored with no loop_index and
+        // the subtraction stands; bogus loop_index (not 0
+        // on this single-loop form) is inconsistent
+        // provenance and prices as today.
+        const parentIsland = isl.loop_index === 0;
         for (const h of hosts) {
+          if (parentIsland && h.index !== 0) continue;
           if (inside(ib, h.box) && area(h.box) < hostArea) {
             host = h.index;
             hostBox = h.box;

@@ -171,13 +171,13 @@ describe("estFinish: parent island in child notch does not clip the child", () =
   test("loop_index island proving a PARENT clip subtracts the parent, not the child", () => {
     // Island2 in the notch with wall_gap 2 to the parent
     // wall (sub-toolR band, no guard needed): the parent
-    // loop clips, child + both islands price. Base hosts it
-    // on the child and subtracts child + island2 (46.896).
-    // Target measured §0: full 63.946 - parent contour/entry
-    // share = 38.010.
+    // loop clips with BOTH its islands, the child alone
+    // prices. Base hosts it on the child and subtracts
+    // child + island2 (46.896). Target: child contour only,
+    // 12.606.
     const est = notch({ loop_index: 0, wall_gap_mm: 2 }) as Record<string, unknown>;
     delete est.loop_rings;
-    expect(estFinish(pocket(est as never), tool, st, [])).toBeCloseTo(38.010, 3);
+    expect(estFinish(pocket(est as never), tool, st, [])).toBeCloseTo(12.606, 3);
   });
 });
 
