@@ -43,19 +43,22 @@ function prefsCfg(job: any): any {
 // 671.8 -> 672.7, kookabus 5133.9 -> 5135.6 (ramphoriz alone
 // 5135.5, helical alone 5134), naive container 223 -> 223.8;
 // real 165.8 unchanged inside rounding. Bore helix is the main
+// mover (kookabus also +0.9 filled-run ramps); no ranking flip.
 // v426tabbedbottom re-pin (measured fresh): bottom tabbed
 // lift/drop verticals at plunge rate — container 238.8 ->
 // 240.6, real 165.8 -> 167.2, machined 208.9 -> 210.3,
 // eight 672.7 -> 680.7, kookabus 5135.6 -> 5143.2, naive
 // container 223.8 -> 229.2 (tabs thickness 3 defaults:
 // 2 layers x 9 verticals x 3 mm / plunge 10 = 5.4).
-// mover (kookabus also +0.9 filled-run ramps); no ranking flip.
+// v426kookgougefix re-pin: ledge-safe chord restored,
+// kookabus 5143.2 -> 5363.0 stacked combined (standalone
+// 5133.9 -> 5353.7; fresh re-measure at stack tip).
 const PINS: Record<string, { stored: [number, number]; replan: [number, number] }> = {
   container: { stored: [243.5, 120], replan: [240.6, 120] },
   real_container_auto: { stored: [215.6, 240], replan: [167.2, 240] },
   machined: { stored: [228.7, 120], replan: [210.3, 120] },
   eight_parts: { stored: [674.0, 120], replan: [680.7, 120] },
-  kookabus: { stored: [15296.3, 480], replan: [5143.2, 360] },
+  kookabus: { stored: [15296.3, 480], replan: [5363.0, 360] },
 };
 
 describe("replanJob — canonical stored-job re-plan (v424storedplan)", () => {

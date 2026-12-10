@@ -763,7 +763,10 @@ describe("VALIDATION.md §4 regressions", () => {
       // helical/ramp 3D pricing; == stages kookabus pin).
       // v426tabbedbottom re-pin: 9441.7 -> 9462.2 (+20.5
       // tabbed-bottom verticals; measured fresh).
-      expect(planA.total_seconds).toBe(9462.2);
+      // v426kookgougefix re-pin: +219.8 ledge-safe divider
+      // chord restored. Stacked combined 9682.0 (fresh
+      // re-measure at stack tip; == stages).
+      expect(planA.total_seconds).toBe(9682.0);
       expect(j.spacing.profile_tools_from).toBe("plan A");
       expect(j.flags.some((f: string) => f.includes("TOOL PLAN"))).toBe(false);
       expect(partByLabel(j, "P01").layers.length).toBe(9);

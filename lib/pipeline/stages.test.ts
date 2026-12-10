@@ -456,7 +456,7 @@ describe("stages: eight_parts flags (prefix + sheet-frame coordinates)", () => {
 });
 
 describe("stages: kookabus (hole / centre / notch translation)", () => {
-  test("holes and drill centres re-round to 2 dp, notches translate, Plan A 9462.2 s", async () => {
+  test("holes and drill centres re-round to 2 dp, notches translate, Plan A 9682.0 s", async () => {
     const job = await runStages("kookabus", "test/external/kookabus-03-enclosure.step", {});
     const ref = refManifest("kookabus");
     expect(job.suggested_material).toEqual({ x: 480, y: 160, thickness: 22 });
@@ -525,8 +525,11 @@ describe("stages: kookabus (hole / centre / notch translation)", () => {
     // 9441.7 (== T24 pin; measured on stacked tree).
     // v426tabbedbottom re-pin: cutting 8241.7 -> 8262.2
     // (+20.5 tabbed-bottom verticals; measured fresh).
-    expectClose(a.cutting_seconds, 8262.2, 1e-6);
-    expectClose(a.cutting_seconds + a.change_seconds, 9462.2, 1e-6);
+    // v426kookgougefix re-pin: +219.8 ledge-safe divider
+    // chord restored. Stacked combined cutting 8482.0,
+    // total 9682.0 (fresh re-measure at stack tip).
+    expectClose(a.cutting_seconds, 8482.0, 1e-6);
+    expectClose(a.cutting_seconds + a.change_seconds, 9682.0, 1e-6);
     // Layer order is the measured order: the ref's order with
     // the two THROUGH_CUTs swapped — both now ride EM0.50, so
     // manifest index puts P02 before P03 (the ref's P03 rode

@@ -1611,15 +1611,28 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
         // the ramp alone leaves a sloped floor (high at the run
         // start), and only the first run's slope used to be
         // flattened by the inner rings' overlap, so every run
-        // flattens itself. An OPEN run flattens BACKWARD (end ->
-        // start), exactly like an island-clipped run: flattening
-        // forward starts with a feed from the run's end back to
-        // its second vertex, a chord that re-crosses the ledge
-        // the clip just avoided (kookabus D0.60 loop 0: the chord
-        // cut the 8 sim-verify gouge columns below the part top,
-        // v426kookgouge). A closed run (the whole ring kept)
-        // flattens forward as before — the ramp ends at its
-        // start, so forward re-cuts exactly the ring.
+        // flattens itself. Flattening an OPEN run forward starts
+        // with a feed from the run's end back to its second
+        // vertex — a chord. Where that chord re-crosses the
+        // ledge the clip just avoided it gouges (kookabus D0.60
+        // loop 0: the chord cut the 8 sim-verify gouge columns
+        // below the part top, v426kookgouge), so such a run
+        // flattens BACKWARD (end -> start), exactly like an
+        // island-clipped run. But where the chord stays clear of
+        // every ledge by the clip's own clearance (exact
+        // seg-to-ledge distance >= toolR - 0.01, the ringRuns
+        // keep rule), the chord is a clearing pass, not waste
+        // feed: on kookabus P01 POCKET_D18.80 each arc ends on
+        // the clip line beside the 1.6 mm divider wall and the
+        // chord's disc is the only pass clearing the strip
+        // between clip line and divider — flattening those runs
+        // backward left the divider strips full-height, counted
+        // extra_kerf_void +2535.04 mm3 (v426censusdiv chain).
+        // A ledge-safe open run therefore flattens forward and
+        // ends at its end; only a ledge-crossing chord flattens
+        // backward. A closed run (the whole ring kept) flattens
+        // forward as before — the ramp ends at its start, so
+        // forward re-cuts exactly the ring.
         // entryZ is the higher of the floor the previous level cut
         // (prevZ) and one stepdown above this level, capped at the
         // stock top. They agree except on a partial final step,
@@ -1640,13 +1653,23 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
           entry.moves.push(mvFeed(start.x, start.y, entryZ));
           entry.moves.push(...contourMoves(run, entryZ, levelZ));
           const runEnd = segEnd(run[run.length - 1]);
-          if (dist(runEnd, start) < 1e-9) {
+          // The forward flat's first feed is the chord runEnd ->
+          // second vertex. It is ledge-safe when its exact
+          // distance to every ledge keeps the clip clearance
+          // (ringLedgeGap, the same primitive that verified the
+          // run itself); a closed run's chord is zero-length.
+          const chordSafe = dist(runEnd, start) < 1e-9 ||
+            ringLedgeGap(
+              [{ kind: "line", p1: runEnd, p2: segEnd(run[0]) }],
+              rs.rough.ledges, toolR,
+            ) >= toolR - 0.01;
+          if (chordSafe) {
             entry.moves.push(...contourMoves(run, levelZ, levelZ));
             cur = runEnd;
           } else {
-            // Open run: flat backward, ending at the run's start
-            // (see the entry note above — forward would chord
-            // across the ledge).
+            // Open run whose chord would cross a ledge: flat
+            // backward, ending at the run's start (see the entry
+            // note above).
             entry.moves.push(...contourMoves(reverseContour(run), levelZ, levelZ));
             cur = start;
           }

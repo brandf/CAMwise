@@ -64,9 +64,9 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
     const packedCaps = { P01_P01: 9.525, P02_P02: 9.525, P03_P03: 9.525 };
     // No layout: without an override the helper derives caps from
     // a pre-plan ({12.7, 12.7, 1.5875}). Multipart's pre-classify
-    // caps must win verbatim. Totals re-pinned 5353.7 -> 5133.9
-    // (v426kookpin): f6fe3db chord removal, see adjudication pin
-    // below + battery log §0.
+    // caps must win verbatim. Totals re-pinned 5133.9 -> 5353.7
+    // (v426kookgougefix): ledge-safe chord restored to generator
+    // + estimator, see adjudication pin below.
     const r = planJobLayers(
       structuredClone(job.layers),
       job.parts,
@@ -78,15 +78,15 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
     );
     expect(r.error).toBeNull();
     expect(r.profileCaps).toEqual(packedCaps);
-    expect(totals(r)).toEqual([5143.2, 360]);
+    expect(totals(r)).toEqual([5363.0, 360]);
   });
 
   test("kookabus: empty profileCaps {} means scene no-caps, never derive", () => {
     const job = benchJob("kookabus");
     // Layout present (packed caps 9.525) but the caller measured
     // scene-style no caps: {} must reach planTools as-is, not fall
-    // back to layout or derivation. Total re-pinned 5333.3 ->
-    // 5133.9 (v426kookpin ranking flip, adjudication pin below).
+    // back to layout or derivation. Total re-pinned 5133.9 ->
+    // 5333.3 (v426kookgougefix ranking flip back, below).
     const r = planJobLayers(
       structuredClone(job.layers),
       job.parts,
@@ -98,7 +98,7 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
     );
     expect(r.error).toBeNull();
     expect(r.profileCaps).toEqual({});
-    expect(totals(r)).toEqual([5143.2, 360]);
+    expect(totals(r)).toEqual([5345.0, 360]);
   });
 
   test("container: partMinDims override is used verbatim", () => {
@@ -136,18 +136,21 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
       P02_P02: 9.525,
       P03_P03: 9.525,
     });
-    expect(totals(r)).toEqual([5143.2, 360]);
+    expect(totals(r)).toEqual([5363.0, 360]);
   });
 
   // v426kookpin adjudication (battery log §0): f6fe3db
   // (kookgouge M2) flattened filled open runs backward and
   // dropped the estimator chord term — D18.80 est -219.8,
   // motion -207.7 — so the EM9.53 variant fell 5353.7 ->
-  // 5133.9 and the EM12.70 variant 5333.3 -> 5180.2. The
-  // ranking flipped: EM9.53 is Plan A under both cap regimes
-  // and the three totals above converge at 5133.9. That is a
-  // ranking flip, not caps being ignored — pin the variant
-  // identity so it cannot be misread as a caps regression.
+  // 5133.9 and the EM12.70 variant 5333.3 -> 5180.2, flipping
+  // the ranking. v426kookgougefix restored the ledge-safe
+  // chord (the backward flat had also removed the divider
+  // clearing pass, +2535.04 mm3 counted residue), so both
+  // variants return to their pre-f6fe3db totals and the
+  // ranking flips back: EM12.70 wins scene no-caps again.
+  // Pin the variant identity so it cannot be misread as a
+  // caps regression.
   test("kookabus: caps still differentiate variants (ranking flip, not caps-ignored)", () => {
     const job = benchJob("kookabus");
     const packedCaps = { P01_P01: 9.525, P02_P02: 9.525, P03_P03: 9.525 };
@@ -174,16 +177,15 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
       "",
       { profileCaps: {} },
     );
-    // Scene no-caps: EM9.53 variant now wins A; the EM12.70
-    // variant (pre-f6fe3db A at 5333.3) is B at 5191.9/360
-    // (5180.2 -> 5181.9 v426ramphoriz+v426helical3d stacked 3D pricing,
-    // -> 5191.9 v426tabbedbottom tabbed-bottom verticals; the
-    // 5143.2 totals above likewise, container override
-    // 305.3 -> 306 -> 307.8 — measured fresh, battery log).
-    expect(nocaps.plans[0]!.tools[0]!.id).toBe("EM9.53");
-    expect(nocaps.plans[1]!.tools[0]!.id).toBe("EM12.70");
+    // Scene no-caps stacked combined (v426tabbedbottom +
+    // v426kookgougefix): EM12.70 variant wins A at 5345.0
+    // (5191.9 tabbed + chord restore); EM9.53 variant is B
+    // at 5363.0/360 (5143.2 tabbed + 219.8). Fresh
+    // re-measure at stack tip.
+    expect(nocaps.plans[0]!.tools[0]!.id).toBe("EM12.70");
+    expect(nocaps.plans[1]!.tools[0]!.id).toBe("EM9.53");
     expect([nocaps.plans[1]!.cutting_seconds, nocaps.plans[1]!.change_seconds]).toEqual([
-      5191.9, 360,
+      5363.0, 360,
     ]);
   });
 });
