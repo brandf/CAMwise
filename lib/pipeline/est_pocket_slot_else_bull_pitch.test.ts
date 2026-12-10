@@ -185,7 +185,9 @@ describe("slot/else ring pitch = generator pitch (floorR cap)", () => {
     const wide = { ...flat, stepover_mm: 3.81 };
     expect(estElse({ ...wide, kind: "ball-nose" as const })).toBeCloseTo(50.935077428, 6);
     expect(estElse({ ...wide, kind: "v-bit" as const, angle_deg: 90 })).toBeCloseTo(50.935077428, 6);
-    expect(estElse({ ...wide, kind: "t-slot" as const })).toBeCloseTo(50.935077428, 6);
+    // T-slot is outside the PlanTool kind union; a stored/hand
+    // record carrying it must still price uncapped (floorR 0).
+    expect(estElse({ ...wide, kind: "t-slot" } as unknown as PlanTool)).toBeCloseTo(50.935077428, 6);
     expect(estSlot({ ...wide, kind: "ball-nose" as const }, 16)).toBeCloseTo(16.68450541, 6);
   });
 

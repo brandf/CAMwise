@@ -115,7 +115,13 @@ describe("bull-nose est stepdown aligns to toolEffectiveStepdownMm (v426bullstep
       7,
     );
     expect(estPocket(L, flatEff, st)).toBeCloseTo(406.928914, 6);
-    expect(estPocket(L, bull, st)).toBeCloseTo(estPocket(L, flatEff, st), 9);
+    // v426bullslotpitch: bull no longer equals flatEff here —
+    // the else ring model now steps pitch = floorR 1.175
+    // (32 rings vs 15), so cutT flips to the MRR cap
+    // (419.948) and feed/span pitch: 442.323 = flatEff
+    // 406.929 + 35.394 pitch. The stepdown alignment itself
+    // is unchanged (4 passes at effective stepdown 2).
+    expect(estPocket(L, bull, st)).toBeCloseTo(442.323007, 6);
   });
 
   test("estPocket island branch: bull prices at effective stepdown (-142.179 s)", () => {

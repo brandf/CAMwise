@@ -2421,6 +2421,36 @@ function ring0LoopLens(
   return rings.map((r) => Math.max(0.0, r.perim_mm - shrinkFactor(r.shrink) * offset));
 }
 
+/**
+ * The generator's ring pitch (pocketRings, bull-nose floor
+ * coverage V4.17): stepover capped at the tool's floor
+ * radius when 0 < floorR < stepover. floorR by kind, as
+ * toolFloorRadiusMm derives it from profileForPlanTool:
+ * flat (endmill/drill) R, bull-nose R - rc, ball-nose /
+ * V-bit / T-slot 0 (never capped — a zero pitch would
+ * loop). A bull-nose with absent/NaN/out-of-range rc is
+ * refused loud by the generator; the estimator invents no
+ * floor radius for it (rc == R is a ball profile, floorR
+ * 0), so stepover pricing stands. v426bullslotpitch: the
+ * slot and else ring models stepped raw stepover, pricing
+ * a BR6.35R2.00 slot at the flat tool's 16.163 s against
+ * 20.978 s flown and an R40 broad pocket at 69.592 s
+ * against 134.330 s flown. The MRR area term keeps raw
+ * stepover here (v426bullmrrpitch owns that form), so a
+ * pitched ring sum above the MRR still caps at the MRR.
+ */
+function pocketRingPitchMm(tool: PlanTool, stepover: number): number {
+  const toolR = tool.dia_mm / 2.0;
+  const rc = tool.corner_radius_mm;
+  const floorR =
+    tool.kind === "endmill" || tool.kind === "drill"
+      ? toolR
+      : tool.kind === "bull-nose" && typeof rc === "number" && Number.isFinite(rc) && rc >= 0 && rc < toolR
+        ? toolR - rc
+        : 0;
+  return floorR > 0 && floorR < stepover ? floorR : stepover;
+}
+
 export function estPocket(
   layer: PlanInputLayer,
   tool: PlanTool,
@@ -2477,11 +2507,14 @@ export function estPocket(
   const stepdown = Math.max(estStepdownMm(tool), 0.1);
   const stepover = Math.max(tool.stepover_mm, 0.1);
   const toolR = tool.dia_mm / 2.0;
+  // Ring pitch for the slot/else ring models below (the
+  // generator's floorR cap); the MRR term keeps stepover.
+  const pitch = pocketRingPitchMm(tool, stepover);
   const gap = clearanceGapMm(layer, st);
   // Classifier shrink (V4.23, V3 finding-6 (C1)/(l) port): the
   // slot branch's ring lengths use the classifier's shrink (the
   // true per-vertex contraction), not the Steiner 2*pi — ring k
-  // is perim - shrink*(toolR + k*stepover). The ring0 tail
+  // is perim - shrink*(toolR + k*pitch). The ring0 tail
   // below already used it; the slot branch did not.
   const shrink0 = e.shrink ?? null;
   const contours = loopCount(layer);
@@ -2626,7 +2659,7 @@ export function estPocket(
   // level ends at the last traversed ring's start; ring starts
   // are collinear on the first vertex's bisector ray, so the
   // level-1+ horizontal return is span_mm = sum(traversed ring
-  // gaps) x stepover x ringFeedFactor. Level 0 keeps the
+  // gaps) x pitch x ringFeedFactor. Level 0 keeps the
   // nominal 10 mm (its true horizontal is the approach from
   // the previous operation's end, which the layer estimator
   // cannot see — E3's domain). MRR-fallback layers have no
@@ -2662,14 +2695,14 @@ export function estPocket(
     // integer (kookabus D21.20 on EM1.00: (0.9-0.5)/0.4 = 1.0, so it
     // charged a second ring of 38.0 mm/level that does not exist —
     // +207.29 s of cut over-price). ceil(x) counts exactly the
-    // k with toolR + k*stepover < minWidth/2, and equals floor(x)+1
+    // k with toolR + k*pitch < minWidth/2, and equals floor(x)+1
     // for every non-integer x, so only the exact hit changes. The
     // 1e-9 absorbs float noise at the exact-collapse boundary.
-    const rings = Math.max(1, Math.ceil((minWidth / 2.0 - toolR) / stepover - 1e-9));
+    const rings = Math.max(1, Math.ceil((minWidth / 2.0 - toolR) / pitch - 1e-9));
     let ringLen = 0.0;
     let ring0Len = 0.0;
     for (let k = 0; k < rings; k++) {
-      const lenK = Math.max(0.0, perim - sFactor * (toolR + k * stepover));
+      const lenK = Math.max(0.0, perim - sFactor * (toolR + k * pitch));
       if (k === 0) ring0Len = lenK;
       else ringLen += lenK;
     }
@@ -2687,10 +2720,10 @@ export function estPocket(
     }
     const ringT = (ringLen * nPasses + ring0Ramp) / feed;
     cutT = Math.min(mrrT, ringT);
-    const gapSum = traversedRingGaps(rings, stepover, toolR).reduce((a, b) => a + b, 0);
+    const gapSum = traversedRingGaps(rings, pitch, toolR).reduce((a, b) => a + b, 0);
     const fac = ringFeedFactor(layer);
-    if (contours === 1) spanMm = gapSum * stepover * fac;
-    if (ringT <= mrrT) feedT = (gapSum * stepover * fac * nPasses) / feed;
+    if (contours === 1) spanMm = gapSum * pitch * fac;
+    if (ringT <= mrrT) feedT = (gapSum * pitch * fac * nPasses) / feed;
   } else {
     cutT = mrrT;
     // Else-branch ring structure (V4.23 span, V4.24 slice 5
@@ -2730,15 +2763,15 @@ export function estPocket(
       // instance on current tooling).
       const nRings = Math.max(
         1,
-        Math.floor((Math.min(bbox[2] - bbox[0], bbox[3] - bbox[1]) / 2.0 - genWallOff) / stepover) + 1,
+        Math.floor((Math.min(bbox[2] - bbox[0], bbox[3] - bbox[1]) / 2.0 - genWallOff) / pitch) + 1,
       );
-      const gapSum = traversedRingGaps(nRings, stepover, toolR).reduce((a, b) => a + b, 0);
+      const gapSum = traversedRingGaps(nRings, pitch, toolR).reduce((a, b) => a + b, 0);
       const fac = ringFeedFactor(layer);
-      spanMm = gapSum * stepover * fac;
+      spanMm = gapSum * pitch * fac;
       let ringLen = 0.0;
       let ring0Len = 0.0;
       for (let k = 0; k < nRings; k++) {
-        const lenK = Math.max(0.0, perim - sFactor * (genWallOff + k * stepover));
+        const lenK = Math.max(0.0, perim - sFactor * (genWallOff + k * pitch));
         if (k === 0) ring0Len = lenK;
         else ringLen += lenK;
       }
@@ -2764,7 +2797,7 @@ export function estPocket(
         for (const len of ring0Lens) ring0Ramp += Math.hypot(len, drop);
       }
       const fullT = (ringLen * nPasses + ring0Ramp) / feed;
-      feedT = (gapSum * stepover * fac * nPasses) / feed;
+      feedT = (gapSum * pitch * fac * nPasses) / feed;
       cutT = Math.min(mrrT, fullT);
     }
   }
