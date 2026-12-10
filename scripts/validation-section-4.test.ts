@@ -422,7 +422,10 @@ describe("VALIDATION.md §4 regressions", () => {
       // slice-7 E3 value before the shrink).
       // v426exitanchor re-pin: P02 -Z 13.8 -> 13.79 (travel-only
       // anchor change in the orientation scorer; measured harness).
-      expect(ranked(p02)).toMatchObject({ "-Z": 13.79, "+Z": 41.91, "+X": 145, "-X": 145, "+Y": 145, "-Y": 145 });
+      // v426facingexitchord re-pin: P02 -Z 13.79 -> 13.8, +Z
+      // 41.91 -> 41.92 (facing exit = flown last run end, travel
+      // term in the orientation scorer; measured fresh harness).
+      expect(ranked(p02)).toMatchObject({ "-Z": 13.8, "+Z": 41.92, "+X": 145, "-X": 145, "+Y": 145, "-Y": 145 });
     },
     FAST,
   );
