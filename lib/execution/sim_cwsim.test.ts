@@ -282,6 +282,65 @@ describe("named refusals", () => {
     expect(readCwsim(legacy, HASH).meta.sheetXMm).toBeUndefined();
   });
 
+  test("sheet size: writer refuses a missing sheet, legacy zero-tail still loads (v426sheetwriter)", () => {
+    // sheetceil section 4.1 residual: sheetXMm/sheetYMm were
+    // optional in the writer meta, so a caller omitting them
+    // silently produced a legacy-window file and sub-pitch sheet
+    // changes loaded against it. The writer meta now requires
+    // the sheet (compile error to omit; runtime refusal for
+    // untyped callers, before any byte reaches the sink), so
+    // every new file records it. Legacy files (zero tail) keep
+    // the ceil-window fallback on read.
+    const grid = stock256(); // 256 cols @ 0.1, origin (0,0), top 10
+    allocateChunk(grid, 0, 0, 0);
+    type WriteMeta = Parameters<typeof writeCwsim>[1];
+
+    // Type pin (never called — checked by tsc, not run): the
+    // sheet is required in the writer meta.
+    const typePin = (): void => {
+      const { sink } = createMemoryCwsimSink();
+      // @ts-expect-error sheetXMm/sheetYMm are required to write
+      writeCwsim(grid, { toolpathsHash: HASH, sliceIndex: 7, moves: 1234 }, null, sink);
+    };
+    void typePin;
+
+    // Runtime refusal: missing both, missing either, NaN, zero,
+    // and out-of-window sheets never reach the sink.
+    for (const bad of [
+      { toolpathsHash: HASH, sliceIndex: 7, moves: 1234 },
+      { toolpathsHash: HASH, sliceIndex: 7, moves: 1234, sheetXMm: 25.55 },
+      { toolpathsHash: HASH, sliceIndex: 7, moves: 1234, sheetYMm: 25.52 },
+      { ...META, sheetXMm: Number.NaN, sheetYMm: 25.52 },
+      { ...META, sheetXMm: 0, sheetYMm: 0 },
+      { ...META, sheetXMm: 30, sheetYMm: 25.52 },
+    ]) {
+      const { sink, bytes } = createMemoryCwsimSink();
+      expect(() => writeCwsim(grid, bad as unknown as WriteMeta, null, sink))
+        .toThrow(/sheetXMm\/sheetYMm/);
+      expect(bytes().length).toBe(0);
+    }
+
+    // A new file always records the sheet: own size loads,
+    // sub-pitch change refuses, meta carries the recorded pair.
+    const meta: WriteMeta = { ...META, sheetXMm: 25.55, sheetYMm: 25.52 };
+    const written = createMemoryCwsimSink();
+    writeCwsim(grid, meta, null, written.sink);
+    const stock = { x_min: 0, y_min: 0, x_mm: 25.55, y_mm: 25.52, top_mm: 10 };
+    expect(readCwsim(written.bytes(), HASH, stock).meta.sheetXMm).toBeDefined();
+    expect(() => readCwsim(written.bytes(), HASH, { ...stock, x_mm: 25.51 }))
+      .toThrow(CwsimError);
+
+    // Legacy zero-tail file (byte-identical to a pre-sheetceil
+    // write: recorded tail zeroed) still loads, ceil-window
+    // fallback intact, meta sheet undefined.
+    const legacy = written.bytes().slice();
+    legacy.fill(0, 135, 143);
+    expect(readCwsim(legacy, HASH, stock).grid.x0).toBe(0);
+    expect(readCwsim(legacy, HASH, { ...stock, x_mm: 25.51 }).grid.x0).toBe(0);
+    expect(readCwsim(legacy, HASH).meta.sheetXMm).toBeUndefined();
+    expect(readCwsim(legacy, HASH).meta.sheetYMm).toBeUndefined();
+  });
+
   test("bad chunk (a corrupted payload)", () => {
     const bytes = goodBytes();
     // Corrupt the first payload byte (the zstd stream) — the
