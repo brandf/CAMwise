@@ -540,11 +540,19 @@ What it proves, and what it does not:
   longer emits. Canonical re-plan vs stored (cutting/change):
   container 238.0/120 vs 243.5/120, real_container_auto
   165.8/240 vs 215.6/240, machined 208.3/120 vs 228.7/120,
-  eight_parts 671.8/120 vs 674.0/120, kookabus 5353.7/360 vs
-  15296.3/480. Pinned in `lib/pipeline/replan_job.test.ts`;
-  a move there is an estimator/eligibility change to
-  decompose per layer, never a harness bug to "fix" toward
-  the stored numbers.
+  eight_parts 671.8/120 vs 674.0/120, kookabus 5133.9/360 vs
+  15296.3/480. Pinned in `lib/pipeline/replan_job.test.ts`
+  (this list pinned to it by
+  `lib/pipeline/stages_doc_replan_pin.test.ts`); a move there
+  is an estimator/eligibility change to decompose per layer,
+  never a harness bug to "fix" toward the stored numbers.
+  Kookabus provenance: re-pinned 5353.7 → 5133.9 by
+  v426kookpin (measured fresh on 6ffc79e) — f6fe3db
+  (kookgouge M2) removed the filled-pocket chord from
+  generator + estimator (D18.80 est 1976.8 → 1757.0, −219.8;
+  motion −207.7), and 5353.7 − 219.8 = 5133.9 exactly; that
+  slice re-pinned T24 but missed the replan/multipart pins,
+  and this list lagged until v426stagesdoc5353.
 - **The slice proof is branch-vs-base under this helper**
   (same stored job files both sides), plus fresh-CLI totals
   branch == base when the estimator/classifier is touched.
