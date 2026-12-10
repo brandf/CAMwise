@@ -68,3 +68,97 @@ describe("mergeLayerEstimate (addLayer est fold)", () => {
     expect(e0.shrink).toBe(10);
   });
 });
+
+// v426trimmergedloopnotch: contour_outer_notches records
+// carry a loop tag ([w, h, loop]); the merge offsets the
+// incoming tags by the accumulated loop_count so a merged
+// layer's tags stay per-loop, all-or-nothing — any side
+// whose records cannot be proven tagged (untagged, bogus,
+// or an unknown accumulated loop_count to offset by) strips
+// every tag and the estimator keeps the additive price.
+// RED on the base: records concatenate verbatim, tags
+// collide across loops.
+describe("mergeLayerEstimate outer-notch loop tags (v426trimmergedloopnotch)", () => {
+  test("incoming tags offset by accumulated loop_count", () => {
+    const e0: LayerEstimate = {
+      loop_count: 1,
+      contour_outer_notches: [[20, 1, 0], [4, 20, 0]],
+    };
+    mergeLayerEstimate(e0, {
+      loop_count: 1,
+      contour_outer_notches: [[20, 1, 0]],
+    });
+    expect(e0.contour_outer_notches).toEqual([[20, 1, 0], [4, 20, 0], [20, 1, 1]]);
+  });
+
+  test("rect loop first (no records): incoming tag offsets past it", () => {
+    const e0: LayerEstimate = { loop_count: 1 };
+    mergeLayerEstimate(e0, {
+      loop_count: 1,
+      contour_outer_notches: [[20, 1, 0], [4, 20, 0]],
+    });
+    expect(e0.contour_outer_notches).toEqual([[20, 1, 1], [4, 20, 1]]);
+  });
+
+  test("incoming merged records offset as a block", () => {
+    const e0: LayerEstimate = {
+      loop_count: 2,
+      contour_outer_notches: [[20, 1, 1], [4, 20, 1]],
+    };
+    mergeLayerEstimate(e0, {
+      loop_count: 2,
+      contour_outer_notches: [[20, 1, 0], [4, 20, 1]],
+    });
+    expect(e0.contour_outer_notches).toEqual([
+      [20, 1, 1], [4, 20, 1], [20, 1, 2], [4, 20, 3],
+    ]);
+  });
+
+  test("all-or-nothing: untagged side strips every tag", () => {
+    const e0: LayerEstimate = {
+      loop_count: 1,
+      contour_outer_notches: [[20, 1, 0]],
+    };
+    mergeLayerEstimate(e0, {
+      loop_count: 1,
+      contour_outer_notches: [[4, 20]],
+    });
+    expect(e0.contour_outer_notches).toEqual([[20, 1], [4, 20]]);
+    const e1: LayerEstimate = {
+      loop_count: 1,
+      contour_outer_notches: [[20, 1]],
+    };
+    mergeLayerEstimate(e1, {
+      loop_count: 1,
+      contour_outer_notches: [[4, 20, 0]],
+    });
+    expect(e1.contour_outer_notches).toEqual([[20, 1], [4, 20]]);
+  });
+
+  test("unknown accumulated loop_count strips tags (cannot offset)", () => {
+    const e0: LayerEstimate = {};
+    mergeLayerEstimate(e0, {
+      loop_count: 1,
+      contour_outer_notches: [[20, 1, 0], [4, 20, 0]],
+    });
+    expect(e0.contour_outer_notches).toEqual([[20, 1], [4, 20]]);
+  });
+
+  test("bogus tag strips; incoming without records keeps e0 tags", () => {
+    const e0: LayerEstimate = {
+      loop_count: 1,
+      contour_outer_notches: [[20, 1, 0]],
+    };
+    mergeLayerEstimate(e0, {
+      loop_count: 1,
+      contour_outer_notches: [[4, 20, 7]],
+    });
+    expect(e0.contour_outer_notches).toEqual([[20, 1], [4, 20]]);
+    const e1: LayerEstimate = {
+      loop_count: 1,
+      contour_outer_notches: [[20, 1, 0], [4, 20, 0]],
+    };
+    mergeLayerEstimate(e1, { loop_count: 1, area_mm2: 10 });
+    expect(e1.contour_outer_notches).toEqual([[20, 1, 0], [4, 20, 0]]);
+  });
+});

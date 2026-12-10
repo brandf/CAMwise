@@ -599,5 +599,97 @@ describe("estProfile/estFinish filled+shallow notch interaction (v426trimnotchin
       contour_outer_notches: [[0, 20], [Number.NaN, 20], [20, 1]],
     });
     expect(estProfile(L, tool, st)).toBeCloseTo(35.327, 3);
+// v426trimmergedloopnotch (trimnotchinteract §4.1): merged
+// layers (loop_count > 1) with filled+shallow on the SAME
+// loop keep the additive over-price — the record carries no
+// loop tag, so a same-loop pair cannot be told from a split
+// pair (additive exact). Probe (battery §0, offsetLoopAll
+// flown vs additive, d 3.175): mixed loop (deep 4x20 +
+// shallow 20x1 on 80x50) + rect flown 560.782 vs additive
+// 562.225, err 1.444 = delta(h=1); split filled-only +
+// shallow-only flown 562.225 == additive; both mixed err
+// 2.888. Fixtures are the probe outlines' merged fields
+// (perim 562, sharp 16, round 42.849, 12 joins); the third
+// record element is the loop tag. RED on the base: tags
+// ignored, same-loop prices the split price 67.006.
+describe("merged filled+shallow notch interaction (v426trimmergedloopnotch)", () => {
+  const merged = (notches: ([number, number] | [number, number, number])[]) =>
+    layer({
+      perimeter_mm: 562, depth_mm: 8, loop_count: 2,
+      contour_sharp: 16, contour_round: 42.849,
+      contour_round_joins: joins(12),
+      contour_outer_notches: notches,
+    });
+
+  test("same-loop pair: estProfile 66.862, not additive 67.006", () => {
+    const L = merged([[20, 1, 0], [4, 20, 0]]);
+    expect(estProfile(L, tool, st)).toBeCloseTo(66.862, 3);
+    expect(estFinish(L, tool, st)).toBeCloseTo(39.311, 3);
+  });
+
+  test("split pair across loops: additive exact, 67.006 stands", () => {
+    const L = merged([[4, 20, 0], [20, 1, 1]]);
+    expect(estProfile(L, tool, st)).toBeCloseTo(67.006, 3);
+    expect(estFinish(L, tool, st)).toBeCloseTo(39.407, 3);
+  });
+
+  test("both loops mixed: delta per loop, estProfile 66.949", () => {
+    const L = layer({
+      perimeter_mm: 604, depth_mm: 8, loop_count: 2,
+      contour_sharp: 16, contour_round: 57.132,
+      contour_round_joins: joins(16),
+      contour_outer_notches: [[20, 1, 0], [4, 20, 0], [20, 1, 1], [4, 20, 1]],
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(66.949, 3);
+  });
+
+  test("all-or-nothing: untagged / poisoned / bogus tags keep additive", () => {
+    // Stored merged records (no tags), one untagged record
+    // among tagged, and bogus tags (out of range, negative,
+    // fractional, NaN) all price the additive 67.006 — a
+    // partial tag set cannot prove which loop filled.
+    for (const notches of [
+      [[20, 1], [4, 20]],
+      [[20, 1, 0], [4, 20]],
+      [[20, 1, 2], [4, 20, 2]],
+      [[20, 1, -1], [4, 20, -1]],
+      [[20, 1, 0.5], [4, 20, 0.5]],
+      [[20, 1, NaN], [4, 20, NaN]],
+    ] as ([number, number] | [number, number, number])[][]) {
+      expect(estProfile(merged(notches), tool, st)).toBeCloseTo(67.006, 3);
+    }
+  });
+
+  test("degenerate filled record never triggers; wide-deep same loop no delta", () => {
+    // No valid filled record: no bridge correction and no
+    // delta — 70.701 is the shallow-only additive price on
+    // these fields (base-measured guard).
+    expect(
+      estProfile(merged([[20, 1, 0], [0, 20, 0]]), tool, st),
+    ).toBeCloseTo(70.701, 3);
+    expect(
+      estProfile(merged([[20, 1, 0], [NaN, 20, 0]]), tool, st),
+    ).toBeCloseTo(70.701, 3);
+    // w8 >= 2d does not fill, so no trim path on that loop
+    // and its own correction is zero: same 70.701.
+    expect(
+      estProfile(merged([[20, 1, 0], [8, 20, 0]]), tool, st),
+    ).toBeCloseTo(70.701, 3);
+  });
+
+  test("single-loop tagged: additive here (trimnotchinteract owns contours===1)", () => {
+    // Partition pin: the sibling slice subtracts delta on
+    // single-loop layers regardless of tags; this slice's
+    // tagged correction is merged-only, so on this base the
+    // single-loop tagged price is the additive 33.359. At
+    // stack composition this pin re-pins to the sibling's
+    // corrected value — never double-subtracted.
+    const L = layer({
+      perimeter_mm: 302, depth_mm: 8, loop_count: 1,
+      contour_sharp: 8, contour_round: 28.566,
+      contour_round_joins: joins(8),
+      contour_outer_notches: [[20, 1, 0], [4, 20, 0]],
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(33.359, 3);
   });
 });

@@ -598,8 +598,17 @@ export interface LayerEstimate {
    * predating it, or no
    * rectangular notch) prices the factor — the old trim
    * over-price. Emitted only when non-empty, like
-   * `contour_arcs`; the merge case concatenates per outline. */
-  contour_outer_notches?: [number, number][];
+   * `contour_arcs`; the merge case concatenates per outline.
+   * A record may carry a third element, the loop index
+   * (v426trimmergedloopnotch): [width, depth, loop] with
+   * loop the outline's index within the layer, so a merged
+   * layer can tell a filled+shallow pair on the SAME loop
+   * (the trimming offsetter flies round mouth arcs at the
+   * shallow notch — trimnotchinteract) from a split pair
+   * across loops (additive exact). All-or-nothing: any
+   * valid untagged/bogus-tagged record on a merged layer
+   * keeps the additive price for every notch. */
+  contour_outer_notches?: ([number, number] | [number, number, number])[];
   /** Outward kink-join records (v426kinkfinish, kinkstub
    * §4.3): one [δ, dMin, dMax] triple per convex kink
    * junction next to an arc where the generator's OUTWARD
