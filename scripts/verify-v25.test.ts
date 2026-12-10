@@ -435,8 +435,11 @@ describe("verify_v25 — server API + CLI parity", () => {
       // occupant (accepts TCP, never answers) read as a free
       // port and failed ~16.8 s later as a generic wrapper
       // exit. The guard (scripts/serve-startup.ts) refuses to
-      // adopt the foreign server/occupant and never kills it;
-      // cmdServe's reuse behavior for real users is unchanged.
+      // adopt the foreign server/occupant and never kills it.
+      // cmdServe now also fails fast named on hung/reset/
+      // foreign occupants (v426servehungport), but same-home
+      // health-reuse stays legitimate for real users, so this
+      // guard still owns the stale same-home precondition.
       const baseObs = {
         port: PORT,
         expectedHome: HOME,

@@ -77,6 +77,7 @@ import {
 import { countSolids, runCheck, runPlan, type PlanArgs, type PlanMode } from "./plan.ts";
 import { progress, runWithProgressSink } from "../model/index.ts";
 export { progress, runWithProgressSink } from "../model/index.ts";
+import { assessServePreflight, probeServeHealth } from "./serve_probe.ts";
 import { ensureView3dBundle, type View3dBuildResult } from "./view_build.ts";
 import {
   bunExecutable,
@@ -1599,17 +1600,6 @@ export async function cmdBuildView3d(
   return { payload, human };
 }
 
-async function healthOk(url: string): Promise<boolean> {
-  try {
-    const resp = await fetch(`${url}/api/health`, { signal: AbortSignal.timeout(2000) });
-    if (resp.status !== 200) return false;
-    const body = (await resp.json()) as Obj;
-    return body["service"] === "mldxf-server";
-  } catch {
-    return false;
-  }
-}
-
 function openBrowser(url: string): void {
   // Best-effort — a machine with no browser is fine; the URL
   // is printed either way, and a failure here is never fatal.
@@ -1673,9 +1663,17 @@ export async function cmdServe(ctx: CmdCtx, args: Record<string, unknown>): Prom
     }
   }
   const url = `http://127.0.0.1:${port}`;
-  // If a server is already answering on this port, reuse it
-  // instead of failing to bind.
-  if (await healthOk(url)) {
+  // Classified preflight (v426servehungport): only a refused
+  // probe proves the port free and spawns; an answering
+  // same-home camwise server is reused instead of failing to
+  // bind (unchanged); a hung / resetting / foreign occupant
+  // fails fast with the occupant named — never spawned into,
+  // never adopted, never killed.
+  const preflight = assessServePreflight(await probeServeHealth(url), port, ctx.home);
+  if (preflight.action === "fail") {
+    throw new CamwiseError("server_failed", preflight.message, 1);
+  }
+  if (preflight.action === "reuse") {
     progress(`camwise server already running at ${url}`);
     openBrowser(url);
     return { payload: { server: url, reused: true }, human: "", noEnvelope: true };
@@ -1741,18 +1739,36 @@ export async function cmdServe(ctx: CmdCtx, args: Record<string, unknown>): Prom
         new Promise<{ exited: false }>((resolve) => setTimeout(() => resolve({ exited: false }), 500)),
       ]);
       if (outcome.exited) {
+        // An occupant racing in after preflight kills the
+        // child EADDRINUSE; probe once so the failure names
+        // it instead of staying generic. Refused / same-home
+        // answering keeps the generic child-error message.
+        const verdict = assessServePreflight(await probeServeHealth(url), port, ctx.home);
         throw new CamwiseError(
           "server_failed",
-          `bun exited (code ${outcome.code}) before the server answered on port ${port} — run \`bun run server.ts\` in the server dir to see the error`,
+          verdict.action === "fail"
+            ? `bun exited (code ${outcome.code}) before the server answered on port ${port}: ${verdict.message}`
+            : `bun exited (code ${outcome.code}) before the server answered on port ${port} — run \`bun run server.ts\` in the server dir to see the error`,
           1,
         );
       }
-      if (await healthOk(url)) break;
+      const probe = await probeServeHealth(url);
+      if (probe.outcome === "answered") {
+        const verdict = assessServePreflight(probe, port, ctx.home);
+        if (verdict.action === "reuse") break;
+        if (verdict.action === "fail") {
+          // A foreign occupant raced in and is answering;
+          // never adopt it (the finally stops our own child).
+          throw new CamwiseError("server_failed", verdict.message, 1);
+        }
+      }
+      // Refused / timeout / error while our child starts:
+      // wait — the child may still be coming up slowly.
       if (Date.now() >= deadline) {
         await stopServerProc(proc, exited);
         throw new CamwiseError(
           "server_failed",
-          `the server did not answer ${url}/api/health within 30 s — run \`bun run server.ts\` in the server dir to see the error`,
+          `the server did not answer ${url}/api/health within 30 s (last probe: ${probe.outcome}${probe.errorCode ? ` ${probe.errorCode}` : ""}) — run \`bun run server.ts\` in the server dir to see the error`,
           1,
         );
       }
