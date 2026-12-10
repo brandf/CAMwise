@@ -469,3 +469,109 @@ describe("estFinish: hairline island loop prices in child form", () => {
     expect(estFinish(L, tool, st, [])).toBeCloseTo(64.477, 3);
   });
 });
+
+// Census/decision pins (v426invalidchildperchild): the
+// childclipprice §4.4 / childreentrant §4.4 gap this slice
+// was briefed on is already closed on base 919b377 —
+// v426childattrib (ca9849d, in the 21-slice stack) made
+// attribution per-child, pinned above. Census: the five
+// bench stored jobs carry 0 child_outers across 61 layers,
+// so production delta is zero; no new production code.
+// The pins below close the hostile forms childattrib did
+// not pin, measured first-hand on this base (probe
+// ~/workspace/tmp-scratch/v426invalidchildperchild/probe.ts):
+// absent/null/short/string/zero-width/zero-height/Infinity
+// child bboxes beside the valid clipped child all price
+// 56.838 (valid clip subtracts, bogus child prices as
+// today); a bogus-perimeter invalid child prices nothing
+// and the valid clip still subtracts (46.896); the
+// reentrant wall_gap proof composes per-child (56.838
+// beside an invalid child, control without wall_gap
+// 65.806); all-invalid clean geometry is byte-identical
+// to the unknown-siblings price (75.747); the loop_rings
+// form prices an invalid-bbox child beside a clipped
+// parent (9.941, bbox never read there).
+describe("estFinish: bogus child records disengage per-child (decision pin)", () => {
+  const validClipped = {
+    bbox_mm: [45, 45, 95, 95] as B,
+    perimeter_mm: 200, shrink: 8, start_mm: [95, 70] as [number, number],
+  };
+  const mixed = (extra: object, islands = [
+    island(280, [35, 35, 105, 105]),
+    island(60, [80, 60, 90, 80]),
+  ]) => pocket({
+    perimeter_mm: 400, depth_mm: 8, loop_count: 1, shrink: 8,
+    bbox_mm: [20, 20, 120, 120] as B,
+    island_count: islands.length,
+    islands,
+    child_outers: [validClipped, extra] as never,
+  });
+  const bogus160 = (bbox_mm: unknown) => ({
+    bbox_mm, perimeter_mm: 160, shrink: 8,
+    start_mm: [95, 70] as [number, number],
+  });
+
+  test.each([
+    ["absent bbox", { perimeter_mm: 160, shrink: 8, start_mm: [95, 70] }],
+    ["null bbox", bogus160(null)],
+    ["short bbox", bogus160([45, 45, 95])],
+    ["string bbox", bogus160("bogus")],
+    ["zero-width bbox", bogus160([70, 45, 70, 95])],
+    ["zero-height bbox", bogus160([45, 70, 95, 70])],
+    ["Infinity bbox", bogus160([45, 45, Infinity, 95])],
+  ])("%s beside valid clip: subtracts, bogus child prices", (_n, extra) => {
+    expect(estFinish(mixed(extra as object), tool, st, [])).toBeCloseTo(56.838, 3);
+    expect(estFinish(mixed(extra as object), tool, st)).toBeCloseTo(75.747, 3);
+  });
+
+  test.each([NaN, -160, 0])(
+    "invalid child perimeter %s: prices nothing, valid clip subtracts",
+    (perimeter_mm) => {
+      const extra = { bbox_mm: [95, 45, 45, 95] as B, perimeter_mm, shrink: 8, start_mm: [95, 70] as [number, number] };
+      expect(estFinish(mixed(extra), tool, st, [])).toBeCloseTo(46.896, 3);
+    },
+  );
+
+  test("reentrant wall_gap proof beside invalid child: per-child", () => {
+    // Island2 bbox gaps to the child wall are wide (15/15);
+    // only wall_gap_mm 6 proves the clip (childreentrant).
+    const isl = (wallGap?: number) => [
+      island(280, [35, 35, 105, 105]),
+      { ...island(60, [70, 60, 80, 80]), ...(wallGap === undefined ? {} : { wall_gap_mm: wallGap }) },
+    ];
+    const invalid = bogus160([95, 45, 45, 95]);
+    expect(estFinish(mixed(invalid, isl(6)), tool, st, [])).toBeCloseTo(56.838, 3);
+    // Control: no wall_gap, no proof, full price.
+    expect(estFinish(mixed(invalid, isl()), tool, st, [])).toBeCloseTo(75.747, 3);
+  });
+
+  test("all children invalid, clean gaps: identical to unknown-siblings", () => {
+    const L = pocket({
+      perimeter_mm: 400, depth_mm: 8, loop_count: 1, shrink: 8,
+      bbox_mm: [20, 20, 120, 120] as B,
+      island_count: 2,
+      islands: [island(280, [35, 35, 105, 105]), island(60, [75, 60, 85, 80])],
+      child_outers: [
+        { bbox_mm: [95, 45, 45, 95] as B, perimeter_mm: 200, shrink: 8, start_mm: [95, 70] as [number, number] },
+        { bbox_mm: null, perimeter_mm: 160, shrink: 8, start_mm: [95, 70] as [number, number] },
+      ] as never,
+    });
+    expect(estFinish(L, tool, st, [])).toBe(estFinish(L, tool, st));
+    expect(estFinish(L, tool, st, [])).toBeCloseTo(75.747, 3);
+  });
+
+  test("loop_rings form: invalid child bbox beside clipped parent prices", () => {
+    const L = pocket({
+      perimeter_mm: 400, depth_mm: 8, loop_count: 1, shrink: 8,
+      bbox_mm: [20, 20, 120, 120] as B,
+      island_count: 1,
+      islands: [{ ...island(280, [45, 35, 115, 105]), loop_index: 0 }],
+      loop_rings: [{ perim_mm: 400, shrink: 8, bbox_mm: [20, 20, 120, 120] as B }],
+      child_outers: [{
+        bbox_mm: [100, 50, 60, 90] as B,
+        perimeter_mm: 160, shrink: 8, start_mm: [100, 70] as [number, number],
+      }],
+    } as never);
+    expect(estFinish(L, tool, st, [])).toBeCloseTo(9.941, 3);
+  });
+});
