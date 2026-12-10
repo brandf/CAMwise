@@ -1955,6 +1955,14 @@ function estPocketIsland(
      * stored child record, a non-finite value) keeps the
      * bbox-radius bound alone, never invented. */
     collapseMm?: number;
+    /** Rect child sets only (v426islandchildshape): the
+     * start corner and its inward signs. A rectangular
+     * child's ring k starts at the offset corner (corner +
+     * dK inward on each axis — the offset lines' intersection,
+     * where the generator's ring actually starts), not on the
+     * bbox circle, and chained rings connect corner-to-corner
+     * over sqrt(2)*stepover. Absent keeps the circle model. */
+    rectCorner?: { x: number; y: number; sx: number; sy: number };
   }
   const bboxArea = (b: [number, number, number, number]) => (b[2] - b[0]) * (b[3] - b[1]);
   const contains = (outer: [number, number, number, number], inner: [number, number, number, number]) =>
@@ -1980,6 +1988,37 @@ function estPocketIsland(
     const cr = (c.bbox_mm[2] - c.bbox_mm[0]) / 2;
     const dirLen = Math.hypot(c.start_mm[0] - ccx, c.start_mm[1] - ccy);
     if (dirLen <= 1e-9) return null;
+    // Rect child (v426islandchildshape, islandcollapse
+    // §4.6): ring lengths are already shape-true (perim -
+    // shrink*dK, shrink 8 exact for a rect), but the circle
+    // model starts each ring on the bbox circle and connects
+    // chained rings over one stepover, while the generator
+    // starts a rect child's rings at the offset corner and
+    // connects corner-to-corner (sqrt(2)*stepover) — rect
+    // 20x20 est incr 6.747 vs flown 6.863, the gap split
+    // between connectors (0.070) and the entry rapid
+    // (0.046); a circle child is exact (5.382 = flown). The
+    // rect form is provable from stored fields alone —
+    // start_mm at a bbox corner (the classifier's first
+    // vertex), perimeter 2(w+h), shrink 8, all rounded to
+    // 3 dp by the classifier, hence the 0.01 tolerances.
+    // Anything else (circle, rounded rect, polygon, hand/
+    // bogus record) keeps the circle model byte-identical.
+    const cw = c.bbox_mm[2] - c.bbox_mm[0];
+    const ch = c.bbox_mm[3] - c.bbox_mm[1];
+    const atCornerX =
+      Math.abs(c.start_mm[0] - c.bbox_mm[0]) <= 0.01 ||
+      Math.abs(c.start_mm[0] - c.bbox_mm[2]) <= 0.01;
+    const atCornerY =
+      Math.abs(c.start_mm[1] - c.bbox_mm[1]) <= 0.01 ||
+      Math.abs(c.start_mm[1] - c.bbox_mm[3]) <= 0.01;
+    const isRectChild =
+      cw > 0 &&
+      ch > 0 &&
+      atCornerX &&
+      atCornerY &&
+      Math.abs(c.perimeter_mm - 2 * (cw + ch)) <= 0.01 &&
+      Math.abs(c.shrink - 8) <= 0.01;
     sets.push({
       cx: ccx,
       cy: ccy,
@@ -1995,6 +2034,16 @@ function estPocketIsland(
       islands: [],
       ...(c.collapse_mm !== undefined && Number.isFinite(c.collapse_mm)
         ? { collapseMm: c.collapse_mm }
+        : {}),
+      ...(isRectChild
+        ? {
+            rectCorner: {
+              x: c.start_mm[0],
+              y: c.start_mm[1],
+              sx: c.start_mm[0] < ccx ? 1 : -1,
+              sy: c.start_mm[1] < ccy ? 1 : -1,
+            },
+          }
         : {}),
     });
   }
@@ -2071,14 +2120,28 @@ function estPocketIsland(
       // island contours are not rings and stay priced below.
       if (set.collapseMm !== undefined && dK >= set.collapseMm) break;
       const ringLen = Math.max(0.0, set.perim - set.sFactor * dK);
-      const ringStart = { x: set.cx + rK * set.startDir.x, y: set.cy + rK * set.startDir.y };
+      // Rect child rings start at the offset corner
+      // (v426islandchildshape); every other set on its bbox
+      // circle. The entry end follows the last ring's start,
+      // so the next entry's / level's rapid moves with it.
+      const ringStart = set.rectCorner
+        ? {
+            x: set.rectCorner.x + set.rectCorner.sx * dK,
+            y: set.rectCorner.y + set.rectCorner.sy * dK,
+          }
+        : { x: set.cx + rK * set.startDir.x, y: set.cy + rK * set.startDir.y };
+      // Chained-ring connector: corner-to-corner diagonal
+      // for a rect child, the ring feed factor otherwise
+      // (fac is 1 in this branch — corner_angles_deg is
+      // empty by guard — so non-rect sets are unchanged).
+      const connector = pitch * (set.rectCorner ? Math.SQRT2 : fac);
       if (set.islands.length === 0) {
         // No island clips this set: every ring is closed.
         if (firstItem) {
           entry = { firstLen: ringLen, firstKind: "first-ring", chain: [], start: ringStart, end: ringStart };
           entries.push(entry);
         } else if (!lastWasRun && k === prevK + 1 && entry !== null) {
-          entry.chain.push(ringLen + pitch * fac);
+          entry.chain.push(ringLen + connector);
           entry.end = ringStart;
         } else {
           entry = { firstLen: ringLen, firstKind: "reentered", chain: [], start: ringStart, end: ringStart };
@@ -2104,7 +2167,7 @@ function estPocketIsland(
           entry = { firstLen: ringLen, firstKind: "first-ring", chain: [], start: ringStart, end: ringStart };
           entries.push(entry);
         } else if (!lastWasRun && k === prevK + 1 && entry !== null) {
-          entry.chain.push(ringLen + pitch * fac);
+          entry.chain.push(ringLen + connector);
           entry.end = ringStart;
         } else {
           entry = { firstLen: ringLen, firstKind: "reentered", chain: [], start: ringStart, end: ringStart };
