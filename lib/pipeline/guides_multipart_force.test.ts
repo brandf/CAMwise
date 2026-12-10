@@ -84,4 +84,65 @@ describe("estimateForces: multipart merged-plan pricing", () => {
     expect(whole.worstForceN).toBe(Math.max(...alone.map((e) => e.worstForceN!)));
     expect(whole.perLayer).toEqual(alone.flatMap((e) => e.perLayer));
   });
+
+  test("hostile: an invented parts[].tool_plan is not priced (decision pin)", () => {
+    // No producer emits a per-part tool_plan; a hand record
+    // carrying a much stronger per-part chosen plan must not
+    // move the estimate until a producer exists and the
+    // decision in guides.ts is revisited. Byte-identical to
+    // the same job without the invented field.
+    const base = estimateForces(multipartJob());
+    const hostile = multipartJob({
+      parts: [
+        { name: "P01_P01" },
+        {
+          name: "P02_P02",
+          tool_plan: {
+            chosen: "Z",
+            plans: [
+              {
+                id: "Z",
+                tools: [tool("T9", 200)],
+                layers: [layer("P02_P02__PROFILE_THRU", "T9")],
+              },
+            ],
+          },
+        },
+      ],
+    });
+    expect(estimateForces(hostile)).toEqual(base);
+  });
+
+  test("hostile: absent/bogus parts never move or break the estimate", () => {
+    // The priced record form is the prefixed plan layers, not
+    // parts[] — old/hand records with parts missing, empty, or
+    // malformed price identically.
+    const base = estimateForces(multipartJob());
+    for (const parts of [undefined, null, [], "P01_P01", [null, 42, {}]]) {
+      expect(estimateForces(multipartJob({ parts }))).toEqual(base);
+    }
+  });
+
+  test("a drill-only part is skipped by name; the other part still prices", () => {
+    const job = multipartJob() as unknown as Record<string, any>;
+    job.tool_plan.plans[0].layers[1] = layer("P02_P02__DRILL_D3", "T2", "drill");
+    const est = estimateForces(job as Job);
+    expect(est.worstForceN).toBe(1.15);
+    expect(est.perLayer.map((e) => e.layer)).toEqual(["P01_P01__PROFILE_THRU"]);
+    expect(est.skipped).toEqual([
+      "P02_P02__DRILL_D3: drill — axial thrust, not a lateral cutting force",
+    ]);
+  });
+
+  test("degenerate: duplicate unprefixed layer names both price, worst is max", () => {
+    // A hand record that drops the part prefixes collides in
+    // sampleCuts' layer-keyed force map (the DXF layers
+    // collide the same way), but estimateForces itself must
+    // still report both layers and the true worst.
+    const job = multipartJob() as unknown as Record<string, any>;
+    for (const l of job.tool_plan.plans[0].layers) l.layer = "PROFILE_THRU";
+    const est = estimateForces(job as Job);
+    expect(est.perLayer.map((e) => e.force_n)).toEqual([1.15, 2.29]);
+    expect(est.worstForceN).toBe(2.29);
+  });
 });

@@ -509,7 +509,20 @@ export function chosenPlan(job: Job): Job["tool_plan"]["plans"][number] | null {
  * the chosen plan, from the plan's own numbers (see
  * FORCE_MODEL_NOTE). Drills are skipped (axial thrust, not
  * lateral force). A job with no tool plan yields nulls — the
- * guides still run; the force is reported as not estimated. */
+ * guides still run; the force is reported as not estimated.
+ *
+ * Multipart (v426forcechosenmultipart, census Dec 10, 2026):
+ * there is no per-part chosen-plan form to price. Multipart
+ * plans the merged job once and records a single job tool_plan
+ * whose layers are part-prefixed, so reading the job plan
+ * prices every part; PartInfo and the per-part manifest carry
+ * no tool_plan (0 of 110 stored records carry one anywhere
+ * but the job level). A hand record that invents
+ * parts[].tool_plan is therefore not read — no producer emits
+ * it, and pricing an unproduced form would be dead code. If a
+ * per-part plan producer ever lands, the pins in
+ * guides_multipart_force.test.ts fail and this decision must
+ * be revisited before that producer ships. */
 export function estimateForces(job: Job): ForceEstimate {
   const plan = chosenPlan(job);
   if (plan === null) {
