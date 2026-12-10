@@ -405,3 +405,250 @@ describe("shrink guard: estProfile through-cut (estprofileshrink composition)", 
     expect(estProfile(tc(), tool, st)).toBeCloseTo(9.616, 3);
   });
 });
+
+describe("shrink large-plausible: trimmed-spike ring (shrinkguard §4.2)", () => {
+  // Broad 60x40 pocket + acute spike (tip (30,70), base
+  // half-width 0.5): tip 1.910deg, loopShrink 124.066,
+  // perim 259.008, area 2415, collapse 14.862 (probe-measured,
+  // battery_v426shrinklarge §0). EM6.35 ring-0 linear
+  // 259.008 - 124.066*3.175 < 0, but the trimmed-spike ring
+  // exists (offsetLoopAll ring 174.60 mm): base estPocket
+  // prices 0 via the no-ring guard. Steiner-form price
+  // measured on base (same est, shrink 2*pi): 75.436.
+  const st0 = settings({});
+  const em635 = makeEndmill(6.35, st0);
+  const LARGE = 124.066;
+  const spike = (shrink: number): PlanInputLayer => ({
+    layer: "SPIKE",
+    part: "P01",
+    operation: "pocket",
+    start_depth: 0,
+    cut_depth: 6,
+    est: {
+      area_mm2: 2415,
+      perimeter_mm: 259.008,
+      min_width_mm: 60,
+      depth_mm: 6,
+      bbox_mm: [0, 0, 60, 70],
+      shrink,
+      loop_count: 1,
+      notches: [],
+      loop_rings: [{ perim_mm: 259.008, shrink, notches: [], collapse_mm: 14.862 }],
+    },
+  });
+
+  test("spiked broad pocket prices the Steiner fallback 75.436, never 0", () => {
+    expect(estPocket(spike(LARGE), em635, st0)).toBeCloseTo(75.436, 3);
+    expect(estPocket(spike(LARGE), em635, st0)).toBeCloseTo(
+      estPocket(spike(STEINER), em635, st0),
+      9,
+    );
+  });
+
+  test("spiked pocket without loop_rings still prices (min-width proof)", () => {
+    // Stored est predating ring records: min_width 60 >
+    // 2*wallOff proves a passage the tool fits.
+    const stored = spike(LARGE);
+    delete stored.est.loop_rings;
+    expect(estPocket(stored, em635, st0)).toBeCloseTo(75.436, 3);
+  });
+
+  test("control: genuinely uncuttable large-shrink triangle still prices 0", () => {
+    // Base2 h100 triangle: shrink 204.040, min_width 2,
+    // inradius/collapse 0.99 < wallOff 3.175 — no ring fits,
+    // the Steiner fallback must not resurrect it.
+    const thin: PlanInputLayer = {
+      layer: "THINTRI",
+      part: "P01",
+      operation: "pocket",
+      start_depth: 0,
+      cut_depth: 6,
+      est: {
+        area_mm2: 100,
+        perimeter_mm: 202.01,
+        min_width_mm: 2,
+        depth_mm: 6,
+        bbox_mm: [0, 0, 2, 100],
+        shrink: 204.04,
+        loop_count: 1,
+        notches: [],
+        inradius_mm: 0.99,
+        loop_rings: [{ perim_mm: 202.01, shrink: 204.04, notches: [], collapse_mm: 0.99 }],
+      },
+    };
+    expect(estPocket(thin, em635, st0)).toBe(0);
+  });
+
+  test("control: legit large-shrink triangle keeps its linear price 8.874", () => {
+    // Base10 h100 triangle: shrink 44.205 is linear-exact
+    // (ring-0 69.90 > 0, inradius 4.757 > wallOff) — no
+    // fallback, no cap.
+    const tri: PlanInputLayer = {
+      layer: "LEGITTRI",
+      part: "P01",
+      operation: "pocket",
+      start_depth: 0,
+      cut_depth: 6,
+      est: {
+        area_mm2: 500,
+        perimeter_mm: 210.25,
+        min_width_mm: 10,
+        depth_mm: 6,
+        bbox_mm: [0, 0, 10, 100],
+        shrink: 44.205,
+        loop_count: 1,
+        notches: [],
+        inradius_mm: 4.757,
+        loop_rings: [{ perim_mm: 210.25, shrink: 44.205, notches: [], collapse_mm: 4.757 }],
+      },
+    };
+    expect(estPocket(tri, em635, st0)).toBeCloseTo(8.874, 3);
+  });
+
+  test("merged spiked+rect prices the Steiner form 89.867, never 0", () => {
+    const merged = (shrink: number, r1: number, r2: number): PlanInputLayer => ({
+      layer: "MERGEDSPIKE",
+      part: "P01",
+      operation: "pocket",
+      start_depth: 0,
+      cut_depth: 6,
+      est: {
+        area_mm2: 2735,
+        perimeter_mm: 355.008,
+        min_width_mm: 8,
+        depth_mm: 6,
+        bbox_mm: [0, 0, 100, 70],
+        shrink,
+        loop_count: 2,
+        notches: [],
+        loop_rings: [
+          { perim_mm: 259.008, shrink: r1, notches: [], collapse_mm: 14.862, start_mm: [0, 0] },
+          { perim_mm: 96, shrink: r2, notches: [], collapse_mm: 4, start_mm: [70, 0] },
+        ],
+      },
+    });
+    // Base: 0. Steiner form measured on base: merged shrink
+    // 4*pi with ring shrinks 2*pi/8 (tail per ring).
+    expect(estPocket(merged(132.066, LARGE, 8), em635, st0)).toBeCloseTo(89.867, 3);
+    expect(estPocket(merged(132.066, LARGE, 8), em635, st0)).toBeCloseTo(
+      estPocket(merged(2 * STEINER, STEINER, 8), em635, st0),
+      9,
+    );
+  });
+
+  test("loop_rings tail: spiked ring prices its Steiner flat", () => {
+    // Merged linear ring-0 positive (659.008 - 132.066*3.175
+    // > 0) so only the tail clamps on base: 350.900 vs the
+    // Steiner-ring form 358.868 measured on base.
+    const tail = (r2: number): PlanInputLayer => ({
+      layer: "TAIL",
+      part: "P01",
+      operation: "pocket",
+      start_depth: 0,
+      cut_depth: 6,
+      est: {
+        area_mm2: 12415,
+        perimeter_mm: 659.008,
+        min_width_mm: 60,
+        depth_mm: 6,
+        bbox_mm: [0, 0, 200, 70],
+        shrink: 132.066,
+        loop_count: 2,
+        notches: [],
+        loop_rings: [
+          { perim_mm: 400, shrink: 8, notches: [], collapse_mm: 50, start_mm: [0, 0] },
+          { perim_mm: 259.008, shrink: r2, notches: [], collapse_mm: 14.862, start_mm: [150, 0] },
+        ],
+      },
+    });
+    expect(estPocket(tail(LARGE), em635, st0)).toBeCloseTo(358.868, 3);
+    expect(estPocket(tail(LARGE), em635, st0)).toBeCloseTo(
+      estPocket(tail(STEINER), em635, st0),
+      9,
+    );
+  });
+
+  test("filled pocket large shrink prices Steiner rings, cut not free", () => {
+    // 40x8 filled construction (above): shrink 124.066 base
+    // -> 3.240 (rings clamp), Steiner -> 17.356.
+    const filled = (shrink: number): PlanInputLayer => ({
+      layer: "FILLED",
+      part: "P01",
+      operation: "pocket",
+      start_depth: 0,
+      cut_depth: 8,
+      est: {
+        area_mm2: 320,
+        perimeter_mm: 96,
+        min_width_mm: 8,
+        depth_mm: 8,
+        corner_angles_deg: [90, 90, 90, 90],
+        bbox_mm: [0, 0, 40, 8],
+        shrink,
+        notches: [{ bbox_mm: [10, 0, 12, 2], mouth_mm: 2, orig_mm: 6, width_mm: 2 }],
+      },
+    });
+    expect(estPocket(filled(LARGE), em635, st0)).toBeCloseTo(17.356, 3);
+  });
+
+  test("island annulus large outer/child shrink prices Steiner sets", () => {
+    // Annulus construction above: outer 124.066 base -> 0
+    // (no-ring guard), child 124.066 base -> 20.083 (child
+    // rings clamp); Steiner forms 30.241 / 30.415.
+    const stA = settings({ P01_P01: 9.5, P02_P02: 8 });
+    const annulus = (outer: number, child: number): PlanInputLayer => ({
+      layer: "P01_P01__POCKET_D1.50",
+      part: "P01_P01",
+      operation: "pocket",
+      start_depth: 0,
+      cut_depth: 1.5,
+      est: {
+        area_mm2: 1587,
+        perimeter_mm: 144.513,
+        min_width_mm: 5.03,
+        depth_mm: 1.5,
+        corner_angles_deg: [],
+        corner_radius_mm: 23,
+        bbox_mm: [26.35, 26.35, 72.35, 72.35],
+        shrink: outer,
+        loop_count: 1,
+        notches: [],
+        island_count: 1,
+        islands: [
+          {
+            perim_mm: 112.909,
+            bbox_mm: [31.38, 31.38, 67.32, 67.32],
+            start_mm: [67.32, 49.35],
+            outward_mm: [1, 0],
+          },
+        ],
+        start_mm: [72.35, 49.35],
+        winding_ccw: true,
+        child_outers: [
+          {
+            bbox_mm: [34.35, 34.35, 64.35, 64.35],
+            perimeter_mm: 94.248,
+            shrink: child,
+            start_mm: [64.35, 49.35],
+          },
+        ],
+      },
+    });
+    const price = (o: number, c: number) => estPocket(annulus(o, c), em635, stA, null, 0, 0.66);
+    expect(price(LARGE, 6.431)).toBeCloseTo(30.241, 3);
+    expect(price(6.431, LARGE)).toBeCloseTo(30.415, 3);
+  });
+
+  test("control: estFinish/estProfile large shrink already Steiner", () => {
+    const tc = (perim: number, loops: number): PlanInputLayer => ({
+      layer: "THROUGH_CUT",
+      part: "P06",
+      operation: "profile",
+      start_depth: 0,
+      cut_depth: 8,
+      est: { perimeter_mm: perim, depth_mm: 8, loop_count: loops, shrink: LARGE },
+    });
+    expect(estFinish(tc(192, 2), em635, st0)).toBeCloseTo(12.088, 3);
+    expect(estProfile(tc(96, 1), em635, st0)).toBeCloseTo(9.616, 3);
+  });
+});
