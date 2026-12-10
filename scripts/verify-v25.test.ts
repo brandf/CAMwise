@@ -79,6 +79,7 @@ import { join } from "node:path";
 import { spawn, type ChildProcess } from "node:child_process";
 import { inflateRawSync } from "node:zlib";
 import { dxfSignature } from "./dxf-check.ts";
+import { killProcessGroup, killServeTree } from "./process-group.ts";
 
 const REPO = join(import.meta.dir, "..");
 const WORKSPACE = join(REPO, "..");
@@ -95,6 +96,13 @@ const STATE_FILE = join(tmpdir(), "mldxf-server", "server-state.json");
 const ENV = { ...process.env, MLDXF_HOME: HOME };
 
 let serveProc: ChildProcess | null = null;
+// Server child pids captured while the serve wrapper is alive
+// (test 1). If the wrapper dies before test 9 (cmdServe
+// health-reuse exit, or killed under load), its detached Bun
+// child is reparented and a fresh childPids(servePid) snapshot
+// finds nothing — the captured pids are how test 9 still reaps
+// the server instead of orphaning it on the port.
+let serveChildPids: number[] = [];
 let serverProc: ReturnType<typeof Bun.spawn> | null = null;
 let apiJobId = "";
 let apiDir = "";
@@ -205,6 +213,18 @@ function childPids(pid: number): number[] {
     }
   }
   return out;
+}
+
+/** True if pid is still the `bun run server.ts` child captured
+ * in test 1 — guards the captured-pid kill in test 9 against
+ * pid reuse if the server child died and the pid was recycled
+ * by an unrelated process in the meantime. */
+function isServerChildPid(pid: number): boolean {
+  try {
+    return readFileSync(join("/proc", String(pid), "cmdline"), "utf-8").includes("server.ts");
+  } catch {
+    return false;
+  }
 }
 
 function pgrep(pattern: string): string[] {
@@ -355,6 +375,22 @@ describe("verify_v25 — server API + CLI parity", () => {
         stdio: ["ignore", logFd, logFd],
       });
       expect(await waitForHealth()).toBe(true);
+      // Capture the Bun server child pid(s) while the serve
+      // wrapper is alive, for test 9's kill (see serveChildPids).
+      // Poll briefly: health answering means the server exists,
+      // but the wrapper may still be between spawn and child
+      // visibility; stop early if the wrapper already exited
+      // (health-reuse — there is no child of ours to capture).
+      for (let i = 0; i < 10; i++) {
+        serveChildPids = childPids(serveProc.pid!);
+        if (serveChildPids.length > 0) break;
+        try {
+          process.kill(serveProc.pid!, 0);
+        } catch {
+          break;
+        }
+        await Bun.sleep(500);
+      }
       const { status, body } = await getJson("/api/health");
       expect(status).toBe(200);
       expect(body.service).toBe("mldxf-server");
@@ -578,16 +614,23 @@ describe("verify_v25 — server API + CLI parity", () => {
       // Machine-reboot simulation: kill the serve process group AND
       // every child process group (the Bun server is the serve
       // process's direct child, in its own group since the serve fix).
+      // The wrapper may already be gone — cmdServe exits at once
+      // on health-reuse, and under fleet load it can be killed
+      // while its detached child lives on — so the kill is
+      // ESRCH-tolerant (an already-dead group is not a failure;
+      // the unguarded kill threw ESRCH as a harness flake) and
+      // the child list unions a fresh snapshot with the pids
+      // captured in test 1 (a dead wrapper's child is reparented
+      // and invisible to a fresh snapshot; killing only the
+      // wrapper group would orphan the server on the port).
+      // Captured-only pids are cmdline-checked against pid reuse.
+      // Non-ESRCH kill failures still throw — never swallowed.
       const servePid = serveProc!.pid!;
-      const children = childPids(servePid);
-      process.kill(-servePid, "SIGKILL");
-      for (const cpid of children) {
-        try {
-          process.kill(-cpid, "SIGKILL");
-        } catch {
-          // Already gone.
-        }
-      }
+      const fresh = childPids(servePid);
+      const captured = serveChildPids.filter(
+        (p) => !fresh.includes(p) && isServerChildPid(p),
+      );
+      killServeTree(servePid, [...fresh, ...captured]);
       await Bun.sleep(2000);
       expect(() => process.kill(servePid, 0)).toThrow();
       expect(await waitForHealthGone()).toBe(true);
@@ -843,11 +886,9 @@ afterAll(async () => {
     serverProc = null;
   }
   if (serveProc) {
-    try {
-      process.kill(-serveProc.pid!, "SIGKILL");
-    } catch {
-      // Already dead.
-    }
+    // ESRCH-tolerant (already dead is fine); real kill failures
+    // surface instead of being swallowed by a catch-all.
+    killProcessGroup(serveProc.pid!);
     serveProc = null;
   }
   rmSync(HOME, { recursive: true, force: true });
