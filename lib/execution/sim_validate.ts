@@ -307,6 +307,36 @@ export interface StockOverlay {
    * the in-plan EM1.00 clears kookabus only for 118.63 s
    * integrated. Figures pinned in slug_clearprice.test.ts;
    * the clear/carve-out decision itself is Brandon's
+   * (windowweb §4.1), not implemented here.
+   *
+   * Zero-counted residue priced (v426zeroresidue,
+   * clearprice §4 residual 4): census-rule classes
+   * (not tabAt, not nearEdge; the validator now counts
+   * the above-band tab share per excuseasym above) on
+   * the census jobs, stock pitch 0.05 mm machined /
+   * container / real_container, 0.1 mm eight_parts /
+   * kookabus — nearEdge's 2-column ring and 1-col noise
+   * are pitch-sized (0.1 vs 0.2 mm ring). Corpus
+   * zero-counted 372.47 mm³: tabDropped 51.68, nearEdge
+   * 63.75, tabFloor 256.05 (1.0 mm tab strips), other
+   * 1.00; 1-col noise (eight P01, 29 comps, 2.90 mm³)
+   * sits inside tabDropped+nearEdge, not additive.
+   * Most full-height zero-counted stock (108.60 of
+   * 115.42 mm³) lies inside counted components, already
+   * inside clearprice's slug areas, so its incremental
+   * price is 0. Genuinely unpriced residue, same
+   * estimator terms integrated: zero-counted components
+   * 7.39 s (eight 1-col 0.02, kook P02 16/17-col
+   * nearEdge comps 4.80 + 2.58) + tabFloor bottom pass
+   * 25.49 s (MRR over tabFloor area at 1.0 mm depth;
+   * kook EM0.50 pays 4 levels, 22.25 of it) + other
+   * 0.01 = 32.89 s. With residue removal: clear-all
+   * 719.54 s integrated (standalone bound 1476.65),
+   * hybrid 27.16 per-component / 19.78 per-loop
+   * (standalone groups 40.12), carve-out-all 0 with
+   * 372.47 mm³ left standing. Residue-alone standalone
+   * 476.18 s — never a separate pocket layer. Pinned in
+   * slug_zeroresidue.test.ts; decision still Brandon's
    * (windowweb §4.1), not implemented here. */
   holeAt: Uint8Array;
   holePartAt: Uint8Array;
