@@ -477,13 +477,16 @@ describe("vcarveFlatStats fallback supplement (F4 §4, non-empty)", () => {
     expect(fam.supplement.plunges).toBe(2);
     expect(fam.supplement.acrossMm).toBeCloseTo(32.0, 2);
     const s = vcarveFlatStats(eshape, 6, 0.1);
-    // lines/plunges = 64 contours + 2 supplement; feed/across
-    // carry the supplement traversal and the contours->supplement
-    // jump (32.106 of the 100.678 across).
+    // lines = 64 contours + 2 supplement; plunges = 1 linked
+    // contour entry + 2 supplement (V4.26 pass-linking, measured
+    // on the rebased tree; unlinked was 66 plunges / feed
+    // 4971.187 / across 100.678); feed carries link lengths +
+    // supplement traversal, across the supplement's 32 plus the
+    // contours->supplement jump 32.106.
     expect(s.lines).toBe(66);
-    expect(s.plunges).toBe(66);
-    expect(s.feedMm).toBeCloseTo(4971.187, 2);
-    expect(s.acrossMm).toBeCloseTo(100.678, 2);
+    expect(s.plunges).toBe(3);
+    expect(s.feedMm).toBeCloseTo(5007.758, 2);
+    expect(s.acrossMm).toBeCloseTo(64.106, 2);
     expect(s.boundaryFeedMm).toBeCloseTo(118.307, 2);
     expect(s.boundaryPlunges).toBe(1);
     expect(s.firstPt!.x).toBeCloseTo(6.1, 3);
@@ -503,10 +506,13 @@ describe("vcarveFlatStats fallback supplement (F4 §4, non-empty)", () => {
     expect(fam.supplement.plunges).toBe(1);
     expect(fam.supplement.acrossMm).toBe(0);
     const s = vcarveFlatStats(dumbbell, 6, 0.1);
+    // Linked (V4.26, measured on the rebased tree): 2 contour
+    // entries (one per lobe) + 1 supplement plunge; unlinked was
+    // 119 plunges / feed 3147.923 / across 76.297.
     expect(s.lines).toBe(119);
-    expect(s.plunges).toBe(119);
-    expect(s.feedMm).toBeCloseTo(3147.923, 2);
-    expect(s.acrossMm).toBeCloseTo(76.297, 2);
+    expect(s.plunges).toBe(3);
+    expect(s.feedMm).toBeCloseTo(3163.325, 2);
+    expect(s.acrossMm).toBeCloseTo(60.895, 2);
     expect(s.boundaryFeedMm).toBeCloseTo(109.697, 2);
     expect(s.boundaryPlunges).toBe(2);
     expect(s.lastPt!.x).toBeCloseTo(39.875, 2);
