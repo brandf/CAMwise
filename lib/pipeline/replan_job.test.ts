@@ -50,6 +50,12 @@ describe("replanJob — canonical stored-job re-plan (v424storedplan)", () => {
   });
 
   for (const [name, pin] of Object.entries(PINS)) {
+    // Explicit 30_000 (v426machinedtimeout): bun's 5 s default
+    // is not a performance gate — machined replanJob measured
+    // 2920-5984 ms under fleet load (slowest of the five legs,
+    // siblings <= 2085 ms) and the leg timed out at 5.70-10.49 s
+    // with no assert failure. 30 s is ~3x the worst observed;
+    // decision record in replan_timeout_pin.test.ts.
     test(`${name}: full-args re-plan pins ${pin.replan[0]}/${pin.replan[1]}, stored ${pin.stored[0]}/${pin.stored[1]}`, () => {
       const job = benchJob(name);
       const stored = job.tool_plan.plans[0];
@@ -61,7 +67,7 @@ describe("replanJob — canonical stored-job re-plan (v424storedplan)", () => {
       expect([a.cutting_seconds, a.change_seconds]).toEqual(pin.replan);
       // Non-mutating: the stored layers are read-only input.
       expect(JSON.stringify(job.layers)).toBe(before);
-    });
+    }, 30_000);
   }
 
   test("container: naive planTools defaults are a different (wrong) recipe", () => {
