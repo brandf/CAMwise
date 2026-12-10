@@ -4013,6 +4013,39 @@ export function orderEntries<T extends { layer: string; operation: string; depen
   partOf?: (e: T) => string | undefined,
 ): [T[], string[]] {
   const n = entries.length;
+  // v426drillmultiplier: exact-preserving complexity prune.
+  // The original pick rescanned the available pool, rebuilt
+  // the tool groups, and re-derived toolKey on every pick —
+  // O(n^2) with a large constant (toolKey 6878 calls at
+  // n=100 with 3 tools, 223514 with the classifier's
+  // distinct layer keys), paid per live candidate variant
+  // in planTools, so the layer-count multiplier was
+  // slots x O(L^2). This version derives tool/rank/part
+  // once per entry and maintains the available groups and
+  // the finishable/most-work tool choice incrementally
+  // (heaps with version-stamped lazy entries), for
+  // O((n + deps) log n). The pick semantics are unchanged,
+  // case by case:
+  //   - pool = available non-profiles, else available
+  //     profiles (profiles last);
+  //   - continue with lastTool when it is in the pool,
+  //     taking its (rank, index)-smallest entry;
+  //   - else the finishable tool (every unplaced
+  //     non-profile entry of the tool is available:
+  //     poolCount == unplacedNonprofCount) with the
+  //     smallest available group, ties by tool name;
+  //   - else the tool with the most available work, ties
+  //     by tool name; within the group, (rank, index) min;
+  //   - profile pool: same-tool smallest index, else
+  //     (tool, index) min.
+  // Characterization cases in drill_multiplier_pin.test.ts
+  // and a differential fuzz against the original algorithm
+  // (battery log) pin the equivalence; toolKey/partOf are
+  // pure in both callers and now called once per entry.
+  const tool: string[] = entries.map((e) => toolKey(e));
+  const rank: number[] = entries.map((e) => OP_RANK[e.operation] ?? 99);
+  const isProf: boolean[] = entries.map((e) => e.operation === "profile");
+  const partArr: (string | undefined)[] = entries.map((e) => (partOf ? partOf(e) : undefined));
   const lastIdx = new Map<string, number>();
   for (let i = 0; i < n; i++) lastIdx.set(entries[i]!.layer, i);
   const deps: Set<number>[] = Array.from({ length: n }, () => new Set<number>());
@@ -4029,11 +4062,9 @@ export function orderEntries<T extends { layer: string; operation: string; depen
   // the subset is the user's choice. (toolplan.py:906-935.)
   // partOf names the owning part; without it all entries are
   // one part (the classifier's no-plan ordering).
-  const part = partOf ?? ((_e: T) => undefined);
   const facingIdx = new Map<string | undefined, number>();
   for (let i = 0; i < n; i++) {
-    const e = entries[i]!;
-    if (e.operation === "facing") facingIdx.set(part(e), i);
+    if (entries[i]!.operation === "facing") facingIdx.set(partArr[i], i);
   }
   for (let i = 0; i < n; i++) {
     const e = entries[i]!;
@@ -4050,7 +4081,7 @@ export function orderEntries<T extends { layer: string; operation: string; depen
     const j = e.depends_on_entry;
     if (j !== undefined && j !== null && j >= 0 && j < n && j !== i) deps[i]!.add(j);
     if (e.operation !== "facing") {
-      const f = facingIdx.get(part(e));
+      const f = facingIdx.get(partArr[i]);
       if (f !== undefined && f !== i) deps[i]!.add(f);
     }
   }
@@ -4059,90 +4090,197 @@ export function orderEntries<T extends { layer: string; operation: string; depen
   for (let i = 0; i < n; i++) {
     for (const d of deps[i]!) dependents[d]!.push(i);
   }
-  const keyOf = (i: number): (number | string)[] => {
-    const e = entries[i]!;
-    return [e.operation === "profile" ? 1 : 0, OP_RANK[e.operation] ?? 99, toolKey(e), i];
-  };
-  /** The within-tool pick key: (operation rank, tool, index). */
-  const toolKeyOf = (i: number): (number | string)[] => {
-    const e = entries[i]!;
-    return [OP_RANK[e.operation] ?? 99, toolKey(e), i];
-  };
-  const cmpTuple = (a: (number | string)[], b: (number | string)[]): number => {
-    const len = Math.max(a.length, b.length);
-    for (let k = 0; k < len; k++) {
-      const av = a[k]!;
-      const bv = b[k]!;
-      if (av < bv) return -1;
-      if (av > bv) return 1;
+
+  // Binary min-heap by the given comparator.
+  class Heap<U> {
+    private a: U[] = [];
+    constructor(private cmp: (x: U, y: U) => number) {}
+    get size(): number {
+      return this.a.length;
     }
-    return 0;
+    peek(): U | undefined {
+      return this.a[0];
+    }
+    push(v: U): void {
+      const a = this.a;
+      a.push(v);
+      let i = a.length - 1;
+      while (i > 0) {
+        const p = (i - 1) >> 1;
+        if (this.cmp(a[i]!, a[p]!) >= 0) break;
+        [a[i], a[p]] = [a[p]!, a[i]!];
+        i = p;
+      }
+    }
+    pop(): U | undefined {
+      const a = this.a;
+      const top = a[0];
+      const last = a.pop();
+      if (a.length > 0 && last !== undefined) {
+        a[0] = last;
+        let i = 0;
+        for (;;) {
+          const l = 2 * i + 1;
+          const r = l + 1;
+          let m = i;
+          if (l < a.length && this.cmp(a[l]!, a[m]!) < 0) m = l;
+          if (r < a.length && this.cmp(a[r]!, a[m]!) < 0) m = r;
+          if (m === i) break;
+          [a[i], a[m]] = [a[m]!, a[i]!];
+          i = m;
+        }
+      }
+      return top;
+    }
+  }
+
+  interface ToolState {
+    /** Available non-profile entries of this tool (the pool group). */
+    pool: number;
+    /** Unplaced non-profile entries of this tool. */
+    unplaced: number;
+    /** Bumped on every pool/unplaced change; stale heap entries carry an old version. */
+    ver: number;
+    /** Available non-profile indices, min by (rank, index). */
+    group: Heap<number>;
+    /** Available profile indices, min by index. */
+    profGroup: Heap<number>;
+  }
+  const states = new Map<string, ToolState>();
+  const stateOf = (tk: string): ToolState => {
+    let st = states.get(tk);
+    if (st === undefined) {
+      st = {
+        pool: 0,
+        unplaced: 0,
+        ver: 0,
+        group: new Heap<number>((a, b) => rank[a]! - rank[b]! || a - b),
+        profGroup: new Heap<number>((a, b) => a - b),
+      };
+      states.set(tk, st);
+    }
+    return st;
   };
-  const minBy = (pool: number[], key: (i: number) => (number | string)[]): number =>
-    pool.reduce((a, b) => (cmpTuple(key(a), key(b)) <= 0 ? a : b));
-  const ordered: T[] = [];
+  for (let i = 0; i < n; i++) {
+    if (!isProf[i]) stateOf(tool[i]!).unplaced += 1;
+  }
+  // Tool-choice heaps: finishable tools by (group size, name)
+  // ascending; all pooled tools by group size descending,
+  // ties by name. Entries are version-stamped and validated
+  // lazily at peek; every pool/unplaced change pushes a
+  // fresh entry, so a tool becoming finishable (only via a
+  // pool/unplaced change) always has a live entry.
+  interface ChoiceEntry {
+    count: number;
+    tool: string;
+    ver: number;
+  }
+  const byName = (a: ChoiceEntry, b: ChoiceEntry): number =>
+    a.tool < b.tool ? -1 : a.tool > b.tool ? 1 : 0;
+  const finHeap = new Heap<ChoiceEntry>((a, b) => a.count - b.count || byName(a, b));
+  const maxHeap = new Heap<ChoiceEntry>((a, b) => b.count - a.count || byName(a, b));
+  const bumpPush = (tk: string): void => {
+    const st = stateOf(tk);
+    st.ver += 1;
+    if (st.pool > 0) {
+      const entry = { count: st.pool, tool: tk, ver: st.ver };
+      finHeap.push(entry);
+      maxHeap.push(entry);
+    }
+  };
+  const peekChoice = (heap: Heap<ChoiceEntry>, finishableOnly: boolean): string | null => {
+    for (;;) {
+      const top = heap.peek();
+      if (top === undefined) return null;
+      const st = stateOf(top.tool);
+      if (
+        top.ver === st.ver &&
+        st.pool > 0 &&
+        (!finishableOnly || st.pool === st.unplaced)
+      ) {
+        return top.tool;
+      }
+      heap.pop();
+    }
+  };
+  // Available profiles globally, min by (tool, index); stale
+  // entries (picked via their tool group) are skipped by the
+  // placed check.
+  const profGlobal = new Heap<number>((a, b) =>
+    tool[a]! < tool[b]! ? -1 : tool[a]! > tool[b]! ? 1 : a - b,
+  );
+  let availNonprof = 0;
+  let availProf = 0;
+  const addAvail = (i: number): void => {
+    const st = stateOf(tool[i]!);
+    if (isProf[i]) {
+      st.profGroup.push(i);
+      profGlobal.push(i);
+      availProf += 1;
+    } else {
+      st.group.push(i);
+      st.pool += 1;
+      availNonprof += 1;
+      bumpPush(tool[i]!);
+    }
+  };
+  for (let i = 0; i < n; i++) {
+    if (indeg[i] === 0) addAvail(i);
+  }
+
+  const orderedIdx: number[] = [];
   const placed: boolean[] = new Array(n).fill(false);
   let lastTool: string | null = null;
-  const pick = (pool: number[]): number => {
-    if (lastTool !== null) {
-      const same = pool.filter((i) => toolKey(entries[i]!) === lastTool);
-      if (same.length) return minBy(same, toolKeyOf);
-    }
-    if (entries[pool[0]!]!.operation === "profile") {
-      return minBy(pool, keyOf);
-    }
-    const byTool = new Map<string, number[]>();
-    for (const i of pool) {
-      const tk = toolKey(entries[i]!);
-      const g = byTool.get(tk) ?? [];
-      g.push(i);
-      byTool.set(tk, g);
-    }
-    const poolSet = new Set(pool);
-    const canFinish = (tk: string): boolean => {
-      for (let j = 0; j < n; j++) {
-        if (placed[j] || entries[j]!.operation === "profile") continue;
-        if (toolKey(entries[j]!) === tk && !poolSet.has(j)) return false;
-      }
-      return true;
-    };
-    const finishable = [...byTool.keys()].filter(canFinish);
-    let best: string;
-    if (finishable.length) {
-      // Smallest available group first; ties by tool name.
-      best = finishable.reduce((a, b) =>
-        byTool.get(a)!.length !== byTool.get(b)!.length
-          ? byTool.get(a)!.length < byTool.get(b)!.length
-            ? a
-            : b
-          : a < b
-            ? a
-            : b,
-      );
+  while (orderedIdx.length < n) {
+    if (availNonprof === 0 && availProf === 0) break;
+    let i: number;
+    if (availNonprof > 0) {
+      const tk =
+        lastTool !== null && stateOf(lastTool).pool > 0
+          ? lastTool
+          : (peekChoice(finHeap, true) ?? peekChoice(maxHeap, false))!;
+      const st = stateOf(tk);
+      i = st.group.pop()!;
+      st.pool -= 1;
+      st.unplaced -= 1;
+      availNonprof -= 1;
+      bumpPush(tk);
+    } else if (lastTool !== null && stateOf(lastTool).profGroup.size > 0) {
+      i = stateOf(lastTool).profGroup.pop()!;
+      availProf -= 1;
     } else {
-      // Most work available; ties by tool name.
-      best = [...byTool.entries()].reduce((a, b) =>
-        a[1].length !== b[1].length ? (a[1].length > b[1].length ? a : b) : a[0] < b[0] ? a : b,
-      )[0]!;
+      // (tool, index) min among available profiles; that
+      // entry is also its tool group's index-min.
+      let g = profGlobal.pop()!;
+      while (placed[g]) g = profGlobal.pop()!;
+      i = stateOf(tool[g]!).profGroup.pop()!;
+      availProf -= 1;
     }
-    return minBy(byTool.get(best)!, keyOf);
-  };
-  while (ordered.length < n) {
-    const avail = [...Array(n).keys()].filter((i) => !placed[i] && indeg[i] === 0);
-    if (!avail.length) break;
-    const nonprof = avail.filter((i) => entries[i]!.operation !== "profile");
-    const pool = nonprof.length ? nonprof : avail;
-    const i = pick(pool);
-    ordered.push(entries[i]!);
+    orderedIdx.push(i);
     placed[i] = true;
-    lastTool = toolKey(entries[i]!);
-    for (const j of dependents[i]!) indeg[j]! -= 1;
+    lastTool = tool[i]!;
+    for (const j of dependents[i]!) {
+      indeg[j]! -= 1;
+      if (indeg[j] === 0) addAvail(j);
+    }
   }
+  const ordered: T[] = orderedIdx.map((i) => entries[i]!);
   if (ordered.length < n) {
     warnings.push("dependency cycle in cut order — fell back to key order");
-    const rest = entries.filter((_, i) => !placed[i]);
-    rest.sort((a, b) => cmpTuple(keyOf(entries.indexOf(a)), keyOf(entries.indexOf(b))));
-    ordered.push(...rest);
+    const restIdx: number[] = [];
+    for (let i = 0; i < n; i++) if (!placed[i]) restIdx.push(i);
+    // Key order: (profile-last, rank, tool, index) — the
+    // original sorted the rest entries by this key via
+    // entries.indexOf, which is the index for distinct
+    // entry objects and order-preserving for duplicates.
+    restIdx.sort(
+      (a, b) =>
+        Number(isProf[a]) - Number(isProf[b]) ||
+        rank[a]! - rank[b]! ||
+        (tool[a]! < tool[b]! ? -1 : tool[a]! > tool[b]! ? 1 : 0) ||
+        a - b,
+    );
+    for (const i of restIdx) ordered.push(entries[i]!);
   }
   // Profile-last invariant, enforced even if the sort ever slips.
   const prof = ordered.filter((e) => e.operation === "profile");
@@ -5947,6 +6085,34 @@ export function planTools(
   // with >3dp (0.6004) can never drill — bore-infeasible
   // ones then have no valid plan at all. Filed, not fixed
   // here (it changes which plans exist).
+  //
+  // Multiplier bound + decision record (v426drillmultiplier,
+  // drillcliff §4.3): slots/call = emSets(N) x modes, with
+  // emSets(N) = C(N,1)+C(N,2)+C(N,3) for N standard sizes
+  // (9:129, 12:298, 15:575, 20:1350, 40:10700) and modes
+  // capped at 16 by the choice-diameter cliff above; each
+  // slot costs O(L) assignment plus up to 2 variants over
+  // L entries. Corpus worst is machined (4128 slots and
+  // 37152 slot-layers per replanJob); the synthetic worst
+  // case N=20 x L=100 x 4 choice dias is 21600 slots and
+  // 2.16M slot-layers per call, N=40 is 171200 slots/call.
+  // No axis is capped: config validation accepts any count
+  // of positive standard sizes (measured N=100) and nothing
+  // caps layer count. The exact-preserving part is done:
+  // orderEntries no longer rescans/re-derives per pick
+  // (was O(L^2) per live variant; now O((L+deps) log L),
+  // output identical — drill_multiplier_pin.test.ts).
+  // Not implemented, Brandon's call: capping N in config
+  // validation (rejects a legitimately large tool library)
+  // or a slot budget over emSets x modes that degrades the
+  // enumeration past a bound (changes which plans exist
+  // and the ranking semantics; the formula above is the
+  // budget's terms). Pruning never-picked sizes is
+  // rejected as not exact: a size absent from the top
+  // plans was still evaluated and lost, and removing live
+  // duplicate candidates can move exact-tie dedupe order;
+  // the duplicate-work memo is v426machinedperf's
+  // (unmerged in the stacked cohort), not duplicated here.
 
   const maxCorner = st.max_corner_radius_mm ?? null;
   const wantFinish = st.finish_corners ?? true;

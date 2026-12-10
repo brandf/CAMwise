@@ -142,7 +142,9 @@ describe("enumeration multipliers (v426drillmultiplier)", () => {
       { toolplan: { standard_endmills_mm: mm, standard_endmills_in: [] } },
       "drill_multiplier_pin",
     );
-    const sizes = standardEndmillSizesMm(toolplanSettings(out.toolplan as ToolplanConfig));
+    const sizes = standardEndmillSizesMm(
+      toolplanSettings((out as Record<string, unknown>).toolplan as ToolplanConfig),
+    );
     expect(sizes.length).toBe(40);
     expect(emSets(sizes.length)).toBe(10700);
   });
