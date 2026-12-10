@@ -526,6 +526,43 @@ function isThroughCut(layer: PlanInputLayer): boolean {
   return layer.layer.includes("THROUGH_CUT");
 }
 
+/** Degenerate-shrink guard (estprofileshrink §4.2,
+ * v426shrinkguard): loopShrink explodes on a hairpin loop
+ * (turn ~pi: 2*tan(run/2) reads ~7e15 on kookabus P02) and
+ * the classifier emits that value on pocket / loop_rings /
+ * child_outers / THROUGH_CUT ests, merge summing it across
+ * wires — so every shrink consumer guards through here. A
+ * shrink is plausible iff finite, non-negative (loopShrink
+ * is abs-valued), and at most 1000 per loop: a single
+ * corner contributes 2*cot(theta/2), so 1000 is a
+ * 0.23-degree interior angle — a hairpin sliver the linear
+ * offset model cannot price, not a corner. The largest
+ * stored bench shrink is 88 over 11 loops and the largest
+ * single-loop pin 11.657, so the cap has ~85x headroom and
+ * no legit price moves; a plausible-but-large shrink (an
+ * acute corner whose ring-0 length is genuinely negative)
+ * stays plausible and keeps its no-ring zero. An
+ * implausible shrink prices as the Steiner factor 2*pi per
+ * loop — the fallback estFinish already took — never as
+ * the exploded value (which zeroed estPocket through its
+ * no-ring guard and clamped island/filled ring lengths to
+ * 0) and never negative/non-finite (stored/hand-written
+ * ests). */
+function plausibleShrink(shrink: number | null | undefined, loops = 1): shrink is number {
+  return (
+    typeof shrink === "number" &&
+    Number.isFinite(shrink) &&
+    shrink >= 0 &&
+    shrink <= 1000 * Math.max(1, loops)
+  );
+}
+
+/** The shrink factor a consumer prices: the classifier's
+ * shrink when plausible, else Steiner 2*pi per loop. */
+function shrinkFactor(shrink: number | null | undefined, loops = 1): number {
+  return plausibleShrink(shrink, loops) ? shrink : 2 * Math.PI * Math.max(1, loops);
+}
+
 /** Hole centres in the generator's order (sorted by x,
  * then y). */
 function sortedCentres(layer: PlanInputLayer): [number, number][] {
@@ -734,7 +771,9 @@ function filledBand(ledges: PocketNotch[], isH: boolean): FilledBand {
  * run at its START (the horizontal rapids below run
  * start-to-start), and the entries scale with the run
  * count. Rings shrink by the filled outline's shrink
- * factor S (P_filled - S*d), not 2*pi. */
+ * factor S (P_filled - S*d), not 2*pi. The caller passes
+ * the guarded factor (shrinkFactor): a degenerate shrink
+ * arrives as Steiner, never raw. */
 function estPocketFilled(
   layer: PlanInputLayer,
   tool: PlanTool,
@@ -961,7 +1000,7 @@ export function ringFeedFactor(layer: PlanInputLayer): number {
   const e = layer.est;
   const angles = e.corner_angles_deg ?? [];
   const shrink = e.shrink ?? null;
-  if (angles.length === 0 || shrink === null || shrink === undefined) return 1.0;
+  if (angles.length === 0 || !plausibleShrink(shrink, loopCount(layer))) return 1.0;
   let total = 0.0;
   for (const th of angles) total += 2.0 * Math.tan(((180.0 - th) / 2.0) * (Math.PI / 180));
   const first = angles[angles.length - 1]!;
@@ -1121,7 +1160,7 @@ function estPocketIsland(
   // deliberate overcut moves the rings into the walls, plus a
   // 0.01 mm centreline nudge when overcut > 0.
   const wallOff = toolR + allowance - overcutMm - (overcutMm > 0 ? 0.01 : 0);
-  const sFactorOuter = shrink;
+  const sFactorOuter = shrinkFactor(shrink);
 
   // Ring sets: the outer set plus one per child outer. A set's
   // centre/radius come from its bbox (a circle's bbox is its
@@ -1167,7 +1206,7 @@ function estPocketIsland(
       cy: ccy,
       r: cr,
       perim: c.perimeter_mm,
-      sFactor: c.shrink,
+      sFactor: shrinkFactor(c.shrink),
       startDir: { x: (c.start_mm[0] - ccx) / dirLen, y: (c.start_mm[1] - ccy) / dirLen },
       islands: [],
     });
@@ -1729,8 +1768,12 @@ export function estPocket(
   // is perim - shrink*(toolR + k*stepover). The ring0 tail
   // below already used it; the slot branch did not.
   const shrink0 = e.shrink ?? null;
-  const sFactor = shrink0 !== null && shrink0 !== undefined ? shrink0 : 2 * Math.PI;
   const contours = loopCount(layer);
+  // A present-but-degenerate shrink (hairpin ~7e15) prices
+  // as Steiner per loop (shrinkFactor); an absent shrink
+  // keeps the historical 2*pi total (stored ests predating
+  // the field price as before, merged or not).
+  const sFactor = shrink0 === null ? 2 * Math.PI : shrinkFactor(shrink0, contours);
   const nPasses = passes(depth, stepdown);
   // Filled pocket (V3.14 leftovers, item 1): the outline
   // carries narrow notches that the generator fills as ledges
@@ -1742,7 +1785,12 @@ export function estPocket(
     (n) => n.width_mm < 2 * toolR && n.mouth_mm <= 2 * toolR,
   );
   const bbox = e.bbox_mm ?? null;
-  const shrink = e.shrink ?? null;
+  // The filled/else branches read the guarded factor, not
+  // the raw est value: a degenerate shrink reaches
+  // estPocketFilled as Steiner, so its rings price instead
+  // of clamping to 0. Absent stays absent (the branches'
+  // presence guards are unchanged).
+  const shrink = shrink0 === null ? null : sFactor;
   if (ledges.length > 0 && bbox !== null && shrink !== null && shrink !== undefined && contours === 1) {
     return estPocketFilled(layer, tool, st, ledges, bbox, shrink, allowance);
   }
@@ -2035,7 +2083,7 @@ export function estPocket(
       const filled = r.notches.some((n) => n.width_mm < 2 * toolR && n.mouth_mm <= 2 * toolR);
       const skipped = r.collapse_mm <= genWallOff;
       if (filled || skipped) continue;
-      tailLen += Math.max(0, r.perim_mm - r.shrink * genWallOff);
+      tailLen += Math.max(0, r.perim_mm - shrinkFactor(r.shrink) * genWallOff);
     }
     total += tailLen / feed;
   } else {
@@ -2148,13 +2196,12 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
   const wallOff = toolR + allowance - overcut - (overcut > 0 ? 0.01 : 0);
   let contourPerim: number;
   if (isThroughCut(layer)) {
-    const shrink = e.shrink ?? null;
-    const shrunk =
-      shrink !== null && shrink !== undefined ? perim - shrink * wallOff : null;
+    // shrinkFactor guard (v426shrinkguard composition): absent,
+    // negative, non-finite or hairpin-exploded shrink prices
+    // the Steiner factor, never an exploded/NaN contour.
+    const shrunk = perim - shrinkFactor(e.shrink ?? null, contours) * wallOff;
     contourPerim =
-      shrunk !== null && shrunk > 0
-        ? shrunk
-        : perim - 2 * Math.PI * wallOff * contours;
+      shrunk > 0 ? shrunk : perim - 2 * Math.PI * wallOff * contours;
   } else {
     contourPerim = outerContourPerim(e, perim, contours, toolR + allowance);
   }
@@ -2480,7 +2527,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
         isl.perim_mm > 0 && Number.isFinite(isl.perim_mm) &&
         validBox(isl.bbox_mm))
     ) {
-      const contours = rings.map((r) => r.perim_mm - r.shrink * toolR);
+      const contours = rings.map((r) => r.perim_mm - shrinkFactor(r.shrink) * toolR);
       const tol = 0.0015 * loops + 0.001; // 3 dp rounding per record + merged
       const perimSum = rings.reduce((s, r) => s + r.perim_mm, 0);
       const shrinkSum = rings.reduce((s, r) => s + r.shrink, 0);
@@ -2537,7 +2584,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
             ) {
               continue;
             }
-            let childContour = child.perimeter_mm - child.shrink * toolR;
+            let childContour = child.perimeter_mm - shrinkFactor(child.shrink) * toolR;
             if (!(childContour > 0) || !Number.isFinite(childContour)) {
               childContour = child.perimeter_mm - 2 * Math.PI * toolR;
             }
@@ -2631,16 +2678,14 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
   let contourPerim: number;
   if (layer.operation === "pocket" || isThroughCut(layer)) {
     const shrink = e.shrink ?? null;
-    const shrunk =
-      shrink !== null && shrink !== undefined ? perim - shrink * toolR : null;
-    // A hairpin loop's shrink explodes (turn ~pi: kookabus P02
-    // reads ~7e15) and the linear model collapses — fall back
-    // to Steiner rather than clamp the contour to 0 and price
-    // the finish free.
+    // shrinkFactor guards the degenerate cases: absent,
+    // hairpin-exploded (~7e15, kookabus P02), negative or
+    // non-finite shrink all price the Steiner factor, so
+    // the contour below is the Steiner contour — never
+    // clamped to 0 (finish priced free) and never exploded.
+    const shrunk = perim - shrinkFactor(shrink, contours) * toolR;
     contourPerim =
-      shrunk !== null && shrunk > 0
-        ? shrunk
-        : perim - 2 * Math.PI * toolR * contours;
+      shrunk > 0 ? shrunk : perim - 2 * Math.PI * toolR * contours;
   } else {
     contourPerim = outerContourPerim(e, perim, contours, toolR);
   }
@@ -2715,7 +2760,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
       ) {
         continue;
       }
-      let childContour = child.perimeter_mm - child.shrink * toolR;
+      let childContour = child.perimeter_mm - shrinkFactor(child.shrink) * toolR;
       if (!(childContour > 0) || !Number.isFinite(childContour)) {
         childContour = child.perimeter_mm - 2 * Math.PI * toolR;
       }

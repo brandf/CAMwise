@@ -45,6 +45,7 @@
 import { describe, test, expect } from "bun:test";
 import {
   estPocket,
+  estProfile,
   estFinish,
   ringFeedFactor,
   makeEndmill,
@@ -372,5 +373,27 @@ describe("shrink guard: ringFeedFactor + estFinish", () => {
     expect(estFinish(pocket(8), em635, st0)).toBeCloseTo(41.207, 3);
     expect(estFinish(pocket(DEGEN), em635, st0)).toBeCloseTo(41.571, 3);
     expect(estFinish(pocket(-DEGEN), em635, st0)).toBeCloseTo(41.571, 3);
+  });
+});
+
+describe("shrink guard: estProfile through-cut (estprofileshrink composition)", () => {
+  // Stacked composition: estprofileshrink's shrink form routed
+  // through shrinkFactor, so negative/non-finite stored shrink
+  // prices Steiner (9.615, the rounded/no-shrink price), never
+  // an exploded or NaN contour; legit shrink 8 keeps 9.070.
+  const st = settings({});
+  const tool = makeEndmill(6.35, st);
+  const tc = (shrink?: number): PlanInputLayer => ({
+    layer: "THROUGH_CUT", operation: "profile", part: "P06",
+    start_depth: 0, cut_depth: 8,
+    est: { perimeter_mm: 96, depth_mm: 8, loop_count: 1,
+      ...(shrink !== undefined ? { shrink } : {}) },
+  });
+  test("legit shrink 8 keeps its price; hostile shrink prices Steiner", () => {
+    expect(estProfile(tc(8), tool, st)).toBeCloseTo(9.07, 3);
+    for (const bad of [-7.06e15, Number.NaN, Number.POSITIVE_INFINITY, 7.06e15]) {
+      expect(estProfile(tc(bad), tool, st)).toBeCloseTo(9.615, 3);
+    }
+    expect(estProfile(tc(), tool, st)).toBeCloseTo(9.615, 3);
   });
 });
