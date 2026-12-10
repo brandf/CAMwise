@@ -32,10 +32,11 @@
 // Synthetic misprice, measured from the generator's own
 // primitives (offsetLoop + facingRaster, buildFacing
 // traversal; EM6.35 unless noted), never arithmetic:
-// - poly-first bulge-top wire: entry err 53.650 (model seam
-//   at the first line seg (56.825,28.473), flown contour
-//   start (3.175,28.474)), exit err 32.508 (chord
-//   (56.825,41.825) vs flown last run end (24.339,40.640)).
+// - poly-first bulge-top wire: exit err 32.508 (chord
+//   (56.825,41.825) vs flown last run end (24.339,40.640));
+//   entry ~exact (the generator seam is the first line seg
+//   — DXF reader appends LWPOLYLINE chords after LINE/ARC
+//   segs — and the anchor v captures its miter).
 // - arc+poly wire: exit err 46.199; ellipse all-poly
 //   EM12.7: exit err 24.259 (entry ~exact — v's poly chords
 //   capture a smooth seam; the exit chord does not).
@@ -43,7 +44,10 @@
 //   55.320 (model contour seam vs flown first raster run).
 // Fix (M2): facingOutlinesMm expands poly chains to their
 // chord line tuples — the exact segs the generator flies —
-// in wire order, mixed with line/arc tuples as before.
+// rotated to the generator's seam (first line/arc seg, or
+// first chord when all-poly), mixed with line/arc tuples
+// as before; arc angles 9 dp on poly-bearing wires (6 dp
+// can vanish the replicated contour, measured 15.524).
 // No new est field: classifier/layout/merge/fix-up already
 // thread facing_outlines_mm all-or-nothing; old estimates
 // without outlines keep the chord price byte-identical.
@@ -105,16 +109,25 @@ const ptsOf = (pts: XY[]): Pt[] => pts.map(([x, y]) => ({ x, y }));
  * outer, serpentine direction reset per outer. The loop is
  * the chord-line loop the generator assembles from the DXF. */
 function flown(outlinesPts: XY[][], diaMm: number): { first: XY; last: XY } {
+  return flownSegs(
+    outlinesPts.map((pts) =>
+      pts.map((p, i): Seg => {
+        const q = pts[(i + 1) % pts.length]!;
+        return { kind: "line", p1: { x: p[0], y: p[1] }, p2: { x: q[0], y: q[1] } };
+      }),
+    ),
+    diaMm,
+  );
+}
+
+function flownSegs(outlinesSegs: Seg[][], diaMm: number): { first: XY; last: XY } {
   const tool = makeEndmill(diaMm, SETTINGS);
   const toolR = diaMm / 2;
   const stepover = tool.stepover_mm > 0 ? tool.stepover_mm : diaMm * 0.4;
-  const loops: Loop[] = outlinesPts.map((pts) => ({
+  const loops: Loop[] = outlinesSegs.map((segs) => ({
     layer: "FACING",
     closed: true,
-    segs: pts.map((p, i): Seg => {
-      const q = pts[(i + 1) % pts.length]!;
-      return { kind: "line", p1: { x: p[0], y: p[1] }, p2: { x: q[0], y: q[1] } };
-    }),
+    segs,
   }));
   const geom = pocketGeometry(loops);
   let first: XY | null = null;
@@ -205,17 +218,19 @@ const G_SEGS: ClassSeg[] = [
   lineSeg(0, 0, 0, 30),
 ];
 // Arc+poly wire (synth F).
+// CCW wire (the classifier's outer-wire order): poly bulge
+// along the bottom first, then line/arc/line/arc/line.
 const F_PTS: XY[] = [
-  [0, 10], [0, 30], [3, 37], [10, 40], [50, 40], [57, 37], [60, 30], [60, 10],
-  [45, 0], [30, -2], [15, 0],
+  [0, 10], [15, 0], [30, -2], [45, 0], [60, 10], [60, 30], [57, 37],
+  [50, 40], [10, 40], [3, 37], [0, 30],
 ];
 const F_SEGS: ClassSeg[] = [
-  lineSeg(0, 10, 0, 30),
-  { kind: "arc", c: { x: 10, y: 30 }, r: 10, a0: 180, a1: 90 },
-  lineSeg(10, 40, 50, 40),
-  { kind: "arc", c: { x: 50, y: 30 }, r: 10, a0: 90, a1: 0 },
-  lineSeg(60, 30, 60, 10),
-  polySeg([[60, 10], [45, 0], [30, -2], [15, 0], [0, 10]]),
+  polySeg([[0, 10], [15, 0], [30, -2], [45, 0], [60, 10]]),
+  lineSeg(60, 10, 60, 30),
+  { kind: "arc", c: { x: 50, y: 30 }, r: 10, a0: 0, a1: 90 },
+  lineSeg(50, 40, 10, 40),
+  { kind: "arc", c: { x: 10, y: 30 }, r: 10, a0: 90, a1: 180 },
+  lineSeg(0, 30, 0, 10),
 ];
 // Contour-vanished dumbbell, all-poly, seam at the top lobe
 // (synth H): offsetLoop splits on the 4 mm neck.
@@ -230,15 +245,16 @@ describe("facingOutlinesMm: poly chains expand to chord line tuples", () => {
     const outlines = facingOutlinesMm(F_SEGS, ptsOf(F_PTS));
     expect(outlines).not.toBeNull();
     const o = outlines![0]!;
-    // 1 line + 1 arc + 1 line + 1 arc + 1 line + 4 poly chords.
+    // Rotated to the generator seam (first line seg):
+    // line + arc + line + arc + line + 4 poly chords.
     expect(o.length).toBe(9);
-    expect(o[0]).toEqual([0, 0, 10, 0, 30]);
-    expect(o[1]![0]).toBe(1); // arc tuple
+    expect(o[0]).toEqual([0, 60, 10, 60, 30]);
+    expect(o[1]).toEqual([1, 50, 30, 10, 0, 1.570796327, 1]);
     expect(o.slice(5)).toEqual([
-      [0, 60, 10, 45, 0],
-      [0, 45, 0, 30, -2],
-      [0, 30, -2, 15, 0],
-      [0, 15, 0, 0, 10],
+      [0, 0, 10, 15, 0],
+      [0, 15, 0, 30, -2],
+      [0, 30, -2, 45, 0],
+      [0, 45, 0, 60, 10],
     ]);
   });
 
@@ -281,20 +297,37 @@ describe("facingOutlinesMm: poly chains expand to chord line tuples", () => {
 describe("poly facing entry/exit = flown contour/raster (V4.26 facingpolyoutline)", () => {
   test("poly-first wire: entry is the flown contour start, exit the last run end", () => {
     const ee = entryExit(facingEntry(6.35, facingEst(G_SEGS, G_PTS)))!;
-    const fl = flown([G_PTS], 6.35);
+    // Generator seam: first line seg (60,30), chords appended.
+    const fl = flown([[[60, 30], [60, 0], [0, 0], [0, 30], [15, 42], [30, 45], [45, 42]]], 6.35);
     expect(err(ee.entry, fl.first)).toBeLessThan(0.01);
     expect(err(ee.exit, fl.last)).toBeLessThan(0.01);
-    expect(ee.entry[0]).toBeCloseTo(3.175, 3);
+    expect(ee.entry[0]).toBeCloseTo(56.825, 3);
     expect(ee.exit[0]).toBeCloseTo(24.339, 2);
     expect(ee.exit[1]).toBeCloseTo(40.64, 3);
   });
 
   test("arc+poly wire: exit flown (chord was 46.199 off)", () => {
     const ee = entryExit(facingEntry(6.35, facingEst(F_SEGS, F_PTS)))!;
-    const fl = flown([F_PTS], 6.35);
+    // Flown loop: true arcs + poly chords (the DXF form).
+    const fl = flownSegs(
+      [
+        [
+          { kind: "line", p1: { x: 60, y: 10 }, p2: { x: 60, y: 30 } },
+          { kind: "arc", c: { x: 50, y: 30 }, r: 10, a0: 0, a1: Math.PI / 2, ccw: true },
+          { kind: "line", p1: { x: 50, y: 40 }, p2: { x: 10, y: 40 } },
+          { kind: "arc", c: { x: 10, y: 30 }, r: 10, a0: Math.PI / 2, a1: Math.PI, ccw: true },
+          { kind: "line", p1: { x: 0, y: 30 }, p2: { x: 0, y: 10 } },
+          { kind: "line", p1: { x: 0, y: 10 }, p2: { x: 15, y: 0 } },
+          { kind: "line", p1: { x: 15, y: 0 }, p2: { x: 30, y: -2 } },
+          { kind: "line", p1: { x: 30, y: -2 }, p2: { x: 45, y: 0 } },
+          { kind: "line", p1: { x: 45, y: 0 }, p2: { x: 60, y: 10 } },
+        ],
+      ],
+      6.35,
+    );
     expect(err(ee.entry, fl.first)).toBeLessThan(0.01);
     expect(err(ee.exit, fl.last)).toBeLessThan(0.01);
-    expect(ee.exit[0]).toBeCloseTo(49.374, 2);
+    expect(ee.exit[1]).toBeCloseTo(36.825, 3);
   });
 
   test("contour-vanished dumbbell poly: entry is the first raster run start", () => {
@@ -346,7 +379,7 @@ describe("poly facing entry/exit = flown contour/raster (V4.26 facingpolyoutline
     mergeLayerEstimate(e0 as never, facingEst(shiftedSegs, shifted) as never);
     expect((e0.facing_outlines_mm as unknown[]).length).toBe(2);
     const ee = entryExit(facingEntry(6.35, e0))!;
-    const fl = flown([G_PTS, shifted], 6.35);
+    const fl = flown([[[60, 30], [60, 0], [0, 0], [0, 30], [15, 42], [30, 45], [45, 42]], [[160, 30], [160, 0], [100, 0], [100, 30], [115, 42], [130, 45], [145, 42]] as XY[]], 6.35);
     expect(err(ee.entry, fl.first)).toBeLessThan(0.01);
     expect(err(ee.exit, fl.last)).toBeLessThan(0.01);
     // A side without outlines: merged set unknown, key drops.
@@ -387,7 +420,7 @@ describe("poly facing entry/exit = flown contour/raster (V4.26 facingpolyoutline
     )!;
     expect(facing.est.facing_outlines_mm).toEqual(est.facing_outlines_mm);
     const ee = entryExit(facingEntry(6.35, facing.est))!;
-    const fl = flown([G_PTS], 6.35);
+    const fl = flown([[[60, 30], [60, 0], [0, 0], [0, 30], [15, 42], [30, 45], [45, 42]]], 6.35);
     expect(err(ee.entry, fl.first)).toBeLessThan(0.01);
     expect(err(ee.exit, fl.last)).toBeLessThan(0.01);
   });

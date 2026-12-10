@@ -1447,9 +1447,31 @@ export function loopOffsetDirMm(segs: ClassSeg[], poly: Pt[]): [number, number] 
  * [1, cx, cy, r, a0, a1, ccw01] in radians — the geometry
  * Seg form (classSegsToGeomSegs: ClassSeg arcs store a0->a1
  * CCW in degrees, traversal direction from centre-in-poly).
- * A lone circle is a full arc. Null for a freeform (poly)
- * outline or no segs — E3 keeps the chord/parity price
- * there (filed). Coords/radius rounded 3 dp, angles 6 dp. */
+ * A lone circle is a full arc. A freeform (poly) chain —
+ * a discretised spline/ellipse edge — expands to its chord
+ * line tuples in wire order (V4.26 facingpolyoutline): the
+ * DXF carries the chain as an LWPOLYLINE and the generator
+ * flies exactly those chords (appendLwplSegs), so the
+ * tuples are the flown outline, not an approximation of
+ * the spline. The tuple list is rotated to the generator's
+ * seam: the DXF reader collects LINE/ARC segs first and
+ * appends LWPOLYLINE chords after (appendLwplSegs), and
+ * assemble starts the loop at the first seg — so a mixed
+ * wire's contour starts at its first line/arc seg (the
+ * loopStartMm start), an all-poly wire's at its first
+ * chord. Wire-order tuples would seam the replicated
+ * contour at the first poly chord instead, where
+ * offsetLoop can vanish on a contour the generator flies.
+ * Null only for no segs or a full circle inside
+ * a multi-seg wire (degenerate, no tuple form) — E3 keeps
+ * the chord/parity price there. Coords/radius rounded
+ * 3 dp; angles 6 dp, except 9 dp on a poly-bearing wire:
+ * at 6 dp the arc endpoint mismatch (~3e-6 mm) can vanish
+ * the replicated contour on a mixed arc+poly wire whose
+ * generator contour flies (measured: entry priced at the
+ * first raster run, 15.524 mm off, where 7 dp already
+ * survives) — poly wires are new emission, so the finer
+ * angle costs no parity churn on outlined wires. */
 export function facingOutlinesMm(
   segs: ClassSeg[],
   poly: Pt[],
@@ -1470,6 +1492,56 @@ export function facingOutlinesMm(
         ],
       ],
     ];
+  }
+  if (segs.some((s) => s.kind === "poly")) {
+    // Poly-bearing wire: expand each chain to its chords,
+    // converting line/arc segs exactly as classSegsToGeomSegs
+    // does (arc traversal from centre-in-poly vs winding).
+    if (!poly.length) return null;
+    const loopCCW = polySignedArea(poly) > 0;
+    const groups: FacingSegTuple[][] = [];
+    for (const s of segs) {
+      const tuples: FacingSegTuple[] = [];
+      groups.push(tuples);
+      if (s.kind === "circle") return null;
+      if (s.kind === "line") {
+        tuples.push([
+          0,
+          pyRound(s.p1.x, 3),
+          pyRound(s.p1.y, 3),
+          pyRound(s.p2.x, 3),
+          pyRound(s.p2.y, 3),
+        ]);
+      } else if (s.kind === "arc") {
+        const ccw = pointInPolygon(s.c.x, s.c.y, poly) === loopCCW;
+        const a0 = (s.a0 * Math.PI) / 180;
+        const a1 = (s.a1 * Math.PI) / 180;
+        tuples.push([
+          1,
+          pyRound(s.c.x, 3),
+          pyRound(s.c.y, 3),
+          pyRound(s.r, 3),
+          pyRound(ccw ? a0 : a1, 9),
+          pyRound(ccw ? a1 : a0, 9),
+          ccw ? 1 : 0,
+        ]);
+      } else {
+        for (let i = 0; i + 1 < s.pts.length; i++) {
+          tuples.push([
+            0,
+            pyRound(s.pts[i]!.x, 3),
+            pyRound(s.pts[i]!.y, 3),
+            pyRound(s.pts[i + 1]!.x, 3),
+            pyRound(s.pts[i + 1]!.y, 3),
+          ]);
+        }
+      }
+    }
+    const seam = segs.findIndex((s) => s.kind !== "poly");
+    const ordered =
+      seam > 0 ? [...groups.slice(seam), ...groups.slice(0, seam)] : groups;
+    const tuples = ordered.flat();
+    return tuples.length ? [tuples] : null;
   }
   const geomSegs = classSegsToGeomSegs(segs, poly);
   if (geomSegs === null) return null;
@@ -1639,8 +1711,8 @@ export function outlineSegRecords(segs: ClassSeg[]): OutlineSegRecord[] {
  * guard). Mutates `e0` in place. */
 export function mergeLayerEstimate(e0: LayerEstimate, incoming: LayerEstimate): void {
   // V4.26 facingexitchord: the outline set is all-or-nothing
-  // — if either side lacks facing_outlines_mm (a freeform
-  // outline the classifier could not tuple-ize), the merged
+  // — if either side lacks facing_outlines_mm (an old
+  // estimate, or a degenerate wire), the merged
   // set is unknown and the key drops, so E3 falls back to
   // the chord/parity price instead of pricing a subset.
   // (The per-key loop below only sees incoming keys, so the
@@ -4240,8 +4312,9 @@ async function classifySolid(
   // the profile est (the B16 edge_ys pattern) — E3 replicates
   // facingRaster over them to price the facing exit at the
   // flown last run end; fixFacingLayers copies them to an
-  // appended facing. Null for a freeform outline (chord
-  // fallback). The facing est below carries the same list.
+  // appended facing. Poly (spline) chains expand to chord
+  // tuples (facingpolyoutline). The facing est below
+  // carries the same list.
   const facingOutlines = facingOutlinesMm(profileSegs, profilePoly);
   if (facingOutlines !== null) profEst.facing_outlines_mm = facingOutlines;
   // v426outlinethread: the outer outline itself, one loop of

@@ -422,14 +422,18 @@ describe("classifier facing outlines emission (V4.26 facingexitchord)", () => {
         [1, 40, 10, 10, -1.570796, 1.570796, 1],
       ],
     ]);
-    // Lone circle -> full arc tuple; poly (freeform) -> null
-    // (chord fallback, filed).
+    // Lone circle -> full arc tuple; poly (freeform) chains
+    // expand to chord line tuples (facingpolyoutline;
+    // pinned in facing_poly_outline.test.ts).
     expect(fn!([{ kind: "circle", c: { x: 50, y: 50 }, r: 50 }], [{ x: 100, y: 50 }])).toEqual([
       [[1, 50, 50, 50, 0, 6.283185, 1]],
     ]);
     expect(
-      fn!([{ kind: "poly", pts: [{ x: 0, y: 0 }, { x: 1, y: 1 }] }], [{ x: 0, y: 0 }]),
-    ).toBeNull();
+      fn!(
+        [{ kind: "poly", pts: [{ x: 0, y: 0 }, { x: 1, y: 1 }, { x: 2, y: 0 }] }],
+        [{ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 1, y: 1 }],
+      ),
+    ).toEqual([[[0, 0, 0, 1, 1], [0, 1, 1, 2, 0]]]);
     // Merge: outlines concatenate per outline; a side
     // without the field drops the key (unknown merged set).
     const merge = classify.mergeLayerEstimate as (

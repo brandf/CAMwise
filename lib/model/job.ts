@@ -272,7 +272,8 @@ export interface ThroughCutLoopRecord {
  * compact tuple — line [0, x1, y1, x2, y2], arc
  * [1, cx, cy, r, a0, a1, ccw01] (angles radians, ccw01 1 =
  * counter-clockwise a0 -> a1). Coordinates/radius rounded
- * 3 dp, angles 6 dp, as the classifier emits them. */
+ * 3 dp, angles 6 dp (9 dp on a poly-bearing wire —
+ * facingpolyoutline), as the classifier emits them. */
 export type FacingSegTuple =
   | [0, number, number, number, number]
   | [1, number, number, number, number, number, 0 | 1];
