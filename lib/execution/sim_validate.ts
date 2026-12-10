@@ -211,7 +211,60 @@ export interface StockOverlay {
    * The pins stand as the production-path values; whether
    * the excuse ring should be mm-denominated instead is a
    * design/Quality call (it would move every counted pin),
-   * filed in battery v426wedgepin §4, not changed here. */
+   * filed in battery v426wedgepin §4, not changed here.
+   *
+   * Decision prep (v426nearedgemm, wedgepin residual 2;
+   * measurement only, ring and pins unchanged, decision
+   * Brandon/Quality's): counted extra_kerf_void measured
+   * per corpus job/part at pitch 0.05 and 0.1 under
+   * candidate mm ring widths W (total extent from the
+   * boundary; excuse = dilate(edgeAt, round(W/pitch)-1);
+   * probe-side replication cross-checked exact vs
+   * validateStock at the current ring; table pinned in
+   * near_edge_mm.test.ts). Corpus counted pitch delta
+   * |0.05 - 0.1|: current column ring 535.04 mm³
+   * (7316.97 vs 6781.94), W0.1 (prepass-equivalent) 49.06,
+   * W0.2 (stock-equivalent) 47.97, W0.15 (minimax
+   * midpoint) 280.59 — no exact 0.15 ring exists on the
+   * 0.1 grid, it rounds to an effective 0.2. An mm ring
+   * cuts the pitch delta ~11x, not to zero: the residual
+   * is sim/overlay rasterization (eight P01 slug counted
+   * 2344.417 vs 2336.397 at every ring width) plus
+   * whole-column ring quantization; tol = pitch + 0.05
+   * contributes ~nothing (tol fixed 0.1 moved no counted
+   * value at pitch 0.1). Oopsie and above-top stay 0
+   * under every candidate on every corpus part at both
+   * pitches (narrowing to W0.1 at pitch 0.1 un-zeroes
+   * nothing; edgeAt itself excuses the grazing columns),
+   * and no verdict changes; the ring is load-bearing
+   * only against removal (no-ring oopsie would
+   * false-fail clean parts: container 29.91@0.05, eight
+   * 837.45@0.1). Options: (a) keep the column ring —
+   * pins stand, zero re-baseline, but counted mixes
+   * units across jobs/paths (census corpus 2789.07 sums
+   * 0.1 mm-ring machined with 0.2 mm-ring eight/kookabus)
+   * and every comparison must name pitch forever;
+   * (b) mm ring W0.1 — every prepass-pitch production
+   * pin stands unchanged, stock-pitch counted moves up
+   * toward it (eight wedge 21.2 -> 28.08 vs pin 26.52,
+   * P06 41.69 -> 55.3 vs 52.605, kookabus P01
+   * 3551.70 -> 3921.37 vs 3959.11@0.05), re-baseline
+   * cost is stock-grid records only, bar reads "extra
+   * beyond 0.1 mm of a boundary" at any pitch (needs a
+   * k>=0 floor so pitch >= 0.2 sheets keep the edgeAt
+   * excuse); (c) mm ring W0.2 — stock pins stand, every
+   * prepass pin moves down (wedge 26.52 -> 19.88, P06
+   * 52.605 -> 39.405, machined 481.89 -> 408.99) and
+   * the bar loosens at fine pitch, excusing 0.2 mm of
+   * real wedge/slug rim; (d) W0.15 — moves both paths'
+   * pins for a worse delta than either equivalent
+   * width, rejected. Recommendation: (b) W0.1 if
+   * pitch-comparable counted is worth a stock-grid
+   * re-baseline, else (a) with pitch named; the
+   * release-escape 2-column exclusion (P04 attachment
+   * 44.8@0.05 vs 56.6@0.1) is a separate surface an
+   * mm-ring change does not by itself settle. Not
+   * implemented here. */
   kerfAt: Uint8Array;
   kerfCoreAt: Uint8Array;
   /** Per column: the owning part index + 1 for kerf columns (the
