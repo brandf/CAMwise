@@ -95,6 +95,7 @@ export type CwsimErrorCode =
   | "cwsim_truncated"
   | "cwsim_toolpaths_mismatch"
   | "cwsim_stock_mismatch"
+  | "cwsim_pitch_mismatch"
   | "cwsim_bad_chunk";
 
 /** A named refusal (the reader's error shape — the code is the
@@ -128,6 +129,18 @@ export type CwsimExpectedStock = {
   x_mm: number;
   y_mm: number;
   top_mm: number;
+};
+
+/** Everything a caller loading a `.cwsim` against a job must
+ * state — all three fields required, none optional
+ * (v426cwsimcaller, cwsimpitch §4.1). pitchMm is the job pitch
+ * from its f64 source (prep pitch_mm / grid.pitchMm), not a
+ * recomputed quotient: the header pitch is a bit-identical f64
+ * copy and compares exactly. */
+export type CwsimJobExpectation = {
+  toolpathsHash: string;
+  stock: CwsimExpectedStock;
+  pitchMm: number;
 };
 
 /** A sink for the streaming writer: append + seek-back patch
@@ -609,4 +622,57 @@ export function readCwsim(
   }
   void tierDepth;
   return { grid, meta: { toolpathsHash: hash, sliceIndex, moves }, fmap };
+}
+
+/** Read a `.cwsim` against a job — the entry point the first
+ * production caller (raycaster/validator) must use. Unlike
+ * readCwsim, whose expectations are optional because it is the
+ * self-describing archive read, every expectation here is
+ * required by type: omitting the hash, the stock, or the pitch
+ * is a compile error, and an untyped caller omitting one gets
+ * a TypeError rather than a silent archive read. A file for
+ * other toolpaths, a shifted-origin stock, or a different
+ * resolution refuses loud (cwsim_toolpaths_mismatch /
+ * cwsim_stock_mismatch / cwsim_pitch_mismatch) before any chunk
+ * is decoded. The pitch comparison is exact f64, like
+ * origin/top: the header pitch is a bit-identical copy of the
+ * writing grid's pitchMm, so no tolerance is owed. */
+export function readCwsimForJob(bytes: Uint8Array, expected: CwsimJobExpectation): CwsimRead {
+  if (
+    !expected
+    || typeof expected.toolpathsHash !== "string"
+    || !expected.stock || typeof expected.stock !== "object"
+    || typeof expected.pitchMm !== "number"
+  ) {
+    throw new TypeError(
+      "readCwsimForJob: expected { toolpathsHash, stock, pitchMm } — "
+      + "all three are required for a job read (readCwsim is the archive read)",
+    );
+  }
+  // Pitch refusal pre-decode, gated on a readable header whose
+  // hash already matches so a truncated / bad-magic / bad-version
+  // / wrong-toolpaths file keeps its canonical refusal from
+  // readCwsim below.
+  if (bytes.length >= CWSIM_HEADER_BYTES) {
+    const magic = new TextDecoder().decode(bytes.subarray(0, 5));
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const hash = formatToolpathsHash(bytes.subarray(OFF_HASH, OFF_HASH + 8));
+    if (
+      magic === CWSIM_MAGIC
+      && view.getUint16(OFF_VERSION, true) === CWSIM_VERSION
+      && hash === expected.toolpathsHash.toLowerCase()
+    ) {
+      const pitchMm = view.getFloat64(OFF_PITCH, true);
+      // A non-finite or non-positive expectation can never be a
+      // job pitch, so it refuses rather than matching a corrupt
+      // header value.
+      if (!(expected.pitchMm > 0) || !Number.isFinite(expected.pitchMm) || pitchMm !== expected.pitchMm) {
+        throw new CwsimError(
+          "cwsim_pitch_mismatch",
+          `the file's pitch ${pitchMm} mm does not match the expected pitch ${expected.pitchMm} mm`,
+        );
+      }
+    }
+  }
+  return readCwsim(bytes, expected.toolpathsHash, expected.stock);
 }

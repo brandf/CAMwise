@@ -345,7 +345,7 @@ describe("job caller contract (v426cwsimcaller)", () => {
   // a first raycaster/validator caller that omits one silently
   // gets the self-describing archive read. The job entry point
   // makes all three expectations required by type (the
-  // @ts-expect-error pins below fail `bun run check` if any
+  // ts-expect-error pins below fail `bun run check` if any
   // field becomes optional) and refuses a missing field at
   // runtime for untyped callers. readCwsim stays the archive
   // read, unchanged.
