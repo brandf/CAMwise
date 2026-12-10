@@ -323,6 +323,17 @@ describe("closed LWPOLYLINE without a repeated first point (toolpathsEnvelope)",
     // Exact moves per level, identical to the repeated-point flat
     // control above: the closed flag alone assembles the same loop
     // the repeated first point used to (v424stalecmts M1).
+    // Decision pin (v426exactmovesaudit, grainmoves §4.2): this
+    // pin is pocket-only — the fixture has no profile layer, so
+    // the tab-less profile bottom traversal (buildProfile
+    // isBottom && !useTabs, v426tablesszbot) that staled the
+    // grain exact-moves pins cannot move it. Measured [17x9, 21]
+    // unchanged at tablesszbot M1 parent, M2, and base 113410b;
+    // no re-pin owed. The pocket-only assert below fails if a
+    // profile op ever enters this fixture, forcing a re-audit.
+    expect(
+      out.toolpaths!.operations.every((o) => o.operation === "pocket"),
+    ).toBe(true);
     expect(rough.map((o) => o.moves.length)).toEqual([17, 17, 17, 17, 17, 17, 17, 17, 17, 21]);
     for (const o of rough) {
       expect(o.skipped).toEqual([]);
