@@ -2279,9 +2279,35 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
  * the clipped loops and their islands price zero, the
  * remaining loops, islands, and child outers price per
  * contour with entered terms recomputed. Absent or
- * incomplete attribution prices exactly as today. */
+ * incomplete attribution prices exactly as today.
+ *
+ * Child loops (childouterprice §4.1, v426childclipprice):
+ * with child_outers present and no complete loop_rings
+ * attribution, the clip is per loop, not whole entry — the
+ * generator skips each clipped loop and ITS islands and
+ * flies the rest (child clipped by its island: parent +
+ * island flown 46.896 s, base est 65.806; parent clipped,
+ * child clean: child flown 9.941, base 56.838). Islands
+ * attribute to the smallest loop bbox containing them,
+ * each loop's clip proves by the bbox side gap against its
+ * own bbox (bbox proof only here — the wall_gap proof
+ * above needs the attributed form; a wall_gap-only child
+ * layer prices as today, v426wallgapphantom pin), and the
+ * step-edge guard reads the proving side of that loop's
+ * bbox. A clipped loop prices neither its wall contour
+ * nor its attributed islands; unattributed islands price
+ * as today. Attribution engages only for a single parent
+ * loop when every child bbox is valid, inside the layer
+ * bbox, and smaller than it — otherwise the whole entry
+ * prices as today. */
 export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings, siblings?: PlanInputLayer[]): number {
   const e = layer.est;
+  // Loops the clip proof below removes from the price: index
+  // 0 is the parent loop, 1..n the child_outers in order;
+  // clippedIslands holds the island-record indices attributed
+  // to a clipped loop.
+  const clippedLoops = new Set<number>();
+  const clippedIslands = new Set<number>();
   if (
     layer.operation === "pocket" &&
     tool.dia_mm > 0 &&
@@ -2471,6 +2497,55 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
         }
       }
     }
+    // Child-loop attribution (v426childclipprice): single
+    // parent loop with child_outers and no complete
+    // loop_rings subtraction above. Bbox proof only (see
+    // doc). Sets clippedLoops/clippedIslands for the
+    // fallthrough pricing below.
+    if ((e.loop_count ?? 1) === 1 && (e.child_outers?.length ?? 0) > 0 && mergedBb !== null) {
+      const bb = mergedBb;
+      const childOuters = e.child_outers!;
+      const area = (b: Bbox) => (b[2] - b[0]) * (b[3] - b[1]);
+      const inside = (inner: Bbox, outer: Bbox) =>
+        inner[0] >= outer[0] - 0.002 && inner[1] >= outer[1] - 0.002 &&
+        inner[2] <= outer[2] + 0.002 && inner[3] <= outer[3] + 0.002;
+      const loopBoxes: Bbox[] = [bb];
+      let attributionOk = true;
+      for (const child of childOuters) {
+        const cb = child.bbox_mm;
+        if (!validBox(cb) || !inside(cb, bb) || area(cb) >= area(bb)) {
+          attributionOk = false;
+          break;
+        }
+        loopBoxes.push(cb);
+      }
+      if (attributionOk) {
+        const islandLoop = new Map<number, number>();
+        islands.forEach((isl, ii) => {
+          const ib = isl.bbox_mm;
+          if (!validBox(ib)) return;
+          let host = -1;
+          let hostArea = Infinity;
+          loopBoxes.forEach((lb, li) => {
+            if (inside(ib, lb) && area(lb) < hostArea) {
+              host = li;
+              hostArea = area(lb);
+            }
+          });
+          if (host < 0) return;
+          islandLoop.set(ii, host);
+          const lb = loopBoxes[host]!;
+          const gaps = [ib[0] - lb[0], lb[2] - ib[2], ib[1] - lb[1], lb[3] - ib[3]];
+          const proving = gaps.map((g) => g < tool.dia_mm - 0.01 - 1e-9);
+          if (proving.some(Boolean) && !stepPossible(ib, lb, proving)) {
+            clippedLoops.add(host);
+          }
+        });
+        for (const [ii, host] of islandLoop) {
+          if (clippedLoops.has(host)) clippedIslands.add(ii);
+        }
+      }
+    }
   }
   const perim = e.perimeter_mm ?? 0;
   const depth = e.depth_mm ?? layer.cut_depth;
@@ -2514,6 +2589,9 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
     contourPerim = perim + 2 * Math.PI * toolR;
   }
   contourPerim = Math.max(0, contourPerim);
+  // A clipped parent loop flies no wall contour (the child
+  // loops below still price theirs).
+  if (clippedLoops.has(0)) contourPerim = 0;
   // Feed length: the flat revolution plus the helical descent's
   // true 3D length — per loop hypot(contour, depth), the merged
   // contour split evenly across loops (exact for one loop, the
@@ -2533,10 +2611,12 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
   // Records with no usable perimeter price nothing (an
   // island_count without records cannot be priced, never
   // invented); every usable record is priced, as the generator
-  // flies every island contour.
-  let entered = contours;
+  // flies every island contour — except an island attributed
+  // to a clipped loop, which the generator skips with it.
+  let entered = clippedLoops.has(0) ? 0 : contours;
   if (layer.operation === "pocket") {
-    for (const isl of e.islands ?? []) {
+    for (const [ii, isl] of (e.islands ?? []).entries()) {
+      if (clippedIslands.has(ii)) continue;
       if (!(isl.perim_mm > 0) || !Number.isFinite(isl.perim_mm)) continue;
       const islContour = isl.perim_mm + 2 * Math.PI * toolR;
       total += (islContour + Math.hypot(islContour, depth)) / feed;
@@ -2556,8 +2636,10 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
     // no wall contour is flown. Records with no usable
     // perimeter price nothing (never invented); every usable
     // record is priced, as the generator flies every child
-    // outer loop.
-    for (const child of e.child_outers ?? []) {
+    // outer loop — except a child loop clipped by its own
+    // island, skipped whole with its islands above.
+    for (const [ci, child] of (e.child_outers ?? []).entries()) {
+      if (clippedLoops.has(ci + 1)) continue;
       if (!(child.perimeter_mm > 0) || !Number.isFinite(child.perimeter_mm)) continue;
       let childContour = child.perimeter_mm - child.shrink * toolR;
       if (!(childContour > 0) || !Number.isFinite(childContour)) {
@@ -2568,6 +2650,9 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
       entered += 1;
     }
   }
+  // Every loop clipped (and no unattributed island priced):
+  // the entry flies nothing, approach terms included.
+  if (entered === 0) return 0;
   total += (entered * gap) / plunge; // air feed-down per contour
   // approach rapids: the first from clearance (horizontal),
   // later ones from the previous contour's bottom (diagonal,
