@@ -32,6 +32,7 @@ import {
   DEGENERATE_CONTOUR_SHARP_CAP,
   distToLoopExact,
   capLeadIn,
+  arcClusterCorrection,
   dxfEntitiesToLoops,
   finishRasterToolpaths,
   groupLoopsByNesting,
@@ -8180,7 +8181,9 @@ export function estFacing(
       degenerateTerm = true;
     }
     let pinched = false;
+    const swingCharged: boolean[] = [];
     for (const [theta, r, swingDMax, swingDMin] of e.contour_arcs ?? []) {
+      swingCharged.push(false);
       if (theta < 0) {
         contourLen -= toolR * theta;
         continue;
@@ -8204,6 +8207,34 @@ export function estFacing(
         (swingDMin === undefined || toolR >= swingDMin)
       ) {
         contourLen += (toolR - r) * (miter + 2 * Math.PI - theta);
+        swingCharged[swingCharged.length - 1] = true;
+      }
+    }
+    // Exact miter baseline (v426miterkinkprice,
+    // swingnontangent §4.1): the arc terms above price a
+    // tangent-neighbour corner — a kink delta at an arc
+    // junction or an adjacent arc neighbour leaves
+    // estNoSwing - flown 0.016-0.812 mm/level at EM9.53
+    // (delta 5-12.5deg, affine in toolR; adjacent-arc cases
+    // to 2.059 both-dropped). contour_arc_clusters carries
+    // each maximal arc run's geometry (arcs + kink deltas +
+    // contour_arcs indices — the data contour_arcs/sharp
+    // lack); arcClusterCorrection reconstructs the exact
+    // offset chain (surviving arcs joined at their
+    // intersections, dropped arcs skipped, neighbour trims
+    // accounted) and the difference is added here. Gated on
+    // no arc in the cluster charging swing growth: a
+    // swing-emitted arc already prices exact (kink2 R6,
+    // tangent arc neighbour to its guard flip), and a
+    // charged-but-refused swing is the swing interval's
+    // residual, not the miter baseline's. Absent field (a
+    // stored layer predating it) keeps the old price.
+    if (!pinched) {
+      for (const cluster of e.contour_arc_clusters ?? []) {
+        if (cluster.arc_indices.some((idx) => idx < 0 || idx >= swingCharged.length)) continue;
+        if (cluster.arc_indices.some((idx) => swingCharged[idx])) continue;
+        const corr = arcClusterCorrection(cluster, toolR);
+        if (corr !== null) contourLen += corr;
       }
     }
     // Sharp-side vanish (V4.24 facing-vanish): when the tool

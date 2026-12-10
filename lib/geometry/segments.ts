@@ -2294,6 +2294,31 @@ function kinkJoinWindowsOut(
  * (net widening negative, over >= subtract) and slanted
  * walls (net zero) keep the record.
  *
+ * `arcClusters` (v426miterkinkprice, swingnontangent §4.1)
+ * is the exact-miter form: the vanished-arc miter term above
+ * is exact only for tangent line neighbours — a kink delta
+ * at an arc junction (delta=5deg, r4, theta90: estNoSwing -
+ * flown +0.194 mm/level at EM9.53, +0.812 at delta=12.5deg,
+ * affine in tool radius) or an adjacent arc neighbour
+ * (tangent r10+r4: +0.034 at R=6 refused, +2.059 both
+ * dropped at R=13) leaves a residual the [theta, r] pair
+ * plus the aggregated sharp cannot correct, because neither
+ * carries the kink deltas or the neighbour radii. One
+ * cluster record per maximal run of consecutive arcs whose
+ * correction can be nonzero (2+ arcs, or a kinked junction;
+ * a lone tangent arc's price is already exact and reads no
+ * record) carries the arcs, the kink delta at every cluster
+ * junction, and each arc's contour_arcs index; estFacing
+ * reconstructs the exact offset chain from it
+ * (arcClusterCorrection) and adds the difference, gated on
+ * no arc in the cluster charging swing growth — a
+ * swing-emitted arc already prices exact, and a
+ * charged-but-refused swing is the swing interval's
+ * residual, not the miter baseline's. A run touching a
+ * circle seg reads no record (the chain form assumes line
+ * neighbours); a closed all-arc loop reads one closed
+ * record. Deltas/thetas are winding-normalised like arcs.
+ *
  * This differs from loopShrink in the arc rule: loopShrink's
  * curved-run value 2·tan(run/2) is the MITER value, so it reads
  * 8.0 on any rounded outline, while the generator's offset
@@ -2499,7 +2524,7 @@ export function contourFactors(segs: ClassSeg[]): {
   // walk. Taking the wrong one would traverse the first seg
   // backwards and pollute the first junction (a kook P01 CW test
   // caught exactly that: sharp −2, one arc flipped).
-  const run = (firstEntryIsE0: boolean): { sharp: number; arcs: [number, number][]; arcMeta: ({ i: number; entry: Pt; exit: Pt; entryTan: Pt; exitTan: Pt } | null)[]; round: number; closes: boolean; junctions: { i: number; v: Pt; turn: number; theta: number; exitTan: Pt }[]; segMeta: { entry: Pt; exit: Pt; entryTan: Pt; exitTan: Pt }[]; kinkJunctions: KinkJunction[]; walkSegs: { kind: ClassSeg["kind"]; entry: Pt; exit: Pt; turn: number; len: number; sweep: number }[] } => {
+  const run = (firstEntryIsE0: boolean): { sharp: number; arcs: [number, number][]; arcMeta: ({ i: number; entry: Pt; exit: Pt; entryTan: Pt; exitTan: Pt } | null)[]; round: number; closes: boolean; junctions: { i: number; v: Pt; turn: number; theta: number; exitTan: Pt }[]; segMeta: { entry: Pt; exit: Pt; entryTan: Pt; exitTan: Pt }[]; kinkJunctions: KinkJunction[]; walkSegs: { kind: ClassSeg["kind"]; entry: Pt; exit: Pt; turn: number; len: number; sweep: number }[]; turnAfter: number[]; arcIdx: number[] } => {
     let sharp = 0;
     let round = 0;
     const arcs: [number, number][] = [];
@@ -2528,6 +2553,11 @@ export function contourFactors(segs: ClassSeg[]): {
     // the outerNotches scan reads the chosen walk's, like
     // the junctions above.
     const walkSegs: { kind: ClassSeg["kind"]; entry: Pt; exit: Pt; turn: number; len: number; sweep: number }[] = [];
+    // Per-seg junction turn (at its exit) and contour_arcs
+    // index (-1 for a line) — the arc-cluster candidates
+    // (v426miterkinkprice), read off the CHOSEN walk below.
+    const turnAfter: number[] = new Array(n).fill(0);
+    const arcIdx: number[] = new Array(n).fill(-1);
     let cur: Pt | null = null;
     let firstEntry: Pt | null = null;
     let lastExit: Pt | null = null;
@@ -2578,6 +2608,7 @@ export function contourFactors(segs: ClassSeg[]): {
         segSweep = 2 * Math.PI;
       }
       walkSegs.push({ kind: s.kind, entry, exit, turn, len: segLen, sweep: segSweep });
+      turnAfter[i] = turn;
       // Round join (V4.14 facing corner wedge): a convex
       // LINE-LINE junction takes a round join on the facing
       // contour, longer than the miter by θ + 2·tan(θ/2) — see
@@ -2621,9 +2652,11 @@ export function contourFactors(segs: ClassSeg[]): {
         const rad = (sweep * Math.PI) / 180;
         arcs.push([entryIsE0 ? rad : -rad, s.r]);
         arcMeta.push({ i, entry, exit, entryTan: segTangent(s, entry, entryIsE0), exitTan });
+        arcIdx[i] = arcs.length - 1;
       } else if (s.kind === "circle") {
         arcs.push([2 * Math.PI, s.r]);
         arcMeta.push(null);
+        arcIdx[i] = arcs.length - 1;
       }
       cur = exit;
       lastExit = exit;
@@ -2632,7 +2665,7 @@ export function contourFactors(segs: ClassSeg[]): {
       firstEntry !== null &&
       lastExit !== null &&
       Math.hypot(lastExit.x - firstEntry.x, lastExit.y - firstEntry.y) <= 1e-9;
-    return { sharp, arcs, arcMeta, segMeta, round, closes, junctions, kinkJunctions, walkSegs };
+    return { sharp, arcs, arcMeta, segMeta, round, closes, junctions, kinkJunctions, walkSegs, turnAfter, arcIdx };
   };
   const first = run(true);
   const result = first.closes ? first : run(false);
@@ -3866,7 +3899,254 @@ export function contourFactors(segs: ClassSeg[]): {
     }
     if (hi < 16) roundJoinsOut.push([j.theta, hi]);
   }
-  return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, arcClusters: [], roundJoinsOut, kinkJoins, outerNotches, outerVNotches, outerBottomNotches, outerChannels, shortSegments, stairTreads, landRisers, outerLobes: outerLobeRecords(result.walkSegs, sign), outerTabs, kinkJoinsOut, arcBites, arcBiteChains, arcBiteBoth, arcHooks, arcMouths, islandShortSegments };
+  // maximal runs of consecutive arc segs in wire order,
+  // wrapping the list end; a run touching a circle seg is
+  // skipped (the chain form assumes line neighbours), an
+  // all-arc loop is one closed cluster. Emitted only where
+  // the correction can be nonzero — 2+ arcs, or a kinked
+  // junction — so a tangent rounded rect carries none and
+  // stored pairs/parity refs are untouched there.
+  const arcClusters: ContourArcCluster[] = [];
+  {
+    const runs: number[][] = [];
+    let i = 0;
+    while (i < n) {
+      if (flat[i]!.kind !== "arc") {
+        i++;
+        continue;
+      }
+      const runIdx: number[] = [];
+      while (i < n && flat[i]!.kind === "arc") runIdx.push(i++);
+      runs.push(runIdx);
+    }
+    const closedLoop = runs.length === 1 && runs[0]!.length === n;
+    if (!closedLoop && runs.length >= 2 && runs[0]![0] === 0 && runs[runs.length - 1]!.includes(n - 1)) {
+      // The run wraps the list end: last + first are one run.
+      const last = runs.pop()!;
+      runs[0] = [...last, ...runs[0]!];
+    }
+    for (const runIdx of runs) {
+      const first = runIdx[0]!;
+      const last = runIdx[runIdx.length - 1]!;
+      if (!closedLoop) {
+        const prevKind = flat[(first + n - 1) % n]!.kind;
+        const nextKind = flat[(last + 1) % n]!.kind;
+        if (prevKind === "circle" || nextKind === "circle") continue;
+      }
+      const deltas = closedLoop
+        ? [...runIdx.map((k) => sign * result.turnAfter[(k + n - 1) % n]!), sign * result.turnAfter[(first + n - 1) % n]!]
+        : [sign * result.turnAfter[(first + n - 1) % n]!, ...runIdx.map((k) => sign * result.turnAfter[k]!)];
+      if (runIdx.length < 2 && deltas.every((d) => Math.abs(d) <= 1e-9)) continue;
+      const arcIndices = runIdx.map((k) => result.arcIdx[k]!);
+      arcClusters.push({
+        arcs: arcIndices.map((idx) => [arcs[idx]![0], arcs[idx]![1]] as [number, number]),
+        deltas,
+        arc_indices: arcIndices,
+        ...(closedLoop ? { closed: true } : {}),
+      });
+    }
+  }
+  return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, arcClusters, roundJoinsOut, kinkJoins, outerNotches, outerVNotches, outerBottomNotches, outerChannels, shortSegments, stairTreads, landRisers, outerLobes: outerLobeRecords(result.walkSegs, sign), outerTabs, kinkJoinsOut, arcBites, arcBiteChains, arcBiteBoth, arcHooks, arcMouths, islandShortSegments };
+}
+
+/** The exact miter/surviving-chain correction for one arc
+ * cluster at tool radius `toolR` (v426miterkinkprice): the
+ * flown offset chain's contribution minus the estimator's
+ * contribution for the same cluster, so estFacing adds it
+ * to the contour length. The cluster geometry is
+ * reconstructed from the record alone (first junction at the
+ * origin, incoming line direction east, winding-normalised
+ * CCW frame — lengths are rigid-motion invariant): each arc
+ * turns by its entry kink delta, its centre sits r to the
+ * left of the entry tangent (convex) or right (concave), and
+ * the exit junction is the entry rotated by theta about the
+ * centre. The flown chain joins the surviving offset arcs
+ * (radius r - toolR convex, r + toolR concave; a convex arc
+ * with toolR >= r is dropped) to each other and to the
+ * offset neighbour lines at their intersections — the
+ * candidate nearest the nominal junction(s) between them —
+ * with the neighbour lines' length change (trims) accounted
+ * against their original junctions; no surviving arc means
+ * the two offset lines miter. The estimator contribution is
+ * the cluster's share of perim - toolR*sharp - arc terms.
+ * For line neighbours kinked delta1/delta2 this reduces to
+ * the affine form -(toolR*[m(Theta)-m(theta)-m(delta1)
+ * -m(delta2)] + r*m(theta) - (s1+s2)), Theta =
+ * theta+delta1+delta2, m = 2tan(t/2), s1+s2 the virtual-
+ * vertex sides (law of sines) — identically 0 tangent.
+ * Returns null where the chain form does not apply (a
+ * theta >= pi arc vanished — the estimator pinches the
+ * contour to 0 there; a closed cluster with <2 surviving
+ * arcs; a kink at +-pi; offset curves that do not meet) —
+ * the caller then
+ * keeps the status-quo price. The caller gates on swing:
+ * this is the miter/surviving chain, priced only when no
+ * arc in the cluster charges swing growth. */
+export function arcClusterCorrection(cluster: ContourArcCluster, toolR: number): number | null {
+  const m = cluster.arcs.length;
+  if (m === 0 || cluster.deltas.length !== m + 1) return null;
+  if (cluster.deltas.some((d) => Math.abs(d) >= Math.PI - 1e-6)) return null;
+  for (const [theta, r] of cluster.arcs) {
+    if (theta === 0 || r <= 0) return null;
+    if (theta >= Math.PI && toolR >= r) return null;
+  }
+  const rot = (p: Pt, a: number): Pt => ({
+    x: p.x * Math.cos(a) - p.y * Math.sin(a),
+    y: p.x * Math.sin(a) + p.y * Math.cos(a),
+  });
+  const add = (a: Pt, b: Pt): Pt => ({ x: a.x + b.x, y: a.y + b.y });
+  const sub = (a: Pt, b: Pt): Pt => ({ x: a.x - b.x, y: a.y - b.y });
+  const mul = (a: Pt, k: number): Pt => ({ x: a.x * k, y: a.y * k });
+  const dot = (a: Pt, b: Pt): number => a.x * b.x + a.y * b.y;
+  const left = (t: Pt): Pt => ({ x: -t.y, y: t.x });
+  // Reconstruct junctions Js[0..m] and centres Cs[0..m-1].
+  let dir = cluster.closed ? -cluster.deltas[0]! : 0;
+  const tPrev: Pt = { x: Math.cos(dir), y: Math.sin(dir) };
+  const Js: Pt[] = [{ x: 0, y: 0 }];
+  const Cs: Pt[] = [];
+  let J: Pt = { x: 0, y: 0 };
+  for (let i = 0; i < m; i++) {
+    dir += cluster.deltas[i]!;
+    const t: Pt = { x: Math.cos(dir), y: Math.sin(dir) };
+    const [theta, r] = cluster.arcs[i]!;
+    const C = add(J, mul(left(t), Math.sign(theta) * r));
+    Cs.push(C);
+    J = add(C, rot(sub(J, C), theta));
+    Js.push(J);
+    dir += theta;
+  }
+  const tNext: Pt = {
+    x: Math.cos(dir + cluster.deltas[m]!),
+    y: Math.sin(dir + cluster.deltas[m]!),
+  };
+  // Chain elements: offset neighbour lines + surviving arcs.
+  type El =
+    | { kind: "line"; q: Pt; t: Pt }
+    | { kind: "arc"; c: Pt; rho: number; theta: number; idx: number };
+  let surv: number[] = [];
+  cluster.arcs.forEach(([theta, r], i) => {
+    if (theta < 0 || toolR < r) surv.push(i);
+  });
+  if (cluster.closed && surv.length < 2) return null;
+  // Chain attempt, dropping trim-reversed surviving arcs
+  // (see the sweep check) and retrying without them.
+  let chain = 0;
+  let pts: Pt[] = [];
+  for (;;) {
+    if (cluster.closed && surv.length < 2) return null;
+    let dropIdx = -1;
+    chain = 0;
+    const els: El[] = [];
+    if (!cluster.closed) {
+      els.push({ kind: "line", q: add(Js[0]!, mul(left(tPrev), toolR)), t: tPrev });
+    }
+    for (const i of surv) {
+      const [theta, r] = cluster.arcs[i]!;
+      els.push({ kind: "arc", c: Cs[i]!, rho: theta < 0 ? r + toolR : r - toolR, theta, idx: i });
+    }
+    if (!cluster.closed) {
+      els.push({ kind: "line", q: add(Js[m]!, mul(left(tNext), toolR)), t: tNext });
+    }
+    const intersect = (a: El, b: El, nom: Pt): Pt | null => {
+      let cands: Pt[] = [];
+      if (a.kind === "line" && b.kind === "line") {
+        const den = a.t.x * b.t.y - a.t.y * b.t.x;
+        if (Math.abs(den) < 1e-12) return null;
+        const d = sub(b.q, a.q);
+        const u = (d.x * b.t.y - d.y * b.t.x) / den;
+        cands = [add(a.q, mul(a.t, u))];
+      } else if (a.kind === "arc" && b.kind === "arc") {
+        const d = sub(b.c, a.c);
+        const dist = Math.hypot(d.x, d.y);
+        if (dist < 1e-12 || dist > a.rho + b.rho + 1e-9 || dist < Math.abs(a.rho - b.rho) - 1e-9) {
+          return null;
+        }
+        const x = (dist * dist + a.rho * a.rho - b.rho * b.rho) / (2 * dist);
+        const h2 = a.rho * a.rho - x * x;
+        if (h2 < -1e-7) return null;
+        const h = Math.sqrt(Math.max(0, h2));
+        const u = mul(d, 1 / dist);
+        const base = add(a.c, mul(u, x));
+        cands = [add(base, mul(left(u), h)), add(base, mul(left(u), -h))];
+      } else {
+        const L = (a.kind === "line" ? a : b) as { kind: "line"; q: Pt; t: Pt };
+        const A = (a.kind === "arc" ? a : b) as { kind: "arc"; c: Pt; rho: number };
+        const d = sub(L.q, A.c);
+        const bq = dot(d, L.t);
+        const disc = bq * bq - (dot(d, d) - A.rho * A.rho);
+        if (disc < -1e-7) return null;
+        const sq = Math.sqrt(Math.max(0, disc));
+        cands = [add(L.q, mul(L.t, -bq + sq)), add(L.q, mul(L.t, -bq - sq))];
+      }
+      cands.sort(
+        (p, q) => Math.hypot(p.x - nom.x, p.y - nom.y) - Math.hypot(q.x - nom.x, q.y - nom.y),
+      );
+      return cands[0]!;
+    };
+    const E = els.length;
+    const pairs = cluster.closed ? E : E - 1;
+    pts = [];
+    for (let k = 0; k < pairs; k++) {
+      const a = els[k]!;
+      const b = els[(k + 1) % E]!;
+      // Nominal junction: the original junction point(s) between
+      // the two elements (Js[ai+1..bi]); the closed wrap pair
+      // meets at Js[m], the first junction again.
+      let nom: Pt;
+      if (cluster.closed && k === E - 1) {
+        nom = Js[m]!;
+      } else {
+        const ai = a.kind === "arc" ? a.idx : -1;
+        const bi = b.kind === "arc" ? b.idx : m;
+        let s: Pt = { x: 0, y: 0 };
+        for (let j = ai + 1; j <= bi; j++) s = add(s, Js[j]!);
+        nom = mul(s, 1 / (bi - ai));
+      }
+      const p = intersect(a, b, nom);
+      if (!p) return null;
+      pts.push(p);
+    }
+    for (let k = 0; k < E; k++) {
+      const el = els[k]!;
+      if (el.kind !== "arc") continue;
+      const pIn = cluster.closed ? pts[(k + E - 1) % E]! : pts[k - 1]!;
+      const pOut = cluster.closed ? pts[k]! : pts[k]!;
+      const aIn = Math.atan2(pIn.y - el.c.y, pIn.x - el.c.x);
+      const aOut = Math.atan2(pOut.y - el.c.y, pOut.x - el.c.x);
+      const sweep =
+        el.theta + Math.atan2(Math.sin(aOut - aIn - el.theta), Math.cos(aOut - aIn - el.theta));
+      if (Math.sign(sweep) !== Math.sign(el.theta)) {
+        // Trimmed past reversal by a neighbour offset: the
+        // generator drops this arc too (adjacent r4+r6 at
+        // R=5.5: the r6 offset arc is consumed by the bottom
+        // offset line and the lines miter) — retry without it.
+        dropIdx = el.idx;
+        break;
+      }
+      chain += el.rho * Math.abs(sweep);
+    }
+    if (dropIdx < 0) break;
+    surv = surv.filter((i) => i !== dropIdx);
+  }
+  let flownContrib = chain;
+  if (!cluster.closed) {
+    flownContrib += dot(sub(pts[0]!, Js[0]!), tPrev) - dot(sub(pts[pts.length - 1]!, Js[m]!), tNext);
+  }
+  let estContrib = 0;
+  for (const [theta, r] of cluster.arcs) {
+    estContrib += r * Math.abs(theta);
+    if (theta < 0 || toolR < r) {
+      estContrib -= toolR * theta;
+    } else {
+      const miter = 2 * Math.tan(theta / 2);
+      estContrib -= toolR * miter - (miter - theta) * r;
+    }
+  }
+  // The closed wrap delta is deltas[0] repeated — sharp
+  // counts each junction once.
+  const sharpDeltas = cluster.closed ? cluster.deltas.slice(0, m) : cluster.deltas;
+  for (const d of sharpDeltas) estContrib -= toolR * 2 * Math.tan(d / 2);
+  return flownContrib - estContrib;
 }
 
 /** Elbow/chamber lobe-band records (v426elbowlobeband,

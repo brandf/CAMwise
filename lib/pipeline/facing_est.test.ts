@@ -662,7 +662,7 @@ describe("facing estimator swing interval (v426swingnontangent)", () => {
 // r4 theta90 arc over-prices the flown miter contour by
 // 0.194 mm/level at EM9.53 (affine in R: 0.524 at EM12.70,
 // 1.053 at EM17.78 past 2r), and an adjacent r10+r4 pair
-// both dropped over-prices by 1.968 mm/level at EM25.40 —
+// both dropped over-prices by 1.952 mm/level at EM25.40 (rounded descriptor) —
 // measured flown-vs-estimator in battery_v426miterkinkprice
 // §0 (probe0/2, chain form exact). contour_arc_clusters
 // carries the cluster geometry (arcs + kink deltas +
@@ -751,6 +751,6 @@ describe("facing estimator miter kink price (v426miterkinkprice)", () => {
   });
 
   test("adjacent r10+r4 x2, EM25.40 both dropped: exact", () => {
-    expect(estPocket(adjLayer(), makeEndmill(25.4, st), st)).toBeCloseTo(134.6, 2);
+    expect(estPocket(adjLayer(), makeEndmill(25.4, st), st)).toBeCloseTo(134.61, 2);
   });
 });

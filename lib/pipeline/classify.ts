@@ -2413,6 +2413,10 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
       e0.start_mm = [b[0], b[1]];
     }
   }
+  // Arc-cluster indices point into contour_arcs; the incoming
+  // outline's clusters re-index by the arcs already merged
+  // (captured before the fold, so key order cannot skew it).
+  const arcOffset = e0.contour_arcs?.length ?? 0;
   for (const [k, v] of Object.entries(incoming) as [keyof LayerEstimate, unknown][]) {
     if (
       k === "first_seg_mm" || k === "first_seg_rev_mm" ||
@@ -2541,6 +2545,22 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
       // (per outline), like contour_arcs — the estimator reads
       // them per junction, so the merged list is the union.
       e0.contour_round_joins = [...tupleRecords<[number, number]>(e0.contour_round_joins), ...tupleRecords<[number, number]>(v)];
+    } else if (k === "contour_arc_clusters") {
+      // v426miterkinkprice: arc-cluster records concatenate
+      // (per outline), like contour_arcs, with arc_indices
+      // re-indexed into the merged contour_arcs. Hostile
+      // entries (non-object / no arc_indices array) drop.
+      const incomingClusters = (Array.isArray(v) ? v : []).filter(
+        (c): c is NonNullable<LayerEstimate["contour_arc_clusters"]>[number] =>
+          c !== null && typeof c === "object" && Array.isArray((c as { arc_indices?: unknown }).arc_indices),
+      );
+      e0.contour_arc_clusters = [
+        ...(Array.isArray(e0.contour_arc_clusters) ? e0.contour_arc_clusters : []),
+        ...incomingClusters.map((c) => ({
+          ...c,
+          arc_indices: c.arc_indices.map((idx) => idx + arcOffset),
+        })),
+      ];
     } else if (k === "contour_round_joins_out") {
       // v426farjoinland: far-join clearance records
       // concatenate (per outline), like contour_round_joins.
@@ -9028,6 +9048,16 @@ async function classifySolid(
     pyRound(t, 3),
     pyRound(d, 3),
   ]);
+  // Arc clusters (v426miterkinkprice): the exact miter-chain
+  // records, rounded like the arcs (theta/radius/delta 3 dp;
+  // arc_indices are positions, carried verbatim). Emitted
+  // only when non-empty — a tangent outline carries none.
+  const contourArcClusters = contour.arcClusters.map((c) => ({
+    arcs: c.arcs.map(([t, r]) => [pyRound(t, 3), pyRound(r, 3)] as [number, number]),
+    deltas: c.deltas.map((d) => pyRound(d, 3)),
+    arc_indices: c.arc_indices,
+    ...(c.closed ? { closed: true } : {}),
+  }));
   // Far-join outward clearances (v426farjoinland):
   // [theta, dMaxOut] per gouge-refusable convex line-line
   // junction; dMaxOut rounds DOWN so the rounded
@@ -9264,6 +9294,7 @@ async function classifySolid(
   if (contourArcBiteBoth.length) profEst.contour_arc_bite_both = contourArcBiteBoth;
   if (contourArcHooks.length) profEst.contour_arc_hooks = contourArcHooks;
   if (contourArcMouths.length) profEst.contour_arc_mouths = contourArcMouths;
+  if (contourArcClusters.length) profEst.contour_arc_clusters = contourArcClusters;
   // V4.24 E3 entry/exit redesign: the profile's entry anchor —
   // the design loop's farthest point + outward unit (the
   // generator's contour starts there, and the lead-in ramp
@@ -9440,6 +9471,7 @@ async function classifySolid(
         // last raster line end for the exit. Absent when the
         // normal cannot be determined (E3 falls back to the
         // centroid).
+        ...(contourArcClusters.length ? { contour_arc_clusters: contourArcClusters } : {}),
         ...(() => {
           const [s, u] = loopStartOutwardMm(profileSegs, profilePoly, true);
           if (s === null || u === null) return {};
