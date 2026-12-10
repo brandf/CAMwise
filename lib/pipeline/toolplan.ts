@@ -745,8 +745,28 @@ function plausibleArc(theta: number, r: number): boolean {
  * its no-ring zero, and a legit large shrink whose ring-0
  * length is positive (triangle shrink 44.205, linear-exact)
  * is untouched. The intermediate regime (linear ring-0
- * positive but already trimmed) still under-prices — the
- * filed bound, battery_v426shrinklarge §4. */
+ * positive but already trimmed) still mis-prices — the
+ * filed bound, battery_v426shrinklarge §4. Finish/profile
+ * census (v426finishprofiletrim, battery §0, 22 shapes x
+ * EM1.6-12.7, true contour from offsetLoopAll): spike
+ * w=1 EM6.35 finish 4.559 vs true-contour form 12.565
+ * (contour linear 54.42 <= true 174.63 <= Steiner 238.08,
+ * gap <= (shrink - 2*pi)*d), while a thin tab EM12.7
+ * over-prices (finish 13.537 vs 10.971, tab trimmed off)
+ * — both signs, so no shrink-side form fixes it. The
+ * gated-Steiner candidate (shrink > 1.02*perim/collapse)
+ * breaks small-d exactness (w=1 EM1.6 linear exact
+ * 53.986, gated 65.553) and misses w=3 (ratio 0.949);
+ * collapse is pinch-collapse, not the trim distance, so
+ * no d gate exists in the est fields; the perim/collapse
+ * cap stays rejected (trimcapcensus) and would pre-empt
+ * the zero-crossing Steiner fallback above. Decision:
+ * bound pinned (finish_profile_trim.test.ts), behavior
+ * untouched; the d-aware fix is classifier-emitted
+ * trim-event distance + post-trim shrink per loop
+ * (piecewise-linear P(d)) across all shrink consumers —
+ * a feature slice, filed battery_v426finishprofiletrim
+ * §4. */
 function trimmedShrinkFactor(
   shrink: number | null | undefined,
   perim: number,
