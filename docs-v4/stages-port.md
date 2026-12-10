@@ -539,8 +539,8 @@ What it proves, and what it does not:
   an older estimator) over layers the current classifier no
   longer emits. Canonical re-plan vs stored (cutting/change):
   container 240.6/120 vs 243.5/120, real_container_auto
-  167.2/240 vs 215.6/240, machined 210.3/120 vs 228.7/120,
-  eight_parts 680.7/120 vs 674.0/120, kookabus 5368.8/360 vs
+  167.2/240 vs 215.6/240, machined 210.4/120 vs 228.7/120,
+  eight_parts 680.9/120 vs 674.0/120, kookabus 5368.9/360 vs
   15296.3/480. Pinned in `lib/pipeline/replan_job.test.ts`
   (this list pinned to it by
   `lib/pipeline/stages_doc_replan_pin.test.ts`); a move there
@@ -577,7 +577,11 @@ What it proves, and what it does not:
   v426d1880clip (rectangle ring intercept in the filled
   clip model; only D18.80 EM9.53 moved, 1972.8 → 1981.3,
   +8.5, other four jobs identical, measured fresh branch
-  vs base archive).
+  vs base archive), then 5368.8 → 5368.9 by v426capramp3d
+  (entry ramp at true 3D length over the capped lead-in;
+  machined 210.3 → 210.4, eight 680.7 → 680.9, container/
+  real unmoved at 0.1 rounding, measured fresh rebased
+  tree vs HEAD).
 - **The slice proof is branch-vs-base under this helper**
   (same stored job files both sides), plus fresh-CLI totals
   branch == base when the estimator/classifier is touched.

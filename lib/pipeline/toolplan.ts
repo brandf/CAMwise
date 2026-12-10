@@ -14330,36 +14330,56 @@ export function estProfile(layer: PlanInputLayer, toolIn: PlanTool, st: Toolplan
       ? (li === 0 ? APPROACH_MM : lobeRet) + lobePath
       : hasStarts ? (li === 0 ? APPROACH_MM : ret) + path + extraLobes * APPROACH_MM : flown * APPROACH_MM) / RAPID_MM_S;
   }
-  // level-0 lead-in ramp on outer profiles (from outside the part
-  // to the contour start; through-cuts ramp along the slot).
-  // The generator caps this approach against the neighbour
-  // OUTLINE (capLeadIn, geometry/lead_in.ts — shared, so the
-  // priced cap is the flown cap). planTools threads the
-  // capped length here as leadInTotalMm when the plan is
-  // placed and every neighbour outline is known
-  // (est.outline_segs, v426outlinethread — retiring the
-  // v426caprampprice decision record: census container cap
-  // 17.700/25.400 over 0.2567 s, real/eight 11.350/12.700,
-  // mean 0.075 s/job). The threaded value is the SUM over
-  // contours (v426outlinemultiloopcap: a merged multi-loop
-  // profile caps each contour from its own
+  // Level-0 lead-in ramp on outer profiles (from outside the part
+  // to the contour start; through-cuts ramp along the slot),
+  // priced at its true 3D flown length (v426capramp3d):
+  // buildProfile feeds from zTop + 0.5 down to the level-0
+  // bottomZ, so dz = min(stepdown, depth - tabThick) + 0.5 —
+  // not the full depth, and not horizontal. The generator caps
+  // the outer approach against the neighbour OUTLINE
+  // (capLeadIn, geometry/lead_in.ts — shared, so the priced cap
+  // is the flown cap). planTools threads the capped length here
+  // as leadInTotalMm when the plan is placed and every neighbour
+  // outline is known (est.outline_segs, v426outlinethread —
+  // retiring the v426caprampprice decision record: census
+  // container cap 17.700/25.400 over 0.2567 s, real/eight
+  // 11.350/12.700, mean 0.075 s/job). The threaded value is the
+  // SUM over contours (v426outlinemultiloopcap: a merged
+  // multi-loop profile caps each contour from its own
   // est.profile_anchors record — generator-probed caps
   // 5.650 + 12.700 = 18.350 vs the full 25.400, 0.235 s at
   // feed 30); single-loop the sum is the one cap, unchanged.
-  // Without a threaded total (stored/old layers, pre-layout
-  // pre-plans, unknown neighbour, incomplete anchor/outline
-  // records) the full ramp stands; the bbox-rect cap is
-  // never priced (rectCap <= outlineCap under-prices where
-  // the outline recedes from its bbox corner). A threaded
-  // total outside [0, contours * rampLen] is clamped — it
-  // can only shorten the ramps.
-  if (!isThroughCut(layer)) {
+  // Composition (rebase onto b822481a): the 3D price applies
+  // per contour over the CAPPED lead-in — contours *
+  // hypot(leadInTotal/contours, dz) — not contours *
+  // hypot(rampLen, dz); uncapped (no threaded total: stored/
+  // old layers, pre-layout pre-plans, unknown neighbour,
+  // incomplete anchor/outline records) leadInTotal is the full
+  // contours*rampLen and the term is the full-ramp 3D price.
+  // The bbox-rect cap is never priced (rectCap <= outlineCap
+  // under-prices where the outline recedes from its bbox
+  // corner). A threaded total outside [0, contours * rampLen]
+  // is clamped — it can only shorten the ramps.
+  // Through-cuts ramp along the slot itself over
+  // min(rampLen, contour/2), a segment the contour term above
+  // already prices horizontally, so only the 3D excess
+  // hypot(seg,dz)-seg is added (per-contour length is the
+  // merged contour split evenly, estFinish's precedent).
+  // Pins: cap_ramp_3d.test.ts.
+  {
     const rampLen = Math.max(2 * tool.dia_mm, 10.0);
-    const leadInTotal =
-      leadInTotalMm !== undefined && Number.isFinite(leadInTotalMm)
-        ? Math.max(0, Math.min(contours * rampLen, leadInTotalMm))
-        : contours * rampLen;
-    total += leadInTotal / feed;
+    const rampDz = Math.min(stepdown, depth - tabThick) + 0.5;
+    if (!isThroughCut(layer)) {
+      const leadInTotal =
+        leadInTotalMm !== undefined && Number.isFinite(leadInTotalMm)
+          ? Math.max(0, Math.min(contours * rampLen, leadInTotalMm))
+          : contours * rampLen;
+      const leadInPerContour = contours > 0 ? leadInTotal / contours : 0;
+      total += (contours * Math.hypot(leadInPerContour, rampDz)) / feed;
+    } else {
+      const seg = Math.min(rampLen, Math.max(0, contourPerim / contours) / 2);
+      total += (contours * (Math.hypot(seg, rampDz) - seg)) / feed;
+    }
   }
   // Bottom traversal: one more full contour, and a
   // reposition per loop (none when the layer is a single

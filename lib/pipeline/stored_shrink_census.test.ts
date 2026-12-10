@@ -88,31 +88,31 @@ const ROWS: {
   {
     job: "machined", layer: "THROUGH_CUT", perim: 68, loops: 1,
     freshShrink: 8, flownXy: 68, toolDia: 6.35,
-    estProfileBase: 17.93, estProfileBackfilled: 16.841,
+    estProfileBase: 17.946, estProfileBackfilled: 16.857,
     estFinishBase: 4.35, estFinishBackfilled: 3.995,
   },
   {
     job: "eight_parts", layer: "P04_P04__THROUGH_CUT", perim: 96, loops: 1,
     freshShrink: 8, flownXy: 96, toolDia: 6.35,
-    estProfileBase: 14.412, estProfileBackfilled: 13.686,
+    estProfileBase: 14.428, estProfileBackfilled: 13.701,
     estFinishBase: 6.044, estFinishBackfilled: 5.682,
   },
   {
     job: "eight_parts", layer: "P06_P06__THROUGH_CUT", perim: 94.248, loops: 1,
     freshShrink: 6.283, flownXy: 94.248, toolDia: 6.35,
-    estProfileBase: 14.221, estProfileBackfilled: 14.221,
+    estProfileBase: 14.236, estProfileBackfilled: 14.236,
     estFinishBase: 5.976, estFinishBackfilled: 5.976,
   },
   {
     job: "kookabus", layer: "P02_P02__THROUGH_CUT", perim: 83.294, loops: 4,
     freshShrink: 26.97, flownXy: 57.849, toolDia: 0.5,
-    estProfileBase: 1218.676, estProfileBackfilled: 1216.092,
+    estProfileBase: 1218.690, estProfileBackfilled: 1216.107,
     estFinishBase: 30.586, estFinishBackfilled: 30.48,
   },
   {
     job: "kookabus", layer: "P03_P03__THROUGH_CUT", perim: 98, loops: 1,
     freshShrink: 8, flownXy: 98, toolDia: 0.5,
-    estProfileBase: 518.813, estProfileBackfilled: 517.043,
+    estProfileBase: 518.817, estProfileBackfilled: 517.046,
     estFinishBase: 26.512, estFinishBackfilled: 26.405,
   },
 ];
@@ -122,9 +122,9 @@ const ROWS: {
 // real_container_auto have no THROUGH_CUT layer and are
 // unmoved by construction).
 const PLANS: Record<string, { base: number[]; backfilled: number[] }> = {
-  machined: { base: [210.3, 230.9, 198, 275.8], backfilled: [209, 229.8, 196.6, 274.8] },
-  eight_parts: { base: [680.7, 626.1, 905.6, 673.3], backfilled: [680, 625.4, 904.9, 672.6] },
-  kookabus: { base: [5364.5, 5294, 5305.5, 6687.6], backfilled: [5360, 5289.5, 5301.1, 6683.1] }, // cohort-A stack re-pin measured (+1.5)
+  machined: { base: [210.4, 230.9, 198, 275.9], backfilled: [209, 229.9, 196.6, 274.8] },
+  eight_parts: { base: [680.9, 626.2, 905.7, 673.5], backfilled: [680.1, 625.5, 905, 672.7] },
+  kookabus: { base: [5368.9, 5298.4, 5310, 6644.7], backfilled: [5364.4, 5293.9, 5305.5, 6640.2] }, // v426capramp3d re-pin measured fresh (base was stale on HEAD)
 };
 
 function benchJob(name: string): any {

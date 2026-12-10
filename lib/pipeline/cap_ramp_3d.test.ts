@@ -39,7 +39,6 @@ import {
   makeEndmill,
   toolplanSettings,
   type PlanInputLayer,
-  type PlanTool,
 } from "./toolplan.ts";
 import type { ToolplanConfig } from "../model/index.ts";
 

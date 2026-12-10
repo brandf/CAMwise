@@ -74,12 +74,19 @@ function prefsCfg(job: any): any {
 // D18.80 EM9.53 moved, 1972.8 -> 1981.3, +8.5; other four
 // jobs and every other kookabus layer identical, measured
 // fresh branch vs base archive).
+// v426capramp3d re-pin (rebased onto b822481a, composed over
+// the capped lead-in total): entry ramp at true 3D length —
+// container 240.6 and real 167.2 unmoved at 0.1 rounding,
+// machined 210.3 -> 210.4, eight 680.7 -> 680.9 (P04/P07/P08
+// profile layers +0.1 each rounded), kookabus 5368.8 ->
+// 5368.9 (P03 profile +0.1 rounded); measured fresh rebased
+// tree vs HEAD, profile/through layers only.
 const PINS: Record<string, { stored: [number, number]; replan: [number, number] }> = {
   container: { stored: [243.5, 120], replan: [240.6, 120] },
   real_container_auto: { stored: [215.6, 240], replan: [167.2, 240] },
-  machined: { stored: [228.7, 120], replan: [210.3, 120] },
-  eight_parts: { stored: [674.0, 120], replan: [680.7, 120] },
-  kookabus: { stored: [15296.3, 480], replan: [5368.8, 360] },
+  machined: { stored: [228.7, 120], replan: [210.4, 120] },
+  eight_parts: { stored: [674.0, 120], replan: [680.9, 120] },
+  kookabus: { stored: [15296.3, 480], replan: [5368.9, 360] },
 };
 
 describe("replanJob — canonical stored-job re-plan (v424storedplan)", () => {
