@@ -4118,6 +4118,13 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
   // through-cut the generator skips prices no verticals
   // and no tabHeight entry.
     let fullLoops = 0;
+    // length > 0.01 is exactly tabSpans' span-filter boundary:
+    // the fit cap makes every placed span's width equal length
+    // (never clamped, integer counts), so no empty-span
+    // diagonal hides behind placed > 0 (v426tabbedtinyspan).
+    // A fractional config count can empty the generator's
+    // spans, but the transitions below then price verticals
+    // above the diagonal bound — safe direction, no term owed.
     if (useTabs && contourPerim > 0 && tabs!.length_mm > 0.01) {
       const perContour = contourPerim / contours;
       const length = tabs!.length_mm;

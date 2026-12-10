@@ -464,7 +464,15 @@ function rotateLoopStart(segs: Seg[], p: Pt): Seg[] {
 
 // Tabs: even spacing by arc length along one loop, centred at
 // (i+0.5)/N so no tab straddles the contour start. Returns the
-// [s0, s1] arc-length spans (clamped inside the loop).
+// [s0, s1] arc-length spans (clamped inside the loop). The
+// clamp never bites for integer counts from distributeTabs:
+// its fit cap floor(perim/(1.5*length)) makes spacing >=
+// 1.5*length, so span width is exactly length and the > 0.01
+// filter below empties spans only when length <= 0.01 (the
+// placed-0 length form) — there is no tiny-contour form with
+// placed > 0 and empty spans (v426tabbedtinyspan; a fractional
+// stored count centres a span on the loop end and can clamp
+// to half width, pins in tabbed_tinyspan.test.ts).
 function tabSpans(total: number, count: number, length: number): [number, number][] {
   if (count <= 0 || total <= 0) return [];
   const spans: [number, number][] = [];
