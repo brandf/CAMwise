@@ -219,6 +219,28 @@ export interface IslandRecord {
    * predates the field or no line attains it: the estimator
    * prices as today, never invented. */
   wall_gap_face_mm?: [number, number, number, number];
+  /** Attaining interval for wall_gap_mm on its proving face
+   * (v426facesharingexact): [t0, t1, trim0, trim1]. t0..t1 is
+   * the largest contiguous interval, in mm along
+   * wall_gap_face_mm from its first endpoint, of island
+   * boundary points attaining the gap (perpendicular foot on
+   * the face). trim0/trim1 are the worst-case ring-segment
+   * trims at the face ends, per tool radius, over the
+   * adjacent segment's ring offset in [0, toolR] (0 at a
+   * reentrant end, 1 at a right-angle convex end). A
+   * face-sharing deeper sibling's step ring rides the wall
+   * only on the shared interval shortened by toolR at each
+   * end (step_overcutOffsets); attaining island past that
+   * shortened interval still meets the uniform ring tail
+   * and clips (L-notch island [14,18,54,38]: attaining
+   * t 0..30 on the 44 mm face, shortened step t 3.175..
+   * 40.825, generator flies 0, face-only est priced
+   * 28.598; the shorter island [14,18,38,38] attains
+   * t 6..30, inside the shortened interval, and flies).
+   * Emitted only with the face and line neighbours; absent
+   * means the layer predates the field: the estimator
+   * prices as today, never invented. */
+  wall_gap_clip_mm?: [number, number, number, number];
   /** Island-to-loop attribution (v426loopislandattr): the
    * index into the layer est's `loop_rings` of the outer
    * loop containing this island, in classifier order. The

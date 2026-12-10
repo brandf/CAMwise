@@ -928,6 +928,220 @@ describe("generator hostile: proving-face guard vs flown finish", () => {
   });
 });
 
+// Face-sharing exact interval (wallgapface §4.1,
+// v426facesharingexact): a sibling sharing the proving face
+// still priced whenever its bbox touched the face, even
+// though the step ring rides the wall only on the shared
+// interval shortened by toolR at each end
+// (step_overcutOffsets) and the uniform tail past the
+// shortened interval clips the island. Measured §0 (battery
+// _v426facesharingexact_2026-12-10.log, probe ~/workspace/
+// tmp-scratch/v426facesharingexact/probe.ts, EM6.35, L-notch
+// wall_gap 6, face y=44 x 44..0, island [14,18,54,38]
+// attaining t 0..30): notch quadrant / top strip / NE
+// endpoint-touch / partial-share east+west / containing
+// annular / profile-notch all fly 0 clipped, base est
+// 28.598. The shorter island [14,18,38,38] attains t 6..30,
+// inside the shortened step interval t 3.175..40.825, and
+// flies 46 — the interval, not the face touch, decides.
+// Island right edge swept: x39 flies 46, x39.4 clips — the
+// attaining corner meets the step-transition corner
+// (t 3.175, ring offset toolR) at distance
+// sqrt((t0-3.175)^2 + (6-3.175)^2) < toolR - 0.01.
+// Census: the five stored bench jobs carry 0 island
+// records / 0 wall_gap fields; the delta is the
+// classifier-emitted / stored-hand form, as wallgapface.
+// Base bug pinned too: face + UNKNOWN siblings zeroed even
+// the rescued short island (stepPossibleOnFace never
+// checked siblings===undefined) — unknown must price
+// unless the interval proves the clip against the maximal
+// shortened step interval [toolR, faceLen-toolR].
+const CLIP: [number, number, number, number] = [0, 30, 0, 1];
+const notchClip = (
+  clip: [number, number, number, number] | null = CLIP,
+  islandBox: [number, number, number, number] = [14, 18, 54, 38],
+  perim = 120,
+) =>
+  notch(6, {
+    islands: [{
+      perim_mm: perim, bbox_mm: islandBox,
+      start_mm: [islandBox[2], 28], outward_mm: [1, 0], wall_gap_mm: 6,
+      wall_gap_face_mm: FACE,
+      ...(clip !== null ? { wall_gap_clip_mm: clip } : {}),
+    }],
+  });
+const shortClip = () => notchClip([6, 30, 0, 1], [14, 18, 38, 38], 88);
+
+describe("estFinish: attaining interval vs shortened step interval", () => {
+  test("notch quadrant sharing the face: est 0 (tail clips)", () => {
+    expect(estFinish(notchClip(), tool, st, [deeperNotch()])).toBe(0);
+  });
+
+  test("top strip covering the face: est 0", () => {
+    expect(estFinish(notchClip(), tool, st, [deeperBox([0, 44, 70, 70])])).toBe(0);
+  });
+
+  test("NE endpoint-touch sibling: est 0 (shared interval is a point)", () => {
+    expect(estFinish(notchClip(), tool, st, [deeperBox([44, 44, 70, 70])])).toBe(0);
+  });
+
+  test("partial share east / west of the face: est 0", () => {
+    expect(estFinish(notchClip(), tool, st, [deeperBox([30, 44, 70, 70])])).toBe(0);
+    expect(estFinish(notchClip(), tool, st, [deeperBox([0, 44, 20, 70])])).toBe(0);
+  });
+
+  test("containing deeper pocket (annular form): est 0", () => {
+    expect(estFinish(notchClip(), tool, st, [deeperBox([-10, -10, 80, 80])])).toBe(0);
+  });
+
+  test("profile sharing the face: est 0", () => {
+    const p = sibling("PROFILE_THRU", "profile", [0, 44, 44, 70]);
+    expect(estFinish(notchClip(), tool, st, [p])).toBe(0);
+  });
+
+  test("qualifying sibling with no bbox: est 0 (maximal step interval)", () => {
+    const tc = sibling("THROUGH_CUT", "profile", null);
+    expect(estFinish(notchClip(), tool, st, [tc])).toBe(0);
+  });
+
+  test("unknown siblings, attaining past maximal step: est 0", () => {
+    expect(estFinish(notchClip(), tool, st)).toBe(0);
+  });
+
+  test("short island attaining inside shortened step: priced (flies 46)", () => {
+    expect(estFinish(shortClip(), tool, st, [deeperNotch()]))
+      .toBeCloseTo(26.467, 3);
+  });
+
+  test("unknown siblings, short island: priced, never assumed none", () => {
+    // Base false zero: face + unknown siblings priced 0
+    // although the notch sibling rescues this island.
+    expect(estFinish(shortClip(), tool, st)).toBeCloseTo(26.467, 3);
+  });
+
+  test("absent clip, unknown siblings: priced as today", () => {
+    expect(estFinish(notchFace(), tool, st)).toBeCloseTo(28.598, 3);
+  });
+
+  test("absent clip, face-sharing sibling: priced as today", () => {
+    expect(estFinish(notchClip(null), tool, st, [deeperNotch()]))
+      .toBeCloseTo(28.598, 3);
+  });
+
+  test("corner band: island right x40 (t0 4) clips at transition, est 0", () => {
+    const L = notchClip([4, 30, 0, 1], [14, 18, 40, 38], 92);
+    expect(estFinish(L, tool, st, [deeperNotch()])).toBe(0);
+  });
+
+  test("corner band: island right x39 (t0 5) flies, priced", () => {
+    const L = notchClip([5, 30, 0, 1], [14, 18, 39, 38], 90);
+    expect(estFinish(L, tool, st, [deeperNotch()])).toBeCloseTo(26.600, 3);
+  });
+
+  test("attaining interval inside the step interval: priced", () => {
+    expect(estFinish(notchClip([10, 20, 0, 1]), tool, st, [deeperNotch()]))
+      .toBeCloseTo(28.598, 3);
+  });
+
+  test("bogus clip records fall back to the face guard: priced", () => {
+    for (const clip of [
+      [0, 50, 0, 1], // past the face end
+      [30, 0, 0, 1], // reversed
+      [0, 30, Number.NaN, 1],
+      [0, 30, -5, 1], // trim below the geometric floor
+      [-1, 30, 0, 1], // interval before the face start
+    ] as [number, number, number, number][]) {
+      expect(estFinish(notchClip(clip), tool, st, [deeperNotch()]))
+        .toBeCloseTo(28.598, 3);
+    }
+  });
+
+  test("trim covering the attaining tail: priced", () => {
+    // A convex-acute start trim of 2 toolR leaves no usable
+    // ring segment past the shortened step interval.
+    expect(estFinish(notchClip([0, 30, 2, 1]), tool, st, [deeperNotch()]))
+      .toBeCloseTo(28.598, 3);
+  });
+});
+
+// Generator-level pins for the interval model: the long
+// island clips despite the face-sharing sibling, the short
+// island and the x39 corner-band island fly.
+function flyNotchClip(
+  islandBox: [number, number, number, number],
+  clip: [number, number, number, number],
+) {
+  const dir = mkdtempSync(join(SCRATCH, "notchclip-"));
+  DIRS.push(dir);
+  const poly = (layer: string, pts: [number, number][]) =>
+    `  0\nLWPOLYLINE\n  8\n${layer}\n 90\n${pts.length}\n 70\n1\n` +
+    pts.map(([x, y]) => ` 10\n${x}\n 20\n${y}\n`).join("");
+  const perim = 2 * ((islandBox[2] - islandBox[0]) + (islandBox[3] - islandBox[1]));
+  const ents =
+    poly("POCKET_D8.00", [[0, 0], [70, 0], [70, 70], [44, 70], [44, 44], [0, 44]]) +
+    poly("POCKET_D8.00", [[islandBox[0], islandBox[1]], [islandBox[2], islandBox[1]],
+      [islandBox[2], islandBox[3]], [islandBox[0], islandBox[3]]]) +
+    poly("POCKET_D12.00", [[0, 44], [44, 44], [44, 70], [0, 70]]);
+  const layers: PlanInputLayer[] = [
+    notchClip(clip, islandBox, perim),
+    sibling("POCKET_D12.00", "pocket", [0, 44, 44, 70],
+      { floor_z: 0, cut_depth: 12 }),
+  ];
+  writeFileSync(join(dir, "job.dxf"),
+    `  0\nSECTION\n  2\nENTITIES\n${ents}  0\nENDSEC\n  0\nEOF\n`);
+  writeFileSync(join(dir, "job.json"), JSON.stringify({
+    job_version: 3, job_id: "notchclip", config_snapshot: {}, z_top: 10,
+    parts: [{ name: "P01", height_mm: 10, z_top: 10, top_z: 10 }],
+    material: null, suggested_material: { x: 200, y: 200, thickness: 10 },
+    layers,
+    tool_plan: { chosen: "A", plans: [{ id: "A",
+      tools: [{ id: "EM6.35", kind: "endmill", dia_mm: 6.35, feed_mm_s: 30,
+        plunge_mm_s: 10, spindle_rpm: 20000, stepdown_mm: 3.0, stepover_mm: 2.54 }],
+      layers: [{ operation: "pocket", kind: "finish", layer: "POCKET_D8.00",
+        tool_id: "EM6.35", allowance_mm: 0, tabs: null }] }] },
+    cut_order: ["drill", "pocket", "profile"],
+  }, null, 2));
+  const env = toolpathsEnvelope(dir) as {
+    ok: boolean;
+    toolpaths?: { operations: { moves: unknown[]; skipped?: { reason: string }[] }[] };
+  };
+  expect(env.ok).toBe(true);
+  const op = env.toolpaths!.operations[0]!;
+  return {
+    moves: op.moves.length,
+    skipped: (op.skipped ?? []).map((s) => s.reason),
+    estS: estFinish(layers[0]!, tool, st, layers.slice(1)),
+  };
+}
+
+describe("generator hostile: interval model vs flown finish", () => {
+  test("long island + notch sibling: flies 0 clipped, est 0", () => {
+    const { moves, skipped, estS } = flyNotchClip([14, 18, 54, 38], CLIP);
+    expect(moves).toBe(0);
+    expect(skipped).toContain("finish_clipped_by_island");
+    expect(estS).toBe(0);
+  });
+
+  test("short island + notch sibling: flies 46, est priced", () => {
+    const { moves, estS } = flyNotchClip([14, 18, 38, 38], [6, 30, 0, 1]);
+    expect(moves).toBe(46);
+    expect(estS).toBeCloseTo(26.467, 3);
+  });
+
+  test("corner-band island x40 + notch sibling: flies 0, est 0", () => {
+    const { moves, skipped, estS } = flyNotchClip([14, 18, 40, 38], [4, 30, 0, 1]);
+    expect(moves).toBe(0);
+    expect(skipped).toContain("finish_clipped_by_island");
+    expect(estS).toBe(0);
+  });
+
+  test("corner-band island x39 + notch sibling: flies 46, est priced", () => {
+    const { moves, estS } = flyNotchClip([14, 18, 39, 38], [5, 30, 0, 1]);
+    expect(moves).toBe(46);
+    expect(estS).toBeCloseTo(26.600, 3);
+  });
+});
+
 // Sub-toolR wall_gap (wallgapphantom §4.3, v426wallgapsubr):
 // 0.01 < wall_gap_mm < toolR - 0.01 cannot be rescued even by a
 // step ring riding the wall. The finish k=0 ring's offset d
