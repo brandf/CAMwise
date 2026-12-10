@@ -111,7 +111,7 @@ function terms(
   const sd = Math.max(t.stepdown_mm, 0.1);
   const contours = Math.max(1, Math.trunc(e.loop_count ?? 1));
   const D = depth - tabThick;
-  const levels = Math.max(1, Math.ceil(D / sd));
+  const levels = Math.max(1, Math.ceil(D / sd - 1e-9)); // passes() ceilEps (v426passeseps)
   const toolR = t.dia_mm / 2;
   const contourPerim = L.layer.includes("THROUGH_CUT")
     ? perim - 2 * Math.PI * toolR * contours
@@ -227,13 +227,12 @@ describe("estProfile: later levels price the helical 3D length", () => {
   });
 
   test("hostile: depth a hair over 3 stepdowns — phantom level drops ~0", () => {
-    // passes() has no epsilon (zLevels has -1e-9): depth
-    // 9.0000000001 at stepdown 3 prices 4 levels in the
-    // estimator where the generator flies 3. The phantom
-    // level's drop is ~1e-10, so the helical delta is the
-    // two real drops only — the form must not invent a third
-    // full-stepdown drop. (The phantom level's XY contour
-    // charge is pre-existing passes() behaviour.)
+    // passes() shares zLevels' -1e-9 epsilon (v426passeseps;
+    // before it, depth 9.0000000001 at stepdown 3 priced a
+    // phantom 4th level's XY contour): estimator and
+    // generator both fly 3 levels, so the helical delta is
+    // the two real drops only — the form must not invent a
+    // third full-stepdown drop.
     const L = layer("PROFILE_THRU", 96, 9.0000000001);
     const { base, helical } = terms(L, tool, 0);
     expect(helical).toBeCloseTo(0.002587, 6);

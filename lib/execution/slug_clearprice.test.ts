@@ -11,7 +11,7 @@
 //   estimate's 0.5*dia). EM6.35: 30 / 10 / 3.0 / 2.54.
 //   EM0.50: 8 / 2.67 / 0.25 / 0.20. EM1.00: 8 / 2.67 /
 //   0.5 / 0.4.
-// - Levels n = passes(H, stepdown) = ceil(H/stepdown),
+// - Levels n = passes(H, stepdown) = ceil(H/stepdown - 1e-9),
 //   full slug height H (tab floor is a separate census
 //   class; a tab-aware bottom pass clears the core).
 // - Cut term is estPocket's: min(MRR, ring sum), where

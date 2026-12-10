@@ -497,9 +497,13 @@ export function makeDrill(diaMm: number, st: ToolplanSettings): PlanTool {
   };
 }
 
-/** Passes to cut cut_mm at stepdown_mm (at least 1). */
+/** Passes to cut cut_mm at stepdown_mm (at least 1).
+ * ceilEps, matching the generator's zLevels
+ * (ceil(depth/stepdown - 1e-9)): a depth a hair over
+ * k*stepdown flies k levels, so it prices k, not a phantom
+ * (k+1)th contour (helical3d §4.4, v426passeseps). */
 function passes(cutMm: number, stepdownMm: number): number {
-  return Math.max(1, Math.ceil(cutMm / Math.max(stepdownMm, 0.1)));
+  return Math.max(1, ceilEps(cutMm / Math.max(stepdownMm, 0.1)));
 }
 
 /** Effective rough stepdown for the pocket/profile
