@@ -257,6 +257,22 @@ export interface IslandRecord {
    * means the layer predates the field: the estimator
    * prices as today, never invented. */
   loop_index?: number;
+  /** Outward kink joins (v426kinkislandjoins, kinkfinish
+   * §4.3): [delta, dMin, dMax] per convex kink junction on
+   * the island outline, the contour_kink_joins_out form
+   * (window edges rounded inward). The island contour's
+   * exact factor F (contour_factor, v426islandsteiner-
+   * concave) carries the sharp sum's kink excess
+   * 2*tan(delta/2) - delta per junction; the flown join arc
+   * is shorter by that excess once d is in the window, so
+   * islandContourLen subtracts it before the 2*pi cap —
+   * but only with contour_factor present and below the
+   * cap: without F the cap-absorbed convex case (Steiner
+   * exact) is indistinguishable from the reflex case, and
+   * subtracting from Steiner would under-price the convex
+   * island. Absent means no kink junction or the record
+   * predates the field: price as today, never invented. */
+  kink_joins_out?: [number, number, number][];
   /** Exact outward-offset contour factor (v426islandsteiner-
    * concave): the generator flies offsetLoop(island, +d), whose
    * length is perim_mm + F*d — round joins at convex corners,

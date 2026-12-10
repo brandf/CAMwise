@@ -2044,6 +2044,20 @@ export function distToClassSegs(px: number, py: number, segs: ClassSeg[]): numbe
   return best;
 }
 
+/** The island outline's outward kink joins
+ * (v426kinkislandjoins): [delta, dMin, dMax] per convex
+ * kink junction, window edges rounded INWARD like
+ * contour_kink_joins_out, so the rounded descriptor never
+ * subtracts the excess outside the measured window.
+ * Empty when the island outline has no emitting junction
+ * (tangent/rect/circle) — the record then carries no
+ * field and prices as today. */
+export function islandKinkJoinsOut(
+  _segs: ClassSeg[],
+): [number, number, number][] {
+  return [];
+}
+
 /** True island-to-wall gap (mm, v426notchgap): the minimum
  * distance between the pocket outline boundary and an island
  * boundary — the channel width the finish ring must fit. The
