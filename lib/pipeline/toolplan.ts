@@ -3010,6 +3010,52 @@ export function estFacing(
   return cutT + plungeT + rapidT;
 }
 
+/** Validated multi-loop loop_rings records
+ * (v426ramphorizmultiloop): the per-loop split itself landed
+ * as v426rampring0, but the records were trusted on length
+ * alone, so a stored/hand-written set that is not this
+ * layer's geometry priced the ramp, tail, and entry terms
+ * for loops the layer does not have (perim 10000x2 on two
+ * 30x12 slots read 700.640 s vs the 30.861 merged form;
+ * non-finite perim read NaN/Infinity; null or notch-less
+ * records threw). The classifier merge sums perimeter_mm
+ * across loops and concatenates one record per loop, both
+ * rounded to 3 dp, so a genuine set's perim_mm values are
+ * finite, non-negative, and sum to the merged perimeter
+ * within rounding (0.001/loop + 0.001); collapse_mm is a
+ * finite non-negative bisection (9999 cap), notches is an
+ * array of finite width/mouth records, and start_mm, when
+ * present, is a finite pair. Shrink is deliberately NOT
+ * validated here: shrinkFactor already prices degenerate /
+ * non-finite shrink as Steiner per loop (v426shrinkguard),
+ * and a hairpin loop's genuine shrink is ~7e15. Anything
+ * else is not this layer's records — every consumer falls
+ * back to the merged form, byte-identical to absent. */
+function pocketLoopRings(layer: PlanInputLayer, contours: number): LoopRingFit[] | null {
+  const rings = layer.est.loop_rings;
+  if (!Array.isArray(rings) || rings.length !== contours || contours <= 1) return null;
+  const perim = layer.est.perimeter_mm;
+  if (typeof perim !== "number" || !Number.isFinite(perim) || perim < 0) return null;
+  let perimSum = 0;
+  for (const r of rings) {
+    if (r === null || typeof r !== "object") return null;
+    if (typeof r.perim_mm !== "number" || !Number.isFinite(r.perim_mm) || r.perim_mm < 0) return null;
+    if (typeof r.collapse_mm !== "number" || !Number.isFinite(r.collapse_mm) || r.collapse_mm < 0) return null;
+    if (!Array.isArray(r.notches)) return null;
+    for (const n of r.notches) {
+      if (n === null || typeof n !== "object") return null;
+      if (!Number.isFinite(n.width_mm) || !Number.isFinite(n.mouth_mm)) return null;
+    }
+    if (r.start_mm !== undefined) {
+      if (!Array.isArray(r.start_mm) || r.start_mm.length !== 2) return null;
+      if (!Number.isFinite(r.start_mm[0]) || !Number.isFinite(r.start_mm[1])) return null;
+    }
+    perimSum += r.perim_mm;
+  }
+  if (Math.abs(perimSum - perim) > 0.001 * contours + 0.001) return null;
+  return rings;
+}
+
 /** Clearance entries per level for a multi-loop pocket (V4.24
  * entry-count fix, kookabus D0.60): the generator enters once
  * per CUTTING loop per level — one entry per loop whose filled
@@ -3065,8 +3111,8 @@ function pocketCuttingRings(
   genWallOff: number,
   contours: number,
 ): LoopRingFit[] | null {
-  const rings = layer.est.loop_rings;
-  if (rings === undefined || rings.length !== contours || contours <= 1) return null;
+  const rings = pocketLoopRings(layer, contours);
+  if (rings === null) return null;
   return rings.filter((r) => {
     const filled = r.notches.some((n) => isLedgeNotch(n, toolR));
     return r.collapse_mm > genWallOff || filled;
@@ -3115,8 +3161,8 @@ function ring0LoopLens(
   offset: number,
   mergedLen: number,
 ): number[] {
-  const rings = layer.est.loop_rings;
-  if (rings === undefined || rings.length !== contours || contours <= 1) {
+  const rings = pocketLoopRings(layer, contours);
+  if (rings === null) {
     return [mergedLen];
   }
   return rings.map((r) => Math.max(0.0, r.perim_mm - shrinkFactor(r.shrink) * offset));
@@ -3250,7 +3296,8 @@ export function estPocket(
   // tight-square / D49 / trap / thin-triangle zero pins all
   // fail every arm.
   const ringProven =
-    (e.loop_rings?.some((r) => r.collapse_mm > genWallOff) ?? false) ||
+    (Array.isArray(e.loop_rings) &&
+      e.loop_rings.some((r) => Number.isFinite(r?.collapse_mm) && r.collapse_mm > genWallOff)) ||
     (contours === 1 && e.inradius_mm !== undefined && e.inradius_mm > genWallOff) ||
     minWidth > 2 * (toolR + allowance) ||
     ((e.island_count ?? 0) >= 1 && minWidth > 2 * genWallOff);
@@ -3618,8 +3665,8 @@ export function estPocket(
   // as today.
   // The tail is a FLAT traversal, so it prices the XY ring length
   // (not the ramp length — the ramp term above is per-level only).
-  const rings = e.loop_rings;
-  if (rings !== undefined && rings.length === contours && contours > 1) {
+  const rings = pocketLoopRings(layer, contours);
+  if (rings !== null) {
     let tailLen = 0;
     for (const r of rings) {
       const filled = r.notches.some((n) => isLedgeNotch(n, toolR));
