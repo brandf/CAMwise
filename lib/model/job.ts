@@ -697,7 +697,12 @@ export interface LayerEstimate {
    * keeps the chord/parity price). Outer loops only — no
    * island outlines: no producer emits an island-bearing
    * facing (v426facingisland decision record in toolplan.ts
-   * facingContourStart; characterised in facing_island.test.ts). */
+   * facingContourStart; characterised in facing_island.test.ts).
+   * List order is the generator's outer order by
+   * construction (single-outline producer; merge
+   * concatenation follows the DXF segment order) — the
+   * v426facingmergedorder decision record, same site;
+   * characterised in facing_merged_order.test.ts. */
   facing_outlines_mm?: FacingSegTuple[][];
   /** The part's outer outline (v426outlinethread): one inner
    * array of OutlineSegRecords per outline loop, emitted by

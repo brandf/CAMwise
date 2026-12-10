@@ -5089,6 +5089,30 @@ export function facingFlownLineCount(
  * 0.762/0.606 mm home, machined phantom 0.210 mm. This
  * replicates the generator's offsetLoop over
  * facing_outlines_mm in outline order (the merged order).
+ * Outline order == generator outer order — decision record
+ * (v426facingmergedorder, census Dec 10, 2026): the
+ * invariant holds by construction and no production
+ * multi-outer facing exists. facingOutlinesMm returns one
+ * outline or null (freeform poly); FACING is added once
+ * per part over the single profile wire, multipart facing
+ * layers are per-part prefixed, fixFacingLayers copies the
+ * list, layout maps in order (181 corpus DXFs: 35 facing
+ * layers, 0 multi-loop; stored bench jobs carry no facing
+ * layers). If a future producer merges facing ests through
+ * addLayer, the merge concatenation order is the DXF
+ * segment-block order (same call pushes both), which is
+ * assemble's first-segment order — and a poly outline
+ * nulls the field / drops the merge key, so a priced
+ * multi-outline est is LINE/ARC/CIRCLE only and the
+ * reader's LWPOLYLINE append cannot reorder it. A
+ * reordered facing (synthetic entry+exit err 100 mm at
+ * 100 mm outer spacing, facing_merged_order.test.ts)
+ * arrives only via a hand-edited DXF/job or a producer
+ * breaking that contract; the outlines list order is the
+ * explicit order record, so no order field is threaded.
+ * A future multi-outer producer must emit outlines in DXF
+ * loop order through the addLayer merge, or thread an
+ * explicit order then and flip those pins deliberately.
  * Island contours are not in the est — decision record
  * (v426facingisland, census Dec 10, 2026): no production
  * facing bears islands. The classifier's FACING layer is

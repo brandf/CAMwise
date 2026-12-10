@@ -1884,7 +1884,11 @@ export function mergeLayerEstimate(e0: LayerEstimate, incoming: LayerEstimate): 
       // and E3's raster replication runs outer by outer. A
       // side without the field leaves the merged set unknown
       // (the key is dropped) and E3 falls back to the
-      // chord/parity price.
+      // chord/parity price. Order contract
+      // (v426facingmergedorder): concatenation order must
+      // stay the DXF segment-block order addLayer pushes in
+      // the same call — E3 prices entry/exit by outline
+      // order against the generator's assemble order.
       const cur = e0[k] as FacingSegTuple[][] | undefined;
       if (Array.isArray(cur) && Array.isArray(v)) {
         (e0 as Record<string, unknown>)[k] = [...cur, ...(v as FacingSegTuple[][])];
