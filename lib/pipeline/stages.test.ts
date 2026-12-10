@@ -299,11 +299,12 @@ describe("stages: eight_parts (no auto)", () => {
     // EM6.35 feed 30, depth 8 tabs 3 stepdown 3 = 2 levels +
     // bottom = 3 contour charges, delta
     // -(8-2*pi)*3.175*3/30 = -0.545 s; P06 shrink 6.283
-    // rounded, unmoved). Measured fresh with this test's
-    // own CONFIG + stage calls (probe, scratch dir).
-    expectClose(a.cutting_seconds, 3963.6, 1e-6);
+    // rounded, unmoved). v426outersteiner stacked: exact
+    // outward factor P01 L F 5.850 vs Steiner 2*pi, -0.138 s
+    // analytic; combined cutting 3963.4, total 4563.4.
+    expectClose(a.cutting_seconds, 3963.4, 1e-6);
     expectClose(a.change_seconds, 600, 1e-9);
-    expectClose(a.cutting_seconds + a.change_seconds, 4563.6, 1e-6);
+    expectClose(a.cutting_seconds + a.change_seconds, 4563.4, 1e-6);
     // The cause of the V4.6 depends_on fix, named: the P08
     // drill's depends_on carries the part prefix, so the
     // planner sees its pocket in the plan's layer set.

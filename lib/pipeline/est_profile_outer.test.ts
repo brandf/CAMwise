@@ -113,11 +113,11 @@ describe("estProfile outer contour: exact outward factor", () => {
     expect(estProfile(L, tool, st)).toBeCloseTo(31.574, 3);
   });
 
-  test("two rects, no fields (stored): Steiner per loop, est 31.577 s", () => {
+  test("two rects, no fields (stored): Steiner per loop, est 31.576 s", () => {
     // The fallback still fixes once-not-per-loop: contour
     // 192 + 4*pi*3.175 = 231.898 == flown.
     const L = layer({ perimeter_mm: 192, depth_mm: 8, loop_count: 2 });
-    expect(estProfile(L, tool, st)).toBeCloseTo(31.577, 3);
+    expect(estProfile(L, tool, st)).toBeCloseTo(31.576, 3);
   });
 
   test("sharp rect full fields: round joins, est 14.027 s (never miter)", () => {

@@ -2045,6 +2045,55 @@ export function estPocket(
   return total;
 }
 
+/** The outward-offset contour length, as generated:
+ * offsetLoopAll(loop, +d) takes ROUND joins at convex corners
+ * (the true parallel curve) and miter trim at concave corners,
+ * so the length is perim + F*d with F = sum of convex line-line
+ * turn angles + sum of concave 2*tan(theta/2) + arc sweeps.
+ * The classifier's fields carry that sum exactly:
+ * F = contour_sharp + contour_round - 2B + arcSweep, where B is
+ * the 2*tan(theta/2) sum over contour_round_joins' convex
+ * thetas (sharp sums 2*tan(theta/2) over every junction, round
+ * sums theta + 2*tan(theta/2) over the convex line-line ones).
+ * The fields merge by sum/concat, so F sums over merged loops.
+ * A convex line-arc kink contributes theta flown but
+ * 2*tan(theta/2) in sharp — an excess of 2*tan(theta/2) - theta
+ * >= 0 — so F is capped at 2*pi*loops, the true bound (the
+ * concave correction 2*tan(theta/2) - theta is <= 0; a
+ * semicircular bite prices Steiner exactly under the cap).
+ * The joins' dMax is the INWARD facing guard and never gates
+ * here: outward joins emit even where dMax < d. Without the
+ * fields (stored ests predating them), with contour_round > 0
+ * but no joins (B unknown), or on a degenerate factor, the
+ * fallback is Steiner PER LOOP — never once for a merged layer
+ * (v426outersteiner: two rects flown 231.898 vs Steiner-once
+ * 211.949; L40 flown 178.586 vs Steiner 179.949 vs the miter
+ * 185.400 estFinish once charged). The factor cannot see an
+ * offset trim (a notch narrower than 2d fills: flown 220.276
+ * vs factor 257.209) — that over-price stands as a residual. */
+function outerContourPerim(
+  e: PlanInputLayer["est"],
+  perim: number,
+  contours: number,
+  d: number,
+): number {
+  const steiner = perim + 2 * Math.PI * d * contours;
+  if (e.contour_sharp === undefined || e.contour_round === undefined) {
+    return steiner;
+  }
+  const joins = e.contour_round_joins;
+  if (joins === undefined && e.contour_round > 0) return steiner;
+  let b = 0;
+  for (const [theta] of joins ?? []) b += 2 * Math.tan(theta / 2);
+  const arcSweep = (e.contour_arcs ?? []).reduce((s, [a]) => s + a, 0);
+  const factor = Math.min(
+    e.contour_sharp + e.contour_round - 2 * b + arcSweep,
+    2 * Math.PI * contours,
+  );
+  const exact = perim + factor * d;
+  return Number.isFinite(exact) && exact > 0 ? exact : steiner;
+}
+
 /** Profile, as generated: one contour traversal per level per
  * closed loop, plus an entry plunge from clearance at every
  * level, the rapids that go with it, the level-0 lead-in ramp
@@ -2065,17 +2114,16 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
   const tabThick = useTabs ? tabs!.thickness_mm : 0.0;
   const levels = useTabs ? passes(depth - tabThick, stepdown) : passes(depth, stepdown);
   // The contour the generator cuts is the loop offset by toolR +
-  // allowance: outward for an outer profile
-  // (+2*pi*(toolR + allowance), Steiner), inward for a through-cut
-  // (-2*pi*wallOff per loop, where wallOff is the generator's
-  // inward offset -- toolR + allowance - overcut - the 0.01 mm
-  // centreline nudge when an overcut applies, exactly as
-  // buildProfile computes it). The planner never emits a profile
-  // allowance (entry() hardcodes 0; the finish variant splits
-  // pockets only), so no caller passes allowance today — the term
-  // mirrors the generator for stored/hand-written plans and for a
-  // future profile finish variant, and allowance 0 prices exactly
-  // as before (v426outerrough). The old through-cut term priced the
+  // allowance: outward for an outer profile (the exact outward
+  // factor at d = toolR + allowance, outerContourPerim — Steiner
+  // per loop without the classifier fields; v426outerrough +
+  // v426outersteiner composition, estFinish outer stays toolR),
+  // inward for a through-cut (wallOff per loop, where wallOff
+  // is the generator's inward offset -- toolR + allowance -
+  // overcut - the 0.01 mm centreline nudge when an overcut
+  // applies, exactly as buildProfile computes it). The planner
+  // never emits a profile allowance (entry() hardcodes 0), so
+  // allowance 0 prices exactly as before. The old through-cut term priced the
   // centreline (contourPerim = perim) -- the "centred" claim -- but
   // the generator never centres a too-wide tool (F10): it offsets
   // inward by the full tool radius for a fitting tool and by wallOff
@@ -2108,7 +2156,7 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
         ? shrunk
         : perim - 2 * Math.PI * wallOff * contours;
   } else {
-    contourPerim = perim + 2 * Math.PI * (toolR + allowance);
+    contourPerim = outerContourPerim(e, perim, contours, toolR + allowance);
   }
   // one contour traversal per level per loop (the old term, kept)
   let total = (contourPerim * levels) / feed;
@@ -2574,9 +2622,11 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
   // rounded 2*pi — the Steiner term the old pocket branch
   // charged every outline); without a shrink (stored ests
   // predating the field) the fallback is Steiner per loop,
-  // estProfile's contour. The outward contour grows by the
-  // miter sum contour_sharp plus the arc sweeps (arcs always
-  // survive an outward offset), falling back to Steiner.
+  // estProfile's contour. The outward contour is the same
+  // round-join offset the rough pass flies — the exact outward
+  // factor (outerContourPerim), not the miter sum this branch
+  // once charged (sharp rect flown 115.949, miter 121.400;
+  // v426outersteiner).
   const toolR = tool.dia_mm / 2.0;
   let contourPerim: number;
   if (layer.operation === "pocket" || isThroughCut(layer)) {
@@ -2591,11 +2641,8 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
       shrunk !== null && shrunk > 0
         ? shrunk
         : perim - 2 * Math.PI * toolR * contours;
-  } else if (e.contour_sharp !== undefined) {
-    const arcSweep = (e.contour_arcs ?? []).reduce((s, [a]) => s + a, 0);
-    contourPerim = perim + (e.contour_sharp + arcSweep) * toolR;
   } else {
-    contourPerim = perim + 2 * Math.PI * toolR;
+    contourPerim = outerContourPerim(e, perim, contours, toolR);
   }
   contourPerim = Math.max(0, contourPerim);
   // A clipped parent loop flies no wall contour (the child
