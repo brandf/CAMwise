@@ -23,6 +23,30 @@
 // estimator gets materially slower, re-measure and move this
 // record and the timeout together.
 //
+// §4.2 residual adjudication (v426machinedslow, 2026-12-10):
+// why machined replanJob is intrinsically slowest was taken
+// by v426machinedperf, not left open — profiled cause is
+// enumeration (129 endmill sets x 16 drill modes at exactly
+// 4 hole diameters, the uncapped maximum, x2 planTools calls
+// for the no-layout pre-plan = 4128 candidate slots vs
+// eight_parts 258; ~45% of built variants were duplicates),
+// fixed exact-preserving there (variant/assignment dedupe +
+// estimator memo per planTools call, five-job plan hashes
+// byte-identical, machined ~1.5x faster same-harness),
+// verifier READY conditional on the stacked harness. That
+// fix rides the stacked cohort awaiting merge and is not in
+// base 98bb04d, so on that base machined still measures
+// slowest (median 11298 ms rotated x3 under fleet load vs
+// eight_parts 1290 ms; witness + numbers in
+// replan_machinedslow_pin.test.ts). Decision: no duplicate
+// fix in v426machinedslow — a second toolplan.ts dedupe
+// would collide with the stack and re-prove the same hashes;
+// the stack merge is the delivery vehicle, and if it drops
+// machinedperf this residual reopens. Post-fix residuals
+// (enumeration size itself, the 4-diameter drill-mode cliff)
+// are machinedperf §4, owned by v426drillcliff. The 30_000
+// timeout above stays as the guard either way.
+//
 // Run: bun test lib/pipeline/replan_timeout_pin.test.ts
 import { describe, test, expect } from "bun:test";
 import { readFileSync } from "node:fs";
