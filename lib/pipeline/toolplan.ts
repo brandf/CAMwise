@@ -1023,6 +1023,7 @@ interface FilledRing {
   clip_top?: number;
   clip_bot?: number;
   frag?: number;
+  frags?: number[];
   gap_c?: number;
   edge?: number;
 }
@@ -1189,7 +1190,11 @@ function estPocketFilled(
         } else {
           // near the band on the top and/or bottom edge: a
           // fragment survives in each gap between the ledges;
-          // the runs are [fragment, main] (fragment first)
+          // the runs are [fragment, main] (fragment first), or
+          // [fragTop, fragBot, main] when both edges are near
+          // (v426filledfrag: carry every fragment, not just
+          // the last one stored in rec.frag for the rapids)
+          let bandFrags = 0;
           for (const [edge, _isTop] of [
             [crossHi, true],
             [crossLo, false],
@@ -1206,13 +1211,20 @@ function estPocketFilled(
             }
             if (frag <= 0 || gapC === null) continue;
             rec.runs += 1;
+            bandFrags += 1;
             const sideClip = Math.max(0.0, Math.min(crossHi, clipTop) - Math.max(crossLo, clipBot));
-            rec.clipped += alongLen - frag + 2 * sideClip;
+            // The side segments' clipped span is the same for
+            // both edges of one band: count it once, on the
+            // first near edge. Counting it per edge understated
+            // a two-fragment ring's surviving length by
+            // 2*crossSpan, below the fragment sum itself.
+            rec.clipped += alongLen - frag + (bandFrags === 1 ? 2 * sideClip : 0.0);
             rec.chord += alongLen + frag;
             rec.type = "near";
             rec.clip_top = clipTop;
             rec.clip_bot = clipBot;
             rec.frag = frag;
+            (rec.frags ??= []).push(frag);
             rec.gap_c = gapC;
             rec.edge = edge;
             rec.first_start = [gapC + frag / 2, edge];
@@ -1232,10 +1244,13 @@ function estPocketFilled(
   // run; a straddle ring's two arcs split in the rect model's
   // proportion (along + 2x the cross span outside the clip on
   // each side), scaled to the ring's surviving length; a near
-  // ring's fragment is known (rec.frag) and the remainder
-  // splits evenly over the other runs (exact for the usual
-  // one-fragment case, a lower bound when two fragments share
-  // the stored last frag).
+  // ring's fragments are known (rec.frags, one per near edge)
+  // and the remainder splits evenly over the other runs. With
+  // both edges near the main remainder is 0 in the rect model
+  // (surviving is exactly the fragment sum once the side clips
+  // are counted once); if the fragments still overrun the
+  // surviving length (multi-band overlap), they scale down in
+  // proportion and the other runs price 0.
   const rampDrop = Math.max(0.0, Math.min(stepdown, depth));
   let cutLenPerLevel = 0.0;
   let totalRuns = 0;
@@ -1254,9 +1269,13 @@ function estPocketFilled(
         bot > 0 && top > 0
           ? [(surviving * bot) / (bot + top), (surviving * top) / (bot + top)]
           : Array.from({ length: rec.runs }, () => surviving / rec.runs);
-    } else if (rec.type === "near" && rec.frag !== undefined) {
-      const frag = Math.min(rec.frag, surviving);
-      runLens = [frag, ...Array.from({ length: rec.runs - 1 }, () => (surviving - frag) / (rec.runs - 1))];
+    } else if (rec.type === "near" && rec.frags !== undefined && rec.frags.length > 0) {
+      const fragSum = rec.frags.reduce((s, f) => s + f, 0.0);
+      const rest = Math.max(0, rec.runs - rec.frags.length);
+      runLens =
+        fragSum <= surviving
+          ? [...rec.frags, ...Array.from({ length: rest }, () => (surviving - fragSum) / rest)]
+          : [...rec.frags.map((f) => (f * surviving) / fragSum), ...Array.from({ length: rest }, () => 0.0)];
     } else {
       runLens = Array.from({ length: rec.runs }, () => surviving / rec.runs);
     }
