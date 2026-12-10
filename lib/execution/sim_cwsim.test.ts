@@ -15,9 +15,9 @@ import { prepareSim, simulateAllIntervals } from "./sim.ts";
 import { buildTieredF } from "./sim_verify_kernel.ts";
 import {
   CwsimError, createMemoryCwsimSink, parseToolpathsHash,
-  readCwsim, writeCwsim,
+  readCwsim, readCwsimForJob, writeCwsim,
 } from "./sim_cwsim.ts";
-import type { CwsimMetadata } from "./sim_cwsim.ts";
+import type { CwsimJobExpectation, CwsimMetadata } from "./sim_cwsim.ts";
 import { acquireDawn } from "./dawn.ts";
 import {
   compareFrames, createRaycaster, orbitCamera, raycastFrameCpu, uploadSimGrid,
@@ -337,4 +337,82 @@ describe("bench container", () => {
       handle.dispose();
     }
   }, 300000);
+});
+
+describe("job caller contract (v426cwsimcaller)", () => {
+  // cwsimpitch §4.1: no production reader caller exists yet, and
+  // readCwsim's hash/stock/pitch expectations are all optional —
+  // a first raycaster/validator caller that omits one silently
+  // gets the self-describing archive read. The job entry point
+  // makes all three expectations required by type (the
+  // @ts-expect-error pins below fail `bun run check` if any
+  // field becomes optional) and refuses a missing field at
+  // runtime for untyped callers. readCwsim stays the archive
+  // read, unchanged.
+  test("readCwsimForJob requires hash + stock + pitch, refuses each mismatch loud", () => {
+    const grid = stock256(); // origin (0,0), 25.6x25.6, top 10, pitch 0.1
+    allocateChunk(grid, 0, 0, 0);
+    const { sink, bytes } = createMemoryCwsimSink();
+    writeCwsim(grid, META, null, sink);
+    const file = bytes();
+    const stock = { x_min: 0, y_min: 0, x_mm: 25.6, y_mm: 25.6, top_mm: 10 };
+    const job: CwsimJobExpectation = { toolpathsHash: HASH, stock, pitchMm: 0.1 };
+
+    // Type pins (never called — checked by tsc, not run).
+    const typePins = (): void => {
+      // @ts-expect-error toolpathsHash is required for a job read
+      readCwsimForJob(file, { stock, pitchMm: 0.1 });
+      // @ts-expect-error stock is required for a job read
+      readCwsimForJob(file, { toolpathsHash: HASH, pitchMm: 0.1 });
+      // @ts-expect-error pitchMm is required for a job read
+      readCwsimForJob(file, { toolpathsHash: HASH, stock });
+    };
+    void typePins;
+
+    // The matching job loads, identical to the archive read.
+    const read = readCwsimForJob(file, job);
+    expect(read.meta).toEqual(META);
+    expect(read.grid.pitchMm).toBe(0.1);
+    expectGridsIdentical(grid, read.grid);
+
+    const codeOf = (fn: () => unknown): string => {
+      try {
+        fn();
+      } catch (err) {
+        return (err as CwsimError).code;
+      }
+      return "loaded";
+    };
+    expect(codeOf(() => readCwsimForJob(file, { ...job, toolpathsHash: "fedcba9876543210" })))
+      .toBe("cwsim_toolpaths_mismatch");
+    expect(codeOf(() => readCwsimForJob(file, { ...job, stock: { ...stock, x_min: 5 } })))
+      .toBe("cwsim_stock_mismatch");
+    for (const pitchMm of [0.05, 0.2, Number.NaN, 0, -0.1, Number.POSITIVE_INFINITY]) {
+      expect(codeOf(() => readCwsimForJob(file, { ...job, pitchMm })))
+        .toBe("cwsim_pitch_mismatch");
+    }
+    // Pitch refusal is pre-decode: a header-only file with the
+    // wrong pitch names the pitch, not the missing index.
+    expect(codeOf(() => readCwsimForJob(file.subarray(0, 145), { ...job, pitchMm: 0.05 })))
+      .toBe("cwsim_pitch_mismatch");
+    expect(codeOf(() => readCwsimForJob(file.subarray(0, 145), job)))
+      .not.toBe("cwsim_pitch_mismatch");
+
+    // Untyped callers omitting a field refuse, never archive-read.
+    for (const bad of [
+      { stock, pitchMm: 0.1 },
+      { toolpathsHash: HASH, pitchMm: 0.1 },
+      { toolpathsHash: HASH, stock },
+      null,
+      undefined,
+    ]) {
+      expect(() => readCwsimForJob(file, bad as unknown as CwsimJobExpectation))
+        .toThrow(TypeError);
+    }
+
+    // The archive read is unchanged: omitting expectations on
+    // readCwsim still loads the self-describing file.
+    expect(readCwsim(file).grid.pitchMm).toBe(0.1);
+    expect(readCwsim(file, HASH).grid.pitchMm).toBe(0.1);
+  });
 });
