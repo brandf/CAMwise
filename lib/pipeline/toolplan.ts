@@ -1822,22 +1822,33 @@ function islandContourLen(
  * shrink present; island_count >= 1 with a matching `islands`
  * list, every record complete with a unit outward normal;
  * outer `start_mm` + `winding_ccw` present; every child-outer
- * record complete; CIRCULAR outlines only
- * (corner_angles_deg == [] — the rectangular construction
- * has no live instance in V4 and is a filed follow-up, not
- * ported); exactly one island (multi-island interval unions
- * are untested — filed follow-up, not ported).
+ * record complete; CIRCULAR or exact-RECTANGULAR outer
+ * (corner_angles_deg == [], or four 90-degree corners with
+ * perim == 2(W+H), shrink == 8 and a corner start —
+ * v426islandouterrect; the rectangular construction had no
+ * live instance in the five jobs and fell to the MRR, est
+ * 63.062 vs flown 84.665 on rect 80x60 / island R15);
+ * exactly one island (multi-island interval unions are
+ * untested — filed follow-up, not ported). A rectangular
+ * outer also requires the island to read exact-circle or
+ * exact-rectangle by perim/bbox (its clip construction);
+ * anything else fails safe to the MRR, never invented.
  *
- * Rings are circles: ring k of a set sits at radius R - d_k
- * (d_k = wallOff + k*pitch, pitch the generator's ring pitch
- * below), length perim - sFactor*d_k
- * (each set's own perim/shrink). A ring is CLOSED when every
- * point clears the island (min distance to the island centre
- * >= islandR + wallOff - 0.01, the generator's islandKeep
- * with its tolerance), EMPTY when no point does, else a RUN
- * — the kept arc between the blocked interval's ends (law of
- * cosines), entered from clearance with ramp + flat BACKWARD
- * (2x). No drop set: V4 has no ring drop (slice 5) — the V3
+ * Rings: ring k of a circular set sits at radius R - d_k
+ * (d_k = wallOff + k*pitch, pitch the generator's ring pitch below), length perim - sFactor*d_k
+ * (each set's own perim/shrink). A rectangular outer's rings
+ * are rectangles inset d_k — half extents (W/2 - d_k,
+ * H/2 - d_k), forming iff d_k < min(W,H)/2 (the rectangle's
+ * collapse, where the bbox half-width bound the circular
+ * set used would overstate a wide-but-thin outer), length
+ * perim - 8*d_k. A ring is CLOSED when every point clears
+ * the island (the generator's islandKeep: distance to the
+ * island outline >= wallOff - 0.01), EMPTY when no point
+ * does, else RUNS — the kept arc (circular, law of cosines)
+ * or kept perimeter intervals (rectangular, blocked
+ * intervals per edge against the island keep zone) — each
+ * entered from clearance with ramp + flat BACKWARD (2x).
+ * No drop set: V4 has no ring drop (slice 5) — the V3
  * drop_set must NOT be ported. No separate tail: ring 0's
  * bottom flat is folded into its entry. */
 function estPocketIsland(
@@ -1873,9 +1884,51 @@ function estPocketIsland(
   const outerStart = e.start_mm ?? null;
   const windingCcw = e.winding_ccw ?? null;
   if (outerStart === null || windingCcw === null || windingCcw === undefined) return null;
-  // Circular outlines only.
+  // Circular or exact-rectangular outer (see header). The
+  // rectangular admission proves the shape from the record
+  // alone: four right angles, perim the bbox perimeter,
+  // shrink the rectangle's 8, start on a bbox corner (the
+  // ring starts are the inset corners, and the inter-ring
+  // feed is the corner diagonal ringFeedFactor prices).
   const angles = e.corner_angles_deg ?? null;
-  if (angles === null || angles.length !== 0) return null;
+  if (angles === null) return null;
+  const outerW = bbox[2] - bbox[0];
+  const outerH = bbox[3] - bbox[1];
+  let rectOuter: { hw: number; hh: number; sx: number; sy: number; islRect: boolean } | null = null;
+  if (angles.length !== 0) {
+    const tol = Math.max(0.01, 0.001 * perim);
+    const cornerX = Math.min(Math.abs(outerStart[0] - bbox[0]), Math.abs(outerStart[0] - bbox[2])) <= 0.01;
+    const cornerY = Math.min(Math.abs(outerStart[1] - bbox[1]), Math.abs(outerStart[1] - bbox[3])) <= 0.01;
+    if (
+      angles.length !== 4 ||
+      !angles.every((a) => Math.abs(a - 90) <= 0.5) ||
+      !(outerW > 0) ||
+      !(outerH > 0) ||
+      Math.abs(perim - 2 * (outerW + outerH)) > tol ||
+      Math.abs(shrink - 8) > 0.05 ||
+      !cornerX ||
+      !cornerY
+    ) {
+      return null;
+    }
+    rectOuter = {
+      hw: outerW / 2,
+      hh: outerH / 2,
+      sx: outerStart[0] <= (bbox[0] + bbox[2]) / 2 ? -1 : 1,
+      sy: outerStart[1] <= (bbox[1] + bbox[3]) / 2 ? -1 : 1,
+      islRect: false,
+    };
+    // The island clip needs its exact shape: circle (square
+    // bbox, perim pi*width) or rectangle (perim 2(w+h)).
+    const iw = isl.bbox_mm[2] - isl.bbox_mm[0];
+    const ih = isl.bbox_mm[3] - isl.bbox_mm[1];
+    const shapeTol = Math.max(0.01, 0.002 * isl.perim_mm);
+    const islCircle =
+      Math.abs(iw - ih) <= Math.max(0.01, 0.002 * iw) && Math.abs(isl.perim_mm - Math.PI * iw) <= shapeTol;
+    const islRect = iw > 0 && ih > 0 && Math.abs(isl.perim_mm - 2 * (iw + ih)) <= shapeTol;
+    if (!islCircle && !islRect) return null;
+    rectOuter.islRect = islRect && !islCircle;
+  }
   const childOuters = e.child_outers ?? [];
   // Whole-entry guard, deliberately NOT per-child
   // (v426invalidchildperchild): this exact ring model
@@ -1926,13 +1979,14 @@ function estPocketIsland(
   const wallOff = toolR + allowance - overcutMm - (overcutMm > 0 ? 0.01 : 0);
   // A large-plausible outer shrink whose linear ring-0 length
   // is non-positive prices Steiner (trimmedShrinkFactor): the
-  // set is a circle of radius bbox-width/2, so radius >
+  // set is a circle of radius bbox-width/2 (or a rectangle of
+  // half extents hw/hh), so radius (min half extent) >
   // wallOff proves the ring forms.
   const sFactorOuter = trimmedShrinkFactor(
     shrink,
     perim,
     wallOff,
-    (bbox[2] - bbox[0]) / 2 > wallOff,
+    (rectOuter ? Math.min(rectOuter.hw, rectOuter.hh) : (bbox[2] - bbox[0]) / 2) > wallOff,
   );
 
   // Ring sets: the outer set plus one per child outer. A set's
@@ -1963,6 +2017,13 @@ function estPocketIsland(
      * bbox circle, and chained rings connect corner-to-corner
      * over sqrt(2)*stepover. Absent keeps the circle model. */
     rectCorner?: { x: number; y: number; sx: number; sy: number };
+    /** Rectangular outer set only (v426islandouterrect):
+     * half extents + start-corner signs. Rings are inset
+     * rectangles forming iff dK < min(hw, hh). */
+    rect?: { hw: number; hh: number; sx: number; sy: number };
+    /** The set's bbox (host containment): a rectangle's is
+     * its outline bbox, not the r-square. */
+    setBbox: [number, number, number, number];
   }
   const bboxArea = (b: [number, number, number, number]) => (b[2] - b[0]) * (b[3] - b[1]);
   const contains = (outer: [number, number, number, number], inner: [number, number, number, number]) =>
@@ -1981,6 +2042,8 @@ function estPocketIsland(
     sFactor: sFactorOuter,
     startDir: { x: (outerStart[0] - outerCx) / outerDirLen, y: (outerStart[1] - outerCy) / outerDirLen },
     islands: [],
+    ...(rectOuter ? { rect: rectOuter } : {}),
+    setBbox: bbox,
   });
   for (const c of childOuters) {
     const ccx = (c.bbox_mm[0] + c.bbox_mm[2]) / 2;
@@ -2035,6 +2098,7 @@ function estPocketIsland(
       ...(c.collapse_mm !== undefined && Number.isFinite(c.collapse_mm)
         ? { collapseMm: c.collapse_mm }
         : {}),
+      setBbox: [ccx - cr, ccy - cr, ccx + cr, ccy + cr],
       ...(isRectChild
         ? {
             rectCorner: {
@@ -2051,7 +2115,7 @@ function estPocketIsland(
   let host: RingSet | null = null;
   let hostArea = Infinity;
   for (const s of sets) {
-    const b: [number, number, number, number] = [s.cx - s.r, s.cy - s.r, s.cx + s.r, s.cy + s.r];
+    const b = s.setBbox;
     if (contains(b, isl.bbox_mm) && bboxArea(b) < hostArea) {
       host = s;
       hostArea = bboxArea(b);
@@ -2091,6 +2155,122 @@ function estPocketIsland(
     return { kind: "run", len, start: { x: set.cx + rK * Math.cos(theta), y: set.cy + rK * Math.sin(theta) } };
   };
 
+  // Classify one rectangular ring (half extents a, b) against
+  // the island: blocked perimeter intervals where the ring
+  // point violates islandKeep, kept intervals are the runs
+  // (generator clipRing order: traversal from the ring start,
+  // a run split by the start point wraps and comes last).
+  // Island circle: blocked inside the disc of radius t about
+  // its centre (per-edge quadratic). Island rectangle:
+  // blocked inside its outline expanded by g = wallOff - 0.01
+  // (rounded corners); g <= 0 (deep overcut) blocks only the
+  // island interior, pointInLoop's half of islandKeep.
+  const classifyRect = (
+    set: RingSet,
+    a: number,
+    b: number,
+  ):
+    | { kind: "closed" }
+    | { kind: "empty" }
+    | { kind: "runs"; runs: { len: number; start: { x: number; y: number } }[] } => {
+    const rect = set.rect!;
+    const signs: [number, number][] = [
+      [-1, -1],
+      [1, -1],
+      [1, 1],
+      [-1, 1],
+    ];
+    const startIdx = signs.findIndex(([sx, sy]) => sx === rect.sx && sy === rect.sy);
+    const corners = [0, 1, 2, 3].map((i) => {
+      const [sx, sy] = signs[(startIdx + (windingCcw ? i : -i) + 8) % 4]!;
+      return { x: set.cx + sx * a, y: set.cy + sy * b };
+    });
+    const per = 4 * (a + b);
+    const blocked: [number, number][] = [];
+    let s0 = 0;
+    for (let i = 0; i < 4; i++) {
+      const p = corners[i]!;
+      const q = corners[(i + 1) % 4]!;
+      const len = Math.hypot(q.x - p.x, q.y - p.y);
+      const ux = (q.x - p.x) / len;
+      const uy = (q.y - p.y) / len;
+      let lo: number | null = null;
+      let hi: number | null = null;
+      if (!rectOuter!.islRect) {
+        const dx = p.x - islandCx;
+        const dy = p.y - islandCy;
+        const proj = -(dx * ux + dy * uy);
+        const disc = t * t - (dx * dx + dy * dy - proj * proj);
+        if (disc > 0) {
+          lo = proj - Math.sqrt(disc);
+          hi = proj + Math.sqrt(disc);
+        }
+      } else {
+        const g = wallOff - 0.01;
+        const [ix0, iy0, ix1, iy1] = isl.bbox_mm;
+        if (Math.abs(uy) < 1e-12) {
+          const dy = p.y < iy0 ? iy0 - p.y : p.y > iy1 ? p.y - iy1 : 0;
+          if (g > 0 ? dy < g : dy === 0 && p.y > iy0 && p.y < iy1) {
+            const half = g > 0 ? Math.sqrt(Math.max(g * g - dy * dy, 0)) : 0;
+            const xa = ix0 - half;
+            const xb = ix1 + half;
+            lo = ux > 0 ? xa - p.x : p.x - xb;
+            hi = ux > 0 ? xb - p.x : p.x - xa;
+          }
+        } else {
+          const dx = p.x < ix0 ? ix0 - p.x : p.x > ix1 ? p.x - ix1 : 0;
+          if (g > 0 ? dx < g : dx === 0 && p.x > ix0 && p.x < ix1) {
+            const half = g > 0 ? Math.sqrt(Math.max(g * g - dx * dx, 0)) : 0;
+            const ya = iy0 - half;
+            const yb = iy1 + half;
+            lo = uy > 0 ? ya - p.y : p.y - yb;
+            hi = uy > 0 ? yb - p.y : p.y - ya;
+          }
+        }
+      }
+      if (lo !== null && hi !== null) {
+        const clo = Math.max(0, lo);
+        const chi = Math.min(len, hi);
+        if (chi > clo) blocked.push([s0 + clo, s0 + chi]);
+      }
+      s0 += len;
+    }
+    if (!blocked.length) return { kind: "closed" };
+    blocked.sort((m, n) => m[0] - n[0]);
+    const kept: [number, number][] = [];
+    let cur = 0;
+    for (const [blo, bhi] of blocked) {
+      if (blo > cur) kept.push([cur, Math.min(blo, per)]);
+      cur = Math.max(cur, bhi);
+    }
+    if (cur < per) kept.push([cur, per]);
+    const runs = kept.filter(([klo, khi]) => khi - klo > 1e-9);
+    if (!runs.length) return { kind: "empty" };
+    const pointAt = (s: number) => {
+      let rem = s;
+      for (let i = 0; i < 4; i++) {
+        const p = corners[i]!;
+        const q = corners[(i + 1) % 4]!;
+        const len = Math.hypot(q.x - p.x, q.y - p.y);
+        if (rem <= len || i === 3) {
+          const f = len > 0 ? Math.min(rem / len, 1) : 0;
+          return { x: p.x + (q.x - p.x) * f, y: p.y + (q.y - p.y) * f };
+        }
+        rem -= len;
+      }
+      return corners[0]!;
+    };
+    const out = runs.map(([klo, khi]) => ({ len: khi - klo, start: pointAt(klo) }));
+    // Wrap-merge: kept at both ends is one run through the
+    // ring start, last in generator order (clipRing).
+    if (out.length > 1 && runs[0]![0] <= 1e-9 && runs[runs.length - 1]![1] >= per - 1e-9) {
+      const first = out.shift()!;
+      const last = out.pop()!;
+      out.push({ len: first.len + last.len, start: last.start });
+    }
+    return { kind: "runs", runs: out };
+  };
+
   // Build the entries, in generator order: each set's rings
   // in k order (grouped into chains), then that set's island
   // contours. A run is its own entry; a non-consecutive closed
@@ -2104,7 +2284,13 @@ function estPocketIsland(
     for (let k = 0; k <= 200; k++) {
       const dK = wallOff + k * pitch;
       const rK = set.r - dK;
-      if (rK <= 0) break;
+      // Rectangular outer: the ring forms iff both half
+      // extents survive the inset (dK < min(hw, hh), the
+      // rectangle's collapse); the bbox half-width r bound
+      // would price vanished rings of a wide-but-thin outer.
+      const rectA = set.rect ? set.rect.hw - dK : 0;
+      const rectB = set.rect ? set.rect.hh - dK : 0;
+      if (set.rect ? rectA <= 0 || rectB <= 0 : rK <= 0) break;
       // Child collapse cap (v426islandcollapse, steinerchild
       // §4.4): the bbox half-width bounds a circular child's
       // rings exactly, but a wide-but-thin child's rings
@@ -2121,20 +2307,23 @@ function estPocketIsland(
       if (set.collapseMm !== undefined && dK >= set.collapseMm) break;
       const ringLen = Math.max(0.0, set.perim - set.sFactor * dK);
       // Rect child rings start at the offset corner
-      // (v426islandchildshape); every other set on its bbox
-      // circle. The entry end follows the last ring's start,
-      // so the next entry's / level's rapid moves with it.
+      // (v426islandchildshape), rect outer rings at the inset
+      // corner (v426islandouterrect); every other set on its
+      // bbox circle. The entry end follows the last ring's
+      // start, so the next entry's / level's rapid moves.
       const ringStart = set.rectCorner
         ? {
             x: set.rectCorner.x + set.rectCorner.sx * dK,
             y: set.rectCorner.y + set.rectCorner.sy * dK,
           }
-        : { x: set.cx + rK * set.startDir.x, y: set.cy + rK * set.startDir.y };
+        : set.rect
+          ? { x: set.cx + set.rect.sx * rectA, y: set.cy + set.rect.sy * rectB }
+          : { x: set.cx + rK * set.startDir.x, y: set.cy + rK * set.startDir.y };
       // Chained-ring connector: corner-to-corner diagonal
-      // for a rect child, the ring feed factor otherwise
+      // for a rect set, the ring feed factor otherwise
       // (fac is 1 in this branch — corner_angles_deg is
       // empty by guard — so non-rect sets are unchanged).
-      const connector = pitch * (set.rectCorner ? Math.SQRT2 : fac);
+      const connector = pitch * (set.rectCorner || set.rect ? Math.SQRT2 : fac);
       if (set.islands.length === 0) {
         // No island clips this set: every ring is closed.
         if (firstItem) {
@@ -2152,7 +2341,7 @@ function estPocketIsland(
         firstItem = false;
         continue;
       }
-      const cls = classify(set, rK);
+      const cls = set.rect ? classifyRect(set, rectA, rectB) : classify(set, rK);
       if (cls.kind === "empty") {
         // An empty ring produces NO item in the generator's
         // ring list (pocketRings does not push it), so it
@@ -2177,14 +2366,25 @@ function estPocketIsland(
         lastWasRun = false;
         firstItem = false;
       } else {
-        // A clipped run: its own entry, ramp + flat backward.
-        entry = { firstLen: cls.len, firstKind: "reentered", chain: [], start: cls.start, end: cls.start };
-        entries.push(entry);
+        // Clipped run(s): each its own entry, ramp + flat
+        // backward (a rectangular ring can split into
+        // several kept intervals; a circular ring one arc).
+        const runs = cls.kind === "runs" ? cls.runs : [{ len: cls.len, start: cls.start }];
+        for (const run of runs) {
+          entry = { firstLen: run.len, firstKind: "reentered", chain: [], start: run.start, end: run.start };
+          entries.push(entry);
+        }
         prevK = k;
         lastWasRun = true;
         firstItem = false;
       }
     }
+    // A rectangular set that traversed no ring (none forms
+    // at the wall offset, or every ring clips empty) flies
+    // no island contour either — buildPocket skips the loop
+    // whole when pocketRings returns no rings (rect 80x6 /
+    // island R2: flown 0, contour alone priced 3.032).
+    if (set.rect && firstItem) continue;
     // This set's island contours (outward offset toolR +
     // allowance, CW): always re-entered from clearance, ramp
     // + flat (2x) at every level. The contour length is
@@ -2202,7 +2402,10 @@ function estPocketIsland(
       entries.push({ firstLen: contourLen, firstKind: "reentered", chain: [], start: cStart, end: cStart });
     }
   }
-  if (!entries.length) return null;
+  // Rectangular outer with no traversed ring and no child
+  // entries: the generator flies nothing (above), exact 0 —
+  // the MRR fallback would price 10.634 on rect 80x6.
+  if (!entries.length) return rectOuter ? 0 : null;
 
   // Price the entries per level: feed + one plunge feed +
   // one retract + one horizontal rapid per entry per level.

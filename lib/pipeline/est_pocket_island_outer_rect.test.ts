@@ -130,19 +130,27 @@ describe("estPocketIsland rectangular outer (v426islandouterrect)", () => {
   // circular control within 0.6% of flown; the rectangular
   // construction must land within 4% (island-contour Steiner
   // term and rapid model residuals stand, §4).
-  const cases: [string, PlanInputLayer, number][] = [
-    ["rect80x60 islC15", layer(80, 60, C15), 84.665],
-    ["rect80x60 islC15 depth8", layer(80, 60, C15, 8), 249.169],
-    ["rect80x60 islR30x20", layer(80, 60, { kind: "rect", w: 30, h: 20 }), 72.297],
-    ["rect40x40 islC10", layer(40, 40, { kind: "circle", r: 10 }), 27.564],
-    ["rect80x20 islC5", layer(80, 20, { kind: "circle", r: 5 }), 35.688],
-    ["rect20x12 islC3", layer(20, 12, { kind: "circle", r: 3 }), 6.204],
-    ["rect80x60 islC25", layer(80, 60, { kind: "circle", r: 25 }), 79.086],
+  // Exact pins measured on the M2 tree; each sits flown +
+  // 0.200 (the nominal 10 mm first approach at rapid 50,
+  // which the flown sum excludes) except the rectangular
+  // island (+0.568: the contour's Steiner term underprices
+  // a rectangular island contour by (8-2pi)*toolR*2/feed
+  // = 0.363 — island-shape residual, §4, not this slice).
+  const cases: [string, PlanInputLayer, number, number][] = [
+    ["rect80x60 islC15", layer(80, 60, C15), 84.665, 84.864907],
+    ["rect80x60 islC15 depth8", layer(80, 60, C15, 8), 249.169, 249.368781],
+    ["rect80x60 islR30x20", layer(80, 60, { kind: "rect", w: 30, h: 20 }), 72.297, 72.865162],
+    ["rect40x40 islC10", layer(40, 40, { kind: "circle", r: 10 }), 27.564, 27.764313],
+    ["rect80x20 islC5", layer(80, 20, { kind: "circle", r: 5 }), 35.688, 35.88763],
+    ["rect20x12 islC3", layer(20, 12, { kind: "circle", r: 3 }), 6.204, 6.403878],
+    ["rect80x60 islC25", layer(80, 60, { kind: "circle", r: 25 }), 79.086, 79.286115],
+    ["rect80x60 islC28 gap2", layer(80, 60, { kind: "circle", r: 28 }), 72.331, 73.1426],
   ];
-  for (const [name, l, flown] of cases) {
+  for (const [name, l, flown, pin] of cases) {
     test(`${name}: prices entries, not MRR (flown ${flown})`, () => {
       const got = estPocket(l, tool, st, null, 0, 0);
       expect(Math.abs(got - flown) / flown).toBeLessThan(0.04);
+      expect(got).toBeCloseTo(pin, 6);
     });
   }
 
@@ -152,6 +160,33 @@ describe("estPocketIsland rectangular outer (v426islandouterrect)", () => {
     l.est.islands![0]!.start_mm = [50, 50];
     const got = estPocket(l, tool, st, null, 0, 0);
     expect(Math.abs(got - 96.59) / 96.59).toBeLessThan(0.04);
+    expect(got).toBeCloseTo(96.79058, 6);
+  });
+
+  test("allowance 0.5 / overcut 0.5 move wallOff (83.361 / 93.702)", () => {
+    expect(estPocket(layer(80, 60, C15), tool, st, null, 0.5, 0)).toBeCloseTo(83.360914, 6);
+    expect(estPocket(layer(80, 60, C15), tool, st, null, 0, 0.5)).toBeCloseTo(93.701652, 6);
+  });
+
+  test("CW winding / NE corner start price their run order (85.157 / 84.350)", () => {
+    const cw = layer(80, 60, C15);
+    cw.est.winding_ccw = false;
+    expect(estPocket(cw, tool, st, null, 0, 0)).toBeCloseTo(85.157028, 6);
+    const ne = layer(80, 60, C15);
+    ne.est.start_mm = [90, 80];
+    expect(estPocket(ne, tool, st, null, 0, 0)).toBeCloseTo(84.349923, 6);
+  });
+
+  test("child R10 inside island: rect outer + circular child set (90.117, flown 90.559)", () => {
+    const l = layer(80, 60, C15);
+    l.est.child_outers = [
+      { bbox_mm: [40, 40, 60, 60], perimeter_mm: 62.832, shrink: 6.283, start_mm: [60, 50], collapse_mm: 10.001 },
+    ];
+    expect(estPocket(l, tool, st, null, 0, 0)).toBeCloseTo(90.116789, 6);
+  });
+
+  test("thin rect 80x6 islC2: no ring fits, flown 0, est 0 (not contour, not MRR)", () => {
+    expect(estPocket(layer(80, 6, { kind: "circle", r: 2 }), tool, st, null, 0, 0)).toBe(0);
   });
 
   // Hostile / stored-hand records: exact-shape admission
