@@ -680,12 +680,12 @@ describe("generator hostile: L-notch wall_gap finish flies nothing", () => {
 // sibling whose bbox comes within step tolerance (0.02 mm,
 // step_overcut's boundary tolerance) of that segment.
 const FACE: [number, number, number, number] = [44, 44, 0, 44];
-const notchFace = (face: [number, number, number, number] | undefined = FACE) =>
+const notchFace = (face: [number, number, number, number] | null = FACE) =>
   notch(6, {
     islands: [{
       perim_mm: 120, bbox_mm: [14, 18, 54, 38],
       start_mm: [54, 28], outward_mm: [1, 0], wall_gap_mm: 6,
-      ...(face !== undefined ? { wall_gap_face_mm: face } : {}),
+      ...(face !== null ? { wall_gap_face_mm: face } : {}),
     }],
   });
 const deeperBox = (bbox: [number, number, number, number]) =>
@@ -762,7 +762,7 @@ describe("estFinish: wall_gap proving face narrows the step guard", () => {
   });
 
   test("absent face: reaching sibling priced as today, never invented", () => {
-    expect(estFinish(notchFace(undefined), tool, st, [deeperBox([54, 18, 70, 38])]))
+    expect(estFinish(notchFace(null), tool, st, [deeperBox([54, 18, 70, 38])]))
       .toBeCloseTo(28.598, 3);
   });
 

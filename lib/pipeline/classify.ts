@@ -1968,6 +1968,80 @@ export function islandWallGapMm(outerSegs: ClassSeg[], islandSegs: ClassSeg[]): 
   return best;
 }
 
+/** Proving face for the true island-to-wall gap
+ * (v426wallgapface): the outer-boundary LINE segment attaining
+ * islandWallGapMm, as [x1, y1, x2, y2], or null when no line
+ * segment attains it (an arc/circle/poly proving wall, or the
+ * sampled minimum misses the attaining segment). wall_gap_mm
+ * alone names no proving side, so the finish estimator's
+ * step-edge guard had to price whenever a qualifying sibling
+ * reached within a diameter of the island, even with its step
+ * edge on another wall (wallgapphantom §4.1). With the face,
+ * only a sibling that can be sharing that segment guards.
+ * Measured like the gap: each outer line segment's distance
+ * to the island boundary is the minimum over the segment's
+ * endpoints (exact distToClassSegs) and the island's sampled
+ * points (2-degree arc/circle samples, as the gap) of the
+ * point-to-segment distance — an over-estimate of the true
+ * segment distance, so a segment emitted here (sampled
+ * distance within 0.001 of the gap) truly attains the gap to
+ * that tolerance. Ties go to the longer segment: at a
+ * reentrant corner both faces attain the gap (L-notch y=44
+ * and x=44 both sit 6 from the island top), and the longer
+ * face is the channel the ring clips along, not the corner
+ * point. */
+export function islandWallGapFaceMm(
+  outerSegs: ClassSeg[],
+  islandSegs: ClassSeg[],
+): [number, number, number, number] | null {
+  const gap = islandWallGapMm(outerSegs, islandSegs);
+  if (!Number.isFinite(gap)) return null;
+  const islandPts: Pt[] = [];
+  for (const sg of islandSegs) {
+    if (sg.kind === "line") {
+      islandPts.push(sg.p1, sg.p2);
+    } else if (sg.kind === "arc") {
+      const sweep = pyMod(sg.a1 - sg.a0, 360) || 360;
+      const n = Math.max(1, Math.ceil(sweep / 2));
+      for (let i = 0; i <= n; i++) {
+        const a = ((sg.a0 + (sweep * i) / n) * Math.PI) / 180;
+        islandPts.push({ x: sg.c.x + sg.r * Math.cos(a), y: sg.c.y + sg.r * Math.sin(a) });
+      }
+    } else if (sg.kind === "circle") {
+      for (let i = 0; i < 180; i++) {
+        const a = (i * 2 * Math.PI) / 180;
+        islandPts.push({ x: sg.c.x + sg.r * Math.cos(a), y: sg.c.y + sg.r * Math.sin(a) });
+      }
+    } else {
+      islandPts.push(...sg.pts);
+    }
+  }
+  let best: { d: number; len: number; face: [number, number, number, number] } | null = null;
+  for (const sg of outerSegs) {
+    if (sg.kind !== "line") continue;
+    const dx = sg.p2.x - sg.p1.x;
+    const dy = sg.p2.y - sg.p1.y;
+    const len = Math.hypot(dx, dy);
+    if (!(len > 0)) continue;
+    let d = Math.min(
+      distToClassSegs(sg.p1.x, sg.p1.y, islandSegs),
+      distToClassSegs(sg.p2.x, sg.p2.y, islandSegs),
+    );
+    for (const pt of islandPts) {
+      const t = Math.max(0, Math.min(1,
+        ((pt.x - sg.p1.x) * dx + (pt.y - sg.p1.y) * dy) / (len * len)));
+      d = Math.min(d, Math.hypot(pt.x - (sg.p1.x + t * dx), pt.y - (sg.p1.y + t * dy)));
+    }
+    if (
+      best === null || d < best.d - 1e-9 ||
+      (Math.abs(d - best.d) <= 1e-9 && len > best.len)
+    ) {
+      best = { d, len, face: [sg.p1.x, sg.p1.y, sg.p2.x, sg.p2.y] };
+    }
+  }
+  return best !== null && best.d <= gap + 0.001 ? best.face : null;
+}
+
 /** Analytic inradius (mm) of a triangular pocket outline — r = A/s
  * (area over semiperimeter), exact and O(1) (V3's
  * _triangle_inradius, finding-6 (ii)). A triangle's inradius is
@@ -3700,6 +3774,15 @@ async function classifySolid(
         const wallGap = Number.isFinite(wallGapRaw)
           ? Math.floor((wallGapRaw + 1e-9) * 1000) / 1000
           : null;
+        // v426wallgapface: the outer line segment attaining
+        // that gap, when one does — the estimator's step-edge
+        // guard reads it so a qualifying sibling away from
+        // the proving face no longer prices the phantom
+        // (wallgapphantom §4.1). Null (arc/circle proving
+        // wall) emits nothing and prices as today.
+        const wallGapFace = wallGap !== null
+          ? islandWallGapFaceMm(segs, innerSegs)
+          : null;
         // V4.24 slice 8: the island's record for the estimator
         // — perimeter (the contour length is perim +
         // 2*pi*toolR), bbox (the blocked-interval model), start
@@ -3720,6 +3803,12 @@ async function classifySolid(
             start_mm: istart,
             outward_mm: iout,
             ...(wallGap !== null ? { wall_gap_mm: wallGap } : {}),
+            ...(wallGapFace !== null
+              ? {
+                  wall_gap_face_mm: wallGapFace.map((v) => pyRound(v, 3)) as
+                    [number, number, number, number],
+                }
+              : {}),
             ...(loopIndex >= 0 ? { loop_index: loopIndex } : {}),
           });
         }

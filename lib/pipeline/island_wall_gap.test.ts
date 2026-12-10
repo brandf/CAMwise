@@ -38,7 +38,7 @@ import {
   toolplanSettings,
   type PlanInputLayer,
 } from "./toolplan.ts";
-import { islandWallGapMm } from "./classify.ts";
+import { islandWallGapMm, islandWallGapFaceMm } from "./classify.ts";
 import type { ClassSeg } from "../geometry/index.ts";
 import type { ToolplanConfig } from "../model/index.ts";
 
@@ -214,5 +214,50 @@ describe("classifier: islandWallGapMm measures the true gap", () => {
 
   test("island touching the wall: gap 0", () => {
     expect(islandWallGapMm(rect(0, 0, 60, 60), rect(40, 20, 60, 40))).toBe(0);
+  });
+});
+
+// Proving face (wallgapphantom §4.1, v426wallgapface): the
+// outer line segment attaining the true gap, emitted as
+// islands[].wall_gap_face_mm so the estimator's step guard
+// can tell a sibling sharing that wall from one reaching
+// the island on another wall. No line attaining the gap
+// (arc/circle proving wall) emits nothing.
+describe("classifier: islandWallGapFaceMm names the proving face", () => {
+  const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
+    kind: "line",
+    p1: { x: x1, y: y1 },
+    p2: { x: x2, y: y2 },
+  });
+  const rect = (x0: number, y0: number, x1: number, y1: number): ClassSeg[] => [
+    line(x0, y0, x1, y0),
+    line(x1, y0, x1, y1),
+    line(x1, y1, x0, y1),
+    line(x0, y1, x0, y0),
+  ];
+
+  test("L-notch: the y=44 face, not the tied x=44 corner face", () => {
+    // Both reentrant faces sit 6 from the island top; the
+    // longer y=44 segment is the channel the ring clips
+    // along, so the tie goes to it.
+    const pts: [number, number][] = [[0, 0], [70, 0], [70, 70], [44, 70], [44, 44], [0, 44]];
+    const outer = pts.map((p, i) => line(p[0], p[1], pts[(i + 1) % 6]![0], pts[(i + 1) % 6]![1]));
+    expect(islandWallGapFaceMm(outer, rect(14, 18, 54, 38))).toEqual([44, 44, 0, 44]);
+  });
+
+  test("rect island: the right wall attains the side gap", () => {
+    expect(islandWallGapFaceMm(rect(0, 0, 60, 60), rect(35, 20, 55, 40)))
+      .toEqual([60, 0, 60, 60]);
+  });
+
+  test("offset circles: no line attains the gap, no face", () => {
+    const outer: ClassSeg[] = [{ kind: "circle", c: { x: 0, y: 0 }, r: 30 }];
+    const island: ClassSeg[] = [{ kind: "circle", c: { x: 15, y: 0 }, r: 10 }];
+    expect(islandWallGapFaceMm(outer, island)).toBeNull();
+  });
+
+  test("island touching the wall: the touched wall is the face", () => {
+    expect(islandWallGapFaceMm(rect(0, 0, 60, 60), rect(40, 20, 60, 40)))
+      .toEqual([60, 0, 60, 60]);
   });
 });

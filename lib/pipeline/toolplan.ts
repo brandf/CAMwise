@@ -2507,13 +2507,18 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
  * clipped via the bbox side gap against its loop bbox or
  * via wall_gap_mm under dia - 0.01 (the reentrant wall the
  * bbox proof cannot see), each under the same step-edge
- * guard — the wall_gap proof has no proving side, so its
- * guard is the reaching test alone (a step edge touching
- * the proving wall away from the island does not rescue
- * the ring; one reaching within a diameter of the island
- * can). A profile strictly containing the MERGED bbox is
- * the part outline, exempt; containing only the clipped
- * loop is not. Subtraction fires only on complete,
+ * guard — the wall_gap proof's guard is the reaching test
+ * alone unless the record carries the proving face
+ * (islands[].wall_gap_face_mm, v426wallgapface: the outer
+ * line segment attaining the gap), in which case only a
+ * qualifying sibling whose bbox comes within step
+ * tolerance of that segment can be sharing it and guards
+ * the zero; a sibling reaching within a diameter of the
+ * island on another wall cannot rescue the channel and no
+ * longer prices (wallgapphantom §4.1). A profile strictly
+ * containing the MERGED bbox is the part outline, exempt;
+ * containing only the clipped loop is not. Subtraction
+ * fires only on complete,
  * consistent attribution (loop_rings per loop, perim/shrink
  * sums matching the merged est, every island attributed):
  * the clipped loops and their islands price zero, the
@@ -2622,6 +2627,112 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
         sb[2] > outlineBb[2] + TOL && sb[3] > outlineBb[3] + TOL;
       return !outlineProfile;
     });
+    // Proving-face guard (v426wallgapface): when the record
+    // carries the outer line segment attaining wall_gap_mm,
+    // a step edge can rescue that channel only by sharing
+    // the segment — step_overcutOffsets fires on outer-loop
+    // segments lying on a deeper region's boundary (within
+    // its 0.02 mm boundary tolerance), and a shared portion
+    // lies inside the sibling's bbox. So the guard narrows
+    // from reaching-within-a-diameter to the sibling bbox
+    // coming within step tolerance of the face segment: a
+    // qualifying sibling east/south/west of the island, its
+    // step edge on another wall, no longer prices the
+    // phantom (wallgapphantom §4.1). A face-touching sibling
+    // still prices: it rescues the shorter-island form (46
+    // moves flown) even though the notch-quadrant form still
+    // clips, and the face alone cannot distinguish them.
+    // No bbox still proves nothing; the outline-profile
+    // exemption is the stepPossible one.
+    type Face = [number, number, number, number];
+    // Length of the face segment clipped to a bbox expanded
+    // by `expand` (Liang-Barsky); 0 when it misses.
+    const segClipLen = (face: Face, box: Bbox, expand: number): number => {
+      const dx = face[2] - face[0];
+      const dy = face[3] - face[1];
+      let t0 = 0;
+      let t1 = 1;
+      const clip = (p: number, q: number): boolean => {
+        if (p === 0) return q >= 0;
+        const r = q / p;
+        if (p < 0) {
+          if (r > t1) return false;
+          if (r > t0) t0 = r;
+        } else {
+          if (r < t0) return false;
+          if (r < t1) t1 = r;
+        }
+        return true;
+      };
+      const ok =
+        clip(-dx, face[0] - (box[0] - expand)) &&
+        clip(dx, box[2] + expand - face[0]) &&
+        clip(-dy, face[1] - (box[1] - expand)) &&
+        clip(dy, box[3] + expand - face[1]);
+      return ok ? Math.max(0, t1 - t0) * Math.hypot(dx, dy) : 0;
+    };
+    const stepPossibleOnFace = (face: Face, loopBb: Bbox | null): boolean =>
+      qualifying.some((other) => {
+        const sb = other.est.bbox_mm;
+        if (!validBox(sb)) return true;
+        const outlineBb = mergedBb ?? ((e.loop_count ?? 1) === 1 ? loopBb : null);
+        const outlineProfile =
+          other.operation === "profile" && outlineBb !== null &&
+          sb[0] < outlineBb[0] - TOL && sb[1] < outlineBb[1] - TOL &&
+          sb[2] > outlineBb[2] + TOL && sb[3] > outlineBb[3] + TOL;
+        if (outlineProfile) return false;
+        // 0.02 step boundary tolerance + 3 dp rounding slack.
+        return segClipLen(face, sb, 0.021) > 0.001;
+      });
+    // A usable proving face: finite, non-degenerate, on this
+    // loop's boundary (endpoints inside the loop bbox when
+    // known), at the recorded gap from the island bbox (the
+    // bbox distance never exceeds the true gap, so a face
+    // farther than wall_gap_mm + slack cannot be attaining
+    // it), and not crossing the island bbox while the gap
+    // is positive. Anything else is stale/hand-written
+    // nonsense and falls back to the reaching guard.
+    const validFace = (
+      face: unknown,
+      ib: Bbox,
+      loopBb: Bbox | null,
+      wallGap: number,
+    ): face is Face => {
+      if (
+        !Array.isArray(face) || face.length !== 4 ||
+        !face.every((v) => typeof v === "number" && Number.isFinite(v))
+      ) return false;
+      const f = face as Face;
+      if (Math.hypot(f[2] - f[0], f[3] - f[1]) <= 0.001) return false;
+      if (loopBb !== null) {
+        for (const [x, y] of [[f[0], f[1]], [f[2], f[3]]] as const) {
+          if (
+            x < loopBb[0] - TOL || x > loopBb[2] + TOL ||
+            y < loopBb[1] - TOL || y > loopBb[3] + TOL
+          ) return false;
+        }
+      }
+      if (wallGap > TOL && segClipLen(f, ib, 0) > TOL) return false;
+      if (segClipLen(f, ib, 0) > 0) return true;
+      const ptSeg = (px: number, py: number): number => {
+        const dx = f[2] - f[0];
+        const dy = f[3] - f[1];
+        const t = Math.max(0, Math.min(1,
+          ((px - f[0]) * dx + (py - f[1]) * dy) / (dx * dx + dy * dy)));
+        return Math.hypot(px - (f[0] + t * dx), py - (f[1] + t * dy));
+      };
+      const ptBox = (px: number, py: number): number =>
+        Math.hypot(
+          Math.max(ib[0] - px, 0, px - ib[2]),
+          Math.max(ib[1] - py, 0, py - ib[3]),
+        );
+      const dist = Math.min(
+        ptSeg(ib[0], ib[1]), ptSeg(ib[2], ib[1]),
+        ptSeg(ib[0], ib[3]), ptSeg(ib[2], ib[3]),
+        ptBox(f[0], f[1]), ptBox(f[2], f[3]),
+      );
+      return dist <= wallGap + TOL;
+    };
     // Does this island prove its loop's finish clipped, under
     // the step-edge guard? Bbox proof against the loop bbox,
     // or the classifier's true wall_gap_mm. An island bbox
@@ -2642,11 +2753,14 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
         if (proving.some(Boolean) && !stepPossible(ib, loopBb, proving)) return true;
       }
       const wallGap = isl.wall_gap_mm;
-      return (
-        typeof wallGap === "number" && Number.isFinite(wallGap) && wallGap >= 0 &&
-        wallGap < tool.dia_mm - 0.01 - 1e-9 &&
-        !stepPossible(ib, loopBb, null)
-      );
+      if (
+        typeof wallGap !== "number" || !Number.isFinite(wallGap) || wallGap < 0 ||
+        wallGap >= tool.dia_mm - 0.01 - 1e-9
+      ) return false;
+      const face = isl.wall_gap_face_mm;
+      return validFace(face, ib, loopBb, wallGap)
+        ? !stepPossibleOnFace(face, loopBb)
+        : !stepPossible(ib, loopBb, null);
     };
     const islands = e.islands!;
     // Single loop, no child outer: a proven clip flies no
