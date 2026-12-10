@@ -5315,6 +5315,24 @@ export function entryExit(e: E3Entry): { entry: [number, number]; exit: [number,
   // exit: (xEnd, yLast) from facingLineYs, zigzag from the
   // bottom, first line left->right, last line ends left
   // when the count is even, right when odd.
+  // V4.26 facingcentroidanchor: the outlines alone determine
+  // the flown entry/exit, so a facing whose start/outward
+  // anchor is absent or split (fix-up start-only record,
+  // merged first side anchorless, hand/stored est — no fresh
+  // producer emits outlines without the anchor; census in
+  // facing_centroid_anchor.test.ts) prices the same
+  // contour/raster points instead of the bbox centroid
+  // (synthetic centroid error 43.7-81.4 mm). Outlines but no
+  // contour and no raster: nothing flies, fall through to
+  // the centroid phantom below, unchanged.
+  if (op === "facing" && (est.start_mm === undefined || est.outward_mm === undefined)) {
+    const contour = facingContourStart(est, toolR);
+    if (contour !== undefined) {
+      const ends = facingRasterEnds(est, toolR, Math.max(e.tool.stepover_mm, 0.1));
+      const entry = contour ?? ends?.first ?? null;
+      if (entry !== null) return { entry, exit: ends?.last ?? entry };
+    }
+  }
   if (op === "facing" && est.start_mm !== undefined && est.outward_mm !== undefined) {
     const [sx, sy] = est.start_mm;
     const [ux, uy] = est.offset_mm ?? est.outward_mm;
