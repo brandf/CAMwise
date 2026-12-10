@@ -417,3 +417,73 @@ describe("segsCross tolerance (v426segscrosstolerance)", () => {
     expect(flownLen(3, 0.25, 9.525)).toBeCloseTo(260.124, 2);
   });
 });
+
+// v426trimoffsetd4 (trimnotchinteract §4.3): a notch of width w
+// offset outward by exactly d = w returns [] — d=w-0.001 and
+// d=w+0.001 both give the one lobe. The two mouth-corner arcs
+// (centres w apart, radius d = w) cross at 120°/60°, exactly a
+// 2°-sampled vertex of each arc piece; the splitter's proper-
+// crossing test sees zero determinants and its T-junction test
+// rejects endpoints, so the arcs never split at the crossing,
+// each whole arc fails pieceIsValid (its below-crossing part
+// sits closer than d to the opposite mouth corner), and the
+// kept chain gaps between the top segments. Same form inward:
+// a tooth of width w at d = -w. Exact CAD widths meeting exact
+// tool radii (w=3.175 notch, 1/4" tool R=3.175) hit this.
+describe("offsetLoopAll exact d = notch width (v426trimoffsetd4)", () => {
+  const mixed = () => polyLoop([
+    { x: 0, y: 0 }, { x: 90, y: 0 }, { x: 90, y: 50 },
+    { x: 64, y: 50 }, { x: 64, y: 49 }, { x: 44, y: 49 }, { x: 44, y: 50 },
+    { x: 24, y: 50 }, { x: 24, y: 30 }, { x: 20, y: 30 }, { x: 20, y: 50 },
+    { x: 0, y: 50 },
+  ]);
+  const notch = (w: number) => polyLoop([
+    { x: 0, y: 0 }, { x: 90, y: 0 }, { x: 90, y: 50 },
+    { x: 20 + w, y: 50 }, { x: 20 + w, y: 30 }, { x: 20, y: 30 },
+    { x: 20, y: 50 }, { x: 0, y: 50 },
+  ]);
+  const tooth = (w: number) => polyLoop([
+    { x: 0, y: 0 }, { x: 90, y: 0 }, { x: 90, y: 50 },
+    { x: 20 + w, y: 50 }, { x: 20 + w, y: 70 }, { x: 20, y: 70 },
+    { x: 20, y: 50 }, { x: 0, y: 50 },
+  ]);
+  function lobeLen(lobes: ReturnType<typeof offsetLoopAll>): number {
+    let t = 0;
+    for (const lobe of lobes) for (const s of lobe) {
+      if (s.kind === "line") t += Math.hypot(s.p2.x - s.p1.x, s.p2.y - s.p1.y);
+    }
+    return t;
+  }
+
+  test("mixed deep4x20 + shallow20x1 at exactly d=4 keeps its lobe", () => {
+    for (const d of [3.9, 3.999, 4, 4.001, 4.1]) {
+      const all = offsetLoopAll(mixed(), d);
+      expect(all.length).toBe(1);
+    }
+    // Length continuous through the boundary: 305.804 at 3.999,
+    // 305.817 at 4.001 (split-path chords), so ~305.81 at d=4.
+    expect(lobeLen(offsetLoopAll(mixed(), 4))).toBeCloseTo(305.81, 1);
+    expect(lobeAreas(offsetLoopAll(mixed(), 4))[0]!).toBeCloseTo(5653, -1);
+  });
+
+  test("notch width sweep: d = w exactly, several widths", () => {
+    for (const w of [2, 3, 4, 5, 6.35, 8, 10]) {
+      expect(offsetLoopAll(notch(w), w).length).toBe(1);
+      expect(offsetLoopAll(notch(w), w - 0.001).length).toBe(1);
+      expect(offsetLoopAll(notch(w), w + 0.001).length).toBe(1);
+    }
+  });
+
+  test("inward tooth width w at exactly d = -w keeps its lobe", () => {
+    for (const w of [4, 8]) {
+      expect(offsetLoopAll(tooth(w), -w).length).toBe(1);
+      expect(offsetLoopAll(tooth(w), -w + 0.001).length).toBe(1);
+      expect(offsetLoopAll(tooth(w), -w - 0.001).length).toBe(1);
+    }
+  });
+
+  test("degenerate stays empty: tiny square inward past collapse", () => {
+    const tiny = polyLoop([{ x: 0, y: 0 }, { x: 0.4, y: 0 }, { x: 0.4, y: 0.4 }, { x: 0, y: 0.4 }]);
+    expect(offsetLoopAll(tiny, -0.4)).toEqual([]);
+  });
+});
