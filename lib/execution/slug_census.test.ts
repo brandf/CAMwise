@@ -20,6 +20,22 @@
 // prices clearing per slug. This record pins the measured
 // totals so an implementation moves named numbers.
 //
+// Record qualification (v426censusrecords, censusdiv §4.2, Dec 10, 2026):
+// the figures above are the census-rule record, verbatim.
+// Census counted 2789.07 is the hole-slug subset, never validator
+// counted: census-era validator extra_kerf_void (mixed census
+// pitches 0.05 container/machined/real, 0.1 eight/kookabus) was
+// 4750.24 and current is 6853.23 (delta +2102.99 = excuseasym
+// +42.39 + kookgouge +2535.04 - kerfextra 474.44, censusdiv §0);
+// current hole-slug counted is 2829.05. The COUNTED_EQ_EXTRA
+// machined row never held: machined validator extra was 481.89
+// already at census (hole slug 92.82 + EM12.70 pocket corner
+// wedges 389.07) and has not moved; the eight P06 / kookabus
+// P02/P03 rows were census-era identities, since moved by
+// excuseasym (41.69 / 33.346 / 327.81 current). Pins below stay
+// census-rule; a §4.1 implementation re-baselines at named pitch
+// (census_divergence.test.ts pins the current table).
+//
 // Run: bun test lib/execution/slug_census.test.ts
 import { describe, test, expect } from "bun:test";
 

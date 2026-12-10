@@ -56,6 +56,20 @@
 // (machined + eight_parts) 36.86 s. The decision is
 // Brandon's (windowweb §4.1); this record only prices it.
 //
+// Record qualification (v426censusrecords, censusdiv §4.2, Dec 10, 2026):
+// the figures above are the census-rule record, verbatim.
+// The capture denominator 2789.07 is the hole-slug subset, never validator
+// counted: census-era validator extra_kerf_void (mixed census
+// pitches) was 4750.24 and current is 6853.23 — pocket/kerf
+// residue (machined wedges 389.07, kookabus P01 3551.696
+// current) is outside this price, not captured by it. The
+// 2443.27 / 87.6% capture is per-component census rule;
+// current hole-slug counted is 2829.05 and the per-loop
+// hybrid captures 2467.90 = 87.2% (~0.3 points moved, under
+// the 5-point re-price trigger; slug areas unchanged, so
+// the seconds above stand, censusdiv §0). Pins below stay
+// census-rule.
+//
 // Run: bun test lib/execution/slug_clearprice.test.ts
 import { describe, test, expect } from "bun:test";
 import {

@@ -88,6 +88,19 @@
 // with in-plan EM1.00: 8.04 s integrated (zero comps
 // 2.48 + tabFloor 5.56).
 //
+// Record qualification (v426censusrecords, censusdiv §4.2, Dec 10, 2026):
+// the classes above (zero-counted 372.47 mm3 and counted
+// 2789.07) are the census-rule record, verbatim; counted
+// 2789.07 is the hole-slug subset, never validator
+// counted. Census-era validator extra_kerf_void (mixed
+// census pitches) was 4750.24 and current is 6853.23;
+// current hole-slug counted is 2829.05 (excuseasym
+// above-band share inside the same components). The
+// zero-counted classes and their prices stand as the
+// census-rule record; a §4.1 implementation re-baselines
+// counted/zero at named pitch (census_divergence.test.ts
+// pins the current counted table).
+//
 // Run: bun test lib/execution/slug_zeroresidue.test.ts
 import { describe, test, expect } from "bun:test";
 import {
