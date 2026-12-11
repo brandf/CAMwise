@@ -501,7 +501,10 @@ describe("offsetLoopAll exact d = notch width (v426trimoffsetd4)", () => {
   test("degenerate stays empty: tiny square inward past collapse", () => {
     const tiny = polyLoop([{ x: 0, y: 0 }, { x: 0.4, y: 0 }, { x: 0.4, y: 0.4 }, { x: 0, y: 0.4 }]);
     expect(offsetLoopAll(tiny, -0.4)).toEqual([]);
-/ v426socketnotchnull (hookarcbite §4.3): a 270° socket (r5,
+  });
+});
+
+// v426socketnotchnull (hookarcbite §4.3): a 270° socket (r5,
 // mouth on the top edge) plus a 4x20 rectangular notch — each
 // feature alone offsets outward at d>=5, together offsetLoopAll
 // returned [] (either notch edge), so the generator dropped a

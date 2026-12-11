@@ -3468,6 +3468,7 @@ function filledChildRuns(
     }
   }
   return runs;
+}
 
 /** The filled outline's tangent-arc add-back at offset d
  * (v426filledtipaddback): sum (2*tan(theta/2) - theta) *
