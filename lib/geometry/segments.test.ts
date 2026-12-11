@@ -2393,6 +2393,22 @@ expect(contourFactors(stair([1, 1, 1], [1, 1])).stairTreads).toEqual([[0, 40, 1,
 // rect, L, tab carry no record. RED on the base:
 // outerLobes is an empty stub.
 describe("contourFactors outerLobes (v426elbowlobeband)", () => {
+
+// contourFactors arcBiteBoth (v426arcneighbourbite,
+// twobiteshared §4.2): a semicircular bite with tangent
+// CONVEX arc neighbours on BOTH sides and line far
+// neighbours carries one record [r, thetaPrev, Rprev,
+// thetaNext, Rnext] (CCW traversal). At d >= r the bite
+// drops and the offset neighbour arcs trim at their
+// north circle-circle intersection — the arc-arc trim
+// rule outerContourPerim prices (factor over flown
+// 7.835 at d6.35, 10.997 at d10 on R8+r5+R6; T resid
+// <= 0.017 over 233 sweep cases, probe §0). Line-
+// neighbour bites (arcbitemouth), one-sided arc
+// neighbours and shared-line clusters (twobiteshared),
+// kinked mouths and concave neighbours carry no record
+// here — disjoint forms, no double subtract at stack.
+describe("contourFactors arcBiteBoth (v426arcneighbourbite)", () => {
   const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
     kind: "line",
     p1: { x: x1, y: y1 },
@@ -2503,3 +2519,61 @@ describe("contourFactors outerLobes (v426elbowlobeband)", () => {
   });
 });
 
+  const arc = (cx: number, cy: number, r: number, a0: number, a1: number): ClassSeg => ({
+    kind: "arc",
+    c: { x: cx, y: cy },
+    r,
+    a0,
+    a1,
+  // R8 east + bite r5 + R6 west, tangent mouths, line far
+  // neighbours (the twobiteshared arc-both shape).
+  const both: ClassSeg[] = [
+    line(0, 0, 90, 0), line(90, 0, 90, 28), line(90, 28, 58, 28),
+    arc(58, 20, 8, 90, 180), arc(45, 20, 5, 180, 0), arc(34, 20, 6, 0, 90),
+    line(34, 26, 0, 26), line(0, 26, 0, 0),
+  ];
+
+  test("arc neighbours both sides read [[5, pi/2, 8, pi/2, 6]]", () => {
+    expect(contourFactors(both).arcBiteBoth).toEqual([
+      [5, Math.PI / 2, 8, Math.PI / 2, 6],
+    ]);
+
+  test("CW-wound listing reads the same record", () => {
+    const cw: ClassSeg[] = [...both].reverse().map((s) =>
+    expect(contourFactors(cw).arcBiteBoth).toEqual([
+      [5, Math.PI / 2, 8, Math.PI / 2, 6],
+    ]);
+
+  test("controls: line/one-sided/shared-line bites and rect carry no record", () => {
+    const single = [
+      line(0, 0, 80, 0), line(80, 0, 80, 20), line(80, 20, 55, 20),
+      arc(50, 20, 5, 180, 0), line(45, 20, 0, 20), line(0, 20, 0, 0),
+    ];
+    const arcWest = [
+      line(0, 0, 80, 0), line(80, 0, 80, 20), line(80, 20, 55, 20),
+      arc(50, 20, 5, 180, 0), arc(37, 20, 8, 0, 90),
+      line(37, 28, 0, 28), line(0, 28, 0, 0),
+    ];
+    const arcEast = [
+      line(0, 0, 80, 0), line(80, 0, 80, 28), line(80, 28, 58, 28),
+      arc(58, 20, 8, 90, 180), arc(45, 20, 5, 180, 0),
+      line(40, 20, 0, 20), line(0, 20, 0, 0),
+    ];
+    const twoBites = [
+      line(0, 0, 80, 0), line(80, 0, 80, 20), line(80, 20, 63, 20),
+      arc(60, 20, 3, 180, 0), line(57, 20, 25, 20), arc(20, 20, 5, 180, 0),
+      line(15, 20, 0, 20), line(0, 20, 0, 0),
+    ];
+    const rect = [line(0, 0, 30, 0), line(30, 0, 30, 20), line(30, 20, 0, 20), line(0, 20, 0, 0)];
+    for (const cs of [single, arcWest, arcEast, twoBites, rect]) {
+      expect(contourFactors(cs).arcBiteBoth).toEqual([]);
+
+  test("kinked mouth (east arc exit tangent 30deg off) carries no record", () => {
+    // East arc R8 ending at the bite entry (50, 20) heading
+    // south+30deg: centre (50+8cos60, 20+8sin60).
+    const kinked: ClassSeg[] = [
+      line(0, 0, 90, 0), line(90, 0, 90, 31.928), line(90, 31.928, 61.928, 31.928),
+      arc(54, 26.928, 8, 120, 210), arc(45, 20, 5, 180, 0), arc(34, 20, 6, 0, 90),
+      line(34, 26, 0, 26), line(0, 26, 0, 0),
+    ];
+    expect(contourFactors(kinked).arcBiteBoth).toEqual([]);

@@ -237,3 +237,23 @@ describe("mergeLayerEstimate contour_arc_bite_chains (v426twobiteshared)", () =>
     expect(e2.contour_arc_bite_chains).toEqual([chain]);
   });
 });
+
+// v426arcneighbourbite: arc-both bite records concatenate
+// per outline; a hostile non-array side contributes
+// nothing (arcbitemouth verifier lesson).
+describe("mergeLayerEstimate contour_arc_bite_both (v426arcneighbourbite)", () => {
+  test("valid + valid concatenates; non-array sides keep the valid list", () => {
+    const e0: LayerEstimate = { contour_arc_bite_both: [[5, 1.571, 8, 1.571, 6]] };
+    mergeLayerEstimate(e0, { contour_arc_bite_both: [[3, 1.571, 8, 1.571, 6]] });
+    expect(e0.contour_arc_bite_both).toEqual([
+      [5, 1.571, 8, 1.571, 6],
+      [3, 1.571, 8, 1.571, 6],
+    ]);
+    const hostile = { contour_arc_bite_both: [[5, 1.571, 8, 1.571, 6]] } as LayerEstimate;
+    mergeLayerEstimate(hostile, { contour_arc_bite_both: { a: 1 } } as unknown as LayerEstimate);
+    expect(hostile.contour_arc_bite_both).toEqual([[5, 1.571, 8, 1.571, 6]]);
+    const hostile0 = { contour_arc_bite_both: "x" } as unknown as LayerEstimate;
+    mergeLayerEstimate(hostile0, { contour_arc_bite_both: [[5, 1.571, 8, 1.571, 6]] });
+    expect(hostile0.contour_arc_bite_both).toEqual([[5, 1.571, 8, 1.571, 6]]);
+  });
+});
