@@ -5219,6 +5219,56 @@ function estPocketIsland(
     }
   }
 
+  // Unproven-shape island area witness
+  // (v426islandunknownshape, bigislandoverlap §4.3 /
+  // areawitnessproof §4.2): a rect claim already refuses an
+  // island whose shape the record does not prove (above),
+  // but a circle claim admits any plausible island, and the
+  // proven-shape witnesses cannot run — their discrete
+  // convention points need islA, which an unproven shape
+  // does not determine. islA is still bounded above by the
+  // record alone: iw*ih (bbox) and perim^2/(4*pi)
+  // (isoperimetric; inflated 3% because a densified-polygon
+  // perim reading understates the true perim — 12-gon
+  // chord/arc 0.9886, squared 0.977). No positive lower
+  // bound exists (a thin diagonal band / cross spans the
+  // bbox with area -> 0 at comparable perim), so islA ranges
+  // over (0, islAmax] and the circle claim's legit areas —
+  // classifier densified outer 0.75*W*H, true outer
+  // pi/4*W*H, hand/densified/mixed outer-minus-island, plus
+  // merged child outer areas bounded by child bbox areas —
+  // form the continuum [0.75*W*H-islAmax,
+  // pi/4*W*H+childBboxSum]. Outside it (1% tolerance) the
+  // area refutes the circle claim: refuse to the
+  // absent-field twin. Inside it a rect hand area with a
+  // large islA is indistinguishable from a circle hand area
+  // (both islA readings in (0, islAmax]) and stays admitted
+  // by decision. Proven circle/rect islands are untouched
+  // (their point/interval gates own them); absent area and
+  // area 0 carry no witness; a hostile area reads the
+  // descriptor guard's bbox area and refuses like W*H.
+  if (angles.length === 0 && outerW > 0 && outerH > 0) {
+    const iw = isl.bbox_mm[2] - isl.bbox_mm[0];
+    const ih = isl.bbox_mm[3] - isl.bbox_mm[1];
+    const shapeTol = Math.max(0.01, 0.002 * isl.perim_mm);
+    const islCircle =
+      Math.abs(iw - ih) <= Math.max(0.01, 0.002 * iw) && Math.abs(isl.perim_mm - Math.PI * iw) <= shapeTol;
+    const islRect = iw > 0 && ih > 0 && Math.abs(isl.perim_mm - 2 * (iw + ih)) <= shapeTol;
+    const area = e.area_mm2;
+    if (!islCircle && !islRect && typeof area === "number" && Number.isFinite(area) && area > 0) {
+      const islAmax = Math.min(iw * ih, (isl.perim_mm * isl.perim_mm) / (4 * Math.PI) * 1.03);
+      const childBboxSum = childOuters.reduce(
+        (s, c) => s + (c.bbox_mm[2] - c.bbox_mm[0]) * (c.bbox_mm[3] - c.bbox_mm[1]),
+        0,
+      );
+      const lo = 0.75 * outerW * outerH - islAmax;
+      const hi = (Math.PI / 4) * outerW * outerH + childBboxSum;
+      if (area < lo - Math.max(0.01 * Math.abs(lo), 0.5) || area > hi + Math.max(0.01 * hi, 0.5)) {
+        return null;
+      }
+    }
+  }
+
   const feed = Math.max(tool.feed_mm_s, 0.1);
   const plunge = Math.max(tool.plunge_mm_s, 0.1);
   const stepdown = Math.max(estStepdownMm(tool), 0.1);
