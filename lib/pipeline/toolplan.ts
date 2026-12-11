@@ -8191,6 +8191,78 @@ function vanishStepRescuePossible(
   });
 }
 
+/** Per-loop bbox proven-empty proof (v426multiloopbboxgap,
+ * negocphantom §4.2): a merged multi-loop layer's union bbox
+ * cannot prove emptiness (2x80x12 union half 18 > genWallOff
+ * 13.175 at oc-10) although every loop's own bbox half-width
+ * (6) can — an outline's inradius is at most its bbox min
+ * dim / 2, so genWallOff past every half + 0.03 (the flown
+ * sliver band: excess 0.02 flies, 0.03 empty) means no loop
+ * forms a ring. This is the general proof where the collapse
+ * records are capped (9999), inflated, or absent; fresh
+ * per-loop bbox emission is v426multiloopexact/ringbboxemit,
+ * the collapse-records guard v426negocphantom. Records are
+ * trusted only when internally consistent with the merged
+ * descriptors: one per contour, plausible bboxes contained
+ * in the merged bbox whose union reproduces it, perim_mm
+ * summing to the merged perimeter with each spanning its
+ * bbox (perim >= 2*max side), and min_width not refuting
+ * the smallest claimed min dim (classifier min_width is the
+ * min-fold of loop bbox min dims, folded only downward).
+ * Ledge-notched (filled) and island forms stand down
+ * byte-identical, as does any absent/hostile record. */
+function pocketPerLoopBboxEmpty(
+  layer: PlanInputLayer,
+  contours: number,
+  perim: number,
+  minWidth: number,
+  genWallOff: number,
+  toolR: number,
+): boolean {
+  const e = layer.est;
+  const rings = e.loop_rings;
+  if (contours <= 1 || !Array.isArray(rings) || rings.length !== contours) return false;
+  if ((e.island_count ?? 0) >= 1 || !(minWidth > 0)) return false;
+  const merged = e.bbox_mm;
+  if (!plausibleBbox(merged)) return false;
+  const ledgeLike = (ns: unknown): boolean =>
+    Array.isArray(ns) &&
+    ns.some(
+      (n) =>
+        n !== null && typeof n === "object" &&
+        Number.isFinite((n as PocketNotch).width_mm) &&
+        Number.isFinite((n as PocketNotch).mouth_mm) &&
+        (n as PocketNotch).width_mm < 2 * toolR &&
+        (n as PocketNotch).mouth_mm <= 2 * toolR,
+    );
+  if (ledgeLike(e.notches)) return false;
+  let perimSum = 0;
+  let minDimMin = Infinity;
+  const union: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const r of rings) {
+    if (r === null || typeof r !== "object") return false;
+    const b = r.bbox_mm;
+    if (!plausibleBbox(b)) return false;
+    if (b[0] < merged[0] - 0.01 || b[1] < merged[1] - 0.01 ||
+        b[2] > merged[2] + 0.01 || b[3] > merged[3] + 0.01) return false;
+    if (typeof r.perim_mm !== "number" || !Number.isFinite(r.perim_mm) || r.perim_mm < 0) return false;
+    const w = b[2] - b[0];
+    const h = b[3] - b[1];
+    if (r.perim_mm < 2 * Math.max(w, h) - 0.01) return false;
+    if (!Array.isArray(r.notches) || ledgeLike(r.notches)) return false;
+    if (!(Math.min(w, h) / 2 + 0.03 < genWallOff)) return false;
+    perimSum += r.perim_mm;
+    minDimMin = Math.min(minDimMin, Math.min(w, h));
+    union[0] = Math.min(union[0], b[0]);
+    union[1] = Math.min(union[1], b[1]);
+    union[2] = Math.max(union[2], b[2]);
+    union[3] = Math.max(union[3], b[3]);
+  }
+  if (Math.abs(perimSum - perim) > 0.001 * contours + 0.001) return false;
+  if (union.some((v: number, i: number) => Math.abs(v - merged[i]!) > 0.01)) return false;
+  return minWidth <= minDimMin + 0.03;
+}
+
 export function estPocket(
   layer: PlanInputLayer,
   tool: PlanTool,
@@ -8538,6 +8610,14 @@ export function estPocket(
   const inr = e.inradius_mm;
   if (inr !== undefined && contours === 1 && inr + 0.071 <= genWallOff) {
     return vanishRescuePrice();
+  }
+  // Per-loop bbox proven-empty guard (v426multiloopbboxgap):
+  // every loop's own bbox half-width + 0.03 below genWallOff
+  // proves no loop forms a ring, where the merged bbox and
+  // capped/absent collapse records cannot. See
+  // pocketPerLoopBboxEmpty for the consistency gates.
+  if (pocketPerLoopBboxEmpty(layer, contours, perim, minWidth, genWallOff, toolR)) {
+    return 0;
   }
   // Island branch (V4.24 slice 8): an island pocket is priced
   // by its entries, never by the slot/MRR area sweep — the

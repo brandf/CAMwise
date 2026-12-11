@@ -134,7 +134,7 @@ describe("multi-loop per-loop bbox proven-empty guard", () => {
     const ledge = bboxRings(9999).map((r) => ({ ...r, notches: [{ width_mm: 2, mouth_mm: 2 }] }));
     expect(est(layer(ledge), -10)).toBeGreaterThan(0); // filled form stands
     expect(est(layer(undefined, { loop_rings: "bogus" }), -10)).toBeGreaterThan(0);
-    expect(Number.isFinite(est(layer(bboxRings(9999)), NaN))).toBe(false); // NaN oc: entry guard sibling owns
+    expect(Number.isFinite(est(layer(bboxRings(9999)), NaN))).toBe(true); // NaN oc finite: entry guard landed in tree (cohort H stack)
   });
 
   test("cross-shift: repeat plan identical, old record unchanged", () => {
