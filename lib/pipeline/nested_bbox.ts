@@ -189,6 +189,13 @@ export function translateIslands(
       if (face !== null) rec.wall_gap2_face_mm = face;
       else delete rec.wall_gap2_face_mm;
     }
+    // The third-channel face is absolute XY too
+    // (v426thirdchannel) and shifts with the island.
+    if (r.wall_gap3_face_mm !== undefined) {
+      const face = translateFace(r.wall_gap3_face_mm, dx, dy);
+      if (face !== null) rec.wall_gap3_face_mm = face;
+      else delete rec.wall_gap3_face_mm;
+    }
     out.push(rec);
   }
   return out;

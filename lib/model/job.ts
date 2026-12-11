@@ -396,6 +396,25 @@ export interface IslandRecord {
   wall_gap2_mm?: number;
   wall_gap2_face_mm?: [number, number, number, number];
   wall_gap2_clip_mm?: [number, number, number, number];
+  /** Third channel (v426thirdchannel, secondchannelrecord
+   * §4.1): the narrowest outer line face that is neither the
+   * proving face nor the second channel (wall_gap2_*,
+   * v426secondchannelrecord) and not collinear with either —
+   * wall_gap3_mm (sampled segment distance, rounded down
+   * 3 dp), wall_gap3_face_mm (the segment), wall_gap3_clip_mm
+   * (its attaining interval + trims, the wall_gap_clip_mm
+   * form). A third sub-dia channel clips while sibling step
+   * edges rescue both recorded channels (notch host east 6 /
+   * south 6 rescued, west tab 6.2 to the notch face flies 0
+   * vs legit third-gap-10 twin 50, identical first record),
+   * and the two-face record could not name it. The estimator
+   * runs the same channel proof on the third channel. Absent
+   * means the layer predates the fields or the host has no
+   * third line face: the estimator prices as today, never
+   * invented. */
+  wall_gap3_mm?: number;
+  wall_gap3_face_mm?: [number, number, number, number];
+  wall_gap3_clip_mm?: [number, number, number, number];
   /** Island-to-loop attribution (v426loopislandattr): the
    * index into the layer est's `loop_rings` of the outer
    * loop containing this island, in classifier order. The

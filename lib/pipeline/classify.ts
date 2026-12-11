@@ -3635,7 +3635,9 @@ type FoundFace = {
  * of the true segment distance) and whether that distance is
  * attained at an interior point of the segment (an
  * endpoint-only attainment is the neighbouring segment's
- * corner, not this segment's channel). */
+ * corner, not this segment's channel). Shared by the proving,
+ * second (v426secondchannelrecord, awaiting cohort merge) and
+ * third (v426thirdchannel) channel rankings. */
 function islandLineFaceDistances(
   outerSegs: ClassSeg[],
   islandSegs: ClassSeg[],
@@ -4845,6 +4847,96 @@ export function islandWallGapSecondArcMm(
   });
   if (face === null) return null;
   return { gap: best.d, face, clip: null };
+}
+
+/** Third-channel record (v426thirdchannel,
+ * secondchannelrecord §4.1): the narrowest outer LINE face
+ * that is neither the proving face nor the second channel
+ * (the narrowest non-proving, non-collinear face —
+ * v426secondchannelrecord's wall_gap2_* pick, recomputed
+ * here so the third ranking excludes exactly the face that
+ * slice records; composition at stack, no duplicate record)
+ * and not collinear with either (a collinear continuation is
+ * the same channel; its shortened step interval would invent
+ * a transition at the split), as { gap, face, clip } for
+ * islands[].wall_gap3_*. A third sub-dia channel clips while
+ * sibling step edges rescue both recorded channels — notch
+ * host east 6 / south 6 rescued, west tab 6.2 to the notch
+ * face flies 0 vs legit third-gap-10 twin 50 with an
+ * identical first record — and no stored field named it.
+ * Endpoint-only attainments whose neighbouring segment
+ * attains at least as close are skipped: that distance is
+ * the neighbour's corner, not this segment's channel. Ties
+ * go to the longer segment, as the proving face. The gap is
+ * the sampled segment distance (an over-estimate of the true
+ * channel width, so a recorded gap under dia - 0.01 proves
+ * the true channel narrower); the caller rounds it down
+ * 3 dp like wall_gap_mm. Null when the outer loop has no
+ * third line face (a circle host): the estimator prices as
+ * today. */
+export function islandWallGapThirdMm(
+  outerSegs: ClassSeg[],
+  islandSegs: ClassSeg[],
+): {
+  gap: number;
+  face: [number, number, number, number];
+  clip: [number, number, number, number] | null;
+} | null {
+  const proving = islandWallGapFaceSeg(outerSegs, islandSegs);
+  const dists = islandLineFaceDistances(outerSegs, islandSegs);
+  const byIndex = new Map(dists.map((c) => [c.index, c]));
+  const nSegs = outerSegs.length;
+  const collinearWith = (
+    ref: [number, number, number, number] | null,
+    face: [number, number, number, number],
+  ): boolean => {
+    if (ref === null) return false;
+    const [ax, ay, bx, by] = ref;
+    const dx = bx - ax;
+    const dy = by - ay;
+    const len = Math.hypot(dx, dy);
+    if (!(len > 0)) return false;
+    const cross = (px: number, py: number) =>
+      Math.abs((px - ax) * dy - (py - ay) * dx) / len;
+    return cross(face[0], face[1]) <= 0.002 && cross(face[2], face[3]) <= 0.002;
+  };
+  const pick = (
+    excluded: { index: number; face: [number, number, number, number] }[],
+  ): (typeof dists)[number] | null => {
+    let best: (typeof dists)[number] | null = null;
+    for (const cand of dists) {
+      if (excluded.some((e) => cand.index === e.index)) continue;
+      if (excluded.some((e) => collinearWith(e.face, cand.face))) continue;
+      if (!cand.interior) {
+        const prev = byIndex.get((cand.index - 1 + nSegs) % nSegs);
+        const next = byIndex.get((cand.index + 1) % nSegs);
+        if (
+          (prev !== undefined && prev.d <= cand.d + 0.001) ||
+          (next !== undefined && next.d <= cand.d + 0.001)
+        ) continue;
+      }
+      if (
+        best === null || cand.d < best.d - 1e-9 ||
+        (Math.abs(cand.d - best.d) <= 1e-9 && cand.len > best.len)
+      ) {
+        best = cand;
+      }
+    }
+    return best;
+  };
+  const excluded: { index: number; face: [number, number, number, number] }[] =
+    proving !== null ? [{ index: proving.index, face: proving.face }] : [];
+  const second = pick(excluded);
+  if (second !== null) excluded.push({ index: second.index, face: second.face });
+  const best = pick(excluded);
+  if (best === null || !Number.isFinite(best.d)) return null;
+  const found: FoundFace = { index: best.index, gap: best.d, face: best.face };
+  return {
+    gap: best.d,
+    face: best.face,
+    clip: islandWallGapClipForMm(outerSegs, islandSegs, found) ??
+      islandWallGapArcClipForMm(outerSegs, islandSegs, found),
+  };
 }
 
 /** Shared-step record for the proving face
@@ -7089,6 +7181,12 @@ async function classifySolid(
         // v426secondchannelrecord's, stacked beside this).
         const wallGapSecondArc = wallGap !== null
           ? islandWallGapSecondArcMm(segs, innerSegs)
+        // v426thirdchannel: the third channel's gap/face/
+        // attaining interval, so a sub-dia channel on a third
+        // face proves its clip even when sibling step edges
+        // rescue both recorded channels.
+        const wallGapThird = wallGap !== null
+          ? islandWallGapThirdMm(segs, innerSegs)
           : null;
         // v426sharedsteprecord: proven shared-step pairs on
         // the proving face against deeper pockets sharing
@@ -7235,6 +7333,17 @@ async function classifySolid(
                   wall_gap2_face_mm: wallGapSecondArc.face.map(
                     (v) => pyRound(v, 3),
                   ) as [number, number, number, number],
+                }
+            ...(wallGapThird !== null
+              ? {
+                  wall_gap3_mm:
+                    Math.floor((wallGapThird.gap + 1e-9) * 1000) / 1000,
+                  wall_gap3_face_mm: wallGapThird.face.map(
+                    (v) => pyRound(v, 3),
+                  ) as [number, number, number, number],
+                  ...(wallGapThird.clip !== null
+                    ? { wall_gap3_clip_mm: wallGapThird.clip }
+                    : {}),
                 }
               : {}),
             ...(loopIndex >= 0 ? { loop_index: loopIndex } : {}),

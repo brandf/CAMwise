@@ -42,6 +42,8 @@ import {
   type PlanInputLayer,
 } from "./toolplan.ts";
 import { translateIslands } from "./nested_bbox.ts";
+import { islandWallGapThirdMm } from "./classify.ts";
+import type { ClassSeg } from "../geometry/index.ts";
 import type { ToolplanConfig } from "../model/index.ts";
 
 const CFG: ToolplanConfig = {
@@ -169,7 +171,7 @@ describe("estFinish: legit / hostile third records still price", () => {
     expect(est([host(55, {
       wall_gap3_mm: 10,
       wall_gap3_face_mm: [45, 55, 45, 40],
-      wall_gap3_clip_mm: [5, 13, 0, 0],
+      wall_gap3_clip_mm: [0, 15, 0, 0],
     }), east(), south()])).toBeCloseTo(27.133, 3);
   });
   test("old stored record without third fields: priced as today", () => {
@@ -272,5 +274,48 @@ describe("generator: third channel clips, legit twin flies", () => {
       }), east(), south()]);
     expect(legit.moves).toBe(50);
     expect(legit.estS).toBeCloseTo(27.133, 3);
+  });
+});
+
+// Classifier emission: the third face is the narrowest line
+// face that is neither proving nor second nor collinear.
+describe("classifier: islandWallGapThirdMm names the third channel", () => {
+  const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
+    kind: "line", p1: { x: x1, y: y1 }, p2: { x: x2, y: y2 },
+  });
+  const polySegs = (pts: Pt[]): ClassSeg[] =>
+    pts.map((pt, i) => line(pt[0], pt[1], pts[(i + 1) % pts.length]![0], pts[(i + 1) % pts.length]![1]));
+  const rectSegs = (x0: number, y0: number, x1: number, y1: number) =>
+    polySegs([[x0, y0], [x1, y0], [x1, y1], [x0, y1]]);
+  const notchSegs = polySegs(
+    [[20, 20], [80, 20], [80, 80], [20, 80], [20, 55], [45, 55], [45, 40], [20, 40]]);
+  const islSegs = (tabX: number) => polySegs(
+    [[55, 26], [74, 26], [74, 65], [55, 65], [55, 50], [tabX, 50], [tabX, 42], [55, 42]]);
+
+  test("notch east6/south6/tab6.2: notch face, clip [5,13,0,0]", () => {
+    const third = islandWallGapThirdMm(notchSegs, islSegs(51.2));
+    expect(third?.gap).toBeCloseTo(6.2, 9);
+    expect(third?.face).toEqual([45, 55, 45, 40]);
+    expect(third?.clip).toEqual([5, 13, 0, 0]);
+    const legit = islandWallGapThirdMm(notchSegs, islSegs(55));
+    expect(legit?.gap).toBeCloseTo(10, 9);
+    expect(legit?.face).toEqual([45, 55, 45, 40]);
+  });
+  test("rect 6/6: third is the far north face at 34", () => {
+    const third = islandWallGapThirdMm(
+      rectSegs(20, 20, 80, 80), rectSegs(54, 26, 74, 46));
+    expect(third?.gap).toBeCloseTo(34, 9);
+    expect(third?.face).toEqual([80, 80, 20, 80]);
+  });
+  test("collinear split proving/second walls are not the third", () => {
+    // South and east walls split at midpoints; island E6/S6.
+    const outer = polySegs([[20, 20], [50, 20], [80, 20], [80, 50], [80, 80], [20, 80]]);
+    const third = islandWallGapThirdMm(outer, rectSegs(54, 26, 74, 46));
+    expect(third?.face).toEqual([80, 80, 20, 80]);
+    expect(third?.gap).toBeCloseTo(34, 9);
+  });
+  test("circle host: no third line face, null", () => {
+    const outer: ClassSeg[] = [{ kind: "circle", c: { x: 50, y: 50 }, r: 30 }];
+    expect(islandWallGapThirdMm(outer, rectSegs(55, 45, 65, 55))).toBeNull();
   });
 });

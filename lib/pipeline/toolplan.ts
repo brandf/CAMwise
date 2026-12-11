@@ -14184,13 +14184,20 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
         return false;
       }
       if (bboxGap !== null && wallGap > bboxGap + 0.002) return false;
-      // One channel's proof, shared by the proving channel
-      // and the second channel (v426secondchannelrecord).
+      // One channel's proof, shared by the proving, second
+      // (v426secondchannelrecord / v426arcsecondchannel) and
+      // third (v426thirdchannel) channels: an OR over the
+      // recorded channels — a gate failure on one channel
+      // falls through to the next, never returns false for
+      // the whole island (old records carrying only
+      // wall_gap3_*, or a legit/hairline wall_gap2, still
+      // reach the third proof and vice versa).
       const channelProves = (
         gap: number,
         face: unknown,
         clip: unknown,
         arc?: unknown,
+        noFaceFallback = false,
       ): boolean => {
         // Sub-toolR band (wallgapphantom §4.3): no step ring
         // rescues 0.01 < g < toolR - 0.01 (see doc), so
@@ -14200,54 +14207,69 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
         if (gap > 0.01 && gap < tool.dia_mm / 2 - 0.01 - 1e-9) return true;
         if (gap >= tool.dia_mm - 0.01 - 1e-9) return false;
         if (!validFace(face, ib, loopBb, gap)) {
-          return !stepPossible(ib, loopBb, null, identity, noOutlineExemption);
+          return noFaceFallback &&
+            !stepPossible(ib, loopBb, null, identity, noOutlineExemption);
         }
         return intervalProvesClip(face, clip, gap, loopBb, ib) ||
           (arc !== undefined &&
             arcProvesClip(face, arc, ib, gap, loopBb)) ||
           !stepPossibleOnFace(face, loopBb, noOutlineExemption);
       };
-      if (channelProves(wallGap, isl.wall_gap_face_mm, isl.wall_gap_clip_mm, isl.wall_gap_arc_mm)) {
+      if (channelProves(wallGap, isl.wall_gap_face_mm, isl.wall_gap_clip_mm, isl.wall_gap_arc_mm, true)) {
         return true;
       }
-      // Second channel (v426secondchannelrecord,
-      // stepcornerchannel §4.1/§4.2/§4.5): the narrowest
-      // non-proving, non-collinear face, recorded as
-      // wall_gap2_*. It clips while a sibling step edge
-      // rescues the proving channel (partial-share south
-      // 6/6, non-rect notch west channel), so it carries the
-      // same proof. Consistency gates: a hairline, negative,
-      // non-finite, or below-the-proving-gap second value is
-      // hand-written nonsense and proves nothing (the
-      // classifier's second gap never undercuts the proving
-      // gap, and a hairline first gap already returned above
-      // — a hairline channel never zeroes a flown sliver);
-      // the face must validate against the island at the
-      // recorded gap (no reaching-guard fallback — without a
-      // face the second channel names no side); a face
-      // collinear with the proving face is the same channel
-      // split at a vertex, and its shortened interval would
-      // invent a transition at the split. Absent fields (old
-      // stored records) price exactly as today.
-      const gap2 = isl.wall_gap2_mm;
-      if (
-        typeof gap2 !== "number" || !Number.isFinite(gap2) ||
-        gap2 <= 0.01 || gap2 < wallGap - 0.002
-      ) return false;
-      const face2 = isl.wall_gap2_face_mm;
-      if (!validFace(face2, ib, loopBb, gap2)) return false;
-      const face1 = isl.wall_gap_face_mm;
-      if (validFace(face1, ib, loopBb, wallGap)) {
-        const dx = face1[2] - face1[0];
-        const dy = face1[3] - face1[1];
-        const len = Math.hypot(dx, dy);
-        const cross = (px: number, py: number) =>
-          Math.abs((px - face1[0]) * dy - (py - face1[1]) * dx) / len;
-        if (cross(face2[0], face2[1]) <= 0.002 && cross(face2[2], face2[3]) <= 0.002) {
+      // Second/third channels: consistency gates — a hairline,
+      // negative, non-finite, or below-the-proving-gap value
+      // is hand-written nonsense and proves nothing for THAT
+      // channel; the face must validate at its recorded gap
+      // (no reaching-guard fallback); a face collinear with
+      // an earlier channel's face (validated at that
+      // channel's own recorded gap) is the same channel split
+      // at a vertex. Absent fields price as today.
+      const collinearWith = (
+        face: [number, number, number, number],
+        ref: unknown,
+        refGap: unknown,
+      ): boolean => {
+        if (typeof refGap !== "number" || !validFace(ref, ib, loopBb, refGap)) {
           return false;
         }
-      }
-      return channelProves(gap2, face2, isl.wall_gap2_clip_mm);
+        const dx = ref[2] - ref[0];
+        const dy = ref[3] - ref[1];
+        const len = Math.hypot(dx, dy);
+        if (!(len > 0)) return false;
+        const cross = (px: number, py: number) =>
+          Math.abs((px - ref[0]) * dy - (py - ref[1]) * dx) / len;
+        return cross(face[0], face[1]) <= 0.002 &&
+          cross(face[2], face[3]) <= 0.002;
+      };
+      const extraChannelProves = (
+        gap: unknown,
+        face: unknown,
+        clip: unknown,
+        refs: [unknown, unknown][],
+      ): boolean => {
+        if (
+          typeof gap !== "number" || !Number.isFinite(gap) ||
+          gap <= 0.01 || gap < wallGap - 0.002
+        ) return false;
+        if (!validFace(face, ib, loopBb, gap)) return false;
+        if (refs.some(([ref, refGap]) => collinearWith(face, ref, refGap))) {
+          return false;
+        }
+        return channelProves(gap, face, clip);
+      };
+      if (extraChannelProves(
+        isl.wall_gap2_mm, isl.wall_gap2_face_mm, isl.wall_gap2_clip_mm,
+        [[isl.wall_gap_face_mm, wallGap]],
+      )) return true;
+      return extraChannelProves(
+        isl.wall_gap3_mm, isl.wall_gap3_face_mm, isl.wall_gap3_clip_mm,
+        [
+          [isl.wall_gap_face_mm, wallGap],
+          [isl.wall_gap2_face_mm, isl.wall_gap2_mm],
+        ],
+      );
     };
     const islands = e.islands!;
     // Child hosts: merged-present (v426loopislandchildclip)
