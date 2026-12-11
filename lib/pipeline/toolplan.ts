@@ -13432,7 +13432,23 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
   // merged contourPerim flat term keeps its all-Steiner
   // fallback), outer perim_i + (contourPerim - perim)/contours
   // (equal outward-factor share; the per-loop factor is not
-  // carried). Records price only when complete and consistent
+  // carried — v426outerperloopfactor decision, the estFinish
+  // twin of estProfile's v426helicalouterfactor pin: exact
+  // only when the per-loop factors F_i are equal, synthetic
+  // bound 0.041872 s at F = 0/2*pi, perim_i 10/190, EM6.35,
+  // depth 8 — 0.079248 s for the record-less merged form's
+  // even split — but no producer emits a multi-loop outer
+  // profile: PROFILE_THRU is one silhouette wire per part,
+  // loop_count 1, no loop_rings/loops (16/16 stored bench
+  // PROFILE_THRU layers), the planner's only estFinish
+  // caller splits pocket entries only, and a scalar F_i
+  // would still miss that loop's d-windowed kink excess,
+  // notch trim correction, and per-loop 2*pi cap. Pinned in
+  // est_finish_outer_perloop_factor.test.ts; revisit if a
+  // producer ever emits loop_count > 1 outer or loop_rings
+  // on one, or the planner prices profile finishes,
+  // carrying per-loop descriptors then). Records price only
+  // when complete and consistent
   // (length == contours > 1, perim/shrink sums match the merged
   // est within 3 dp rounding — the estProfile guard); without
   // them, loops[].perimeter_mm prices the same sum with the
