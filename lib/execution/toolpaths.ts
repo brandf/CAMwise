@@ -113,7 +113,7 @@ export { stepOvercutOffsets };
 export type { StepDeeperRegion };
 /** One fired F13 step overcut, per pocket layer and pass. */
 export type StepOvercutReport = { layer: string; pass: string; into: string[]; maxMm: number };
-import { CamwiseError, throwIfCancelled, makeVBit, profileForPlanTool } from "../model/index.ts";
+import { CamwiseError, throwIfCancelled, makeVBit, profileForPlanTool, toolMagnitudeProblem } from "../model/index.ts";
 import type { ToolProfile, GrainDirection, CutDirection } from "../model/index.ts";
 import { flattenToolpaths, summarizeMotion } from "./moves.ts";
 import type { ToolpathsIn } from "./moves.ts";
@@ -1011,6 +1011,22 @@ export function toolProfile(tool: JobTool): ToolProfile {
   });
 }
 
+/** Refuse a hostile-but-valid tool magnitude by name
+ * (v426toolmagnitudebounds): dia outside [0.01, 1000] mm, or a
+ * consumed stepover outside [0.01, dia_mm]. Builders that never
+ * construct a profile (facing/drill/finish on this base) would
+ * otherwise fly it; pocket/vcarve-flat direct callers are
+ * covered at their entries, everything else at dispatch.
+ * Non-positive/non-finite values stay with their existing
+ * guards (profile seam, legacy stepover fallback, finish
+ * bad_stepover) — see toolMagnitudeProblem. */
+function assertToolMagnitude(
+  tool: JobTool, stepoverConsumed: boolean, stepoverRequired = false,
+): void {
+  const problem = toolMagnitudeProblem(tool, { stepoverConsumed, stepoverRequired });
+  if (problem) fail("tool_invalid", problem);
+}
+
 /** Radius the tool cuts at the tip plane (mm): the radius of the
  * flat at the tip — the largest r with heightAt(r) == 0. Flat R;
  * bull-nose R - rc (the flat middle disc); ball-nose / V-bit /
@@ -1373,6 +1389,7 @@ function ringRuns(ring: Seg[], regionPts: Pt[], ledges: { x0: number; y0: number
 }
 
 export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart, clearanceZ: number, loops: Loop[], zOverride?: { zTop: number; zBot: number }, grain?: GrainDirection | null, deeper?: StepDeeperRegion[], report?: StepOvercutReport[]): ToolpathEntry[] {
+  assertToolMagnitude(tool, true);
   const zTop = zOverride?.zTop ?? part.top_z - layer.start_depth;
   // floor_z is an absolute Z in the part frame (part bottom = 0),
   // which IS the job frame under bottom-alignment (B16) — no
@@ -2794,6 +2811,10 @@ export function buildVCarve(
   if (tool.kind !== "v-bit" || typeof tool.angle_deg !== "number") {
     fail("tool_not_vbit", `V-carve layer ${layer.layer} needs a V-bit tool with angle_deg (got kind ${tool.kind})`);
   }
+  assertToolMagnitude(tool, true);
+  // The flat-clearing endmill flies its stepover raw (no legacy
+  // fallback), so its stepover is judged required.
+  if (opts?.flatTool) assertToolMagnitude(opts.flatTool, true, true);
   const profile = makeVBit(tool.angle_deg, tool.dia_mm);
   const angleDeg = tool.angle_deg;
   const toolR = tool.dia_mm / 2;
@@ -4345,6 +4366,10 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
       if (!part) fail("part_missing", `layer ${pl.layer} names part ${jl.part}, not in job.json parts`);
       const tool = tools.get(pl.tool_id);
       if (!tool) fail("tool_unknown", `plan layer ${pl.layer} names tool ${pl.tool_id}, not in the chosen plan`);
+      // Magnitude bounds at dispatch (v426toolmagnitudebounds):
+      // dia and any positive stepover are judged seam-wide,
+      // whatever operation flies the tool.
+      assertToolMagnitude(tool, true);
       const loops = loopsByLayer.get(pl.layer);
       // V4.15: a finish layer has no DXF entities by design —
       // its geometry is the surface payload on the job layer.

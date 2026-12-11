@@ -123,8 +123,8 @@ describe("tool magnitude bounds — hostile-but-valid dims refuse", () => {
   test("dia below 0.01 refuses (peck/ring explosion class)", () => {
     expectRefused("drill", [{ ...EM, kind: "drill", dia_mm: 0.001, stepover_mm: 0 }]);
     expectRefused("pocket", [{ ...EM, dia_mm: 0.001, stepover_mm: 0.0004 }], { size: 10 });
-    expect(() => profileForPlanTool({ id: "X", kind: "ball-nose", dia_mm: 1e6 })).toThrow(/diameter/);
-    expect(() => profileForPlanTool({ id: "X", kind: "endmill", dia_mm: 0.001 })).toThrow(/diameter/);
+    expect(() => profileForPlanTool({ id: "X", kind: "ball-nose", dia_mm: 1e6 })).toThrow(/dia_mm|diameter/);
+    expect(() => profileForPlanTool({ id: "X", kind: "endmill", dia_mm: 0.001 })).toThrow(/dia_mm|diameter/);
   });
 
   test("stepover 1e6 (> dia) refuses where consumed", () => {
@@ -133,6 +133,9 @@ describe("tool magnitude bounds — hostile-but-valid dims refuse", () => {
     expectRefused("finish", [{ ...EM, kind: "ball-nose", stepover_mm: 1e6 }]);
     // Just over dia is already uncut bands, not a stepover.
     expectRefused("pocket", [{ ...EM, stepover_mm: 6.36 }]);
+    // Seam-wide: a positive stepover is judged even where the
+    // operation does not fly it as pitch (profile record).
+    expectRefused("profile", [{ ...EM, stepover_mm: 1e6 }]);
   });
 
   test("tiny positive stepover (< 0.01) refuses where consumed", () => {

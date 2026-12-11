@@ -163,11 +163,73 @@ export interface ToolsFile {
 //
 // (Re-homed from ts/tools.ts in V4.10, no logic change.)
 
+/** Magnitude bounds for a physical tool (v426toolmagnitudebounds).
+ * The seam used to check dia/stepover > 0 only, so hostile-but-
+ * valid magnitudes flew or exploded: a dia 1e6 ball-nose finish
+ * flew 295 moves at R 500000, stepover 1e6 left pocket/facing/
+ * finish interiors silently uncut, and a tiny positive stepover
+ * (1e-9) explodes the pass count like stepover 0 did. Legit
+ * census: stored tools dia 0.5..12.7 mm, planner stepover is
+ * dia*stepover_pct/100 with pct config-capped (0, 100], ball
+ * finish stepover <= 0.5*dia, drill stepover 0 (unused). The
+ * bounds are generous past any real tool — 10 um micro tool to
+ * a 1 m tool (the estimator's 1 m depth cap) — and a consumed
+ * stepover may not exceed the diameter (100% is the config
+ * cap; more leaves uncut bands) nor go below 10 um (pass-count
+ * explosion). Estimator stance: pricing stays raw (its pocket/
+ * facing pitch already floors at 0.1 mm, and planner tools are
+ * built inside these bounds); generation refuses by name. */
+export const TOOL_DIA_MIN_MM = 0.01;
+export const TOOL_DIA_MAX_MM = 1000;
+export const TOOL_STEPOVER_MIN_MM = 0.01;
+
 function checkDiameter(diameterMm: number): number {
   if (typeof diameterMm !== "number" || !Number.isFinite(diameterMm) || diameterMm <= 0) {
     throw new CamwiseError("tool_invalid", `tool diameter must be a positive finite number (got ${diameterMm})`);
   }
+  if (diameterMm < TOOL_DIA_MIN_MM || diameterMm > TOOL_DIA_MAX_MM) {
+    throw new Error(
+      `tool diameter ${diameterMm} mm is outside the physical tool range [${TOOL_DIA_MIN_MM}, ${TOOL_DIA_MAX_MM}] mm`,
+    );
+  }
   return diameterMm;
+}
+
+/** The magnitude problem with a plan tool, or null when its
+ * dimensions are physical. Only finite positive magnitudes are
+ * judged here: absent/non-finite/non-positive dia and stepover
+ * belong to the existing guards (the profile seam refuses an
+ * unusable dia, pocket/facing keep their legacy dia*0.4
+ * stepover fallback, finish refuses stepover <= 0) — this
+ * check owns only the hostile-but-valid territory those guards
+ * let fly. A positive stepover is judged seam-wide wherever it
+ * is recorded (planner forms are always <= dia, drill records
+ * 0); `stepoverConsumed` false skips it only where the record
+ * carries no stepover at all (profileForPlanTool).
+ * `stepoverRequired` (vcarve
+ * flat-clearing, which has no fallback) also judges a
+ * non-positive/non-finite stepover. */
+export function toolMagnitudeProblem(
+  tool: { id?: unknown; dia_mm?: unknown; stepover_mm?: unknown },
+  opts: { stepoverConsumed: boolean; stepoverRequired?: boolean },
+): string | null {
+  const dia = tool.dia_mm;
+  if (typeof dia === "number" && Number.isFinite(dia) && dia > 0
+    && (dia < TOOL_DIA_MIN_MM || dia > TOOL_DIA_MAX_MM)) {
+    return `tool ${String(tool.id)} dia_mm ${dia} is outside the physical tool range [${TOOL_DIA_MIN_MM}, ${TOOL_DIA_MAX_MM}] mm`;
+  }
+  if (opts.stepoverConsumed) {
+    const step = tool.stepover_mm;
+    if (typeof step !== "number" || !Number.isFinite(step) || step <= 0) {
+      if (opts.stepoverRequired) {
+        return `tool ${String(tool.id)} stepover_mm ${String(step)} is not a positive finite stepover`;
+      }
+    } else if (step < TOOL_STEPOVER_MIN_MM
+      || (typeof dia === "number" && Number.isFinite(dia) && dia > 0 && step > dia)) {
+      return `tool ${String(tool.id)} stepover_mm ${step} is outside [${TOOL_STEPOVER_MIN_MM}, dia_mm ${String(dia)}] mm — a stepover wider than the tool leaves uncut bands, a finer one explodes the pass count`;
+    }
+  }
+  return null;
 }
 
 /** Flat endmill: the tip is a disc at z = 0, so the envelope is flat. */
@@ -431,6 +493,11 @@ export function profileForPlanTool(tool: PlanToolIn): ToolProfile {
   if (typeof dia !== "number" || !Number.isFinite(dia) || dia <= 0) {
     throw new CamwiseError("tool_invalid", `plan tool ${tool.id} has no usable dia_mm (got ${dia})`);
   }
+  // Magnitude bound (v426toolmagnitudebounds): the constructors
+  // enforce it via checkDiameter, but a T-slot's dia_mm is not a
+  // constructor argument (neck/head are), so judge it here too.
+  const magnitude = toolMagnitudeProblem(tool, { stepoverConsumed: false });
+  if (magnitude) throw new Error(magnitude);
   switch (tool.kind) {
     case "endmill":
     case "drill":
