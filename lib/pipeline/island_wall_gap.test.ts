@@ -38,7 +38,7 @@ import {
   toolplanSettings,
   type PlanInputLayer,
 } from "./toolplan.ts";
-import { islandWallGapMm, islandWallGapFaceMm, islandWallGapClipMm } from "./classify.ts";
+import { islandWallGapMm, islandWallGapFaceMm, islandWallGapClipMm, islandWallGapArcClipMm } from "./classify.ts";
 import type { ClassSeg } from "../geometry/index.ts";
 import type { ToolplanConfig } from "../model/index.ts";
 
@@ -421,5 +421,126 @@ describe("classifier: islandWallGapClipMm measures the attaining interval", () =
     // Face is now [0,44,44,44]; attaining foot x 14..44.
     expect(islandWallGapFaceMm(cw, rect(14, 18, 54, 38))).toEqual([0, 44, 44, 44]);
     expect(islandWallGapClipMm(cw, rect(14, 18, 54, 38))).toEqual([14, 44, 1, 0]);
+  });
+});
+
+// Arc-neighbour clip interval (facesharingexact §4.3,
+// v426arcclipinterval): a proving line face whose neighbour
+// is a tangent convex arc (filleted corner) carries
+// islands[].wall_gap_clip_mm [t0, t1, trim0, trim1] so a
+// face-sharing sibling whose shortened step interval leaves
+// attaining island on the uniform ring tail no longer
+// prices (rounded R10 wide island flown 0, est 26.655 ->
+// 0; narrow flies 46 priced — est_finish_clip.test.ts).
+// Line/line neighbours emit nothing here: that form is
+// v426facesharingexact's, stacked before this slice. An
+// arc/circle proving wall emits nothing either: a whole-arc
+// step edge rescues it (R15 annular flies 10) while a
+// partial arc share never overcuts, and stored fields
+// cannot distinguish — decision pin, prices as today.
+describe("classifier: islandWallGapArcClipMm names the arc-neighbour interval", () => {
+  const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
+    kind: "line",
+    p1: { x: x1, y: y1 },
+    p2: { x: x2, y: y2 },
+  });
+  const arc = (cx: number, cy: number, r: number, a0: number, a1: number): ClassSeg => ({
+    kind: "arc", c: { x: cx, y: cy }, r, a0, a1,
+  });
+  const rect = (x0: number, y0: number, x1: number, y1: number): ClassSeg[] => [
+    line(x0, y0, x1, y0),
+    line(x1, y0, x1, y1),
+    line(x1, y1, x0, y1),
+    line(x0, y1, x0, y0),
+  ];
+  // Rounded rect 70x70, fillet R, CCW; top face
+  // (70-R,70)->(R,70) with arc neighbours both ends.
+  const rounded = (R: number): ClassSeg[] => [
+    line(R, 0, 70 - R, 0), arc(70 - R, R, R, -90, 0),
+    line(70, R, 70, 70 - R), arc(70 - R, 70 - R, R, 0, 90),
+    line(70 - R, 70, R, 70), arc(R, 70 - R, R, 90, 180),
+    line(0, 70 - R, 0, R), arc(R, R, R, 180, 270),
+  ];
+
+  test("rounded R10 wide island: attaining t 1..49, trims 0", () => {
+    // R10 >= gap + 0.01: the offset arc meets the face
+    // offset line at the face end for every relevant tool.
+    expect(islandWallGapArcClipMm(rounded(10), rect(11, 58, 59, 64)))
+      .toEqual([1, 49, 0, 0]);
+  });
+
+  test("rounded R10 narrow island: attaining t 5..45", () => {
+    expect(islandWallGapArcClipMm(rounded(10), rect(15, 58, 55, 64)))
+      .toEqual([5, 45, 0, 0]);
+  });
+
+  test("one arc neighbour: arc trim 0, sharp line trim 1", () => {
+    const outer: ClassSeg[] = [
+      line(0, 0, 70, 0), line(70, 0, 70, 60),
+      arc(60, 60, 10, 0, 90), line(60, 70, 0, 70), line(0, 70, 0, 0),
+    ];
+    expect(islandWallGapArcClipMm(outer, rect(11, 58, 59, 64)))
+      .toEqual([1, 49, 0, 1]);
+  });
+
+  test("small fillet R2: trim coefficient 1 - R/(gap+0.01)", () => {
+    // Join trim max(0, toolR-R) for toolR <= gap+0.01 is
+    // bounded by (1 - 2/6.01) * toolR = 0.667.. -> 0.668.
+    expect(islandWallGapArcClipMm(rounded(2), rect(11, 58, 59, 64)))
+      .toEqual([9, 57, 0.668, 0.668]);
+  });
+
+  test("fillet R5: trim coefficient 0.169", () => {
+    expect(islandWallGapArcClipMm(rounded(5), rect(11, 58, 59, 64)))
+      .toEqual([6, 54, 0.169, 0.169]);
+  });
+
+  test("CW loop order: mirrored face, same interval", () => {
+    const cw = [...rounded(10)].reverse().map((sg): ClassSeg =>
+      sg.kind === "line" ? line(sg.p2.x, sg.p2.y, sg.p1.x, sg.p1.y) : sg);
+    expect(islandWallGapArcClipMm(cw, rect(11, 58, 59, 64)))
+      .toEqual([1, 49, 0, 0]);
+  });
+
+  test("circle island attaining at a point: point interval", () => {
+    const island: ClassSeg[] = [{ kind: "circle", c: { x: 35, y: 60 }, r: 4 }];
+    expect(islandWallGapArcClipMm(rounded(10), island)).toEqual([25, 25, 0, 0]);
+  });
+
+  test("line/line neighbours: no interval here (facesharingexact form)", () => {
+    const pts: [number, number][] = [[0, 0], [70, 0], [70, 70], [44, 70], [44, 44], [0, 44]];
+    const outer = pts.map((p, i) => line(p[0], p[1], pts[(i + 1) % 6]![0], pts[(i + 1) % 6]![1]));
+    expect(islandWallGapArcClipMm(outer, rect(14, 18, 54, 38))).toBeNull();
+    expect(islandWallGapArcClipMm(rect(0, 0, 70, 70), rect(11, 58, 59, 64))).toBeNull();
+  });
+
+  test("arc/circle proving wall: no interval, prices as today", () => {
+    const outer: ClassSeg[] = [{ kind: "circle", c: { x: 35, y: 35 }, r: 30 }];
+    const island: ClassSeg[] = [{ kind: "circle", c: { x: 49, y: 35 }, r: 10 }];
+    expect(islandWallGapArcClipMm(outer, island)).toBeNull();
+  });
+
+  test("concave arc neighbour: no interval", () => {
+    // East neighbour arc centre (60,80) outward of the top
+    // face: the offset join bridges, unmodelled.
+    const outer: ClassSeg[] = [
+      line(0, 0, 70, 0), line(70, 0, 70, 80),
+      arc(60, 80, 10, 270, 360), line(60, 70, 10, 70),
+      arc(10, 60, 10, 90, 180), line(0, 60, 0, 0),
+    ];
+    expect(islandWallGapArcClipMm(outer, rect(11, 58, 59, 64))).toBeNull();
+  });
+
+  test("degenerate arc neighbour (r 0): no interval", () => {
+    const outer = rounded(10);
+    outer[3] = arc(60, 70, 0, 0, 90);
+    expect(islandWallGapArcClipMm(outer, rect(11, 58, 59, 64))).toBeNull();
+  });
+
+  test("out-of-order neighbours: no interval", () => {
+    const outer = rounded(10);
+    // Swap the two top arcs: neither adjoins its face end.
+    [outer[3], outer[5]] = [outer[5]!, outer[3]!];
+    expect(islandWallGapArcClipMm(outer, rect(11, 58, 59, 64))).toBeNull();
   });
 });
