@@ -3925,7 +3925,108 @@ function estPocketFilled(
   // control: overcut 2, flown 21.100). Island contour /
   // contour stays at wallOff; clip keep at genWallOff.
   const genWallOff = Math.max(0, genWallOffRaw);
-  const rings = Math.min(202, Math.max(1, Math.ceil((Math.min(W, H) / 2.0 - genWallOff) / pitch - 1e-9)));
+  let rings = Math.min(202, Math.max(1, Math.ceil((Math.min(W, H) / 2.0 - genWallOff) / pitch - 1e-9)));
+  // Ring count (v426ringcollapsecnt at the bull pitch,
+  // v426bullfilledpitch): ceil-eps, as the slot branch — a
+  // ring at d == min(W,H)/2 exactly has collapsed
+  // (offsetLoop null, pocketRings stops), so floor(x)+1
+  // priced a phantom ring whenever (min/2 - wallOff)/pitch
+  // landed on an integer. ceil(x - 1e-9) counts exactly
+  // the k with wallOff + k*pitch < min(W,H)/2 and equals
+  // floor(x)+1 for every non-integer x.
+  // Subset-filled collapse cap (v426partialfillcollapse,
+  // fillednonrectring §4.1): the generator offsets the
+  // outline bridged with exactly the notches this tool
+  // fills and stops at THAT outline's collapse, inside
+  // min(W,H)/2 on partial-fill forms — L-4+8 EM6.35 subset
+  // collapse 5.001 flies 1 ring, the bbox march priced 7
+  // (est 64.435 vs flown 12.945); chamfer10-4+8 collapse
+  // 11.314 flies 4 (60.793 vs 40.129). Per-ring lengths
+  // were already shape-true (pFilled - shrink*d); only
+  // the count was the bbox's. The classifier's
+  // loop_rings[].filled_collapse_steps_mm carries one
+  // collapse per diameter boundary max(width, mouth) at
+  // which a notch joins the filled set (inclusive when
+  // mouth > width); the applicable step is the last whose
+  // boundary 2*toolR has crossed, and its boundary must
+  // equal the ledges' max boundary — a step describing a
+  // different subset is not this tool's cap. Every notch
+  // must be finite and crossed exactly when it is a ledge.
+  // Record validation mirrors pocketLoopRings: one record
+  // whose perim is this layer's, steps sorted unique,
+  // finite collapse in (0, 9999); absent/hostile/
+  // mismatched prices as today. A ring forms iff d < cap
+  // (islandcollapse convention; cap is ceil-3dp so no
+  // flown ring is eaten). Island contours are not rings
+  // and stay priced below. Composition: the all-filled
+  // filled_collapse_mm record (v426fillednonrectring,
+  // awaiting stack) is the last step's collapse; when
+  // steps are absent it caps the all-ledge case at the
+  // same price, so either record alone is exact.
+  {
+    const allNotches = e.notches ?? [];
+    const lr = e.loop_rings;
+    const dia = 2 * toolR;
+    const boundary = (n: PocketNotch) => Math.max(n.width_mm, n.mouth_mm);
+    const crossed = (n: PocketNotch) =>
+      dia > boundary(n) ||
+      (dia === boundary(n) && n.mouth_mm > n.width_mm);
+    let cap: number | null = null;
+    if (
+      Array.isArray(lr) && lr.length === 1 &&
+      lr[0] !== null && typeof lr[0] === "object" &&
+      typeof lr[0].perim_mm === "number" && Number.isFinite(lr[0].perim_mm) &&
+      Math.abs(lr[0].perim_mm - perim) <= 0.002 &&
+      allNotches.length > 0 &&
+      allNotches.every((n) =>
+        n !== null && typeof n === "object" &&
+        Number.isFinite(n.width_mm) && Number.isFinite(n.mouth_mm) &&
+        crossed(n) === ledges.includes(n))
+    ) {
+      const steps: unknown = lr[0].filled_collapse_steps_mm;
+      if (Array.isArray(steps) && steps.length >= 1 && steps.length <= 16) {
+        let valid = true;
+        let prevB = -Infinity;
+        let prevIncl = 1;
+        let applicable: [number, number, number] | null = null;
+        for (const step of steps) {
+          if (
+            !Array.isArray(step) || step.length !== 3 ||
+            typeof step[0] !== "number" || !Number.isFinite(step[0]) ||
+            step[0] < 0 || step[0] > 1e4 ||
+            (step[1] !== 0 && step[1] !== 1) ||
+            typeof step[2] !== "number" || !Number.isFinite(step[2]) ||
+            step[2] <= 0 || step[2] >= 9999 ||
+            step[0] < prevB ||
+            (step[0] === prevB && step[1] >= prevIncl)
+          ) { valid = false; break; }
+          prevB = step[0];
+          prevIncl = step[1];
+          if (dia > step[0] || (dia === step[0] && step[1] === 1)) {
+            applicable = step as [number, number, number];
+          }
+        }
+        const maxLedgeB = Math.max(...ledges.map(boundary));
+        if (valid && applicable && Math.abs(applicable[0] - maxLedgeB) <= 0.0015) {
+          cap = applicable[2];
+        }
+      }
+      if (cap === null && ledges.length === allNotches.length) {
+        const fc: unknown =
+          (lr[0] as { filled_collapse_mm?: unknown }).filled_collapse_mm;
+        if (typeof fc === "number" && Number.isFinite(fc) && fc > 0 && fc < 9999) {
+          cap = fc;
+        }
+      }
+    }
+    if (cap !== null) {
+      const capRings = Math.max(
+        0,
+        Math.ceil((cap - genWallOff) / pitch - 1e-9),
+      );
+      rings = Math.min(rings, capRings);
+    }
+  }
   const ringData: FilledRing[] = [];
   for (let k = 0; k < rings; k++) {
     const d = genWallOff + k * pitch;

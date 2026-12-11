@@ -3989,17 +3989,91 @@ export interface PocketNotch {
  * original's (a notch's four corners cancel), so the shrink
  * comes from the original poly, not a spliced segment list. */
 export function pocketNotches(segs: ClassSeg[], poly: Pt[]): PocketNotch[] {
-  return spliceCandidateNotches(segs, poly).notches;
+  return spliceCandidateNotches(segs, poly, null).notches;
+}
+
+/** The outline with only the notches a tool of diameter
+ * `diaMm` fills bridged (v426partialfillcollapse): the
+ * generator's fillNarrowSlots criterion on the ROUNDED
+ * notch record (width < dia, mouth <= dia — the planner's
+ * isLedgeNotch test, so the outline matches the estimator's
+ * ledge subset exactly), iterated like the generator.
+ * Returns the filled notches plus the bridged segment list
+ * with consecutive collinear segments merged, mirroring
+ * fillNarrowSlots (the bridged mouth is collinear with the
+ * wall on both sides and its short segment spikes out of
+ * the shrunken ring at large offsets, nulling the offset
+ * early — a collapse bisection must see the same outline
+ * the generator offsets). diaMm null fills every notch
+ * (the all-filled outline). */
+export function pocketSubsetOutline(
+  segs: ClassSeg[],
+  poly: Pt[],
+  diaMm: number | null,
+): { notches: PocketNotch[]; segs: ClassSeg[] } {
+  const { notches, spliced } = spliceCandidateNotches(segs, poly, diaMm);
+  return { notches, segs: spliced };
+}
+
+/** Per-boundary subset outlines (v426partialfillcollapse):
+ * each notch joins the filled set at one diameter boundary
+ * b = max(width, mouth) — inclusive when mouth > width
+ * (mouth <= dia fills at dia == b), exclusive when
+ * width >= mouth (width < dia). The filled subset changes
+ * only at those boundaries, so one outline per boundary
+ * regime describes every tool: the classifier bisects each
+ * outline's collapse into loop_rings
+ * filled_collapse_steps_mm. Boundaries are collected from
+ * the all-filled notch list, then closed over subset
+ * simulations (a triple blocked in the all-filled splice
+ * can fill in a subset where its blocker stays, revealing
+ * a boundary the all-filled list never carried). */
+export function pocketFilledCollapseSteps(
+  segs: ClassSeg[],
+  poly: Pt[],
+): { boundary_mm: number; inclusive: 0 | 1; segs: ClassSeg[] }[] {
+  const boundaryOf = (n: PocketNotch): [number, 0 | 1] => [
+    Math.max(n.width_mm, n.mouth_mm),
+    n.mouth_mm > n.width_mm ? 1 : 0,
+  ];
+  const keys = new Map<string, [number, 0 | 1]>();
+  const add = (n: PocketNotch) => {
+    const [b, incl] = boundaryOf(n);
+    keys.set(`${b}|${incl}`, [b, incl]);
+  };
+  for (const n of pocketNotches(segs, poly)) add(n);
+  for (let iter = 0; iter < 4; iter++) {
+    const sorted = [...keys.values()].sort(
+      (a, b) => a[0] - b[0] || b[1] - a[1]);
+    if (sorted.length > 16) return [];
+    let grew = false;
+    const steps = sorted.map(([b, incl]) => {
+      const next = sorted.find(([b2]) => b2 > b);
+      const dia = incl ? b : next ? (b + next[0]) / 2 : b + 0.5;
+      const sub = pocketSubsetOutline(segs, poly, dia);
+      for (const n of sub.notches) {
+        const before = keys.size;
+        add(n);
+        if (keys.size > before) grew = true;
+      }
+      return { boundary_mm: b, inclusive: incl, segs: sub.segs };
+    });
+    if (!grew) return steps;
+  }
+  return [];
 }
 
 /** pocketNotches' splice, keeping the spliced outline: the
  * all-candidate-notches filled outline the generator offsets
  * when every candidate fills (filledKinkContour reads its
- * arc junctions). The notch list is byte-identical to
- * pocketNotches'. */
+ * arc junctions), or with diaMm the subset outline above.
+ * The notch list is byte-identical to pocketNotches' at
+ * diaMm null; collinear merging (subset form only) keeps
+ * the all-filled spliced outline byte-identical. */
 function spliceCandidateNotches(
   segs: ClassSeg[],
   poly: Pt[],
+  diaMm: number | null = null,
 ): { notches: PocketNotch[]; spliced: ClassSeg[] } {
   // signed area of the densified poly (polyArea returns abs)
   let area2 = 0;
@@ -4041,6 +4115,10 @@ function spliceCandidateNotches(
       if (!concave) continue;
       const ad: Pt = { x: D.x - A.x, y: D.y - A.y };
       const mouth = Math.hypot(ad.x, ad.y);
+      if (
+        diaMm !== null &&
+        !(pyRound(lbc, 3) < diaMm && pyRound(mouth, 3) <= diaMm)
+      ) continue;
       const xs = [A.x, B.x, C.x, D.x];
       const ys = [A.y, B.y, C.y, D.y];
       notches.push({
@@ -4068,6 +4146,33 @@ function spliceCandidateNotches(
       break;
     }
     if (!filled) break;
+  }
+  if (diaMm !== null) {
+    // Merge consecutive collinear line segments, mirroring
+    // fillNarrowSlots (see pocketSubsetOutline); subset
+    // form only, all-filled spliced stays byte-identical.
+    for (let pass = 0; pass < 8; pass++) {
+      let merged = false;
+      for (let i = 0; i < out.length; i++) {
+        const a = out[i]!;
+        const b = out[(i + 1) % out.length]!;
+        if (a.kind !== "line" || b.kind !== "line") continue;
+        const v1 = { x: a.p2.x - a.p1.x, y: a.p2.y - a.p1.y };
+        const v2 = { x: b.p2.x - b.p1.x, y: b.p2.y - b.p1.y };
+        const cross = v1.x * v2.y - v1.y * v2.x;
+        const dot = v1.x * v2.x + v1.y * v2.y;
+        if (Math.abs(cross) > 1e-9 || dot <= 0) continue;
+        if (i + 1 >= out.length) {
+          const list = [...out.slice(i), ...out.slice(0, i)];
+          out.splice(0, out.length, ...list);
+          i = 0;
+        }
+        out.splice(i, 2, { kind: "line", p1: a.p1, p2: b.p2 });
+        merged = true;
+        break;
+      }
+      if (!merged) break;
+    }
   }
   return { notches, spliced: out };
 }

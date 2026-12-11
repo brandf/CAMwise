@@ -51,6 +51,11 @@ import {
   type PlanInputLayer,
 } from "./toolplan.ts";
 import type { ToolplanConfig } from "../model/index.ts";
+import {
+  pocketFilledCollapseSteps,
+  type ClassSeg,
+} from "../geometry/segments.ts";
+import { loopCollapseMm } from "../geometry/offset.ts";
 
 const CFG: ToolplanConfig = {
   feed_mm_s: null,
@@ -115,7 +120,8 @@ const L_STEPS = [[4, 0, 5.001], [8, 0, 10.001]];
 describe("partial-fill collapse steps (v426partialfillcollapse)", () => {
   test("L-4+8 EM6.35: rings cap at subset collapse 5.001 (1 ring, flown 12.945)", () => {
     const est = estPocket(lPartial(L_STEPS), flat, st, null, 0, 0);
-    expect(Math.abs(est / 12.945 - 1)).toBeLessThan(0.25);
+    expect(est).toBeCloseTo(12.866601, 6);
+    expect(Math.abs(est / 12.945 - 1)).toBeLessThan(0.02);
   });
 
   test("chamfer10-4+8 EM6.35: cap 11.314 (4 rings, flown 40.129)", () => {
@@ -124,7 +130,8 @@ describe("partial-fill collapse steps (v426partialfillcollapse)", () => {
       { width_mm: 4, mouth_mm: 4, orig_mm: 24, bbox_mm: [28, 30, 32, 40] },
     ], [[4, 0, 11.314], [8, 0, 17.072]]);
     const est = estPocket(layer, flat, st, null, 0, 0);
-    expect(Math.abs(est / 40.129 - 1)).toBeLessThan(0.1);
+    expect(est).toBeCloseTo(39.998523, 6);
+    expect(Math.abs(est / 40.129 - 1)).toBeLessThan(0.02);
   });
 
   test("rect-4+8 EM6.35: cap 13.001 (4 rings, flown 43.821)", () => {
@@ -133,13 +140,17 @@ describe("partial-fill collapse steps (v426partialfillcollapse)", () => {
       { width_mm: 4, mouth_mm: 4, orig_mm: 24, bbox_mm: [28, 30, 32, 40] },
     ], [[4, 0, 13.001], [8, 0, 20.026]]);
     const est = estPocket(layer, flat, st, null, 0, 0);
-    expect(Math.abs(est / 43.821 - 1)).toBeLessThan(0.1);
+    expect(est).toBeCloseTo(43.430869, 6);
+    expect(Math.abs(est / 43.821 - 1)).toBeLessThan(0.02);
   });
 
   test("all-filled step caps at EM9.53 (2 rings, flown 19.312)", () => {
     const big = makeEndmill(9.53, st);
     const est = estPocket(lPartial(L_STEPS), big, st, null, 0, 0);
-    expect(Math.abs(est / 19.312 - 1)).toBeLessThan(0.25);
+    // Residual +6.7% is ring-length/clip geometry at the
+    // big tool, not count (2 rings both sides).
+    expect(est).toBeCloseTo(20.605701, 6);
+    expect(Math.abs(est / 19.312 - 1)).toBeLessThan(0.1);
   });
 
   test("absent steps price as today (stored records)", () => {
@@ -194,6 +205,49 @@ describe("partial-fill collapse steps (v426partialfillcollapse)", () => {
     const uncapped = estPocket(
       filled(240, 8, layer.est.notches!), tool6, st, null, 0, 0);
     expect(est).toBeLessThan(uncapped * 0.6);
+  });
+
+  test("classifier geometry: steps are the subset-outline collapses", () => {
+    // L-4+8 outline: boundary-4 subset bridges only the
+    // 4-slot (14 segs -> 10, collapse ceil 5.001);
+    // boundary-8 bridges both (6 segs, collapse 10.001).
+    const pts: [number, number][] = [
+      [0, 0], [40, 0], [40, 10], [48, 10], [48, 0], [60, 0],
+      [60, 20], [30, 20], [30, 40], [17, 40], [17, 30],
+      [13, 30], [13, 40], [0, 40],
+    ];
+    const segs: ClassSeg[] = pts.map(([a, b], i) => {
+      const [c, d] = pts[(i + 1) % pts.length]!;
+      return { kind: "line", p1: { x: a, y: b }, p2: { x: c, y: d } };
+    });
+    const poly = pts.map(([x, y]) => ({ x, y }));
+    const steps = pocketFilledCollapseSteps(segs, poly);
+    expect(steps.map((s) => [s.boundary_mm, s.inclusive, s.segs.length]))
+      .toEqual([[4, 0, 10], [8, 0, 6]]);
+    const collapses = steps.map((s) => {
+      const fpoly = s.segs.map((sg) => (sg.kind === "line" ? sg.p1 : { x: 0, y: 0 }));
+      const c = loopCollapseMm(
+        { layer: "", segs: s.segs as never, closed: true }, fpoly);
+      return Math.ceil(c * 1000) / 1000;
+    });
+    expect(collapses[0]).toBeCloseTo(5.001, 9);
+    expect(collapses[1]).toBeCloseTo(10.001, 9);
+  });
+
+  test("composition: all-filled filled_collapse_mm alone caps the all-ledge case", () => {
+    // v426fillednonrectring's record (awaiting stack) is
+    // the last step's collapse; with steps absent it caps
+    // EM9.53 at the same price, and never caps partial
+    // EM6.35.
+    const layer = lPartial();
+    layer.est.loop_rings = [{
+      perim_mm: 240, shrink: 8, notches: [slot8, slot4],
+      collapse_mm: 5.001,
+      filled_collapse_mm: 10.001,
+    } as never];
+    expect(estPocket(layer, makeEndmill(9.53, st), st, null, 0, 0))
+      .toBeCloseTo(20.605701, 6);
+    expect(estPocket(layer, flat, st, null, 0, 0)).toBeCloseTo(64.435, 3);
   });
 
   test("cross-shift: pre-fix record (no steps) then post-fix record re-price deterministically", () => {

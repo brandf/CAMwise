@@ -75,6 +75,7 @@ import {
   filledTipArcs,
   filledTrimEvents,
   filledKinkContour,
+  pocketFilledCollapseSteps,
   sharesEdge,
   unionBoundingBoxes,
   surfaceTopHeightfieldMinZ,
@@ -7117,6 +7118,40 @@ async function classifySolid(
             })(),
             ...trimEventsField(segs, poly),
             ...collapseBandsField(segs, poly),
+            // Subset-filled collapse steps
+            // (v426partialfillcollapse): one collapse per
+            // diameter boundary at which a notch joins the
+            // filled set, bisected on that subset's bridged
+            // outline — the generator offsets the subset
+            // outline, so its rings stop there, inside
+            // min(bbox)/2 on partial-fill forms (L-4+8
+            // EM6.35 subset collapse 5.001, 1 ring flown vs
+            // 7 marched). Same bisection/ceil/9999
+            // convention as collapse_mm; emitted only on
+            // notch-carrying loops (V4.17 pattern), so
+            // notch-less parity records stay byte-identical.
+            ...(notches.length
+              ? (() => {
+                  const steps = pocketFilledCollapseSteps(segs, poly);
+                  if (!steps.length) return {};
+                  return {
+                    filled_collapse_steps_mm: steps.map(
+                      (step): [number, 0 | 1, number] => {
+                        const fpoly = step.segs.map((sg) => segEnds(sg)[0]);
+                        const geom = classSegsToGeomSegs(step.segs, fpoly);
+                        if (!geom) return [step.boundary_mm, step.inclusive, 9999];
+                        const c = loopCollapseMm(
+                          { layer: "", segs: geom, closed: true }, fpoly);
+                        return [
+                          step.boundary_mm,
+                          step.inclusive,
+                          Number.isFinite(c) ? Math.ceil(c * 1000) / 1000 : 9999,
+                        ];
+                      },
+                    ),
+                  };
+                })()
+              : {}),
             ...(loopStartMm(segs) !== null ? { start_mm: loopStartMm(segs)! } : {}),
             // v426ringbboxemit: this loop's own bbox on EVERY
             // pocket ring (was island loops only,

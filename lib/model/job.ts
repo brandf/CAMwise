@@ -870,6 +870,25 @@ export interface LoopRingFit {
    * Emitted only when detected; absent means monotone or a
    * record predating the field, priced as before. */
   collapse_bands_mm?: [number, number][];
+  /** Per-boundary subset-filled outline collapses
+   * (v426partialfillcollapse): [boundary_mm, inclusive01,
+   * collapse_mm] sorted by boundary (inclusive step first
+   * at a shared boundary). Each notch joins the generator's
+   * filled set at diameter boundary max(width, mouth) —
+   * inclusive when mouth > width, exclusive when
+   * width >= mouth — so the applicable step for a tool is
+   * the last whose boundary the diameter has crossed, and
+   * its collapse (loopCollapseMm on the outline bridged
+   * with exactly that subset, ceil 3dp, 9999
+   * never-collapses) is where the generator's rings stop.
+   * The bbox march priced 7 rings on the L-4+8 form where
+   * EM6.35 flies 1 (subset collapse 5.001; est 64.435 vs
+   * flown 12.945). The last step is the all-filled
+   * collapse. Emitted only on notch-carrying pocket loops;
+   * absent means no notches or a record predating the
+   * field — the estimator marches to min(bbox)/2 as
+   * before, never invented. */
+  filled_collapse_steps_mm?: [number, 0 | 1, number][];
   /** Entry anchor (V4.24 E3 entry/exit redesign): the outline's
    * start point (loopStartMm) and the unit OUTWARD normal there
    * (loopStartOutwardMm), in the classifier's local frame — the
