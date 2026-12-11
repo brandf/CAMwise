@@ -10137,9 +10137,9 @@ function lobeContourPerims(
   for (let i = 0; i < contours; i++) {
     const rec = outlines[i]!;
     if (rec === null) {
-      const ring = rings !== undefined && rings.length === contours ? rings[i] : undefined;
+      const ring = Array.isArray(rings) && rings.length === contours ? rings[i] : undefined;
       if (
-        ring === undefined ||
+        ring === undefined || ring === null || typeof ring !== "object" ||
         !(ring.perim_mm > 0) ||
         !Number.isFinite(ring.perim_mm) ||
         !Number.isFinite(ring.shrink)
@@ -10806,7 +10806,7 @@ export function estProfile(layer: PlanInputLayer, toolIn: PlanTool, st: Toolplan
     const roughDepth = depth - tabThick;
     const tol = 0.0015 * contours + 0.001; // 3 dp rounding per record + merged
     const rings = e.loop_rings;
-    if (vanishing.size > 0 && rings !== undefined) {
+    if (vanishing.size > 0 && Array.isArray(rings) && rings.every((r) => r !== null && typeof r === "object")) {
       // Vanishing wires contribute no helical length;
       // loopContours stays in original wire order (the
       // helical loop and tab distribution skip vanishing
@@ -10817,7 +10817,7 @@ export function estProfile(layer: PlanInputLayer, toolIn: PlanTool, st: Toolplan
       );
     }
     let ringsConsistent = false;
-    if (contours >= 1 && rings !== undefined && rings.length === contours) {
+    if (contours >= 1 && Array.isArray(rings) && rings.length === contours && rings.every((r) => r !== null && typeof r === "object")) {
       const perimSum = rings.reduce((s, r) => s + r.perim_mm, 0);
       const shrinkSum = rings.reduce((s, r) => s + r.shrink, 0);
       ringsConsistent =
@@ -12783,8 +12783,8 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
       });
     } else if ((e.child_outers?.length ?? 0) > 0) {
       const bounds: Bbox[] = [];
-      for (const ring of e.loop_rings ?? []) {
-        if (validBox(ring.bbox_mm) && perimConsistent(ring.perim_mm, ring.bbox_mm)) {
+      for (const ring of Array.isArray(e.loop_rings) ? e.loop_rings : []) {
+        if (ring !== null && typeof ring === "object" && validBox(ring.bbox_mm) && perimConsistent(ring.perim_mm, ring.bbox_mm)) {
           bounds.push(ring.bbox_mm);
         }
       }
@@ -12980,7 +12980,8 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
       if (!hostNoOutline && isl.loop_index === 0 && loopCount(layer) === 1) {
         const rings0 = e.loop_rings;
         const attributed =
-          rings0 !== undefined && rings0.length === 1 &&
+          Array.isArray(rings0) && rings0.length === 1 &&
+          rings0[0] !== null && typeof rings0[0] === "object" &&
           e.island_count === islands.length &&
           typeof e.perimeter_mm === "number" && Number.isFinite(e.perimeter_mm) &&
           Math.abs(rings0[0]!.perim_mm - e.perimeter_mm) <= 0.0025 &&
@@ -13112,8 +13113,9 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
     const resolvedHosts = islands.map((isl, ii) =>
       resolvedHost[ii] ?? bogusWide.get(ii)?.host ?? -1);
     if (
-      rings !== undefined && loops !== undefined &&
+      Array.isArray(rings) && loops !== undefined &&
       plausibleLoopCount(loops) && rings.length === loops &&
+      rings.every((r) => r !== null && typeof r === "object") &&
       e.island_count === islands.length &&
       islands.every((isl, ii) =>
         // Child-hosted exemption is bounded by the
@@ -13409,7 +13411,10 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
     toolR > 0 && Number.isFinite(toolR)
   ) {
     const rings = e.loop_rings;
-    if (rings !== undefined && rings.length === contours) {
+    if (
+      Array.isArray(rings) && rings.length === contours &&
+      rings.every((r) => r !== null && typeof r === "object")
+    ) {
       const tol = 0.0015 * contours + 0.001; // 3 dp rounding per record + merged
       const perimSum = rings.reduce((s, r) => s + r.perim_mm, 0);
       const shrinkSum = rings.reduce((s, r) => s + r.shrink, 0);
@@ -13548,7 +13553,7 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
   if (contourPerim > 0) {
     const tol = 0.0015 * contours + 0.001; // 3 dp rounding per record + merged
     const rings = e.loop_rings;
-    if (contours >= 1 && rings !== undefined && rings.length === contours) {
+    if (contours >= 1 && Array.isArray(rings) && rings.length === contours && rings.every((r) => r !== null && typeof r === "object")) {
       const perimSum = rings.reduce((s, r) => s + r.perim_mm, 0);
       const shrinkSum = rings.reduce((s, r) => s + r.shrink, 0);
       const consistent =
@@ -13594,7 +13599,11 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
         }
       }
     }
-    if (loopContours === null && contours > 1 && e.loops !== undefined && e.loops.length === contours) {
+    if (
+      loopContours === null && contours > 1 && Array.isArray(e.loops) &&
+      e.loops.length === contours &&
+      e.loops.every((l) => l !== null && typeof l === "object")
+    ) {
       const perimSum = e.loops.reduce((s, l) => s + l.perimeter_mm, 0);
       if (
         e.loops.every((l) => l.perimeter_mm > 0 && Number.isFinite(l.perimeter_mm)) &&
