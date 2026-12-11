@@ -1053,6 +1053,39 @@ function validatePlanTool(tool: JobTool): void {
   });
 }
 
+/** Wrong-operation guard for pocket/profile
+ * (v426pocketprofilewrongop, wrongopkindgen §4.1): a valid
+ * ball-nose / v-bit has no flat at its tip (floorR 0), but
+ * pocket rings and profile contours offset by the full
+ * radius R and descend to a flat floor / straight wall —
+ * geometry the tool cannot cut (ball: scalloped floor,
+ * curved wall base; v-bit: conical groove, sloped wall).
+ * floorR is read by buildPocket but only caps ring pitch
+ * when 0 < floorR < stepover, so zero-floor kinds flew
+ * moves byte-identical to a flat endmill. Refuse, mirroring
+ * wrongopkindgen's facing/bore/drill refusal. Keyed on plan
+ * kind, not profile kind, so bull-nose rc == R (ball-
+ * normalised profile) keeps flying per the bullfacingclamp
+ * decision pin; endmill/drill (flat) and bull-nose (flat
+ * disc R - rc, pitch cap + stepdown clamp) fly unchanged.
+ * toolProfile runs first so malformed kinds keep refusing
+ * with their malformed message (ordering preserved) and
+ * t-slot keeps refusing via its dropped dims — widening
+ * t-slot acceptance is a separate decision. The planner
+ * assigns v-bit only to vcarve and ball-nose only to
+ * finish, so exposure is stored/hand-edited plans only.
+ * Plain throw -> internal_error, uniform with
+ * malformedkindgen; a named tool_invalid code is a
+ * separate deliberate slice. */
+function refuseWrongOpPocketProfile(tool: JobTool, op: "pocket" | "profile"): void {
+  toolProfile(tool);
+  if (tool.kind === "ball-nose" || tool.kind === "v-bit") {
+    throw new Error(
+      `plan tool ${tool.id} (${tool.kind}) has no flat at its tip — ${op} geometry assumes a flat disc, refusing wrong-operation tool`,
+    );
+  }
+}
+
 export function toolProfile(tool: JobTool): ToolProfile {
   return profileForPlanTool({
     id: tool.id,
@@ -1441,6 +1474,7 @@ function ringRuns(ring: Seg[], regionPts: Pt[], ledges: { x0: number; y0: number
 }
 
 export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart, clearanceZ: number, loops: Loop[], zOverride?: { zTop: number; zBot: number }, grain?: GrainDirection | null, deeper?: StepDeeperRegion[], report?: StepOvercutReport[]): ToolpathEntry[] {
+  refuseWrongOpPocketProfile(tool, "pocket");
   assertToolMagnitude(tool, true);
   const zTop = zOverride?.zTop ?? part.top_z - layer.start_depth;
   // floor_z is an absolute Z in the part frame (part bottom = 0),
@@ -3644,6 +3678,7 @@ function distributeTabs(perims: number[], count: number, length: number): number
 }
 
 function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart, clearanceZ: number, loops: Loop[], keepOut: LeadInKeepOut[] = [], grain?: GrainDirection | null): ToolpathEntry[] {
+  refuseWrongOpPocketProfile(tool, "profile");
   const zTop = part.top_z - layer.start_depth;
   const zBot = part.top_z - layer.start_depth - layer.cut_depth;
   const toolR = tool.dia_mm / 2;
