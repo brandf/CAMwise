@@ -350,6 +350,14 @@ export interface ChildOuterRecord {
   shrink: number;
   start_mm: [number, number];
   collapse_mm?: number;
+  /** The child outline's own narrow-slot notches
+   * (pocketNotches, the loop_rings shape): the generator
+   * fills a notch narrower than the tool before offsetting,
+   * so its rings form as ledge-clipped runs where the raw
+   * outline's collapse_mm is at/below the wall offset.
+   * Emitted only when non-empty (v426fillednotchchild);
+   * absent means no notches or a record predating the field,
+   * priced as before, never invented. */
   notches?: PocketNotch[];
   hairpin_factor?: number;
   hairpin_dmin_mm?: number;

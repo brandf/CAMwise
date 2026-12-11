@@ -175,7 +175,7 @@ describe("filled child rough: ledge-clipped runs", () => {
       ...NOTCH,
       bbox_mm: [52, 46, 48, 60] as [number, number, number, number],
     };
-    expect(pocketIncr(child({ notches: [badBox] }))).toBeCloseTo(0, 6);
+    expect(pocketIncr(child({ notches: [badBox] }))).toBeCloseTo(5.198, 3); // filled-perim ring fallback (fillednotchchild stacked)
   });
 
   test("non-rect filled outline falls back to the ring model", () => {
@@ -187,7 +187,7 @@ describe("filled child rough: ledge-clipped runs", () => {
       bbox_mm: [40, 40, 60, 60],
       notches: [NOTCH],
     });
-    expect(pocketIncr(c)).toBeCloseTo(0, 6);
+    expect(pocketIncr(c)).toBeCloseTo(5.441, 3); // filled-perim ring fallback, measured fresh at stack
   });
 
   test("smaller tool does not fill the notch: closed rings unchanged", () => {

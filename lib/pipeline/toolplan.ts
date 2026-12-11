@@ -1908,6 +1908,189 @@ function childFilledPerim(
   return { perim, filled };
 }
 
+/** Ledge-clipped runs of a filled child outline
+ * (v426fillednotchrunclip, fillednotchchild §4.2): the
+ * generator fills a child notch with width < 2*toolR and
+ * mouth <= 2*toolR before offsetting (fillNarrowSlots), then
+ * splits each filled ring into the runs whose centre path
+ * stays >= toolR - 0.01 from every ledge rect (ringRuns),
+ * each run re-entered from clearance, ramp + flat backward.
+ * Pricing those rings closed on the filled perimeter
+ * overstates the §0 child (16x20, 4-wide slot) at 5.198 s
+ * against flown +2.471; on a base with the islandcollapse
+ * collapse cap the same child prices 0, because the raw
+ * collapse (3.026) is at/below wallOff (3.175) while the
+ * filled outline's rings form as runs. The run form is
+ * exact where the filled outline is its bbox rectangle
+ * (filled perimeter == bbox rect perimeter): ring k is the
+ * bbox inset by dK = wallOff + k*stepover, and the kept
+ * intervals of its perimeter are those at distance
+ * >= toolR - 0.01 from every ledge rect — per edge the
+ * squared distance to a rect is piecewise quadratic with
+ * breakpoints where the edge crosses the rect's x/y bounds,
+ * so the blocked intervals solve in closed form. Runs keep
+ * clipRing's order (perimeter order from the SW corner, a
+ * run wrapping the start point merged and moved last).
+ * Returns null — the caller keeps the closed-ring/cap model
+ * — when no notch fills for this tool, the filled outline
+ * is not the bbox rectangle, or the wall offset is
+ * degenerate; malformed notch data (non-finite, orig <
+ * mouth, inverted bbox) is no signal and never fills.
+ * An empty list is a filled child whose rings all clip to
+ * no run: it prices nothing, as the generator flies
+ * nothing (tool_too_large on runs). */
+function filledChildRuns(
+  child: ChildOuterRecord,
+  toolR: number,
+  wallOff: number,
+  stepover: number,
+): { len: number; start: { x: number; y: number } }[] | null {
+  if (!(wallOff > 0) || !(stepover > 0)) return null;
+  const ledges: PocketNotch[] = [];
+  let filledPerim = child.perimeter_mm;
+  for (const n of child.notches ?? []) {
+    if (
+      !Number.isFinite(n.width_mm) ||
+      !Number.isFinite(n.mouth_mm) ||
+      !Number.isFinite(n.orig_mm) ||
+      !n.bbox_mm ||
+      !n.bbox_mm.every((v) => Number.isFinite(v)) ||
+      n.bbox_mm[0] > n.bbox_mm[2] ||
+      n.bbox_mm[1] > n.bbox_mm[3] ||
+      n.mouth_mm < 0 ||
+      n.orig_mm < n.mouth_mm
+    ) {
+      continue;
+    }
+    if (n.width_mm < 2 * toolR && n.mouth_mm <= 2 * toolR) {
+      ledges.push(n);
+      filledPerim -= n.orig_mm - n.mouth_mm;
+    }
+  }
+  if (ledges.length === 0) return null;
+  const [x0, y0, x1, y1] = child.bbox_mm;
+  const W = x1 - x0;
+  const H = y1 - y0;
+  if (!(W > 0) || !(H > 0)) return null;
+  if (Math.abs(filledPerim - 2 * (W + H)) > 0.05) return null;
+  const t = toolR - 0.01;
+  const runs: { len: number; start: { x: number; y: number } }[] = [];
+  for (let k = 0; k <= 200; k++) {
+    const dK = wallOff + k * stepover;
+    if (dK >= Math.min(W, H) / 2) break;
+    const corners: [number, number][] = [
+      [x0 + dK, y0 + dK],
+      [x1 - dK, y0 + dK],
+      [x1 - dK, y1 - dK],
+      [x0 + dK, y1 - dK],
+    ];
+    // Kept perimeter intervals [s0, s1] in traversal order.
+    const kept: [number, number][] = [];
+    let sBase = 0;
+    for (let ei = 0; ei < 4; ei++) {
+      const a = corners[ei]!;
+      const b = corners[(ei + 1) % 4]!;
+      const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const ux = (b[0] - a[0]) / L;
+      const uy = (b[1] - a[1]) / L;
+      const blocked: [number, number][] = [];
+      for (const n of ledges) {
+        const [lx0, ly0, lx1, ly1] = n.bbox_mm;
+        const cuts = [0, L];
+        for (const [p, u, lo, hi] of [
+          [a[0], ux, lx0, lx1],
+          [a[1], uy, ly0, ly1],
+        ] as const) {
+          if (Math.abs(u) < 1e-12) continue;
+          for (const bound of [lo, hi]) {
+            const s = (bound - p) / u;
+            if (s > 0 && s < L) cuts.push(s);
+          }
+        }
+        cuts.sort((p, q) => p - q);
+        for (let ci = 0; ci + 1 < cuts.length; ci++) {
+          const s0 = cuts[ci]!;
+          const s1 = cuts[ci + 1]!;
+          if (s1 - s0 < 1e-12) continue;
+          // dx(s) = px*s + qx, dy(s) = py*s + qy on this piece.
+          const mid = (s0 + s1) / 2;
+          const mx = a[0] + ux * mid;
+          const my = a[1] + uy * mid;
+          const [px, qx] =
+            mx < lx0 ? [-ux, lx0 - a[0]] : mx > lx1 ? [ux, a[0] - lx1] : [0, 0];
+          const [py, qy] =
+            my < ly0 ? [-uy, ly0 - a[1]] : my > ly1 ? [uy, a[1] - ly1] : [0, 0];
+          const A = px * px + py * py;
+          const B = 2 * (px * qx + py * qy);
+          const C = qx * qx + qy * qy - t * t;
+          if (A < 1e-12) {
+            if (C < 0) blocked.push([s0, s1]);
+            continue;
+          }
+          const disc = B * B - 4 * A * C;
+          if (disc <= 0) {
+            if (A * mid * mid + B * mid + C < 0) blocked.push([s0, s1]);
+            continue;
+          }
+          const r0 = (-B - Math.sqrt(disc)) / (2 * A);
+          const r1 = (-B + Math.sqrt(disc)) / (2 * A);
+          const lo = Math.max(s0, r0);
+          const hi = Math.min(s1, r1);
+          if (hi > lo) blocked.push([lo, hi]);
+        }
+      }
+      blocked.sort((p, q) => p[0] - q[0]);
+      let cur = 0;
+      for (const [bs, be] of blocked) {
+        if (bs > cur) kept.push([sBase + cur, sBase + Math.min(bs, L)]);
+        cur = Math.max(cur, be);
+      }
+      if (cur < L) kept.push([sBase + cur, sBase + L]);
+      sBase += L;
+    }
+    // Merge intervals contiguous across corners; a run
+    // wrapping the start point merges and moves last
+    // (clipRing's order).
+    const merged: [number, number][] = [];
+    for (const iv of kept) {
+      const last = merged[merged.length - 1];
+      if (last && iv[0] - last[1] <= 1e-9) last[1] = iv[1];
+      else merged.push([...iv]);
+    }
+    if (
+      merged.length > 1 &&
+      merged[0]![0] <= 1e-9 &&
+      sBase - merged[merged.length - 1]![1] <= 1e-9
+    ) {
+      const first = merged.shift()!;
+      const last = merged.pop()!;
+      merged.push([last[0], last[1] + (first[1] - first[0])]);
+    }
+    const pointAt = (s: number): { x: number; y: number } => {
+      let rem = s;
+      for (let ei = 0; ei < 4; ei++) {
+        const a = corners[ei]!;
+        const b = corners[(ei + 1) % 4]!;
+        const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        if (rem <= L) {
+          return {
+            x: a[0] + ((b[0] - a[0]) * rem) / L,
+            y: a[1] + ((b[1] - a[1]) * rem) / L,
+          };
+        }
+        rem -= L;
+      }
+      return { x: corners[0]![0], y: corners[0]![1] };
+    };
+    for (const [s0, s1] of merged) {
+      const len = s1 - s0;
+      if (len <= 1e-9) continue;
+      runs.push({ len, start: pointAt(s0) });
+    }
+  }
+  return runs;
+}
+
 /** Island branch (V4.24 slice 8, V3 (B) re-derived from V4's
  * actual island layers): price an island pocket the way
  * buildPocket's unfilled branch cuts it — entries (chains of
@@ -2122,6 +2305,14 @@ function estPocketIsland(
      * A proven circle contains the island by its circle,
      * not its bbox; anything else keeps bbox containment. */
     circular?: boolean;
+    /** Child sets only (v426fillednotchrunclip): the
+     * ledge-clipped runs of a filled child outline, priced
+     * as re-entered entries instead of closed rings — the
+     * collapse cap does not apply, the filled rings form.
+     * Null/absent keeps the ring model. A set hosting the
+     * island keeps the ring model too (its runs would also
+     * clip against the island, unmodelled — filed). */
+    filledRuns?: { len: number; start: { x: number; y: number } }[] | null;
   }
   const bboxArea = (b: [number, number, number, number]) => (b[2] - b[0]) * (b[3] - b[1]);
   const contains = (outer: [number, number, number, number], inner: [number, number, number, number]) =>
@@ -2214,6 +2405,7 @@ function estPocketIsland(
             },
           }
         : {}),
+      filledRuns: filledChildRuns(c, toolR, wallOff, stepover),
     });
   }
   // Assign the island to its smallest containing set. A
@@ -2409,6 +2601,21 @@ function estPocketIsland(
   // ring re-enters (ramp + flat every level).
   const entries: IslandEntry[] = [];
   for (const set of sets) {
+    if (set.filledRuns && set.islands.length === 0) {
+      // Filled child: every clipped run is its own
+      // re-entered entry (ramp + flat backward), in ring
+      // order; no island contours belong to this set.
+      for (const run of set.filledRuns) {
+        entries.push({
+          firstLen: run.len,
+          firstKind: "reentered",
+          chain: [],
+          start: run.start,
+          end: run.start,
+        });
+      }
+      continue;
+    }
     let entry: IslandEntry | null = null;
     let prevK = -1;
     let lastWasRun = false;
