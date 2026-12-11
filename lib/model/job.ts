@@ -950,7 +950,12 @@ export interface LayerEstimate {
    * rotated legit notch's depth exceeds the max side) and
    * prices Steiner per loop; absent/implausible bbox and
    * gated-off records keep today's price
-   * (v426notchplausiblecap). */
+   * (v426notchplausiblecap). Aggregate guard
+   * (v426notchaggregatebound): records are disjoint outline
+   * seg triples, so sum(2*depth+width) cannot exceed
+   * perimeter_mm; past it a charged record prices Steiner
+   * per loop, bbox or no bbox. Both guards keep-both,
+   * neither reads the other's state. */
   contour_outer_notches?: ([number, number] | [number, number, number] | [number, number, number, number] | [number, number, number, number, number])[];
   /** Outer V-notch trim records (v426trimvnotch, trimrecord
    * §4.1): one [width_mm, depth_mm] pair per symmetric

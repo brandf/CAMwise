@@ -6511,6 +6511,24 @@ function outerContourPerim(
       return steiner;
     }
   }
+  // Notch aggregate bound (v426notchaggregatebound,
+  // notchplausiblecap §4.2): each record is three disjoint
+  // outline segs (depth+width+depth; merged records/perims
+  // both sum), so sum(2h+w) cannot exceed the perimeter.
+  // Past it (slack 0.01 + 0.002/record) a charged form
+  // (filled d > w/2 or shallow h < d) prices Steiner per
+  // loop; gated-off aggregates keep the factor price. No
+  // bbox is read. Keep-both with the diagonal cap above.
+  const notchSegSum = notchRecords.reduce(
+    (s, [w, h]) => s + 2 * h! + w!,
+    0,
+  );
+  if (
+    notchSegSum > perim + 0.01 + 0.002 * notchRecords.length &&
+    notchRecords.some(([w, h]) => d > w! / 2 || h! < d)
+  ) {
+    return steiner;
+  }
   const anyFilled = notchRecords.some(([w]) => d > w / 2);
   const tagOf = (r: readonly number[]): number | undefined =>
     r.length === 5 ? r[4] : r.length === 3 ? r[2] : undefined;
