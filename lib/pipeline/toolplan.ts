@@ -17747,12 +17747,32 @@ export function fixFacingLayers(
         ...(pest.contour_round_joins ? { contour_round_joins: [...pest.contour_round_joins] } : {}),
         ...(pest.contour_kink_joins ? { contour_kink_joins: [...pest.contour_kink_joins] } : {}),
         ...(pest.contour_outer_notches ? { contour_outer_notches: pest.contour_outer_notches.map((r) => [...r] as typeof r) } : {}),
-        ...(pest.contour_outer_notches ? { contour_outer_notches: [...pest.contour_outer_notches] } : {}),
         ...(pest.contour_outer_channels ? { contour_outer_channels: [...pest.contour_outer_channels] } : {}),
         ...(pest.contour_outer_lobes ? { contour_outer_lobes: pest.contour_outer_lobes.map((r) => [...r]) } : {}),
         ...(pest.contour_stair_treads ? { contour_stair_treads: [...pest.contour_stair_treads] } : {}),
         ...(pest.contour_land_risers ? { contour_land_risers: [...pest.contour_land_risers] } : {}),
         ...(pest.contour_outer_bottom_notches ? { contour_outer_bottom_notches: pest.contour_outer_bottom_notches.map((r) => [...r] as typeof r) } : {}),
+        // V4.26 facingvnotchcopy: the outer V-notch record
+        // copies too — the native FACING est carries it
+        // (classify.ts), and this was the one facing-relevant
+        // contour record the append dropped. Record
+        // completeness only today: facing prices inward
+        // (estFacing never reads the outer records; their
+        // consumer is outerContourPerim via estProfile /
+        // estFinish), so the copy is price-neutral — pinned
+        // in facing_vnotch_copy.test.ts. Shape-agnostic deep
+        // copy (the unequal-V form widens the tuple); a
+        // hostile non-array record / entry drops instead of
+        // throwing or inventing a record, and an empty
+        // record stays absent, matching conditional emission.
+        ...(Array.isArray(pest.contour_outer_v_notches) &&
+        pest.contour_outer_v_notches.some((r) => Array.isArray(r))
+          ? {
+              contour_outer_v_notches: pest.contour_outer_v_notches
+                .filter((r) => Array.isArray(r))
+                .map((r) => [...r] as typeof r),
+            }
+          : {}),
         ...(pest.contour_kink_joins_out ? { contour_kink_joins_out: [...pest.contour_kink_joins_out] } : {}),
         ...(pest.contour_inward_max_mm !== undefined ? { contour_inward_max_mm: pest.contour_inward_max_mm } : {}),
         ...(pest.contour_arc_hooks ? { contour_arc_hooks: [...pest.contour_arc_hooks] } : {}),
