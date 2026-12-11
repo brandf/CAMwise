@@ -183,3 +183,73 @@ describe("hook far-next census (v426hookfarnext decision pins)", () => {
     }
   });
 });
+
+// M2 decision record: no production change on this branch.
+// The fix home is stacked on v426hookneighbourwall after
+// cohort merge (bounded split-regime correction, never
+// overshooting flown; far-next record fields only for the
+// intrusion regime above). Socket/keyhole named forms are
+// pinned flown here as controls — a stacked far-next /
+// split-regime term must leave these unmoved (their
+// record prices are already exact to <=0.034 in the
+// sibling sweep; only walls10L10 d6.35 stood out).
+function classToSegs(cs: ClassSeg[]): Seg[] {
+  const out: Seg[] = [];
+  let cur: V = { x: 0, y: 0 };
+  cs.forEach((sg, i) => {
+    if (sg.kind === "line") {
+      out.push({ kind: "line", p1: sg.p1, p2: sg.p2 });
+      cur = sg.p2;
+    } else if (sg.kind === "arc") {
+      const e0 = { x: sg.c.x + sg.r * Math.cos((sg.a0 * Math.PI) / 180), y: sg.c.y + sg.r * Math.sin((sg.a0 * Math.PI) / 180) };
+      const e1 = { x: sg.c.x + sg.r * Math.cos((sg.a1 * Math.PI) / 180), y: sg.c.y + sg.r * Math.sin((sg.a1 * Math.PI) / 180) };
+      const entryE0 = i === 0 || Math.hypot(e0.x - cur.x, e0.y - cur.y) <= Math.hypot(e1.x - cur.x, e1.y - cur.y);
+      out.push({
+        kind: "arc", c: sg.c, r: sg.r,
+        a0: ((entryE0 ? sg.a0 : sg.a1) * Math.PI) / 180,
+        a1: ((entryE0 ? sg.a1 : sg.a0) * Math.PI) / 180,
+        ccw: entryE0,
+      });
+      cur = entryE0 ? e1 : e0;
+    }
+  });
+  return out;
+}
+function socket270(): ClassSeg[] {
+  const r = 5, a = r * Math.SQRT1_2, H = 60, cx = 50, cy = H - a;
+  const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
+    kind: "line", p1: { x: x1, y: y1 }, p2: { x: x2, y: y2 },
+  });
+  return [
+    line(0, 0, 100, 0), line(100, 0, 100, H), line(100, H, cx + a, H),
+    { kind: "arc", c: { x: cx, y: cy }, r, a0: 135, a1: 45 },
+    line(cx - a, H, 0, H), line(0, H, 0, 0),
+  ];
+}
+function keyhole270(wall: number): ClassSeg[] {
+  const r = 5, a = r * Math.SQRT1_2, H = 60, cx = 50, y = H - wall, cy = y - a;
+  const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
+    kind: "line", p1: { x: x1, y: y1 }, p2: { x: x2, y: y2 },
+  });
+  return [
+    line(0, 0, 100, 0), line(100, 0, 100, H), line(100, H, cx + a, H),
+    line(cx + a, H, cx + a, y),
+    { kind: "arc", c: { x: cx, y: cy }, r, a0: 135, a1: 45 },
+    line(cx - a, y, cx - a, H), line(cx - a, H, 0, H), line(0, H, 0, 0),
+  ];
+}
+
+describe("hook far-next controls (socket/keyhole named pins unmoved)", () => {
+  test("socket270 / keyhole270 flown pins", () => {
+    const cases: [ClassSeg[], number, number][] = [
+      [socket270(), 5, 352.155], [socket270(), 6.35, 360.547],
+      [keyhole270(15), 5, 352.198], [keyhole270(15), 6.35, 360.324],
+      [keyhole270(25), 6.25, 359.713],
+    ];
+    for (const [cs, d, flown] of cases) {
+      const lobes = offsetLoopAll({ layer: "", segs: classToSegs(cs), closed: true }, d);
+      expect(lobes.length).toBe(1);
+      expect(movesLen(lobes)).toBeCloseTo(flown, 3);
+    }
+  });
+});
