@@ -16439,8 +16439,10 @@ export function estProfile(layer: PlanInputLayer, toolIn: PlanTool, st: Toolplan
   // consistent (length == contours > 1, perim/shrink sums
   // match the merged est within 3 dp rounding — the
   // estFinish attribution guard); without them,
-  // loops[].perimeter_mm prices the same sum with the equal
-  // offset share, and with neither the even split stands,
+  // loops[].perimeter_mm prices the same sum — exact via
+  // the per-loop shrink record when carried
+  // (v426loopshrinkrecord), else the equal offset share —
+  // and with neither the even split stands,
   // guarded on contourPerim > 0 so a degenerate through-cut
   // the generator skips prices no helical length. A
   // per-loop contour_i <= 0 is a loop the generator skips:
@@ -16577,8 +16579,33 @@ export function estProfile(layer: PlanInputLayer, toolIn: PlanTool, st: Toolplan
       )
     ) {
       const perimSum = e.loops.reduce((s, l) => s + l.perimeter_mm, 0);
-      if (Math.abs(perimSum - perim) <= tol) {
-        loopContours = e.loops.map((l) => l.perimeter_mm + (contourPerim - perim) / contours);
+      if (
+        e.loops.every((l) => l.perimeter_mm > 0 && Number.isFinite(l.perimeter_mm)) &&
+        Math.abs(perimSum - perim) <= tol
+      ) {
+        // Per-loop shrink record (v426loopshrinkrecord,
+        // loopsminwidthpartial §4.2): when every loops[]
+        // record carries a finite non-negative shrink and
+        // the sum matches the merged est (the loop_rings
+        // guard), contour_i is exact — the equal offset
+        // share misprices unequal shrink_i (35.4/8 +
+        // 209.949/2pi fly 10/190, share 12.725/187.275).
+        // A hairpin shrink_i prices Steiner for that loop
+        // only. Outer profiles keep the equal outward
+        // share (shrink is the inward factor); absent/
+        // mixed/hostile/mismatched shrink keeps today's
+        // equal share byte-identical.
+        const shrinkSum = e.loops.reduce((s, l) => s + (l.shrink ?? NaN), 0);
+        const exactShrink =
+          isThroughCut(layer) &&
+          e.loops.every(
+            (l) => typeof l.shrink === "number" && Number.isFinite(l.shrink) && l.shrink >= 0,
+          ) &&
+          (e.shrink === undefined ||
+            (Number.isFinite(e.shrink) && Math.abs(shrinkSum - e.shrink) <= tol));
+        loopContours = exactShrink
+          ? e.loops.map((l) => l.perimeter_mm - shrinkFactor(l.shrink) * wallOff)
+          : e.loops.map((l) => l.perimeter_mm + (contourPerim - perim) / contours);
       }
     }
     // Helical skip is the union: bundle/offset-failed
@@ -19618,7 +19645,9 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
   // (length == contours > 1, perim/shrink sums match the merged
   // est within 3 dp rounding — the estProfile guard); without
   // them, loops[].perimeter_mm prices the same sum with the
-  // equal offset share, and with neither the even split stands.
+  // per-loop shrink record when carried
+  // (v426loopshrinkrecord), else the equal offset share,
+  // and with neither the even split stands.
   // A contour_i <= 0 loop is one the generator skips: it
   // contributes no helical length (the flat/entry bundle is
   // unchanged, the estProfile precedent). So is a collapse-
@@ -19685,7 +19714,23 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
         e.loops.every((l) => l.perimeter_mm > 0 && Number.isFinite(l.perimeter_mm)) &&
         Math.abs(perimSum - perim) <= tol
       ) {
-        loopContours = e.loops.map((l) => l.perimeter_mm + (contourPerim - perim) / contours);
+        // Per-loop shrink record (v426loopshrinkrecord,
+        // loopsminwidthpartial §4.2; the estProfile form):
+        // complete consistent shrink_i price contour_i
+        // exactly on pocket/through-cut; outer keeps the
+        // equal outward share, hostile/absent/mismatched
+        // shrink keeps today's equal share byte-identical.
+        const shrinkSum = e.loops.reduce((s, l) => s + (l.shrink ?? NaN), 0);
+        const exactShrink =
+          (layer.operation === "pocket" || isThroughCut(layer)) &&
+          e.loops.every(
+            (l) => typeof l.shrink === "number" && Number.isFinite(l.shrink) && l.shrink >= 0,
+          ) &&
+          (e.shrink === undefined ||
+            (Number.isFinite(e.shrink) && Math.abs(shrinkSum - e.shrink) <= tol));
+        loopContours = exactShrink
+          ? e.loops.map((l) => l.perimeter_mm - shrinkFactor(l.shrink) * toolR)
+          : e.loops.map((l) => l.perimeter_mm + (contourPerim - perim) / contours);
       }
     }
     if (loopContours !== null) {

@@ -871,6 +871,16 @@ export interface ThroughCutLoopRecord {
    * the raw design start. A direction — layout does not move
    * it. Absent on old estimates (E3 prices the raw start). */
   offset_mm?: [number, number];
+  /** This wire's own shrink factor (v426loopshrinkrecord,
+   * loopsminwidthpartial §4.2): the inward offset contour
+   * is perimeter_mm - shrink*wallOff, the loop_rings value
+   * for the same wire. A loops[]-only record (no
+   * loop_rings) otherwise prices each contour with the
+   * equal offset share, which is wrong when the loops'
+   * shrink_i are unequal (35.4/8 + 209.949/2pi fly
+   * contours 10/190, equal share 12.725/187.275). Absent
+   * on old estimates (the equal share stands). */
+  shrink?: number;
 }
 
 /** One facing outline segment (V4.26 facingexitchord): a

@@ -9310,6 +9310,12 @@ async function classifySolid(
           perimeter_mm: segsPerimeter(tc.segs),
           start_mm: tcStart,
           ...(tcOffset !== null ? { offset_mm: tcOffset } : {}),
+          // Per-loop shrink (v426loopshrinkrecord,
+          // loopsminwidthpartial §4.2): the loop_rings
+          // value for this wire, so a loops[]-only record
+          // prices contour_i exactly instead of the equal
+          // offset share when shrink_i are unequal.
+          shrink: pyRound(loopShrink(tc.poly), 3),
         },
       ];
     }
