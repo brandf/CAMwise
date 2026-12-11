@@ -166,6 +166,63 @@ describe("estProfile outer contour: exact outward factor", () => {
     expect(estProfile(L, tool, st)).toBeCloseTo(19.100, 3);
   });
 
+  // v426concavearcbite (concavearcvanish §4.1): at d >= r the
+  // semicircular bite's arc drops outward. Seg-sum flown drops
+  // pi*r - d*atan2(2r,d) under the cap price (10.172 mm at
+  // d = r = 5, 9.326 at d = 6.35), but the generator's moves
+  // fly the gap chord the dropped arc leaves (contourMoves
+  // lines to the next seg's end), so the moves over-price is
+  // only ~4.46 mm at both radii. The bounded term priced is
+  // (pi-2)*r - d*atan2(2r,d) + 2*r*d/hypot(2r,d) = 4.644 at
+  // d = 5, 4.687 at d = 6.35 (the long-neighbour moves limit;
+  // sweep improves 162/162, worsens 0, battery §0). Contour
+  // 152.480 at EM10 / 160.920 at EM12.70, not the cap's
+  // 157.124 / 165.606. RED on the base: estProfile reads
+  // 20.490 / 21.518, estFinish 11.442 / 12.007.
+  test("concave bite r5 at d >= r: bite term, estProfile 20.025/21.049", () => {
+    const L = layer({
+      perimeter_mm: 125.708, depth_mm: 8, loop_count: 1,
+      contour_sharp: 12, contour_round: 14.283,
+      contour_round_joins: joins(4),
+      contour_arcs: [[-3.142, 5]],
+    });
+    expect(estProfile(L, makeEndmill(10, st), st)).toBeCloseTo(20.025, 3);
+    expect(estProfile(L, makeEndmill(12.7, st), st)).toBeCloseTo(21.049, 3);
+    expect(estFinish(L, makeEndmill(10, st), st)).toBeCloseTo(11.132, 3);
+    expect(estFinish(L, makeEndmill(12.7, st), st)).toBeCloseTo(11.695, 3);
+  });
+
+  test("concave bite controls: survive/bogus/out-of-window keep cap price", () => {
+    const base = {
+      perimeter_mm: 125.708, depth_mm: 8, loop_count: 1,
+      contour_sharp: 12, contour_round: 14.283,
+      contour_round_joins: joins(4),
+    };
+    const big = makeEndmill(12.7, st);
+    // r > d: the arc survives, cap price exact (21.518).
+    expect(
+      estProfile(layer({ ...base, contour_arcs: [[-3.142, 7]] }), big, st),
+    ).toBeCloseTo(21.518, 3);
+    // theta past the semicircular window (hook -270deg): no
+    // term, the factor price stands as the bound (21.063).
+    expect(
+      estProfile(layer({ ...base, contour_arcs: [[-4.712, 5]] }), big, st),
+    ).toBeCloseTo(21.063, 3);
+    expect(
+      estProfile(layer({ ...base, contour_arcs: [[-3.16, 5]] }), big, st),
+    ).toBeCloseTo(21.518, 3);
+    // Bogus radius: no term, never a negative/NaN contour.
+    expect(
+      estProfile(layer({ ...base, contour_arcs: [[-3.142, -5]] }), big, st),
+    ).toBeCloseTo(21.518, 3);
+    expect(
+      estProfile(
+        layer({ ...base, contour_arcs: [[-3.142, NaN]] as [number, number][] }),
+        big, st,
+      ),
+    ).toBeCloseTo(21.518, 3);
+  });
+
   test("fallbacks price Steiner per loop, never invent a factor", () => {
     // No fields (stored), sharp without round, round without
     // joins (B unknown), degenerate sharp: all Steiner here.
