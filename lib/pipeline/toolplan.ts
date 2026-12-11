@@ -7600,6 +7600,26 @@ export function estPocket(
  * target on the measured grid) stand as the bounded
  * residual — the validity boundary is the generator's,
  * not a function of land/riser alone.
+ * notch). Non-rectangular trim carries the channel
+ * record (v426nonrecttrimrecord, bridged at d >= its
+ * ceil3 clearance) and the lobe record
+ * (v426elbowlobeband, bridged+lobe at d < its floor3
+ * clearance); between the two clearances the flown
+ * contour is bridged-exact while both gates price the
+ * factor (hook6 gap [3.479, 3.609) over by 54.3 mm
+ * contour at d 3.5, bulb [7.142, 7.176) by 59.7,
+ * spiral [2.342, 2.455) by 144.1), so a matching
+ * channel+lobe pair prices the bridged form inside
+ * the gap band only (v426lobegapband, forms at the
+ * correction site) — sibling-gated cells on both
+ * sides byte-identical, no double correction at
+ * either seam, and a gap bridge triggers the
+ * filled+shallow delta like a filled notch. The
+ * pinch band w/2 < d < w/2 + 0.02 stays factor
+ * (unbridged, then a generator spike at w/2 + 0.01,
+ * bridged+lobe only by w/2 + 0.019). A non-record
+ * trim trigger likewise leaves the shallow delta
+ * unsubtracted.
  * Stored-bench decision (v426storedestfallback census, pinned
  * in stored_est_fallback.test.ts): all 16 stored PROFILE_THRU
  * ests lack the contour fields (loop_count 1 throughout), and
@@ -8225,6 +8245,54 @@ function outerContourPerim(
   // not past the band, knots unsorted / rising / out of
   // bounds) price nothing.
   const lobes = (Array.isArray(e.contour_outer_lobes)
+  // Lobe/channel clearance gap band (v426lobegapband,
+  // elbowlobeband §4.1+§4.3): the channel record
+  // (v426nonrecttrimrecord contour_outer_channels
+  // [mouth, chain, factorExc, clearance]) gates the
+  // bridged price at d >= its clearance (grid + step
+  // margin, ceil3; hook6 3.609, bulb 7.176) while the
+  // lobe record (v426elbowlobeband contour_outer_lobes
+  // [mouth, chain, factorExc, clearance, knots...])
+  // gates bridged+lobe at d < its clearance (grid +
+  // refine, floor3; hook6 3.479, bulb 7.142). Between
+  // the clearances the flown contour is bridged-exact
+  // (census: hook6 bridged err <= 0.42 at the band's
+  // left edge — the surviving lobe tail — 0.001
+  // mid-band; bulb/spiral/dove <= 0.002 across) but
+  // both sibling gates price the factor, over by
+  // 42-144 mm contour. A matching pair (same
+  // mouth/chain/factorExc to rounding, gap width
+  // <= 0.5) prices the channel's bridged form inside
+  // the band only — correction -(chain-mouth) + bridge
+  // excess - deltaFactor*d read through the 2pi cap
+  // cumulatively, clamped so it never prices above the
+  // factor — so the sibling-gated cells on both sides
+  // stay byte-identical and neither seam double-counts.
+  // Channel-only / lobe-only / mismatched / hostile
+  // records price nothing here (a lone channel below
+  // its clearance may still hide a surviving lobe; a
+  // lone lobe above its clearance has no bridged
+  // proof). The pinch band w/2 < d < w/2 + 0.02 stays
+  // factor: flown there is unbridged, spikes at
+  // w/2 + 0.01 (spiral 502.712 vs factor 358.590), and
+  // only reaches bridged+lobe by w/2 + 0.019.
+  const gapChannels = (Array.isArray(e.contour_outer_channels)
+    ? e.contour_outer_channels
+    : []
+  ).filter(
+    (rec): rec is [number, number, number, number] =>
+      Array.isArray(rec) &&
+      rec.length === 4 &&
+      rec.every((v) => typeof v === "number" && Number.isFinite(v)) &&
+      rec[0] > 0 &&
+      rec[0] <= 50 &&
+      rec[1] > rec[0] &&
+      rec[1] <= perim + 0.01 &&
+      Math.abs(rec[2]) <= 100 &&
+      rec[3] > rec[0] / 2 + 0.04 &&
+      rec[3] <= 50,
+  );
+  const gapLobes = (Array.isArray(e.contour_outer_lobes)
     ? e.contour_outer_lobes
     : []
   ).filter((rec): rec is number[] => {
@@ -8244,6 +8312,33 @@ function outerContourPerim(
     }
     return true;
   });
+  const gapCorr: number[] = [];
+  {
+    const usedLobes = new Set<number>();
+    let factorAfter = uncappedFactor;
+    const cap = 2 * Math.PI * contours;
+    for (const [w, len, fexc, clrChan] of gapChannels) {
+      const li = gapLobes.findIndex(
+        (rec, i) =>
+          !usedLobes.has(i) &&
+          Math.abs(rec[0]! - w) <= 0.002 &&
+          Math.abs(rec[1]! - len) <= 0.002 &&
+          Math.abs(rec[2]! - fexc) <= 0.002 &&
+          rec[3]! < clrChan &&
+          clrChan - rec[3]! <= 0.5,
+      );
+      if (li < 0) continue;
+      usedLobes.add(li);
+      const clrLobe = gapLobes[li]![3]!;
+      if (d < clrLobe || d >= clrChan) continue;
+      const bridge = 2 * d * Math.asin(Math.min(1, w / (2 * d))) - w;
+      const deltaFactor =
+        Math.min(factorAfter, cap) - Math.min(factorAfter - fexc, cap);
+      gapCorr.push(Math.max(0, len - w - bridge + deltaFactor * d));
+      factorAfter -= fexc;
+    }
+  }
+  for (const corr of gapCorr) exact -= corr;
   const lobeCorr: number[] = [];
   for (const rec of lobes) {
     const [w, len, fexc, clear] = rec as [number, number, number, number];
@@ -8381,7 +8476,7 @@ function outerContourPerim(
   // records switch the loop (elbowlobeband flag).
   const trimPath =
     contours === 1 &&
-    (anyFilled || bridging.length > 0 || lobeCorr.length > 0);
+    (anyFilled || bridging.length > 0 || lobeCorr.length > 0 || gapCorr.length > 0);
   for (const corr of lobeCorr) exact -= corr;
   for (const rec of notchRecords) {
     const w = rec[0]!;

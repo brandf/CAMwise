@@ -2600,10 +2600,10 @@ describe("pre-vanish bite mouth join term (v426asymmouthjoin)", () => {
       contour_sharp: 8, contour_round: 35.714,
       contour_round_joins: joins(10),
     });
-    // Cap binds both sides: corr per pair (66-6) - E,
-    // E = 7*asin(6/7) - 6 = 1.208 -> 58.792, twice.
+    // Fraw 3.708, cumulative cap read-through: deltaFactor
+    // -1.288 then -1.287, corr ~54.284 per pair, twice.
     expect(estProfile(bare, em7, st) - estProfile(L, em7, st))
-      .toBeCloseTo((3 * 2 * 58.792) / 30, 2);
+      .toBeCloseTo((3 * 2 * 54.284) / 30, 2);
   });
 
   test("gap bridge + shallow notch: trim-path delta applies once", () => {
