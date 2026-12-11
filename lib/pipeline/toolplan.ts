@@ -3601,6 +3601,56 @@ export function estPocket(
     plungeS += (gap + li * stepdown) / plunge;
   }
   let total = cutT + entries * plungeS + feedT;
+  // Island contour entries on the guard-fail fallthrough
+  // (v426plungefallthroughentries, plungeentry §4.1): reaching
+  // here with islands means estPocketIsland's guards failed
+  // (non-circular outer, multi-island, missing start/winding,
+  // incomplete child, multi-loop) or the filled branch did
+  // not take the layer — but the generator still re-enters
+  // every island contour from clearance per level
+  // (buildPocket unfilled branch), and the entry term above
+  // prices only the per-loop first-ring entries. Price the
+  // proven contour entries: plunge to entryZ (gap +
+  // entryDepth, the plungeentry/filled form — shallower than
+  // prevZ on a partial last level), retract gap +
+  // levelDepth, nominal APPROACH horizontal (this model's
+  // per-entry convention; the true start-to-start distance
+  // needs the unmodelled clipped-run sequence, whose entries
+  // stay unpriced — a filed residual, not invented here).
+  // Records must match island_count and be complete and
+  // finite (the filled branch's guard); absent/mismatched/
+  // bogus records price nothing, byte-identical to before.
+  const fallIslands = e.islands ?? null;
+  if (
+    perim > 0 &&
+    depth > 0 &&
+    fallIslands !== null &&
+    fallIslands.length > 0 &&
+    fallIslands.length === (e.island_count ?? 0) &&
+    fallIslands.every(
+      (isl) =>
+        isl.perim_mm > 0 &&
+        Number.isFinite(isl.perim_mm) &&
+        isl.bbox_mm &&
+        isl.bbox_mm.every(Number.isFinite) &&
+        isl.start_mm &&
+        isl.start_mm.every(Number.isFinite) &&
+        isl.outward_mm &&
+        isl.outward_mm.every(Number.isFinite) &&
+        Math.abs(Math.hypot(isl.outward_mm[0], isl.outward_mm[1]) - 1) <= 0.01,
+    )
+  ) {
+    let contourEntryS = 0.0;
+    for (let li = 0; li < nPasses; li++) {
+      const levelDepth = Math.min((li + 1) * stepdown, depth);
+      const prevDepth = li === 0 ? 0.0 : Math.min(li * stepdown, depth);
+      const entryDepth = Math.min(prevDepth, Math.max(0.0, levelDepth - stepdown));
+      contourEntryS +=
+        (gap + entryDepth) / plunge +
+        (gap + levelDepth + APPROACH_MM) / RAPID_MM_S;
+    }
+    total += fallIslands.length * contourEntryS;
+  }
   // rapids: per level per entry, one vertical retract (gap +
   // level_depth) and one horizontal approach — the nominal 10 mm
   // on level 0, the span on levels 1+ when it is derivable.
