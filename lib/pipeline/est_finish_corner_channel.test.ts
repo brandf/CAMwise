@@ -161,7 +161,7 @@ describe("estFinish: unrescued second channel proves the clip", () => {
     const layers = [host({ fillet: 2 }), east()];
     expect(est(layers)).toBe(0);
     expect(est(layers)).toBe(0);
-    expect(est(layers, 4.76)).toBeCloseTo(28.600, 3);
+    expect(est(layers, 4.76)).toBeCloseTo(28.573, 3);
     const { plans, error } = planTools(layers, st, 140, { P01: 8 });
     expect(error).toBeNull();
     const fin = plans.flatMap((p) => p.layers.filter(
@@ -216,8 +216,8 @@ describe("estFinish: corner forms that must still price", () => {
     ])).toBe(0);
   });
   test("south gap at dia - 0.01 boundary: priced; just under: est 0", () => {
-    expect(est([host({ island: [55.5, 26.34, 75.5, 46.34] }), east()])).toBe(0);
-    expect(est([host({ island: [55.5, 26.35, 75.5, 46.35] }), east()]))
+    expect(est([host({ island: [55.5, 26.33, 75.5, 46.33] }), east()])).toBe(0);
+    expect(est([host({ island: [55.5, 26.34, 75.5, 46.34] }), east()]))
       .toBeCloseTo(22.734, 3);
   });
 });

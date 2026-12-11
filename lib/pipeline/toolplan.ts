@@ -11238,6 +11238,7 @@ function inferredIslandHost(
 export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanSettings, siblings?: PlanInputLayer[]): number {
   const tool = guardedEstTool(toolIn);
   if (tool === null) return 0;
+  const rawEst = layer.est;
   layer = guardedDescriptorLayer(layer);
   const e = layer.est;
   // Loops the clip proof below removes from the price: index
@@ -12021,6 +12022,24 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
     // anywhere inside the bbox gap) and is trusted exactly as
     // a classifier value; classifier values round down 3 dp
     // and never overstate the channel.
+    // Corner channel (v426stepcornerchannel): the guard above
+    // is per-island, so a sibling rescuing one channel also
+    // guarded a second sub-dia bbox side gap it cannot rescue
+    // (east 4.5 rescued + south 5.5 at EM6.35 flies 0, est
+    // priced 22.734; planner already refuses that admission).
+    // Face-vs-side: only a single-loop host that provably
+    // fills its bbox as a rectangle (area + perimeter, as
+    // islandStepRescue's rectFill) proves every bbox side is
+    // a real wall — a non-rect host's bbox edge may be
+    // attained elsewhere with the step face inside
+    // (reentrant legit form), so it prices as today. On a
+    // rect host, a sub-dia side gap with no qualifying
+    // sibling sharing that side outward (positive overlap)
+    // clips whatever another channel's step ring does;
+    // both-sibling, partial-share, annular/interior-overlap,
+    // no-bbox and unknown-sibling forms still price (gaps
+    // 6/6 both-sibling flies 38 — the corner transition is
+    // not proven from these records).
     const islandProvesClip = (
       isl: NonNullable<typeof e.islands>[number],
       loopBb: Bbox | null,
@@ -12077,6 +12096,48 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
         const gaps = [ib[0] - loopBb[0], loopBb[2] - ib[2], ib[1] - loopBb[1], loopBb[3] - ib[3]];
         const proving = gaps.map((g) => g < tool.dia_mm - 0.01 - 1e-9);
         if (proving.some(Boolean) && !stepPossible(ib, loopBb, proving, identity, noOutlineExemption)) return true;
+        // Corner-channel proof (see doc above).
+        const rectHost =
+          mergedBb !== null &&
+          loopBb.every((v, i) => Math.abs(v - mergedBb[i]!) <= 0.002) &&
+          loopCount(layer) === 1 && !(e.child_outers?.length) &&
+          typeof rawEst.area_mm2 === "number" && Number.isFinite(rawEst.area_mm2) &&
+          Math.abs(rawEst.area_mm2 - (loopBb[2] - loopBb[0]) * (loopBb[3] - loopBb[1])) <=
+            0.002 * ((loopBb[2] - loopBb[0]) + (loopBb[3] - loopBb[1])) + 0.002 &&
+          typeof rawEst.perimeter_mm === "number" && Number.isFinite(rawEst.perimeter_mm) &&
+          Math.abs(rawEst.perimeter_mm - 2 * ((loopBb[2] - loopBb[0]) + (loopBb[3] - loopBb[1]))) <= 0.011 &&
+          (rawEst.shrink === undefined ||
+            (Number.isFinite(rawEst.shrink) && Math.abs(rawEst.shrink - 8) <= 0.011));
+        if (rectHost && siblings !== undefined && proving.some((pr, side) =>
+          pr && qualifying.every((other) => {
+            const sb = other.est.bbox_mm;
+            if (!validBox(sb)) return false; // no bbox: cannot rule out
+            if (ownDeeperLayer(other, sb, loopBb, identity)) return true;
+            if (other.operation === "profile" &&
+                sb[0] < loopBb[0] - TOL && sb[1] < loopBb[1] - TOL &&
+                sb[2] > loopBb[2] + TOL && sb[3] > loopBb[3] + TOL) {
+              return true; // part outline cannot rescue
+            }
+            // Interior overlap (annular / notch quadrant):
+            // its step edge may ride a wall inside the bbox.
+            if (Math.min(sb[2], loopBb[2]) - Math.max(sb[0], loopBb[0]) > TOL &&
+                Math.min(sb[3], loopBb[3]) - Math.max(sb[1], loopBb[1]) > TOL) {
+              return false;
+            }
+            // Sharing this side outward, with positive overlap
+            // along it, may rescue this channel — price.
+            const share = [
+              Math.abs(sb[2] - loopBb[0]) <= TOL &&
+                Math.min(sb[3], loopBb[3]) - Math.max(sb[1], loopBb[1]) > TOL,
+              Math.abs(sb[0] - loopBb[2]) <= TOL &&
+                Math.min(sb[3], loopBb[3]) - Math.max(sb[1], loopBb[1]) > TOL,
+              Math.abs(sb[3] - loopBb[1]) <= TOL &&
+                Math.min(sb[2], loopBb[2]) - Math.max(sb[0], loopBb[0]) > TOL,
+              Math.abs(sb[1] - loopBb[3]) <= TOL &&
+                Math.min(sb[2], loopBb[2]) - Math.max(sb[0], loopBb[0]) > TOL,
+            ];
+            return !share[side];
+          }))) return true;
       }
       if (typeof wallGap !== "number" || !Number.isFinite(wallGap) || wallGap < 0) {
         return false;
