@@ -4153,16 +4153,18 @@ function offsetPieces(loop: Loop, d: number): Pt[][] {
     // outside the loop, where the distance reads large).
     let span = norm(a1 - a0);
     if (span > Math.PI) span -= TAU;
-    // Antiparallel endpoints (span exactly pi — the valley cusp
-    // shared by two semicircular bumps/scallops): both sweeps are
-    // the smaller angle, so the rule above cannot choose; it
-    // always picks CCW, which at a bump valley arcs over the top
-    // outside the loop and is validity-dropped whole, leaving the
-    // chain open (bumps n>=2 [] at every surviving-arc d,
-    // v426bumpvalley). Choose by midpoint validity instead — the
-    // sweep whose midpoint sits at distance >= |d| on the offset
-    // side (inside for d<0, outside for d>0); if both or neither
-    // qualify, keep the CCW sweep as before.
+    // Antiparallel endpoints (span exactly pi — a cusp vertex:
+    // the cusp-entry bump's entry, where the prev line offset
+    // ends at vertex-|d| and the surviving arc offset starts at
+    // vertex+|d|, v426cuspentrybump; likewise a valley cusp
+    // shared by two bumps): both sweeps are the smaller angle,
+    // so the rule above cannot choose; it always picks CCW,
+    // which at a cusp-entry arcs east outside the loop / inside
+    // |d| of the arc and is validity-dropped whole, leaving the
+    // chain open ([] at every surviving-arc d). Choose by
+    // midpoint validity instead — the sweep whose midpoint sits
+    // at distance >= |d| on the offset side (inside for d<0,
+    // outside for d>0); if both or neither qualify, keep CCW.
     if (Math.abs(Math.abs(span) - Math.PI) < 1e-9) {
       const midOk = (sgn: number): boolean => {
         const a = a0 + (sgn * Math.PI) / 2;
