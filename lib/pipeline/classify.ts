@@ -1152,6 +1152,7 @@ function classSegsToGeomSegs(segs: ClassSeg[], poly: Pt[]): Seg[] | null {
  * proof. Shared by islandContourMaxMm and the band scan
  * (v426polyislandbands) so both measure the same loop. */
 function polyIslandChordSegs(segs: ClassSeg[], poly: Pt[]): Seg[] | null {
+  if (!segs.some((s) => s.kind === "poly")) return null;
   if (!poly.length || poly.some((pt) => !Number.isFinite(pt.x) || !Number.isFinite(pt.y))) {
     return null;
   }
@@ -1191,6 +1192,21 @@ function polyIslandChordSegs(segs: ClassSeg[], poly: Pt[]): Seg[] | null {
   return geomSegs;
 }
 
+/* Band tail decision (v426polybandtail):
+ * Band tail decision (v426polybandtail, base fbc6db86):
+ * form bands above this max (polyislandbands §4.1 — w2 band
+ * [1.40,1.50] above max 1.400, emitted lo edge 1.473, charge
+ * at 1.40-1.47 skipped) no longer exist on this tree: the
+ * offsetter trim recovery (v426trimoffsetd4) forms the
+ * contour through the old band region, raising the max past
+ * it (w2 17.103, w14 36.001), and a 37-shape census found
+ * no form above the max at coarse scan step
+ * max(0.05, range/256). No finer tail scan / band record is
+ * emitted here — it would find nothing; poly_band_tail
+ * .test.ts pins the closed gap so an offsetter change that
+ * reopens a band above the max fails there first. On stack,
+ * v426polyislandbands' contour_bands_mm scan likewise emits
+ * nothing on this base (its 1.400/15.018 pins re-pin there). */
 export function islandContourMaxMm(segs: ClassSeg[], poly: Pt[]): number | null {
   if (!segs.some((s) => s.kind === "poly")) return null;
   const geomSegs = polyIslandChordSegs(segs, poly);
