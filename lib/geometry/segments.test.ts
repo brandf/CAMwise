@@ -1326,7 +1326,7 @@ describe("contourFactors degenerate source cap (v426sharpsourcecap)", () => {
     shortSegments: [],
     kinkJoinsOut: [],
     arcBites: [],
-  };
+    islandShortSegments: [],  };
 
   test("spike past the cap emits the Steiner tuple, not 200004/200010.283", () => {
     expect(contourFactors(poly([[0, 0], [100, 0.001], [0, 0.002]]))).toEqual(steiner);

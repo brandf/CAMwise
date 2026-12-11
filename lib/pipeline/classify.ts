@@ -3884,7 +3884,7 @@ export function islandWallGapFaceOtherMm(
 export function islandContourFields(
   segs: ClassSeg[],
   poly: Pt[],
-): { contour_factor: number; contour_max_mm: number } {
+): { contour_factor: number; contour_max_mm: number; short_segments?: number[] } {
   const f = contourFactors(segs);
   const b = f.roundJoins.reduce((a, [t]) => a + 2 * Math.tan(t / 2), 0);
   const arcSweep = f.arcs.reduce((a, [sweep]) => a + sweep, 0);

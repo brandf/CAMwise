@@ -439,6 +439,17 @@ export interface IslandRecord {
    * Arc/tangent proving faces emit nothing (clip-less
    * tangent face, no attaining interval). */
   shared_step_mm?: [number, number, number, number, number, number][];
+ /** Mixed right-angle segment lengths (mm,
+   * v426islandshortseg, shortsegmentrecord §4.4): line
+   * segments between a concave and a convex corner on the
+   * island outline. At outward offset d > R the flown
+   * contour carries a plain (2-pi/2)*d excursion per such
+   * segment over perim + contour_factor*d (band
+   * R >= d-0.05: 2*(d-R)); islandContourLen adds it only
+   * with contour_factor present. Emitted only when
+   * non-empty; absent means no mixed segment or the record
+   * predates the field: price as today, never invented. */
+  short_segments?: number[];
 }
 
 /** One child pocket outline nested inside an island (V4.24
