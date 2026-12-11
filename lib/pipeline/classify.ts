@@ -2233,6 +2233,10 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
         ? (v as [number, number, number, number, number][])
         : [];
       e0.contour_arc_bite_both = [...cur, ...inc];
+    } else if (k === "contour_arc_hooks") {
+      // v426hookneighbourwall: hook neighbour records
+      // concatenate (per outline), like contour_kink_joins_out.
+      e0.contour_arc_hooks = [...(e0.contour_arc_hooks ?? []), ...((v as [number, number, number, number, number, number, number, number][]) ?? [])];
     } else if (k === "island_count") {
       // V4.24 slice 3: island counts add (per pocket), like V3
       // (step_to_vcarve.py est merge) — a merged layer with any
@@ -7143,6 +7147,10 @@ async function classifySolid(
   const contourArcBiteChains: number[][] = contour.arcBiteChains.map((rec) =>
     rec.map((v) => pyRound(v, 3)),
   );
+  // Hook neighbour records (v426hookneighbourwall): rounded
+  // like the other est fields (angles/lengths to 3 dp).
+  const contourArcHooks: [number, number, number, number, number, number, number, number][] =
+    contour.arcHooks.map((rec) => rec.map((v) => pyRound(v, 3)) as typeof rec);
   const contourKinkJoinsOut: [number, number, number][] = contour.kinkJoinsOut.map(
     ([delta, dMin, dMax]) => [
       pyRound(delta, 3),
@@ -7204,6 +7212,7 @@ async function classifySolid(
   if (contourInwardMax !== undefined) profEst.contour_inward_max_mm = contourInwardMax;
   if (contourArcBiteChains.length) profEst.contour_arc_bite_chains = contourArcBiteChains;
   if (contourArcBiteBoth.length) profEst.contour_arc_bite_both = contourArcBiteBoth;
+  if (contourArcHooks.length) profEst.contour_arc_hooks = contourArcHooks;
   // V4.24 E3 entry/exit redesign: the profile's entry anchor —
   // the design loop's farthest point + outward unit (the
   // generator's contour starts there, and the lead-in ramp
@@ -7347,6 +7356,7 @@ async function classifySolid(
         ...(contourInwardMax !== undefined ? { contour_inward_max_mm: contourInwardMax } : {}),
         ...(contourArcBiteChains.length ? { contour_arc_bite_chains: contourArcBiteChains } : {}),
         ...(contourArcBiteBoth.length ? { contour_arc_bite_both: contourArcBiteBoth } : {}),
+        ...(contourArcHooks.length ? { contour_arc_hooks: contourArcHooks } : {}),
         // V4.24 E3 entry/exit redesign + V4.26 exitanchor:
         // the facing's entry anchor — the design loop's
         // start + outward normal + offset direction v (the

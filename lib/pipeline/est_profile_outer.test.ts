@@ -1919,16 +1919,16 @@ describe("estProfile/estFinish hook neighbour wall (v426hookneighbourwall)", () 
     } as PlanInputLayer["est"]);
   const keyholeRec = [4.712, 5, 0.785, 0.785, 15, 15, 1.571, 1.571];
 
-  test("keyhole270 wall15 EM10 (d=r): estProfile 40.597 / estFinish 24.443, not factor 45.168/27.490", () => {
+  test("keyhole270 wall15 EM10 (d=r): estProfile 40.594 / estFinish 24.441, not factor 45.168/27.490", () => {
     const L = keyhole({ contour_arc_hooks: [keyholeRec] });
-    expect(estProfile(L, makeEndmill(10, st), st)).toBeCloseTo(40.597, 3);
-    expect(estFinish(L, makeEndmill(10, st), st)).toBeCloseTo(24.443, 3);
+    expect(estProfile(L, makeEndmill(10, st), st)).toBeCloseTo(40.594, 3);
+    expect(estFinish(L, makeEndmill(10, st), st)).toBeCloseTo(24.441, 3);
   });
 
-  test("keyhole270 wall15 EM12.70: estProfile 41.589 / estFinish 24.985", () => {
+  test("keyhole270 wall15 EM12.70: estProfile 41.586 / estFinish 24.983", () => {
     const L = keyhole({ contour_arc_hooks: [keyholeRec] });
-    expect(estProfile(L, makeEndmill(12.7, st), st)).toBeCloseTo(41.589, 3);
-    expect(estFinish(L, makeEndmill(12.7, st), st)).toBeCloseTo(24.985, 3);
+    expect(estProfile(L, makeEndmill(12.7, st), st)).toBeCloseTo(41.586, 3);
+    expect(estFinish(L, makeEndmill(12.7, st), st)).toBeCloseTo(24.983, 3);
   });
 
   test("socket270 EM10/EM12.70: exact 40.592/24.440 and 41.612/24.999", () => {
@@ -1947,7 +1947,7 @@ describe("estProfile/estFinish hook neighbour wall (v426hookneighbourwall)", () 
     expect(estFinish(L, makeEndmill(12.7, st), st)).toBeCloseTo(24.999, 3);
   });
 
-  test("kinked hook15/15 EM10: estProfile 24.304 / estFinish 13.583", () => {
+  test("kinked hook15/15 EM10: estProfile 24.303 / estFinish 13.583", () => {
     const L = layer({
       perimeter_mm: 203.562, depth_mm: 8, loop_count: 1,
       contour_sharp: 14, contour_round: 21.425,
@@ -1958,13 +1958,13 @@ describe("estProfile/estFinish hook neighbour wall (v426hookneighbourwall)", () 
       contour_arcs: [[-4.712, 5]],
       contour_arc_hooks: [[4.712, 5, 1.571, 0, 15, 15, 1.571, 1.571]],
     } as PlanInputLayer["est"]);
-    expect(estProfile(L, makeEndmill(10, st), st)).toBeCloseTo(24.304, 3);
+    expect(estProfile(L, makeEndmill(10, st), st)).toBeCloseTo(24.303, 3);
     expect(estFinish(L, makeEndmill(10, st), st)).toBeCloseTo(13.583, 3);
     // d < r mouth-closed unpriced: factor stands.
     expect(estProfile(L, tool, st)).toBeCloseTo(27.485, 3);
   });
 
-  test("converging walls-30 L10 EM10: estProfile 39.250 / estFinish 23.545", () => {
+  test("converging walls-30 L10 EM10: estProfile 39.253 / estFinish 23.547", () => {
     const L = layer({
       perimeter_mm: 353.811, depth_mm: 8, loop_count: 1,
       contour_sharp: 15.455, contour_round: 25.4,
@@ -1975,8 +1975,8 @@ describe("estProfile/estFinish hook neighbour wall (v426hookneighbourwall)", () 
       contour_arcs: [[-4.712, 5]],
       contour_arc_hooks: [[4.712, 5, 0.262, 0.262, 10, 10, 2.094, 2.094]],
     } as PlanInputLayer["est"]);
-    expect(estProfile(L, makeEndmill(10, st), st)).toBeCloseTo(39.250, 3);
-    expect(estFinish(L, makeEndmill(10, st), st)).toBeCloseTo(23.545, 3);
+    expect(estProfile(L, makeEndmill(10, st), st)).toBeCloseTo(39.253, 3);
+    expect(estFinish(L, makeEndmill(10, st), st)).toBeCloseTo(23.547, 3);
   });
 
   test("radial walls L10 EM12.70: estProfile 41.567 / estFinish 24.970", () => {
@@ -1994,7 +1994,7 @@ describe("estProfile/estFinish hook neighbour wall (v426hookneighbourwall)", () 
     expect(estFinish(L, makeEndmill(12.7, st), st)).toBeCloseTo(24.970, 3);
   });
 
-  test("keyhole350 wall15 EM10: estProfile 40.518 / estFinish 24.391", () => {
+  test("keyhole350 wall15 EM10: estProfile 40.516 / estFinish 24.389", () => {
     const L = layer({
       perimeter_mm: 379.672, depth_mm: 8, loop_count: 1,
       contour_sharp: 15.665, contour_round: 21.425,
@@ -2005,11 +2005,11 @@ describe("estProfile/estFinish hook neighbour wall (v426hookneighbourwall)", () 
       contour_arcs: [[-6.109, 5]],
       contour_arc_hooks: [[6.109, 5, 1.484, 1.484, 15, 15, 1.571, 1.571]],
     } as PlanInputLayer["est"]);
-    expect(estProfile(L, makeEndmill(10, st), st)).toBeCloseTo(40.518, 3);
-    expect(estFinish(L, makeEndmill(10, st), st)).toBeCloseTo(24.391, 3);
+    expect(estProfile(L, makeEndmill(10, st), st)).toBeCloseTo(40.516, 3);
+    expect(estFinish(L, makeEndmill(10, st), st)).toBeCloseTo(24.389, 3);
   });
 
-  test("keyhole190 wall15 EM12.70: estProfile 41.696 / estFinish 25.055", () => {
+  test("keyhole190 wall15 EM12.70: estProfile 41.692 / estFinish 25.053", () => {
     const L = layer({
       perimeter_mm: 356.619, depth_mm: 8, loop_count: 1,
       contour_sharp: 12.175, contour_round: 21.425,
@@ -2020,8 +2020,8 @@ describe("estProfile/estFinish hook neighbour wall (v426hookneighbourwall)", () 
       contour_arcs: [[-3.316, 5]],
       contour_arc_hooks: [[3.316, 5, 0.087, 0.087, 15, 15, 1.571, 1.571]],
     } as PlanInputLayer["est"]);
-    expect(estProfile(L, makeEndmill(12.7, st), st)).toBeCloseTo(41.696, 3);
-    expect(estFinish(L, makeEndmill(12.7, st), st)).toBeCloseTo(25.055, 3);
+    expect(estProfile(L, makeEndmill(12.7, st), st)).toBeCloseTo(41.692, 3);
+    expect(estFinish(L, makeEndmill(12.7, st), st)).toBeCloseTo(25.053, 3);
   });
 
   test("controls: no record, d<r, d>6.35 keep factor price", () => {

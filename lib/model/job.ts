@@ -1275,6 +1275,23 @@ export interface LayerEstimate {
    * `contour_kink_joins_out`; the merge case concatenates
    * per outline. */
   contour_arc_bite_both?: [number, number, number, number, number][];
+  /** Hook/keyhole neighbour records (v426hookneighbourwall,
+   * hookarcbite §4.1): one [phi, r, turnA, turnB, L1, L2,
+   * farPrev, farNext] record (mm / radians, CCW traversal,
+   * phi = -theta) per concave hook arc (contour_arcs theta
+   * in [-2pi, -pi-0.01)) whose neighbours and far neighbours
+   * are lines — the mouth junction turns, neighbour
+   * lengths, and far-end junction turns. Past d = r the arc
+   * drops outward and the flown bridge depends on that
+   * neighbour geometry (keyhole walls past the socket form
+   * keep up to +50.167 mm/contour residual after the socket
+   * term at d = 6.25); outerContourPerim prices the exact
+   * local form from the record at r <= d <= 6.35. Absent
+   * field (a layer predating it, or no recordable hook)
+   * prices the factor / socket bound — the old residual.
+   * Emitted only when non-empty, like contour_arcs; the
+   * merge case concatenates per outline. */
+  contour_arc_hooks?: [number, number, number, number, number, number, number, number][];
   /** Per-loop ring-fit records (V4.24 ringfit): one record per
    * pocket outline, in classifier order — the geometry the
    * estimator needs to price the bottom-level flat per loop

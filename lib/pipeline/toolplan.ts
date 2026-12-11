@@ -7198,7 +7198,144 @@ export function estPocket(
  * record, and count the cap adjustment once across
  * bite mechanisms, or a recorded bite subtracts twice;
  * line-neighbour (arcbitemouth) and chain
- * (twobiteshared) records are disjoint by emission. */
+ * (twobiteshared) records are disjoint by emission.
+ * Hook/keyhole neighbour wall, exact form
+ * (v426hookneighbourwall, hookarcbite §4.1):
+ * contour_arc_hooks carries the per-arc neighbour record
+ * [phi, r, turnA, turnB, L1, L2, farPrev, farNext]
+ * contourFactors emits for a hook arc (theta in
+ * [-2pi, -pi-0.01)) with line neighbours/far neighbours.
+ * At r <= d <= 6.35 (the largest standard tool radius)
+ * the correction is the local factor contribution minus
+ * the flown bridge, measured on a reconstructed local
+ * loop (far rays extended, closure far on the material
+ * side) offset by the generator's own offsetLoopAll:
+ * corr = perimLocal + FuncLocal*d - movesLocal, plus the
+ * cap adjustment (min(F,2pi*loops)-F)d once. The bridge
+ * form varies with the neighbour geometry (socket join
+ * arc + moves diagonal, keyhole walls trimmed whole to
+ * the far-corner arcs, converging walls miter/split) —
+ * no closed form in the record fields covers all three,
+ * so the estimator replicates the generator on the local
+ * loop, memoised per record+d. Sweep (249 cases, phi
+ * 190-350, walls 0.1-25, angled/radial/kinked, r 1-6.35,
+ * d in [r, 6.35]): worst resid 0.004 mm. Past 6.35 the
+ * bound stands (rest-of-outline trims dominate there —
+ * walls10 resid 18.5 at d = 8); d < r mouth-closed stays
+ * unpriced (closure d is neighbour-dependent and
+ * diverging mouths are exact there). A record with no
+ * matching contour_arcs hook entry, or hostile values
+ * (non-finite, phi outside (pi+0.01, 2pi], r/L <= 0 or
+ * implausibly large, |turn| near pi), prices nothing —
+ * the factor/bound stands. Composition: the socket term
+ * (v426hookarcbite, awaiting stack) must gate to hooks
+ * WITHOUT a record (match by phi/r multiset, as here) or
+ * the recorded hook subtracts twice; the bite windows
+ * (concavearcbite/arcbitemouth) are disjoint in theta. */
+/** Hook local-loop correction (v426hookneighbourwall): the
+ * local factor over-price perimLocal + FuncLocal*d minus
+ * the flown moves of the reconstructed local loop at
+ * offset d, or null when the local loop forms no single
+ * lobe. Memoised per record+d — the offset replication is
+ * the estimator's only generator call, and planning asks
+ * the same (record, tool radius) many times. */
+const hookCorrectionCache = new Map<string, number | null>();
+function hookLocalCorrection(
+  rec: [number, number, number, number, number, number, number, number],
+  d: number,
+): number | null {
+  const key = `${rec.join(",")}|${d.toFixed(4)}`;
+  const hit = hookCorrectionCache.get(key);
+  if (hit !== undefined) return hit;
+  if (hookCorrectionCache.size > 256) hookCorrectionCache.clear();
+  const [phi, r, turnA, turnB, L1, L2, farPrev, farNext] = rec;
+  type V = { x: number; y: number };
+  const add = (a: V, b: V): V => ({ x: a.x + b.x, y: a.y + b.y });
+  const sub = (a: V, b: V): V => ({ x: a.x - b.x, y: a.y - b.y });
+  const mul = (a: V, k: number): V => ({ x: a.x * k, y: a.y * k });
+  const rot = (u: V, a: number): V => ({
+    x: u.x * Math.cos(a) - u.y * Math.sin(a),
+    y: u.x * Math.sin(a) + u.y * Math.cos(a),
+  });
+  const left = (u: V): V => ({ x: -u.y, y: u.x });
+  // Local frame: arc entry A at the origin, entry tangent
+  // +x, centre right of it (concave CW arc), exit B after
+  // the phi sweep; neighbours and far rays from the turns.
+  const A: V = { x: 0, y: 0 };
+  const tA: V = { x: 1, y: 0 };
+  const rA = left(tA);
+  const O = sub(A, mul(rA, r));
+  const rB = rot(rA, -phi);
+  const B = add(O, mul(rB, r));
+  const tB: V = { x: rB.y, y: -rB.x };
+  const u1 = rot(tA, -turnA);
+  const Ep = sub(A, mul(u1, L1));
+  const uf1 = rot(u1, -farPrev);
+  const u2 = rot(tB, turnB);
+  const Xp = add(B, mul(u2, L2));
+  const uf2 = rot(u2, farNext);
+  const F = L1 + L2 + 4 * d + 20;
+  const S = sub(Ep, mul(uf1, F));
+  const T = add(Xp, mul(uf2, F));
+  // Closure direction: from the mouth midpoint toward the
+  // arc centre and beyond — the material side. (Averaging
+  // the far-ray left normals degenerates when the far
+  // directions oppose, the socket form.)
+  let ld = sub(O, mul(add(A, B), 0.5));
+  const ldLen = Math.hypot(ld.x, ld.y);
+  ld = ldLen < 1e-6 ? left(u1) : mul(ld, 1 / ldLen);
+  const C = add(mul(add(S, T), 0.5), mul(ld, F));
+  const line = (p1: V, p2: V): Seg => ({ kind: "line", p1, p2 });
+  const segs: Seg[] = [
+    line(S, Ep),
+    line(Ep, A),
+    { kind: "arc", c: O, r, a0: Math.atan2(rA.y, rA.x), a1: Math.atan2(rB.y, rB.x), ccw: false },
+    line(B, Xp),
+    line(Xp, T),
+    line(T, C),
+    line(C, S),
+  ];
+  const lobes = offsetLoopAll({ layer: "", segs, closed: true }, d);
+  if (lobes.length !== 1) {
+    hookCorrectionCache.set(key, null);
+    return null;
+  }
+  let moves = 0;
+  const lobe = lobes[0]!;
+  let cur = segStart(lobe[0]!);
+  for (const s of lobe) {
+    if (s.kind === "line") {
+      moves += Math.hypot(s.p2.x - cur.x, s.p2.y - cur.y);
+      cur = s.p2;
+    } else {
+      let sweep = s.ccw ? (s.a1 - s.a0) % (2 * Math.PI) : (s.a0 - s.a1) % (2 * Math.PI);
+      if (sweep < 0) sweep += 2 * Math.PI;
+      if (sweep === 0) sweep = 2 * Math.PI;
+      moves += s.r * sweep;
+      cur = segEnd(s);
+    }
+  }
+  const segLen = (p1: V, p2: V): number => Math.hypot(p2.x - p1.x, p2.y - p1.y);
+  const perimLocal =
+    segLen(S, Ep) + L1 + phi * r + L2 + segLen(Xp, T) + segLen(T, C) + segLen(C, S);
+  const dir = (p1: V, p2: V): V => mul(sub(p2, p1), 1 / segLen(p1, p2));
+  const turnOf = (u: V, v: V): number =>
+    Math.atan2(u.x * v.y - u.y * v.x, u.x * v.x + u.y * v.y);
+  const dTC = dir(T, C);
+  const dCS = dir(C, S);
+  // FuncLocal: mouth sharp + arc sweep, line-line junctions
+  // at far/closure vertices netting theta when convex
+  // (sharp + round - 2B) and 2*tan(theta/2) when reflex.
+  let funcLocal = -phi + 2 * Math.tan(turnA / 2) + 2 * Math.tan(turnB / 2);
+  for (const t of [turnOf(dCS, uf1), farPrev, farNext, turnOf(uf2, dTC), turnOf(dTC, dCS)]) {
+    funcLocal += t > 0 ? t : 2 * Math.tan(t / 2);
+  }
+  const corr = perimLocal + funcLocal * d - moves;
+  const out = Number.isFinite(corr) ? corr : null;
+  hookCorrectionCache.set(key, out);
+  return out;
+}
+
 function outerContourPerim(
   e: PlanInputLayer["est"],
   perim: number,
@@ -8105,6 +8242,9 @@ function outerContourPerim(
       capAdjustmentCounted = true;
     }
   }
+  // Cap adjustment counted once across chain / arc-both /
+  // hook exact-form mechanisms (stack composition).
+  let capAdjustmentCounted = chainApplied > 0;
   // Arc-both bite records (v426arcneighbourbite, see the
   // docstring): subtract the arc-arc trim correction per
   // record. Composition (stack §4.1): shares the chain
@@ -8190,7 +8330,10 @@ function outerContourPerim(
       const total =
         bothCorrection +
         (chainApplied > 0 ? 0 : (factor - factorUncapped) * d);
-      if (total > 0) exact -= total;
+      if (total > 0) {
+        exact -= total;
+        capAdjustmentCounted = true;
+      }
     }
   }
   // Semicircular-bite vanish (v426concavearcbite, see above):
@@ -8215,10 +8358,61 @@ function outerContourPerim(
         (Math.PI - 2) * r - d * Math.atan2(2 * r, d) + (2 * r * d) / Math.hypot(2 * r, d);
     }
   }
+  // Hook neighbour wall, exact form (v426hookneighbourwall,
+  // see above): per recorded hook at r <= d <= 6.35,
+  // subtract the local-loop correction. The cap adjustment
+  // is counted once across chain / arc-both / hook
+  // mechanisms. Records consume a matching contour_arcs
+  // hook entry (phi/r within rounding) — an unmatched or
+  // hostile record prices nothing, and a consumed arc is
+  // gated out of the bounded socket term below (stack
+  // composition: a recorded hook never subtracts twice;
+  // an unrecorded or bound-rejected hook keeps the socket
+  // bound).
+  const hookConsumed = new Set<number>();
+  if (d <= 6.35 && Array.isArray(e.contour_arc_hooks) && e.contour_arc_hooks.length > 0) {
+    const hookArcs = (e.contour_arcs ?? [])
+      .map(([theta, r], idx) => ({ phi: -theta, r, idx }))
+      .filter((h) => h.phi > Math.PI + 0.01 && h.phi <= 2 * Math.PI && h.r > 0);
+    let hookCorrection = 0;
+    let hookApplied = 0;
+    for (const rec of e.contour_arc_hooks) {
+      if (!Array.isArray(rec) || rec.length !== 8) continue;
+      const [phi, r, turnA, turnB, L1, L2, farPrev, farNext] = rec;
+      if (
+        ![phi, r, turnA, turnB, L1, L2, farPrev, farNext].every(
+          (v) => typeof v === "number" && Number.isFinite(v),
+        ) ||
+        phi! <= Math.PI + 0.01 || phi! > 2 * Math.PI ||
+        r! <= 0 || r! > 1000 || L1! <= 0 || L2! <= 0 || L1! > 10000 || L2! > 10000 ||
+        [turnA, turnB, farPrev, farNext].some((t) => Math.abs(t!) > Math.PI - 0.05) ||
+        d < r!
+      ) {
+        continue;
+      }
+      const match = hookArcs.findIndex(
+        (h) => Math.abs(h.phi - phi!) <= 0.01 && Math.abs(h.r - r!) <= 0.01,
+      );
+      if (match < 0) continue;
+      const corr = hookLocalCorrection(rec, d);
+      if (corr === null || !(corr > 0) || corr > L1! + L2! + phi! * r! + 10 * d + 10) continue;
+      hookConsumed.add(hookArcs[match]!.idx);
+      hookArcs.splice(match, 1);
+      hookCorrection += corr;
+      hookApplied++;
+    }
+    if (hookApplied > 0) {
+      exact -=
+        hookCorrection +
+        (capAdjustmentCounted ? 0 : (factor - factorUncapped) * d);
+    }
+  }
   // Hook concave arc (see above): bounded zero-wall socket
-  // term at d >= r, past the bite window.
-  for (const [theta, r] of e.contour_arcs ?? []) {
+  // term at d >= r, past the bite window, for hooks the
+  // exact neighbour record did not consume.
+  (e.contour_arcs ?? []).forEach(([theta, r], idx) => {
     if (
+      !hookConsumed.has(idx) &&
       theta < -Math.PI - 0.01 &&
       theta >= -2 * Math.PI &&
       r > 0 &&
@@ -8334,6 +8528,7 @@ function outerContourPerim(
       capAdjustmentCounted = true;
     }
   }
+  });
   return Number.isFinite(exact) && exact > 0 ? exact : steiner;
 }
 
