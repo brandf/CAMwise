@@ -2299,7 +2299,10 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
  * a tip/centre, a true neck grows both ways). Pure line/arc
  * outlines never enter this path, so their records are
  * unmoved; hostile poly values (non-finite, duplicate,
- * huge) are dropped piece by piece and invent nothing. */
+ * huge) are dropped piece by piece and invent nothing.
+ * v426splineneckpoly is the decision pin for the duplicate
+ * priming of this form, not a second mechanism; its seam
+ * invariants are pinned in spline_neck_poly_decision.test.ts. */
 export function pocketNarrowestGap(segs: ClassSeg[], poly: Pt[]): number | null {
   if (!poly.length) return null;
   const lines: [Pt, Pt][] = [];
