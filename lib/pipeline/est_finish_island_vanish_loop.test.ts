@@ -153,8 +153,9 @@ describe("estFinish: island of a vanishing loop prices nothing", () => {
   test("clip-proven sibling loop composes: early-return path drops too", () => {
     // Loop 0 vanishing + wide-gap island, loop 1 clip-proven,
     // loop 2 clean rect. Base 23.019, without the vanishing
-    // island 18.044 (§0); the main loop 0 contour still prices
-    // (adjacent slice), only its island drops.
+    // island 18.044 (§0); composed with the main-loop vanish
+    // drops the loop 0 contour drops too on this early-return
+    // path (v426vanishislandcompose) — clean loop only.
     const G = {
       perimeter_mm: 480.496, depth_mm: 8, loop_count: 3, shrink: 22.283,
       bbox_mm: [0, 0, 320, 80] as Bbox,
@@ -169,7 +170,7 @@ describe("estFinish: island of a vanishing loop prices nothing", () => {
         island(62.832, [95, 40, 115, 60], { loop_index: 1, wall_gap_mm: 5 }),
       ],
     };
-    expect(estFinish(pocket(G), tool, st, [])).toBeCloseTo(18.044201, 6);
+    expect(estFinish(pocket(G), tool, st, [])).toBeCloseTo(2.772566, 6);
   });
 
   test("vanishing child host: its island drops (44.230)", () => {

@@ -85,7 +85,7 @@ function island(perim: number, bbox: Bbox, extra: Record<string, unknown> = {}) 
   };
 }
 type Notch = { width_mm: number; mouth_mm: number; orig_mm: number; bbox_mm: Bbox };
-function ring(perim: number, shrink: number, collapse: number, bbox?: Bbox, notches: unknown[] = []) {
+function ring(perim: number, shrink: number, collapse: number, bbox?: Bbox, notches: Notch[] = []) {
   return {
     perim_mm: perim, shrink, notches, collapse_mm: collapse,
     ...(bbox ? { bbox_mm: bbox } : {}),
@@ -218,7 +218,7 @@ describe("estFinish composition controls stand", () => {
   });
 
   test("malformed notch entry: main reader proves nothing (18.044 decision pin)", () => {
-    const est = { ...G, loop_rings: [ring(240, 8, 3.0, [0, 0, 60, 60], [null]), G.loop_rings[1]!, G.loop_rings[2]!] };
+    const est = { ...G, loop_rings: [ring(240, 8, 3.0, [0, 0, 60, 60], [null as never]), G.loop_rings[1]!, G.loop_rings[2]!] };
     expect(estFinish(pocket(est), tool, st, [])).toBeCloseTo(18.044201, 6);
   });
 

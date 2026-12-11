@@ -17125,6 +17125,32 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
           let entered = 0;
           rings.forEach((r, i) => {
             if (clipped.has(i)) return;
+            // A collapse-proven vanishing ring flies nothing
+            // here either (v426vanishislandcompose,
+            // islandvanishloopattr §4.1 composition): the
+            // fallthrough flat/helical/entry drops never see
+            // this early return, so without the skip the
+            // vanishing main resurrects whole beside a
+            // clip-proven sibling. Same proof as the
+            // fallthrough main reader — collapse_mm in
+            // [0, toolR], not filled (notch width < 2*toolR
+            // and mouth <= 2*toolR), malformed notch entries
+            // prove nothing either way.
+            if (
+              Array.isArray(r.notches) &&
+              r.notches.every(
+                (n) =>
+                  n !== null && typeof n === "object" &&
+                  Number.isFinite(n.width_mm) && Number.isFinite(n.mouth_mm),
+              ) &&
+              !r.notches.some(
+                (n) => n.width_mm < 2 * toolR && n.mouth_mm <= 2 * toolR,
+              ) &&
+              typeof r.collapse_mm === "number" &&
+              Number.isFinite(r.collapse_mm) &&
+              r.collapse_mm >= 0 &&
+              r.collapse_mm <= toolR
+            ) return;
             const contour = contours[i]!;
             total += (contour + Math.hypot(contour, depth)) / feed;
             entered += 1;
