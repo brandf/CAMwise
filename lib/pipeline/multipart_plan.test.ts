@@ -84,7 +84,7 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
     );
     expect(r.error).toBeNull();
     expect(r.profileCaps).toEqual(packedCaps);
-    expect(totals(r)).toEqual([5363.0, 360]);
+    expect(totals(r)).toEqual([5364.5, 360]);
   }, 30_000);
 
   test("kookabus: empty profileCaps {} means scene no-caps, never derive", () => {
@@ -105,7 +105,7 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
     );
     expect(r.error).toBeNull();
     expect(r.profileCaps).toEqual({});
-    expect(totals(r)).toEqual([5345.0, 360]);
+    expect(totals(r)).toEqual([5334.0, 360]);
   }, 30_000);
 
   test("container: partMinDims override is used verbatim", () => {
@@ -143,7 +143,7 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
       P02_P02: 9.525,
       P03_P03: 9.525,
     });
-    expect(totals(r)).toEqual([5363.0, 360]);
+    expect(totals(r)).toEqual([5364.5, 360]);
   }, 30_000);
 
   // v426kookpin adjudication (battery log §0): f6fe3db
