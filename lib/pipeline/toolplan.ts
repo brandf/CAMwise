@@ -5134,6 +5134,84 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
   // A clipped parent loop flies no wall contour (the child
   // loops below still price theirs).
   if (clippedLoops.has(0)) contourPerim = 0;
+  // Vanishing loops (v426helicalvanishfinish, helicalunequal-
+  // finish §4.3): a pocket/through-cut loop whose inward
+  // offset at toolR forms no ring flies no flat revolution
+  // and is never entered (buildPocket finish skips it whole).
+  // loop_rings.collapse_mm proves it — the estPocket ringfit
+  // skip test (0 <= collapse <= toolR, filled-notch exception:
+  // a ledge notch's filled outline forms a ring where the raw
+  // outline collapses) — on complete, consistent records only
+  // (length == contours, perim/shrink sums matching the merged
+  // est within 3 dp rounding, the estProfile guard).
+  // contour_i <= 0 alone proves nothing (a spike loop's linear
+  // contour reads negative while its ring forms, shrinklarge),
+  // and an outward contour never vanishes. Where a loop
+  // vanishes, the flat term is the flown loops' per-loop
+  // contour sum (trimmedShrinkFactor, the estPocket tail form:
+  // collapse above toolR is the ring-formed proof) and the
+  // entered count drops it; all-vanishing prices no feed or
+  // entry at all. A single-loop contourPerim <= 0 layer
+  // (perim <= 2*pi*toolR — no ring at toolR fits inside it)
+  // likewise enters zero main contours instead of keeping the
+  // approach bundle over zero feed; multi-loop without records
+  // cannot prove which loops vanish and prices as today. The
+  // helical term below is unchanged (the adjacent per-loop
+  // hypot slice owns it), except all-vanishing zeroes it with
+  // the feed. Islands/children below still price theirs.
+  let flatLen = contourPerim;
+  let enteredMain = clippedLoops.has(0) ? 0 : contours;
+  if (contours === 1 && contourPerim <= 0) enteredMain = 0;
+  if (
+    !clippedLoops.has(0) &&
+    (layer.operation === "pocket" || isThroughCut(layer)) &&
+    toolR > 0 && Number.isFinite(toolR)
+  ) {
+    const rings = e.loop_rings;
+    if (rings !== undefined && rings.length === contours) {
+      const tol = 0.0015 * contours + 0.001; // 3 dp rounding per record + merged
+      const perimSum = rings.reduce((s, r) => s + r.perim_mm, 0);
+      const shrinkSum = rings.reduce((s, r) => s + r.shrink, 0);
+      const consistent =
+        rings.every(
+          (r) =>
+            r.perim_mm > 0 && Number.isFinite(r.perim_mm) &&
+            Number.isFinite(r.shrink) && Array.isArray(r.notches),
+        ) &&
+        Math.abs(perimSum - perim) <= tol &&
+        (e.shrink === undefined ||
+          (Number.isFinite(e.shrink) && Math.abs(shrinkSum - e.shrink) <= tol));
+      if (consistent) {
+        const vanishing = rings.map((r) => {
+          const filled = r.notches.some(
+            (n) =>
+              Number.isFinite(n.width_mm) && Number.isFinite(n.mouth_mm) &&
+              n.width_mm < 2 * toolR && n.mouth_mm <= 2 * toolR,
+          );
+          return (
+            !filled &&
+            typeof r.collapse_mm === "number" &&
+            Number.isFinite(r.collapse_mm) &&
+            r.collapse_mm >= 0 &&
+            r.collapse_mm <= toolR
+          );
+        });
+        if (vanishing.some(Boolean)) {
+          flatLen = 0;
+          enteredMain = 0;
+          rings.forEach((r, i) => {
+            if (vanishing[i]) return;
+            flatLen += Math.max(
+              0,
+              r.perim_mm -
+                trimmedShrinkFactor(r.shrink, r.perim_mm, toolR, true) * toolR,
+            );
+            enteredMain += 1;
+          });
+        }
+      }
+    }
+  }
   // Feed length: the flat revolution plus the helical descent's
   // true 3D length — per loop hypot(contour, depth) (exact for
   // one loop, the minimal case: hypot(70.6, 8) + 70.6 =
@@ -5200,7 +5278,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
       helicalLen = contours * Math.hypot(contourPerim / contours, depth);
     }
   }
-  const feedLen = contourPerim > 0 ? contourPerim + helicalLen : 0;
+  const feedLen = enteredMain === 0 ? 0 : flatLen + helicalLen;
   let total = feedLen / feed;
   // Island finish contours (pocket only — a profile finish
   // flies none): each island record's contour is its perimeter
@@ -5213,7 +5291,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
   // invented); every usable record is priced, as the generator
   // flies every island contour — except an island attributed
   // to a clipped loop, which the generator skips with it.
-  let entered = clippedLoops.has(0) ? 0 : contours;
+  let entered = enteredMain;
   if (layer.operation === "pocket") {
     for (const [ii, isl] of (e.islands ?? []).entries()) {
       if (clippedIslands.has(ii)) continue;
