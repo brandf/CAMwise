@@ -5793,6 +5793,96 @@ function placed0DiagonalS(
   return tabThick / feed;
 }
 
+/** Flown contour starts for a lobe-split through-cut
+ * (v426lobestartrecord, tabbedlobeentry §4.4): the extra
+ * lobe's approach was the nominal APPROACH_MM because lobe
+ * starts are not in the record — but they are derivable
+ * from it. When est.loop_outlines carries a complete
+ * positional record (one entry per wire, at least one
+ * pinched wire's outline), offset each recorded wire at
+ * wallOff with offsetLoopAll — the generator's own lobes,
+ * in flown order (a grain reversal does not move a closed
+ * contour's start) — and take each unrecorded (null)
+ * wire's single contour start from its loops record
+ * (start_mm - wallOff*offset_mm, the E3 contour-start
+ * form; the design start alone is not exact and a null
+ * wire without the pair falls back whole-layer). A static
+ * lobe-start field could not carry this: starts move with
+ * wallOff (BIG path 40.681 at EM3.175, 40.422 at EM6.35,
+ * 40.088 at EM12.70), and the nominal error grows with
+ * lobe separation (neck g60 path 80.212), so neither a
+ * carried start nor a bounded nominal correction is the
+ * exact form. Null (fall back to the wire/nominal rapids
+ * byte-identical) unless a split actually occurs: every
+ * wire contributes at least one surviving contour and the
+ * flown count exceeds the wire count. A wire whose offset
+ * vanishes (offset-failed / tool-too-large) is
+ * offsetfailedwire's form, excluded here; a single
+ * surviving lobe prices as today. Also null on
+ * absent/incomplete/all-null/bogus records, implausible
+ * coordinates (hostile values never reach the offsetter
+ * or invent rapids), or wallOff <= 0. Composition:
+ * v426tabbedlobesplit / v426tabbedlobeentry read the same
+ * record via lobeContourPerims for tab distribution and
+ * the entry/helical/bottom-vertical terms — at stack time
+ * one offset pass can return perims + starts, and this
+ * exact path supersedes lobeentry's nominal extra-lobe
+ * approach term. */
+function lobeContourStarts(
+  e: PlanInputLayer["est"],
+  contours: number,
+  wallOff: number,
+): [number, number][] | null {
+  const outlines = e.loop_outlines;
+  if (!Array.isArray(outlines) || outlines.length !== contours) return null;
+  if (!(wallOff > 0) || !Number.isFinite(wallOff)) return null;
+  if (!outlines.some((o) => o !== null)) return null;
+  const loops = e.loops;
+  const starts: [number, number][] = [];
+  for (let i = 0; i < contours; i++) {
+    const rec = outlines[i]!;
+    if (rec === null) {
+      const loop = Array.isArray(loops) && loops.length === contours ? loops[i] : undefined;
+      const s = loop?.start_mm;
+      const v = loop?.offset_mm;
+      if (
+        !Array.isArray(s) || s.length !== 2 ||
+        !Array.isArray(v) || v.length !== 2 ||
+        !s.every((x) => typeof x === "number" && Number.isFinite(x) && Math.abs(x) <= 1e6) ||
+        !v.every((x) => typeof x === "number" && Number.isFinite(x)) ||
+        Math.hypot(v[0]!, v[1]!) > 4.001
+      ) {
+        return null;
+      }
+      starts.push([s[0]! - wallOff * v[0]!, s[1]! - wallOff * v[1]!]);
+      continue;
+    }
+    if (!Array.isArray(rec)) return null;
+    // Hostile coordinates never reach the offsetter.
+    for (const r of rec) {
+      if (!Array.isArray(r)) return null;
+      for (let k = 1; k < r.length; k++) {
+        const val = r[k];
+        if (typeof val !== "number" || !Number.isFinite(val) || Math.abs(val) > 1e6) return null;
+      }
+    }
+    const segs = outlineLoopSegs(rec);
+    if (segs === null) return null;
+    const lobes = offsetLoopAll({ layer: "", segs, closed: true }, -wallOff);
+    if (lobes.length === 0) return null;
+    for (const lobe of lobes) {
+      if (!lobe.length) return null;
+      const s = segStart(lobe[0]!);
+      if (!Number.isFinite(s.x) || !Number.isFinite(s.y) || Math.abs(s.x) > 1e6 || Math.abs(s.y) > 1e6) {
+        return null;
+      }
+      starts.push([s.x, s.y]);
+      if (starts.length > 10000) return null;
+    }
+  }
+  return starts.length > contours ? starts : null;
+}
+
 /** Profile, as generated: one contour traversal per level per
  * closed loop (later levels helical, priced at their true 3D
  * length), plus an entry plunge from clearance at every
@@ -6168,7 +6258,14 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
       ? e.loops.filter((_, i) => !failedWires!.has(i))
       : e.loops;
   const hasStarts =
-    Array.isArray(loops) && loops.length === contours && contours > 0;
+    Array.isArray(loops) && loops.length === contours && contours > 0 &&
+    loops.every(
+      (l) =>
+        Array.isArray(l.start_mm) && l.start_mm.length === 2 &&
+        l.start_mm.every(
+          (x) => typeof x === "number" && Number.isFinite(x) && Math.abs(x) <= 1e6,
+        ),
+    );
   let path = 0;
   let ret = 0;
   if (hasStarts) {
@@ -6182,13 +6279,37 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
     const last = loops![loops!.length - 1]!.start_mm;
     ret = Math.hypot(last[0] - first[0], last[1] - first[1]);
   }
+  // Lobe-split contours (v426lobestartrecord): when
+  // est.loop_outlines proves a split, the horizontal
+  // approaches price the exact flown path/return over the
+  // lobe starts (lobeContourStarts) instead of the wire
+  // jumps plus a nominal extra lobe — BIG path 40.422 per
+  // level where the wire form prices 0 and the nominal
+  // form 20. The level-0 first approach stays nominal.
+  // Entry/retract/helical/bottom-vertical terms over the
+  // lobes are v426tabbedlobeentry's; only the horizontal
+  // path is priced here. Absent/bogus/no-split records:
+  // lobePath null, byte-identical.
+  let lobePath: number | null = null;
+  let lobeRet = 0;
+  if (isThroughCut(layer)) {
+    const starts = lobeContourStarts(e, contours, wallOff);
+    if (starts !== null) {
+      lobePath = 0;
+      for (let i = 1; i < starts.length; i++) {
+        lobePath += Math.hypot(starts[i]![0] - starts[i - 1]![0], starts[i]![1] - starts[i - 1]![1]);
+      }
+      const first = starts[0]!;
+      const last = starts[starts.length - 1]!;
+      lobeRet = Math.hypot(last[0] - first[0], last[1] - first[1]);
+    }
+  }
   for (let li = 0; li < levels; li++) {
     const levelDepth = Math.min((li + 1) * stepdown, depth - tabThick);
     total += (flown * (gap + levelDepth)) / RAPID_MM_S;
-    // Wire starts price the wire jumps; an extra lobe's
-    // start is invisible to the est, so its approach is
-    // the nominal APPROACH_MM (the no-starts form).
-    total += (hasStarts ? (li === 0 ? APPROACH_MM : ret) + path + extraLobes * APPROACH_MM : flown * APPROACH_MM) / RAPID_MM_S;
+    total += (lobePath !== null
+      ? (li === 0 ? APPROACH_MM : lobeRet) + lobePath
+      : hasStarts ? (li === 0 ? APPROACH_MM : ret) + path : flown * APPROACH_MM) / RAPID_MM_S;
   }
   // level-0 lead-in ramp on outer profiles (from outside the part
   // to the contour start; through-cuts ramp along the slot).
@@ -6421,7 +6542,16 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
           ((gap + depth) / RAPID_MM_S + (gap + depth) / plunge) -
         (repositionedFullLoops * tabThick) / plunge -
         (repositionedFullLoops * tabThick) / RAPID_MM_S +
-        (hasStarts ? path + ret + extraLobes * APPROACH_MM : flown * APPROACH_MM) / RAPID_MM_S;
+        (lobePath !== null ? 0 : hasStarts ? path + ret : flown * APPROACH_MM) / RAPID_MM_S;
+    if (lobePath !== null) {
+      // Bottom traversal reposition jumps (v426lobestart-
+      // record): the descent ends at the last lobe's start,
+      // so the bottom pass rapids ret + path over the lobe
+      // starts (tabbed and tab-less alike) — priced even
+      // when one wire split (contours == 1, no wire-form
+      // reposition term above). The reposition verticals /
+      // plunges per lobe are v426tabbedlobeentry's.
+      total += (lobePath + lobeRet) / RAPID_MM_S;
     }
   }
   return total;
