@@ -2532,9 +2532,26 @@ const FACING_CLEARANCE_MM = 5.0;
  * - every raster run re-enters from clearance (connectSafe never
  *   passes on the five jobs: the zigzag connect is a chord
  *   across a curved wall, and the snapped endpoints sit in the
- *   [toolR-0.01, toolR-0.005) band the connect test rejects), so
- *   entries/level = lines + hasContour, each entry a plunge feed
- *   of (clearance + cumDrop) at plunge rate — V4 has no
+ *   [toolR-0.01, toolR-0.005) band the connect test rejects), and
+ *   every surviving outer contour enters from clearance too, so
+ *   entries/level = lines + hasContour + (runs - lines) +
+ *   max(0, contours - hasContour) when the est carries
+ *   facing_outlines_mm (V4.26 facingperouterentry: the delta
+ *   terms are facingFlownEntries over the outlines — a U notch
+ *   flies 29 runs on 17 lines, two outers fly 2 contours; the
+ *   contour delta is floored at 0 because a tuple-outline
+ *   offsetLoop null is not proof the generator contour
+ *   vanished (machined's r8 rounded rect: tuple offset null at
+ *   dia 6.35/3.175, generator contour survives — census Dec 10,
+ *   2026), so a pinch-vanished contour keeps its phantom term.
+ *   Census: single outer, runs == lines on all five jobs and
+ *   441 swept checks, delta 0 at every plan tool and every
+ *   swept dia, so production prices do not move).
+ *   The line term itself stays the candidate count here — flown
+ *   lines are v426facinglinecount, stacked under this slice,
+ *   where entries become runs + max(hasContour, contours).
+ *   Each entry
+ *   is a plunge feed of (clearance + cumDrop) at plunge rate — V4 has no
  *   rapid-to-approach, and V3's (1+drop) term must NOT be
  *   ported (it is off by ~47x in V4);
  * - vertical rapids down to approach and up to clearance per
@@ -2866,16 +2883,23 @@ export function estFacing(
   const inset = Math.max(0, area - perim * toolR + Math.PI * toolR * toolR);
   const meanRun = h > 2 * toolR ? inset / (h - 2 * toolR) : 0;
   const rasterLen = facingFlownRasterLength(e, toolR, stepover) ?? nLines * meanRun;
-  const entries = entryLines + hasContour;
-  if (entries === 0) return 0;
+  // Entries union (linecount + perouterentry): flown runs
+  // + max(hasContour, surviving contours); no/bogus
+  // outlines keep candidate lines + contour.
+  const flown = facingFlownEntries(e, toolR, stepover);
+  const entries = flown === null
+    ? entryLines + hasContour
+    : flown.runs + Math.max(hasContour, flown.contours);
+  if (entries <= 0) return 0;
   // Cutting feed: raster runs + contour, every level. Both are
   // FLAT at levelZ (the entry plunge to levelZ is priced below),
   // so the horizontal length is exact — no ramp hypot here
   // (v426ramphoriz decision: the capramp3d census listed the
   // facing contour as a horizontal ramp term; it is not one).
   const cutT = (n * (rasterLen + contourLen)) / feed;
-  // Plunge feeds: one entry per line + contour per level, each
-  // a feed of (facing clearance + cumDrop) at plunge rate.
+  // Plunge feeds: one entry per run + surviving contour per
+  // level, each a feed of (facing clearance + cumDrop) at
+  // plunge rate.
   let plungeLen = 0;
   for (const c of cumDrops) plungeLen += entries * (FACING_CLEARANCE_MM + c);
   const plungeT = plungeLen / plunge;
@@ -5991,19 +6015,46 @@ export function entryPos(e: Pick<AssignedEntry, "operation" | "kind" | "_L">): [
  * replication is per (layer, tool) — the est objects are
  * shared across candidates, and a translated/cloned est is
  * a new cache key, never a stale hit. The cache also carries
- * the flown line count AND raster cutting length summed
- * per outer (facinglinecount + facingrasterexactlen union:
- * entries from lineCount, cutting from rasterLen). */
+ * the flown line/run counts AND raster cutting length
+ * summed per outer (linecount + perouterentry +
+ * rasterexactlen union; well-formed guard covers all). */
 type FacingRasterReplication = {
   first: [number, number] | null;
   last: [number, number] | null;
   lineCount: number;
   rasterLen: number;
+  runCount: number;
 };
 const facingEndsCache = new WeakMap<
   object,
   Map<string, FacingRasterReplication>
 >();
+
+/** Well-formed facing_outlines_mm: every seg tuple a finite
+ * line (kind 0, >= 5 numbers) or arc (kind 1, >= 7 numbers,
+ * r > 0). An empty outline is well-formed (zero counts); an
+ * empty list is the caller's no-outlines case. */
+function facingOutlinesWellFormed(
+  outlines: NonNullable<PlanInputLayer["est"]["facing_outlines_mm"]>,
+): boolean {
+  for (const outline of outlines) {
+    if (!Array.isArray(outline)) return false;
+    for (const s of outline) {
+      if (!Array.isArray(s)) return false;
+      if (s[0] === 0) {
+        if (s.length < 5 || !s.slice(0, 5).every((v) => Number.isFinite(v))) return false;
+      } else if (s[0] === 1) {
+        if (
+          s.length < 7 ||
+          !s.slice(0, 7).every((v) => Number.isFinite(v)) ||
+          !(s[3]! > 0)
+        )
+          return false;
+      } else return false;
+    }
+  }
+  return true;
+}
 
 function facingRasterReplication(
   est: PlanInputLayer["est"],
@@ -6020,10 +6071,12 @@ function facingRasterReplication(
   }
   const hit = perEst.get(key);
   if (hit !== undefined) return hit;
+  if (!facingOutlinesWellFormed(outlines)) return null;
   let first: [number, number] | null = null;
   let last: [number, number] | null = null;
   let lineCount = 0;
   let rasterLen = 0;
+  let runCount = 0;
   for (const outline of outlines) {
     const segs: Seg[] = outline.map((s) =>
       s[0] === 0
@@ -6123,6 +6176,7 @@ function facingRasterReplication(
     if (lines.length === 0) continue;
     lineCount += lines.length;
     for (const ln of lines) {
+      runCount += ln.runs.length;
       for (const [a, b] of ln.runs) rasterLen += b - a;
     }
     if (first === null) {
@@ -6135,7 +6189,7 @@ function facingRasterReplication(
         ? [l.runs[l.runs.length - 1]![1], l.y]
         : [l.runs[0]![0], l.y];
   }
-  const result: FacingRasterReplication = { first, last, lineCount, rasterLen };
+  const result: FacingRasterReplication = { first, last, lineCount, rasterLen, runCount };
   perEst.set(key, result);
   return result;
 }
@@ -6178,6 +6232,76 @@ export function facingFlownRasterLength(
 ): number | null {
   const rep = facingRasterReplication(est, toolR, stepover);
   return rep === null ? null : rep.rasterLen;
+}
+
+/** Surviving outer contour count (V4.26 facingperouterentry):
+ * buildFacing flies offsetLoop(outer, -toolR, {join:"round"})
+ * per outer and enters from clearance for each that survives
+ * (island contours are not in the est — facingisland decision
+ * stands). Null when no outlines / bogus outline record.
+ * Cached per est object + toolR, same discipline as
+ * facingRasterEnds. */
+const facingContourCountCache = new WeakMap<object, Map<number, number>>();
+
+function facingFlownContourCount(
+  est: PlanInputLayer["est"],
+  toolR: number,
+): number | null {
+  const outlines = est.facing_outlines_mm;
+  if (outlines === undefined || outlines.length === 0) return null;
+  let perEst = facingContourCountCache.get(est);
+  if (perEst === undefined) {
+    perEst = new Map();
+    facingContourCountCache.set(est, perEst);
+  }
+  const hit = perEst.get(toolR);
+  if (hit !== undefined) return hit;
+  if (!facingOutlinesWellFormed(outlines)) return null;
+  let contours = 0;
+  for (const outline of outlines) {
+    const segs: Seg[] = outline.map((s) =>
+      s[0] === 0
+        ? { kind: "line", p1: { x: s[1], y: s[2] }, p2: { x: s[3], y: s[4] } }
+        : {
+            kind: "arc",
+            c: { x: s[1], y: s[2] },
+            r: s[3],
+            a0: s[4],
+            a1: s[5],
+            ccw: s[6] === 1,
+          },
+    );
+    const off = offsetLoop({ layer: "FACING", segs, closed: true }, -toolR, {
+      join: "round",
+    });
+    if (off !== null && off.length > 0) contours++;
+  }
+  perEst.set(toolR, contours);
+  return contours;
+}
+
+/** The flown facing entry counts (V4.26 facingperouterentry):
+ * raster lines and runs summed per outer over
+ * facing_outlines_mm (the facingRasterEnds replication) plus
+ * surviving outer contours. Every run and every contour is a
+ * clearance entry in buildFacing (connectSafe refuses the
+ * snapped run endpoints), so estFacing prices the delta
+ * (runs - lines) + max(0, contours - hasContour) on top of
+ * its line + hasContour terms (the floor: a tuple offsetLoop
+ * null is not proof of a vanished generator contour). Null
+ * when the est carries no outlines (old estimate / freeform)
+ * or a bogus outline record: the caller keeps the candidate
+ * price byte-identical. */
+export function facingFlownEntries(
+  est: PlanInputLayer["est"],
+  toolR: number,
+  stepover: number,
+): { lines: number; runs: number; contours: number } | null {
+  const rep = facingRasterReplication(est, toolR, stepover);
+  if (rep === null) return null;
+  const contours = facingFlownContourCount(est, toolR);
+  if (contours === null) return null;
+  return { lines: rep.lineCount, runs: rep.runCount, contours };
 }
 
 /** The flown facing contour-pass start (V4.26

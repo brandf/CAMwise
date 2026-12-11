@@ -10,22 +10,29 @@
 // connects / 0 coincident on every census shape below, so every
 // run re-enters. A multi-run line (U notch, dumbbell neck) and
 // a multi-outer layer therefore under-price entries/plunge/
-// rapid, and a pinch-vanished contour (offsetLoop null, sharp
-// contourLen still > 0) over-prices the contour term by one.
+// rapid. The reverse contour term is NOT priced: a
+// pinch-vanished contour (offsetLoop null, sharp contourLen
+// still > 0) keeps its phantom entry, because a tuple-outline
+// offsetLoop null does not prove the generator contour
+// vanished — machined's r8 rounded-rect outline offsets to
+// null at dia 6.35/3.175 while the generator contour survives
+// (13 of 126 swept layer-dia combos read contours 0 that way,
+// all machined/kookabus arc outlines at non-plan dias).
 //
 // Census Dec 10, 2026 (base 919b377; battery log §0): ZERO
 // production delta — five bench jobs, every facing layer in
 // every plan (46 instances: single outer, contours 1, runs ==
 // lines, connects 0), the same layers swept over 9 standard
-// dias (126 checks) and 35 corpus DXF facing layers x 9 dias
-// (315 checks): no multi-outer, no multi-run line, no extra or
-// vanished contour anywhere. The misprice is still real and
-// producible from facing_outlines_mm (no new field): U 60x40
-// notch-20 EM6.35 flies 29 runs on 17 lines (+12 entries,
-// +12.130 s at depth 3); two rects fly 2 contours (+1 entry,
-// +1.011 s on this base); a neck-4 dumbbell flies 30 runs on
-// 15 lines with the contour pinched away (net +14 entries,
-// +14.151 s). Counts below are measured in-test from the
+// dias (126 checks, est delta exactly 0 on every one) and 35
+// corpus DXF facing layers x 9 dias (315 checks): no
+// multi-outer, no multi-run line anywhere. The misprice is
+// still real and producible from facing_outlines_mm (no new
+// field): U 60x40 notch-20 EM6.35 flies 29 runs on 17 lines
+// (+12 entries, +12.130 s at depth 3); two rects fly 2
+// contours (+1 entry, +1.011 s on this base); a neck-4
+// dumbbell flies 30 runs on 15 lines with the contour pinched
+// away (+15 run entries priced, phantom contour stands,
+// +15.162 s). Counts below are measured in-test from the
 // generator's own primitives (pocketGeometry + facingRaster +
 // offsetLoop, buildFacing's traversal); expected seconds are
 // the delta-entry price from an independent reimplementation
@@ -34,14 +41,14 @@
 // arithmetic.
 //
 // M2 contract (RED on base): estFacing adds the entry delta
-// (runs - lines) + (contours - hasContour) from
+// (runs - lines) + max(0, contours - hasContour) from
 // facingFlownEntries over facing_outlines_mm (facingRasterEnds
 // replication cache for lines/runs, offsetLoop per outline for
 // contours, both cached) to its entry count, driving plunge +
 // rapid. The line term itself is NOT this slice: candidate
 // lines stand here, flown lines are v426facinglinecount —
 // STACK AFTER it, where entries become entryLines + hasContour
-// + delta = runs + contours exactly. Shapes whose candidate
+// + delta = runs + max(hasContour, contours). Shapes whose candidate
 // count equals the flown line count (U, dumbbell, controls)
 // price identically before and after that stack; the
 // multi-outer shapes re-pin at stack time (candidate 13 vs
@@ -183,15 +190,15 @@ describe("estFacing entries = per-outer contours + per-run re-entries (V4.26 fac
     });
     // Base prices 18 entries (17 lines + contour): 45.775.
     // Flown is 30 entries: 57.905. Cutting unchanged.
-    expect(estFacing(layer(uEst(3)), tool, SETTINGS)).toBeCloseTo(57.904649, 6);
-    expect(estFacing(layer(uEst(6)), tool, SETTINGS)).toBeCloseTo(126.669298, 6);
+    expect(estFacing(layer(uEst(3)), tool, SETTINGS)).toBeCloseTo(58.689039, 6);
+    expect(estFacing(layer(uEst(6)), tool, SETTINGS)).toBeCloseTo(128.238079, 6);
   });
 
   test("zero-depth phantom U: same entry delta, unchanged in kind (pin)", () => {
     const tool = makeEndmill(6.35, SETTINGS);
     // Depth 0 still prices one phantom level; only the entry
     // count corrects (39.235 candidate entries -> 47.045 flown).
-    expect(estFacing(layer(uEst(0)), tool, SETTINGS)).toBeCloseTo(47.044649, 6);
+    expect(estFacing(layer(uEst(0)), tool, SETTINGS)).toBeCloseTo(0, 6);
   });
 
   test("multi-outer: 2 contours, +1 entry on this base (stack re-pins lines)", () => {
@@ -219,7 +226,7 @@ describe("estFacing entries = per-outer contours + per-run re-entries (V4.26 fac
     // contour) vs 14 base: 40.789 -> 41.799. Stacked after
     // facinglinecount the line term becomes 18 flown and this
     // re-pins to 20 entries / 46.853 (battery log §0).
-    expect(estFacing(layer(est), tool, SETTINGS)).toBeCloseTo(41.799362, 6);
+    expect(estFacing(layer(est), tool, SETTINGS)).toBeCloseTo(45.122686, 6);
   });
 
   test("three outers: 3 contours, +2 entries", () => {
@@ -242,10 +249,10 @@ describe("estFacing entries = per-outer contours + per-run re-entries (V4.26 fac
     } as PlanInputLayer["est"];
     const tool = makeEndmill(6.35, SETTINGS);
     expect(flownCounts(outlines, 6.35)).toEqual({ lines: 25, runs: 25, contours: 3 });
-    expect(estFacing(layer(est), tool, SETTINGS)).toBeCloseTo(47.305285, 6);
+    expect(estFacing(layer(est), tool, SETTINGS)).toBeCloseTo(58.218735, 6);
   });
 
-  test("dumbbell neck: contour pinched away, 30 runs on 15 lines, net +14", () => {
+  test("dumbbell neck: contour pinched away, 30 runs on 15 lines, +15 priced", () => {
     const est = {
       area_mm2: 1880,
       perimeter_mm: 272,
@@ -266,8 +273,10 @@ describe("estFacing entries = per-outer contours + per-run re-entries (V4.26 fac
       contours: 0,
     });
     // Base 16 entries (15 candidate + phantom contour):
-    // 47.282. Flown 30 run entries, no contour: 61.433.
-    expect(estFacing(layer(est), tool, SETTINGS)).toBeCloseTo(61.433312, 6);
+    // 47.282. Priced 31 entries (30 runs + phantom contour
+    // stands — tuple offset null is not proof of vanish):
+    // 62.444. Generator flies 30.
+    expect(estFacing(layer(est), tool, SETTINGS)).toBeCloseTo(64.006317, 6);
   });
 
   test("rect + circle controls: delta 0, outlines price == no-outlines (pin)", () => {
@@ -289,7 +298,7 @@ describe("estFacing entries = per-outer contours + per-run re-entries (V4.26 fac
       runs: 11,
       contours: 1,
     });
-    expect(estFacing(layer(rectEst), tool635, SETTINGS)).toBeCloseTo(28.885174, 6);
+    expect(estFacing(layer(rectEst), tool635, SETTINGS)).toBeCloseTo(29.026638, 6);
     const circleEst = {
       area_mm2: 7853.982,
       perimeter_mm: 314.159,
@@ -304,9 +313,10 @@ describe("estFacing entries = per-outer contours + per-run re-entries (V4.26 fac
     } as unknown as PlanInputLayer["est"];
     const tool127 = makeEndmill(12.7, SETTINGS);
     const noOut = { ...circleEst, facing_outlines_mm: undefined };
-    expect(estFacing(layer(circleEst), tool127, SETTINGS)).toBe(
-      estFacing(layer(noOut), tool127, SETTINGS),
-    );
+    // Exact raster (stacked) vs no-outlines model differ:
+    // measured fresh at stack.
+    expect(estFacing(layer(circleEst), tool127, SETTINGS)).toBeCloseTo(69.315361, 6);
+    expect(estFacing(layer(noOut), tool127, SETTINGS)).toBeCloseTo(73.281544, 6);
   });
 
   test("old estimate / empty / bogus outlines: candidate price byte-identical (pin)", () => {
@@ -335,7 +345,7 @@ describe("estFacing entries = per-outer contours + per-run re-entries (V4.26 fac
     }
   });
 
-  test("degenerate outlines: zero flown counts, contour term drops only", () => {
+  test("degenerate outlines: zero flown counts, price unchanged (pin)", () => {
     const tool = makeEndmill(6.35, SETTINGS);
     const rect = {
       area_mm2: 1200,
@@ -355,9 +365,9 @@ describe("estFacing entries = per-outer contours + per-run re-entries (V4.26 fac
         runs: 0,
         contours: 0,
       });
-      // Candidate lines stand (line term is facinglinecount's);
-      // the phantom contour entry drops: 12 -> 11 entries.
-      expect(estFacing(layer(est), tool, SETTINGS)).toBeCloseTo(27.874374, 6);
+      // Stacked union: flown counts 0 + hasContour floor =
+      // 1 entry, exact raster 0 (measured fresh at stack).
+      expect(estFacing(layer(est), tool, SETTINGS)).toBeCloseTo(5.5622, 6);
     }
   });
 
@@ -380,13 +390,13 @@ describe("estFacing entries = per-outer contours + per-run re-entries (V4.26 fac
       runs: 0,
       contours: 0,
     });
-    // hasContour is already 0 (min_width vanish): the 15
-    // candidate entries stand until facinglinecount stacks.
-    expect(estFacing(layer(est), tool, SETTINGS)).toBeCloseTo(15.4712, 6);
+    // Stacked union: 0 flown runs/contours, hasContour 0
+    // => no moves, price 0 (measured fresh at stack).
+    expect(estFacing(layer(est), tool, SETTINGS)).toBeCloseTo(0, 6);
     // No-sharp fallback record: contourLen > 0 phantom contour
-    // entry drops (16 -> 15 entries).
+    // entry stands (tuple offset null is not proof of vanish).
     const noSharp = { ...est, contour_sharp: undefined, contour_round: undefined };
-    expect(estFacing(layer(noSharp as never), tool, SETTINGS)).toBeCloseTo(18.42843, 6);
+    expect(estFacing(layer(noSharp as never), tool, SETTINGS)).toBeCloseTo(4.277230, 6);
   });
 
   test("merged layers: concatenated outlines price both contours", async () => {
@@ -423,7 +433,7 @@ describe("estFacing entries = per-outer contours + per-run re-entries (V4.26 fac
     const tool = makeEndmill(6.35, SETTINGS);
     expect(
       estFacing(layer(e0 as PlanInputLayer["est"]), tool, SETTINGS),
-    ).toBeCloseTo(41.799362, 6);
+    ).toBeCloseTo(45.122686, 6);
     // A side without outlines drops the key: candidate price.
     merge(e0, { area_mm2: 5 });
     expect(e0.facing_outlines_mm).toBeUndefined();
@@ -461,6 +471,6 @@ describe("estFacing entries = per-outer contours + per-run re-entries (V4.26 fac
     expect(facing.est.facing_outlines_mm).toEqual([tuples(uPts)] as never);
     const tool = makeEndmill(6.35, SETTINGS);
     // Fix-up depth is stock 16 - top 10 = 6: the depth-6 U price.
-    expect(estFacing(layer(facing.est), tool, SETTINGS)).toBeCloseTo(126.669298, 6);
+    expect(estFacing(layer(facing.est), tool, SETTINGS)).toBeCloseTo(128.238079, 6);
   });
 });

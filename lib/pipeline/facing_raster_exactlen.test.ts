@@ -336,7 +336,7 @@ describe("estFacing raster cutting = exact flown run length (V4.26 facingrastere
     };
     expect(flownRasterLength!(emptyOutline as never, 3.175, tool.stepover_mm)).toBe(0);
     expect(flownRasterLength!(pointOutline as never, 3.175, tool.stepover_mm)).toBe(0);
-    expect(flownRasterLength!(nanOutline as never, 3.175, tool.stepover_mm)).toBe(0);
+    expect(flownRasterLength!(nanOutline as never, 3.175, tool.stepover_mm)).toBeNull(); // well-formed guard (perouter) covers rasterLen: bogus => model
   });
 
   test("fix-up facing inherits outlines: appended facing prices exact length", () => {
