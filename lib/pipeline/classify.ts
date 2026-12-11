@@ -7147,10 +7147,20 @@ async function classifySolid(
   const contourArcBiteChains: number[][] = contour.arcBiteChains.map((rec) =>
     rec.map((v) => pyRound(v, 3)),
   );
-  // Hook neighbour records (v426hookneighbourwall): rounded
-  // like the other est fields (angles/lengths to 3 dp).
+  // Hook neighbour records (v426hookneighbourwall): full
+  // precision, NOT rounded like the other est fields. The
+  // consumer reconstructs a local loop from the record and
+  // offsets it; the bridge form (join arc + diagonal vs
+  // miter) is decided by a discriminant that is exactly
+  // zero for the socket form (turnA = turnB = phi/2,
+  // collinear neighbours — the offset neighbour line is
+  // tangent to the join circle), so 3 dp rounding flips
+  // the topology either way (socket225 resid -1.053,
+  // socket350 +1.678 at d = 5; 6 dp still flips
+  // socket225/270). The record is the geometry, not a
+  // price field — it rides unrounded.
   const contourArcHooks: [number, number, number, number, number, number, number, number][] =
-    contour.arcHooks.map((rec) => rec.map((v) => pyRound(v, 3)) as typeof rec);
+    contour.arcHooks.map((rec) => [...rec] as typeof rec);
   const contourKinkJoinsOut: [number, number, number][] = contour.kinkJoinsOut.map(
     ([delta, dMin, dMax]) => [
       pyRound(delta, 3),

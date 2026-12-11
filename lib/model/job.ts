@@ -1290,7 +1290,11 @@ export interface LayerEstimate {
    * field (a layer predating it, or no recordable hook)
    * prices the factor / socket bound — the old residual.
    * Emitted only when non-empty, like contour_arcs; the
-   * merge case concatenates per outline. */
+   * merge case concatenates per outline. Full precision,
+   * not 3 dp like the other est fields: the socket
+   * bridge discriminant is exactly zero at
+   * turnA = turnB = phi/2 and rounding flips the
+   * reconstructed bridge topology (fix round). */
   contour_arc_hooks?: [number, number, number, number, number, number, number, number][];
   /** Per-loop ring-fit records (V4.24 ringfit): one record per
    * pocket outline, in classifier order — the geometry the

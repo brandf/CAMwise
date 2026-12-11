@@ -7217,9 +7217,18 @@ export function estPocket(
  * the far-corner arcs, converging walls miter/split) —
  * no closed form in the record fields covers all three,
  * so the estimator replicates the generator on the local
- * loop, memoised per record+d. Sweep (249 cases, phi
- * 190-350, walls 0.1-25, angled/radial/kinked, r 1-6.35,
- * d in [r, 6.35]): worst resid 0.004 mm. Past 6.35 the
+ * loop, memoised per record+d. Production-path sweep
+ * (fix round: classifier fields at 3 dp, record full
+ * precision, estProfile delta vs flown offsetLoopAll;
+ * 52 shapes / 249 cases, phi 190-350, walls 0.1-25,
+ * angled/radial/kinked, r 1-6.35, d in [r, 6.35]):
+ * worst resid +1.129 mm (walls10L10 d = 6.35 — the
+ * local loop takes the split path at d ~6.3 while the
+ * flown diagonal lands on the far-corner arc; the
+ * record carries no far-next geometry), every other
+ * case <= 0.034 mm. (The original 0.004 claim was the
+ * unrounded local model, not the production path —
+ * verifier §5.) Past 6.35 the
  * bound stands (rest-of-outline trims dominate there —
  * walls10 resid 18.5 at d = 8); d < r mouth-closed stays
  * unpriced (closure d is neighbour-dependent and
@@ -7238,7 +7247,40 @@ export function estPocket(
  * offset d, or null when the local loop forms no single
  * lobe. Memoised per record+d — the offset replication is
  * the estimator's only generator call, and planning asks
- * the same (record, tool radius) many times. */
+ * the same (record, tool radius) many times.
+ *
+ * Ensemble form (fix round): the bridge topology (join
+ * arc + diagonal vs miter) is decided by a discriminant
+ * that is exactly zero for the socket form
+ * (turnA = turnB = phi/2 — the offset neighbour line is
+ * tangent to the join circle), so reconstruction float
+ * noise flips it either way even from a full-precision
+ * record (socket190/320 reconstruct miter, flown arc;
+ * socket225/270 reconstruct arc, a 3-6 dp record flips
+ * them miter). The flown form at the tangency is the
+ * arc+diagonal, whose correction is the smaller of the
+ * two forms, so near the tangency
+ * (|turnA + turnB - phi| < 0.02, the socket family)
+ * the correction is the minimum over the record and
+ * its antisymmetric mouth-turn perturbations
+ * (turnA +/- 1e-4, turnB -/+ 1e-4 — antisymmetric
+ * because a symmetric perturbation flips the socket
+ * form miter; the pair cancels the tan derivative to
+ * first order). Away from the tangency the base record
+ * prices alone: a converging-walls bridge
+ * (walls-30L25) also flips under the perturbation, to
+ * the wrong form 36 mm off, so the ensemble must not
+ * range there. The one exception is a base lobe in the
+ * split-path polyline form (hundreds of chord segs)
+ * where a perturbed member reads single-path — the
+ * closure degeneracy at an exact-integer far-ray
+ * length (walls60L10 d = 5, walls10L10 d = 6.25 on a
+ * rounded record) — there the single-path member
+ * prices; a genuine split-path bridge (keyhole190,
+ * converging walls: all members polyline) keeps the
+ * base. The far-ray length carries a +0.37 offset so
+ * an exact-integer L1+L2+4d+20 cannot put the closure
+ * vertex on a tangency of its own. */
 const hookCorrectionCache = new Map<string, number | null>();
 function hookLocalCorrection(
   rec: [number, number, number, number, number, number, number, number],
@@ -7248,6 +7290,34 @@ function hookLocalCorrection(
   const hit = hookCorrectionCache.get(key);
   if (hit !== undefined) return hit;
   if (hookCorrectionCache.size > 256) hookCorrectionCache.clear();
+  const base = hookLocalCorrectionOnce(rec, d);
+  const nearTangency = Math.abs(rec[2] + rec[3] - rec[0]) < 0.02;
+  let out: number | null = base?.corr ?? null;
+  if (nearTangency || base === null || base.segs > 40) {
+    const members: { corr: number; segs: number }[] = base ? [base] : [];
+    for (const eps of [1e-4, -1e-4]) {
+      const perturbed = [...rec] as typeof rec;
+      perturbed[2] += eps;
+      perturbed[3] -= eps;
+      const member = hookLocalCorrectionOnce(perturbed, d);
+      if (member !== null) members.push(member);
+    }
+    const singlePath = members.filter((m) => m.segs <= 40);
+    if (nearTangency) {
+      const pool = singlePath.length > 0 ? singlePath : members;
+      out = pool.length > 0 ? Math.min(...pool.map((m) => m.corr)) : null;
+    } else if (base === null || (base.segs > 40 && singlePath.length > 0)) {
+      const pool = singlePath.length > 0 ? singlePath : members;
+      out = pool.length > 0 ? Math.min(...pool.map((m) => m.corr)) : null;
+    }
+  }
+  hookCorrectionCache.set(key, out);
+  return out;
+}
+function hookLocalCorrectionOnce(
+  rec: [number, number, number, number, number, number, number, number],
+  d: number,
+): { corr: number; segs: number } | null {
   const [phi, r, turnA, turnB, L1, L2, farPrev, farNext] = rec;
   type V = { x: number; y: number };
   const add = (a: V, b: V): V => ({ x: a.x + b.x, y: a.y + b.y });
@@ -7274,7 +7344,7 @@ function hookLocalCorrection(
   const u2 = rot(tB, turnB);
   const Xp = add(B, mul(u2, L2));
   const uf2 = rot(u2, farNext);
-  const F = L1 + L2 + 4 * d + 20;
+  const F = L1 + L2 + 4 * d + 20.37;
   const S = sub(Ep, mul(uf1, F));
   const T = add(Xp, mul(uf2, F));
   // Closure direction: from the mouth midpoint toward the
@@ -7296,10 +7366,7 @@ function hookLocalCorrection(
     line(C, S),
   ];
   const lobes = offsetLoopAll({ layer: "", segs, closed: true }, d);
-  if (lobes.length !== 1) {
-    hookCorrectionCache.set(key, null);
-    return null;
-  }
+  if (lobes.length !== 1) return null;
   let moves = 0;
   const lobe = lobes[0]!;
   let cur = segStart(lobe[0]!);
@@ -7331,9 +7398,7 @@ function hookLocalCorrection(
     funcLocal += t > 0 ? t : 2 * Math.tan(t / 2);
   }
   const corr = perimLocal + funcLocal * d - moves;
-  const out = Number.isFinite(corr) ? corr : null;
-  hookCorrectionCache.set(key, out);
-  return out;
+  return Number.isFinite(corr) ? { corr, segs: lobe.length } : null;
 }
 
 function outerContourPerim(
@@ -8374,7 +8439,21 @@ function outerContourPerim(
     const hookArcs = (e.contour_arcs ?? [])
       .map(([theta, r], idx) => ({ phi: -theta, r, idx }))
       .filter((h) => h.phi > Math.PI + 0.01 && h.phi <= 2 * Math.PI && h.r > 0);
+    // Sanity bound on the NET delta, not the raw local
+    // correction: corr carries the local factor's excess
+    // over the cap (2*tan(turn/2) at a near-pi mouth turn
+    // inflates it past any length bound — socket350 corr
+    // 455.5 at d = 5), and the cap adjustment below removes
+    // exactly that excess once. Bounding corr alone priced
+    // socket350 nothing (resid +29.668 stood); the net
+    // corr - (factorUncapped - factor)*d is the length
+    // actually subtracted, bounded by the neighbour/arc
+    // lengths it can remove. The aggregate check keeps a
+    // multi-record layer from spending the once-counted
+    // cap adjustment per record.
+    const capExcess = (factorUncapped - factor) * d;
     let hookCorrection = 0;
+    let hookBound = 0;
     let hookApplied = 0;
     for (const rec of e.contour_arc_hooks) {
       if (!Array.isArray(rec) || rec.length !== 8) continue;
@@ -8395,16 +8474,20 @@ function outerContourPerim(
       );
       if (match < 0) continue;
       const corr = hookLocalCorrection(rec, d);
-      if (corr === null || !(corr > 0) || corr > L1! + L2! + phi! * r! + 10 * d + 10) continue;
+      const bound = L1! + L2! + phi! * r! + 10 * d + 10;
+      if (corr === null || !(corr > 0) || corr - capExcess > bound) continue;
       hookConsumed.add(hookArcs[match]!.idx);
       hookArcs.splice(match, 1);
       hookCorrection += corr;
+      hookBound += bound;
       hookApplied++;
     }
-    if (hookApplied > 0) {
-      exact -=
-        hookCorrection +
-        (capAdjustmentCounted ? 0 : (factor - factorUncapped) * d);
+    if (hookApplied > 0 && hookCorrection - capExcess <= hookBound) {
+      exact -= hookCorrection - (capAdjustmentCounted ? 0 : capExcess);
+    } else {
+      // Aggregate bound rejected: exact form prices nothing,
+      // so the bounded socket term stands for these arcs.
+      hookConsumed.clear();
     }
   }
   // Hook concave arc (see above): bounded zero-wall socket
@@ -14613,6 +14696,7 @@ export function fixFacingLayers(
         ...(pest.contour_land_risers ? { contour_land_risers: [...pest.contour_land_risers] } : {}),
         ...(pest.contour_kink_joins_out ? { contour_kink_joins_out: [...pest.contour_kink_joins_out] } : {}),
         ...(pest.contour_inward_max_mm !== undefined ? { contour_inward_max_mm: pest.contour_inward_max_mm } : {}),
+        ...(pest.contour_arc_hooks ? { contour_arc_hooks: [...pest.contour_arc_hooks] } : {}),
         // V4.26 exitanchor: the profile est carries the
         // facing entry anchor so an appended facing prices
         // its contour start, not its centroid (measured

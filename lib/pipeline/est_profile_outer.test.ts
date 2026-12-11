@@ -2024,6 +2024,84 @@ describe("estProfile/estFinish hook neighbour wall (v426hookneighbourwall)", () 
     expect(estFinish(L, makeEndmill(12.7, st), st)).toBeCloseTo(25.053, 3);
   });
 
+  // Fix round (verifier §5): production-path forms the
+  // unrounded sweep hid. Records ride full precision
+  // (classify no longer rounds them — the socket bridge
+  // discriminant is exactly zero at turnA = turnB =
+  // phi/2, and 3-6 dp rounding flips arc+diagonal to
+  // miter: socket225 resid -1.053, socket320 -0.354,
+  // keyhole190w25 -0.139 at d = 5 on the rounded path);
+  // the consumer bound compares the net delta after the
+  // cap adjustment (socket350 corr 455.5 > the raw bound
+  // 189.7 priced nothing, resid +29.668 stood); the
+  // local-loop ensemble + far-ray offset hold the
+  // tangency/closure forms (walls10L10 d = 6.25 resid
+  // +1.749 on the rounded path). Fixtures are production
+  // fields (3 dp) + full-precision record; pins measured
+  // on this tree, flown resid <= 0.026 mm/contour each
+  // (production sweep 249 cases: worst +1.129
+  // walls10L10 d = 6.35, next 0.034).
+  test("socket225 EM10: estProfile 40.621 / estFinish 24.459, not factor 41.558", () => {
+    const L = layer({
+      perimeter_mm: 330.396, depth_mm: 8, loop_count: 1,
+      contour_sharp: 13.986, contour_round: 14.283,
+      contour_round_joins: [
+        [1.571, 30.025], [1.571, 22.559], [1.571, 22.559], [1.571, 30.025],
+      ],
+      contour_arcs: [[-3.927, 5]],
+      contour_kink_joins_out: [[1.963, 0.013, 1.543], [1.963, 0.013, 1.543]],
+      contour_arc_hooks: [[3.9269908169872414, 5, 1.9634954084936207, 1.963495408493621, 45.38060233744356, 45.38060233744356, 1.5707963267948966, 1.5707963267948966]],
+    } as PlanInputLayer["est"]);
+    expect(estProfile(L, makeEndmill(10, st), st)).toBeCloseTo(40.621, 3);
+    expect(estFinish(L, makeEndmill(10, st), st)).toBeCloseTo(24.459, 3);
+  });
+
+  test("socket320 EM10: estProfile 40.535 / estFinish 24.402, not factor 42.969", () => {
+    const L = layer({
+      perimeter_mm: 344.505, depth_mm: 8, loop_count: 1,
+      contour_sharp: 30.685, contour_round: 14.283,
+      contour_round_joins: [
+        [1.571, 30.025], [1.571, 22.636], [1.571, 22.636], [1.571, 30.025],
+      ],
+      contour_arcs: [[-5.585, 5]],
+      contour_kink_joins_out: [[2.793, 0.003, 0.15], [2.793, 0.003, 0.15]],
+      contour_arc_hooks: [[5.585053606381854, 5, 2.7925268031909267, 2.7925268031909267, 48.28989928337165, 48.28989928337165, 1.5707963267948966, 1.5707963267948966]],
+    } as PlanInputLayer["est"]);
+    expect(estProfile(L, makeEndmill(10, st), st)).toBeCloseTo(40.535, 3);
+    expect(estFinish(L, makeEndmill(10, st), st)).toBeCloseTo(24.402, 3);
+  });
+
+  test("socket350 EM10: estProfile 40.517 / estFinish 24.390, not factor 43.486 (net-delta bound)", () => {
+    const L = layer({
+      perimeter_mm: 349.672, depth_mm: 8, loop_count: 1,
+      contour_sharp: 99.615, contour_round: 14.283,
+      contour_round_joins: [
+        [1.571, 30.025], [1.571, 22.651], [1.571, 22.651], [1.571, 30.025],
+      ],
+      contour_arcs: [[-6.109, 5]],
+      contour_kink_joins_out: [[3.054, 0.001, 0.009], [3.054, 0.001, 0.009]],
+      contour_arc_hooks: [[6.108652381980153, 5, 3.0543261909900776, 3.054326190990076, 49.564221286261706, 49.564221286261706, 1.5707963267948966, 1.5707963267948966]],
+    } as PlanInputLayer["est"]);
+    expect(estProfile(L, makeEndmill(10, st), st)).toBeCloseTo(40.517, 3);
+    expect(estFinish(L, makeEndmill(10, st), st)).toBeCloseTo(24.390, 3);
+  });
+
+  test("walls10L10 EM12.5 (d=6.25): estProfile 40.466 / estFinish 24.245, not factor 43.742", () => {
+    const L = layer({
+      perimeter_mm: 342.714, depth_mm: 8, loop_count: 1,
+      contour_sharp: 13.439, contour_round: 20.432,
+      contour_round_joins: [
+        [1.571, 27.449], [1.571, 22.389], [1.396, 5.103],
+        [1.396, 5.103], [1.571, 22.389], [1.571, 27.449],
+      ],
+      contour_arcs: [[-4.712, 5]],
+      contour_kink_joins_out: [[0.96, 0.078, 3.56], [0.96, 0.078, 3.56]],
+      contour_arc_hooks: [[4.71238898038469, 5, 0.9599310885968809, 0.959931088596881, 10.000000000000002, 10.000000000000002, 1.396263401595464, 1.396263401595464]],
+    } as PlanInputLayer["est"]);
+    expect(estProfile(L, makeEndmill(12.5, st), st)).toBeCloseTo(40.466, 3);
+    expect(estFinish(L, makeEndmill(12.5, st), st)).toBeCloseTo(24.245, 3);
+  });
+
   test("controls: no record, d<r, d>6.35 keep factor price", () => {
     expect(estProfile(keyhole(), makeEndmill(10, st), st)).toBeCloseTo(45.168, 3);
     const L = keyhole({ contour_arc_hooks: [keyholeRec] });
