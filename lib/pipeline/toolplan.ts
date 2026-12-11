@@ -2410,13 +2410,20 @@ function estPocketIsland(
     /** The set's bbox (host containment): a rectangle's is
      * its outline bbox, not the r-square. */
     setBbox: [number, number, number, number];
-    /** Child sets only (v426islandnotchcircularassign):
-     * the child outline is proven circular — square bbox
-     * and perimeter = pi * width within 0.05 (a square
-     * rect child's perimeter 4w is far outside the band).
-     * A proven circle contains the island by its circle,
-     * not its bbox; anything else keeps bbox containment. */
+    /** Child sets only (v426islanddiscassign, extending
+     * v426islandnotchcircularassign): the child outline is
+     * proven circular — square bbox and perimeter = pi*w
+     * within 0.05 (a square rect child's perimeter 4w is
+     * far outside the band). A proven circle contains the
+     * island by its circle, not its bbox; anything else
+     * keeps bbox containment. */
     circular?: boolean;
+    /** The island clips this set's rings
+     * (v426islanddiscassign): the host set always, plus a
+     * non-host set the island straddles — its part inside
+     * that set clips the rings in a stepped form, though
+     * the contour rides only with the host. */
+    clip?: boolean;
     /** Child sets only (v426fillednotchrunclip): the
      * ledge-clipped runs of a filled child outline, priced
      * as re-entered entries instead of closed rings — the
@@ -2497,9 +2504,9 @@ function estPocketIsland(
       startDir: { x: (c.start_mm[0] - ccx) / dirLen, y: (c.start_mm[1] - ccy) / dirLen },
       islands: [],
       circular:
-        c.bbox_mm[2] - c.bbox_mm[0] > 0 &&
-        Math.abs(c.bbox_mm[2] - c.bbox_mm[0] - (c.bbox_mm[3] - c.bbox_mm[1])) <= 0.01 &&
-        Math.abs(c.perimeter_mm - Math.PI * (c.bbox_mm[2] - c.bbox_mm[0])) <= 0.05,
+        cw > 0 &&
+        Math.abs(cw - ch) <= 0.01 &&
+        Math.abs(c.perimeter_mm - Math.PI * cw) <= 0.05,
       // Raw collapse bound (v426islandcollapse), except a
       // filled notch (v426fillednotchchild).
       ...(c.collapse_mm !== undefined && Number.isFinite(c.collapse_mm) &&
@@ -2526,31 +2533,46 @@ function estPocketIsland(
   // bbox corner outside the circle belongs to the outer
   // set — pocketGeometry's point-in-loop parent rule — and
   // bbox-hosting it on the child leaves the outer rings
-  // unclipped (corner form est 101.815 vs flown ring sets
-  // 137.821; adding the child set lowered the price below
-  // the no-child form). The island disc is the classify
-  // model below (centre + max bbox half-extent); the 0.01
-  // is the generator's islandKeep tolerance, absorbing 3dp
+  // unclipped. The island's extent from the child centre
+  // is shape-true where the record proves the shape
+  // (v426islanddiscassign): a proven-rectangle island
+  // (perimeter 2(w+h), the rect-outer admission's proof)
+  // reaches its farthest CORNER — a square rect island's
+  // corners reach the half-diagonal, so a corner-
+  // straddling rect island whose disc (centre + max bbox
+  // half-extent) passes still pokes out of the child
+  // circle and hosts outer. Anything else keeps the disc
+  // extent (centre + max half-extent). The 0.01 is the
+  // generator's islandKeep tolerance, absorbing 3dp
   // record rounding at internal tangency. Non-circular
   // children and the outer set keep bbox containment
-  // exactly as today: a rect child's corner is inside its
-  // loop, and an island in the outer bbox corner keeps
-  // pricing on the island branch instead of falling back
-  // to the MRR. The classifier cannot emit the corner form
-  // single-island (a child_outer needs a host island
-  // containing the child centre; a corner island is then a
-  // second island and the branch refuses) — stored/hand
-  // records only, five-job delta zero.
+  // exactly as today. The classifier cannot emit these
+  // single-island forms (a child_outer needs a host island
+  // containing the child centre; a second island makes
+  // the branch refuse) — stored/hand records only.
   const islCx = (isl.bbox_mm[0] + isl.bbox_mm[2]) / 2;
   const islCy = (isl.bbox_mm[1] + isl.bbox_mm[3]) / 2;
-  const islR =
-    Math.max(isl.bbox_mm[2] - isl.bbox_mm[0], isl.bbox_mm[3] - isl.bbox_mm[1]) / 2;
+  const islW = isl.bbox_mm[2] - isl.bbox_mm[0];
+  const islH = isl.bbox_mm[3] - isl.bbox_mm[1];
+  const islRectProven =
+    islW > 0 &&
+    islH > 0 &&
+    Math.abs(isl.perim_mm - 2 * (islW + islH)) <= Math.max(0.01, 0.002 * isl.perim_mm);
+  const islExtentFrom = (cx: number, cy: number): number =>
+    islRectProven
+      ? Math.max(
+          Math.hypot(isl.bbox_mm[0] - cx, isl.bbox_mm[1] - cy),
+          Math.hypot(isl.bbox_mm[0] - cx, isl.bbox_mm[3] - cy),
+          Math.hypot(isl.bbox_mm[2] - cx, isl.bbox_mm[1] - cy),
+          Math.hypot(isl.bbox_mm[2] - cx, isl.bbox_mm[3] - cy),
+        )
+      : Math.hypot(islCx - cx, islCy - cy) + Math.max(islW, islH) / 2;
   let host: RingSet | null = null;
   let hostArea = Infinity;
   for (const s of sets) {
     const b = s.setBbox;
     const contained = s.circular
-      ? Math.hypot(islCx - s.cx, islCy - s.cy) + islR <= s.r + 0.01
+      ? islExtentFrom(s.cx, s.cy) <= s.r + 0.01
       : contains(b, isl.bbox_mm);
     if (contained && bboxArea(b) < hostArea) {
       host = s;
@@ -2559,6 +2581,44 @@ function estPocketIsland(
   }
   if (host === null) return null;
   host.islands.push(isl);
+  host.clip = true;
+  // A non-host set the island STRADDLES clips its rings by
+  // the island part inside it (v426islanddiscassign): the
+  // straddle hosts outer, but the child rings fly clipped
+  // in a stepped form, not unclipped through the island.
+  // The contour still rides only with the host. No clip
+  // where the island is wholly inside the set (genuine /
+  // nested child island — the outer and big-child rings
+  // fly unclipped), where the set is wholly inside the
+  // island (annulus host — the child rings fly inside the
+  // host island), or where the discs are disjoint (corner
+  // island). Rect sets read the same three conditions off
+  // the bboxes; circular sets off the discs, the island
+  // disc being the classify model (centre + bbox
+  // half-width) the ring clip itself prices.
+  const overlaps = (a: [number, number, number, number], b: [number, number, number, number]) =>
+    a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+  for (const s of sets) {
+    if (s === host) continue;
+    if (s.rect || s.rectCorner) {
+      if (
+        overlaps(s.setBbox, isl.bbox_mm) &&
+        !contains(s.setBbox, isl.bbox_mm) &&
+        !contains(isl.bbox_mm, s.setBbox)
+      ) {
+        s.clip = true;
+      }
+      continue;
+    }
+    const d = Math.hypot(islCx - s.cx, islCy - s.cy);
+    if (
+      d < s.r + islW / 2 &&
+      d + s.r > islW / 2 &&
+      islExtentFrom(s.cx, s.cy) > s.r + 0.01
+    ) {
+      s.clip = true;
+    }
+  }
 
   // Classify one ring against one island: CLOSED when every
   // point clears the island, EMPTY when no point does, else a
@@ -2782,7 +2842,7 @@ function estPocketIsland(
       // (fac is 1 in this branch — corner_angles_deg is
       // empty by guard — so non-rect sets are unchanged).
       const connector = pitch * (set.rectCorner || set.rect ? Math.SQRT2 : fac);
-      if (set.islands.length === 0) {
+      if (!set.clip) {
         // No island clips this set: every ring is closed.
         if (firstItem) {
           entry = { firstLen: ringLen, firstKind: "first-ring", chain: [], start: ringStart, end: ringStart };
