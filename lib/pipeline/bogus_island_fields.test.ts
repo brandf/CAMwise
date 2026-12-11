@@ -143,8 +143,13 @@ describe("bogus island fields: island branch", () => {
     expect(annulus(A)).toBeCloseTo(30.216, 3);
   });
   test("start far outside bbox / tiny perim: MRR fallback", () => {
-    expect(annulus({ ...A, start_mm: [1067.32, 49.35] })).toBeCloseTo(26.767, 3);
-    expect(annulus({ ...A, perim_mm: 1 })).toBeCloseTo(26.767, 3);
+    // v426fallthroughentries composition: the generic
+    // fallthrough contour-entry term now takes the same
+    // guard, so the refused record no longer re-prices its
+    // entry there (was 26.767 = 25.937 + 0.830 entry at
+    // depth 1.5); both forms land on the no-records price.
+    expect(annulus({ ...A, start_mm: [1067.32, 49.35] })).toBeCloseTo(25.937, 3);
+    expect(annulus({ ...A, perim_mm: 1 })).toBeCloseTo(25.937, 3);
   });
   test("non-unit outward already guarded (census pin)", () => {
     expect(annulus({ ...A, outward_mm: [2, 0] })).toBeCloseTo(25.937, 3);

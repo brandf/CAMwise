@@ -7279,27 +7279,56 @@ export function estPocket(
   // per-entry convention; the true start-to-start distance
   // needs the unmodelled clipped-run sequence, whose entries
   // stay unpriced — a filed residual, not invented here).
-  // Records must match island_count and be complete and
-  // finite (the filled branch's guard); absent/mismatched/
-  // bogus records price nothing, byte-identical to before.
-  const fallIslands = e.islands ?? null;
+  // Records must match island_count and pass the filled /
+  // island branches' guard (plausibleIslandRecord +
+  // islandEntryConsistent, v426bogusislandfields — the
+  // inline complete-and-finite check this replaces priced
+  // start-far / perim-inconsistent / degenerate / huge
+  // records those branches refuse, v426fallthroughentries);
+  // absent/mismatched/bogus records price nothing,
+  // byte-identical to before. A contour that vanishes at
+  // its flown offset (islandContourLen null at
+  // toolR + allowance, the generator's island_too_small
+  // skip) prices no entry, and an island bbox outside a
+  // plausible outer bbox is refuted (a real island lies
+  // inside its pocket; absent outer bbox refutes nothing).
+  // Exact duplicate records are one island, priced once.
+  const fallRecs = e.islands ?? null;
+  const fallIslands =
+    fallRecs === null
+      ? null
+      : fallRecs.filter(
+          (isl, i) =>
+            fallRecs.findIndex(
+              (o) =>
+                o.perim_mm === isl.perim_mm &&
+                o.bbox_mm?.[0] === isl.bbox_mm?.[0] &&
+                o.bbox_mm?.[1] === isl.bbox_mm?.[1] &&
+                o.bbox_mm?.[2] === isl.bbox_mm?.[2] &&
+                o.bbox_mm?.[3] === isl.bbox_mm?.[3] &&
+                o.start_mm?.[0] === isl.start_mm?.[0] &&
+                o.start_mm?.[1] === isl.start_mm?.[1] &&
+                o.outward_mm?.[0] === isl.outward_mm?.[0] &&
+                o.outward_mm?.[1] === isl.outward_mm?.[1],
+            ) === i,
+        );
   if (
     perim > 0 &&
     depth > 0 &&
+    fallRecs !== null &&
     fallIslands !== null &&
-    fallIslands.length > 0 &&
-    fallIslands.length === (e.island_count ?? 0) &&
+    fallRecs.length > 0 &&
+    fallRecs.length === (e.island_count ?? 0) &&
     fallIslands.every(
       (isl) =>
-        isl.perim_mm > 0 &&
-        Number.isFinite(isl.perim_mm) &&
-        isl.bbox_mm &&
-        isl.bbox_mm.every(Number.isFinite) &&
-        isl.start_mm &&
-        isl.start_mm.every(Number.isFinite) &&
-        isl.outward_mm &&
-        isl.outward_mm.every(Number.isFinite) &&
-        Math.abs(Math.hypot(isl.outward_mm[0], isl.outward_mm[1]) - 1) <= 0.01,
+        plausibleIslandRecord(isl) &&
+        islandEntryConsistent(isl) &&
+        islandContourLen(isl, toolR + allowance) !== null &&
+        (!plausibleBbox(bbox) ||
+          (isl.bbox_mm[0] >= bbox[0] - 0.01 &&
+            isl.bbox_mm[1] >= bbox[1] - 0.01 &&
+            isl.bbox_mm[2] <= bbox[2] + 0.01 &&
+            isl.bbox_mm[3] <= bbox[3] + 0.01)),
     )
   ) {
     let contourEntryS = 0.0;
