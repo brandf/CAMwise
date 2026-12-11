@@ -760,7 +760,31 @@ function plausibleShrink(shrink: number | null | undefined, loops = 1): shrink i
 }
 
 /** The shrink factor a consumer prices: the classifier's
- * shrink when plausible, else Steiner 2*pi per loop. */
+ * shrink when plausible, else Steiner 2*pi per loop.
+ *
+ * Stored-est shrink census (v426storedshrinkcensus,
+ * storedestfallback §4.1): the five stored bench THROUGH_CUT
+ * layers predate the shrink field, so estProfile/estFinish
+ * price them Steiner per loop. Fresh-classify shrink (check
+ * mode on the bench STEPs) reads machined 8, eight P04 8,
+ * eight P06 6.283 (circle, Steiner exact), kookabus P02 26.97
+ * over 4 wires (Steiner 25.133; the hairpin wires no longer
+ * explode at emission) and P03 8 — factor deltas 1.717 /
+ * 1.717 / 0 / 1.837 / 1.717. Injecting only the fresh shrink
+ * into the stored jobs and re-planning moves every plan:
+ * machined -1.3 s, eight_parts -0.7 s, kookabus -4.5 s on
+ * Plan A (container / real_container_auto have no THROUGH_CUT
+ * layer), an order of magnitude past the contour side's
+ * <= 0.2 s (outerContourPerim). No pricing change here: the
+ * stored descriptor (perimeter / min width / loops) does not
+ * determine the shrink, and deriving one would invent
+ * geometry. The fallback stands until the parent-owned
+ * fixture regen, which now has a measured payoff and
+ * backfills shrink, loop_rings, loops and kookabus P02's
+ * phantom-chord perimeter (stored 83.294, fresh 57.84)
+ * together; re-pins then are measured on the regenerated
+ * fixtures, never copied from the shrink-only simulation
+ * (stored_shrink_census.test.ts pins the census). */
 function shrinkFactor(shrink: number | null | undefined, loops = 1): number {
   return plausibleShrink(shrink, loops) ? shrink : 2 * Math.PI * Math.max(1, loops);
 }
@@ -4629,10 +4653,13 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
   // 76.051), priced exactly as estFinish prices its inward
   // contour (wallOff == toolR + allowance when no overcut).
   // Without a shrink (stored ests predating the field) the
-  // fallback is Steiner per loop; a hairpin loop's shrink
-  // explodes (turn ~pi: kookabus P02 reads ~7e15) and the
-  // linear model collapses -- fall back to Steiner rather
-  // than clamp the contour to 0 and price the cut free.
+  // fallback is Steiner per loop (census + decision at
+  // shrinkFactor, v426storedshrinkcensus); a stored or
+  // hand-written hairpin shrink can still read ~7e15 (fresh
+  // emission caps per loop, kookabus P02 now reads 26.97 over
+  // 4 wires) and the linear model collapses -- fall back to
+  // Steiner rather than clamp the contour to 0 and price the
+  // cut free.
   const toolR = tool.dia_mm / 2.0;
   const wallOff = toolR + allowance - overcut - (overcut > 0 ? 0.01 : 0);
   let contourPerim: number;
@@ -6046,8 +6073,9 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
   let contourPerim: number;
   if (layer.operation === "pocket" || isThroughCut(layer)) {
     const shrink = e.shrink ?? null;
-    // shrinkFactor guards the degenerate cases: absent,
-    // hairpin-exploded (~7e15, kookabus P02), negative or
+    // shrinkFactor guards the degenerate cases: absent
+    // (stored ests; census at shrinkFactor), hairpin-exploded
+    // (~7e15 stored/hand-written class), negative or
     // non-finite shrink all price the Steiner factor, so
     // the contour below is the Steiner contour — never
     // clamped to 0 (finish priced free) and never exploded.
