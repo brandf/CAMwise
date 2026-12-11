@@ -18,8 +18,15 @@
 // plausible:
 //   bbox: ordered, sides <= 10000 (10 m), |coords| <= 1e6
 //   perim: 0..1e6 (1 km contour)
-//   area: 0..1e8 (100 m2) and <= bbox area when the bbox is
-//     plausible (a geometric invariant for one outline)
+//   area: 0..1e8 (100 m2), and <= bbox area when the bbox is
+//     plausible AND the record is known to be one outline
+//     (a geometric invariant for one outline only). A merged
+//     record's area is a per-loop sum over a union bbox —
+//     overlapping loops make the sum legitimately exceed the
+//     union bbox area — so the merge/fixFacing seams, whose
+//     records may already be merged, pass areaIsLoopSum and
+//     skip the cross-check (mirroring sanitizeMergedSums);
+//     the 1e8 cap still bounds a hostile sum.
 // Present-but-implausible perim/area fall back to the bbox
 // rect perimeter / bbox area; without a plausible bbox they
 // drop (absent semantics). An implausible bbox drops; an
@@ -60,11 +67,20 @@ export interface SanitizedDescriptors {
   bbox_mm?: BboxMm | null;
 }
 
+export interface SanitizeDescriptorOptions {
+  /** The record's area may be a per-loop sum (an already-
+   * merged est, or a multi-loop classifier emit): skip the
+   * area <= bbox-area cross-check, which only holds for a
+   * single outline. The area cap still applies. */
+  areaIsLoopSum?: boolean;
+}
+
 /** The sanitized descriptor fields of an est record. Only
  * fields present on the input appear (null bbox preserved);
  * dropped fields are absent from the result. */
 export function sanitizeDescriptors(
   est: Pick<LayerEstimate, "perimeter_mm" | "area_mm2" | "bbox_mm">,
+  opts?: SanitizeDescriptorOptions,
 ): SanitizedDescriptors {
   const out: SanitizedDescriptors = {};
   const bbox = plausibleBbox(est.bbox_mm) ? ([...est.bbox_mm] as BboxMm) : undefined;
@@ -75,7 +91,7 @@ export function sanitizeDescriptors(
     else if (bbox !== undefined) out.perimeter_mm = 2 * (bbox[2] - bbox[0] + (bbox[3] - bbox[1]));
   }
   if (est.area_mm2 !== undefined) {
-    if (plausibleArea(est.area_mm2, bbox)) out.area_mm2 = est.area_mm2;
+    if (plausibleArea(est.area_mm2, opts?.areaIsLoopSum ? undefined : bbox)) out.area_mm2 = est.area_mm2;
     else if (bbox !== undefined) out.area_mm2 = (bbox[2] - bbox[0]) * (bbox[3] - bbox[1]);
   }
   return out;
@@ -84,8 +100,11 @@ export function sanitizeDescriptors(
 /** Sanitize an est record's descriptors in place: dropped
  * fields are deleted, fallbacks written, legit values
  * untouched. */
-export function sanitizeDescriptorsInPlace(est: LayerEstimate): void {
-  const s = sanitizeDescriptors(est);
+export function sanitizeDescriptorsInPlace(
+  est: LayerEstimate,
+  opts?: SanitizeDescriptorOptions,
+): void {
+  const s = sanitizeDescriptors(est, opts);
   if (s.perimeter_mm === undefined) delete est.perimeter_mm;
   else est.perimeter_mm = s.perimeter_mm;
   if (s.area_mm2 === undefined) delete est.area_mm2;

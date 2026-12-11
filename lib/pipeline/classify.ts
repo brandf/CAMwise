@@ -1718,10 +1718,14 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
   // NaN/Infinity into the merged est or shrink the bbox union
   // with an inverted box. The incoming side is copied first
   // (the fold never mutates it); legit records fold exactly
-  // as before.
-  sanitizeDescriptorsInPlace(e0);
+  // as before. Either side's area may already be a per-loop
+  // sum (e0 merged by an earlier fold, incoming a multi-loop
+  // emit), so the single-outline area <= bbox-area check
+  // does not apply here — it clobbered a legit merged sum
+  // back to the union bbox area on the third fold.
+  sanitizeDescriptorsInPlace(e0, { areaIsLoopSum: true });
   const incoming: LayerEstimate = { ...incomingIn };
-  sanitizeDescriptorsInPlace(incoming);
+  sanitizeDescriptorsInPlace(incoming, { areaIsLoopSum: true });
   // V4.26 facingexitchord: the outline set is all-or-nothing
   // — if either side lacks facing_outlines_mm (an old
   // estimate, or a degenerate wire), the merged

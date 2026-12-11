@@ -7125,7 +7125,9 @@ export function fixFacingLayers(
     // profile descriptors sanitized — hostile perim/area fall
     // back to the bbox rect/area, an implausible bbox drops
     // (and cannot derive a min_width: inverted read -46).
-    const pdesc = sanitizeDescriptors(pest);
+    // The profile est may be a merged record (area a per-loop
+    // sum over a union bbox), so no area <= bbox-area check.
+    const pdesc = sanitizeDescriptors(pest, { areaIsLoopSum: true });
     // The width the facing tool must fit: the profile est's
     // min width, else the bbox's narrow side (multi_part.py).
     // No usable width (a degenerate profile outline) means the
