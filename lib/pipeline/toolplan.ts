@@ -18309,6 +18309,18 @@ function finishVariant(
     }
     const smaller = [...emSet].sort((a, b) => a - b).filter((d) => d < e.tool.dia_mm);
     if (smaller.length === 0) {
+      // Decision (v426smallestroughnote, finishvariantnote
+      // §4.1): at the smallest standard rough tool a
+      // clipping island gap stays SILENT in the single-pass
+      // note — no "clips any finish" form. The refusal note
+      // names a refused next-standard finish dia; here none
+      // exists, "clips any" is false for gap > 0.01 (clip
+      // rule dia > gap + 0.01; a smaller custom tool would
+      // fly), smallest is config-relative (adding a smaller
+      // standard tool moves this boundary and the ordinary
+      // refusal/finish machinery takes over), and corners
+      // are already at the minimum standard radius. Pinned
+      // in smallest_rough_note.test.ts.
       return null; // set has no smaller tool to finish with
     }
     const ftool = emTools.get(smaller[0]!)!;
