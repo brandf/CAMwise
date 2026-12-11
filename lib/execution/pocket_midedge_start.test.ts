@@ -55,9 +55,13 @@ describe("pocket mid-edge start (v426midedgestart)", () => {
       expect(r.rings.length).toBe(corner.rings.length);
       expect(r.filled).toBe(false);
       expect(r.ledges).toEqual([]);
-      // The merged loop is the corner-start loop, so the first
-      // ring's segments match exactly.
-      expect(r.rings[0]!.segs).toEqual(corner.rings[0]!.segs);
+      // The merged loop is the corner-start loop up to rotation
+      // (it starts at the merged edge), so the first ring's
+      // segments match as a set.
+      const key = (s: unknown) => JSON.stringify(s);
+      expect(r.rings[0]!.segs!.map(key).sort()).toEqual(
+        corner.rings[0]!.segs!.map(key).sort(),
+      );
     }
   });
 

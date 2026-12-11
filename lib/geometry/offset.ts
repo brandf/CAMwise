@@ -3925,7 +3925,22 @@ export function fillNarrowSlots(loop: Loop, minWidth: number): { loop: Loop; led
         x0: Math.min(A.x, B.x, C.x, D.x), y0: Math.min(A.y, B.y, C.y, D.y),
         x1: Math.max(A.x, B.x, C.x, D.x), y1: Math.max(A.y, B.y, C.y, D.y),
       });
-      segs.splice(i, 3, { kind: "line", p1: A, p2: D });
+      const mouth: Seg = { kind: "line", p1: A, p2: D };
+      if (i + 2 < segs.length) {
+        segs.splice(i, 3, mouth);
+      } else {
+        // The notch triple wraps the wire start (v426midedgestart):
+        // splice(i, 3) there removes only the segments from i to
+        // the end, leaving the wrapped part of the notch in the
+        // loop beside the mouth — the offset then overlaps itself
+        // and every ring rejects (the pocket flies 0 moves).
+        // Rotate instead: mouth first, then the segments after
+        // the triple, wrapping to those before it — the same
+        // closed loop, starting at the mouth.
+        const rest: Seg[] = [];
+        for (let k = 3; k < segs.length; k++) rest.push(segs[(i + k) % segs.length]!);
+        segs = [mouth, ...rest];
+      }
       filled = true;
       break;
     }
@@ -3948,7 +3963,21 @@ export function fillNarrowSlots(loop: Loop, minWidth: number): { loop: Loop; led
         const cross = v1.x * v2.y - v1.y * v2.x;
         const dot = v1.x * v2.x + v1.y * v2.y;
         if (Math.abs(cross) > 1e-9 || dot <= 0) continue;
-        out.splice(i, 2, { kind: "line", p1: a.p1, p2: b.p2 });
+        const mergedSeg: Seg = { kind: "line", p1: a.p1, p2: b.p2 };
+        if (i + 1 < out.length) {
+          out.splice(i, 2, mergedSeg);
+        } else {
+          // The collinear pair wraps the wire start — the outline
+          // starts mid-edge, on a split edge (v426midedgestart).
+          // splice(i, 2) at the last index removes only that
+          // segment, leaving the first segment beside the merged
+          // one; the loop then overlaps itself along the split
+          // edge and every ring offset rejects, so the pocket
+          // flies 0 moves where the corner-start geometry flies
+          // in full. Put the merged segment first and drop both
+          // halves: the same closed loop, starting at the merge.
+          out = [mergedSeg, ...out.slice(1, -1)];
+        }
         merged = true;
         break;
       }
