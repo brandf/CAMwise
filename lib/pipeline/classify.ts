@@ -82,6 +82,7 @@ import {
   offsetLoopAll,
   loopCollapseMm,
   loopLobeCollapseMm,
+  loopLobeInradiusMm,
   loopOutwardMaxMm,
   loopTrimEvents,
   profileFirstSegRecord,
@@ -6866,11 +6867,33 @@ async function classifySolid(
                 };
           })(),
           notches: [],
-          collapse_mm: (() => {
+          ...(() => {
             const geom = classSegsToGeomSegs(tc.segs, tc.poly);
-            if (!geom) return 9999;
-            const c = loopCollapseMm({ layer: "", segs: geom, closed: true }, tc.poly);
-            return Number.isFinite(c) ? Math.ceil(c * 1000) / 1000 : 9999;
+            if (!geom) return { collapse_mm: 9999 };
+            const loop = { layer: "", segs: geom, closed: true };
+            const c = loopCollapseMm(loop, tc.poly);
+            const collapse_mm = Number.isFinite(c) ? Math.ceil(c * 1000) / 1000 : 9999;
+            // Lobe inradius (v426pinchloberecord): a pinch wire
+            // with minDim > tool dia has no min-width vanishing
+            // proof and collapse collapses at the neck either
+            // way (P02 loop 1 0.443 lobes 0 at EM1.59, P03
+            // 0.201 lobes 1); the lobe inradius separates them
+            // (0.639 vs 1.334). Conditional emission: only
+            // when it can prove vanishing min-width cannot —
+            // at/below the largest candidate wall offset
+            // (EM12.70 radius 6.35 + 0.5 allowance) and below
+            // minDim/2 (a rectangle's inradius is minDim/2 and
+            // min-width already proves it). The cap keeps a
+            // large flying wire to one offsetLoopAll probe;
+            // collapse past the cap means lobes fly there too.
+            if (collapse_mm > 6.85) return { collapse_mm };
+            const inr = loopLobeInradiusMm(loop, tc.poly, 6.95);
+            if (!Number.isFinite(inr)) return { collapse_mm };
+            const lobe = Math.ceil(inr * 1000) / 1000;
+            const minDim = Math.min(tbb[2] - tbb[0], tbb[3] - tbb[1]);
+            return lobe <= 6.85 && lobe < minDim / 2 - 0.005
+              ? { collapse_mm, lobe_inradius_mm: lobe }
+              : { collapse_mm };
           })(),
           ...trimEventsField(tc.segs, tc.poly),
           // Lobe collapse (v426offsetfailedwire,

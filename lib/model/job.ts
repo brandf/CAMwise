@@ -852,6 +852,20 @@ export interface LoopRingFit {
    * its rings from the record whose filled set the tool
    * fills. Layout-invariant (dia/perim/knots, no coords). */
   filled_trim_events?: FilledTrimRecord[];
+  /** Lobe inradius (mm, v426pinchloberecord): the smallest
+   * inward offset proven to leave no lobe (loopLobeInradiusMm
+   * grid upper bound on the inradius, rounded UP to 3 dp). A pinch-form wire whose
+   * bbox min dimension exceeds the tool diameter carries no
+   * min-width vanishing proof and its collapse_mm collapses
+   * at the neck whether lobes fly or not (kookabus P02 loop
+   * 1 collapse 0.443 lobes 0 at EM1.59 vs P03 collapse 0.201
+   * lobes 1); this record separates them (0.639 vs 1.334 at
+   * wallOff 0.794). Emitted only on through-cut wires where
+   * it can prove vanishing min-width cannot (inradius at or
+   * below the largest candidate wall offset and below
+   * minDim/2); absent means no such proof is carried and
+   * the estimator prices as today, never invented. */
+  lobe_inradius_mm?: number;
 }
 
 /** One segment of a part's outer outline (v426outlinethread):

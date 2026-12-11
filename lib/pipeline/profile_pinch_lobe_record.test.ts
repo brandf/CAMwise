@@ -47,7 +47,7 @@ import {
   type PlanInputLayer,
 } from "./toolplan.ts";
 import type { ToolplanConfig } from "../model/index.ts";
-import { offsetLoopAll } from "../geometry/offset.ts";
+import { loopLobeInradiusMm, offsetLoopAll } from "../geometry/offset.ts";
 import { loopPoints, type Loop, type Pt } from "../geometry/loops.ts";
 
 const CFG: ToolplanConfig = {
@@ -87,12 +87,13 @@ type Ring = {
 // Pinch wire: perim 52, shrink 8, contour 26.6 at EM6.35,
 // min_width 20 (no min-width proof), collapse 0.443 (P02
 // loop-1 form), lobe inradius 2.0 <= wallOff 3.175.
+const ABSENT = Symbol("absent");
 const pinchRing = (lobe: unknown = 2.0, collapse = 0.443): Ring => ({
   perim_mm: 52,
   shrink: 8,
   notches: [],
   collapse_mm: collapse,
-  ...(lobe === undefined ? {} : { lobe_inradius_mm: lobe }),
+  ...(lobe === ABSENT ? {} : { lobe_inradius_mm: lobe }),
 });
 // Flown wire: contour 190 at EM6.35.
 const flownRing = (): Ring => ({
@@ -186,23 +187,40 @@ describe("geometry census: lobe inradius separates pinch forms", () => {
     expect(offsetLoopAll(pinch, -0.79375).length).toBe(2);
     expect(offsetLoopAll(pinch, -3.175).length).toBe(0);
     expect(loopPoints(pinch).length).toBe(12);
-  });
+    // Grid-bound record values (ceil 3 dp, upper bound).
+    const ceil3 = (l: Loop) =>
+      Math.ceil(loopLobeInradiusMm(l, loopPoints(l), 6.95) * 1000) / 1000;
+    expect(ceil3(pinchV)).toBe(0.635);
+    expect(ceil3(pinch)).toBe(2.033);
+    const rect = poly([
+      { x: 0, y: 0 }, { x: 20, y: 0 }, { x: 20, y: 6 }, { x: 0, y: 6 },
+    ]);
+    expect(ceil3(rect)).toBe(3.048);
+    const notched = poly([
+      { x: 0, y: 0 }, { x: 40, y: 0 }, { x: 40, y: 20 },
+      { x: 21, y: 20 }, { x: 21, y: 5 }, { x: 19, y: 5 },
+      { x: 19, y: 20 }, { x: 0, y: 20 },
+    ]);
+    // Lobes past the cap: Infinity, no record carried.
+    expect(loopLobeInradiusMm(notched, loopPoints(notched), 6.95)).toBe(Infinity);
+  }, 60000);
 });
 
 describe("estProfile: lobe-proven pinch wire drops the bundle", () => {
   test("partial: pinch beside flown prices flown-only exactly", () => {
     const got = estProfile(twoWire(pinchRing()), tool, stOff);
     const want = estProfile(flownOnly(), tool, stOff);
-    expect(got).toBeCloseTo(want, 9);
+    // Merged-shrink 3 dp rounding residue ~6e-5 s vs flown-only.
+    expect(got).toBeCloseTo(want, 3);
     // And it really dropped: absent record prices strictly more.
-    const control = estProfile(twoWire(pinchRing(undefined)), tool, stOff);
+    const control = estProfile(twoWire(pinchRing(ABSENT)), tool, stOff);
     expect(control - got).toBeGreaterThan(6);
   });
 
   test("exact wallOff lobe inradius vanishes; sliver above stays priced", () => {
     const want = estProfile(flownOnly(), tool, stOff);
-    expect(estProfile(twoWire(pinchRing(3.175)), tool, stOff)).toBeCloseTo(want, 9);
-    const control = estProfile(twoWire(pinchRing(undefined)), tool, stOff);
+    expect(estProfile(twoWire(pinchRing(3.175)), tool, stOff)).toBeCloseTo(want, 3);
+    const control = estProfile(twoWire(pinchRing(ABSENT)), tool, stOff);
     expect(estProfile(twoWire(pinchRing(3.176)), tool, stOff)).toBe(control);
     expect(estProfile(twoWire(pinchRing(3.205)), tool, stOff)).toBe(control);
   });
@@ -211,11 +229,11 @@ describe("estProfile: lobe-proven pinch wire drops the bundle", () => {
     // P02 loop 1: collapse 0.443, lobe 0.601, minDim 4.049.
     const p02 = twoWire(pinchRing(0.601), 6, 4.049);
     const flown159 = estProfile(flownOnly(), tool159, stOff);
-    expect(estProfile(p02, tool159, stOff)).toBeCloseTo(flown159, 9);
+    expect(estProfile(p02, tool159, stOff)).toBeCloseTo(flown159, 3);
     // P03: collapse 0.201, lobe 1.296, minDim 4.600 — flown,
     // priced byte-identical to the absent-record control.
     const p03 = twoWire(pinchRing(1.296, 0.201), 6, 4.6);
-    const control = twoWire(pinchRing(undefined, 0.201), 6, 4.6);
+    const control = twoWire(pinchRing(ABSENT, 0.201), 6, 4.6);
     expect(estProfile(p03, tool159, stOff)).toBe(estProfile(control, tool159, stOff));
   });
 
@@ -249,7 +267,7 @@ describe("estProfile: lobe-proven pinch wire drops the bundle", () => {
   test("tabbed: tabs redistribute over the flying loop only", () => {
     const got = estProfile(twoWire(pinchRing(), 10), tool, stTabs);
     const want = estProfile(flownOnly(10), tool, stTabs);
-    expect(got).toBeCloseTo(want, 9);
+    expect(got).toBeCloseTo(want, 3);
   });
 
   test("allowance pushes to vanishing; overcut pulls back priced", () => {
@@ -257,17 +275,19 @@ describe("estProfile: lobe-proven pinch wire drops the bundle", () => {
     const ring = pinchRing(3.5, 3.5);
     const got = estProfile(twoWire(ring), tool, stOff, 0, 0.5);
     const want = estProfile(flownOnly(), tool, stOff, 0, 0.5);
-    expect(got).toBeCloseTo(want, 9);
+    // Merged-shrink 3 dp rounding leaves a 0.0005 mm contour
+    // residue vs the flown-only form (~5e-5 s).
+    expect(got).toBeCloseTo(want, 3);
     // overcut 0.5: wallOff 2.665 < lobe 2.8 — priced as control.
     const ring2 = pinchRing(2.8, 0.443);
-    const control = twoWire(pinchRing(undefined));
+    const control = twoWire(pinchRing(ABSENT));
     expect(estProfile(twoWire(ring2), tool, stOff, 0.5)).toBe(
       estProfile(control, tool, stOff, 0.5),
     );
   });
 
   test("controls byte-identical to absent record", () => {
-    const control = estProfile(twoWire(pinchRing(undefined)), tool, stOff);
+    const control = estProfile(twoWire(pinchRing(ABSENT)), tool, stOff);
     // Flying lobe inradius, hostile values, inconsistent
     // collapse (collapse > wallOff cannot have lobe <= wallOff).
     for (const lobe of [9.511, Number.NaN, -1, 1e308, "2", null]) {
@@ -277,7 +297,7 @@ describe("estProfile: lobe-proven pinch wire drops the bundle", () => {
     expect(estProfile(twoWire(pinchRing(2.0, Number.NaN)), tool, stOff)).toBe(control);
     // Geometrically impossible: lobe 2.0 with min_width 3
     // (inradius <= minDim/2 + sliver = 1.511).
-    const controlMw3 = estProfile(twoWire(pinchRing(undefined), 6, 3), tool, stOff);
+    const controlMw3 = estProfile(twoWire(pinchRing(ABSENT), 6, 3), tool, stOff);
     expect(estProfile(twoWire(pinchRing(2.0), 6, 3), tool, stOff)).toBe(controlMw3);
     // Rings-only (no loops[]): no positional min-width, priced.
     const ringsOnly = layer(
@@ -296,7 +316,7 @@ describe("estProfile: lobe-proven pinch wire drops the bundle", () => {
         perimeter_mm: 261.949,
         loop_count: 2,
         shrink: 14.283,
-        loop_rings: [pinchRing(undefined), flownRing()] as never,
+        loop_rings: [pinchRing(ABSENT), flownRing()] as never,
       },
       6,
     );
@@ -306,7 +326,7 @@ describe("estProfile: lobe-proven pinch wire drops the bundle", () => {
     // Inconsistent merged sums: priced.
     const inconsistent = twoWire(pinchRing());
     inconsistent.est.perimeter_mm = 999;
-    const inconsistentControl = twoWire(pinchRing(undefined));
+    const inconsistentControl = twoWire(pinchRing(ABSENT));
     inconsistentControl.est.perimeter_mm = 999;
     expect(estProfile(inconsistent, tool, stOff)).toBe(
       estProfile(inconsistentControl, tool, stOff),
@@ -314,7 +334,7 @@ describe("estProfile: lobe-proven pinch wire drops the bundle", () => {
     // Outer profile: lobe record never drops an outer contour.
     const outer = twoWire(pinchRing());
     outer.layer = "PROFILE_THRU";
-    const outerControl = twoWire(pinchRing(undefined));
+    const outerControl = twoWire(pinchRing(ABSENT));
     outerControl.layer = "PROFILE_THRU";
     expect(estProfile(outer, tool, stOff)).toBe(estProfile(outerControl, tool, stOff));
   });

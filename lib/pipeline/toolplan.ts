@@ -9021,6 +9021,87 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
               0,
             );
         }
+      if (failed.size === contours) return 0;
+      if (failed.size > 0) {
+        failedWires = failed;
+        contours -= failed.size;
+        contourPerim = rings.reduce((s, r, i) => {
+          if (failed.has(i)) return s;
+  // Lobe-proven vanishing wires (v426pinchloberecord): a
+  // pinch-form through-cut wire with minDim > dia carries no
+  // min-width proof and collapse_mm collapses at the neck
+  // whether lobes fly or not (kookabus P02 loop 1 collapse
+  // 0.443 lobes 0 at EM1.59, P03 collapse 0.201 lobes 1 — no
+  // collapse threshold separates). loop_rings[].lobe_
+  // inradius_mm (bisected on offsetLoopAll, ceil 3 dp, an
+  // upper bound) at/below wallOff proves no lobe flies, so
+  // the whole bundle drops: contour levels+bottom, helical
+  // delta, entry plunges, rapids over flying starts only,
+  // tabs redistributed over flying loops, bottom reposition
+  // over flying loops. Proof only on complete consistent
+  // records (rings+loops positional, perim/shrink sums
+  // within 3 dp rounding, empty notches as the classifier
+  // emits on through-cuts) with collapse_mm <= wallOff and
+  // lobe <= min_width/2 + 0.012 (geometric consistency: the
+  // inradius cannot exceed half the bbox min dimension past
+  // the ~0.01 sliver tolerance). Absent/hostile/inconsistent
+  // records price as today; no vanishing wire leaves every
+  // term byte-identical (eff == original). Composition:
+  // profilevanishbundle/profilehelicalvanish drop the same
+  // bundle on collapse+min-width proof — the stack unions
+  // the vanishing sets and subtracts each wire once.
+  const vanishing = new Set<number>();
+  let effContours = contours;
+  let effContourPerim = contourPerim;
+  if (isThroughCut(layer) && contours >= 1) {
+    const rings = e.loop_rings;
+    const loopsRec = e.loops;
+    if (
+      Array.isArray(rings) && rings.length === contours &&
+      Array.isArray(loopsRec) && loopsRec.length === contours
+    ) {
+      const tol = 0.0015 * contours + 0.001;
+      const perimSum = rings.reduce((s, r) => s + (r?.perim_mm ?? NaN), 0);
+      const shrinkSum = rings.reduce((s, r) => s + (r?.shrink ?? NaN), 0);
+      const consistent =
+            plausibleRecordPerim(r?.perim_mm) &&
+            Number.isFinite(r?.shrink) &&
+            Array.isArray(r?.notches) && r.notches.length === 0 &&
+            plausibleRecordPerim(loopsRec[i]?.perimeter_mm) &&
+            Math.abs(loopsRec[i]!.perimeter_mm - r.perim_mm) <= 0.002 &&
+            plausibleMinWidth(loopsRec[i]?.min_width_mm) &&
+            plausibleRecordPoint(loopsRec[i]?.start_mm),
+        Math.abs(perimSum - perim) <= tol &&
+        (e.shrink === undefined ||
+          (Number.isFinite(e.shrink) && Math.abs(shrinkSum - e.shrink) <= tol));
+      if (consistent) {
+        rings.forEach((r, i) => {
+          const lobe = r.lobe_inradius_mm;
+          if (
+            typeof lobe === "number" && Number.isFinite(lobe) &&
+            lobe >= 0 && lobe <= wallOff &&
+            typeof r.collapse_mm === "number" &&
+            Number.isFinite(r.collapse_mm) &&
+            r.collapse_mm >= 0 && r.collapse_mm <= wallOff &&
+            lobe <= loopsRec[i]!.min_width_mm / 2 + 0.012
+          ) {
+            vanishing.add(i);
+        });
+    if (vanishing.size > 0) {
+      effContours = contours - vanishing.size;
+      if (effContours === 0) {
+        effContourPerim = 0;
+        // The vanishing share in the merged form's own terms:
+        // linear contour_i under the plausible-shrink form,
+        // Steiner share under the fallback.
+        const mergedLinear =
+          perim - shrinkFactor(e.shrink ?? null, contours) * wallOff > 0;
+        let share = 0;
+        for (const i of vanishing) {
+          const r = rings![i]!;
+          share += mergedLinear
+            : r.perim_mm - 2 * Math.PI * wallOff;
+        effContourPerim = contourPerim - share;
       }
     }
   }
@@ -9159,6 +9240,13 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
           isThroughCut(layer)
             ? loopContourLen(r.perim_mm, r.shrink, wallOff, r.trim_events, r.tip_arcs)
             : r.perim_mm + (contourPerim - perim) / contours,
+      if (consistent) {
+        loopContours = rings.map((r, i) =>
+          vanishing.has(i)
+            ? 0
+            : isThroughCut(layer)
+              ? r.perim_mm - shrinkFactor(r.shrink) * wallOff
+              : r.perim_mm + (contourPerim - perim) / contours,
         );
       }
     }
@@ -9247,6 +9335,9 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
       } else if (contourPerim > 0 && !helicalSkip(0)) {
         const perContour = contourPerim / contours;
         total += (contours * (Math.hypot(perContour, drop) - perContour)) / feed;
+      } else if (effContourPerim > 0 && effContours > 0) {
+        const perContour = effContourPerim / effContours;
+        total += (effContours * (Math.hypot(perContour, drop) - perContour)) / feed;
       }
     }
   }
@@ -9305,14 +9396,24 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
   // falls together. Legit classifier starts are finite
   // pairs inside the sheet and price unchanged.
   const loops = e.loops;
+  // With a vanishing wire the rapids run over flying starts
+  // only (proof required complete loops[], so starts exist);
+  // all-vanishing prices no rapid at all.
+  const flyingStarts =
+    vanishing.size > 0
+      ? loops!.filter((_, i) => !vanishing.has(i)).map((l) => l.start_mm)
+      : null;
   const hasStarts =
-    Array.isArray(loops) &&
-    loops.length === contours &&
-    contours > 0 &&
-    loops.every((l) => l != null && plausibleRecordPoint(l.start_mm));
+    vanishing.size > 0
+      ? effContours > 0
+      : Array.isArray(loops) &&
+        loops.length === contours &&
+        contours > 0 &&
+        loops.every((l) => l != null && plausibleRecordPoint(l.start_mm));
   let path = 0;
   let ret = 0;
   if (hasStarts) {
+    const starts = flyingStarts ?? loops!.map((l) => l.start_mm);
     for (let i = 1; i < starts.length; i++) {
       path += Math.hypot(
         starts[i]![0] - starts[i - 1]![0],
@@ -9357,6 +9458,11 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
     total += (lobePath !== null
       ? (li === 0 ? APPROACH_MM : lobeRet) + lobePath
       : hasStarts ? (li === 0 ? APPROACH_MM : ret) + path : flown * APPROACH_MM) / RAPID_MM_S;
+    // Wire starts price the wire jumps; an extra lobe's
+    // start is invisible to the est, so its approach is
+    // the nominal APPROACH_MM (the no-starts form).
+    // All-vanishing (flown 0) prices no rapid.
+    total += (flown === 0 ? 0 : hasStarts ? (li === 0 ? APPROACH_MM : ret) + path + extraLobes * APPROACH_MM : flown * APPROACH_MM) / RAPID_MM_S;
   }
   // level-0 lead-in ramp on outer profiles (from outside the part
   // to the contour start; through-cuts ramp along the slot).
@@ -9507,6 +9613,13 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
             feed,
           )
         : tabThick / feed;
+    total += contourPerim / feed;
+    if (useTabs && (lobePerims !== null || contourPerim > 0) && tabThick > 0 && flown === 1 && tabs!.length_mm <= 0.01) {
+      total += placed0DiagonalS(
+        contourPerim,
+      );
+    if (useTabs && (lobePerims !== null || effContourPerim > 0) && tabThick > 0 && flown === 1 && tabs!.length_mm <= 0.01) {
+      total += tabThick / feed;
     }
     let fullLoops = 0;
     const fullLoopIdx = new Set<number>();
@@ -9531,6 +9644,7 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
     const tabPerims =
       lobeRecord !== null &&
       (vanishing === null || lobeRecord.survivingWires === effContours)
+      (vanishing.size === 0 || lobeRecord.survivingWires === effContours)
         ? lobeRecord.perims
         : null;
     if (
@@ -9542,6 +9656,8 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
         tabPerims ??
         (loopContours !== null && loopContours !== lobePerims
           ? loopContours.filter((c, i) => c > 0 && !(vanishing?.[i] ?? false))
+        (loopContours !== null
+          ? loopContours.filter((c) => c > 0)
           : Array.from({ length: effContours }, () => effContourPerim / effContours));
       const length = tabs!.length_mm;
       const totalPerim = perims.reduce((a, b) => a + b, 0);
