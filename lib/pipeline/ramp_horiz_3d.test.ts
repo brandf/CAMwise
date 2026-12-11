@@ -43,6 +43,24 @@
 // first ring feeds to prevZ, so its plunge stands. Island pins
 // below price each entry kind's plunge at its flown depth.
 //
+// v426ramphorizshrinkdist (ramphorizmultiloop §4): the per-loop
+// shrink distribution in loop_rings was unvalidated in the
+// ring-0 ramp split and the bottom tail — a plausible shrink
+// sum that disagrees with the merged shrink (0+0, 100+100 vs
+// merged 16) priced seconds off, and a negative/non-finite
+// shrink_i (genuine loopShrink is abs-valued, finite) priced
+// Steiner for that loop, breaking the sum. The classifier
+// merge sums shrink (3 dp per record), so a plausible-sum
+// mismatch is proof the records are bogus: ramp + tail fall
+// back to the merged form. A degenerate shrink_i (>1000, the
+// hairpin class) stays exempt — shrinkFactor prices it
+// Steiner per loop by design (shrinkguard pin), and a genuine
+// hairpin's merged shrink is itself degenerate. A
+// sum-preserving plausible-but-wrong split (16+0 vs true 8+8)
+// is indistinguishable from genuine unequal loops: decision
+// pin below, bound in the battery log (tail invariant while
+// no length clamps/trims; ramp-only hypot-concentration).
+//
 // Run: bun test lib/pipeline/ramp_horiz_3d.test.ts (pure).
 import { describe, test, expect } from "bun:test";
 import {
@@ -442,5 +460,79 @@ describe("bogus loop_rings fall back to merged (v426ramphorizmultiloop)", () => 
     // the fallback and lose the per-loop split.
     const got = estPocket(twoSlots([ring(84.001), ring(84.001)]), tool, st);
     expect(got).toBeGreaterThan(merged());
+describe("loop_rings shrink distribution validation (v426ramphorizshrinkdist)", () => {
+  // Same two 30x12 slots as the rampring0 describe: merged
+  // perim 168, shrink 16, ring-0 merged 117.2, per-loop true
+  // 58.6 + 58.6. Bogus shrink records must price exactly as
+  // absent records (merged ramp hypot + merged tail; entry
+  // count 2 either way, approaches nominal either way).
+  const twoSlots = (loop_rings?: PlanInputLayer["est"]["loop_rings"]) =>
+    layer({
+      area_mm2: 720, perimeter_mm: 168, min_width_mm: 12, depth_mm: 9,
+      bbox_mm: [0, 0, 70, 12], shrink: 16, loop_count: 2,
+      ...(loop_rings ? { loop_rings } : {}),
+    });
+  const ringS = (shrink: number) =>
+    ({ perim_mm: 84, shrink, collapse_mm: 6, notches: [] as never[] });
+  const shared = (tailLen: number) =>
+    (3 * 76.56) / 30 + (2.54 * 3) / 30 + 2 * 2.4 +
+    (2 * (8 + 11 + 14)) / 50 + (3 * 2 * 10) / 50 + tailLen / 30;
+  const absentPrice = shared(117.2) + (3 * Math.hypot(117.2, 3)) / 30;
+
+  test("plausible shrink-sum mismatch falls back merged (0+0, 100+100, 8+0)", () => {
+    for (const rings of [[ringS(0), ringS(0)], [ringS(100), ringS(100)], [ringS(8), ringS(0)]]) {
+      expect(estPocket(twoSlots(rings), tool, st)).toBeCloseTo(absentPrice, 9);
+    }
+  });
+
+  test("negative / non-finite / non-number shrink_i falls back merged", () => {
+    // -8+24 is sum-preserving: genuine loopShrink is
+    // abs-valued, so a negative record is bogus even when
+    // the sum matches; Steiner substitution broke the sum.
+    const bogus = [
+      [ringS(-8), ringS(24)],
+      [ringS(NaN), ringS(8)],
+      [ringS(Infinity), ringS(8)],
+      [ringS("8" as unknown as number), ringS(8)],
+      [{ perim_mm: 84, collapse_mm: 6, notches: [] as never[] }, ringS(8)],
+    ] as PlanInputLayer["est"]["loop_rings"][];
+    for (const rings of bogus) {
+      expect(estPocket(twoSlots(rings), tool, st)).toBeCloseTo(absentPrice, 9);
+    }
+  });
+
+  test("control: 3 dp rounding-scale shrink sum still splits", () => {
+    // 8.001+8.001 vs merged 16: within 0.0015/loop + 0.001.
+    const len = 84 - 8.001 * 3.175;
+    const expected = shared(2 * len) + (3 * 2 * Math.hypot(len, 3)) / 30;
+    expect(estPocket(twoSlots([ringS(8.001), ringS(8.001)]), tool, st))
+      .toBeCloseTo(expected, 6);
+  });
+
+  test("control: degenerate shrink_i stays Steiner per loop (shrinkguard design)", () => {
+    // Hairpin class 7e15 with merged 16: sum check exempt,
+    // that loop prices Steiner in ramp and tail alike.
+    const steinerLen = 84 - 2 * Math.PI * 3.175;
+    const expected =
+      shared(58.6 + steinerLen) +
+      (3 * (Math.hypot(58.6, 3) + Math.hypot(steinerLen, 3))) / 30;
+    expect(estPocket(twoSlots([ringS(8), ringS(7e15)]), tool, st))
+      .toBeCloseTo(expected, 6);
+  });
+
+  test("decision pin: sum-preserving wrong split 16+0 / 12+4 stands, tail invariant", () => {
+    // Indistinguishable from genuine unequal loops. Tail sum
+    // is the merged 117.2 either way (linear, no clamp); only
+    // the ramp hypot sum concentrates: +0.003534 s (16+0) and
+    // +0.000754 s (12+4) over the true 8+8 split on this form.
+    const truePrice = shared(117.2) + (3 * 2 * Math.hypot(58.6, 3)) / 30;
+    const split160 = estPocket(twoSlots([ringS(16), ringS(0)]), tool, st);
+    expect(split160).toBeCloseTo(
+      shared(117.2) + (3 * (Math.hypot(33.2, 3) + Math.hypot(84, 3))) / 30, 6);
+    expect(split160 - truePrice).toBeCloseTo(0.003534, 6);
+    const split124 = estPocket(twoSlots([ringS(12), ringS(4)]), tool, st);
+    expect(split124).toBeCloseTo(
+      shared(117.2) + (3 * (Math.hypot(45.9, 3) + Math.hypot(71.3, 3))) / 30, 6);
+    expect(split124 - truePrice).toBeCloseTo(0.000754, 6);
   });
 });

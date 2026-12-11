@@ -124,6 +124,22 @@ describe("estProfile: unequal loops price the per-loop hypot sum", () => {
     expect(perLoop - even).toBeCloseTo(0.012467, 6);
   });
 
+  test("negative shrink_i (sum-preserving) is bogus: even split stands", () => {
+    // v426ramphorizshrinkdist: genuine loopShrink is
+    // abs-valued; -8 + 22.283 sums to the merged 14.283 but
+    // the negative record cannot be genuine, and Steiner
+    // substitution for it breaks the contour sum. Records
+    // rejected, even split prices.
+    const est = { perimeter_mm: 245.349, loop_count: 2, shrink: 14.283 };
+    const even = estProfile(layer("THROUGH_CUT", est, 6), tool, stOff);
+    const bogus = estProfile(
+      layer("THROUGH_CUT", { ...est, loop_rings: [ring(35.4, -8), ring(209.949, 22.283)] }, 6),
+      tool,
+      stOff,
+    );
+    expect(bogus).toBeCloseTo(even, 9);
+  });
+
   test("outer contours 30+190 (equal factor share): +0.003050 s vs even split", () => {
     // Steiner contourPerim = perim + 2pi*3.175*2 = 220 with
     // perim 180.102; contour_i = perim_i + 19.949.
