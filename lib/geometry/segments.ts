@@ -3116,7 +3116,19 @@ export function contourFactors(segs: ClassSeg[]): {
   // hairpin factors past the consumer plausibility bound.
   // Overlapping candidates keep the smallest mouth (the
   // earliest bridging trigger); records read in wire
-  // order.
+  // order. Shadow-wall composition (v426farshadowtrim,
+  // farjoinland §4.4): a stepped-wall channel's trim delta
+  // is priced by this record exact (mouth6 stepped wall
+  // resid <=0.027 at d3.175..6), and plain shadow steps
+  // carry no trim delta beyond the refused-join far excess
+  // — so at stack time the far-join record
+  // (contour_round_joins_out) must exclude junctions inside
+  // a channel excursion exactly as it excludes notch/V
+  // mouth junctions, or it over-prices the stepped channel
+  // by 3x excess (+4.071 contour at d3.175). The lobe band
+  // below clearance and the three-seg unequal valley are
+  // elbowlobeband / shallowbottomtrim forms, not a second
+  // trim term here (far_shadow_trim_census.test.ts).
   const outerChannels: [number, number, number, number][] = [];
   if (n >= 6) {
     const ws = result.walkSegs;

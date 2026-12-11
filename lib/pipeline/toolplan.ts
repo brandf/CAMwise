@@ -10128,7 +10128,11 @@ function outerContourPerim(
   // mouth-corner arcs, correcting the factor price by
   // -(length-mouth) - factor*d + bridge excess, with the
   // factor term read through the 2pi cap (the rest of
-  // the outline keeps its capped factor). Below the
+  // the outline keeps its capped factor). Keep-both at
+  // stack (v426farshadowtrim): this bridged term already
+  // prices the excursion's neighbour-line trim, so the
+  // far-join excess must not also charge junctions inside
+  // the excursion (see segments.ts channel scan). Below the
   // clearance a chamber/elbow lobe survives and the
   // factor price stands. Degenerate/hostile records
   // (non-positive or non-finite mouth/clearance, length
