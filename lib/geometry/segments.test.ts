@@ -2518,6 +2518,21 @@ describe("kinkedChildContour (v426kinkedjunctiondetour)", () => {
 describe("contourFactors stairTreads/landRisers composition (v426stairtreadcompose)", () => {
   const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg =>
     ({ kind: "line", p1: { x: x1, y: y1 }, p2: { x: x2, y: y2 } });
+// v426farjoinland: gouge-refused far round join — a convex
+// line-line junction whose outward join arc the generator's
+// guard refuses (step wall within d of the far corner) flies
+// the miter, longer than the factor's round arc by
+// (2tan(theta/2)-theta)d (step g2: ff -1.363 at d3.175,
+// theta pi/2; admitted d<=g+0.05 guard slack, ff 0). The
+// record is roundJoinsOut [theta, dMaxOut] per refused-able
+// junction (dMaxOut bisected on the guard predicate, 9999
+// never-refused junctions carry none); rect-notch / V-notch
+// mouth junctions are excluded (their trim terms already
+// price the mouth form — no double count).
+describe("roundJoinsOut far-join clearance (v426farjoinland)", () => {
+  const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
+    kind: "line", p1: { x: x1, y: y1 }, p2: { x: x2, y: y2 },
+  });
   const loop = (pts: [number, number][]): ClassSeg[] =>
     pts.map(([x, y], i) => {
       const [nx, ny] = pts[(i + 1) % pts.length]!;
@@ -3233,4 +3248,38 @@ describe("contourFactors arcBites (v426asymmouthjoin)", () => {
     expect(contourFactors(rect).arcBites).toEqual([]);
   });
 });
+});
+  const out = (cs: ClassSeg[]): [number, number][] =>
+    (contourFactors(cs) as unknown as { roundJoinsOut: [number, number][] }).roundJoinsOut;
+  const stepG = (g: number): ClassSeg[] =>
+    loop([[0, 0], [85, 0], [85, 40 - g], [60, 40 - g], [60, 40], [0, 40]]);
+
+  test("step land g2: one record [pi/2, ~2.05]; g10: [pi/2, ~10.05]", () => {
+    const r2 = out(stepG(2));
+    expect(r2.length).toBe(1);
+    expect(r2[0]![0]).toBeCloseTo(Math.PI / 2, 6);
+    expect(r2[0]![1]).toBeCloseTo(2.05, 2);
+    const r10 = out(stepG(10));
+    expect(r10.length).toBe(1);
+    expect(r10[0]![1]).toBeCloseTo(10.05, 2);
+  });
+
+  test("CW step reads the same record", () => {
+    const cw: ClassSeg[] = [...stepG(2)].reverse().map((s) =>
+      s.kind === "line" ? { kind: "line" as const, p1: s.p2, p2: s.p1 } : s,
+    );
+    const r = out(cw);
+    expect(r.length).toBe(1);
+    expect(r[0]![1]).toBeCloseTo(2.05, 2);
+  });
+
+  test("admitted forms carry none: rect, L, rect-notch mouth, V-notch mouth", () => {
+    expect(out(loop([[0, 0], [85, 0], [85, 40], [0, 40]]))).toEqual([]);
+    expect(out(loop([[0, 0], [60, 0], [60, 20], [20, 20], [20, 40], [0, 40]]))).toEqual([]);
+    // Filled rect notch w4h10: mouth joins shadowed by the
+    // opposite wall, priced by the notch trim term.
+    expect(out(loop([[0, 0], [80, 0], [80, 40], [42, 40], [42, 30], [38, 30], [38, 40], [0, 40]]))).toEqual([]);
+    // V-notch w6h20: mouth excess priced by the V term.
+    expect(out(loop([[0, 0], [80, 0], [80, 40], [43, 40], [40, 20], [37, 40], [0, 40]]))).toEqual([]);
+  });
 });

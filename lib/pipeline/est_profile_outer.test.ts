@@ -3134,3 +3134,68 @@ describe("V-notch land interaction (v426twonotchinteract)", () => {
     expect(estProfile(L3, tool, st)).toBeCloseTo(30.854, 3);
   });
 });
+// v426farjoinland: gouge-refused far round join price. Step
+// land g2 descriptor (perim 250, sharp 8, round 17.854, 5
+// joins): factor contour 268.562, flown 269.925 at d3.175 —
+// the far junction flies the miter, excess
+// (2tan(pi/4)-pi/2)*3.175 = 1.363 contour, +0.136 s profile
+// (3 charges/feed 30), +0.091 s finish (2 charges). Record
+// contour_round_joins_out [theta, dMaxOut] charges the
+// excess only when d > dMaxOut (wall exactly at the boundary
+// admitted, byte-identical); absent/old records identical;
+// hostile/unmatched/duplicate records price Steiner.
+describe("gouge-refused far round join (v426farjoinland)", () => {
+  const base = {
+    perimeter_mm: 250, depth_mm: 8, loop_count: 1,
+    contour_sharp: 8, contour_round: 17.854,
+    contour_round_joins: joins(5),
+  };
+  const withOut = (recs: unknown) =>
+    layer({ ...base, contour_round_joins_out: recs } as never);
+
+  test("refused far join: profile 32.127, finish 18.960 (not 31.991/18.869)", () => {
+    expect(estProfile(withOut([[1.571, 2.05]]), tool, st)).toBeCloseTo(32.127, 3);
+    expect(estFinish(withOut([[1.571, 2.05]]), tool, st)).toBeCloseTo(18.960, 3);
+  });
+
+  test("admitted / boundary / absent / huge clearance: byte-identical", () => {
+    const plain = estProfile(layer(base), tool, st);
+    expect(plain).toBeCloseTo(31.991, 3);
+    expect(estProfile(withOut([[1.571, 10.05]]), tool, st)).toBe(plain);
+    expect(estProfile(withOut([[1.571, 3.175]]), tool, st)).toBe(plain);
+    expect(estProfile(withOut([[1.571, 9999]]), tool, st)).toBe(plain);
+    expect(estProfile(withOut([]), tool, st)).toBe(plain);
+  });
+
+  test("just past boundary charges: dMax 3.174 at d3.175", () => {
+    expect(estProfile(withOut([[1.571, 3.174]]), tool, st)).toBeCloseTo(32.127, 3);
+  });
+
+  test("merged two steps: two records charge twice, 64.775", () => {
+    const L = layer({
+      perimeter_mm: 500, depth_mm: 8, loop_count: 2,
+      contour_sharp: 16, contour_round: 35.708,
+      contour_round_joins: joins(10),
+      contour_round_joins_out: [[1.571, 2.05], [1.571, 2.05]],
+    } as never);
+    expect(estProfile(L, tool, st)).toBeCloseTo(64.775, 3);
+  });
+
+  test("cross-shift: repeat pricing stateless; smaller tool admitted", () => {
+    const L = withOut([[1.571, 2.05]]);
+    expect(estProfile(L, tool, st)).toBe(estProfile(L, tool, st));
+    const small = makeEndmill(3.175, st); // d1.5875 <= dMaxOut
+    expect(estProfile(L, small, st)).toBe(estProfile(layer(base), small, st));
+  });
+
+  test("hostile records price Steiner 32.130, never invent excess", () => {
+    for (const recs of [
+      [[1.571, NaN]], [[1.571, -1]], [[NaN, 2.05]], [[-1.571, 2.05]],
+      [[3.14, 2.05]], [[1.0, 2.05]], // unmatched theta
+      Array.from({ length: 6 }, () => [1.571, 2.05]), // duplicate past joins
+      "nope", [5], [[1.571]],
+    ]) {
+      expect(estProfile(withOut(recs), tool, st)).toBeCloseTo(32.130, 3);
+    }
+  });
+});

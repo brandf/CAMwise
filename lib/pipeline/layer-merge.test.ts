@@ -300,6 +300,18 @@ describe("mergeLayerEstimate contour_arc_mouths (v426mouthclosedbite)", () => {
     expect(
       (fresh as unknown as { contour_arc_mouths: unknown }).contour_arc_mouths,
     ).toEqual([[-4.712, 5, 15]]);
+// v426farjoinland: contour_round_joins_out records
+// concatenate per outline, like contour_round_joins.
+describe("mergeLayerEstimate far-join records (v426farjoinland)", () => {
+  test("records concatenate; a side without keeps the other's", () => {
+    const e0 = { contour_round_joins_out: [[1.571, 2.05]] } as LayerEstimate;
+    mergeLayerEstimate(e0, { contour_round_joins_out: [[1.571, 10.05]] } as LayerEstimate);
+    expect((e0 as { contour_round_joins_out?: unknown }).contour_round_joins_out)
+      .toEqual([[1.571, 2.05], [1.571, 10.05]]);
+    const plain: LayerEstimate = { area_mm2: 10 };
+    mergeLayerEstimate(plain, { contour_round_joins_out: [[1.571, 2.05]] } as LayerEstimate);
+    expect((plain as { contour_round_joins_out?: unknown }).contour_round_joins_out)
+      .toEqual([[1.571, 2.05]]);
   });
 });
 
