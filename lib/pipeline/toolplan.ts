@@ -8185,11 +8185,21 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
       });
     }
     if (loopContours === null && contours > 1 && e.loops !== undefined && e.loops.length === contours) {
+    if (
+      loopContours === null &&
+      contours > 1 &&
+      Array.isArray(e.loops) &&
+      e.loops.length === contours &&
+      e.loops.every(
+        (l) =>
+          l != null &&
+          typeof l.perimeter_mm === "number" &&
+          l.perimeter_mm > 0 &&
+          Number.isFinite(l.perimeter_mm),
+      )
+    ) {
       const perimSum = e.loops.reduce((s, l) => s + l.perimeter_mm, 0);
-      if (
-        e.loops.every((l) => l.perimeter_mm > 0 && Number.isFinite(l.perimeter_mm)) &&
-        Math.abs(perimSum - perim) <= tol
-      ) {
+      if (Math.abs(perimSum - perim) <= tol) {
         loopContours = e.loops.map((l) => l.perimeter_mm + (contourPerim - perim) / contours);
       }
     }
@@ -8252,6 +8262,25 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
       : Array.isArray(loops) && loops.length === contours && contours > 0 &&
         loops.every((l) => isRecord(l) && plausibleRecordPoint(l.start_mm));
   const starts = flyingStarts ?? (hasStarts ? loops!.map((l) => l.start_mm) : []);
+    Array.isArray(loops) && loops.length === contours && contours > 0 &&
+  // count) the nominal stands. A bogus start on any record
+  // (null/NaN/short/non-array/coerced/huge, stored or
+  // hand-written — tabstartdrop §4.6, v426bogusstartnull)
+  // likewise prices the nominal whole: the unguarded read
+  // crashed on null, priced NaN/Infinity on non-finite or
+  // short forms, and invented rapids on coerced/huge
+  // coordinates. plausibleRecordPoint is the island/child
+  // record guard (exactly two finite numbers, |v| <= 1e6
+  // sheet cap); a partial path over the surviving starts
+  // would invent the missing leg, so the set stands or
+  // falls together. Legit classifier starts are finite
+  // pairs inside the sheet and price unchanged.
+  const loops = e.loops;
+  const hasStarts =
+    Array.isArray(loops) &&
+    loops.length === contours &&
+    contours > 0 &&
+    loops.every((l) => l != null && plausibleRecordPoint(l.start_mm));
   let path = 0;
   let ret = 0;
   if (hasStarts) {
