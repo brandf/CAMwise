@@ -2554,6 +2554,32 @@ interface FilledRing {
   horiz_within?: number;
 }
 
+/** Band proof (v426polyislandbands; same helper/name as
+ * v426pinchbandrecord on stack): true iff plan offset d
+ * lies inside a classifier-emitted forming interval
+ * (contour_bands_mm — form-after-null bands above the
+ * single contour_max_mm, loopFormBandsMm). A skip
+ * predicate must not skip at such a d whatever the single
+ * value says; bands never create a skip (null gaps between
+ * bands are sampled null, not proven null). Hostile/stored
+ * records: non-array, non-pair, non-finite, negative,
+ * inverted, or >9999 intervals are ignored (price as
+ * absent, never invented); at most 64 intervals read, so a
+ * hostile record's over-charge is bounded by the one
+ * contour it can resurrect. */
+function bandFormsAt(bands: unknown, d: number): boolean {
+  if (!Array.isArray(bands) || !Number.isFinite(d) || d < 0) return false;
+  for (const b of bands.slice(0, 64)) {
+    if (!Array.isArray(b) || b.length !== 2) continue;
+    const [lo, hi] = b as [unknown, unknown];
+    if (typeof lo !== "number" || typeof hi !== "number") continue;
+    if (!Number.isFinite(lo) || !Number.isFinite(hi)) continue;
+    if (lo < 0 || hi < lo || hi > 9999) continue;
+    if (d >= lo && d <= hi) return true;
+  }
+  return false;
+}
+
 /** The island contour length at outward offset d, or null
  * when the contour vanishes (v426kinkislandjoins +
  * v426islandsteinerconcave composition). The generator

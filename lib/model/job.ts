@@ -540,17 +540,19 @@ export interface IslandRecord {
    * predates the field: price the factor as today. */
   contour_shallow_excursions?: [number, number][];
   /** Forming intervals above the first proven null
-   * (v426pinchbandrecord): offsetLoop null-ness is
-   * non-monotone for pinched outlines — hairline form bands
-   * hide above the single value (and above the last band a
-   * step scan detects), so a plan offset inside a band forms
-   * whatever the single value says. Emitted only when
-   * form-after-null is detected (loopFormBandsMm, <=32
-   * intervals, edges rounded outward); absent means monotone
-   * or a record predating the field: price as today, never
-   * invented. Bands only ever charge: null gaps between
-   * bands are sampled null, not proven null, so no skip is
-   * taken on band evidence. */
+   * (v426polyislandbands poly chord path; v426pinchbandrecord
+   * emits the same field for line/arc islands on stack):
+   * offsetLoop null-ness is non-monotone for coarse/mixed
+   * poly outlines — form bands hide above contour_max_mm
+   * (w2 V + spline edge: max 1.400, band [1.40,1.50]), so a
+   * plan offset inside a band forms whatever the single
+   * value says. Emitted only when form-after-null is
+   * detected (loopFormBandsMm, <=32 intervals, edges
+   * rounded outward); absent means monotone, never-vanish,
+   * past the chord-seg cost cap, or a record predating the
+   * field: price as today, never invented. Bands only ever
+   * charge: null gaps between bands are sampled null, not
+   * proven null, so no skip is taken on band evidence. */
   contour_bands_mm?: [number, number][];
 }
 

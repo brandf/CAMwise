@@ -1145,13 +1145,18 @@ function classSegsToGeomSegs(segs: ClassSeg[], poly: Pt[]): Seg[] | null {
  * Degenerate/hostile geometry (non-finite points, fewer
  * than 3 distinct chord vertices, zero area, a circle seg
  * mixed in) reads 9999 — never skip on no proof. */
-export function islandContourMaxMm(segs: ClassSeg[], poly: Pt[]): number | null {
-  if (!segs.some((s) => s.kind === "poly")) return null;
+/** The flown chord loop of a poly island outline (poly segs
+ * expanded to chords, lines/arcs as classSegsToGeomSegs
+ * converts them), or null for degenerate/hostile geometry —
+ * the caller reads 9999 / no bands, never a skip on no
+ * proof. Shared by islandContourMaxMm and the band scan
+ * (v426polyislandbands) so both measure the same loop. */
+function polyIslandChordSegs(segs: ClassSeg[], poly: Pt[]): Seg[] | null {
   if (!poly.length || poly.some((pt) => !Number.isFinite(pt.x) || !Number.isFinite(pt.y))) {
-    return 9999;
+    return null;
   }
   const loopCCW = polySignedArea(poly) > 0;
-  if (Math.abs(polySignedArea(poly)) <= 1e-12) return 9999;
+  if (Math.abs(polySignedArea(poly)) <= 1e-12) return null;
   const geomSegs: Seg[] = [];
   const verts = new Set<string>();
   const pushLine = (p1: Pt, p2: Pt) => {
@@ -1166,10 +1171,10 @@ export function islandContourMaxMm(segs: ClassSeg[], poly: Pt[]): number | null 
   for (const s of segs) {
     if (s.kind === "poly") {
       for (let i = 0; i + 1 < s.pts.length; i++) {
-        if (!pushLine(s.pts[i]!, s.pts[i + 1]!)) return 9999;
+        if (!pushLine(s.pts[i]!, s.pts[i + 1]!)) return null;
       }
     } else if (s.kind === "line") {
-      if (!pushLine(s.p1, s.p2)) return 9999;
+      if (!pushLine(s.p1, s.p2)) return null;
     } else if (s.kind === "arc") {
       const ccw = pointInPolygon(s.c.x, s.c.y, poly) === loopCCW;
       const a0 = (s.a0 * Math.PI) / 180;
@@ -1179,10 +1184,17 @@ export function islandContourMaxMm(segs: ClassSeg[], poly: Pt[]): number | null 
         a0: ccw ? a0 : a1, a1: ccw ? a1 : a0, ccw,
       });
     } else {
-      return 9999;
+      return null;
     }
   }
-  if (geomSegs.length < 3 || verts.size < 3) return 9999;
+  if (geomSegs.length < 3 || verts.size < 3) return null;
+  return geomSegs;
+}
+
+export function islandContourMaxMm(segs: ClassSeg[], poly: Pt[]): number | null {
+  if (!segs.some((s) => s.kind === "poly")) return null;
+  const geomSegs = polyIslandChordSegs(segs, poly);
+  if (!geomSegs) return 9999;
   const max = loopOutwardMaxMm({ layer: "", segs: geomSegs, closed: true }, poly);
   return Number.isFinite(max) ? Math.ceil(max * 1000) / 1000 : 9999;
 }
@@ -1250,6 +1262,33 @@ function filledKinkFields(
       ? Math.floor(collapse * 1000) / 1000
       : 9999,
   };
+/** Forming intervals above a poly island's contour max
+ * (v426polyislandbands, pinchbandrecord §4.2): the chord
+ * path returned the bisection first-null only, but
+ * offsetLoop null-ness on the chord loop is non-monotone
+ * for coarse/mixed poly outlines (line V-notch + spline
+ * edge elsewhere: w2 max 1.400, band [1.40,1.50] contains
+ * the standard offset 1.5; w14 max 15.018, bands to
+ * ~21.0) — the estimator skipped a contour the generator
+ * flies at a band offset. Densified spline forms (25-pt
+ * production edges, clustered params, scaled outlines)
+ * census monotone above the max, so monotone poly islands
+ * emit nothing and stay byte-identical. Bounded cost: the
+ * scan (<=256+128 probes + edge bisections) runs only on
+ * chord loops of <=256 segs (~10 spline edges); finer
+ * densification collapses the max toward 0 and censused
+ * monotone, and per-probe cost grows with seg count
+ * (n1068 chord loop: ~1.5 s/probe), so past the cap no
+ * bands are emitted (residual, single value stands).
+ * Degenerate/hostile geometry: no bands, never invented. */
+export function islandContourBandsMm(
+  segs: ClassSeg[],
+  poly: Pt[],
+): [number, number][] {
+  if (!segs.some((s) => s.kind === "poly")) return [];
+  const geomSegs = polyIslandChordSegs(segs, poly);
+  if (!geomSegs || geomSegs.length > 256) return [];
+  return loopFormBandsMm({ layer: "", segs: geomSegs, closed: true }, poly, 1);
 }
 
 /** Expand a pocket floor outline outward by d (V4.17): the
@@ -5003,14 +5042,16 @@ export function islandContourFields(
       if (idx >= 0) shortSegs.splice(idx, 1);
     }
   }
-  // v426pinchbandrecord: forming intervals above the first
-  // proven null (pinched V-notch islands band outward).
-  // Emitted only when detected — monotone/never-vanish
-  // islands stay byte-identical. The poly chord-loop path
-  // (polyMax) emits no bands yet: its densification-driven
-  // bands are unmeasured (battery §4 residual).
-  const bands = polyMax === null && geom && Number.isFinite(max)
-    ? loopFormBandsMm({ layer: "", segs: geom, closed: true }, poly, 1)
+  // Forming intervals above the first proven null, emitted
+  // only when detected — monotone/never-vanish islands stay
+  // byte-identical. Poly chord-loop path: v426polyislandbands
+  // (islandContourBandsMm, <=256-seg cost cap); line/arc geom
+  // path: v426pinchbandrecord (pinched V-notch islands band
+  // outward). Same field/function family, one emission site.
+  const bands = polyMax !== null && polyMax < 9999
+    ? islandContourBandsMm(segs, poly)
+    : polyMax === null && geom && Number.isFinite(max)
+      ? loopFormBandsMm({ layer: "", segs: geom, closed: true }, poly, 1)
     : [];
   return {
     contour_factor: pyRound(factor, 3),
