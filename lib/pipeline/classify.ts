@@ -2892,6 +2892,117 @@ export function islandWallGapFaceMm(
     islandWallGapTangentFaceMm(outerSegs, islandSegs);
 }
 
+/** Reach witness for a thick island at a hairline gap
+ * (v426reachfaceproof): [px, py, fx1, fy1, fx2, fy2], an
+ * island-REGION point P farthest (sampled) from the pocket
+ * wall and the outer LINE segment F nearest P, or null.
+ * Emitted only at wall_gap_mm <= 0.01 (the caller gates),
+ * where the hairline bound prices the thick island as flown
+ * (23.269 vs generator-clipped 0, even with a deeper
+ * sibling's step ring — islandthicknessfield §4.1). The
+ * witness is over the region, not the boundary: a square
+ * filling the pocket at gap 0.004 has boundary reach 0.004
+ * but a deep interior, and a C strip following the wall has
+ * a thick bbox but every region point within 0.005 of the
+ * wall — boundary samples plus an interior grid (point in
+ * the island polygon) separate them. Null when the sampled
+ * region reach is under the 0.01 threshold plus rounding
+ * margin (hairline: prices as today), when no outer line
+ * segment attains P's wall distance (arc/circle/poly proving
+ * wall: prices as today), or when 3 dp rounding would drop
+ * the recorded reach under 0.01 or push P's projection off
+ * the face. */
+export function islandReachWitnessMm(
+  outerSegs: ClassSeg[],
+  islandSegs: ClassSeg[],
+  islandPoly: Pt[],
+): [number, number, number, number, number, number] | null {
+  if (!outerSegs.length || !islandSegs.length || islandPoly.length < 3) {
+    return null;
+  }
+  const candidates: Pt[] = [];
+  // Boundary samples, subdivided so a long edge's midpoint
+  // (the thick rect's west edge) is a candidate, capped.
+  let perim = 0;
+  for (const sg of islandSegs) {
+    if (sg.kind === "line") perim += Math.hypot(sg.p2.x - sg.p1.x, sg.p2.y - sg.p1.y);
+    else if (sg.kind === "arc" || sg.kind === "circle") perim += 2 * Math.PI * sg.r;
+    else for (let i = 0; i + 1 < sg.pts.length; i++) {
+      perim += Math.hypot(sg.pts[i + 1]!.x - sg.pts[i]!.x, sg.pts[i + 1]!.y - sg.pts[i]!.y);
+    }
+  }
+  const step = Math.max(0.5, perim / 8192);
+  const edge = (a: Pt, b: Pt): void => {
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    const n = Math.max(1, Math.ceil(len / step));
+    for (let i = 0; i <= n; i++) {
+      candidates.push({ x: a.x + ((b.x - a.x) * i) / n, y: a.y + ((b.y - a.y) * i) / n });
+    }
+  };
+  for (const sg of islandSegs) {
+    if (sg.kind === "line") {
+      edge(sg.p1, sg.p2);
+    } else if (sg.kind === "arc" || sg.kind === "circle") {
+      const a0 = sg.kind === "arc" ? sg.a0 : 0;
+      const sweep = sg.kind === "arc" ? pyMod(sg.a1 - sg.a0, 360) || 360 : 360;
+      const n = Math.max(1, Math.ceil(sweep / 2));
+      for (let i = 0; i <= n; i++) {
+        const a = ((a0 + (sweep * i) / n) * Math.PI) / 180;
+        candidates.push({ x: sg.c.x + sg.r * Math.cos(a), y: sg.c.y + sg.r * Math.sin(a) });
+      }
+    } else {
+      for (let i = 0; i + 1 < sg.pts.length; i++) edge(sg.pts[i]!, sg.pts[i + 1]!);
+    }
+  }
+  // Interior grid over the island bbox: the filling-square
+  // form's witness is interior, its boundary all hairline.
+  const xs = islandPoly.map((p) => p.x);
+  const ys = islandPoly.map((p) => p.y);
+  const minX = Math.min(...xs), maxX = Math.max(...xs);
+  const minY = Math.min(...ys), maxY = Math.max(...ys);
+  const gStep = Math.max(0.25, Math.max(maxX - minX, maxY - minY) / 96);
+  for (let x = minX + gStep / 2; x < maxX; x += gStep) {
+    for (let y = minY + gStep / 2; y < maxY; y += gStep) {
+      if (pointInPolygon(x, y, islandPoly)) candidates.push({ x, y });
+    }
+  }
+  let best: Pt | null = null;
+  let bestD = -1;
+  for (const pt of candidates) {
+    const d = distToClassSegs(pt.x, pt.y, outerSegs);
+    if (d > bestD) { bestD = d; best = pt; }
+  }
+  // 0.01 threshold plus 3 dp rounding margin on P and face.
+  if (best === null || !(bestD >= 0.0115)) return null;
+  // The proving face: the outer line segment nearest P, its
+  // projection inside the segment, attaining P's wall
+  // distance (a nearer arc/circle/poly wall emits nothing).
+  let face: [number, number, number, number] | null = null;
+  let faceD = Infinity;
+  for (const sg of outerSegs) {
+    if (sg.kind !== "line") continue;
+    const dx = sg.p2.x - sg.p1.x;
+    const dy = sg.p2.y - sg.p1.y;
+    const l2 = dx * dx + dy * dy;
+    if (!(l2 > 0)) continue;
+    const t = ((best.x - sg.p1.x) * dx + (best.y - sg.p1.y) * dy) / l2;
+    if (t < 0 || t > 1) continue;
+    const d = Math.hypot(best.x - (sg.p1.x + t * dx), best.y - (sg.p1.y + t * dy));
+    if (d < faceD) { faceD = d; face = [sg.p1.x, sg.p1.y, sg.p2.x, sg.p2.y]; }
+  }
+  if (face === null || faceD > bestD + 0.001 || !(faceD >= 0.0115)) return null;
+  const w = [best.x, best.y, ...face].map((v) => pyRound(v, 3)) as
+    [number, number, number, number, number, number];
+  const dx = w[4] - w[2];
+  const dy = w[5] - w[3];
+  const l2 = dx * dx + dy * dy;
+  if (!(l2 > 0)) return null;
+  const t = ((w[0] - w[2]) * dx + (w[1] - w[3]) * dy) / l2;
+  if (t < 0 || t > 1) return null;
+  const d = Math.hypot(w[0] - (w[2] + t * dx), w[1] - (w[3] + t * dy));
+  return d >= 0.01 ? w : null;
+}
+
 /** Tangent-segment proving face for an arc/circle/poly
  * proving wall (v426arcwallface): no line segment attains
  * the gap, so emit the tangent at the proving point. The
@@ -5618,6 +5729,14 @@ async function classifySolid(
               );
             })()
           : null;
+        // v426reachfaceproof: at a hairline gap, the reach
+        // witness (region point + proving face) so the
+        // estimator can prove a thick island clipped
+        // unconditionally, step ring or not. Hairline
+        // islands and curved proving walls emit nothing.
+        const reachWitness = wallGap !== null && wallGap <= 0.01
+          ? islandReachWitnessMm(segs, innerSegs, innerPoly)
+          : null;
         // V4.24 slice 8: the island's record for the estimator
         // — perimeter (the contour length is perim +
         // 2*pi*toolR), bbox (the blocked-interval model), start
@@ -5653,6 +5772,9 @@ async function classifySolid(
               : {}),
             ...(wallGapArc !== null
               ? { wall_gap_arc_mm: wallGapArc }
+              : {}),
+            ...(reachWitness !== null
+              ? { reach_witness_mm: reachWitness }
               : {}),
             ...(loopIndex >= 0 ? { loop_index: loopIndex } : {}),
             // v426islandsteinerconcave: the exact outward

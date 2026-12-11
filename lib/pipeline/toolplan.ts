@@ -7710,6 +7710,33 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
  * same field: a proven hairline finish is admitted and its
  * gap does not fold.
  *
+ * Reach witness (islandthicknessfield §4.1,
+ * v426reachfaceproof): islands[].reach_witness_mm records
+ * an island-region point P at distance >= 0.01 from the
+ * outer wall line segment F nearest it. Beside a recorded
+ * gap g <= 0.01 (wall_gap_mm or a bbox side gap) that
+ * proves the clip for EVERY step-ring offset d in
+ * [0, toolR] on every wall segment, so neither the sibling
+ * guard nor a known sibling set is needed — the thick
+ * touching island + deeper east/west sibling flies 0
+ * clipped and prices 0, where the guarded proof over-priced
+ * 23.269. Cases on F's offset: within toolR - 0.01 of P's
+ * reach, the ring clips at P (P's projection is recorded
+ * inside F); farther toward the wall, P lies deep inside
+ * the ring while the gap point lies outside it — or clips
+ * directly at its own wall — and the connected island
+ * crosses the ring; farther outward than the reach by
+ * toolR - 0.01 is impossible at reach >= 0.01 with
+ * d <= toolR. Validation bounds the bogus forms: P inside
+ * the island bbox, F non-degenerate with endpoints inside
+ * the loop bbox, P's projection inside F, reach >= 0.01, a
+ * bogus wall_gap_mm above the bbox gap earns nothing, and
+ * a recorded hairline wall_reach_mm (< 0.01,
+ * v426islandthicknessfield) contradicts the witness and
+ * wins. Anything else is no signal and the hairline bound
+ * prices as today; a witness inside the validation bounds
+ * is trusted as emitted, the wall_gap trust model.
+ *
  * Child loops (childouterprice §4.1, v426childclipprice):
  * with child_outers present and no complete loop_rings
  * attribution, the clip is per loop, not whole entry — the
@@ -8406,6 +8433,57 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
       }
       return false;
     };
+    // Reach-witness proof (v426reachfaceproof, see doc):
+    // validation only — the geometry argument is in the doc.
+    // Anything inconsistent is no signal and the hairline
+    // bound prices as today.
+    const reachWitnessProvesClip = (
+      isl: NonNullable<typeof e.islands>[number],
+      ib: Bbox,
+      loopBb: Bbox | null,
+      wallGap: number | undefined,
+      bboxGap: number | null,
+    ): boolean => {
+      if (loopBb === null || !(tool.dia_mm > 0.02)) return false;
+      // A bogus wall_gap_mm above the bbox side gap earns no
+      // proof (boguswallgap bound, as the wall_gap arm).
+      if (
+        typeof wallGap === "number" && Number.isFinite(wallGap) &&
+        wallGap >= 0 && bboxGap !== null && wallGap > bboxGap + 0.002
+      ) return false;
+      // Composition with v426islandthicknessfield: a recorded
+      // hairline reach contradicts the witness and wins.
+      const reach = (isl as { wall_reach_mm?: unknown }).wall_reach_mm;
+      if (
+        typeof reach === "number" && Number.isFinite(reach) &&
+        reach >= 0 && reach < 0.01
+      ) return false;
+      const w = isl.reach_witness_mm;
+      if (
+        !Array.isArray(w) || w.length !== 6 ||
+        !w.every((v) => typeof v === "number" && Number.isFinite(v))
+      ) return false;
+      const [px, py, fx1, fy1, fx2, fy2] = w as
+        [number, number, number, number, number, number];
+      if (
+        px < ib[0] - 0.002 || px > ib[2] + 0.002 ||
+        py < ib[1] - 0.002 || py > ib[3] + 0.002
+      ) return false;
+      for (const [x, y] of [[fx1, fy1], [fx2, fy2]] as const) {
+        if (
+          x < loopBb[0] - TOL || x > loopBb[2] + TOL ||
+          y < loopBb[1] - TOL || y > loopBb[3] + TOL
+        ) return false;
+      }
+      const dx = fx2 - fx1;
+      const dy = fy2 - fy1;
+      const l2 = dx * dx + dy * dy;
+      if (!(Math.sqrt(l2) > 0.001)) return false;
+      const t = ((px - fx1) * dx + (py - fy1) * dy) / l2;
+      if (t < 0 || t > 1) return false;
+      const d = Math.hypot(px - (fx1 + t * dx), py - (fy1 + t * dy));
+      return d >= 0.01 - 1e-9;
+    };
     // Does this island prove its loop's finish clipped, under
     // the step-edge guard? Bbox proof against the loop bbox,
     // or the classifier's true wall_gap_mm. An island bbox
@@ -8445,15 +8523,27 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
       const reach = islandWallReach(isl, loopBb);
       if (reach !== null && reach < 0.01) return false;
       const thick = reach !== null && reach >= 0.01;
-      if (
-        !thick &&
-        typeof wallGap === "number" && Number.isFinite(wallGap) &&
-        wallGap >= 0 && wallGap <= 0.01
-      ) return false;
       if (loopBb !== null) {
         bboxGap = Math.min(ib[0] - loopBb[0], loopBb[2] - ib[2], ib[1] - loopBb[1], loopBb[3] - ib[3]);
+      }
+      // Hairline bound (v426reachfaceproof + thicknessfield):
+      // a recorded gap <= 0.01 or bbox side gap <= 0.01
+      // proves nothing alone. A valid reach witness (region
+      // point >= 0.01 from its proving face) proves the clip
+      // unconditionally — no sibling guard, known or
+      // unknown. Without one, proven thick reach lifts the
+      // bound into the guarded proof below; otherwise the
+      // hairline bound prices as today.
+      const hairlineBound =
+        (typeof wallGap === "number" && Number.isFinite(wallGap) &&
+          wallGap >= 0 && wallGap <= 0.01) ||
+        (bboxGap !== null && bboxGap <= 0.01);
+      if (hairlineBound) {
+        if (reachWitnessProvesClip(isl, ib, loopBb, wallGap, bboxGap)) return true;
+        if (!thick) return false;
+      }
+      if (loopBb !== null) {
         const gaps = [ib[0] - loopBb[0], loopBb[2] - ib[2], ib[1] - loopBb[1], loopBb[3] - ib[3]];
-        if (!thick && gaps.some((g) => g <= 0.01)) return false;
         const proving = gaps.map((g) => g < tool.dia_mm - 0.01 - 1e-9);
         if (proving.some(Boolean) && !stepPossible(ib, loopBb, proving, identity, noOutlineExemption)) return true;
       }

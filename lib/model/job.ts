@@ -319,6 +319,27 @@ export interface IslandRecord {
    * predates the field or the proving wall is a line/poly:
    * the estimator prices as today, never invented. */
   wall_gap_arc_mm?: [number, number, number, number, number];
+  /** Reach witness for a thick island at a hairline gap
+   * (v426reachfaceproof): [px, py, fx1, fy1, fx2, fy2] — an
+   * island-REGION point P at distance >= 0.01 from the outer
+   * wall line segment F nearest it, 3 dp. Emitted only when
+   * wall_gap_mm <= 0.01, the band where the hairline bound
+   * (v426hairlinisland) prices every island as flown because
+   * thickness was not recorded: the thick touching island
+   * over-priced 23.269 even with a qualifying deeper sibling
+   * whose step ring cannot rescue it (generator clips 0,
+   * islandthicknessfield §4.1). With P and its proving face
+   * recorded, the estimator proves the clip for every
+   * step-ring offset in [0, toolR] on every wall segment —
+   * no sibling guard, no known sibling set. A hairline
+   * island (region reach < 0.01, C strip included) emits
+   * nothing and prices as today; an arc/circle/poly proving
+   * wall emits nothing (no line face) and prices as today.
+   * Absent means the layer predates the field: the estimator
+   * prices as today, never invented. Disjoint from
+   * wall_reach_mm (v426islandthicknessfield): a recorded
+   * hairline reach contradicts a witness and wins. */
+  reach_witness_mm?: [number, number, number, number, number, number];
   /** Island-to-loop attribution (v426loopislandattr): the
    * index into the layer est's `loop_rings` of the outer
    * loop containing this island, in classifier order. The
