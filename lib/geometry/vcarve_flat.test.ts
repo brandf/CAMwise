@@ -681,6 +681,77 @@ describe("vcarve tiny step pass cap (v426vcarvetinystep)", () => {
     expect(Number.isFinite(a.feedMm)).toBe(true);
     expect(a.feedMm).toBeGreaterThan(0);
   }, 120_000);
+// v426rastersideexact — the flat raster's keep + connect probes
+// (vcarveFlatStats raster mode here, vcarveFlatRaster + emitRaster
+// in toolpaths.ts) paired exact clearance with sampled pointInLoop
+// side (battery_v426piecesideexact §4.2, clearancesideexact
+// exclusion). Chord sagitta r(1-cos2.5°) at r600 is 0.571 mm: with
+// inset 0.05 the crescent D r600 span10 has raster points in the
+// chord/arc lens (true-inside, sampled-outside, clearance >=
+// inset-0.01) that sampled side drops — base 164 lines / feed
+// 261.014 against exact-side grid simulation 182 lines / run-sum
+// 296.177 (sampled run-sum 220.976). D r200 span175 step5 run-sum
+// 11841.861 sampled vs 11850.875 exact. Controls where sagitta <
+// inset (r30, inset 6) or no arcs (rect) must not move.
+describe("flat raster exact side check (v426rastersideexact)", () => {
+  const dshape = (r: number, spanDeg: number, cx = 0, cy = 0): Loop => {
+    const half = (spanDeg * Math.PI) / 360;
+    const p1 = { x: cx + r * Math.cos(-half), y: cy + r * Math.sin(-half) };
+    const p2 = { x: cx + r * Math.cos(half), y: cy + r * Math.sin(half) };
+    return { layer: "", closed: true, segs: [
+      { kind: "arc", c: { x: cx, y: cy }, r, a0: -half, a1: half, ccw: true },
+      { kind: "line", p1: p2, p2: p1 },
+    ] };
+  };
+  const rect = (w: number, h: number): Loop => ({ layer: "", closed: true, segs: [
+    { kind: "line", p1: { x: 0, y: 0 }, p2: { x: w, y: 0 } },
+    { kind: "line", p1: { x: w, y: 0 }, p2: { x: w, y: h } },
+    { kind: "line", p1: { x: w, y: h }, p2: { x: 0, y: h } },
+    { kind: "line", p1: { x: 0, y: h }, p2: { x: 0, y: 0 } },
+  ] });
+
+  test("crescent r600 span10 inset 0.05 recovers lens lines/feed", () => {
+    const s = vcarveFlatStats(dshape(600, 10), 6, 0.5, { rasterInsetMm: 0.05 });
+    expect(s.lines).toBeGreaterThan(175);
+    expect(s.feedMm).toBeGreaterThan(301);
+  }, 60_000);
+
+  test("D r200 span175 inset 0.05 step5 feed extends into lens", () => {
+    const s = vcarveFlatStats(dshape(200, 175), 6, 5, { rasterInsetMm: 0.05 });
+    expect(s.lines).toBe(79);
+    expect(s.feedMm).toBeGreaterThan(12070);
+  }, 60_000);
+
+  test("controls already exact on base do not move", () => {
+    const r30 = vcarveFlatStats(dshape(30, 175), 6, 5, { rasterInsetMm: 0.05 });
+    expect(r30.feedMm).toBeCloseTo(260.19, 2);
+    expect(r30.plunges).toBe(11);
+    expect(r30.lines).toBe(11);
+    const big = vcarveFlatStats(dshape(200, 175), 6, 20, { rasterInsetMm: 6 });
+    expect(big.feedMm).toBeCloseTo(2672.81, 2);
+    expect(big.plunges).toBe(19);
+    const rc = vcarveFlatStats(rect(80, 40), 6, 5, { rasterInsetMm: 0.05 });
+    expect(rc.feedMm).toBeCloseTo(719.279, 2);
+    expect(rc.plunges).toBe(9);
+    expect(rc.lines).toBe(9);
+  }, 60_000);
+
+  test("hostile: inset past collapse stays empty, tiny loop finite", () => {
+    const s = vcarveFlatStats(dshape(200, 175), 6, 20, { rasterInsetMm: 500 });
+    expect(s.feedMm).toBe(0);
+    expect(s.lines).toBe(0);
+    const t = vcarveFlatStats(dshape(1, 175), 6, 0.5, { rasterInsetMm: 0.05 });
+    expect(Number.isFinite(t.feedMm)).toBe(true);
+    expect(t.lines).toBe(3);
+  }, 60_000);
+
+  test("cross-shift: translated crescent recovers same lines/feed", () => {
+    const a = vcarveFlatStats(dshape(600, 10), 6, 0.5, { rasterInsetMm: 0.05 });
+    const b = vcarveFlatStats(dshape(600, 10, 10000, -5000), 6, 0.5, { rasterInsetMm: 0.05 });
+    expect(b.lines).toBe(a.lines);
+    expect(Math.abs(b.feedMm - a.feedMm)).toBeLessThan(0.01);
+    expect(b.lines).toBeGreaterThan(175);
+  }, 60_000);
 });
 
 // v426contourorderbound (offsetloopguard §4.4): orderContoursGreedy
