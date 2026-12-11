@@ -13295,6 +13295,7 @@ function lobeContourPerims(
   survivingWires: number;
   outlineVanished: boolean[];
   perWireCounts: number[];
+  survivingIdx: number[];
 } | null {
   const outlines = e.loop_outlines;
   if (!Array.isArray(outlines) || outlines.length !== contours) return null;
@@ -13305,6 +13306,7 @@ function lobeContourPerims(
   const outlineVanished: boolean[] = [];
   const perWireCounts: number[] = [];
   let survivingWires = 0;
+  const survivingIdx: number[] = [];
   for (let i = 0; i < contours; i++) {
     const rec = outlines[i]!;
     if (rec === null) {
@@ -13321,6 +13323,7 @@ function lobeContourPerims(
       if (c > 0 && Number.isFinite(c)) {
         perims.push(c);
         survivingWires += 1;
+        survivingIdx.push(i);
         perWireCounts.push(1);
       } else {
         perWireCounts.push(0);
@@ -13343,7 +13346,10 @@ function lobeContourPerims(
     const segs = outlineLoopSegs(rec);
     if (segs === null) return null;
     const lobes = offsetLoopAll({ layer: "", segs, closed: true }, -wallOff);
-    if (lobes.length > 0) survivingWires += 1;
+    if (lobes.length > 0) {
+      survivingWires += 1;
+      survivingIdx.push(i);
+    }
     perWireCounts.push(lobes.length);
     outlineVanished.push(lobes.length === 0);
     for (const lobe of lobes) {
@@ -13358,7 +13364,7 @@ function lobeContourPerims(
       perims.push(per);
     }
   }
-  return { perims, survivingWires, outlineVanished, perWireCounts };
+  return { perims, survivingWires, outlineVanished, perWireCounts, survivingIdx };
 }
 /** The placed-0 diagonal extra, one decision
  * (v426tabbedfirstseg + v426grainfirstseg, tabbedplaced0
@@ -14056,7 +14062,23 @@ export function estProfile(layer: PlanInputLayer, toolIn: PlanTool, st: Toolplan
             );
           })
         : rings.map(() => false);
-      const flags = rings.map((_, i) => failed[i]! || bundle[i]!);
+      // Rings+bbox partial proof (v426profilepartialvanish):
+      // collapse in [0, wallOff] AND ring bbox min side
+      // <= 2*wallOff (+0.002 rounding, the all-vanish form
+      // below) proves no lobe flies, without loops[] starts
+      // the bundle proof requires. Collapse alone proves
+      // nothing (pinch body+tab); hostile/inverted bbox
+      // proves nothing.
+      const bboxProof = rings.map((r) => {
+        const c = r.collapse_mm;
+        return (
+          typeof c === "number" && Number.isFinite(c) && c >= 0 && c <= wallOff &&
+          plausibleRecordBox(r.bbox_mm) &&
+          Math.min(r.bbox_mm[2] - r.bbox_mm[0], r.bbox_mm[3] - r.bbox_mm[1]) <=
+            2 * wallOff + 0.002
+        );
+      });
+      const flags = rings.map((_, i) => failed[i]! || bundle[i]! || bboxProof[i]!);
       if (flags.some(Boolean)) {
         if (flags.every(Boolean)) return 0;
         vanishFlags = flags;
@@ -14328,6 +14350,22 @@ export function estProfile(layer: PlanInputLayer, toolIn: PlanTool, st: Toolplan
       }
     }
   }
+  // Outlines-only partial proof (v426profilepartialvanish
+  // form (a) without consistent rings): a complete
+  // loop_outlines record with some wires' own offset empty
+  // and at least one survivor drops the vanished wires;
+  // with no ring shares to subtract, effContourPerim reads
+  // the surviving lobe perims sum (the slice fallback).
+  if (
+    isThroughCut(layer) && contours > 1 && wallOff > 0 && Number.isFinite(wallOff) &&
+    vanishing.size === 0 && lobeRecord !== null &&
+    lobeRecord.survivingWires >= 1 && lobeRecord.survivingWires < contours &&
+    lobeRecord.outlineVanished.some(Boolean)
+  ) {
+    lobeRecord.outlineVanished.forEach((v, i) => { if (v) vanishing.add(i); });
+    effContours = contours - vanishing.size;
+    effContourPerim = lobeRecord.perims.reduce((a, b) => a + b, 0);
+  }
   // Entry/helical terms gate on a proven split. Under a
   // proven partial vanish they may read lobeRecord.perims
   // only when per-wire counts prove perims IS the flown
@@ -14498,7 +14536,7 @@ export function estProfile(layer: PlanInputLayer, toolIn: PlanTool, st: Toolplan
     const roughDepth = depth - tabThick;
     const tol = 0.0015 * contours + 0.001; // 3 dp rounding per record + merged
     const rings = e.loop_rings;
-    if (vanishing.size > 0 && Array.isArray(rings) && rings.every((r) => r !== null && typeof r === "object")) {
+    if (vanishing.size > 0 && lobePerims === null && Array.isArray(rings) && rings.every((r) => r !== null && typeof r === "object")) {
       // Vanishing wires contribute no helical length;
       // loopContours stays in original wire order (the
       // helical loop and tab distribution skip vanishing
@@ -14613,7 +14651,9 @@ export function estProfile(layer: PlanInputLayer, toolIn: PlanTool, st: Toolplan
       if (loopContours !== null) {
         for (let i = 0; i < loopContours.length; i++) {
           const c = loopContours[i]!;
-          if (c > 0 && !helicalSkip(i)) total += (Math.hypot(c, drop) - c) / feed;
+          // lobePerims is the flown list (no wire indices to
+          // skip); wire-order loopContours skips vanishing.
+          if (c > 0 && (loopContours === lobePerims || !helicalSkip(i))) total += (Math.hypot(c, drop) - c) / feed;
         }
       } else if (contourPerim > 0 && !helicalSkip(0)) {
         const perContour = contourPerim / contours;
@@ -14719,8 +14759,26 @@ export function estProfile(layer: PlanInputLayer, toolIn: PlanTool, st: Toolplan
   // A vanishing wire's outline start is phantom (it flies
   // no lobe); lobe starts price only with no vanishing
   // proof, the wire-form path/ret above otherwise.
-  if (isThroughCut(layer) && vanishing.size === 0) {
-    const starts = lobeContourStarts(e, contours, wallOff);
+  if (isThroughCut(layer) && (vanishing.size === 0 || perimsProvablyFlown)) {
+    // Partial vanish with perims provably the flown list:
+    // price the SURVIVORS' lobe starts (filtered outlines),
+    // as the survivor-only layer prices them
+    // (v426profilepartialvanish composition); a vanished
+    // wire contributes no start.
+    const starts = vanishing.size === 0
+      ? lobeContourStarts(e, contours, wallOff)
+      : lobeContourStarts(
+          {
+            ...e,
+            loop_outlines: e.loop_outlines?.filter((_, i) => !vanishing.has(i)),
+            loops:
+              Array.isArray(e.loops) && e.loops.length === contours
+                ? e.loops.filter((_, i) => !vanishing.has(i))
+                : e.loops,
+          },
+          effContours,
+          wallOff,
+        );
     if (starts !== null) {
       lobePath = 0;
       for (let i = 1; i < starts.length; i++) {

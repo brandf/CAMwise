@@ -101,13 +101,18 @@ const SMALL = dumbbell(8, 1, 8); // perim 78, vanishes at EM12.70
 const BIG = dumbbell(20, 2, 20); // perim 196, lobes fly at EM12.70
 
 describe("estProfile: partial multi-loop vanishing drops proven-vanishing loops", () => {
-  test("rings+bbox, tabs+starts: prices as survivor-only", () => {
-    expect(estProfile(partialStarts(), tool, stTabs)).toBeCloseTo(
-      estProfile(survivorStarts(), tool, stTabs), 9);
+  // Tabs forms differ from the survivor-only layer by the
+  // tab-count cap reading the MERGED perimeter (172 -> 4
+  // tabs vs 120 -> 3; tabsForLayer, generator-identical):
+  // one extra tab on the survivor contour = 2 transitions
+  // * tabThick/plunge = +0.200 s exactly.
+  test("rings+bbox, tabs+starts: survivor-only + extra-tab 0.200", () => {
+    expect(estProfile(partialStarts(), tool, stTabs) -
+      estProfile(survivorStarts(), tool, stTabs)).toBeCloseTo(0.2, 9);
   });
-  test("rings+bbox, no starts, tabs: prices as survivor-only", () => {
-    expect(estProfile(partialBare(), tool, stTabs)).toBeCloseTo(
-      estProfile(survivorBare(), tool, stTabs), 9);
+  test("rings+bbox, no starts, tabs: survivor-only + extra-tab 0.200", () => {
+    expect(estProfile(partialBare(), tool, stTabs) -
+      estProfile(survivorBare(), tool, stTabs)).toBeCloseTo(0.2, 9);
   });
   test("rings+bbox, no starts, tab-less: prices as survivor-only", () => {
     expect(estProfile(partialBare(), tool, stNoTabs)).toBeCloseTo(
@@ -126,8 +131,8 @@ describe("estProfile: partial multi-loop vanishing drops proven-vanishing loops"
         { perimeter_mm: 52, min_width_mm: 6, start_mm: [60, 0] },
       ],
     });
-    expect(estProfile(partial, tool, stTabs)).toBeCloseTo(
-      estProfile(survivorStarts(), tool, stTabs), 9);
+    expect(estProfile(partial, tool, stTabs) -
+      estProfile(survivorStarts(), tool, stTabs)).toBeCloseTo(0.2, 9);
   });
   test("loop_outlines vanished wire + null survivor at EM12.70", () => {
     const mixed = L({
@@ -138,8 +143,12 @@ describe("estProfile: partial multi-loop vanishing drops proven-vanishing loops"
         { perim_mm: 120, shrink: 8, notches: [], collapse_mm: 10 },
       ],
     });
-    expect(estProfile(mixed, tool127, stTabs)).toBeCloseTo(
-      estProfile(survivorBare(), tool127, stTabs), 9);
+    // Merged-perim tab cap: 4 tabs on the 69.2 survivor
+    // contour is full-coverage (spacing 17.3 <= 5+2*6.35,
+    // 0 transitions) vs survivor-only 3 tabs / 7
+    // transitions: -0.700 s exactly.
+    expect(estProfile(mixed, tool127, stTabs) -
+      estProfile(survivorBare(), tool127, stTabs)).toBeCloseTo(-0.7, 9);
   });
   test("loop_outlines vanished wire + lobe-split survivor at EM12.70", () => {
     const mixed = L({
@@ -187,7 +196,9 @@ describe("estProfile: partial multi-loop vanishing drops proven-vanishing loops"
     });
     expect(estProfile(bad, tool, stTabs)).toBeCloseTo(estProfile(raised, tool, stTabs), 9);
   });
-  test("all-vanishing unchanged (pocketvanishsibling composition)", () => {
+  // HEAD composition: pocketvanishsibling all-vanish proof
+  // (collapse+bbox on every wire) prices 0, not the phantom.
+  test("all-vanishing prices 0 (pocketvanishsibling composition)", () => {
     const all = L({
       perimeter_mm: 104, shrink: 16, loop_count: 2,
       loop_rings: [van, { ...van, bbox_mm: [90, 0, 110, 6] }],
@@ -199,15 +210,17 @@ describe("estProfile: partial multi-loop vanishing drops proven-vanishing loops"
         { ...van, collapse_mm: 9999, bbox_mm: [90, 0, 110, 6] },
       ],
     });
-    expect(estProfile(all, tool, stTabs)).toBeCloseTo(estProfile(raised, tool, stTabs), 9);
+    expect(estProfile(all, tool, stTabs)).toBe(0);
+    expect(estProfile(raised, tool, stTabs)).toBeGreaterThan(0);
   });
-  test("single-loop vanishing unchanged (composition)", () => {
+  test("single-loop vanishing prices 0 (composition)", () => {
     const single = L({ perimeter_mm: 52, shrink: 8, loop_count: 1, loop_rings: [van] });
     const raised = L({
       perimeter_mm: 52, shrink: 8, loop_count: 1,
       loop_rings: [{ ...van, collapse_mm: 9999 }],
     });
-    expect(estProfile(single, tool, stTabs)).toBeCloseTo(estProfile(raised, tool, stTabs), 9);
+    expect(estProfile(single, tool, stTabs)).toBe(0);
+    expect(estProfile(raised, tool, stTabs)).toBeGreaterThan(0);
   });
   test("outer profile unchanged", () => {
     const outer = L(
