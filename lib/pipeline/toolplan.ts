@@ -2553,10 +2553,8 @@ const FACING_CLEARANCE_MM = 5.0;
  * (edge_ys_mm ± toolR). A verbatim port of facingRaster's
  * line set (the same collection estFacing mirrors, including
  * the edgeYs inset lines — V4.16 facing-edgeYs); estFacing
- * takes its length as the CANDIDATE count (raster cutting
- * length, and entry pricing when no outlines ship — flown
- * entry lines are facingFlownLineCount, v426facinglinecount).
- * E3 reads the sorted list for the facing exit: the last raster
+ * takes its length as the exact flown run-length sum and
+ * its entry count as the flown line count (union below).
  * line end is (xEnd, yLast) with yLast the topmost Y. [] when
  * the outline is narrower than the tool diameter (h <=
  * 2*toolR) or there is no bbox. */
@@ -2861,23 +2859,14 @@ export function estFacing(
         : Math.max(0, contourLen);
   }
   const hasContour = contourLen > 0 ? 1 : 0;
-  // Raster length: nLines candidate lines of mean run length
-  // inset/(h-2*toolR). (The V3 area form, inset/stepover,
-  // misses the boundary lines, which pack extra lines at the
-  // edges: -26% on eight_parts P08.) Cutting keeps the
-  // candidate count (v426facinglinecount scope: entry pricing
-  // exact, cutting unchanged — an empty candidate still
-  // prices its meanRun of phantom cutting, and the exact
-  // flown run-length sum stays a filed residual).
+  // Raster cutting: exact flown run-length sum with
+  // outlines (v426facingrasterexactlen), else candidate x
+  // meanRun model byte-identical. Entries: flown line
+  // count (v426facinglinecount) + contour.
   const inset = Math.max(0, area - perim * toolR + Math.PI * toolR * toolR);
   const meanRun = h > 2 * toolR ? inset / (h - 2 * toolR) : 0;
-  const rasterLen = nLines * meanRun;
-  // Entries: one per FLOWN raster line + the contour term
-  // (hasContour stays a single term even multi-outer — the
-  // per-outer contour count is a filed residual).
+  const rasterLen = facingFlownRasterLength(e, toolR, stepover) ?? nLines * meanRun;
   const entries = entryLines + hasContour;
-  // A facing with no flown raster lines and no surviving
-  // contour emits no moves (tool too large for the outline).
   if (entries === 0) return 0;
   // Cutting feed: raster runs + contour, every level. Both are
   // FLAT at levelZ (the entry plunge to levelZ is priced below),
@@ -6002,14 +5991,14 @@ export function entryPos(e: Pick<AssignedEntry, "operation" | "kind" | "_L">): [
  * replication is per (layer, tool) — the est objects are
  * shared across candidates, and a translated/cloned est is
  * a new cache key, never a stale hit. The cache also carries
- * the flown line count summed per outer (V4.26
- * facinglinecount: estFacing prices entries/plunge/rapid
- * from it — the candidate facingLineYs count includes empty
- * candidates and collapses multi-outer lines). */
+ * the flown line count AND raster cutting length summed
+ * per outer (facinglinecount + facingrasterexactlen union:
+ * entries from lineCount, cutting from rasterLen). */
 type FacingRasterReplication = {
   first: [number, number] | null;
   last: [number, number] | null;
   lineCount: number;
+  rasterLen: number;
 };
 const facingEndsCache = new WeakMap<
   object,
@@ -6034,6 +6023,7 @@ function facingRasterReplication(
   let first: [number, number] | null = null;
   let last: [number, number] | null = null;
   let lineCount = 0;
+  let rasterLen = 0;
   for (const outline of outlines) {
     const segs: Seg[] = outline.map((s) =>
       s[0] === 0
@@ -6132,6 +6122,9 @@ function facingRasterReplication(
     lines.sort((a, b) => a.y - b.y);
     if (lines.length === 0) continue;
     lineCount += lines.length;
+    for (const ln of lines) {
+      for (const [a, b] of ln.runs) rasterLen += b - a;
+    }
     if (first === null) {
       const f = lines[0]!;
       first = [f.runs[0]![0], f.y];
@@ -6142,7 +6135,7 @@ function facingRasterReplication(
         ? [l.runs[l.runs.length - 1]![1], l.y]
         : [l.runs[0]![0], l.y];
   }
-  const result: FacingRasterReplication = { first, last, lineCount };
+  const result: FacingRasterReplication = { first, last, lineCount, rasterLen };
   perEst.set(key, result);
   return result;
 }
@@ -6173,6 +6166,18 @@ export function facingFlownLineCount(
 ): number | null {
   const rep = facingRasterReplication(est, toolR, stepover);
   return rep === null ? null : rep.lineCount;
+}
+
+/** The flown facing raster cutting length
+ * (v426facingrasterexactlen): run-length sum per outer;
+ * null without outlines (caller keeps model). */
+export function facingFlownRasterLength(
+  est: PlanInputLayer["est"],
+  toolR: number,
+  stepover: number,
+): number | null {
+  const rep = facingRasterReplication(est, toolR, stepover);
+  return rep === null ? null : rep.rasterLen;
 }
 
 /** The flown facing contour-pass start (V4.26

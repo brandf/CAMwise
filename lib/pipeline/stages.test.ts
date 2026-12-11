@@ -231,9 +231,13 @@ describe("stages: container (auto)", () => {
     // lead-in cap priced placed); v426tabbedbottom: +5.4
     // (2 profile layers x 9 verticals x 3 mm / plunge 10).
     // Stacked combined 310.8 (measured fresh CLI plan).
-    expectClose(a.cutting_seconds, 310.8, 1e-6);
+    // v426facingrasterexactlen re-pin: cutting 310.8 -> 309.4,
+    // total 610.8 -> 609.4 (exact flown raster length
+    // 1183.755 vs model 1225.700, -41.945 mm / feed 30 =
+    // -1.398 s, P02 FACING only; measured fresh CLI plan).
+    expectClose(a.cutting_seconds, 309.4, 1e-6);
     expectClose(a.change_seconds, 300, 1e-9);
-    expectClose(a.cutting_seconds + a.change_seconds, 610.8, 1e-6);
+    expectClose(a.cutting_seconds + a.change_seconds, 609.4, 1e-6);
     expect(job.tool_plan.error).toBeNull();
     // The layers are sorted into the chosen plan's order,
     // the same order Python's merged manifest carries — the
@@ -256,7 +260,9 @@ describe("stages: real container (auto) — the V4.6 acceptance", () => {
     expect(job.parts[0]!.orientation_search!.best).toBe("+Z");
     expectClose(job.parts[0]!.orientation_search!.best_score, 14.07, 1e-9);
     expect(job.parts[1]!.orientation_search!.best).toBe("-Z");
-    expectClose(job.parts[1]!.orientation_search!.best_score, 13.83, 1e-9);
+    // v426facingrasterexactlen: P02 best 13.83 -> 13.82
+    // (exact raster -11.481 mm/layer in the scorer).
+    expectClose(job.parts[1]!.orientation_search!.best_score, 13.82, 1e-9);
     expect(job.layout.map((p) => [p.name, p.x_mm, p.y_mm])).toEqual([
       ["P01_P01", 21.35, 21.35],
       ["P02_P02", 85.05, 21.35],
@@ -331,9 +337,14 @@ describe("stages: eight_parts (no auto)", () => {
     // (80 verticals x 3 mm / plunge 10). v426facingexitchord
     // +0.9 (facing exit = flown last run end, travel).
     // Stacked combined: 3987.1 (measured fresh, own test).
-    expectClose(a.cutting_seconds, 3987.1, 1e-6);
+    // v426facingrasterexactlen re-pin: cutting 3987.1 ->
+    // 3987.3, total 4587.1 -> 4587.3 (exact flown raster
+    // length on the no-auto merged-stock facings, +0.2 s
+    // rounded; measured fresh, probe replicating this
+    // file's CONFIG + stage calls).
+    expectClose(a.cutting_seconds, 3987.3, 1e-6);
     expectClose(a.change_seconds, 600, 1e-9);
-    expectClose(a.cutting_seconds + a.change_seconds, 4587.1, 1e-6);
+    expectClose(a.cutting_seconds + a.change_seconds, 4587.3, 1e-6);
     // The cause of the V4.6 depends_on fix, named: the P08
     // drill's depends_on carries the part prefix, so the
     // planner sees its pocket in the plan's layer set.

@@ -422,7 +422,8 @@ describe("VALIDATION.md §4 regressions", () => {
       // V4.24 slice 8: P01 +Z 13.79 -> 13.87 — the island branch
       // V4.24 E1: P01 +Z 13.87 -> 14.01, -Z 41.85 -> 42; P02 -Z 13.61 -> 13.77, +Z 41.74 -> 41.9 — the facing estimator prices the facing layer in the orientation scorer.
       // prices the annulus 25.8 -> 30.2, shifting the +Z score by 0.08.
-      expect(ranked(p01)).toMatchObject({ "+Z": 14.07, "-Z": 42.05, "+X": 145, "-X": 145, "+Y": 145, "-Y": 145 });
+      // v426facingrasterexactlen: P01 -Z 42.05 -> 42.04.
+      expect(ranked(p01)).toMatchObject({ "+Z": 14.07, "-Z": 42.04, "+X": 145, "-X": 145, "+Y": 145, "-Y": 145 });
       expect(p02.orientation_search.best).toBe("-Z");
       // V4.24 slice 6: P02 -Z 13.6 -> 13.61 — the shrink moves it
       // back by 0.01 (measured on this branch; v4's 13.6 was the
@@ -433,7 +434,8 @@ describe("VALIDATION.md §4 regressions", () => {
       // -> 41.92; v426tabbedbottom +0.04 each; stacked
       // combined 13.83/41.95 measured fresh (facing delta
       // absorbed in the 2 dp rounding).
-      expect(ranked(p02)).toMatchObject({ "-Z": 13.83, "+Z": 41.95, "+X": 145, "-X": 145, "+Y": 145, "-Y": 145 });
+      // v426facingrasterexactlen: P02 -Z 13.83 -> 13.82.
+      expect(ranked(p02)).toMatchObject({ "-Z": 13.82, "+Z": 41.95, "+X": 145, "-X": 145, "+Y": 145, "-Y": 145 });
     },
     FAST,
   );
@@ -595,7 +597,10 @@ describe("VALIDATION.md §4 regressions", () => {
       // v426tabbedbottom +24.6. Stacked combined 1787.0
       // (measured fresh CLI plan; arcstart -0.1 absorbed in
       // rounding at this recipe).
-      expect(plans[0]!.total_seconds).toBe(1787.0);
+      // v426facingrasterexactlen re-pin: 1787.0 -> 1786.6
+      // (exact flown raster length, -0.372 s over the 7
+      // facings; measured fresh CLI --auto).
+      expect(plans[0]!.total_seconds).toBe(1786.6);
       expect(j.suggested_material).toEqual({ thickness: 15, x: 600, y: 110 });
       const layout = Object.fromEntries((j.layout as any[]).map((p) => [p.name, p]));
       expect(layout["P02_P02"].x_mm - layout["P01_P01"].x_mm - 60).toBeCloseTo(17.7, 2);
@@ -662,10 +667,14 @@ describe("VALIDATION.md §4 regressions", () => {
       // 620.0, C 649.5 -> 648.6; v426outlinethread A/B -0.1;
       // v426tabbedbottom A/B/C +5.4. Stacked combined
       // 610.8/625.3/654.0 (fresh re-measure at stack tip).
+      // v426facingrasterexactlen re-pin: A/B 610.8/625.3 ->
+      // 609.4/623.9 (EM12.70 facing exact -41.945 mm =
+      // -1.398 s), C 654.0 -> 654.1 (EM9.53 exact +3.787 mm
+      // = +0.126 s); measured fresh CLI --auto.
       expect(plans.map((p) => [p.id, p.tools.map((t: any) => t.id), p.tool_changes, p.total_seconds])).toEqual([
-        ["A", ["EM3.17", "EM12.70"], 1, 610.8],
-        ["B", ["D5.00", "EM12.70"], 1, 625.3],
-        ["C", ["EM3.17", "EM9.53"], 1, 654.0],
+        ["A", ["EM3.17", "EM12.70"], 1, 609.4],
+        ["B", ["D5.00", "EM12.70"], 1, 623.9],
+        ["C", ["EM3.17", "EM9.53"], 1, 654.1],
       ]);
       const lines = manifest(r.dir);
       expect(lines.filter((l) => l.startsWith("# tool:")).length).toBe(2);
