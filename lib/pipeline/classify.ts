@@ -1142,6 +1142,20 @@ function classSegsToGeomSegs(segs: ClassSeg[], poly: Pt[]): Seg[] | null {
  * because short chords break the offsetter's joins; a
  * convex spline blob never vanishes (9999). Ceil 3 dp /
  * 9999 never-vanishes, the collapse_mm convention.
+ * Band cost cap decision (v426polybandcost, polyisland-
+ * bands §4.2): when the sibling's contour_bands_mm scan
+ * lands with its <=256-seg cap, keep the cap — censused
+ * on fbc6db86, no >256-seg chord loop forms at any
+ * standard offset above this max (coarse-feature mixed
+ * forms max past the largest standard offset after lobe
+ * recovery; densified forms collapse monotone toward 0;
+ * poly_band_cost.test.ts pins). A full scan past the cap
+ * is minutes per island at 0.5-1.5s/probe, and geometric
+ * decimation does not transfer (banding is a join-
+ * breakage artifact of the flown densification). Revisit
+ * only on a censused >256 standard-offset band, via
+ * bounded point-probes of the standard offsets on the
+ * flown loop. Base-relative: re-measure on stack rebase.
  * Degenerate/hostile geometry (non-finite points, fewer
  * than 3 distinct chord vertices, zero area, a circle seg
  * mixed in) reads 9999 — never skip on no proof. */
