@@ -606,6 +606,12 @@ describe("estFinish: concave filleted notch child prices the signed shrink", () 
 // Controls: stadium spike (theta = pi, collapse = half-width)
 // prices nothing past collapse and linear before it — no
 // field owed; absent/hostile tip_arcs price as today.
+// Mixed convex+concave (verifier §5): a rounded L child
+// (5 convex r2 + concave inner-corner fillet r2, P154.850
+// S8.000) — the concave arc's signed term prices uncapped
+// at toolR, contour flown 148.566 at toolR 1 and 132.379
+// at 3.175; convex-only records over-priced by 0.429 /
+// 1.363 mm (incr 31.782 / 9.884 vs flown 31.696 / 9.793).
 describe("estFinish: filleted hairpin tip arc-vanish add-back", () => {
   const base = { perimeter_mm: 320, depth_mm: 8, loop_count: 1, shrink: 8 };
   const incr = (c: ReturnType<typeof child>, t = tool) =>
@@ -652,6 +658,27 @@ describe("estFinish: filleted hairpin tip arc-vanish add-back", () => {
     ).toBeCloseTo(4.619, 3);
   });
 
+  test("mixed L: concave fillet prices uncapped, EM6.35 incr 9.793", () => {
+    expect(
+      incr(child(154.85, 8, 10, [
+        [1.570796, 2], [1.570796, 2], [1.570796, 2],
+        [1.570796, 2], [1.570796, 2], [-1.570796, 2],
+      ])),
+    ).toBeCloseTo(9.793, 3);
+  });
+
+  test("mixed L at toolR 1 (EM2.0): incr 31.696, contour flown 148.566", () => {
+    expect(
+      incr(
+        child(154.85, 8, 10, [
+          [1.570796, 2], [1.570796, 2], [1.570796, 2],
+          [1.570796, 2], [1.570796, 2], [-1.570796, 2],
+        ]),
+        makeEndmill(2.0, st),
+      ),
+    ).toBeCloseTo(31.696, 3);
+  });
+
   test("collapse gate still wins: hw2 rf0.5 at EM6.35 prices nothing", () => {
     expect(incr(child(107.671, 24.38, 2.21, [[2.942256, 0.5]]))).toBeCloseTo(0, 3);
   });
@@ -661,10 +688,13 @@ describe("estFinish: filleted hairpin tip arc-vanish add-back", () => {
   });
 
   test("hostile tip_arcs price as today, never invented", () => {
-    // Sweep at/past pi (stadium form), concave sweep, absurd
-    // radius, non-finite entries: no add-back, linear stands.
+    // Sweep at/past pi either sign (stadium form), zero
+    // sweep, absurd radius, non-finite entries: no add-back,
+    // linear stands. (A concave sweep inside (-pi, 0) is a
+    // valid signed arc now — the mixed-L pins above.)
     expect(incr(child(105.883, 12.877, 6.404, [[Math.PI, 1]]))).toBeCloseTo(5.31, 3);
-    expect(incr(child(105.883, 12.877, 6.404, [[-2.9, 1]]))).toBeCloseTo(5.31, 3);
+    expect(incr(child(105.883, 12.877, 6.404, [[-Math.PI, 1]]))).toBeCloseTo(5.31, 3);
+    expect(incr(child(105.883, 12.877, 6.404, [[0, 1]]))).toBeCloseTo(5.31, 3);
     expect(incr(child(105.883, 12.877, 6.404, [[3.14, 1e9]]))).toBeCloseTo(5.31, 3);
     expect(incr(child(105.883, 12.877, 6.404, [[Number.NaN, 1]]))).toBeCloseTo(5.31, 3);
     expect(incr(child(105.883, 12.877, 6.404, [[2.652, -1]]))).toBeCloseTo(5.31, 3);

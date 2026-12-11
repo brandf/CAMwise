@@ -1711,9 +1711,13 @@ describe("contourFactors outerChannels (v426nonrecttrimrecord)", () => {
 });
 
 // filletedTipArcs (v426hairpinfilletedtip, hairpinsteiner
-// §4.2): convex tangent arcs of a child outline, [sweep, r]
-// winding-normalised — the arc-vanish add-back records.
-// Tangent tri-spike hw2 L20 rf0.5 reads [[2.942256, 0.5]];
+// §4.2): signed tangent arcs of a child outline, [sweep, r]
+// winding-normalised (concave sweep negative) — the
+// arc-vanish add-back records. Tangent tri-spike hw2 L20
+// rf0.5 reads [[2.942256, 0.5]]; a rounded L (5 convex r2 +
+// concave inner-corner fillet r2) reads five [pi/2, 2] and
+// one [-pi/2, 2] (dropping the concave arc over-priced the
+// flown contour by 0.429 mm at d 1, 1.363 at d 3.175);
 // stadium (sweep pi), concave filleted notch (signed miter
 // sum negative), kinked tip (non-tangent neighbours), sharp
 // hairpin (junction turn past the flip), and a plain rect
@@ -1779,6 +1783,47 @@ describe("filletedTipArcs (v426hairpinfilletedtip)", () => {
       expect(theta).toBeCloseTo(Math.PI / 2, 9);
       expect(r).toBe(2);
     }
+  });
+
+  test("rounded L reads five convex arcs and one signed concave arc", () => {
+    // L 40x40, convex corners r2 x5, concave inner corner
+    // filleted r2 (centre (22,22), tangent points (22,20) /
+    // (20,22)): P154.850 S8.000, flown contour 148.566 at
+    // d 1 and 132.379 at d 3.175 — exact only with the
+    // concave term priced uncapped.
+    const tips = filletedTipArcs([
+      line(2, 0, 38, 0), arc(38, 2, 2, -90, 0),
+      line(40, 2, 40, 18), arc(38, 18, 2, 0, 90),
+      line(38, 20, 22, 20), arc(22, 22, 2, 180, 270),
+      line(20, 22, 20, 38), arc(18, 38, 2, 0, 90),
+      line(18, 40, 2, 40), arc(2, 38, 2, 90, 180),
+      line(0, 38, 0, 2), arc(2, 2, 2, 180, 270),
+    ]);
+    expect(tips.length).toBe(6);
+    const convex = tips.filter(([theta]) => theta > 0);
+    const concave = tips.filter(([theta]) => theta < 0);
+    expect(convex.length).toBe(5);
+    for (const [theta, r] of convex) {
+      expect(theta).toBeCloseTo(Math.PI / 2, 9);
+      expect(r).toBe(2);
+    }
+    expect(concave.length).toBe(1);
+    expect(concave[0]![0]).toBeCloseTo(-Math.PI / 2, 9);
+    expect(concave[0]![1]).toBe(2);
+  });
+
+  test("concave fillet alone (sharp convex corners) reads signed", () => {
+    // Same L with sharp convex corners: the lone concave
+    // arc still corrects the signed-shrink linear form
+    // (flown 150.712 at d 1 vs linear 151.142).
+    const tips = filletedTipArcs([
+      line(0, 0, 40, 0), line(40, 0, 40, 20), line(40, 20, 22, 20),
+      arc(22, 22, 2, 180, 270),
+      line(20, 22, 20, 40), line(20, 40, 0, 40), line(0, 40, 0, 0),
+    ]);
+    expect(tips.length).toBe(1);
+    expect(tips[0]![0]).toBeCloseTo(-Math.PI / 2, 9);
+    expect(tips[0]![1]).toBe(2);
   });
 
   test("stadium spike (sweep pi) carries no record", () => {

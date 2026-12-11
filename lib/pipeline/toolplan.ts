@@ -1075,10 +1075,11 @@ function childContourLength(
   // when a concave filleted notch carries the baseline
   // (notch+spike signed-only 93.877 vs flown 102.406). An
   // absent, malformed, or implausible tip_arcs (sweep
-  // outside (0, pi), non-positive/absurd radius, total
-  // add-back past the perimeter — a valid fillet's add-back
-  // is bounded by its tangent lengths, inside the perimeter)
-  // is no signal and prices as before.
+  // outside (-pi, pi) or zero, non-positive/absurd radius,
+  // total correction past the perimeter in magnitude — a
+  // valid fillet's correction is bounded by its tangent
+  // lengths, inside the perimeter) is no signal and prices
+  // as before.
   if ((signedValid || plausibleShrink(child.shrink)) && Array.isArray(child.tip_arcs)) {
     let delta = 0;
     let valid = child.tip_arcs.length <= 64;
@@ -1087,15 +1088,29 @@ function childContourLength(
       const r = Array.isArray(entry) ? entry[1] : undefined;
       if (
         typeof theta !== "number" || !Number.isFinite(theta) ||
-        !(theta > 0) || !(theta < Math.PI) ||
+        theta === 0 || !(theta > -Math.PI) || !(theta < Math.PI) ||
         typeof r !== "number" || !Number.isFinite(r) || !(r > 0) || r > 1000
       ) {
         valid = false;
         break;
       }
-      delta += (2 * Math.tan(theta / 2) - theta) * Math.min(toolR, r);
+      // A concave tangent arc (theta < 0, a filleted inner
+      // corner) is the mirror term: the flown contour shrinks
+      // it by its sweep at every toolR (the arc grows, never
+      // vanishes), so the signed-miter linear form over-prices
+      // by (2*tan(|theta|/2) - |theta|) * toolR, uncapped —
+      // the same signed term priced at toolR instead of
+      // min(toolR, r) (rounded L child, 5 convex r2 + concave
+      // fillet r2: contour 148.566 at toolR 1 and 132.379 at
+      // 3.175, flown exact). But a valid signed_shrink baseline
+      // already prices concave arcs at their sweep, so concave
+      // entries are skipped there — applying them again would
+      // double-count the notch.
+      if (theta < 0 && signedValid) continue;
+      delta +=
+        (2 * Math.tan(theta / 2) - theta) * (theta > 0 ? Math.min(toolR, r) : toolR);
     }
-    if (valid && Number.isFinite(delta) && delta >= 0 && delta <= perim) {
+    if (valid && Number.isFinite(delta) && Math.abs(delta) <= perim) {
       contour += delta;
     }
   }

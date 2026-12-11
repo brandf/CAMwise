@@ -686,7 +686,7 @@ export function concaveNotchShrink(segs: ClassSeg[]): number | null {
   return factor;
 }
 
-/** A child outline's convex tangent arcs for the arc-vanish
+/** A child outline's signed tangent arcs for the arc-vanish
  * add-back (v426hairpinfilletedtip, hairpinsteiner §4.2): a
  * filleted hairpin tip spreads its ~pi turn over a tangent
  * arc, so loopShrink's curved-run miter value 2*tan(theta/2)
@@ -697,9 +697,19 @@ export function concaveNotchShrink(segs: ClassSeg[]): number | null {
  * shrink*d + (2*tan(theta/2) - theta) * min(d, r) per arc,
  * exact on every tangent form measured (tri spike hw2 rf0.5
  * contour 77.496 at d 1.5875 vs linear 68.970; rounded rect
- * r2 x4 54.600 vs 51.166). Returns [sweep_rad, radius_mm]
- * per convex arc (sweep in (0, pi), winding-normalised)
- * whose neighbours are tangent at both ends (a kinked arc's
+ * r2 x4 54.600 vs 51.166). A concave tangent arc (a filleted
+ * inner corner) carries the mirror term: its signed miter
+ * value in the shrink is 2*tan(theta/2) < 0, but the flown
+ * contour shrinks it by its sweep theta < 0 at every d (the
+ * arc grows, never vanishes), so the linear form over-prices
+ * by (2*tan(|theta|/2) - |theta|) * d, uncapped — measured
+ * on a rounded L child (5 convex r2 + concave fillet r2,
+ * P154.850 S8.000): over flown by 0.429 at d 1 and 1.363 mm
+ * at d 3.175 when the concave arc was dropped. Returns
+ * [sweep_rad, radius_mm] per tangent arc, sweep signed
+ * (convex positive, concave negative, |sweep| in (0, pi),
+ * winding-normalised), whose neighbours are tangent at both
+ * ends (a kinked arc's
  * junctions carry their own detour terms — measured
  * under-read 3.121 mm on a 160deg kinked tip — so it carries
  * no record). Empty when the add-back's baseline is not the
@@ -803,7 +813,7 @@ export function filletedTipArcs(segs: ClassSeg[]): [number, number][] {
   if (!(signed > 0) || signed > 1000 || !Number.isFinite(signed)) return [];
   const out: [number, number][] = [];
   for (const a of arcs) {
-    if (!(a.theta > 0)) continue;
+    if (a.theta === 0) continue;
     // Tangent at both ends: the junction turns into and out
     // of the arc vanish (the kink floor contourFactors uses).
     const turnIn = turns[(a.i - 1 + n) % n]!;

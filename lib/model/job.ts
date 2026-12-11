@@ -409,17 +409,20 @@ export interface IslandRecord {
  * predating the field) and the estimator prices the
  * linear/Steiner form as before.
  * `tip_arcs` (v426hairpinfilletedtip, hairpinsteiner §4.2):
- * the child's convex tangent arcs as [sweep_rad, radius_mm]
- * pairs. A filleted hairpin tip spreads its ~pi turn over the
- * arc, so no sharp junction exists for a hairpin factor to
- * read, and the miter shrink (2*tan(theta/2) per arc run)
- * under-prices the flown wall contour by
- * (2*tan(theta/2) - theta) * min(toolR, r) per arc — the arc
- * shrinks by its sweep while it survives (toolR < r) and its
- * neighbours miter at the virtual sharp corner once it
- * vanishes, the add-back capped at r. Emitted only for
- * tangent convex arcs with sweep in (0, pi); absent means no
- * such arc (or a record predating the field) and the
+ * the child's signed tangent arcs as [sweep_rad, radius_mm]
+ * pairs (convex sweep positive, concave negative). A filleted
+ * hairpin tip spreads its ~pi turn over the arc, so no sharp
+ * junction exists for a hairpin factor to read, and the miter
+ * shrink (2*tan(theta/2) per arc run) under-prices the flown
+ * wall contour by (2*tan(theta/2) - theta) * min(toolR, r)
+ * per convex arc — the arc shrinks by its sweep while it
+ * survives (toolR < r) and its neighbours miter at the virtual
+ * sharp corner once it vanishes, the add-back capped at r. A
+ * concave tangent arc (filleted inner corner) is the mirror:
+ * the linear form over-prices by the same signed term at
+ * toolR, uncapped (the arc grows, never vanishes). Emitted
+ * only for tangent arcs with |sweep| in (0, pi); absent means
+ * no such arc (or a record predating the field) and the
  * estimator prices the linear/Steiner form as before. */
 export interface ChildOuterRecord {
   bbox_mm: [number, number, number, number];
