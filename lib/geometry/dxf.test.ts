@@ -1450,3 +1450,114 @@ describe("DXF signature — code-2 section/table names (v426sigcode2pad)", () =>
     expect(dxfSignature(written)).toBe(BASE_SIG);
   });
 });
+
+// ---- v426sigblockentlayer: pseudo-entities in ENTITIES ----
+// BLOCK/ENDBLK (and LAYER/TABLE/ENDTAB) inside ENTITIES are
+// invalid forms (sigblockssection §4 residual). On base the lib
+// reader defaulted their layer to "" (checker: "0") and treated
+// their code-2 name as a section flip, swallowing the contents
+// and every following entity (an inner code 8 even overwrote
+// the BLOCK layer). The checker additionally collected a
+// LAYER-in-ENTITIES code 2 as a layer-table name and dropped
+// the entity. Canonical (ezdxf: BLOCK/ENDBLK stay in
+// modelspace with their contents following; LAYER/TABLE in
+// ENTITIES refused, so decision-pinned): pseudo-entities in
+// ENTITIES sign as unknowns (layer, type), absent code 8
+// defaults layer "0", code 2 is their name — never a section
+// flip, never a layer-table record. Literals computed
+// independently in CPython (hashlib over canonical tuples +
+// sorted layers {0, Defpoints, WALL}); pinned identically in
+// scripts/dxf-check.test.ts.
+describe("DXF signature — pseudo-entities in ENTITIES (v426sigblockentlayer)", () => {
+  const TBL =
+    "  0\nSECTION\n  2\nTABLES\n  0\nTABLE\n  2\nLAYER\n" +
+    "  0\nLAYER\n  2\nWALL\n 70\n0\n  0\nENDTAB\n  0\nENDSEC\n";
+  const E = (body: string): string =>
+    TBL + `  0\nSECTION\n  2\nENTITIES\n${body}  0\nENDSEC\n  0\nEOF\n`;
+  const line = (x = 0): string =>
+    `  0\nLINE\n  8\nWALL\n 10\n${x}.0\n 20\n0.0\n 11\n1.0\n 21\n1.0\n`;
+  const lw =
+    "  0\nLWPOLYLINE\n  8\nWALL\n 90\n2\n 70\n0\n" +
+    " 10\n0.0\n 20\n0.0\n 10\n1.0\n 20\n1.0\n";
+  const block = (name: string): string =>
+    `  0\nBLOCK\n  2\n${name}\n 10\n0.0\n 20\n0.0\n`;
+  const endblk = (name: string): string => `  0\nENDBLK\n  2\n${name}\n`;
+  const BLOCK_SIG =
+    "21935fbfb2e928141e7887269da2d637ee8a0cbda54bfc635bcdb229adf51c27";
+
+  test("BLOCK..ENDBLK in ENTITIES signs pseudo-entities + contents", () => {
+    expect(dxfSignature(E(block("WIDGET") + line(5) + endblk("WIDGET") + line()))).toBe(BLOCK_SIG);
+    // The block name is not signed and never flips section state.
+    expect(dxfSignature(E(block("ENTITIES") + line(5) + endblk("ENTITIES") + line()))).toBe(BLOCK_SIG);
+    expect(dxfSignature(E(block("TABLES") + line(5) + endblk("TABLES") + line()))).toBe(BLOCK_SIG);
+    // Missing ENDBLK: contents still sign.
+    expect(dxfSignature(E(block("WIDGET") + line(5)))).not.toBe(BLOCK_SIG);
+    expect(parseDxf(E(block("WIDGET") + line(5))).map((e) => [e.layer, e.ent])).toEqual([
+      ["0", "BLOCK"],
+      ["WALL", "LINE"],
+    ]);
+  });
+
+  test("absent code 8 defaults pseudo-entity layer to 0; code 8 wins", () => {
+    expect(dxfSignature(E(block("WIDGET")))).toBe(
+      "e8b712029a6510f20f69a8e45fc280e0e84713fb5b45740d7f77ed0e3080716b",
+    );
+    expect(dxfSignature(E("  0\nBLOCK\n  8\nWALL\n  2\nWIDGET\n"))).toBe(
+      "04e14557938dd9c6ba457c9706f61696ead131ac6f7247a0159215177d86a530",
+    );
+    expect(dxfSignature(E(`  0\nENDBLK\n  8\nWALL\n  2\nWIDGET\n${line()}`))).toBe(
+      "520c12d2e31ab64fa84d7063395fc9f9ac50ccd31445c181cd3376706a4eb34d",
+    );
+  });
+
+  test("nested BLOCK and LWPOLYLINE contents survive", () => {
+    expect(
+      dxfSignature(
+        E(block("OUTER") + block("INNER") + line(5) + endblk("INNER") + endblk("OUTER") + line()),
+      ),
+    ).toBe("cc31eaa42c7564721d9f845b1096f0d4205f80d50a492a61b0623ae8a9402cb0");
+    const lwText = E(block("WIDGET") + lw + endblk("WIDGET") + lw);
+    expect(dxfSignature(lwText)).toBe(
+      "1911af6b8ee4a7ece87ca597ff6abe5dfe86d01fc45a8818006449409b1c1ca4",
+    );
+    expect(parseLwpl(lwText).map((p) => p.layer)).toEqual(["WALL", "WALL"]);
+  });
+
+  test("LAYER/TABLE/ENDTAB in ENTITIES sign as unknowns, collect no layer", () => {
+    const layerText = E(`  0\nLAYER\n  2\nBOGUS\n${line()}`);
+    expect(dxfSignature(layerText)).toBe(
+      "073ad4c348c464f57c8c3b47b0b491555b4b551cd55a63a7f8414a332f4e69f8",
+    );
+    expect(dxfLayers(layerText)).toEqual(["WALL"]);
+    expect(dxfSignature(E(`  0\nLAYER\n  8\nWALL\n  2\nBOGUS\n${line()}`))).toBe(
+      "0a783f1e55cc6409198fe0f119d2e3bd71d95a4cc3f2c99d300561700b3c1a78",
+    );
+    const tableText = E(
+      `  0\nTABLE\n  2\nLAYER\n  0\nLAYER\n  2\nBOGUS\n  0\nENDTAB\n${line()}`,
+    );
+    expect(dxfSignature(tableText)).toBe(
+      "2a57a2b62b2464cf4c67065ac880f3525ff0cc88fae456f8839dfca06a910c3e",
+    );
+    expect(dxfLayers(tableText)).toEqual(["WALL"]);
+    expect(
+      dxfSignature(E(block("TABLES") + "  0\nLAYER\n  2\nBOGUS\n" + endblk("TABLES") + line())),
+    ).toBe("d694cd566ea179ffb5334004b8cb9b2e0824ee1fa5087d588439f8267ab7b2d9");
+  });
+
+  test("typed stream keeps contents; cross-shift write drops pseudo-entities", () => {
+    const text = E(block("WIDGET") + line(5) + endblk("WIDGET") + line());
+    expect(extractEntities(text).map((e) => [e.layer, e.type])).toEqual([
+      ["WALL", "LINE"],
+      ["WALL", "LINE"],
+    ]);
+    // Writer emits pipeline types only: re-signing the written
+    // file signs exactly the two LINEs (fixed point thereafter).
+    const written = writeDxf(extractEntities(text), ["WALL"]);
+    expect(dxfSignature(written)).toBe(
+      "5d44fe334491b25da105dbb1a2f96eb2011640537842366ee45007bbe3f18352",
+    );
+    expect(dxfSignature(writeDxf(extractEntities(written), ["WALL"]))).toBe(
+      dxfSignature(written),
+    );
+  });
+});

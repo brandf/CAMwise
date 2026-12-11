@@ -781,3 +781,84 @@ describe("dxfSignature — code-2 section/table names (v426sigcode2pad)", () => 
     ).toBe(BASE_SIG);
   });
 });
+
+// ---- v426sigblockentlayer: pseudo-entities in ENTITIES ----
+// Same literals as lib/geometry/dxf.test.ts (agreement by
+// shared literal; this checker imports no lib code). BLOCK/
+// ENDBLK in ENTITIES already signed correctly here; the RED
+// leg is LAYER/TABLE/ENDTAB in ENTITIES, whose code 2 this
+// checker collected as a layer-table name while dropping the
+// entity. Canonical: pseudo-entities in ENTITIES sign as
+// unknowns (layer, type), absent code 8 defaults "0", code 2
+// is their name — never a layer-table record.
+describe("dxfSignatureText — pseudo-entities in ENTITIES (v426sigblockentlayer)", () => {
+  const TBL =
+    "  0\nSECTION\n  2\nTABLES\n  0\nTABLE\n  2\nLAYER\n" +
+    "  0\nLAYER\n  2\nWALL\n 70\n0\n  0\nENDTAB\n  0\nENDSEC\n";
+  const E = (body: string): string =>
+    TBL + `  0\nSECTION\n  2\nENTITIES\n${body}  0\nENDSEC\n  0\nEOF\n`;
+  const line = (x = 0): string =>
+    `  0\nLINE\n  8\nWALL\n 10\n${x}.0\n 20\n0.0\n 11\n1.0\n 21\n1.0\n`;
+  const lw =
+    "  0\nLWPOLYLINE\n  8\nWALL\n 90\n2\n 70\n0\n" +
+    " 10\n0.0\n 20\n0.0\n 10\n1.0\n 20\n1.0\n";
+  const block = (name: string): string =>
+    `  0\nBLOCK\n  2\n${name}\n 10\n0.0\n 20\n0.0\n`;
+  const endblk = (name: string): string => `  0\nENDBLK\n  2\n${name}\n`;
+  const BLOCK_SIG =
+    "21935fbfb2e928141e7887269da2d637ee8a0cbda54bfc635bcdb229adf51c27";
+
+  test("BLOCK..ENDBLK in ENTITIES signs pseudo-entities + contents", () => {
+    expect(dxfSignatureText(E(block("WIDGET") + line(5) + endblk("WIDGET") + line()))).toBe(BLOCK_SIG);
+    expect(dxfSignatureText(E(block("ENTITIES") + line(5) + endblk("ENTITIES") + line()))).toBe(BLOCK_SIG);
+    expect(dxfSignatureText(E(block("TABLES") + line(5) + endblk("TABLES") + line()))).toBe(BLOCK_SIG);
+    expect(parseDxf(E(block("WIDGET") + line(5))).entities.map((e) => [e.layer, e.type])).toEqual([
+      ["0", "BLOCK"],
+      ["WALL", "LINE"],
+    ]);
+  });
+
+  test("absent code 8 defaults pseudo-entity layer to 0; code 8 wins", () => {
+    expect(dxfSignatureText(E(block("WIDGET")))).toBe(
+      "e8b712029a6510f20f69a8e45fc280e0e84713fb5b45740d7f77ed0e3080716b",
+    );
+    expect(dxfSignatureText(E("  0\nBLOCK\n  8\nWALL\n  2\nWIDGET\n"))).toBe(
+      "04e14557938dd9c6ba457c9706f61696ead131ac6f7247a0159215177d86a530",
+    );
+    expect(dxfSignatureText(E(`  0\nENDBLK\n  8\nWALL\n  2\nWIDGET\n${line()}`))).toBe(
+      "520c12d2e31ab64fa84d7063395fc9f9ac50ccd31445c181cd3376706a4eb34d",
+    );
+  });
+
+  test("nested BLOCK and LWPOLYLINE contents survive", () => {
+    expect(
+      dxfSignatureText(
+        E(block("OUTER") + block("INNER") + line(5) + endblk("INNER") + endblk("OUTER") + line()),
+      ),
+    ).toBe("cc31eaa42c7564721d9f845b1096f0d4205f80d50a492a61b0623ae8a9402cb0");
+    expect(dxfSignatureText(E(block("WIDGET") + lw + endblk("WIDGET") + lw))).toBe(
+      "1911af6b8ee4a7ece87ca597ff6abe5dfe86d01fc45a8818006449409b1c1ca4",
+    );
+  });
+
+  test("LAYER/TABLE/ENDTAB in ENTITIES sign as unknowns, collect no layer", () => {
+    const layerText = E(`  0\nLAYER\n  2\nBOGUS\n${line()}`);
+    expect(dxfSignatureText(layerText)).toBe(
+      "073ad4c348c464f57c8c3b47b0b491555b4b551cd55a63a7f8414a332f4e69f8",
+    );
+    expect(parseDxf(layerText).layers).toEqual(["WALL"]);
+    expect(dxfSignatureText(E(`  0\nLAYER\n  8\nWALL\n  2\nBOGUS\n${line()}`))).toBe(
+      "0a783f1e55cc6409198fe0f119d2e3bd71d95a4cc3f2c99d300561700b3c1a78",
+    );
+    const tableText = E(
+      `  0\nTABLE\n  2\nLAYER\n  0\nLAYER\n  2\nBOGUS\n  0\nENDTAB\n${line()}`,
+    );
+    expect(dxfSignatureText(tableText)).toBe(
+      "2a57a2b62b2464cf4c67065ac880f3525ff0cc88fae456f8839dfca06a910c3e",
+    );
+    expect(parseDxf(tableText).layers).toEqual(["WALL"]);
+    expect(
+      dxfSignatureText(E(block("TABLES") + "  0\nLAYER\n  2\nBOGUS\n" + endblk("TABLES") + line())),
+    ).toBe("d694cd566ea179ffb5334004b8cb9b2e0824ee1fa5087d588439f8267ab7b2d9");
+  });
+});
