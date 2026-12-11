@@ -75,6 +75,7 @@ import {
   unionBoundingBoxes,
   surfaceTopHeightfieldMinZ,
   offsetLoop,
+  offsetLoopAll,
   loopCollapseMm,
   loopOutwardMaxMm,
   loopTrimEvents,
@@ -2572,6 +2573,156 @@ export function islandWallGapMm(outerSegs: ClassSeg[], islandSegs: ClassSeg[]): 
     if (best <= 0) return 0;
   }
   return best;
+}
+
+/** Island reach from the wall (mm, v426islandthickness-
+ * field): the farthest island-REGION point's distance to
+ * the pocket outline, as a sampled lower bound floored to
+ * 3 dp — or null when the reach sits within measurement
+ * tolerance of the 0.01 hairline threshold (the record
+ * then carries no field and consumers price/refuse as
+ * today). Threshold-exact at 0.01, the generator's clip
+ * boundary (measured: sliver reach < 0.01 flies 26,
+ * reach >= 0.01 clips 0): a sampled point at >= 0.01
+ * proves thick, and hairline is emitted only when the
+ * whole region is proven < 0.01 — boundary intervals
+ * refined until max(endpoint distances) + interval/2
+ * (distance-to-wall is 1-Lipschitz along the boundary)
+ * is < 0.01, plus an eroded-pocket containment check
+ * proving no interior point reaches 0.01 (a square filling the
+ * pocket at gap 0.004 has boundary reach 0.004 but
+ * interior reach ~30 and clips; boundary-only reach would
+ * falsely hairline it). Node caps return null rather than
+ * an unproven value. */
+export function islandWallReachMm(
+  outerSegs: ClassSeg[],
+  islandSegs: ClassSeg[],
+  islandPoly: Pt[],
+  outerPoly: Pt[],
+): number | null {
+  if (!outerSegs.length || !islandSegs.length) return null;
+  const f = (x: number, y: number) => distToClassSegs(x, y, outerSegs);
+  const floor3 = (v: number) => Math.floor((v + 1e-9) * 1000) / 1000;
+  // Boundary intervals with exact on-seg midpoints: each
+  // interval is a param range of one seg (poly edges become
+  // line segs), len its arc length.
+  type Interval = {
+    sg: ClassSeg; t0: number; t1: number; len: number;
+    fa: number; fb: number;
+  };
+  const pointAt = (sg: ClassSeg, t: number): Pt => {
+    if (sg.kind === "line") {
+      return { x: sg.p1.x + (sg.p2.x - sg.p1.x) * t, y: sg.p1.y + (sg.p2.y - sg.p1.y) * t };
+    }
+    if (sg.kind === "arc" || sg.kind === "circle") {
+      const a0 = sg.kind === "arc" ? sg.a0 : 0;
+      const sweep = sg.kind === "arc" ? pyMod(sg.a1 - sg.a0, 360) || 360 : 360;
+      const a = ((a0 + sweep * t) * Math.PI) / 180;
+      return { x: sg.c.x + sg.r * Math.cos(a), y: sg.c.y + sg.r * Math.sin(a) };
+    }
+    const pts = sg.pts;
+    const ft = Math.min(pts.length - 1, Math.max(0, t * (pts.length - 1)));
+    const i = Math.min(pts.length - 2, Math.floor(ft));
+    const u = ft - i;
+    const a = pts[i]!, b = pts[i + 1]!;
+    return { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u };
+  };
+  const segLen = (sg: ClassSeg): number => {
+    if (sg.kind === "line") return Math.hypot(sg.p2.x - sg.p1.x, sg.p2.y - sg.p1.y);
+    if (sg.kind === "arc" || sg.kind === "circle") {
+      const sweep = sg.kind === "arc" ? pyMod(sg.a1 - sg.a0, 360) || 360 : 360;
+      return (sg.r * sweep * Math.PI) / 180;
+    }
+    let L = 0;
+    for (let i = 0; i + 1 < sg.pts.length; i++) {
+      L += Math.hypot(sg.pts[i + 1]!.x - sg.pts[i]!.x, sg.pts[i + 1]!.y - sg.pts[i]!.y);
+    }
+    return L;
+  };
+  let sampled = 0;
+  const stack: Interval[] = [];
+  // Poly segs expand to per-edge lines: their param is not
+  // arc-length uniform, so interval lengths would lie.
+  const boundarySegs: ClassSeg[] = islandSegs.flatMap((sg) =>
+    sg.kind === "poly"
+      ? sg.pts.slice(0, -1).map((a, i): ClassSeg => ({
+          kind: "line", p1: a, p2: sg.pts[i + 1]!,
+        }))
+      : [sg],
+  );
+  for (const sg of boundarySegs) {
+    const L = segLen(sg);
+    if (!(L > 0) || !Number.isFinite(L)) continue;
+    const n = Math.max(1, Math.ceil(L / 0.5));
+    let prevT = 0;
+    let prevF = f(pointAt(sg, 0).x, pointAt(sg, 0).y);
+    sampled = Math.max(sampled, prevF);
+    for (let i = 1; i <= n; i++) {
+      const t = i / n;
+      const pt = pointAt(sg, t);
+      const fv = f(pt.x, pt.y);
+      sampled = Math.max(sampled, fv);
+      stack.push({ sg, t0: prevT, t1: t, len: L / n, fa: prevF, fb: fv });
+      prevT = t;
+      prevF = fv;
+    }
+  }
+  if (!stack.length) return null;
+  if (sampled >= 0.01) return floor3(sampled);
+  // Refine boundary intervals that could still hide a
+  // >= 0.01 point until every interval is proven < 0.01.
+  let nodes = 0;
+  while (stack.length) {
+    const iv = stack.pop()!;
+    if (Math.max(iv.fa, iv.fb) + iv.len / 2 < 0.01) continue;
+    if (iv.len < 0.00025 || ++nodes > 100000) return null;
+    const tm = (iv.t0 + iv.t1) / 2;
+    const pm = pointAt(iv.sg, tm);
+    const fm = f(pm.x, pm.y);
+    sampled = Math.max(sampled, fm);
+    if (sampled >= 0.01) return floor3(sampled);
+    stack.push({ sg: iv.sg, t0: iv.t0, t1: tm, len: iv.len / 2, fa: iv.fa, fb: fm });
+    stack.push({ sg: iv.sg, t0: tm, t1: iv.t1, len: iv.len / 2, fa: fm, fb: iv.fb });
+  }
+  // Boundary proven hairline; the interior must prove it
+  // too (filling-square form). Points at distance >= 0.01
+  // from the wall form the eroded pocket (outer offset
+  // inward 0.01); the island boundary lies strictly inside
+  // the 0.01 band, so it cannot cross the eroded boundary
+  // — an interior deep point exists iff an eroded lobe is
+  // contained in the island, i.e. an eroded boundary point
+  // lies inside the island polygon. Offset failure reads
+  // absent (null), never hairline.
+  if (islandPoly.length < 3 || outerPoly.length < 3) return null;
+  let erodedPts: Pt[] = [];
+  if (outerSegs.length === 1 && outerSegs[0]!.kind === "circle") {
+    const c = outerSegs[0]!;
+    if (c.r <= 0.01) {
+      erodedPts = [c.c];
+    } else {
+      for (let i = 0; i < 72; i++) {
+        const a = (i * 5 * Math.PI) / 180;
+        erodedPts.push({
+          x: c.c.x + (c.r - 0.01) * Math.cos(a),
+          y: c.c.y + (c.r - 0.01) * Math.sin(a),
+        });
+      }
+    }
+  } else {
+    const geom = classSegsToGeomSegs(outerSegs, outerPoly);
+    if (geom === null) return null;
+    const d = polySignedArea(outerPoly) > 0 ? -0.01 : 0.01;
+    const lobes = offsetLoopAll({ layer: "", segs: geom, closed: true }, d);
+    if (!lobes.length) return null;
+    erodedPts = lobes.flatMap((lobe) => loopPoints({ segs: lobe }));
+  }
+  for (const pt of erodedPts) {
+    if (!pointInPolygon(pt.x, pt.y, islandPoly)) continue;
+    const fv = f(pt.x, pt.y);
+    if (fv >= 0.01 - 1e-6) return Math.max(0.01, floor3(fv));
+    return null;
+  }
+  return floor3(sampled);
 }
 
 /** Proving face for the true island-to-wall gap
@@ -5244,6 +5395,12 @@ async function classifySolid(
                 !floorFilletByPocket.has(q))
               .map((q) => ({ poly: q.poly, innerPolys: q.innerPolys })))
           : null;
+        // v426islandthicknessfield: the island region's
+        // reach from the wall — separates the hairline
+        // island (reach < 0.01, finish flies behind it)
+        // from the thick one at gap <= 0.01 (clips), which
+        // wall_gap_mm alone cannot.
+        const wallReach = islandWallReachMm(segs, innerSegs, innerPoly, poly);
         // V4.24 slice 8: the island's record for the estimator
         // — perimeter (the contour length is perim +
         // 2*pi*toolR), bbox (the blocked-interval model), start
@@ -5264,6 +5421,7 @@ async function classifySolid(
             start_mm: istart,
             outward_mm: iout,
             ...(wallGap !== null ? { wall_gap_mm: wallGap } : {}),
+            ...(wallReach !== null ? { wall_reach_mm: wallReach } : {}),
             ...(wallGapFace !== null
               ? {
                   wall_gap_face_mm: wallGapFace.map((v) => pyRound(v, 3)) as
@@ -5317,7 +5475,12 @@ async function classifySolid(
         // planner's wall_gap_mm guard refuses the won't-fly
         // finish instead.
         const gap = Math.min(bboxGap, wallGap ?? Infinity);
-        if (gap > 0) {
+        // A proven hairline island (reach < 0.01) is not a
+        // channel: the finish ring passes behind it, so its
+        // gap does not fold — folding 0.004 left no tool
+        // fitting the pocket at all (v426islandthickness-
+        // field). Thick/absent reach folds as before.
+        if (gap > 0 && !(wallReach !== null && wallReach < 0.01)) {
           const rec = layers[layerIndex.get(name)!]!;
           if (rec.est.min_width_mm !== undefined) {
             rec.est.min_width_mm = pyRound(Math.min(rec.est.min_width_mm, gap), 3);

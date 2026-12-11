@@ -211,6 +211,29 @@ export interface IslandRecord {
    * understated one is unrefutable from stored fields and
    * trusted as emitted (v426boguswallgap). */
   wall_gap_mm?: number;
+  /** Island reach from the wall (mm, v426islandthickness-
+   * field): the farthest island-REGION point's distance to
+   * the pocket outline — gap + thickness along the deepest
+   * reach, interior included (an island filling the pocket
+   * at gap 0.004 has boundary reach 0.004 but region reach
+   * ~30). Sampled lower bound floored to 3 dp, threshold-
+   * exact at 0.01: reach < 0.01 is a proven hairline (the
+   * finish ring passes behind it and flies — generator
+   * measured reach < 0.01 flies, reach >= 0.01 clips), so
+   * the estimator prices it and the planner admits its
+   * finish and the classifier does not fold its gap into
+   * min_width; reach >= 0.01 is proven thick, so the
+   * guarded clip proof and the planner refusal stand at
+   * gap <= 0.01 (the hairline bound's over-price closes).
+   * Absent means the layer predates the field or the reach
+   * sat within measurement tolerance of 0.01: consumers
+   * price/refuse as today, never invented. Consumers
+   * validate it: reach is a max where wall_gap_mm is a
+   * min, so reach < wall_gap_mm is inconsistent, and reach
+   * past gap + island bbox diagonal is geometrically
+   * impossible — either earns no signal (bogus hand-written
+   * values price/refuse as today). */
+  wall_reach_mm?: number;
   /** Proving face for wall_gap_mm (v426wallgapface): the
    * outer-boundary segment [x1, y1, x2, y2] attaining
    * the true gap, 3 dp. wall_gap_mm alone names no proving

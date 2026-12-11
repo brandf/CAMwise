@@ -45,6 +45,8 @@ import {
   toolplanSettings,
   type PlanInputLayer,
 } from "./toolplan.ts";
+import { islandWallReachMm } from "./classify.ts";
+import type { ClassSeg } from "../geometry/index.ts";
 import type { ToolplanConfig } from "../model/index.ts";
 
 const CFG: ToolplanConfig = {
@@ -235,5 +237,142 @@ describe("planner: wall_reach_mm admits the hairline finish", () => {
       wall_gap_mm: 6, wall_reach_mm: 0.005,
     }), { bbox_mm: [0, 0, 70, 70], perimeter_mm: 280, min_width_mm: 14 });
     expect(finishEntries(L)).not.toContain("EM6.35");
+  });
+});
+
+describe("classifier: islandWallReachMm measures region reach", () => {
+  const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
+    kind: "line",
+    p1: { x: x1, y: y1 },
+    p2: { x: x2, y: y2 },
+  });
+  const rectSegs = (x0: number, y0: number, x1: number, y1: number): ClassSeg[] => [
+    line(x0, y0, x1, y0),
+    line(x1, y0, x1, y1),
+    line(x1, y1, x0, y1),
+    line(x0, y1, x0, y0),
+  ];
+  const polyOf = (pts: [number, number][]) => pts.map(([x, y]) => ({ x, y }));
+  const outer = rectSegs(20, 20, 80, 80);
+  const outerPoly = polyOf([[20, 20], [80, 20], [80, 80], [20, 80]]);
+
+  test("sliver gap 0.004 thickness 0.001: reach 0.005 hairline", () => {
+    const islSegs = rectSegs(79.995, 40, 79.996, 60);
+    const poly = polyOf([[79.995, 40], [79.996, 40], [79.996, 60], [79.995, 60]]);
+    expect(islandWallReachMm(outer, islSegs, poly, outerPoly)).toBe(0.005);
+  });
+
+  test("thick touching island: reach 20", () => {
+    const islSegs = rectSegs(60, 40, 80, 60);
+    const poly = polyOf([[60, 40], [80, 40], [80, 60], [60, 60]]);
+    expect(islandWallReachMm(outer, islSegs, poly, outerPoly)).toBe(20);
+  });
+
+  test("square filling the pocket gap 0.004: interior reach thick", () => {
+    // Boundary reach 0.004; region reach ~30. Boundary-only
+    // measurement would falsely hairline a clipped finish.
+    const islSegs = rectSegs(20.004, 20.004, 79.996, 79.996);
+    const poly = polyOf([
+      [20.004, 20.004], [79.996, 20.004], [79.996, 79.996], [20.004, 79.996],
+    ]);
+    const reach = islandWallReachMm(outer, islSegs, poly, outerPoly);
+    expect(reach).not.toBeNull();
+    expect(reach!).toBeGreaterThanOrEqual(0.01);
+  });
+
+  test("C strip following the wall: reach hairline", () => {
+    const pts: [number, number][] = [
+      [20.004, 20.004], [79.996, 20.004], [79.996, 79.996], [20.004, 79.996],
+      [20.004, 79.995], [79.995, 79.995], [79.995, 20.005], [20.005, 20.005],
+    ];
+    const segs = pts.map((a, i) => {
+      const b = pts[(i + 1) % pts.length]!;
+      return line(a[0], a[1], b[0], b[1]);
+    });
+    const reach = islandWallReachMm(outer, segs, polyOf(pts), outerPoly);
+    expect(reach).not.toBeNull();
+    expect(reach!).toBeLessThan(0.01);
+  });
+
+  test("notch L strip wall_gap 0.004: reach hairline", () => {
+    const notchOuter = [
+      line(0, 0, 70, 0), line(70, 0, 70, 70), line(70, 70, 44, 70),
+      line(44, 70, 44, 44), line(44, 44, 0, 44), line(0, 44, 0, 0),
+    ];
+    const pts: [number, number][] = [
+      [14, 43.995], [43.996, 43.995], [43.996, 65], [43.995, 65],
+      [43.995, 43.996], [14, 43.996],
+    ];
+    const segs = pts.map((a, i) => {
+      const b = pts[(i + 1) % pts.length]!;
+      return line(a[0], a[1], b[0], b[1]);
+    });
+    const reach = islandWallReachMm(notchOuter, segs, polyOf(pts), polyOf([[0,0],[70,0],[70,70],[44,70],[44,44],[0,44]]));
+    expect(reach).not.toBeNull();
+    expect(reach!).toBeLessThan(0.01);
+  });
+
+  test("reach boundary: 0.01 thick, 0.009 hairline", () => {
+    const atSegs = rectSegs(79.99, 40, 79.996, 60);
+    const atPoly = polyOf([[79.99, 40], [79.996, 40], [79.996, 60], [79.99, 60]]);
+    expect(islandWallReachMm(outer, atSegs, atPoly, outerPoly)).toBe(0.01);
+    const underSegs = rectSegs(79.991, 40, 79.996, 60);
+    const underPoly = polyOf([[79.991, 40], [79.996, 40], [79.996, 60], [79.991, 60]]);
+    expect(islandWallReachMm(outer, underSegs, underPoly, outerPoly)).toBe(0.009);
+  });
+
+  test("circle island in circle pocket: reach is far-side depth", () => {
+    const reach = islandWallReachMm(
+      [{ kind: "circle", c: { x: 0, y: 0 }, r: 30 }],
+      [{ kind: "circle", c: { x: 15, y: 0 }, r: 10 }],
+      polyOf([[25, 0], [15, 10], [5, 0], [15, -10]]),
+      polyOf([[30, 0], [0, 30], [-30, 0], [0, -30]]),
+    );
+    // Boundary point (5,0) is 25 from the wall; sampled max
+    // within sampling tolerance of it, floored.
+    expect(reach).not.toBeNull();
+    expect(reach!).toBeGreaterThan(24.9);
+    expect(reach!).toBeLessThanOrEqual(25);
+  });
+});
+
+describe("attributed two-loop composition: hairline loop flies, thick loop clips", () => {
+  const twoLoop = (): PlanInputLayer => pocket({
+    perimeter_mm: 376.992, area_mm2: 5340.708, depth_mm: 8,
+    min_width_mm: 60, corner_radius_mm: 0,
+    bbox_mm: [20, 20, 200, 80], loop_count: 2, shrink: 12.566,
+    loop_rings: [
+      { perim_mm: 188.496, shrink: 6.283, notches: [], collapse_mm: 30, bbox_mm: [20, 20, 80, 80] },
+      { perim_mm: 188.496, shrink: 6.283, notches: [], collapse_mm: 30, bbox_mm: [140, 20, 200, 80] },
+    ],
+    island_count: 2,
+    islands: [
+      isl({
+        perim_mm: 40.002, bbox_mm: [79.995, 40, 79.996, 60],
+        start_mm: [79.996, 50], outward_mm: [1, 0],
+        loop_index: 0, wall_gap_mm: 0.004, wall_reach_mm: 0.005,
+      }),
+      isl({
+        perim_mm: 62.832, bbox_mm: [175, 40, 195, 60],
+        start_mm: [195, 50], outward_mm: [1, 0],
+        loop_index: 1, wall_gap_mm: 5, wall_reach_mm: 25,
+      }),
+    ],
+  });
+
+  test("estFinish subtracts only the thick loop", () => {
+    const price = estFinish(twoLoop(), tool, st, []);
+    expect(price).toBeGreaterThan(0);
+    expect(price).toBeLessThan(40);
+  });
+
+  test("planner admits partial EM6.35, note names loop 2", () => {
+    const { plans, error } = planTools([twoLoop()], st, 70, { P01: 10 });
+    expect(error).toBeNull();
+    const fin = plans.flatMap((pl) =>
+      pl.layers.filter((l) => l.kind === "finish" && l.tool_id === "EM6.35"),
+    );
+    expect(fin.length).toBeGreaterThan(0);
+    expect(fin[0]!.note).toContain("clips loop 2 of 2");
   });
 });

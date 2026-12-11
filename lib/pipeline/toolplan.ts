@@ -675,6 +675,44 @@ function plausibleIslandRecord(isl: IslandRec): boolean {
   );
 }
 
+/** The island's validated wall reach (v426islandthickness-
+ * field), or null when absent/bogus — no signal, consumers
+ * price/refuse as today. Reach is a max where wall_gap_mm
+ * is a min, so reach under the recorded gap is
+ * inconsistent; reach past gap + island bbox diagonal is
+ * geometrically impossible (every island point sits within
+ * the diagonal of the gap-attaining boundary point), as is
+ * reach past the loop bbox diagonal. Either earns no
+ * signal: a bogus hairline claim never admits/prices a
+ * clipped finish, a bogus thick claim never zeroes/refuses
+ * a flown one. An understated reach inside those bounds is
+ * unrefutable from stored fields and trusted as emitted,
+ * the wall_gap trust model. */
+function islandWallReach(
+  isl: IslandRec,
+  loopBb: [number, number, number, number] | null,
+): number | null {
+  const reach = isl.wall_reach_mm;
+  if (typeof reach !== "number" || !Number.isFinite(reach) ||
+      reach < 0 || reach > 10000) return null;
+  const ib = isl.bbox_mm;
+  if (!plausibleRecordBox(ib)) return null;
+  const gap = isl.wall_gap_mm;
+  const validGap = typeof gap === "number" && Number.isFinite(gap) && gap >= 0
+    ? gap : null;
+  if (validGap !== null && reach < validGap - 0.002) return null;
+  const diag = Math.hypot(ib[2] - ib[0], ib[3] - ib[1]);
+  const boundGap = validGap ?? (loopBb !== null
+    ? Math.min(ib[0] - loopBb[0], loopBb[2] - ib[2], ib[1] - loopBb[1], loopBb[3] - ib[3])
+    : null);
+  if (boundGap !== null && reach > boundGap + diag + 0.002) return null;
+  if (loopBb !== null &&
+      reach > Math.hypot(loopBb[2] - loopBb[0], loopBb[3] - loopBb[1]) + 0.002) {
+    return null;
+  }
+  return reach;
+}
+
 function plausibleChildRecord(c: ChildRec): boolean {
   return (
     plausibleRecordPerim(c.perimeter_mm) &&
@@ -5879,13 +5917,21 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
  * wall_gap_mm blocks the bbox arm too; absent wall_gap_mm
  * with a bbox gap in the band still zeroes, as the
  * classifier always emits the field and that form is
- * old/hand stored only. The cost is the thick touching
- * island over-pricing (23.269 vs flown 0) until a thickness
- * field exists. The planner's finish-selection refusal
- * (islandFinishClipGapMm) and the min_width fold stand: they
- * refuse a finish that might clip, the safe direction for
- * selection, where the estimator must not zero one that
- * flies.
+ * old/hand stored only. The thickness field now exists
+ * (v426islandthicknessfield): islands[].wall_reach_mm, the
+ * farthest island-region point's distance to the wall.
+ * Reach < 0.01 is a proven hairline and blocks every proof
+ * for that island (closing the absent-wall_gap reentrant
+ * form when the field is present); reach >= 0.01 is proven
+ * thick and the guarded proof stands at gap <= 0.01 (the
+ * thick touching over-price closes; the proof stays
+ * sibling-guarded — a step ring cannot rescue a thick
+ * island, measured, but the reach point's proving face is
+ * not recorded, so the guard is the conservative form).
+ * Absent/bogus reach keeps the bound above. The planner's
+ * finish-selection refusal and the min_width fold read the
+ * same field: a proven hairline finish is admitted and its
+ * gap does not fold.
  *
  * Child loops (childouterprice §4.1, v426childclipprice):
  * with child_outers present and no complete loop_rings
@@ -6489,14 +6535,21 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
            ib[2] > loopBb[2] + 0.002 || ib[3] > loopBb[3] + 0.002)) return false;
       let bboxGap: number | null = null;
       const wallGap = isl.wall_gap_mm;
+      // Reach (v426islandthicknessfield): proven hairline
+      // blocks every proof; proven thick lifts the hairline
+      // bound below and the guarded proof stands.
+      const reach = islandWallReach(isl, loopBb);
+      if (reach !== null && reach < 0.01) return false;
+      const thick = reach !== null && reach >= 0.01;
       if (
+        !thick &&
         typeof wallGap === "number" && Number.isFinite(wallGap) &&
         wallGap >= 0 && wallGap <= 0.01
       ) return false;
       if (loopBb !== null) {
         bboxGap = Math.min(ib[0] - loopBb[0], loopBb[2] - ib[2], ib[1] - loopBb[1], loopBb[3] - ib[3]);
         const gaps = [ib[0] - loopBb[0], loopBb[2] - ib[2], ib[1] - loopBb[1], loopBb[3] - ib[3]];
-        if (gaps.some((g) => g <= 0.01)) return false;
+        if (!thick && gaps.some((g) => g <= 0.01)) return false;
         const proving = gaps.map((g) => g < tool.dia_mm - 0.01 - 1e-9);
         if (proving.some(Boolean) && !stepPossible(ib, loopBb, proving, identity, noOutlineExemption)) return true;
       }
@@ -8517,7 +8570,16 @@ export function pricedTravelSeconds(ordered: readonly E3Entry[]): {
  * reentrant face can sit anywhere inside the bbox gap) and
  * is trusted exactly as a classifier value. With no usable
  * layer bbox there is no bound to validate against and the
- * value is trusted as today. */
+ * value is trusted as today; an absent wall_gap_mm still
+ * never blocks.
+ *
+ * Reach (v426islandthicknessfield): a proven hairline
+ * island (wall_reach_mm < 0.01, validated) never clips —
+ * the ring passes behind it and the finish flies, so it
+ * neither refuses nor counts as a clipped loop in the
+ * partial admission. Proven thick / absent / bogus reach
+ * refuses exactly as above. */
+>>>>>>> c56aeaea (v426islandthicknessfield M2: wall_reach_mm island thickness/reach field — classifier emits region reach (boundary interval refinement + eroded-pocket interior proof, floor 3dp threshold-exact at 0.01, filling-square interior-deep thick), hairline reach<0.01 blocks estFinish proofs + planner admits + no min_width fold, thick reach>=0.01 restores guarded zero at gap<=0.01, bogus reach (NaN/negative/<gap/>gap+diag) no signal; five-job pins unchanged 240.6/167.2/210.3/680.7/5363.0)
 interface IslandFinishClip {
   /** First clipping island's gap in record order — the
    * refusal note's gap, as before. */
@@ -8588,6 +8650,8 @@ function islandFinishClip(
   const clipping: { isl: (typeof islands)[number]; gap: number }[] = [];
   for (const isl of islands) {
     if (childHosted(isl)) continue;
+    const reach = islandWallReach(isl, lb);
+    if (reach !== null && reach < 0.01) continue;
     const ib = isl.bbox_mm;
     if (!validBox(ib)) continue;
     const gap = isl.wall_gap_mm;
@@ -8849,6 +8913,8 @@ function islandFinishClip(
   for (const isl of islands) {
     if (childHosted(isl) || rescuedIslands.has(isl)) continue;
     const lb = rings[isl.loop_index!]!.bbox_mm;
+    const reach = islandWallReach(isl, lb ?? null);
+    if (reach !== null && reach < 0.01) continue;
     const bboxClips = lb !== undefined && Math.min(
       isl.bbox_mm[0] - lb[0], lb[2] - isl.bbox_mm[2],
       isl.bbox_mm[1] - lb[1], lb[3] - isl.bbox_mm[3],
