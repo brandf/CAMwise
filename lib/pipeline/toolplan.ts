@@ -6052,6 +6052,32 @@ export function estPocket(
  * correction owns the land segment at stack). Degenerate
  * records (non-positive/non-finite/non-array) price
  * nothing; absent field prices the factor.
+ * delta unsubtracted.
+ * Elbow/chamber lobe band (v426elbowlobeband,
+ * nonrecttrimrecord §4.1): a non-rectangular excursion
+ * whose void clearance exceeds mouth/2 (hook, spiral,
+ * bulb chamber, dovetail) bridges at d > mouth/2 but a
+ * void lobe survives until d reaches the clearance, and
+ * the factor over-prices the whole band (hook s6 flown
+ * 226.540 vs factor 275.861 at d 3.175; bulb 263.204 vs
+ * 286.498; spiral d 2.05 lobe 22.849). contour_outer_lobes
+ * [mouth, chain, factorExc, clearance, d0, lobe0, ...]
+ * carries lobe-perimeter knots sampled from the
+ * generator's erosion of the void extended past the
+ * mouth; in the band d0 = mouth/2 + 0.02 <= d <
+ * clearance the correction is (chain - mouth) +
+ * factorExc*d - E - lobe(d), E the bridge excess, read
+ * through the 2pi cap on the first applied record, and
+ * clamped so the record never prices above the factor.
+ * At d >= clearance it prices nothing — the bridged
+ * regime is the channel record's gate
+ * (v426nonrecttrimrecord contour_outer_channels),
+ * disjoint by construction; below d0 (the offsetter's
+ * pinch band) and absent/hostile records price the
+ * factor. A lobe-band bridge switches the loop to the
+ * trimming offsetter like a filled notch, so the
+ * filled+shallow delta applies (bulb+shallow flown
+ * 263.760 exact with delta; hook+shallow resid 0.100).
  * Stored-bench decision (v426storedestfallback census, pinned
  * in stored_est_fallback.test.ts): all 16 stored PROFILE_THRU
  * ests lack the contour fields (loop_count 1 throughout), and
@@ -6307,11 +6333,62 @@ function outerContourPerim(
     }
   }
   if (kinkExcess > 1000 * Math.max(1, contours)) return steiner;
-  const factorUncapped =
+  const uncappedFactor =
     e.contour_sharp + e.contour_round - 2 * b + arcSweep - kinkExcess;
-  const factorRaw = factorUncapped;
-  const factor = Math.min(factorUncapped, 2 * Math.PI * contours);
+  const factor = Math.min(uncappedFactor, 2 * Math.PI * contours);
   let exact = perim + factor * d;
+  // Elbow/chamber lobe-band records (v426elbowlobeband,
+  // see the docstring): [mouth, chain, factorExc,
+  // clearance, d0, lobe0, ...] price bridged + lobe in
+  // the band d0 <= d < clearance only — at/above
+  // clearance the bridged form is the channel record's
+  // regime, below d0 the factor stands, so the two
+  // records never double-correct. Hostile records
+  // (non-array, non-finite, mouth outside (0, 50], chain
+  // not exceeding the mouth or the perimeter, clearance
+  // not past the band, knots unsorted / rising / out of
+  // bounds) price nothing.
+  const lobes = (Array.isArray(e.contour_outer_lobes)
+    ? e.contour_outer_lobes
+    : []
+  ).filter((rec): rec is number[] => {
+    if (!Array.isArray(rec) || rec.length < 8 || rec.length % 2 !== 0) return false;
+    if (!rec.every((v) => typeof v === "number" && Number.isFinite(v))) return false;
+    const [w, len, fexc, clear] = rec as [number, number, number, number];
+    if (!(w > 0 && w <= 50)) return false;
+    if (!(len > w && len <= perim + 0.01)) return false;
+    if (Math.abs(fexc) > 100) return false;
+    if (!(clear > w / 2 + 0.04 && clear <= 50)) return false;
+    if (rec[4]! < w / 2 + 0.015 || rec[4]! >= clear) return false;
+    for (let k = 4; k < rec.length; k += 2) {
+      if (rec[k]! > clear) return false;
+      if (k > 4 && rec[k]! <= rec[k - 2]!) return false;
+      if (rec[k + 1]! < 0 || rec[k + 1]! > len + w) return false;
+      if (k > 4 && rec[k + 1]! > rec[k - 1]! + 1e-9) return false;
+    }
+    return true;
+  });
+  const lobeCorr: number[] = [];
+  for (const rec of lobes) {
+    const [w, len, fexc, clear] = rec as [number, number, number, number];
+    if (d < rec[4]! || d >= clear) continue;
+    let lobe = rec[rec.length - 1]!;
+    for (let k = 4; k + 3 < rec.length; k += 2) {
+      if (d >= rec[k]! && d <= rec[k + 2]!) {
+        lobe =
+          rec[k + 1]! +
+          ((rec[k + 3]! - rec[k + 1]!) * (d - rec[k]!)) / (rec[k + 2]! - rec[k]!);
+        break;
+      }
+    }
+    const bridge = 2 * d * Math.asin(Math.min(1, w / (2 * d))) - w;
+    // The cap already absorbed (factor - uncappedFactor)*d
+    // of the excursion's factor terms; the first applied
+    // record's correction reads through it so the priced
+    // contour is bridged + lobe, not cap-shortened twice.
+    const capAdj = lobeCorr.length === 0 ? (factor - uncappedFactor) * d : 0;
+    lobeCorr.push(Math.max(0, len - w + fexc * d - bridge - lobe + capAdj));
+  }
   // Rectangular-notch trim corrections (v426trimrecord, see
   // the docstring): applied after the cap — the cap bounds
   // the kink excess elsewhere on the outline, the notch
@@ -6404,7 +6481,14 @@ function outerContourPerim(
     },
   );
   const bridging = channels.filter(([w, , , clr]) => d > w / 2 && d >= clr);
-  const trimPath = contours === 1 && (anyFilled || bridging.length > 0);
+  // Single trimPath boolean OR across filled notch,
+  // bridging channel, and lobe-band bridge: the
+  // shallow-notch delta subtracts once however many
+  // records switch the loop (elbowlobeband flag).
+  const trimPath =
+    contours === 1 &&
+    (anyFilled || bridging.length > 0 || lobeCorr.length > 0);
+  for (const corr of lobeCorr) exact -= corr;
   for (const rec of notchRecords) {
     const w = rec[0]!;
     const h = rec[1]!;
@@ -6448,7 +6532,7 @@ function outerContourPerim(
     }
   }
   {
-    let factorAfter = factorRaw;
+    let factorAfter = uncappedFactor;
     const cap = 2 * Math.PI * contours;
     for (const [w, len, fexc] of bridging) {
       const bridge = 2 * d * Math.asin(Math.min(1, w / (2 * d))) - w;
@@ -12272,6 +12356,7 @@ export function fixFacingLayers(
         ...(pest.contour_outer_notches ? { contour_outer_notches: pest.contour_outer_notches.map((r) => [...r] as typeof r) } : {}),
         ...(pest.contour_outer_notches ? { contour_outer_notches: [...pest.contour_outer_notches] } : {}),
         ...(pest.contour_outer_channels ? { contour_outer_channels: [...pest.contour_outer_channels] } : {}),
+        ...(pest.contour_outer_lobes ? { contour_outer_lobes: pest.contour_outer_lobes.map((r) => [...r]) } : {}),
         ...(pest.contour_kink_joins_out ? { contour_kink_joins_out: [...pest.contour_kink_joins_out] } : {}),
         // V4.26 exitanchor: the profile est carries the
         // facing entry anchor so an appended facing prices

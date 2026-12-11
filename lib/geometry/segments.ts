@@ -33,6 +33,7 @@
 // toFixed directly.
 
 import type { Pt } from "./loops.ts";
+import { offsetLoopAll } from "./offset.ts";
 
 /** One segment of the classifier's stream (Python tuple port). */
 export type ClassSeg =
@@ -2990,7 +2991,211 @@ export function contourFactors(segs: ClassSeg[]): {
       if (len > 1e-9 && Number.isFinite(len)) islandShortSegments.push(len);
     }
   }
-  return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, kinkJoins, outerNotches, outerVNotches, outerChannels, shortSegments, kinkJoinsOut, arcBites, islandShortSegments, outerLobes: [] };}
+  return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, kinkJoins, outerNotches, outerVNotches, outerChannels, shortSegments, outerLobes: outerLobeRecords(result.walkSegs, sign), kinkJoinsOut, arcBites, islandShortSegments };
+}
+
+/** Elbow/chamber lobe-band records (v426elbowlobeband,
+ * nonrecttrimrecord §4.1): a line-chain excursion between
+ * convex mouth corners on a straight edge (mouth neighbours
+ * collinear with the mouth, chain strictly on the interior
+ * side, simple void polygon) whose void clearance — the
+ * largest inscribed radius against the chain — exceeds
+ * mouth/2. In the band mouth/2 + 0.02 <= d < clearance the
+ * outward offset bridges the mouth and still flies the
+ * surviving void lobe (hook s6 lobe 4.734 at d 3.175, bulb
+ * 42.927, spiral five elbow lobes 22.849 at d 2.05,
+ * dovetail 25.946), so the record carries lobe-perimeter
+ * knots sampled from the generator's own erosion of the
+ * void extended past the mouth by one mouth width (the
+ * extension walls stand at the mouth corners, so the
+ * erosion is the lobe itself — including the dovetail
+ * transition bulge through the mouth plane, 42.686 at
+ * d 2.05 where plain void erosion reads 40.067; the
+ * 0.02 lower edge skips the offsetter's pinch band just
+ * past mouth closure). Knots adaptively subdivide to
+ * 0.05 mm chord deviation, at most 17. Rect/unequal
+ * notches (clearance ~ mouth/2), arc chains, kinked or
+ * non-collinear mouths, mouth > 50 mm and overlapping
+ * excursions (smallest mouth wins) carry no record and
+ * price the factor / the channel record's bridged form.
+ * Record: [mouth, chain, factorExc, clearance, d0, lobe0,
+ * ...], factorExc the chain junctions' factor terms
+ * (convex turn, concave 2*tan(turn/2), mouth corners
+ * included) — the bridged correction's decomposition. */
+function outerLobeRecords(
+  ws: { kind: ClassSeg["kind"]; entry: Pt; exit: Pt; turn: number }[],
+  sign: number,
+): number[][] {
+  const n = ws.length;
+  if (n < 6) return [];
+  const at = (i: number) => ws[((i % n) + n) % n]!;
+  const theta = (i: number) => sign * at(i).turn; // junction at exit of seg i
+  type Cand = { i: number; m: number; w: number; len: number; fexc: number; chain: Pt[]; md: Pt };
+  const cands: Cand[] = [];
+  for (let i = 0; i < n; i++) {
+    if (at(i - 1).kind !== "line" || at(i).kind !== "line") continue;
+    if (theta(i - 1) <= 0.02) continue; // convex mouth corner A
+    const A = at(i).entry;
+    const prev = at(i - 1);
+    const pl = Math.hypot(prev.exit.x - prev.entry.x, prev.exit.y - prev.entry.y);
+    if (pl <= 1e-9) continue;
+    const md = { x: (prev.exit.x - prev.entry.x) / pl, y: (prev.exit.y - prev.entry.y) / pl };
+    let len = 0;
+    const chain: Pt[] = [A];
+    for (let m = 1; m <= Math.min(128, n - 3); m++) {
+      const j = i + m - 1;
+      if (at(j).kind !== "line") break;
+      const B = at(j).entry;
+      const D = at(j).exit;
+      len += Math.hypot(D.x - B.x, D.y - B.y);
+      chain.push(D);
+      const crossD = sign * (md.x * (D.y - A.y) - md.y * (D.x - A.x));
+      if (m >= 2 && crossD < -1e-6) break; // chain left the interior side
+      if (m < 3 || Math.abs(crossD) > 1e-6) continue;
+      // Interior vertices strictly on the interior side; a
+      // touch/exterior vertex stays interior for larger m.
+      let ok = true;
+      for (let k = 1; k < chain.length - 1; k++) {
+        const c = sign * (md.x * (chain[k]!.y - A.y) - md.y * (chain[k]!.x - A.x));
+        if (c <= 1e-6) { ok = false; break; }
+      }
+      if (!ok) break;
+      if (theta(j) <= 0.02) continue; // convex mouth corner D
+      const next = at(j + 1);
+      if (next.kind !== "line") continue;
+      const nl = Math.hypot(next.exit.x - next.entry.x, next.exit.y - next.entry.y);
+      if (nl <= 1e-9) continue;
+      const nd = { x: (next.exit.x - next.entry.x) / nl, y: (next.exit.y - next.entry.y) / nl };
+      if (nd.x * md.x + nd.y * md.y < 0.9999) continue;
+      const w = Math.hypot(D.x - A.x, D.y - A.y);
+      if (w <= 0 || w > 50) continue;
+      if ((D.x - A.x) * md.x + (D.y - A.y) * md.y <= 0) continue;
+      if (len <= w + 0.01) continue;
+      let fexc = 0;
+      let bad = false;
+      for (let k = i - 1; k <= j; k++) {
+        const t = theta(k);
+        if (Math.abs(t) >= 3.0) { bad = true; break; }
+        fexc += t > 0 ? t : 2 * Math.tan(t / 2);
+      }
+      if (bad || Math.abs(fexc) > 100) continue;
+      // Simple void polygon: non-adjacent chain segs disjoint.
+      const segInt = (a: Pt, b: Pt, c: Pt, d: Pt): boolean => {
+        const rx = b.x - a.x, ry = b.y - a.y, sx = d.x - c.x, sy = d.y - c.y;
+        const den = rx * sy - ry * sx;
+        if (Math.abs(den) < 1e-12) return false;
+        const t = ((c.x - a.x) * sy - (c.y - a.y) * sx) / den;
+        const u = ((c.x - a.x) * ry - (c.y - a.y) * rx) / den;
+        return t > 1e-9 && t < 1 - 1e-9 && u > 1e-9 && u < 1 - 1e-9;
+      };
+      for (let a = 0; a < m && ok; a++) {
+        for (let b = a + 2; b < m; b++) {
+          if (segInt(chain[a]!, chain[a + 1]!, chain[b]!, chain[b + 1]!)) { ok = false; break; }
+        }
+      }
+      if (!ok) continue;
+      cands.push({ i, m, w, len, fexc, chain: [...chain], md });
+    }
+  }
+  cands.sort((a, b) => a.w - b.w);
+  const used = new Set<number>();
+  const out: number[][] = [];
+  for (const c of cands) {
+    const idx = Array.from({ length: c.m }, (_, k) => (((c.i + k) % n) + n) % n);
+    if (idx.some((x) => used.has(x))) continue;
+    const V = c.chain;
+    const distChain = (p: Pt): number => {
+      let best = Infinity;
+      for (let k = 0; k < V.length - 1; k++) {
+        const a = V[k]!, b = V[k + 1]!;
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
+        best = Math.min(best, Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy)));
+      }
+      return best;
+    };
+    const inV = (p: Pt): boolean => {
+      let ins = false;
+      for (let k = 0; k < V.length; k++) {
+        const a = V[k]!, b = V[(k + 1) % V.length]!;
+        if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) ins = !ins;
+      }
+      return ins;
+    };
+    const xs = V.map((p) => p.x), ys = V.map((p) => p.y);
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    const nx = Math.max(11, Math.min(121, Math.ceil((x1 - x0) / 0.2) + 1));
+    const ny = Math.max(11, Math.min(121, Math.ceil((y1 - y0) / 0.2) + 1));
+    let bestPt = { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
+    let clear = -1;
+    for (let a = 0; a < nx; a++) {
+      for (let b = 0; b < ny; b++) {
+        const p = { x: x0 + ((x1 - x0) * a) / (nx - 1), y: y0 + ((y1 - y0) * b) / (ny - 1) };
+        if (!inV(p)) continue;
+        const d = distChain(p);
+        if (d > clear) { clear = d; bestPt = p; }
+      }
+    }
+    let step = Math.max(x1 - x0, y1 - y0) / 40;
+    while (step > 1e-5) {
+      let moved = false;
+      for (const [dx, dy] of [[step, 0], [-step, 0], [0, step], [0, -step], [step, step], [step, -step], [-step, step], [-step, -step]] as const) {
+        const p = { x: bestPt.x + dx, y: bestPt.y + dy };
+        if (!inV(p)) continue;
+        const d = distChain(p);
+        if (d > clear + 1e-12) { clear = d; bestPt = p; moved = true; }
+      }
+      if (!moved) step /= 2;
+    }
+    if (clear <= c.w / 2 + 0.04) continue;
+    // Lobe knots: erosion of the void extended past the
+    // mouth (extension walls at the mouth corners).
+    const A = V[0]!, D = V[V.length - 1]!;
+    const o = { x: sign * c.md.y, y: -sign * c.md.x };
+    const ext: Pt[] = [...V, { x: D.x + o.x * c.w, y: D.y + o.y * c.w }, { x: A.x + o.x * c.w, y: A.y + o.y * c.w }];
+    const extSegs = ext.map((p, k) => {
+      const q = ext[(k + 1) % ext.length]!;
+      return { kind: "line" as const, p1: p, p2: q };
+    });
+    const lobeP = (d: number): number =>
+      offsetLoopAll({ layer: "", segs: extSegs, closed: true }, -d)
+        .flat()
+        .reduce((sum, s) => {
+          if (s.kind === "line") return sum + Math.hypot(s.p2.x - s.p1.x, s.p2.y - s.p1.y);
+          let span = ((s.ccw ? s.a1 - s.a0 : s.a0 - s.a1) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
+          if (span === 0) span = 2 * Math.PI;
+          return sum + s.r * span;
+        }, 0);
+    const d0 = c.w / 2 + 0.02;
+    const dEnd = Math.floor(clear * 1000) / 1000;
+    if (dEnd <= d0 + 0.01) continue;
+    const knots: [number, number][] = [[d0, lobeP(d0)], [dEnd, lobeP(Math.max(d0, dEnd - 0.002))]];
+    const sub = (a: [number, number], b: [number, number], depth: number): void => {
+      if (knots.length >= 17 || depth > 10 || b[0] - a[0] < 0.015) return;
+      const dm = (a[0] + b[0]) / 2;
+      const pm = lobeP(dm);
+      if (Math.abs(pm - (a[1] + b[1]) / 2) > 0.05) {
+        knots.push([dm, pm]);
+        sub(a, [dm, pm], depth + 1);
+        sub([dm, pm], b, depth + 1);
+      }
+    };
+    sub(knots[0]!, knots[1]!, 0);
+    knots.sort((a, b) => a[0] - b[0]);
+    if (knots[0]![1] <= 0.05) continue;
+    // Monotone envelope (erosion pinch quirks can tick up
+    // near clearance): never price under the sampled lobe.
+    for (let k = knots.length - 2; k >= 0; k--) {
+      knots[k]![1] = Math.min(c.len + c.w, Math.max(knots[k]![1], knots[k + 1]![1]));
+    }
+    const corrAt = (d: number, p: number): number =>
+      c.len - c.w + c.fexc * d - (2 * d * Math.asin(Math.min(1, c.w / (2 * d))) - c.w) - p;
+    if (Math.max(corrAt(d0, knots[0]![1]), corrAt((d0 + dEnd) / 2, lobeP((d0 + dEnd) / 2))) <= 0.05) continue;
+    idx.forEach((x) => used.add(x));
+    out.push([c.w, c.len, c.fexc, clear, ...knots.flatMap(([d, p]) => [d, p])]);
+  }
+  return out;
+}
 
 /** Tangent of a segment at one of its ends, in traversal
  * direction: `entryIsE0` says the traversal entered at the

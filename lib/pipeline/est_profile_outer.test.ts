@@ -1511,17 +1511,17 @@ describe("estProfile/estFinish lobe band (v426elbowlobeband)", () => {
   test("bulb in band: estFinish shares the correction", () => {
     const withRec = estFinish(bulbLayer(), tool, st);
     const without = estFinish(bulbLayer({ contour_outer_lobes: undefined }), tool, st);
-    expect(without - withRec).toBeCloseTo(23.294 / 30, 2);
+    expect(without - withRec).toBeCloseTo((2 * 23.294) / 30, 2);
   });
 
-  test("dovetail in band: estProfile 29.744, not factor 31.570", () => {
+  test("dovetail in band: estProfile 29.756, not factor 31.570", () => {
     const L = layer({
       perimeter_mm: 248.792, depth_mm: 8, loop_count: 1,
       contour_sharp: 8, contour_round: 22.699,
       contour_round_joins: [[1.571, 10], [1.571, 10], [1.571, 10], [1.571, 10], [1.768, 10], [1.768, 10]],
       contour_outer_lobes: [doveRec],
     });
-    expect(estProfile(L, tool, st)).toBeCloseTo(29.744, 2);
+    expect(estProfile(L, tool, st)).toBeCloseTo(29.756, 2);
   });
 
   test("two hooks, two records: estProfile 32.450", () => {

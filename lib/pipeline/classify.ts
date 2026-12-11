@@ -2065,6 +2065,10 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
       // v426shortsegmentrecord: short mixed-segment records
       // concatenate (per outline), like contour_outer_notches.
       e0.contour_short_segments = [...(e0.contour_short_segments ?? []), ...((v as number[]) ?? [])];
+    } else if (k === "contour_outer_lobes") {
+      // v426elbowlobeband: lobe-band records concatenate
+      // (per outline), like contour_outer_notches.
+      e0.contour_outer_lobes = [...(e0.contour_outer_lobes ?? []), ...((v as number[][]) ?? [])];
     } else if (k === "contour_kink_joins_out") {
       // v426kinkfinish: outward kink-join records concatenate
       // (per outline), like contour_kink_joins.
@@ -6375,6 +6379,20 @@ async function classifySolid(
   // the other est fields (angles/lengths to 3 dp).
   const contourArcBites: [number, number, number, number, number, number, number][] =
     contour.arcBites.map((rec) => rec.map((v) => pyRound(v, 3)) as typeof rec);
+  // Lobe-band records (v426elbowlobeband): head fields
+  // rounded like the other est fields, clearance floored
+  // (the gate never reaches into the bridged regime),
+  // knot radii rounded (first ceiled past the pinch band),
+  // knot lobe perimeters ceiled (never under the lobe).
+  const contourOuterLobes: number[][] = contour.outerLobes.map((rec) =>
+    rec.map((v, idx) =>
+      idx === 3
+        ? Math.floor(v * 1000) / 1000
+        : idx === 4 || (idx >= 5 && idx % 2 === 1)
+          ? Math.ceil(v * 1000) / 1000
+          : pyRound(v, 3),
+    ),
+  );
   // Outward kink joins (v426kinkfinish): same inward
   // rounding, so the rounded descriptor never subtracts the
   // excess outside the measured window.
@@ -6420,6 +6438,7 @@ async function classifySolid(
   if (contourOuterVNotches.length) profEst.contour_outer_v_notches = contourOuterVNotches;
   if (contourOuterChannels.length) profEst.contour_outer_channels = contourOuterChannels;
   if (contourShortSegments.length) profEst.contour_short_segments = contourShortSegments;
+  if (contourOuterLobes.length) profEst.contour_outer_lobes = contourOuterLobes;
   if (contourKinkJoinsOut.length) profEst.contour_kink_joins_out = contourKinkJoinsOut;
   if (contourArcBites.length) profEst.contour_arc_bites = contourArcBites;
   // V4.24 E3 entry/exit redesign: the profile's entry anchor —
@@ -6557,6 +6576,7 @@ async function classifySolid(
         ...(contourOuterVNotches.length ? { contour_outer_v_notches: contourOuterVNotches } : {}),
         ...(contourOuterChannels.length ? { contour_outer_channels: contourOuterChannels } : {}),
         ...(contourShortSegments.length ? { contour_short_segments: contourShortSegments } : {}),
+        ...(contourOuterLobes.length ? { contour_outer_lobes: contourOuterLobes } : {}),
         ...(contourKinkJoinsOut.length ? { contour_kink_joins_out: contourKinkJoinsOut } : {}),
         ...(contourArcBites.length ? { contour_arc_bites: contourArcBites } : {}),
         // V4.24 E3 entry/exit redesign + V4.26 exitanchor:
