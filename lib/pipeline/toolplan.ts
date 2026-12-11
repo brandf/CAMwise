@@ -4857,7 +4857,13 @@ function childFilledPerim(
  * filled outline's rings form as runs. The run form is
  * exact where the filled outline is its bbox rectangle
  * (filled perimeter == bbox rect perimeter): ring k is the
- * bbox inset by dK = wallOff + k*stepover, and the kept
+ * bbox inset by dK = wallOff + k*pitch — the generator's
+ * floorR-capped ring pitch (v426bullchildrunpitch,
+ * signedfilledruns §4.5: stepping raw stepover priced a
+ * BR6.35R2.00 filled child at the flat tool's 12.853 s
+ * while pocketRings flies 6 rings to the flat 3; the
+ * caller passes the island branch pitch, byte-identical
+ * to stepover for planner endmills) — and the kept
  * intervals of its perimeter are those at distance
  * >= toolR - 0.01 from every ledge rect — per edge the
  * squared distance to a rect is piecewise quadratic with
@@ -4877,14 +4883,14 @@ function filledChildRuns(
   child: ChildOuterRecord,
   toolR: number,
   wallOff: number,
-  stepover: number,
+  pitch: number,
 ): {
   len: number;
   start: { x: number; y: number };
   end: { x: number; y: number };
   flatLen: number;
 }[] | null {
-  if (!(wallOff > 0) || !(stepover > 0)) return null;
+  if (!(wallOff > 0) || !(pitch > 0)) return null;
   const ledges: PocketNotch[] = [];
   let filledPerim = child.perimeter_mm;
   for (const n of Array.isArray(child.notches) ? child.notches : []) {
@@ -4921,7 +4927,7 @@ function filledChildRuns(
     flatLen: number;
   }[] = [];
   for (let k = 0; k <= 200; k++) {
-    const dK = wallOff + k * stepover;
+    const dK = wallOff + k * pitch;
     if (dK >= Math.min(W, H) / 2) break;
     const corners: [number, number][] = [
       [x0 + dK, y0 + dK],
@@ -6325,7 +6331,7 @@ function estPocketIsland(
             },
           }
         : {}),
-      filledRuns: filledChildRuns(c, toolR, wallOff, stepover),
+      filledRuns: filledChildRuns(c, toolR, wallOff, pitch),
       ...(childAllNotchesFill(c, toolR) &&
       plausibleShrink(c.shrink, 1) &&
       Math.abs(
@@ -6341,7 +6347,7 @@ function estPocketIsland(
       // runs form either, but the step overcut may rescue
       // the k=0 ring (islandChildRescuePossible). Bound
       // entry at the raw perimeter, the child's own start.
-      ...(!filledChildRuns(c, toolR, wallOff, stepover) &&
+      ...(!filledChildRuns(c, toolR, wallOff, pitch) &&
       ((c.collapse_mm !== undefined && Number.isFinite(c.collapse_mm) &&
         !childFilledPerim(c, toolR).filled && c.collapse_mm <= wallOff + 1e-9) ||
         cr <= wallOff) &&
