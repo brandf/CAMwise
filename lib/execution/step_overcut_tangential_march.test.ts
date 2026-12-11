@@ -18,12 +18,17 @@
 //   lean-west sibling: 0.0156 mm piece at the top corner.
 // Coalescing (v426fullheightsibling, awaiting cohort) masks these
 // line forms after the split; the root fix is strict-interior
-// entry in stepExtent: a march counts only if it enters the
-// region's strict interior (inside the outer loop, outside every
-// island, off every boundary) within the on-boundary tolerance
-// plus one march step. Tolerance-gap entries (gap 0.01/0.02,
+// entry as an existence check per shared interval: an interval
+// counts only if some march in it enters the region's strict
+// interior (inside the outer loop, outside every island, off
+// every boundary) within the on-boundary tolerance plus one
+// march step — genuine interval endpoints are themselves
+// tangential, so gating every sample would truncate genuine
+// intervals at their corners instead. Sub-0.05 mm intervals merge
+// the same way (they can never overcut; the tolerance invents
+// them at overlap corners). Tolerance-gap entries (gap 0.01/0.02,
 // lean-east west edge, disc near-tangent samples) enter strict
-// interior and are preserved; boundary-riding alone attains 0.
+// interior and keep their ungated bounds/depths byte-identical.
 //
 // Run: bun test lib/execution/step_overcut_tangential_march.test.ts
 import { describe, test, expect, afterAll } from "bun:test";

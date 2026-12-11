@@ -580,11 +580,35 @@ function criticalSamples(
 // the best extent. The extent is sampled at ~1 mm spacing plus
 // vertex-projection critical samples (above) and the minimum over
 // a sub-segment is taken.
+//
+// Boundary-riding alone creates no shared interval
+// (v426tangentialmarch): a sample whose outward march runs
+// tangentially along the deeper boundary — the notch corner of a
+// full-height sibling, a corner-touch region, a tangent disc —
+// never enters the region, yet the boundary-counts-as-inside
+// march measured full extent and invented a shared interval that
+// split the segment (a 0.0156 mm piece beside the corner,
+// offsetLoop null, the finish skipped whole). With
+// `strictEntryGate`, a march attains extent only if it enters the
+// region's strict interior — inside the outer loop, outside every
+// island, off every boundary — within the on-boundary tolerance
+// plus one march step (a sample may sit up to the tolerance
+// outside the region, so entry can take that long; a tangential
+// march is still on the boundary then, and a shallow exit never
+// enters). The gate is an existence check per shared interval /
+// arc, not a per-sample extent: the endpoints of a genuine shared
+// interval are themselves tangential (the corner sample marches
+// along the region's perpendicular edge), so gating every sample
+// would truncate genuine intervals at their corners and split
+// them instead. Interval bounds, extents and depths keep the
+// ungated measurement byte-identical; an interval in which no
+// march strictly enters is not shared at all.
 function stepExtent(
   p: Pt,
   n: Pt,
   deeper: PreparedRegion[],
   toolR: number,
+  strictEntryGate = false,
 ): { extent: number; into: string[] } {
   const per: { extent: number; name: string }[] = [];
   for (const prepared of deeper) {
@@ -638,6 +662,29 @@ function stepExtent(
           farOf(prepared.islandIndexes[i]!, isl, q),
       );
     };
+    // Strict-interior entry gate (see the header comment): within
+    // tolerance + one march step the march must be strictly inside
+    // the removal region — off every boundary, not merely riding
+    // one. The epsilon only separates exact boundary contact
+    // (distance ~0) from a genuine shallow entry.
+    const strictEntry = !strictEntryGate ||
+      [STEP_OVERCUT_MARCH_MM, STEP_OVERCUT_TOL_MM + STEP_OVERCUT_MARCH_MM]
+        .some((d) => {
+          const q = { x: p.x + n.x * d, y: p.y + n.y * d };
+          // !(dist <= eps), not dist > eps: a NaN-poisoned
+          // distance (hostile island) must stay verbatim —
+          // the ungated march invents nothing there, so the
+          // gate must not invent an unshared interval either.
+          return (
+            pointInLoop(q, region.pts) &&
+            !(distToLoop(q, region.pts) <= 1e-9) &&
+            islands.every((isl) => !pointInLoop(q, isl) && !(distToLoop(q, isl) <= 1e-9))
+          );
+        });
+    if (!strictEntry) {
+      per.push({ extent: 0, name: region.name });
+      continue;
+    }
     let t = 0;
     for (let d = STEP_OVERCUT_MARCH_MM; d <= toolR + 1e-9; d += STEP_OVERCUT_MARCH_MM) {
       const q = { x: p.x + n.x * d, y: p.y + n.y * d };
@@ -717,7 +764,14 @@ export function stepOvercutOffsets(
     if (s.kind === "arc") {
       const minExt = Math.min(...ext.map((e) => e.extent));
       outSegs.push(s);
-      if (minExt > STEP_OVERCUT_TOL_MM) {
+      // A tangential arc (every march riding the boundary) is not
+      // shared: some sample must strictly enter (see stepExtent).
+      const strictSomewhere = minExt > STEP_OVERCUT_TOL_MM &&
+        samples.some((sm) =>
+          stepExtent(sm.p, stepOutwardAt(s, sm.p), prepared, toolR, true).extent >
+            STEP_OVERCUT_TOL_MM
+        );
+      if (strictSomewhere) {
         outDepth.push(Math.max(0, toolR - minExt));
         ext.forEach((e) => e.into.forEach((name) => intoSet.add(name)));
       } else {
@@ -748,16 +802,53 @@ export function stepOvercutOffsets(
     });
     const lineAt = (a: number, b: number): Seg => ({ kind: "line", p1: pointAt(a), p2: pointAt(b) });
     const cuts = [0, ...bounds, 1];
+    // Classify each cut interval: shared only when some march in
+    // it strictly enters the deeper region (see stepExtent) — a
+    // tangential-only interval (notch corner, corner-touch,
+    // tangent disc) is unshared and merges with its unshared
+    // neighbours instead of splitting the segment. A sub-0.05 mm
+    // interval merges the same way: it can never overcut (the
+    // shortening below needs two radii), and the on-boundary
+    // tolerance invents such pieces at corners whose sample sits
+    // inside the region (overlap sibling ends). Genuine intervals
+    // keep their ungated bounds exactly.
+    const strictIn = (t0: number, t1: number): boolean => {
+      const midT = (t0 + t1) / 2;
+      if (
+        stepExtent(pointAt(midT), stepOutwardAt(s, pointAt(midT)), prepared, toolR, true)
+          .extent > STEP_OVERCUT_TOL_MM
+      ) {
+        return true;
+      }
+      return samples.some((sm) =>
+        sm.t > t0 && sm.t < t1 &&
+        stepExtent(sm.p, stepOutwardAt(s, sm.p), prepared, toolR, true).extent >
+          STEP_OVERCUT_TOL_MM
+      );
+    };
+    const keptShared: boolean[] = [];
     for (let c = 0; c + 1 < cuts.length; c++) {
       const t0 = cuts[c]!, t1 = cuts[c + 1]!;
-      if ((t1 - t0) * L < 0.05) {
-        outSegs.push(lineAt(t0, t1));
+      const midT = (t0 + t1) / 2;
+      const em = stepExtent(pointAt(midT), stepOutwardAt(s, pointAt(midT)), prepared, toolR);
+      keptShared.push(
+        (t1 - t0) * L >= 0.05 && em.extent > STEP_OVERCUT_TOL_MM && strictIn(t0, t1),
+      );
+    }
+    for (let c = 0; c + 1 < cuts.length; c++) {
+      const t0 = cuts[c]!, t1 = cuts[c + 1]!;
+      if (!keptShared[c]) {
+        // Merge a run of unshared intervals into one piece.
+        let end = t1;
+        while (c + 2 < cuts.length && !keptShared[c + 1]) {
+          c++;
+          end = cuts[c + 1]!;
+        }
+        outSegs.push(lineAt(t0, end));
         outDepth.push(Infinity);
         continue;
       }
-      const midT = (t0 + t1) / 2;
-      const em = stepExtent(pointAt(midT), stepOutwardAt(s, pointAt(midT)), prepared, toolR);
-      if (em.extent <= STEP_OVERCUT_TOL_MM) {
+      if ((t1 - t0) * L < 0.05) {
         outSegs.push(lineAt(t0, t1));
         outDepth.push(Infinity);
         continue;
