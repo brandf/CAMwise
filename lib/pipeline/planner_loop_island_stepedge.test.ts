@@ -124,7 +124,7 @@ function sibling(bbox: Bbox, opts: {
       corner_radius_mm: 0, shrink: 8,
       loop_rings: [{ perim_mm: 2 * (w + h), shrink: 8, collapse_mm: 30, notches: [] }],
       ...(opts.islands
-        ? { island_count: 1, islands: [{ perim_mm: 40, bbox_mm: [90, 40, 100, 60] as Bbox, start_mm: [100, 50] as [number, number], outward_mm: [1, 0] as [number, number] }] }
+        ? { island_count: 1, islands: [{ perim_mm: 40, bbox_mm: [81, 40, 91, 60] as Bbox, start_mm: [91, 50] as [number, number], outward_mm: [1, 0] as [number, number] }] }
         : {}),
     },
   };
@@ -200,7 +200,11 @@ describe("planner: unprovable rescue refuses exactly as today", () => {
   test("pentagon sibling: same bbox, area does not fill it", () => {
     refuse([host({ fillet: 2 }), sibling([80, 20, 140, 80], { area: 2700 })]);
   });
-  test("sibling area absent / sibling carries an island", () => {
+  test("sibling area absent / sibling island near the wall", () => {
+    // Island [81,40,91,60] stands 1 mm from the proving
+    // wall, under the 1.34 extent EM/BR6.35 needs — clips
+    // in the generator. A far island admits instead
+    // (planner_rectfill_island.test.ts, v426rectfillisland).
     refuse([host({ fillet: 2 }), sibling([80, 20, 140, 80], { noArea: true })]);
     refuse([host({ fillet: 2 }), sibling([80, 20, 140, 80], { islands: true })]);
   });

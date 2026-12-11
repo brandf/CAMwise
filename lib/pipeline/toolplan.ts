@@ -22864,9 +22864,10 @@ function meanAllowance(byLoop: number[] | undefined, allow: number): number {
  * face on a host bbox side with the island's bbox gap on
  * that side attaining wall_gap_mm and its other bbox gaps
  * clear of the dia (no other wall clips), a qualifying
- * sibling (same part, profile or strictly deeper pocket,
- * no islands of its own) filling its bbox against that
- * side with extent at least dia - 0.01 - gap (the step
+ * sibling (same part, profile or strictly deeper pocket;
+ * any islands of its own clearing the proving wall by the
+ * needed extent, v426rectfillisland) filling its bbox
+ * against that side with extent at least dia - 0.01 - gap (the step
  * ring then stands gap - toolR + extent from the island,
  * at least toolR - 0.01), and the island projection inside
  * the shared interval shortened by toolR at each end (the
@@ -22996,9 +22997,6 @@ function islandStepRescue(
           other.floor_z != null && layer.floor_z != null &&
           other.floor_z < layer.floor_z);
       if (!qualifying) continue;
-      if ((other.est.island_count ?? 0) > 0 || (other.est.islands?.length ?? 0) > 0) {
-        continue;
-      }
       const sb = rectFill(other);
       if (sb === null) continue;
       // Adjacent outside the proving side: near edge on the
@@ -23023,6 +23021,36 @@ function islandStepRescue(
       // generator's march; the step ring stands
       // gap - toolR + extent from the island.
       if (Math.min(depth, toolR) < diaMm - 0.01 - gap + TOL) continue;
+      // Island-bearing sibling (v426rectfillisland): an
+      // island inside the sibling bounds the extent just as
+      // the sibling's far edge does — the generator's extent
+      // minimum runs over the shared interval, so every
+      // sibling island must clear the proving wall by the
+      // needed extent, whatever its span. The island bbox
+      // wall distance lower-bounds the true extent (island
+      // geometry lies inside its bbox). Malformed records
+      // (count mismatch, bbox outside the sibling, perim
+      // not positive) refuse exactly as an island-bearing
+      // sibling did before this arm read them.
+      const sibIslands = other.est.islands ?? [];
+      if (
+        !Number.isInteger(other.est.island_count ?? 0) ||
+        (other.est.island_count ?? 0) !== sibIslands.length ||
+        sibIslands.some((sib) => {
+          if (!validBox(sib.bbox_mm)) return true;
+          if (!(sib.perim_mm > 0) || !Number.isFinite(sib.perim_mm)) return true;
+          const b = sib.bbox_mm;
+          if (
+            b[0] < sb[0] - 0.002 || b[1] < sb[1] - 0.002 ||
+            b[2] > sb[2] + 0.002 || b[3] > sb[3] + 0.002
+          ) return true;
+          const wallDist = side === 0 ? hostBb[0] - b[2]
+            : side === 1 ? b[0] - hostBb[2]
+            : side === 2 ? hostBb[1] - b[3]
+            : b[1] - hostBb[3];
+          return Math.min(wallDist, toolR) < diaMm - 0.01 - gap + TOL;
+        })
+      ) continue;
       const shared: [number, number] = [
         Math.max(span[0], hostSpan[0]),
         Math.min(span[1], hostSpan[1]),
