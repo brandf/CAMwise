@@ -11944,6 +11944,25 @@ export function pricedTravelSeconds(ordered: readonly E3Entry[]): {
  * floor fillet) — the finish note names it, never silent,
  * and the corner gate reads the rough corner for it.
  *
+ * Gap 0 / hairline unattributed (recordedgapinfer §4.1,
+ * v426gapzeroasym): an island with loop_index absent and
+ * recorded wall_gap_mm in [0, 0.01] resolves its host by
+ * unique ring-bbox containment (every ring bbox present
+ * and inside the merged bbox, island inside exactly one,
+ * not child-hosted) and feeds the same partial admission
+ * — attributed gap 0 already admitted partial priced
+ * full, unattributed refused whole though the clean loop
+ * flies (rect thick touching + clean rect, EM6.35: 11
+ * moves + skip). Planner-only: estFinish's hairline bound
+ * still proves nothing (thickness unrecorded), so the
+ * admitted finish prices full exactly as attributed,
+ * never under-pricing a flown clip; the note/corner gate
+ * read conservative for a thin hairline that flies both
+ * loops. Any other unattributed island (recorded > 0.01,
+ * absent wall_gap, bogus loop_index present) resolves
+ * nothing and refuses as today — those arms are disjoint
+ * sibling slices composing at stack, not forked here.
+ *
  * Bogus records (v426boguswallgap): the true gap never
  * exceeds the island's bbox side gap against the layer bbox
  * (on a merged layer the loop bbox sits inside the merged
@@ -12389,6 +12408,46 @@ function islandFinishClip(
     e.island_count !== islands.length ||
     !islands.every((isl, ii) =>
       (childCompleted(isl) || resolvedHost[ii] !== null) &&
+    e.island_count !== islands.length
+  ) return refuse;
+  // Resolved host per island: attributed loop_index as
+  // today, else the gap <= 0.01 unique-containment
+  // inference above (null = unresolved, refuses whole).
+  const inside = (
+    ib: [number, number, number, number],
+    ob: [number, number, number, number],
+  ) =>
+    ib[0] >= ob[0] - 0.002 && ib[1] >= ob[1] - 0.002 &&
+    ib[2] <= ob[2] + 0.002 && ib[3] <= ob[3] + 0.002;
+  const resolvedHost = (isl: (typeof islands)[number]): number | null => {
+    if (isl.loop_index !== undefined) {
+      return Number.isInteger(isl.loop_index) &&
+        isl.loop_index >= 0 && isl.loop_index < loops
+        ? isl.loop_index
+        : null;
+    }
+    const wg = isl.wall_gap_mm;
+    if (
+      typeof wg !== "number" || !Number.isFinite(wg) ||
+      wg < 0 || wg > 0.01 || lb === null ||
+      !validBox(isl.bbox_mm) || !inside(isl.bbox_mm, lb) ||
+      childHosted(isl)
+    ) return null;
+    let host: number | null = null;
+    for (let i = 0; i < rings.length; i++) {
+      const rb = rings[i]!.bbox_mm;
+      if (!validBox(rb) || !inside(rb, lb)) return null;
+      if (inside(isl.bbox_mm, rb)) {
+        if (host !== null) return null; // ambiguous
+        host = i;
+      }
+    }
+    return host;
+  };
+  const resolved = islands.map(resolvedHost);
+  if (
+    !islands.every((isl, i) =>
+      resolved[i] !== null &&
       isl.perim_mm > 0 && Number.isFinite(isl.perim_mm) &&
       validBox(isl.bbox_mm) &&
       ((typeof isl.wall_gap_mm === "number" &&
@@ -12413,6 +12472,8 @@ function islandFinishClip(
     islands.every((isl, ii) => {
       if (childCompleted(isl)) return true;
       const lb = rings[resolvedHost[ii]!]!.bbox_mm;
+    islands.every((isl, i) => {
+      const lb = rings[resolved[i]!]!.bbox_mm;
       if (lb === undefined) return true;
       const ib = isl.bbox_mm;
       return ib[0] >= lb[0] - 0.002 && ib[1] >= lb[1] - 0.002 &&
@@ -12440,6 +12501,16 @@ function islandFinishClip(
     const proof = absentProofGap(isl);
     if (proof !== null && proof > 0.01 && diaMm > proof + 0.01 + 1e-9) {
       clipped.add(host);
+      clipped.add(isl.loop_index!);
+  islands.forEach((isl, i) => {
+    if (childHosted(isl) || rescuedIslands.has(isl)) return;
+    const lb = rings[resolved[i]!]!.bbox_mm;
+    const bboxClips = lb !== undefined && Math.min(
+      isl.bbox_mm[0] - lb[0], lb[2] - isl.bbox_mm[2],
+      isl.bbox_mm[1] - lb[1], lb[3] - isl.bbox_mm[3],
+    ) < diaMm - 0.01 - 1e-9;
+    if (diaMm > isl.wall_gap_mm! + 0.01 + 1e-9 || bboxClips) {
+      clipped.add(resolved[i]!);
     }
   });
   const cleanForms = rings.some((r, i) =>

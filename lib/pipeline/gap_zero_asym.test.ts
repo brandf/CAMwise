@@ -216,7 +216,10 @@ describe("planner: ambiguous / disjoint / hostile refuse as today", () => {
     expect(estFinish(L, em635, st, [])).toBeCloseTo(37.389, 3);
   });
 
-  test("attributed clip loop 0 + unattributed gap 0 loop 1: no finish", () => {
+  test("attributed clip loop 0 + unattributed gap 0 loop 1: clipped dias refuse, EM3.17 partial", () => {
+    // EM6.35/EM4.76 clip both loops; EM3.17 flies loop 0
+    // (gap 4.5) and clips only loop 1 — per-dia clipped set,
+    // exactly as attributed. Base: no finish at any dia.
     const L = layer({
       minWidth: 14,
       islands: [
@@ -224,7 +227,12 @@ describe("planner: ambiguous / disjoint / hostile refuse as today", () => {
         island([180, 40, 200, 60], { wall_gap_mm: 0 }),
       ],
     });
-    expect(finishes(L)).toEqual([]);
+    const fin = finishes(L);
+    expect(fin.filter((f) => f.tool_id === "EM6.35")).toEqual([]);
+    expect(fin.filter((f) => f.tool_id === "EM4.76")).toEqual([]);
+    const em = fin.filter((f) => f.tool_id === "EM3.17");
+    expect(em.length).toBe(1);
+    expect(em[0]!.note).toContain("clips loop 2 of 2");
   });
 
   test("ambiguous overlapping rings / no host / straddle: no finish", () => {
@@ -300,10 +308,15 @@ describe("planner: ambiguous / disjoint / hostile refuse as today", () => {
     expect(estFinish(L, em635, st, [])).toBeCloseTo(43.867, 3);
   });
 
-  test("clean loop collapsed / island_count mismatch: no finish", () => {
-    expect(finishes(layer({
+  test("clean loop collapsed / island_count mismatch: no EM6.35 finish", () => {
+    // Collapse 2 <= EM6.35 toolR: no clean ring forms at
+    // that dia (EM3.17 toolR 1.59 still forms, as
+    // attributed). island_count mismatch refuses whole.
+    const fin = finishes(layer({
       rings: [ring([20, 20, 80, 80]), ring([140, 20, 200, 80], 2)],
-    }))).toEqual([]);
+    }));
+    expect(fin.filter((f) => f.tool_id === "EM6.35")).toEqual([]);
+    expect(fin.some((f) => f.tool_id === "EM3.17")).toBe(true);
     expect(finishes(layer({ est: { island_count: 2 } }))).toEqual([]);
   });
 });

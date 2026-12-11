@@ -387,6 +387,17 @@ export interface IslandRecord {
    * whose recorded gap is consistent with a unique
    * smallest child host (v426childhostattrib). A bogus
    * present loop_index never infers. */
+   * inference (v426islandhostinfer): with wall_gap_mm
+   * also absent/invalid and every loop_rings bbox present,
+   * an island inside exactly one ring bbox belongs to
+   * that loop by containment, and the planner/estimator
+   * read that host's bbox gap. A bogus present value and
+   * a recorded wall_gap_mm never infer. */
+   * prices as today, never invented. One planner-only
+   * exception (v426gapzeroasym): recorded wall_gap_mm in
+   * [0, 0.01] with loop_index absent resolves the host by
+   * unique ring-bbox containment for partial finish
+   * admission, priced full as attributed gap 0. */
   loop_index?: number;
   /** Outward kink joins (v426kinkislandjoins, kinkfinish
    * §4.3): [delta, dMin, dMax] per convex kink junction on
