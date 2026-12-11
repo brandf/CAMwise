@@ -8022,6 +8022,78 @@ function bayRingLen(bay: BayForm, d: number): number {
   return lines + arc + chord;
 }
 
+/** Step-edge rescue of a vanishing loop, sibling evidence
+ * (v426pocketvanishloops, pocketvanishsibling §4.2): the
+ * F13 step overcut flies an offset ring on a whole-arc
+ * vanishing loop surrounded by a deeper annulus (circle r3
+ * at EM6.35 flies the offset-0 ring, length = perim), per
+ * loop in a multi-loop layer. Qualifying mirrors the
+ * generator's deeperFor: same part, a profile, or a pocket
+ * with a strictly lower floor_z (both floors known).
+ * Rescue is priced only on positive evidence: siblings
+ * undefined (not threaded — hand/stored calls) never
+ * guards, byte-identical to before; production call sites
+ * thread the layer set. A qualifying sibling with no valid
+ * bbox guards; otherwise its bbox must touch/overlap/
+ * contain the loop bbox (no loop bbox guards). Exemptions:
+ * the loop's own deeper layer (bbox equal + loop_count 1 +
+ * perim/shrink identity) and an outline profile strictly
+ * containing the merged bbox. Hostile sibling entries
+ * (non-array, null, est-less) prove nothing. Same name /
+ * semantics as pocketvanishsibling's READY helper (single-
+ * loop form, not in this tree) — stack owner dedups. */
+function vanishStepRescuePossible(
+  layer: PlanInputLayer,
+  siblings: PlanInputLayer[] | undefined,
+  loopBb: [number, number, number, number] | null,
+  identity: { perim?: number; shrink?: number } | undefined,
+  mergedBb: [number, number, number, number] | null,
+): boolean {
+  if (!Array.isArray(siblings)) return false;
+  const TOL = 0.01;
+  return siblings.some((other) => {
+    if (other === null || typeof other !== "object" || other.est === null || typeof other.est !== "object") return false;
+    if (other.layer === layer.layer) return false;
+    if ((other.part ?? null) !== (layer.part ?? null)) return false;
+    const qualifying =
+      other.operation === "profile" ||
+      (other.operation === "pocket" &&
+        other.floor_z != null && layer.floor_z != null &&
+        Number.isFinite(other.floor_z) && Number.isFinite(layer.floor_z) &&
+        other.floor_z < layer.floor_z);
+    if (!qualifying) return false;
+    const sb = other.est.bbox_mm;
+    if (!plausibleRecordBox(sb)) return true;
+    if (loopBb !== null && identity !== undefined && other.operation === "pocket") {
+      const oe = other.est;
+      const match = (a: number | undefined, b: number | undefined): boolean =>
+        typeof a === "number" && Number.isFinite(a) && a > 0 &&
+        typeof b === "number" && Number.isFinite(b) &&
+        Math.abs(a - b) <= 0.002;
+      if (
+        oe.loop_count === 1 &&
+        sb.every((v, i) => Math.abs(v - loopBb[i]!) <= TOL) &&
+        match(identity.perim, oe.perimeter_mm) &&
+        match(identity.shrink, oe.shrink)
+      ) {
+        return false;
+      }
+    }
+    if (
+      other.operation === "profile" && mergedBb !== null &&
+      sb[0] < mergedBb[0] - TOL && sb[1] < mergedBb[1] - TOL &&
+      sb[2] > mergedBb[2] + TOL && sb[3] > mergedBb[3] + TOL
+    ) {
+      return false;
+    }
+    if (loopBb === null) return true;
+    return (
+      sb[0] <= loopBb[2] + TOL && loopBb[0] <= sb[2] + TOL &&
+      sb[1] <= loopBb[3] + TOL && loopBb[1] <= sb[3] + TOL
+    );
+  });
+}
+
 export function estPocket(
   layer: PlanInputLayer,
   tool: PlanTool,
@@ -8223,42 +8295,95 @@ export function estPocket(
     ledges.length === 0 ? aggregateTrimContour(layer, contours, d) : null;
   const ringLenAt = (d: number): number =>
     trimContourAt(d) ?? perim - sFactor * d;
-  // Vanishing-loop step-edge rescue (v426pocketvanishsibling):
-  // the two vanish guards below return 0, but a whole-arc
-  // vanishing pocket surrounded by a deeper annulus flies
-  // the F13 step ring (k=0 only — inner uniform rings
-  // vanish with it), length at most perim. Single-loop,
-  // island/child-free pockets only (multi-loop and island
-  // forms are the filed remainder); price the bound per
-  // level (ramp hypot + plunge + rapids, the ring model's
-  // entry terms) plus the bottom flat. No qualifying
-  // sibling evidence prices 0 exactly as before.
+  // Vanishing-loop step-edge rescue, union of
+  // v426pocketvanishsibling (single-loop island/child-free)
+  // and v426pocketvanishloops (multi-loop / child-carrying;
+  // single-loop island stays 0, island clip kills the ring):
+  // each whole-arc vanishing loop surrounded by a deeper
+  // annulus flies the F13 step ring (k=0 only), length at
+  // most its perim — price the per-loop bound (ramp hypot +
+  // plunge + rapids per level, plus the bottom flat) for
+  // every loop with positive rescue evidence. Consistent
+  // loop_rings price per loop; old/bogus records price the
+  // merged perim split evenly across contours. No evidence
+  // prices 0 exactly as before.
   const vanishRescuePrice = (): number => {
     if (
-      layer.operation !== "pocket" || contours !== 1 ||
-      (e.island_count ?? 0) !== 0 || (e.islands?.length ?? 0) !== 0 ||
-      (e.child_outers?.length ?? 0) !== 0 ||
+      layer.operation !== "pocket" ||
       !(depth > 0) || !Number.isFinite(depth) ||
       !plausibleRecordPerim(perim)
     ) {
       return 0;
     }
-    const loopBb = plausibleRecordBox(e.bbox_mm) ? e.bbox_mm : null;
-    if (
-      !vanishStepRescuePossible(
-        layer, siblings, loopBb,
-        { perim: e.perimeter_mm, shrink: e.shrink }, loopBb,
+    const islandCarrying =
+      (e.island_count ?? 0) > 0 || (e.islands?.length ?? 0) > 0;
+    const childCarrying = (e.child_outers?.length ?? 0) > 0;
+    if (contours === 1 && islandCarrying) return 0;
+    if (contours === 1 && !childCarrying) {
+      const loopBb = plausibleRecordBox(e.bbox_mm) ? e.bbox_mm : null;
+      if (
+        !vanishStepRescuePossible(
+          layer, siblings, loopBb,
+          { perim: e.perimeter_mm, shrink: e.shrink }, loopBb,
+        )
+      ) return 0;
+      let total = perim / feed;
+      for (let li = 0; li < nPasses; li++) {
+        const levelDepth = Math.min((li + 1) * stepdown, depth);
+        const drop = levelDepth - Math.min(li * stepdown, depth);
+        total += Math.hypot(perim, drop) / feed;
+        total += (gap + li * stepdown) / plunge;
+        total += (gap + levelDepth + APPROACH_MM) / RAPID_MM_S;
+      }
+      return total;
+    }
+    const mergedBb = plausibleRecordBox(e.bbox_mm) ? e.bbox_mm : null;
+    const rings = e.loop_rings;
+    const tol = 0.0015 * contours + 0.001;
+    const consistent =
+      contours > 1 &&
+      Array.isArray(rings) && rings.length === contours &&
+      rings.every(
+        (r) =>
+          r !== null && typeof r === "object" &&
+          plausibleRecordPerim(r.perim_mm) &&
+          typeof r.shrink === "number" && Number.isFinite(r.shrink) && r.shrink >= 0,
+      ) &&
+      Math.abs(rings.reduce((sum, r) => sum + r.perim_mm, 0) - perim) <= tol &&
+      (e.shrink === undefined ||
+        (Number.isFinite(e.shrink) &&
+          Math.abs(rings.reduce((sum, r) => sum + r.shrink, 0) - e.shrink) <= tol));
+    let bounds: number[] = [];
+    if (consistent) {
+      for (const r of rings!) {
+        const loopBb = plausibleRecordBox(r.bbox_mm) ? r.bbox_mm : null;
+        if (
+          vanishStepRescuePossible(
+            layer, siblings, loopBb,
+            { perim: r.perim_mm, shrink: r.shrink }, mergedBb,
+          )
+        ) {
+          bounds.push(r.perim_mm);
+        }
+      }
+    } else if (
+      vanishStepRescuePossible(
+        layer, siblings, mergedBb,
+        { perim: e.perimeter_mm, shrink: e.shrink }, mergedBb,
       )
     ) {
-      return 0;
+      bounds = Array.from({ length: contours }, () => perim / contours);
     }
-    let total = perim / feed; // bottom flat traversal
-    for (let li = 0; li < nPasses; li++) {
-      const levelDepth = Math.min((li + 1) * stepdown, depth);
-      const drop = levelDepth - Math.min(li * stepdown, depth);
-      total += Math.hypot(perim, drop) / feed;
-      total += (gap + li * stepdown) / plunge;
-      total += (gap + levelDepth + APPROACH_MM) / RAPID_MM_S;
+    let total = 0;
+    for (const bound of bounds) {
+      total += bound / feed;
+      for (let li = 0; li < nPasses; li++) {
+        const levelDepth = Math.min((li + 1) * stepdown, depth);
+        const drop = levelDepth - Math.min(li * stepdown, depth);
+        total += Math.hypot(bound, drop) / feed;
+        total += (gap + li * stepdown) / plunge;
+        total += (gap + levelDepth + APPROACH_MM) / RAPID_MM_S;
+      }
     }
     return total;
   };
