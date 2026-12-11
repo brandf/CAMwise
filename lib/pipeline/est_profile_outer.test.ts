@@ -1839,9 +1839,16 @@ describe("estProfile/estFinish arc-both bite record (v426arcneighbourbite)", () 
     expect(estProfile(both(), makeEndmill(25.4, st), st)).toBeCloseTo(39.149, 3);
 
   test("stored layer without the record keeps the cap price byte-identical", () => {
+    // Cohort D composition: the unrecorded bite prices the
+    // concavearcbite bounded term (gate: bounded only for
+    // bites without any record), so stored/hostile read
+    // 33.846, not the base cap 34.314.
     const stored = both({ contour_arc_bite_both: undefined });
     expect(estProfile(stored, makeEndmill(12.7, st), st)).toBeCloseTo(34.314, 3);
     expect(estFinish(stored, makeEndmill(12.7, st), st)).toBeCloseTo(20.135, 3);
+    expect(estProfile(stored, makeEndmill(12.7, st), st)).toBeCloseTo(33.846, 3);
+    expect(estFinish(stored, makeEndmill(12.7, st), st)).toBeCloseTo(19.823, 3);
+  });
 
   test("hostile records price nothing, never throw: cap 34.314", () => {
     for (const rec of [
@@ -1855,6 +1862,9 @@ describe("estProfile/estFinish arc-both bite record (v426arcneighbourbite)", () 
     ]) {
       const L = both({ contour_arc_bite_both: rec });
       expect(estProfile(L, makeEndmill(12.7, st), st)).toBeCloseTo(34.314, 3);
+      expect(estProfile(L, makeEndmill(12.7, st), st)).toBeCloseTo(33.846, 3);
+    }
+  });
 
   test("trim point off the arc span (theta45 at d10, phi2 48.6deg) keeps the bound", () => {
     const L = both({

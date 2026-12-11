@@ -6853,7 +6853,38 @@ export function estPocket(
  * the bounded bite term (v426concavearcbite) gates to
  * bites without a valid matched chain record (radius-
  * multiset match, recorded below), or a recorded bite
- * subtracts twice. */
+ * subtracts twice.
+ * Arc-both bite record
+ * (v426arcneighbourbite, twobiteshared §4.2): a bite
+ * with tangent convex arc neighbours on both sides
+ * carries contour_arc_bite_both [r, thetaPrev, Rprev,
+ * thetaNext, Rnext]; at d >= r the bite drops and the
+ * offset neighbour arcs (Rprev+d, Rnext+d; centres
+ * Rprev+2r+Rnext apart) trim at their outer
+ * circle-circle intersection, phiPrev/phiNext the trim
+ * angles off the mouth line — flown local
+ * (Rprev+d)(thetaPrev-phiPrev) +
+ * (Rnext+d)(thetaNext-phiNext) against the local factor
+ * thetaPrev*Rprev + pi*r + thetaNext*Rnext +
+ * d(thetaPrev-pi+thetaNext), T(r) = 0. Subtract T per
+ * record at r <= d <= 2r while phi <= theta on both
+ * sides (past that the trim leaves the arc span and the
+ * boundary line trims instead — the bound stands), cap
+ * adjustment (factor-Func)d counted once however many
+ * records apply, and only when the total correction is
+ * positive. R8+r5+R6: factor over flown 7.835 at d6.35
+ * / 10.997 at d10, T resid <= 0.017 over the 233-case
+ * radii-triple sweep (the trimming offsetter chords the
+ * trimmed arcs). Records must consume matching
+ * contour_arcs entries (bite + both neighbours, within
+ * rounding) and pass hostile guards, else price
+ * nothing; stored layers without the record keep the
+ * bound byte-identical. Composition: gate any bounded
+ * bite term (concavearcbite) to bites WITHOUT this
+ * record, and count the cap adjustment once across
+ * bite mechanisms, or a recorded bite subtracts twice;
+ * line-neighbour (arcbitemouth) and chain
+ * (twobiteshared) records are disjoint by emission. */
 function outerContourPerim(
   e: PlanInputLayer["est"],
   perim: number,
@@ -7758,6 +7789,94 @@ function outerContourPerim(
     if (!capAdjustmentCounted) {
       exact -= (factor - factorUncapped) * d;
       capAdjustmentCounted = true;
+    }
+  }
+  // Arc-both bite records (v426arcneighbourbite, see the
+  // docstring): subtract the arc-arc trim correction per
+  // record. Composition (stack §4.1): shares the chain
+  // arcPool — a valid matched record marks its bite
+  // recorded for the bounded-bite gate below even outside
+  // the pricing window / phi gate (inert/bound pins stand
+  // at the factor), matched arcs are consumed so no bite
+  // prices twice across mechanisms, and the cap adjustment
+  // counts once across chain + arc-both (already counted
+  // above when a chain applied). Hostile shapes price
+  // nothing and never throw.
+  {
+    let bothCorrection = 0;
+    let bothApplied = 0;
+    for (const rec of Array.isArray(e.contour_arc_bite_both)
+      ? e.contour_arc_bite_both
+      : []) {
+      if (
+        !Array.isArray(rec) ||
+        rec.length !== 5 ||
+        !rec.every((v) => typeof v === "number" && Number.isFinite(v))
+      ) {
+        continue;
+      }
+      const [r, thPrev, rPrev, thNext, rNext] = rec as [
+        number, number, number, number, number,
+      ];
+      if (!(r > 0) || r > 10000) continue;
+      if (!(rPrev > 0) || rPrev > 10000) continue;
+      if (!(rNext > 0) || rNext > 10000) continue;
+      if (!(thPrev > 0.01 && thPrev <= Math.PI + 0.01)) continue;
+      if (!(thNext > 0.01 && thNext <= Math.PI + 0.01)) continue;
+      const wants = [
+        { theta: -Math.PI, r, bite: true },
+        { theta: thPrev, r: rPrev, bite: false },
+        { theta: thNext, r: rNext, bite: false },
+      ];
+      const matched: number[] = [];
+      let valid = true;
+      for (const w of wants) {
+        const idx = arcPool.findIndex(
+          (x, xi) =>
+            !x.used &&
+            !matched.includes(xi) &&
+            Math.abs(x.r - w.r) <= 0.01 &&
+            (w.bite
+              ? x.theta <= -Math.PI + 0.01 && x.theta >= -Math.PI - 0.01
+              : Math.abs(x.theta - w.theta) <= 0.01),
+        );
+        if (idx < 0) {
+          valid = false;
+          break;
+        }
+        matched.push(idx);
+      }
+      if (!valid) continue;
+      for (const idx of matched) arcPool[idx]!.recorded = true;
+      if (d < r || d > 2 * r) continue;
+      const dist = rPrev + 2 * r + rNext;
+      const aOff = rPrev + d;
+      const bOff = rNext + d;
+      const t = (aOff * aOff - bOff * bOff + dist * dist) / (2 * dist);
+      if (!(t >= -aOff && t <= aOff)) continue;
+      if (!(dist - t >= -bOff && dist - t <= bOff)) continue;
+      const phiPrev = Math.acos(Math.max(-1, Math.min(1, t / aOff)));
+      const phiNext = Math.acos(
+        Math.max(-1, Math.min(1, (dist - t) / bOff)),
+      );
+      // Trim point off either arc span: the boundary line
+      // trims instead — the bound stands at this d.
+      if (phiPrev > thPrev + 0.002 || phiNext > thNext + 0.002) continue;
+      const local =
+        thPrev * rPrev + Math.PI * r + thNext * rNext +
+        d * (thPrev - Math.PI + thNext);
+      const flown = aOff * (thPrev - phiPrev) + bOff * (thNext - phiNext);
+      const term = local - flown;
+      if (!(term >= -0.01) || term > local + 1) continue;
+      for (const idx of matched) arcPool[idx]!.used = true;
+      bothCorrection += term;
+      bothApplied++;
+    }
+    if (bothApplied) {
+      const total =
+        bothCorrection +
+        (chainApplied > 0 ? 0 : (factor - factorUncapped) * d);
+      if (total > 0) exact -= total;
     }
   }
   // Semicircular-bite vanish (v426concavearcbite, see above):

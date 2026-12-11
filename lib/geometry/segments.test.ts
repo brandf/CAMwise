@@ -1332,6 +1332,7 @@ describe("contourFactors degenerate source cap (v426sharpsourcecap)", () => {
     arcBites: [],
     islandShortSegments: [],  };
     arcBiteChains: [],
+    arcBiteBoth: [],
   };
 
   test("spike past the cap emits the Steiner tuple, not 200004/200010.283", () => {
@@ -2570,10 +2571,11 @@ describe("contourFactors arcBiteBoth (v426arcneighbourbite)", () => {
 
   test("kinked mouth (east arc exit tangent 30deg off) carries no record", () => {
     // East arc R8 ending at the bite entry (50, 20) heading
-    // south+30deg: centre (50+8cos60, 20+8sin60).
+    // south+30deg: centre (50+8cos30, 20+8sin30), entry at
+    // angle 120 (52.928, 30.928).
     const kinked: ClassSeg[] = [
-      line(0, 0, 90, 0), line(90, 0, 90, 31.928), line(90, 31.928, 61.928, 31.928),
-      arc(54, 26.928, 8, 120, 210), arc(45, 20, 5, 180, 0), arc(34, 20, 6, 0, 90),
+      line(0, 0, 90, 0), line(90, 0, 90, 30.928), line(90, 30.928, 52.928, 30.928),
+      arc(56.928, 24, 8, 120, 210), arc(45, 20, 5, 180, 0), arc(34, 20, 6, 0, 90),
       line(34, 26, 0, 26), line(0, 26, 0, 0),
     ];
     expect(contourFactors(kinked).arcBiteBoth).toEqual([]);

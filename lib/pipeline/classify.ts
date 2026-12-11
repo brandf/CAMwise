@@ -2148,6 +2148,19 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
       e0.contour_arc_bite_chains = [
         ...(Array.isArray(e0.contour_arc_bite_chains) ? e0.contour_arc_bite_chains : []),
         ...(Array.isArray(v) ? (v as number[][]) : []),
+      ];
+    } else if (k === "contour_arc_bite_both") {
+      // v426arcneighbourbite: arc-both bite records
+      // concatenate (per outline), array-only on both
+      // sides — a hostile non-array side contributes
+      // nothing and never throws.
+      const cur = Array.isArray(e0.contour_arc_bite_both)
+        ? e0.contour_arc_bite_both
+        : [];
+      const inc = Array.isArray(v)
+        ? (v as [number, number, number, number, number][])
+        : [];
+      e0.contour_arc_bite_both = [...cur, ...inc];
     } else if (k === "island_count") {
       // V4.24 slice 3: island counts add (per pocket), like V3
       // (step_to_vcarve.py est merge) — a merged layer with any
@@ -7057,6 +7070,17 @@ async function classifySolid(
       Math.floor(dMax * 1000) / 1000,
     ],
   );
+  // Arc-both bite records (v426arcneighbourbite):
+  // [r, thetaPrev, Rprev, thetaNext, Rnext], rounded like
+  // the other est fields.
+  const contourArcBiteBoth: [number, number, number, number, number][] =
+    contour.arcBiteBoth.map(([r, thP, rP, thN, rN]) => [
+      pyRound(r, 3),
+      pyRound(thP, 3),
+      pyRound(rP, 3),
+      pyRound(thN, 3),
+      pyRound(rN, 3),
+    ]);
 
   // Profile last. (Python's _pest carries the full estimate:
   // area / min width / bbox from the profile polygon — B16
@@ -7099,6 +7123,7 @@ async function classifySolid(
   if (contourArcBites.length) profEst.contour_arc_bites = contourArcBites;
   if (contourInwardMax !== undefined) profEst.contour_inward_max_mm = contourInwardMax;
   if (contourArcBiteChains.length) profEst.contour_arc_bite_chains = contourArcBiteChains;
+  if (contourArcBiteBoth.length) profEst.contour_arc_bite_both = contourArcBiteBoth;
   // V4.24 E3 entry/exit redesign: the profile's entry anchor —
   // the design loop's farthest point + outward unit (the
   // generator's contour starts there, and the lead-in ramp
@@ -7241,6 +7266,7 @@ async function classifySolid(
         ...(contourArcBites.length ? { contour_arc_bites: contourArcBites } : {}),
         ...(contourInwardMax !== undefined ? { contour_inward_max_mm: contourInwardMax } : {}),
         ...(contourArcBiteChains.length ? { contour_arc_bite_chains: contourArcBiteChains } : {}),
+        ...(contourArcBiteBoth.length ? { contour_arc_bite_both: contourArcBiteBoth } : {}),
         // V4.24 E3 entry/exit redesign + V4.26 exitanchor:
         // the facing's entry anchor — the design loop's
         // start + outward normal + offset direction v (the

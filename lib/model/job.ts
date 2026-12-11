@@ -1216,6 +1216,21 @@ export interface LayerEstimate {
    * target net of the land/short records already pricing the
    * pair. Emitted only when non-empty; merge concatenates. */
   contour_land_risers?: [number, number, number, number][];
+  /** Arc-both bite records (v426arcneighbourbite,
+   * twobiteshared §4.2): one [r, thetaPrev, Rprev,
+   * thetaNext, Rnext] record (mm/radians) per semicircular
+   * bite with tangent convex arc neighbours on both sides
+   * and line far neighbours. At d >= r the bite drops and
+   * the offset neighbour arcs trim at their outer
+   * circle-circle intersection; outerContourPerim
+   * subtracts the arc-arc trim correction at r <= d <= 2r
+   * while the trim point stays on both spans. Absent field
+   * (a layer predating it, or no such bite) prices the
+   * factor bound — the old over-price (10.997 mm/contour
+   * at d10 on R8+r5+R6). Emitted only when non-empty, like
+   * `contour_kink_joins_out`; the merge case concatenates
+   * per outline. */
+  contour_arc_bite_both?: [number, number, number, number, number][];
   /** Per-loop ring-fit records (V4.24 ringfit): one record per
    * pocket outline, in classifier order — the geometry the
    * estimator needs to price the bottom-level flat per loop
