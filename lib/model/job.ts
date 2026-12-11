@@ -1236,7 +1236,6 @@ export interface LayerEstimate {
    * Absent field prices the factor. Emitted only when
    * non-empty; the merge case concatenates per outline. */
   contour_outer_lobes?: number[][];
-  contour_outer_v_notches?: [number, number][];
   /** Outer bottom-notch trim records (v426shallowbottomtrim,
    * nonrecttrimrecord §4.2): one [mouth_mm, x1_mm, h1_mm,
    * x2_mm, h2_mm] tuple per three-line-seg excursion in the

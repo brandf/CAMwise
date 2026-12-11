@@ -7448,6 +7448,291 @@ function bandFormsAt(bands: unknown, d: number): boolean {
     if (d >= lo && d <= hi) return true;
   }
   return false;
+/** Bottom-notch chain correction (v426shallowbottomtrim):
+ * the flown offset form of one three-line-seg excursion
+ * A->B->C->D in its mouth frame (A=(w/2,0), B=(x1,-h1),
+ * C=(-x2,-h2), D=(-w/2,0), mouth neighbours on y=0),
+ * minus the factor's chain share L + Fexc*d (L the chain
+ * length, Fexc the mouth-arc sweeps plus the concave
+ * bottom miter terms). While the raw offset chain stands
+ * (mouth arcs per the generator's gouge guard — 5-degree
+ * sampling against the non-incident chain segs and mouth
+ * neighbour rays, refuse within d-0.05 — miter detour
+ * where refused, inverted offset pieces flown as detour
+ * stubs), the correction is the refused-miter excess.
+ * Once the raw chain crosses itself (or a piece midpoint
+ * gouges, or the mouth miters invert), the generator's
+ * trimming offsetter flies the valid envelope: the two
+ * mouth arcs and three offset segs split at every
+ * crossing, kept where the midpoint sits at distance
+ * >= d-0.02 from the chain and outside the material.
+ * `trim` reports the trimming regime; `envelope` is the
+ * envelope-form correction regardless (a sibling trim
+ * trigger switches the whole loop to that path). Null
+ * for a degenerate/hostile record (non-finite, mouth
+ * outside (0,50], widening bottom, convex bottom corner,
+ * chain longer than the layer perimeter, |Fexc| > 100):
+ * the factor stands. */
+function bottomNotchCorrection(
+  rec: readonly number[],
+  d: number,
+  perim: number,
+): { corr: number; envelope: number; trim: boolean } | null {
+  if (!Array.isArray(rec) || rec.length !== 5) return null;
+  const [w, x1, h1, x2, h2] = rec as [number, number, number, number, number];
+  if (![w, x1, h1, x2, h2].every((v) => Number.isFinite(v))) return null;
+  if (!(w > 0) || w > 50 || !(h1 > 0) || !(h2 > 0)) return null;
+  if (x1 > w / 2 + 0.01 || x2 > w / 2 + 0.01) return null;
+  if (x1 < -w / 2 - 0.01 || x2 < -w / 2 - 0.01 || !(x1 + x2 > 0)) return null;
+  if (!(d > 0) || !Number.isFinite(d)) return null;
+  type Pt = { x: number; y: number };
+  const A: Pt = { x: w / 2, y: 0 };
+  const B: Pt = { x: x1, y: -h1 };
+  const C: Pt = { x: -x2, y: -h2 };
+  const D: Pt = { x: -w / 2, y: 0 };
+  const pts = [A, B, C, D];
+  const sub = (a: Pt, b: Pt): Pt => ({ x: a.x - b.x, y: a.y - b.y });
+  const add = (a: Pt, b: Pt): Pt => ({ x: a.x + b.x, y: a.y + b.y });
+  const mul = (a: Pt, k: number): Pt => ({ x: a.x * k, y: a.y * k });
+  const dot = (a: Pt, b: Pt): number => a.x * b.x + a.y * b.y;
+  const cross = (a: Pt, b: Pt): number => a.x * b.y - a.y * b.x;
+  const len = (a: Pt): number => Math.hypot(a.x, a.y);
+  const segs = [0, 1, 2].map((i) => {
+    const v = sub(pts[i + 1]!, pts[i]!);
+    return { p1: pts[i]!, p2: pts[i + 1]!, u: mul(v, 1 / len(v)), l: len(v) };
+  });
+  const L = segs.reduce((s, x) => s + x.l, 0);
+  if (L > perim + 0.01) return null;
+  const turn = (u: Pt, v: Pt): number => Math.atan2(cross(u, v), dot(u, v));
+  const west: Pt = { x: -1, y: 0 };
+  const aA = turn(west, segs[0]!.u);
+  const bB = turn(segs[0]!.u, segs[1]!.u);
+  const bC = turn(segs[1]!.u, segs[2]!.u);
+  const aD = turn(segs[2]!.u, west);
+  if (!(aA > 0 && aA < Math.PI) || !(aD > 0 && aD < Math.PI)) return null;
+  if (!(bB < 0 && bB > -Math.PI) || !(bC < 0 && bC > -Math.PI)) return null;
+  const fExc = aA + aD + 2 * Math.tan(bB / 2) + 2 * Math.tan(bC / 2);
+  if (!Number.isFinite(fExc) || Math.abs(fExc) > 100) return null;
+  const n = segs.map((s) => ({ x: s.u.y, y: -s.u.x }));
+  type Piece =
+    | { kind: "line"; p1: Pt; p2: Pt }
+    | { kind: "arc"; c: Pt; a0: number; a1: number };
+  const pieceLen = (p: Piece): number =>
+    p.kind === "line" ? len(sub(p.p2, p.p1)) : Math.abs(p.a1 - p.a0) * d;
+  const piecePoint = (p: Piece, t: number): Pt =>
+    p.kind === "line"
+      ? add(p.p1, mul(sub(p.p2, p.p1), t))
+      : {
+          x: p.c.x + d * Math.cos(p.a0 + (p.a1 - p.a0) * t),
+          y: p.c.y + d * Math.sin(p.a0 + (p.a1 - p.a0) * t),
+        };
+  const distSeg = (p: Pt, a: Pt, b: Pt): number => {
+    const ab = sub(b, a);
+    const t = Math.max(0, Math.min(1, dot(sub(p, a), ab) / dot(ab, ab)));
+    return len(sub(p, add(a, mul(ab, t))));
+  };
+  const distChain = (p: Pt): number => {
+    let g = Infinity;
+    for (const s of segs) g = Math.min(g, distSeg(p, s.p1, s.p2));
+    // Mouth neighbour rays (y=0 outside the mouth span).
+    g = Math.min(g, distSeg(p, A, { x: A.x + 1e6, y: 0 }));
+    g = Math.min(g, distSeg(p, D, { x: D.x - 1e6, y: 0 }));
+    return g;
+  };
+  const arcA: Piece = { kind: "arc", c: A, a0: Math.PI / 2, a1: Math.PI / 2 + aA };
+  const arcD: Piece = { kind: "arc", c: D, a0: Math.PI / 2 - aD, a1: Math.PI / 2 };
+  const guardRefuses = (arc: Piece, others: number[]): boolean => {
+    if (arc.kind !== "arc") return true;
+    const steps = Math.max(1, Math.ceil(Math.abs(arc.a1 - arc.a0) / (Math.PI / 36)));
+    for (let k = 0; k <= steps; k++) {
+      const p = piecePoint(arc, k / steps);
+      let g = Infinity;
+      for (const i of others) g = Math.min(g, distSeg(p, segs[i]!.p1, segs[i]!.p2));
+      g = Math.min(g, distSeg(p, A, { x: A.x + 1e6, y: 0 }));
+      g = Math.min(g, distSeg(p, D, { x: D.x - 1e6, y: 0 }));
+      if (g < d - 0.05) return true;
+    }
+    return false;
+  };
+  const emitA = !guardRefuses(arcA, [1, 2]) && d / Math.cos(aA / 2) > d + 0.01;
+  const emitD = !guardRefuses(arcD, [0, 1]) && d / Math.cos(aD / 2) > d + 0.01;
+  const off = segs.map((s, i) => ({
+    p1: add(s.p1, mul(n[i]!, d)),
+    p2: add(s.p2, mul(n[i]!, d)),
+  }));
+  const lineInt = (p1: Pt, u1: Pt, p2: Pt, u2: Pt): Pt =>
+    add(p1, mul(u1, cross(sub(p2, p1), u2) / cross(u1, u2)));
+  const miterA = lineInt({ x: 0, y: d }, { x: 1, y: 0 }, off[0]!.p1, segs[0]!.u);
+  const miterB = lineInt(off[0]!.p1, segs[0]!.u, off[1]!.p1, segs[1]!.u);
+  const miterC = lineInt(off[1]!.p1, segs[1]!.u, off[2]!.p1, segs[2]!.u);
+  const miterD = lineInt(off[2]!.p1, segs[2]!.u, { x: 0, y: d }, { x: 1, y: 0 });
+  const intersections = (
+    p: Piece,
+    q: Piece,
+  ): { tp: number; tq: number }[] => {
+    const out: { tp: number; tq: number }[] = [];
+    const push = (tp: number, tq: number): void => {
+      if (tp > 1e-9 && tp < 1 - 1e-9 && tq > 1e-9 && tq < 1 - 1e-9) {
+        out.push({ tp, tq });
+      }
+    };
+    if (p.kind === "line" && q.kind === "line") {
+      const d1 = sub(p.p2, p.p1);
+      const d2 = sub(q.p2, q.p1);
+      const den = cross(d1, d2);
+      if (Math.abs(den) < 1e-12) return out;
+      push(cross(sub(q.p1, p.p1), d2) / den, cross(sub(q.p1, p.p1), d1) / den);
+      return out;
+    }
+    if (p.kind === "arc" && q.kind === "line") {
+      return intersections(q, p).map((o) => ({ tp: o.tq, tq: o.tp }));
+    }
+    if (p.kind === "line" && q.kind === "arc") {
+      const dv = sub(p.p2, p.p1);
+      const f = sub(p.p1, q.c);
+      const qa = dot(dv, dv);
+      const qb = 2 * dot(f, dv);
+      const qc = dot(f, f) - d * d;
+      const disc = qb * qb - 4 * qa * qc;
+      if (disc < 0) return out;
+      for (const sgn of [-1, 1]) {
+        const tp = (-qb + sgn * Math.sqrt(disc)) / (2 * qa);
+        const pt = add(p.p1, mul(dv, tp));
+        let rel = Math.atan2(pt.y - q.c.y, pt.x - q.c.x) - q.a0;
+        while (rel > Math.PI) rel -= 2 * Math.PI;
+        while (rel < -Math.PI) rel += 2 * Math.PI;
+        push(tp, rel / (q.a1 - q.a0));
+      }
+      return out;
+    }
+    if (p.kind === "arc" && q.kind === "arc") {
+      const dc = sub(q.c, p.c);
+      const dist = len(dc);
+      if (dist > 2 * d || dist < 1e-12) return out;
+      const mid = mul(add(p.c, q.c), 0.5);
+      const h = Math.sqrt(Math.max(0, d * d - (dist / 2) ** 2));
+      const perp = { x: -dc.y / dist, y: dc.x / dist };
+      for (const sgn of [-1, 1]) {
+        const pt = add(mid, mul(perp, sgn * h));
+        const tOf = (arc: Piece & { kind: "arc" }): number => {
+          let rel = Math.atan2(pt.y - arc.c.y, pt.x - arc.c.x) - arc.a0;
+          while (rel > Math.PI) rel -= 2 * Math.PI;
+          while (rel < -Math.PI) rel += 2 * Math.PI;
+          return rel / (arc.a1 - arc.a0);
+        };
+        push(tOf(p), tOf(q));
+      }
+      return out;
+    }
+    return out;
+  };
+  // Raw chain: guard-mirrored mouth joins, miter bottom joins.
+  const raw: Piece[] = [];
+  if (emitA) raw.push(arcA);
+  raw.push({ kind: "line", p1: emitA ? off[0]!.p1 : miterA, p2: miterB });
+  raw.push({ kind: "line", p1: miterB, p2: miterC });
+  raw.push({ kind: "line", p1: miterC, p2: emitD ? off[2]!.p2 : miterD });
+  if (emitD) raw.push(arcD);
+  let crosses = miterA.x < miterD.x - 1e-9;
+  for (let i = 0; i < raw.length && !crosses; i++) {
+    for (let j = i + 2; j < raw.length; j++) {
+      if (intersections(raw[i]!, raw[j]!).length) crosses = true;
+    }
+  }
+  if (!crosses) {
+    // Raw line pieces crossing a mouth neighbour's offset
+    // span (the entry span runs to miterA, the exit from
+    // miterD) self-intersect the loop.
+    const entry: Piece = {
+      kind: "line",
+      p1: miterA,
+      p2: { x: Math.max(A.x, miterA.x) + 1000, y: d },
+    };
+    const exit: Piece = {
+      kind: "line",
+      p1: { x: Math.min(D.x, miterD.x) - 1000, y: d },
+      p2: miterD,
+    };
+    for (const p of raw) {
+      if (p.kind !== "line") continue;
+      if (intersections(p, entry).length || intersections(p, exit).length) {
+        crosses = true;
+      }
+    }
+  }
+  const midBad = raw.some((p) => distChain(piecePoint(p, 0.5)) < d - 0.02);
+  const trim = crosses || midBad;
+  // Envelope form: candidate pieces split at crossings,
+  // kept on the true offset boundary.
+  const cand: Piece[] = [
+    arcA,
+    { kind: "line", p1: off[0]!.p1, p2: off[0]!.p2 },
+    { kind: "line", p1: off[1]!.p1, p2: off[1]!.p2 },
+    { kind: "line", p1: off[2]!.p1, p2: off[2]!.p2 },
+    arcD,
+  ];
+  const splits: number[][] = cand.map(() => [0, 1]);
+  for (let i = 0; i < cand.length; i++) {
+    for (let j = i + 1; j < cand.length; j++) {
+      for (const o of intersections(cand[i]!, cand[j]!)) {
+        splits[i]!.push(o.tp);
+        splits[j]!.push(o.tq);
+      }
+    }
+  }
+  const inQuad = (p: Pt): boolean => {
+    let sign = 0;
+    for (let i = 0; i < 4; i++) {
+      const cr = cross(sub(pts[(i + 1) % 4]!, pts[i]!), sub(p, pts[i]!));
+      if (Math.abs(cr) < 1e-9) continue;
+      const s = Math.sign(cr);
+      if (!sign) sign = s;
+      else if (s !== sign) return false;
+    }
+    return true;
+  };
+  let kept = 0;
+  let entryX = A.x;
+  let exitX = D.x;
+  for (let i = 0; i < cand.length; i++) {
+    const ts = [...new Set(splits[i]!.map((t) => Math.round(t * 1e12) / 1e12))].sort(
+      (a, b) => a - b,
+    );
+    for (let k = 0; k + 1 < ts.length; k++) {
+      const t0 = ts[k]!;
+      const t1 = ts[k + 1]!;
+      if (t1 - t0 < 1e-12) continue;
+      const m = piecePoint(cand[i]!, (t0 + t1) / 2);
+      if (distChain(m) < d - 0.02) continue;
+      if (m.y < -0.01 && !inQuad(m)) continue;
+      kept += pieceLen(cand[i]!) * (t1 - t0);
+      if (i === 0 && t0 > 1e-9 && entryX === A.x) {
+        entryX = piecePoint(cand[i]!, t0).x;
+      }
+      if (i === cand.length - 1 && t1 < 1 - 1e-9) {
+        exitX = piecePoint(cand[i]!, t1).x;
+      }
+    }
+  }
+  const envelope = kept + (A.x - entryX) + (exitX - D.x) - L - fExc * d;
+  if (trim) return { corr: envelope, envelope, trim };
+  // Raw form: signed offset piece lengths (an inverted
+  // piece flies as a detour stub, hence |.|), mouth arc /
+  // miter-detour terms.
+  const pieces = [
+    emitA
+      ? segs[0]!.l + d * Math.tan(bB / 2)
+      : segs[0]!.l + d * (Math.tan(aA / 2) + Math.tan(bB / 2)),
+    segs[1]!.l + d * (Math.tan(bB / 2) + Math.tan(bC / 2)),
+    emitD
+      ? segs[2]!.l + d * Math.tan(bC / 2)
+      : segs[2]!.l + d * (Math.tan(bC / 2) + Math.tan(aD / 2)),
+  ];
+  const contribution =
+    pieces.reduce((s, p) => s + Math.abs(p), 0) +
+    (emitA ? aA * d : d * Math.tan(aA / 2)) +
+    (emitD ? aD * d : d * Math.tan(aD / 2));
+  return { corr: contribution - L - fExc * d, envelope, trim };
 }
 
 /** The outward-offset contour length, as generated:
@@ -7777,6 +8062,34 @@ function bandFormsAt(bands: unknown, d: number): boolean {
  * Other non-rectangular trim (arc bottom, spiral/hook)
  * carries no record and prices the factor — that
  * residual stands.
+ * Bottom-notch excursions (contour_outer_bottom_notches
+ * [mouth, x1, h1, x2, h2], v426shallowbottomtrim) carry
+ * the three-line-seg chain whose bottom offset interacts
+ * with the mouth: the narrowing trapezoid partial-trims
+ * below mouth fill once d passes the void's inscribed
+ * clearance (mouth4 bot2 h20 flown 227.402 vs factor
+ * 246.813 at d 1.5875, bridged by d 2.5), the shallow
+ * unequal-side notch keeps the mouth miters where the
+ * mouth-arc gouge guard refuses (w20 h1/3 flown (4-pi)*d
+ * over the factor at d 3.175), and the shallow filled
+ * bridge meets the bottom offset under the pure mouth
+ * bridge (w12 h1/3 flown 2.662 under it at d 6.35).
+ * bottomNotchCorrection prices the chain's own offset
+ * form from the record — guard-mirrored mouth arcs /
+ * miter detour while the raw chain stands, the trimmed
+ * envelope (valid offset pieces split at crossings) once
+ * it self-intersects — as a correction to the factor's
+ * chain share L + Fexc*d, after the cap like the notch
+ * corrections. A trimming bottom notch (or a filled
+ * rectangular notch) switches a single-loop outline to
+ * the trimming offsetter: shallow rectangular notches
+ * take the filled+shallow delta and every bottom notch
+ * prices its envelope form (measured exact on the
+ * two-excursion probes, battery §0); merged layers keep
+ * the per-record form (same-loop unknown, additive
+ * residual). Arc-bottom / spiral / hook trim carries no
+ * record here and prices the factor — that residual
+ * stands (the channel family).
  * Land interaction (v426trimnotchpairinteract): mouth
  * land to concave step corner shorter than d flies over
  * additive price (forms at correction site).
@@ -8539,6 +8852,14 @@ function outerContourPerim(
     return steiner;
   }
   const anyFilled = notchRecords.some(([w]) => d > w / 2);
+  // Bottom-notch records (v426shallowbottomtrim): priced
+  // per record by bottomNotchCorrection; a trimming
+  // bottom notch switches the loop to the trimming
+  // offsetter like a filled rectangular notch.
+  const bottomModels = (e.contour_outer_bottom_notches ?? [])
+    .map((rec) => bottomNotchCorrection(rec, d, perim))
+    .filter((m) => m !== null);
+  const anyBottomTrim = bottomModels.some((m) => m.trim);
   const tagOf = (r: readonly number[]): number | undefined =>
     r.length === 5 ? r[4] : r.length === 3 ? r[2] : undefined;
   const tagged =
@@ -8589,7 +8910,7 @@ function outerContourPerim(
   // records switch the loop (elbowlobeband flag).
   const trimPath =
     contours === 1 &&
-    (anyFilled || bridging.length > 0 || lobeCorr.length > 0 || gapCorr.length > 0);
+    (anyFilled || anyBottomTrim || bridging.length > 0 || lobeCorr.length > 0 || gapCorr.length > 0);
   for (const corr of lobeCorr) exact -= corr;
   for (const rec of notchRecords) {
     const w = rec[0]!;
@@ -8627,7 +8948,7 @@ function outerContourPerim(
         }
         exact += h < d ? Math.min(eFilled, landE1(Math.max(land, d - s))) : eFilled;
       } else if (h > d) {
-        exact += contours === 1 && !anyFilled ? (2 - Math.PI / 2) * d : landE1(land);
+        exact += contours === 1 && !anyFilled && !anyBottomTrim ? (2 - Math.PI / 2) * d : landE1(land);
       } else if (h < d && trimPath) {
         exact += landE1(Math.max(land, d - s));
       }
@@ -8775,6 +9096,14 @@ function outerContourPerim(
       }
       exact += target - already;
     }
+  // Bottom-notch corrections (v426shallowbottomtrim, see
+  // the docstring): after the cap like the notch
+  // corrections. On a single-loop layer a trim trigger
+  // (filled rectangular notch or trimming bottom notch)
+  // switches every bottom notch to its envelope form;
+  // merged layers keep the per-record form.
+  for (const m of bottomModels) {
+    exact += trimPath ? m.envelope : m.corr;
   }
   // Concave-arc vanish (see above): past d = r the arc drops
   // and the neighbours miter-trim.
@@ -16400,6 +16729,7 @@ export function fixFacingLayers(
         ...(pest.contour_outer_lobes ? { contour_outer_lobes: pest.contour_outer_lobes.map((r) => [...r]) } : {}),
         ...(pest.contour_stair_treads ? { contour_stair_treads: [...pest.contour_stair_treads] } : {}),
         ...(pest.contour_land_risers ? { contour_land_risers: [...pest.contour_land_risers] } : {}),
+        ...(pest.contour_outer_bottom_notches ? { contour_outer_bottom_notches: pest.contour_outer_bottom_notches.map((r) => [...r] as typeof r) } : {}),
         ...(pest.contour_kink_joins_out ? { contour_kink_joins_out: [...pest.contour_kink_joins_out] } : {}),
         ...(pest.contour_inward_max_mm !== undefined ? { contour_inward_max_mm: pest.contour_inward_max_mm } : {}),
         ...(pest.contour_arc_hooks ? { contour_arc_hooks: [...pest.contour_arc_hooks] } : {}),

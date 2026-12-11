@@ -539,10 +539,10 @@ describe("estProfile bottom-notch trim records (v426shallowbottomtrim)", () => {
     });
     // Flown contour 240.949 (pure bridge 243.611, factor
     // 238.263): est over the factor price, under the bridge.
-    expect(estProfile(L, big, st)).toBeCloseTo(29.56, 1);
+    expect(estProfile(L, big, st)).toBeCloseTo(29.649, 2);
   });
 
-  test("uneq w8 h1/2 EM9.525 shallow filled: est 28.350", () => {
+  test("uneq w8 h1/2 EM9.525 shallow filled: est 28.416", () => {
     const mid = makeEndmill(9.525, st);
     const L = layer({
       perimeter_mm: 203.062, depth_mm: 8, loop_count: 1,
@@ -553,7 +553,7 @@ describe("estProfile bottom-notch trim records (v426shallowbottomtrim)", () => {
       ],
       contour_outer_bottom_notches: [[8, 4, 1, 4, 2]],
     });
-    expect(estProfile(L, mid, st)).toBeCloseTo(28.35, 1);
+    expect(estProfile(L, mid, st)).toBeCloseTo(28.416, 2);
   });
 
   test("deep uneq w4 h20/10 EM6.35 bridged exact: est 27.160, not factor 28.382", () => {
@@ -581,6 +581,44 @@ describe("estProfile bottom-notch trim records (v426shallowbottomtrim)", () => {
     };
     const withRec = layer({ ...base, contour_outer_bottom_notches: [[8, 2, 20, 2, 20]] });
     expect(estProfile(withRec, small, st)).toBeCloseTo(estProfile(layer(base), small, st), 6);
+  });
+
+  test("trimming trap + shallow rect: filled+shallow delta fires (flown contour 280.832)", () => {
+    // 80x50, trap mouth4 bot2 h20 + shallow rect w20 h1:
+    // the trap's trim switches the loop to the trimming
+    // offsetter, so the shallow rect flies round mouth
+    // arcs (trimnotchinteract delta) — additive pricing
+    // over-prices by the delta.
+    const L = layer({
+      perimeter_mm: 300.05, depth_mm: 8, loop_count: 1,
+      contour_sharp: 8, contour_round: 28.271,
+      contour_round_joins: [
+        [1.571, 25.025], [1.571, 7.525], [1.571, 0.525], [1.571, 0.525],
+        [1.521, 3.853], [1.521, 3.853], [1.571, 9.025], [1.571, 17.796],
+      ],
+      contour_outer_notches: [[20, 1, -1, -1]],
+      contour_outer_bottom_notches: [[4, 1, 20, 1, 20]],
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(33.215, 2);
+  });
+
+  test("filled rect + shallow uneq: bottom notch prices envelope form (flown contour 282.081)", () => {
+    // 80x50, shallow uneq w20 h1/3 + filled rect w4 h20:
+    // the filled rect switches the loop to the trimming
+    // offsetter, so the shallow bottom notch flies its
+    // envelope form (+0.494 over factor), not the plain
+    // miter detour (+2.725).
+    const L = layer({
+      perimeter_mm: 304.1, depth_mm: 8, loop_count: 1,
+      contour_sharp: 7.98, contour_round: 28.566,
+      contour_round_joins: [
+        [1.571, 25.025], [1.571, 7.525], [1.571, 0.525], [1.571, 1.522],
+        [1.571, 4.05], [1.571, 4.05], [1.571, 9.025], [1.571, 17.521],
+      ],
+      contour_outer_notches: [[4, 20, -1, -1]],
+      contour_outer_bottom_notches: [[20, 10, 1, 10, 3]],
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(33.34, 2);
   });
 
   test("degenerate/hostile bottom records price nothing", () => {

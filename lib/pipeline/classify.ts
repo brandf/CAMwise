@@ -2315,6 +2315,10 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
         ...(Array.isArray(e0.contour_land_risers) ? e0.contour_land_risers : []),
         ...(Array.isArray(v) ? (v as [number, number, number, number][]) : []),
       ];
+    } else if (k === "contour_outer_bottom_notches") {
+      // v426shallowbottomtrim: bottom-notch trim records
+      // concatenate (per outline), like contour_outer_v_notches.
+      e0.contour_outer_bottom_notches = [...(e0.contour_outer_bottom_notches ?? []), ...((v as [number, number, number, number, number][]) ?? [])];
     } else if (k === "contour_kink_joins_out") {
       // v426kinkfinish: outward kink-join records concatenate
       // (per outline), like contour_kink_joins.
@@ -7509,6 +7513,16 @@ async function classifySolid(
       pyRound(r, 3),
       pyRound(w, 3),
       pyRound(h, 3),
+  // Outer bottom-notch trim records (v426shallowbottomtrim):
+  // [mouth, x1, h1, x2, h2] per quad excursion, rounded
+  // like the other est fields.
+  const contourOuterBottomNotches: [number, number, number, number, number][] =
+    contour.outerBottomNotches.map(([w, x1, h1, x2, h2]) => [
+      pyRound(w, 3),
+      pyRound(x1, 3),
+      pyRound(h1, 3),
+      pyRound(x2, 3),
+      pyRound(h2, 3),
     ]);
   // Outward kink joins (v426kinkfinish): same inward
   // rounding, so the rounded descriptor never subtracts the
@@ -7602,6 +7616,7 @@ async function classifySolid(
   if (contourOuterLobes.length) profEst.contour_outer_lobes = contourOuterLobes;
   if (contourStairTreads.length) profEst.contour_stair_treads = contourStairTreads;
   if (contourLandRisers.length) profEst.contour_land_risers = contourLandRisers;
+  if (contourOuterBottomNotches.length) profEst.contour_outer_bottom_notches = contourOuterBottomNotches;
   if (contourKinkJoinsOut.length) profEst.contour_kink_joins_out = contourKinkJoinsOut;
   if (contourArcBites.length) profEst.contour_arc_bites = contourArcBites;
   if (contourInwardMax !== undefined) profEst.contour_inward_max_mm = contourInwardMax;
@@ -7764,6 +7779,7 @@ async function classifySolid(
         ...(contourOuterLobes.length ? { contour_outer_lobes: contourOuterLobes } : {}),
         ...(contourStairTreads.length ? { contour_stair_treads: contourStairTreads } : {}),
         ...(contourLandRisers.length ? { contour_land_risers: contourLandRisers } : {}),
+        ...(contourOuterBottomNotches.length ? { contour_outer_bottom_notches: contourOuterBottomNotches } : {}),
         ...(contourKinkJoinsOut.length ? { contour_kink_joins_out: contourKinkJoinsOut } : {}),
         ...(contourArcBites.length ? { contour_arc_bites: contourArcBites } : {}),
         ...(contourInwardMax !== undefined ? { contour_inward_max_mm: contourInwardMax } : {}),

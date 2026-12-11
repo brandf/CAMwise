@@ -2172,6 +2172,21 @@ function kinkJoinWindowsOut(
  * each composed target net of the short-segment / land
  * records already pricing its segments, so the pair is
  * never double-charged at stack.
+ * `outerBottomNotches` (v426shallowbottomtrim,
+ * nonrecttrimrecord §4.2) is the three-line-seg excursion
+ * form whose bottom offset interacts with the mouth: one
+ * [mouth, x1, h1, x2, h2] tuple per chain A->B->C->D with
+ * convex mouth corners, concave bottom corners, mouth
+ * neighbours collinear with the mouth chord, mouth <= 50,
+ * and a non-widening bottom (bottom corners (x1,-h1),
+ * (-x2,-h2) in the mouth frame, x1/x2 <= mouth/2) — the
+ * narrowing trapezoid (partial trim below mouth fill) and
+ * the unequal-side shallow notch (mouth-arc gouge guard /
+ * shallow filled bridge meeting the bottom offset). The
+ * rectangular notch keeps outerNotches, the symmetric V
+ * outerVNotches; a widening (dovetail/chamber) bottom, a
+ * convex bottom corner, and a kinked mouth neighbour
+ * carry no record and price the factor.
  * `kinkJoinsOut` (v426kinkfinish, kinkstub §4.3) is the
  * OUTWARD form of the same junction: on the outward offset
  * (outer profile rough/finish) the generator flies a plain
@@ -2951,6 +2966,75 @@ export function contourFactors(segs: ClassSeg[]): {
       }
     }
   }
+  // Bottom-notch excursions (v426shallowbottomtrim): three
+  // consecutive line segs A->B->C->D with winding-normalised
+  // turns convex at the mouth corners, concave at the
+  // bottom corners, line mouth neighbours collinear with
+  // the mouth chord AD, mouth <= 50, and a non-widening
+  // bottom — read off the chosen walk, so a CW-wound
+  // outline records the mirrored tuple. The rectangular
+  // notch is excluded (outerNotches owns it); overlapping
+  // chains keep the first record only.
+  const outerBottomNotches: [number, number, number, number, number][] = [];
+  if (n >= 5) {
+    const ws = result.walkSegs;
+    const bottomUsed = new Set<number>();
+    for (let i = 0; i < n; i++) {
+      const prev = ws[(i + n - 1) % n]!;
+      const s0 = ws[i]!;
+      const s1 = ws[(i + 1) % n]!;
+      const s2 = ws[(i + 2) % n]!;
+      const next = ws[(i + 3) % n]!;
+      if ([prev, s0, s1, s2, next].some((s) => s.kind !== "line")) continue;
+      if (bottomUsed.has(i) || bottomUsed.has((i + 1) % n) || bottomUsed.has((i + 2) % n)) continue;
+      const tA = sign * prev.turn;
+      const tB = sign * s0.turn;
+      const tC = sign * s1.turn;
+      const tD = sign * s2.turn;
+      if (!(tA > 0.02 && tA < Math.PI - 0.02)) continue;
+      if (!(tD > 0.02 && tD < Math.PI - 0.02)) continue;
+      if (!(tB < -0.02 && tB > -Math.PI + 0.02)) continue;
+      if (!(tC < -0.02 && tC > -Math.PI + 0.02)) continue;
+      const A = s0.entry;
+      const B = s0.exit;
+      const C = s1.exit;
+      const D = s2.exit;
+      const mouth = Math.hypot(D.x - A.x, D.y - A.y);
+      if (!(mouth > 1e-9) || mouth > 50) continue;
+      const ex = (D.x - A.x) / mouth;
+      const ey = (D.y - A.y) / mouth;
+      // Mouth neighbours collinear with the mouth chord,
+      // heading the same way (a kinked neighbour prices
+      // the factor — the junction family owns it).
+      const collinear = (p: Pt, q: Pt): boolean => {
+        const dx = q.x - p.x;
+        const dy = q.y - p.y;
+        const l = Math.hypot(dx, dy);
+        return l > 1e-9 && Math.abs((dx * ey - dy * ex) / l) < 0.02 && (dx * ex + dy * ey) / l > 0;
+      };
+      if (!collinear(prev.entry, prev.exit) || !collinear(next.entry, next.exit)) continue;
+      const sB = (B.x - A.x) * ex + (B.y - A.y) * ey;
+      const sC = (C.x - A.x) * ex + (C.y - A.y) * ey;
+      const h1 = sign * (ex * (B.y - A.y) - ey * (B.x - A.x));
+      const h2 = sign * (ex * (C.y - A.y) - ey * (C.x - A.x));
+      if (!(h1 > 1e-9) || !(h2 > 1e-9)) continue;
+      const tol = 0.01 + 0.001 * mouth;
+      if (sB < -tol || sB > mouth + tol || sC < -tol || sC > mouth + tol) continue;
+      if (!(sC - sB > 1e-9)) continue;
+      // Rectangular notch: outerNotches owns it.
+      if (
+        Math.abs(sB) <= tol &&
+        Math.abs(sC - mouth) <= tol &&
+        Math.abs(h1 - h2) <= 0.01 + 0.001 * h1
+      ) {
+        continue;
+      }
+      outerBottomNotches.push([mouth, mouth / 2 - sB, h1, sC - mouth / 2, h2]);
+      bottomUsed.add(i);
+      bottomUsed.add((i + 1) % n);
+      bottomUsed.add((i + 2) % n);
+    }
+  }
   // Outer-channel trim records (v426nonrecttrimrecord,
   // trimrecord §4.1 / trimvnotch §4.4): the general form
   // of the rectangular-notch record — a non-rectangular
@@ -3080,7 +3164,7 @@ export function contourFactors(segs: ClassSeg[]): {
         if (outside || maxDepth <= 0.05) continue;
         const fexc = factor + turnD;
         if (!Number.isFinite(fexc) || Math.abs(fexc) > 100) continue;
-        if (idx.some((k) => notchOwned.has(k))) continue;
+        if (idx.some((k) => notchOwned.has(k) || bottomUsed.has(k))) continue; // channel scan excludes bottom-notch chains (shallowbottomtrim composition)
         cands.push({ i, idx: [...idx], w, len, factor: fexc, pts: [...pts] });
       }
     }
@@ -3488,7 +3572,7 @@ export function contourFactors(segs: ClassSeg[]): {
       }
     });
   }
-  return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, kinkJoins, outerNotches, outerVNotches, outerBottomNotches: [], outerChannels, shortSegments, stairTreads, landRisers, outerLobes: outerLobeRecords(result.walkSegs, sign), outerTabs, kinkJoinsOut, arcBites, arcBiteChains, arcBiteBoth, arcHooks, arcMouths, islandShortSegments };
+  return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, kinkJoins, outerNotches, outerVNotches, outerBottomNotches, outerChannels, shortSegments, stairTreads, landRisers, outerLobes: outerLobeRecords(result.walkSegs, sign), outerTabs, kinkJoinsOut, arcBites, arcBiteChains, arcBiteBoth, arcHooks, arcMouths, islandShortSegments };
 }
 
 /** Elbow/chamber lobe-band records (v426elbowlobeband,

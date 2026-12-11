@@ -73,6 +73,22 @@ describe("mergeLayerEstimate (addLayer est fold)", () => {
     const both: LayerEstimate = { contour_arc_bites: [rec] };
     mergeLayerEstimate(both, { contour_arc_bites: [rec] });
     expect(both.contour_arc_bites).toEqual([rec, rec]);
+  test("bottom-notch records concatenate (v426shallowbottomtrim)", () => {
+    const e0: LayerEstimate = {
+      contour_outer_bottom_notches: [[4, 1, 20, 1, 20]],
+    };
+    mergeLayerEstimate(e0, {
+      contour_outer_bottom_notches: [[20, 10, 1, 10, 3]],
+    });
+    expect(e0.contour_outer_bottom_notches).toEqual([
+      [4, 1, 20, 1, 20],
+      [20, 10, 1, 10, 3],
+    ]);
+    const fresh: LayerEstimate = {};
+    mergeLayerEstimate(fresh, {
+      contour_outer_bottom_notches: [[8, 4, 1, 4, 2]],
+    });
+    expect(fresh.contour_outer_bottom_notches).toEqual([[8, 4, 1, 4, 2]]);
   });
 
   test("bbox unions and shrink adds", () => {
