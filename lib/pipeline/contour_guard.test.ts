@@ -761,3 +761,107 @@ describe("kink window inward + notch malformed (v426kinkwindowinward)", () => {
     expect(estFinish(profile(notch([[4, 20], 5])), tool, st)).toBeCloseTo(15.649, 3);
   });
 });
+
+// v426inwardkinkagg (kinkwindowinward §4.2): the inward kink
+// aggregate was per-entry guarded only — 600 x [0.14,0,9999]
+// (each term 0.280, sum 168, under any 1000/loop cap) prices
+// 34.234 vs miter 16.439 on the P08 facing fixture, because
+// nothing checks the aggregate against the outline that
+// could carry it. A kink junction sits next to an arc, so a
+// classifier record carries at most 2 kink junctions per
+// contour_arcs entry (merged records concat both lists);
+// the charged count must stay within 2*arcs + 2/loop (the
+// pair-per-loop slack keeps the single/pair hand form
+// byte-identical). The charged term sum also caps at
+// 1000/loop, mirroring kinkjoinbogus's outward excess cap.
+// Bogus aggregate prices the absent-sharp fallback (16.621);
+// gated-off entries are not charged and do not trigger it.
+describe("contour guard: inward kink aggregate (v426inwardkinkagg)", () => {
+  function facing(est: PlanInputLayer["est"]): PlanInputLayer {
+    return {
+      layer: "FACING",
+      part: "P08",
+      operation: "facing",
+      start_depth: 0,
+      cut_depth: 3,
+      est: {
+        area_mm2: 597.917,
+        perimeter_mm: 100,
+        min_width_mm: 20,
+        depth_mm: 3,
+        bbox_mm: [550.25, 26.35, 580.25, 46.35],
+        loop_count: 1,
+        ...est,
+      },
+    };
+  }
+  const FALLBACK = 16.621;
+  const kink = (n: number, delta = 0.14): [number, number, number][] =>
+    Array.from({ length: n }, () => [delta, 0, 9999]);
+  const arcs = (n: number): [number, number][] =>
+    Array.from({ length: n }, () => [0.01, 4]);
+
+  test("controls: single/pair, legit comb aggregate, gated-off stand", () => {
+    // Single legit entry byte-identical; pair (kink8 form)
+    // without arcs stands under the per-loop slack.
+    expect(
+      estFacing(facing({ contour_sharp: 8, contour_round: 0, contour_kink_joins: kink(1) }), tool, st),
+    ).toBeCloseTo(16.469, 3);
+    expect(
+      estFacing(facing({ contour_sharp: 8, contour_round: 0, contour_kink_joins: kink(2) }), tool, st),
+    ).toBeCloseTo(16.499, 3);
+    // Legit many-junction comb: 600 kinks carried by 300 arc
+    // entries, term sum 168 <= 1000 — unmoved.
+    expect(
+      estFacing(
+        facing({ contour_sharp: 8, contour_round: 0, contour_arcs: arcs(300), contour_kink_joins: kink(600) }),
+        tool, st,
+      ),
+    ).toBeCloseTo(33.916, 3);
+    // Gated-off aggregate is not charged: miter stands.
+    expect(
+      estFacing(
+        facing({
+          contour_sharp: 8, contour_round: 0,
+          contour_kink_joins: Array.from({ length: 600 }, () => [0.14, 9, 10] as [number, number, number]),
+        }),
+        tool, st,
+      ),
+    ).toBeCloseTo(16.439, 3);
+    // Term cap scales with loop_count: 4000 x 0.14 (term sum
+    // 1121) carried by 2000 arcs stands over 2 loops.
+    expect(
+      estFacing(
+        facing({ loop_count: 2, contour_sharp: 8, contour_round: 0, contour_arcs: arcs(2000), contour_kink_joins: kink(4000) }),
+        tool, st,
+      ),
+    ).toBeCloseTo(132.953, 3);
+  });
+
+  test("bogus aggregate prices the fallback", () => {
+    // Headline: 600 kinks, no arcs to carry them (base 34.234).
+    expect(
+      estFacing(facing({ contour_sharp: 8, contour_round: 0, contour_kink_joins: kink(600) }), tool, st),
+    ).toBeCloseTo(FALLBACK, 3);
+    // Just past the pair slack (base 16.528).
+    expect(
+      estFacing(facing({ contour_sharp: 8, contour_round: 0, contour_kink_joins: kink(3) }), tool, st),
+    ).toBeCloseTo(FALLBACK, 3);
+    // Count-consistent but term sum past 1000/loop:
+    // 600 x 1.571 (term sum 2143) on 300 arcs (base 242.906),
+    // and 4000 x 0.14 (term sum 1121) on 2000 arcs, 1 loop
+    // (base 132.953; the 2-loop control above stands).
+    expect(
+      estFacing(
+        facing({ contour_sharp: 8, contour_round: 0, contour_arcs: arcs(300), contour_kink_joins: kink(600, 1.571) }),
+        tool, st,
+      ),
+    ).toBeCloseTo(FALLBACK, 3);
+    expect(
+      estFacing(
+        facing({ contour_sharp: 8, contour_round: 0, contour_arcs: arcs(2000), contour_kink_joins: kink(4000) }),
+        tool, st,
+      ),
+    ).toBeCloseTo(FALLBACK, 3);
+  });
+});
