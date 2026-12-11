@@ -78,6 +78,7 @@ import {
   offsetLoop,
   offsetLoopAll,
   loopCollapseMm,
+  loopLobeCollapseMm,
   loopOutwardMaxMm,
   loopTrimEvents,
   profileFirstSegRecord,
@@ -5863,6 +5864,34 @@ async function classifySolid(
             return Number.isFinite(c) ? Math.ceil(c * 1000) / 1000 : 9999;
           })(),
           ...trimEventsField(tc.segs, tc.poly),
+          // Lobe collapse (v426offsetfailedwire,
+          // tabbedlobesplit §4.2): the wall offset at which
+          // the trimming offsetter stops producing any lobe
+          // for this wire — buildProfile then flies nothing
+          // (offset_failed), and estProfile drops the wire
+          // from every term instead of charging the merged
+          // contour (kookabus P02 EM1.59: all four wires
+          // failed, est charged 384 s). Bisected on
+          // offsetLoopAll itself (loopLobeCollapseMm); a
+          // poly/circle wire has no geom segs, so its
+          // densified polygon carries the bisection (the
+          // chord form the generator's DXF loop flies).
+          lobe_collapse_mm: (() => {
+            const geom = classSegsToGeomSegs(tc.segs, tc.poly);
+            const segs =
+              geom ??
+              tc.poly.map((p, i) => ({
+                kind: "line" as const,
+                p1: p,
+                p2: tc.poly[(i + 1) % tc.poly.length]!,
+              }));
+            if (!segs.length) return 9999;
+            const c = loopLobeCollapseMm(
+              { layer: "", segs, closed: true },
+              tc.poly,
+            );
+            return Number.isFinite(c) ? Math.ceil(c * 1000) / 1000 : 9999;
+          })(),
         },
       ],
     };

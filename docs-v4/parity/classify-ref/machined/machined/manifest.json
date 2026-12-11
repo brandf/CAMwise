@@ -633,7 +633,8 @@
             "perim_mm": 68,
             "shrink": 8,
             "notches": [],
-            "collapse_mm": 4.026
+            "collapse_mm": 4.026,
+            "lobe_collapse_mm": 4.011
           }
         ],
         "first_seg_mm": [

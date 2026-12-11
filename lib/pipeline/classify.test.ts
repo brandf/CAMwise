@@ -31,6 +31,8 @@
 // and the machined PROFILE_THRU ([8.378, 1.047, 4]) /
 // THROUGH_CUT ([26, -2, 3.175]) ests, measured fresh —
 // the only diffs.) The reference DXF
+// (v426offsetfailedwire): lobe_collapse_mm 4.011 on that
+// record, measured fresh — the only diff.) The reference DXF
 // signatures below are mldxf_dxf.dxf_signature() of those
 // reference DXFs. The full five-fixture diff lives in
 // docs-v4/parity/run-classify-parity.ts (16/16 parts clean);

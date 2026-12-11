@@ -1530,6 +1530,45 @@ export function loopCollapseMm(loop: Loop, pts: Pt[]): number {
   return b;
 }
 
+/** The lobe-collapse distance of a loop
+ * (v426offsetfailedwire, tabbedlobesplit §4.2): the smallest
+ * inward wall offset proven to produce NO lobe from the
+ * trimming offsetter — offsetLoopAll(loop, -d) empty, the
+ * exact call buildProfile makes for a through-cut wire, so a
+ * wire at wallOff >= the result flies nothing
+ * (offset_failed / tool_too_large). loopCollapseMm above is
+ * the NON-trimming offsetLoop threshold: a pinched wire
+ * whose lobes survive flies well past it (dumbbell 8+8
+ * neck1: collapse 2.249, lobes at d 3.175, none at 6.35 —
+ * lobe collapse 3.990), so collapse alone must never zero a
+ * profile wire. Bisection on offsetLoopAll itself, mirroring
+ * loopCollapseMm: bracket top starts at min(bw,bh)/2 + 0.1
+ * and doubles while lobes survive; returns the smallest d
+ * proven empty — an UPPER bound on the true threshold, so a
+ * caller rounding UP (ceil 3 dp) and skipping at
+ * wallOff >= the result errs toward charging a vanished
+ * wire in the sub-0.001 window, never toward skipping a
+ * flown one. The one non-monotone form is the exact
+ * tangency point (dumbbell neck2: empty at d = 2.00 exactly,
+ * lobes either side — offsetnullgen's domain); a measure-zero
+ * point below the threshold charges as today, the safe
+ * direction. Infinity when lobes survive every bracket
+ * (degenerate loop) — the caller must not skip such a wire. */
+export function loopLobeCollapseMm(loop: Loop, pts: Pt[]): number {
+  const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+  let lo = 0;
+  let hi = Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) / 2 + 0.1;
+  let guard = 0;
+  while (offsetLoopAll(loop, -hi).length && guard < 10) { hi = hi * 2 + 0.1; guard++; }
+  if (offsetLoopAll(loop, -hi).length) return Infinity;
+  for (let i = 0; i < 16; i++) {
+    const mid = (lo + hi) / 2;
+    if (offsetLoopAll(loop, -mid).length) lo = mid; else hi = mid;
+    if (hi - lo < 1e-4) break;
+  }
+  return hi;
+}
+
 /** The outward vanish distance of a loop
  * (v426islandsteinerconcave): the smallest outward offset d
  * proven null — offsetLoop(loop, +d) forms below it and

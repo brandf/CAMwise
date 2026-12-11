@@ -578,6 +578,19 @@ export interface LoopRingFit {
   shrink: number;
   notches: PocketNotch[];
   collapse_mm: number;
+  /** Smallest proven-empty inward wall offset (mm,
+   * v426offsetfailedwire, tabbedlobesplit §4.2): bisected on
+   * offsetLoopAll — the trimming offsetter buildProfile
+   * flies for a through-cut wire — rounded UP to 3 dp, 9999
+   * when lobes survive every bracket. A through-cut wire at
+   * wallOff >= lobe_collapse_mm produces no contour and
+   * flies nothing (offset_failed); estProfile drops it from
+   * every term. Distinct from collapse_mm, the NON-trimming
+   * offsetLoop threshold a pinched wire flies lobes past.
+   * Emitted on THROUGH_CUT wire records only; absent means
+   * the record predates the field (or a pocket loop): the
+   * estimator prices the wire as today, never invented. */
+  lobe_collapse_mm?: number;
   /** Entry anchor (V4.24 E3 entry/exit redesign): the outline's
    * start point (loopStartMm) and the unit OUTWARD normal there
    * (loopStartOutwardMm), in the classifier's local frame — the

@@ -83,7 +83,7 @@ const ring = (perim_mm: number, shrink: number, lobe?: number) =>
     notches: [],
     collapse_mm: 9999,
     ...(lobe !== undefined ? { lobe_collapse_mm: lobe } : {}),
-  }) as PlanInputLayer["est"]["loop_rings"][number];
+  }) as NonNullable<PlanInputLayer["est"]["loop_rings"]>[number];
 
 function layer(
   name: string,

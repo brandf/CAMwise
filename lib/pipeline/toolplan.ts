@@ -5540,7 +5540,7 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
   const plunge = Math.max(tool.plunge_mm_s, 0.1);
   const stepdown = Math.max(estStepdownMm(tool), 0.1);
   const gap = clearanceGapMm(layer, st);
-  const contours = loopCount(layer);
+  let contours = loopCount(layer);
   const tabs = tabsForLayer(layer, st);
   const useTabs = tabs !== null && tabs.thickness_mm < depth;
   const tabThick = useTabs ? tabs!.thickness_mm : 0.0;
@@ -5593,6 +5593,80 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
   } else {
     contourPerim = outerContourPerim(e, perim, contours, toolR + allowance);
   }
+  const origContours = contours;
+  // Offset-failed wires (v426offsetfailedwire,
+  // tabbedlobesplit §4.2): a through-cut wire whose inward
+  // offsetLoopAll(loop, -wallOff) is empty flies nothing —
+  // no contour, entry, rapids, bottom or tabs — but every
+  // term below charged the merged contour for it (kookabus
+  // P02 EM1.59 + overcut 0.075: all four wires failed,
+  // flown nothing, est 384.093 s fresh-classify; one-fail
+  // synthetic over-price 18.003 s). loop_rings[]
+  // .lobe_collapse_mm is the smallest wall offset proven
+  // empty on offsetLoopAll itself (classifier bisection,
+  // ceil 3 dp — the collapse_mm convention mirrored to the
+  // trimming offsetter; collapse_mm alone must never zero a
+  // wire, a pinched wire flies lobes past it). A wire with
+  // a valid record at or below wallOff drops from every
+  // term: contours and contourPerim recompute over the
+  // survivors (per-wire contour_i, the helical form), the
+  // helical sum and the rapids starts filter to survivors,
+  // and the tab distribution / reposition / placed-0 forms
+  // below read the survivor count — exactly the layer the
+  // generator flies. All wires failed prices 0. The record
+  // prices only when complete and consistent (one record
+  // per wire, perim/shrink sums matching the merged est
+  // within 3 dp rounding — the helical guard); an absent,
+  // hostile (non-finite / <= 0) or inconsistent record
+  // prices as today, so stored/hand plans without the field
+  // are byte-identical. Outer profiles never read the
+  // inward record (outward offset failure is its own form).
+  // Composition: tabbedlobesplit's lobe distribution and
+  // tabbedlobeentry's per-lobe terms read the same survivor
+  // set — a failed wire contributes no lobe to either.
+  let failedWires: Set<number> | null = null;
+  if (isThroughCut(layer) && wallOff > 0 && contours > 0) {
+    const rings = e.loop_rings;
+    const tol = 0.0015 * contours + 0.001;
+    if (
+      Array.isArray(rings) &&
+      rings.length === contours &&
+      rings.every(
+        (r) =>
+          r.perim_mm > 0 &&
+          Number.isFinite(r.perim_mm) &&
+          Number.isFinite(r.shrink),
+      ) &&
+      Math.abs(rings.reduce((s, r) => s + r.perim_mm, 0) - perim) <= tol &&
+      (e.shrink === undefined ||
+        (Number.isFinite(e.shrink) &&
+          Math.abs(rings.reduce((s, r) => s + r.shrink, 0) - e.shrink) <=
+            tol))
+    ) {
+      const failed = new Set<number>();
+      rings.forEach((r, i) => {
+        const lobe = r.lobe_collapse_mm;
+        if (
+          typeof lobe === "number" &&
+          Number.isFinite(lobe) &&
+          lobe > 0 &&
+          lobe <= wallOff
+        ) {
+          failed.add(i);
+        }
+      });
+      if (failed.size === contours) return 0;
+      if (failed.size > 0) {
+        failedWires = failed;
+        contours -= failed.size;
+        contourPerim = rings.reduce((s, r, i) => {
+          if (failed.has(i)) return s;
+          const c = loopContourLen(r.perim_mm, r.shrink, wallOff, r.trim_events, r.tip_arcs);
+          return s + (c > 0 ? c : r.perim_mm - 2 * Math.PI * wallOff);
+        }, 0);
+      }
+    }
+  }
   // Lobe-split contours (v426tabbedlobeentry): a pinched
   // through-cut wire flies its offset lobes as separate
   // contours, so the contour-count terms below (helical
@@ -5604,7 +5678,7 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
   // per-lobe form is tabbedperloopperim's. Absent/bogus/
   // no-split records: flown == contours, byte-identical.
   const lobeRecord = isThroughCut(layer)
-    ? lobeContourPerims(e, contours, wallOff)
+    ? lobeContourPerims(e, origContours, wallOff)
     : null;
   // Entry terms gate on a proven split; tab distribution
   // below reads lobeRecord.perims ungated (see helper).
@@ -5674,6 +5748,14 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
     const roughDepth = depth - tabThick;
     const tol = 0.0015 * contours + 0.001; // 3 dp rounding per record + merged
     const rings = e.loop_rings;
+    if (failedWires !== null && rings !== undefined) {
+      // Offset-failed wires contribute no helical length;
+      // survivors price their own contour_i (validated
+      // complete/consistent in the failed-wire block above).
+      loopContours = rings
+        .filter((_, i) => !failedWires!.has(i))
+        .map((r) => loopContourLen(r.perim_mm, r.shrink, wallOff, r.trim_events, r.tip_arcs));
+    }
     if (loopContours === null && contours > 1 && rings !== undefined && rings.length === contours) {
       const perimSum = rings.reduce((s, r) => s + r.perim_mm, 0);
       const shrinkSum = rings.reduce((s, r) => s + r.shrink, 0);
@@ -5742,8 +5824,15 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
   // estimator (E3's domain — the through-cut carries no
   // bbox_mm in V4, so E3's travel proxy skips it). Without
   // the starts (or when their count disagrees with the loop
-  // count) the nominal stands.
-  const loops = e.loops;
+  // count) the nominal stands. Offset-failed wires fly no
+  // rapids: their starts drop from path/ret (loops[] is
+  // positional against loop_rings, both wire order).
+  const loops =
+    failedWires !== null &&
+    Array.isArray(e.loops) &&
+    e.loops.length === contours + failedWires.size
+      ? e.loops.filter((_, i) => !failedWires!.has(i))
+      : e.loops;
   const hasStarts =
     Array.isArray(loops) && loops.length === contours && contours > 0;
   let path = 0;
