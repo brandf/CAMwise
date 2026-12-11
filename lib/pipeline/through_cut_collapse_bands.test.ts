@@ -110,8 +110,8 @@ const spikeLoop = {
     p2: SPIKE_PTS[(i + 1) % SPIKE_PTS.length]!,
   })),
 };
-const contourLen = (segs: readonly { p1?: { x: number; y: number }; p2?: { x: number; y: number } }[]) =>
-  segs.reduce(
+const contourLen = (segs: readonly unknown[]) =>
+  (segs as { p1?: { x: number; y: number }; p2?: { x: number; y: number } }[]).reduce(
     (a, s) => a + (s.p1 && s.p2 ? Math.hypot(s.p2.x - s.p1.x, s.p2.y - s.p1.y) : 0),
     0,
   );

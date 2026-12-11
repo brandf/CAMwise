@@ -7187,6 +7187,18 @@ async function classifySolid(
       // slice as that consumer. A THROUGH_CUT layer bbox_mm
       // is a separate decision (step-edge proof + E3
       // centroid proxy + parity), not this field.
+      // No collapse_bands_mm here (v426throughcutcollapse-
+      // bands decision pin, pinchbandrecord §4.3): pocket /
+      // child / island bands price pocket consumers, but no
+      // production consumer reads a through-cut collapse
+      // value — estProfile/entry/tabs read perim/shrink/
+      // starts, estFinish's vanishing proof is pocket-
+      // dispatch only, and buildProfile flies offsetLoopAll
+      // lobes a band cannot price. Emitting would pay the
+      // pinch scan per wire for a dead field. Revisit when
+      // a profile finish variant or an estProfile collapse
+      // consumer lands; pins in
+      // through_cut_collapse_bands.test.ts.
       loop_rings: [
         {
           perim_mm: pyRound(segsPerimeter(tc.segs), 3),
