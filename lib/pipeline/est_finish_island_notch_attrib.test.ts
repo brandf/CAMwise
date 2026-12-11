@@ -30,10 +30,12 @@
 // record it is hand/stored and carries no loop_index, so
 // the child-clip subtraction stands exactly as today.
 // Absent loop_index (old stored notch form) still subtracts
-// — the bound is the child + island contours and entries
-// (17.050 on the §0 form), pinned below. Bogus loop_index
-// (non-integer / out of range for the single loop) is
-// inconsistent provenance and prices as today.
+// when no wall_gap refutes the child host — the bound is
+// the child + island contours and entries (17.050 on the
+// §0 form), pinned below. With wall_gap 27 recorded, the
+// wall-gap host refutation (v426islandoutsidechild) proves
+// the parent island however it is labelled (absent / bogus
+// loop_index included) and the full price stands.
 //
 // Run: bun test lib/pipeline/est_finish_island_notch_attrib.test.ts
 import { describe, test, expect, afterAll } from "bun:test";
@@ -136,16 +138,19 @@ describe("estFinish: parent island in child notch does not clip the child", () =
     expect(estFinish(pocket(est), tool, st, [])).toBeCloseTo(63.946, 3);
   });
 
-  test("absent loop_index (old stored notch form): subtracts as today, bound pin", () => {
+  test("absent loop_index: wall_gap refutes the child host, absent wall_gap bound pin", () => {
+    // v426islandoutsidechild: wall_gap 27 > child bbox gap 2
+    // cannot describe a child island — full price. Absent
+    // wall_gap is indistinguishable and subtracts as today.
     expect(estFinish(pocket(notch({ wall_gap_mm: 27 })), tool, st, []))
-      .toBeCloseTo(46.896, 3);
+      .toBeCloseTo(63.946, 3);
     expect(estFinish(pocket(notch({})), tool, st, [])).toBeCloseTo(46.896, 3);
   });
 
-  test("bogus loop_index: inconsistent provenance, prices as today", () => {
+  test("bogus loop_index: wall_gap still refutes the child host", () => {
     for (const loop_index of [1, -1, 0.5, Number.NaN]) {
       expect(estFinish(pocket(notch({ loop_index, wall_gap_mm: 27 })), tool, st, []))
-        .toBeCloseTo(46.896, 3);
+        .toBeCloseTo(63.946, 3);
     }
   });
 

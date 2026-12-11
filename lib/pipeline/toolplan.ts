@@ -11716,9 +11716,22 @@ function inferredIslandHost(
  * est 46.896 vs full 63.946, generator 70 moves no skip).
  * It hosts on the parent only; a genuine child island
  * rides the child layer and carries no loop_index here,
- * so its subtraction stands. Absent loop_index (old stored
- * notch form) still subtracts — bound is the child +
- * island contours and entries (17.050 on the L form).
+ * so its subtraction stands. Wall-gap host refutation
+ * (v426islandoutsidechild): wall_gap_mm is the distance to
+ * the host wall and the true child-wall gap never exceeds
+ * the bbox side gap, so a recorded wall_gap above that
+ * bound refutes every containing child host however the
+ * island is labelled — multi-loop merged (full 79.218 vs
+ * base 62.168, generator 81 moves no skip), absent
+ * loop_index old-stored, bogus loop_index, and absent-bbox
+ * bound-proven forms all attribute to the parent (the
+ * planner's childHosted proof); a wall_gap under the dia
+ * then clips the parent ring instead. The host is the
+ * smallest child the wall_gap does not refute. Absent or
+ * consistent wall_gap with absent/bogus loop_index is
+ * indistinguishable from a genuine child island and still
+ * subtracts — bound is the child + island contours and
+ * entries (17.050 on the L form).
  *
  * The two
  * subtractions compose (loopislandattr §4.4,
@@ -12854,8 +12867,29 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
       let hostBox: Bbox | null = null;
       let hostIdentity: LoopIdentity | undefined;
       let hostNoOutline = false;
+      // Wall-gap host refutation (v426islandoutsidechild +
+      // v426childboguswide, one proof with
+      // bogusWideRecordedHosts): wall_gap_mm is the distance
+      // to the HOST wall, and the true gap to a child wall
+      // never exceeds the bbox side gap to that child's bbox
+      // — so a recorded wall_gap above that bound cannot
+      // describe a child island; it is a parent island inside
+      // the child bbox but outside the child loop (reentrant
+      // notch), whatever its loop_index. The host is the
+      // smallest child the wall_gap does not refute; refuted
+      // by every containing child, the island attributes to
+      // the parent below. Absent/invalid wall_gap is no
+      // signal and keeps the smallest-host rule byte-identical.
+      const wg0 = isl.wall_gap_mm;
+      const wgUsable =
+        typeof wg0 === "number" && Number.isFinite(wg0) && wg0 >= 0;
+      const wgRefutes = (box: Bbox): boolean =>
+        wgUsable && wg0! > Math.min(
+          ib[0] - box[0], box[2] - ib[2],
+          ib[1] - box[1], box[3] - ib[3],
+        ) + 0.002;
       if (hostIndex !== null) {
-        const h = hostIndex.query(ib, 0.002);
+        const h = hostIndex.query(ib, 0.002, wgUsable ? wg0 : undefined);
         if (h !== null) {
           host = h.index;
           hostBox = h.box;
@@ -12864,7 +12898,7 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
         }
       } else {
         for (const h of hostCandidates ? hostCandidates(ib) : sortedHosts) {
-          if (boxInside(ib, h.box)) {
+          if (boxInside(ib, h.box) && !wgRefutes(h.box)) {
             host = h.index;
             hostBox = h.box;
             hostIdentity = h.identity;
@@ -12888,7 +12922,7 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
         hostTies = 0;
         const hostArea = boxArea(hostBox);
         for (const h of childHosts) {
-          if (boxArea(h.box) === hostArea && boxInside(ib, h.box)) {
+          if (boxArea(h.box) === hostArea && boxInside(ib, h.box) && !wgRefutes(h.box)) {
             hostTies += 1;
             if (hostTies > 1) break;
           }
@@ -12898,7 +12932,9 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
       // island in a reentrant child notch / loop_index 0
       // single-loop forms host on the parent (see git
       // history v426islandnotchattrib); absent-bbox hosts
-      // are bound-proven and skip it.
+      // are bound-proven and skip it. The wall-gap refutation
+      // above already removed the inconsistent-wall_gap
+      // forms, so only the unattributed form remains here.
       if (!hostNoOutline && isl.loop_index === 0 && loopCount(layer) === 1) {
         const rings0 = e.loop_rings;
         const attributed =
@@ -12908,15 +12944,7 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
           Math.abs(rings0[0]!.perim_mm - e.perimeter_mm) <= 0.0025 &&
           (e.shrink === undefined ||
             (Number.isFinite(e.shrink) && Math.abs(rings0[0]!.shrink - e.shrink) <= 0.0025));
-        const wg = isl.wall_gap_mm;
-        const childBboxGap = Math.min(
-          ib[0] - hostBox[0], hostBox[2] - ib[2],
-          ib[1] - hostBox[1], hostBox[3] - ib[3],
-        );
-        const wgConsistent =
-          typeof wg !== "number" || !Number.isFinite(wg) || wg < 0 ||
-          wg <= childBboxGap + 0.002;
-        if (!attributed || !wgConsistent) return;
+        if (!attributed) return;
       }
       islandChild.set(ii, host);
       if (isl.loop_index === undefined && hostTies === 1) {
