@@ -501,6 +501,84 @@ describe("offsetLoopAll exact d = notch width (v426trimoffsetd4)", () => {
   test("degenerate stays empty: tiny square inward past collapse", () => {
     const tiny = polyLoop([{ x: 0, y: 0 }, { x: 0.4, y: 0 }, { x: 0.4, y: 0.4 }, { x: 0, y: 0.4 }]);
     expect(offsetLoopAll(tiny, -0.4)).toEqual([]);
+/ v426socketnotchnull (hookarcbite §4.3): a 270° socket (r5,
+// mouth on the top edge) plus a 4x20 rectangular notch — each
+// feature alone offsets outward at d>=5, together offsetLoopAll
+// returned [] (either notch edge), so the generator dropped a
+// contour the estimator still priced. Mechanism: at d>=r the
+// socket arc's offset radius vanishes; the single offset bridges
+// the mouth with a vertex arc, but the split path (forced by the
+// notch pinch, which nulls the single offset) skipped both
+// vertices next to the vanished arc, leaving the kept pieces an
+// open chain whose only face is the zero-area retrace.
+describe("offsetLoopAll socket+notch vanished-arc bridge (v426socketnotchnull)", () => {
+  const line = (x1: number, y1: number, x2: number, y2: number): Seg =>
+    ({ kind: "line", p1: { x: x1, y: y1 }, p2: { x: x2, y: y2 } });
+  const socket: Seg = { kind: "arc", c: { x: 80, y: 46.464 }, r: 5, a0: Math.PI / 4, a1: 3 * Math.PI / 4, ccw: false };
+  const mk = (segs: Seg[]): Loop => ({ layer: "", segs, closed: true });
+  const combinedTop = mk([
+    line(0, 0, 120, 0), line(120, 0, 120, 50), line(120, 50, 83.536, 50), socket,
+    line(76.464, 50, 32, 50), line(32, 50, 32, 30), line(32, 30, 28, 30),
+    line(28, 30, 28, 50), line(28, 50, 0, 50), line(0, 50, 0, 0),
+  ]);
+  const combinedBottom = mk([
+    line(0, 0, 28, 0), line(28, 0, 28, 20), line(28, 20, 32, 20), line(32, 20, 32, 0),
+    line(32, 0, 120, 0), line(120, 0, 120, 50), line(120, 50, 83.536, 50), socket,
+    line(76.464, 50, 0, 50), line(0, 50, 0, 0),
+  ]);
+  const socketOnly = mk([
+    line(0, 0, 120, 0), line(120, 0, 120, 50), line(120, 50, 83.536, 50), socket,
+    line(76.464, 50, 0, 50), line(0, 50, 0, 0),
+  ]);
+  const notchOnly = mk([
+    line(0, 0, 120, 0), line(120, 0, 120, 50), line(120, 50, 32, 50),
+    line(32, 50, 32, 30), line(32, 30, 28, 30), line(28, 30, 28, 50),
+    line(28, 50, 0, 50), line(0, 50, 0, 0),
+  ]);
+  const plain = mk([line(0, 0, 120, 0), line(120, 0, 120, 50), line(120, 50, 0, 50), line(0, 50, 0, 0)]);
+
+  test("socket+notch flies one lobe at d=5 and d=6.35, either notch edge", () => {
+    for (const loop of [combinedTop, combinedBottom]) {
+      for (const d of [5, 6.35]) {
+        const all = offsetLoopAll(loop, d);
+        expect(all.length).toBe(1);
+        // Area continuity: combined = plain - socket cap - notch
+        // cap, and each single-feature area is plain - its cap.
+        const expectArea =
+          lobeAreas(offsetLoopAll(socketOnly, d))[0]! +
+          lobeAreas(offsetLoopAll(notchOnly, d))[0]! -
+          lobeAreas(offsetLoopAll(plain, d))[0]!;
+        expect(lobeAreas(all)[0]!).toBeCloseTo(expectArea, 0);
+      }
+    }
+  });
+
+  test("recovered contour is continuous with neighbours across d=5..6.35", () => {
+    let prev = 0;
+    for (let d = 5; d <= 6.351; d += 0.25) {
+      const all = offsetLoopAll(combinedTop, d);
+      expect(all.length).toBe(1);
+      const a = lobeAreas(all)[0]!;
+      expect(a).toBeGreaterThan(prev);
+      if (prev) expect(a - prev).toBeLessThan(120);
+      prev = a;
+    }
+  });
+
+  test("controls: each feature alone and plain rect unchanged at d>=5", () => {
+    for (const d of [5, 6.35]) {
+      expect(offsetLoopAll(socketOnly, d).length).toBe(1);
+      expect(offsetLoopAll(notchOnly, d).length).toBe(1);
+      expect(offsetLoopAll(plain, d).length).toBe(1);
+    }
+    // Below the vanish the combined form already flew.
+    expect(offsetLoopAll(combinedTop, 3.175).length).toBe(1);
+  });
+
+  test("hostile: legit vanish stays [], non-finite d refused", () => {
+    const tiny = polyLoop([{ x: 0, y: 0 }, { x: 0.4, y: 0 }, { x: 0.4, y: 0.4 }, { x: 0, y: 0.4 }]);
+    expect(offsetLoopAll(tiny, -0.25)).toEqual([]);
+    expect(offsetLoopAll(combinedTop, NaN)).toEqual([]);
   });
 });
 // v426offsetnullgen: offsetLoopAll returns [] at exact offsets
