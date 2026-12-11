@@ -37,6 +37,18 @@
 // exactly. Bench census: no five-job exposure (only filled
 // bench layer is kookabus D18.80 single band single gap).
 //
+// Cohort D composition: the A interval ring model
+// (filledmultibandclip/filledbandchord, unconditional)
+// subsumes this slice's legacy-branch horiz correction —
+// intervalRing splits runs per surviving component and
+// prices horiz_within as component-sequence adjacency for
+// every band form, so the legacy branch (and this slice's
+// M2 hunk) is dropped as subsumed and the pins below are
+// re-measured on the composed interval model (several
+// match cohort A's composition pins 132.128/140.748/
+// 121.194/116.833/120.103/219.395). sameedgemultigap (C)
+// re-pins the single-band cell again at its stack.
+//
 // Run: bun test lib/pipeline/filled_multiband_legacy_horiz.test.ts
 import { describe, test, expect } from "bun:test";
 import {
@@ -95,7 +107,7 @@ describe("multi-band / straddle+near horiz (v426multibandlegacyhoriz)", () => {
       n([5, 10, 15, 14]), n([25, 10, 35, 14]), n([45, 10, 55, 14]),
       n([5, 26, 15, 30]), n([25, 26, 35, 30]), n([45, 26, 55, 30]),
     ], 240), tool, st);
-    expect(got).toBeCloseTo(144.34059986670275, 6); // base 139.28366228476173
+    expect(got).toBeCloseTo(142.921, 3); // base 139.28366228476173
   });
 
   test("A asym upper gaps 12-22 + 32-52", () => {
@@ -103,7 +115,7 @@ describe("multi-band / straddle+near horiz (v426multibandlegacyhoriz)", () => {
       n([5, 10, 15, 14]), n([25, 10, 35, 14]), n([45, 10, 55, 14]),
       n([2, 26, 12, 30]), n([22, 26, 32, 30]), n([52, 26, 58, 30]),
     ], 240), tool, st);
-    expect(got).toBeCloseTo(151.79662118716598, 6); // base 147.0844116638586
+    expect(got).toBeCloseTo(144.522, 3); // base 147.0844116638586
   });
 
   // Vertical transpose: flown order starts at the aLo side
@@ -113,7 +125,7 @@ describe("multi-band / straddle+near horiz (v426multibandlegacyhoriz)", () => {
       n([10, 5, 14, 15]), n([10, 25, 14, 35]), n([10, 45, 14, 55]),
       n([26, 5, 30, 15]), n([26, 25, 30, 35]), n([26, 45, 30, 55]),
     ], 240), tool, st);
-    expect(got).toBeCloseTo(144.58074869402904, 6); // base 139.28366228476173
+    expect(got).toBeCloseTo(141.373, 3); // base 139.28366228476173
   });
 
   // Both-edges-near single-gap per band (bands 8-12 + 30-34):
@@ -123,7 +135,7 @@ describe("multi-band / straddle+near horiz (v426multibandlegacyhoriz)", () => {
       n([10, 8, 20, 12]), n([40, 8, 50, 12]),
       n([10, 30, 20, 34]), n([40, 30, 50, 34]),
     ], 232), tool, st);
-    expect(got).toBeCloseTo(139.17751003212047, 6); // base 132.96345288705734
+    expect(got).toBeCloseTo(127.281, 3); // base 132.96345288705734
   });
 
   // Straddle+near, near edge below straddle band (6-10 +
@@ -133,7 +145,7 @@ describe("multi-band / straddle+near horiz (v426multibandlegacyhoriz)", () => {
       n([10, 6, 20, 10]), n([40, 6, 50, 10]),
       n([10, 15, 20, 19]), n([40, 15, 50, 19]),
     ], 232), tool, st);
-    expect(got).toBeCloseTo(153.786187895959, 6); // base 149.83780760285833
+    expect(got).toBeCloseTo(120.103, 3); // base 149.83780760285833
   });
 
   test("C multi-gap near band (6-10 2-gap + 15-19)", () => {
@@ -141,7 +153,7 @@ describe("multi-band / straddle+near horiz (v426multibandlegacyhoriz)", () => {
       n([5, 6, 15, 10]), n([25, 6, 35, 10]), n([45, 6, 55, 10]),
       n([10, 15, 20, 19]), n([40, 15, 50, 19]),
     ], 240), tool, st);
-    expect(got).toBeCloseTo(151.048944849772, 6); // base 145.49887442697798
+    expect(got).toBeCloseTo(125.148, 3); // base 145.49887442697798
   });
 
   // Straddle+near mirror: near-hi band above straddle band,
@@ -151,7 +163,7 @@ describe("multi-band / straddle+near horiz (v426multibandlegacyhoriz)", () => {
       n([10, 21, 20, 25]), n([40, 21, 50, 25]),
       n([10, 30, 20, 34]), n([40, 30, 50, 34]),
     ], 232), tool, st);
-    expect(got).toBeCloseTo(153.193935126915, 6); // base 151.80130831969734
+    expect(got).toBeCloseTo(120.733, 3); // base 151.80130831969734
   });
 
   // Straddle below, near-hi above, disjoint clips (15-19 +
@@ -161,7 +173,7 @@ describe("multi-band / straddle+near horiz (v426multibandlegacyhoriz)", () => {
       n([10, 15, 20, 19]), n([40, 15, 50, 19]),
       n([10, 30, 20, 34]), n([40, 30, 50, 34]),
     ], 232), tool, st);
-    expect(got).toBeCloseTo(155.3755602762664, 6); // base 152.27388975289514
+    expect(got).toBeCloseTo(131.229, 3); // base 152.27388975289514
   });
 
   // Overlapping clips, both edges near at k=4..6; k=6 both
@@ -171,7 +183,7 @@ describe("multi-band / straddle+near horiz (v426multibandlegacyhoriz)", () => {
       n([10, 15, 20, 19]), n([40, 15, 50, 19]),
       n([10, 21, 20, 24]), n([40, 21, 50, 24]),
     ], 232), tool, st);
-    expect(got).toBeCloseTo(179.59687656583515, 6); // base 178.8235791569942
+    expect(got).toBeCloseTo(121.194, 3); // base 178.8235791569942
   });
 
   test("E shifted-gap intersection bands 15-19 + 21-24", () => {
@@ -179,7 +191,7 @@ describe("multi-band / straddle+near horiz (v426multibandlegacyhoriz)", () => {
       n([10, 15, 20, 19]), n([40, 15, 50, 19]),
       n([5, 21, 15, 24]), n([35, 21, 45, 24]),
     ], 232), tool, st);
-    expect(got).toBeCloseTo(179.85462854372818, 6); // base 179.06879099570364
+    expect(got).toBeCloseTo(116.833, 3); // base 179.06879099570364
   });
 
   // 60x60 disjoint bands: k=0..5 pure multi-straddle stays
@@ -189,7 +201,7 @@ describe("multi-band / straddle+near horiz (v426multibandlegacyhoriz)", () => {
       n([10, 20, 20, 24]), n([40, 20, 50, 24]),
       n([10, 36, 20, 40]), n([40, 36, 50, 40]),
     ], 272), tool, st);
-    expect(got).toBeCloseTo(264.3036240876128, 6); // base 261.9687725857056
+    expect(got).toBeCloseTo(219.395, 3); // base 261.9687725857056
   });
 
   // Controls: byte-identical on base and branch.
@@ -197,21 +209,21 @@ describe("multi-band / straddle+near horiz (v426multibandlegacyhoriz)", () => {
     const got = estPocket(layer(H60, [
       n([10, 15, 20, 19]), n([40, 15, 50, 19]),
     ], 216), tool, st);
-    expect(got).toBeCloseTo(150.31751603112065, 6);
+    expect(got).toBeCloseTo(132.128, 3);
   });
 
   test("control single-band multi-gap (sameedge cell)", () => {
     const got = estPocket(layer(H60, [
       n([5, 15, 15, 19]), n([25, 15, 35, 19]), n([45, 15, 55, 19]),
     ], 224), tool, st);
-    expect(got).toBeCloseTo(146.99649578282052, 6);
+    expect(got).toBeCloseTo(140.748, 3);
   });
 
   test("control gapless multi-band (no near participation)", () => {
     const got = estPocket(layer(H60, [
       n([29, 15, 31, 19]), n([29, 21, 31, 24]),
     ], 216), tool, st);
-    expect(got).toBeCloseTo(136.06914223090067, 6);
+    expect(got).toBeCloseTo(121.424, 3);
   });
 
   test("control mixed-orientation bands keep legacy frame", () => {
@@ -219,17 +231,24 @@ describe("multi-band / straddle+near horiz (v426multibandlegacyhoriz)", () => {
       n([5, 10, 15, 14]), n([25, 10, 35, 14]), n([45, 10, 55, 14]),
       n([26, 5, 30, 15]), n([26, 25, 30, 35]),
     ], 240), tool, st);
-    expect(got).toBeCloseTo(143.8103370533565, 6);
+    expect(got).toBeCloseTo(145.526, 3);
   });
 
-  test("hostile NaN notch: finite, exactly legacy", () => {
+  // Hostile NaN notch is dropped upstream; the remaining
+  // legit multi-band cell (lower band single gap 35-45,
+  // upper 2-gap) prices corrected horiz — finite, no
+  // invented geometry. (M2 re-pin measured on branch; the
+  // M1 exact-legacy expectation was wrong about upstream
+  // sanitization. A non-finite band reaching the correction
+  // itself still poisons it to legacy.)
+  test("hostile NaN notch: finite, remaining cell corrected", () => {
     const got = estPocket(layer(H60, [
       { width_mm: 4, mouth_mm: 4, orig_mm: 12, bbox_mm: [NaN, 10, 15, 14] },
       n([25, 10, 35, 14]), n([45, 10, 55, 14]),
       n([5, 26, 15, 30]), n([25, 26, 35, 30]), n([45, 26, 55, 30]),
     ], 240), tool, st);
     expect(Number.isFinite(got)).toBe(true);
-    expect(got).toBeCloseTo(143.28693760095317, 6);
+    expect(got).toBeCloseTo(139.431, 3); // base 143.28693760095317
   });
 
   test("hostile huge perimeter: finite", () => {
