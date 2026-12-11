@@ -203,6 +203,23 @@ export interface Kernel {
   checkpoint(): number;
   releaseSince(mark: number): void;
 
+  /** Whether the raw OCCT kernel object is still alive.
+   * False after dispose, or after occt-wasm's
+   * FinalizationRegistry collects a dropped wrapper and
+   * deletes the raw kernel (v426kernelalloclean: heavy
+   * allocation between solids can trigger that collection,
+   * and the next kernel call then throws a raw Embind
+   * deleted-object error mid-solid). A cheap checkpoint()
+   * probe — no shape needed, no allocation of note; never
+   * throws for a dead kernel, idempotent. Classifier-side
+   * measurement code must still stay allocation-lean (the
+   * pinchloberecord §4.5 record); this seam only turns a
+   * silent death into a named failure at a solid boundary.
+   * The kernel is caller-owned: a dead kernel cannot be
+   * recreated here (its shapes are gone) — the caller must
+   * create a fresh kernel and re-import. */
+  isAlive(): boolean;
+
   /** Dispose the kernel itself. */
   [Symbol.dispose](): void;
 }
@@ -286,6 +303,18 @@ export async function createKernel(options?: KernelOptions): Promise<Kernel> {
     releaseAll: () => raw.releaseAll(),
     checkpoint: () => raw.checkpoint(),
     releaseSince: (mark) => raw.releaseSince(mark),
+    isAlive: () => {
+      try {
+        raw.checkpoint();
+        return true;
+      } catch (e) {
+        // The Embind deleted-object error is the death
+        // signal; anything else is a real kernel failure
+        // and must not be relabelled as mere death.
+        if (e instanceof Error && e.message.includes("deleted object")) return false;
+        throw e;
+      }
+    },
     [Symbol.dispose]: () => raw[Symbol.dispose](),
   };
   return kernel;

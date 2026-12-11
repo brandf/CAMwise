@@ -4755,7 +4755,14 @@ export function triangleInradius(segs: ClassSeg[], poly: Pt[]): number | null {
  * so it never admits a tool that cannot form a ring. Only called
  * for small non-rectangular outlines (the caller bounds the grid);
  * rectangles use min_width/2 exactly and need no grid. Returns
- * null when no interior sample is found. */
+ * null when no interior sample is found.
+ * Allocation-lean by construction (v426kernelalloclean, the
+ * pinchloberecord §4.5 record): at most ~20k cells (200 mm^2
+ * gate / 0.1 mm step) and scalar per cell — pointInPolygon and
+ * distToClassSegs take (x, y), no point object is allocated
+ * per cell. Classifier measurement between solids must stay
+ * this lean: a 20k-cell allocating grid deterministically
+ * deleted the OCCT kernel object on the next solid. */
 export function pocketInradius(segs: ClassSeg[], poly: Pt[]): number | null {
   if (!poly || !poly.length) return null;
   const xs = poly.map((pt) => pt.x);
@@ -7829,6 +7836,17 @@ export async function classifyStep(
   dir: JobDir,
   opts: ClassifyOptions = {},
 ): Promise<ClassifyResult> {
+  // A dead kernel is an internal error, never step_unreadable
+  // (v426kernelalloclean): without this, importStep's raw
+  // deleted-object error is mapped to "STEP import failed"
+  // below and the caller debugs the file instead of the kernel.
+  if (!kernel.isAlive()) {
+    throw new CamwiseError(
+      "internal_error",
+      `OCCT kernel deleted before classifying ${stepPath} — kernel object collected/disposed; create a fresh kernel and re-import`,
+      2,
+    );
+  }
   let data: Buffer;
   try {
     data = readFileSync(stepPath);
@@ -8001,6 +8019,23 @@ export async function classifySolids(
     // solid starts.
     throwIfCancelled(opts.signal);
     await yieldToEventLoop();
+    // Kernel liveness lands per solid too (v426kernelalloclean):
+    // heavy allocation in classifier measurement between solids
+    // can let occt-wasm's FinalizationRegistry delete the raw
+    // kernel object (pinchloberecord §4.5), and without this
+    // assert the death surfaces as a raw Embind deleted-object
+    // error mid-readFaces on the next solid. Measurement code
+    // stays allocation-lean (pocketInradius's grid is scalar
+    // per cell); this seam only names the failure at the solid
+    // boundary. No recreate here: the kernel is caller-owned
+    // and its shapes are gone with it.
+    if (!kernel.isAlive()) {
+      throw new CamwiseError(
+        "internal_error",
+        `OCCT kernel deleted before solid ${i + 1}/${solids.length} of ${stepPath} — kernel object collected/disposed between solids; create a fresh kernel and re-import`,
+        2,
+      );
+    }
     const solid = solids[i]!;
     const name = solids.length === 1 ? stem : `P${String(i + 1).padStart(2, "0")}_P${String(i + 1).padStart(2, "0")}`;
     let classified: Awaited<ReturnType<typeof classifySolid>>;
