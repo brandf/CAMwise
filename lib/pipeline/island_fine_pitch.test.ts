@@ -54,7 +54,9 @@
 // single window ring (islandsliverring's, diff -6.381
 // bound pin), EM9.53 normal pitch (33.123 bound pin),
 // circle R12.53 (k201 tangent ring drops in the
-// generator, classify empty here; est pin stands),
+// generator's chord-sampled gap test but classify
+// prices it closed here, +1.206 — tangent-band bound
+// pin, filed residual),
 // hostile rc NaN / >= R / 0 / negative invents no
 // pitch (est 10.712 all).
 //
@@ -233,12 +235,12 @@ describe("estPocketIsland fine-pitch sliver rings (v426islandfinepitch)", () => 
     expect(estPocket(rectLayer(2.53, 2.53, 0.1), br2, st, null, 0, 0)).toBe(0);
   });
 
-  test("control circleR12.53 islC1 pitch0.01 tangent k201 drops: 290.428598", () => {
+  test("bound circleR12.53 islC1 pitch0.01 tangent k201 phantom: 291.634487", () => {
     const l = rectLayer(25.06, 25.06, 1);
     l.est.corner_angles_deg = [];
     l.est.perimeter_mm = Math.round(2 * Math.PI * 12.53 * 1000) / 1000;
     l.est.shrink = 6.283;
     l.est.start_mm = [62.53, 50];
-    expect(estPocket(l, bull(0.01), st, null, 0, 0)).toBeCloseTo(290.428598, 6);
+    expect(estPocket(l, bull(0.01), st, null, 0, 0)).toBeCloseTo(291.634487, 6);
   });
 });

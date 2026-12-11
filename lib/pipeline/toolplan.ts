@@ -7718,7 +7718,20 @@ function estPocketIsland(
     let prevK = -1;
     let lastWasRun = false;
     let firstItem = true;
-    for (let k = 0; k <= 200; k++) {
+    // Fine pitch (v426islandfinepitch): pitch <= 0.025
+    // (bull floorR = toolR - rc, or a tiny endmill toolR;
+    // stepover clamps >= 0.1) puts several k in the rect
+    // sliver window (rectHalf, rectHalf + 0.025], and the
+    // generator's k cap binds inside the geometry:
+    // pocketRings pushes k = 201 before its k > 200
+    // break, so the loop runs to 201 here (rect60x40
+    // islC5 pitch0.01 flown 1047.471 vs est 1042.811,
+    // the k201 ring 145.8/30 unpriced). Normal pitch
+    // keeps k <= 200 and the standing breaks byte-
+    // identical — its single sliver ring is
+    // v426islandsliverring's, stacked under this slice.
+    const finePitch = pitch <= 0.025;
+    for (let k = 0; k <= (finePitch ? 201 : 200); k++) {
       const dK = wallOff + k * pitch;
       const rK = set.r - dK;
       // Rectangular outer: the ring forms iff both half
