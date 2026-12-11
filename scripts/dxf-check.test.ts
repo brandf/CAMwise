@@ -539,3 +539,64 @@ describe("dxfSignature — BLOCKS section (v426sigblockssection)", () => {
     }
   });
 });
+
+// ---- v426siginsertexpand: INSERT expansion decision ----
+// Modelspace INSERT signs (layer, INSERT) only; block geometry
+// never expands (ezdxf oracle). The checker already kept
+// entities after an INSERT's block-name code 2 on base; these
+// literals (CPython hashlib, pinned identically in
+// lib/geometry/dxf.test.ts) pin that behaviour so lib/checker
+// agreement is by shared literal, no shared code.
+describe("dxfSignature — INSERT forms (v426siginsertexpand)", () => {
+  const T =
+    "  0\nSECTION\n  2\nTABLES\n  0\nTABLE\n  2\nLAYER\n  0\nLAYER\n  2\nWALL\n  0\nENDTAB\n  0\nENDSEC\n";
+  const LINE = "  0\nLINE\n  8\nWALL\n 10\n0\n 20\n0\n 11\n1\n 21\n1\n";
+  const LW =
+    "  0\nLWPOLYLINE\n  8\nWALL\n 90\n2\n 70\n0\n 10\n0\n 20\n0\n 10\n2\n 20\n0\n";
+  const ins = (layer: string | null, name: string, extra = "") =>
+    "  0\nINSERT\n" + (layer === null ? "" : `  8\n${layer}\n`) +
+    `  2\n${name}\n 10\n5\n 20\n5\n${extra}`;
+  const blocks = (name: string, inner = LINE) =>
+    `  0\nSECTION\n  2\nBLOCKS\n  0\nBLOCK\n  8\n0\n  2\n${name}\n 10\n0\n 20\n0\n${inner}  0\nENDBLK\n  8\n0\n  2\n${name}\n  0\nENDSEC\n`;
+  const ent = (body: string, pre = "") =>
+    T + pre + `  0\nSECTION\n  2\nENTITIES\n${body}  0\nENDSEC\n  0\nEOF\n`;
+  const INS_LINE = "93e2e57bcccec4ce1ad27aece8de90dacad9798bdc01d595124e098bd74a6cf6";
+  const INS_ONLY = "4e2e33b1d975726d88aacebb038c35e08a98d44d668ea55a2ddff2fa41b8ba4b";
+  const LINE_ONLY = "fce314a41ec2b367913bb1c80c6d678a1cdb801a5b82fb89628ddfaaf501ec6e";
+
+  test("block geometry never expands; neighbours after INSERT survive", () => {
+    expect(dxfSignatureText(ent(ins("WALL", "BLK"), blocks("BLK")))).toBe(INS_ONLY);
+    expect(dxfSignatureText(ent(ins("WALL", "BLK") + LINE, blocks("BLK")))).toBe(INS_LINE);
+    expect(dxfSignatureText(ent(LINE, blocks("OUTER", ins("WALL", "BLK"))))).toBe(LINE_ONLY);
+    expect(parseDxf(ent(ins("WALL", "BLK") + LINE)).entities.map((e) => `${e.type}:${e.layer}`)).toEqual(["INSERT:WALL", "LINE:WALL"]);
+    expect(parseDxf(ent(ins("WALL", "BLK") + LINE)).layers).toEqual(["WALL"]);
+  });
+
+  test("block name is never a section name; layer defaults/verbatim", () => {
+    for (const name of ["BLK", "ENTITIES", "TABLES", "HEADER", "", " ENTITIES", "WIDGET"]) {
+      expect(dxfSignatureText(ent(ins("WALL", name) + LINE))).toBe(INS_LINE);
+    }
+    expect(dxfSignatureText(ent(ins(null, "BLK") + LINE))).toBe(
+      "93417830c0e1fde6bc4325459e8f6fdee7a3f566c51711e4044bd43f295880c8",
+    );
+    expect(dxfSignatureText(ent(ins("", "BLK") + LINE))).toBe(
+      "df929006efb5d5c12f14284f0218ca0b651a3c32b4582d2a2588d2f4d3e6ef22",
+    );
+    expect(dxfSignatureText(ent(ins(" WALL ", "BLK") + LINE))).toBe(
+      "a5f09798110995f0881b643a7ecf9f26291471778f9cb1a5efb2378c9e0a239c",
+    );
+  });
+
+  test("LWPOLYLINE, second INSERT and ATTRIB/SEQEND after INSERT survive", () => {
+    expect(dxfSignatureText(ent(ins("WALL", "BLK") + LW))).toBe(
+      "9a8b3ad42c782010cfca456e0dfc096143f078fc512c2b3c61a1815a6c6f8ff9",
+    );
+    expect(dxfSignatureText(ent(ins("WALL", "A") + ins("WALL", "B") + LINE))).toBe(
+      "710bf5819dfb076dcc845ec4180b540fea7e4d78e77065531a2900162e971160",
+    );
+    expect(dxfSignatureText(ent(
+      ins("WALL", "BLK", " 66\n1\n") +
+        "  0\nATTRIB\n  8\nWALL\n 10\n5\n 20\n5\n  1\nval\n  2\nTAG\n  0\nSEQEND\n  8\nWALL\n" + LINE,
+    ))).toBe("b77568c3b4d8cdfe1eae78b8595b7a7c57b29c9a70e8a3523ee23ee9928d491b");
+  });
+});
