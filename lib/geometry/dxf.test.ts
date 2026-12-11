@@ -674,5 +674,96 @@ describe("DXF signature — hostile corners (v426sighostile)", () => {
       "06de8044742555a157e13c708a59e4abcb4f6a629fbdfd94e1f1a91b1d1ea7ea");
     expect(dxfSignature(wrap(lwpl(null)))).toBe(
       "8da47c394fc6c81403c0213705bca899b3431aecbd814769aa9979438efd3046");
+// ---- v426sigdupgroupcode: duplicate codes / type spelling /
+// non-printable layer repr / typed NaN ----
+// Census (251 corpus DXFs): 0 duplicate LINE/CIRCLE/ARC geometry
+// codes, 0 whitespace-padded entity types, 0 non-ASCII/control
+// bytes; 251/251 lib==checker at base. Oracle (ezdxf 1.4.5):
+// duplicate scalar codes (CIRCLE 40, ARC 50) last-wins, duplicate
+// point codes refused (missing-y), duplicate code 8 last-wins;
+// entity type whitespace-trimmed then exact ("LINE "/" LINE"/
+// "LINE\t" load as LINE, "line" refused); printable non-ASCII
+// layer names pass through repr verbatim, non-printable escape
+// Python-style (\x01, \xa0, \u200b). Decisions where oracle
+// refuses: duplicate point code last-wins (= lib Map / typed);
+// case-variant type signs as unknown (layer, type) verbatim.
+// Typed NaN (missing codes via extractEntities) signs with the
+// v426sighostile ezdxf defaults, so the typed entry point agrees
+// with the canonical text signature once that slice lands; the
+// reader still yields NaN geometry (pipeline semantics kept).
+// Literals pinned identically in scripts/dxf-check.test.ts.
+describe("DXF signature — duplicate codes, type spelling, layer repr (v426sigdupgroupcode)", () => {
+  const wrap = (ent: string, layers: string[] = ["L"]): string =>
+    "  0\nSECTION\n  2\nTABLES\n  0\nTABLE\n  2\nLAYER\n" +
+    layers.map((l) => `  0\nLAYER\n  2\n${l}\n 70\n0\n`).join("") +
+    `  0\nENDTAB\n  0\nENDSEC\n  0\nSECTION\n  2\nENTITIES\n${ent}  0\nENDSEC\n  0\nEOF\n`;
+  const E = (type: string, pairs: [number, string][]): string =>
+    `  0\n${type}\n` + pairs.map(([c, v]) => ` ${c}\n${v}\n`).join("");
+  const line = (layer = "L"): [number, string][] =>
+    [[8, layer], [10, "1"], [20, "2"], [11, "3"], [21, "4"]];
+
+  test("duplicate geometry codes: last wins (LINE 11, CIRCLE 40, ARC 50)", () => {
+    expect(dxfSignature(wrap(E("LINE", [[8, "L"], [10, "1"], [20, "2"], [11, "3"], [11, "9"], [21, "4"]]))))
+      .toBe("cf1df9971b088cc913e65b9a11ce9d9e51ce9b9b5093c7e39cf372d576e69e28");
+    expect(dxfSignature(wrap(E("CIRCLE", [[8, "L"], [10, "1"], [20, "2"], [40, "3"], [40, "9"]]))))
+      .toBe("4d9f0614087b3ff821c9f0da335d313b6579126f9d1f3d7ab5277ba46061fd1b");
+    expect(dxfSignature(wrap(E("ARC", [[8, "L"], [10, "1"], [20, "2"], [40, "3"], [50, "0"], [50, "45"], [51, "90"]]))))
+      .toBe("f48fc74b0482ad1c172d96f5fdea4a0456ffeb0ef317cc23dd7057553adc0e8d");
+  });
+
+  test("entity type whitespace-trimmed; case variant signs as unknown verbatim", () => {
+    const LINE_SIG = "9f8604583cb387014201e813e62e5bbe0d0d6c9a4d20cd1a50286f10cb69a5b1";
+    for (const t of ["LINE", "LINE ", " LINE", "LINE\t"]) {
+      expect(dxfSignature(wrap(E(t, line())))).toBe(LINE_SIG);
+    }
+    expect(dxfSignature(wrap(E("line", line()))))
+      .toBe("366ed764d52bf4a441958a424450cd8acec35dc12305234585293bc22a1754b9");
+    expect(dxfSignature(wrap(E(" POINT ", line()))))
+      .toBe("0eca78c33e027917fe0a80c1f06d045619b2c5ba8269de1ca507f89d2f551a58");
+    // Typed stream follows the trimmed type; unknown stays dropped.
+    expect(extractEntities(wrap(E("LINE ", line())))).toHaveLength(1);
+    expect(extractEntities(wrap(E("line", line())))).toHaveLength(0);
+  });
+
+  test("layer repr: printable non-ASCII verbatim, non-printable Python-escaped", () => {
+    const cases: [string, string][] = [
+      ["caf\u00e9", "04b3d8eeb93f216c4487d93c6480eba1020697c1f71c96987f7598b281a94236"],
+      ["a\u0001b", "1ecf8a34b3683055e474087cedb2adb70727fadf481c0cf5353362e5f5eaea24"],
+      ["a\u007fb", "011a360ab1bc83cc2acaba79fe8e2a48d5abdbb3156ba9004f8d43e6c6de184a"],
+      ["a\u00a0b", "4a1f0929f579105e4cab77b14437e7c1da26e407f5b99d65918a69da36ea192e"],
+      ["a\u200bb", "b094a47a8ce6f8871e1bd2c01848cf5f5f6dbbd02b2a2cb5f42316d67c5a9cf3"],
+    ];
+    for (const [layer, sig] of cases) {
+      expect(dxfSignature(wrap(E("LINE", line(layer)), [layer]))).toBe(sig);
+    }
+  });
+
+  test("hostile combo (dup + huge negative + control layer + padded type) signs, no crash", () => {
+    const text = wrap(E("LINE ", [[8, "a\u0001b"], [10, "-1000000000"], [20, "2"], [11, "3"], [11, "9"], [21, "4"]]), ["a\u0001b"]);
+    expect(dxfSignature(text))
+      .toBe("bd730e6ea6e48ad93639fb3d845cb52cfb7c7c3f52e6900569b7f03e26067043");
+  });
+
+  test("typed NaN signs with ezdxf defaults; reader geometry stays NaN", () => {
+    expect(entityTupleString({ layer: "L", type: "LINE", x1: NaN, y1: 2, x2: 3, y2: 4 }))
+      .toBe("('L', 'LINE', 0.0, 0.0, 3.0, 4.0)");
+    expect(entityTupleString({ layer: "L", type: "LINE", x1: 1, y1: NaN, x2: 3, y2: 4 }))
+      .toBe("('L', 'LINE', 1.0, 0.0, 3.0, 4.0)");
+    expect(entityTupleString({ layer: "L", type: "CIRCLE", cx: 1, cy: 2, r: NaN }))
+      .toBe("('L', 'CIRCLE', 1.0, 2.0, 1)");
+    expect(entityTupleString({ layer: "L", type: "ARC", cx: 1, cy: 2, r: 3, a0: NaN, a1: NaN }))
+      .toBe("('L', 'ARC', 1.0, 2.0, 3.0, 0, 360)");
+    const ents = extractEntities(wrap(E("LINE", [[8, "L"], [20, "2"], [11, "3"], [21, "4"]])));
+    expect(Number.isNaN((ents[0] as { x1: number }).x1)).toBe(true);
+    expect(dxfSignatureOfEntities(ents, ["L"]))
+      .toBe("6dceff4ac1e05e144bc2bc0c5169a26d172026713a68da4cc369629ad6bea5b4");
+  });
+
+  test("cross-shift: extract -> write -> re-sign carries the canonical signature", () => {
+    const text = wrap(E("LINE ", [[8, "L"], [10, "1"], [20, "2"], [11, "3"], [11, "9"], [21, "4"]]));
+    const once = dxfSignature(text);
+    const rewritten = writeDxf(extractEntities(text), ["L"]);
+    expect(dxfSignature(rewritten)).toBe(once);
+    expect(dxfSignatureOfEntities(extractEntities(rewritten), ["L"])).toBe(once);
   });
 });

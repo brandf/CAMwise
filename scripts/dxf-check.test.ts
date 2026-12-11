@@ -308,5 +308,62 @@ describe("DXF signature — hostile corners (v426sighostile)", () => {
       "06de8044742555a157e13c708a59e4abcb4f6a629fbdfd94e1f1a91b1d1ea7ea");
     expect(dxfSignatureText(wrap(lwpl(null)))).toBe(
       "8da47c394fc6c81403c0213705bca899b3431aecbd814769aa9979438efd3046");
+// ---- v426sigdupgroupcode: duplicate codes / type spelling /
+// non-printable layer repr ----
+// Literals pinned identically in lib/geometry/dxf.test.ts.
+// Oracle (ezdxf 1.4.5): duplicate scalar codes last-wins,
+// duplicate point codes refused (decision: last-wins, = lib);
+// entity type whitespace-trimmed then exact, case variant
+// refused (decision: signs as unknown verbatim); non-printable
+// layer chars Python-escaped in the tuple repr, printable
+// non-ASCII verbatim. Corpus census: 251 DXFs, zero of any of
+// these forms, 251/251 lib==checker at base.
+describe("dxfSignature — duplicate codes, type spelling, layer repr (v426sigdupgroupcode)", () => {
+  const wrap = (ent: string, layers: string[] = ["L"]): string =>
+    "  0\nSECTION\n  2\nTABLES\n  0\nTABLE\n  2\nLAYER\n" +
+    layers.map((l) => `  0\nLAYER\n  2\n${l}\n 70\n0\n`).join("") +
+    `  0\nENDTAB\n  0\nENDSEC\n  0\nSECTION\n  2\nENTITIES\n${ent}  0\nENDSEC\n  0\nEOF\n`;
+  const E = (type: string, pairs: [number, string][]): string =>
+    `  0\n${type}\n` + pairs.map(([c, v]) => ` ${c}\n${v}\n`).join("");
+  const line = (layer = "L"): [number, string][] =>
+    [[8, layer], [10, "1"], [20, "2"], [11, "3"], [21, "4"]];
+
+  test("duplicate geometry codes: last wins (LINE 11, CIRCLE 40, ARC 50)", () => {
+    expect(dxfSignatureText(wrap(E("LINE", [[8, "L"], [10, "1"], [20, "2"], [11, "3"], [11, "9"], [21, "4"]]))))
+      .toBe("cf1df9971b088cc913e65b9a11ce9d9e51ce9b9b5093c7e39cf372d576e69e28");
+    expect(dxfSignatureText(wrap(E("CIRCLE", [[8, "L"], [10, "1"], [20, "2"], [40, "3"], [40, "9"]]))))
+      .toBe("4d9f0614087b3ff821c9f0da335d313b6579126f9d1f3d7ab5277ba46061fd1b");
+    expect(dxfSignatureText(wrap(E("ARC", [[8, "L"], [10, "1"], [20, "2"], [40, "3"], [50, "0"], [50, "45"], [51, "90"]]))))
+      .toBe("f48fc74b0482ad1c172d96f5fdea4a0456ffeb0ef317cc23dd7057553adc0e8d");
+  });
+
+  test("entity type whitespace-trimmed; case variant signs as unknown verbatim", () => {
+    const LINE_SIG = "9f8604583cb387014201e813e62e5bbe0d0d6c9a4d20cd1a50286f10cb69a5b1";
+    for (const t of ["LINE", "LINE ", " LINE", "LINE\t"]) {
+      expect(dxfSignatureText(wrap(E(t, line())))).toBe(LINE_SIG);
+    }
+    expect(dxfSignatureText(wrap(E("line", line()))))
+      .toBe("366ed764d52bf4a441958a424450cd8acec35dc12305234585293bc22a1754b9");
+    expect(dxfSignatureText(wrap(E(" POINT ", line()))))
+      .toBe("0eca78c33e027917fe0a80c1f06d045619b2c5ba8269de1ca507f89d2f551a58");
+  });
+
+  test("layer repr: printable non-ASCII verbatim, non-printable Python-escaped", () => {
+    const cases: [string, string][] = [
+      ["caf\u00e9", "04b3d8eeb93f216c4487d93c6480eba1020697c1f71c96987f7598b281a94236"],
+      ["a\u0001b", "1ecf8a34b3683055e474087cedb2adb70727fadf481c0cf5353362e5f5eaea24"],
+      ["a\u007fb", "011a360ab1bc83cc2acaba79fe8e2a48d5abdbb3156ba9004f8d43e6c6de184a"],
+      ["a\u00a0b", "4a1f0929f579105e4cab77b14437e7c1da26e407f5b99d65918a69da36ea192e"],
+      ["a\u200bb", "b094a47a8ce6f8871e1bd2c01848cf5f5f6dbbd02b2a2cb5f42316d67c5a9cf3"],
+    ];
+    for (const [layer, sig] of cases) {
+      expect(dxfSignatureText(wrap(E("LINE", line(layer)), [layer]))).toBe(sig);
+    }
+  });
+
+  test("hostile combo (dup + huge negative + control layer + padded type) signs, no crash", () => {
+    const text = wrap(E("LINE ", [[8, "a\u0001b"], [10, "-1000000000"], [20, "2"], [11, "3"], [11, "9"], [21, "4"]]), ["a\u0001b"]);
+    expect(dxfSignatureText(text))
+      .toBe("bd730e6ea6e48ad93639fb3d845cb52cfb7c7c3f52e6900569b7f03e26067043");
   });
 });
