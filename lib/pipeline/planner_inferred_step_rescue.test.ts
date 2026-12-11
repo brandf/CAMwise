@@ -167,6 +167,35 @@ describe("planner: inferred-host step rescue admits the flying finish", () => {
     expect(br!.note).not.toContain("clips loop");
   });
 
+  test("recorded east face attaining the gap rescues identically", () => {
+    const fin = em635([
+      layer({ island: { wall_gap_face_mm: [80, 20, 80, 80] } }), sibling(),
+    ]);
+    expect(fin).toBeDefined();
+    expect(fin!.seconds).toBeCloseTo(30.9, 1);
+    expect(fin!.note).toContain("rescued by the step edge into POCKET_D12.00");
+  });
+
+  test("reentrant face attaining a sub-bbox gap rescues (face inside host bbox)", () => {
+    const fin = em635([
+      layer({ island: {
+        wall_gap_mm: 2,
+        wall_gap_face_mm: [77.5, 20, 77.5, 80],
+        shared_step_mm: [[77.5, 20, 77.5, 80, 20, 20]],
+      } }),
+      sibling({ bbox: [77.5, 20, 117.5, 80] }),
+    ]);
+    expect(fin).toBeDefined();
+    expect(fin!.note).toContain("rescued by the step edge into POCKET_D12.00");
+    expect(fin!.note).not.toContain("clips loop");
+  });
+
+  test("no face, recorded gap within 3dp rounding of the side gap rescues", () => {
+    const fin = em635([layer({ island: { wall_gap_mm: 4.499 } }), sibling()]);
+    expect(fin).toBeDefined();
+    expect(fin!.note).toContain("rescued by the step edge");
+  });
+
   test("extent at the proven need (1.84) rescues; below it refuses", () => {
     const at = layer({ island: { shared_step_mm: [[80, 20, 80, 80, 1.84, 20]] } });
     expect(em635([at, sibling()])).toBeDefined();
@@ -216,6 +245,32 @@ describe("planner: no proof, no rescue (refuse/price as today)", () => {
     ]],
     ["bogus loop_index 0.5 never infers/rescues", () => [
       layer({ island: { loop_index: 0.5 } }), sibling(),
+    ]],
+    // Phantom rescue (verifier §5.1): the proving segment
+    // must attain the recorded gap — a pair beside a sibling
+    // on some other wall rescues nothing.
+    ["wrong-side face + west pair + deeper west sibling (east channel still clips)", () => [
+      layer({ island: {
+        wall_gap_face_mm: [20, 20, 20, 80],
+        shared_step_mm: [[20, 20, 20, 80, 20, 20]],
+      } }),
+      sibling({ bbox: [-20, 20, 20, 80] }),
+    ]],
+    ["shifted face/pair x=84, sibling x>=84 (no shared wall with host east x=80)", () => [
+      layer({ island: {
+        wall_gap_face_mm: [84, 20, 84, 80],
+        shared_step_mm: [[84, 20, 84, 80, 20, 20]],
+      } }),
+      sibling({ bbox: [84, 20, 124, 80] }),
+    ]],
+    ["reentrant recorded gap 2 << host bbox side gap 4.5, no face, east pair+sibling", () => [
+      layer({ island: { wall_gap_mm: 2 } }), sibling(),
+    ]],
+    ["no face, recorded gap 4.48 vs side gap 4.5 (past 3dp rounding)", () => [
+      layer({ island: { wall_gap_mm: 4.48 } }), sibling(),
+    ]],
+    ["malformed face present (NaN) refuses, never falls back to the bbox side", () => [
+      layer({ island: { wall_gap_face_mm: [80, 20, 80, NaN] } }), sibling(),
     ]],
     ["child outers present", () => [
       layer({ est: { child_outers: [{
