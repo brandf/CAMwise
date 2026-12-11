@@ -10968,6 +10968,60 @@ function pocketContours(layer: PlanInputLayer): number {
   }
   return 1;
 }
+/** Per-loop inter-ring feed distance, mm per level
+ * (v426multiloopfeedfac, elsemultiloopmarch §4.4): the slot
+ * branch's merged form reads ringFeedFactor off the merged
+ * corner_angles_deg concat — the LAST loop's first-vertex
+ * factor — and applies it to the merged gap count (rings-1
+ * from min_width), so a multi-loop slot's feed is
+ * order-dependent and under-counted (rect 200x20 x2: flown
+ * 14.368 mm/level, merged form 7.184; trap+rect vs rect+trap
+ * differ 0.056 s/level on loop order alone). The generator
+ * feeds between consecutive ring starts per loop, starts
+ * marching along the loop's offset direction v, so loop i
+ * feeds gaps_i * pitch * |v_i| with |v_i| the loop's own
+ * feed factor (v = fac*bisector, classifier-capped at 4,
+ * exitanchor) and gaps_i from its own collapse march
+ * (rings at genWallOff + k*pitch below collapse_i, the
+ * elsemultiloopmarch form; the linear-length bound caps a
+ * hostile/never-collapse 9999 at the genuine count, and
+ * 202 caps at the generator's k>200 stop). A ledge notch on
+ * any loop stands the whole form down (filled runs feed
+ * differently — sibling slices), as does any absent or
+ * implausible offset_mm (|v| outside [0.99, 4.001]: genuine
+ * fac >= 1, 3dp rounding reads 0.99985 at the diagonal
+ * unit vector) or collapse past the 9999 cap — the merged
+ * form prices, byte-identical to absent. */
+function perLoopFeedMm(
+  layer: PlanInputLayer,
+  contours: number,
+  toolR: number,
+  genWallOff: number,
+  pitch: number,
+): number | null {
+  if (!(pitch > 0) || !Number.isFinite(pitch) || !Number.isFinite(genWallOff)) return null;
+  const rings = pocketLoopRings(layer, contours);
+  if (rings === null) return null;
+  let feedMm = 0.0;
+  for (const r of rings) {
+    if (r.notches.some((n) => isLedgeNotch(n, toolR))) return null;
+    const v = r.offset_mm;
+    if (!Array.isArray(v) || v.length !== 2) return null;
+    if (!Number.isFinite(v[0]) || !Number.isFinite(v[1])) return null;
+    const fac = Math.hypot(v[0], v[1]);
+    if (!(fac >= 0.99 && fac <= 4.001)) return null;
+    if (r.collapse_mm > 9999) return null;
+    const lenBound = r.perim_mm / shrinkFactor(r.shrink);
+    const bound = Math.min(r.collapse_mm, lenBound);
+    const n =
+      bound > genWallOff + 1e-9
+        ? Math.min(202, Math.ceil((bound - 1e-9 - genWallOff) / pitch))
+        : 0;
+    feedMm += Math.max(0, n - 1) * pitch * fac;
+  }
+  return feedMm;
+}
+
 
 
 /** Bay outer form (v426bayhostcompose): a rectangle W x H
@@ -11912,7 +11966,15 @@ export function estPocket(
     const gapSum = traversedRingGaps(rings, pitch, toolR).reduce((a, b) => a + b, 0);
     const fac = ringFeedFactor(layer);
     if (contours === 1) spanMm = gapSum * pitch * fac;
-    feedT = (gapSum * pitch * fac * nPasses) / feed;
+    // Multi-loop: per-loop gaps x per-loop factor from the
+    // validated loop_rings records (perLoopFeedMm); the
+    // merged concat form is the absent/hostile fallback.
+    const perLoopMm =
+      contours > 1 ? perLoopFeedMm(layer, contours, toolR, genWallOff, pitch) : null;
+    feedT =
+      perLoopMm !== null
+        ? (perLoopMm * nPasses) / feed
+        : (gapSum * pitch * fac * nPasses) / feed;
   } else {
     cutT = mrrT;
     // Else-branch ring structure (V4.23 span, V4.24 slice 5

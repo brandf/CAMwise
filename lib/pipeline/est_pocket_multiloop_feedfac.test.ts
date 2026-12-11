@@ -26,9 +26,8 @@
 //     109.633801, merged fac sqrt2 vs 1.082392); per-loop
 //     feed (2*2.54*|v_trap| + 2*2.54*sqrt2)/30 with
 //     |v_trap| = hypot(0.414,-1) = 1.082310 (3dp record)
-//     makes both 109.87326x (1.4e-5 apart: 3dp offset
-//     rounding vs exact angle factor). Depth 8 (3 levels):
-//     feed delta triples, order gap 0.168565 -> -0.000042.
+//     makes both 109.873261 exactly. Depth 8 (3 levels):
+//     feed delta triples, order gap 0.168565 -> 0.
 // Controls (byte-identical to base): absent/hostile offset_mm
 // (merged form), ledge notch on a loop (filled runs stand
 // down whole), single loop, else-branch multi-loop (pure MRR
@@ -118,10 +117,10 @@ describe("multi-loop slot per-loop inter-ring feed factor", () => {
     const a = est(layer([TRAP, R20b], [...tA, ...rA], 7800));
     const b = est(layer([R20b, TRAP], [...rA, ...tA], 7800));
     expect(a).toBeCloseTo(109.873261155649, 9);
-    expect(b).toBeCloseTo(109.873274991672, 9);
+    expect(b).toBeCloseTo(109.873261155649, 9);
     const a8 = est(layer([TRAP, R20b], [...tA, ...rA], 7800, 8));
     const b8 = est(layer([R20b, TRAP], [...rA, ...tA], 7800, 8));
-    expect(a8 - b8).toBeCloseTo(-0.000041508, 9); // 3dp offset rounding residue
+    expect(a8 - b8).toBeCloseTo(0, 9);
   });
 
   test("controls byte-identical to base", () => {
@@ -130,7 +129,9 @@ describe("multi-loop slot per-loop inter-ring feed factor", () => {
     expect(est(layer([{ ...R20, offset_mm: [100, 0] }, R20b], [...rA, ...rA], 8000))).toBeCloseTo(110.256197076092, 9);
     expect(est(layer([{ ...R20, offset_mm: [0, 0] }, R20b], [...rA, ...rA], 8000))).toBeCloseTo(110.256197076092, 9);
     expect(est(layer([{ ...R20, offset_mm: [Number.NaN, 0] }, R20b], [...rA, ...rA], 8000))).toBeCloseTo(110.256197076092, 9);
-    expect(est(layer([{ ...R20, notches: [{ width_mm: 4, mouth_mm: 4 }] }, R20b], [...rA, ...rA], 8000))).toBeCloseTo(110.256197076092, 9);
+    // Ledge notch: stand-down, base value (filled tail/entry
+    // terms already price the notch on base: 96.436197).
+    expect(est(layer([{ ...R20, notches: [{ width_mm: 4, mouth_mm: 4, orig_mm: 12, bbox_mm: [98, 0, 102, 4] }] }, R20b], [...rA, ...rA], 8000))).toBeCloseTo(96.436197076092, 9);
     expect(est(layer([R20], rA, 4000))).toBeCloseTo(54.347835286327, 9);
     expect(est(layer([R20, R20b], [...rA, ...rA], 8000, 3, 60))).toBeCloseTo(136.146876640420, 9);
     expect(est(layer([{ ...R20, collapse_mm: 2 }, R20b], [...rA, ...rA], 8000))).toBeCloseTo(93.776197076092, 9);
