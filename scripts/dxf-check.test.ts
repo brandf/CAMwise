@@ -9,11 +9,13 @@
 // from here on, same rule.
 
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   dxfEqual,
   dxfSignature,
+  dxfSignatureBytes,
   dxfSignatureText,
   parseDxf,
   pyFloatStr,
@@ -368,5 +370,77 @@ describe("dxfSignature — duplicate codes, type spelling, layer repr (v426sigdu
     const text = wrap(E("LINE ", [[8, "a\u0001b"], [10, "-1000000000"], [20, "2"], [11, "3"], [11, "9"], [21, "4"]]), ["a\u0001b"]);
     expect(dxfSignatureText(text))
       .toBe("bd730e6ea6e48ad93639fb3d845cb52cfb7c7c3f52e6900569b7f03e26067043");
+  });
+});
+
+// v426dwgcodepage — the checker decodes file bytes with the
+// same $ACADVER/$DWGCODEPAGE rule as the library (implemented
+// separately; this file imports no lib code). Oracle literals
+// shared with lib/geometry/dxf.test.ts (ezdxf 1.4.5 + CPython
+// hashlib): a legacy ANSI_1252 café layer signs as café, not
+// as the U+FFFD a blanket UTF-8 read produces.
+describe("dxfSignatureBytes legacy codepage (v426dwgcodepage)", () => {
+  const legacy = (
+    acadver: string | null,
+    codepage: string | null,
+    layer: Buffer,
+  ): Buffer => {
+    const hdr =
+      (acadver ? `  9\n$ACADVER\n  1\n${acadver}\n` : "") +
+      (codepage ? `  9\n$DWGCODEPAGE\n  3\n${codepage}\n` : "");
+    return Buffer.concat([
+      Buffer.from(
+        `  0\nSECTION\n  2\nHEADER\n${hdr}  0\nENDSEC\n` +
+          `  0\nSECTION\n  2\nTABLES\n  0\nTABLE\n  2\nLAYER\n 70\n1\n  0\nLAYER\n  2\n`,
+        "latin1",
+      ),
+      layer,
+      Buffer.from(
+        `\n 70\n0\n 62\n7\n  6\nContinuous\n  0\nENDTAB\n  0\nENDSEC\n` +
+          `  0\nSECTION\n  2\nENTITIES\n  0\nLINE\n  8\n`,
+        "latin1",
+      ),
+      layer,
+      Buffer.from(`\n 10\n0.0\n 20\n0.0\n 11\n10.0\n 21\n0.0\n  0\nENDSEC\n  0\nEOF\n`, "latin1"),
+    ]);
+  };
+  const CAFE_SIG =
+    "70849fec944b79d769aacc20a39b3fef1e526a3499e453fb74eaea4e08ee1ffe";
+
+  test("legacy/headerless/unknown-codepage bytes sign as ezdxf reads them", () => {
+    expect(dxfSignatureBytes(legacy("AC1015", "ANSI_1252", Buffer.from("caf\xe9", "latin1")))).toBe(CAFE_SIG);
+    expect(dxfSignatureBytes(legacy(null, null, Buffer.from("caf\xe9", "latin1")))).toBe(CAFE_SIG);
+    expect(dxfSignatureBytes(legacy("AC1015", "XYZ_999", Buffer.from("caf\xe9", "latin1")))).toBe(CAFE_SIG);
+    expect(dxfSignatureBytes(legacy("AC1015", "ANSI_1252", Buffer.from("caf\xe8", "latin1")))).toBe(
+      "90800e0cf29bb191f46ae6aacfea1bea42fe43e0507c9d1af37bb4844f02cc25",
+    );
+    expect(dxfSignatureBytes(legacy("AC1015", "ANSI_932", Buffer.from([0x82, 0xa0])))).toBe(
+      "ab8b03df61f303dce6ceec9bf5b8945fa2b6d76a616302a97bfc82503b6bc505",
+    );
+  });
+
+  test("AC1021+ UTF-8 wins over the codepage header; BOM and hostile bytes safe", () => {
+    expect(dxfSignatureBytes(legacy("AC1024", "ANSI_1252", Buffer.from("café", "utf8")))).toBe(CAFE_SIG);
+    expect(
+      dxfSignatureBytes(
+        Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), legacy(null, null, Buffer.from("café", "utf8"))]),
+      ),
+    ).toBe(CAFE_SIG);
+    expect(() => dxfSignatureBytes(new Uint8Array(0))).not.toThrow();
+    expect(() => dxfSignatureBytes(Buffer.from([0xff, 0xfe, 0x00, 0x9c]))).not.toThrow();
+  });
+
+  test("dxfSignature(path) decodes legacy bytes from disk (cross-shift vs UTF-8 twin)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "dwgcodepage-"));
+    try {
+      const legacyPath = join(dir, "legacy.dxf");
+      const utf8Path = join(dir, "utf8.dxf");
+      writeFileSync(legacyPath, legacy("AC1015", "ANSI_1252", Buffer.from("caf\xe9", "latin1")));
+      writeFileSync(utf8Path, legacy("AC1024", "ANSI_1252", Buffer.from("café", "utf8")));
+      expect(dxfSignature(legacyPath)).toBe(CAFE_SIG);
+      expect(dxfEqual(legacyPath, utf8Path)).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

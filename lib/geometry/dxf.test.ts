@@ -24,6 +24,7 @@ import { readFileSync } from "node:fs";
 import { writeDxf } from "./dxf.ts";
 import {
   countByType,
+  decodeDxfBytes,
   dxfLayers,
   entitiesToSegs,
   entityLayers,
@@ -768,5 +769,124 @@ describe("DXF signature — duplicate codes, type spelling, layer repr (v426sigd
     const rewritten = writeDxf(extractEntities(text), ["L"]);
     expect(dxfSignature(rewritten)).toBe(once);
     expect(dxfSignatureOfEntities(extractEntities(rewritten), ["L"])).toBe(once);
+  });
+});
+
+// v426dwgcodepage — legacy-codepage DXF byte decoding.
+// Oracle: repo .venv ezdxf 1.4.5 (readfile on the same bytes):
+// pre-AC1021 files decode layer names in the declared
+// $DWGCODEPAGE (suffix-matched ANSI map, cp1252 fallback for
+// missing/unknown/DOS values); AC1021+ decodes UTF-8 whatever
+// $DWGCODEPAGE says (the corpus form: AC1024 + ANSI_1252);
+// headerless defaults cp1252. Signature literals computed in
+// CPython (hashlib over the oracle tuple + sorted layers).
+describe("decodeDxfBytes (v426dwgcodepage)", () => {
+  const legacy = (
+    acadver: string | null,
+    codepage: string | null,
+    layer: Buffer,
+  ): Buffer => {
+    const hdr =
+      (acadver ? `  9\n$ACADVER\n  1\n${acadver}\n` : "") +
+      (codepage ? `  9\n$DWGCODEPAGE\n  3\n${codepage}\n` : "");
+    const head = Buffer.from(
+      `  0\nSECTION\n  2\nHEADER\n${hdr}  0\nENDSEC\n` +
+        `  0\nSECTION\n  2\nTABLES\n  0\nTABLE\n  2\nLAYER\n 70\n1\n  0\nLAYER\n  2\n`,
+      "latin1",
+    );
+    const mid = Buffer.from(
+      `\n 70\n0\n 62\n7\n  6\nContinuous\n  0\nENDTAB\n  0\nENDSEC\n` +
+        `  0\nSECTION\n  2\nENTITIES\n  0\nLINE\n  8\n`,
+      "latin1",
+    );
+    const tail = Buffer.from(
+      `\n 10\n0.0\n 20\n0.0\n 11\n10.0\n 21\n0.0\n  0\nENDSEC\n  0\nEOF\n`,
+      "latin1",
+    );
+    return Buffer.concat([head, layer, mid, layer, tail]);
+  };
+  const CAFE_SIG =
+    "70849fec944b79d769aacc20a39b3fef1e526a3499e453fb74eaea4e08ee1ffe";
+
+  test("legacy AC1015 ANSI_1252 café decodes and signs as ezdxf reads it", () => {
+    const text = decodeDxfBytes(legacy("AC1015", "ANSI_1252", Buffer.from([0x63, 0x61, 0x66, 0xe9])));
+    expect(extractEntities(text)[0]!.layer).toBe("café");
+    expect(dxfLayers(text)).toEqual(["café"]);
+    expect(dxfSignature(text)).toBe(CAFE_SIG);
+  });
+
+  test("café and cafè stay distinct layers (UTF-8 read collapses both to caf�)", () => {
+    const e9 = decodeDxfBytes(legacy("AC1015", "ANSI_1252", Buffer.from("caf\xe9", "latin1")));
+    const e8 = decodeDxfBytes(legacy("AC1015", "ANSI_1252", Buffer.from("caf\xe8", "latin1")));
+    expect(extractEntities(e9)[0]!.layer).toBe("café");
+    expect(extractEntities(e8)[0]!.layer).toBe("cafè");
+    expect(dxfSignature(e8)).toBe(
+      "90800e0cf29bb191f46ae6aacfea1bea42fe43e0507c9d1af37bb4844f02cc25",
+    );
+  });
+
+  test("headerless, missing-codepage, unknown and DOS codepages fall back to cp1252 (ezdxf)", () => {
+    for (const [ver, cp] of [
+      [null, null],
+      ["AC1015", null],
+      ["AC1015", "XYZ_999"],
+      ["AC1009", "ANSI_1252"],
+      ["AC1018", "ansi_1252"],
+    ] as const) {
+      const text = decodeDxfBytes(legacy(ver, cp, Buffer.from("caf\xe9", "latin1")));
+      expect(dxfSignature(text)).toBe(CAFE_SIG);
+    }
+    // DOS850 is not in ezdxf's ANSI suffix map: 0x82 reads as
+    // cp1252 ‚, not cp850 é.
+    const dos = decodeDxfBytes(legacy("AC1015", "DOS850", Buffer.from("caf\x82", "latin1")));
+    expect(extractEntities(dos)[0]!.layer).toBe("caf‚");
+  });
+
+  test("declared ANSI codepages decode per ezdxf's map", () => {
+    const cases: [string, number[], string, string][] = [
+      ["ANSI_1251", [0xc0], "А", "f4ee9e85a813e180c157f34e54340d67351a6a2c0d5ec5c286fe59a502ec4f20"],
+      ["ANSI_932", [0x82, 0xa0], "あ", "ab8b03df61f303dce6ceec9bf5b8945fa2b6d76a616302a97bfc82503b6bc505"],
+      ["ANSI_936", [0xc4, 0xe3], "你", "f9acfc9af80f9b68975ae16aca9b59f1f1f8e6683fe4ef5d78e2f4c42ebea786"],
+      ["ANSI_949", [0xc7, 0xd1], "한", "56bcb1cd76d2706e2ef633159ea30f76ffe1b2c4cd6aeb51f2fd3dc4a28a1297"],
+      ["ANSI_950", [0xa4, 0x40], "一", "537d4c9ab172d34f29684a484d9f17cdc47dc31ba6ce517af3564c7d0643ac75"],
+      ["ANSI_874", [0xa1], "ก", "ddf992a77a8af9e75f160a52d9d2e801ef0a3d1b0af4123b54a03ffe5cb8aa4f"],
+    ];
+    for (const [cp, bytes, layer, sig] of cases) {
+      const text = decodeDxfBytes(legacy("AC1015", cp, Buffer.from(bytes)));
+      expect(extractEntities(text)[0]!.layer).toBe(layer);
+      expect(dxfSignature(text)).toBe(sig);
+    }
+  });
+
+  test("AC1021+ is UTF-8 whatever $DWGCODEPAGE says; legacy UTF-8 bytes mojibake as ezdxf", () => {
+    for (const ver of ["AC1021", "AC1024", "AC1027"]) {
+      const text = decodeDxfBytes(legacy(ver, "ANSI_1252", Buffer.from("café", "utf8")));
+      expect(dxfSignature(text)).toBe(CAFE_SIG);
+    }
+    const mismatch = decodeDxfBytes(legacy("AC1015", "ANSI_1252", Buffer.from("café", "utf8")));
+    expect(extractEntities(mismatch)[0]!.layer).toBe("cafÃ©");
+    expect(dxfSignature(mismatch)).toBe(
+      "8322b697a2c3f76be7cf996bd4903d0a77e7e0f12c976c0d6df2b691621aebc9",
+    );
+  });
+
+  test("hostile headers never throw: garbage version reads UTF-8, BOM stripped, truncated/empty safe", () => {
+    const garbage = decodeDxfBytes(legacy("GARBAGE", "ANSI_1251", Buffer.from([0xc0])));
+    expect(extractEntities(garbage)[0]!.layer).toBe("�");
+    const bom = decodeDxfBytes(
+      Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), legacy(null, null, Buffer.from("café", "utf8"))]),
+    );
+    expect(dxfSignature(bom)).toBe(CAFE_SIG);
+    expect(decodeDxfBytes(new Uint8Array(0))).toBe("");
+    expect(() => decodeDxfBytes(Buffer.from("  9\n$ACADVER\n", "latin1"))).not.toThrow();
+    expect(() => decodeDxfBytes(Buffer.from([0xff, 0xfe, 0x00, 0x9c]))).not.toThrow();
+  });
+
+  test("cross-shift: legacy decode -> extract -> write UTF-8 -> re-sign is the legacy signature", () => {
+    const text = decodeDxfBytes(legacy("AC1015", "ANSI_1252", Buffer.from("caf\xe9", "latin1")));
+    const rewritten = writeDxf(extractEntities(text), dxfLayers(text));
+    expect(dxfSignature(rewritten)).toBe(CAFE_SIG);
+    // And the rewritten (AC1024-form) bytes decode back to it.
+    expect(dxfSignature(decodeDxfBytes(Buffer.from(rewritten, "utf8")))).toBe(CAFE_SIG);
   });
 });
