@@ -22,8 +22,8 @@
 import { describe, expect, test } from "bun:test";
 import { pocketNarrowestGap } from "./classify.ts";
 import { offsetLoopAll } from "../geometry/offset.ts";
-import type { ClassSeg, Pt } from "../geometry/segments.ts";
-import type { Seg } from "../geometry/loops.ts";
+import type { ClassSeg } from "../geometry/segments.ts";
+import type { Pt, Seg } from "../geometry/loops.ts";
 
 const P = (x: number, y: number): Pt => ({ x, y });
 
@@ -285,6 +285,31 @@ describe("spline/ellipse neck gap (v426splineneckpinch)", () => {
     // Neck 0.2: the widening past 1/3 (0.336) is the same
     // pinch, not a passage — record stays the body width 20.
     expect(splineHourglass(9.9).gap()).toBeCloseTo(20, 9);
+    // Shallow pinch (kookabus comb form): neck 0.329, walls
+    // separating so slowly the widening candidate at 0.334
+    // sits within 0.01 of its closer neighbour — still the
+    // same pinch, record stays the line-form 40.
+    const h = (x: number) => 0.1645 + 0.0005 * x * x;
+    const bot: Pt[] = [];
+    const top: Pt[] = [];
+    const poly: Pt[] = [];
+    for (let i = 0; i <= 240; i++) {
+      const x = -20 + (40 * i) / 240;
+      bot.push(P(x, -h(x)));
+      poly.push(P(x, -h(x)));
+    }
+    for (let i = 0; i <= 240; i++) {
+      const x = 20 - (40 * i) / 240;
+      top.push(P(x, h(x)));
+    }
+    poly.push(P(20, -h(20)), ...top.slice(0, -1));
+    const cls: ClassSeg[] = [
+      { kind: "poly", pts: bot },
+      { kind: "line", p1: P(20, -h(20)), p2: P(20, h(20)) },
+      { kind: "poly", pts: top },
+      { kind: "line", p1: P(-20, h(20)), p2: P(-20, -h(20)) },
+    ];
+    expect(pocketNarrowestGap(cls, poly)).toBeCloseTo(40, 9);
   });
 
   test("line forms unmoved; hostile poly values invent nothing", () => {

@@ -2276,7 +2276,30 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
  * and the base cuts that pocket fine), not a tab the tool
  * must enter. Such gaps are skipped, so the helper returns
  * null when no cuttable gap exists. Returns null when no
- * facing parallel pair exists. */
+ * facing parallel pair exists.
+ *
+ * Spline/ellipse walls (v426splineneckpinch, arcneckpinch
+ * §4.2): those edges arrive as "poly" segs (25-point densified
+ * chords, edgeSegments) — no line pair, and chords differing
+ * by > 1 deg miss the parallel test, so a spline-necked wire
+ * recorded the bbox width or null. Poly-involved candidates
+ * are therefore measured as boundary separation: the closest
+ * approach of a poly chord to another boundary piece (line,
+ * poly chord, or arc/circle sampled every 2 deg like
+ * islandWallGapMm), under the same cuttable thresholds and
+ * only below the bbox min dimension (a neck at/above it is
+ * already priced by the bbox fold — the arcneckpinch vacuous
+ * clause). Two guards keep a local WIDTH from inventing a
+ * neck: the chord midpoint must clear the whole boundary by
+ * ~gap/2 (a chord across an ellipse tip / tab corner sits
+ * next to other boundary), and the separation must be a
+ * local minimum along the outline (neighbouring piece pairs
+ * no closer — an ellipse's off-centre width and the widening
+ * just past an uncuttable < 1/3 mm pinch both shrink toward
+ * a tip/centre, a true neck grows both ways). Pure line/arc
+ * outlines never enter this path, so their records are
+ * unmoved; hostile poly values (non-finite, duplicate,
+ * huge) are dropped piece by piece and invent nothing. */
 export function pocketNarrowestGap(segs: ClassSeg[], poly: Pt[]): number | null {
   if (!poly.length) return null;
   const lines: [Pt, Pt][] = [];
@@ -2537,6 +2560,220 @@ export function pocketNarrowestGap(segs: ClassSeg[], poly: Pt[]): number | null 
       const q = { x: ln.a.x + t * vx, y: ln.a.y + t * vy };
       if (!vertex.wedge(q)) continue;
       consider(vertex.p, q);
+    }
+  }
+  // Spline/ellipse (poly) neck candidates — see the doc above.
+  // Pieces in outline (seg) order; neighbour pairs in this
+  // order are the local-minimum test's along-outline steps.
+  type Piece = { a: Pt; b: Pt; poly: boolean; seg: number; idx: number; closed: boolean; n: number };
+  // Bounded cost: the pair scan is O(pieces^2), so a wire with
+  // many spline/arc edges merges consecutive poly chords (and
+  // coarsens arc sampling) by a common factor keeping pieces
+  // ~<= 640. Typical wires (a few spline edges, 24 chords
+  // each) run unmerged and exact on the densified chain; a
+  // merged wire's neck error is bounded by the merged spans'
+  // sagittae, stated in the battery log.
+  let rawPieces = 0;
+  for (const s of segs) {
+    if (s.kind === "line") rawPieces += 1;
+    else if (s.kind === "poly") rawPieces += Math.max(0, s.pts.length - 1);
+    else if (s.kind === "arc") rawPieces += Math.ceil((pyMod(s.a1 - s.a0, 360) || 360) / 2);
+    else rawPieces += 180;
+  }
+  const merge = Math.max(1, Math.ceil(rawPieces / 640));
+  const pieces: Piece[] = [];
+  let hasPoly = false;
+  segs.forEach((s, si) => {
+    if (s.kind === "line") {
+      pieces.push({ a: s.p1, b: s.p2, poly: false, seg: si, idx: 0, closed: false, n: 1 });
+    } else if (s.kind === "poly") {
+      hasPoly = true;
+      const closed =
+        s.pts.length > 2 &&
+        Math.hypot(s.pts[0]!.x - s.pts[s.pts.length - 1]!.x, s.pts[0]!.y - s.pts[s.pts.length - 1]!.y) <= 1e-9;
+      const starts: number[] = [];
+      for (let i = 0; i + 1 < s.pts.length; i += merge) starts.push(i);
+      starts.forEach((i, k) => {
+        const j = Math.min(i + merge, s.pts.length - 1);
+        pieces.push({ a: s.pts[i]!, b: s.pts[j]!, poly: true, seg: si, idx: k, closed, n: starts.length });
+      });
+    } else if (s.kind === "arc" || s.kind === "circle") {
+      if (![s.c.x, s.c.y, s.r].every(Number.isFinite) || s.r <= 0) return;
+      const sweep = s.kind === "circle" ? 360 : pyMod(s.a1 - s.a0, 360) || 360;
+      const a0 = s.kind === "circle" ? 0 : s.a0;
+      if (!Number.isFinite(sweep) || !Number.isFinite(a0)) return;
+      const steps = Math.max(1, Math.ceil(sweep / 2 / merge));
+      let prev: Pt | null = null;
+      for (let i = 0; i <= steps; i++) {
+        const a = ((a0 + (sweep * i) / steps) * Math.PI) / 180;
+        const p = { x: s.c.x + s.r * Math.cos(a), y: s.c.y + s.r * Math.sin(a) };
+        if (prev) pieces.push({ a: prev, b: p, poly: false, seg: si, idx: i - 1, closed: false, n: steps });
+        prev = p;
+      }
+    }
+  });
+  if (!hasPoly) return best;
+  const pcs = pieces.filter(
+    (p) =>
+      [p.a.x, p.a.y, p.b.x, p.b.y].every(Number.isFinite) &&
+      Math.hypot(p.b.x - p.a.x, p.b.y - p.a.y) > 1e-9,
+  );
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const p of poly) {
+    if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
+    minX = Math.min(minX, p.x);
+    maxX = Math.max(maxX, p.x);
+    minY = Math.min(minY, p.y);
+    maxY = Math.max(maxY, p.y);
+  }
+  const bboxMin = Math.min(maxX - minX, maxY - minY);
+  if (!Number.isFinite(bboxMin) || bboxMin <= 0) return best;
+  // Allocation-free segment distance (the pair scan is
+  // O(pieces^2); a poly edge is 24 chords and arcs sample at
+  // 2 deg, so a many-spline wire carries ~10^3 pieces).
+  const ptSegD2 = (px: number, py: number, a: Pt, b: Pt): number => {
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const l2 = dx * dx + dy * dy;
+    let t = l2 === 0 ? 0 : ((px - a.x) * dx + (py - a.y) * dy) / l2;
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    const ex = px - (a.x + t * dx);
+    const ey = py - (a.y + t * dy);
+    return ex * ex + ey * ey;
+  };
+  const segSeg = (p1: Pt, p2: Pt, p3: Pt, p4: Pt, out: { d: number; f1: Pt; f2: Pt }): number => {
+    // Crossing pieces touch: separation 0, never a passage.
+    const o1 = (p2.x - p1.x) * (p3.y - p1.y) - (p2.y - p1.y) * (p3.x - p1.x);
+    const o2 = (p2.x - p1.x) * (p4.y - p1.y) - (p2.y - p1.y) * (p4.x - p1.x);
+    const o3 = (p4.x - p3.x) * (p1.y - p3.y) - (p4.y - p3.y) * (p1.x - p3.x);
+    const o4 = (p4.x - p3.x) * (p2.y - p3.y) - (p4.y - p3.y) * (p2.x - p3.x);
+    if (o1 * o2 < 0 && o3 * o4 < 0) {
+      out.d = 0;
+      out.f1 = p1;
+      out.f2 = p3;
+      return 0;
+    }
+    let best2 = Infinity;
+    // Endpoint-to-segment candidates; feet recorded only for
+    // the winner (recomputed below from the winning endpoint).
+    let win = 0;
+    const d0 = ptSegD2(p1.x, p1.y, p3, p4);
+    if (d0 < best2) { best2 = d0; win = 0; }
+    const d1 = ptSegD2(p2.x, p2.y, p3, p4);
+    if (d1 < best2) { best2 = d1; win = 1; }
+    const d2 = ptSegD2(p3.x, p3.y, p1, p2);
+    if (d2 < best2) { best2 = d2; win = 2; }
+    const d3 = ptSegD2(p4.x, p4.y, p1, p2);
+    if (d3 < best2) { best2 = d3; win = 3; }
+    out.d = Math.sqrt(best2);
+    const foot = (p: Pt, a: Pt, b: Pt): Pt => {
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const l2 = dx * dx + dy * dy;
+      let t = l2 === 0 ? 0 : ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2;
+      t = t < 0 ? 0 : t > 1 ? 1 : t;
+      return { x: a.x + t * dx, y: a.y + t * dy };
+    };
+    if (win === 0) { out.f1 = p1; out.f2 = foot(p1, p3, p4); }
+    else if (win === 1) { out.f1 = p2; out.f2 = foot(p2, p3, p4); }
+    else if (win === 2) { out.f1 = foot(p3, p1, p2); out.f2 = p3; }
+    else { out.f1 = foot(p4, p1, p2); out.f2 = p4; }
+    return out.d;
+  };
+  const scratch = { d: 0, f1: { x: 0, y: 0 }, f2: { x: 0, y: 0 } };
+  const n = pcs.length;
+  for (let i = 0; i < n; i++) {
+    const A = pcs[i]!;
+    for (let j = i + 1; j < n; j++) {
+      const B = pcs[j]!;
+      if (!A.poly && !B.poly) continue;
+      const cap = Math.min(best ?? bboxMin, bboxMin);
+      // Piece-bbox prefilter: pairs farther apart than the cap
+      // cannot beat it (bounds the O(pieces^2) scan's inner work;
+      // a poly edge is 24 chords, arcs sample at 2 deg).
+      const dxBox = Math.max(
+        Math.min(A.a.x, A.b.x) - Math.max(B.a.x, B.b.x),
+        Math.min(B.a.x, B.b.x) - Math.max(A.a.x, A.b.x),
+        0,
+      );
+      const dyBox = Math.max(
+        Math.min(A.a.y, A.b.y) - Math.max(B.a.y, B.b.y),
+        Math.min(B.a.y, B.b.y) - Math.max(A.a.y, A.b.y),
+        0,
+      );
+      if (Math.hypot(dxBox, dyBox) >= cap) continue;
+      // Same local boundary stretch, not facing walls: pieces
+      // within 2 steps along the outline (cyclically), and
+      // same-chain chords within 2 (a closed spline's wrap).
+      if (Math.min(j - i, n - (j - i)) <= 2) continue;
+      if (A.seg === B.seg && A.poly && B.poly) {
+        let dd = Math.abs(A.idx - B.idx);
+        if (A.closed) dd = Math.min(dd, A.n - dd);
+        if (dd <= 2) continue;
+      }
+      if ([A.a, A.b].some((p) => [B.a, B.b].some((q) => p.x === q.x && p.y === q.y))) {
+        continue; // adjacent (share an endpoint)
+      }
+      const d = segSeg(A.a, A.b, B.a, B.b, scratch);
+      const f1 = scratch.f1;
+      const f2 = scratch.f2;
+      if (d <= 0.1 || d < 0.5 / 1.5 || d >= cap) continue;
+      // Local minimum along the outline first (cheap, rejects
+      // most pairs): no neighbouring piece pair is closer
+      // (ellipse width / uncuttable widening shrink toward the
+      // tip/centre and fail here).
+      let localMin = true;
+      // Near-exact: a shallow uncuttable pinch's widening
+      // candidate can sit within 0.01 of its closer neighbour
+      // (kookabus comb: true 0.329, widening 0.333) — a loose
+      // tol records the widening as a passage. The true
+      // minimum pair is an exact local min by construction.
+      const tol = 1e-9 + 0.0005 * d;
+      for (const di of [-1, 0, 1]) {
+        if (!localMin) break;
+        for (const dj of [-1, 0, 1]) {
+          if (di === 0 && dj === 0) continue;
+          const A2 = pcs[(i + di + n) % n]!;
+          const B2 = pcs[(j + dj + n) % n]!;
+          if (A2 === B2) continue;
+          if (segSeg(A2.a, A2.b, B2.a, B2.b, scratch) < d - tol) {
+            localMin = false;
+            break;
+          }
+        }
+      }
+      if (!localMin) continue;
+      const mx = (f1.x + f2.x) / 2;
+      const my = (f1.y + f2.y) / 2;
+      if (!pointInPolygon(mx, my, poly)) continue;
+      // Midpoint clearance, bbox-prefiltered: only a piece
+      // within ~d/2 of the midpoint can violate it.
+      const need = d / 2 - Math.max(0.02, 0.02 * d);
+      let clear = true;
+      for (const pc of pcs) {
+        if (
+          mx < Math.min(pc.a.x, pc.b.x) - need ||
+          mx > Math.max(pc.a.x, pc.b.x) + need ||
+          my < Math.min(pc.a.y, pc.b.y) - need ||
+          my > Math.max(pc.a.y, pc.b.y) + need
+        ) {
+          continue;
+        }
+        if (ptSegD2(mx, my, pc.a, pc.b) < need * need) {
+          clear = false;
+          break;
+        }
+      }
+      if (!clear) continue;
+      let inside = true;
+      for (const t of [0.25, 0.5, 0.75]) {
+        if (!pointInPolygon(f1.x + (f2.x - f1.x) * t, f1.y + (f2.y - f1.y) * t, poly)) inside = false;
+      }
+      if (!inside) continue;
+      best = d;
     }
   }
   return best;
