@@ -1590,7 +1590,11 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
     }
     return into.length ? { into, maxMm } : null;
   };
-  const stepOvercutFired = aggregateStepOvercut(isFinish ? "finish" : "rough");
+  // Zero depth (zLevels empty, incl. NaN): nothing flies, so
+  // no step overcut fires either (v426finishzerodepth).
+  const stepOvercutFired = zTop > zBot
+    ? aggregateStepOvercut(isFinish ? "finish" : "rough")
+    : null;
   const stepOvercutNote = stepOvercutFired
     ? `step overcut (F13): k=0 ring extended up to ${r3(stepOvercutFired.maxMm)} mm into ${stepOvercutFired.into.join(", ")} across the shared edge(s), capped at the deeper region's far wall`
     : null;
@@ -1975,7 +1979,14 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
     // already in the finish estimate (the diagonal term); the
     // final retract is charged there too.
     const finishLoopIndices: number[] = [];
-    for (const rs of ringSets) {
+    // Zero-depth finish (v426finishzerodepth): zLevels empty
+    // means no wall exists — fly nothing, like the rough
+    // levels and buildFacing. The entry still records the
+    // zero_depth skip (in `skipped` above); without this guard
+    // it flew the flat wall contour twice at the surface
+    // (589.200 mm on the 100x60 census rect, upward-helical
+    // at negative depth) while recording that skip.
+    for (const rs of levels.length ? ringSets : []) {
       const oi = geom.outers.indexOf(rs.outer);
       const fr = rs.finish?.rings ?? [];
       // The finish contour is the outermost (k=0) ring at the wall.

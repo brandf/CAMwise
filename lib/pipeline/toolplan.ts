@@ -13643,6 +13643,17 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
   const rawEst = layer.est;
   layer = guardedDescriptorLayer(layer);
   const e = layer.est;
+  // Zero-depth finish (v426finishzerodepth): no wall exists to
+  // finish — buildPocket's zLevels is empty and the finish
+  // entry flies nothing (zero-move, zero_depth skip), so price
+  // nothing. Without this the helical+planar terms price the
+  // flat contour twice at depth 0 (20.440 s on the 100x60
+  // census rect) and seconds > 0 anchors phantom E3 travel.
+  // Depth authority is depthMm, the facingphantomzero one:
+  // plausible est.depth_mm, else cut_depth, else 0 — hostile
+  // depth in both fields prices 0, never NaN. Positive finite
+  // depth is untouched.
+  if (!(depthMm(layer) > 0)) return 0;
   // Loops the clip proof below removes from the price: index
   // 0 is the parent loop, 1..n the child_outers in order;
   // clippedIslands holds the island-record indices attributed
