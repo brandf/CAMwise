@@ -6210,7 +6210,9 @@ function estPocketIsland(
     rectRing?: { hw: number; hh: number; sx: number; sy: number };
     /** Rectangular outer set only (v426islandouterrect):
      * half extents + start-corner signs. Rings are inset
-     * rectangles forming iff dK < min(hw, hh). */
+     * rectangles forming iff dK < min(hw, hh), plus the
+     * sliver ring in (minHalf, minHalf + 0.025]
+     * (v426islandsliverring). */
     rect?: { hw: number; hh: number; sx: number; sy: number };
     /** Filled child sets only (v426filledtipaddback): the
      * filled outline's tangent arcs, carried only while the
@@ -6223,6 +6225,16 @@ function estPocketIsland(
      * record in canonical frame; rings are the generator's
      * offset primitives (classifyBay), not inset rects. */
     bay?: BayOuter;
+    /** Proven-rect sets only (v426islandsliverring): the
+     * narrow half extent min(w, h)/2. The generator's
+     * offsetLoop forms a sliver ring at dK in
+     * (rectHalf, rectHalf + 0.025] (elsesliverring census:
+     * 20.025 flown, 20.026 and exact 20 not), which the
+     * rectA/rectB <= 0 outer break and the bbox half-width
+     * child bound both ate; past the window no ring forms,
+     * so a collapse-absent rect child stops here instead
+     * of pricing phantom rings to its bbox half-width. */
+    rectHalf?: number;
     /** The set's bbox (host containment): a rectangle's is
      * its outline bbox, not the r-square. */
     setBbox: [number, number, number, number];
@@ -6312,7 +6324,7 @@ function estPocketIsland(
         : perim - sFactorOuter * d,
     startDir: { x: (outerStart[0] - outerCx) / outerDirLen, y: (outerStart[1] - outerCy) / outerDirLen },
     islands: [],
-    ...(rectOuter ? { rect: rectOuter } : {}),
+    ...(rectOuter ? { rect: rectOuter, rectHalf: Math.min(rectOuter.hw, rectOuter.hh) } : {}),
     ...(bayOuter ? { bay: bayOuter } : {}),
     setBbox: bbox,
     ...(e.tip_arcs !== undefined ? { tipArcs: e.tip_arcs } : {}),
@@ -6488,6 +6500,7 @@ function estPocketIsland(
               sx: c.start_mm[0] < ccx ? -1 : 1,
               sy: c.start_mm[1] < ccy ? -1 : 1,
             },
+            rectHalf: Math.min(cw, ch) / 2,
           }
         : {}),
       filledRuns: filledChildRuns(c, toolR, wallOff, pitch),
@@ -7712,6 +7725,29 @@ function estPocketIsland(
       // extents survive the inset (dK < min(hw, hh), the
       // rectangle's collapse); the bbox half-width r bound
       // would price vanished rings of a wide-but-thin outer.
+      // Sliver window (v426islandsliverring): offsetLoop
+      // still forms one ring at dK in (rectHalf,
+      // rectHalf + 0.025] — exactly one axis inverted,
+      // length perim - shrink*dK, clipped against the
+      // island keep zone like any ring (rect 60x40 islC5
+      // d4 = 20.013 flown 35.258 vs est 33.123 unpriced;
+      // islC12 clips it empty, no entry). Exact half forms
+      // no ring (d4 = 20 flown = past-window form; the
+      // 1e-9 absorbs bbox float at exact degeneracy, rect
+      // 60x9.53 first ring rectB = +9e-16 priced 9.872
+      // against flown 0 skipped), and a square (both axes
+      // inverted) flies no sliver entry (square40 islC5
+      // exact today). A rect child reads the same window
+      // off rectHalf: narrow-width children were eaten by
+      // the bbox half-width rK bound (child 40x60 flown
+      // 91.882 vs est 90.569), collapse-absent children
+      // priced phantom rings past the window (child 60x40
+      // 92.896 vs flown 92.026), and exact half priced a
+      // phantom closed ring where the collapse cap passed
+      // it (child 60x40 d4 = 20 est 92.232 vs flown
+      // 90.518). The collapse cap below still breaks
+      // first where it binds (collapse 20.026 passes the
+      // 20.013 sliver, eats nothing flown).
       const rectA = set.rect ? set.rect.hw - dK : 0;
       const rectB = set.rect ? set.rect.hh - dK : 0;
       // Bay outer: ring forms iff dK < min(W,H)/2 and, in
@@ -7727,7 +7763,16 @@ function estPocketIsland(
               ? Math.min(set.bay.c - set.bay.r, set.bay.W - set.bay.c + set.bay.r)
               : Math.min(set.bay.c - set.bay.r, set.bay.W - set.bay.c - set.bay.r)) +
               1e-9);
-      if (set.bay ? !bayForms : set.rect ? rectA <= 0 || rectB <= 0 : rK <= 0) break;
+      if (set.bay && !bayForms) break;
+      if (set.rect) {
+        const aDead = rectA <= 1e-9;
+        const bDead = rectB <= 1e-9;
+        if ((aDead && bDead) || dK > set.rectHalf! + 0.025 + 1e-9) break;
+        if ((aDead || bDead) && dK <= set.rectHalf! + 1e-9) break;
+      } else if (set.rectCorner) {
+        if (dK > set.rectHalf! + 0.025 + 1e-9) break;
+        if (Math.abs(dK - set.rectHalf!) <= 1e-9) break;
+      } else if (rK <= 0) break;
       // Child collapse cap (v426islandcollapse, steinerchild
       // §4.4): the bbox half-width bounds a circular child's
       // rings exactly, but a wide-but-thin child's rings
