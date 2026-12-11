@@ -444,3 +444,98 @@ describe("dxfSignatureBytes legacy codepage (v426dwgcodepage)", () => {
     }
   });
 });
+
+describe("dxfSignature — BLOCKS section (v426sigblockssection)", () => {
+  // Block-definition geometry is not modelspace, whatever the
+  // block is named (ezdxf oracle). On base, a block named
+  // ENTITIES flipped this checker into ENTITIES (block LINE
+  // leaked, agreeing with the lib's leak), and a block named
+  // TABLES flipped it into TABLES (a LAYER record inside the
+  // block was collected as a layer, disagreeing with lib).
+  // A BLOCK_RECORD record named ENTITIES flipped it too.
+  // Literals pinned identically in lib/geometry/dxf.test.ts.
+  const P = (...pairs: [number, string][]): string =>
+    pairs.map(([c, v]) => `${c}\n${v}`).join("\n") + "\n";
+  const line = (x: number): [number, string][] => [
+    [0, "LINE"], [8, "WALL"], [10, String(x)], [20, "0"], [11, String(x + 1)], [21, "0"],
+  ];
+  const lwpl: [number, string][] = [
+    [0, "LWPOLYLINE"], [8, "WALL"], [90, "2"], [70, "0"],
+    [10, "0"], [20, "0"], [10, "1"], [20, "0"],
+  ];
+  const tables = (extra: [number, string][] = []): [number, string][] => [
+    [0, "SECTION"], [2, "TABLES"],
+    [0, "TABLE"], [2, "LAYER"], [0, "LAYER"], [2, "WALL"], [0, "ENDTAB"],
+    ...extra, [0, "ENDSEC"],
+  ];
+  const blockRecord = (names: string[]): [number, string][] => [
+    [0, "TABLE"], [2, "BLOCK_RECORD"],
+    ...names.flatMap((n): [number, string][] => [[0, "BLOCK_RECORD"], [2, n]]),
+    [0, "ENDTAB"],
+  ];
+  const blocks = (
+    name: string, inner: [number, string][], endblk = true,
+  ): [number, string][] => [
+    [0, "SECTION"], [2, "BLOCKS"],
+    [0, "BLOCK"], [8, "0"], [2, name], [10, "0"], [20, "0"],
+    ...inner,
+    ...(endblk ? [[0, "ENDBLK"], [8, "0"], [2, name]] as [number, string][] : []),
+    [0, "ENDSEC"],
+  ];
+  const entities = (inner: [number, string][]): [number, string][] => [
+    [0, "SECTION"], [2, "ENTITIES"], ...inner, [0, "ENDSEC"], [0, "EOF"],
+  ];
+  const SIG = "a6d2099fa9521bc91aceb77970db2d811e63bb902dda08f144e61540d8426aeb";
+  const withBlock = (name: string, inner: [number, string][] = line(10)): string =>
+    P(...tables(), ...blocks(name, inner), ...entities(line(0)));
+
+  test("ordinary / anonymous / padded / lowercase / quoted block names sign as modelspace only", () => {
+    for (const name of ["WIDGET", "*Model_Space", "*Paper_Space", " ENTITIES", "entities", "ENT'ITIES"]) {
+      expect(dxfSignatureText(withBlock(name))).toBe(SIG);
+    }
+  });
+
+  test("block named ENTITIES does not leak LINE/LWPOLYLINE", () => {
+    expect(dxfSignatureText(withBlock("ENTITIES"))).toBe(SIG);
+    expect(parseDxf(withBlock("ENTITIES")).entities.map((e) => e.type)).toEqual(["LINE"]);
+    expect(dxfSignatureText(withBlock("ENTITIES", lwpl))).toBe(SIG);
+    const noEndblk = P(...tables(), ...blocks("ENTITIES", line(10), false), ...entities(line(0)));
+    expect(dxfSignatureText(noEndblk)).toBe(SIG);
+    const after = P(...tables(), ...entities(line(0)).slice(0, -2), ...blocks("ENTITIES", line(10)), [0, "EOF"]);
+    expect(dxfSignatureText(after)).toBe(SIG);
+    const nested = P(
+      ...tables(), [0, "SECTION"], [2, "BLOCKS"],
+      [0, "BLOCK"], [2, "WIDGET"], [0, "BLOCK"], [2, "ENTITIES"], ...line(10),
+      [0, "ENDBLK"], [2, "ENTITIES"], [0, "ENDBLK"], [2, "WIDGET"], [0, "ENDSEC"],
+      ...entities(line(0)),
+    );
+    expect(dxfSignatureText(nested)).toBe(SIG);
+  });
+
+  test("ENDBLK named ENTITIES + stray BLOCKS entity leaks nothing", () => {
+    const text = P(
+      ...tables(), [0, "SECTION"], [2, "BLOCKS"],
+      [0, "BLOCK"], [2, "WIDGET"], ...line(10),
+      [0, "ENDBLK"], [2, "ENTITIES"], ...line(20),
+      [0, "ENDSEC"], ...entities(line(0)),
+    );
+    expect(dxfSignatureText(text)).toBe(SIG);
+  });
+
+  test("block named TABLES: LAYER record inside the block is not a layer", () => {
+    const text = withBlock("TABLES", [...line(10), [0, "LAYER"], [2, "BOGUS"]]);
+    expect(dxfSignatureText(text)).toBe(SIG);
+    expect(parseDxf(text).layers).toEqual(["WALL"]);
+  });
+
+  test("BLOCK_RECORD records named ENTITIES/TABLES are block names, not sections", () => {
+    for (const names of [["*Model_Space", "ENTITIES"], ["TABLES"], ["ENTITIES", "WIDGET"]]) {
+      const text = P(
+        ...tables(blockRecord(names)),
+        ...blocks("WIDGET", line(10)), ...entities(line(0)),
+      );
+      expect(dxfSignatureText(text)).toBe(SIG);
+      expect(parseDxf(text).entities.map((e) => e.type)).toEqual(["LINE"]);
+    }
+  });
+});
