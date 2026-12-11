@@ -2104,13 +2104,23 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
     } else if (k === "contour_stair_treads") {
       // v426stairtreadcompose: stair-tread composition
       // records concatenate (per outline), like
-      // contour_outer_notches.
-      e0.contour_stair_treads = [...(e0.contour_stair_treads ?? []), ...((v as number[][]) ?? [])];
+      // contour_outer_notches. Array-only concat (fix
+      // round, verifier §5.1): a hostile non-array side
+      // contributes nothing — spreading it throws ({a:1})
+      // or corrupts ("x" into char records).
+      e0.contour_stair_treads = [
+        ...(Array.isArray(e0.contour_stair_treads) ? e0.contour_stair_treads : []),
+        ...(Array.isArray(v) ? (v as number[][]) : []),
+      ];
     } else if (k === "contour_land_risers") {
       // v426stairtreadcompose: land-riser composition
       // records concatenate (per outline), like
-      // contour_outer_notches.
-      e0.contour_land_risers = [...(e0.contour_land_risers ?? []), ...((v as [number, number, number, number][]) ?? [])];
+      // contour_outer_notches. Array-only concat, like
+      // contour_stair_treads above.
+      e0.contour_land_risers = [
+        ...(Array.isArray(e0.contour_land_risers) ? e0.contour_land_risers : []),
+        ...(Array.isArray(v) ? (v as [number, number, number, number][]) : []),
+      ];
     } else if (k === "contour_kink_joins_out") {
       // v426kinkfinish: outward kink-join records concatenate
       // (per outline), like contour_kink_joins.

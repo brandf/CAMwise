@@ -81,6 +81,52 @@ describe("mergeLayerEstimate (addLayer est fold)", () => {
     expect(e0.bbox_mm).toEqual([0, -2, 20, 10]);
     expect(e0.shrink).toBe(10);
   });
+
+  // v426stairtreadcompose fix round (verifier §5.1): hostile
+  // non-array contour_stair_treads / contour_land_risers on
+  // either side must not throw (spread TypeError) or corrupt
+  // (string spreads into char records) — array-only concat,
+  // non-array side contributes nothing (arcbitemouth §6).
+  test("hostile stair/land merge shapes keep the valid side", () => {
+    const stair = [[0, 40, 1, 1, 1]];
+    const land: [number, number, number, number][] = [[3, 1, 8, 10]];
+    for (const hostile of [{ a: 1 }, "x", 42, null]) {
+      const e1 = { contour_stair_treads: [...stair] } as LayerEstimate;
+      mergeLayerEstimate(e1, {
+        contour_stair_treads: hostile,
+      } as unknown as LayerEstimate);
+      expect(e1.contour_stair_treads).toEqual(stair);
+      const e2 = { contour_stair_treads: hostile } as unknown as LayerEstimate;
+      mergeLayerEstimate(e2, { contour_stair_treads: stair });
+      expect(e2.contour_stair_treads).toEqual(stair);
+      const e3 = { contour_land_risers: [...land] } as LayerEstimate;
+      mergeLayerEstimate(e3, {
+        contour_land_risers: hostile,
+      } as unknown as LayerEstimate);
+      expect(e3.contour_land_risers).toEqual(land);
+      const e4 = { contour_land_risers: hostile } as unknown as LayerEstimate;
+      mergeLayerEstimate(e4, { contour_land_risers: land });
+      expect(e4.contour_land_risers).toEqual(land);
+    }
+    // Valid + valid concatenates; absent + valid keeps valid.
+    const both: LayerEstimate = {
+      contour_stair_treads: [...stair],
+      contour_land_risers: [...land],
+    };
+    mergeLayerEstimate(both, {
+      contour_stair_treads: [[0, 40, 4, 1, 1]],
+      contour_land_risers: [[1, 1, 8, 10]],
+    });
+    expect(both.contour_stair_treads).toEqual([...stair, [0, 40, 4, 1, 1]]);
+    expect(both.contour_land_risers).toEqual([...land, [1, 1, 8, 10]]);
+    const fresh: LayerEstimate = {};
+    mergeLayerEstimate(fresh, {
+      contour_stair_treads: stair,
+      contour_land_risers: land,
+    });
+    expect(fresh.contour_stair_treads).toEqual(stair);
+    expect(fresh.contour_land_risers).toEqual(land);
+  });
 });
 
 // v426trimmergedloopnotch: contour_outer_notches records
