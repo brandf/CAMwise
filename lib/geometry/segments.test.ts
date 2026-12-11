@@ -1879,3 +1879,83 @@ describe("filletedTipArcs (v426hairpinfilletedtip / v426hairpintipouter)", () =>
     ])).toEqual([]);
   });
 });
+
+// contourFactors shortSegments (v426shortsegmentrecord,
+// trimnotchpairinteract §4.1): a line segment between a
+// concave and a convex right-angle corner (either order)
+// whose length R < d flies (2-pi/2)d over the outward
+// factor on the plain offset path — L-step R0.01..3 err
+// -1.363 at d 3.175, R = d exact, mirror step identical,
+// staircase additive, tab sides exact to d 20 (probe
+// ~/workspace/tmp-scratch/v426shortsegmentrecord/probe*.ts).
+// The record is the segment length per mixed segment,
+// excluding recorded-notch sides and mouth lands (the
+// notch record + its land correction own those; a shallow
+// notch's h1 sides must not double-charge). Non-right-
+// angle turns carry no record (slant riser 15deg err
+// -0.717/-2.457 by sign — nonrect trim residual).
+// RED on the base: shortSegments is an empty stub.
+describe("contourFactors shortSegments (v426shortsegmentrecord)", () => {
+  const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
+    kind: "line",
+    p1: { x: x1, y: y1 },
+    p2: { x: x2, y: y2 },
+  });
+  const poly = (pts: [number, number][]): ClassSeg[] =>
+    pts.map((p, i) => {
+      const q = pts[(i + 1) % pts.length]!;
+      return line(p[0], p[1], q[0], q[1]);
+    });
+  // L-step: tread 60 (convex->concave) + riser R
+  // (concave->convex).
+  const lStep = (r: number): ClassSeg[] =>
+    poly([[0, 0], [100, 0], [100, 50], [40, 50], [40, 50 + r], [0, 50 + r]]);
+
+  test("L-step R1 reads [60, 1]; mirror step reads [1, 60]", () => {
+    expect(contourFactors(lStep(1)).shortSegments).toEqual([60, 1]);
+    const mirror = poly([[0, 0], [100, 0], [100, 51], [60, 51], [60, 50], [0, 50]]);
+    expect(contourFactors(mirror).shortSegments).toEqual([1, 60]);
+  });
+
+  test("CW-wound L-step reads the same lengths", () => {
+    const cw: ClassSeg[] = [...lStep(1)].reverse().map((s) =>
+      s.kind === "line" ? { kind: "line" as const, p1: s.p2, p2: s.p1 } : s,
+    );
+    expect([...contourFactors(cw).shortSegments].sort((a, b) => a - b)).toEqual([1, 60]);
+  });
+
+  test("rect and recorded notch (sides + lands excluded) read []", () => {
+    expect(contourFactors(poly([[0, 0], [30, 0], [30, 20], [0, 20]])).shortSegments).toEqual([]);
+    // Shallow 20x1 and filled 4x10 notches on a 100x50 top:
+    // sides/lands are the notch record's, not this one.
+    const notch = (w: number, h: number): ClassSeg[] =>
+      poly([[0, 0], [100, 0], [100, 50], [50 + w / 2, 50], [50 + w / 2, 50 - h], [50 - w / 2, 50 - h], [50 - w / 2, 50], [0, 50]]);
+    expect(contourFactors(notch(20, 1)).shortSegments).toEqual([]);
+    expect(contourFactors(notch(4, 10)).shortSegments).toEqual([]);
+  });
+
+  test("tab reads [23, 10, 10, 23]; staircase reads each tread + riser", () => {
+    const tab = poly([[0, 0], [50, 0], [50, 50], [27, 50], [27, 60], [23, 60], [23, 50], [0, 50]]);
+    expect(contourFactors(tab).shortSegments).toEqual([23, 10, 10, 23]);
+    const stair = poly([[0, 0], [100, 0], [100, 50], [70, 50], [70, 51], [40, 51], [40, 52], [0, 52]]);
+    expect(contourFactors(stair).shortSegments).toEqual([30, 1, 30, 1]);
+  });
+
+  test("wide notch land g2 + short riser R1: land excluded, riser reads [1]", () => {
+    const step = poly([[0, 0], [100, 0], [100, 50], [50, 50], [50, 40], [42, 40], [42, 50], [40, 50], [40, 51], [0, 51]]);
+    expect(contourFactors(step).outerNotches).toEqual([[8, 10]]);
+    expect(contourFactors(step).shortSegments).toEqual([1]);
+  });
+
+  test("unequal notch sides carry records (no notch record owns them)", () => {
+    const uneq = poly([[0, 0], [100, 0], [100, 50], [54, 50], [54, 49], [46, 49], [46, 40], [0, 40]]);
+    expect(contourFactors(uneq).outerNotches).toEqual([]);
+    expect(contourFactors(uneq).shortSegments).toEqual([1, 9]);
+  });
+
+  test("non-right-angle riser (15deg slant) carries no record", () => {
+    const a = (15 * Math.PI) / 180;
+    const slant = poly([[0, 0], [100, 0], [100, 50], [40, 50], [40 + Math.sin(a), 50 + Math.cos(a)], [0, 50 + Math.cos(a)]]);
+    expect(contourFactors(slant).shortSegments).toEqual([]);
+  });
+});

@@ -2023,6 +2023,7 @@ export function contourFactors(segs: ClassSeg[]): {
   outerNotches: [number, number, number, number][];
   outerVNotches: [number, number][];
   outerChannels: [number, number, number, number][];
+  shortSegments: number[];
   kinkJoinsOut: [number, number, number][];
 } {
   // Expand polys into their chord lines (see the docstring) and
@@ -2044,7 +2045,7 @@ export function contourFactors(segs: ClassSeg[]): {
     }
   }
   const n = flat.length;
-  if (n === 0) return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [] };
+  if (n === 0) return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [] };
   // A lone segment has no junction with itself, so it never
   // reaches the walk below: the wrap-around "next" seg would be
   // the seg itself, and the next-entry lookup picks the exit end
@@ -2072,7 +2073,14 @@ export function contourFactors(segs: ClassSeg[]): {
       if (sweep >= 360 - 1e-9) return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [] };
       return { sharp: 0, arcs: [[(sweep * Math.PI) / 180, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [] };
     }
-    return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [] };
+    return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [] };
+    if (s.kind === "arc") {
+      let sweep = pyMod(s.a1 - s.a0, 360);
+      if (sweep === 0) sweep = 360;
+      if (sweep >= 360 - 1e-9) return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], shortSegments: [], kinkJoinsOut: [] };
+      return { sharp: 0, arcs: [[(sweep * Math.PI) / 180, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], shortSegments: [], kinkJoinsOut: [] };
+    }
+    return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], shortSegments: [], kinkJoinsOut: [] };
   }
   // Winding from the chord-polygon signed area (arcs chorded by
   // their endpoints — the sign is what matters, and it is robust).
@@ -2254,7 +2262,7 @@ export function contourFactors(segs: ClassSeg[]): {
   // it does for stored/hand-written ests. Plausible-but-large
   // sharp (<= cap) is untouched.
   if (!Number.isFinite(result.sharp) || Math.abs(result.sharp) > DEGENERATE_CONTOUR_SHARP_CAP) {
-    return { sharp: 2 * Math.PI, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [] };
+    return { sharp: 2 * Math.PI, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [] };
   }
   // Every vertex is covered (the last seg's exit joins the first
   // seg's entry by the wrap-around above). Normalise the winding.
@@ -2681,6 +2689,7 @@ export function contourFactors(segs: ClassSeg[]): {
     }
   }
   return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, kinkJoins, outerNotches, outerVNotches, outerChannels, kinkJoinsOut };
+  return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, kinkJoins, outerNotches, outerVNotches, shortSegments: [], kinkJoinsOut };
 }
 
 /** Tangent of a segment at one of its ends, in traversal

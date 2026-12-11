@@ -1268,5 +1268,78 @@ describe("hook concave arc bound (v426hookarcbite)", () => {
       contour_arcs: [[-4.712, 5]],
     });
     expect(estProfile(tiny, makeEndmill(12.7, st), st)).toBeCloseTo(9.348, 3);
+// Short mixed segment (v426shortsegmentrecord,
+// trimnotchpairinteract §4.1): a line segment R between
+// concave/convex right-angle corners flies (2-pi/2)d
+// over the outward factor when R < d on the plain path
+// (L-step R1 flown 321.949 vs factor 320.586 at d
+// 3.175; R -> 0 same excess, R = d exact, R in
+// (d-0.05, d) excess 2(d-R) — the generator keeps the
+// near-vanishing offset segment there). A filling notch
+// elsewhere switches the loop to the trimming offsetter
+// and the excess reads E1(R) = d*acos((d-R)/d) -
+// (pi/2)d - R + 2d - d*sin(acos((d-R)/d)) (R1: 0.641,
+// flown 401.554 vs model 400.914), the wide-deep land
+// form. Merged layers keep the plain price (records
+// concatenate; a filled notch may sit on another loop —
+// bounded over-price plain - E1(R) <= 0.429d when it
+// shares the loop). Absent/hostile records price as
+// before. RED on the base: the field is typed but
+// outerContourPerim ignores it.
+describe("estProfile/estFinish short mixed segment (v426shortsegmentrecord)", () => {
+  const lStep = (extra: object = {}) =>
+    layer({
+      perimeter_mm: 302, depth_mm: 8, loop_count: 1,
+      contour_sharp: 8, contour_round: 17.854,
+      contour_round_joins: joins(5),
+      ...extra,
+    });
+
+  test("L-step R1: estProfile 37.327, not factor 37.191", () => {
+    expect(estProfile(lStep({ contour_short_segments: [60, 1] }), tool, st)).toBeCloseTo(37.327, 3);
+  });
+
+  test("L-step R1: estFinish shares the correction, 22.426 not 22.335", () => {
+    expect(estFinish(lStep({ contour_short_segments: [60, 1] }), tool, st)).toBeCloseTo(22.426, 3);
+  });
+
+  test("guard: absent field and R = d exact keep the factor price", () => {
+    expect(estProfile(lStep(), tool, st)).toBeCloseTo(37.191, 3);
+    expect(estProfile(lStep({ contour_short_segments: [60, 3.175] }), tool, st)).toBeCloseTo(37.191, 3);
+    expect(estProfile(lStep({ contour_short_segments: [60, 30] }), tool, st)).toBeCloseTo(37.191, 3);
+  });
+
+  test("R -> 0 keeps the full plain excess; R = d-0.035 reads 2(d-R)", () => {
+    expect(estProfile(lStep({ contour_short_segments: [60, 0.01] }), tool, st)).toBeCloseTo(37.327, 3);
+    expect(estProfile(lStep({ contour_short_segments: [60, 3.14] }), tool, st)).toBeCloseTo(37.198, 3);
+  });
+
+  test("filled notch elsewhere (trim path): E1(R) excess, est 45.287", () => {
+    const L = layer({
+      perimeter_mm: 402, depth_mm: 8, loop_count: 1,
+      contour_sharp: 8, contour_round: 24.995,
+      contour_round_joins: joins(7),
+      contour_outer_notches: [[4, 10]],
+      contour_short_segments: [60, 1],
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(45.287, 3);
+  });
+
+  test("merged two L-steps: plain excess per segment, est 75.174", () => {
+    const L = layer({
+      perimeter_mm: 604, depth_mm: 8, loop_count: 2,
+      contour_sharp: 16, contour_round: 35.708,
+      contour_round_joins: joins(10),
+      contour_short_segments: [60, 1, 60, 1],
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(75.174, 3);
+  });
+
+  test("guard: hostile records price nothing beyond the valid segment", () => {
+    const hostile = [Number.NaN, -1, 0, Number.POSITIVE_INFINITY, 1e9, 1];
+    expect(estProfile(lStep({ contour_short_segments: hostile }), tool, st)).toBeCloseTo(37.327, 3);
+    expect(
+      estProfile(lStep({ contour_short_segments: "bogus" as unknown as number[] }), tool, st),
+    ).toBeCloseTo(37.191, 3);
   });
 });
