@@ -117,8 +117,25 @@ function distToSeg(p: Pt, a: Pt, b: Pt): number {
   return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
 }
 function distToLoop(p: Pt, loopPts: Pt[]): number {
+  // Exact min; the per-edge bbox distance is a lower bound on
+  // the true segment distance, so an edge whose bbox already
+  // sits at/above the running min cannot lower it and its
+  // exact distToSeg is skipped (v426polybandscancost: the
+  // guard calls this per offset sample, ~512 x 256 edges at
+  // the poly chord cap). NaN comparisons fall through to the
+  // exact test, preserving NaN propagation.
   let md = Infinity;
-  for (let j = 0; j < loopPts.length; j++) md = Math.min(md, distToSeg(p, loopPts[j], loopPts[(j + 1) % loopPts.length]));
+  for (let j = 0; j < loopPts.length; j++) {
+    const a = loopPts[j]!, b = loopPts[(j + 1) % loopPts.length]!;
+    // Skip thresholds inflated by 1e-12 relative so a float
+    // rounding ulp in the bbox bound can never skip an edge
+    // whose true distance ties/beats the running min.
+    const dx = Math.max(Math.min(a.x, b.x) - p.x, 0, p.x - Math.max(a.x, b.x));
+    if (dx > md * (1 + 1e-12)) continue;
+    const dy = Math.max(Math.min(a.y, b.y) - p.y, 0, p.y - Math.max(a.y, b.y));
+    if (dy > md * (1 + 1e-12) || dx * dx + dy * dy > md * md * (1 + 1e-12)) continue;
+    md = Math.min(md, distToSeg(p, a, b));
+  }
   return md;
 }
 
@@ -2241,9 +2258,46 @@ function offsetLoop(loop: Loop, d: number | number[], opts?: { join?: "round" | 
   // by source index (-1: built by the join logic, not offset
   // from an original segment).
   const isJoinArc = (i: number): boolean => out[i]!.kind === "arc" && outSrc[i] === -1;
-  const joinPts: Pt[] = [];
+  // Exact-result prefilter (v426polybandscancost, composed
+  // over the drain perf/grid stack): join-arc endpoint
+  // proximity (< 0.01) is looked up in a 0.01 mm grid bucket
+  // (3x3 cells cover every point within 0.01) with the exact
+  // dist test retained per candidate. Incident lookup,
+  // distToLoop and pointInLoop keep the HEAD grids
+  // (v426incidentgrid/distloopgrid/pointinloopgrid), which
+  // supersede this slice's end-buckets, capped dist search
+  // and loop-bbox side check. Verdicts byte-identical.
+  // Numeric cell hash: collisions only add exact-tested
+  // candidates, never miss one (a point within 0.01 sits in
+  // the same or an adjacent cell, all 9 queried).
+  const cellKey = (cx: number, cy: number) => (cx * 73856093) ^ (cy * 19349663);
+  const bucketize = (items: { p: Pt; i: number }[]): Map<number, { p: Pt; i: number }[]> => {
+    const m = new Map<number, { p: Pt; i: number }[]>();
+    for (const it of items) {
+      const k = cellKey(Math.floor(it.p.x / 0.01), Math.floor(it.p.y / 0.01));
+      const arr = m.get(k);
+      if (arr) arr.push(it); else m.set(k, [it]);
+    }
+    return m;
+  };
+  const nearCandidates = (
+    m: Map<number, { p: Pt; i: number }[]>, p: Pt,
+  ): { p: Pt; i: number }[] => {
+    const cx = Math.floor(p.x / 0.01), cy = Math.floor(p.y / 0.01);
+    const outC: { p: Pt; i: number }[] = [];
+    for (let gx = cx - 1; gx <= cx + 1; gx++) {
+      for (let gy = cy - 1; gy <= cy + 1; gy++) {
+        const arr = m.get(cellKey(gx, gy));
+        if (arr) outC.push(...arr);
+      }
+    }
+    return outC;
+  };
+  const joinItems: { p: Pt; i: number }[] = [];
   for (let i = 0; i < out.length; i++) {
-    if (isJoinArc(i)) joinPts.push(segStart(out[i]!), segEnd(out[i]!));
+    if (isJoinArc(i)) {
+      joinItems.push({ p: segStart(out[i]!), i }, { p: segEnd(out[i]!), i });
+    }
   }
   // Incident lookup (v426incidentgrid): the verbatim scan is
   // O(out) per endpoint sample (4n^2 hypot on dense loops).
@@ -2271,6 +2325,7 @@ function offsetLoop(loop: Loop, d: number | number[], opts?: { join?: "round" | 
       }
     }
   }
+  const joinBuckets = bucketize(joinItems);
   const incidentOffsets = (p: Pt): number[] => {
     const offs: number[] = [];
     const scan = (i: number): void => {
@@ -2399,7 +2454,7 @@ function offsetLoop(loop: Loop, d: number | number[], opts?: { join?: "round" | 
     // from that edge by design.
     const samples = segPoints(o);
     for (const p of samples) {
-      if (joinPts.some((q) => dist(p, q) < 0.01)) continue;
+      if (nearCandidates(joinBuckets, p).some((c) => dist(p, c.p) < 0.01)) continue;
       const endpoint = dist(p, segStart(o)) < 0.01 || dist(p, segEnd(o)) < 0.01;
       const offs = endpoint ? incidentOffsets(p) : [outDs[i]!];
       if (!offs.length) offs.push(outDs[i]!);
@@ -4273,11 +4328,28 @@ function segsTouch(a1: Pt, a2: Pt, b1: Pt, b2: Pt): boolean {
 }
 function selfIntersects(segs: Seg[], rejectTouches = false): boolean {
   const fp = loopPoints({ segs });
+  // Exact bbox prefilter (v426polybandscancost): a proper
+  // crossing needs overlapping segment bboxes and a touch
+  // needs an endpoint within 1e-9 of the other segment, so
+  // pairs whose bboxes are disjoint by more than 1e-9 can
+  // neither cross nor touch. NaN comparisons never skip.
+  const bb = fp.map((a, i) => {
+    const b = fp[(i + 1) % fp.length]!;
+    return {
+      minX: Math.min(a.x, b.x), maxX: Math.max(a.x, b.x),
+      minY: Math.min(a.y, b.y), maxY: Math.max(a.y, b.y),
+    };
+  });
   for (let i = 0; i < fp.length; i++) {
-    const a1 = fp[i], a2 = fp[(i + 1) % fp.length];
+    const a1 = fp[i]!, a2 = fp[(i + 1) % fp.length]!;
     for (let j = i + 2; j < fp.length; j++) {
       if (i === 0 && j === fp.length - 1) continue;
-      const b1 = fp[j], b2 = fp[(j + 1) % fp.length];
+      const ba = bb[i]!, bj = bb[j]!;
+      if (
+        ba.maxX < bj.minX - 1e-9 || bj.maxX < ba.minX - 1e-9 ||
+        ba.maxY < bj.minY - 1e-9 || bj.maxY < ba.minY - 1e-9
+      ) continue;
+      const b1 = fp[j]!, b2 = fp[(j + 1) % fp.length]!;
       if (segsCross(a1, a2, b1, b2)) return true;
       if (rejectTouches && segsTouch(a1, a2, b1, b2)) return true;
     }

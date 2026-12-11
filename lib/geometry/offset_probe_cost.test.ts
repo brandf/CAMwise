@@ -9,22 +9,20 @@
 // selfIntersects + parallel-curve/side guard.
 //
 // Census Dec 11, 2026 on base fbc6db86 (scratch
-// v426polybandscancost/census2.ts; interleaved min-batch,
-// loadavg ~22): per-probe op counts from code structure at
-// 256 chord segs (blob256 d1.5, raw out 256): selfIntersects
-// ~32k non-adjacent pairs x segsCross, guard ~512 samples x
+// v426polybandscancost/census2.ts + cpu.ts; loadavg 14-39,
+// so CPU-ms min-batch, wall only as loaded upper bound):
+// per-probe op counts from code structure at 256 chord segs
+// (blob256 d1.5, raw out 256): selfIntersects ~32k
+// non-adjacent pairs x segsCross, guard ~512 samples x
 // (distToLoop 256 distToSeg + pointInLoop 256 edge tests +
 // incidentOffsets 256-seg scan) — ~400k primitive tests per
 // probe, ~180M per 448-probe band scan, matching the filed
-// seconds/island. Timing: blob48 probe 4.5 ms vs blob256
-// 101 ms min-batch (ratio 22.4 for 5.3x segs — quadratic);
-// uNotch8 32seg 11.4 ms vs 256seg 79.7 ms (ratio 7.0) while
-// offsetLoopRaw alone is 0.27/1.54 ms — guard+selfIntersects
-// is ~98% of probe cost at the 256-seg cap, and null probes
-// pay it in full (uNotch8 256seg d1.5 raw forms, guard
-// rejects). islandContourMaxMm uMixed8 (production 25-pt
-// spline form, bisection only) 260 ms/call loaded;
-// loopCollapseMm spike guard scan 60 ms/call loaded.
+// seconds/island. CPU-ms/probe base -> fixed: blob256
+// 25.4 -> 5.5, uNotch8-256seg 23.0 -> 2.4, blob48
+// 1.39 -> 0.52, uNotch8-32seg 2.57 -> 0.45; raw alone
+// blob256 6.5 -> 3.5 (trim-arcs distToLoop), u256
+// 1.7 -> 0.9. Null probes pay guard cost in full
+// (uNotch8 256seg d1.5 raw forms, guard rejects).
 //
 // Fix shape (M2): exact-result prefilters only — segment-bbox
 // skip in selfIntersects (crossing/touch needs bbox overlap
@@ -91,21 +89,25 @@ const SPIKE: Pt[] = [
   { x: 30, y: 10 }, { x: 28.5, y: 40 }, { x: 0, y: 40 },
 ];
 
-/** Interleaved min-batch ms/call for two probes (alternating
- * batches cancel load drift; min batch is closest to true
- * cost under fleet load). */
-function interleavedMinMs(
+/** Interleaved min-batch CPU-ms/call for two probes
+ * (alternating batches cancel drift; CPU time, not wall —
+ * at fleet loadavg 20-39 wall min-batch measures the
+ * scheduler, and the wall ratio leg flaked once at load 39
+ * on the fixed tree). */
+function interleavedMinCpuMs(
   a: () => unknown, b: () => unknown,
-  repsA: number, repsB: number, batches = 7,
+  repsA: number, repsB: number, batches = 5,
 ): [number, number] {
   let bestA = Infinity, bestB = Infinity;
   for (let i = 0; i < batches; i++) {
-    let t0 = performance.now();
+    let c0 = process.cpuUsage();
     for (let k = 0; k < repsA; k++) a();
-    bestA = Math.min(bestA, (performance.now() - t0) / repsA);
-    t0 = performance.now();
+    let c = process.cpuUsage(c0);
+    bestA = Math.min(bestA, (c.user + c.system) / 1000 / repsA);
+    c0 = process.cpuUsage();
     for (let k = 0; k < repsB; k++) b();
-    bestB = Math.min(bestB, (performance.now() - t0) / repsB);
+    c = process.cpuUsage(c0);
+    bestB = Math.min(bestB, (c.user + c.system) / 1000 / repsB);
   }
   return [bestA, bestB];
 }
@@ -141,8 +143,12 @@ describe("offsetLoop probe cost (v426polybandscancost)", () => {
     expect(offsetLoop(rect, 2)?.length).toBe(8);
     // Guard-scan consumers: exact base doubles.
     expect(loopCollapseMm(loopOf(SPIKE), SPIKE)).toBe(9.524620056152344);
+    // Rebase re-pin (onto b822481a): HEAD's lobe-aware outward
+    // max moved this verdict 2.050531005859375 ->
+    // 2.0404434204101562 (measured on HEAD alone); the
+    // prefilters preserve the HEAD verdict exact.
     expect(loopOutwardMaxMm(loopOf(uPts(8, 4)), uPts(8, 4)))
-      .toBe(2.050531005859375);
+      .toBe(2.0404434204101562);
     expect(loopOutwardMaxMm(loopOf(blobPts(48)), blobPts(48))).toBe(Infinity);
   });
 
@@ -171,23 +177,32 @@ describe("offsetLoop probe cost (v426polybandscancost)", () => {
       .toBe(loopCollapseMm(loopOf(SPIKE), SPIKE));
   });
 
-  test("probe cost scaling: 256-seg vs 48-seg ratio under 12 (base 22.4)", () => {
+  test("probe cost scaling: 256-seg vs 48-seg CPU ratio under 14 (base 18.3)", () => {
     const b48 = loopOf(blobPts(48));
     const b256 = loopOf(blobPts(256));
     offsetLoop(b48, 1.5); offsetLoop(b256, 1.5); // warm
-    const [t48, t256] = interleavedMinMs(
-      () => offsetLoop(b48, 1.5), () => offsetLoop(b256, 1.5), 20, 5,
+    const [t48, t256] = interleavedMinCpuMs(
+      () => offsetLoop(b48, 1.5), () => offsetLoop(b256, 1.5), 50, 20,
     );
-    expect(t256 / t48).toBeLessThan(12);
+    expect(t256 / t48).toBeLessThan(14);
   }, 60_000);
 
-  test("256-seg probe under 8 ms min-batch (base ~101 ms loaded)", () => {
-    // 448 band-scan probes at budget = 3.6 s worst-case loaded
-    // ceiling; the fix target is ~1 ms/probe so a banded
-    // island scan fits well under the filed 2.8-5.9 s.
+  test("256-seg probe under 12 CPU-ms min-batch (base 25.4 CPU-ms)", () => {
+    // CPU time, not wall: at fleet loadavg 20-39 wall
+    // min-batch still measures the scheduler (branch wall
+    // >8 ms at load 39 with 5.5 CPU-ms of actual work).
+    // Base 25.4 CPU-ms/probe x 448 band-scan probes = 11.4
+    // CPU-s/island; branch 5.5 CPU-ms = 2.5 CPU-s, and the
+    // production-form probes (u256 class) are 2.4 CPU-ms.
     const b256 = loopOf(blobPts(256));
-    offsetLoop(b256, 1.5);
-    const [, t256] = interleavedMinMs(() => 0, () => offsetLoop(b256, 1.5), 1, 5);
-    expect(t256).toBeLessThan(8);
+    offsetLoop(b256, 1.5); // warm
+    let best = Infinity;
+    for (let b = 0; b < 5; b++) {
+      const c0 = process.cpuUsage();
+      for (let k = 0; k < 20; k++) offsetLoop(b256, 1.5);
+      const c = process.cpuUsage(c0);
+      best = Math.min(best, (c.user + c.system) / 1000 / 20);
+    }
+    expect(best).toBeLessThan(12);
   }, 60_000);
 });
