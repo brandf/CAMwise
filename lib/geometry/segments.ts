@@ -2239,6 +2239,22 @@ function kinkJoinWindowsOut(
  * radial walls, a kinked hook, and the bite itself
  * (phi = pi, closure at d = r) carry no record — closure
  * there is neighbour-set and the factor bound stands.
+ * Diverging keyhole walls are the sharp edge of "angled"
+ * (fix round, verifier AS §5.1): inside the ~1.1deg
+ * direction tolerance they were recorded, but the top
+ * widening w*tan(tilt) per side shifts the closure and
+ * the bridge excess derivative at the gate is ~17/mm per
+ * mm of widening, so +0.05deg at w=15 already under-priced
+ * flown by 0.134 at d=3.6 (1.180 at the gate) and even
+ * 0.01mm/side under-prices by 0.206 at the gate — the
+ * 0.02 margin cannot cover a displacement unbounded in w.
+ * Emission therefore rejects a keyhole whose net top
+ * widening (both walls' chord-direction displacement,
+ * signed) exceeds 0.0001mm: the tilt allowance scales as
+ * bound/w, and the residual tilt contribution at the
+ * bound is ~0.001mm, inside the margin. Converging walls
+ * (net widening negative, over >= subtract) and slanted
+ * walls (net zero) keep the record.
  *
  * This differs from loopShrink in the arc rule: loopShrink's
  * curved-run value 2·tan(run/2) is the MITER value, so it reads
@@ -3608,9 +3624,13 @@ function outerLobeRecords(
   // traversal — socket (both neighbours along the mouth chord,
   // wall 0) or keyhole (parallel walls perpendicular to the
   // chord, equal length w, far neighbours parallel to the
-  // chord). Direction tolerance ~1.1deg, like outerNotches;
-  // anything else (angled/radial walls, kinked hook) carries
-  // no record and prices the factor bound.
+  // chord). Direction tolerance ~1.1deg, like outerNotches,
+  // EXCEPT diverging keyhole walls: net top widening beyond
+  // 0.0001mm carries no record (fix round — see the arcMouths
+  // docstring; the widening shifts closure by w*tan(tilt),
+  // unbounded in w, and under-prices flown). Anything else
+  // (angled/radial walls, kinked hook) likewise carries no
+  // record and prices the factor bound.
   const arcMouths: [number, number, number][] = [];
   if (n >= 5) {
     const segNorm = (idx: number) => {
@@ -3653,9 +3673,22 @@ function outerLobeRecords(
       const perp = { x: -chord.y, y: chord.x };
       const farPrev = segNorm(prevIdxOf(prevIdxOf(i)));
       const farNext = segNorm(nextIdxOf(nextIdxOf(i)));
+      // Net top widening, signed: each wall's displacement
+      // along the chord (prev runs top->mouth, next runs
+      // mouth->top, and the chord runs mouth-entry->exit, so
+      // a wall whose top sits outward of its mouth end
+      // contributes +w*tan(tilt) on either side). Diverging
+      // beyond the displacement bound shifts the closure
+      // past the consumer's gate/form and under-prices
+      // flown (fix round); converging (negative) and
+      // slanted (net zero) walls are safe and keep it.
+      const netWidening =
+        prev.len * (prev.dir.x * chord.x + prev.dir.y * chord.y) +
+        next.len * (next.dir.x * chord.x + next.dir.y * chord.y);
       if (
         sameDir(prev.dir, perp) &&
         sameDir(next.dir, { x: -perp.x, y: -perp.y }) &&
+        netWidening <= 0.0001 + 1e-12 &&
         Math.abs(prev.len - next.len) <= 0.01 + 0.001 * prev.len &&
         farPrev.kind === "line" &&
         farNext.kind === "line" &&

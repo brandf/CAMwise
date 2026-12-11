@@ -14897,6 +14897,11 @@ export function fixFacingLayers(
         ...(pest.contour_kink_joins_out ? { contour_kink_joins_out: [...pest.contour_kink_joins_out] } : {}),
         ...(pest.contour_inward_max_mm !== undefined ? { contour_inward_max_mm: pest.contour_inward_max_mm } : {}),
         ...(pest.contour_arc_hooks ? { contour_arc_hooks: [...pest.contour_arc_hooks] } : {}),
+        // v426mouthclosedbite fix round: the mouth-closed
+        // records ride along too, so an appended facing
+        // prices a canonical socket/keyhole mouth exactly
+        // instead of the factor bound (copied, not aliased).
+        ...(pest.contour_arc_mouths ? { contour_arc_mouths: [...pest.contour_arc_mouths] } : {}),
         // V4.26 exitanchor: the profile est carries the
         // facing entry anchor so an appended facing prices
         // its contour start, not its centroid (measured

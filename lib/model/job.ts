@@ -1322,7 +1322,11 @@ export interface LayerEstimate {
    * factor over-prices by S(-theta, r, d) + 2*wall_mm
    * (outerContourPerim). Angled/radial walls and kinked hooks
    * carry no record — closure there is neighbour-set and the
-   * factor bound stands. Emitted only when non-empty, like
+   * factor bound stands; diverging keyhole walls likewise
+   * carry none beyond 0.0001mm net top widening (fix round:
+   * the widening w*tan(tilt) shifts closure unbounded in w
+   * and under-priced flown inside the direction tolerance).
+   * Emitted only when non-empty, like
    * `contour_kink_joins_out`; the merge case concatenates per
    * outline. */
   contour_arc_mouths?: [number, number, number][];

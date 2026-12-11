@@ -2782,7 +2782,10 @@ describe("contourFactors hook neighbour record (v426hookneighbourwall)", () => {
 // is [theta, r, w]. Angled/radial walls, the kinked hook, and
 // the semicircular bite (phi = pi, closure at d = r) carry no
 // record — their closure is neighbour-dependent and the factor
-// bound stands. RED on the base: arcMouths is undefined.
+// bound stands. Diverging keyhole walls inside the direction
+// tolerance likewise carry none beyond 0.0001mm net top
+// widening (fix round, pinned below). RED on the base:
+// arcMouths is undefined.
 describe("contourFactors arcMouths (v426mouthclosedbite)", () => {
   const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
     kind: "line",
@@ -2927,10 +2930,11 @@ describe("contourFactors arcMouths (v426mouthclosedbite)", () => {
     // net widening zero) are safe forms — record stands.
     expect(contourFactors(keyTilt(-1.1, -1.1)).arcMouths.length).toBe(1);
     expect(contourFactors(keyTilt(1.1, -1.1)).arcMouths.length).toBe(1);
-    // Displacement bound: net widening 0.00008mm (0.00004
-    // per wall at w=15) keeps the record; 0.00012mm drops it.
+    // Displacement bound: net widening at the 0.0001mm bound
+    // (0.00005 per wall at w=15) keeps the record; 0.00012mm
+    // drops it.
     const degForDx = (dx: number) => (Math.atan(dx / 15) * 180) / Math.PI;
-    expect(contourFactors(keyTilt(degForDx(0.00004), degForDx(0.00004))).arcMouths.length).toBe(1);
+    expect(contourFactors(keyTilt(degForDx(0.00005), degForDx(0.00005))).arcMouths.length).toBe(1);
     expect(contourFactors(keyTilt(degForDx(0.00006), degForDx(0.00006))).arcMouths).toEqual([]);
   });
 });
