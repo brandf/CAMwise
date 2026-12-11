@@ -210,3 +210,97 @@ describe("classifier: islandKinkJoinsOut descriptor", () => {
     ).toEqual([]);
   });
 });
+
+describe("v426islandkinkagg: island kink aggregate guard", () => {
+  const rep = (n: number, e: [number, number, number]) =>
+    Array.from({ length: n }, () => e);
+  const steiner = increment(136.305 + 2 * Math.PI * 3.175);
+  const factor = increment(136.305 + 5.879 * 3.175);
+
+  test("controls: pair / 20x / gated-off 600 / delta-0 600 unmoved", () => {
+    expect(
+      islandIncrement({ contour_factor: 5.879, kink_joins_out: KINK30 }),
+    ).toBeCloseTo(increment(154.892), 3);
+    // 20 x [0.524,0,9999]: excess 0.247 < F, stands.
+    expect(
+      islandIncrement({
+        contour_factor: 5.879,
+        kink_joins_out: rep(20, [0.524, 0, 9999]),
+      }),
+    ).toBeCloseTo(11.246, 3);
+    // Gated-off entries are not charged and do not trigger.
+    expect(
+      islandIncrement({
+        contour_factor: 5.879,
+        kink_joins_out: rep(600, [0.524, 9, 10]),
+      }),
+    ).toBeCloseTo(factor, 3);
+    // Delta 0 (rounded hairline classifier form) subtracts 0.
+    expect(
+      islandIncrement({
+        contour_factor: 5.879,
+        kink_joins_out: rep(600, [0, 0, 9999]),
+      }),
+    ).toBeCloseTo(factor, 3);
+    // Capped factor (legit gear/comb form): no subtraction.
+    expect(
+      islandIncrement({
+        contour_factor: 6.283,
+        kink_joins_out: rep(600, [0.524, 0, 9999]),
+      }),
+    ).toBeCloseTo(steiner, 3);
+  });
+
+  test("bogus aggregate: excess past contour_factor prices Steiner", () => {
+    // Headline: 600 x [0.524,0,9999], excess sum 7.397 > F
+    // 5.879, factor-after -1.518 — prices 9.734 on base vs
+    // factor 11.298 / Steiner 11.384.
+    expect(
+      islandIncrement({
+        contour_factor: 5.879,
+        kink_joins_out: rep(600, [0.524, 0, 9999]),
+      }),
+    ).toBeCloseTo(steiner, 3);
+    // Boundary: 476 entries excess 5.868 < F stands (factor
+    // 0.011); 477 excess 5.881 > F falls back.
+    expect(
+      islandIncrement({
+        contour_factor: 5.879,
+        kink_joins_out: rep(476, [0.524, 0, 9999]),
+      }),
+    ).toBeCloseTo(
+      increment(136.305 + (5.879 - 476 * (2 * Math.tan(0.262) - 0.524)) * 3.175),
+      3,
+    );
+    expect(
+      islandIncrement({
+        contour_factor: 5.879,
+        kink_joins_out: rep(477, [0.524, 0, 9999]),
+      }),
+    ).toBeCloseTo(steiner, 3);
+  });
+
+  test("bogus per-entry / above-cap factor / malformed price Steiner", () => {
+    // Single delta 3.14 (term ~2516 > 1000 cap) at large
+    // perim: exact > 0 on base, under-prices.
+    const big = (extra: Record<string, unknown>) => {
+      const isl = { ...island(extra), perim_mm: 10000 };
+      const withIsland = pocket({ ...OUTER, island_count: 1, islands: [isl] });
+      return estFinish(withIsland, tool, st) - estFinish(pocket({ ...OUTER }), tool, st);
+    };
+    expect(big({ contour_factor: 5.879, kink_joins_out: [[3.14, 0, 9999]] }))
+      .toBeCloseTo(big({}), 3);
+    // Factor above the emitted cap band (99) with excess
+    // pulling it below 2*pi: no subtraction, Steiner cap.
+    expect(
+      islandIncrement({
+        contour_factor: 99,
+        kink_joins_out: rep(7500, [0.524, 0, 9999]),
+      }),
+    ).toBeCloseTo(steiner, 3);
+    // Malformed entry: Steiner, never a throw.
+    expect(
+      islandIncrement({ contour_factor: 5.879, kink_joins_out: [5] }),
+    ).toBeCloseTo(steiner, 3);
+  });
+});
