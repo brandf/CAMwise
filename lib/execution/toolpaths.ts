@@ -649,6 +649,12 @@ function buildDrill(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPa
     // envelope above zBot + rc and the bottom fillet below it
     // are pitch-independent — clamping the pitch up to rc only
     // coarsens the helix. estBore mirrors this raw pitch.
+    // A bull-nose still needs its corner radius recorded
+    // (v426bullfacingclampgen): the bottom fillet is rc
+    // geometry, and pocket/profile refuse a bull-nose with a
+    // missing/invalid rc via toolProfile — validate here too
+    // so the generator never emits a bore for a guessed tool.
+    if (tool.kind === "bull-nose") toolProfile(tool);
     const pitch = tool.stepdown_mm;
     const depth = zTop - zBot;
     // Rapid-down: helix only the cut depth, starting on the pocket
@@ -3135,6 +3141,12 @@ function buildFacing(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
   // stepdown — a bull-nose torus rim at the outline (heightAt(R)
   // = rc) is final-level geometry a clamp cannot change, only
   // the level count. estFacing mirrors this raw stepdown.
+  // A bull-nose still needs its corner radius recorded
+  // (v426bullfacingclampgen): that rim is rc geometry, and
+  // pocket/profile refuse a bull-nose with a missing/invalid
+  // rc via toolProfile — validate here too so the generator
+  // never emits facing for a guessed tool.
+  if (tool.kind === "bull-nose") toolProfile(tool);
   const levels = zLevels(zTop, zBot, tool.stepdown_mm);
   if (!levels.length) {
     skipped.push({ loop: -1, reason: "zero_depth", detail: `facing ${layer.layer} has no depth (top ${zTop} bottom ${zBot})` });
