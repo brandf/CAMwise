@@ -894,3 +894,167 @@ describe("estFinish: kinked-junction arcs (stacked)", () => {
       .toBeCloseTo(0, 3);
   });
 });
+
+// concavefilletednotch §4.1 (v426notchfilletedtipgate): notch +
+// convex filleted tip composition. Neither sibling mechanism is
+// on this base (v426hairpinfilletedtip tip_arcs and
+// v426concavefilletednotch signed_shrink are DONE awaiting the
+// cohort merge), so this slice pins the estimator composition
+// contract only, disjoint from both: a record carrying BOTH a
+// valid signed_shrink baseline and valid tip_arcs prices
+// perim - signed_shrink*toolR + convex add-back
+// (2*tan(theta/2)-theta)*min(toolR, r). Concave tip_arcs entries
+// are already inside the signed baseline (concave tangent arc
+// at theta, not 2*tan(theta/2)) and must NOT be priced again —
+// double-counting the headline concave arc reads contour
+// 12.038 vs flown 102.406. Signed-only / tip-only / absent
+// records price byte-identical to today (the siblings own
+// those branches at stack composition; the classifier emission
+// gate — emit tip_arcs when concaveNotchShrink is non-null
+// even when the signed miter sum is <= 0 — is likewise owed at
+// stack, battery §4).
+// Measured §0 (probe ~/workspace/tmp-scratch/
+// v426notchfilletedtipgate/probe.ts, generator offsetLoop
+// flown, faithful 12-sample/edge loopShrink):
+//   notch hw0.5 rf0.05 + spike hw2 rf0.5: P133.841 signed
+//     miter sum -31.751 (record shrink 31.751) F25.174 collapse
+//     2.210 arcs [2.942255, 0.5] / [-3.074951, 0.05];
+//     EM3.175 flown contour 102.406 = composed exact,
+//     signed-only 93.877, today linear-abs 83.436;
+//     incr 11.938 today -> 14.322 flown.
+//   same, spike rf2 (toolR < rf): P108.254, EM3.175 flown
+//     95.370 incr 13.438 (today 8.726); EM0.8 flown 105.008
+//     incr 28.623 (today 26.263).
+//   notch hw2 rf0.5 + spike hw5 rf1: P126.086 signed +1.379
+//     F13.502 collapse 4.266; EM6.35 flown 88.564 incr 6.876
+//     (today linear 121.708 incr 9.083); EM3.175 flown
+//     110.000 incr 15.277 (today 17.026).
+//   kinked tip arc + notch: no tangent convex arc, composed
+//     form under-reads flown by 2.679 at d1.5875 — excluded
+//     at emission (tangency), no record, residual §4.
+describe("estFinish: notch+tip composition (signed_shrink + tip_arcs)", () => {
+  const base = { perimeter_mm: 320, depth_mm: 8, loop_count: 1, shrink: 8 };
+  const TIP: [number, number][] = [[2.942255, 0.5], [-3.074951, 0.05]];
+  const mk = (extra: Record<string, unknown> = {}) => ({
+    bbox_mm: [30, 10, 50, 50] as [number, number, number, number],
+    perimeter_mm: 133.841,
+    shrink: 31.751,
+    start_mm: [50, 40] as [number, number],
+    collapse_mm: 2.21,
+    ...extra,
+  });
+  const incr = (c: ReturnType<typeof mk>, dia = 3.175) => {
+    const t = makeEndmill(dia, st);
+    return (
+      estFinish(pocket({ ...base, child_outers: [c] as never }), t, st) -
+      estFinish(pocket({ ...base }), t, st)
+    );
+  };
+
+  test("headline notch+spike EM3.175: composed contour 102.406", () => {
+    expect(incr(mk({ signed_shrink: 25.174, tip_arcs: TIP })))
+      .toBeCloseTo(14.322, 3);
+  });
+
+  test("spike rf2 below-rf regime: add-back scales with toolR", () => {
+    const c = mk({
+      perimeter_mm: 108.254,
+      signed_shrink: 25.174,
+      tip_arcs: [[2.942255, 2], [-3.074951, 0.05]],
+    });
+    expect(incr(c)).toBeCloseTo(13.438, 3);
+    expect(incr(c, 0.8)).toBeCloseTo(28.623, 3);
+  });
+
+  test("signed-positive notch+spike: composed exact at EM6.35/EM3.175", () => {
+    const c = mk({
+      perimeter_mm: 126.086,
+      shrink: 1.379,
+      collapse_mm: 4.266,
+      signed_shrink: 13.502,
+      tip_arcs: [[2.651635, 1], [-2.87649, 0.5]],
+    });
+    expect(incr(c, 6.35)).toBeCloseTo(6.876, 3);
+    expect(incr(c)).toBeCloseTo(15.277, 3);
+  });
+
+  test("concave tip_arcs entry is not double-counted on the signed baseline", () => {
+    // Concave-only list: signed baseline alone, contour
+    // 93.877 incr 13.250 — pricing the concave term again
+    // would read contour 12.038.
+    expect(incr(mk({ signed_shrink: 25.174, tip_arcs: [[-3.074951, 0.05]] })))
+      .toBeCloseTo(13.25, 3);
+  });
+
+  test("filled notch site composes on the filled perimeter", () => {
+    // Slot width 2.5 < tool dia 3.175 fills: filled perim
+    // 165.841 - (34.5 - 2.5) = 133.841, composed contour
+    // 102.406 as the headline (slot corners cancel in F).
+    expect(incr(mk({
+      perimeter_mm: 165.841,
+      signed_shrink: 25.174,
+      tip_arcs: TIP,
+      notches: [{
+        width_mm: 2.5, mouth_mm: 2.5, orig_mm: 34.5,
+        bbox_mm: [48, 46, 52, 60],
+      }],
+    }))).toBeCloseTo(14.322, 3);
+  });
+
+  test("cross-shift: stored record JSON round-trip prices identical", () => {
+    const stored = JSON.parse(JSON.stringify(
+      mk({ signed_shrink: 25.174, tip_arcs: TIP }),
+    ));
+    expect(incr(stored)).toBeCloseTo(14.322, 3);
+  });
+
+  test("controls: absent / signed-only / tip-only / empty tip_arcs price as today", () => {
+    // Today linear-abs contour 83.436, incr 11.938. The
+    // single-field branches are the siblings' at stack.
+    expect(incr(mk())).toBeCloseTo(11.938, 3);
+    expect(incr(mk({ signed_shrink: 25.174 }))).toBeCloseTo(11.938, 3);
+    expect(incr(mk({ tip_arcs: TIP }))).toBeCloseTo(11.938, 3);
+    expect(incr(mk({ signed_shrink: 25.174, tip_arcs: [] })))
+      .toBeCloseTo(11.938, 3);
+  });
+
+  test("hairpin factor keeps precedence over composition", () => {
+    // Hairpin contour 133.841 - 1.438*1.5875 = 131.558,
+    // incr 17.990 as today.
+    expect(incr(mk({
+      signed_shrink: 25.174,
+      tip_arcs: TIP,
+      hairpin_factor: 1.438,
+      hairpin_dmin_mm: 0.138,
+    }))).toBeCloseTo(17.99, 3);
+  });
+
+  test("hostile composition fields fall back to today's pricing", () => {
+    for (const bad of [Number.NaN, -5, 0, 1001, Number.POSITIVE_INFINITY]) {
+      expect(incr(mk({ signed_shrink: bad, tip_arcs: TIP })))
+        .toBeCloseTo(11.938, 3);
+    }
+    for (const badTip of [
+      [[Math.PI, 0.5]], [[-Math.PI, 0.5]], [[0, 0.5]],
+      [[2.942255, 0]], [[2.942255, -1]], [[2.942255, 1001]],
+      [[Number.NaN, 0.5]], [[2.942255, Number.NaN]],
+      [[3.13, 1000]], // add-back past perimeter
+      Array.from({ length: 65 }, () => [0.1, 0.1]),
+      "nope", 42, [null], [[2.942255]],
+    ]) {
+      expect(incr(mk({ signed_shrink: 25.174, tip_arcs: badTip })))
+        .toBeCloseTo(11.938, 3);
+    }
+  });
+
+  test("non-positive composed contour falls back, never zero-prices", () => {
+    // P30: composed 30 - 25.174*1.5875 + 8.529 = -1.440;
+    // today linear is negative too, Steiner contour
+    // 30 - 2*pi*1.5875 = 20.026 prices incr 4.024.
+    expect(incr(mk({
+      perimeter_mm: 30,
+      signed_shrink: 25.174,
+      tip_arcs: TIP,
+    }))).toBeCloseTo(4.024, 3);
+  });
+});

@@ -668,7 +668,25 @@ export interface ChildOuterRecord {
   filled_trim_events?: FilledTrimRecord[];
   hairpin_factor?: number;
   hairpin_dmin_mm?: number;
+  /** Signed shrink baseline F (v426concavefilletednotch,
+   * DONE awaiting cohort merge — not emitted on this base):
+   * the signed miter sum with each concave tangent arc at its
+   * sweep theta instead of 2*tan(theta/2), so the flown
+   * contour is perimeter - F*toolR where the plain signed sum
+   * (and the record's abs shrink) is dragged negative by a
+   * concave filleted notch. Emitted only when a concave
+   * tangent arc is present and F in (0, 1000]. */
   signed_shrink?: number;
+  /** Tangent-arc sweeps/radii [theta, r] (v426hairpinfilletedtip,
+   * DONE awaiting cohort merge — not emitted on this base):
+   * convex theta > 0 arcs add back (2*tan(theta/2)-theta) *
+   * min(toolR, r) on the shrink baseline; concave theta < 0
+   * entries price uncapped on the plain signed baseline.
+   * Composition (v426notchfilletedtipgate): when BOTH fields
+   * are present and valid, the baseline is signed_shrink and
+   * only the convex entries add back — the concave entries are
+   * already inside signed_shrink and must not price twice.
+   * Absent/hostile either field prices as before. */
   tip_arcs?: [number, number][];
   /** Trim-event knots (v426trimregimepiecewise): see
    * LoopRingFit.trim_events. Emitted only when the child's
