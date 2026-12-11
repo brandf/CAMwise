@@ -401,7 +401,12 @@ export interface IslandRecord {
    * cap: without F the cap-absorbed convex case (Steiner
    * exact) is indistinguishable from the reflex case, and
    * subtracting from Steiner would under-price the convex
-   * island. Absent means no kink junction or the record
+   * island. Aggregate guard (v426islandkinkagg): charged
+   * entries must be delta 0 or a plausible join term
+   * (<= 1000), the charged excess sum <= 1000, and the
+   * factor after the excess positive — otherwise Steiner
+   * (600 x [0.524,0,9999] excess 7.397 > F 5.879).
+   * Absent means no kink junction or the record
    * predates the field: price as today, never invented. */
   kink_joins_out?: [number, number, number][];
   /** Exact outward-offset contour factor (v426islandsteiner-

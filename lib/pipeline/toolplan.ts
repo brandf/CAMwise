@@ -2141,20 +2141,41 @@ function islandContourLen(
   const f = isl.contour_factor;
   if (typeof f !== "number" || !Number.isFinite(f) || f <= 0) return steiner;
   let factor = f;
-  if (Math.abs(f - 2 * Math.PI) > 0.0005) {
+  // Aggregate guard (v426islandkinkagg, inwardkinkagg §4.2):
+  // the island record carries no arc-count carrier, so the
+  // count form cannot apply — contour_factor is the carrier.
+  // Legit subtraction needs f below the cap band (emission
+  // caps f at 2*pi; above the band the excess is already
+  // absorbed or the record is hand-written) and a positive
+  // factor after the excess (f <= 0 is already degenerate
+  // above; a legit comb/gear either caps f or emits it
+  // negative, both pricing Steiner today). Charged entries
+  // mirror kinkjoinbogus's outer form: delta 0 or a
+  // plausible join term (<= 1000), charged excess sum
+  // <= 1000 (one loop); a malformed entry is bogus.
+  // Gated-off entries are not charged and do not trigger.
+  // Implausible prices Steiner (the absent-field fallback):
+  // 600 x [0.524,0,9999] excess 7.397 > f 5.879 priced
+  // 9.734 against Steiner 11.384 on base.
+  if (f < 2 * Math.PI - 0.0005) {
     let excess = 0;
     for (const entry of Array.isArray(isl.kink_joins_out) ? isl.kink_joins_out : []) {
-      if (!Array.isArray(entry)) continue;
+      if (!Array.isArray(entry)) return steiner;
       const [delta, dMin, dMax] = entry;
       if (
-        Number.isFinite(delta) && delta > 0 && delta < Math.PI &&
         Number.isFinite(dMin) && Number.isFinite(dMax) &&
         d >= dMin && d <= dMax
       ) {
+        if (delta === 0) continue;
+        if (!plausibleJoinTerm(delta)) return steiner;
         excess += 2 * Math.tan(delta / 2) - delta;
       }
     }
-    if (Number.isFinite(excess)) factor = f - excess;
+    if (!Number.isFinite(excess) || excess > DEGENERATE_CONTOUR_SHARP_CAP) {
+      return steiner;
+    }
+    factor = f - excess;
+    if (factor <= 0) return steiner;
   }
   let exact = isl.perim_mm + Math.min(factor, 2 * Math.PI) * d;
   // Shallow rectangular excursions (v426islandchannel-
