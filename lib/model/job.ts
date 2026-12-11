@@ -225,14 +225,18 @@ export interface IslandRecord {
    * invented. */
   wall_gap_face_mm?: [number, number, number, number];
   /** Attaining interval for wall_gap_mm on its proving face
-   * (v426facesharingexact): [t0, t1, trim0, trim1]. t0..t1 is
-   * the largest contiguous interval, in mm along
-   * wall_gap_face_mm from its first endpoint, of island
-   * boundary points attaining the gap (perpendicular foot on
-   * the face). trim0/trim1 are the worst-case ring-segment
+   * (v426arcclipinterval, facesharingexact §4.3): [t0, t1,
+   * trim0, trim1]. t0..t1 is the largest contiguous interval,
+   * in mm along wall_gap_face_mm from its first endpoint, of
+   * island boundary points attaining the gap (perpendicular
+   * foot on the face). trim0/trim1 bound the ring-segment
    * trims at the face ends, per tool radius, over the
-   * adjacent segment's ring offset in [0, toolR] (0 at a
-   * reentrant end, 1 at a right-angle convex end). A
+   * adjacent segment's ring offset in [0, toolR] and the
+   * relevant tool radii toolR <= wall_gap_mm + 0.01 (0 at a
+   * reentrant line end or a tangent convex arc neighbour of
+   * radius >= wall_gap_mm + 0.01, 1 at a right-angle convex
+   * line end, tan(turn/2) * (1 - R / (wall_gap_mm + 0.01))
+   * at a tangent convex arc of radius R below that). A
    * face-sharing deeper sibling's step ring rides the wall
    * only on the shared interval shortened by toolR at each
    * end (step_overcutOffsets); attaining island past that
@@ -242,9 +246,19 @@ export interface IslandRecord {
    * 40.825, generator flies 0, face-only est priced
    * 28.598; the shorter island [14,18,38,38] attains
    * t 6..30, inside the shortened interval, and flies).
-   * Emitted only with the face and line neighbours; absent
-   * means the layer predates the field: the estimator
-   * prices as today, never invented. */
+   * 
+   * and clips (rounded rect R10, island [11,58,59,64],
+   * attaining t 1..49 on the 50 mm top face, shortened step
+   * t 3.175..46.825, generator flies 0, face-only est priced
+   * 26.655; the narrower island [15,58,55,64] attains
+   * t 5..45 and flies 46). Emitted only with the face and
+   * at least one tangent convex arc neighbour (the
+   * line-neighbour form is v426facesharingexact's, stacked
+   * before this); an arc/circle proving wall carries no
+   * interval — a whole-arc step edge can rescue it (R15
+   * annular flies 10) and stored fields cannot rule that
+   * out. Absent means the layer predates the field: the
+   * estimator prices as today, never invented. */
   wall_gap_clip_mm?: [number, number, number, number];
   /** Island-to-loop attribution (v426loopislandattr): the
    * index into the layer est's `loop_rings` of the outer

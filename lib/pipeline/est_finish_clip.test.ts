@@ -1698,3 +1698,192 @@ describe("generator hostile: arc proving-wall finish flies nothing", () => {
     expect(estS).toBeCloseTo(18.694, 3);
   });
 });
+
+// Arc face neighbours carry no clip interval (facesharingexact
+// §4.3, v426arcclipinterval): the proving face is a line but
+// its neighbours are tangent convex arcs (filleted corners),
+// so no wall_gap_clip_mm is emitted and the face guard prices
+// a face-sharing sibling as today. Measured §0
+// (battery_v426arcclipinterval_2026-12-10.log, probe
+// ~/workspace/tmp-scratch/v426arcclipinterval/probe3.ts,
+// EM6.35 toolR 3.175, gap 6): rounded rect 70x70 R10, top
+// face (60,70)->(10,70), deeper top strip [0,70,70,90]
+// sharing the face — island [11,58,59,64] attaining t 1..49
+// flies 0 + finish_clipped_by_island, base est 26.655 (the
+// shared interval shortened by toolR at each end,
+// t 3.175..46.825, leaves attaining island on the uniform
+// ring tail; the arc neighbours' ring joins sit at the face
+// ends, trim 0); island [15,58,55,64] attaining t 5..45
+// flies 46, est 25.589 — the interval decides, and the
+// transition-corner distance is the boundary (x14 attaining
+// t 4..46 clips: corner hypot(0.825, 2.825) = 2.943 <
+// toolR - 0.01). One arc neighbour (east fillet R10, west
+// sharp, face (60,70)->(0,70), trims [0,1]): x11 flies 0
+// est 26.466, x15 flies 38. Arc/circle proving wall: no
+// interval can prove there — a whole-arc step edge rescues
+// (R15 annular deeper flies 10, est 9.501) while a partial
+// arc share never overcuts (step_overcutOffsets arcs are
+// whole-or-never) and the R30 annular form flies 0 (5 deg
+// chord sagitta 0.029 > the 0.02 boundary tolerance);
+// stored bbox fields cannot distinguish, so that form
+// prices as today (decision pin in island_wall_gap.test.ts).
+// Base bug pinned below: face + UNKNOWN siblings zeroed even
+// the rescued form (estUnknown 0, flown 46) —
+// stepPossibleOnFace never checked siblings === undefined.
+const ARC_SCRATCH = join(process.env.HOME!, "workspace/tmp-scratch/v426arcclipinterval");
+const roundedArc = (
+  isl: [number, number, number, number],
+  clip: [number, number, number, number] | null,
+  face: [number, number, number, number] = [60, 70, 10, 70],
+  perimeter = 262.832,
+): PlanInputLayer => ({
+  layer: "POCKET_D8.00", operation: "pocket", part: "P01",
+  start_depth: 0, cut_depth: 8, floor_z: 2,
+  est: {
+    perimeter_mm: perimeter, depth_mm: 8, loop_count: 1,
+    bbox_mm: [0, 0, 70, 70], island_count: 1,
+    islands: [{
+      perim_mm: 2 * ((isl[2] - isl[0]) + (isl[3] - isl[1])),
+      bbox_mm: isl, start_mm: [isl[2], 61], outward_mm: [1, 0],
+      wall_gap_mm: 6, wall_gap_face_mm: face,
+      ...(clip !== null ? { wall_gap_clip_mm: clip } : {}),
+    }],
+  },
+});
+const topStrip = () =>
+  sibling("POCKET_D12.00", "pocket", [0, 70, 70, 90], { floor_z: 0 });
+
+describe("estFinish: arc-neighbour clip interval proves past the shortened step", () => {
+  test("rounded R10 wide island, face-sharing sibling: est 0", () => {
+    // Base: 26.655 phantom, generator flies 0 (pin below).
+    expect(estFinish(roundedArc([11, 58, 59, 64], [1, 49, 0, 0]), tool, st, [topStrip()]))
+      .toBe(0);
+  });
+
+  test("rounded R10 narrow island inside shortened step: priced", () => {
+    // Attaining t 5..45 inside t 3.175..46.825, flies 46.
+    expect(estFinish(roundedArc([15, 58, 55, 64], [5, 45, 0, 0]), tool, st, [topStrip()]))
+      .toBeCloseTo(25.589, 3);
+  });
+
+  test("one arc neighbour, trims [0,1]: wide est 0, narrow priced", () => {
+    const face: [number, number, number, number] = [60, 70, 0, 70];
+    expect(estFinish(roundedArc([11, 58, 59, 64], [1, 49, 0, 1], face, 260), tool, st, [topStrip()]))
+      .toBe(0);
+    expect(estFinish(roundedArc([15, 58, 55, 64], [5, 45, 0, 1], face, 260), tool, st, [topStrip()]))
+      .toBeCloseTo(25.401, 3);
+  });
+
+  test("unknown siblings: wide interval proves, narrow prices", () => {
+    // Maximal shortened step interval [toolR, faceLen-toolR]
+    // still leaves attaining t 1..49 on the uniform tail.
+    expect(estFinish(roundedArc([11, 58, 59, 64], [1, 49, 0, 0]), tool, st)).toBe(0);
+    expect(estFinish(roundedArc([15, 58, 55, 64], [5, 45, 0, 0]), tool, st))
+      .toBeCloseTo(25.589, 3);
+  });
+
+  test("qualifying sibling with no bbox: wide interval proves", () => {
+    const tc = sibling("THROUGH_CUT", "profile", null);
+    expect(estFinish(roundedArc([11, 58, 59, 64], [1, 49, 0, 0]), tool, st, [tc])).toBe(0);
+  });
+
+  test("partial face share: attaining past the shared interval est 0", () => {
+    // Sibling bbox clips the face to t 0..30 (x 60..30), step
+    // t 3.175..26.825; attaining t 1..49 lies past it.
+    const partial = sibling("POCKET_D12.00", "pocket", [30, 70, 70, 90], { floor_z: 0 });
+    expect(estFinish(roundedArc([11, 58, 59, 64], [1, 49, 0, 0]), tool, st, [partial])).toBe(0);
+  });
+
+  test("sibling touching only the arc-end face endpoint: est 0", () => {
+    const east = sibling("POCKET_D12.00", "pocket", [60, 60, 90, 90], { floor_z: 0 });
+    expect(estFinish(roundedArc([11, 58, 59, 64], [1, 49, 0, 0]), tool, st, [east])).toBe(0);
+  });
+
+  test("absent clip: face-sharing priced as today, never invented", () => {
+    expect(estFinish(roundedArc([11, 58, 59, 64], null), tool, st, [topStrip()]))
+      .toBeCloseTo(26.655, 3);
+  });
+
+  test("absent clip + unknown siblings: priced, never false-zero", () => {
+    // Base: estUnknown 0 on the rescued form that flies 46.
+    expect(estFinish(roundedArc([15, 58, 55, 64], null), tool, st))
+      .toBeCloseTo(25.589, 3);
+  });
+
+  test("bogus clip records: priced as today", () => {
+    for (const clip of [
+      [49, 1, 0, 0], [1, 51, 0, 0], [-1, 49, 0, 0],
+      [1, 49, -1, 0], [1, 49, 0, Number.NaN],
+    ] as [number, number, number, number][]) {
+      expect(estFinish(roundedArc([11, 58, 59, 64], clip), tool, st, [topStrip()]))
+        .toBeCloseTo(26.655, 3);
+    }
+  });
+
+  test("trim covering the attaining interval: priced as today", () => {
+    // Trims 8 per toolR push the usable ring interval to
+    // t 25.4..24.6 — empty, proves nothing.
+    expect(estFinish(roundedArc([11, 58, 59, 64], [1, 49, 8, 8]), tool, st, [topStrip()]))
+      .toBeCloseTo(26.655, 3);
+  });
+});
+
+// Generator-level pins: rounded R10 wide flies 0 and the
+// interval est must agree; narrow flies 46 and stays priced.
+function flyRoundedArc(x: number, clip: [number, number, number, number]) {
+  mkdirSync(ARC_SCRATCH, { recursive: true });
+  const dir = mkdtempSync(join(ARC_SCRATCH, `roundR10-x${x}-`));
+  DIRS.push(dir);
+  const b = Math.tan(Math.PI / 8);
+  const pts: [number, number][] = [[10, 0], [60, 0], [70, 10], [70, 60], [60, 70], [10, 70], [0, 60], [0, 10]];
+  const bulges = [0, b, 0, b, 0, b, 0, b];
+  const poly = (layer: string, pp: [number, number][], bb?: number[]) =>
+    `  0\nLWPOLYLINE\n  8\n${layer}\n 90\n${pp.length}\n 70\n1\n` +
+    pp.map(([px, py], i) => ` 10\n${px}\n 20\n${py}\n` +
+      (bb && bb[i] ? ` 42\n${bb[i]}\n` : "")).join("");
+  const isl: [number, number, number, number] = [x, 58, 70 - x, 64];
+  const ents = poly("POCKET_D8.00", pts, bulges) +
+    poly("POCKET_D8.00", [[isl[0], isl[1]], [isl[2], isl[1]], [isl[2], isl[3]], [isl[0], isl[3]]]) +
+    poly("POCKET_D12.00", [[0, 70], [70, 70], [70, 90], [0, 90]]);
+  const layers: PlanInputLayer[] = [roundedArc(isl, clip), topStrip()];
+  writeFileSync(join(dir, "job.dxf"),
+    `  0\nSECTION\n  2\nENTITIES\n${ents}  0\nENDSEC\n  0\nEOF\n`);
+  writeFileSync(join(dir, "job.json"), JSON.stringify({
+    job_version: 3, job_id: `roundR10-x${x}`, config_snapshot: {}, z_top: 10,
+    parts: [{ name: "P01", height_mm: 10, z_top: 10, top_z: 10 }],
+    material: null, suggested_material: { x: 200, y: 200, thickness: 10 },
+    layers,
+    tool_plan: { chosen: "A", plans: [{ id: "A",
+      tools: [{ id: "EM6.35", kind: "endmill", dia_mm: 6.35, feed_mm_s: 30,
+        plunge_mm_s: 10, spindle_rpm: 20000, stepdown_mm: 3.0, stepover_mm: 2.54 }],
+      layers: [{ operation: "pocket", kind: "finish", layer: "POCKET_D8.00",
+        tool_id: "EM6.35", allowance_mm: 0, tabs: null }] }] },
+    cut_order: ["drill", "pocket", "profile"],
+  }, null, 2));
+  const env = toolpathsEnvelope(dir) as {
+    ok: boolean;
+    toolpaths?: { operations: { moves: unknown[]; skipped?: { reason: string }[] }[] };
+  };
+  expect(env.ok).toBe(true);
+  const op = env.toolpaths!.operations[0]!;
+  return {
+    moves: op.moves.length,
+    skipped: (op.skipped ?? []).map((s) => s.reason),
+    estS: estFinish(layers[0]!, tool, st, layers.slice(1)),
+  };
+}
+
+describe("generator hostile: arc-neighbour interval vs flown finish", () => {
+  test("rounded R10 wide island: flies 0 clipped, est 0", () => {
+    const { moves, skipped, estS } = flyRoundedArc(11, [1, 49, 0, 0]);
+    expect(moves).toBe(0);
+    expect(skipped).toContain("finish_clipped_by_island");
+    expect(estS).toBe(0);
+  });
+
+  test("rounded R10 narrow island: flies 46, est priced", () => {
+    const { moves, estS } = flyRoundedArc(15, [5, 45, 0, 0]);
+    expect(moves).toBe(46);
+    expect(estS).toBeCloseTo(25.589, 3);
+  });
+});
