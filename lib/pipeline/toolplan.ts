@@ -41,6 +41,7 @@ import {
 } from "../geometry/index.ts";
 import type {
   DxfEntity,
+  FilledTrimRecord,
   FinishSurface,
   LeadInKeepOut,
   PocketNotch,
@@ -51,7 +52,6 @@ import type {
 import {
   planTotalSeconds,
   type ChildOuterRecord,
-  type FilledTrimRecord,
   type LayerEstimate,
   type LayerOperation,
   type LoopRingFit,
@@ -8968,7 +8968,7 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
       (shrunk > 0 ? shrunk : perim - 2 * Math.PI * wallOff * contours);
   } else {
     // No outward-failure record (v426outeroutwardfail
-    // decision, offsetfailedwire \xc2\xa74.3): the generator's
+    // decision, offsetfailedwire §4.3): the generator's
     // trimming offsetLoopAll(loop, +toolR+allowance)
     // recovers the outer lobe of every simple outline
     // (census: 960 fuzz outlines + 15 fresh-classified
@@ -9117,7 +9117,7 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
   // whether lobes fly or not (kookabus P02 loop 1 collapse
   // 0.443 lobes 0 at EM1.59, P03 collapse 0.201 lobes 1 — no
   // collapse threshold separates). loop_rings[].lobe_
-  // inradius_mm (bisected on offsetLoopAll, ceil 3 dp, an
+  // inradius_mm (grid upper bound, ceil 3 dp, an
   // upper bound) at/below wallOff proves no lobe flies, so
   // the whole bundle drops: contour levels+bottom, helical
   // delta, entry plunges, rapids over flying starts only,
@@ -13934,6 +13934,7 @@ function islandFinishClip(
         partial: false, rescuedBy: rectBy,
       };
     }
+  }
   // Step-edge rescue, inferred-host arm
   // (recordedgapinfer §4.5, v426stepedgerescueplan): a
   // recorded-but-unattributed island whose host loop is
@@ -14351,12 +14352,6 @@ function islandFinishClip(
 
 /** The partial-clip finish note suffix: which loop(s) the
  * finish ring does not fly, and what stays uncut there. */
-/** The step-rescue finish note suffix: the clipped ring
- * flies whole into the sibling's step edge, never silent. */
-function rescuedClipNote(clip: IslandFinishClip): string {
-  return `; island wall gap ${pyFormatFixed(clip.gapMm, 2)} mm rescued by the step edge into ${clip.rescuedBy}`;
-}
-
 function partialClipNote(clip: IslandFinishClip, uncut: string): string {
   const loops = clip.clippedLoops.map((i) => i + 1).join(", ");
   const label = clip.gapSource === "bbox"

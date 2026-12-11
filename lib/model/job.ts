@@ -34,8 +34,6 @@ import type { FilledTrimRecord, FinishSurface, PocketNotch } from "../geometry/i
  * the v3 schema's rule is toolpaths present ⟺ job_version 3
  * (job_model_v3.md §10), so the plan publishes 2 and the
  * toolpaths command bumps it to 3. v1 jobs are not readable. */
-export type { FilledTrimRecord };
-
 export const JOB_VERSION = 3 as const;
 export type JobVersion = 2 | 3;
 
@@ -405,29 +403,6 @@ export interface IslandRecord {
    * unique ring-bbox containment for partial finish
    * admission, priced full as attributed gap 0. */
   loop_index?: number;
-  /** Proven shared-step pairs (v426stepedgerescueplan):
-   * [x1, y1, x2, y2, extent_mm, other_gap_mm] per pair —
-   * a segment of the island's proving face shared with a
-   * deeper/profile sibling region, the proven outward
-   * extent of that region past the segment, and the gap
-   * to every other outer segment. A finish ring clipped
-   * by this island (wall_gap_mm < dia - 0.01) flies whole
-   * when a pair proves the step edge rescues it: extent
-   * >= dia - 0.01 - wall_gap_mm, other_gap >= dia - 0.01,
-   * the island's projection inside the segment shortened
-   * by toolR + stepover, and a qualifying sibling present
-   * whose bbox bounds the segment and extent. The planner
-   * reads it only for a recorded-but-unattributed island
-   * whose host loop is inferred by unique ring-bbox
-   * containment (the attributed form is sharedsteprecord's
-   * surface, byte-identical here); estFinish already
-   * prices the guarded form full. Absent means no proven
-   * pair or the record predates the field: refuse/price
-   * as today, never invented. A hand-written pair is
-   * trusted only within those bounds (segment on the
-   * proving face/side, extent capped and sibling-bounded),
-   * the understated-wall_gap class. */
-  shared_step_mm?: [number, number, number, number, number, number][];
   /** Outward kink joins (v426kinkislandjoins, kinkfinish
    * §4.3): [delta, dMin, dMax] per convex kink junction on
    * the island outline, the contour_kink_joins_out form
@@ -753,14 +728,6 @@ export type FacingSegTuple =
  * perimeter / depth. Every field is optional because no one
  * operation carries them all — a drill est has no area, a
  * pocket est has no hole_count. */
-/** One filled set's trim-knot record (see LoopRingFit's
- * filled_trim_events). */
-export interface FilledTrimRecord {
-  min_dia_mm: number;
-  perim_mm: number;
-  events: [number, number, number][];
-}
-
 /** One pocket loop's ring-fit record (V4.24 ringfit): the per-loop
  * geometry the estimator needs to price the bottom-level flat.
  * `perim_mm` / `shrink` are the loop's own perimeter and shrink

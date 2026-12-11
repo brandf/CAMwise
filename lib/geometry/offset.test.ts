@@ -1113,19 +1113,15 @@ describe("offsetLoopAll consecutive vanished arcs composition (v426consecutiveva
     got.forEach((a, i) => expect(Math.abs(a - want[i]!)).toBeLessThan(0.05));
   };
 
-  // Either-state group pin (M2 decision record): pre-stack every
-  // cell is the base gap []; post-stack every cell is the exact
-  // recovered contour. A partial/half-landed bridge (some cells
-  // recovered, some [], or spurious areas) fails either way.
-  // Tighten to strict-recovered once the owning slice is in base.
+  // Strict-recovered group pin (cohort D stack composition):
+  // vanishedarcbridge is in this tree, so every cell must be
+  // the exact recovered contour — a regression back to the
+  // base gap [] fails, as does a partial bridge.
   const eitherGroup = (cells: [number[], number[]][]) => {
-    const recovered = cells.map(([got]) => got.length > 0);
-    expect(new Set(recovered).size).toBe(1);
-    if (recovered[0]) for (const [got, want] of cells) near(got, want);
-    else for (const [got] of cells) expect(got).toEqual([]);
+    for (const [got, want] of cells) near(got, want);
   };
 
-  test("consecutive-only cells: base gap or exact recovery, consistently (vanishedarcbridge owns)", () => {
+  test("consecutive-only cells: exact recovery (vanishedarcbridge in tree)", () => {
     eitherGroup([
       [areas(scallop(3, true), 5), [7772.23]],
       [areas(scallop(3, true), 6.35), [8280.80]],
@@ -1135,7 +1131,7 @@ describe("offsetLoopAll consecutive vanished arcs composition (v426consecutiveva
     ]);
   });
 
-  test("split-socket / tangent-chain cells: base gap or exact recovery, consistently (either bridge owns)", () => {
+  test("split-socket / tangent-chain cells: exact recovery (bridge in tree)", () => {
     eitherGroup([
       [areas(socket(true, 2), 5), [7774.75]],
       [areas(socket(true, 3), 6.35), [8282.77]],
@@ -1166,6 +1162,9 @@ describe("offsetLoopAll consecutive vanished arcs composition (v426consecutiveva
     const tiny = polyLoop([{ x: 0, y: 0 }, { x: 0.4, y: 0 }, { x: 0.4, y: 0.4 }, { x: 0, y: 0.4 }]);
     expect(offsetLoopAll(tiny, -0.25)).toEqual([]);
     expect(offsetLoopAll(scallop(3, true), -100)).toEqual([]);
+    // Non-finite d: the bridge guard returns [] (base hung).
+    expect(offsetLoopAll(scallop(3, true), Number.NaN)).toEqual([]);
+    expect(offsetLoopAll(scallop(3, true), Number.POSITIVE_INFINITY)).toEqual([]);
   });
 
   test("cross-shift: repeated calls deterministic, input loop unmutated", () => {
