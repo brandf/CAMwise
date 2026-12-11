@@ -2647,6 +2647,12 @@ function offsetLoopRawDetailed(
   // fires there.) A join arc's validity is the gouge guard's
   // job, not the trim's: the guard measures the arc against the
   // rest of the boundary, and the trim must not second-guess it.
+  // The miter's clearance is measured on the TRUE segments
+  // (distToLoopExact, v426trimdistexact): against the 5-degree
+  // sampled polygon a concave large-radius wall across a narrow
+  // bay reads up to a sagitta closer than it is (r600: 0.571),
+  // refusing trims whose miter clears the true wall — the kept
+  // arc then self-intersects the crossed offset lines.
   // Drop degenerate (zero-length) lines: a split sub-segment
   // exactly wallOff long offsets to a point (an F13 shoulder: the
   // shared interval is shortened by the tool radius, so the
@@ -2678,7 +2684,7 @@ function offsetLoopRawDetailed(
           Math.abs(outDs[(i + out.length - 1) % out.length]!),
           Math.abs(outDs[(i + 1) % out.length]!),
         );
-        if (onSeg(p, prev, 0.01) && onSeg(p, next, 0.01) && (distToPtsCapped(p, trimTol - 0.05) >= trimTol - 0.05 || distToLoopExact(p, loop) >= trimTol - 0.05)) {
+        if (onSeg(p, prev, 0.01) && onSeg(p, next, 0.01) && distToLoopExact(p, loop) >= trimTol - 0.05) {
           prev.p2 = p; next.p1 = p;
           out.splice(i, 1);
           outDs.splice(i, 1);

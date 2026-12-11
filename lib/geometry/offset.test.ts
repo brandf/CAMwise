@@ -12,8 +12,7 @@
 // ground truth of the eroded region (see battery_trimoffset log).
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { distToLoop, offsetLoop, offsetLoopAll, offsetLoopRaw, offsetPieces, pointInLoop, segsCross, vcarveFallbackContours } from "./offset.ts";
-import { distToLoop, distToLoopExact, offsetLoop, offsetLoopAll, offsetLoopRaw, segsCross } from "./offset.ts";
+import { distToLoop, distToLoopExact, offsetLoop, offsetLoopAll, offsetLoopRaw, offsetPieces, pointInLoop, segsCross, vcarveFallbackContours } from "./offset.ts";
 import { readDxfLoops } from "./dxf_read.ts";
 import { areaOf, loopPoints, segReverse, type Loop, type Pt, type Seg } from "./loops.ts";
 
@@ -1431,6 +1430,9 @@ describe("outward T-touch census decision pins (v426outwardttouchcensus)", () =>
     expect(offsetLoop(sq, NaN)).toBeNull();
     expect(offsetLoop(sq, [1, NaN, 1, 1])).toBeNull();
     expect(offsetLoopAll(rectNotch(6, 1), 1e5)).toEqual([]);
+  });
+});
+
 describe("offsetLoopRaw trim exact distance (v426trimdistexact)", () => {
   // C-shape: upper arm wedge tip (r5 arc at (0,20), endpoints at
   // +-110deg) pointing left, bay below it whose far wall is an
