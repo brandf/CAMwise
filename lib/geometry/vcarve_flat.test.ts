@@ -87,22 +87,26 @@ describe("vcarveFlatStats edgeYs inset lines (V4.16 F11)", () => {
     const step = 2 * 0.05 * Math.tan(((150 / 2) * Math.PI) / 180);
     const s = vcarveFlatStats(staircaseLoop(0.07), 6, step, { rasterInsetMm: 6 });
     // Generator-measured (probe2.ts on the same loop): 134 lines,
-    // feed 5836.032 mm, 134 plunges, across 80.110 mm.
+    // feed 5836.032 mm, 134 plunges, across 80.110 mm. V4.26
+    // connectalign: same-end links feed at depth — 7 plunges,
+    // feed +46.498 (linked lengths), across 33.556 (step-corner
+    // jumps still reject).
     expect(s.lines).toBe(134);
-    expect(s.plunges).toBe(134);
-    expect(s.feedMm).toBeCloseTo(5836.032, 0);
-    expect(s.acrossMm).toBeCloseTo(80.110, 0);
+    expect(s.plunges).toBe(7);
+    expect(s.feedMm).toBeCloseTo(5882.530, 0);
+    expect(s.acrossMm).toBeCloseTo(33.556, 0);
   });
 
   test("120° bit staircase: the generator's 2 inset lines are priced", () => {
     const step = 2 * 0.05 * Math.tan(((120 / 2) * Math.PI) / 180);
     const s = vcarveFlatStats(staircaseLoop(0), 6, step, { rasterInsetMm: 6 });
     // Generator-measured (probe2.ts): 281 lines, feed 12183.906 mm,
-    // 281 plunges, across 64.840 mm.
+    // 281 plunges, across 64.840 mm. Connectalign: 4 plunges,
+    // feed +48.951, across 15.772.
     expect(s.lines).toBe(281);
-    expect(s.plunges).toBe(281);
-    expect(s.feedMm).toBeCloseTo(12183.906, 0);
-    expect(s.acrossMm).toBeCloseTo(64.840, 0);
+    expect(s.plunges).toBe(4);
+    expect(s.feedMm).toBeCloseTo(12232.857, 0);
+    expect(s.acrossMm).toBeCloseTo(15.772, 0);
   });
 
   test("90° bit staircase: exact, no inset lines owed (control)", () => {
@@ -110,11 +114,12 @@ describe("vcarveFlatStats edgeYs inset lines (V4.16 F11)", () => {
     const s = vcarveFlatStats(staircaseLoop(0.07), 6, step, { rasterInsetMm: 6 });
     // Generator-measured (probe3.ts): 481 lines, feed 20875.002 mm,
     // 481 plunges, across 79.332 mm — the stats agree to snap
-    // rounding (≤ 0.2 mm on 20,875 mm), so the fix must not move it.
+    // rounding (≤ 0.2 mm on 20,875 mm). Connectalign: 3 plunges,
+    // feed +50.136, across 28.999.
     expect(s.lines).toBe(481);
-    expect(s.plunges).toBe(481);
-    expect(s.feedMm).toBeCloseTo(20875.002, 0);
-    expect(s.acrossMm).toBeCloseTo(79.332, 0);
+    expect(s.plunges).toBe(3);
+    expect(s.feedMm).toBeCloseTo(20925.138, 0);
+    expect(s.acrossMm).toBeCloseTo(28.999, 0);
   });
 });
 
@@ -283,16 +288,17 @@ describe("strip contour moves (V4.26 F4 §4)", () => {
     // Raster mode explicitly (supplemente2e repair): default mode
     // became the fallback contour family in F4 §4; linked strip
     // 127.532 s vs linked fallback 148.631 s vs whole-flat raster
-    // 376.132 s / 684 moves.
+    // 376.132 s / 684 moves — 152.486 s since V4.26 connectalign
+    // linked its zigzag (171 plunges -> a handful of entries).
     const raster = vcarveFlatStats(taper!, 6, 0.1, { rasterInsetMm: 6 });
     const fallback = vcarveFlatStats(taper!, 6, 0.1);
     expect(price(strip)).toBeCloseTo(127.532, 2);
-    expect(price(raster)).toBeCloseTo(376.132, 2);
+    expect(price(raster)).toBeCloseTo(152.486, 2);
     expect(raster.lines * 4).toBe(684);
     expect(price(fallback)).toBeCloseTo(148.631, 2);
     expect(fallback.lines).toBe(77);
     expect(price(strip)).toBeLessThan(price(fallback));
-    expect(price(strip)).toBeLessThan(price(raster) / 1.9);
+    expect(price(strip)).toBeLessThan(price(raster));
   }, 60_000);
 
   test("split-edge rect: strip contours coalesce to the unsplit outline's", () => {
@@ -681,6 +687,8 @@ describe("vcarve tiny step pass cap (v426vcarvetinystep)", () => {
     expect(Number.isFinite(a.feedMm)).toBe(true);
     expect(a.feedMm).toBeGreaterThan(0);
   }, 120_000);
+});
+
 // V4.26 connectalign (rastersideexact §4.2): the raster keep admits
 // clearance >= inset - 0.01 and snapped endpoints sit at that floor,
 // but every connectSafe form rejected clearance < inset/toolR -

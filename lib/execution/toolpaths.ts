@@ -4331,7 +4331,10 @@ export function buildVCarve(
       };
       // A feed at depth between runs is safe only while the
       // straight path stays inside the connect region (clearance
-      // >= connectInset): outside it the floor is the slope,
+      // >= connectInset - 0.01, the raster keep floor — V4.26
+      // connectalign; snapped endpoints sit at that floor, so the
+      // old -0.005 threshold rejected every same-end link):
+      // outside it the floor is the slope,
       // shallower than the flat, and the tool at hMax would gouge
       // it — and on the flat-endmill path the disc must stay
       // inside the flat region too.
@@ -4341,7 +4344,7 @@ export function buildVCarve(
         for (let i = 0; i <= n; i++) {
           const p = { x: from.x + (to.x - from.x) * (i / n), y: from.y + (to.y - from.y) * (i / n) };
           if (!pointInLoopExact(p, loop)) return false;
-          if (distToLoopExact(p, loop) < connectInset - 0.005) return false;
+          if (distToLoopExact(p, loop) < connectInset - 0.01) return false;
         }
         return true;
       };

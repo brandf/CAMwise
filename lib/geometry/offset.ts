@@ -977,7 +977,8 @@ function offsetConnectInsideIndex(
  * starts) to pass k+1's start — where the straight link stays in
  * the flat region, clearance >= toolR sample-checked at 0.5 mm
  * exactly like emitRaster's connectSafe (inside the loop, exact
- * clearance >= toolR - 0.005); outside it the floor is the slope,
+ * clearance >= toolR - 0.01, the keep floor — V4.26 connectalign);
+ * outside it the floor is the slope,
  * shallower than the flat, and the tip at hMax would gouge it, so
  * a rejected link re-enters from clearance (the dumbbell's neck
  * jump, clearance 4 < R). Measured (battery_v426passlink §0):
@@ -1009,7 +1010,7 @@ export function vcarveContourTraversal(
     }
   }
   const connectInside = offsetConnectInsideIndex(pts, estSamples);
-  const connectNear = offsetConnectDistIndex(loop, estSamples, toolR - 0.005);
+  const connectNear = offsetConnectDistIndex(loop, estSamples, toolR - 0.01);
   const connectSafe = (from: Pt, to: Pt): boolean => {
     const n = Math.max(1, Math.ceil(dist(from, to) / 0.5));
     for (let i = 0; i <= n; i++) {
@@ -1342,7 +1343,7 @@ export function vcarveFallbackContours(
       for (let i = 0; i <= m; i++) {
         const p = { x: from.x + ((to.x - from.x) * i) / m, y: from.y + ((to.y - from.y) * i) / m };
         if (!pointInLoop(p, pts)) return false;
-        if (distToLoopExact(p, loop) < toolR - 0.005) return false;
+        if (distToLoopExact(p, loop) < toolR - 0.01) return false;
       }
       return true;
     };
@@ -1554,10 +1555,13 @@ function flatStatsKeepInsideIndex(
  * quantities estVCarve prices, not the lines themselves:
  * - feedMm: total feed length at the flat depth (raster runs plus
  *   the at-depth connects between runs that stay in the flat).
- * - plunges: number of entries from clearance (one per raster line
- *   in practice — every line re-enters, because the snapped
- *   endpoints sit at clearance ~inset - 0.01, below the connect
- *   threshold inset - 0.005 — plus one per intra-line re-entry).
+ * - plunges: number of entries from clearance (one per connected
+ *   zigzag component since V4.26 connectalign aligned the connect
+ *   floor to the keep floor inset - 0.01 — snapped endpoints sit
+ *   at that floor, so same-end links now feed at depth; before,
+ *   the inset - 0.005 connect threshold rejected every link and
+ *   plunges == lines — plus one per intra-line re-entry whose
+ *   straight path dips below inset - 0.01).
  * - acrossMm: total horizontal rapid length between consecutive
  *   raster runs at clearance, EXCLUDING the first run's entry.
  *   The rapid into the first run starts at the previous section's
@@ -1837,7 +1841,7 @@ export function vcarveFlatStats(
   // runs is a lower bound (interior samples only add).
   const estSamples = lines.reduce((sum, l) => sum + l.runs.length, 0);
   const connectInside = offsetConnectInsideIndex(pts, estSamples);
-  const connectNear = offsetConnectDistIndex(loop, estSamples, inset - 0.005);
+  const connectNear = offsetConnectDistIndex(loop, estSamples, inset - 0.01);
   const flatConnectSafe = (from: Pt, to: Pt): boolean => {
     const d = dist(from, to);
     const m = Math.max(1, Math.ceil(d / 0.5));
