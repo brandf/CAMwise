@@ -945,15 +945,15 @@ describe("contourFactors outerNotches (v426trimrecord)", () => {
   };
 
   test("U-notch4x20 reads [[4, 20]], shallow 20x1 reads [[20, 1]]", () => {
-    expect(contourFactors(uNotch(4, 20)).outerNotches).toEqual([[4, 20]]);
-    expect(contourFactors(uNotch(20, 1)).outerNotches).toEqual([[20, 1]]);
+    expect(contourFactors(uNotch(4, 20)).outerNotches).toEqual([[4, 20, -1, -1]]);
+    expect(contourFactors(uNotch(20, 1)).outerNotches).toEqual([[20, 1, -1, -1]]);
   });
 
   test("CW-wound U-notch reads the same record", () => {
     const cw: ClassSeg[] = [...uNotch(4, 20)].reverse().map((s) =>
       s.kind === "line" ? { kind: "line" as const, p1: s.p2, p2: s.p1 } : s,
     );
-    expect(contourFactors(cw).outerNotches).toEqual([[4, 20]]);
+    expect(contourFactors(cw).outerNotches).toEqual([[4, 20, -1, -1]]);
   });
 
   test("rect, L, and tab carry no record", () => {

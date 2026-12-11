@@ -1850,7 +1850,7 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
       // estimator keeps the additive price. Degenerate
       // records (non-positive/non-finite w/h) price nothing
       // in the estimator and do not poison the tag set.
-      type Notch = [number, number] | [number, number, number];
+      type Notch = [number, number] | [number, number, number] | [number, number, number, number] | [number, number, number, number, number];
       const incomingNotches = (v as Notch[] | undefined) ?? [];
       const e0Loops =
         Number.isInteger(e0.loop_count) && (e0.loop_count ?? 0) > 0
@@ -1865,10 +1865,8 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
         recs.every(
           (r) =>
             !(r[0] > 0 && r[1] > 0 && Number.isFinite(r[0]) && Number.isFinite(r[1])) ||
-            (r.length === 3 &&
-              Number.isInteger(r[2]) &&
-              r[2]! >= 0 &&
-              r[2]! < loops),
+            ((r.length === 3 && Number.isInteger(r[2]) && r[2]! >= 0 && r[2]! < loops) ||
+              (r.length === 5 && Number.isInteger(r[4]) && r[4]! >= 0 && r[4]! < loops)),
         );
       const curNotches = e0.contour_outer_notches ?? [];
       if (
@@ -1880,12 +1878,12 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
           ...curNotches.map((r) => [...r] as Notch),
           ...incomingNotches.map(
             (r) =>
-              (r.length === 3 ? [r[0], r[1], r[2]! + e0Loops] : [r[0], r[1]]) as Notch,
+              (r.length === 5 ? [r[0], r[1], r[2], r[3], r[4]! + e0Loops] : r.length === 3 ? [r[0], r[1], r[2]! + e0Loops] : r.length === 4 ? [r[0], r[1], r[2], r[3]] : [r[0], r[1]]) as Notch,
           ),
         ];
       } else {
         e0.contour_outer_notches = [...curNotches, ...incomingNotches].map(
-          (r) => [r[0], r[1]] as Notch,
+          (r) => (r.length >= 4 ? [r[0], r[1], r[2], r[3]] : [r[0], r[1]]) as Notch,
         );
       }
     } else if (k === "contour_outer_v_notches") {
@@ -5104,13 +5102,14 @@ async function classifySolid(
   );
   // Outer-notch trim records (v426trimrecord): [width, depth]
   // per rectangular notch, rounded like the other est fields.
-  // v426trimmergedloopnotch: a third element tags the loop
-  // (this outline is loop 0 of its layer; mergeLayerEstimate
-  // offsets tags when layers merge) so a merged layer can
-  // price the filled+shallow interaction per loop.
-  const contourOuterNotches: [number, number, number][] = contour.outerNotches.map(
-    ([w, h]) => [pyRound(w, 3), pyRound(h, 3), 0],
-  );
+  const contourOuterNotches: [number, number, number, number, number][] =
+    contour.outerNotches.map(([w, h, landPrev, landNext]) => [
+      pyRound(w, 3),
+      pyRound(h, 3),
+      landPrev < 0 ? -1 : pyRound(landPrev, 3),
+      landNext < 0 ? -1 : pyRound(landNext, 3),
+      0,
+    ]);
   // Outer V-notch trim records (v426trimvnotch): [width,
   // depth] per symmetric V-notch, rounded like the other
   // est fields.
@@ -5254,7 +5253,7 @@ async function classifySolid(
         ...(contourArcs.length ? { contour_arcs: contourArcs } : {}),
         ...(contourRoundJoins.length ? { contour_round_joins: contourRoundJoins } : {}),
         ...(contourKinkJoins.length ? { contour_kink_joins: contourKinkJoins } : {}),
-        ...(contourOuterNotches.length ? { contour_outer_notches: contourOuterNotches.map((r) => [...r] as [number, number, number]) } : {}),
+        ...(contourOuterNotches.length ? { contour_outer_notches: contourOuterNotches.map((r) => [...r] as [number, number, number, number, number]) } : {}),
         ...(contourOuterVNotches.length ? { contour_outer_v_notches: contourOuterVNotches } : {}),
         ...(contourKinkJoinsOut.length ? { contour_kink_joins_out: contourKinkJoinsOut } : {}),
         // V4.24 E3 entry/exit redesign + V4.26 exitanchor:

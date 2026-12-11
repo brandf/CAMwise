@@ -3934,7 +3934,10 @@ export function estPocket(
  * vanishing-slope bridge chord (3 cells, err <= 0.264).
  * Other non-rectangular trim (arc bottom, unequal sides,
  * spiral/hook) carries no record and prices the factor
- * — that residual stands. */
+ * — that residual stands.
+ * Land interaction (v426trimnotchpairinteract): mouth
+ * land to concave step corner shorter than d flies over
+ * additive price (forms at correction site). */
 function outerContourPerim(
   e: PlanInputLayer["est"],
   perim: number,
@@ -4001,26 +4004,32 @@ function outerContourPerim(
   const notchRecords = (e.contour_outer_notches ?? []).filter(
     ([w, h]) => w > 0 && h > 0 && Number.isFinite(w) && Number.isFinite(h),
   );
-  // Filled+shallow interaction (v426trimnotchinteract +
-  // v426trimmergedloopnotch, see the docstring): contours===1
-  // a filling notch puts the whole loop on the trimming
-  // offsetter; contours>1 only loop-tagged same-loop pairs
-  // (every valid record tagged in range) subtract delta.
-  // The two forms are disjoint by contour count — never
-  // double-subtract.
-  const trimPath = contours === 1 && notchRecords.some(([w]) => d > w / 2);
+  const anyFilled = notchRecords.some(([w]) => d > w / 2);
+  const trimPath = contours === 1 && anyFilled;
+  const tagOf = (r: readonly number[]): number | undefined =>
+    r.length === 5 ? r[4] : r.length === 3 ? r[2] : undefined;
   const tagged =
     contours > 1 &&
     notchRecords.length > 0 &&
-    notchRecords.every(
-      (r) => r.length === 3 && Number.isInteger(r[2]) && r[2]! >= 0 && r[2]! < contours,
-    );
+    notchRecords.every((r) => {
+      const tag = tagOf(r);
+      return tag !== undefined && Number.isInteger(tag) && tag >= 0 && tag < contours;
+    });
   const filledLoops = new Set(
-    tagged ? notchRecords.filter(([w]) => d > w / 2).map((r) => r[2]!) : [],
+    tagged ? notchRecords.filter(([w]) => d > w / 2).map((r) => tagOf(r)!) : [],
   );
-  for (const [w, h, loop] of notchRecords) {
+  const landE1 = (g: number): number => {
+    const a = Math.acos(Math.min(1, Math.max(-1, (d - g) / d)));
+    return d * a - (Math.PI / 2) * d - g + 2 * d - d * Math.sin(a);
+  };
+  for (const rec of notchRecords) {
+    const w = rec[0]!;
+    const h = rec[1]!;
+    const landPrev = rec.length >= 4 ? rec[2] : undefined;
+    const landNext = rec.length >= 4 ? rec[3] : undefined;
+    const loop = tagOf(rec);
+    const s = h < d ? Math.sqrt(Math.max(0, 2 * d * h - h * h)) : Infinity;
     if (d > w / 2) {
-      const s = h < d ? Math.sqrt(Math.max(0, 2 * d * h - h * h)) : Infinity;
       const bridge =
         2 * d * Math.asin(Math.min(w / 2, s) / d) + Math.max(0, w - 2 * s) - w;
       exact -= 2 * h + (Math.PI - 4) * d - bridge;
@@ -4029,6 +4038,29 @@ function outerContourPerim(
       if (trimPath || (tagged && filledLoops.has(loop!))) {
         const s = Math.sqrt(2 * d * h - h * h);
         exact -= 2 * h + 2 * s - 2 * d * Math.asin(s / d);
+      }
+    }
+    for (const land of [landPrev, landNext]) {
+      if (land === undefined || !(land >= 0) || !Number.isFinite(land) || land >= d) continue;
+      if (d > w / 2) {
+        const g = Math.max(land, d - w);
+        let eFilled: number;
+        if (g >= d - w / 2) {
+          eFilled = landE1(g);
+        } else {
+          const a = Math.acos(Math.min(1, Math.max(-1, (d - g - w) / d)));
+          eFilled =
+            d * (a - Math.PI / 2) -
+            2 * d * Math.asin(Math.min(1, w / (2 * d))) -
+            (g - d) +
+            d -
+            d * Math.sin(a);
+        }
+        exact += h < d ? Math.min(eFilled, landE1(Math.max(land, d - s))) : eFilled;
+      } else if (h > d) {
+        exact += contours === 1 && !anyFilled ? (2 - Math.PI / 2) * d : landE1(land);
+      } else if (h < d && trimPath) {
+        exact += landE1(Math.max(land, d - s));
       }
     }
   }

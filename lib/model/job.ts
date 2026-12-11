@@ -583,13 +583,21 @@ export interface LayerEstimate {
    * concatenates per outline. */
   contour_kink_joins?: [number, number, number][];
   /** Outer-notch trim records (v426trimrecord, outersteiner
-   * §4.1): one [width_mm, depth_mm] pair per rectangular
+   * §4.1): one [width_mm, depth_mm, landPrev_mm, landNext_mm]
+   * tuple per rectangular
    * notch in the outer outline (three line segs, turns
    * +90/-90/-90/+90, equal sides, straight mouth neighbours).
    * The exact outward factor cannot see the offset trim: a
    * notch narrower than 2d fills (U-notch4 flown 220.276 vs
    * factor 257.209 at d 3.175) and a shallow notch (depth
    * < d, width >= 2d) flies (4-pi)*d LONGER than the factor.
+   * The lands (v426trimnotchpairinteract) are the
+   * mouth-neighbour lengths where that neighbour ends at a
+   * concave right-angle corner (-1 otherwise); a land
+   * shorter than d interacts with the trim and
+   * outerContourPerim adds the per-land excess (wide-deep
+   * plain path (2-pi/2)d, trim-path forms in its docstring).
+   * Legacy [width, depth] pairs price without lands.
    * outerContourPerim applies both corrections from this
    * record, plus the filled+shallow interaction delta
    * (v426trimnotchinteract: a filling notch switches the
@@ -608,7 +616,7 @@ export interface LayerEstimate {
    * across loops (additive exact). All-or-nothing: any
    * valid untagged/bogus-tagged record on a merged layer
    * keeps the additive price for every notch. */
-  contour_outer_notches?: ([number, number] | [number, number, number])[];
+  contour_outer_notches?: ([number, number] | [number, number, number] | [number, number, number, number] | [number, number, number, number, number])[];
   /** Outer V-notch trim records (v426trimvnotch, trimrecord
    * §4.1): one [width_mm, depth_mm] pair per symmetric
    * V-notch in the outer outline (two equal line slopes,

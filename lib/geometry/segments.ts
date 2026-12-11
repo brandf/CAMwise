@@ -1630,16 +1630,24 @@ function kinkJoinWindowsOut(
  *
  * `outerNotches` (v426trimrecord, outersteiner §4.1) is the
  * rectangular-notch record for the OUTWARD contour's offset
- * trim, which no factor field can see: one [width, depth]
- * pair (mm) per notch of three line segs whose turns read
+ * trim, which no factor field can see: one [width, depth,
+ * landPrev, landNext] tuple (mm) per notch of three line segs
+ * whose turns read
  * +90/-90/-90/+90 (convex mouth, concave bottom), sides
  * equal, mouth == width, line mouth neighbours — the exact
  * rectangle the estimator's bridge/shallow corrections are
  * derived for (outerContourPerim). A notch narrower than 2d
  * fills at offset d (U-notch4 flown 220.276 vs factor
  * 257.209 at d 3.175); a shallow notch (depth < d, width
- * >= 2d) flies (4-pi)d over the factor. Any other notch
- * shape (arc bottom, unequal sides) carries no record
+ * >= 2d) flies (4-pi)d over the factor. The lands
+ * (v426trimnotchpairinteract) are the mouth-neighbour lengths
+ * where that neighbour ends at a concave right-angle corner,
+ * -1 otherwise: a land shorter than d interacts with the
+ * offset trim (wide-deep plain path +(2-pi/2)d per land at
+ * d 3.175, flown 397.224 vs additive 395.861 at land 2),
+ * while pair gaps / convex lands are additive-exact. Any
+ * other notch
+ * shape (V, arc bottom, unequal sides) carries no record
  * and prices the factor — the trim residual stands there.
  * `outerVNotches` (v426trimvnotch, trimrecord §4.1) is
  * the symmetric V-notch form: one [width, depth] pair per
@@ -1714,7 +1722,7 @@ export function contourFactors(segs: ClassSeg[]): {
   round: number;
   roundJoins: [number, number][];
   kinkJoins: [number, number, number][];
-  outerNotches: [number, number][];
+  outerNotches: [number, number, number, number][];
   outerVNotches: [number, number][];
   kinkJoinsOut: [number, number, number][];
 } {
@@ -2054,7 +2062,7 @@ export function contourFactors(segs: ClassSeg[]): {
   // tolerance (~1.1deg) and length tolerances keep the
   // record to the rectangle the estimator's correction is
   // derived for; anything else prices the factor.
-  const outerNotches: [number, number][] = [];
+  const outerNotches: [number, number, number, number][] = [];
   if (n >= 5) {
     const ws = result.walkSegs;
     const near = (theta: number, target: number): boolean =>
@@ -2085,7 +2093,22 @@ export function contourFactors(segs: ClassSeg[]): {
       if (lab <= 1e-9 || lbc <= 1e-9 || lcd <= 1e-9) continue;
       if (Math.abs(lab - lcd) > 0.01 + 0.001 * lab) continue;
       if (Math.abs(mouth - lbc) > 0.01 + 0.001 * lbc) continue;
-      outerNotches.push([lbc, (lab + lcd) / 2]);
+      // Mouth-neighbour lands (v426trimnotchpairinteract): the
+      // neighbour segment's length when its far end is a
+      // concave right-angle corner (a step riser), else -1.
+      // A land shorter than the offset d interacts with the
+      // trim (outerContourPerim); a land ending convex, at
+      // another notch mouth, or straight is additive-exact
+      // at every spacing (battery §0) and carries -1.
+      const pp = ws[(i + n - 2) % n]!;
+      const landPrev =
+        pp.kind === "line" && near(sign * pp.turn, -Math.PI / 2)
+          ? Math.hypot(prev.exit.x - prev.entry.x, prev.exit.y - prev.entry.y)
+          : -1;
+      const landNext = near(sign * next.turn, -Math.PI / 2)
+        ? Math.hypot(next.exit.x - next.entry.x, next.exit.y - next.entry.y)
+        : -1;
+      outerNotches.push([lbc, (lab + lcd) / 2, landPrev, landNext]);
     }
   }
   // Per-junction OUTWARD kink-join windows (v426kinkfinish):
