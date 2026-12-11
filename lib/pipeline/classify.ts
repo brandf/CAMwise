@@ -68,6 +68,7 @@ import {
   loopShrink,
   hairpinArcFactor,
   concaveNotchShrink,
+  filletedTipArcs,
   contourFactors,
   pocketNotches,
   sharesEdge,
@@ -5211,6 +5212,24 @@ async function classifySolid(
             ...(() => {
               const f = concaveNotchShrink(q.segs);
               return f === null ? {} : { signed_shrink: pyRound(f, 3) };
+            })(),
+            // v426hairpinfilletedtip: a filleted hairpin tip's
+            // convex tangent arcs, emitted only when present
+            // (filletedTipArcs) — estFinish adds back
+            // (2*tan(theta/2) - theta) * min(toolR, r) per arc
+            // to the miter-shrink contour. Sweep/radius at
+            // 6 dp: near theta = pi the add-back coefficient's
+            // slope is tan^2(theta/2), so 3 dp rounding would
+            // move the contour by ~0.1 mm on a hairpin tip.
+            ...(() => {
+              const tips = filletedTipArcs(q.segs);
+              return tips.length === 0
+                ? {}
+                : {
+                    tip_arcs: tips.map(
+                      ([theta, r]) => [pyRound(theta, 6), pyRound(r, 6)] as [number, number],
+                    ),
+                  };
             })(),
           });
         }

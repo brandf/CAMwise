@@ -15,6 +15,7 @@ import {
   loopShrink,
   hairpinArcFactor,
   concaveNotchShrink,
+  filletedTipArcs,
   contourFactors,
   polyArea,
   polySignedArea,
@@ -1707,3 +1708,125 @@ describe("contourFactors outerChannels (v426nonrecttrimrecord)", () => {
   });
 });
 
+});
+
+// filletedTipArcs (v426hairpinfilletedtip, hairpinsteiner
+// §4.2): convex tangent arcs of a child outline, [sweep, r]
+// winding-normalised — the arc-vanish add-back records.
+// Tangent tri-spike hw2 L20 rf0.5 reads [[2.942256, 0.5]];
+// stadium (sweep pi), concave filleted notch (signed miter
+// sum negative), kinked tip (non-tangent neighbours), sharp
+// hairpin (junction turn past the flip), and a plain rect
+// carry no record.
+describe("filletedTipArcs (v426hairpinfilletedtip)", () => {
+  const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
+    kind: "line",
+    p1: { x: x1, y: y1 },
+    p2: { x: x2, y: y2 },
+  });
+  const arc = (cx: number, cy: number, r: number, a0: number, a1: number): ClassSeg => ({
+    kind: "arc",
+    c: { x: cx, y: cy },
+    r,
+    a0,
+    a1,
+  });
+  // Body (30,30)-(50,50) + tri spike hw2 L20 filleted rf0.5:
+  // tangent points (40.498, 65.025) / (39.502, 65.025), centre
+  // (40, 64.975), sweep 168.578deg = 2.942256 rad.
+  const triSpike = (): ClassSeg[] => {
+    const alpha = Math.atan2(2, 20);
+    const t = 0.5 / Math.tan(alpha);
+    const sl = Math.hypot(2, 20);
+    const tr = { x: 40 + (t * 2) / sl, y: 70 - (t * 20) / sl };
+    const tl = { x: 40 - (t * 2) / sl, y: 70 - (t * 20) / sl };
+    const c = { x: 40, y: 70 - 0.5 / Math.sin(alpha) };
+    const deg = (p: { x: number; y: number }) =>
+      (Math.atan2(p.y - c.y, p.x - c.x) * 180) / Math.PI;
+    return [
+      line(30, 30, 50, 30), line(50, 30, 50, 50), line(50, 50, 42, 50),
+      line(42, 50, tr.x, tr.y), arc(c.x, c.y, 0.5, deg(tr), deg(tl)),
+      line(tl.x, tl.y, 38, 50), line(38, 50, 30, 50), line(30, 50, 30, 30),
+    ];
+  };
+
+  test("tangent filleted spike reads [[2.942256, 0.5]]", () => {
+    const tips = filletedTipArcs(triSpike());
+    expect(tips.length).toBe(1);
+    expect(tips[0]![0]).toBeCloseTo(2.942255, 6);
+    expect(tips[0]![1]).toBeCloseTo(0.5, 9);
+  });
+
+  test("CW-wound spike reads the same record", () => {
+    const cw = [...triSpike()].reverse().map((s) =>
+      s.kind === "line" ? { kind: "line" as const, p1: s.p2, p2: s.p1 } : s,
+    );
+    const tips = filletedTipArcs(cw);
+    expect(tips.length).toBe(1);
+    expect(tips[0]![0]).toBeCloseTo(2.942255, 6);
+    expect(tips[0]![1]).toBeCloseTo(0.5, 9);
+  });
+
+  test("rounded rect reads four [pi/2, r] arcs", () => {
+    const tips = filletedTipArcs([
+      line(32, 30, 48, 30), arc(48, 32, 2, -90, 0),
+      line(50, 32, 50, 48), arc(48, 48, 2, 0, 90),
+      line(48, 50, 32, 50), arc(32, 48, 2, 90, 180),
+      line(30, 48, 30, 32), arc(32, 32, 2, 180, 270),
+    ]);
+    expect(tips.length).toBe(4);
+    for (const [theta, r] of tips) {
+      expect(theta).toBeCloseTo(Math.PI / 2, 9);
+      expect(r).toBe(2);
+    }
+  });
+
+  test("stadium spike (sweep pi) carries no record", () => {
+    expect(filletedTipArcs([
+      line(30, 30, 50, 30), line(50, 30, 50, 50), line(50, 50, 40.5, 50),
+      line(40.5, 50, 40.5, 70), arc(40, 70, 0.5, 0, 180),
+      line(39.5, 70, 39.5, 50), line(39.5, 50, 30, 50), line(30, 50, 30, 30),
+    ])).toEqual([]);
+  });
+
+  test("concave filleted notch carries no record", () => {
+    // Tri notch hw0.5 L15 rf0.05: signed miter sum -48.131,
+    // loopShrink's absolute value is not the add-back baseline.
+    const alpha = Math.atan2(0.5, 15);
+    const t = 0.05 / Math.tan(alpha);
+    const sl = Math.hypot(0.5, 15);
+    const tr = { x: 40 + (t * 0.5) / sl, y: 35 + (t * 15) / sl };
+    const tl = { x: 40 - (t * 0.5) / sl, y: 35 + (t * 15) / sl };
+    const c = { x: 40, y: 35 + 0.05 / Math.sin(alpha) };
+    const deg = (p: { x: number; y: number }) =>
+      (Math.atan2(p.y - c.y, p.x - c.x) * 180) / Math.PI;
+    expect(filletedTipArcs([
+      line(30, 30, 50, 30), line(50, 30, 50, 50), line(50, 50, 40.5, 50),
+      line(40.5, 50, tr.x, tr.y), arc(c.x, c.y, 0.05, deg(tr), deg(tl)),
+      line(tl.x, tl.y, 39.5, 50), line(39.5, 50, 30, 50), line(30, 50, 30, 30),
+    ])).toEqual([]);
+  });
+
+  test("kinked tip arc (non-tangent neighbours) carries no record", () => {
+    const r = 0.5;
+    const e0 = { x: 40 + r * Math.cos(-10 * Math.PI / 180), y: 64 + r * Math.sin(-10 * Math.PI / 180) };
+    const e1 = { x: 40 + r * Math.cos(190 * Math.PI / 180), y: 64 + r * Math.sin(190 * Math.PI / 180) };
+    expect(filletedTipArcs([
+      line(30, 30, 50, 30), line(50, 30, 50, 50), line(50, 50, 42, 50),
+      line(42, 50, e0.x, e0.y), arc(40, 64, r, -10, 190),
+      line(e1.x, e1.y, 38, 50), line(38, 50, 30, 50), line(30, 50, 30, 30),
+    ])).toEqual([]);
+  });
+
+  test("sharp hairpin and plain rect carry no record", () => {
+    expect(filletedTipArcs([
+      line(30, 30, 50, 30), line(50, 30, 50, 50), line(50, 50, 40.1, 50),
+      line(40.1, 50, 40, 63.9), line(40, 63.9, 39.9, 50),
+      line(39.9, 50, 30, 50), line(30, 50, 30, 30),
+    ])).toEqual([]);
+    expect(filletedTipArcs([
+      line(30, 30, 50, 30), line(50, 30, 50, 50),
+      line(50, 50, 30, 50), line(30, 50, 30, 30),
+    ])).toEqual([]);
+  });
+});

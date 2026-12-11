@@ -686,6 +686,134 @@ export function concaveNotchShrink(segs: ClassSeg[]): number | null {
   return factor;
 }
 
+/** A child outline's convex tangent arcs for the arc-vanish
+ * add-back (v426hairpinfilletedtip, hairpinsteiner §4.2): a
+ * filleted hairpin tip spreads its ~pi turn over a tangent
+ * arc, so loopShrink's curved-run miter value 2*tan(theta/2)
+ * is what the record's shrink carries, while the generator's
+ * offset contour shrinks the arc by its sweep theta while it
+ * survives (d < r) and miters at the virtual sharp corner
+ * once it vanishes — the flown contour is perimeter -
+ * shrink*d + (2*tan(theta/2) - theta) * min(d, r) per arc,
+ * exact on every tangent form measured (tri spike hw2 rf0.5
+ * contour 77.496 at d 1.5875 vs linear 68.970; rounded rect
+ * r2 x4 54.600 vs 51.166). Returns [sweep_rad, radius_mm]
+ * per convex arc (sweep in (0, pi), winding-normalised)
+ * whose neighbours are tangent at both ends (a kinked arc's
+ * junctions carry their own detour terms — measured
+ * under-read 3.121 mm on a 160deg kinked tip — so it carries
+ * no record). Empty when the add-back's baseline is not the
+ * record's shrink: a semicircle-or-more arc (stadium tip:
+ * sweep pi, collapse = half-width, linear exact before it),
+ * a sharp hairpin junction (the sharp form's arc excursion
+ * is a separate consumer), a poly/circle seg, or a signed
+ * miter sum outside (0, 1000] (a concave filleted notch
+ * reads negative — loopShrink's absolute value is not the
+ * signed baseline the add-back corrects). */
+export function filletedTipArcs(segs: ClassSeg[]): [number, number][] {
+  const flat: ClassSeg[] = [];
+  for (const s of segs) {
+    if (s.kind === "poly" || s.kind === "circle") return [];
+    if (s.kind === "line" && Math.hypot(s.p2.x - s.p1.x, s.p2.y - s.p1.y) <= 1e-12) continue;
+    if (s.kind === "arc" && !(s.r > 1e-12)) continue;
+    flat.push(s);
+  }
+  const n = flat.length;
+  if (n < 3) return [];
+  let area2 = 0;
+  for (const s of flat) {
+    const [a, b] = segEnds(s);
+    area2 += a.x * b.y - b.x * a.y;
+  }
+  const sign = area2 < -1e-9 ? -1 : 1;
+  // Walk the segs in wire order (the contourFactors chaining:
+  // entry endpoint nearer the current point; first seg tried
+  // both ways, the closing walk kept).
+  const run = (firstEntryIsE0: boolean) => {
+    const turns: number[] = [];
+    const arcs: { theta: number; r: number; i: number }[] = [];
+    let cur: Pt | null = null;
+    let firstEntry: Pt | null = null;
+    let lastExit: Pt | null = null;
+    for (let i = 0; i < n; i++) {
+      const s = flat[i]!;
+      const [e0, e1] = segEnds(s);
+      let entryIsE0 = i === 0 ? firstEntryIsE0 : true;
+      if (cur !== null) {
+        const d0 = Math.hypot(e0.x - cur.x, e0.y - cur.y);
+        const d1 = Math.hypot(e1.x - cur.x, e1.y - cur.y);
+        entryIsE0 = d0 <= d1 + 1e-9;
+      }
+      const entry = entryIsE0 ? e0 : e1;
+      const exit = entryIsE0 ? e1 : e0;
+      if (i === 0) firstEntry = entry;
+      if (s.kind === "arc") {
+        let sweep = pyMod(s.a1 - s.a0, 360);
+        if (sweep === 0) sweep = 360;
+        const rad = (sweep * Math.PI) / 180;
+        arcs.push({ theta: sign * (entryIsE0 ? rad : -rad), r: s.r, i });
+      }
+      const exitTan = segTangent(s, exit, entryIsE0);
+      const next = flat[(i + 1) % n]!;
+      const [n0, n1] = segEnds(next);
+      const nd0 = Math.hypot(n0.x - exit.x, n0.y - exit.y);
+      const nd1 = Math.hypot(n1.x - exit.x, n1.y - exit.y);
+      const nextEntryIsE0 = nd0 <= nd1 + 1e-9;
+      const nextEntryTan = segTangent(next, nextEntryIsE0 ? n0 : n1, nextEntryIsE0);
+      turns.push(
+        sign *
+          Math.atan2(
+            exitTan.x * nextEntryTan.y - exitTan.y * nextEntryTan.x,
+            exitTan.x * nextEntryTan.x + exitTan.y * nextEntryTan.y,
+          ),
+      );
+      cur = exit;
+      lastExit = exit;
+    }
+    const closes =
+      firstEntry !== null &&
+      lastExit !== null &&
+      Math.hypot(lastExit.x - firstEntry.x, lastExit.y - firstEntry.y) <= 1e-9;
+    return { turns, arcs, closes };
+  };
+  const first = run(true);
+  const { turns, arcs } = first.closes ? first : run(false);
+  let signed = 0;
+  for (const t of turns) {
+    // A sharp hairpin junction flips to the arc-excursion
+    // regime (separate consumer); its miter term is not the
+    // baseline this add-back corrects.
+    if (Math.abs(t) > 2.214) return [];
+    signed += 2 * Math.tan(t / 2);
+  }
+  for (const a of arcs) {
+    // A convex semicircle-or-more arc's miter term diverges
+    // (stadium tip); a concave arc past a semicircle is a
+    // kinked form in disguise. A concave tangent arc prices
+    // at its sweep in the signed_shrink baseline
+    // (v426concavefilletednotch), so the gate reads that
+    // baseline: an outline carrying both a concave filleted
+    // notch and a convex filleted tip emits tip_arcs against
+    // signed_shrink, where the raw signed miter sum (concave
+    // arc at 2*tan(theta/2)) reads negative and refused.
+    if (a.theta >= Math.PI - 1e-9) return [];
+    if (a.theta < -Math.PI - 1e-9) return [];
+    signed += a.theta > 0 ? 2 * Math.tan(a.theta / 2) : a.theta;
+  }
+  if (!(signed > 0) || signed > 1000 || !Number.isFinite(signed)) return [];
+  const out: [number, number][] = [];
+  for (const a of arcs) {
+    if (!(a.theta > 0)) continue;
+    // Tangent at both ends: the junction turns into and out
+    // of the arc vanish (the kink floor contourFactors uses).
+    const turnIn = turns[(a.i - 1 + n) % n]!;
+    const turnOut = turns[a.i]!;
+    if (Math.abs(turnIn) > 1e-4 || Math.abs(turnOut) > 1e-4) continue;
+    out.push([a.theta, a.r]);
+  }
+  return out;
+}
+
 /** Distance from a point to one classifier segment's TRUE shape
  * (lines and arcs honoured — the radial foot when the projection
  * falls inside the span, else the nearer endpoint; a circle reads

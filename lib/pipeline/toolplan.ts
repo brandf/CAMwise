@@ -1056,13 +1056,49 @@ function childContourLength(
     return perim - factor * toolR;
   }
   const signed = child.signed_shrink;
-  const shrink =
+  const signedValid =
     !hairpinValid &&
     typeof signed === "number" && Number.isFinite(signed) &&
-    signed > 0 && signed <= DEGENERATE_SHRINK_CAP
-      ? signed
-      : shrinkFactor(child.shrink);
+    signed > 0 && signed <= DEGENERATE_SHRINK_CAP;
+  const shrink = signedValid ? signed : shrinkFactor(child.shrink);
   let contour = perim - shrink * toolR;
+  // Filleted-tip arc-vanish add-back (v426hairpinfilletedtip):
+  // a convex tangent arc's miter term in the baseline shrink
+  // is 2*tan(theta/2), but the flown contour shrinks the arc
+  // by its sweep theta while it survives and miters at the
+  // virtual sharp corner once it vanishes, so the linear
+  // form under-prices by (2*tan(theta/2) - theta) *
+  // min(toolR, r) per arc (tri spike hw2 rf0.5 contour
+  // 77.496 flown vs linear 68.970 at toolR 1.5875; rounded
+  // rect r2 x4 54.600 vs 51.166). The baseline it corrects
+  // is the plausible record shrink, or a valid signed_shrink
+  // when a concave filleted notch carries the baseline
+  // (notch+spike signed-only 93.877 vs flown 102.406). An
+  // absent, malformed, or implausible tip_arcs (sweep
+  // outside (0, pi), non-positive/absurd radius, total
+  // add-back past the perimeter — a valid fillet's add-back
+  // is bounded by its tangent lengths, inside the perimeter)
+  // is no signal and prices as before.
+  if ((signedValid || plausibleShrink(child.shrink)) && Array.isArray(child.tip_arcs)) {
+    let delta = 0;
+    let valid = child.tip_arcs.length <= 64;
+    for (const entry of child.tip_arcs) {
+      const theta = Array.isArray(entry) ? entry[0] : undefined;
+      const r = Array.isArray(entry) ? entry[1] : undefined;
+      if (
+        typeof theta !== "number" || !Number.isFinite(theta) ||
+        !(theta > 0) || !(theta < Math.PI) ||
+        typeof r !== "number" || !Number.isFinite(r) || !(r > 0) || r > 1000
+      ) {
+        valid = false;
+        break;
+      }
+      delta += (2 * Math.tan(theta / 2) - theta) * Math.min(toolR, r);
+    }
+    if (valid && Number.isFinite(delta) && delta >= 0 && delta <= perim) {
+      contour += delta;
+    }
+  }
   if (!(contour > 0) || !Number.isFinite(contour)) {
     contour = perim - 2 * Math.PI * toolR;
   }
