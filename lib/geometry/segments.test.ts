@@ -1324,6 +1324,7 @@ describe("contourFactors degenerate source cap (v426sharpsourcecap)", () => {
     outerVNotches: [],
     outerChannels: [],
     shortSegments: [],
+    outerLobes: [],
     kinkJoinsOut: [],
     arcBites: [],
     islandShortSegments: [],  };
@@ -2182,3 +2183,129 @@ describe("kinkedChildContour (v426kinkedjunctiondetour)", () => {
     ])).toBeNull();
   });
 });
+// contourFactors outerLobes (v426elbowlobeband,
+// nonrecttrimrecord §4.1): elbow/chamber lobe band
+// w/2 < d < clearance — the outward contour bridges the
+// mouth and still flies the surviving void lobe, while
+// the factor prices the whole excursion chain (hook s6
+// flown 226.540 = bridged 221.806 + lobe 4.734 vs factor
+// 275.861 at d 3.175; spiral d 2.05 lobe 22.849, factor
+// err 121.459; bulb d 3.175 lobe 42.927). Record per
+// line-chain excursion: [mouth, chain, factorExc,
+// clearance, d0, lobe0, ...] knots of lobe perimeter
+// (erosion of the void extended past the mouth — the
+// dovetail transition lobe bulges through the mouth
+// plane). Rect notch / unequal rect (clearance ~ w/2),
+// rect, L, tab carry no record. RED on the base:
+// outerLobes is an empty stub.
+describe("contourFactors outerLobes (v426elbowlobeband)", () => {
+  const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
+    kind: "line",
+    p1: { x: x1, y: y1 },
+    p2: { x: x2, y: y2 },
+  });
+  const poly = (pts: [number, number][]): ClassSeg[] =>
+    pts.map((p, i) => {
+      const q = pts[(i + 1) % pts.length]!;
+      return line(p[0], p[1], q[0], q[1]);
+    });
+  const hook = (s: number) =>
+    poly([[0, 0], [50, 0], [50, 50], [25 + s / 2, 50], [25 + s / 2, 30],
+      [25 + s / 2 - 16, 30], [25 + s / 2 - 16, 30 + s], [25 - s / 2, 30 + s],
+      [25 - s / 2, 50], [0, 50]]);
+  const spiral = poly([[0, 0], [50, 0], [50, 50], [27, 50], [27, 24], [8, 24],
+    [8, 44], [20, 44], [20, 32], [13, 32], [13, 36], [16, 36], [16, 40],
+    [12, 40], [12, 28], [23, 28], [23, 50], [0, 50]]);
+  const bulb = poly([[0, 0], [50, 0], [50, 50], [27, 50], [27, 44], [35, 44],
+    [35, 30], [15, 30], [15, 44], [23, 44], [23, 50], [0, 50]]);
+  const dove = poly([[0, 0], [50, 0], [50, 50], [27, 50], [31, 30], [19, 30],
+    [23, 50], [0, 50]]);
+  const lobeAt = (rec: number[], d: number): number => {
+    let p = rec[rec.length - 1]!;
+    for (let k = 4; k + 3 < rec.length; k += 2) {
+      if (d >= rec[k]! && d <= rec[k + 2]!) {
+        p = rec[k + 1]! + ((rec[k + 3]! - rec[k + 1]!) * (d - rec[k]!)) / (rec[k + 2]! - rec[k]!);
+        break;
+      }
+    }
+    return p;
+  };
+
+  test("hook s6 record [6, 66, -1.288, ~3.515], lobe 4.734 at d 3.175", () => {
+    const recs = contourFactors(hook(6)).outerLobes;
+    expect(recs.length).toBe(1);
+    const r = recs[0]!;
+    expect(r[0]).toBeCloseTo(6, 3);
+    expect(r[1]).toBeCloseTo(66, 3);
+    expect(r[2]).toBeCloseTo(-1.288, 3);
+    expect(r[3]).toBeGreaterThan(3.4);
+    expect(r[3]).toBeLessThan(3.6);
+    expect(lobeAt(r, 3.175)).toBeCloseTo(4.734, 1);
+    expect(r[4]).toBeCloseTo(3.02, 3);
+  });
+
+  test("bulb record [4, 76, -1.717, ~7.14], lobe 42.927 at d 3.175", () => {
+    const recs = contourFactors(bulb).outerLobes;
+    expect(recs.length).toBe(1);
+    const r = recs[0]!;
+    expect(r[0]).toBeCloseTo(4, 3);
+    expect(r[1]).toBeCloseTo(76, 3);
+    expect(r[2]).toBeCloseTo(-1.717, 3);
+    expect(r[3]).toBeGreaterThan(7.0);
+    expect(r[3]).toBeLessThan(7.3);
+    expect(lobeAt(r, 3.175)).toBeCloseTo(42.927, 1);
+    expect(lobeAt(r, 6.35)).toBeCloseTo(17.268, 1);
+  });
+
+  test("spiral record [4, 156, -3.004, ~2.343], lobe 22.849 at d 2.05", () => {
+    const recs = contourFactors(spiral).outerLobes;
+    expect(recs.length).toBe(1);
+    const r = recs[0]!;
+    expect(r[0]).toBeCloseTo(4, 3);
+    expect(r[1]).toBeCloseTo(156, 3);
+    expect(r[2]).toBeCloseTo(-3.004, 3);
+    expect(r[3]).toBeGreaterThan(2.25);
+    expect(r[3]).toBeLessThan(2.45);
+    expect(lobeAt(r, 2.05)).toBeCloseTo(22.849, 1);
+  });
+
+  test("dovetail record [4, 52.792, -1.343, ~4.92], lobe 25.946 at d 3.175", () => {
+    const recs = contourFactors(dove).outerLobes;
+    expect(recs.length).toBe(1);
+    const r = recs[0]!;
+    expect(r[0]).toBeCloseTo(4, 3);
+    expect(r[1]).toBeCloseTo(52.792, 2);
+    expect(r[2]).toBeCloseTo(-1.343, 2);
+    expect(r[3]).toBeGreaterThan(4.8);
+    expect(r[3]).toBeLessThan(5.05);
+    expect(lobeAt(r, 3.175)).toBeCloseTo(25.946, 1);
+    // Transition band: lobe bulges through the mouth plane,
+    // 42.686 at d 2.05 (void erosion alone reads 40.067).
+    expect(lobeAt(r, 2.05)).toBeCloseTo(42.686, 1);
+  });
+
+  test("CW hook reads the same record head; two hooks read two", () => {
+    const cw: ClassSeg[] = [...hook(6)].reverse().map((s) =>
+      s.kind === "line" ? { kind: "line" as const, p1: s.p2, p2: s.p1 } : s,
+    );
+    const recs = contourFactors(cw).outerLobes;
+    expect(recs.length).toBe(1);
+    expect(recs[0]![0]).toBeCloseTo(6, 3);
+    expect(recs[0]![1]).toBeCloseTo(66, 3);
+    const two = poly([[0, 0], [70, 0], [70, 50], [58, 50], [58, 30], [42, 30],
+      [42, 36], [52, 36], [52, 50], [28, 50], [28, 30], [12, 30], [12, 36],
+      [22, 36], [22, 50], [0, 50]]);
+    expect(contourFactors(two).outerLobes.length).toBe(2);
+  });
+
+  test("rect, rect notch, unequal rect, tab carry no record", () => {
+    const rect = poly([[0, 0], [50, 0], [50, 50], [0, 50]]);
+    const notch = poly([[0, 0], [50, 0], [50, 50], [27, 50], [27, 30], [23, 30], [23, 50], [0, 50]]);
+    const uneq = poly([[0, 0], [50, 0], [50, 50], [27, 50], [27, 30], [23, 40], [23, 50], [0, 50]]);
+    const tab = poly([[0, 0], [50, 0], [50, 50], [27, 50], [27, 60], [23, 60], [23, 50], [0, 50]]);
+    for (const s of [rect, notch, uneq, tab]) {
+      expect(contourFactors(s).outerLobes).toEqual([]);
+    }
+  });
+});
+

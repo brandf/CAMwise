@@ -983,6 +983,22 @@ export interface LayerEstimate {
    * the factor. Emitted only when non-empty; merge
    * concatenates per outline. */
   contour_short_segments?: number[];
+  /** Elbow/chamber lobe-band records (v426elbowlobeband,
+   * nonrecttrimrecord §4.1): one flat record per line-chain
+   * excursion whose void clearance exceeds mouth/2 —
+   * [mouth_mm, chain_mm, factor_exc, clearance_mm,
+   * d0, lobe0, d1, lobe1, ...] with (d, lobe_mm) knots of
+   * the surviving void-lobe perimeter. In the band
+   * mouth/2 + 0.02 <= d < clearance the outward contour
+   * bridges the mouth AND flies the lobe (hook s6 flown
+   * 226.540 vs factor 275.861 at d 3.175; bulb 263.204 vs
+   * 286.498); outerContourPerim prices bridged + lobe
+   * there. At d >= clearance the bridged form is the
+   * channel record's regime (v426nonrecttrimrecord,
+   * disjoint by gate); below the band the factor stands.
+   * Absent field prices the factor. Emitted only when
+   * non-empty; the merge case concatenates per outline. */
+  contour_outer_lobes?: number[][];
   /** Outward kink-join records (v426kinkfinish, kinkstub
    * §4.3): one [δ, dMin, dMax] triple per convex kink
    * junction next to an arc where the generator's OUTWARD

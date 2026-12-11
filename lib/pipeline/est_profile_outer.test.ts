@@ -1460,3 +1460,129 @@ describe("estProfile/estFinish semicircular bite neighbour record (v426arcbitemo
     }
   });
 });
+
+
+// Elbow/chamber lobe band (v426elbowlobeband,
+// nonrecttrimrecord §4.1): contour_outer_lobes records
+// [mouth, chain, factorExc, clearance, d0, lobe0, ...]
+// price bridged + surviving lobe in the band
+// mouth/2 + 0.02 <= d < clearance, where the factor
+// over-prices by the whole excursion (hook s6 contour
+// flown 226.540 vs factor 275.861 at d 3.175, bulb
+// 263.204 vs 286.498, dovetail 246.223 vs 264.478).
+// At d >= clearance the record prices nothing — the
+// bridged regime is the channel record's gate
+// (v426nonrecttrimrecord), disjoint by construction.
+// Below the band / absent / hostile records price the
+// factor byte-identical. A lobe-band bridge switches
+// the loop to the trimming offsetter like a filled
+// notch, so the filled+shallow delta applies
+// (bulb+shallow flown 263.760 exact with delta).
+// RED on the base: the record is ignored.
+describe("estProfile/estFinish lobe band (v426elbowlobeband)", () => {
+  const hookRec = [6, 66, -1.288, 3.515, 3.02, 8.75, 3.175, 4.734, 3.514, 0];
+  const bulbRec = [4, 76, -1.717, 7.143, 2.02, 53.617, 3.175, 42.927, 6.35, 17.268, 7.142, 12.1];
+  const doveRec = [4, 52.792, -1.343, 4.919, 2.02, 43.168, 3.175, 25.946, 4.918, 0];
+  const hookLayer = (extra: object = {}) =>
+    layer({
+      perimeter_mm: 260, depth_mm: 8, loop_count: 1,
+      contour_sharp: 8, contour_round: 24.996,
+      contour_round_joins: joins(7),
+      contour_outer_lobes: [hookRec],
+      ...extra,
+    });
+  const bulbLayer = (extra: object = {}) =>
+    layer({
+      perimeter_mm: 272, depth_mm: 8, loop_count: 1,
+      contour_sharp: 8, contour_round: 28.566,
+      contour_round_joins: joins(8),
+      contour_outer_lobes: [bulbRec],
+      ...extra,
+    });
+
+  test("hook s6 in band: estProfile 27.788, not factor 32.720", () => {
+    expect(estProfile(hookLayer(), tool, st)).toBeCloseTo(27.788, 2);
+  });
+
+  test("bulb in band: estProfile 31.454, not factor 33.784", () => {
+    expect(estProfile(bulbLayer(), tool, st)).toBeCloseTo(31.454, 2);
+  });
+
+  test("bulb in band: estFinish shares the correction", () => {
+    const withRec = estFinish(bulbLayer(), tool, st);
+    const without = estFinish(bulbLayer({ contour_outer_lobes: undefined }), tool, st);
+    expect(without - withRec).toBeCloseTo(23.294 / 30, 2);
+  });
+
+  test("dovetail in band: estProfile 29.744, not factor 31.570", () => {
+    const L = layer({
+      perimeter_mm: 248.792, depth_mm: 8, loop_count: 1,
+      contour_sharp: 8, contour_round: 22.699,
+      contour_round_joins: [[1.571, 10], [1.571, 10], [1.571, 10], [1.571, 10], [1.768, 10], [1.768, 10]],
+      contour_outer_lobes: [doveRec],
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(29.744, 2);
+  });
+
+  test("two hooks, two records: estProfile 32.450", () => {
+    const L = layer({
+      perimeter_mm: 360, depth_mm: 8, loop_count: 1,
+      contour_sharp: 8, contour_round: 35.714,
+      contour_round_joins: joins(10),
+      contour_outer_lobes: [hookRec, hookRec],
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(32.45, 2);
+  });
+
+  test("bulb + shallow notch: trim-path delta applies, est 31.510", () => {
+    const L = layer({
+      perimeter_mm: 274, depth_mm: 8, loop_count: 1,
+      contour_sharp: 8, contour_round: 35.714,
+      contour_round_joins: joins(10),
+      contour_outer_notches: [[20, 1]],
+      contour_outer_lobes: [bulbRec],
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(31.51, 2);
+  });
+
+  test("guard: d >= clearance prices nothing (bridged regime unmoved)", () => {
+    // Spiral record at d 3.175: clearance 2.343 < d, factor stands.
+    const L = layer({
+      perimeter_mm: 352, depth_mm: 8, loop_count: 1,
+      contour_sharp: 8, contour_round: 39.279,
+      contour_round_joins: joins(11),
+      contour_outer_lobes: [[4, 156, -3.004, 2.343, 2.02, 27.664, 2.342, 0]],
+    });
+    const bare = layer({
+      perimeter_mm: 352, depth_mm: 8, loop_count: 1,
+      contour_sharp: 8, contour_round: 39.279,
+      contour_round_joins: joins(11),
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(estProfile(bare, tool, st), 6);
+  });
+
+  test("guard: absent record prices the factor (stored est)", () => {
+    expect(estProfile(bulbLayer({ contour_outer_lobes: undefined }), tool, st))
+      .toBeCloseTo(33.784, 2);
+  });
+
+  test("guard: hostile records price the factor, never under the lobe bound", () => {
+    const factorEst = estProfile(bulbLayer({ contour_outer_lobes: undefined }), tool, st);
+    const hostile: unknown[] = [
+      [[0, 76, -1.717, 7.143, 2.02, 53.617, 3.175, 42.927]],
+      [[4, 3, -1.717, 7.143, 2.02, 53.617, 3.175, 42.927]],
+      [[4, 76, Number.NaN, 7.143, 2.02, 53.617, 3.175, 42.927]],
+      [[4, 76, -1.717, 1.5, 2.02, 53.617, 3.175, 42.927]],
+      [[4, 76, -1.717, 7.143, 3.175, 42.927, 2.02, 53.617]],
+      [[4, 76, -1.717, 7.143, 2.02, 10, 3.175, 42.927]],
+      [[4, 76, -1.717, 7.143, 2.02, 1e9, 3.175, 42.927]],
+      [[4, 76, -1.717, 7.143, 2.02, -5, 3.175, 42.927]],
+      ["junk"],
+      [null],
+    ];
+    for (const h of hostile) {
+      expect(estProfile(bulbLayer({ contour_outer_lobes: h }), tool, st))
+        .toBeCloseTo(factorEst, 6);
+    }
+  });
+});
