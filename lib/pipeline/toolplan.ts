@@ -2259,7 +2259,7 @@ function estPocketFilled(
   // landed on an integer. ceil(x - 1e-9) counts exactly
   // the k with wallOff + k*pitch < min(W,H)/2 and equals
   // floor(x)+1 for every non-integer x.
-  const rings = Math.max(1, Math.ceil((Math.min(W, H) / 2.0 - wallOff) / pitch - 1e-9));
+  const rings = Math.min(202, Math.max(1, Math.ceil((Math.min(W, H) / 2.0 - wallOff) / pitch - 1e-9)));
   const ringData: FilledRing[] = [];
   for (let k = 0; k < rings; k++) {
     const d = wallOff + k * pitch;
@@ -2450,7 +2450,10 @@ export function ringFeedFactor(layer: PlanInputLayer): number {
  * removed, not preserved.) The span and the inter-ring feed
  * depend only on the ring COUNT, never on the distribution. */
 export function traversedRingGaps(nRings: number, _stepover: number, _toolR: number): number[] {
-  const n = Math.max(1, Math.trunc(nRings));
+  // Cap at the generator's pocketRings bound (k=201, 202
+  // rings — v426ringcounthostiletool): a hostile count
+  // (huge overcut) allocated a 393M-entry array here.
+  const n = Math.min(202, Math.max(1, Math.trunc(nRings)));
   return Array.from({ length: n - 1 }, () => 1);
 }
 
@@ -4288,6 +4291,39 @@ export function estPocket(
     const facingDepth = layer.est.depth_mm ?? layer.cut_depth;
     if (!(facingDepth > 0) || !Number.isFinite(facingDepth)) return 0;
   }
+  // Hostile tool/allowance/overcut guard
+  // (v426ringcounthostiletool, ringcollapsecnt §4.4): the
+  // filled/slot/else/island branches read dia/stepover/
+  // allowance/overcut raw, so NaN priced NaN, -Inf/tiny dia
+  // threw or looped on an unbounded ring count, and a huge
+  // overcut allocated a traversedRingGaps array linear in
+  // the overcut (1e9 -> 393M entries). Guard form follows
+  // the generator, never an invented price: dia non-finite/
+  // <= 0 is refused loud by profileForPlanTool, so it prices
+  // 0; stepover and allowance read buildPocket's own forms
+  // (stepover > 0 ? it : dia*0.4; allowance > 0 ? it : 0);
+  // overcut non-finite flies 0 rings (wallOff NaN/+/-Inf),
+  // so it prices 0. Finite magnitudes clamp at the
+  // descriptor sheet cap 10000, and ring counts cap at the
+  // generator's pocketRings bound (202 rings, the island
+  // branch's existing k<=200 form) at the three count sites
+  // below — composing with the count form itself (the
+  // ringcollapsecnt ceil-eps substitution lands inside the
+  // same max(1, ...) the cap wraps). The guarded tool/
+  // allowance/overcut flow into estPocketFilled/Island, so
+  // every branch prices the same sanitized params. Legit
+  // planner params (dia/stepover > 0, allowance >= 0,
+  // overcut within its limit, counts under the cap) price
+  // byte-identical.
+  if (!(tool.dia_mm > 0) || !Number.isFinite(tool.dia_mm)) return 0;
+  if (!Number.isFinite(overcutMm)) return 0;
+  tool = {
+    ...tool,
+    dia_mm: Math.min(tool.dia_mm, 10000),
+    stepover_mm: Math.min(tool.stepover_mm > 0 ? tool.stepover_mm : tool.dia_mm * 0.4, 10000),
+  };
+  allowance = allowance > 0 ? Math.min(allowance, 10000) : 0;
+  overcutMm = Math.max(-10000, Math.min(overcutMm, 10000));
   if (area === null) area = e.area_mm2 ?? 0;
   const fullArea = e.area_mm2 ?? 0;
   // The allowance-adjusted area parameter is computed by
@@ -4521,7 +4557,7 @@ export function estPocket(
     // k with toolR + k*pitch < minWidth/2, and equals floor(x)+1
     // for every non-integer x, so only the exact hit changes. The
     // 1e-9 absorbs float noise at the exact-collapse boundary.
-    const rings = Math.max(1, Math.ceil((minWidth / 2.0 - toolR) / pitch - 1e-9));
+    const rings = Math.min(202, Math.max(1, Math.ceil((minWidth / 2.0 - toolR) / pitch - 1e-9)));
     let ringLen = 0.0;
     let ring0Len = 0.0;
     for (let k = 0; k < rings; k++) {
@@ -4596,8 +4632,10 @@ export function estPocket(
       // bbox-half (20x16.51 rect: 3 priced, 2 flown); ceil
       // counts genWallOff + k*pitch < min(bbox)/2 only, and
       // equals floor(x)+1 off the exact integer.
-      const nRings = Math.max(
-        1,
+      const nRings = Math.min(
+        202,
+        Math.max(
+          1,
         Math.ceil((Math.min(bbox[2] - bbox[0], bbox[3] - bbox[1]) / 2.0 - genWallOff) / pitch - 1e-9),
       );
       const gapSum = traversedRingGaps(nRings, pitch, toolR).reduce((a, b) => a + b, 0);

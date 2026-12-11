@@ -59,8 +59,8 @@ import {
   makeEndmill,
   toolplanSettings,
   type PlanInputLayer,
-  type PlanTool,
 } from "./toolplan.ts";
+import type { PlanTool } from "../model/index.ts";
 import type { ToolplanConfig } from "../model/index.ts";
 
 const CFG: ToolplanConfig = {
@@ -182,12 +182,13 @@ describe("hostile dia: generator refuses non-finite/<=0, cap 10000", () => {
     expect(price(annulus(), { ...flat, dia_mm: NaN }, 0, 0.66)).toBe(0);
   });
 
-  test("Inf/huge clamp to 10000: else/slot 0, filled degenerate floor", () => {
-    for (const v of [Infinity, 1e9]) {
-      expect(price(elseRect(), { ...flat, dia_mm: v })).toBe(0);
-      expect(price(slotLayer(), { ...flat, dia_mm: v })).toBe(0);
-      expect(price(filledLayer(), { ...flat, dia_mm: v })).toBeCloseTo(0.76, 9);
+  test("Inf refused (0); huge finite clamps to 10000", () => {
+    for (const [, layer] of BRANCHES) {
+      expect(price(layer(), { ...flat, dia_mm: Infinity })).toBe(0);
     }
+    expect(price(elseRect(), { ...flat, dia_mm: 1e9 })).toBe(0);
+    expect(price(slotLayer(), { ...flat, dia_mm: 1e9 })).toBe(0);
+    expect(price(filledLayer(), { ...flat, dia_mm: 1e9 })).toBeCloseTo(0.76, 9);
   });
 
   test("tiny dia: ring-count cap bounds the pitch-cap explosion", () => {
@@ -234,7 +235,9 @@ describe("hostile overcut: non-finite 0 rings, clamp +-10000, count cap", () => 
 
   test("huge overcut clamps: price equals the 10000 form, bounded", () => {
     expect(price(elseRect(), flat, 0, 1e6)).toBeCloseTo(price(elseRect(), flat, 0, 10000), 9);
-    expect(price(elseRect(), flat, 0, 10000)).toBeCloseTo(3006.952, 3);
+    // 202-ring cap binds here too (uncapped count ~3937
+    // priced 3006.952 on base): capped form measured.
+    expect(price(elseRect(), flat, 0, 10000)).toBeCloseTo(2697.5170864044658, 9);
     expect(price(slotLayer(), flat, 0, 1e6)).toBeCloseTo(2675.1706420096903, 9);
     expect(price(filledLayer(), flat, 0, 1e6)).toBeCloseTo(65.34079536915642, 9);
     expect(price(elseRect(), flat, 0, -1e6)).toBeCloseTo(0.96, 9);
