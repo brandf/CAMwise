@@ -6,7 +6,7 @@
 // branch learned the refinement in v426kookgougefix: a
 // ledge-safe chord is a CLEARING pass (the divider strip),
 // so it flattens forward. Does the island branch have an
-// analogous strip? Census Dec 10, 2026 (28 synthetic
+// analogous strip? Census Dec 10, 2026 (31 synthetic
 // families from generator primitives, chord safety measured
 // exact seg-to-loop, unique clearing measured on a 0.25 mm
 // grid against every flown feed's disc): island-safe chords

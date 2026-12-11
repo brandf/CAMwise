@@ -923,6 +923,24 @@ function ringIslandGap(segs: Seg[], islands: PocketGeom["outers"][number]["islan
   return md;
 }
 
+// Exact distance from a chord segment to a loop's boundary
+// (arcs chorded at 2 deg, as in ringIslandGap). Unlike
+// ringIslandGap this does not return 0 for a chord inside the
+// loop — it is the outer-wall side of the island-chord check
+// in buildPocket's unfilled branch, where the chord must keep
+// the clip clearance from the pocket wall as well as from
+// every island. A chord that exited the pocket would cross
+// the boundary, so this distance is 0 there.
+function chordBoundaryGap(a: Pt, b: Pt, loop: Loop): number {
+  let md = Infinity;
+  for (const s of loop.segs) {
+    const pts = segPoints(s, 2);
+    for (let i = 0; i + 1 < pts.length; i++)
+      md = Math.min(md, segSegDist(a, b, pts[i]!, pts[i + 1]!));
+  }
+  return md;
+}
+
 // Rings for one outer loop at a given wall offset (toolR + allowance):
 // successive inward offsets at stepover spacing until the offset
 // vanishes. A ring is returned whole only when its centre path stays
@@ -1526,6 +1544,11 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
         let first = true;
         let prevK = -1;
         let lastWasRun = false;
+        // Whether any island contour vanishes at this offset
+        // (the same offsetLoop the contour traversal below
+        // flies) — gates the forward chord above.
+        const contourVanished = rs.outer.islands.some(
+          (isl) => !offsetLoop(isl.loop, toolR + allowance));
         const enterRingFromClearance = (start: Pt, ramp: boolean) => {
           if (cur) entry.moves.push(mvRapid(cur.x, cur.y, clearanceZ));
           entry.moves.push(mvRapid(start.x, start.y, clearanceZ));
@@ -1596,9 +1619,39 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
               // to avoid (Kookabus D6.00: a 31.8 mm chord through
               // island 0, B17). The backward flat starts where the
               // ramp ended and covers the same points at levelZ.
-              entry.moves.push(...contourMoves(reverseContour(run), levelZ, levelZ));
-              // The tool ends at the run's start.
-              cur = segStart(run[0]);
+              // One proven exception (v426kookgougeislandchord,
+              // the island twin of v426kookgougefix): when an
+              // island's contour VANISHED (offsetLoop null — a
+              // slit/bay narrower than twice the offset; recorded
+              // island_too_small below), no contour pass clears
+              // the island-adjacent strip, so a chord that keeps
+              // the clip clearance (toolR + allowance - 0.01, the
+              // islandKeep rule) from every island AND the outer
+              // wall is a clearing pass, not waste feed — the
+              // slit-island census measured 16.63 mm2 of floor
+              // only the chord reaches. Where the contour flies
+              // it already clears that strip (31-family census:
+              // safe chords' unique clearing 0.00 mm2), so the
+              // backward flat stands there — forwarding would
+              // add unpriced waste feed and diverge from the
+              // estimator's island model (run = 2x, no chord).
+              const runEnd = segEnd(run[run.length - 1]);
+              const chordTo = segEnd(run[0]);
+              const chordSafe = contourVanished &&
+                ringIslandGap(
+                  [{ kind: "line", p1: runEnd, p2: chordTo }],
+                  rs.outer.islands, toolR + allowance,
+                ) >= toolR + allowance - 0.01 &&
+                chordBoundaryGap(runEnd, chordTo, rs.outer.loop) >=
+                  toolR + allowance - 0.01;
+              if (chordSafe) {
+                entry.moves.push(...contourMoves(run, levelZ, levelZ));
+                cur = runEnd;
+              } else {
+                entry.moves.push(...contourMoves(reverseContour(run), levelZ, levelZ));
+                // The tool ends at the run's start.
+                cur = start;
+              }
               prevK = item.k; lastWasRun = true; first = false;
             }
           }
