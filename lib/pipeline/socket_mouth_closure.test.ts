@@ -1,0 +1,167 @@
+// v426socketmouthclosure (kinkvarccapthread §4.2): socket
+// phi315-class mouth-closure regime. A hook concave arc
+// (theta < -pi-0.01, phi = -theta) was priced by the factor
+// until d >= r, where the bounded zero-wall term T fires
+// (v426hookarcbite). But the mouth closes earlier: the two
+// mouth join circles (radius d at the arc endpoints, chord
+// 2a, a = r*sin(phi/2)) overlap once d > a, the trimming
+// offsetter splits the loop, and the flown contour is the
+// bridged main lobe plus the inner socket lobe. For the
+// plain socket that sum is exact: perim + 4*d*asin(a/d)
+// (main 320+2*pi*d-2a+2*d*asin(a/d), inner
+// phi*(r-d)+2*d*((phi-pi)/2-acos(a/d)); the phi terms
+// cancel), so the factor price over-prices by
+// C = (2*pi - 4*asin(a/d))*d for a < d < r — 11.735 mm at
+// phi315 r5 d3.175 (18.762 beside a V4x10, whose trim-path
+// interaction delta stands as residual), 7.785 at phi270
+// d4. C is continuous at d = a (C = 0) and the d >= r term
+// T stands past r. Census (battery
+// battery_v426socketmouthclosure_2026-12-11.log §0, probe
+// ~/workspace/tmp-scratch/v426socketmouthclosure/): 60
+// shapes x d grid, 372 cases with C > 0 improve, worsens
+// only the generator tangency flip band d in (a, a+0.02)
+// (socket270 r6.35 d4.5 flies +15.2 over the factor there
+// either way) and float-zero boundary cells; plain socket
+// exact to <= 0.002 across phi/r/d, gated and above-dMin
+// kink forms alike (cap absorbs the kink excess).
+// Fixtures carry classifier-rounded fields of the probe
+// outlines. RED on the base: closure pins read the factor
+// price. Controls (d <= a, d >= r, bogus arcs, absent
+// fields, tiny perim) pass on the base and must not move.
+//
+// Run: bun test lib/pipeline/socket_mouth_closure.test.ts
+import { describe, test, expect } from "bun:test";
+import {
+  estProfile,
+  estFinish,
+  makeEndmill,
+  toolplanSettings,
+  type PlanInputLayer,
+} from "./toolplan.ts";
+import type { ToolplanConfig } from "../model/index.ts";
+
+const CFG: ToolplanConfig = {
+  feed_mm_s: null,
+  finish_allowance_mm: 0.5,
+  finish_corners: true,
+  max_corner_radius_mm: null,
+  max_plans: 3,
+  plunge_mm_s: null,
+  spindle_rpm: 20000,
+  standard_endmills_in: [0.5, 0.375, 0.25, 0.1875, 0.125, 0.0625],
+  standard_endmills_mm: [1, 0.8, 0.5],
+  stepdown_mm: 3,
+  stepover_pct: 40,
+  tool_change_seconds: 120,
+  tabs: { count: 4, enabled: true, length_mm: 5, thickness_mm: 3 },
+  max_endmill_ratio: 1 / 6,
+  max_endmill_floor_mm: 6.35,
+};
+
+const st = toolplanSettings(CFG);
+st._part_z_top = {};
+const tool = makeEndmill(6.35, st); // d = 3.175, feed 30
+
+function layer(est: PlanInputLayer["est"]): PlanInputLayer {
+  return {
+    layer: "PROFILE_THRU",
+    operation: "profile",
+    part: "P06",
+    start_depth: 0,
+    cut_depth: 8,
+    est,
+  };
+}
+const joins = (n: number): [number, number][] =>
+  Array.from({ length: n }, () => [1.571, 10.025]);
+
+// Socket phi315 r5 in a 110x50 outline (a = 1.913).
+const socket315 = (arcs: [number, number][]) =>
+  layer({
+    perimeter_mm: 343.662, depth_mm: 8, loop_count: 1,
+    contour_sharp: 28.109, contour_round: 14.283,
+    contour_round_joins: joins(4),
+    contour_arcs: arcs,
+    contour_kink_joins_out: [[2.749, 0.002, 0.19], [2.749, 0.002, 0.19]],
+  });
+// Socket phi270 r5 (a = 3.536), hookarcbite fixture.
+const socket270 = layer({
+  perimeter_mm: 276.491, depth_mm: 8, loop_count: 1,
+  contour_sharp: 17.657, contour_round: 14.283,
+  contour_round_joins: joins(4),
+  contour_arcs: [[-4.712, 5]],
+});
+
+describe("socket mouth closure (v426socketmouthclosure)", () => {
+  test("socket315 r5 EM6.35 (a<d<r): estProfile 40.321, estFinish 24.422 (not factor 41.495/25.204)", () => {
+    // Contour perim + 4*d*asin(a/d) = 351.876 flown exact;
+    // C = 11.737 mm at 3 charges / feed 30 = 1.174 s.
+    expect(estProfile(socket315([[-5.498, 5]]), tool, st)).toBeCloseTo(40.321, 3);
+    expect(estFinish(socket315([[-5.498, 5]]), tool, st)).toBeCloseTo(24.422, 3);
+  });
+
+  test("socket270 r5 EM8 (d=4, a=3.536): estProfile 34.628 (not factor 35.406)", () => {
+    expect(estProfile(socket270, makeEndmill(8, st), st)).toBeCloseTo(34.628, 3);
+  });
+
+  test("socket315 + V4x10 EM6.35: estProfile 43.359 — closure term fires, V trim interaction stands", () => {
+    const v = layer({
+      perimeter_mm: 360.058, depth_mm: 8, loop_count: 1,
+      contour_sharp: 21.389, contour_round: 20.309,
+      contour_round_joins: joins(6),
+      contour_arcs: [[-5.498, 5]],
+      contour_outer_v_notches: [[4, 10]],
+      contour_kink_joins_out: [[2.749, 0.002, 0.19], [2.749, 0.002, 0.19]],
+    });
+    expect(estProfile(v, tool, st)).toBeCloseTo(43.359, 3);
+  });
+
+  test("merged two loops, two socket315: term per arc, estProfile 81.161", () => {
+    const merged = layer({
+      perimeter_mm: 687.324, depth_mm: 8, loop_count: 2,
+      contour_sharp: 56.218, contour_round: 28.566,
+      contour_round_joins: joins(8),
+      contour_arcs: [[-5.498, 5], [-5.498, 5]],
+      contour_kink_joins_out: [
+        [2.749, 0.002, 0.19], [2.749, 0.002, 0.19],
+        [2.749, 0.002, 0.19], [2.749, 0.002, 0.19],
+      ],
+    });
+    expect(estProfile(merged, tool, st)).toBeCloseTo(81.161, 3);
+  });
+
+  test("cross-shift same record EM9 (d=4.5<r): estProfile 40.467; EM12.70 (d>=r): T stands 41.563", () => {
+    expect(estProfile(socket315([[-5.498, 5]]), makeEndmill(9, st), st)).toBeCloseTo(40.467, 3);
+    expect(estProfile(socket315([[-5.498, 5]]), makeEndmill(12.7, st), st)).toBeCloseTo(41.563, 3);
+  });
+
+  test("control d<=a: socket270 EM6.35 factor stands 34.778; socket315 EM3 (d=1.5<a) stands 130.943", () => {
+    expect(estProfile(socket270, tool, st)).toBeCloseTo(34.778, 3);
+    expect(estProfile(socket315([[-5.498, 5]]), makeEndmill(3, st), st)).toBeCloseTo(130.943, 3);
+  });
+
+  test("controls bogus arcs keep factor price: theta -7 / r 0 / NaN", () => {
+    for (const arcs of [
+      [[-7, 5]],
+      [[-5.498, 0]],
+      [[-5.498, Number.NaN]],
+      [[Number.NaN, 5]],
+    ] as [number, number][][]) {
+      expect(estProfile(socket315(arcs), tool, st)).toBeCloseTo(41.495, 3);
+    }
+  });
+
+  test("control absent contour fields (stored): Steiner stands 41.495", () => {
+    const absent = layer({ perimeter_mm: 343.662, depth_mm: 8, loop_count: 1 });
+    expect(estProfile(absent, tool, st)).toBeCloseTo(41.495, 3);
+  });
+
+  test("control tiny perim: exact-C non-positive keeps Steiner fallback 6.930", () => {
+    const tiny = layer({
+      perimeter_mm: 10, depth_mm: 8, loop_count: 1,
+      contour_sharp: 0, contour_round: 0,
+      contour_arcs: [[-5.498, 5]],
+    });
+    expect(estProfile(tiny, tool, st)).toBeCloseTo(6.93, 3);
+  });
+});
