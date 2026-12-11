@@ -4966,9 +4966,10 @@ const FACING_CLEARANCE_MM = 5.0;
  *   Census: single outer, runs == lines on all five jobs and
  *   441 swept checks, delta 0 at every plan tool and every
  *   swept dia, so production prices do not move).
- *   The line term itself stays the candidate count here — flown
- *   lines are v426facinglinecount, stacked under this slice,
- *   where entries become runs + max(hasContour, contours).
+ *   ConnectSafe passes (v426facingconnectfeed, huge-radius
+ *   arc at a tiny tool only) subtract from entries and add
+ *   their connect length at feed: entries = runs +
+ *   max(hasContour, contours) - connectPasses, floored.
  *   Each entry
  *   is a plunge feed of (clearance + cumDrop) at plunge rate — V4 has no
  *   rapid-to-approach, and V3's (1+drop) term must NOT be
@@ -5456,23 +5457,31 @@ export function estFacing(
   const inset = Math.max(0, area - perim * toolR + Math.PI * toolR * toolR);
   const meanRun = h > 2 * toolR ? inset / (h - 2 * toolR) : 0;
   const rasterLen = facingFlownRasterLength(e, toolR, stepover) ?? nLines * meanRun;
-  // Entries union (linecount + perouterentry): flown runs
-  // + max(hasContour, surviving contours); no/bogus
+  // Entries union (linecount + perouterentry + connectfeed):
+  // flown runs + max(hasContour, surviving contours) minus
+  // connectSafe passes (a pass feeds at depth between runs,
+  // saving one re-entry and adding its connect length at
+  // feed below; zero passes on every legit form), floored
+  // at one entry when any run/contour flies; no/bogus
   // outlines keep candidate lines + contour.
   const flown = facingFlownEntries(e, toolR, stepover);
-  const entries = flown === null
+  const connect = facingConnectFeed(e, toolR, stepover);
+  const connectPasses = connect?.passes ?? 0;
+  const connectLen = connect?.connectLen ?? 0;
+  const baseEntries = flown === null
     ? entryLines + hasContour
     : flown.runs + Math.max(hasContour, flown.contours);
+  const entries = Math.max(baseEntries > 0 ? 1 : 0, baseEntries - connectPasses);
   if (entries <= 0) return 0;
   // Cutting feed: raster runs + contour, every level. Both are
   // FLAT at levelZ (the entry plunge to levelZ is priced below),
   // so the horizontal length is exact — no ramp hypot here
   // (v426ramphoriz decision: the capramp3d census listed the
   // facing contour as a horizontal ramp term; it is not one).
-  const cutT = (n * (rasterLen + contourLen)) / feed;
+  const cutT = (n * (rasterLen + contourLen + connectLen)) / feed;
   // Plunge feeds: one entry per run + surviving contour per
-  // level, each a feed of (facing clearance + cumDrop) at
-  // plunge rate.
+  // level (less connectSafe passes), each a feed of (facing
+  // clearance + cumDrop) at plunge rate.
   let plungeLen = 0;
   for (const c of cumDrops) plungeLen += entries * (FACING_CLEARANCE_MM + c);
   const plungeT = plungeLen / plunge;
@@ -11772,6 +11781,8 @@ type FacingRasterReplication = {
   lineCount: number;
   rasterLen: number;
   runCount: number;
+  connectPasses: number;
+  connectLen: number;
 };
 const facingEndsCache = new WeakMap<
   object,
@@ -11831,6 +11842,8 @@ function facingRasterReplication(
   let lineCount = 0;
   let rasterLen = 0;
   let runCount = 0;
+  let connectPasses = 0;
+  let connectLen = 0;
   for (const outline of outlines) {
     const segs: Seg[] = outline.map((s) =>
       s[0] === 0
@@ -11933,6 +11946,73 @@ function facingRasterReplication(
       }
     }
     lines.sort((a, b) => a.y - b.y);
+    // Connect-feed term (V4.26 facingconnectfeed): replicate
+    // buildFacing's traversal — contour end (closed contour:
+    // end == segStart), then zigzag runs, connectSafe verbatim
+    // (outer-only; island-clipped raster is the facingisland
+    // decision). Run endpoints snap to the keep() boundary
+    // (clearance < toolR - 0.0095) and connectSafe samples
+    // both endpoints rejecting < toolR - 0.005, so passes
+    // need bbox-edge endpoints clear of the wall — only a
+    // huge-radius arc (loopPoints 5° sampling insets the bbox
+    // by ~0.000952r > toolR - 0.005, r >~ 1000*toolR) reaches
+    // it; census 0 passes on five-job/corpus/synthetic legit
+    // forms. Scoped exact: single outline, single-run lines
+    // (multi-outer contour entries / multi-run re-entries are
+    // the facingperouterentry residual, untouched). Hostile
+    // tuples (non-finite, arc r <= 0) and a connect longer
+    // than 10000 mm price no connect — never invented feed,
+    // never an unbounded sample loop. The endpoint-clearance
+    // pre-check is connectSafe's own endpoint sample, exact.
+    if (
+      outlines.length === 1 &&
+      lines.length > 0 &&
+      lines.every((l) => l.runs.length === 1) &&
+      Number.isFinite(toolR) &&
+      toolR > 0 &&
+      outline.every(
+        (s) =>
+          s.every((v) => typeof v === "number" && Number.isFinite(v)) &&
+          (s[0] === 0 || s[3]! > 0),
+      )
+    ) {
+      const connectSafe = (
+        from: { x: number; y: number },
+        to: { x: number; y: number },
+      ): boolean => {
+        if (distToLoopExact(from, loop) < toolR - 0.005) return false;
+        if (distToLoopExact(to, loop) < toolR - 0.005) return false;
+        const d = Math.hypot(to.x - from.x, to.y - from.y);
+        if (!(d <= 10000)) return false;
+        const n = Math.max(1, Math.ceil(d / 0.5));
+        for (let i = 0; i <= n; i++) {
+          const p = {
+            x: from.x + ((to.x - from.x) * i) / n,
+            y: from.y + ((to.y - from.y) * i) / n,
+          };
+          if (!pointInLoop(p, pts)) return false;
+          if (distToLoopExact(p, loop) < toolR - 0.005) return false;
+        }
+        return true;
+      };
+      let cur: { x: number; y: number } | null = null;
+      const contour = offsetLoop(loop, -toolR, { join: "round" });
+      if (contour !== null && contour.length > 0) cur = segStart(contour[0]!);
+      let dir = 1;
+      for (const line of lines) {
+        const [rx0, rx1] = line.runs[0]!;
+        const start = { x: dir === 1 ? rx0 : rx1, y: line.y };
+        const end = { x: dir === 1 ? rx1 : rx0, y: line.y };
+        if (cur !== null && cur.x === start.x && cur.y === start.y) {
+          connectPasses++; // coincident: no entry, no feed
+        } else if (cur !== null && connectSafe(cur, start)) {
+          connectPasses++;
+          connectLen += Math.hypot(start.x - cur.x, start.y - cur.y);
+        }
+        cur = end;
+        dir = -dir;
+      }
+    }
     if (lines.length === 0) continue;
     lineCount += lines.length;
     for (const ln of lines) {
@@ -11949,7 +12029,7 @@ function facingRasterReplication(
         ? [l.runs[l.runs.length - 1]![1], l.y]
         : [l.runs[0]![0], l.y];
   }
-  const result: FacingRasterReplication = { first, last, lineCount, rasterLen, runCount };
+  const result: FacingRasterReplication = { first, last, lineCount, rasterLen, runCount, connectPasses, connectLen };
   perEst.set(key, result);
   return result;
 }
@@ -12062,6 +12142,28 @@ export function facingFlownEntries(
   const contours = facingFlownContourCount(est, toolR);
   if (contours === null) return null;
   return { lines: rep.lineCount, runs: rep.runCount, contours };
+}
+
+/** The flown facing connect-feed term (V4.26
+ * facingconnectfeed): buildFacing feeds at depth between
+ * runs when connectSafe passes instead of retracting and
+ * re-entering — passes saved entries plus the connect-feed
+ * length per level, from the facingRasterEnds replication
+ * traversal. Zero on every legit form (snapped run endpoints
+ * sit inside connectSafe's rejection band; only a
+ * huge-radius arc outline at a tiny tool passes — see the
+ * replication comment). Null when the est carries no
+ * outlines (old estimate / freeform): the caller keeps the
+ * re-entry-per-line price byte-identical. */
+export function facingConnectFeed(
+  est: PlanInputLayer["est"],
+  toolR: number,
+  stepover: number,
+): { passes: number; connectLen: number } | null {
+  const rep = facingRasterReplication(est, toolR, stepover);
+  return rep === null
+    ? null
+    : { passes: rep.connectPasses, connectLen: rep.connectLen };
 }
 
 /** The flown facing contour-pass start (V4.26

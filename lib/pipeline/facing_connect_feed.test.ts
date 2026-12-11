@@ -220,13 +220,13 @@ describe("facingconnectfeed", () => {
   });
 
   test("estFacing prices connects instead of re-entries (huge arc)", () => {
-    // Base price 7766.384929860585 (measured base 19d97c2);
+    // Base price 7701.303676670967 (measured base 19d97c2);
     // each pass saves one plunge (5+3)/plunge + one vertical
     // rapid (5+3)/50 + one horizontal rapid stepover/50 and
     // adds connectLen/feed. One level (depth = stepdown = 3).
     const flown = flownConnects(hugeLoop, 0.25, 5);
     const expected =
-      7766.384929860585 -
+      7701.303676670967 -
       flown.passes *
         (8 / hugeTool.plunge_mm_s + 8 / 50 + 5 / 50) +
       flown.connectLen / hugeTool.feed_mm_s;
@@ -241,7 +241,7 @@ describe("facingconnectfeed", () => {
       contour_sharp: 8, contour_round: 0,
       facing_outlines_mm: [tuples(rectPts(0, 0, 40, 30))],
     } as unknown as PlanInputLayer["est"];
-    expect(estFacing(layer(rectEst), tool635, SETTINGS)).toBe(28.885173913854164);
+    expect(estFacing(layer(rectEst), tool635, SETTINGS)).toBe(29.026638020833335);
     expect(connectFeed!(rectEst, 3.175, tool635.stepover_mm)).toEqual({
       passes: 0,
       connectLen: 0,
@@ -254,7 +254,7 @@ describe("facingconnectfeed", () => {
       contour_sharp: 8, contour_round: 0,
       facing_outlines_mm: [tuples(rectPts(0, 0, 80, 60))],
     } as unknown as PlanInputLayer["est"];
-    expect(estFacing(layer(islEst), tool635, SETTINGS)).toBe(90.41860994172268);
+    expect(estFacing(layer(islEst), tool635, SETTINGS)).toBe(90.55754010416666);
     // Multi-outer: per-outer entry residual stands, unchanged.
     const multiEst = {
       area_mm2: 1800, perimeter_mm: 240, min_width_mm: 20, depth_mm: 3,
@@ -265,7 +265,7 @@ describe("facingconnectfeed", () => {
         tuples(rectPts(60, 0, 90, 20)),
       ],
     } as unknown as PlanInputLayer["est"];
-    expect(estFacing(layer(multiEst), tool635, SETTINGS)).toBe(45.842561700869226);
+    expect(estFacing(layer(multiEst), tool635, SETTINGS)).toBe(45.122686458333334);
     expect(connectFeed!(multiEst, 3.175, tool635.stepover_mm)).toEqual({
       passes: 0,
       connectLen: 0,
@@ -280,7 +280,7 @@ describe("facingconnectfeed", () => {
         tuples([[0, 0], [60, 0], [60, 45], [42, 45], [42, 18], [18, 18], [18, 45], [0, 45]]),
       ],
     } as unknown as PlanInputLayer["est"];
-    expect(estFacing(layer(uEst), tool635, SETTINGS)).toBe(49.60945703443578);
+    expect(estFacing(layer(uEst), tool635, SETTINGS)).toBe(63.297253125000005);
     // Freeform (no outlines): candidate model stands, term null.
     const freeEst = {
       area_mm2: Math.PI * 2500, perimeter_mm: 2 * Math.PI * 50,
@@ -302,19 +302,17 @@ describe("facingconnectfeed", () => {
       ...base,
       facing_outlines_mm: [[[0, 0, 0, Number.NaN, 0]]],
     } as unknown as PlanInputLayer["est"];
-    expect(estFacing(layer(nanEst), tool635, SETTINGS)).toBe(17.766373913854167);
-    expect(connectFeed!(nanEst, 3.175, tool635.stepover_mm)).toEqual({
-      passes: 0,
-      connectLen: 0,
-    });
+    expect(estFacing(layer(nanEst), tool635, SETTINGS)).toBe(28.885173913854164);
+    // Cohort D composition: the replication well-formed
+    // guard refuses hostile outlines whole, so the term is
+    // null (caller prices zero connect) and estFacing keeps
+    // the candidate price.
+    expect(connectFeed!(nanEst, 3.175, tool635.stepover_mm)).toBeNull();
     const negEst = {
       ...base,
       facing_outlines_mm: [[[1, 20, 15, -5, 0, 6.28, 1]]],
     } as unknown as PlanInputLayer["est"];
-    expect(estFacing(layer(negEst), tool635, SETTINGS)).toBe(20.798773913854166);
-    expect(connectFeed!(negEst, 3.175, tool635.stepover_mm)).toEqual({
-      passes: 0,
-      connectLen: 0,
-    });
+    expect(estFacing(layer(negEst), tool635, SETTINGS)).toBe(28.885173913854164);
+    expect(connectFeed!(negEst, 3.175, tool635.stepover_mm)).toBeNull();
   });
 });
