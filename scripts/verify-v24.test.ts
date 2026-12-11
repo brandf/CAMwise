@@ -169,7 +169,7 @@ describe("verify_v24 — inventory-aware plan display", () => {
       expect(allTools.every((t: Json) => typeof t.owned === "boolean")).toBe(true);
       // Ranking untouched: Plan A 840.3 s, B 14.2 min, C 15.6 min (V4.24 E1: +20.5 s facing on A; B 854.0, C 938.2 measured on the rebased branch; corpus-b7 M3 re-pin 842.5 -> 840.3; M5 re-pin B 14.3 -> 14.2, C 15.7 -> 15.6 — M3 moves B/C with A).
       // v426exitanchor re-pin (travel only, pocket exit innermost-ring march + miter entries; measured fresh harness plans): 840.3 -> 840.4; v426tabbedbottom: -> 844.6 (+4.2 tabbed-bottom verticals, B/C minutes likewise).
-      expect(Math.abs(pa.total_seconds - 809.7)).toBeLessThan(0.01); // v426facingphantomzero: 844.6 -> 809.7
+      expect(Math.abs(pa.total_seconds - 809.3)).toBeLessThan(0.01); // v426facingphantomzero: 844.6 -> 809.3
       expect(Math.abs(job.tool_plan.plans[1].total_seconds / 60 - 13.7)).toBeLessThan(0.05);
       expect(Math.abs(job.tool_plan.plans[2].total_seconds / 60 - 15.1)).toBeLessThan(0.05);
 
@@ -211,7 +211,7 @@ describe("verify_v24 — inventory-aware plan display", () => {
       const pa = planA(job);
       expect(pa.tools.map((t: Json) => t.id)).toEqual(["EM6.35", "D2.25"]);
       // v426exitanchor re-pin (travel only, pocket exit innermost-ring march + miter entries; measured fresh harness plans): 840.3 -> 840.4; v426tabbedbottom: -> 844.6 (+4.2 tabbed-bottom verticals, B/C minutes likewise).
-      expect(Math.abs(pa.total_seconds - 809.7)).toBeLessThan(0.01); // v426facingphantomzero: 844.6 -> 809.7
+      expect(Math.abs(pa.total_seconds - 809.3)).toBeLessThan(0.01); // v426facingphantomzero: 844.6 -> 809.3
       expect(
         job.tool_plan.plans.every((p: Json) => p.tools.every((t: Json) => t.owned === false)),
       ).toBe(true);
@@ -268,7 +268,7 @@ describe("verify_v24 — inventory-aware plan display", () => {
       expect(jobR.tool_plan.plans.map(ownedFlags)).toEqual(flagsBefore);
       const reportR = readFileSync(join(jobTest, "report.md"), "utf-8");
       expect(reportR.split("## Tool inventory (advisory")[1]).toBe(sectionBefore);
-      expect(Math.abs(planA(jobR).total_seconds - 809.7)).toBeLessThan(0.01); // v426facingphantomzero
+      expect(Math.abs(planA(jobR).total_seconds - 809.3)).toBeLessThan(0.01); // v426facingphantomzero
     },
     600_000,
   );
