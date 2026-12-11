@@ -7368,9 +7368,21 @@ export function pricedTravelSeconds(ordered: readonly E3Entry[]): {
  * (L-notch bbox gap 14 / true gap 6: EM6.35 finish priced
  * 28.600 s, flown 0), and a stored layer's min_width may
  * predate the true-gap fold, so the planner reads the field
- * directly. An absent or non-finite wall_gap_mm never
- * blocks — the layer predates the field and selects as
- * today.
+ * directly. An absent or invalid wall_gap_mm (the layer
+ * predates the field) still blocks when the island bbox
+ * itself proves the clip (v426absentwallgapplanner): the
+ * true gap never exceeds the bbox side gap against the
+ * layer bbox — or against its attributed loop's bbox, the
+ * tighter bound estFinish subtracts on — so a bbox gap in
+ * (0.01, dia - 0.01) with a stale min_width selects a
+ * finish priced 0 by the estimator's bbox proof and
+ * clipped whole by the generator. The 0.01 floor is the
+ * estimator's hairline bound (gap + thickness < 0.01
+ * escapes the ring, thickness unrecorded); a degenerate /
+ * outside island record, or no usable host bbox, proves
+ * nothing and selects as today. Partial admission below
+ * still requires a recorded wall_gap_mm on every island —
+ * a bbox-proven clip refuses whole, never partial.
  *
  * Per-loop admission (loopislandattr §4.1,
  * v426loopislandplanner): on a merged multi-loop layer the
@@ -7411,12 +7423,16 @@ export function pricedTravelSeconds(ordered: readonly E3Entry[]): {
  * reentrant face can sit anywhere inside the bbox gap) and
  * is trusted exactly as a classifier value. With no usable
  * layer bbox there is no bound to validate against and the
- * value is trusted as today; an absent wall_gap_mm still
- * never blocks. */
+ * value is trusted as today. */
 interface IslandFinishClip {
-  /** First clipping island's wall gap in record order —
-   * the refusal note's gap, as before. */
+  /** First clipping island's gap in record order — the
+   * refusal note's gap, as before. */
   gapMm: number;
+  /** Whether gapMm is a recorded wall_gap_mm or the bbox
+   * bound proving the clip with no usable wall_gap_mm —
+   * the refusal note names the source, never calling a
+   * bbox bound a wall gap. */
+  gapSource: "wall" | "bbox";
   /** Attributed clipped loop indices (partial only). */
   clippedLoops: number[];
   loopCount: number;
@@ -7430,6 +7446,7 @@ function islandFinishClip(
   const e = layer.est;
   const islands = e.islands ?? [];
   let gapMm: number | null = null;
+  let gapSource: "wall" | "bbox" = "wall";
   const validBox = (b: unknown): b is [number, number, number, number] =>
     Array.isArray(b) && b.length === 4 &&
     b.every((v) => typeof v === "number" && Number.isFinite(v)) &&
@@ -7458,26 +7475,58 @@ function islandFinishClip(
         ib[2] <= cb[2] + 0.002 && ib[3] <= cb[3] + 0.002;
     });
   };
+  const sideGap = (
+    ib: [number, number, number, number],
+    host: [number, number, number, number],
+  ) => Math.min(ib[0] - host[0], host[2] - ib[2], ib[1] - host[1], host[3] - ib[3]);
+  const insideBox = (
+    ib: [number, number, number, number],
+    host: [number, number, number, number],
+  ) => ib[0] >= host[0] - 0.002 && ib[1] >= host[1] - 0.002 &&
+    ib[2] <= host[2] + 0.002 && ib[3] <= host[3] + 0.002;
   for (const isl of islands) {
     if (childHosted(isl)) continue;
-    const gap = isl.wall_gap_mm;
-    if (typeof gap !== "number" || !Number.isFinite(gap) || gap < 0) continue;
     const ib = isl.bbox_mm;
     if (!validBox(ib)) continue;
-    let effective = gap;
-    if (lb !== null) {
-      if (ib[0] < lb[0] - 0.002 || ib[1] < lb[1] - 0.002 ||
-          ib[2] > lb[2] + 0.002 || ib[3] > lb[3] + 0.002) continue;
-      const bboxGap = Math.min(
-        ib[0] - lb[0], lb[2] - ib[2], ib[1] - lb[1], lb[3] - ib[3],
-      );
-      effective = Math.min(gap, bboxGap);
+    const gap = isl.wall_gap_mm;
+    if (typeof gap === "number" && Number.isFinite(gap) && gap >= 0) {
+      let effective = gap;
+      if (lb !== null) {
+        if (!insideBox(ib, lb)) continue;
+        effective = Math.min(gap, sideGap(ib, lb));
+      }
+      if (diaMm > effective + 0.01 + 1e-9) { gapMm = effective; break; }
+      continue;
     }
-    if (diaMm > effective + 0.01 + 1e-9) { gapMm = effective; break; }
+    // No usable wall_gap_mm: the bbox proof. Hosts are the
+    // layer bbox and, when attributed, the island's loop
+    // bbox (the bound estFinish subtracts on); each host
+    // proves on its own gap, hairline floor included. An
+    // island outside the layer bbox is a refused record,
+    // as in the recorded arm.
+    if (lb !== null && !insideBox(ib, lb)) continue;
+    const hosts: [number, number, number, number][] = [];
+    if (lb !== null) hosts.push(lb);
+    const rings0 = e.loop_rings;
+    if (
+      rings0 !== undefined && Number.isInteger(isl.loop_index) &&
+      isl.loop_index! >= 0 && isl.loop_index! < rings0.length
+    ) {
+      const ringBb = rings0[isl.loop_index!]!.bbox_mm;
+      if (validBox(ringBb) && insideBox(ib, ringBb)) hosts.push(ringBb);
+    }
+    const proving = hosts
+      .map((host) => sideGap(ib, host))
+      .filter((g) => g > 0.01 && diaMm > g + 0.01 + 1e-9);
+    if (proving.length > 0) {
+      gapMm = Math.min(...proving);
+      gapSource = "bbox";
+      break;
+    }
   }
   if (gapMm === null) return null;
   const refuse: IslandFinishClip = {
-    gapMm, clippedLoops: [], loopCount: e.loop_count ?? 1, partial: false,
+    gapMm, gapSource, clippedLoops: [], loopCount: e.loop_count ?? 1, partial: false,
   };
   const rings = e.loop_rings;
   const loops = e.loop_count;
@@ -7535,6 +7584,7 @@ function islandFinishClip(
   }
   return {
     gapMm,
+    gapSource,
     clippedLoops: [...clipped].sort((a, b) => a - b),
     loopCount: loops,
     partial: true,
@@ -7860,7 +7910,7 @@ function finishVariant(
         (clip?.partial
           ? partialClipNote(clip, "the rough allowance")
           : rescue !== null
-            ? `; island wall gap ${pyFormatFixed(clip!.gapMm, 2)} mm rescued by the step edge into ${rescue}`
+            ? `; ${clip!.gapSource === "bbox" ? `island bbox gap ${pyFormatFixed(clip!.gapMm, 2)} mm (no usable wall_gap_mm)` : `island wall gap ${pyFormatFixed(clip!.gapMm, 2)} mm`} rescued by the step edge into ${rescue}`
           : ""),
       seconds: estFinish(L, ftool, st, siblings),
       ...(clip?.partial
@@ -9147,6 +9197,9 @@ export function planTools(
           const rescue = clipGap !== null && bnCandidate !== null
             ? islandStepRescue(L, tool.dia_mm, layers, bnCandidate.stepover_mm)
             : null;
+          const clipGapLabel = clip !== null && !clip.partial && clip.gapSource === "bbox"
+            ? `island bbox gap ${pyFormatFixed(clip.gapMm, 2)} mm (no usable wall_gap_mm)`
+            : `island wall gap ${pyFormatFixed(clipGap ?? 0, 2)} mm`;
           if (filletRc !== null && filletRc > 0 && overcut === 0 && filletRc < tool.dia_mm / 2.0 && (clipGap === null || rescue !== null)) {
             // V4.17: the pocket floor is filleted — the flat tool
             // leaves the fillet volume uncut, so the plan carries
@@ -9191,7 +9244,7 @@ export function planTools(
                   (clip?.partial
                     ? partialClipNote(clip, "the allowance + fillet")
                     : rescue !== null
-                      ? `; island wall gap ${pyFormatFixed(clipGap!, 2)} mm rescued by the step edge into ${rescue}`
+                      ? `; ${clipGapLabel} rescued by the step edge into ${rescue}`
                     : ""),
                 estFinish(L, bnTool, st, layers),
               ),
@@ -9214,7 +9267,7 @@ export function planTools(
                 overcut > 0
                   ? `; floor fillet R${pyFormatFixed(filletRc, 2)} mm NOT cut (overcut pocket takes no finish pass)`
                   : clipGap !== null && filletRc < tool.dia_mm / 2.0
-                    ? `; floor fillet R${pyFormatFixed(filletRc, 2)} mm NOT cut (island wall gap ${pyFormatFixed(clipGap, 2)} mm clips a ${pyFormatFixed(tool.dia_mm, 2)} mm finish — the finish ring would not fly)`
+                    ? `; floor fillet R${pyFormatFixed(filletRc, 2)} mm NOT cut (${clipGapLabel} clips a ${pyFormatFixed(tool.dia_mm, 2)} mm finish — the finish ring would not fly)`
                     : `; floor fillet R${pyFormatFixed(filletRc, 2)} mm NOT cut (no bull-nose of this diameter carries it — needs R > ${pyFormatFixed(filletRc, 2)} mm)`;
             }
             assigned.push(entry(tool, "endmill", singleNote, estPocket(L, tool, st, null, 0.0, overcut), overcut));

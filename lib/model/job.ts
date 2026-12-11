@@ -200,8 +200,12 @@ export interface IslandRecord {
    * min_width; the planner reads it directly so a stored layer
    * whose min_width predates the fold still cannot select a
    * won't-fly finish. Absent means the layer predates the
-   * field: the planner prices/selects as today, never
-   * invented. Consumers validate it against the bbox side
+   * field: the planner then reads the island bbox side gap
+   * as the clip bound (the true gap never exceeds it), so a
+   * narrow bbox gap with a stale min_width still cannot
+   * select the clipped finish, while a wide one selects as
+   * today — never invented (v426absentwallgapplanner).
+   * Consumers validate it against the bbox side
    * gap, which the true gap never exceeds: an overstated
    * (bogus hand-written) value is clamped/refused, while an
    * understated one is unrefutable from stored fields and
