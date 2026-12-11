@@ -5318,6 +5318,8 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
       total += tabThick / feed;
     }
     let fullLoops = 0;
+    const fullLoopIdx = new Set<number>();
+    let tabPerimCount = -1;
     // Tab distribution reads the flown contour list:
     // lobeRecord.perims whenever the loop_outlines record
     // is complete (v426tabbedlobesplit, single-lobe and
@@ -5338,6 +5340,7 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
           : Array.from({ length: contours }, () => contourPerim / contours));
       const length = tabs!.length_mm;
       const totalPerim = perims.reduce((a, b) => a + b, 0);
+      tabPerimCount = perims.length;
       const placed = perims.map((per) => {
         if (totalPerim <= 0) return 0;
         const maxFit = Math.floor(per / (length * 1.5));
@@ -5365,7 +5368,7 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
       perims.forEach((per, i) => {
         const n = placed[i]!;
         if (n > 0 && per / n > length + 2 * toolR) transitions += 2 * n;
-        else if (n > 0) fullLoops += 1;
+        else if (n > 0) { fullLoops += 1; fullLoopIdx.add(i); }
       });
       if (perims.length === 1 && transitions > 0) transitions += 1;
       total += (transitions * tabThick) / plunge;
@@ -5382,10 +5385,53 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
       // With no starts the nominal stands. The retract
       // rapid is tabThick shorter per full-coverage loop
       // (tabHeight exit, above; v426tabbedretractrapid).
+      // Coincident contour starts
+      // (v426tabbedcoincidentstart): buildProfile skips the
+      // reposition entirely (retract, horizontal, plunge)
+      // when the tool already sits at the contour start,
+      // exactly for the cyclic consecutive pairs whose
+      // contour starts coincide. Provable from stored
+      // fields only when the pair's loops[] records carry
+      // equal start_mm AND equal finite offset_mm (flown
+      // contour start = start_mm - wallOff*offset_mm, so
+      // equal pairs coincide at any wallOff;
+      // differing/absent/bogus offsets prove nothing and
+      // price as today). Guarded on contourPerim > 0, and
+      // on flown === contours: a proven lobe split flies
+      // lobe starts the loops[] records do not name, so
+      // coincidence is unprovable there. A skipped loop
+      // flies no reposition, so it is also excluded from
+      // the full-coverage corrections (its tabHeight exit
+      // shortens no retract that never happens) when the
+      // tab perim list aligns with the contours.
+      const coincidentSkipIdx = new Set<number>();
+      if (hasStarts && contourPerim > 0 && flown === contours) {
+        for (let i = 0; i < contours; i++) {
+          const a = loops![(i + contours - 1) % contours]!;
+          const b = loops![i]!;
+          if (
+            a.start_mm[0] === b.start_mm[0] &&
+            a.start_mm[1] === b.start_mm[1] &&
+            a.offset_mm !== undefined &&
+            b.offset_mm !== undefined &&
+            Number.isFinite(a.offset_mm[0]) &&
+            Number.isFinite(a.offset_mm[1]) &&
+            a.offset_mm[0] === b.offset_mm[0] &&
+            a.offset_mm[1] === b.offset_mm[1]
+          ) {
+            coincidentSkipIdx.add(i);
+          }
+        }
+      }
+      const coincidentSkips = coincidentSkipIdx.size;
+      const repositionedFullLoops = tabPerimCount === contours
+        ? [...fullLoopIdx].filter((i) => !coincidentSkipIdx.has(i)).length
+        : fullLoops;
       total +=
-        flown * ((gap + depth) / RAPID_MM_S + (gap + depth) / plunge) -
-        (fullLoops * tabThick) / plunge -
-        (fullLoops * tabThick) / RAPID_MM_S +
+        (flown - coincidentSkips) *
+          ((gap + depth) / RAPID_MM_S + (gap + depth) / plunge) -
+        (repositionedFullLoops * tabThick) / plunge -
+        (repositionedFullLoops * tabThick) / RAPID_MM_S +
         (hasStarts ? path + ret + extraLobes * APPROACH_MM : flown * APPROACH_MM) / RAPID_MM_S;
     }
   }
