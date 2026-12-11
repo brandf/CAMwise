@@ -4659,10 +4659,26 @@ export function estFacing(
     // the miter price. A malformed field (non-array, incl.
     // null) or entry (non-array) prices the fallback, never
     // throws or charges by coercion.
+    // Aggregate guard (v426inwardkinkagg): per-entry
+    // plausibility does not bound the sum — 600 x
+    // [0.14,0,9999] (term sum 168, under the 1000 cap)
+    // priced 34.234 vs miter 16.439 with no arcs to carry
+    // the junctions. A kink junction sits next to an arc,
+    // so a classifier record carries at most 2 kink
+    // junctions per contour_arcs entry (merged records
+    // concat both lists); the charged count must stay
+    // within 2*arcs + 2/loop (pair-per-loop slack keeps
+    // the single/pair hand form byte-identical), and the
+    // charged term sum within 1000/loop, mirroring
+    // kinkjoinbogus's outward excess cap. Bogus aggregate
+    // prices the absent-sharp fallback via degenerateTerm;
+    // gated-off entries are not charged and do not trigger.
     const kinkJoins = e.contour_kink_joins;
     if (kinkJoins !== undefined && !Array.isArray(kinkJoins)) {
       degenerateTerm = true;
     }
+    let kinkCharged = 0;
+    let kinkTermSum = 0;
     for (const entry of Array.isArray(kinkJoins) ? kinkJoins : []) {
       if (!Array.isArray(entry)) {
         degenerateTerm = true;
@@ -4681,9 +4697,17 @@ export function estFacing(
         ) {
           degenerateTerm = true;
         } else {
+          kinkCharged++;
+          kinkTermSum += delta + 2 * Math.tan(delta / 2);
           contourLen += toolR * (delta + 2 * Math.tan(delta / 2));
         }
       }
+    }
+    if (
+      kinkCharged > 2 * (e.contour_arcs?.length ?? 0) + 2 * contourLoops ||
+      kinkTermSum > DEGENERATE_CONTOUR_SHARP_CAP * contourLoops
+    ) {
+      degenerateTerm = true;
     }
     let pinched = false;
     for (const [theta, r, swingDMax, swingDMin] of e.contour_arcs ?? []) {

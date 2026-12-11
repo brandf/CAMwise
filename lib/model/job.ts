@@ -820,7 +820,11 @@ export interface LayerEstimate {
    * dMax ≤ 9999 (the never-refuses sentinel), or a malformed
    * field/entry, prices the absent-sharp fallback instead
    * of charging (v426kinkwindowinward); gated-off windows
-   * keep the miter price. */
+   * keep the miter price. Aggregate guard
+   * (v426inwardkinkagg): estFacing prices the absent-sharp
+   * fallback when the charged entries outnumber the arcs
+   * that could carry them (count > 2*contour_arcs + 2/loop)
+   * or their term sum passes 1000/loop. */
   contour_kink_joins?: [number, number, number][];
   /** Outer-notch trim records (v426trimrecord, outersteiner
    * §4.1): one [width_mm, depth_mm, landPrev_mm, landNext_mm]
