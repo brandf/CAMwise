@@ -245,8 +245,10 @@ describe("estFinish: identity-incomplete merged siblings still guard", () => {
     guard(merged([95, 45, 145, 95]));
   });
 
-  test("other ring near the island (gap 5 east): priced as today", () => {
-    guard(merged([100, 45, 150, 95]));
+  test("other ring within a diameter of the island (gap 1 east): priced as today", () => {
+    // Ring bbox reaches island bbox + dia — the guard's
+    // reaching over-approx (annular/notch class) stands.
+    guard(merged([96, 45, 146, 95]));
   });
 
   test("other ring without bbox (islandless loop form): priced as today", () => {

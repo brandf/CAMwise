@@ -11738,7 +11738,16 @@ function inferredIslandHost(
  * alone does not exempt — an equal-bbox multi-loop
  * sibling (merged bbox coincidence, one loop a notch strip
  * sharing a reentrant wall) can rescue, so
- * identity-incomplete siblings guard as today.
+ * identity-incomplete siblings guard as today. Merged
+ * form (v426deepermergedguard): own deeper merged with
+ * another pocket at the same depth exempts by per-loop
+ * identity — complete consistent loop_rings, every ring
+ * bbox present and unioning to the sibling bbox, exactly
+ * one ring the host loop, every other ring non-rescuing
+ * under the guard's bbox geometry (merged own/disjoint
+ * flies 30 + clip skip, 46.896; base est 65.806). A ring
+ * without bbox (islandless loop — ring bbox is emitted
+ * only on island loops) still guards.
  *
  * Absent /
  * null / short / non-array / degenerate / non-finite child
@@ -11928,6 +11937,10 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
     // The host loop's stored-field identity, for the
     // own-deeper-layer exemption in stepPossible below.
     type LoopIdentity = { perim?: number; shrink?: number };
+    const identityMatch = (a: number | undefined, b: number | undefined): boolean =>
+      typeof a === "number" && Number.isFinite(a) && a > 0 &&
+      typeof b === "number" && Number.isFinite(b) &&
+      Math.abs(a - b) <= 0.002; // both 3 dp rounded
     const ownDeeperLayer = (
       other: PlanInputLayer,
       sb: Bbox,
@@ -11938,42 +11951,25 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
         return false;
       }
       const oe = other.est;
-      const match = (a: number | undefined, b: number | undefined): boolean =>
-        typeof a === "number" && Number.isFinite(a) && a > 0 &&
-        typeof b === "number" && Number.isFinite(b) &&
-        Math.abs(a - b) <= 0.002; // both 3 dp rounded
       return (
         oe.loop_count === 1 &&
         sb.every((v, i) => Math.abs(v - loopBb[i]!) <= TOL) &&
-        match(identity.perim, oe.perimeter_mm) &&
-        match(identity.shrink, oe.shrink)
+        identityMatch(identity.perim, oe.perimeter_mm) &&
+        identityMatch(identity.shrink, oe.shrink)
       );
     };
-    // Can this sibling put a step edge where it rescues the
-    // proving island? Over-approx, safe direction only:
-    // no bbox proves nothing (classify's THROUGH_CUT carries
-    // none); touching the proving side of the loop bbox
-    // (bbox proof only — the wall_gap proof has no proving
-    // side, and a step edge away from the island does not
-    // rescue the ring); or reaching within a diameter of
-    // the island (annular deeper pocket, notch wall) —
-    // except a profile bbox strictly containing the merged
-    // layer, which is the part outline (PROFILE_THRU), not
-    // a step edge at the island. Containing only the
-    // clipped loop does not exempt: that profile loop can
-    // share the island-side wall.
-    const stepPossible = (
+    // The guard's bbox geometry for one bbox (a whole sibling
+    // or one merged ring): touching the proving side, or
+    // reaching within a diameter of the island, except the
+    // outline profile. See stepPossible below.
+    const bboxStepPossible = (
+      other: PlanInputLayer,
+      sb: Bbox,
       ib: Bbox,
       loopBb: Bbox | null,
       proving: boolean[] | null,
-      identity?: LoopIdentity,
-      noOutlineExemption = false,
-    ): boolean => siblings === undefined || qualifying.some((other) => {
-      const sb = other.est.bbox_mm;
-      if (!validBox(sb)) return true;
-      // The host loop's own deeper layer cannot rescue the
-      // ring (see doc): exempt, whatever side it touches.
-      if (ownDeeperLayer(other, sb, loopBb, identity)) return false;
+      noOutlineExemption: boolean,
+    ): boolean => {
       const overlap = (a0: number, a1: number, b0: number, b1: number) =>
         a0 <= b1 + TOL && b0 <= a1 + TOL;
       if (proving !== null && loopBb !== null) {
@@ -12003,6 +11999,114 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
         sb[0] < outlineBb[0] - TOL && sb[1] < outlineBb[1] - TOL &&
         sb[2] > outlineBb[2] + TOL && sb[3] > outlineBb[3] + TOL;
       return !outlineProfile;
+    };
+    // Merged own deeper (childdeeperguard §4.1,
+    // v426deepermergedguard): the host's own deeper loop
+    // merged with another pocket at the same depth — the
+    // sibling bbox/perimeter/shrink are union/sums, so the
+    // single-loop identity above cannot see it and the guard
+    // priced the phantom (child clipped + merged own/
+    // disjoint deeper: generator 30 moves + clip skip, flown
+    // 46.896, base est 65.806). Per-loop identity instead:
+    // loop_rings complete and consistent (pocketLoopRings),
+    // every ring bbox present and unioning to the sibling
+    // bbox, exactly one ring the host loop by identity, and
+    // every other ring non-rescuing under bboxStepPossible.
+    // Island/child sub-loop bboxes must lie inside a ring
+    // bbox (their boundaries are then bounded by that ring's
+    // geometry; an escaping record is not classifier-shaped
+    // and guards). Ring bbox is emitted only on island loops
+    // today, so a merged sibling whose other loop is
+    // islandless still guards — safe over-price.
+    const mergedOwnDeeper = (
+      other: PlanInputLayer,
+      sb: Bbox,
+      ib: Bbox,
+      loopBb: Bbox | null,
+      proving: boolean[] | null,
+      identity: LoopIdentity | undefined,
+      noOutlineExemption: boolean,
+    ): boolean => {
+      if (other.operation !== "pocket" || loopBb === null || identity === undefined) {
+        return false;
+      }
+      const oe = other.est;
+      const n = oe.loop_count;
+      if (typeof n !== "number" || !Number.isInteger(n) || n <= 1) return false;
+      const rings = pocketLoopRings(other, n);
+      if (rings === null) return false;
+      const ringBbs: Bbox[] = [];
+      for (const r of rings) {
+        if (!validBox(r.bbox_mm)) return false;
+        ringBbs.push(r.bbox_mm);
+      }
+      const union: Bbox = [
+        Math.min(...ringBbs.map((b) => b[0])),
+        Math.min(...ringBbs.map((b) => b[1])),
+        Math.max(...ringBbs.map((b) => b[2])),
+        Math.max(...ringBbs.map((b) => b[3])),
+      ];
+      if (!union.every((v, i) => Math.abs(v - sb[i]!) <= TOL)) return false;
+      let own = 0;
+      for (let i = 0; i < rings.length; i++) {
+        const r = rings[i]!;
+        const rb = ringBbs[i]!;
+        if (
+          rb.every((v, j) => Math.abs(v - loopBb[j]!) <= TOL) &&
+          identityMatch(identity.perim, r.perim_mm) &&
+          identityMatch(identity.shrink, r.shrink)
+        ) {
+          own++;
+        } else if (bboxStepPossible(other, rb, ib, loopBb, proving, noOutlineExemption)) {
+          return false;
+        }
+      }
+      if (own !== 1) return false;
+      const insideRing = (b: unknown): boolean =>
+        validBox(b) && ringBbs.some((rb) =>
+          b[0] >= rb[0] - 0.002 && b[1] >= rb[1] - 0.002 &&
+          b[2] <= rb[2] + 0.002 && b[3] <= rb[3] + 0.002);
+      if (oe.island_count !== undefined &&
+          oe.island_count !== (oe.islands?.length ?? 0)) return false;
+      for (const isl of oe.islands ?? []) {
+        if (!insideRing(isl.bbox_mm)) return false;
+      }
+      for (const child of oe.child_outers ?? []) {
+        if (!insideRing(child.bbox_mm)) return false;
+      }
+      return true;
+    };
+    // Can this sibling put a step edge where it rescues the
+    // proving island? Over-approx, safe direction only:
+    // no bbox proves nothing (classify's THROUGH_CUT carries
+    // none); touching the proving side of the loop bbox
+    // (bbox proof only — the wall_gap proof has no proving
+    // side, and a step edge away from the island does not
+    // rescue the ring); or reaching within a diameter of
+    // the island (annular deeper pocket, notch wall) —
+    // except a profile bbox strictly containing the merged
+    // layer, which is the part outline (PROFILE_THRU), not
+    // a step edge at the island. Containing only the
+    // clipped loop does not exempt: that profile loop can
+    // share the island-side wall.
+    const stepPossible = (
+      ib: Bbox,
+      loopBb: Bbox | null,
+      proving: boolean[] | null,
+      identity?: LoopIdentity,
+      noOutlineExemption = false,
+    ): boolean => siblings === undefined || qualifying.some((other) => {
+      const sb = other.est.bbox_mm;
+      if (!validBox(sb)) return true;
+      // The host loop's own deeper layer cannot rescue the
+      // ring (see doc): exempt, whatever side it touches —
+      // single-loop by identity, or merged with another
+      // pocket by per-loop identity.
+      if (ownDeeperLayer(other, sb, loopBb, identity)) return false;
+      if (mergedOwnDeeper(other, sb, ib, loopBb, proving, identity, noOutlineExemption)) {
+        return false;
+      }
+      return bboxStepPossible(other, sb, ib, loopBb, proving, noOutlineExemption);
     });
     // Proving-face guard (v426wallgapface): when the record
     // carries the outer line segment attaining wall_gap_mm,
