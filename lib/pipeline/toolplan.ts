@@ -6303,6 +6303,25 @@ function estPocketIsland(
     outline?: { segs: Seg[]; pts: Pt[]; area: number };
     outlineCentreIn?: boolean;
     outlineWholly?: boolean;
+    /** Non-rect, non-circular child sets only
+     * (v426childringclassify): bbox half extents + start
+     * signs for shape-true ring classify. Ring lengths are
+     * already shape-true (perim - shrink*dK), but the disc
+     * classify (rK = cw/2 - dK) never reaches an island in
+     * a tall child's top (rings price closed/unclipped) and
+     * its run length is the disc arc, not the ring's (a
+     * wide child's clipped ring priced 125.8 against a
+     * shape-true ringLen of 84.5). Classify instead on the
+     * inset bbox rect (half extents hw-dK, hh-dK — its
+     * edges are the outline's extreme lines) and scale kept
+     * interval lengths by ringLen/rectPerim, the
+     * filled-ring scaling pattern. Rect children
+     * (rectCorner) and proven circles (circular) keep
+     * their exact models byte-identical, as do square
+     * children (the disc is at least centred on a square
+     * bbox; its corner forms are bound pins of the assign
+     * slices — filed). */
+    childRing?: { hw: number; hh: number; sx: number; sy: number };
   }
   const bboxArea = (b: [number, number, number, number]) => (b[2] - b[0]) * (b[3] - b[1]);
   const contains = (outer: [number, number, number, number], inner: [number, number, number, number]) =>
@@ -6368,6 +6387,10 @@ function estPocketIsland(
       atCornerY &&
       Math.abs(c.perimeter_mm - 2 * (cw + ch)) <= 0.01 &&
       Math.abs(c.shrink - 8) <= 0.01;
+    const isCircularChild =
+      cw > 0 &&
+      Math.abs(cw - ch) <= 0.01 &&
+      Math.abs(c.perimeter_mm - Math.PI * cw) <= 0.05;
     sets.push({
       cx: ccx,
       cy: ccy,
@@ -6414,10 +6437,17 @@ function estPocketIsland(
         : {}),
       startDir: { x: (c.start_mm[0] - ccx) / dirLen, y: (c.start_mm[1] - ccy) / dirLen },
       islands: [],
-      circular:
-        cw > 0 &&
-        Math.abs(cw - ch) <= 0.01 &&
-        Math.abs(c.perimeter_mm - Math.PI * cw) <= 0.05,
+      circular: isCircularChild,
+      ...(!isRectChild && !isCircularChild && cw > 0 && ch > 0 && Math.abs(cw - ch) > 0.01
+        ? {
+            childRing: {
+              hw: cw / 2,
+              hh: ch / 2,
+              sx: c.start_mm[0] < ccx ? -1 : 1,
+              sy: c.start_mm[1] < ccy ? -1 : 1,
+            },
+          }
+        : {}),
       // Raw collapse bound (v426islandcollapse), except a
       // filled notch (v426fillednotchchild): the filled
       // outline forms where the raw collapse vanishes.
@@ -7887,16 +7917,30 @@ function estPocketIsland(
       // is proven (rect keep zone or circle disc); an
       // unproven island keeps the disc classify on the
       // bbox circle byte-identical (v426ringclipbboxcircle).
+      // Non-rect non-circular child: inset-bbox-rect classify
+      // scaled to shape-true ringLen (v426childringclassify).
       const childRectA = set.rectRing ? set.rectRing.hw - dK : 0;
       const childRectB = set.rectRing ? set.rectRing.hh - dK : 0;
       if (set.rectRing && (islRectProven || islCircleProven) && (childRectA <= 0 || childRectB <= 0)) {
         break; // inset rectangle collapsed; deeper rings form no more
       }
+      const childA = set.childRing ? set.childRing.hw - dK : 0;
+      const childB = set.childRing ? set.childRing.hh - dK : 0;
       const cls = bayCls ?? (set.rect
         ? classifyRect(set, rectA, rectB, set.rect.sx, set.rect.sy)
         : set.rectRing && (islRectProven || islCircleProven)
           ? classifyRect(set, childRectA, childRectB, set.rectRing.sx, set.rectRing.sy)
-          : classify(set, rK));
+          : set.childRing && childA > 0 && childB > 0
+            ? (() => {
+                const c = classifyRect(set, childA, childB, set.childRing.sx, set.childRing.sy);
+                if (c.kind !== "runs") return c;
+                const scale = ringLen / (4 * (childA + childB));
+                return {
+                  kind: "runs" as const,
+                  runs: c.runs.map((run) => ({ ...run, len: run.len * scale })),
+                };
+              })()
+            : classify(set, rK));
       if (cls.kind === "empty") {
         // An empty ring produces NO item in the generator's
         // ring list (pocketRings does not push it), so it
