@@ -4460,8 +4460,12 @@ export function bayGapRingMm(
  *   is the generator's floorR-capped ring pitch, not the raw
  *   stepover — estPocketPitchMm).
  * - Narrow slot-like pocket: the cutting length per level is
- *   the sum of its concentric rings, not area/pitch.
- * The estimate takes the smaller of the two cutting times.
+ *   the sum of its concentric rings, not area/pitch — priced
+ *   uncapped (v426slotmrrcap): the generator traverses every
+ *   ring whether or not the descriptor area tiles them, so
+ *   min(mrrT, ringT) under-priced exactly where the area
+ *   stopped describing the traversal (slotR at the gate,
+ *   allowance-adjusted area, overcut-expanded rings).
  * (V4.24 slice 5: the broad branch is ALSO capped by the
  * full ring sum — cutT = min(mrrT, fullT) — because the
  * generator traverses every ring once per level, so the ring
@@ -8561,7 +8565,7 @@ export function estPocket(
   // (real-container P02 D1.50: 6.38 s vs the true 12.76 s).
   // No ring-0 ramp delta on top of the MRR (v426ramphoriz
   // decision): the MRR is an area sweep, not a traversal sum,
-  // and the slot/else branches likewise add no delta when the
+  // and the else branch likewise adds no delta when the
   // MRR wins their min — the ramp's 3D excess is priced only
   // where the cut term is the ring traversal itself.
   const mrrT = (nPasses * area) / Math.max(feed * estPocketPitchMm(tool, stepover), 0.01);
@@ -8711,11 +8715,29 @@ export function estPocket(
       for (const len of ring0Lens) ring0Ramp += Math.hypot(len, drop);
     }
     const ringT = (ringLen * nPasses + ring0Ramp) / feed;
-    cutT = Math.min(mrrT, ringT);
+    // No MRR cap on the slot ring sum (v426slotmrrcap,
+    // slotovercut §4.1): the generator traverses every ring
+    // once per level, so ringT IS the flown traversal; the
+    // area sweep only bounds it while the descriptor area
+    // tiles the rings (consistent rect census ringT/mrrT
+    // 0.53-0.92, byte-identical there). Where the area stops
+    // describing the traversal — slotR at the 0.7 gate with
+    // low shrink, the allowance-adjusted area override, or
+    // overcut-expanded rings (oc3 80x12 ringT 16.237 >
+    // mrrT 12.598 once genWallOff lengths stack) — the cap
+    // under-priced the cut and the feed term below was
+    // dropped with it. The slotR gate bounds the exposure
+    // (perim <= 2*area/(0.7*minWidth), rings <=
+    // minWidth/(2*pitch)+1), so no perim>>area explosion
+    // reaches this branch; the else branch keeps its cap
+    // for exactly that record class. Feed term unconditional,
+    // else-branch parity: the generator feeds between rings
+    // whichever cut form prices.
+    cutT = ringT;
     const gapSum = traversedRingGaps(rings, pitch, toolR).reduce((a, b) => a + b, 0);
     const fac = ringFeedFactor(layer);
     if (contours === 1) spanMm = gapSum * pitch * fac;
-    if (ringT <= mrrT) feedT = (gapSum * pitch * fac * nPasses) / feed;
+    feedT = (gapSum * pitch * fac * nPasses) / feed;
   } else {
     cutT = mrrT;
     // Else-branch ring structure (V4.23 span, V4.24 slice 5

@@ -119,13 +119,13 @@ describe("slot MRR cap: ring traversal priced, feed term kept", () => {
     // 0.017923 + feedT 0.169333 over the capped 21.184304.
     expect(
       estPocket(layer({ ...TAPERED, shrink: 8 }), tool, st, null, 0, 0),
-    ).toBeCloseTo(21.37156, 6);
+    ).toBeCloseTo(21.371560517, 6);
   });
 
   test("allowance-adjusted area override: mrrT shrink does not cap rings", () => {
     // Call-site form area - perim*allowance = 6000 - 1024.
     expect(estPocket(layer(SLOT_500x12), tool, st, 4976, 1, 0)).toBeCloseTo(
-      99.860979606,
+      99.860816877,
       6,
     );
   });
