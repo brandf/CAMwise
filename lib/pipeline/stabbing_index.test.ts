@@ -25,9 +25,11 @@
 // Prices below are measured on base; the fix is perf-only,
 // so every price pin must stand byte-identical (3 dp) and
 // only the two timing bounds are RED on base. Bounds are
-// set ~3x under the loaded base best and an order of
-// magnitude over the indexed path, so VM load does not
-// flip them. Child/island count price stays unbounded-
+// process CPU ms, not wall: the fleet runs dozens of
+// parallel lines (load average 40 during the census, wall
+// inflated 20-45x), and CPU is the resource the index
+// bounds. Each bound sits well under the base CPU time
+// and several times over the indexed path's. Child/island count price stays unbounded-
 // linear by decision (recordcountexplosion §4.3) — no cap.
 //
 // Run: bun test lib/pipeline/stabbing_index.test.ts
@@ -154,9 +156,10 @@ function annLedges(n: number, mode: "neardup" | "identical" | "far") {
 }
 
 function timed(fn: () => number): [number, number] {
-  const t0 = performance.now();
+  const c0 = process.cpuUsage();
   const v = fn();
-  return [v, performance.now() - t0];
+  const c = process.cpuUsage(c0);
+  return [v, (c.user + c.system) / 1000];
 }
 
 describe("stabbing index: prices exact, near-duplicate scans bounded", () => {
@@ -238,7 +241,7 @@ describe("stabbing index: prices exact, near-duplicate scans bounded", () => {
     const form = hostForm(6000, 6000);
     const [price, ms] = timed(() => estFinish(form, tool, st));
     expect(price).toBeCloseTo(64720.624, 3);
-    expect(ms).toBeLessThan(500);
+    expect(ms).toBeLessThan(100);
   }, 120000);
 
   test("RED: 3000 near-duplicate interval obstacles are bounded", () => {
@@ -247,6 +250,6 @@ describe("stabbing index: prices exact, near-duplicate scans bounded", () => {
     const [price, ms] = timed(() =>
       estPocket(form, tool, st, null, 0, 0.66));
     expect(price).toBeCloseTo(32.192, 3);
-    expect(ms).toBeLessThan(1000);
+    expect(ms).toBeLessThan(200);
   }, 120000);
 });

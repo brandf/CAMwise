@@ -708,6 +708,122 @@ function plausibleOffsetDir(v: unknown): v is [number, number] {
   return plausibleRecordPoint(v) && Math.hypot(v[0], v[1]) <= 4.01;
 }
 
+/** Smallest-area containing-box stabbing index
+ * (v426stabbingindex): island -> child-host attribution
+ * scanned every host per island, and distinct
+ * near-duplicate hosts covering the island centre without
+ * containing the island defeat identical-dedupe and
+ * centre-cell grids (recordcountexplosion §4.1: the scan
+ * stays linear per island). This is a kd-tree over the
+ * host boxes' four sides with branch-and-bound: each node
+ * carries the aggregate bounds (min x0/y0, max x1/y1 —
+ * a node whose aggregates cannot contain the query box
+ * holds no containing host) and the minimum host area
+ * (a node that cannot beat the best containing host found
+ * so far is pruned; ties keep the earliest host in input
+ * order, the linear scan's strict-< rule). Split on the
+ * widest-spread side at the median, leaves of <= 8.
+ * Near-duplicate clusters separate by the side they fail,
+ * so mixed-side failures prune in O(log m) nodes instead
+ * of O(m) hosts per island; the worst case (an antichain
+ * of hosts on the containment boundary) degrades to the
+ * linear scan, never worse in order. Memory O(m) nodes.
+ * Query semantics are exactly the scan's: box contains
+ * inner within tol on every side, smallest area wins. */
+type HostBbox = [number, number, number, number];
+interface HostIndex<T> {
+  query(inner: HostBbox, tol: number): T | null;
+}
+function buildHostIndex<T>(
+  hosts: { box: HostBbox; value: T }[],
+): HostIndex<T> {
+  interface Entry { box: HostBbox; area: number; order: number; value: T }
+  interface Node {
+    minX0: number; minY0: number; maxX1: number; maxY1: number;
+    minArea: number; minOrder: number;
+    entries: Entry[] | null; left: Node | null; right: Node | null;
+  }
+  const build = (entries: Entry[]): Node => {
+    let minX0 = Infinity, minY0 = Infinity;
+    let maxX1 = -Infinity, maxY1 = -Infinity;
+    let minArea = Infinity, minOrder = Infinity;
+    const lo = [Infinity, Infinity, Infinity, Infinity];
+    const hi = [-Infinity, -Infinity, -Infinity, -Infinity];
+    for (const e of entries) {
+      minX0 = Math.min(minX0, e.box[0]);
+      minY0 = Math.min(minY0, e.box[1]);
+      maxX1 = Math.max(maxX1, e.box[2]);
+      maxY1 = Math.max(maxY1, e.box[3]);
+      minArea = Math.min(minArea, e.area);
+      minOrder = Math.min(minOrder, e.order);
+      for (let d = 0; d < 4; d++) {
+        lo[d] = Math.min(lo[d]!, e.box[d]!);
+        hi[d] = Math.max(hi[d]!, e.box[d]!);
+      }
+    }
+    const node: Node = {
+      minX0, minY0, maxX1, maxY1, minArea, minOrder,
+      entries: null, left: null, right: null,
+    };
+    let dim = 0;
+    for (let d = 1; d < 4; d++) {
+      if (hi[d]! - lo[d]! > hi[dim]! - lo[dim]!) dim = d;
+    }
+    if (entries.length <= 8 || hi[dim]! - lo[dim]! <= 0) {
+      node.entries = entries;
+      return node;
+    }
+    const sorted = [...entries].sort(
+      (a, b) => a.box[dim]! - b.box[dim]! || a.order - b.order);
+    const mid = sorted.length >> 1;
+    node.left = build(sorted.slice(0, mid));
+    node.right = build(sorted.slice(mid));
+    return node;
+  };
+  const root = hosts.length > 0
+    ? build(hosts.map((h, order) => ({
+        box: h.box,
+        area: (h.box[2] - h.box[0]) * (h.box[3] - h.box[1]),
+        order, value: h.value,
+      })))
+    : null;
+  return {
+    query(inner: HostBbox, tol: number): T | null {
+      if (root === null) return null;
+      let best: Entry | null = null;
+      const stack: Node[] = [root];
+      while (stack.length > 0) {
+        const node = stack.pop()!;
+        if (
+          node.minX0 > inner[0] + tol || node.minY0 > inner[1] + tol ||
+          node.maxX1 < inner[2] - tol || node.maxY1 < inner[3] - tol
+        ) continue;
+        if (best !== null && (
+          node.minArea > best.area ||
+          (node.minArea === best.area && node.minOrder >= best.order)
+        )) continue;
+        if (node.entries !== null) {
+          for (const e of node.entries) {
+            if (
+              e.box[0] <= inner[0] + tol && e.box[1] <= inner[1] + tol &&
+              e.box[2] >= inner[2] - tol && e.box[3] >= inner[3] - tol &&
+              (best === null || e.area < best.area ||
+                (e.area === best.area && e.order < best.order))
+            ) best = e;
+          }
+        } else {
+          // Visit the smaller-min-area child first so the
+          // area bound prunes the sibling sooner.
+          const l = node.left!, r = node.right!;
+          if (l.minArea <= r.minArea) stack.push(r, l);
+          else stack.push(l, r);
+        }
+      }
+      return best === null ? null : best.value;
+    },
+  };
+}
+
 type IslandRec = NonNullable<LayerEstimate["islands"]>[number];
 type ChildRec = NonNullable<LayerEstimate["child_outers"]>[number];
 
@@ -1771,6 +1887,63 @@ function roundedRectSdf(
     Math.min(Math.max(qx, qy), 0) - r;
 }
 
+/** Analytic forbidden interval of one obstacle on one
+ * axis-aligned ring edge, in ring-perimeter coordinates
+ * (v426stabbingindex): the set {sdf <= clear} on the edge
+ * is the rounded rect expanded by clear (radius r+clear)
+ * intersected with the edge line — O(1), where the exact
+ * path pays a ternary+bisect (~280 sdf evals). Returns
+ * null when empty, the full edge when the analytic form
+ * does not apply (non-axis edge, degenerate/hostile
+ * obstacle, negative clear) so the caller falls back to
+ * the exact path. Used only as a prefilter / covered-skip
+ * bound: intervals that reach the price still come from
+ * the exact ternary+bisect below, so endpoints are the
+ * same floats as before. */
+function edgeObstacleInterval(
+  a: [number, number], b: [number, number],
+  s0: number, len: number,
+  ob: { bbox: [number, number, number, number]; r: number; clear: number },
+): [number, number] | null {
+  const full: [number, number] = [s0, s0 + len];
+  const [bx0, by0, bx1, by1] = ob.bbox;
+  if (
+    !Number.isFinite(bx0) || !Number.isFinite(by0) ||
+    !Number.isFinite(bx1) || !Number.isFinite(by1) ||
+    !Number.isFinite(ob.r) || !Number.isFinite(ob.clear) ||
+    ob.clear < 0 || ob.r < 0
+  ) return full;
+  const cx = (bx0 + bx1) / 2, cy = (by0 + by1) / 2;
+  const hw = (bx1 - bx0) / 2, hh = (by1 - by0) / 2;
+  if (!(hw > 0) || !(hh > 0) || ob.r > hw || ob.r > hh) return full;
+  const R = ob.r + ob.clear;
+  if (a[1] === b[1]) {
+    const qy = Math.abs(a[1] - cy) - (hh - ob.r);
+    if (qy > R) return null;
+    const qxMax = qy <= 0 ? R : Math.sqrt(Math.max(0, R * R - qy * qy));
+    const half = hw - ob.r + qxMax;
+    const xLo = Math.max(Math.min(a[0], b[0]), cx - half);
+    const xHi = Math.min(Math.max(a[0], b[0]), cx + half);
+    if (!(xHi > xLo)) return null;
+    return a[0] <= b[0]
+      ? [s0 + (xLo - a[0]), s0 + (xHi - a[0])]
+      : [s0 + (a[0] - xHi), s0 + (a[0] - xLo)];
+  }
+  if (a[0] === b[0]) {
+    const qx = Math.abs(a[0] - cx) - (hw - ob.r);
+    if (qx > R) return null;
+    const qyMax = qx <= 0 ? R : Math.sqrt(Math.max(0, R * R - qx * qx));
+    const half = hh - ob.r + qyMax;
+    const yLo = Math.max(Math.min(a[1], b[1]), cy - half);
+    const yHi = Math.min(Math.max(a[1], b[1]), cy + half);
+    if (!(yHi > yLo)) return null;
+    return a[1] <= b[1]
+      ? [s0 + (yLo - a[1]), s0 + (yHi - a[1])]
+      : [s0 + (a[1] - yHi), s0 + (a[1] - yLo)];
+  }
+  return full;
+}
+
 /** Distance from a segment to a rect (0 on touch/cross). */
 function segRectDistEst(
   a: [number, number], b: [number, number],
@@ -2141,6 +2314,46 @@ function estPocketFilled(
     Math.min(n.bbox_mm[0], n.bbox_mm[2]), Math.min(n.bbox_mm[1], n.bbox_mm[3]),
     Math.max(n.bbox_mm[0], n.bbox_mm[2]), Math.max(n.bbox_mm[1], n.bbox_mm[3]),
   ]);
+  // Interval obstacles, built once for every ring and
+  // identical-deduped (v426stabbingindex +
+  // v426recordcountexplosion): a duplicate obstacle's
+  // forbidden interval is the same interval, so the union
+  // is unchanged; distinct near-duplicates are bounded
+  // per edge by the analytic covered-skip below. Ledge
+  // boxes are normalised (filledsamplerfrag) and carry
+  // island: false; islands island: true for the sampler
+  // exemption, and the dedupe key keeps the flag.
+  const obstacles: {
+    bbox: [number, number, number, number]; r: number; clear: number;
+    island: boolean;
+  }[] = [];
+  {
+    const seen = new Set<string>();
+    const push = (ob: (typeof obstacles)[number]) => {
+      const key = `${ob.bbox[0]},${ob.bbox[1]},${ob.bbox[2]},${ob.bbox[3]},${ob.r},${ob.clear},${ob.island}`;
+      if (!seen.has(key)) { seen.add(key); obstacles.push(ob); }
+    };
+    for (const rect of ledgeRects) {
+      push({ bbox: rect, r: 0, clear: toolR - 0.01, island: false });
+    }
+    for (const isl of islands) {
+      const iw = isl.bbox_mm[2] - isl.bbox_mm[0];
+      const ih = isl.bbox_mm[3] - isl.bbox_mm[1];
+      const r = Math.max(0, Math.min(Math.min(iw, ih) / 2,
+        (2 * (iw + ih) - isl.perim_mm) / (8 - 2 * Math.PI)));
+      push({ bbox: isl.bbox_mm, r, clear: wallOff - 0.01, island: true });
+    }
+  }
+  // Ledge boxes for the chord safety check, identical-
+  // deduped (the check is an every over the set).
+  const ledgeBoxes: [number, number, number, number][] = [];
+  {
+    const seen = new Set<string>();
+    for (const rect of ledgeRects) {
+      const key = rect.join(",");
+      if (!seen.has(key)) { seen.add(key); ledgeBoxes.push(rect); }
+    }
+  }
   // Interval ring model (unconditional, see header).
   // Obstacles with their offset geometry precomputed
   // (v426filledperf): sdf(p) <= clear is the rounded rect
@@ -2399,8 +2612,21 @@ function estPocketFilled(
       // Else forward chord only when ledge-safe (generator
       // decision); backward flat ends at the run start.
       const whole = merged.length === 0;
-      const ledgeSafe = ledgeRects.every((rect) =>
-        segRectDistEst(end, start, rect, toolR - 0.01 - 1e-9) >= toolR - 0.01 - 1e-9);
+      // AABB prefilter (v426stabbingindex): a ledge box
+      // clear of the chord segment's AABB expanded by the
+      // threshold is farther than the threshold from the
+      // segment itself; only overlapping boxes pay the
+      // exact segment-rect distance. Same every-semantics
+      // over the identical-deduped ledge boxes.
+      const safeThr = toolR - 0.01 - 1e-9;
+      const segMinX = Math.min(start[0], end[0]) - safeThr;
+      const segMaxX = Math.max(start[0], end[0]) + safeThr;
+      const segMinY = Math.min(start[1], end[1]) - safeThr;
+      const segMaxY = Math.max(start[1], end[1]) + safeThr;
+      const ledgeSafe = ledgeBoxes.every((bb) =>
+        bb[2] < segMinX || bb[0] > segMaxX ||
+        bb[3] < segMinY || bb[1] > segMaxY ||
+        segRectDistEst(end, start, bb) >= safeThr);
       if (!whole && ledgeSafe) {
         chord += Math.hypot(end[0] - start[0], end[1] - start[1]);
         prevEnd = end;
@@ -7929,6 +8155,15 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
     }
     const islandChild = new Map<number, number>();
     const clippedChildren = new Set<number>();
+    // Stabbing index past a small host count
+    // (v426stabbingindex): the per-island linear scan below
+    // is quadratic in islands x hosts for distinct
+    // near-duplicate hosts; the index returns exactly the
+    // scan's smallest-area containing host (tol 0.002 =
+    // boxInside's), ties earliest host first.
+    const hostIndex = childHosts.length > 32
+      ? buildHostIndex(childHosts.map((h) => ({ box: h.box, value: h })))
+      : null;
     islands.forEach((isl, ii) => {
       const ib = isl.bbox_mm;
       if (!validBox(ib)) return;
@@ -7936,13 +8171,23 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
       let hostBox: Bbox | null = null;
       let hostIdentity: LoopIdentity | undefined;
       let hostNoOutline = false;
-      for (const h of hostCandidates ? hostCandidates(ib) : sortedHosts) {
-        if (boxInside(ib, h.box)) {
+      if (hostIndex !== null) {
+        const h = hostIndex.query(ib, 0.002);
+        if (h !== null) {
           host = h.index;
           hostBox = h.box;
           hostIdentity = h.identity;
           hostNoOutline = h.noOutline;
-          break;
+        }
+      } else {
+        for (const h of hostCandidates ? hostCandidates(ib) : sortedHosts) {
+          if (boxInside(ib, h.box)) {
+            host = h.index;
+            hostBox = h.box;
+            hostIdentity = h.identity;
+            hostNoOutline = h.noOutline;
+            break;
+          }
         }
       }
       if (host < 0 || hostBox === null) return;
@@ -10025,10 +10270,31 @@ function islandFinishClip(
   // estFinish (valid child bbox inside the merged bbox,
   // smaller than it; single-loop loop_index 0 provenance
   // hosts on the parent, v426islandnotchattrib).
+  // Eligible hosts once (valid, inside the layer bbox,
+  // smaller than it — island-independent), stabbing-indexed
+  // past a small count (v426stabbingindex): the wall-gap
+  // bound wg <= min side gap + 0.002 is containment of the
+  // island box expanded by wg, so existence is one index
+  // query instead of a per-island scan over every child.
+  const eligibleHosts = lb === null ? [] : (e.child_outers ?? [])
+    .map((child) => child.bbox_mm)
+    .filter((cb) => validBox(cb) &&
+      cb[0] >= lb[0] - 0.002 && cb[1] >= lb[1] - 0.002 &&
+      cb[2] <= lb[2] + 0.002 && cb[3] <= lb[3] + 0.002 &&
+      (cb[2] - cb[0]) * (cb[3] - cb[1]) < (lb[2] - lb[0]) * (lb[3] - lb[1]));
+  const hostIndex = eligibleHosts.length > 32
+    ? buildHostIndex(eligibleHosts.map((box) => ({ box, value: box })))
+    : null;
   const childHosted = (isl: (typeof islands)[number]): boolean => {
     if (lb === null || !validBox(isl.bbox_mm)) return false;
     const ib = isl.bbox_mm;
     const wg = isl.wall_gap_mm;
+    if (hostIndex !== null) {
+      const g = typeof wg === "number" && Number.isFinite(wg) && wg >= 0
+        ? wg : 0;
+      return hostIndex.query(
+        [ib[0] - g, ib[1] - g, ib[2] + g, ib[3] + g], 0.002) !== null;
+    }
     return (Array.isArray(e.child_outers) ? e.child_outers : []).some((child) => {
       const cb = child.bbox_mm;
       return validBox(cb) &&
