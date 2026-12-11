@@ -862,7 +862,14 @@ export interface LayerEstimate {
    * keeps the additive price for every notch. Malformed
    * field/entry forms price nothing (the factor, legit
    * siblings standing), never throw or charge by
-   * coercion (v426kinkwindowinward). */
+   * coercion (v426kinkwindowinward). A charged record
+   * whose width or depth exceeds the bbox diagonal is
+   * impossible geometry (both are outline segment lengths
+   * inside the bbox; the diagonal, not the max side — a
+   * rotated legit notch's depth exceeds the max side) and
+   * prices Steiner per loop; absent/implausible bbox and
+   * gated-off records keep today's price
+   * (v426notchplausiblecap). */
   contour_outer_notches?: ([number, number] | [number, number, number] | [number, number, number, number] | [number, number, number, number, number])[];
   /** Outer V-notch trim records (v426trimvnotch, trimrecord
    * §4.1): one [width_mm, depth_mm] pair per symmetric

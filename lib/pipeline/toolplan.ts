@@ -6083,6 +6083,35 @@ function outerContourPerim(
       entry[0]! > 0 &&
       entry[1]! > 0,
   );
+  // Bbox consistency (v426notchplausiblecap,
+  // kinkwindowinward §4.3): width and depth are outline
+  // segment lengths with endpoints inside the bbox (the
+  // merged bbox is the union), so a charged record past
+  // the bbox diagonal (+0.01 rounding slack) is impossible
+  // geometry — [[4,100]] in a 60x40 bbox priced the filled
+  // bridge at face value (11.161 s vs Steiner 31.129); the
+  // exact <= 0 fallback only caught [[4,1e9]]. The
+  // diagonal, not the max side: a rotated legit notch
+  // attains depth 100 in an 86.267x86.267 bbox (diag 122).
+  // Only charged forms guard (filled d > w/2, or shallow
+  // h < d): a gated-off record charges no correction and
+  // keeps the factor price. Absent/null/implausible bbox
+  // keeps today's price — no invented refutation. A
+  // refuted record prices Steiner per loop, never below
+  // the flown bound. Malformed records were filtered
+  // above (v426kinkwindowinward) and price nothing.
+  if (plausibleBbox(e.bbox_mm)) {
+    const diag =
+      Math.hypot(e.bbox_mm[2] - e.bbox_mm[0], e.bbox_mm[3] - e.bbox_mm[1]) +
+      0.01;
+    if (
+      notchRecords.some(
+        ([w, h]) => (w! > diag || h! > diag) && !(w! >= 2 * d && h! >= d),
+      )
+    ) {
+      return steiner;
+    }
+  }
   const anyFilled = notchRecords.some(([w]) => d > w / 2);
   const tagOf = (r: readonly number[]): number | undefined =>
     r.length === 5 ? r[4] : r.length === 3 ? r[2] : undefined;
