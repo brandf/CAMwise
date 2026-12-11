@@ -9299,12 +9299,15 @@ export function facingContourStart(
 /** One entry's [entry, exit] in sheet frame (V4.24 E3
  * entry/exit redesign): the points the generator's first and
  * last moves touch. Precedence: (1) explicit est entry_mm /
- * exit_mm when present (a producer that knows the exact points
- * sets them — the vcarve fixture, from the F12 stats; real
- * vcarve layers do not carry them yet); (2) the
- * per-operation anchors below; (3) the centroid fallback
- * (entryPos — entry = exit = centroid). null when the entry
- * is unpositioned (no bbox, no centres, no anchors). */
+ * exit_mm when present and plausible points (a producer that
+ * knows the exact points sets them — the vcarve fixture, from
+ * the F12 stats; real vcarve layers do not carry them yet;
+ * an implausible explicit point is a stored-record hostile
+ * of the anchor class below and falls through, never prices
+ * travel from 1e9/NaN); (2) the per-operation anchors below;
+ * (3) the centroid fallback (entryPos — entry = exit =
+ * centroid). null when the entry is unpositioned (no bbox,
+ * no centres, no anchors). */
 export function entryExit(e: E3Entry): { entry: [number, number]; exit: [number, number] } | null {
   // Nested-record consumer guard: poison entries for
   // hostile list shapes, anchor validation below — a raw
@@ -9312,7 +9315,7 @@ export function entryExit(e: E3Entry): { entry: [number, number]; exit: [number,
   // notches threw (v426nestedconsumerguard).
   const L = guardedDescriptorLayer(e._L);
   const est = L.est;
-  if (est.entry_mm !== undefined && est.exit_mm !== undefined) {
+  if (plausibleRecordPoint(est.entry_mm) && plausibleRecordPoint(est.exit_mm)) {
     return { entry: est.entry_mm, exit: est.exit_mm };
   }
   const toolR = e.tool.dia_mm / 2.0;
@@ -9471,7 +9474,16 @@ export function entryExit(e: E3Entry): { entry: [number, number]; exit: [number,
   // (synthetic centroid error 43.7-81.4 mm). Outlines but no
   // contour and no raster: nothing flies, fall through to
   // the centroid phantom below, unchanged.
-  if (op === "facing" && (!plausibleRecordPoint(est.start_mm) || !plausibleOffsetDir(est.outward_mm))) {
+  // The anchor direction priced below is offset_mm ??
+  // outward_mm, so that expression is the gate: a present-
+  // but-implausible offset_mm (1e9/NaN priced entry
+  // -3174999970/NaN off a plausible start/outward) makes the
+  // facing anchorless — contour/raster when outlines price,
+  // else the centroid — never the outward-priced anchor and
+  // never the raw offset. Absent/null offset keeps the
+  // outward fallback (the ?? semantics, as before).
+  const facingDir = est.offset_mm ?? est.outward_mm;
+  if (op === "facing" && !(plausibleRecordPoint(est.start_mm) && plausibleOffsetDir(facingDir))) {
     const contour = facingContourStart(est, toolR);
     if (contour !== undefined) {
       const ends = facingRasterEnds(est, toolR, Math.max(e.tool.stepover_mm, 0.1));
@@ -9479,9 +9491,9 @@ export function entryExit(e: E3Entry): { entry: [number, number]; exit: [number,
       if (entry !== null) return { entry, exit: ends?.last ?? entry };
     }
   }
-  if (op === "facing" && plausibleRecordPoint(est.start_mm) && plausibleOffsetDir(est.outward_mm)) {
+  if (op === "facing" && plausibleRecordPoint(est.start_mm) && plausibleOffsetDir(facingDir)) {
     const [sx, sy] = est.start_mm;
-    const [ux, uy] = finitePair(est.offset_mm) ? est.offset_mm : est.outward_mm;
+    const [ux, uy] = facingDir;
     const perim = est.perimeter_mm ?? 0;
     const stepover = Math.max(e.tool.stepover_mm, 0.1);
     const ends = facingRasterEnds(est, toolR, stepover);

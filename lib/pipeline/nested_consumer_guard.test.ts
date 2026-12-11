@@ -20,6 +20,12 @@
 //     1e9/"5" flips a no-ring pocket 0 -> ~2 s.
 //   child collapse -5: annulus 31.476 -> 19.731, finish child
 //     erased; outer start NaN poisons, 1e9 stands.
+// Fix round (verifier §5): facing offset_mm read raw past
+// the start/outward gate (offset [1e9, 0] -> entry
+// [-3174999970, 10]); explicit entry_mm/exit_mm likewise raw
+// at the entryExit head. Both gated (plausibleOffsetDir on
+// offset ?? outward, plausibleRecordPoint on the explicit
+// points); hostile prices the anchorless/centroid fallback.
 // Guard semantics (caps mirror descriptorfields2 /
 // descriptorsanitize: record box sides <= 10000, |coords|
 // <= 1e6, perim/orig <= 1e6; collapse 0..10000 mirroring the
@@ -200,6 +206,73 @@ describe("nested consumer guard: loop_rings starts / entry anchors", () => {
     const absent = estProfile(rect({ loop_count: 2 }, "profile"), tool, st);
     expect(estProfile(rect(loops([1e9, 0]), "profile"), tool, st)).toBeCloseTo(absent, 6);
     expect(estProfile(rect(loops([NaN, 0]), "profile"), tool, st)).toBeCloseTo(absent, 6);
+  });
+
+  // Fix round (verifier §5): the facing branch validated
+  // start/outward but read offset_mm raw — offset [1e9, 0]
+  // priced entry [-3174999970, 10] off start [30, 10]. The
+  // gate is the priced direction (offset ?? outward); a
+  // present-but-implausible offset is anchorless
+  // (contour/raster, else centroid), never outward-priced.
+  // Same class at the head: explicit entry_mm/exit_mm were
+  // returned raw (1e9/NaN/null/"x"); implausible explicit
+  // points fall through to the anchors/centroid.
+  test("entryExit facing: hostile offset anchorless, legit stands", () => {
+    const facing = (est: Record<string, unknown>) =>
+      entry({ start_mm: [30, 10], outward_mm: [1, 0], ...est }, "facing");
+    const anchored: { entry: [number, number]; exit: [number, number] } =
+      { entry: [26.825, 10], exit: [26.825, 16.825] };
+    expect(facing({ offset_mm: [1, 0] })).toEqual(anchored);
+    expect(facing({})).toEqual(anchored); // absent offset: outward
+    expect(facing({ offset_mm: null })).toEqual(anchored); // ?? fallback
+    for (const offset_mm of [[1e9, 0], [NaN, 0], [100, 0], "x", [1], [1, 0, 0]]) {
+      expect(facing({ offset_mm })).toEqual(centroid);
+    }
+    // Hostile offset + outlines: the contour/raster points,
+    // same as the legit anchored facing.
+    const line = (x1: number, y1: number, x2: number, y2: number) => [0, x1, y1, x2, y2];
+    const outlines = [[
+      line(0, 0, 100, 0), line(100, 0, 100, 60),
+      line(100, 60, 0, 60), line(0, 60, 0, 0),
+    ]];
+    const outlined = (offset_mm: unknown) => entry({
+      bbox_mm: [0, 0, 100, 60], perimeter_mm: 320, start_mm: [0, 0],
+      outward_mm: [0, -1], offset_mm, facing_outlines_mm: outlines,
+    }, "facing")!;
+    for (const ee of [outlined([-1, -1]), outlined([1e9, 0]), outlined([NaN, 0])]) {
+      expect(ee.entry[0]).toBeCloseTo(3.175, 3);
+      expect(ee.entry[1]).toBeCloseTo(3.175, 3);
+      expect(ee.exit[0]).toBeCloseTo(96.835, 3);
+      expect(ee.exit[1]).toBeCloseTo(56.825, 3);
+    }
+    // Hostile offset + outlines where nothing flies: the
+    // centroid phantom, not the anchored phantom.
+    expect(entry({
+      bbox_mm: [0, 0, 4, 4], perimeter_mm: 16, start_mm: [0, 0],
+      outward_mm: [0, -1], offset_mm: [1e9, 0],
+      facing_outlines_mm: [[
+        line(0, 0, 4, 0), line(4, 0, 4, 4), line(4, 4, 0, 4), line(0, 4, 0, 0),
+      ]],
+    }, "facing")).toEqual({ entry: [2, 2], exit: [2, 2] });
+  });
+
+  test("entryExit explicit points: hostile falls through, legit stands", () => {
+    expect(entry({ entry_mm: [1, 2], exit_mm: [3, 4] }, "facing"))
+      .toEqual({ entry: [1, 2], exit: [3, 4] });
+    for (const est of [
+      { entry_mm: [1e9, 0], exit_mm: [3, 4] },
+      { entry_mm: [1, 2], exit_mm: [NaN, 0] },
+      { entry_mm: null, exit_mm: [3, 4] },
+      { entry_mm: "x", exit_mm: [3, 4] },
+      { entry_mm: [1, 2], exit_mm: [3] },
+    ]) {
+      expect(entry(est, "facing")).toEqual(centroid);
+    }
+    // Fall-through reaches a legit anchor, not just centroid.
+    expect(entry({
+      entry_mm: [1e9, 0], exit_mm: [3, 4],
+      start_mm: [30, 10], outward_mm: [1, 0], offset_mm: [1, 0],
+    }, "facing")).toEqual({ entry: [26.825, 10], exit: [26.825, 16.825] });
   });
 });
 
