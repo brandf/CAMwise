@@ -97,7 +97,7 @@ import { join, basename } from "node:path";
 import {
   decodeDxfBytes, parseDxf, entitiesToSegs, parseLwpl, appendLwplSegs, assemble,
   offsetLoop,
-  offsetLoopAll, vcarveStripContours, vcarveFallbackContours, vcarveContourTraversal, loopPoints, segPoints, areaOf, pointInLoop, pointInLoopExact, distToLoop, distToLoopExact, distToSeg, distToSegFull, dist,
+  offsetLoopAll, vcarveStripContours, vcarveFallbackContours, vcarveContourTraversal, loopPoints, segPoints, areaOf, pointInLoop, pointInLoopExact, loopInsideLoop, distToLoop, distToLoopExact, distToSeg, distToSegFull, dist,
   TAU, norm, segStart, segEnd, segReverse, nestingDepth,
   stepOvercutOffsets, stepDeeperRegions,
   capLeadIn, segKeepOutDist, segRectDist, segSegDist, fillNarrowSlots, segOutlineSegDist,
@@ -999,7 +999,7 @@ export function pocketGeometry(loops: Loop[]): PocketGeom {
     // parent = the smallest even-depth loop containing this island
     let parent: PocketGeom["outers"][number] | null = null;
     for (const o of outers) {
-      if (pointInLoop(pts[i][0], o.pts) && (!parent || Math.abs(areaOf(o.pts)) < Math.abs(areaOf(parent.pts)))) parent = o;
+      if (loopInsideLoop(pts[i], o.pts) && (!parent || Math.abs(areaOf(o.pts)) < Math.abs(areaOf(parent.pts)))) parent = o;
     }
     if (parent) parent.islands.push({ loop, pts: pts[i] });
     else skipped.push({ loop: i, reason: "orphan_island", detail: `island loop ${i} has no containing outer loop` });

@@ -40,7 +40,7 @@ import {
   type Pt,
   type Seg,
 } from "./loops.ts";
-import { distToLoop, nestingDepth, pointInLoop } from "./offset.ts";
+import { distToLoop, loopInsideLoop, nestingDepth, pointInLoop } from "./offset.ts";
 
 /** One deeper removal region: a pocket outer loop with its island
  * loops (containment is outer-minus-islands), or one closed
@@ -79,8 +79,7 @@ export function groupLoopsByNesting(
     let parent: (typeof outers)[number] | null = null;
     for (const o of outers) {
       if (
-        pts[i]![0] &&
-        pointInLoop(pts[i]![0]!, o.pts) &&
+        loopInsideLoop(pts[i]!, o.pts) &&
         (!parent || Math.abs(areaOf(o.pts)) < Math.abs(areaOf(parent.pts)))
       ) {
         parent = o;

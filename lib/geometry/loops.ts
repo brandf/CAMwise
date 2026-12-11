@@ -203,6 +203,29 @@ function splitCrossedChain(chain: Seg[]): Seg[][] | null {
   return [lobeA, lobeB];
 }
 
+// Split a closed chain at a repeated vertex: two lobes
+// touching at one point (pinch/tangent, no proper crossing)
+// chain straightest-through the junction into a figure-eight
+// whose lobe areas cancel, and the zero-area filter below
+// would drop the whole outline. Each lobe between repeated
+// vertices is a loop in its own right. Returns null when the
+// chain has no repeated vertex (the ordinary case, untouched).
+function splitPinchedChain(chain: Seg[]): Seg[][] | null {
+  const verts = chain.map((s) => segStart(s));
+  for (let i = 0; i < verts.length; i++) {
+    for (let j = i + 2; j < verts.length; j++) {
+      if (i === 0 && j === verts.length - 1) continue;
+      if (!Number.isFinite(verts[i]!.x + verts[i]!.y)) continue;
+      if (dist(verts[i]!, verts[j]!) >= 0.01) continue;
+      const lobe = chain.slice(i, j);
+      const rest = [...chain.slice(j), ...chain.slice(0, i)];
+      const expand = (c: Seg[]): Seg[][] => splitPinchedChain(c) ?? [c];
+      return [...expand(lobe), ...expand(rest)];
+    }
+  }
+  return null;
+}
+
 // Ray casting with a boundary-aware probe: the first sampled
 // point not on the other loop's boundary decides containment
 // (a split lobe's first point is the crossing, which lies on
@@ -239,7 +262,8 @@ function lobeInsideLoop(pts: Pt[], poly: Pt[]): boolean {
  * is not a feature: a duplicated segment builds an out-and-back
  * sliver (eight_parts P07 pocket's y=30 midline appears twice
  * in the DXF) — dropped here. A closed chain with exactly one
- * proper crossing is a bowtie: split at the crossing and
+ * proper crossing is a bowtie, and a chain revisiting a
+ * vertex is point-touching lobes: split and
  * orient each lobe by nesting parity (even depth CCW outer,
  * odd depth CW island — the convention at the top of this
  * file), since the chain traverses one lobe against the
@@ -346,7 +370,7 @@ export function assemble(segs: Seg[]): Loop[] {
       for (const pts of multi) faces.push({ pts, probe: faceProbe(pts) });
       continue;
     }
-    const lobes = loop.closed ? splitCrossedChain(loop.segs) : null;
+    const lobes = loop.closed ? (splitPinchedChain(loop.segs) ?? splitCrossedChain(loop.segs)) : null;
     if (!lobes) {
       expanded.push(loop);
       continue;

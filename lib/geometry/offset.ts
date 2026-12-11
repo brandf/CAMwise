@@ -5330,14 +5330,26 @@ function selfIntersects(segs: Seg[], rejectTouches = false): boolean {
   return false;
 }
 
-// Nesting: depth = number of other loops containing this loop's
-// first point. Even depth = outer boundary, odd = island.
+/** Is a loop inside another loop's sampled outline? The probe
+ * is the loop's first point not on the other's boundary: a
+ * point-touching (pinch/tangent) loop's first point can lie
+ * exactly on the boundary, where ray casting is arbitrary —
+ * tangent circles grouped as outer-plus-island that way. A
+ * loop coincident with the boundary everywhere falls back to
+ * its first point, the historical probe. */
+function loopInsideLoop(pts: Pt[], poly: Pt[]): boolean {
+  const p = pts.find((q) => distToLoop(q, poly) >= 0.01) ?? pts[0];
+  return p !== undefined && pointInLoop(p, poly);
+}
+
+// Nesting: depth = number of other loops containing this loop.
+// Even depth = outer boundary, odd = island.
 function nestingDepth(loops: Loop[], pts: Pt[][]): number[] {
   return loops.map((_, i) => {
     let depth = 0;
     for (let j = 0; j < loops.length; j++) {
       if (i === j) continue;
-      if (pointInLoop(pts[i][0], pts[j])) depth++;
+      if (loopInsideLoop(pts[i], pts[j])) depth++;
     }
     return depth;
   });
@@ -5575,6 +5587,7 @@ export {
   distToSegFull,
   fmtTrace,
   lineLineIntersect,
+  loopInsideLoop,
   nestingDepth,
   offsetLoop,
   offsetLoopAll,
