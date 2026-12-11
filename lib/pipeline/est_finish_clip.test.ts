@@ -2052,6 +2052,57 @@ describe("generator hostile: arc-neighbour interval vs flown finish", () => {
   });
 });
 
+// Arc proving-wall sweep/extent (arcclipinterval §4.1,
+// v426arcsweepextent): the tangent face cannot tell a
+// deeper sibling sharing the whole proving arc (annular
+// R15 flies 10 — the only share that overcuts, arcs being
+// whole-or-never in stepOvercutOffsets) from one covering
+// only the proving point (east strip / east sector / NE
+// sector fly 0 clipped at R15 and R30, base est priced
+// 10.333 / 18.694). The classifier now emits
+// wall_gap_arc_mm [cx, cy, r, a0Deg, sweepDeg]; the
+// estimator proves the partial share when a >1 mm run of
+// arc lies outside every qualifying sibling bbox (those
+// samples cannot lie on a deeper boundary, so the arc
+// never overcuts and the uniform ring clips at
+// |gap - toolR| < toolR - 0.01). A sibling covering the
+// whole arc still prices, whatever the radius: R22+
+// annular chords at 5 degrees sag past the 0.02 boundary
+// tolerance and fly 0 (R21 flies 10, R22/R25/R30/R40 fly
+// 0), but a fine-poly (2 degree) annular sibling at R30
+// flies 10 with the identical bbox — chord-sagitta
+// no-fire is not provable from stored fields and stays
+// priced (decision pin below). Measured §0 (battery
+// _v426arcsweepextent_2026-12-10.log, probes
+// ~/workspace/tmp-scratch/v426arcsweepextent/probe{,2}.ts,
+// EM6.35 gap 6).
+const arcSweep = (
+  R: number,
+  arc: [number, number, number, number, number] | null,
+  wallGap = 6,
+) => {
+  const r = R / 3;
+  const cx = 50 + R - r - 6;
+  return {
+    ...pocket({
+      perimeter_mm: +(2 * Math.PI * R).toFixed(3), depth_mm: 8, loop_count: 1,
+      bbox_mm: [50 - R, 50 - R, 50 + R, 50 + R] as [number, number, number, number],
+      island_count: 1,
+      islands: [{
+        perim_mm: +(2 * Math.PI * r).toFixed(3),
+        bbox_mm: [cx - r, 50 - r, cx + r, 50 + r] as [number, number, number, number],
+        start_mm: [cx + r, 50] as [number, number], outward_mm: [1, 0] as [number, number],
+        wall_gap_mm: wallGap,
+        wall_gap_face_mm: [50 + R, 49, 50 + R, 51] as [number, number, number, number],
+        ...(arc !== null ? { wall_gap_arc_mm: arc } : {}),
+      }],
+    }),
+    floor_z: 2,
+  };
+};
+const ARC30: [number, number, number, number, number] = [50, 50, 30, 0, 360];
+const ARC15: [number, number, number, number, number] = [50, 50, 15, 0, 360];
+
 describe("estFinish: proving-arc extent proves the partial share", () => {
   test("R30 east strip covering only the tangent: est 0 (flies 0)", () => {
     expect(estFinish(arcSweep(30, ARC30), tool, st, [deeperBox([75, 40, 90, 60])])).toBe(0);

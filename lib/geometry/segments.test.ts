@@ -1324,6 +1324,7 @@ describe("contourFactors degenerate source cap (v426sharpsourcecap)", () => {
     outerNotches: [],
     outerVNotches: [],
     outerChannels: [],
+    shortSegments: [],
     kinkJoinsOut: [],
     arcBites: [],
   };
@@ -1945,7 +1946,7 @@ describe("contourFactors shortSegments (v426shortsegmentrecord)", () => {
 
   test("wide notch land g2 + short riser R1: land excluded, riser reads [1]", () => {
     const step = poly([[0, 0], [100, 0], [100, 50], [50, 50], [50, 40], [42, 40], [42, 50], [40, 50], [40, 51], [0, 51]]);
-    expect(contourFactors(step).outerNotches).toEqual([[8, 10]]);
+    expect(contourFactors(step).outerNotches).toEqual([[8, 10, -1, 2]]);
     expect(contourFactors(step).shortSegments).toEqual([1]);
   });
 

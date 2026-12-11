@@ -10632,7 +10632,7 @@ function islandFinishClip(
   if (clipping.length === 0) return null;
   gapMm = gapMm ?? clipping[0]!.gap;
   const refuse: IslandFinishClip = {
-    gapMm, clippedLoops: [], loopCount: loopCount(layer), partial: false,
+    gapMm, gapSource, clippedLoops: [], loopCount: loopCount(layer), partial: false,
   };
   // Shared-step rescue (loopislandstepedge §4.1,
   // v426sharedsteprecord): a clipping island whose record
