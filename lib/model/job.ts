@@ -1416,6 +1416,24 @@ export interface LayerEstimate {
    * when non-empty, like `contour_arcs`; the merge case
    * concatenates per outline. */
   contour_outer_bottom_notches?: [number, number, number, number, number][];
+  /** Lobe-window envelope records (v426lobewindowprice,
+   * shallowslantlobe §4.1): one [mouth_mm, lobe_death_mm,
+   * clearance_mm, x1, y1, x2, y2, ...] record per shallow
+   * line-chain excursion (trapezoid / penta) whose spike
+   * lobe survives past the channel clearance — interior
+   * chain points in the mouth frame (mouth endpoints
+   * (±mouth/2, 0), interior y < 0). Inside the window
+   * clearance <= d < lobe_death (and d > mouth/2) neither
+   * the factor nor the bridged channel price is flown
+   * (trap w12b2h3 bridged err +2.478 at d 6.35, factor
+   * +0.255; trap w8b6h2 factor -1.228 / bridged -0.975 at
+   * d 4.7625): the flown contour is the trimmed offset
+   * envelope of the chain (spike miter or mouth-arc form),
+   * which outerContourPerim prices as a delta on the
+   * bridged section. Past lobe death the bridged price is
+   * exact and the record is inert. Emitted only when
+   * non-empty; the merge case concatenates per outline. */
+  contour_outer_lobe_windows?: number[][];
   /** Outward kink-join records (v426kinkfinish, kinkstub
    * §4.3): one [δ, dMin, dMax] triple per convex kink
    * junction next to an arc where the generator's OUTWARD

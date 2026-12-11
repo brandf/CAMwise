@@ -1469,6 +1469,80 @@ describe("estProfile/estFinish lobe/channel gap band (v426lobegapband)", () => {
   });
 });
 
+// v426lobewindowprice (shallowslantlobe §4.1): inside the
+// lobe window (clearance <= d < lobeDeath) the flown
+// contour is the trimmed offset envelope of the shallow
+// chain, neither factor nor bridged (probe grid battery
+// §0: trap w12b6h3 d6.35 flown 241.837, bridged err
+// +1.774; trap w8b6h2 d4.7625 flown 232.396, bridged
+// -0.975 / factor -1.228; penta w12 d6.35 flown 242.141,
+// bridged +1.470). The record delta prices the envelope
+// on the bridged section; past lobe death / hostile /
+// absent records keep the bridged price. Fixtures carry
+// classifier-rounded fields; est delta = contour delta x
+// 3 traversals / feed 30. RED on the base: the record is
+// ignored, pins read the bridged est.
+describe("estProfile lobe-window envelope (v426lobewindowprice)", () => {
+  const trapEst = (extra: object = {}) =>
+    layer({
+      perimeter_mm: 202.485, depth_mm: 8, loop_count: 1,
+      contour_sharp: 8, contour_round: 17.511,
+      contour_round_joins: [[1.571, 25.025], [1.571, 9.525], [0.785, 3.051], [0.785, 3.051], [1.571, 9.525], [1.571, 25.025]],
+      contour_outer_channels: [[12, 14.485, -0.086, 1.519]],
+      ...extra,
+    });
+  const trapWindow = [[12, 8.485, 1.519, 3, -3, -3, -3]];
+  const em127 = makeEndmill(12.7, st);
+
+  test("trap w12b6h3 EM12.7: envelope est ~29.740, not bridged 29.917", () => {
+    expect(estProfile(trapEst({ contour_outer_lobe_windows: trapWindow }), em127, st)).toBeCloseTo(29.74, 2);
+  });
+
+  test("trap w8b6h2 EM9.525: spike est ~28.584, not bridged 28.487", () => {
+    const L = layer({
+      perimeter_mm: 202.472, depth_mm: 8, loop_count: 1,
+      contour_sharp: 8, contour_round: 18.97,
+      contour_round_joins: [[1.571, 25.025], [1.571, 10.525], [1.107, 1.282], [1.107, 1.282], [1.571, 10.525], [1.571, 25.025]],
+      contour_outer_channels: [[8, 10.472, -0.258, 1.013]],
+      contour_outer_lobe_windows: [[8, 5, 1.013, 3, -2, -3, -2]],
+    });
+    expect(estProfile(L, makeEndmill(9.525, st), st)).toBeCloseTo(28.584, 2);
+  });
+
+  test("penta w12 EM12.7: envelope est ~29.770, not bridged 29.917", () => {
+    const L = layer({
+      perimeter_mm: 203.193, depth_mm: 8, loop_count: 1,
+      contour_sharp: 8.008, contour_round: 17.511,
+      contour_round_joins: [[1.571, 25.025], [1.571, 9.525], [0.785, 3.051], [0.785, 3.051], [1.571, 9.525], [1.571, 25.025]],
+      contour_outer_channels: [[12, 15.193, -0.078, 2.153]],
+      contour_outer_lobe_windows: [[12, 8.485, 2.153, 3, -3, 0, -4.5, -3, -3]],
+    });
+    expect(estProfile(L, em127, st)).toBeCloseTo(29.77, 2);
+  });
+
+  test("absent record (stored): bridged price stands 29.917", () => {
+    expect(estProfile(trapEst(), em127, st)).toBeCloseTo(29.917, 2);
+  });
+
+  test("hostile lobe-window records price the bridged form", () => {
+    const hostile = [
+      [0, 8.485, 1.519, 3, -3, -3, -3],
+      [12, Number.NaN, 1.519, 3, -3, -3, -3],
+      [12, 8.485, 1.519, 300, -3, -3, -3],
+      [12, 8.485, 1.519, 3, 30, -3, -3],
+      [12, 5, 9, 3, -3, -3, -3],
+      [12, 8.485, 1.519, 3],
+    ];
+    expect(estProfile(trapEst({ contour_outer_lobe_windows: hostile }), em127, st)).toBeCloseTo(29.917, 2);
+  });
+
+  test("past lobe death the record is inert (EM19.05 bridged stands)", () => {
+    const withRec = estProfile(trapEst({ contour_outer_lobe_windows: trapWindow }), makeEndmill(19.05, st), st);
+    const without = estProfile(trapEst(), makeEndmill(19.05, st), st);
+    expect(withRec).toBeCloseTo(without, 6);
+  });
+});
+
 // v426hookarcbite (concavearcbite §4.1): hook / past-window
 // concave arcs (theta < -pi-0.01) keep the factor bound.
 // Measured §0 (battery_v426hookarcbite, probe

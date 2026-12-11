@@ -1525,6 +1525,7 @@ describe("contourFactors degenerate source cap (v426sharpsourcecap)", () => {
     stairTreads: [],
     landRisers: [],
     outerBottomNotches: [],
+    outerLobeWindows: [],
     kinkJoinsOut: [],
     arcBites: [],
     islandShortSegments: [],
@@ -1996,6 +1997,78 @@ describe("contourFactors shallow slant lobe clearance (v426shallowslantlobe)", (
     const f = contourFactors(trap);
     expect(f.outerChannels).toEqual([]);
     expect(f.outerBottomNotches).toEqual([[8, 2, 10, 2, 10]]);
+  });
+});
+
+// contourFactors outerLobeWindows (v426lobewindowprice,
+// shallowslantlobe §4.1): shallow line-chain excursions
+// (trap/penta) whose spike lobe survives past the channel
+// clearance. Record [mouth, lobeDeath, clearance, interior
+// chain pts in mouth frame]. Trap w12b6h3 death 8.485,
+// w8b6h2 death 5.000, penta w12 death 8.485 (probe grid
+// battery §0). Deep/hook/bulb/dovetail/rect carry none.
+// RED on the base: outerLobeWindows is an empty stub.
+describe("contourFactors outerLobeWindows (v426lobewindowprice)", () => {
+  const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
+    kind: "line",
+    p1: { x: x1, y: y1 },
+    p2: { x: x2, y: y2 },
+  });
+  const poly = (pts: [number, number][]): ClassSeg[] =>
+    pts.map((p, i) => {
+      const q = pts[(i + 1) % pts.length]!;
+      return line(p[0], p[1], q[0], q[1]);
+    });
+  const trap = poly([[0,0],[50,0],[50,50],[31,50],[28,47],[22,47],[19,50],[0,50]]);
+
+  test("trap w12b6h3 reads [12, ~8.485, ~1.52, 3,-3,-3,-3]", () => {
+    const rec = contourFactors(trap).outerLobeWindows;
+    expect(rec.length).toBe(1);
+    expect(rec[0]![0]).toBeCloseTo(12, 6);
+    expect(rec[0]![1]).toBeGreaterThan(8.4);
+    expect(rec[0]![1]).toBeLessThan(8.6);
+    expect(rec[0]![2]).toBeGreaterThan(1.4);
+    expect(rec[0]![2]).toBeLessThan(1.65);
+    expect(rec[0]!.slice(3)).toEqual([3, -3, -3, -3]);
+  });
+
+  test("trap w8b6h2 death 5.000; penta w12 death 8.485", () => {
+    const t8 = poly([[0,0],[50,0],[50,50],[29,50],[28,48],[22,48],[21,50],[0,50]]);
+    const rec = contourFactors(t8).outerLobeWindows;
+    expect(rec.length).toBe(1);
+    expect(rec[0]![1]).toBeGreaterThan(4.9);
+    expect(rec[0]![1]).toBeLessThan(5.1);
+    expect(rec[0]!.slice(3)).toEqual([3, -2, -3, -2]);
+    const penta = poly([[0,0],[50,0],[50,50],[31,50],[28,47],[25,45.5],[22,47],[19,50],[0,50]]);
+    const prec = contourFactors(penta).outerLobeWindows;
+    expect(prec.length).toBe(1);
+    expect(prec[0]![1]).toBeGreaterThan(8.4);
+    expect(prec[0]![1]).toBeLessThan(8.6);
+    expect(prec[0]!.slice(3)).toEqual([3, -3, 0, -4.5, -3, -3]);
+  });
+
+  test("CW-wound trap reads the same window", () => {
+    const cw: ClassSeg[] = [...trap].reverse().map((s) =>
+      s.kind === "line" ? { kind: "line" as const, p1: s.p2, p2: s.p1 } : s,
+    );
+    const rec = contourFactors(cw).outerLobeWindows;
+    expect(rec.length).toBe(1);
+    expect(rec[0]![0]).toBeCloseTo(12, 6);
+    expect(rec[0]![1]).toBeGreaterThan(8.4);
+    expect(rec[0]![1]).toBeLessThan(8.6);
+  });
+
+  test("deep trap, hook, bulb, dovetail, rect carry no lobe window", () => {
+    const deep = poly([[0,0],[50,0],[50,50],[29,50],[27,40],[23,40],[21,50],[0,50]]);
+    expect(contourFactors(deep).outerLobeWindows).toEqual([]);
+    const hook = poly([[0,0],[50,0],[50,50],[27,50],[27,30],[11,30],[11,34],[23,34],[23,50],[0,50]]);
+    expect(contourFactors(hook).outerLobeWindows).toEqual([]);
+    const bulb = poly([[0,0],[50,0],[50,50],[27,50],[27,44],[35,44],[35,30],[15,30],[15,44],[23,44],[23,50],[0,50]]);
+    expect(contourFactors(bulb).outerLobeWindows).toEqual([]);
+    const dove = poly([[0,0],[50,0],[50,50],[27,50],[29,48],[21,48],[23,50],[0,50]]);
+    expect(contourFactors(dove).outerLobeWindows).toEqual([]);
+    const rect = poly([[0,0],[30,0],[30,20],[0,20]]);
+    expect(contourFactors(rect).outerLobeWindows).toEqual([]);
   });
 });
 
