@@ -407,7 +407,20 @@ export interface IslandRecord {
  * a concave tangent arc makes the factor differ from the
  * record's shrink; absent means no such arc (or a record
  * predating the field) and the estimator prices the
- * linear/Steiner form as before. */
+ * linear/Steiner form as before.
+ * `tip_arcs` (v426hairpinfilletedtip, hairpinsteiner §4.2):
+ * the child's convex tangent arcs as [sweep_rad, radius_mm]
+ * pairs. A filleted hairpin tip spreads its ~pi turn over the
+ * arc, so no sharp junction exists for a hairpin factor to
+ * read, and the miter shrink (2*tan(theta/2) per arc run)
+ * under-prices the flown wall contour by
+ * (2*tan(theta/2) - theta) * min(toolR, r) per arc — the arc
+ * shrinks by its sweep while it survives (toolR < r) and its
+ * neighbours miter at the virtual sharp corner once it
+ * vanishes, the add-back capped at r. Emitted only for
+ * tangent convex arcs with sweep in (0, pi); absent means no
+ * such arc (or a record predating the field) and the
+ * estimator prices the linear/Steiner form as before. */
 export interface ChildOuterRecord {
   bbox_mm: [number, number, number, number];
   perimeter_mm: number;
@@ -426,6 +439,7 @@ export interface ChildOuterRecord {
   hairpin_factor?: number;
   hairpin_dmin_mm?: number;
   signed_shrink?: number;
+  tip_arcs?: [number, number][];
 }
 
 /** One through-cut wire (V4.24 Finding-6 start_mm port): the

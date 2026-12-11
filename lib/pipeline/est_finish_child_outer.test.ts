@@ -68,7 +68,9 @@ function child(
   perimeter: number,
   shrink: number,
   collapse?: number,
-  hairpin?: { factor: number; dmin: number },
+  hairpinOrTipArcs?:
+    | { factor: number; dmin: number }
+    | [number, number][],
   extra: Record<string, unknown> = {},
 ) {
   return {
@@ -77,8 +79,13 @@ function child(
     shrink,
     start_mm: [60, 50] as [number, number],
     ...(collapse !== undefined ? { collapse_mm: collapse } : {}),
-    ...(hairpin !== undefined
-      ? { hairpin_factor: hairpin.factor, hairpin_dmin_mm: hairpin.dmin }
+    ...(hairpinOrTipArcs !== undefined
+      ? Array.isArray(hairpinOrTipArcs)
+        ? { tip_arcs: hairpinOrTipArcs }
+        : {
+            hairpin_factor: hairpinOrTipArcs.factor,
+            hairpin_dmin_mm: hairpinOrTipArcs.dmin,
+          }
       : {}),
     ...extra,
   };
@@ -578,5 +585,95 @@ describe("estFinish: concave filleted notch child prices the signed shrink", () 
         }),
       ),
     ).toBeCloseTo(6.275, 3);
+  });
+});
+
+// hairpinsteiner §4.2 (v426hairpinfilletedtip): a filleted
+// hairpin tip spreads its ~pi turn over a tangent arc, so the
+// sharp-hairpin factor reads no junction and the miter shrink
+// under-prices the flown contour. Measured §0 (battery
+// v426hairpinfilletedtip, probes ~/workspace/tmp-scratch/
+// v426hairpinfilletedtip/probe{,3,4}.ts, generator offsetLoop
+// contour, faithful 12-sample/edge shrink): the flown contour
+// is perimeter - shrink*toolR + (2*tan(theta/2) - theta) *
+// min(toolR, r) per convex tangent arc, exact (err 0.000) on
+// every form flown — tri spike hw2 L20 rf0.5 (P107.671
+// S24.380 collapse 2.210, theta 2.942256): EM3.175 contour
+// 77.496 vs linear 68.970; rf1 below-rf EM1.0: 95.481 vs
+// 86.952; hw5 rf1 EM6.35: 70.347 vs 65.000; hw0.5 rf0.05
+// EM0.8: 85.373 vs 81.527; two-spike EM1.0: 117.895 vs
+// 107.310; rounded rect r2 x4 EM6.35: 54.600 vs 51.166.
+// Controls: stadium spike (theta = pi, collapse = half-width)
+// prices nothing past collapse and linear before it — no
+// field owed; absent/hostile tip_arcs price as today.
+describe("estFinish: filleted hairpin tip arc-vanish add-back", () => {
+  const base = { perimeter_mm: 320, depth_mm: 8, loop_count: 1, shrink: 8 };
+  const incr = (c: ReturnType<typeof child>, t = tool) =>
+    estFinish(pocket({ ...base, child_outers: [c] }), t, st) -
+    estFinish(pocket({ ...base }), t, st);
+
+  test("tri spike hw2 rf0.5 EM3.175: incr 11.191, not linear 10.120", () => {
+    expect(
+      incr(child(107.671, 24.38, 2.21, [[2.942256, 0.5]]), makeEndmill(3.175, st)),
+    ).toBeCloseTo(11.191, 3);
+  });
+
+  test("below the fillet radius the add-back scales with toolR", () => {
+    // rf1, EM1.0 toolR 0.5 < r: contour 95.481 flown.
+    expect(
+      incr(child(99.142, 24.38, 2.21, [[2.942256, 1]]), makeEndmill(1.0, st)),
+    ).toBeCloseTo(26.245, 3);
+  });
+
+  test("hw5 rf1 EM6.35: incr 5.665, not linear 5.310", () => {
+    expect(incr(child(105.883, 12.877, 6.404, [[2.651636, 1]]))).toBeCloseTo(5.665, 3);
+  });
+
+  test("hw0.5 rf0.05 EM0.8: incr 23.723, not linear 22.763", () => {
+    expect(
+      incr(child(115.167, 84.099, 0.513, [[3.091611, 0.05]]), makeEndmill(0.8, st)),
+    ).toBeCloseTo(23.723, 3);
+  });
+
+  test("two filleted spikes sum their add-backs", () => {
+    expect(
+      incr(
+        child(163.45, 112.281, 0.518, [[3.070195, 0.1], [3.070195, 0.1]]),
+        makeEndmill(1.0, st),
+      ),
+    ).toBeCloseTo(31.84, 3);
+  });
+
+  test("rounded rect child: four r2 arcs add back to flown 54.600", () => {
+    expect(
+      incr(child(76.566, 8, 10.025, [
+        [1.570796, 2], [1.570796, 2], [1.570796, 2], [1.570796, 2],
+      ])),
+    ).toBeCloseTo(4.619, 3);
+  });
+
+  test("collapse gate still wins: hw2 rf0.5 at EM6.35 prices nothing", () => {
+    expect(incr(child(107.671, 24.38, 2.21, [[2.942256, 0.5]]))).toBeCloseTo(0, 3);
+  });
+
+  test("absent tip_arcs: stored record prices linear as today", () => {
+    expect(incr(child(105.883, 12.877, 6.404))).toBeCloseTo(5.31, 3);
+  });
+
+  test("hostile tip_arcs price as today, never invented", () => {
+    // Sweep at/past pi (stadium form), concave sweep, absurd
+    // radius, non-finite entries: no add-back, linear stands.
+    expect(incr(child(105.883, 12.877, 6.404, [[Math.PI, 1]]))).toBeCloseTo(5.31, 3);
+    expect(incr(child(105.883, 12.877, 6.404, [[-2.9, 1]]))).toBeCloseTo(5.31, 3);
+    expect(incr(child(105.883, 12.877, 6.404, [[3.14, 1e9]]))).toBeCloseTo(5.31, 3);
+    expect(incr(child(105.883, 12.877, 6.404, [[Number.NaN, 1]]))).toBeCloseTo(5.31, 3);
+    expect(incr(child(105.883, 12.877, 6.404, [[2.652, -1]]))).toBeCloseTo(5.31, 3);
+  });
+
+  test("decision pin: stadium spike needs no field (collapse = half-width)", () => {
+    // Semicircle cap w0.5: collapse 0.500, EM6.35 flies
+    // nothing; EM0.8 (toolR 0.4 < w) linear contour exact.
+    expect(incr(child(120.571, 7.159, 0.5))).toBeCloseTo(0, 3);
+    expect(incr(child(120.571, 7.159, 0.5), makeEndmill(0.8, st))).toBeCloseTo(31.793, 3);
   });
 });
