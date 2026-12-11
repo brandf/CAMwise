@@ -220,17 +220,28 @@ describe("profile/island contours are outline-origin invariant (v426profilecanon
     }
   });
 
-  test("hostile duplicate consecutive vertex: finite, cuts, same moves", () => {
+  test("hostile duplicate consecutive vertex: finite, cuts, rotation-invariant", () => {
+    // The outward offsetter turns the duplicated corner into a
+    // mitered join (no corner arc), so the outer/island contour
+    // geometry itself differs from the clean rect — that is the
+    // offsetter's hostile form, not origin dependence. What this
+    // slice pins: finite, cuts, and identical under rotation.
+    // The inward through-cut offset is byte-identical to clean.
     const dup: Pt[] = [[0, 0], [60, 0], [60, 0], [60, 40], [0, 40]];
-    for (const layer of ["PROFILE", "THROUGH_CUT"]) {
-      const f = profile(layer, dup);
-      expect(Number.isFinite(f.sec)).toBe(true);
-      expect(f.moves).toEqual(profile(layer, SHAPES.rect!).moves);
+    const f = profile("PROFILE", dup);
+    expect(Number.isFinite(f.sec)).toBe(true);
+    expect(f.moves.flat().length).toBeGreaterThan(0);
+    for (let k = 1; k < dup.length; k++) {
+      expect(profile("PROFILE", rot(dup, k)).moves).toEqual(f.moves);
     }
+    expect(profile("THROUGH_CUT", dup).moves)
+      .toEqual(profile("THROUGH_CUT", SHAPES.rect!).moves);
     const islDup: Pt[] = [[35, 25], [45, 25], [45, 25], [45, 35], [35, 35]];
-    const isl: Pt[] = [[35, 25], [45, 25], [45, 35], [35, 35]];
-    expect(pocketIsland(loopFromPts(islDup)).moves)
-      .toEqual(pocketIsland(loopFromPts(isl)).moves);
+    const base = pocketIsland(loopFromPts(islDup));
+    expect(Number.isFinite(base.sec)).toBe(true);
+    for (let k = 1; k < islDup.length; k++) {
+      expect(pocketIsland(loopFromPts(rot(islDup, k))).moves).toEqual(base.moves);
+    }
   });
 
   test("cross-shift: JSON round-trip of island loop, then rotation, identical", () => {

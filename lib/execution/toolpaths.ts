@@ -285,6 +285,95 @@ function reverseContour(segs: Seg[]): Seg[] {
   return [...segs].reverse().map(segReverse);
 }
 
+// Canonicalize a closed contour's traversal (v426profilecanon):
+// offsetLoop preserves the outline's start vertex, so a profile /
+// through-cut / island contour started wherever the CAD wire
+// happened to start — entry point, inter-contour rapids and (via
+// farthestPoint's first-in-traversal tie-break) the outer lead-in
+// all rotated with the origin, and a split vertex on a straight
+// edge shifted the sampled centroid behind the lead-in approach.
+// Merge split collinear/co-arc pairs wrap-safely (exact geometry,
+// zero-length segs dropped), then rotate to the lexicographically
+// smallest segment start (tie-break segment end); a single
+// full-circle arc starts at its east point, the classifier's
+// profile anchor. Traversal becomes a function of the geometry
+// alone; the outer profile's farthest-point rotation then reads a
+// canonical traversal, so its tie pick is origin-invariant too.
+// Drop zero-length line segs (a duplicated consecutive vertex)
+// before offsetting: the offsetter turns a duplicated corner into
+// a mitered join when the pair sits mid-list but a round arc when
+// it wraps the list end, so the contour geometry itself depended
+// on the origin. A zero-length seg carries no geometry.
+function cleanLoop(loop: Loop): Loop {
+  const segs = loop.segs.filter(
+    (s) => s.kind !== "line" || dist(s.p1, s.p2) > 1e-12,
+  );
+  return segs.length && segs.length !== loop.segs.length
+    ? { ...loop, segs }
+    : loop;
+}
+function canonicalContour(segs: Seg[]): Seg[] {
+  if (segs.length <= 1) {
+    const s = segs[0];
+    if (s && s.kind === "arc" && arcSpan(s) >= TAU - 1e-9) {
+      return [{ ...s, a0: 0, a1: s.ccw ? TAU : -TAU }];
+    }
+    return segs;
+  }
+  const mergePair = (a: Seg, b: Seg): Seg | null => {
+    if (dist(segEnd(a), segStart(b)) > 1e-9) return null;
+    if (a.kind === "line" && b.kind === "line") {
+      const ux = a.p2.x - a.p1.x, uy = a.p2.y - a.p1.y;
+      const vx = b.p2.x - b.p1.x, vy = b.p2.y - b.p1.y;
+      const lu = Math.hypot(ux, uy), lv = Math.hypot(vx, vy);
+      if (lu === 0) return b;
+      if (lv === 0) return a;
+      // Same direction, collinear: cross ~ 0 relative to lengths.
+      if (Math.abs(ux * vy - uy * vx) > 1e-9 * lu * lv) return null;
+      if (ux * vx + uy * vy <= 0) return null;
+      return { kind: "line", p1: a.p1, p2: b.p2 };
+    }
+    if (a.kind === "arc" && b.kind === "arc" && a.ccw === b.ccw &&
+        dist(a.c, b.c) <= 1e-9 && Math.abs(a.r - b.r) <= 1e-9) {
+      // Contiguous angles (mod TAU): one arc a.a0 -> b.a1.
+      const gap = norm(a.ccw ? b.a0 - a.a1 : a.a1 - b.a0);
+      if (gap > 1e-9 && gap < TAU - 1e-9) return null;
+      return { ...a, a1: a.a0 + (a.ccw ? 1 : -1) * (arcSpan(a) + arcSpan(b)) };
+    }
+    return null;
+  };
+  let ring = [...segs];
+  // Linear merges, then the wrap pair, until stable (each merge
+  // shrinks the ring, so this terminates).
+  for (let merged = true; merged && ring.length > 1;) {
+    merged = false;
+    const out: Seg[] = [];
+    for (const s of ring) {
+      const m = out.length ? mergePair(out[out.length - 1]!, s) : null;
+      if (m) { out[out.length - 1] = m; merged = true; }
+      else out.push(s);
+    }
+    ring = out;
+    if (ring.length > 1) {
+      const m = mergePair(ring[ring.length - 1]!, ring[0]!);
+      if (m) { ring = [m, ...ring.slice(1, -1)]; merged = true; }
+    }
+  }
+  if (ring.length === 1) return canonicalContour(ring);
+  let best = 0;
+  for (let i = 1; i < ring.length; i++) {
+    const a = segStart(ring[i]!), b = segStart(ring[best]!);
+    const ea = segEnd(ring[i]!), eb = segEnd(ring[best]!);
+    if (a.x < b.x - 1e-12 ||
+        (Math.abs(a.x - b.x) <= 1e-12 && (a.y < b.y - 1e-12 ||
+          (Math.abs(a.y - b.y) <= 1e-12 && (ea.x < eb.x - 1e-12 ||
+            (Math.abs(ea.x - eb.x) <= 1e-12 && ea.y < eb.y - 1e-12)))))) {
+      best = i;
+    }
+  }
+  return best === 0 ? ring : [...ring.slice(best), ...ring.slice(0, best)];
+}
+
 // ---------------------------------------------------------------- per-loop cut direction (V4.21c)
 //
 // Each loop's cut direction is chosen so the loop's critical edges
@@ -1785,7 +1874,7 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
   // climb islands are CW (reversed, as before); a conventional
   // outer loop's islands stay CCW.
   const islandContour = (ic: Seg[], oi: number): Seg[] =>
-    loopDirs.get(oi)?.direction === "conventional" ? ic : reverseContour(ic);
+    canonicalContour(loopDirs.get(oi)?.direction === "conventional" ? ic : reverseContour(ic));
   // Ring sets are Z-independent: compute once per outer loop.
   // Runs are Z-independent too: a filled loop's rings are split
   // into runs once and reused at every level (and the split is
@@ -1999,7 +2088,7 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
         // (the same offsetLoop the contour traversal below
         // flies) — gates the forward chord above.
         const contourVanished = rs.outer.islands.some(
-          (isl) => !offsetLoop(isl.loop, toolR + allowance));
+          (isl) => !offsetLoop(cleanLoop(isl.loop), toolR + allowance));
         // A lobed ring (v426genringstopspike) may be one of
         // several disjoint lobes at its k, and the next ring may
         // sit in a different lobe than the one just traversed —
@@ -2126,7 +2215,7 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
         // edge, B17). Ramping in is the same entry a ring or run
         // re-entry uses, so it never plunges either.
         for (const isl of rs.outer.islands) {
-          const ic = offsetLoop(isl.loop, toolR + rs.allowance);
+          const ic = offsetLoop(cleanLoop(isl.loop), toolR + rs.allowance);
           if (!ic) { entry.skipped.push({ loop: geom.outers.indexOf(rs.outer), reason: "island_too_small", detail: `island contour at offset ${(toolR + rs.allowance).toFixed(3)} mm vanished` }); continue; }
           const rev = islandContour(ic, oi);
           const ns = segStart(rev[0]);
@@ -2228,7 +2317,7 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
       // clearance with a ramp, as in the unfilled branch: a feed at
       // depth to the contour start can cross an island (B17).
       for (const isl of rs.outer.islands) {
-        const ic = offsetLoop(isl.loop, toolR + rs.allowance);
+        const ic = offsetLoop(cleanLoop(isl.loop), toolR + rs.allowance);
         if (!ic) { entry.skipped.push({ loop: geom.outers.indexOf(rs.outer), reason: "island_too_small", detail: `island contour at offset ${(toolR + rs.allowance).toFixed(3)} mm vanished` }); continue; }
         const rev = islandContour(ic, oi);
         const ns = segStart(rev[0]);
@@ -2317,7 +2406,7 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
         entry.moves.push(...contourMoves(contour, zBot, zBot));
       }
       for (const isl of rs.outer.islands) {
-        const ic = offsetLoop(isl.loop, toolR);
+        const ic = offsetLoop(cleanLoop(isl.loop), toolR);
         if (!ic) { entry.skipped.push({ loop: geom.outers.indexOf(rs.outer), reason: "island_too_small", detail: `finish island contour at offset ${toolR.toFixed(3)} mm vanished` }); continue; }
         const rev = islandContour(ic, oi);
         const ns = segStart(rev[0]);
@@ -4354,7 +4443,7 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
       // under the tool diameter genuinely cannot fit the tool.
       const overcut = plan.overcut_mm_per_side ?? 0;
       const wallOff = toolR + allowance - overcut - (overcut > 0 ? 0.01 : 0);
-      const offs = offsetLoopAll(loop, -wallOff);
+      const offs = offsetLoopAll(cleanLoop(loop), -wallOff);
       if (!offs.length) {
         const pts = loopPoints(loop);
         const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
@@ -4369,7 +4458,7 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
       // Perim on the actual traversal: flown length is
       // direction-dependent across a gap (the chord/shifted arc
       // flown reversed differs), where the seg-sum was not.
-      for (const off of offs) { const segs = climb ? off : reverseContour(off); contours.push({ segs, perim: contourLength(segs), loopIndex: li }); }
+      for (const off of offs) { const segs = canonicalContour(climb ? off : reverseContour(off)); contours.push({ segs, perim: contourLength(segs), loopIndex: li }); }
     } else {
       // Outer profile: the rough contour sits toolR + allowance
       // outside the wall, leaving the allowance for the finish
@@ -4380,15 +4469,16 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
       // contour (roughfinish §4.2, v426outerrough). The planner
       // never emits a profile allowance, so allowance > 0 here
       // is a stored/hand-written plan; allowance 0 is unchanged.
-      const offs = offsetLoopAll(loop, toolR + allowance);
+      const offs = offsetLoopAll(cleanLoop(loop), toolR + allowance);
       if (!offs.length) { skipped.push({ loop: li, reason: "offset_failed", detail: `outward offset by ${(toolR + allowance).toFixed(3)} mm (tool radius + allowance) failed (see docs-v3/offset_spike.md known limits)` }); return; }
-      for (const off of offs) { const segs = climb ? reverseContour(off) : off; contours.push({ segs, perim: contourLength(segs), loopIndex: li }); }
+      for (const off of offs) { const segs = canonicalContour(climb ? reverseContour(off) : off); contours.push({ segs, perim: contourLength(segs), loopIndex: li }); }
     }
   });
   // Outer profiles: rotate each contour to start at its farthest
   // (convex extreme) point, where the level-0 lead-in ramp lands
-  // (see rotateLoopStart). Through-cuts ramp along the slot from
-  // its own start and are left alone.
+  // (see rotateLoopStart) — read from the canonical traversal, so
+  // the tie pick does not rotate with the outline origin.
+  // Through-cuts ramp along the slot from the canonical start.
   if (!isThroughCut) {
     contours.forEach((c) => {
       const { p } = farthestPoint(c.segs);
@@ -4683,14 +4773,14 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
       if (!loop.closed) return;
       let lobes: Seg[][];
       if (isThroughCut) {
-        lobes = offsetLoopAll(loop, -toolR);
+        lobes = offsetLoopAll(cleanLoop(loop), -toolR);
       } else {
-        lobes = offsetLoopAll(loop, toolR);
+        lobes = offsetLoopAll(cleanLoop(loop), toolR);
       }
       if (lobes.length) finishLoopIndices.push(li);
       const climb = loopDirs.get(li)!.direction === "climb";
       const finishContours = lobes.map((off) => {
-        let contour = isThroughCut ? (climb ? off : reverseContour(off)) : (climb ? reverseContour(off) : off);
+        let contour = canonicalContour(isThroughCut ? (climb ? off : reverseContour(off)) : (climb ? reverseContour(off) : off));
         // Outer rough contours are rotated to start at their
         // farthest point; rotate the tabbed finish contour the
         // same way so the arc-fraction span mapping starts from
