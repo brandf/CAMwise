@@ -96,7 +96,7 @@ const tool = makeEndmill(6.35, st);
 const tool159 = makeEndmill(1.5875, st);
 
 const ring = (perim_mm: number, shrink: number, collapse_mm: unknown = 9999, notches: unknown = []) =>
-  ({ perim_mm, shrink, notches, collapse_mm }) as PlanInputLayer["est"]["loop_rings"][number];
+  ({ perim_mm, shrink, notches, collapse_mm }) as NonNullable<PlanInputLayer["est"]["loop_rings"]>[number];
 const wire = (perimeter_mm: number, min_width_mm: unknown, x = 0) =>
   ({ min_width_mm, perimeter_mm, start_mm: [x, 0] }) as NonNullable<PlanInputLayer["est"]["loops"]>[number];
 
@@ -179,13 +179,14 @@ describe("estProfile: vanishing through-cut wire prices no helical delta", () =>
       loops: [wire(27, 1.5), wire(63, 20, 100)],
       loop_rings: [ring(27, 8, c), ring(63, 8)],
     });
-    const delta = (Math.hypot(20.65, tool159.stepdown_mm) - 20.65) / tool159.feed_mm_s;
+    const drop = 1.5875 - tool159.stepdown_mm; // partial last level
+    const delta = (Math.hypot(20.65, drop) - 20.65) / tool159.feed_mm_s;
     const control = estProfile(layer("THROUGH_CUT", small(9999), 1.5875), tool159, st);
     for (const c of [0.776, 0.79375]) {
       expect(estProfile(layer("THROUGH_CUT", small(c), 1.5875), tool159, st))
         .toBeCloseTo(control - delta, 9);
     }
-    expect(delta).toBeCloseTo(0.001906, 6);
+    expect(delta).toBeCloseTo(0.001905, 6);
   });
 
   test("tabbed composition: delta drops per later level, tab terms unmoved", () => {
@@ -216,9 +217,17 @@ describe("estProfile: vanishing through-cut wire prices no helical delta", () =>
     // the notched wire flies lobes, priced.
     expect(estProfile(layer("THROUGH_CUT", partial(2.501, 20)), tool, st)).toBe(control);
     // Hostile / absent min_width: no proof, priced.
-    for (const w of [NaN, -6, 0, 1e308, "6", null, undefined]) {
+    for (const w of [NaN, -6, 0, 1e308, "6", null]) {
       expect(estProfile(layer("THROUGH_CUT", partial(3.026, w)), tool, st)).toBe(control);
     }
+    const noWidth = {
+      ...partial(3.026),
+      loops: [
+        { perimeter_mm: 52, start_mm: [0, 0] },
+        wire(215.4, 50, 100),
+      ] as PlanInputLayer["est"]["loops"],
+    };
+    expect(estProfile(layer("THROUGH_CUT", noWidth), tool, st)).toBe(control);
     // Malformed notches: record untrusted, priced.
     const badNotches = {
       ...partial(3.026),
@@ -243,6 +252,15 @@ describe("estProfile: vanishing through-cut wire prices no helical delta", () =>
     };
     expect(estProfile(layer("THROUGH_CUT", inconsistent), tool, st))
       .toBe(estProfile(layer("THROUGH_CUT", { ...inconsistent, loop_rings: [ring(52, 8, 9999), ring(200, 8)] }), tool, st));
+    // Positional mismatch: loops[] swapped against rings —
+    // the narrow min_width must not pair with the other
+    // wire's collapse, priced.
+    const swapped = {
+      ...partial(3.026),
+      loops: [wire(215.4, 50), wire(52, 6, 100)],
+    };
+    expect(estProfile(layer("THROUGH_CUT", swapped), tool, st))
+      .toBe(estProfile(layer("THROUGH_CUT", { ...swapped, loop_rings: [ring(52, 8, 9999), ring(215.4, 8)] }), tool, st));
     // Outer profile: inward collapse is irrelevant, priced.
     expect(estProfile(layer("PROFILE_THRU", partial(3.026)), tool, st))
       .toBe(estProfile(layer("PROFILE_THRU", partial(9999)), tool, st));

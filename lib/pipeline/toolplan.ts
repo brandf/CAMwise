@@ -5733,7 +5733,22 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
   // the generator skips prices no helical length. A
   // per-loop contour_i <= 0 is a loop the generator skips:
   // it contributes no helical length (the even split
-  // resurrects phantom length for it). Level 0 stays XY
+  // resurrects phantom length for it). A vanishing wire
+  // with contour_i > 0 likewise contributes none
+  // (v426profilehelicalvanish): collapse_mm <= wallOff
+  // alone is not the proof here — buildProfile flies
+  // offsetLoopAll, which recovers lobes where the
+  // whole-loop offsetLoop behind collapse_mm has failed
+  // (notched 40x20 collapse 2.501 flies 2 lobes at
+  // wallOff 3.175; kookabus P03 collapse 0.201 flies 1 at
+  // 0.794) — so the skip also requires the wire's bbox min
+  // dimension (loops[].min_width_mm, emitted per wire in
+  // loop_rings order) under 2*wallOff, the generator's
+  // tool_too_large branch: no wallOff disc fits the bbox,
+  // no lobe exists. Kookabus P02 loop 2 at EM1.59
+  // (collapse 0.019, minDim 1.438 < 1.5875) is the real
+  // instance; pinch forms without the min-width proof
+  // stay priced. Level 0 stays XY
   // here: outer contours run flat after the lead-in ramp,
   // through-cuts ramp along the slot (the ramp terms' own
   // pricing, below).
@@ -5756,10 +5771,11 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
         .filter((_, i) => !failedWires!.has(i))
         .map((r) => loopContourLen(r.perim_mm, r.shrink, wallOff, r.trim_events, r.tip_arcs));
     }
-    if (loopContours === null && contours > 1 && rings !== undefined && rings.length === contours) {
+    let ringsConsistent = false;
+    if (contours >= 1 && rings !== undefined && rings.length === contours) {
       const perimSum = rings.reduce((s, r) => s + r.perim_mm, 0);
       const shrinkSum = rings.reduce((s, r) => s + r.shrink, 0);
-      const consistent =
+      ringsConsistent =
         rings.every(
           (r) =>
             r.perim_mm > 0 && Number.isFinite(r.perim_mm) &&
@@ -5772,13 +5788,60 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
         Math.abs(perimSum - perim) <= tol &&
         (e.shrink === undefined ||
           (Number.isFinite(e.shrink) && Math.abs(shrinkSum - e.shrink) <= tol));
-      if (consistent) {
+      if (ringsConsistent && contours > 1 && loopContours === null) {
         loopContours = rings.map((r) =>
           isThroughCut(layer)
             ? loopContourLen(r.perim_mm, r.shrink, wallOff, r.trim_events, r.tip_arcs)
             : r.perim_mm + (contourPerim - perim) / contours,
         );
       }
+    }
+    // Vanishing wires (see above): complete, consistent
+    // rings AND loops[], positionally the same wires
+    // (perimeters match per index), well-formed notches,
+    // 0 <= collapse_mm <= wallOff, and
+    // 0 < min_width_mm < 2*wallOff. Anything absent or
+    // hostile is no proof and prices as today. The
+    // single-loop form reads here only; loopContours stays
+    // multi-loop, so a non-vanishing single ring prices
+    // the even split exactly as before.
+    let vanishing: boolean[] | null = null;
+    if (
+      isThroughCut(layer) &&
+      lobePerims === null &&
+      ringsConsistent &&
+      rings !== undefined &&
+      e.loops !== undefined &&
+      e.loops.length === contours &&
+      e.loops.every(
+        (l, i) =>
+          l.perimeter_mm > 0 &&
+          Number.isFinite(l.perimeter_mm) &&
+          Math.abs(l.perimeter_mm - rings[i]!.perim_mm) <= 0.0015,
+      )
+    ) {
+      vanishing = rings.map((r, i) => {
+        const w = e.loops![i]!.min_width_mm;
+        return (
+          Array.isArray(r.notches) &&
+          r.notches.every(
+            (n) => n !== null && typeof n === "object" &&
+              Number.isFinite(n.width_mm) && Number.isFinite(n.mouth_mm),
+          ) &&
+          typeof r.collapse_mm === "number" &&
+          Number.isFinite(r.collapse_mm) &&
+          r.collapse_mm >= 0 &&
+          r.collapse_mm <= wallOff &&
+          typeof w === "number" &&
+          Number.isFinite(w) &&
+          w > 0 &&
+          w < 2 * wallOff &&
+          !(
+            plausibleTrimEvents(r.trim_events, r.perim_mm) &&
+            trimContourLen(r.perim_mm, r.shrink, wallOff, r.trim_events) > 0
+          )
+        );
+      });
     }
     if (loopContours === null && contours > 1 && e.loops !== undefined && e.loops.length === contours) {
       const perimSum = e.loops.reduce((s, l) => s + l.perimeter_mm, 0);
@@ -5792,10 +5855,11 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
     for (let li = 1; li < levels; li++) {
       const drop = Math.min((li + 1) * stepdown, roughDepth) - li * stepdown;
       if (loopContours !== null) {
-        for (const c of loopContours) {
-          if (c > 0) total += (Math.hypot(c, drop) - c) / feed;
+        for (let i = 0; i < loopContours.length; i++) {
+          const c = loopContours[i]!;
+          if (c > 0 && vanishing?.[i] !== true) total += (Math.hypot(c, drop) - c) / feed;
         }
-      } else if (contourPerim > 0) {
+      } else if (contourPerim > 0 && vanishing?.[0] !== true) {
         const perContour = contourPerim / contours;
         total += (contours * (Math.hypot(perContour, drop) - perContour)) / feed;
       }
