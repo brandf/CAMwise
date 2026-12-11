@@ -63,15 +63,15 @@ const tool = makeEndmill(6.35, st);
 
 const islC15 = {
   perim_mm: 94.248,
-  bbox_mm: [35, 35, 65, 65],
-  start_mm: [65, 50],
-  outward_mm: [1, 0],
+  bbox_mm: [35, 35, 65, 65] as [number, number, number, number],
+  start_mm: [65, 50] as [number, number],
+  outward_mm: [1, 0] as [number, number],
 };
 const islR30 = {
   perim_mm: 120,
-  bbox_mm: [35, 35, 65, 65],
-  start_mm: [65, 50],
-  outward_mm: [1, 0],
+  bbox_mm: [35, 35, 65, 65] as [number, number, number, number],
+  start_mm: [65, 50] as [number, number],
+  outward_mm: [1, 0] as [number, number],
 };
 
 function rectLayer(island: object): PlanInputLayer {
@@ -135,8 +135,8 @@ describe("disc island deep overcut (v426discdeepovercut)", () => {
     ["rect/C15 oc6", () => rectLayer(islC15), 6, 99.02, 99.602871],
     ["circ/C15 oc3.5", circLayer, 3.5, 90.298, 90.499922],
     ["circ/C15 oc6", circLayer, 6, 99.745, 99.94621],
-    ["rect/R30 oc3.5", () => rectLayer(islR30), 3.5, 89.991, 90.238],
-    ["rect/R30 oc6", () => rectLayer(islR30), 6, 100.402, 100.649],
+    ["rect/R30 oc3.5", () => rectLayer(islR30), 3.5, 89.991, 90.572588],
+    ["rect/R30 oc6", () => rectLayer(islR30), 6, 100.402, 101.31943],
   ];
   for (const [name, mk, oc, flown, pin] of deep) {
     test(`${name}: rings fly whole, no island clip (flown ${flown})`, () => {

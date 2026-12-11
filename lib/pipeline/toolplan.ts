@@ -6860,10 +6860,20 @@ function estPocketIsland(
   // point clears the island, EMPTY when no point does, else
   // RUNS (the kept arcs). t is the keep threshold (island
   // radius + wallOff, less the generator's 0.01 tolerance).
+  // Deep overcut (wallOff < 0.01, v426discdeepovercut):
+  // pocketRings clips only when ringIslandGap < wallOff -
+  // 0.01 and the gap is >= 0 always, so the gate never fires
+  // and rings fly whole through the island (islandKeep's
+  // interior test is unreachable there) — t = 0 blocks
+  // nothing in classify/classifyRect. The rect-island slab
+  // below is likewise g > 0 only. Boundary wallOff == 0.01
+  // keeps the standing model (generator knife-edge: its
+  // re-clip drops inner runs there). NaN wallOff keeps
+  // t = NaN, base-identical.
   const islandCx = (isl.bbox_mm[0] + isl.bbox_mm[2]) / 2;
   const islandCy = (isl.bbox_mm[1] + isl.bbox_mm[3]) / 2;
   const islandR = (isl.bbox_mm[2] - isl.bbox_mm[0]) / 2;
-  const t = islandR + wallOff - 0.01;
+  const t = wallOff < 0.01 ? 0 : islandR + wallOff - 0.01;
   // Proven-rectangle island (v426rectislandkeepzone): perim
   // == 2(w+h) within the rect-outer admission's tolerance.
   // Its keep zone against a circular ring is the outline
@@ -7171,6 +7181,7 @@ function estPocketIsland(
     };
   };
   const classify = (set: RingSet, rK: number): RingClass => {
+    if (wallOff < 0.01) return { kind: "closed" }; // discdeepovercut: gate never fires, outline/rect paths too
     if (clipPoly !== null) return classifyOutline(set, rK);
     if (rectIslProven) return classifyRectIslandRing(set, rK);
     const dCI = Math.hypot(islandCx - set.cx, islandCy - set.cy);
@@ -7339,8 +7350,9 @@ function estPocketIsland(
   // Island circle: blocked inside the disc of radius t about
   // its centre (per-edge quadratic). Island rectangle:
   // blocked inside its outline expanded by g = wallOff - 0.01
-  // (rounded corners); g <= 0 (deep overcut) blocks only the
-  // island interior, pointInLoop's half of islandKeep.
+  // (rounded corners); g < 0 (deep overcut) blocks nothing —
+  // pocketRings' gap gate never fires there (above); g == 0
+  // keeps the interior slab, pointInLoop's half of islandKeep.
   // Start-corner signs are the caller's (rect outer or rect
   // child host, v426ringclipbboxcircle).
   const classifyRect = (
@@ -7383,7 +7395,7 @@ function estPocketIsland(
       if (!(islRectByRec.get(rec) ?? (rec === isl && islRectProven))) {
         const dx = p.x - (rec.bbox_mm[0] + rec.bbox_mm[2]) / 2;
         const dy = p.y - (rec.bbox_mm[1] + rec.bbox_mm[3]) / 2;
-        const t = (rec.bbox_mm[2] - rec.bbox_mm[0]) / 2 + wallOff - 0.01;
+        const t = wallOff < 0.01 ? 0 : (rec.bbox_mm[2] - rec.bbox_mm[0]) / 2 + wallOff - 0.01; // discdeepovercut
         const proj = -(dx * ux + dy * uy);
         const disc = t * t - (dx * dx + dy * dy - proj * proj);
         if (disc > 0) {
@@ -7395,7 +7407,7 @@ function estPocketIsland(
         const [ix0, iy0, ix1, iy1] = rec.bbox_mm;
         if (Math.abs(uy) < 1e-12) {
           const dy = p.y < iy0 ? iy0 - p.y : p.y > iy1 ? p.y - iy1 : 0;
-          if (g > 0 ? dy < g : dy === 0 && p.y > iy0 && p.y < iy1) {
+          if (g > 0 ? dy < g : g === 0 && dy === 0 && p.y > iy0 && p.y < iy1) {
             const half = g > 0 ? Math.sqrt(Math.max(g * g - dy * dy, 0)) : 0;
             const xa = ix0 - half;
             const xb = ix1 + half;
@@ -7404,7 +7416,7 @@ function estPocketIsland(
           }
         } else {
           const dx = p.x < ix0 ? ix0 - p.x : p.x > ix1 ? p.x - ix1 : 0;
-          if (g > 0 ? dx < g : dx === 0 && p.x > ix0 && p.x < ix1) {
+          if (g > 0 ? dx < g : g === 0 && dx === 0 && p.x > ix0 && p.x < ix1) {
             const half = g > 0 ? Math.sqrt(Math.max(g * g - dx * dx, 0)) : 0;
             const ya = iy0 - half;
             const yb = iy1 + half;
