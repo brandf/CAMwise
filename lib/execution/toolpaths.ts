@@ -2611,22 +2611,41 @@ function vcarveFlatRaster(
     if (runStart !== null) runs.push([runStart, prevX]);
     return runs.map(([a, b]) => [snapLeft(a, y), snapRight(b, y)] as [number, number]);
   };
+  // Stepover cap (v426vcarverasterstep): this raster runs on the
+  // flat endmill's stepover_mm, not the ridge step. A validated
+  // stepover_pct near 0 rounds (makeEndmill, 3dp) to a tiny or
+  // zero stepover, and a stored plan tool can carry any value —
+  // the walk was h/step lines unbounded (0 hung on ceil(h/0);
+  // negative/NaN/Infinity invented the two boundary lines). Cap
+  // identically to the stats raster mirror (vcarveFlatStats,
+  // v426vcarvetinystep: effective step floored at height/2000,
+  // degenerate step invents nothing) so flown == priced. Where
+  // the cap binds the lines sit wider than the stepover asked
+  // for — still far inside the endmill diameter at any sane
+  // height (binds only below stepover height/2000; legit 40%
+  // stepover binds past ~5000 mm of height) — and the estimator
+  // prices the same capped lines. Below the cap the step is
+  // untouched, byte-identical.
+  const usableStep = step > 0 && Number.isFinite(step);
+  const effStep = y1 > y0 ? Math.max(step, (y1 - y0) / 2000) : step;
   const lines: { y: number; runs: [number, number][] }[] = [];
-  const n = Math.max(0, Math.ceil((y1 - y0) / step));
-  for (let k = 0; k <= n; k++) {
-    const y = Math.min(y0 + k * step, y1);
-    const runs = runsAt(y);
-    if (runs.length) lines.push({ y, runs });
-  }
-  const yBot = y0 + insetMm;
-  const yTop = y1 - insetMm;
-  if (lines.length === 0 || lines[0]!.y > yBot + 0.05) {
-    const runs = runsAt(yBot);
-    if (runs.length) lines.unshift({ y: yBot, runs });
-  }
-  if (lines.length === 0 || lines[lines.length - 1]!.y < yTop - 0.05) {
-    const runs = runsAt(yTop);
-    if (runs.length) lines.push({ y: yTop, runs });
+  if (usableStep) {
+    const n = Math.max(0, Math.ceil((y1 - y0) / effStep));
+    for (let k = 0; k <= n; k++) {
+      const y = Math.min(y0 + k * effStep, y1);
+      const runs = runsAt(y);
+      if (runs.length) lines.push({ y, runs });
+    }
+    const yBot = y0 + insetMm;
+    const yTop = y1 - insetMm;
+    if (lines.length === 0 || lines[0]!.y > yBot + 0.05) {
+      const runs = runsAt(yBot);
+      if (runs.length) lines.unshift({ y: yBot, runs });
+    }
+    if (lines.length === 0 || lines[lines.length - 1]!.y < yTop - 0.05) {
+      const runs = runsAt(yTop);
+      if (runs.length) lines.push({ y: yTop, runs });
+    }
   }
   const edgeYs = new Set<number>();
   for (const s of loop.segs) {
@@ -2634,7 +2653,7 @@ function vcarveFlatRaster(
     if (Math.abs(s.p1.y - s.p2.y) < 1e-9) edgeYs.add(Math.round(s.p1.y * 1e6) / 1e6);
   }
   const hasLineNear = (y: number): boolean => lines.some((l) => Math.abs(l.y - y) <= 0.05);
-  for (const ey of edgeYs) {
+  for (const ey of usableStep ? edgeYs : []) {
     for (const y of [ey + insetMm, ey - insetMm]) {
       if (y < y0 - 1e-9 || y > y1 + 1e-9) continue;
       if (hasLineNear(y)) continue;
