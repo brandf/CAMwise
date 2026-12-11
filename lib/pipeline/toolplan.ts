@@ -4450,8 +4450,8 @@ export function estPocket(
  * T-touch float flip to the bridge (7 cells) and the
  * vanishing-slope bridge chord (3 cells, err <= 0.264).
  * Other non-rectangular trim (arc bottom, unequal sides,
- * spiral/hook) carries no record and prices the factor
- * — that residual stands.
+ * spiral/hook) carries the general channel record
+ * (contour_outer_channels, v426nonrecttrimrecord).
  * Land interaction (v426trimnotchpairinteract): mouth
  * land to concave step corner shorter than d flies over
  * additive price (forms at correction site).
@@ -4467,12 +4467,32 @@ export function estPocket(
  * (4.644 at d = r = 5, 4.687 at d = 6.35), after the cap;
  * theta is windowed to [-pi-0.01, -pi] (classifier rounding
  * reads -3.142) so it stays disjoint from the concave-arc
- * vanish term's -pi < theta < 0, and a hook arc past the
- * window (theta = -4.712, factor over by ~46 mm) keeps the
- * factor bound. Angled/slanted mouths and reflex elsewhere
+ * vanish term's -pi < theta < 0; a hook arc past the
+ * window prices the bounded term below. Angled/slanted mouths and reflex elsewhere
  * keep a positive residual — the sweep improves every
  * probed case (162/162, worst under 0.616 mm on a 2 mm west
- * neighbour, battery_v426concavearcbite §0). */
+ * neighbour, battery_v426concavearcbite §0).
+ * Hook concave arc (v426hookarcbite, concavearcbite
+ * §4.1): past the bite window (theta < -pi-0.01, phi =
+ * -theta in (pi, 2pi]) the factor is exact until the mouth
+ * closes, then over by a perim-scale amount set by the
+ * neighbour wall length the [theta, r] record does not
+ * carry (hook270 over 45.710 at d = 5, keyhole270 wall15
+ * 45.709, wall25 65.7, zero-wall socket270 15.740). The
+ * bounded term is the zero-wall socket form at d >= r —
+ * arc length removed, bridge join arc + gap chord flown
+ * instead: subtract phi*r - chord - d*atan2(chord, d) +
+ * chord*d/hypot(chord, d), chord = 2r*sin(phi/2), after
+ * the cap. At phi = pi it is the bite term (pi-2)r -
+ * d*atan2(2r, d) + 2rd/hypot(2r, d) exactly, so the
+ * windows join continuously (the bite window itself is
+ * the sibling slice's). Sweep 51 shapes x d <= 6.35:
+ * 334 cases with term > 0, improves 334, worsens 0, worst
+ * under -0.538 (two sockets gap2), worst residual over
+ * +50.167 (keyhole wall25 — wall length stands). d < r
+ * keeps the factor: mouth closure is neighbour-dependent
+ * and diverging mouths are exact there. Bogus arcs
+ * (theta past -2pi, r <= 0 / non-finite) price nothing. */
 function outerContourPerim(
   e: PlanInputLayer["est"],
   perim: number,
@@ -4758,6 +4778,25 @@ function outerContourPerim(
     if (theta <= -Math.PI && theta >= -Math.PI - 0.01 && r > 0 && d >= r) {
       exact -=
         (Math.PI - 2) * r - d * Math.atan2(2 * r, d) + (2 * r * d) / Math.hypot(2 * r, d);
+    }
+  }
+  // Hook concave arc (see above): bounded zero-wall socket
+  // term at d >= r, past the bite window.
+  for (const [theta, r] of e.contour_arcs ?? []) {
+    if (
+      theta < -Math.PI - 0.01 &&
+      theta >= -2 * Math.PI &&
+      r > 0 &&
+      Number.isFinite(r) &&
+      d >= r
+    ) {
+      const phi = -theta;
+      const chord = 2 * r * Math.sin(phi / 2);
+      exact -=
+        phi * r -
+        chord -
+        d * Math.atan2(chord, d) +
+        (chord * d) / Math.hypot(chord, d);
     }
   }
   return Number.isFinite(exact) && exact > 0 ? exact : steiner;
