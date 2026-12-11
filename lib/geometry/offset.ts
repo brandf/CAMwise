@@ -2525,7 +2525,24 @@ function offsetPieces(loop: Loop, d: number): Pt[][] {
  * piece, as is an interior vertex lying strictly inside another
  * piece's edge (the T-junction split the other piece; this piece
  * must cut at its own vertex too). Endpoint-endpoint coincidence
- * is the ordinary chain joint and cuts nothing. */
+ * is the ordinary chain joint and cuts nothing.
+ *
+
+ * Exact tangencies deliberately get NO cut (v426trimtangency-
+ * cross census, 56-case grid, decision pins in offset.test.ts):
+ * when two branches kiss at a non-sampled angle (zero
+ * determinant, no shared vertex) neither piece needs splitting —
+ * unlike a transversal crossing, where each piece dives inside
+ * the other feature's clearance past the crossing and the cut
+ * separates the valid run from the invalid one, at a kiss the
+ * touch point is the distance minimum along both branches, so
+ * both pieces are valid whole, chain around the outside, and
+ * the face closes with the kiss approximated by the sampled
+ * chord gap (area/length continuous through the kiss, lobe
+ * count transitioning on the far side; the fallback family's
+ * empty-inset skip never engages on a tangency inset). Adding
+ * a closest-approach tangency cut would only risk merging
+ * legit near-tangent branches that must stay separate. */
 function splitPiecesAtIntersections(pieces: Pt[][]): Pt[][] {
   const splits: { seg: number; t: number; p: Pt }[][] = pieces.map(() => []);
   const vertexCuts: Set<string>[] = pieces.map(() => new Set());
