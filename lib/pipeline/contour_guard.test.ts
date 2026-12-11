@@ -865,3 +865,91 @@ describe("contour guard: inward kink aggregate (v426inwardkinkagg)", () => {
     ).toBeCloseTo(FALLBACK, 3);
   });
 });
+
+// Notch bbox-consistency (v426notchplausiblecap,
+// kinkwindowinward §4.3): a charged outer-notch record
+// [width, depth] whose width or depth exceeds the outline
+// bbox diagonal is geometrically impossible — both are
+// outline segment lengths with endpoints inside the bbox
+// (merged bbox is the union). The diagonal, not the max
+// side: a rotated legit notch attains depth 100 in an
+// 86.267x86.267 bbox (diag 122, census battery §0), so a
+// max-side cap refutes legit geometry. Without the check
+// [[4,100]] in a 60x40 bbox (diag 72.111) prices the
+// filled-bridge correction at face value, 11.161 s vs
+// Steiner 31.129 — the exact<=0 fallback only catches
+// [[4,1e9]]. Absent/null/implausible bbox keeps today's
+// price (no invented refutation); a gated-off record
+// (width >= 2d, depth >= d: no correction charged) keeps
+// the factor price, the only-charged-forms philosophy.
+// Refuted charged records price Steiner per loop.
+describe("contour guard: notch bbox consistency (outerContourPerim)", () => {
+  function profile(est: PlanInputLayer["est"]): PlanInputLayer {
+    return {
+      layer: "PROFILE_THRU",
+      operation: "profile",
+      part: "P06",
+      start_depth: 0,
+      cut_depth: 8,
+      est: {
+        perimeter_mm: 240,
+        depth_mm: 8,
+        loop_count: 1,
+        contour_sharp: 8,
+        contour_round: 21.425,
+        contour_round_joins: joins(6),
+        ...est,
+      },
+    };
+  }
+  const BBOX: [number, number, number, number] = [0, 0, 60, 40]; // diag 72.111
+  const STEINER_P = 31.129;
+  const STEINER_F = 18.294;
+
+  test("controls: legit within bbox, rotated, boundary, plausible-large stand", () => {
+    const cases: [PlanInputLayer["est"], number, number][] = [
+      // Legit U-notch4x20, with and without bbox.
+      [{ contour_outer_notches: [[4, 20]] }, 27.16, 15.649],
+      [{ bbox_mm: BBOX, contour_outer_notches: [[4, 20]] }, 27.16, 15.649],
+      // Legit deep (39 < bbox height 40) and wide shallow.
+      [{ bbox_mm: BBOX, contour_outer_notches: [[4, 39]] }, 23.36, 13.117],
+      [{ bbox_mm: BBOX, contour_outer_notches: [[50, 1]] }, 31.127, 18.293],
+      // Rotated legit form: depth 90 > max side 80, < diag 113.137.
+      [{ bbox_mm: [0, 0, 80, 80], contour_outer_notches: [[4, 90]] }, 13.16, 6.324],
+      // Boundary: depth at diag + rounding slack stands.
+      [{ bbox_mm: BBOX, contour_outer_notches: [[4, 72.12]] }, 16.736, 8.704],
+      // Plausible-but-large under the diagonal stands (cap philosophy).
+      [{ bbox_mm: BBOX, contour_outer_notches: [[4, 70]] }, 17.16, 8.986],
+      // Gated-off bogus record charges nothing: factor stands.
+      [{ bbox_mm: BBOX, contour_outer_notches: [[1000, 20]] }, 30.854, 18.111],
+      // Degenerate records price nothing beside the factor.
+      [{ bbox_mm: BBOX, contour_outer_notches: [[0, 1e9]] }, 30.854, 18.111],
+      // Absent/null/implausible bbox: no invented refutation.
+      [{ contour_outer_notches: [[4, 100]] }, 11.161, 4.995],
+      [{ bbox_mm: null, contour_outer_notches: [[4, 100]] }, 11.161, 4.995],
+      [{ bbox_mm: [0, 0, 1e9, 40], contour_outer_notches: [[4, 100]] }, 11.161, 4.995],
+      // Huge depth already falls back via exact <= 0.
+      [{ bbox_mm: BBOX, contour_outer_notches: [[4, 1e9]] }, STEINER_P, STEINER_F],
+    ];
+    for (const [est, p, f] of cases) {
+      expect(estProfile(profile(est), tool, st)).toBeCloseTo(p, 3);
+      expect(estFinish(profile(est), tool, st)).toBeCloseTo(f, 3);
+    }
+  });
+
+  test("charged notch beyond bbox diagonal prices Steiner", () => {
+    // Base: [[4,100]] 11.161/4.995, [[4,73]] 16.560/8.587,
+    // legit+bogus 4.768/2.559, wide shallow [[1000,1]]
+    // 31.127/18.293 (shallow term charged at face value).
+    const cases: PlanInputLayer["est"][] = [
+      { bbox_mm: BBOX, contour_outer_notches: [[4, 100]] },
+      { bbox_mm: BBOX, contour_outer_notches: [[4, 73]] },
+      { bbox_mm: BBOX, contour_outer_notches: [[4, 20], [4, 100]] },
+      { bbox_mm: BBOX, contour_outer_notches: [[1000, 1]] },
+    ];
+    for (const est of cases) {
+      expect(estProfile(profile(est), tool, st)).toBeCloseTo(STEINER_P, 3);
+      expect(estFinish(profile(est), tool, st)).toBeCloseTo(STEINER_F, 3);
+    }
+  });
+});
