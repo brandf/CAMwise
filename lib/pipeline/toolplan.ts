@@ -967,6 +967,8 @@ function guardedDescriptorLayer(layer: PlanInputLayer): PlanInputLayer {
       ...(areaBad ? { area_mm2: bboxArea } : {}),
     },
   };
+}
+
 /** A child outer's wall-contour length at toolR
  * (v426hairpinsteiner, steinerchild §4.1): the linear shrink
  * contour, Steiner when degenerate — except a forming
@@ -5255,11 +5257,12 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
       ) {
         continue;
       }
-      let childContour = filledChild.perim - shrinkFactor(child.shrink) * toolR;
-      if (!(childContour > 0) || !Number.isFinite(childContour)) {
-        childContour = filledChild.perim - 2 * Math.PI * toolR;
-      }
-      const childContour = childContourLength(child, toolR);
+      const childContour = filledChild.filled
+        ? (() => {
+            const c = filledChild.perim - shrinkFactor(child.shrink) * toolR;
+            return c > 0 && Number.isFinite(c) ? c : filledChild.perim - 2 * Math.PI * toolR;
+          })()
+        : childContourLength(child, toolR);
       if (!(childContour > 0)) continue;
       total += (childContour + Math.hypot(childContour, depth)) / feed;
       entered += 1;
