@@ -668,3 +668,116 @@ describe("unknown entity types sign as (layer, type) (v426sigunknowntyped)", () 
     });
   }
 });
+describe("dxfSignature — code-2 section/table names (v426sigcode2pad)", () => {
+  // Same canonical rule and shared literals as
+  // lib/geometry/dxf.test.ts (no shared code): section/table
+  // names verbatim exact-match (ezdxf oracle); LAYER records
+  // count only in the exact LAYER table; code 2 inside an
+  // entity (INSERT block name) is data, not a section name.
+  const P = (pairs: [number, string][]): string =>
+    pairs.map(([c, v]) => `${c}\n${v}`).join("\n") + "\n";
+  const LINE: [number, string][] = [
+    [0, "LINE"], [8, "WALL"], [10, "1"], [20, "2"], [11, "3"], [21, "4"],
+  ];
+  const LINE2: [number, string][] = [
+    [0, "LINE"], [8, "WALL"], [10, "5"], [20, "6"], [11, "7"], [21, "8"],
+  ];
+  const LWPL: [number, string][] = [
+    [0, "LWPOLYLINE"], [8, "WALL"], [90, "2"], [70, "0"],
+    [10, "0"], [20, "0"], [10, "5"], [20, "5"],
+  ];
+  const INSERT: [number, string][] = [
+    [0, "INSERT"], [8, "WALL"], [2, "BLOCK1"], [10, "0"], [20, "0"],
+  ];
+  const tableSec = (table: string, rec = "WALL"): [number, string][] => [
+    [0, "SECTION"], [2, "TABLES"], [0, "TABLE"], [2, table],
+    [0, "LAYER"], [2, rec], [0, "ENDTAB"], [0, "ENDSEC"],
+  ];
+  const entSec = (name: string, ents: [number, string][]): [number, string][] => [
+    [0, "SECTION"], [2, name], ...ents, [0, "ENDSEC"], [0, "EOF"],
+  ];
+  const HDR = tableSec("LAYER");
+  const BASE_SIG = "e5289ffed8905e71d19103bb88ebdab6aee8b1785987cd588fda12ccee59c9a7";
+  const NO_LAYER_SIG = "409cddf5bc0cf474637667ea4d18d135cc5899b83edcfb9e4cc23ef4208e17d7";
+  const NO_ENT_SIG = "18e74dd05ddde881220091f6978ee620c51acd33a53726fd5db323735e0a90e5";
+
+  test("padded/lowercase section names are unknown sections (verbatim)", () => {
+    for (const name of [" ENTITIES", "ENTITIES ", "\tENTITIES\t", "entities", "Entities", "   "]) {
+      expect(dxfSignatureText(P([...HDR, ...entSec(name, LINE)]))).toBe(NO_ENT_SIG);
+    }
+    for (const name of [" TABLES", "TABLES ", "tables"]) {
+      const text = P([
+        [0, "SECTION"], [2, name], [0, "TABLE"], [2, "LAYER"],
+        [0, "LAYER"], [2, "WALL"], [0, "ENDTAB"], [0, "ENDSEC"],
+        ...entSec("ENTITIES", LINE),
+      ]);
+      expect(dxfSignatureText(text)).toBe(NO_LAYER_SIG);
+    }
+    expect(
+      dxfSignatureText(P([
+        [0, "SECTION"], [2, " TABLES "], [0, "TABLE"], [2, " LAYER "],
+        [0, "LAYER"], [2, "WALL"], [0, "ENDTAB"], [0, "ENDSEC"],
+        ...entSec(" ENTITIES ", LINE),
+      ])),
+    ).toBe("d58daff73505b44be4cfa25179921b2b36a6ec61bc6e470e4486278ca4954624");
+  });
+
+  test("LAYER records count only in the exact LAYER table", () => {
+    for (const table of [" LAYER", "LAYER ", "layer", "LTYPE", " LTYPE"]) {
+      expect(dxfSignatureText(P([...tableSec(table), ...entSec("ENTITIES", LINE)]))).toBe(NO_LAYER_SIG);
+    }
+    expect(
+      dxfSignatureText(P([
+        [0, "SECTION"], [2, "TABLES"], [0, "TABLE"],
+        [0, "LAYER"], [2, "WALL"], [0, "ENDTAB"], [0, "ENDSEC"],
+        ...entSec("ENTITIES", LINE),
+      ])),
+    ).toBe(NO_LAYER_SIG);
+    expect(
+      dxfSignatureText(P([
+        ...tableSec("LAYER"),
+        [0, "SECTION"], [2, "TABLES"], [0, "TABLE"], [2, "LTYPE"],
+        [0, "LAYER"], [2, "BOGUS"], [0, "ENDTAB"], [0, "ENDSEC"],
+        ...entSec("ENTITIES", LINE),
+      ])),
+    ).toBe(BASE_SIG);
+    expect(dxfSignatureText(P([...tableSec("LAYER", " WALL "), ...entSec("ENTITIES", LINE)]))).toBe(
+      "fc0e5afa05f74e186e5ce13dd891f3c57c4fb9f38a569a4bbdc5de4f83a7078e",
+    );
+  });
+
+  test("code 2 inside an entity is data, not a section name", () => {
+    expect(dxfSignatureText(P([...HDR, ...entSec("ENTITIES", [...INSERT, ...LINE])]))).toBe(
+      "5b5f57d60672db3419a070beadc544031ef07d8eafc7e1aa8190b058be5423f5",
+    );
+    expect(dxfSignatureText(P([...HDR, ...entSec("ENTITIES", [...INSERT, ...LWPL])]))).toBe(
+      "390189193e8dacb8ecb4f79c56ccdf828600178891aef0ca337e2bc62cae0457",
+    );
+    const lineCode2: [number, string][] = [
+      [0, "LINE"], [8, "WALL"], [2, "TABLES"], [10, "1"], [20, "2"], [11, "3"], [21, "4"],
+    ];
+    expect(dxfSignatureText(P([...HDR, ...entSec("ENTITIES", [...lineCode2, ...LINE2])]))).toBe(
+      "fe2d9569cf67817ecd8e2278ecf53b2cbbadafb857e452e1426a70f293d07c47",
+    );
+    expect(
+      dxfSignatureText(P([...HDR, ...entSec("ENTITIES", [...LINE, [2, "BLOCKS"], ...LINE2])])),
+    ).toBe("fe2d9569cf67817ecd8e2278ecf53b2cbbadafb857e452e1426a70f293d07c47");
+  });
+
+  test("missing ENDSEC does not stale the section/table state", () => {
+    expect(
+      dxfSignatureText(P([
+        [0, "SECTION"], [2, "HEADER"], [9, "$ACADVER"], [1, "AC1021"],
+        ...HDR, ...entSec("ENTITIES", LINE),
+      ])),
+    ).toBe(BASE_SIG);
+    expect(
+      dxfSignatureText(P([
+        [0, "SECTION"], [2, "TABLES"], [0, "TABLE"], [2, "LAYER"],
+        [0, "LAYER"], [2, "WALL"], [0, "ENDTAB"],
+        [0, "SECTION"], [2, "BLOCKS"], [0, "LAYER"], [2, "BOGUS"], [0, "ENDSEC"],
+        ...entSec("ENTITIES", LINE),
+      ])),
+    ).toBe(BASE_SIG);
+  });
+});
