@@ -85,6 +85,7 @@ const HOOK_FILES = [
   "lib/pipeline/f13_circles.test.ts",
   "lib/pipeline/finding6_startmm.test.ts",
   "lib/pipeline/orient.test.ts",
+  "lib/pipeline/pocket_ring_width.test.ts",
   "lib/pipeline/profile_helical_outer_factor.test.ts",
   "lib/pipeline/profile_helical_unequal.test.ts",
   "lib/pipeline/profile_tiebreak.test.ts",
