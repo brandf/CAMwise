@@ -103,10 +103,13 @@ describe("filled two-fragment near ring carries both fragments (v426filledfrag)"
     expect(got).toBeCloseTo(132.12754325657485, 6); // interval model, measured on stack
   });
 
-  test("control: band 10-14 has no two-fragment ring, total unchanged", () => {
-    // Clip [6.825, 17.175]: k=4,5 one-fragment near, k=6 clear
-    // of the band (closed). Measured on base a0f3ee6; the fix
-    // must not move a pocket with no two-fragment ring.
+  test("control: band 10-14 has no two-fragment ring", () => {
+    // Clip [6.825, 17.175]: k=2..5 one-fragment bottom-near,
+    // k=6 clear of the band (closed). Re-pin
+    // (v426filledonefragrapids): the one-fragment rapids now
+    // follow generator traversal order (-0.673329
+    // decomposed), measured fresh on branch; no
+    // two-fragment term moves.
     const got = estPocket(filledLayer(10, 14), tool, st);
     expect(got).toBeCloseTo(123.63173436134727, 6); // interval model, measured on stack
   });

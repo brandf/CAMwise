@@ -11485,9 +11485,6 @@ export function planTools(
           const clipGapLabel = clip !== null && !clip.partial && clip.gapSource === "bbox"
             ? `island bbox gap ${pyFormatFixed(clip.gapMm, 2)} mm (no usable wall_gap_mm)`
             : `island wall gap ${pyFormatFixed(clipGap ?? 0, 2)} mm`;
-          const clipGapLabel = clip !== null && !clip.partial && clip.gapSource === "bbox"
-            ? `island bbox gap ${pyFormatFixed(clip.gapMm, 2)} mm (no usable wall_gap_mm)`
-            : `island wall gap ${pyFormatFixed(clipGap ?? 0, 2)} mm`;
           if (filletRc !== null && filletRc > 0 && overcut === 0 && filletRc < tool.dia_mm / 2.0 && (clipGap === null || rescue !== null)) {
             // V4.17: the pocket floor is filleted — the flat tool
             // leaves the fillet volume uncut, so the plan carries
