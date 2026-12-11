@@ -11,8 +11,9 @@
 // Census Dec 10, 2026 (base 919b377; battery log §0): the
 // invariant holds by construction for every produced job,
 // and no production multi-outer facing exists at all.
-// - facingOutlinesMm returns exactly one outline (line/arc
-//   wire) or null (freeform poly); the classifier's FACING
+// - facingOutlinesMm returns exactly one outline (a poly
+//   chain expands to chord tuples, v426facingpolyoutline)
+//   or null (no segs / circle in multi-seg wire); FACING
 //   addLayer runs once per part over the single profile
 //   wire, multipart facing layers are per-part prefixed
 //   (never merged across parts), fixFacingLayers copies the
@@ -24,13 +25,7 @@
 //   concatenates the outlines in the same call order, so
 //   est order == DXF segment-block order == assemble
 //   first-segment order (entitiesToSegs preserves entity
-//   order; pocketGeometry preserves loop order). A poly
-//   outline nulls facingOutlinesMm and the merge drops the
-//   key all-or-nothing, so a priced multi-outline est is
-//   LINE/ARC/CIRCLE only — the reader's LWPOLYLINE append
-//   (appendLwplSegs puts poly chains after line/arc segs,
-//   reordering assembled loops vs entity order) cannot
-//   bite a priced est.
+//   order; pocketGeometry preserves loop order).
 // - Empirically: 181 corpus DXFs under docs-v4, 35 facing
 //   layers, 0 multi-loop, 0 islands, 0 open; stored bench
 //   job.json (container/eight/kookabus/machined/real) carry
@@ -223,9 +218,7 @@ describe("merged multi-outer facing order (V4.26 facingmergedorder)", () => {
     // Entity order poly-A then LINE-B: entitiesToSegs collects
     // B's line segs, appendLwplSegs appends A's poly chain
     // after them, assemble yields [B,A] — the generator flies
-    // B first although the DXF lists A first. A priced est
-    // cannot carry a poly outline (facingOutlinesMm nulls it
-    // and the merge drops the key), so this bites only a
+    // B first although the DXF lists A first. This bites a
     // hand/stored DXF whose est was written for [A,B].
     const byLayer = new Map<string, Seg[]>([["FACING", loopOf(B).segs]]);
     appendLwplSegs(byLayer, [
@@ -278,6 +271,8 @@ describe("merged multi-outer facing order (V4.26 facingmergedorder)", () => {
     // All-poly wire: one outline of chord tuples since
     // v426facingpolyoutline (this pin read null before it;
     // stale on base 5f4baaf, flipped v426facingcoord3dp).
+    // Poly chain expands to chord tuples (facingpolyoutline),
+    // still exactly one outline, never multi.
     expect(outlinesMm([{ kind: "poly", pts: poly }], poly)?.length).toBe(1);
     expect(outlinesMm([], poly)).toBeNull();
   });

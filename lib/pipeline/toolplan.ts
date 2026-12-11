@@ -21134,6 +21134,12 @@ function facingRasterReplication(
   let connectPasses = 0;
   let connectLen = 0;
   for (const outline of outlines) {
+    // Empty outline (v426facingpolypins): well-formed with
+    // zero counts — skip it, never null the whole record
+    // (its bbox is ±Infinity, which the hostile-height
+    // guard below would read as a bogus outline; a mixed
+    // [rect, []] record lost the rect's exact counts).
+    if (outline.length === 0) continue;
     const segs: Seg[] = outline.map((s) =>
       s[0] === 0
         ? { kind: "line", p1: { x: s[1], y: s[2] }, p2: { x: s[3], y: s[4] } }
@@ -21491,7 +21497,9 @@ export function facingConnectFeed(
  * (v426facingmergedorder, census Dec 10, 2026): the
  * invariant holds by construction and no production
  * multi-outer facing exists. facingOutlinesMm returns one
- * outline or null (freeform poly); FACING is added once
+ * outline (poly chains expand to chord tuples rotated to
+ * the generator seam, v426facingpolyoutline) or null (no
+ * segs / circle in a multi-seg wire); FACING is added once
  * per part over the single profile wire, multipart facing
  * layers are per-part prefixed, fixFacingLayers copies the
  * list, layout maps in order (181 corpus DXFs: 35 facing
@@ -21499,11 +21507,7 @@ export function facingConnectFeed(
  * layers). If a future producer merges facing ests through
  * addLayer, the merge concatenation order is the DXF
  * segment-block order (same call pushes both), which is
- * assemble's first-segment order — and a poly outline
- * nulls the field / drops the merge key, so a priced
- * multi-outline est is LINE/ARC/CIRCLE only and the
- * reader's LWPOLYLINE append cannot reorder it. A
- * reordered facing (synthetic entry+exit err 100 mm at
+ * assemble's first-segment order. A reordered facing (synthetic entry+exit err 100 mm at
  * 100 mm outer spacing, facing_merged_order.test.ts)
  * arrives only via a hand-edited DXF/job or a producer
  * breaking that contract; the outlines list order is the
