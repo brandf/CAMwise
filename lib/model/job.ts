@@ -484,6 +484,28 @@ export interface IslandRecord {
  * only for tangent arcs with |sweep| in (0, pi); absent means
  * no such arc (or a record predating the field) and the
  * estimator prices the linear/Steiner form as before. */
+ * `kink_base` / `kink_arcs` (v426kinkedjunctiondetour,
+ * concavefilletednotch §4.2 + hairpinfilletedtip §4.2): a
+ * child outline with a KINKED arc junction (a neighbour line
+ * meeting an arc non-tangentially — a scallop mouth, a kinked
+ * concave notch arc, a kinked filleted tip) flies neither the
+ * linear shrink contour nor the tangent-arc forms: the offset
+ * line meets the offset arc at a shifted angle (intersect
+ * regime), the neighbour lines trim the arc before it vanishes
+ * (trim regime), the join detours around the vertex when the
+ * offset line misses the offset arc, and past the arc radius
+ * the neighbour lines miter at their virtual corner (vanish
+ * regime, a constant extension past r). `kink_base` is the
+ * contour factor sharp + sum(theta - tan(dIn/2) - tan(dOut/2))
+ * over the outline's arcs; `kink_arcs` is one
+ * [theta, r, dIn, dOut, lenIn, lenOut] tuple per arc (signed
+ * sweep and junction turns in radians, winding-normalised;
+ * neighbour line lengths in mm), from which estFinish prices
+ * perimeter - kink_base*toolR plus the per-arc regime
+ * correction exactly. Emitted only when a kinked arc junction
+ * is present and every arc is line-neighboured; absent means
+ * no kinked junction (or a record predating the field) and
+ * the estimator prices as before. Hairpin precedence stands. */
 export interface ChildOuterRecord {
   bbox_mm: [number, number, number, number];
   perimeter_mm: number;
@@ -527,6 +549,8 @@ export interface ChildOuterRecord {
    * consumer reads it here; the finish child contour is the
    * filletedtip slice's consumer. */
   tip_arcs?: [number, number][];
+  kink_base?: number;
+  kink_arcs?: [number, number, number, number, number, number][];
 }
 
 /** One through-cut wire (V4.24 Finding-6 start_mm port): the

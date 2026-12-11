@@ -72,7 +72,10 @@ function child(
     | { factor: number; dmin: number }
     | [number, number][],
   extra: Record<string, unknown> = {},
-) {
+  kink?: {
+    base: number;
+    arcs: [number, number, number, number, number, number][];
+  },) {
   return {
     bbox_mm: [40, 40, 60, 60] as [number, number, number, number],
     perimeter_mm: perimeter,
@@ -88,6 +91,9 @@ function child(
           }
       : {}),
     ...extra,
+    ...(kink !== undefined
+      ? { kink_base: kink.base, kink_arcs: kink.arcs }
+      : {}),
   };
 }
 
@@ -478,6 +484,41 @@ describe("estFinish: forming hairpin child prices the arc contour", () => {
 //     = filled - F*toolR (the slot's corners cancel in F),
 //     incr 8.852 vs Steiner-on-filled 9.383.
 describe("estFinish: concave filleted notch child prices the signed shrink", () => {
+// concavefilletednotch §4.2 + hairpinfilletedtip §4.2
+// (v426kinkedjunctiondetour): kinked (non-tangent) arc
+// junctions on a child outline are unmodelled — the tangent
+// forms (signed_shrink / tip_arcs siblings) exclude them, so
+// the linear shrink contour stands and mis-prices both ways.
+// Measured §0 (battery v426kinkedjunctiondetour, probe
+// ~/workspace/tmp-scratch/v426kinkedjunctiondetour/probe5.ts,
+// generator offsetLoop contour = pocket-ring call, err 0.0000
+// on every form flown):
+//   kinked concave notch arc r2 (theta -3.840, junction turns
+//     0.631): P94.914 shrink4.105 base7.819; EM6.35 flown
+//     contour 68.091 vs today linear 81.879 (incr 5.515 vs
+//     6.432); EM3.175 flown 81.491 vs today 88.396.
+//   semicircular scallop r5 (mouth turns pi/2): P125.708
+//     shrink8 base6.858; EM3.175 flown 112.002 vs today
+//     113.008 (the sibling body's +1.006 contour err at
+//     d1.5875); EM6.35 flown 98.694 vs today 100.308.
+//   kinked filleted tip arc r0.5 (theta 3.491, turns -0.282):
+//     P105.735 shrink22.867 base7.616; EM3.175 flown 76.829
+//     vs today 69.432 (constant 7.396 past r — the vanish
+//     extension); EM1.0 (d = r) flown 101.697 vs 94.301;
+//     EM0.8 (intersect regime) flown 102.805 vs 96.588.
+//   kinked tip theta pi/2 r1 (turns 0.698): EM1.5875 trim
+//     regime flown 100.177 vs today 85.598; EM3.175 vanish
+//     flown 78.676 vs 64.098.
+//   two scallops r3+r2: EM6.35 flown 97.986 vs today 100.308.
+//   kinked rounded corner r2 (turns -0.176/+0.173): EM6.35
+//     flown 54.533 vs today 53.742 (constant 0.791 past r).
+// Fix form: classifier emits kink_base + kink_arcs
+// ([theta, r, dIn, dOut, lenIn, lenOut] per arc) only when a
+// kinked arc junction is present; estFinish prices
+// perimeter - kink_base*toolR + per-arc regime correction
+// (intersect / trim / detour / vanish). Hairpin precedence
+// stands; absent/hostile fields price as today.
+describe("estFinish: kinked-junction child prices the flown contour", () => {
   const base = { perimeter_mm: 320, depth_mm: 8, loop_count: 1, shrink: 8 };
   const incr = (c: ReturnType<typeof child>, t = tool) =>
     estFinish(pocket({ ...base, child_outers: [c] }), t, st) -
@@ -705,5 +746,142 @@ describe("estFinish: filleted hairpin tip arc-vanish add-back", () => {
     // nothing; EM0.8 (toolR 0.4 < w) linear contour exact.
     expect(incr(child(120.571, 7.159, 0.5))).toBeCloseTo(0, 3);
     expect(incr(child(120.571, 7.159, 0.5), makeEndmill(0.8, st))).toBeCloseTo(31.793, 3);
+  const kinkNotch = {
+    base: 7.819,
+    arcs: [[-3.839724, 2, 0.631195, 0.631195, 7.617, 7.617]] as [
+      number, number, number, number, number, number,
+    ][],
+  };
+  const scallop = {
+    base: 6.858,
+    arcs: [[-3.141593, 5, 1.570796, 1.570796, 15, 15]] as [
+      number, number, number, number, number, number,
+    ][],
+  };
+  const kinkTip = {
+    base: 7.616,
+    arcs: [[3.490659, 0.5, -0.282469, -0.282469, 13.995, 13.995]] as [
+      number, number, number, number, number, number,
+    ][],
+  };
+
+  test("kinked concave notch: EM6.35 flown 68.091, not linear 81.879", () => {
+    expect(incr(child(94.914, 4.105, 3.426, undefined, kinkNotch)))
+      .toBeCloseTo(5.515, 3);
+  });
+
+  test("kinked concave notch: EM3.175 flown 81.491, not linear 88.396", () => {
+    expect(
+      incr(child(94.914, 4.105, 3.426, undefined, kinkNotch),
+        makeEndmill(3.175, st)),
+    ).toBeCloseTo(11.693, 3);
+  });
+
+  test("scallop r5: EM6.35 flown 98.694, not linear 100.308", () => {
+    expect(incr(child(125.708, 8, 7.5, undefined, scallop)))
+      .toBeCloseTo(7.55, 3);
+  });
+
+  test("scallop r5: EM3.175 flown 112.002 (+1.006 contour err removed)", () => {
+    // Sibling body P85.708: flown contour 72.002 at d1.5875.
+    expect(
+      incr(child(85.708, 8, 2.753, undefined, {
+        base: 6.858,
+        arcs: [[-3.141593, 5, 1.570796, 1.570796, 5, 5]],
+      }), makeEndmill(3.175, st)),
+    ).toBeCloseTo(10.501, 3);
+  });
+
+  test("kinked tip arc: EM3.175 vanish constant, flown 76.829", () => {
+    expect(
+      incr(child(105.735, 22.867, 2.228, undefined, kinkTip),
+        makeEndmill(3.175, st)),
+    ).toBeCloseTo(11.108, 3);
+  });
+
+  test("kinked tip arc: EM1.0 at d = r, flown 101.697", () => {
+    expect(
+      incr(child(105.735, 22.867, 2.228, undefined, kinkTip),
+        makeEndmill(1, st)),
+    ).toBeCloseTo(27.796, 3);
+  });
+
+  test("kinked tip arc: EM0.8 intersect regime, flown 102.805", () => {
+    expect(
+      incr(child(105.735, 22.867, 2.228, undefined, kinkTip),
+        makeEndmill(0.8, st)),
+    ).toBeCloseTo(28.073, 3);
+  });
+
+  test("kinked tip pi/2: EM1.5875 trim regime, flown 100.177", () => {
+    expect(
+      incr(child(107.098, 27.087, 2.184, undefined, {
+        base: 6.634,
+        arcs: [[1.570796, 1, 0.697714, 0.697714, 14.764, 14.764]],
+      }), makeEndmill(1.5875, st)),
+    ).toBeCloseTo(27.417, 3);
+  });
+
+  test("two scallops: EM6.35 flown 97.986, not linear 100.308", () => {
+    expect(incr(child(125.708, 8, 4.168, undefined, {
+      base: 5.717,
+      arcs: [
+        [-3.141593, 3, 1.570796, 1.570796, 7, 15],
+        [-3.141593, 2, 1.570796, 1.570796, 15, 8],
+      ],
+    }))).toBeCloseTo(7.503, 3);
+  });
+
+  test("kinked rounded corner: EM6.35 flown 54.533, not linear 53.742", () => {
+    expect(incr(child(79.142, 8, 10.016, undefined, {
+      base: 7.576,
+      arcs: [[1.570796, 2, -0.176254, 0.172877, 17.653, 18.347]],
+    }))).toBeCloseTo(4.615, 3);
+  });
+
+  test("absent kink fields: stored record keeps linear pricing", () => {
+    // Kinked notch without the record: linear contour 81.879
+    // stands, never invented (incr 6.432).
+    expect(incr(child(94.914, 4.105, 3.426))).toBeCloseTo(6.432, 3);
+  });
+
+  test("hostile kink fields price as today", () => {
+    const today = 6.432;
+    expect(incr(child(94.914, 4.105, 3.426, undefined,
+      { base: Number.NaN, arcs: kinkNotch.arcs }))).toBeCloseTo(today, 3);
+    expect(incr(child(94.914, 4.105, 3.426, undefined,
+      { base: 1e9, arcs: kinkNotch.arcs }))).toBeCloseTo(today, 3);
+    expect(incr(child(94.914, 4.105, 3.426, undefined,
+      { base: 7.819, arcs: [] }))).toBeCloseTo(today, 3);
+    expect(incr(child(94.914, 4.105, 3.426, undefined, {
+      base: 7.819,
+      arcs: [[-3.839724, -2, 0.631195, 0.631195, 7.617, 7.617]],
+    }))).toBeCloseTo(today, 3);
+    expect(incr(child(94.914, 4.105, 3.426, undefined, {
+      base: 7.819,
+      arcs: [[99, 2, 0.631195, 0.631195, 7.617, 7.617]],
+    }))).toBeCloseTo(today, 3);
+    expect(incr(child(94.914, 4.105, 3.426, undefined, {
+      base: 7.819,
+      arcs: [[-3.839724, 2, 99, 0.631195, 7.617, 7.617]],
+    }))).toBeCloseTo(today, 3);
+    expect(incr(child(94.914, 4.105, 3.426, undefined, {
+      base: 7.819,
+      arcs: [[-3.839724, 2, 0.631195, 0.631195, -7.617, 7.617]],
+    }))).toBeCloseTo(today, 3);
+  });
+
+  test("hairpin precedence stands over kink fields", () => {
+    // Hairpin notch pin (6.275) with kink fields attached:
+    // the hairpin arc factor prices, kink record ignored.
+    expect(incr(child(107.601, 266.029, 4.968,
+      { factor: 8.844, dmin: 0.138 }, kinkNotch))).toBeCloseTo(6.275, 3);
+  });
+
+  test("collapse gate stands with kink fields", () => {
+    // Kinked tip collapse 2.228 <= EM6.35 toolR: no ring, no
+    // price, kink record does not resurrect it.
+    expect(incr(child(105.735, 22.867, 2.228, undefined, kinkTip)))
+      .toBeCloseTo(0, 3);
   });
 });
