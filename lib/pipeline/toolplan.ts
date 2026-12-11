@@ -8714,7 +8714,14 @@ function inferredIslandHost(
  * instead: a recorded wall_gap_mm <= 0.01, or any bbox side
  * gap <= 0.01, proves nothing and that island prices as
  * today (per island — a second proving island still zeroes
- * the loop). A bbox gap in the band alone cannot prove the
+ * the loop), except beside a validated curved proving-wall
+ * reach witness (islands[].curved_reach_witness_mm,
+ * v426curvedprovingwall: recorded gap in [0.001, 0.01] at
+ * an arc/circle/poly wall, island-region point at radial /
+ * edge reach >= 0.01 local to the tangent face — not a
+ * hairline, clips at every step offset, no sibling guard;
+ * recorded gap 0 never proves, exact circle tangency
+ * flies). A bbox gap in the band alone cannot prove the
  * true gap > 0.01 (the notch L strip), so the recorded
  * wall_gap_mm blocks the bbox arm too; absent wall_gap_mm
  * with a bbox gap in the band still zeroes, as the
@@ -9509,11 +9516,78 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
       ) return false;
       const [px, py, fx1, fy1, fx2, fy2] = w as
         [number, number, number, number, number, number];
+    // Curved proving-wall reach witness
+    // (v426curvedprovingwall): beside a recorded gap in
+    // [0.001, 0.01] at an arc/circle/poly proving wall, an
+    // island-region point P at reach >= 0.01 from the proving
+    // wall proves the island is not a hairline sliver: the
+    // ring offset d in [0, toolR] on the proving wall meets
+    // island within toolR - 0.01 at every d (d near 0 at the
+    // gap point, d = toolR at radial/normal distance
+    // |toolR - reach| or crossing the region), so no sibling
+    // guard and no known sibling set. Radial reach for the
+    // arc form [px, py, cx, cy, r] — tangent-line distance
+    // overstates reach on a concave wall and is never read.
+    // Poly form [px, py, ex1, ey1, ex2, ey2]: reach from the
+    // proving edge. Validation bounds the witness to the
+    // recorded tangent face (wall_gap_face_mm, required and
+    // valid): P in the island bbox, P's projection on the
+    // element within the face (sagitta slack for the arc),
+    // element tangent parallel to the face, recorded gap
+    // within the bbox-gap bound. Recorded gap 0 never proves
+    // (exact circle-circle tangency flies). A hairline
+    // wall_reach_mm, when that field is present, wins.
+    // Anything else prices as today.
+    const curvedWitnessProves = (
+      wallGap: number,
+      if (loopBb === null) return false;
+      if (!(tool.dia_mm > 0.02)) return false;
+      if (!(wallGap >= 0.001 && wallGap <= 0.01)) return false;
+      if (bboxGap !== null && wallGap > bboxGap + 0.002) return false;
+      const wallReach = (isl as { wall_reach_mm?: unknown }).wall_reach_mm;
+        typeof wallReach === "number" && Number.isFinite(wallReach) &&
+        wallReach >= 0 && wallReach < 0.01
+      const face = isl.wall_gap_face_mm;
+      if (!validFace(face, ib, loopBb, wallGap)) return false;
+      const w = isl.curved_reach_witness_mm;
+        !Array.isArray(w) || (w.length !== 5 && w.length !== 6) ||
+      const [px, py] = w as [number, number];
       if (
         px < ib[0] - 0.002 || px > ib[2] + 0.002 ||
         py < ib[1] - 0.002 || py > ib[3] + 0.002
       ) return false;
       for (const [x, y] of [[fx1, fy1], [fx2, fy2]] as const) {
+      const faceLen = Math.hypot(face[2] - face[0], face[3] - face[1]);
+      const distToFace = (x: number, y: number): number => {
+        const dx = face[2] - face[0];
+        const dy = face[3] - face[1];
+        const t = Math.max(0, Math.min(1,
+          ((x - face[0]) * dx + (y - face[1]) * dy) / (faceLen * faceLen)));
+        return Math.hypot(x - (face[0] + t * dx), y - (face[1] + t * dy));
+      };
+      if (w.length === 5) {
+        const [, , cx, cy, r] = w as [number, number, number, number, number];
+        if (!(r > 0)) return false;
+        const dc = Math.hypot(px - cx, py - cy);
+        if (!(dc > 0)) return false;
+        if (Math.abs(dc - r) < 0.01) return false;
+        const wpx = cx + (r * (px - cx)) / dc;
+        const wpy = cy + (r * (py - cy)) / dc;
+        // Projection within the tangent face: the classifier
+        // keeps it within 0.5 mm of arc from the proving
+        // point, a sagitta of at most 0.125/r off the face
+        // line, plus 3 dp rounding.
+        if (distToFace(wpx, wpy) > 0.011 + 0.125 / r) return false;
+        // Radius perpendicular to the face (tangent parallel):
+        // angular slack for the 0.5 mm locality.
+        const dot = Math.abs(
+          ((px - cx) * (face[2] - face[0]) + (py - cy) * (face[3] - face[1])) /
+          (dc * faceLen));
+        return dot <= 0.5 / r + 0.02;
+      }
+      const [, , ex1, ey1, ex2, ey2] =
+        w as [number, number, number, number, number, number];
+      for (const [x, y] of [[ex1, ey1], [ex2, ey2]] as const) {
         if (
           x < loopBb[0] - TOL || x > loopBb[2] + TOL ||
           y < loopBb[1] - TOL || y > loopBb[3] + TOL
@@ -9527,6 +9601,18 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
       if (t < 0 || t > 1) return false;
       const d = Math.hypot(px - (fx1 + t * dx), py - (fy1 + t * dy));
       return d >= 0.01 - 1e-9;
+      const dx = ex2 - ex1;
+      const dy = ey2 - ey1;
+      const len = Math.hypot(dx, dy);
+      if (!(len > 0)) return false;
+      const t = ((px - ex1) * dx + (py - ey1) * dy) / (len * len);
+      const projX = ex1 + t * dx;
+      const projY = ey1 + t * dy;
+      if (Math.hypot(px - projX, py - projY) < 0.01) return false;
+      if (distToFace(projX, projY) > 0.021) return false;
+      const cross = Math.abs(
+        (dx * (face[3] - face[1]) - dy * (face[2] - face[0])) / (len * faceLen));
+      return cross <= 0.02;
     };
     // Does this island prove its loop's finish clipped, under
     // the step-edge guard? Bbox proof against the loop bbox,
@@ -9567,6 +9653,20 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
       const reach = islandWallReach(isl, loopBb);
       if (reach !== null && reach < 0.01) return false;
       const thick = reach !== null && reach >= 0.01;
+      if (
+        !thick &&
+        typeof wallGap === "number" && Number.isFinite(wallGap) &&
+        wallGap >= 0 && wallGap <= 0.01
+      ) {
+        // Hairline bound, lifted only by a validated curved
+        // proving-wall reach witness (v426curvedprovingwall);
+        // recorded gap 0 and absent/bogus witness price as
+        // today.
+        const hairlineBboxGap = loopBb !== null
+          ? Math.min(ib[0] - loopBb[0], loopBb[2] - ib[2], ib[1] - loopBb[1], loopBb[3] - ib[3])
+          : null;
+        return curvedWitnessProves(isl, ib, loopBb, wallGap, hairlineBboxGap);
+      }
       if (loopBb !== null) {
         bboxGap = Math.min(ib[0] - loopBb[0], loopBb[2] - ib[2], ib[1] - loopBb[1], loopBb[3] - ib[3]);
       }

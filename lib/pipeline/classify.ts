@@ -3505,6 +3505,240 @@ export function islandWallGapArcMm(
   ];
 }
 
+/** Curved proving-wall reach witness (v426curvedprovingwall):
+ * beside a true gap in [0.001, 0.011) at an arc/circle/poly
+ * proving wall (no line segment attains the gap — that is
+ * the line-face witness's territory, and this emits null
+ * there), an island-region point P at reach >= 0.0115
+ * (margin over the estimator's 0.01, absorbing 3 dp
+ * rounding) from the proving wall element, local to the
+ * proving point W (P's projection on the element within
+ * 0.5 mm of W, inside the recorded 2 mm tangent face).
+ * Arc/circle: [px, py, cx, cy, r] with radial reach —
+ * tangent-line distance overstates reach on a concave wall
+ * (hairline crescent: 0.0217 from the tangent line, 0.005
+ * from the wall), so the centre/radius ride along and the
+ * estimator recomputes radial reach. Poly:
+ * [px, py, ex1, ey1, ex2, ey2], reach from the proving
+ * edge. Null at gap < 0.001: exact circle-circle tangency
+ * flies 10 moves (the tangent inner wire is not clipped),
+ * so recorded gap 0 must never earn a witness. P is sought
+ * on the inward normal through W, then island boundary
+ * samples, then an interior grid — a hairline region
+ * (every point within reach < 0.0115) emits nothing and
+ * prices as today. */
+export function islandCurvedReachWitnessMm(
+  outerSegs: ClassSeg[],
+  islandSegs: ClassSeg[],
+  islandPoly: Pt[],
+): number[] | null {
+  const gap = islandWallGapMm(outerSegs, islandSegs);
+  if (!(gap >= 0.001 && gap < 0.011)) return null;
+  if (islandWallGapFaceSeg(outerSegs, islandSegs) !== null) return null;
+  if (!islandPoly.length) return null;
+  // Proving element + point: coarse sample + golden refine
+  // on the exact distance to the island boundary, as the
+  // tangent face search.
+  type Cand = {
+    at: (t: number) => Pt;
+    t0: number;
+    t1: number;
+    step: number;
+    elem: { kind: "arc"; c: Pt; r: number } | { kind: "poly"; p1: Pt; p2: Pt };
+  };
+  const cands: Cand[] = [];
+  for (const sg of outerSegs) {
+    if (sg.kind === "arc" || sg.kind === "circle") {
+      if (!(sg.r > 0) || !Number.isFinite(sg.r)) continue;
+      const a0 = sg.kind === "arc" ? sg.a0 : 0;
+      const sweep = sg.kind === "arc" ? pyMod(sg.a1 - sg.a0, 360) || 360 : 360;
+      cands.push({
+        at: (deg) => {
+          const a = (deg * Math.PI) / 180;
+          return { x: sg.c.x + sg.r * Math.cos(a), y: sg.c.y + sg.r * Math.sin(a) };
+        },
+        t0: a0, t1: a0 + sweep,
+        step: Math.min(2, 180 / (Math.PI * sg.r)),
+        elem: { kind: "arc", c: sg.c, r: sg.r },
+      });
+    } else if (sg.kind === "poly") {
+      for (let i = 0; i + 1 < sg.pts.length; i++) {
+        const p1 = sg.pts[i]!;
+        const p2 = sg.pts[i + 1]!;
+        const len = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+        if (!(len > 0)) continue;
+        cands.push({
+          at: (t) => ({ x: p1.x + (p2.x - p1.x) * t, y: p1.y + (p2.y - p1.y) * t }),
+          t0: 0, t1: 1, step: Math.min(1, 1 / len),
+          elem: { kind: "poly", p1, p2 },
+        });
+      }
+    }
+  }
+  let proving: { d: number; p: Pt; elem: Cand["elem"] } | null = null;
+  for (const cand of cands) {
+    const f = (t: number): number => {
+      const p = cand.at(t);
+      return distToClassSegs(p.x, p.y, islandSegs);
+    };
+    const n = Math.max(1, Math.ceil((cand.t1 - cand.t0) / cand.step));
+    let bt = cand.t0;
+    let bd = Infinity;
+    for (let i = 0; i <= n; i++) {
+      const t = cand.t0 + ((cand.t1 - cand.t0) * i) / n;
+      const d = f(t);
+      if (d < bd) { bd = d; bt = t; }
+    }
+    let lo = Math.max(cand.t0, bt - cand.step);
+    let hi = Math.min(cand.t1, bt + cand.step);
+    const gr = (Math.sqrt(5) - 1) / 2;
+    let x1 = hi - gr * (hi - lo);
+    let x2 = lo + gr * (hi - lo);
+    let f1 = f(x1);
+    let f2 = f(x2);
+    for (let i = 0; i < 60 && hi - lo > 1e-9; i++) {
+      if (f1 > f2) {
+        lo = x1; x1 = x2; f1 = f2;
+        x2 = lo + gr * (hi - lo); f2 = f(x2);
+      } else {
+        hi = x2; x2 = x1; f2 = f1;
+        x1 = hi - gr * (hi - lo); f1 = f(x1);
+      }
+    }
+    const t = (lo + hi) / 2;
+    const tt = f(t) <= bd ? t : bt;
+    const d = Math.min(bd, f(t));
+    if (proving === null || d < proving.d) {
+      proving = { d, p: cand.at(tt), elem: cand.elem };
+    }
+  }
+  if (proving === null || proving.d > gap + 0.001) return null;
+  const { p: W, elem } = proving;
+  const centroid = {
+    x: islandPoly.reduce((s, p) => s + p.x, 0) / islandPoly.length,
+    y: islandPoly.reduce((s, p) => s + p.y, 0) / islandPoly.length,
+  };
+  // Reach + projection locality of a candidate region point.
+  const reachOf = (p: Pt): { reach: number; local: number } | null => {
+    if (elem.kind === "arc") {
+      const dc = Math.hypot(p.x - elem.c.x, p.y - elem.c.y);
+      if (!(dc > 0)) return null;
+      const wp = {
+        x: elem.c.x + (elem.r * (p.x - elem.c.x)) / dc,
+        y: elem.c.y + (elem.r * (p.y - elem.c.y)) / dc,
+      };
+      const chord = Math.hypot(wp.x - W.x, wp.y - W.y);
+      const local = 2 * elem.r * Math.asin(Math.min(1, chord / (2 * elem.r)));
+      return { reach: Math.abs(dc - elem.r), local };
+    }
+    const dx = elem.p2.x - elem.p1.x;
+    const dy = elem.p2.y - elem.p1.y;
+    const len = Math.hypot(dx, dy);
+    const t = ((p.x - elem.p1.x) * dx + (p.y - elem.p1.y) * dy) / (len * len);
+    if (t < 0 || t > 1) return null;
+    const proj = { x: elem.p1.x + t * dx, y: elem.p1.y + t * dy };
+    return {
+      reach: Math.hypot(p.x - proj.x, p.y - proj.y),
+      local: Math.hypot(proj.x - W.x, proj.y - W.y),
+    };
+  };
+  const usable = (p: Pt): boolean => {
+    const r = reachOf(p);
+    return r !== null && r.reach >= 0.0115 && r.local <= 0.5;
+  };
+  let P: Pt | null = null;
+  // Inward normal through W first: the thick-island form.
+  let u: Pt;
+  if (elem.kind === "arc") {
+    u = { x: (W.x - elem.c.x) / elem.r, y: (W.y - elem.c.y) / elem.r };
+  } else {
+    const dx = elem.p2.x - elem.p1.x;
+    const dy = elem.p2.y - elem.p1.y;
+    const len = Math.hypot(dx, dy);
+    u = { x: -dy / len, y: dx / len };
+  }
+  if (u.x * (centroid.x - W.x) + u.y * (centroid.y - W.y) < 0) {
+    u = { x: -u.x, y: -u.y };
+  }
+  for (const t of [0.0115, 0.013, 0.016, 0.02, 0.03, 0.05, 0.08, 0.12, 0.2, 0.35, 0.6, 1, 1.7, 3]) {
+    const p = { x: W.x + u.x * t, y: W.y + u.y * t };
+    if (pointInPolygon(p.x, p.y, islandPoly) && usable(p)) { P = p; break; }
+  }
+  if (P === null) {
+    // Island boundary samples (subdivided), most local first.
+    const samples: Pt[] = [];
+    const subdivide = (a: Pt, b: Pt) => {
+      const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 0.1));
+      for (let i = 0; i <= n; i++) {
+        samples.push({ x: a.x + ((b.x - a.x) * i) / n, y: a.y + ((b.y - a.y) * i) / n });
+      }
+    };
+    for (const sg of islandSegs) {
+      if (sg.kind === "line") subdivide(sg.p1, sg.p2);
+      else if (sg.kind === "poly") {
+        for (let i = 0; i + 1 < sg.pts.length; i++) subdivide(sg.pts[i]!, sg.pts[i + 1]!);
+      } else {
+        const a0 = sg.kind === "arc" ? sg.a0 : 0;
+        const sweep = sg.kind === "arc" ? pyMod(sg.a1 - sg.a0, 360) || 360 : 360;
+        const n = Math.max(8, Math.ceil(sweep / 0.5));
+        for (let i = 0; i <= n; i++) {
+          const a = ((a0 + (sweep * i) / n) * Math.PI) / 180;
+          samples.push({ x: sg.c.x + sg.r * Math.cos(a), y: sg.c.y + sg.r * Math.sin(a) });
+        }
+      }
+    }
+    let bestLocal = Infinity;
+    for (const p of samples) {
+      const r = reachOf(p);
+      if (r !== null && r.reach >= 0.0115 && r.local <= 0.5 && r.local < bestLocal) {
+        bestLocal = r.local;
+        P = p;
+      }
+    }
+  }
+  if (P === null) {
+    // Interior grid over the island bbox.
+    const xs = islandPoly.map((p) => p.x);
+    const ys = islandPoly.map((p) => p.y);
+    const minX = Math.min(...xs), maxX = Math.max(...xs);
+    const minY = Math.min(...ys), maxY = Math.max(...ys);
+    const step = Math.max(0.1, Math.max(maxX - minX, maxY - minY) / 96);
+    let bestLocal = Infinity;
+    for (let x = minX; x <= maxX; x += step) {
+      for (let y = minY; y <= maxY; y += step) {
+        if (!pointInPolygon(x, y, islandPoly)) continue;
+        const r = reachOf({ x, y });
+        if (r !== null && r.reach >= 0.0115 && r.local <= 0.5 && r.local < bestLocal) {
+          bestLocal = r.local;
+          P = { x, y };
+        }
+      }
+    }
+  }
+  if (P === null) return null;
+  const raw = elem.kind === "arc"
+    ? [P.x, P.y, elem.c.x, elem.c.y, elem.r]
+    : [P.x, P.y, elem.p1.x, elem.p1.y, elem.p2.x, elem.p2.y];
+  const rounded = raw.map((v) => pyRound(v, 3));
+  // The rounded record must still prove reach >= 0.01.
+  const rp = { x: rounded[0]!, y: rounded[1]! };
+  let roundedReach: number;
+  if (elem.kind === "arc") {
+    roundedReach = Math.abs(
+      Math.hypot(rp.x - rounded[2]!, rp.y - rounded[3]!) - rounded[4]!);
+  } else {
+    const dx = rounded[4]! - rounded[2]!;
+    const dy = rounded[5]! - rounded[3]!;
+    const len2 = dx * dx + dy * dy;
+    if (!(len2 > 0)) return null;
+    const t = Math.max(0, Math.min(1,
+      ((rp.x - rounded[2]!) * dx + (rp.y - rounded[3]!) * dy) / len2));
+    roundedReach = Math.hypot(
+      rp.x - (rounded[2]! + t * dx), rp.y - (rounded[3]! + t * dy));
+  }
+  return roundedReach >= 0.01 ? rounded : null;
+}
+
 /** Attaining interval + face-end ring trims for the proving
  * face (v426facesharingexact), as islands[].wall_gap_clip_mm
  * [t0, t1, trim0, trim1], or null when no face attains the
@@ -6127,6 +6361,13 @@ async function classifySolid(
                 fo.face, fo.otherGapMm, { x: cx, y: cy }, regions,
               );
             })()
+        // v426curvedprovingwall: curved proving-wall reach
+        // witness, only beside a recorded gap in
+        // [0.001, 0.01] (exact tangency flies, never earns
+        // one); null emits nothing and prices as today.
+        const curvedWitness = wallGap !== null &&
+            wallGap >= 0.001 && wallGap <= 0.01
+          ? islandCurvedReachWitnessMm(segs, innerSegs, innerPoly)
           : null;
         // v426reachfaceproof: at a hairline gap, the reach
         // witness (region point + proving face) so the
@@ -6174,6 +6415,8 @@ async function classifySolid(
               : {}),
             ...(reachWitness !== null
               ? { reach_witness_mm: reachWitness }
+            ...(curvedWitness !== null
+              ? { curved_reach_witness_mm: curvedWitness }
               : {}),
             ...(loopIndex >= 0 ? { loop_index: loopIndex } : {}),
             // v426islandsteinerconcave: the exact outward

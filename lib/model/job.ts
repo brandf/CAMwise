@@ -342,6 +342,31 @@ export interface IslandRecord {
    * wall_reach_mm (v426islandthicknessfield): a recorded
    * hairline reach contradicts a witness and wins. */
   reach_witness_mm?: [number, number, number, number, number, number];
+  /** Curved proving-wall reach witness
+   * (v426curvedprovingwall): beside a recorded wall_gap_mm
+   * in [0.001, 0.01] at an arc/circle/poly proving wall
+   * (no line face attains the gap), an island-region point
+   * P whose reach from the proving wall is >= 0.01 proves
+   * the island is not a hairline sliver, so the finish
+   * clips for every step-ring offset and the estimator's
+   * hairline bound lifts with no sibling guard. Arc/circle
+   * form [px, py, cx, cy, r]: radial reach
+   * | |P - C| - r | >= 0.01, P's radial projection within
+   * the recorded tangent face (wall_gap_face_mm) — radial,
+   * never tangent-line distance, which overstates reach on
+   * a concave wall (a hairline crescent point 1 mm along
+   * an R30 wall sits 0.0217 from the tangent line but
+   * 0.005 from the wall). Poly form
+   * [px, py, ex1, ey1, ex2, ey2]: reach from the proving
+   * poly edge, projection inside it and within the tangent
+   * face. Never emitted at recorded gap 0: exact
+   * circle-circle tangency flies (the tangent inner wire
+   * is not clipped), so gap 0 prices as today. Disjoint
+   * from the line-face reach witness: a line proving wall
+   * emits nothing here. Absent means the layer predates
+   * the field: the estimator prices as today, never
+   * invented. */
+  curved_reach_witness_mm?: number[];
   /** Island-to-loop attribution (v426loopislandattr): the
    * index into the layer est's `loop_rings` of the outer
    * loop containing this island, in classifier order. The
