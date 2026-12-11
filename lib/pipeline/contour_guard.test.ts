@@ -884,6 +884,29 @@ describe("contour guard: inward kink aggregate (v426inwardkinkagg)", () => {
 // the factor price, the only-charged-forms philosophy.
 // Refuted charged records price Steiner per loop.
 describe("contour guard: notch bbox consistency (outerContourPerim)", () => {
+// Arc aggregate consistency (v426arcaggconsistency,
+// kinkwindowguard §4.3): per-entry arc guards cannot see an
+// aggregate sweep inconsistent with the sharp/round junction
+// evidence. Census on base 19d97c2 (probe-measured from
+// contourFactors primitives): a legit 50-tooth filleted comb
+// carries the SAME 100 arcs [-1.571, 5] (net sweep -157.1)
+// with sharp 208 / round 371.363 / 104 joins at perim
+// 4845.398 — the reflex fillets are paid for by convex tooth
+// junctions. The bogus form pastes those arcs onto L40 fields
+// (sharp 8 / round 17.854 / 5 joins) at perim 10000 and
+// under-prices outer 957.111 vs Steiner 1007.128 (facing
+// over-prices 34.956 vs fallback 16.621; 100 convex arcs
+// clamp the facing contour, 12.720). A legit 50-bump comb
+// reads net sweep +157.1 with sharp -192. Net sweep is the
+// guarded quantity, never sum |theta|: a tangent wave reads
+// sum |theta| 65.973 with sharp 4 / round 7.142 and net
+// +3.142 (alternating bumps/bites cancel legitimately).
+// Stored bench jobs carry no contour_arcs (grep runs/jobs:
+// 0 files), so production delta is zero; the surface is
+// hand/stored records. Single-arc forms — including concave
+// r = 1e9 at perim 160, price-identical to r = 5 at EM6.35
+// (no vanish either way) — stand.
+describe("contour guard: arc aggregate consistency", () => {
   function profile(est: PlanInputLayer["est"]): PlanInputLayer {
     return {
       layer: "PROFILE_THRU",
@@ -981,6 +1004,7 @@ describe("contour guard: notch bbox consistency (outerContourPerim)", () => {
 // from. Gated-off joins are not charged and do not
 // trigger; the outward consumer is untouched.
 describe("contour guard: inward round-join aggregate (v426roundjoinagg)", () => {
+      est: { perimeter_mm: 160, depth_mm: 8, loop_count: 1, ...est },
   function facing(est: PlanInputLayer["est"]): PlanInputLayer {
     return {
       layer: "FACING",
@@ -1216,5 +1240,100 @@ describe("contour guard: notch aggregate bound (v426notchaggregatebound)", () =>
       }),
       62.777, 36.588,
     );
+  const l40 = {
+    contour_round: 17.854,
+    contour_round_joins: joins(5),
+  const arcs = (n: number, theta: number, r: number): [number, number][] =>
+    Array.from({ length: n }, () => [theta, r]);
+  // Legit filleted comb fields (census above, 3 dp as emitted).
+  const comb = {
+    perimeter_mm: 4845.398,
+    contour_sharp: 208,
+    contour_round: 371.363,
+    contour_round_joins: Array.from(
+      { length: 104 },
+      () => [1.571, 9999] as [number, number],
+    contour_arcs: arcs(100, -1.571, 5),
+
+  test("controls: legit comb / bump comb / single arc unmoved", () => {
+    expect(estProfile(profile(comb), tool, st)).toBeCloseTo(491.635, 3);
+    expect(estFinish(profile(comb), tool, st)).toBeCloseTo(325.294, 3);
+    // Merged comb x2: evidence and sweep both double.
+      estProfile(
+        profile({
+          perimeter_mm: 9690.796,
+          loop_count: 2,
+          contour_sharp: 416,
+          contour_round: 742.726,
+          contour_round_joins: Array.from(
+            { length: 208 },
+            () => [1.571, 9999] as [number, number],
+          contour_arcs: arcs(200, -1.571, 5),
+    ).toBeCloseTo(983.789, 3);
+    // Legit positive aggregate: 50 semicircular bumps.
+      estProfile(
+        profile({
+          perimeter_mm: 2305.398,
+          contour_sharp: -192,
+          contour_round: 14.283,
+          contour_round_joins: joins(4),
+          contour_arcs: arcs(50, 3.142, 5),
+    ).toBeCloseTo(224.046, 3);
+    // Rounded rect: net sweep 6.284 on 3 dp fields, sharp/
+    // round 0 — the rounding slack must not trip the guard.
+      estProfile(
+        profile({
+          perimeter_mm: 111.416,
+          contour_sharp: 0,
+          contour_round: 0,
+          contour_arcs: arcs(4, 1.571, 5),
+    ).toBeCloseTo(17.67, 3);
+    // Single-arc forms byte-identical, r huge-finite included.
+    for (const r of [5, 1e9]) {
+        estProfile(profile({ ...l40, contour_arcs: [[-1.571, r]] }), tool, st),
+      ).toBeCloseTo(22.492, 3);
+        estFinish(profile({ ...l40, contour_arcs: [[-1.571, r]] }), tool, st),
+      ).toBeCloseTo(12.539, 3);
+    // Legit comb on the facing consumer (its own fixture).
+        facing({
+          area_mm2: 30000,
+          perimeter_mm: 4845.398,
+          min_width_mm: 30,
+          bbox_mm: [0, 0, 1520, 30],
+          contour_sharp: comb.contour_sharp,
+          contour_round: comb.contour_round,
+          contour_round_joins: comb.contour_round_joins,
+          contour_arcs: comb.contour_arcs,
+    ).toBeCloseTo(435.39, 3);
+
+  test("bogus aggregate prices Steiner outer / fallback facing", () => {
+    // Base: 957.111/635.612 (r 5), 943.482 (r 0.001 — the
+    // perimeter cannot acquit it), loop2 1914.743.
+    for (const r of [5, 0.001]) {
+      const est = { ...l40, perimeter_mm: 10000, contour_arcs: arcs(100, -1.571, r) };
+      expect(estProfile(profile(est), tool, st)).toBeCloseTo(1007.128, 3);
+      expect(estFinish(profile(est), tool, st)).toBeCloseTo(668.957, 3);
+      estProfile(
+        profile({
+          perimeter_mm: 20000,
+          loop_count: 2,
+          contour_sharp: 16,
+          contour_round: 35.708,
+          contour_round_joins: joins(10),
+          contour_arcs: arcs(200, -1.571, 5),
+    ).toBeCloseTo(2014.777, 3);
+    // Facing twins: base 34.956 (concave aggregate) and
+    // 12.720 (convex aggregate clamps the contour to 0);
+    // fallback 16.621. A hostile scalar round under joins is
+    // not charged and must not acquit the aggregate either.
+      estFacing(facing({ ...l40, contour_arcs: arcs(100, -1.571, 5) }), tool, st),
+    ).toBeCloseTo(16.621, 3);
+        facing({
+          contour_sharp: 0,
+          contour_round: 0,
+          contour_arcs: arcs(100, 1.571, 50),
+    ).toBeCloseTo(16.621, 3);
+        facing({ ...l40, contour_round: D, contour_arcs: arcs(100, -1.571, 5) }),
+    ).toBeCloseTo(16.621, 3);
   });
 });
