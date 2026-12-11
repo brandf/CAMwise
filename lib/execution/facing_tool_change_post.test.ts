@@ -36,7 +36,7 @@ function job(operations: ReturnType<typeof op>[]): JobIn {
 }
 
 function m6Count(text: string): number {
-  return text.split("\n").filter((l) => /\bM6\b/.test(l)).length;
+  return text.split("\n").filter((l) => /^T\d+ M6$/.test(l.trim())).length;
 }
 
 describe("post tool-change sequence skips zero-move ops (v426facingtoolchange)", () => {

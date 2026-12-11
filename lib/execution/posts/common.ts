@@ -424,7 +424,13 @@ export function postJob(job: JobIn, post: PostDef): PostedResult {
     checkFeed(op.feed_mm_s * 60, `${op.operation} ${op.layer} feed`);
     checkFeed(op.plunge_mm_s * 60, `${op.operation} ${op.layer} plunge`);
 
-    if (currentTool !== op.tool_id) {
+    // v426facingtoolchange: a zero-move op (the zero-depth
+    // facing's recorded skip entry) never loads its tool — no
+    // change is emitted and currentTool is untouched, so the
+    // next cutting op changes straight from the tool actually
+    // in the spindle. Validation above still runs, so a bogus
+    // stored op refuses exactly as before.
+    if (op.moves.length > 0 && currentTool !== op.tool_id) {
       // Tool change at the clearance plane: rapid Z up first so
       // the change never happens at cut depth. At the very start
       // of the job (no position yet) there is nothing to lift —

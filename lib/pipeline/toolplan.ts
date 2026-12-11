@@ -8078,17 +8078,32 @@ export function planTools(
         // mid-entry, then the next entry continues from the
         // endmill. A candidate whose next tool IS the flat endmill
         // pays no extra change for it (its profile reuses the bit).
-        const toolSeq: PlanTool[] = [];
+        // v426facingtoolchange: a zero-depth facing flies no move
+        // (buildFacing zLevels empty -> zero-move entry), so its
+        // tool never loads — a change into/out of it alone is
+        // phantom and does not count. Depth authority is the
+        // zeroDepthFacingSkips one (est.depth_mm ?? cut_depth);
+        // only a finite depth <= 0 is proven zero-move, absent/NaN
+        // depth keeps counting. The tool stays in toolsInOrder:
+        // the generator and the post look the layer's tool_id up
+        // in plan.tools, so dropping it would refuse the job.
+        const zeroMoveFacing = (e: AssignedEntry): boolean => {
+          if (e.operation !== "facing") return false;
+          const depth = e._L.est.depth_mm ?? e._L.cut_depth;
+          return typeof depth === "number" && Number.isFinite(depth) && depth <= 0;
+        };
+        const toolSeq: { tool: PlanTool; counts: boolean }[] = [];
         for (const e of ordered) {
-          toolSeq.push(e.tool);
+          toolSeq.push({ tool: e.tool, counts: !zeroMoveFacing(e) });
           const dia = e.operation === "vcarve" ? e._L.est.flat_endmill_dia_mm : undefined;
-          if (typeof dia === "number") toolSeq.push(makeEndmill(dia, st));
+          if (typeof dia === "number") toolSeq.push({ tool: makeEndmill(dia, st), counts: true });
         }
         let changes = 0;
         let prev: string | null = null;
         const toolsInOrder: PlanTool[] = [];
-        for (const tool of toolSeq) {
+        for (const { tool, counts } of toolSeq) {
           if (!toolsInOrder.some((t) => t.id === tool.id)) toolsInOrder.push(tool);
+          if (!counts) continue;
           if (prev !== null && tool.id !== prev) changes += 1;
           prev = tool.id;
         }
