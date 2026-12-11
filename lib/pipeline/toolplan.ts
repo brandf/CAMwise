@@ -6712,6 +6712,196 @@ function partialClipNote(clip: IslandFinishClip, uncut: string): string {
   return `; island wall gap ${pyFormatFixed(clip.gapMm, 2)} mm clips loop ${loops} of ${clip.loopCount} — ${uncut} uncut there`;
 }
 
+/** Provable step-edge rescue (loopislandplanner §4.3,
+ * v426loopislandstepedge): the sibling layer whose F13 step
+ * ring rescues every island-clipped finish loop on this
+ * layer at this diameter, or null when the rescue is not
+ * provable from the records. A deeper/profile sibling
+ * sharing the proving wall rides the finish ring on that
+ * wall (ring offset toolR - extent instead of toolR), so a
+ * gap the uniform ring clips can fly whole — rect gap 5 +
+ * deeper rect sharing the wall flies 34 moves and estFinish
+ * prices it, but the planner refused it (census in
+ * planner_loop_island_stepedge.test.ts). Bbox records alone
+ * cannot prove it: a pentagon sibling with the same bbox
+ * point-touching the wall, a 1 mm-deep sibling (extent
+ * under dia - 0.01 - gap), and a partial-span sibling whose
+ * shortened shared interval leaves uniform tails over the
+ * island all clip while estFinish prices the guard. The
+ * provable form is rectangular on both sides: host and
+ * sibling single-loop with area filling the bbox and the
+ * bbox perimeter (a simple loop inside its bbox with the
+ * bbox's area is the rectangle; the perimeter pin bounds
+ * any notch the area tolerance could hide), the proving
+ * face on a host bbox side with the island's bbox gap on
+ * that side attaining wall_gap_mm and its other bbox gaps
+ * clear of the dia (no other wall clips), a qualifying
+ * sibling (same part, profile or strictly deeper pocket,
+ * no islands of its own) filling its bbox against that
+ * side with extent at least dia - 0.01 - gap (the step
+ * ring then stands gap - toolR + extent from the island,
+ * at least toolR - 0.01), and the island projection inside
+ * the shared interval shortened by toolR at each end (the
+ * generator's gouge shortening) plus the tail-clear margin
+ * — the uniform tails and the perpendicular step then clear
+ * the island corner by toolR - 0.01. The host's narrow
+ * dimension must also form an inner ring at this pitch, or
+ * the generator drops the overcut ring for the uniform one
+ * (v426kerfextra). Every island must carry a recorded
+ * wall_gap_mm; multi-loop / child-outer hosts refuse (the
+ * per-loop partial admission is v426loopislandplanner's).
+ * Anything unprovable refuses exactly as today. */
+function islandStepRescue(
+  layer: PlanInputLayer,
+  diaMm: number,
+  siblings: PlanInputLayer[],
+  stepoverMm: number,
+): string | null {
+  const e = layer.est;
+  type Bbox = [number, number, number, number];
+  const validBox = (b: unknown): b is Bbox =>
+    Array.isArray(b) && b.length === 4 &&
+    b.every((v) => typeof v === "number" && Number.isFinite(v)) &&
+    b[2] > b[0] && b[3] > b[1];
+  const TOL = 0.011; // 3 dp record rounding + slack
+  // The bbox this layer's single loop provably fills as a
+  // rectangle, or null.
+  const rectFill = (l: PlanInputLayer): Bbox | null => {
+    const le = l.est;
+    if (le.loop_count !== 1 || (le.child_outers?.length ?? 0) > 0) return null;
+    const bb = le.bbox_mm;
+    if (!validBox(bb)) return null;
+    const w = bb[2] - bb[0];
+    const h = bb[3] - bb[1];
+    if (
+      typeof le.area_mm2 !== "number" || !Number.isFinite(le.area_mm2) ||
+      Math.abs(le.area_mm2 - w * h) > 0.002 * (w + h) + 0.002
+    ) return null;
+    if (
+      typeof le.perimeter_mm !== "number" || !Number.isFinite(le.perimeter_mm) ||
+      Math.abs(le.perimeter_mm - 2 * (w + h)) > TOL
+    ) return null;
+    if (
+      le.shrink !== undefined &&
+      (!Number.isFinite(le.shrink) || Math.abs(le.shrink - 8) > TOL)
+    ) return null;
+    return bb;
+  };
+  const toolR = diaMm / 2.0;
+  if (!(diaMm > 0) || !Number.isFinite(diaMm)) return null;
+  if (!(stepoverMm > 0) || !Number.isFinite(stepoverMm)) return null;
+  const hostBb = rectFill(layer);
+  if (hostBb === null) return null;
+  // Inner ring forms at this pitch, or kerfextra drops the
+  // overcut ring for the clipping uniform one.
+  if (Math.min(hostBb[2] - hostBb[0], hostBb[3] - hostBb[1]) <=
+      2 * (toolR + stepoverMm) + TOL) return null;
+  const islands = e.islands ?? [];
+  if (islands.length === 0 || e.island_count !== islands.length) return null;
+  let rescuedBy: string | null = null;
+  for (const isl of islands) {
+    const gap = isl.wall_gap_mm;
+    if (typeof gap !== "number" || !Number.isFinite(gap) || gap < 0) return null;
+    if (!validBox(isl.bbox_mm) || !(isl.perim_mm > 0) || !Number.isFinite(isl.perim_mm)) {
+      return null;
+    }
+    if (diaMm <= gap + 0.01 + 1e-9) continue; // does not clip
+    const ib = isl.bbox_mm;
+    if (
+      ib[0] < hostBb[0] - 0.002 || ib[1] < hostBb[1] - 0.002 ||
+      ib[2] > hostBb[2] + 0.002 || ib[3] > hostBb[3] + 0.002
+    ) return null;
+    // Proving side from the recorded face: an axis-aligned
+    // segment on a host bbox side. Side order left/right/
+    // bottom/top, matching the bbox-gap order below.
+    const face = isl.wall_gap_face_mm;
+    if (
+      !Array.isArray(face) || face.length !== 4 ||
+      !face.every((v) => typeof v === "number" && Number.isFinite(v))
+    ) return null;
+    const gaps = [ib[0] - hostBb[0], hostBb[2] - ib[2], ib[1] - hostBb[1], hostBb[3] - ib[3]];
+    let side = -1;
+    if (Math.abs(face[0] - face[2]) <= TOL) {
+      if (Math.abs(face[0] - hostBb[0]) <= TOL) side = 0;
+      else if (Math.abs(face[0] - hostBb[2]) <= TOL) side = 1;
+    } else if (Math.abs(face[1] - face[3]) <= TOL) {
+      if (Math.abs(face[1] - hostBb[1]) <= TOL) side = 2;
+      else if (Math.abs(face[1] - hostBb[3]) <= TOL) side = 3;
+    }
+    if (side < 0) return null;
+    const vertical = side < 2;
+    const faceSpan: [number, number] = vertical
+      ? [Math.min(face[1], face[3]), Math.max(face[1], face[3])]
+      : [Math.min(face[0], face[2]), Math.max(face[0], face[2])];
+    const hostSpan: [number, number] = vertical
+      ? [hostBb[1], hostBb[3]]
+      : [hostBb[0], hostBb[2]];
+    if (
+      faceSpan[1] - faceSpan[0] <= TOL ||
+      faceSpan[0] < hostSpan[0] - TOL || faceSpan[1] > hostSpan[1] + TOL
+    ) return null;
+    // The face side attains the recorded gap; every other
+    // wall clears the dia, so no other ring segment clips.
+    if (Math.abs(gaps[side]! - gap) > TOL) return null;
+    if (gaps.some((g, i) => i !== side && g < diaMm - 0.01 - 1e-9)) return null;
+    const proj: [number, number] = vertical ? [ib[1], ib[3]] : [ib[0], ib[2]];
+    // Tail-clear margin past the shortened shared interval:
+    // the step segment and uniform tail clear the island
+    // corner by toolR - 0.01 only this far along the wall.
+    const dx = gap >= toolR
+      ? Math.sqrt(Math.max(0, (toolR - 0.01) ** 2 - (gap - toolR) ** 2))
+      : toolR - 0.01;
+    const margin = toolR + dx + TOL;
+    let found: string | null = null;
+    for (const other of siblings) {
+      if (other.layer === layer.layer) continue;
+      if ((other.part ?? null) !== (layer.part ?? null)) continue;
+      const qualifying = other.operation === "profile" ||
+        (other.operation === "pocket" &&
+          other.floor_z != null && layer.floor_z != null &&
+          other.floor_z < layer.floor_z);
+      if (!qualifying) continue;
+      if ((other.est.island_count ?? 0) > 0 || (other.est.islands?.length ?? 0) > 0) {
+        continue;
+      }
+      const sb = rectFill(other);
+      if (sb === null) continue;
+      // Adjacent outside the proving side: near edge on the
+      // side line, body beyond it; span along the side and
+      // depth away from it.
+      let depth: number;
+      let span: [number, number];
+      if (side === 0) {
+        if (Math.abs(sb[2] - hostBb[0]) > TOL) continue;
+        depth = sb[2] - sb[0]; span = [sb[1], sb[3]];
+      } else if (side === 1) {
+        if (Math.abs(sb[0] - hostBb[2]) > TOL) continue;
+        depth = sb[2] - sb[0]; span = [sb[1], sb[3]];
+      } else if (side === 2) {
+        if (Math.abs(sb[3] - hostBb[1]) > TOL) continue;
+        depth = sb[3] - sb[1]; span = [sb[0], sb[2]];
+      } else {
+        if (Math.abs(sb[1] - hostBb[3]) > TOL) continue;
+        depth = sb[3] - sb[1]; span = [sb[0], sb[2]];
+      }
+      // Step extent into the sibling, capped at toolR by the
+      // generator's march; the step ring stands
+      // gap - toolR + extent from the island.
+      if (Math.min(depth, toolR) < diaMm - 0.01 - gap + TOL) continue;
+      const shared: [number, number] = [
+        Math.max(span[0], hostSpan[0]),
+        Math.min(span[1], hostSpan[1]),
+      ];
+      if (proj[0] - shared[0] < margin || shared[1] - proj[1] < margin) continue;
+      found = other.layer;
+      break;
+    }
+    if (found === null) return null;
+    rescuedBy ??= found;
+  }
+  return rescuedBy;
+}
+
 /** Two-pass variant of an assigned entry list (BRA-14):
  * every pocket whose corners the roughing tool would round
  * beyond their design radius gets a rough pass (with a wall
@@ -6781,9 +6971,18 @@ function finishVariant(
     // A partial clip (v426loopislandplanner) admits: the
     // clean loops' finish flies and prices per loop, the
     // clipped loop keeps the rough allowance (note + corner
-    // gate below).
+    // gate below). Where the clip would refuse whole, a
+    // provable sibling step-edge rescue
+    // (v426loopislandstepedge, single-loop hosts only — it
+    // never overrides partial admission or child-hosted
+    // handling, which islandFinishClip already excludes)
+    // admits: the step ring flies the channel whole and
+    // estFinish already prices it.
     const clip = islandFinishClip(L, ftool.dia_mm);
-    if (clip !== null && !clip.partial) {
+    const rescue = clip !== null && !clip.partial
+      ? islandStepRescue(L, ftool.dia_mm, siblings, ftool.stepover_mm)
+      : null;
+    if (clip !== null && !clip.partial && rescue === null) {
       out.push(e);
       continue;
     }
@@ -6807,6 +7006,8 @@ function finishVariant(
       note: `finish pass — corners to R${pyFormatFixed(ftool.dia_mm / 2, 2)} mm` +
         (clip?.partial
           ? partialClipNote(clip, "the rough allowance")
+          : rescue !== null
+            ? `; island wall gap ${pyFormatFixed(clip!.gapMm, 2)} mm rescued by the step edge into ${rescue}`
           : ""),
       seconds: estFinish(L, ftool, st, siblings),
       ...(clip?.partial
@@ -7983,10 +8184,18 @@ export function planTools(
           // (v426loopislandplanner) admits the pair: the
           // clean loops' fillet flies and prices per loop,
           // the clipped loop keeps allowance + fillet (note
-          // + corner gate).
+          // + corner gate). Where the clip would refuse
+          // whole, a provable sibling step-edge rescue
+          // (v426loopislandstepedge) admits the pair instead.
           const clip = islandFinishClip(L, tool.dia_mm);
           const clipGap = clip !== null && !clip.partial ? clip.gapMm : null;
-          if (filletRc !== null && filletRc > 0 && overcut === 0 && filletRc < tool.dia_mm / 2.0 && clipGap === null) {
+          const bnCandidate = filletRc !== null && filletRc > 0 && filletRc < tool.dia_mm / 2.0
+            ? makeBullNosePlanTool(tool.dia_mm, filletRc, st)
+            : null;
+          const rescue = clipGap !== null && bnCandidate !== null
+            ? islandStepRescue(L, tool.dia_mm, layers, bnCandidate.stepover_mm)
+            : null;
+          if (filletRc !== null && filletRc > 0 && overcut === 0 && filletRc < tool.dia_mm / 2.0 && (clipGap === null || rescue !== null)) {
             // V4.17: the pocket floor is filleted — the flat tool
             // leaves the fillet volume uncut, so the plan carries
             // a bull-nose finish (same diameter, corner radius =
@@ -7999,7 +8208,7 @@ export function planTools(
             const allow = st.finish_allowance_mm ?? 0.5;
             const area = e.area_mm2 ?? 0;
             const perim = e.perimeter_mm ?? 0;
-            const bnTool = makeBullNosePlanTool(tool.dia_mm, filletRc, st);
+            const bnTool = bnCandidate!;
             assigned.push({
               ...entry(
                 tool,
@@ -8026,6 +8235,8 @@ export function planTools(
                 `finish pass — floor fillet to R${pyFormatFixed(filletRc, 2)} mm (bull-nose)` +
                   (clip?.partial
                     ? partialClipNote(clip, "the allowance + fillet")
+                    : rescue !== null
+                      ? `; island wall gap ${pyFormatFixed(clipGap!, 2)} mm rescued by the step edge into ${rescue}`
                     : ""),
                 estFinish(L, bnTool, st, layers),
               ),

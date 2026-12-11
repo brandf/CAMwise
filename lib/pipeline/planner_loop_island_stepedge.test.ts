@@ -227,8 +227,11 @@ describe("planner: unprovable rescue refuses exactly as today", () => {
   });
   test("island near another wall: other bbox gap under the dia", () => {
     // Island [55,24,75,44]: bottom gap 4 clips at BR6.35
-    // whatever the right-wall step ring does.
-    refuse([host({ fillet: 2, island: [55, 24, 75, 44] }), sibling([80, 20, 140, 80])]);
+    // whatever the right-wall step ring does. Stacked
+    // boguswallgap clamp: effective gap min(5, 4) = 4 also
+    // clips BR4.76, so no dia > 4.01 finish stands.
+    const fin = hostFinishes([host({ fillet: 2, island: [55, 24, 75, 44] }), sibling([80, 20, 140, 80])]);
+    expect(fin.filter((f) => f.dia > 4.01)).toEqual([]);
   });
 });
 
