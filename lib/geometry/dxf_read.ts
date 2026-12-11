@@ -141,7 +141,7 @@ export function parseDxf(text: string): RawDxfEntity[] {
     // INSERT/ATTRIB code 2 is a block name/tag, never a
     // section name (v426siginsertexpand, composed with the
     // BLOCKS guard above).
-    if (code === 2 && cur && (cur.ent === "INSERT" || cur.ent === "ATTRIB")) {
+    if (code === 2 && cur && (cur.ent === "INSERT" || cur.ent === "ATTRIB" || cur.ent === "SEQEND")) {
       cur.vals.set(code, val);
       continue;
     }
@@ -217,7 +217,7 @@ export function parseLwpl(text: string): RawLwPolyline[] {
   let px: number | null = null;
   let pendingBulge: number | null = null;
   for (const [code, val] of pairs(text)) {
-    if (code === 2 && (curEnt === "INSERT" || curEnt === "ATTRIB")) continue;
+    if (code === 2 && (curEnt === "INSERT" || curEnt === "ATTRIB" || curEnt === "SEQEND")) continue;
     if (code === 2) {
       if (blockDepth > 0 || suppressName) {
         suppressName = false;
