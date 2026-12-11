@@ -1916,6 +1916,89 @@ describe("contourFactors outerChannels (v426nonrecttrimrecord)", () => {
   });
 });
 
+// Shallow slant lobe clearance (v426shallowslantlobe,
+// kinkedarcchannel §4.1): the void inradius does not bound
+// the shallow-slant lobe — a wide shallow excursion's offset
+// walls meet in a spike past the mouth line that survives
+// until the spike apex enters the mouth-corner arcs, well
+// past mouth/2 and the inradius. Penta w12 (slant walls,
+// shallow V bottom) flown vs bridged: err +1.470 at d 6.35
+// (factor +0.454), bridged exact only from ~8.3; tangent
+// slant arc a-45 r2 w9.657: factor exact at d 6.35, bridged
+// -1.827; trap w12b6h3 bridged +1.774 at d 6.35, factor
+// exact. Clearance must read the lobe-death d (spike apex
+// entry: penta/trap 8.485, tangent slant arc 6.828), not
+// the inradius (2.153 / 2.023 / 1.519 on the base — RED).
+// Deep/chamber forms keep their inradius clearance (hook,
+// bulb, arc-bottom pins above stand).
+describe("contourFactors shallow slant lobe clearance (v426shallowslantlobe)", () => {
+  const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
+    kind: "line",
+    p1: { x: x1, y: y1 },
+    p2: { x: x2, y: y2 },
+  });
+  const poly = (pts: [number, number][]): ClassSeg[] =>
+    pts.map((p, i) => {
+      const q = pts[(i + 1) % pts.length]!;
+      return line(p[0], p[1], q[0], q[1]);
+    });
+
+  test("penta w12 slant walls: clearance is lobe death 8.485, not inradius", () => {
+    const penta = poly([[0,0],[50,0],[50,50],[31,50],[28,47],[25,45.5],[22,47],[19,50],[0,50]]);
+    const ch = contourFactors(penta).outerChannels;
+    expect(ch.length).toBe(1);
+    expect(ch[0]![0]).toBeCloseTo(12, 6);
+    expect(ch[0]![3]).toBeCloseTo(8.485, 3);
+  });
+
+  test("CW penta reads the same lobe clearance", () => {
+    const penta = poly([[0,0],[50,0],[50,50],[31,50],[28,47],[25,45.5],[22,47],[19,50],[0,50]]);
+    const cw: ClassSeg[] = [...penta].reverse().map((s) =>
+      s.kind === "line" ? { kind: "line" as const, p1: s.p2, p2: s.p1 } : s,
+    );
+    const ch = contourFactors(cw).outerChannels;
+    expect(ch.length).toBe(1);
+    expect(ch[0]![3]).toBeCloseTo(8.485, 3);
+  });
+
+  test("tangent slant arc a-45 r2: clearance is lobe death 6.828", () => {
+    const mx = 25 + 2 * Math.cos(-Math.PI / 4) + (50 - (48 + 2 * Math.sin(-Math.PI / 4)));
+    const tx = 25 + 2 * Math.cos(-Math.PI / 4);
+    const ty = 48 + 2 * Math.sin(-Math.PI / 4);
+    const shape: ClassSeg[] = [
+      line(0, 0, 50, 0), line(50, 0, 50, 50), line(50, 50, mx, 50),
+      line(mx, 50, tx, ty),
+      { kind: "arc", c: { x: 25, y: 48 }, r: 2, a0: 225, a1: 315 },
+      line(50 - tx, ty, 50 - mx, 50), line(50 - mx, 50, 0, 50), line(0, 50, 0, 0),
+    ];
+    const ch = contourFactors(shape).outerChannels;
+    expect(ch.length).toBe(1);
+    expect(ch[0]![0]).toBeCloseTo(9.657, 3);
+    expect(ch[0]![3]).toBeCloseTo(6.828, 3);
+  });
+
+  // Rebase composition (onto b822481a): v426shallowbottomtrim
+  // landed after this slice was cut and owns the flat-bottom
+  // trap form exact (outerBottomNotches trim record, flown-
+  // measured pricing in est_profile_outer.test.ts) — the trap
+  // no longer reads a channel record, so the lobe-clearance
+  // leg stands on the penta / tangent-arc chains above and
+  // the trap pins the bottom-notch classification instead.
+  test("shallow trap w12b6h3: bottom-notch record, no channel (shallowbottomtrim owns trap)", () => {
+    const trap = poly([[0,0],[50,0],[50,50],[31,50],[28,47],[22,47],[19,50],[0,50]]);
+    const f = contourFactors(trap);
+    expect(f.outerChannels).toEqual([]);
+    expect(f.outerBottomNotches).toEqual([[12, 3, 3, 3, 3]]);
+  });
+
+  test("deep trap w8b4h10: bottom-notch record, no channel (no lobe overreach)", () => {
+    const trap = poly([[0,0],[50,0],[50,50],[29,50],[27,40],[23,40],[21,50],[0,50]]);
+    const f = contourFactors(trap);
+    expect(f.outerChannels).toEqual([]);
+    expect(f.outerBottomNotches).toEqual([[8, 2, 10, 2, 10]]);
+  });
+});
+
 // filletedTipArcs (v426hairpinfilletedtip, hairpinsteiner
 // §4.2): signed tangent arcs of a child outline, [sweep, r]
 // winding-normalised (concave sweep negative) — the
