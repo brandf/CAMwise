@@ -11174,7 +11174,25 @@ function hookLocalCorrectionOnce(
  * record keeps the factor bound byte-identical. Emission
  * rides v426mouthclosedbite (DONE awaiting cohort merge);
  * this consumer + scaled margin is the composition point —
- * whichever lands second keeps the scaled margin line. */
+ * whichever lands second keeps the scaled margin line.
+ *
+ * Mouth closure below r (v426socketmouthclosure,
+ * kinkvarccapthread §4.2): the mouth closes at d = a =
+ * r*sin(phi/2) (half the chord), not d = r — the mouth join
+ * circles overlap, the loop splits, and the flown contour
+ * is the bridged main lobe plus the inner socket lobe. For
+ * the plain socket that sum is perim + 4*d*asin(a/d)
+ * exactly (the phi terms cancel between the lobes), so for
+ * a < d < r subtract C = (2*pi - 4*asin(a/d))*d after the
+ * cap, continuous at d = a (C = 0); the d >= r term above
+ * stands past r (inner lobe gone, gap chord flown).
+ * phi315 r5 over 11.735 at d 3.175, phi270 over 7.785 at
+ * d 4, plain socket exact <= 0.002. Sweep 60 shapes x d
+ * grid (socket phi/r, keyhole walls, wall angles, radial,
+ * hook, two sockets, reflex, V beside): 372 cases with
+ * C > 0 improve, worsens only the generator tangency flip
+ * band d in (a, a+0.02) and float-zero boundary cells;
+ * wall-length / V trim-path interaction residuals stand. */
 /** Lobe-window envelope delta (v426lobewindowprice,
  * shallowslantlobe §4.1): inside the window the flown
  * contour replaces the bridged mouth section
@@ -13131,16 +13149,19 @@ function outerContourPerim(
       theta < -Math.PI - 0.01 &&
       theta >= -2 * Math.PI &&
       r > 0 &&
-      Number.isFinite(r) &&
-      d >= r
+      Number.isFinite(r)
     ) {
       const phi = -theta;
       const chord = 2 * r * Math.sin(phi / 2);
-      exact -=
-        phi * r -
-        chord -
-        d * Math.atan2(chord, d) +
-        (chord * d) / Math.hypot(chord, d);
+      if (d >= r) {
+        exact -=
+          phi * r -
+          chord -
+          d * Math.atan2(chord, d) +
+          (chord * d) / Math.hypot(chord, d);
+      } else if (d > chord / 2) {
+        exact -= (2 * Math.PI - 4 * Math.asin(chord / 2 / d)) * d;
+      }
     }
   });
   // Semicircular-bite exact form (v426arcbitemouth, see

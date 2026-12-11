@@ -93,11 +93,11 @@ const socket270 = layer({
 });
 
 describe("socket mouth closure (v426socketmouthclosure)", () => {
-  test("socket315 r5 EM6.35 (a<d<r): estProfile 40.321, estFinish 24.422 (not factor 41.495/25.204)", () => {
+  test("socket315 r5 EM6.35 (a<d<r): estProfile 40.321, estFinish 24.421 (not factor 41.495/25.204)", () => {
     // Contour perim + 4*d*asin(a/d) = 351.876 flown exact;
     // C = 11.737 mm at 3 charges / feed 30 = 1.174 s.
     expect(estProfile(socket315([[-5.498, 5]]), tool, st)).toBeCloseTo(40.321, 3);
-    expect(estFinish(socket315([[-5.498, 5]]), tool, st)).toBeCloseTo(24.422, 3);
+    expect(estFinish(socket315([[-5.498, 5]]), tool, st)).toBeCloseTo(24.421, 3);
   });
 
   test("socket270 r5 EM8 (d=4, a=3.536): estProfile 34.628 (not factor 35.406)", () => {
@@ -116,7 +116,7 @@ describe("socket mouth closure (v426socketmouthclosure)", () => {
     expect(estProfile(v, tool, st)).toBeCloseTo(43.359, 3);
   });
 
-  test("merged two loops, two socket315: term per arc, estProfile 81.161", () => {
+  test("merged two loops, two socket315: term per arc, estProfile 81.162", () => {
     const merged = layer({
       perimeter_mm: 687.324, depth_mm: 8, loop_count: 2,
       contour_sharp: 56.218, contour_round: 28.566,
@@ -127,7 +127,7 @@ describe("socket mouth closure (v426socketmouthclosure)", () => {
         [2.749, 0.002, 0.19], [2.749, 0.002, 0.19],
       ],
     });
-    expect(estProfile(merged, tool, st)).toBeCloseTo(81.161, 3);
+    expect(estProfile(merged, tool, st)).toBeCloseTo(81.162, 3);
   });
 
   test("cross-shift same record EM9 (d=4.5<r): estProfile 40.467; EM12.70 (d>=r): T stands 41.563", () => {
