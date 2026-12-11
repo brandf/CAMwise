@@ -4399,7 +4399,9 @@ function filledChildContour(
  * does, else RUNS — the kept arc (circular ring, disc
  * island, law of cosines), kept arcs against a proven-rect
  * island's exact expanded-outline keep zone
- * (v426rectislandkeepzone; a long island blocks two arcs),
+ * (v426rectislandkeepzone; a long island blocks two arcs;
+ * a rect child hosting the island clips inset-rect rings,
+ * v426ringclipbboxcircle),
  * or kept perimeter intervals (rectangular ring, blocked
  * intervals per edge against the island keep zone) — each
  * entered from clearance with ramp + flat BACKWARD (2x).
@@ -4663,6 +4665,38 @@ function estPocketIsland(
       return null;
     }
   }
+  // Island shape proof for the circular-ring clip
+  // (v426ringclipbboxcircle): the disc model below blocks
+  // a ring within bboxWidth/2 + wallOff of the bbox centre
+  // whatever the island's shape — a rect 30x20 island in a
+  // circular R30 pocket priced 34.693 against 50.932 flown
+  // (k3 closed where 4 runs fly, k4/k5 empty where runs
+  // fly; thin 40x10 priced 25.948 against 65.926). An
+  // exact-rectangle island — perim 2(w+h), the rect-outer
+  // admission's proof — clips against its rect keep zone
+  // instead. Proven concavity vetoes the proof: an
+  // L island's perim also reads 2(w+h), but its
+  // contour_factor sits below the 2pi cap (a rect's is
+  // the cap, 6.283 emitted) and a kink join is not a
+  // rect corner; either field present off-cap keeps the
+  // disc. Absent fields (stored records) price the rect
+  // proof as the rect-outer branch already does.
+  // Circular and unproven islands keep the disc
+  // byte-identical.
+  const islW = isl.bbox_mm[2] - isl.bbox_mm[0];
+  const islH = isl.bbox_mm[3] - isl.bbox_mm[1];
+  const islShapeTol = Math.max(0.01, 0.002 * isl.perim_mm);
+  const islCircleProven =
+    Math.abs(islW - islH) <= Math.max(0.01, 0.002 * islW) &&
+    Math.abs(isl.perim_mm - Math.PI * islW) <= islShapeTol;
+  const islCf = isl.contour_factor;
+  const islRectProven =
+    islW > 0 &&
+    islH > 0 &&
+    Math.abs(isl.perim_mm - 2 * (islW + islH)) <= islShapeTol &&
+    !islCircleProven &&
+    !(typeof islCf === "number" && Number.isFinite(islCf) && Math.abs(islCf - 2 * Math.PI) > 0.0005) &&
+    !(isl.kink_joins_out && isl.kink_joins_out.length > 0);
   const childOuters =
     e.child_outers === undefined ? []
     : Array.isArray(e.child_outers) ? e.child_outers
@@ -4787,6 +4821,14 @@ function estPocketIsland(
      * bbox circle, and chained rings connect corner-to-corner
      * over sqrt(2)*stepover. Absent keeps the circle model. */
     rectCorner?: { x: number; y: number; sx: number; sy: number };
+    /** Rect child sets only (v426ringclipbboxcircle): half
+     * extents + start-corner signs, so a rect child HOSTING
+     * the island clips its inset-rectangle rings (the
+     * classifyRect form) instead of the bbox circle the
+     * disc classify read — rect child 40x30 / rect island
+     * 30x10 priced the set empty at 77.253 against 92.406
+     * flown. Non-host sets never read it. */
+    rectRing?: { hw: number; hh: number; sx: number; sy: number };
     /** Rectangular outer set only (v426islandouterrect):
      * half extents + start-corner signs. Rings are inset
      * rectangles forming iff dK < min(hw, hh). */
@@ -5017,6 +5059,12 @@ function estPocketIsland(
               sx: c.start_mm[0] < ccx ? 1 : -1,
               sy: c.start_mm[1] < ccy ? 1 : -1,
             },
+            rectRing: {
+              hw: cw / 2,
+              hh: ch / 2,
+              sx: c.start_mm[0] < ccx ? -1 : 1,
+              sy: c.start_mm[1] < ccy ? -1 : 1,
+            },
           }
         : {}),
       filledRuns: filledChildRuns(c, toolR, wallOff, stepover),
@@ -5146,12 +5194,11 @@ function estPocketIsland(
   // keeps arcs through its ends, est 75.372 vs flown
   // 97.446). Anything else (circle, bogus perim proving
   // neither shape) keeps the disc byte-identical.
-  const rectIslW = isl.bbox_mm[2] - isl.bbox_mm[0];
-  const rectIslH = isl.bbox_mm[3] - isl.bbox_mm[1];
-  const rectIslProven =
-    rectIslW > 0 &&
-    rectIslH > 0 &&
-    Math.abs(isl.perim_mm - 2 * (rectIslW + rectIslH)) <= Math.max(0.01, 0.002 * isl.perim_mm);
+  // Proof strengthened at cohort F stack union
+  // (v426ringclipbboxcircle): circle / off-cap
+  // contour_factor / kink joins veto the rect proof
+  // (an L island's perim also reads 2(w+h)).
+  const rectIslProven = islRectProven;
   type RingClass =
     | { kind: "closed" }
     | { kind: "empty" }
@@ -5318,15 +5365,22 @@ function estPocketIsland(
   // blocked inside its outline expanded by g = wallOff - 0.01
   // (rounded corners); g <= 0 (deep overcut) blocks only the
   // island interior, pointInLoop's half of islandKeep.
-  const classifyRect = (set: RingSet, a: number, b: number): RingClass => {
-    const rect = set.rect!;
+  // Start-corner signs are the caller's (rect outer or rect
+  // child host, v426ringclipbboxcircle).
+  const classifyRect = (
+    set: RingSet,
+    a: number,
+    b: number,
+    startSx: number,
+    startSy: number,
+  ): RingClass => {
     const signs: [number, number][] = [
       [-1, -1],
       [1, -1],
       [1, 1],
       [-1, 1],
     ];
-    const startIdx = signs.findIndex(([sx, sy]) => sx === rect.sx && sy === rect.sy);
+    const startIdx = signs.findIndex(([sx, sy]) => sx === startSx && sy === startSy);
     // Corners in CCW order from the start corner, whatever
     // the recorded winding — the generator normalises to
     // CCW (see classify above, v426cwccwrunorder).
@@ -5350,7 +5404,7 @@ function estPocketIsland(
       for (const rec of set.islands) {
       let lo: number | null = null;
       let hi: number | null = null;
-      if (!islRectByRec.get(rec)) {
+      if (!(islRectByRec.get(rec) ?? (rec === isl && islRectProven))) {
         const dx = p.x - (rec.bbox_mm[0] + rec.bbox_mm[2]) / 2;
         const dy = p.y - (rec.bbox_mm[1] + rec.bbox_mm[3]) / 2;
         const t = (rec.bbox_mm[2] - rec.bbox_mm[0]) / 2 + wallOff - 0.01;
@@ -5918,7 +5972,21 @@ function estPocketIsland(
         firstItem = false;
         continue;
       }
-      const cls = bayCls ?? (set.rect ? classifyRect(set, rectA, rectB) : classify(set, rK));
+      // A rect child hosting the island clips its inset-
+      // rectangle rings shape-true when the island's class
+      // is proven (rect keep zone or circle disc); an
+      // unproven island keeps the disc classify on the
+      // bbox circle byte-identical (v426ringclipbboxcircle).
+      const childRectA = set.rectRing ? set.rectRing.hw - dK : 0;
+      const childRectB = set.rectRing ? set.rectRing.hh - dK : 0;
+      if (set.rectRing && (islRectProven || islCircleProven) && (childRectA <= 0 || childRectB <= 0)) {
+        break; // inset rectangle collapsed; deeper rings form no more
+      }
+      const cls = bayCls ?? (set.rect
+        ? classifyRect(set, rectA, rectB, set.rect.sx, set.rect.sy)
+        : set.rectRing && (islRectProven || islCircleProven)
+          ? classifyRect(set, childRectA, childRectB, set.rectRing.sx, set.rectRing.sy)
+          : classify(set, rK));
       if (cls.kind === "empty") {
         // An empty ring produces NO item in the generator's
         // ring list (pocketRings does not push it), so it
@@ -5944,8 +6012,9 @@ function estPocketIsland(
         firstItem = false;
       } else {
         // Clipped run(s): each its own entry, ramp + flat
-        // backward (a rectangular ring can split into
-        // several kept intervals; a circular ring one arc).
+        // backward (a rectangular ring or a rect island's
+        // keep zone can split a ring into several kept
+        // intervals; the disc model keeps one arc).
         const runs = cls.runs;
         for (const run of runs) {
           entry = { firstLen: run.len, firstKind: "reentered", chain: [], start: run.start, end: run.start };

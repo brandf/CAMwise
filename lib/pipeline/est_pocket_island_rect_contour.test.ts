@@ -200,19 +200,26 @@ describe("rect island contour flown = Steiner, never miter (v426islandrectcontou
     return total;
   }
 
+  // v426ringclipbboxcircle re-pin: handTotal is the old
+  // bbox-disc clip (closed rings only); the rect keep-zone
+  // clip adds the flown runs handTotal dropped — delta
+  // +16.239834419 at allowance 0, +18.562759605 at 0.5, derived
+  // from generator pocketRings arcs (see
+  // est_pocket_island_ring_clip_rect.test.ts). The contour
+  // term inside both totals is unchanged Steiner.
   test("rough island branch prices Steiner contour (allowance 0)", () => {
     const got = estPocket(layer(RECT), tool, st, null, 0);
-    expect(got).toBeCloseTo(handTotal(0, 100 + 2 * Math.PI * 3.175), 9);
-    expect(got).toBeCloseTo(34.692564, 6);
+    expect(got).toBeCloseTo(handTotal(0, 100 + 2 * Math.PI * 3.175) + 16.239834419, 6);
+    expect(got).toBeCloseTo(50.932398, 6);
     // The miter form would price +0.363 s/level of phantom.
-    expect(handTotal(0, 100 + 8 * 3.175) - got).toBeCloseTo(0.363338, 6);
+    expect(handTotal(0, 100 + 8 * 3.175) + 16.239834419 - got).toBeCloseTo(0.363338, 6);
   });
 
   test("rough island branch prices Steiner contour (allowance 0.5)", () => {
     const got = estPocket(layer(RECT), tool, st, null, 0.5);
-    expect(got).toBeCloseTo(handTotal(0.5, 100 + 2 * Math.PI * 3.675), 9);
-    expect(got).toBeCloseTo(34.35839, 6);
-    expect(handTotal(0.5, 100 + 8 * 3.675) - got).toBeCloseTo(0.42056, 6);
+    expect(got).toBeCloseTo(handTotal(0.5, 100 + 2 * Math.PI * 3.675) + 18.562759605, 6);
+    expect(got).toBeCloseTo(52.921149, 6);
+    expect(handTotal(0.5, 100 + 8 * 3.675) + 18.562759605 - got).toBeCloseTo(0.42056, 6);
   });
 
   test("finish site: 30x20 island increment is Steiner helical+flat", () => {
