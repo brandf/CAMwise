@@ -11875,13 +11875,14 @@ function lobeContourPerims(
   e: PlanInputLayer["est"],
   contours: number,
   wallOff: number,
-): { perims: number[]; survivingWires: number } | null {
+): { perims: number[]; survivingWires: number; outlineVanished: boolean[] } | null {
   const outlines = e.loop_outlines;
   if (!Array.isArray(outlines) || outlines.length !== contours) return null;
   if (!(wallOff > 0) || !Number.isFinite(wallOff)) return null;
   if (!outlines.some((o) => o !== null)) return null;
   const rings = e.loop_rings;
   const perims: number[] = [];
+  const outlineVanished: boolean[] = [];
   let survivingWires = 0;
   for (let i = 0; i < contours; i++) {
     const rec = outlines[i]!;
@@ -11900,6 +11901,10 @@ function lobeContourPerims(
         perims.push(c);
         survivingWires += 1;
       }
+      // A null wire's linear c <= 0 is not an outlines proof
+      // (serrated contour_i < 0 can still fly a lobe);
+      // v426profilevanishloops proves null wires by perim.
+      outlineVanished.push(false);
       continue;
     }
     if (!Array.isArray(rec)) return null;
@@ -11915,6 +11920,7 @@ function lobeContourPerims(
     if (segs === null) return null;
     const lobes = offsetLoopAll({ layer: "", segs, closed: true }, -wallOff);
     if (lobes.length > 0) survivingWires += 1;
+    outlineVanished.push(lobes.length === 0);
     for (const lobe of lobes) {
       let per = 0;
       for (const sg of lobe) {
@@ -11927,7 +11933,7 @@ function lobeContourPerims(
       perims.push(per);
     }
   }
-  return { perims, survivingWires };
+  return { perims, survivingWires, outlineVanished };
 }
 /** The placed-0 diagonal extra, one decision
  * (v426tabbedfirstseg + v426grainfirstseg, tabbedplaced0
@@ -12464,8 +12470,68 @@ export function estProfile(layer: PlanInputLayer, toolIn: PlanTool, st: Toolplan
   const lobeRecord = isThroughCut(layer)
     ? lobeContourPerims(e, origContours, wallOff)
     : null;
-  // Entry terms gate on a proven split; tab distribution
-  // below reads lobeRecord.perims ungated (see helper).
+  // Partial multi-loop vanishing proofs
+  // (v426profilevanishloops, pocketvanishsibling §4.3),
+  // unioned into the one vanishing/eff computation above
+  // (bundle/offset-failed/pinch): perim_i <= 2*pi*wallOff
+  // on complete consistent loop_rings (a wire containing a
+  // wallOff disc is at least 2*wallOff wide in every
+  // direction, so its perim exceeds 2*pi*wallOff — Crofton;
+  // at or below, offsetLoopAll is empty), or a
+  // loop_outlines wire whose own offset is empty. Partial
+  // only for these proofs: a union vanishing every wire
+  // prices as before (all-vanish zeroing is the pocket
+  // sibling's); a wire already proven above drops once.
+  // Each newly-proven wire's share leaves effContourPerim
+  // in the merged form's own terms (linear contour_i, or
+  // the Steiner share under the fallback); helical/rapids/
+  // tab/reposition terms already read vanishing/flyingIdx.
+  // Thin-rect rings-only and no-record forms carry no
+  // sound proof and price as today.
+  if (isThroughCut(layer) && contours > 1 && wallOff > 0 && Number.isFinite(wallOff)) {
+    const rings = e.loop_rings;
+    const tol = 0.0015 * contours + 0.001;
+    if (
+      Array.isArray(rings) &&
+      rings.length === contours &&
+      rings.every(
+        (r) =>
+          r !== null &&
+          typeof r === "object" &&
+          typeof r.perim_mm === "number" &&
+          Number.isFinite(r.perim_mm) &&
+          r.perim_mm > 0 &&
+          typeof r.shrink === "number" &&
+          Number.isFinite(r.shrink),
+      ) &&
+      Math.abs(rings.reduce((sum, r) => sum + r.perim_mm, 0) - perim) <= tol &&
+      (e.shrink === undefined ||
+        (Number.isFinite(e.shrink) &&
+          Math.abs(rings.reduce((sum, r) => sum + r.shrink, 0) - e.shrink) <= tol))
+    ) {
+      const flags = rings.map(
+        (r, i) =>
+          r.perim_mm <= 2 * Math.PI * wallOff ||
+          (lobeRecord?.outlineVanished[i] ?? false),
+      );
+      const newly = flags.flatMap((f, i) => (f && !vanishing.has(i) ? [i] : []));
+      if (newly.length > 0 && vanishing.size + newly.length < contours) {
+        const linearForm =
+          plausibleShrink(e.shrink, contours) && perim - e.shrink * wallOff > 0;
+        for (const i of newly) {
+          const r = rings[i]!;
+          effContourPerim -= linearForm
+            ? r.perim_mm - shrinkFactor(r.shrink) * wallOff
+            : r.perim_mm - 2 * Math.PI * wallOff;
+          vanishing.add(i);
+        }
+        effContours = contours - vanishing.size;
+      }
+    }
+  }
+  // Entry terms gate on a proven split (or a proven partial
+  // vanish, whose flown list is lobeRecord.perims); tab
+  // distribution below reads lobeRecord.perims ungated.
   const lobePerims =
     lobeRecord !== null &&
     lobeRecord.perims.length > effContours &&
@@ -12793,12 +12859,14 @@ export function estProfile(layer: PlanInputLayer, toolIn: PlanTool, st: Toolplan
   // only (proof required complete loops[], so starts exist);
   // all-vanishing prices no rapid at all.
   const flyingStarts =
-    vanishing.size > 0
-      ? loops!.filter((_, i) => !vanishing.has(i)).map((l) => l.start_mm)
+    vanishing.size > 0 && Array.isArray(loops)
+      ? loops.filter((_, i) => !vanishing.has(i)).map((l) => l?.start_mm)
       : null;
   const hasStarts =
     vanishing.size > 0
-      ? effContours > 0
+      ? flyingStarts !== null &&
+        effContours > 0 &&
+        flyingStarts.every((pt) => plausibleRecordPoint(pt))
       : Array.isArray(loops) &&
         loops.length === contours &&
         contours > 0 &&
