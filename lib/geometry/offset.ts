@@ -2396,7 +2396,14 @@ function offsetLoopRawDetailed(
       // of the boundary only, on the true segments. (An outward
       // arc needs no exclusion: its points sit outside the loop,
       // where the vertex is the nearest loop point, so they never
-      // read closer than |d|.)
+      // read closer than |d|.) The outward form likewise measures
+      // the TRUE segments (distToLoopExact, v426roundjoingougeexact):
+      // against the sampled polygon a concave large-radius bay
+      // wall reads up to a sagitta closer than it is (r600 span
+      // 12.5deg: 0.397), refusing joins whose arc clears the true
+      // wall — and a convex wall reads farther, passing joins
+      // that gouge it. The estimator mirror (segments.ts
+      // kinkJoinWindowsOut) measures exact in the same change.
       const joinR = Math.min(Math.abs(dPrev), Math.abs(dCur));
       const pe = segEnd(prev), cs = segStart(cur);
       const v = vertex;
@@ -2408,18 +2415,21 @@ function offsetLoopRawDetailed(
       for (let k = 0; k <= steps; k++) {
         const a = a0 + (span * k) / steps;
         const p = { x: v.x + joinR * Math.cos(a), y: v.y + joinR * Math.sin(a) };
-        // Drain stack2 landing: HEAD's outward join-guard grid
-        // (offsetroundjoinguard) supersedes the slice's capped
-        // pts scan there; the slice's capped segs scan applies
-        // to the inward branch HEAD still scanned in full.
+        // Exact true-segment gouge guard both branches
+        // (v426roundjoingougeexact): inward capped exact
+        // scan excluding incident segs (HEAD), outward
+        // capped exact scan over all segs — the chorded
+        // pts grid read the bay wall sagitta-short and
+        // refused exact-clearing joins.
         if (dPrev < 0 || dCur < 0) {
           const guardD = distToSegsCapped(
             p, joinR - 0.05,
             kept[(i + n - 1) % n].orig, kept[i].orig,
           );
           if (guardD < joinR - 0.05) { gouges = true; break; }
-        } else if (!joinGuardQuery(p, joinR - 0.05)) {
+        } else if (distToSegsCapped(p, joinR - 0.05) < joinR - 0.05) {
           gouges = true; break;
+        }
         }
       }
       if (!gouges) {

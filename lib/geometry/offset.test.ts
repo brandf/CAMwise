@@ -1430,6 +1430,9 @@ describe("outward T-touch census decision pins (v426outwardttouchcensus)", () =>
     expect(offsetLoop(sq, NaN)).toBeNull();
     expect(offsetLoop(sq, [1, NaN, 1, 1])).toBeNull();
     expect(offsetLoopAll(rectNotch(6, 1), 1e5)).toEqual([]);
+  });
+});
+
 describe("offsetLoopRaw outward round-join gouge exact (v426roundjoingougeexact)", () => {
   // Kink20 junction at V=(0,0): line east into an r4 arc (tangent
   // turn +20deg), join arc at d=+5 sweeping outward normals

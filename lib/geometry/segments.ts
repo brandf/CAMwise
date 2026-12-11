@@ -3107,42 +3107,6 @@ function kinkJoinWindows(
   return out;
 }
 
-/** The boundary as the generator's outward gouge guard sees
- * it: loopPoints' chorded polyline (arcs sampled at 5°,
- * offset.ts distToLoop over those points), as chord
- * segments. Direction does not matter for a distance, so
- * the ClassSeg CCW span is chorded as stored. */
-function guardChords(flat: ClassSeg[]): [Pt, Pt][] {
-  const chords: [Pt, Pt][] = [];
-  for (const s of flat) {
-    if (s.kind === "line") {
-      chords.push([s.p1, s.p2]);
-    } else if (s.kind === "arc" || s.kind === "circle") {
-      const spanDeg =
-        s.kind === "circle" ? 360 : pyMod(s.a1 - s.a0, 360) || 360;
-      const a0 = s.kind === "circle" ? 0 : s.a0;
-      const steps = Math.max(2, Math.ceil(spanDeg / 5));
-      let prev: Pt | null = null;
-      for (let i = 0; i <= steps; i++) {
-        const a = ((a0 + (spanDeg * i) / steps) * Math.PI) / 180;
-        const p = { x: s.c.x + s.r * Math.cos(a), y: s.c.y + s.r * Math.sin(a) };
-        if (prev) chords.push([prev, p]);
-        prev = p;
-      }
-    }
-  }
-  return chords;
-}
-
-function distToChord(p: Pt, a: Pt, b: Pt): number {
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
-  const l2 = dx * dx + dy * dy;
-  let t = l2 ? ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2 : 0;
-  t = Math.max(0, Math.min(1, t));
-  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
-}
-
 /** The kink-join emission windows at one junction on the
  * OUTWARD offset (v426kinkfinish, kinkstub §4.3): the tool
  * radii at which the generator's outward round-join offset
@@ -3164,10 +3128,10 @@ function distToChord(p: Pt, a: Pt, b: Pt): number {
  * 2d + 5 join tolerance; offsetDesc at R = −d is the
  * outward offset curve), the join flies only when M stands
  * off the vertex by more than d + 0.01, and the join arc
- * passes the gouge guard (5° sampling against the chorded
- * boundary — the generator's distToLoop over loopPoints,
- * incident segs included — threshold d − 0.05; refusal is
- * monotone in d, as in roundJoinDMax). Unlike the inward
+ * passes the gouge guard (5° sampling against the TRUE
+ * boundary — the generator's distToLoopExact, incident segs
+ * included, v426roundjoingougeexact — threshold d − 0.05;
+ * refusal is monotone in d, as in roundJoinDMax). Unlike the inward
  * window there is no vanish cap at a convex arc's radius
  * (the offset arc grows); an incident CONCAVE arc caps the
  * scan at its radius (past it the arc drops outward and
@@ -3182,7 +3146,7 @@ function kinkJoinWindowsOut(
   flat: ClassSeg[],
   sign: number,
   bboxMinSide: number,
-  preparedChords: () => GuardRest,
+  prepared: () => GuardRest,
 ): [number, number, number][] {
   const n = flat.length;
   const prev = flat[j.i]!;
@@ -3287,7 +3251,7 @@ function kinkJoinWindowsOut(
   const gougeRefused = (d: number): boolean => {
     for (let k = 0; k < kinkOutDirs.length; k += 2) {
       const p = { x: j.v.x + d * kinkOutDirs[k]!, y: j.v.y + d * kinkOutDirs[k + 1]! };
-      if (guardRefusedAt(preparedChords(), p, d - 0.05, -1, -1, -1)) return true;
+      if (guardRefusedAt(prepared(), p, d - 0.05, -1, -1, -1)) return true;
     }
     return false;
   };
@@ -3295,7 +3259,7 @@ function kinkJoinWindowsOut(
   // the guard never refuses. Returns the largest radius
   // proven passing (the kinkJoinWindows convention).
   let gougeMax = 9999;
-  if (!guardNeverRefuses(preparedChords(), j.v, kinkOutDirs, -1, -1)) {
+  if (!guardNeverRefuses(prepared(), j.v, kinkOutDirs, -1, -1)) {
     let lo = 0;
     let hi = bboxMinSide / 2 + 0.1;
     let guard = 0;
@@ -4450,7 +4414,7 @@ export function contourFactors(segs: ClassSeg[]): {
   // the same junctions on the outward offset, emission
   // predicate mirrored in kinkJoinWindowsOut, in wire order.
   const kinkJoinsOut: [number, number, number][] = result.kinkJunctions.flatMap((j) =>
-    kinkJoinWindowsOut(j, flat, sign, bboxMinSide, preparedChords),
+    kinkJoinWindowsOut(j, flat, sign, bboxMinSide, preparedFlat),
   );
   // V-notches (v426trimvnotch symmetric,
   // v426unequalvtrim unequal): two consecutive line segs
@@ -5394,13 +5358,13 @@ export function contourFactors(segs: ClassSeg[]): {
     const refused = (d: number): boolean => {
       for (let k = 0; k < dirs.length; k += 2) {
         const p = { x: j.v.x + d * dirs[k]!, y: j.v.y + d * dirs[k + 1]! };
-        if (guardRefusedAt(preparedChords(), p, d - 0.05, -1, -1, -1)) return true;
+        if (guardRefusedAt(preparedFlat(), p, d - 0.05, -1, -1, -1)) return true;
       }
       return false;
     };
     // Support-bound bracket cap: never-refusing junctions
     // carry no record, without the doubling probes.
-    if (guardNeverRefuses(preparedChords(), j.v, dirs, -1, -1)) continue;
+    if (guardNeverRefuses(preparedFlat(), j.v, dirs, -1, -1)) continue;
     let lo = 0;
     let hi = bboxMinSide / 2 + 0.1;
     let guard = 0;
