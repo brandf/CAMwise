@@ -387,6 +387,18 @@ export function makeFlutedEndmill(diaMm: number, flute: FluteDirection, st: Tool
  * flat-clearing step is ridge-derived (vcarveFlatRidgeStepMm),
  * not the plan stepover. */
 export function makeVBitPlanTool(angleDeg: number, diaMm: number, st: ToolplanSettings): PlanTool {
+  // Mirror the generator's makeVBit/checkDiameter
+  // (v426vbitinfinityprecheck): a non-finite dia built a
+  // VB90-Infinity tool whose dia/stepover serialize to null
+  // and priced hMax = Infinity in estVCarve. The planner
+  // pre-check refuses these forms with its named error
+  // before reaching here; direct callers get the throw.
+  if (typeof angleDeg !== "number" || !Number.isFinite(angleDeg) || angleDeg <= 0 || angleDeg >= 180) {
+    throw new Error(`V-bit included angle must be in (0, 180) degrees (got ${angleDeg})`);
+  }
+  if (typeof diaMm !== "number" || !Number.isFinite(diaMm) || diaMm <= 0) {
+    throw new Error(`tool diameter must be a positive finite number (got ${diaMm})`);
+  }
   let feed = st.feed_mm_s;
   if (feed === null) feed = Math.min(30.0, Math.max(8.0, 5.0 * diaMm));
   let plunge = st.plunge_mm_s;
@@ -17320,12 +17332,14 @@ export function planTools(
   // the layer's est carries its angle and diameter (the drill
   // precedent: hole_dia_mm -> drill tool). A vcarve layer naming
   // neither is unplannable: refuse with a named reason, never a
-  // guessed 90° (the generator throws the same way).
+  // guessed 90° (the generator throws the same way). Finite
+  // is explicit (v426vbitinfinityprecheck): !(dia > 0) alone
+  // admits dia = Infinity, which priced hMax = Infinity.
   for (const L of layers) {
     if (L.operation !== "vcarve") continue;
     const angle = L.est.vbit_angle_deg;
     const dia = L.est.vbit_dia_mm;
-    if (typeof angle !== "number" || !(angle > 0) || angle >= 180 || typeof dia !== "number" || !(dia > 0)) {
+    if (typeof angle !== "number" || !Number.isFinite(angle) || !(angle > 0) || angle >= 180 || typeof dia !== "number" || !Number.isFinite(dia) || !(dia > 0)) {
       return { plans: [], error: `vcarve layer ${L.layer} names no usable V-bit (est.vbit_angle_deg / est.vbit_dia_mm) — the bit angle and diameter are part of the engraving design` };
     }
   }
