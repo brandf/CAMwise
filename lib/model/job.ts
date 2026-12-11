@@ -826,23 +826,30 @@ export interface LayerEstimate {
    * Merge concatenates loops, and a merge side without the
    * field drops it (an incomplete union would under-cap). */
   outline_segs?: OutlineSegRecord[][];
-  /** Through-cut wire outlines for lobe-split tab pricing
-   * (v426tabbedlobesplit, tabbedbottom §4.3): one entry
-   * per through-cut wire in wire order, positionally
-   * against loop_count — the wire's OutlineSegRecords
-   * when the wire PINCHES (narrowest passage under its
-   * bbox min dimension, so an inward offset can split
-   * into lobes the generator distributes tabs over),
-   * else null (a plain wire flies one contour). Emitted
-   * only on a pinched wire's est; merge pads a missing
-   * side with nulls per wire (missing = unpinched), and
-   * drops the field when a side's wire count is unknown.
-   * The estimator offsets a recorded wire at wallOff
-   * (offsetLoopAll, the generator's own lobes) and
-   * distributes tabs over the flown contour perimeters;
-   * absent/incomplete/bogus records price the even-split
-   * form byte-identical. Layout translates the records
-   * into sheet frame like outline_segs. */
+  /** Through-cut wire outlines for lobe-split pricing
+   * (v426tabbedlobesplit + v426tabbedlobeentry,
+   * tabbedbottom §4.3/§4.1): one entry per through-cut
+   * wire in wire order, positionally against loop_count —
+   * the wire's OutlineSegRecords when the wire PINCHES
+   * (narrowest passage under its bbox min dimension, so
+   * an inward offset can split into lobes the generator
+   * flies as separate contours), else null (a plain wire
+   * flies one contour). Emitted only on a pinched wire's
+   * est; merge pads a missing side with nulls per wire
+   * (missing = unpinched), and drops the field when a
+   * side's wire count is unknown. The estimator offsets a
+   * recorded wire at wallOff (offsetLoopAll, the
+   * generator's own lobes): tab distribution reads the
+   * flown contour list whenever the record is complete
+   * (single-lobe/vanished-wire cases included), while
+   * entry plunges, rapids, helical hypot and the bottom
+   * reposition price the flown contours only when a
+   * split actually occurs (flown > wires, every wire
+   * surviving — a vanished wire is offsetfailedwire's
+   * form); absent/incomplete/bogus records price the
+   * loop_count/even-split forms byte-identical. Layout
+   * translates the records into sheet frame like
+   * outline_segs. */
   loop_outlines?: (OutlineSegRecord[] | null)[];
   /** Per-contour lead-in anchors (v426outlinemultiloopcap):
    * one [x, y, ux, uy] record per outer outline loop, in

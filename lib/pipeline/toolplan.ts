@@ -4499,32 +4499,40 @@ function outerContourPerim(
 }
 
 /** Flown contour perimeters for a lobe-split through-cut
- * (v426tabbedlobesplit, tabbedbottom §4.3): when
- * est.loop_outlines carries a complete positional record
- * (one entry per wire, at least one pinched wire's
+ * (v426tabbedlobesplit + v426tabbedlobeentry,
+ * tabbedbottom §4.3/§4.1 — one helper, two caller gates):
+ * when est.loop_outlines carries a complete positional
+ * record (one entry per wire, at least one pinched wire's
  * outline), offset each recorded wire at wallOff with
  * offsetLoopAll — the generator's own lobes — and take
  * each unrecorded (null) wire's single contour from its
  * loop_rings record (perim - shrink*wallOff, the helical
  * per-loop form). A wire whose offset vanishes flies no
- * contour and contributes none. Null (fall back to the
- * even-split tab distribution) when the record is
- * absent, incomplete, all-null, or bogus, when a null
- * wire has no complete loop_rings to price its contour
- * from, or when wallOff <= 0 (the generator never
- * centres; an overcut past the radius is not a flown
- * form this prices). */
+ * contour and contributes none (survivingWires counts the
+ * wires that fly at least one contour). Tab distribution
+ * reads perims whenever the record is complete
+ * (single-lobe/vanished-wire cases included); the entry
+ * terms read them only when a split is proven
+ * (perims.length > contours and every wire surviving — a
+ * vanished wire is offsetfailedwire's form, a single
+ * surviving lobe prices as today). Null when the record
+ * is absent, incomplete, all-null, or bogus (incl.
+ * implausible coordinates), when a null wire has no
+ * complete loop_rings to price its contour from, or when
+ * wallOff <= 0 (the generator never centres; an overcut
+ * past the radius is not a flown form this prices). */
 function lobeContourPerims(
   e: PlanInputLayer["est"],
   contours: number,
   wallOff: number,
-): number[] | null {
+): { perims: number[]; survivingWires: number } | null {
   const outlines = e.loop_outlines;
   if (!Array.isArray(outlines) || outlines.length !== contours) return null;
   if (!(wallOff > 0) || !Number.isFinite(wallOff)) return null;
   if (!outlines.some((o) => o !== null)) return null;
   const rings = e.loop_rings;
   const perims: number[] = [];
+  let survivingWires = 0;
   for (let i = 0; i < contours; i++) {
     const rec = outlines[i]!;
     if (rec === null) {
@@ -4538,13 +4546,26 @@ function lobeContourPerims(
         return null;
       }
       const c = ring.perim_mm - shrinkFactor(ring.shrink) * wallOff;
-      if (c > 0 && Number.isFinite(c)) perims.push(c);
+      if (c > 0 && Number.isFinite(c)) {
+        perims.push(c);
+        survivingWires += 1;
+      }
       continue;
     }
     if (!Array.isArray(rec)) return null;
+    // Hostile coordinates never reach the offsetter.
+    for (const r of rec) {
+      if (!Array.isArray(r)) return null;
+      for (let k = 1; k < r.length; k++) {
+        const v = r[k];
+        if (typeof v !== "number" || !Number.isFinite(v) || Math.abs(v) > 1e6) return null;
+      }
+    }
     const segs = outlineLoopSegs(rec);
     if (segs === null) return null;
-    for (const lobe of offsetLoopAll({ layer: "", segs, closed: true }, -wallOff)) {
+    const lobes = offsetLoopAll({ layer: "", segs, closed: true }, -wallOff);
+    if (lobes.length > 0) survivingWires += 1;
+    for (const lobe of lobes) {
       let per = 0;
       for (const sg of lobe) {
         per +=
@@ -4552,11 +4573,11 @@ function lobeContourPerims(
             ? Math.hypot(sg.p2.x - sg.p1.x, sg.p2.y - sg.p1.y)
             : sg.r * (Math.abs(sg.a1 - sg.a0) || 2 * Math.PI);
       }
-      if (!(per > 0) || !Number.isFinite(per)) return null;
+      if (!(per > 0) || !Number.isFinite(per) || per > 1e6) return null;
       perims.push(per);
     }
   }
-  return perims;
+  return { perims, survivingWires };
 }
 
 /** Profile, as generated: one contour traversal per level per
@@ -4625,6 +4646,29 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
   } else {
     contourPerim = outerContourPerim(e, perim, contours, toolR + allowance);
   }
+  // Lobe-split contours (v426tabbedlobeentry): a pinched
+  // through-cut wire flies its offset lobes as separate
+  // contours, so the contour-count terms below (helical
+  // hypot, entry plunges, rapids, bottom reposition and
+  // the tab placed/firstTab/placed-0 reads) price the
+  // flown list, not loop_count, when est.loop_outlines
+  // proves a split (lobeContourPerims). The XY contour
+  // length above stays the merged contourPerim — its
+  // per-lobe form is tabbedperloopperim's. Absent/bogus/
+  // no-split records: flown == contours, byte-identical.
+  const lobeRecord = isThroughCut(layer)
+    ? lobeContourPerims(e, contours, wallOff)
+    : null;
+  // Entry terms gate on a proven split; tab distribution
+  // below reads lobeRecord.perims ungated (see helper).
+  const lobePerims =
+    lobeRecord !== null &&
+    lobeRecord.perims.length > contours &&
+    lobeRecord.survivingWires === contours
+      ? lobeRecord.perims
+      : null;
+  const flown = lobePerims !== null ? lobePerims.length : contours;
+  const extraLobes = flown - contours;
   // one contour traversal per level per loop (XY length; the
   // later-level helical correction follows)
   let total = (contourPerim * levels) / feed;
@@ -4675,9 +4719,12 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
   {
     const roughDepth = depth - tabThick;
     const tol = 0.0015 * contours + 0.001; // 3 dp rounding per record + merged
-    let loopContours: number[] | null = null;
+    // A proven lobe split prices the helical hypot over
+    // the lobe perimeters (v426tabbedlobeentry), ahead of
+    // the per-wire loop_rings/loops forms.
+    let loopContours: number[] | null = lobePerims;
     const rings = e.loop_rings;
-    if (contours > 1 && rings !== undefined && rings.length === contours) {
+    if (loopContours === null && contours > 1 && rings !== undefined && rings.length === contours) {
       const perimSum = rings.reduce((s, r) => s + r.perim_mm, 0);
       const shrinkSum = rings.reduce((s, r) => s + r.shrink, 0);
       const consistent =
@@ -4724,7 +4771,7 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
   for (let li = 1; li < levels; li++) {
     plungeS += (gap + li * stepdown) / plunge;
   }
-  total += contours * plungeS;
+  total += flown * plungeS;
   // rapids: per level, one vertical retract per loop (the
   // inter-loop retracts plus the final one) and one horizontal
   // approach per loop. Finding-6 start_mm (V4.24): when the
@@ -4760,8 +4807,11 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
   }
   for (let li = 0; li < levels; li++) {
     const levelDepth = Math.min((li + 1) * stepdown, depth - tabThick);
-    total += (contours * (gap + levelDepth)) / RAPID_MM_S;
-    total += (hasStarts ? (li === 0 ? APPROACH_MM : ret) + path : contours * APPROACH_MM) / RAPID_MM_S;
+    total += (flown * (gap + levelDepth)) / RAPID_MM_S;
+    // Wire starts price the wire jumps; an extra lobe's
+    // start is invisible to the est, so its approach is
+    // the nominal APPROACH_MM (the no-starts form).
+    total += (hasStarts ? (li === 0 ? APPROACH_MM : ret) + path + extraLobes * APPROACH_MM : flown * APPROACH_MM) / RAPID_MM_S;
   }
   // level-0 lead-in ramp on outer profiles (from outside the part
   // to the contour start; through-cuts ramp along the slot).
@@ -4850,33 +4900,26 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
   // placed-0 / skipped loops excluded from both counts).
   {
     total += contourPerim / feed;
-    if (useTabs && contourPerim > 0 && tabThick > 0 && contours === 1 && tabs!.length_mm <= 0.01) {
+    if (useTabs && (lobePerims !== null || contourPerim > 0) && tabThick > 0 && flown === 1 && tabs!.length_mm <= 0.01) {
       total += tabThick / feed;
     }
     let fullLoops = 0;
-    // Lobe-split contours (v426tabbedlobesplit): a pinched
-    // through-cut wire flies its offset lobes, and tabs
-    // distribute over the lobes — placed count, fit cap,
-    // full-coverage and the start drop all read the flown
-    // contour list, not loop_count. lobeContourPerims
-    // prices that list from est.loop_outlines when the
-    // record is complete; otherwise the even-split loops
-    // stand (guarded on contourPerim > 0 as before — the
-    // lobe record is its own proof of flown contours, so
-    // it prices even when the merged contour model
-    // degenerates). The start drop reads the flown
-    // contour count: one contour drops from the descent's
-    // tabHeight end, several are repositioned.
-    const lobePerims = isThroughCut(layer)
-      ? lobeContourPerims(e, contours, wallOff)
-      : null;
+    // Lobe-split contours (v426tabbedlobesplit): tabs
+    // distribute over the flown contour list whenever the
+    // loop_outlines record is complete — placed count, fit
+    // cap, full-coverage and the start drop read
+    // lobeRecord.perims, not loop_count (single-lobe and
+    // vanished-wire cases included); otherwise the
+    // even-split loops stand. The entry terms above gate
+    // stricter (proven split only, v426tabbedlobeentry).
+    const tabPerims = lobeRecord?.perims ?? null;
     if (
       useTabs &&
       tabs!.length_mm > 0.01 &&
-      (lobePerims !== null || contourPerim > 0)
+      (tabPerims !== null || contourPerim > 0)
     ) {
       const perims =
-        lobePerims ?? Array.from({ length: contours }, () => contourPerim / contours);
+        tabPerims ?? Array.from({ length: contours }, () => contourPerim / contours);
       const length = tabs!.length_mm;
       const totalPerim = perims.reduce((a, b) => a + b, 0);
       const placed = perims.map((per) => {
@@ -4914,18 +4957,20 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
         total += tabThick / feed;
       }
     }
-    if (contours > 1) {
-      // Bottom-pass reposition: the tool re-enters each loop
-      // from the opposite end — one return (last start → first)
-      // plus the inter-loop path (Finding-6, V3's `approach_len
-      // += path + ret`). With no starts the nominal stands.
-      // The retract rapid is tabThick shorter per
-      // full-coverage loop (tabHeight exit, above).
+    if (flown > 1) {
+      // Bottom-pass reposition: the tool re-enters each
+      // flown contour from the opposite end — one return
+      // (last start → first) plus the inter-loop path
+      // (Finding-6, V3's `approach_len += path + ret`).
+      // Extra lobes approach at the nominal APPROACH_MM.
+      // With no starts the nominal stands. The retract
+      // rapid is tabThick shorter per full-coverage loop
+      // (tabHeight exit, above; v426tabbedretractrapid).
       total +=
-        contours * ((gap + depth) / RAPID_MM_S + (gap + depth) / plunge) -
+        flown * ((gap + depth) / RAPID_MM_S + (gap + depth) / plunge) -
         (fullLoops * tabThick) / plunge -
         (fullLoops * tabThick) / RAPID_MM_S +
-        (hasStarts ? path + ret : contours * APPROACH_MM) / RAPID_MM_S;
+        (hasStarts ? path + ret + extraLobes * APPROACH_MM : flown * APPROACH_MM) / RAPID_MM_S;
     }
   }
   return total;
