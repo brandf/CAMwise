@@ -2253,6 +2253,10 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
       // (per outline), like contour_arcs — the estimator reads
       // them per junction, so the merged list is the union.
       e0.contour_round_joins = [...(e0.contour_round_joins ?? []), ...((v as [number, number][]) ?? [])];
+    } else if (k === "contour_round_joins_out") {
+      // v426farjoinland: far-join clearance records
+      // concatenate (per outline), like contour_round_joins.
+      e0.contour_round_joins_out = [...(e0.contour_round_joins_out ?? []), ...((v as [number, number][]) ?? [])];
     } else if (k === "contour_kink_joins") {
       // v426kinkstub: kink-join records concatenate (per
       // outline), like contour_round_joins — the estimator
@@ -7614,6 +7618,14 @@ async function classifySolid(
     pyRound(t, 3),
     pyRound(d, 3),
   ]);
+  // Far-join outward clearances (v426farjoinland):
+  // [theta, dMaxOut] per gouge-refusable convex line-line
+  // junction; dMaxOut rounds DOWN so the rounded
+  // descriptor never admits past the measured clearance
+  // by more than the guard slack already in it.
+  const contourRoundJoinsOut: [number, number][] = contour.roundJoinsOut.map(
+    ([t, d]) => [pyRound(t, 3), Math.floor(d * 1000) / 1000],
+  );
   // Kink joins (v426kinkstub): [delta, dMin, dMax] per convex
   // kink junction next to a surviving arc where the generator
   // flies the round-join detour inside the window. The window
@@ -7803,6 +7815,7 @@ async function classifySolid(
   profEst.contour_round = contourRound;
   if (contourArcs.length) profEst.contour_arcs = contourArcs;
   if (contourRoundJoins.length) profEst.contour_round_joins = contourRoundJoins;
+  if (contourRoundJoinsOut.length) profEst.contour_round_joins_out = contourRoundJoinsOut;
   if (contourKinkJoins.length) profEst.contour_kink_joins = contourKinkJoins;
   if (contourOuterNotches.length) profEst.contour_outer_notches = contourOuterNotches;
   if (contourOuterVNotches.length) profEst.contour_outer_v_notches = contourOuterVNotches;
@@ -7966,6 +7979,7 @@ async function classifySolid(
         contour_round: contourRound,
         ...(contourArcs.length ? { contour_arcs: contourArcs } : {}),
         ...(contourRoundJoins.length ? { contour_round_joins: contourRoundJoins } : {}),
+        ...(contourRoundJoinsOut.length ? { contour_round_joins_out: contourRoundJoinsOut } : {}),
         ...(contourKinkJoins.length ? { contour_kink_joins: contourKinkJoins } : {}),
         ...(contourOuterNotches.length ? { contour_outer_notches: contourOuterNotches.map((r) => [...r] as [number, number, number, number, number]) } : {}),
         ...(contourOuterVNotches.length ? { contour_outer_v_notches: contourOuterVNotches } : {}),

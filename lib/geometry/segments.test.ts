@@ -1514,6 +1514,7 @@ describe("contourFactors degenerate source cap (v426sharpsourcecap)", () => {
     arcs: [],
     round: 0,
     roundJoins: [],
+    roundJoinsOut: [],
     kinkJoins: [],
     outerNotches: [],
     outerVNotches: [],

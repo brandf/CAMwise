@@ -1098,6 +1098,23 @@ export interface LayerEstimate {
   contour_arcs?: ([number, number] | [number, number, number] | [number, number, number, number])[];
   contour_round?: number;
   contour_round_joins?: [number, number][];
+  /** Far-join outward clearance records (v426farjoinland,
+   * asymmouthjoin §4.2): one [θ, dMaxOut] pair per convex
+   * line-line junction whose outward round-join arc the
+   * generator's gouge guard refuses past dMaxOut (a step
+   * wall within d of the far corner) — there the miter
+   * flies, longer than the factor's round arc by
+   * (2·tan(θ/2) − θ)·d, which outerContourPerim adds after
+   * the 2π cap only when d > dMaxOut. Junctions admitted
+   * at every priced radius, and rect/V-notch mouth
+   * junctions (their trim terms price the mouth form),
+   * carry no record. Absent field prices the factor — the
+   * old under-price. Emitted only when non-empty, like
+   * `contour_round_joins`; the merge case concatenates per
+   * outline. A hand/stored record that is malformed,
+   * implausible, or matches no contour_round_joins θ
+   * (multiset) prices Steiner per loop. */
+  contour_round_joins_out?: [number, number][];
   /** Kink-join records (v426kinkstub, miterkinkprice §4.1):
    * one [δ, dMin, dMax] triple per convex kink junction next
    * to an arc (line-arc, arc-line, arc-arc; δ the

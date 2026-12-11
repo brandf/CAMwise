@@ -9424,6 +9424,43 @@ function outerContourPerim(
     // contour is bridged + lobe, not cap-shortened twice.
     const capAdj = lobeCorr.length === 0 ? (factor - uncappedFactor) * d : 0;
     lobeCorr.push(Math.max(0, len - w + fexc * d - bridge - lobe + capAdj));
+  // Gouge-refused far round joins (v426farjoinland, see
+  // job.ts): per record whose clearance d exceeds, the
+  // miter flies instead of the factor's round arc — add
+  // the excess after the cap (a single refused junction on
+  // a convex outline flies past 2*pi*d). Hand/stored
+  // records are not trusted as-is: malformed, implausible
+  // theta, negative/non-finite clearance, a theta matching
+  // no contour_round_joins entry (multiset, 3dp tolerance —
+  // a duplicate past the joins invents a junction), or a
+  // charged excess sum over 1000/loop prices Steiner.
+  // Absent/empty field is byte-identical (old records).
+  const joinsOut = e.contour_round_joins_out;
+  if (joinsOut !== undefined) {
+    if (!Array.isArray(joinsOut)) return steiner;
+    const joinThetas = (joins ?? []).map(([theta]) => theta);
+    let farExcess = 0;
+    for (const rec of joinsOut) {
+      if (!Array.isArray(rec) || rec.length !== 2) return steiner;
+      const [theta, dMaxOut] = rec as [number, number];
+      if (
+        typeof theta !== "number" ||
+        typeof dMaxOut !== "number" ||
+        !plausibleJoinTerm(theta) ||
+        !Number.isFinite(dMaxOut) ||
+        dMaxOut < 0
+      ) {
+        return steiner;
+      }
+      const match = joinThetas.findIndex(
+        (t) => typeof t === "number" && Math.abs(t - theta) <= 0.002,
+      );
+      if (match < 0) return steiner;
+      joinThetas.splice(match, 1);
+      if (d > dMaxOut) farExcess += (2 * Math.tan(theta / 2) - theta) * d;
+    }
+    if (farExcess > 1000 * Math.max(1, contours)) return steiner;
+    exact += farExcess;
   }
   // Rectangular-notch trim corrections (v426trimrecord, see
   // the docstring): applied after the cap — the cap bounds
@@ -17745,6 +17782,7 @@ export function fixFacingLayers(
         ...(pest.contour_round !== undefined ? { contour_round: pest.contour_round } : {}),
         ...(pest.contour_arcs ? { contour_arcs: [...pest.contour_arcs] } : {}),
         ...(pest.contour_round_joins ? { contour_round_joins: [...pest.contour_round_joins] } : {}),
+        ...(pest.contour_round_joins_out ? { contour_round_joins_out: [...pest.contour_round_joins_out] } : {}),
         ...(pest.contour_kink_joins ? { contour_kink_joins: [...pest.contour_kink_joins] } : {}),
         ...(pest.contour_outer_notches ? { contour_outer_notches: pest.contour_outer_notches.map((r) => [...r] as typeof r) } : {}),
         ...(pest.contour_outer_channels ? { contour_outer_channels: [...pest.contour_outer_channels] } : {}),

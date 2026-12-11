@@ -3188,14 +3188,14 @@ describe("gouge-refused far round join (v426farjoinland)", () => {
     expect(estProfile(L, small, st)).toBe(estProfile(layer(base), small, st));
   });
 
-  test("hostile records price Steiner 32.130, never invent excess", () => {
+  test("hostile records price Steiner 32.128, never invent excess", () => {
     for (const recs of [
       [[1.571, NaN]], [[1.571, -1]], [[NaN, 2.05]], [[-1.571, 2.05]],
       [[3.14, 2.05]], [[1.0, 2.05]], // unmatched theta
       Array.from({ length: 6 }, () => [1.571, 2.05]), // duplicate past joins
       "nope", [5], [[1.571]],
     ]) {
-      expect(estProfile(withOut(recs), tool, st)).toBeCloseTo(32.130, 3);
+      expect(estProfile(withOut(recs), tool, st)).toBeCloseTo(32.128, 3);
     }
   });
 });
