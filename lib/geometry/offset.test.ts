@@ -12,7 +12,7 @@
 // ground truth of the eroded region (see battery_trimoffset log).
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { distToLoop, offsetLoop, offsetLoopAll, pointInLoop, segsCross } from "./offset.ts";
+import { distToLoop, offsetLoop, offsetLoopAll, offsetPieces, pointInLoop, segsCross, vcarveFallbackContours } from "./offset.ts";
 import { readDxfLoops } from "./dxf_read.ts";
 import { areaOf, loopPoints, segReverse, type Loop, type Pt, type Seg } from "./loops.ts";
 
@@ -1178,5 +1178,131 @@ describe("offsetLoopAll consecutive vanished arcs composition (v426consecutiveva
     expect(second).toEqual(first);
     expect(JSON.stringify(loop)).toBe(before);
     eitherGroup([[first, [7772.23]]]);
+// v426trimtangencycross — non-vertex exact tangency census /
+// decision pins. Premise (trimoffsetd4 §4.1): an arc kissing a
+// line/arc at a non-sampled angle (zero determinant, no shared
+// vertex) gets no split cut in splitPiecesAtIntersections, so the
+// contour might drop to the empty-inset skip backstop. Census on
+// base 22204d8 (56-case grid: waist/dent/teeth/notch/tooth/arc-
+// notch sweeps) refutes the drop: at a tangency both branches are
+// locally valid whole (the kiss is the distance minimum along
+// each branch — unlike a transversal crossing, no part of either
+// piece dives inside the other feature's clearance), so no cut
+// is owed; the pieces chain around the outside and the face
+// closes with the kiss approximated by the chord gap. Area/len
+// are continuous through the kiss and the lobe count transitions
+// on the far side. These pins lock that in: a future split-path
+// change must not start dropping (or inventing) tangency lobes.
+describe("exact tangency crossings (v426trimtangencycross)", () => {
+  const meas = (l: Loop, d: number) => {
+    const all = offsetLoopAll(l, d);
+    let len = 0, area = 0;
+    for (const s of all) {
+      const p = loopPoints({ segs: s });
+      for (let i = 0; i < p.length; i++)
+        len += Math.hypot(p[(i + 1) % p.length]!.x - p[i]!.x, p[(i + 1) % p.length]!.y - p[i]!.y);
+      area += Math.abs(areaOf(p));
+    }
+    return { n: all.length, len, area };
+  };
+  const kissVertexDist = (l: Loop, d: number, k: Pt) =>
+    Math.min(...offsetPieces(l, d).flat().map((p) => Math.hypot(p.x - k.x, p.y - k.y)));
+
+  // Arc-arc kiss, outward: facing tooth corners (40,50)/(46,58),
+  // centres 10 apart, d=5 kiss at (43,54) — 0.076 mm from the
+  // nearest sampled piece vertex, single offset null (split path).
+  const teeth = polyLoop([
+    { x: 0, y: 0 }, { x: 90, y: 0 }, { x: 90, y: 40 }, { x: 56, y: 40 },
+    { x: 56, y: 58 }, { x: 46, y: 58 }, { x: 46, y: 40 }, { x: 40, y: 40 },
+    { x: 40, y: 50 }, { x: 30, y: 50 }, { x: 30, y: 40 }, { x: 0, y: 40 },
+  ]);
+  test("arc-arc kiss at a non-sampled angle flies, continuous through d=5", () => {
+    expect(offsetLoop(teeth, 5)).toBeNull();
+    expect(kissVertexDist(teeth, 5, { x: 43, y: 54 })).toBeGreaterThan(0.05);
+    const a = meas(teeth, 4.999), m = meas(teeth, 5), b = meas(teeth, 5.001);
+    expect([a.n, m.n, b.n]).toEqual([1, 1, 1]);
+    expect(m.area).toBeCloseTo(5482.383, 2);
+    expect(m.len).toBeCloseTo(321.083, 2);
+    expect(Math.abs(m.area - (a.area + b.area) / 2)).toBeLessThan(0.01);
+    // Hostile: past the kiss the arcs cross transversally and the
+    // proper-crossing cut still crosses (no tangency over-merge).
+    expect(meas(teeth, 5.1).area).toBeCloseTo(5514.514, 2);
+    // Translation invariance.
+    const moved = polyLoop(teeth.segs.map((s) =>
+      s.kind === "line" ? { x: s.p1.x + 1000.37, y: s.p1.y - 500.11 } : { x: 0, y: 0 }));
+    expect(meas(moved, 5).area).toBeCloseTo(m.area, 6);
+    expect(meas(moved, 5).len).toBeCloseTo(m.len, 6);
+  });
+
+  // Arc-arc kiss, inward: asymmetric dent apexes (43,31)/(47,21),
+  // r = hypot(4,10)/2, kiss at (45,26), 0.087 mm off-vertex.
+  const waistA = polyLoop([
+    { x: 0, y: 0 }, { x: 37, y: 0 }, { x: 47, y: 21 }, { x: 57, y: 0 },
+    { x: 90, y: 0 }, { x: 90, y: 50 }, { x: 53, y: 50 }, { x: 43, y: 31 },
+    { x: 33, y: 50 }, { x: 0, y: 50 },
+  ]);
+  test("inward waist kiss flies as one lobe, splits past it", () => {
+    const r = Math.hypot(4, 10) / 2;
+    expect(offsetLoop(waistA, -r)).toBeNull();
+    expect(kissVertexDist(waistA, -r, { x: 45, y: 26 })).toBeGreaterThan(0.05);
+    const a = meas(waistA, -(r - 0.001)), m = meas(waistA, -r), b = meas(waistA, -(r + 0.001));
+    expect([a.n, m.n, b.n]).toEqual([1, 1, 2]);
+    expect(m.area).toBeCloseTo(2449.282, 2);
+    expect(Math.abs(m.area - (a.area + b.area) / 2)).toBeLessThan(0.01);
+    // Hostile: truly vanished offset invents no contour.
+    expect(meas(waistA, -30).n).toBe(0);
+  });
+
+  // Arc-line kiss, inward: dent apex (45,10) over bottom edge,
+  // r=5 tangent at (45,5); plus symmetric waist r=5.
+  test("arc-line kiss and symmetric waist are continuous", () => {
+    const dent = polyLoop([
+      { x: 0, y: 0 }, { x: 90, y: 0 }, { x: 90, y: 50 }, { x: 55, y: 50 },
+      { x: 45, y: 10 }, { x: 35, y: 50 }, { x: 0, y: 50 },
+    ]);
+    const a = meas(dent, -4.999), m = meas(dent, -5), b = meas(dent, -5.001);
+    expect([a.n, m.n, b.n]).toEqual([1, 1, 2]);
+    expect(m.area).toBeCloseTo(2493.59, 1);
+    expect(Math.abs(m.area - (a.area + b.area) / 2)).toBeLessThan(0.05);
+    const waist = polyLoop([
+      { x: 0, y: 0 }, { x: 35, y: 0 }, { x: 45, y: 20 }, { x: 55, y: 0 },
+      { x: 90, y: 0 }, { x: 90, y: 50 }, { x: 55, y: 50 }, { x: 45, y: 30 },
+      { x: 35, y: 50 }, { x: 0, y: 50 },
+    ]);
+    const wm = meas(waist, -5);
+    expect(wm.n).toBe(1);
+    expect(wm.area).toBeCloseTo(2559.243, 2);
+    expect(meas(waist, -5.001).n).toBe(2);
+  });
+
+  test("fallback family steps across the tangency inset without the empty skip", () => {
+    // Cross-shift (state carried across insets): half-scale waist,
+    // tangency at r=2.5; toolR 1.5 + step 0.5 hits it exactly.
+    // The tangency inset flies, so the empty-inset skip never
+    // engages and the supplement stays empty — same contour count
+    // as a shifted step that misses the tangency.
+    const waist = polyLoop([
+      { x: 0, y: 0 }, { x: 17.5, y: 0 }, { x: 22.5, y: 10 }, { x: 27.5, y: 0 },
+      { x: 45, y: 0 }, { x: 45, y: 25 }, { x: 27.5, y: 25 }, { x: 22.5, y: 15 },
+      { x: 17.5, y: 25 }, { x: 0, y: 25 },
+    ]);
+    const exact = vcarveFallbackContours(waist, 1.5, 0.5);
+    const shifted = vcarveFallbackContours(waist, 1.5, 0.4995);
+    expect(exact.contours.length).toBe(36);
+    expect(exact.contours.length).toBe(shifted.contours.length);
+    expect(exact.supplement.lines.length).toBe(0);
+  }, 30000);
+
+  // Line-line collinear touch: notch width 6.35 = 2d at d=3.175
+  // (1/4" tool in an exact-width notch) — wall offsets coincide.
+  test("collinear wall offsets at exact notch width fly", () => {
+    const notch = polyLoop([
+      { x: 0, y: 0 }, { x: 90, y: 0 }, { x: 90, y: 50 }, { x: 48.175, y: 50 },
+      { x: 48.175, y: 30 }, { x: 41.825, y: 30 }, { x: 41.825, y: 50 }, { x: 0, y: 50 },
+    ]);
+    const a = meas(notch, 3.174), m = meas(notch, 3.175), b = meas(notch, 3.176);
+    expect([a.n, m.n, b.n]).toEqual([1, 1, 1]);
+    expect(m.area).toBeCloseTo(5416.282, 2);
+    expect(Math.abs(m.area - (a.area + b.area) / 2)).toBeLessThan(0.05);
   });
 });
