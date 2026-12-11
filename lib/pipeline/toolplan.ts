@@ -10695,6 +10695,57 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
   // child host (v426islandvanishloopattr, see doc): priced
   // nothing in either island-pricing path below.
   const vanishIslands = new Set<number>();
+  // Step-edge rescue predicate hoisted (stack composition:
+  // vanishIslands drops below gate on it too).
+  type VanishBbox = [number, number, number, number];
+  const mergedVanishBb: VanishBbox | null = plausibleRecordBox(e.bbox_mm)
+    ? e.bbox_mm
+    : null;
+  const vanishRescuePossible = (
+    loopBb: VanishBbox | null,
+    identityPerim: number | undefined,
+    identityShrink: number | undefined,
+  ): boolean => {
+    if (layer.operation !== "pocket") return false;
+    if (siblings === undefined) return true;
+    const TOL = 0.01;
+    return siblings.some((other) => {
+      if (other.layer === layer.layer) return false;
+      if ((other.part ?? null) !== (layer.part ?? null)) return false;
+      if (
+        other.operation !== "profile" &&
+        !(other.operation === "pocket" &&
+          other.floor_z != null && layer.floor_z != null &&
+          other.floor_z < layer.floor_z)
+      ) return false;
+      const sb = other.est?.bbox_mm;
+      if (!plausibleRecordBox(sb)) return true;
+      // Own deeper layer: same outline, march exits at once.
+      const match = (a: number | undefined, b: number | undefined): boolean =>
+        typeof a === "number" && Number.isFinite(a) && a > 0 &&
+        typeof b === "number" && Number.isFinite(b) &&
+        Math.abs(a - b) <= 0.002;
+      if (
+        other.operation === "pocket" && loopBb !== null &&
+        other.est.loop_count === 1 &&
+        sb.every((v, i) => Math.abs(v - loopBb[i]!) <= TOL) &&
+        match(identityPerim, other.est.perimeter_mm) &&
+        match(identityShrink, other.est.shrink)
+      ) return false;
+      // Outline profile: boundary outside the merged bbox
+      // cannot touch a loop inside it.
+      if (
+        other.operation === "profile" && mergedVanishBb !== null &&
+        sb[0] < mergedVanishBb[0] - TOL && sb[1] < mergedVanishBb[1] - TOL &&
+        sb[2] > mergedVanishBb[2] + TOL && sb[3] > mergedVanishBb[3] + TOL
+      ) return false;
+      if (loopBb === null) return true;
+      return (
+        sb[0] <= loopBb[2] + TOL && loopBb[0] <= sb[2] + TOL &&
+        sb[1] <= loopBb[3] + TOL && loopBb[1] <= sb[3] + TOL
+      );
+    });
+  };
   if (
     layer.operation === "pocket" &&
     tool.dia_mm > 0 &&
@@ -11745,7 +11796,10 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
         !childFilledPerim(child, vanishToolR).filled &&
         typeof child.collapse_mm === "number" &&
         Number.isFinite(child.collapse_mm) &&
-        child.collapse_mm >= 0 && child.collapse_mm <= vanishToolR
+        child.collapse_mm >= 0 && child.collapse_mm <= vanishToolR &&
+        !vanishRescuePossible(
+          plausibleRecordBox(child.bbox_mm) ? child.bbox_mm : mergedVanishBb,
+          child.perimeter_mm, child.shrink)
       ) {
         vanishIslands.add(ii);
       }
@@ -11786,7 +11840,10 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
             Number.isFinite(ring.collapse_mm) &&
             ring.collapse_mm >= 0 && ring.collapse_mm <= vanishToolR &&
             !ring.notches.some((n) =>
-              n !== null && typeof n === "object" && isLedgeNotch(n, vanishToolR))
+              n !== null && typeof n === "object" && isLedgeNotch(n, vanishToolR)) &&
+            !vanishRescuePossible(
+              plausibleRecordBox(ring.bbox_mm) ? ring.bbox_mm : mergedVanishBb,
+              ring.perim_mm, ring.shrink)
           ) {
             vanishIslands.add(ii);
           }
@@ -12067,9 +12124,57 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
   // helical term below is unchanged (the adjacent per-loop
   // hypot slice owns it), except all-vanishing zeroes it with
   // the feed. Islands/children below still price theirs.
+  //
+  // Step-edge rescue (islandvanishloopattr §4.2,
+  // v426vanishstepedge): the collapse proof alone does not
+  // prove the loop flies nothing — a deeper sibling sharing
+  // the loop's boundary puts the F13 overcut ring at offset
+  // min(toolR, toolR - extent) on the shared segments, and a
+  // whole-arc loop flies where the uniform offset vanishes
+  // (circle r3 + deeper annulus: offset-0 ring r3 flown,
+  // est 0). Line-shared forms do not rescue (rect 20x6 +
+  // deeper long wall flies 0 — the shortened shared interval
+  // leaves uniform shoulders crossing the opposite offset),
+  // but the stored records cannot distinguish them from the
+  // arc form, so the drop is guarded like the island-clip
+  // zero: it fires only when the sibling set is known and no
+  // qualifying deeper/profile sibling of the same part can
+  // share the loop's boundary (bbox touching/overlapping/
+  // containing the loop bbox — ring bbox when recorded, else
+  // the merged bbox; an invalid sibling bbox or a missing
+  // loop bbox cannot rule sharing out). The host loop's own
+  // deeper layer (same outline identity) and an outline
+  // profile strictly containing the merged bbox cannot share
+  // the boundary and do not guard, mirroring stepPossible.
+  // A guarded loop prices at the offset-0 bound: flat
+  // perim_i (ring offset in [0, toolR], so the flown length
+  // is at most perim_i for shrink >= 0; a negative shrink
+  // adds its toolR share) + hypot(bound, depth) helical in
+  // place of its helical share + one entry — exact for the
+  // full-extent circle, the phantom cap for the rect form.
+  // Pocket only: buildProfile has no F13 deeper regions, so
+  // a through-cut vanishing loop drops beside any sibling.
+  // The single-loop contourPerim <= 0 form guards the same
+  // way when no loop_rings record exists; a present record
+  // that does not prove vanishing (bogus/filled collapse)
+  // prices as today.
+  const rescuedVanish: { index: number; bound: number }[] = [];
   let flatLen = contourPerim;
   let enteredMain = clippedLoops.has(0) ? 0 : contours;
   if (contours === 1 && contourPerim <= 0) enteredMain = 0;
+  if (
+    contours === 1 && contourPerim <= 0 && !clippedLoops.has(0) &&
+    e.loop_rings === undefined && plausibleRecordPerim(perim) &&
+    vanishRescuePossible(mergedVanishBb, perim, e.shrink)
+  ) {
+    const negShrink = typeof e.shrink === "number" && Number.isFinite(e.shrink)
+      ? Math.min(Math.max(0, -e.shrink), 100)
+      : 0;
+    const bound = perim + negShrink * toolR;
+    flatLen = bound;
+    enteredMain = 1;
+    rescuedVanish.push({ index: 0, bound });
+  }
   if (
     !clippedLoops.has(0) &&
     (layer.operation === "pocket" || isThroughCut(layer)) &&
@@ -12121,7 +12226,25 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
           flatLen = 0;
           enteredMain = 0;
           rings.forEach((r, i) => {
-            if (vanishing[i]) return;
+            if (vanishing[i]) {
+              // Guarded drop (see vanishRescuePossible): a
+              // possible step edge prices the offset-0 bound
+              // instead of zeroing a loop that may fly.
+              const loopBb = plausibleRecordBox(r.bbox_mm)
+                ? r.bbox_mm
+                : mergedVanishBb;
+              if (
+                plausibleRecordPerim(r.perim_mm) &&
+                vanishRescuePossible(loopBb, r.perim_mm, r.shrink)
+              ) {
+                const bound =
+                  r.perim_mm + Math.min(Math.max(0, -r.shrink), 100) * toolR;
+                flatLen += bound;
+                enteredMain += 1;
+                rescuedVanish.push({ index: i, bound });
+              }
+              return;
+            }
             flatLen += Math.max(
               0,
               plausibleTrimEvents(r.trim_events, r.perim_mm)
@@ -12175,10 +12298,10 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
   // layer and a clipped parent (contourPerim zeroed above)
   // price no helical length.
   let helicalLen = 0;
+  let loopContours: number[] | null = null;
+  let vanishing: boolean[] | null = null;
   if (contourPerim > 0) {
     const tol = 0.0015 * contours + 0.001; // 3 dp rounding per record + merged
-    let loopContours: number[] | null = null;
-    let vanishing: boolean[] | null = null;
     const rings = e.loop_rings;
     if (contours >= 1 && rings !== undefined && rings.length === contours) {
       const perimSum = rings.reduce((s, r) => s + r.perim_mm, 0);
@@ -12244,6 +12367,24 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
     } else if (!(contours === 1 && (vanishing?.[0] ?? false))) {
       helicalLen = contours * Math.hypot(contourPerim / contours, depth);
     }
+  }
+  // Rescued vanishing loops (v426vanishstepedge): the helical
+  // share above priced the uniform-offset contour (or nothing,
+  // contour_i <= 0 / contourPerim <= 0); the step ring's
+  // helical length is bounded by hypot(bound, depth) instead.
+  for (const rescued of rescuedVanish) {
+    const share = vanishing?.[rescued.index]
+      ? 0
+      : loopContours !== null
+        ? (loopContours[rescued.index]! > 0
+          ? Math.hypot(loopContours[rescued.index]!, depth)
+          : 0)
+        : contourPerim > 0 && contours === 1
+          ? 0
+          : contourPerim > 0
+            ? Math.hypot(contourPerim / contours, depth)
+            : 0;
+    helicalLen += Math.hypot(rescued.bound, depth) - share;
   }
   const feedLen = enteredMain === 0 ? 0 : flatLen + helicalLen;
   let total = feedLen / feed;

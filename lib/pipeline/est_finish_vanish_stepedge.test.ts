@@ -299,6 +299,7 @@ describe("estFinish: sibling-aware vanishing-loop proof", () => {
       child_outers: [{
         perimeter_mm: 52, shrink: 8, collapse_mm: 3.0,
         bbox_mm: [10, 5, 30, 11] as Bbox,
+        start_mm: [10, 5] as [number, number],
       }],
     });
     expect(estFinish(withChild, tool, st, [deeper([0, -20, 100, 0])]))
