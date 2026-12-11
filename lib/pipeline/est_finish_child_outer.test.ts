@@ -1064,5 +1064,97 @@ describe("estFinish: notch+tip composition (signed_shrink + tip_arcs)", () => {
       signed_shrink: 25.174,
       tip_arcs: TIP,
     }))).toBeCloseTo(4.024, 3);
+// hostiletiparcbound §4.1 (v426tiparcshrink): shrink-consistency
+// of tip_arcs — DECISION PIN, census-refuted as a shrink-only
+// cross-check. Measured §0 (battery v426tiparcshrink, probe
+// ~/workspace/tmp-scratch/v426tiparcshrink/probe.ts, legit forms
+// from primitives, faithful 12-sample/edge shrink): the arc
+// miter sum A = sum 2*tan(theta/2) vs record shrink S is not
+// bounded by any function of (tip_arcs, S) that separates the
+// hostile lists from legit emission —
+//   rounded rect / filleted L: A - S = 0 (signed form:
+//     A_signed = signed_shrink 8.429 exactly);
+//   L sharp concave corner + filleted convex: A - S = +2;
+//   comb, 10 teeth filleted tips r2 + sharp reflex bases:
+//     emits exactly the hostile list 20x[pi/2, 2], S = 8,
+//     A - S = +32 > hostile hw5 record's +27.123; bottom
+//     spikes tune S continuously (8.03 -> 11.05 at 2 spikes,
+//     apex turn -> 2.214) and base height tunes P at fixed S,
+//     reaching S = 12.877 and P = 105.883 — the hostile hw5
+//     record's exact (tip_arcs, shrink, perimeter). Only
+//     collapse_mm / bbox differ (comb gap 0.02, collapse ~0;
+//     hw5 collapse 6.404): a shrink/perimeter cross-check
+//     refusing the hostile list refuses this legit comb.
+//   comb, 16 teeth filleted reflex bases + sharp tips: emits
+//     exactly 30x[-pi/2, 2], S = 8, signed_shrink 20.876,
+//     A - S = -68; + kinked scallop (signed_shrink null) +
+//     spikes: S tunes 8.06 -> 14.11 across the hostile
+//     12.877 with no signed field, A - S -68.1 -> -74.1
+//     across the hostile -72.877. Only perimeter separates
+//     (legit P >= ~156: 15 gaps x 4 mm fillet width + arc
+//     length 94.2; hostile P 105.883) — a tangent-width /
+//     collapse joint bound, not a shrink cross-check.
+// Five-job stored census: 0 tip_arcs in runs/jobs/*/job.json.
+// So the lists price as today; the residual fix form is a
+// joint (tip_arcs, collapse_mm, bbox/perimeter) consistency
+// bound, filed in battery §4. These pins keep a future guard
+// honest: it must refuse the hw5 records below without moving
+// the comb records.
+describe("estFinish: tip_arcs shrink-consistency decision pin", () => {
+  const base = { perimeter_mm: 320, depth_mm: 8, loop_count: 1, shrink: 8 };
+  const incr = (c: ReturnType<typeof child>, t = tool) =>
+    estFinish(pocket({ ...base, child_outers: [c] }), t, st) -
+    estFinish(pocket({ ...base }), t, st);
+  const rep = (n: number, e: [number, number]) =>
+    Array.from({ length: n }, () => [...e] as [number, number]);
+
+  test("hostile-scale convex list prices as today (comb-realizable)", () => {
+    // 20x[pi/2, 2] on the hw5 record: contour 82.2, incr
+    // 6.451 — identical (tip_arcs, S, P) to the tuned legit
+    // comb above, so no shrink cross-check may refuse it.
+    expect(incr(child(105.883, 12.877, 6.404, rep(20, [Math.PI / 2, 2]))))
+      .toBeCloseTo(6.451, 3);
+    // The plain comb record (S = 8, same arcs/perimeter):
+    expect(incr(child(105.883, 8, 6.404, rep(20, [Math.PI / 2, 2]))))
+      .toBeCloseTo(7.481, 3);
+  });
+
+  test("hostile-scale concave list prices as today (comb-realizable)", () => {
+    expect(incr(child(105.883, 12.877, 6.404, rep(30, [-Math.PI / 2, 2]))))
+      .toBeCloseTo(2.611, 3);
+    // Legit comb16 bases with its signed_shrink (concave
+    // entries skipped against that baseline):
+    expect(
+      incr(child(614.248, 8, 6.404, rep(30, [-Math.PI / 2, 2]), {
+        signed_shrink: 20.876,
+      })),
+    ).toBeCloseTo(37.493, 3);
+    // Legit comb16 + kinked scallop: no signed field, concave
+    // entries price uncapped as today.
+    expect(incr(child(620.107, 10.352, 6.404, rep(30, [-Math.PI / 2, 2]))))
+      .toBeCloseTo(37.386, 3);
+  });
+
+  test("hostile descriptors still price linear, bounded finite", () => {
+    expect(incr(child(105.883, 12.877, 6.404, rep(65, [Math.PI / 2, 2]))))
+      .toBeCloseTo(5.31, 3);
+    expect(
+      incr(child(105.883, 12.877, 6.404, "x" as unknown as [number, number][])),
+    ).toBeCloseTo(5.31, 3);
+    expect(
+      incr(child(105.883, 12.877, 6.404, [[Number.POSITIVE_INFINITY, 2]])),
+    ).toBeCloseTo(5.31, 3);
+  });
+
+  test("cross-shift: same stored record priced twice, identical, unmutated", () => {
+    const arcs = rep(20, [Math.PI / 2, 2]);
+    const snapshot = JSON.stringify(arcs);
+    const rec = child(105.883, 12.877, 6.404, arcs);
+    const first = incr(rec);
+    const second = incr(rec);
+    expect(second).toBe(first);
+    expect(JSON.stringify(arcs)).toBe(snapshot);
+    // Absent-field stored record (pre-tip_arcs) unchanged:
+    expect(incr(child(105.883, 12.877, 6.404))).toBeCloseTo(5.31, 3);
   });
 });
