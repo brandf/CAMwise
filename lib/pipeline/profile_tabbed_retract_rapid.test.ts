@@ -33,8 +33,10 @@
 // from the same even-split placed[] as the tabbed
 // verticals (placed > 0 and spacing <= length + 2*toolR),
 // same guards (useTabs, contourPerim > 0, length > 0.01).
-// The plunge half of the same reposition is
-// v426tabbedreposition's term, not priced here.
+// Stacked composition: v426tabbedreposition's plunge
+// subtraction counts the same full-coverage loops, so the
+// combined correction is fullLoops*tabThick*(1/RAPID +
+// 1/plunge); expected values below carry both halves.
 //
 // Each case decomposes estProfile term by term
 // (profile_tabbed_bottom precedent); the retract
@@ -201,7 +203,7 @@ function terms(
     }
     if (contours === 1 && transitions > 0) transitions += 1;
     tabbed = (transitions * tabs.thick) / plunge;
-    if (contours > 1) retract = -(fullLoops * tabs.thick) / 50;
+    if (contours > 1) retract = -(fullLoops * tabs.thick) / 50 - (fullLoops * tabs.thick) / plunge;
   }
   return { base, helical, tabbed, retract };
 }
@@ -234,18 +236,18 @@ describe("estProfile: tabbed reposition retract rapid prices the tabHeight exit"
     // tabsForLayer caps length to perim/10 = 3.19, count 2;
     // placed [1,1], spacing 6.0 <= extended 3.19+3.175 =
     // 6.365, both loops full-coverage, 0 transitions.
-    check(smallHoles(), tool317, stTabs2, { count: 2, length: 3.19, thick: 1 }, -0.04);
+    check(smallHoles(), tool317, stTabs2, { count: 2, length: 3.19, thick: 1 }, -0.04 - 2 / 5.29);
   });
 
   test("boundary spacing == extended exactly (EM6.00, shrink 8): -0.040 s", () => {
     // Contour 44 - 8*3 = 20, per 10, placed [1,1], spacing
     // 10 == extended 4+6 exactly — lifted intervals just
     // cover, ends at tabHeight.
-    check(layer("THROUGH_CUT", 44, 10, 2, 8), tool600, stBoundary, { count: 2, length: 4, thick: 1 }, -0.04);
+    check(layer("THROUGH_CUT", 44, 10, 2, 8), tool600, stBoundary, { count: 2, length: 4, thick: 1 }, -0.24);
   });
 
   test("thickness 3 full coverage: -2*3/50 = -0.120 s", () => {
-    check(smallHoles(), tool317, stThick3, { count: 2, length: 3.19, thick: 3 }, -0.12);
+    check(smallHoles(), tool317, stThick3, { count: 2, length: 3.19, thick: 3 }, -0.12 - 6 / 5.29);
   });
 
   test("hostile mixed 3 contours placed [0,1,1]: only full placed loops, -0.040 s", () => {
@@ -253,14 +255,14 @@ describe("estProfile: tabbed reposition retract rapid prices the tabHeight exit"
     // [0,1,1]; the placed-0 loop ends at zBot and prices
     // no correction, the two full loops do.
     const L = layer("THROUGH_CUT", 18 + 6 * Math.PI * 1.5875, 10, 3);
-    check(L, tool317, stTabs2, { count: 2, length: 3.74, thick: 1 }, -0.04);
+    check(L, tool317, stTabs2, { count: 2, length: 3.74, thick: 1 }, -0.04 - 2 / 5.29);
   });
 
   test("four full-coverage loops (EM12.70): -4*1/50 = -0.080 s", () => {
     // Contour 16/loop, placed [1,1,1,1], spacing 16 <=
     // extended 5+12.7 = 17.7.
     const L = layer("THROUGH_CUT", 64 + 8 * Math.PI * 6.35, 10, 4);
-    check(L, tool127, stCount4, { count: 4, length: 5, thick: 1 }, -0.08);
+    check(L, tool127, stCount4, { count: 4, length: 5, thick: 1 }, -0.48);
   });
 
   test("control: spacing > extended — descent-exit over cancels final under, delta 0", () => {

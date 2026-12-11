@@ -4251,6 +4251,13 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
   // is owed (multi-contour plunge to tabHeight is the
   // reposition term's own accounting). Bench census: no
   // single placed-0, no full-coverage loop in any plan.
+  // Full-coverage loops also end at tabHeight, so the
+  // reposition retract rapid over-prices by
+  // fullLoops * tabThick / RAPID_MM_S on top of the
+  // plunge subtraction (v426tabbedretractrapid composed
+  // with v426tabbedreposition: same loops counted, combined
+  // correction fullLoops*tabThick*(1/RAPID + 1/plunge);
+  // placed-0 / skipped loops excluded from both counts).
   {
     total += contourPerim / feed;
     if (useTabs && contourPerim > 0 && tabThick > 0 && contours === 1 && tabs!.length_mm <= 0.01) {
@@ -4264,7 +4271,7 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
   // Guarded on contourPerim > 0 so a degenerate
   // through-cut the generator skips prices no verticals
   // and no tabHeight entry.
-    let firstTabLoops = 0;
+    let fullLoops = 0;
     if (useTabs && contourPerim > 0 && tabs!.length_mm > 0.01) {
       const perContour = contourPerim / contours;
       const length = tabs!.length_mm;
@@ -4284,7 +4291,7 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
       let transitions = 0;
       for (const n of placed) {
         if (n > 0 && perContour / n > length + 2 * toolR) transitions += 2 * n;
-        else if (n > 0) firstTabLoops += 1;
+        else if (n > 0) fullLoops += 1;
       }
       if (contours === 1 && transitions > 0) transitions += 1;
       total += (transitions * tabThick) / plunge;
@@ -4297,9 +4304,12 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
       // from the opposite end — one return (last start → first)
       // plus the inter-loop path (Finding-6, V3's `approach_len
       // += path + ret`). With no starts the nominal stands.
+      // The retract rapid is tabThick shorter per
+      // full-coverage loop (tabHeight exit, above).
       total +=
         contours * ((gap + depth) / RAPID_MM_S + (gap + depth) / plunge) -
-        (firstTabLoops * tabThick) / plunge +
+        (fullLoops * tabThick) / plunge -
+        (fullLoops * tabThick) / RAPID_MM_S +
         (hasStarts ? path + ret : contours * APPROACH_MM) / RAPID_MM_S;
     }
   }

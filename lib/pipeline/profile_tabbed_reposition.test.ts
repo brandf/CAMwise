@@ -201,7 +201,9 @@ function terms(
     }
     if (contours === 1 && transitions > 0) transitions += 1;
     tabbed = (transitions * tabs.thick) / plunge;
-    if (contours > 1 && firstTabLoops > 0) reposition = (-firstTabLoops * tabs.thick) / plunge;
+    // Stacked v426tabbedretractrapid: same full loops also
+    // shorten the retract rapid by tabThick/RAPID each.
+    if (contours > 1 && firstTabLoops > 0) reposition = (-firstTabLoops * tabs.thick) / plunge - (firstTabLoops * tabs.thick) / 50;
   }
   return { base, helical, tabbed, reposition };
 }
@@ -217,7 +219,7 @@ describe("estProfile: multi-contour reposition plunge stops at tabHeight on firs
     const L = layer("THROUGH_CUT", 37.4, 10, 2, 16);
     const { base, helical, tabbed, reposition } = terms(L, tool317, { count: 2, length: 3.74, thick: 1 });
     expect(tabbed).toBe(0);
-    expect(reposition).toBeCloseTo(-2 / 5.29, 9);
+    expect(reposition).toBeCloseTo(-2 / 5.29 - 0.04, 9);
     expect(estProfile(L, tool317, stTabs)).toBeCloseTo(base + helical + tabbed + reposition, 9);
   });
 
@@ -230,14 +232,14 @@ describe("estProfile: multi-contour reposition plunge stops at tabHeight on firs
     const L = layer("THROUGH_CUT", 70, 10, 2, 16);
     const { base, helical, tabbed, reposition } = terms(L, tool600, { count: 2, length: 5, thick: 1 });
     expect(tabbed).toBe(0);
-    expect(reposition).toBeCloseTo(-0.2, 9);
+    expect(reposition).toBeCloseTo(-0.24, 9);
     expect(estProfile(L, tool600, stTabs)).toBeCloseTo(base + helical + tabbed + reposition, 9);
   });
 
   test("thickness 3 scales the correction: -6 / 5.29 s", () => {
     const L = layer("THROUGH_CUT", 37.4, 10, 2, 16);
     const { base, helical, tabbed, reposition } = terms(L, tool317, { count: 2, length: 3.74, thick: 3 });
-    expect(reposition).toBeCloseTo(-6 / 5.29, 9);
+    expect(reposition).toBeCloseTo(-6 / 5.29 - 0.12, 9);
     expect(estProfile(L, tool317, stThick3)).toBeCloseTo(base + helical + tabbed + reposition, 9);
   });
 
@@ -250,7 +252,7 @@ describe("estProfile: multi-contour reposition plunge stops at tabHeight on firs
     const L = layer("THROUGH_CUT", 60.9, 10, 3, 24);
     const { base, helical, tabbed, reposition } = terms(L, tool317, { count: 2, length: 5, thick: 1 });
     expect(tabbed).toBe(0);
-    expect(reposition).toBeCloseTo(-2 / 5.29, 9);
+    expect(reposition).toBeCloseTo(-2 / 5.29 - 0.04, 9);
     expect(estProfile(L, tool317, stTabs)).toBeCloseTo(base + helical + tabbed + reposition, 9);
   });
 
