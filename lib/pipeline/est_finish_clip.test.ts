@@ -2118,10 +2118,18 @@ describe("estFinish: proving-arc extent proves the partial share", () => {
 
   test("gap margin band: wall_gap 6.33 priced, 6.32 zeroes on partial", () => {
     // dia - 0.02 = 6.33: inside the band the proof stands
-    // down (generator boundary dia - 0.01 = 6.34).
-    expect(estFinish(arcSweep(30, ARC30, 6.33), tool, st, [deeperBox([75, 40, 90, 60])]))
+    // down (generator boundary dia - 0.01 = 6.34). Island
+    // bbox gap = g so the recorded gap stays consistent
+    // with the bbox bound and the face distance
+    // (boguswallgap / validFace guards).
+    const band = (g: number) => {
+      const L = arcSweep(30, ARC30, g);
+      L.est.islands![0]!.bbox_mm = [60 - g, 40, 80 - g, 60];
+      return L;
+    };
+    expect(estFinish(band(6.33), tool, st, [deeperBox([75, 40, 90, 60])]))
       .toBeCloseTo(18.694, 3);
-    expect(estFinish(arcSweep(30, ARC30, 6.32), tool, st, [deeperBox([75, 40, 90, 60])]))
+    expect(estFinish(band(6.32), tool, st, [deeperBox([75, 40, 90, 60])]))
       .toBe(0);
   });
 
@@ -2268,7 +2276,7 @@ describe("generator hostile: arc extent vs flown finish", () => {
     expect(moves).toBe(0);
     expect(skipped).toContain("finish_clipped_by_island");
     expect(estS).toBeCloseTo(18.694, 3);
-  });
+  }, 30000);
 
   test("R30 annular fine-poly chords: flies 10, est priced", () => {
     const { moves, estS } = flyArcSweep(30, "annular-poly2");

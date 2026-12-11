@@ -5910,7 +5910,24 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
  * toolR], so the interval proof fires without a known
  * sibling set; without the interval, unknown siblings
  * price as today (the face guard alone zeroed them — a
- * false zero on the rescued short island).
+ * false zero on the rescued short island). With the
+ * proving arc too (islands[].wall_gap_arc_mm,
+ * v426arcsweepextent: [cx, cy, r, a0Deg, sweepDeg] for an
+ * arc/circle proving wall, whose face is the tangent
+ * segment at the proving point), a sibling covering only
+ * the proving point cannot rescue either: arcs overcut
+ * whole-or-never (stepOvercutOffsets), so a run of arc
+ * outside every qualifying sibling bbox cannot lie on a
+ * deeper boundary, the arc never overcuts, and the
+ * uniform ring clips (east strip / sector at R15/R30
+ * flown 0; annular whole-arc R15 flies 10 and prices).
+ * A sibling covering the whole arc prices whatever the
+ * radius — R22+ annular 5-degree chords sag past the
+ * 0.02 boundary tolerance and fly 0, but a fine-poly
+ * annular sibling flies 10 with the identical bbox, so
+ * chord-sagitta no-fire is not provable from stored
+ * fields. Unknown / no-bbox siblings price as today
+ * here: an unseen sibling could share the whole arc.
  * Exception (wallgapphantom §4.3, v426wallgapsubr):
  * 0.01 < wall_gap_mm < toolR - 0.01 needs no guard and no
  * known siblings — the k=0 ring's wall offset d is in
@@ -6556,6 +6573,133 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
       }
       return false;
     };
+    // Proving-arc extent proof (v426arcsweepextent): an
+    // arc/circle proving wall's face is the tangent segment
+    // at the proving point, and wall_gap_arc_mm carries the
+    // arc itself [cx, cy, r, a0Deg, sweepDeg]. Arcs overcut
+    // whole-or-never (stepOvercutOffsets: every ~1 mm arc
+    // sample must lie on a deeper boundary within 0.02, the
+    // extent there positive), so a run of arc longer than
+    // the sample spacing lying outside every qualifying
+    // sibling bbox (expanded by the boundary tolerance)
+    // cannot be shared: the arc's ring offset stays toolR
+    // and at the proving point — interior to the arc, so
+    // the attaining direction is radial — the ring sits
+    // |wallGap - toolR| < toolR - 0.01 from the island and
+    // clips. Sibling bboxes jointly covering the arc price
+    // as today (east+west annular halves fly), as do
+    // unknown / no-bbox siblings (an unseen sibling could
+    // share the whole arc) and a covering sibling at any
+    // radius: R22+ annular 5-degree chords sag past 0.02
+    // and fly 0, but a fine-poly annular sibling flies 10
+    // with the identical bbox, so sagitta no-fire is not
+    // provable from stored fields. A shallow covering
+    // extent likewise prices (stepextentfield's residual).
+    // Anything inconsistent (bogus arc, face midpoint off
+    // the arc, face not tangent, proving angle outside the
+    // sweep or within 1 mm of arc of an end, arc bbox
+    // outside the loop bbox, island not radial from the
+    // proving point, convex r <= toolR whose offset arc
+    // vanishes, gap inside the 0.02 margin bands) proves
+    // nothing and falls back to the face guard.
+    const arcProvesClip = (
+      face: Face,
+      arc: unknown,
+      ib: Bbox,
+      wallGap: number,
+      loopBb: Bbox | null,
+    ): boolean => {
+      if (siblings === undefined) return false;
+      const toolR = tool.dia_mm / 2;
+      if (!(wallGap > 0.02 && wallGap < tool.dia_mm - 0.02 - 1e-9)) return false;
+      if (
+        !Array.isArray(arc) || arc.length !== 5 ||
+        !arc.every((v) => typeof v === "number" && Number.isFinite(v))
+      ) return false;
+      const [cx, cy, r, a0, sweep] = arc as [number, number, number, number, number];
+      if (!(r > 0.02) || !(sweep > 0) || sweep > 360) return false;
+      const px = (face[0] + face[2]) / 2;
+      const py = (face[1] + face[3]) / 2;
+      const radial = Math.hypot(px - cx, py - cy);
+      if (Math.abs(radial - r) > 0.01) return false;
+      const ux = (px - cx) / radial;
+      const uy = (py - cy) / radial;
+      const faceLen = Math.hypot(face[2] - face[0], face[3] - face[1]);
+      if (Math.abs(((face[2] - face[0]) * ux + (face[3] - face[1]) * uy) / faceLen) > 0.02) {
+        return false;
+      }
+      const rel = ((Math.atan2(uy, ux) * 180 / Math.PI - a0) % 360 + 360) % 360;
+      if (sweep < 360) {
+        if (rel > sweep + 0.1) return false;
+        const endMarginMm = r * Math.min(rel, sweep - rel) * Math.PI / 180;
+        if (endMarginMm < 0.9) return false;
+      }
+      // Arc bbox (endpoints + cardinal angles in sweep) must
+      // sit inside the loop bbox: the proving wall is part
+      // of the loop outline.
+      if (loopBb !== null) {
+        let mnx = Infinity, mny = Infinity, mxx = -Infinity, myy = -Infinity;
+        const eatDeg = (deg: number): void => {
+          const a = deg * Math.PI / 180;
+          const x = cx + r * Math.cos(a);
+          const y = cy + r * Math.sin(a);
+          mnx = Math.min(mnx, x); mxx = Math.max(mxx, x);
+          mny = Math.min(mny, y); myy = Math.max(myy, y);
+        };
+        eatDeg(a0);
+        eatDeg(a0 + sweep);
+        for (const card of [0, 90, 180, 270]) {
+          if (((card - a0) % 360 + 360) % 360 <= sweep) eatDeg(card);
+        }
+        if (
+          mnx < loopBb[0] - TOL || mny < loopBb[1] - TOL ||
+          mxx > loopBb[2] + TOL || myy > loopBb[3] + TOL
+        ) return false;
+      }
+      // The island must lie radial from the proving point
+      // (toward the centre on a convex arc, away on a
+      // concave bite); a convex arc with r <= toolR has no
+      // offset ring segment at the proving point.
+      const qx = Math.max(ib[0], Math.min(px, ib[2]));
+      const qy = Math.max(ib[1], Math.min(py, ib[3]));
+      const vx = qx - px;
+      const vy = qy - py;
+      const vLen = Math.hypot(vx, vy);
+      if (!(vLen > 0)) return false;
+      const cosRadial = -(vx * ux + vy * uy) / vLen; // +1: island toward centre
+      if (Math.abs(cosRadial) < 0.8) return false;
+      if (cosRadial > 0 && r <= toolR + 0.02) return false;
+      const outlineBb = mergedBb ?? ((e.loop_count ?? 1) === 1 ? loopBb : null);
+      const boxes: Bbox[] = [];
+      for (const other of qualifying) {
+        const sb = other.est.bbox_mm;
+        if (!validBox(sb)) return false;
+        const isOutline = other.operation === "profile" &&
+          outlineBb !== null &&
+          sb[0] < outlineBb[0] - TOL && sb[1] < outlineBb[1] - TOL &&
+          sb[2] > outlineBb[2] + TOL && sb[3] > outlineBb[3] + TOL;
+        if (!isOutline) boxes.push(sb);
+      }
+      // Uncovered arc run: sampled every ~0.05 mm, a run
+      // spanning > 1.1 mm guarantees a generator arc sample
+      // (spacing <= 1 mm) outside every sibling bbox
+      // expanded by the 0.02 boundary tolerance + rounding.
+      const arcLen = r * sweep * Math.PI / 180;
+      const n = Math.max(1, Math.min(20000, Math.ceil(arcLen / 0.05)));
+      const stepMm = arcLen / n;
+      let run = 0;
+      for (let i = 0; i <= n; i++) {
+        const a = (a0 + (sweep * i) / n) * Math.PI / 180;
+        const x = cx + r * Math.cos(a);
+        const y = cy + r * Math.sin(a);
+        const covered = boxes.some((sb) =>
+          x >= sb[0] - 0.021 && x <= sb[2] + 0.021 &&
+          y >= sb[1] - 0.021 && y <= sb[3] + 0.021);
+        run = covered ? 0 : run + 1;
+        if ((run - 1) * stepMm > 1.1) return true;
+      }
+      return false;
+    };
     // Does this island prove its loop's finish clipped, under
     // the step-edge guard? Bbox proof against the loop bbox,
     // or the classifier's true wall_gap_mm. An island bbox
@@ -6623,6 +6767,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
         return !stepPossible(ib, loopBb, null, identity, noOutlineExemption);
       }
       return intervalProvesClip(face, isl.wall_gap_clip_mm, wallGap, loopBb, ib) ||
+        arcProvesClip(face, isl.wall_gap_arc_mm, ib, wallGap, loopBb) ||
         !stepPossibleOnFace(face, loopBb, noOutlineExemption);
     };
     const islands = e.islands!;
