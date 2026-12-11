@@ -1334,7 +1334,15 @@ function roundedRectSdf(
 function segRectDistEst(
   a: [number, number], b: [number, number],
   r: [number, number, number, number],
+  // Caller only compares against this bound (v426filledperf):
+  // a bbox separation past it proves the distance is too,
+  // so the exact segment/rect computation is skipped.
+  safeAbove = -Infinity,
 ): number {
+  const sepX = Math.max(r[0] - Math.max(a[0], b[0]), Math.min(a[0], b[0]) - r[2]);
+  if (sepX > safeAbove) return sepX;
+  const sepY = Math.max(r[1] - Math.max(a[1], b[1]), Math.min(a[1], b[1]) - r[3]);
+  if (sepY > safeAbove) return sepY;
   const ptSeg = (p: [number, number], s: [number, number], e: [number, number]) => {
     const dx = e[0] - s[0], dy = e[1] - s[1];
     const len2 = dx * dx + dy * dy;
@@ -1626,16 +1634,62 @@ function estPocketFilled(
     Math.max(n.bbox_mm[0], n.bbox_mm[2]), Math.max(n.bbox_mm[1], n.bbox_mm[3]),
   ]);
   // Interval ring model (unconditional, see header).
+  // Obstacles with their offset geometry precomputed
+  // (v426filledperf): sdf(p) <= clear is the rounded rect
+  // with bbox expanded by clear and corner radius
+  // r + clear, corner centres inset r from the original
+  // bbox — so an axis-aligned ring edge's forbidden
+  // interval is analytic (central band: the expanded
+  // span; corner band: centre span +- sqrt(R^2 - dy^2)),
+  // replacing an 80-step ternary + two 60-step bisections
+  // (~282 sdf evals) per edge x obstacle pair, which cost
+  // ~6-25 ms per est call. The analytic root is the same
+  // root the bisection converged to, at float-rounding
+  // scale. Non-analytic records (clear < 0, inverted or
+  // non-finite bbox, r past the half-extent) keep the
+  // ternary/bisect path below verbatim, so hostile
+  // records price exactly as before. The interval model
+  // is unconditional (filledbandchord), so the obstacles
+  // gate flipped with it: ledge obstacles price
+  // filled-only rings too, islands or not.
+  const obstacles = [
+    ...ledgeRects.map((rect) => ({
+      bbox: rect, r: 0, clear: toolR - 0.01,
+    })),
+    ...islands.map((isl) => {
+      const iw = isl.bbox_mm[2] - isl.bbox_mm[0];
+      const ih = isl.bbox_mm[3] - isl.bbox_mm[1];
+      const r = Math.max(0, Math.min(Math.min(iw, ih) / 2,
+        (2 * (iw + ih) - isl.perim_mm) / (8 - 2 * Math.PI)));
+      return { bbox: isl.bbox_mm, r, clear: wallOff - 0.01 };
+    }),
+  ].map((ob) => {
+    const [bx0, by0, bx1, by1] = ob.bbox;
+    const analytic =
+      ob.clear >= 0 && ob.r >= 0 &&
+      bx0 <= bx1 && by0 <= by1 &&
+      ob.r <= (bx1 - bx0) / 2 && ob.r <= (by1 - by0) / 2 &&
+      [bx0, by0, bx1, by1, ob.r, ob.clear].every(Number.isFinite);
+    return {
+      ...ob, analytic,
+      ex0: bx0 - ob.clear, ey0: by0 - ob.clear,
+      ex1: bx1 + ob.clear, ey1: by1 + ob.clear,
+      bigR: ob.r + ob.clear,
+      cx0: bx0 + ob.r, cx1: bx1 - ob.r,
+      cy0: by0 + ob.r, cy1: by1 - ob.r,
+    };
+  });
+  // Interval ring model (unconditional, see header): rect
+  // ring at inset d, forbidden intervals from ledges and
+  // islands unioned on its perimeter; survivors are runs.
   const intervalRing = (d: number): FilledRing => {
     const rx0 = x0 + d, ry0 = y0 + d, rx1 = x1 - d, ry1 = y1 - d;
-    const corners: [number, number][] = [
-      [rx0, ry0], [rx1, ry0], [rx1, ry1], [rx0, ry1],
-    ];
-    const edges = corners.map((a, i) => {
-      const b = corners[(i + 1) % 4]!;
-      return { a, b, len: Math.hypot(b[0] - a[0], b[1] - a[1]) };
-    });
-    const rectPerim = edges.reduce((sum, ed) => sum + ed.len, 0);
+    // Scalar edges (v426filledperf): the four axis-aligned
+    // ring edges in order, lengths |dx|/|dy| (the hypot of
+    // an axis-aligned segment), no per-ring corner/edge
+    // object allocation. Arithmetic order is unchanged.
+    const ew = Math.abs(rx1 - rx0), eh = Math.abs(ry1 - ry0);
+    const rectPerim = ew + eh + ew + eh;
     const ringLen = Math.max(0.0, pFilled - shrink * d);
     const base: FilledRing = {
       runs: 0, clipped: ringLen, along_len: Math.max(0, rx1 - rx0),
@@ -1648,41 +1702,83 @@ function estPocketFilled(
     if (rectPerim <= 0) return base;
     const pointAt = (sv: number): [number, number] => {
       let t = ((sv % rectPerim) + rectPerim) % rectPerim;
-      for (const ed of edges) {
-        if (t <= ed.len || ed === edges[edges.length - 1]) {
-          const u = ed.len > 0 ? Math.min(1, t / ed.len) : 0;
-          return [ed.a[0] + (ed.b[0] - ed.a[0]) * u,
-                  ed.a[1] + (ed.b[1] - ed.a[1]) * u];
-        }
-        t -= ed.len;
+      // Edge walk: (rx0,ry0)->(rx1,ry0)->(rx1,ry1)->
+      // (rx0,ry1)->(rx0,ry0), lengths ew/eh/ew/eh.
+      if (t <= ew) {
+        const u = ew > 0 ? Math.min(1, t / ew) : 0;
+        return [rx0 + (rx1 - rx0) * u, ry0];
       }
-      return [rx0, ry0];
+      t -= ew;
+      if (t <= eh) {
+        const u = eh > 0 ? Math.min(1, t / eh) : 0;
+        return [rx1, ry0 + (ry1 - ry0) * u];
+      }
+      t -= eh;
+      if (t <= ew) {
+        const u = ew > 0 ? Math.min(1, t / ew) : 0;
+        return [rx1 + (rx0 - rx1) * u, ry1];
+      }
+      t -= ew;
+      const u = eh > 0 ? Math.min(1, t / eh) : 0;
+      return [rx0, ry1 + (ry0 - ry1) * u];
     };
-    const obstacles: {
-      bbox: [number, number, number, number]; r: number; clear: number;
-    }[] = [
-      ...ledgeRects.map((rect) => ({
-        bbox: rect, r: 0, clear: toolR - 0.01,
-      })),
-      ...islands.map((isl) => {
-        const iw = isl.bbox_mm[2] - isl.bbox_mm[0];
-        const ih = isl.bbox_mm[3] - isl.bbox_mm[1];
-        const r = Math.max(0, Math.min(Math.min(iw, ih) / 2,
-          (2 * (iw + ih) - isl.perim_mm) / (8 - 2 * Math.PI)));
-        return { bbox: isl.bbox_mm, r, clear: wallOff - 0.01 };
-      }),
-    ];
     const forbidden: [number, number][] = [];
     let s0 = 0;
-    for (const ed of edges) {
-      if (ed.len > 0) {
+    for (let ei = 0; ei < 4; ei++) {
+      const ax = ei === 1 || ei === 2 ? rx1 : rx0;
+      const ay = ei >= 2 ? ry1 : ry0;
+      const bx = ei === 0 || ei === 1 ? rx1 : rx0;
+      const by = ei === 1 || ei === 2 ? ry1 : ry0;
+      const edLen = ei % 2 === 0 ? ew : eh;
+      if (edLen > 0) {
         for (const ob of obstacles) {
+          if (ob.analytic) {
+            // Forbidden interval of this axis-aligned edge
+            // against the expanded rounded rect, in edge
+            // parameter t (see the obstacle note above).
+            let lo: number, hi: number, t0: number, t1: number;
+            if (ay === by) {
+              const y = ay;
+              if (y < ob.ey0 || y > ob.ey1) continue;
+              let ix0: number, ix1: number;
+              if (y >= ob.cy0 && y <= ob.cy1) {
+                ix0 = ob.ex0; ix1 = ob.ex1;
+              } else {
+                const dy = y < ob.cy0 ? ob.cy0 - y : y - ob.cy1;
+                const dx = Math.sqrt(Math.max(0, ob.bigR * ob.bigR - dy * dy));
+                ix0 = ob.cx0 - dx; ix1 = ob.cx1 + dx;
+              }
+              lo = Math.max(ix0, Math.min(ax, bx));
+              hi = Math.min(ix1, Math.max(ax, bx));
+              if (!(hi > lo)) continue;
+              t0 = ax < bx ? (lo - ax) / edLen : (ax - hi) / edLen;
+              t1 = ax < bx ? (hi - ax) / edLen : (ax - lo) / edLen;
+            } else {
+              const x = ax;
+              if (x < ob.ex0 || x > ob.ex1) continue;
+              let iy0: number, iy1: number;
+              if (x >= ob.cx0 && x <= ob.cx1) {
+                iy0 = ob.ey0; iy1 = ob.ey1;
+              } else {
+                const dx = x < ob.cx0 ? ob.cx0 - x : x - ob.cx1;
+                const dy = Math.sqrt(Math.max(0, ob.bigR * ob.bigR - dx * dx));
+                iy0 = ob.cy0 - dy; iy1 = ob.cy1 + dy;
+              }
+              lo = Math.max(iy0, Math.min(ay, by));
+              hi = Math.min(iy1, Math.max(ay, by));
+              if (!(hi > lo)) continue;
+              t0 = ay < by ? (lo - ay) / edLen : (ay - hi) / edLen;
+              t1 = ay < by ? (hi - ay) / edLen : (ay - lo) / edLen;
+            }
+            if (t1 > t0) forbidden.push([s0 + t0 * edLen, s0 + t1 * edLen]);
+            continue;
+          }
           // f(t) = sdf - clear along the edge is convex
           // (distance to a convex set): ternary minimum,
           // then bisect each root.
           const f = (t: number) => roundedRectSdf(
-            ed.a[0] + (ed.b[0] - ed.a[0]) * t,
-            ed.a[1] + (ed.b[1] - ed.a[1]) * t, ob.bbox, ob.r) - ob.clear;
+            ax + (bx - ax) * t,
+            ay + (by - ay) * t, ob.bbox, ob.r) - ob.clear;
           let lo = 0, hi = 1;
           for (let i = 0; i < 80; i++) {
             const m1 = lo + (hi - lo) / 3, m2 = hi - (hi - lo) / 3;
@@ -1700,10 +1796,10 @@ function estPocketFilled(
           };
           const t0 = f(0) <= 0 ? 0 : root(0, tMin);
           const t1 = f(1) <= 0 ? 1 : root(1, tMin);
-          if (t1 > t0) forbidden.push([s0 + t0 * ed.len, s0 + t1 * ed.len]);
+          if (t1 > t0) forbidden.push([s0 + t0 * edLen, s0 + t1 * edLen]);
         }
       }
-      s0 += ed.len;
+      s0 += edLen;
     }
     forbidden.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
     const merged: [number, number][] = [];
@@ -1745,7 +1841,7 @@ function estPocketFilled(
       // decision); backward flat ends at the run start.
       const whole = merged.length === 0;
       const ledgeSafe = ledgeRects.every((rect) =>
-        segRectDistEst(end, start, rect) >= toolR - 0.01 - 1e-9);
+        segRectDistEst(end, start, rect, toolR - 0.01 - 1e-9) >= toolR - 0.01 - 1e-9);
       if (!whole && ledgeSafe) {
         chord += Math.hypot(end[0] - start[0], end[1] - start[1]);
         prevEnd = end;

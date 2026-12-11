@@ -20,7 +20,12 @@
 // axis-aligned segment crosses a rounded rect's offset
 // boundary, which is analytic.
 //
-// Perf only: prices must not move. The value pins below
+// Perf budgets use the minimum batch, not the median:
+// under fleet load (loadavg 20-30 on 4 cores while this
+// was measured) the median wall batch measures the
+// scheduler, not the code; the quietest batch is the
+// closest to true cost and was still >7x over budget at
+// base. Perf only: prices must not move. The value pins below
 // are the base doubles; a faster interval computation
 // must reproduce them to 1e-9 s (pin precision — the
 // analytic root and the bisection root differ only at
@@ -99,13 +104,14 @@ function layer(est: PlanInputLayer["est"]): PlanInputLayer {
 }
 const synthIsl = () => layer({ ...FILLED, island_count: 1, islands: [ISL] });
 
-/** Median per-call ms over batches (load-resistant). */
-function medianMsPerCall(lay: PlanInputLayer, dia: number, n: number): number {
+/** Min per-call ms over batches (see header: median
+ * wall time under fleet load measures the scheduler). */
+function minMsPerCall(lay: PlanInputLayer, dia: number, n: number): number {
   const tool = makeEndmill(dia, st);
   let v = estPocket(lay, tool, st);
-  for (let i = 0; i < 10; i++) v = estPocket(lay, tool, st);
+  for (let i = 0; i < 50; i++) v = estPocket(lay, tool, st);
   const ts: number[] = [];
-  for (let b = 0; b < 5; b++) {
+  for (let b = 0; b < 21; b++) {
     const t0 = performance.now();
     let s = 0;
     for (let i = 0; i < n; i++) s += estPocket(lay, tool, st);
@@ -113,7 +119,7 @@ function medianMsPerCall(lay: PlanInputLayer, dia: number, n: number): number {
     if (s === 12345) console.log(v);
   }
   ts.sort((a, b) => a - b);
-  return ts[2]!;
+  return ts[0]!;
 }
 
 describe("filled interval model perf (v426filledperf)", () => {
@@ -158,15 +164,15 @@ describe("filled interval model perf (v426filledperf)", () => {
     }
   });
 
-  test("interval est call under 0.5 ms (synth EM6.35, median)", () => {
+  test("interval est call under 0.5 ms (synth EM6.35, min batch)", () => {
     // Base median 6.2 ms/call (min batch 3.7 ms) — RED by
     // >7x even on the quietest batch; analytic form is
     // ~100x under the budget, so fleet load cannot flake it.
-    expect(medianMsPerCall(synthIsl(), 6.35, 100)).toBeLessThan(0.5);
+    expect(minMsPerCall(synthIsl(), 6.35, 20)).toBeLessThan(0.5);
   }, 60_000);
 
-  test("interval est call under 1 ms (D18.80+island EM9.53, median)", () => {
+  test("interval est call under 1 ms (D18.80+island EM9.53, min batch)", () => {
     // Base median 25.3 ms/call (min batch 15.8 ms).
-    expect(medianMsPerCall(D1880_ISL, 9.53, 50)).toBeLessThan(1.0);
+    expect(minMsPerCall(D1880_ISL, 9.53, 20)).toBeLessThan(1.0);
   }, 60_000);
 });
