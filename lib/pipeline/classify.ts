@@ -8736,6 +8736,15 @@ async function classifySolid(
       perimeter_mm: segsPerimeter(tc.segs),
       min_width_mm: Math.min(tbb[2] - tbb[0], tbb[3] - tbb[1]),
       depth_mm: pyRound(thickness, 3),
+      // Layer bbox (v426tclayerbbox, throughcutringbbox
+      // §4.1): the wire's segsBbox at 3 dp, pocket/profile
+      // form; the merge union-folds it across wires. Without
+      // it a fresh THROUGH_CUT sibling is step-possible
+      // everywhere in estFinish's island guard (30.897 vs
+      // 12.203 blocked form) and E3's centroid proxy skips
+      // the layer. Stored records without bbox price as
+      // before (validBox/plausibleBbox gates unchanged).
+      bbox_mm: [pyRound(tbb[0], 3), pyRound(tbb[1], 3), pyRound(tbb[2], 3), pyRound(tbb[3], 3)],
       // Loop shrink (v426estfinish, the pocket pattern): the
       // inward offset contour is perim - shrink*toolR, so
       // estFinish prices the contour the generator flies

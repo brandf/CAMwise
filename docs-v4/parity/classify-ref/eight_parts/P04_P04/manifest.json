@@ -76,6 +76,12 @@
         "perimeter_mm": 96.0,
         "min_width_mm": 8.0,
         "depth_mm": 8.0,
+        "bbox_mm": [
+          254.45,
+          27.35,
+          294.45,
+          35.35
+        ],
         "loop_count": 1
       }
     }
