@@ -1087,7 +1087,12 @@ function ringIslandGap(segs: Seg[], islands: PocketGeom["outers"][number]["islan
   for (const isl of islands) {
     const ib = bboxOf(isl.loop.segs);
     const dx = Math.max(rb.x0 - ib.x1, ib.x0 - rb.x1, 0), dy = Math.max(rb.y0 - ib.y1, ib.y0 - rb.y1, 0);
-    if (Math.hypot(dx, dy) >= wallOff - 0.01) continue;
+    // Overlapping boxes (hypot 0) must still measure: at
+    // wallOff == 0.01 the threshold is 0 and `>= 0` would
+    // skip every island, reporting Infinity for a ring
+    // straight through it (v426walloff001clip).
+    const boxGap = Math.hypot(dx, dy);
+    if (boxGap >= wallOff - 0.01 && boxGap > 0) continue;
     const islPts = pathPts(isl.loop.segs);
     for (const p of ringPts) if (pointInLoop(p, islPts)) return 0;
     for (const rs of segs)
@@ -1462,7 +1467,9 @@ export function pocketRings(outer: PocketGeom["outers"][number], wallOff: number
     }
     if (!offs) { firstFailedD = d; break; }
     for (const off of offs) {
-    if (!outer.islands.length || ringIslandGap(off, outer.islands, wallOff) >= (wallOff - 0.01) - Math.min(1e-9, Math.max(0, (wallOff - 0.01) / 2))) /* channelsliver tangency float */ {
+    const thr = wallOff - 0.01;
+    const gap = outer.islands.length ? ringIslandGap(off, outer.islands, wallOff) : Infinity;
+    if (!outer.islands.length || (gap >= thr - Math.min(1e-9, Math.max(0, thr / 2)) && (thr !== 0 || gap > 0))) /* channelsliver tangency float + walloff001clip gap-0-at-thr-0 clips */ {
       rings.push({ k, segs: off, runs: [], ...(overcutRing ? { overcut: true } : {}), ...(lobed ? { lobed: true } : {}) });
     } else {
       // Clip to the island-clear runs. A 1 mm sample step catches
