@@ -254,7 +254,7 @@ describe("classifier: PROFILE_THRU is single-loop, no per-loop records", () => {
     kernel = await createKernel();
   }, 60_000);
   afterAll(() => {
-    kernel[Symbol.dispose]();
+    kernel?.[Symbol.dispose]();
   });
 
   test("machined PROFILE_THRU loop_count 1, loop_rings/loops absent, one outline", async () => {

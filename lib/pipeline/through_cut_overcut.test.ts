@@ -162,13 +162,20 @@ const CLASSIFY_CONFIG: ResolvedConfig = {
 
 describe("classifyStep: kookabus P02 through-cut carries the true width", () => {
   let kernel: Kernel;
+  // Explicit 60_000 hook timeout (v426hooktimeoutcensus):
+  // createKernel first call 7.8-8.0 s under parallel load vs
+  // bun's 5 s default; record in kernel_hook_timeout_pin.test.ts.
   beforeAll(async () => {
     kernel = await createKernel();
-  });
+  }, 60_000);
+
   afterAll(() => {
-    kernel[Symbol.dispose]();
+    kernel?.[Symbol.dispose]();
   });
 
+  // 180_000 (v426hooktimeoutcensus): kookabus P02 classifyStep
+  // leg timed out at its old 60000 under fleet load ~22-26
+  // (twice, no assert failure); b14 classify-leg form.
   test("min_width 0.361 (not the 1.438 bbox lie) and perimeter 57.84 (not 83.294)", async () => {
     const tmp = "/tmp/through-cut-overcut-test";
     rmSync(tmp, { recursive: true, force: true });
@@ -187,7 +194,7 @@ describe("classifyStep: kookabus P02 through-cut carries the true width", () => 
     // offset contour, never the centred perimeter.
     expect(typeof tc!.est.shrink).toBe("number");
     expect(tc!.est.shrink!).toBeGreaterThan(0);
-  }, 60000);
+  }, 180_000);
 });
 
 // --- Test 4: the generator honours the overcut ----------------------------

@@ -68,12 +68,15 @@ const CONFIG: ResolvedConfig = {
 
 let kernel: Kernel;
 
+// Explicit 60_000 hook timeout (v426hooktimeoutcensus):
+// createKernel first call 7.8-8.0 s under parallel load vs
+// bun's 5 s default; record in kernel_hook_timeout_pin.test.ts.
 beforeAll(async () => {
   kernel = await createKernel();
-});
+}, 60_000);
 
 afterAll(() => {
-  kernel[Symbol.dispose]();
+  kernel?.[Symbol.dispose]();
 });
 
 async function classifyCircles(): Promise<PartManifest> {
@@ -106,14 +109,14 @@ describe("F13 circles classifier (annulus island + parent)", () => {
     // clears around the shallow disc's slab.
     expect(annulus.segment_count).toBeGreaterThanOrEqual(3);
     expect(annulus.est.island_count).toBe(1);
-  });
+  }, 60_000);
 
   test("the POCKET ISLAND flag fires for the annulus floor", async () => {
     const man = await classifyCircles();
     const flag = man.flags.find((f) => f.includes("POCKET ISLAND"));
     expect(flag).toBeDefined();
     expect(flag!).toContain("floor Z 4");
-  });
+  }, 60_000);
 
   test("the shallow disc + control pocket stay POCKET_D3.00 floor Z=7", async () => {
     const man = await classifyCircles();
@@ -121,5 +124,5 @@ describe("F13 circles classifier (annulus island + parent)", () => {
     expect(shallow.start_depth).toBe(0);
     expect(shallow.cut_depth).toBe(3);
     expect(shallow.floor_z).toBe(7);
-  });
+  }, 60_000);
 });

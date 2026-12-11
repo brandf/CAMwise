@@ -119,7 +119,7 @@ beforeAll(async () => {
 }, 60000);
 
 afterAll(() => {
-  kernel[Symbol.dispose]();
+  kernel?.[Symbol.dispose]();
 });
 
 /** Run classify -> orient -> layout -> plan on a fixture

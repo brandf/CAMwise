@@ -80,7 +80,7 @@ beforeAll(async () => {
 }, 180000);
 
 afterAll(() => {
-  kernel[Symbol.dispose]();
+  kernel?.[Symbol.dispose]();
 });
 
 async function classify(stepRel: string, tag: string, opts: { autoOrientChoice?: string } = {}) {

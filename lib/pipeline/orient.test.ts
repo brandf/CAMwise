@@ -90,14 +90,17 @@ const CONFIG: ResolvedConfig = {
 
 let kernel: Kernel;
 
+// Explicit 60_000 hook timeout (v426hooktimeoutcensus):
+// createKernel first call 7.8-8.0 s under parallel load vs
+// bun's 5 s default; record in kernel_hook_timeout_pin.test.ts.
 beforeAll(async () => {
   kernel = await createKernel();
   rmSync(TMP, { recursive: true, force: true });
   mkdirSync(TMP, { recursive: true });
-});
+}, 60_000);
 
 afterAll(() => {
-  kernel[Symbol.dispose]();
+  kernel?.[Symbol.dispose]();
 });
 
 /** Solids of a STEP, sorted by bbox min rounded 0.1 mm — the
@@ -229,7 +232,7 @@ describe("analyzeOrientation vs Python analyze_orientation", () => {
       }
       expect(a.up_area_mm2).toBe(c.up);
       expect(a.down_area_mm2).toBe(c.down);
-    });
+    }, 60_000);
   }
 });
 
@@ -291,7 +294,7 @@ describe("searchOrientations on container (Python reference)", () => {
       if (res.bestSolid !== null && res.best?.orientation !== "+Z") {
         kernel.release(res.bestSolid);
       }
-    });
+    }, 60_000);
   }
 });
 
@@ -449,7 +452,7 @@ describe("classifyStep autoOrient", () => {
     });
     expect(oriented.parts[0]!.layers.length).toBe(2);
     expect(oriented.parts[0]!.flags).toEqual([]);
-  });
+  }, 60_000);
 
   test("eight_parts P07 alone: ambiguous seeds the AUTO-ORIENT flag first", async () => {
     const step = join(REPO, "test/eight-parts-p07.step");
@@ -460,7 +463,7 @@ describe("classifyStep autoOrient", () => {
     expect(res.parts[0]!.flags[0]).toBe(
       "AUTO-ORIENT AMBIGUOUS — classified as-is (GUESS — no orientation choice recorded), check orientation: no dominant prismatic axis (best X 49% of face area) — part is not clearly 2.5D along one axis; answer with --orient-choice +X | -X | +Y | -Y | +Z | -Z | as-is",
     );
-  });
+  }, 60_000);
 
   test("container as-is: solids[0] needs no flip, so autoOrient is a no-op", async () => {
     const step = join(REPO, "test/container.step");
@@ -477,5 +480,5 @@ describe("classifyStep autoOrient", () => {
     expect(oriented.parts.map((p: PartManifest) => p.flags)).toEqual(
       plain.parts.map((p: PartManifest) => p.flags),
     );
-  });
+  }, 60_000);
 });

@@ -47,7 +47,10 @@
 // measured in machinedtimeout — cheap, stays), drill_cliff
 // 30 s, stored_est_fallback 60 s. Untimed heavy legs found
 // and swept to 60_000 (stages last leg to its siblings'
-// 120_000): b12 classify legs 3.15-4.69 s, f13 classify legs
+// 120_000; finding6/through_cut kookabus P02 classify legs
+// raised 60000 -> 180_000 after timing out at 60 s twice
+// under fleet load ~22-26 with no assert failure, the b14
+// form): b12 classify legs 3.15-4.69 s, f13 classify legs
 // 1.03-7.11 s (first leg over the 5 s default unloaded),
 // kernel import/export legs 1.49/3.41 s, nurbs kernel legs
 // 0.01-1.48 s, orient analyze/search/classify legs

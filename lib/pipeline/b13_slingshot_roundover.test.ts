@@ -78,7 +78,7 @@ beforeAll(async () => {
 }, 180000);
 
 afterAll(() => {
-  kernel[Symbol.dispose]();
+  kernel?.[Symbol.dispose]();
 });
 
 function facesOf(e: PostProcessEntry): number {

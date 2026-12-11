@@ -90,6 +90,9 @@ const CONFIG: ResolvedConfig = {
 let kernel: Kernel;
 let noFuseKernel: Kernel;
 
+// Explicit 60_000 hook timeout (v426hooktimeoutcensus):
+// createKernel first call 7.8-8.0 s under parallel load vs
+// bun's 5 s default; record in kernel_hook_timeout_pin.test.ts.
 beforeAll(async () => {
   kernel = await createKernel();
   // The kernel is a plain object of closures over the raw
@@ -103,10 +106,10 @@ beforeAll(async () => {
       throw new Error("forced fuse failure (profile tie-break pin)");
     },
   };
-});
+}, 60_000);
 
 afterAll(() => {
-  kernel[Symbol.dispose]();
+  kernel?.[Symbol.dispose]();
 });
 
 interface Ent {

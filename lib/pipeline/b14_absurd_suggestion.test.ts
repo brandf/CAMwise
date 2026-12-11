@@ -94,7 +94,7 @@ beforeAll(async () => {
 }, 180000);
 
 afterAll(() => {
-  kernel[Symbol.dispose]();
+  kernel?.[Symbol.dispose]();
 });
 
 /** Minimal buildReport args: no material, no placements, no parts,

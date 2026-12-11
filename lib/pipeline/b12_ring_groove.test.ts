@@ -64,12 +64,15 @@ const CONFIG: ResolvedConfig = {
 
 let kernel: Kernel;
 
+// Explicit 60_000 hook timeout (v426hooktimeoutcensus):
+// createKernel first call 7.8-8.0 s under parallel load vs
+// bun's 5 s default; record in kernel_hook_timeout_pin.test.ts.
 beforeAll(async () => {
   kernel = await createKernel();
-});
+}, 60_000);
 
 afterAll(() => {
-  kernel[Symbol.dispose]();
+  kernel?.[Symbol.dispose]();
 });
 
 async function classifyRing(): Promise<PartManifest> {
@@ -113,7 +116,7 @@ describe("B12 ring groove mischaracterized", () => {
     // The old recommendation is gone (the step text still mentions a
     // roundover bit — only to say it cannot cut a groove).
     expect(flag!).not.toContain("roundover bit R5.00");
-  });
+  }, 60_000);
 
   test("the two R1 beads stay fillets (no overreach)", async () => {
     const man = await classifyRing();
@@ -126,7 +129,7 @@ describe("B12 ring groove mischaracterized", () => {
     // The outer bead keeps its router-table call; the inner bead keeps
     // its decision_needed call (its location is genuinely unnamed).
     expect(r1.map((e) => e.method).sort()).toEqual(["decision_needed", "router_table"]);
-  });
+  }, 60_000);
 
   test("method counts are unchanged (2 decision_needed, 1 router_table)", async () => {
     const man = await classifyRing();
@@ -135,5 +138,5 @@ describe("B12 ring groove mischaracterized", () => {
       counts[e.method] = (counts[e.method] ?? 0) + 1;
     }
     expect(counts).toEqual({ decision_needed: 2, router_table: 1 });
-  });
+  }, 60_000);
 });

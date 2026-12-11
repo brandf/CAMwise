@@ -245,6 +245,9 @@ describe("nurbs evaluator: sculpted dome vs the kernel", () => {
   let data: NurbsSurfaceData;
   let uv: [number, number, number, number];
 
+  // Explicit 60_000 hook timeout (v426hooktimeoutcensus):
+  // createKernel first call 7.8-8.0 s under parallel load vs
+  // bun's 5 s default; record in kernel_hook_timeout_pin.test.ts.
   beforeAll(async () => {
     kernel = await createKernel();
     const shape = kernel.importStep(readFileSync(`${REPO}test/sculpted_dome.step`, "utf-8"));
@@ -263,10 +266,10 @@ describe("nurbs evaluator: sculpted dome vs the kernel", () => {
     if (found === null || foundUv === null) throw new Error("no bspline face in the dome fixture");
     data = found;
     uv = foundUv;
-  });
+  }, 60_000);
 
   afterAll(() => {
-    kernel[Symbol.dispose]();
+    kernel?.[Symbol.dispose]();
   });
 
   test("points and normals agree with the kernel", () => {
@@ -303,7 +306,7 @@ describe("nurbs evaluator: sculpted dome vs the kernel", () => {
     }
     expect(worstP).toBeLessThan(1e-6);
     expect(worstN).toBeLessThan(1e-6);
-  });
+  }, 60_000);
 
   test("height inversion agrees with the kernel", () => {
     const [uMin, uMax, vMin, vMax] = uv;
@@ -323,7 +326,7 @@ describe("nurbs evaluator: sculpted dome vs the kernel", () => {
     // Outside the patch: null.
     expect(nurbsSurfaceHeightAt(data, uv, -5, 20)).toBeNull();
     expect(nurbsSurfaceHeightAt(data, uv, 30, 45)).toBeNull();
-  });
+  }, 60_000);
 
   test("column heights cover the footprint and stay in range", () => {
     const cols = sampleSurfaceColumns(data, uv, 0.25, 0.1, [0, 0, 60, 40]);
@@ -341,7 +344,7 @@ describe("nurbs evaluator: sculpted dome vs the kernel", () => {
     expect(Math.max(...zs)).toBeLessThanOrEqual(11.99);
     // The UV domain is the unit square for this fixture.
     expect(nurbsUvDomain(data)).toEqual([0, 1, 0, 1]);
-  });
+  }, 60_000);
   test("dome: centres sit R above the surface along the normal", () => {
     const surface: FinishSurface = {
       kind: "bspline",
@@ -377,5 +380,5 @@ describe("nurbs evaluator: sculpted dome vs the kernel", () => {
         expect(dz).toBeLessThanOrEqual(R / 0.9);
       }
     }
-  });
+  }, 60_000);
 });

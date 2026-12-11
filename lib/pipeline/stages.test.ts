@@ -118,14 +118,17 @@ const CONFIG: ResolvedConfig = {
 
 let kernel: Kernel;
 
+// Explicit 60_000 hook timeout (v426hooktimeoutcensus):
+// createKernel first call 7.8-8.0 s under parallel load vs
+// bun's 5 s default; record in kernel_hook_timeout_pin.test.ts.
 beforeAll(async () => {
   kernel = await createKernel();
   rmSync(TMP, { recursive: true, force: true });
   mkdirSync(TMP, { recursive: true });
-});
+}, 60_000);
 
 afterAll(() => {
-  kernel[Symbol.dispose]();
+  kernel?.[Symbol.dispose]();
 });
 
 /** |a - b| <= tol, with a readable failure. */
@@ -584,5 +587,5 @@ describe("stages: classifyStep is untouched by the wiring", () => {
     expect(job.layout).toEqual([]);
     expect(job.spacing).toBeNull();
     expect(job.suggested_material).toBeNull();
-  });
+  }, 120_000);
 });

@@ -17,12 +17,15 @@ const REPO = new URL("../../", import.meta.url).pathname;
 
 let kernel: Kernel;
 
+// Explicit 60_000 hook timeout (v426hooktimeoutcensus):
+// createKernel first call 7.8-8.0 s under parallel load vs
+// bun's 5 s default; record in kernel_hook_timeout_pin.test.ts.
 beforeAll(async () => {
   kernel = await createKernel();
-});
+}, 60_000);
 
 afterAll(() => {
-  kernel[Symbol.dispose]();
+  kernel?.[Symbol.dispose]();
 });
 
 /** Run fn with process.stdout.write intercepted; returns the
@@ -71,7 +74,7 @@ describe("exportStep stdout isolation", () => {
       kernel.exportStep(solid);
     });
     expect(writes2).toEqual([]);
-  });
+  }, 60_000);
 });
 
 describe("makeFace / translate / fuseFaces (silhouette fuse, V4.25)", () => {
@@ -136,5 +139,5 @@ describe("makeFace / translate / fuseFaces (silhouette fuse, V4.25)", () => {
     const fh = kernel.getSubShapes(fusedHalf, "face");
     expect(fh.length).toBe(1);
     expect(kernel.getSurfaceArea(fh[0]!)).toBeCloseTo(12637.039, 2);
-  });
+  }, 60_000);
 });

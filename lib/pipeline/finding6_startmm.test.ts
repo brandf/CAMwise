@@ -119,13 +119,20 @@ const CLASSIFY_CONFIG: ResolvedConfig = {
 
 describe("classifyStep: kookabus P02 through-cut carries per-loop starts", () => {
   let kernel: Kernel;
+  // Explicit 60_000 hook timeout (v426hooktimeoutcensus):
+  // createKernel first call 7.8-8.0 s under parallel load vs
+  // bun's 5 s default; record in kernel_hook_timeout_pin.test.ts.
   beforeAll(async () => {
     kernel = await createKernel();
-  });
+  }, 60_000);
+
   afterAll(() => {
-    kernel[Symbol.dispose]();
+    kernel?.[Symbol.dispose]();
   });
 
+  // 180_000 (v426hooktimeoutcensus): kookabus P02 classifyStep
+  // leg timed out at its old 60000 under fleet load ~22-26
+  // (twice, no assert failure); b14 classify-leg form.
   test("loops[4] with start_mm at the loops' true starts, in generator order", async () => {
     const tmp = "/tmp/finding6-startmm-test";
     rmSync(tmp, { recursive: true, force: true });
@@ -163,7 +170,7 @@ describe("classifyStep: kookabus P02 through-cut carries per-loop starts", () =>
     );
     expect(Math.abs(path - 121.301)).toBeLessThanOrEqual(1);
     expect(Math.abs(ret - 77.963)).toBeLessThanOrEqual(1);
-  }, 60000);
+  }, 180_000);
 });
 
 // --- Test 2: estProfile prices the true horizontal approaches -------------

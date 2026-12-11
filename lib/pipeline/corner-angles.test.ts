@@ -140,12 +140,15 @@ describe("pocketCornerAngles (V3 _pocket_corner_angles port)", () => {
 describe("classifier emission (end to end)", () => {
   let kernel: Kernel;
 
+  // Explicit 60_000 hook timeout (v426hooktimeoutcensus):
+  // createKernel first call 7.8-8.0 s under parallel load vs
+  // bun's 5 s default; record in kernel_hook_timeout_pin.test.ts.
   beforeAll(async () => {
     kernel = await createKernel();
-  });
+  }, 60_000);
 
   afterAll(() => {
-    kernel[Symbol.dispose]();
+    kernel?.[Symbol.dispose]();
   });
 
   async function layerEst(fixture: string, stepPath: string, layerName: string) {
