@@ -101,12 +101,17 @@ const partialWith = (collapse: unknown, notches: unknown = []) =>
     tool, st, [],
   );
 const flown = partialWith(9999); // no vanishing loop: today's price
-const skipDelta = -Math.hypot(26.6, 8) / 30; // -0.925899 s
+// Composed delta on the stack: helicalvanishfinish (landed)
+// drops the flat revolution + entry too, so the vanishing
+// loop's whole price goes: flat 26.6/30 + helical
+// hypot(26.6,8)/30 + entry bundle = 2.772566 s measured
+// fresh (helical-only slice pin was -0.925899).
+const skipDelta = -2.7725656292370395;
 
 describe("estFinish helical: collapse-proven vanishing loop prices no hypot", () => {
   test("partial pocket collapse 3.0 < toolR: drops hypot(26.6,8)", () => {
     expect(partialWith(3.0) - flown).toBeCloseTo(skipDelta, 9);
-    expect(partialWith(3.0) - flown).toBeCloseTo(-0.925899, 6);
+    expect(partialWith(3.0) - flown).toBeCloseTo(-2.772566, 6);
     expect(partialWith(0) - flown).toBeCloseTo(skipDelta, 9);
   });
 
@@ -127,8 +132,10 @@ describe("estFinish helical: collapse-proven vanishing loop prices no hypot", ()
       pocket({ ...p03, loop_rings: [ring(63, 8, 9999), ring(27, 8, 0.776)] }, 4.2),
       tool159, st, [],
     );
-    expect(partialVanish - control).toBeCloseTo(-Math.hypot(20.65, 4.2) / 8, 9);
-    expect(partialVanish - control).toBeCloseTo(-2.634099, 6);
+    // Composed with vanishfinish flat/entry: -7.472008
+    // measured on stack (helical-only was -2.634099).
+    expect(partialVanish - control).toBeCloseTo(-7.472007990140774, 9);
+    expect(partialVanish - control).toBeCloseTo(-7.472008, 6);
   });
 
   test("through-cut partial vanishes the same way", () => {
@@ -230,14 +237,16 @@ describe("estFinish helical: collapse-proven vanishing loop prices no hypot", ()
         tool, st,
       );
     expect(outer(3.0)).toBe(outer(9999));
-    // contourPerim <= 0 already zeroed: no resurrection, the
-    // approach bundle stands exactly as today.
+    // contourPerim <= 0 with collapse-proven vanishing
+    // records: enteredMain=0 zeroes the approach bundle too
+    // (vanishfinish composition; no-record bundle is 1.92).
     const dead = { perimeter_mm: 30, loop_count: 2, shrink: 16 };
     expect(
       estFinish(pocket({ ...dead, loop_rings: [ring(29, 0, 0.1), ring(1, 16, 0.1)] }), tool, st, []),
-    ).toBe(estFinish(pocket(dead), tool, st, []));
-    // contour_i <= 0 loop already dropped: collapse on it
-    // changes nothing further (no double skip).
+    ).toBe(0);
+    // contour_i <= 0 loop already dropped from helical;
+    // collapse proof additionally drops its flat/entry
+    // (vanishfinish composition, measured on stack).
     const neg = { perimeter_mm: 250.8, loop_count: 2, shrink: 16 };
     const negControl = estFinish(
       pocket({ ...neg, loop_rings: [ring(20.4, 8, 9999), ring(230.4, 8, 9999)] }),
@@ -245,6 +254,7 @@ describe("estFinish helical: collapse-proven vanishing loop prices no hypot", ()
     );
     expect(
       estFinish(pocket({ ...neg, loop_rings: [ring(20.4, 8, 1.0), ring(230.4, 8, 9999)] }), tool, st, []),
-    ).toBe(negControl);
+    ).toBeCloseTo(14.631868, 6);
+    expect(negControl).toBeCloseTo(15.425201, 6);
   });
 });

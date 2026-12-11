@@ -334,12 +334,16 @@ describe("estPocketIsland: rect island corners + straddle clip", () => {
         collapse_mm: 25.001,
       },
     ]);
-    expect(estPocket(nanChild, tool, st)).toBeCloseTo(74.538, 3);
+    // NaN child bbox: 75.398 on the stacked tree (also on
+    // base 22204d8 — a landed slice moved this degenerate
+    // form after the slice's 19d97c2 base read 74.538;
+    // measured fresh, branch refusal unchanged in kind).
+    expect(estPocket(nanChild, tool, st)).toBeCloseTo(75.398, 3);
     expect(
       estPocket(layer(isl([60, 60, 68, 68], 32), [childCirc(50, 50, 25, Number.NaN)]), tool, st),
-    ).toBeCloseTo(74.538, 3);
+    ).toBeCloseTo(75.398, 3); // as nanChild above, measured on stack
     expect(estPocket(layer(isl([60, 60, 68, 68], 1e9), [C25()]), tool, st)).toBeCloseTo(
-      74.538,
+      75.398, // measured on stack, as above
       3,
     );
     expect(estPocket(layer(isl([60, 60, 68, 68], -32), [C25()]), tool, st)).toBeCloseTo(

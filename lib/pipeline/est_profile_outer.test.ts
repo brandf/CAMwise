@@ -204,14 +204,15 @@ describe("estProfile outer contour: exact outward factor", () => {
     expect(
       estProfile(layer({ ...base, contour_arcs: [[-3.142, 7]] }), big, st),
     ).toBeCloseTo(21.518, 3);
-    // theta past the semicircular window (hook -270deg): no
-    // term, the factor price stands as the bound (21.063).
+    // theta past the semicircular window (hook -270deg):
+    // hookarcbite term prices it on the stack (19.475
+    // measured; factor bound was 21.063).
     expect(
       estProfile(layer({ ...base, contour_arcs: [[-4.712, 5]] }), big, st),
-    ).toBeCloseTo(21.063, 3);
+    ).toBeCloseTo(19.475, 3);
     expect(
       estProfile(layer({ ...base, contour_arcs: [[-3.16, 5]] }), big, st),
-    ).toBeCloseTo(21.518, 3);
+    ).toBeCloseTo(21.040, 3); // hook window, measured on stack
     // Bogus radius: no term, never a negative/NaN contour.
     expect(
       estProfile(layer({ ...base, contour_arcs: [[-3.142, -5]] }), big, st),
@@ -1045,7 +1046,9 @@ describe("estProfile/estFinish outer-channel trim (v426nonrecttrimrecord)", () =
     expect(estProfile(L, tool, st)).toBeCloseTo(27.158, 3);
   });
 
-  test("arc-bottom w4 h18 with the record: estProfile 27.160, not 30.955", () => {
+  test("arc-bottom w4 h18 with the record: estProfile 26.968, not 30.955", () => {
+    // Bite arc term composes with the channel correction
+    // (27.160 channel-only); measured on stack.
     const L = layer({
       perimeter_mm: 238.283, depth_mm: 8, loop_count: 1,
       contour_sharp: 12, contour_round: 21.425,
@@ -1053,7 +1056,7 @@ describe("estProfile/estFinish outer-channel trim (v426nonrecttrimrecord)", () =
       contour_round_joins: joins(6),
       contour_outer_channels: [[4, 42.283, 0, 2.031]],
     });
-    expect(estProfile(L, tool, st)).toBeCloseTo(27.16, 3);
+    expect(estProfile(L, tool, st)).toBeCloseTo(26.968, 3);
   });
 
   test("unequal sides w4 h20/10 with the record: estProfile 27.160, not 28.382", () => {
@@ -1233,14 +1236,16 @@ describe("hook concave arc bound (v426hookarcbite)", () => {
     expect(estFinish(socket([[-4.712, 5]]), tool, st)).toBeCloseTo(20.726, 3);
   });
 
-  test("control bite theta=-3.142: sibling window, no hook term", () => {
+  test("control bite theta=-3.142: sibling bite window prices, no hook term", () => {
     const bite = layer({
       perimeter_mm: 125.708, depth_mm: 8, loop_count: 1,
       contour_sharp: 12, contour_round: 14.283,
       contour_round_joins: joins(4),
       contour_arcs: [[-3.142, 5]],
     });
-    expect(estProfile(bite, makeEndmill(12.7, st), st)).toBeCloseTo(21.518, 3);
+    // Bite term (landed) prices 21.049; hook term does not
+    // double-charge the sibling window.
+    expect(estProfile(bite, makeEndmill(12.7, st), st)).toBeCloseTo(21.049, 3);
   });
 
   test("controls bogus arcs keep factor price: theta -7 / r -5 / NaN / r 0", () => {

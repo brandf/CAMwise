@@ -1676,7 +1676,7 @@ describe("contourFactors outerChannels (v426nonrecttrimrecord)", () => {
   test("rect notch, V-notch, bite, tab, rect carry no channel record", () => {
     const rectNotch = poly([[0,0],[50,0],[50,50],[27,50],[27,30],[23,30],[23,50],[0,50]]);
     expect(contourFactors(rectNotch).outerChannels).toEqual([]);
-    expect(contourFactors(rectNotch).outerNotches).toEqual([[4, 20]]);
+    expect(contourFactors(rectNotch).outerNotches).toEqual([[4, 20, -1, -1]]);
     const v = poly([[0,0],[50,0],[50,50],[27,50],[25,30],[23,50],[0,50]]);
     expect(contourFactors(v).outerChannels).toEqual([]);
     const bite: ClassSeg[] = [
@@ -1693,7 +1693,7 @@ describe("contourFactors outerChannels (v426nonrecttrimrecord)", () => {
 
   test("wide mouth with inner rect neck: rect record stands, no channel", () => {
     const wide = poly([[0,0],[50,0],[50,50],[35,50],[35,44],[27,44],[27,30],[23,30],[23,44],[15,44],[15,50],[0,50]]);
-    expect(contourFactors(wide).outerNotches).toEqual([[4, 14]]);
+    expect(contourFactors(wide).outerNotches).toEqual([[4, 14, 8, 8]]);
     expect(contourFactors(wide).outerChannels).toEqual([]);
   });
 
@@ -1706,8 +1706,6 @@ describe("contourFactors outerChannels (v426nonrecttrimrecord)", () => {
       expect(r[1]).toBeCloseTo(60, 6);
     }
   });
-});
-
 });
 
 // filletedTipArcs (v426hairpinfilletedtip, hairpinsteiner

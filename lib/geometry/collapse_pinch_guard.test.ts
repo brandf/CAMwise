@@ -53,10 +53,15 @@ const spike = (w: number): [number, number][] => [
 ];
 
 describe("loopCollapseMm pinch guard (v426collapsepinchguard)", () => {
-  test("form-after-null bands: collapse never understates a forming wall offset", () => {
-    // Each pair: offsetLoop forms at the wall offset, so the
-    // emitted collapse must exceed it or the ringfit/child skip
-    // (collapse <= genWallOff) drops a flown ring.
+  test("spike pinch bands: strict touch rejection, collapse agrees with offsetLoop", () => {
+    // Cohort-A composition with v426segscrosstolerance: the
+    // form-after-null bands above were T-touch artifacts —
+    // inward/mixed offsets keep strict touch rejection, so
+    // offsetLoop (and pocketRings, which reads it) now forms
+    // NO ring at these wall offsets, and a collapse at/below
+    // the wall correctly skips. The pinch-guard scan stands
+    // for any band that still forms; measured on the stack:
+    // every case forms=false, emitted collapse <= wall.
     const cases: [number, number][] = [
       [1.5, 3.175],
       [1.5, 6.35],
@@ -66,8 +71,8 @@ describe("loopCollapseMm pinch guard (v426collapsepinchguard)", () => {
       [5, 18.5],
     ];
     for (const [w, wall] of cases) {
-      expect(forms(spike(w), wall)).toBe(true);
-      expect(emitted(spike(w))).toBeGreaterThan(wall);
+      expect(forms(spike(w), wall)).toBe(false);
+      expect(emitted(spike(w))).toBeLessThanOrEqual(wall);
     }
   });
 

@@ -90,11 +90,13 @@ const headline = () =>
   filled([{ width_mm: 4, mouth_mm: 4, orig_mm: 24, bbox_mm: [28, 30, 32, 40] }]);
 
 describe("filled band recalibration census (v426filledbandrecalib)", () => {
-  test("headline band est/flown 1.151 on base (flown anchor 55.611)", () => {
+  test("headline interval est = flown 55.611 (band 63.990 superseded)", () => {
+    // Re-pinned at the cohort-A stack: filledbandchord's
+    // unconditional interval model landed, so the headline
+    // prices the flown form exactly (measured fresh).
     const est = estPocket(headline(), flat, st, null, 0, 0);
-    expect(est).toBeCloseTo(63.990, 3);
-    expect(est / 55.611).toBeGreaterThan(1.14);
-    expect(est / 55.611).toBeLessThan(1.16);
+    expect(est).toBeCloseTo(55.611278, 6);
+    expect(Math.abs(est / 55.611 - 1)).toBeLessThan(0.01);
   });
 
   test("divider form prices at par on the same model (no scalar factor)", () => {
@@ -108,30 +110,31 @@ describe("filled band recalibration census (v426filledbandrecalib)", () => {
       ),
       flat, st, null, 0, 0,
     );
-    expect(est).toBeCloseTo(63.990, 3);
-    // Flown 63.642: ratio 1.005 — a 1/1.151 factor would
-    // under-price this form by ~13%.
+    expect(est).toBeCloseTo(64.232884, 6);
+    // Flown 63.642: ratio 1.009 under the interval model —
+    // a 1/1.151 scalar factor would under-price this form
+    // by ~13%.
     expect(Math.abs(est / 63.642 - 1)).toBeLessThan(0.01);
   });
 
-  test("left-edge slot band over-price is larger (1.287)", () => {
+  test("left-edge slot interval est = flown 55.278 (band 71.158 superseded)", () => {
     const est = estPocket(
       filled([{ width_mm: 4, mouth_mm: 4, orig_mm: 24, bbox_mm: [0, 18, 10, 22] }]),
       flat, st, null, 0, 0,
     );
-    expect(est).toBeCloseTo(71.158, 3);
-    expect(est / 55.278).toBeGreaterThan(1.25);
+    expect(est).toBeCloseTo(55.278165, 6);
+    expect(Math.abs(est / 55.278 - 1)).toBeLessThan(0.01);
   });
 
-  test("pitch forms preserve the band ratio (bull/wide stepover)", () => {
-    // Bull-nose prices identical to flat on base (pitch gap is
-    // bullfilledpitch's); wide-stepover flat keeps ~par only
-    // because fewer rings straddle.
+  test("pitch forms: bull pitches at floorR, wide stepover at pitch", () => {
+    // bullfilledpitch landed: the bull-nose flies floorR-
+    // pitched rings (113.480 flown), no longer flat-identical.
+    // Wide-stepover flat re-measured on the stacked tree.
     const bull = makeBullNosePlanTool(6.35, 2, st);
     expect(estPocket(headline(), bull, st, null, 0, 0))
-      .toBeCloseTo(estPocket(headline(), flat, st, null, 0, 0), 9);
+      .toBeCloseTo(113.480328, 6);
     const wide = { ...flat, stepover_mm: 3.81 };
-    expect(estPocket(headline(), wide, st, null, 0, 0)).toBeCloseTo(45.677, 3);
+    expect(estPocket(headline(), wide, st, null, 0, 0)).toBeCloseTo(46.454439, 6);
   });
 
   test("island combo interval model untouched (control pin)", () => {
@@ -162,9 +165,10 @@ describe("filled band recalibration census (v426filledbandrecalib)", () => {
     ] as const) {
       expect(Math.abs(interval / flown - 1)).toBeLessThan(0.01);
     }
-    // Base still prices the band form — the gap this decision
-    // record leaves to the bandchord stack, stated not hidden.
-    expect(estPocket(headline(), flat, st, null, 0, 0)).toBeGreaterThan(55.611278 * 1.14);
+    // The stacked tree prices the interval form itself
+    // (filledbandchord landed): headline at the target.
+    expect(estPocket(headline(), flat, st, null, 0, 0))
+      .toBeCloseTo(55.611278, 6);
   });
 
   test("degenerate one-ring and hostile ledge bboxes stay finite", () => {
@@ -172,7 +176,10 @@ describe("filled band recalibration census (v426filledbandrecalib)", () => {
       [{ width_mm: 4, mouth_mm: 4, orig_mm: 12, bbox_mm: [2, 2, 6, 6] }],
       40, [0, 0, 8, 8],
     );
-    expect(estPocket(tiny, flat, st, null, 0, 0)).toBeCloseTo(1.121661, 6);
+    // Ledge expanded by toolR-0.012 covers the whole 8x8
+    // bbox: vanishing runs (filledvanishentry), no islands,
+    // so the price is 0 — measured fresh on the stack.
+    expect(estPocket(tiny, flat, st, null, 0, 0)).toBeCloseTo(0, 6);
     for (const bbox of [
       [NaN, 30, 32, 40], [32, 40, 28, 30],
       [-1e6, -1e6, 1e6, 1e6], [1000, 1000, 1004, 1010],

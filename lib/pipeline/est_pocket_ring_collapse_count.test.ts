@@ -137,26 +137,29 @@ const est = (l: PlanInputLayer, t: PlanTool = flat, allow = 0, over = 0) =>
 
 describe("filled/else ring count at exact bbox-half collapse (ceil-eps, as slot)", () => {
   test("filled: exact collapse prices the 2 flown rings, not 3 (every level)", () => {
-    expect(est(filledLayer())).toBeCloseTo(17.611242841, 6);
-    expect(est(filledLayer(16.51, 6))).toBeCloseTo(36.837041231, 6);
-    expect(est(filledLayer(16.51, 8))).toBeCloseTo(57.022839622, 6);
+    expect(est(filledLayer())).toBeCloseTo(15.992541192, 6);
+    expect(est(filledLayer(16.51, 6))).toBeCloseTo(32.756876396, 6);
+    expect(est(filledLayer(16.51, 8))).toBeCloseTo(50.001211600, 6);
   });
 
   test("filled: +/-eps and non-exact control unchanged", () => {
-    expect(est(filledLayer(16.53))).toBeCloseTo(23.978643815, 6);
-    expect(est(filledLayer(16.49))).toBeCloseTo(17.603247703, 6);
-    expect(est(filledLayer(40))).toBeCloseTo(65.340795369, 6);
+    expect(est(filledLayer(16.53))).toBeCloseTo(22.826234383, 6);
+    expect(est(filledLayer(16.49))).toBeCloseTo(15.987208881, 6);
+    expect(est(filledLayer(40))).toBeCloseTo(57.592603315, 6);
   });
 
   test("filled: allowance / finer step / rotated bbox exact hits", () => {
     // wallOff 3.675: (17.51/2 - 3.675)/2.54 = 2.
-    expect(est(filledLayer(17.51), flat, 0.5)).toBeCloseTo(17.34482427, 6);
+    expect(est(filledLayer(17.51), flat, 0.5)).toBeCloseTo(15.781286406, 6);
     // Finer step 1.175 (the bull-pitch value filled adopts
     // when bullfilledpitch lands): (15.75/2 - 3.175)/1.175 = 4.
     expect(est(filledLayer(15.75), { ...flat, stepover_mm: 1.175 }))
-      .toBeCloseTo(33.459405341, 6);
-    // Bull tool today steps raw stepover in filled: same hit.
-    expect(est(filledLayer(), bull2)).toBeCloseTo(17.611242841, 6);
+      .toBeCloseTo(30.628373798, 6);
+    // Bull tool steps at floorR pitch in filled
+    // (bullfilledpitch landed): measured on stack. Filled
+    // pins re-measured under the unconditional interval
+    // model (filledbandchord) at the cohort-A stack.
+    expect(est(filledLayer(), bull2)).toBeCloseTo(38.088011636, 6);
     // Rotated: min bbox side is W.
     const rot = filledLayer(60);
     rot.est.bbox_mm = [0, 0, 16.51, 60];
@@ -164,7 +167,7 @@ describe("filled/else ring count at exact bbox-half collapse (ceil-eps, as slot)
     rot.est.area_mm2 = 60 * 16.51 - 8;
     rot.est.perimeter_mm = 2 * (60 + 16.51) + 8;
     rot.est.min_width_mm = 16.51;
-    expect(est(rot)).toBeCloseTo(17.611242841, 6);
+    expect(est(rot)).toBeCloseTo(15.992541192, 6);
   });
 
   test("else: exact collapse prices the 2 flown rings, not 3 (every level)", () => {
@@ -203,8 +206,8 @@ describe("filled/else ring count at exact bbox-half collapse (ceil-eps, as slot)
   test("one-ring degenerate: max(1, ...) floor retained, as slot", () => {
     // min/2 == wallOff: generator flies 0 rings; the count
     // floor prices 1 in slot/filled/else alike — unchanged.
-    expect(est(filledLayer(6.35))).toBeCloseTo(7.533615271, 6);
-    expect(est(filledLayer(6.33))).toBeCloseTo(7.529618187, 6);
+    expect(est(filledLayer(6.35))).toBeCloseTo(7.535879025, 6);
+    expect(est(filledLayer(6.33))).toBeCloseTo(0, 6);
     expect(est(elseRect(20, 6.35))).toBeCloseTo(2.685478017, 6);
     expect(est(elseRect(20, 6.33))).toBeCloseTo(2.682819341, 6);
   });

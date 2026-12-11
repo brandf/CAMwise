@@ -67,8 +67,9 @@ import { join } from "node:path";
 
 const REPO = new URL("../../", import.meta.url).pathname;
 
-// Every createKernel beforeAll file except the
-// helicalhooktimeout-owned profile_helical_unequal (above).
+// Every createKernel beforeAll file, including
+// profile_helical_unequal (helicalhooktimeout landed; its
+// hook carries 60_000 and a guarded dispose, same form).
 const HOOK_FILES = [
   "lib/geometry/nurbs.test.ts",
   "lib/kernel/kernel.test.ts",
@@ -85,6 +86,7 @@ const HOOK_FILES = [
   "lib/pipeline/finding6_startmm.test.ts",
   "lib/pipeline/orient.test.ts",
   "lib/pipeline/profile_helical_outer_factor.test.ts",
+  "lib/pipeline/profile_helical_unequal.test.ts",
   "lib/pipeline/profile_tiebreak.test.ts",
   "lib/pipeline/stages.test.ts",
   "lib/pipeline/through_cut_overcut.test.ts",

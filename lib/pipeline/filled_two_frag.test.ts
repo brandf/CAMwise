@@ -31,6 +31,11 @@
 // decomposes the delta; fragment-order rapids).
 //
 // Run: bun test lib/pipeline/filled_two_frag.test.ts (pure).
+// Cohort-A stack re-pin: filledbandchord's unconditional
+// interval ring model landed ahead of this slice, so the
+// band-model pins below re-measured fresh on the stacked
+// tree (interval survivors = fragments, runs = interval
+// count); the slice's geometry assertions stand.
 import { describe, test, expect } from "bun:test";
 import {
   estPocket,
@@ -95,7 +100,7 @@ describe("filled two-fragment near ring carries both fragments (v426filledfrag)"
     // fragment order; measured fresh on branch, decomposed
     // in filled_zero_main.test.ts.
     void runLens;
-    expect(got).toBeCloseTo(149.06625948070686, 6);
+    expect(got).toBeCloseTo(132.12754325657485, 6); // interval model, measured on stack
   });
 
   test("control: band 10-14 has no two-fragment ring, total unchanged", () => {
@@ -103,6 +108,6 @@ describe("filled two-fragment near ring carries both fragments (v426filledfrag)"
     // of the band (closed). Measured on base a0f3ee6; the fix
     // must not move a pocket with no two-fragment ring.
     const got = estPocket(filledLayer(10, 14), tool, st);
-    expect(got).toBeCloseTo(140.04591017045396, 6);
+    expect(got).toBeCloseTo(123.63173436134727, 6); // interval model, measured on stack
   });
 });

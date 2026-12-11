@@ -121,8 +121,10 @@ describe("estProfile: per-lobe entry/reposition/helical from loop_outlines", () 
   test("small dumbbell: placed-0 lobes repositioned, no diagonal, +7.191 s", () => {
     expect(delta(layer(78, { loop_outlines: [records(SMALL)] }))).toBeCloseTo(7.191, 3);
   });
-  test("full-coverage lobe plunges to tabHeight at bottom, +7.033 s", () => {
-    expect(delta(layer(116, { loop_outlines: [records(FULL)] }))).toBeCloseTo(7.033, 3);
+  test("full-coverage lobe plunges to tabHeight at bottom, +7.013 s", () => {
+    // -0.020 vs slice pin: tabbedretractrapid full-loop
+    // rapid correction landed in base; measured on stack.
+    expect(delta(layer(116, { loop_outlines: [records(FULL)] }))).toBeCloseTo(7.013, 3);
   });
   test("mixed wires: pinched dumbbell + null rect, 3 flown vs 2 wires, +4.992 s", () => {
     const L = layer(126, {
@@ -134,7 +136,7 @@ describe("estProfile: per-lobe entry/reposition/helical from loop_outlines", () 
       ],
       loop_outlines: [records(SMALL), null],
     });
-    expect(delta(L)).toBeCloseTo(4.992, 3);
+    expect(delta(L)).toBeCloseTo(4.972, 3); // retract-rapid -0.020, measured on stack
   });
   test("tab-less big dumbbell: levels4 entries + bottom reposition, +9.520 s", () => {
     const st = settings({ count: 4, enabled: false, length_mm: 5, thickness_mm: 1 });
@@ -154,8 +156,11 @@ describe("estProfile: per-lobe entry/reposition/helical from loop_outlines", () 
   test("control: single surviving lobe unchanged, delta 0 exact", () => {
     expect(delta(layer(140, { loop_outlines: [records(UNEQ)] }))).toBe(0);
   });
-  test("control: offset-failed wire excluded (EM12.70 no lobe), delta 0 exact", () => {
-    expect(delta(layer(78, { loop_outlines: [records(SMALL)] }), tool127)).toBe(0);
+  test("offset-failed wire: entry excluded, tab vert 0 (lobesplit), -0.500 s", () => {
+    // Entry terms exclude the offset-failed wire; the
+    // tabbedlobesplit tab distribution over no flown
+    // contours prices vert 0 vs even-split 5.
+    expect(delta(layer(78, { loop_outlines: [records(SMALL)] }), tool127)).toBeCloseTo(-0.5, 9);
   });
   test("control: absent field — loop_count price stands", () => {
     expect(delta(layer(196))).toBe(0);

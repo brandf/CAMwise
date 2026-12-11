@@ -123,13 +123,13 @@ function minMsPerCall(lay: PlanInputLayer, dia: number, n: number): number {
 }
 
 describe("filled interval model perf (v426filledperf)", () => {
-  test("prices unchanged: interval pins reproduce base to 1e-9", () => {
+  test("prices unchanged: interval pins reproduce stacked tree to 1e-9", () => {
     const em635 = makeEndmill(6.35, st);
     const em953 = makeEndmill(9.53, st);
-    expect(Math.abs(estPocket(layer(FILLED), em635, st) - 136.06914223090064)).toBeLessThan(1e-9);
+    expect(Math.abs(estPocket(layer(FILLED), em635, st) - 118.10218748615303)).toBeLessThan(1e-9);
     expect(Math.abs(estPocket(synthIsl(), em635, st) - 122.42389728131957)).toBeLessThan(1e-9);
     expect(Math.abs(estPocket(synthIsl(), em953, st) - 72.40252858842871)).toBeLessThan(1e-9);
-    expect(Math.abs(estPocket(D1880, em953, st) - 1977.0618278578286)).toBeLessThan(1e-9);
+    expect(Math.abs(estPocket(D1880, em953, st) - 1978.5033042756697)).toBeLessThan(1e-9);
     expect(Math.abs(estPocket(D1880_ISL, em953, st) - 1969.195092498538)).toBeLessThan(1e-9);
     expect(Math.abs(estPocket(D1880_ISL, em635, st) - 3130.187600631087)).toBeLessThan(1e-9);
   });
@@ -151,7 +151,7 @@ describe("filled interval model perf (v426filledperf)", () => {
     expect(Number.isFinite(cover)).toBe(true);
     expect(Math.abs(cover - 31.007912335125457)).toBeLessThan(1e-9);
     // NaN/inverted/huge ledge bboxes: guarded upstream,
-    // same finite price as each other (base 70.9488188976378).
+    // same finite price as each other (base 73.0288188976378).
     for (const bbox of [
       [NaN, 36, 31, 40], [31, 40, 29, 36], [-1e6, -1e6, 1e6, 1e6],
     ] as [number, number, number, number][]) {
@@ -160,7 +160,7 @@ describe("filled interval model perf (v426filledperf)", () => {
         notches: [{ width_mm: 2, mouth_mm: 2, orig_mm: 10, bbox_mm: bbox }],
       }), tool, st);
       expect(Number.isFinite(v)).toBe(true);
-      expect(Math.abs(v - 70.9488188976378)).toBeLessThan(1e-9);
+      expect(Math.abs(v - 73.0288188976378)).toBeLessThan(1e-9);
     }
   });
 

@@ -45,6 +45,11 @@
 // Net -1.251257, expected 149.06625948070686.
 //
 // Run: bun test lib/pipeline/filled_zero_main.test.ts (pure).
+// Cohort-A stack re-pin: filledbandchord's unconditional
+// interval ring model landed ahead of this slice, so the
+// band-model pins below re-measured fresh on the stacked
+// tree (interval survivors = fragments, runs = interval
+// count); the slice's geometry assertions stand.
 import { describe, test, expect } from "bun:test";
 import {
   estPocket,
@@ -119,7 +124,7 @@ const delta =
 describe("filled two-fragment ring prices no absent main (v426filledzeromainentry)", () => {
   test("two fragments, main removed, fragment-order rapids (60x40, band 15-19)", () => {
     const got = estPocket(layer(band(15, 19)), tool, st);
-    expect(got).toBeCloseTo(150.31751603112065 + delta, 6);
+    expect(got).toBeCloseTo(132.12754325657485, 6); // interval model, measured on stack (band form 149.066259)
   });
 
   test("vertical band: right fragment first, then left", () => {
@@ -151,7 +156,7 @@ describe("filled two-fragment ring prices no absent main (v426filledzeromainentr
       (2 * (horizNew - horizOld)) / 50 +
       (2 * (interVert - interOld)) / 50 +
       (levelVert - levelOld) / 50;
-    expect(estPocket(vert, tool, st)).toBeCloseTo(150.31751603112065 + deltaVert, 6);
+    expect(estPocket(vert, tool, st)).toBeCloseTo(130.05227947515496, 6); // interval model, measured on stack (band form 149.138252)
   });
 
   test("non-rect perimeter: remainder length scales onto the fragments, main still absent", () => {
@@ -172,14 +177,14 @@ describe("filled two-fragment ring prices no absent main (v426filledzeromainentr
     );
     const delta232 = delta + 0.2 + (2 * (cutNew - cutOld)) / 30;
     expect(estPocket(layer(band(15, 19), 232), tool, st))
-      .toBeCloseTo(165.0594587544994 + delta232, 6);
+      .toBeCloseTo(143.8127834575555, 6); // interval model, measured on stack (band form 163.975858)
   });
 
   test("control: single-fragment rings unchanged (band 10-14)", () => {
     // No two-fragment ring; k=4,5 one fragment + main. The
     // legacy start/end/horiz model for one fragment stands.
     expect(estPocket(layer(band(10, 14)), tool, st))
-      .toBeCloseTo(140.04591017045396, 6);
+      .toBeCloseTo(123.63173436134727, 6); // interval model, measured on stack
   });
 
   test("control: multi-band fragments (one per band) keep the main", () => {
@@ -189,7 +194,7 @@ describe("filled two-fragment ring prices no absent main (v426filledzeromainentr
     // 3 runs is correct there. No ring has both edges in one
     // band. Base measured on 19d97c2; must not move.
     expect(estPocket(layer([...band(10, 14), ...band(26, 30)]), tool, st))
-      .toBeCloseTo(140.37331395444448, 6);
+      .toBeCloseTo(114.48694067407402, 6); // interval model, measured on stack
   });
 
   test("control: straddle+near combo keeps the legacy count", () => {
@@ -202,6 +207,6 @@ describe("filled two-fragment ring prices no absent main (v426filledzeromainentr
     // cannot both hold — the guard keeps legacy regardless).
     // Base measured on 19d97c2; must not move.
     expect(estPocket(layer([...band(8, 12), ...band(30, 34)]), tool, st))
-      .toBeCloseTo(118.11957096083809, 6);
+      .toBeCloseTo(116.54541043972786, 6); // interval model, measured on stack
   });
 });

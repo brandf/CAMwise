@@ -1400,7 +1400,7 @@ function segRectDistEst(
   // Caller only compares against this bound (v426filledperf):
   // a bbox separation past it proves the distance is too,
   // so the exact segment/rect computation is skipped.
-  safeAbove = -Infinity,
+  safeAbove = Infinity,
 ): number {
   const sepX = Math.max(r[0] - Math.max(a[0], b[0]), Math.min(a[0], b[0]) - r[2]);
   if (sepX > safeAbove) return sepX;
@@ -2973,7 +2973,11 @@ function estPocketIsland(
   // ring re-enters (ramp + flat every level).
   const entries: IslandEntry[] = [];
   for (const set of sets) {
-    if (set.filledRuns && set.islands.length === 0) {
+    if (set.filledRuns && !set.clip) {
+      // A straddled set (clip=true, no hosted islands) keeps
+      // the ring model below: its rings clip against the
+      // island in stepped form (v426islanddiscassign §5 —
+      // the clip flag replaces the islands.length gate).
       // Filled child: every clipped run is its own
       // re-entered entry (ramp + flat backward), in ring
       // order; no island contours belong to this set.
@@ -4816,20 +4820,16 @@ function outerContourPerim(
   // past the plausibility bound) price nothing.
   const channelField = e.contour_outer_channels;
   const channels = (Array.isArray(channelField) ? channelField : []).filter(
-    (entry): entry is [number, number, number, number] =>
-      Array.isArray(entry) &&
-      (([w, len, fexc, clr]) =>
-      w > 0 &&
-      w <= 10000 &&
-      Number.isFinite(w) &&
-      len > w &&
-      len <= perim &&
-      Number.isFinite(len) &&
-      Number.isFinite(fexc) &&
-      Math.abs(fexc) <= 100 &&
-      clr > 0 &&
-      clr <= 10000 &&
-      Number.isFinite(clr))(entry[0]!, entry[1]!, entry[2]!, entry[3]!),
+    (entry): entry is [number, number, number, number] => {
+      if (!Array.isArray(entry) || entry.length < 4) return false;
+      const [w, len, fexc, clr] = entry as number[];
+      return (
+        typeof w === "number" && Number.isFinite(w) && w > 0 && w <= 10000 &&
+        typeof len === "number" && Number.isFinite(len) && len > w && len <= perim &&
+        typeof fexc === "number" && Number.isFinite(fexc) && Math.abs(fexc) <= 100 &&
+        typeof clr === "number" && Number.isFinite(clr) && clr > 0 && clr <= 10000
+      );
+    },
   );
   const bridging = channels.filter(([w, , , clr]) => d > w / 2 && d >= clr);
   const trimPath = contours === 1 && (anyFilled || bridging.length > 0);
@@ -5200,7 +5200,11 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
         rings.every(
           (r) =>
             r.perim_mm > 0 && Number.isFinite(r.perim_mm) &&
-            Number.isFinite(r.shrink) && r.shrink >= 0,
+            // A negative shrink_i is implausible for that
+            // loop alone and prices Steiner via shrinkFactor
+            // below (v426tabbedperloopperim); consistency is
+            // the sum matching the merged shrink.
+            Number.isFinite(r.shrink),
         ) &&
         Math.abs(perimSum - perim) <= tol &&
         (e.shrink === undefined ||
@@ -5390,6 +5394,9 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
     // per-loop contours (v426tabbedperloopperim), else the
     // even split. The entry terms above gate stricter
     // (proven split only, v426tabbedlobeentry).
+    // An empty perims list is an offset-failed wire: tab
+    // distribution over no flown contours prices no tab
+    // verticals (tabbedlobesplit vert-0 form).
     const tabPerims = lobeRecord?.perims ?? null;
     if (
       useTabs &&
@@ -6722,10 +6729,17 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
           (Number.isFinite(e.shrink) && Math.abs(shrinkSum - e.shrink) <= tol));
       if (consistent) {
         const vanishing = rings.map((r) => {
+          // Malformed notch entries prove nothing either way
+          // (the helical term's guard, same form).
+          if (
+            !r.notches.every(
+              (n) =>
+                n !== null && typeof n === "object" &&
+                Number.isFinite(n.width_mm) && Number.isFinite(n.mouth_mm),
+            )
+          ) return false;
           const filled = r.notches.some(
-            (n) =>
-              Number.isFinite(n.width_mm) && Number.isFinite(n.mouth_mm) &&
-              n.width_mm < 2 * toolR && n.mouth_mm <= 2 * toolR,
+            (n) => n.width_mm < 2 * toolR && n.mouth_mm <= 2 * toolR,
           );
           return (
             !filled &&

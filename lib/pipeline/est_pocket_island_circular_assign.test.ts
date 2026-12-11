@@ -164,7 +164,7 @@ describe("estPocketIsland: circular child contains by circle, not bbox", () => {
     // reaches 27.042 > R25 — not contained by the circle.
     // Base bbox-hosts it on the child: 109.610.
     const L = layer(isl([64, 64, 70, 70]), [childCirc(50, 50, 25)]);
-    expect(estPocket(L, tool, st)).toBeCloseTo(131.671, 3);
+    expect(estPocket(L, tool, st)).toBeCloseTo(139.468, 3); // islanddiscassign straddle clip, measured on stack (was 131.671);
   });
 
   test("rect island in the circular child's corner hosts outer", () => {

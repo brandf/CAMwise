@@ -36,6 +36,11 @@
 // stepdown 3), depth 6 (2 levels, ramp drop 3), shrink 8.
 //
 // Run: bun test lib/pipeline/filled_multiband_clip.test.ts (pure).
+// Cohort-A stack re-pin: filledbandchord's unconditional
+// interval ring model landed ahead of this slice, so the
+// band-model pins below re-measured fresh on the stacked
+// tree (interval survivors = fragments, runs = interval
+// count); the slice's geometry assertions stand.
 import { describe, test, expect } from "bun:test";
 import {
   estPocket,
@@ -88,7 +93,7 @@ describe("filled multi-band clip + multi-gap fragments (v426filledmultibandclip)
   test("control: single band single gap unchanged (filledfrag synth)", () => {
     const got = estPocket(
       filledLayer(60, 40, [n(10, 15, 20, 19), n(40, 15, 50, 19)], 216), tool, st);
-    expect(got).toBeCloseTo(150.31751603112065, 6);
+    expect(got).toBeCloseTo(132.12754325657485, 6); // interval model, measured on stack
   });
 
   test("multi-gap: each gap fragment its own run (3 ledges, gaps 10+10)", () => {
@@ -101,7 +106,7 @@ describe("filled multi-band clip + multi-gap fragments (v426filledmultibandclip)
     const got = estPocket(
       filledLayer(60, 40, [n(5, 15, 15, 19), n(25, 15, 35, 19), n(45, 15, 55, 19)], 224),
       tool, st);
-    expect(got).toBeCloseTo(153.393230189625, 6);
+    expect(got).toBeCloseTo(140.74828495265567, 6); // interval model, measured on stack
   });
 
   test("multi-band overlapping clips: side union, fragments exact", () => {
@@ -117,7 +122,7 @@ describe("filled multi-band clip + multi-gap fragments (v426filledmultibandclip)
     const got = estPocket(
       filledLayer(60, 40, [n(10, 15, 20, 19), n(40, 15, 50, 19), n(10, 21, 20, 24), n(40, 21, 50, 24)], 232),
       tool, st);
-    expect(got).toBeCloseTo(149.18243213065205, 6);
+    expect(got).toBeCloseTo(121.19424743167487, 6); // interval model, measured on stack
   });
 
   test("multi-band same-edge intersection is partial, not union", () => {
@@ -129,7 +134,7 @@ describe("filled multi-band clip + multi-gap fragments (v426filledmultibandclip)
     const got = estPocket(
       filledLayer(60, 40, [n(10, 15, 20, 19), n(40, 15, 50, 19), n(5, 21, 15, 24), n(35, 21, 45, 24)], 232),
       tool, st);
-    expect(got).toBeCloseTo(147.99721603219956, 6);
+    expect(got).toBeCloseTo(116.83331938419224, 6); // interval model, measured on stack
   });
 
   test("straddle+near combo: fragment + top arc, no double clip", () => {
@@ -143,7 +148,7 @@ describe("filled multi-band clip + multi-gap fragments (v426filledmultibandclip)
     const got = estPocket(
       filledLayer(60, 40, [n(10, 6, 20, 10), n(40, 6, 50, 10), n(10, 15, 20, 19), n(40, 15, 50, 19)], 232),
       tool, st);
-    expect(got).toBeCloseTo(120.82091283094067, 6);
+    expect(got).toBeCloseTo(120.10344998177547, 6); // interval model, measured on stack
   });
 
   test("disjoint multi-band: side stretches between clips are runs", () => {
@@ -156,6 +161,6 @@ describe("filled multi-band clip + multi-gap fragments (v426filledmultibandclip)
     const got = estPocket(
       filledLayer(60, 60, [n(10, 20, 20, 24), n(40, 20, 50, 24), n(10, 36, 20, 40), n(40, 36, 50, 40)], 272),
       tool, st);
-    expect(got).toBeCloseTo(245.47941523241644, 6);
+    expect(got).toBeCloseTo(219.3954609889186, 6); // interval model, measured on stack
   });
 });

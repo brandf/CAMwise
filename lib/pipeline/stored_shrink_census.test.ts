@@ -124,7 +124,7 @@ const ROWS: {
 const PLANS: Record<string, { base: number[]; backfilled: number[] }> = {
   machined: { base: [210.3, 230.9, 198, 275.8], backfilled: [209, 229.8, 196.6, 274.8] },
   eight_parts: { base: [680.7, 626.1, 905.6, 673.3], backfilled: [680, 625.4, 904.9, 672.6] },
-  kookabus: { base: [5363, 5292.5, 5304.1, 6686.1], backfilled: [5358.5, 5288, 5299.6, 6681.7] },
+  kookabus: { base: [5364.5, 5294, 5305.5, 6687.6], backfilled: [5360, 5289.5, 5301.1, 6683.1] }, // cohort-A stack re-pin measured (+1.5)
 };
 
 function benchJob(name: string): any {
