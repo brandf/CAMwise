@@ -722,6 +722,36 @@ function plausibleChildRecord(c: ChildRec): boolean {
   );
 }
 
+/** Corner-angle plausibility (v426ringfeedangles,
+ * nestedconsumerguard §4.3): corner_angles_deg's consumers —
+ * ringFeedFactor and the island branch's circular/rectangular
+ * admission — read the field raw, so a stored/hand-written est
+ * could throw (non-array field: "not iterable" / "angles.every
+ * is not a function"), charge by coercion (string "90" entries
+ * price sqrt(2) and admit the rectangular island model),
+ * charge through ringFeedFactor's all-lines check (a NaN entry
+ * makes the tan sum NaN and Math.abs(NaN - shrink) > 0.05 is
+ * false; a NaN last entry makes the factor itself NaN), charge
+ * by periodic alias (-270 / 450 contribute 90's tan term), or
+ * invent a circular outer ({length: 0} reads as []). The
+ * classifier emits finite degrees in (0, 360] rounded to 3dp
+ * ([] for a lone circle; mergeLayerEstimate already guards
+ * both sides), so a field is plausible iff it is an array of
+ * finite numbers in [0, 360] — 0 and 360 are the emission's
+ * own 3dp roundings of a hairpin/reflex angle. No length cap:
+ * the array is bounded by the input that carried it, unlike a
+ * scalar count, and a large merged set is legit. Implausible
+ * prices the absent-field fallback (factor 1.0, island MRR),
+ * never [] — that would invent the circular model. */
+function plausibleCornerAngles(v: unknown): v is number[] {
+  return (
+    Array.isArray(v) &&
+    v.every(
+      (a) => typeof a === "number" && Number.isFinite(a) && a >= 0 && a <= 360,
+    )
+  );
+}
+
 /** The ledge test (width < 2*toolR and mouth <= 2*toolR, the
  * generator's fillNarrowSlots criterion) on a plausible notch
  * record: hostile width/mouth/orig/bbox is not a ledge, so it
@@ -2392,13 +2422,11 @@ function estPocketFilled(
  * angle in radians to the shrink but 2*tan(45deg) = 2.0 to the
  * sum, so a loop with arcs fails the check and falls back to
  * factor 1 — its first vertex is a tangent arc junction
- * (turn ~0). The V4 classifier does not emit corner_angles_deg
- * yet (parity: the reference manifests predate the field), so
- * the factor is 1.0 on every layer today; the function reads the
- * angles when present, so the emission lands cleanly later. */
+ * (turn ~0). An absent or implausible field (stored/hand
+ * records, plausibleCornerAngles) prices factor 1.0. */
 export function ringFeedFactor(layer: PlanInputLayer): number {
   const e = layer.est;
-  const angles = e.corner_angles_deg ?? [];
+  const angles = plausibleCornerAngles(e.corner_angles_deg) ? e.corner_angles_deg : [];
   const shrink = e.shrink ?? null;
   if (angles.length === 0 || !plausibleShrink(shrink, loopCount(layer))) return 1.0;
   let total = 0.0;
@@ -2774,7 +2802,7 @@ function estPocketIsland(
   // shrink the rectangle's 8, start on a bbox corner (the
   // ring starts are the inset corners, and the inter-ring
   // feed is the corner diagonal ringFeedFactor prices).
-  const angles = e.corner_angles_deg ?? null;
+  const angles = plausibleCornerAngles(e.corner_angles_deg) ? e.corner_angles_deg : null;
   if (angles === null) return null;
   const outerW = bbox[2] - bbox[0];
   const outerH = bbox[3] - bbox[1];
