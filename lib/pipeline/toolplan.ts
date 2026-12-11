@@ -16479,6 +16479,92 @@ export function pricedTravelSeconds(ordered: readonly E3Entry[]): {
  * neither refuses nor counts as a clipped loop in the
  * partial admission. Proven thick / absent / bogus reach
  * refuses exactly as above. */
+ * value is trusted as today. */
+/** Second-channel veto on rescue admission
+ * (secondchannelrecord §4.4, v426admissiongap2): a recorded
+ * wall_gap2_* channel clipping at this dia refutes both
+ * rescue proofs' clearance claims — the pair proof's
+ * other_gap and the rect proof's other bbox gaps (a
+ * reentrant second face sits inside the bbox gap) — so a
+ * stored/hand record carrying it must not admit a rescued
+ * finish estFinish prices 0 on the second channel. Gates
+ * mirror the estimator's second-channel proof: finite gap2
+ * above the 0.01 hairline floor and below dia - 0.01, not
+ * narrower than the proving gap (ordering), a face
+ * validating at the recorded gap (endpoints inside the
+ * host bbox, segment within gap2 of the island bbox), and
+ * not collinear with the proving face (same channel). No
+ * face, hostile values, hairline, or a clear second
+ * channel veto nothing — admission byte-identical. The
+ * clip interval is not required: the estimator's face
+ * guard zeroes without it when no sibling shares the
+ * second face, and a second face a sibling does share is
+ * already refused by other_gap today. */
+function secondChannelClips(
+  isl: {
+    bbox_mm: [number, number, number, number];
+    wall_gap_mm?: number;
+    wall_gap_face_mm?: [number, number, number, number];
+    wall_gap2_mm?: number;
+    wall_gap2_face_mm?: [number, number, number, number];
+  },
+  diaMm: number,
+  hostBb: [number, number, number, number] | null,
+): boolean {
+  const TOL = 0.011;
+  const gap2 = isl.wall_gap2_mm;
+  if (typeof gap2 !== "number" || !Number.isFinite(gap2)) return false;
+  if (!(gap2 > 0.01 && gap2 < diaMm - 0.01 - 1e-9)) return false;
+  const gap = isl.wall_gap_mm;
+  if (typeof gap !== "number" || !Number.isFinite(gap) || gap2 < gap - 0.002) {
+    return false;
+  }
+  const face = isl.wall_gap2_face_mm;
+  if (!Array.isArray(face) || face.length !== 4 ||
+      !face.every((v) => typeof v === "number" && Number.isFinite(v))) {
+    return false;
+  }
+  const fdx = face[2] - face[0];
+  const fdy = face[3] - face[1];
+  const faceLen = Math.hypot(fdx, fdy);
+  if (!(faceLen > TOL)) return false;
+  if (hostBb !== null) {
+    for (const [x, y] of [[face[0], face[1]], [face[2], face[3]]] as const) {
+      if (x < hostBb[0] - TOL || x > hostBb[2] + TOL ||
+          y < hostBb[1] - TOL || y > hostBb[3] + TOL) return false;
+    }
+  }
+  const ib = isl.bbox_mm;
+  const ptSeg = (px: number, py: number): number => {
+    const t = Math.max(0, Math.min(1,
+      ((px - face[0]) * fdx + (py - face[1]) * fdy) / (faceLen * faceLen)));
+    return Math.hypot(px - (face[0] + t * fdx), py - (face[1] + t * fdy));
+  };
+  const ptBox = (px: number, py: number): number =>
+    Math.hypot(
+      Math.max(ib[0] - px, 0, px - ib[2]),
+      Math.max(ib[1] - py, 0, py - ib[3]),
+    );
+  const dist = Math.min(
+    ptSeg(ib[0], ib[1]), ptSeg(ib[2], ib[1]),
+    ptSeg(ib[0], ib[3]), ptSeg(ib[2], ib[3]),
+    ptBox(face[0], face[1]), ptBox(face[2], face[3]),
+  );
+  if (dist > gap2 + TOL) return false;
+  const proving = isl.wall_gap_face_mm;
+  if (Array.isArray(proving) && proving.length === 4 &&
+      proving.every((v) => typeof v === "number" && Number.isFinite(v))) {
+    const pdx = proving[2] - proving[0];
+    const pdy = proving[3] - proving[1];
+    const pLen = Math.hypot(pdx, pdy);
+    if (pLen > TOL &&
+        Math.abs(fdx * pdy - fdy * pdx) / (faceLen * pLen) <= 0.01 &&
+        Math.abs((face[0] - proving[0]) * -pdy + (face[1] - proving[1]) * pdx) / pLen <= TOL) {
+      return false; // collinear continuation: same channel
+    }
+  }
+  return true;
+}
 interface IslandFinishClip {
   /** First clipping island's gap in record order — the
    * refusal note's gap, as before. */
@@ -16808,6 +16894,9 @@ function islandFinishClip(
       const loopBb = validBox(ring.bbox_mm) ? ring.bbox_mm
         : e.loop_count === 1 ? lb : null;
       if (loopBb === null) return null;
+      // Clipping second channel refutes other_gap
+      // (v426admissiongap2): no rescue on this island.
+      if (secondChannelClips(isl, diaMm, loopBb)) return null;
       const ib = isl.bbox_mm;
       if (ib[0] < loopBb[0] - 0.002 || ib[1] < loopBb[1] - 0.002 ||
           ib[2] > loopBb[2] + 0.002 || ib[3] > loopBb[3] + 0.002) return null;
@@ -17396,6 +17485,9 @@ function islandStepRescue(
     if (!validBox(isl.bbox_mm) || !(isl.perim_mm > 0) || !Number.isFinite(isl.perim_mm)) {
       return null;
     }
+    // Clipping second channel refutes the other-bbox-gap
+    // clearance (v426admissiongap2): no rect rescue.
+    if (secondChannelClips(isl, diaMm, hostBb)) return null;
     if (diaMm <= gap + 0.01 + 1e-9) continue; // does not clip
     const ib = isl.bbox_mm;
     if (
