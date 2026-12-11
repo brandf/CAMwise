@@ -741,3 +741,66 @@ describe("buildVCarve fallback supplement (F4 §4, non-empty)", () => {
     expect(stats.lines).toBe(67);
   }, 60_000);
 });
+
+// v426vcarverasterstep: the flat-endmill raster runs on
+// flatTool.stepover_mm. A validated stepover_pct near 0 rounds
+// (makeEndmill, 3dp) to a tiny or zero stepover_mm, and a stored
+// plan tool can carry any value: the generator walked h/step
+// lines unbounded (0 = infinite loop; negative/NaN/Infinity
+// invented 2 boundary lines), while the stats raster mirror is
+// capped at 2000 lines (v426vcarvetinystep). The generator must
+// cap identically so flown == priced.
+describe("buildVCarve flat raster stepover cap (v426vcarverasterstep)", () => {
+  const layer = { layer: "VCARVE", operation: "vcarve", part: "P1", start_depth: 0, cut_depth: 12 };
+  const plan = { operation: "vcarve", kind: "finish", layer: "VCARVE", tool_id: "T1", allowance_mm: 0, tabs: null };
+  const part = { name: "P1", z_top: 12, top_z: 12 };
+  const flatAt = (stepover_mm: number) => ({
+    flatTool: {
+      id: "EM9.53", kind: "endmill", dia_mm: 9.525,
+      feed_mm_s: 30, plunge_mm_s: 10, spindle_rpm: 20000,
+      stepdown_mm: 3, stepover_mm,
+    },
+  }) as never;
+  const clearingLines = (stepover: number): number => {
+    const entries = buildVCarve(layer, plan, vbit(90, 12), part, 17, [rectLoop(0, 0, 60, 40)], flatAt(stepover));
+    const clearing = entries.filter((e) => e.tool_id === "EM9.53");
+    if (!clearing.length) return 0;
+    return Number(/, (\d+) lines/.exec(clearing[0]!.notes[0]!)![1]);
+  };
+
+  test("tiny positive stepover is capped at 2000 lines", () => {
+    // Base: stepover 0.005 walks 40/0.005 grid lines, ~3696 with
+    // runs. Capped effective step = height/2000 = 0.02.
+    const lines = clearingLines(0.005);
+    expect(lines).toBeGreaterThan(0);
+    expect(lines).toBeLessThanOrEqual(2005);
+  }, 120_000);
+
+  test("zero and near-zero stepover return bounded, never hang", () => {
+    // Base: stepover 0 is ceil(h/0) = Infinity iterations (probe
+    // timeout); 1e-9 likewise. Zero invents no raster; a tiny
+    // positive stepover caps like 0.005 above.
+    expect(clearingLines(0)).toBe(0);
+    const lines = clearingLines(1e-9);
+    expect(lines).toBeGreaterThan(0);
+    expect(lines).toBeLessThanOrEqual(2005);
+  }, 120_000);
+
+  test("degenerate stepover invents no raster lines", () => {
+    // Base: -1 / NaN / Infinity each invented 2 boundary lines.
+    for (const s of [-1, NaN, Infinity]) expect(clearingLines(s)).toBe(0);
+  }, 120_000);
+
+  test("legit stepover unchanged, stats mirror, repeat byte-identical (cross-shift)", () => {
+    const run = () => buildVCarve(layer, plan, vbit(90, 12), part, 17, [rectLoop(0, 0, 60, 40)], flatAt(3.81));
+    const a = run();
+    const clearing = a.filter((e) => e.tool_id === "EM9.53");
+    expect(clearing.length).toBe(1);
+    expect(clearing[0]!.notes[0]).toContain("stepover 3.81 mm, 7 lines");
+    const stats = vcarveFlatStats(rectLoop(0, 0, 60, 40), 6, 3.81, { rasterInsetMm: 6 + 4.7625, boundaryLobes: true });
+    expect(stats.lines).toBe(7);
+    // Cross-shift: a repeat plan (state carried across runs)
+    // emits byte-identical entries.
+    expect(JSON.stringify(run())).toBe(JSON.stringify(a));
+  }, 120_000);
+});
