@@ -6714,7 +6714,26 @@ async function classifySolid(
       // conventions (collapse bisection, ceil 3 dp, 9999
       // never-collapses); no start_mm — loops[] below already
       // carries the wire start, and E3's loop_rings read is
-      // pocket-gated.
+      // pocket-gated. No bbox_mm either (v426throughcutringbbox
+      // decision record, ringbboxemit §4.1): census on base
+      // 19d97c2 found no containment/attribution reader on
+      // this surface — estProfile/estFinish helical read
+      // perim/shrink only, the island-clip and planner
+      // admission reads are pocket-gated (no islands here),
+      // E3 reads loops[].start_mm, the generator's lobe /
+      // offset_failed path reads geometry loops, stages only
+      // translates a bbox if present, and the sibling
+      // step-edge guard reads the sibling's LAYER bbox_mm
+      // (a far ring bbox on a THROUGH_CUT sibling leaves the
+      // pocket clip blocked at 30.897; only a far layer bbox
+      // restores 12.203 — through_cut_ring_bbox.test.ts).
+      // Emitting would be parity churn without a reader.
+      // Revisit when a consumer reads THROUGH_CUT ring bbox
+      // for containment/attribution: emit then from tc.poly
+      // xs/ys at 3 dp (the pocket-island form) in the same
+      // slice as that consumer. A THROUGH_CUT layer bbox_mm
+      // is a separate decision (step-edge proof + E3
+      // centroid proxy + parity), not this field.
       loop_rings: [
         {
           perim_mm: pyRound(segsPerimeter(tc.segs), 3),
