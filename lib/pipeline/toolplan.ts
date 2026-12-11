@@ -2865,7 +2865,25 @@ function estPocketFilled(
   const pitch = estPocketPitchMm(tool, stepover);
   const toolR = tool.dia_mm / 2.0;
   const gap = clearanceGapMm(layer, st);
+  // Generator wall offset (v426filledovercut, ringcount-
+  // hostiletool §4.1): buildPocket flies filled rings at
+  // toolR + allowance - overcut - 0.01 (overcut > 0), so
+  // ring count/lengths and the island clip clearance
+  // (wallOff - 0.01) read it here as the else/island
+  // branches do; overcut 0 is byte-identical. The ledge
+  // clip (toolR - 0.01) and island contours
+  // (toolR + allowance) stay overcut-blind — the generator
+  // clips/contours at those offsets regardless. Non-finite
+  // overcut reads as 0 in this branch (the entry guard
+  // pricing it 0 is ringcounthostiletool's, composing
+  // upstream); negative reads raw, as the else branch.
+  const overcut = Number.isFinite(overcutMm) ? overcutMm : 0.0;
+  // wallOff stays the island-contour offset (toolR +
+  // allowance, overcut-blind); rings/clip read genWallOff
+  // below (cohort composition: filledlocusvanish locus +
+  // filledovercut clip clearance).
   const wallOff = toolR + allowance;
+  const genWallOffRaw = wallOff - overcut - (overcut > 0 ? 0.01 : 0);
   const nPasses = passes(depth, stepdown);
   const pFilled = perim - ledges.reduce((s, n) => s + (n.orig_mm - n.mouth_mm), 0);
   // Filled ring length (v426filledtipaddback): the linear
@@ -2954,7 +2972,7 @@ function estPocketFilled(
         ? islandRecs0
         : [];
     // Forbidden zones at true distance, 0.02 inside the
-    // keep thresholds (toolR - 0.01 ledge, wallOff - 0.01
+    // keep thresholds (toolR - 0.01 ledge, genWallOff - 0.01
     // island) for record rounding + strictness.
     const rectDist = (
       px: number, py: number,
@@ -2975,7 +2993,7 @@ function estPocketFilled(
         // Exact rectangle: clip zone is the rect's distance.
         obstacles.push({
           dist: (px, py) => rectDist(px, py, isl.bbox_mm),
-          thr: wallOff - 0.03,
+          thr: genWallOff - 0.03,
         });
       } else if (
         Math.abs(iw - ih) <= 0.01 &&
@@ -2987,7 +3005,7 @@ function estPocketFilled(
         const r = iw / 2;
         obstacles.push({
           dist: (px, py) => Math.max(0, Math.hypot(px - cx, py - cy) - r),
-          thr: wallOff - 0.03,
+          thr: genWallOff - 0.03,
         });
       }
       // Non-exact shape: no joint term from this island —
@@ -3125,7 +3143,7 @@ function estPocketFilled(
       const ih = isl.bbox_mm[3] - isl.bbox_mm[1];
       const r = Math.max(0, Math.min(Math.min(iw, ih) / 2,
         (2 * (iw + ih) - isl.perim_mm) / (8 - 2 * Math.PI)));
-      return { bbox: isl.bbox_mm, r, clear: wallOff - 0.01, island: true };
+      return { bbox: isl.bbox_mm, r, clear: genWallOffRaw - 0.01, island: true };
     }),
   ].map((ob) => {
     const [bx0, by0, bx1, by1] = ob.bbox;
@@ -3462,8 +3480,8 @@ function estPocketFilled(
   // moves rings outward (genWallOff), so a locus covered
   // at wallOff can fly at overcut (filledlocusvanish
   // control: overcut 2, flown 21.100). Island contour /
-  // keep stay at wallOff (the island offset form).
-  const genWallOff = Math.max(0, wallOff - (overcutMm > 0 ? overcutMm + 0.01 : 0));
+  // contour stays at wallOff; clip keep at genWallOff.
+  const genWallOff = Math.max(0, genWallOffRaw);
   const rings = Math.min(202, Math.max(1, Math.ceil((Math.min(W, H) / 2.0 - genWallOff) / pitch - 1e-9)));
   const ringData: FilledRing[] = [];
   for (let k = 0; k < rings; k++) {
@@ -6151,7 +6169,8 @@ export function estPocket(
   // model would miss by ~1.15 s on the annulus (8 ring
   // traversals x 0.66 mm). The SLOT branch keeps its
   // overcut-blind ring lengths (a pre-existing residual, filed
-  // not fixed); the ELSE branch below is overcut-aware since
+  // not fixed); the FILLED branch is overcut-aware since
+  // v426filledovercut and the ELSE branch below since
   // V4.24 D33.00 (the generator's wallOff enters its ring
   // lengths, ring count, and tail). Defaults to 0.0 (today's
   // behaviour everywhere).

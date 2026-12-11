@@ -139,9 +139,9 @@ describe("filled branch reads finite overcut (v426filledovercut)", () => {
     expect(Number.isFinite(est(1e7))).toBe(true);
   });
 
-  test("hostile: non-finite overcut prices as overcut 0 in this branch", () => {
-    expect(est(NaN)).toBe(est(0));
-    expect(est(Infinity)).toBe(est(0));
+  test("hostile: non-finite overcut prices 0 (entry guard, stacked composition)", () => {
+    expect(est(NaN)).toBe(0);
+    expect(est(Infinity)).toBe(0);
   });
 
   test("negative overcut reads the generator offset (rings shrink, flown 114.049)", () => {
