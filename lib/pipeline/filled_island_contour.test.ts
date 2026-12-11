@@ -100,14 +100,14 @@ describe("filled branch prices island contours (v426filledisland)", () => {
     // Interval total measured Dec 10, 2026 (v426filledislandclip):
     // filled-only band total 139.955 + contour term + horizontals
     // - ledge/island ring-clip saving = 117.217.
-    expect(got).toBeCloseTo(116.69061644808895, 6);
+    expect(got).toBeCloseTo(116.92541225271871, 6);
   });
 
   test("filled + 2 islands: both contours, rings clipped (interval total)", () => {
     const got = estPocket(
       layer({ ...FILLED, island_count: 2, islands: [ISL1, ISL2] }), tool, st,
     );
-    expect(got).toBeCloseTo(136.9522445393337, 6);
+    expect(got).toBeCloseTo(137.56609984180486, 6);
   });
 
   test("allowance widens contour and island clip (interval total)", () => {
@@ -116,7 +116,7 @@ describe("filled branch prices island contours (v426filledisland)", () => {
     const got = estPocket(
       layer({ ...FILLED, island_count: 1, islands: [ISL1] }), tool, st, null, 0.5,
     );
-    expect(got).toBeCloseTo(112.82294019878111, 6);
+    expect(got).toBeCloseTo(113.0064915599473, 6);
   });
 
   test("control: island_count without matching records prices as today", () => {

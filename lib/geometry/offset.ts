@@ -134,6 +134,8 @@ function flownLength(segs: Seg[]): number {
     prev = segEnd(s);
   }
   return total;
+}
+
 /** Pass/line cap for the ridge-step families (v426vcarvetinystep,
  * battery log §0/§2): the step is ridge-derived,
  * 0.1*tan(angle/2), and a validated angle near 0 (or a direct
@@ -2563,6 +2565,8 @@ export function filledTrimEvents(
     records.push({ min_dia_mm: dia, perim_mm: Math.round(pFilled * 1000) / 1000, events });
   }
   return anyEvents ? records : null;
+}
+
 /** Forming intervals above the first proven null
  * (v426polyislandbands; same mechanism/name as
  * v426pinchbandrecord's loopFormBandsMm for the arc/line

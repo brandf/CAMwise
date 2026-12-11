@@ -2604,11 +2604,13 @@ interface FilledRing {
   // lengths and the within-ring horizontal rapids between runs.
   run_lens?: number[];
   horiz_within?: number;
-  // First-segment phase excess (v426filledfirstsegphase):
-  // sum over forward-flat runs of firstSeg*scale + chord -
-  // |end-v2|, the amount flat+chord over-prices the flown
-  // chord-to-second-vertex flat. Subtracted from the ring's
-  // cutting length; 0 for backward/closed runs.
+  // First-segment phase excess (v426filledfirstsegphase +
+  // v426filledreclipphase): sum over forward-flat runs of
+  // firstSeg*scale + chord - |end-v2|, the amount flat+chord
+  // over-prices the flown chord-to-second-vertex flat; v2 at
+  // the 1 mm lattice on island-clipped rings, 2 mm elsewhere
+  // (single subtraction). Subtracted from the ring's cutting
+  // length; 0 for backward/closed runs.
   phase_excess?: number;
 }
 
@@ -3011,8 +3013,10 @@ function islandEntryConsistent(isl: IslandRec): boolean {
  * shape is the rounded rect its record implies (corner
  * radius clamped [0, min(W,H)/2]). The band model it
  * replaces over-priced filled-only slots by +18..33 s.
- * Combo pins 117.217/138.196/113.066, filled-only control
- * 111.081 (filled_band_chord / filled_island_contour).
+ * Combo pins 116.925/137.566/113.006, filled-only control
+ * 110.957 (filled_band_chord / filled_island_contour;
+ * composed first-segment phase, step-selected 1 mm island /
+ * 2 mm non-island).
  * Gapless/narrow-gap ledges (v426singleledgeclip decision
  * record, filledmultibandclip §4.2): the band model's
  * participating-edge gate — a gapless edge's near ring
@@ -3035,12 +3039,21 @@ function islandEntryConsistent(isl: IslandRec): boolean {
  * and prices no run/entry/chord. Rect-ring lattice;
  * island-clipped rings exempt (pocketRings re-segments
   * at its 1 mm island clip, changing the phase).
-  * Combo pins 116.691/136.952/112.823, filled-only control
+  * Combo pins 116.925/137.566/113.006, filled-only control
   * 110.957 (filled_band_chord / filled_island_contour;
-  * first-segment phase re-pin, v426filledfirstsegphase).
+  * composed first-segment phase, step-selected 1 mm island /
+  * 2 mm non-island).
   * Vanishing runs (v426filledvanishentry): ledge coverage
   * of bbox proves no run survives; island contours alone,
   * first flat-only per level; no valid island => 0.
+  * Island-lattice phase (v426filledreclipphase, composed
+  * with v426filledfirstsegphase): a forward run flies
+  * end -> v2 + (len - firstSeg); v2 is the next lattice
+  * point at 1 mm on an island-clipped ring and at 2 mm
+  * on any other ring — single subtraction, step selection,
+  * never both. Ledge/island 0.25 mm re-clip: census 0
+  * ledge re-clip runs, island signature <=2/241 short
+  * runs — no term, bound in filled_reclip_phase.test.ts.
   * First-segment phase (v426filledfirstsegphase): the
   * forward flat flies end -> second vertex, so flat+chord
   * over-prices by firstSeg + chord - |end-v2| per forward
@@ -3449,12 +3462,12 @@ function estPocketFilled(
     };
     const forbidden = forbScratch;
     forbidden.length = 0;
-    // Whether an island clips this ring (v426filledsamplerfrag):
-    // pocketRings then re-segments the ring at its 1 mm island
-    // clip before the 2 mm ledge clip, so the ledge sampler's
-    // phase is no longer the rect ring's — fragments on such a
-    // ring keep pricing (they fly at phases the rect lattice
-    // misses; census in filled_sampler_frag.test.ts).
+    // Whether an island clips this ring (v426filledsamplerfrag
+    // + v426filledreclipphase): pocketRings then re-segments
+    // the ring at its 1 mm island clip before the 2 mm ledge
+    // clip, so sampler fragments on such a ring keep pricing
+    // (phase re-segmented) and its forward runs carry the
+    // 1 mm lattice phase, not the 2 mm one.
     let islandClips = false;
     let s0 = 0;
     for (let ei = 0; ei < 4; ei++) {
@@ -3765,7 +3778,37 @@ function estPocketFilled(
       if (!whole && ledgeSafe) {
         const chordRun = Math.hypot(end[0] - start[0], end[1] - start[1]);
         chord += chordRun;
-        const firstSeg = firstSegOf(sv, ev);
+        // Step selection (v426filledfirstsegphase +
+        // v426filledreclipphase composition): single phase
+        // subtraction per forward run; v2 is the next lattice
+        // point at 1 mm on an island-clipped ring
+        // (pocketRings island clip before the 2 mm ledge
+        // clip, which preserves those vertices; per rect
+        // edge, spacing len/ceil(len/1) corner-anchored) and
+        // at 2 mm on any other ring (firstSegOf). Never both.
+        let firstSeg = 0;
+        if (islandClips) {
+          const sMod = ((sv % rectPerim) + rectPerim) % rectPerim;
+          let e0 = 0;
+          for (const edLen of [ew, eh, ew, eh]) {
+            if (edLen > 0 && sMod >= e0 && sMod < e0 + edLen) {
+              const spacing = edLen / Math.ceil(edLen / 1);
+              const along = sMod - e0;
+              const frac = along / spacing - Math.floor(along / spacing);
+              // On the lattice: degenerate crossing segment.
+              // Else next lattice point, or the corner (the
+              // next edge's first lattice point) past the end.
+              firstSeg = frac * spacing <= 1e-9
+                ? 0
+                : Math.min((Math.floor(along / spacing) + 1) * spacing, edLen) - along;
+              break;
+            }
+            e0 += edLen;
+          }
+          firstSeg = Math.min(firstSeg, Math.max(0, ev - sv));
+        } else {
+          firstSeg = firstSegOf(sv, ev);
+        }
         if (firstSeg > 0) {
           const v2 = pointAt(sv + firstSeg);
           const excess =
@@ -3773,9 +3816,11 @@ function estPocketFilled(
             Math.hypot(end[0] - v2[0], end[1] - v2[1]);
           // Triangle bound: excess in [0, firstSeg*(scale+1)];
           // clamp hostile scale/geometry, never invent.
-          phaseExcess += Math.max(
-            0, Math.min(excess, firstSeg * (Math.abs(scale) + 1)),
-          );
+          if (Number.isFinite(excess)) {
+            phaseExcess += Math.max(
+              0, Math.min(excess, firstSeg * (Math.abs(scale) + 1)),
+            );
+          }
         }
         prevEnd = end;
       } else {
@@ -3968,7 +4013,7 @@ function estPocketFilled(
  * sum, so a loop with arcs fails the check and falls back to
  * factor 1 — its first vertex is a tangent arc junction
  * (turn ~0). An absent or implausible field (stored/hand
- * records, plausibleCornerAngles) prices factor 1.0. */
+ * records, plausibleCornerAngles) prices factor 1.0.
  * (turn ~0). The V4 classifier does not emit corner_angles_deg
  * yet (parity: the reference manifests predate the field), so
  * the factor is 1.0 on every layer today; the function reads the
@@ -4632,6 +4677,8 @@ function filledChildContour(
     child.filled_trim_events, 2 * toolR, toolR, filledPerim,
     shrinkFactor(child.shrink),
   ) ?? filledTipChildContour(child, toolR, filledPerim);
+}
+
 /** Can a deeper sibling rescue a vanishing island child
  * (v426islandchildvanish, pocketvanishsibling §4.4)? The
  * child outline flies in the parent layer with
@@ -5514,6 +5561,7 @@ function estPocketIsland(
           c.shrink,
       ) <= 0.001
         ? { filledKink: c }
+        : {}),
       // Vanishing child beside a deeper sibling
       // (v426islandchildvanish): no ring forms at wallOff
       // (collapse cap at/below it, or the bbox radius bound
@@ -9942,6 +9990,7 @@ function outerContourPerim(
     // contour is bridged + lobe, not cap-shortened twice.
     const capAdj = lobeCorr.length === 0 ? (factor - uncappedFactor) * d : 0;
     lobeCorr.push(Math.max(0, len - w + fexc * d - bridge - lobe + capAdj));
+  }
   // Gouge-refused far round joins (v426farjoinland, see
   // job.ts): per record whose clearance d exceeds, the
   // miter flies instead of the factor's round arc — add
@@ -16845,7 +16894,6 @@ export function pricedTravelSeconds(ordered: readonly E3Entry[]): {
  * neither refuses nor counts as a clipped loop in the
  * partial admission. Proven thick / absent / bogus reach
  * refuses exactly as above. */
- * value is trusted as today. */
 /** Second-channel veto on rescue admission
  * (secondchannelrecord §4.4, v426admissiongap2): a recorded
  * wall_gap2_* channel clipping at this dia refutes both

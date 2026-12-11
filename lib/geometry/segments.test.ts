@@ -2519,21 +2519,6 @@ describe("kinkedChildContour (v426kinkedjunctiondetour)", () => {
 describe("contourFactors stairTreads/landRisers composition (v426stairtreadcompose)", () => {
   const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg =>
     ({ kind: "line", p1: { x: x1, y: y1 }, p2: { x: x2, y: y2 } });
-// v426farjoinland: gouge-refused far round join — a convex
-// line-line junction whose outward join arc the generator's
-// guard refuses (step wall within d of the far corner) flies
-// the miter, longer than the factor's round arc by
-// (2tan(theta/2)-theta)d (step g2: ff -1.363 at d3.175,
-// theta pi/2; admitted d<=g+0.05 guard slack, ff 0). The
-// record is roundJoinsOut [theta, dMaxOut] per refused-able
-// junction (dMaxOut bisected on the guard predicate, 9999
-// never-refused junctions carry none); rect-notch / V-notch
-// mouth junctions are excluded (their trim terms already
-// price the mouth form — no double count).
-describe("roundJoinsOut far-join clearance (v426farjoinland)", () => {
-  const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
-    kind: "line", p1: { x: x1, y: y1 }, p2: { x: x2, y: y2 },
-  });
   const loop = (pts: [number, number][]): ClassSeg[] =>
     pts.map(([x, y], i) => {
       const [nx, ny] = pts[(i + 1) % pts.length]!;
@@ -2639,7 +2624,6 @@ describe("contourFactors outerLobes (v426elbowlobeband)", () => {
 // neighbours and shared-line clusters (twobiteshared),
 // kinked mouths and concave neighbours carry no record
 // here — disjoint forms, no double subtract at stack.
-describe("contourFactors arcBiteBoth (v426arcneighbourbite)", () => {
   const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
     kind: "line",
     p1: { x: x1, y: y1 },
@@ -3250,6 +3234,13 @@ describe("contourFactors arcBites (v426asymmouthjoin)", () => {
   });
 });
 });
+
+describe("roundJoinsOut far-join clearance records (v426farjoinland)", () => {
+  const loop = (pts: [number, number][]): ClassSeg[] =>
+    pts.map(([x, y], i) => {
+      const [nx, ny] = pts[(i + 1) % pts.length]!;
+      return { kind: "line" as const, p1: { x, y }, p2: { x: nx, y: ny } };
+    });
   const out = (cs: ClassSeg[]): [number, number][] =>
     (contourFactors(cs) as unknown as { roundJoinsOut: [number, number][] }).roundJoinsOut;
   const stepG = (g: number): ClassSeg[] =>

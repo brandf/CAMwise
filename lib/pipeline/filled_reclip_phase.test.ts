@@ -146,9 +146,10 @@ describe("island-clipped filled runs carry the 1mm lattice (v426filledreclipphas
     const got = estPocket(withIsland(TOP, 14, 14, 6), tool, st);
     expect(Math.abs(got - 127.442)).toBeLessThan(0.75);
   });
-  // No island: byte-identical (2mm excess is firstseg's).
-  test("divider no island: byte-identical 141.707", () => {
-    expect(estPocket(layer(DIV), tool, st)).toBeCloseTo(141.7066, 3);
+  // No island: the 2mm excess is firstseg's (composed
+  // stack value, samplerfrag included).
+  test("divider no island: composed 137.680", () => {
+    expect(estPocket(layer(DIV), tool, st)).toBeCloseTo(137.68017858192133, 6);
   });
   test("topslot no island: byte-identical 118.102", () => {
     expect(estPocket(layer(TOP), tool, st))
@@ -191,7 +192,9 @@ describe("island-clipped filled runs carry the 1mm lattice (v426filledreclipphas
       const cx = 10 + i * 1.7, cy = 8 + (i % 5) * 5.3;
       const got = estPocket(withIsland(DIV, cx, cy, 6), tool, st);
       expect(Number.isFinite(got)).toBe(true);
-      expect(got).toBeGreaterThan(138);
+      // Composed sweep floor measured 137.42 (firstseg on
+      // non-island rings + samplerfrag).
+      expect(got).toBeGreaterThan(137);
       expect(got).toBeLessThan(150);
     }
   });

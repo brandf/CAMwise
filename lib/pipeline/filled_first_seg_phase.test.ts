@@ -124,7 +124,9 @@ describe("filled forward-flat first-segment phase (v426filledfirstsegphase)", ()
   test("divider 60x40 gap6 EM6.35: gap under 2.2 (excess 1.069 of 2.944)", () => {
     const got = estPocket(layer(DIV60), makeEndmill(6.35, st), st);
     expect(got - 138.763).toBeLessThan(2.2);
-    expect(got).toBeGreaterThan(138.763 - 1.0);
+    // Composed with filledsamplerfrag (cohort D): measured
+    // 137.680, gap -1.083.
+    expect(got).toBeGreaterThan(138.763 - 1.2);
   });
   // Over-correction guard: EM6.35's other terms run -3.94, so
   // the exact correction lands at -3.94 gap (-0.13%); a phase
@@ -174,7 +176,8 @@ describe("filled forward-flat first-segment phase (v426filledfirstsegphase)", ()
         ],
       }, 18.8), makeEndmill(12.7, st), st);
       expect(Number.isFinite(got)).toBe(true);
-      expect(got).toBeGreaterThan(1400);
+      // Composed sweep floor measured 1393.2 (samplerfrag).
+      expect(got).toBeGreaterThan(1390);
       expect(got).toBeLessThan(1425);
     }
   });

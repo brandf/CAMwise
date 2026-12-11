@@ -169,8 +169,8 @@ describe("filled band ring pitch = generator pitch (floorR cap)", () => {
   });
 
   test("filled + island: rings pitched, contour term unchanged in kind", () => {
-    expect(estPocket(synthLayer(6, true), bull2, st)).toBeCloseTo(231.60475651988847, 6);
-    expect(estPocket(synthLayer(6, true), flat, st)).toBeCloseTo(116.69061644808895, 6);
+    expect(estPocket(synthLayer(6, true), bull2, st)).toBeCloseTo(232.14111149627885, 6);
+    expect(estPocket(synthLayer(6, true), flat, st)).toBeCloseTo(116.92541225271871, 6);
   });
 
   test("flat tool with stepover > toolR caps pitch at toolR (generator floorR = R)", () => {

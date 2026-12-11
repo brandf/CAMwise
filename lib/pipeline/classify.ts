@@ -1292,6 +1292,8 @@ function filledKinkFields(
       ? Math.floor(collapse * 1000) / 1000
       : 9999,
   };
+}
+
 /** Forming intervals above a poly island's contour max
  * (v426polyislandbands, pinchbandrecord §4.2): the chord
  * path returned the bisection first-null only, but
@@ -2237,8 +2239,8 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
     } else if (k === "filled_kink_arcs") {
       if (!kinkIncomplete) {
         e0.filled_kink_arcs = [
-          ...tupleRecords<number[]>(e0.filled_kink_arcs),
-          ...tupleRecords<number[]>(v),
+          ...tupleRecords<[number, number, number, number, number, number]>(e0.filled_kink_arcs),
+          ...tupleRecords<[number, number, number, number, number, number]>(v),
         ];
       }
     } else if (k === "filled_kink_dmax_mm") {
@@ -2299,7 +2301,6 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
       // v426farjoinland: far-join clearance records
       // concatenate (per outline), like contour_round_joins.
       e0.contour_round_joins_out = [...tupleRecords<[number, number]>(e0.contour_round_joins_out), ...tupleRecords<[number, number]>(v)];
-      e0.contour_round_joins = [...tupleRecords<[number, number]>(e0.contour_round_joins), ...tupleRecords<[number, number]>(v)];
     } else if (k === "contour_kink_joins") {
       // v426kinkstub: kink-join records concatenate (per
       // outline), like contour_round_joins — the estimator
@@ -2363,7 +2364,7 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
     } else if (k === "contour_outer_channels") {
       // v426nonrecttrimrecord: outer-channel trim records
       // concatenate (per outline), like contour_outer_notches.
-      e0.contour_outer_channels = [...tupleRecords<number[]>(e0.contour_outer_channels), ...tupleRecords<number[]>(v)];
+      e0.contour_outer_channels = [...tupleRecords<[number, number, number, number]>(e0.contour_outer_channels), ...tupleRecords<[number, number, number, number]>(v)];
     } else if (k === "contour_short_segments") {
       // v426shortsegmentrecord: short mixed-segment records
       // concatenate (per outline), like contour_outer_notches.
@@ -2448,7 +2449,7 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
     } else if (k === "contour_arc_hooks") {
       // v426hookneighbourwall: hook neighbour records
       // concatenate (per outline), like contour_kink_joins_out.
-      e0.contour_arc_hooks = [...tupleRecords<number[]>(e0.contour_arc_hooks), ...tupleRecords<number[]>(v)];
+      e0.contour_arc_hooks = [...tupleRecords<[number, number, number, number, number, number, number, number]>(e0.contour_arc_hooks), ...tupleRecords<[number, number, number, number, number, number, number, number]>(v)];
     } else if (k === "contour_arc_mouths") {
       // v426mouthclosedbite: mouth-closed records concatenate
       // (per outline), like contour_kink_joins_out. Array-only
@@ -2457,7 +2458,6 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
       const cur = Array.isArray(e0.contour_arc_mouths) ? e0.contour_arc_mouths : [];
       const inc = Array.isArray(v) ? (v as [number, number, number][]) : [];
       e0.contour_arc_mouths = [...cur, ...inc];
-      e0.contour_outer_channels = [...tupleRecords<[number, number, number, number]>(e0.contour_outer_channels), ...tupleRecords<[number, number, number, number]>(v)];
     } else if (k === "contour_kink_joins_out") {
       // v426kinkfinish: outward kink-join records concatenate
       // (per outline), like contour_kink_joins.
@@ -5133,6 +5133,9 @@ export function islandWallGapFaceOtherMm(
     otherGapMm: Number.isFinite(otherRaw)
       ? Math.min(9999, Math.floor((otherRaw + 1e-9) * 1000) / 1000)
       : 9999,
+  };
+}
+
 export function islandWallGapClipMm(
   outerSegs: ClassSeg[],
   islandSegs: ClassSeg[],
@@ -7181,6 +7184,7 @@ async function classifySolid(
         // v426secondchannelrecord's, stacked beside this).
         const wallGapSecondArc = wallGap !== null
           ? islandWallGapSecondArcMm(segs, innerSegs)
+          : null;
         // v426thirdchannel: the third channel's gap/face/
         // attaining interval, so a sub-dia channel on a third
         // face proves its clip even when sibling step edges
@@ -7269,6 +7273,17 @@ async function classifySolid(
         const wallGapSecond = wallGap !== null
           ? islandWallGapSecondMm(segs, innerSegs)
           : null;
+        // Composition (arcsecondchannel + thirdchannel):
+        // wall_gap2_* carries the narrower of the line/arc
+        // second channels; when the arc wins, the line
+        // second is the third channel (islandWallGapThirdMm
+        // excludes it as the presumed second, so without
+        // this it would go unrecorded).
+        const wallGapThirdEff =
+          wallGapSecondArc !== null && wallGapSecond !== null &&
+          wallGapSecondArc.gap < wallGapSecond.gap
+            ? wallGapSecond
+            : wallGapThird;
         // V4.24 slice 8: the island's record for the estimator
         // — perimeter (the contour length is perim +
         // 2*pi*toolR), bbox (the blocked-interval model), start
@@ -7334,15 +7349,16 @@ async function classifySolid(
                     (v) => pyRound(v, 3),
                   ) as [number, number, number, number],
                 }
-            ...(wallGapThird !== null
+              : {}),
+            ...(wallGapThirdEff !== null
               ? {
                   wall_gap3_mm:
-                    Math.floor((wallGapThird.gap + 1e-9) * 1000) / 1000,
-                  wall_gap3_face_mm: wallGapThird.face.map(
+                    Math.floor((wallGapThirdEff.gap + 1e-9) * 1000) / 1000,
+                  wall_gap3_face_mm: wallGapThirdEff.face.map(
                     (v) => pyRound(v, 3),
                   ) as [number, number, number, number],
-                  ...(wallGapThird.clip !== null
-                    ? { wall_gap3_clip_mm: wallGapThird.clip }
+                  ...(wallGapThirdEff.clip !== null
+                    ? { wall_gap3_clip_mm: wallGapThirdEff.clip }
                     : {}),
                 }
               : {}),

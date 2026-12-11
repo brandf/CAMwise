@@ -3619,6 +3619,55 @@ export function contourFactors(segs: ClassSeg[]): {
       }
     });
   }
+  // Per-junction OUTWARD round-join clearance
+  // (v426farjoinland): bisect the generator's outward
+  // gouge guard per convex line-line junction (notch
+  // mouths excluded); carry only junctions the guard
+  // refuses at some radius.
+  const outChords = result.junctions.length ? guardChords(flat) : [];
+  const roundJoinsOut: [number, number][] = [];
+  for (const j of result.junctions) {
+    if (notchMouthJunctions.has(j.i)) continue;
+    const nIn =
+      sign > 0
+        ? { x: -j.exitTan.y, y: j.exitTan.x }
+        : { x: j.exitTan.y, y: -j.exitTan.x };
+    const refused = (d: number): boolean => {
+      const steps = Math.max(1, Math.ceil(j.theta / (Math.PI / 36)));
+      for (let k = 0; k <= steps; k++) {
+        const a = (j.turn * k) / steps;
+        const ca = Math.cos(a);
+        const sa = Math.sin(a);
+        // Outward normal is the inward normal negated;
+        // rotating it through the signed turn sweeps the
+        // join arc either winding (the kinkJoinsOut form).
+        const ux = -(nIn.x * ca - nIn.y * sa);
+        const uy = -(nIn.x * sa + nIn.y * ca);
+        const p = { x: j.v.x + d * ux, y: j.v.y + d * uy };
+        let guardD = Infinity;
+        for (const [ca2, cb2] of outChords) {
+          guardD = Math.min(guardD, distToChord(p, ca2, cb2));
+        }
+        if (guardD < d - 0.05) return true;
+      }
+      return false;
+    };
+    let lo = 0;
+    let hi = bboxMinSide / 2 + 0.1;
+    let guard = 0;
+    while (!refused(hi) && guard < 10) {
+      hi = hi * 2 + 0.1;
+      guard++;
+    }
+    if (!refused(hi)) continue;
+    for (let it = 0; it < 16; it++) {
+      const mid = (lo + hi) / 2;
+      if (refused(mid)) hi = mid;
+      else lo = mid;
+      if (hi - lo < 1e-4) break;
+    }
+    if (hi < 16) roundJoinsOut.push([j.theta, hi]);
+  }
   return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, roundJoinsOut, kinkJoins, outerNotches, outerVNotches, outerBottomNotches, outerChannels, shortSegments, stairTreads, landRisers, outerLobes: outerLobeRecords(result.walkSegs, sign), outerTabs, kinkJoinsOut, arcBites, arcBiteChains, arcBiteBoth, arcHooks, arcMouths, islandShortSegments };
 }
 
@@ -3823,55 +3872,6 @@ function outerLobeRecords(
     out.push([c.w, c.len, c.fexc, clear, ...knots.flatMap(([d, p]) => [d, p])]);
   }
   return out;
-  // Per-junction OUTWARD round-join clearance
-  // (v426farjoinland): bisect the generator's outward
-  // gouge guard per convex line-line junction (notch
-  // mouths excluded); carry only junctions the guard
-  // refuses at some radius.
-  const outChords = result.junctions.length ? guardChords(flat) : [];
-  const roundJoinsOut: [number, number][] = [];
-  for (const j of result.junctions) {
-    if (notchMouthJunctions.has(j.i)) continue;
-    const nIn =
-      sign > 0
-        ? { x: -j.exitTan.y, y: j.exitTan.x }
-        : { x: j.exitTan.y, y: -j.exitTan.x };
-    const refused = (d: number): boolean => {
-      const steps = Math.max(1, Math.ceil(j.theta / (Math.PI / 36)));
-      for (let k = 0; k <= steps; k++) {
-        const a = (j.turn * k) / steps;
-        const ca = Math.cos(a);
-        const sa = Math.sin(a);
-        // Outward normal is the inward normal negated;
-        // rotating it through the signed turn sweeps the
-        // join arc either winding (the kinkJoinsOut form).
-        const ux = -(nIn.x * ca - nIn.y * sa);
-        const uy = -(nIn.x * sa + nIn.y * ca);
-        const p = { x: j.v.x + d * ux, y: j.v.y + d * uy };
-        let guardD = Infinity;
-        for (const [ca2, cb2] of outChords) {
-          guardD = Math.min(guardD, distToChord(p, ca2, cb2));
-        }
-        if (guardD < d - 0.05) return true;
-      }
-      return false;
-    };
-    let lo = 0;
-    let hi = bboxMinSide / 2 + 0.1;
-    let guard = 0;
-    while (!refused(hi) && guard < 10) {
-      hi = hi * 2 + 0.1;
-      guard++;
-    }
-    if (!refused(hi)) continue;
-    for (let it = 0; it < 16; it++) {
-      const mid = (lo + hi) / 2;
-      if (refused(mid)) hi = mid;
-      else lo = mid;
-      if (hi - lo < 1e-4) break;
-    }
-    if (hi < 16) roundJoinsOut.push([j.theta, hi]);
-  }
 }
 
 /** Tangent of a segment at one of its ends, in traversal

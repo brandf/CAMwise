@@ -674,6 +674,9 @@ describe("DXF signature — hostile corners (v426sighostile)", () => {
       "06de8044742555a157e13c708a59e4abcb4f6a629fbdfd94e1f1a91b1d1ea7ea");
     expect(dxfSignature(wrap(lwpl(null)))).toBe(
       "8da47c394fc6c81403c0213705bca899b3431aecbd814769aa9979438efd3046");
+  });
+});
+
 // ---- v426sigdupgroupcode: duplicate codes / type spelling /
 // non-printable layer repr / typed NaN ----
 // Census (251 corpus DXFs): 0 duplicate LINE/CIRCLE/ARC geometry

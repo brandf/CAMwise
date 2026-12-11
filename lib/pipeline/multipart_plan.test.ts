@@ -199,16 +199,6 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
     expect(nocaps.plans[1]!.tools[0]!.id).toBe("EM9.53");
     expect([nocaps.plans[1]!.cutting_seconds, nocaps.plans[1]!.change_seconds]).toEqual([
       5358.1, 360,
-    // Scene no-caps: EM12.70 variant wins A at 5336.2,
-    // EM9.53 variant is B at 5366.7/360 (v426filledbandchord
-    // interval rings: D18.80 -10.97 on EM12.70, +1.44 on
-    // EM9.53; was 5345.0 / 5363.0; then v426slotovercut
-    // +2.2 on the EM9.53 variant's 1.5 mm slot layers).
-    // Measured fresh.
-    expect(nocaps.plans[0]!.tools[0]!.id).toBe("EM12.70");
-    expect(nocaps.plans[1]!.tools[0]!.id).toBe("EM9.53");
-    expect([nocaps.plans[1]!.cutting_seconds, nocaps.plans[1]!.change_seconds]).toEqual([
-      5366.7, 360,
     ]);
   }, 30_000);
 });

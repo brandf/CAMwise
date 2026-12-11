@@ -110,7 +110,7 @@ describe("filled band recalibration census (v426filledbandrecalib)", () => {
       ),
       flat, st, null, 0, 0,
     );
-    expect(est).toBeCloseTo(64.232884, 6);
+    expect(est).toBeCloseTo(63.642150, 6);
     // Flown 63.642: ratio 1.009 under the interval model —
     // a 1/1.151 scalar factor would under-price this form
     // by ~13%.
@@ -147,7 +147,7 @@ describe("filled band recalibration census (v426filledbandrecalib)", () => {
         start_mm: [20, 14], outward_mm: [1, 0],
       }],
     };
-    expect(estPocket(layer, flat, st, null, 0, 0)).toBeCloseTo(128.499111, 6);
+    expect(estPocket(layer, flat, st, null, 0, 0)).toBeCloseTo(128.243113, 6) // island phase -0.256 (v426filledreclipphase);
   });
 
   test("decision: interval model is the recalibration (targets vs flown)", () => {
@@ -161,7 +161,7 @@ describe("filled band recalibration census (v426filledbandrecalib)", () => {
     // always) closes this residual, and the base pins above
     // re-pin to these targets measured fresh at that stack.
     for (const [interval, flown] of [
-      [55.611278, 55.611], [55.278165, 55.278], [64.232884, 63.642],
+      [55.611278, 55.611], [55.278165, 55.278], [63.642150, 63.642],
     ] as const) {
       expect(Math.abs(interval / flown - 1)).toBeLessThan(0.01);
     }
