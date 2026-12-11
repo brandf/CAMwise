@@ -80,12 +80,26 @@ export type SharedStepPair = [number, number, number, number, number, number];
  * not the flown outline and measuring it would mis-state
  * the shared segment. Degenerate polys (< 3 finite
  * points) contribute nothing. */
+const finitePoly = (poly: Pt[] | null | undefined): poly is Pt[] =>
+  Array.isArray(poly) && poly.length > 2 &&
+  poly.every((pt) => Number.isFinite(pt?.x) && Number.isFinite(pt?.y));
+
 export function profileFilletedStepRegions(input: {
   throughCutPolys: Pt[][];
   filletedDeeper: { expandedPoly: Pt[] | null; innerPolys: Pt[][] }[];
 }): SharedStepRegion[] {
-  void input;
-  return [];
+  const regions: SharedStepRegion[] = [];
+  for (const poly of input.throughCutPolys ?? []) {
+    if (finitePoly(poly)) regions.push({ poly, innerPolys: [] });
+  }
+  for (const sib of input.filletedDeeper ?? []) {
+    if (!finitePoly(sib?.expandedPoly)) continue;
+    regions.push({
+      poly: sib.expandedPoly,
+      innerPolys: (sib.innerPolys ?? []).filter(finitePoly),
+    });
+  }
+  return regions;
 }
 
 /** Proven shared-step pairs on the proving face against
@@ -111,12 +125,139 @@ export function islandStepPairsMm(
   islandCentre: Pt,
   regions: SharedStepRegion[],
 ): SharedStepPair[] | null {
-  void face;
-  void otherGapMm;
-  void islandCentre;
-  void regions;
-  void distToPolyBoundary;
-  void pointInPolygon;
-  void pyRound;
-  return null;
+  if (!Array.isArray(face) || face.length !== 4 ||
+      !face.every((v) => Number.isFinite(v))) return null;
+  if (!Number.isFinite(otherGapMm) || otherGapMm < 0) return null;
+  if (!Number.isFinite(islandCentre?.x) || !Number.isFinite(islandCentre?.y)) {
+    return null;
+  }
+  const clean = (regions ?? [])
+    .filter((r) => finitePoly(r?.poly))
+    .map((r) => ({
+      poly: r.poly,
+      innerPolys: (r.innerPolys ?? []).filter(finitePoly),
+    }));
+  if (!clean.length) return null;
+  const faceLen = Math.hypot(face[2] - face[0], face[3] - face[1]);
+  if (!(faceLen > 0.1)) return null;
+  const u = { x: (face[2] - face[0]) / faceLen, y: (face[3] - face[1]) / faceLen };
+  let n = { x: -u.y, y: u.x };
+  const midX = (face[0] + face[2]) / 2;
+  const midY = (face[1] + face[3]) / 2;
+  const side = (midX - islandCentre.x) * n.x + (midY - islandCentre.y) * n.y;
+  if (!(Math.abs(side) > 1e-9)) return null;
+  if (side < 0) n = { x: -n.x, y: -n.y };
+  const otherGap = Math.min(
+    9999, Math.floor((otherGapMm + 1e-9) * 1000) / 1000,
+  );
+  // Shared intervals: region boundary edges collinear with
+  // the face (both endpoints within the generator's
+  // 0.02 mm boundary tolerance of its line), projected
+  // onto it. A point-touch (pentagon) shares no interval;
+  // the outer profile's edge is collinear but its extent
+  // outward is zero (below), so it emits nothing either.
+  const intervals: [number, number][] = [];
+  const polysOf = (r: SharedStepRegion) => [r.poly, ...r.innerPolys];
+  for (const region of clean) {
+    for (const poly of polysOf(region)) {
+      for (let i = 0; i < poly.length; i++) {
+        const a = poly[i]!;
+        const b = poly[(i + 1) % poly.length]!;
+        const perp = (pt: Pt) =>
+          Math.abs((pt.x - face[0]) * -u.y + (pt.y - face[1]) * u.x);
+        if (perp(a) > 0.02 || perp(b) > 0.02) continue;
+        const proj = (pt: Pt) =>
+          (pt.x - face[0]) * u.x + (pt.y - face[1]) * u.y;
+        const lo = Math.max(0, Math.min(proj(a), proj(b)));
+        const hi = Math.min(faceLen, Math.max(proj(a), proj(b)));
+        if (hi - lo > 0.02) intervals.push([lo, hi]);
+      }
+    }
+  }
+  if (!intervals.length) return null;
+  intervals.sort((a, b) => a[0] - b[0]);
+  const merged: [number, number][] = [];
+  for (const iv of intervals) {
+    const last = merged[merged.length - 1];
+    if (last && iv[0] <= last[1] + 0.05) last[1] = Math.max(last[1], iv[1]);
+    else merged.push([...iv]);
+  }
+  merged.sort((a, b) => (b[1] - b[0]) - (a[1] - a[0]));
+  const [segA, segB] = merged[0]!;
+  if (segB - segA <= 0.1) return null;
+  // Extent at face parameter t: ray outward from the face
+  // point, first exit from a region whose boundary the
+  // point lies on (outer minus inner wires — a sibling
+  // island caps the extent), best region, capped at
+  // 20 mm. The march is exact ray/edge intersection with
+  // containment sampled between crossings, so a filleted
+  // sibling's expanded outline is measured as flown and
+  // never past its far wall or island.
+  const CAP = 20;
+  const extentAt = (t: number): number => {
+    const px = face[0] + u.x * t;
+    const py = face[1] + u.y * t;
+    let best = 0;
+    for (const region of clean) {
+      const onBoundary = polysOf(region).some(
+        (poly) => distToPolyBoundary(px, py, poly) <= 0.02,
+      );
+      if (!onBoundary) continue;
+      const crit: number[] = [0, CAP];
+      for (const poly of polysOf(region)) {
+        for (let i = 0; i < poly.length; i++) {
+          const a = poly[i]!;
+          const b = poly[(i + 1) % poly.length]!;
+          const ex = b.x - a.x;
+          const ey = b.y - a.y;
+          const det = n.x * -ey - n.y * -ex;
+          if (Math.abs(det) < 1e-12) continue;
+          const rhsX = a.x - px;
+          const rhsY = a.y - py;
+          const sRay = (rhsX * -ey - rhsY * -ex) / det;
+          const sEdge = (n.x * rhsY - n.y * rhsX) / det;
+          if (sRay > 0.001 && sRay < CAP && sEdge >= 0 && sEdge <= 1) {
+            crit.push(sRay);
+          }
+        }
+      }
+      crit.sort((a, b) => a - b);
+      let extent = CAP;
+      for (let i = 0; i + 1 < crit.length; i++) {
+        const mid = (crit[i]! + crit[i + 1]!) / 2;
+        const qx = px + n.x * mid;
+        const qy = py + n.y * mid;
+        const inside = pointInPolygon(qx, qy, region.poly) &&
+          !region.innerPolys.some((poly) => pointInPolygon(qx, qy, poly));
+        if (!inside) { extent = crit[i]!; break; }
+      }
+      best = Math.max(best, extent);
+    }
+    return best;
+  };
+  const pairs: { a: number; b: number; extent: number; pair: SharedStepPair }[] = [];
+  for (const inset of [0, 0.5, 1, 2, 4, 8, 16]) {
+    const a = segA + inset;
+    const b = segB - inset;
+    if (b - a <= 0.1) continue;
+    let minExtent = Infinity;
+    const steps = Math.max(1, Math.ceil((b - a) / 0.25));
+    for (let i = 0; i <= steps; i++) {
+      minExtent = Math.min(minExtent, extentAt(a + ((b - a) * i) / steps));
+    }
+    const extent = Math.floor((minExtent - 0.1) * 1000) / 1000;
+    if (!(extent > 0.02)) continue;
+    pairs.push({
+      a, b, extent,
+      pair: [
+        pyRound(face[0] + u.x * a, 3), pyRound(face[1] + u.y * a, 3),
+        pyRound(face[0] + u.x * b, 3), pyRound(face[1] + u.y * b, 3),
+        extent, otherGap,
+      ],
+    });
+  }
+  const kept = pairs.filter((p) => !pairs.some((q) =>
+    q !== p && q.a <= p.a + 1e-9 && q.b >= p.b - 1e-9 &&
+    q.extent >= p.extent));
+  return kept.length ? kept.map((p) => p.pair) : null;
 }

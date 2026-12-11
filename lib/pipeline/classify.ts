@@ -95,6 +95,7 @@ import {
 } from "../geometry/index.ts";
 import { writeDxf, type DxfEntity } from "../geometry/index.ts";
 import { parseMaterial, pruneReason, analyzeOrientation, orientSolid, autoOrientChoices, applyAutoOrientChoice } from "./orient.ts";
+import { islandStepPairsMm, profileFilletedStepRegions } from "./shared_step_regions.ts";
 import { orderEntries } from "./toolplan.ts";
 import { sanitizeDescriptorsInPlace, sanitizeMergedSums } from "./descriptors.ts";
 import { sanitizeLoopRings, sanitizeNotches } from "./nested_bbox.ts";
@@ -3718,6 +3719,29 @@ export function islandSharedStepMm(
     q !== p && q.a <= p.a + 1e-9 && q.b >= p.b - 1e-9 &&
     q.extent >= p.extent));
   return kept.length ? kept.map((p) => p.pair) : null;
+/** Proving line face + other-channel gap for the
+ * shared-step record (v426profilesteprecord): the face
+ * segment attaining islandWallGapMm and the island's gap
+ * to every OTHER outer segment, rounded down — the
+ * planner requires other_gap clear of the finish dia so
+ * no second channel clips. Null when no line face attains
+ * the gap (arc/tangent proving wall: clip-less, the
+ * record shape cannot prove it — emission stays off). */
+export function islandWallGapFaceOtherMm(
+  outerSegs: ClassSeg[],
+  islandSegs: ClassSeg[],
+): { face: [number, number, number, number]; otherGapMm: number } | null {
+  const found = islandWallGapFaceSeg(outerSegs, islandSegs);
+  if (found === null) return null;
+  const otherRaw = islandWallGapMm(
+    outerSegs.filter((_, i) => i !== found.index), islandSegs,
+  );
+  return {
+    face: found.face,
+    otherGapMm: Number.isFinite(otherRaw)
+      ? Math.min(9999, Math.floor((otherRaw + 1e-9) * 1000) / 1000)
+      : 9999,
+  };
 }
 
 /** The island contour fields (v426islandsteinerconcave):
@@ -5551,6 +5575,38 @@ async function classifySolid(
         const wallGapArc = wallGapFace !== null
           ? islandWallGapArcMm(segs, innerSegs)
           : null;
+        // v426profilesteprecord: proven shared-step pairs
+        // on the proving face against profile/filleted
+        // siblings — through-cut slots (interior = removal;
+        // the outer silhouette is not a region, census
+        // flies 0) and deeper filleted pockets measured on
+        // their EXPANDED wall outline (the flown outline;
+        // the floor poly flies 0). Gated on the clip record
+        // so arc/tangent proving faces emit nothing. At
+        // stack this unions with v426sharedsteprecord's
+        // deeper-pocket pairs + planner reader (same record
+        // shape, disjoint region sources).
+        const profileStep = wallGapClip !== null
+          ? (() => {
+              const fo = islandWallGapFaceOtherMm(segs, innerSegs);
+              if (fo === null) return null;
+              const regions = profileFilletedStepRegions({
+                throughCutPolys: throughCuts.map((tc) => tc.poly),
+                filletedDeeper: pockets
+                  .filter((q) => q !== p && !q.suppressed &&
+                    q.depth > p.depth && floorFilletByPocket.has(q))
+                  .map((q) => ({
+                    expandedPoly: expandPocketOutline(
+                      q.segs, q.poly, floorFilletByPocket.get(q)!,
+                    )?.poly ?? null,
+                    innerPolys: q.innerPolys,
+                  })),
+              });
+              return islandStepPairsMm(
+                fo.face, fo.otherGapMm, { x: cx, y: cy }, regions,
+              );
+            })()
+          : null;
         // V4.24 slice 8: the island's record for the estimator
         // — perimeter (the contour length is perim +
         // 2*pi*toolR), bbox (the blocked-interval model), start
@@ -5586,6 +5642,9 @@ async function classifySolid(
               : {}),
             ...(wallGapArc !== null
               ? { wall_gap_arc_mm: wallGapArc }
+              : {}),
+            ...(profileStep !== null
+              ? { shared_step_mm: profileStep }
               : {}),
             ...(loopIndex >= 0 ? { loop_index: loopIndex } : {}),
             // v426islandsteinerconcave: the exact outward

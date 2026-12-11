@@ -106,8 +106,11 @@ describe("emission: profile/filleted regions prove shared-step pairs", () => {
       region([[80, 20], [140, 20], [140, 80], [80, 80]]),
     ]);
     expect(pairs).not.toBeNull();
+    // Widest pair: inset 0.5 (extent at the exact face ends
+    // rides the sibling's side edge, boundary-ambiguous, so
+    // the full-span pair is dominated — conservative).
     const full = pairs!.find(([, y1, , y2]) =>
-      Math.min(y1, y2) <= 20.01 && Math.max(y1, y2) >= 79.99);
+      Math.min(y1, y2) <= 20.51 && Math.max(y1, y2) >= 79.49);
     expect(full).toBeDefined();
     // Extent capped at 20 less 0.1 slack, never the 60 mm
     // bbox depth and never past the expanded outline.
