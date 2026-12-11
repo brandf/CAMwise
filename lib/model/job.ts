@@ -701,7 +701,9 @@ export interface LayerEstimate {
    * no start — estProfile prices the later-level helical
    * delta and estFinish (v426helicalunequalfinish) the finish
    * helical term as per-loop hypot sums instead of
-   * even-splitting the merged contour); an absent field means the layer
+   * even-splitting the merged contour, and estProfile's
+   * tabbed block distributes tabs over the same per-loop
+   * contours (v426tabbedperloopperim)); an absent field means the layer
    * predates the records, and the estimator falls back to the
    * merged tail / even split. `collapse_mm` is the largest wall offset at
    * which this loop still forms a ring (bisection on the

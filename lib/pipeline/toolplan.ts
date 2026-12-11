@@ -4716,13 +4716,16 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
   // here: outer contours run flat after the lead-in ramp,
   // through-cuts ramp along the slot (the ramp terms' own
   // pricing, below).
+  // Per-loop contours, hoisted: the tabbed bottom block
+  // below distributes tabs over the same contours
+  // (v426tabbedperloopperim).
+  // A proven lobe split prices the helical hypot over
+  // the lobe perimeters (v426tabbedlobeentry), ahead of
+  // the per-wire loop_rings/loops forms.
+  let loopContours: number[] | null = lobePerims;
   {
     const roughDepth = depth - tabThick;
     const tol = 0.0015 * contours + 0.001; // 3 dp rounding per record + merged
-    // A proven lobe split prices the helical hypot over
-    // the lobe perimeters (v426tabbedlobeentry), ahead of
-    // the per-wire loop_rings/loops forms.
-    let loopContours: number[] | null = lobePerims;
     const rings = e.loop_rings;
     if (loopContours === null && contours > 1 && rings !== undefined && rings.length === contours) {
       const perimSum = rings.reduce((s, r) => s + r.perim_mm, 0);
@@ -4857,9 +4860,17 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
   // plunge, not as a ramp hypot over the span at feed
   // (the B23 ramp claim this comment used to make; no ramp
   // is generated, v426tabbedbottom). Transition count:
-  // tabs distributed over the even-split loops exactly as
-  // distributeTabs does over the flown contours (perimeter
-  // share, fit cap floor(perim/(1.5*length))); equal-spaced
+  // tabs distributed exactly as distributeTabs does over
+  // the flown contours (perimeter share, fit cap
+  // floor(perim/(1.5*length)), fix up/down on the longest
+  // loop) — over the per-loop contours above when records
+  // carry them (v426tabbedperloopperim: the even split
+  // misplaces placed/transitions/first-tab whenever the
+  // fit cap or full-coverage bound binds on one loop
+  // only; positive contours only, a contour_i <= 0 loop
+  // is generator-skipped and places no tabs), else over
+  // the even split, byte-identical for stored/old layers
+  // without records. Equal-spaced
   // extended spans (length + 2*toolR) either cover the
   // whole loop (spacing <= extended length, atoms all at
   // tab height, 0 transitions) or give 2 per placed tab. A
@@ -4904,14 +4915,13 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
       total += tabThick / feed;
     }
     let fullLoops = 0;
-    // Lobe-split contours (v426tabbedlobesplit): tabs
-    // distribute over the flown contour list whenever the
-    // loop_outlines record is complete — placed count, fit
-    // cap, full-coverage and the start drop read
-    // lobeRecord.perims, not loop_count (single-lobe and
-    // vanished-wire cases included); otherwise the
-    // even-split loops stand. The entry terms above gate
-    // stricter (proven split only, v426tabbedlobeentry).
+    // Tab distribution reads the flown contour list:
+    // lobeRecord.perims whenever the loop_outlines record
+    // is complete (v426tabbedlobesplit, single-lobe and
+    // vanished-wire cases included), else the positive
+    // per-loop contours (v426tabbedperloopperim), else the
+    // even split. The entry terms above gate stricter
+    // (proven split only, v426tabbedlobeentry).
     const tabPerims = lobeRecord?.perims ?? null;
     if (
       useTabs &&
@@ -4919,7 +4929,10 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
       (tabPerims !== null || contourPerim > 0)
     ) {
       const perims =
-        tabPerims ?? Array.from({ length: contours }, () => contourPerim / contours);
+        tabPerims ??
+        (loopContours !== null
+          ? loopContours.filter((c) => c > 0)
+          : Array.from({ length: contours }, () => contourPerim / contours));
       const length = tabs!.length_mm;
       const totalPerim = perims.reduce((a, b) => a + b, 0);
       const placed = perims.map((per) => {
