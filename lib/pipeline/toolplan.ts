@@ -13504,10 +13504,16 @@ interface IslandFinishClip {
   clippedLoops: number[];
   loopCount: number;
   partial: boolean;
+<<<<<<< HEAD
   /** Sibling layer whose shared step edge rescues every
    * clipping island (v426sharedsteprecord), or the rescued
    * loop beside a partial clip. Set only when the finish
    * is admitted on the rescue — the note names it. */
+=======
+  /** Sibling layer whose step edge rescues every clipped
+   * loop whole (v426stepedgerescueplan, inferred-host
+   * arm only): admission stands, no partial corner. */
+>>>>>>> faef80f6 (v426stepedgerescueplan M2: inferred-host step-edge rescue in islandFinishClip (shared_step_mm pair proof beside qualifying sibling; attributed/absent byte-identical))
   rescuedBy?: string;
 }
 function islandFinishClip(
@@ -13761,6 +13767,7 @@ function islandFinishClip(
   const refuse: IslandFinishClip = {
     gapMm, gapSource, clippedLoops: [], loopCount: loopCount(layer), partial: false,
   };
+<<<<<<< HEAD
   // Shared-step rescue (loopislandstepedge §4.1,
   // v426sharedsteprecord): a clipping island whose record
   // carries shared_step_mm pairs — proven (segment, extent,
@@ -13934,6 +13941,195 @@ function islandFinishClip(
         partial: false, rescuedBy: rectBy,
       };
     }
+=======
+  // Step-edge rescue, inferred-host arm
+  // (recordedgapinfer §4.5, v426stepedgerescueplan): a
+  // recorded-but-unattributed island whose host loop is
+  // proven by unique ring-bbox containment can still fly
+  // whole when a deeper/profile sibling shares the
+  // proving wall — estFinish already prices that guarded
+  // form full, but the planner refused it whole (and, at
+  // stack with recordedgapinfer, its partial note would
+  // stand conservative). Rescue is proven, never assumed
+  // from a sibling bbox alone (a pentagon sibling
+  // point-touching the wall flies clipped): every island
+  // recorded with no loop_index at all (attributed and
+  // bogus-index forms are byte-identical — the attributed
+  // rescue is sharedsteprecord's surface), no child
+  // outers, complete consistent rings, each island inside
+  // exactly one ring bbox with its recorded gap consistent
+  // with that host (<= bbox side gap + 0.002, > 0.01), and
+  // every clipping island carrying a shared_step_mm pair
+  // proving the rescue at this dia: segment on the proving
+  // face (wall_gap_face_mm when recorded, else the host
+  // bbox side attaining the side gap), island projection
+  // inside the segment shortened by toolR + stepover
+  // (generator span boundary, probe-measured), extent >=
+  // dia - 0.01 - gap and other_gap >= dia - 0.01, beside a
+  // qualifying sibling (same part, profile or strictly
+  // deeper pocket — the estFinish guard's set) whose bbox
+  // carries the segment on a side, lies outward of it, and
+  // bounds the extent (also capped at the classifier's
+  // 20 mm emission cap). Anything unproven refuses
+  // exactly as today.
+  const rescuedBy = ((): string | null => {
+    const rings0 = e.loop_rings;
+    const loops0 = e.loop_count;
+    if (
+      siblings === undefined || lb === null ||
+      rings0 === undefined || loops0 === undefined ||
+      !Number.isInteger(loops0) || loops0 < 2 ||
+      rings0.length !== loops0 ||
+      e.island_count !== islands.length || islands.length === 0 ||
+      (e.child_outers?.length ?? 0) > 0 ||
+      islands.some((isl) => isl.loop_index !== undefined)
+    ) return null;
+    const toolR0 = diaMm / 2.0;
+    const margin = toolR0 + (stepoverMm ?? 0);
+    const tol0 = 0.0015 * loops0 + 0.001;
+    const perimSum0 = rings0.reduce((sum, r) => sum + r.perim_mm, 0);
+    const shrinkSum0 = rings0.reduce((sum, r) => sum + r.shrink, 0);
+    if (
+      !rings0.every((r) =>
+        r.perim_mm > 0 && Number.isFinite(r.perim_mm) &&
+        Number.isFinite(r.shrink) &&
+        r.perim_mm - shrinkFactor(r.shrink) * toolR0 > 0 &&
+        Number.isFinite(r.collapse_mm) && r.collapse_mm > margin &&
+        validBox(r.bbox_mm) &&
+        r.bbox_mm[0] >= lb[0] - 0.002 && r.bbox_mm[1] >= lb[1] - 0.002 &&
+        r.bbox_mm[2] <= lb[2] + 0.002 && r.bbox_mm[3] <= lb[3] + 0.002) ||
+      typeof e.perimeter_mm !== "number" || !Number.isFinite(e.perimeter_mm) ||
+      Math.abs(perimSum0 - e.perimeter_mm) > tol0 ||
+      (e.shrink !== undefined &&
+        (!Number.isFinite(e.shrink) || Math.abs(shrinkSum0 - e.shrink) > tol0))
+    ) return null;
+    const qualifying = siblings.filter((other) =>
+      other.layer !== layer.layer &&
+      (other.part ?? null) === (layer.part ?? null) &&
+      (other.operation === "profile" ||
+        (other.operation === "pocket" &&
+          other.floor_z != null && layer.floor_z != null &&
+          other.floor_z < layer.floor_z)) &&
+      validBox(other.est.bbox_mm));
+    let rescuer: string | null = null;
+    for (const isl of islands) {
+      const gap = isl.wall_gap_mm;
+      if (
+        typeof gap !== "number" || !Number.isFinite(gap) || gap <= 0.01 ||
+        !(isl.perim_mm > 0) || !Number.isFinite(isl.perim_mm) ||
+        !validBox(isl.bbox_mm)
+      ) return null;
+      const ib = isl.bbox_mm;
+      const hosts = rings0.filter((r) => {
+        const hb = r.bbox_mm!;
+        return ib[0] >= hb[0] - 0.002 && ib[1] >= hb[1] - 0.002 &&
+          ib[2] <= hb[2] + 0.002 && ib[3] <= hb[3] + 0.002;
+      });
+      if (hosts.length !== 1) return null;
+      const hb = hosts[0]!.bbox_mm!;
+      const sideGaps = [ib[0] - hb[0], hb[2] - ib[2], ib[1] - hb[1], hb[3] - ib[3]];
+      const sideGap = Math.min(...sideGaps);
+      if (gap > sideGap + 0.002) return null;
+      if (diaMm <= gap + 0.01 + 1e-9) continue; // does not clip
+      // Proving segment: the recorded face, else the host
+      // bbox side attaining the side gap.
+      const face = isl.wall_gap_face_mm;
+      const sideSeg: [number, number, number, number][] = [
+        [hb[0], hb[1], hb[0], hb[3]], [hb[2], hb[1], hb[2], hb[3]],
+        [hb[0], hb[1], hb[2], hb[1]], [hb[0], hb[3], hb[2], hb[3]],
+      ];
+      const proving: [number, number, number, number] =
+        Array.isArray(face) && face.length === 4 &&
+        face.every((v) => typeof v === "number" && Number.isFinite(v)) &&
+        (face[2] !== face[0] || face[3] !== face[1])
+          ? face
+          : sideSeg[sideGaps.indexOf(sideGap)]!;
+      const pairs = isl.shared_step_mm;
+      if (!Array.isArray(pairs)) return null;
+      let proven: string | null = null;
+      for (const pair of pairs) {
+        if (
+          !Array.isArray(pair) || pair.length !== 6 ||
+          !pair.every((v) => typeof v === "number" && Number.isFinite(v))
+        ) continue;
+        const [x1, y1, x2, y2, extent, otherGap] = pair;
+        if (
+          extent < diaMm - 0.01 - gap - 1e-9 || extent > 20.002 ||
+          otherGap < diaMm - 0.01 - 1e-9
+        ) continue;
+        const dx = x2 - x1;
+        const dy = y2 - y1;
+        const segLen = Math.hypot(dx, dy);
+        if (!(segLen > 0)) continue;
+        const ux = dx / segLen;
+        const uy = dy / segLen;
+        // Segment collinear with and inside the proving
+        // segment (0.02 mm boundary tolerance).
+        const pdx = proving[2] - proving[0];
+        const pdy = proving[3] - proving[1];
+        const plen = Math.hypot(pdx, pdy);
+        if (!(plen > 0)) continue;
+        const cross = Math.abs(ux * (pdy / plen) - uy * (pdx / plen));
+        const distToLine = Math.abs(
+          (x1 - proving[0]) * (pdy / plen) - (y1 - proving[1]) * (pdx / plen),
+        );
+        const proj = (x: number, y: number) =>
+          (x - proving[0]) * (pdx / plen) + (y - proving[1]) * (pdy / plen);
+        if (
+          cross > 1e-6 || distToLine > 0.02 ||
+          proj(x1, y1) < -0.02 || proj(x1, y1) > plen + 0.02 ||
+          proj(x2, y2) < -0.02 || proj(x2, y2) > plen + 0.02
+        ) continue;
+        // Island projection inside the shortened segment.
+        const along = (x: number, y: number) => (x - x1) * ux + (y - y1) * uy;
+        const corners = [
+          along(ib[0], ib[1]), along(ib[0], ib[3]),
+          along(ib[2], ib[1]), along(ib[2], ib[3]),
+        ];
+        if (
+          Math.min(...corners) < margin - 0.002 ||
+          Math.max(...corners) > segLen - margin + 0.002
+        ) continue;
+        // Qualifying sibling carrying the segment on a bbox
+        // side, outward of the island, bounding the extent.
+        for (const other of qualifying) {
+          const sb = other.est.bbox_mm!;
+          const onSide =
+            (Math.abs(x1 - sb[0]) <= 0.02 && Math.abs(x2 - sb[0]) <= 0.02) ||
+            (Math.abs(x1 - sb[2]) <= 0.02 && Math.abs(x2 - sb[2]) <= 0.02) ||
+            (Math.abs(y1 - sb[1]) <= 0.02 && Math.abs(y2 - sb[1]) <= 0.02) ||
+            (Math.abs(y1 - sb[3]) <= 0.02 && Math.abs(y2 - sb[3]) <= 0.02);
+          const inside =
+            x1 >= sb[0] - 0.02 && x1 <= sb[2] + 0.02 &&
+            x2 >= sb[0] - 0.02 && x2 <= sb[2] + 0.02 &&
+            y1 >= sb[1] - 0.02 && y1 <= sb[3] + 0.02 &&
+            y2 >= sb[1] - 0.02 && y2 <= sb[3] + 0.02;
+          if (!onSide || !inside) continue;
+          const bound = Math.abs(ux) > Math.abs(uy)
+            ? sb[3] - sb[1]
+            : sb[2] - sb[0];
+          if (extent > bound + 0.002) continue;
+          const sideOf = (x: number, y: number) =>
+            (x - x1) * uy - (y - y1) * ux;
+          const islSide = sideOf((ib[0] + ib[2]) / 2, (ib[1] + ib[3]) / 2);
+          const sibSide = sideOf((sb[0] + sb[2]) / 2, (sb[1] + sb[3]) / 2);
+          if (!(islSide * sibSide < 0)) continue;
+          proven = other.layer;
+          break;
+        }
+        if (proven !== null) break;
+      }
+      if (proven === null) return null;
+      rescuer = proven;
+    }
+    return rescuer;
+  })();
+  if (rescuedBy !== null) {
+    return {
+      gapMm, clippedLoops: [], loopCount: e.loop_count ?? 1,
+      partial: false, rescuedBy,
+    };
+>>>>>>> faef80f6 (v426stepedgerescueplan M2: inferred-host step-edge rescue in islandFinishClip (shared_step_mm pair proof beside qualifying sibling; attributed/absent byte-identical))
   }
   const rings = e.loop_rings;
   const loops = e.loop_count;
@@ -14084,6 +14280,12 @@ function islandFinishClip(
 
 /** The partial-clip finish note suffix: which loop(s) the
  * finish ring does not fly, and what stays uncut there. */
+/** The step-rescue finish note suffix: the clipped ring
+ * flies whole into the sibling's step edge, never silent. */
+function rescuedClipNote(clip: IslandFinishClip): string {
+  return `; island wall gap ${pyFormatFixed(clip.gapMm, 2)} mm rescued by the step edge into ${clip.rescuedBy}`;
+}
+
 function partialClipNote(clip: IslandFinishClip, uncut: string): string {
   const loops = clip.clippedLoops.map((i) => i + 1).join(", ");
   const label = clip.gapSource === "bbox"
@@ -14374,12 +14576,16 @@ function finishVariant(
     // A partial clip (v426loopislandplanner) admits: the
     // clean loops' finish flies and prices per loop, the
     // clipped loop keeps the rough allowance (note + corner
+<<<<<<< HEAD
     // gate below). Where the clip would refuse whole, a
     // provable sibling step-edge rescue admits it instead
     // (v426loopislandstepedge rect-fill proof unioned with
     // v426sharedsteprecord's record proof inside
     // islandFinishClip — either proof rescues; partial
     // admission is never overridden).
+=======
+    // gate below).
+>>>>>>> faef80f6 (v426stepedgerescueplan M2: inferred-host step-edge rescue in islandFinishClip (shared_step_mm pair proof beside qualifying sibling; attributed/absent byte-identical))
     const clip = islandFinishClip(L, ftool.dia_mm, siblings, ftool.stepover_mm);
     if (clip !== null && !clip.partial && clip.rescuedBy === undefined) {
       out.push(e);
@@ -14408,8 +14614,14 @@ function finishVariant(
       note: `finish pass — corners to R${pyFormatFixed(ftool.dia_mm / 2, 2)} mm` +
         (clip?.partial
           ? partialClipNote(clip, "the rough allowance")
+<<<<<<< HEAD
           : "") +
         (clip !== null ? rescuedNote(clip) : ""),
+=======
+          : clip?.rescuedBy !== undefined
+            ? rescuedClipNote(clip)
+            : ""),
+>>>>>>> faef80f6 (v426stepedgerescueplan M2: inferred-host step-edge rescue in islandFinishClip (shared_step_mm pair proof beside qualifying sibling; attributed/absent byte-identical))
       seconds: estFinish(L, ftool, st, siblings),
       ...(clip?.partial
         ? { finish_partial_corner_mm: roughR + allow }
@@ -15693,6 +15905,7 @@ export function planTools(
           // (v426loopislandplanner) admits the pair: the
           // clean loops' fillet flies and prices per loop,
           // the clipped loop keeps allowance + fillet (note
+<<<<<<< HEAD
           // + corner gate). Where the clip would refuse
           // whole, a provable sibling step-edge rescue
           // (rect-fill or shared-step record, unioned in
@@ -15711,6 +15924,13 @@ export function planTools(
           const clipGapLabel = clip !== null && !clip.partial && clip.gapSource === "bbox"
             ? `island bbox gap ${pyFormatFixed(clip.gapMm, 2)} mm (no usable wall_gap_mm)`
             : `island wall gap ${pyFormatFixed(clipGap ?? 0, 2)} mm`;
+=======
+          // + corner gate).
+          const clip = islandFinishClip(L, tool.dia_mm, layers, tool.stepover_mm);
+          const clipGap = clip !== null && !clip.partial && clip.rescuedBy === undefined
+            ? clip.gapMm
+            : null;
+>>>>>>> faef80f6 (v426stepedgerescueplan M2: inferred-host step-edge rescue in islandFinishClip (shared_step_mm pair proof beside qualifying sibling; attributed/absent byte-identical))
           if (filletRc !== null && filletRc > 0 && overcut === 0 && filletRc < tool.dia_mm / 2.0 && clipGap === null) {
             // V4.17: the pocket floor is filleted — the flat tool
             // leaves the fillet volume uncut, so the plan carries
@@ -15754,8 +15974,14 @@ export function planTools(
                 `finish pass — floor fillet to R${pyFormatFixed(filletRc, 2)} mm (bull-nose)` +
                   (clip?.partial
                     ? partialClipNote(clip, "the allowance + fillet")
+<<<<<<< HEAD
                     : "") +
                   (clip !== null ? rescuedNote(clip) : ""),
+=======
+                    : clip?.rescuedBy !== undefined
+                      ? rescuedClipNote(clip)
+                      : ""),
+>>>>>>> faef80f6 (v426stepedgerescueplan M2: inferred-host step-edge rescue in islandFinishClip (shared_step_mm pair proof beside qualifying sibling; attributed/absent byte-identical))
                 estFinish(L, bnTool, st, layers),
               ),
               ...(clip?.partial

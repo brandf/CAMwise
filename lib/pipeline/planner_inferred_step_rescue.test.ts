@@ -74,9 +74,9 @@ const ring = (bbox: Bbox) => ({
 });
 // Island bbox east gap 4.5 to loop 0's east wall (x=80);
 // recorded gap 4.5, no loop_index unless given. The proven
-// pair: the whole east wall segment, extent 40 (sibling
+// pair: the whole east wall segment, extent 20 (cap; sibling
 // [80,20,120,80]), other_gap 20.
-const PAIR: Pair = [80, 20, 80, 80, 40, 20];
+const PAIR: Pair = [80, 20, 80, 80, 20, 20];
 function layer(opts: {
   island?: object;
   est?: Partial<PlanInputLayer["est"]>;
@@ -191,13 +191,13 @@ describe("planner: no proof, no rescue (refuse/price as today)", () => {
       layer({ island: { shared_step_mm: [[80, 20, 80, 80, 1e9, 20]] } }), sibling(),
     ]],
     ["segment off the proving wall", () => [
-      layer({ island: { shared_step_mm: [[84, 20, 84, 80, 40, 20]] } }), sibling(),
+      layer({ island: { shared_step_mm: [[84, 20, 84, 80, 20, 20]] } }), sibling(),
     ]],
     ["short segment (projection outside toolR+stepover shortening)", () => [
-      layer({ island: { shared_step_mm: [[80, 36, 80, 64, 40, 20]] } }), sibling(),
+      layer({ island: { shared_step_mm: [[80, 36, 80, 64, 20, 20]] } }), sibling(),
     ]],
     ["other_gap under dia - 0.01", () => [
-      layer({ island: { shared_step_mm: [[80, 20, 80, 80, 40, 4]] } }), sibling(),
+      layer({ island: { shared_step_mm: [[80, 20, 80, 80, 20, 4]] } }), sibling(),
     ]],
     ["shallower sibling", () => [layer(), sibling({ floor_z: 4 })]],
     ["other-part sibling", () => [layer(), sibling({ part: "P02" })]],
