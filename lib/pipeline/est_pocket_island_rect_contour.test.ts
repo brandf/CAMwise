@@ -280,8 +280,14 @@ describe("rect island contour flown = Steiner, never miter (v426islandrectcontou
     const horiz =
       (2 * Math.hypot(41.175 - 18.415, 18.415 - 18)) / 50 +
       (Math.hypot(56.825 - 41.175, 25.175 - 18) - Math.hypot(38.41, 6.76)) / 50;
-    expect(delta).toBeCloseTo(term + horiz, 9);
-    expect(delta).toBeCloseTo(18.150588, 6);
+    // Stacked interval composition (filledbandchord gate
+    // flip): filled-only is the interval 111.081 and the
+    // combo rings island-clip, so delta = contour term +
+    // horizontals - ring-clip saving, measured -16.631
+    // (combo 94.450); the contour term itself stays the
+    // Steiner term above.
+    expect(delta).toBeLessThan(term + horiz);
+    expect(delta).toBeCloseTo(-16.631352, 6);
   });
 
   test("hostile: bogus perim prices Steiner on the record, no shape switch", () => {

@@ -151,13 +151,9 @@ describe("bull-nose est stepdown aligns to toolEffectiveStepdownMm (v426bullstep
       "pocket",
       6,
     );
-    expect(estPocket(L, flatEff, st)).toBeCloseTo(211.701501, 6); // +26.224 v426kookgougefix chord/end-rapids composition (v426stack21)
-    // v426bullfilledpitch: filled bands also step at the
-    // generator pitch (floorR 1.175), so bull no longer
-    // equals flatEff — it equals flatEff at stepover =
-    // pitch, stepdown alignment unchanged (3 passes at
-    // effective stepdown 2): 211.702 + 217.169 pitch.
-    expect(estPocket(L, bull, st)).toBeCloseTo(428.870692, 6);
+    expect(estPocket(L, flatEff, st)).toBeCloseTo(167.849836, 6); // v426filledbandchord interval ring model (was band 211.702)
+    // v426bullfilledpitch: bull steps at generator pitch
+    // (floorR 1.175) = flatEff at stepover = pitch.
     expect(estPocket(L, bull, st)).toBeCloseTo(
       estPocket(L, { ...flatEff, stepover_mm: 1.175 }, st),
       9,

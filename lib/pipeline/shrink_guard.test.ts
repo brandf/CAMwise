@@ -195,10 +195,10 @@ describe("shrink guard: estPocket", () => {
   });
 
   test("filled pocket degenerate shrink prices Steiner rings, cut not free", () => {
-    // 40x8 pocket with a ledge notch (filled branch):
-    // shrink 8 -> 16.260, Steiner -> 17.350 (base-measured),
-    // degenerate base -> 2.940 (rings clamp to 0, only
-    // plunge/rapid charged).
+    // 40x8 pocket with a ledge notch (filled branch,
+    // v426filledbandchord interval rings): shrink 8 ->
+    // 17.508, Steiner -> 18.398 (measured Dec 10, 2026;
+    // band model was 16.267 / 17.356).
     const st0 = settings({});
     const em635 = makeEndmill(6.35, st0);
     const filled = (shrink: number): PlanInputLayer => ({
@@ -219,8 +219,8 @@ describe("shrink guard: estPocket", () => {
         notches: [{ bbox_mm: [10, 0, 12, 2], mouth_mm: 2, orig_mm: 6, width_mm: 2 }],
       },
     });
-    expect(estPocket(filled(8), em635, st0)).toBeCloseTo(16.267, 3);
-    expect(estPocket(filled(DEGEN), em635, st0)).toBeCloseTo(17.356, 3);
+    expect(estPocket(filled(8), em635, st0)).toBeCloseTo(17.508, 3);
+    expect(estPocket(filled(DEGEN), em635, st0)).toBeCloseTo(18.398, 3);
   });
 
   test("loop_rings tail: a degenerate ring prices its Steiner flat", () => {
@@ -576,7 +576,8 @@ describe("shrink large-plausible: trimmed-spike ring (shrinkguard §4.2)", () =>
 
   test("filled pocket large shrink prices Steiner rings, cut not free", () => {
     // 40x8 filled construction (above): shrink 124.066 base
-    // -> 3.240 (rings clamp), Steiner -> 17.356.
+    // -> rings clamp, Steiner -> 18.398 (interval rings,
+    // v426filledbandchord; band was 17.356).
     const filled = (shrink: number): PlanInputLayer => ({
       layer: "FILLED",
       part: "P01",
@@ -594,7 +595,7 @@ describe("shrink large-plausible: trimmed-spike ring (shrinkguard §4.2)", () =>
         notches: [{ bbox_mm: [10, 0, 12, 2], mouth_mm: 2, orig_mm: 6, width_mm: 2 }],
       },
     });
-    expect(estPocket(filled(LARGE), em635, st0)).toBeCloseTo(17.356, 3);
+    expect(estPocket(filled(LARGE), em635, st0)).toBeCloseTo(18.398, 3);
   });
 
   test("island annulus large outer/child shrink prices Steiner sets", () => {

@@ -1166,13 +1166,6 @@ export function estBore(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSetti
   return total;
 }
 
-interface FilledBand {
-  isH: boolean;
-  c0: number;
-  c1: number;
-  gaps: [number, number][];
-}
-
 interface FilledRing {
   runs: number;
   clipped: number;
@@ -1192,33 +1185,10 @@ interface FilledRing {
   frags?: number[];
   gap_c?: number;
   edge?: number;
-  // Interval model (filled+island only): exact surviving run
+  // Interval model (unconditional): exact surviving run
   // lengths and the within-ring horizontal rapids between runs.
   run_lens?: number[];
   horiz_within?: number;
-}
-
-/** One band from a group of ledges sharing a cross-range:
- * (is_horizontal, cross0, cross1, gaps) where the gaps are
- * the along-intervals between consecutive ledges in the band. */
-function filledBand(ledges: PocketNotch[], isH: boolean): FilledBand {
-  let c0: number;
-  let c1: number;
-  let xs: [number, number][];
-  if (isH) {
-    c0 = Math.min(...ledges.map((n) => n.bbox_mm[1]));
-    c1 = Math.max(...ledges.map((n) => n.bbox_mm[3]));
-    xs = ledges.map((n) => [n.bbox_mm[0], n.bbox_mm[2]] as [number, number]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  } else {
-    c0 = Math.min(...ledges.map((n) => n.bbox_mm[0]));
-    c1 = Math.max(...ledges.map((n) => n.bbox_mm[2]));
-    xs = ledges.map((n) => [n.bbox_mm[1], n.bbox_mm[3]] as [number, number]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  }
-  const gaps: [number, number][] = [];
-  for (let i = 0; i + 1 < xs.length; i++) {
-    if (xs[i + 1]![0] > xs[i]![1] + 1e-9) gaps.push([xs[i]![1], xs[i + 1]![0]]);
-  }
-  return { isH, c0, c1, gaps };
 }
 
 /** The island contour length at outward offset d, or null
@@ -1342,13 +1312,7 @@ function segRectDistEst(
  * count. The generator flies that chord only where it is
  * ledge-safe (exact distance to every ledge >= toolR -
  * 0.01; v426kookgougefix — a ledge-crossing chord flattens
- * backward instead, v426kookgouge). This band model's
- * chords lie on the clip lines, toolR from the band edge
- * by construction, i.e. ledge-safe; a comb notch whose
- * real chord crosses its ledge (kookabus D0.60) is
- * overpriced by its chord here, as it was before
- * v426kookgouge dropped the term and underpriced the
- * divider-clearing chord by 219.8 s on D18.80. Rings
+ * backward instead, v426kookgouge). Rings
  * shrink by the filled outline's shrink factor S
  * (P_filled - S*d), not 2*pi. The caller passes the
  * guarded factor (shrinkFactor): a degenerate shrink
@@ -1362,25 +1326,24 @@ function segRectDistEst(
  * start_mm + (toolR + allowance)*outward), with the
  * sequence horizontals run-end -> contour -> ... -> next
  * level's first run. Records must match island_count and
- * be complete (the island branch's guards); otherwise the
- * contours price as before — never invented.
- * Ring island clipping (v426filledislandclip, filledisland
- * §4.1): with valid island records the rings price from an
- * interval model instead of the band model — each rect ring
- * (bbox inset d) minus the forbidden intervals where the
- * centre path comes within toolR - 0.01 of a ledge rect
- * (ringRuns' keep rule) or wallOff - 0.01 of an island
- * (pocketRings' islandKeep), unioned on the ring perimeter.
- * Surviving intervals are the runs (lengths scaled by
- * ringLen/rectPerim, exact for a rect outline); each run's
- * chord prices only when ledge-safe (seg-to-ledge >=
- * toolR - 0.01, the generator's forward/backward decision),
- * else the run flattens backward and ends at its start.
- * An island's shape is the rounded rect its record implies:
- * corner radius (2(W+H) - perim)/(8 - 2*pi) clamped to
- * [0, min(W,H)/2] — exact for rect (r=0) and circle
- * (r=min/2) islands, the two shapes the records carry.
- * No valid islands: the band model, byte-identical. */
+ * be complete (the island branch's guards); otherwise no
+ * island term at all — never invented.
+ * Interval ring model (v426filledislandclip +
+ * v426filledbandchord, gate flipped unconditional at
+ * stack): every ring prices from the interval model —
+ * rect ring (bbox inset d) minus forbidden intervals
+ * where the centre path comes within toolR - 0.01 of a
+ * finite ledge rect (ringRuns' keep rule) or wallOff -
+ * 0.01 of a valid island (pocketRings' islandKeep),
+ * unioned on the ring perimeter. Survivors are runs
+ * (lengths scaled by ringLen/rectPerim); each run's chord
+ * prices only when ledge-safe, else it flattens backward;
+ * zero-run rings drop from the sequence. An island's
+ * shape is the rounded rect its record implies (corner
+ * radius clamped [0, min(W,H)/2]). The band model it
+ * replaces over-priced filled-only slots by +18..33 s.
+ * Combo pins 117.217/138.196/113.066, filled-only control
+ * 111.081 (filled_band_chord / filled_island_contour). */
 function estPocketFilled(
   layer: PlanInputLayer,
   tool: PlanTool,
@@ -1412,33 +1375,6 @@ function estPocketFilled(
   const [x0, y0, x1, y1] = bbox;
   const W = x1 - x0;
   const H = y1 - y0;
-  // Bands: merge ledges by overlapping range on the band's
-  // cross axis (a horizontal slot's ledges share a y-range;
-  // a vertical slot's share an x-range). Work in (along,
-  // cross) coordinates so one code path covers both.
-  const bands: FilledBand[] = [];
-  const horiz = ledges.filter((n) => n.bbox_mm[2] - n.bbox_mm[0] >= n.bbox_mm[3] - n.bbox_mm[1]);
-  const vert = ledges.filter((n) => !horiz.includes(n));
-  for (const [group, isH] of [
-    [horiz, true],
-    [vert, false],
-  ] as const) {
-    const sorted = [...group].sort((a, b) => a.bbox_mm[isH ? 1 : 0] - b.bbox_mm[isH ? 1 : 0]);
-    let cur: PocketNotch[] = [];
-    for (const n of sorted) {
-      const lo = n.bbox_mm[isH ? 1 : 0];
-      if (
-        cur.length > 0 &&
-        lo <= Math.max(...cur.map((c) => c.bbox_mm[isH ? 3 : 2])) + 1e-9
-      ) {
-        cur.push(n);
-      } else {
-        if (cur.length > 0) bands.push(filledBand(cur, isH));
-        cur = [n];
-      }
-    }
-    if (cur.length > 0) bands.push(filledBand(cur, isH));
-  }
   // Island records, validated once (the island branch's
   // guards): complete records matching island_count, else
   // no island term at all — never invented. A degenerate
@@ -1451,9 +1387,11 @@ function estPocketFilled(
     islandRecs.every((isl) => plausibleIslandRecord(isl))
       ? islandRecs
       : [];
-  // Interval ring model (filled+island, see header): rect
-  // ring at inset d, forbidden intervals from ledges and
-  // islands unioned on its perimeter; survivors are runs.
+  const ledgeRects: [number, number, number, number][] = ledges.map((n) => [
+    Math.min(n.bbox_mm[0], n.bbox_mm[2]), Math.min(n.bbox_mm[1], n.bbox_mm[3]),
+    Math.max(n.bbox_mm[0], n.bbox_mm[2]), Math.max(n.bbox_mm[1], n.bbox_mm[3]),
+  ]);
+  // Interval ring model (unconditional, see header).
   const intervalRing = (d: number): FilledRing => {
     const rx0 = x0 + d, ry0 = y0 + d, rx1 = x1 - d, ry1 = y1 - d;
     const corners: [number, number][] = [
@@ -1472,6 +1410,7 @@ function estPocketFilled(
       first_start: [rx0, ry0], last_end: [rx0, ry0],
       run_lens: [], horiz_within: 0.0,
     };
+    if (rx1 < rx0 || ry1 < ry0) return base;
     if (rectPerim <= 0) return base;
     const pointAt = (sv: number): [number, number] => {
       let t = ((sv % rectPerim) + rectPerim) % rectPerim;
@@ -1488,8 +1427,8 @@ function estPocketFilled(
     const obstacles: {
       bbox: [number, number, number, number]; r: number; clear: number;
     }[] = [
-      ...ledges.map((n) => ({
-        bbox: n.bbox_mm, r: 0, clear: toolR - 0.01,
+      ...ledgeRects.map((rect) => ({
+        bbox: rect, r: 0, clear: toolR - 0.01,
       })),
       ...islands.map((isl) => {
         const iw = isl.bbox_mm[2] - isl.bbox_mm[0];
@@ -1571,8 +1510,8 @@ function estPocketFilled(
       // Else forward chord only when ledge-safe (generator
       // decision); backward flat ends at the run start.
       const whole = merged.length === 0;
-      const ledgeSafe = ledges.every((n) =>
-        segRectDistEst(end, start, n.bbox_mm) >= toolR - 0.01 - 1e-9);
+      const ledgeSafe = ledgeRects.every((rect) =>
+        segRectDistEst(end, start, rect) >= toolR - 0.01 - 1e-9);
       if (!whole && ledgeSafe) {
         chord += Math.hypot(end[0] - start[0], end[1] - start[1]);
         prevEnd = end;
@@ -1597,100 +1536,7 @@ function estPocketFilled(
   const ringData: FilledRing[] = [];
   for (let k = 0; k < rings; k++) {
     const d = wallOff + k * pitch;
-    if (islands.length > 0) {
-      ringData.push(intervalRing(d));
-      continue;
-    }
-    if (bands.length === 0) {
-      const alongLen = W - 2 * d;
-      const crossLo = y0 + d;
-      const crossHi = y1 - d;
-      const aLo = x0 + d;
-      const aHi = x1 - d;
-      ringData.push({
-        runs: 1, clipped: 0.0, along_len: alongLen, chord: 0.0, type: "closed",
-        a_lo: aLo, a_hi: aHi, cross_lo: crossLo, cross_hi: crossHi,
-        first_start: [aLo, crossLo], last_end: [aLo, crossLo],
-      });
-    } else {
-      const isH = bands[0]!.isH;
-      const alongLen = (isH ? W : H) - 2 * d;
-      const crossLo = (isH ? y0 : x0) + d;
-      const crossHi = (isH ? y1 : x1) - d;
-      const aLo = (isH ? x0 : y0) + d;
-      const aHi = (isH ? x1 : y1) - d;
-      const rec: FilledRing = {
-        runs: 1, clipped: 0.0, along_len: alongLen, chord: 0.0, type: "closed",
-        a_lo: aLo, a_hi: aHi, cross_lo: crossLo, cross_hi: crossHi,
-        first_start: [aLo, crossLo], last_end: [aLo, crossLo],
-      };
-      for (const band of bands) {
-        const { isH: bH, c0, c1, gaps } = band;
-        const thick = c1 - c0;
-        const clip = thick + 2 * toolR;
-        const clipTop = c1 + toolR;
-        const clipBot = c0 - toolR;
-        if (crossLo > clipTop || crossHi < clipBot) continue; // ring clear of this band
-        if (crossHi > clipTop && crossLo < clipBot) {
-          // straddles: the side edges cross the band; the ring
-          // splits into a top arc and a bottom arc, joined across
-          // the blocked side-edge segment (clip) on the left side
-          rec.runs += 1;
-          rec.clipped += 2 * clip;
-          rec.chord += 2 * alongLen;
-          rec.type = "straddle";
-          rec.clip = clip;
-          rec.clip_top = clipTop;
-          rec.clip_bot = clipBot;
-          rec.first_start = [aHi, clipTop];
-          rec.last_end = [aHi, clipBot];
-        } else {
-          // near the band on the top and/or bottom edge: a
-          // fragment survives in each gap between the ledges;
-          // the runs are [fragment, main] (fragment first), or
-          // [fragTop, fragBot, main] when both edges are near
-          // (v426filledfrag: carry every fragment, not just
-          // the last one stored in rec.frag for the rapids)
-          let bandFrags = 0;
-          for (const [edge, _isTop] of [
-            [crossHi, true],
-            [crossLo, false],
-          ] as const) {
-            if (!(clipBot <= edge && edge <= clipTop)) continue;
-            const dy = c0 <= edge && edge <= c1 ? 0.0 : Math.min(Math.abs(edge - c0), Math.abs(edge - c1));
-            let frag = 0.0;
-            let gapC: number | null = null;
-            for (const [gx0, gx1] of gaps) {
-              const gw = gx1 - gx0;
-              const f = Math.max(0.0, gw - 2 * Math.sqrt(Math.max(0.0, toolR ** 2 - dy ** 2)));
-              frag += f;
-              if (gapC === null) gapC = (gx0 + gx1) / 2;
-            }
-            if (frag <= 0 || gapC === null) continue;
-            rec.runs += 1;
-            bandFrags += 1;
-            const sideClip = Math.max(0.0, Math.min(crossHi, clipTop) - Math.max(crossLo, clipBot));
-            // The side segments' clipped span is the same for
-            // both edges of one band: count it once, on the
-            // first near edge. Counting it per edge understated
-            // a two-fragment ring's surviving length by
-            // 2*crossSpan, below the fragment sum itself.
-            rec.clipped += alongLen - frag + (bandFrags === 1 ? 2 * sideClip : 0.0);
-            rec.chord += alongLen + frag;
-            rec.type = "near";
-            rec.clip_top = clipTop;
-            rec.clip_bot = clipBot;
-            rec.frag = frag;
-            (rec.frags ??= []).push(frag);
-            rec.gap_c = gapC;
-            rec.edge = edge;
-            rec.first_start = [gapC + frag / 2, edge];
-            rec.last_end = [aHi, clipBot];
-          }
-        }
-      }
-      ringData.push(rec);
-    }
+    ringData.push(intervalRing(d));
   }
   // Cutting length per level at true 3D ramp length
   // (v426ramphoriz): every run ramps in from entryZ (drop

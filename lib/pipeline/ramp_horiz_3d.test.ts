@@ -230,9 +230,14 @@ describe("pocket/bore ramp terms at true 3D length (v426ramphoriz)", () => {
   });
 
   test("filled branch: every run ramps min(stepdown, depth) then flats (60x40, depth 6)", () => {
-    // Centred ledge band: 5 straddle rings (2 runs each, equal
-    // arcs) + 2 closed rings; 12 runs, 2 levels, drop 3.
-    const runLens = [72.95, 72.95, 62.79, 62.79, 52.63, 52.63, 42.47, 42.47, 32.31, 32.31, 65.0, 44.68];
+    // Centred ledge [25,18,35,22]: v426filledbandchord
+    // interval ring model (finite ledge rect, ledge-safe
+    // chords only) replaces the band decomposition (12 runs,
+    // chord 2*alongLen per straddle ring, 139.955). Every
+    // surviving run still ramps hypot(runLen, drop=3) then
+    // flats runLen per level, entry plunge + retract per run.
+    // Measured Dec 10, 2026; flown-anchored forms in
+    // filled_band_chord.test.ts.
     const got = estPocket(
       layer({
         area_mm2: 2400, perimeter_mm: 200, min_width_mm: 40, depth_mm: 6,
@@ -241,24 +246,7 @@ describe("pocket/bore ramp terms at true 3D length (v426ramphoriz)", () => {
       }, "pocket", 6),
       tool, st,
     );
-    // Stacked composition (v426kookgougefix): flat traversal
-    // re-enters across the chord (2*alongLen per straddle
-    // ring, along 53.65/48.57/43.49/38.41/33.33) and the
-    // horizontals run end-to-start (straddle clip 10.35,
-    // inter-ring hypot(2.54, 10.35) x4, then to the closed
-    // rings), first run start [56.825, 25.175].
-    const chord = 2 * (53.65 + 48.57 + 43.49 + 38.41 + 33.33);
-    const horiz =
-      5 * 10.35 + 4 * Math.hypot(2.54, 10.35) +
-      Math.hypot(30.79, 1.05) + Math.hypot(2.54, 2.54);
-    const cut = (2 * (runLens.reduce((s, len) => s + Math.hypot(len, 3) + len, 0) + chord)) / 30;
-    const expected =
-      cut +
-      12 * 1.3 + // entry plunges per run (0.5 + 0.8)
-      12 * 0.38 + // retracts per run ((8+11)/50)
-      (2 * horiz) / 50 + // horizontal rapids, 2 levels
-      Math.hypot(38.41, 6.76) / 50; // inter-level rapid
-    expect(got).toBeCloseTo(expected, 6);
+    expect(got).toBeCloseTo(111.08089319928449, 6);
   });
 
   test("bore helix arcs are 3D semicircles + flat bottom circle (dia 12, depth 7)", () => {

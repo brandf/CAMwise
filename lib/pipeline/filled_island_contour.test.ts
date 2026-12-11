@@ -78,27 +78,14 @@ function layer(est: PlanInputLayer["est"]): PlanInputLayer {
   return { layer: "X", part: "P", operation: "pocket", start_depth: 0, cut_depth: 6, est };
 }
 
-// Per-island price over both levels, allowance 0: cut ramp+flat
-// per level, entry plunges (5+0)/10 + (5+3)/10, retracts
-// (8+11)/50. Horizontals are pinned per test (sequence terms).
-function contourTerm(perim: number): number {
-  const len = perim + 2 * Math.PI * 3.175;
-  return (2 * (Math.hypot(len, 3) + len)) / 30 + 1.3 + 0.38;
-}
 
 describe("filled branch prices island contours (v426filledisland)", () => {
-  test("control: filled-only total unchanged (ramp_horiz decomposition)", () => {
-    const runLens = [72.95, 72.95, 62.79, 62.79, 52.63, 52.63, 42.47, 42.47, 32.31, 32.31, 65.0, 44.68];
-    const chord = 2 * (53.65 + 48.57 + 43.49 + 38.41 + 33.33);
-    const horiz =
-      5 * 10.35 + 4 * Math.hypot(2.54, 10.35) +
-      Math.hypot(30.79, 1.05) + Math.hypot(2.54, 2.54);
-    const expected =
-      (2 * (runLens.reduce((s, len) => s + Math.hypot(len, 3) + len, 0) + chord)) / 30 +
-      12 * 1.3 + 12 * 0.38 +
-      (2 * horiz) / 50 +
-      Math.hypot(38.41, 6.76) / 50;
-    expect(estPocket(layer(FILLED), tool, st)).toBeCloseTo(expected, 6);
+  test("control: filled-only interval total (v426filledbandchord)", () => {
+    // Measured Dec 10, 2026: interval model on the centred
+    // ledge (band decomposition was 139.955; the finite rect
+    // splits only the rings that reach it, chords ledge-safe
+    // only). Flown-anchored forms: filled_band_chord.test.ts.
+    expect(estPocket(layer(FILLED), tool, st)).toBeCloseTo(111.08089319928449, 6);
   });
 
   test("filled + 1 island: contour priced, rings island-clipped (interval total)", () => {

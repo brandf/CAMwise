@@ -53,12 +53,15 @@ function prefsCfg(job: any): any {
 // v426kookgougefix re-pin: ledge-safe chord restored,
 // kookabus 5143.2 -> 5363.0 stacked combined (standalone
 // 5133.9 -> 5353.7; measured fresh on the stacked tree).
+// v426filledbandchord re-pin: filled-only interval ring
+// model, kookabus 5363.0 -> 5364.5 (D18.80 EM9.53 +1.44;
+// other four jobs identical, measured fresh branch vs base).
 const PINS: Record<string, { stored: [number, number]; replan: [number, number] }> = {
   container: { stored: [243.5, 120], replan: [240.6, 120] },
   real_container_auto: { stored: [215.6, 240], replan: [167.2, 240] },
   machined: { stored: [228.7, 120], replan: [210.3, 120] },
   eight_parts: { stored: [674.0, 120], replan: [680.7, 120] },
-  kookabus: { stored: [15296.3, 480], replan: [5363.0, 360] },
+  kookabus: { stored: [15296.3, 480], replan: [5364.5, 360] },
 };
 
 describe("replanJob — canonical stored-job re-plan (v424storedplan)", () => {

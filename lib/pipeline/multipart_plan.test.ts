@@ -70,9 +70,9 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
     // No layout: without an override the helper derives caps from
     // a pre-plan ({12.7, 12.7, 1.5875}). Multipart's pre-classify
     // caps must win verbatim. Totals re-pinned 5133.9 -> 5363.0
-    // stacked (v426kookgougefix + v426tabbedbottom): ledge-safe
-    // chord restored to generator
-    // + estimator, see adjudication pin below.
+    // stacked (v426kookgougefix + v426tabbedbottom), then
+    // 5363.0 -> 5364.5 (v426filledbandchord interval rings:
+    // D18.80 EM9.53 +1.44, measured fresh).
     const r = planJobLayers(
       structuredClone(job.layers),
       job.parts,
@@ -92,8 +92,8 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
     // Layout present (packed caps 9.525) but the caller measured
     // scene-style no caps: {} must reach planTools as-is, not fall
     // back to layout or derivation. Total re-pinned 5133.9 ->
-    // 5345.0 stacked (v426kookgougefix ranking flip back +
-    // v426tabbedbottom, below).
+    // 5345.0 stacked, then 5345.0 -> 5334.0
+    // (v426filledbandchord: D18.80 EM12.70 -10.97).
     const r = planJobLayers(
       structuredClone(job.layers),
       job.parts,
@@ -184,15 +184,14 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
       "",
       { profileCaps: {} },
     );
-    // Scene no-caps stacked combined (v426tabbedbottom +
-    // v426kookgougefix): EM12.70 variant wins A at 5345.0
-    // (5191.9 tabbed + chord restore); EM9.53 variant is B
-    // at 5363.0/360 (5143.2 tabbed + 219.8). Measured
-    // fresh on the stacked tree.
+    // Scene no-caps: EM12.70 variant wins A at 5334.0,
+    // EM9.53 variant is B at 5364.5/360 (v426filledbandchord
+    // interval rings: D18.80 -10.97 on EM12.70, +1.44 on
+    // EM9.53; was 5345.0 / 5363.0). Measured fresh.
     expect(nocaps.plans[0]!.tools[0]!.id).toBe("EM12.70");
     expect(nocaps.plans[1]!.tools[0]!.id).toBe("EM9.53");
     expect([nocaps.plans[1]!.cutting_seconds, nocaps.plans[1]!.change_seconds]).toEqual([
-      5363.0, 360,
+      5364.5, 360,
     ]);
   }, 30_000);
 });
