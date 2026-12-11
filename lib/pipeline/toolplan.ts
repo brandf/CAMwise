@@ -822,6 +822,37 @@ function isLedgeNotch(n: PocketNotch, toolR: number, perim?: number): boolean {
   );
 }
 
+/** Ledge-set consistency (v426recordcountexplosion,
+ * descriptorfields2 §4.3): a notch's orig_mm is a disjoint
+ * segment of the outline (pocketNotches splices each found
+ * notch out of the wire), so a legit ledge set satisfies
+ * sum(orig) <= perimeter. A set past that (duplicated /
+ * hostile records) is implausible AS A SET: the filled
+ * model subtracts sum(orig - mouth) from the perimeter and
+ * under-prices below the no-notch price (20 dup notches on
+ * the 30x20 rect: 5.711 vs 15.646; child form vanishes the
+ * finish contour 9.098 -> 5.879). Such a set prices the
+ * absent-notch fallback. Child/island/loop_rings counts
+ * get NO cap by contrast: they are geometry (a perforated
+ * part legitimately carries 1000 contours, pricing linear
+ * exact), and loop_count's 1000 cap already bounds merged
+ * loops. Tolerance is the 3 dp rounding pattern (per-record
+ * orig + merged perimeter). */
+function plausibleLedgeSet(ledges: PocketNotch[], perim: number): boolean {
+  if (!Number.isFinite(perim) || perim < 0) return false;
+  let sum = 0;
+  for (const n of ledges) sum += n.orig_mm;
+  return sum <= perim + 0.0015 * ledges.length + 0.001;
+}
+
+/** A loop_rings record's filled flag under the same set
+ * guard: an inconsistent notch set does not claim the ring
+ * fills (kept-ring / tail / march consumers). */
+function ringFilled(r: LoopRingFit, toolR: number): boolean {
+  const ledges = (Array.isArray(r.notches) ? r.notches : []).filter((n) => isLedgeNotch(n, toolR));
+  return ledges.length > 0 && plausibleLedgeSet(ledges, r.perim_mm);
+}
+
 function isThroughCut(layer: PlanInputLayer): boolean {
   return layer.layer.includes("THROUGH_CUT");
 }
@@ -2155,7 +2186,10 @@ function estPocketFilled(
       cx0: bx0 + ob.r, cx1: bx1 - ob.r,
       cy0: by0 + ob.r, cy1: by1 - ob.r,
     };
-  });
+  }).filter((ob, i, all) =>
+    all.findIndex((o) =>
+      o.bbox.join(",") === ob.bbox.join(",") && o.r === ob.r &&
+      o.clear === ob.clear && o.island === ob.island) === i);
   // Interval ring model (unconditional, see header): rect
   // ring at inset d, forbidden intervals from ledges and
   // islands unioned on its perimeter; survivors are runs.
@@ -2260,6 +2294,7 @@ function estPocketFilled(
             }
             continue;
           }
+          if (segRectDistEst([ax, ay], [bx, by], ob.bbox, ob.clear) > ob.clear) continue;
           // f(t) = sdf - clear along the edge is convex
           // (distance to a convex set): ternary minimum,
           // then bisect each root.
@@ -2662,16 +2697,16 @@ function childFilledPerim(
   child: ChildOuterRecord,
   toolR: number,
 ): { perim: number; filled: boolean } {
-  let perim = child.perimeter_mm;
-  let filled = false;
-  // Consumer guard (v426nestedconsumerguard): the same
-  // plausibility isLedgeNotch applies to est/ring notches —
-  // width/mouth finite >= 0, orig finite within caps and
-  // below the child perimeter, bbox plausible when present
-  // (absent bbox is the old stored form and stands). A
-  // hostile notch never fills: orig 1e9 erased the finish
-  // child contour, width -100 / bbox NaN filled.
+  // Consumer guard (v426nestedconsumerguard) + set guard
+  // (v426recordcountexplosion): individually plausible
+  // ledges only (width/mouth finite >= 0, orig finite
+  // within caps and below the child perimeter, bbox
+  // plausible when present — absent bbox is the old stored
+  // form and stands), and the set as a whole must satisfy
+  // plausibleLedgeSet (sum orig <= perimeter) or the raw
+  // perimeter prices unfilled.
   const notches = Array.isArray(child.notches) ? child.notches : [];
+  const ledges: PocketNotch[] = [];
   for (const n of notches) {
     if (
       !isRecord(n) ||
@@ -2683,16 +2718,17 @@ function childFilledPerim(
     ) {
       continue;
     }
-    if (n.width_mm < 2 * toolR && n.mouth_mm <= 2 * toolR) {
-      perim -= n.orig_mm - n.mouth_mm;
-      filled = true;
-    }
+    if (n.width_mm < 2 * toolR && n.mouth_mm <= 2 * toolR) ledges.push(n);
   }
+  if (ledges.length === 0 || !plausibleLedgeSet(ledges, child.perimeter_mm)) {
+    return { perim: child.perimeter_mm, filled: false };
+  }
+  let perim = child.perimeter_mm;
+  for (const n of ledges) perim -= n.orig_mm - n.mouth_mm;
   // A filled outline has positive perimeter; a notch set
-  // consuming it whole is hostile, not geometry — price
-  // the raw perimeter, unfilled.
-  if (filled && !(perim > 0)) return { perim: child.perimeter_mm, filled: false };
-  return { perim, filled };
+  // consuming it whole is hostile, not geometry.
+  if (!(perim > 0)) return { perim: child.perimeter_mm, filled: false };
+  return { perim, filled: true };
 }
 
 /** Ledge-clipped runs of a filled child outline
@@ -4444,7 +4480,7 @@ function pocketCuttingRings(
   const rings = pocketLoopRings(layer, contours);
   if (rings === null) return null;
   return rings.filter((r) => {
-    const filled = r.notches.some((n) => isLedgeNotch(n, toolR, r.perim_mm));
+    const filled = ringFilled(r, toolR);
     return r.collapse_mm > genWallOff || filled;
   });
 }
@@ -4705,10 +4741,14 @@ export function estPocket(
   // and the filled branch's single-outline model does not apply.
   const notches = Array.isArray(e.notches) ? e.notches : [];
   const ledgeSet = notches.filter((n) => isLedgeNotch(n, toolR, perim));
-  // The filled outline's perimeter stays positive: a ledge
-  // set consuming it whole is hostile, not geometry.
+  // Inconsistent ledge set prices the unfilled path
+  // (plausibleLedgeSet, v426recordcountexplosion); the
+  // filled outline's perimeter also stays positive.
   const ledges =
-    ledgeSet.reduce((s, n) => s + (n.orig_mm - n.mouth_mm), 0) < perim ? ledgeSet : [];
+    plausibleLedgeSet(ledgeSet, perim) &&
+    ledgeSet.reduce((s, n) => s + (n.orig_mm - n.mouth_mm), 0) < perim
+      ? ledgeSet
+      : [];
   const bbox = e.bbox_mm ?? null;
   // The filled/else branches read the guarded factor, not
   // the raw est value: a degenerate or trimmed-spike shrink
@@ -5137,7 +5177,7 @@ export function estPocket(
   if (rings !== null) {
     let tailLen = 0;
     for (const r of rings) {
-      const filled = r.notches.some((n) => isLedgeNotch(n, toolR, r.perim_mm));
+      const filled = ringFilled(r, toolR);
       const skipped = r.collapse_mm <= genWallOff;
       if (filled || skipped) continue;
       // A spiked ring's flat prices Steiner, not the clamped
@@ -7804,6 +7844,79 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
         }
       });
     }
+    // Host search (v426recordcountexplosion): the host is
+    // the smallest-area child box containing the island,
+    // earliest index on ties — scanning every host per
+    // island is O(islands x children) (1000+1000 ~110 ms,
+    // 3000+3000 ~1.4 s/call on base). Sort hosts by
+    // (area, index) so the FIRST containing host is the
+    // same host the full scan picks; identical boxes dedupe
+    // to their earliest index (same box, same area, the
+    // earliest wins the tie, identity included). Past 64
+    // hosts a uniform grid over the merged bbox indexes
+    // hosts by the cells they cover (hosts covering >256
+    // cells ride a big list): a containing host contains
+    // the island's centre, so the centre cell + big list
+    // is a complete candidate set, merged back into
+    // (area, index) order. Exact same host, near-linear
+    // time; no count cap — legit perforated layers keep
+    // exact attribution at any count.
+    type ChildHost = (typeof childHosts)[number];
+    const hostSeen = new Set<string>();
+    const sortedHosts: ChildHost[] = [];
+    for (const h of [...childHosts].sort(
+      (a, b) => boxArea(a.box) - boxArea(b.box) || a.index - b.index,
+    )) {
+      const key = h.box.join(",");
+      if (hostSeen.has(key)) continue;
+      hostSeen.add(key);
+      sortedHosts.push(h);
+    }
+    const hostRank = new Map<ChildHost, number>(
+      sortedHosts.map((h, i) => [h, i]),
+    );
+    let hostCandidates: ((ib: Bbox) => ChildHost[]) | null = null;
+    if (mergedBb !== null && sortedHosts.length > 64) {
+      const [mx0, my0, mx1, my1] = mergedBb;
+      const g = Math.min(64, Math.max(1, Math.round(Math.sqrt(sortedHosts.length))));
+      const cellOf = (v: number, lo: number, hi: number) =>
+        Math.min(g - 1, Math.max(0, Math.floor(((v - lo) / Math.max(hi - lo, 1e-9)) * g)));
+      const cells = new Map<number, ChildHost[]>();
+      const big: ChildHost[] = [];
+      for (const h of sortedHosts) {
+        const cx0 = cellOf(h.box[0], mx0, mx1);
+        const cx1 = cellOf(h.box[2], mx0, mx1);
+        const cy0 = cellOf(h.box[1], my0, my1);
+        const cy1 = cellOf(h.box[3], my0, my1);
+        if ((cx1 - cx0 + 1) * (cy1 - cy0 + 1) > 256) {
+          big.push(h);
+          continue;
+        }
+        for (let cx = cx0; cx <= cx1; cx++) {
+          for (let cy = cy0; cy <= cy1; cy++) {
+            const k = cy * g + cx;
+            const list = cells.get(k);
+            if (list) list.push(h);
+            else cells.set(k, [h]);
+          }
+        }
+      }
+      hostCandidates = (ib: Bbox) => {
+        const cx = cellOf((ib[0] + ib[2]) / 2, mx0, mx1);
+        const cy = cellOf((ib[1] + ib[3]) / 2, my0, my1);
+        const cell = cells.get(cy * g + cx) ?? [];
+        if (big.length === 0) return cell;
+        // Merge cell + big, both already in rank order.
+        const out: ChildHost[] = [];
+        let i = 0;
+        let j = 0;
+        while (i < cell.length && j < big.length) {
+          if (hostRank.get(cell[i]!)! < hostRank.get(big[j]!)!) out.push(cell[i++]!);
+          else out.push(big[j++]!);
+        }
+        return out.concat(cell.slice(i), big.slice(j));
+      };
+    }
     const islandChild = new Map<number, number>();
     const clippedChildren = new Set<number>();
     islands.forEach((isl, ii) => {
@@ -7813,14 +7926,13 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
       let hostBox: Bbox | null = null;
       let hostIdentity: LoopIdentity | undefined;
       let hostNoOutline = false;
-      let hostArea = Infinity;
-      for (const h of childHosts) {
-        if (boxInside(ib, h.box) && boxArea(h.box) < hostArea) {
+      for (const h of hostCandidates ? hostCandidates(ib) : sortedHosts) {
+        if (boxInside(ib, h.box)) {
           host = h.index;
           hostBox = h.box;
           hostIdentity = h.identity;
           hostNoOutline = h.noOutline;
-          hostArea = boxArea(h.box);
+          break;
         }
       }
       if (host < 0 || hostBox === null) return;
@@ -9583,7 +9695,7 @@ export function entryExit(e: E3Entry): { entry: [number, number]; exit: [number,
       Array.isArray(last.notches) && last.notches.every((n) => isRecord(n))
     ) {
       let march = 0;
-      const filled = last.notches.some((n) => isLedgeNotch(n, toolR, last.perim_mm));
+      const filled = ringFilled(last, toolR);
       if (
         islandCountOf(est) === 0 && !filled &&
         plausibleCollapse(last.collapse_mm) &&
