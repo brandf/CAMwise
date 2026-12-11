@@ -12,7 +12,7 @@
 // ground truth of the eroded region (see battery_trimoffset log).
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { offsetLoop, offsetLoopAll } from "./offset.ts";
+import { offsetLoop, offsetLoopAll, segsCross } from "./offset.ts";
 import { readDxfLoops } from "./dxf_read.ts";
 import { areaOf, loopPoints, segReverse, type Loop, type Pt, type Seg } from "./loops.ts";
 
@@ -324,5 +324,96 @@ describe("offsetLoop vanished-arc facing swing (v426p02facing)", () => {
     expect(off).not.toBeNull();
     const len = off!.reduce((a, s) => a + segLen(s), 0);
     expect(len).toBeCloseTo(77.54, 2);
+  });
+});
+
+// v426segscrosstolerance (trimvnotch §4.1): crossed-spike B2
+// V-notch — the mouth miter lies EXACTLY on the far top-offset
+// line (T-touch by construction), so segsCross's strict sign
+// test decides spike-vs-bridge on float noise (gap measured
+// <=1.42e-14 mm; 7/1248 grid cells fly the C bridge, priced
+// B2, err to -15.687 mm contour; translation alone flips
+// cells). A T-touch / sub-tolerance penetration is a touch,
+// not a crossing; a legit crossing whose endpoints clear the
+// other segment by more than the tolerance still crosses.
+describe("segsCross tolerance (v426segscrosstolerance)", () => {
+  const P = (x: number, y: number): Pt => ({ x, y });
+
+  test("exact T-touch is not a crossing", () => {
+    expect(segsCross(P(0, 0), P(10, 0), P(5, 0), P(5, 5))).toBe(false);
+    expect(segsCross(P(5, 5), P(5, 0), P(0, 0), P(10, 0))).toBe(false);
+  });
+
+  test("sub-tolerance penetration (float noise) is not a crossing", () => {
+    expect(segsCross(P(0, 0), P(10, 0), P(5, -1e-12), P(5, 5))).toBe(false);
+    expect(segsCross(P(0, 0), P(10, 0), P(5, 1e-12), P(5, 5))).toBe(false);
+  });
+
+  test("legit crossings still cross, incl. near-tangent", () => {
+    expect(segsCross(P(0, 0), P(10, 10), P(0, 10), P(10, 0))).toBe(true);
+    // near-tangent: endpoints clear the other line by 0.001 mm
+    expect(segsCross(P(0, 0), P(100, 0), P(40, -0.001), P(60, 0.001))).toBe(true);
+    // penetration 1e-6 mm still crosses (tolerance is far below)
+    expect(segsCross(P(0, 0), P(10, 0), P(5, -1e-6), P(5, 5))).toBe(true);
+    // huge coordinates: proper crossing still detected
+    expect(segsCross(P(1e6, 1e6), P(1e6 + 10, 1e6 + 10), P(1e6, 1e6 + 10), P(1e6 + 10, 1e6))).toBe(true);
+  });
+
+  test("shared endpoint, collinear overlap/disjoint, NaN: no crossing invented", () => {
+    expect(segsCross(P(0, 0), P(10, 0), P(10, 0), P(10, 10))).toBe(false);
+    expect(segsCross(P(0, 0), P(10, 0), P(3, 0), P(7, 0))).toBe(false);
+    expect(segsCross(P(0, 0), P(10, 0), P(13, 0), P(17, 0))).toBe(false);
+    expect(segsCross(P(NaN, 0), P(10, 0), P(5, -5), P(5, 5))).toBe(false);
+  });
+
+  // 50x50 plate, V-notch width w depth h centred on the top
+  // edge, outward offset d — the trimvnotch grid form.
+  function vNotch(w: number, h: number, ox = 0, oy = 0): Loop {
+    const x0 = 25 - w / 2, x1 = 25 + w / 2;
+    return polyLoop([
+      { x: 0, y: 0 }, { x: 50, y: 0 }, { x: 50, y: 50 }, { x: x1, y: 50 },
+      { x: 25, y: 50 - h }, { x: x0, y: 50 }, { x: 0, y: 50 },
+    ].map((p) => ({ x: p.x + ox, y: p.y + oy })));
+  }
+  function flownLen(w: number, h: number, d: number, ox = 0, oy = 0): number {
+    let total = 0;
+    for (const lobe of offsetLoopAll(vNotch(w, h, ox, oy), d))
+      for (const s of lobe) {
+        if (s.kind === "line") total += Math.hypot(s.p2.x - s.p1.x, s.p2.y - s.p1.y);
+        else {
+          let span = (s.ccw ? s.a1 - s.a0 : s.a0 - s.a1) % (2 * Math.PI);
+          if (span < 0) span += 2 * Math.PI;
+          total += s.r * (span === 0 ? 2 * Math.PI : span);
+        }
+      }
+    return total;
+  }
+
+  test("the 7 flipped B2 grid cells fly the B2 spike, not the C bridge", () => {
+    // [w, h, d, B2 length] — bridge lengths on base were
+    // 215.710/215.710/220.706/260.372/241.412/241.411/261.570.
+    const cells: [number, number, number, number][] = [
+      [4, 30, 2.38125, 222.266], [4, 40, 2.38125, 226.112],
+      [5, 40, 3.175, 236.393], [10, 15, 9.525, 275.375],
+      [10, 30, 6.35, 245.271], [10, 40, 6.35, 250.876],
+      [14, 30, 9.525, 265.879],
+    ];
+    for (const [w, h, d, len] of cells)
+      expect(flownLen(w, h, d)).toBeCloseTo(len, 2);
+  });
+
+  test("B2 spike is translation-invariant", () => {
+    for (const [ox, oy] of [[0, 0], [0.1, 0.3], [10.7, -3.2], [100, 100], [-37.31, 55.17], [1000, 1000]] as const) {
+      expect(flownLen(4, 40, 2.38125, ox, oy)).toBeCloseTo(226.112, 2);
+      expect(flownLen(14, 30, 9.525, ox, oy)).toBeCloseTo(265.879, 2);
+    }
+  });
+
+  test("unflipped regimes unmoved: normal B2, C bridge, Cvanish bound", () => {
+    expect(flownLen(4, 10, 3.175)).toBeCloseTo(227.303, 2); // B2 spike
+    expect(flownLen(2, 20, 3.175)).toBeCloseTo(219.983, 2); // C bridge
+    // vanishing-slope bridge (trimvnotch §4.2 residual, not this
+    // slice): pinned at its current flown length, err 0.264.
+    expect(flownLen(3, 0.25, 9.525)).toBeCloseTo(260.124, 2);
   });
 });
