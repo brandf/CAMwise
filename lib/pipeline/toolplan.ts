@@ -1729,7 +1729,15 @@ function estPocketFilled(
       horiz_within: horizWithin,
     };
   };
-  const rings = Math.max(1, Math.floor((Math.min(W, H) / 2.0 - wallOff) / pitch) + 1);
+  // Ring count (v426ringcollapsecnt at the bull pitch,
+  // v426bullfilledpitch): ceil-eps, as the slot branch — a
+  // ring at d == min(W,H)/2 exactly has collapsed
+  // (offsetLoop null, pocketRings stops), so floor(x)+1
+  // priced a phantom ring whenever (min/2 - wallOff)/pitch
+  // landed on an integer. ceil(x - 1e-9) counts exactly
+  // the k with wallOff + k*pitch < min(W,H)/2 and equals
+  // floor(x)+1 for every non-integer x.
+  const rings = Math.max(1, Math.ceil((Math.min(W, H) / 2.0 - wallOff) / pitch - 1e-9));
   const ringData: FilledRing[] = [];
   for (let k = 0; k < rings; k++) {
     const d = wallOff + k * pitch;
@@ -3861,9 +3869,14 @@ export function estPocket(
       // overcut-blind length clamped to 0). The slot branch keeps
       // its overcut-blind lengths (filed residual, no live
       // instance on current tooling).
+      // Ring count ceil-eps (v426ringcollapsecnt, as slot):
+      // floor(x)+1 counted the collapsed ring at exact
+      // bbox-half (20x16.51 rect: 3 priced, 2 flown); ceil
+      // counts genWallOff + k*pitch < min(bbox)/2 only, and
+      // equals floor(x)+1 off the exact integer.
       const nRings = Math.max(
         1,
-        Math.floor((Math.min(bbox[2] - bbox[0], bbox[3] - bbox[1]) / 2.0 - genWallOff) / pitch) + 1,
+        Math.ceil((Math.min(bbox[2] - bbox[0], bbox[3] - bbox[1]) / 2.0 - genWallOff) / pitch - 1e-9),
       );
       const gapSum = traversedRingGaps(nRings, pitch, toolR).reduce((a, b) => a + b, 0);
       const fac = ringFeedFactor(layer);
