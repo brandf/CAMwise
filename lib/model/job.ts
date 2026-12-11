@@ -350,12 +350,14 @@ export interface IslandRecord {
    * §4.2: multi-loop over-price 18.694 minimal). Absent
    * means the layer predates the field: the estimator
    * prices as today, never invented — except host
-   * inference (v426islandhostinfer): with wall_gap_mm
-   * also absent/invalid and every loop_rings bbox present,
-   * an island inside exactly one ring bbox belongs to
-   * that loop by containment, and the planner/estimator
-   * read that host's bbox gap. A bogus present value and
-   * a recorded wall_gap_mm never infer. */
+   * inference by strict ring-bbox containment (every ring
+   * bbox present, island inside exactly one, not
+   * child-hosted): wall_gap_mm absent/invalid
+   * (v426islandhostinfer, planner/estimator read that
+   * host's bbox gap), or recorded > 0.01 and consistent
+   * with that host (v426recordedgapinfer, both consumers
+   * resolve it as attributed). A bogus present loop_index
+   * never infers. */
   loop_index?: number;
   /** Outward kink joins (v426kinkislandjoins, kinkfinish
    * §4.3): [delta, dMin, dMax] per convex kink junction on

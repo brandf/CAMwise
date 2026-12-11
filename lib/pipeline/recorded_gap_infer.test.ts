@@ -228,10 +228,16 @@ describe("estFinish: recorded unattributed subtracts inferred host", () => {
     expect(estFinish(layer(), em476, st, [])).toBeCloseTo(15.674, 3);
   });
 
-  test("reentrant recorded 6 bbox gap 20: subtracts; step sibling guards", () => {
+  test("reentrant recorded 6 bbox gap 20: subtracts; reaching step sibling guards", () => {
     const L = layer({ islands: [isl([40, 40, 60, 60], { wall_gap_mm: 6 })] });
     expect(estFinish(L, em635, st, [])).toBeCloseTo(12.203, 3);
-    expect(estFinish(L, em635, st, [siblingEast])).toBeCloseTo(30.897, 3);
+    // East sibling touches loop 0's wall but does not reach
+    // within a diameter of the centred island: no guard.
+    expect(estFinish(L, em635, st, [siblingEast])).toBeCloseTo(12.203, 3);
+    const reaching: PlanInputLayer = {
+      ...siblingEast, est: { bbox_mm: [66, 20, 126, 80] as Bbox },
+    };
+    expect(estFinish(L, em635, st, [reaching])).toBeCloseTo(30.897, 3);
     // Unknown siblings price as today (no face record).
     expect(estFinish(L, em635, st)).toBeCloseTo(30.897, 3);
   });

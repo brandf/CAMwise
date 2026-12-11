@@ -195,11 +195,16 @@ describe("planner: every loop clips / attribution absent or bogus refuses as tod
     expect(fin.some((f) => f.tool_id === "BR4.76R2.00")).toBe(true);
   });
 
-  test("no loop_index: whole-layer refusal stands", () => {
+  test("no loop_index, recorded gap: inferred host admits partial (v426recordedgapinfer)", () => {
+    // Island bbox gap 5 to loop 0, recorded 4.5 consistent,
+    // inside exactly one ring bbox — containment proves the
+    // host; full bounds in recorded_gap_infer.test.ts.
     const fin = finishes(layer({
       islands: [island([55, 40, 75, 60], { wall_gap_mm: 4.5 })],
     }));
-    expect(fin.filter((f) => f.tool_id === "EM4.76")).toEqual([]);
+    const em476 = fin.filter((f) => f.tool_id === "EM4.76");
+    expect(em476.length).toBeGreaterThan(0);
+    expect(em476[0]!.note).toContain("clips loop 1 of 2");
   });
 
   test("bogus loop_index: refusal stands", () => {

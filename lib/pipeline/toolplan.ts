@@ -7533,6 +7533,78 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
   return total;
 }
 
+/** Island host inference by strict ring-bbox containment
+ * (v426islandhostinfer + v426recordedgapinfer, one shared
+ * proof, never forked): an island with no loop_index inside
+ * exactly one loop_rings bbox belongs to that loop — an
+ * island lies inside its host loop, which lies inside the
+ * host bbox, so unique containment is the host, reentrant
+ * proving face or not. Two arms: (a) wall_gap_mm absent/
+ * invalid — the planner/estimator read the inferred host's
+ * bbox gap; (b) recorded wall_gap_mm > 0.01 consistent
+ * with that host (<= its bbox side gap + 0.002 — a larger
+ * recorded value cannot be the gap to that host) — the
+ * recorded gap is then the clip proof for that host
+ * exactly as attributed (a reentrant gap, bbox gap 20 /
+ * recorded 6, is never inferred away by the wide bbox).
+ * Bounds, never invented: loop_index absent (bogus present
+ * never infers), recorded gap 0 / hairline <= 0.01 never
+ * infers (thickness unrecorded), loops >= 2 with a ring
+ * record per loop, every ring bbox present (a missing ring
+ * bbox cannot exclude its loop) and inside the merged bbox
+ * when known, island inside the merged bbox when known and
+ * inside exactly one ring bbox, not child-hosted (its gap
+ * is to the child wall). The recorded arm additionally
+ * requires plausible merged/island/ring boxes. Returns the
+ * inferred host loop index or null. */
+function inferredIslandHost(
+  layer: PlanInputLayer,
+  isl: IslandRec,
+  childHosted: boolean,
+  mergedBb: Bbox | null,
+): number | null {
+  if (childHosted || isl.loop_index !== undefined) return null;
+  const gap = isl.wall_gap_mm;
+  const recorded = typeof gap === "number" && Number.isFinite(gap) && gap >= 0;
+  if (recorded && gap <= 0.01) return null;
+  const e = layer.est;
+  const rings = e.loop_rings;
+  const loops = e.loop_count;
+  if (!plausibleLoopCount(loops) || loops < 2 ||
+      rings === undefined || rings.length !== loops) return null;
+  const lb = e.bbox_mm;
+  const ib = isl.bbox_mm;
+  if (recorded) {
+    if (!plausibleRecordBox(lb) || !plausibleRecordBox(ib)) return null;
+  } else if (!validBox(ib)) return null;
+  const inside = (
+    inner: [number, number, number, number],
+    outer: [number, number, number, number],
+  ) =>
+    inner[0] >= outer[0] - 0.002 && inner[1] >= outer[1] - 0.002 &&
+    inner[2] <= outer[2] + 0.002 && inner[3] <= outer[3] + 0.002;
+  if (mergedBb !== null && !inside(ib, mergedBb)) return null;
+  if (recorded && !inside(ib, lb as Bbox)) return null;
+  let host = -1;
+  for (let i = 0; i < rings.length; i++) {
+    const rb = rings[i]!.bbox_mm;
+    if (recorded
+      ? !plausibleRecordBox(rb) || !inside(rb, lb as Bbox)
+      : !validBox(rb) || (mergedBb !== null && !inside(rb, mergedBb))) return null;
+    if (inside(ib, rb)) {
+      if (host >= 0) return null; // ambiguous: two candidate hosts
+      host = i;
+    }
+  }
+  if (host < 0) return null;
+  const rb = rings[host]!.bbox_mm!;
+  const bboxGap = Math.min(
+    ib[0] - rb[0], rb[2] - ib[2], ib[1] - rb[1], rb[3] - ib[3],
+  );
+  if (recorded && gap > bboxGap + 0.002) return null;
+  return host;
+}
+
 /** A finish pass removes only the thin wall allowance left by
  * the rough pass: it is a profile-like cut around the pocket
  * perimeter (plus the corner crescents the rough tool could
@@ -8841,45 +8913,21 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
     }
     // Attributed per-loop subtraction: complete, consistent
     // attribution only. Anything absent or inconsistent
-    // prices as today below, never invented. Host inference
-    // (v426islandhostinfer, absentwallgapplanner §4.2): an
-    // island with loop_index absent and wall_gap_mm absent/
-    // invalid, inside exactly one loop_rings bbox when every
-    // ring carries a valid bbox (inside the merged bbox when
-    // known), belongs to that loop — another loop's outline
-    // lies inside its own bbox, so no other loop can host
-    // it. Recorded wall_gap_mm and bogus loop_index values
-    // never infer (those forms price as today); a missing
-    // ring bbox cannot exclude its loop, so no inference.
+    // prices as today below, never invented. An island with
+    // no loop_index resolves its host by strict ring
+    // containment (inferredIslandHost: absent/invalid
+    // wall_gap_mm reads the host bbox gap, recorded
+    // > 0.01 reads the recorded proof) and subtracts under
+    // the same islandProvesClip proof + step-edge guard as
+    // attributed.
     const rings = e.loop_rings;
     const loops = e.loop_count;
     const toolR = tool.dia_mm / 2.0;
-    const inferredHost = (
-      isl: (typeof islands)[number],
-      ii: number,
-    ): number | null => {
-      if (islandChild.has(ii) || isl.loop_index !== undefined) return null;
-      const wg = isl.wall_gap_mm;
-      if (typeof wg === "number" && Number.isFinite(wg) && wg >= 0) return null;
-      if (
-        rings === undefined || loops === undefined ||
-        !plausibleLoopCount(loops) || loops < 2 || rings.length !== loops ||
-        !rings.every((r) => validBox(r.bbox_mm) &&
-          (mergedBb === null || boxInside(r.bbox_mm as Bbox, mergedBb)))
-      ) return null;
-      const ib = isl.bbox_mm;
-      if (!validBox(ib)) return null;
-      if (mergedBb !== null && !boxInside(ib, mergedBb)) return null;
-      const hosts = rings
-        .map((r, i) => (boxInside(ib, r.bbox_mm as Bbox) ? i : -1))
-        .filter((i) => i >= 0);
-      return hosts.length === 1 ? hosts[0]! : null;
-    };
     const resolvedHost = islands.map((isl, ii) =>
       Number.isInteger(isl.loop_index) &&
         isl.loop_index! >= 0 && loops !== undefined && isl.loop_index! < loops
         ? isl.loop_index!
-        : inferredHost(isl, ii));
+        : inferredIslandHost(layer, isl, islandChild.has(ii), mergedBb));
     if (
       rings !== undefined && loops !== undefined &&
       plausibleLoopCount(loops) && rings.length === loops &&
@@ -10721,12 +10769,13 @@ export function pricedTravelSeconds(ordered: readonly E3Entry[]): {
  * complete, consistent attribution only (the estFinish
  * subtraction guards — loop_rings per loop, perim/shrink
  * sums matching the merged est, island_count matching the
- * records, every island attributed in range with a valid
- * bbox inside its loop bbox, every loop contour forming
- * at this dia), a clipped set short of every loop, and at
- * least one clean loop whose finish ring forms (collapse
- * above toolR when recorded). An island with a recorded
- * wall_gap_mm reads clip-or-clean off it (or the bbox side
+ * records, every island attributed in range — or resolved
+ * by recorded-gap host inference (inferredIslandHost,
+ * v426recordedgapinfer: no loop_index, recorded gap
+ * > 0.01 consistent with the unique containing ring) —
+ * with a valid bbox inside its loop bbox, every loop
+ * contour forming at this dia), a clipped set short of
+ * every loop (wall_gap proof, or the bbox side
  * gap against the loop bbox — inconsistent records read
  * safe); an absent/invalid wall_gap_mm reads off the bbox
  * proof alone (v426partialbboxadmit): the true gap never
@@ -11136,13 +11185,24 @@ function islandFinishClip(
   }
   const rings = e.loop_rings;
   const loops = e.loop_count;
+  // A recorded wall_gap_mm with no loop_index resolves its
+  // host by strict ring containment (inferredIslandHost,
+  // v426recordedgapinfer — the same shared proof estFinish
+  // subtracts on); attributed islands resolve by
+  // loop_index as today. The absent-gap arm still refuses
+  // partial below (absentProofGap requires attribution):
+  // inferred-host absent refusal is whole-layer.
+  const resolvedHost = islands.map((isl) =>
+    Number.isInteger(isl.loop_index) &&
+    isl.loop_index! >= 0 && isl.loop_index! < (loops ?? 0)
+      ? isl.loop_index!
+      : inferredIslandHost(layer, isl, childHosted(isl), lb));
   if (
     rings === undefined || loops === undefined ||
     !Number.isInteger(loops) || loops < 2 || rings.length !== loops ||
     e.island_count !== islands.length ||
-    !islands.every((isl) =>
-      Number.isInteger(isl.loop_index) &&
-      isl.loop_index! >= 0 && isl.loop_index! < loops &&
+    !islands.every((isl, ii) =>
+      resolvedHost[ii] !== null &&
       isl.perim_mm > 0 && Number.isFinite(isl.perim_mm) &&
       validBox(isl.bbox_mm) &&
       ((typeof isl.wall_gap_mm === "number" &&
@@ -11164,8 +11224,8 @@ function islandFinishClip(
     Math.abs(perimSum - e.perimeter_mm) <= tol &&
     (e.shrink === undefined ||
       (Number.isFinite(e.shrink) && Math.abs(shrinkSum - e.shrink) <= tol)) &&
-    islands.every((isl) => {
-      const lb = rings[isl.loop_index!]!.bbox_mm;
+    islands.every((isl, ii) => {
+      const lb = rings[resolvedHost[ii]!]!.bbox_mm;
       if (lb === undefined) return true;
       const ib = isl.bbox_mm;
       return ib[0] >= lb[0] - 0.002 && ib[1] >= lb[1] - 0.002 &&
@@ -11173,28 +11233,28 @@ function islandFinishClip(
     });
   if (!consistent) return refuse;
   const clipped = new Set<number>();
-  for (const isl of islands) {
-    if (childHosted(isl) || rescuedIslands.has(isl)) continue;
-    const lb = rings[isl.loop_index!]!.bbox_mm;
+  islands.forEach((isl, ii) => {
+    if (childHosted(isl) || rescuedIslands.has(isl)) return;
+    const host = resolvedHost[ii]!;
+    const lb = rings[host]!.bbox_mm;
     const reach = islandWallReach(isl, lb ?? null);
-    if (reach !== null && reach < 0.01) continue;
+    if (reach !== null && reach < 0.01) return;
     const wg = isl.wall_gap_mm;
     if (typeof wg === "number" && Number.isFinite(wg) && wg >= 0) {
-      const lb = rings[isl.loop_index!]!.bbox_mm;
       const bboxClips = lb !== undefined &&
         sideGap(isl.bbox_mm, lb) < diaMm - 0.01 - 1e-9;
       if (diaMm > wg + 0.01 + 1e-9 || bboxClips) {
-        clipped.add(isl.loop_index!);
+        clipped.add(host);
       }
-      continue;
+      return;
     }
     // Absent/invalid: bbox proof only, hairline floor
     // included (the gate proved a host exists).
     const proof = absentProofGap(isl);
     if (proof !== null && proof > 0.01 && diaMm > proof + 0.01 + 1e-9) {
-      clipped.add(isl.loop_index!);
+      clipped.add(host);
     }
-  }
+  });
   const cleanForms = rings.some((r, i) =>
     !clipped.has(i) && plausibleCollapse(r.collapse_mm) && r.collapse_mm > toolR);
   if (clipped.size === 0 || clipped.size >= loops || !cleanForms) {

@@ -292,12 +292,15 @@ describe("estFinish: attributed clipped loop subtracts, clean loop stands", () =
 
 describe("estFinish: absent/incomplete attribution prices as today", () => {
   const today = 30.897;
-  test("no loop_index: today", () => {
+  test("no loop_index, recorded gap: inferred host subtracts (v426recordedgapinfer)", () => {
+    // Island bbox gap 5 to loop 0, recorded 5 consistent,
+    // inside exactly one ring bbox — containment proves the
+    // host; full bounds in recorded_gap_infer.test.ts.
     const L = pocket({
       ...TWO_LOOPS,
       islands: [island(62.832, [55, 40, 75, 60], { wall_gap_mm: 5 })],
     });
-    expect(estFinish(L, tool, st, [])).toBeCloseTo(today, 3);
+    expect(estFinish(L, tool, st, [])).toBeCloseTo(12.203, 3);
   });
 
   test("no loop_rings: today", () => {
