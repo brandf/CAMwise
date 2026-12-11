@@ -13504,16 +13504,10 @@ interface IslandFinishClip {
   clippedLoops: number[];
   loopCount: number;
   partial: boolean;
-<<<<<<< HEAD
   /** Sibling layer whose shared step edge rescues every
    * clipping island (v426sharedsteprecord), or the rescued
    * loop beside a partial clip. Set only when the finish
    * is admitted on the rescue — the note names it. */
-=======
-  /** Sibling layer whose step edge rescues every clipped
-   * loop whole (v426stepedgerescueplan, inferred-host
-   * arm only): admission stands, no partial corner. */
->>>>>>> faef80f6 (v426stepedgerescueplan M2: inferred-host step-edge rescue in islandFinishClip (shared_step_mm pair proof beside qualifying sibling; attributed/absent byte-identical))
   rescuedBy?: string;
 }
 function islandFinishClip(
@@ -13767,7 +13761,6 @@ function islandFinishClip(
   const refuse: IslandFinishClip = {
     gapMm, gapSource, clippedLoops: [], loopCount: loopCount(layer), partial: false,
   };
-<<<<<<< HEAD
   // Shared-step rescue (loopislandstepedge §4.1,
   // v426sharedsteprecord): a clipping island whose record
   // carries shared_step_mm pairs — proven (segment, extent,
@@ -13941,7 +13934,6 @@ function islandFinishClip(
         partial: false, rescuedBy: rectBy,
       };
     }
-=======
   // Step-edge rescue, inferred-host arm
   // (recordedgapinfer §4.5, v426stepedgerescueplan): a
   // recorded-but-unattributed island whose host loop is
@@ -13978,7 +13970,7 @@ function islandFinishClip(
   // bounds the extent (also capped at the classifier's
   // 20 mm emission cap). Anything unproven refuses
   // exactly as today.
-  const rescuedBy = ((): string | null => {
+  const inferredRescuedBy = ((): string | null => {
     const rings0 = e.loop_rings;
     const loops0 = e.loop_count;
     if (
@@ -14204,12 +14196,11 @@ function islandFinishClip(
     }
     return rescuer;
   })();
-  if (rescuedBy !== null) {
+  if (inferredRescuedBy !== null) {
     return {
-      gapMm, clippedLoops: [], loopCount: e.loop_count ?? 1,
-      partial: false, rescuedBy,
+      gapMm, gapSource, clippedLoops: [], loopCount: e.loop_count ?? 1,
+      partial: false, rescuedBy: inferredRescuedBy,
     };
->>>>>>> faef80f6 (v426stepedgerescueplan M2: inferred-host step-edge rescue in islandFinishClip (shared_step_mm pair proof beside qualifying sibling; attributed/absent byte-identical))
   }
   const rings = e.loop_rings;
   const loops = e.loop_count;
@@ -14656,16 +14647,12 @@ function finishVariant(
     // A partial clip (v426loopislandplanner) admits: the
     // clean loops' finish flies and prices per loop, the
     // clipped loop keeps the rough allowance (note + corner
-<<<<<<< HEAD
     // gate below). Where the clip would refuse whole, a
     // provable sibling step-edge rescue admits it instead
     // (v426loopislandstepedge rect-fill proof unioned with
     // v426sharedsteprecord's record proof inside
     // islandFinishClip — either proof rescues; partial
     // admission is never overridden).
-=======
-    // gate below).
->>>>>>> faef80f6 (v426stepedgerescueplan M2: inferred-host step-edge rescue in islandFinishClip (shared_step_mm pair proof beside qualifying sibling; attributed/absent byte-identical))
     const clip = islandFinishClip(L, ftool.dia_mm, siblings, ftool.stepover_mm);
     if (clip !== null && !clip.partial && clip.rescuedBy === undefined) {
       out.push(e);
@@ -14694,14 +14681,8 @@ function finishVariant(
       note: `finish pass — corners to R${pyFormatFixed(ftool.dia_mm / 2, 2)} mm` +
         (clip?.partial
           ? partialClipNote(clip, "the rough allowance")
-<<<<<<< HEAD
           : "") +
         (clip !== null ? rescuedNote(clip) : ""),
-=======
-          : clip?.rescuedBy !== undefined
-            ? rescuedClipNote(clip)
-            : ""),
->>>>>>> faef80f6 (v426stepedgerescueplan M2: inferred-host step-edge rescue in islandFinishClip (shared_step_mm pair proof beside qualifying sibling; attributed/absent byte-identical))
       seconds: estFinish(L, ftool, st, siblings),
       ...(clip?.partial
         ? { finish_partial_corner_mm: roughR + allow }
@@ -15985,7 +15966,6 @@ export function planTools(
           // (v426loopislandplanner) admits the pair: the
           // clean loops' fillet flies and prices per loop,
           // the clipped loop keeps allowance + fillet (note
-<<<<<<< HEAD
           // + corner gate). Where the clip would refuse
           // whole, a provable sibling step-edge rescue
           // (rect-fill or shared-step record, unioned in
@@ -16004,13 +15984,6 @@ export function planTools(
           const clipGapLabel = clip !== null && !clip.partial && clip.gapSource === "bbox"
             ? `island bbox gap ${pyFormatFixed(clip.gapMm, 2)} mm (no usable wall_gap_mm)`
             : `island wall gap ${pyFormatFixed(clipGap ?? 0, 2)} mm`;
-=======
-          // + corner gate).
-          const clip = islandFinishClip(L, tool.dia_mm, layers, tool.stepover_mm);
-          const clipGap = clip !== null && !clip.partial && clip.rescuedBy === undefined
-            ? clip.gapMm
-            : null;
->>>>>>> faef80f6 (v426stepedgerescueplan M2: inferred-host step-edge rescue in islandFinishClip (shared_step_mm pair proof beside qualifying sibling; attributed/absent byte-identical))
           if (filletRc !== null && filletRc > 0 && overcut === 0 && filletRc < tool.dia_mm / 2.0 && clipGap === null) {
             // V4.17: the pocket floor is filleted — the flat tool
             // leaves the fillet volume uncut, so the plan carries
@@ -16054,14 +16027,8 @@ export function planTools(
                 `finish pass — floor fillet to R${pyFormatFixed(filletRc, 2)} mm (bull-nose)` +
                   (clip?.partial
                     ? partialClipNote(clip, "the allowance + fillet")
-<<<<<<< HEAD
                     : "") +
                   (clip !== null ? rescuedNote(clip) : ""),
-=======
-                    : clip?.rescuedBy !== undefined
-                      ? rescuedClipNote(clip)
-                      : ""),
->>>>>>> faef80f6 (v426stepedgerescueplan M2: inferred-host step-edge rescue in islandFinishClip (shared_step_mm pair proof beside qualifying sibling; attributed/absent byte-identical))
                 estFinish(L, bnTool, st, layers),
               ),
               ...(clip?.partial
