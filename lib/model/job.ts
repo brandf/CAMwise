@@ -833,6 +833,23 @@ export interface ChildOuterRecord {
    * the bbox/disc path byte-identical, never invented. Layout
    * translates it into sheet frame like outline_segs. */
   outline_segs?: OutlineSegRecord[];
+  /** Collapse distance of the all-candidate filled outline
+   * (every notch in `notches` spliced out), emitted only
+   * alongside signed_shrink + notches (v426signedfilledruns,
+   * signednotchouter §4.2): the filled outline is not its
+   * bbox rectangle, so filledChildRuns' rect admission
+   * refuses it and the island child set prices closed rings
+   * at raw shrink — tri notch + filled slot incr 2.317 s
+   * against flown runs 127.921 + 99.988 mm. The signed
+   * factor prices each filled ring's length
+   * (filled_perim - signed_shrink*d, slot corners cancel)
+   * but not how many rings form: the raw collapse_mm is
+   * the unfilled outline's pinch (4.000 there, filled
+   * 8.226), and the bbox bound prices phantom rings past
+   * the filled collapse. Absent means no such form (or a
+   * record predating the field) and the estimator prices
+   * as before, never invented. */
+  filled_collapse_mm?: number;
 }
 
 /** One through-cut wire (V4.24 Finding-6 start_mm port): the
