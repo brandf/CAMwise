@@ -2503,14 +2503,68 @@ function closestSecondFoot(
   return best;
 }
 
+/** The loop with split vertices removed, for the centerline
+ * computation: contiguous collinear line pairs and co-arc pairs
+ * merged (wrap-safely), zero-length line segs dropped. The ridge
+ * test's second-wall rule is per segment (a foot on a different
+ * segment counts whatever the angle — the shallow-corner branch
+ * needs that), so a split vertex on one wall made that wall two
+ * "walls" and the ridge test fired along spurious branches off
+ * the split point (rect split-midpoint: 14 chains vs 3, flat
+ * total +11.3 s; a circle split into 2/4 co-arcs: 15/25 chains
+ * vs 1). Merging restores one segment per wall; geometry is
+ * unchanged (merged endpoints are the outer endpoints). A shallow
+ * corner's two walls are not collinear/co-arc, so they stay
+ * distinct segments and the branch rule is untouched. */
+function canonicalCenterlineLoop(loop: Loop): Loop {
+  const mergePair = (a: Seg, b: Seg): Seg | null => {
+    if (a.kind === "line" && b.kind === "line") {
+      if (dist(a.p2, b.p1) > 1e-9) return null;
+      const ax = a.p2.x - a.p1.x, ay = a.p2.y - a.p1.y;
+      const bx = b.p2.x - b.p1.x, by = b.p2.y - b.p1.y;
+      const la = Math.hypot(ax, ay), lb = Math.hypot(bx, by);
+      if (la < 1e-9 || lb < 1e-9) return null;
+      const cross = (ax * by - ay * bx) / (la * lb);
+      const dot = (ax * bx + ay * by) / (la * lb);
+      if (Math.abs(cross) > 1e-9 || dot <= 0) return null;
+      return { kind: "line", p1: a.p1, p2: b.p2 };
+    }
+    if (a.kind === "arc" && b.kind === "arc") {
+      if (a.ccw !== b.ccw) return null;
+      if (dist(a.c, b.c) > 1e-9 || Math.abs(a.r - b.r) > 1e-9) return null;
+      if (dist(segEnd(a), segStart(b)) > 1e-9) return null;
+      if (arcSpan(a) + arcSpan(b) > TAU + 1e-9) return null;
+      return { kind: "arc", c: a.c, r: a.r, a0: a.a0, a1: b.a1, ccw: a.ccw };
+    }
+    return null;
+  };
+  const out: Seg[] = [];
+  for (const s of loop.segs) {
+    if (s.kind === "line" && dist(s.p1, s.p2) < 1e-9) continue;
+    const prev = out[out.length - 1];
+    const merged = prev ? mergePair(prev, s) : null;
+    if (merged) out[out.length - 1] = merged;
+    else out.push(s);
+  }
+  while (out.length > 1) {
+    const merged = mergePair(out[out.length - 1]!, out[0]!);
+    if (!merged) break;
+    out.splice(0, 1);
+    out[out.length - 1] = merged;
+  }
+  if (out.length === 0) return loop;
+  return { ...loop, segs: out };
+}
+
 /** The two boundary feet of a point near the medial axis: the
  * nearest foot and the nearest second-wall foot (V4.16 F6 — the
  * refinement and its test need the same feet the ridge test uses).
  * Returns null when the point has no second wall (not a ridge
  * point). */
 export function vcarveRidgeFeet(
-  p: Pt, loop: Loop,
+  p: Pt, loopIn: Loop,
 ): { first: { d: number; foot: Pt; seg: number }; second: { d: number; foot: Pt; seg: number } } | null {
+  const loop = canonicalCenterlineLoop(loopIn);
   const first = closestBoundaryPoint(p, loop);
   const second = closestSecondFoot(p, loop, first);
   if (second === null) return null;
@@ -2888,7 +2942,8 @@ export type VCarveCenterPoint = { x: number; y: number; clearance: number };
  * fix (V4.16 F6) refines the chain points off-grid onto the true
  * ridge — refineVCarveChains below, a post-pass on the chained
  * points, so it cannot change chain membership. */
-export function vcarveCenterline(loop: Loop, pitchMm = 0.125): { chains: VCarveCenterPoint[][]; pitchMm: number } {
+export function vcarveCenterline(loopIn: Loop, pitchMm = 0.125): { chains: VCarveCenterPoint[][]; pitchMm: number } {
+  const loop = canonicalCenterlineLoop(loopIn);
   const pitch = pitchMm > 0 ? pitchMm : 0.125;
   const pts = loopPoints(loop);
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
@@ -3333,8 +3388,10 @@ function splitVCarveChain(chain: VCarveCenterPoint[], toolR: number): { narrow: 
  * extension points are reach points, not ridge points. */
 function extendVCarveChainEnds(
   chains: VCarveCenterPoint[][],
-  loop: Loop,
+  loopIn: Loop,
 ): VCarveCenterPoint[][] {
+  // Split vertices are not corners: aim only at canonical joints.
+  const loop = canonicalCenterlineLoop(loopIn);
   const step = 0.1;
   const minClearance = 0.05;
   const maxSteps = 20;
