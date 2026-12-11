@@ -11393,6 +11393,71 @@ export function estPocket(
           }
         }
       }
+    } else if (
+      contours > 1 &&
+      (e.island_count ?? 0) === 0 &&
+      shrink !== null &&
+      shrink !== undefined
+    ) {
+      // Multi-loop else ring march (v426elsemultiloopmarch,
+      // multiloopfilledcollapse §4.1): the single-contour march
+      // above derives its count from the merged bbox, which
+      // spans several pockets on a merged layer, so else
+      // multi-loop layers priced pure MRR even when complete
+      // loop_rings records carry each loop's own perim/shrink/
+      // collapse (80x80 + 200x20 rects, slotR 1.368: MRR cut
+      // 136.483 s/level vs the flown 15+3 ring march 115.609
+      // + feed 1.355). March per loop in the single-loop
+      // form: rings at genWallOff + k*pitch while the offset
+      // is below the loop's collapse (the proven-null bound —
+      // a ring at d == collapse does not form) and the linear
+      // length stays positive (the length bound caps a hostile
+      // collapse 9999 at the genuine ring count); lengths
+      // perim_i - shrink_i*d with the tail's trimmed-spike
+      // Steiner substitution; ring 0 ramps per loop, rings
+      // k>=1 flat; cutT = min(mrrT, fullT) and the inter-ring
+      // feed outside the min, as single-loop. A ledge notch on
+      // any loop stands the march down whole: a filled loop's
+      // rings march to its FILLED collapse, which this record
+      // does not carry (sibling filled-collapse slices), and
+      // marching it to the raw collapse would under-price.
+      // Absent/malformed records (pocketLoopRings validation)
+      // and island layers keep pure MRR byte-identical. Span
+      // stays nominal/starts — inter-loop approaches are
+      // already priced from start_mm below. A pinch loop whose
+      // offset nulls mid-march then re-forms (collapse is the
+      // last-form bound) over-marches past the pinch; the
+      // min(mrrT, .) cap bounds it at today's price.
+      const rings = pocketLoopRings(layer, contours);
+      if (rings !== null && !rings.some((r) => r.notches.some((n) => isLedgeNotch(n, toolR)))) {
+        let ringLen = 0.0;
+        let gapSum = 0;
+        const ring0Lens: number[] = [];
+        for (const r of rings) {
+          const sf = trimmedShrinkFactor(
+            r.shrink, r.perim_mm, genWallOff, r.collapse_mm > genWallOff,
+          );
+          let nRings = 0;
+          for (let k = 0; k <= 10000; k++) {
+            const d = genWallOff + k * pitch;
+            if (d >= r.collapse_mm - 1e-9) break;
+            const lenK = r.perim_mm - sf * d;
+            if (lenK <= 0) break;
+            if (k === 0) ring0Lens.push(lenK);
+            else ringLen += lenK;
+            nRings++;
+          }
+          gapSum += Math.max(0, nRings - 1);
+        }
+        let ring0Ramp = 0.0;
+        for (let li = 0; li < nPasses; li++) {
+          const drop = Math.min((li + 1) * stepdown, depth) - Math.min(li * stepdown, depth);
+          for (const len of ring0Lens) ring0Ramp += Math.hypot(len, drop);
+        }
+        const fullT = (ringLen * nPasses + ring0Ramp) / feed;
+        feedT = (gapSum * pitch * ringFeedFactor(layer) * nPasses) / feed;
+        cutT = Math.min(mrrT, fullT);
+      }
     }
   }
   // entry plunges: one plunge feed per level per ACTUAL

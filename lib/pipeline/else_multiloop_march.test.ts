@@ -105,7 +105,7 @@ describe("else-branch multi-loop ring march", () => {
     // 8.256 -> 3 rings; delta = 373.960/30 + one feed gap.
     const two = est(3, [A, R(440, 8.255, [100, 0])]);
     const three = est(3, [A, R(440, 8.256, [100, 0])]);
-    expect(two - three).toBeCloseTo(373.96 / 30 + 2.54 / 30, 9);
+    expect(three - two).toBeCloseTo(373.96 / 30 + 2.54 / 30, 9);
     expect(three).toBeCloseTo(est(3, [A, B]), 9);
   });
 

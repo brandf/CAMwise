@@ -126,22 +126,26 @@ describe("loop_rings collapse skip: exact-degeneracy decision pin", () => {
     expect(genRings(sq(7.36), 3.675)).toBe(1);
   });
 
+  // Re-pinned v426elsemultiloopmarch: the else multi-loop march
+  // now also prices the small loop's ring-0 ramp per level
+  // (RECT635 +2.743 = hypot(27.300, drop) summed / feed), so
+  // the priced-but-skipped bound grows by that ramp term.
   test("priced-but-skipped bound: entry per level + tail (starts 100 mm apart)", () => {
-    expect(skipDelta(TRI11)).toBeCloseTo(12.640, 3);
-    expect(skipDelta(SQ635)).toBeCloseTo(12.8216962216567940, 3);
-    expect(skipDelta(RECT635)).toBeCloseTo(13.550, 3); // + tail 27.300/30
-    expect(skipDelta(SQ735, 3.675, true, 0.5)).toBeCloseTo(12.8503097998704450, 3);
+    expect(skipDelta(TRI11)).toBeCloseTo(12.907, 3);
+    expect(skipDelta(SQ635)).toBeCloseTo(13.430, 3);
+    expect(skipDelta(RECT635)).toBeCloseTo(16.293, 3); // + tail 27.300/30 + ring-0 ramp
+    expect(skipDelta(SQ735, 3.675, true, 0.5)).toBeCloseTo(13.537, 3);
   });
 
   test("bound without starts: nominal approaches only", () => {
-    expect(skipDelta(TRI11, 3.175, false)).toBeCloseTo(3.640, 3);
-    expect(skipDelta(SQ635, 3.175, false)).toBeCloseTo(3.82169622165673670, 3);
-    expect(skipDelta(RECT635, 3.175, false)).toBeCloseTo(4.550, 3);
+    expect(skipDelta(TRI11, 3.175, false)).toBeCloseTo(3.907, 3);
+    expect(skipDelta(SQ635, 3.175, false)).toBeCloseTo(4.430, 3);
+    expect(skipDelta(RECT635, 3.175, false)).toBeCloseTo(7.293, 3);
   });
 
   test("flown brackets price the same term (widening would under-price them)", () => {
-    expect(skipDelta(TRI1101)).toBeCloseTo(12.641, 3);
-    expect(skipDelta(SQ636)).toBeCloseTo(12.641, 3);
-    expect(skipDelta(RECT636)).toBeCloseTo(13.551, 3);
+    expect(skipDelta(TRI1101)).toBeCloseTo(12.908, 3);
+    expect(skipDelta(SQ636)).toBeCloseTo(12.908, 3);
+    expect(skipDelta(RECT636)).toBeCloseTo(16.296, 3);
   });
 });
