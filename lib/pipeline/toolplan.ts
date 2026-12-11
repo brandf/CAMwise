@@ -12052,7 +12052,12 @@ function inferredIslandHost(
  * sub-toolR band (v426wallgapsubr); the face / sub-toolR /
  * bogus-face / invalid-child compositions on the child
  * host are pinned in est_finish_child_wall_gap.test.ts
- * (v426childwallgapread census: no production delta owed).
+ * (v426childwallgapread census: no production delta owed),
+ * and the bogus-overstated wall_gap / attaining-interval /
+ * invalid-host re-attribution / stored-record round-trip
+ * compositions in est_finish_reentrant_child_wall.test.ts
+ * (v426reentrantchildwall census: premise already closed
+ * by v426childreentrant, no production delta owed).
  * A clipped loop prices neither its wall contour
  * nor its attributed islands; unattributed islands price
  * as today. Attribution is per child (v426childattrib,
