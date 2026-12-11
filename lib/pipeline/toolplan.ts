@@ -7402,14 +7402,14 @@ export function estPocket(
     // kept 132.04 s vs motion cut 210.13 s; full 193.83 s).
     // The feed term is added OUTSIDE the min — the generator
     // feeds between the rings whichever cut formula wins.
-    if (
+    const hasRingModel =
       contours === 1 &&
       islandCountOf(e) === 0 &&
       !(Array.isArray(e.islands) && e.islands.length > 0) &&
       bbox !== null &&
       shrink !== null &&
-      shrink !== undefined
-    ) {
+      shrink !== undefined;
+    if (hasRingModel) {
       // Ring count and lengths use the GENERATOR's wall offset
       // (genWallOff — toolR + allowance - overcut - 0.01, see the
       // no-ring guard above), not toolR + allowance: with an
@@ -7472,6 +7472,56 @@ export function estPocket(
       const fullT = (ringLen * nPasses + ring0Ramp) / feed;
       feedT = (gapSum * pitch * fac * nPasses) / feed;
       cutT = Math.min(mrrT, fullT);
+    } else if (pitch < stepover && (e.island_count ?? 0) === 0 && (contours === 1 || shrink0 !== null)) {
+      // Pure-MRR wall band (v426bullmrrwallband, bullmrrpitch
+      // §4.2): here mrrT IS the cut term (no ring model), and
+      // area/pitch charges the wall band the rings do not tile
+      // (bull disc R40 pure 151.170 vs flown 134.330, square
+      // 192.240 vs 171.024; the bbox+shrink else twins price
+      // 134.530 / 170.721). Where the pitch cap binds
+      // (pitch < stepover — bull-nose / wide-stepover flat;
+      // planner pitch == stepover, so production is
+      // byte-identical) and perim proves the outline, price
+      // the traversal by the midpoint Steiner tile: ring
+      // lengths perim - sFactor*d at d = genWallOff + k*pitch
+      // sum to A(genWallOff - pitch/2)/pitch with
+      // A(d) = fullArea - perim*d + sFactor/2*d^2 the offset
+      // area (midpoint rule, exact for linear ring length;
+      // A(genWallOff)/pitch alone under-prices by half the
+      // ring-0 length). Full area/perim, not the allowance
+      // area override: genWallOff already carries the
+      // allowance. Single-loop absent shrink prices Steiner
+      // 2*pi (the tail's convention); multi-loop needs the
+      // merged shrink (absent would undercount the quadratic
+      // term). Island fail-safe records are excluded (perim
+      // spans island contours the tile cannot separate). The
+      // slot branch and the ring-model cap above keep mrrT as
+      // their bound — the tile would cap slot/cap records
+      // below their traversal. Tile area outside (0, fullArea]
+      // (perim absent, comb perim >> area, hostile fields)
+      // falls back to area/pitch byte-identical. Inter-ring
+      // feed jogs + level span mirror the ring-model branch,
+      // ring count from min_width (the slot formula), jog
+      // length capped at 2*fullArea/perim so a hostile
+      // min_width cannot invent travel; no min_width, no jogs.
+      const tileD = genWallOff - pitch / 2.0;
+      const tileArea = fullArea - perim * tileD + (sFactor / 2.0) * tileD * tileD;
+      if (perim > 0 && Number.isFinite(perim) && tileArea > 0 && tileArea <= fullArea) {
+        cutT = (nPasses * tileArea) / Math.max(feed * pitch, 0.01);
+        if (contours === 1 && minWidth > 0) {
+          const tileRings = Math.max(
+            1,
+            Math.ceil((minWidth / 2.0 - genWallOff) / pitch - 1e-9),
+          );
+          const jogMm =
+            Math.min((tileRings - 1) * pitch, (2.0 * fullArea) / perim) *
+            ringFeedFactor(layer);
+          if (jogMm > 0) {
+            spanMm = jogMm;
+            feedT = (jogMm * nPasses) / feed;
+          }
+        }
+      }
     }
   }
   // entry plunges: one plunge feed per level per ACTUAL

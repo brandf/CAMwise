@@ -1,3 +1,10 @@
+// Re-pin (v426bullmrrwallband): pure-MRR cap-binding records now
+// price the midpoint Steiner tile instead of area/pitch (wall
+// band removed: bull disc 151.170->134.532 vs flown 134.330,
+// square 192.240->170.725 vs 171.024, flat-wide 61.345->58.403,
+// multi 152.030->134.178, depth-8 439.144->390.288, allowance
+// 121.943->131.076 tile-from-full-outline, tiny-floorR
+// 33518.894->28415.343); cap/min/flat/ball/hostile pins unchanged.
 // Stacked re-pin (v426stack57): bullslotpitch+bullmrrpitch both pitch;
 // absorbed pins re-measured fresh on the stacked tree.
 // v426bullmrrpitch (bullpitchisland §4.2 residual): estPocket's
@@ -135,26 +142,26 @@ const est = (
 ) => estPocket(layer(e, depth), tool, st, area, allowance, 0);
 
 describe("MRR area term steps at generator pitch (floorR cap)", () => {
-  test("pure-MRR bull-nose: area/(feed*floorR), not area/(feed*stepover)", () => {
-    expect(est(DISC_PURE, bull2)).toBeCloseTo(151.169723319, 6);
-    expect(est(SQUARE_PURE, bull2)).toBeCloseTo(192.240283688, 6);
+  test("pure-MRR bull-nose: Steiner tile at floorR pitch (wallband)", () => {
+    expect(est(DISC_PURE, bull2)).toBeCloseTo(134.532082167, 6);
+    expect(est(SQUARE_PURE, bull2)).toBeCloseTo(170.724822695, 6);
   });
 
   test("pure-MRR flat wide stepover caps pitch at toolR; drill too", () => {
-    expect(est(DISC_PURE, flatWide)).toBeCloseTo(61.344770025, 6);
-    expect(est(DISC_PURE, { ...flatWide, kind: "drill" as const })).toBeCloseTo(61.344770025, 6);
+    expect(est(DISC_PURE, flatWide)).toBeCloseTo(58.403267792, 6);
+    expect(est(DISC_PURE, { ...flatWide, kind: "drill" as const })).toBeCloseTo(58.403267792, 6);
     // Bull rc = 0 normalises flat (floorR = toolR).
     expect(est(DISC_PURE, { ...flatWide, kind: "bull-nose" as const, corner_radius_mm: 0 }))
-      .toBeCloseTo(61.344770025, 6);
+      .toBeCloseTo(58.403267792, 6);
   });
 
   test("multi-loop pure MRR and multi-level: pitch on every pass", () => {
-    expect(est({ ...DISC, loop_count: 2 }, bull2)).toBeCloseTo(152.029723319, 6);
-    expect(est(DISC_PURE, bull2, 8)).toBeCloseTo(439.143950028, 6);
+    expect(est({ ...DISC, loop_count: 2 }, bull2)).toBeCloseTo(134.1779155, 6);
+    expect(est(DISC_PURE, bull2, 8)).toBeCloseTo(390.288026572, 6);
   });
 
   test("allowance area override still tiles at pitch", () => {
-    expect(est(DISC_PURE, bull2, 3, 4000, 0.5)).toBeCloseTo(121.943067514, 6);
+    expect(est(DISC_PURE, bull2, 3, 4000, 0.5)).toBeCloseTo(131.07615498, 6);
   });
 
   test("MRR-cap record: the cap rises to area/(feed*pitch)", () => {
@@ -209,11 +216,11 @@ describe("MRR area term steps at generator pitch (floorR cap)", () => {
 
   test("degenerate records stay finite: zero area, tiny floorR bound", () => {
     expect(est({ ...DISC_PURE, area_mm2: 0 }, bull2)).toBeCloseTo(8.572609965, 6);
-    // rc -> R: pitch -> 0.005, MRR bound explodes exactly as
-    // area/(feed*pitch); generator rings truncate at k > 200, so
+    // rc -> R: pitch -> 0.005, tile bound explodes as
+    // tileArea/(feed*pitch); generator rings truncate at k > 200, so
     // this is a stated bound, not a flown claim. Finite, no NaN.
     const tiny = est(DISC_PURE, { ...bull2, corner_radius_mm: 3.17 });
     expect(Number.isFinite(tiny)).toBe(true);
-    expect(tiny).toBeCloseTo(33518.894248256, 3);
+    expect(tiny).toBeCloseTo(28415.342573683, 3);
   });
 });
