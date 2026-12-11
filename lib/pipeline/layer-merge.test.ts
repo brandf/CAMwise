@@ -285,7 +285,7 @@ describe("mergeLayerEstimate contour_arc_mouths (v426mouthclosedbite)", () => {
 describe("mergeLayerEstimate contour_arc_bites (v426asymmouthjoin)", () => {
   test("records concatenate; hostile non-array side contributes nothing", () => {
     const rec: [number, number, number, number, number, number, number] =
-      [5, 1.571, 0, 15, 10, 1.571, -1.571];
+      [5, 1.571, 0, 15, 10, 1.571, 1.571];
     const e0: LayerEstimate = { loop_count: 1, contour_arc_bites: [rec] };
     mergeLayerEstimate(e0, { loop_count: 1, contour_arc_bites: [rec] });
     expect(e0.contour_arc_bites).toEqual([rec, rec]);

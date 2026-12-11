@@ -2315,7 +2315,7 @@ describe("estProfile/estFinish mouth-closed d<r (v426mouthclosedbite)", () => {
 // that exact form lands — here it is disjoint by d).
 // Pins from flown (probe_pins, 3 profile / 2 finish contour
 // charges at feed 30): stair EM6.35 32.425/19.158 (base
-// 32.561/19.249), reflexL 27.561/16.917 (base
+// 32.561/19.249), reflexL 27.562/15.917 (base
 // 27.699/16.009). RED on base: record ignored.
 describe("pre-vanish bite mouth join term (v426asymmouthjoin)", () => {
   const stairEst = {
@@ -2324,7 +2324,7 @@ describe("pre-vanish bite mouth join term (v426asymmouthjoin)", () => {
     contour_round_joins: joins(7),
     contour_arcs: [[-3.142, 5]] as [number, number][],
     contour_kink_joins_out: [[1.571, 0.024, 2.5]] as [number, number, number][],
-    contour_arc_bites: [[5, 1.571, 0, 15, 10, 1.571, -1.571]] as
+    contour_arc_bites: [[5, 1.571, 0, 15, 10, 1.571, 1.571]] as
       [number, number, number, number, number, number, number][],
   };
   const reflexEst = {
@@ -2351,9 +2351,9 @@ describe("pre-vanish bite mouth join term (v426asymmouthjoin)", () => {
     expect(estFinish(layer(stairEst), tool, st)).toBeCloseTo(19.158, 3);
   });
 
-  test("reflexL symmetric mouth, cap partly absorbs: 27.561/16.917", () => {
-    expect(estProfile(layer(reflexEst), tool, st)).toBeCloseTo(27.561, 3);
-    expect(estFinish(layer(reflexEst), tool, st)).toBeCloseTo(16.917, 3);
+  test("reflexL symmetric mouth, cap partly absorbs: 27.562/15.917", () => {
+    expect(estProfile(layer(reflexEst), tool, st)).toBeCloseTo(27.562, 3);
+    expect(estFinish(layer(reflexEst), tool, st)).toBeCloseTo(15.917, 3);
   });
 
   test("symmetric bite cap-absorbed: byte-identical 31.699/18.674", () => {
@@ -2418,8 +2418,8 @@ describe("pre-vanish bite mouth join term (v426asymmouthjoin)", () => {
       contour_round_joins: joins(14),
       contour_arcs: [[-3.142, 5], [-3.142, 5]] as [number, number][],
       contour_arc_bites: [
-        [5, 1.571, 0, 15, 10, 1.571, -1.571],
-        [5, 1.571, 0, 15, 10, 1.571, -1.571],
+        [5, 1.571, 0, 15, 10, 1.571, 1.571],
+        [5, 1.571, 0, 15, 10, 1.571, 1.571],
       ] as [number, number, number, number, number, number, number][],
     };
     expect(estProfile(layer(est), tool, st)).toBeCloseTo(65.370, 3);

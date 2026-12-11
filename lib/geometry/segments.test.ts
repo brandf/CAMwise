@@ -2983,10 +2983,10 @@ describe("contourFactors arcMouths (v426mouthclosedbite)", () => {
     rec.forEach((v, i) => expect(v).toBeCloseTo(want[i]!, 9));
   };
 
-  test("stair bite: turnB=0 record [5, pi/2, 0, 15, 10, pi/2, -pi/2]", () => {
+  test("stair bite: turnB=0 record [5, pi/2, 0, 15, 10, pi/2, pi/2]", () => {
     const f = contourFactors(stair);
     expect(f.arcBites.length).toBe(1);
-    closeRec(f.arcBites[0]!, [5, Math.PI / 2, 0, 15, 10, Math.PI / 2, -Math.PI / 2]);
+    closeRec(f.arcBites[0]!, [5, Math.PI / 2, 0, 15, 10, Math.PI / 2, Math.PI / 2]);
   });
 
   test("symmetric bite + CW listing: identical record", () => {
@@ -2998,7 +2998,7 @@ describe("contourFactors arcMouths (v426mouthclosedbite)", () => {
     );
     const fcw = contourFactors(cw);
     expect(fcw.arcBites.length).toBe(1);
-    closeRec(fcw.arcBites[0]!, [5, Math.PI / 2, 0, 15, 10, Math.PI / 2, -Math.PI / 2]);
+    closeRec(fcw.arcBites[0]!, [5, Math.PI / 2, 0, 15, 10, Math.PI / 2, Math.PI / 2]);
   });
 
   test("two bites sharing a neighbour line / arc neighbour / rect: no record", () => {

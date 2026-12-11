@@ -7575,6 +7575,41 @@ function hookLocalCorrectionOnce(
   return Number.isFinite(corr) ? { corr, segs: lobe.length } : null;
 }
 
+ * Pre-vanish bite mouth (v426asymmouthjoin, arcbitemouth
+ * §4.4+§4.5): at d < r the bite arc survives (offset
+ * radius r-d) and each mouth junction with turn in
+ * [0, pi) flies a join arc of sweep = turn (turn 0 is
+ * tangent, no arc), so flown = factor -
+ * d*sum(2tan(turn/2)-turn) - (F-FuncRaw)d over the
+ * contour_arc_bites records, the cap adjustment counted
+ * once and FuncRaw taken BEFORE the kinkJoinsOut excess
+ * (whose window already prices the same mouth excess at
+ * d <= r/2 for a pi/2 mouth — netting it here would
+ * double-subtract). Stair turnB=0 over-prices 1.363 mm at
+ * d 3.175 r5 (Func 5.854 under the cap, reflex corners
+ * elsewhere); a symmetric mouth in a rect is exact (the
+ * cap absorbs the whole excess — correction <= 0 or
+ * cap-absorbed symmetric records price nothing, so that
+ * price is byte-identical); reflexL's symmetric mouth
+ * keeps 1.363 (cap only partly absorbs). Turn grid
+ * [0,135deg]^2 resid 0.0000 at d < r (battery §0).
+ * Negative mouth turns fly the miter-trim form instead
+ * (west60 turnB=-30deg resid +0.085 at d 3.175, growing
+ * as the neighbour crosses the bite) and price nothing
+ * here — the bound stands, as it does for two bites
+ * sharing a neighbour line / arc neighbours (no record)
+ * and past d = r (the bounded term above; arcbitemouth's
+ * exact form owns r <= d <= 2r at stack time and must
+ * gate that bounded term to unrecorded bites there — on
+ * this tree the two are disjoint by d). Far-end variants
+ * (§4.5 census): a gouge-refused far round join (step
+ * land < d from the far corner) flies the miter, longer
+ * than the factor by (2tan(far/2)-far)d per far junction
+ * (1.363 mm at far=pi/2, d 3.175) — the record carries
+ * no far clearance, so that excess stands as a bounded
+ * residual against this term; a filled-notch trim-path
+ * switch leaves the mouth form exact (resid 0.002 after
+ * the notch terms), so no gate is owed there. */
 function outerContourPerim(
   e: PlanInputLayer["est"],
   perim: number,
@@ -7703,6 +7738,9 @@ function outerContourPerim(
   const uncappedFactor =
     e.contour_sharp + e.contour_round - 2 * b + arcSweep - kinkExcess;
   const factor = Math.min(uncappedFactor, 2 * Math.PI * contours);
+  // Pre-kink factor (v426asymmouthjoin): cap adjustment vs
+  // this raw form so kink-window excess never double-counts.
+  const factorRaw = uncappedFactor + kinkExcess;
   let exact = perim + factor * d;
   // Elbow/chamber lobe-band records (v426elbowlobeband,
   // see the docstring): [mouth, chain, factorExc,
@@ -8821,6 +8859,66 @@ function outerContourPerim(
     const beta = Math.acos(Math.min(1, Math.max(-1, (a * a + h * s) / (r * d))));
     const bridge = phi * d - 2 * d * (Math.asin(a / d) + beta);
     exact -= Math.max(0, bridge + 2 * w - 0.02);
+  }
+  // Pre-vanish bite mouth (v426asymmouthjoin, see above):
+  // join-arc form at d < r from the neighbour record. A
+  // record prices only when it consumes a matching
+  // contour_arcs bite entry (radius within 0.01, multiset —
+  // a duplicate record finds no second arc) and passes the
+  // hostile guards (finite, r/L > 0, turns in
+  // [0, pi-0.05], far turns within +-(pi-0.05)); anything
+  // else prices nothing and the factor/bound stands.
+  const biteArcs = (e.contour_arcs ?? [])
+    .filter(([theta, r]) => theta <= -Math.PI && theta >= -Math.PI - 0.01 && r > 0)
+    .map(([, r]) => r);
+  let mouthExcess = 0;
+  let mouthRecords = 0;
+  let allSymmetric = true;
+  for (const rec of Array.isArray(e.contour_arc_bites) ? e.contour_arc_bites : []) {
+    if (!Array.isArray(rec)) continue;
+    const [r, turnA, turnB, l1, l2, farPrev, farNext] = rec;
+    if (
+      ![r, turnA, turnB, l1, l2, farPrev, farNext].every((v) => Number.isFinite(v)) ||
+      !(r! > 0) || !(l1! > 0) || !(l2! > 0) ||
+      turnA! < 0 || turnB! < 0 ||
+      turnA! > Math.PI - 0.05 || turnB! > Math.PI - 0.05 ||
+      Math.abs(farPrev!) > Math.PI - 0.05 || Math.abs(farNext!) > Math.PI - 0.05 ||
+      !(d < r!)
+    ) {
+      continue;
+    }
+    const match = biteArcs.findIndex((ar) => Math.abs(ar - r!) <= 0.01);
+    if (match < 0) continue;
+    biteArcs.splice(match, 1);
+    mouthExcess +=
+      2 * Math.tan(turnA! / 2) - turnA! + (2 * Math.tan(turnB! / 2) - turnB!);
+    mouthRecords++;
+    if (
+      Math.abs(turnA! - Math.PI / 2) > 0.01 ||
+      Math.abs(turnB! - Math.PI / 2) > 0.01
+    ) {
+      allSymmetric = false;
+    }
+  }
+  if (mouthRecords > 0) {
+    // Cap adjustment counted once across bite mechanisms
+    // (stack composition): if an earlier exact/hook/chain
+    // term already counted (factor - uncappedFactor) * d,
+    // only the mouth excess minus kink excess remains.
+    const correction = capAdjustmentCounted
+      ? (mouthExcess - kinkExcess) * d
+      : mouthExcess * d + (factor - factorRaw) * d;
+    // Cap-absorbed symmetric mouths price nothing (the cap
+    // price is already flown-exact; rounded fields would
+    // otherwise move it ~0.01 mm): FuncRaw at/above the cap
+    // plus the whole mouth excess, within rounding.
+    const absorbed =
+      allSymmetric &&
+      factorRaw >= 2 * Math.PI * contours + mouthExcess - 0.02;
+    if (correction > 0 && !absorbed) {
+      exact -= correction;
+      capAdjustmentCounted = true;
+    }
   }
   return Number.isFinite(exact) && exact > 0 ? exact : steiner;
 }
@@ -15254,6 +15352,7 @@ export function fixFacingLayers(
         // prices a canonical socket/keyhole mouth exactly
         // instead of the factor bound (copied, not aliased).
         ...(pest.contour_arc_mouths ? { contour_arc_mouths: [...pest.contour_arc_mouths] } : {}),
+        ...(Array.isArray(pest.contour_arc_bites) ? { contour_arc_bites: pest.contour_arc_bites.map((r) => [...r] as typeof r) } : {}),
         // V4.26 exitanchor: the profile est carries the
         // facing entry anchor so an appended facing prices
         // its contour start, not its centroid (measured
