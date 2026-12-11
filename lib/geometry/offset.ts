@@ -2330,6 +2330,104 @@ function offsetPieces(loop: Loop, d: number): Pt[][] {
     arc[arc.length - 1] = cs;
     pieces.push(arc);
   }
+  // Consecutive vanished arcs (v426vanishedarcbridge): a run of
+  // >= 2 arcs whose offset radius vanishes (scallop bites at
+  // d >= r outward, convex bumps at |d| >= r inward, a tangent
+  // chain, a socket split into two arcs) has no surviving end at
+  // the shared vertices, so the vertex loop above emitted
+  // nothing there and the kept chain stayed open — the whole
+  // contour dropped (scallop n>=2 at large d even unpinched,
+  // once the raw chord across the run fails the midpoint guard;
+  // with a notch pinch from d = r on). Bridge every run vertex
+  // — entry, interior, exit — on the radius-|d| arc around the
+  // vertex between the two offset directions, where a vanished
+  // arc's formal offset direction is toward its centre (its
+  // offset endpoint V -/+ |d| toward the centre, past the
+  // centre once the radius vanishes). Neighbouring bridge arcs
+  // cross over the void and the split + validity filter trims
+  // their tails, as it trims a notch bridge. A run of one is
+  // not touched here (the single-arc bridge is its own cell);
+  // a whole loop of vanished arcs has no survivor to bridge to
+  // and stays honestly empty. Sweep direction follows the
+  // tangent turn at the vertex (CCW turn, CCW arc — the socket
+  // entry; CW turn at a bump entry, CW arc — the long CCW arc
+  // there is validity-dropped whole and bridges nothing); at a
+  // cusp (tangents antiparallel, span pi) the direction whose
+  // midpoint lies on the offset boundary wins. An arc already
+  // emitted identically (a stacked single-arc bridge at a run
+  // entry/exit) is not duplicated — duplicate pieces chain
+  // into sliver faces.
+  if (Math.abs(d) > 1e-9 && n >= 2) {
+    const vanished = segs.map((s, i) => !offs[i] && s.kind === "arc");
+    const pieceKeys = new Set(pieces.map((p) => p.map((q) => vkey(q)).join(";")));
+    const midValid = (v: Pt, a: number): boolean => {
+      const mid = { x: v.x + Math.abs(d) * Math.cos(a), y: v.y + Math.abs(d) * Math.sin(a) };
+      const dd = distToLoop(mid, origPts);
+      if (dd < Math.abs(d) - 0.02) return false;
+      return d < 0 ? pointInLoop(mid, origPts) || dd <= 0.01 : !pointInLoop(mid, origPts) || dd <= 0.01;
+    };
+    for (let s = 0; s < n; s++) {
+      if (!vanished[s] || vanished[(s + n - 1) % n]) continue;
+      let len = 0;
+      while (len < n && vanished[(s + len) % n]) len++;
+      if (len < 2 || len >= n) continue;
+      // Vertices s (entry) .. s+len (exit), by starting segment.
+      for (let vi = s; vi <= s + len; vi++) {
+        const i = vi % n;
+        const prevSeg = segs[(i + n - 1) % n]!, curSeg = segs[i]!;
+        const prevOff = offs[(i + n - 1) % n]!, curOff = offs[i]!;
+        const v = segEnd(prevSeg);
+        const dirOf = (off: Seg | null, seg: Seg, end: boolean): number => {
+          if (off) {
+            const p = end ? segEnd(off) : segStart(off);
+            return Math.atan2(p.y - v.y, p.x - v.x);
+          }
+          const c = (seg as Seg & { kind: "arc" }).c;
+          return Math.atan2(c.y - v.y, c.x - v.x);
+        };
+        const a0 = dirOf(prevOff, prevSeg, true);
+        const a1 = dirOf(curOff, curSeg, false);
+        if (!Number.isFinite(v.x + v.y + a0 + a1)) continue;
+        const minor = Math.min(norm(a1 - a0), norm(a0 - a1));
+        if (minor < 1e-9) continue;
+        const tPrev = segDirEnd(prevSeg), tCur = segDirStart(curSeg);
+        const cross = tPrev.x * tCur.y - tPrev.y * tCur.x;
+        let span: number;
+        if (Math.abs(cross) > 1e-9) {
+          span = cross > 0 ? norm(a1 - a0) : -norm(a0 - a1);
+        } else {
+          const ccwSpan = norm(a1 - a0);
+          span = midValid(v, a0 + ccwSpan / 2) || !midValid(v, a0 - (TAU - ccwSpan) / 2)
+            ? ccwSpan : -(TAU - ccwSpan);
+        }
+        if (Math.abs(span) < 1e-9 || Math.abs(span) >= TAU - 1e-9) continue;
+        // Interior arcs sample one step finer than the 2-degree
+        // grid: at exact tangency (scallop d = 2r) neighbouring
+        // bridge arcs cross exactly at a shared 2-degree sample
+        // vertex, which the split pass does not cut (a vertex
+        // coincidence is neither a proper crossing nor a strict
+        // T-junction), so the whole arc failed validity on its
+        // tail and the contour dropped. Off-grid interior
+        // samples make that crossing a proper segment crossing
+        // the split pass trims. Entry/exit arcs keep the plain
+        // grid so a stacked single-arc bridge there dedupes
+        // exactly against them.
+        const steps = Math.max(1, Math.ceil(Math.abs(span) / ((2 * Math.PI) / 180)))
+          + (!prevOff && !curOff ? 1 : 0);
+        const arc: Pt[] = [];
+        for (let k = 0; k <= steps; k++) {
+          const a = a0 + (span * k) / steps;
+          arc.push({ x: v.x + Math.abs(d) * Math.cos(a), y: v.y + Math.abs(d) * Math.sin(a) });
+        }
+        if (prevOff) arc[0] = segEnd(prevOff);
+        if (curOff) arc[arc.length - 1] = segStart(curOff);
+        const key = arc.map((q) => vkey(q)).join(";");
+        if (pieceKeys.has(key)) continue;
+        pieceKeys.add(key);
+        pieces.push(arc);
+      }
+    }
+  }
   return pieces;
 }
 
