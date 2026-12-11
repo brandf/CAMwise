@@ -953,3 +953,148 @@ describe("contour guard: notch bbox consistency (outerContourPerim)", () => {
     }
   });
 });
+
+// Inward round-join aggregate (v426roundjoinagg,
+// inwardkinkagg §4.3): estFacing charges each
+// contour_round_joins term under the per-entry
+// plausibleJoinTerm guard only, so 600 x [1.571, 9999]
+// prices 243.224 against the miter 16.439 (probe-measured
+// on base 19d97c2, P08 facing sharp 8 / EM6.35) even
+// though the carried scalar contour_round 14.283 is the
+// sum over ALL convex line-line junctions
+// (contourFactors: round accumulates theta+2*tan(theta/2)
+// at exactly the junctions roundJoins lists, merge sums
+// the scalar and concatenates the joins) — a charged
+// subset can never exceed the scalar beyond 3-dp rounding
+// drift (theta and scalar both round to 3 dp; the drift
+// scales with the term derivative 1+sec^2(theta/2) — the
+// 30-tooth sawtooth, sharp 44.1 / round 1298.592, drifts
+// 3.923 on rounded thetas). A plain 1000/loop term cap is
+// NOT the bound: that sawtooth (and a 140-tooth comb,
+// round 1014.106) legitimately charges past 1000 at small
+// tool radii, scalar carrying the sum. The cap is only
+// the secondary bound when no usable scalar is carried
+// (absent / NaN / negative — classifier records always
+// carry it); a finite scalar, however large, is the
+// consistency bound, so a consistently inflated scalar
+// stands as the serrated/comb form it is indistinguishable
+// from. Gated-off joins are not charged and do not
+// trigger; the outward consumer is untouched.
+describe("contour guard: inward round-join aggregate (v426roundjoinagg)", () => {
+  function facing(est: PlanInputLayer["est"]): PlanInputLayer {
+    return {
+      layer: "FACING",
+      part: "P08",
+      operation: "facing",
+      start_depth: 0,
+      cut_depth: 3,
+      est: {
+        area_mm2: 597.917,
+        perimeter_mm: 100,
+        min_width_mm: 20,
+        depth_mm: 3,
+        bbox_mm: [550.25, 26.35, 580.25, 46.35],
+        loop_count: 1,
+        ...est,
+      },
+    };
+  }
+  const FALLBACK = 16.621;
+  const many = (n: number, theta = 1.571, dMax = 9999): [number, number][] =>
+    Array.from({ length: n }, () => [theta, dMax]);
+
+  test("controls: legit, consistent-large, gated-off, hostile-scalar prices unmoved", () => {
+    // Miter (sharp only) and absent-field fallback exact.
+    expect(
+      estFacing(facing({ contour_sharp: 8, contour_round: 0 }), tool, st),
+    ).toBeCloseTo(16.439, 3);
+    expect(estFacing(facing({}), tool, st)).toBeCloseTo(FALLBACK, 3);
+    // Legit 4 joins, scalar-consistent within rounding.
+    expect(
+      estFacing(
+        facing({ contour_sharp: 8, contour_round: 14.283, contour_round_joins: joins(4) }),
+        tool, st,
+      ),
+    ).toBeCloseTo(17.951, 3);
+    // Consistent charged sum past 1000 stands (serrated/comb
+    // form: the scalar carries the sum).
+    expect(
+      estFacing(
+        facing({ contour_sharp: 8, contour_round: 2142.844, contour_round_joins: many(600) }),
+        tool, st,
+      ),
+    ).toBeCloseTo(243.224, 3);
+    // Gated-off aggregate charges nothing, miter stands.
+    expect(
+      estFacing(
+        facing({ contour_sharp: 8, contour_round: 14.283, contour_round_joins: many(600, 1.571, 0.01) }),
+        tool, st,
+      ),
+    ).toBeCloseTo(16.439, 3);
+    // Hostile/absent scalar under legit joins already prices
+    // legit (scalar uncharged under joins) and must stay.
+    for (const round of [D, -D, NaN, undefined]) {
+      expect(
+        estFacing(
+          facing({ contour_sharp: 8, contour_round: round, contour_round_joins: joins(4) }),
+          tool, st,
+        ),
+      ).toBeCloseTo(17.951, 3);
+    }
+    // Secondary cap scales with loops: absent scalar, 500
+    // joins (term sum 1785.7 < 2000) over 2 loops stands.
+    expect(
+      estFacing(
+        facing({ loop_count: 2, contour_sharp: 8, contour_round_joins: many(500) }),
+        tool, st,
+      ),
+    ).toBeCloseTo(205.426, 3);
+    // Outward consumer byte-identical: L40 legit and the
+    // 600-join Steiner fallback.
+    const profile = (est: PlanInputLayer["est"]): PlanInputLayer => ({
+      layer: "PROFILE_THRU",
+      operation: "profile",
+      part: "P06",
+      start_depth: 0,
+      cut_depth: 8,
+      est: { perimeter_mm: 160, depth_mm: 8, loop_count: 1, ...est },
+    });
+    const l40 = { contour_sharp: 8, contour_round: 17.854, contour_round_joins: joins(5) };
+    expect(estProfile(profile(l40), tool, st)).toBeCloseTo(22.991, 3);
+    expect(estFinish(profile(l40), tool, st)).toBeCloseTo(12.871, 3);
+    const bogusOuter = { contour_sharp: 8, contour_round: 17.854, contour_round_joins: many(600) };
+    expect(estProfile(profile(bogusOuter), tool, st)).toBeCloseTo(23.129, 3);
+    expect(estFinish(profile(bogusOuter), tool, st)).toBeCloseTo(12.963, 3);
+  });
+
+  test("bogus aggregate inconsistent with the scalar prices the fallback", () => {
+    // Base prices: headline 600x1.571 243.224, 600x0.2
+    // 41.882, 100x1.571 54.237, scalar-0 4-join form 17.951
+    // (classifier never emits it: scalar is the joins sum).
+    const cases: PlanInputLayer["est"][] = [
+      { contour_sharp: 8, contour_round: 14.283, contour_round_joins: many(600) },
+      { contour_sharp: 8, contour_round: 14.283, contour_round_joins: many(600, 0.2) },
+      { contour_sharp: 8, contour_round: 14.283, contour_round_joins: many(100) },
+      { contour_sharp: 8, contour_round: 0, contour_round_joins: joins(4) },
+      { loop_count: 2, contour_sharp: 8, contour_round: 14.283, contour_round_joins: many(600) },
+    ];
+    for (const est of cases) {
+      expect(estFacing(facing(est), tool, st)).toBeCloseTo(FALLBACK, 3);
+    }
+  });
+
+  test("bogus aggregate with no usable scalar prices the fallback (term cap)", () => {
+    // Base: absent / NaN / -D scalar with 600 joins all
+    // price 243.224; loop-2 absent-scalar 600 (sum 2142.8
+    // past the 2000 cap) likewise.
+    const cases: PlanInputLayer["est"][] = [
+      { contour_sharp: 8, contour_round_joins: many(600) },
+      { contour_sharp: 8, contour_round: NaN, contour_round_joins: many(600) },
+      { contour_sharp: 8, contour_round: -D, contour_round_joins: many(600) },
+      { loop_count: 2, contour_sharp: 8, contour_round_joins: many(600) },
+    ];
+    for (const est of cases) {
+      expect(estFacing(facing(est), tool, st)).toBeCloseTo(FALLBACK, 3);
+    }
+  });
+});
