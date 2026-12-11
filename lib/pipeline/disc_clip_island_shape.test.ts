@@ -149,6 +149,10 @@ describe("disc-clip island shape", () => {
       outline(slitPts.map(([x, y]) => [x, y + 30] as [number, number])),
       [["X", 1, 2, 3, 4], ...outline(slitPts).slice(1)],
       Array.from({ length: 500 }, () => ["L", 30, 42, 70, 42]),
+      // Oversized P tuple (500k pts): must be rejected by the
+      // length bound before any spread of the tuple, not throw
+      // RangeError from fin(...vs) ahead of the pts>512 cap.
+      [["P"].concat(new Array(1_000_000).fill(30))],
     ];
     for (const h of hostile) {
       const e = est(slitRec({ clip_outline: h }));

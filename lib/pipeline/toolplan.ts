@@ -6094,7 +6094,10 @@ function estPocketIsland(
         }
       } else if (r[0] === "P") {
         const vs = r.slice(1) as number[];
-        if (vs.length < 6 || vs.length % 2 !== 0 || !fin(...vs)) return null;
+        // Bound before the fin(...vs) spread: an oversized
+        // hostile P tuple must fall back to the disc model,
+        // not overflow the call stack ahead of the pts cap.
+        if (vs.length < 6 || vs.length > 1024 || vs.length % 2 !== 0 || !fin(...vs)) return null;
         for (let i = 0; i + 1 < vs.length; i += 2) push(vs[i]!, vs[i + 1]!);
       } else {
         return null;
