@@ -405,6 +405,29 @@ export interface IslandRecord {
    * unique ring-bbox containment for partial finish
    * admission, priced full as attributed gap 0. */
   loop_index?: number;
+  /** Proven shared-step pairs (v426stepedgerescueplan):
+   * [x1, y1, x2, y2, extent_mm, other_gap_mm] per pair —
+   * a segment of the island's proving face shared with a
+   * deeper/profile sibling region, the proven outward
+   * extent of that region past the segment, and the gap
+   * to every other outer segment. A finish ring clipped
+   * by this island (wall_gap_mm < dia - 0.01) flies whole
+   * when a pair proves the step edge rescues it: extent
+   * >= dia - 0.01 - wall_gap_mm, other_gap >= dia - 0.01,
+   * the island's projection inside the segment shortened
+   * by toolR + stepover, and a qualifying sibling present
+   * whose bbox bounds the segment and extent. The planner
+   * reads it only for a recorded-but-unattributed island
+   * whose host loop is inferred by unique ring-bbox
+   * containment (the attributed form is sharedsteprecord's
+   * surface, byte-identical here); estFinish already
+   * prices the guarded form full. Absent means no proven
+   * pair or the record predates the field: refuse/price
+   * as today, never invented. A hand-written pair is
+   * trusted only within those bounds (segment on the
+   * proving face/side, extent capped and sibling-bounded),
+   * the understated-wall_gap class. */
+  shared_step_mm?: [number, number, number, number, number, number][];
   /** Outward kink joins (v426kinkislandjoins, kinkfinish
    * §4.3): [delta, dMin, dMax] per convex kink junction on
    * the island outline, the contour_kink_joins_out form
