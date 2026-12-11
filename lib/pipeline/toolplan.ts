@@ -2294,7 +2294,7 @@ function estPocketFilled(
             }
             continue;
           }
-          if (segRectDistEst([ax, ay], [bx, by], ob.bbox, ob.clear) > ob.clear) continue;
+          if (ob.clear >= 0 && segRectDistEst([ax, ay], [bx, by], ob.bbox, ob.clear) > ob.clear) continue;
           // f(t) = sdf - clear along the edge is convex
           // (distance to a convex set): ternary minimum,
           // then bisect each root.
@@ -7855,12 +7855,20 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
     // earliest wins the tie, identity included). Past 64
     // hosts a uniform grid over the merged bbox indexes
     // hosts by the cells they cover (hosts covering >256
-    // cells ride a big list): a containing host contains
-    // the island's centre, so the centre cell + big list
-    // is a complete candidate set, merged back into
-    // (area, index) order. Exact same host, near-linear
-    // time; no count cap — legit perforated layers keep
-    // exact attribution at any count.
+    // cells ride a big list): boxInside admits an island
+    // up to 0.002 outside its host, so a containing host's
+    // box expanded by that 0.002 tolerance contains the
+    // island's centre (centre >= ib[0] >= outer[0]-0.002,
+    // centre <= ib[2] <= outer[2]+0.002, same in y) —
+    // indexing the expanded box makes the centre cell +
+    // big list a complete candidate set even when a cell
+    // boundary falls between centre and host edge
+    // (verifier §5: unexpanded, the grid missed the host
+    // and misattributed the island to the parent).
+    // Candidates merge back into (area, index) order.
+    // Exact same host, near-linear time; no count cap —
+    // legit perforated layers keep exact attribution at
+    // any count.
     type ChildHost = (typeof childHosts)[number];
     const hostSeen = new Set<string>();
     const sortedHosts: ChildHost[] = [];
@@ -7884,10 +7892,12 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
       const cells = new Map<number, ChildHost[]>();
       const big: ChildHost[] = [];
       for (const h of sortedHosts) {
-        const cx0 = cellOf(h.box[0], mx0, mx1);
-        const cx1 = cellOf(h.box[2], mx0, mx1);
-        const cy0 = cellOf(h.box[1], my0, my1);
-        const cy1 = cellOf(h.box[3], my0, my1);
+        // Index the box expanded by the 0.002 boxInside
+        // tolerance (see above), not the raw box.
+        const cx0 = cellOf(h.box[0] - 0.002, mx0, mx1);
+        const cx1 = cellOf(h.box[2] + 0.002, mx0, mx1);
+        const cy0 = cellOf(h.box[1] - 0.002, my0, my1);
+        const cy1 = cellOf(h.box[3] + 0.002, my0, my1);
         if ((cx1 - cx0 + 1) * (cy1 - cy0 + 1) > 256) {
           big.push(h);
           continue;
