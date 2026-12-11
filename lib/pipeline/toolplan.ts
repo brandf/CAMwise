@@ -3917,6 +3917,78 @@ function estPocketFilled(
  * factor 1 — its first vertex is a tangent arc junction
  * (turn ~0). An absent or implausible field (stored/hand
  * records, plausibleCornerAngles) prices factor 1.0. */
+ * (turn ~0). The V4 classifier does not emit corner_angles_deg
+ * yet (parity: the reference manifests predate the field), so
+ * the factor is 1.0 on every layer today; the function reads the
+ * angles when present, so the emission lands cleanly later. */
+/** Bay rect-corner start (v426baymouthconnect, bayhostcompose
+ * §4.4): a bay outline (rect + semicircular bay, five 90s,
+ * shrink ~7.176) fails the all-lines check above (the arc
+ * contributes pi to the shrink, 2.0 to the tan sum), so the
+ * factor fell back to 1 for every start. Measured on
+ * pocketRings (80x80 r5, pitch 2.54, 12 gaps): a rect-corner
+ * start — bbox corners AND the bay-side land corners, which
+ * are not bbox corners — flies sqrt(2)*pitch connectors and
+ * span (43.105 mm); the arc-start mouth corner flies pitch
+ * exact (30.480) and the arc-end mouth pitch plus one
+ * transition jump (36.842), so mouth starts keep 1 (sqrt(2)
+ * would over-price them as much as pitch under-prices).
+ * Scalar proof mirrors the bay form: five 90s, perim/bbox
+ * solve r = (2(bw+bh)-perim)/(4-pi), area confirms the bay
+ * axis, no notches, shrink in (6.5, 8). The bay side sign
+ * is uncarried, so the rect-corner set is the union over
+ * both signs (a start there is a rect corner on one sign
+ * and not a vertex on the other — indistinguishable from
+ * scalars, priced fail-safe); with both axes fitting, the
+ * start must be a rect corner under every fit. Hostile or
+ * absent start/record fields prove nothing and keep 1. */
+function bayRectCornerStart(e: PlanInputLayer["est"]): boolean {
+  const angles = e.corner_angles_deg;
+  if (!Array.isArray(angles) || angles.length !== 5) return false;
+  if (!angles.every((a) => Number.isFinite(a) && Math.abs(a - 90) <= 0.5)) return false;
+  const bbox = e.bbox_mm ?? null;
+  if (!plausibleBbox(bbox)) return false;
+  const perim = e.perimeter_mm ?? 0;
+  const area = e.area_mm2 ?? 0;
+  if (!(perim > 0) || !Number.isFinite(perim) || !(area > 0) || !Number.isFinite(area)) {
+    return false;
+  }
+  if (!Array.isArray(e.notches ?? []) || (e.notches?.length ?? 0) > 0) return false;
+  const shrink = e.shrink ?? null;
+  if (shrink === null || !(shrink > 6.5 && shrink < 8.0)) return false;
+  const start = e.start_mm ?? null;
+  if (
+    !Array.isArray(start) ||
+    start.length !== 2 ||
+    !start.every((v) => typeof v === "number" && Number.isFinite(v))
+  ) {
+    return false;
+  }
+  const bw = bbox[2] - bbox[0];
+  const bh = bbox[3] - bbox[1];
+  const r = (2 * (bw + bh) - perim) / (4 - Math.PI);
+  if (!(r > 0.05) || !Number.isFinite(r)) return false;
+  const tol = Math.max(0.1, 0.002 * area);
+  const near = (v: number, xs: number[]) => xs.some((x) => Math.abs(v - x) <= 0.01);
+  const fits: boolean[] = [];
+  // Bay on a horizontal side (mouth line horizontal): rect
+  // corners sit at an x extreme with y at a bbox extreme or
+  // a land line (bbox extreme -/+ r). Vertical side swaps.
+  if (bw > 2 * r + 0.02 && bh - r > 0.02 && Math.abs(bw * (bh - r) + (Math.PI * r * r) / 2 - area) <= tol) {
+    fits.push(
+      near(start[0], [bbox[0], bbox[2]]) &&
+        near(start[1], [bbox[1], bbox[3], bbox[1] + r, bbox[3] - r]),
+    );
+  }
+  if (bh > 2 * r + 0.02 && bw - r > 0.02 && Math.abs(bh * (bw - r) + (Math.PI * r * r) / 2 - area) <= tol) {
+    fits.push(
+      near(start[1], [bbox[1], bbox[3]]) &&
+        near(start[0], [bbox[0], bbox[2], bbox[0] + r, bbox[2] - r]),
+    );
+  }
+  return fits.length > 0 && fits.every(Boolean);
+}
+
 export function ringFeedFactor(layer: PlanInputLayer): number {
   const e = layer.est;
   const angles = plausibleCornerAngles(e.corner_angles_deg) ? e.corner_angles_deg : [];
@@ -3925,7 +3997,9 @@ export function ringFeedFactor(layer: PlanInputLayer): number {
   let total = 0.0;
   for (const th of angles) total += 2.0 * Math.tan(((180.0 - th) / 2.0) * (Math.PI / 180));
   const first = angles[angles.length - 1]!;
-  if (Math.abs(total - shrink) > 0.05) return 1.0;
+  if (Math.abs(total - shrink) > 0.05) {
+    return bayRectCornerStart(e) ? Math.SQRT2 : 1.0;
+  }
   if (first <= 1.0 || first >= 359.0) return 1.0;
   return 1.0 / Math.sin((first / 2.0) * (Math.PI / 180));
 }
