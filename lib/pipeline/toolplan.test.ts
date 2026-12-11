@@ -811,16 +811,16 @@ describe("bull-nose finish for a floor fillet (V4.17)", () => {
   // One 40x40x5 pocket, round plan outline (corner_radius_mm
   // null, so the plan-corner finish variant does not fire) on a
   // big part (cap 40 mm) — the pocket tool is EM12.70.
-  function filletedPocket(rc: number | null, corner: number | null = null): PlanInputLayer {
+  function filletedPocket(rc: number | null, corner: number | null = null, depth = 5): PlanInputLayer {
     const est: PlanInputLayer["est"] = {
       area_mm2: 1600.0,
       min_width_mm: 40.0,
-      depth_mm: 5.0,
+      depth_mm: depth,
       perimeter_mm: 160.0,
       corner_radius_mm: corner,
     };
     if (rc !== null) est.floor_fillet_radius_mm = rc;
-    return { layer: "P01__POCKET_D5.00", operation: "pocket", start_depth: 0, cut_depth: 5, est };
+    return { layer: "P01__POCKET_D5.00", operation: "pocket", start_depth: 0, cut_depth: depth, est };
   }
 
   test("a filleted pocket gets a rough + bull-nose finish in every plan", () => {
@@ -857,7 +857,11 @@ describe("bull-nose finish for a floor fillet (V4.17)", () => {
   });
 
   test("a fillet at/above the tool radius falls back flat with a note", () => {
-    const { plans, error } = planTools([filletedPocket(8)], SETTINGS, 240.0);
+    // Depth 10: rc 8 must be plausible (<= depth span,
+    // v426toolplanfloorflat) yet above the EM12.70 radius —
+    // rc 8 on the depth-5 pocket is an impossible solid and
+    // now reads as absent (toolplan_floor_flat_guard.test.ts).
+    const { plans, error } = planTools([filletedPocket(8, null, 10)], SETTINGS, 240.0);
     expect(error).toBeNull();
     expect(plans.length).toBeGreaterThan(0);
     const plan = plans[0]!;

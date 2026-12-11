@@ -646,6 +646,50 @@ function depthMm(layer: { est?: LayerEstimate; cut_depth: number }): number {
   return plausibleDepth(layer.cut_depth) ? layer.cut_depth : 0;
 }
 
+/** The flat-clearing endmill dia a consumer prices/splices
+ * (v426toolplanfloorflat, floorfilletguard §4.1): plausible
+ * iff finite, > 0 and <= the V-bit dia (+1e-9, the producer
+ * invariant — vcarveFlatEndmillDiaMm picks the largest
+ * standard endmill no wider than the bit; the generator
+ * guard caps the same way). A present-but-implausible dia
+ * (NaN pricing NaN seconds, negative/zero at the feed
+ * floor, > bit / huge inventing a plan tool and a change
+ * the generator never flies) reads as absent: V-bit raster
+ * rates, no spliced tool. A hostile V-bit dia itself makes
+ * every flat dia implausible here; bounding the bit is a
+ * separate residual. */
+function plausibleFlatEndmillDia(v: unknown, vbitDiaMm: number): v is number {
+  return (
+    typeof v === "number" &&
+    Number.isFinite(v) &&
+    v > 0 &&
+    Number.isFinite(vbitDiaMm) &&
+    v <= vbitDiaMm + 1e-9
+  );
+}
+
+/** The floor-fillet radius a consumer plans on
+ * (v426toolplanfloorflat): plausible iff finite, > 0, <=
+ * the pocket depth span and <= 1000 — the generator
+ * guard's caps (span/1000). The span is cut_depth, the
+ * generator's zTop-floorZ; est.depth_mm is not the span
+ * and a hostile value must not widen it (a fillet tangent
+ * sits rc above the floor, past the span is an impossible
+ * solid and a rough floor_stock above the layer top). A
+ * present-but-implausible rc (past span, huge, string —
+ * which crashed makeBullNosePlanTool) reads as absent:
+ * sharp floor, no NOT-cut note, not a filleted layer (a
+ * hostile sibling must not defeat the legit fillet
+ * filter). Plausible-but-uncuttable (rc >= tool radius)
+ * keeps its note at the call site. */
+function plausibleFloorFilletRc(layer: PlanInputLayer): number | null {
+  const v: unknown = layer.est.floor_fillet_radius_mm;
+  const span = plausibleDepth(layer.cut_depth) ? layer.cut_depth : 0;
+  return typeof v === "number" && Number.isFinite(v) && v > 0 && v <= 1000 && v <= span + 1e-9
+    ? v
+    : null;
+}
+
 function plausibleMinWidth(v: unknown): v is number {
   return typeof v === "number" && Number.isFinite(v) && v > 0 && v <= 10000;
 }
@@ -13732,10 +13776,7 @@ export function estVCarve(L: PlanInputLayer, tool: PlanTool, st: ToolplanSetting
     // its plunges at the endmill's plunge; without the field the
     // V-bit raster rates stand (an unmeasured / old layer).
     const flatDia = e.flat_endmill_dia_mm;
-    const flatTool =
-      typeof flatDia === "number" && Number.isFinite(flatDia) && flatDia > 0 && flatDia <= 10000
-        ? makeEndmill(flatDia, st)
-        : null;
+    const flatTool = plausibleFlatEndmillDia(flatDia, tool.dia_mm) ? makeEndmill(flatDia, st) : null;
     const flatFeedRate = flatTool !== null ? flatTool.feed_mm_s : feed;
     const flatPlungeRate = flatTool !== null && flatTool.plunge_mm_s > 0 ? flatTool.plunge_mm_s : plunge;
     seconds += flatFeed / flatFeedRate;
@@ -14302,7 +14343,7 @@ export function planTools(
             overcut > 0
               ? `overcuts walls by ${pyFormatFixed(overcut, 2)} mm/side (pocket ${pyFormatFixed(mw, 2)} mm wide, ${tool.name}) — avoids a tool change`
               : "largest endmill that fits";
-          const filletRc = e.floor_fillet_radius_mm ?? null;
+          const filletRc = plausibleFloorFilletRc(L);
           // v426notchgap: a bull-nose finish the true
           // island-wall gap clips on every loop never flies
           // (finish_clipped_by_island) — no pair, the fillet
@@ -14579,7 +14620,7 @@ export function planTools(
         for (const e of ordered) {
           toolSeq.push({ tool: e.tool, counts: !zeroMoveFacing(e) });
           const dia = e.operation === "vcarve" ? e._L.est.flat_endmill_dia_mm : undefined;
-          if (typeof dia === "number") toolSeq.push({ tool: makeEndmill(dia, st), counts: true });
+          if (plausibleFlatEndmillDia(dia, e.tool.dia_mm)) toolSeq.push({ tool: makeEndmill(dia, st), counts: true });
         }
         let changes = 0;
         let prev: string | null = null;
@@ -14756,7 +14797,7 @@ export function planTools(
   // entry for that layer with a bull-nose tool (a flat finish
   // variant's small endmill does not cut it).
   const filletedLayers = layers.filter(
-    (L) => L.operation === "pocket" && (L.est.floor_fillet_radius_mm ?? 0) > 0 && !skippedByLayer.has(L.layer),
+    (L) => L.operation === "pocket" && plausibleFloorFilletRc(L) !== null && !skippedByLayer.has(L.layer),
   );
   if (filletedLayers.length > 0) {
     const cutsFillet = (c: Plan): boolean => {
