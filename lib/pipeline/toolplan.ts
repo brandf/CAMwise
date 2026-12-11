@@ -10563,6 +10563,48 @@ function loopSlitStands(
     p >= 2 * rec.min_width_mm &&
     Math.abs(p - ring.perim_mm) <= 0.0025
   );
+
+/** Mixed sharp/fillet tangential exact-window drop
+ * (v426tangmixexactwindow, tangarceexactwindow §4.3):
+ * a mixed tangential loop (tangmix record: incircle
+ * radius r, inset coefficient S, perim/(2r)) flies no
+ * ring at wallOff when S*(r-wallOff)^2 < 1e-6 — the
+ * offsetter's zero-area guard on the tangential inset,
+ * threshold measured exact both sides (pent S 3.639259,
+ * 5.2420e-4) — with perim consistent with the record and
+ * collapse in the producer band (wallOff, wallOff+0.03]
+ * (ceil3 census 3.190..3.200 at EM6.35). The 0.999999
+ * factor keeps the area == 1e-6 boundary forms standing.
+ * Filled-notch forms stand (the filled outline forms a
+ * ring); absent/hostile/inconsistent/slit/bracket records
+ * stand byte-identical. */
+function tangMixExactDrops(
+  rec: {
+    collapse_mm?: number;
+    tangmix_inradius_mm?: number;
+    tangmix_coeff?: number;
+    tangmix_perim_coeff?: number;
+  },
+  perim: number,
+  wallOff: number,
+  filled = false,
+): boolean {
+  if (filled) return false;
+  const r = rec.tangmix_inradius_mm;
+  const coeff = rec.tangmix_coeff;
+  const perimCoeff = rec.tangmix_perim_coeff;
+  const collapse = rec.collapse_mm;
+  if (
+    typeof r !== "number" || !Number.isFinite(r) || r <= 0 || r > 12.7 ||
+    typeof coeff !== "number" || !Number.isFinite(coeff) || coeff < 3 || coeff > 20 ||
+    typeof perimCoeff !== "number" || !Number.isFinite(perimCoeff) ||
+    perimCoeff < 3 || perimCoeff > coeff ||
+    typeof collapse !== "number" || !Number.isFinite(collapse) ||
+    collapse <= wallOff || collapse > wallOff + 0.03 ||
+    !(perim > 0) || !Number.isFinite(perim) ||
+    Math.abs(perim - 2 * perimCoeff * r) > 0.01
+  ) return false;
+  return coeff * (r - wallOff) * (r - wallOff) < 0.999999e-6;
 }
 
 /** Validated multi-loop loop_rings records
@@ -10834,7 +10876,8 @@ function pocketCuttingRings(
   if (rings === null) return null;
   return rings.filter((r, i) => {
     const filled = ringFilled(r, toolR);
-    return (
+    if (tangMixExactDrops(r, r.perim_mm, genWallOff, r.notches.some((n) => isLedgeNotch(n, toolR))) && !bandFormsAt(r.collapse_bands_mm, genWallOff)) return false;
+        return (
       (r.collapse_mm > genWallOff &&
         !sqdiscsplitDrops(r.collapse_mm, r.sqdiscsplit_width_mm, genWallOff) &&
         !sqdiscmultisplitDrops(r.collapse_mm, r.sqdiscmultisplit_width_mm, genWallOff)) ||
@@ -11791,6 +11834,25 @@ export function estPocket(
   if (pocketPerLoopBboxEmpty(layer, contours, perim, minWidth, genWallOff, toolR)) {
     return 0;
   }
+  // Mixed tangential exact window (v426tangmixexactwindow):
+  // a lone loop (or a complete multi-loop set) whose every
+  // ring record proves the exact incircle flies no ring at
+  // genWallOff — price 0, entry terms included. Ledge/island
+  // forms stand (filled outline / island contours fly).
+  if (
+    ledges.length === 0 && (e.island_count ?? 0) === 0 &&
+    !(e.child_outers?.length) &&
+    Array.isArray(e.loop_rings) && e.loop_rings.length === contours &&
+    contours >= 1 &&
+    e.loop_rings.every((r) =>
+      r !== null && typeof r === "object" && Array.isArray(r.notches) &&
+      tangMixExactDrops(
+        r, r.perim_mm, genWallOff,
+        r.notches.some((n) => n !== null && typeof n === "object" && isLedgeNotch(n, toolR)),
+      ))
+  ) {
+    return 0;
+  }
   // Island branch (V4.24 slice 8): an island pocket is priced
   // by its entries, never by the slot/MRR area sweep — the
   // MRR charges the uncut island disc and prices every ring
@@ -12640,7 +12702,8 @@ export function estPocket(
       const skipped =
         (r.collapse_mm <= genWallOff ||
           sqdiscsplitDrops(r.collapse_mm, r.sqdiscsplit_width_mm, genWallOff) ||
-          sqdiscmultisplitDrops(r.collapse_mm, r.sqdiscmultisplit_width_mm, genWallOff)) &&
+          sqdiscmultisplitDrops(r.collapse_mm, r.sqdiscmultisplit_width_mm, genWallOff) ||
+          tangMixExactDrops(r, r.perim_mm, genWallOff, r.notches.some((n) => isLedgeNotch(n, toolR)))) &&
         !bandFormsAt(r.collapse_bands_mm, genWallOff) &&
         !slitWidthStands(r.collapse_mm, r.min_width_mm, genWallOff) &&
         !loopSlitStands(layer.est, i, contours, r, genWallOff);
@@ -20179,7 +20242,8 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
         child.collapse_mm >= 0 &&
         (child.collapse_mm <= vanishToolR ||
           sqdiscsplitDrops(child.collapse_mm, child.sqdiscsplit_width_mm, vanishToolR) ||
-          sqdiscmultisplitDrops(child.collapse_mm, child.sqdiscmultisplit_width_mm, vanishToolR)) &&
+          sqdiscmultisplitDrops(child.collapse_mm, child.sqdiscmultisplit_width_mm, vanishToolR) ||
+          tangMixExactDrops(child, child.perimeter_mm, vanishToolR)) &&
         !vanishRescuePossible(
           plausibleRecordBox(child.bbox_mm) ? child.bbox_mm : mergedVanishBb,
           child.perimeter_mm, child.shrink) &&
@@ -20223,7 +20287,11 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
           const ringIdx = vLoops === 1 ? 0 : isl.loop_index!;
           const ring = vRings[ringIdx]!;
           if (
-            vanishingProven(ring.collapse_mm, ring.notches, vanishToolR, ring.sqdiscsplit_width_mm, ring.sqdiscmultisplit_width_mm) &&
+            (vanishingProven(ring.collapse_mm, ring.notches, vanishToolR, ring.sqdiscsplit_width_mm, ring.sqdiscmultisplit_width_mm) ||
+              (Array.isArray(ring.notches) &&
+                ring.notches.every((n) => n !== null && typeof n === "object" && Number.isFinite(n.width_mm) && Number.isFinite(n.mouth_mm)) &&
+                !ring.notches.some((n) => isLedgeNotch(n, vanishToolR)) &&
+                tangMixExactDrops(ring, ring.perim_mm, vanishToolR))) &&
             !bandFormsAt(ring.collapse_bands_mm, vanishToolR) &&
             !vanishRescuePossible(
               plausibleRecordBox(ring.bbox_mm) ? ring.bbox_mm : mergedVanishBb,
@@ -20383,7 +20451,8 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
               plausibleCollapse(child.collapse_mm) &&
               (child.collapse_mm <= toolR ||
                 sqdiscsplitDrops(child.collapse_mm, child.sqdiscsplit_width_mm, toolR) ||
-                sqdiscmultisplitDrops(child.collapse_mm, child.sqdiscmultisplit_width_mm, toolR)) &&
+                sqdiscmultisplitDrops(child.collapse_mm, child.sqdiscmultisplit_width_mm, toolR) ||
+                tangMixExactDrops(child, child.perimeter_mm, toolR)) &&
               !bandFormsAt(child.collapse_bands_mm, toolR) &&
               !slitWidthStands(child.collapse_mm, child.min_width_mm, toolR) &&
               !childSlitStands(child, toolR)
@@ -20659,7 +20728,11 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
           (Number.isFinite(e.shrink) && Math.abs(shrinkSum - e.shrink) <= tol));
       if (consistent) {
         const vanishing = rings.map((r, i) =>
-          vanishingProven(r.collapse_mm, r.notches, toolR, r.sqdiscsplit_width_mm, r.sqdiscmultisplit_width_mm) &&
+          vanishingProven(r.collapse_mm, r.notches, toolR, r.sqdiscsplit_width_mm, r.sqdiscmultisplit_width_mm) ||
+            (Array.isArray(r.notches) &&
+              r.notches.every((n) => n !== null && typeof n === "object" && Number.isFinite(n.width_mm) && Number.isFinite(n.mouth_mm)) &&
+              !r.notches.some((n) => n.width_mm < 2 * toolR && n.mouth_mm <= 2 * toolR) &&
+              tangMixExactDrops(r, r.perim_mm, toolR))) &&
           !bandFormsAt(r.collapse_bands_mm, toolR) &&
           !(plausibleTrimEvents(r.trim_events, r.perim_mm) &&
             trimContourLen(r.perim_mm, r.shrink, toolR, r.trim_events) > 0) &&
@@ -20787,7 +20860,11 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
         }
         if (layer.operation === "pocket" || isThroughCut(layer)) {
           vanishing = rings.map((r, i) =>
-            vanishingProven(r.collapse_mm, r.notches, toolR, r.sqdiscsplit_width_mm, r.sqdiscmultisplit_width_mm) &&
+            vanishingProven(r.collapse_mm, r.notches, toolR, r.sqdiscsplit_width_mm, r.sqdiscmultisplit_width_mm) ||
+              (Array.isArray(r.notches) &&
+                r.notches.every((n) => n !== null && typeof n === "object" && Number.isFinite(n.width_mm) && Number.isFinite(n.mouth_mm)) &&
+                !r.notches.some((n) => n.width_mm < 2 * toolR && n.mouth_mm <= 2 * toolR) &&
+                tangMixExactDrops(r, r.perim_mm, toolR))) &&
             !bandFormsAt(r.collapse_bands_mm, toolR) &&
             !(plausibleTrimEvents(r.trim_events, r.perim_mm) &&
               trimContourLen(r.perim_mm, r.shrink, toolR, r.trim_events) > 0) &&
@@ -20940,7 +21017,8 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
         plausibleCollapse(child.collapse_mm) &&
         (child.collapse_mm <= toolR ||
           sqdiscsplitDrops(child.collapse_mm, child.sqdiscsplit_width_mm, toolR) ||
-          sqdiscmultisplitDrops(child.collapse_mm, child.sqdiscmultisplit_width_mm, toolR)) &&
+          sqdiscmultisplitDrops(child.collapse_mm, child.sqdiscmultisplit_width_mm, toolR) ||
+          tangMixExactDrops(child, child.perimeter_mm, toolR)) &&
         !bandFormsAt(child.collapse_bands_mm, toolR) &&
         !slitWidthStands(child.collapse_mm, child.min_width_mm, toolR) &&
         !childSlitStands(child, toolR)

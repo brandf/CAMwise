@@ -757,6 +757,18 @@ export interface ChildOuterRecord {
    * flown slit. Absent means not slit-capable or a
    * record predating the field, priced as before. */
   min_width_mm?: number;
+  /** Mixed sharp/fillet tangential exact-window record
+   * (v426tangmixexactwindow): incircle radius, inset-area
+   * coefficient S = sum tan(gap/2), and perim/(2r), emitted
+   * only on a mixed tangential outline (lines tangent to
+   * one incircle, vertices sharp or fillet arcs tangent to
+   * neighbouring lines, at least one of each). The
+   * estimator drops the loop when S*(r-wallOff)^2 < 1e-6
+   * with collapse in the producer band — the generator
+   * flies no ring at the exact inradius. Absent otherwise. */
+  tangmix_inradius_mm?: number;
+  tangmix_coeff?: number;
+  tangmix_perim_coeff?: number;
   hairpin_factor?: number;
   hairpin_dmin_mm?: number;
   /** Signed shrink baseline F (v426concavefilletednotch,
@@ -1047,6 +1059,18 @@ export interface LoopRingFit {
    * circle start; sqrt(2) at a 90-degree corner. A direction
    * — layout does not move it. Absent on old estimates (E3
    * falls back to the unit outward_mm). */
+  /** Mixed sharp/fillet tangential exact-window record
+   * (v426tangmixexactwindow): incircle radius, inset-area
+   * coefficient S = sum tan(gap/2), and perim/(2r), emitted
+   * only on a mixed tangential outline (lines tangent to
+   * one incircle, vertices sharp or fillet arcs tangent to
+   * neighbouring lines, at least one of each). The
+   * estimator drops the loop when S*(r-wallOff)^2 < 1e-6
+   * with collapse in the producer band — the generator
+   * flies no ring at the exact inradius. Absent otherwise. */
+  tangmix_inradius_mm?: number;
+  tangmix_coeff?: number;
+  tangmix_perim_coeff?: number;
   offset_mm?: [number, number];
   /** Trim-event knots (v426trimregimepiecewise,
    * finishprofiletrim §4.1): one [d_mm, contour_mm,

@@ -7668,6 +7668,127 @@ function pocketInradiusInsideIndex(
   };
 }
 
+/** Mixed sharp/fillet tangential form
+ * (v426tangmixexactwindow, tangarceexactwindow §4.3): a
+ * convex loop of lines tangent to one incircle (radius
+ * r <= 12.7, the largest plan toolR), each vertex either
+ * sharp (line-line) or a fillet arc tangent to its two
+ * neighbouring lines with radius < r, at least one of
+ * each (all-fillet is tangarceexactwindow's form, all-sharp
+ * the tangpoly predecessors'). The inset at wallOff == r
+ * is the incenter point — the generator flies 0 lobes
+ * there and 1 at r = wallOff +/- 0.001 (census tri/quad/
+ * pent/hex mixed fillets), the fly/no-fly threshold in
+ * |r-wallOff| exactly sqrt(1e-6/S), S = sum tan(gap/2)
+ * over outward-normal gaps (the virtual sharp polygon's
+ * perim/(2r)) — the offsetter's zero-area guard on the
+ * inset, itself tangential. Returns the inradius, S, and
+ * perim/(2r) for the estimator's exact-window proof, or
+ * null for any other form (arc-arc chains, concave,
+ * fillet >= r, wide inradius, hostile geometry). */
+export function tangentialMixedMm(
+  segs: ClassSeg[], poly: Pt[],
+): { inradius: number; coeff: number; perimCoeff: number } | null {
+  try {
+    if (!segs || segs.length < 4) return null;
+    if (!poly || !poly.length) return null;
+    const geom = classSegsToGeomSegs(segs, poly);
+    if (!geom) return null;
+    const nLines = geom.filter((g) => g.kind === "line").length;
+    const nArcs = geom.length - nLines;
+    if (nLines < 3 || nLines > 64) return null;
+    // Mixed form only: at least one fillet arc and at
+    // least one sharp line-line vertex, no arc-arc chain.
+    if (nArcs < 1 || nArcs >= nLines) return null;
+    for (let i = 0; i < geom.length; i++) {
+      if (geom[i]!.kind === "arc" && geom[(i + 1) % geom.length]!.kind === "arc") return null;
+    }
+    const ccw = polySignedArea(poly) > 0;
+    const sgn = ccw ? 1 : -1;
+    interface LineRec { nx: number; ny: number; d: number; p1: Pt; p2: Pt; len: number }
+    const lines: LineRec[] = [];
+    // Arc neighbours in geom order (line before / after).
+    const arcs: { c: Pt; r: number; sweep: number; before: number; after: number }[] = [];
+    let lineIdx = -1;
+    for (let i = 0; i < geom.length; i++) {
+      const g = geom[i]!;
+      if (g.kind === "line") {
+        lineIdx++;
+        const dx = g.p2.x - g.p1.x, dy = g.p2.y - g.p1.y;
+        const len = Math.hypot(dx, dy);
+        if (!(len > 1e-9) || !Number.isFinite(len)) return null;
+        const nx = (sgn * dy) / len, ny = (-sgn * dx) / len;
+        lines.push({ nx, ny, d: nx * g.p1.x + ny * g.p1.y, p1: g.p1, p2: g.p2, len });
+      } else {
+        if (!(g.r > 0) || !Number.isFinite(g.r)) return null;
+        let sweep = g.ccw ? g.a1 - g.a0 : g.a0 - g.a1;
+        sweep = ((sweep % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+        if (!(sweep > 1e-9 && sweep < Math.PI)) return null;
+        arcs.push({ c: g.c, r: g.r, sweep, before: lineIdx, after: (lineIdx + 1) % nLines });
+      }
+    }
+    if (lines.length !== nLines || arcs.length !== nArcs) return null;
+    if (arcs.some((a) => a.before < 0)) return null;
+    // Incenter from three spread lines: n_i.O + r = d_i.
+    const idx = [0, Math.floor(nLines / 2), nLines - 1];
+    const [l0, l1, l2] = idx.map((i) => lines[i]!) as [LineRec, LineRec, LineRec];
+    const a11 = l1.nx - l0.nx, a12 = l1.ny - l0.ny, b1 = l1.d - l0.d;
+    const a21 = l2.nx - l0.nx, a22 = l2.ny - l0.ny, b2 = l2.d - l0.d;
+    const det = a11 * a22 - a12 * a21;
+    if (Math.abs(det) < 1e-9) return null;
+    const ox = (b1 * a22 - b2 * a12) / det;
+    const oy = (a11 * b2 - a21 * b1) / det;
+    const r = l0.d - (l0.nx * ox + l0.ny * oy);
+    if (!(r > 0 && r <= 12.7) || !Number.isFinite(r)) return null;
+    // Every line tangent to the incircle, foot on segment;
+    // normal angles strictly turning (convex).
+    let coeff = 0;
+    const angs = lines.map((l) => Math.atan2(l.ny, l.nx));
+    for (let i = 0; i < nLines; i++) {
+      const l = lines[i]!;
+      if (Math.abs(l.nx * ox + l.ny * oy + r - l.d) > 1e-4) return null;
+      const fx = ox + r * l.nx, fy = oy + r * l.ny;
+      const t = ((fx - l.p1.x) * (l.p2.x - l.p1.x) + (fy - l.p1.y) * (l.p2.y - l.p1.y)) / (l.len * l.len);
+      if (t < -1e-6 || t > 1 + 1e-6) return null;
+      const gap = ((angs[(i + 1) % nLines]! - angs[i]!) * sgn % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
+      if (!(gap > 1e-6 && gap < Math.PI)) return null;
+      coeff += Math.tan(gap / 2);
+    }
+    // Every fillet arc tangent to its neighbouring lines
+    // (distance from centre to each line == arc radius,
+    // centre inside), radius < r so the inset coefficient
+    // stays S (at d == r every fillet has vanished).
+    for (const arc of arcs) {
+      if (!(arc.r < r)) return null;
+      for (const li of [arc.before, arc.after]) {
+        const l = lines[li]!;
+        const distIn = l.d - (l.nx * arc.c.x + l.ny * arc.c.y);
+        if (Math.abs(distIn - arc.r) > 1e-4) return null;
+      }
+    }
+    const perim = segsPerimeter(segs);
+    if (!(perim > 0) || !Number.isFinite(perim)) return null;
+    return { inradius: r, coeff, perimCoeff: perim / (2 * r) };
+  } catch {
+    return null;
+  }
+}
+
+/** tangmix record fields (v426tangmixexactwindow), emitted
+ * only on the mixed tangential form — absent otherwise, so
+ * every other record stays byte-identical. Inradius at 9 dp
+ * (the exact-window proof reads |r-wallOff| at 1e-4 scale),
+ * coeffs at 6 dp. */
+function tangMixFields(segs: ClassSeg[], poly: Pt[]): Record<string, number> {
+  const hit = tangentialMixedMm(segs, poly);
+  if (hit === null) return {};
+  return {
+    tangmix_inradius_mm: pyRound(hit.inradius, 9),
+    tangmix_coeff: pyRound(hit.coeff, 6),
+    tangmix_perim_coeff: pyRound(hit.perimCoeff, 6),
+  };
+}
+
 /** Largest inscribed circle radius (mm) of a pocket outline — the
  * pole of inaccessibility (V3's _pocket_inradius, F14 mismatch,
  * Kookabus D49.00). The planner's width rules assume a
@@ -9447,6 +9568,7 @@ async function classifySolid(
                   ] as [number, number, number, number],
                 }
               : {}),
+            ...tangMixFields(segs, poly),
             // V4.24 E3 entry/exit redesign + V4.26 exitanchor:
             // this outline's entry anchor — the outward normal
             // and offset direction v at the design loop's
@@ -10053,6 +10175,7 @@ async function classifySolid(
             // filled-arc record (conditional emission, like
             // notches above).
             ...filledKinkFields(q.segs, q.poly),
+            ...tangMixFields(q.segs, q.poly),
             // v426hairpinsteiner: a forming hairpin child's
             // arc-regime contour factor + flip radius, emitted
             // only when a hairpin junction flips within plan
@@ -10368,6 +10491,7 @@ async function classifySolid(
             return Number.isFinite(c) ? Math.ceil(c * 1000) / 1000 : 9999;
           })(),
           ...(tcMinWidthMm !== null ? { min_width_mm: tcMinWidthMm } : {}),
+          ...tangMixFields(tc.segs, tc.poly),
         },
       ],
     };
