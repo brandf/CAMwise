@@ -17,12 +17,12 @@
 // all endmill, drill all drill-kind, 0 v-bit/bull/ball/
 // t-slot/unknown layers anywhere. The malformed path is
 // live only for stored/hand-edited plans; zero production
-// delta expected. Valid forms of every kind fly unchanged
-// (valid-but-wrong-operation geometry stays flat-assumed —
-// a separate policy question, filed in battery §4; the
-// bull-nose facing/bore raw-stepdown decision stands).
-// A t-slot with valid recorded dims flies facing/bore/drill
-// (validation reads the dims); pocket/profile still refuse
+// delta expected. Valid flat-at-tip forms fly unchanged
+// (the bull-nose facing/bore raw-stepdown decision stands);
+// valid-but-wrong-operation kinds (ball/v-bit/t-slot)
+// refuse facing/bore/drill since
+// v426wrongopkindgen (battery §4.1 follow-up).
+// Pocket/profile still refuse
 // it because toolProfile does not forward t-slot dims —
 // pinned below so widening pocket/profile acceptance is a
 // deliberate act, not a side effect of this slice.
@@ -150,15 +150,16 @@ describe("malformed tool kinds refuse facing/bore/drill (v426malformedkindgen)",
   });
 
   test("valid forms fly byte-identical to the flat endmill", () => {
+    // Flat-at-tip forms only: valid ball-nose / v-bit /
+    // t-slot now refuse facing/bore/drill as
+    // wrong-operation kinds (v426wrongopkindgen, §4.1 of
+    // this slice's battery log; pinned in
+    // wrong_op_kind_gen_refusal.test.ts).
     const valid: Record<string, unknown>[] = [
       tool({ kind: "endmill" }),
       tool({ kind: "drill" }),
-      tool({ kind: "ball-nose" }),
-      tool({ kind: "v-bit", angle_deg: 90 }),
       tool({ kind: "bull-nose", corner_radius_mm: 2 }),
       tool({ kind: "bull-nose", corner_radius_mm: 0 }),
-      tool({ kind: "bull-nose", corner_radius_mm: 3.175 }),
-      tool({ kind: "t-slot", neck_dia_mm: 3, head_dia_mm: 6.35, head_height_mm: 2, head_bottom_mm: 1 }),
     ];
     for (const op of OPS) {
       const base = run(op, tool({ kind: "endmill" }));

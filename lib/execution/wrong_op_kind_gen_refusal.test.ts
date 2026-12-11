@@ -1,7 +1,6 @@
 // v426wrongopkindgen (malformedkindgen §4.1): a VALID tool
-// kind with no flat at its tip — ball-nose, v-bit, t-slot,
-// bull-nose with rc == R (ball geometry under a bull label)
-// — must refuse facing/bore/drill, whose geometry assumes a
+// kind with no flat at its tip — ball-nose, v-bit, t-slot —
+// must refuse facing/bore/drill, whose geometry assumes a
 // flat disc of radius R at the tip plane (facing raster to a
 // flat floor, bore helix + flat bottom pass, drill peck to a
 // flat depth). On base fbc6db86 every valid kind flies there
@@ -11,12 +10,15 @@
 // floor: a ball leaves a dome/scallop, a v-bit a cone, a
 // t-slot head cannot even enter solid stock neck-first.
 //
-// Decision (census, battery §0): the criterion is floor
-// radius, not a kind list. Kinds with a flat at the tip fly
-// byte-identical — endmill and drill (both flat profile in
-// the model) and bull-nose rc < R (the bullfacingclampgen
-// precedent: final pass sets the envelope, raw stepdown
-// stands). Floor-radius-zero kinds refuse. Malformed kinds
+// Decision (census, battery §0): ball/v-bit/t-slot refuse.
+// Kinds with a flat at the tip fly byte-identical — endmill
+// and drill (both flat profile in the model) and bull-nose
+// (the bullfacingclampgen precedent: final pass sets the
+// envelope, raw stepdown stands), rc == R included: that
+// slice decision-pins rc == R facing/bore flying raw and
+// the planner never emits rc >= R as a bull-nose, so the
+// labelled-ball edge stays with its pin (battery §4).
+// Malformed kinds
 // keep refusing first with their malformed message
 // (malformedkindgen ordering). Pocket/profile are out of
 // scope here: they read the profile (floorR/stepdown clamp)
@@ -99,18 +101,17 @@ function run(op: string, t: Record<string, unknown>): Envelope {
 
 const OPS = ["facing", "bore", "drill"] as const;
 
-// Valid forms with no flat at the tip (floor radius 0).
+// Valid wrong-operation forms (no flat at the tip).
 const WRONG_OP: [string, Record<string, unknown>][] = [
   ["ball-nose", tool({ kind: "ball-nose" })],
   ["v-bit 90", tool({ kind: "v-bit", angle_deg: 90 })],
   ["v-bit 30", tool({ kind: "v-bit", angle_deg: 30 })],
   ["t-slot valid dims", tool({ kind: "t-slot", neck_dia_mm: 3, head_dia_mm: 6.35, head_height_mm: 2, head_bottom_mm: 1 })],
-  ["bull-nose rc == R", tool({ kind: "bull-nose", corner_radius_mm: 3.175 })],
 ];
 
 describe("valid wrong-operation kinds refuse facing/bore/drill (v426wrongopkindgen)", () => {
   for (const op of OPS) {
-    test(`${op} refuses every floor-radius-zero valid kind`, () => {
+    test(`${op} refuses every wrong-operation valid kind`, () => {
       for (const [, t] of WRONG_OP) {
         const out = run(op, t);
         expect(out.ok).toBe(false);
@@ -131,6 +132,8 @@ describe("valid wrong-operation kinds refuse facing/bore/drill (v426wrongopkindg
       tool({ kind: "bull-nose", corner_radius_mm: 0 }),
       tool({ kind: "bull-nose", corner_radius_mm: 2 }),
       tool({ kind: "bull-nose", corner_radius_mm: 3.174 }),
+      // rc == R flies per the bullfacingclamp decision pin.
+      tool({ kind: "bull-nose", corner_radius_mm: 3.175 }),
     ];
     for (const op of OPS) {
       const base = run(op, tool({ kind: "endmill" }));

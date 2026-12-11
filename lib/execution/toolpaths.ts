@@ -741,7 +741,9 @@ function buildDrill(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPa
   // peck drill never read the profile, so a v-bit with no
   // angle, a t-slot with no dims, an unknown kind, or a
   // bull-nose with no corner radius flew as a flat disc.
-  validatePlanTool(tool);
+  // Valid floor-radius-zero kinds refuse too
+  // (v426wrongopkindgen, see validatePlanTool).
+  validatePlanTool(tool, plan.kind === "bore" ? "bore" : "drill");
   const zTop = part.top_z;
   const zBot = zTop - layer.start_depth - layer.cut_depth;
   const centres = (layer.centres ?? []).map(([x, y]) => ({ x, y })).sort((a, b) => a.x - b.x || a.y - b.y);
@@ -1037,9 +1039,23 @@ function chordBoundaryGap(a: Pt, b: Pt, loop: Loop): number {
  * recognised as well-formed; toolProfile deliberately does
  * not forward them, so pocket/profile keep refusing every
  * t-slot — widening their acceptance to a re-entrant tool
- * is a separate decision. Result discarded: valid kinds fly
- * byte-identical, estimators keep pricing raw. */
-function validatePlanTool(tool: JobTool): void {
+ * is a separate decision. Estimators keep pricing raw.
+ *
+ * Wrong-operation kinds refuse too (v426wrongopkindgen,
+ * malformedkindgen §4.1): a VALID ball-nose / v-bit / t-slot
+ * has no flat at its tip (floor radius 0) and cannot cut
+ * the flat floor facing/bore/drill geometry assumes (facing
+ * raster to a flat floor, bore helix + flat bottom pass,
+ * drill peck to a flat depth), yet flew moves byte-identical
+ * to a flat endmill. Endmill/drill (flat profile) and
+ * bull-nose fly byte-identical — bull rc == R included:
+ * bullfacingclamp decision-pins rc == R facing/bore flying
+ * raw, and the planner never emits rc >= R as a bull-nose
+ * (makeBullNosePlanTool throws), so that labelled-ball edge
+ * stays with its decision pin (filed in battery §4).
+ * Malformed refusal above runs first, so a malformed kind
+ * keeps its malformed message. */
+function validatePlanTool(tool: JobTool, op: "facing" | "bore" | "drill"): void {
   profileForPlanTool({
     id: tool.id,
     kind: tool.kind,
@@ -1051,6 +1067,14 @@ function validatePlanTool(tool: JobTool): void {
     head_height_mm: tool.head_height_mm ?? null,
     head_bottom_mm: tool.head_bottom_mm ?? null,
   });
+  // Keyed on the plan kind, not the profile kind: bull-nose
+  // rc == R normalises to a ball-nose profile but flies per
+  // the bullfacingclamp decision pin above.
+  if (tool.kind === "ball-nose" || tool.kind === "v-bit" || tool.kind === "t-slot") {
+    throw new Error(
+      `plan tool ${tool.id} (${tool.kind}) has no flat at its tip — ${op} geometry assumes a flat disc, refusing wrong-operation tool`,
+    );
+  }
 }
 
 /** Wrong-operation guard for pocket/profile
@@ -3467,9 +3491,10 @@ export function facingRaster(
 function buildFacing(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart, clearanceZ: number, stockTop: number, loops: Loop[]): ToolpathEntry[] {
   // Malformed kinds refuse (v426malformedkindgen), as in
   // buildDrill: facing never reads the profile, so malformed
-  // kinds flew as a flat disc. Valid kinds are unchanged —
-  // the raw-stepdown decision below stands.
-  validatePlanTool(tool);
+  // kinds flew as a flat disc. Valid floor-radius-zero kinds
+  // refuse too (v426wrongopkindgen); flat-at-tip kinds are
+  // unchanged — the raw-stepdown decision below stands.
+  validatePlanTool(tool, "facing");
   const zTop = stockTop;
   const zBot = part.top_z;
   // Hostile tool refusal (v426facingrasterguard): a stored/
