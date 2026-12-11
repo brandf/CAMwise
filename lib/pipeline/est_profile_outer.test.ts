@@ -240,6 +240,96 @@ describe("estProfile outer contour: exact outward factor", () => {
     });
     expect(estProfile(L, tool, st)).toBeCloseTo(30.854, 3);
   });
+
+  // V-notch trim records (v426trimvnotch, trimrecord §4.1):
+  // 50x50 outlines, V width w depth h centred on the top
+  // edge, classifier-rounded fields, d = toolR 3.175.
+  // Flown/factor contours measured on offsetLoopAll
+  // (battery_v426trimvnotch §0): the mouth join arcs gouge
+  // the opposite slope once d nears w/2, so the generator
+  // keeps the mouth miters; past the apex miter's join
+  // tolerance (d*tan(phi) - L > 2d + 5) the split path
+  // bridges the mouth. RED on the base: the record is
+  // ignored and the factor price stands.
+  const vJoins = (phi: number): [number, number][] => [
+    [1.571, 10.025], [1.571, 10.025], [phi, 10.025],
+    [phi, 10.025], [1.571, 10.025], [1.571, 10.025],
+  ];
+
+  test("V4x20 bridged: est 27.161 s, not factor 25.332", () => {
+    // phi 1.471, apex extension 11.65 > join tol 11.35 —
+    // split bridge, flown 220.275 vs factor 201.990;
+    // priced contour 220.268 on rounded fields.
+    const L = layer({
+      perimeter_mm: 236.2, depth_mm: 8, loop_count: 1,
+      contour_sharp: -8.38, contour_round: 20.845,
+      contour_round_joins: vJoins(1.471),
+      contour_outer_v_notches: [[4, 20]],
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(27.161, 3);
+  });
+
+  test("V4x20 without the record: factor price stands (stored)", () => {
+    const L = layer({
+      perimeter_mm: 236.2, depth_mm: 8, loop_count: 1,
+      contour_sharp: -8.38, contour_round: 20.845,
+      contour_round_joins: vJoins(1.471),
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(25.332, 3);
+  });
+
+  test("V6x20 mouth miters: est 27.432 s, not factor 27.242", () => {
+    // Guard refuses the mouth arcs, apex miter inside its
+    // join tolerance and not yet inverted — flown 223.000
+    // vs factor 221.092, excess 2*(2*tan(phi/2)-phi)*d.
+    const L = layer({
+      perimeter_mm: 234.447, depth_mm: 8, loop_count: 1,
+      contour_sharp: -1.889, contour_round: 20.572,
+      contour_round_joins: vJoins(1.422),
+      contour_outer_v_notches: [[6, 20]],
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(27.432, 3);
+  });
+
+  test("V4x10 inverted spike: est 27.864 s, not factor 26.465", () => {
+    // Guard refuses and the apex miter passes the mouth
+    // miters (d > L/(tan(phi)-tan(phi/2))) — the raw loop
+    // flies a spike over the mouth, flown 227.303 vs
+    // factor 213.316.
+    const L = layer({
+      perimeter_mm: 216.396, depth_mm: 8, loop_count: 1,
+      contour_sharp: 1.279, contour_round: 20.309,
+      contour_round_joins: vJoins(1.373),
+      contour_outer_v_notches: [[4, 10]],
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(27.864, 3);
+  });
+
+  test("V20x20 guard passes: record prices no correction", () => {
+    // Mouth arcs clear the opposite slope at d 3.175 —
+    // flown 239.001 == factor; the record must not move
+    // the price.
+    const L = layer({
+      perimeter_mm: 224.721, depth_mm: 8, loop_count: 1,
+      contour_sharp: 6.472, contour_round: 18.97,
+      contour_round_joins: vJoins(1.107),
+      contour_outer_v_notches: [[20, 20]],
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(29.033, 3);
+  });
+
+  test("degenerate V records price nothing", () => {
+    const L = layer({
+      perimeter_mm: 236.2, depth_mm: 8, loop_count: 1,
+      contour_sharp: -8.38, contour_round: 20.845,
+      contour_round_joins: vJoins(1.471),
+      contour_outer_v_notches: [
+        [0, 20], [-4, 20], [4, 0], [4, -20],
+        [Number.NaN, 20], [4, Number.POSITIVE_INFINITY],
+      ],
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(25.332, 3);
+  });
 });
 
 // Convex kink + concave corner mix (v426kinkmixcap,
@@ -336,6 +426,24 @@ describe("estFinish outer contour: same exact factor, not miter", () => {
       contour_sharp: 8, contour_round: 21.425,
       contour_round_joins: joins(6),
       contour_outer_notches: [[4, 20]],
+    });
+    expect(estFinish(L, tool, st)).toBeCloseTo(15.649, 3);
+  });
+
+  test("V4x20 with the trim record: est 15.649 s, not 14.431", () => {
+    // v426trimvnotch: same bridge correction at finish
+    // d = toolR: contour 220.268 (flown 220.275), feed
+    // (220.268 + hypot(220.268, 8))/30 + 0.96. RED on the
+    // base: the record is ignored and the factor contour
+    // 201.982 prices.
+    const L = layer({
+      perimeter_mm: 236.2, depth_mm: 8, loop_count: 1,
+      contour_sharp: -8.38, contour_round: 20.845,
+      contour_round_joins: [
+        [1.571, 10.025], [1.571, 10.025], [1.471, 10.025],
+        [1.471, 10.025], [1.571, 10.025], [1.571, 10.025],
+      ],
+      contour_outer_v_notches: [[4, 20]],
     });
     expect(estFinish(L, tool, st)).toBeCloseTo(15.649, 3);
   });

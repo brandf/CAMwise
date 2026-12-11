@@ -973,6 +973,76 @@ describe("contourFactors outerNotches (v426trimrecord)", () => {
   });
 });
 
+// contourFactors outerVNotches (v426trimvnotch, trimrecord
+// §4.1): symmetric V-notch records [width, depth] for the
+// outer contour's offset trim — the mouth join arcs gouge
+// the opposite slope once d nears width/2, so the generator
+// keeps the mouth miters (V6x20 flown 223.000 vs factor
+// 221.092 at d 3.175), and past the apex miter's join
+// tolerance the split path bridges the mouth (V4x20 flown
+// 220.275 vs factor 201.990). Detection is the exact
+// symmetric V: two equal line slopes with turns
+// +phi/-2phi/+phi (phi = atan2(depth, width/2)) and line
+// mouth neighbours. A rectangular notch, an unequal V, a
+// triangular tab (convex apex), and a plain rect carry no
+// record. RED on the base: outerVNotches is [].
+describe("contourFactors outerVNotches (v426trimvnotch)", () => {
+  const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
+    kind: "line",
+    p1: { x: x1, y: y1 },
+    p2: { x: x2, y: y2 },
+  });
+  // 50x50, V-notch width w depth h centred on the top edge.
+  const vNotch = (w: number, h: number): ClassSeg[] => {
+    const x0 = 25 - w / 2;
+    const x1 = 25 + w / 2;
+    return [
+      line(0, 0, 50, 0),
+      line(50, 0, 50, 50),
+      line(50, 50, x1, 50),
+      line(x1, 50, 25, 50 - h),
+      line(25, 50 - h, x0, 50),
+      line(x0, 50, 0, 50),
+      line(0, 50, 0, 0),
+    ];
+  };
+
+  test("V4x20 reads [[4, 20]], shallow V20x1 reads [[20, 1]]", () => {
+    expect(contourFactors(vNotch(4, 20)).outerVNotches).toEqual([[4, 20]]);
+    expect(contourFactors(vNotch(20, 1)).outerVNotches).toEqual([[20, 1]]);
+  });
+
+  test("CW-wound V-notch reads the same record", () => {
+    const cw: ClassSeg[] = [...vNotch(4, 20)].reverse().map((s) =>
+      s.kind === "line" ? { kind: "line" as const, p1: s.p2, p2: s.p1 } : s,
+    );
+    expect(contourFactors(cw).outerVNotches).toEqual([[4, 20]]);
+  });
+
+  test("rect, rectangular notch, unequal V, and triangular tab carry no record", () => {
+    const rect = [line(0, 0, 30, 0), line(30, 0, 30, 20), line(30, 20, 0, 20), line(0, 20, 0, 0)];
+    expect(contourFactors(rect).outerVNotches).toEqual([]);
+    const u = [
+      line(0, 0, 50, 0), line(50, 0, 50, 50), line(50, 50, 27, 50),
+      line(27, 50, 27, 30), line(27, 30, 23, 30), line(23, 30, 23, 50),
+      line(23, 50, 0, 50), line(0, 50, 0, 0),
+    ];
+    expect(contourFactors(u).outerVNotches).toEqual([]);
+    const unequal = [
+      line(0, 0, 50, 0), line(50, 0, 50, 50), line(50, 50, 29, 50),
+      line(29, 50, 25, 30), line(25, 30, 23, 50),
+      line(23, 50, 0, 50), line(0, 50, 0, 0),
+    ];
+    expect(contourFactors(unequal).outerVNotches).toEqual([]);
+    const peak = [
+      line(0, 0, 50, 0), line(50, 0, 50, 50), line(50, 50, 27, 50),
+      line(27, 50, 25, 60), line(25, 60, 23, 50),
+      line(23, 50, 0, 50), line(0, 50, 0, 0),
+    ];
+    expect(contourFactors(peak).outerVNotches).toEqual([]);
+  });
+});
+
 // contourFactors kinkJoinsOut (v426kinkfinish, kinkstub
 // §4.3): the OUTWARD form of the kink junction. On the
 // outward offset the generator flies a plain join arc of
@@ -1205,6 +1275,7 @@ describe("contourFactors degenerate source cap (v426sharpsourcecap)", () => {
     roundJoins: [],
     kinkJoins: [],
     outerNotches: [],
+    outerVNotches: [],
     kinkJoinsOut: [],
   };
 

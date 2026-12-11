@@ -609,6 +609,22 @@ export interface LayerEstimate {
    * valid untagged/bogus-tagged record on a merged layer
    * keeps the additive price for every notch. */
   contour_outer_notches?: ([number, number] | [number, number, number])[];
+  /** Outer V-notch trim records (v426trimvnotch, trimrecord
+   * §4.1): one [width_mm, depth_mm] pair per symmetric
+   * V-notch in the outer outline (two equal line slopes,
+   * turns +phi/-2phi/+phi, straight mouth neighbours).
+   * The exact outward factor cannot see the offset trim:
+   * the mouth join arcs gouge the opposite slope once d
+   * nears width/2, so the generator keeps the mouth miters
+   * (flown longer than the factor), and past the apex
+   * miter's join tolerance the split path bridges the
+   * mouth (V4x20 flown 220.275 vs factor 201.990 at
+   * d 3.175). outerContourPerim applies the regime
+   * corrections from this record; absent field prices the
+   * factor. Emitted only when non-empty, like
+   * `contour_arcs`; the merge case concatenates per
+   * outline. */
+  contour_outer_v_notches?: [number, number][];
   /** Outward kink-join records (v426kinkfinish, kinkstub
    * §4.3): one [δ, dMin, dMax] triple per convex kink
    * junction next to an arc where the generator's OUTWARD
