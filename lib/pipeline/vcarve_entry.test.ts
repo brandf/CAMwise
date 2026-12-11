@@ -385,10 +385,14 @@ describe("vcarve entry chain prices the boundary detour (F12 slack)", () => {
   // contours. The fallback stats are ONE chain section (firstPt =
   // first contour, lastPt = supplement zigzag end), so the
   // contours->supplement jump (32.106 mm) is not in the chain —
-  // it is priced inside the stats' acrossMm instead (100.678 =
-  // contour rapids 36.572 + jump 32.106 + supplement across
-  // 32.000), and estVCarve sums chain + across at the same rapid
-  // rate, so the total priced rapid equals the flown rapid.
+  // it is priced inside the stats' acrossMm instead (64.106 =
+  // contour rapids 0 + jump 32.106 + supplement across 32.000;
+  // the 64 passes link at depth since v426passlink, so the
+  // pre-linking contour rapids 36.572 are feed links now —
+  // feed 4971.187 -> 5007.758, plunges 66 -> 3, census
+  // vcarve_eshape_pin.test.ts), and estVCarve sums chain + across
+  // at the same rapid rate, so the total priced rapid equals the
+  // flown rapid.
   // Measured first-hand: flown section jumps 50.446, chain
   // 18.339, difference 32.107 == the jump to r3 rounding.
   test("E-shape supplement fallback: chain + stats across == flown rapids", () => {
@@ -418,7 +422,7 @@ describe("vcarve entry chain prices the boundary detour (F12 slack)", () => {
     expect(jump).toBeCloseTo(32.106, 2);
     expect(Math.abs(flown - chain - jump)).toBeLessThan(0.002);
     const stats = vcarveFlatStats(loop as never, 6, vcarveFlatRidgeStepMm(90));
-    expect(stats.acrossMm).toBeCloseTo(100.678, 2);
-    expect(stats.acrossMm - jump).toBeCloseTo(36.572 + 32.0, 2);
+    expect(stats.acrossMm).toBeCloseTo(64.106, 2);
+    expect(stats.acrossMm - jump).toBeCloseTo(32.0, 2);
   }, 60_000);
 });

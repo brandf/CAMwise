@@ -669,11 +669,12 @@ describe("buildVCarve fallback contours (F4 §4)", () => {
 // supplement 2 lines / feed 35.770 mm horizontal / 2 plunges /
 // 32.000 mm across (the connect between arm spines leaves the
 // loop, so the second line re-enters from clearance); contours
-// 64 passes / 4935.415 mm / 64 plunges / 36.572 mm rapids. The
-// estimator stats price the same traversal: feed 4971.187 vs
-// flown 4971.185, across 100.678 vs flown 100.679 (contour rapids
-// + contours->supplement jump 32.106 + supplement across),
-// plunges 66 == 66 — the gaps are the moves' r3 rounding.
+// 64 passes linked at depth (v426passlink) / feed 4971.988 mm /
+// 1 plunge / 0 mm rapids (pre-linking 4935.415 mm / 64 plunges /
+// 36.572 mm rapids). The estimator stats price the same
+// traversal: feed 5007.758 vs flown 5007.758, across 64.106 vs
+// flown 64.106 (contours->supplement jump 32.106 + supplement
+// across), plunges 3 == 3 — the gaps are the moves' r3 rounding.
 describe("buildVCarve fallback supplement (F4 §4, non-empty)", () => {
   const layer = { layer: "VCARVE", operation: "vcarve", part: "P1", start_depth: 0, cut_depth: 12 };
   const plan = { operation: "vcarve", kind: "finish", layer: "VCARVE", tool_id: "T1", allowance_mm: 0, tabs: null };
