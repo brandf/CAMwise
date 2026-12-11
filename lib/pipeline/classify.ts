@@ -1888,6 +1888,8 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
           (r) => [r[0], r[1]] as Notch,
         );
       }
+    } else if (k === "contour_outer_v_notches") {
+      e0.contour_outer_v_notches = [...(e0.contour_outer_v_notches ?? []), ...((v as [number, number][]) ?? [])];
     } else if (k === "contour_kink_joins_out") {
       // v426kinkfinish: outward kink-join records concatenate
       // (per outline), like contour_kink_joins.
@@ -5109,6 +5111,12 @@ async function classifySolid(
   const contourOuterNotches: [number, number, number][] = contour.outerNotches.map(
     ([w, h]) => [pyRound(w, 3), pyRound(h, 3), 0],
   );
+  // Outer V-notch trim records (v426trimvnotch): [width,
+  // depth] per symmetric V-notch, rounded like the other
+  // est fields.
+  const contourOuterVNotches: [number, number][] = contour.outerVNotches.map(
+    ([w, h]) => [pyRound(w, 3), pyRound(h, 3)],
+  );
   // Outward kink joins (v426kinkfinish): same inward
   // rounding, so the rounded descriptor never subtracts the
   // excess outside the measured window.
@@ -5151,6 +5159,7 @@ async function classifySolid(
   if (contourRoundJoins.length) profEst.contour_round_joins = contourRoundJoins;
   if (contourKinkJoins.length) profEst.contour_kink_joins = contourKinkJoins;
   if (contourOuterNotches.length) profEst.contour_outer_notches = contourOuterNotches;
+  if (contourOuterVNotches.length) profEst.contour_outer_v_notches = contourOuterVNotches;
   if (contourKinkJoinsOut.length) profEst.contour_kink_joins_out = contourKinkJoinsOut;
   // V4.24 E3 entry/exit redesign: the profile's entry anchor —
   // the design loop's farthest point + outward unit (the
@@ -5246,6 +5255,7 @@ async function classifySolid(
         ...(contourRoundJoins.length ? { contour_round_joins: contourRoundJoins } : {}),
         ...(contourKinkJoins.length ? { contour_kink_joins: contourKinkJoins } : {}),
         ...(contourOuterNotches.length ? { contour_outer_notches: contourOuterNotches.map((r) => [...r] as [number, number, number]) } : {}),
+        ...(contourOuterVNotches.length ? { contour_outer_v_notches: contourOuterVNotches } : {}),
         ...(contourKinkJoinsOut.length ? { contour_kink_joins_out: contourKinkJoinsOut } : {}),
         // V4.24 E3 entry/exit redesign + V4.26 exitanchor:
         // the facing's entry anchor — the design loop's

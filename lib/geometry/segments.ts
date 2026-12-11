@@ -1639,8 +1639,19 @@ function kinkJoinWindowsOut(
  * fills at offset d (U-notch4 flown 220.276 vs factor
  * 257.209 at d 3.175); a shallow notch (depth < d, width
  * >= 2d) flies (4-pi)d over the factor. Any other notch
- * shape (V, arc bottom, unequal sides) carries no record
+ * shape (arc bottom, unequal sides) carries no record
  * and prices the factor — the trim residual stands there.
+ * `outerVNotches` (v426trimvnotch, trimrecord §4.1) is
+ * the symmetric V-notch form: one [width, depth] pair per
+ * notch of two equal line slopes whose turns read
+ * +phi/-2phi/+phi (phi = atan2(depth, width/2), convex
+ * mouths, concave apex) with line mouth neighbours. The
+ * mouth join arcs gouge the opposite slope once d nears
+ * width/2, so the generator keeps the mouth miters
+ * (V6x20 flown 223.000 vs factor 221.092 at d 3.175);
+ * past the apex miter's join tolerance the split path
+ * bridges the mouth (V4x20 flown 220.275 vs factor
+ * 201.990) — outerContourPerim prices the regimes.
  * `kinkJoinsOut` (v426kinkfinish, kinkstub §4.3) is the
  * OUTWARD form of the same junction: on the outward offset
  * (outer profile rough/finish) the generator flies a plain
@@ -2084,7 +2095,53 @@ export function contourFactors(segs: ClassSeg[]): {
   const kinkJoinsOut: [number, number, number][] = result.kinkJunctions.flatMap((j) =>
     kinkJoinWindowsOut(j, flat, sign, bboxMinSide, chords),
   );
+  // Symmetric V-notches (v426trimvnotch): two consecutive
+  // line segs A->B->C (B the apex) with winding-normalised
+  // turns +phi (mouth A), -2phi (apex), +phi (mouth C),
+  // phi = atan2(depth, width/2) from the mouth chord AC
+  // and B's distance to it, equal slopes (B over the chord
+  // midpoint), and line mouth neighbours — read off the
+  // chosen walk, so a CW-wound outline records the same
+  // notch. The turn tolerance (~1.1deg) and length
+  // tolerances keep the record to the symmetric V the
+  // estimator's regime corrections are derived for;
+  // anything else prices the factor.
   const outerVNotches: [number, number][] = [];
+  if (n >= 4) {
+    const ws = result.walkSegs;
+    const near = (theta: number, target: number): boolean =>
+      Math.abs(theta - target) < 0.02;
+    for (let i = 0; i < n; i++) {
+      const prev = ws[(i + n - 1) % n]!;
+      const s0 = ws[i]!;
+      const s1 = ws[(i + 1) % n]!;
+      const next = ws[(i + 2) % n]!;
+      if ([prev, s0, s1, next].some((s) => s.kind !== "line")) continue;
+      const A = s0.entry;
+      const B = s0.exit;
+      const C = s1.exit;
+      const lab = Math.hypot(B.x - A.x, B.y - A.y);
+      const lbc = Math.hypot(C.x - B.x, C.y - B.y);
+      const mouth = Math.hypot(C.x - A.x, C.y - A.y);
+      if (lab <= 1e-9 || lbc <= 1e-9 || mouth <= 1e-9) continue;
+      if (Math.abs(lab - lbc) > 0.01 + 0.001 * lab) continue;
+      // Apex over the mouth midpoint, depth off the chord.
+      const mx = (A.x + C.x) / 2;
+      const my = (A.y + C.y) / 2;
+      const depth = Math.hypot(B.x - mx, B.y - my);
+      if (depth <= 1e-9) continue;
+      if (Math.abs(Math.hypot(B.x - A.x, B.y - A.y) ** 2 - (mouth / 2) ** 2 - depth ** 2) > 0.01 + 0.001 * lab * lab) continue;
+      const phi = Math.atan2(depth, mouth / 2);
+      if (
+        !near(sign * prev.turn, phi) ||
+        !near(sign * s0.turn, -2 * phi) ||
+        !near(sign * s1.turn, phi)
+      ) {
+        continue;
+      }
+      outerVNotches.push([mouth, depth]);
+    }
+  }
   return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, kinkJoins, outerNotches, outerVNotches, kinkJoinsOut };
 }
 

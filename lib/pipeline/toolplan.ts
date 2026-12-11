@@ -3907,7 +3907,34 @@ export function estPocket(
  * for every notch (stored merged ests unchanged).
  * Single-loop layers are trimnotchinteract's form (delta
  * whenever a valid record fills, tags or not); this
- * correction is merged-only so the two never double-count. */
+ * correction is merged-only so the two never double-count.
+ * Symmetric V-notches carry their own record
+ * (contour_outer_v_notches [width, depth],
+ * v426trimvnotch): with a = width/2, L = hypot(a, depth),
+ * phi = atan2(depth, a), the mouth join arcs gouge the
+ * opposite slope once d nears a (the generator's sampled
+ * guard, mirrored below against the opposite slope), so
+ * the raw loop keeps the mouth miters — longer than the
+ * factor by 2*(2*tan(phi/2) - phi)*d while the apex miter
+ * stays behind the mouth miters (d <= L/(tan(phi) -
+ * tan(phi/2))), and by -4L + (4*tan(phi) - 2phi)*d once
+ * it passes them and the loop flies a spike over the
+ * mouth (V4x10 flown 227.303 vs factor 213.316 at
+ * d 3.175). Past the apex miter's join tolerance
+ * (d*tan(phi) - L > 2d + 5) the raw loop self-intersects
+ * and the split path bridges the mouth on the two mouth
+ * arcs: correction -2L + 2d*(asin(a/d) - phi + tan(phi))
+ * (V4x20 flown 220.275 vs factor 201.990). The same
+ * bridge prices a guard-passing notch whose offset
+ * slopes vanish (d >= L*a/depth, shallow wide V at large
+ * d). Guard-passing otherwise prices the factor exactly.
+ * Measured on a 1248-cell w x h x d grid: 1238 cells
+ * within 0.01 mm; the exceptions are the crossed-spike
+ * T-touch float flip to the bridge (7 cells) and the
+ * vanishing-slope bridge chord (3 cells, err <= 0.264).
+ * Other non-rectangular trim (arc bottom, unequal sides,
+ * spiral/hook) carries no record and prices the factor
+ * — that residual stands. */
 function outerContourPerim(
   e: PlanInputLayer["est"],
   perim: number,
@@ -4010,6 +4037,43 @@ function outerContourPerim(
   for (const [theta, r] of e.contour_arcs ?? []) {
     if (theta < 0 && theta > -Math.PI && d > r) {
       exact -= (theta - 2 * Math.tan(theta / 2)) * (d - r);
+    }
+  }
+  // Symmetric V-notch trim corrections (v426trimvnotch,
+  // see the docstring): regime by the mouth-arc gouge
+  // guard mirrored from offsetLoopRaw (5-degree sampling,
+  // threshold d - 0.05, against the opposite slope — the
+  // incident edges sit exactly d from every arc point),
+  // then the apex miter's join tolerance and inversion.
+  // Degenerate records price nothing.
+  for (const [w, h] of e.contour_outer_v_notches ?? []) {
+    if (!(w > 0) || !(h > 0) || !Number.isFinite(w) || !Number.isFinite(h)) continue;
+    const a = w / 2;
+    const L = Math.hypot(a, h);
+    const phi = Math.atan2(h, a);
+    const tan = h / a;
+    const bridge = -2 * L + 2 * d * (Math.asin(Math.min(1, a / d)) - phi + tan);
+    const steps = Math.max(1, Math.ceil(phi / (Math.PI / 36)));
+    let refuses = false;
+    for (let k = 0; k <= steps; k++) {
+      const alpha = (phi * k) / steps;
+      const px = a - d * Math.sin(alpha);
+      const py = h + d * Math.cos(alpha);
+      // Distance to the opposite slope (0,0)-(-a,h).
+      let t = (-a * px + h * py) / (a * a + h * h);
+      t = Math.max(0, Math.min(1, t));
+      if (Math.hypot(px + a * t, py - h * t) < d - 0.05) {
+        refuses = true;
+        break;
+      }
+    }
+    if (refuses) {
+      if (d * tan - L > 2 * d + 5) exact += bridge;
+      else if (d <= L / (tan - Math.tan(phi / 2))) {
+        exact += 2 * (2 * Math.tan(phi / 2) - phi) * d;
+      } else exact += -4 * L + (4 * tan - 2 * phi) * d;
+    } else if (d >= (L * a) / h) {
+      exact += bridge;
     }
   }
   return Number.isFinite(exact) && exact > 0 ? exact : steiner;

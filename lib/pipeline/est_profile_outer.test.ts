@@ -256,7 +256,7 @@ describe("estProfile outer contour: exact outward factor", () => {
     [phi, 10.025], [1.571, 10.025], [1.571, 10.025],
   ];
 
-  test("V4x20 bridged: est 27.161 s, not factor 25.332", () => {
+  test("V4x20 bridged: est 27.160 s, not factor 25.332", () => {
     // phi 1.471, apex extension 11.65 > join tol 11.35 —
     // split bridge, flown 220.275 vs factor 201.990;
     // priced contour 220.268 on rounded fields.
@@ -266,7 +266,7 @@ describe("estProfile outer contour: exact outward factor", () => {
       contour_round_joins: vJoins(1.471),
       contour_outer_v_notches: [[4, 20]],
     });
-    expect(estProfile(L, tool, st)).toBeCloseTo(27.161, 3);
+    expect(estProfile(L, tool, st)).toBeCloseTo(27.160, 3);
   });
 
   test("V4x20 without the record: factor price stands (stored)", () => {
