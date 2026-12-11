@@ -69,6 +69,8 @@ function notchLayer(opts: {
   wallGap?: number;
   minWidth?: number;
   islandBbox?: [number, number, number, number];
+  noLayerBbox?: boolean;
+  childOuters?: { bbox_mm: [number, number, number, number]; perimeter_mm: number; shrink: number; start_mm: [number, number] }[];
 }): PlanInputLayer {
   return {
     layer: "POCKET_D8.00",
@@ -84,7 +86,8 @@ function notchLayer(opts: {
       min_width_mm: opts.minWidth ?? 14,
       corner_radius_mm: 0,
       floor_fillet_radius_mm: opts.fillet ?? null,
-      bbox_mm: [0, 0, 70, 70],
+      ...(opts.noLayerBbox ? {} : { bbox_mm: [0, 0, 70, 70] as [number, number, number, number] }),
+      ...(opts.childOuters ? { child_outers: opts.childOuters } : {}),
       loop_count: 1,
       island_count: 1,
       islands: [
@@ -241,6 +244,114 @@ describe("planner: bogus wall_gap_mm is validated against the bbox", () => {
     // wide bbox gap; no stored field refutes the value.
     const fin = finishEntries(notchLayer({ wallGap: 0 }));
     expect(fin).toEqual([]);
+  });
+});
+
+// Absent wall_gap_mm narrow bbox gap (boguswallgap §4.2 +
+// loopislandplanner §4.4, v426absentwallgapplanner). A
+// pre-field / hand stored layer carries no wall_gap_mm and
+// a stale min_width, but its island bbox still proves the
+// clip: the true gap never exceeds the bbox side gap, and
+// estFinish's bbox proof already prices the selected
+// finish at 0. Measured §0 (probe
+// ~/workspace/tmp-scratch/v426absentwallgapplanner/probe.ts):
+// island bbox [5,18,54,38] (bbox gap 5), stale min_width 14,
+// no wall_gap_mm — base planner selects EM6.35 finish priced
+// 0.000 (generator clips it whole); recorded wall_gap 5
+// refuses EM6.35 and EM4.76 flies. Bull-nose fillet R2:
+// BR9.53R2.00 / BR6.35R2.00 selected priced 0. The guard
+// mirrors the estimator's bbox proof, hairline bound
+// included: a bbox gap <= 0.01 proves nothing (gap +
+// thickness < 0.01 escapes the ring, thickness unrecorded),
+// a degenerate / outside island record proves nothing, and
+// with no usable layer bbox there is nothing to prove
+// against — those forms select as today. A legit absent
+// wide gap (bbox 14) selects EM6.35 at 28.6 s, pinned
+// above. Invalid wall_gap_mm (NaN / negative) is no usable
+// record and does not block the bbox proof, exactly as in
+// estFinish. The bull-nose refusal note names the bbox
+// source — it must not call a bbox bound a wall gap.
+describe("planner: absent wall_gap_mm narrow bbox gap refuses the clipped finish", () => {
+  test("absent, bbox gap 5, stale min_width: EM6.35 refused, EM4.76 remains", () => {
+    const fin = finishEntries(notchLayer({ islandBbox: [5, 18, 54, 38] }));
+    // Base: EM6.35 finish selected, priced 0.000.
+    expect(fin.filter((f) => f.dia > 5.01)).toEqual([]);
+    expect(fin.some((f) => f.tool_id === "EM4.76")).toBe(true);
+  });
+
+  test("boundary: absent bbox gap 6.30 refuses EM6.35, 6.34 admits it", () => {
+    const refused = finishEntries(notchLayer({ islandBbox: [6.3, 18, 54, 38] }));
+    expect(refused.filter((f) => f.dia > 6.31)).toEqual([]);
+    const admitted = finishEntries(notchLayer({ islandBbox: [6.34, 18, 54, 38] }));
+    expect(admitted.some((f) => f.tool_id === "EM6.35")).toBe(true);
+  });
+
+  test("invalid wall_gap_mm (NaN / negative) does not block the bbox proof", () => {
+    for (const wallGap of [Number.NaN, -3]) {
+      const fin = finishEntries(notchLayer({ wallGap, islandBbox: [5, 18, 54, 38] }));
+      expect(fin.filter((f) => f.dia > 5.01)).toEqual([]);
+      expect(fin.some((f) => f.tool_id === "EM4.76")).toBe(true);
+    }
+  });
+
+  test("hairline bbox gap (0 / 0.004): proves nothing, EM6.35 stands", () => {
+    for (const x of [0, 0.004]) {
+      const fin = finishEntries(notchLayer({ islandBbox: [x, 18, 54, 38] }));
+      expect(fin.some((f) => f.tool_id === "EM6.35" && Math.abs(f.seconds - 28.6) < 0.01)).toBe(true);
+    }
+  });
+
+  test("degenerate / outside island bbox, absent wall_gap: record refused", () => {
+    for (const islandBbox of [[54, 18, 14, 38], [100, 18, 140, 38]] as [number, number, number, number][]) {
+      const fin = finishEntries(notchLayer({ islandBbox }));
+      expect(fin.some((f) => f.tool_id === "EM6.35")).toBe(true);
+    }
+  });
+
+  test("no usable layer bbox, absent wall_gap: selects as today", () => {
+    const fin = finishEntries(notchLayer({ islandBbox: [5, 18, 54, 38], noLayerBbox: true }));
+    expect(fin.some((f) => f.tool_id === "EM6.35")).toBe(true);
+  });
+
+  test("child-hosted island, absent wall_gap: parent finish stands", () => {
+    // Island inside a valid child outer; its merged bbox
+    // gap is 5, but estFinish subtracts only the child and
+    // the parent finish flies (18.3 s) — the planner guard
+    // must not refuse it (loopislandchildclip host rule).
+    const fin = finishEntries(notchLayer({
+      islandBbox: [5, 28, 20, 42],
+      childOuters: [{ bbox_mm: [2, 20, 30, 50], perimeter_mm: 116, shrink: 6.283, start_mm: [30, 35] }],
+    }));
+    expect(fin.some((f) => f.tool_id === "EM6.35")).toBe(true);
+  });
+
+  test("bull-nose fillet R2, absent bbox gap 5: clipped BR dias refused", () => {
+    const fin = finishEntries(notchLayer({ fillet: 2, islandBbox: [5, 18, 54, 38] }));
+    // Base: BR9.53R2.00 / BR6.35R2.00 selected, priced 0.
+    expect(fin.filter((f) => f.dia > 5.01)).toEqual([]);
+    expect(fin.some((f) => f.tool_id === "BR4.76R2.00")).toBe(true);
+  });
+
+  test("bull-nose blocked by absent bbox gap 4.5: single pass names the bbox source", () => {
+    const { plans, error } = planTools(
+      [notchLayer({ fillet: 2, islandBbox: [4.5, 18, 54, 38] })],
+      st, 70, { P01: 10 },
+    );
+    expect(error).toBeNull();
+    expect(plans.length).toBeGreaterThan(0);
+    for (const p of plans) {
+      for (const l of p.layers.filter((x) => x.kind === "finish")) {
+        expect(l.tool_id.startsWith("BR")).toBe(false);
+        expect(p.tools.find((t) => t.id === l.tool_id)!.dia_mm).toBeLessThanOrEqual(4.51);
+      }
+    }
+    const singles = plans.filter((p) => p.layers.length === 1);
+    expect(singles.length).toBeGreaterThan(0);
+    for (const p of singles) {
+      expect(p.layers[0]!.note).toContain("NOT cut");
+      expect(p.layers[0]!.note).toContain("island bbox gap 4.50");
+      expect(p.layers[0]!.note).toContain("no usable wall_gap_mm");
+    }
   });
 });
 

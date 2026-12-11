@@ -294,3 +294,69 @@ describe("planner: every loop clips / attribution absent or bogus refuses as tod
     expect(fin.filter((f) => f.tool_id === "EM4.76")).toEqual([]);
   });
 });
+
+// Absent wall_gap_mm on a merged layer (loopislandplanner
+// §4.4, v426absentwallgapplanner): partial admission
+// requires a recorded wall_gap_mm on every island and must
+// not widen to bbox-proven clips. Measured §0 (probe
+// ~/workspace/tmp-scratch/v426absentwallgapplanner/probe.ts):
+// attributed island on loop 0 with bbox gap 4.5 and no
+// wall_gap_mm — base planner admits EM4.76 at the clean-loop
+// price 15.7 s with a silent note (estFinish subtracts loop
+// 0, the note names nothing); unattributed, EM4.76 prices
+// the full 39.0 s phantom. An island whose LOOP bbox gap is
+// 5 (merged gap 35) admits EM6.35 at the clean-loop 12.2 s,
+// also silent. The absent bbox proof refuses the finish
+// whole instead — the clean loop's finish at that dia is
+// lost, exactly as incomplete attribution refuses today;
+// smaller flying finishes stand. A legit absent wide gap
+// on both loops selects as today.
+describe("planner: absent wall_gap_mm bbox clip refuses, never partial", () => {
+  test("attributed absent bbox gap 4.5 loop 0: EM4.76 refused, EM3.17 stands", () => {
+    const fin = finishes(layer({
+      islands: [island([24.5, 40, 44.5, 60], { loop_index: 0 })],
+    }));
+    // Base: EM4.76 admitted 15.7 s, note silent.
+    expect(fin.filter((f) => f.tool_id === "EM4.76")).toEqual([]);
+    expect(fin.some((f) => f.tool_id === "EM3.17")).toBe(true);
+  });
+
+  test("attributed absent loop-bbox gap 5 (merged gap 35): EM6.35 refused, EM4.76 stands", () => {
+    const fin = finishes(layer({
+      islands: [island([55, 40, 75, 60], { loop_index: 0 })],
+    }));
+    // Base: EM6.35 admitted 12.2 s clean-loop, note silent.
+    expect(fin.filter((f) => f.tool_id === "EM6.35")).toEqual([]);
+    expect(fin.some((f) => f.tool_id === "EM4.76")).toBe(true);
+  });
+
+  test("unattributed absent bbox gap 4.5: EM4.76 refused, EM3.17 stands", () => {
+    const fin = finishes(layer({
+      islands: [island([24.5, 40, 44.5, 60])],
+    }));
+    // Base: EM4.76 admitted at the full 39.0 s phantom.
+    expect(fin.filter((f) => f.tool_id === "EM4.76")).toEqual([]);
+    expect(fin.some((f) => f.tool_id === "EM3.17")).toBe(true);
+  });
+
+  test("mixed recorded wide + absent narrow: partial does not widen", () => {
+    const fin = finishes(layer({
+      islands: [
+        island([24.5, 40, 44.5, 60], { loop_index: 0 }),
+        island([160, 40, 180, 60], { loop_index: 1, wall_gap_mm: 20 }),
+      ],
+    }));
+    expect(fin.filter((f) => f.tool_id === "EM4.76")).toEqual([]);
+    expect(fin.some((f) => f.tool_id === "EM3.17")).toBe(true);
+  });
+
+  test("legit absent wide gap both loops: EM6.35 selects as today", () => {
+    const fin = finishes(layer({
+      islands: [
+        island([40, 40, 60, 60], { loop_index: 0 }),
+        island([160, 40, 180, 60], { loop_index: 1 }),
+      ],
+    }));
+    expect(fin.some((f) => f.tool_id === "EM6.35")).toBe(true);
+  });
+});
