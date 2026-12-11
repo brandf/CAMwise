@@ -3823,18 +3823,20 @@ export function islandReachWitnessMm(
 function islandWallGapTangentFaceMm(
   outerSegs: ClassSeg[],
   islandSegs: ClassSeg[],
+  only?: { index: number; gap: number },
 ): [number, number, number, number] | null {
-  return islandWallGapTangentFaceArcMm(outerSegs, islandSegs)?.face ?? null;
+  return islandWallGapTangentFaceArcMm(outerSegs, islandSegs, only)?.face ?? null;
 }
 
 function islandWallGapTangentFaceArcMm(
   outerSegs: ClassSeg[],
   islandSegs: ClassSeg[],
+  only?: { index: number; gap: number },
 ): {
   face: [number, number, number, number];
   arc: [number, number, number, number, number] | null;
 } | null {
-  const gap = islandWallGapMm(outerSegs, islandSegs);
+  const gap = only?.gap ?? islandWallGapMm(outerSegs, islandSegs);
   if (!Number.isFinite(gap)) return null;
   // Curved/poly proving wall: find the proving point (the
   // outer-boundary point attaining the gap) on each
@@ -3852,7 +3854,9 @@ function islandWallGapTangentFaceArcMm(
     arc: [number, number, number, number, number] | null;
   };
   const cands: Cand[] = [];
-  for (const sg of outerSegs) {
+  for (let segIndex = 0; segIndex < outerSegs.length; segIndex++) {
+    if (only !== undefined && segIndex !== only.index) continue;
+    const sg = outerSegs[segIndex]!;
     if (sg.kind === "arc" || sg.kind === "circle") {
       if (!(sg.r > 0) || !Number.isFinite(sg.r)) continue;
       const a0 = sg.kind === "arc" ? sg.a0 : 0;
@@ -4705,6 +4709,124 @@ function islandWallGapArcClipForMm(
     Math.ceil(trim0 * 1000) / 1000,
     Math.ceil(trim1 * 1000) / 1000,
   ];
+}
+
+/** Arc/circle second-channel record (secondchannelrecord
+ * §4.2, v426arcsecondchannel): the narrowest outer
+ * arc/circle segment that is not the proving wall, as
+ * { gap, face, clip: null } for islands[].wall_gap2_* —
+ * the tangent segment at its attaining point (the
+ * arcwallface form, clip-less: a whole-arc step edge can
+ * rescue it and stored fields cannot rule that out, so the
+ * estimator's face guard alone decides). The line second
+ * channel is v426secondchannelrecord's (DONE awaiting
+ * cohort merge, not in this base): when a non-proving,
+ * non-collinear line face attaining at an interior point is
+ * narrower than the arc channel, this emits null and the
+ * line record wins at stack, byte-identical. A second
+ * sub-dia arc channel clips while a sibling step edge
+ * rescues the proving channel (north arc gap 5.731 + east
+ * line gap 5.5 rescued east: flies 0, est 23.694 phantom;
+ * arc-gap-10.169 twin flies 36, identical first record).
+ * When the proving wall is itself an arc/circle, the first
+ * attaining curved segment is the proving wall and is
+ * excluded; a tied second curved segment still records.
+ * The gap is the sampled segment distance (islandWallGapMm
+ * on the single segment); the caller rounds it down 3 dp
+ * like wall_gap_mm. Null when no curved segment stands
+ * second (rect/circle host) or its tangent face cannot be
+ * named: the estimator prices as today. */
+export function islandWallGapSecondArcMm(
+  outerSegs: ClassSeg[],
+  islandSegs: ClassSeg[],
+): {
+  gap: number;
+  face: [number, number, number, number];
+  clip: null;
+} | null {
+  const provingGap = islandWallGapMm(outerSegs, islandSegs);
+  if (!Number.isFinite(provingGap)) return null;
+  const provingLine = islandWallGapFaceSeg(outerSegs, islandSegs);
+  let best: { index: number; d: number } | null = null;
+  let provingArcSkipped = false;
+  for (let index = 0; index < outerSegs.length; index++) {
+    const sg = outerSegs[index]!;
+    if (sg.kind !== "arc" && sg.kind !== "circle") continue;
+    if (!(sg.r > 0) || !Number.isFinite(sg.r)) continue;
+    const d = islandWallGapMm([sg], islandSegs);
+    if (!Number.isFinite(d)) continue;
+    if (
+      provingLine === null && !provingArcSkipped &&
+      d <= provingGap + 0.001
+    ) {
+      provingArcSkipped = true;
+      continue;
+    }
+    if (best === null || d < best.d - 1e-9) best = { index, d };
+  }
+  if (best === null) return null;
+  // A narrower interior-attaining line second channel is
+  // secondchannelrecord's record, not this one.
+  const islandPts: Pt[] = [];
+  for (const sg of islandSegs) {
+    if (sg.kind === "line") islandPts.push(sg.p1, sg.p2);
+    else if (sg.kind === "poly") islandPts.push(...sg.pts);
+    else {
+      const sweep = sg.kind === "arc" ? pyMod(sg.a1 - sg.a0, 360) || 360 : 360;
+      const n = sg.kind === "arc" ? Math.max(1, Math.ceil(sweep / 2)) : 180;
+      for (let i = 0; i <= n; i++) {
+        const a0 = sg.kind === "arc" ? sg.a0 : 0;
+        const a = ((a0 + (sweep * i) / n) * Math.PI) / 180;
+        islandPts.push({
+          x: sg.c.x + sg.r * Math.cos(a),
+          y: sg.c.y + sg.r * Math.sin(a),
+        });
+      }
+    }
+  }
+  for (let index = 0; index < outerSegs.length; index++) {
+    const sg = outerSegs[index]!;
+    if (sg.kind !== "line") continue;
+    if (provingLine !== null && index === provingLine.index) continue;
+    const dx = sg.p2.x - sg.p1.x;
+    const dy = sg.p2.y - sg.p1.y;
+    const len = Math.hypot(dx, dy);
+    if (!(len > 0)) continue;
+    if (provingLine !== null) {
+      const [ax, ay, bx, by] = provingLine.face;
+      const pdx = bx - ax;
+      const pdy = by - ay;
+      const plen = Math.hypot(pdx, pdy);
+      if (plen > 0) {
+        const cross = (px: number, py: number) =>
+          Math.abs((px - ax) * pdy - (py - ay) * pdx) / plen;
+        if (cross(sg.p1.x, sg.p1.y) <= 0.002 &&
+            cross(sg.p2.x, sg.p2.y) <= 0.002) continue;
+      }
+    }
+    let d = Math.min(
+      distToClassSegs(sg.p1.x, sg.p1.y, islandSegs),
+      distToClassSegs(sg.p2.x, sg.p2.y, islandSegs),
+    );
+    const samples: { tMm: number; dist: number }[] = [];
+    for (const pt of islandPts) {
+      const tRaw = ((pt.x - sg.p1.x) * dx + (pt.y - sg.p1.y) * dy) / (len * len);
+      const t = Math.max(0, Math.min(1, tRaw));
+      const dist = Math.hypot(pt.x - (sg.p1.x + t * dx), pt.y - (sg.p1.y + t * dy));
+      samples.push({ tMm: tRaw * len, dist });
+      d = Math.min(d, dist);
+    }
+    const interior = samples.some(
+      (sm) => sm.tMm >= 0.002 && sm.tMm <= len - 0.002 && sm.dist <= d + 0.0015,
+    );
+    if (interior && d < best.d - 0.001) return null;
+  }
+  const face = islandWallGapTangentFaceMm(outerSegs, islandSegs, {
+    index: best.index,
+    gap: best.d,
+  });
+  if (face === null) return null;
+  return { gap: best.d, face, clip: null };
 }
 
 /** Shared-step record for the proving face
@@ -6941,6 +7063,15 @@ async function classifySolid(
         const wallGapClip = wallGapFace !== null
           ? islandWallGapClipMm(segs, innerSegs) ?? islandWallGapArcClipMm(segs, innerSegs)
           : null;
+        // v426arcsecondchannel: the arc/circle second
+        // channel's gap + tangent face, so a sub-dia arc
+        // channel proves its clip even when a sibling step
+        // edge rescues the proving channel. A narrower line
+        // second channel emits null here (that record is
+        // v426secondchannelrecord's, stacked beside this).
+        const wallGapSecondArc = wallGap !== null
+          ? islandWallGapSecondArcMm(segs, innerSegs)
+          : null;
         // v426sharedsteprecord: proven shared-step pairs on
         // the proving face against deeper pockets sharing
         // it, so the planner can admit the non-rectangular
@@ -7014,6 +7145,7 @@ async function classifySolid(
         // islands and curved proving walls emit nothing.
         const reachWitness = wallGap !== null && wallGap <= 0.01
           ? islandReachWitnessMm(segs, innerSegs, innerPoly)
+          : null;
         // v426secondchannelrecord: the second channel's
         // gap/face/attaining interval, so a sub-dia channel
         // on another face proves its clip even when a sibling
@@ -7062,7 +7194,9 @@ async function classifySolid(
               : {}),
             ...(curvedWitness !== null
               ? { curved_reach_witness_mm: curvedWitness }
-            ...(wallGapSecond !== null
+              : {}),
+            ...(wallGapSecond !== null &&
+            (wallGapSecondArc === null || wallGapSecond.gap <= wallGapSecondArc.gap)
               ? {
                   wall_gap2_mm:
                     Math.floor((wallGapSecond.gap + 1e-9) * 1000) / 1000,
@@ -7072,6 +7206,17 @@ async function classifySolid(
                   ...(wallGapSecond.clip !== null
                     ? { wall_gap2_clip_mm: wallGapSecond.clip }
                     : {}),
+                }
+              : {}),
+            ...(wallGapSecondArc !== null &&
+            (wallGapSecond === null || wallGapSecondArc.gap < wallGapSecond.gap)
+              ? {
+                  wall_gap2_mm: Math.floor(
+                    (wallGapSecondArc.gap + 1e-9) * 1000,
+                  ) / 1000,
+                  wall_gap2_face_mm: wallGapSecondArc.face.map(
+                    (v) => pyRound(v, 3),
+                  ) as [number, number, number, number],
                 }
               : {}),
             ...(loopIndex >= 0 ? { loop_index: loopIndex } : {}),

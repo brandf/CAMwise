@@ -176,6 +176,7 @@ export function translateIslands(
     }
     // The second-channel face is absolute XY too
     // (v426secondchannelrecord) and shifts with the island.
+    // (v426arcsecondchannel) and shifts with the island.
     if (r.wall_gap2_face_mm !== undefined) {
       const face = translateFace(r.wall_gap2_face_mm, dx, dy);
       if (face !== null) rec.wall_gap2_face_mm = face;
