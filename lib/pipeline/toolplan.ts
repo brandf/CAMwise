@@ -5306,6 +5306,45 @@ function lobeContourPerims(
   }
   return { perims, survivingWires };
 }
+/** The placed-0 diagonal extra (v426tabbedfirstseg,
+ * tabbedplaced0 §4.1): a single contour placing no tab
+ * flies its first bottom segment diagonal from tabHeight
+ * to zBot, extra hypot(seg, tabThick) - seg at feed. With
+ * a plausible first_seg_mm record [a, b, dMax] and the
+ * offset distance d inside its verified window, seg =
+ * a + b*d prices exact; absent / hostile / out-of-window
+ * (stored ests, a regime the classifier did not verify)
+ * the bound tabThick/feed stands — extra < tabThick for
+ * every seg > 0, so the bound never under-prices. The
+ * guards mirror the classifier's emission (a >= 0,
+ * |b| <= 7 — a circle's 2*pi is the legit extreme,
+ * dMax <= 25) plus seg <= contourPerim: a first segment
+ * longer than the whole contour is invented geometry,
+ * not a discount. */
+function placed0DiagonalS(
+  e: LayerEstimate,
+  d: number,
+  contourPerim: number,
+  tabThick: number,
+  feed: number,
+): number {
+  const rec = e.first_seg_mm;
+  if (
+    Array.isArray(rec) && rec.length === 3 &&
+    rec.every((v) => typeof v === "number" && Number.isFinite(v))
+  ) {
+    const [a, b, dMax] = rec as [number, number, number];
+    const seg = a + b * d;
+    if (
+      a >= 0 && a <= 10000 && Math.abs(b) <= 7 &&
+      dMax > 0 && dMax <= 25 && d > 0 && d <= dMax &&
+      seg > 0 && seg <= contourPerim + 0.01
+    ) {
+      return (Math.hypot(seg, tabThick) - seg) / feed;
+    }
+  }
+  return tabThick / feed;
+}
 
 /** Profile, as generated: one contour traversal per level per
  * closed loop (later levels helical, priced at their true 3D
@@ -5624,11 +5663,14 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
   // contourMoves(zBot, zBot) flown from the descent's
   // tabHeight end at the start — the first segment is
   // diagonal hypot(seg, tabThick) at feed, extra
-  // hypot(seg,tabThick)-seg over the XY term. seg (the
-  // flown first segment) is invisible to the est, so the
-  // bound tabThick/feed is priced (extra < tabThick for
-  // every seg > 0; 8x8 slot seg 1.650 extra 0.0093 s vs
-  // bound 0.0333 s at feed 30). Multi-contour placed-0
+  // hypot(seg,tabThick)-seg over the XY term. With the
+  // classifier's first_seg_mm record seg prices exact at
+  // the offset distance (wallOff through, toolR +
+  // allowance outer); without it the bound tabThick/feed
+  // is priced (extra < tabThick for every seg > 0; 8x8
+  // slot seg 1.650 extra 0.0093 s vs bound 0.0333 s at
+  // feed 30; count-0 100x8 seg 93.650 extra 0.0002 s —
+  // v426tabbedfirstseg, placed0DiagonalS). Multi-contour placed-0
   // loops are repositioned and plunged to zBot (entryZ,
   // firstTab false) and fly flat exact — no bound.
   // Full-coverage spans ride flat at tabHeight and never
@@ -5647,7 +5689,13 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
   {
     total += contourPerim / feed;
     if (useTabs && (lobePerims !== null || contourPerim > 0) && tabThick > 0 && flown === 1 && tabs!.length_mm <= 0.01) {
-      total += tabThick / feed;
+      total += placed0DiagonalS(
+        e,
+        isThroughCut(layer) ? wallOff : toolR + allowance,
+        contourPerim,
+        tabThick,
+        feed,
+      );
     }
     let fullLoops = 0;
     const fullLoopIdx = new Set<number>();
@@ -5708,7 +5756,13 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
       if (perims.length === 1 && transitions > 0) transitions += 1;
       total += (transitions * tabThick) / plunge;
       if (perims.length === 1 && placed[0] === 0 && tabThick > 0) {
-        total += tabThick / feed;
+        total += placed0DiagonalS(
+          e,
+          isThroughCut(layer) ? wallOff : toolR + allowance,
+          contourPerim,
+          tabThick,
+          feed,
+        );
       }
     }
     if (flown > 1) {

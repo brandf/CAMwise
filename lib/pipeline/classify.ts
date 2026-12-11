@@ -79,6 +79,7 @@ import {
   loopCollapseMm,
   loopOutwardMaxMm,
   loopTrimEvents,
+  profileFirstSegRecord,
   loopPoints,
   dist,
   areaOf,
@@ -1019,6 +1020,46 @@ const POST_TABLE: Record<string, [string, string, string | null]> = {
  * carry as segments (the caller falls back — a circle's
  * collapse is its radius and its ring-0 length test already
  * decides it, so a null here is safe, never a skip). */
+/** Geom segs for the first-segment record
+ * (v426tabbedfirstseg): classSegsToGeomSegs, plus the
+ * forms it refuses — a lone circle becomes its arc, a
+ * poly (spline) expands to the chord chain the DXF
+ * carries to the generator, so the measured contour is
+ * the flown one. Null when the outline still cannot
+ * convert (no record; the bound stands). */
+function firstSegGeomSegs(segs: ClassSeg[], poly: Pt[]): Seg[] | null {
+  const direct = classSegsToGeomSegs(segs, poly);
+  if (direct !== null) return direct;
+  if (!segs.length || !poly.length) return null;
+  if (segs.length === 1 && segs[0]!.kind === "circle") {
+    const c = segs[0]!;
+    const ccw = polySignedArea(poly) > 0;
+    return [{ kind: "arc", c: c.c, r: c.r, a0: 0, a1: 0, ccw }];
+  }
+  const loopCCW = polySignedArea(poly) > 0;
+  const out: Seg[] = [];
+  for (const s of segs) {
+    if (s.kind === "line") {
+      out.push({ kind: "line", p1: s.p1, p2: s.p2 });
+    } else if (s.kind === "arc") {
+      const ccw = pointInPolygon(s.c.x, s.c.y, poly) === loopCCW;
+      const a0 = (s.a0 * Math.PI) / 180;
+      const a1 = (s.a1 * Math.PI) / 180;
+      out.push({ kind: "arc", c: s.c, r: s.r, a0: ccw ? a0 : a1, a1: ccw ? a1 : a0, ccw });
+    } else if (s.kind === "poly") {
+      const pts = s.pts;
+      for (let i = 0; i + 1 < pts.length; i++) {
+        if (pts[i]!.x !== pts[i + 1]!.x || pts[i]!.y !== pts[i + 1]!.y) {
+          out.push({ kind: "line", p1: pts[i]!, p2: pts[i + 1]! });
+        }
+      }
+    } else {
+      return null;
+    }
+  }
+  return out.length ? out : null;
+}
+
 function classSegsToGeomSegs(segs: ClassSeg[], poly: Pt[]): Seg[] | null {
   if (!segs.length || !poly.length) return null;
   if (segs.some((s) => s.kind === "circle" || s.kind === "poly")) return null;
@@ -1845,6 +1886,14 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
   ) {
     delete e0.facing_outlines_mm;
   }
+  // v426tabbedfirstseg: the first-segment record describes
+  // a SINGLE contour's placed-0 diagonal; a merged layer
+  // is multi-contour (placed-0 loops reposition/plunge to
+  // zBot and fly flat exact), so the record drops on any
+  // merge rather than pricing one wire's segment for the
+  // union. The incoming key is likewise not copied (no
+  // case below handles it).
+  delete e0.first_seg_mm;
   for (const [k, v] of Object.entries(incoming) as [keyof LayerEstimate, unknown][]) {
     if (k === "perimeter_mm" || k === "area_mm2") {
       (e0 as Record<string, number>)[k] = pyRound(((e0[k] as number) ?? 0) + (v as number), 3);
@@ -5751,6 +5800,18 @@ async function classifySolid(
     if (tcGap !== null && tcGap < Math.min(tbb[2] - tbb[0], tbb[3] - tbb[1])) {
       tcEst.loop_outlines = [outlineSegRecords(tc.segs)];
     }
+    // First-segment record (v426tabbedfirstseg): this
+    // wire's placed-0 diagonal segment form, measured on
+    // the generator contour (profileFirstSegRecord). A
+    // merge of wires drops it (mergeLayerEstimate) — a
+    // multi-contour layer's placed-0 loops fly flat.
+    {
+      const geom = firstSegGeomSegs(tc.segs, tc.poly);
+      const rec = geom
+        ? profileFirstSegRecord({ layer: "", segs: geom, closed: true }, false)
+        : null;
+      if (rec !== null) tcEst.first_seg_mm = rec;
+    }
     addLayer(name, "profile", 0.0, thickness, tc.segs, {
       est: tcEst,
     });
@@ -5964,6 +6025,19 @@ async function classifySolid(
   // capLeadIn flies (estProfile + entryExit together). The
   // facing est below does not carry it.
   if (profileSegs.length) profEst.outline_segs = [outlineSegRecords(profileSegs)];
+  // First-segment record (v426tabbedfirstseg): the outer
+  // contour's placed-0 diagonal segment form (reversed +
+  // farthest-point rotation, profileFirstSegRecord). The
+  // facing est does not carry it (fixFacingLayers copies
+  // fields explicitly; a facing layer prices no tabbed
+  // bottom diagonal).
+  {
+    const geom = firstSegGeomSegs(profileSegs, profilePoly);
+    const rec = geom
+      ? profileFirstSegRecord({ layer: "", segs: geom, closed: true }, true)
+      : null;
+    if (rec !== null) profEst.first_seg_mm = rec;
+  }
   addLayer("PROFILE_THRU", "profile", 0.0, thickness, profileSegs, { est: profEst });
 
   // ---- facing (B16): stock thicker than the part gets a facing

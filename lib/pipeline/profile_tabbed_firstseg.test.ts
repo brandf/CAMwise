@@ -47,6 +47,7 @@ import {
   type PlanInputLayer,
 } from "./toolplan.ts";
 import type { ToolplanConfig } from "../model/index.ts";
+import { mergeLayerEstimate } from "./classify.ts";
 
 const CFG: ToolplanConfig = {
   feed_mm_s: null,
@@ -238,5 +239,15 @@ describe("estProfile: placed-0 diagonal exact from first_seg_mm", () => {
     expect(estProfile(bad, tool, stCount0)).toBe(
       estProfile(layer("THROUGH_CUT", 216, 10, 1), tool, stCount0),
     );
+  });
+
+  test("merge drops the record (merged = multi-contour, flat exact)", () => {
+    const e0 = { perimeter_mm: 216, first_seg_mm: [100, -2, 9.525] as [number, number, number] };
+    mergeLayerEstimate(e0, { perimeter_mm: 216, first_seg_mm: [100, -2, 9.525] });
+    expect(e0.first_seg_mm).toBeUndefined();
+    expect(e0.perimeter_mm).toBe(432);
+    const e1 = { perimeter_mm: 216, first_seg_mm: [100, -2, 9.525] as [number, number, number] };
+    mergeLayerEstimate(e1, { perimeter_mm: 100 });
+    expect(e1.first_seg_mm).toBeUndefined();
   });
 });

@@ -1688,6 +1688,128 @@ export function loopTrimEvents(
   return events.length > 0 ? events : null;
 }
 
+/** The generator's first bottom-traversal segment length
+ * at offset distance d (v426tabbedfirstseg): the contour
+ * buildProfile flies — offsetLoopAll(loop, -d) as emitted
+ * for a through-cut (climb), offsetLoopAll(loop, +d)
+ * reversed and rotated to its farthest point for an outer
+ * profile — first segment's length, or null when the
+ * offset does not form exactly one lobe (vanished or
+ * lobe-split: the placed-0 diagonal is then not this
+ * segment's, and no record may claim it). The farthest /
+ * rotate steps mirror execution/toolpaths.ts
+ * (farthestPoint's epsilon tie-break, rotateLoopStart's
+ * split) — geometry cannot import execution; the flown
+ * pin in tabbed_firstseg.test.ts holds the mirror to the
+ * generator. Grain/conventional reversal is not modelled
+ * (the estimator prices the climb default everywhere). */
+function profileFirstSegAt(loop: Loop, d: number, outer: boolean): number | null {
+  const offs = offsetLoopAll(loop, outer ? d : -d);
+  if (offs.length !== 1 || !offs[0]!.length) return null;
+  let segs = offs[0]!;
+  if (outer) {
+    segs = [...segs].reverse().map(segReverse);
+    const pts = loopPoints({ segs });
+    if (!pts.length) return null;
+    const c = {
+      x: pts.reduce((a, p) => a + p.x, 0) / pts.length,
+      y: pts.reduce((a, p) => a + p.y, 0) / pts.length,
+    };
+    const ds = pts.map((p) => dist(p, c));
+    const R = Math.max(...ds);
+    const eps = 1e-6 * Math.max(R, 1);
+    let p = pts[0]!;
+    for (let i = 0; i < pts.length; i++) {
+      if (ds[i]! >= R - eps) { p = pts[i]!; break; }
+    }
+    // rotateLoopStart mirror: split the seg containing p.
+    let hit = -1, hitT = 0, hitD = Infinity;
+    segs.forEach((s, i) => {
+      if (s.kind === "line") {
+        const dx = s.p2.x - s.p1.x, dy = s.p2.y - s.p1.y;
+        const L2 = dx * dx + dy * dy;
+        if (L2 < 1e-12) return;
+        const t = ((p.x - s.p1.x) * dx + (p.y - s.p1.y) * dy) / L2;
+        if (t < -0.001 || t > 1.001) return;
+        const dd = dist(p, { x: s.p1.x + t * dx, y: s.p1.y + t * dy });
+        if (dd < hitD) { hit = i; hitT = Math.min(1, Math.max(0, t)); hitD = dd; }
+      } else {
+        if (Math.abs(dist(p, s.c) - s.r) > 0.05) return;
+        const a = Math.atan2(p.y - s.c.y, p.x - s.c.x);
+        const span = norm(s.ccw ? s.a1 - s.a0 : s.a0 - s.a1) || TAU;
+        const rel = s.ccw ? norm(a - s.a0) : norm(s.a0 - a);
+        if (rel > span + 0.01) return;
+        if (Math.abs(dist(p, s.c) - s.r) < hitD) {
+          hit = i; hitT = rel / span; hitD = Math.abs(dist(p, s.c) - s.r);
+        }
+      }
+    });
+    if (hit >= 0 && hitD <= 0.05) {
+      const s = segs[hit]!;
+      const before = segs.slice(0, hit), after = segs.slice(hit + 1);
+      if (hitT < 0.01) segs = [...segs.slice(hit), ...before];
+      else if (hitT > 0.99) segs = [...after, ...segs.slice(0, hit + 1)];
+      else if (s.kind === "line") {
+        segs = [
+          { kind: "line", p1: p, p2: s.p2 },
+          ...after, ...before,
+          { kind: "line", p1: s.p1, p2: p },
+        ];
+      } else {
+        const span = norm(s.ccw ? s.a1 - s.a0 : s.a0 - s.a1) || TAU;
+        const aMid = s.ccw ? s.a0 + span * hitT : s.a0 - span * hitT;
+        segs = [
+          { kind: "arc", c: s.c, r: s.r, a0: aMid, a1: s.a1, ccw: s.ccw },
+          ...after, ...before,
+          { kind: "arc", c: s.c, r: s.r, a0: s.a0, a1: aMid, ccw: s.ccw },
+        ];
+      }
+    }
+  }
+  const len = segLength(segs[0]!);
+  return Number.isFinite(len) && len > 0 ? len : null;
+}
+
+/** The first-segment record [a, b, dMax] (v426tabbed-
+ * firstseg, tabbedplaced0 §4.1): seg(d) = a + b*d, fit on
+ * the generator contour at d = 0.25/0.5 and verified at
+ * ascending samples (standard tool radii and between)
+ * until the linear regime breaks — an arc vanishing
+ * (rounded rect through: constant 30 until d > r, then
+ * 40 - 2d), the farthest point jumping corners (outer
+ * rounded rect / L), the offset vanishing or splitting.
+ * dMax is the last verified sample (floored 3 dp); the
+ * estimator prices the exact diagonal inside the window
+ * and the tabThick/feed bound outside it. Tolerance
+ * 0.02 mm of seg: the diagonal extra's sensitivity to seg
+ * is below 1, so the price error stays under 0.02/feed
+ * seconds. Null when no window verifies (a loop vanishing
+ * at d = 0.25, an implausible slope — a circle's |b| =
+ * 2*pi is the legit extreme). a/b round to 3 dp like the
+ * other est fields. */
+export function profileFirstSegRecord(
+  loop: Loop,
+  outer: boolean,
+): [number, number, number] | null {
+  const SAMPLES = [0.25, 0.5, 0.794, 1, 1.588, 2, 2.381, 3.175, 4, 4.763, 6.35, 8, 9.525, 12];
+  const s0 = profileFirstSegAt(loop, SAMPLES[0]!, outer);
+  const s1 = profileFirstSegAt(loop, SAMPLES[1]!, outer);
+  if (s0 === null || s1 === null) return null;
+  const b = (s1 - s0) / (SAMPLES[1]! - SAMPLES[0]!);
+  const a = s0 - b * SAMPLES[0]!;
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
+  if (Math.abs(b) > 7 || a < -0.02 || a > 10000) return null;
+  let dMax = SAMPLES[1]!;
+  for (let i = 2; i < SAMPLES.length; i++) {
+    const d = SAMPLES[i]!;
+    const s = profileFirstSegAt(loop, d, outer);
+    if (s === null || Math.abs(s - (a + b * d)) > 0.02) break;
+    dMax = d;
+  }
+  const r3 = (v: number) => Math.round(v * 1000) / 1000;
+  return [r3(Math.max(0, a)), r3(b), Math.floor(dMax * 1000) / 1000];
+}
+
 // Parameter t in (0,1) when p lies on segment ab (within 1e-7 mm),
 // else null. A point at/near an endpoint is already a vertex of
 // the walk, so it is not an intersection to insert.
