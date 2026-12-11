@@ -11072,6 +11072,235 @@ function hookLocalCorrectionOnce(
  * rides v426mouthclosedbite (DONE awaiting cohort merge);
  * this consumer + scaled margin is the composition point —
  * whichever lands second keeps the scaled margin line. */
+/** Lobe-window envelope delta (v426lobewindowprice,
+ * shallowslantlobe §4.1): inside the window the flown
+ * contour replaces the bridged mouth section
+ * (2d*asin(w/2d)) with the trimmed offset envelope of the
+ * shallow chain — raw offset pieces (finite segs, convex
+ * join arcs, concave miter extensions, mouth-neighbour
+ * stubs) split at crossings, kept where the midpoint
+ * stands at distance >= d-0.02 from the outline and
+ * outside the material, clipped to the mouth span. Two
+ * regimes (probe grid, battery §0): when a mouth arc's
+ * gouge guard refuses (5-degree sampling vs the
+ * non-incident chain, within d-0.05) and the raw miter
+ * spike does not cross itself, the generator flies the
+ * spike (trap w8b6h2 d4.7625, w12b10h2 d6.35/7.94);
+ * otherwise the trimming offsetter flies the arc
+ * envelope (kept pieces additionally within d+0.1 of the
+ * outline, which rejects the spike stubs the arc form
+ * replaces). Window grid worst err 0.075 mm contour,
+ * most cells exact. Returns envelope section minus the
+ * bridged section. */
+function lobeWindowDelta(
+  chain: { x: number; y: number }[],
+  w: number,
+  d: number,
+): number {
+  type Pt = { x: number; y: number };
+  type Piece =
+    | { kind: "line"; a: Pt; b: Pt }
+    | { kind: "arc"; c: Pt; r: number; a0: number; a1: number };
+  const ext = w + 2 * d + 5;
+  const outline: Pt[] = [{ x: w / 2 + ext, y: 0 }, ...chain, { x: -w / 2 - ext, y: 0 }];
+  const segs = outline.slice(0, -1).map((p, i) => {
+    const q = outline[i + 1]!;
+    const dx = q.x - p.x;
+    const dy = q.y - p.y;
+    const len = Math.hypot(dx, dy);
+    const dir = { x: dx / len, y: dy / len };
+    return { p, q, dir, n: { x: dir.y, y: -dir.x }, len };
+  });
+  const distSeg = (pt: Pt, p: Pt, q: Pt): number => {
+    const dx = q.x - p.x;
+    const dy = q.y - p.y;
+    const l2 = dx * dx + dy * dy;
+    const t = Math.max(0, Math.min(1, ((pt.x - p.x) * dx + (pt.y - p.y) * dy) / l2));
+    return Math.hypot(pt.x - (p.x + t * dx), pt.y - (p.y + t * dy));
+  };
+  const distOutline = (pt: Pt): number =>
+    Math.min(...segs.map((s) => distSeg(pt, s.p, s.q)));
+  const inVoid = (pt: Pt): boolean => {
+    if (pt.y >= -1e-9) return true;
+    let inside = false;
+    for (let a = 0, b = chain.length - 1; a < chain.length; b = a++) {
+      const pa = chain[a]!;
+      const pb = chain[b]!;
+      if (
+        pa.y > pt.y !== pb.y > pt.y &&
+        pt.x < ((pb.x - pa.x) * (pt.y - pa.y)) / (pb.y - pa.y) + pa.x
+      ) {
+        inside = !inside;
+      }
+    }
+    return inside;
+  };
+  const envelope = (arcAlways: boolean): { S: number; refused: boolean; crosses: boolean } => {
+    const off = segs.map((s) => ({
+      a: { x: s.p.x + d * s.n.x, y: s.p.y + d * s.n.y },
+      b: { x: s.q.x + d * s.n.x, y: s.q.y + d * s.n.y },
+    }));
+    const joins: (Piece | null)[] = [];
+    let refused = false;
+    for (let i = 0; i + 1 < segs.length; i++) {
+      const s0 = segs[i]!;
+      const s1 = segs[i + 1]!;
+      const v = s0.q;
+      const cross = s0.dir.x * s1.dir.y - s0.dir.y * s1.dir.x;
+      if (Math.abs(cross) < 1e-12) {
+        joins.push(null);
+        continue;
+      }
+      if (cross > 0) {
+        const a0 = Math.atan2(s0.n.y, s0.n.x);
+        let sweep = Math.atan2(s1.n.y, s1.n.x) - a0;
+        while (sweep > Math.PI) sweep -= 2 * Math.PI;
+        while (sweep < -Math.PI) sweep += 2 * Math.PI;
+        let gouges = false;
+        const steps = Math.max(1, Math.ceil(Math.abs(sweep) / (Math.PI / 36)));
+        for (let k = 0; k <= steps && !gouges; k++) {
+          const a = a0 + (sweep * k) / steps;
+          const pt = { x: v.x + d * Math.cos(a), y: v.y + d * Math.sin(a) };
+          for (let j = 0; j < segs.length; j++) {
+            if (j === i || j === i + 1) continue;
+            if (distSeg(pt, segs[j]!.p, segs[j]!.q) < d - 0.05) {
+              gouges = true;
+              break;
+            }
+          }
+        }
+        if (gouges) refused = true;
+        if (arcAlways || !gouges) {
+          joins.push({ kind: "arc", c: v, r: d, a0, a1: a0 + sweep });
+          continue;
+        }
+      }
+      const p = off[i]!.a;
+      const e = s0.dir;
+      const q = off[i + 1]!.a;
+      const f = s1.dir;
+      const den = e.x * f.y - e.y * f.x;
+      if (Math.abs(den) < 1e-12) {
+        joins.push(null);
+        continue;
+      }
+      const t = ((q.x - p.x) * f.y - (q.y - p.y) * f.x) / den;
+      const m = { x: p.x + e.x * t, y: p.y + e.y * t };
+      off[i]!.b = m;
+      off[i + 1]!.a = m;
+      joins.push(null);
+    }
+    const pieces: Piece[] = [];
+    for (let i = 0; i < segs.length; i++) {
+      pieces.push({ kind: "line", a: off[i]!.a, b: off[i]!.b });
+      if (i < joins.length && joins[i]) pieces.push(joins[i]!);
+    }
+    const lines = pieces.filter(
+      (p): p is Extract<Piece, { kind: "line" }> => p.kind === "line",
+    );
+    const arcs = pieces.filter(
+      (p): p is Extract<Piece, { kind: "arc" }> => p.kind === "arc",
+    );
+    let crosses = false;
+    for (let i = 0; i < lines.length && !crosses; i++) {
+      for (let j = i + 2; j < lines.length; j++) {
+        const A = lines[i]!;
+        const B = lines[j]!;
+        const dx = A.b.x - A.a.x;
+        const dy = A.b.y - A.a.y;
+        const ex = B.b.x - B.a.x;
+        const ey = B.b.y - B.a.y;
+        const den = dx * ey - dy * ex;
+        if (Math.abs(den) < 1e-12) {
+          if (
+            Math.abs(dy) < 1e-12 &&
+            Math.abs(ey) < 1e-12 &&
+            Math.abs(A.a.y - B.a.y) < 1e-9
+          ) {
+            const lo = Math.max(Math.min(A.a.x, A.b.x), Math.min(B.a.x, B.b.x));
+            const hi = Math.min(Math.max(A.a.x, A.b.x), Math.max(B.a.x, B.b.x));
+            if (hi - lo > 0.01) crosses = true;
+          }
+          continue;
+        }
+        const t = ((B.a.x - A.a.x) * ey - (B.a.y - A.a.y) * ex) / den;
+        const u = ((B.a.x - A.a.x) * dy - (B.a.y - A.a.y) * dx) / den;
+        if (t > 0.001 && t < 0.999 && u > 0.001 && u < 0.999) crosses = true;
+      }
+    }
+    let S = 0;
+    const distCap = arcAlways ? d + 0.1 : Infinity;
+    for (const pc of lines) {
+      const dx = pc.b.x - pc.a.x;
+      const dy = pc.b.y - pc.a.y;
+      const ts = [0, 1];
+      for (const other of lines) {
+        if (other === pc) continue;
+        const ex = other.b.x - other.a.x;
+        const ey = other.b.y - other.a.y;
+        const den = dx * ey - dy * ex;
+        if (Math.abs(den) < 1e-12) continue;
+        const t = ((other.a.x - pc.a.x) * ey - (other.a.y - pc.a.y) * ex) / den;
+        const u = ((other.a.x - pc.a.x) * dy - (other.a.y - pc.a.y) * dx) / den;
+        if (t > 0 && t < 1 && u > 0 && u < 1) ts.push(t);
+      }
+      for (const arc of arcs) {
+        const fx = pc.a.x - arc.c.x;
+        const fy = pc.a.y - arc.c.y;
+        const A = dx * dx + dy * dy;
+        const B = 2 * (fx * dx + fy * dy);
+        const C = fx * fx + fy * fy - arc.r * arc.r;
+        const disc = B * B - 4 * A * C;
+        if (disc < 0 || A < 1e-12) continue;
+        for (const sgn of [1, -1]) {
+          const t = (-B + sgn * Math.sqrt(disc)) / (2 * A);
+          if (t > 0 && t < 1) ts.push(t);
+        }
+      }
+      if (Math.abs(dx) > 1e-12) {
+        for (const xb of [-w / 2, w / 2]) {
+          const t = (xb - pc.a.x) / dx;
+          if (t > 0 && t < 1) ts.push(t);
+        }
+      }
+      ts.sort((a, b) => a - b);
+      for (let i = 0; i + 1 < ts.length; i++) {
+        const t0 = ts[i]!;
+        const t1 = ts[i + 1]!;
+        if (t1 - t0 < 1e-12) continue;
+        const mid = {
+          x: pc.a.x + (dx * (t0 + t1)) / 2,
+          y: pc.a.y + (dy * (t0 + t1)) / 2,
+        };
+        if (mid.x < -w / 2 - 1e-9 || mid.x > w / 2 + 1e-9) continue;
+        const dd = distOutline(mid);
+        if (dd >= d - 0.02 && dd <= distCap && inVoid(mid)) {
+          S += Math.hypot(dx, dy) * (t1 - t0);
+        }
+      }
+    }
+    for (const pc of arcs) {
+      const steps = 1440;
+      for (let i = 0; i < steps; i++) {
+        const a = pc.a0 + ((pc.a1 - pc.a0) * (i + 0.5)) / steps;
+        const mid = {
+          x: pc.c.x + pc.r * Math.cos(a),
+          y: pc.c.y + pc.r * Math.sin(a),
+        };
+        if (mid.x < -w / 2 - 1e-9 || mid.x > w / 2 + 1e-9) continue;
+        const dd = distOutline(mid);
+        if (dd >= d - 0.02 && dd <= distCap && inVoid(mid)) {
+          S += (Math.abs(pc.a1 - pc.a0) * pc.r) / steps;
+        }
+      }
+    }
+    return { S, refused, crosses };
+  };
+  const arc = envelope(true);
+  const miter = envelope(false);
+  const S = miter.refused && !miter.crosses ? miter.S : arc.S;
+  return S - 2 * d * Math.asin(Math.min(1, w / (2 * d)));
+}
 function outerContourPerim(
   e: PlanInputLayer["est"],
   perim: number,
@@ -11710,13 +11939,53 @@ function outerContourPerim(
     },
   );
   const bridging = channels.filter(([w, , , clr]) => d > w / 2 && d >= clr);
-  // Single trimPath boolean OR across filled notch,
-  // bridging channel, and lobe-band bridge: the
-  // shallow-notch delta subtracts once however many
-  // records switch the loop (elbowlobeband flag).
+  // Lobe-window envelope (v426lobewindowprice,
+  // shallowslantlobe §4.1): a shallow line-chain excursion
+  // whose spike lobe survives past the channel clearance
+  // flies the trimmed offset envelope inside the window
+  // clearance <= d < lobeDeath, neither factor nor bridged
+  // (trap w12b2h3 bridged err +2.478 at d 6.35, trap
+  // w8b6h2 factor -1.228 / bridged -0.975 at d 4.7625).
+  // The record delta prices the envelope on the bridged
+  // section (lobeWindowDelta); past lobeDeath the bridged
+  // price is exact. Hostile records (non-finite, mouth
+  // past 50, death not past mouth/2, clearance not below
+  // death, interior pts widening / above the mouth /
+  // deeper than the mouth, odd tail) price nothing.
+  const lobeField = e.contour_outer_lobe_windows;
+  const lobeWindows = (Array.isArray(lobeField) ? lobeField : []).filter(
+    (entry): entry is number[] => {
+      if (!Array.isArray(entry) || entry.length < 7 || entry.length % 2 === 0) {
+        return false;
+      }
+      const [w, death, clr] = entry as number[];
+      if (
+        typeof w !== "number" || !Number.isFinite(w) || w <= 0 || w > 50 ||
+        typeof death !== "number" || !Number.isFinite(death) ||
+        death <= w / 2 || death > 100 ||
+        typeof clr !== "number" || !Number.isFinite(clr) ||
+        clr <= 0 || clr >= death
+      ) {
+        return false;
+      }
+      for (let k = 3; k + 1 < entry.length; k += 2) {
+        const x = entry[k]!;
+        const y = entry[k + 1]!;
+        if (
+          typeof x !== "number" || !Number.isFinite(x) ||
+          Math.abs(x) > w / 2 + 0.01 ||
+          typeof y !== "number" || !Number.isFinite(y) ||
+          y > 0.01 || y < -w
+        ) {
+          return false;
+        }
+      }
+      return d > w / 2 && d >= clr && d < death;
+    },
+  );
   const trimPath =
     contours === 1 &&
-    (anyFilled || anyBottomTrim || bridging.length > 0 || lobeCorr.length > 0 || gapCorr.length > 0);
+    (anyFilled || anyBottomTrim || bridging.length > 0 || lobeCorr.length > 0 || gapCorr.length > 0 || lobeWindows.length > 0);
   for (const corr of lobeCorr) exact -= corr;
   for (const rec of notchRecords) {
     const w = rec[0]!;
@@ -11908,6 +12177,15 @@ function outerContourPerim(
   // merged layers keep the per-record form.
   for (const m of bottomModels) {
     exact += trimPath ? m.envelope : m.corr;
+  }
+  for (const rec of lobeWindows) {
+    const w = rec[0]!;
+    const chain = [{ x: w / 2, y: 0 }];
+    for (let k = 3; k + 1 < rec.length; k += 2) {
+      chain.push({ x: rec[k]!, y: rec[k + 1]! });
+    }
+    chain.push({ x: -w / 2, y: 0 });
+    exact += lobeWindowDelta(chain, w, d);
   }
   // Concave-arc vanish (see above): past d = r the arc drops
   // and the neighbours miter-trim. A flagged shallow dip
@@ -21011,6 +21289,7 @@ export function fixFacingLayers(
         // shallow spread overwrote it, aliasing entries).
         ...(outerNotchesCopy ? { contour_outer_notches: outerNotchesCopy } : {}),
         ...(outerChannelsCopy ? { contour_outer_channels: outerChannelsCopy } : {}),
+        ...(pest.contour_outer_lobe_windows ? { contour_outer_lobe_windows: pest.contour_outer_lobe_windows.map((r) => [...r]) } : {}),
         ...(outerLobesCopy ? { contour_outer_lobes: outerLobesCopy } : {}),
         ...(stairTreadsCopy ? { contour_stair_treads: stairTreadsCopy } : {}),
         ...(landRisersCopy ? { contour_land_risers: landRisersCopy } : {}),

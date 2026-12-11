@@ -2634,6 +2634,9 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
       // v426nonrecttrimrecord: outer-channel trim records
       // concatenate (per outline), like contour_outer_notches.
       e0.contour_outer_channels = [...tupleRecords<[number, number, number, number]>(e0.contour_outer_channels), ...tupleRecords<[number, number, number, number]>(v)];
+    } else if (k === "contour_outer_lobe_windows") {
+      // v426lobewindowprice: lobe-window records concatenate (per outline), like channels.
+      e0.contour_outer_lobe_windows = [...tupleRecords<number[]>(e0.contour_outer_lobe_windows), ...tupleRecords<number[]>(v)];
     } else if (k === "contour_short_segments") {
       // v426shortsegmentrecord: short mixed-segment records
       // concatenate (per outline), like contour_outer_notches.
@@ -9124,6 +9127,18 @@ async function classifySolid(
       pyRound(fexc, 3),
       Math.ceil(clr * 1000) / 1000,
     ]);
+  // Lobe-window records (v426lobewindowprice):
+  // [mouth, lobeDeath, clearance, interior pts]; death
+  // rounds DOWN and clearance UP so the rounded record
+  // never prices the envelope outside the measured window.
+  const contourOuterLobeWindows: number[][] = contour.outerLobeWindows.map(
+    (rec) => [
+      pyRound(rec[0]!, 3),
+      Math.floor(rec[1]! * 1000) / 1000,
+      Math.ceil(rec[2]! * 1000) / 1000,
+      ...rec.slice(3).map((v) => pyRound(v, 3)),
+    ],
+  );
   // Short mixed-segment records (v426shortsegmentrecord):
   // length per concave/convex segment, rounded like the
   // other est fields.
@@ -9287,6 +9302,7 @@ async function classifySolid(
   if (contourStairTreads.length) profEst.contour_stair_treads = contourStairTreads;
   if (contourLandRisers.length) profEst.contour_land_risers = contourLandRisers;
   if (contourOuterBottomNotches.length) profEst.contour_outer_bottom_notches = contourOuterBottomNotches;
+  if (contourOuterLobeWindows.length) profEst.contour_outer_lobe_windows = contourOuterLobeWindows;
   if (contourKinkJoinsOut.length) profEst.contour_kink_joins_out = contourKinkJoinsOut;
   if (contourArcBites.length) profEst.contour_arc_bites = contourArcBites;
   if (contourInwardMax !== undefined) profEst.contour_inward_max_mm = contourInwardMax;
@@ -9456,6 +9472,7 @@ async function classifySolid(
         ...(contourStairTreads.length ? { contour_stair_treads: contourStairTreads } : {}),
         ...(contourLandRisers.length ? { contour_land_risers: contourLandRisers } : {}),
         ...(contourOuterBottomNotches.length ? { contour_outer_bottom_notches: contourOuterBottomNotches } : {}),
+        ...(contourOuterLobeWindows.length ? { contour_outer_lobe_windows: contourOuterLobeWindows.map((r) => [...r]) } : {}),
         ...(contourKinkJoinsOut.length ? { contour_kink_joins_out: contourKinkJoinsOut } : {}),
         ...(contourArcBites.length ? { contour_arc_bites: contourArcBites } : {}),
         ...(contourInwardMax !== undefined ? { contour_inward_max_mm: contourInwardMax } : {}),

@@ -2210,6 +2210,18 @@ function kinkJoinWindowsOut(
  * mouth junctions carry no record either: their trim
  * terms already price the mouth form (filled bridge /
  * V refusal excess), so a record there would double-count.
+ * `outerLobeWindows` (v426lobewindowprice,
+ * shallowslantlobe §4.1) is the shallow line-chain
+ * companion: one [mouth, lobeDeath, clearance, interior
+ * chain pts in the mouth frame] per accepted channel
+ * candidate of 3-4 line segs, depth <= mouth,
+ * non-widening, whose spike lobe survives past the
+ * clearance (lobeDeath > max(mouth/2, clearance)). Inside
+ * the window neither factor nor bridged price is flown —
+ * the trimmed offset envelope of the chain is — so
+ * outerContourPerim prices the envelope delta on the
+ * bridged section from this record; past lobeDeath the
+ * bridged price is exact and the record is inert.
  * `kinkJoinsOut` (v426kinkfinish, kinkstub §4.3) is the
  * OUTWARD form of the same junction: on the outward offset
  * (outer profile rough/finish) the generator flies a plain
@@ -3251,6 +3263,7 @@ export function contourFactors(segs: ClassSeg[]): {
   // elbowlobeband / shallowbottomtrim forms, not a second
   // trim term here (far_shadow_trim_census.test.ts).
   const outerChannels: [number, number, number, number][] = [];
+  const outerLobeWindows: number[][] = [];
   if (n >= 6) {
     const ws = result.walkSegs;
     type Cand = {
@@ -3260,6 +3273,9 @@ export function contourFactors(segs: ClassSeg[]): {
       len: number;
       factor: number;
       pts: Pt[];
+      local: Pt[];
+      maxDepth: number;
+      lineChain: boolean;
     };
     const cands: Cand[] = [];
     for (let i = 0; i < n; i++) {
@@ -3345,7 +3361,22 @@ export function contourFactors(segs: ClassSeg[]): {
         const fexc = factor + turnD;
         if (!Number.isFinite(fexc) || Math.abs(fexc) > 100) continue;
         if (idx.some((k) => notchOwned.has(k) || bottomUsed.has(k) || vNotchSegIdx.has(k))) continue; // channel scan excludes bottom-notch + V-notch chains
-        cands.push({ i, idx: [...idx], w, len, factor: fexc, pts: [...pts] });
+        cands.push({
+          i,
+          idx: [...idx],
+          w,
+          len,
+          factor: fexc,
+          pts: [...pts],
+          // Mouth-frame chain pts for the lobe-window record:
+          // x from +w/2 (A) to -w/2 (D), y = -depth.
+          local: pts.map((p) => ({
+            x: w / 2 - ((p.x - A.x) * ux + (p.y - A.y) * uy),
+            y: -sign * (ux * (p.y - A.y) - uy * (p.x - A.x)),
+          })),
+          maxDepth,
+          lineChain: idx.every((k) => ws[k]!.kind === "line"),
+        });
       }
     }
     cands.sort((a, b) => a.w - b.w || b.idx.length - a.idx.length);
@@ -3510,6 +3541,90 @@ export function contourFactors(segs: ClassSeg[]): {
         c.factor,
         Math.max(best + step * 0.75, lobe),
       ]);
+      // Drain stack2 landing: record clearance stays the
+      // pre-lobe inradius clearance the slice priced from;
+      // HEAD shallowslant raises the channel clearance above.
+      const clearance = best + step * 0.75;
+      // Lobe-window record (v426lobewindowprice): shallow
+      // line chains (trap/penta) whose spike lobe survives
+      // past the clearance. Lobe death per chain point p
+      // with void-side normal n: the offset point p + d*n
+      // enters a mouth corner's arc when |p-C|^2 +
+      // 2d*n.(p-C) = 0; the earlier corner governs, and a
+      // candidate counts only if the offset point just
+      // below death stands past the mouth line at distance
+      // >= d from the whole chain (a genuine offset
+      // boundary point — rejects chamber/deep points whose
+      // formal death is huge). Sampled 17 pts per seg.
+      if (
+        c.lineChain &&
+        c.idx.length >= 3 &&
+        c.idx.length <= 4 &&
+        c.maxDepth <= c.w &&
+        c.local.every(
+          (p) => p.x >= -c.w / 2 - 0.01 && p.x <= c.w / 2 + 0.01 && p.y <= 0.01,
+        )
+      ) {
+        const chain = c.local;
+        const corners = [chain[0]!, chain[chain.length - 1]!];
+        const chainSegs = chain.slice(0, -1).map((p, k) => {
+          const q = chain[k + 1]!;
+          const dx = q.x - p.x;
+          const dy = q.y - p.y;
+          const segLen = Math.hypot(dx, dy);
+          const dir = { x: dx / segLen, y: dy / segLen };
+          return { p, q, dir, n: { x: dir.y, y: -dir.x }, segLen };
+        });
+        const distChain = (pt: Pt): number =>
+          Math.min(
+            ...chainSegs.map((s) => {
+              const tt = Math.max(
+                0,
+                Math.min(
+                  1,
+                  ((pt.x - s.p.x) * s.dir.x + (pt.y - s.p.y) * s.dir.y) / s.segLen,
+                ),
+              );
+              return Math.hypot(
+                pt.x - (s.p.x + s.dir.x * s.segLen * tt),
+                pt.y - (s.p.y + s.dir.y * s.segLen * tt),
+              );
+            }),
+          );
+        let death = 0;
+        for (const s of chainSegs) {
+          if (!(s.segLen > 1e-9)) continue;
+          for (let k = 0; k <= 16; k++) {
+            const tt = k / 16;
+            const p = {
+              x: s.p.x + (s.q.x - s.p.x) * tt,
+              y: s.p.y + (s.q.y - s.p.y) * tt,
+            };
+            for (const corner of corners) {
+              const den = -2 * (s.n.x * (p.x - corner.x) + s.n.y * (p.y - corner.y));
+              if (den <= 1e-9) continue;
+              const cand =
+                ((p.x - corner.x) ** 2 + (p.y - corner.y) ** 2) / den;
+              if (cand <= c.w / 2 || cand >= 100 || cand <= death) continue;
+              const q = {
+                x: p.x + s.n.x * cand * 0.999,
+                y: p.y + s.n.y * cand * 0.999,
+              };
+              if (q.y >= -0.01 && distChain(q) >= cand * 0.999 - 0.02) {
+                death = cand;
+              }
+            }
+          }
+        }
+        if (death > Math.max(c.w / 2, clearance) + 0.04) {
+          outerLobeWindows.push([
+            c.w,
+            death,
+            clearance,
+            ...chain.slice(1, -1).flatMap((p) => [p.x, p.y]),
+          ]);
+        }
+      }
     }
   }
   // Semicircular-bite neighbour records (v426arcbitemouth,
@@ -4148,7 +4263,7 @@ export function arcClusterCorrection(cluster: ContourArcCluster, toolR: number):
   const sharpDeltas = cluster.closed ? cluster.deltas.slice(0, m) : cluster.deltas;
   for (const d of sharpDeltas) estContrib -= toolR * 2 * Math.tan(d / 2);
   return flownContrib - estContrib;
-  return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, arcClusters, roundJoinsOut, kinkJoins, outerNotches, outerVNotches, outerBottomNotches, outerChannels, outerLobeWindows: [], shortSegments, stairTreads, landRisers, outerLobes: outerLobeRecords(result.walkSegs, sign), outerTabs, kinkJoinsOut, arcBites, arcBiteChains, arcBiteBoth, arcHooks, arcMouths, islandShortSegments };
+  return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, arcClusters, roundJoinsOut, kinkJoins, outerNotches, outerVNotches, outerBottomNotches, outerChannels, outerLobeWindows, shortSegments, stairTreads, landRisers, outerLobes: outerLobeRecords(result.walkSegs, sign), outerTabs, kinkJoinsOut, arcBites, arcBiteChains, arcBiteBoth, arcHooks, arcMouths, islandShortSegments };
 }
 
 /** Elbow/chamber lobe-band records (v426elbowlobeband,
