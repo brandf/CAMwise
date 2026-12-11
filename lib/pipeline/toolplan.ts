@@ -1009,6 +1009,107 @@ function plausibleCornerAngles(v: unknown): v is number[] {
       (a) => typeof a === "number" && Number.isFinite(a) && a >= 0 && a <= 360,
     )
   );
+/** Bogus-wide recorded wall_gap_mm on a merged multi-loop
+ * layer (recordedgapinfer §4.2, v426boguswiderecorded): the
+ * v426boguswallgap clamp bound is the island's bbox side gap
+ * against its HOST loop, but the planner clamped against the
+ * merged bbox (recorded 20 = merged gap, host gap 4.5:
+ * EM6.35 admitted full and silent) and estFinish read the
+ * host ring only under complete loop_index attribution
+ * (unattributed: priced full; generator flies the clean
+ * loop only). One shared proof for both consumers, never
+ * forked: per island whose recorded gap exceeds the proven
+ * bound by more than the 3 dp slack, the host loop (or -1)
+ * and the bound the effective gap clamps to. The host is
+ * proven only by an attributed loop_index whose ring bbox
+ * is plausible, inside the merged bbox, and contains the
+ * island, or — loop_index absent, a bogus present index
+ * never infers — by unique containment in exactly one ring
+ * bbox with every ring bbox plausible inside the merged
+ * bbox (a missing/bogus ring bbox cannot be excluded, so
+ * it proves nothing). Ambiguous complete candidates prove
+ * no host: the bound is the largest candidate gap, the
+ * sound upper bound on the true gap whichever loop hosts
+ * it, and the planner refuses whole when that clips. A
+ * child-contained island's gap is to the child wall and
+ * never resolves here. A consistent recorded gap (at or
+ * under the host bound) is not this arm and returns
+ * nothing — reentrant/narrow values are never clamped
+ * away. */
+interface BogusWideHost {
+  /** Proven host loop index, or -1 (ambiguous candidates). */
+  host: number;
+  /** Effective-gap clamp bound (host gap, or largest
+   * candidate gap when ambiguous), floored at 0. */
+  boundGapMm: number;
+}
+function bogusWideRecordedHosts(
+  layer: PlanInputLayer,
+): Map<number, BogusWideHost> {
+  const out = new Map<number, BogusWideHost>();
+  const e = layer.est;
+  const rings = e.loop_rings;
+  const loops = e.loop_count;
+  const merged = e.bbox_mm;
+  if (
+    rings === undefined || !plausibleLoopCount(loops) || loops < 2 ||
+    rings.length !== loops || !plausibleRecordBox(merged)
+  ) return out;
+  type Bbox = [number, number, number, number];
+  const inside = (inner: Bbox, outer: Bbox) =>
+    inner[0] >= outer[0] - 0.002 && inner[1] >= outer[1] - 0.002 &&
+    inner[2] <= outer[2] + 0.002 && inner[3] <= outer[3] + 0.002;
+  const sideGap = (ib: Bbox, lb: Bbox) =>
+    Math.min(ib[0] - lb[0], lb[2] - ib[2], ib[1] - lb[1], lb[3] - ib[3]);
+  const ringBox = (i: number): Bbox | null => {
+    const bb = rings[i]!.bbox_mm;
+    return plausibleRecordBox(bb) && inside(bb, merged) ? bb : null;
+  };
+  const childBoxes = (e.child_outers ?? [])
+    .map((c) => c.bbox_mm)
+    .filter((cb): cb is Bbox =>
+      plausibleRecordBox(cb) && inside(cb, merged) &&
+      (cb[2] - cb[0]) * (cb[3] - cb[1]) <
+        (merged[2] - merged[0]) * (merged[3] - merged[1]));
+  (e.islands ?? []).forEach((isl, ii) => {
+    const gap = isl.wall_gap_mm;
+    const ib = isl.bbox_mm;
+    if (
+      typeof gap !== "number" || !Number.isFinite(gap) || gap < 0 ||
+      !plausibleRecordBox(ib) || !inside(ib, merged) ||
+      childBoxes.some((cb) => inside(ib, cb))
+    ) return;
+    if (isl.loop_index !== undefined) {
+      // Attributed: the named host only, never reassigned.
+      if (
+        !Number.isInteger(isl.loop_index) ||
+        isl.loop_index < 0 || isl.loop_index >= loops
+      ) return;
+      const lb = ringBox(isl.loop_index);
+      if (lb === null || !inside(ib, lb)) return;
+      const hostGap = sideGap(ib, lb);
+      if (gap > hostGap + 0.002) {
+        out.set(ii, { host: isl.loop_index, boundGapMm: Math.max(0, hostGap) });
+      }
+      return;
+    }
+    // Unattributed: every ring bbox must be usable, else a
+    // loop that could host the island cannot be excluded.
+    const candidates: { host: number; gapMm: number }[] = [];
+    for (let i = 0; i < loops; i++) {
+      const lb = ringBox(i);
+      if (lb === null) return;
+      if (inside(ib, lb)) candidates.push({ host: i, gapMm: sideGap(ib, lb) });
+    }
+    if (candidates.length === 0) return;
+    const bound = Math.max(...candidates.map((c) => c.gapMm));
+    if (gap <= bound + 0.002) return;
+    out.set(ii, {
+      host: candidates.length === 1 ? candidates[0]!.host : -1,
+      boundGapMm: Math.max(0, bound),
+    });
+  });
+  return out;
 }
 
 /** The ledge test (width < 2*toolR and mouth <= 2*toolR, the
@@ -10277,6 +10378,23 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
         isl.loop_index! >= 0 && loops !== undefined && isl.loop_index! < loops
         ? isl.loop_index!
         : inferredIslandHost(layer, isl, islandChild.has(ii), mergedBb));
+        : inferredHost(isl, ii));
+    // prices as today below, never invented. A bogus-wide
+    // recorded gap resolves its host through the shared
+    // bogusWideRecordedHosts proof (v426boguswiderecorded);
+    // islandProvesClip's bbox proof against that host ring
+    // then decides the clip exactly as attributed, step-edge
+    // guard included — the overstated wall_gap itself earns
+    // no wall proof.
+    const rings = e.loop_rings;
+    const loops = e.loop_count;
+    const toolR = tool.dia_mm / 2.0;
+    const bogusWide = bogusWideRecordedHosts(layer);
+    const resolvedHosts = islands.map((isl, ii) =>
+      Number.isInteger(isl.loop_index) &&
+      isl.loop_index! >= 0 && loops !== undefined && isl.loop_index! < loops
+        ? isl.loop_index!
+        : bogusWide.get(ii)?.host ?? -1);
     if (
       rings !== undefined && loops !== undefined &&
       plausibleLoopCount(loops) && rings.length === loops &&
@@ -10287,6 +10405,8 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
         // containment alone also matches reentrant parent
         // islands and ambiguous equal hosts, which refuse.
         (resolvedHost[ii] !== null || childCompleted.has(ii)) &&
+        (resolvedHost[ii] !== null || islandChild.has(ii)) &&
+        resolvedHosts[ii]! >= 0 &&
         plausibleRecordPerim(isl.perim_mm) && islandPerimConsistent(isl) &&
         validBox(isl.bbox_mm))
     ) {
@@ -10316,6 +10436,11 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
             ? ring.bbox_mm
             : loops === 1 ? mergedBb : null;
           if (islandProvesClip(isl, loopBb, { perim: ring.perim_mm, shrink: ring.shrink })) clipped.add(host);
+          const ring = rings[resolvedHosts[ii]!]!;
+          const loopBb = validBox(ring.bbox_mm)
+            ? ring.bbox_mm
+            : loops === 1 ? mergedBb : null;
+          if (islandProvesClip(isl, loopBb, { perim: ring.perim_mm, shrink: ring.shrink })) clipped.add(resolvedHosts[ii]!);
         });
         if (clipped.size > 0) {
           // Price what flies: remaining loops, their islands,
@@ -10342,6 +10467,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
               hostChild !== undefined
                 ? clippedChildren.has(hostChild)
                 : clipped.has(resolvedHost[ii]!)
+                : clipped.has(resolvedHosts[ii]!)
             ) return;
             const contour = islandContourLen(isl, toolR);
             if (contour === null) return; // vanished: no contour, no entry
@@ -12190,9 +12316,17 @@ export function pricedTravelSeconds(ordered: readonly E3Entry[]): {
  * above that bound is geometrically impossible — the
  * effective gap clamps to the bound instead of trusting the
  * overstated value and selecting a finish the generator
- * clips. An island record with a degenerate bbox, or one
- * outside the layer bbox, is hand-written nonsense and is
- * refused outright, mirroring the estimator. An understated
+ * clips. On a merged layer the bound tightens to the proven
+ * host ring's bbox side gap (v426boguswiderecorded,
+ * bogusWideRecordedHosts — attributed, or unique ring-bbox
+ * containment with loop_index absent; ambiguous complete
+ * candidates clamp to the largest candidate gap and refuse
+ * whole, no/missing/bogus host proof stands as today), and
+ * that resolved host feeds the partial admission above
+ * exactly as attribution. An island record with a
+ * degenerate bbox, or one outside the layer bbox, is
+ * hand-written nonsense and is refused outright, mirroring
+ * the estimator. An understated
  * wall_gap_mm cannot be refuted from stored fields (a
  * reentrant face can sit anywhere inside the bbox gap) and
  * is trusted exactly as a classifier value. With no usable
@@ -12310,6 +12444,21 @@ function islandFinishClip(
   const absentProofGap = (isl: (typeof islands)[number]): number | null => {
     const rings0 = e.loop_rings;
     const loops0 = e.loop_count;
+  // Bogus-wide recorded gap (v426boguswiderecorded): clamp
+  // to the proven host bound, not the merged bbox — the
+  // shared proof estFinish subtracts by. ONE resolved-host
+  // definition for the planner partial gate below:
+  // attributed loop_index, else the bogus-wide proven host,
+  // else the gap <= 0.01 unique-containment inference
+  // (v426gapzeroasym, planner-only; estFinish's hairline
+  // bound stands). Ambiguous bogus-wide candidates resolve
+  // to -1 (refuse whole at the bound); a bogus present
+  // loop_index never infers.
+  const bogusWide = bogusWideRecordedHosts(layer);
+  const gapZeroHost = (isl: (typeof islands)[number]): number => {
+    const rings0 = e.loop_rings;
+    const loops0 = e.loop_count;
+    const wg = isl.wall_gap_mm;
     if (
       rings0 === undefined || loops0 === undefined ||
       !Number.isInteger(loops0) || loops0 < 2 ||
@@ -12362,6 +12511,31 @@ function islandFinishClip(
     return wg <= childBboxGap + 0.002;
   };
   for (const isl of islands) {
+      typeof wg !== "number" || !Number.isFinite(wg) ||
+      wg < 0 || wg > 0.01 || lb === null ||
+      !validBox(isl.bbox_mm) || !insideBox(isl.bbox_mm, lb) ||
+      childHosted(isl)
+    ) return -1;
+    let host = -1;
+    for (let i = 0; i < rings0.length; i++) {
+      const rb = rings0[i]!.bbox_mm;
+      if (!validBox(rb) || !insideBox(rb, lb)) return -1;
+      if (insideBox(isl.bbox_mm, rb)) {
+        if (host !== -1) return -1; // ambiguous
+        host = i;
+      }
+    }
+    return host;
+  };
+  const resolvedHosts = islands.map((isl, ii) =>
+    isl.loop_index !== undefined
+      ? Number.isInteger(isl.loop_index) &&
+        isl.loop_index >= 0 && e.loop_count !== undefined &&
+        isl.loop_index < e.loop_count
+        ? isl.loop_index
+        : -1
+      : bogusWide.get(ii)?.host ?? gapZeroHost(isl));
+  for (const [ii, isl] of islands.entries()) {
     if (childHosted(isl)) continue;
     const reach = islandWallReach(isl, lb);
     if (reach !== null && reach < 0.01) continue;
@@ -12374,6 +12548,8 @@ function islandFinishClip(
         if (!insideBox(ib, lb)) continue;
         effective = Math.min(gap, sideGap(ib, lb));
       }
+      const bogus = bogusWide.get(ii);
+      if (bogus !== undefined) effective = Math.min(effective, bogus.boundGapMm);
       if (diaMm > effective + 0.01 + 1e-9) {
         if (clipping.length === 0) { gapMm = effective; gapSource = "wall"; }
         clipping.push({ isl, gap: effective });
@@ -12668,6 +12844,7 @@ function islandFinishClip(
   if (
     !islands.every((isl, i) =>
       resolved[i] !== null &&
+      resolvedHosts[ii]! >= 0 &&
       isl.perim_mm > 0 && Number.isFinite(isl.perim_mm) &&
       validBox(isl.bbox_mm) &&
       ((typeof isl.wall_gap_mm === "number" &&
@@ -12694,6 +12871,7 @@ function islandFinishClip(
       const lb = rings[resolvedHost[ii]!]!.bbox_mm;
     islands.every((isl, i) => {
       const lb = rings[resolved[i]!]!.bbox_mm;
+      const lb = rings[resolvedHosts[ii]!]!.bbox_mm;
       if (lb === undefined) return true;
       const ib = isl.bbox_mm;
       return ib[0] >= lb[0] - 0.002 && ib[1] >= lb[1] - 0.002 &&
@@ -12723,14 +12901,19 @@ function islandFinishClip(
       clipped.add(host);
       clipped.add(isl.loop_index!);
   islands.forEach((isl, i) => {
+  islands.forEach((isl, ii) => {
     if (childHosted(isl) || rescuedIslands.has(isl)) return;
-    const lb = rings[resolved[i]!]!.bbox_mm;
+    const lb = rings[resolvedHosts[ii]!]!.bbox_mm;
     const bboxClips = lb !== undefined && Math.min(
       isl.bbox_mm[0] - lb[0], lb[2] - isl.bbox_mm[2],
       isl.bbox_mm[1] - lb[1], lb[3] - isl.bbox_mm[3],
     ) < diaMm - 0.01 - 1e-9;
-    if (diaMm > isl.wall_gap_mm! + 0.01 + 1e-9 || bboxClips) {
-      clipped.add(resolved[i]!);
+    const bogus = bogusWide.get(ii);
+    const effective = bogus !== undefined
+      ? Math.min(isl.wall_gap_mm!, bogus.boundGapMm)
+      : isl.wall_gap_mm!;
+    if (diaMm > effective + 0.01 + 1e-9 || bboxClips) {
+      clipped.add(resolvedHosts[ii]!);
     }
   });
   const cleanForms = rings.some((r, i) =>

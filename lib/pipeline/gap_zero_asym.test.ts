@@ -265,9 +265,15 @@ describe("planner: ambiguous / disjoint / hostile refuse as today", () => {
   test("disjoint arms stand: recorded 0.011 / wide / absent unattributed refuse whole", () => {
     // Recorded > 0.01 is recordedgapinfer's arm; absent is
     // islandhostinfer's — this slice does not fork them.
-    expect(finishes(layer({
+    // Cohort D composition (v426boguswiderecorded, same
+    // stack): recorded 0.011 against host bbox gap 0 is
+    // bogus-wide, clamps to the proven host bound 0 in the
+    // ONE shared proof and admits partial clips loop 1.
+    const hairline = finishes(layer({
       islands: [island([60, 40, 80, 60], { wall_gap_mm: 0.011 })],
-    }))).toEqual([]);
+    }));
+    expect(hairline.length).toBeGreaterThan(0);
+    expect(hairline.every((f) => f.note.includes("clips loop 1 of 2"))).toBe(true);
     expect(finishes(layer({
       islands: [
         island([60, 40, 80, 60], { wall_gap_mm: 0 }),
@@ -286,12 +292,20 @@ describe("planner: ambiguous / disjoint / hostile refuse as today", () => {
   });
 
   test("hostile wall_gap values invent nothing", () => {
-    for (const g of [Number.NaN, -3, Infinity, 1e9]) {
+    for (const g of [Number.NaN, -3, Infinity]) {
       const fin = finishes(layer({
         islands: [island([60, 40, 80, 60], { wall_gap_mm: g })],
       }));
       expect(fin.some((f) => f.tool_id === "EM6.35" && !f.note.includes("clips"))).toBe(true);
     }
+    // Cohort D composition (v426boguswiderecorded): a finite
+    // 1e9 recorded gap is bogus-wide against host gap 0 and
+    // clamps to the proven bound — partial, never full.
+    const huge = finishes(layer({
+      islands: [island([60, 40, 80, 60], { wall_gap_mm: 1e9 })],
+    }));
+    expect(huge.length).toBeGreaterThan(0);
+    expect(huge.every((f) => f.note.includes("clips loop 1 of 2"))).toBe(true);
   });
 
   test("child-hosted gap 0: no planner clip, as today", () => {

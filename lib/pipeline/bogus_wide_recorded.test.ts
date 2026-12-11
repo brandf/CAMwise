@@ -338,7 +338,15 @@ describe("standing forms byte-identical (no host invented)", () => {
     expect(finishes(narrow).filter((f) => f.dia > 2.01)).toEqual([]);
     expect(estFinish(narrow, em635, st, [])).toBeCloseTo(30.897, 3);
     const zero = layer({ minWidth: 60, islands: [island(MAIN, { wall_gap_mm: 0 })] });
-    expect(finishes(zero)).toEqual([]);
+    // Cohort D composition (v426gapzeroasym, same stack):
+    // gap 0 unattributed now resolves its host by unique
+    // containment in the ONE shared planner proof and
+    // admits partial (note clips loop 1), priced full in
+    // estFinish (hairline bound stands) — no longer the
+    // base refuse-whole standing form.
+    const zeroFin = finishes(zero);
+    expect(zeroFin.length).toBeGreaterThan(0);
+    expect(zeroFin.every((f) => f.note.includes("island wall gap 0.00 mm clips loop 1 of 2"))).toBe(true);
     expect(estFinish(zero, em635, st, [])).toBeCloseTo(30.897, 3);
   });
 

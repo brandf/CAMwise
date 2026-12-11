@@ -211,7 +211,13 @@ export interface IslandRecord {
    * gap, which the true gap never exceeds: an overstated
    * (bogus hand-written) value is clamped/refused, while an
    * understated one is unrefutable from stored fields and
-   * trusted as emitted (v426boguswallgap). */
+   * trusted as emitted (v426boguswallgap). On a merged
+   * multi-loop layer the clamp bound is the proven host
+   * ring's bbox side gap — attributed loop_index, or unique
+   * ring-bbox containment when loop_index is absent
+   * (v426boguswiderecorded); ambiguous candidates clamp to
+   * the largest candidate gap and refuse, and no host proof
+   * invents nothing. */
   wall_gap_mm?: number;
   /** Island reach from the wall (mm, v426islandthickness-
    * field): the farthest island-REGION point's distance to
