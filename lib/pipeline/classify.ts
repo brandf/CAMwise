@@ -3896,6 +3896,11 @@ export function islandContourFields(
   return {
     contour_factor: pyRound(factor, 3),
     contour_max_mm: Number.isFinite(max) ? Math.ceil(max * 1000) / 1000 : 9999,
+    // v426islandshortseg: mixed right-angle segment
+    // lengths, only when the outline carries any.
+    ...(f.islandShortSegments.length
+      ? { short_segments: f.islandShortSegments.map((r) => pyRound(r, 3)) }
+      : {}),
   };
 }
 

@@ -2231,7 +2231,8 @@ export function contourFactors(segs: ClassSeg[]): {
   shortSegments: number[];
   kinkJoinsOut: [number, number, number][];
   arcBites: [number, number, number, number, number, number, number][];
-  islandShortSegments: number[];} {
+  islandShortSegments: number[];
+} {
   // Expand polys into their chord lines (see the docstring) and
   // drop empty segs, keeping wire order.
   const flat: ClassSeg[] = [];
@@ -2251,7 +2252,8 @@ export function contourFactors(segs: ClassSeg[]): {
     }
   }
   const n = flat.length;
-  if (n === 0) return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], islandShortSegments: [] };  // A lone segment has no junction with itself, so it never
+  if (n === 0) return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], islandShortSegments: [] };
+  // A lone segment has no junction with itself, so it never
   // reaches the walk below: the wrap-around "next" seg would be
   // the seg itself, and the next-entry lookup picks the exit end
   // (distance 0), so the lone turn compares the exit tangent
@@ -2278,7 +2280,8 @@ export function contourFactors(segs: ClassSeg[]): {
       if (sweep >= 360 - 1e-9) return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [], islandShortSegments: [] };
       return { sharp: 0, arcs: [[(sweep * Math.PI) / 180, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [], islandShortSegments: [] };
     }
-    return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], islandShortSegments: [] };  }
+    return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], islandShortSegments: [] };
+  }
   // Winding from the chord-polygon signed area (arcs chorded by
   // their endpoints — the sign is what matters, and it is robust).
   // A ~zero area (degenerate chord polygon) defaults to +1.
@@ -2459,7 +2462,8 @@ export function contourFactors(segs: ClassSeg[]): {
   // it does for stored/hand-written ests. Plausible-but-large
   // sharp (<= cap) is untouched.
   if (!Number.isFinite(result.sharp) || Math.abs(result.sharp) > DEGENERATE_CONTOUR_SHARP_CAP) {
-    return { sharp: 2 * Math.PI, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], islandShortSegments: [] };  }
+    return { sharp: 2 * Math.PI, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], islandShortSegments: [] };
+  }
   // Every vertex is covered (the last seg's exit joins the first
   // seg's entry by the wrap-around above). Normalise the winding.
   // `round` is already winding-normalised (θ = sign·turn inside
@@ -2584,6 +2588,11 @@ export function contourFactors(segs: ClassSeg[]): {
   // Seg indices a recorded notch owns (mouth lands + sides)
   // — the shortSegments scan below excludes them.
   const notchOwned = new Set<number>();
+  // Mouth-land indices of recorded notches — the island
+  // short-segment scan below excludes them (a land1 beside
+  // a shallow/deep notch adds no excursion; the notch
+  // sides carry it).
+  const notchLandIdx = new Set<number>();
   if (n >= 5) {
     const ws = result.walkSegs;
     const near = (theta: number, target: number): boolean =>
@@ -2636,6 +2645,8 @@ export function contourFactors(segs: ClassSeg[]): {
       for (const k of [(i + n - 1) % n, i, (i + 2) % n, (i + 3) % n]) {
         notchOwned.add(k);
       }
+      notchLandIdx.add((i + n - 1) % n);
+      notchLandIdx.add((i + 3) % n);
     }
   }
   // Short mixed segments (v426shortsegmentrecord): line
@@ -2948,7 +2959,42 @@ export function contourFactors(segs: ClassSeg[]): {
       );
     });
   }
-  return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, kinkJoins, outerNotches, outerVNotches, outerChannels, shortSegments, kinkJoinsOut, arcBites, islandShortSegments: [] };}
+  // Island short segments (v426islandshortseg,
+  // shortsegmentrecord §4.4): mixed right-angle line segs
+  // (winding-normalised turns -90/+90 in either order at
+  // its two ends, line neighbours) on the chosen walk —
+  // the shortsegmentrecord scan form, except recorded-
+  // notch SIDES stay in (the island record carries no
+  // notch correction to own them: shallow-notch sides fly
+  // plain each) and only the notch mouth lands are
+  // excluded (a land1 adds no excursion, probe §0; a tab
+  // land1 does add plain and stays in). Lengths are
+  // recorded whatever R is; the consumer prices R < d.
+  // Keep-both with the outer short-segment scan
+  // (v426shortsegmentrecord): disjoint fields/consumers.
+  const islandShortSegments: number[] = [];
+  {
+    const ws = result.walkSegs;
+    const near = (theta: number, target: number): boolean =>
+      Math.abs(theta - target) < 0.02;
+    for (let i = 0; i < n; i++) {
+      const prev = ws[(i + n - 1) % n]!;
+      const s = ws[i]!;
+      const next = ws[(i + 1) % n]!;
+      if (s.kind !== "line" || prev.kind !== "line" || next.kind !== "line") continue;
+      if (notchLandIdx.has(i)) continue;
+      const entryTurn = sign * prev.turn;
+      const exitTurn = sign * s.turn;
+      const mixed =
+        (near(entryTurn, -Math.PI / 2) && near(exitTurn, Math.PI / 2)) ||
+        (near(entryTurn, Math.PI / 2) && near(exitTurn, -Math.PI / 2));
+      if (!mixed) continue;
+      const len = Math.hypot(s.exit.x - s.entry.x, s.exit.y - s.entry.y);
+      if (len > 1e-9 && Number.isFinite(len)) islandShortSegments.push(len);
+    }
+  }
+  return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, kinkJoins, outerNotches, outerVNotches, outerChannels, shortSegments, kinkJoinsOut, arcBites, islandShortSegments };
+}
 
 /** Tangent of a segment at one of its ends, in traversal
  * direction: `entryIsE0` says the traversal entered at the

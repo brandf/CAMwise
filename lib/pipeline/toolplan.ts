@@ -2060,6 +2060,7 @@ function islandContourLen(
     contour_factor?: number;
     contour_max_mm?: number;
     kink_joins_out?: [number, number, number][];
+    short_segments?: number[];
   },
   d: number,
 ): number | null {
@@ -2086,7 +2087,26 @@ function islandContourLen(
     }
     if (Number.isFinite(excess)) factor = f - excess;
   }
-  const exact = isl.perim_mm + Math.min(factor, 2 * Math.PI) * d;
+  let exact = isl.perim_mm + Math.min(factor, 2 * Math.PI) * d;
+  // Short segments (v426islandshortseg, shortsegmentrecord
+  // §4.4): a mixed right-angle segment R < d flies a plain
+  // (2-pi/2)*d excursion over the factor form (band
+  // R >= d-0.05: 2*(d-R), the generator tolerance edge) —
+  // added after the cap, the outerContourPerim notch
+  // decomposition form. No E1 trim form: the island flies
+  // offsetLoop, never the trimming offsetter (a filled
+  // notch vanishes the contour, contour_max_mm above).
+  // Only inside the factor branch: without contour_factor
+  // the Steiner price already carries the concave deficit
+  // the plain cancels. Hostile/non-array records and
+  // non-finite/non-positive R price nothing; each record
+  // is bounded by plain.
+  if (Array.isArray(isl.short_segments)) {
+    for (const r of isl.short_segments) {
+      if (typeof r !== "number" || !Number.isFinite(r) || r <= 0 || r >= d) continue;
+      exact += r >= d - 0.05 ? 2 * (d - r) : (2 - Math.PI / 2) * d;
+    }
+  }
   return Number.isFinite(exact) && exact > 0 ? exact : steiner;
 }
 

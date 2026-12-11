@@ -204,18 +204,18 @@ describe("classifier islandContourFields emission", () => {
 
   test("concave L / plus: factor below 2*pi, no pinch", () => {
     expect(fields([[0, 0], [40, 0], [40, 40], [20, 40], [20, 20], [0, 20]]))
-      .toEqual({ contour_factor: 5.854, contour_max_mm: 9999 });
+      .toEqual({ contour_factor: 5.854, contour_max_mm: 9999, short_segments: [20, 20] });
     expect(fields([[20, 0], [40, 0], [40, 20], [60, 20], [60, 40], [40, 40],
       [40, 60], [20, 60], [20, 40], [0, 40], [0, 20], [20, 20]]))
-      .toEqual({ contour_factor: 4.566, contour_max_mm: 9999 });
+      .toEqual({ contour_factor: 4.566, contour_max_mm: 9999, short_segments: [20, 20, 20, 20, 20, 20, 20, 20] });
   });
 
   test("U-notch: vanish offset is half the notch width", () => {
     // Notch20 forms up to d = 10, notch4 up to d = 2 (probe
     // sweep); emitted smallest proven-null, ceil 3 dp.
     expect(fields([[0, 0], [60, 0], [60, 40], [40, 40], [40, 20], [20, 20], [20, 40], [0, 40]]))
-      .toEqual({ contour_factor: 5.425, contour_max_mm: 10.001 });
+      .toEqual({ contour_factor: 5.425, contour_max_mm: 10.001, short_segments: [20, 20] });
     expect(fields([[0, 0], [60, 0], [60, 40], [32, 40], [32, 20], [28, 20], [28, 40], [0, 40]]))
-      .toEqual({ contour_factor: 5.425, contour_max_mm: 2.001 });
+      .toEqual({ contour_factor: 5.425, contour_max_mm: 2.001, short_segments: [20, 20] });
   });
 });
