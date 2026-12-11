@@ -396,3 +396,71 @@ describe("generator: shared-step forms fly / clip as recorded", () => {
       [lHost, sibling([0, 44, 44, 70], { area: 1144 })])).toBe(46);
   });
 });
+
+import { islandSharedStepMm } from "./classify.ts";
+import type { ClassSeg } from "../geometry/index.ts";
+
+describe("classifier: shared-step pairs measured from region geometry", () => {
+  const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg =>
+    ({ kind: "line", p1: { x: x1, y: y1 }, p2: { x: x2, y: y2 } });
+  const rectSegs = (x0: number, y0: number, x1: number, y1: number) => [
+    line(x0, y0, x1, y0), line(x1, y0, x1, y1),
+    line(x1, y1, x0, y1), line(x0, y1, x0, y0),
+  ];
+  const pts = (list: [number, number][]) => list.map(([x, y]) => ({ x, y }));
+  const outer = rectSegs(20, 20, 80, 80);
+  const island = rectSegs(55, 40, 75, 60);
+
+  test("triangle sibling: a pair proves extent >= 1.34 with span margin", () => {
+    const pairs = islandSharedStepMm(outer, island, [
+      { poly: pts([[80, 20], [80, 80], [140, 50]]), innerPolys: [] },
+    ])!;
+    expect(pairs).not.toBeNull();
+    // Attaining t 20..40 on face [80,80]->[80,20]; margin 5.76.
+    expect(pairs.some(([, y1, , y2, extent, other]) =>
+      extent >= 1.34 && other >= 6.34 &&
+      Math.min(y1, y2) <= 40 - 5.76 && Math.max(y1, y2) >= 60 + 5.76,
+    )).toBe(true);
+  });
+
+  test("pentagon point-touch emits nothing; shallow extent stays under need", () => {
+    expect(islandSharedStepMm(outer, island, [
+      { poly: pts([[80, 50], [110, 20], [140, 20], [140, 80], [110, 80]]), innerPolys: [] },
+    ])).toBeNull();
+    const shallow = islandSharedStepMm(outer, island, [
+      { poly: pts([[80, 20], [80, 80], [81, 50]]), innerPolys: [] },
+    ]);
+    expect(shallow === null || shallow.every((p) => p[4] < 1.34)).toBe(true);
+  });
+
+  test("island-bearing sibling: extent stops at its island (x82 vs x81)", () => {
+    const region = (ix: number) => [{
+      poly: pts([[80, 20], [140, 20], [140, 80], [80, 80]]),
+      innerPolys: [pts([[ix, 40], [ix + 10, 40], [ix + 10, 60], [ix, 60]])],
+    }];
+    const far = islandSharedStepMm(outer, island, region(82))!;
+    expect(far.some((p) => p[4] >= 1.34)).toBe(true);
+    const near = islandSharedStepMm(outer, island, region(81));
+    expect(near === null || near.every((p) => p[4] < 1.34)).toBe(true);
+  });
+
+  test("L-notch: full-face pair, other_gap is the corner distance", () => {
+    const lOuter = [
+      line(0, 0, 70, 0), line(70, 0, 70, 70), line(70, 70, 44, 70),
+      line(44, 70, 44, 44), line(44, 44, 0, 44), line(0, 44, 0, 0),
+    ];
+    const pairs = islandSharedStepMm(lOuter, rectSegs(14, 18, 38, 38), [
+      { poly: pts([[0, 44], [44, 44], [44, 70], [0, 70]]), innerPolys: [] },
+    ])!;
+    expect(pairs).not.toBeNull();
+    expect(pairs[0]![4]).toBeCloseTo(19.9, 3); // 20 cap - 0.1 slack
+    expect(pairs[0]![5]).toBeCloseTo(8.485, 2);
+  });
+
+  test("no deeper region / far region emits nothing", () => {
+    expect(islandSharedStepMm(outer, island, [])).toBeNull();
+    expect(islandSharedStepMm(outer, island, [
+      { poly: pts([[-40, 20], [20, 20], [20, 80], [-40, 80]]), innerPolys: [] },
+    ])).toBeNull();
+  });
+});

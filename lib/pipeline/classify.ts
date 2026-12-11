@@ -3024,6 +3024,178 @@ export function islandWallGapArcClipMm(
   ];
 }
 
+/** Shared-step record for the proving face
+ * (loopislandstepedge §4.1, v426sharedsteprecord), as
+ * islands[].shared_step_mm proven (segment, extent,
+ * other_gap) pairs, or null when no deeper region shares
+ * the face. A deeper region is a deeper pocket's outline
+ * minus its inner wires (the generator's stepDeeperRegions
+ * containment); the shared segment is the largest portion
+ * of the proving face lying on a region boundary (outer or
+ * inner wire — the annular form), and the extent at a
+ * point of it is the ray distance outward (away from the
+ * island) to the region's far wall, capped at 20 mm —
+ * the F13 overcut depth cap at that point. Pairs are
+ * emitted at several insets from the shared segment's
+ * ends with the minimum extent over each inset segment
+ * (less 0.1 mm sampling slack, rounded down): a triangle
+ * sibling's extent grows away from the ends, a rect
+ * sibling's span is the constraint, and the planner's
+ * diameter is unknown here — no single pair serves every
+ * finish. Dominated pairs (shorter segment, no more
+ * extent) are dropped. other_gap is the island's gap to
+ * every outer segment except the proving face, rounded
+ * down — the planner requires it clear of the finish
+ * diameter so no second channel clips. A pentagon sibling
+ * point-touching the face shares no segment and emits
+ * nothing; profile siblings are not classifier regions
+ * (their outlines are not pocket records) and emit
+ * nothing — the planner still reads a stored record
+ * beside a profile. */
+export interface SharedStepRegion {
+  poly: Pt[];
+  innerPolys: Pt[][];
+}
+export function islandSharedStepMm(
+  outerSegs: ClassSeg[],
+  islandSegs: ClassSeg[],
+  regions: SharedStepRegion[],
+): [number, number, number, number, number, number][] | null {
+  const found = islandWallGapFaceSeg(outerSegs, islandSegs);
+  if (found === null || regions.length === 0) return null;
+  const { index, face } = found;
+  const faceLen = Math.hypot(face[2] - face[0], face[3] - face[1]);
+  if (!(faceLen > 0.1)) return null;
+  const u = { x: (face[2] - face[0]) / faceLen, y: (face[3] - face[1]) / faceLen };
+  // Outward normal: away from the island centre.
+  const islPts: Pt[] = [];
+  for (const sg of islandSegs) {
+    if (sg.kind === "line") islPts.push(sg.p1, sg.p2);
+    else if (sg.kind === "poly") islPts.push(...sg.pts);
+    else islPts.push(sg.c);
+  }
+  if (!islPts.length) return null;
+  const islCx = islPts.reduce((sum, pt) => sum + pt.x, 0) / islPts.length;
+  const islCy = islPts.reduce((sum, pt) => sum + pt.y, 0) / islPts.length;
+  let n = { x: -u.y, y: u.x };
+  const midX = (face[0] + face[2]) / 2;
+  const midY = (face[1] + face[3]) / 2;
+  if ((midX - islCx) * n.x + (midY - islCy) * n.y < 0) n = { x: -n.x, y: -n.y };
+  const otherRaw = islandWallGapMm(
+    outerSegs.filter((_, i) => i !== index), islandSegs,
+  );
+  const otherGap = Number.isFinite(otherRaw)
+    ? Math.min(9999, Math.floor((otherRaw + 1e-9) * 1000) / 1000)
+    : 9999;
+  // Shared intervals: region boundary edges collinear with
+  // the face (both endpoints within the generator's 0.02 mm
+  // boundary tolerance of its line), projected onto it.
+  const intervals: [number, number][] = [];
+  const polysOf = (r: SharedStepRegion) => [r.poly, ...r.innerPolys];
+  for (const region of regions) {
+    for (const poly of polysOf(region)) {
+      for (let i = 0; i < poly.length; i++) {
+        const a = poly[i]!;
+        const b = poly[(i + 1) % poly.length]!;
+        const perp = (pt: Pt) =>
+          Math.abs((pt.x - face[0]) * -u.y + (pt.y - face[1]) * u.x);
+        if (perp(a) > 0.02 || perp(b) > 0.02) continue;
+        const proj = (pt: Pt) =>
+          (pt.x - face[0]) * u.x + (pt.y - face[1]) * u.y;
+        const lo = Math.max(0, Math.min(proj(a), proj(b)));
+        const hi = Math.min(faceLen, Math.max(proj(a), proj(b)));
+        if (hi - lo > 0.02) intervals.push([lo, hi]);
+      }
+    }
+  }
+  if (!intervals.length) return null;
+  intervals.sort((a, b) => a[0] - b[0]);
+  const merged: [number, number][] = [];
+  for (const iv of intervals) {
+    const last = merged[merged.length - 1];
+    if (last && iv[0] <= last[1] + 0.05) last[1] = Math.max(last[1], iv[1]);
+    else merged.push([...iv]);
+  }
+  merged.sort((a, b) => (b[1] - b[0]) - (a[1] - a[0]));
+  const [segA, segB] = merged[0]!;
+  if (segB - segA <= 0.1) return null;
+  // Extent at face parameter t: ray outward from the face
+  // point, first exit from a region whose boundary the
+  // point lies on (outer minus inner wires), best region.
+  const CAP = 20;
+  const extentAt = (t: number): number => {
+    const px = face[0] + u.x * t;
+    const py = face[1] + u.y * t;
+    let best = 0;
+    for (const region of regions) {
+      const onBoundary = polysOf(region).some(
+        (poly) => poly.length > 2 && distToPolyBoundary(px, py, poly) <= 0.02,
+      );
+      if (!onBoundary) continue;
+      const crit: number[] = [0, CAP];
+      for (const poly of polysOf(region)) {
+        for (let i = 0; i < poly.length; i++) {
+          const a = poly[i]!;
+          const b = poly[(i + 1) % poly.length]!;
+          const ex = b.x - a.x;
+          const ey = b.y - a.y;
+          const det = n.x * -ey - n.y * -ex;
+          if (Math.abs(det) < 1e-12) continue;
+          const rhsX = a.x - px;
+          const rhsY = a.y - py;
+          const sRay = (rhsX * -ey - rhsY * -ex) / det;
+          const sEdge = (n.x * rhsY - n.y * rhsX) / det;
+          if (sRay > 0.001 && sRay < CAP && sEdge >= 0 && sEdge <= 1) {
+            crit.push(sRay);
+          }
+        }
+      }
+      crit.sort((a, b) => a - b);
+      let extent = CAP;
+      for (let i = 0; i + 1 < crit.length; i++) {
+        const mid = (crit[i]! + crit[i + 1]!) / 2;
+        const qx = px + n.x * mid;
+        const qy = py + n.y * mid;
+        const inside = pointInPolygon(qx, qy, region.poly) &&
+          !region.innerPolys.some(
+            (poly) => poly.length > 2 && pointInPolygon(qx, qy, poly),
+          );
+        if (!inside) { extent = crit[i]!; break; }
+      }
+      best = Math.max(best, extent);
+    }
+    return best;
+  };
+  const pairs: {
+    a: number; b: number; extent: number;
+    pair: [number, number, number, number, number, number];
+  }[] = [];
+  for (const inset of [0, 0.5, 1, 2, 4, 8, 16]) {
+    const a = segA + inset;
+    const b = segB - inset;
+    if (b - a <= 0.1) continue;
+    let minExtent = Infinity;
+    const steps = Math.max(1, Math.ceil((b - a) / 0.25));
+    for (let i = 0; i <= steps; i++) {
+      minExtent = Math.min(minExtent, extentAt(a + ((b - a) * i) / steps));
+    }
+    const extent = Math.floor((minExtent - 0.1) * 1000) / 1000;
+    if (!(extent > 0.02)) continue;
+    pairs.push({
+      a, b, extent,
+      pair: [
+        pyRound(face[0] + u.x * a, 3), pyRound(face[1] + u.y * a, 3),
+        pyRound(face[0] + u.x * b, 3), pyRound(face[1] + u.y * b, 3),
+        extent, otherGap,
+      ],
+    });
+  }
+  const kept = pairs.filter((p) => !pairs.some((q) =>
+    q !== p && q.a <= p.a + 1e-9 && q.b >= p.b - 1e-9 &&
+    q.extent >= p.extent));
+  return kept.length ? kept.map((p) => p.pair) : null;
+}
+
 /** The island contour fields (v426islandsteinerconcave):
  * contour_factor is the exact outward-offset factor F of
  * offsetLoop(island, +d) — length perim + F*d, the
@@ -4807,6 +4979,19 @@ async function classifySolid(
         const wallGapClip = wallGapFace !== null
           ? islandWallGapClipMm(segs, innerSegs) ?? islandWallGapArcClipMm(segs, innerSegs)
           : null;
+        // v426sharedsteprecord: proven shared-step pairs on
+        // the proving face against deeper pockets sharing
+        // it, so the planner can admit the non-rectangular
+        // step rescue the rect-fill proof cannot. Filleted
+        // siblings are skipped (their layer outline is the
+        // expanded one, not the floor poly measured here).
+        const sharedStep = wallGapClip !== null
+          ? islandSharedStepMm(segs, innerSegs, pockets
+              .filter((q) => q !== p && !q.suppressed &&
+                q.depth > p.depth && q.poly.length > 2 &&
+                !floorFilletByPocket.has(q))
+              .map((q) => ({ poly: q.poly, innerPolys: q.innerPolys })))
+          : null;
         // V4.24 slice 8: the island's record for the estimator
         // — perimeter (the contour length is perim +
         // 2*pi*toolR), bbox (the blocked-interval model), start
@@ -4835,6 +5020,9 @@ async function classifySolid(
               : {}),
             ...(wallGapClip !== null
               ? { wall_gap_clip_mm: wallGapClip }
+              : {}),
+            ...(sharedStep !== null
+              ? { shared_step_mm: sharedStep }
               : {}),
             ...(loopIndex >= 0 ? { loop_index: loopIndex } : {}),
             // v426islandsteinerconcave: the exact outward

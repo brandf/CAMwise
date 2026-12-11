@@ -8080,10 +8080,17 @@ interface IslandFinishClip {
   clippedLoops: number[];
   loopCount: number;
   partial: boolean;
+  /** Sibling layer whose shared step edge rescues every
+   * clipping island (v426sharedsteprecord), or the rescued
+   * loop beside a partial clip. Set only when the finish
+   * is admitted on the rescue — the note names it. */
+  rescuedBy?: string;
 }
 function islandFinishClip(
   layer: PlanInputLayer,
   diaMm: number,
+  siblings?: PlanInputLayer[],
+  stepoverMm?: number,
 ): IslandFinishClip | null {
   if (layer.operation !== "pocket") return null;
   const e = layer.est;
@@ -8127,6 +8134,7 @@ function islandFinishClip(
     host: [number, number, number, number],
   ) => ib[0] >= host[0] - 0.002 && ib[1] >= host[1] - 0.002 &&
     ib[2] <= host[2] + 0.002 && ib[3] <= host[3] + 0.002;
+  const clipping: { isl: (typeof islands)[number]; gap: number }[] = [];
   for (const isl of islands) {
     if (childHosted(isl)) continue;
     const ib = isl.bbox_mm;
@@ -8138,7 +8146,10 @@ function islandFinishClip(
         if (!insideBox(ib, lb)) continue;
         effective = Math.min(gap, sideGap(ib, lb));
       }
-      if (diaMm > effective + 0.01 + 1e-9) { gapMm = effective; break; }
+      if (diaMm > effective + 0.01 + 1e-9) {
+        if (clipping.length === 0) { gapMm = effective; gapSource = "wall"; }
+        clipping.push({ isl, gap: effective });
+      }
       continue;
     }
     // No usable wall_gap_mm: the bbox proof. Hosts are the
@@ -8162,15 +8173,190 @@ function islandFinishClip(
       .map((host) => sideGap(ib, host))
       .filter((g) => g > 0.01 && diaMm > g + 0.01 + 1e-9);
     if (proving.length > 0) {
-      gapMm = Math.min(...proving);
-      gapSource = "bbox";
-      break;
+      const g = Math.min(...proving);
+      if (clipping.length === 0) { gapMm = g; gapSource = "bbox"; }
+      clipping.push({ isl, gap: g });
     }
   }
-  if (gapMm === null) return null;
+  if (clipping.length === 0) return null;
+  gapMm = gapMm ?? clipping[0]!.gap;
   const refuse: IslandFinishClip = {
     gapMm, gapSource, clippedLoops: [], loopCount: e.loop_count ?? 1, partial: false,
   };
+  // Shared-step rescue (loopislandstepedge §4.1,
+  // v426sharedsteprecord): a clipping island whose record
+  // carries shared_step_mm pairs — proven (segment, extent,
+  // other_gap) on its proving face, classifier-measured
+  // against the deeper region sharing that face — flies
+  // when a pair proves the F13 step ring clears it: extent
+  // at least dia - 0.01 - gap (the step ring stands
+  // gap - toolR + extent from the island), the attaining
+  // interval inside the segment shortened by toolR plus
+  // the tail-clear margin (uniform tails / step transition
+  // clear the attaining corner by toolR - 0.01), and
+  // other_gap clear of the dia (no second channel clips).
+  // No rect-fill requirement on host or sibling — the
+  // record is the proof bbox fields cannot give (pentagon
+  // sibling point-touching the wall carries no pair and
+  // refuses; triangle base on the wall flies 34). A
+  // qualifying deeper/profile sibling must be present
+  // containing the segment, with the extent bounded by
+  // its bbox (a hand-written extent past the sibling is
+  // refused; an understated record is trusted exactly as
+  // an understated wall_gap_mm). The loop's inner ring
+  // must form at this pitch (collapse above toolR +
+  // stepover) or the generator drops the overcut ring
+  // (kerfextra). Every island must carry a recorded
+  // wall_gap_mm and child outers refuse (their clip is
+  // unmodelled). Anything unprovable refuses as today.
+  const rescuedIslands = new Set<(typeof islands)[number]>();
+  let rescuedBy: string | undefined;
+  if (
+    siblings !== undefined &&
+    typeof stepoverMm === "number" && Number.isFinite(stepoverMm) &&
+    stepoverMm > 0 && diaMm > 0 && Number.isFinite(diaMm) &&
+    (e.child_outers?.length ?? 0) === 0 &&
+    e.island_count === islands.length &&
+    islands.every((isl) => childHosted(isl) || (
+      typeof isl.wall_gap_mm === "number" &&
+      Number.isFinite(isl.wall_gap_mm) && isl.wall_gap_mm >= 0 &&
+      validBox(isl.bbox_mm) &&
+      isl.perim_mm > 0 && Number.isFinite(isl.perim_mm)))
+  ) {
+    const toolR = diaMm / 2.0;
+    const TOL = 0.011;
+    const rescueOf = (
+      isl: (typeof islands)[number], gap: number,
+    ): string | null => {
+      if (gap <= 0.01) return null; // hairline band: no proof
+      if (Math.abs(isl.wall_gap_mm! - gap) > TOL) return null;
+      const ring = Number.isInteger(isl.loop_index)
+        ? e.loop_rings?.[isl.loop_index!]
+        : e.loop_count === 1 ? e.loop_rings?.[0] : undefined;
+      if (!ring || !(ring.collapse_mm > toolR + stepoverMm)) return null;
+      const loopBb = validBox(ring.bbox_mm) ? ring.bbox_mm
+        : e.loop_count === 1 ? lb : null;
+      if (loopBb === null) return null;
+      const ib = isl.bbox_mm;
+      if (ib[0] < loopBb[0] - 0.002 || ib[1] < loopBb[1] - 0.002 ||
+          ib[2] > loopBb[2] + 0.002 || ib[3] > loopBb[3] + 0.002) return null;
+      const face = isl.wall_gap_face_mm;
+      if (!Array.isArray(face) || face.length !== 4 ||
+          !face.every((v) => typeof v === "number" && Number.isFinite(v))) {
+        return null;
+      }
+      const fdx = face[2] - face[0];
+      const fdy = face[3] - face[1];
+      const faceLen = Math.hypot(fdx, fdy);
+      if (!(faceLen > TOL)) return null;
+      for (const [x, y] of [[face[0], face[1]], [face[2], face[3]]] as const) {
+        if (x < loopBb[0] - TOL || x > loopBb[2] + TOL ||
+            y < loopBb[1] - TOL || y > loopBb[3] + TOL) return null;
+      }
+      const clipRec = isl.wall_gap_clip_mm;
+      if (!Array.isArray(clipRec) || clipRec.length !== 4 ||
+          !clipRec.every((v) => typeof v === "number" && Number.isFinite(v))) {
+        return null;
+      }
+      const [t0, t1, trim0, trim1] = clipRec;
+      if (t0 > t1 || t0 < -0.002 || t1 > faceLen + 0.002 ||
+          trim0 < -0.001 || trim1 < -0.001) return null;
+      const ux = fdx / faceLen;
+      const uy = fdy / faceLen;
+      const dx = gap >= toolR
+        ? Math.sqrt(Math.max(0, (toolR - 0.01) ** 2 - (gap - toolR) ** 2))
+        : toolR - 0.01;
+      const margin = toolR + dx + TOL;
+      const pairs = isl.shared_step_mm;
+      if (!Array.isArray(pairs)) return null;
+      for (const pair of pairs) {
+        if (!Array.isArray(pair) || pair.length !== 6 ||
+            !pair.every((v) => typeof v === "number" && Number.isFinite(v))) {
+          continue;
+        }
+        const [x1, y1, x2, y2, extent, otherGap] = pair;
+        if (!(extent > 0) || otherGap < diaMm - 0.01 - 1e-9) continue;
+        if (Math.min(extent, toolR) < diaMm - 0.01 - gap + 0.001) continue;
+        // Segment on the proving face: endpoints on its line,
+        // projections inside its span.
+        const proj = (x: number, y: number) =>
+          (x - face[0]) * ux + (y - face[1]) * uy;
+        const perp = (x: number, y: number) =>
+          Math.abs((x - face[0]) * -uy + (y - face[1]) * ux);
+        if (perp(x1, y1) > TOL || perp(x2, y2) > TOL) continue;
+        const s0 = Math.min(proj(x1, y1), proj(x2, y2));
+        const s1 = Math.max(proj(x1, y1), proj(x2, y2));
+        if (s1 - s0 <= TOL || s0 < -TOL || s1 > faceLen + TOL) continue;
+        if (t0 - s0 < margin || s1 - t1 < margin) continue;
+        // Qualifying sibling present containing the segment,
+        // extent bounded by its bbox on the outward side.
+        const midX = (x1 + x2) / 2;
+        const midY = (y1 + y2) / 2;
+        const islCx = (ib[0] + ib[2]) / 2;
+        const islCy = (ib[1] + ib[3]) / 2;
+        let nx = -uy;
+        let ny = ux;
+        if ((midX - islCx) * nx + (midY - islCy) * ny < 0) { nx = -nx; ny = -ny; }
+        for (const other of siblings) {
+          if (other.layer === layer.layer) continue;
+          if ((other.part ?? null) !== (layer.part ?? null)) continue;
+          const qualifying = other.operation === "profile" ||
+            (other.operation === "pocket" &&
+              other.floor_z != null && layer.floor_z != null &&
+              other.floor_z < layer.floor_z);
+          if (!qualifying) continue;
+          const sb = other.est.bbox_mm;
+          if (!validBox(sb)) continue;
+          if (other.operation === "profile" && lb !== null &&
+              sb[0] < lb[0] - TOL && sb[1] < lb[1] - TOL &&
+              sb[2] > lb[2] + TOL && sb[3] > lb[3] + TOL) continue;
+          const inside = (x: number, y: number) =>
+            x >= sb[0] - TOL && x <= sb[2] + TOL &&
+            y >= sb[1] - TOL && y <= sb[3] + TOL;
+          if (!inside(x1, y1) || !inside(x2, y2)) continue;
+          const bound = Math.max(
+            ...[[sb[0], sb[1]], [sb[2], sb[1]], [sb[0], sb[3]], [sb[2], sb[3]]]
+              .map(([cx, cy]) => (cx! - midX) * nx + (cy! - midY) * ny),
+          );
+          if (extent > bound + TOL) continue;
+          return other.layer;
+        }
+      }
+      return null;
+    };
+    for (const { isl, gap } of clipping) {
+      const by = rescueOf(isl, gap);
+      if (by !== null) {
+        rescuedIslands.add(isl);
+        rescuedBy ??= by;
+      }
+    }
+    if (rescuedIslands.size === clipping.length) {
+      return {
+        gapMm, gapSource, clippedLoops: [], loopCount: e.loop_count ?? 1,
+        partial: false, rescuedBy,
+      };
+    }
+  }
+  // Rect-fill rescue (v426loopislandstepedge), unioned with
+  // the record proof above: a rectangular host + sibling
+  // need no shared_step_mm record, and a record host needs
+  // no rect fill — either proof rescues every clipping
+  // island. Single-loop only (islandStepRescue refuses
+  // multi-loop), so partial admission below is untouched.
+  if (
+    siblings !== undefined &&
+    typeof stepoverMm === "number" && Number.isFinite(stepoverMm) &&
+    stepoverMm > 0
+  ) {
+    const rectBy = islandStepRescue(layer, diaMm, siblings, stepoverMm);
+    if (rectBy !== null) {
+      return {
+        gapMm, gapSource, clippedLoops: [], loopCount: e.loop_count ?? 1,
+        partial: false, rescuedBy: rectBy,
+      };
+    }
+  }
   const rings = e.loop_rings;
   const loops = e.loop_count;
   if (
@@ -8210,7 +8396,7 @@ function islandFinishClip(
   if (!consistent) return refuse;
   const clipped = new Set<number>();
   for (const isl of islands) {
-    if (childHosted(isl)) continue;
+    if (childHosted(isl) || rescuedIslands.has(isl)) continue;
     const lb = rings[isl.loop_index!]!.bbox_mm;
     const bboxClips = lb !== undefined && Math.min(
       isl.bbox_mm[0] - lb[0], lb[2] - isl.bbox_mm[2],
@@ -8231,6 +8417,7 @@ function islandFinishClip(
     clippedLoops: [...clipped].sort((a, b) => a - b),
     loopCount: loops,
     partial: true,
+    ...(rescuedBy !== undefined ? { rescuedBy } : {}),
   };
 }
 
@@ -8445,6 +8632,15 @@ function islandStepRescue(
   return rescuedBy;
 }
 
+/** The shared-step rescue finish note suffix: the step edge
+ * flies the clipped channel, named, never silent. The gap
+ * label names its source (wall vs bbox bound). */
+function rescuedNote(clip: IslandFinishClip): string {
+  return clip.rescuedBy !== undefined
+    ? `; ${clip.gapSource === "bbox" ? `island bbox gap ${pyFormatFixed(clip.gapMm, 2)} mm (no usable wall_gap_mm)` : `island wall gap ${pyFormatFixed(clip.gapMm, 2)} mm`} rescued by the step edge into ${clip.rescuedBy}`
+    : "";
+}
+
 /** Two-pass variant of an assigned entry list (BRA-14):
  * every pocket whose corners the roughing tool would round
  * beyond their design radius gets a rough pass (with a wall
@@ -8515,17 +8711,13 @@ function finishVariant(
     // clean loops' finish flies and prices per loop, the
     // clipped loop keeps the rough allowance (note + corner
     // gate below). Where the clip would refuse whole, a
-    // provable sibling step-edge rescue
-    // (v426loopislandstepedge, single-loop hosts only — it
-    // never overrides partial admission or child-hosted
-    // handling, which islandFinishClip already excludes)
-    // admits: the step ring flies the channel whole and
-    // estFinish already prices it.
-    const clip = islandFinishClip(L, ftool.dia_mm);
-    const rescue = clip !== null && !clip.partial
-      ? islandStepRescue(L, ftool.dia_mm, siblings, ftool.stepover_mm)
-      : null;
-    if (clip !== null && !clip.partial && rescue === null) {
+    // provable sibling step-edge rescue admits it instead
+    // (v426loopislandstepedge rect-fill proof unioned with
+    // v426sharedsteprecord's record proof inside
+    // islandFinishClip — either proof rescues; partial
+    // admission is never overridden).
+    const clip = islandFinishClip(L, ftool.dia_mm, siblings, ftool.stepover_mm);
+    if (clip !== null && !clip.partial && clip.rescuedBy === undefined) {
       out.push(e);
       continue;
     }
@@ -8552,9 +8744,8 @@ function finishVariant(
       note: `finish pass — corners to R${pyFormatFixed(ftool.dia_mm / 2, 2)} mm` +
         (clip?.partial
           ? partialClipNote(clip, "the rough allowance")
-          : rescue !== null
-            ? `; ${clip!.gapSource === "bbox" ? `island bbox gap ${pyFormatFixed(clip!.gapMm, 2)} mm (no usable wall_gap_mm)` : `island wall gap ${pyFormatFixed(clip!.gapMm, 2)} mm`} rescued by the step edge into ${rescue}`
-          : ""),
+          : "") +
+        (clip !== null ? rescuedNote(clip) : ""),
       seconds: estFinish(L, ftool, st, siblings),
       ...(clip?.partial
         ? { finish_partial_corner_mm: roughR + allow }
@@ -9833,19 +10024,23 @@ export function planTools(
           // the clipped loop keeps allowance + fillet (note
           // + corner gate). Where the clip would refuse
           // whole, a provable sibling step-edge rescue
-          // (v426loopislandstepedge) admits the pair instead.
-          const clip = islandFinishClip(L, tool.dia_mm);
-          const clipGap = clip !== null && !clip.partial ? clip.gapMm : null;
-          const bnCandidate = filletRc !== null && filletRc > 0 && filletRc < tool.dia_mm / 2.0
+          // (rect-fill or shared-step record, unioned in
+          // islandFinishClip) admits the pair instead.
+          const bnCandidate = filletRc !== null && filletRc > 0 &&
+              filletRc < tool.dia_mm / 2.0
             ? makeBullNosePlanTool(tool.dia_mm, filletRc, st)
             : null;
-          const rescue = clipGap !== null && bnCandidate !== null
-            ? islandStepRescue(L, tool.dia_mm, layers, bnCandidate.stepover_mm)
+          const clip = islandFinishClip(
+            L, tool.dia_mm, layers, bnCandidate?.stepover_mm,
+          );
+          const clipGap = clip !== null && !clip.partial &&
+              clip.rescuedBy === undefined
+            ? clip.gapMm
             : null;
           const clipGapLabel = clip !== null && !clip.partial && clip.gapSource === "bbox"
             ? `island bbox gap ${pyFormatFixed(clip.gapMm, 2)} mm (no usable wall_gap_mm)`
             : `island wall gap ${pyFormatFixed(clipGap ?? 0, 2)} mm`;
-          if (filletRc !== null && filletRc > 0 && overcut === 0 && filletRc < tool.dia_mm / 2.0 && (clipGap === null || rescue !== null)) {
+          if (filletRc !== null && filletRc > 0 && overcut === 0 && filletRc < tool.dia_mm / 2.0 && clipGap === null) {
             // V4.17: the pocket floor is filleted — the flat tool
             // leaves the fillet volume uncut, so the plan carries
             // a bull-nose finish (same diameter, corner radius =
@@ -9888,9 +10083,8 @@ export function planTools(
                 `finish pass — floor fillet to R${pyFormatFixed(filletRc, 2)} mm (bull-nose)` +
                   (clip?.partial
                     ? partialClipNote(clip, "the allowance + fillet")
-                    : rescue !== null
-                      ? `; ${clipGapLabel} rescued by the step edge into ${rescue}`
-                    : ""),
+                    : "") +
+                  (clip !== null ? rescuedNote(clip) : ""),
                 estFinish(L, bnTool, st, layers),
               ),
               ...(clip?.partial
