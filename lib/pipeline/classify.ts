@@ -66,6 +66,7 @@ import {
   segsPerimeter,
   segsBbox,
   loopShrink,
+  filletedTipArcs,
   hairpinArcFactor,
   concaveNotchShrink,
   filletedTipArcs,
@@ -2046,6 +2047,12 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
       // v426kinkfinish: outward kink-join records concatenate
       // (per outline), like contour_kink_joins.
       e0.contour_kink_joins_out = [...(e0.contour_kink_joins_out ?? []), ...((v as [number, number, number][]) ?? [])];
+    } else if (k === "tip_arcs") {
+      // v426hairpintipouter: merged tip-arc records
+      // concatenate (per outline), like contour_arcs — the
+      // estimator sums the add-back per arc on the merged
+      // shrink contour.
+      e0.tip_arcs = [...(e0.tip_arcs ?? []), ...((v as [number, number][]) ?? [])];
     } else if (k === "island_count") {
       // V4.24 slice 3: island counts add (per pocket), like V3
       // (step_to_vcarve.py est merge) — a merged layer with any
@@ -5280,6 +5287,18 @@ async function classifySolid(
     const xs = poly.map((pt) => pt.x);
     const ys = poly.map((pt) => pt.y);
     const notches = pocketNotches(segs, poly);
+    // v426hairpintipouter: this outline's convex tangent
+    // arcs (filletedTipArcs), emitted only when present on
+    // the merged est and this loop's ring record — the
+    // estimator adds back (2*tan(theta/2) - theta) *
+    // min(d, r) per arc to the miter-shrink contour/ring
+    // lengths. Sweep/radius at 6 dp: near theta = pi the
+    // add-back coefficient's slope is tan^2(theta/2), so
+    // 3 dp rounding would move the contour by ~0.1 mm on a
+    // hairpin tip.
+    const pocketTips = filletedTipArcs(segs).map(
+      ([theta, r]) => [pyRound(theta, 6), pyRound(r, 6)] as [number, number],
+    );
     const extra: {
       floor_z: number;
       depth_total: number;
@@ -5304,6 +5323,7 @@ async function classifySolid(
           ? [pyRound(Math.min(...xs), 3), pyRound(Math.min(...ys), 3), pyRound(Math.max(...xs), 3), pyRound(Math.max(...ys), 3)]
           : null,
         shrink: pyRound(loopShrink(poly), 3),
+        ...(pocketTips.length > 0 ? { tip_arcs: pocketTips } : {}),
         // V4.24: the corner angles, in wire order — the
         // estimator's ring-feed factor input (ringFeedFactor
         // reads angles[-1]). Always present, matching V3
@@ -5337,6 +5357,7 @@ async function classifySolid(
           {
             perim_mm: pyRound(segsPerimeter(segs), 3),
             shrink: pyRound(loopShrink(poly), 3),
+            ...(pocketTips.length > 0 ? { tip_arcs: pocketTips } : {}),
             notches,
             collapse_mm: (() => {
               const geom = classSegsToGeomSegs(segs, poly);
@@ -5791,6 +5812,19 @@ async function classifySolid(
       // instead of the centred perimeter. The merge sums
       // shrink across wires, like pockets.
       shrink: pyRound(loopShrink(tc.poly), 3),
+      // v426hairpintipouter: this wire's convex tangent arcs
+      // on the merged est and its ring record below (the
+      // pocket emission pattern).
+      ...(() => {
+        const tips = filletedTipArcs(tc.segs);
+        return tips.length === 0
+          ? {}
+          : {
+              tip_arcs: tips.map(
+                ([theta, r]) => [pyRound(theta, 6), pyRound(r, 6)] as [number, number],
+              ),
+            };
+      })(),
       // Per-loop ring record (v426helicalunequal, helical3d
       // §4.1): this wire's own perimeter + shrink, so
       // estProfile prices the later-level helical delta as
@@ -5807,6 +5841,16 @@ async function classifySolid(
         {
           perim_mm: pyRound(segsPerimeter(tc.segs), 3),
           shrink: pyRound(loopShrink(tc.poly), 3),
+          ...(() => {
+            const tips = filletedTipArcs(tc.segs);
+            return tips.length === 0
+              ? {}
+              : {
+                  tip_arcs: tips.map(
+                    ([theta, r]) => [pyRound(theta, 6), pyRound(r, 6)] as [number, number],
+                  ),
+                };
+          })(),
           notches: [],
           collapse_mm: (() => {
             const geom = classSegsToGeomSegs(tc.segs, tc.poly);

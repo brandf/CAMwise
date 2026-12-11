@@ -13,6 +13,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   loopShrink,
+  filletedTipArcs,
   hairpinArcFactor,
   concaveNotchShrink,
   filletedTipArcs,
@@ -1716,11 +1717,16 @@ describe("contourFactors outerChannels (v426nonrecttrimrecord)", () => {
 // concave inner-corner fillet r2) reads five [pi/2, 2] and
 // one [-pi/2, 2] (dropping the concave arc over-priced the
 // flown contour by 0.429 mm at d 1, 1.363 at d 3.175);
+// filletedTipArcs (v426hairpinfilletedtip, hairpinsteiner
+// §4.2): convex tangent arcs of an outline, [sweep, r]
+// winding-normalised — the arc-vanish add-back records.
+// Tangent tri-spike hw2 L20 rf0.5 reads [[2.942256, 0.5]];
 // stadium (sweep pi), concave filleted notch (signed miter
 // sum negative), kinked tip (non-tangent neighbours), sharp
 // hairpin (junction turn past the flip), and a plain rect
 // carry no record.
 describe("filletedTipArcs (v426hairpinfilletedtip)", () => {
+describe("filletedTipArcs (v426hairpinfilletedtip / v426hairpintipouter)", () => {
   const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
     kind: "line",
     p1: { x: x1, y: y1 },

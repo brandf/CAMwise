@@ -827,6 +827,67 @@ function shrinkFactor(shrink: number | null | undefined, loops = 1): number {
   return plausibleShrink(shrink, loops) ? shrink : 2 * Math.PI * Math.max(1, loops);
 }
 
+/** Filleted-tip arc-vanish add-back at offset d
+ * (v426hairpintipouter, hairpinfilletedtip §4.3): a convex
+ * tangent arc's miter term in the shrink is 2*tan(theta/2),
+ * but the flown inward contour shrinks the arc by its sweep
+ * theta while it survives and miters at the virtual sharp
+ * corner once it vanishes, so the linear form under-prices
+ * by (2*tan(theta/2) - theta) * min(d, r) per arc — exact
+ * at every flown offset measured (rounded rect r2 ring
+ * 54.600 vs linear 51.166 at d 3.175; filleted spike hw5
+ * 70.347 vs 64.999, capped at r past d 1). The add-back
+ * applies only on the plausible-shrink baseline it corrects
+ * and only while that baseline is positive (a vanished
+ * ring/contour stays vanished — the spike's d 8.255 ring
+ * past collapse 6.404 must not resurrect); an absent,
+ * malformed, or implausible tip_arcs (sweep outside (0, pi),
+ * non-positive/absurd radius, total add-back past the
+ * perimeter — a valid fillet's add-back is bounded by its
+ * tangent lengths, inside the perimeter) is no signal and
+ * prices as before. Shared by the parent pocket rings,
+ * through-cut and finish contours, and the island branch's
+ * ring sets; the child finish contour is the filletedtip
+ * slice's consumer. */
+function tipArcDelta(
+  tips: [number, number][] | undefined,
+  d: number,
+  perim: number,
+): number {
+  if (!Array.isArray(tips) || tips.length === 0 || tips.length > 64) return 0;
+  if (!(d > 0) || !Number.isFinite(d)) return 0;
+  let delta = 0;
+  for (const entry of tips) {
+    const theta = Array.isArray(entry) ? entry[0] : undefined;
+    const r = Array.isArray(entry) ? entry[1] : undefined;
+    if (
+      typeof theta !== "number" || !Number.isFinite(theta) ||
+      !(theta > 0) || !(theta < Math.PI) ||
+      typeof r !== "number" || !Number.isFinite(r) || !(r > 0) || r > 1000
+    ) {
+      return 0;
+    }
+    delta += (2 * Math.tan(theta / 2) - theta) * Math.min(d, r);
+  }
+  return Number.isFinite(delta) && delta >= 0 && delta <= perim ? delta : 0;
+}
+
+/** One loop's linear shrink contour at offset d plus the
+ * tip-arc add-back on a positive plausible baseline. */
+function shrunkContourLen(
+  perim: number,
+  shrink: number | null | undefined,
+  d: number,
+  tips: [number, number][] | undefined,
+  loops = 1,
+): number {
+  const linear = perim - shrinkFactor(shrink, loops) * d;
+  if (linear > 0 && plausibleShrink(shrink, loops)) {
+    return linear + tipArcDelta(tips, d, perim);
+  }
+  return linear;
+}
+
 /** Contour-factor plausibility (v426sharpcensus, shrinkguard
  * §4.3): contour_sharp/contour_round share shrink's miter-sum
  * form — sharp sums 2*tan(turn/2) over every junction
@@ -1038,6 +1099,24 @@ function trimContourLen(
   return Math.max(0, cur[1] - cur[2] * (d - cur[0]));
 }
 
+/** One loop's contour at offset d, trim knots vs tip arcs
+ * (v426trimregimepiecewise x v426hairpintipouter stack
+ * union): plausible trim_events are measured P(d) — the
+ * arc-vanish regime is already in the knots, so the tip
+ * add-back prices only on the no-knots linear baseline
+ * (shrunkContourLen); both together would double-count. */
+function loopContourLen(
+  perim: number,
+  shrink: number | null | undefined,
+  d: number,
+  events: TrimEvents | null | undefined,
+  tips: [number, number][] | undefined,
+): number {
+  return plausibleTrimEvents(events, perim)
+    ? trimContourLen(perim, shrink, d, events)
+    : shrunkContourLen(perim, shrink, d, tips);
+}
+
 /** Aggregate contour over a layer's loops at offset d from
  * complete loop_rings records, when at least one loop
  * carries plausible trim_events; null otherwise (the caller
@@ -1075,7 +1154,7 @@ function aggregateTrimContour(
   }
   if (!rings.some((r) => plausibleTrimEvents(r.trim_events, r.perim_mm))) return null;
   return rings.reduce(
-    (s, r) => s + Math.max(0, trimContourLen(r.perim_mm, r.shrink, d, r.trim_events)),
+    (s, r) => s + Math.max(0, loopContourLen(r.perim_mm, r.shrink, d, r.trim_events, r.tip_arcs)),
     0,
   );
 }
@@ -2865,6 +2944,16 @@ function estPocketIsland(
      * island keeps the ring model too (its runs would also
      * clip against the island, unmodelled — filed). */
     filledRuns?: { len: number; start: { x: number; y: number } }[] | null;
+    /** Filleted-tip add-back records (v426hairpintipouter):
+     * the set outline's convex tangent arcs, priced only
+     * while sFactor is the raw plausible shrink (tipRaw) —
+     * a trimmed/Steiner factor is not the baseline the
+     * add-back corrects. */
+    tipArcs?: [number, number][];
+    tipRaw?: boolean;
+    /** Measured trim knots price ringLenAt (tip add-back
+     * would double-count the arc vanish in P(d)). */
+    trimmed?: boolean;
   }
   const bboxArea = (b: [number, number, number, number]) => (b[2] - b[0]) * (b[3] - b[1]);
   const contains = (outer: [number, number, number, number], inner: [number, number, number, number]) =>
@@ -2888,6 +2977,9 @@ function estPocketIsland(
     islands: [],
     ...(rectOuter ? { rect: rectOuter } : {}),
     setBbox: bbox,
+    ...(e.tip_arcs !== undefined ? { tipArcs: e.tip_arcs } : {}),
+    tipRaw: plausibleShrink(shrink) && sFactorOuter === shrink,
+    trimmed: outerEvents !== undefined,
   });
   for (const c of childOuters) {
     const ccx = (c.bbox_mm[0] + c.bbox_mm[2]) / 2;
@@ -2963,6 +3055,16 @@ function estPocketIsland(
         ? { collapseMm: c.collapse_mm }
         : {}),
       setBbox: [ccx - cr, ccy - cr, ccx + cr, ccy + cr],
+      ...(c.tip_arcs !== undefined ? { tipArcs: c.tip_arcs } : {}),
+      trimmed:
+        !childFilledPerim(c, toolR).filled &&
+        c.hairpin_factor === undefined &&
+        plausibleTrimEvents(c.trim_events, c.perimeter_mm),
+      tipRaw:
+        plausibleShrink(c.shrink) &&
+        trimmedShrinkFactor(c.shrink, childFilledPerim(c, toolR).perim, wallOff, cr > wallOff) ===
+          c.shrink &&
+        !childFilledPerim(c, toolR).filled,
       ...(isRectChild
         ? {
             rectCorner: {
@@ -3276,7 +3378,13 @@ function estPocketIsland(
       // whose recorded collapse exceeds dK by a real
       // increment (>= 0.001) is eaten.
       if (set.collapseMm !== undefined && dK >= set.collapseMm - 1e-9) break;
-      const ringLen = Math.max(0.0, set.ringLenAt(dK));
+      const ringBase = set.ringLenAt(dK);
+      const ringLen = Math.max(
+        0.0,
+        ringBase > 0 && set.tipRaw && !set.trimmed
+          ? ringBase + tipArcDelta(set.tipArcs, dK, set.perim)
+          : ringBase,
+      );
       // Rect child rings start at the offset corner
       // (v426islandchildshape), rect outer rings at the inset
       // corner (v426islandouterrect); every other set on its
@@ -4106,9 +4214,7 @@ function ring0LoopLens(
   if (rings === null) {
     return [mergedLen];
   }
-  return rings.map((r) =>
-    Math.max(0.0, trimContourLen(r.perim_mm, r.shrink, offset, r.trim_events)),
-  );
+  return rings.map((r) => Math.max(0.0, loopContourLen(r.perim_mm, r.shrink, offset, r.trim_events, r.tip_arcs)));
 }
 
 
@@ -4391,7 +4497,14 @@ export function estPocket(
     let ringLen = 0.0;
     let ring0Len = 0.0;
     for (let k = 0; k < rings; k++) {
-      const lenK = Math.max(0.0, ringLenAt(toolR + k * pitch));
+      const dK = toolR + k * pitch;
+      const linearK = perim - sFactor * dK;
+      const lenK = Math.max(
+        0.0,
+        linearK > 0 && trimContourAt(dK) === null && shrink0 !== null && plausibleShrink(shrink0, contours) && sFactor === shrink0
+          ? linearK + tipArcDelta(e.tip_arcs, dK, perim)
+          : linearK,
+      );
       if (k === 0) ring0Len = lenK;
       else ringLen += lenK;
     }
@@ -4465,7 +4578,14 @@ export function estPocket(
       let ringLen = 0.0;
       let ring0Len = 0.0;
       for (let k = 0; k < nRings; k++) {
-        const lenK = Math.max(0.0, ringLenAt(genWallOff + k * pitch));
+        const dK = genWallOff + k * pitch;
+        const linearK = perim - sFactor * dK;
+        const lenK = Math.max(
+          0.0,
+          linearK > 0 && trimContourAt(dK) === null && shrink0 !== null && plausibleShrink(shrink0, contours) && sFactor === shrink0
+            ? linearK + tipArcDelta(e.tip_arcs, dK, perim)
+            : linearK,
+        );
         if (k === 0) ring0Len = lenK;
         else ringLen += lenK;
       }
@@ -4655,16 +4775,27 @@ export function estPocket(
       // A spiked ring's flat prices Steiner, not the clamped
       // linear length: collapse > genWallOff (not skipped)
       // is the per-ring proof (v426shrinklarge).
+      const tailFactor = trimmedShrinkFactor(r.shrink, r.perim_mm, genWallOff, true);
+      const tailLinear = r.perim_mm - tailFactor * genWallOff;
       tailLen += Math.max(
         0,
         plausibleTrimEvents(r.trim_events, r.perim_mm)
           ? trimContourLen(r.perim_mm, r.shrink, genWallOff, r.trim_events)
-          : r.perim_mm - trimmedShrinkFactor(r.shrink, r.perim_mm, genWallOff, true) * genWallOff,
+          : tailLinear > 0 && plausibleShrink(r.shrink) && tailFactor === r.shrink
+            ? tailLinear + tipArcDelta(r.tip_arcs, genWallOff, r.perim_mm)
+            : tailLinear,
       );
     }
     total += tailLen / feed;
   } else {
-    const ring0Len = Math.max(0.0, ringLenAt(genWallOff));
+    const ring0Base = ringLenAt(genWallOff);
+    const ring0Linear = perim - sFactor * genWallOff;
+    const ring0Len = Math.max(
+      0.0,
+      trimContourAt(genWallOff) === null && ring0Linear > 0 && shrink0 !== null && plausibleShrink(shrink0, contours) && sFactor === shrink0
+        ? ring0Linear + tipArcDelta(e.tip_arcs, genWallOff, perim)
+        : ring0Base,
+    );
     total += ring0Len / feed;
   }
   return total;
@@ -5409,7 +5540,7 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
     // shrinkFactor guard (v426shrinkguard composition): absent,
     // negative, non-finite or hairpin-exploded shrink prices
     // the Steiner factor, never an exploded/NaN contour.
-    const shrunk = perim - shrinkFactor(e.shrink ?? null, contours) * wallOff;
+    const shrunk = shrunkContourLen(perim, e.shrink ?? null, wallOff, e.tip_arcs, contours);
     contourPerim =
       aggregateTrimContour(layer, contours, wallOff) ??
       (shrunk > 0 ? shrunk : perim - 2 * Math.PI * wallOff * contours);
@@ -5516,7 +5647,7 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
       if (consistent) {
         loopContours = rings.map((r) =>
           isThroughCut(layer)
-            ? trimContourLen(r.perim_mm, r.shrink, wallOff, r.trim_events)
+            ? loopContourLen(r.perim_mm, r.shrink, wallOff, r.trim_events, r.tip_arcs)
             : r.perim_mm + (contourPerim - perim) / contours,
         );
       }
@@ -6958,7 +7089,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
         plausibleRecordPerim(isl.perim_mm) && islandPerimConsistent(isl) &&
         validBox(isl.bbox_mm))
     ) {
-      const contours = rings.map((r) => trimContourLen(r.perim_mm, r.shrink, toolR, r.trim_events));
+      const contours = rings.map((r) => loopContourLen(r.perim_mm, r.shrink, toolR, r.trim_events, r.tip_arcs));
       const tol = 0.0015 * loops + 0.001; // 3 dp rounding per record + merged
       const perimSum = rings.reduce((s, r) => s + r.perim_mm, 0);
       const shrinkSum = rings.reduce((s, r) => s + r.shrink, 0);
@@ -7149,7 +7280,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
     // non-finite shrink all price the Steiner factor, so
     // the contour below is the Steiner contour — never
     // clamped to 0 (finish priced free) and never exploded.
-    const shrunk = perim - shrinkFactor(shrink, contours) * toolR;
+    const shrunk = shrunkContourLen(perim, shrink, toolR, e.tip_arcs, contours);
     contourPerim =
       aggregateTrimContour(layer, contours, toolR) ??
       (shrunk > 0 ? shrunk : perim - 2 * Math.PI * toolR * contours);

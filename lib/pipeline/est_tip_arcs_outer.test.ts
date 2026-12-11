@@ -37,6 +37,7 @@ import {
   type PlanInputLayer,
 } from "./toolplan.ts";
 import type { ToolplanConfig } from "../model/index.ts";
+import { mergeLayerEstimate } from "./classify.ts";
 
 const CFG: ToolplanConfig = {
   feed_mm_s: null,
@@ -249,8 +250,10 @@ describe("tip_arcs add-back: through-cut + finish contours", () => {
 
   test("two-wire through-cut: merged contour + per-loop helical", () => {
     // Depth 9, tabs: 2 rough levels + bottom = 3 merged
-    // traversals of 2 loops, plus one helical level priced
-    // per loop. Base: 26.224.
+    // traversals of 2 loops (3 x 2 x 5.348 / 30), plus one
+    // helical level priced per loop — the helical term is
+    // hypot(c, drop) - c, which shrinks as c grows
+    // (-0.0004 total). Base: 26.224.
     const L: PlanInputLayer = {
       layer: "THROUGH_CUT",
       operation: "profile",
@@ -278,7 +281,7 @@ describe("tip_arcs add-back: through-cut + finish contours", () => {
         tip_arcs: [...HW5_TIPS, ...HW5_TIPS],
       },
     };
-    expect(estProfile(L, tool, st)).toBeCloseTo(27.65, 3);
+    expect(estProfile(L, tool, st)).toBeCloseTo(27.294, 3);
   });
 
   test("finish wall contour prices the flown contour helical + flat", () => {
@@ -396,16 +399,18 @@ describe("tip_arcs add-back: island child ring set (estPocketIsland)", () => {
 
   test("filleted-spike child rings price the flown ring lengths", () => {
     // Child rings d3.175/5.715 flown 70.347/37.640 vs linear
-    // 64.999/32.291; d8.255 past collapse, no ring.
-    // Base: 55.959, no-child 48.969.
+    // 64.999/32.291; d8.255 past collapse, no ring. Ring 0
+    // prices ramp + bottom flat, so its add-back counts
+    // twice: 3 x 5.348 / 30. Base: 55.959, no-child 48.969.
     expect(estPocket(islandLayer(childHW5({ tip_arcs: HW5_TIPS })), tool, st))
-      .toBeCloseTo(56.316, 3);
+      .toBeCloseTo(56.494, 3);
   });
 
   test("rounded-rect child rings price the flown ring lengths", () => {
-    // Three rings, add-back 3.434 each. Base: 55.249.
+    // Three rings, add-back 3.434 each, ring 0 ramp + flat:
+    // 4 x 3.434 / 30. Base: 55.249.
     expect(estPocket(islandLayer(childRR({ tip_arcs: RR_TIPS })), tool, st))
-      .toBeCloseTo(55.593, 3);
+      .toBeCloseTo(55.707, 3);
   });
 
   test("child without tip_arcs / hostile tip_arcs price as today", () => {
@@ -413,5 +418,18 @@ describe("tip_arcs add-back: island child ring set (estPocketIsland)", () => {
     expect(
       estPocket(islandLayer(childHW5({ tip_arcs: [[Math.PI, 1]] })), tool, st),
     ).toBeCloseTo(55.959, 3);
+  });
+});
+
+describe("tip_arcs merge (classify)", () => {
+  test("merged layer tip_arcs concatenate per outline", () => {
+    const e0 = { perimeter_mm: 76.566, shrink: 8, tip_arcs: RR_TIPS };
+    mergeLayerEstimate(e0, {
+      perimeter_mm: 105.883,
+      shrink: 12.877,
+      tip_arcs: HW5_TIPS,
+    });
+    expect(e0.tip_arcs).toEqual([...RR_TIPS, ...HW5_TIPS]);
+    expect(e0.shrink).toBeCloseTo(20.877, 3);
   });
 });
