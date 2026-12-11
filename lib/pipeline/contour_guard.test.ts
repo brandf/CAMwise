@@ -1587,3 +1587,206 @@ describe("contour guard: outward round-join aggregate (v426outwardroundjoinagg)"
     }
   });
 });
+
+// v426mixedsignarcagg (arcaggconsistency §4.1): mixed-sign arc
+// aggregate (net ~0, sum |theta| large) — DECISION PIN, premise
+// refuted by census (battery_v426mixedsignarcagg §0, probe in
+// ~/workspace/tmp-scratch/v426mixedsignarcagg/). The filed form
+// (L40 fields + 50x[-1.571,0.001] + 50x[+1.571,0.001], perim
+// 10000) prices estProfile 1000.176 vs no-arcs 1006.991 — the
+// 6.815 s is the aggregated concave vanish correction
+// (50 x 0.429 x (3.175-0.001) = 68.147 mm of contour x 3 levels
+// / feed 30), and facing 16.058 vs L40-form 18.329 is the same
+// 68.147 mm as convex vanish extra contraction. But the form is
+// geometrically REALIZABLE and flown-exact: a rect with 25
+// rectangular teeth whose every tooth corner is filleted r0.001
+// (pitch 40, tooth 20 wide x 154.4 tall, base 1020x100) reads
+// through contourFactors as sharp 8 / round 14.283 / joins 4 /
+// arcs 50 convex + 50 concave quarter arcs r0.001, perim
+// 9959.957 — the same descriptor class as the filed form — and
+// its flown outer contour offsetLoopAll(+3.175) is 9911.792 mm,
+// exactly the priced formula contour (perim + 2pi*d - 68.147).
+// The teeth5 form is likewise flown-exact outer (1646.318) and
+// its facing vanish delta vs no-arcs is the exact 13.630 mm.
+// At facing scale the same teeth shrunk (pitch 1.2, perim
+// 101.157, identical sharp/round/joins/arcs) price facing
+// 14.899 on the P08 fixture — a stub-demand/perimeter guard
+// (sum (d-r)tan(theta/2) = 158.732 > perim 100) cannot separate
+// that legit form from the filed one (ratio 1.57 vs 1.59), and
+// fallback would over-price the legit form by more than the
+// filed form under-prices vs fallback (16.058 vs 16.621). A
+// vanish-aggregate cap or sum |theta| cap false-positives the
+// legit teeth (and the tangent wave, sum |theta| 65.973).
+// Decision: the mixed-sign aggregate STANDS — plausible-but-
+// large philosophy, like sharp -500 above; an invented
+// descriptor's under-price is bounded by the vanish aggregate
+// it invents, and no descriptor-only check separates it from
+// the legit tiny-fillet comb. Pins below lock the decision;
+// revisiting it must move them deliberately. Single-sign
+// aggregates are arcaggconsistency's net-sweep guard (not this
+// slice, composition in battery §4) and are deliberately not
+// pinned here.
+describe("mixed-sign arc aggregate: decision pin (stands)", () => {
+  function profile(est: PlanInputLayer["est"]): PlanInputLayer {
+    return {
+      layer: "PROFILE_THRU",
+      operation: "profile",
+      part: "P06",
+      start_depth: 0,
+      cut_depth: 8,
+      est: { perimeter_mm: 160, depth_mm: 8, loop_count: 1, ...est },
+    };
+  }
+  function facing(est: PlanInputLayer["est"]): PlanInputLayer {
+    return {
+      layer: "FACING",
+      part: "P08",
+      operation: "facing",
+      start_depth: 0,
+      cut_depth: 3,
+      est: {
+        area_mm2: 597.917,
+        perimeter_mm: 100,
+        min_width_mm: 20,
+        depth_mm: 3,
+        bbox_mm: [550.25, 26.35, 580.25, 46.35],
+        loop_count: 1,
+        ...est,
+      },
+    };
+  }
+  const mixed = (n: number, r: number): [number, number][] => [
+    ...Array.from({ length: n }, () => [-1.571, r] as [number, number]),
+    ...Array.from({ length: n }, () => [1.571, r] as [number, number]),
+  ];
+  const l40 = {
+    contour_sharp: 8,
+    contour_round: 17.854,
+    contour_round_joins: joins(5),
+  };
+
+  test("filed form and legit tiny-fillet teeth price the same vanish aggregate", () => {
+    // Filed form (arcaggconsistency §4.1), base-measured.
+    expect(
+      estProfile(profile({ ...l40, perimeter_mm: 10000, contour_arcs: mixed(50, 0.001) }), tool, st),
+    ).toBeCloseTo(1000.176, 3);
+    expect(
+      estFinish(profile({ ...l40, perimeter_mm: 10000, contour_arcs: mixed(50, 0.001) }), tool, st),
+    ).toBeCloseTo(664.322, 3);
+    expect(estProfile(profile({ ...l40, perimeter_mm: 10000 }), tool, st)).toBeCloseTo(1006.991, 3);
+    expect(estFacing(facing({ ...l40, contour_arcs: mixed(50, 0.001) }), tool, st)).toBeCloseTo(16.058, 3);
+    expect(estFacing(facing(l40), tool, st)).toBeCloseTo(18.329, 3);
+    // Legit teeth25 descriptor (contourFactors-measured, §0):
+    // same 6.815 s outer delta, flown contour exact.
+    const teeth = {
+      perimeter_mm: 9959.957,
+      contour_sharp: 8,
+      contour_round: 14.283,
+      contour_round_joins: joins(4),
+    };
+    expect(
+      estProfile(profile({ ...teeth, contour_arcs: mixed(50, 0.001) }), tool, st),
+    ).toBeCloseTo(996.308, 3);
+    expect(
+      estFinish(profile({ ...teeth, contour_arcs: mixed(50, 0.001) }), tool, st),
+    ).toBeCloseTo(661.743, 3);
+    expect(estProfile(profile(teeth), tool, st)).toBeCloseTo(1003.123, 3);
+    // Facing on the teeth shape's own fixture: vanish delta
+    // 68.147 mm / feed 30 = 2.272 s vs no-arcs, round evidence
+    // (joins 4) charged and unmoved.
+    const teethFacing = {
+      ...teeth,
+      area_mm2: 1020 * 100 + 25 * 20 * 154.4,
+      min_width_mm: 254.4,
+      bbox_mm: [0, 0, 1020, 254.4] as [number, number, number, number],
+    };
+    expect(
+      estFacing(facing({ ...teethFacing, contour_arcs: mixed(50, 0.001) }), tool, st),
+    ).toBeCloseTo(2400.445, 3);
+    expect(estFacing(facing(teethFacing), tool, st)).toBeCloseTo(2402.717, 3);
+    // Cross-shift / merged: two loops carry the aggregate
+    // additively (descriptor merge is concat); absent fields
+    // (stored record) price Steiner/fallback byte-identical.
+    expect(
+      estProfile(
+        profile({
+          perimeter_mm: 20000,
+          loop_count: 2,
+          contour_sharp: 16,
+          contour_round: 35.708,
+          contour_round_joins: joins(10),
+          contour_arcs: mixed(100, 0.001),
+        }),
+        tool, st,
+      ),
+    ).toBeCloseTo(2000.872, 3);
+    expect(estProfile(profile({ perimeter_mm: 10000 }), tool, st)).toBeCloseTo(1007.128, 3);
+    expect(estFacing(facing({}), tool, st)).toBeCloseTo(16.621, 3);
+  });
+
+  test("tangent wave and hostile r/theta controls stand as measured", () => {
+    // Tangent wave21 (contourFactors: sharp 4, round 7.142,
+    // joins 2, 11x[+3.142,10] + 10x[-3.142,10], sum |theta|
+    // 65.973, net 3.142): no vanish at EM6.35 (r10 > toolR,
+    // concave theta=-pi excluded outer), prices unmoved.
+    const wave: [number, number][] = [
+      ...Array.from({ length: 11 }, () => [3.142, 10] as [number, number]),
+      ...Array.from({ length: 10 }, () => [-3.142, 10] as [number, number]),
+    ];
+    const waveEst = {
+      perimeter_mm: 1119.734,
+      contour_sharp: 4,
+      contour_round: 7.142,
+      contour_round_joins: joins(2),
+      contour_arcs: wave,
+    };
+    expect(estProfile(profile(waveEst), tool, st)).toBeCloseTo(119.101, 3);
+    expect(estFinish(profile(waveEst), tool, st)).toBeCloseTo(76.94, 3);
+    expect(estFacing(facing(waveEst), tool, st)).toBeCloseTo(45.942, 3);
+    // Hostile theta near pi: vanish coefficient
+    // 2tan(1.5)-3.0 = 25.2/arc aggregates to a 400 s outer
+    // under-price at perim 10000 — stands as the filed
+    // residual (hairpin-tooth realizable, battery §4); facing
+    // contour clamps to the no-contour price.
+    const hairpin: [number, number][] = [
+      ...Array.from({ length: 50 }, () => [-3.0, 0.001] as [number, number]),
+      ...Array.from({ length: 50 }, () => [3.0, 0.001] as [number, number]),
+    ];
+    expect(
+      estProfile(profile({ ...l40, perimeter_mm: 10000, contour_arcs: hairpin }), tool, st),
+    ).toBeCloseTo(607.022, 3);
+    expect(estFacing(facing({ ...l40, contour_arcs: hairpin }), tool, st)).toBeCloseTo(12.72, 3);
+    // Many small arcs: vanish coefficient ~theta^3/12, aggregate
+    // negligible — near no-arcs price.
+    const small: [number, number][] = [
+      ...Array.from({ length: 500 }, () => [-0.1571, 0.001] as [number, number]),
+      ...Array.from({ length: 500 }, () => [0.1571, 0.001] as [number, number]),
+    ];
+    expect(
+      estProfile(profile({ ...l40, perimeter_mm: 10000, contour_arcs: small }), tool, st),
+    ).toBeCloseTo(1006.939, 3);
+    expect(estFacing(facing({ ...l40, contour_arcs: small }), tool, st)).toBeCloseTo(18.312, 3);
+    // r = 0 hand record (classifier drops r<=1e-12 at source):
+    // bounded, stands. Single pair: one vanish term.
+    expect(
+      estProfile(profile({ ...l40, perimeter_mm: 10000, contour_arcs: mixed(50, 0) }), tool, st),
+    ).toBeCloseTo(1000.174, 3);
+    expect(
+      estProfile(
+        profile({ ...l40, perimeter_mm: 10000, contour_arcs: [[-1.571, 0.001], [1.571, 0.001]] }),
+        tool, st,
+      ),
+    ).toBeCloseTo(1006.854, 3);
+    // NaN never invents a price: NaN r prices no-arcs outer /
+    // fallback facing; NaN theta prices Steiner / fallback.
+    expect(
+      estProfile(profile({ ...l40, perimeter_mm: 10000, contour_arcs: mixed(50, NaN) }), tool, st),
+    ).toBeCloseTo(1006.991, 3);
+    expect(estFacing(facing({ ...l40, contour_arcs: mixed(50, NaN) }), tool, st)).toBeCloseTo(16.621, 3);
+    const nanTheta: [number, number][] = Array.from({ length: 50 }, () => [NaN, 0.001] as [number, number]);
+    expect(
+      estProfile(profile({ ...l40, perimeter_mm: 10000, contour_arcs: nanTheta }), tool, st),
+    ).toBeCloseTo(1007.128, 3);
+    expect(estFacing(facing({ ...l40, contour_arcs: nanTheta }), tool, st)).toBeCloseTo(16.621, 3);
+  });
+});
