@@ -32,6 +32,18 @@ import {
 
 const fmtTrace = (n: number) => (Math.round(n * 1000) / 1000).toString();
 
+/** Hostile tool-radius/step guard (v426vcarvehostiletoolr): a
+ * non-positive or non-finite toolR/step/inset is not a tool —
+ * the vcarve stats/contour seams below price/emit the
+ * absent-field zero instead of inventing feed, plunges and
+ * lines from an outward offset (rect 40x60 at toolR -6
+ * invented feed 37020.267 / 60 plunges / 259 lines; toolR
+ * Infinity and step Infinity never returned). Legit radii
+ * (tool.dia_mm / 2 behind makeVBit's checkDiameter throw, the
+ * fixture's literal 6) are untouched. */
+const vcarvePlausibleMm = (v: number): boolean =>
+  typeof v === "number" && Number.isFinite(v) && v > 0;
+
 /** Ray casting: is the point inside the (sampled) loop? */
 function pointInLoop(p: Pt, poly: Pt[]): boolean {
   let inside = false;
@@ -179,10 +191,24 @@ export function vcarveStripContours(
   loop: Loop, toolR: number, maxInsetMm: number, step: number,
 ): Seg[][] {
   const contours: Seg[][] = [];
-  if (!(step > 0) || !(maxInsetMm > toolR)) return contours;
+  if (!vcarvePlausibleMm(toolR) || !vcarvePlausibleMm(step) || !Number.isFinite(maxInsetMm)) return contours;
+  if (!(maxInsetMm > toolR)) return contours;
+  // Insets past the loop's inradius bound vanish; cap the walk
+  // there so a hostile huge maxInsetMm cannot allocate an
+  // unbounded inset list (1e9 at step 0.1 OOM-killed the probe).
+  // Legit maxInsetMm = toolR + flatR sits inside the cap or its
+  // extra insets were empty anyway — contours unchanged.
+  const pts = loopPoints(loop);
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const p of pts) {
+    x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x);
+    y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y);
+  }
+  const cap = Math.min(maxInsetMm, Math.min(x1 - x0, y1 - y0) / 2 + Math.max(step, 1));
+  if (!(cap > toolR)) return contours;
   const insets: number[] = [];
-  for (let d = toolR + step; d < maxInsetMm - 1e-9; d += step) insets.push(d);
-  insets.push(maxInsetMm);
+  for (let d = toolR + step; d < cap - 1e-9; d += step) insets.push(d);
+  insets.push(cap);
   for (const d of insets) {
     for (const lobe of offsetLoopAll(loop, -d)) contours.push(coalesceCollinear(lobe));
   }
@@ -246,7 +272,8 @@ export function vcarveContourTraversal(
     for (let i = 0; i <= n; i++) {
       const p = { x: from.x + ((to.x - from.x) * i) / n, y: from.y + ((to.y - from.y) * i) / n };
       if (!pointInLoop(p, pts)) return false;
-      if (distToLoopExact(p, loop) < toolR - 0.005) return false;
+      // Hostile toolR: no link is provably in the flat region.
+      if (!vcarvePlausibleMm(toolR) || distToLoopExact(p, loop) < toolR - 0.005) return false;
     }
     return true;
   };
@@ -380,6 +407,12 @@ export function vcarveFallbackContours(
     firstPt?: Pt; lastPt?: Pt;
   };
 } {
+  if (!vcarvePlausibleMm(toolR) || !vcarvePlausibleMm(step)) {
+    return {
+      boundary: [], contours: [],
+      supplement: { lines: [], feedMm: 0, plunges: 0, acrossMm: 0 },
+    };
+  }
   const pts = loopPoints(loop);
   const ccw = areaOf(pts) > 0;
   let concave = false;
@@ -700,6 +733,16 @@ export function vcarveFlatStats(
 ): { feedMm: number; plunges: number; acrossMm: number; lines: number; firstPt?: { x: number; y: number }; lastPt?: { x: number; y: number }; boundaryFeedMm: number; boundaryPlunges: number; boundarySections: { firstPt: { x: number; y: number }; lastPt: { x: number; y: number } }[] } {
   const inset = opts?.rasterInsetMm ?? toolR;
   const maxInset = opts?.maxInsetMm;
+  if (
+    !vcarvePlausibleMm(toolR) || !vcarvePlausibleMm(step) ||
+    !vcarvePlausibleMm(inset) ||
+    (maxInset !== undefined && !Number.isFinite(maxInset))
+  ) {
+    return {
+      feedMm: 0, plunges: 0, acrossMm: 0, lines: 0,
+      boundaryFeedMm: 0, boundaryPlunges: 0, boundarySections: [],
+    };
+  }
   if (maxInset !== undefined) {
     // Strip contours (V4.25 F4) — see the doc bullet above. The
     // boundary term is the same lobe computation as the raster
