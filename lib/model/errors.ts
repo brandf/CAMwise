@@ -50,6 +50,7 @@ export type CamwiseErrorName =
   | "guides_no_dxf"
   | "guides_inputs_missing"
   // toolpaths / rerun
+  | "tool_invalid"
   | "toolpaths_unavailable"
   | "rerun_toolpaths_mismatch"
   | "rerun_source_missing"

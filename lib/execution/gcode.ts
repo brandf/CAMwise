@@ -46,7 +46,7 @@ import { postJob, PostError } from "./posts/common.ts";
 import type { JobIn, ToolEntry } from "./posts/common.ts";
 import { parseGcode, GcodeParseError } from "./gcode_parse.ts";
 import { roundTripVerify } from "./gcode_verify.ts";
-import { throwIfCancelled, zZeroOf } from "../model/index.ts";
+import { CamwiseError, throwIfCancelled, zZeroOf } from "../model/index.ts";
 import type { ZZero } from "../model/index.ts";
 import { stockTopMm as sharedStockTopMm } from "./stock_top.ts";
 
@@ -264,6 +264,9 @@ export function gcodeEnvelope(jobDir: string, postId: string, verifyMode: boolea
       posted: { lines: posted.lines, moves: posted.moves, tools: posted.tools },
     };
   } catch (e: any) {
+    if (e instanceof CamwiseError) {
+      return { ok: false, error: e.errorName, message: e.message };
+    }
     if (e instanceof PostError || e instanceof GcodeParseError || e instanceof NamedError) {
       const code = e.code;
       return {

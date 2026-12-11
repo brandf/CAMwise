@@ -24,6 +24,18 @@
 //                 0 <= z <= rc, then R above (torus fillet)
 // A bull-nose corner radius of 0 IS a flat endmill, and rc == R IS
 // a ball-nose — one family, not three engines.
+//
+// A malformed tool record (missing/invalid dia, corner radius,
+// angle, T-slot dims, unknown kind) refuses as the named
+// `tool_invalid` (v426toolinvalidcode): it is a stored/hand-edited
+// plan error (exit 1 / HTTP 400), not a generator bug
+// (internal_error, exit 2 / 500). The refusal lives at this seam
+// so every builder that reads the profile — pocket/profile
+// today, the facing/bore/drill validation guards — and the sim
+// (toolTableFromPlan) name it identically. Two throws stay plain
+// (genuine internal): a tool absent from the chosen plan (plan
+// inconsistency) and T-slot heightAt misuse (programming error).
+import { CamwiseError } from "./errors.ts";
 
 export type ToolProfileKind = "flat" | "ball-nose" | "v-bit" | "bull-nose" | "t-slot";
 
@@ -153,7 +165,7 @@ export interface ToolsFile {
 
 function checkDiameter(diameterMm: number): number {
   if (typeof diameterMm !== "number" || !Number.isFinite(diameterMm) || diameterMm <= 0) {
-    throw new Error(`tool diameter must be a positive finite number (got ${diameterMm})`);
+    throw new CamwiseError("tool_invalid", `tool diameter must be a positive finite number (got ${diameterMm})`);
   }
   return diameterMm;
 }
@@ -205,7 +217,7 @@ export function makeBallNose(diameterMm: number): ToolProfile {
  * diameter — beyond it the bit does not exist. */
 export function makeVBit(angleDeg: number, diameterMm: number): ToolProfile {
   if (typeof angleDeg !== "number" || !Number.isFinite(angleDeg) || angleDeg <= 0 || angleDeg >= 180) {
-    throw new Error(`V-bit included angle must be in (0, 180) degrees (got ${angleDeg})`);
+    throw new CamwiseError("tool_invalid", `V-bit included angle must be in (0, 180) degrees (got ${angleDeg})`);
   }
   const d = checkDiameter(diameterMm);
   const R = d / 2;
@@ -234,7 +246,7 @@ export function makeBullNose(diameterMm: number, cornerRadiusMm: number): ToolPr
   const d = checkDiameter(diameterMm);
   const R = d / 2;
   if (typeof cornerRadiusMm !== "number" || !Number.isFinite(cornerRadiusMm) || cornerRadiusMm < 0 || cornerRadiusMm > R) {
-    throw new Error(`bull-nose corner radius must be in [0, ${R}] mm (got ${cornerRadiusMm})`);
+    throw new CamwiseError("tool_invalid", `bull-nose corner radius must be in [0, ${R}] mm (got ${cornerRadiusMm})`);
   }
   if (cornerRadiusMm === 0) return makeFlatEndmill(d);
   if (cornerRadiusMm === R) return makeBallNose(d);
@@ -282,13 +294,13 @@ export function makeTSlot(
   const neckD = checkDiameter(neckDiaMm);
   const headD = checkDiameter(headDiaMm);
   if (!(headD > neckD)) {
-    throw new Error(`T-slot head diameter (${headD} mm) must exceed the neck diameter (${neckD} mm)`);
+    throw new CamwiseError("tool_invalid", `T-slot head diameter (${headD} mm) must exceed the neck diameter (${neckD} mm)`);
   }
   if (!(headHeightMm > 0) || !Number.isFinite(headHeightMm)) {
-    throw new Error(`T-slot head height must be a positive finite number (got ${headHeightMm})`);
+    throw new CamwiseError("tool_invalid", `T-slot head height must be a positive finite number (got ${headHeightMm})`);
   }
   if (!(headBottomMm >= 0) || !Number.isFinite(headBottomMm)) {
-    throw new Error(`T-slot head bottom must be a non-negative finite number (got ${headBottomMm})`);
+    throw new CamwiseError("tool_invalid", `T-slot head bottom must be a non-negative finite number (got ${headBottomMm})`);
   }
   const neckR = neckD / 2;
   const headR = headD / 2;
@@ -413,11 +425,11 @@ export type PlanToolIn = PlanToolEntry;
  * or a missing/invalid diameter — the sim never guesses a tool. */
 export function profileForPlanTool(tool: PlanToolIn): ToolProfile {
   if (!tool || typeof tool.id !== "string") {
-    throw new Error("plan tool has no id");
+    throw new CamwiseError("tool_invalid", "plan tool has no id");
   }
   const dia = tool.dia_mm;
   if (typeof dia !== "number" || !Number.isFinite(dia) || dia <= 0) {
-    throw new Error(`plan tool ${tool.id} has no usable dia_mm (got ${dia})`);
+    throw new CamwiseError("tool_invalid", `plan tool ${tool.id} has no usable dia_mm (got ${dia})`);
   }
   switch (tool.kind) {
     case "endmill":
@@ -427,27 +439,28 @@ export function profileForPlanTool(tool: PlanToolIn): ToolProfile {
       return makeBallNose(dia);
     case "v-bit": {
       if (typeof tool.angle_deg !== "number") {
-        throw new Error(`plan tool ${tool.id} is a V-bit with no angle_deg recorded`);
+        throw new CamwiseError("tool_invalid", `plan tool ${tool.id} is a V-bit with no angle_deg recorded`);
       }
       return makeVBit(tool.angle_deg, dia);
     }
     case "bull-nose": {
       if (typeof tool.corner_radius_mm !== "number") {
-        throw new Error(`plan tool ${tool.id} is a bull-nose with no corner_radius_mm recorded`);
+        throw new CamwiseError("tool_invalid", `plan tool ${tool.id} is a bull-nose with no corner_radius_mm recorded`);
       }
       return makeBullNose(dia, tool.corner_radius_mm);
     }
     case "t-slot": {
       if (typeof tool.neck_dia_mm !== "number" || typeof tool.head_dia_mm !== "number"
         || typeof tool.head_height_mm !== "number" || typeof tool.head_bottom_mm !== "number") {
-        throw new Error(
+        throw new CamwiseError(
+          "tool_invalid",
           `plan tool ${tool.id} is a T-slot with missing dimensions — needs neck_dia_mm, head_dia_mm, head_height_mm, head_bottom_mm`,
         );
       }
       return makeTSlot(tool.neck_dia_mm, tool.head_dia_mm, tool.head_height_mm, tool.head_bottom_mm);
     }
     default:
-      throw new Error(`plan tool ${tool.id} has unknown kind ${JSON.stringify(tool.kind)} — no profile for it`);
+      throw new CamwiseError("tool_invalid", `plan tool ${tool.id} has unknown kind ${JSON.stringify(tool.kind)} — no profile for it`);
   }
 }
 

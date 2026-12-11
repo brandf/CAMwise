@@ -13,7 +13,7 @@
 // error. Read-only: it never writes job.json (a rebuild in memory
 // does not publish a delta log — `camwise sim --verify` does that).
 import { loadJobGeometry } from "./geometry.ts";
-import { throwIfCancelled } from "../model/index.ts";
+import { CamwiseError, throwIfCancelled } from "../model/index.ts";
 import { prepareSim } from "./sim.ts";
 import { createSimGrid } from "./sim_grid.ts";
 import {
@@ -160,6 +160,9 @@ export async function simSeekEnvelope(jobDir: string, move: number | null, timeS
   } catch (e) {
     if (e instanceof NamedError) {
       return { ok: false, error: e.code, message: e.message };
+    }
+    if (e instanceof CamwiseError) {
+      return { ok: false, error: e.errorName, message: e.message };
     }
     const err = e as Error;
     return { ok: false, error: "internal_error", message: `${err?.name ?? "Error"}: ${err?.message ?? String(e)}` };

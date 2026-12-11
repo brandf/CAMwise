@@ -73,7 +73,7 @@ import { loopPoints, segPoints, pointInLoop, pointInPolygon, offsetLoop, distToL
 import { sampleSurfaceColumns, nurbsSurfaceHeightAt } from "../geometry/index.ts";
 import type { Pt, Seg, Loop } from "../geometry/index.ts";
 import { vcarveFloorMm } from "./toolpaths.ts";
-import { throwIfCancelled } from "../model/index.ts";
+import { CamwiseError, throwIfCancelled } from "../model/index.ts";
 
 type OpEntry = {
   operation: string;
@@ -1384,6 +1384,9 @@ export function simVerifyEnvelope(jobDir: string, signal?: AbortSignal | null): 
   } catch (e) {
     if (e instanceof NamedError) {
       return { ok: false, error: e.code, message: e.message };
+    }
+    if (e instanceof CamwiseError) {
+      return { ok: false, error: e.errorName, message: e.message };
     }
     const err = e as Error;
     return { ok: false, error: "internal_error", message: `${err?.name ?? "Error"}: ${err?.message ?? String(e)}` };

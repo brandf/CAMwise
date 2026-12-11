@@ -113,7 +113,7 @@ export { stepOvercutOffsets };
 export type { StepDeeperRegion };
 /** One fired F13 step overcut, per pocket layer and pass. */
 export type StepOvercutReport = { layer: string; pass: string; into: string[]; maxMm: number };
-import { throwIfCancelled, makeVBit, profileForPlanTool } from "../model/index.ts";
+import { CamwiseError, throwIfCancelled, makeVBit, profileForPlanTool } from "../model/index.ts";
 import type { ToolProfile, GrainDirection, CutDirection } from "../model/index.ts";
 import { flattenToolpaths, summarizeMotion } from "./moves.ts";
 import type { ToolpathsIn } from "./moves.ts";
@@ -4297,6 +4297,11 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
   } catch (e) {
     if (isNamed(e)) {
       return { ok: false, error: e.code, message: e.message };
+    }
+    // A named library error (tool_invalid from the profile seam)
+    // keeps its name; only an unnamed throw is internal_error.
+    if (e instanceof CamwiseError) {
+      return { ok: false, error: e.errorName, message: e.message };
     }
     const err = e as Error;
     return { ok: false, error: "internal_error", message: `${err?.name ?? "Error"}: ${err?.message ?? String(e)}` };
