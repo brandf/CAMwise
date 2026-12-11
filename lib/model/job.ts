@@ -657,6 +657,37 @@ export interface ChildOuterRecord {
   trim_events?: [number, number, number][];
   kink_base?: number;
   kink_arcs?: [number, number, number, number, number, number][];
+  /** Filled-outline kinked-arc record (v426filledkinkedarc,
+   * filledtipaddback §4.2): when a notch fills, an arc tangent
+   * to the slot side is kinked against the mouth line in the
+   * filled outline, and the flown filled contour is not the
+   * linear P_filled - shrink*d (mouth-adjacent r5 arc: flown
+   * 132.429 vs linear 122.454 at d 3.175 — the offset mouth
+   * line misses the offset arc and the generator detours
+   * around the mouth vertex). The record prices the whole
+   * filled contour at offset d as linear - base_delta*d +
+   * per-arc regime corrections (intersect / detour / trim /
+   * vanish-miter / vanish-detour) from `filled_kink_arcs`
+   * ([theta, r, dIn, dOut, lenIn, lenOut] per arc of the
+   * all-candidate-notches spliced outline, signed sweeps and
+   * junction turns, winding-normalised; tangent and concave
+   * arcs ride the same formula, so one kinked arc no longer
+   * voids the other arcs' terms). `filled_kink_base_delta`
+   * is the spliced outline's contour base minus the record's
+   * shrink. `filled_kink_dmax_mm` is the filled outline's
+   * collapse distance: the correction applies only at
+   * d < dmax, where the filled ring forms. Emitted only when
+   * a kinked arc junction exists on the spliced outline
+   * (tangent-only filled outlines carry no record — the
+   * filled-tip add-back form owns them); absent/hostile
+   * prices the linear form as before. Distinct field names
+   * from the raw-outline kink/tip records so stack
+   * composition cannot cross-apply them: filled consumers
+   * read these fields only, and only when every candidate
+   * notch fills for the tool. */
+  filled_kink_base_delta?: number;
+  filled_kink_arcs?: [number, number, number, number, number, number][];
+  filled_kink_dmax_mm?: number;
 }
 
 /** One through-cut wire (V4.24 Finding-6 start_mm port): the
@@ -884,6 +915,19 @@ export interface LayerEstimate {
    * absent (or a stored record predating the field) prices
    * the linear/Steiner form as before. */
   tip_arcs?: [number, number][];
+  /** Filled-outline kinked-arc record (v426filledkinkedarc):
+   * the pocket-outline form of ChildOuterRecord's
+   * filled_kink_* fields — same semantics (base_delta =
+   * spliced-outline contour base minus shrink, per-arc
+   * [theta, r, dIn, dOut, lenIn, lenOut] records, dmax the
+   * filled outline's collapse). estPocketFilled prices ring
+   * lengths as linear - base_delta*d + regime corrections
+   * at d < dmax when every candidate notch fills; absent/
+   * hostile/tangent-only prices linear as before. Merge sums
+   * base_delta, concatenates arcs, and takes the min dmax. */
+  filled_kink_base_delta?: number;
+  filled_kink_arcs?: [number, number, number, number, number, number][];
+  filled_kink_dmax_mm?: number;
   /** Facing contour factors (V4.24 facing contour-shrink): the
    * two numbers estFacing needs to price the generator's
    * `offsetLoop(loop, -toolR)` contour exactly, at ANY tool
