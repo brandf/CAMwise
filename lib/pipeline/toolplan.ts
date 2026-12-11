@@ -10225,6 +10225,54 @@ function pocketCuttingRings(
   });
 }
 
+/** Records the pocket exit anchor may read
+ * (v426anchorrawfallback, ringsnegshrink §4.4): entryExit
+ * fell back to the RAW loop_rings whenever pocketCuttingRings
+ * rejected them, so a shrink-bogus / perim-mismatched /
+ * malformed stored record still anchored entry/exit (NaN
+ * anchors; throws on missing notches / null records) while
+ * every other consumer priced the records as absent.
+ * Multi-loop: the pocketLoopRings-validated set, cutting
+ * subset when nonempty (validated all-non-cutting keeps the
+ * phantom anchor). Single-loop (pocketLoopRings' contours<=1
+ * gate never validated it): the one record field-validated
+ * to the same standard — collapse finite >= 0, notches an
+ * array of finite width/mouth, start a finite pair when
+ * present; shrink/perim absent stands (old records, march
+ * reads collapse alone) but present-and-bogus rejects.
+ * Anything else is absent: the caller falls through to the
+ * centroid fallback, byte-identical to no loop_rings. */
+function pocketAnchorRings(
+  layer: PlanInputLayer,
+  toolR: number,
+  genWallOff: number,
+  contours: number,
+): LoopRingFit[] | null {
+  if (contours > 1) {
+    const validated = pocketLoopRings(layer, contours);
+    if (validated === null) return null;
+    const cutting = validated.filter((r) => {
+      const filled = ringFilled(r, toolR);
+      return r.collapse_mm > genWallOff || bandFormsAt(r.collapse_bands_mm, genWallOff) || filled || slitWidthStands(r.collapse_mm, r.min_width_mm, genWallOff);
+    });
+    return cutting.length > 0 ? cutting : validated;
+  }
+  const rings = layer.est.loop_rings;
+  if (!Array.isArray(rings) || rings.length !== 1) return null;
+  const r = rings[0]!;
+  if (r === null || typeof r !== "object") return null;
+  if (typeof r.collapse_mm !== "number" || !Number.isFinite(r.collapse_mm) || r.collapse_mm < 0) return null;
+  if (r.shrink !== undefined && (typeof r.shrink !== "number" || !Number.isFinite(r.shrink) || r.shrink < 0)) return null;
+  if (r.perim_mm !== undefined && (typeof r.perim_mm !== "number" || !Number.isFinite(r.perim_mm) || r.perim_mm < 0)) return null;
+  if (!Array.isArray(r.notches)) return null;
+  for (const n of r.notches) {
+    if (n === null || typeof n !== "object") return null;
+    if (!Number.isFinite(n.width_mm) || !Number.isFinite(n.mouth_mm)) return null;
+  }
+  if (r.start_mm !== undefined && !finitePair(r.start_mm)) return null;
+  return rings;
+}
+
 function pocketEntryCount(
   layer: PlanInputLayer,
   toolR: number,
@@ -21819,14 +21867,14 @@ export function entryExit(e: E3Entry): { entry: [number, number]; exit: [number,
   // stays the ring-0 anchor. wallOff is the generator's
   // (toolR + allowance - overcut, less the 0.01 centreline
   // nudge when an overcut applies).
-  if (op === "pocket" && est.loop_rings !== undefined && est.loop_rings.length > 0) {
+  if (op === "pocket" && est.loop_rings !== undefined) {
     const wallOff =
       toolR + e.allowance_mm - e.overcut_mm_per_side - (e.overcut_mm_per_side > 0 ? 0.01 : 0);
-    const cutting = pocketCuttingRings(L, toolR, wallOff, loopCount(L));
-    const rings = cutting !== null && cutting.length > 0 ? cutting : est.loop_rings;
-    const first = rings[0]!;
-    const last = rings[rings.length - 1]!;
-    const vOf = (r: (typeof rings)[number]) =>
+    const rings = pocketAnchorRings(L, toolR, wallOff, loopCount(L));
+    const first = rings?.[0];
+    const last = rings?.[rings.length - 1];
+    if (first !== undefined && last !== undefined) {
+    const vOf = (r: LoopRingFit) =>
       finitePair(r.offset_mm) ? r.offset_mm : finitePair(r.outward_mm) ? r.outward_mm : undefined;
     const vFirst = vOf(first);
     const vLast = vOf(last);
@@ -21880,6 +21928,7 @@ export function entryExit(e: E3Entry): { entry: [number, number]; exit: [number,
           last.start_mm[1] - (wallOff + march) * vLast[1],
         ],
       };
+    }
     }
   }
   // Facing: the flown contour-pass start (V4.26

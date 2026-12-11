@@ -94,8 +94,14 @@ const single = (r: unknown, extra: Record<string, unknown> = {}) => ({
   ...(r === undefined ? {} : { loop_rings: [r] }),
   ...extra,
 });
-const ABSENT_MULTI = { entry: [50, 25], exit: [50, 25] };
-const ABSENT_SINGLE = { entry: [20, 15], exit: [20, 15] };
+const ABSENT_MULTI: { entry: [number, number]; exit: [number, number] } = {
+  entry: [50, 25],
+  exit: [50, 25],
+};
+const ABSENT_SINGLE: { entry: [number, number]; exit: [number, number] } = {
+  entry: [20, 15],
+  exit: [20, 15],
+};
 const noNotches = (r: Record<string, unknown>) => {
   const c = { ...r };
   delete c.notches;
