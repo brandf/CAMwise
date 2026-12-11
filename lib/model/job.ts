@@ -1127,7 +1127,14 @@ export interface LayerEstimate {
    * sweep ~0, sum |sweep| large, tiny radii) is a legit
    * descriptor form — a tiny-fillet comb reads exactly that —
    * and prices its aggregated vanish corrections as flown
-   * (v426mixedsignarcagg decision pin in contour_guard). */
+   * (v426mixedsignarcagg decision pin in contour_guard).
+   * On a CONCAVE entry
+   * (theta in (-(pi-0.01), 0)) a third element of exactly 1
+   * is instead the shallow-dip flag (v426shallowconcavegap):
+   * collinear line neighbours, so at outward d >= r the
+   * generator heals the dropped arc with the two
+   * mouth-corner arcs and the estimator prices that heal
+   * rather than the tangent-fillet vanish term. */
   contour_sharp?: number;
   contour_arcs?: ([number, number] | [number, number, number] | [number, number, number, number])[];
   contour_round?: number;

@@ -10454,8 +10454,32 @@ function outerContourPerim(
       }
     }
   }
+  // Shallow concave dip (v426shallowconcavegap): a flagged
+  // arc ([theta, r, 1], theta in (-(pi-0.01), 0) — collinear
+  // line neighbours, a dip in a straight edge) heals at
+  // d >= r with the two mouth-corner arcs, so its mouth-kink
+  // excess 4*tan(phi/4)-phi (phi = -theta, two junctions of
+  // delta phi/2) leaves the factor before the cap and the
+  // fillet vanish term below skips it in favour of the
+  // mouth-arc bracket — where the unflagged vanish price
+  // falls (2*tan(phi/2)-phi)*(d-r) under the cap (phi3.13
+  // r10 d12.7: ~905 mm under, price negative). The kink-join
+  // windows for the mouth junctions end before d = r, so
+  // this never double-subtracts kinkExcess. A third element
+  // other than exactly 1 is not the flag (stored/hand pairs
+  // keep the vanish price byte-identical).
+  let dipExcess = 0;
+  for (const arc of e.contour_arcs ?? []) {
+    const [theta, r, flag] = arc as [number, number, unknown];
+    if (
+      flag === 1 && theta < 0 && theta > -(Math.PI - 0.01) &&
+      r > 0 && d >= r
+    ) {
+      dipExcess += 4 * Math.tan(-theta / 4) + theta;
+    }
+  }
   const uncappedFactor =
-    e.contour_sharp + e.contour_round - 2 * b + arcSweep - kinkExcess;
+    e.contour_sharp + e.contour_round - 2 * b + arcSweep - kinkExcess - dipExcess;
   const factor = Math.min(uncappedFactor, 2 * Math.PI * contours);
   // Pre-kink factor (v426asymmouthjoin): cap adjustment vs
   // this raw form so kink-window excess never double-counts.
@@ -11030,8 +11054,23 @@ function outerContourPerim(
     exact += trimPath ? m.envelope : m.corr;
   }
   // Concave-arc vanish (see above): past d = r the arc drops
-  // and the neighbours miter-trim.
-  for (const [theta, r] of e.contour_arcs ?? []) {
+  // and the neighbours miter-trim. A flagged shallow dip
+  // ([theta, r, 1]) heals instead — no vanish term; the
+  // healed contour sits under the factor price by the
+  // mouth-arc bracket r*phi - 2*d*asin(r*sin(phi/2)/d)
+  // (the two mouth arcs sweep 2*asin(w/2d), not phi, once
+  // d > r; exact on the probed grid, phi2.5 r2 d3.175:
+  // 0.931 under the cap), on top of the dipExcess factor
+  // correction above.
+  for (const arc of e.contour_arcs ?? []) {
+    const [theta, r, flag] = arc as [number, number, unknown];
+    if (flag === 1 && theta < 0 && theta > -(Math.PI - 0.01)) {
+      if (r > 0 && d >= r) {
+        const phi = -theta;
+        exact -= r * phi - 2 * d * Math.asin(Math.min(1, (r * Math.sin(phi / 2)) / d));
+      }
+      continue;
+    }
     if (theta < 0 && theta > -Math.PI && d > r) {
       exact -= (theta - 2 * Math.tan(theta / 2)) * (d - r);
     }

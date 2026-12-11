@@ -1377,6 +1377,85 @@ function offsetLoopRawDetailed(
           // before. The step carries the previous segment's
           // offset: its first point lies |dPrev| from the edge.
           pushOut({ kind: "line", p1: pe, p2: cs }, dPrev, -1);
+        } else if (
+          // Shallow concave dip heal (v426shallowconcavegap,
+          // offsetgapheal §4.2): a concave arc (sweep phi <
+          // pi-0.01, disjoint from the semicircular-bite
+          // window) between collinear line neighbours drops
+          // at outward d >= r and the single join arc below
+          // falls short of cs by sqrt(w^2+d^2)-d (w the mouth
+          // width; r10 phi0.6 d10 gap 1.616), so contourMoves
+          // flies a chord cutting the far mouth corner. The
+          // true offset boundary is the two mouth-corner
+          // arcs (radius d around each mouth vertex, meeting
+          // at the circles' outward intersection, total sweep
+          // phi — the d -> r- limit, cap length). Angled
+          // mouths never reach here (their offset lines
+          // miter/join above) and a tangent fillet's
+          // neighbours are not collinear. Guarded like the
+          // round join: sampled points must clear the rest
+          // of the boundary by d-0.05, else the gapped join
+          // arc stands. The classifier flags this form
+          // contour_arcs [theta, r, 1] so the estimator
+          // prices the healed contour, not the fillet vanish.
+          !adjacent && opts?.join !== "miter" &&
+          dPrev > 0 && dCur === dPrev &&
+          (kept[i].idx - kept[(i + n - 1) % n].idx - 1 + segs.length) % segs.length === 1 &&
+          prevOrig.kind === "line" && curOrig.kind === "line" &&
+          collinearLines(prevOrig, curOrig) &&
+          (prevOrig.p2.x - prevOrig.p1.x) * (curOrig.p2.x - curOrig.p1.x) +
+            (prevOrig.p2.y - prevOrig.p1.y) * (curOrig.p2.y - curOrig.p1.y) > 0 &&
+          (() => {
+            const dropped = segs[(kept[(i + n - 1) % n].idx + 1) % segs.length]!;
+            if (dropped.kind !== "arc" || dropped.ccw) return false;
+            const phi = norm(dropped.a0 - dropped.a1);
+            if (!(phi > 1e-9 && phi < Math.PI - 0.01)) return false;
+            const v1 = segEnd(prevOrig), v2 = segStart(curOrig);
+            const w = dist(v1, v2);
+            if (!(w > 1e-9 && w < 2 * dCur)) return false;
+            const nx = (pe.x - v1.x) / dCur, ny = (pe.y - v1.y) / dCur;
+            if (Math.abs(Math.hypot(nx, ny) - 1) > 1e-6) return false;
+            const h = Math.sqrt(dCur * dCur - (w / 2) * (w / 2));
+            const meet = {
+              x: (v1.x + v2.x) / 2 + nx * h,
+              y: (v1.y + v2.y) / 2 + ny * h,
+            };
+            const arcs: Seg[] = [
+              {
+                kind: "arc", c: v1, r: dCur,
+                a0: Math.atan2(pe.y - v1.y, pe.x - v1.x),
+                a1: Math.atan2(meet.y - v1.y, meet.x - v1.x), ccw: true,
+              },
+              {
+                kind: "arc", c: v2, r: dCur,
+                a0: Math.atan2(meet.y - v2.y, meet.x - v2.x),
+                a1: Math.atan2(cs.y - v2.y, cs.x - v2.x), ccw: true,
+              },
+            ];
+            for (const arc of arcs) {
+              if (arc.kind !== "arc") return false;
+              const sweep = norm(arc.a1 - arc.a0);
+              if (!(sweep > 1e-9 && sweep < Math.PI)) return false;
+              const steps = Math.max(1, Math.ceil(sweep / (Math.PI / 36)));
+              for (let k = 0; k <= steps; k++) {
+                const a = arc.a0 + (sweep * k) / steps;
+                const p = { x: arc.c.x + dCur * Math.cos(a), y: arc.c.y + dCur * Math.sin(a) };
+                let guardD = Infinity;
+                for (const s of segs) {
+                  if (s === prevOrig || s === curOrig || s === dropped) continue;
+                  guardD = Math.min(guardD, distToSegFull(p, s));
+                }
+                if (guardD < dCur - 0.05) return false;
+              }
+            }
+            for (const arc of arcs) {
+              joinArcs.add(arc);
+              pushOut(arc, dCur, -1);
+            }
+            return true;
+          })()
+        ) {
+          // Healed above: the two mouth arcs are pushed.
         } else {
           const a0 = Math.atan2(pe.y - vertex.y, pe.x - vertex.x);
           const a1 = Math.atan2(cs.y - vertex.y, cs.x - vertex.x);

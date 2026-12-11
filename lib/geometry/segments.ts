@@ -2700,6 +2700,37 @@ export function contourFactors(segs: ClassSeg[]): {
     result.arcs.map(([a, r], k) => {
       const theta = sign * a;
       const meta = result.arcMeta[k];
+      // Shallow concave dip flag (v426shallowconcavegap): a
+      // concave arc (theta in (-(pi-0.01), 0)) between
+      // collinear line neighbours (parallel, same direction,
+      // mouth chord parallel — all on one line) is a dip in
+      // a straight edge: at outward d >= r the generator
+      // heals it with the two mouth-corner arcs (cap
+      // length), where a tangent fillet of the same
+      // [theta, r] miter-trims. The third element 1 flags
+      // the form (the swing dMax only ever rides theta > 0
+      // entries; estFacing ignores it for theta < 0) so the
+      // estimator skips the fillet vanish term for it.
+      if (meta && theta < 0 && theta > -(Math.PI - 0.01)) {
+        const prevSeg = flat[(meta.i + n - 1) % n]!;
+        const nextSeg = flat[(meta.i + 1) % n]!;
+        if (prevSeg.kind === "line" && nextSeg.kind === "line") {
+          const d1 = { x: prevSeg.p2.x - prevSeg.p1.x, y: prevSeg.p2.y - prevSeg.p1.y };
+          const d2 = { x: nextSeg.p2.x - nextSeg.p1.x, y: nextSeg.p2.y - nextSeg.p1.y };
+          const chord = { x: meta.exit.x - meta.entry.x, y: meta.exit.y - meta.entry.y };
+          const l1 = Math.hypot(d1.x, d1.y), l2 = Math.hypot(d2.x, d2.y);
+          const lc = Math.hypot(chord.x, chord.y);
+          if (
+            l1 > 1e-9 && l2 > 1e-9 && lc > 1e-9 &&
+            Math.abs(d1.x * d2.y - d1.y * d2.x) / (l1 * l2) < 1e-9 &&
+            d1.x * d2.x + d1.y * d2.y > 0 &&
+            Math.abs(d1.x * chord.y - d1.y * chord.x) / (l1 * lc) < 1e-9
+          ) {
+            return [theta, r, 1] as [number, number, number];
+          }
+        }
+        return [theta, r] as [number, number];
+      }
       if (!meta || theta <= 0 || theta >= Math.PI) return [theta, r] as [number, number];
       const seg = flat[meta.i]!;
       if (seg.kind !== "arc") return [theta, r] as [number, number];

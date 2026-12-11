@@ -114,7 +114,10 @@ describe("shallow concave dip offset heal (generator)", () => {
         const loop = dip(10, phi);
         const segs = offsetLoopAll(loop, d)[0]!;
         expect(maxGap(segs)).toBeLessThan(1e-6);
-        expect(total(segs)).toBeCloseTo(perim(loop) + 2 * Math.PI * d, 2);
+        // Healed length: cap less the mouth-arc bracket
+        // r*phi - 2*d*asin(r*sin(phi/2)/d) (0 at d = r).
+        const bracket = 10 * phi - 2 * d * Math.asin((10 * Math.sin(phi / 2)) / d);
+        expect(total(segs)).toBeCloseTo(perim(loop) + 2 * Math.PI * d - bracket, 2);
       }
     }
   });
@@ -170,8 +173,9 @@ describe("classifier flag + estimator price", () => {
     Array.from({ length: 4 }, () => [1.571, 10.025]);
   // Dip r2 phi2.5 (W80 H20): perim 201.204, sharp 10.886,
   // round 14.283 (classifier-rounded). Healed contour at
-  // d=3.175 is the cap 221.153; the unflagged vanish price
-  // is 0.598 mm/traversal under it.
+  // d=3.175 is cap - bracket = 221.153 - 0.931 = 220.222
+  // (generator-measured); the unflagged vanish price is
+  // 217.018, 3.193 mm/traversal under the flagged price.
   const layer = (arcs: PlanInputLayer["est"]["contour_arcs"]): PlanInputLayer => ({
     layer: "PROFILE_THRU",
     operation: "profile",
@@ -203,9 +207,9 @@ describe("classifier flag + estimator price", () => {
   test("flagged arc prices the healed contour; unflagged keeps vanish price", () => {
     const unflagged = estProfile(layer([[-2.5, 2]]), tool, st);
     const flagged = estProfile(layer([[-2.5, 2, 1]]), tool, st);
-    // 0.585 mm/traversal x 3 traversals / feed 30 (rounded
-    // fields sit 0.013 mm under the exact cap).
-    expect(flagged - unflagged).toBeCloseTo(0.0585, 3);
+    // 3.193 mm/traversal x 3 traversals / feed 30 (rounded
+    // fields sit 0.011 mm under the generator contour).
+    expect(flagged - unflagged).toBeCloseTo(0.319, 3);
     expect(estFinish(layer([[-2.5, 2, 1]]), tool, st)).toBeGreaterThan(
       estFinish(layer([[-2.5, 2]]), tool, st),
     );
