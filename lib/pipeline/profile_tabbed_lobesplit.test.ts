@@ -30,7 +30,12 @@
 // the pinched wire at wallOff exactly as the generator
 // does and distributes over the flown lobe perimeters.
 // Absent/incomplete/bogus records fall back to the
-// even-split price byte-identical.
+// even-split price byte-identical. XY re-pins
+// (v426splitxyperim): composed deltas below add the
+// split-no-vanish XY lobe-sum term over 4 tabbed
+// traversals at feed30 — BIG -8.904, SMALL -5.979,
+// FULL -6.771, MIXED -6.706 (decomposition in
+// profile_tabbed_lobe_entry.test.ts header).
 //
 // Run: bun test lib/pipeline/profile_tabbed_lobesplit.test.ts
 import { describe, test, expect } from "bun:test";
@@ -104,29 +109,29 @@ const delta = (L: PlanInputLayer, t = tool, st = stTabs) => {
 };
 
 describe("estProfile: lobe-split tab distribution priced from loop_outlines", () => {
-  test("big dumbbell: tab vert -0.100 + lobe entry + lobe-start, composed +11.778 s", () => {
+  test("big dumbbell: tab vert -0.100 + lobe entry + XY lobe sum, composed -1.385 s", () => {
     // Cohort-A stack: tabbedlobeentry entry terms compose
     // with the tab distribution delta; measured fresh.
-    expect(delta(layer(196, { loop_outlines: [records(BIG)] }))).toBeCloseTo(11.778, 3); /* B+C stack: lobestartrecord exact lobe-start approach, measured fresh */
+    expect(delta(layer(196, { loop_outlines: [records(BIG)] }))).toBeCloseTo(-1.385, 3);
   });
-  test("small dumbbell: tab vert -0.500 + lobe entry + lobe-start, composed +8.032 s", () => {
-    expect(delta(layer(78, { loop_outlines: [records(SMALL)] }))).toBeCloseTo(8.032, 3);
+  test("small dumbbell: tab vert -0.500 + lobe entry + XY lobe sum, composed +1.212 s", () => {
+    expect(delta(layer(78, { loop_outlines: [records(SMALL)] }))).toBeCloseTo(1.212, 3);
   });
-  test("full-coverage lobe: tab vert -0.500 + lobe entry + lobe-start, composed +8.983 s", () => {
-    expect(delta(layer(116, { loop_outlines: [records(FULL)] }))).toBeCloseTo(8.983, 3);
+  test("full-coverage lobe: tab vert -0.500 + lobe entry + XY lobe sum, composed +0.242 s", () => {
+    expect(delta(layer(116, { loop_outlines: [records(FULL)] }))).toBeCloseTo(0.242, 3);
   });
   test("no lobe survives EM12.70: vert 0 vs est 5, -0.500 s", () => {
     expect(delta(layer(78, { loop_outlines: [records(SMALL)] }), tool127)).toBeCloseTo(-0.5, 9);
   });
-  test("CW record winding: same lobes, composed +11.825 s", () => {
-    expect(delta(layer(196, { loop_outlines: [records([...BIG].reverse())] }))).toBeCloseTo(11.825, 3);
+  test("CW record winding: same lobes, composed -1.385 s", () => {
+    expect(delta(layer(196, { loop_outlines: [records([...BIG].reverse())] }))).toBeCloseTo(-1.385, 3);
   });
   test("single surviving lobe keeps the start drop: delta 0 exact", () => {
     // Flown 1 contour placed 3 vert 7 (2n+1); even-split
     // also 7. The exact form must not lose the +1.
     expect(delta(layer(140, { loop_outlines: [records(UNEQ)] }))).toBeCloseTo(0, 9);
   });
-  test("mixed wires: tab vert -0.720 + lobe entry, composed +4.972 s", () => {
+  test("mixed wires: tab vert -0.720 + lobe entry + XY lobe sum, composed -1.734 s", () => {
     // Wire A small dumbbell (lobes 6.604 fit-cap 0), wire B
     // 12x12 rect null (contour 22.6 from loop_rings).
     // Flown distribute count3 over [6.604,6.604,22.6]:
@@ -141,7 +146,7 @@ describe("estProfile: lobe-split tab distribution priced from loop_outlines", ()
       ],
       loop_outlines: [records(SMALL), null],
     });
-    expect(delta(L)).toBeCloseTo(4.972, 3); // composed with lobe entry, measured on stack
+    expect(delta(L)).toBeCloseTo(-1.734, 3); // 4.972 composed - 6.706 XY (v426splitxyperim)
   });
   test("control: absent field — even-split price stands", () => {
     expect(delta(layer(196))).toBe(0);
@@ -161,11 +166,11 @@ describe("estProfile: lobe-split tab distribution priced from loop_outlines", ()
   test("hostile: outer profile carrying the field is ignored", () => {
     expect(delta(layer(196, { loop_outlines: [records(BIG)] }, "PROFILE_THRU"))).toBe(0);
   });
-  test("tab length <= 0.01 — spans dropped, lobe entry + lobe-start +11.845 s", () => {
+  test("tab length <= 0.01 — spans dropped, lobe entry + XY lobe sum -1.318 s", () => {
     // Tab delta 0; lobe-entry reposition delta stands
     // (tabbedlobeentry §5 tab-length pin superseded).
     const st = settings({ count: 4, enabled: true, length_mm: 0.01, thickness_mm: 1 });
-    expect(delta(layer(196, { loop_outlines: [records(BIG)] }), tool, st)).toBeCloseTo(11.845, 3); /* B+C stack measured fresh */
+    expect(delta(layer(196, { loop_outlines: [records(BIG)] }), tool, st)).toBeCloseTo(-1.318, 3);
   });
   test("merge: pinched + unpinched wires pad nulls positionally", () => {
     const e0 = { loop_count: 1, loop_outlines: [records(BIG)] } as unknown as LayerEstimate;

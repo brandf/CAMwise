@@ -36,6 +36,15 @@
 //   BIG with loops[].start_mm: +7.319 (wire starts price
 //     the wire jumps; each extra lobe approach is the
 //     nominal 10 mm, its start invisible to the est)
+// XY re-pins (v426splitxyperim): split-no-vanish XY now
+// charges sum(lobe perims) over 4 tabbed / 5 tab-less
+// traversals at feed30 instead of merged contourPerim
+// (no-shrink forms merged = perim - 2*pi*3.175): BIG
+// (109.269-176.051)*4/30 = -8.904 tabbed, -11.130
+// tab-less; SMALL (13.209-58.051)*4/30 = -5.979; FULL
+// (45.269-96.051)*4/30 = -6.771; MIXED shrink form
+// (35.809-86.103)*4/30 = -6.706. Deltas below are the
+// composed entry/tab/helical deltas plus that XY term.
 // Controls delta 0 exact: single surviving lobe (UNEQ,
 // flown==wires — contour-length/helical-single is
 // tabbedperloopperim's), offset-failed wire (SMALL at
@@ -115,18 +124,18 @@ const delta = (L: PlanInputLayer, t = tool, st = stTabs) => {
 };
 
 describe("estProfile: per-lobe entry/reposition/helical from loop_outlines", () => {
-  test("big dumbbell: 2 lobes fly 2 entries/level + 2 bottom plunges + lobe-start, +11.778 s", () => {
-    expect(delta(layer(196, { loop_outlines: [records(BIG)] }))).toBeCloseTo(11.778, 3); /* B+C stack: lobestartrecord, measured fresh */
+  test("big dumbbell: 2 lobes fly 2 entries/level + 2 bottom plunges, -1.385 s with XY lobe sum", () => {
+    expect(delta(layer(196, { loop_outlines: [records(BIG)] }))).toBeCloseTo(-1.385, 3);
   });
-  test("small dumbbell: placed-0 lobes repositioned, no diagonal, +8.032 s", () => {
-    expect(delta(layer(78, { loop_outlines: [records(SMALL)] }))).toBeCloseTo(8.032, 3);
+  test("small dumbbell: placed-0 lobes repositioned, no diagonal, +1.212 s with XY lobe sum", () => {
+    expect(delta(layer(78, { loop_outlines: [records(SMALL)] }))).toBeCloseTo(1.212, 3);
   });
-  test("full-coverage lobe plunges to tabHeight at bottom, +8.983 s", () => {
+  test("full-coverage lobe plunges to tabHeight at bottom, +0.242 s with XY lobe sum", () => {
     // -0.020 vs slice pin: tabbedretractrapid full-loop
     // rapid correction landed in base; measured on stack.
-    expect(delta(layer(116, { loop_outlines: [records(FULL)] }))).toBeCloseTo(8.983, 3);
+    expect(delta(layer(116, { loop_outlines: [records(FULL)] }))).toBeCloseTo(0.242, 3);
   });
-  test("mixed wires: pinched dumbbell + null rect, 3 flown vs 2 wires, +4.992 s", () => {
+  test("mixed wires: pinched dumbbell + null rect, 3 flown vs 2 wires, -1.734 s with XY lobe sum", () => {
     const L = layer(126, {
       loop_count: 2,
       shrink: 12.566,
@@ -136,22 +145,22 @@ describe("estProfile: per-lobe entry/reposition/helical from loop_outlines", () 
       ],
       loop_outlines: [records(SMALL), null],
     });
-    expect(delta(L)).toBeCloseTo(4.972, 3); // retract-rapid -0.020, measured on stack
+    expect(delta(L)).toBeCloseTo(-1.734, 3); // 4.972 composed - 6.706 XY (v426splitxyperim)
   });
-  test("tab-less big dumbbell: levels4 entries + bottom reposition + lobe-start, +14.996 s", () => {
+  test("tab-less big dumbbell: levels4 entries + bottom reposition, -1.610 s with XY lobe sum", () => {
     const st = settings({ count: 4, enabled: false, length_mm: 5, thickness_mm: 1 });
-    expect(delta(layer(196, { loop_outlines: [records(BIG)] }), tool, st)).toBeCloseTo(14.996, 3);
+    expect(delta(layer(196, { loop_outlines: [records(BIG)] }), tool, st)).toBeCloseTo(-1.610, 3);
   });
-  test("tab length <= 0.01: diagonal bound drops, lobes reposition, +11.845 s", () => {
+  test("tab length <= 0.01: diagonal bound drops, lobes reposition, -1.318 s with XY lobe sum", () => {
     const st = settings({ count: 4, enabled: true, length_mm: 0.01, thickness_mm: 1 });
-    expect(delta(layer(196, { loop_outlines: [records(BIG)] }), tool, st)).toBeCloseTo(11.845, 3);
+    expect(delta(layer(196, { loop_outlines: [records(BIG)] }), tool, st)).toBeCloseTo(-1.318, 3);
   });
-  test("wire starts present: lobe-start approach exact, +12.178 s", () => {
+  test("wire starts present: extra lobe approach nominal, -1.585 s with XY lobe sum", () => {
     const L = layer(196, {
       loops: [{ perimeter_mm: 196, start_mm: [0, 0] }],
       loop_outlines: [records(BIG)],
     });
-    expect(delta(L)).toBeCloseTo(12.178, 3);
+    expect(delta(L)).toBeCloseTo(-1.585, 3);
   });
   test("control: single surviving lobe unchanged, delta 0 exact", () => {
     expect(delta(layer(140, { loop_outlines: [records(UNEQ)] }))).toBe(0);

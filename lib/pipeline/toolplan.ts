@@ -14974,9 +14974,9 @@ export function estProfile(layer: PlanInputLayer, toolIn: PlanTool, st: Toolplan
   // the tab placed/firstTab/placed-0 reads) price the
   // flown list, not loop_count, when est.loop_outlines
   // proves a split (lobeContourPerims). The XY contour
-  // length above stays the merged contourPerim — its
-  // per-lobe form is tabbedperloopperim's. Absent/bogus/
-  // no-split records: flown == contours, byte-identical.
+  // length on that form is the lobe-perim sum (xyPerim
+  // below, v426splitxyperim). Absent/bogus/no-split
+  // records: flown == contours, byte-identical.
   const lobeRecord = isThroughCut(layer)
     ? lobeContourPerims(e, origContours, wallOff)
     : null;
@@ -15304,9 +15304,19 @@ export function estProfile(layer: PlanInputLayer, toolIn: PlanTool, st: Toolplan
       return 0;
     }
   }
+  // XY length on the proven split-no-vanish form is the
+  // lobe-perim sum (v426splitxyperim, coincidxyperim
+  // §4.2); contourPerim stays merged for the helical
+  // fallback and the coincident/full-coverage/placed-0
+  // guards, so count-coinciding / split+vanish /
+  // recorded no-vanish forms compose disjointly.
+  const xyPerim =
+    lobePerims !== null
+      ? lobePerims.reduce((a, b) => a + b, 0)
+      : effContourPerim;
   // one contour traversal per level per loop (XY length; the
   // later-level helical correction follows)
-  let total = (effContourPerim * levels) / feed;
+  let total = (xyPerim * levels) / feed;
   // Later levels descend helically along the contour itself
   // (buildProfile contourMoves(prevZ, bottomZ), z linear in
   // arc length), so each flies hypot(perim_i, drop_i), not
@@ -15762,7 +15772,7 @@ export function estProfile(layer: PlanInputLayer, toolIn: PlanTool, st: Toolplan
   // correction fullLoops*tabThick*(1/RAPID + 1/plunge);
   // placed-0 / skipped loops excluded from both counts).
   {
-    total += effContourPerim / feed;
+    total += xyPerim / feed;
     // Coincident return pair (v426tabstartdrop): when the
     // first contour's start coincides with the last descent
     // contour's start, the bottom pass does not reposition
