@@ -56,7 +56,7 @@ describe("estProfile tiny-span decision pins", () => {
     const guardOff = settings({ count: 0.5, enabled: true, length_mm: 0.01, thickness_mm: 1 });
     expect(tabsForLayer(L, frac)).toEqual({ count: 0.5, length_mm: 0.02, thickness_mm: 1 });
     const delta = estProfile(L, tool, frac) - estProfile(L, tool, guardOff);
-    expect(delta).toBeCloseTo(2 / 2.67, 9);
+    expect(delta).toBeCloseTo(2 / 2.67 - 1 / 8, 9); // guard-off diagonal bound (placed0, stacked)
     // Diagonal bound thickness/feed = 1/8 = 0.125 s: priced
     // verticals cover it with margin.
     expect(delta).toBeGreaterThan(1 / 8);
@@ -68,6 +68,6 @@ describe("estProfile tiny-span decision pins", () => {
     // tabsForLayer caps count at 2 (perim 32 < 80); placed 2,
     // spacing > length + 2*toolR, so 2n+1 = 5 verticals.
     const delta = estProfile(L, tool, tiny) - estProfile(L, tool, guardOff);
-    expect(delta).toBeCloseTo(5 / 2.67, 9);
+    expect(delta).toBeCloseTo(5 / 2.67 - 1 / 8, 9); // guard-off diagonal bound (placed0, stacked)
   });
 });

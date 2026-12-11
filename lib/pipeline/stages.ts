@@ -1120,6 +1120,19 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
             outline_segs: translateOutlineSegs(L.est.outline_segs, dx, dy),
           };
         }
+        // Pinched through-cut wire outlines are absolute XY
+        // too (v426tabbedlobesplit) — the estimator offsets
+        // them for lobe perimeters (translation-invariant,
+        // but the record stays in sheet frame like every
+        // other outline record).
+        if (L.est.loop_outlines !== undefined) {
+          L.est = {
+            ...L.est,
+            loop_outlines: L.est.loop_outlines.map((o) =>
+              o === null ? null : translateOutlineSegs([o], dx, dy)[0]!,
+            ),
+          };
+        }
         // The through-cut wires' starts are absolute XY too
         // (V4.24 E3 entry/exit redesign): the classifier emits
         // loops[].start_mm in the local frame, and E3 reads the

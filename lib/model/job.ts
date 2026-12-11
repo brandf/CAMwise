@@ -766,6 +766,24 @@ export interface LayerEstimate {
    * Merge concatenates loops, and a merge side without the
    * field drops it (an incomplete union would under-cap). */
   outline_segs?: OutlineSegRecord[][];
+  /** Through-cut wire outlines for lobe-split tab pricing
+   * (v426tabbedlobesplit, tabbedbottom §4.3): one entry
+   * per through-cut wire in wire order, positionally
+   * against loop_count — the wire's OutlineSegRecords
+   * when the wire PINCHES (narrowest passage under its
+   * bbox min dimension, so an inward offset can split
+   * into lobes the generator distributes tabs over),
+   * else null (a plain wire flies one contour). Emitted
+   * only on a pinched wire's est; merge pads a missing
+   * side with nulls per wire (missing = unpinched), and
+   * drops the field when a side's wire count is unknown.
+   * The estimator offsets a recorded wire at wallOff
+   * (offsetLoopAll, the generator's own lobes) and
+   * distributes tabs over the flown contour perimeters;
+   * absent/incomplete/bogus records price the even-split
+   * form byte-identical. Layout translates the records
+   * into sheet frame like outline_segs. */
+  loop_outlines?: (OutlineSegRecord[] | null)[];
   /** Exact entry/exit points (V4.24 E3 entry/exit redesign):
    * the entry's first and last move, in sheet frame. Set
    * ONLY by a producer that knows the exact points (the

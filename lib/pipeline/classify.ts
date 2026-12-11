@@ -1971,6 +1971,26 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
       } else {
         delete (e0 as Record<string, unknown>)[k];
       }
+    } else if (k === "loop_outlines") {
+      // v426tabbedlobesplit: per-wire entries concatenate
+      // positionally against loop_count. A side without
+      // the field is unpinched wire(s) — pad nulls by its
+      // wire count (e0.loop_count is the pre-merge count;
+      // the incoming est is one wire unless it carries
+      // its own loop_count). An unknown wire count drops
+      // the field: a positional list of unknown length
+      // would misattribute lobes to wires.
+      const cur = e0.loop_outlines;
+      const curList = Array.isArray(cur)
+        ? cur
+        : e0.loop_count !== undefined
+          ? Array.from({ length: e0.loop_count }, () => null)
+          : null;
+      if (curList !== null && Array.isArray(v)) {
+        e0.loop_outlines = [...curList, ...(v as (OutlineSegRecord[] | null)[])];
+      } else {
+        delete e0.loop_outlines;
+      }
     } else if (k === "outline_segs") {
       // v426outlinethread: outline loops concatenate (per
       // profile outline), like loops — but ONLY when both
@@ -1989,6 +2009,16 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
     }
   }
   if (incoming.outline_segs === undefined) delete e0.outline_segs;
+  // v426tabbedlobesplit: an incoming wire without the
+  // field is unpinched — pad its null(s) so the merged
+  // list stays positional against loop_count.
+  if (incoming.loop_outlines === undefined && e0.loop_outlines !== undefined) {
+    const n = incoming.loop_count ?? 1;
+    e0.loop_outlines = [
+      ...e0.loop_outlines,
+      ...Array.from({ length: n }, () => null),
+    ];
+  }
   // v426descriptorsanitize: two plausible sides can sum past
   // the descriptor caps — bound the merged sums too.
   sanitizeMergedSums(e0);
@@ -4971,6 +5001,18 @@ async function classifySolid(
     const tcGap = pocketNarrowestGap(tc.segs, tc.poly);
     if (tcGap !== null) {
       tcEst.min_width_mm = pyRound(Math.min(tcEst.min_width_mm ?? 0, tcGap), 3);
+    }
+    // Lobe-split tab pricing (v426tabbedlobesplit): a wire
+    // whose narrowest passage undercuts its bbox min
+    // dimension pinches — an inward offset wider than the
+    // neck splits into lobes and the generator distributes
+    // tabs over the lobes, not the wire. Carry the wire's
+    // outline so the estimator offsets it at the candidate
+    // tool's wallOff and prices the flown distribution.
+    // A plain wire (gap = bbox width, a slot) carries
+    // nothing; merge pads its null positionally.
+    if (tcGap !== null && tcGap < Math.min(tbb[2] - tbb[0], tbb[3] - tbb[1])) {
+      tcEst.loop_outlines = [outlineSegRecords(tc.segs)];
     }
     addLayer(name, "profile", 0.0, thickness, tc.segs, {
       est: tcEst,

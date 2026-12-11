@@ -124,7 +124,7 @@ describe("estProfile: lobe-split tab distribution priced from loop_outlines", ()
     // also 7. The exact form must not lose the +1.
     expect(delta(layer(140, { loop_outlines: [records(UNEQ)] }))).toBeCloseTo(0, 9);
   });
-  test("mixed wires: pinched dumbbell + null rect wire, -0.600 s", () => {
+  test("mixed wires: pinched dumbbell + null rect wire, -0.720 s", () => {
     // Wire A small dumbbell (lobes 6.604 fit-cap 0), wire B
     // 12x12 rect null (contour 22.6 from loop_rings).
     // Flown distribute count3 over [6.604,6.604,22.6]:
@@ -139,7 +139,7 @@ describe("estProfile: lobe-split tab distribution priced from loop_outlines", ()
       ],
       loop_outlines: [records(SMALL), null],
     });
-    expect(delta(L)).toBeCloseTo(-0.6, 9);
+    expect(delta(L)).toBeCloseTo(-0.72, 9) /* + full-coverage retract/plunge correction (retractrapid stacked) */;
   });
   test("control: absent field — even-split price stands", () => {
     expect(delta(layer(196))).toBe(0);

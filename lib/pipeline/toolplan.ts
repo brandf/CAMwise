@@ -31,6 +31,7 @@ import {
   groupLoopsByNesting,
   loopPoints,
   offsetLoop,
+  offsetLoopAll,
   pointInLoop,
   segEnd,
   segPoints,
@@ -4014,6 +4015,67 @@ function outerContourPerim(
   return Number.isFinite(exact) && exact > 0 ? exact : steiner;
 }
 
+/** Flown contour perimeters for a lobe-split through-cut
+ * (v426tabbedlobesplit, tabbedbottom §4.3): when
+ * est.loop_outlines carries a complete positional record
+ * (one entry per wire, at least one pinched wire's
+ * outline), offset each recorded wire at wallOff with
+ * offsetLoopAll — the generator's own lobes — and take
+ * each unrecorded (null) wire's single contour from its
+ * loop_rings record (perim - shrink*wallOff, the helical
+ * per-loop form). A wire whose offset vanishes flies no
+ * contour and contributes none. Null (fall back to the
+ * even-split tab distribution) when the record is
+ * absent, incomplete, all-null, or bogus, when a null
+ * wire has no complete loop_rings to price its contour
+ * from, or when wallOff <= 0 (the generator never
+ * centres; an overcut past the radius is not a flown
+ * form this prices). */
+function lobeContourPerims(
+  e: PlanInputLayer["est"],
+  contours: number,
+  wallOff: number,
+): number[] | null {
+  const outlines = e.loop_outlines;
+  if (!Array.isArray(outlines) || outlines.length !== contours) return null;
+  if (!(wallOff > 0) || !Number.isFinite(wallOff)) return null;
+  if (!outlines.some((o) => o !== null)) return null;
+  const rings = e.loop_rings;
+  const perims: number[] = [];
+  for (let i = 0; i < contours; i++) {
+    const rec = outlines[i]!;
+    if (rec === null) {
+      const ring = rings !== undefined && rings.length === contours ? rings[i] : undefined;
+      if (
+        ring === undefined ||
+        !(ring.perim_mm > 0) ||
+        !Number.isFinite(ring.perim_mm) ||
+        !Number.isFinite(ring.shrink)
+      ) {
+        return null;
+      }
+      const c = ring.perim_mm - shrinkFactor(ring.shrink) * wallOff;
+      if (c > 0 && Number.isFinite(c)) perims.push(c);
+      continue;
+    }
+    if (!Array.isArray(rec)) return null;
+    const segs = outlineLoopSegs(rec);
+    if (segs === null) return null;
+    for (const lobe of offsetLoopAll({ layer: "", segs, closed: true }, -wallOff)) {
+      let per = 0;
+      for (const sg of lobe) {
+        per +=
+          sg.kind === "line"
+            ? Math.hypot(sg.p2.x - sg.p1.x, sg.p2.y - sg.p1.y)
+            : sg.r * (Math.abs(sg.a1 - sg.a0) || 2 * Math.PI);
+      }
+      if (!(per > 0) || !Number.isFinite(per)) return null;
+      perims.push(per);
+    }
+  }
+  return perims;
+}
+
 /** Profile, as generated: one contour traversal per level per
  * closed loop (later levels helical, priced at their true 3D
  * length), plus an entry plunge from clearance at every
@@ -4301,46 +4363,64 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
     if (useTabs && contourPerim > 0 && tabThick > 0 && contours === 1 && tabs!.length_mm <= 0.01) {
       total += tabThick / feed;
     }
-  // tabHeight on a first-atom-in-tab loop (spacing <=
-  // extended length, the full-coverage case; a placed-0
-  // loop has no spans and plunges to zBot), so those
-  // loops price gap+depth-tabThick at plunge rate, not
-  // gap+depth (tabbedbottom §4.4, v426tabbedreposition).
-  // Guarded on contourPerim > 0 so a degenerate
-  // through-cut the generator skips prices no verticals
-  // and no tabHeight entry.
     let fullLoops = 0;
-    // length > 0.01 is exactly tabSpans' span-filter boundary:
-    // the fit cap makes every placed span's width equal length
-    // (never clamped, integer counts), so no empty-span
-    // diagonal hides behind placed > 0 (v426tabbedtinyspan).
-    // A fractional config count can empty the generator's
-    // spans, but the transitions below then price verticals
-    // above the diagonal bound — safe direction, no term owed.
-    if (useTabs && contourPerim > 0 && tabs!.length_mm > 0.01) {
-      const perContour = contourPerim / contours;
+    // Lobe-split contours (v426tabbedlobesplit): a pinched
+    // through-cut wire flies its offset lobes, and tabs
+    // distribute over the lobes — placed count, fit cap,
+    // full-coverage and the start drop all read the flown
+    // contour list, not loop_count. lobeContourPerims
+    // prices that list from est.loop_outlines when the
+    // record is complete; otherwise the even-split loops
+    // stand (guarded on contourPerim > 0 as before — the
+    // lobe record is its own proof of flown contours, so
+    // it prices even when the merged contour model
+    // degenerates). The start drop reads the flown
+    // contour count: one contour drops from the descent's
+    // tabHeight end, several are repositioned.
+    const lobePerims = isThroughCut(layer)
+      ? lobeContourPerims(e, contours, wallOff)
+      : null;
+    if (
+      useTabs &&
+      tabs!.length_mm > 0.01 &&
+      (lobePerims !== null || contourPerim > 0)
+    ) {
+      const perims =
+        lobePerims ?? Array.from({ length: contours }, () => contourPerim / contours);
       const length = tabs!.length_mm;
-      const maxFit = Math.floor(perContour / (length * 1.5));
-      const placed = Array.from({ length: contours }, () =>
-        Math.max(0, Math.min(Math.round(tabs!.count / contours), maxFit)),
-      );
+      const totalPerim = perims.reduce((a, b) => a + b, 0);
+      const placed = perims.map((per) => {
+        if (totalPerim <= 0) return 0;
+        const maxFit = Math.floor(per / (length * 1.5));
+        return Math.max(
+          0,
+          Math.min(Math.round((tabs!.count * per) / totalPerim), maxFit),
+        );
+      });
       let placedTotal = placed.reduce((a, b) => a + b, 0);
-      for (let i = 0; i < contours && placedTotal < tabs!.count; i++) {
+      const order = perims
+        .map((per, i) => i)
+        .sort((a, b) => perims[b]! - perims[a]!);
+      for (const i of order) {
+        if (placedTotal >= tabs!.count) break;
+        const maxFit = Math.floor(perims[i]! / (length * 1.5));
         const add = Math.min(tabs!.count - placedTotal, maxFit - placed[i]!);
         if (add > 0) { placed[i]! += add; placedTotal += add; }
       }
-      for (let i = 0; i < contours && placedTotal > tabs!.count; i++) {
+      for (const i of order) {
+        if (placedTotal <= tabs!.count) break;
         const cut = Math.min(placedTotal - tabs!.count, placed[i]!);
         placed[i]! -= cut; placedTotal -= cut;
       }
       let transitions = 0;
-      for (const n of placed) {
-        if (n > 0 && perContour / n > length + 2 * toolR) transitions += 2 * n;
+      perims.forEach((per, i) => {
+        const n = placed[i]!;
+        if (n > 0 && per / n > length + 2 * toolR) transitions += 2 * n;
         else if (n > 0) fullLoops += 1;
-      }
-      if (contours === 1 && transitions > 0) transitions += 1;
+      });
+      if (perims.length === 1 && transitions > 0) transitions += 1;
       total += (transitions * tabThick) / plunge;
-      if (contours === 1 && placed[0] === 0 && tabThick > 0) {
+      if (perims.length === 1 && placed[0] === 0 && tabThick > 0) {
         total += tabThick / feed;
       }
     }
