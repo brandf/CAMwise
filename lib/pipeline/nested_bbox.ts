@@ -110,7 +110,10 @@ function translateFace(f: unknown, dx: number, dy: number): BboxMm | null {
 
 export function sanitizeNotches(notches: PocketNotch[]): PocketNotch[] {
   const out: PocketNotch[] = [];
-  for (const n of notches ?? []) {
+  // v426copyarrayguard: a hostile non-array stored value
+  // prices as absent (for..of threw on a number, a string
+  // iterated chars); legit lists unchanged.
+  for (const n of Array.isArray(notches) ? notches : []) {
     if (n && plausibleNestedBbox(n.bbox_mm)) {
       out.push({ ...n, bbox_mm: [...n.bbox_mm] as BboxMm });
     }
@@ -121,14 +124,18 @@ export function sanitizeNotches(notches: PocketNotch[]): PocketNotch[] {
 export function sanitizeLoopRings(rings: LoopRingFit[]): LoopRingFit[] {
   // Spread-then-overwrite keeps legit key order (byte-identical
   // serialization); only a hostile bbox key is deleted.
-  return (rings ?? []).map((r) => {
-    const out: LoopRingFit = { ...r, notches: sanitizeNotches(r.notches ?? []) };
-    if (r.bbox_mm !== undefined) {
-      if (plausibleNestedBbox(r.bbox_mm)) out.bbox_mm = [...r.bbox_mm] as BboxMm;
-      else delete out.bbox_mm;
-    }
-    return out;
-  });
+  // v426copyarrayguard: non-array prices as absent and
+  // non-object entries drop instead of inventing records.
+  return (Array.isArray(rings) ? rings : [])
+    .filter((r) => r !== null && typeof r === "object" && !Array.isArray(r))
+    .map((r) => {
+      const out: LoopRingFit = { ...r, notches: sanitizeNotches(r.notches ?? []) };
+      if (r.bbox_mm !== undefined) {
+        if (plausibleNestedBbox(r.bbox_mm)) out.bbox_mm = [...r.bbox_mm] as BboxMm;
+        else delete out.bbox_mm;
+      }
+      return out;
+    });
 }
 
 export function translateNotches(

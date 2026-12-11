@@ -2080,6 +2080,19 @@ export function outlineSegRecords(segs: ClassSeg[]): OutlineSegRecord[] {
   });
 }
 
+/** Tuple-record list a merge concat may spread
+ * (v426copyarrayguard): a hostile non-array stored value
+ * prices as the absent record and non-array entries drop
+ * with legit siblings standing — the older concat cases
+ * spread raw, so a number/object threw and a string
+ * spread into invented char entries, while the newer
+ * cases (corner_angles_deg, edge_ys_mm, ...) already
+ * guard with Array.isArray. Values pass raw; consumers
+ * guard degenerate forms. Legit lists unchanged. */
+function tupleRecords<T extends readonly unknown[]>(v: unknown): T[] {
+  return Array.isArray(v) ? v.filter((r): r is T => Array.isArray(r)) : [];
+}
+
 /** Merge a second pocket/profile estimate into an existing
  * layer estimate — the est fold of `addLayer` (V4.24 slice 3):
  * two pockets/slots sharing one layer (same depth) merge into
@@ -2206,15 +2219,14 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
         (e0 as Record<string, unknown>)[k] = pyRound(Math.min(cur, v as number), 3);
       }
     } else if (k === "notches") {
-      e0.notches = [...(e0.notches ?? []), ...sanitizeNotches((v as PocketNotch[]) ?? [])];
-     e0.notches = [...(e0.notches ?? []), ...((v as PocketNotch[]) ?? [])];
+      e0.notches = [...sanitizeNotches(e0.notches ?? []), ...sanitizeNotches((v as PocketNotch[]) ?? [])];
     } else if (k === "filled_tip_arcs") {
       // Filled-outline tangent arcs concatenate per outline,
       // like notches (v426filledtipaddback) — estPocketFilled
       // is single-loop only, so a merged list is read only
       // where the merged layer still reads one loop.
       e0.filled_tip_arcs = [
-        ...(e0.filled_tip_arcs ?? []),
+        ...(Array.isArray(e0.filled_tip_arcs) ? e0.filled_tip_arcs : []),
         ...(Array.isArray(v) ? (v as [number, number][]) : []),
       ];
     } else if (k === "filled_kink_base_delta") {
@@ -2225,8 +2237,8 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
     } else if (k === "filled_kink_arcs") {
       if (!kinkIncomplete) {
         e0.filled_kink_arcs = [
-          ...(e0.filled_kink_arcs ?? []),
-          ...((v as [number, number, number, number, number, number][]) ?? []),
+          ...tupleRecords<number[]>(e0.filled_kink_arcs),
+          ...tupleRecords<number[]>(v),
         ];
       }
     } else if (k === "filled_kink_dmax_mm") {
@@ -2277,22 +2289,23 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
       // V4.24 facing contour-shrink: arc records concatenate
       // (per outline), like loop_rings — the estimator reads
       // them per arc, so the merged list is the union.
-      e0.contour_arcs = [...(e0.contour_arcs ?? []), ...((v as ([number, number] | [number, number, number] | [number, number, number, number])[]) ?? [])];
+      e0.contour_arcs = [...tupleRecords<NonNullable<LayerEstimate["contour_arcs"]>[number]>(e0.contour_arcs), ...tupleRecords<NonNullable<LayerEstimate["contour_arcs"]>[number]>(v)];
     } else if (k === "contour_round_joins") {
       // V4.14 follow-up (a): round-join records concatenate
       // (per outline), like contour_arcs — the estimator reads
       // them per junction, so the merged list is the union.
-      e0.contour_round_joins = [...(e0.contour_round_joins ?? []), ...((v as [number, number][]) ?? [])];
+      e0.contour_round_joins = [...tupleRecords<[number, number]>(e0.contour_round_joins), ...tupleRecords<[number, number]>(v)];
     } else if (k === "contour_round_joins_out") {
       // v426farjoinland: far-join clearance records
       // concatenate (per outline), like contour_round_joins.
-      e0.contour_round_joins_out = [...(e0.contour_round_joins_out ?? []), ...((v as [number, number][]) ?? [])];
+      e0.contour_round_joins_out = [...tupleRecords<[number, number]>(e0.contour_round_joins_out), ...tupleRecords<[number, number]>(v)];
+      e0.contour_round_joins = [...tupleRecords<[number, number]>(e0.contour_round_joins), ...tupleRecords<[number, number]>(v)];
     } else if (k === "contour_kink_joins") {
       // v426kinkstub: kink-join records concatenate (per
       // outline), like contour_round_joins — the estimator
       // reads them per junction, so the merged list is the
       // union.
-      e0.contour_kink_joins = [...(e0.contour_kink_joins ?? []), ...((v as [number, number, number][]) ?? [])];
+      e0.contour_kink_joins = [...tupleRecords<[number, number, number]>(e0.contour_kink_joins), ...tupleRecords<[number, number, number]>(v)];
     } else if (k === "contour_outer_notches") {
       // v426trimrecord: outer-notch trim records concatenate
       // (per outline), like contour_kink_joins — the estimator
@@ -2310,7 +2323,7 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
       // records (non-positive/non-finite w/h) price nothing
       // in the estimator and do not poison the tag set.
       type Notch = [number, number] | [number, number, number] | [number, number, number, number] | [number, number, number, number, number];
-      const incomingNotches = (v as Notch[] | undefined) ?? [];
+      const incomingNotches = tupleRecords<Notch>(v);
       const e0Loops =
         Number.isInteger(e0.loop_count) && (e0.loop_count ?? 0) > 0
           ? e0.loop_count!
@@ -2327,7 +2340,7 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
             ((r.length === 3 && Number.isInteger(r[2]) && r[2]! >= 0 && r[2]! < loops) ||
               (r.length === 5 && Number.isInteger(r[4]) && r[4]! >= 0 && r[4]! < loops)),
         );
-      const curNotches = e0.contour_outer_notches ?? [];
+      const curNotches = tupleRecords<Notch>(e0.contour_outer_notches);
       if (
         e0Loops !== undefined &&
         provablyTagged(curNotches, e0Loops) &&
@@ -2346,19 +2359,19 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
         );
       }
     } else if (k === "contour_outer_v_notches") {
-      e0.contour_outer_v_notches = [...(e0.contour_outer_v_notches ?? []), ...((v as ([number, number] | [number, number, number])[]) ?? [])];
+      e0.contour_outer_v_notches = [...tupleRecords<number[]>(e0.contour_outer_v_notches), ...tupleRecords<number[]>(v)] as typeof e0.contour_outer_v_notches;
     } else if (k === "contour_outer_channels") {
       // v426nonrecttrimrecord: outer-channel trim records
       // concatenate (per outline), like contour_outer_notches.
-      e0.contour_outer_channels = [...(e0.contour_outer_channels ?? []), ...((v as [number, number, number, number][]) ?? [])];
+      e0.contour_outer_channels = [...tupleRecords<number[]>(e0.contour_outer_channels), ...tupleRecords<number[]>(v)];
     } else if (k === "contour_short_segments") {
       // v426shortsegmentrecord: short mixed-segment records
       // concatenate (per outline), like contour_outer_notches.
-      e0.contour_short_segments = [...(e0.contour_short_segments ?? []), ...((v as number[]) ?? [])];
+      e0.contour_short_segments = [...(Array.isArray(e0.contour_short_segments) ? e0.contour_short_segments.filter((x) => typeof x === "number") : []), ...(Array.isArray(v) ? (v as number[]).filter((x) => typeof x === "number") : [])];
     } else if (k === "contour_outer_lobes") {
       // v426elbowlobeband: lobe-band records concatenate
       // (per outline), like contour_outer_notches.
-      e0.contour_outer_lobes = [...(e0.contour_outer_lobes ?? []), ...((v as number[][]) ?? [])];
+      e0.contour_outer_lobes = [...tupleRecords<number[]>(e0.contour_outer_lobes), ...tupleRecords<number[]>(v)];
     } else if (k === "contour_inward_max_mm") {
       // v426islandchannelrecord: the inward vanish is a
       // single-outline threshold — a merged est's contour
@@ -2391,17 +2404,17 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
     } else if (k === "contour_outer_bottom_notches") {
       // v426shallowbottomtrim: bottom-notch trim records
       // concatenate (per outline), like contour_outer_v_notches.
-      e0.contour_outer_bottom_notches = [...(e0.contour_outer_bottom_notches ?? []), ...((v as [number, number, number, number, number][]) ?? [])];
+      e0.contour_outer_bottom_notches = [...tupleRecords<[number, number, number, number, number]>(e0.contour_outer_bottom_notches), ...tupleRecords<[number, number, number, number, number]>(v)];
     } else if (k === "contour_kink_joins_out") {
       // v426kinkfinish: outward kink-join records concatenate
       // (per outline), like contour_kink_joins.
-      e0.contour_kink_joins_out = [...(e0.contour_kink_joins_out ?? []), ...((v as [number, number, number][]) ?? [])];
+      e0.contour_kink_joins_out = [...tupleRecords<[number, number, number]>(e0.contour_kink_joins_out), ...tupleRecords<[number, number, number]>(v)];
     } else if (k === "tip_arcs") {
       // v426hairpintipouter: merged tip-arc records
       // concatenate (per outline), like contour_arcs — the
       // estimator sums the add-back per arc on the merged
       // shrink contour.
-      e0.tip_arcs = [...(e0.tip_arcs ?? []), ...((v as [number, number][]) ?? [])];
+      e0.tip_arcs = [...tupleRecords<[number, number]>(e0.tip_arcs), ...tupleRecords<[number, number]>(v)];
     } else if (k === "contour_arc_bites") {
       // v426arcbitemouth: bite neighbour records concatenate
       // (per outline), like contour_kink_joins_out.
@@ -2435,7 +2448,7 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
     } else if (k === "contour_arc_hooks") {
       // v426hookneighbourwall: hook neighbour records
       // concatenate (per outline), like contour_kink_joins_out.
-      e0.contour_arc_hooks = [...(e0.contour_arc_hooks ?? []), ...((v as [number, number, number, number, number, number, number, number][]) ?? [])];
+      e0.contour_arc_hooks = [...tupleRecords<number[]>(e0.contour_arc_hooks), ...tupleRecords<number[]>(v)];
     } else if (k === "contour_arc_mouths") {
       // v426mouthclosedbite: mouth-closed records concatenate
       // (per outline), like contour_kink_joins_out. Array-only
@@ -2444,6 +2457,11 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
       const cur = Array.isArray(e0.contour_arc_mouths) ? e0.contour_arc_mouths : [];
       const inc = Array.isArray(v) ? (v as [number, number, number][]) : [];
       e0.contour_arc_mouths = [...cur, ...inc];
+      e0.contour_outer_channels = [...tupleRecords<[number, number, number, number]>(e0.contour_outer_channels), ...tupleRecords<[number, number, number, number]>(v)];
+    } else if (k === "contour_kink_joins_out") {
+      // v426kinkfinish: outward kink-join records concatenate
+      // (per outline), like contour_kink_joins.
+      e0.contour_kink_joins_out = [...tupleRecords<[number, number, number]>(e0.contour_kink_joins_out), ...tupleRecords<[number, number, number]>(v)];
     } else if (k === "island_count") {
       // V4.24 slice 3: island counts add (per pocket), like V3
       // (step_to_vcarve.py est merge) — a merged layer with any

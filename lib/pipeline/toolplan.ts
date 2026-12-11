@@ -1434,6 +1434,58 @@ function finitePair(v: unknown): v is [number, number] {
   return Array.isArray(v) && v.length === 2 && Number.isFinite(v[0]) && Number.isFinite(v[1]);
 }
 
+/** Descriptor copy array guard (v426copyarrayguard,
+ * facingvnotchcopy battery §4.2): the fixFacingLayers
+ * sibling copies spread/mapped the profile record raw, so
+ * a hostile non-array stored value threw (number/object)
+ * or spread a string into invented char entries. A
+ * non-array record copies as absent, non-array entries
+ * drop with legit siblings standing, values copy raw
+ * (consumers guard degenerate forms), and an empty result
+ * stays absent matching conditional emission — the
+ * V-notch copy's shape. Legit records byte-identical,
+ * entries deep-copied, never aliased. */
+function copyTupleRecords<T extends readonly unknown[]>(
+  v: readonly T[] | null | undefined,
+): T[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out = v
+    .filter((r): r is T => Array.isArray(r))
+    .map((r) => [...r] as unknown as T);
+  return out.length ? out : undefined;
+}
+
+/** edge_ys_mm copy: finite numbers only (a string/NaN
+ * entry would coerce/poison downstream line pricing). */
+function copyFiniteNumbers(v: unknown): number[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out = v.filter(
+    (n): n is number => typeof n === "number" && Number.isFinite(n),
+  );
+  return out.length ? out : undefined;
+}
+
+/** facing_outlines_mm copy: positional per outline, so
+ * all-or-nothing — any malformed outline/seg drops the
+ * whole field (the chord fallback) rather than shifting
+ * outline order against the generator. */
+function copyFacingOutlines(
+  v: unknown,
+): PlanInputLayer["est"]["facing_outlines_mm"] {
+  if (!Array.isArray(v) || v.length === 0) return undefined;
+  const out: NonNullable<PlanInputLayer["est"]["facing_outlines_mm"]> = [];
+  for (const o of v) {
+    if (!Array.isArray(o)) return undefined;
+    const outline: (typeof out)[number] = [];
+    for (const seg of o) {
+      if (!Array.isArray(seg)) return undefined;
+      outline.push([...seg] as (typeof outline)[number]);
+    }
+    out.push(outline);
+  }
+  return out;
+}
+
 /** A charged round-join/kink term theta + 2*tan(theta/2):
  * plausible only for a convex turn inside (0, pi) whose term
  * stays under the same 1000 cap (theta within ~0.23 degrees
@@ -18449,6 +18501,24 @@ export function fixFacingLayers(
       mw = Math.min(b[2] - b[0], b[3] - b[1]);
     }
     if (mw === undefined || mw === null) continue;
+    // v426copyarrayguard: guarded sibling copies (see
+    // copyTupleRecords) — hostile records copy as absent.
+    const edgeYsCopy = copyFiniteNumbers(pest.edge_ys_mm);
+    const arcsCopy = copyTupleRecords(pest.contour_arcs);
+    const roundJoinsCopy = copyTupleRecords(pest.contour_round_joins);
+    const kinkJoinsCopy = copyTupleRecords(pest.contour_kink_joins);
+    const outerNotchesCopy = copyTupleRecords(pest.contour_outer_notches);
+    const outerChannelsCopy = copyTupleRecords(pest.contour_outer_channels);
+    const kinkJoinsOutCopy = copyTupleRecords(pest.contour_kink_joins_out);
+    const roundJoinsOutCopy = copyTupleRecords(pest.contour_round_joins_out);
+    const outerLobesCopy = copyTupleRecords(pest.contour_outer_lobes);
+    const stairTreadsCopy = copyTupleRecords(pest.contour_stair_treads);
+    const landRisersCopy = copyTupleRecords(pest.contour_land_risers);
+    const arcHooksCopy = copyTupleRecords(pest.contour_arc_hooks);
+    const arcMouthsCopy = copyTupleRecords(pest.contour_arc_mouths);
+    const bottomNotchesCopy = copyTupleRecords(pest.contour_outer_bottom_notches);
+    const arcBitesCopy = copyTupleRecords(pest.contour_arc_bites);
+    const facingOutlinesCopy = copyFacingOutlines(pest.facing_outlines_mm);
     layers.push({
       layer: facingName,
       part: p.name,
@@ -18470,7 +18540,7 @@ export function fixFacingLayers(
         // too (copied, not aliased — the ests are mutated
         // elsewhere). A profile without them prices
         // grid+boundary lines only.
-        ...(pest.edge_ys_mm ? { edge_ys_mm: [...pest.edge_ys_mm] } : {}),
+        ...(edgeYsCopy ? { edge_ys_mm: edgeYsCopy } : {}),
         // V4.24 facing contour-shrink: the profile est carries
         // the contour factors so an appended facing prices the
         // generator's contour exactly (copied, not aliased).
@@ -18480,16 +18550,19 @@ export function fixFacingLayers(
         // the 2π fallback.
         ...(pest.contour_sharp !== undefined ? { contour_sharp: pest.contour_sharp } : {}),
         ...(pest.contour_round !== undefined ? { contour_round: pest.contour_round } : {}),
-        ...(pest.contour_arcs ? { contour_arcs: [...pest.contour_arcs] } : {}),
-        ...(pest.contour_round_joins ? { contour_round_joins: [...pest.contour_round_joins] } : {}),
-        ...(pest.contour_round_joins_out ? { contour_round_joins_out: [...pest.contour_round_joins_out] } : {}),
-        ...(pest.contour_kink_joins ? { contour_kink_joins: [...pest.contour_kink_joins] } : {}),
-        ...(pest.contour_outer_notches ? { contour_outer_notches: pest.contour_outer_notches.map((r) => [...r] as typeof r) } : {}),
-        ...(pest.contour_outer_channels ? { contour_outer_channels: [...pest.contour_outer_channels] } : {}),
-        ...(pest.contour_outer_lobes ? { contour_outer_lobes: pest.contour_outer_lobes.map((r) => [...r]) } : {}),
-        ...(pest.contour_stair_treads ? { contour_stair_treads: [...pest.contour_stair_treads] } : {}),
-        ...(pest.contour_land_risers ? { contour_land_risers: [...pest.contour_land_risers] } : {}),
-        ...(pest.contour_outer_bottom_notches ? { contour_outer_bottom_notches: pest.contour_outer_bottom_notches.map((r) => [...r] as typeof r) } : {}),
+        ...(arcsCopy ? { contour_arcs: arcsCopy } : {}),
+        ...(roundJoinsCopy ? { contour_round_joins: roundJoinsCopy } : {}),
+        ...(roundJoinsOutCopy ? { contour_round_joins_out: roundJoinsOutCopy } : {}),
+        ...(kinkJoinsCopy ? { contour_kink_joins: kinkJoinsCopy } : {}),
+        // v426copyarrayguard: one deep copy (the duplicated
+        // shallow spread overwrote it, aliasing entries).
+        ...(outerNotchesCopy ? { contour_outer_notches: outerNotchesCopy } : {}),
+        ...(outerChannelsCopy ? { contour_outer_channels: outerChannelsCopy } : {}),
+        ...(outerLobesCopy ? { contour_outer_lobes: outerLobesCopy } : {}),
+        ...(stairTreadsCopy ? { contour_stair_treads: stairTreadsCopy } : {}),
+        ...(landRisersCopy ? { contour_land_risers: landRisersCopy } : {}),
+        ...(bottomNotchesCopy ? { contour_outer_bottom_notches: bottomNotchesCopy } : {}),
+        ...(kinkJoinsOutCopy ? { contour_kink_joins_out: kinkJoinsOutCopy } : {}),
         // V4.26 facingvnotchcopy: the outer V-notch record
         // copies too — the native FACING est carries it
         // (classify.ts), and this was the one facing-relevant
@@ -18511,27 +18584,26 @@ export function fixFacingLayers(
                 .map((r) => [...r] as typeof r),
             }
           : {}),
-        ...(pest.contour_kink_joins_out ? { contour_kink_joins_out: [...pest.contour_kink_joins_out] } : {}),
         ...(pest.contour_inward_max_mm !== undefined ? { contour_inward_max_mm: pest.contour_inward_max_mm } : {}),
-        ...(pest.contour_arc_hooks ? { contour_arc_hooks: [...pest.contour_arc_hooks] } : {}),
+        ...(arcHooksCopy ? { contour_arc_hooks: arcHooksCopy } : {}),
         // v426mouthclosedbite fix round: the mouth-closed
         // records ride along too, so an appended facing
         // prices a canonical socket/keyhole mouth exactly
         // instead of the factor bound (copied, not aliased).
-        ...(pest.contour_arc_mouths ? { contour_arc_mouths: [...pest.contour_arc_mouths] } : {}),
-        ...(Array.isArray(pest.contour_arc_bites) ? { contour_arc_bites: pest.contour_arc_bites.map((r) => [...r] as typeof r) } : {}),
+        ...(arcMouthsCopy ? { contour_arc_mouths: arcMouthsCopy } : {}),
+        ...(arcBitesCopy ? { contour_arc_bites: arcBitesCopy } : {}),
         // V4.26 exitanchor: the profile est carries the
         // facing entry anchor so an appended facing prices
         // its contour start, not its centroid (measured
         // centroid entry error 13.7-52.8 mm). Copied, not
         // aliased, like the contour factors above.
-        ...(pest.facing_start_mm
+        ...(finitePair(pest.facing_start_mm)
           ? {
               start_mm: [...pest.facing_start_mm] as [number, number],
-              ...(pest.facing_outward_mm
+              ...(finitePair(pest.facing_outward_mm)
                 ? { outward_mm: [...pest.facing_outward_mm] as [number, number] }
                 : {}),
-              ...(pest.facing_offset_mm
+              ...(finitePair(pest.facing_offset_mm)
                 ? { offset_mm: [...pest.facing_offset_mm] as [number, number] }
                 : {}),
             }
@@ -18540,12 +18612,8 @@ export function fixFacingLayers(
         // facing outlines so an appended facing prices its
         // exit at the flown last run end, not the bbox chord
         // (copied deep, not aliased).
-        ...(pest.facing_outlines_mm
-          ? {
-              facing_outlines_mm: pest.facing_outlines_mm.map((o) =>
-                o.map((s) => [...s] as typeof s),
-              ),
-            }
+        ...(facingOutlinesCopy
+          ? { facing_outlines_mm: facingOutlinesCopy }
           : {}),
       },
     });
