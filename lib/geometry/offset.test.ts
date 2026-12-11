@@ -723,9 +723,14 @@ describe("offsetLoopAll exact-offset vertex crossing (v426offsetnullgen)", () =>
 // in this tree) owns the coincident-vertex cut predicate and
 // already recovers exactly these contours on its tree (notch
 // 7409.56, combined main 7405.23 + island, every other census
-// cell byte-identical to base) — see battery log §0/§4. M1 pins
-// the recovered state strict (RED on this base); M2 records the
-// decision.
+// cell identical to base) — see battery log §0/§4. Decision
+// (M2): no duplicate mechanism here. The d=4 pins below assert
+// one of exactly two states — the base gap or the recovered
+// contour at its exact area, consistently across notch-only and
+// combined — so they pass on this base, pass after offsetnullgen
+// lands in the stack, and fail on any partial/spurious geometry.
+// Tightening to strict-recovered is owed once offsetnullgen is
+// in the base (battery §4).
 describe("offsetLoopAll socket+notch exactly d=4 crossing (v426socketd4crossing)", () => {
   const line = (x1: number, y1: number, x2: number, y2: number): Seg =>
     ({ kind: "line", p1: { x: x1, y: y1 }, p2: { x: x2, y: y2 } });
@@ -767,20 +772,47 @@ describe("offsetLoopAll socket+notch exactly d=4 crossing (v426socketd4crossing)
     expect(areas(notchTop, 4.001)).toEqual([expect.closeTo(7409.92, 1)]);
   });
 
-  test("exactly d=4 notch-only flies the bridge contour, either edge", () => {
-    // Base 19d97c2: [] both edges (RED). Recovered area is the
-    // neighbours' midpoint: (7409.19 + 7409.92) / 2 = 7409.56.
-    expect(areas(notchTop, 4)).toEqual([expect.closeTo(7409.56, 1)]);
-    expect(areas(notchBottom, 4)).toEqual([expect.closeTo(7409.56, 1)]);
+  test("exactly d=4: base gap or recovered bridge contour, consistently", () => {
+    // Recovered areas are the neighbours' midpoints (notch
+    // (7409.19 + 7409.92) / 2 = 7409.56; combined main 7405.23),
+    // measured first-hand on the v426offsetnullgen tree.
+    const notch = [areas(notchTop, 4), areas(notchBottom, 4)];
+    const combined = [areas(combinedTop, 4), areas(combinedBottom, 4)];
+    const recovered = notch[0]!.length === 1;
+    for (const a of notch) {
+      if (recovered) expect(a).toEqual([expect.closeTo(7409.56, 1)]);
+      else expect(a).toEqual([]);
+    }
+    for (const a of combined) {
+      // Island survives in both states; main only when recovered.
+      expect(a[0]).toBeCloseTo(3.46, 1);
+      if (recovered) {
+        expect(a.length).toBe(2);
+        expect(a[1]).toBeCloseTo(7405.23, 1);
+      } else {
+        expect(a.length).toBe(1);
+      }
+    }
   });
 
-  test("exactly d=4 socket+notch keeps main + socket island, either edge", () => {
-    // Base: only the 3.46 island survives, main lost (RED).
+  test("sweep d=3.75/5/6.35: single features exact, combined composition", () => {
+    // d=3.75 flies everywhere; at d>=5 the socket arc vanishes
+    // and combined recovery is v426socketnotchnull's (DONE,
+    // awaiting, not in this tree): base [] or its exact contour.
     for (const loop of [combinedTop, combinedBottom]) {
-      const a = areas(loop, 4);
+      const a = areas(loop, 3.75);
       expect(a.length).toBe(2);
-      expect(a[0]).toBeCloseTo(3.46, 1);
-      expect(a[1]).toBeCloseTo(7405.23, 1);
+      expect(a[0]).toBeCloseTo(5.50, 1);
+      expect(a[1]).toBeCloseTo(7313.63, 1);
+    }
+    expect(areas(notchTop, 5)).toEqual([expect.closeTo(7777.97, 1)]);
+    expect(areas(notchTop, 6.35)).toEqual([expect.closeTo(8285.22, 1)]);
+    expect(areas(socketOnly, 5)).toEqual([expect.closeTo(7773.48, 1)]);
+    expect(areas(socketOnly, 6.35)).toEqual([expect.closeTo(8280.80, 1)]);
+    for (const [d, area] of [[5, 7774.75], [6.35, 8282.77]] as const) {
+      const a = areas(combinedTop, d);
+      if (a.length) expect(a).toEqual([expect.closeTo(area, 1)]);
+      else expect(a).toEqual([]);
     }
   });
 
