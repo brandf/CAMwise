@@ -3056,10 +3056,34 @@ export function facingLineYs(
   // Implausible bbox (v426swingdmaxnan): no raster lines —
   // a hostile height must not unbound the grid loop below.
   if (!plausibleBbox(bbox)) return [];
+  // Hostile tool/stepover (v426facingngridceil): callers clamp
+  // stepover >= 0.1 today, but unguarded this function invents
+  // lines (NaN toolR: NaN lines; negative toolR: lines outside
+  // the bbox; NaN/Inf/negative stepover: the boundary pair)
+  // and stepover <= 0 makes nGrid infinite — the loop never
+  // terminates. No lines for a non-finite or negative radius
+  // or a non-positive/non-finite stepover.
+  if (!Number.isFinite(toolR) || toolR < 0) return [];
+  if (!Number.isFinite(stepover) || stepover <= 0) return [];
   const y0 = bbox[1];
   const y1 = bbox[3];
   const h = Math.max(0, y1 - y0);
   if (h <= 2 * toolR) return [];
+  // Tiny positive stepover unbounds the loop the same way:
+  // plausibleBbox caps h at 10000 and callers clamp stepover
+  // >= 0.1, so no legit call exceeds 100000 grid lines.
+  if (h / stepover > 100_000) return [];
+  // Bare ceil, deliberately NOT ceil(h/stepover - 1e-9)
+  // (v426facingngridceil decision): facingRaster uses the
+  // identical bare ceil, and the extra iteration a height a
+  // hair over k*stepover buys clamps to y1, outside the inset
+  // band here and run-less in the generator — no phantom line
+  // (3240-case rect sweep + 361 five-job/corpus rows,
+  // candidate == flown everywhere; estFacing continuous
+  // across k*stepover). An eps ceil would change the bound
+  // without changing legit output and would diverge from the
+  // generator for a near-zero tool radius, where the clamped
+  // y1 line is in-band and flown.
   const nGrid = Math.max(0, Math.ceil(h / stepover));
   const valid: number[] = [];
   for (let k = 0; k <= nGrid; k++) {
@@ -7112,6 +7136,12 @@ function facingRasterReplication(
 ): FacingRasterReplication | null {
   const outlines = est.facing_outlines_mm;
   if (outlines === undefined || outlines.length === 0) return null;
+  // Hostile tool/stepover (v426facingngridceil): same guard as
+  // facingLineYs — stepover <= 0 makes the grid loop below
+  // non-terminating. Null keeps the caller's candidate
+  // fallback, which the facingLineYs guard prices at no lines.
+  if (!Number.isFinite(toolR) || toolR < 0) return null;
+  if (!Number.isFinite(stepover) || stepover <= 0) return null;
   const key = `${toolR}|${stepover}`;
   let perEst = facingEndsCache.get(est);
   if (perEst === undefined) {
@@ -7146,6 +7176,12 @@ function facingRasterReplication(
       x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x);
       y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y);
     }
+    // Hostile outline/stepover (v426facingngridceil): a huge
+    // outline height or tiny stepover unbounds the grid loop;
+    // no legit call (h <= 10000, stepover >= 0.1 clamped)
+    // exceeds 100000 grid lines. Null = candidate fallback.
+    if (!Number.isFinite(y1 - y0) || (y1 - y0) / stepover > 100_000)
+      return null;
     const keep = (x: number, y: number): boolean => {
       const p = { x, y };
       if (!pointInLoop(p, pts)) return false;

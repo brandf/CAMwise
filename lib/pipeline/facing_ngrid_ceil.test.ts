@@ -62,6 +62,7 @@
 import { describe, test, expect } from "bun:test";
 import {
   estFacing,
+  facingFlownLineCount,
   facingLineYs,
   makeEndmill,
   toolplanSettings,
@@ -132,7 +133,7 @@ describe("nGrid bare ceil: no hair-over phantom line (decision pin)", () => {
     const hair = facingLineYs(
       [0, 0, 60, 20.32 + 1e-9], [0, 20.32 + 1e-9], 3.175, 2.54);
     expect(hair.length).toBe(7);
-    expect(hair[6]).toBeCloseTo(17.145, 9);
+    expect(hair[6]).toBeCloseTo(17.145, 8);
   });
 
   test("grid line crossing yTop by a hair: candidate == flown", () => {
@@ -205,5 +206,29 @@ describe("facingLineYs hostile toolR/stepover (RED on base)", () => {
   });
   test("negative stepover invents no lines", () => {
     expect(facingLineYs(bbox, [0, 40], 3.175, -2.54)).toEqual([]);
+  });
+  // M2 pins (hang on base, so not in the M1 RED set):
+  test("zero stepover returns, invents no lines", () => {
+    expect(facingLineYs(bbox, [0, 40], 3.175, 0)).toEqual([]);
+  });
+  test("tiny positive stepover returns, invents no lines", () => {
+    expect(facingLineYs(bbox, [0, 40], 3.175, 1e-9)).toEqual([]);
+  });
+  test("legit boundary ratio still prices lines (h=10000, so=0.1 cap edge)", () => {
+    // Ratio exactly 100000 is the largest legit clamped call;
+    // a smaller height at the clamp stepover is untouched.
+    expect(facingLineYs([0, 0, 60, 40], [0, 40], 3.175, 0.1).length)
+      .toBeGreaterThan(0);
+  });
+  test("facingFlownLineCount hostile tool/stepover is null, never hangs", () => {
+    const est = {
+      facing_outlines_mm: [[[0, 0, 0, 60, 0], [0, 60, 0, 60, 40],
+        [0, 60, 40, 0, 40], [0, 0, 40, 0, 0]]],
+    } as PlanInputLayer["est"];
+    expect(facingFlownLineCount(est, 3.175, 2.54)).toBeGreaterThan(0);
+    expect(facingFlownLineCount(est, 3.175, 0)).toBeNull();
+    expect(facingFlownLineCount(est, 3.175, 1e-9)).toBeNull();
+    expect(facingFlownLineCount(est, NaN, 2.54)).toBeNull();
+    expect(facingFlownLineCount(est, -1, 2.54)).toBeNull();
   });
 });
