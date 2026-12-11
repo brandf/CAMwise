@@ -576,3 +576,188 @@ describe("contour guard: outerContourPerim (estProfile/estFinish outer)", () => 
     }
   });
 });
+
+// v426kinkwindowinward (kinkwindowguard §4.4): the inward
+// twins of the outward window guard. estFacing's
+// contour_kink_joins window edges were unguarded: a charged
+// record with negative/-Inf dMin, dMax past the 9999
+// never-refuses sentinel (10000/1e9/+Inf), or string/bool/
+// null edges charged the stub term by coercion at radii the
+// generator never emits (emission windows round inward,
+// dMin > 0 stored >= 0.001, dMax capped by arc r / bbox;
+// zero dMin is the hand form and charges as legit, outward
+// precedent). Malformed field/entry forms threw TypeError
+// (number/object field or entry, null entry) or priced the
+// miter by NaN comparison (string field/entry). A hairline
+// delta rounds to 0.000 at emission (3 dp) and priced the
+// fallback instead of the zero term. contour_outer_notches
+// malformed field/entry forms threw TypeError (number/
+// object/string/bool field, number/null/object entry);
+// string/bool/null components already price nothing (the
+// finite check does not coerce) and degenerate numeric
+// records price nothing beside legit siblings
+// (trimnotchinteract precedent) — that semantics stands.
+// Guard philosophy mirrors kinkwindowguard: only charged
+// forms guard, gated-off windows (NaN/inverted incl. the
+// narrow inward-rounded form/excluding/short) keep the
+// miter price, plausible-but-large delta with a legit
+// window stands by cap, malformed kink field/entry prices
+// the absent-sharp fallback, malformed notch field/entry
+// prices nothing (absent-field factor), never throws,
+// never charges by coercion. No bench stored job carries
+// either field (grep docs-v4/bench/runs/jobs: 0 files
+// each), so production delta is zero; hand/stored surface.
+// Census: battery_v426kinkwindowinward §0 (probe-measured).
+describe("kink window inward + notch malformed (v426kinkwindowinward)", () => {
+  const tool1 = makeEndmill(1, st); // toolR 0.5
+  function facing(est: PlanInputLayer["est"]): PlanInputLayer {
+    return {
+      layer: "FACING",
+      part: "P08",
+      operation: "facing",
+      start_depth: 0,
+      cut_depth: 3,
+      est: {
+        area_mm2: 597.917,
+        perimeter_mm: 100,
+        min_width_mm: 20,
+        depth_mm: 3,
+        bbox_mm: [550.25, 26.35, 580.25, 46.35],
+        loop_count: 1,
+        ...est,
+      },
+    };
+  }
+  const kink = (v: unknown): PlanInputLayer["est"] =>
+    ({ contour_sharp: 8, contour_round: 0, contour_kink_joins: v }) as never;
+  const FALLBACK = 16.621; // absent-sharp, measured on base
+  const MITER = 16.439; // sharp-only, measured on base
+  const LEGIT = 16.469; // [0.14, 0, 9999] charged, measured on base
+
+  test("kink window controls: legit/zero-dMin/gated-off/plausible-large stand", () => {
+    expect(estFacing(facing(kink([[0.14, 2.592, 3.581]])), tool, st)).toBeCloseTo(LEGIT, 3);
+    // Zero dMin hand form charges as legit at every radius.
+    expect(estFacing(facing(kink([[0.14, 0, 9999]])), tool, st)).toBeCloseTo(LEGIT, 3);
+    expect(estFacing(facing(kink([[0.14, 0, 9999]])), tool1, st)).toBeCloseTo(1938.932, 3);
+    // Gated-off windows keep the miter price: NaN edges,
+    // inverted (incl. narrow inward-rounded), excluding,
+    // negative-both, zero-both, short entries.
+    for (const v of [
+      [[0.14, NaN, 9999]],
+      [[0.14, 0, NaN]],
+      [[0.14, 3.581, 2.592]],
+      [[0.14, 3.176, 3.175]],
+      [[0.14, 0, 3]],
+      [[0.14, 4, 9999]],
+      [[0.14, -5, -1]],
+      [[0.14, 0, 0]],
+      [[0.14]],
+      [[0.14, 0]],
+      [[]],
+    ]) {
+      expect(estFacing(facing(kink(v)), tool, st)).toBeCloseTo(MITER, 3);
+    }
+    // Plausible-but-large delta with a legit window stands
+    // by cap philosophy (term 872 <= 1000).
+    expect(estFacing(facing(kink([[3.137, 0, 9999]])), tool, st)).toBeCloseTo(108.947, 3);
+    // Gated-off bogus delta beside a legit record stands.
+    expect(
+      estFacing(facing(kink([[0.14, 0, 9999], [Math.PI, 4, 9999]])), tool, st),
+    ).toBeCloseTo(LEGIT, 3);
+    // Below the legit window the miter stands (EM1.00).
+    expect(estFacing(facing(kink([[0.14, 2.592, 3.581]])), tool1, st)).toBeCloseTo(1938.827, 3);
+  });
+
+  test("bogus charged kink window prices the fallback, never charges", () => {
+    // Base: every form below charges LEGIT (16.469) except
+    // delta-0, which prices FALLBACK on base (hairline
+    // emission form, zero term — must price MITER).
+    for (const v of [
+      [[0.14, -1, 9999]],
+      [[0.14, -Infinity, 9999]],
+      [[0.14, 0, 10000]],
+      [[0.14, 0, 1e9]],
+      [[0.14, 0, Infinity]],
+      [[0.14, 0, 9999.001]],
+      [[0.14, "0", "9999"]],
+      [[0.14, true, 9999]],
+      [[0.14, null, 9999]],
+      [[0.14, 0, 9999], [0.14, -1, 9999]],
+    ]) {
+      expect(estFacing(facing(kink(v)), tool, st)).toBeCloseTo(FALLBACK, 3);
+    }
+    // Negative dMin charges below the legit window on base
+    // (1938.932 at EM1.00, the zero-dMin price); the bogus
+    // charged form prices the fallback instead.
+    expect(estFacing(facing(kink([[0.14, -1, 9999]])), tool1, st)).toBeCloseTo(1939.471, 3);
+    // Hairline delta 0.000 with a legit window: zero term,
+    // miter price (base: FALLBACK).
+    expect(estFacing(facing(kink([[0, 0, 9999]])), tool, st)).toBeCloseTo(MITER, 3);
+  });
+
+  test("malformed kink field/entry prices the fallback, never throws", () => {
+    // Base: number/object field and number/null/object
+    // entry throw TypeError; string field/entry and null
+    // field price MITER by NaN comparison / ?? [].
+    for (const v of [5, {}, "abc", null, [5], [null], ["abc"], [{}]]) {
+      expect(estFacing(facing(kink(v)), tool, st)).toBeCloseTo(FALLBACK, 3);
+    }
+  });
+
+  // U-notch4 profile (est_profile_outer pin): factor
+  // 30.854/18.111 absent the record, legit [[4, 20]]
+  // 27.160/15.649, measured on base.
+  function profile(est: PlanInputLayer["est"]): PlanInputLayer {
+    return {
+      layer: "PROFILE_THRU",
+      operation: "profile",
+      part: "P06",
+      start_depth: 0,
+      cut_depth: 8,
+      est: {
+        perimeter_mm: 240,
+        depth_mm: 8,
+        loop_count: 1,
+        contour_sharp: 8,
+        contour_round: 21.425,
+        contour_round_joins: joins(6),
+        ...est,
+      },
+    };
+  }
+  const notch = (v: unknown): PlanInputLayer["est"] =>
+    ({ contour_outer_notches: v }) as never;
+
+  test("notch controls: legit/degenerate/coercion-proof forms stand", () => {
+    expect(estProfile(profile(notch([[4, 20]])), tool, st)).toBeCloseTo(27.16, 3);
+    expect(estFinish(profile(notch([[4, 20]])), tool, st)).toBeCloseTo(15.649, 3);
+    // Degenerate numeric records price nothing beside legit.
+    expect(
+      estProfile(profile(notch([[0, 20], [NaN, 20], [4, 20]])), tool, st),
+    ).toBeCloseTo(27.16, 3);
+    // String/bool/null components and short entries never
+    // charge by coercion: the factor price stands.
+    for (const v of [[["4", "20"]], [["4", 20]], [[true, 20]], [[null, 20]], [[4]], [[]], ["42"]]) {
+      expect(estProfile(profile(notch(v)), tool, st)).toBeCloseTo(30.854, 3);
+      expect(estFinish(profile(notch(v)), tool, st)).toBeCloseTo(18.111, 3);
+    }
+    expect(
+      estProfile(profile(notch([[4, 20], ["4", "20"]])), tool, st),
+    ).toBeCloseTo(27.16, 3);
+    // Null field is the absent form: factor price.
+    expect(estProfile(profile(notch(null)), tool, st)).toBeCloseTo(30.854, 3);
+  });
+
+  test("malformed notch field/entry prices the factor, never throws", () => {
+    // Base: every form below throws TypeError in
+    // outerContourPerim's filter/destructure.
+    for (const v of [5, {}, "ab", true, [5], [null], [{}]]) {
+      expect(estProfile(profile(notch(v)), tool, st)).toBeCloseTo(30.854, 3);
+      expect(estFinish(profile(notch(v)), tool, st)).toBeCloseTo(18.111, 3);
+    }
+    // A malformed entry beside a legit record prices
+    // nothing; the legit correction stands.
+    expect(estProfile(profile(notch([[4, 20], 5])), tool, st)).toBeCloseTo(27.16, 3);
+    expect(estFinish(profile(notch([[4, 20], 5])), tool, st)).toBeCloseTo(15.649, 3);
+  });
+});
