@@ -6772,8 +6772,16 @@ function estPocketIsland(
     const dCI = Math.hypot(islandCx - set.cx, islandCy - set.cy);
     const minD = Math.abs(rK - dCI);
     const maxD = rK + dCI;
-    if (minD >= t) return { kind: "closed" };
-    if (maxD < t) return { kind: "empty" };
+    // The 1e-9 absorbs float summation at exact tangency
+    // (v426channelsliver): Ro40/Ri25 at allowance 4.33 has
+    // minD - t = -7e-15 in floating point, dropping the
+    // tangency ring the generator keeps (islandKeep >=
+    // wallOff - 0.01) and pricing contour-only 14.476
+    // against the flown ring+contour. Record fields are
+    // 3dp, so no real channel sits within 1e-9 of the
+    // threshold on the wrong side.
+    if (minD >= t - 1e-9) return { kind: "closed" };
+    if (maxD < t - 1e-9) return { kind: "empty" };
     // Blocked where dist(P, island centre) < t: by the law of
     // cosines, cos(alpha) = (rK^2 + dCI^2 - t^2) / (2 rK dCI).
     const cosA = Math.max(-1, Math.min(1, (rK * rK + dCI * dCI - t * t) / (2 * rK * dCI)));

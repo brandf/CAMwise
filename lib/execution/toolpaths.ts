@@ -947,16 +947,117 @@ export function pocketGeometry(loops: Loop[]): PocketGeom {
 // the classifier measures filled-loop trim knots on the same filled
 // outline the generator offsets; one implementation, no drift).
 // Segment-to-segment distance (0 when the segments touch or cross).
+// Exact distance between two segments' TRUE shapes (lines and
+// arcs honoured — v426channelsliver). The chorded form this
+// replaces sampled both arcs at 2 deg: at the exact channel
+// tangency w = 2*wallOff - 0.01 the ring centreline sits
+// exactly wallOff - 0.01 from the island outline (islandKeep's
+// own threshold, kept, and the estimator's closed ring), but
+// the chord-chord gap read 3.1645 < 3.165 at EM6.35/Ro25, so
+// the closed ring was sent to clipRing and flew 44.080 s of
+// island_clip_unresolved runs against the 19.811 s estimate
+// (Ro40: 156.051 vs 32.376). Candidates: endpoints against
+// the other segment's true shape, true intersections (0), and
+// the interior critical points (arc normal points against a
+// line; centre-line points arc against arc; concentric arcs
+// by radius difference where the spans overlap).
+function distToSegTrue(p: Pt, s: Seg): number {
+  if (s.kind === "line") return distToSeg(p, s.p1, s.p2);
+  const a = Math.atan2(p.y - s.c.y, p.x - s.c.x);
+  const span = norm(s.ccw ? s.a1 - s.a0 : s.a0 - s.a1) || TAU;
+  const rel = s.ccw ? norm(a - s.a0) : norm(s.a0 - a);
+  if (rel <= span + 1e-9) return Math.abs(dist(p, s.c) - s.r);
+  return Math.min(dist(p, segStart(s)), dist(p, segEnd(s)));
+}
+function arcHasAngle(s: Extract<Seg, { kind: "arc" }>, a: number): boolean {
+  const span = norm(s.ccw ? s.a1 - s.a0 : s.a0 - s.a1) || TAU;
+  const rel = s.ccw ? norm(a - s.a0) : norm(s.a0 - a);
+  return rel <= span + 1e-9;
+}
+function segSegDistTrue(a: Seg, b: Seg): number {
+  if (a.kind === "line" && b.kind === "line")
+    return segSegDist(a.p1, a.p2, b.p1, b.p2);
+  let md = Math.min(
+    distToSegTrue(segStart(a), b), distToSegTrue(segEnd(a), b),
+    distToSegTrue(segStart(b), a), distToSegTrue(segEnd(b), a),
+  );
+  if (md === 0) return 0;
+  if (a.kind === "arc" && b.kind === "arc") {
+    const d = dist(a.c, b.c);
+    if (d <= 1e-12) {
+      // Concentric: radius difference where the spans overlap.
+      const overlap =
+        arcHasAngle(a, b.a0) || arcHasAngle(a, b.a1) ||
+        arcHasAngle(b, a.a0) || arcHasAngle(b, a.a1);
+      if (overlap) md = Math.min(md, Math.abs(a.r - b.r));
+      return md;
+    }
+    // Circle-circle intersections inside both spans touch.
+    const x = (d * d + a.r * a.r - b.r * b.r) / (2 * d);
+    const h2 = a.r * a.r - x * x;
+    const ux = (b.c.x - a.c.x) / d, uy = (b.c.y - a.c.y) / d;
+    if (h2 >= -1e-12) {
+      const h = Math.sqrt(Math.max(0, h2));
+      for (const sgn of [1, -1]) {
+        const px = a.c.x + x * ux - sgn * h * uy;
+        const py = a.c.y + x * uy + sgn * h * ux;
+        if (
+          arcHasAngle(a, Math.atan2(py - a.c.y, px - a.c.x)) &&
+          arcHasAngle(b, Math.atan2(py - b.c.y, px - b.c.x))
+        ) return 0;
+      }
+    }
+    // Interior critical points lie on the centre line.
+    for (const sgn of [1, -1]) {
+      const pa = { x: a.c.x + sgn * a.r * ux, y: a.c.y + sgn * a.r * uy };
+      if (arcHasAngle(a, Math.atan2(sgn * uy, sgn * ux)))
+        md = Math.min(md, distToSegTrue(pa, b));
+      const pb = { x: b.c.x + sgn * b.r * ux, y: b.c.y + sgn * b.r * uy };
+      if (arcHasAngle(b, Math.atan2(sgn * uy, sgn * ux)))
+        md = Math.min(md, distToSegTrue(pb, a));
+    }
+    return md;
+  }
+  const line = a.kind === "line" ? a : (b as Extract<Seg, { kind: "line" }>);
+  const arc = a.kind === "arc" ? a : (b as Extract<Seg, { kind: "arc" }>);
+  const dx = line.p2.x - line.p1.x, dy = line.p2.y - line.p1.y;
+  const len = Math.hypot(dx, dy);
+  if (len <= 1e-12) return md;
+  // Line-circle intersections inside the segment and the span.
+  const fx = line.p1.x - arc.c.x, fy = line.p1.y - arc.c.y;
+  const qa = dx * dx + dy * dy;
+  const qb = 2 * (fx * dx + fy * dy);
+  const qc = fx * fx + fy * fy - arc.r * arc.r;
+  const disc = qb * qb - 4 * qa * qc;
+  if (disc >= -1e-12) {
+    const sq = Math.sqrt(Math.max(0, disc));
+    for (const sgn of [1, -1]) {
+      const t = (-qb + sgn * sq) / (2 * qa);
+      if (t < -1e-9 || t > 1 + 1e-9) continue;
+      const px = line.p1.x + t * dx, py = line.p1.y + t * dy;
+      if (arcHasAngle(arc, Math.atan2(py - arc.c.y, px - arc.c.x))) return 0;
+    }
+  }
+  // Interior critical points: arc points whose radius is
+  // perpendicular to the line.
+  const nx = -dy / len, ny = dx / len;
+  for (const sgn of [1, -1]) {
+    if (!arcHasAngle(arc, Math.atan2(sgn * ny, sgn * nx))) continue;
+    const p = { x: arc.c.x + sgn * arc.r * nx, y: arc.c.y + sgn * arc.r * ny };
+    md = Math.min(md, distToSeg(p, line.p1, line.p2));
+  }
+  return md;
+}
 // Minimum distance from a centre path (a closed ring or an open run
 // of segments) to an island's boundary; 0 if any path vertex lies
-// inside an island. Arcs are chorded at 2 deg (sagitta < 0.001 mm
-// at the radii here). A bounding-box pre-filter keeps the common
-// far-apart case O(1): if the boxes are further than wallOff apart
-// the gap is clear.
+// inside an island. Exact per segment pair (segSegDistTrue — the
+// chorded predecessor misread the exact-tangency gap, above). A
+// bounding-box pre-filter keeps the common far-apart case O(1):
+// if the boxes are further than wallOff apart the gap is clear.
+// Boxes use true arc extremes (endpoints + cardinal points in
+// span), never chord points, whose inset boxes overstate the
+// box gap by the sagitta.
 function ringIslandGap(segs: Seg[], islands: PocketGeom["outers"][number]["islands"], wallOff: number): number {
-  // Chord points along every segment; the last segment keeps its end
-  // point, so consecutive pairs cover every edge (and the closing
-  // edge of a closed loop, whose last end is the first start).
   const pathPts = (ss: Seg[]): Pt[] => {
     const pts: Pt[] = [];
     ss.forEach((s, i) => {
@@ -965,18 +1066,35 @@ function ringIslandGap(segs: Seg[], islands: PocketGeom["outers"][number]["islan
     });
     return pts;
   };
+  const bboxOf = (ss: Seg[]) => {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    const eat = (p: Pt) => {
+      x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y);
+      x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y);
+    };
+    for (const s of ss) {
+      eat(segStart(s)); eat(segEnd(s));
+      if (s.kind === "arc")
+        for (const a of [0, Math.PI / 2, Math.PI, (3 * Math.PI) / 2])
+          if (arcHasAngle(s, a))
+            eat({ x: s.c.x + s.r * Math.cos(a), y: s.c.y + s.r * Math.sin(a) });
+    }
+    return { x0, y0, x1, y1 };
+  };
   const ringPts = pathPts(segs);
+  const rb = bboxOf(segs);
   let md = Infinity;
   for (const isl of islands) {
-    const islPts = pathPts(isl.loop.segs);
-    const rb = { x0: Math.min(...ringPts.map((p) => p.x)), y0: Math.min(...ringPts.map((p) => p.y)), x1: Math.max(...ringPts.map((p) => p.x)), y1: Math.max(...ringPts.map((p) => p.y)) };
-    const ib = { x0: Math.min(...islPts.map((p) => p.x)), y0: Math.min(...islPts.map((p) => p.y)), x1: Math.max(...islPts.map((p) => p.x)), y1: Math.max(...islPts.map((p) => p.y)) };
+    const ib = bboxOf(isl.loop.segs);
     const dx = Math.max(rb.x0 - ib.x1, ib.x0 - rb.x1, 0), dy = Math.max(rb.y0 - ib.y1, ib.y0 - rb.y1, 0);
     if (Math.hypot(dx, dy) >= wallOff - 0.01) continue;
+    const islPts = pathPts(isl.loop.segs);
     for (const p of ringPts) if (pointInLoop(p, islPts)) return 0;
-    for (let i = 0; i + 1 < ringPts.length; i++)
-      for (let j = 0; j + 1 < islPts.length; j++)
-        md = Math.min(md, segSegDist(ringPts[i], ringPts[i + 1], islPts[j], islPts[j + 1]));
+    for (const rs of segs)
+      for (const is of isl.loop.segs) {
+        md = Math.min(md, segSegDistTrue(rs, is));
+        if (md === 0) return 0;
+      }
   }
   return md;
 }
@@ -1227,7 +1345,7 @@ export function pocketRings(outer: PocketGeom["outers"][number], wallOff: number
   // only a run that fails both is re-clipped/dropped. Runs
   // the chorded check already passes are untouched.
   const runVerified = (run: Seg[]): boolean => {
-    if (ringIslandGap(run, outer.islands, wallOff) >= wallOff - 0.01) return true;
+    if (ringIslandGap(run, outer.islands, wallOff) >= wallOff - 0.01 - 1e-9) return true; // channelsliver tangency
     for (const s of run) {
       const pts: Pt[] = [];
       if (s.kind === "line") {
@@ -1344,7 +1462,7 @@ export function pocketRings(outer: PocketGeom["outers"][number], wallOff: number
     }
     if (!offs) { firstFailedD = d; break; }
     for (const off of offs) {
-    if (!outer.islands.length || ringIslandGap(off, outer.islands, wallOff) >= wallOff - 0.01) {
+    if (!outer.islands.length || ringIslandGap(off, outer.islands, wallOff) >= wallOff - 0.01 - 1e-9) /* channelsliver tangency float */ {
       rings.push({ k, segs: off, runs: [], ...(overcutRing ? { overcut: true } : {}), ...(lobed ? { lobed: true } : {}) });
     } else {
       // Clip to the island-clear runs. A 1 mm sample step catches
