@@ -7394,6 +7394,123 @@ function estPocketIsland(
       }
     }
     if (host === null) return null;
+    // Island start outside the child outline (v426childwallband,
+    // squarechildring §4.2 / edgevanishringlen §4.3): generator
+    // nesting depth counts loops containing the island loop's
+    // FIRST point (nestingDepth), so an island whose start_mm
+    // sits outside (or on) the child outline is not the child's
+    // island at all — it becomes its own outer loop, skipped
+    // tool_too_large at this size, and the child rings fly
+    // UNCLIPPED with no island contour (square hexagon 50x50,
+    // island R3 at (66,66) start (69,66): child+island flown
+    // 28.371 = hexagon alone, 64 moves, island loop skipped;
+    // est priced clipped runs + contour, 112.163 against
+    // flownHost 97.762). The disc crossing the outline is NOT
+    // the condition: (65,67) hexagon / (65,66) octagon discs
+    // cross a slant edge but their starts sit inside, the
+    // generator assigns the island, and the rings clip. Bbox
+    // hosting above cannot see this — the island bbox sits
+    // inside the child bbox while its start pokes past a
+    // slanted/corner edge. The outline is reconstructed only
+    // where stored fields prove a square-child family (bbox
+    // square, shrink/perimeter/collapse mutually consistent,
+    // child start on the bbox boundary, finite collapse, no
+    // filled notch, single child): diamond (shrink 8, perim
+    // 2*sqrt2*cw), chamfered octagon (shrink 6.627, cut from
+    // perim), square hexagon (shrink 7.016, flat half-extent
+    // a from perim, orientation from the child start vertex),
+    // rounded square (shrink 6.283, corner radius from perim,
+    // perim above pi*cw so a proven circle — whose straddle
+    // model is v426islanddiscassign's — never enters). Signed
+    // distance from the island start to that outline at or
+    // below 0.01 (on the outline counts outside, as
+    // pointInLoop reads it; the 0.01 absorbs 3dp record
+    // rounding in the derived cut/a/radius) drops the island
+    // from pricing entirely: no clip on either set, no
+    // contour. Start inside, rect/circular/non-square child,
+    // absent/hostile collapse, bogus shrink/perimeter, and
+    // multi-child forms keep today's model byte-identical.
+    let islandDropped = false;
+    if (childOuters.length === 1 && host !== sets[0] && !host.circular && !host.rectCorner) {
+      const c = childOuters[0]!;
+      const cw = c.bbox_mm[2] - c.bbox_mm[0];
+      const ch = c.bbox_mm[3] - c.bbox_mm[1];
+      const hw = cw / 2;
+      const collapse = c.collapse_mm;
+      const childStartOnBbox =
+        Math.abs(Math.abs(c.start_mm[0] - host.cx) - hw) <= 0.01 ||
+        Math.abs(Math.abs(c.start_mm[1] - host.cy) - ch / 2) <= 0.01;
+      if (
+        cw > 0 &&
+        Math.abs(cw - ch) <= 0.01 &&
+        collapse !== undefined &&
+        Number.isFinite(collapse) &&
+        childStartOnBbox &&
+        !childFilledPerim(c, toolR).filled
+      ) {
+        const dx = Math.abs(rec.start_mm[0] - host.cx);
+        const dy = Math.abs(rec.start_mm[1] - host.cy);
+        let outlineDist: number | null = null;
+        if (
+          Math.abs(c.shrink - 8) <= 0.01 &&
+          Math.abs(c.perimeter_mm - 2 * Math.SQRT2 * cw) <= 0.05 &&
+          Math.abs(collapse - cw / (2 * Math.SQRT2)) <= 0.1
+        ) {
+          outlineDist = (hw - dx - dy) / Math.SQRT2;
+        } else if (Math.abs(c.shrink - 6.627) <= 0.01) {
+          const cut = (4 * cw - c.perimeter_mm) / (8 - 4 * Math.SQRT2);
+          if (
+            cut > 0.01 &&
+            cut < hw - 0.01 &&
+            Math.abs(collapse - Math.min(hw, (cw - cut) / Math.SQRT2)) <= 0.1
+          ) {
+            outlineDist = Math.min(hw - dx, hw - dy, (cw - cut - dx - dy) / Math.SQRT2);
+          }
+        } else if (Math.abs(c.shrink - 7.016) <= 0.01) {
+          const s = c.perimeter_mm / 4;
+          const a = s > hw ? (s * s - 2 * hw * hw) / (2 * (s - hw)) : NaN;
+          const xVertex =
+            Math.abs(Math.abs(c.start_mm[0] - host.cx) - hw) <= 0.01 &&
+            Math.abs(c.start_mm[1] - host.cy) <= 0.01;
+          const yVertex =
+            Math.abs(Math.abs(c.start_mm[1] - host.cy) - hw) <= 0.01 &&
+            Math.abs(c.start_mm[0] - host.cx) <= 0.01;
+          if (
+            a > 0.01 &&
+            a < hw - 0.01 &&
+            Math.abs(collapse - (hw * hw) / Math.hypot(hw, hw - a)) <= 0.1 &&
+            (xVertex || yVertex)
+          ) {
+            const u = xVertex ? dx : dy;
+            const v = xVertex ? dy : dx;
+            outlineDist = Math.min(
+              hw - v,
+              (hw * hw - hw * u - (hw - a) * v) / Math.hypot(hw, hw - a),
+            );
+          }
+        } else if (
+          Math.abs(c.shrink - 6.283) <= 0.01 &&
+          c.perimeter_mm > Math.PI * cw + 0.05 &&
+          c.perimeter_mm < 4 * cw - 0.01 &&
+          Math.abs(collapse - hw) <= 0.1
+        ) {
+          const r = (4 * cw - c.perimeter_mm) / (8 - 2 * Math.PI);
+          // r within 1 mm of the half-width is indistinguishable
+          // from a circular record off its proof band (perim
+          // 157.14 on cw 50, the circular-assign bound pin
+          // 101.835): no gate there.
+          if (r > 0.01 && r <= hw - 1) {
+            const qx = dx - (hw - r);
+            const qy = dy - (hw - r);
+            const sdf =
+              Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - r;
+            outlineDist = -sdf;
+          }
+        }
+        if (outlineDist !== null && outlineDist <= 0.01) islandDropped = true;
+      }
+    }
+    if (islandDropped) continue;
     host.islands.push(rec);
     host.clip = true;
     // A non-host set the island STRADDLES clips its rings by

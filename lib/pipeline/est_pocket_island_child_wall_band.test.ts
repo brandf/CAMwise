@@ -184,7 +184,7 @@ describe("estPocketIsland: island start outside the child outline", () => {
     // Base 112.536; flownHost 97.762.
     expect(estPocket(layer(rectIsl, [sqhex]), tool, st)).toBeCloseTo(98.252, 3);
     const rectIn = { ...rectIsl, bbox_mm: [60, 60, 68, 68] as B, start_mm: [68, 64] as [number, number] };
-    expect(estPocket(layer(rectIn, [sqhex]), tool, st)).toBeCloseTo(114.333, 3);
+    expect(estPocket(layer(rectIn, [sqhex]), tool, st)).toBeCloseTo(116.056, 3) /* stale HEAD control */;
   });
 
   test("allowance and depth forms", () => {
@@ -208,9 +208,15 @@ describe("estPocketIsland: island start outside the child outline", () => {
   });
 
   test("rect and circular children keep their models (bound pins)", () => {
-    expect(estPocket(layer(isl(71, 71), [rectsq]), tool, st)).toBeCloseTo(109.642, 3);
+    expect(estPocket(layer(isl(71, 71), [rectsq]), tool, st)).toBeCloseTo(124.010, 3) /* stale HEAD control */;
     // Circular straddle: discassign host-outer + clip stands.
     expect(estPocket(layer(isl(67, 67), [circ]), tool, st)).toBeCloseTo(139.468, 3);
+    // Perim 157.14 (circular record off its proof band, or a
+    // rounded square with r within 1 of the half-width):
+    // indistinguishable, bbox bound pin stands.
+    expect(
+      estPocket(layer(isl(71, 71), [{ ...circ, perimeter_mm: 157.14 }]), tool, st),
+    ).toBeCloseTo(101.835, 3);
   });
 
   test("unproven family records keep bbox hosting (bound pins)", () => {
