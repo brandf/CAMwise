@@ -7131,6 +7131,13 @@ function estPocketIsland(
     childRing?: { hw: number; hh: number; sx: number; sy: number };
     /** Child sets only: source record for filled-runs island-clip recompute. */
     childRec?: ChildOuterRecord;
+    /** Child sets only (v426hexnonsqvanish): the first
+     * edge-vanish offset — a ring at dK >= vanishMm does
+     * not form (the generator's offsetLoop rejects the
+     * topology-changed offset and pocketRings breaks),
+     * even though collapseMm lies deeper. Absent keeps
+     * the collapse bound alone. */
+    vanishMm?: number;
   }
   const bboxArea = (b: [number, number, number, number]) => (b[2] - b[0]) * (b[3] - b[1]);
   const contains = (outer: [number, number, number, number], inner: [number, number, number, number]) =>
@@ -7202,6 +7209,102 @@ function estPocketIsland(
       cw > 0 &&
       Math.abs(cw - ch) <= 0.01 &&
       Math.abs(c.perimeter_mm - Math.PI * cw) <= 0.05;
+    // Edge-vanish ring bound (v426hexnonsqvanish,
+    // edgevanishringlen §4.2): the linear ring length
+    // perim - shrink*dK is exact only while every edge
+    // survives the offset. Past the first edge-vanish
+    // distance the generator flies NO deeper ring at
+    // all — offsetLoop rejects the topology-changed
+    // offset and pocketRings breaks — yet the collapse
+    // cap alone prices those rings at linear length:
+    // non-square rounded rect 60x50 r10 centre est
+    // 116.509 vs flown host ~96.660 (rings stop at dK
+    // 8.255, vanish = corner r 10, collapse 25); r2
+    // centre 121.087 vs 69.390 (no ring fits, loop
+    // skipped whole incl. island contour); hexagon
+    // 50x50 a5 centre 95.598 vs 88.824 (vanish 10.403,
+    // collapse 19.522); hexagon a15 vanish 22.157 is
+    // past the last EM6.35 ring but inside the EM3.175
+    // ring set. Two stored-field families:
+    // (1) Non-square rounded rect (shrink 2*pi, collapse
+    // = min half extent, |cw-ch| > 0.01 — the square
+    // form is edgevanishringlen's gate, disjoint): the
+    // corner radius r = (2(cw+ch)-perim)/(8-2*pi) is
+    // the vanish distance (the arcs drop, terminal
+    // segment |cw-ch| survives past it in the offset
+    // geometry but no ring flies). r at the min half
+    // extent is a stadium (vanish = collapse, no cap);
+    // an ellipse's inferred r overshoots the min half
+    // extent and stays byte-identical.
+    // (2) Hexagon (a pair of flat edges + four slants,
+    // either orientation): the flat-edge half length a
+    // solves perim = 4a + 4*hypot(hw-a, hh) in closed
+    // form, and the record must then reproduce the
+    // predicted shrink 8*tan(tt/2) + 4*tan(ts/2)
+    // (tt = atan2(hh, hw-a), ts = 2*atan2(hw-a, hh))
+    // within 0.01 and the predicted collapse
+    // min(hh, hw*hh/hypot(hw-a, hh)) within 0.1 —
+    // rounded rect / octagon / circle / ellipse /
+    // chamfered rect miss the shrink proof by >0.1.
+    // Past the flat-edge vanish the surviving slants
+    // form a diamond whose perimeter line is
+    // m*(collapse-d), m = 4*(hh/(hw-a) + (hw-a)/hh)
+    // (not 8 — the terminal-slope term), so
+    // d_v = (m*collapse-perim)/(m-shrink). A wide
+    // hexagon collapses to its terminal segment first
+    // (d_v <= 0, no cap). Both orientations verifying
+    // with disagreeing d_v (never in census) refuse.
+    // Anything else — square rounded/octagon (the
+    // stacked edgevanishringlen gate), diamond/rect
+    // (shrink 8), circle, stadium, absent/hostile
+    // collapse, filled notch — keeps the collapse
+    // bound byte-identical.
+    let vanishMm: number | undefined;
+    if (
+      !isRectChild &&
+      cw > 0 &&
+      ch > 0 &&
+      c.collapse_mm !== undefined &&
+      Number.isFinite(c.collapse_mm) &&
+      !childFilledPerim(c, toolR).filled
+    ) {
+      const minHalf = Math.min(cw, ch) / 2;
+      if (
+        Math.abs(cw - ch) > 0.01 &&
+        Math.abs(c.shrink - 2 * Math.PI) <= 0.01 &&
+        Math.abs(c.collapse_mm - minHalf) <= 0.1
+      ) {
+        const r = (2 * (cw + ch) - c.perimeter_mm) / (8 - 2 * Math.PI);
+        if (r > 0.01 && r < minHalf - 0.01) vanishMm = r;
+      } else {
+        const candidates: number[] = [];
+        for (const [hw, hh] of [
+          [cw / 2, ch / 2],
+          [ch / 2, cw / 2],
+        ] as const) {
+          const denom = 2 * hw - c.perimeter_mm / 2;
+          if (Math.abs(denom) <= 1e-9) continue;
+          const a = (hw * hw + hh * hh - (c.perimeter_mm / 4) ** 2) / denom;
+          if (!(a > 0.01 && a < hw - 0.01)) continue;
+          const tt = Math.atan2(hh, hw - a);
+          const ts = 2 * Math.atan2(hw - a, hh);
+          const shrinkPred = 8 * Math.tan(tt / 2) + 4 * Math.tan(ts / 2);
+          if (Math.abs(shrinkPred - c.shrink) > 0.01) continue;
+          const collapsePred = Math.min(hh, (hw * hh) / Math.hypot(hw - a, hh));
+          if (Math.abs(collapsePred - c.collapse_mm) > 0.1) continue;
+          const m = 4 * (hh / (hw - a) + (hw - a) / hh);
+          if (!(m > c.shrink + 0.01)) continue;
+          const dv = (m * c.collapse_mm - c.perimeter_mm) / (m - c.shrink);
+          if (dv > 0 && dv < c.collapse_mm) candidates.push(dv);
+        }
+        if (
+          candidates.length > 0 &&
+          Math.max(...candidates) - Math.min(...candidates) <= 0.01
+        ) {
+          vanishMm = candidates[0];
+        }
+      }
+    }
     sets.push({
       cx: ccx,
       cy: ccy,
@@ -7300,6 +7403,7 @@ function estPocketIsland(
             },
           }
         : {}),
+      ...(vanishMm !== undefined ? { vanishMm } : {}),
       // Host bbox (v426nonrectchildbbox): a non-rect child's
       // setBbox is its outline bbox — bbox_mm already is the
       // outline min/max the classifier emitted, so no shape
@@ -9245,6 +9349,11 @@ function estPocketIsland(
       // risk; see raised_collapse_child.test.ts). The
       // scalar cap stands.
       if (set.collapseMm !== undefined && dK >= set.collapseMm - 1e-9) break;
+      // Edge-vanish bound (v426hexnonsqvanish): past the
+      // first vanished edge/corner arc the generator's
+      // offsetLoop rejects and pocketRings breaks — no
+      // deeper ring flies, however deep collapse lies.
+      if (set.vanishMm !== undefined && dK >= set.vanishMm - 1e-9) break;
       const bayCls = set.bay ? classifyBay(set, dK) : null;
       // Raw vs filled tip add-back, disjoint by construction:
       // tipRaw requires an unfilled set on its raw shrink
@@ -9391,6 +9500,16 @@ function estPocketIsland(
     // whole when pocketRings returns no rings (rect 80x6 /
     // island R2: flown 0, contour alone priced 3.032).
     if ((set.rect || set.bay) && firstItem && !parityClipUnion) continue;
+    // Same whole-loop skip when the edge-vanish bound
+    // already excludes ring 0 (v426hexnonsqvanish):
+    // pocketRings returns no rings and buildPocket skips
+    // the loop whole, island contour included (rounded
+    // rect 60x50 r2 / hexagon a1 centre: flown
+    // child+island 0). A vanish bound deeper than
+    // wallOff that still traversed no ring (every ring
+    // clipped empty) keeps the contour priced as today
+    // — the wall-band form.
+    if (set.vanishMm !== undefined && set.vanishMm <= wallOff && firstItem) continue;
     // This set's island contours (outward offset toolR +
     // allowance, CW): re-entered from clearance, ramp +
     // flat (2x) at every level — unless the contour start
