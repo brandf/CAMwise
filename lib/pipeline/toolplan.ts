@@ -5445,6 +5445,34 @@ export function estPocket(
  * keeps the factor: mouth closure is neighbour-dependent
  * and diverging mouths are exact there. Bogus arcs
  * (theta past -2pi, r <= 0 / non-finite) price nothing. */
+ * Semicircular bite, exact form (v426arcbitemouth,
+ * concavearcbite §4.2): contour_arc_bites carries the
+ * per-arc neighbour record [r, turnA, turnB, L1, L2,
+ * farPrev, farNext] contourFactors emits for a bite with
+ * line neighbours/far neighbours. At r <= d <= 2r the
+ * correction is the local factor contribution
+ * (L1+L2+pi*r + (2tan(turnA/2)+2tan(turnB/2)-pi)d, plus
+ * the cap adjustment (min(F,2pi*loops)-F)d once) minus
+ * the flown local chain, replicated from offsetLoopRaw:
+ * offset neighbour lines miter-trim at their intersection
+ * when it lands on both offset segs within the generator
+ * join tolerance 2d+5 (angled mouths), else a join arc at
+ * the entry mouth (radius d, to the direction of the next
+ * offset line's start) plus the moves diagonal to the
+ * next line's far end (flat/slanted mouths; a short west
+ * neighbour shortens the diagonal). Reflex far junctions
+ * trim the neighbour far ends by d*tan(far/2); the rest
+ * factor already counts that trim, so the boundary shift
+ * is added back (sNext - sPrev). Exact on the sweep
+ * (20 shapes x d in [r, 2r], resid <= 0.001 mm, battery
+ * §0); past 2r the bound stands (rest-of-outline trims
+ * dominate there — stairBite resid -12.7 at d = 10.25).
+ * A record with no matching contour_arcs bite entry, or
+ * hostile values (non-finite, r/L <= 0, |turn| near pi),
+ * prices nothing — the factor/bound stands. Composition:
+ * the bounded bite term (v426concavearcbite, awaiting
+ * stack) is gated to bites WITHOUT an applying record (radius-multiset match), or the
+ * recorded bite subtracts twice. */
 function outerContourPerim(
   e: PlanInputLayer["est"],
   perim: number,
@@ -5554,9 +5582,10 @@ function outerContourPerim(
     }
   }
   if (kinkExcess > 1000 * Math.max(1, contours)) return steiner;
-  const factorRaw =
+  const factorUncapped =
     e.contour_sharp + e.contour_round - 2 * b + arcSweep - kinkExcess;
-  const factor = Math.min(factorRaw, 2 * Math.PI * contours);
+  const factorRaw = factorUncapped;
+  const factor = Math.min(factorUncapped, 2 * Math.PI * contours);
   let exact = perim + factor * d;
   // Rectangular-notch trim corrections (v426trimrecord, see
   // the docstring): applied after the cap — the cap bounds
@@ -5739,11 +5768,51 @@ function outerContourPerim(
       exact += bridge;
     }
   }
+  // Composition (v426arcbitemouth §5): the exact bite form
+  // below supersedes concavearcbite's bounded term for a
+  // recorded bite it actually prices (plausible record,
+  // radius-multiset match to a contour_arcs bite, r <= d
+  // <= 2r) — gate the bounded term to unrecorded bites or
+  // recorded bites subtract twice. Hostile/unmatched
+  // records and d > 2r keep the bounded term (the bound
+  // stands there).
+  const exactBiteRadii: number[] = [];
+  {
+    const arcBiteRadii = (e.contour_arcs ?? [])
+      .filter(([theta, r]) => theta <= -Math.PI + 0.01 && theta >= -Math.PI - 0.01 && r > 0)
+      .map(([, r]) => r);
+    const biteRecords = Array.isArray(e.contour_arc_bites)
+      ? e.contour_arc_bites
+      : [];
+    for (const rec of biteRecords) {
+      if (!Array.isArray(rec)) continue;
+      const [r, turnA, turnB, L1, L2, farPrev, farNext] = rec;
+      if (
+        ![r, turnA, turnB, L1, L2, farPrev, farNext].every(Number.isFinite) ||
+        r <= 0 || L1 <= 0 || L2 <= 0 ||
+        [turnA, turnB, farPrev, farNext].some((t) => Math.abs(t) > Math.PI - 0.05) ||
+        d < r || d > 2 * r
+      ) {
+        continue;
+      }
+      const match = arcBiteRadii.findIndex((br) => Math.abs(br - r) <= 0.01);
+      if (match < 0) continue;
+      arcBiteRadii.splice(match, 1);
+      exactBiteRadii.push(r);
+    }
+  }
   // Semicircular-bite vanish (v426concavearcbite, see above):
   // past d = r the bite arc drops and the moves fly the gap
   // chord; subtract the bounded moves term per theta = -pi arc.
   for (const [theta, r] of e.contour_arcs ?? []) {
     if (theta <= -Math.PI && theta >= -Math.PI - 0.01 && r > 0 && d >= r) {
+      const recorded = exactBiteRadii.findIndex(
+        (br) => Math.abs(br - r) <= 0.01,
+      );
+      if (recorded >= 0) {
+        exactBiteRadii.splice(recorded, 1);
+        continue;
+      }
       exact -=
         (Math.PI - 2) * r - d * Math.atan2(2 * r, d) + (2 * r * d) / Math.hypot(2 * r, d);
     }
@@ -5766,6 +5835,97 @@ function outerContourPerim(
         d * Math.atan2(chord, d) +
         (chord * d) / Math.hypot(chord, d);
     }
+  // Semicircular-bite exact form (v426arcbitemouth, see
+  // above): per recorded bite at r <= d <= 2r, subtract the
+  // local factor contribution minus the flown local chain.
+  // The cap adjustment is counted once, however many
+  // records apply. Records consume a matching contour_arcs
+  // bite entry (radius within rounding) — an unmatched or
+  // hostile record prices nothing.
+  const biteRadii = (e.contour_arcs ?? [])
+    .filter(([theta, r]) => theta <= -Math.PI + 0.01 && theta >= -Math.PI - 0.01 && r > 0)
+    .map(([, r]) => r);
+  let biteCorrection = 0;
+  let biteApplied = 0;
+  for (const rec of e.contour_arc_bites ?? []) {
+    const [r, turnA, turnB, L1, L2, farPrev, farNext] = rec;
+    if (
+      ![r, turnA, turnB, L1, L2, farPrev, farNext].every(Number.isFinite) ||
+      r <= 0 || L1 <= 0 || L2 <= 0 ||
+      [turnA, turnB, farPrev, farNext].some((t) => Math.abs(t) > Math.PI - 0.05) ||
+      d < r || d > 2 * r
+    ) {
+      continue;
+    }
+    const match = biteRadii.findIndex((br) => Math.abs(br - r) <= 0.01);
+    if (match < 0) continue;
+    biteRadii.splice(match, 1);
+    // Local frame: entry mouth A at the origin, exit mouth
+    // B at (2r, 0), arc bulging +y, outward -y. Neighbour
+    // directions from the mouth turns (arc entry tangent
+    // +y, exit tangent -y); outward normals right of travel.
+    const u1 = { x: Math.sin(turnA), y: Math.cos(turnA) };
+    const u2 = { x: Math.sin(turnB), y: -Math.cos(turnB) };
+    const n1 = { x: u1.y, y: -u1.x };
+    const n2 = { x: u2.y, y: -u2.x };
+    const sPrev = farPrev < 0 ? d * Math.tan(farPrev / 2) : 0;
+    const sNext = farNext < 0 ? d * Math.tan(farNext / 2) : 0;
+    const pStart = { x: -L1 * u1.x + d * n1.x + sPrev * u1.x, y: -L1 * u1.y + d * n1.y + sPrev * u1.y };
+    const pe = { x: d * n1.x, y: d * n1.y };
+    const cs = { x: 2 * r + d * n2.x, y: d * n2.y };
+    const qEnd = { x: 2 * r + L2 * u2.x + d * n2.x + sNext * u2.x, y: L2 * u2.y + d * n2.y + sNext * u2.y };
+    const onSegTol = (
+      p: { x: number; y: number },
+      a: { x: number; y: number },
+      bb: { x: number; y: number },
+      tol: number,
+    ): boolean => {
+      const vx = bb.x - a.x;
+      const vy = bb.y - a.y;
+      const len = Math.hypot(vx, vy);
+      if (!len) return Math.hypot(p.x - a.x, p.y - a.y) <= tol;
+      const t = ((p.x - a.x) * vx + (p.y - a.y) * vy) / len;
+      const perp = Math.abs((p.x - a.x) * vy - (p.y - a.y) * vx) / len;
+      return perp <= tol && t >= -tol && t <= len + tol;
+    };
+    let flownLocal: number | null = null;
+    const den = u1.x * u2.y - u1.y * u2.x;
+    // Near-parallel neighbours are the flat/slanted form:
+    // rounded (3 dp) turns make exactly-parallel neighbours
+    // read den ~4e-4 with a spurious intersection inside
+    // the join tolerance, which would price the miter form
+    // the generator never flies there.
+    if (Math.abs(den) > 0.002) {
+      const sPar = ((cs.x - pe.x) * u2.y - (cs.y - pe.y) * u2.x) / den;
+      const x = { x: pe.x + sPar * u1.x, y: pe.y + sPar * u1.y };
+      const tol = 2 * d + 5;
+      if (onSegTol(x, pStart, pe, tol) && onSegTol(x, cs, qEnd, tol)) {
+        flownLocal =
+          Math.hypot(x.x - pStart.x, x.y - pStart.y) +
+          Math.hypot(qEnd.x - x.x, qEnd.y - x.y);
+      }
+    }
+    if (flownLocal === null) {
+      if (Math.hypot(cs.x - pe.x, cs.y - pe.y) <= 1e-6) {
+        flownLocal = L1 - sPrev + L2 + sNext;
+      } else {
+        let sweep = (Math.atan2(cs.y, cs.x) - Math.atan2(pe.y, pe.x)) % (2 * Math.PI);
+        if (sweep < 0) sweep += 2 * Math.PI;
+        if (sweep === 0) sweep = 2 * Math.PI;
+        const csLen = Math.hypot(cs.x, cs.y);
+        const arcEnd = { x: (d * cs.x) / csLen, y: (d * cs.y) / csLen };
+        flownLocal =
+          L1 - sPrev + d * sweep + Math.hypot(qEnd.x - arcEnd.x, qEnd.y - arcEnd.y);
+      }
+    }
+    const localFactor =
+      L1 + L2 + Math.PI * r +
+      (2 * Math.tan(turnA / 2) + 2 * Math.tan(turnB / 2) - Math.PI) * d;
+    biteCorrection += localFactor - flownLocal + sNext - sPrev;
+    biteApplied++;
+  }
+  if (biteApplied > 0) {
+    exact -= biteCorrection + (factor - factorUncapped) * d;
   }
   return Number.isFinite(exact) && exact > 0 ? exact : steiner;
 }

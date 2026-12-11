@@ -2021,7 +2021,29 @@ function kinkJoinWindowsOut(
  * sharp sum at ~their angle (third-order error), and it
  * contributes no arc entry — no such seg occurs in the five-job
  * profiles. Values are winding-normalised (CCW-positive) via the
- * chord-polygon area sign, like loopShrink's absolute value. */
+ * chord-polygon area sign, like loopShrink's absolute value.
+ *
+ * `arcBites` (v426arcbitemouth, concavearcbite §4.2) is
+ * the per-arc neighbour record for a semicircular concave
+ * bite (theta in [-pi-0.01, -pi]) with line neighbours and
+ * line far neighbours: [r, turnA, turnB, L1, L2, farPrev,
+ * farNext] (mm / radians, CCW traversal) — the mouth
+ * junction turns, the neighbour lengths, and the far-end
+ * junction turns. Past d = r the bite arc drops outward
+ * and the flown form (offset neighbour lines miter-trimmed
+ * at their intersection, or a join arc at the entry mouth
+ * plus the moves diagonal to the next line's far end) is
+ * not a function of [theta, r] alone: east-angled mouths
+ * keep +1.02..+3.75 mm of residual after the bounded bite
+ * term at d = 6.35, a short west neighbour under-prices
+ * 0.62, the symmetric bite is exact — same arc entry,
+ * three prices, so no field-free term fixes all three.
+ * outerContourPerim prices the exact local form from this
+ * record at r <= d <= 2r. A bite whose neighbour or far
+ * neighbour is an arc (two bites sharing a neighbour line
+ * included) carries no record and keeps the bound; turns
+ * near +-pi carry none either (tan explodes there).
+ */
 /** Degenerate contour-sharp cap (v426sharpsourcecap,
  * degenerateshrinkemit §4.2): the per-loop |sharp| bound the
  * consumers guard at (toolplan plausibleSharp, 1000/loop — a
@@ -2042,6 +2064,7 @@ export function contourFactors(segs: ClassSeg[]): {
   outerChannels: [number, number, number, number][];
   shortSegments: number[];
   kinkJoinsOut: [number, number, number][];
+  arcBites: [number, number, number, number, number, number, number][];
 } {
   // Expand polys into their chord lines (see the docstring) and
   // drop empty segs, keeping wire order.
@@ -2062,7 +2085,8 @@ export function contourFactors(segs: ClassSeg[]): {
     }
   }
   const n = flat.length;
-  if (n === 0) return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [] };
+  if (n === 0) return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [] };
+  if (n === 0) return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], outerChannels: [] };
   // A lone segment has no junction with itself, so it never
   // reaches the walk below: the wrap-around "next" seg would be
   // the seg itself, and the next-entry lookup picks the exit end
@@ -2083,21 +2107,22 @@ export function contourFactors(segs: ClassSeg[]): {
   // tan.
   if (n === 1) {
     const s = flat[0]!;
-    if (s.kind === "circle") return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [] };
+    if (s.kind === "circle") return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [] };
     if (s.kind === "arc") {
       let sweep = pyMod(s.a1 - s.a0, 360);
       if (sweep === 0) sweep = 360;
-      if (sweep >= 360 - 1e-9) return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [] };
-      return { sharp: 0, arcs: [[(sweep * Math.PI) / 180, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [] };
+      if (sweep >= 360 - 1e-9) return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [] };
+      return { sharp: 0, arcs: [[(sweep * Math.PI) / 180, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [] };
     }
-    return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [] };
+    return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [] };
+    if (s.kind === "circle") return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], outerChannels: [] };
     if (s.kind === "arc") {
       let sweep = pyMod(s.a1 - s.a0, 360);
       if (sweep === 0) sweep = 360;
-      if (sweep >= 360 - 1e-9) return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], shortSegments: [], kinkJoinsOut: [] };
-      return { sharp: 0, arcs: [[(sweep * Math.PI) / 180, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], shortSegments: [], kinkJoinsOut: [] };
+      if (sweep >= 360 - 1e-9) return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], outerChannels: [] };
+      return { sharp: 0, arcs: [[(sweep * Math.PI) / 180, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], outerChannels: [] };
     }
-    return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], shortSegments: [], kinkJoinsOut: [] };
+    return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], outerChannels: [] };
   }
   // Winding from the chord-polygon signed area (arcs chorded by
   // their endpoints — the sign is what matters, and it is robust).
@@ -2279,7 +2304,8 @@ export function contourFactors(segs: ClassSeg[]): {
   // it does for stored/hand-written ests. Plausible-but-large
   // sharp (<= cap) is untouched.
   if (!Number.isFinite(result.sharp) || Math.abs(result.sharp) > DEGENERATE_CONTOUR_SHARP_CAP) {
-    return { sharp: 2 * Math.PI, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [] };
+    return { sharp: 2 * Math.PI, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [] };
+    return { sharp: 2 * Math.PI, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], outerChannels: [] };
   }
   // Every vertex is covered (the last seg's exit joins the first
   // seg's entry by the wrap-around above). Normalise the winding.
@@ -2737,7 +2763,40 @@ export function contourFactors(segs: ClassSeg[]): {
       outerChannels.push([c.w, c.len, c.factor, best + step * 0.75]);
     }
   }
-  return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, kinkJoins, outerNotches, outerVNotches, outerChannels, shortSegments, kinkJoinsOut };
+  return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, kinkJoins, outerNotches, outerVNotches, outerChannels, shortSegments, kinkJoinsOut, arcBites: [] };
+  // Semicircular-bite neighbour records (v426arcbitemouth,
+  // see the docstring): read off the chosen walk, normalised
+  // to CCW traversal (a CW-listed loop swaps the neighbours
+  // and negates the turns, like the swing neighbours above).
+  const arcBites: [number, number, number, number, number, number, number][] = [];
+  if (n >= 5) {
+    const ws = result.walkSegs;
+    result.arcs.forEach(([a, r], k) => {
+      const theta = sign * a;
+      const meta = result.arcMeta[k];
+      if (!meta || theta > -Math.PI + 1e-9 || theta < -Math.PI - 0.01) return;
+      const i = meta.i;
+      const idx = [i - 2, i - 1, i + 1, i + 2].map((j) => ((j % n) + n) % n);
+      if (idx.some((j) => flat[j]!.kind !== "line")) return;
+      const [farPrevIdx, prevIdx, nextIdx, farNextIdx] = idx as [number, number, number, number];
+      const len = (j: number): number =>
+        Math.hypot(ws[j]!.exit.x - ws[j]!.entry.x, ws[j]!.exit.y - ws[j]!.entry.y);
+      const turnA = ws[prevIdx]!.turn;
+      const turnB = ws[i]!.turn;
+      const farPrev = ws[farPrevIdx]!.turn;
+      const farNext = ws[nextIdx]!.turn;
+      const L1 = len(prevIdx);
+      const L2 = len(nextIdx);
+      if (!(L1 > 0) || !(L2 > 0)) return;
+      if ([turnA, turnB, farPrev, farNext].some((t) => Math.abs(t) > Math.PI - 0.05)) return;
+      arcBites.push(
+        sign > 0
+          ? [r, turnA, turnB, L1, L2, farPrev, farNext]
+          : [r, -turnB, -turnA, L2, L1, -farNext, -farPrev],
+      );
+    });
+  }
+  return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, kinkJoins, outerNotches, outerVNotches, shortSegments, kinkJoinsOut, arcBites, outerChannels: [] };
 }
 
 /** Tangent of a segment at one of its ends, in traversal

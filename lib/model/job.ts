@@ -936,6 +936,24 @@ export interface LayerEstimate {
    * 1000/loop) prices Steiner per loop instead
    * (v426kinkjoinbogus). */
   contour_kink_joins_out?: [number, number, number][];
+  /** Semicircular-bite neighbour records (v426arcbitemouth,
+   * concavearcbite §4.2): one [r, turnA, turnB, L1, L2,
+   * farPrev, farNext] record (mm / radians, CCW traversal)
+   * per concave bite arc (contour_arcs theta in
+   * [-pi-0.01, -pi]) whose neighbours and far neighbours
+   * are lines — the mouth junction turns, neighbour
+   * lengths, and far-end junction turns. Past d = r the
+   * bite drops outward and the flown length depends on
+   * that neighbour geometry (angled mouths miter-trim,
+   * flat/slanted mouths fly a join arc plus the moves
+   * diagonal, a short neighbour shortens the diagonal);
+   * outerContourPerim prices the exact local form from
+   * the record at r <= d <= 2r. Absent field (a layer
+   * predating it, or no recordable bite) prices the
+   * factor / bounded bite term — the old residual.
+   * Emitted only when non-empty, like contour_arcs; the
+   * merge case concatenates per outline. */
+  contour_arc_bites?: [number, number, number, number, number, number, number][];
   /** Per-loop ring-fit records (V4.24 ringfit): one record per
    * pocket outline, in classifier order — the geometry the
    * estimator needs to price the bottom-level flat per loop

@@ -2060,6 +2060,10 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
       // estimator sums the add-back per arc on the merged
       // shrink contour.
       e0.tip_arcs = [...(e0.tip_arcs ?? []), ...((v as [number, number][]) ?? [])];
+    } else if (k === "contour_arc_bites") {
+      // v426arcbitemouth: bite neighbour records concatenate
+      // (per outline), like contour_kink_joins_out.
+      e0.contour_arc_bites = [...(e0.contour_arc_bites ?? []), ...((v as [number, number, number, number, number, number, number][]) ?? [])];
     } else if (k === "island_count") {
       // V4.24 slice 3: island counts add (per pocket), like V3
       // (step_to_vcarve.py est merge) — a merged layer with any
@@ -6146,6 +6150,10 @@ async function classifySolid(
   const contourShortSegments: number[] = contour.shortSegments.map((r) =>
     pyRound(r, 3),
   );
+  // Bite neighbour records (v426arcbitemouth): rounded like
+  // the other est fields (angles/lengths to 3 dp).
+  const contourArcBites: [number, number, number, number, number, number, number][] =
+    contour.arcBites.map((rec) => rec.map((v) => pyRound(v, 3)) as typeof rec);
   // Outward kink joins (v426kinkfinish): same inward
   // rounding, so the rounded descriptor never subtracts the
   // excess outside the measured window.
@@ -6192,6 +6200,7 @@ async function classifySolid(
   if (contourOuterChannels.length) profEst.contour_outer_channels = contourOuterChannels;
   if (contourShortSegments.length) profEst.contour_short_segments = contourShortSegments;
   if (contourKinkJoinsOut.length) profEst.contour_kink_joins_out = contourKinkJoinsOut;
+  if (contourArcBites.length) profEst.contour_arc_bites = contourArcBites;
   // V4.24 E3 entry/exit redesign: the profile's entry anchor —
   // the design loop's farthest point + outward unit (the
   // generator's contour starts there, and the lead-in ramp
@@ -6317,6 +6326,7 @@ async function classifySolid(
         ...(contourOuterChannels.length ? { contour_outer_channels: contourOuterChannels } : {}),
         ...(contourShortSegments.length ? { contour_short_segments: contourShortSegments } : {}),
         ...(contourKinkJoinsOut.length ? { contour_kink_joins_out: contourKinkJoinsOut } : {}),
+        ...(contourArcBites.length ? { contour_arc_bites: contourArcBites } : {}),
         // V4.24 E3 entry/exit redesign + V4.26 exitanchor:
         // the facing's entry anchor — the design loop's
         // start + outward normal + offset direction v (the
