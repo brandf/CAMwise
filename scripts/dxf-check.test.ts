@@ -637,3 +637,34 @@ describe("ATTRIB/SEQEND tuples (v426sigattribseqend)", () => {
       "09cc79aa04c42ee062c7f33a8e0439116412eb461d5c925316f768fbfd279f99");
   });
 });
+
+// v426sigunknowntyped: unknown-type (layer, type) literals pinned
+// identically in lib/geometry/dxf.test.ts — the checker already
+// signed these; the typed lib stream now carries them too.
+describe("unknown entity types sign as (layer, type) (v426sigunknowntyped)", () => {
+  const dxfOf = (ents: string, layers = ["L", "M"]): string =>
+    "0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n" +
+    layers.map((l) => `0\nLAYER\n2\n${l}\n70\n0\n62\n7\n6\nContinuous\n`).join("") +
+    `0\nENDTAB\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n${ents}0\nENDSEC\n0\nEOF\n`;
+  const CASES: [string, string, string][] = [
+    ["TEXT", dxfOf("0\nTEXT\n8\nL\n10\n1\n20\n2\n40\n2.5\n1\nhello\n"), "29dae5afbe08be84bfd072c47aced5ab95b11672b2b444656d93e83afc9e6e55"],
+    ["SOLID", dxfOf("0\nSOLID\n8\nM\n10\n0\n20\n0\n11\n1\n21\n0\n"), "15bd3930c882d7a4109fdcca75d01cd2a62bb31466bbde92bf2fe468ace6db42"],
+    ["SPLINE", dxfOf("0\nSPLINE\n8\nL\n70\n8\n71\n3\n"), "b932471aa50e9c15b9d91dd017e72a484e372054139b69e06e714d9c3eac9920"],
+    ["POINT", dxfOf("0\nPOINT\n8\nL\n10\n3\n20\n4\n"), "1aedfd28710fcfa7726cffa444a173a003f47015d8c2d1cbb4a263daff66c93a"],
+    ["case-variant line", dxfOf("0\nline\n8\nL\n10\n0\n20\n0\n11\n10\n21\n0\n"), "cd30f173a2019079d48a8c6ca78c5aeb83f14a44f7edcf2c5342b3bc75701d7b"],
+    ["padded TEXT ", dxfOf("0\nTEXT \n8\nL\n1\nx\n"), "7c3e0c5f053aebfd73dd75d0f617134c3b692fd84c028bc85a17e9a869ca1aa1"],
+    ["quote type", dxfOf("0\nTE'XT\n8\nL\n"), "eb8266a46301e26e14c14bd6b25fcc93328cbc3a960f1a725cc93ee6cf447f85"],
+    ["backslash type", dxfOf("0\nTE\\XT\n8\nL\n"), "6ae37ca4903e571fe58572907b0a3741f4d45f001d76d8193fa16ef0ffd08bbe"],
+    ["tab type", dxfOf("0\nTE\tXT\n8\nL\n"), "91ca27760c5d2493f879248f34bbffe3cf5beeee712241e8de59ba6b82d5f6f5"],
+    ["quote layer", dxfOf("0\nTEXT\n8\nO'Brien\n1\nx\n", ["O'Brien"]), "95cca41cd6f145d9eb3f0a5fce2e553cdb0b673e726b9ed65a696977e88eac34"],
+    ["duplicate TEXT", dxfOf("0\nTEXT\n8\nL\n1\na\n0\nTEXT\n8\nL\n1\nb\n"), "3e450361565271b87091f0ac18035f67a3a31fe26287cb3266325d02f6f78185"],
+    ["empty type", dxfOf("0\n\n8\nL\n"), "04af1e4aa17e0300d1645bc4b368912fd5cce4002f4ba7c8f1a8c144ef036665"],
+    ["HATCH", dxfOf("0\nHATCH\n8\nL\n2\nSOLID\n"), "75751139392d09c066294ef22edfec3988af03db35df913f273a7a4b2981a5f4"],
+    ["mixed", dxfOf("0\nLINE\n8\nL\n10\n0\n20\n0\n11\n10\n21\n0\n0\nTEXT\n8\nM\n1\nnote\n0\nCIRCLE\n8\nL\n10\n5\n20\n5\n40\n2\n"), "9c4e569bc68edde49445d5cebb804f8f561c017696f7d6cba048bddce1d8d4b9"],
+  ];
+  for (const [name, text, sig] of CASES) {
+    test(`${name}: checker == shared literal`, () => {
+      expect(dxfSignatureText(text)).toBe(sig);
+    });
+  }
+});
