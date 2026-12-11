@@ -4908,12 +4908,46 @@ export function estFacing(
     const joins = e.contour_round_joins;
     if (joins !== undefined) {
       round = 0;
+      // Aggregate guard (v426roundjoinagg, inwardkinkagg
+      // §4.3): per-entry plausibleJoinTerm alone let 600 x
+      // [1.571, 9999] price 243.224 against a miter of
+      // 16.439. The scalar contour_round is the sum of
+      // theta + 2*tan(theta/2) over ALL convex line-line
+      // junctions — exactly the junctions the joins list
+      // carries (contourFactors accumulates both in the
+      // same walk; the merge sums the scalar and
+      // concatenates the joins) — so the charged subset
+      // can never exceed the scalar beyond 3-dp rounding
+      // drift. Theta and scalar both round to 3 dp and the
+      // drift scales with the term derivative
+      // 1 + sec^2(theta/2) (the 30-tooth sawtooth, round
+      // 1298.592, drifts 3.923 on rounded thetas), so the
+      // tolerance accumulates per charged join. A plain
+      // 1000/loop term cap is not the bound — that
+      // sawtooth legitimately charges past 1000 at small
+      // tool radii with the scalar carrying the sum — the
+      // cap is only the secondary bound when no usable
+      // scalar is carried (absent / NaN / negative;
+      // classifier records always carry it). A finite
+      // scalar, however large, is the consistency bound:
+      // a consistently inflated scalar stands as the
+      // serrated/comb form it is indistinguishable from.
+      // Gated-off joins are not charged and do not trigger.
+      let roundTol = 0.001 * Math.max(1, contourLoops);
       for (const [theta, dMax] of joins) {
         if (toolR <= dMax && toolR * (1 / Math.cos(theta / 2) - 1) > 0.01) {
           if (!plausibleJoinTerm(theta)) degenerateTerm = true;
           round += theta + 2 * Math.tan(theta / 2);
+          const cosHalf = Math.cos(theta / 2);
+          roundTol += 0.001 * (1 + 1 / (cosHalf * cosHalf));
         }
       }
+      const scalar = e.contour_round;
+      const bound =
+        typeof scalar === "number" && Number.isFinite(scalar) && scalar >= 0
+          ? scalar + roundTol
+          : DEGENERATE_CONTOUR_SHARP_CAP * Math.max(1, contourLoops);
+      if (round > bound) degenerateTerm = true;
     }
     contourLen = perim - toolR * e.contour_sharp + toolR * round;
     // Kink-join stubs (v426kinkstub, see above): the detour

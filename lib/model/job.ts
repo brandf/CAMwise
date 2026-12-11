@@ -850,7 +850,13 @@ export interface LayerEstimate {
    * falls back to the scalar `contour_round` (the unconditional
    * price — the P02 over-price — for old estimates). Emitted
    * only when non-empty, like `contour_arcs`; the merge case
-   * concatenates per outline.
+   * concatenates per outline. Aggregate guard
+   * (v426roundjoinagg): the charged joins sum can never
+   * exceed the scalar `contour_round` (the sum over all
+   * such junctions) beyond 3-dp rounding drift — an
+   * inconsistent aggregate, or one past 1000/loop with no
+   * usable scalar carried, prices the absent-field
+   * fallback in estFacing.
    * A `contour_arcs` entry may carry a third element, the
    * swing dMax (v426swingprice), and a fourth, the swing
    * dMin (v426swingnontangent): [θ, r, dMax] / [θ, r, dMax,
