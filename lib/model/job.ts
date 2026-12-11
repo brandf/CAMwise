@@ -292,6 +292,33 @@ export interface IslandRecord {
    * out. Absent means the layer predates the field: the
    * estimator prices as today, never invented. */
   wall_gap_clip_mm?: [number, number, number, number];
+  /** Proving arc for wall_gap_mm (v426arcsweepextent):
+   * [cx, cy, r, a0Deg, sweepDeg], the arc/circle outer
+   * segment attaining the gap when no line face does (the
+   * wall_gap_face_mm is then the tangent segment at the
+   * proving point, v426arcwallface), 3 dp, a0 in [0, 360),
+   * sweep in (0, 360] (360 a full circle). The tangent face
+   * alone cannot tell a deeper sibling sharing the whole
+   * arc — the only share that can overcut, arcs being
+   * whole-or-never in stepOvercutOffsets (annular R15
+   * flies 10) — from one covering only the proving point
+   * (east strip / sector flies 0 clipped, est priced the
+   * phantom): both bboxes reach the tangent segment. With
+   * the arc's sweep/extent the estimator can prove the
+   * partial share: arc points outside every qualifying
+   * sibling bbox cannot lie on a deeper boundary, so the
+   * arc never overcuts and the uniform ring clips. A
+   * sibling covering the whole arc still prices — its
+   * extent and boundary representation are not stored
+   * (R30 annular chords at 5 degrees sag 0.029 past the
+   * 0.02 boundary tolerance and fly 0, while a fine-poly
+   * annular sibling flies 10; the bboxes are identical).
+   * Emitted only with the tangent face on an arc/circle
+   * proving wall whose proving point sits at least 1 mm
+   * of arc from the segment ends; absent means the layer
+   * predates the field or the proving wall is a line/poly:
+   * the estimator prices as today, never invented. */
+  wall_gap_arc_mm?: [number, number, number, number, number];
   /** Island-to-loop attribution (v426loopislandattr): the
    * index into the layer est's `loop_rings` of the outer
    * loop containing this island, in classifier order. The

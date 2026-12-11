@@ -38,7 +38,7 @@ import {
   toolplanSettings,
   type PlanInputLayer,
 } from "./toolplan.ts";
-import { islandWallGapMm, islandWallGapFaceMm, islandWallGapClipMm, islandWallGapArcClipMm } from "./classify.ts";
+import { islandWallGapMm, islandWallGapFaceMm, islandWallGapClipMm, islandWallGapArcClipMm, islandWallGapArcMm } from "./classify.ts";
 import type { ClassSeg } from "../geometry/index.ts";
 import type { ToolplanConfig } from "../model/index.ts";
 
@@ -653,5 +653,92 @@ describe("classifier: islandWallGapArcClipMm names the arc-neighbour interval", 
     // Swap the two top arcs: neither adjoins its face end.
     [outer[3], outer[5]] = [outer[5]!, outer[3]!];
     expect(islandWallGapArcClipMm(outer, rect(11, 58, 59, 64))).toBeNull();
+  });
+});
+
+// Proving arc (arcclipinterval §4.1, v426arcsweepextent):
+// an arc/circle proving wall carries only the tangent face,
+// so a deeper sibling covering the proving point priced
+// whether it shared the whole arc (the only share that can
+// overcut — arcs are whole-or-never in stepOvercutOffsets;
+// annular R15 flies 10) or only part of it (east strip /
+// sector flies 0 clipped, est priced). The classifier now
+// emits the proving arc [cx, cy, r, a0Deg, sweepDeg] beside
+// the tangent face; the estimator proof is pinned in
+// est_finish_clip.test.ts. Measured §0 (battery
+// _v426arcsweepextent_2026-12-10.log, probes
+// ~/workspace/tmp-scratch/v426arcsweepextent/probe{,2}.ts).
+describe("classifier: islandWallGapArcMm names the proving arc", () => {
+  const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
+    kind: "line",
+    p1: { x: x1, y: y1 },
+    p2: { x: x2, y: y2 },
+  });
+  const rect = (x0: number, y0: number, x1: number, y1: number): ClassSeg[] => [
+    line(x0, y0, x1, y0),
+    line(x1, y0, x1, y1),
+    line(x1, y1, x0, y1),
+    line(x0, y1, x0, y0),
+  ];
+  const rounded = (): ClassSeg[] => [
+    line(10, 0, 60, 0), { kind: "arc", c: { x: 60, y: 10 }, r: 10, a0: -90, a1: 0 },
+    line(70, 10, 70, 60), { kind: "arc", c: { x: 60, y: 60 }, r: 10, a0: 0, a1: 90 },
+    line(60, 70, 10, 70), { kind: "arc", c: { x: 10, y: 60 }, r: 10, a0: 90, a1: 180 },
+    line(0, 60, 0, 10), { kind: "arc", c: { x: 10, y: 10 }, r: 10, a0: 180, a1: 270 },
+  ];
+
+  test("circle proving wall: full sweep record", () => {
+    const outer: ClassSeg[] = [{ kind: "circle", c: { x: 50, y: 50 }, r: 30 }];
+    const island: ClassSeg[] = [{ kind: "circle", c: { x: 64, y: 50 }, r: 10 }];
+    expect(islandWallGapArcMm(outer, island)).toEqual([50, 50, 30, 0, 360]);
+  });
+
+  test("sweep > 180 arc proving wall: 270 degree record", () => {
+    const outer: ClassSeg[] = [
+      { kind: "arc", c: { x: 50, y: 50 }, r: 30, a0: -135, a1: 135 },
+      line(50 - 21.213, 50 + 21.213, 50, 50), line(50, 50, 50 - 21.213, 50 - 21.213),
+    ];
+    const island: ClassSeg[] = [{ kind: "circle", c: { x: 69, y: 50 }, r: 5 }];
+    expect(islandWallGapMm(outer, island)).toBeCloseTo(6, 3);
+    expect(islandWallGapArcMm(outer, island)).toEqual([50, 50, 30, 225, 270]);
+  });
+
+  test("concave arc proving wall (east bite): stored CCW span", () => {
+    const outer: ClassSeg[] = [
+      line(0, 0, 70, 0), line(70, 0, 70, 20),
+      { kind: "arc", c: { x: 70, y: 35 }, r: 15, a0: 90, a1: 270 },
+      line(70, 50, 70, 70), line(70, 70, 0, 70), line(0, 70, 0, 0),
+    ];
+    expect(islandWallGapArcMm(outer, rect(29, 25, 49, 45)))
+      .toEqual([70, 35, 15, 90, 180]);
+  });
+
+  test("fillet arc proving wall: quarter sweep record", () => {
+    // Island c(61.414,61.414) r2 sits 6 from the NE fillet
+    // arc along its diagonal, 6.59 from the east/north walls.
+    const island: ClassSeg[] = [{ kind: "circle", c: { x: 61.414, y: 61.414 }, r: 2 }];
+    expect(islandWallGapArcMm(rounded(), island)).toEqual([60, 60, 10, 0, 90]);
+  });
+
+  test("line face with arc neighbours: no arc record (arcclip form)", () => {
+    // Top face attains; the arc neighbours are
+    // v426arcclipinterval's interval, not this record.
+    expect(islandWallGapArcMm(rounded(), rect(11, 58, 59, 64))).toBeNull();
+  });
+
+  test("line/line notch face: no arc record, clip interval stands", () => {
+    const pts: [number, number][] = [[0, 0], [70, 0], [70, 70], [44, 70], [44, 44], [0, 44]];
+    const outer = pts.map((p, i) => line(p[0], p[1], pts[(i + 1) % 6]![0], pts[(i + 1) % 6]![1]));
+    expect(islandWallGapArcMm(outer, rect(14, 18, 54, 38))).toBeNull();
+    expect(islandWallGapClipMm(outer, rect(14, 18, 54, 38))).toEqual([0, 30, 0, 1]);
+  });
+
+  test("poly proving wall: tangent face only, no arc record", () => {
+    const outer: ClassSeg[] = [{
+      kind: "poly",
+      pts: [{ x: 80, y: 50 }, { x: 50, y: 80 }, { x: 20, y: 50 }, { x: 50, y: 20 }],
+    }];
+    expect(islandWallGapFaceMm(outer, rect(60, 45, 68, 55))).not.toBeNull();
+    expect(islandWallGapArcMm(outer, rect(60, 45, 68, 55))).toBeNull();
   });
 });

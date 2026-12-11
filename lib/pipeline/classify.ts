@@ -2874,11 +2874,26 @@ export function islandWallGapFaceMm(
  * the gap, so emit the tangent at the proving point. The
  * tangent face is clip-less by construction —
  * islandWallGapClipMm reads only the line-segment face
- * (islandWallGapFaceSeg), never this fallback. */
+ * (islandWallGapFaceSeg), never this fallback. When the
+ * proving segment is an arc/circle, its sweep/extent rides
+ * along (v426arcsweepextent, islandWallGapArcMm): the
+ * estimator proves a partial arc share from sibling bboxes
+ * against the whole arc, which the tangent segment alone
+ * cannot distinguish from a whole-arc rescue. */
 function islandWallGapTangentFaceMm(
   outerSegs: ClassSeg[],
   islandSegs: ClassSeg[],
 ): [number, number, number, number] | null {
+  return islandWallGapTangentFaceArcMm(outerSegs, islandSegs)?.face ?? null;
+}
+
+function islandWallGapTangentFaceArcMm(
+  outerSegs: ClassSeg[],
+  islandSegs: ClassSeg[],
+): {
+  face: [number, number, number, number];
+  arc: [number, number, number, number, number] | null;
+} | null {
   const gap = islandWallGapMm(outerSegs, islandSegs);
   if (!Number.isFinite(gap)) return null;
   // Curved/poly proving wall: find the proving point (the
@@ -2892,6 +2907,9 @@ function islandWallGapTangentFaceMm(
     t0: number;
     t1: number;
     step: number;
+    // Proving-arc record (v426arcsweepextent) when this
+    // candidate is an arc/circle segment; null for poly.
+    arc: [number, number, number, number, number] | null;
   };
   const cands: Cand[] = [];
   for (const sg of outerSegs) {
@@ -2912,6 +2930,7 @@ function islandWallGapTangentFaceMm(
         t0: a0,
         t1: a0 + sweep,
         step: Math.min(2, 180 / (Math.PI * sg.r)),
+        arc: [sg.c.x, sg.c.y, sg.r, pyMod(a0, 360), sweep],
       });
     } else if (sg.kind === "poly") {
       for (let i = 0; i + 1 < sg.pts.length; i++) {
@@ -2925,11 +2944,21 @@ function islandWallGapTangentFaceMm(
           t0: 0,
           t1: 1,
           step: Math.min(1, 1 / len),
+          arc: null,
         });
       }
     }
   }
-  let proving: { d: number; p: Pt; tan: Pt } | null = null;
+  let proving: {
+    d: number; p: Pt; tan: Pt;
+    arc: [number, number, number, number, number] | null;
+    // Arc-length margin (mm) from the proving point to the
+    // nearer segment end; Infinity for a full circle. The
+    // arc record is emitted only at >= 1 mm: nearer an end
+    // the attaining direction need not be radial and the
+    // neighbouring segment's ring decides the clip.
+    endMarginMm: number;
+  } | null = null;
   for (const cand of cands) {
     const f = (t: number): number => {
       const p = cand.at(t);
@@ -2966,7 +2995,12 @@ function islandWallGapTangentFaceMm(
     const d = Math.min(bd, f(t));
     const tt = f(t) <= bd ? t : bt;
     if (proving === null || d < proving.d) {
-      proving = { d, p: cand.at(tt), tan: cand.tangent(tt) };
+      proving = {
+        d, p: cand.at(tt), tan: cand.tangent(tt), arc: cand.arc,
+        endMarginMm: cand.arc === null || cand.arc[4] >= 360
+          ? Infinity
+          : cand.arc[2] * Math.min(tt - cand.t0, cand.t1 - tt) * Math.PI / 180,
+      };
     }
   }
   if (proving === null || proving.d > gap + 0.001) return null;
@@ -3006,7 +3040,33 @@ function islandWallGapTangentFaceMm(
   if (Math.abs(tan.x) > 1e-9) h = Math.min(h, Math.min(p.x - minX + 0.009, maxX + 0.009 - p.x) / Math.abs(tan.x));
   if (Math.abs(tan.y) > 1e-9) h = Math.min(h, Math.min(p.y - minY + 0.009, maxY + 0.009 - p.y) / Math.abs(tan.y));
   if (!(h >= 0.02)) return null;
-  return [p.x - tan.x * h, p.y - tan.y * h, p.x + tan.x * h, p.y + tan.y * h];
+  return {
+    face: [p.x - tan.x * h, p.y - tan.y * h, p.x + tan.x * h, p.y + tan.y * h],
+    arc: proving.arc !== null && proving.endMarginMm >= 1 ? proving.arc : null,
+  };
+}
+
+/** Proving arc for the true island-to-wall gap
+ * (v426arcsweepextent), as islands[].wall_gap_arc_mm
+ * [cx, cy, r, a0Deg, sweepDeg], or null when a line face
+ * attains the gap (the tangent form never engages; the
+ * line-face interval is islandWallGapClipMm's, and an arc
+ * neighbour of a line face is v426arcclipinterval's), the
+ * proving wall is a poly, or the proving point sits under
+ * 1 mm of arc from a segment end. Angles 3 dp, a0 in
+ * [0, 360), sweep in (0, 360]. */
+export function islandWallGapArcMm(
+  outerSegs: ClassSeg[],
+  islandSegs: ClassSeg[],
+): [number, number, number, number, number] | null {
+  if (islandWallGapFaceSeg(outerSegs, islandSegs) !== null) return null;
+  const arc = islandWallGapTangentFaceArcMm(outerSegs, islandSegs)?.arc;
+  if (!arc) return null;
+  const a0 = pyRound(arc[3], 3);
+  return [
+    pyRound(arc[0], 3), pyRound(arc[1], 3), pyRound(arc[2], 3),
+    a0 >= 360 ? 0 : a0, pyRound(Math.min(360, arc[4]), 3),
+  ];
 }
 
 /** Attaining interval + face-end ring trims for the proving
@@ -5450,6 +5510,13 @@ async function classifySolid(
         // from the thick one at gap <= 0.01 (clips), which
         // wall_gap_mm alone cannot.
         const wallReach = islandWallReachMm(segs, innerSegs, innerPoly, poly);
+        // v426arcsweepextent: the proving arc's sweep/extent
+        // when the face is the tangent form on an arc/circle
+        // wall, so the estimator can prove a partial arc
+        // share (whole-or-never overcut) from sibling bboxes.
+        const wallGapArc = wallGapFace !== null
+          ? islandWallGapArcMm(segs, innerSegs)
+          : null;
         // V4.24 slice 8: the island's record for the estimator
         // — perimeter (the contour length is perim +
         // 2*pi*toolR), bbox (the blocked-interval model), start
@@ -5482,6 +5549,9 @@ async function classifySolid(
               : {}),
             ...(sharedStep !== null
               ? { shared_step_mm: sharedStep }
+              : {}),
+            ...(wallGapArc !== null
+              ? { wall_gap_arc_mm: wallGapArc }
               : {}),
             ...(loopIndex >= 0 ? { loop_index: loopIndex } : {}),
             // v426islandsteinerconcave: the exact outward

@@ -2051,3 +2051,228 @@ describe("generator hostile: arc-neighbour interval vs flown finish", () => {
     expect(estS).toBeCloseTo(25.589, 3);
   });
 });
+
+describe("estFinish: proving-arc extent proves the partial share", () => {
+  test("R30 east strip covering only the tangent: est 0 (flies 0)", () => {
+    expect(estFinish(arcSweep(30, ARC30), tool, st, [deeperBox([75, 40, 90, 60])])).toBe(0);
+  });
+
+  test("R30 east sector / NE sector partial share: est 0 (flies 0)", () => {
+    expect(estFinish(arcSweep(30, ARC30), tool, st, [deeperBox([50, 10, 90, 90])])).toBe(0);
+    expect(estFinish(arcSweep(30, ARC30), tool, st, [deeperBox([50, 50, 90, 90])])).toBe(0);
+  });
+
+  test("R15 east strip partial share: est 0 (flies 0)", () => {
+    expect(estFinish(arcSweep(15, ARC15), tool, st, [deeperBox([60, 40, 75, 60])])).toBe(0);
+  });
+
+  test("R15 annular whole-arc share: priced (flies 10)", () => {
+    expect(estFinish(arcSweep(15, ARC15), tool, st, [deeperBox([25, 25, 75, 75])]))
+      .toBeCloseTo(10.333, 3);
+  });
+
+  test("R30 annular covering the arc: priced (sagitta decision pin)", () => {
+    // Circle-annular flies 0 here (5 degree chords sag
+    // 0.029 > 0.02), fine-poly annular flies 10, same bbox:
+    // priced as today, never invented (generator pins below).
+    expect(estFinish(arcSweep(30, ARC30), tool, st, [deeperBox([10, 10, 90, 90])]))
+      .toBeCloseTo(18.694, 3);
+  });
+
+  test("joint east+west halves covering the arc: priced (flies 10 at R15)", () => {
+    const west = sibling("POCKET_D14.00", "pocket", [25, 25, 50, 75],
+      { floor_z: 0, cut_depth: 14 });
+    expect(estFinish(arcSweep(15, ARC15), tool, st,
+      [deeperBox([50, 25, 75, 75]), west])).toBeCloseTo(10.333, 3);
+  });
+
+  test("unknown siblings: priced, never assumed partial", () => {
+    expect(estFinish(arcSweep(30, ARC30), tool, st)).toBeCloseTo(18.694, 3);
+  });
+
+  test("qualifying sibling with no bbox: priced", () => {
+    const tc = sibling("THROUGH_CUT", "profile", null);
+    expect(estFinish(arcSweep(30, ARC30), tool, st, [tc])).toBeCloseTo(18.694, 3);
+  });
+
+  test("absent arc record (old stored): tangent guard prices as today", () => {
+    expect(estFinish(arcSweep(30, null), tool, st, [deeperBox([75, 40, 90, 60])]))
+      .toBeCloseTo(18.694, 3);
+  });
+
+  test("bogus arc records fall back to the tangent guard: priced", () => {
+    for (const arc of [
+      [50, 50, Number.NaN, 0, 360],
+      [50, 50, -30, 0, 360], // negative radius
+      [50, 50, 30, 0, 0], // empty sweep
+      [50, 50, 30, 0, 720], // sweep past a circle
+      [0, 0, 30, 0, 360], // face midpoint not on the arc
+      [50, 50, 10, 0, 360], // radius does not reach the face
+      [50, 50, 30, 80, 20], // face angle outside the sweep
+      [50, 50, 1e9, 0, 360], // huge radius
+    ] as [number, number, number, number, number][]) {
+      expect(estFinish(arcSweep(30, arc), tool, st, [deeperBox([75, 40, 90, 60])]))
+        .toBeCloseTo(18.694, 3);
+    }
+  });
+
+  test("gap margin band: wall_gap 6.33 priced, 6.32 zeroes on partial", () => {
+    // dia - 0.02 = 6.33: inside the band the proof stands
+    // down (generator boundary dia - 0.01 = 6.34).
+    expect(estFinish(arcSweep(30, ARC30, 6.33), tool, st, [deeperBox([75, 40, 90, 60])]))
+      .toBeCloseTo(18.694, 3);
+    expect(estFinish(arcSweep(30, ARC30, 6.32), tool, st, [deeperBox([75, 40, 90, 60])]))
+      .toBe(0);
+  });
+
+  test("concave bite arc, east strip partial: est 0 (flies 0)", () => {
+    const L = {
+      ...pocket({
+        perimeter_mm: 297.124, depth_mm: 8, loop_count: 1,
+        bbox_mm: [0, 0, 70, 70] as [number, number, number, number],
+        island_count: 1,
+        islands: [{
+          perim_mm: 80, bbox_mm: [29, 25, 49, 45] as [number, number, number, number],
+          start_mm: [49, 35] as [number, number], outward_mm: [1, 0] as [number, number],
+          wall_gap_mm: 6,
+          wall_gap_face_mm: [55, 34, 55, 36] as [number, number, number, number],
+          wall_gap_arc_mm: [70, 35, 15, 90, 180] as [number, number, number, number, number],
+        }],
+      }),
+      floor_z: 2,
+    };
+    expect(estFinish(L, tool, st, [deeperBox([55, 25, 75, 45])])).toBe(0);
+    // Sibling covering the whole bite arc bbox: priced as today.
+    expect(estFinish(L, tool, st, [deeperBox([55, 20, 90, 50])]))
+      .toBeCloseTo(27.076, 3);
+  });
+
+  test("sweep 270 arc, east strip partial: est 0", () => {
+    const L = {
+      ...pocket({
+        perimeter_mm: 183.8, depth_mm: 8, loop_count: 1,
+        bbox_mm: [20, 20, 80, 80] as [number, number, number, number],
+        island_count: 1,
+        islands: [{
+          perim_mm: 31.416, bbox_mm: [64, 45, 74, 55] as [number, number, number, number],
+          start_mm: [74, 50] as [number, number], outward_mm: [1, 0] as [number, number],
+          wall_gap_mm: 6,
+          wall_gap_face_mm: [80, 49, 80, 51] as [number, number, number, number],
+          wall_gap_arc_mm: [50, 50, 30, 225, 270] as [number, number, number, number, number],
+        }],
+      }),
+      floor_z: 2,
+    };
+    expect(estFinish(L, tool, st, [deeperBox([75, 40, 90, 60])])).toBe(0);
+    expect(estFinish(L, tool, st)).toBeCloseTo(16.295, 3);
+  });
+
+  test("small convex arc r2 <= toolR: priced (offset arc vanishes)", () => {
+    const L = {
+      ...pocket({
+        perimeter_mm: 280, depth_mm: 8, loop_count: 1,
+        bbox_mm: [0, 0, 70, 70] as [number, number, number, number],
+        island_count: 1,
+        islands: [{
+          perim_mm: 24.68, bbox_mm: [51, 51, 57.17, 57.17] as [number, number, number, number],
+          start_mm: [57.17, 54] as [number, number], outward_mm: [1, 0] as [number, number],
+          wall_gap_mm: 6,
+          wall_gap_face_mm: [62.121, 60.707, 60.707, 62.121] as [number, number, number, number],
+          wall_gap_arc_mm: [60, 60, 2, 0, 90] as [number, number, number, number, number],
+        }],
+      }),
+      floor_z: 2,
+    };
+    expect(estFinish(L, tool, st, [deeperBox([61.5, 59, 70, 70])]))
+      .toBeCloseTo(22.260, 3);
+  });
+});
+
+// Generator-level pins for the arc-extent model: partial
+// share flies 0, whole-arc annular R15 flies, R30 annular
+// circle chords fly 0 while fine-poly chords fly — the
+// priced decision pin's two sides.
+function flyArcSweep(R: number, neighbour: "east-strip" | "annular" | "annular-poly2") {
+  const dir = mkdtempSync(join(SCRATCH, `arcsweep${R}-${neighbour}-`));
+  DIRS.push(dir);
+  const circ = (layer: string, x: number, y: number, r: number) =>
+    `  0\nCIRCLE\n  8\n${layer}\n 10\n${x}\n 20\n${y}\n 40\n${r}\n`;
+  const poly = (layer: string, pts: [number, number][]) =>
+    `  0\nLWPOLYLINE\n  8\n${layer}\n 90\n${pts.length}\n 70\n1\n` +
+    pts.map(([x, y]) => ` 10\n${x}\n 20\n${y}\n`).join("");
+  const r = R / 3;
+  const cx = 50 + R - r - 6;
+  let ents = circ("POCKET_D8.00", 50, 50, R) + circ("POCKET_D8.00", cx, 50, r);
+  const layers: PlanInputLayer[] = [arcSweep(R, [50, 50, R, 0, 360])];
+  if (neighbour === "east-strip") {
+    ents += poly("POCKET_D12.00", [[50 + R - 5, 40], [50 + R + 10, 40],
+      [50 + R + 10, 60], [50 + R - 5, 60]]);
+    layers.push(sibling("POCKET_D12.00", "pocket", [50 + R - 5, 40, 50 + R + 10, 60],
+      { floor_z: 0, cut_depth: 12 }));
+  } else if (neighbour === "annular") {
+    ents += circ("POCKET_D12.00", 50, 50, R + 10) + circ("POCKET_D12.00", 50, 50, R);
+    layers.push(sibling("POCKET_D12.00", "pocket", [40 - R, 40 - R, 60 + R, 60 + R],
+      { floor_z: 0, cut_depth: 12 }));
+  } else {
+    const ring = (rad: number): [number, number][] => Array.from({ length: 180 }, (_, i) => {
+      const a = (i * 2 * Math.PI) / 180;
+      return [50 + rad * Math.cos(a), 50 + rad * Math.sin(a)];
+    });
+    ents += poly("POCKET_D12.00", ring(R + 10)) + poly("POCKET_D12.00", ring(R));
+    layers.push(sibling("POCKET_D12.00", "pocket", [40 - R, 40 - R, 60 + R, 60 + R],
+      { floor_z: 0, cut_depth: 12 }));
+  }
+  writeFileSync(join(dir, "job.dxf"),
+    `  0\nSECTION\n  2\nENTITIES\n${ents}  0\nENDSEC\n  0\nEOF\n`);
+  writeFileSync(join(dir, "job.json"), JSON.stringify({
+    job_version: 3, job_id: `arcsweep${R}-${neighbour}`, config_snapshot: {}, z_top: 10,
+    parts: [{ name: "P01", height_mm: 10, z_top: 10, top_z: 10 }],
+    material: null, suggested_material: { x: 200, y: 200, thickness: 10 },
+    layers,
+    tool_plan: { chosen: "A", plans: [{ id: "A",
+      tools: [{ id: "EM6.35", kind: "endmill", dia_mm: 6.35, feed_mm_s: 30,
+        plunge_mm_s: 10, spindle_rpm: 20000, stepdown_mm: 3.0, stepover_mm: 2.54 }],
+      layers: [{ operation: "pocket", kind: "finish", layer: "POCKET_D8.00",
+        tool_id: "EM6.35", allowance_mm: 0, tabs: null }] }] },
+    cut_order: ["drill", "pocket", "profile"],
+  }, null, 2));
+  const env = toolpathsEnvelope(dir) as {
+    ok: boolean;
+    toolpaths?: { operations: { moves: unknown[]; skipped?: { reason: string }[] }[] };
+  };
+  expect(env.ok).toBe(true);
+  const op = env.toolpaths!.operations[0]!;
+  return {
+    moves: op.moves.length,
+    skipped: (op.skipped ?? []).map((s) => s.reason),
+    estS: estFinish(layers[0]!, tool, st, layers.slice(1)),
+  };
+}
+
+describe("generator hostile: arc extent vs flown finish", () => {
+  test("R15 east strip partial: flies 0 clipped, est 0", () => {
+    const { moves, skipped, estS } = flyArcSweep(15, "east-strip");
+    expect(moves).toBe(0);
+    expect(skipped).toContain("finish_clipped_by_island");
+    expect(estS).toBe(0);
+  });
+
+  test("R15 annular whole arc: flies 10, est priced", () => {
+    const { moves, estS } = flyArcSweep(15, "annular");
+    expect(moves).toBe(10);
+    expect(estS).toBeCloseTo(10.333, 3);
+  });
+
+  test("R30 annular circle chords: flies 0, est priced (decision)", () => {
+    const { moves, skipped, estS } = flyArcSweep(30, "annular");
+    expect(moves).toBe(0);
+    expect(skipped).toContain("finish_clipped_by_island");
+    expect(estS).toBeCloseTo(18.694, 3);
+  });
+
+  test("R30 annular fine-poly chords: flies 10, est priced", () => {
+    const { moves, estS } = flyArcSweep(30, "annular-poly2");
+    expect(moves).toBe(10);
+    expect(estS).toBeCloseTo(18.694, 3);
+  }, 30000);
+});
