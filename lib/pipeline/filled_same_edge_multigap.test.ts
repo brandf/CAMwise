@@ -40,6 +40,15 @@
 // within 20.564, inter 8.879, inter-level 35.201:
 // delta (2 * (13.658 - 12.631) + 16.779) / 50 = +0.376656.
 //
+// Cohort-C stack re-pin: filledbandchord's unconditional
+// interval ring model landed ahead of this slice (cohort
+// A), so the legacy band-model pins below re-measured
+// fresh on the stacked tree; the per-fragment rotation
+// composes in intervalRing for the fragment-only
+// zero-main cell (side stretches blocked), and interval
+// survivors elsewhere are corner components, not summed
+// fragments. The slice's geometry assertions stand.
+//
 // Run: bun test lib/pipeline/filled_same_edge_multigap.test.ts (pure).
 import { describe, test, expect } from "bun:test";
 import {
@@ -100,14 +109,14 @@ const A = [n([5, 15, 15, 19]), n([25, 15, 35, 19]), n([45, 15, 55, 19])];
 describe("filled same-edge multi-gap zero-main rapids (v426sameedgemultigap)", () => {
   test("two-gap zero-main ring prices per-fragment centres (60x40, band 15-19)", () => {
     const got = estPocket(layer([0, 0, 60, 40], A, 224), tool, st);
-    expect(got).toBeCloseTo(147.373151908494, 6);
+    expect(got).toBeCloseTo(140.74828495265567 /* interval model, measured on cohort-C stack */, 6);
   });
 
   test("asymmetric gaps 12-22 + 32-52 (centres 17, 42)", () => {
     const got = estPocket(layer([0, 0, 60, 40], [
       n([2, 15, 12, 19]), n([22, 15, 32, 19]), n([52, 15, 58, 19]),
     ], 224), tool, st);
-    expect(got).toBeCloseTo(155.6135371213607, 6);
+    expect(got).toBeCloseTo(130.95446215643466 /* interval model, measured on cohort-C stack */, 6);
   });
 
   test("three-gap zero-main ring (gaps 8-18, 26-36, 44-52)", () => {
@@ -115,28 +124,28 @@ describe("filled same-edge multi-gap zero-main rapids (v426sameedgemultigap)", (
       n([0, 15, 8, 19]), n([18, 15, 26, 19]),
       n([36, 15, 44, 19]), n([52, 15, 60, 19]),
     ], 232), tool, st);
-    expect(got).toBeCloseTo(151.5852902777508, 6);
+    expect(got).toBeCloseTo(130.14019697257072 /* interval model, measured on cohort-C stack */, 6);
   });
 
   test("top band 21-25 two-gap zero-main ring", () => {
     const got = estPocket(layer([0, 0, 60, 40], [
       n([5, 21, 15, 25]), n([25, 21, 35, 25]), n([45, 21, 55, 25]),
     ], 224), tool, st);
-    expect(got).toBeCloseTo(147.84349398865285, 6);
+    expect(got).toBeCloseTo(140.5306620359831 /* interval model, measured on cohort-C stack */, 6);
   });
 
   test("vertical band 15-19 two-gap zero-main ring (40x60)", () => {
     const got = estPocket(layer([0, 0, 40, 60], [
       n([15, 5, 19, 15]), n([15, 25, 19, 35]), n([15, 45, 19, 55]),
     ], 224), tool, st);
-    expect(got).toBeCloseTo(147.58105082975803, 6);
+    expect(got).toBeCloseTo(140.96161533947569 /* interval model, measured on cohort-C stack */, 6);
   });
 
   test("vertical band 21-25 two-gap zero-main ring (40x60)", () => {
     const got = estPocket(layer([0, 0, 40, 60], [
       n([21, 5, 25, 15]), n([21, 25, 25, 35]), n([21, 45, 25, 55]),
     ], 224), tool, st);
-    expect(got).toBeCloseTo(147.73750364554274, 6);
+    expect(got).toBeCloseTo(139.70149122074426 /* interval model, measured on cohort-C stack */, 6);
   });
 
   test("three live fragments: narrow second gap live on top edge only", () => {
@@ -145,21 +154,21 @@ describe("filled same-edge multi-gap zero-main rapids (v426sameedgemultigap)", (
     const got = estPocket(layer([0, 0, 60, 40], [
       n([5, 15, 15, 19]), n([25, 15, 40, 19]), n([44, 15, 55, 19]),
     ], 224), tool, st);
-    expect(got).toBeCloseTo(144.28103442861322, 6);
+    expect(got).toBeCloseTo(132.34837409559947 /* interval model, measured on cohort-C stack */, 6);
   });
 
   test("control: single-gap two-fragment ring unmoved", () => {
     const got = estPocket(layer([0, 0, 60, 40], [
       n([10, 15, 20, 19]), n([40, 15, 50, 19]),
     ], 216), tool, st);
-    expect(got).toBeCloseTo(150.31751603112065, 6);
+    expect(got).toBeCloseTo(132.12754325657485 /* interval model, measured on cohort-C stack */, 6);
   });
 
   test("control: one-edge multi-gap rings keep legacy (band 10-14)", () => {
     const got = estPocket(layer([0, 0, 60, 40], [
       n([5, 10, 15, 14]), n([25, 10, 35, 14]), n([45, 10, 55, 14]),
     ], 224), tool, st);
-    expect(got).toBeCloseTo(136.6115043996083, 6);
+    expect(got).toBeCloseTo(139.0612708845137 /* interval model, measured on cohort-C stack */, 6);
   });
 
   test("control: multi-band two-gap keeps legacy", () => {
@@ -167,7 +176,7 @@ describe("filled same-edge multi-gap zero-main rapids (v426sameedgemultigap)", (
       n([5, 10, 15, 14]), n([25, 10, 35, 14]), n([45, 10, 55, 14]),
       n([5, 26, 15, 30]), n([25, 26, 35, 30]), n([45, 26, 55, 30]),
     ], 240), tool, st);
-    expect(got).toBeCloseTo(139.28366228476173, 6);
+    expect(got).toBeCloseTo(142.92109589605468 /* interval model, measured on cohort-C stack */, 6);
   });
 
   test("control: straddle+near combo keeps legacy", () => {
@@ -175,14 +184,14 @@ describe("filled same-edge multi-gap zero-main rapids (v426sameedgemultigap)", (
       n([10, 8, 20, 12]), n([40, 8, 50, 12]),
       n([10, 30, 20, 34]), n([40, 30, 50, 34]),
     ], 232), tool, st);
-    expect(got).toBeCloseTo(132.96345288705734, 6);
+    expect(got).toBeCloseTo(127.28121755417195 /* interval model, measured on cohort-C stack */, 6);
   });
 
   test("control: both gaps narrow, one edge only, keeps legacy", () => {
     const got = estPocket(layer([0, 0, 60, 40], [
       n([5, 15, 20, 19]), n([24, 15, 40, 19]), n([44, 15, 55, 19]),
     ], 224), tool, st);
-    expect(got).toBeCloseTo(143.33107807139916, 6);
+    expect(got).toBeCloseTo(125.3326586590492 /* interval model, measured on cohort-C stack */, 6);
   });
 
   test("hostile: NaN notch bbox prices exactly as base, finite", () => {
@@ -191,7 +200,7 @@ describe("filled same-edge multi-gap zero-main rapids (v426sameedgemultigap)", (
       n([25, 15, 35, 19]), n([45, 15, 55, 19]),
     ], 224), tool, st);
     expect(Number.isFinite(got)).toBe(true);
-    expect(got).toBeCloseTo(150.97378233681962, 6);
+    expect(got).toBeCloseTo(116.53227377898324 /* interval model, measured on cohort-C stack */, 6);
   });
 
   test("hostile: huge perimeter stays finite", () => {

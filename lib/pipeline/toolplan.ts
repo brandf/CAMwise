@@ -2783,13 +2783,80 @@ function estPocketFilled(
           return false;
         });
     const scale = ringLen / rectPerim;
+    // Zero-main multi-gap traversal order
+    // (v426sameedgemultigap, composed into the interval
+    // model): both ring edges near one ledge band, no
+    // straddle, >= 3 live per-gap fragments and every
+    // surviving run a fragment on one of the two near
+    // edges — the generator flies the fragments in
+    // circular order rotated to start at the second
+    // fragment (the island-clip wrap; H bottom
+    // along-increasing then top along-decreasing, V
+    // crossHi along-increasing then crossLo
+    // along-decreasing), not perimeter order from the
+    // ring corner. Rapids/entry centres only: run
+    // lengths, chord and clipped are unchanged.
+    // Single-gap two-fragment, one-edge, multi-band and
+    // straddle cells keep perimeter order. The rotation
+    // runs over the sampler-kept fragments only
+    // (v426filledsamplerfrag): a dropped sub-step fragment
+    // flies nothing and takes no place in the order.
+    let ordered = kept;
+    if (islands.length === 0 && kept.length >= 3 && ledgeRects.length >= 2) {
+      const bandH =
+        ledgeRects.every((r) => r[1] === ledgeRects[0]![1] && r[3] === ledgeRects[0]![3]) &&
+        ry0 >= ledgeRects[0]![1] - toolR && ry1 <= ledgeRects[0]![3] + toolR;
+      const bandV =
+        !bandH &&
+        ledgeRects.every((r) => r[0] === ledgeRects[0]![0] && r[2] === ledgeRects[0]![2]) &&
+        rx0 >= ledgeRects[0]![0] - toolR && rx1 <= ledgeRects[0]![2] + toolR;
+      if (bandH || bandV) {
+        const frags = kept.map(([sv, ev]) => ({
+          iv: [sv, ev] as [number, number],
+          start: pointAt(sv),
+          end: pointAt(ev),
+        }));
+        const near = frags.map((f) =>
+          bandH
+            ? f.start[1] === ry0 && f.end[1] === ry0 && f.start[0] < f.end[0]
+              ? "lo"
+              : f.start[1] === ry1 && f.end[1] === ry1 && f.start[0] > f.end[0]
+                ? "hi"
+                : null
+            : f.start[0] === rx1 && f.end[0] === rx1 && f.start[1] < f.end[1]
+              ? "hi"
+              : f.start[0] === rx0 && f.end[0] === rx0 && f.start[1] > f.end[1]
+                ? "lo"
+                : null,
+        );
+        if (
+          near.every((n) => n !== null) &&
+          near.includes("lo") &&
+          near.includes("hi")
+        ) {
+          const circ = [
+            ...frags
+              .filter((_, i) => near[i] === (bandH ? "lo" : "hi"))
+              .sort((a, b) =>
+                bandH ? a.start[0] - b.start[0] : a.start[1] - b.start[1],
+              ),
+            ...frags
+              .filter((_, i) => near[i] === (bandH ? "hi" : "lo"))
+              .sort((a, b) =>
+                bandH ? b.start[0] - a.start[0] : b.start[1] - a.start[1],
+              ),
+          ];
+          ordered = [...circ.slice(1), circ[0]!].map((f) => f.iv);
+        }
+      }
+    }
     const runLens: number[] = [];
     let chord = 0.0;
     let horizWithin = 0.0;
     let prevEnd: [number, number] | null = null;
     let firstStart: [number, number] | null = null;
     let lastEnd: [number, number] | null = null;
-    for (const [sv, ev] of kept) {
+    for (const [sv, ev] of ordered) {
       const start = pointAt(sv);
       const end = pointAt(ev);
       if (prevEnd) {
