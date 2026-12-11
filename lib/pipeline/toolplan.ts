@@ -10063,6 +10063,7 @@ function outerContourPerim(
   // derivative) + 0.001/loop scalar/merged rounding.
   let joinTermSum = 0;
   let joinTol = 0.001 * Math.max(1, contours);
+  let sharpJoinTol = 0;
   for (const join of joins ?? []) {
     if (!Array.isArray(join)) return steiner;
     const theta: unknown = join[0];
@@ -10073,6 +10074,7 @@ function outerContourPerim(
     b += tanTerm;
     joinTermSum += theta + tanTerm;
     joinTol += 0.001 * (2 + (tanTerm / 2) ** 2);
+    sharpJoinTol += (1 + (tanTerm / 2) ** 2) * 0.0005;
   }
   if (b > DEGENERATE_CONTOUR_SHARP_CAP * Math.max(1, contours)) return steiner;
   if (Math.abs(joinTermSum - e.contour_round) > joinTol) return steiner;
@@ -10148,6 +10150,92 @@ function outerContourPerim(
     }
   }
   if (kinkExcess > 1000 * Math.max(1, contours)) return steiner;
+  // V-notch sharp consistency (v426sharpconsistency,
+  // vnotchbridgecap §4.1): a V record's apex contributes
+  // -2*tan(phi) = -4h/w to contour_sharp (unequal
+  // [w,h,minArm]: -2*tan((phi1+phi2)/2)), its mouths and
+  // every other convex line-line junction contribute b, and
+  // every remaining junction is concave (<= 0) except
+  // convex arc kinks — so legit records satisfy
+  //   apexSum <= b - contour_sharp + kinkAllowance + tol
+  // with slack exactly 0 on a plain V outline (census:
+  // spike+slit cancellation slack 3.99, b carrying the
+  // spike; rect-notch/serrated/channel/poly slack >= 0;
+  // semicircular bite+V slack -4, its two delta=pi/2 kink
+  // terms). The kink allowance reads the kink records
+  // (inward + outward, window or not — the bite window
+  // [0.024, 2.5] excludes d 3.175 while its junctions still
+  // sit in sharp) capped at 16/loop (four bite units): a
+  // thin arc-leaf tip cancelling a slit reads slack
+  // -1.9..-278 by leaf radius, so no uncapped separator
+  // exists — legit cancellation past the cap prices
+  // Steiner (bounded fallback, named), and a bogus gated
+  // kink record inflates the allowance by at most the cap.
+  // tol is the 3 dp rounding budget: joinTol above, sharp
+  // 0.0005/loop, per-record w/h (and arm) derivatives.
+  // Inconsistent records (tan400 [[0.1,20]] on sharp -8.38
+  // priced 274.346 s, 100x[[4,20]] 208.192 s, legit 27.160)
+  // price Steiner per loop, like the other charged-term
+  // guards. Malformed/degenerate records price nothing and
+  // are not counted (the sibling bridge-cap filter and the
+  // unequal-arm guard own those forms at stack).
+  {
+    const vField: unknown = e.contour_outer_v_notches;
+    if (Array.isArray(vField) && vField.length > 0) {
+      let apexSum = 0;
+      let vTol = 0;
+      for (const entry of vField) {
+        if (!Array.isArray(entry)) continue;
+        const [w, h, minArm]: unknown[] = entry;
+        if (
+          typeof w !== "number" || typeof h !== "number" ||
+          !Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0
+        ) {
+          continue;
+        }
+        if (entry.length >= 3) {
+          if (
+            typeof minArm !== "number" || !Number.isFinite(minArm) ||
+            minArm <= 0 || minArm >= w
+          ) {
+            continue;
+          }
+          const a1 = Math.max(minArm, 0.001);
+          const a2 = Math.max(w - minArm, 0.001);
+          const s = Math.atan2(h, a1) + Math.atan2(h, a2);
+          const apex = 2 * Math.tan(s / 2);
+          apexSum += apex;
+          const dS =
+            a1 / (a1 * a1 + h * h) + a2 / (a2 * a2 + h * h) +
+            h / (a1 * a1 + h * h) + h / (a2 * a2 + h * h);
+          vTol += (1 + (apex / 2) * (apex / 2)) * dS * 0.0005;
+        } else {
+          apexSum += (4 * h) / w;
+          const wEff = Math.max(w, 0.001);
+          vTol += 0.0005 * (4 / wEff + (4 * h) / (wEff * wEff));
+        }
+      }
+      if (apexSum > 0) {
+        let kinkTerm = 0;
+        for (const field of [e.contour_kink_joins_out, e.contour_kink_joins]) {
+          if (!Array.isArray(field)) continue;
+          for (const rec of field) {
+            if (!Array.isArray(rec)) continue;
+            const delta: unknown = rec[0];
+            if (
+              typeof delta === "number" && Number.isFinite(delta) &&
+              delta > 0 && delta < Math.PI
+            ) {
+              kinkTerm += 2 * Math.tan(delta / 2);
+            }
+          }
+        }
+        const allowance = Math.min(16 * Math.max(1, contours), kinkTerm);
+        const tol = sharpJoinTol + vTol + 0.0005 * Math.max(1, contours);
+        if (apexSum > b - e.contour_sharp + allowance + tol) return steiner;
+      }
+    }
+  }
   const uncappedFactor =
     e.contour_sharp + e.contour_round - 2 * b + arcSweep - kinkExcess;
   const factor = Math.min(uncappedFactor, 2 * Math.PI * contours);

@@ -1291,6 +1291,10 @@ export interface LayerEstimate {
    * charged corrections exceed perim + 1000*d*loops is
    * inconsistent with the est (hostile extreme aspect)
    * and prices Steiner per loop (v426vnotchbridgecap).
+   * A record set whose apex sum 4h/w exceeds
+   * b - contour_sharp plus the capped arc-kink allowance
+   * is inconsistent with the outline's sharp sum and
+   * prices Steiner per loop (v426sharpconsistency).
    * Emitted only when non-empty, like
    * `contour_arcs`; the merge case concatenates per
    * outline. */

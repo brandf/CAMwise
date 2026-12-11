@@ -142,7 +142,7 @@ describe("V-notch sharp consistency (v426sharpconsistency)", () => {
         [1.571, 10], [1.571, 10], [1.422, 10],
         [1.521, 10], [1.571, 10], [1.571, 10],
       ],
-      contour_outer_v_notches: [[4, 20, 1]] as [number, number][],
+      contour_outer_v_notches: [[4, 20, 1]] as unknown as [number, number][],
     });
     expect(estProfile(L, tool, st)).toBeCloseTo(27.149, 3);
   });
@@ -195,6 +195,37 @@ describe("V-notch sharp consistency (v426sharpconsistency)", () => {
     const p = estProfile(L, tool, st);
     expect(Number.isFinite(p)).toBe(true);
     expect(p).toBeCloseTo(STEINER_PROFILE, 3);
+  });
+
+  test("cap decision: two bites stand, thin-leaf cancellation past cap prices Steiner", () => {
+    // Two semicircular bites + V: slack -8, kink terms 8,
+    // inside the 16/loop allowance cap — price unmoved.
+    const twoBite = layer({
+      perimeter_mm: 297.416, depth_mm: 8, loop_count: 1,
+      contour_sharp: -0.38, contour_round: 20.845,
+      contour_round_joins: vJoins,
+      contour_arcs: [[-3.142, 5], [-3.142, 5]],
+      contour_kink_joins_out: Array.from({ length: 4 }, () => [1.571, 0.024, 2.5] as [number, number, number]),
+      contour_kink_joins: Array.from({ length: 4 }, () => [1.571, 0.024, 2.5] as [number, number, number]),
+      contour_outer_v_notches: [[4, 20]],
+    });
+    expect(estProfile(twoBite, tool, st)).toBeCloseTo(33.827, 3);
+    // Thin arc-leaf tip (R100) cancelling a V0.1x20 slit:
+    // slack -44.7, kink term 48.9 — past the cap, Steiner
+    // (bounded fallback; no uncapped separator exists, a
+    // bogus gated kink record would otherwise evade).
+    const leaf = layer({
+      perimeter_mm: 280, depth_mm: 8, loop_count: 1,
+      contour_sharp: -743.265, contour_round: 21.41,
+      contour_round_joins: [
+        [1.571, 10], [1.571, 10], [1.568, 10],
+        [1.568, 10], [1.571, 10], [1.571, 10],
+      ],
+      contour_kink_joins_out: [[3.06, 0, 0.279]],
+      contour_kink_joins: [[3.06, 0, 0.279]],
+      contour_outer_v_notches: [[0.1, 20]],
+    });
+    expect(estProfile(leaf, tool, st)).toBeCloseTo(35.128, 3);
   });
 
   test("cross-shift: stored inconsistent record round-trips to Steiner, repeat identical", () => {
