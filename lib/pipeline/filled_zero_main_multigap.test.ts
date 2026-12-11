@@ -194,7 +194,7 @@ describe("zero-main multi-gap ring entries are per-gap fragments (v426zeromainmu
     const got = estPocket(layer([0, 0, 60, 40], [
       notch([5, 15, 20, 19]), notch([24, 15, 40, 19]), notch([44, 15, 55, 19]),
     ], 224), tool, st);
-    expect(got).toBeCloseTo(125.333, 3);
+    expect(got).toBeCloseTo(123.271, 3); // post-B filledonefragrapids fresh pin
   });
 
   test("control: NaN notch exact and finite", () => {

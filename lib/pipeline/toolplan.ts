@@ -5058,16 +5058,21 @@ function estPocketIsland(
       // tipRaw requires an unfilled set on its raw shrink
       // baseline; filledTipArcs rides only a filled child on
       // its plausible shrink baseline. Never both.
+      const kinkDelta = set.filledKink
+        ? filledKinkDelta(set.filledKink, dK, set.perim)
+        : null;
       const ringBase =
-        (set.filledTrim
-          ? filledTrimContour(
-              set.filledTrim.records, set.filledTrim.dia, set.perim,
-              set.filledTrim.shrink, dK,
-            )
-          : null) ?? set.ringLenAt(dK);
+        kinkDelta !== null && set.ringLenAt(dK) > 0
+          ? Math.max(0.0, set.ringLenAt(dK) + kinkDelta)
+          : (set.filledTrim
+              ? filledTrimContour(
+                  set.filledTrim.records, set.filledTrim.dia, set.perim,
+                  set.filledTrim.shrink, dK,
+                )
+              : null) ?? set.ringLenAt(dK);
       const ringLen = Math.max(
         0.0,
-        ringBase > 0 && set.tipRaw && !set.trimmed && !set.filledTrim
+        ringBase > 0 && set.tipRaw && !set.trimmed && !set.filledTrim && kinkDelta === null
           ? ringBase + tipArcDelta(set.tipArcs, dK, set.perim)
           : ringBase > 0 && set.filledTipArcs !== undefined
             ? ringBase + filledTipDelta(set.filledTipArcs, dK, set.perim)
@@ -9543,14 +9548,13 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
   for (let li = 0; li < levels; li++) {
     const levelDepth = Math.min((li + 1) * stepdown, depth - tabThick);
     total += (flown * (gap + levelDepth)) / RAPID_MM_S;
-    total += (lobePath !== null
-      ? (li === 0 ? APPROACH_MM : lobeRet) + lobePath
-      : hasStarts ? (li === 0 ? APPROACH_MM : ret) + path : flown * APPROACH_MM) / RAPID_MM_S;
     // Wire starts price the wire jumps; an extra lobe's
     // start is invisible to the est, so its approach is
     // the nominal APPROACH_MM (the no-starts form).
     // All-vanishing (flown 0) prices no rapid.
-    total += (flown === 0 ? 0 : hasStarts ? (li === 0 ? APPROACH_MM : ret) + path + extraLobes * APPROACH_MM : flown * APPROACH_MM) / RAPID_MM_S;
+    total += (flown === 0 ? 0 : lobePath !== null
+      ? (li === 0 ? APPROACH_MM : lobeRet) + lobePath
+      : hasStarts ? (li === 0 ? APPROACH_MM : ret) + path + extraLobes * APPROACH_MM : flown * APPROACH_MM) / RAPID_MM_S;
   }
   // level-0 lead-in ramp on outer profiles (from outside the part
   // to the contour start; through-cuts ramp along the slot).
