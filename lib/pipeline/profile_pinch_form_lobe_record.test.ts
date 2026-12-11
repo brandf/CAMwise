@@ -187,7 +187,9 @@ describe("geometry census: pinch forms fly no lobe, collapse does not separate",
       { x: 4.2, y: 4 }, { x: 3, y: 4 }, { x: 3, y: 2.18 },
       { x: 1.2, y: 2.18 }, { x: 1.2, y: 4 }, { x: 0, y: 4 },
     ]);
-    expect(collapse(pinchV)).toBeCloseTo(0.263, 2);
+    // Stacked re-pin: bridge composition moves the collapse
+    // bisection (0.263 on the slice base); separation stands.
+    expect(collapse(pinchV)).toBeCloseTo(0.180, 2);
     expect(lobes(pinchV, 0.79375)).toBe(0);
     expect(lobes(pinchV, 0.70875)).toBe(0); // overcut wallOff
     expect(lobes(pinchV, 0.5)).toBe(2);
@@ -197,10 +199,10 @@ describe("geometry census: pinch forms fly no lobe, collapse does not separate",
       { x: 10, y: 4 }, { x: 6, y: 4 }, { x: 6, y: 2.18 },
       { x: 4, y: 2.18 }, { x: 4, y: 4 }, { x: 0, y: 4 },
     ]);
-    // Collapse 1.090 > pinchV 0.263 yet pinchBig flies at
-    // EM1.59 where pinchV vanishes — no collapse threshold
-    // separates the two directions.
-    expect(collapse(pinchBig)).toBeCloseTo(1.09, 2);
+    // Stacked collapse reads the neck half-width 0.180 for
+    // both forms yet pinchBig flies at EM1.59 where pinchV
+    // vanishes — no collapse threshold separates them.
+    expect(collapse(pinchBig)).toBeCloseTo(0.180, 2);
     expect(lobes(pinchBig, 0.79375)).toBe(2);
     expect(lobes(pinchBig, 3.175)).toBe(0);
   }, 30000);

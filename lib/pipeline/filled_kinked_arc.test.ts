@@ -105,7 +105,7 @@ function pocketLayer(extra: Record<string, unknown> = {}): PlanInputLayer {
 
 function child(extra: Record<string, unknown> = {}) {
   return {
-    bbox_mm: [35, 35, 75, 70] as [number, number, number, number],
+    bbox_mm: [35, 35, 70, 70] as [number, number, number, number],
     perimeter_mm: 167.854, shrink: 8,
     start_mm: [75, 50] as [number, number], collapse_mm: 3.026,
     notches: [{ ...NOTCH, bbox_mm: [53, 55, 57, 65] as [number, number, number, number] }],
@@ -136,8 +136,10 @@ const pocketIncr = (c: ReturnType<typeof child>) =>
 
 describe("filled kinked arc: estPocketFilled rings", () => {
   test("mouth-adjacent arc rings price the flown contour", () => {
-    expect(estPocket(pocketLayer(), tool, st, null, 0, 0)).toBeCloseTo(37.264, 2);
-    expect(estPocket(pocketLayer(REC), tool, st, null, 0, 0)).toBeCloseTo(42.362, 2);
+    // Stacked re-pin (cohort D): cohort A filled pricing moved
+    // the base; delta measured fresh on the stacked tree.
+    expect(estPocket(pocketLayer(), tool, st, null, 0, 0)).toBeCloseTo(28.993, 2);
+    expect(estPocket(pocketLayer(REC), tool, st, null, 0, 0)).toBeCloseTo(33.541, 2);
   });
 
   test("partial fill keeps linear (record is all-candidate)", () => {

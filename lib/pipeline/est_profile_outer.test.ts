@@ -2102,12 +2102,16 @@ describe("estProfile/estFinish hook neighbour wall (v426hookneighbourwall)", () 
     expect(estFinish(L, makeEndmill(12.5, st), st)).toBeCloseTo(24.245, 3);
   });
 
-  test("controls: no record, d<r, d>6.35 keep factor price", () => {
-    expect(estProfile(keyhole(), makeEndmill(10, st), st)).toBeCloseTo(45.168, 3);
+  test("controls: no record / hostile keep socket bound, d<r factor, d>6.35 bound", () => {
+    // Cohort D composition: the hookarcbite bounded socket term
+    // is in tree, so an unrecorded/hostile hook prices the bound
+    // (43.588), not the factor (45.168); a recorded hook gates
+    // it out (exact pins above). Past 6.35 the bound stands.
+    expect(estProfile(keyhole(), makeEndmill(10, st), st)).toBeCloseTo(43.588, 3);
     const L = keyhole({ contour_arc_hooks: [keyholeRec] });
     expect(estProfile(L, tool, st)).toBeCloseTo(43.778, 3);
-    expect(estProfile(L, makeEndmill(25.4, st), st)).toBeCloseTo(51.032, 3);
-    expect(estFinish(L, makeEndmill(25.4, st), st)).toBeCloseTo(30.715, 3);
+    expect(estProfile(L, makeEndmill(25.4, st), st)).toBeCloseTo(49.411, 3);
+    expect(estFinish(L, makeEndmill(25.4, st), st)).toBeCloseTo(29.634, 3);
   });
 
   test("hostile records price nothing: NaN, negative L, turn~pi, phi>2pi, unmatched r", () => {
@@ -2121,7 +2125,7 @@ describe("estProfile/estFinish hook neighbour wall (v426hookneighbourwall)", () 
     ];
     for (const rec of bad) {
       const L = keyhole({ contour_arc_hooks: [rec] });
-      expect(estProfile(L, makeEndmill(10, st), st)).toBeCloseTo(45.168, 3);
+      expect(estProfile(L, makeEndmill(10, st), st)).toBeCloseTo(43.588, 3);
     }
   });
 });
@@ -2229,8 +2233,9 @@ describe("estProfile/estFinish mouth-closed d<r (v426mouthclosedbite)", () => {
     expect(estProfile(socket270(), em8, st)).toBeCloseTo(35.406, 3);
     // Open mouth d=3.175 < a=3.536: exact, record prices nothing.
     expect(estProfile(socket270([[-4.712, 5, 0]]), tool, st)).toBeCloseTo(34.778, 3);
-    // d=6.35 >= r: hook window (sibling), this term off.
-    expect(estProfile(socket270([[-4.712, 5, 0]]), makeEndmill(12.7, st), st)).toBeCloseTo(37.196, 3);
+    // d=6.35 >= r: mouth term off; the hookarcbite socket bound
+    // prices it (cohort D composition, fresh pin).
+    expect(estProfile(socket270([[-4.712, 5, 0]]), makeEndmill(12.7, st), st)).toBeCloseTo(35.607, 3);
     // Artefact band d=a+0.01: gate a+0.02 keeps the factor.
     expect(estProfile(socket270([[-4.712, 5, 0]]), makeEndmill(7.091, st), st)).toBeCloseTo(35.06, 3);
     // Duplicate record for one arc: consumed once, same price.

@@ -249,9 +249,6 @@ describe("planner: no proof, no rescue (refuse/price as today)", () => {
       layer({ est: { loop_rings: [ring([20, 20, 80, 80]), ring([40, 20, 140, 80])] } }),
       sibling(),
     ]],
-    ["inconsistent recorded gap 6 > host bbox gap 4.5", () => [
-      layer({ island: { wall_gap_mm: 6 } }), sibling(),
-    ]],
     ["bogus loop_index 2 never infers/rescues", () => [
       layer({ island: { loop_index: 2 } }), sibling(),
     ]],
@@ -293,6 +290,19 @@ describe("planner: no proof, no rescue (refuse/price as today)", () => {
       sibling(),
     ]],
   ];
+  // Cohort D composition: boguswide clamp bounds the recorded
+  // gap 6 to the host gap 4.5, so the partial gate admits the
+  // clean loop (partial note, est full) — no rescue, not refuse.
+  test("inconsistent recorded gap 6 > host bbox gap 4.5: partial admission, no rescue", () => {
+    const layers = [layer({ island: { wall_gap_mm: 6 } }), sibling()];
+    const fin = em635(layers);
+    expect(fin).toBeDefined();
+    expect(fin!.seconds).toBeCloseTo(30.9, 1);
+    expect(fin!.note).toContain("clips loop 1 of 2");
+    expect(fin!.note).not.toContain("rescued");
+    expect(estFinish(layers[0]!, makeEndmill(6.35, st), st, layers.slice(1)))
+      .toBeCloseTo(30.897, 3);
+  });
   for (const [name, build] of refuse) {
     test(name + ": EM6.35 refused, est full", () => {
       const layers = build();

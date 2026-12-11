@@ -1140,11 +1140,12 @@ describe("offsetLoopAll consecutive vanished arcs composition (v426consecutiveva
   });
 
   test("hostile composition: exactly d=4 stays the coincident-crossing cell; d(3.75,5) socket island exact", () => {
-    // d=4: notch bridge arcs cross at a shared sampled vertex —
-    // neither bridge recovers it (socketd4crossing/offsetnullgen
-    // owns); pinning [] here keeps this slice from claiming it.
-    expect(areas(scallop(3, true), 4)).toEqual([]);
-    near(areas(socket(true, 1), 4), [3.46]); // island only, main lost
+    // d=4: notch bridge arcs cross at a shared sampled vertex;
+    // on the cohort D stack (vanishedarcbridge + socketd4crossing
+    // composition) the cell recovers exact — fresh pin measured
+    // on the stacked tree.
+    near(areas(scallop(3, true), 4), [7402.07]);
+    near(areas(socket(true, 1), 4), [3.46, 7405.23]); // main recovered on stack
     near(areas(socket(true, 1), 3.75), [5.50, 7313.63]);
     near(areas(socket(true, 1), 4.5), [0.85, 7589.31]);
     near(areas(socket(false, 2), 3.75), [5.50, 7314.38]);

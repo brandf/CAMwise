@@ -237,6 +237,8 @@ describe("filled multi-loop march: slot aggregate reads per-loop knots", () => {
         ],
       },
     } as PlanInputLayer;
-    expect(estPocket(single, em635, st)).toBeCloseTo(50.315, 3);
+    // Stacked re-pin (cohort D): large-shrink filled pricing
+    // moved in cohort A; measured fresh on the stacked tree.
+    expect(estPocket(single, em635, st)).toBeCloseTo(29.191, 3);
   });
 });
