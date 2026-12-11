@@ -1056,6 +1056,20 @@ describe("contourFactors outerVNotches (v426trimvnotch)", () => {
 // foot outside the mouth carry no record. RED on the
 // base: unequal reads [].
 describe("contourFactors outerVNotches unequal (v426unequalvtrim)", () => {
+// contourFactors outerBottomNotches (v426shallowbottomtrim,
+// nonrecttrimrecord §4.2): three-line-seg excursions with
+// concave bottom corners and a non-widening bottom — the
+// narrowing trapezoid and the unequal-side shallow notch
+// whose bottom offset interacts with the mouth fill /
+// mouth-arc gouge guard. Record [mouth, x1, h1, x2, h2]
+// in the mouth frame (bottom corners (x1,-h1), (-x2,-h2)).
+// Rectangular notches (own record), symmetric V (own
+// record), widening dovetail bottoms (chamber/elbow lobe
+// family), mouth > 50, a kinked (non-collinear) mouth
+// neighbour, a convex bottom corner, and an arc bottom
+// carry no record. RED on the base: outerBottomNotches
+// is [].
+describe("contourFactors outerBottomNotches (v426shallowbottomtrim)", () => {
   const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
     kind: "line",
     p1: { x: x1, y: y1 },
@@ -1096,6 +1110,78 @@ describe("contourFactors outerVNotches unequal (v426unequalvtrim)", () => {
       line(23, 50, 0, 50), line(0, 50, 0, 0),
     ];
     expect(contourFactors(overhang).outerVNotches).toEqual([]);
+  // 50x50, quad excursion [w,x1,h1,x2,h2] centred on top.
+  const quad = (rec: [number, number, number, number, number]): ClassSeg[] => {
+    const [w, x1, h1, x2, h2] = rec;
+    return [
+      line(0, 0, 50, 0),
+      line(50, 0, 50, 50),
+      line(50, 50, 25 + w / 2, 50),
+      line(25 + w / 2, 50, 25 + x1, 50 - h1),
+      line(25 + x1, 50 - h1, 25 - x2, 50 - h2),
+      line(25 - x2, 50 - h2, 25 - w / 2, 50),
+      line(25 - w / 2, 50, 0, 50),
+      line(0, 50, 0, 0),
+    ];
+  };
+
+  test("trap mouth4 bot2 h20 and uneq w20 h1/3 read their records", () => {
+    expect(contourFactors(quad([4, 1, 20, 1, 20])).outerBottomNotches).toEqual([[4, 1, 20, 1, 20]]);
+    expect(contourFactors(quad([20, 10, 1, 10, 3])).outerBottomNotches).toEqual([[20, 10, 1, 10, 3]]);
+    expect(contourFactors(quad([8, 2, 5, 3, 9])).outerBottomNotches).toEqual([[8, 2, 5, 3, 9]]);
+  });
+
+  test("CW-wound trap reads the mirrored record", () => {
+    const cw: ClassSeg[] = [...quad([8, 2, 5, 3, 9])].reverse().map((s) =>
+      s.kind === "line" ? { kind: "line" as const, p1: s.p2, p2: s.p1 } : s,
+    );
+    expect(contourFactors(cw).outerBottomNotches).toEqual([[8, 3, 9, 2, 5]]);
+  });
+
+  test("two bottom notches on one edge read both records", () => {
+    const two = [
+      line(0, 0, 80, 0), line(80, 0, 80, 50), line(80, 50, 65, 50),
+      line(65, 50, 65, 49), line(65, 49, 45, 47), line(45, 47, 45, 50),
+      line(45, 50, 22, 50), line(22, 50, 21, 30), line(21, 30, 19, 30),
+      line(19, 30, 18, 50), line(18, 50, 0, 50), line(0, 50, 0, 0),
+    ];
+    expect(contourFactors(two).outerBottomNotches).toEqual([
+      [20, 10, 1, 10, 3],
+      [4, 1, 20, 1, 20],
+    ]);
+  });
+
+  test("rect notch, V, dovetail, wide mouth, kinked neighbour, convex bottom carry no record", () => {
+    // Rectangular notch: contour_outer_notches owns it.
+    expect(contourFactors(quad([4, 2, 20, 2, 20])).outerBottomNotches).toEqual([]);
+    // Symmetric V: two segs, contour_outer_v_notches owns it.
+    const v = [
+      line(0, 0, 50, 0), line(50, 0, 50, 50), line(50, 50, 27, 50),
+      line(27, 50, 25, 30), line(25, 30, 23, 50), line(23, 50, 0, 50),
+      line(0, 50, 0, 0),
+    ];
+    expect(contourFactors(v).outerBottomNotches).toEqual([]);
+    // Dovetail (bottom wider than mouth): chamber family.
+    expect(contourFactors(quad([4, 6, 20, 6, 20])).outerBottomNotches).toEqual([]);
+    // Mouth > 50: factor stands.
+    const wide = [
+      line(0, 0, 100, 0), line(100, 0, 100, 50), line(100, 50, 80, 50),
+      line(80, 50, 80, 49), line(80, 49, 20, 47), line(20, 47, 20, 50),
+      line(20, 50, 0, 50), line(0, 50, 0, 0),
+    ];
+    expect(contourFactors(wide).outerBottomNotches).toEqual([]);
+    // Kinked mouth neighbour (neighbour not collinear with mouth).
+    const kinked = [
+      line(0, 0, 50, 0), line(50, 0, 50, 40), line(50, 40, 27, 50),
+      line(27, 50, 26, 30), line(26, 30, 24, 30), line(24, 30, 23, 50),
+      line(23, 50, 0, 50), line(0, 50, 0, 0),
+    ];
+    expect(contourFactors(kinked).outerBottomNotches).toEqual([]);
+    // Convex bottom corner (shallow side, bottom falls away).
+    expect(contourFactors(quad([12, 1, 1, 5, 4])).outerBottomNotches).toEqual([]);
+    // Plain rect.
+    const rect = [line(0, 0, 30, 0), line(30, 0, 30, 20), line(30, 20, 0, 20), line(0, 20, 0, 0)];
+    expect(contourFactors(rect).outerBottomNotches).toEqual([]);
   });
 });
 
@@ -1381,6 +1467,7 @@ describe("contourFactors degenerate source cap (v426sharpsourcecap)", () => {
     outerTabs: [],
     stairTreads: [],
     landRisers: [],
+    outerBottomNotches: [],
     kinkJoinsOut: [],
     arcBites: [],
     islandShortSegments: [],

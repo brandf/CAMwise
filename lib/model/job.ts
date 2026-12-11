@@ -1236,6 +1236,29 @@ export interface LayerEstimate {
    * Absent field prices the factor. Emitted only when
    * non-empty; the merge case concatenates per outline. */
   contour_outer_lobes?: number[][];
+  contour_outer_v_notches?: [number, number][];
+  /** Outer bottom-notch trim records (v426shallowbottomtrim,
+   * nonrecttrimrecord §4.2): one [mouth_mm, x1_mm, h1_mm,
+   * x2_mm, h2_mm] tuple per three-line-seg excursion in the
+   * outer outline whose bottom corners are concave and
+   * whose bottom does not widen past the mouth (in the
+   * mouth frame the bottom corners sit at (x1, -h1) and
+   * (-x2, -h2) from the mouth centre, x1/x2 <= mouth/2) —
+   * the narrowing trapezoid (mouth 4, bottom 2, depth 20:
+   * partial trim below mouth fill, flown 227.402 vs factor
+   * 246.813 at d 1.5875) and the unequal-side shallow
+   * notch (w20 h1/3 flies (4-pi)*d over the factor at
+   * d 3.175; w12 h1/3 filled flies 2.662 under the pure
+   * mouth bridge at d 6.35). outerContourPerim prices the
+   * chain's own offset form from the record (mouth-arc
+   * gouge guard, miter detour, trimmed envelope); absent
+   * field prices the factor. Rectangular notches keep
+   * contour_outer_notches, symmetric V keeps
+   * contour_outer_v_notches, widening (dovetail/chamber)
+   * bottoms and mouth > 50 carry no record. Emitted only
+   * when non-empty, like `contour_arcs`; the merge case
+   * concatenates per outline. */
+  contour_outer_bottom_notches?: [number, number, number, number, number][];
   /** Outward kink-join records (v426kinkfinish, kinkstub
    * §4.3): one [δ, dMin, dMax] triple per convex kink
    * junction next to an arc where the generator's OUTWARD

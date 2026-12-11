@@ -474,6 +474,123 @@ describe("estProfile unequal V-notch trim (v426unequalvtrim)", () => {
       ],
     });
     expect(estProfile(L, tool, st)).toBeCloseTo(25.321, 3);
+// Bottom-notch trim records (v426shallowbottomtrim,
+// nonrecttrimrecord §4.2): 50x50 outlines, quad excursion
+// [mouth,x1,h1,x2,h2] centred on the top edge,
+// classifier-rounded fields. Flown/factor contours
+// measured on offsetLoopAll (battery §0): narrowing trap
+// partial-trims below mouth fill, shallow unequal sides
+// fly the miter detour over the factor, shallow filled
+// bridges meet the bottom offset under the pure mouth
+// bridge. RED on the base: the record is ignored and the
+// factor price stands.
+describe("estProfile bottom-notch trim records (v426shallowbottomtrim)", () => {
+  const trap = (rec?: [number, number, number, number, number][]) =>
+    layer({
+      perimeter_mm: 238.05, depth_mm: 8, loop_count: 1,
+      contour_sharp: 8, contour_round: 21.13,
+      contour_round_joins: [
+        [1.571, 19.24], [1.571, 11.525], [1.521, 3.853],
+        [1.521, 3.853], [1.571, 11.525], [1.571, 19.24],
+      ],
+      ...(rec ? { contour_outer_bottom_notches: rec } : {}),
+    });
+
+  test("trap mouth4 bot2 h20 EM6.35 bridged: est 27.160, not factor 30.690", () => {
+    expect(estProfile(trap([[4, 1, 20, 1, 20]]), tool, st)).toBeCloseTo(27.16, 2);
+    expect(estFinish(trap([[4, 1, 20, 1, 20]]), tool, st)).toBeCloseTo(15.649, 2);
+  });
+
+  test("trap without the record: factor price stands (stored)", () => {
+    expect(estProfile(trap(), tool, st)).toBeCloseTo(30.69, 2);
+  });
+
+  test("trap mouth4 bot2 h20 EM3.175 partial trim: est under factor by the -19.410 contour", () => {
+    const small = makeEndmill(3.175, st);
+    const withRec = estProfile(trap([[4, 1, 20, 1, 20]]), small, st);
+    const without = estProfile(trap(), small, st);
+    expect(without - withRec).toBeGreaterThan(5.5);
+    expect(withRec).toBeCloseTo(84.31, 1);
+  });
+
+  test("uneq w20 h1/3 EM6.35 shallow miter detour: est over factor by (4-pi)d contour", () => {
+    const L = layer({
+      perimeter_mm: 204.1, depth_mm: 8, loop_count: 1,
+      contour_sharp: 7.98, contour_round: 21.425,
+      contour_round_joins: [
+        [1.571, 25.025], [1.571, 7.525], [1.571, 0.525],
+        [1.571, 1.522], [1.571, 7.525], [1.571, 24.713],
+      ],
+      contour_outer_bottom_notches: [[20, 10, 1, 10, 3]],
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(27.531, 2);
+  });
+
+  test("uneq w12 h1/3 EM12.7 shallow filled: bridge meets bottom offset", () => {
+    const big = makeEndmill(12.7, st);
+    const L = layer({
+      perimeter_mm: 204.166, depth_mm: 8, loop_count: 1,
+      contour_sharp: 7.945, contour_round: 21.425,
+      contour_round_joins: [
+        [1.571, 25.025], [1.571, 9.525], [1.571, 0.525],
+        [1.571, 1.515], [1.571, 9.525], [1.571, 25.025],
+      ],
+      contour_outer_bottom_notches: [[12, 6, 1, 6, 3]],
+    });
+    // Flown contour 240.949 (pure bridge 243.611, factor
+    // 238.263): est over the factor price, under the bridge.
+    expect(estProfile(L, big, st)).toBeCloseTo(29.56, 1);
+  });
+
+  test("uneq w8 h1/2 EM9.525 shallow filled: est 28.350", () => {
+    const mid = makeEndmill(9.525, st);
+    const L = layer({
+      perimeter_mm: 203.062, depth_mm: 8, loop_count: 1,
+      contour_sharp: 7.969, contour_round: 21.425,
+      contour_round_joins: [
+        [1.571, 25.025], [1.571, 10.525], [1.571, 0.525],
+        [1.571, 1.021], [1.571, 10.525], [1.571, 25.025],
+      ],
+      contour_outer_bottom_notches: [[8, 4, 1, 4, 2]],
+    });
+    expect(estProfile(L, mid, st)).toBeCloseTo(28.35, 1);
+  });
+
+  test("deep uneq w4 h20/10 EM6.35 bridged exact: est 27.160, not factor 28.382", () => {
+    const L = layer({
+      perimeter_mm: 236.77, depth_mm: 8, loop_count: 1,
+      contour_sharp: 1.23, contour_round: 21.425,
+      contour_round_joins: [
+        [1.571, 18.944], [1.571, 11.525], [1.571, 4.05],
+        [1.571, 4.05], [1.571, 11.525], [1.571, 20.218],
+      ],
+      contour_outer_bottom_notches: [[4, 2, 20, 2, 10]],
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(27.16, 2);
+  });
+
+  test("trap w8 bot4 h20 EM3.175 below clearance: record prices no correction", () => {
+    const small = makeEndmill(3.175, st);
+    const base = {
+      perimeter_mm: 236.2, depth_mm: 8, loop_count: 1,
+      contour_sharp: 8, contour_round: 20.845,
+      contour_round_joins: [
+        [1.571, 18.944], [1.571, 10.525], [1.471, 7.286],
+        [1.471, 7.286], [1.571, 10.525], [1.571, 18.944],
+      ] as [number, number][],
+    };
+    const withRec = layer({ ...base, contour_outer_bottom_notches: [[8, 2, 20, 2, 20]] });
+    expect(estProfile(withRec, small, st)).toBeCloseTo(estProfile(layer(base), small, st), 6);
+  });
+
+  test("degenerate/hostile bottom records price nothing", () => {
+    const L = trap([
+      [0, 1, 20, 1, 20], [-4, 1, 20, 1, 20], [4, 1, 0, 1, 20],
+      [4, 1, -20, 1, 20], [Number.NaN, 1, 20, 1, 20],
+      [4, 1, Number.POSITIVE_INFINITY, 1, 20],
+      [60, 1, 20, 1, 20], [4, 6, 20, 6, 20],
+    ]);
+    expect(estProfile(L, tool, st)).toBeCloseTo(30.69, 2);
   });
 });
 
