@@ -8288,7 +8288,10 @@ export function estPocket(
     // generator traverses every ring once per level (plus the
     // bottom-level ring-0 flat, which the tail below already
     // adds once), so the per-level traversal is the FULL ring
-    // sum — cutT = min(mrrT, fullT). V3's kept-ring sum is
+    // sum — cutT = min(mrrT, fullT), trust-bound-gated to
+    // fullT where the descriptor proves the ring model
+    // (v426elsemrrcap, at the cutT assignment below).
+    // V3's kept-ring sum is
     // deliberately NOT ported: its premise is the finding-13
     // drop, which does not exist in V4's generator, and the
     // measurement refutes it on every layer (kookabus D33.00:
@@ -8363,7 +8366,34 @@ export function estPocket(
       }
       const fullT = (ringLen * nPasses + ring0Ramp) / feed;
       feedT = (gapSum * pitch * fac * nPasses) / feed;
-      cutT = Math.min(mrrT, fullT);
+      // Trust-bound-gated cap removal (v426elsemrrcap,
+      // slotmrrcap §4.1): planner-range else forms never
+      // bind the min (fullT/mrrT 0.21..0.96 — the MRR
+      // charges the wall band the rings do not tile), but
+      // overcut-expanded rings bind legitimately (rect40
+      // oc2 fullT 21.217 vs mrrT 20.997, flown 21.216;
+      // circR40 oc2 66.301 vs 65.965, flown 66.293 —
+      // reachable via a raised max_overcut config or a
+      // stored/hand plan). The cap's guard purpose is
+      // descriptor falsification (perim>>area, shrink~0,
+      // tiny area: fullT/mrrT 1.7..131, the linear ring
+      // model counting perimeter the offsetting generator
+      // fragments away). The priced ring sum obeys
+      // sum_k max(0, P - s*(w+k*pitch)) <= P^2/(2*s*pitch)
+      // + P, so P^2 <= 2.6*s*area bounds fullT/mrrT at
+      // 1.3 + discrete/ramp terms; consistent descriptors
+      // read P^2/(2*s*area) 1.0..1.19, falsified 5..131.
+      // genWallOff >= 0 keeps the rings inside the outline
+      // (oc > toolR centreline records stay capped). The
+      // filled branch needs no gate: it never had the cap.
+      const ringTrust =
+        genWallOff >= 0 &&
+        Number.isFinite(perim) &&
+        Number.isFinite(area) &&
+        area > 0 &&
+        sFactor > 0 &&
+        perim * perim <= 2.6 * sFactor * area;
+      cutT = ringTrust ? fullT : Math.min(mrrT, fullT);
     } else if (pitch < stepover && (e.island_count ?? 0) === 0 && (contours === 1 || shrink0 !== null)) {
       // Pure-MRR wall band (v426bullmrrwallband, bullmrrpitch
       // §4.2): here mrrT IS the cut term (no ring model), and
