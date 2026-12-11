@@ -177,7 +177,7 @@ describe("filled-notch child: island ring set on the filled perimeter", () => {
     // derivation). Flown rough incr +2.546 — the closed-ring
     // model still over-prices the ledge-clipped runs (battery
     // §4), but the perimeter it prices is the outline flown.
-    expect(pocketIncr(child({ notches: [NOTCH] }))).toBeCloseTo(2.461, 3); // runclip stacked: ledge-clipped runs, measured fresh
+    expect(pocketIncr(child({ notches: [NOTCH] }))).toBeCloseTo(2.486, 3); // runclip + forward-flat stacked: ledge-clipped runs, measured fresh (v426filledchildforward)
   });
 
   test("no notches: raw collapse bound prices no child ring", () => {

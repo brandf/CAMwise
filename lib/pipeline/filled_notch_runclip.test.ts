@@ -132,28 +132,36 @@ const pocketIncr = (
 describe("filled child rough: ledge-clipped runs", () => {
   test("filled notch child prices its clipped runs, not 0 / closed rings", () => {
     // Base incr 0.000 (collapse cap, notches unread); flown
-    // +2.471; exact run model 2.461 (§0 derivation above).
-    expect(pocketIncr(child({ notches: [NOTCH] }))).toBeCloseTo(2.461, 3);
+    // +2.471; backward run model 2.461 (§0 derivation above),
+    // forward-flat model 2.486 (v426filledchildforward: both
+    // runs' forward extra is 0, the end-position horizontals
+    // add 0.026; residual +0.015 is the sampler-dropped wrap
+    // piece the exact interval keeps).
+    expect(pocketIncr(child({ notches: [NOTCH] }))).toBeCloseTo(2.486, 3);
   });
 
   test("runs re-enter every level (depth 8, three levels)", () => {
-    // Model 10.636 vs flown +10.286 (§0).
+    // Backward model 10.636, forward model 10.666
+    // (v426filledchildforward) vs flown +10.286 (§0; the
+    // level-boundary horizontal over-price is pre-existing).
     expect(pocketIncr(child({ notches: [NOTCH] }), tool, 8)).toBeCloseTo(
-      10.636,
+      10.666,
       3,
     );
   });
 
   test("wide filled child: runs on every ring that clips clear", () => {
     // 30x20 child, same notch: raw perim 128, filled 96 =
-    // bbox rect perim. Model 12.853 vs flown +13.202 (§0).
+    // bbox rect perim. Backward model 12.853 vs flown
+    // +13.202 (§0); forward-flat model 13.202, exact
+    // (v426filledchildforward: 3 of 6 runs forward).
     const wide = child({
       bbox_mm: [35, 40, 65, 60],
       perimeter_mm: 128,
       start_mm: [65, 50],
       notches: [NOTCH],
     });
-    expect(pocketIncr(wide)).toBeCloseTo(12.853, 3);
+    expect(pocketIncr(wide)).toBeCloseTo(13.202, 3);
   });
 
   test("no notches on the record: cap pricing unchanged", () => {

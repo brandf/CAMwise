@@ -4489,6 +4489,12 @@ interface IslandEntry {
    * the bottom level. "reentered": a ring after a run/gap, a
    * run, or an island contour — ramp + flat at every level. */
   firstKind: "first-ring" | "reentered";
+  /** Flat traversal length of the first item when it differs
+   * from firstLen (v426filledchildforward): a filled child
+   * run flattening forward flies len - firstSeg + |end - v2|
+   * while its ramp still traverses len. Absent: flat = len
+   * (backward run / closed ring / contour). */
+  flatLen?: number;
   /** Chained closed rings after the first item: each is a
    * planar traversal (1x) plus the inter-ring feed at depth
    * (pitch x ringFeedFactor), in mm. */
@@ -4500,9 +4506,11 @@ interface IslandEntry {
    * firstSeg instead of len, ending at the run end. The
    * excess chord - firstSeg rides here; absent = backward. */
   flatExtra?: number;
-  /** Entry start = the first item's start; entry end = the
-   * last item's start (every item is a closed loop or a run
-   * whose backward flat ends at its start). */
+  /** Entry start = the first item's start; entry end = where
+   * the traversal leaves the tool: the last item's start for
+   * a closed loop or a backward-flattening run, the run's
+   * end for a forward-flattening filled child run
+   * (v426filledchildforward). */
   start: { x: number; y: number };
   end: { x: number; y: number };
 }
@@ -4569,7 +4577,22 @@ function childFilledPerim(
  * mouth <= 2*toolR before offsetting (fillNarrowSlots), then
  * splits each filled ring into the runs whose centre path
  * stays >= toolR - 0.01 from every ledge rect (ringRuns),
- * each run re-entered from clearance, ramp + flat backward.
+ * each run re-entered from clearance, ramp + flat. The flat
+ * direction is the generator's (v426filledchildforward,
+ * filledfirstsegphase §4.3): forward — first feed runEnd ->
+ * second sampled vertex v2, then the rest of the run, ending
+ * at the run end — when that chord keeps the clip clearance
+ * from every ledge; backward (flat = len, ending at the run
+ * start) only when the chord would cross a ledge. Pricing
+ * every run backward under-priced the wide census child by
+ * 0.349 s (12.853 vs flown 13.202, 3 of 6 runs forward, flat
+ * extra 12.664 mm); all-backward forms were exact. The
+ * forward flat is len - firstSeg + |end - v2| (firstSeg =
+ * start -> v2 on clipRing's 2 mm lattice, per ring edge
+ * spacing edgeLen/ceil(edgeLen/2) anchored at the corner) —
+ * the chord-minus-first-seg-excess form, never len + full
+ * chord. A run with no interior sample has v2 = end and
+ * flats 0, as flown.
  * Pricing those rings closed on the filled perimeter
  * overstates the §0 child (16x20, 4-wide slot) at 5.198 s
  * against flown +2.471; on a base with the islandcollapse
@@ -4599,7 +4622,12 @@ function filledChildRuns(
   toolR: number,
   wallOff: number,
   stepover: number,
-): { len: number; start: { x: number; y: number } }[] | null {
+): {
+  len: number;
+  start: { x: number; y: number };
+  end: { x: number; y: number };
+  flatLen: number;
+}[] | null {
   if (!(wallOff > 0) || !(stepover > 0)) return null;
   const ledges: PocketNotch[] = [];
   let filledPerim = child.perimeter_mm;
@@ -4630,7 +4658,12 @@ function filledChildRuns(
   if (!(W > 0) || !(H > 0)) return null;
   if (Math.abs(filledPerim - 2 * (W + H)) > 0.05) return null;
   const t = toolR - 0.01;
-  const runs: { len: number; start: { x: number; y: number } }[] = [];
+  const runs: {
+    len: number;
+    start: { x: number; y: number };
+    end: { x: number; y: number };
+    flatLen: number;
+  }[] = [];
   for (let k = 0; k <= 200; k++) {
     const dK = wallOff + k * stepover;
     if (dK >= Math.min(W, H) / 2) break;
@@ -4723,7 +4756,7 @@ function filledChildRuns(
       merged.push([last[0], last[1] + (first[1] - first[0])]);
     }
     const pointAt = (s: number): { x: number; y: number } => {
-      let rem = s;
+      let rem = sBase > 0 ? ((s % sBase) + sBase) % sBase : 0;
       for (let ei = 0; ei < 4; ei++) {
         const a = corners[ei]!;
         const b = corners[(ei + 1) % 4]!;
@@ -4738,10 +4771,59 @@ function filledChildRuns(
       }
       return { x: corners[0]![0], y: corners[0]![1] };
     };
+    // clipRing's sample lattice in perimeter coordinates: per
+    // ring edge, points at spacing edgeLen/ceil(edgeLen/2)
+    // anchored at the edge's start corner (the generator
+    // samples each ring segment the same way). A run's second
+    // vertex v2 is the first lattice point past its start,
+    // or its end when no sample falls inside the run.
+    const lattice: number[] = [];
+    {
+      let base = 0;
+      for (let ei = 0; ei < 4; ei++) {
+        const a = corners[ei]!;
+        const b = corners[(ei + 1) % 4]!;
+        const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        const n = Math.max(1, Math.ceil(L / 2));
+        for (let j = 0; j < n; j++) lattice.push(base + (L * j) / n);
+        base += L;
+      }
+    }
     for (const [s0, s1] of merged) {
       const len = s1 - s0;
       if (len <= 1e-9) continue;
-      runs.push({ len, start: pointAt(s0) });
+      const start = pointAt(s0);
+      const end = pointAt(s1);
+      let firstSeg = len;
+      for (const lp of lattice) {
+        for (const cand of [lp, lp + sBase]) {
+          if (cand > s0 + 1e-9 && cand - s0 < firstSeg) {
+            firstSeg = cand - s0;
+          }
+        }
+      }
+      const v2 = pointAt(s0 + firstSeg);
+      // The generator's decision: forward when the chord
+      // end -> v2 keeps the clip clearance from every ledge
+      // (a whole-ring run's chord is its first segment).
+      const chordSafe = ledges.every(
+        (n) =>
+          segRectDistEst(
+            [end.x, end.y],
+            [v2.x, v2.y],
+            n.bbox_mm,
+            toolR - 0.01 - 1e-9,
+          ) >=
+          toolR - 0.01 - 1e-9,
+      );
+      runs.push({
+        len,
+        start,
+        end: chordSafe ? end : start,
+        flatLen: chordSafe
+          ? Math.max(0, len - firstSeg + Math.hypot(end.x - v2.x, end.y - v2.y))
+          : len,
+      });
     }
   }
   return runs;
@@ -5704,7 +5786,12 @@ function estPocketIsland(
      * Null/absent keeps the ring model. A set hosting the
      * island keeps the ring model too (its runs would also
      * clip against the island, unmodelled — filed). */
-    filledRuns?: { len: number; start: { x: number; y: number } }[] | null;
+    filledRuns?: {
+      len: number;
+      start: { x: number; y: number };
+      end: { x: number; y: number };
+      flatLen: number;
+    }[] | null;
     /** Filleted-tip add-back records (v426hairpintipouter):
      * the set outline's convex tangent arcs, priced only
      * while sFactor is the raw plausible shrink (tipRaw) —
@@ -7009,15 +7096,17 @@ function estPocketIsland(
       // island in stepped form (v426islanddiscassign §5 —
       // the clip flag replaces the islands.length gate).
       // Filled child: every clipped run is its own
-      // re-entered entry (ramp + flat backward), in ring
-      // order; no island contours belong to this set.
+      // re-entered entry (ramp + flat, forward when the
+      // chord is ledge-safe — v426filledchildforward), in
+      // ring order; no island contours belong to this set.
       for (const run of set.filledRuns) {
         entries.push({
           firstLen: run.len,
           firstKind: "reentered",
+          flatLen: run.flatLen,
           chain: [],
           start: run.start,
-          end: run.start,
+          end: run.end,
         });
       }
       continue;
@@ -7261,7 +7350,7 @@ function estPocketIsland(
       let feedLen =
         en.firstKind === "first-ring"
           ? Math.hypot(en.firstLen, firstDrop) + (isBottom ? en.firstLen : 0)
-          : Math.hypot(en.firstLen, reDrop) + en.firstLen;
+          : Math.hypot(en.firstLen, reDrop) + (en.flatLen ?? en.firstLen);
       feedLen += en.flatExtra ?? 0;
       for (const c of en.chain) feedLen += c;
       total += feedLen / feed;
