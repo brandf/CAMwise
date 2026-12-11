@@ -376,6 +376,26 @@ export interface IslandRecord {
    * the field: the estimator prices as today, never
    * invented. */
   curved_reach_witness_mm?: number[];
+  /** Second channel (v426secondchannelrecord,
+   * stepcornerchannel §4.1/§4.2/§4.5): the narrowest outer
+   * line face that is not the proving face and not collinear
+   * with it — wall_gap2_mm (sampled segment distance, rounded
+   * down 3 dp, never under the true channel width's bound),
+   * wall_gap2_face_mm (the segment), wall_gap2_clip_mm (its
+   * attaining interval + trims, the wall_gap_clip_mm form).
+   * A second sub-dia channel clips while a sibling step edge
+   * rescues the proving channel (partial-share south sibling
+   * at gaps 6/6 flies 0 vs full-share 38 with an identical
+   * first record; non-rect notch west channel flies 0 vs
+   * legit west-gap-10 twin 48, identical first record), and
+   * the single-face record could not name it. The estimator
+   * runs the same channel proof on the second channel.
+   * Absent means the layer predates the fields or the host
+   * has no second line face: the estimator prices as today,
+   * never invented. */
+  wall_gap2_mm?: number;
+  wall_gap2_face_mm?: [number, number, number, number];
+  wall_gap2_clip_mm?: [number, number, number, number];
   /** Island-to-loop attribution (v426loopislandattr): the
    * index into the layer est's `loop_rings` of the outer
    * loop containing this island, in classifier order. The

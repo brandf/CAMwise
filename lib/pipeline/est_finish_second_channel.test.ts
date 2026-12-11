@@ -53,6 +53,8 @@ import {
   type PlanInputLayer,
 } from "./toolplan.ts";
 import { translateIslands } from "./nested_bbox.ts";
+import { islandWallGapSecondMm } from "./classify.ts";
+import type { ClassSeg } from "../geometry/index.ts";
 import type { ToolplanConfig } from "../model/index.ts";
 
 const CFG: ToolplanConfig = {
@@ -169,7 +171,7 @@ const notch = (second?: Second, island: Bbox = [50.5, 42, 75.5, 65]) =>
 const notchSecond: Second = {
   wall_gap2_mm: 5.5,
   wall_gap2_face_mm: [45, 55, 45, 40],
-  wall_gap2_clip_mm: [0, 13, 1, 1],
+  wall_gap2_clip_mm: [0, 13, 0, 0],
 };
 
 describe("estFinish: second channel proves the clip (RED)", () => {
@@ -207,7 +209,7 @@ describe("estFinish: legit / hostile second records still price", () => {
     const legitSecond: Second = {
       wall_gap2_mm: 10,
       wall_gap2_face_mm: [45, 55, 45, 40],
-      wall_gap2_clip_mm: [0, 13, 1, 1],
+      wall_gap2_clip_mm: [0, 13, 0, 0],
     };
     expect(est([notch(legitSecond, [55, 42, 75.5, 65]), east()]))
       .toBeCloseTo(26.067, 3);
@@ -329,7 +331,7 @@ describe("generator: second channel clips, legit twin flies", () => {
     const legit = fly("notchlegit", NOTCH + ISL_LEGIT + EAST_DXF,
       [notch({
         wall_gap2_mm: 10, wall_gap2_face_mm: [45, 55, 45, 40],
-        wall_gap2_clip_mm: [0, 13, 1, 1],
+        wall_gap2_clip_mm: [0, 13, 0, 0],
       }, [55, 42, 75.5, 65]), east()]);
     expect(legit.moves).toBe(48);
     expect(legit.estS).toBeCloseTo(26.067, 3);
@@ -347,5 +349,43 @@ describe("generator: second channel clips, legit twin flies", () => {
       [rect66(rect66Second), east(), southFull()]);
     expect(full.moves).toBe(38);
     expect(full.estS).toBeCloseTo(22.734, 3);
+  });
+});
+
+// Classifier emission: the second face is the narrowest
+// non-proving, non-collinear line face.
+describe("classifier: islandWallGapSecondMm names the second channel", () => {
+  const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
+    kind: "line", p1: { x: x1, y: y1 }, p2: { x: x2, y: y2 },
+  });
+  const polySegs = (pts: Pt[]): ClassSeg[] =>
+    pts.map((pt, i) => line(pt[0], pt[1], pts[(i + 1) % pts.length]![0], pts[(i + 1) % pts.length]![1]));
+  const rectSegs = (x0: number, y0: number, x1: number, y1: number) =>
+    polySegs([[x0, y0], [x1, y0], [x1, y1], [x0, y1]]);
+
+  test("rect corner 4.5+5.5: south face, attaining t 35.5..55.5", () => {
+    expect(islandWallGapSecondMm(rectSegs(20, 20, 80, 80), rectSegs(55.5, 25.5, 75.5, 45.5)))
+      .toEqual({ gap: 5.5, face: [20, 20, 80, 20], clip: [35.5, 55.5, 1, 1] });
+  });
+  test("notch staircase: notch face, not its endpoint corner", () => {
+    const outer = polySegs([[20, 20], [80, 20], [80, 80], [20, 80], [20, 55], [45, 55], [45, 40], [20, 40]]);
+    const isl = polySegs([[50.5, 42], [65, 42], [65, 50], [75.5, 50], [75.5, 65], [50.5, 65]]);
+    const second = islandWallGapSecondMm(outer, isl);
+    expect(second?.gap).toBeCloseTo(5.5, 9);
+    expect(second?.face).toEqual([45, 55, 45, 40]);
+    expect(second?.clip).toEqual([0, 13, 0, 0]);
+    const legit = polySegs([[55, 42], [65, 42], [65, 50], [75.5, 50], [75.5, 65], [55, 65]]);
+    expect(islandWallGapSecondMm(outer, legit)?.gap).toBeCloseTo(10, 9);
+  });
+  test("collinear split proving wall is not the second channel", () => {
+    // East wall split at y50; island east gap 4.5, south 10.
+    const outer = polySegs([[20, 20], [80, 20], [80, 50], [80, 80], [20, 80]]);
+    const second = islandWallGapSecondMm(outer, rectSegs(55.5, 30, 75.5, 50));
+    expect(second?.face).toEqual([20, 20, 80, 20]);
+    expect(second?.gap).toBeCloseTo(10, 9);
+  });
+  test("circle host: no second line face, null", () => {
+    const outer: ClassSeg[] = [{ kind: "circle", c: { x: 50, y: 50 }, r: 30 }];
+    expect(islandWallGapSecondMm(outer, rectSegs(55, 45, 65, 55))).toBeNull();
   });
 });

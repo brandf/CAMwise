@@ -3532,12 +3532,23 @@ export function islandWallReachMm(
  * and x=44 both sit 6 from the island top), and the longer
  * face is the channel the ring clips along, not the corner
  * point. */
-function islandWallGapFaceSeg(
+type FoundFace = {
+  index: number;
+  gap: number;
+  face: [number, number, number, number];
+};
+
+/** Per outer LINE segment, its sampled distance to the island
+ * boundary (the islandWallGapFaceSeg measurement: exact
+ * endpoint distances + island sample points, an over-estimate
+ * of the true segment distance) and whether that distance is
+ * attained at an interior point of the segment (an
+ * endpoint-only attainment is the neighbouring segment's
+ * corner, not this segment's channel). */
+function islandLineFaceDistances(
   outerSegs: ClassSeg[],
   islandSegs: ClassSeg[],
-): { index: number; gap: number; face: [number, number, number, number] } | null {
-  const gap = islandWallGapMm(outerSegs, islandSegs);
-  if (!Number.isFinite(gap)) return null;
+): { index: number; d: number; len: number; interior: boolean; face: [number, number, number, number] }[] {
   const islandPts: Pt[] = [];
   for (const sg of islandSegs) {
     if (sg.kind === "line") {
@@ -3558,7 +3569,7 @@ function islandWallGapFaceSeg(
       islandPts.push(...sg.pts);
     }
   }
-  let best: { d: number; len: number; index: number; face: [number, number, number, number] } | null = null;
+  const out: { index: number; d: number; len: number; interior: boolean; face: [number, number, number, number] }[] = [];
   for (let index = 0; index < outerSegs.length; index++) {
     const sg = outerSegs[index]!;
     if (sg.kind !== "line") continue;
@@ -3570,16 +3581,35 @@ function islandWallGapFaceSeg(
       distToClassSegs(sg.p1.x, sg.p1.y, islandSegs),
       distToClassSegs(sg.p2.x, sg.p2.y, islandSegs),
     );
+    const samples: { tMm: number; dist: number }[] = [];
     for (const pt of islandPts) {
-      const t = Math.max(0, Math.min(1,
-        ((pt.x - sg.p1.x) * dx + (pt.y - sg.p1.y) * dy) / (len * len)));
-      d = Math.min(d, Math.hypot(pt.x - (sg.p1.x + t * dx), pt.y - (sg.p1.y + t * dy)));
+      const tRaw = ((pt.x - sg.p1.x) * dx + (pt.y - sg.p1.y) * dy) / (len * len);
+      const t = Math.max(0, Math.min(1, tRaw));
+      const dist = Math.hypot(pt.x - (sg.p1.x + t * dx), pt.y - (sg.p1.y + t * dy));
+      samples.push({ tMm: tRaw * len, dist });
+      d = Math.min(d, dist);
     }
+    const interior = samples.some(
+      (sm) => sm.tMm >= 0.002 && sm.tMm <= len - 0.002 && sm.dist <= d + 0.0015,
+    );
+    out.push({ index, d, len, interior, face: [sg.p1.x, sg.p1.y, sg.p2.x, sg.p2.y] });
+  }
+  return out;
+}
+
+function islandWallGapFaceSeg(
+  outerSegs: ClassSeg[],
+  islandSegs: ClassSeg[],
+): FoundFace | null {
+  const gap = islandWallGapMm(outerSegs, islandSegs);
+  if (!Number.isFinite(gap)) return null;
+  let best: { d: number; len: number; index: number; face: [number, number, number, number] } | null = null;
+  for (const cand of islandLineFaceDistances(outerSegs, islandSegs)) {
     if (
-      best === null || d < best.d - 1e-9 ||
-      (Math.abs(d - best.d) <= 1e-9 && len > best.len)
+      best === null || cand.d < best.d - 1e-9 ||
+      (Math.abs(cand.d - best.d) <= 1e-9 && cand.len > best.len)
     ) {
-      best = { d, len, index, face: [sg.p1.x, sg.p1.y, sg.p2.x, sg.p2.y] };
+      best = cand;
     }
   }
   return best !== null && best.d <= gap + 0.001
@@ -4164,12 +4194,11 @@ export function islandCurvedReachWitnessMm(
  * interval meets the uniform ring tail and clips even when
  * a deeper sibling shares the face. Interval rounded
  * inward, trims rounded up, both 3 dp. */
-export function islandWallGapClipMm(
+function islandWallGapClipForMm(
   outerSegs: ClassSeg[],
   islandSegs: ClassSeg[],
+  found: FoundFace,
 ): [number, number, number, number] | null {
-  const found = islandWallGapFaceSeg(outerSegs, islandSegs);
-  if (found === null) return null;
   const { index, gap, face } = found;
   const nSegs = outerSegs.length;
   const prev = outerSegs[(index - 1 + nSegs) % nSegs]!;
@@ -4378,12 +4407,11 @@ export function islandWallGapClipMm(
  * t 3.175..46.825, flown 0; island [15,58,55,64] attains
  * t 5..45 inside it and flies 46). Interval rounded
  * inward, trims rounded up, both 3 dp. */
-export function islandWallGapArcClipMm(
+function islandWallGapArcClipForMm(
   outerSegs: ClassSeg[],
   islandSegs: ClassSeg[],
+  found: FoundFace,
 ): [number, number, number, number] | null {
-  const found = islandWallGapFaceSeg(outerSegs, islandSegs);
-  if (found === null) return null;
   const { index, gap, face } = found;
   const nSegs = outerSegs.length;
   const prev = outerSegs[(index - 1 + nSegs) % nSegs]!;
@@ -4800,6 +4828,94 @@ export function islandWallGapFaceOtherMm(
     otherGapMm: Number.isFinite(otherRaw)
       ? Math.min(9999, Math.floor((otherRaw + 1e-9) * 1000) / 1000)
       : 9999,
+export function islandWallGapClipMm(
+  outerSegs: ClassSeg[],
+  islandSegs: ClassSeg[],
+): [number, number, number, number] | null {
+  const found = islandWallGapFaceSeg(outerSegs, islandSegs);
+  return found === null ? null : islandWallGapClipForMm(outerSegs, islandSegs, found);
+}
+
+export function islandWallGapArcClipMm(
+  outerSegs: ClassSeg[],
+  islandSegs: ClassSeg[],
+): [number, number, number, number] | null {
+  const found = islandWallGapFaceSeg(outerSegs, islandSegs);
+  return found === null ? null : islandWallGapArcClipForMm(outerSegs, islandSegs, found);
+}
+
+/** Second-channel record (v426secondchannelrecord,
+ * stepcornerchannel §4.1/§4.2/§4.5): the narrowest outer
+ * LINE face that is not the proving face and not collinear
+ * with it (a collinear continuation is the same channel; its
+ * shortened step interval would invent a transition at the
+ * split), as { gap, face, clip } for islands[].wall_gap2_*.
+ * A second sub-dia channel clips while a sibling step edge
+ * rescues the proving channel — partial-share south sibling
+ * at gaps 6/6 (flies 0, first-face record identical to the
+ * full-share legit form flying 38) and the non-rect notch
+ * west channel (flies 0, legit twin west gap 10 flies 48,
+ * identical first record) — and no stored field named it.
+ * Endpoint-only attainments whose neighbouring segment
+ * attains at least as close are skipped: that distance is
+ * the neighbour's corner, not this segment's channel (the
+ * notch-top face attains 5.5 only at the notch face's
+ * endpoint). Ties go to the longer segment, as the proving
+ * face. The gap is the sampled segment distance (an
+ * over-estimate of the true channel width, so a recorded
+ * gap under dia - 0.01 proves the true channel narrower);
+ * the caller rounds it down 3 dp like wall_gap_mm. Null
+ * when the outer loop has no second line face (a circle
+ * host): the estimator prices as today. */
+export function islandWallGapSecondMm(
+  outerSegs: ClassSeg[],
+  islandSegs: ClassSeg[],
+): {
+  gap: number;
+  face: [number, number, number, number];
+  clip: [number, number, number, number] | null;
+} | null {
+  const proving = islandWallGapFaceSeg(outerSegs, islandSegs);
+  const dists = islandLineFaceDistances(outerSegs, islandSegs);
+  const byIndex = new Map(dists.map((c) => [c.index, c]));
+  const nSegs = outerSegs.length;
+  const collinearWithProving = (face: [number, number, number, number]): boolean => {
+    if (proving === null) return false;
+    const [ax, ay, bx, by] = proving.face;
+    const dx = bx - ax;
+    const dy = by - ay;
+    const len = Math.hypot(dx, dy);
+    if (!(len > 0)) return false;
+    const cross = (px: number, py: number) =>
+      Math.abs((px - ax) * dy - (py - ay) * dx) / len;
+    return cross(face[0], face[1]) <= 0.002 && cross(face[2], face[3]) <= 0.002;
+  };
+  let best: (typeof dists)[number] | null = null;
+  for (const cand of dists) {
+    if (proving !== null && cand.index === proving.index) continue;
+    if (collinearWithProving(cand.face)) continue;
+    if (!cand.interior) {
+      const prev = byIndex.get((cand.index - 1 + nSegs) % nSegs);
+      const next = byIndex.get((cand.index + 1) % nSegs);
+      if (
+        (prev !== undefined && prev.d <= cand.d + 0.001) ||
+        (next !== undefined && next.d <= cand.d + 0.001)
+      ) continue;
+    }
+    if (
+      best === null || cand.d < best.d - 1e-9 ||
+      (Math.abs(cand.d - best.d) <= 1e-9 && cand.len > best.len)
+    ) {
+      best = cand;
+    }
+  }
+  if (best === null || !Number.isFinite(best.d)) return null;
+  const found: FoundFace = { index: best.index, gap: best.d, face: best.face };
+  return {
+    gap: best.d,
+    face: best.face,
+    clip: islandWallGapClipForMm(outerSegs, islandSegs, found) ??
+      islandWallGapArcClipForMm(outerSegs, islandSegs, found),
   };
 }
 
@@ -6823,6 +6939,12 @@ async function classifySolid(
         // islands and curved proving walls emit nothing.
         const reachWitness = wallGap !== null && wallGap <= 0.01
           ? islandReachWitnessMm(segs, innerSegs, innerPoly)
+        // v426secondchannelrecord: the second channel's
+        // gap/face/attaining interval, so a sub-dia channel
+        // on another face proves its clip even when a sibling
+        // step edge rescues the proving channel.
+        const wallGapSecond = wallGap !== null
+          ? islandWallGapSecondMm(segs, innerSegs)
           : null;
         // V4.24 slice 8: the island's record for the estimator
         // — perimeter (the contour length is perim +
@@ -6865,6 +6987,17 @@ async function classifySolid(
               : {}),
             ...(curvedWitness !== null
               ? { curved_reach_witness_mm: curvedWitness }
+            ...(wallGapSecond !== null
+              ? {
+                  wall_gap2_mm:
+                    Math.floor((wallGapSecond.gap + 1e-9) * 1000) / 1000,
+                  wall_gap2_face_mm: wallGapSecond.face.map(
+                    (v) => pyRound(v, 3),
+                  ) as [number, number, number, number],
+                  ...(wallGapSecond.clip !== null
+                    ? { wall_gap2_clip_mm: wallGapSecond.clip }
+                    : {}),
+                }
               : {}),
             ...(loopIndex >= 0 ? { loop_index: loopIndex } : {}),
             // v426islandsteinerconcave: the exact outward
