@@ -544,11 +544,15 @@ describe("offsetLoopAll socket+notch vanished-arc bridge (v426socketnotchnull)",
         expect(all.length).toBe(1);
         // Area continuity: combined = plain - socket cap - notch
         // cap, and each single-feature area is plain - its cap.
+        // Within 3 mm2, not exact: socket-only flies the single
+        // path's join-arc + gap chord, the split path bridges on
+        // two vertex arcs; the chord segment between them is
+        // ~2.3 mm2 worst over d=5/6.35.
         const expectArea =
           lobeAreas(offsetLoopAll(socketOnly, d))[0]! +
           lobeAreas(offsetLoopAll(notchOnly, d))[0]! -
           lobeAreas(offsetLoopAll(plain, d))[0]!;
-        expect(lobeAreas(all)[0]!).toBeCloseTo(expectArea, 0);
+        expect(Math.abs(lobeAreas(all)[0]! - expectArea)).toBeLessThan(3);
       }
     }
   });
@@ -579,6 +583,8 @@ describe("offsetLoopAll socket+notch vanished-arc bridge (v426socketnotchnull)",
     const tiny = polyLoop([{ x: 0, y: 0 }, { x: 0.4, y: 0 }, { x: 0.4, y: 0.4 }, { x: 0, y: 0.4 }]);
     expect(offsetLoopAll(tiny, -0.25)).toEqual([]);
     expect(offsetLoopAll(combinedTop, NaN)).toEqual([]);
+    expect(offsetLoopAll(combinedTop, Infinity)).toEqual([]);
+    expect(offsetLoopAll(combinedTop, -Infinity)).toEqual([]);
   });
 });
 // v426offsetnullgen: offsetLoopAll returns [] at exact offsets

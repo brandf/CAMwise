@@ -1982,6 +1982,7 @@ function vkey(p: Pt): string {
  * farther from the original boundary is the offset side (the
  * other sweep dives into the strip between the walls). */
 function offsetPieces(loop: Loop, d: number): Pt[][] {
+  if (!Number.isFinite(d)) return [];
   const ccw = areaOf(loopPoints(loop)) > 0;
   const segs = ccw ? loop.segs : [...loop.segs].reverse().map(segReverse);
   const origPts = loopPoints(loop);
@@ -1996,7 +1997,48 @@ function offsetPieces(loop: Loop, d: number): Pt[][] {
   for (let i = 0; i < n; i++) {
     const prev = offs[(i + n - 1) % n]!;
     const cur = offs[i]!;
-    if (!prev || !cur) continue;
+    if (!prev || !cur) {
+      // Vanished-arc bridge (v426socketnotchnull): an arc whose
+      // offset radius vanishes (a concave socket at d >= r
+      // outward, a convex arc at |d| >= r inward) drops out, and
+      // skipping both its vertices left the kept pieces an open
+      // chain whenever another feature forced the split path —
+      // socket270+notch4x20 returned [] at d >= 5 though each
+      // feature alone flew. The true offset boundary bridges the
+      // mouth on arcs of radius |d| around the arc's two
+      // vertices, meeting over the void; emit the half at this
+      // vertex, from the surviving neighbour's offset end to the
+      // direction of the vanished arc's centre (CCW, the loop's
+      // winding). A tangent neighbour gives span ~0 (its offset
+      // end already lies on the centre direction) and a
+      // semicircular mouth gives the quarter arc. The tail past
+      // the meeting point with the other vertex's arc dives
+      // closer than |d| to the boundary, so the split +
+      // validity filter trims it exactly as it trims a notch
+      // bridge. Consecutive vanished arcs have no surviving end
+      // at the shared vertex and stay unbridged.
+      const vanished = !cur ? segs[i]! : segs[(i + n - 1) % n]!;
+      const survivor = !cur ? prev : cur;
+      if (!survivor || vanished.kind !== "arc") continue;
+      const v = segEnd(segs[(i + n - 1) % n]!);
+      const p = !cur ? segEnd(prev!) : segStart(cur!);
+      const aOff = Math.atan2(p.y - v.y, p.x - v.x);
+      const aCentre = Math.atan2(vanished.c.y - v.y, vanished.c.x - v.x);
+      const a0 = !cur ? aOff : aCentre;
+      const span = norm((!cur ? aCentre : aOff) - a0);
+      if (span < 1e-9) continue;
+      const steps = Math.max(1, Math.ceil(span / ((2 * Math.PI) / 180)));
+      const arc: Pt[] = [];
+      for (let k = 0; k <= steps; k++) {
+        const a = a0 + (span * k) / steps;
+        arc.push({ x: v.x + Math.abs(d) * Math.cos(a), y: v.y + Math.abs(d) * Math.sin(a) });
+      }
+      // Snap the surviving end exactly onto the neighbour's
+      // offset endpoint so the chain matches by key.
+      if (!cur) arc[0] = p; else arc[arc.length - 1] = p;
+      pieces.push(arc);
+      continue;
+    }
     const pe = segEnd(prev), cs = segStart(cur);
     if (dist(pe, cs) <= 1e-6) continue;
     // The arc is needed only when the two offset segments do not
