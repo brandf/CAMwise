@@ -501,5 +501,119 @@ describe("offsetLoopAll exact d = notch width (v426trimoffsetd4)", () => {
   test("degenerate stays empty: tiny square inward past collapse", () => {
     const tiny = polyLoop([{ x: 0, y: 0 }, { x: 0.4, y: 0 }, { x: 0.4, y: 0.4 }, { x: 0, y: 0.4 }]);
     expect(offsetLoopAll(tiny, -0.4)).toEqual([]);
+// v426offsetnullgen: offsetLoopAll returns [] at exact offsets
+// where the two mouth arcs cross exactly on a sampled vertex of
+// BOTH arcs (trimnotchinteract §4.3 mixed outline d=4;
+// trimnotchpairinteract §4.5 filled w6 g1.5/2.5 step at d5;
+// census battery_v426offsetnullgen §0). splitPiecesAtIntersections
+// inserts no cut there — the proper-crossing test needs every
+// orientation determinant > eps and the T-junction test needs the
+// point strictly inside the other edge (onSegStrict excludes
+// endpoints) — so each arc stays whole, pieceIsValid rejects it
+// for the part past the crossing, the valid bridge sub-arcs are
+// lost, the kept chain dangles open at two endpoints, and
+// extractFaces retraces it to zero area: the whole contour drops
+// at exactly d while d+-0.001 flies ~306/390 mm. The estimator
+// cannot price a dropped contour. Deep-notch family: d = notch
+// width w puts the mouth-arc crossing at 120deg/60deg, exactly a
+// 2deg sample vertex, for every w.
+describe("offsetLoopAll exact-offset vertex crossing (v426offsetnullgen)", () => {
+  function flownLen(pts: Pt[], d: number): { n: number; len: number } {
+    const all = offsetLoopAll(polyLoop(pts), d);
+    let len = 0;
+    for (const lobe of all) for (const s of lobe) {
+      if (s.kind === "line") len += Math.hypot(s.p2.x - s.p1.x, s.p2.y - s.p1.y);
+      else {
+        let sw = (s.a1 - s.a0) % (2 * Math.PI);
+        if (s.ccw) { if (sw < 0) sw += 2 * Math.PI; } else if (sw > 0) sw -= 2 * Math.PI;
+        len += Math.abs(sw) * s.r;
+      }
+    }
+    return { n: all.length, len };
+  }
+  // 90x50, shallow 20x1 notch + deep filled 4x20 notch (filed shape).
+  const mixed: Pt[] = [
+    { x: 0, y: 0 }, { x: 90, y: 0 }, { x: 90, y: 50 }, { x: 64, y: 50 },
+    { x: 64, y: 49 }, { x: 44, y: 49 }, { x: 44, y: 50 }, { x: 24, y: 50 },
+    { x: 24, y: 30 }, { x: 20, y: 30 }, { x: 20, y: 50 }, { x: 0, y: 50 },
+  ];
+  const deep = (w: number): Pt[] => [
+    { x: 0, y: 0 }, { x: 90, y: 0 }, { x: 90, y: 50 }, { x: 20 + w, y: 50 },
+    { x: 20 + w, y: 30 }, { x: 20, y: 30 }, { x: 20, y: 50 }, { x: 0, y: 50 },
+  ];
+  // Step outline, filled notch w x 10 with mouth land g to the riser.
+  const step = (w: number, g: number): Pt[] => {
+    const x0 = 40 + g, x1 = x0 + w;
+    return [
+      { x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 50 }, { x: x1, y: 50 },
+      { x: x1, y: 40 }, { x: x0, y: 40 }, { x: x0, y: 50 }, { x: 40, y: 50 },
+      { x: 40, y: 80 }, { x: 0, y: 80 },
+    ];
+  };
+
+  test("mixed outline at exactly d=4 flies the contour d+-0.001 flies", () => {
+    expect(flownLen(mixed, 3.999).len).toBeCloseTo(305.804, 2);
+    expect(flownLen(mixed, 4.001).len).toBeCloseTo(305.817, 2);
+    const at = flownLen(mixed, 4); // base: n=0, len=0 (RED)
+    expect(at.n).toBe(1);
+    expect(at.len).toBeCloseTo(305.81, 1);
+  });
+
+  test("mixed outline CW at exactly d=4 flies the same contour", () => {
+    const at = flownLen([...mixed].reverse(), 4);
+    expect(at.n).toBe(1);
+    expect(at.len).toBeCloseTo(305.81, 1);
+  });
+
+  test("deep notch d = width flies for every width (continuity)", () => {
+    for (const w of [1, 2, 3, 4, 5, 6, 8, 10]) {
+      const lo = flownLen(deep(w), w - 0.01), at = flownLen(deep(w), w), hi = flownLen(deep(w), w + 0.01);
+      expect(lo.n).toBe(1);
+      expect(hi.n).toBe(1);
+      expect(at.n).toBe(1); // base: 0 for every w (RED)
+      expect(Math.abs(at.len - (lo.len + hi.len) / 2)).toBeLessThan(0.05);
+    }
+  });
+
+  test("filled step notch w6 g1.5/g2.5 and w8 g2.5 at exactly d=5 fly", () => {
+    const cases: [Pt[], number][] = [[step(6, 1.5), 390.06], [step(6, 2.5), 390.26], [step(8, 2.5), 391.09]];
+    for (const [pts, len] of cases) {
+      expect(flownLen(pts, 4.99).n).toBe(1);
+      expect(flownLen(pts, 5.01).n).toBe(1);
+      const at = flownLen(pts, 5); // base: n=0 (RED)
+      expect(at.n).toBe(1);
+      expect(at.len).toBeCloseTo(len, 1);
+    }
+  });
+
+  test("guard: arc-line kiss at g=0 (tangent, non-vertex) still flies", () => {
+    const at = flownLen(step(6, 0), 5);
+    expect(at.n).toBe(1);
+    expect(at.len).toBeCloseTo(389.376, 2);
+  });
+
+  test("guard: legit vanish at exact collapse stays [] (no invented contour)", () => {
+    const sq: Pt[] = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }];
+    expect(flownLen(sq, -4.99).n).toBe(1);
+    expect(offsetLoopAll(polyLoop(sq), -5)).toEqual([]);
+    expect(offsetLoopAll(polyLoop(sq), -1e6)).toEqual([]);
+  });
+
+  test("guard: dogbone neck exactly tool diameter still flies one lobe", () => {
+    const at = flownLen(
+      [{ x: 0, y: 0 }, { x: 5, y: 0 }, { x: 5, y: 1.75 }, { x: 6, y: 1.75 },
+       { x: 6, y: 0 }, { x: 11, y: 0 }, { x: 11, y: 4 }, { x: 6, y: 4 },
+       { x: 6, y: 2.25 }, { x: 5, y: 2.25 }, { x: 5, y: 4 }, { x: 0, y: 4 }],
+      -0.25,
+    );
+    expect(at.n).toBe(1);
+    expect(at.len).toBeCloseTo(35, 2);
+  });
+
+  test("guard: non-finite d invents nothing", () => {
+    const sq: Pt[] = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }];
+    expect(offsetLoopAll(polyLoop(sq), NaN)).toEqual([]);
+    expect(offsetLoopAll(polyLoop(sq), Infinity)).toEqual([]); // base: hangs in split path (RED)
+    expect(offsetLoopAll(polyLoop(sq), -Infinity)).toEqual([]);
   });
 });
