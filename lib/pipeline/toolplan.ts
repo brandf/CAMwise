@@ -1492,6 +1492,17 @@ function plausibleArcAggregate(
   );
 }
 
+/** A contour tuple list (contour_arcs / contour_round_joins /
+ * contour_kink_joins[_out] / contour_outer[_v]_notches): absent
+ * or an array of tuple arrays. A present non-array or null-entry
+ * list threw in the destructure loops (v426nestedscalarcensus);
+ * implausible prices the degenerate/Steiner contour fallback,
+ * like a degenerate charged term. Entry contents keep their
+ * existing per-term guards. */
+function plausibleTupleList(v: unknown): boolean {
+  return v === undefined || (Array.isArray(v) && v.every((t) => Array.isArray(t)));
+}
+
 /** Plausible-but-large shrink (shrinkguard §4.2,
  * v426shrinklarge): the linear offset model perim - shrink*d
  * is exact only until the first offset trim. An acute spike
@@ -3789,7 +3800,7 @@ export function ringFeedFactor(layer: PlanInputLayer): number {
   const e = layer.est;
   const angles = plausibleCornerAngles(e.corner_angles_deg) ? e.corner_angles_deg : [];
   const shrink = e.shrink ?? null;
-  if (angles.length === 0 || !plausibleShrink(shrink, loopCount(layer))) return 1.0;
+  if (!plausibleCornerAngles(angles) || angles.length === 0 || !plausibleShrink(shrink, loopCount(layer))) return 1.0;
   let total = 0.0;
   for (const th of angles) total += 2.0 * Math.tan(((180.0 - th) / 2.0) * (Math.PI / 180));
   const first = angles[angles.length - 1]!;
@@ -6120,7 +6131,7 @@ export function facingLineYs(
   const yTop = y1 - toolR;
   if (!valid.some((y) => Math.abs(y - yBot) <= 0.05)) valid.push(yBot);
   if (!valid.some((y) => Math.abs(y - yTop) <= 0.05)) valid.push(yTop);
-  for (const ey of edgeYsMm) {
+  for (const ey of Array.isArray(edgeYsMm) ? edgeYsMm : []) {
     // A non-finite edge Y would pass both gates below (NaN
     // comparisons are false) and add phantom lines.
     if (typeof ey !== "number" || !Number.isFinite(ey)) continue;
@@ -6334,6 +6345,9 @@ export function estFacing(
       (e.contour_round_joins === undefined &&
         e.contour_round !== undefined &&
         !plausibleRound(e.contour_round, contourLoops)) ||
+      !plausibleTupleList(e.contour_arcs) ||
+      !plausibleTupleList(e.contour_round_joins) ||
+      !plausibleTupleList(e.contour_kink_joins) ||
       !(e.contour_arcs ?? []).every(([theta, r]) => plausibleArc(theta, r)) ||
       !plausibleArcAggregate(
         (e.contour_arcs ?? []).reduce((s, [theta]) => s + theta, 0),
@@ -8716,6 +8730,15 @@ function outerContourPerim(
   if (
     !plausibleSharp(e.contour_sharp, contours) ||
     !plausibleRound(e.contour_round, contours)
+  ) {
+    return steiner;
+  }
+  if (
+    !plausibleTupleList(e.contour_round_joins) ||
+    !plausibleTupleList(e.contour_arcs) ||
+    !plausibleTupleList(e.contour_kink_joins_out) ||
+    !plausibleTupleList(e.contour_outer_notches) ||
+    !plausibleTupleList(e.contour_outer_v_notches)
   ) {
     return steiner;
   }
@@ -14555,17 +14578,32 @@ const facingEndsCache = new WeakMap<
 
 /** Well-formed facing_outlines_mm: every seg tuple a finite
  * line (kind 0, >= 5 numbers) or arc (kind 1, >= 7 numbers,
- * r > 0). An empty outline is well-formed (zero counts); an
- * empty list is the caller's no-outlines case. */
+ * r > 0), inside the sheet caps the record guards use
+ * (|coord| <= 1e6, outline span <= 10000 per axis — the
+ * descriptorsanitize/plausibleRecordBox mirror,
+ * v426nestedscalarcensus: finiteness alone let a 1e9-span
+ * outline unbound facingRasterReplication's runsAt scan and a
+ * huge-coord seg under-price the facing). Total segs capped
+ * at 10000 (the classifier emits line/arc outlines only; a
+ * poly wire nulls the field). An empty outline is well-formed
+ * (zero counts); an empty list is the caller's no-outlines
+ * case. Bogus outlines price the absent-outlines form. */
 function facingOutlinesWellFormed(
   outlines: NonNullable<PlanInputLayer["est"]["facing_outlines_mm"]>,
 ): boolean {
+  if (!Array.isArray(outlines)) return false;
+  let segs = 0;
   for (const outline of outlines) {
     if (!Array.isArray(outline)) return false;
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     for (const s of outline) {
       if (!Array.isArray(s)) return false;
+      if (++segs > 10000) return false;
       if (s[0] === 0) {
         if (s.length < 5 || !s.slice(0, 5).every((v) => Number.isFinite(v))) return false;
+        if (Math.max(Math.abs(s[1]!), Math.abs(s[2]!), Math.abs(s[3]!), Math.abs(s[4]!)) > 1e6) return false;
+        x0 = Math.min(x0, s[1]!, s[3]!); x1 = Math.max(x1, s[1]!, s[3]!);
+        y0 = Math.min(y0, s[2]!, s[4]!); y1 = Math.max(y1, s[2]!, s[4]!);
       } else if (s[0] === 1) {
         if (
           s.length < 7 ||
@@ -14573,8 +14611,12 @@ function facingOutlinesWellFormed(
           !(s[3]! > 0)
         )
           return false;
+        if (Math.max(Math.abs(s[1]!), Math.abs(s[2]!), s[3]!) > 1e6) return false;
+        x0 = Math.min(x0, s[1]! - s[3]!); x1 = Math.max(x1, s[1]! + s[3]!);
+        y0 = Math.min(y0, s[2]! - s[3]!); y1 = Math.max(y1, s[2]! + s[3]!);
       } else return false;
     }
+    if (outline.length > 0 && (x1 - x0 > 10000 || y1 - y0 > 10000)) return false;
   }
   return true;
 }
@@ -14585,7 +14627,7 @@ function facingRasterReplication(
   stepover: number,
 ): FacingRasterReplication | null {
   const outlines = est.facing_outlines_mm;
-  if (outlines === undefined || outlines.length === 0) return null;
+  if (!Array.isArray(outlines) || outlines.length === 0) return null;
   // Hostile tool/stepover (v426facingngridceil): same guard as
   // facingLineYs — stepover <= 0 makes the grid loop below
   // non-terminating. Null keeps the caller's candidate
@@ -14852,7 +14894,7 @@ function facingFlownContourCount(
   toolR: number,
 ): number | null {
   const outlines = est.facing_outlines_mm;
-  if (outlines === undefined || outlines.length === 0) return null;
+  if (!Array.isArray(outlines) || outlines.length === 0) return null;
   let perEst = facingContourCountCache.get(est);
   if (perEst === undefined) {
     perEst = new Map();
@@ -15009,7 +15051,13 @@ export function facingContourStart(
   toolR: number,
 ): [number, number] | null | undefined {
   const outlines = est.facing_outlines_mm;
-  if (outlines === undefined || outlines.length === 0) return undefined;
+  if (!Array.isArray(outlines) || outlines.length === 0) return undefined;
+  // Bogus outlines are absent (v426nestedscalarcensus): this
+  // consumer had no well-formed check — a null outline threw,
+  // a NaN seg returned a [NaN, NaN] start. Checked before the
+  // cache write so a hostile state never poisons a later legit
+  // one on the same est object.
+  if (!facingOutlinesWellFormed(outlines)) return undefined;
   let perEst = facingContourCache.get(est);
   if (perEst === undefined) {
     perEst = new Map();

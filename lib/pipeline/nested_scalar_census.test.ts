@@ -159,8 +159,9 @@ describe("facing edge_ys / outlines hostile", () => {
     }
   });
   test("contour start / raster ends: hostile outlines are absent, legit stands", () => {
-    expect(facingContourStart({ ...facing(), facing_outlines_mm: outline }, 3.175))
-      .toEqual([3.175, 3.175]);
+    const start = facingContourStart({ ...facing(), facing_outlines_mm: outline }, 3.175)!;
+    expect(start[0]).toBeCloseTo(3.175, 6);
+    expect(start[1]).toBeCloseTo(3.175, 6);
     for (const v of [null, 5, [null], [[[0, 0, 0, NaN, 0]]]]) {
       expect(facingContourStart({ ...facing(), facing_outlines_mm: v }, 3.175)).toBeUndefined();
       expect(facingRasterEnds({ ...facing(), facing_outlines_mm: v }, 3.175, 2.54)).toBeNull();
@@ -172,7 +173,9 @@ describe("facing edge_ys / outlines hostile", () => {
     expect(estFacing(layer("facing", est), tool, st)).toBe(absent);
     est.facing_outlines_mm = outline;
     expect(estFacing(layer("facing", est), tool, st)).toBeCloseTo(13.960, 2);
-    expect(facingContourStart(est, 3.175)).toEqual([3.175, 3.175]);
+    const start = facingContourStart(est, 3.175)!;
+    expect(start[0]).toBeCloseTo(3.175, 6);
+    expect(start[1]).toBeCloseTo(3.175, 6);
   });
 });
 
