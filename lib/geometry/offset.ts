@@ -3024,8 +3024,15 @@ function offsetLoop(loop: Loop, d: number | number[], opts?: { join?: "round" | 
       const offs = endpoint ? incidentOffsets(p) : [outDs[i]!];
       if (!offs.length) offs.push(outDs[i]!);
       const threshold = Math.min(...offs.map((v) => Math.abs(v))) - 0.05;
-      const chordD = distToLoopGrid(p);
-      const distBoundary = chordD >= threshold ? chordD : Math.max(chordD, distToLoopExact(p, loop)); // guardDist exact recheck on chord failure (v426sideguardchordempty), grid chord reading kept
+      // Exact-arc distance, not the sampled chord polygon
+      // (v426offsetarclinedjoin): at large R the 5-degree chord
+      // cuts the corner by its sagitta (0.571 at R600), so a valid
+      // arc-line D join point at true distance |d| read 1.196 at
+      // d1.25 — under the |d|-0.05 threshold — and every large-R
+      // D offset past ~d1 rejected (collapse read ~1, not ~R/2).
+      // On a concave arc the chord bias runs the other way and
+      // could admit a point closer than |d| to the true wall.
+      const distBoundary = loop.segs.some((sg) => sg.kind === "arc") ? distToLoopExact(p, loop) : distToLoopGrid(p);
       if (distBoundary < threshold) {
         trace(`${dLabel} min-dist guard at (${fmtTrace(p.x)},${fmtTrace(p.y)}) dist=${fmtTrace(distBoundary)}`);
         return null;
