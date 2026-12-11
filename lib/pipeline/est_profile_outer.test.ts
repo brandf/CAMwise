@@ -995,3 +995,117 @@ describe("notch-land interaction (v426trimnotchpairinteract)", () => {
   });
 });
 });
+
+// v426nonrecttrimrecord (trimrecord §4.1 / trimvnotch
+// §4.4): the general outer-channel trim record
+// contour_outer_channels [mouth, length, factor,
+// clearance]. At d 3.175 the hook/spiral/arc-bottom/
+// unequal-sided excursions below all bridge the mouth and
+// fly contour 220.276 (50x50 rect + bridge excess), while
+// the factor prices 279.861 / 362.410 / 258.232 / 232.498
+// — the correction -(length-mouth) - factor*d + E prices
+// the flown contour (probe grid, battery §0). Fixtures
+// carry classifier-rounded fields. The bulb chamber's
+// clearance 7.176 > 1.3*mouth/2 gates the correction off
+// at d 3.175 (lobe survives, factor stands); hostile and
+// absent records price the factor; a bridging channel
+// switches the loop to the trimming offsetter, so a
+// shallow rect notch beside it pays the filled+shallow
+// interaction delta (trimnotchinteract form). RED on the
+// base: the record is ignored, pins read the factor est.
+describe("estProfile/estFinish outer-channel trim (v426nonrecttrimrecord)", () => {
+  const hookEst = (extra: object = {}) =>
+    layer({
+      perimeter_mm: 264, depth_mm: 8, loop_count: 1,
+      contour_sharp: 8, contour_round: 24.996,
+      contour_round_joins: joins(7),
+      ...extra,
+    });
+  const hookChannel = [[4, 68, -1.288, 2.406]] as [number, number, number, number][];
+
+  test("hook with the channel record: estProfile 27.160, not factor 33.118", () => {
+    expect(estProfile(hookEst({ contour_outer_channels: hookChannel }), tool, st)).toBeCloseTo(27.16, 3);
+  });
+
+  test("hook: estFinish shares the correction, 15.649 not 19.620", () => {
+    expect(estFinish(hookEst({ contour_outer_channels: hookChannel }), tool, st)).toBeCloseTo(15.649, 3);
+  });
+
+  test("hook without the record (stored): factor price stands 33.118", () => {
+    expect(estProfile(hookEst(), tool, st)).toBeCloseTo(33.118, 3);
+  });
+
+  test("spiral with the record: estProfile 27.158, not factor 41.372", () => {
+    const L = layer({
+      perimeter_mm: 352, depth_mm: 8, loop_count: 1,
+      contour_sharp: 8, contour_round: 39.279,
+      contour_round_joins: joins(11),
+      contour_outer_channels: [[4, 156, -3.004, 2.455]],
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(27.158, 3);
+  });
+
+  test("arc-bottom w4 h18 with the record: estProfile 27.160, not 30.955", () => {
+    const L = layer({
+      perimeter_mm: 238.283, depth_mm: 8, loop_count: 1,
+      contour_sharp: 12, contour_round: 21.425,
+      contour_arcs: [[-3.142, 2]],
+      contour_round_joins: joins(6),
+      contour_outer_channels: [[4, 42.283, 0, 2.031]],
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(27.16, 3);
+  });
+
+  test("unequal sides w4 h20/10 with the record: estProfile 27.160, not 28.382", () => {
+    const L = layer({
+      perimeter_mm: 236.77, depth_mm: 8, loop_count: 1,
+      contour_sharp: 1.23, contour_round: 21.425,
+      contour_round_joins: joins(6),
+      contour_outer_channels: [[4, 40.77, -7.629, 2.031]],
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(27.16, 3);
+  });
+
+  test("bulb chamber: clearance gates the correction off, factor 33.781 stands", () => {
+    const L = layer({
+      perimeter_mm: 272, depth_mm: 8, loop_count: 1,
+      contour_sharp: 8, contour_round: 28.566,
+      contour_round_joins: joins(8),
+      contour_outer_channels: [[4, 76, -1.717, 7.176]],
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(33.781, 3);
+  });
+
+  test("hostile channel records price the factor, never invent a contour", () => {
+    const hostile = [
+      [0, 68, -1.288, 2.406],
+      [Number.NaN, 68, -1.288, 2.406],
+      [4, 1e9, -1.288, 2.406],
+      [4, 68, -1e6, 2.406],
+      [4, 68, -1.288, Number.NaN],
+      [4, 3, -1.288, 2.406],
+    ] as [number, number, number, number][];
+    expect(estProfile(hookEst({ contour_outer_channels: hostile }), tool, st)).toBeCloseTo(33.118, 3);
+  });
+
+  test("bridging channel + shallow rect notch: interaction delta, est 31.215", () => {
+    const L = layer({
+      perimeter_mm: 306, depth_mm: 8, loop_count: 1,
+      contour_sharp: 8, contour_round: 32.137,
+      contour_round_joins: joins(9),
+      contour_outer_notches: [[20, 1]],
+      contour_outer_channels: hookChannel,
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(31.215, 3);
+  });
+
+  test("rect notch record unchanged beside no channel: U-notch4 est 27.160", () => {
+    const L = layer({
+      perimeter_mm: 240, depth_mm: 8, loop_count: 1,
+      contour_sharp: 8, contour_round: 21.425,
+      contour_round_joins: joins(6),
+      contour_outer_notches: [[4, 20]],
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(27.16, 3);
+  });
+});

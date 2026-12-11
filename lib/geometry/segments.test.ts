@@ -1320,6 +1320,7 @@ describe("contourFactors degenerate source cap (v426sharpsourcecap)", () => {
     kinkJoins: [],
     outerNotches: [],
     outerVNotches: [],
+    outerChannels: [],
     kinkJoinsOut: [],
   };
 
@@ -1569,3 +1570,140 @@ describe("concaveNotchShrink (v426concavefilletednotch)", () => {
     ).toBeNull();
   });
 });
+
+// contourFactors outerChannels (v426nonrecttrimrecord,
+// trimrecord §4.1 / trimvnotch §4.4): the general
+// outer-channel trim record [mouth, length, factor,
+// clearance] for a non-rectangular excursion cut into a
+// straight edge — arc-bottom notch, unequal sides,
+// hook/spiral channel, bulb chamber. Once the offset
+// bridges the mouth, flown = factor price
+// -(length-mouth) - factor*d + bridge excess (probe grid
+// battery §0: hook/spiral/arcBot/uneqRect/trap bridged
+// exact at d > mouth/2 once d reaches the void clearance;
+// a chamber lobe survives below clearance). Rectangular
+// notches (own record), V-notches (two-seg chain,
+// trimvnotch), a semicircular bite (one arc), tabs, and
+// plain rects carry no channel record; a channel whose
+// chain contains a rectangular notch (wide mouth, inner
+// rect neck) carries none either — the rect record stands.
+// RED on the base: outerChannels is an empty stub.
+describe("contourFactors outerChannels (v426nonrecttrimrecord)", () => {
+  const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
+    kind: "line",
+    p1: { x: x1, y: y1 },
+    p2: { x: x2, y: y2 },
+  });
+  const poly = (pts: [number, number][]): ClassSeg[] =>
+    pts.map((p, i) => {
+      const q = pts[(i + 1) % pts.length]!;
+      return line(p[0], p[1], q[0], q[1]);
+    });
+  const hook = poly([[0,0],[50,0],[50,50],[27,50],[27,30],[11,30],[11,34],[23,34],[23,50],[0,50]]);
+  const spiral = poly([[0,0],[50,0],[50,50],[27,50],[27,24],[8,24],[8,44],[20,44],[20,32],[13,32],[13,36],[16,36],[16,40],[12,40],[12,28],[23,28],[23,50],[0,50]]);
+
+  test("hook channel reads [4, 68, -1.288, ~2.41]", () => {
+    const ch = contourFactors(hook).outerChannels;
+    expect(ch.length).toBe(1);
+    expect(ch[0]![0]).toBeCloseTo(4, 6);
+    expect(ch[0]![1]).toBeCloseTo(68, 6);
+    expect(ch[0]![2]).toBeCloseTo(-1.288, 3);
+    expect(ch[0]![3]).toBeGreaterThan(2.3);
+    expect(ch[0]![3]).toBeLessThan(2.5);
+  });
+
+  test("spiral channel reads [4, 156, -3.004, ~2.46]", () => {
+    const ch = contourFactors(spiral).outerChannels;
+    expect(ch.length).toBe(1);
+    expect(ch[0]![0]).toBeCloseTo(4, 6);
+    expect(ch[0]![1]).toBeCloseTo(156, 6);
+    expect(ch[0]![2]).toBeCloseTo(-3.004, 3);
+    expect(ch[0]![3]).toBeGreaterThan(2.3);
+    expect(ch[0]![3]).toBeLessThan(2.6);
+  });
+
+  test("arc-bottom notch w4 h18 reads [4, 42.283, 0, ~2.03]", () => {
+    const arcBot: ClassSeg[] = [
+      line(0, 0, 50, 0), line(50, 0, 50, 50), line(50, 50, 27, 50),
+      line(27, 50, 27, 32),
+      { kind: "arc", c: { x: 25, y: 32 }, r: 2, a0: 180, a1: 360 },
+      line(23, 32, 23, 50), line(23, 50, 0, 50), line(0, 50, 0, 0),
+    ];
+    const ch = contourFactors(arcBot).outerChannels;
+    expect(ch.length).toBe(1);
+    expect(ch[0]![0]).toBeCloseTo(4, 6);
+    expect(ch[0]![1]).toBeCloseTo(42.283, 3);
+    expect(ch[0]![2]).toBeCloseTo(0, 3);
+    expect(ch[0]![3]).toBeGreaterThan(1.95);
+    expect(ch[0]![3]).toBeLessThan(2.15);
+  });
+
+  test("unequal-sided channel w4 h20/10 reads [4, 40.770, -7.629, ~2.03]", () => {
+    const uneq = poly([[0,0],[50,0],[50,50],[27,50],[27,30],[23,40],[23,50],[0,50]]);
+    const ch = contourFactors(uneq).outerChannels;
+    expect(ch.length).toBe(1);
+    expect(ch[0]![0]).toBeCloseTo(4, 6);
+    expect(ch[0]![1]).toBeCloseTo(40.77, 3);
+    expect(ch[0]![2]).toBeCloseTo(-7.629, 3);
+    expect(ch[0]![3]).toBeGreaterThan(1.95);
+    expect(ch[0]![3]).toBeLessThan(2.15);
+    expect(contourFactors(uneq).outerNotches).toEqual([]);
+  });
+
+  test("bulb chamber reads [4, 76, -1.717, ~7.18] (clearance gates the price)", () => {
+    const bulb = poly([[0,0],[50,0],[50,50],[27,50],[27,44],[35,44],[35,30],[15,30],[15,44],[23,44],[23,50],[0,50]]);
+    const ch = contourFactors(bulb).outerChannels;
+    expect(ch.length).toBe(1);
+    expect(ch[0]![0]).toBeCloseTo(4, 6);
+    expect(ch[0]![1]).toBeCloseTo(76, 6);
+    expect(ch[0]![2]).toBeCloseTo(-1.717, 3);
+    expect(ch[0]![3]).toBeGreaterThan(6.9);
+    expect(ch[0]![3]).toBeLessThan(7.4);
+  });
+
+  test("CW-wound hook reads the same record", () => {
+    const cw: ClassSeg[] = [...hook].reverse().map((s) =>
+      s.kind === "line" ? { kind: "line" as const, p1: s.p2, p2: s.p1 } : s,
+    );
+    const ch = contourFactors(cw).outerChannels;
+    expect(ch.length).toBe(1);
+    expect(ch[0]![0]).toBeCloseTo(4, 6);
+    expect(ch[0]![1]).toBeCloseTo(68, 6);
+    expect(ch[0]![2]).toBeCloseTo(-1.288, 3);
+  });
+
+  test("rect notch, V-notch, bite, tab, rect carry no channel record", () => {
+    const rectNotch = poly([[0,0],[50,0],[50,50],[27,50],[27,30],[23,30],[23,50],[0,50]]);
+    expect(contourFactors(rectNotch).outerChannels).toEqual([]);
+    expect(contourFactors(rectNotch).outerNotches).toEqual([[4, 20]]);
+    const v = poly([[0,0],[50,0],[50,50],[27,50],[25,30],[23,50],[0,50]]);
+    expect(contourFactors(v).outerChannels).toEqual([]);
+    const bite: ClassSeg[] = [
+      line(0, 0, 50, 0), line(50, 0, 50, 50), line(50, 50, 27, 50),
+      { kind: "arc", c: { x: 25, y: 50 }, r: 2, a0: 180, a1: 360 },
+      line(23, 50, 0, 50), line(0, 50, 0, 0),
+    ];
+    expect(contourFactors(bite).outerChannels).toEqual([]);
+    const tab = poly([[0,0],[50,0],[50,50],[27,50],[27,60],[23,60],[23,50],[0,50]]);
+    expect(contourFactors(tab).outerChannels).toEqual([]);
+    const rect = poly([[0,0],[30,0],[30,20],[0,20]]);
+    expect(contourFactors(rect).outerChannels).toEqual([]);
+  });
+
+  test("wide mouth with inner rect neck: rect record stands, no channel", () => {
+    const wide = poly([[0,0],[50,0],[50,50],[35,50],[35,44],[27,44],[27,30],[23,30],[23,44],[15,44],[15,50],[0,50]]);
+    expect(contourFactors(wide).outerNotches).toEqual([[4, 14]]);
+    expect(contourFactors(wide).outerChannels).toEqual([]);
+  });
+
+  test("two hooks read two records", () => {
+    const two = poly([[0,0],[60,0],[60,50],[52,50],[52,30],[40,30],[40,34],[48,34],[48,50],[32,50],[32,30],[20,30],[20,34],[28,34],[28,50],[0,50]]);
+    const ch = contourFactors(two).outerChannels;
+    expect(ch.length).toBe(2);
+    for (const r of ch) {
+      expect(r[0]).toBeCloseTo(4, 6);
+      expect(r[1]).toBeCloseTo(60, 6);
+    }
+  });
+});
+

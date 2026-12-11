@@ -692,6 +692,35 @@ export interface LayerEstimate {
    * `contour_arcs`; the merge case concatenates per
    * outline. */
   contour_outer_v_notches?: [number, number][];
+  /** Outer-channel trim records (v426nonrecttrimrecord,
+   * trimrecord §4.1 / trimvnotch §4.4): one
+   * [mouth_mm, length_mm, factor, clearance_mm] record per
+   * non-rectangular excursion (arc-bottom notch, unequal
+   * sides, trapezoid/dovetail, hook/spiral channel, bulb
+   * chamber) cut into a straight outer edge — the general
+   * form of the rectangular notch record above. `length`
+   * is the excursion chain's length, `factor` its
+   * contribution to the outward contour factor (mouth +
+   * interior junction terms + arc sweeps), `clearance`
+   * the excursion void's largest inscribed radius
+   * (sampled, rounded up). Once the offset bridges the
+   * mouth the flown contour replaces the excursion with
+   * the mouth segment plus the two mouth-corner arcs, so
+   * outerContourPerim corrects the factor price by
+   * -(length-mouth) - factor*d + bridge excess (the
+   * rectangular and V-notch corrections are this form
+   * specialised; those shapes keep their own records and
+   * carry no channel record). The correction gates on
+   * d > mouth/2 and d >= clearance unconditionally —
+   * below clearance a chamber lobe survives and the
+   * factor price stands (an elbow channel's clearance
+   * sits under mouth/2, so its gate is the mouth one). Absent field (a layer predating it, or
+   * no such excursion) prices the factor — the old trim
+   * mis-price (hook flown 220.276 vs factor 279.861,
+   * spiral 220.276 vs 362.410 at d 3.175). Emitted only
+   * when non-empty, like `contour_outer_notches`; the
+   * merge case concatenates per outline. */
+  contour_outer_channels?: [number, number, number, number][];
   /** Outward kink-join records (v426kinkfinish, kinkstub
    * §4.3): one [δ, dMin, dMax] triple per convex kink
    * junction next to an arc where the generator's OUTWARD
