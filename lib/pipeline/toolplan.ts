@@ -4352,10 +4352,30 @@ export function estPocket(
  * filled notch on one loop does not switch another
  * loop's offset path, so merged layers keep the
  * additive price (bounded residual, delta per shallow
- * notch). Non-rectangular trim carries no record and
- * prices the factor — that residual stands, and a
- * non-record trim trigger likewise leaves the shallow
- * delta unsubtracted.
+ * notch). Non-rectangular trim carries the general
+ * channel record (contour_outer_channels
+ * [mouth, length, factor, clearance],
+ * v426nonrecttrimrecord): an excursion cut into a
+ * straight edge (arc-bottom, unequal sides,
+ * trapezoid/dovetail, hook/spiral channel, bulb
+ * chamber) bridges its mouth once d > mouth/2 and d
+ * reaches the void clearance, and the flown contour
+ * replaces the excursion with the mouth segment plus
+ * the two mouth-corner arcs — correction
+ * -(length-mouth) - factor*d + bridge excess, the
+ * factor term read through the 2pi cap (hook flown
+ * 220.276 vs factor 279.861, spiral 220.276 vs 362.410,
+ * arc-bottom 220.276 vs 258.232 at d 3.175; probe grid
+ * bridged exact at/above clearance). Below the
+ * clearance a chamber/elbow lobe survives and the
+ * factor price stands (bulb clearance 7.176: lobe
+ * flown +42.927 over bridged at d 3.175, exact bridged
+ * at d 7.2); a bridging channel switches the loop to
+ * the trimming offsetter like a filling notch, so the
+ * shallow-notch interaction delta subtracts beside it
+ * too. A non-record trim trigger (V-notch miter/spike
+ * regimes, narrowing-bottom partial trim) likewise
+ * leaves the shallow delta unsubtracted.
  * Stored-bench decision (v426storedestfallback census, pinned
  * in stored_est_fallback.test.ts): all 16 stored PROFILE_THRU
  * ests lack the contour fields (loop_count 1 throughout), and
@@ -4562,10 +4582,9 @@ function outerContourPerim(
     }
   }
   if (kinkExcess > 1000 * Math.max(1, contours)) return steiner;
-  const factor = Math.min(
-    e.contour_sharp + e.contour_round - 2 * b + arcSweep - kinkExcess,
-    2 * Math.PI * contours,
-  );
+  const factorRaw =
+    e.contour_sharp + e.contour_round - 2 * b + arcSweep - kinkExcess;
+  const factor = Math.min(factorRaw, 2 * Math.PI * contours);
   let exact = perim + factor * d;
   // Rectangular-notch trim corrections (v426trimrecord, see
   // the docstring): applied after the cap — the cap bounds
@@ -4586,7 +4605,6 @@ function outerContourPerim(
       entry[1]! > 0,
   );
   const anyFilled = notchRecords.some(([w]) => d > w / 2);
-  const trimPath = contours === 1 && anyFilled;
   const tagOf = (r: readonly number[]): number | undefined =>
     r.length === 5 ? r[4] : r.length === 3 ? r[2] : undefined;
   const tagged =
@@ -4603,6 +4621,39 @@ function outerContourPerim(
     const a = Math.acos(Math.min(1, Math.max(-1, (d - g) / d)));
     return d * a - (Math.PI / 2) * d - g + 2 * d - d * Math.sin(a);
   };
+  // General outer-channel trim (v426nonrecttrimrecord,
+  // see the docstring): a non-rectangular excursion
+  // bridges its mouth once d > mouth/2 and d reaches the
+  // void clearance — the flown contour then replaces the
+  // excursion with the mouth segment plus the two
+  // mouth-corner arcs, correcting the factor price by
+  // -(length-mouth) - factor*d + bridge excess, with the
+  // factor term read through the 2pi cap (the rest of
+  // the outline keeps its capped factor). Below the
+  // clearance a chamber/elbow lobe survives and the
+  // factor price stands. Degenerate/hostile records
+  // (non-positive or non-finite mouth/clearance, length
+  // not exceeding the mouth or the perimeter, factor
+  // past the plausibility bound) price nothing.
+  const channelField = e.contour_outer_channels;
+  const channels = (Array.isArray(channelField) ? channelField : []).filter(
+    (entry): entry is [number, number, number, number] =>
+      Array.isArray(entry) &&
+      (([w, len, fexc, clr]) =>
+      w > 0 &&
+      w <= 10000 &&
+      Number.isFinite(w) &&
+      len > w &&
+      len <= perim &&
+      Number.isFinite(len) &&
+      Number.isFinite(fexc) &&
+      Math.abs(fexc) <= 100 &&
+      clr > 0 &&
+      clr <= 10000 &&
+      Number.isFinite(clr))(entry[0]!, entry[1]!, entry[2]!, entry[3]!),
+  );
+  const bridging = channels.filter(([w, , , clr]) => d > w / 2 && d >= clr);
+  const trimPath = contours === 1 && (anyFilled || bridging.length > 0);
   for (const rec of notchRecords) {
     const w = rec[0]!;
     const h = rec[1]!;
@@ -4643,6 +4694,17 @@ function outerContourPerim(
       } else if (h < d && trimPath) {
         exact += landE1(Math.max(land, d - s));
       }
+    }
+  }
+  {
+    let factorAfter = factorRaw;
+    const cap = 2 * Math.PI * contours;
+    for (const [w, len, fexc] of bridging) {
+      const bridge = 2 * d * Math.asin(Math.min(1, w / (2 * d))) - w;
+      const deltaFactor =
+        Math.min(factorAfter, cap) - Math.min(factorAfter - fexc, cap);
+      exact += -(len - w) + bridge - deltaFactor * d;
+      factorAfter -= fexc;
     }
   }
   // Concave-arc vanish (see above): past d = r the arc drops
@@ -8933,6 +8995,8 @@ export function fixFacingLayers(
         ...(pest.contour_round_joins ? { contour_round_joins: [...pest.contour_round_joins] } : {}),
         ...(pest.contour_kink_joins ? { contour_kink_joins: [...pest.contour_kink_joins] } : {}),
         ...(pest.contour_outer_notches ? { contour_outer_notches: pest.contour_outer_notches.map((r) => [...r] as typeof r) } : {}),
+        ...(pest.contour_outer_notches ? { contour_outer_notches: [...pest.contour_outer_notches] } : {}),
+        ...(pest.contour_outer_channels ? { contour_outer_channels: [...pest.contour_outer_channels] } : {}),
         ...(pest.contour_kink_joins_out ? { contour_kink_joins_out: [...pest.contour_kink_joins_out] } : {}),
         // V4.26 exitanchor: the profile est carries the
         // facing entry anchor so an appended facing prices

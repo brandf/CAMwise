@@ -1958,6 +1958,10 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
       }
     } else if (k === "contour_outer_v_notches") {
       e0.contour_outer_v_notches = [...(e0.contour_outer_v_notches ?? []), ...((v as [number, number][]) ?? [])];
+    } else if (k === "contour_outer_channels") {
+      // v426nonrecttrimrecord: outer-channel trim records
+      // concatenate (per outline), like contour_outer_notches.
+      e0.contour_outer_channels = [...(e0.contour_outer_channels ?? []), ...((v as [number, number, number, number][]) ?? [])];
     } else if (k === "contour_kink_joins_out") {
       // v426kinkfinish: outward kink-join records concatenate
       // (per outline), like contour_kink_joins.
@@ -5218,6 +5222,18 @@ async function classifySolid(
   const contourOuterVNotches: [number, number][] = contour.outerVNotches.map(
     ([w, h]) => [pyRound(w, 3), pyRound(h, 3)],
   );
+  // Outer-channel trim records (v426nonrecttrimrecord):
+  // [mouth, length, factor, clearance] per non-rectangular
+  // excursion; clearance rounds UP so the rounded record
+  // never gates the bridged price below the measured
+  // clearance.
+  const contourOuterChannels: [number, number, number, number][] =
+    contour.outerChannels.map(([w, len, fexc, clr]) => [
+      pyRound(w, 3),
+      pyRound(len, 3),
+      pyRound(fexc, 3),
+      Math.ceil(clr * 1000) / 1000,
+    ]);
   // Outward kink joins (v426kinkfinish): same inward
   // rounding, so the rounded descriptor never subtracts the
   // excess outside the measured window.
@@ -5261,6 +5277,7 @@ async function classifySolid(
   if (contourKinkJoins.length) profEst.contour_kink_joins = contourKinkJoins;
   if (contourOuterNotches.length) profEst.contour_outer_notches = contourOuterNotches;
   if (contourOuterVNotches.length) profEst.contour_outer_v_notches = contourOuterVNotches;
+  if (contourOuterChannels.length) profEst.contour_outer_channels = contourOuterChannels;
   if (contourKinkJoinsOut.length) profEst.contour_kink_joins_out = contourKinkJoinsOut;
   // V4.24 E3 entry/exit redesign: the profile's entry anchor —
   // the design loop's farthest point + outward unit (the
@@ -5371,6 +5388,7 @@ async function classifySolid(
         ...(contourKinkJoins.length ? { contour_kink_joins: contourKinkJoins } : {}),
         ...(contourOuterNotches.length ? { contour_outer_notches: contourOuterNotches.map((r) => [...r] as [number, number, number, number, number]) } : {}),
         ...(contourOuterVNotches.length ? { contour_outer_v_notches: contourOuterVNotches } : {}),
+        ...(contourOuterChannels.length ? { contour_outer_channels: contourOuterChannels } : {}),
         ...(contourKinkJoinsOut.length ? { contour_kink_joins_out: contourKinkJoinsOut } : {}),
         // V4.24 E3 entry/exit redesign + V4.26 exitanchor:
         // the facing's entry anchor — the design loop's

@@ -1800,6 +1800,22 @@ function kinkJoinWindowsOut(
  * past the apex miter's join tolerance the split path
  * bridges the mouth (V4x20 flown 220.275 vs factor
  * 201.990) — outerContourPerim prices the regimes.
+ *
+ * `outerChannels` (v426nonrecttrimrecord, trimrecord
+ * §4.1) is that general record: one [mouth, length,
+ * factor, clearance] per non-rectangular excursion cut
+ * into a straight edge (arc-bottom notch, unequal
+ * sides, trapezoid/dovetail, hook/spiral channel, bulb
+ * chamber) — chain length, its outward-factor
+ * contribution, and the void's largest inscribed radius.
+ * Past the mouth bridge (d > mouth/2, d >= clearance)
+ * the flown contour replaces the excursion with the
+ * mouth segment plus the mouth-corner arcs, which
+ * outerContourPerim prices from this record; below the
+ * clearance a chamber/elbow lobe survives and the
+ * factor price stands. Rectangular notches, two-seg
+ * V chains, one-seg bites, and chains overlapping a
+ * rectangular notch carry no channel record.
  * `kinkJoinsOut` (v426kinkfinish, kinkstub §4.3) is the
  * OUTWARD form of the same junction: on the outward offset
  * (outer profile rough/finish) the generator flies a plain
@@ -1941,7 +1957,7 @@ export function contourFactors(segs: ClassSeg[]): {
   // walk. Taking the wrong one would traverse the first seg
   // backwards and pollute the first junction (a kook P01 CW test
   // caught exactly that: sharp −2, one arc flipped).
-  const run = (firstEntryIsE0: boolean): { sharp: number; arcs: [number, number][]; arcMeta: ({ i: number; entry: Pt; exit: Pt; entryTan: Pt; exitTan: Pt } | null)[]; round: number; closes: boolean; junctions: { i: number; v: Pt; turn: number; theta: number; exitTan: Pt }[]; segMeta: { entry: Pt; exit: Pt; entryTan: Pt; exitTan: Pt }[]; kinkJunctions: KinkJunction[]; walkSegs: { kind: ClassSeg["kind"]; entry: Pt; exit: Pt; turn: number }[] } => {
+  const run = (firstEntryIsE0: boolean): { sharp: number; arcs: [number, number][]; arcMeta: ({ i: number; entry: Pt; exit: Pt; entryTan: Pt; exitTan: Pt } | null)[]; round: number; closes: boolean; junctions: { i: number; v: Pt; turn: number; theta: number; exitTan: Pt }[]; segMeta: { entry: Pt; exit: Pt; entryTan: Pt; exitTan: Pt }[]; kinkJunctions: KinkJunction[]; walkSegs: { kind: ClassSeg["kind"]; entry: Pt; exit: Pt; turn: number; len: number; sweep: number }[] } => {
     let sharp = 0;
     let round = 0;
     const arcs: [number, number][] = [];
@@ -1969,7 +1985,7 @@ export function contourFactors(segs: ClassSeg[]): {
     // Traversal record per seg (entry/exit/turn at exit) —
     // the outerNotches scan reads the chosen walk's, like
     // the junctions above.
-    const walkSegs: { kind: ClassSeg["kind"]; entry: Pt; exit: Pt; turn: number }[] = [];
+    const walkSegs: { kind: ClassSeg["kind"]; entry: Pt; exit: Pt; turn: number; len: number; sweep: number }[] = [];
     let cur: Pt | null = null;
     let firstEntry: Pt | null = null;
     let lastExit: Pt | null = null;
@@ -2005,7 +2021,21 @@ export function contourFactors(segs: ClassSeg[]): {
         exitTan.x * nextEntryTan.x + exitTan.y * nextEntryTan.y,
       );
       sharp += 2 * Math.tan(turn / 2);
-      walkSegs.push({ kind: s.kind, entry, exit, turn });
+      // Seg length + winding-normalised arc sweep — the
+      // outerChannels scan reads the chosen walk's.
+      let segLen = Math.hypot(exit.x - entry.x, exit.y - entry.y);
+      let segSweep = 0;
+      if (s.kind === "arc") {
+        let sw = pyMod(s.a1 - s.a0, 360);
+        if (sw === 0) sw = 360;
+        const rad = (sw * Math.PI) / 180;
+        segLen = s.r * rad;
+        segSweep = sign * (entryIsE0 ? rad : -rad);
+      } else if (s.kind === "circle") {
+        segLen = 2 * Math.PI * s.r;
+        segSweep = 2 * Math.PI;
+      }
+      walkSegs.push({ kind: s.kind, entry, exit, turn, len: segLen, sweep: segSweep });
       // Round join (V4.14 facing corner wedge): a convex
       // LINE-LINE junction takes a round join on the facing
       // contour, longer than the miter by θ + 2·tan(θ/2) — see
@@ -2208,6 +2238,7 @@ export function contourFactors(segs: ClassSeg[]): {
   // record to the rectangle the estimator's correction is
   // derived for; anything else prices the factor.
   const outerNotches: [number, number, number, number][] = [];
+  const notchSegIdx = new Set<number>();
   if (n >= 5) {
     const ws = result.walkSegs;
     const near = (theta: number, target: number): boolean =>
@@ -2254,6 +2285,9 @@ export function contourFactors(segs: ClassSeg[]): {
         ? Math.hypot(next.exit.x - next.entry.x, next.exit.y - next.entry.y)
         : -1;
       outerNotches.push([lbc, (lab + lcd) / 2, landPrev, landNext]);
+      notchSegIdx.add(i);
+      notchSegIdx.add((i + 1) % n);
+      notchSegIdx.add((i + 2) % n);
     }
   }
   // Per-junction OUTWARD kink-join windows (v426kinkfinish):
@@ -2310,9 +2344,204 @@ export function contourFactors(segs: ClassSeg[]): {
       outerVNotches.push([mouth, depth]);
     }
   }
-  // Outer-channel trim records (v426nonrecttrimrecord):
-  // stub — the excursion scan lands in M2.
+  // Outer-channel trim records (v426nonrecttrimrecord,
+  // trimrecord §4.1 / trimvnotch §4.4): the general form
+  // of the rectangular-notch record — a non-rectangular
+  // excursion (arc-bottom notch, unequal sides,
+  // trapezoid/dovetail, hook/spiral channel, bulb chamber)
+  // cut into a straight edge, read off the chosen walk.
+  // A candidate chain of >= 3 segs runs between two convex
+  // mouth corners whose line neighbours travel along the
+  // mouth line; the chain stays on the interior side of
+  // that line. The record is [mouth, length, factor,
+  // clearance]: length is the chain length, factor its
+  // contribution to the outward contour factor (convex
+  // line-line junctions read their turn, concave read
+  // 2*tan(turn/2), arcs read their sweep — the rectangular
+  // correction -(2h + (pi-4)d - E) and the V bridge form
+  // are this record specialised), clearance the excursion
+  // void's largest inscribed radius (grid-sampled over
+  // the chain+mouth polygon, margin added so it never
+  // understates). Once d bridges the mouth and reaches
+  // the clearance, the generator flies the mouth segment
+  // plus the two mouth-corner arcs instead of the
+  // excursion (probe grid: hook/spiral/arc-bottom/
+  // unequal/trap/bulb/dovetail bridged exact there; below
+  // clearance a chamber/elbow lobe survives). Excluded:
+  // rectangular notches and any chain overlapping one
+  // (the rect record stands — a wide mouth with an inner
+  // rect neck prices from the neck), two-seg chains
+  // (V-notch, trimvnotch's form), one-seg chains
+  // (semicircular bite), kinked arc junctions (the kink
+  // excess is not in the factor term), mouths over 50 mm
+  // (bridging past every production tool radius), and
+  // hairpin factors past the consumer plausibility bound.
+  // Overlapping candidates keep the smallest mouth (the
+  // earliest bridging trigger); records read in wire
+  // order.
   const outerChannels: [number, number, number, number][] = [];
+  if (n >= 6) {
+    const ws = result.walkSegs;
+    type Cand = {
+      i: number;
+      idx: number[];
+      w: number;
+      len: number;
+      factor: number;
+      pts: Pt[];
+    };
+    const cands: Cand[] = [];
+    for (let i = 0; i < n; i++) {
+      const prev = ws[(i + n - 1) % n]!;
+      const first = ws[i]!;
+      if (prev.kind !== "line" || first.kind !== "line") continue;
+      const turnA = sign * prev.turn;
+      if (turnA <= 0.02 || turnA >= Math.PI - 0.02) continue;
+      const A = first.entry;
+      const pts: Pt[] = [A];
+      const idx: number[] = [];
+      let len = 0;
+      let factor = turnA;
+      let kinked = false;
+      const maxM = Math.min(n - 3, 256);
+      for (let m = 1; m <= maxM; m++) {
+        const j = (i + m - 1) % n;
+        const seg = ws[j]!;
+        if (seg.kind === "circle") break;
+        idx.push(j);
+        len += seg.len;
+        factor += seg.sweep;
+        if (m >= 2) {
+          // The previous chain seg's exit junction is now
+          // interior to the excursion.
+          const pseg = ws[(i + m - 2) % n]!;
+          const theta = sign * pseg.turn;
+          if ((pseg.kind === "arc" || seg.kind === "arc") && Math.abs(theta) > 0.02) {
+            kinked = true;
+          }
+          factor +=
+            pseg.kind === "line" && seg.kind === "line" && theta > 0
+              ? theta
+              : 2 * Math.tan(theta / 2);
+        }
+        if (seg.kind === "arc") {
+          const flatSeg = flat[j]!;
+          if (flatSeg.kind === "arc") {
+            const a0 = Math.atan2(seg.entry.y - flatSeg.c.y, seg.entry.x - flatSeg.c.x);
+            const raw = seg.sweep / sign;
+            for (let k = 1; k <= 8; k++) {
+              const a = a0 + (raw * k) / 8;
+              pts.push({
+                x: flatSeg.c.x + flatSeg.r * Math.cos(a),
+                y: flatSeg.c.y + flatSeg.r * Math.sin(a),
+              });
+            }
+          } else {
+            pts.push(seg.exit);
+          }
+        } else {
+          pts.push(seg.exit);
+        }
+        if (m < 3 || kinked) continue;
+        if (seg.kind !== "line") continue;
+        const next = ws[(i + m) % n]!;
+        if (next.kind !== "line") continue;
+        const turnD = sign * seg.turn;
+        if (turnD <= 0.02 || turnD >= Math.PI - 0.02) continue;
+        const D = seg.exit;
+        const w = Math.hypot(D.x - A.x, D.y - A.y);
+        if (w <= 1e-9 || w > 50 || len <= w + 0.01) continue;
+        const ux = (D.x - A.x) / w;
+        const uy = (D.y - A.y) / w;
+        const dirOk = (s: { entry: Pt; exit: Pt }): boolean => {
+          const dx = s.exit.x - s.entry.x;
+          const dy = s.exit.y - s.entry.y;
+          const l = Math.hypot(dx, dy);
+          if (l <= 1e-9) return false;
+          const dot = (dx * ux + dy * uy) / l;
+          const cross = (dx * uy - dy * ux) / l;
+          return dot > 0 && Math.abs(cross) < 0.02;
+        };
+        if (!dirOk(prev) || !dirOk(next)) continue;
+        let maxDepth = 0;
+        let outside = false;
+        for (const p of pts) {
+          const depth = sign * (ux * (p.y - A.y) - uy * (p.x - A.x));
+          if (depth < -0.01) outside = true;
+          if (depth > maxDepth) maxDepth = depth;
+        }
+        if (outside || maxDepth <= 0.05) continue;
+        const fexc = factor + turnD;
+        if (!Number.isFinite(fexc) || Math.abs(fexc) > 100) continue;
+        if (idx.some((k) => notchSegIdx.has(k))) continue;
+        cands.push({ i, idx: [...idx], w, len, factor: fexc, pts: [...pts] });
+      }
+    }
+    cands.sort((a, b) => a.w - b.w || b.idx.length - a.idx.length);
+    const used = new Set<number>();
+    const accepted: Cand[] = [];
+    for (const c of cands) {
+      if (c.idx.some((k) => used.has(k))) continue;
+      for (const k of c.idx) used.add(k);
+      accepted.push(c);
+    }
+    accepted.sort((a, b) => a.i - b.i);
+    for (const c of accepted) {
+      // Clearance: largest inscribed radius of the
+      // chain+mouth polygon, grid-sampled with a step
+      // margin so the record never understates it (the
+      // estimator gates the bridged price on it).
+      const pts = c.pts;
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      for (const p of pts) {
+        minX = Math.min(minX, p.x);
+        maxX = Math.max(maxX, p.x);
+        minY = Math.min(minY, p.y);
+        maxY = Math.max(maxY, p.y);
+      }
+      const step = Math.max(maxX - minX, maxY - minY) / 160;
+      if (!(step > 0)) continue;
+      const distSeg = (p: Pt, a: Pt, b: Pt): number => {
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const l2 = dx * dx + dy * dy;
+        let t = l2 ? ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2 : 0;
+        t = Math.max(0, Math.min(1, t));
+        return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+      };
+      const inside = (p: Pt): boolean => {
+        let insideFlag = false;
+        for (let a = 0, b = pts.length - 1; a < pts.length; b = a++) {
+          const pa = pts[a]!;
+          const pb = pts[b]!;
+          if (
+            pa.y > p.y !== pb.y > p.y &&
+            p.x < ((pb.x - pa.x) * (p.y - pa.y)) / (pb.y - pa.y) + pa.x
+          ) {
+            insideFlag = !insideFlag;
+          }
+        }
+        return insideFlag;
+      };
+      let best = 0;
+      for (let x = minX + step / 2; x < maxX; x += step) {
+        for (let y = minY + step / 2; y < maxY; y += step) {
+          const p = { x, y };
+          if (!inside(p)) continue;
+          let md = distSeg(p, pts[pts.length - 1]!, pts[0]!);
+          for (let k = 0; k + 1 < pts.length; k++) {
+            md = Math.min(md, distSeg(p, pts[k]!, pts[k + 1]!));
+            if (md <= best) break;
+          }
+          if (md > best) best = md;
+        }
+      }
+      outerChannels.push([c.w, c.len, c.factor, best + step * 0.75]);
+    }
+  }
   return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, kinkJoins, outerNotches, outerVNotches, outerChannels, kinkJoinsOut };
 }
 
