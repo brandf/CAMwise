@@ -154,30 +154,38 @@ describe("bay host composition (v426bayhostcompose)", () => {
   // Flown-anchored bands: rect control prices flown + 0.200
   // (nominal approach); the bay ring model must land within
   // 2% of flown (centred-diagonal residual stands, §4).
-  const noIsland: [string, PlanInputLayer, number][] = [
-    ["bay80x80 r5", bay(80, 80, 5, 35.051), 131.157],
-    ["bay80x80 r5 depth8", bay(80, 80, 5, 35.051, { depth: 8 }), 373.181],
-    ["bay80x60 r8", bay(80, 60, 8, 30.001), 96.597],
-    ["bay80 cx25 lands20/50", bay(80, 80, 5, 20.051), 79.607],
-    ["bay40x40 r5", bay(40, 40, 5, 15.051), 29.162],
+  // Exact pins measured on the M2 tree: flown + 0.200
+  // nominal approach + centred-chord residual (0.08-0.40).
+  const noIsland: [string, PlanInputLayer, number, number][] = [
+    ["bay80x80 r5", bay(80, 80, 5, 35.051), 131.157, 131.753498],
+    ["bay80x80 r5 depth8", bay(80, 80, 5, 35.051, { depth: 8 }), 373.181, 376.293969],
+    ["bay80x60 r8", bay(80, 60, 8, 30.001), 96.597, 97.173228],
+    ["bay80 cx25 lands20/50", bay(80, 80, 5, 20.051), 79.607, 79.959519],
+    ["bay40x40 r5", bay(40, 40, 5, 15.051), 29.162, 29.438081],
   ];
-  for (const [name, l, flown] of noIsland) {
+  for (const [name, l, flown, pin] of noIsland) {
     test(`${name} no island: ring model, not MRR/shrink-sum (flown ${flown})`, () => {
       const got = estPocket(l, tool, st, null, 0, 0);
       expect(Math.abs(got - flown) / flown).toBeLessThan(0.02);
+      expect(got).toBeCloseTo(pin, 6);
     });
   }
 
-  const finish: [string, PlanInputLayer, number][] = [
-    ["bay80 finish", bay(80, 80, 5, 35.051), 22.011],
-    ["bay80x60 r8 finish", bay(80, 60, 8, 30.001), 18.622],
+  const finish: [string, PlanInputLayer, number, number][] = [
+    ["bay80 finish", bay(80, 80, 5, 35.051), 22.011, 22.210943],
+    ["bay80x60 r8 finish", bay(80, 60, 8, 30.001), 18.622, 18.822091],
   ];
-  for (const [name, l, flown] of finish) {
+  for (const [name, l, flown, pin] of finish) {
     test(`${name}: bay contour, not shrink-form (flown ${flown})`, () => {
       const got = estFinish(l, tool, st, []);
       expect(Math.abs(got - flown) / flown).toBeLessThan(0.02);
+      expect(got).toBeCloseTo(pin, 6);
     });
   }
+  test("bay+island finish: bay outer contour (flown 31.609, island residual §4)", () => {
+    const l = bay(80, 80, 5, 35.051, { islands: [isl(40, 40, 15)] });
+    expect(estFinish(l, tool, st, [])).toBeCloseTo(30.685397, 6);
+  });
 
   // Decision pins: bay+child and multi-island bay refuse to
   // MRR + fallthrough island entries on this base — exact
@@ -226,6 +234,9 @@ describe("bay host composition (v426bayhostcompose)", () => {
   });
   test("hostile: collapse below wall offset prices no bay rings", () => {
     expect(mut((l) => (l.est.loop_rings[0].collapse_mm = 1))).toBeCloseTo(96.647662, 6);
+  });
+  test("hostile: huge collapse capped at centred land, same price", () => {
+    expect(mut((l) => (l.est.loop_rings[0].collapse_mm = 1e9))).toBeCloseTo(131.753498, 6);
   });
   test("hostile: NaN perimeter never invents a bay price", () => {
     const l: any = bay(80, 80, 5, 35.051);

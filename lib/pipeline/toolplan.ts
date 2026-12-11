@@ -7025,6 +7025,100 @@ function ring0LoopLens(
 }
 
 
+/** Bay outer form (v426bayhostcompose): a rectangle W x H
+ * with a semicircular bay of radius r bulging from one side,
+ * proven from stored scalars alone — five 90-degree corner
+ * angles, perim = 2(bw+bh) + (pi-4)r solving r from the
+ * bbox, area = W*H + pi*r^2/2 confirming which bbox axis
+ * carries the bay (W the bay side's length, H the rect
+ * depth), no notches, shrink in the bay band when present
+ * (classifier reads ~7.2-7.4 at any r; a rect's 8 refuses).
+ * The centre offset is not carried: ring lengths are
+ * offset-independent except the d >= r gap chord, priced
+ * centred (bounded residual), and the ring-forming bound
+ * is loop_rings collapse_mm (the shorter mouth land,
+ * measured by the classifier) capped at the centred land.
+ * Anything unproven returns null and the caller keeps the
+ * MRR/shrink-sum price byte-identical. Island clipping
+ * against a bay needs the centre/side record
+ * (bayclipmirror's bay_outer_mm, not in this base), so
+ * bay+child and multi-island bay stay refused. */
+interface BayForm {
+  W: number;
+  H: number;
+  r: number;
+  collapse: number | null;
+}
+function bayOuterForm(e: PlanInputLayer["est"], grossArea?: number): BayForm | null {
+  const angles = e.corner_angles_deg ?? null;
+  if (angles === null || angles.length !== 5) return null;
+  if (!angles.every((a) => Number.isFinite(a) && Math.abs(a - 90) <= 0.5)) return null;
+  const bbox = e.bbox_mm ?? null;
+  if (!plausibleBbox(bbox)) return null;
+  const perim = e.perimeter_mm ?? 0;
+  // grossArea: estFinish's bay+island form — e.area_mm2 is
+  // net of the islands, the proof needs the outline area.
+  const area = grossArea ?? e.area_mm2 ?? 0;
+  if (!(perim > 0) || !Number.isFinite(perim) || !(area > 0) || !Number.isFinite(area)) {
+    return null;
+  }
+  if ((e.notches?.length ?? 0) > 0) return null;
+  const shrink = e.shrink ?? null;
+  if (shrink !== null && !(shrink > 6.5 && shrink < 8.0)) return null;
+  const bw = bbox[2] - bbox[0];
+  const bh = bbox[3] - bbox[1];
+  const r = (2 * (bw + bh) - perim) / (4 - Math.PI);
+  if (!(r > 0.05) || !Number.isFinite(r)) return null;
+  const tol = Math.max(0.1, 0.002 * area);
+  const fits: { W: number; H: number }[] = [];
+  for (const [W, H] of [
+    [bw, bh - r],
+    [bh, bw - r],
+  ] as [number, number][]) {
+    if (W > 2 * r + 0.02 && H > 0.02 && Math.abs(W * H + (Math.PI * r * r) / 2 - area) <= tol) {
+      fits.push({ W, H });
+    }
+  }
+  if (fits.length === 0) return null;
+  if (fits.length === 2 && Math.abs(fits[0]!.W - fits[1]!.W) > 0.02) return null;
+  const { W, H } = fits[0]!;
+  let collapse: number | null = null;
+  const rings = e.loop_rings;
+  if (Array.isArray(rings) && rings.length === 1) {
+    const c = rings[0]?.collapse_mm;
+    if (typeof c === "number" && Number.isFinite(c) && c > 0) collapse = c;
+  }
+  return { W, H, r, collapse };
+}
+
+/** True offset-ring length of a bay outline at inset d
+ * (generator pocketRings primitives, measured): the reflex
+ * mouth corners make it non-monotone, so perim - shrink*d
+ * decays far below the flown rings. Regimes: d <= r/2 the
+ * merged bay arc; r/2 < d < r two 270-degree mouth join
+ * arcs + the bay arc; d >= r one join arc of sweep
+ * 2pi - atan(2r/d) + the gap chord to the west mouth line
+ * (centred form). Caller proves d inside the ring-forming
+ * bound (collapse / centred land / min(W,H)/2). */
+function bayRingLen(bay: BayForm, d: number): number {
+  const { W, H, r } = bay;
+  if (d <= r / 2) {
+    const lines = 2 * (W + H) - 8 * d - 2 * Math.sqrt(Math.max(0, r * r - 2 * r * d));
+    const arc = (r - d) * (Math.PI + 2 * Math.asin(Math.min(1, d / Math.max(r - d, 1e-9))));
+    return lines + arc;
+  }
+  if (d < r) {
+    return 2 * (W + H) - 2 * r + Math.PI * r + (2 * Math.PI - 8) * d;
+  }
+  const lines = 2 * (W + H) - 2 * r - 8 * d;
+  const arc = d * (2 * Math.PI - Math.atan((2 * r) / d));
+  const hyp = Math.hypot(d, 2 * r);
+  const ex = W / 2 + r - (2 * r * d) / hyp;
+  const ey = H - (d * d) / hyp;
+  const chord = Math.hypot(ex - (W / 2 - r), ey - (H - d));
+  return lines + arc + chord;
+}
+
 export function estPocket(
   layer: PlanInputLayer,
   tool: PlanTool,
@@ -7337,7 +7431,62 @@ export function estPocket(
   let spanMm: number | null = null;
   let feedT = 0.0;
   let cutT: number;
-  if (slotR >= 0.7 && slotR <= 1.3 && perim > 0 && minWidth > 0) {
+  // Bay ring model (v426bayhostcompose): a proven bay outer
+  // with no island and no child outers prices its true
+  // offset rings (bayRingLen) out to the collapse bound,
+  // uncapped by the MRR — the area sweep is not a bound
+  // here, the reflex mouth join arcs keep ring lengths
+  // ~flat while the shrink-form sum decays (80x80 r5:
+  // MRR/shrink-sum 96.648 vs flown 131.157; cx25 lands
+  // 20/50 the bbox ring count over-priced +21%). Without a
+  // collapse record (old stored est) the land bound is
+  // unproven and the MRR/shrink-sum stands byte-identical.
+  // Bay+island/child/multi-island never reach here as a
+  // bay price: island_count/child guards refuse, and the
+  // island branch above already refused the bay angles.
+  let bayTailLen: number | null = null;
+  const bay =
+    contours === 1 && (e.island_count ?? 0) === 0 && (e.child_outers?.length ?? 0) === 0
+      ? bayOuterForm(e)
+      : null;
+  const bayBound =
+    bay !== null && bay.collapse !== null
+      ? Math.min(bay.collapse, bay.W / 2 - bay.r + 0.1)
+      : null;
+  if (bay !== null && bayBound !== null && genWallOff > 0 && genWallOff < bayBound) {
+    const ringLens: number[] = [];
+    for (let k = 0; ; k++) {
+      const d = genWallOff + k * pitch;
+      if (!(d < bayBound) || !(d < Math.min(bay.W, bay.H) / 2)) break;
+      ringLens.push(bayRingLen(bay, d));
+    }
+    if (ringLens.length === 0) {
+      cutT = mrrT;
+    } else {
+      bayTailLen = ringLens[0]!;
+      let ring0Ramp = 0.0;
+      for (let li = 0; li < nPasses; li++) {
+        const drop = Math.min((li + 1) * stepdown, depth) - Math.min(li * stepdown, depth);
+        ring0Ramp += Math.hypot(ringLens[0]!, drop);
+      }
+      const inner = ringLens.slice(1).reduce((s, x) => s + x, 0);
+      cutT = (inner * nPasses + ring0Ramp) / feed;
+      // Ring starts march the start corner's bisector: a
+      // bbox-corner start connects over sqrt(2)*pitch
+      // (ringFeedFactor reads 1 here — five 90s do not sum
+      // to the bay shrink); any other start keeps pitch.
+      const start = e.start_mm ?? null;
+      const cornerStart =
+        start !== null &&
+        bbox !== null &&
+        (Math.abs(start[0] - bbox[0]) <= 0.01 || Math.abs(start[0] - bbox[2]) <= 0.01) &&
+        (Math.abs(start[1] - bbox[1]) <= 0.01 || Math.abs(start[1] - bbox[3]) <= 0.01);
+      const fac = cornerStart ? Math.SQRT2 : 1.0;
+      const gapSum = traversedRingGaps(ringLens.length, pitch, toolR).reduce((a, b) => a + b, 0);
+      spanMm = gapSum * pitch * fac;
+      feedT = (gapSum * pitch * fac * nPasses) / feed;
+    }
+  } else if (slotR >= 0.7 && slotR <= 1.3 && perim > 0 && minWidth > 0) {
     // Ring count (V4.24 slot residuals): a ring at offset d survives
     // only while d < minWidth/2 — at d = minWidth/2 exactly the loop
     // has collapsed to a zero-width segment and offsetLoop returns
@@ -7746,9 +7895,11 @@ export function estPocket(
     }
     total += tailLen / feed;
   } else {
+    // A proven bay's bottom flat is its true ring-0 length,
+    // not the shrink-form decay (v426bayhostcompose).
     const ring0Base = ringLenAt(genWallOff);
     const ring0Linear = perim - sFactor * genWallOff;
-    const ring0Len = Math.max(
+    const ring0Len = bayTailLen ?? Math.max(
       0.0,
       trimContourAt(genWallOff) === null && ring0Linear > 0 && shrink0 !== null && plausibleShrink(shrink0, contours) && sFactor === shrink0
         ? ring0Linear + tipArcDelta(e.tip_arcs, genWallOff, perim)
@@ -13893,6 +14044,33 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
     contourPerim =
       aggregateTrimContour(layer, contours, toolR) ??
       (shrunk > 0 ? shrunk : perim - 2 * Math.PI * toolR * contours);
+    // Bay contour (v426bayhostcompose): a proven single-loop
+    // bay's finish contour is its true offset length at
+    // toolR, not the shrink-form decay (80x80 r5: 320.257
+    // vs 302.924 at d=3.175, estFinish 21.055 vs flown
+    // 22.011). Past the land/collapse bound the contour
+    // does not form and the shrink-form stands (the
+    // vanishing logic below zeroes a proven-vanished loop).
+    if (layer.operation === "pocket" && contours === 1 && toolR > 0) {
+      // Gross outline area: net area + island discs (pi/4 of
+      // bbox; a rect island misses the proof and refuses).
+      let gross = e.area_mm2 ?? 0;
+      for (const isl of e.islands ?? []) {
+        const ib = isl.bbox_mm;
+        if (Array.isArray(ib) && ib.every(Number.isFinite)) {
+          gross += (Math.PI / 4) * (ib[2] - ib[0]) * (ib[3] - ib[1]);
+        }
+      }
+      const bay = bayOuterForm(e, gross);
+      if (
+        bay !== null &&
+        toolR < bay.W / 2 - bay.r + 0.1 &&
+        toolR < Math.min(bay.W, bay.H) / 2 &&
+        (bay.collapse === null || toolR < bay.collapse)
+      ) {
+        contourPerim = bayRingLen(bay, toolR);
+      }
+    }
   } else {
     contourPerim = outerContourPerim(e, perim, contours, toolR);
   }
