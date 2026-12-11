@@ -1248,8 +1248,11 @@ export interface LayerEstimate {
    * corner (-1 otherwise, legacy 2-tuples carry none): a
    * land shorter than d flies off the additive price
    * (mouth miter / slope-or-arc trim / bridge switch by
-   * regime — outerContourPerim). Emitted only when
-   * non-empty, like
+   * regime — outerContourPerim). A record set whose
+   * charged corrections exceed perim + 1000*d*loops is
+   * inconsistent with the est (hostile extreme aspect)
+   * and prices Steiner per loop (v426vnotchbridgecap).
+   * Emitted only when non-empty, like
    * `contour_arcs`; the merge case concatenates per
    * outline. */
   contour_outer_v_notches?: ([number, number] | [number, number, number] | [number, number, number, number])[];

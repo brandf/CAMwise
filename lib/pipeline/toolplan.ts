@@ -9969,10 +9969,40 @@ function outerContourPerim(
   // threshold d - 0.05, against the opposite slope — the
   // incident edges sit exactly d from every arc point),
   // then the apex miter's join tolerance and inversion.
-  // Degenerate records price nothing.
-  for (const rec of e.contour_outer_v_notches ?? []) {
-    const [w, h] = rec;
-    if (!(w > 0) || !(h > 0) || !Number.isFinite(w) || !Number.isFinite(h)) continue;
+  // Degenerate records price nothing; malformed field /
+  // entry forms price nothing likewise — the absent-field
+  // factor, legit siblings standing — never throw or
+  // charge by coercion (v426vnotchbridgecap).
+  // Charged-term plausibility (v426vnotchbridgecap,
+  // facingvnotchcopy §4.1): the bridge term's 2d*tan(phi)
+  // is unbounded for a hostile extreme-aspect record
+  // ([[0.001,1e9]] priced estProfile 1.2698e12 s), but a
+  // legit record is consistent with the est it rides on —
+  // its slopes are outline segments (sum 2L <= perim) and
+  // its apex contributes -2*tan(phi) to contour_sharp,
+  // capped at 1000/loop by plausibleSharp (emission past
+  // the cap drops the record, sharpsourcecap) — so the
+  // charged corrections' total magnitude is bounded by
+  // perim + 1000*d*loops. Past that the record set is
+  // inconsistent and prices Steiner per loop, mirroring
+  // kinkjoinbogus's aggregate charged-term cap. Only
+  // charged regimes count; guard-passing records price
+  // no correction and stand.
+  const vField = e.contour_outer_v_notches;
+  const vRecords = (Array.isArray(vField) ? vField : []).filter(
+    (entry): entry is number[] =>
+      Array.isArray(entry) &&
+      typeof entry[0] === "number" &&
+      typeof entry[1] === "number" &&
+      Number.isFinite(entry[0]) &&
+      Number.isFinite(entry[1]) &&
+      entry[0] > 0 &&
+      entry[1] > 0,
+  );
+  let vCorrection = 0;
+  let vChargedAbs = 0;
+  for (const rec of vRecords) {
+    const [w, h] = rec as [number, number];
     if (rec.length === 3) {
       // Unequal V (v426unequalvtrim, nonrecttrimrecord
       // §4.3): [w, h, minArm], apex foot splitting the
@@ -10047,7 +10077,9 @@ function outerContourPerim(
         Math.max(-s1, -s2) > 2 * d + 5 ||
         (refuseA !== refuseC && yP > d && d * (t1 + t2) > w)
       ) {
-        exact += bridge;
+        vCorrection += bridge;
+        vChargedAbs += Math.abs(bridge);
+        if (vChargedAbs > perim + DEGENERATE_CONTOUR_SHARP_CAP * d * Math.max(1, contours)) return steiner;
         continue;
       }
       let local = 0;
@@ -10067,8 +10099,11 @@ function outerContourPerim(
         xEnd = 0;
         local += Math.hypot(xP - d * n1x, yP - d * n1y) + phi1 * d;
       }
-      exact +=
+      const unequalCorr =
         -(xStart - xEnd) + local + w - (L1 + L2) - (S - 2 * Math.tan(S / 2)) * d;
+      vCorrection += unequalCorr;
+      vChargedAbs += Math.abs(unequalCorr);
+      if (vChargedAbs > perim + DEGENERATE_CONTOUR_SHARP_CAP * d * Math.max(1, contours)) return steiner;
       continue;
     }
     const a = w / 2;
@@ -10129,7 +10164,7 @@ function outerContourPerim(
       regime = "C";
       corr = bridge;
     }
-    exact += corr;
+    let corrTotal = corr;
     const lands = rec.length >= 4 ? [rec[2], rec[3]] : [];
     const validLands = lands.filter(
       (g): g is number => g !== undefined && g >= 0 && Number.isFinite(g),
@@ -10147,26 +10182,34 @@ function outerContourPerim(
       for (const g of validLands) {
         if (g >= d) continue;
         if (regime === "C") {
-          exact += bridgeLand(g);
+          corrTotal += bridgeLand(g);
         } else if (regime === "B1" || regime === "B2") {
           const split =
             Math.min(g + w - dt, g + dt, regime === "B2" ? g + a : Infinity) < d - 0.05;
-          exact += split
+          corrTotal += split
             ? (g + w < d ? 0 : bridge - corr) + bridgeLand(g)
             : 2 * Math.max(0, d - g - dt);
         } else if (g < d - 0.05) {
           const split = Math.min(g + dt, g + w - d * Math.sin(phi)) < d - 0.05;
           if (!split) {
-            exact += (2 * Math.tan(phi / 2) - phi) * d + 2 * Math.max(0, d - g - dt);
+            corrTotal += (2 * Math.tan(phi / 2) - phi) * d + 2 * Math.max(0, d - g - dt);
           } else if (g >= d * (1 - Math.sin(phi))) {
-            exact += landE1(g);
+            corrTotal += landE1(g);
           } else {
-            exact +=
+            corrTotal +=
               (g - d + d * Math.sin(phi)) / Math.cos(phi) -
               phi * d - g + 2 * d + (d - g) * tan - d / Math.cos(phi);
           }
         }
       }
+    }
+    vCorrection += corrTotal;
+    vChargedAbs += Math.abs(corrTotal);
+    if (
+      vChargedAbs >
+      perim + DEGENERATE_CONTOUR_SHARP_CAP * d * Math.max(1, contours)
+    ) {
+      return steiner;
     }
   }
   let capAdjustmentCounted = false;
@@ -10643,6 +10686,7 @@ function outerContourPerim(
       }
     }
   }
+  exact += vCorrection;
   // Semicircular-bite vanish (v426concavearcbite, see above):
   // past d = r the bite arc drops and the moves fly the gap
   // chord; subtract the bounded moves term per theta = -pi arc
