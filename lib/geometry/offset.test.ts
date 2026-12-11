@@ -1645,3 +1645,130 @@ describe("offsetLoopAll single convex bump inward (v426singlebumpbridge)", () =>
     expect(first).not.toBe("[]");
   });
 });
+
+// v426bumpvalley (singlebumpbridge §4.1 residual): bumps n>=2 with
+// surviving arcs (|d| < r) drop the whole contour in offsetLoopAll.
+// At the valley cusp shared by two semicircular bumps the offset
+// endpoints sit antiparallel around the cusp (span exactly pi);
+// offsetPieces' smaller-angle rule picks the CCW sweep over the top
+// (outside the loop, through the strip between the walls), the
+// validity filter drops that arc whole, and the kept pieces stay an
+// open chain. The true valley arc sweeps CW under the cusp
+// (midpoint inside, distance |d| from the cusp). Census on base
+// fbc6db86: bumps n=2/3/4 [] at every d in -0.5..-6.35 (r3; also
+// r1.5/2/5/8, unequal chains [2,5,2] d=-1/-1.5, [6,2,6], [5,3],
+// bump+notch, CW input); bump n=1 and scallop n=1..3 inward fly.
+// Expected areas are the manual ideal boundary (inset rect + entry/
+// exit corner arcs + surviving bump arcs + valley arc(s), numeric
+// shoelace at 4000 steps/arc) — not stored pins. Sibling cells
+// (single bump |d| >= r, scallop3 d=5) assert base-gap-or-recovered.
+describe("offsetLoopAll bump valley surviving arcs (v426bumpvalley)", () => {
+  const line = (x1: number, y1: number, x2: number, y2: number): Seg =>
+    ({ kind: "line", p1: { x: x1, y: y1 }, p2: { x: x2, y: y2 } });
+  const arc = (cx: number, cy: number, r: number, a0: number, a1: number, ccw: boolean): Seg =>
+    ({ kind: "arc", c: { x: cx, y: cy }, r, a0, a1, ccw });
+  // Semicircular chain on the top edge of a 120x50 rect, cusps
+  // shared; ccw = bumps (protrude), cw = scallops (bites).
+  function chain(radii: number[], ccw = true, notch = false): Loop {
+    const segs: Seg[] = notch
+      ? [line(0, 0, 28, 0), line(28, 0, 28, 20), line(28, 20, 32, 20), line(32, 20, 32, 0), line(32, 0, 120, 0)]
+      : [line(0, 0, 120, 0)];
+    segs.push(line(120, 0, 120, 50));
+    let x = 80;
+    segs.push(line(120, 50, x, 50));
+    for (const r of radii) { segs.push(arc(x - r, 50, r, 0, Math.PI, ccw)); x -= 2 * r; }
+    segs.push(line(x, 50, 0, 50), line(0, 50, 0, 0));
+    return { layer: "", segs, closed: true };
+  }
+  function stats(loop: Loop, d: number): { n: number; area: number } {
+    const lobes = offsetLoopAll(loop, d);
+    return { n: lobes.length, area: lobeAreas(lobes)[0] ?? 0 };
+  }
+
+  test("bumps n=2/3 fly one lobe at surviving-arc d (valley arc under cusp)", () => {
+    for (const [loop, d, area] of [
+      [chain([3, 3]), -2, 5350.58],
+      [chain([3, 3]), -1, 5685.42],
+      [chain([3, 3]), -2.9, 5056.05],
+      [chain([3, 3, 3]), -2, 5357.86],
+    ] as [Loop, number, number][]) {
+      const s = stats(loop, d);
+      expect(s.n).toBe(1);
+      expect(Math.abs(s.area - area)).toBeLessThan(2);
+    }
+  });
+
+  test("unequal/radius-variant chains fly (valley endpoints cusp+-|d| any r)", () => {
+    for (const [loop, d, area] of [
+      [chain([2, 5, 2]), -1, 5705.56],
+      [chain([5, 3]), -2, 5371.14],
+      [chain([8, 8]), -4, 4832.0],
+    ] as [Loop, number, number][]) {
+      const s = stats(loop, d);
+      expect(s.n).toBe(1);
+      expect(Math.abs(s.area - area)).toBeLessThan(2);
+    }
+  });
+
+  test("composed forms fly: bump pair + notch, CW input", () => {
+    const a = stats(chain([3, 3], true, true), -2);
+    expect(a.n).toBe(1);
+    expect(a.area).toBeGreaterThan(4900);
+    expect(a.area).toBeLessThan(5350.58);
+    const cw: Loop = { ...chain([3, 3]), segs: [...chain([3, 3]).segs].reverse().map(segReverse) };
+    const b = stats(cw, -2);
+    expect(b.n).toBe(1);
+    expect(Math.abs(b.area - 5350.58)).toBeLessThan(2);
+  });
+
+  test("valley arc never gouges: lobe midpoints >= |d|-0.05 from boundary, inside", () => {
+    const loop = chain([3, 3]);
+    const lobes = offsetLoopAll(loop, -2);
+    expect(lobes.length).toBe(1);
+    const orig = loopPoints(loop);
+    const p = loopPoints({ segs: lobes[0]! });
+    for (let i = 0; i < p.length; i++) {
+      const a = p[i]!, b = p[(i + 1) % p.length]!;
+      const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      expect(distToLoop(mid, orig)).toBeGreaterThanOrEqual(2 - 0.05);
+      expect(pointInLoop(mid, orig)).toBe(true);
+    }
+  });
+
+  test("controls unmoved: single bump, scallops, outward span-pi vertices", () => {
+    for (const [loop, d, area] of [
+      [chain([3]), -2, 5343.29],
+      [chain([3, 3], false), -2, 5300.15],
+      [chain([3, 3], false), 5, 7764.8],
+      [chain([3, 3]), 2, 6728.46],
+      [chain([3], false), 5, 7774.94],
+    ] as [Loop, number, number][]) {
+      const s = stats(loop, d);
+      expect(s.n).toBe(1);
+      expect(Math.abs(s.area - area)).toBeLessThan(2);
+    }
+  });
+
+  test("sibling cells: base-gap-or-recovered, never a third state", () => {
+    const b1 = stats(chain([3]), -5); // singlebumpbridge run-of-1
+    expect(b1.n === 0 || (b1.n === 1 && Math.abs(b1.area - 4401.91) < 2)).toBe(true);
+    const s3 = stats(chain([3, 3, 3], false), 5); // socket/run cell
+    expect(s3.n).toBeLessThanOrEqual(1);
+  });
+
+  test("cross-shift: repeated/interleaved calls are byte-identical (no carried state)", () => {
+    const first = JSON.stringify(offsetLoopAll(chain([3, 3]), -2));
+    offsetLoopAll(chain([3], false), 5);
+    expect(JSON.stringify(offsetLoopAll(chain([3, 3]), -2))).toBe(first);
+    expect(first).not.toBe("[]");
+  });
+
+  test("legit vanish stays [] and hostile d never invents geometry", () => {
+    const tiny = polyLoop([{ x: 0, y: 0 }, { x: 0.4, y: 0 }, { x: 0.4, y: 0.4 }, { x: 0, y: 0.4 }]);
+    expect(offsetLoopAll(tiny, -0.25)).toEqual([]);
+    expect(offsetLoopAll(chain([3, 3]), -100)).toEqual([]);
+    expect(offsetLoopAll(chain([3, 3]), NaN)).toEqual([]);
+    expect(offsetLoopAll(chain([3, 3]), Infinity)).toEqual([]);
+    expect(offsetLoopAll(chain([3, 3]), -Infinity)).toEqual([]);
+  });
+});
