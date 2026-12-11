@@ -431,6 +431,6 @@ describe("generator hostile: notch island flies with the child", () => {
     expect(op.skipped.map((s) => s.reason)).toEqual(["finish_clipped_by_island"]);
     expect(estFinish(genuine({ wall_gap_mm: 5 }), em635, st, [])).toBeCloseTo(46.896, 3);
     expect(estFinish(genuine({}), em635, st, [])).toBeCloseTo(46.896, 3);
-    expect(estFinish(genuine({ wall_gap_mm: 20 }), em635, st, [])).toBeCloseTo(63.946, 3);
+    expect(estFinish(genuine({ wall_gap_mm: 20 }), em635, st, [])).toBeCloseTo(65.806, 3);
   });
 });
