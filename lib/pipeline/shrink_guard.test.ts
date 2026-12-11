@@ -528,11 +528,14 @@ describe("shrink large-plausible: trimmed-spike ring (shrinkguard §4.2)", () =>
         ],
       },
     });
-    // Base: 0. Steiner form measured on base: merged shrink
-    // 4*pi with ring shrinks 2*pi/8 (tail per ring).
+    // Base: 0. Steiner form measured on base: ring shrinks
+    // 2*pi/8 (tail per ring), merged shrink their sum
+    // (v426ramphorizshrinkdist: a plausible record sum that
+    // disagrees with the merged shrink is bogus and falls
+    // back merged, so the comparison form is sum-consistent).
     expect(estPocket(merged(132.066, LARGE, 8), em635, st0)).toBeCloseTo(89.867, 3);
     expect(estPocket(merged(132.066, LARGE, 8), em635, st0)).toBeCloseTo(
-      estPocket(merged(2 * STEINER, STEINER, 8), em635, st0),
+      estPocket(merged(STEINER + 8, STEINER, 8), em635, st0),
       9,
     );
   });
@@ -541,7 +544,7 @@ describe("shrink large-plausible: trimmed-spike ring (shrinkguard §4.2)", () =>
     // Merged linear ring-0 positive (659.008 - 132.066*3.175
     // > 0) so only the tail clamps on base: 350.900 vs the
     // Steiner-ring form 358.868 measured on base.
-    const tail = (r2: number): PlanInputLayer => ({
+    const tail = (r2: number, mergedShrink = 132.066): PlanInputLayer => ({
       layer: "TAIL",
       part: "P01",
       operation: "pocket",
@@ -553,7 +556,7 @@ describe("shrink large-plausible: trimmed-spike ring (shrinkguard §4.2)", () =>
         min_width_mm: 60,
         depth_mm: 6,
         bbox_mm: [0, 0, 200, 70],
-        shrink: 132.066,
+        shrink: mergedShrink,
         loop_count: 2,
         notches: [],
         loop_rings: [
@@ -563,8 +566,10 @@ describe("shrink large-plausible: trimmed-spike ring (shrinkguard §4.2)", () =>
       },
     });
     expect(estPocket(tail(LARGE), em635, st0)).toBeCloseTo(358.868, 3);
+    // Steiner comparison form sum-consistent (merged shrink
+    // 8 + 2*pi; v426ramphorizshrinkdist sum proof).
     expect(estPocket(tail(LARGE), em635, st0)).toBeCloseTo(
-      estPocket(tail(STEINER), em635, st0),
+      estPocket(tail(STEINER, 8 + STEINER), em635, st0),
       9,
     );
   });

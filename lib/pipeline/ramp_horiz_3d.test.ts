@@ -460,6 +460,9 @@ describe("bogus loop_rings fall back to merged (v426ramphorizmultiloop)", () => 
     // the fallback and lose the per-loop split.
     const got = estPocket(twoSlots([ring(84.001), ring(84.001)]), tool, st);
     expect(got).toBeGreaterThan(merged());
+  });
+});
+
 describe("loop_rings shrink distribution validation (v426ramphorizshrinkdist)", () => {
   // Same two 30x12 slots as the rampring0 describe: merged
   // perim 168, shrink 16, ring-0 merged 117.2, per-loop true

@@ -3067,6 +3067,11 @@ function pocketLoopRings(layer: PlanInputLayer, contours: number): LoopRingFit[]
     perimSum += r.perim_mm;
   }
   if (Math.abs(perimSum - perim) > 0.001 * contours + 0.001) return null;
+  // Shrink distribution gate (v426ramphorizshrinkdist)
+  // composed inside this validation: bogus shrink_i /
+  // sum-inconsistent records price as absent everywhere
+  // this reader routes (ramp, tail, entry, starts).
+  if (!loopRingsShrinkOk(layer, contours)) return null;
   return rings;
 }
 
@@ -3169,6 +3174,52 @@ function pocketEntryCount(
  * the filed residual, not this split. Absent/mismatched
  * records, or a single-loop layer (merged == per-loop), fall
  * back to the merged length as one term. */
+/** Per-loop shrink distribution proof (v426ramphorizshrinkdist,
+ * ramphorizmultiloop §4): the ramp split and the bottom tail
+ * read shrink_i per loop, so the distribution must be one the
+ * classifier could have emitted. loopShrink is abs-valued and
+ * finite, so every shrink_i is a finite number >= 0 (a
+ * negative/non-finite record is bogus even when the sum is
+ * preserved — Steiner substitution for it would break the
+ * sum). The merge sums shrink across loops at 3 dp per record,
+ * so when every shrink_i is plausible (<= 1000, the
+ * shrinkFactor cap) and the merged shrink is plausible, the
+ * record sum matches the merged value within 3 dp rounding —
+ * a plausible-sum mismatch (0+0 or 100+100 against merged 16)
+ * is proof the records are bogus and the merged form prices.
+ * A degenerate shrink_i (> 1000, the hairpin class) exempts
+ * the sum check: shrinkFactor prices it Steiner per loop by
+ * design (shrinkguard), and a genuine hairpin's merged shrink
+ * is itself degenerate. An absent/degenerate merged shrink
+ * likewise exempts the sum (the estProfile/estFinish guard
+ * pattern; the classifier emits merged shrink alongside the
+ * records, so this is stored/hand-written ests only). A
+ * sum-preserving plausible-but-wrong split (16+0 vs true 8+8)
+ * passes — indistinguishable from genuine unequal loops, the
+ * filed bound (battery_v426ramphorizshrinkdist §4). */
+function loopRingsShrinkOk(layer: PlanInputLayer, contours: number): boolean {
+  const rings = layer.est.loop_rings;
+  if (rings === undefined || rings.length !== contours || contours <= 1) return false;
+  let sum = 0;
+  let degenerate = false;
+  for (const r of rings) {
+    if (
+      r === null ||
+      typeof r !== "object" ||
+      typeof r.shrink !== "number" ||
+      !Number.isFinite(r.shrink) ||
+      r.shrink < 0
+    ) {
+      return false;
+    }
+    sum += r.shrink;
+    if (r.shrink > 1000) degenerate = true;
+  }
+  const merged = layer.est.shrink;
+  if (degenerate || merged === undefined || !plausibleShrink(merged, contours)) return true;
+  return Math.abs(sum - merged) <= 0.0015 * contours + 0.001;
+}
+
 function ring0LoopLens(
   layer: PlanInputLayer,
   contours: number,
@@ -4049,7 +4100,8 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
       const consistent =
         rings.every(
           (r) =>
-            r.perim_mm > 0 && Number.isFinite(r.perim_mm) && Number.isFinite(r.shrink),
+            r.perim_mm > 0 && Number.isFinite(r.perim_mm) &&
+            Number.isFinite(r.shrink) && r.shrink >= 0,
         ) &&
         Math.abs(perimSum - perim) <= tol &&
         (e.shrink === undefined ||
@@ -5001,7 +5053,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
       const consistent =
         rings.every((r, i) =>
           r.perim_mm > 0 && Number.isFinite(r.perim_mm) &&
-          Number.isFinite(r.shrink) && contours[i]! > 0 &&
+          Number.isFinite(r.shrink) && r.shrink >= 0 && contours[i]! > 0 &&
           (r.bbox_mm === undefined || validBox(r.bbox_mm))) &&
         typeof e.perimeter_mm === "number" && Number.isFinite(e.perimeter_mm) &&
         Math.abs(perimSum - e.perimeter_mm) <= tol &&
