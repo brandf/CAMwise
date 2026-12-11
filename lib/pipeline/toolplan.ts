@@ -11859,13 +11859,21 @@ function outerContourPerim(
  * loop_rings record (perim - shrink*wallOff, the helical
  * per-loop form). A wire whose offset vanishes flies no
  * contour and contributes none (survivingWires counts the
- * wires that fly at least one contour). Tab distribution
+ * wires that fly at least one contour; perWireCounts[i]
+ * is wire i's contribution — a null wire contributes its
+ * linear contour only when contour_i > 0, so perims alone
+ * neither proves a null survivor flies nor a null
+ * vanishing wire does not). Tab distribution
  * reads perims whenever the record is complete
- * (single-lobe/vanished-wire cases included); the entry
+ * (single-lobe/vanished-wire cases included), except
+ * under a proven partial vanish whose per-wire counts
+ * contradict the flown list (estProfile); the entry
  * terms read them only when a split is proven
  * (perims.length > contours and every wire surviving — a
  * vanished wire is offsetfailedwire's form, a single
- * surviving lobe prices as today). Null when the record
+ * surviving lobe prices as today) or, under that vanish,
+ * when perWireCounts prove perims is the flown list.
+ * Null when the record
  * is absent, incomplete, all-null, or bogus (incl.
  * implausible coordinates), when a null wire has no
  * complete loop_rings to price its contour from, or when
@@ -11875,7 +11883,12 @@ function lobeContourPerims(
   e: PlanInputLayer["est"],
   contours: number,
   wallOff: number,
-): { perims: number[]; survivingWires: number; outlineVanished: boolean[] } | null {
+): {
+  perims: number[];
+  survivingWires: number;
+  outlineVanished: boolean[];
+  perWireCounts: number[];
+} | null {
   const outlines = e.loop_outlines;
   if (!Array.isArray(outlines) || outlines.length !== contours) return null;
   if (!(wallOff > 0) || !Number.isFinite(wallOff)) return null;
@@ -11883,6 +11896,7 @@ function lobeContourPerims(
   const rings = e.loop_rings;
   const perims: number[] = [];
   const outlineVanished: boolean[] = [];
+  const perWireCounts: number[] = [];
   let survivingWires = 0;
   for (let i = 0; i < contours; i++) {
     const rec = outlines[i]!;
@@ -11900,6 +11914,9 @@ function lobeContourPerims(
       if (c > 0 && Number.isFinite(c)) {
         perims.push(c);
         survivingWires += 1;
+        perWireCounts.push(1);
+      } else {
+        perWireCounts.push(0);
       }
       // A null wire's linear c <= 0 is not an outlines proof
       // (serrated contour_i < 0 can still fly a lobe);
@@ -11920,6 +11937,7 @@ function lobeContourPerims(
     if (segs === null) return null;
     const lobes = offsetLoopAll({ layer: "", segs, closed: true }, -wallOff);
     if (lobes.length > 0) survivingWires += 1;
+    perWireCounts.push(lobes.length);
     outlineVanished.push(lobes.length === 0);
     for (const lobe of lobes) {
       let per = 0;
@@ -11933,7 +11951,7 @@ function lobeContourPerims(
       perims.push(per);
     }
   }
-  return { perims, survivingWires, outlineVanished };
+  return { perims, survivingWires, outlineVanished, perWireCounts };
 }
 /** The placed-0 diagonal extra, one decision
  * (v426tabbedfirstseg + v426grainfirstseg, tabbedplaced0
@@ -12529,13 +12547,32 @@ export function estProfile(layer: PlanInputLayer, toolIn: PlanTool, st: Toolplan
       }
     }
   }
-  // Entry terms gate on a proven split (or a proven partial
-  // vanish, whose flown list is lobeRecord.perims); tab
-  // distribution below reads lobeRecord.perims ungated.
+  // Entry/helical terms gate on a proven split. Under a
+  // proven partial vanish they may read lobeRecord.perims
+  // only when per-wire counts prove perims IS the flown
+  // list — every survivor contributes >= 1 contour, every
+  // vanishing wire 0 (verifier §5: a null serrated survivor
+  // with contour_i <= 0 contributes none and its bundle
+  // dropped, under by 5.530000; a null vanishing wire with
+  // contour_i > 0 contributes one and its bundle stayed,
+  // over by 5.235238; a count-only gate admits the swap of
+  // the two). Otherwise effContours prices the bundle and
+  // the wire-order loopContours the helical hypot. The split arm
+  // must not bypass this: a split survivor plus a
+  // perims-carrying vanishing wire is not provably flown.
+  const perimsProvablyFlown =
+    vanishing.size > 0 &&
+    lobeRecord !== null &&
+    lobeRecord.perWireCounts.every((n, i) =>
+      vanishing.has(i) ? n === 0 : n >= 1,
+    );
   const lobePerims =
     lobeRecord !== null &&
-    lobeRecord.perims.length > effContours &&
-    lobeRecord.survivingWires === effContours
+    lobeRecord.perims.length > 0 &&
+    (vanishing.size > 0
+      ? perimsProvablyFlown
+      : lobeRecord.perims.length > contours &&
+        lobeRecord.survivingWires === contours)
       ? lobeRecord.perims
       : null;
   const flown = lobePerims !== null ? lobePerims.length : effContours;
@@ -13083,22 +13120,33 @@ export function estProfile(layer: PlanInputLayer, toolIn: PlanTool, st: Toolplan
     // vanished-wire cases included), else the positive
     // per-loop contours (v426tabbedperloopperim), else the
     // even split. The entry terms above gate stricter
-    // (proven split only, v426tabbedlobeentry).
+    // (proven split only, v426tabbedlobeentry). One
+    // exception (v426profilevanishloops verifier §5): under
+    // a proven partial vanish whose per-wire counts reject
+    // perims as the flown list, perims is KNOWN wrong for
+    // tabs too (serrated survivor omitted / vanishing wire
+    // included), so distribution falls back to the positive
+    // vanishingContours via loopContours below. Without a
+    // vanishing proof the ungated read stands pre-existing
+    // (battery §4 residual: the same omission/inclusion is
+    // unprovable there, and tabbedlobesplit's
+    // single-lobe/vanished-wire forms price on it).
     // An empty perims list is an offset-failed wire: tab
     // distribution over no flown contours prices no tab
     // verticals (tabbedlobesplit vert-0 form).
     // With a vanishing proof, lobeRecord.perims is the
-    // flying list only when its surviving-wire count
-    // matches the flying count (a null-outline vanishing
-    // wire could otherwise re-enter via its linear
-    // contour); else distribute over the flying per-loop
-    // contours / even split (v426profilevanishbundle
-    // §4.1: tabs distribute over flying loops only).
+    // flying list only when per-wire counts prove it
+    // (lobePerims gate above); a rejected perims is known
+    // wrong for tabs too, so distribution falls back to
+    // the flying per-loop contours / even split
+    // (v426profilevanishbundle §4.1).
     const tabPerims =
-      lobeRecord !== null &&
-      (vanishing.size === 0 || lobeRecord.survivingWires === effContours)
-        ? lobeRecord.perims
-        : null;
+      vanishing.size > 0 && lobePerims === null
+        ? null
+        : lobeRecord !== null &&
+            (vanishing.size === 0 || lobeRecord.survivingWires === effContours)
+          ? lobeRecord.perims
+          : null;
     if (
       useTabs &&
       tabs!.length_mm > 0.01 &&

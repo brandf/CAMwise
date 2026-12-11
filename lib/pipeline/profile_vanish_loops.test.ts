@@ -176,6 +176,103 @@ describe("estProfile partial multi-loop vanishing", () => {
     expect(estProfile(ref, tool, st)).toBeCloseTo(42.972673, 6);
   });
 
+  // Verifier §5 (Dec 11): lobeRecord.perims is NOT the flown
+  // list in general — a null survivor with contour_i <= 0
+  // contributes no perim, a null vanishing wire with
+  // contour_i > 0 contributes one. Entry/helical may read
+  // perims only when per-wire counts prove every survivor
+  // contributes >= 1 and every vanishing wire 0; otherwise
+  // effContours/vanishingContours price (and tab
+  // distribution falls back to the positive vanishing
+  // contours, not the ungated perims).
+  const rect40 = [
+    ["L", 0, 0, 40, 0],
+    ["L", 40, 0, 40, 40],
+    ["L", 40, 40, 0, 40],
+    ["L", 0, 40, 0, 0],
+  ];
+  test("serrated survivor omitted from perims: bundle not dropped", () => {
+    // Serrated ring 300/100 (contour_i -17.5) + recorded
+    // 40x40 survivor + vanishing small null wire. Pre-fix
+    // flown = perims.length = 1: 16.420495, under the
+    // survivor-only ref by 5.530000.
+    const partial = L({
+      perimeter_mm: 478.85,
+      depth_mm: 8,
+      loop_count: 3,
+      shrink: 114.283,
+      loop_rings: [ring(300, 100), bigR, small],
+      loop_outlines: [null, rect40, null] as PlanInputLayer["est"]["loop_outlines"],
+    });
+    const ref = L({
+      perimeter_mm: 460,
+      depth_mm: 8,
+      loop_count: 2,
+      shrink: 108,
+      loop_rings: [ring(300, 100), bigR],
+      loop_outlines: [null, rect40] as PlanInputLayer["est"]["loop_outlines"],
+    });
+    expect(estProfile(partial, tool, st)).toBeCloseTo(
+      estProfile(ref, tool, st),
+      9,
+    );
+    expect(estProfile(ref, tool, st)).toBeCloseTo(21.950495, 6);
+  });
+
+  test("mirror: vanishing null wire in perims, bundle not retained", () => {
+    // Vanishing null wire perim 19 shrink 2 (contour_i
+    // +12.65) + recorded 40x40 survivor. Pre-fix flown =
+    // perims.length = 2: 23.405733, over the survivor-only
+    // ref by 5.235238.
+    const partial = L({
+      perimeter_mm: 179,
+      depth_mm: 8,
+      loop_count: 2,
+      shrink: 10,
+      loop_rings: [bigR, ring(19, 2)],
+      loop_outlines: [rect40, null] as PlanInputLayer["est"]["loop_outlines"],
+    });
+    const ref = L({
+      perimeter_mm: 160,
+      depth_mm: 8,
+      loop_count: 1,
+      shrink: 8,
+      loop_rings: [bigR],
+    });
+    expect(estProfile(partial, tool, st)).toBeCloseTo(
+      estProfile(ref, tool, st),
+      9,
+    );
+    expect(estProfile(ref, tool, st)).toBeCloseTo(18.170495, 6);
+  });
+
+  test("composition swap: perims count matches, wires do not", () => {
+    // Serrated survivor omitted AND vanishing null wire
+    // included: perims.length == effContours, so a count
+    // gate alone admits the swap; per-wire counts reject.
+    const partial = L({
+      perimeter_mm: 479,
+      depth_mm: 8,
+      loop_count: 3,
+      shrink: 110,
+      loop_rings: [ring(300, 100), bigR, ring(19, 2)],
+      loop_outlines: [null, rect40, null] as PlanInputLayer["est"]["loop_outlines"],
+    });
+    const ref = L({
+      perimeter_mm: 460,
+      depth_mm: 8,
+      loop_count: 2,
+      shrink: 108,
+      loop_rings: [ring(300, 100), bigR],
+      loop_outlines: [null, rect40] as PlanInputLayer["est"]["loop_outlines"],
+    });
+    expect(estProfile(partial, tool, st)).toBeCloseTo(
+      estProfile(ref, tool, st),
+      9,
+    );
+    expect(estProfile(ref, tool, st)).toBeCloseTo(21.950495, 6);
+  });
+
   test("tab-less partial == survivor-only", () => {
     expect(estProfile(partialRings(), tool, stTabless)).toBeCloseTo(
       estProfile(survivorCircle(), tool, stTabless),
