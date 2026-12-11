@@ -2837,7 +2837,11 @@ function islandContourLen(
  * a ~12.9 proof tol), leaving the bay contour shrink-form
  * (-1.1555 s on 80x80 r5 depth3, composed tree). Two forms
  * are provable from stored fields: disc — square bbox,
- * perim = pi*span — area pi/4*w*h; convex rect — perim =
+ * perim = pi*span, contour_factor absent (old record) or
+ * at the 2*pi cap (a concave island can read the same
+ * bbox/perim — dented octagon F 6.018, true area 232.458
+ * vs disc 706.858 — so a present factor below the cap, or
+ * non-finite/huge, refuses) — area pi/4*w*h; convex rect — perim =
  * 2(w+h) with contour_factor at the 2*pi cap — area w*h (a
  * convex body inside its bbox has perim <= 2(w+h), equality
  * only for the rectangle itself; an L island reads the same
@@ -2869,15 +2873,17 @@ export function islandGrossAreaMm2(
   if (!(w > 0) || !(h > 0) || !Number.isFinite(w * h)) return null;
   // 3 dp rounding on perim and bbox, scaled with size.
   const tol = Math.max(0.01, 0.001 * perim);
-  if (Math.abs(w - h) <= 0.002 && Math.abs(perim - Math.PI * w) <= tol) {
+  const f = isl.contour_factor;
+  const fAtCap =
+    typeof f === "number" && Number.isFinite(f) &&
+    f >= 2 * Math.PI - 0.001 && f <= 2 * Math.PI + 0.001;
+  if (
+    Math.abs(w - h) <= 0.002 && Math.abs(perim - Math.PI * w) <= tol &&
+    (f === undefined || fAtCap)
+  ) {
     return (Math.PI / 4) * w * h;
   }
-  const f = isl.contour_factor;
-  if (
-    typeof f === "number" && Number.isFinite(f) &&
-    f >= 2 * Math.PI - 0.001 && f <= 2 * Math.PI + 0.001 &&
-    Math.abs(perim - 2 * (w + h)) <= tol
-  ) {
+  if (fAtCap && Math.abs(perim - 2 * (w + h)) <= tol) {
     return w * h;
   }
   return null;

@@ -205,6 +205,16 @@ describe("bay+island finish (v426bayislandfinish)", () => {
     ).toBeCloseTo(Math.PI * 225, 6);
   });
 
+  test("disc claim with non-cap contour_factor refuses (concave/NaN/huge)", () => {
+    // Dented octagon: same 30x30 bbox, perim pi*30, F 6.018,
+    // true area 232.458 — not the disc 706.858.
+    for (const contour_factor of [6.018, 5.425, Number.NaN, 1e12]) {
+      expect(
+        islandGrossAreaMm2(disc(40, 40, 15, { contour_factor }) as never),
+      ).toBeNull();
+    }
+  });
+
   test("convex rect island area: w*h (square and non-square)", () => {
     expect(islandGrossAreaMm2(rectIsl({ contour_factor: 6.283 }) as never)).toBeCloseTo(900, 6);
     const wide = {
