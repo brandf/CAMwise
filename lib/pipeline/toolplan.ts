@@ -3167,6 +3167,22 @@ function estPocketFilled(
   // Interval ring model (unconditional, see header): rect
   // ring at inset d, forbidden intervals from ledges and
   // islands unioned on its perimeter; survivors are runs.
+  // Allocation-lean scratch (v426intervalringalloc): flat
+  // [start, end, ...] buffers for the forbidden / merged /
+  // surviving intervals, reused across the rings of one est
+  // call (reset by length per ring) instead of a tuple
+  // array per ring. They are never retained in a returned
+  // ring — run_lens / first_start / last_end stay fresh —
+  // so no state carries across rings or calls. Arithmetic
+  // and interval order are unchanged (stable insertion sort
+  // by start then end, the tuple sort's order); prices are
+  // bit-identical. Composes with filledperf's analytic
+  // intervals / hoisted obstacles / scalar edges, which
+  // leave these three arrays as the remaining per-ring
+  // allocation.
+  const forbScratch: number[] = [];
+  const mergedScratch: number[] = [];
+  const survScratch: number[] = [];
   const intervalRing = (d: number): FilledRing => {
     const rx0 = x0 + d, ry0 = y0 + d, rx1 = x1 - d, ry1 = y1 - d;
     // Scalar edges (v426filledperf): the four axis-aligned
@@ -3207,7 +3223,8 @@ function estPocketFilled(
       const u = eh > 0 ? Math.min(1, t / eh) : 0;
       return [rx0, ry1 + (ry0 - ry1) * u];
     };
-    const forbidden: [number, number][] = [];
+    const forbidden = forbScratch;
+    forbidden.length = 0;
     // Whether an island clips this ring (v426filledsamplerfrag):
     // pocketRings then re-segments the ring at its 1 mm island
     // clip before the 2 mm ledge clip, so the ledge sampler's
@@ -3263,7 +3280,7 @@ function estPocketFilled(
               t1 = ay < by ? (hi - ay) / edLen : (ay - lo) / edLen;
             }
             if (t1 > t0) {
-              forbidden.push([s0 + t0 * edLen, s0 + t1 * edLen]);
+              forbidden.push(s0 + t0 * edLen, s0 + t1 * edLen);
               if (ob.island) islandClips = true;
             }
             continue;
@@ -3293,32 +3310,51 @@ function estPocketFilled(
           const t0 = f(0) <= 0 ? 0 : root(0, tMin);
           const t1 = f(1) <= 0 ? 1 : root(1, tMin);
           if (t1 > t0) {
-            forbidden.push([s0 + t0 * edLen, s0 + t1 * edLen]);
+            forbidden.push(s0 + t0 * edLen, s0 + t1 * edLen);
             if (ob.island) islandClips = true;
           }
         }
       }
       s0 += edLen;
     }
-    forbidden.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-    const merged: [number, number][] = [];
-    for (const iv of forbidden) {
-      const last = merged[merged.length - 1];
-      if (last && iv[0] <= last[1] + 1e-9) last[1] = Math.max(last[1], iv[1]);
-      else merged.push([...iv]);
+    // Stable insertion sort of the flat pairs by start,
+    // then end (the tuple sort's comparator order; pair
+    // count is at most 4 edges x obstacles, so O(n^2) on a
+    // handful of pairs beats allocating a sort closure).
+    for (let i = 2; i < forbidden.length; i += 2) {
+      const a = forbidden[i]!, b = forbidden[i + 1]!;
+      let j = i - 2;
+      while (j >= 0 && (forbidden[j]! > a ||
+        (forbidden[j] === a && forbidden[j + 1]! > b))) {
+        forbidden[j + 2] = forbidden[j]!;
+        forbidden[j + 3] = forbidden[j + 1]!;
+        j -= 2;
+      }
+      forbidden[j + 2] = a;
+      forbidden[j + 3] = b;
+    }
+    const merged = mergedScratch;
+    merged.length = 0;
+    for (let i = 0; i < forbidden.length; i += 2) {
+      const a = forbidden[i]!, b = forbidden[i + 1]!;
+      const last = merged.length - 2;
+      if (last >= 0 && a <= merged[last + 1]! + 1e-9) {
+        merged[last + 1] = Math.max(merged[last + 1]!, b);
+      } else merged.push(a, b);
     }
     // Surviving intervals on the circle; a wrap interval
     // (forbidden touching both 0 and rectPerim) leaves one
     // surviving arc, handled by the complement walk.
-    const surviving: [number, number][] = [];
+    const surviving = survScratch;
+    surviving.length = 0;
     if (merged.length === 0) {
-      surviving.push([0, rectPerim]);
+      surviving.push(0, rectPerim);
     } else {
-      for (let i = 0; i < merged.length; i++) {
-        const end = merged[i]![1];
-        const nxt = merged[(i + 1) % merged.length]!;
-        const nxtStart = i + 1 < merged.length ? nxt[0] : nxt[0] + rectPerim;
-        if (nxtStart > end + 1e-9) surviving.push([end, nxtStart]);
+      for (let i = 0; i < merged.length; i += 2) {
+        const end = merged[i + 1]!;
+        const nxtStart = i + 2 < merged.length
+          ? merged[i + 2]! : merged[0]! + rectPerim;
+        if (nxtStart > end + 1e-9) surviving.push(end, nxtStart);
       }
     }
     // Sampler-missed fragments (v426filledsamplerfrag): the
@@ -3337,9 +3373,13 @@ function estPocketFilled(
     // exempt (islandClips above): their phase was re-segmented
     // by pocketRings' island clip.
     const edges = [{ len: ew }, { len: eh }, { len: ew }, { len: eh }];
-    const kept = islandClips || merged.length === 0
-      ? surviving
-      : surviving.filter(([sv, ev]) => {
+    const kept: number[] = [];
+    if (islandClips || merged.length === 0) {
+      kept.push(...surviving);
+    } else {
+      for (let ki = 0; ki < surviving.length; ki += 2) {
+        const sv = surviving[ki]!, ev = surviving[ki + 1]!;
+        const flies = (() => {
           let e0 = 0;
           for (const ed of edges) {
             if (ed.len > 0) {
@@ -3355,7 +3395,10 @@ function estPocketFilled(
             e0 += ed.len;
           }
           return false;
-        });
+        })();
+        if (flies) kept.push(sv, ev);
+      }
+    }
     const scale = ringLen / rectPerim;
     // Zero-main multi-gap traversal order
     // (v426sameedgemultigap, composed into the interval
@@ -3376,7 +3419,7 @@ function estPocketFilled(
     // (v426filledsamplerfrag): a dropped sub-step fragment
     // flies nothing and takes no place in the order.
     let ordered = kept;
-    if (islands.length === 0 && kept.length >= 3 && ledgeRects.length >= 2) {
+    if (islands.length === 0 && kept.length >= 6 && ledgeRects.length >= 2) {
       const bandH =
         ledgeRects.every((r) => r[1] === ledgeRects[0]![1] && r[3] === ledgeRects[0]![3]) &&
         ry0 >= ledgeRects[0]![1] - toolR && ry1 <= ledgeRects[0]![3] + toolR;
@@ -3385,11 +3428,11 @@ function estPocketFilled(
         ledgeRects.every((r) => r[0] === ledgeRects[0]![0] && r[2] === ledgeRects[0]![2]) &&
         rx0 >= ledgeRects[0]![0] - toolR && rx1 <= ledgeRects[0]![2] + toolR;
       if (bandH || bandV) {
-        const frags = kept.map(([sv, ev]) => ({
-          iv: [sv, ev] as [number, number],
-          start: pointAt(sv),
-          end: pointAt(ev),
-        }));
+        const frags: { iv: [number, number]; start: [number, number]; end: [number, number] }[] = [];
+        for (let fi = 0; fi < kept.length; fi += 2) {
+          const sv = kept[fi]!, ev = kept[fi + 1]!;
+          frags.push({ iv: [sv, ev], start: pointAt(sv), end: pointAt(ev) });
+        }
         const near = frags.map((f) =>
           bandH
             ? f.start[1] === ry0 && f.end[1] === ry0 && f.start[0] < f.end[0]
@@ -3420,7 +3463,7 @@ function estPocketFilled(
                 bandH ? b.start[0] - a.start[0] : b.start[1] - a.start[1],
               ),
           ];
-          ordered = [...circ.slice(1), circ[0]!].map((f) => f.iv);
+          ordered = [...circ.slice(1), circ[0]!].flatMap((f) => f.iv);
         }
       }
     }
@@ -3430,7 +3473,9 @@ function estPocketFilled(
     let prevEnd: [number, number] | null = null;
     let firstStart: [number, number] | null = null;
     let lastEnd: [number, number] | null = null;
-    for (const [sv, ev] of ordered) {
+    const whole = merged.length === 0;
+    for (let oi = 0; oi < ordered.length; oi += 2) {
+      const sv = ordered[oi]!, ev = ordered[oi + 1]!;
       const start = pointAt(sv);
       const end = pointAt(ev);
       if (prevEnd) {
@@ -3440,7 +3485,6 @@ function estPocketFilled(
       // Whole ring kept: ramp ends at the start, no chord.
       // Else forward chord only when ledge-safe (generator
       // decision); backward flat ends at the run start.
-      const whole = merged.length === 0;
       // AABB prefilter (v426stabbingindex): a ledge box
       // clear of the chord segment's AABB expanded by the
       // threshold is farther than the threshold from the
@@ -3466,10 +3510,12 @@ function estPocketFilled(
       lastEnd = prevEnd;
     }
     return {
-      ...base,
       runs: runLens.length,
       clipped: Math.max(0.0, ringLen - runLens.reduce((a, b) => a + b, 0)),
+      along_len: base.along_len,
       chord,
+      type: "closed",
+      a_lo: rx0, a_hi: rx1, cross_lo: ry0, cross_hi: ry1,
       first_start: firstStart ?? [rx0, ry0],
       last_end: lastEnd ?? [rx0, ry0],
       run_lens: runLens,
