@@ -123,18 +123,28 @@ const f = (m: Map<number, string>, c: number) => parseFloat(m.get(c) ?? "NaN");
 export function parseDxf(text: string): RawDxfEntity[] {
   const out: RawDxfEntity[] = [];
   let inEntities = false;
+  // BLOCKS guard (v426sigblockssection): block-definition
+  // geometry is not modelspace, whatever the block is named.
+  // A code 2 inside a BLOCK..ENDBLK pair or naming a
+  // BLOCK_RECORD record is a block name, never a section
+  // name — a block/record named ENTITIES must not flip the
+  // reader into ENTITIES and leak its geometry.
+  let inBlocks = false;
+  let blockDepth = 0;
+  let suppressName = false;
   let cur: RawDxfEntity | null = null;
   const flush = () => {
     if (cur) out.push(cur);
     cur = null;
   };
   for (const [code, val] of pairs(text)) {
-    if (code === 2 && val === "ENTITIES") {
-      inEntities = true;
-      continue;
-    }
     if (code === 2) {
-      inEntities = false;
+      if (blockDepth > 0 || suppressName) {
+        suppressName = false;
+        continue;
+      }
+      inEntities = val === "ENTITIES";
+      inBlocks = val === "BLOCKS";
       continue;
     }
     if (code === 0) {
@@ -142,13 +152,32 @@ export function parseDxf(text: string): RawDxfEntity[] {
       // loads "LINE " as LINE; v426sigdupgroupcode). Layer
       // names (code 8 / table) are never trimmed here.
       const val0 = val.trim();
+      suppressName = val0 === "BLOCK_RECORD";
       if (val0 === "SECTION") {
         flush();
+        blockDepth = 0;
         continue;
       }
       if (val0 === "ENDSEC") {
         flush();
         inEntities = false;
+        inBlocks = false;
+        blockDepth = 0;
+        continue;
+      }
+      if (inBlocks && val0 === "BLOCK") {
+        blockDepth++;
+        continue;
+      }
+      if (blockDepth > 0) {
+        if (val0 === "ENDBLK") {
+          blockDepth--;
+          suppressName = true;
+        }
+        continue;
+      }
+      if (inBlocks && val0 === "ENDBLK") {
+        suppressName = true;
         continue;
       }
       if (inEntities) {
@@ -172,24 +201,49 @@ export function parseDxf(text: string): RawDxfEntity[] {
 export function parseLwpl(text: string): RawLwPolyline[] {
   const out: RawLwPolyline[] = [];
   let inEntities = false;
+  // BLOCKS guard, as parseDxf (v426sigblockssection).
+  let inBlocks = false;
+  let blockDepth = 0;
+  let suppressName = false;
   let cur: RawLwPolyline | null = null;
   let px: number | null = null;
   let pendingBulge: number | null = null;
   for (const [code, val] of pairs(text)) {
-    if (code === 2 && val === "ENTITIES") {
-      inEntities = true;
-      continue;
-    }
     if (code === 2) {
-      inEntities = false;
+      if (blockDepth > 0 || suppressName) {
+        suppressName = false;
+        continue;
+      }
+      inEntities = val === "ENTITIES";
+      inBlocks = val === "BLOCKS";
       continue;
     }
     if (code === 0) {
       const val0 = val.trim(); // entity type, trimmed as parseDxf
+      suppressName = val0 === "BLOCK_RECORD";
       if (val0 === "SECTION" || val0 === "ENDSEC") {
         if (cur) out.push(cur);
         cur = null;
-        if (val0 === "ENDSEC") inEntities = false;
+        if (val0 === "ENDSEC") {
+          inEntities = false;
+          inBlocks = false;
+        }
+        blockDepth = 0;
+        continue;
+      }
+      if (inBlocks && val0 === "BLOCK") {
+        blockDepth++;
+        continue;
+      }
+      if (blockDepth > 0) {
+        if (val0 === "ENDBLK") {
+          blockDepth--;
+          suppressName = true;
+        }
+        continue;
+      }
+      if (inBlocks && val0 === "ENDBLK") {
+        suppressName = true;
         continue;
       }
       if (inEntities) {

@@ -58,6 +58,16 @@ export function parseDxf(text: string): { entities: DxfEntity[]; layers: string[
   let table = "";
   let current: DxfEntity | null = null;
   let inEntities = false;
+  // BLOCKS guard (v426sigblockssection), implemented here
+  // independently of the library: block-definition geometry
+  // is not modelspace, whatever the block is named. A code 2
+  // inside a BLOCK..ENDBLK pair (block name, ENDBLK name) or
+  // naming a BLOCK_RECORD record is a block name, never a
+  // section/table name — a block named ENTITIES must not
+  // leak its geometry, a block named TABLES must not turn
+  // its contents into table records.
+  let blockDepth = 0;
+  let suppressName = false;
 
   const flush = () => {
     // LAYER pseudo-entities carry no geometry — they only feed the
@@ -76,13 +86,16 @@ export function parseDxf(text: string): { entities: DxfEntity[]; layers: string[
     if (code === 0) {
       // Every 0-code ends the previous entity (or pseudo-entity).
       flush();
+      suppressName = value === "BLOCK_RECORD";
       if (value === "SECTION") {
         inEntities = false;
+        blockDepth = 0;
         continue;
       }
       if (value === "ENDSEC") {
         inEntities = false;
         section = "";
+        blockDepth = 0;
         continue;
       }
       if (value === "TABLE") {
@@ -90,6 +103,24 @@ export function parseDxf(text: string): { entities: DxfEntity[]; layers: string[
       }
       if (value === "ENDTAB") {
         table = "";
+        continue;
+      }
+      if (section === "BLOCKS" && value === "BLOCK") {
+        blockDepth++;
+        current = null;
+        continue;
+      }
+      if (blockDepth > 0) {
+        if (value === "ENDBLK") {
+          blockDepth--;
+          suppressName = true;
+        }
+        current = null;
+        continue;
+      }
+      if (section === "BLOCKS" && value === "ENDBLK") {
+        suppressName = true;
+        current = null;
         continue;
       }
       if (section === "TABLES" && value === "LAYER") {
@@ -108,6 +139,11 @@ export function parseDxf(text: string): { entities: DxfEntity[]; layers: string[
       current = null;
       continue;
     }
+    if (code === 2 && (blockDepth > 0 || suppressName)) {
+      // Block / ENDBLK / BLOCK_RECORD name: not a section.
+      suppressName = false;
+      continue;
+    }
     if (code === 2 && current === null) {
       // Section / table name.
       if (value === "ENTITIES") {
@@ -115,6 +151,8 @@ export function parseDxf(text: string): { entities: DxfEntity[]; layers: string[
         inEntities = true;
       } else if (value === "TABLES") {
         section = "TABLES";
+      } else if (value === "BLOCKS") {
+        section = "BLOCKS";
       } else if (section === "TABLES" && table === "") {
         table = value;
       }
