@@ -3800,7 +3800,24 @@ export function estPocket(
  * largest standard tool radius; kink45 stays trim-dominated
  * +3.65 at d = 6.35). |theta| >= pi (semicircular bite) is
  * excluded: 2*tan(theta/2) is unbounded and the generator
- * trims the filled bite — that over-price stands. */
+ * trims the filled bite — that over-price stands.
+ * Interaction
+ * (v426trimmergedloopnotch, trimnotchinteract §4.1): a
+ * notch that fills at d switches its loop to the trimming
+ * offsetter, which flies round mouth arcs at a shallow
+ * notch on the SAME loop instead of the rectangular detour
+ * the (4-pi)*d correction prices — over-price per shallow
+ * notch delta = 2h + 2s - 2d*asin(s/d), s = sqrt(2dh-h^2)
+ * (<= (4-pi)*d). On a merged layer (contours > 1) the
+ * record's loop tag ([w, h, loop], merge-offset by
+ * mergeLayerEstimate) proves same-loop vs split: delta
+ * subtracts per shallow notch whose loop also carries a
+ * valid filled record. All-or-nothing — any valid
+ * untagged/bogus-tagged record keeps the additive price
+ * for every notch (stored merged ests unchanged).
+ * Single-loop layers are trimnotchinteract's form (delta
+ * whenever a valid record fills, tags or not); this
+ * correction is merged-only so the two never double-count. */
 function outerContourPerim(
   e: PlanInputLayer["est"],
   perim: number,
@@ -3864,15 +3881,27 @@ function outerContourPerim(
   // the kink excess elsewhere on the outline, the notch
   // correction is its own decomposition. Degenerate records
   // (non-positive/non-finite width or depth) price nothing.
-  const notches = (e.contour_outer_notches ?? []).filter(
+  const notchRecords = (e.contour_outer_notches ?? []).filter(
     ([w, h]) => w > 0 && h > 0 && Number.isFinite(w) && Number.isFinite(h),
   );
-  // Filled+shallow interaction (v426trimnotchinteract,
-  // see the docstring): a filling notch puts the whole
-  // loop on the trimming offsetter, whose round mouth
-  // arcs shorten every shallow notch's detour by delta.
-  const trimPath = contours === 1 && notches.some(([w]) => d > w / 2);
-  for (const [w, h] of notches) {
+  // Filled+shallow interaction (v426trimnotchinteract +
+  // v426trimmergedloopnotch, see the docstring): contours===1
+  // a filling notch puts the whole loop on the trimming
+  // offsetter; contours>1 only loop-tagged same-loop pairs
+  // (every valid record tagged in range) subtract delta.
+  // The two forms are disjoint by contour count — never
+  // double-subtract.
+  const trimPath = contours === 1 && notchRecords.some(([w]) => d > w / 2);
+  const tagged =
+    contours > 1 &&
+    notchRecords.length > 0 &&
+    notchRecords.every(
+      (r) => r.length === 3 && Number.isInteger(r[2]) && r[2]! >= 0 && r[2]! < contours,
+    );
+  const filledLoops = new Set(
+    tagged ? notchRecords.filter(([w]) => d > w / 2).map((r) => r[2]!) : [],
+  );
+  for (const [w, h, loop] of notchRecords) {
     if (d > w / 2) {
       const s = h < d ? Math.sqrt(Math.max(0, 2 * d * h - h * h)) : Infinity;
       const bridge =
@@ -3880,7 +3909,7 @@ function outerContourPerim(
       exact -= 2 * h + (Math.PI - 4) * d - bridge;
     } else if (h < d) {
       exact += (4 - Math.PI) * d;
-      if (trimPath) {
+      if (trimPath || (tagged && filledLoops.has(loop!))) {
         const s = Math.sqrt(2 * d * h - h * h);
         exact -= 2 * h + 2 * s - 2 * d * Math.asin(s / d);
       }
@@ -7250,7 +7279,7 @@ export function fixFacingLayers(
         ...(pest.contour_arcs ? { contour_arcs: [...pest.contour_arcs] } : {}),
         ...(pest.contour_round_joins ? { contour_round_joins: [...pest.contour_round_joins] } : {}),
         ...(pest.contour_kink_joins ? { contour_kink_joins: [...pest.contour_kink_joins] } : {}),
-        ...(pest.contour_outer_notches ? { contour_outer_notches: [...pest.contour_outer_notches] } : {}),
+        ...(pest.contour_outer_notches ? { contour_outer_notches: pest.contour_outer_notches.map((r) => [...r] as typeof r) } : {}),
         ...(pest.contour_kink_joins_out ? { contour_kink_joins_out: [...pest.contour_kink_joins_out] } : {}),
         // V4.26 exitanchor: the profile est carries the
         // facing entry anchor so an appended facing prices

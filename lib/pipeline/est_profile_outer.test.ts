@@ -599,6 +599,9 @@ describe("estProfile/estFinish filled+shallow notch interaction (v426trimnotchin
       contour_outer_notches: [[0, 20], [Number.NaN, 20], [20, 1]],
     });
     expect(estProfile(L, tool, st)).toBeCloseTo(35.327, 3);
+  });
+});
+
 // v426trimmergedloopnotch (trimnotchinteract §4.1): merged
 // layers (loop_count > 1) with filled+shallow on the SAME
 // loop keep the additive over-price — the record carries no
@@ -677,7 +680,7 @@ describe("merged filled+shallow notch interaction (v426trimmergedloopnotch)", ()
     ).toBeCloseTo(70.701, 3);
   });
 
-  test("single-loop tagged: additive here (trimnotchinteract owns contours===1)", () => {
+  test("single-loop tagged: trimnotchinteract delta (contours===1 partition)", () => {
     // Partition pin: the sibling slice subtracts delta on
     // single-loop layers regardless of tags; this slice's
     // tagged correction is merged-only, so on this base the
@@ -690,6 +693,6 @@ describe("merged filled+shallow notch interaction (v426trimmergedloopnotch)", ()
       contour_round_joins: joins(8),
       contour_outer_notches: [[20, 1, 0], [4, 20, 0]],
     });
-    expect(estProfile(L, tool, st)).toBeCloseTo(33.359, 3);
+    expect(estProfile(L, tool, st)).toBeCloseTo(33.215, 3); // stacked measured: 33.359 additive - delta/feed 0.144
   });
 });

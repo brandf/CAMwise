@@ -1833,7 +1833,56 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
       // v426trimrecord: outer-notch trim records concatenate
       // (per outline), like contour_kink_joins — the estimator
       // reads them per notch, so the merged list is the union.
-      e0.contour_outer_notches = [...(e0.contour_outer_notches ?? []), ...((v as [number, number][]) ?? [])];
+      // v426trimmergedloopnotch: records may carry a loop tag
+      // ([w, h, loop]); the incoming tags offset by the
+      // accumulated loop_count (read before addLayer bumps
+      // it) so tags stay per-loop across the merge.
+      // All-or-nothing: if either side's valid records are
+      // not provably tagged within its own loop_count, or
+      // the accumulated loop_count is unknown (no offset can
+      // be proven — a rect loop without records still
+      // occupies an index), every tag strips and the
+      // estimator keeps the additive price. Degenerate
+      // records (non-positive/non-finite w/h) price nothing
+      // in the estimator and do not poison the tag set.
+      type Notch = [number, number] | [number, number, number];
+      const incomingNotches = (v as Notch[] | undefined) ?? [];
+      const e0Loops =
+        Number.isInteger(e0.loop_count) && (e0.loop_count ?? 0) > 0
+          ? e0.loop_count!
+          : undefined;
+      const inLoops =
+        Number.isInteger(incoming.loop_count) && (incoming.loop_count ?? 0) > 0
+          ? incoming.loop_count!
+          : undefined;
+      const provablyTagged = (recs: Notch[], loops: number | undefined) =>
+        loops !== undefined &&
+        recs.every(
+          (r) =>
+            !(r[0] > 0 && r[1] > 0 && Number.isFinite(r[0]) && Number.isFinite(r[1])) ||
+            (r.length === 3 &&
+              Number.isInteger(r[2]) &&
+              r[2]! >= 0 &&
+              r[2]! < loops),
+        );
+      const curNotches = e0.contour_outer_notches ?? [];
+      if (
+        e0Loops !== undefined &&
+        provablyTagged(curNotches, e0Loops) &&
+        provablyTagged(incomingNotches, inLoops)
+      ) {
+        e0.contour_outer_notches = [
+          ...curNotches.map((r) => [...r] as Notch),
+          ...incomingNotches.map(
+            (r) =>
+              (r.length === 3 ? [r[0], r[1], r[2]! + e0Loops] : [r[0], r[1]]) as Notch,
+          ),
+        ];
+      } else {
+        e0.contour_outer_notches = [...curNotches, ...incomingNotches].map(
+          (r) => [r[0], r[1]] as Notch,
+        );
+      }
     } else if (k === "contour_kink_joins_out") {
       // v426kinkfinish: outward kink-join records concatenate
       // (per outline), like contour_kink_joins.
@@ -5006,8 +5055,12 @@ async function classifySolid(
   );
   // Outer-notch trim records (v426trimrecord): [width, depth]
   // per rectangular notch, rounded like the other est fields.
-  const contourOuterNotches: [number, number][] = contour.outerNotches.map(
-    ([w, h]) => [pyRound(w, 3), pyRound(h, 3)],
+  // v426trimmergedloopnotch: a third element tags the loop
+  // (this outline is loop 0 of its layer; mergeLayerEstimate
+  // offsets tags when layers merge) so a merged layer can
+  // price the filled+shallow interaction per loop.
+  const contourOuterNotches: [number, number, number][] = contour.outerNotches.map(
+    ([w, h]) => [pyRound(w, 3), pyRound(h, 3), 0],
   );
   // Outward kink joins (v426kinkfinish): same inward
   // rounding, so the rounded descriptor never subtracts the
@@ -5145,7 +5198,7 @@ async function classifySolid(
         ...(contourArcs.length ? { contour_arcs: contourArcs } : {}),
         ...(contourRoundJoins.length ? { contour_round_joins: contourRoundJoins } : {}),
         ...(contourKinkJoins.length ? { contour_kink_joins: contourKinkJoins } : {}),
-        ...(contourOuterNotches.length ? { contour_outer_notches: contourOuterNotches } : {}),
+        ...(contourOuterNotches.length ? { contour_outer_notches: contourOuterNotches.map((r) => [...r] as [number, number, number]) } : {}),
         ...(contourKinkJoinsOut.length ? { contour_kink_joins_out: contourKinkJoinsOut } : {}),
         // V4.24 E3 entry/exit redesign + V4.26 exitanchor:
         // the facing's entry anchor — the design loop's
