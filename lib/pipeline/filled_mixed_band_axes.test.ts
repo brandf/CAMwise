@@ -142,4 +142,42 @@ describe("mixed-orientation ledges: no bands[0] frame (v426mixedbandaxes)", () =
     // Sampler-missed fragment bound (see header), not axes.
     expect(Math.abs(a - 141.420)).toBeLessThan(4.5);
   });
+
+  test("single-orientation controls unmoved (exact pins)", () => {
+    expect(price(60, 40, [TOP], 208, 2392)).toBeCloseTo(118.102187, 6);
+    expect(price(60, 40, [LEFT], 208, 2392)).toBeCloseTo(117.085492, 6);
+    // Multi-gap same-edge fragments (filled_band_chord form):
+    // two top slots, flown 123.151 — fragment summing is the
+    // interval union's, unchanged by mixed-orientation work.
+    const two = price(60, 40, [slot([14, 36, 16, 40]), slot([44, 36, 46, 40])], 216, 2384);
+    expect(two).toBeCloseTo(124.070738, 6);
+    expect(Math.abs(two - 123.151)).toBeLessThan(2.0);
+  });
+
+  test("hostile mixed descriptors stay bounded, never invent", () => {
+    const cases: Notch[][] = [
+      // NaN bbox: that ledge drops at isLedgeNotch, the
+      // surviving ledge prices alone.
+      [{ width_mm: 2, mouth_mm: 2, orig_mm: 10, bbox_mm: [NaN, 36, 31, 40] }, LEFT],
+      // Inverted bboxes: both drop (plausibleRecordBox), the
+      // unfilled branch prices — finite, no invented ledge.
+      [slot([31, 40, 29, 36]), slot([4, 21, 0, 19])],
+      // Huge covering ledge + a real one.
+      [slot([0, 0, 1e6, 1e6]), LEFT],
+      // Negative width drops that ledge only.
+      [{ width_mm: -2, mouth_mm: 2, orig_mm: 10, bbox_mm: [29, 36, 31, 40] }, LEFT],
+    ];
+    for (const notches of cases) {
+      const got = price(60, 40, notches, 216, 2384);
+      expect(Number.isFinite(got)).toBe(true);
+      expect(got).toBeGreaterThanOrEqual(0);
+    }
+  });
+
+  test("cross-shift: repeat pricing after other forms is identical", () => {
+    const first = price(60, 40, [TOP, LEFT], 216, 2384);
+    price(60, 40, [HDIV, VDIV], 282, 2334.4);
+    price(40, 60, [slot([36, 29, 40, 31]), slot([19, 0, 21, 4])], 216, 2384);
+    expect(price(60, 40, [LEFT, TOP], 216, 2384)).toBe(first);
+  });
 });
