@@ -8638,15 +8638,31 @@ function outerContourPerim(
     return steiner;
   }
   let b = 0;
+  // Round-join aggregate consistency (v426outwardroundjoinagg,
+  // conjunctive with the kink guards above/below in this one
+  // loop): scalar contour_round is exactly the joins' term
+  // sum theta + 2*tan(theta/2) (3 dp rounding; merge sums
+  // scalar + concatenates joins), so an aggregate
+  // inconsistent with the scalar in either direction is a
+  // bogus hand/stored record (10x[1.571,9999] under scalar
+  // 17.854 priced 16.640 vs legit 22.991) and prices Steiner.
+  // Tolerance: 0.001*(2+tan^2(theta/2)) per join (term
+  // derivative) + 0.001/loop scalar/merged rounding.
+  let joinTermSum = 0;
+  let joinTol = 0.001 * Math.max(1, contours);
   for (const join of joins ?? []) {
     if (!Array.isArray(join)) return steiner;
     const theta: unknown = join[0];
     if (typeof theta !== "number" || (theta !== 0 && !plausibleJoinTerm(theta))) {
       return steiner;
     }
-    b += 2 * Math.tan(theta / 2);
+    const tanTerm = 2 * Math.tan(theta / 2);
+    b += tanTerm;
+    joinTermSum += theta + tanTerm;
+    joinTol += 0.001 * (2 + (tanTerm / 2) ** 2);
   }
   if (b > DEGENERATE_CONTOUR_SHARP_CAP * Math.max(1, contours)) return steiner;
+  if (Math.abs(joinTermSum - e.contour_round) > joinTol) return steiner;
   let arcSweep = 0;
   for (const arc of e.contour_arcs ?? []) {
     if (!Array.isArray(arc)) return steiner;
