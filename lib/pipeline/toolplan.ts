@@ -2852,8 +2852,23 @@ export function segRectDistEst(
   // Caller only compares against this bound (v426filledperf):
   // a bbox separation past it proves the distance is too,
   // so the exact segment/rect computation is skipped.
+  // The default is +Infinity (v426segrectsafeabove pin):
+  // omitting the bound returns the exact distance, never
+  // a bbox separation (the filledperf -Infinity default
+  // returned the first axis separation, a lower bound).
   safeAbove = Infinity,
 ): number {
+  // Non-finite geometry is bogus, not far away
+  // (v426segrectsafeabove): a NaN endpoint with the
+  // other axis separating would otherwise return that
+  // axis's separation and read ledge-safe at the caller.
+  // NaN reads not-safe in the caller's >= comparison.
+  if (
+    !Number.isFinite(a[0]) || !Number.isFinite(a[1]) ||
+    !Number.isFinite(b[0]) || !Number.isFinite(b[1]) ||
+    !Number.isFinite(r[0]) || !Number.isFinite(r[1]) ||
+    !Number.isFinite(r[2]) || !Number.isFinite(r[3])
+  ) return NaN;
   const sepX = Math.max(r[0] - Math.max(a[0], b[0]), Math.min(a[0], b[0]) - r[2]);
   if (sepX > safeAbove) return sepX;
   const sepY = Math.max(r[1] - Math.max(a[1], b[1]), Math.min(a[1], b[1]) - r[3]);
@@ -2880,6 +2895,15 @@ export function segRectDistEst(
     const d3 = cross(a, b, c), d4 = cross(a, b, d);
     if (((d1 > 0) !== (d2 > 0)) && ((d3 > 0) !== (d4 > 0))) return 0;
     md = Math.min(md, ptSeg(a, c, d), ptSeg(b, c, d), ptSeg(c, a, b), ptSeg(d, a, b));
+  }
+  // Absurd finite scale (~1e200+): cross products
+  // overflow and md goes NaN even though the bbox
+  // separation is a finite lower bound on the distance
+  // (v426segrectsafeabove). Fall back to it — finite,
+  // and any bound at or below it keeps its boolean.
+  if (Number.isNaN(md)) {
+    const sep = Math.max(sepX, sepY);
+    if (Number.isFinite(sep) && sep > 0) return sep;
   }
   return md;
 }
