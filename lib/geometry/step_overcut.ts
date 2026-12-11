@@ -188,17 +188,95 @@ function stepOutwardAt(s: Seg, p: Pt): Pt {
   return { x: (dx / L) * sgn, y: (dy / L) * sgn };
 }
 
+// Critical samples beside the 1 mm grid (v426genstepextent, the
+// generator half of v426stepextentsample): extent along a segment
+// is piecewise-linear between deeper-region vertex projections, so
+// its minimum over a sub-segment is at a sub-segment end or just
+// inside a vertex projection. Two offsets per side: 1e-4 mm and
+// 0.025 mm — the march rides a boundary within the 0.02 tolerance,
+// so a sample 1e-4 inside a notch vertex still rides the notch
+// edge and reads full extent; the 0.025 sample is past the
+// tolerance and caps at the notch face, while the 1e-4 sample
+// catches shallow apex forms the wider offset steps over. Vertices
+// on the shared boundary itself (outward distance within the
+// tolerance) are excluded: they only mark shared-interval ends,
+// which the grid + bisection already splits, and a sub-sample
+// shared interval is shorter than two tool radii and cannot
+// overcut — excluding them keeps dense boundary wires (sampled
+// circles/splines) at grid cost. A narrow notch island between grid
+// samples (0.18 mm wide at y[50.06,50.24], samples at y=50/51)
+// otherwise reads full extent and the ring flies to the edge,
+// gouging the notch. Sample just inside each projection (±1e-4 mm
+// along the segment) for vertices in the extent band (outward
+// distance in [-tol, toolR] — a far wall past toolR cannot cap the
+// overcut), thinned to ~512 over the segment for dense
+// spline-approximated wires. The grid stays as backstop for
+// multi-region extent crossings between critical points.
+// Non-finite vertices project to NaN and are filtered by the range
+// checks.
+function criticalSamples(
+  s: Seg,
+  prepared: PreparedRegion[],
+  toolR: number,
+): { p: Pt; t: number }[] {
+  const ts: number[] = [];
+  const eat = (v: Pt): void => {
+    if (s.kind === "line") {
+      const L = dist(s.p1, s.p2);
+      if (!(L > 0)) return;
+      const ux = (s.p2.x - s.p1.x) / L, uy = (s.p2.y - s.p1.y) / L;
+      const dx = v.x - s.p1.x, dy = v.y - s.p1.y;
+      const sv = dx * ux + dy * uy;
+      const d = dx * uy - dy * ux; // outward (right) normal component
+      if (!(sv > 0 && sv < L && d > STEP_OVERCUT_TOL_MM && d <= toolR)) return;
+      for (const off of [1e-4, 0.025]) {
+        ts.push(sv / L - off / L, sv / L + off / L);
+      }
+    } else {
+      const span = s.ccw ? norm(s.a1 - s.a0) || TAU : -(norm(s.a0 - s.a1) || TAU);
+      const dx = v.x - s.c.x, dy = v.y - s.c.y;
+      const rad = Math.hypot(dx, dy);
+      const d = s.ccw ? rad - s.r : s.r - rad;
+      if (!(d > STEP_OVERCUT_TOL_MM && d <= toolR)) return;
+      const a = Math.atan2(dy, dx);
+      const rel = s.ccw ? norm(a - s.a0) : -norm(s.a0 - a);
+      const t = rel / span;
+      if (!(t > 0 && t < 1)) return;
+      for (const off of [1e-4, 0.025]) {
+        const eps = off / Math.max(1e-9, s.r * Math.abs(span));
+        ts.push(t - eps, t + eps);
+      }
+    }
+  };
+  for (const pr of prepared) {
+    for (const v of pr.region.pts) eat(v);
+    for (const isl of pr.region.islands ?? []) for (const v of isl) eat(v);
+  }
+  const inRange = ts.filter((t) => t > 0 && t < 1).sort((a, b) => a - b);
+  const stride = Math.max(1, Math.ceil(inRange.length / 512));
+  const out: { p: Pt; t: number }[] = [];
+  for (let i = 0; i < inRange.length; i += stride) {
+    const t = inRange[i]!;
+    if (s.kind === "line") {
+      out.push({ p: { x: s.p1.x + (s.p2.x - s.p1.x) * t, y: s.p1.y + (s.p2.y - s.p1.y) * t }, t });
+    } else {
+      const span = s.ccw ? norm(s.a1 - s.a0) || TAU : -(norm(s.a0 - s.a1) || TAU);
+      const a = s.a0 + span * t;
+      out.push({ p: { x: s.c.x + s.r * Math.cos(a), y: s.c.y + s.r * Math.sin(a) }, t });
+    }
+  }
+  return out;
+}
+
 // How far the deeper region extends past a sample point along the
 // outward normal (0 when the sample is not on any deeper region's
 // boundary). The march rides the boundary (a point on it counts as
 // inside), so the extent is the distance to the region's far wall;
 // an extent reaching within one march step of the tool radius
 // counts as the full radius. `into` names the regions attaining
-// the best extent. The extent is sampled at ~1 mm spacing and the
-// minimum over a sub-segment is taken, so a far wall that dips
-// between samples by more than the march step is the known
-// approximation here — for the straight parallel walls of a
-// staircase the extent is exact.
+// the best extent. The extent is sampled at ~1 mm spacing plus
+// vertex-projection critical samples (above) and the minimum over
+// a sub-segment is taken.
 function stepExtent(
   p: Pt,
   n: Pt,
@@ -288,13 +366,16 @@ export function stepOvercutOffsets(
     overcutDepth: segs.map(() => Infinity),
     into: [],
   });
-  if (!deeper.length || toolR <= 0) return noCut();
+  if (!deeper.length || !(toolR > 0) || !Number.isFinite(toolR)) return noCut();
   const prepared = deeper.map(prepareRegion);
   const outSegs: Seg[] = [];
   const outDepth: number[] = [];
   const intoSet = new Set<string>();
   for (const s of segs) {
-    const samples = stepSamples(s, STEP_OVERCUT_SAMPLE_MM);
+    const samples = [
+      ...stepSamples(s, STEP_OVERCUT_SAMPLE_MM),
+      ...criticalSamples(s, prepared, toolR),
+    ].sort((a, b) => a.t - b.t);
     const ext = samples.map((sm) => stepExtent(sm.p, stepOutwardAt(s, sm.p), prepared, toolR));
     if (s.kind === "arc") {
       const minExt = Math.min(...ext.map((e) => e.extent));
