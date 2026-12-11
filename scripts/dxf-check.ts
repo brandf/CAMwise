@@ -74,12 +74,19 @@ export function parseDxf(text: string): { entities: DxfEntity[]; layers: string[
   // in the exact LAYER table.
   let expectSectionName = false;
   let expectTableName = false;
+  // True only for a LAYER record started in the TABLES
+  // section. A LAYER inside ENTITIES is a hostile
+  // pseudo-entity (v426sigblockentlayer): it signs as an
+  // unknown (layer, type) and its code 2 is its name, never
+  // a layer-table record.
+  let layerRecord = false;
 
   const flush = () => {
-    // LAYER pseudo-entities carry no geometry — they only feed the
-    // layer-name list, which is collected separately.
-    if (current !== null && current.type !== "LAYER") entities.push(current);
+    // LAYER table records carry no geometry — they only feed
+    // the layer-name list, which is collected separately.
+    if (current !== null && !layerRecord) entities.push(current);
     current = null;
+    layerRecord = false;
   };
 
   for (let i = 0; i + 1 < lines.length; i += 2) {
@@ -94,7 +101,9 @@ export function parseDxf(text: string): { entities: DxfEntity[]; layers: string[
       flush();
       suppressName = value === "BLOCK_RECORD";
       expectSectionName = value === "SECTION";
-      expectTableName = value === "TABLE";
+      // A TABLE inside ENTITIES is a pseudo-entity: its
+      // code 2 is its name, not a table name.
+      expectTableName = value === "TABLE" && !inEntities;
       if (value === "SECTION") {
         inEntities = false;
         blockDepth = 0;
@@ -107,11 +116,11 @@ export function parseDxf(text: string): { entities: DxfEntity[]; layers: string[
         table = "";
         continue;
       }
-      if (value === "TABLE") {
+      if (value === "TABLE" && !inEntities) {
         table = "";
         continue;
       }
-      if (value === "ENDTAB") {
+      if (value === "ENDTAB" && !inEntities) {
         table = "";
         continue;
       }
@@ -138,6 +147,7 @@ export function parseDxf(text: string): { entities: DxfEntity[]; layers: string[
         // the layer name. Record it by starting a pseudo-entity
         // whose codes we read as the layer name below.
         current = { type: "LAYER", layer: "", codes: [] };
+        layerRecord = true;
         continue;
       }
       if (inEntities) {
@@ -166,7 +176,7 @@ export function parseDxf(text: string): { entities: DxfEntity[]; layers: string[
       continue;
     }
     if (current === null) continue;
-    if (current.type === "LAYER") {
+    if (layerRecord) {
       if (code === 2) layers.push(value);
       continue;
     }
