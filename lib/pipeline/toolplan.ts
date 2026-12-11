@@ -728,11 +728,25 @@ function plausibleOffsetDir(v: unknown): v is [number, number] {
  * of O(m) hosts per island; the worst case (an antichain
  * of hosts on the containment boundary) degrades to the
  * linear scan, never worse in order. Memory O(m) nodes.
- * Query semantics are exactly the scan's: box contains
- * inner within tol on every side, smallest area wins. */
+ * Query semantics are exactly the scan's, float for float:
+ * the leaf predicate is the scan's own form (inner >=
+ * outer - tol, inner <= outer + tol — the rearranged
+ * outer <= inner + tol differs at ulp boundaries), and
+ * the aggregate prune is conservative in that same form
+ * (a node is pruned only when its aggregate side, shifted
+ * by tol exactly as the scan shifts a host side, already
+ * excludes the query; IEEE subtraction/addition are
+ * monotone, so no host in a pruned node can pass the
+ * leaf). The optional wallGap is the planner scan's
+ * second condition, likewise evaluated in its exact form
+ * at the leaf (!(wallGap > min side gap + tol)) with a
+ * conservative aggregate prune: every host's min side gap
+ * is <= the min of the aggregate side gaps, so a node
+ * whose aggregate bound already fails holds no host that
+ * passes. Smallest area wins. */
 type HostBbox = [number, number, number, number];
 interface HostIndex<T> {
-  query(inner: HostBbox, tol: number): T | null;
+  query(inner: HostBbox, tol: number, wallGap?: number): T | null;
 }
 function buildHostIndex<T>(
   hosts: { box: HostBbox; value: T }[],
@@ -788,16 +802,23 @@ function buildHostIndex<T>(
       })))
     : null;
   return {
-    query(inner: HostBbox, tol: number): T | null {
+    query(inner: HostBbox, tol: number, wallGap?: number): T | null {
       if (root === null) return null;
       let best: Entry | null = null;
       const stack: Node[] = [root];
       while (stack.length > 0) {
         const node = stack.pop()!;
+        // Conservative aggregate prune in the scan's
+        // predicate form (see header): prune only when
+        // no host in the node can pass the leaf.
         if (
-          node.minX0 > inner[0] + tol || node.minY0 > inner[1] + tol ||
-          node.maxX1 < inner[2] - tol || node.maxY1 < inner[3] - tol
+          inner[0] < node.minX0 - tol || inner[1] < node.minY0 - tol ||
+          inner[2] > node.maxX1 + tol || inner[3] > node.maxY1 + tol
         ) continue;
+        if (wallGap !== undefined && wallGap > Math.min(
+          inner[0] - node.minX0, node.maxX1 - inner[2],
+          inner[1] - node.minY0, node.maxY1 - inner[3],
+        ) + tol) continue;
         if (best !== null && (
           node.minArea > best.area ||
           (node.minArea === best.area && node.minOrder >= best.order)
@@ -805,8 +826,12 @@ function buildHostIndex<T>(
         if (node.entries !== null) {
           for (const e of node.entries) {
             if (
-              e.box[0] <= inner[0] + tol && e.box[1] <= inner[1] + tol &&
-              e.box[2] >= inner[2] - tol && e.box[3] >= inner[3] - tol &&
+              inner[0] >= e.box[0] - tol && inner[1] >= e.box[1] - tol &&
+              inner[2] <= e.box[2] + tol && inner[3] <= e.box[3] + tol &&
+              (wallGap === undefined || !(wallGap > Math.min(
+                inner[0] - e.box[0], e.box[2] - inner[2],
+                inner[1] - e.box[1], e.box[3] - inner[3],
+              ) + tol)) &&
               (best === null || e.area < best.area ||
                 (e.area === best.area && e.order < best.order))
             ) best = e;
@@ -10272,10 +10297,15 @@ function islandFinishClip(
   // hosts on the parent, v426islandnotchattrib).
   // Eligible hosts once (valid, inside the layer bbox,
   // smaller than it — island-independent), stabbing-indexed
-  // past a small count (v426stabbingindex): the wall-gap
-  // bound wg <= min side gap + 0.002 is containment of the
-  // island box expanded by wg, so existence is one index
-  // query instead of a per-island scan over every child.
+  // past a small count (v426stabbingindex): existence is
+  // one index query instead of a per-island scan over
+  // every child. The index leaf evaluates the scan's two
+  // conditions in their exact float form (containment
+  // ib >= cb - 0.002 / ib <= cb + 0.002 and, for a valid
+  // wg, !(wg > min side gap + 0.002)) — not containment
+  // of the island box expanded by wg, which differs from
+  // the wg bound at ulp boundaries; its aggregate prune
+  // is conservative for both conditions.
   const eligibleHosts = lb === null ? [] : (e.child_outers ?? [])
     .map((child) => child.bbox_mm)
     .filter((cb) => validBox(cb) &&
@@ -10291,9 +10321,8 @@ function islandFinishClip(
     const wg = isl.wall_gap_mm;
     if (hostIndex !== null) {
       const g = typeof wg === "number" && Number.isFinite(wg) && wg >= 0
-        ? wg : 0;
-      return hostIndex.query(
-        [ib[0] - g, ib[1] - g, ib[2] + g, ib[3] + g], 0.002) !== null;
+        ? wg : undefined;
+      return hostIndex.query(ib, 0.002, g) !== null;
     }
     return (Array.isArray(e.child_outers) ? e.child_outers : []).some((child) => {
       const cb = child.bbox_mm;
