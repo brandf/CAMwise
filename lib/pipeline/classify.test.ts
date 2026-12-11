@@ -26,11 +26,16 @@
 // the only diffs. Re-baselined 2026-12-10
 // (v426facingarc9dp): facing_outlines_mm arc angles 6 dp ->
 // 9 dp on container P01/P02 + machined, measured fresh —
+// the only diffs. Re-baselined 2026-12-10
 // (v426tabbedfirstseg): first_seg_mm on the container
 // PROFILE_THRU ests ([314.159, 6.283, 12], the r50 circle)
 // and the machined PROFILE_THRU ([8.378, 1.047, 4]) /
 // THROUGH_CUT ([26, -2, 3.175]) ests, measured fresh —
-// the only diffs.) The reference DXF
+// the only diffs. Re-baselined 2026-12-10
+// (v426ringbboxemit): bbox_mm on every pocket loop_rings
+// record (container P01/P02 + machined 3 pockets, each the
+// layer bbox on these single-loop layers), measured fresh —
+// the only diffs. Re-baselined 2026-12-10
 // (v426offsetfailedwire): lobe_collapse_mm 4.011 on that
 // record, measured fresh — the only diff.) The reference DXF
 // signatures below are mldxf_dxf.dxf_signature() of those

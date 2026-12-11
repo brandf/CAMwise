@@ -5526,6 +5526,26 @@ async function classifySolid(
             })(),
             ...trimEventsField(segs, poly),
             ...(loopStartMm(segs) !== null ? { start_mm: loopStartMm(segs)! } : {}),
+            // v426ringbboxemit: this loop's own bbox on EVERY
+            // pocket ring (was island loops only,
+            // v426loopislandattr) — the merged layer bbox is
+            // the union over loops, so per-loop clip proof
+            // and stripped-record host inference
+            // (islandhostinfer §4.3) need every loop's sides
+            // to exclude non-host loops by containment.
+            // Same 3 dp form the island post-hoc wrote; the
+            // layout translation already shifts any ring
+            // bbox. A degenerate empty poly emits nothing.
+            ...(poly.length
+              ? {
+                  bbox_mm: [
+                    pyRound(Math.min(...xs), 3),
+                    pyRound(Math.min(...ys), 3),
+                    pyRound(Math.max(...xs), 3),
+                    pyRound(Math.max(...ys), 3),
+                  ] as [number, number, number, number],
+                }
+              : {}),
             // V4.24 E3 entry/exit redesign + V4.26 exitanchor:
             // this outline's entry anchor — the outward normal
             // and offset direction v at the design loop's
@@ -5857,20 +5877,8 @@ async function classifySolid(
       const rec = layers[layerIndex.get(name)!]!;
       rec.est.island_count = (rec.est.island_count ?? 0) + islandPolys.length;
       rec.est.islands = [...(rec.est.islands ?? []), ...islandRecs];
-      // v426loopislandattr: this loop's own bbox on its
-      // loop_rings record — the merged layer bbox is the
-      // union over loops, so the estimator's per-loop clip
-      // proof needs the loop's own sides. Emitted only on a
-      // loop carrying island(s): parity manifests carry
-      // loop_rings but no islands and stay byte-identical.
-      if (loopIndex >= 0 && poly.length && rec.est.loop_rings?.[loopIndex]) {
-        rec.est.loop_rings[loopIndex]!.bbox_mm = [
-          pyRound(Math.min(...xs), 3),
-          pyRound(Math.min(...ys), 3),
-          pyRound(Math.max(...xs), 3),
-          pyRound(Math.max(...ys), 3),
-        ];
-      }
+      // (Ring bbox_mm is emitted at ring creation for every
+      // pocket loop — v426ringbboxemit; no island post-hoc.)
       const s = loopStartMm(segs);
       const w = loopCcw(segs, poly);
       if (s !== null) {

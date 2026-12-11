@@ -644,17 +644,20 @@ export interface LoopRingFit {
    * (E3 falls back to the centroid). */
   start_mm?: [number, number];
   outward_mm?: [number, number];
-  /** This loop's own bbox (v426loopislandattr): the merged
-   * layer bbox is the union over loops, so the finish
-   * estimator's clipped-by-island proof needs the loop's
-   * own sides to place the proving side and the step-edge
-   * guard on a multi-loop layer. Emitted ONLY on a loop
-   * carrying island(s) — the conditional-emission pattern
-   * (parity manifests carry loop_rings but no islands, so
-   * they stay byte-identical); the layout translation
-   * shifts it into sheet frame like the island bboxes.
-   * Absent means no island attribution for this loop: the
-   * estimator prices as today. */
+  /** This loop's own bbox (v426loopislandattr, widened
+   * v426ringbboxemit): the merged layer bbox is the union
+   * over loops, so the finish estimator's clipped-by-island
+   * proof needs the loop's own sides to place the proving
+   * side and the step-edge guard on a multi-loop layer, and
+   * stripped-record host inference needs every loop's sides
+   * to exclude non-host loops by containment. Emitted on
+   * EVERY fresh pocket ring (THROUGH_CUT rings carry none —
+   * no islands, no inference consumer); the layout
+   * translation shifts it into sheet frame like the island
+   * bboxes. Absent (old/stored/hand records, degenerate
+   * poly) means that loop cannot be excluded: consumers
+   * price/refuse as today, and a bogus bbox never proves
+   * containment (validBox gates in toolplan). */
   bbox_mm?: [number, number, number, number];
   /** Offset direction vector at the outline's start (V4.26
    * exitanchor): v = fac*bisector (loopOffsetDirMm) — the

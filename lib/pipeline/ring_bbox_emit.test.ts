@@ -33,6 +33,8 @@ import { createKernel, type Kernel } from "../kernel/index.ts";
 import { classifyStep, type PartManifest } from "./classify.ts";
 import { jobDirFromPath } from "../model/job-store.ts";
 import type { ResolvedConfig } from "../model/config.ts";
+import { estFinish, makeEndmill, toolplanSettings, type PlanInputLayer } from "./toolplan.ts";
+import type { ToolplanConfig } from "../model/index.ts";
 
 const REPO = new URL("../../", import.meta.url).pathname;
 const TMP = join(REPO, "../tmp-scratch/v426ringbboxemit-test");
@@ -146,5 +148,51 @@ describe("fresh pocket loop_rings carry every loop's bbox_mm", () => {
     );
     expect(containing.length).toBe(1);
     expect(containing[0]).toBe(rings[0]!);
+  });
+});
+
+describe("stored/hand ring bbox hostile forms price as today", () => {
+  // Two R30 loops, loop 0 island gap 5 attributed (the
+  // est_finish_loop_island_attr form): valid or absent
+  // sibling bbox subtracts to the clean loop 12.203; a bogus
+  // sibling bbox (NaN / inverted) breaks the consistency
+  // gate and prices full 30.897 — it never proves anything.
+  const CFG: ToolplanConfig = {
+    feed_mm_s: null, finish_allowance_mm: 0.5, finish_corners: true,
+    max_corner_radius_mm: null, max_plans: 3, plunge_mm_s: null,
+    spindle_rpm: 20000,
+    standard_endmills_in: [0.5, 0.375, 0.25, 0.1875, 0.125, 0.0625],
+    standard_endmills_mm: [1, 0.8, 0.5], stepdown_mm: 3, stepover_pct: 40,
+    tool_change_seconds: 120,
+    tabs: { count: 4, enabled: true, length_mm: 5, thickness_mm: 3 },
+    max_endmill_ratio: 1 / 6, max_endmill_floor_mm: 6.35,
+  };
+  const st = toolplanSettings(CFG);
+  st._part_z_top = {};
+  const tool = makeEndmill(6.35, st);
+  type Bbox = [number, number, number, number];
+  const layer = (sibling?: Bbox): PlanInputLayer => ({
+    layer: "POCKET_D8.00", operation: "pocket", part: "P01",
+    start_depth: 0, cut_depth: 8, floor_z: 0,
+    est: {
+      perimeter_mm: 376.992, depth_mm: 8, loop_count: 2, shrink: 12.566,
+      bbox_mm: [20, 20, 200, 80],
+      loop_rings: [
+        { perim_mm: 188.496, shrink: 6.283, notches: [], collapse_mm: 30, bbox_mm: [20, 20, 80, 80] },
+        { perim_mm: 188.496, shrink: 6.283, notches: [], collapse_mm: 30,
+          ...(sibling !== undefined ? { bbox_mm: sibling } : {}) },
+      ],
+      island_count: 1,
+      islands: [{
+        perim_mm: 62.832, bbox_mm: [55, 40, 75, 60],
+        start_mm: [75, 50], outward_mm: [1, 0], loop_index: 0, wall_gap_mm: 5,
+      }],
+    },
+  });
+  test("valid / absent sibling bbox: 12.203; NaN / inverted: full 30.897", () => {
+    expect(estFinish(layer([140, 20, 200, 80]), tool, st, [])).toBeCloseTo(12.203, 3);
+    expect(estFinish(layer(undefined), tool, st, [])).toBeCloseTo(12.203, 3);
+    expect(estFinish(layer([Number.NaN, 20, 200, 80]), tool, st, [])).toBeCloseTo(30.897, 3);
+    expect(estFinish(layer([200, 80, 140, 20]), tool, st, [])).toBeCloseTo(30.897, 3);
   });
 });
