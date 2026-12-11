@@ -621,6 +621,44 @@ describe("estProfile bottom-notch trim records (v426shallowbottomtrim)", () => {
     expect(estProfile(L, tool, st)).toBeCloseTo(33.34, 2);
   });
 
+  // Fix round (verifier CC §5): a mouth arc split at a
+  // crossing but kept on both sides must not move the
+  // envelope entry/exit — only an arc whose earliest/latest
+  // kept piece misses the arc start/end does. Shipped form
+  // added ~mouth-width phantom contour on both cells below
+  // (corr +3.960 / +2.028 vs flown diff -0.026 / +0.055).
+  test("trap w4 bot1 h0.5 EM12.7 split-but-kept mouth arcs: no phantom entry/exit", () => {
+    const big = makeEndmill(12.7, st);
+    const L = layer({
+      perimeter_mm: 200.162, depth_mm: 8, loop_count: 1,
+      contour_sharp: 8, contour_round: 15.576,
+      contour_round_joins: [
+        [1.571, 25.025], [1.571, 11.525], [0.322, 2.775],
+        [0.322, 2.775], [1.571, 11.525], [1.571, 25.025],
+      ],
+      contour_outer_bottom_notches: [[4, 0.5, 0.5, 0.5, 0.5]],
+    });
+    // Flown contour 239.999 vs factor 240.025 at d 6.35:
+    // est at the factor price, not +3.960 contour over it.
+    expect(estProfile(L, big, st)).toBeCloseTo(29.553, 2);
+  });
+
+  test("gen [4,1,2,1.5,0.5] EM5 split-but-kept mouth arc: no phantom entry/exit", () => {
+    const em5 = makeEndmill(5, st);
+    const L = layer({
+      perimeter_mm: 201.859, depth_mm: 8, loop_count: 1,
+      contour_sharp: 7.659, contour_round: 18.24,
+      contour_round_joins: [
+        [1.571, 25.025], [1.571, 11.525], [1.107, 1.282],
+        [0.785, 0.553], [1.571, 11.525], [1.571, 25.025],
+      ],
+      contour_outer_bottom_notches: [[4, 1, 2, 1.5, 0.5]],
+    });
+    // Flown contour 216.338 vs factor 216.283 at d 2.5:
+    // est at the factor price, not +2.028 contour over it.
+    expect(estProfile(L, em5, st)).toBeCloseTo(31.791, 2);
+  });
+
   test("degenerate/hostile bottom records price nothing", () => {
     const L = trap([
       [0, 1, 20, 1, 20], [-4, 1, 20, 1, 20], [4, 1, 0, 1, 20],
