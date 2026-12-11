@@ -2577,7 +2577,8 @@ export function filledTrimEvents(
  * [1.53,1.54], standard offset 1.5 forms; w14 max 15.018
  * bands to ~21.0, widest 0.16; densified spline forms
  * monotone). A single value cannot carry that: the
- * classifier emits these intervals (contour_bands_mm) and
+ * classifier emits these intervals (collapse_bands_mm /
+ * contour_bands_mm) and
  * the estimator skip predicate consults them — a plan
  * offset inside a band forms, whatever the single value
  * says. Bands never lower a price: null gaps between bands
@@ -2615,26 +2616,27 @@ export function loopFormBandsMm(
   while (offsetLoop(loop, dir * hi) && guard < cap) { hi = hi * 2 + 0.1; guard++; }
   if (offsetLoop(loop, dir * hi)) return [];
   if (hi > top) return []; // bracket doubled: unscanned above top
-  let lo = 0;
-  for (let i = 0; i < 16; i++) {
-    const mid = (lo + hi) / 2;
-    if (offsetLoop(loop, dir * mid)) lo = mid; else hi = mid;
-    if (hi - lo < 1e-4) break;
-  }
-  const firstNull = hi;
-  if (firstNull >= top) return [];
+  // Scan from 0 for the first proven null, not bisection:
+  // a WIDE band (poly V-notch pocket [3.51,4.68] under a
+  // 15.1 bracket) catches the bisection midpoint inside the
+  // band and it converges to the band top, scanning above
+  // it finds nothing. Guard-step samples from 0 find the
+  // first null sample; forming samples after it are bands.
   const probeCap = 256;
   const step = dir < 0
-    ? Math.max(0.1, (top - firstNull) / probeCap)
-    : Math.max(0.05, (top - firstNull) / probeCap);
+    ? Math.max(0.1, top / probeCap)
+    : Math.max(0.05, top / probeCap);
   const samples: { d: number; forms: boolean }[] = [];
   for (let k = 1; k <= probeCap; k++) {
-    const d = firstNull + k * step;
+    const d = k * step;
     if (d > top + 1e-9) break;
     samples.push({ d: Math.min(d, top), forms: offsetLoop(loop, dir * Math.min(d, top)) !== null });
   }
+  const firstNullIdx = samples.findIndex((s) => !s.forms);
+  if (firstNullIdx < 0) return [];
+  const firstNull = samples[firstNullIdx]!.d;
   let lastForm = -1;
-  for (const s of samples) if (s.forms) lastForm = Math.max(lastForm, s.d);
+  for (const s of samples.slice(firstNullIdx)) if (s.forms) lastForm = Math.max(lastForm, s.d);
   if (lastForm < 0) return [];
   const tailStep = step / 5;
   for (let k = 1; k <= probeCap / 2; k++) {
@@ -2647,6 +2649,7 @@ export function loopFormBandsMm(
   const spans: Span[] = [];
   let prevNull = firstNull;
   for (let i = 0; i < samples.length; i++) {
+    if (samples[i]!.d <= firstNull) continue;
     const s = samples[i]!;
     if (!s.forms) { prevNull = s.d; continue; }
     const cur = spans[spans.length - 1];

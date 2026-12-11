@@ -670,17 +670,15 @@ export interface ChildOuterRecord {
   start_mm: [number, number];
   collapse_mm?: number;
   /** Forming intervals above the first proven null
-   * (v426pinchbandrecord): offsetLoop null-ness is
-   * non-monotone for pinched outlines — hairline form bands
-   * hide above the single value (and above the last band a
-   * step scan detects), so a plan offset inside a band forms
-   * whatever the single value says. Emitted only when
-   * form-after-null is detected (loopFormBandsMm, <=32
-   * intervals, edges rounded outward); absent means monotone
-   * or a record predating the field: price as today, never
-   * invented. Bands only ever charge: null gaps between
-   * bands are sampled null, not proven null, so no skip is
-   * taken on band evidence. */
+   * (v426polypocketbands poly form; v426pinchbandrecord
+   * emits the same field for geom outlines on stack):
+   * offsetLoop null-ness is non-monotone on pinched chord
+   * loops, so a ring can form at a wall offset above
+   * collapse_mm inside one of these [lo, hi] intervals —
+   * a collapse skip must not skip there. Bands never create
+   * a skip (null gaps are sampled null, not proven).
+   * Emitted only when detected; absent means monotone or a
+   * record predating the field, priced as before. */
   collapse_bands_mm?: [number, number][];
   /** The child outline's own narrow-slot notches
    * (pocketNotches, the loop_rings shape): the generator
@@ -862,17 +860,15 @@ export interface LoopRingFit {
    * never price a filled site (slot double-count). */
   filled_trim_events?: FilledTrimRecord[];
   /** Forming intervals above the first proven null
-   * (v426pinchbandrecord): offsetLoop null-ness is
-   * non-monotone for pinched outlines — hairline form bands
-   * hide above the single value (and above the last band a
-   * step scan detects), so a plan offset inside a band forms
-   * whatever the single value says. Emitted only when
-   * form-after-null is detected (loopFormBandsMm, <=32
-   * intervals, edges rounded outward); absent means monotone
-   * or a record predating the field: price as today, never
-   * invented. Bands only ever charge: null gaps between
-   * bands are sampled null, not proven null, so no skip is
-   * taken on band evidence. */
+   * (v426polypocketbands poly form; v426pinchbandrecord
+   * emits the same field for geom outlines on stack):
+   * offsetLoop null-ness is non-monotone on pinched chord
+   * loops, so a ring can form at a wall offset above
+   * collapse_mm inside one of these [lo, hi] intervals —
+   * a collapse skip must not skip there. Bands never create
+   * a skip (null gaps are sampled null, not proven).
+   * Emitted only when detected; absent means monotone or a
+   * record predating the field, priced as before. */
   collapse_bands_mm?: [number, number][];
   /** Entry anchor (V4.24 E3 entry/exit redesign): the outline's
    * start point (loopStartMm) and the unit OUTWARD normal there

@@ -126,7 +126,7 @@ describe("polyPocketCollapseFields emission", () => {
     const s = splineTop(0.5);
     const f = polyPocketCollapseFields(s.segs, s.poly);
     expect(f).not.toBeNull();
-    expect(f!.collapse_mm).toBeCloseTo(2.566, 3);
+    expect(f!.collapse_mm).toBeCloseTo(2.567, 3);
     expect(f!.collapse_bands_mm).toBeUndefined();
   }, 60000);
   test("coarse V-notch pocket: collapse 4.688, band covers wall 3.675", () => {

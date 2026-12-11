@@ -1323,6 +1323,67 @@ export function islandContourBandsMm(
   return loopFormBandsMm({ layer: "", segs: geomSegs, closed: true }, poly, 1);
 }
 
+/** Poly pocket collapse + forming bands (v426polypocketbands,
+ * polyislandbands §4.5): collapse_mm for a pocket/child
+ * outline carrying a poly seg, or null when it carries none
+ * (the geom path prices as today; pinchbandrecord emits
+ * collapse_bands_mm there on stack — complementary branches,
+ * one field). classSegsToGeomSegs refuses poly, so these
+ * records read 9999 and the estimator charged rings the
+ * generator never flies (60x40 spline-top pocket: chord
+ * collapse 2.566, pocketRings 0 rings at EM6.35, finish
+ * phantom 12.608 s). The generator offsets the DXF chord
+ * loop after fillNarrowSlots' collinear merge, so expand
+ * chords and merge collinear segments identically (exact
+ * cross <= 1e-9, same direction, 8 passes): a spike tip
+ * drawn as collinear poly chords then reads the geom spike
+ * collapse 3.316, not the raw-chord 1.005 that would skip
+ * flown rings. collapse_mm is loopCollapseMm (pinch guard
+ * included) ceil 3 dp / 9999 never-collapses, the geom
+ * convention. collapse_bands_mm is loopFormBandsMm dir=-1
+ * above the first proven null, emitted only when detected
+ * (coarse V-notch pocket band [3.51,4.68] covers wall
+ * 3.675; densified spline forms census monotone, no field).
+ * Cost cap: merged chord loops over 256 segs read 9999 with
+ * no bands (byte-identical to today; the guard + band scans
+ * are ~384 offset probes and per-probe cost grows with seg
+ * count — residual). Degenerate/hostile reads 9999. */
+export function polyPocketCollapseFields(
+  segs: ClassSeg[],
+  poly: Pt[],
+): { collapse_mm: number; collapse_bands_mm?: [number, number][] } | null {
+  if (!segs.some((s) => s.kind === "poly")) return null;
+  const chordSegs = polyIslandChordSegs(segs, poly);
+  if (!chordSegs) return { collapse_mm: 9999 };
+  let merged = [...chordSegs];
+  for (let pass = 0; pass < 8; pass++) {
+    let didMerge = false;
+    for (let i = 0; i < merged.length; i++) {
+      const a = merged[i]!;
+      const b = merged[(i + 1) % merged.length]!;
+      if (a.kind !== "line" || b.kind !== "line") continue;
+      const v1 = { x: a.p2.x - a.p1.x, y: a.p2.y - a.p1.y };
+      const v2 = { x: b.p2.x - b.p1.x, y: b.p2.y - b.p1.y };
+      const cross = v1.x * v2.y - v1.y * v2.x;
+      const dot = v1.x * v2.x + v1.y * v2.y;
+      if (Math.abs(cross) > 1e-9 || dot <= 0) continue;
+      merged.splice(i, 2, { kind: "line", p1: a.p1, p2: b.p2 });
+      didMerge = true;
+      break;
+    }
+    if (!didMerge) break;
+  }
+  if (merged.length > 256) return { collapse_mm: 9999 };
+  const loop = { layer: "", segs: merged, closed: true };
+  const c = loopCollapseMm(loop, poly);
+  const collapse_mm = Number.isFinite(c) ? Math.ceil(c * 1000) / 1000 : 9999;
+  if (collapse_mm >= 9999) return { collapse_mm };
+  const bands = loopFormBandsMm(loop, poly, -1);
+  return bands.length > 0
+    ? { collapse_mm, collapse_bands_mm: bands }
+    : { collapse_mm };
+}
+
 /** Expand a pocket floor outline outward by d (V4.17): the
  * pocket's WALL outline is the floor outline offset outward by
  * the floor-fillet radius — the generator cuts the wall at the
@@ -6999,11 +7060,17 @@ async function classifySolid(
             shrink: pyRound(loopShrink(poly), 3),
             ...(pocketTips.length > 0 ? { tip_arcs: pocketTips } : {}),
             notches,
-            collapse_mm: (() => {
+            // v426polypocketbands: a poly outline's collapse
+            // + bands on the flown chord loop; geom as today.
+            ...(() => {
+              const polyFields = polyPocketCollapseFields(segs, poly);
+              if (polyFields) return polyFields;
               const geom = classSegsToGeomSegs(segs, poly);
-              if (!geom) return 9999;
+              if (!geom) return { collapse_mm: 9999 };
               const c = loopCollapseMm({ layer: "", segs: geom, closed: true }, poly);
-              return Number.isFinite(c) ? Math.ceil(c * 1000) / 1000 : 9999;
+              return {
+                collapse_mm: Number.isFinite(c) ? Math.ceil(c * 1000) / 1000 : 9999,
+              };
             })(),
             ...trimEventsField(segs, poly),
             ...collapseBandsField(segs, poly),
@@ -7492,11 +7559,17 @@ async function classifySolid(
             // 9999 never-collapses) — estFinish prices no wall
             // contour when collapse <= toolR, the ring the
             // generator skips as tool_too_large.
-            collapse_mm: (() => {
+            // v426polypocketbands: poly child collapse +
+            // bands on the flown chord loop; geom as today.
+            ...(() => {
+              const polyFields = polyPocketCollapseFields(q.segs, q.poly);
+              if (polyFields) return polyFields;
               const geom = classSegsToGeomSegs(q.segs, q.poly);
-              if (!geom) return 9999;
+              if (!geom) return { collapse_mm: 9999 };
               const c = loopCollapseMm({ layer: "", segs: geom, closed: true }, q.poly);
-              return Number.isFinite(c) ? Math.ceil(c * 1000) / 1000 : 9999;
+              return {
+                collapse_mm: Number.isFinite(c) ? Math.ceil(c * 1000) / 1000 : 9999,
+              };
             })(),
             ...collapseBandsField(q.segs, q.poly),
             // v426fillednotchchild: the child's own notches —

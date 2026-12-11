@@ -2617,8 +2617,9 @@ interface FilledRing {
 /** Band proof (v426polyislandbands; same helper/name as
  * v426pinchbandrecord on stack): true iff plan offset d
  * lies inside a classifier-emitted forming interval
- * (contour_bands_mm — form-after-null bands above the
- * single contour_max_mm, loopFormBandsMm). A skip
+ * (contour_bands_mm / collapse_bands_mm — form-after-null
+ * bands above the single contour_max_mm / collapse_mm,
+ * loopFormBandsMm; v426polypocketbands pocket form). A skip
  * predicate must not skip at such a d whatever the single
  * value says; bands never create a skip (null gaps between
  * bands are sampled null, not proven null). Hostile/stored
@@ -14593,7 +14594,8 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
         child.collapse_mm >= 0 && child.collapse_mm <= vanishToolR &&
         !vanishRescuePossible(
           plausibleRecordBox(child.bbox_mm) ? child.bbox_mm : mergedVanishBb,
-          child.perimeter_mm, child.shrink)
+          child.perimeter_mm, child.shrink) &&
+        !bandFormsAt(child.collapse_bands_mm, vanishToolR)
       ) {
         vanishIslands.add(ii);
       }
@@ -14633,6 +14635,7 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
             typeof ring.collapse_mm === "number" &&
             Number.isFinite(ring.collapse_mm) &&
             ring.collapse_mm >= 0 && ring.collapse_mm <= vanishToolR &&
+            !bandFormsAt(ring.collapse_bands_mm, vanishToolR) &&
             !ring.notches.some((n) =>
               n !== null && typeof n === "object" && isLedgeNotch(n, vanishToolR)) &&
             !vanishRescuePossible(
@@ -15196,7 +15199,8 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
               typeof r.collapse_mm === "number" &&
               Number.isFinite(r.collapse_mm) &&
               r.collapse_mm >= 0 &&
-              r.collapse_mm <= toolR
+              r.collapse_mm <= toolR &&
+              !bandFormsAt(r.collapse_bands_mm, toolR)
             );
           });
         }
