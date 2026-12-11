@@ -10738,6 +10738,26 @@ function bottomNotchCorrection(
  * residual). Arc-bottom / spiral / hook trim carries no
  * record here and prices the factor — that residual
  * stands (the channel family).
+ * Trim-switch interaction (v426socketvtrim,
+ * socketmouthclosure §4.1): a hook socket whose mouth
+ * closes (theta < -pi-0.01, a = r*sin(phi/2), a < d < r)
+ * switches the loop to the trimming offsetter like a
+ * filled notch / bridging channel, so beside it a
+ * shallow notch subtracts the interaction delta above
+ * and a V-notch in the miter/spike regimes flies round
+ * mouth arcs — the bridge term replaces miter/spike
+ * (socket315+V4x10 spike-bridge 7.027 mm at d 3.175 on
+ * top of the mouth-closure term; V6x12 miter-bridge
+ * 1.398; filled-notch trigger beside a V measured
+ * exact likewise, trimPath carries all three).
+ * Generator switch measured between d-a 0.010 and
+ * 0.015 (tangency flip band below it flies the raw
+ * path), gate d > a + 0.0125. Single-loop only (merged
+ * arc/V records carry no loop tag); d <= a and d >= r
+ * keep the raw-loop terms. Sweep socket phi/r x V x d:
+ * 382/388 spike cases improve to |resid| <= 0.033 after
+ * closure+interaction, worsens only the tangency band;
+ * shallow sweep 271/275, same band.
  * Land interaction (v426trimnotchpairinteract): mouth
  * land to concave step corner shorter than d flies over
  * additive price (forms at correction site).
@@ -12104,9 +12124,24 @@ function outerContourPerim(
       return d > w / 2 && d >= clr && d < death;
     },
   );
+  // Closing hook socket (v426socketvtrim, see docstring):
+  // mouth join circles overlap once d passes a =
+  // r*sin(phi/2), switching the loop to the trimming
+  // offsetter; generator switch measured between d-a
+  // 0.010 and 0.015, gate at the midpoint. Bogus arcs
+  // already priced Steiner above (plausibleArc).
+  const socketClosing = (e.contour_arcs ?? []).some(
+    ([theta, r]) =>
+      theta < -Math.PI - 0.01 &&
+      theta >= -2 * Math.PI &&
+      r > 0 &&
+      Number.isFinite(r) &&
+      d > r * Math.sin(-theta / 2) + 0.0125 &&
+      d < r,
+  );
   const trimPath =
     contours === 1 &&
-    (anyFilled || anyBottomTrim || bridging.length > 0 || lobeCorr.length > 0 || gapCorr.length > 0 || lobeWindows.length > 0);
+    (anyFilled || anyBottomTrim || bridging.length > 0 || lobeCorr.length > 0 || gapCorr.length > 0 || lobeWindows.length > 0 || socketClosing);
   for (const corr of lobeCorr) exact -= corr;
   for (const rec of notchRecords) {
     const w = rec[0]!;
@@ -12519,7 +12554,8 @@ function outerContourPerim(
     let regime: "A" | "B1" | "B2" | "C" = "A";
     let corr = 0;
     if (refuses) {
-      if (d * tan - L > 2 * d + 5) { regime = "C"; corr = bridge; }
+      // Trim path (filled/bridging/closing socket): round mouth arcs fly, bridge replaces miter/spike (v426socketvtrim).
+      if (d * tan - L > 2 * d + 5 || trimPath) { regime = "C"; corr = bridge; }
       else if (d <= L / (tan - Math.tan(phi / 2))) {
         regime = "B1";
         corr = 2 * (2 * Math.tan(phi / 2) - phi) * d;

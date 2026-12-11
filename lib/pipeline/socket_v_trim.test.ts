@@ -94,10 +94,10 @@ const sockV = (
 const A = sockV([[-5.498, 5]], [[4, 10]]);
 
 describe("socket V trim interaction (v426socketvtrim)", () => {
-  test("socket315+V4x10 EM6.35: estProfile 43.830, estFinish 26.825 (not spike 44.533/27.229)", () => {
+  test("socket315+V4x10 EM6.35: estProfile 43.830, estFinish 26.761 (not spike 44.533/27.229)", () => {
     // I = spike-bridge = 7.027 mm at 3 charges / feed 30.
     expect(estProfile(A, tool, st)).toBeCloseTo(43.83, 3);
-    expect(estFinish(A, tool, st)).toBeCloseTo(26.825, 3);
+    expect(estFinish(A, tool, st)).toBeCloseTo(26.761, 3);
   });
 
   test("socket315+V6x12 miter regime EM6.35: estProfile 43.144 (not miter 43.284)", () => {
