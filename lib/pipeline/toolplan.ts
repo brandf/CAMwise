@@ -64,6 +64,7 @@ import {
 } from "../model/index.ts";
 import type { CutDirection, GrainDirection, ToolplanConfig, ToolplanTabs, FluteDirection } from "../model/index.ts";
 import { sanitizeDescriptors } from "./descriptors.ts";
+import { sanitizeVCarveStatsInPlace } from "./vcarve_stats_sanitize.ts";
 
 const INCH_TO_MM = 25.4;
 
@@ -17754,8 +17755,9 @@ export interface PlanJobLayersOptions {
  * never the suggested thickness, B1/B16); then planTools.
  * Caller-measured opts (multipart's pre-classify caps / bbox
  * min-dims) replace their derivations verbatim. MUTATES layers
- * (the facing fix-up) — stages.plan() relies on that;
- * replanJob clones first. */
+ * (the facing fix-up, and the vcarve-stat producer sanitize
+ * below) — stages.plan() relies on that; replanJob clones
+ * first. */
 export function planJobLayers(
   layers: (PlanInputLayer & FacingFixupLayer)[],
   parts: NonNullable<ReplanJobInput["parts"]>,
@@ -17765,6 +17767,19 @@ export function planJobLayers(
   planId = "",
   opts: PlanJobLayersOptions = {},
 ): PlanJobLayersResult {
+  // Producer sanitize (v426replanproducersanitize): stored /
+  // hand-written vcarve stats are cleaned at this seam — the
+  // one core stages.plan(), replanJob() (over its clone),
+  // multipart's final plan, and the no-layout profile pre-plan
+  // below all share — before any pricing, so hostile stats
+  // neither price (the estVCarve consumer guard already priced
+  // them at the absent fallback; cleaned prices are identical)
+  // nor persist into the job/manifest layers plan() writes.
+  // Caps/semantics are the shared sanitize module's (one caps
+  // table with descriptorproducerstats/producerstatsseams);
+  // legit/absent ests are byte-identical, and a second pass
+  // over carried layers is a no-op.
+  for (const L of layers) sanitizeVCarveStatsInPlace(L.est);
   const partMinDims: Record<string, number> =
     opts.partMinDims ??
     Object.fromEntries(
