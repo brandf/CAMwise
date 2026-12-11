@@ -1223,6 +1223,47 @@ function ringFilled(r: LoopRingFit, toolR: number): boolean {
   return ledges.length > 0 && plausibleLedgeSet(ledges, r.perim_mm);
 }
 
+/** The vanishing-loop proof shared by the finish readers
+ * (v426malformednotchasym, vanishislandcompose §4.1): a loop
+ * vanishes at this tool iff its collapse_mm is in [0, toolR]
+ * and no ledge notch fills it. Malformed notch entries prove
+ * nothing either way — the main flat/helical readers always
+ * stood on a null / non-object / non-finite-width-or-mouth
+ * entry, while the island reader ignored such entries and
+ * dropped the island on the mere absence of a well-formed
+ * ledge (its isLedgeNotch test also demands orig_mm/bbox the
+ * main readers never read, so a ledge width/mouth with a
+ * bogus orig/bbox priced the main loop and dropped its
+ * island: A 14.975389 / G 18.044201 against the legit-ledge
+ * 19.154090 / 23.018523). One proof for all three readers:
+ * notches must be an array whose every entry is an object
+ * with finite width_mm/mouth_mm, none filled by the
+ * width/mouth test alone. Legit forms (absent, wide,
+ * huge-finite, ledge) are unchanged; hostile collapse values
+ * are no proof. The child-host form keeps childFilledPerim's
+ * separate no-signal semantics (its main and island readers
+ * already share that one test). */
+function vanishingProven(collapse: unknown, notches: unknown, toolR: number): boolean {
+  if (!Array.isArray(notches)) return false;
+  if (
+    !notches.every(
+      (n) =>
+        n !== null && typeof n === "object" &&
+        Number.isFinite(n.width_mm) && Number.isFinite(n.mouth_mm),
+    )
+  ) return false;
+  const filled = notches.some(
+    (n) => n.width_mm < 2 * toolR && n.mouth_mm <= 2 * toolR,
+  );
+  return (
+    !filled &&
+    typeof collapse === "number" &&
+    Number.isFinite(collapse) &&
+    collapse >= 0 &&
+    collapse <= toolR
+  );
+}
+
 function isThroughCut(layer: PlanInputLayer): boolean {
   return layer.layer.includes("THROUGH_CUT");
 }
@@ -14989,12 +15030,8 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
           if (islandChild.has(ii)) return;
           const ring = vRings[vLoops === 1 ? 0 : isl.loop_index!]!;
           if (
-            typeof ring.collapse_mm === "number" &&
-            Number.isFinite(ring.collapse_mm) &&
-            ring.collapse_mm >= 0 && ring.collapse_mm <= vanishToolR &&
+            vanishingProven(ring.collapse_mm, ring.notches, vanishToolR) &&
             !bandFormsAt(ring.collapse_bands_mm, vanishToolR) &&
-            !ring.notches.some((n) =>
-              n !== null && typeof n === "object" && isLedgeNotch(n, vanishToolR)) &&
             !vanishRescuePossible(
               plausibleRecordBox(ring.bbox_mm) ? ring.bbox_mm : mergedVanishBb,
               ring.perim_mm, ring.shrink)
@@ -15394,34 +15431,16 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
         (e.shrink === undefined ||
           (Number.isFinite(e.shrink) && Math.abs(shrinkSum - e.shrink) <= tol));
       if (consistent) {
-        const vanishing = rings.map((r) => {
-          // Malformed notch entries prove nothing either way
-          // (the helical term's guard, same form).
-          if (
-            !r.notches.every(
-              (n) =>
-                n !== null && typeof n === "object" &&
-                Number.isFinite(n.width_mm) && Number.isFinite(n.mouth_mm),
-            )
-          ) return false;
-                    const filled = ringFilled(r, toolR);
-          // Plausible trim_events proving a positive contour
-          // at toolR (v426trimregimepiecewise x vanishing):
-          // collapse_mm is the non-trimming pinch; the
-          // trimming offsetter bridges it and flies the
-          // measured P(toolR) contour (thin tab EM12.7).
-          const trimProves =
-            plausibleTrimEvents(r.trim_events, r.perim_mm) &&
-            trimContourLen(r.perim_mm, r.shrink, toolR, r.trim_events) > 0;
-          return (
-            !filled && !trimProves &&
-            typeof r.collapse_mm === "number" &&
-            Number.isFinite(r.collapse_mm) &&
-            r.collapse_mm >= 0 &&
-            r.collapse_mm <= toolR &&
-            !bandFormsAt(r.collapse_bands_mm, toolR)
-          );
-        });
+        // Malformed notch entries prove nothing either way
+        // (vanishingProven shared with island/helical
+        // readers); trim_events proving a positive contour
+        // at toolR also stand (trimregimepiecewise).
+        const vanishing = rings.map((r) =>
+          vanishingProven(r.collapse_mm, r.notches, toolR) &&
+          !bandFormsAt(r.collapse_bands_mm, toolR) &&
+          !(plausibleTrimEvents(r.trim_events, r.perim_mm) &&
+            trimContourLen(r.perim_mm, r.shrink, toolR, r.trim_events) > 0),
+        );
         if (vanishing.some(Boolean)) {
           flatLen = 0;
           enteredMain = 0;
@@ -15540,29 +15559,12 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
           );
         }
         if (layer.operation === "pocket" || isThroughCut(layer)) {
-          vanishing = rings.map((r) => {
-            const notches = r.notches;
-            if (
-              !Array.isArray(notches) ||
-              !notches.every(
-                (n) =>
-                  n !== null && typeof n === "object" &&
-                  Number.isFinite(n.width_mm) && Number.isFinite(n.mouth_mm),
-              )
-            ) return false;
-            const filled = ringFilled(r, toolR);
-            const trimProves =
-              plausibleTrimEvents(r.trim_events, r.perim_mm) &&
-              trimContourLen(r.perim_mm, r.shrink, toolR, r.trim_events) > 0;
-            return (
-              !filled && !trimProves &&
-              typeof r.collapse_mm === "number" &&
-              Number.isFinite(r.collapse_mm) &&
-              r.collapse_mm >= 0 &&
-              r.collapse_mm <= toolR &&
-              !bandFormsAt(r.collapse_bands_mm, toolR)
-            );
-          });
+          vanishing = rings.map((r) =>
+            vanishingProven(r.collapse_mm, r.notches, toolR) &&
+            !bandFormsAt(r.collapse_bands_mm, toolR) &&
+            !(plausibleTrimEvents(r.trim_events, r.perim_mm) &&
+              trimContourLen(r.perim_mm, r.shrink, toolR, r.trim_events) > 0),
+          );
         }
       }
     }
