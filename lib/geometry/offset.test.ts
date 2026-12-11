@@ -13,6 +13,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { distToLoop, offsetLoop, offsetLoopAll, offsetLoopRaw, offsetPieces, pointInLoop, segsCross, vcarveFallbackContours } from "./offset.ts";
+import { distToLoop, distToLoopExact, offsetLoop, offsetLoopAll, offsetLoopRaw, segsCross } from "./offset.ts";
 import { readDxfLoops } from "./dxf_read.ts";
 import { areaOf, loopPoints, segReverse, type Loop, type Pt, type Seg } from "./loops.ts";
 
@@ -1430,6 +1431,85 @@ describe("outward T-touch census decision pins (v426outwardttouchcensus)", () =>
     expect(offsetLoop(sq, NaN)).toBeNull();
     expect(offsetLoop(sq, [1, NaN, 1, 1])).toBeNull();
     expect(offsetLoopAll(rectNotch(6, 1), 1e5)).toEqual([]);
+describe("offsetLoopRaw trim exact distance (v426trimdistexact)", () => {
+  // C-shape: upper arm wedge tip (r5 arc at (0,20), endpoints at
+  // +-110deg) pointing left, bay below it whose far wall is an
+  // r600 arc concave toward the wedge (centre above the wall,
+  // span -97.5..-87.5deg so the miter point's projection falls
+  // mid-chord of the 5-degree sampled polygon: sagitta 0.571,
+  // sampled distance reads ~0.19 short). At d=-4.7 the offset
+  // wedge lines cross at p=(0.321,20.260), exactly 4.7 from both
+  // wedge lines and 4.7+g from the arc wall. The trim-arcs loop
+  // drops the tip arc for the miter p iff dist(p) >= 4.65: exact
+  // distance passes for g >= -0.05, sampled distance (4.609 at
+  // g=0.1) refuses until g ~ 0.15. Base keeps the arc (11 raw
+  // segs, self-intersecting); exact trims it (10 raw segs).
+  // Single/all stay null/[] on this base either way: the
+  // offsetLoop min-dist guard still measures sampled distance
+  // at p (guardsideexact site, unmerged) — stack recovers.
+  function cshape(g: number): Loop {
+    const ea = (110 * Math.PI) / 180;
+    const eUp = { x: 5 * Math.cos(ea), y: 20 + 5 * Math.sin(ea) };
+    const eLo = { x: 5 * Math.cos(ea), y: 20 - 5 * Math.sin(ea) };
+    const C = { x: 0.3209319458081654, y: 615.5600492453462 - g };
+    const a0 = (-97.5 * Math.PI) / 180, a1 = (-87.5 * Math.PI) / 180;
+    const arcL = { x: C.x + 600 * Math.cos(a0), y: C.y + 600 * Math.sin(a0) };
+    const arcR = { x: C.x + 600 * Math.cos(a1), y: C.y + 600 * Math.sin(a1) };
+    const segs: Seg[] = [
+      { kind: "arc", c: { x: 0, y: 20 }, r: 5, a0: ea, a1: -ea, ccw: true },
+      { kind: "line", p1: eLo, p2: { x: 40, y: 20 } },
+      { kind: "line", p1: { x: 40, y: 20 }, p2: arcR },
+      { kind: "arc", c: C, r: 600, a0: a1, a1: a0, ccw: false },
+      { kind: "line", p1: arcL, p2: { x: -200, y: arcL.y } },
+      { kind: "line", p1: { x: -200, y: arcL.y }, p2: { x: -200, y: -100 } },
+      { kind: "line", p1: { x: -200, y: -100 }, p2: { x: 90, y: -100 } },
+      { kind: "line", p1: { x: 90, y: -100 }, p2: { x: 90, y: 60 } },
+      { kind: "line", p1: { x: 90, y: 60 }, p2: { x: 40, y: 60 } },
+      { kind: "line", p1: { x: 40, y: 60 }, p2: eUp },
+    ];
+    return { layer: "", segs, closed: true };
+  }
+  const kinds = (segs: Seg[] | null) => segs?.map((s) => s.kind[0]).join("");
+
+  test("miter clears exact wall but not sampled chords: tip arc trims", () => {
+    const loop = cshape(0.1);
+    const p = { x: 0.3209319458081654, y: 20.2600492453462 };
+    expect(distToLoop(p, loopPoints(loop))).toBeCloseTo(4.609, 2);
+    expect(distToLoopExact(p, loop)).toBeCloseTo(4.7, 3);
+    const raw = offsetLoopRaw(loop, -4.7);
+    expect(kinds(raw)).toBe("lalallllll");
+    expect(Math.abs(areaOf(loopPoints({ segs: raw! })))).toBeCloseTo(33178.85, 1);
+  });
+
+  test("g=0 (wall exactly at trimTol) also trims", () => {
+    expect(kinds(offsetLoopRaw(cshape(0), -4.7))).toBe("lalallllll");
+  });
+
+  test("hostile: wall truly too close (g=-0.1) still refuses trim", () => {
+    const loop = cshape(-0.1);
+    const p = { x: 0.3209319458081654, y: 20.2600492453462 };
+    expect(distToLoopExact(p, loop)).toBeCloseTo(4.6, 3);
+    expect(kinds(offsetLoopRaw(loop, -4.7))).toBe("alalallllll");
+  });
+
+  test("control: wall far (g=0.5) trims and forms single + lobe", () => {
+    const loop = cshape(0.5);
+    expect(kinds(offsetLoopRaw(loop, -4.7))).toBe("lalallllll");
+    expect(offsetLoop(loop, -4.7)?.length).toBe(10);
+    expect(offsetLoopAll(loop, -4.7).length).toBe(1);
+  });
+
+  test("cross-shift: translated and CW copies trim the same", () => {
+    const loop = cshape(0.1);
+    const moved: Loop = {
+      layer: "", closed: true,
+      segs: loop.segs.map((s) => s.kind === "line"
+        ? { kind: "line" as const, p1: { x: s.p1.x + 1000, y: s.p1.y - 500 }, p2: { x: s.p2.x + 1000, y: s.p2.y - 500 } }
+        : { ...s, c: { x: s.c.x + 1000, y: s.c.y - 500 } }),
+    };
+    expect(kinds(offsetLoopRaw(moved, -4.7))).toBe("lalallllll");
+    const cw: Loop = { ...loop, segs: [...loop.segs].reverse().map(segReverse) };
+    expect(kinds(offsetLoopRaw(cw, -4.7))).toBe("lalallllll");
   });
 });
 
