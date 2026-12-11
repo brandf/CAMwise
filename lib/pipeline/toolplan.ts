@@ -5716,6 +5716,18 @@ function estPocketIsland(
       // +0.085/level); collapse is ceil-3dp, so no ring
       // whose recorded collapse exceeds dK by a real
       // increment (>= 0.001) is eaten.
+      // Raised collapse (v426raisedcollapsechild, decision
+      // record): on a pinched child the pinch-guarded
+      // collapse is the LAST forming band, so this cap can
+      // charge rings past the generator's first-null
+      // sequence break (spike w1.5 EM3.175: incr 72.514 s
+      // vs flown 0 rings; EM6.35: 10.597 vs 10.343) —
+      // bounded by the bbox half-width ring bound above,
+      // err-toward-charging. Band-aware / first-null caps
+      // were refuted by census (sub-scan-step forming
+      // bands, both-sign sequence errors, under-charge
+      // risk; see raised_collapse_child.test.ts). The
+      // scalar cap stands.
       if (set.collapseMm !== undefined && dK >= set.collapseMm - 1e-9) break;
       const bayCls = set.bay ? classifyBay(set, dK) : null;
       // Raw vs filled tip add-back, disjoint by construction:
@@ -15065,21 +15077,39 @@ export function entryExit(e: E3Entry): { entry: [number, number]; exit: [number,
     ) {
       let march = 0;
       const filled = ringFilled(last, toolR);
-      if (
-        islandCountOf(est) === 0 && !filled &&
-        plausibleCollapse(last.collapse_mm) &&
-        plausibleRecordPerim(last.perim_mm) &&
-        typeof last.shrink === "number" && Number.isFinite(last.shrink)
-      ) {
-        const dMax = Math.min(
-          last.collapse_mm,
-          last.shrink > 0 ? last.perim_mm / last.shrink : Infinity,
-        );
+      if (islandCountOf(est) === 0 && !filled) {
+        // Raised collapse (v426raisedcollapsechild, decision
+        // record): on a pinched loop the pinch-guarded
+        // collapse is the LAST forming band, so this march
+        // can over-charge past the generator's first-null
+        // sequence break — bounded by min(collapse,
+        // perim/shrink), err-toward-charging; the scalar
+        // stands (band-aware record refuted by census).
+        // Hostile bounds never invent a march: an implausible
+        // collapse / perim / shrink drops that bound (the
+        // other still caps), no finite bound prices no march,
+        // and nRings caps at 201 (pocketRings k <= 200).
+        const collapseBound = plausibleCollapse(last.collapse_mm)
+          ? last.collapse_mm
+          : Infinity;
+        const shrinkBound =
+          typeof last.shrink === "number" && last.shrink > 0 &&
+          Number.isFinite(last.shrink) &&
+          plausibleRecordPerim(last.perim_mm)
+            ? last.perim_mm / last.shrink
+            : Infinity;
+        const dMax = Math.min(collapseBound, shrinkBound);
         let pitch = Math.max(e.tool.stepover_mm, 0.1);
         const floorR = toolR - (e.tool.corner_radius_mm ?? 0);
         if (floorR > 0 && floorR < pitch) pitch = floorR;
-        const nRings = Math.max(1, Math.ceil((dMax - wallOff) / pitch - 1e-9));
+        const nRings = Number.isFinite(dMax) && Number.isFinite(pitch)
+          ? Math.min(
+              201,
+              Math.max(1, Math.ceil((dMax - wallOff) / pitch - 1e-9)),
+            )
+          : 1;
         march = (nRings - 1) * pitch;
+        if (!Number.isFinite(march)) march = 0;
       }
       return {
         entry: [first.start_mm[0] - wallOff * vFirst[0], first.start_mm[1] - wallOff * vFirst[1]],
