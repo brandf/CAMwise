@@ -301,5 +301,20 @@ describe("mergeLayerEstimate contour_arc_bites (v426asymmouthjoin)", () => {
     };
     mergeLayerEstimate(e2, { loop_count: 1, contour_arc_bites: [rec] });
     expect(e2.contour_arc_bites).toEqual([rec]);
+// v426unequalvtrim cross-shift: unequal-V records
+// [w, h, minArm] carried in a stored est concatenate
+// verbatim on merge (per outline), like symmetric pairs —
+// the arm split survives into the merged layer's price.
+describe("mergeLayerEstimate unequal V records (v426unequalvtrim)", () => {
+  test("three-element records concatenate with symmetric pairs", () => {
+    const e0: LayerEstimate = {
+      loop_count: 1,
+      contour_outer_v_notches: [[4, 20, 1]],
+    };
+    mergeLayerEstimate(e0, {
+      loop_count: 1,
+      contour_outer_v_notches: [[6, 20], [4, 10, 1]],
+    });
+    expect(e0.contour_outer_v_notches).toEqual([[4, 20, 1], [6, 20], [4, 10, 1]]);
   });
 });

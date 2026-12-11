@@ -1102,7 +1102,7 @@ export interface LayerEstimate {
    * factor. Emitted only when non-empty, like
    * `contour_arcs`; the merge case concatenates per
    * outline. */
-  contour_outer_v_notches?: [number, number][];
+  contour_outer_v_notches?: ([number, number] | [number, number, number])[];
   /** Outer-channel trim records (v426nonrecttrimrecord,
    * trimrecord §4.1 / trimvnotch §4.4): one
    * [mouth_mm, length_mm, factor, clearance_mm] record per

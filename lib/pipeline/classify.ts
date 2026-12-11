@@ -2155,7 +2155,7 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
         );
       }
     } else if (k === "contour_outer_v_notches") {
-      e0.contour_outer_v_notches = [...(e0.contour_outer_v_notches ?? []), ...((v as [number, number][]) ?? [])];
+      e0.contour_outer_v_notches = [...(e0.contour_outer_v_notches ?? []), ...((v as ([number, number] | [number, number, number])[]) ?? [])];
     } else if (k === "contour_outer_channels") {
       // v426nonrecttrimrecord: outer-channel trim records
       // concatenate (per outline), like contour_outer_notches.
@@ -7113,7 +7113,7 @@ async function classifySolid(
   // Outer V-notch trim records (v426trimvnotch): [width,
   // depth] per symmetric V-notch, rounded like the other
   // est fields.
-  const contourOuterVNotches: [number, number][] = contour.outerVNotches.map(
+  const contourOuterVNotches: ([number, number] | [number, number, number])[] = contour.outerVNotches.map(
     ([w, h]) => [pyRound(w, 3), pyRound(h, 3)],
   );
   // Outer-channel trim records (v426nonrecttrimrecord):

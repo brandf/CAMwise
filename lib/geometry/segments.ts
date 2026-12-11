@@ -2354,7 +2354,7 @@ export function contourFactors(segs: ClassSeg[]): {
   roundJoins: [number, number][];
   kinkJoins: [number, number, number][];
   outerNotches: [number, number, number, number][];
-  outerVNotches: [number, number][];
+  outerVNotches: ([number, number] | [number, number, number])[];
   outerChannels: [number, number, number, number][];
   shortSegments: number[];
   outerLobes: number[][];
@@ -2899,7 +2899,7 @@ export function contourFactors(segs: ClassSeg[]): {
   // tolerances keep the record to the symmetric V the
   // estimator's regime corrections are derived for;
   // anything else prices the factor.
-  const outerVNotches: [number, number][] = [];
+  const outerVNotches: ([number, number] | [number, number, number])[] = [];
   if (n >= 4) {
     const ws = result.walkSegs;
     const near = (theta: number, target: number): boolean =>

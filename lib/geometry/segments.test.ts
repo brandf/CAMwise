@@ -1025,7 +1025,7 @@ describe("contourFactors outerVNotches (v426trimvnotch)", () => {
     expect(contourFactors(cw).outerVNotches).toEqual([[4, 20]]);
   });
 
-  test("rect, rectangular notch, unequal V, and triangular tab carry no record", () => {
+  test("rect, rectangular notch, and triangular tab carry no record", () => {
     const rect = [line(0, 0, 30, 0), line(30, 0, 30, 20), line(30, 20, 0, 20), line(0, 20, 0, 0)];
     expect(contourFactors(rect).outerVNotches).toEqual([]);
     const u = [
@@ -1034,18 +1034,68 @@ describe("contourFactors outerVNotches (v426trimvnotch)", () => {
       line(23, 50, 0, 50), line(0, 50, 0, 0),
     ];
     expect(contourFactors(u).outerVNotches).toEqual([]);
-    const unequal = [
-      line(0, 0, 50, 0), line(50, 0, 50, 50), line(50, 50, 29, 50),
-      line(29, 50, 25, 30), line(25, 30, 23, 50),
-      line(23, 50, 0, 50), line(0, 50, 0, 0),
-    ];
-    expect(contourFactors(unequal).outerVNotches).toEqual([]);
     const peak = [
       line(0, 0, 50, 0), line(50, 0, 50, 50), line(50, 50, 27, 50),
       line(27, 50, 25, 60), line(25, 60, 23, 50),
       line(23, 50, 0, 50), line(0, 50, 0, 0),
     ];
     expect(contourFactors(peak).outerVNotches).toEqual([]);
+  });
+});
+
+// contourFactors unequal V (v426unequalvtrim,
+// nonrecttrimrecord §4.3): a two-seg V whose apex foot
+// splits the mouth w into a1 != a2 carries
+// [width, depth, min(a1, a2)] — the arm split the
+// estimator's regime model needs (mouth arcs gouge the
+// opposite slope asymmetrically; uneqV w4 h20 a1=1 flown
+// 221.583 vs factor 209.190 at d 2.5, bridged 220.276 vs
+// 201.884 at d 3.175). Symmetric stays the legacy
+// two-element record. A V inside a longer channel chain
+// (mouth neighbours not the straight edge) and an apex
+// foot outside the mouth carry no record. RED on the
+// base: unequal reads [].
+describe("contourFactors outerVNotches unequal (v426unequalvtrim)", () => {
+  const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
+    kind: "line",
+    p1: { x: x1, y: y1 },
+    p2: { x: x2, y: y2 },
+  });
+  // 50x50, V mouth 23..29 (w6) depth 20, apex x25:
+  // arm splits 2 / 4.
+  const unequal = [
+    line(0, 0, 50, 0), line(50, 0, 50, 50), line(50, 50, 29, 50),
+    line(29, 50, 25, 30), line(25, 30, 23, 50),
+    line(23, 50, 0, 50), line(0, 50, 0, 0),
+  ];
+
+  test("unequal V6x20 split 2/4 reads [[6, 20, 2]], CW same", () => {
+    expect(contourFactors(unequal).outerVNotches).toEqual([[6, 20, 2]]);
+    const cw: ClassSeg[] = [...unequal].reverse().map((s) =>
+      s.kind === "line" ? { kind: "line" as const, p1: s.p2, p2: s.p1 } : s,
+    );
+    expect(contourFactors(cw).outerVNotches).toEqual([[6, 20, 2]]);
+  });
+
+  test("V inside a channel chain carries no V record", () => {
+    // Excursion chain down / V / up (>=3 segs): the V arms'
+    // neighbours are the channel walls, not the mouth edge
+    // — channel selection owns it (nonrecttrimrecord).
+    const chain = [
+      line(0, 0, 50, 0), line(50, 0, 50, 50), line(50, 50, 29, 50),
+      line(29, 50, 29, 40), line(29, 40, 25, 30), line(25, 30, 21, 40),
+      line(21, 40, 21, 50), line(21, 50, 0, 50), line(0, 50, 0, 0),
+    ];
+    expect(contourFactors(chain).outerVNotches).toEqual([]);
+  });
+
+  test("apex foot outside the mouth carries no record", () => {
+    const overhang = [
+      line(0, 0, 50, 0), line(50, 0, 50, 50), line(50, 50, 27, 50),
+      line(27, 50, 29, 30), line(29, 30, 23, 50),
+      line(23, 50, 0, 50), line(0, 50, 0, 0),
+    ];
+    expect(contourFactors(overhang).outerVNotches).toEqual([]);
   });
 });
 

@@ -391,6 +391,92 @@ describe("estProfile outer contour: exact outward factor", () => {
   });
 });
 
+// Unequal V-notch trim records (v426unequalvtrim,
+// nonrecttrimrecord §4.3): [width, depth, minArm] for a
+// two-seg V whose apex foot splits the mouth unevenly.
+// Fixtures are 50x50 outlines, classifier-rounded fields,
+// d = toolR 3.175; flown contours on offsetLoopAll
+// (battery_v426unequalvtrim §0): bridged uneqV4x20 a1=1
+// flown 220.276 vs factor 201.884, spike uneqV4x10 a1=1
+// flown 227.514 vs 213.117, mouth-miter uneqV6x20 a1=2
+// flown 222.961 vs 221.039, guard-passing uneqV20x20
+// a1=5 flown 239.377 == factor. RED on the base: the
+// third element is ignored and the symmetric [w, h]
+// correction (or none) prices instead.
+describe("estProfile unequal V-notch trim (v426unequalvtrim)", () => {
+  test("uneqV4x20 a1=1 bridged: est 27.160 s, not factor 25.321", () => {
+    const L = layer({
+      perimeter_mm: 236.249, depth_mm: 8, loop_count: 1,
+      contour_sharp: -8.425, contour_round: 20.851,
+      contour_round_joins: [
+        [1.571, 19.877], [1.571, 11.525], [1.422, 3.853],
+        [1.521, 3.488], [1.571, 11.525], [1.571, 19.24],
+      ],
+      contour_outer_v_notches: [[4, 20, 1]],
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(27.160, 3);
+  });
+
+  test("uneqV4x10 a1=1 spike: est 27.885 s, not factor 26.445", () => {
+    const L = layer({
+      perimeter_mm: 216.49, depth_mm: 8, loop_count: 1,
+      contour_sharp: 1.202, contour_round: 20.332,
+      contour_round_joins: [
+        [1.571, 23.893], [1.571, 11.525], [1.279, 3.666],
+        [1.471, 3.015], [1.571, 11.525], [1.571, 23.352],
+      ],
+      contour_outer_v_notches: [[4, 10, 1]],
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(27.885, 3);
+  });
+
+  test("uneqV6x20 a1=2 mouth miters: est 27.429 s, not factor 27.237", () => {
+    const L = layer({
+      perimeter_mm: 234.496, depth_mm: 8, loop_count: 1,
+      contour_sharp: -1.916, contour_round: 20.577,
+      contour_round_joins: [
+        [1.571, 19.877], [1.571, 11.025], [1.373, 5.476],
+        [1.471, 4.961], [1.571, 11.025], [1.571, 19.24],
+      ],
+      contour_outer_v_notches: [[6, 20, 2]],
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(27.429, 3);
+  });
+
+  test("uneqV20x20 a1=5 guard passes: record prices no correction", () => {
+    const L = layer({
+      perimeter_mm: 225.616, depth_mm: 8, loop_count: 1,
+      contour_sharp: 6.36, contour_round: 19.098,
+      contour_round_joins: [
+        [1.571, 21.238], [1.571, 7.525], [0.927, 8.361],
+        [1.326, 7.639], [1.571, 7.525], [1.571, 18.058],
+      ],
+      contour_outer_v_notches: [[20, 20, 5]],
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(29.071, 3);
+  });
+
+  test("hostile arm values price nothing (factor stands)", () => {
+    const base = {
+      perimeter_mm: 236.249, depth_mm: 8, loop_count: 1,
+      contour_sharp: -8.425, contour_round: 20.851,
+      contour_round_joins: [
+        [1.571, 19.877], [1.571, 11.525], [1.422, 3.853],
+        [1.521, 3.488], [1.571, 11.525], [1.571, 19.24],
+      ] as [number, number][],
+    };
+    const L = layer({
+      ...base,
+      contour_outer_v_notches: [
+        [4, 20, 0], [4, 20, 4], [4, 20, 9], [4, 20, -1],
+        [4, 20, Number.NaN], [4, 20, Number.POSITIVE_INFINITY],
+        [100000, 100000, 1],
+      ],
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(25.321, 3);
+  });
+});
+
 // Convex kink + concave corner mix (v426kinkmixcap,
 // outersteiner §4.2): the 2*pi cap only BOUNDS the kink
 // excess. With reflex corners pulling the true factor
