@@ -1709,6 +1709,178 @@ function offsetLoopRawDetailed(
   // loop rotated to an obtuse start formed; pocketRings flew
   // no ring and collapse read ~1 instead of the inradius).
   let closeJoin = false;
+  // Threshold distance scans (v426rawprobefloor): the join /
+  // swing gouge guards and the trim-arcs block each sample
+  // points against the FULL boundary, but read only one
+  // verdict — guardD < joinR - 0.05 (resp. R - 0.05), trim
+  // dist >= trimTol - 0.05. At 256 segs that full scan is
+  // ~97% of the raw probe cost (blob256 raw d1.5 6.13 CPU-ms
+  // vs 0.20 miter/no-guard). These capped scans return a
+  // value on the same side of `cap` as the exact min (exact
+  // below cap, cap itself when the min is >= cap), so every
+  // verdict is unchanged: an edge/seg whose bbox lower-bound
+  // distance exceeds cap (inflated 1e-12 rel. so a rounding
+  // ulp never skips a tying edge; an arc's c±|r| box contains
+  // the arc) cannot hold the min below cap and is skipped,
+  // the rest get the exact distToSeg/distToSegFull. Early
+  // exit on the first below-cap hit only when the boundary
+  // is all-finite — with a NaN in the boundary the full scan
+  // propagates NaN through Math.min and the verdict reads
+  // false, so the capped scan must too (NaN bbox/distance
+  // never satisfies the skip test and is exact-tested).
+  // Indexes build lazily, once per call, only if a guard or
+  // the trim block actually samples.
+  // The bbox scan alone still costs ~1.7 CPU-ms at cap
+  // (512 samples x 256 boxes), so for >=64 edges/segs the
+  // candidates come from a uniform grid (cell = maxAbs,
+  // every cap here is <= maxAbs - 0.05): each edge/seg is
+  // bucketed into the cells its bbox overlaps, a query
+  // exact-tests only the buckets overlapped by the square
+  // p±cap — any edge within cap of p has a point in that
+  // square, hence in a queried bucket. Bucket keys are a
+  // numeric cell hash; collisions only add exact-tested
+  // candidates. Grid is refused (bbox scan instead) when
+  // the boundary is non-finite, the insertion count would
+  // blow up (tiny cell vs long edges), or the query point /
+  // cap is non-finite or cap <= 0 — the fallback preserves
+  // the full scan's NaN verdicts exactly.
+  type CappedScanner = (
+    p: Pt, cap: number, ex1?: Seg, ex2?: Seg, ex3?: Seg,
+  ) => number;
+  const makeCappedScanner = (
+    count: number,
+    boxOf: (j: number, box: Float64Array) => boolean,
+    exact: (j: number, p: Pt) => number,
+    excluded: ((j: number, ex1?: Seg, ex2?: Seg, ex3?: Seg) => boolean) | null,
+  ): CappedScanner => {
+    let box: Float64Array | null = null;
+    let finite = true;
+    let grid: Map<number, number[]> | null = null;
+    let gridTried = false;
+    let stamp: Int32Array | null = null;
+    let qid = 0;
+    const cell = maxAbs > 0 ? maxAbs : 1;
+    const keyOf = (cx: number, cy: number): number =>
+      (Math.imul(cx, 73856093) ^ Math.imul(cy, 19349663)) | 0;
+    return (p, cap, ex1, ex2, ex3) => {
+      if (!box) {
+        box = new Float64Array(count * 4);
+        for (let j = 0; j < count; j++) {
+          if (!boxOf(j, box)) finite = false;
+        }
+      }
+      if (!gridTried) {
+        gridTried = true;
+        if (finite && count >= 64) {
+          let inserts = 0;
+          for (let j = 0; j < count && inserts <= 32 * count + 8192; j++) {
+            const nx = Math.floor(box[j * 4 + 2]! / cell) -
+              Math.floor(box[j * 4]! / cell) + 1;
+            const ny = Math.floor(box[j * 4 + 3]! / cell) -
+              Math.floor(box[j * 4 + 1]! / cell) + 1;
+            inserts += nx * ny;
+          }
+          if (inserts <= 32 * count + 8192) {
+            grid = new Map();
+            stamp = new Int32Array(count);
+            for (let j = 0; j < count; j++) {
+              const cx0 = Math.floor(box[j * 4]! / cell);
+              const cx1 = Math.floor(box[j * 4 + 2]! / cell);
+              const cy0 = Math.floor(box[j * 4 + 1]! / cell);
+              const cy1 = Math.floor(box[j * 4 + 3]! / cell);
+              for (let cx = cx0; cx <= cx1; cx++) {
+                for (let cy = cy0; cy <= cy1; cy++) {
+                  const k = keyOf(cx, cy);
+                  const bucket = grid.get(k);
+                  if (bucket) bucket.push(j);
+                  else grid.set(k, [j]);
+                }
+              }
+            }
+          }
+        }
+      }
+      let md = cap;
+      if (
+        grid && stamp && cap > 0 &&
+        Number.isFinite(p.x) && Number.isFinite(p.y) &&
+        Number.isFinite(cap)
+      ) {
+        const cx0 = Math.floor((p.x - cap) / cell);
+        const cx1 = Math.floor((p.x + cap) / cell);
+        const cy0 = Math.floor((p.y - cap) / cell);
+        const cy1 = Math.floor((p.y + cap) / cell);
+        if ((cx1 - cx0 + 1) * (cy1 - cy0 + 1) <= 64) {
+          qid++;
+          if (qid >= 2_000_000_000) { stamp.fill(0); qid = 1; }
+          for (let cx = cx0; cx <= cx1; cx++) {
+            for (let cy = cy0; cy <= cy1; cy++) {
+              const bucket = grid.get(keyOf(cx, cy));
+              if (!bucket) continue;
+              for (const j of bucket) {
+                if (stamp[j] === qid) continue;
+                stamp[j] = qid;
+                if (excluded && excluded(j, ex1, ex2, ex3)) continue;
+                const dd = exact(j, p);
+                if (dd < md) return dd;
+              }
+            }
+          }
+          return md;
+        }
+      }
+      const skip = cap * (1 + 1e-12) + 1e-12;
+      const skip2 = skip * skip;
+      for (let j = 0; j < count; j++) {
+        if (excluded && excluded(j, ex1, ex2, ex3)) continue;
+        if (cap > 0) {
+          const dx = Math.max(box[j * 4]! - p.x, 0, p.x - box[j * 4 + 2]!);
+          const dy = Math.max(box[j * 4 + 1]! - p.y, 0, p.y - box[j * 4 + 3]!);
+          if (dx * dx + dy * dy > skip2) continue;
+        }
+        const dd = exact(j, p);
+        if (dd < md) {
+          md = dd;
+          if (finite) return md;
+        } else if (Number.isNaN(dd)) md = NaN;
+      }
+      return md;
+    };
+  };
+  const distToPtsCapped = makeCappedScanner(
+    pts.length,
+    (j, box) => {
+      const a = pts[j]!, b = pts[(j + 1) % pts.length]!;
+      box[j * 4] = Math.min(a.x, b.x);
+      box[j * 4 + 1] = Math.min(a.y, b.y);
+      box[j * 4 + 2] = Math.max(a.x, b.x);
+      box[j * 4 + 3] = Math.max(a.y, b.y);
+      return Number.isFinite(a.x) && Number.isFinite(a.y);
+    },
+    (j, p) => distToSeg(p, pts[j]!, pts[(j + 1) % pts.length]!),
+    null,
+  );
+  const distToSegsCapped = makeCappedScanner(
+    segs.length,
+    (j, box) => {
+      const s = segs[j]!;
+      if (s.kind === "line") {
+        box[j * 4] = Math.min(s.p1.x, s.p2.x);
+        box[j * 4 + 1] = Math.min(s.p1.y, s.p2.y);
+        box[j * 4 + 2] = Math.max(s.p1.x, s.p2.x);
+        box[j * 4 + 3] = Math.max(s.p1.y, s.p2.y);
+        return [s.p1.x, s.p1.y, s.p2.x, s.p2.y].every(Number.isFinite);
+      }
+      const r = Math.abs(s.r);
+      box[j * 4] = s.c.x - r;
+      box[j * 4 + 1] = s.c.y - r;
+      box[j * 4 + 2] = s.c.x + r;
+      box[j * 4 + 3] = s.c.y + r;
+      return [s.c.x, s.c.y, s.r, s.a0, s.a1].every(Number.isFinite);
+    },
+    (j, p) => distToSegFull(p, segs[j]!),
+    (j, ex1, ex2, ex3) => segs[j] === ex1 || segs[j] === ex2 || segs[j] === ex3,
+  );
   const n = kept.length;
   // Lazy join-guard dist grid (v426offsetroundjoinguard):
   // built on the first outward guard query only when
@@ -1799,11 +1971,10 @@ function offsetLoopRawDetailed(
           for (let k = 0; k <= steps; k++) {
             const a = a0 - (sweep * k) / steps;
             const p = { x: dropped.c.x + rho * Math.cos(a), y: dropped.c.y + rho * Math.sin(a) };
-            let guardD = Infinity;
-            for (const s of segs) {
-              if (s === kept[(i + n - 1) % n].orig || s === kept[i].orig || s === dropped) continue;
-              guardD = Math.min(guardD, distToSegFull(p, s));
-            }
+            const guardD = distToSegsCapped(
+              p, R - 0.05,
+              kept[(i + n - 1) % n].orig, kept[i].orig, dropped,
+            );
             if (guardD < R - 0.05) { gouges = true; break; }
           }
           if (!gouges) {
@@ -1853,12 +2024,15 @@ function offsetLoopRawDetailed(
       for (let k = 0; k <= steps; k++) {
         const a = a0 + (span * k) / steps;
         const p = { x: v.x + joinR * Math.cos(a), y: v.y + joinR * Math.sin(a) };
+        // Drain stack2 landing: HEAD's outward join-guard grid
+        // (offsetroundjoinguard) supersedes the slice's capped
+        // pts scan there; the slice's capped segs scan applies
+        // to the inward branch HEAD still scanned in full.
         if (dPrev < 0 || dCur < 0) {
-          let guardD = Infinity;
-          for (const s of segs) {
-            if (s === kept[(i + n - 1) % n].orig || s === kept[i].orig) continue;
-            guardD = Math.min(guardD, distToSegFull(p, s));
-          }
+          const guardD = distToSegsCapped(
+            p, joinR - 0.05,
+            kept[(i + n - 1) % n].orig, kept[i].orig,
+          );
           if (guardD < joinR - 0.05) { gouges = true; break; }
         } else if (!joinGuardQuery(p, joinR - 0.05)) {
           gouges = true; break;
@@ -2054,10 +2228,11 @@ function offsetLoopRawDetailed(
   // semicircular arcs share centre and radius, and the old match
   // flipped the second arc's sweep, collapsing the annulus outer
   // ring to zero area (F13 circles, V3 bug B2).
+  const keptByIdx = new Map(kept.map((k) => [k.idx, k]));
   for (let oi = 0; oi < out.length; oi++) {
     const o = out[oi]!;
     if (o.kind !== "arc" || outSrc[oi]! < 0) continue;
-    const orig = kept.find((k) => k.idx === outSrc[oi]);
+    const orig = keptByIdx.get(outSrc[oi]!);
     if (!orig || orig.orig.kind !== "arc") continue;
     const span = norm(o.a1 - o.a0) || TAU;
     if (span >= TAU - 1e-9) continue; // full circle: direction-free
@@ -2119,7 +2294,7 @@ function offsetLoopRawDetailed(
           Math.abs(outDs[(i + out.length - 1) % out.length]!),
           Math.abs(outDs[(i + 1) % out.length]!),
         );
-        if (onSeg(p, prev, 0.01) && onSeg(p, next, 0.01) && distToLoop(p, pts) >= trimTol - 0.05) {
+        if (onSeg(p, prev, 0.01) && onSeg(p, next, 0.01) && distToPtsCapped(p, trimTol - 0.05) >= trimTol - 0.05) {
           prev.p2 = p; next.p1 = p;
           out.splice(i, 1);
           outDs.splice(i, 1);
