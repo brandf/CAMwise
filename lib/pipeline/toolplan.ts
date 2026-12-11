@@ -2828,6 +2828,61 @@ function islandContourLen(
   return Number.isFinite(exact) && exact > 0 ? exact : steiner;
 }
 
+/** Provable island area from its record, or null when the
+ * form is unprovable (v426bayislandfinish, bayhostcompose
+ * §4.3). A bay host's finish contour proof needs the gross
+ * outline area = net area + island areas; the disc approx
+ * pi/4*bbox proves a disc island and refuses a rect one
+ * (30x30: approx 706.858 vs true 900, error 193.142 against
+ * a ~12.9 proof tol), leaving the bay contour shrink-form
+ * (-1.1555 s on 80x80 r5 depth3, composed tree). Two forms
+ * are provable from stored fields: disc — square bbox,
+ * perim = pi*span — area pi/4*w*h; convex rect — perim =
+ * 2(w+h) with contour_factor at the 2*pi cap — area w*h (a
+ * convex body inside its bbox has perim <= 2(w+h), equality
+ * only for the rectangle itself; an L island reads the same
+ * perim/bbox but its concave corner drops the factor below
+ * 2*pi, and without the factor — old stored records — the
+ * rect form refuses exactly as the disc approx does today).
+ * Anything else (rounded/stadium perim between the forms,
+ * non-square disc claim, hostile/non-finite fields) is
+ * null: the gross proof refuses, never an invented area.
+ * For stack wiring into bayhostcompose's estFinish gross
+ * loop (neither bayRingLen nor that loop is in base
+ * fbc6db86); estFinish on this base prices as today. */
+export function islandGrossAreaMm2(
+  isl: {
+    perim_mm: number;
+    bbox_mm: [number, number, number, number];
+    contour_factor?: number;
+  } | null | undefined,
+): number | null {
+  if (isl === null || isl === undefined || typeof isl !== "object") return null;
+  const perim = isl.perim_mm;
+  const bb = isl.bbox_mm;
+  if (typeof perim !== "number" || !Number.isFinite(perim) || perim <= 0) return null;
+  if (!Array.isArray(bb) || bb.length !== 4 || !bb.every((v) => typeof v === "number" && Number.isFinite(v))) {
+    return null;
+  }
+  const w = bb[2]! - bb[0]!;
+  const h = bb[3]! - bb[1]!;
+  if (!(w > 0) || !(h > 0) || !Number.isFinite(w * h)) return null;
+  // 3 dp rounding on perim and bbox, scaled with size.
+  const tol = Math.max(0.01, 0.001 * perim);
+  if (Math.abs(w - h) <= 0.002 && Math.abs(perim - Math.PI * w) <= tol) {
+    return (Math.PI / 4) * w * h;
+  }
+  const f = isl.contour_factor;
+  if (
+    typeof f === "number" && Number.isFinite(f) &&
+    f >= 2 * Math.PI - 0.001 && f <= 2 * Math.PI + 0.001 &&
+    Math.abs(perim - 2 * (w + h)) <= tol
+  ) {
+    return w * h;
+  }
+  return null;
+}
+
 /** Signed distance to a rounded rect (bbox + corner radius):
  * negative inside. r=0 is a plain rect (a ledge). */
 function roundedRectSdf(
