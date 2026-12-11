@@ -24,6 +24,18 @@
 // slug stock above the tab band inside tabAt counts too:
 // minimal-case counted extra 131.9 -> 137.413 (the
 // above-band share of the tabAt slug columns).
+//
+// Qualification (Dec 10, 2026, v426censuscomponentrecords,
+// censusrecords §4.1): the decomposition above is a
+// census-era reading (Dec 9, pre-excuseasym counting).
+// Counted 28.44 == whole P02 extra_kerf_void (28.441)
+// held then; current whole-P02 extra is 33.346
+// (+4.905 excuseasym band-bounded tab excuse,
+// censusdiv fresh-measured, pinned in
+// census_divergence.test.ts). The mechanism verdict
+// (slug core, not wedges) and the minimal-case pins
+// below are unchanged; only the whole-part counted
+// figure moved. Do not cite 28.441 as current.
 // This test pins that decomposition minimally: one
 // 4.05×4.79 through-cut hole (loop 1's bbox), EM0.50,
 // depth 11.9, tabs 2×5×1 (the real P02 plan shape), so a

@@ -44,6 +44,21 @@
 // flip; the flip is mechanism/pricing class only. Census
 // volumes and totals are unchanged.
 //
+// Qualification (Dec 10, 2026, v426censuscomponentrecords,
+// censusrecords §4.1): slugBbox/component counts are
+// census-era counted-component readings (base b0c2e4d,
+// pre-excuseasym counting rule); loop bboxes and dias
+// are part/tool geometry and stand. Counted volumes
+// since moved under the band-bounded tab excuse
+// (censusdiv fresh-measured, census_divergence.test.ts):
+// eight P01 2312.40 -> 2336.397, eight P06 36.72 ->
+// 41.69, kookabus P02 counted 28.44 -> 33.346, P03
+// 318.69 -> 327.81; machined slug 92.82 stands but its
+// validator extra is 481.89 (pocket wedges 389.07
+// included — census counted==extra never held there).
+// Hybrid clear/carve-out classes above are geometry
+// comparisons, unaffected by the counting move.
+//
 // Run: bun test lib/execution/slug_loop_bbox.test.ts
 import { describe, test, expect } from "bun:test";
 
