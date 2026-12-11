@@ -67,6 +67,7 @@ import {
   facingStockTopMm,
   formatToolPlanReport,
   manifestTxt,
+  sanitizeVCarveStatsInPlace,
   stepOvercutManifestLines,
   toolplanSettings,
   zeroDepthFacingSkips,
@@ -652,6 +653,15 @@ export function assembleJob(
   // overrides the temp-dir job_id / created_at with the
   // final run's values.
   const published: Record<string, unknown> = JSON.parse(JSON.stringify(job)) as Record<string, unknown>;
+  // Publish seam (v426producerstatsseams): the JSON clone is a
+  // verbatim copy — sanitize the published layers' ests so
+  // job.json/manifest.json never carry hostile vcarve stats.
+  // The caller's Job is not rewritten.
+  for (const L of (published["layers"] as { est?: unknown }[] | undefined) ?? []) {
+    if (L.est !== null && typeof L.est === "object") {
+      sanitizeVCarveStatsInPlace(L.est as Parameters<typeof sanitizeVCarveStatsInPlace>[0]);
+    }
+  }
   published["job_version"] = 2;
   published["job_id"] = input.jobId;
   published["cli_version"] = CAMWISE_VERSION;
@@ -740,8 +750,19 @@ export function assembleSinglePart(
       depends_on?: string;
     };
     void _dropped;
+    // Flat-copy seam (v426producerstatsseams): clone + sanitize
+    // the est so the published flat job carries no hostile
+    // vcarve stats and the caller's Job is not rewritten.
+    const flatEst =
+      rest["est"] !== null && typeof rest["est"] === "object"
+        ? { ...(rest["est"] as Record<string, unknown>) }
+        : rest["est"];
+    if (flatEst !== null && typeof flatEst === "object") {
+      sanitizeVCarveStatsInPlace(flatEst as Parameters<typeof sanitizeVCarveStatsInPlace>[0]);
+    }
     const flat: Record<string, unknown> = {
       ...rest,
+      ...(flatEst !== undefined ? { est: flatEst } : {}),
       layer: typeof layer === "string" && layer.startsWith(prefix) ? layer.slice(prefix.length) : layer,
     };
     if (typeof depends_on === "string") {

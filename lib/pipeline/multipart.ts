@@ -131,6 +131,7 @@ import {
   type PlanInputLayer,
   type ToolplanSettings,
 } from "./toolplan.ts";
+import { sanitizeVCarveStatsInPlace } from "./vcarve_stats_sanitize.ts";
 
 /** One entry in parts.json's "parts" array (multi_part.py
  * parts.example.json). An entry that names any of flip_x /
@@ -243,6 +244,10 @@ function prefixLayers(
   layers: PartManifestLayer[],
   prefix: string,
 ): (PartManifestLayer & { part: string })[] {
+  // Prefix seam (v426producerstatsseams): the spread shares
+  // the est with the manifest layer — sanitize in place
+  // before the copy (see classify assemble seam).
+  for (const L of layers) sanitizeVCarveStatsInPlace(L.est);
   return layers.map((L) => ({
     ...L,
     layer: `${prefix}__${L.layer}`,

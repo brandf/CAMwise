@@ -100,6 +100,7 @@ import { sanitizeDescriptorsInPlace, sanitizeMergedSums } from "./descriptors.ts
 import { sanitizeLoopRings, sanitizeNotches } from "./nested_bbox.ts";
 import { suggestMaterial, suggestedMaterialWarning, type BedDims } from "./layout.ts";
 import { mergeVCarveStats } from "./vcarve_stats_sanitize.ts";
+import { sanitizeVCarveStatsInPlace } from "./vcarve_stats_sanitize.ts";
 import type {
   Job,
   JobLayer,
@@ -5168,7 +5169,14 @@ async function classifySolid(
       if (extra.floor_z !== undefined) d.floor_z = extra.floor_z;
       if (extra.depth_total !== undefined) d.depth_total = extra.depth_total;
       if (extra.depends_on !== undefined) d.depends_on = extra.depends_on;
-      if (extra.est !== undefined) d.est = { ...extra.est };
+      if (extra.est !== undefined) {
+        d.est = { ...extra.est };
+        // First-copy seam (v426producerstatsseams): the spread
+        // must not carry hostile stored vcarve stats into the
+        // manifest record (merge/layout are guarded by
+        // descriptorproducerstats; this copy was not).
+        sanitizeVCarveStatsInPlace(d.est);
+      }
     }
     if ((operation === "profile" || operation === "pocket") && extra?.est !== undefined) {
       d.est.loop_count = 1;
@@ -6783,6 +6791,11 @@ export async function classifySolids(
     // no-plan order (the multi path merges the manifests, and
     // orient() rebuilds the job layers from them anyway).
     for (const L of emissionLayers) {
+      // Assemble seam (v426producerstatsseams): the rest spread
+      // shares the est object with the manifest layer, so
+      // sanitize in place before the copy — both records drop
+      // hostile vcarve stats, legit records are byte-identical.
+      sanitizeVCarveStatsInPlace(L.est);
       const { layer, ...rest } = L;
       // depends_on names a layer in the same part: it takes
       // the prefix too (multi_part.py:343/542 prefixes it at

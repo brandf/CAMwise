@@ -216,7 +216,9 @@ function mkJob(est: LayerEstimate): Job {
     inputs_embedded: false,
     machine_profile: null,
     outputs: [],
-  } as Job;
+    registration_pins: null,
+    usable_area_mm: null,
+  } as unknown as Job;
 }
 
 let seq = 0;

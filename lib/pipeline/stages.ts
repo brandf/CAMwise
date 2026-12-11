@@ -649,6 +649,10 @@ export async function orient(ctx: StageContext, job: Job, opts: PipelineOptions 
       partInfoFromManifest(man, it.prefix, it.label, flipX, flipY, rotZ, searchResult, bb),
     );
     for (const L of man.layers) {
+      // Orient seam (v426producerstatsseams): rest spread shares
+      // the est with the manifest layer — sanitize in place
+      // before the copy (see classify assemble seam).
+      sanitizeVCarveStatsInPlace(L.est);
       const { layer, ...rest } = L;
       // depends_on names a layer in the same part: it takes
       // the prefix too (prefixLayers in multipart.ts, and
@@ -1307,6 +1311,13 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
  * actual profile tools (BRA-16 item 6). */
 export function plan(ctx: StageContext, job: Job, opts: PipelineOptions = {}): Job {
   const config = ctx.config;
+  // Stored-job seam (v426producerstatsseams): plan() can run on
+  // a stored/hand job that never passed layout() (the layout
+  // sanitize in descriptorproducerstats), so drop hostile
+  // vcarve stats here before pricing — legit/absent records
+  // are byte-identical. The consumer guard in estVCarve is
+  // not duplicated; this is the producer half.
+  for (const L of job.layers) sanitizeVCarveStatsInPlace(L.est);
   const planId = opts.plan ?? "";
   const settings = toolplanSettings(config.toolplan, config.cut_direction);
   // The argument derivation (part min-dims/z-tops, B24 profile

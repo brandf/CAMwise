@@ -4779,7 +4779,8 @@ export function estPocket(
         202,
         Math.max(
           1,
-        Math.ceil((Math.min(bbox[2] - bbox[0], bbox[3] - bbox[1]) / 2.0 - genWallOff) / pitch - 1e-9),
+          Math.ceil((Math.min(bbox[2] - bbox[0], bbox[3] - bbox[1]) / 2.0 - genWallOff) / pitch - 1e-9),
+        ),
       );
       const gapSum = traversedRingGaps(nRings, pitch, toolR).reduce((a, b) => a + b, 0);
       const fac = ringFeedFactor(layer);
