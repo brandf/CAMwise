@@ -1575,6 +1575,21 @@ export interface LayerEstimate {
    * it. The first vertex's angle is the LAST entry (angles[i]
    * is the vertex after segment i). */
   corner_angles_deg?: number[];
+  /** Bay outer record (v426bayclipmirror, clipringgapchord
+   * §4.3): [side, centreOffset_mm, radius_mm] when the
+   * pocket outline is exactly a rectangle with one
+   * semicircular bay bulging out of one edge (side 0=N,
+   * 1=E, 2=S, 3=W; centreOffset from the bbox min along
+   * the bay edge's axis, so the record is translation-
+   * invariant and layout does not move it). The island-
+   * branch estimator prices the generator's bay rings
+   * (mouth join arcs, gap chord at offset >= radius)
+   * clipped against the island; without the record the
+   * bay form is not provable from bbox/perimeter alone
+   * (the bay centre is unrecorded) and the layer keeps
+   * the MRR fallback. Emitted only for the exact form;
+   * a merged layer drops it (single-loop admission). */
+  bay_outer_mm?: [number, number, number];
   /** Largest inscribed circle radius (mm) of the pocket outline —
    * the ring-forming width (V4.24 inradius slice, V3's
    * `inradius_mm`): the generator's ring at wall offset `d`
