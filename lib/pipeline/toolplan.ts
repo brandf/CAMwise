@@ -2767,8 +2767,11 @@ function filledChildRuns(
  * perim - 8*d_k. A ring is CLOSED when every point clears
  * the island (the generator's islandKeep: distance to the
  * island outline >= wallOff - 0.01), EMPTY when no point
- * does, else RUNS — the kept arc (circular, law of cosines)
- * or kept perimeter intervals (rectangular, blocked
+ * does, else RUNS — the kept arc (circular ring, disc
+ * island, law of cosines), kept arcs against a proven-rect
+ * island's exact expanded-outline keep zone
+ * (v426rectislandkeepzone; a long island blocks two arcs),
+ * or kept perimeter intervals (rectangular ring, blocked
  * intervals per edge against the island keep zone) — each
  * entered from clearance with ramp + flat BACKWARD (2x).
  * No drop set: V4 has no ring drop (slice 5) — the V3
@@ -3203,17 +3206,38 @@ function estPocketIsland(
   }
 
   // Classify one ring against one island: CLOSED when every
-  // point clears the island, EMPTY when no point does, else a
-  // RUN (the kept arc). t is the keep threshold (island
+  // point clears the island, EMPTY when no point does, else
+  // RUNS (the kept arcs). t is the keep threshold (island
   // radius + wallOff, less the generator's 0.01 tolerance).
   const islandCx = (isl.bbox_mm[0] + isl.bbox_mm[2]) / 2;
   const islandCy = (isl.bbox_mm[1] + isl.bbox_mm[3]) / 2;
   const islandR = (isl.bbox_mm[2] - isl.bbox_mm[0]) / 2;
   const t = islandR + wallOff - 0.01;
-  const classify = (
-    set: RingSet,
-    rK: number,
-  ): { kind: "closed" } | { kind: "empty" } | { kind: "run"; len: number; start: { x: number; y: number } } => {
+  // Proven-rectangle island (v426rectislandkeepzone): perim
+  // == 2(w+h) within the rect-outer admission's tolerance.
+  // Its keep zone against a circular ring is the outline
+  // expanded by g = wallOff - 0.01 (rounded corners), not
+  // the disc of radius bbox half-width + g the classify
+  // model below prices: the disc under-clips the corners
+  // (8x8 island offset in an R40 pocket est 89.893 vs flown
+  // 94.880; a 40x8 island's disc, radius 20 + g, empties
+  // rings the generator flies as two runs, est 55.703 vs
+  // flown 96.813; a tall 8x40 island's disc, radius 4 + g,
+  // keeps arcs through its ends, est 75.372 vs flown
+  // 97.446). Anything else (circle, bogus perim proving
+  // neither shape) keeps the disc byte-identical.
+  const rectIslW = isl.bbox_mm[2] - isl.bbox_mm[0];
+  const rectIslH = isl.bbox_mm[3] - isl.bbox_mm[1];
+  const rectIslProven =
+    rectIslW > 0 &&
+    rectIslH > 0 &&
+    Math.abs(isl.perim_mm - 2 * (rectIslW + rectIslH)) <= Math.max(0.01, 0.002 * isl.perim_mm);
+  type RingClass =
+    | { kind: "closed" }
+    | { kind: "empty" }
+    | { kind: "runs"; runs: { len: number; start: { x: number; y: number } }[] };
+  const classify = (set: RingSet, rK: number): RingClass => {
+    if (rectIslProven) return classifyRectIslandRing(set, rK);
     const dCI = Math.hypot(islandCx - set.cx, islandCy - set.cy);
     const minD = Math.abs(rK - dCI);
     const maxD = rK + dCI;
@@ -3230,7 +3254,133 @@ function estPocketIsland(
     // at phi - alpha.
     const theta = windingCcw ? phi + alpha : phi - alpha;
     const len = rK * (2 * Math.PI - 2 * alpha);
-    return { kind: "run", len, start: { x: set.cx + rK * Math.cos(theta), y: set.cy + rK * Math.sin(theta) } };
+    return {
+      kind: "runs",
+      runs: [{ len, start: { x: set.cx + rK * Math.cos(theta), y: set.cy + rK * Math.sin(theta) } }],
+    };
+  };
+
+  // Exact rect keep-zone against a circular ring
+  // (v426rectislandkeepzone), the classifyRect construction
+  // transposed: blocked where the ring point violates
+  // islandKeep — inside the outline expanded by
+  // g = wallOff - 0.01 (rounded corners); g <= 0 (deep
+  // overcut) blocks only the island interior, pointInLoop's
+  // half of islandKeep. The blocked boundary is the four
+  // offset edge segments plus the four corner arcs (radius
+  // g about each corner); its crossings with the ring split
+  // the circle into angular intervals, each kept or blocked
+  // by its midpoint. A convex keep zone can block two arcs
+  // (a long island across the ring), so kept intervals are
+  // runs in generator clipRing order: traversal from the
+  // ring start, a run split by the start point wraps and
+  // comes last. Spurious crossings (the corner circles'
+  // non-quarter arcs, inside the blocked zone) split an
+  // interval without changing its status; same-status
+  // neighbours merge back.
+  const classifyRectIslandRing = (set: RingSet, rK: number): RingClass => {
+    const g = wallOff - 0.01;
+    const [ix0, iy0, ix1, iy1] = isl.bbox_mm;
+    const blockedAt = (theta: number): boolean => {
+      const x = set.cx + rK * Math.cos(theta);
+      const y = set.cy + rK * Math.sin(theta);
+      if (g <= 0) return x > ix0 && x < ix1 && y > iy0 && y < iy1;
+      const dx = x < ix0 ? ix0 - x : x > ix1 ? x - ix1 : 0;
+      const dy = y < iy0 ? iy0 - y : y > iy1 ? y - iy1 : 0;
+      return Math.hypot(dx, dy) < g;
+    };
+    const angles: number[] = [];
+    const pushAngle = (theta: number) => {
+      let a = theta % (2 * Math.PI);
+      if (a < 0) a += 2 * Math.PI;
+      angles.push(a);
+    };
+    // Offset edge lines (the outline itself when g <= 0),
+    // crossings kept within the segment's span.
+    const e = g > 0 ? g : 0;
+    for (const x of [ix0 - e, ix1 + e]) {
+      const c = (x - set.cx) / rK;
+      if (Math.abs(c) > 1) continue;
+      const s = Math.sqrt(Math.max(0, 1 - c * c));
+      for (const sgn of [1, -1]) {
+        const y = set.cy + sgn * s * rK;
+        if (y >= iy0 - 1e-9 && y <= iy1 + 1e-9) pushAngle(Math.atan2(y - set.cy, x - set.cx));
+      }
+    }
+    for (const y of [iy0 - e, iy1 + e]) {
+      const s = (y - set.cy) / rK;
+      if (Math.abs(s) > 1) continue;
+      const c = Math.sqrt(Math.max(0, 1 - s * s));
+      for (const sgn of [1, -1]) {
+        const x = set.cx + sgn * c * rK;
+        if (x >= ix0 - 1e-9 && x <= ix1 + 1e-9) pushAngle(Math.atan2(y - set.cy, x - set.cx));
+      }
+    }
+    // Corner arcs: circle-circle crossings, radius g about
+    // each island corner.
+    if (g > 0) {
+      for (const [px, py] of [
+        [ix0, iy0],
+        [ix1, iy0],
+        [ix1, iy1],
+        [ix0, iy1],
+      ] as [number, number][]) {
+        const dx = px - set.cx;
+        const dy = py - set.cy;
+        const d = Math.hypot(dx, dy);
+        if (d <= 1e-12 || d > rK + g || d < Math.abs(rK - g)) continue;
+        const a = (rK * rK - g * g + d * d) / (2 * d);
+        const h = Math.sqrt(Math.max(0, rK * rK - a * a));
+        const bx = set.cx + (a * dx) / d;
+        const by = set.cy + (a * dy) / d;
+        for (const sgn of [1, -1]) {
+          pushAngle(Math.atan2(by + (sgn * h * dx) / d - set.cy, bx - (sgn * h * dy) / d - set.cx));
+        }
+      }
+    }
+    angles.sort((m, n) => m - n);
+    const cuts = angles.filter((a, i) => i === 0 || a - angles[i - 1]! > 1e-12);
+    if (!cuts.length) return blockedAt(0) ? { kind: "empty" } : { kind: "closed" };
+    // Angular intervals between consecutive cuts (wrapping),
+    // merged across same-status neighbours.
+    const ivs: { a: number; b: number; kept: boolean }[] = [];
+    for (let i = 0; i < cuts.length; i++) {
+      const a = cuts[i]!;
+      const b = i + 1 < cuts.length ? cuts[i + 1]! : cuts[0]! + 2 * Math.PI;
+      if (b - a <= 1e-12) continue;
+      const kept = !blockedAt((a + b) / 2);
+      const last = ivs[ivs.length - 1];
+      if (last && last.kept === kept) last.b = b;
+      else ivs.push({ a, b, kept });
+    }
+    if (ivs.length > 1 && ivs[0]!.kept === ivs[ivs.length - 1]!.kept) {
+      const first = ivs.shift()!;
+      ivs[ivs.length - 1]!.b = first.b + 2 * Math.PI;
+    }
+    const keptIvs = ivs.filter((iv) => iv.kept && rK * (iv.b - iv.a) > 1e-9);
+    if (!keptIvs.length) return { kind: "empty" };
+    if (keptIvs.length === 1 && keptIvs[0]!.b - keptIvs[0]!.a >= 2 * Math.PI - 1e-12) {
+      return { kind: "closed" };
+    }
+    // Generator order: traversal from the ring start angle;
+    // the run containing the start wraps and comes last (its
+    // entry start is the arc's first point in traversal).
+    const theta0 = Math.atan2(set.startDir.y, set.startDir.x);
+    const order = (iv: { a: number; b: number }): number => {
+      const rel = windingCcw ? iv.a - theta0 : theta0 - iv.b;
+      return ((rel % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+    };
+    keptIvs.sort((m, n) => order(m) - order(n));
+    return {
+      kind: "runs",
+      runs: keptIvs.map((iv) => {
+        const theta = windingCcw ? iv.a : iv.b;
+        return {
+          len: rK * (iv.b - iv.a),
+          start: { x: set.cx + rK * Math.cos(theta), y: set.cy + rK * Math.sin(theta) },
+        };
+      }),
+    };
   };
 
   // Classify one rectangular ring (half extents a, b) against
@@ -3243,14 +3393,7 @@ function estPocketIsland(
   // blocked inside its outline expanded by g = wallOff - 0.01
   // (rounded corners); g <= 0 (deep overcut) blocks only the
   // island interior, pointInLoop's half of islandKeep.
-  const classifyRect = (
-    set: RingSet,
-    a: number,
-    b: number,
-  ):
-    | { kind: "closed" }
-    | { kind: "empty" }
-    | { kind: "runs"; runs: { len: number; start: { x: number; y: number } }[] } => {
+  const classifyRect = (set: RingSet, a: number, b: number): RingClass => {
     const rect = set.rect!;
     const signs: [number, number][] = [
       [-1, -1],
@@ -3479,7 +3622,7 @@ function estPocketIsland(
         // Clipped run(s): each its own entry, ramp + flat
         // backward (a rectangular ring can split into
         // several kept intervals; a circular ring one arc).
-        const runs = cls.kind === "runs" ? cls.runs : [{ len: cls.len, start: cls.start }];
+        const runs = cls.runs;
         for (const run of runs) {
           entry = { firstLen: run.len, firstKind: "reentered", chain: [], start: run.start, end: run.start };
           entries.push(entry);
