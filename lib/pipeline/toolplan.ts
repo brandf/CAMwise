@@ -6362,7 +6362,15 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
  * length is the passes plus the connections, and the entry /
  * exit terms mirror the generator's. The estimate and the
  * generated path cannot disagree about the pass count or length
- * — they share the raster. */
+ * — they share the raster.
+ * Level-ceil audit (passeseps §4.2, v426finishvcarvelevels
+ * re-audit on 19d97c2): no depth/stepdown level count here
+ * either — stepdown is never read; the raster pass count is
+ * finishRasterToolpaths' stepover ceil (XY passes, endpoints
+ * inclusive), shared with the generator, so there is no
+ * estimator-side ceil to epsilon. Hostile-grid pins (bull
+ * effective stepdown, zero/hostile depth+stepdown, sd x k
+ * boundaries) in est_level_ceil_audit.test.ts. */
 function estFinishSurface(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings): number {
   const surface = layer.surface;
   if (surface === undefined) return 0;
