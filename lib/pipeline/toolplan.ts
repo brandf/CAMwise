@@ -1397,6 +1397,13 @@ function estPocketFilled(
   const plunge = Math.max(tool.plunge_mm_s, 0.1);
   const stepdown = Math.max(estStepdownMm(tool), 0.1);
   const stepover = Math.max(tool.stepover_mm, 0.1);
+  // Band rings step at the generator's ring pitch, not raw
+  // stepover (v426bullfilledpitch, bullslotpitch §4.2): a
+  // bull-nose / wide-stepover flat flies floorR-pitched
+  // rings (15 vs 7 priced on the 60x40 top-slot loop,
+  // est 63.990 = flat vs 113.480 flown). Helper adopted
+  // from v426bullmrrpitch verbatim for stack dedup.
+  const pitch = estPocketPitchMm(tool, stepover);
   const toolR = tool.dia_mm / 2.0;
   const gap = clearanceGapMm(layer, st);
   const wallOff = toolR + allowance;
@@ -1586,10 +1593,10 @@ function estPocketFilled(
       horiz_within: horizWithin,
     };
   };
-  const rings = Math.max(1, Math.floor((Math.min(W, H) / 2.0 - wallOff) / stepover) + 1);
+  const rings = Math.max(1, Math.floor((Math.min(W, H) / 2.0 - wallOff) / pitch) + 1);
   const ringData: FilledRing[] = [];
   for (let k = 0; k < rings; k++) {
-    const d = wallOff + k * stepover;
+    const d = wallOff + k * pitch;
     if (islands.length > 0) {
       ringData.push(intervalRing(d));
       continue;
@@ -1706,7 +1713,7 @@ function estPocketFilled(
   let totalRuns = 0;
   for (let k = 0; k < ringData.length; k++) {
     const rec = ringData[k]!;
-    const d = wallOff + k * stepover;
+    const d = wallOff + k * pitch;
     const ringLen = Math.max(0.0, pFilled - shrink * d);
     const surviving = Math.max(0.0, ringLen - rec.clipped);
     let runLens: number[];
@@ -3175,35 +3182,6 @@ function ring0LoopLens(
   return rings.map((r) => Math.max(0.0, r.perim_mm - shrinkFactor(r.shrink) * offset));
 }
 
-/**
- * The generator's ring pitch (pocketRings, bull-nose floor
- * coverage V4.17): stepover capped at the tool's floor
- * radius when 0 < floorR < stepover. floorR by kind, as
- * toolFloorRadiusMm derives it from profileForPlanTool:
- * flat (endmill/drill) R, bull-nose R - rc, ball-nose /
- * V-bit / T-slot 0 (never capped — a zero pitch would
- * loop). A bull-nose with absent/NaN/out-of-range rc is
- * refused loud by the generator; the estimator invents no
- * floor radius for it (rc == R is a ball profile, floorR
- * 0), so stepover pricing stands. v426bullslotpitch: the
- * slot and else ring models stepped raw stepover, pricing
- * a BR6.35R2.00 slot at the flat tool's 16.163 s against
- * 20.978 s flown and an R40 broad pocket at 69.592 s
- * against 134.330 s flown. The MRR area term keeps raw
- * stepover here (v426bullmrrpitch owns that form), so a
- * pitched ring sum above the MRR still caps at the MRR.
- */
-function pocketRingPitchMm(tool: PlanTool, stepover: number): number {
-  const toolR = tool.dia_mm / 2.0;
-  const rc = tool.corner_radius_mm;
-  const floorR =
-    tool.kind === "endmill" || tool.kind === "drill"
-      ? toolR
-      : tool.kind === "bull-nose" && typeof rc === "number" && Number.isFinite(rc) && rc >= 0 && rc < toolR
-        ? toolR - rc
-        : 0;
-  return floorR > 0 && floorR < stepover ? floorR : stepover;
-}
 
 export function estPocket(
   layer: PlanInputLayer,
@@ -3273,7 +3251,7 @@ export function estPocket(
   const toolR = tool.dia_mm / 2.0;
   // Ring pitch for the slot/else ring models below (the
   // generator's floorR cap); the MRR term keeps stepover.
-  const pitch = pocketRingPitchMm(tool, stepover);
+  const pitch = estPocketPitchMm(tool, stepover);
   const gap = clearanceGapMm(layer, st);
   // Classifier shrink (V4.23, V3 finding-6 (C1)/(l) port): the
   // slot branch's ring lengths use the classifier's shrink (the
