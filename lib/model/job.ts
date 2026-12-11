@@ -308,6 +308,21 @@ export interface IslandRecord {
    * when the offset never vanishes. The estimator prices no
    * contour/entry at d >= contour_max_mm. Absent means the
    * record predates the field: price as today. */
+  /** Island contour vanish offset (v426islandconcavepolyvanish,
+   * poly form; v426islandsteinerconcave emits the same field
+   * for line/arc islands on stack): the smallest outward
+   * offset proven null — offsetLoop(island, +d) vanishes
+   * at/above it and the generator skips the contour whole
+   * (island_too_small), so the estimator prices no contour
+   * or entry at d >= contour_max_mm. Ceil 3 dp, 9999
+   * never-vanishes (the collapse_mm convention). For a poly
+   * (spline) island the bisection runs on the DXF chord loop
+   * the generator actually flies — the threshold is
+   * densification-driven (mixed U notch20: 3.586, not the
+   * geometric 10), so no geometric bound substitutes.
+   * Absent means the layer predates the field (or, on this
+   * base, the island carries no poly seg): the estimator
+   * prices as today, never invented. */
   contour_max_mm?: number;
 }
 

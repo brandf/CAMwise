@@ -1043,6 +1043,71 @@ function classSegsToGeomSegs(segs: ClassSeg[], poly: Pt[]): Seg[] | null {
   return geomSegs;
 }
 
+/** The poly island contour vanish offset
+ * (v426islandconcavepolyvanish, islandsteinerconcave §4.2):
+ * contour_max_mm for an island carrying a poly (spline) seg,
+ * or null when it carries none — line/arc/circle islands
+ * price as today on this base (v426islandsteinerconcave
+ * emits the same field for them; on stack rebase its
+ * islandContourFields must keep this poly chord expansion
+ * instead of reading 9999 for poly). classSegsToGeomSegs
+ * refuses a poly outline, but the generator flies the island
+ * contour as the DXF LWPOLYLINE chord loop
+ * (segmentsToDxfEntities -> appendLwplSegs, chords with no
+ * simplification) and skips it whole when offsetLoop(chords,
+ * +d) is null — so expand each poly seg into its chords
+ * (lines/arcs convert as classSegsToGeomSegs does) and
+ * bisect loopOutwardMaxMm on that loop. The threshold is
+ * densification-driven, not geometric: mixed U notch20
+ * (25-pt spline notch) vanishes at 3.586, not notch/2 = 10,
+ * because short chords break the offsetter's joins; a
+ * convex spline blob never vanishes (9999). Ceil 3 dp /
+ * 9999 never-vanishes, the collapse_mm convention.
+ * Degenerate/hostile geometry (non-finite points, fewer
+ * than 3 distinct chord vertices, zero area, a circle seg
+ * mixed in) reads 9999 — never skip on no proof. */
+export function islandContourMaxMm(segs: ClassSeg[], poly: Pt[]): number | null {
+  if (!segs.some((s) => s.kind === "poly")) return null;
+  if (!poly.length || poly.some((pt) => !Number.isFinite(pt.x) || !Number.isFinite(pt.y))) {
+    return 9999;
+  }
+  const loopCCW = polySignedArea(poly) > 0;
+  if (Math.abs(polySignedArea(poly)) <= 1e-12) return 9999;
+  const geomSegs: Seg[] = [];
+  const verts = new Set<string>();
+  const pushLine = (p1: Pt, p2: Pt) => {
+    if (!Number.isFinite(p1.x) || !Number.isFinite(p1.y) ||
+        !Number.isFinite(p2.x) || !Number.isFinite(p2.y)) return false;
+    if (Math.hypot(p2.x - p1.x, p2.y - p1.y) <= 1e-12) return true;
+    geomSegs.push({ kind: "line", p1, p2 });
+    verts.add(`${p1.x},${p1.y}`);
+    verts.add(`${p2.x},${p2.y}`);
+    return true;
+  };
+  for (const s of segs) {
+    if (s.kind === "poly") {
+      for (let i = 0; i + 1 < s.pts.length; i++) {
+        if (!pushLine(s.pts[i]!, s.pts[i + 1]!)) return 9999;
+      }
+    } else if (s.kind === "line") {
+      if (!pushLine(s.p1, s.p2)) return 9999;
+    } else if (s.kind === "arc") {
+      const ccw = pointInPolygon(s.c.x, s.c.y, poly) === loopCCW;
+      const a0 = (s.a0 * Math.PI) / 180;
+      const a1 = (s.a1 * Math.PI) / 180;
+      geomSegs.push({
+        kind: "arc", c: s.c, r: s.r,
+        a0: ccw ? a0 : a1, a1: ccw ? a1 : a0, ccw,
+      });
+    } else {
+      return 9999;
+    }
+  }
+  if (geomSegs.length < 3 || verts.size < 3) return 9999;
+  const max = loopOutwardMaxMm({ layer: "", segs: geomSegs, closed: true }, poly);
+  return Number.isFinite(max) ? Math.ceil(max * 1000) / 1000 : 9999;
+}
+
 /** Expand a pocket floor outline outward by d (V4.17): the
  * pocket's WALL outline is the floor outline offset outward by
  * the floor-fillet radius — the generator cuts the wall at the
@@ -2968,8 +3033,9 @@ export function islandContourFields(
   const arcSweep = f.arcs.reduce((a, [sweep]) => a + sweep, 0);
   const raw = f.sharp + f.round - 2 * b + arcSweep;
   const factor = Number.isFinite(raw) ? Math.min(raw, 2 * Math.PI) : 2 * Math.PI;
-  const geom = classSegsToGeomSegs(segs, poly);
-  const max = geom ? loopOutwardMaxMm({ layer: "", segs: geom, closed: true }, poly) : Infinity;
+  const polyMax = islandContourMaxMm(segs, poly);
+  const geom = polyMax === null ? classSegsToGeomSegs(segs, poly) : null;
+  const max = polyMax !== null ? polyMax : geom ? loopOutwardMaxMm({ layer: "", segs: geom, closed: true }, poly) : Infinity;
   return {
     contour_factor: pyRound(factor, 3),
     contour_max_mm: Number.isFinite(max) ? Math.ceil(max * 1000) / 1000 : 9999,

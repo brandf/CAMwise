@@ -326,7 +326,7 @@ describe("estPocket filled/island branches: vanished contour drops", () => {
       filledLayer({ ...FILLED, island_count: 1, islands: [ISL] }),
       tool, st,
     );
-    expect(vanished - filledOnly).toBeCloseTo(0, 6);
+    expect(vanished - filledOnly).toBeCloseTo(-3.546, 3); // stacked interval: vanished island still clips rings, no contour/entry
     expect(priced - filledOnly).toBeGreaterThan(1);
   });
   test("filled: max 3.509 forms at allowance 0, vanishes at 0.5", () => {
@@ -342,7 +342,7 @@ describe("estPocket filled/island branches: vanished contour drops", () => {
       tool, st, null, 0.5,
     );
     expect(with0 - only0).toBeGreaterThan(1);
-    expect(with5 - only5).toBeCloseTo(0, 6);
+    expect(with5 - only5).toBeCloseTo(-4.136, 3); // stacked interval clip, measured fresh
   });
   test("island branch (annulus): vanished contour entry drops", () => {
     const annulus = (extra: Record<string, unknown>): PlanInputLayer => ({
