@@ -74,6 +74,7 @@ import {
   pocketNotches,
   filledTipArcs,
   filledTrimEvents,
+  filledKinkContour,
   sharesEdge,
   unionBoundingBoxes,
   surfaceTopHeightfieldMinZ,
@@ -1203,6 +1204,47 @@ function trimEventsField(
     pyRound(loopShrink(poly), 3),
   );
   return events === null ? {} : { trim_events: events };
+/** The kinked filled-arc fields for one outline
+ * (v426filledkinkedarc): filledKinkContour's record on the
+ * all-candidate spliced outline, plus the spliced outline's
+ * collapse as the dmax bound (loopCollapseMm bisection on
+ * offsetLoop, floored to 3 dp — the correction applies only
+ * below it, where the filled ring forms; 9999 when the
+ * offset never vanishes). Empty spread when no kinked arc
+ * junction exists on the spliced outline (tangent-only /
+ * notch-less records stay byte-identical). */
+function filledKinkFields(
+  segs: ClassSeg[],
+  poly: Pt[],
+): {
+  filled_kink_base_delta?: number;
+  filled_kink_arcs?: [number, number, number, number, number, number][];
+  filled_kink_dmax_mm?: number;
+} {
+  const rec = filledKinkContour(segs, poly);
+  if (rec === null) return {};
+  const geom = classSegsToGeomSegs(rec.spliced, poly);
+  const collapse = geom
+    ? loopCollapseMm({ layer: "", segs: geom, closed: true }, poly)
+    : NaN;
+  if (!(collapse > 0)) return {};
+  return {
+    filled_kink_base_delta: pyRound(rec.baseDelta, 3),
+    filled_kink_arcs: rec.arcs.map(
+      ([theta, r, dIn, dOut, lenIn, lenOut]) =>
+        [
+          pyRound(theta, 6),
+          pyRound(r, 3),
+          pyRound(dIn, 6),
+          pyRound(dOut, 6),
+          pyRound(lenIn, 3),
+          pyRound(lenOut, 3),
+        ] as [number, number, number, number, number, number],
+    ),
+    filled_kink_dmax_mm: Number.isFinite(collapse)
+      ? Math.floor(collapse * 1000) / 1000
+      : 9999,
+  };
 }
 
 /** Expand a pocket floor outline outward by d (V4.17): the
@@ -1924,6 +1966,20 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
   delete e0.first_seg_mm;
   delete e0.first_seg_rev_mm;
   delete e0.loop_long_axis;
+  // v426filledkinkedarc: the kink record is all-or-nothing
+  // per outline set, like facing_outlines_mm — a side
+  // without it (tangent/notch-less outline, old estimate)
+  // makes the merged record incomplete, so the fields drop
+  // and the linear price stands rather than pricing a
+  // subset of outlines.
+  const kinkIncomplete =
+    (e0.filled_kink_arcs === undefined) !==
+    (incoming.filled_kink_arcs === undefined);
+  if (kinkIncomplete) {
+    delete e0.filled_kink_base_delta;
+    delete e0.filled_kink_arcs;
+    delete e0.filled_kink_dmax_mm;
+  }
   for (const [k, v] of Object.entries(incoming) as [keyof LayerEstimate, unknown][]) {
     if (k === "first_seg_mm" || k === "first_seg_rev_mm" || k === "loop_long_axis") {
       continue;
@@ -1971,6 +2027,22 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
         ...(e0.filled_tip_arcs ?? []),
         ...(Array.isArray(v) ? (v as [number, number][]) : []),
       ];
+    } else if (k === "filled_kink_base_delta") {
+      if (!kinkIncomplete) {
+        e0.filled_kink_base_delta = pyRound(
+          (e0.filled_kink_base_delta ?? 0) + (v as number), 3);
+      }
+    } else if (k === "filled_kink_arcs") {
+      if (!kinkIncomplete) {
+        e0.filled_kink_arcs = [
+          ...(e0.filled_kink_arcs ?? []),
+          ...((v as [number, number, number, number, number, number][]) ?? []),
+      }
+    } else if (k === "filled_kink_dmax_mm") {
+      if (!kinkIncomplete) {
+        e0.filled_kink_dmax_mm = Math.min(
+          e0.filled_kink_dmax_mm ?? (v as number), v as number);
+      }
     } else if (k === "loop_rings") {
       // V4.24 ringfit: per-loop records concatenate in
       // classifier order, like notches — the estimator reads
@@ -6135,6 +6207,10 @@ async function classifySolid(
               }
             : {};
         })(),
+        // v426filledkinkedarc: kinked filled-arc record when
+        // the spliced outline has one (conditional emission —
+        // tangent/notch-less ests stay byte-identical).
+        ...filledKinkFields(segs, poly),
         // V4.24 ringfit: this outline's own ring-fit record —
         // the per-loop geometry the estimator needs to price
         // the bottom-level flat. The merged layer concatenates
@@ -6618,6 +6694,10 @@ async function classifySolid(
                   }
                 : {};
             })(),
+            // v426filledkinkedarc: the child's kinked
+            // filled-arc record (conditional emission, like
+            // notches above).
+            ...filledKinkFields(q.segs, q.poly),
             // v426hairpinsteiner: a forming hairpin child's
             // arc-regime contour factor + flip radius, emitted
             // only when a hairpin junction flips within plan

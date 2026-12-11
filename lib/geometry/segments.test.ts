@@ -2579,3 +2579,109 @@ describe("contourFactors arcBiteBoth (v426arcneighbourbite)", () => {
       line(34, 26, 0, 26), line(0, 26, 0, 0),
     ];
     expect(contourFactors(kinked).arcBiteBoth).toEqual([]);
+  });
+});
+
+describe("filledKinkContour (v426filledkinkedarc)", () => {
+  const L = (x1: number, y1: number, x2: number, y2: number): ClassSeg =>
+    ({ kind: "line", p1: { x: x1, y: y1 }, p2: { x: x2, y: y2 } });
+  const A = (cx: number, cy: number, r: number, a0: number, a1: number): ClassSeg =>
+    ({ kind: "arc", c: { x: cx, y: cy }, r, a0, a1 });
+  // Faithful 12-sample/edge densified poly, chained traversal.
+  function poly(segs: ClassSeg[]): Pt[] {
+    const pts: Pt[] = [];
+    let prev: Pt | null = null;
+    for (const s of segs) {
+      const [e0, e1] = segEnds(s);
+      const rev: boolean = prev !== null &&
+        Math.hypot(e1.x - prev.x, e1.y - prev.y) < Math.hypot(e0.x - prev.x, e0.y - prev.y);
+      if (s.kind === "line") {
+        const a = rev ? s.p2 : s.p1;
+        const b = rev ? s.p1 : s.p2;
+        for (let i = 0; i < 12; i++) {
+          pts.push({ x: a.x + ((b.x - a.x) * i) / 12, y: a.y + ((b.y - a.y) * i) / 12 });
+        }
+      } else if (s.kind === "arc") {
+        let span = ((s.a1 - s.a0) % 360 + 360) % 360;
+        if (rev) span = -span;
+        const start = rev ? s.a1 : s.a0;
+        for (let i = 0; i < 12; i++) {
+          const a = ((start + (span * i) / 12) * Math.PI) / 180;
+          pts.push({ x: s.c.x + s.r * Math.cos(a), y: s.c.y + s.r * Math.sin(a) });
+        }
+      }
+      prev = rev ? e0 : e1;
+    }
+    return pts;
+  }
+  // Mouth-adjacent r5 arc east of a 4-wide notch.
+  const adj = [
+    L(0, 0, 40, 0), L(40, 0, 40, 35), L(40, 35, 27, 35), A(27, 30, 5, 90, 180),
+    L(22, 30, 22, 20), L(22, 20, 18, 20), L(18, 20, 18, 30), L(18, 30, 0, 30),
+    L(0, 30, 0, 0),
+  ];
+
+  test("mouth-adjacent arc: baseDelta 0.571, one kinked arc record", () => {
+    const rec = filledKinkContour(adj, poly(adj));
+    expect(rec).not.toBeNull();
+    expect(rec!.baseDelta).toBeCloseTo(0.570796, 6);
+    expect(rec!.arcs.length).toBe(1);
+    expect(rec!.arcs[0]![0]).toBeCloseTo(Math.PI / 2, 9);
+    expect(rec!.arcs[0]![1]).toBe(5);
+    expect(rec!.arcs[0]![2]).toBeCloseTo(0, 9);
+    expect(rec!.arcs[0]![3]).toBeCloseTo(-Math.PI / 2, 9);
+    expect(rec!.arcs[0]![4]).toBeCloseTo(13, 9);
+    expect(rec!.arcs[0]![5]).toBeCloseTo(4, 9);
+    // Spliced outline is the filled outline (mouth line in).
+    expect(rec!.spliced.length).toBe(7);
+    expect(pocketNotches(adj, poly(adj)).length).toBe(1);
+  });
+
+  test("CW listing reads the same record (densified winding)", () => {
+    const cw = [...adj].reverse().map((s) =>
+      s.kind === "line" ? L(s.p2.x, s.p2.y, s.p1.x, s.p1.y) : s);
+    const rec = filledKinkContour(cw, poly(cw));
+    expect(rec).not.toBeNull();
+    expect(rec!.baseDelta).toBeCloseTo(0.570796, 6);
+    expect(rec!.arcs[0]![3]).toBeCloseTo(-Math.PI / 2, 9);
+  });
+
+  test("tangent-only filled outline: no record (filled-tip form owns it)", () => {
+    const rr = [
+      L(5, 0, 35, 0), A(35, 5, 5, -90, 0), L(40, 5, 40, 25), A(35, 25, 5, 0, 90),
+      L(35, 30, 22, 30), L(22, 30, 22, 20), L(22, 20, 18, 20), L(18, 20, 18, 30),
+      L(18, 30, 5, 30), A(5, 25, 5, 90, 180), L(0, 25, 0, 5), A(5, 5, 5, 180, 270),
+    ];
+    expect(filledKinkContour(rr, poly(rr))).toBeNull();
+  });
+
+  test("no notch: no record even with a kinked arc", () => {
+    const kinked = [
+      L(0, 0, 40, 0), L(40, 0, 40, 35), L(40, 35, 27, 35), A(27, 30, 5, 90, 180),
+      L(22, 30, 0, 30), L(0, 30, 0, 0),
+    ];
+    expect(filledKinkContour(kinked, poly(kinked))).toBeNull();
+  });
+
+  test("tangent corners + concave arc ride the record (isolation)", () => {
+    const tang = [
+      L(5, 0, 35, 0), A(35, 5, 5, -90, 0), L(40, 5, 40, 35), L(40, 35, 27, 35),
+      A(27, 30, 5, 90, 180), L(22, 30, 22, 20), L(22, 20, 18, 20), L(18, 20, 18, 30),
+      L(18, 30, 5, 30), A(5, 25, 5, 90, 180), L(0, 25, 0, 5), A(5, 5, 5, 180, 270),
+    ];
+    const rec = filledKinkContour(tang, poly(tang));
+    expect(rec).not.toBeNull();
+    expect(rec!.baseDelta).toBeCloseTo(-0.716815, 6);
+    expect(rec!.arcs.length).toBe(4);
+    const conc = [
+      L(0, 0, 40, 0), L(40, 0, 40, 35), L(40, 35, 27, 35), A(27, 30, 5, 90, 180),
+      L(22, 30, 22, 20), L(22, 20, 18, 20), L(18, 20, 18, 30), L(18, 30, 13, 30),
+      A(13, 33, 3, 180, 270), L(10, 33, 10, 38), L(10, 38, 0, 38), L(0, 38, 0, 0),
+    ];
+    const crec = filledKinkContour(conc, poly(conc));
+    expect(crec).not.toBeNull();
+    expect(crec!.baseDelta).toBeCloseTo(1.0, 6);
+    expect(crec!.arcs.length).toBe(2);
+    expect(crec!.arcs[1]![0]).toBeCloseTo(-Math.PI / 2, 9);
+  });
+});

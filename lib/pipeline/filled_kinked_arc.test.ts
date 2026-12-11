@@ -158,7 +158,7 @@ describe("filled kinked arc: estPocketFilled rings", () => {
       { ...REC, filled_kink_base_delta: 1e9 },
       { ...REC, filled_kink_arcs: [[1.570796, 5, 0, 0, 13, 4]] },
       { ...REC, filled_kink_arcs: [[1.570796, -5, 0, -1.570796, 13, 4]] },
-      { ...REC, filled_kink_arcs: [[6.283185, 5, 0, -1.570796, 13, 4]] },
+      { ...REC, filled_kink_arcs: [[7, 5, 0, -1.570796, 13, 4]] },
       { ...REC, filled_kink_arcs: Array(65).fill(REC.filled_kink_arcs[0]) },
       { ...REC, filled_kink_arcs: "x" },
       { ...REC, filled_kink_dmax_mm: NaN },

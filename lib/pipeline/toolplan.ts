@@ -2042,6 +2042,217 @@ function childContourLength(
   return contour;
 }
 
+/** One kinked arc junction's correction to the filled-kink
+ * contour baseline (v426filledkinkedarc): the offset
+ * neighbour line meets the offset arc at a shifted angle, so
+ * the line trim and arc span shift differ from the baseline's
+ * tan(delta/2) line term. Local frame: arc entry/exit at
+ * angle 0, s = sign(theta), rho the offset radius. The
+ * intersection extension solves a^2 - 2*s*r*sin(delta)*a -
+ * 2*s*r*d*(1-cos(delta)) = 0 (root near 0); a negative
+ * discriminant is the detour regime (the offset line misses
+ * the offset arc — the generator joins around the vertex,
+ * sweep delta or 2pi+delta), as is a candidate outside the
+ * offsetter's join tolerance (2d + 5 beyond the segment
+ * ends). */
+function filledKinkJunctionCorrection(
+  s: number, r: number, delta: number, d: number, side: "in" | "out",
+  len: number,
+): { corr: number; ext: number } | null {
+  if (Math.abs(delta) < 1e-12) return { corr: 0, ext: 0 };
+  const rho = r - s * d;
+  const disc = r * r * Math.sin(delta) ** 2 - 2 * s * r * d * (1 - Math.cos(delta));
+  if (disc < 0) return null;
+  const aIn =
+    -s * r * Math.sin(delta) +
+    s * Math.sign(Math.sin(delta)) * Math.sqrt(disc);
+  let corr: number;
+  let ext: number;
+  let shift: number;
+  if (side === "in") {
+    const ux = s > 0 ? Math.sin(delta) : -Math.sin(delta);
+    const uy = s > 0 ? Math.cos(delta) : -Math.cos(delta);
+    const nx = s > 0 ? -Math.cos(delta) : Math.cos(delta);
+    const ny = s > 0 ? Math.sin(delta) : -Math.sin(delta);
+    shift = Math.atan2(d * ny + aIn * uy, r + d * nx + aIn * ux);
+    corr = aIn + d * Math.tan(delta / 2) - s * rho * shift;
+    ext = aIn;
+  } else {
+    const b = -aIn;
+    const ux = s > 0 ? -Math.sin(delta) : Math.sin(delta);
+    const uy = s > 0 ? Math.cos(delta) : -Math.cos(delta);
+    const nx = s > 0 ? -Math.cos(delta) : Math.cos(delta);
+    const ny = s > 0 ? -Math.sin(delta) : Math.sin(delta);
+    shift = Math.atan2(d * ny + b * uy, r + d * nx + b * ux);
+    corr = -b + d * Math.tan(delta / 2) + s * rho * shift;
+    ext = b;
+  }
+  const joinTol = 2 * d + 5;
+  if (ext > joinTol || ext < -len - joinTol || Math.abs(shift) * rho > joinTol) {
+    return null;
+  }
+  return { corr, ext };
+}
+
+/** The kinked filled-arc contour delta over the linear
+ * P_filled - shrink*d at offset d (v426filledkinkedarc,
+ * filledtipaddback §4.2): -base_delta*d plus each arc's
+ * regime correction — intersect, detour (join arc around
+ * the kink vertex), trim (neighbour offset lines cross on
+ * their segments and drop the arc, the generator's
+ * trim-arcs predicate mirrored locally), vanish-miter
+ * (d >= r, neighbour lines meet within join tolerance),
+ * and vanish-detour (d >= r, parallel or out-of-tolerance
+ * neighbour lines — the generator joins around the arc
+ * entry vertex, sweep read off the offset line ends).
+ * Exact (err 0.0000 vs offsetLoop) on every census form;
+ * tangent/concave arcs ride the same formula, so a mixed
+ * outline needs no sibling composition and no delta is
+ * added twice. Null — today's linear price stands — for an
+ * absent/hostile record (non-finite, out-of-range,
+ * all-tangent, |delta| past the filled perimeter), at or
+ * past the filled collapse dmax, or a non-positive offset. */
+function filledKinkDelta(
+  rec: {
+    filled_kink_base_delta?: number;
+    filled_kink_arcs?: [number, number, number, number, number, number][];
+    filled_kink_dmax_mm?: number;
+  },
+  d: number,
+  filledPerim: number,
+): number | null {
+  const baseDelta = rec.filled_kink_base_delta;
+  const arcs = rec.filled_kink_arcs;
+  const dmax = rec.filled_kink_dmax_mm;
+  if (
+    typeof baseDelta !== "number" || !Number.isFinite(baseDelta) ||
+    Math.abs(baseDelta) > 1000 ||
+    typeof dmax !== "number" || !Number.isFinite(dmax) || dmax <= 0 ||
+    !(d > 0) || d >= dmax ||
+    !Array.isArray(arcs) || arcs.length === 0 || arcs.length > 64 ||
+    !(filledPerim > 0) || !Number.isFinite(filledPerim)
+  ) {
+    return null;
+  }
+  let kinked = false;
+  let corr = 0;
+  for (const arc of arcs) {
+    if (!Array.isArray(arc) || arc.length !== 6) return null;
+    const [theta, r, dIn, dOut, lenIn, lenOut] = arc;
+    if (
+      ![theta, r, dIn, dOut, lenIn, lenOut].every(
+        (v) => typeof v === "number" && Number.isFinite(v),
+      ) ||
+      !(Math.abs(theta!) > 1e-9 && Math.abs(theta!) < 2 * Math.PI) ||
+      !(r! > 0 && r! <= 1000) ||
+      Math.abs(dIn!) > 2.214 || Math.abs(dOut!) > 2.214 ||
+      !(lenIn! > 0 && lenIn! <= 1e6) || !(lenOut! > 0 && lenOut! <= 1e6)
+    ) {
+      return null;
+    }
+    if (Math.abs(dIn!) > 1e-4 || Math.abs(dOut!) > 1e-4) kinked = true;
+    const s = Math.sign(theta!);
+    const ein = { x: r!, y: 0 };
+    const eout = { x: r! * Math.cos(theta!), y: r! * Math.sin(theta!) };
+    const ain = Math.PI / 2 - dIn!;
+    const aout = theta! + Math.PI / 2 + dOut!;
+    const uin = { x: Math.cos(ain), y: Math.sin(ain) };
+    const uout = { x: Math.cos(aout), y: Math.sin(aout) };
+    const det = uin.x * -uout.y - uin.y * -uout.x;
+    const arcRun = theta! + dIn! + dOut!;
+    const detour = (delta: number): number =>
+      d * Math.tan(delta / 2) + d * (delta > 0 ? delta : 2 * Math.PI + delta);
+    if (s > 0) {
+      if (Math.abs(2 * Math.tan(arcRun / 2)) > 1000) return null;
+      const nin = { x: -uin.y, y: uin.x };
+      const nout = { x: -uout.y, y: uout.x };
+      const ax = ein.x + d * nin.x;
+      const ay = ein.y + d * nin.y;
+      const bx = eout.x + d * nout.x;
+      const by = eout.y + d * nout.y;
+      // Vanish-detour: join arc radius d around the entry
+      // vertex, from the prev offset line's end to the next
+      // offset line's start direction, CCW sweep; the
+      // correction is that arc less the baseline arc region
+      // (r*theta - d*theta - d*tan(dIn/2) - d*tan(dOut/2)).
+      const vanishDetour = (): number => {
+        const a0 = Math.atan2(ay - ein.y, ax - ein.x);
+        const a1 = Math.atan2(by - ein.y, bx - ein.x);
+        let sweep = (a1 - a0) % (2 * Math.PI);
+        if (sweep < 0) sweep += 2 * Math.PI;
+        return (
+          d * sweep - r! * theta! + d * theta! +
+          d * Math.tan(dIn! / 2) + d * Math.tan(dOut! / 2)
+        );
+      };
+      if (Math.abs(det) < 1e-12) {
+        if (d >= r!) {
+          corr += vanishDetour();
+          continue;
+        }
+        const ji = filledKinkJunctionCorrection(s, r!, dIn!, d, "in", lenIn!);
+        const jo = filledKinkJunctionCorrection(s, r!, dOut!, d, "out", lenOut!);
+        corr += (ji?.corr ?? detour(dIn!)) + (jo?.corr ?? detour(dOut!));
+        continue;
+      }
+      const dx0 = eout.x - ein.x;
+      const dy0 = eout.y - ein.y;
+      const extIn = (dx0 * -uout.y - dy0 * -uout.x) / det;
+      const extOut = -((uin.x * dy0 - uin.y * dx0) / det);
+      const vanishCorr =
+        -(-Math.tan(dIn! / 2) - Math.tan(dOut! / 2) +
+          2 * Math.tan(arcRun / 2) - theta!) * d +
+        (extIn + extOut - r! * theta!);
+      const t = ((bx - ax) * -uout.y - (by - ay) * -uout.x) / det;
+      const u = (uin.x * (by - ay) - uin.y * (bx - ax)) / det;
+      if (d >= r!) {
+        const joinTol = 2 * d + 5;
+        if (
+          t > joinTol || t < -lenIn! - joinTol ||
+          u < -joinTol || u > lenOut! + joinTol
+        ) {
+          corr += vanishDetour();
+        } else {
+          corr += vanishCorr;
+        }
+        continue;
+      }
+      const ji = filledKinkJunctionCorrection(s, r!, dIn!, d, "in", lenIn!);
+      const jo = filledKinkJunctionCorrection(s, r!, dOut!, d, "out", lenOut!);
+      if (ji !== null && jo !== null) {
+        const px = ax + t * uin.x;
+        const py = ay + t * uin.y;
+        const rel = ((Math.atan2(py, px) % (2 * Math.PI)) + 2 * Math.PI) %
+          (2 * Math.PI);
+        const distArc = rel <= theta!
+          ? Math.abs(Math.hypot(px, py) - r!)
+          : Math.min(
+              Math.hypot(px - ein.x, py - ein.y),
+              Math.hypot(px - eout.x, py - eout.y),
+            );
+        if (
+          t <= ji.ext + 0.01 && t >= -lenIn! - 0.01 &&
+          u >= jo.ext - 0.01 && u <= lenOut! + 0.01 &&
+          distArc >= d - 0.05
+        ) {
+          corr += vanishCorr;
+          continue;
+        }
+        corr += ji.corr + jo.corr;
+        continue;
+      }
+      corr += (ji?.corr ?? detour(dIn!)) + (jo?.corr ?? detour(dOut!));
+      continue;
+    }
+    const ji = filledKinkJunctionCorrection(s, r!, dIn!, d, "in", lenIn!);
+    const jo = filledKinkJunctionCorrection(s, r!, dOut!, d, "out", lenOut!);
+    corr += (ji?.corr ?? detour(dIn!)) + (jo?.corr ?? detour(dOut!));
+  }
+  if (!kinked || !Number.isFinite(corr)) return null;
+  const delta = -baseDelta * d + corr;
+  return Number.isFinite(delta) && Math.abs(delta) <= filledPerim ? delta : null;
+}
+
 /** Hole centres in the generator's order (sorted by x,
  * then y). */
 function sortedCentres(layer: PlanInputLayer): [number, number][] {
@@ -2674,6 +2885,32 @@ function estPocketFilled(
   const filledRingLen = (d: number): number =>
     filledTrimContour(trimRecords, 2 * toolR, pFilled, trimShrink ?? shrink, d) ??
     Math.max(0.0, pFilled - shrink * d);
+  // Kinked filled arc (v426filledkinkedarc): ring lengths
+  // price the whole-contour delta over the linear baseline,
+  // only while every candidate notch fills (the record is
+  // computed on the all-candidate spliced outline), the
+  // guarded shrink is the plausible shrink itself (a
+  // Steiner/trimmed baseline stands), and the linear ring
+  // is positive. Band model: the whole delta lands on the
+  // surviving runs; interval model: run lengths scale by
+  // ringLen/rectPerim, so the delta allocates by surviving
+  // fraction (allocation modelled, not located).
+  const kinkApplies =
+    ledges.length > 0 &&
+    ledges.length === (e.notches?.length ?? 0) &&
+    plausibleShrink(e.shrink, 1) &&
+    Math.abs(shrink - e.shrink) <= 0.001;
+  const ringLenAt = (d: number): number => {
+    const linear = Math.max(0.0, pFilled - shrink * d);
+    if (kinkApplies && linear > 0) {
+      const delta = filledKinkDelta(e, d, pFilled);
+      // Kink whole-contour form supersedes trim knots /
+      // tip add-back / signed shrink — never adds (§4.1).
+      if (delta !== null) return Math.max(0.0, linear + delta);
+    }
+    return filledTrimContour(
+      trimRecords, 2 * toolR, pFilled, trimShrink ?? shrink, d,
+    ) ?? linear;
   const [x0, y0, x1, y1] = bbox;
   const W = x1 - x0;
   const H = y1 - y0;
@@ -2908,7 +3145,7 @@ function estPocketFilled(
     // object allocation. Arithmetic order is unchanged.
     const ew = Math.abs(rx1 - rx0), eh = Math.abs(ry1 - ry0);
     const rectPerim = ew + eh + ew + eh;
-    const ringLen = filledRingLen(d);
+    const ringLen = ringLenAt(d);
     const base: FilledRing = {
       runs: 0, clipped: ringLen, along_len: Math.max(0, rx1 - rx0),
       chord: 0.0, type: "closed",
@@ -3247,6 +3484,8 @@ function estPocketFilled(
     const rec = ringData[k]!;
     const d = genWallOff + k * pitch;
     const ringLen = filledRingLen(d);
+    const d = wallOff + k * pitch;
+    const ringLen = ringLenAt(d);
     const surviving = Math.max(0.0, ringLen - rec.clipped);
     let runLens: number[];
     if (rec.run_lens) {
@@ -3856,6 +4095,57 @@ function filledTrimContour(
   return Math.max(0, Math.min(pFilled + 2.5, contour));
 }
 
+/** True when every candidate notch on the child fills for
+ * this tool — the filled-kink record's applicability guard
+ * (it is computed on the all-candidate spliced outline; a
+ * partial fill flies a different outline). Malformed notch
+ * data never fills, so it blocks the record too. */
+function childAllNotchesFill(child: ChildOuterRecord, toolR: number): boolean {
+  const notches = child.notches ?? [];
+  return (
+    notches.length > 0 &&
+    notches.every(
+      (n) =>
+        Number.isFinite(n.width_mm) &&
+        Number.isFinite(n.mouth_mm) &&
+        Number.isFinite(n.orig_mm) &&
+        n.mouth_mm >= 0 &&
+        n.orig_mm >= n.mouth_mm &&
+        n.width_mm < 2 * toolR &&
+        n.mouth_mm <= 2 * toolR,
+    )
+  );
+}
+
+/** A filled child's wall contour at toolR: the linear
+ * filled-perimeter form, plus the kinked filled-arc delta
+ * (v426filledkinkedarc) when every notch fills and the
+ * shrink baseline is the plausible shrink itself; the
+ * Steiner fallback stands where the linear contour is
+ * non-positive, as before. */
+function filledChildContour(
+  child: ChildOuterRecord,
+  filledPerim: number,
+  toolR: number,
+): number {
+  const linear = filledPerim - shrinkFactor(child.shrink) * toolR;
+  if (!(linear > 0) || !Number.isFinite(linear)) {
+    return filledPerim - 2 * Math.PI * toolR;
+  }
+  if (
+    plausibleShrink(child.shrink, 1) &&
+    Math.abs(shrinkFactor(child.shrink) - child.shrink) <= 0.001 &&
+    childAllNotchesFill(child, toolR)
+  ) {
+    const delta = filledKinkDelta(child, toolR, filledPerim);
+    if (delta !== null && linear + delta > 0) return linear + delta;
+  }
+  return filledTrimContour(
+    child.filled_trim_events, 2 * toolR, filledPerim,
+    shrinkFactor(child.shrink), toolR,
+  ) ?? childContourLength(child, toolR, filledPerim);
+}
+
 /** Island branch (V4.24 slice 8, V3 (B) re-derived from V4's
  * actual island layers): price an island pocket the way
  * buildPocket's unfilled branch cuts it — entries (chains of
@@ -4131,6 +4421,13 @@ function estPocketIsland(
     /** Measured trim knots price ringLenAt (tip add-back
      * would double-count the arc vanish in P(d)). */
     trimmed?: boolean;
+    /** Filled child sets only (v426filledkinkedarc): the
+     * child's kinked filled-arc record, attached only when
+     * every notch fills and the sFactor is the plausible
+     * shrink itself — closed ring lengths price the
+     * whole-contour delta; clipped runs keep the circle
+     * model (allocation modelled, not located). */
+    filledKink?: ChildOuterRecord;
   }
   const bboxArea = (b: [number, number, number, number]) => (b[2] - b[0]) * (b[3] - b[1]);
   const contains = (outer: [number, number, number, number], inner: [number, number, number, number]) =>
@@ -4309,6 +4606,14 @@ function estPocketIsland(
           }
         : {}),
       filledRuns: filledChildRuns(c, toolR, wallOff, stepover),
+      ...(childAllNotchesFill(c, toolR) &&
+      plausibleShrink(c.shrink, 1) &&
+      Math.abs(
+        trimmedShrinkFactor(c.shrink, childFilledPerim(c, toolR).perim, wallOff, cr > wallOff) -
+          c.shrink,
+      ) <= 0.001
+        ? { filledKink: c }
+        : {}),
     });
   }
   // Assign the island to its smallest containing set. A
@@ -10770,6 +11075,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
                   child.filled_trim_events, 2 * toolR, filledChild.perim,
                   shrinkFactor(child.shrink), toolR,
                 ) ?? childContourLength(child, toolR, filledChild.perim))
+              ? filledChildContour(child, filledChild.perim, toolR)
               : childContourLength(child, toolR);
             if (!(childContour > 0)) continue;
             total += (childContour + Math.hypot(childContour, depth)) / feed;
@@ -11191,6 +11497,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
             child.filled_trim_events, 2 * toolR, filledChild.perim,
             shrinkFactor(child.shrink), toolR,
           ) ?? childContourLength(child, toolR, filledChild.perim))
+        ? filledChildContour(child, filledChild.perim, toolR)
         : childContourLength(child, toolR);
       if (!(childContour > 0)) continue;
       total += (childContour + Math.hypot(childContour, depth)) / feed;

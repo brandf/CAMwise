@@ -3584,6 +3584,16 @@ function spliceCandidateNotches(
   segs: ClassSeg[],
   poly: Pt[],
 ): { segs: ClassSeg[]; notches: PocketNotch[] } {
+export function pocketNotches(segs: ClassSeg[], poly: Pt[]): PocketNotch[] {
+  return spliceCandidateNotches(segs, poly).notches;
+}
+
+/** pocketNotches' splice, keeping the spliced outline: the
+ * all-candidate-notches filled outline the generator offsets
+ * when every candidate fills (filledKinkContour reads its
+ * arc junctions). The notch list is byte-identical to
+ * pocketNotches'. */
+): { notches: PocketNotch[]; spliced: ClassSeg[] } {
   // signed area of the densified poly (polyArea returns abs)
   let area2 = 0;
   for (let i = 0; i < poly.length; i++) {
@@ -3786,6 +3796,127 @@ export function filledTipArcs(segs: ClassSeg[], poly: Pt[]): [number, number][] 
   if (Math.abs(miter - rawWalk.miter) > 0.01) return [];
   if (Math.abs(miter - loopShrink(poly)) > 0.01) return [];
   return filledWalk.arcs;
+  return { notches, spliced: out };
+
+/** The kinked filled-arc contour record (v426filledkinkedarc,
+ * filledtipaddback §4.2): on the all-candidate-notches
+ * spliced outline, an arc tangent to a slot side is kinked
+ * against the mouth line, and the flown filled contour is
+ * P_filled - base*d + per-arc regime corrections (the
+ * estimator's filledKinkDelta), not the linear
+ * P_filled - shrink*d (mouth-adjacent r5: flown 132.429 vs
+ * linear 122.454 at d 3.175). base = sharp + sum(theta -
+ * tan(dIn/2) - tan(dOut/2)) over the spliced outline's arcs
+ * (sharp the junction miter sum 2*tan(turn/2); an arc
+ * junction's baseline trim is one line's tan term, the arc
+ * span shift carries the rest in the correction). Returns
+ * baseDelta = base - loopShrink(poly) (the consumers' linear
+ * baseline is shrink, filling-invariant), the per-arc
+ * [theta, r, dIn, dOut, lenIn, lenOut] records (signed
+ * sweep/junction turns, winding-normalised CCW-positive;
+ * tangent and concave arcs included so they keep their
+ * terms beside a kinked arc), and the spliced outline (the
+ * classifier measures its collapse for the dmax bound).
+ * Winding comes from the densified traversal poly, never
+ * stored seg ends (a CW-traversed concave arc's chord
+ * reverses and flips the sign on a thin outline).
+ * Returns null — no field, linear/tangent forms stand —
+ * when no candidate notch fills the outline, no arc junction
+ * is kinked on the spliced outline (tangent-only is the
+ * filled-tip add-back form), any arc is not line-neighboured,
+ * or on poly/circle/degenerate/non-closing outlines, a sharp
+ * hairpin junction (turn past 2.214), or an implausible
+ * base/baseDelta. */
+export function filledKinkContour(
+  segs: ClassSeg[],
+  poly: Pt[],
+): {
+  baseDelta: number;
+  arcs: [number, number, number, number, number, number][];
+  spliced: ClassSeg[];
+} | null {
+  const { notches, spliced } = spliceCandidateNotches(segs, poly);
+  if (notches.length === 0) return null;
+  const n = spliced.length;
+  if (n < 3) return null;
+  for (const s of spliced) {
+    if (s.kind === "line") {
+      if (Math.hypot(s.p2.x - s.p1.x, s.p2.y - s.p1.y) <= 1e-9) return null;
+    } else if (s.kind === "arc") {
+      if (!(s.r > 1e-12) || !Number.isFinite(s.r)) return null;
+    } else {
+      return null;
+  if (!spliced.some((s) => s.kind === "arc")) return null;
+    const turns: number[] = [];
+    const sweeps: number[] = [];
+    const dens: Pt[] = [];
+    let meets = true;
+    for (let i = 0; i < n; i++) {
+      const s = spliced[i]!;
+        if (Math.min(d0, d1) > 1e-6) meets = false;
+        const sweepDeg = pyMod(s.a1 - s.a0, 360) || 360;
+        const steps = Math.max(1, Math.ceil(sweepDeg / 15));
+        const startAng = entryIsE0 ? s.a0 : s.a1;
+        const dir = entryIsE0 ? 1 : -1;
+        for (let k = 0; k < steps; k++) {
+          const a = ((startAng + (dir * sweepDeg * k) / steps) * Math.PI) / 180;
+          dens.push({ x: s.c.x + s.r * Math.cos(a), y: s.c.y + s.r * Math.sin(a) });
+      } else {
+        dens.push(entry);
+      const next = spliced[(i + 1) % n]!;
+      turns.push(Math.atan2(
+      ));
+        const sweepDeg = pyMod(s.a1 - s.a0, 360) || 360;
+        const rad = (sweepDeg * Math.PI) / 180;
+        sweeps.push(entryIsE0 ? rad : -rad);
+      } else {
+        sweeps.push(0);
+      meets &&
+    for (let i = 0; i < dens.length; i++) {
+      const a = dens[i]!;
+      const b = dens[(i + 1) % dens.length]!;
+    return { turns, sweeps, closes, area2 };
+  const first = run(true);
+  const result = first.closes ? first : run(false);
+  if (!result.closes || Math.abs(result.area2) <= 1e-9) return null;
+  const sign = result.area2 < 0 ? -1 : 1;
+  let sharp = 0;
+  for (const t of result.turns) {
+    if (Math.abs(t) > 2.214) return null;
+    sharp += 2 * Math.tan((sign * t) / 2);
+  const lineLen = (s: ClassSeg): number =>
+    s.kind === "line" ? Math.hypot(s.p2.x - s.p1.x, s.p2.y - s.p1.y) : 0;
+  const arcs: [number, number, number, number, number, number][] = [];
+  let kinked = false;
+  let base = sharp;
+  for (let i = 0; i < n; i++) {
+    const s = spliced[i]!;
+    if (s.kind !== "arc") continue;
+    const prev = spliced[(i + n - 1) % n]!;
+    const next = spliced[(i + 1) % n]!;
+    if (prev.kind !== "line" || next.kind !== "line") return null;
+    const theta = sign * result.sweeps[i]!;
+    if (!(Math.abs(theta) > 1e-9 && Math.abs(theta) < 2 * Math.PI)) return null;
+    const turnIn = result.turns[(i + n - 1) % n]!;
+    const turnOut = result.turns[i]!;
+    const dIn = sign > 0 ? turnIn : -turnOut;
+    const dOut = sign > 0 ? turnOut : -turnIn;
+    const lenIn = sign > 0 ? lineLen(prev) : lineLen(next);
+    const lenOut = sign > 0 ? lineLen(next) : lineLen(prev);
+    if (Math.abs(dIn) > 1e-4 || Math.abs(dOut) > 1e-4) kinked = true;
+    const arcRun = theta + dIn + dOut;
+    if (theta > 0 && Math.abs(2 * Math.tan(arcRun / 2)) > DEGENERATE_SHRINK_CAP) {
+      return null;
+    base += theta - Math.tan(dIn / 2) - Math.tan(dOut / 2);
+    arcs.push([theta, s.r, dIn, dOut, lenIn, lenOut]);
+  const baseDelta = base - loopShrink(poly);
+    !kinked ||
+    !Number.isFinite(base) ||
+    Math.abs(base) > DEGENERATE_SHRINK_CAP ||
+    !Number.isFinite(baseDelta) ||
+    Math.abs(baseDelta) > DEGENERATE_SHRINK_CAP
+    return null;
+  return { baseDelta, arcs, spliced };
 }
 
 /** True when a new feature's outline shares an EDGE with an
