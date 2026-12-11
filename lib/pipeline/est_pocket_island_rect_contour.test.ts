@@ -39,6 +39,7 @@
 // Run: bun test lib/pipeline/est_pocket_island_rect_contour.test.ts
 import { describe, test, expect } from "bun:test";
 import {
+  estFinish,
   estPocket,
   makeEndmill,
   toolplanSettings,
@@ -136,7 +137,13 @@ describe("rect island contour flown = Steiner, never miter (v426islandrectcontou
   // wallOff - 0.01; deeper rings empty (concentric). Absolute
   // hand decomposition, so the contour constant is pinned,
   // not just its perim coefficient.
-  function layer(isl: object | null, extra: object = {}): PlanInputLayer {
+  type IslandRec = {
+    perim_mm: number;
+    bbox_mm: [number, number, number, number];
+    start_mm: [number, number];
+    outward_mm: [number, number];
+  };
+  function layer(isl: IslandRec | null, extra: object = {}): PlanInputLayer {
     return {
       layer: "X",
       part: "P",
@@ -206,5 +213,102 @@ describe("rect island contour flown = Steiner, never miter (v426islandrectcontou
     expect(got).toBeCloseTo(handTotal(0.5, 100 + 2 * Math.PI * 3.675), 9);
     expect(got).toBeCloseTo(34.35839, 6);
     expect(handTotal(0.5, 100 + 8 * 3.675) - got).toBeCloseTo(0.42056, 6);
+  });
+
+  test("finish site: 30x20 island increment is Steiner helical+flat", () => {
+    // estFinish main island loop (d = toolR, no allowance);
+    // increment form, invariant under the outer contour's own
+    // pricing. Inter-contour rapid 23/50 as in
+    // est_finish_island.test.ts (same outer/island geometry
+    // class). Miter increment would be 9.328 s.
+    const fin = (isl: IslandRec | null): PlanInputLayer => ({
+      layer: "POCKET_D8.00",
+      operation: "pocket",
+      part: "P01",
+      start_depth: 0,
+      cut_depth: 8,
+      est: {
+        perimeter_mm: 240,
+        depth_mm: 8,
+        loop_count: 1,
+        ...(isl ? { island_count: 1, islands: [isl] } : {}),
+      },
+    });
+    const contour = 100 + 2 * Math.PI * 3.175;
+    const incr = estFinish(fin(RECT), tool, st) - estFinish(fin(null), tool, st);
+    expect(incr).toBeCloseTo(
+      (contour + Math.hypot(contour, 8)) / 30 + 5 / 10 + 23 / 50,
+      9,
+    );
+    expect(incr).toBeCloseTo(8.96549, 6);
+  });
+
+  test("filled site: rect island contour delta is Steiner per level", () => {
+    // estPocketFilled island term (filled_island_contour synth:
+    // 60x40 centred ledge, depth 6, 2 levels; last ring end
+    // [18.415,18.415], first run start [56.825,25.175]).
+    // Rect island 30x20, contour start [41.175,18].
+    const filled: PlanInputLayer["est"] = {
+      area_mm2: 2400,
+      perimeter_mm: 200,
+      min_width_mm: 40,
+      depth_mm: 6,
+      bbox_mm: [0, 0, 60, 40],
+      shrink: 8,
+      loop_count: 1,
+      notches: [{ width_mm: 4, mouth_mm: 4, orig_mm: 12, bbox_mm: [25, 18, 35, 22] }],
+    };
+    const rect = {
+      perim_mm: 100,
+      bbox_mm: [8, 8, 38, 28] as [number, number, number, number],
+      start_mm: [38, 18] as [number, number],
+      outward_mm: [1, 0] as [number, number],
+    };
+    const mk = (est: PlanInputLayer["est"]): PlanInputLayer => ({
+      layer: "X",
+      part: "P",
+      operation: "pocket",
+      start_depth: 0,
+      cut_depth: 6,
+      est,
+    });
+    const delta =
+      estPocket(mk({ ...filled, island_count: 1, islands: [rect] }), tool, st) -
+      estPocket(mk(filled), tool, st);
+    const contour = 100 + 2 * Math.PI * 3.175;
+    const term = (2 * (Math.hypot(contour, 3) + contour)) / 30 + 1.3 + 0.38;
+    const horiz =
+      (2 * Math.hypot(41.175 - 18.415, 18.415 - 18)) / 50 +
+      (Math.hypot(56.825 - 41.175, 25.175 - 18) - Math.hypot(38.41, 6.76)) / 50;
+    expect(delta).toBeCloseTo(term + horiz, 9);
+    expect(delta).toBeCloseTo(18.150588, 6);
+  });
+
+  test("hostile: bogus perim prices Steiner on the record, no shape switch", () => {
+    // A record whose perim contradicts its 30x20 bbox (63.729)
+    // is not proven rectangular — and needs no proof: the
+    // contour form never switches on shape, it prices the
+    // record's perim + 2pi*d. Rings/horizontals unchanged
+    // (bbox/start identical), so the delta is contour-only.
+    const got = estPocket(layer({ ...RECT, perim_mm: 63.729 }), tool, st, null, 0);
+    expect(got).toBeCloseTo(handTotal(0, 63.729 + 2 * Math.PI * 3.175), 9);
+    expect(got).toBeCloseTo(32.275039, 6);
+  });
+
+  test("hostile: degenerate/absent records keep the fallback byte-identical", () => {
+    // Stored/hand records that fail the island guards price
+    // exactly as before this slice (no contour invented, no
+    // miter term): perim 0 / NaN, non-unit outward, and an
+    // island_count with no matching record all land on the
+    // same fallback total.
+    const fallback = estPocket(layer({ ...RECT, perim_mm: 0 }), tool, st, null, 0);
+    expect(fallback).toBeCloseTo(43.58364, 6);
+    for (const bad of [
+      layer({ ...RECT, perim_mm: Number.NaN }),
+      layer({ ...RECT, outward_mm: [2, 0] as [number, number] }),
+      layer(RECT, { island_count: 2 }),
+    ]) {
+      expect(estPocket(bad, tool, st, null, 0)).toBe(fallback);
+    }
   });
 });
