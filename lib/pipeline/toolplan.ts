@@ -14091,9 +14091,8 @@ function islandFinishClip(
     };
     let rescuer: string | null = null;
     for (const isl of islands) {
-      const gap = isl.wall_gap_mm;
+      const recordedGap = isl.wall_gap_mm;
       if (
-        typeof gap !== "number" || !Number.isFinite(gap) || gap <= 0.01 ||
         !(isl.perim_mm > 0) || !Number.isFinite(isl.perim_mm) ||
         !validBox(isl.bbox_mm)
       ) return null;
@@ -14107,7 +14106,14 @@ function islandFinishClip(
       const hb = hosts[0]!.bbox_mm!;
       const sideGaps = [ib[0] - hb[0], hb[2] - ib[2], ib[1] - hb[1], hb[3] - ib[3]];
       const sideGap = Math.min(...sideGaps);
-      if (gap > sideGap + 0.002) return null;
+      // Absent/invalid recorded gap: the inferred host side
+      // gap is the proven channel (post-B absent inference).
+      const gap =
+        typeof recordedGap === "number" && Number.isFinite(recordedGap) &&
+        recordedGap > 0.01
+          ? recordedGap
+          : sideGap;
+      if (gap <= 0.01 || gap > sideGap + 0.002) return null;
       if (diaMm <= gap + 0.01 + 1e-9) continue; // does not clip
       // Proving segment, validated as attaining the
       // recorded gap before any pair proof: a recorded

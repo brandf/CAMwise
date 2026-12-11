@@ -331,13 +331,13 @@ describe("planner: standing forms byte-identical", () => {
     expect(fin!.note).toContain("clips loop 1 of 2");
   });
 
-  test("absent wall_gap + sibling: admitted plain, no rescued/clips note", () => {
+  test("absent wall_gap + sibling: post-B inferred host, rescued note, no clips", () => {
     const fin = em635([
       layer({ island: { wall_gap_mm: undefined } }), sibling(),
     ]);
     expect(fin).toBeDefined();
     expect(fin!.seconds).toBeCloseTo(30.9, 1);
-    expect(fin!.note).not.toContain("rescued");
+    expect(fin!.note).toContain("rescued by the step edge");
     expect(fin!.note).not.toContain("clips loop");
   });
 });

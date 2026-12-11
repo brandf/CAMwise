@@ -40,7 +40,7 @@
 // Run: bun test lib/pipeline/island_curved_reach_witness.test.ts
 import { describe, test, expect, afterAll } from "bun:test";
 import { join } from "node:path";
-import { writeFileSync, mkdtempSync, rmSync } from "node:fs";
+import { writeFileSync, mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { toolpathsEnvelope } from "../execution/toolpaths.ts";
 import {
   estFinish,
@@ -338,6 +338,7 @@ describe("classifier: islandCurvedReachWitnessMm emission", () => {
 // Generator hostile pins: the flown forms the witness zeroes
 // really fly nothing; the tangency form it refuses flies.
 function fly(name: string, ents: string, layers: PlanInputLayer[]) {
+  mkdirSync(SCRATCH, { recursive: true });
   const dir = mkdtempSync(join(SCRATCH, name + "-"));
   DIRS.push(dir);
   writeFileSync(join(dir, "job.dxf"),
