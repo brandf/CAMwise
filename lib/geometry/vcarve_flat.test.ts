@@ -559,7 +559,9 @@ describe("vcarveFlatStats fallback supplement (F4 §4, non-empty)", () => {
 // strip passes must also ORDER lobe-grouped (greedy nearest-start,
 // the fallback family's construction): inset-major dumbbell strip
 // interleaved lobes at across 7469.217 mm with zero safe links;
-// grouped it is 94 passes / 2 plunges / across 75.519 / 294.999 s.
+// grouped it is 96 passes / 2 plunges / across 75.519 / 301.424 s
+// (94 / 294.999 before v426trimoffsetd4 recovered the d = 8 strip
+// lobes: +2 passes / +192.754 feed, across unchanged).
 // M1 RED: stats still price one plunge per pass and the dumbbell
 // strip across is the interleaved 7469.217.
 describe("contour pass-linking (V4.26 f4stripmoves §4)", () => {
@@ -579,18 +581,18 @@ describe("contour pass-linking (V4.26 f4stripmoves §4)", () => {
 
   test("dumbbell strip: lobe-grouped order, linked, one rejected jump", () => {
     const s = vcarveFlatStats(dumbbellLoop(), 6, 0.1, { rasterInsetMm: 6, maxInsetMm: 10.7625, boundaryLobes: true });
-    expect(s.lines).toBe(94);
+    expect(s.lines).toBe(96);
     expect(s.plunges).toBe(2);
-    expect(s.feedMm).toBeCloseTo(8725.459, 2);
+    expect(s.feedMm).toBeCloseTo(8918.213, 2);
     expect(s.acrossMm).toBeCloseTo(75.519, 2);
-    expect(price(s)).toBeCloseTo(294.999, 2);
+    expect(price(s)).toBeCloseTo(301.424, 2);
     expect(s.boundaryPlunges).toBe(2);
   }, 60_000);
 
   test("strip pass starts are lobe-grouped (no interleaving)", () => {
     const contours = vcarveStripContours(dumbbellLoop(), 6, 10.7625, 0.1);
-    expect(contours.length).toBe(94);
-    // Consecutive starts: 92 short nested steps + 1 lobe jump.
+    expect(contours.length).toBe(96);
+    // Consecutive starts: 94 short nested steps + 1 lobe jump.
     const starts = contours.map((c) => {
       const seg = c[0]!;
       return seg.kind === "line" ? seg.p1 : { x: seg.c.x + seg.r * Math.cos(seg.a0), y: seg.c.y + seg.r * Math.sin(seg.a0) };
@@ -600,7 +602,7 @@ describe("contour pass-linking (V4.26 f4stripmoves §4)", () => {
       const d = Math.hypot(starts[i]!.x - starts[i - 1]!.x, starts[i]!.y - starts[i - 1]!.y);
       if (d < 1) short++; else jumps++;
     }
-    expect(short).toBe(92);
+    expect(short).toBe(94);
     expect(jumps).toBe(1);
   }, 60_000);
 });
