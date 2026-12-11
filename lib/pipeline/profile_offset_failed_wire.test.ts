@@ -49,6 +49,7 @@ import { offsetLoopAll } from "../geometry/offset.ts";
 import type { Loop, Pt } from "../geometry/loops.ts";
 import { createKernel, type Kernel } from "../kernel/index.ts";
 import { classifyStep } from "./classify.ts";
+import { createKernelTeardown } from "./kernel_teardown.ts";
 import { jobDirFromPath } from "../model/job-store.ts";
 import type { ResolvedConfig } from "../model/config.ts";
 
@@ -370,11 +371,12 @@ const CONFIG: ResolvedConfig = {
 
 describe("classifier: THROUGH_CUT loop_rings carries lobe_collapse_mm", () => {
   let kernel: Kernel;
+  const teardown = createKernelTeardown();
   beforeAll(async () => {
     kernel = await createKernel();
   });
   afterAll(() => {
-    kernel[Symbol.dispose]();
+    teardown.dispose(kernel);
   });
 
   test("machined THROUGH_CUT lobe_collapse_mm ~4.01", async () => {
@@ -388,12 +390,12 @@ describe("classifier: THROUGH_CUT loop_rings carries lobe_collapse_mm", () => {
     );
     rmSync(dir, { recursive: true, force: true });
     mkdirSync(dir, { recursive: true });
-    const r = await classifyStep(
+    const r = await teardown.track(classifyStep(
       kernel,
       join(repo, "test/machined.step"),
       CONFIG,
       jobDirFromPath(dir),
-    );
+    ));
     const tc = r.parts[0]!.layers.find((l) => l.layer === "THROUGH_CUT")!;
     expect(tc.est.loop_rings).toHaveLength(1);
     const lobe = (tc.est.loop_rings![0] as { lobe_collapse_mm?: number })

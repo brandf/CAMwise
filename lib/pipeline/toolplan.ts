@@ -9296,6 +9296,7 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
   // the lobe perimeters (v426tabbedlobeentry), ahead of
   // the per-wire loop_rings/loops forms.
   let loopContours: number[] | null = lobePerims;
+  const pinchVanishing = vanishing;
   {
     const roughDepth = depth - tabThick;
     const tol = 0.0015 * contours + 0.001; // 3 dp rounding per record + merged
@@ -9365,7 +9366,7 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
         const trimProves =
           plausibleTrimEvents(r.trim_events, r.perim_mm) &&
           trimContourLen(r.perim_mm, r.shrink, wallOff, r.trim_events) > 0;
-        return (
+        return pinchVanishing.has(i) || (
           !trimProves &&
           Array.isArray(r.notches) &&
           r.notches.every(
@@ -9749,7 +9750,7 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
         (loopContours !== null && loopContours !== lobePerims
           ? loopContours.filter((c, i) => c > 0 && !(vanishing?.[i] ?? false))
         (loopContours !== null
-          ? loopContours.filter((c) => c > 0)
+          ? loopContours.filter((c, i) => c > 0 && !vanishing.has(i))
           : Array.from({ length: effContours }, () => effContourPerim / effContours));
       const length = tabs!.length_mm;
       const totalPerim = perims.reduce((a, b) => a + b, 0);
@@ -11455,10 +11456,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
     // no wall proof.
     const bogusWide = bogusWideRecordedHosts(layer);
     const resolvedHosts = islands.map((isl, ii) =>
-      Number.isInteger(isl.loop_index) &&
-      isl.loop_index! >= 0 && loops !== undefined && isl.loop_index! < loops
-        ? isl.loop_index!
-        : bogusWide.get(ii)?.host ?? -1);
+      resolvedHost[ii] ?? bogusWide.get(ii)?.host ?? -1);
     if (
       rings !== undefined && loops !== undefined &&
       plausibleLoopCount(loops) && rings.length === loops &&
@@ -11471,6 +11469,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
         (resolvedHost[ii] !== null || childCompleted.has(ii)) &&
         (resolvedHost[ii] !== null || islandChild.has(ii)) &&
         resolvedHosts[ii]! >= 0 &&
+        (resolvedHosts[ii]! >= 0 || islandChild.has(ii)) &&
         plausibleRecordPerim(isl.perim_mm) && islandPerimConsistent(isl) &&
         validBox(isl.bbox_mm))
     ) {
@@ -13700,7 +13699,9 @@ function islandFinishClip(
         isl.loop_index < e.loop_count
         ? isl.loop_index
         : -1
-      : bogusWide.get(ii)?.host ?? gapZeroHost(isl));
+      : bogusWide.has(ii)
+        ? bogusWide.get(ii)!.host
+        : gapZeroHost(isl));
   for (const [ii, isl] of islands.entries()) {
     if (childHosted(isl)) continue;
     const reach = islandWallReach(isl, lb);

@@ -356,11 +356,11 @@ describe("standing forms byte-identical (no host invented)", () => {
     expect(estFinish(L, em635, st, [])).toBeCloseTo(30.897, 3);
   });
 
-  test("absent / invalid wall_gap: selects and prices as today", () => {
+  test("absent / invalid wall_gap: post-B host inference refuses whole, est as today", () => {
     for (const extra of [{}, { wall_gap_mm: Number.NaN }, { wall_gap_mm: -3 }, { wall_gap_mm: Infinity }]) {
       const L = layer({ islands: [island(MAIN, extra)] });
-      expect(fin(L, "EM6.35")!.seconds).toBeCloseTo(30.9, 1);
-      expect(estFinish(L, em635, st, [])).toBeCloseTo(30.897, 3);
+      expect(fin(L, "EM6.35")).toBeUndefined();
+      expect(estFinish(L, em635, st, [])).toBeCloseTo(12.203, 3); // post-B inferred-host subtraction
     }
   });
 

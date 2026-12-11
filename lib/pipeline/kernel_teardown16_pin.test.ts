@@ -79,6 +79,8 @@ const SIXTEEN: Record<string, number> = {
   "lib/pipeline/profile_tiebreak.test.ts": 1,
   // Cohort D stack: throughcutringbbox suite wired at merge.
   "lib/pipeline/through_cut_ring_bbox.test.ts": 1,
+  // Post-B: offsetfailedwire suite wired at cohort D stack.
+  "lib/pipeline/profile_offset_failed_wire.test.ts": 1,
 };
 
 // Wired by v426disposelegtimeout (its own pin covers them).

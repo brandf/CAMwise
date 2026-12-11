@@ -269,7 +269,7 @@ describe("classifier: THROUGH_CUT ring bbox-less, island pocket ring carries bbo
     expect(tc.est.loop_rings).toHaveLength(1);
     expect(tc.est.loop_rings![0]!.bbox_mm).toBeUndefined();
     expect(Object.keys(tc.est.loop_rings![0]!).sort()).toEqual(
-      ["collapse_mm", "notches", "perim_mm", "shrink"],
+      ["collapse_mm", "lobe_collapse_mm", "notches", "perim_mm", "shrink"],
     );
   }, 60_000);
 
