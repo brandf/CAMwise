@@ -413,4 +413,157 @@ describe("contour guard: outerContourPerim (estProfile/estFinish outer)", () => 
       estProfile(profile({ ...l40, perimeter_mm: 100000, contour_kink_joins_out: many(3000) }), tool, st),
     ).toBeCloseTo(10007.128, 3);
   });
+
+  // v426kinkwindowguard (kinkjoinbogus §4.2-4.3): the kink
+  // window edges and the sibling round-join/arc terms in
+  // outerContourPerim are unguarded. Emission census: stored
+  // bench jobs carry neither contour_kink_joins_out nor
+  // contour_round_joins (grep docs-v4/bench/runs/jobs: 0
+  // files), so the surface is hand/stored records; fresh
+  // contourFactors windows read [0.295, 9999] (kinkL30),
+  // [0.71, 9999] (kink20), [7.42, 9999] (kink8),
+  // [0.61, 5.82] (concave fillet kink20) — dMin > 0 (stored
+  // >= 0.001 after inward rounding), dMax <= 9999 sentinel.
+  // A charged record whose window is not that form prices
+  // Steiner; gated-off windows (NaN/inverted/excluding d,
+  // incl. the inward-rounded narrow-window form) keep the
+  // miter price, like estFacing's gated-off terms.
+  const l40 = {
+    contour_sharp: 8,
+    contour_round: 17.854,
+    contour_round_joins: joins(5),
+  };
+  const kink2 = (w: [number, number, number]) => ({
+    ...l40,
+    contour_kink_joins_out: [w, w] as [number, number, number][],
+  });
+
+  test("kink window controls: legit/zero-dMin/gated-off/plausible-large stand", () => {
+    // Legit charged window subtracts the excess.
+    expect(estProfile(profile(kink2([0.524, 0.295, 9999])), tool, st)).toBeCloseTo(22.983, 3);
+    expect(estFinish(profile(kink2([0.524, 0.295, 9999])), tool, st)).toBeCloseTo(12.866, 3);
+    // Zero dMin is the hand form of the same window (charges
+    // identically at every estimator radius); delta 0 is the
+    // rounded-to-zero classifier form.
+    expect(estProfile(profile(kink2([0.524, 0, 9999])), tool, st)).toBeCloseTo(22.983, 3);
+    expect(estProfile(profile(kink2([0, 0.295, 9999])), tool, st)).toBeCloseTo(22.991, 3);
+    // Gated-off windows never charge: miter price stands.
+    for (const w of [
+      [0.524, NaN, 9999],
+      [0.524, 0.295, NaN],
+      [0.524, 5, 2],
+      [0.524, -5, -1],
+      [0.524, 0, 0],
+      [0.524, 0.295, 2],
+      [0.524, 4, 9999],
+    ] as [number, number, number][]) {
+      expect(estProfile(profile(kink2(w)), tool, st)).toBeCloseTo(22.991, 3);
+      expect(estFinish(profile(kink2(w)), tool, st)).toBeCloseTo(12.871, 3);
+    }
+    // Plausible-but-large delta with a legit window stands
+    // by the shared cap philosophy (kinkjoinbogus §4.1).
+    expect(
+      estProfile(
+        profile({ perimeter_mm: 10000, ...l40, contour_kink_joins_out: [[3.137, 0.001, 9999]] }),
+        tool, st,
+      ),
+    ).toBeCloseTo(731.459, 3);
+  });
+
+  test("bogus charged kink window prices Steiner", () => {
+    // Base: every case charges the legit-size excess
+    // (22.983/12.866, the legit-window price) at radii the
+    // generator never emits; negative dMin also charges
+    // below the legit window at EM1.00 (265.896 vs 265.901).
+    for (const w of [
+      [0.524, -5, 9999],
+      [0.524, -Infinity, 9999],
+      [0.524, 0.295, 10000],
+      [0.524, 0.295, 1e9],
+      [0.524, 0.295, Infinity],
+    ] as [number, number, number][]) {
+      expect(estProfile(profile(kink2(w)), tool, st)).toBeCloseTo(STEINER_P, 3);
+      expect(estFinish(profile(kink2(w)), tool, st)).toBeCloseTo(STEINER_F, 3);
+    }
+    const small = makeEndmill(1, st);
+    expect(
+      estProfile(profile(kink2([0.349, -1, 9999])), small, st),
+    ).toBeCloseTo(estProfile(profile({}), small, st), 3);
+  });
+
+  test("sibling round-join/arc terms: bogus charged prices Steiner, controls stand", () => {
+    // Controls: theta 0 (rounded-to-zero form), the join
+    // dMax (inward guard, never gates outward), a legit
+    // concave arc, and its swing window (inward-only) are
+    // unmoved.
+    expect(
+      estProfile(profile({ ...l40, contour_round_joins: [...joins(5), [0, 9999]] }), tool, st),
+    ).toBeCloseTo(22.991, 3);
+    expect(
+      estProfile(
+        profile({ ...l40, contour_round_joins: joins(5).map(([t]) => [t, -5] as [number, number]) }),
+        tool, st,
+      ),
+    ).toBeCloseTo(22.991, 3);
+    expect(
+      estProfile(profile({ ...l40, contour_arcs: [[-1.571, 2]] }), tool, st),
+    ).toBeCloseTo(22.442, 3);
+    expect(estFinish(profile({ ...l40, contour_arcs: [[-1.571, 2]] }), tool, st)).toBeCloseTo(12.505, 3);
+    // Base bogus: extra join theta 3.137 at perim 10000
+    // prices 453.935/300.161 (exact > 0 under-price, the
+    // kinkjoinbogus sibling form); string theta 21.721;
+    // arc theta -100 at perim 10000 975.241; concave arc
+    // r -2 over-subtracts the vanish (22.270 vs legit
+    // 22.442); r NaN/huge price the no-vanish form.
+    const bogus: PlanInputLayer["est"][] = [
+      { perimeter_mm: 10000, ...l40, contour_round_joins: [...joins(5), [3.137, 9999]] },
+      { ...l40, contour_round_joins: [...joins(5), ["1.571", 9999]] as never },
+      { ...l40, contour_round_joins: [...joins(5), [-1.571, 9999]] },
+      { perimeter_mm: 10000, ...l40, contour_arcs: [[-100, 5]] },
+      { ...l40, contour_arcs: [[100, 5]] },
+      { ...l40, contour_arcs: [[-1.571, -2]] },
+      { ...l40, contour_arcs: [[-1.571, NaN]] },
+      { ...l40, contour_arcs: [[-1.571, Infinity]] },
+    ];
+    for (const est of bogus) {
+      const steinerP = est.perimeter_mm === 10000 ? 1007.128 : STEINER_P;
+      const steinerF = est.perimeter_mm === 10000 ? 668.957 : STEINER_F;
+      expect(estProfile(profile(est), tool, st)).toBeCloseTo(steinerP, 3);
+      expect(estFinish(profile(est), tool, st)).toBeCloseTo(steinerF, 3);
+    }
+    // Aggregate join b past the 1000/loop cap (100 x 1.571
+    // against a legit scalar round) under-prices at large
+    // perim on base; the cap scales with loop_count.
+    expect(
+      estProfile(
+        profile({ perimeter_mm: 10000, ...l40, contour_round_joins: joins(100) }),
+        tool, st,
+      ),
+    ).toBeCloseTo(1007.128, 3);
+  });
+
+  test("malformed whole-field/entry forms price Steiner, never throw", () => {
+    // Base: kink field number/object and entry number/null
+    // THROW TypeError; arcs field string throws on reduce;
+    // joins field number throws; kink field string and
+    // string components charge by coercion (22.987).
+    const cases: PlanInputLayer["est"][] = [
+      { ...l40, contour_kink_joins_out: 5 as never },
+      { ...l40, contour_kink_joins_out: {} as never },
+      { ...l40, contour_kink_joins_out: "abc" as never },
+      { ...l40, contour_kink_joins_out: null as never },
+      { ...l40, contour_kink_joins_out: [5] as never },
+      { ...l40, contour_kink_joins_out: [null] as never },
+      { ...l40, contour_kink_joins_out: [["0.524", "0", "9999"]] as never },
+      { ...l40, contour_round_joins: 5 as never },
+      { ...l40, contour_round_joins: [5] as never },
+      { ...l40, contour_arcs: "abc" as never },
+      { ...l40, contour_arcs: null as never },
+      { ...l40, contour_arcs: [5] as never },
+    ];
+    for (const est of cases) {
+      expect(estProfile(profile(est), tool, st)).toBeCloseTo(STEINER_P, 3);
+      expect(estFinish(profile(est), tool, st)).toBeCloseTo(STEINER_F, 3);
+    }
+  });
 });
