@@ -4890,8 +4890,12 @@ interface IslandEntry {
   /** "first-ring": the ring set's first ring — it enters
    * without a ramp (feed down to prevZ) and flattens only on
    * the bottom level. "reentered": a ring after a run/gap, a
-   * run, or an island contour — ramp + flat at every level. */
-  firstKind: "first-ring" | "reentered";
+   * run, or an island contour — ramp + flat at every level.
+   * "coincident-flat": an island contour whose start is
+   * where the tool already sits (the previous entry's end,
+   * within the generator's 0.001 gate) — flat once at
+   * levelZ, no re-entry (v426contourcoincid). */
+  firstKind: "first-ring" | "reentered" | "coincident-flat";
   /** Flat traversal length of the first item when it differs
    * from firstLen (v426filledchildforward): a filled child
    * run flattening forward flies len - firstSeg + |end - v2|
@@ -8116,11 +8120,28 @@ function estPocketIsland(
     // island R2: flown 0, contour alone priced 3.032).
     if ((set.rect || set.bay) && firstItem) continue;
     // This set's island contours (outward offset toolR +
-    // allowance, CW): always re-entered from clearance, ramp
-    // + flat (2x) at every level. The contour length is
-    // islandContourLen (perim + F*(toolR + allowance), null
-    // when the notch pinch vanishes it — the generator skips
-    // it whole, no entry); its start is the island start +
+    // allowance, CW): re-entered from clearance, ramp +
+    // flat (2x) at every level — unless the contour start
+    // is where the tool already sits. The generator's gate
+    // is dist(cur, contourStart) > 0.001: at the contour-
+    // coincidence tangency (channel w = wallOff +
+    // contourOff + k*pitch, e.g. w = 2*wallOff at k=0) the
+    // last traversed ring's start equals the contour start
+    // and the contour flies flat once at levelZ, no
+    // re-entry (v426contourcoincid: w6.350 EM6.35 est
+    // 19.806 re-entered vs flown 14.374 flat once; the
+    // band edges keep the generator's float asymmetry —
+    // w6.349 start gap 0.00099999999999 flat, w6.351 gap
+    // 0.00100000000000 re-entered — because the modeled
+    // starts use the same arithmetic). cur is the previous
+    // entry's end; a set that traversed no ring flies no
+    // contour at all in the generator, so its contour
+    // entry (the stacked islandchannelexempt phantom)
+    // keeps the re-entered price here, never flat-once.
+    // The contour length is islandContourLen (perim +
+    // F*(toolR + allowance), null when the notch pinch
+    // vanishes it — the generator skips it whole, no
+    // entry); its start is the island start +
     // (toolR + allowance)*outward.
     for (const island of set.islands) {
       const contourLen = islandContourLen(island, toolR + allowance);
@@ -8129,7 +8150,18 @@ function estPocketIsland(
         x: island.start_mm[0] + (toolR + allowance) * island.outward_mm[0],
         y: island.start_mm[1] + (toolR + allowance) * island.outward_mm[1],
       };
-      entries.push({ firstLen: contourLen, firstKind: "reentered", chain: [], start: cStart, end: cStart });
+      const prev = entries[entries.length - 1];
+      const coincident =
+        !firstItem &&
+        prev !== undefined &&
+        Math.hypot(cStart.x - prev.end.x, cStart.y - prev.end.y) <= 0.001;
+      entries.push({
+        firstLen: contourLen,
+        firstKind: coincident ? "coincident-flat" : "reentered",
+        chain: [],
+        start: cStart,
+        end: cStart,
+      });
     }
   }
   // Rectangular outer with no traversed ring and no child
@@ -8162,10 +8194,18 @@ function estPocketIsland(
       let feedLen =
         en.firstKind === "first-ring"
           ? Math.hypot(en.firstLen, firstDrop) + (isBottom ? en.firstLen : 0)
-          : Math.hypot(en.firstLen, reDrop) + (en.flatLen ?? en.firstLen);
+          : en.firstKind === "coincident-flat"
+            ? en.firstLen
+            : Math.hypot(en.firstLen, reDrop) + (en.flatLen ?? en.firstLen);
       feedLen += en.flatExtra ?? 0;
       for (const c of en.chain) feedLen += c;
       total += feedLen / feed;
+      // A coincident-flat contour never leaves levelZ: no
+      // entry plunge, no retract, no horizontal rapid.
+      if (en.firstKind === "coincident-flat") {
+        prevEnd = en.end;
+        continue;
+      }
       // Entry plunge at its flown depth (v426plungeentry): the
       // first ring feeds to prevZ (depth li*stepdown), a
       // re-entered item only to entryZ — one stepdown above
