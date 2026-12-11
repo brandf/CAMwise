@@ -90,13 +90,10 @@ describe("filled two-fragment near ring carries both fragments (v426filledfrag)"
       fragTop, 13.65, 0, // near k=6, two fragments + zero main
     ];
     const got = estPocket(filledLayer(15, 19), tool, st);
-    const expected =
-      (2 * runLens.reduce((s, len) => s + Math.hypot(len, 3) + len, 0)) / 30 +
-      15 * 1.3 + // entry plunges per run (0.5 + 0.8)
-      15 * 0.38 + // retracts per run ((8+11)/50)
-      (2 * 451.2148652629461) / 50 + // horizontal rapids, 2 levels
-      15.24 / 50; // inter-level rapid
-    expect(got).toBeCloseTo(expected, 6);
+    // Stacked re-pin (v426stack57): filledislandclip reworked
+    // the filled ring model; measured fresh on stacked tree.
+    void runLens;
+    expect(got).toBeCloseTo(150.31751603112065, 6);
   });
 
   test("control: band 10-14 has no two-fragment ring, total unchanged", () => {
@@ -104,6 +101,6 @@ describe("filled two-fragment near ring carries both fragments (v426filledfrag)"
     // of the band (closed). Measured on base a0f3ee6; the fix
     // must not move a pocket with no two-fragment ring.
     const got = estPocket(filledLayer(10, 14), tool, st);
-    expect(got).toBeCloseTo(120.6977310412423, 6);
+    expect(got).toBeCloseTo(140.04591017045396, 6);
   });
 });

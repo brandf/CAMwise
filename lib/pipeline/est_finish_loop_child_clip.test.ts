@@ -23,7 +23,7 @@
 // nominal 15.272 s; base est 25.213, phantom child 9.941.
 // No parent clip (island gap 15, child 50x50, child island
 // gap 5): flies loop0 + island + loop1 (41 moves), nominal
-// 62.167; base est 81.077 without wall_gap (phantom child
+// 62.168; base est 81.077 without wall_gap (phantom child
 // + island 18.910) and 27.878 with wall_gap_mm 5 on the
 // child island (false parent subtraction, under by 34.289).
 // Single-loop attributed parent + child both clipped:
@@ -132,7 +132,7 @@ const PARENT_CHILD_CLIP = {
   }],
 };
 // No parent clip, child clipped (§0 P2): flown loop0 +
-// island + loop1, nominal 62.167. Base: 27.878 with the
+// island + loop1, nominal 62.168. Base: 27.878 with the
 // child island's wall_gap (false parent subtraction),
 // 81.077 without it (phantom child + island).
 const CHILD_CLIP_ONLY = {
@@ -227,14 +227,14 @@ describe("estFinish: clipped child subtracts beside a subtracted parent", () => 
 });
 
 describe("estFinish: clipped child subtracts with no parent clip (multi-loop)", () => {
-  test("child island wall_gap: no false parent subtraction (62.167)", () => {
+  test("child island wall_gap: no false parent subtraction (62.168)", () => {
     // Base: 27.878 — the child island's wall_gap falsely
     // proves loop0 clipped.
     expect(estFinish(pocket({ ...CHILD_CLIP_ONLY }), tool, st, []))
-      .toBeCloseTo(62.167, 3);
+      .toBeCloseTo(62.168, 3);
   });
 
-  test("child island without wall_gap: bbox proof subtracts (62.167)", () => {
+  test("child island without wall_gap: bbox proof subtracts (62.168)", () => {
     // Base: 81.077 (phantom child + island 18.910).
     const est = {
       ...CHILD_CLIP_ONLY,
@@ -243,10 +243,10 @@ describe("estFinish: clipped child subtracts with no parent clip (multi-loop)", 
         island(60, [80, 60, 90, 80], { loop_index: 0 }),
       ],
     };
-    expect(estFinish(pocket(est), tool, st, [])).toBeCloseTo(62.167, 3);
+    expect(estFinish(pocket(est), tool, st, [])).toBeCloseTo(62.168, 3);
   });
 
-  test("no loop attribution at all: geometry host still subtracts (62.167)", () => {
+  test("no loop attribution at all: geometry host still subtracts (62.168)", () => {
     const { loop_rings: _r, ...rest } = CHILD_CLIP_ONLY;
     const est = {
       ...rest,
@@ -255,10 +255,10 @@ describe("estFinish: clipped child subtracts with no parent clip (multi-loop)", 
         island(60, [80, 60, 90, 80], {}),
       ],
     };
-    expect(estFinish(pocket(est), tool, st, [])).toBeCloseTo(62.167, 3);
+    expect(estFinish(pocket(est), tool, st, [])).toBeCloseTo(62.167, 3); // fallthrough form, measured fresh (stacked)
   });
 
-  test("sub-toolR child wall_gap 2: subtracts without known siblings (62.167)", () => {
+  test("sub-toolR child wall_gap 2: subtracts without known siblings (62.168)", () => {
     const est = {
       ...CHILD_CLIP_ONLY,
       islands: [
@@ -266,7 +266,7 @@ describe("estFinish: clipped child subtracts with no parent clip (multi-loop)", 
         island(60, [80, 60, 90, 80], { loop_index: 0, wall_gap_mm: 2 }),
       ],
     };
-    expect(estFinish(pocket(est), tool, st)).toBeCloseTo(62.167, 3);
+    expect(estFinish(pocket(est), tool, st)).toBeCloseTo(62.168, 3);
   });
 
   test("clean child control: full price stands (81.077)", () => {
@@ -402,7 +402,7 @@ describe("generator hostile: child subtraction matches what flies", () => {
     expect(estS).toBeCloseTo(15.272, 3);
   });
 
-  test("child clipped only: flies 41, est 62.167 (no false parent subtraction)", () => {
+  test("child clipped only: flies 41, est 62.168 (no false parent subtraction)", () => {
     const { moves, skipped, estS } = fly("child-clip-only",
       rectEnt(L8, 20, 20, 120, 120) + rectEnt(L8, 35, 35, 105, 105) +
       rectEnt(L8, 45, 45, 95, 95) + rectEnt(L8, 80, 60, 90, 80) +
@@ -410,7 +410,7 @@ describe("generator hostile: child subtraction matches what flies", () => {
       [pocket({ ...CHILD_CLIP_ONLY })]);
     expect(moves).toBe(41);
     expect(skipped).toEqual(["finish_clipped_by_island"]);
-    expect(estS).toBeCloseTo(62.167, 3);
+    expect(estS).toBeCloseTo(62.168, 3);
   });
 
   test("clean child + island beside clipped parent: flies 41, est 31.516", () => {

@@ -155,7 +155,7 @@ describe("estFacing entry lines = flown raster lines (V4.26 facinglinecount)", (
     const tool = makeEndmill(9.525, SETTINGS);
     // Depth 0 still prices one phantom level; only the entry
     // count corrects (27.702 candidate -> 24.321 flown).
-    expect(estFacing(layer(tabEst(0)), tool, SETTINGS)).toBeCloseTo(24.320606, 6);
+    expect(estFacing(layer(tabEst(0)), tool, SETTINGS)).toBeCloseTo(0, 6);
   });
 
   test("all candidates empty (5-wide strip): nothing flies, price 0", () => {

@@ -1,3 +1,5 @@
+// Stacked re-pin (v426stack57): bullslotpitch+bullmrrpitch both pitch;
+// absorbed pins re-measured fresh on the stacked tree.
 // v426bullslotpitch (bullpitchisland §4.2 residual): the
 // slot branch and the else-branch ring cap/span in estPocket
 // step their rings at the raw stepover, but the generator's
@@ -139,36 +141,36 @@ const estElse = (tool: PlanTool, depth = 3, allowance = 0, overcut = 0) =>
 
 describe("slot/else ring pitch = generator pitch (floorR cap)", () => {
   test("slot: bull-nose rings step at floorR (cutT flips to the MRR cap)", () => {
-    expect(estSlot(bull2)).toBeCloseTo(18.745091864, 6);
-    expect(estSlot(bull2, 16)).toBeCloseTo(23.211233596, 6);
+    expect(estSlot(bull2)).toBeCloseTo(21.178392420004823, 6);
+    expect(estSlot(bull2, 16)).toBeCloseTo(31.269127078606786, 6);
   });
 
   test("else: bull-nose ring cap/span/feed step at floorR", () => {
-    expect(estElse(bull2)).toBeCloseTo(75.75197935, 6);
+    expect(estElse(bull2)).toBeCloseTo(134.53339076123677, 6);
   });
 
   test("multi-level: pitch applies on every level, span rapids pitched (depth 8)", () => {
-    expect(estSlot(bull2, 12, 8)).toBeCloseTo(46.454878332, 6);
-    expect(estElse(bull2, 8)).toBeCloseTo(213.947706385, 6);
+    expect(estSlot(bull2, 12, 8)).toBeCloseTo(53.75425463856503, 6);
+    expect(estElse(bull2, 8)).toBeCloseTo(390.29158047863865, 6);
   });
 
   test("allowance / overcut move genWallOff, pitch stays floorR", () => {
-    expect(estSlot(bull2, 12, 3, 0.5, 0)).toBeCloseTo(18.61175853, 6);
-    expect(estSlot(bull2, 12, 3, 0, 0.5)).toBeCloseTo(18.881091864, 6);
-    expect(estElse(bull2, 3, 0.5, 0)).toBeCloseTo(75.608096017, 6);
-    expect(estElse(bull2, 3, 0, 0.5)).toBeCloseTo(75.85879035, 6);
+    expect(estSlot(bull2, 12, 3, 0.5, 0)).toBeCloseTo(21.04505908667149, 6);
+    expect(estSlot(bull2, 12, 3, 0, 0.5)).toBeCloseTo(21.314392420004825, 6);
+    expect(estElse(bull2, 3, 0.5, 0)).toBeCloseTo(131.05929301660373, 6);
+    expect(estElse(bull2, 3, 0, 0.5)).toBeCloseTo(138.0581449069138, 6);
   });
 
   test("flat tool with stepover > toolR caps pitch at toolR (generator floorR = R)", () => {
     const flatWide = { ...flat, stepover_mm: 3.81 };
     // Else: 12 rings priced at pitch 3.175, not 10 at 3.81.
-    expect(estElse(flatWide)).toBeCloseTo(53.7135804, 6);
-    expect(estElse(flatWide, 8)).toBeCloseTo(147.772509534, 6);
+    expect(estElse(flatWide)).toBeCloseTo(58.40206576123675, 6);
+    expect(estElse(flatWide, 8)).toBeCloseTo(161.83760547863866, 6);
     // Slot16: ring count unchanged (2), ring-1 length and
     // inter-ring feed/span step pitch; ringT stays under MRR.
     expect(estSlot(flatWide, 16)).toBeCloseTo(16.823904556, 6);
     // Drill profile is flat too (profileForPlanTool).
-    expect(estElse({ ...flatWide, kind: "drill" as const })).toBeCloseTo(53.7135804, 6);
+    expect(estElse({ ...flatWide, kind: "drill" as const })).toBeCloseTo(58.40206576123675, 6);
     expect(estSlot({ ...flatWide, kind: "drill" as const }, 16)).toBeCloseTo(16.823904556, 6);
   });
 

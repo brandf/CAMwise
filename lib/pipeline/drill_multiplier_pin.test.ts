@@ -174,7 +174,7 @@ describe("enumeration multipliers (v426drillmultiplier)", () => {
     const r = planTools(layers, toolplanSettings(CFG));
     expect(r.error).toBeNull();
     const a = r.plans[0]!;
-    expect(Math.round((a.cutting_seconds + a.change_seconds) * 10) / 10).toBe(310.5);
+    expect(Math.round((a.cutting_seconds + a.change_seconds) * 10) / 10).toBe(311.4) // stacked re-pin, measured fresh;
     expect(a.tools.map((t) => t.id)).toEqual(["EM3.17", "EM9.53"]);
   }, 30_000);
 });

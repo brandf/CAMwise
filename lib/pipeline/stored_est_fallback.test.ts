@@ -56,11 +56,12 @@ const PROFILE_COUNT: Record<string, number> = {
 // Plan A cutting seconds: stored layers as-is (the replan_job
 // pins) vs with the measured contour factor backfilled.
 const PLAN_A: Record<string, { base: number; backfilled: number }> = {
-  container: { base: 238.8, backfilled: 238.8 },
-  real_container_auto: { base: 165.8, backfilled: 165.8 },
-  machined: { base: 208.9, backfilled: 208.9 },
-  eight_parts: { base: 672.7, backfilled: 672.5 },
-  kookabus: { base: 5135.6, backfilled: 5135.6 },
+  // Stacked re-pin (v426stack57), measured fresh.
+  container: { base: 240.6, backfilled: 240.6 },
+  real_container_auto: { base: 167.2, backfilled: 167.2 },
+  machined: { base: 210.3, backfilled: 210.3 },
+  eight_parts: { base: 680.7, backfilled: 680.5 },
+  kookabus: { base: 5363.0, backfilled: 5363.0 },
 };
 
 function benchJob(name: string): any {

@@ -1329,13 +1329,13 @@ describe("generator hostile: sub-toolR wall_gap finish flies nothing", () => {
   test("hairline sliver gap 0.004: flies 26, est unknown priced", () => {
     // Below the band: gap + width 0.005 < 0.01 escapes the
     // uniform ring. Unknown siblings must price it; the
-    // known-empty zero is the pre-existing guarded false zero
-    // (battery §4 residual), pinned so a fix updates it openly.
+    // known-empty form prices too since v426hairlinisland
+    // (hairline bound — measured fresh on the stacked tree).
     const { moves, estS, estUnknown } =
       flyRectGap(0.004, "none", [79.995, 40, 79.996, 60]);
     expect(moves).toBe(26);
     expect(estUnknown).toBeCloseTo(23.097, 3);
-    expect(estS).toBe(0);
+    expect(estS).toBeCloseTo(23.097, 3);
   });
 });
 

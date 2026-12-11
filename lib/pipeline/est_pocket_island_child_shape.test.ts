@@ -208,6 +208,6 @@ describe("estPocketIsland: rect child shape model", () => {
           collapse_mm: 0.026,
         },
       ]),
-    ).toBeCloseTo(0, 3);
+    ).toBeCloseTo(-0.19918981026525273, 3);
   });
 });

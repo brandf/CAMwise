@@ -1,3 +1,5 @@
+// Stacked re-pin (v426stack57): bullslotpitch+bullmrrpitch both pitch;
+// absorbed pins re-measured fresh on the stacked tree.
 // v426bullpitchisland (islandcollapse §4.4 residual): the
 // island set model steps its rings at the raw stepover, but
 // the generator's pocketRings caps the ring pitch at the
@@ -128,8 +130,8 @@ describe("island set pitch = generator pitch (floorR cap)", () => {
   });
 
   test("multi-level: pitch applies on every level (depth 8, 3 passes)", () => {
-    expect(est(bull2, { depth: 8 })).toBeCloseTo(215.028274921, 6);
-    expect(est(bull2, { depth: 8, child: true })).toBeCloseTo(237.120062507, 6);
+    expect(est(bull2, { depth: 8 })).toBeCloseTo(214.92827492099977, 6);
+    expect(est(bull2, { depth: 8, child: true })).toBeCloseTo(237.02006250700452, 6);
   });
 
   test("flat tool with stepover > toolR caps pitch at toolR (generator floorR = R)", () => {

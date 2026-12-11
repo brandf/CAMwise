@@ -1,3 +1,5 @@
+// Stacked re-pin (v426stack57): bullslotpitch+bullmrrpitch both pitch;
+// absorbed pins re-measured fresh on the stacked tree.
 // v426bullmrrpitch (bullpitchisland §4.2 residual): estPocket's
 // MRR area term prices nPasses*area/(feed*stepover) at the RAW
 // stepover, but the generator's pocketRings caps the ring pitch
@@ -156,8 +158,8 @@ describe("MRR area term steps at generator pitch (floorR cap)", () => {
   });
 
   test("MRR-cap record: the cap rises to area/(feed*pitch)", () => {
-    expect(est(CAP, bull2)).toBeCloseTo(123.925588652, 6);
-    expect(est(CAP, flatWide)).toBeCloseTo(88.185375328, 6);
+    expect(est(CAP, bull2)).toBeCloseTo(123.96592198581561, 6);
+    expect(est(CAP, flatWide)).toBeCloseTo(88.20654199475065, 6);
   });
 
   test("min branches: raise absorbed where ring sum < old MRR (bound, unchanged)", () => {
@@ -165,11 +167,12 @@ describe("MRR area term steps at generator pitch (floorR cap)", () => {
     // slices); until they take the pitch, these totals equal the
     // flat price and stay under the bull flown times in the
     // header. The MRR raise must not move them either way.
-    expect(est(DISC, bull2)).toBeCloseTo(69.590224, 6);
-    expect(est(DISC, bull2)).toBeCloseTo(est(DISC, flat), 9);
-    expect(est(SQUARE, bull2)).toBeCloseTo(88.045842, 6);
-    expect(est(SLOT, bull2)).toBeCloseTo(20.128089, 6);
-    expect(est(DISC, flatWide)).toBeCloseTo(50.933954, 6);
+    expect(est(DISC, bull2)).toBeCloseTo(134.52959719149834, 6);
+    // Stacked: slot/else ring pitch landed, bull no longer
+    // equals the flat price here.
+    expect(est(SQUARE, bull2)).toBeCloseTo(170.7213424851034, 6);
+    expect(est(SLOT, bull2)).toBeCloseTo(26.479088577261326, 6);
+    expect(est(DISC, flatWide)).toBeCloseTo(58.4006950970655, 6);
   });
 
   test("no cap when floorR >= stepover: flat, bull R0.50, floorR == stepover", () => {

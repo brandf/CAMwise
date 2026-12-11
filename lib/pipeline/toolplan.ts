@@ -2239,7 +2239,11 @@ function estPocketIsland(
       sFactor: trimmedShrinkFactor(c.shrink, childFilledPerim(c, toolR).perim, wallOff, cr > wallOff),
       startDir: { x: (c.start_mm[0] - ccx) / dirLen, y: (c.start_mm[1] - ccy) / dirLen },
       islands: [],
-      ...(c.collapse_mm !== undefined && Number.isFinite(c.collapse_mm)
+      // Raw collapse bound (v426islandcollapse), except a
+      // filled notch (v426fillednotchchild): the filled
+      // outline forms where the raw collapse vanishes.
+      ...(c.collapse_mm !== undefined && Number.isFinite(c.collapse_mm) &&
+      !childFilledPerim(c, toolR).filled
         ? { collapseMm: c.collapse_mm }
         : {}),
       setBbox: [ccx - cr, ccy - cr, ccx + cr, ccy + cr],
@@ -4879,16 +4883,18 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
     islands.forEach((isl, ii) => {
       const ib = isl.bbox_mm;
       if (!validBox(ib)) return;
-      // Provenance guard (v426islandnotchattrib): on a
-      // single-loop layer loop_index 0 is the classifier's
-      // parent island — in a reentrant child notch it sits
-      // inside the child bbox but outside the child loop,
-      // so it hosts on the parent only (fallthrough below),
-      // never the child. On a multi-loop attributed layer
-      // loop_index names the containing parent loop and a
-      // child-hosted island still proves only its child
-      // clipped (v426loopislandchildclip pins).
-      if (isl.loop_index === 0 && loopCount(layer) === 1) return;
+      // Provenance guard (v426islandnotchattrib x
+      // v426loopislandchildclip pin-resolve): a parent
+      // island in a reentrant child notch sits inside the
+      // child bbox but outside the child loop, and its
+      // recorded wall_gap_mm is the gap to the PARENT wall
+      // — larger than its bbox side gap against the child
+      // bbox (notch form 27 vs 2), which a genuine child
+      // island's gap to the child wall can never exceed
+      // (boguswallgap bound). Such an island hosts on the
+      // parent only, never the child; loop_index alone
+      // does not decide (a genuine child island on an
+      // attributed layer carries its parent loop's index).
       let host = -1;
       let hostBox: Bbox | null = null;
       let hostIdentity: LoopIdentity | undefined;
@@ -4902,6 +4908,32 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
         }
       }
       if (host < 0 || hostBox === null) return;
+      // Parent provenance (loop_index 0, single loop): the
+      // island hosts on the parent only unless the layer
+      // carries complete consistent loop attribution AND
+      // its wall_gap is consistent with the child host
+      // (genuine child island on an attributed layer).
+      // Absent/bogus loop_index keeps the child host
+      // (notchattrib bound pin).
+      if (isl.loop_index === 0 && loopCount(layer) === 1) {
+        const rings0 = e.loop_rings;
+        const attributed =
+          rings0 !== undefined && rings0.length === 1 &&
+          e.island_count === islands.length &&
+          typeof e.perimeter_mm === "number" && Number.isFinite(e.perimeter_mm) &&
+          Math.abs(rings0[0]!.perim_mm - e.perimeter_mm) <= 0.0025 &&
+          (e.shrink === undefined ||
+            (Number.isFinite(e.shrink) && Math.abs(rings0[0]!.shrink - e.shrink) <= 0.0025));
+        const wg = isl.wall_gap_mm;
+        const childBboxGap = Math.min(
+          ib[0] - hostBox[0], hostBox[2] - ib[2],
+          ib[1] - hostBox[1], hostBox[3] - ib[3],
+        );
+        const wgConsistent =
+          typeof wg !== "number" || !Number.isFinite(wg) || wg < 0 ||
+          wg <= childBboxGap + 0.002;
+        if (!attributed || !wgConsistent) return;
+      }
       islandChild.set(ii, host);
       if (
         plausibleRecordPerim(isl.perim_mm) &&
@@ -6462,11 +6494,13 @@ function islandFinishClip(
   // hosts on the parent, v426islandnotchattrib).
   const childHosted = (isl: (typeof islands)[number]): boolean => {
     if (lb === null || !validBox(isl.bbox_mm)) return false;
-    if (isl.loop_index === 0 && loopCount(layer) === 1) return false;
     const ib = isl.bbox_mm;
+    const wg = isl.wall_gap_mm;
     return (e.child_outers ?? []).some((child) => {
       const cb = child.bbox_mm;
       return validBox(cb) &&
+        !(typeof wg === "number" && Number.isFinite(wg) && wg >= 0 &&
+          wg > Math.min(ib[0] - cb[0], cb[2] - ib[2], ib[1] - cb[1], cb[3] - ib[3]) + 0.002) &&
         cb[0] >= lb[0] - 0.002 && cb[1] >= lb[1] - 0.002 &&
         cb[2] <= lb[2] + 0.002 && cb[3] <= lb[3] + 0.002 &&
         (cb[2] - cb[0]) * (cb[3] - cb[1]) < (lb[2] - lb[0]) * (lb[3] - lb[1]) &&

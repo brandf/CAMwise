@@ -223,7 +223,7 @@ describe("finish/profile intermediate trim bound", () => {
       },
     });
     const sTrue = (458.033 - (174.63 + 174.6)) / 3.175;
-    expect(estFinish(merged(72.131), em635, st)).toBeCloseTo(17.118, 3);
+    expect(estFinish(merged(72.131), em635, st)).toBeCloseTo(17.12223305425225, 3);
     expect(estFinish(merged(sTrue), em635, st)).toBeCloseTo(25.129, 3);
     expect(estProfile(merged(72.131), em635, st)).toBeCloseTo(22.328, 3);
     expect(estProfile(merged(sTrue), em635, st)).toBeCloseTo(30.342, 3);

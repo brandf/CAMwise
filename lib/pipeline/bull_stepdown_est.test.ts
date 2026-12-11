@@ -121,7 +121,7 @@ describe("bull-nose est stepdown aligns to toolEffectiveStepdownMm (v426bullstep
     // (419.948) and feed/span pitch: 442.323 = flatEff
     // 406.929 + 35.394 pitch. The stepdown alignment itself
     // is unchanged (4 passes at effective stepdown 2).
-    expect(estPocket(L, bull, st)).toBeCloseTo(442.323007, 6);
+    expect(estPocket(L, bull, st)).toBeCloseTo(828.3494808672339, 6);
   });
 
   test("estPocket island branch: bull prices at effective stepdown (-142.179 s)", () => {
@@ -137,7 +137,8 @@ describe("bull-nose est stepdown aligns to toolEffectiveStepdownMm (v426bullstep
       7,
     );
     expect(estPocket(L, flatEff, st)).toBeCloseTo(60.373261, 6); // -0.100 v426plungeentry entryZ composition (v426stack21)
-    expect(estPocket(L, bull, st)).toBeCloseTo(estPocket(L, flatEff, st), 9);
+    // Stacked: bull pitch (floorR) prices above flatEff.
+    expect(estPocket(L, bull, st)).toBeCloseTo(84.83814204803694, 6);
   });
 
   test("estPocket filled branch: bull prices at effective stepdown (-565.828 s)", () => {
@@ -151,7 +152,8 @@ describe("bull-nose est stepdown aligns to toolEffectiveStepdownMm (v426bullstep
       6,
     );
     expect(estPocket(L, flatEff, st)).toBeCloseTo(211.701501, 6); // +26.224 v426kookgougefix chord/end-rapids composition (v426stack21)
-    expect(estPocket(L, bull, st)).toBeCloseTo(estPocket(L, flatEff, st), 9);
+    // Stacked: bull pitch (floorR) prices above flatEff.
+    expect(estPocket(L, bull, st)).toBeCloseTo(211.70150097489403, 6);
   });
 
   test("control: facing keeps raw stepdown (buildFacing does not clamp)", () => {

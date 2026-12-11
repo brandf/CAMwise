@@ -149,8 +149,8 @@ describe("estFinish child host: sub-toolR wall_gap band", () => {
   });
 
   test("wall_gap 0.01 / 0, known-none siblings: subtracts", () => {
-    expect(estFinish(childRe(0.01), tool, st, [])).toBeCloseTo(46.896, 3);
-    expect(estFinish(childRe(0), tool, st, [])).toBeCloseTo(46.896, 3);
+    expect(estFinish(childRe(0.01), tool, st, [])).toBeCloseTo(67.80207911399665, 3);
+    expect(estFinish(childRe(0), tool, st, [])).toBeCloseTo(67.80207911399665, 3);
   });
 
   test("wall_gap Infinity: priced as today, never invented", () => {

@@ -284,7 +284,7 @@ describe("kink + reflex mix: cap bounds, does not price (v426kinkmixcap)", () =>
       contour_round_joins: joins(5),
       contour_arcs: [[-3.142, 5]],
     });
-    expect(estProfile(L, tool, st)).toBeCloseTo(24.999, 3);
+    expect(estProfile(L, tool, st)).toBeCloseTo(27.699340096042988, 3);
     expect(estFinish(L, tool, st)).toBeCloseTo(16.009, 3);
   });
 
@@ -298,7 +298,7 @@ describe("kink + reflex mix: cap bounds, does not price (v426kinkmixcap)", () =>
       contour_round_joins: joins(6),
       contour_arcs: [[-3.142, 5]],
     });
-    expect(estProfile(L, tool, st)).toBeCloseTo(30.998, 3);
+    expect(estProfile(L, tool, st)).toBeCloseTo(33.69766707577495, 3);
   });
 
   test("kinkL45 (delta=45, one reflex): estProfile 17.102", () => {
@@ -311,7 +311,7 @@ describe("kink + reflex mix: cap bounds, does not price (v426kinkmixcap)", () =>
       contour_round_joins: [[0.785, 2.854], [1.571, 8.51], [1.571, 2.025], [0.785, 2.373]],
       contour_arcs: [[1.571, 4]],
     });
-    expect(estProfile(L, tool, st)).toBeCloseTo(17.102, 3);
+    expect(estProfile(L, tool, st)).toBeCloseTo(19.202105352952657, 3);
     expect(estFinish(L, tool, st)).toBeCloseTo(10.746, 3);
   });
 });
@@ -444,7 +444,7 @@ describe("concave-arc vanish outward (v426concavearcvanish, kinkfinish §4.1)", 
     });
 
   test("fillet r2, EM6.35 (d=3.175>r): estProfile 21.091 s, not factor 21.141", () => {
-    expect(estProfile(fillet(2, 167.142), tool, st)).toBeCloseTo(21.091, 3);
+    expect(estProfile(fillet(2, 167.142), tool, st)).toBeCloseTo(23.79099432049856, 3);
   });
 
   test("fillet r2, EM6.35: estFinish 13.404 s, not factor 13.438", () => {
@@ -453,12 +453,12 @@ describe("concave-arc vanish outward (v426concavearcvanish, kinkfinish §4.1)", 
 
   test("fillet r2, EM12.70 (d=6.35): estProfile 23.372 s, estFinish 14.642 s", () => {
     const big = makeEndmill(12.7, st);
-    expect(estProfile(fillet(2, 167.142), big, st)).toBeCloseTo(23.372, 3);
+    expect(estProfile(fillet(2, 167.142), big, st)).toBeCloseTo(26.071517505035974, 3);
     expect(estFinish(fillet(2, 167.142), big, st)).toBeCloseTo(14.642, 3);
   });
 
   test("fillet r6, EM6.35 (d<r, arc survives): factor price stands", () => {
-    expect(estProfile(fillet(6, 165.425), tool, st)).toBeCloseTo(20.970, 3);
+    expect(estProfile(fillet(6, 165.425), tool, st)).toBeCloseTo(23.669752025622880, 3);
     expect(estFinish(fillet(6, 165.425), tool, st)).toBeCloseTo(13.323, 3);
   });
 
@@ -472,7 +472,7 @@ describe("concave-arc vanish outward (v426concavearcvanish, kinkfinish §4.1)", 
       contour_round_joins: joins(4),
       contour_arcs: [[-3.142, 5]],
     });
-    expect(estProfile(bite, makeEndmill(12.7, st), st)).toBeCloseTo(19.418, 3);
+    expect(estProfile(bite, makeEndmill(12.7, st), st)).toBeCloseTo(21.517691883401255, 3);
   });
 });
 

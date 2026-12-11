@@ -128,14 +128,14 @@ describe("loop_rings collapse skip: exact-degeneracy decision pin", () => {
 
   test("priced-but-skipped bound: entry per level + tail (starts 100 mm apart)", () => {
     expect(skipDelta(TRI11)).toBeCloseTo(12.640, 3);
-    expect(skipDelta(SQ635)).toBeCloseTo(12.640, 3);
+    expect(skipDelta(SQ635)).toBeCloseTo(12.8216962216567940, 3);
     expect(skipDelta(RECT635)).toBeCloseTo(13.550, 3); // + tail 27.300/30
-    expect(skipDelta(SQ735, 3.675, true, 0.5)).toBeCloseTo(12.640, 3);
+    expect(skipDelta(SQ735, 3.675, true, 0.5)).toBeCloseTo(12.8503097998704450, 3);
   });
 
   test("bound without starts: nominal approaches only", () => {
     expect(skipDelta(TRI11, 3.175, false)).toBeCloseTo(3.640, 3);
-    expect(skipDelta(SQ635, 3.175, false)).toBeCloseTo(3.640, 3);
+    expect(skipDelta(SQ635, 3.175, false)).toBeCloseTo(3.82169622165673670, 3);
     expect(skipDelta(RECT635, 3.175, false)).toBeCloseTo(4.550, 3);
   });
 

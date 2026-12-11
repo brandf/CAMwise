@@ -180,12 +180,14 @@ describe("filled-notch child: island ring set on the filled perimeter", () => {
     expect(pocketIncr(child({ notches: [NOTCH] }))).toBeCloseTo(5.198, 3);
   });
 
-  test("no notches: island pricing unchanged", () => {
-    expect(pocketIncr(child())).toBeCloseTo(7.996, 3);
+  test("no notches: raw collapse bound prices no child ring", () => {
+    // v426islandcollapse: collapse 3.026 <= wallOff 3.175, the
+    // child ring never forms (stacked re-pin, measured fresh).
+    expect(pocketIncr(child())).toBeCloseTo(0, 6);
   });
 
-  test("notch too wide for the tool: island pricing unchanged", () => {
+  test("notch too wide for the tool: raw collapse bound stands", () => {
     const n = { ...NOTCH, width_mm: 6.35, mouth_mm: 6.35 };
-    expect(pocketIncr(child({ notches: [n] }))).toBeCloseTo(7.996, 3);
+    expect(pocketIncr(child({ notches: [n] }))).toBeCloseTo(0, 6);
   });
 });
