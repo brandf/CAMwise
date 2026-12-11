@@ -1752,34 +1752,27 @@ function rawTouchesItself(segs: Seg[]): boolean {
  * no ring there — correct as ring-proof, wrong as geometry.
  * Consumers must not treat it as inradius/trim/cap
  * (trimcapcensus §0.2).
- *
- * Chevron band (v426chevroncollapseband, acutemiterloop §4.2):
- * at a concave notch the single miter offset is the
- * intersection of offset half-planes, but the true erosion
- * boundary arcs around the notch vertex at radius d — so the
- * miter polygon collapses to a point before the true erosion
- * (the trimming offsetter's lobe, which the generator's lobe
- * march flies) vanishes. Chevron [[40,20],[0,40],[10,20],
- * [0,0]]: single collapse 8.957, single null at d=9 (miter
- * vertex 8.777 from the boundary — it would gouge), lobe area
- * 0.387 at d=9 vanishing ~9.257, inradius 9.271. Reporting
- * the single bound skip-prices that ring (-15.227 s at EM18,
- * depth 8, multi-loop). When the single polygon has collapsed
- * to ~a point at lo (area <= 1% of bbox — acute-start/pinch
- * forms, whose single area at collapse is still large, are
- * excluded and keep the single bound) and the loop has a
- * concave vertex (or an arc, concavity unknown), the bound
- * extends to the inradius — max distance-to-boundary by
- * pattern search from the collapsing offset's vertices/
- * centroid — capped at hi + max(0.9, 0.15*hi) (census
- * extension 0.05-0.68, ext/hi <= 0.124; past the cap it is
- * not this band and hi stands). The inradius sits ~0.013
- * above the lobe-filter vanish (area/mean-width filters), an
- * upper bound in the same err-toward-charging direction as
- * the single sliver tolerance. Convex controls (rhombus,
- * rect, kite, tri) never probe: their inradius is at/below
- * hi and the result is byte-identical. Pins:
- * chevron_collapse_band.test.ts, est_chevron_collapse_band. */
+ * Chevron band (v426chevroncollapseband, composed here with
+ * v426chevronmulticomp multi-start): at a concave notch the
+ * single miter offset is the intersection of offset
+ * half-planes, but the true erosion boundary arcs around the
+ * notch vertex at radius d — the miter polygon collapses to a
+ * point before the erosion lobe vanishes (chevron single
+ * 8.957, lobe to ~9.257, inradius 9.271). When the single
+ * polygon has collapsed to ~a point at lo (area <= 1% of bbox;
+ * acute/pinch forms excluded) and the loop has a concave
+ * vertex or an arc, the bound extends to the inradius by
+ * pattern search, capped at hi + max(0.9, 0.15*hi); past the
+ * cap or at/below hi+0.001, hi is byte-identical. Multi-start
+ * (chevronmulticomp): local starts alone (collapsing centroid
+ * + stride-8 vertices + 0.85hi centroid + loop centroid) are a
+ * local max — a far lobe component can be missed depending on
+ * seg-list rotation (half-annulus widened lobe: local 9.500
+ * vs inradius 9.800, rotation 1 of 6). Starts therefore also
+ * sample the collapsing walk uniformly by arc length (up to
+ * 32, spacing ~hi/2), which is rotation- and index-density-
+ * invariant; single-component forms find the same max.
+ * Pins: chevron_multicomp.test.ts. */
 export function loopCollapseMm(loop: Loop, pts: Pt[]): number {
   const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
   let lo = 0;
@@ -1804,7 +1797,7 @@ export function loopCollapseMm(loop: Loop, pts: Pt[]): number {
     for (let d = hi + step; d < bracketTop; d += step) {
       if (offsetLoop(loop, -d)) lastForm = d;
     }
-    if (lastForm >= 0) {
+  if (lastForm >= 0) {
     // lastForm + step is a scanned null sample (or bracketTop,
     // proven null before the bisection): bisect the band's top.
     let a = lastForm;
@@ -1814,8 +1807,8 @@ export function loopCollapseMm(loop: Loop, pts: Pt[]): number {
       if (offsetLoop(loop, -mid)) a = mid; else b = mid;
       if (b - a < 1e-4) break;
     }
-    return b;
-  }
+    lo = a;
+    hi = b;
   }
   // Chevron-band extension (see doc): gated, else hi unchanged.
   if (!Number.isFinite(hi) || hi <= 0 || hi > 100 || lo <= 0) return hi;
@@ -1825,30 +1818,30 @@ export function loopCollapseMm(loop: Loop, pts: Pt[]): number {
   const ccw = areaOf(pts) > 0;
   let concaveOrArc = false;
   for (let i = 0; i < loop.segs.length && !concaveOrArc; i++) {
-    const s = loop.segs[i]!;
-    if (s.kind === "arc") { concaveOrArc = true; break; }
+    const sg = loop.segs[i]!;
+    if (sg.kind === "arc") { concaveOrArc = true; break; }
     const prev = loop.segs[(i + loop.segs.length - 1) % loop.segs.length]!;
     if (prev.kind !== "line") { concaveOrArc = true; break; }
     const cross =
-      (s.p1.x - prev.p1.x) * (s.p2.y - s.p1.y) -
-      (s.p1.y - prev.p1.y) * (s.p2.x - s.p1.x);
+      (sg.p1.x - prev.p1.x) * (sg.p2.y - sg.p1.y) -
+      (sg.p1.y - prev.p1.y) * (sg.p2.x - sg.p1.x);
     if (ccw ? cross < -1e-12 : cross > 1e-12) concaveOrArc = true;
   }
   if (!concaveOrArc) return hi;
   const atLo = offsetLoop(loop, -lo);
   if (!atLo) return hi;
   const loPts = loopPoints({ segs: atLo });
-  if (Math.abs(areaOf(loPts)) > 0.01 * bw * bh) return hi;
-  // Inradius pattern search. Starts: the collapsing offset's
-  // centroid + up to 8 of its vertices, the 0.85*hi offset
-  // centroid, and the loop centroid — the band lobe is the
-  // continuation of the erosion component the miter polygon
-  // approximated, adjacent to these. A step never exceeds
-  // 0.9 * current clearance, so the walk stays inside.
+  if (!loPts.length || Math.abs(areaOf(loPts)) > 0.01 * bw * bh) return hi;
+  // Inradius pattern search, multi-start: collapsing centroid
+  // + stride vertices + 0.85hi centroid + loop centroid (the
+  // erosion-adjacent starts) PLUS arc-length-uniform starts
+  // along the collapsing walk (far-lobe components; spacing
+  // ~hi/2, at most 32). A step never exceeds 0.9 * current
+  // clearance, so the walk stays inside.
   const starts: Pt[] = [];
   const centroid = (q: Pt[]): Pt => ({
-    x: q.reduce((s, p) => s + p.x, 0) / q.length,
-    y: q.reduce((s, p) => s + p.y, 0) / q.length,
+    x: q.reduce((t, p) => t + p.x, 0) / q.length,
+    y: q.reduce((t, p) => t + p.y, 0) / q.length,
   });
   starts.push(centroid(loPts));
   const stride = Math.max(1, Math.floor(loPts.length / 8));
@@ -1856,15 +1849,35 @@ export function loopCollapseMm(loop: Loop, pts: Pt[]): number {
   const at85 = offsetLoop(loop, -0.85 * hi);
   if (at85) starts.push(centroid(loopPoints({ segs: at85 })));
   if (pts.length) starts.push(centroid(pts));
+  {
+    const cum = [0];
+    for (let i = 0; i < loPts.length; i++) {
+      const a = loPts[i]!, b = loPts[(i + 1) % loPts.length]!;
+      cum.push(cum[i]! + Math.hypot(b.x - a.x, b.y - a.y));
+    }
+    const per = cum[loPts.length]!;
+    if (per > 0) {
+      const nArc = Math.min(32, Math.max(8, Math.ceil(per / Math.max(1, hi * 0.5))));
+      for (let j = 0; j < nArc; j++) {
+        const target = (per * j) / nArc;
+        let i = 0;
+        while (i < loPts.length - 1 && cum[i + 1]! < target) i++;
+        const a = loPts[i]!, b = loPts[(i + 1) % loPts.length]!;
+        const segLen = cum[i + 1]! - cum[i]!;
+        const f = segLen > 0 ? (target - cum[i]!) / segLen : 0;
+        starts.push({ x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f });
+      }
+    }
+  }
   let best = 0;
-  for (const s of starts) {
-    if (!pointInLoop(s, pts)) continue;
-    let p = { ...s };
+  for (const s0 of starts) {
+    if (!pointInLoop(s0, pts)) continue;
+    let p = { ...s0 };
     let v = distToLoopExact(p, loop);
-    let step = Math.max(0.25, hi * 0.05);
+    let pstep = Math.max(0.25, hi * 0.05);
     let evals = 0;
-    while (step > 2e-4 && evals < 2000) {
-      const use = Math.min(step, v * 0.9);
+    while (pstep > 2e-4 && evals < 2000) {
+      const use = Math.min(pstep, v * 0.9);
       if (use <= 2e-4) break;
       let improved = false;
       for (let k = 0; k < 8; k++) {
@@ -1876,7 +1889,7 @@ export function loopCollapseMm(loop: Loop, pts: Pt[]): number {
         const w = distToLoopExact(q, loop);
         if (w > v + 1e-12) { p = q; v = w; improved = true; break; }
       }
-      if (!improved) step /= 2;
+      if (!improved) pstep /= 2;
     }
     if (v > best) best = v;
   }
