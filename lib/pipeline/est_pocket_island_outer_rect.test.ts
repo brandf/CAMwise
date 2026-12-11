@@ -168,10 +168,14 @@ describe("estPocketIsland rectangular outer (v426islandouterrect)", () => {
     expect(estPocket(layer(80, 60, C15), tool, st, null, 0, 0.5)).toBeCloseTo(93.701652, 6);
   });
 
-  test("CW winding / NE corner start price their run order (85.157 / 84.350)", () => {
+  test("CW winding flies CCW / NE corner start prices its run order (84.865 / 84.350)", () => {
+    // v426cwccwrunorder: CW flown measured move-identical to
+    // CCW (84.664849) — the generator normalises winding;
+    // the old 85.157028 pin priced phantom CW run-order
+    // rapids. Full CW census in est_pocket_island_cw_winding.
     const cw = layer(80, 60, C15);
     cw.est.winding_ccw = false;
-    expect(estPocket(cw, tool, st, null, 0, 0)).toBeCloseTo(85.157028, 6);
+    expect(estPocket(cw, tool, st, null, 0, 0)).toBeCloseTo(84.864907, 6);
     const ne = layer(80, 60, C15);
     ne.est.start_mm = [90, 80];
     expect(estPocket(ne, tool, st, null, 0, 0)).toBeCloseTo(84.349923, 6);

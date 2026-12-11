@@ -4391,6 +4391,10 @@ function estPocketIsland(
   const isl = islands[0]!;
   if (!plausibleIslandRecord(isl) || !islandEntryConsistent(isl)) return null;
   const outerStart = e.start_mm ?? null;
+  // Presence only: the value never moves the price — the
+  // generator normalises every loop to CCW traversal from
+  // its start vertex (v426cwccwrunorder). Absent/null keeps
+  // the fallback, so stored/hand records stay byte-identical.
   const windingCcw = e.winding_ccw ?? null;
   if (!plausibleRecordPoint(outerStart) || typeof windingCcw !== "boolean") return null;
   // Circular or exact-rectangular outer (see header). The
@@ -5058,10 +5062,15 @@ function estPocketIsland(
     const alpha = Math.acos(cosA);
     const phi = Math.atan2(islandCy - set.cy, islandCx - set.cx);
     // The kept arc's first point in traversal order: the
-    // blocked interval is (phi - alpha, phi + alpha); a CCW
-    // traversal enters the kept arc at phi + alpha, a CW one
-    // at phi - alpha.
-    const theta = windingCcw ? phi + alpha : phi - alpha;
+    // blocked interval is (phi - alpha, phi + alpha) and the
+    // traversal is always CCW — offsetLoopRawDetailed
+    // normalises every loop to CCW (start preserved), so a
+    // CW-recorded outer still flies CCW and enters the kept
+    // arc at phi + alpha (v426cwccwrunorder: rect CW est
+    // 85.157 vs flown-identical-to-CCW 84.665; the CW branch
+    // priced phantom run-order rapids). winding_ccw's
+    // presence stays a guard above; its value moves nothing.
+    const theta = phi + alpha;
     const len = rK * (2 * Math.PI - 2 * alpha);
     return {
       kind: "runs",
@@ -5211,8 +5220,11 @@ function estPocketIsland(
       [-1, 1],
     ];
     const startIdx = signs.findIndex(([sx, sy]) => sx === rect.sx && sy === rect.sy);
+    // Corners in CCW order from the start corner, whatever
+    // the recorded winding — the generator normalises to
+    // CCW (see classify above, v426cwccwrunorder).
     const corners = [0, 1, 2, 3].map((i) => {
-      const [sx, sy] = signs[(startIdx + (windingCcw ? i : -i) + 8) % 4]!;
+      const [sx, sy] = signs[(startIdx + i) % 4]!;
       return { x: set.cx + sx * a, y: set.cy + sy * b };
     });
     const per = 4 * (a + b);
