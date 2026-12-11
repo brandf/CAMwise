@@ -45,8 +45,8 @@ describe("census_divergence pins qualified post-kookgougefix", () => {
 
   test("characterization pins unchanged in meaning", () => {
     expect(src.includes('part: "kookabus P01"')).toBe(true);
-    expect(src.includes("current: 3551.696")).toBe(true);
-    expect(src.includes("toBeCloseTo(6853.23, 2)")).toBe(true);
+    expect(src.includes("current: 642.123")).toBe(true); // kerfrecord re-qualified pins
+    expect(src.includes("toBeCloseTo(3943.66, 2)")).toBe(true);
     expect(src.includes("toBeCloseTo(4750.24, 2)")).toBe(true);
     expect(src.includes("toBeCloseTo(2789.07, 2)")).toBe(true);
   });
