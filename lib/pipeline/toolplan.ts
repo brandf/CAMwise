@@ -1343,7 +1343,10 @@ function segRectDistEst(
  * radius clamped [0, min(W,H)/2]). The band model it
  * replaces over-priced filled-only slots by +18..33 s.
  * Combo pins 117.217/138.196/113.066, filled-only control
- * 111.081 (filled_band_chord / filled_island_contour). */
+ * 111.081 (filled_band_chord / filled_island_contour).
+ * Vanishing runs (v426filledvanishentry): ledge coverage
+ * of bbox proves no run survives; island contours alone,
+ * first flat-only per level; no valid island => 0. */
 function estPocketFilled(
   layer: PlanInputLayer,
   tool: PlanTool,
@@ -1375,6 +1378,95 @@ function estPocketFilled(
   const [x0, y0, x1, y1] = bbox;
   const W = x1 - x0;
   const H = y1 - y0;
+  // Vanishing runs (see the header note): ledge coverage of
+  // the bbox proves no run survives; price the island
+  // contours alone, first flat-only per level.
+  if (
+    ledges.length >= 1 &&
+    ledges.length <= 8 &&
+    Number.isFinite(depth) && depth > 0 &&
+    Number.isFinite(allowance) && allowance >= 0 &&
+    Number.isFinite(toolR) && toolR > 0.012 &&
+    [x0, y0, x1, y1].every(Number.isFinite) && W > 0 && H > 0 &&
+    (e.child_outers?.length ?? 0) === 0 &&
+    ledges.every((n) =>
+      n.bbox_mm.every(Number.isFinite) &&
+      n.bbox_mm[2] >= n.bbox_mm[0] && n.bbox_mm[3] >= n.bbox_mm[1])
+  ) {
+    const r = toolR - 0.012;
+    const rects = ledges.map((n) => [
+      n.bbox_mm[0] - r, n.bbox_mm[1] - r,
+      n.bbox_mm[2] + r, n.bbox_mm[3] + r,
+    ] as const);
+    const xs = [...new Set([x0, x1, ...rects.flatMap((rc) => [
+      Math.max(x0, Math.min(x1, rc[0])), Math.max(x0, Math.min(x1, rc[2])),
+    ])])].sort((a, b) => a - b);
+    const ys = [...new Set([y0, y1, ...rects.flatMap((rc) => [
+      Math.max(y0, Math.min(y1, rc[1])), Math.max(y0, Math.min(y1, rc[3])),
+    ])])].sort((a, b) => a - b);
+    let covered = true;
+    for (let i = 0; i + 1 < xs.length && covered; i++) {
+      for (let j = 0; j + 1 < ys.length; j++) {
+        if (xs[i + 1]! - xs[i]! <= 0 || ys[j + 1]! - ys[j]! <= 0) continue;
+        const cx = (xs[i]! + xs[i + 1]!) / 2;
+        const cy = (ys[j]! + ys[j + 1]!) / 2;
+        if (!rects.some((rc) => cx >= rc[0] && cx <= rc[2] && cy >= rc[1] && cy <= rc[3])) {
+          covered = false;
+          break;
+        }
+      }
+    }
+    if (covered) {
+      const islandRecs = e.islands ?? null;
+      const islands =
+        islandRecs !== null &&
+        islandRecs.length > 0 &&
+        islandRecs.length === (e.island_count ?? 0) &&
+        islandRecs.every((isl) =>
+          Number.isFinite(isl.perim_mm) && isl.perim_mm > 0 &&
+          isl.bbox_mm?.every(Number.isFinite) &&
+          isl.start_mm?.every(Number.isFinite) &&
+          isl.outward_mm?.every(Number.isFinite) &&
+          Math.abs(Math.hypot(isl.outward_mm[0], isl.outward_mm[1]) - 1) <= 0.01)
+          ? islandRecs
+          : [];
+      if (islands.length === 0) return 0;
+      const rampDrop = Math.max(0.0, Math.min(stepdown, depth));
+      let cutPerLevel = 0.0;
+      let horizPerLevel = 0.0;
+      let prevStart: [number, number] | null = null;
+      for (const isl of islands) {
+        const contourLen = isl.perim_mm + 2 * Math.PI * (toolR + allowance);
+        cutPerLevel += contourLen;
+        const start: [number, number] = [
+          isl.start_mm[0] + (toolR + allowance) * isl.outward_mm[0],
+          isl.start_mm[1] + (toolR + allowance) * isl.outward_mm[1],
+        ];
+        if (prevStart !== null) {
+          // Later contours re-enter full: ramp excess,
+          // horizontal from the previous contour's start.
+          cutPerLevel += Math.hypot(contourLen, rampDrop);
+          horizPerLevel += Math.hypot(start[0] - prevStart[0], start[1] - prevStart[1]);
+        }
+        prevStart = start;
+      }
+      let plungeS = 0.0;
+      let rapidS = 0.0;
+      for (let li = 0; li < nPasses; li++) {
+        const levelDepth = Math.min((li + 1) * stepdown, depth);
+        const prevDepth = li === 0 ? 0.0 : Math.min(li * stepdown, depth);
+        const entryDepth = Math.min(prevDepth, Math.max(0.0, levelDepth - stepdown));
+        plungeS += (gap + entryDepth) / plunge;
+        rapidS += (gap + levelDepth) / RAPID_MM_S;
+      }
+      return (
+        (nPasses * cutPerLevel) / feed +
+        (islands.length - 1) * plungeS +
+        islands.length * rapidS +
+        (nPasses * horizPerLevel) / RAPID_MM_S
+      );
+    }
+  }
   // Island records, validated once (the island branch's
   // guards): complete records matching island_count, else
   // no island term at all — never invented. A degenerate
