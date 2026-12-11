@@ -84,7 +84,7 @@ function feedLayer(angles: unknown, shrink = 8, loops = 1): PlanInputLayer {
 
 // Rect 80x60 / island circle R15 (est_pocket_island_outer_rect
 // fixture): legit rect admission 84.864907, absent-field MRR
-// fallback 63.062436, circular-model price 67.848598.
+// fallback 63.922436, circular-model price 67.848598.
 function islandLayer(angles: unknown): PlanInputLayer {
   return {
     layer: "POCKET_D3.00",
@@ -164,7 +164,7 @@ describe("ringFeedFactor corner_angles_deg guard (v426ringfeedangles)", () => {
 describe("island admission corner_angles_deg guard (v426ringfeedangles)", () => {
   test("legit controls stand: rect admission, absent MRR, [] circular", () => {
     expect(estPocket(islandLayer([90, 90, 90, 90]), tool, st, null, 0, 0)).toBeCloseTo(84.864907, 6);
-    expect(estPocket(islandLayer(undefined), tool, st, null, 0, 0)).toBeCloseTo(63.062436, 6);
+    expect(estPocket(islandLayer(undefined), tool, st, null, 0, 0)).toBeCloseTo(63.922436, 6);
     // [] is the legit circular form; plausible-but-wrong on a
     // rect record stands (caps guard bogus, not geometry).
     expect(estPocket(islandLayer([]), tool, st, null, 0, 0)).toBeCloseTo(67.848598, 6);
@@ -183,7 +183,7 @@ describe("island admission corner_angles_deg guard (v426ringfeedangles)", () => 
       [-270, -270, -270, -270],
     ];
     for (const angles of bad) {
-      expect(estPocket(islandLayer(angles), tool, st, null, 0, 0)).toBeCloseTo(63.062436, 6);
+      expect(estPocket(islandLayer(angles), tool, st, null, 0, 0)).toBeCloseTo(63.922436, 6);
     }
   });
 });

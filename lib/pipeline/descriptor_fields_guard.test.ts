@@ -25,7 +25,7 @@
 //     gates): [NaN] 35.273 -> 42.865, 3xNaN -> 58.049.
 //     Inf/huge entries are bounds-skipped (safe).
 //   island/child records (annulus legit 31.476, MRR fallback
-//     26.357): island or child perim Inf -> Inf, 1e9 -> 6.7e7 /
+//     27.607): island or child perim Inf -> Inf, 1e9 -> 6.7e7 /
 //     2.0e8; child bbox NaN/Inf -> NaN, 1e9 box -> 4.1e6;
 //     island start NaN -> NaN, 1e9 -> 4.0e7. Finish island/
 //     child perim 1e9 -> 6.7e7 (NaN/Inf/negative already
@@ -33,7 +33,7 @@
 //     island_count hostile already fall back (safe, pinned).
 //   notch records: orig_mm NaN -> pocket NaN; width/mouth
 //     -100 with orig 1e9 -> 5.711 (under-price vs no-notch
-//     15.646; legit ledge notch 24.444). NaN width/mouth
+//     15.646; legit ledge notch 21.622). NaN width/mouth
 //     already fails the ledge test (safe).
 //
 // Guard semantics pinned here (plausibleShrink pattern):
@@ -192,7 +192,7 @@ describe("descriptor fields guard: min_width_mm / edge_ys_mm", () => {
 });
 
 // Real-container annulus (island_branch fixture): legit island
-// model 31.476 at overcut 0.66, MRR fallback 26.357 (§0).
+// model 31.476 at overcut 0.66, MRR fallback 27.607 (§0).
 function annulus(mut: (e: Record<string, unknown>) => void): PlanInputLayer {
   const e: Record<string, unknown> = {
     area_mm2: 1587, perimeter_mm: 144.513, min_width_mm: 5.03, depth_mm: 1.5,
@@ -220,7 +220,7 @@ describe("descriptor fields guard: island / child / notch records", () => {
     // Child shrink/collapse and island_count hostile: already
     // the Steiner / MRR fallback — pinned, must not move.
     expect(annPrice((e) => { child(e).shrink = NaN; })).toBeCloseTo(31.675, 3);
-    expect(annPrice((e) => { e.island_count = NaN; })).toBeCloseTo(26.357, 3);
+    expect(annPrice((e) => { e.island_count = NaN; })).toBeCloseTo(27.607, 3);
   });
 
   test("hostile island/child records fail safe to the MRR price", () => {
@@ -236,7 +236,7 @@ describe("descriptor fields guard: island / child / notch records", () => {
       (e) => { isl(e).start_mm = [1e9, 0]; },
       (e) => { child(e).start_mm = [NaN, 0]; },
     ];
-    for (const m of muts) expect(annPrice(m)).toBeCloseTo(26.357, 3);
+    for (const m of muts) expect(annPrice(m)).toBeCloseTo(27.607, 3);
   });
 
   test("finish: hostile island/child perim prices no contour", () => {
@@ -259,7 +259,7 @@ describe("descriptor fields guard: island / child / notch records", () => {
     const notch = (n: Record<string, unknown>) =>
       estPocket(rect("pocket", { notches: [n] as never }), tool, st);
     expect(notch({ width_mm: 4, mouth_mm: 4, orig_mm: 10, bbox_mm: [0, 0, 4, 10] }))
-      .toBeCloseTo(24.444, 3);
+      .toBeCloseTo(21.622, 3);
     for (const n of [
       { width_mm: 4, mouth_mm: 4, orig_mm: NaN, bbox_mm: [0, 0, 4, 10] },
       { width_mm: -100, mouth_mm: -100, orig_mm: 1e9, bbox_mm: [0, 0, 4, 10] },

@@ -13,7 +13,7 @@
 //   null / non-array nested lists (notches/islands/
 //     child_outers) throw in estPocket/estFinish/island branch.
 //   loop_rings start 1e9 (multi-loop cutting starts):
-//     22.708 -> 6.0e7 s. entryExit pocket/profile raw fallback:
+//     22.355 -> 6.0e7 s. entryExit pocket/profile raw fallback:
 //     start/offset 1e9, collapse 1e9 + shrink 0.001 march to
 //     -1e9, missing/null notches and null rings/loops throw.
 //   ringProven presence arms: collapse 1e9 or island_count
@@ -96,7 +96,7 @@ describe("nested consumer guard: child notch ledge", () => {
     })).toBeCloseTo(30.276, 3);
     expect(estPocket(rect({
       notches: [{ width_mm: 4, mouth_mm: 4, orig_mm: 10, bbox_mm: [0, 0, 4, 10] }],
-    }), tool, st)).toBeCloseTo(24.444, 3);
+    }), tool, st)).toBeCloseTo(21.622, 3);
     // Finish: filled child forms where raw collapse skips.
     expect(estFinish(rect({
       child_outers: [{ bbox_mm: [5, 5, 25, 15], perimeter_mm: 60, shrink: 8, start_mm: [25, 10],
@@ -138,14 +138,14 @@ describe("nested consumer guard: null / non-array records", () => {
     expect(estPocket(rect({
       notches: [{ width_mm: 4, mouth_mm: 4, orig_mm: 10, bbox_mm: [0, 0, 4, 10] }],
       island_count: 1, islands: [null],
-    }), tool, st)).toBeCloseTo(24.444, 3);
+    }), tool, st)).toBeCloseTo(21.622, 3);
     expect(estFinish(rect({ island_count: 1, islands: [null] }), tool, st)).toBeCloseTo(FINISH, 3);
     expect(estFinish(rect({ islands: { a: 1 } }), tool, st)).toBeCloseTo(FINISH, 3);
     expect(estFinish(rect({ child_outers: [null] }), tool, st)).toBeCloseTo(FINISH, 3);
     expect(estFinish(rect({ child_outers: "x" }), tool, st)).toBeCloseTo(FINISH, 3);
     expect(ann((e) => { e.islands = [null]; })).toBeCloseTo(MRR, 3);
-    expect(ann((e) => { e.child_outers = [null]; })).toBeCloseTo(MRR, 3);
-    expect(ann((e) => { e.child_outers = { a: 1 }; })).toBeCloseTo(MRR, 3);
+    expect(ann((e) => { e.child_outers = [null]; })).toBeCloseTo(27.607, 3);
+    expect(ann((e) => { e.child_outers = { a: 1 }; })).toBeCloseTo(27.607, 3);
   });
 });
 
@@ -157,7 +157,7 @@ describe("nested consumer guard: loop_rings starts / entry anchors", () => {
   const multi = (rings: unknown) => rect({ loop_count: 2, loop_rings: rings });
 
   test("multi-loop cutting starts: hostile start prices nominal approaches", () => {
-    expect(estPocket(multi([ring([0, 0]), ring([30, 0])]), tool, st)).toBeCloseTo(22.708, 3);
+    expect(estPocket(multi([ring([0, 0]), ring([30, 0])]), tool, st)).toBeCloseTo(22.355, 3);
     // Hostile records are not this layer's records: the
     // merged (no loop_rings) form, pocketLoopRings' fallback.
     const absent = estPocket(rect({ loop_count: 2 }), tool, st);
@@ -320,7 +320,7 @@ describe("nested consumer guard: presence arms + collapse + outer start", () => 
 
   test("island branch outer start implausible fails safe to MRR", () => {
     for (const s of [[NaN, 49.35], [1e9, 49.35], "x", [72.35]]) {
-      expect(ann((e) => { e.start_mm = s; })).toBeCloseTo(MRR, 3);
+      expect(ann((e) => { e.start_mm = s; })).toBeCloseTo(27.607, 3); // stacked MRR+entry form
     }
   });
 });

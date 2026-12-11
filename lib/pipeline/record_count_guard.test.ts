@@ -116,12 +116,12 @@ describe("record count: legit counts price exact, no cap (decision)", () => {
   test("controls: rect, one notch, boundary notch set", () => {
     expect(estPocket(rect("pocket"), tool, st)).toBeCloseTo(15.646, 3);
     expect(estPocket(rect("pocket", { notches: notches(1) }), tool, st))
-      .toBeCloseTo(24.444, 3);
+      .toBeCloseTo(21.622, 3);
     // Boundary: sum(orig) = 100 = perimeter — a legit comb
     // whose whole outline is notch detours; filled price
     // stands, the guard must not fire.
     expect(estPocket(rect("pocket", { notches: notches(10) }), tool, st))
-      .toBeCloseTo(7.478, 3);
+      .toBeCloseTo(7.003, 3);
     expect(estFinish(rect("pocket", { child_outers: [child()] }), tool, st))
       .toBeCloseTo(9.098, 3);
     expect(estFinish(rect("pocket", {
@@ -255,7 +255,7 @@ describe("record count: host grid exact at boxInside tolerance edge", () => {
   // (>= 0) always exceeds clear, so the ungated prefilter
   // skipped ledge obstacles whose negative sdf forbids
   // ring intervals. Pre-fix 78007.606; gated, the ternary
-  // path prices the forbidden intervals: 78695.381.
+  // path prices the forbidden intervals: 232585.820.
   test("clear < 0: interval obstacle prefilter does not skip", () => {
     const tiny = makeEndmill(0.01, st);
     expect(estPocket(rect("pocket", {
@@ -265,6 +265,6 @@ describe("record count: host grid exact at boxInside tolerance edge", () => {
       islands: [{ perim_mm: 12.566, bbox_mm: [13, 8, 17, 12] as Bbox,
         start_mm: [17, 10] as [number, number],
         outward_mm: [1, 0] as [number, number] }],
-    }), tiny, st)).toBeCloseTo(78695.381, 3);
+    }), tiny, st)).toBeCloseTo(232585.820, 3);
   });
 });

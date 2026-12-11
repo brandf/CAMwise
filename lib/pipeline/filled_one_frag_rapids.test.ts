@@ -41,12 +41,12 @@
 // - H bottom (band 15-19): base 150.31751603112065,
 //   horiz 131.817339 -> 163.537283 (+31.719944), inter-level
 //   unchanged 18.422272; delta +1.268798.
-// - H top (band 21-25): base 150.320262269693, delta 0
+// - H top (band 21-25): base 132.33277370926226, delta 0
 //   exactly (legacy already generator order).
 // - V left (40x60, band x15-19): base 150.31751603112065,
 //   horiz +7.918235, inter-level 18.422272 -> 39.780028
 //   (V-straddle first_start aHi -> aLo); delta +0.743885.
-// - V right (band x21-25): base 150.320262269693,
+// - V right (band x21-25): base 132.33277370926226,
 //   horiz +16.291769, inter-level as V left;
 //   delta +1.078826.
 // - H band 10-14 (k=2..5 bottom one-fragment, k=6 closed):
@@ -115,7 +115,7 @@ describe("filled one-fragment near ring rapids follow generator order (v426fille
       filledLayer([0, 0, 60, 40], [notch([10, 15, 20, 19]), notch([40, 15, 50, 19])]),
       tool, st,
     );
-    expect(got).toBeCloseTo(151.5863137718289, 6);
+    expect(got).toBeCloseTo(132.12754325657485, 6);
   });
 
   test("H band, top edge near: legacy already generator order, unmoved", () => {
@@ -123,7 +123,7 @@ describe("filled one-fragment near ring rapids follow generator order (v426fille
       filledLayer([0, 0, 60, 40], [notch([10, 21, 20, 25]), notch([40, 21, 50, 25])]),
       tool, st,
     );
-    expect(got).toBeCloseTo(150.320262269693, 6);
+    expect(got).toBeCloseTo(132.33277370926226, 6);
   });
 
   test("V band, left edge near: main arc first, then fragment; V straddle endpoints at aLo", () => {
@@ -131,7 +131,7 @@ describe("filled one-fragment near ring rapids follow generator order (v426fille
       filledLayer([0, 0, 40, 60], [notch([15, 10, 19, 20]), notch([15, 40, 19, 50])]),
       tool, st,
     );
-    expect(got).toBeCloseTo(151.06140054583922, 6);
+    expect(got).toBeCloseTo(130.05227947515496, 6);
   });
 
   test("V band, right edge near: fragment then main ending at far clip line", () => {
@@ -139,7 +139,7 @@ describe("filled one-fragment near ring rapids follow generator order (v426fille
       filledLayer([0, 0, 40, 60], [notch([21, 10, 25, 20]), notch([21, 40, 25, 50])]),
       tool, st,
     );
-    expect(got).toBeCloseTo(151.39908816252253, 6);
+    expect(got).toBeCloseTo(130.55011467346264, 6);
   });
 
   test("H band 10-14: four bottom one-fragment rings, innermost closed", () => {
@@ -147,7 +147,7 @@ describe("filled one-fragment near ring rapids follow generator order (v426fille
       filledLayer([0, 0, 60, 40], [notch([10, 10, 20, 14]), notch([40, 10, 50, 14])]),
       tool, st,
     );
-    expect(got).toBeCloseTo(139.37258083910193, 6);
+    expect(got).toBeCloseTo(123.63173436134727, 6);
   });
 
   test("same-edge multi-gap: summed frag centred on first gap stands, endpoints move", () => {
@@ -159,7 +159,7 @@ describe("filled one-fragment near ring rapids follow generator order (v426fille
       ),
       tool, st,
     );
-    expect(got).toBeCloseTo(155.03276129167874, 6);
+    expect(got).toBeCloseTo(146.00187904268256, 6);
   });
 
   test("control: multi-band one-fragment-per-band keeps legacy model", () => {
@@ -173,7 +173,7 @@ describe("filled one-fragment near ring rapids follow generator order (v426fille
       ),
       tool, st,
     );
-    expect(got).toBeCloseTo(140.37331395444448, 6);
+    expect(got).toBeCloseTo(114.48694067407402, 6);
   });
 
   test("control: straddle+near multi-band keeps legacy model", () => {
@@ -187,7 +187,7 @@ describe("filled one-fragment near ring rapids follow generator order (v426fille
       ),
       tool, st,
     );
-    expect(got).toBeCloseTo(118.11957096083809, 6);
+    expect(got).toBeCloseTo(116.54541043972786, 6);
   });
 
   test("hostile: NaN notch bbox invents no filled geometry", () => {

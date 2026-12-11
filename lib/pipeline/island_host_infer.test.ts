@@ -262,7 +262,11 @@ describe("host inference stands down: no unique host, no proof", () => {
 
   test("degenerate / outside-merged island bbox; missing ring bbox", () => {
     stands(layer({ islands: [island([75.5, 40, 55.5, 60])] }));
-    stands(layer({ islands: [island([55.5, 40, 210, 60])] }));
+    // Outside-merged bbox is perim-inconsistent (62.832 <
+    // 2*154.5): bogus-island guard drops its contour,
+    // loops price full (stacked measured 24.406).
+    expect(estFinish(layer({ islands: [island([55.5, 40, 210, 60])] }), em635, st, []))
+      .toBeCloseTo(24.406, 3);
     stands(layer({ rings: [ring([20, 20, 80, 80]), ring()] }));
     stands(layer({ rings: [ring(), ring()] }));
   });

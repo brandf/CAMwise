@@ -1432,7 +1432,7 @@ describe("estProfile/estFinish semicircular bite neighbour record (v426arcbitemo
 
   test("record inert below r and past 2r: EM6.35 19.100, EM25.4 26.354 (bound stands)", () => {
     expect(estProfile(sym(), tool, st)).toBeCloseTo(19.1, 3);
-    expect(estProfile(sym(), makeEndmill(25.4, st), st)).toBeCloseTo(26.354, 3);
+    expect(estProfile(sym(), makeEndmill(25.4, st), st)).toBeCloseTo(25.845, 3);
   });
 
   test("hostile/unmatched records price nothing: cap price 21.518/12.007 stands", () => {
@@ -1444,16 +1444,16 @@ describe("estProfile/estFinish semicircular bite neighbour record (v426arcbitemo
       [3, 1.571, 1.571, 15, 15, 1.571, 1.571],
     ]) {
       const L = sym({ contour_arc_bites: [rec] });
-      expect(estProfile(L, makeEndmill(12.7, st), st)).toBeCloseTo(21.518, 3);
-      expect(estFinish(L, makeEndmill(12.7, st), st)).toBeCloseTo(12.007, 3);
+      expect(estProfile(L, makeEndmill(12.7, st), st)).toBeCloseTo(21.049, 3);
+      expect(estFinish(L, makeEndmill(12.7, st), st)).toBeCloseTo(11.695, 3);
     }
   });
 
   test("hostile record shape prices nothing, never throws: cap 21.518/12.007 (verifier §5)", () => {
     for (const bites of [[null], { a: 1 }, "x", [42]]) {
       const L = sym({ contour_arc_bites: bites });
-      expect(estProfile(L, makeEndmill(12.7, st), st)).toBeCloseTo(21.518, 3);
-      expect(estFinish(L, makeEndmill(12.7, st), st)).toBeCloseTo(12.007, 3);
+      expect(estProfile(L, makeEndmill(12.7, st), st)).toBeCloseTo(21.049, 3);
+      expect(estFinish(L, makeEndmill(12.7, st), st)).toBeCloseTo(11.695, 3);
     }
   });
 });

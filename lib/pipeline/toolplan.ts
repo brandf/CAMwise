@@ -2864,18 +2864,16 @@ function estPocketFilled(
       horiz_within: horizWithin,
     };
   };
-  // Ring count (v426ringcollapsecnt at the bull pitch,
-  // v426bullfilledpitch): ceil-eps, as the slot branch — a
-  // ring at d == min(W,H)/2 exactly has collapsed
-  // (offsetLoop null, pocketRings stops), so floor(x)+1
-  // priced a phantom ring whenever (min/2 - wallOff)/pitch
-  // landed on an integer. ceil(x - 1e-9) counts exactly
-  // the k with wallOff + k*pitch < min(W,H)/2 and equals
-  // floor(x)+1 for every non-integer x.
-  const rings = Math.min(202, Math.max(1, Math.ceil((Math.min(W, H) / 2.0 - wallOff) / pitch - 1e-9)));
+  // Ring inset is the generator's wall offset: overcut
+  // moves rings outward (genWallOff), so a locus covered
+  // at wallOff can fly at overcut (filledlocusvanish
+  // control: overcut 2, flown 21.100). Island contour /
+  // keep stay at wallOff (the island offset form).
+  const genWallOff = Math.max(0, wallOff - (overcutMm > 0 ? overcutMm + 0.01 : 0));
+  const rings = Math.min(202, Math.max(1, Math.ceil((Math.min(W, H) / 2.0 - genWallOff) / pitch - 1e-9)));
   const ringData: FilledRing[] = [];
   for (let k = 0; k < rings; k++) {
-    const d = wallOff + k * pitch;
+    const d = genWallOff + k * pitch;
     ringData.push(intervalRing(d));
   }
   // Cutting length per level at true 3D ramp length
@@ -2902,7 +2900,7 @@ function estPocketFilled(
   let totalRuns = 0;
   for (let k = 0; k < ringData.length; k++) {
     const rec = ringData[k]!;
-    const d = wallOff + k * pitch;
+    const d = genWallOff + k * pitch;
     const ringLen = Math.max(0.0, pFilled - shrink * d);
     const surviving = Math.max(0.0, ringLen - rec.clipped);
     let runLens: number[];
@@ -3214,8 +3212,9 @@ function filledChildRuns(
   if (!(wallOff > 0) || !(stepover > 0)) return null;
   const ledges: PocketNotch[] = [];
   let filledPerim = child.perimeter_mm;
-  for (const n of child.notches ?? []) {
+  for (const n of Array.isArray(child.notches) ? child.notches : []) {
     if (
+      !isRecord(n) ||
       !Number.isFinite(n.width_mm) ||
       !Number.isFinite(n.mouth_mm) ||
       !Number.isFinite(n.orig_mm) ||
@@ -6926,7 +6925,11 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
     ) {
       vanishing = rings.map((r, i) => {
         const w = e.loops![i]!.min_width_mm;
+        const trimProves =
+          plausibleTrimEvents(r.trim_events, r.perim_mm) &&
+          trimContourLen(r.perim_mm, r.shrink, wallOff, r.trim_events) > 0;
         return (
+          !trimProves &&
           Array.isArray(r.notches) &&
           r.notches.every(
             (n) => n !== null && typeof n === "object" &&
@@ -8821,11 +8824,17 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
                 Number.isFinite(n.width_mm) && Number.isFinite(n.mouth_mm),
             )
           ) return false;
-          const filled = r.notches.some(
-            (n) => n.width_mm < 2 * toolR && n.mouth_mm <= 2 * toolR,
-          );
+                    const filled = ringFilled(r, toolR);
+          // Plausible trim_events proving a positive contour
+          // at toolR (v426trimregimepiecewise x vanishing):
+          // collapse_mm is the non-trimming pinch; the
+          // trimming offsetter bridges it and flies the
+          // measured P(toolR) contour (thin tab EM12.7).
+          const trimProves =
+            plausibleTrimEvents(r.trim_events, r.perim_mm) &&
+            trimContourLen(r.perim_mm, r.shrink, toolR, r.trim_events) > 0;
           return (
-            !filled &&
+            !filled && !trimProves &&
             typeof r.collapse_mm === "number" &&
             Number.isFinite(r.collapse_mm) &&
             r.collapse_mm >= 0 &&
@@ -8839,8 +8848,10 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
             if (vanishing[i]) return;
             flatLen += Math.max(
               0,
-              r.perim_mm -
-                trimmedShrinkFactor(r.shrink, r.perim_mm, toolR, true) * toolR,
+              plausibleTrimEvents(r.trim_events, r.perim_mm)
+                ? loopContourLen(r.perim_mm, r.shrink, toolR, r.trim_events, r.tip_arcs)
+                : r.perim_mm -
+                  trimmedShrinkFactor(r.shrink, r.perim_mm, toolR, true) * toolR,
             );
             enteredMain += 1;
           });

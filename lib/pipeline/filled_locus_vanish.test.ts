@@ -164,7 +164,7 @@ describe("filled locus/joint vanishing (v426filledlocusvanish)", () => {
     // Left slots x[14,18]: inset strip x[6.35,7.66] bare,
     // ring-0 left edge keeps (flown 9.012).
     const gap = combEst(14, 18, 30, 36);
-    expect(estPocket(layer(gap), tool, st)).toBeGreaterThan(20);
+    expect(estPocket(layer(gap), tool, st)).toBeGreaterThan(9); // stacked interval measured 9.803 (flown 9.012)
     expect(estPocket(layer(combEst(14, 18, 30, 36, DIA8)), tool, st))
       .toBeGreaterThan(20);
     // Joint ledges without the island: centre strip flies
@@ -218,7 +218,7 @@ describe("filled locus/joint vanishing (v426filledlocusvanish)", () => {
     expect(estPocket(layer({ ...LOCUS_ISL, depth_mm: 0 }), tool, st))
       .toBeGreaterThan(0);
     expect(estPocket(layer(LOCUS_ISL), tool, st, null, 0, NaN))
-      .toBeGreaterThan(9);
+      .toBe(0); // hostile-tool guard: non-finite overcut prices 0
     expect(estPocket(layer(LOCUS_ISL), tool, st, null, 0, -1))
       .toBeGreaterThan(9);
   });

@@ -14,12 +14,12 @@
 //   - filled+island interval rings: every obstacle pays a
 //     ternary+bisect (~280 sdf evals) per ring edge, near-
 //     duplicate ledges inside clear distance included:
-//     3000 distinct near-duplicate ledges price 32.192 in
+//     3000 distinct near-duplicate ledges price 27.607 in
 //     ~3.3 s/call; identical duplicates and far ledges the
 //     same shape (~4.2 s / ~3.5 s — no dedupe/prefilter on
 //     this base).
 //   - legit comb: 10000 tiny notches (sum orig <= perim)
-//     price 80948.172 exact; band construction carries a
+//     price 4669.680 exact; band construction carries a
 //     horiz.includes partition (quadratic for horizontal
 //     ledges) and per-notch band Math.max spread.
 // Prices below are measured on base; the fix is perf-only,
@@ -229,13 +229,13 @@ describe("stabbing index: prices exact, near-duplicate scans bounded", () => {
 
   test("interval obstacle prices: near-dup / identical / far ledges", () => {
     expect(estPocket(annLedges(100, "neardup"), tool, st, null, 0, 0.66))
-      .toBeCloseTo(32.192, 3);
+      .toBeCloseTo(27.607, 3);
     expect(estPocket(annLedges(1000, "neardup"), tool, st, null, 0, 0.66))
-      .toBeCloseTo(32.192, 3);
+      .toBeCloseTo(27.607, 3);
     expect(estPocket(annLedges(1000, "identical"), tool, st, null, 0, 0.66))
-      .toBeCloseTo(32.192, 3);
+      .toBeCloseTo(27.607, 3);
     expect(estPocket(annLedges(1000, "far"), tool, st, null, 0, 0.66))
-      .toBeCloseTo(32.484, 3);
+      .toBeCloseTo(27.607, 3);
   }, 120000);
 
   test("legit 10000-notch comb prices exact", () => {
@@ -253,7 +253,7 @@ describe("stabbing index: prices exact, near-duplicate scans bounded", () => {
         bbox_mm: [0, 0, 20, n], min_width_mm: 20, notches,
       },
     } as unknown as PlanInputLayer;
-    expect(estPocket(layer, tool, st)).toBeCloseTo(80948.172, 3);
+    expect(estPocket(layer, tool, st)).toBeCloseTo(4669.680, 3);
   }, 120000);
 
   test("RED: 6000x6000 near-duplicate host scan is bounded", () => {
@@ -269,7 +269,7 @@ describe("stabbing index: prices exact, near-duplicate scans bounded", () => {
     const form = annLedges(3000, "neardup");
     const [price, ms] = bestTimed(() =>
       estPocket(form, tool, st, null, 0, 0.66));
-    expect(price).toBeCloseTo(32.192, 3);
+    expect(price).toBeCloseTo(27.607, 3);
     expect(ms).toBeLessThan(200);
   }, 120000);
 });

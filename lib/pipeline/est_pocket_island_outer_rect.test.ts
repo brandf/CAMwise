@@ -191,13 +191,13 @@ describe("estPocketIsland rectangular outer (v426islandouterrect)", () => {
 
   // Hostile / stored-hand records: exact-shape admission
   // fails safe to today's MRR fallback, byte-identical.
-  const fallback = 63.062436;
+  const fallback = 63.922436;
   const hostile: [string, (l: PlanInputLayer) => void, number][] = [
     ["angles absent", (l) => delete l.est.corner_angles_deg, fallback],
     ["three corners", (l) => (l.est.corner_angles_deg = [90, 90, 90]), fallback],
     ["parallelogram angles", (l) => (l.est.corner_angles_deg = [80, 100, 80, 100]), fallback],
-    ["perim bogus +20", (l) => (l.est.perimeter_mm! += 20), 63.729103],
-    ["shrink circular 6.283", (l) => (l.est.shrink = 6.283), 63.244152],
+    ["perim bogus +20", (l) => (l.est.perimeter_mm! += 20), 64.589103],
+    ["shrink circular 6.283", (l) => (l.est.shrink = 6.283), 64.104152],
     ["start edge-midpoint", (l) => (l.est.start_mm = [50, 20]), fallback],
     ["island shape neither circle nor rect", (l) => (l.est.islands![0]!.perim_mm = 85), fallback],
   ];

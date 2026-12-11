@@ -130,7 +130,7 @@ function annulus(): PlanInputLayer {
 const BRANCHES: [string, () => PlanInputLayer, number][] = [
   ["else", () => elseRect(), 5.419953647683234],
   ["slot", slotLayer, 8.501308676356832],
-  ["filled", () => filledLayer(), 65.34079536915642],
+  ["filled", () => filledLayer(), 57.59260331509572],
 ];
 const price = (layer: PlanInputLayer, tool: PlanTool = flat, allow = 0, over = 0) =>
   estPocket(layer, tool, st, null, allow, over);
@@ -164,7 +164,7 @@ describe("hostile stepover: generator fallback dia*0.4, cap 10000", () => {
       expect(price(elseRect(), { ...flat, stepover_mm: v })).toBeCloseTo(4.928151086472541, 9);
       expect(price(slotLayer(), { ...flat, stepover_mm: v })).toBeCloseTo(8.501308676356832, 9);
       // Filled steps raw stepover: capped at 10000, one ring.
-      expect(price(filledLayer(), { ...flat, stepover_mm: v })).toBeCloseTo(14.260798502664109, 9);
+      expect(price(filledLayer(), { ...flat, stepover_mm: v })).toBeCloseTo(48.36918008319213, 9);
     }
   });
 });
@@ -188,7 +188,7 @@ describe("hostile dia: generator refuses non-finite/<=0, cap 10000", () => {
     }
     expect(price(elseRect(), { ...flat, dia_mm: 1e9 })).toBe(0);
     expect(price(slotLayer(), { ...flat, dia_mm: 1e9 })).toBe(0);
-    expect(price(filledLayer(), { ...flat, dia_mm: 1e9 })).toBeCloseTo(0.76, 9);
+    expect(price(filledLayer(), { ...flat, dia_mm: 1e9 })).toBe(0); // interval form: no ring, no floor
   });
 
   test("tiny dia: ring-count cap bounds the pitch-cap explosion", () => {
@@ -218,7 +218,7 @@ describe("hostile allowance: generator form (>0 else 0), cap 10000", () => {
     for (const v of [Infinity, 1e9]) {
       expect(price(elseRect(), flat, v)).toBe(0);
       expect(price(slotLayer(), flat, v)).toBe(0);
-      expect(price(filledLayer(), flat, v)).toBeCloseTo(0.76, 9);
+      expect(price(filledLayer(), flat, v)).toBe(0); // interval form: no ring, no floor
     }
   });
 });
@@ -239,7 +239,7 @@ describe("hostile overcut: non-finite 0 rings, clamp +-10000, count cap", () => 
     // priced 3006.952 on base): capped form measured.
     expect(price(elseRect(), flat, 0, 10000)).toBeCloseTo(2697.5170864044658, 9);
     expect(price(slotLayer(), flat, 0, 1e6)).toBeCloseTo(2675.1706420096903, 9);
-    expect(price(filledLayer(), flat, 0, 1e6)).toBeCloseTo(65.34079536915642, 9);
+    expect(price(filledLayer(), flat, 0, 1e6)).toBeCloseTo(73.43396207514198, 9); // genWallOff clamped 0, bounded
     expect(price(elseRect(), flat, 0, -1e6)).toBeCloseTo(0.96, 9);
     expect(price(slotLayer(), flat, 0, -1e6)).toBeCloseTo(4.8629454968088845, 9);
   });
@@ -255,6 +255,6 @@ describe("hostile overcut: non-finite 0 rings, clamp +-10000, count cap", () => 
   test("combinations: NaN dia wins 0, NaN stepover+allowance price base", () => {
     expect(price(elseRect(), { ...flat, dia_mm: NaN, stepover_mm: 2.54 })).toBe(0);
     expect(price(elseRect(), { ...flat, stepover_mm: NaN }, NaN)).toBeCloseTo(5.419953647683234, 9);
-    expect(price(filledLayer(), { ...flat, stepover_mm: NaN }, NaN)).toBeCloseTo(65.34079536915642, 9);
+    expect(price(filledLayer(), { ...flat, stepover_mm: NaN }, NaN)).toBeCloseTo(57.59260331509572, 9);
   });
 });

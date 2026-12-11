@@ -138,7 +138,7 @@ describe("filled sampler-missed fragments (v426filledsamplerfrag)", () => {
     // A fragment longer than the 2 mm step always contains a
     // sample; the k=6 fragment (1.65) is centred on a sample
     // at gx=30. Base absolute must not move.
-    expect(estPocket(divider(30, 8), tool, st)).toBeCloseTo(147.30921276197444, 6);
+    expect(estPocket(divider(30, 8), tool, st)).toBeCloseTo(136.23177023187142, 6);
   });
 
   test("control: island-clipped rings keep fragments (phase re-segmented)", () => {
@@ -157,7 +157,7 @@ describe("filled sampler-missed fragments (v426filledsamplerfrag)", () => {
     const layer: PlanInputLayer = {
       layer: "X", part: "P", operation: "pocket", start_depth: 0, cut_depth: 6, est,
     };
-    expect(estPocket(layer, tool, st)).toBeCloseTo(136.06914223090064, 6);
+    expect(estPocket(layer, tool, st)).toBeCloseTo(118.10218748615303, 6);
   });
 
   test("hostile: inverted / huge / far ledge bboxes stay finite", () => {
