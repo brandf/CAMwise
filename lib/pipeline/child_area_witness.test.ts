@@ -96,7 +96,7 @@ function circle(childD: number | null, area: number, kind: "circle" | "rect" = "
   } as unknown as PlanInputLayer;
   if (childD !== null) {
     const c = 50 - childD / 2;
-    (l.est as Record<string, unknown>).child_outers = [
+    (l.est as unknown as Record<string, unknown>).child_outers = [
       kind === "circle"
         ? {
             bbox_mm: [c, c, c + childD, c + childD],
@@ -180,10 +180,10 @@ describe("child area witness (v426childareawitness)", () => {
     // Hostile child records refuse whole-entry (plausibility)
     // to the twin, never throw, never invent a bound.
     const muts: [string, (l: PlanInputLayer) => void][] = [
-      ["child perim NaN", (l) => ((l.est.child_outers![0] as Record<string, unknown>).perimeter_mm = NaN)],
-      ["child perim huge", (l) => ((l.est.child_outers![0] as Record<string, unknown>).perimeter_mm = 1e9)],
-      ["child bbox inverted", (l) => ((l.est.child_outers![0] as Record<string, unknown>).bbox_mm = [60, 60, 40, 40])],
-      ["child_outers non-array", (l) => ((l.est as Record<string, unknown>).child_outers = {})],
+      ["child perim NaN", (l) => ((l.est.child_outers![0] as unknown as Record<string, unknown>).perimeter_mm = NaN)],
+      ["child perim huge", (l) => ((l.est.child_outers![0] as unknown as Record<string, unknown>).perimeter_mm = 1e9)],
+      ["child bbox inverted", (l) => ((l.est.child_outers![0] as unknown as Record<string, unknown>).bbox_mm = [60, 60, 40, 40])],
+      ["child_outers non-array", (l) => ((l.est as unknown as Record<string, unknown>).child_outers = {})],
     ];
     for (const [name, mut] of muts) {
       const l = circle(20, 3600);

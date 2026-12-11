@@ -5488,6 +5488,62 @@ function estPocketIsland(
     e.child_outers === undefined ? []
     : Array.isArray(e.child_outers) ? e.child_outers
     : [{} as ChildRec];
+  // Child-sum area witness, upper bound (v426childarea-
+  // witness, areawitnessproof §4.3): merged child pockets
+  // sum their outer area into area_mm2, so a circle claim
+  // legitimately carries area past pi/4*W*H by the child
+  // contribution — but a child's true (and densified) area
+  // is bounded by min(bbox area, perim^2/(4*pi)), the
+  // isoperimetric bound, not by its bbox alone: a circle
+  // child's contribution is pi/4 of its bbox, a rect
+  // child's bbox binds first. Bounding by bbox sum let a
+  // falsified record hide a rectangle's area inside the
+  // widening (Ø28 circle child + rect area 3600 on a 60x60
+  // bbox). Legit conventions span classifier merged (outer
+  // densified + child densified), hand net (outer true -
+  // island + child true), and hand gross (outer true +
+  // child true, island not subtracted); gross is the max,
+  // so no island subtraction is sound at the upper end and
+  // the witness is outerHi + childIsoBound, 1% tolerance
+  // for hand rounding (the areawitnessproof band). Absent
+  // area and area 0 carry no witness. A large child's
+  // legit gross area genuinely overlaps a falsified rect's
+  // net area — silent there by decision, never a false
+  // refusal. Hostile child records skip this gate and
+  // refuse whole-entry at the plausibility loop below;
+  // implausible area already reads as the bbox area via
+  // guardedDescriptorLayer. Composes with the queued
+  // areawitnessproof interval gate below that loop: its
+  // lower bound plus this tighter upper bound.
+  const areaWitness = e.area_mm2;
+  if (areaWitness !== undefined && areaWitness !== 0) {
+    if (!(outerW > 0) || !(outerH > 0)) return null;
+    let childBound = 0;
+    let childBoundKnown = true;
+    for (const c of childOuters) {
+      const cw = c?.bbox_mm?.[2] - c?.bbox_mm?.[0];
+      const ch = c?.bbox_mm?.[3] - c?.bbox_mm?.[1];
+      if (
+        typeof c?.perimeter_mm !== "number" ||
+        !Number.isFinite(c.perimeter_mm) ||
+        c.perimeter_mm <= 0 ||
+        !Number.isFinite(cw) ||
+        !Number.isFinite(ch) ||
+        cw < 0 ||
+        ch < 0
+      ) {
+        childBoundKnown = false;
+        break;
+      }
+      childBound += Math.min(cw * ch, (c.perimeter_mm * c.perimeter_mm) / (4 * Math.PI));
+    }
+    if (childBoundKnown) {
+      const hi = (rectOuter ? outerW * outerH : (Math.PI / 4) * outerW * outerH) + childBound;
+      if (!Number.isFinite(areaWitness) || areaWitness > hi + Math.max(0.01 * hi, 0.5)) {
+        return null;
+      }
+    }
+  }
   // Whole-entry guard, deliberately NOT per-child
   // (v426invalidchildperchild): this exact ring model
   // prices every set the generator flies, so excluding an
