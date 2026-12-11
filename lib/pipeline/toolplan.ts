@@ -7595,6 +7595,43 @@ export function fixFacingLayers(
  * job (V3.14): the estimators need each part's top to get the
  * clearance air gap right. Single-part callers omit it and
  * the gap defaults to 5 mm, which is exact there. */
+/** Hostile vcarve-stat guard (v426descriptorvcarvestats,
+ * descriptorfields2 §4.3): the centerline/flat stats are
+ * layer-builder measurements carried on the est, so a stored
+ * or hand-written job can carry anything in them, and
+ * estVCarve charged every term raw — NaN/Infinity in any
+ * field poisoned the price, negative feed under-priced, 1e9
+ * feed priced 3.3e7 s, 1e9 plunges 1.3e9 s, a string
+ * first-depth concatenated ((7*5 + "5") / 10), and a NaN
+ * flat_endmill_dia_mm poisoned the flat rate. Caps mirror
+ * the descriptor guards: a summed length (feed/across/entry,
+ * summed over the layer's loops) is plausible at 0..1e6 mm
+ * (the perimeter cap); a count (runs/plunges) is an integer
+ * 1..10000 (largest pins: 7 runs, 139 plunges); a summed
+ * first/last depth is 0..1000 per run (the depth cap, scaled
+ * by the run count it sums over); the flat endmill diameter
+ * is 0<dia<=10000 (the min-width cap). Implausible prices
+ * the absent-field fallback: a group-defining feed/count
+ * drops its group (centerline to the perim term, flat to
+ * the area term, boundary/strip to zero), a subordinate
+ * depth/across/entry term zeroes alone, and an implausible
+ * flat diameter prices the V-bit rates. Zero feed with a
+ * positive count stays plausible — the single-point dot
+ * is legit measured geometry. */
+function plausibleVCarveLength(v: number | undefined): v is number {
+  return typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1e6;
+}
+
+function plausibleVCarveCount(v: number | undefined): v is number {
+  return typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 10000;
+}
+
+/** A subordinate stat term: its value when plausible under
+ * the cap, else 0 — the absent-field price. */
+function vcarveStatTerm(v: number | undefined, cap = 1e6): number {
+  return typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= cap ? v : 0;
+}
+
 /** V-carve cutting-time estimate (V4.16 slice B, flat priced in
  * V4.16 F7). The centerline length is unknowable from the
  * classifier stats, so the outline perimeter stands in for it
@@ -7661,15 +7698,15 @@ export function estVCarve(L: PlanInputLayer, tool: PlanTool, st: ToolplanSetting
   // down (gap + first depth) and one up-rapid (gap + last depth),
   // plus the within-loop inter-run rapids. Without the stats, the
   // perim term stays as the fallback.
-  const clRuns = e.centerline_runs ?? 0;
+  const clRuns = plausibleVCarveCount(e.centerline_runs) ? e.centerline_runs : 0;
   let seconds: number;
-  if (clRuns > 0 && e.centerline_feed_mm !== undefined) {
+  if (clRuns > 0 && plausibleVCarveLength(e.centerline_feed_mm)) {
     const gap = clearanceGapMm(L, st);
     const plunge = tool.plunge_mm_s > 0 ? tool.plunge_mm_s : 10;
     seconds = e.centerline_feed_mm / feed;
-    seconds += (clRuns * gap + (e.centerline_first_depth_mm ?? 0)) / plunge;
-    seconds += (clRuns * gap + (e.centerline_last_depth_mm ?? 0)) / 50;
-    seconds += (e.centerline_across_mm ?? 0) / 50;
+    seconds += (clRuns * gap + vcarveStatTerm(e.centerline_first_depth_mm, 1000 * clRuns)) / plunge;
+    seconds += (clRuns * gap + vcarveStatTerm(e.centerline_last_depth_mm, 1000 * clRuns)) / 50;
+    seconds += vcarveStatTerm(e.centerline_across_mm) / 50;
   } else {
     seconds = perim / feed;
   }
@@ -7681,17 +7718,17 @@ export function estVCarve(L: PlanInputLayer, tool: PlanTool, st: ToolplanSetting
   // excluded from the sum (E3's domain). Priced at the rapid rate.
   // Added here, before the flat branch, so both return paths below
   // carry it.
-  seconds += (e.vcarve_entry_mm ?? 0) / 50;
+  seconds += vcarveStatTerm(e.vcarve_entry_mm) / 50;
   const flatFeed = e.flat_feed_mm;
-  const flatPlunges = e.flat_plunges ?? 0;
+  const flatPlunges = plausibleVCarveCount(e.flat_plunges) ? e.flat_plunges : 0;
   // Flat-boundary pass (V4.16 F10): priced whenever present,
   // independent of the raster — the sliver case has a boundary pass
   // and no raster lines, so this term stands outside the flat block
   // below. One plunge down (gap + hMax) and one up-rapid per pass;
   // the entry's horizontal rapid is inter-entry travel (E3).
   const bFeed = e.flat_boundary_feed_mm;
-  const bPlunges = e.flat_boundary_plunges ?? 0;
-  if (bPlunges > 0 && bFeed !== undefined) {
+  const bPlunges = plausibleVCarveCount(e.flat_boundary_plunges) ? e.flat_boundary_plunges : 0;
+  if (bPlunges > 0 && plausibleVCarveLength(bFeed)) {
     const angle = e.vbit_angle_deg!;
     const hMax = (tool.dia_mm / 2) / Math.tan(((angle / 2) * Math.PI) / 180);
     const drop = clearanceGapMm(L, st) + hMax;
@@ -7709,8 +7746,8 @@ export function estVCarve(L: PlanInputLayer, tool: PlanTool, st: ToolplanSetting
   // price zero for it (the old behaviour — the V-bit raster
   // covered the whole flat).
   const stripFeed = e.flat_strip_feed_mm;
-  const stripPlunges = e.flat_strip_plunges ?? 0;
-  if (stripPlunges > 0 && stripFeed !== undefined) {
+  const stripPlunges = plausibleVCarveCount(e.flat_strip_plunges) ? e.flat_strip_plunges : 0;
+  if (stripPlunges > 0 && plausibleVCarveLength(stripFeed)) {
     const angle = e.vbit_angle_deg!;
     const hMax = (tool.dia_mm / 2) / Math.tan(((angle / 2) * Math.PI) / 180);
     const drop = clearanceGapMm(L, st) + hMax;
@@ -7718,9 +7755,9 @@ export function estVCarve(L: PlanInputLayer, tool: PlanTool, st: ToolplanSetting
     seconds += stripFeed / feed;
     seconds += (stripPlunges * drop) / plunge;
     seconds += (stripPlunges * drop) / 50;
-    seconds += (e.flat_strip_across_mm ?? 0) / 50;
+    seconds += vcarveStatTerm(e.flat_strip_across_mm) / 50;
   }
-  if (flatPlunges > 0 && flatFeed !== undefined) {
+  if (flatPlunges > 0 && plausibleVCarveLength(flatFeed)) {
     const angle = e.vbit_angle_deg!;
     const hMax = (tool.dia_mm / 2) / Math.tan(((angle / 2) * Math.PI) / 180);
     const drop = clearanceGapMm(L, st) + hMax;
@@ -7730,13 +7767,16 @@ export function estVCarve(L: PlanInputLayer, tool: PlanTool, st: ToolplanSetting
     // its plunges at the endmill's plunge; without the field the
     // V-bit raster rates stand (an unmeasured / old layer).
     const flatDia = e.flat_endmill_dia_mm;
-    const flatTool = typeof flatDia === "number" ? makeEndmill(flatDia, st) : null;
+    const flatTool =
+      typeof flatDia === "number" && Number.isFinite(flatDia) && flatDia > 0 && flatDia <= 10000
+        ? makeEndmill(flatDia, st)
+        : null;
     const flatFeedRate = flatTool !== null ? flatTool.feed_mm_s : feed;
     const flatPlungeRate = flatTool !== null && flatTool.plunge_mm_s > 0 ? flatTool.plunge_mm_s : plunge;
     seconds += flatFeed / flatFeedRate;
     seconds += (flatPlunges * drop) / flatPlungeRate;
     seconds += (flatPlunges * drop) / 50;
-    seconds += (e.flat_across_mm ?? 0) / 50;
+    seconds += vcarveStatTerm(e.flat_across_mm) / 50;
     return seconds;
   }
   if (minWidthMm(L.est) >= tool.dia_mm && bPlunges === 0) {
