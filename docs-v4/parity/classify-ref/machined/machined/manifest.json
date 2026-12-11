@@ -329,7 +329,7 @@
             "perim_mm": 200,
             "shrink": 8,
             "notches": [],
-            "collapse_mm": 18.501,
+            "collapse_mm": 20.001,
             "collapse_bands_mm": [
               [
                 18.5,

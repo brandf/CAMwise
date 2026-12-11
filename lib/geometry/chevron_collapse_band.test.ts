@@ -83,6 +83,15 @@ describe("chevron collapse band", () => {
     expect(ceil3(collapse([[0, 0], [60, 0], [60, 20], [20, 20], [20, 40], [0, 40]]))).toBe(10.026); // L
   });
 
+  test("arc loop unmoved (closing-gap cap territory untouched)", () => {
+    const segs = [0, 1, 2, 3].map((i) => ({
+      kind: "arc" as const, c: { x: 0, y: 0 }, r: 20,
+      a0: (i * Math.PI) / 2, a1: ((i + 1) * Math.PI) / 2, ccw: true,
+    }));
+    const pts = [{ x: 20, y: 0 }, { x: 0, y: 20 }, { x: -20, y: 0 }, { x: 0, y: -20 }];
+    expect(ceil3(loopCollapseMm({ layer: "", closed: true, segs }, pts))).toBe(20.0);
+  });
+
   test("acute-start forms unmoved (not this band)", () => {
     expect(ceil3(collapse([[0, 0], [40, 20], [0, 40], [10, 20]]))).toBe(1.001);
     expect(ceil3(collapse([[30, 0], [0, 10], [-30, 0], [0, -10]]))).toBe(1.001);
