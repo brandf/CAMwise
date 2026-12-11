@@ -1248,6 +1248,48 @@ function plausibleArc(theta: number, r: number): boolean {
   );
 }
 
+/** Arc aggregate consistency (v426arcaggconsistency,
+ * kinkwindowguard §4.3): per-entry plausibility cannot see a
+ * net sweep the junction evidence cannot pay for. Total
+ * turning is 2*pi per loop — arc sweep plus junction turns —
+ * so a large net sweep reads legit only beside large junction
+ * sums: a 50-tooth filleted comb carries 100 x [-1.571, 5]
+ * (net -157.1) with sharp 208 / round 371.363, and a 50-bump
+ * comb net +157.1 with sharp -192, while the same arcs on
+ * L40 fields (sharp 8 / round 17.854) under-price the outer
+ * contour (957.111 vs Steiner 1007.128 at perim 10000) and
+ * explode/clamp the facing contour. The bound is the turning
+ * total plus the junction evidence the record itself carries,
+ * |sharp| + round, with 3 dp rounding slack per arc (a
+ * rounded rect reads net 6.284 at sharp/round 0). Net sweep
+ * only, never sum |theta|: alternating bumps/bites cancel
+ * legitimately (tangent wave sum |theta| 65.973, net +3.142,
+ * sharp 4 / round 7.142). Like the 1000 caps this is a
+ * plausibility bound, not an identity — a contrived record
+ * whose junction terms cancel inside sharp/round while the
+ * sweep adds prices the absent-field fallback, bounded.
+ * `roundEvidence` is the round sum the consumer actually
+ * charges from: outerContourPerim's scalar (already capped),
+ * estFacing's joins-derived sum under joins (a hostile scalar
+ * there is not charged and must not acquit the aggregate) or
+ * its scalar otherwise. */
+function plausibleArcAggregate(
+  arcSweep: number,
+  arcCount: number,
+  sharp: number,
+  roundEvidence: number,
+  loops = 1,
+): boolean {
+  return (
+    Number.isFinite(arcSweep) &&
+    Math.abs(arcSweep) <=
+      2 * Math.PI * Math.max(1, loops) +
+        Math.abs(sharp) +
+        roundEvidence +
+        0.001 * (arcCount + 2)
+  );
+}
+
 /** Plausible-but-large shrink (shrinkguard §4.2,
  * v426shrinklarge): the linear offset model perim - shrink*d
  * is exact only until the first offset trim. An acute spike
@@ -4904,13 +4946,36 @@ export function estFacing(
   // loops below (gated-off terms are not charged and do not
   // trigger the fallback).
   const contourLoops = loopCount(layer);
+  // Arc aggregate consistency (see plausibleArcAggregate):
+  // round evidence from the joins when they are the charged
+  // form — each join term capped at the plausible-join bound
+  // so a bogus theta cannot inflate the evidence — else the
+  // scalar round.
+  const arcRoundEvidence =
+    e.contour_round_joins !== undefined
+      ? e.contour_round_joins.reduce(
+          (s, [theta]) =>
+            s +
+            (Number.isFinite(theta) && theta >= 0 && theta < Math.PI
+              ? Math.min(theta + 2 * Math.tan(theta / 2), 1000)
+              : 0),
+          0,
+        )
+      : (e.contour_round ?? 0);
   const degenerateFactors =
     e.contour_sharp !== undefined &&
     (!plausibleSharp(e.contour_sharp, contourLoops) ||
       (e.contour_round_joins === undefined &&
         e.contour_round !== undefined &&
         !plausibleRound(e.contour_round, contourLoops)) ||
-      !(e.contour_arcs ?? []).every(([theta, r]) => plausibleArc(theta, r)));
+      !(e.contour_arcs ?? []).every(([theta, r]) => plausibleArc(theta, r)) ||
+      !plausibleArcAggregate(
+        (e.contour_arcs ?? []).reduce((s, [theta]) => s + theta, 0),
+        (e.contour_arcs ?? []).length,
+        e.contour_sharp,
+        arcRoundEvidence,
+        contourLoops,
+      ));
   if (e.contour_sharp === undefined || degenerateFactors) {
     contourLen = Math.max(0, perim - 2 * Math.PI * toolR);
   } else {
@@ -6374,6 +6439,22 @@ function outerContourPerim(
       return steiner;
     }
     arcSweep += theta;
+  }
+  // Arc aggregate consistency (see plausibleArcAggregate,
+  // conjunctive with the per-entry guards above): a net sweep
+  // the sharp/round evidence cannot pay for prices Steiner,
+  // like a degenerate factor. The scalar round is the
+  // evidence here — plausibleRound already capped it.
+  if (
+    !plausibleArcAggregate(
+      arcSweep,
+      (e.contour_arcs ?? []).length,
+      e.contour_sharp,
+      e.contour_round,
+      contours,
+    )
+  ) {
+    return steiner;
   }
   // Outward kink joins (v426kinkfinish, see above): subtract
   // the sharp sum's kink excess per junction emitting at d.

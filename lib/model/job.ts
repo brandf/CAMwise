@@ -875,7 +875,13 @@ export interface LayerEstimate {
    * field, and the estimator prices the growth
    * unconditionally — exact for the free arc, the old
    * over-price for old estimates. The merge case concatenates
-   * per outline, like the pairs. */
+   * per outline, like the pairs. The NET sweep is consistency-
+   * checked against the sharp/round junction evidence
+   * (v426arcaggconsistency): |sum theta| past 2*pi*loops +
+   * |contour_sharp| + round (+ 3 dp slack) prices the
+   * absent-field fallback in both consumers — a legit
+   * many-reflex comb's large net sweep arrives with the large
+   * sharp/round sums that pay for it. */
   contour_sharp?: number;
   contour_arcs?: ([number, number] | [number, number, number] | [number, number, number, number])[];
   contour_round?: number;
