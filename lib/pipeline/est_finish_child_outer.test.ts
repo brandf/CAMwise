@@ -69,6 +69,7 @@ function child(
   shrink: number,
   collapse?: number,
   hairpin?: { factor: number; dmin: number },
+  extra: Record<string, unknown> = {},
 ) {
   return {
     bbox_mm: [40, 40, 60, 60] as [number, number, number, number],
@@ -79,6 +80,7 @@ function child(
     ...(hairpin !== undefined
       ? { hairpin_factor: hairpin.factor, hairpin_dmin_mm: hairpin.dmin }
       : {}),
+    ...extra,
   };
 }
 
@@ -430,5 +432,151 @@ describe("estFinish: forming hairpin child prices the arc contour", () => {
       .toBeCloseTo(6.816, 3);
     expect(incr(child(107.601, 282.029, 5.068, { factor: 0.902, dmin: Number.NaN })))
       .toBeCloseTo(6.816, 3);
+  });
+});
+
+// hairpinfilletedtip §4.1 (v426concavefilletednotch): a child
+// outline with a concave filleted notch — the signed miter sum
+// is negative (tri notch hw0.5 rf0.05 reads -48.131), so
+// loopShrink's absolute value is not the contour baseline:
+// perimeter - shrink*toolR vanishes into the Steiner fallback
+// at large toolR and under-prices hugely at small toolR, while
+// the concave arc grows as (r + d)*|theta| and never vanishes.
+// The flown contour is perimeter - F*toolR with F the signed
+// sum taking each concave tangent arc at its sweep theta
+// instead of the miter term 2*tan(theta/2) — exact (err 0.000)
+// on every tangent form measured §0 (battery
+// v426concavefilletednotch, probes ~/workspace/tmp-scratch/
+// v426concavefilletednotch/probe{,2}.ts, generator offsetLoop):
+//   tri notch hw0.5 rf0.05: P106.170 S48.131 F8.794
+//     collapse3.225; EM6.35 contour flown 78.250 vs Steiner
+//     86.220, incr 6.190 vs 6.720; EM3.175 flown 92.210 vs
+//     linear-abs 29.762, incr 13.040 vs 5.220.
+//   stadium notch w0.5: P110.571 S6.283 (run -pi, shrink
+//     astronomic -> Steiner emitted) F8.858 collapse2.250;
+//     EM3.175 flown 96.508 vs Steiner 100.596, incr 13.581
+//     vs 14.095.
+//   rect slot fillet r1 (signed sum positive 8): P99.142 S8
+//     F8.858 collapse4.000; EM6.35 flown 71.016 vs linear
+//     73.742, incr 5.709 vs 5.891 — the same mechanism past
+//     the negative-signed headline.
+//   two tri notches: P172.341 S104.262 F9.588 collapse3.225;
+//     EM3.175 flown 157.120 vs linear-abs 6.825, incr 21.206
+//     vs 2.497.
+//   tri notch hw2 rf0.5: P100.204 S3.498 F8.626
+//     collapse4.144; EM6.35 flown 72.818 vs linear-abs
+//     89.098, incr 5.829 vs 6.912.
+//   filled combo (sharp rect slot + tri notch): EM6.35 fills
+//     the slot, filled perim 146.170, flown contour 118.250
+//     = filled - F*toolR (the slot's corners cancel in F),
+//     incr 8.852 vs Steiner-on-filled 9.383.
+describe("estFinish: concave filleted notch child prices the signed shrink", () => {
+  const base = { perimeter_mm: 320, depth_mm: 8, loop_count: 1, shrink: 8 };
+  const incr = (c: ReturnType<typeof child>, t = tool) =>
+    estFinish(pocket({ ...base, child_outers: [c] }), t, st) -
+    estFinish(pocket({ ...base }), t, st);
+
+  test("tri notch EM6.35: signed contour, not the Steiner over-price", () => {
+    expect(
+      incr(child(106.170, 48.131, 3.225, undefined, { signed_shrink: 8.794 })),
+    ).toBeCloseTo(6.190, 3);
+  });
+
+  test("tri notch EM3.175: signed contour, not the linear-abs under-price", () => {
+    expect(
+      incr(
+        child(106.170, 48.131, 3.225, undefined, { signed_shrink: 8.794 }),
+        makeEndmill(3.175, st),
+      ),
+    ).toBeCloseTo(13.040, 3);
+  });
+
+  test("stadium notch EM3.175: semicircle arc at its sweep", () => {
+    expect(
+      incr(
+        child(110.571, 6.283, 2.250, undefined, { signed_shrink: 8.858 }),
+        makeEndmill(3.175, st),
+      ),
+    ).toBeCloseTo(13.581, 3);
+  });
+
+  test("rect slot fillet EM6.35: signed-positive form exact too", () => {
+    expect(
+      incr(child(99.142, 8, 4.000, undefined, { signed_shrink: 8.858 })),
+    ).toBeCloseTo(5.709, 3);
+  });
+
+  test("two tri notches EM3.175: both arcs at their sweep", () => {
+    expect(
+      incr(
+        child(172.341, 104.262, 3.225, undefined, { signed_shrink: 9.588 }),
+        makeEndmill(3.175, st),
+      ),
+    ).toBeCloseTo(21.206, 3);
+  });
+
+  test("tri notch hw2 EM6.35: signed contour", () => {
+    expect(
+      incr(child(100.204, 3.498, 4.144, undefined, { signed_shrink: 8.626 })),
+    ).toBeCloseTo(5.829, 3);
+  });
+
+  test("filled slot + tri notch EM6.35: signed factor on the filled perimeter", () => {
+    expect(
+      incr(
+        child(166.170, 48.131, 3.225, undefined, {
+          signed_shrink: 8.794,
+          notches: [
+            { width_mm: 4, mouth_mm: 4, orig_mm: 24, bbox_mm: [43, 40, 47, 50] },
+          ],
+        }),
+      ),
+    ).toBeCloseTo(8.852, 3);
+  });
+
+  test("absent field: linear/Steiner stands (stored record)", () => {
+    // No signed_shrink: the Steiner fallback price is today's,
+    // never invented from shrink alone.
+    expect(incr(child(106.170, 48.131, 3.225))).toBeCloseTo(6.720, 3);
+  });
+
+  test("hostile signed_shrink falls back to today's pricing", () => {
+    // Negative / zero / non-finite / absurd is no signal: the
+    // Steiner fallback stands, never an invented contour.
+    for (const signed_shrink of [-48.131, 0, Number.NaN, 1e9]) {
+      expect(
+        incr(child(106.170, 48.131, 3.225, undefined, { signed_shrink })),
+      ).toBeCloseTo(6.720, 3);
+    }
+  });
+
+  test("collapse gate stands with the field present", () => {
+    // Stadium notch collapse 2.250 <= toolR 3.175: no ring
+    // forms, the signed contour prices nothing.
+    expect(
+      incr(child(110.571, 6.283, 2.250, undefined, { signed_shrink: 8.858 })),
+    ).toBeCloseTo(0, 3);
+  });
+
+  test("convex filleted tip without the field: linear stands", () => {
+    // Tri spike hw2 rf0.5 (the tip_arcs sibling's form): no
+    // concave arc, no signed_shrink emitted, the linear
+    // contour price is unchanged by this slice.
+    expect(
+      incr(child(107.671, 24.380, 2.210), makeEndmill(3.175, st)),
+    ).toBeCloseTo(10.120, 3);
+  });
+
+  test("hairpin factor keeps precedence over a signed field", () => {
+    // Sharp notch form: the arc factor owns the contour past
+    // its flip radius; a (hand-written) signed_shrink on the
+    // same record must not displace it.
+    expect(
+      incr(
+        child(107.601, 266.029, 4.968, { factor: 8.844, dmin: 0.138 }, {
+          signed_shrink: 8.794,
+        }),
+      ),
+    ).toBeCloseTo(6.275, 3);
   });
 });

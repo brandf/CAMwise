@@ -367,7 +367,24 @@ export interface IslandRecord {
  * LONGER than its perimeter). Emitted only when a hairpin
  * junction flips within plan tool radii; absent means no
  * hairpin (or a record predating the field) and the estimator
- * prices the linear/Steiner form as before. */
+ * prices the linear/Steiner form as before.
+ * `signed_shrink` (v426concavefilletednotch,
+ * hairpinfilletedtip §4.1): the effective shrink factor of a
+ * child outline carrying a concave tangent arc (a filleted
+ * notch / stadium slot bottom) — the signed miter sum with
+ * each concave arc at its sweep theta instead of the miter
+ * term 2*tan(theta/2). loopShrink's absolute value is not
+ * that baseline: a tri notch reads signed -48.131, so the
+ * record's shrink 48.131 prices a contour that vanishes
+ * into the Steiner fallback (86.220 vs flown 78.250 at
+ * toolR 3.175, and 29.762 vs flown 92.210 at toolR 1.5875),
+ * while the concave arc itself grows as (r + d)*|theta| and
+ * never vanishes, so perimeter - signed_shrink*toolR is the
+ * flown contour at every forming radius. Emitted only when
+ * a concave tangent arc makes the factor differ from the
+ * record's shrink; absent means no such arc (or a record
+ * predating the field) and the estimator prices the
+ * linear/Steiner form as before. */
 export interface ChildOuterRecord {
   bbox_mm: [number, number, number, number];
   perimeter_mm: number;
@@ -385,6 +402,7 @@ export interface ChildOuterRecord {
   notches?: PocketNotch[];
   hairpin_factor?: number;
   hairpin_dmin_mm?: number;
+  signed_shrink?: number;
 }
 
 /** One through-cut wire (V4.24 Finding-6 start_mm port): the
