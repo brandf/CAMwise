@@ -7831,6 +7831,78 @@ function pocketEntryCount(
   return cutting.length > 0 ? cutting.length : contours;
 }
 
+/** Collapse cap on the slot/else ring count
+ * (v426slotcollapsecap, signednotchouter §4.3): the two
+ * ring-count bounds (slot min_width/2, else bbox-half)
+ * never read loop_rings collapse_mm, so a pinch-collapse
+ * outline priced rings at offsets past collapse where
+ * offsetLoop returns null and pocketRings stops (tri-notch
+ * parent EM3.175: 7 rings priced, 2 flown, 48.525 vs
+ * capped 30.496; slot-pinch 60x12: 4 vs 1, 77.288 ->
+ * 30.167). The island child ring set already caps this way
+ * (v426islandcollapse). Cap = rings k with
+ * genWallOff + k*pitch < max collapse_mm over the layer's
+ * loops, ceil-eps as the existing count forms (a ring at
+ * d == collapse does not form); genWallOff is the
+ * generator's wall offset, so allowance/overcut move the
+ * cap with the flown rings even though the slot arm's ring
+ * LENGTHS stay toolR-based (their filed blindness). Max,
+ * not min: the merged length bundle prices every loop per
+ * ring, so the count runs until the last loop dies — rings
+ * past a dead loop's own collapse still price its merged
+ * share (filed residual; per-loop lengths are the fix).
+ * A ledge notch on any loop exempts the layer: the
+ * generator fills it and the filled outline rings past the
+ * raw collapse (the pocketCuttingRings filled test).
+ * Records must be this layer's geometry — one per contour
+ * (single-loop included, unlike pocketLoopRings), perim
+ * sum matching the merged perimeter within 3dp rounding,
+ * finite collapse in [0, 9999], finite notch records;
+ * absent/hostile/mismatched records and a never-collapses
+ * (9999) loop return null and price as today. The caller
+ * floors at 1 ring: collapse at/below genWallOff (flown
+ * zero rings) still prices ring 0 plus entries/tail — the
+ * whole-est no-ring skip for a validated single loop is a
+ * filed residual, not this cap. */
+function collapseRingCap(
+  layer: PlanInputLayer,
+  contours: number,
+  toolR: number,
+  genWallOff: number,
+  pitch: number,
+): number | null {
+  if (!(pitch > 0) || !Number.isFinite(pitch) || !Number.isFinite(genWallOff)) return null;
+  const rings = layer.est.loop_rings;
+  if (!Array.isArray(rings) || rings.length !== contours || contours < 1) return null;
+  const perim = layer.est.perimeter_mm;
+  if (typeof perim !== "number" || !Number.isFinite(perim) || perim < 0) return null;
+  let perimSum = 0;
+  let maxCollapse = 0;
+  for (const r of rings) {
+    if (r === null || typeof r !== "object") return null;
+    if (typeof r.perim_mm !== "number" || !Number.isFinite(r.perim_mm) || r.perim_mm < 0) return null;
+    if (
+      typeof r.collapse_mm !== "number" ||
+      !Number.isFinite(r.collapse_mm) ||
+      r.collapse_mm < 0 ||
+      r.collapse_mm > 9999
+    ) {
+      return null;
+    }
+    if (!Array.isArray(r.notches)) return null;
+    for (const n of r.notches) {
+      if (n === null || typeof n !== "object") return null;
+      if (!Number.isFinite(n.width_mm) || !Number.isFinite(n.mouth_mm)) return null;
+      if (isLedgeNotch(n, toolR)) return null;
+    }
+    perimSum += r.perim_mm;
+    if (r.collapse_mm > maxCollapse) maxCollapse = r.collapse_mm;
+  }
+  if (Math.abs(perimSum - perim) > 0.001 * contours + 0.001) return null;
+  if (maxCollapse >= 9999) return null;
+  return Math.ceil((maxCollapse - genWallOff) / pitch - 1e-9);
+}
+
 /** Per-loop ring-0 lengths for the ramp term (v426rampring0,
  * ramphoriz §4.1): each cutting loop ramps its OWN ring 0 per
  * level (buildPocket contourMoves(prevZ, levelZ) per outer
@@ -8749,7 +8821,22 @@ export function estPocket(
     // Offset is genWallOff, not toolR (v426slotovercut): overcut
     // slots gain rings, allowance slots lose them; 202 cap is
     // pocketRings' own, ceil-eps counts only d < minWidth/2.
-    const rings = Math.min(202, Math.max(1, Math.ceil((minWidth / 2.0 - genWallOff) / pitch - 1e-9)));
+    // Collapse cap (v426slotcollapsecap): a pinch-collapse
+    // loop forms no ring past collapse_mm however wide
+    // min_width reads — cap the count at the validated
+    // loop_rings collapse (absent/hostile/ledge-filled
+    // records keep today's count byte-identical).
+    const slotCap = collapseRingCap(layer, contours, toolR, genWallOff, pitch);
+    const rings = Math.min(
+      202,
+      Math.max(
+        1,
+        Math.min(
+          Math.ceil((minWidth / 2.0 - genWallOff) / pitch - 1e-9),
+          slotCap ?? Number.POSITIVE_INFINITY,
+        ),
+      ),
+    );
     let ringLen = 0.0;
     let ring0Len = 0.0;
     for (let k = 0; k < rings; k++) {
@@ -8863,11 +8950,18 @@ export function estPocket(
       // bbox-half (20x16.51 rect: 3 priced, 2 flown); ceil
       // counts genWallOff + k*pitch < min(bbox)/2 only, and
       // equals floor(x)+1 off the exact integer.
+      // Collapse cap (v426slotcollapsecap), as the slot arm:
+      // the bbox-half bound prices rings past a pinch
+      // collapse (tri-notch parent: 7 priced, 2 flown).
+      const elseCap = collapseRingCap(layer, contours, toolR, genWallOff, pitch);
       const nRings = Math.min(
         202,
         Math.max(
           1,
-          Math.ceil((Math.min(bbox[2] - bbox[0], bbox[3] - bbox[1]) / 2.0 - genWallOff) / pitch - 1e-9),
+          Math.min(
+            Math.ceil((Math.min(bbox[2] - bbox[0], bbox[3] - bbox[1]) / 2.0 - genWallOff) / pitch - 1e-9),
+            elseCap ?? Number.POSITIVE_INFINITY,
+          ),
         ),
       );
       const gapSum = traversedRingGaps(nRings, pitch, toolR).reduce((a, b) => a + b, 0);

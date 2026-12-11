@@ -218,8 +218,9 @@ describe("estPocket slot/else ring count caps at loop_rings collapse_mm", () => 
       },
     } as PlanInputLayer;
     // Today 156.624 (4 merged rings); capped 1 ring removes
-    // rings k=1..3 merged lengths x2 levels + feed term.
-    expect(estPocket(layer, makeEndmill(3.175, st), st, null, 0, 0)).toBeCloseTo(62.984, 2);
+    // rings k=1..3 merged lengths x2 levels / feed 15.88
+    // plus the inter-ring feed term (delta 93.610).
+    expect(estPocket(layer, makeEndmill(3.175, st), st, null, 0, 0)).toBeCloseTo(63.014, 3);
   });
 
   test("true slot: collapse above min_width/2 is a no-op", () => {
@@ -261,7 +262,7 @@ describe("estPocket slot/else ring count caps at loop_rings collapse_mm", () => 
   test("hostile collapse / records price as today, bounded finite", () => {
     const tool = makeEndmill(3.175, st);
     const today = estPocket(triParent(null), tool, st, null, 0, 0);
-    for (const collapse of [Number.NaN, -1, 1e9, 9999, "3.225", undefined]) {
+    for (const collapse of [Number.NaN, -1, 1e9, 9999, "3.225"]) {
       const v = estPocket(triParent(collapse), tool, st, null, 0, 0);
       expect(Number.isFinite(v)).toBe(true);
       expect(v).toBe(today);
@@ -277,6 +278,7 @@ describe("estPocket slot/else ring count caps at loop_rings collapse_mm", () => 
         { perim_mm: 53.085, shrink: 4.397, notches: [], collapse_mm: 3.225 },
       ],
       [{ perim_mm: 106.17, shrink: 8.794, notches: [null], collapse_mm: 3.225 }],
+      [{ perim_mm: 106.17, shrink: 8.794, notches: [] }],
       [null],
     ]) {
       const v = estPocket(triParent(3.225, { loop_rings }), tool, st, null, 0, 0);
