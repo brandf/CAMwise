@@ -1310,6 +1310,22 @@ export interface LayerEstimate {
    * turnA = turnB = phi/2 and rounding flips the
    * reconstructed bridge topology (fix round). */
   contour_arc_hooks?: [number, number, number, number, number, number, number, number][];
+  /** Mouth-closed records (v426mouthclosedbite, hookarcbite
+   * §4.2): one [theta, radius_mm, wall_mm] triple per concave
+   * arc past the bite (theta < -pi) with canonical mouth
+   * neighbours — a socket (neighbours collinear with the mouth
+   * chord, wall 0) or a keyhole (parallel walls perpendicular
+   * to the chord, equal length wall_mm, far neighbours
+   * parallel to the chord). The mouth closes at offset
+   * d = r*sin(-theta/2); past it (and below r) the generator's
+   * trim drops the walls and flies a bridge + inner lobe the
+   * factor over-prices by S(-theta, r, d) + 2*wall_mm
+   * (outerContourPerim). Angled/radial walls and kinked hooks
+   * carry no record — closure there is neighbour-set and the
+   * factor bound stands. Emitted only when non-empty, like
+   * `contour_kink_joins_out`; the merge case concatenates per
+   * outline. */
+  contour_arc_mouths?: [number, number, number][];
   /** Per-loop ring-fit records (V4.24 ringfit): one record per
    * pocket outline, in classifier order — the geometry the
    * estimator needs to price the bottom-level flat per loop

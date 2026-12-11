@@ -2221,6 +2221,24 @@ function kinkJoinWindowsOut(
  * neighbour carries no record here: those are the
  * arcbitemouth / twobiteshared forms or keep the bound,
  * so the record families stay disjoint at stack time.
+ * `arcMouths` (v426mouthclosedbite, hookarcbite §4.2) is the
+ * mouth-closed record for a concave arc past the bite
+ * (theta < -pi) with canonical mouth neighbours: a socket
+ * (neighbours collinear with the mouth chord, wall 0) or a
+ * keyhole (parallel walls perpendicular to the chord, equal
+ * length w, far neighbours parallel to the chord). The mouth
+ * closes at offset d = a = r*sin(phi/2), phi = -theta — the
+ * join circles at the mouth vertices collide — and past a
+ * (below r) the trim drops the walls and flies a bridge plus
+ * an inner lobe, which no [theta, r] term can price (the same
+ * theta=-4.712, r=5 reads over 0 at d=3.175 as a keyhole
+ * wall15, 31.282 as a kinked hook, 7.785 at d=4 as a socket,
+ * 37.787 as the keyhole). The record is [theta, r, w];
+ * outerContourPerim subtracts the exact bridge+inner form
+ * S(phi, r, d) + 2w in the window a+0.02 < d < r. Angled or
+ * radial walls, a kinked hook, and the bite itself
+ * (phi = pi, closure at d = r) carry no record — closure
+ * there is neighbour-set and the factor bound stands.
  *
  * This differs from loopShrink in the arc rule: loopShrink's
  * curved-run value 2·tan(run/2) is the MITER value, so it reads
@@ -2334,6 +2352,7 @@ export function contourFactors(segs: ClassSeg[]): {
   arcBiteChains: number[][];
   arcBiteBoth: [number, number, number, number, number][];
   arcHooks: [number, number, number, number, number, number, number, number][];
+  arcMouths: [number, number, number][];
 } {
   // Expand polys into their chord lines (see the docstring) and
   // drop empty segs, keeping wire order.
@@ -2359,6 +2378,7 @@ export function contourFactors(segs: ClassSeg[]): {
   if (n === 0) return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], arcBiteChains: [], arcBiteChains: [] };
   if (n === 0) return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [] };
   if (n === 0) return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [] };
+  if (n === 0) return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [] };
   // A lone segment has no junction with itself, so it never
   // reaches the walk below: the wrap-around "next" seg would be
   // the seg itself, and the next-entry lookup picks the exit end
@@ -2403,6 +2423,10 @@ export function contourFactors(segs: ClassSeg[]): {
       if (sweep >= 360 - 1e-9) return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [] };
       return { sharp: 0, arcs: [[(sweep * Math.PI) / 180, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [] };
     return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [] };
+    if (s.kind === "circle") return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [] };
+      if (sweep >= 360 - 1e-9) return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [] };
+      return { sharp: 0, arcs: [[(sweep * Math.PI) / 180, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [] };
+    return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [] };
   }
   // Winding from the chord-polygon signed area (arcs chorded by
   // their endpoints — the sign is what matters, and it is robust).
@@ -2589,6 +2613,7 @@ export function contourFactors(segs: ClassSeg[]): {
     return { sharp: 2 * Math.PI, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], arcBiteChains: [], arcBiteChains: [] };
     return { sharp: 2 * Math.PI, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [] };
     return { sharp: 2 * Math.PI, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [] };
+    return { sharp: 2 * Math.PI, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [], arcBiteChains: [] };
   }
   // Every vertex is covered (the last seg's exit joins the first
   // seg's entry by the wrap-around above). Normalise the winding.
@@ -3577,7 +3602,71 @@ function outerLobeRecords(
       );
     });
   }
-  return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, kinkJoins, outerNotches, outerVNotches, outerChannels, stairTreads, landRisers, kinkJoinsOut, arcBiteChains, arcBiteBoth, arcHooks };
+  // Mouth-closed records (v426mouthclosedbite): a concave arc
+  // past the bite (phi = -theta in (pi+0.01, 2pi-0.01)) whose
+  // mouth neighbours are canonical in the CCW-normalised
+  // traversal — socket (both neighbours along the mouth chord,
+  // wall 0) or keyhole (parallel walls perpendicular to the
+  // chord, equal length w, far neighbours parallel to the
+  // chord). Direction tolerance ~1.1deg, like outerNotches;
+  // anything else (angled/radial walls, kinked hook) carries
+  // no record and prices the factor bound.
+  const arcMouths: [number, number, number][] = [];
+  if (n >= 5) {
+    const segNorm = (idx: number) => {
+      const m = result.segMeta[idx]!;
+      const entry = sign > 0 ? m.entry : m.exit;
+      const exit = sign > 0 ? m.exit : m.entry;
+      const len = Math.hypot(exit.x - entry.x, exit.y - entry.y);
+      return {
+        kind: flat[idx]!.kind,
+        entry,
+        exit,
+        len,
+        dir: len > 0 ? { x: (exit.x - entry.x) / len, y: (exit.y - entry.y) / len } : { x: 0, y: 0 },
+      };
+    };
+    // CCW-normalised neighbour indices: on a CW listing the
+    // CCW prev/next are the listed next/prev.
+    const prevIdxOf = (i: number) => (sign > 0 ? (i + n - 1) % n : (i + 1) % n);
+    const nextIdxOf = (i: number) => (sign > 0 ? (i + 1) % n : (i + n - 1) % n);
+    const sameDir = (u: { x: number; y: number }, v: { x: number; y: number }) =>
+      u.x * v.x + u.y * v.y > Math.cos(0.02);
+    result.arcs.forEach(([listedTheta, r], k) => {
+      const theta = sign * listedTheta;
+      const phi = -theta;
+      const meta = result.arcMeta[k];
+      if (!meta || phi <= Math.PI + 0.01 || phi >= 2 * Math.PI - 0.01 || !(r > 0)) return;
+      const i = meta.i;
+      const entry = sign > 0 ? meta.entry : meta.exit;
+      const exit = sign > 0 ? meta.exit : meta.entry;
+      const chordLen = Math.hypot(exit.x - entry.x, exit.y - entry.y);
+      if (Math.abs(chordLen - 2 * r * Math.sin(phi / 2)) > 0.01 + 0.001 * r) return;
+      const chord = { x: (exit.x - entry.x) / chordLen, y: (exit.y - entry.y) / chordLen };
+      const prev = segNorm(prevIdxOf(i));
+      const next = segNorm(nextIdxOf(i));
+      if (prev.kind !== "line" || next.kind !== "line" || prev.len <= 0 || next.len <= 0) return;
+      if (sameDir(prev.dir, chord) && sameDir(next.dir, chord)) {
+        arcMouths.push([theta, r, 0]);
+        return;
+      }
+      const perp = { x: -chord.y, y: chord.x };
+      const farPrev = segNorm(prevIdxOf(prevIdxOf(i)));
+      const farNext = segNorm(nextIdxOf(nextIdxOf(i)));
+      if (
+        sameDir(prev.dir, perp) &&
+        sameDir(next.dir, { x: -perp.x, y: -perp.y }) &&
+        Math.abs(prev.len - next.len) <= 0.01 + 0.001 * prev.len &&
+        farPrev.kind === "line" &&
+        farNext.kind === "line" &&
+        sameDir(farPrev.dir, chord) &&
+        sameDir(farNext.dir, chord)
+      ) {
+        arcMouths.push([theta, r, (prev.len + next.len) / 2]);
+      }
+    });
+  }
+  return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, kinkJoins, outerNotches, outerVNotches, outerChannels, stairTreads, landRisers, kinkJoinsOut, arcBiteChains, arcBiteBoth, arcHooks, arcMouths };
 }
 
 /** Tangent of a segment at one of its ends, in traversal

@@ -7240,7 +7240,34 @@ export function estPocket(
  * (v426hookarcbite, awaiting stack) must gate to hooks
  * WITHOUT a record (match by phi/r multiset, as here) or
  * the recorded hook subtracts twice; the bite windows
- * (concavearcbite/arcbitemouth) are disjoint in theta. */
+ * (concavearcbite/arcbitemouth) are disjoint in theta.
+ * Mouth-closed d<r (v426mouthclosedbite, hookarcbite §4.2):
+ * a canonical socket/keyhole mouth (contour_arc_mouths
+ * [theta, r, w], theta < -pi) closes at d = a = r*sin(phi/2),
+ * phi = -theta, when the mouth vertices' join circles collide;
+ * past a the trim drops the walls and flies a bridge (the two
+ * join arcs meeting over the mouth, excess 2d*asin(a/d) - 2a
+ * over the chord) plus an inner lobe (offset arc phi*(r-d)
+ * and two join arcs of sweep beta, cos(beta) =
+ * (a^2 + h*sqrt(d^2-a^2))/(r*d), h = -r*cos(phi/2)). Against
+ * the capped factor the over-price is exactly
+ * S + 2w, S = phi*d - 2d*(asin(a/d) + beta) — S(a) = 0,
+ * S(r-) = 2r(phi-pi) beside the hook term at d >= r (sibling
+ * window, disjoint) — less a 0.02 mm margin for the trim's
+ * polygon chord deficit (108-case canonical sweep, worst
+ * S+2w-over 0.0051). The gate d > a+0.02 skips the artefact
+ * band just past closure, where the trim flies a duplicate
+ * lobe (over -11.9 at a+0.01, socket270) and the factor
+ * already under-prices. No [theta, r]-only term can price
+ * this: the same [-4.712, 5] reads over 0 (keyhole wall15,
+ * d=3.175, mouth open), 31.282 (kinked hook, d=3.175,
+ * neighbour-set closure, no record), 7.785 (socket, d=4),
+ * 37.787 (keyhole wall15, d=4) — the record carries the wall
+ * the arc entry cannot. A record must consume a matching
+ * contour_arcs entry (theta/radius within 0.01) and pass the
+ * hostile guards (finite, phi in (pi+0.01, 2pi-0.01), r > 0,
+ * 0 <= 2w < perim) or it prices nothing; absent record keeps
+ * the factor bound byte-identical. */
 /** Hook local-loop correction (v426hookneighbourwall): the
  * local factor over-price perimLocal + FuncLocal*d minus
  * the flown moves of the reconstructed local loop at
@@ -8612,6 +8639,42 @@ function outerContourPerim(
     }
   }
   });
+  // Mouth-closed d<r (v426mouthclosedbite, see the docstring):
+  // subtract S + 2w - 0.02 per canonical mouth record in the
+  // window a+0.02 < d < r. Hostile shapes price nothing.
+  const mouthArcs: unknown[] = Array.isArray(e.contour_arcs) ? [...e.contour_arcs] : [];
+  for (const rec of Array.isArray(e.contour_arc_mouths) ? e.contour_arc_mouths : []) {
+    if (!Array.isArray(rec)) continue;
+    const [theta, r, w] = rec as [number, number, number];
+    const phi = -theta;
+    if (
+      !Number.isFinite(theta) ||
+      !Number.isFinite(r) ||
+      !Number.isFinite(w) ||
+      phi <= Math.PI + 0.01 ||
+      phi >= 2 * Math.PI - 0.01 ||
+      !(r > 0) ||
+      !(w >= 0) ||
+      2 * w >= perim
+    ) {
+      continue;
+    }
+    const a = r * Math.sin(phi / 2);
+    if (!(d > a + 0.02 && d < r)) continue;
+    const idx = mouthArcs.findIndex(
+      (entry) =>
+        Array.isArray(entry) &&
+        Math.abs((entry as [number, number])[0] - theta) <= 0.01 &&
+        Math.abs((entry as [number, number])[1] - r) <= 0.01,
+    );
+    if (idx < 0) continue;
+    mouthArcs.splice(idx, 1);
+    const h = -r * Math.cos(phi / 2);
+    const s = Math.sqrt(d * d - a * a);
+    const beta = Math.acos(Math.min(1, Math.max(-1, (a * a + h * s) / (r * d))));
+    const bridge = phi * d - 2 * d * (Math.asin(a / d) + beta);
+    exact -= Math.max(0, bridge + 2 * w - 0.02);
+  }
   return Number.isFinite(exact) && exact > 0 ? exact : steiner;
 }
 

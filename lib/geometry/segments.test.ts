@@ -1334,6 +1334,7 @@ describe("contourFactors degenerate source cap (v426sharpsourcecap)", () => {
     arcBiteChains: [],
     arcBiteBoth: [],
     arcHooks: [],
+    arcMouths: [],
   };
 
   test("spike past the cap emits the Steiner tuple, not 200004/200010.283", () => {

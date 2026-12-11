@@ -2238,6 +2238,14 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
       // v426hookneighbourwall: hook neighbour records
       // concatenate (per outline), like contour_kink_joins_out.
       e0.contour_arc_hooks = [...(e0.contour_arc_hooks ?? []), ...((v as [number, number, number, number, number, number, number, number][]) ?? [])];
+    } else if (k === "contour_arc_mouths") {
+      // v426mouthclosedbite: mouth-closed records concatenate
+      // (per outline), like contour_kink_joins_out. Array-only
+      // on both sides: a hostile non-array value contributes
+      // nothing and never throws (arcbitemouth §5 class).
+      const cur = Array.isArray(e0.contour_arc_mouths) ? e0.contour_arc_mouths : [];
+      const inc = Array.isArray(v) ? (v as [number, number, number][]) : [];
+      e0.contour_arc_mouths = [...cur, ...inc];
     } else if (k === "island_count") {
       // V4.24 slice 3: island counts add (per pocket), like V3
       // (step_to_vcarve.py est merge) — a merged layer with any
@@ -7202,6 +7210,12 @@ async function classifySolid(
       pyRound(thN, 3),
       pyRound(rN, 3),
     ]);
+  // Mouth-closed records (v426mouthclosedbite): [theta, r,
+  // wall] per canonical socket/keyhole mouth, rounded like
+  // the other est fields.
+  const contourArcMouths: [number, number, number][] = contour.arcMouths.map(
+    ([theta, r, w]) => [pyRound(theta, 3), pyRound(r, 3), pyRound(w, 3)],
+  );
 
   // Profile last. (Python's _pest carries the full estimate:
   // area / min width / bbox from the profile polygon — B16
@@ -7246,6 +7260,7 @@ async function classifySolid(
   if (contourArcBiteChains.length) profEst.contour_arc_bite_chains = contourArcBiteChains;
   if (contourArcBiteBoth.length) profEst.contour_arc_bite_both = contourArcBiteBoth;
   if (contourArcHooks.length) profEst.contour_arc_hooks = contourArcHooks;
+  if (contourArcMouths.length) profEst.contour_arc_mouths = contourArcMouths;
   // V4.24 E3 entry/exit redesign: the profile's entry anchor —
   // the design loop's farthest point + outward unit (the
   // generator's contour starts there, and the lead-in ramp
@@ -7390,6 +7405,7 @@ async function classifySolid(
         ...(contourArcBiteChains.length ? { contour_arc_bite_chains: contourArcBiteChains } : {}),
         ...(contourArcBiteBoth.length ? { contour_arc_bite_both: contourArcBiteBoth } : {}),
         ...(contourArcHooks.length ? { contour_arc_hooks: contourArcHooks } : {}),
+        ...(contourArcMouths.length ? { contour_arc_mouths: contourArcMouths } : {}),
         // V4.24 E3 entry/exit redesign + V4.26 exitanchor:
         // the facing's entry anchor — the design loop's
         // start + outward normal + offset direction v (the
