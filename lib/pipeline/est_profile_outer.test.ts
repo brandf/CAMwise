@@ -1405,6 +1405,25 @@ describe("estProfile/estFinish bite chains (v426twobiteshared)", () => {
 // before. RED on the base: the field is typed but
 // outerContourPerim ignores it.
 describe("estProfile/estFinish short mixed segment (v426shortsegmentrecord)", () => {
+// Stair-tread / land-riser composition (v426stairtreadcompose,
+// shortsegmentrecord §4.1): adjacent short segments compose
+// sub-additively (battery §0, offsetLoopAll flown vs factor
+// at d 3.175). Riser+tread+riser R1 g1 flies 2 plain excess
+// (2.725), not the 3 plain the short-segment records sum to;
+// R3 g1 flies plain + 2(d-3) = 1.713. A wide-deep notch land
+// 3 + riser 1 flies 1.713, not land plain + riser plain
+// (2.725); land 1 + riser 1 is exact at 2.725. The records
+// price the composed target net of predecessor records
+// already pricing the segments (contour_short_segments /
+// notch land tuples, DONE slices awaiting stack — simulated
+// here by hand-written records), so standalone and stacked
+// nets read the same pin and the land correction is never
+// double-charged. Trim-path stair reads the E1 target
+// (2*E1(1) = 1.282). Filled/shallow land pairs keep the
+// additive price (bounded resid, battery §4). RED on the
+// base: the fields are typed but outerContourPerim ignores
+// them, so every pin reads its guard value.
+describe("stair-tread / land-riser composition (v426stairtreadcompose)", () => {
   const lStep = (extra: object = {}) =>
     layer({
       perimeter_mm: 302, depth_mm: 8, loop_count: 1,
@@ -1433,6 +1452,59 @@ describe("estProfile/estFinish short mixed segment (v426shortsegmentrecord)", ()
   });
 
   test("filled notch elsewhere (trim path): E1(R) excess, est 45.287", () => {
+  const notchBase = (extra: object = {}) =>
+    layer({
+      perimeter_mm: 240, depth_mm: 8, loop_count: 1,
+      contour_sharp: 8, contour_round: 21.425,
+      contour_round_joins: joins(6),
+      ...extra,
+    });
+
+  test("stair R1 tread 1: estProfile 37.464 standalone and stacked", () => {
+    expect(estProfile(lStep({ contour_stair_treads: [[1, 1, 1, 1]] }), tool, st))
+      .toBeCloseTo(37.464, 3);
+    expect(estProfile(lStep({
+      contour_stair_treads: [[1, 1, 1, 1]],
+      contour_short_segments: [1, 1, 1],
+    }), tool, st)).toBeCloseTo(37.464, 3);
+  });
+
+  test("stair one short riser: plain only, 37.327 either orientation", () => {
+    expect(estProfile(lStep({ contour_stair_treads: [[1, 1, 4, 1]] }), tool, st))
+      .toBeCloseTo(37.327, 3);
+    expect(estProfile(lStep({ contour_stair_treads: [[1, 4, 1, 1]] }), tool, st))
+      .toBeCloseTo(37.327, 3);
+  });
+
+  test("stair R3 tread 1 cap: plain + 2(d-3), est 37.362", () => {
+    expect(estProfile(lStep({ contour_stair_treads: [[1, 1, 3, 1]] }), tool, st))
+      .toBeCloseTo(37.362, 3);
+    expect(estProfile(lStep({
+      contour_stair_treads: [[1, 1, 3, 1]],
+      contour_short_segments: [1, 3, 1],
+    }), tool, st)).toBeCloseTo(37.362, 3);
+  });
+
+  test("wide land 3 + riser 1: min-form 1.713, est 31.025, no double charge", () => {
+    expect(estProfile(notchBase({
+      contour_outer_notches: [[8, 10]],
+      contour_land_risers: [[3, 1, 8, 10]],
+    }), tool, st)).toBeCloseTo(31.025, 3);
+    expect(estProfile(notchBase({
+      contour_outer_notches: [[8, 10, -1, 3]],
+      contour_short_segments: [1],
+      contour_land_risers: [[3, 1, 8, 10]],
+    }), tool, st)).toBeCloseTo(31.025, 3);
+  });
+
+  test("wide land 1 + riser 1 exact region: 2 plain, est 31.127", () => {
+    expect(estProfile(notchBase({
+      contour_outer_notches: [[8, 10]],
+      contour_land_risers: [[1, 1, 8, 10]],
+    }), tool, st)).toBeCloseTo(31.127, 3);
+  });
+
+  test("trim-path stair (filled elsewhere): E1 target, est 45.351", () => {
     const L = layer({
       perimeter_mm: 402, depth_mm: 8, loop_count: 1,
       contour_sharp: 8, contour_round: 24.995,
@@ -1573,6 +1645,26 @@ describe("estProfile/estFinish semicircular bite neighbour record (v426arcbitemo
       expect(estProfile(L, makeEndmill(12.7, st), st)).toBeCloseTo(21.049, 3);
       expect(estFinish(L, makeEndmill(12.7, st), st)).toBeCloseTo(11.695, 3);
     }
+      contour_stair_treads: [[1, 1, 1, 1]],
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(45.351, 3);
+  });
+
+  test("guard: absent records keep the factor price", () => {
+    expect(estProfile(lStep(), tool, st)).toBeCloseTo(37.191, 3);
+    expect(estProfile(notchBase({ contour_outer_notches: [[8, 10]] }), tool, st))
+      .toBeCloseTo(30.854, 3);
+  });
+
+  test("guard: hostile composition records price nothing", () => {
+    const hostile = [[Number.NaN, 1, 1, 1], [-1, 1, 1, 1], [1e9, 1e9, 1e9, 1],
+      [0, 0, 0, 0], [1, 1, 1, Number.NaN]];
+    expect(estProfile(lStep({ contour_stair_treads: hostile }), tool, st))
+      .toBeCloseTo(37.191, 3);
+    expect(estProfile(lStep({
+      contour_stair_treads: "bogus" as unknown as [number, number, number, number][],
+      contour_land_risers: "bogus" as unknown as [number, number, number, number][],
+    }), tool, st)).toBeCloseTo(37.191, 3);
   });
 });
 

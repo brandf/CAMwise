@@ -1197,6 +1197,25 @@ export interface LayerEstimate {
    * merge case concatenates per outline. */
   contour_arc_bite_chains?: number[][];
   return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, kinkJoins, outerNotches, outerVNotches, outerChannels, shortSegments, kinkJoinsOut, arcBites, arcBiteChains };
+  /** Stair-tread composition records (v426stairtreadcompose,
+   * shortsegmentrecord §4.1): one [tread_mm, riser_convex_mm,
+   * riser_concave_mm, cap] per tread segment between two
+   * mixed concave/convex risers (cap 1 on a run's final tread).
+   * Adjacent short segments compose sub-additively — the
+   * convex-shared riser/tread pair flies one plain excess, not
+   * two — so outerContourPerim prices the triple's target and
+   * nets out any short-segment records already pricing its
+   * segments. Emitted only when non-empty; merge concatenates. */
+  contour_stair_treads?: [number, number, number, number][];
+  /** Notch-land + riser composition records
+   * (v426stairtreadcompose): one [land_mm, riser_mm, width_mm,
+   * depth_mm] per recorded-notch mouth land ending at a
+   * concave corner with a mixed riser beyond it. The wide-deep
+   * plain-path pair flies min(plain(land)+plain(riser),
+   * plain+2(d-max(land,riser))); outerContourPerim prices that
+   * target net of the land/short records already pricing the
+   * pair. Emitted only when non-empty; merge concatenates. */
+  contour_land_risers?: [number, number, number, number][];
   /** Per-loop ring-fit records (V4.24 ringfit): one record per
    * pocket outline, in classifier order — the geometry the
    * estimator needs to price the bottom-level flat per loop

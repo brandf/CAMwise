@@ -1326,6 +1326,8 @@ describe("contourFactors degenerate source cap (v426sharpsourcecap)", () => {
     shortSegments: [],
     outerLobes: [],
     outerTabs: [],
+    stairTreads: [],
+    landRisers: [],
     kinkJoinsOut: [],
     arcBites: [],
     islandShortSegments: [],  };
@@ -1998,6 +2000,26 @@ describe("contourFactors arcBiteChains (v426twobiteshared)", () => {
 // -0.717/-2.457 by sign — nonrect trim residual).
 // RED on the base: shortSegments is an empty stub.
 describe("contourFactors shortSegments (v426shortsegmentrecord)", () => {
+// contourFactors stairTreads / landRisers
+// (v426stairtreadcompose, shortsegmentrecord §4.1): adjacent
+// short mixed segments compose sub-additively. A stair tread
+// between two risers is itself a mixed segment, so riser +
+// tread + riser records would price 3 plain excesses where
+// the flown contour carries 2 (R1 g1 excess 2.725 at
+// d 3.175, every tread 0.01..30); the convex-shared
+// riser/tread pair flies one plain, the concave-shared pair
+// caps at plain + 2(d - riser) once per run (R3 g1 excess
+// 1.713, 3-riser R3 excess 3.075). Records carry
+// [tread, riser at convex end, riser at concave end, cap]
+// with cap 1 only on a run's final tread. A notch mouth land
+// + short riser pair flies min(2 plain, plain +
+// 2(d - max(land, riser))) on the wide-deep plain path
+// (land 3 riser 1 excess 1.713, land 1 riser 1 exact 2.725);
+// records carry [land, riser, notch width, notch depth] on
+// either side of the notch. Tab tops (convex-convex) and
+// single steps carry no record. RED on the base: both scans
+// are stubbed [].
+describe("contourFactors stairTreads/landRisers (v426stairtreadcompose)", () => {
   const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
     kind: "line",
     p1: { x: x1, y: y1 },
@@ -2281,6 +2303,81 @@ describe("kinkedChildContour (v426kinkedjunctiondetour)", () => {
       { kind: "arc", c: { x: 35, y: 55 }, r: 5, a0: -90, a1: 180 },
       line(30, 55, 30, 30),
     ])).toBeNull();
+  const loop = (pts: [number, number][]): ClassSeg[] =>
+    pts.map(([x, y], i) => {
+      const [nx, ny] = pts[(i + 1) % pts.length]!;
+      return line(x, y, nx, ny);
+    });
+  const stair = (rs: number[], gs: number[]): ClassSeg[] => {
+    const pts: [number, number][] = [[0, 0], [100, 0], [100, 50], [60, 50]];
+    let x = 60;
+    let y = 50;
+    rs.forEach((r, i) => {
+      y += r;
+      pts.push([x, y]);
+      if (i < gs.length) {
+        x -= gs[i]!;
+        pts.push([x, y]);
+      }
+    });
+    pts.push([0, y]);
+    return loop(pts);
+  };
+  const step = (w: number, h: number, g: number, r: number): ClassSeg[] =>
+    loop([[0, 0], [100, 0], [100, 50], [40 + g + w, 50], [40 + g + w, 50 - h],
+      [40 + g, 50 - h], [40 + g, 50], [40, 50], [40, 50 + r], [0, 50 + r]]);
+
+  test("stair R1 tread 1 reads [[1, 1, 1, 1]], no land record", () => {
+    const f = contourFactors(stair([1, 1], [1]));
+    expect(f.stairTreads).toEqual([[1, 1, 1, 1]]);
+    expect(f.landRisers).toEqual([]);
+  });
+
+  test("unequal risers name convex/concave ends; long run caps once", () => {
+    expect(contourFactors(stair([1, 3], [1])).stairTreads).toEqual([[1, 1, 3, 1]]);
+    expect(contourFactors(stair([3, 1], [1])).stairTreads).toEqual([[1, 3, 1, 1]]);
+    expect(contourFactors(stair([1, 1, 1], [1, 1])).stairTreads).toEqual([
+      [1, 1, 1, 0],
+      [1, 1, 1, 1],
+    ]);
+  });
+
+  test("mirror stair and CW stair read the same tread record", () => {
+    const mirror = loop([[0, 0], [100, 0], [100, 52], [61, 52], [61, 51],
+      [60, 51], [60, 50], [0, 50]]);
+    expect(contourFactors(mirror).stairTreads).toEqual([[1, 1, 1, 1]]);
+    const cw: ClassSeg[] = [...stair([1, 1], [1])].reverse().map((s) =>
+      s.kind === "line" ? { kind: "line" as const, p1: s.p2, p2: s.p1 } : s,
+    );
+    expect(contourFactors(cw).stairTreads).toEqual([[1, 1, 1, 1]]);
+  });
+
+  test("single step, tab and rect carry no composition record", () => {
+    expect(contourFactors(stair([1], [])).stairTreads).toEqual([]);
+    const tab = loop([[0, 0], [100, 0], [100, 50], [50.5, 50], [50.5, 51],
+      [49.5, 51], [49.5, 50], [0, 50]]);
+    expect(contourFactors(tab).stairTreads).toEqual([]);
+    expect(contourFactors(loop([[0, 0], [10, 0], [10, 10], [0, 10]])).landRisers)
+      .toEqual([]);
+  });
+
+  test("wide notch land 3 + riser 1 reads [[3, 1, 8, 10]] either side", () => {
+    expect(contourFactors(step(8, 10, 3, 1)).landRisers).toEqual([[3, 1, 8, 10]]);
+    const mirror = loop([[0, 0], [100, 0], [100, 51], [60, 51], [60, 50],
+      [57, 50], [57, 40], [49, 40], [49, 50], [0, 50]]);
+    expect(contourFactors(mirror).landRisers).toEqual([[3, 1, 8, 10]]);
+    expect(contourFactors(step(8, 10, 3, 1)).stairTreads).toEqual([]);
+  });
+
+  test("channel lands both sides; filled/shallow lands record too", () => {
+    const chan = loop([[0, 0], [100, 0], [100, 51], [53, 51], [53, 50],
+      [52, 50], [52, 40], [44, 40], [44, 50], [43, 50], [43, 51], [0, 51]]);
+    expect(contourFactors(chan).landRisers).toEqual([
+      [1, 1, 8, 10],
+      [1, 1, 8, 10],
+    ]);
+    expect(contourFactors(step(4, 20, 1, 1)).landRisers).toEqual([[1, 1, 4, 20]]);
+    expect(contourFactors(step(20, 1, 1, 1)).landRisers).toEqual([[1, 1, 20, 1]]);
   });
 });
 // contourFactors outerLobes (v426elbowlobeband,
