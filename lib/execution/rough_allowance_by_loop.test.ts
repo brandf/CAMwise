@@ -62,9 +62,10 @@ type Op = {
   z_mm: number | null;
   moves: { x?: number; y?: number }[];
   skipped: { loop: number; reason: string }[];
+  notes: string[];
 };
 
-function fly(roughExtra: Record<string, unknown>): Op[] {
+function fly(roughExtra: Record<string, unknown>, finishExtra: Record<string, unknown> = {}): Op[] {
   const dir = mkdtempSync(join(SCRATCH, "job-"));
   DIRS.push(dir);
   const rect = (x0: number, y0: number, x1: number, y1: number) =>
@@ -108,7 +109,7 @@ function fly(roughExtra: Record<string, unknown>): Op[] {
         { operation: "pocket", kind: "rough", layer: "POCKET_D8.00",
           tool_id: "EM9.53", allowance_mm: 0.5, tabs: null, ...roughExtra },
         { operation: "pocket", kind: "finish", layer: "POCKET_D8.00",
-          tool_id: "EM6.35", allowance_mm: 0, tabs: null }] }] },
+          tool_id: "EM6.35", allowance_mm: 0, tabs: null, ...finishExtra }] }] },
     cut_order: ["drill", "pocket", "profile"],
   }, null, 2));
   const env = toolpathsEnvelope(dir) as { ok: boolean; toolpaths?: { operations: Op[] } };
@@ -211,5 +212,122 @@ describe("planner coordination: producer wired at stack", () => {
     expect(roughs.length).toBeGreaterThan(0);
     for (const l of roughs) expect(l.allowance_by_loop_mm).toEqual([0, 0.5]);
     expect(plans.flatMap((p) => p.layers).some((l) => l.tool_id === "EM4.76")).toBe(true);
+  });
+});
+
+// Bogus allowance_by_loop_mm surfacing (v426allowancebyloopbogus,
+// loopislandroughallow §4.3). Census on ce75833 (probe
+// ~/workspace/tmp-scratch/v426allowancebyloopbogus/probe.ts):
+// short [0] / long [0,0.5,0] / empty [] / string / negative /
+// null-entry all fly scalar 25.265/145.265 with rough notes []
+// — the stranded allowance is indistinguishable in-plan from
+// the deliberate scalar form. Finish-carried and profile-
+// carried forms likewise ignored with no note. Stored five
+// jobs: 0 allowance_by_loop_mm anywhere; the planner producer
+// (partialAllowanceByLoop) emits only correct-length [0/allow]
+// forms, so bogus is a hand/stored-record form only and the
+// rough price (meanAllowance, producer-side) has no bogus
+// surface. Huge finite entry [0,1e6] is a VALID form today:
+// loop 1 rings vanish inward (tool_too_large recorded, stock
+// left, never a gouge) — decision-pinned below, not bogus.
+// Fix form: the entry that ignores the field carries a note
+// naming why; geometry byte-identical in every form.
+describe("bogus allowance_by_loop_mm is surfaced in-plan, geometry unchanged", () => {
+  const bogusNote = (ops: Op[]) =>
+    ops.filter((o) => o.pass.kind === "rough")
+      .flatMap((o) => o.notes).filter((n) => n.includes("allowance_by_loop_mm ignored"));
+
+  test("wrong-length forms: scalar geometry + one note naming both counts", () => {
+    for (const [bogus, len] of [[[0], 1], [[0, 0.5, 0], 3], [[], 0]] as const) {
+      const ops = fly({ allowance_by_loop_mm: bogus });
+      const ext = roughExtents(ops);
+      expect(ext.loop0Xmin).toBeCloseTo(25.265, 3);
+      expect(ext.loop1Xmin).toBeCloseTo(145.265, 3);
+      const notes = bogusNote(ops);
+      expect(notes.length).toBe(1);
+      expect(notes[0]).toContain(`length ${len} != 2 pocket outer loops`);
+      expect(notes[0]).toContain("scalar allowance 0.5 mm on every loop");
+    }
+  });
+
+  test("non-array / negative / null-entry forms: scalar + note naming the defect", () => {
+    const cases: [unknown, string][] = [
+      ["0,0.5", "not an array"],
+      [[0, -0.5], "entry 1"],
+      [[0, null], "entry 1"],
+    ];
+    for (const [bogus, frag] of cases) {
+      const ops = fly({ allowance_by_loop_mm: bogus });
+      expect(roughExtents(ops).loop0Xmin).toBeCloseTo(25.265, 3);
+      const notes = bogusNote(ops);
+      expect(notes.length).toBe(1);
+      expect(notes[0]).toContain(frag);
+    }
+  });
+
+  test("valid and absent forms carry no bogus note (byte-identical surface)", () => {
+    expect(bogusNote(fly({ allowance_by_loop_mm: [0, 0.5] }))).toEqual([]);
+    expect(bogusNote(fly({}))).toEqual([]);
+  });
+
+  test("bull-nose floor_stock + bogus: note + scalar wall above the stock", () => {
+    const ops = fly({ allowance_by_loop_mm: [0], floor_stock_mm: 2 });
+    expect(roughExtents(ops).loop0Xmin).toBeCloseTo(25.265, 3);
+    expect(bogusNote(ops).length).toBe(1);
+  });
+
+  test("finish-carried field: ignored, noted on the finish entry", () => {
+    const ops = fly({}, { allowance_by_loop_mm: [0, 0.5] });
+    expect(roughExtents(ops).loop0Xmin).toBeCloseTo(25.265, 3);
+    const finish = ops.find((o) => o.pass.kind === "finish")!;
+    expect(finish.notes.some((n) => n.includes("allowance_by_loop_mm ignored on finish"))).toBe(true);
+    expect(bogusNote(ops)).toEqual([]);
+  });
+
+  test("huge finite entry is a valid form: loop vanishes inward, no bogus note", () => {
+    const ops = fly({ allowance_by_loop_mm: [0, 1e6] });
+    const ext = roughExtents(ops);
+    expect(ext.loop0Xmin).toBeCloseTo(24.765, 3);
+    const rough = ops.find((o) => o.pass.kind === "rough")!;
+    expect(rough.skipped.some((s) => s.loop === 1 && s.reason === "tool_too_large")).toBe(true);
+    expect(bogusNote(ops)).toEqual([]);
+  });
+
+  test("cross-shift: re-flying the same stored record notes exactly once, every run", () => {
+    // fly() writes a fresh stored record each call; the note is
+    // derived from the record, not accumulated state — two runs
+    // of the same bogus record produce the identical single note.
+    const a = bogusNote(fly({ allowance_by_loop_mm: [0] }));
+    const b = bogusNote(fly({ allowance_by_loop_mm: [0] }));
+    expect(a.length).toBe(1);
+    expect(b).toEqual(a);
+  });
+
+  test("profile-carried field: ignored, noted once on the profile rough", () => {
+    const dir = mkdtempSync(join(SCRATCH, "prof-"));
+    DIRS.push(dir);
+    const rect: [number, number][] = [[0, 0], [40, 0], [40, 30], [0, 30], [0, 0]];
+    const body = rect.map(([x, y]) => ` 10\n${x}\n 20\n${y}\n`).join("");
+    writeFileSync(join(dir, "job.dxf"),
+      `  0\nSECTION\n  2\nENTITIES\n  0\nLWPOLYLINE\n  8\nPROFILE\n 90\n5\n 70\n1\n${body}  0\nENDSEC\n  0\nEOF\n`);
+    writeFileSync(join(dir, "job.json"), JSON.stringify({
+      job_version: 3, job_id: "prof-bogus", config_snapshot: {}, z_top: 8.0,
+      parts: [{ name: "P01", height_mm: 8, z_top: 8, top_z: 8 }],
+      material: null, suggested_material: { x: 80, y: 80, thickness: 8 },
+      layers: [{ layer: "PROFILE", operation: "profile", part: "P01", start_depth: 0,
+        cut_depth: 8.0, floor_z: 0,
+        est: { depth_mm: 8.0, area_mm2: 1200, min_width_mm: 30, perimeter_mm: 140 } }],
+      tool_plan: { chosen: "A", plans: [{ id: "A",
+        tools: [{ id: "EM6.35", kind: "endmill", dia_mm: 6.35, feed_mm_s: 30,
+          plunge_mm_s: 10, spindle_rpm: 20000, stepdown_mm: 3.0, stepover_mm: 2.54 }],
+        layers: [{ operation: "profile", kind: "rough", layer: "PROFILE", tool_id: "EM6.35",
+          allowance_mm: 0.5, allowance_by_loop_mm: [0], tabs: null }] }] },
+      cut_order: ["drill", "pocket", "profile"],
+    }, null, 2));
+    const env = toolpathsEnvelope(dir) as { ok: boolean; toolpaths?: { operations: Op[] } };
+    expect(env.ok).toBe(true);
+    const notes = env.toolpaths!.operations.flatMap((o) => o.notes)
+      .filter((n) => n.includes("allowance_by_loop_mm ignored on profile"));
+    expect(notes.length).toBe(1);
   });
 });
