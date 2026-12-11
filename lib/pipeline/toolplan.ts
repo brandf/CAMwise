@@ -51,6 +51,7 @@ import type {
 import {
   planTotalSeconds,
   type ChildOuterRecord,
+  type FilledTrimRecord,
   type LayerEstimate,
   type LayerOperation,
   type LoopRingFit,
@@ -2457,6 +2458,8 @@ function estPocketFilled(
   shrink: number,
   allowance: number,
   overcutMm = 0.0,
+  trimRecords?: FilledTrimRecord[],
+  trimShrink?: number,
 ): number {
   const e = layer.est;
   const perim = e.perimeter_mm ?? 0;
@@ -2498,6 +2501,13 @@ function estPocketFilled(
       ? Math.max(0.0, linear + filledTipDelta(filledTips, d, pFilled))
       : 0.0;
   };
+  // Filled-loop trim knots (v426filledtrimknots): ring length
+  // is the filled contour P(d) when the classifier measured
+  // a trim regime on this filled set, else today's linear
+  // pFilled - shrink*d byte-identical.
+  const filledRingLen = (d: number): number =>
+    filledTrimContour(trimRecords, 2 * toolR, pFilled, trimShrink ?? shrink, d) ??
+    Math.max(0.0, pFilled - shrink * d);
   const [x0, y0, x1, y1] = bbox;
   const W = x1 - x0;
   const H = y1 - y0;
@@ -3618,6 +3628,66 @@ function filledChildContour(
   }
   if (!signedValid && !plausibleShrink(child.shrink)) return c;
   return c + filledTipDelta(child.filled_tip_arcs, toolR, filledPerim, signedValid);
+/** Filled-loop trim contour (v426filledtrimknots): the
+ * piecewise-linear P(d) of the filled set this tool fills,
+ * from the classifier's filled_trim_events — knots measured
+ * on the filled loop, so no slot double-count (raw-outline
+ * knots must never price a filled site). Picks the record
+ * with the greatest min_dia_mm <= dia; its perim_mm must
+ * match the consumer's filled perimeter (the set identity
+ * check), and every record must be plausible (bounded
+ * count, finite fields, knot d strictly increasing in
+ * (0, 25], contour within [0, perim + 2.5] — a trim jump
+ * can raise P(d) by at most the census +1.74 — |slope| <=
+ * 10000, each segment landing on the next knot within
+ * rounding). Absent / hostile / measured-linear (events [])
+ * / perim mismatch returns null: the caller prices today's
+ * linear/Steiner filled form byte-identical. Before the
+ * first knot the linear form is exact (the first knot is
+ * the first deviation); past the last, its slope
+ * extrapolates, clamped to [0, perim + 2.5]. */
+function filledTrimContour(
+  records: FilledTrimRecord[] | undefined,
+  dia: number,
+  pFilled: number,
+  shrink: number,
+): number | null {
+  if (!Array.isArray(records) || records.length === 0 || records.length > 16) return null;
+  if (!Number.isFinite(dia) || dia <= 0 || !Number.isFinite(d) || d < 0) return null;
+  let picked: FilledTrimRecord | null = null;
+  for (const r of records) {
+      !r || typeof r !== "object" ||
+      !Number.isFinite(r.min_dia_mm) || r.min_dia_mm <= 0 || r.min_dia_mm > 1000 ||
+      !plausibleRecordPerim(r.perim_mm) ||
+      !Array.isArray(r.events) || r.events.length > 64
+    ) return null;
+    let prevD = 0;
+    for (let i = 0; i < r.events.length; i++) {
+      const ev = r.events[i]!;
+      if (!Array.isArray(ev) || ev.length !== 3) return null;
+      const [kd, kc, ks] = ev;
+        !Number.isFinite(kd) || !Number.isFinite(kc) || !Number.isFinite(ks) ||
+        kd <= prevD || kd > 25 || kc < 0 || kc > r.perim_mm + 2.5 ||
+        Math.abs(ks) > 10000
+      ) return null;
+      const nxt = r.events[i + 1];
+      if (nxt && Math.abs(kc + ks * (nxt[0] - kd) - nxt[1]) > 0.1 + Math.abs(ks) * 0.001) {
+        return null;
+      prevD = kd;
+    if (r.min_dia_mm <= dia + 1e-9 && (!picked || r.min_dia_mm > picked.min_dia_mm)) {
+      picked = r;
+  if (!picked || picked.events.length === 0) return null;
+  if (Math.abs(picked.perim_mm - pFilled) > 0.05) return null;
+  const evs = picked.events;
+  let contour: number;
+  if (d <= evs[0]![0]) {
+    contour = d === evs[0]![0] ? evs[0]![1] : pFilled - shrink * d;
+  } else {
+    let i = evs.length - 1;
+    while (i > 0 && evs[i]![0] > d) i--;
+    contour = evs[i]![1] + evs[i]![2] * (d - evs[i]![0]);
+  if (!Number.isFinite(contour)) return null;
+  return Math.max(0, Math.min(pFilled + 2.5, contour));
 }
 
 /** Island branch (V4.24 slice 8, V3 (B) re-derived from V4's
@@ -3834,6 +3904,11 @@ function estPocketIsland(
      * stored child record, a non-finite value) keeps the
      * bbox-radius bound alone, never invented. */
     collapseMm?: number;
+    /** Filled child sets only (v426filledtrimknots): the
+     * child's filled_trim_events + raw shrink, so ring
+     * lengths price the filled contour P(dK) instead of
+     * perim - sFactor*dK. Absent keeps the linear form. */
+    filledTrim?: { records: FilledTrimRecord[]; dia: number; shrink: number };
     /** Rect child sets only (v426islandchildshape): the
      * start corner and its inward signs. A rectangular
      * child's ring k starts at the offset corner (corner +
@@ -4008,6 +4083,15 @@ function estPocketIsland(
       ...(plausibleCollapse(c.collapse_mm) &&
       !childFilledPerim(c, toolR).filled
         ? { collapseMm: c.collapse_mm }
+        : {}),
+      ...(childFilledPerim(c, toolR).filled && c.filled_trim_events
+        ? {
+            filledTrim: {
+              records: c.filled_trim_events,
+              dia: 2 * toolR,
+              shrink: shrinkFactor(c.shrink),
+            },
+          }
         : {}),
       setBbox: [ccx - cr, ccy - cr, ccx + cr, ccy + cr],
       ...(c.tip_arcs !== undefined ? { tipArcs: c.tip_arcs } : {}),
@@ -4478,9 +4562,16 @@ function estPocketIsland(
       // tipRaw requires an unfilled set on its raw shrink
       // baseline; filledTipArcs rides only a filled child on
       // its plausible shrink baseline. Never both.
+      const ringBase =
+        (set.filledTrim
+          ? filledTrimContour(
+              set.filledTrim.records, set.filledTrim.dia, set.perim,
+              set.filledTrim.shrink, dK,
+            )
+          : null) ?? set.ringLenAt(dK);
       const ringLen = Math.max(
         0.0,
-        ringBase > 0 && set.tipRaw && !set.trimmed
+        ringBase > 0 && set.tipRaw && !set.trimmed && !set.filledTrim
           ? ringBase + tipArcDelta(set.tipArcs, dK, set.perim)
           : ringBase > 0 && set.filledTipArcs !== undefined
             ? ringBase + filledTipDelta(set.filledTipArcs, dK, set.perim)
@@ -5595,7 +5686,15 @@ export function estPocket(
   // branches' presence guards are unchanged).
   const shrink = shrink0 === null ? null : sFactor;
   if (ledges.length > 0 && bbox !== null && shrink !== null && shrink !== undefined && contours === 1) {
-    return estPocketFilled(layer, tool, st, ledges, bbox, shrink, allowance, overcutMm);
+    // Filled-loop trim knots ride the single loop's ring-fit
+    // record (v426filledtrimknots); a merged/absent record
+    // keeps the linear filled model.
+    const trimRecords =
+      e.loop_rings?.length === 1 ? e.loop_rings[0]!.filled_trim_events : undefined;
+    return estPocketFilled(
+      layer, tool, st, ledges, bbox, shrink, allowance,
+      overcutMm, trimRecords, shrinkFactor(shrink0),
+    );
   }
   // Trim-event piecewise ring lengths (v426trimregime-
   // piecewise): complete loop_rings with measured knots
@@ -9927,6 +10026,10 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
             }
             const childContour = filledChild.filled
              ? filledChildContour(child, toolR, filledChild.perim)
+              ? (filledTrimContour(
+                  child.filled_trim_events, 2 * toolR, filledChild.perim,
+                  shrinkFactor(child.shrink), toolR,
+                ) ?? childContourLength(child, toolR, filledChild.perim))
               : childContourLength(child, toolR);
             if (!(childContour > 0)) continue;
             total += (childContour + Math.hypot(childContour, depth)) / feed;
@@ -10344,6 +10447,10 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
       }
       const childContour = filledChild.filled
        ? filledChildContour(child, toolR, filledChild.perim)
+        ? (filledTrimContour(
+            child.filled_trim_events, 2 * toolR, filledChild.perim,
+            shrinkFactor(child.shrink), toolR,
+          ) ?? childContourLength(child, toolR, filledChild.perim))
         : childContourLength(child, toolR);
       if (!(childContour > 0)) continue;
       total += (childContour + Math.hypot(childContour, depth)) / feed;

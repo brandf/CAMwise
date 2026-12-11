@@ -1976,6 +1976,226 @@ export function loopInwardMaxMm(loop: Loop, pts: Pt[]): number {
     if (hi - lo < 1e-4) break;
   }
   return hi;
+/** Fill narrow slot notches (moved verbatim from
+ * execution/toolpaths.ts, v426filledtrimknots): a notch is
+ * three consecutive line segments A->B, B->C, C->D where AB
+ * and CD are parallel and opposite (the slot's sides), BC is
+ * short and perpendicular (the end wall, whose length is the
+ * slot width), and the turns at B and C are concave. A convex
+ * protrusion has the opposite turn sense and is NOT filled.
+ * The fill replaces A->B->C->D with the straight mouth A->D;
+ * the filled slots return as axis-aligned ledge bboxes. The
+ * generator offsets this filled loop; the classifier measures
+ * filled-loop trim knots on it (filledTrimEvents below) — one
+ * implementation so the two filled outlines cannot drift. */
+export function fillNarrowSlots(loop: Loop, minWidth: number): { loop: Loop; ledges: { x0: number; y0: number; x1: number; y1: number }[] } {
+  const ccw = areaOf(loopPoints(loop)) > 0;
+  const ledges: { x0: number; y0: number; x1: number; y1: number }[] = [];
+  let segs = [...loop.segs];
+  for (let pass = 0; pass < 8; pass++) {
+    let filled = false;
+    for (let i = 0; i < segs.length; i++) {
+      const s0 = segs[i], s1 = segs[(i + 1) % segs.length], s2 = segs[(i + 2) % segs.length];
+      if (s0.kind !== "line" || s1.kind !== "line" || s2.kind !== "line") continue;
+      const A = s0.p1, B = s0.p2, C = s1.p2, D = s2.p2;
+      const ab = { x: B.x - A.x, y: B.y - A.y };
+      const bc = { x: C.x - B.x, y: C.y - B.y };
+      const cd = { x: D.x - C.x, y: D.y - C.y };
+      const lab = Math.hypot(ab.x, ab.y), lbc = Math.hypot(bc.x, bc.y), lcd = Math.hypot(cd.x, cd.y);
+      if (lab < 1e-9 || lbc < 1e-9 || lcd < 1e-9) continue;
+      if (lbc >= minWidth) continue; // end wall is the slot width
+      if (lab <= lbc || lcd <= lbc) continue; // sides longer than the end wall
+      const dotAB_CD = (ab.x * cd.x + ab.y * cd.y) / (lab * lcd);
+      const dotAB_BC = (ab.x * bc.x + ab.y * bc.y) / (lab * lbc);
+      if (dotAB_CD > -0.99 || Math.abs(dotAB_BC) > 0.1) continue;
+      const crossB = ab.x * bc.y - ab.y * bc.x;
+      const crossC = bc.x * cd.y - bc.y * cd.x;
+      const concave = ccw ? crossB < 0 && crossC < 0 : crossB > 0 && crossC > 0;
+      if (!concave) continue;
+      const ad = { x: D.x - A.x, y: D.y - A.y };
+      if (Math.hypot(ad.x, ad.y) > minWidth) continue;
+      ledges.push({
+        x0: Math.min(A.x, B.x, C.x, D.x), y0: Math.min(A.y, B.y, C.y, D.y),
+        x1: Math.max(A.x, B.x, C.x, D.x), y1: Math.max(A.y, B.y, C.y, D.y),
+      });
+      segs.splice(i, 3, { kind: "line", p1: A, p2: D });
+      filled = true;
+      break;
+    if (!filled) break;
+  // Merge consecutive collinear line segments: filling a slot leaves
+  // the mouth collinear with the wall on both sides, and at large
+  // offsets the short mouth segment spikes out of the shrunken ring
+  // (its endpoints sit past the ring's corners) and the offset
+  // self-intersects. A single wall segment has no such spike.
+  const mergeCollinear = (ss: Seg[]): Seg[] => {
+    let out = [...ss];
+    for (let pass = 0; pass < 8; pass++) {
+      let merged = false;
+      for (let i = 0; i < out.length; i++) {
+        const a = out[i], b = out[(i + 1) % out.length];
+        if (a.kind !== "line" || b.kind !== "line") continue;
+        const v1 = { x: a.p2.x - a.p1.x, y: a.p2.y - a.p1.y };
+        const v2 = { x: b.p2.x - b.p1.x, y: b.p2.y - b.p1.y };
+        const cross = v1.x * v2.y - v1.y * v2.x;
+        const dot = v1.x * v2.x + v1.y * v2.y;
+        if (Math.abs(cross) > 1e-9 || dot <= 0) continue;
+        out.splice(i, 2, { kind: "line", p1: a.p1, p2: b.p2 });
+        merged = true;
+        break;
+      if (!merged) break;
+    return out;
+  };
+  return { loop: { layer: loop.layer, segs: mergeCollinear(segs), closed: loop.closed }, ledges };
+
+/** One filled set's trim record (v426filledtrimknots): the
+ * filled outline a tool of dia >= min_dia_mm (and below the
+ * next record's min_dia_mm) actually offsets — its perimeter
+ * and the piecewise-linear contour knots [d, contour, slope]
+ * measured on THAT filled loop. events [] means the filled
+ * contour is linear (pFilled - shrink*d) at every priced
+ * offset: measured, no knots owed. Knots measured on the raw
+ * outline must never price a filled site (the raw contour
+ * still carries the slot — spike+slot d=3.175 raw 199.909 vs
+ * filled 174.635, double-count). */
+export interface FilledTrimRecord {
+  min_dia_mm: number;
+  perim_mm: number;
+  events: [number, number, number][];
+
+/** Measure filled-loop trim knots for every filled set of a
+ * loop's notches (v426filledtrimknots, trimregimepiecewise
+ * §4.1). A notch fills for tool dia D iff width < D and
+ * mouth <= D, so filled sets nest as D grows: sorted by
+ * threshold k = max(mouth, width + 0.001), each cumulative
+ * set is the filled outline for D in [k, next k). For each
+ * set the filled loop is built with the generator's own
+ * fillNarrowSlots at D = k (ledge count and filled perimeter
+ * cross-checked against the notch records — any mismatch
+ * returns null, never invented), and its contour P(d) =
+ * offsetLoopAll(filled, -d) total is screened against the
+ * linear form pFilled - shrink*d at the standard radii
+ * (shrink is filling-invariant, pocketNotches). Only a set
+ * deviating > 0.05 mm earns knots: adaptive subdivision
+ * (midpoint chord deviation > 0.05, width >= 0.04) of P(d)
+ * to d = 12.7 or its vanish distance, Douglas-Peucker
+ * simplified at 0.05. Returns null when no set deviates
+ * (conditional emission: linear filled outlines and
+ * notch-less loops carry no field, byte-identical), when
+ * there are no notches or more than 8 (screen cost bound),
+ * or when the inputs are implausible. When it returns
+ * records, EVERY nonempty set is present (events [] for a
+ * linear set) so a consumer picking the greatest
+ * min_dia_mm <= dia can never fall through to a smaller
+ * set's knots. */
+export function filledTrimEvents(
+  loop: Loop,
+  notches: { width_mm: number; mouth_mm: number; orig_mm: number }[],
+  shrink: number,
+): FilledTrimRecord[] | null {
+  if (!Array.isArray(notches) || notches.length === 0 || notches.length > 8) return null;
+  if (!Number.isFinite(shrink) || shrink < 0 || shrink > 1000) return null;
+  for (const n of notches) {
+    if (
+      !Number.isFinite(n.width_mm) || !Number.isFinite(n.mouth_mm) ||
+      !Number.isFinite(n.orig_mm) || n.width_mm < 0 || n.mouth_mm < 0 ||
+      n.orig_mm < n.mouth_mm || n.orig_mm > 1e6
+    ) return null;
+  const rawPerim = loop.segs.reduce((s, seg) => s + segLength(seg), 0);
+  if (!(rawPerim > 0) || !Number.isFinite(rawPerim)) return null;
+  const sorted = [...notches]
+    .map((n) => ({ n, k: Math.round(Math.max(n.mouth_mm, n.width_mm + 0.001) * 1000) / 1000 }))
+    .sort((a, b) => a.k - b.k);
+  const records: FilledTrimRecord[] = [];
+  let anyEvents = false;
+  for (let j = 0; j < sorted.length; j++) {
+    if (j + 1 < sorted.length && sorted[j + 1]!.k === sorted[j]!.k) continue;
+    const set = sorted.slice(0, j + 1);
+    const dia = sorted[j]!.k;
+    const { loop: filled, ledges } = fillNarrowSlots(loop, dia);
+    if (ledges.length !== set.length) return null;
+    const pFilled = filled.segs.reduce((s, seg) => s + segLength(seg), 0);
+    const expected = rawPerim - set.reduce((s, x) => s + (x.n.orig_mm - x.n.mouth_mm), 0);
+    if (!(pFilled > 0) || Math.abs(pFilled - expected) > 0.05) return null;
+    const contourCache = new Map<number, number>();
+    const contourAt = (d: number): number => {
+      const key = Math.round(d * 1e6);
+      let v = contourCache.get(key);
+      if (v === undefined) {
+        v = offsetLoopAll(filled, -d).reduce(
+          (s, lobe) => s + lobe.reduce((t, seg) => t + segLength(seg), 0),
+          0,
+        );
+        contourCache.set(key, v);
+      return v;
+    };
+    const screen = [0.8, 1.5875, 3.175, 6.35, 12.7];
+    const deviates = screen.some((d) => {
+      const p = contourAt(d);
+      const lin = pFilled - shrink * d;
+      return (p > 0 || lin > 0) && Math.abs(p - lin) > 0.05;
+    });
+    if (!deviates) {
+      records.push({ min_dia_mm: dia, perim_mm: Math.round(pFilled * 1000) / 1000, events: [] });
+      continue;
+    // Domain cap 12.7 (the largest priced contour offset;
+    // deeper ring marches extrapolate the last slope, which
+    // is the body shrink there). Vanish inside the cap:
+    // P(d) > 0 is monotone (nested erosion), bisect it.
+    let dEnd = 12.7;
+    if (contourAt(12.7) <= 0) {
+      let lo = 0, hi = 12.7;
+      for (let i = 0; i < 12; i++) {
+        if (contourAt(mid) > 0) lo = mid; else hi = mid;
+      dEnd = lo;
+    const pts: [number, number][] = [[0, pFilled]];
+    const subdivide = (a: number, pa: number, b: number, pb: number, depth: number) => {
+      const m = (a + b) / 2;
+      const pm = contourAt(m);
+      if (depth < 12 && b - a >= 0.04 && Math.abs(pm - (pa + pb) / 2) > 0.05) {
+        subdivide(a, pa, m, pm, depth + 1);
+        subdivide(m, pm, b, pb, depth + 1);
+      } else {
+        pts.push([m, pm], [b, pb]);
+    };
+    const bounds = [0, ...screen.filter((d) => d < dEnd), dEnd];
+    for (let i = 0; i + 1 < bounds.length; i++) {
+      subdivide(bounds[i]!, contourAt(bounds[i]!), bounds[i + 1]!, contourAt(bounds[i + 1]!), 0);
+    pts.sort((a, b) => a[0] - b[0]);
+    const dedup = pts.filter((p, i) => i === 0 || p[0] - pts[i - 1]![0] > 1e-9);
+    // Douglas-Peucker at 0.03 mm contour deviation.
+    const keep = new Array<boolean>(dedup.length).fill(false);
+    keep[0] = keep[dedup.length - 1] = true;
+    const dp = (lo: number, hi: number) => {
+      if (hi - lo < 2) return;
+      const [ax, ay] = dedup[lo]!;
+      const [bx, by] = dedup[hi]!;
+      let worst = -1, worstDev = 0.05;
+      for (let i = lo + 1; i < hi; i++) {
+        const [x, y] = dedup[i]!;
+        const dev = Math.abs(y - (ay + ((by - ay) * (x - ax)) / Math.max(bx - ax, 1e-12)));
+        if (dev > worstDev) { worstDev = dev; worst = i; }
+      if (worst > 0) { keep[worst] = true; dp(lo, worst); dp(worst, hi); }
+    };
+    dp(0, dedup.length - 1);
+    const knots = dedup.filter((p, i) => keep[i] && p[0] >= 0.01);
+    if (knots.length === 0 || knots.length > 64) return null;
+    const events: [number, number, number][] = knots.map(([d, c], i) => {
+      const nxt = knots[i + 1];
+      const prv = knots[i - 1];
+      const slope = nxt
+        ? (nxt[1] - c) / (nxt[0] - d)
+        : prv
+          ? (c - prv[1]) / (d - prv[0])
+          : -shrink;
+      return [
+        Math.round(d * 1000) / 1000,
+        Math.round(c * 1000) / 1000,
+        Math.round(slope * 1000) / 1000,
+      ];
+    });
+    anyEvents = true;
+    records.push({ min_dia_mm: dia, perim_mm: Math.round(pFilled * 1000) / 1000, events });
+  return anyEvents ? records : null;
 }
 
 // Parameter t in (0,1) when p lies on segment ab (within 1e-7 mm),

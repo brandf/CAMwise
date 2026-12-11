@@ -73,6 +73,7 @@ import {
   contourFactors,
   pocketNotches,
   filledTipArcs,
+  filledTrimEvents,
   sharesEdge,
   unionBoundingBoxes,
   surfaceTopHeightfieldMinZ,
@@ -1065,6 +1066,27 @@ function firstSegGeomSegs(segs: ClassSeg[], poly: Pt[]): Seg[] | null {
     }
   }
   return out.length ? out : null;
+}
+
+/** Filled-loop trim knots field (v426filledtrimknots): the
+ * conditional-emission spread for loop_rings / child_outers.
+ * No notches, a circle/poly outline the offsetter cannot
+ * carry, or a linear filled contour at every filled set
+ * emits nothing — those records stay byte-identical. */
+function filledTrimField(
+  segs: ClassSeg[],
+  poly: Pt[],
+  notches: PocketNotch[],
+): { filled_trim_events?: ReturnType<typeof filledTrimEvents> & object } {
+  if (notches.length === 0) return {};
+  const geom = classSegsToGeomSegs(segs, poly);
+  if (!geom) return {};
+  const recs = filledTrimEvents(
+    { layer: "", segs: geom, closed: true },
+    notches,
+    loopShrink(poly),
+  );
+  return recs ? { filled_trim_events: recs } : {};
 }
 
 function classSegsToGeomSegs(segs: ClassSeg[], poly: Pt[]): Seg[] | null {
@@ -5917,6 +5939,9 @@ async function classifySolid(
               const v = loopOffsetDirMm(segs, poly);
               return v === null ? { outward_mm: u } : { outward_mm: u, offset_mm: v };
             })(),
+            // v426filledtrimknots: filled-loop trim knots for
+            // the ledge-filled pocket branch (conditional).
+            ...filledTrimField(segs, poly, notches),
           },
         ],
       },
@@ -6296,7 +6321,12 @@ async function classifySolid(
             // non-empty) keeps notch-less records byte-identical.
             ...(() => {
               const cnotches = pocketNotches(q.segs, q.poly);
-              return cnotches.length > 0 ? { notches: cnotches } : {};
+              return {
+                ...(cnotches.length > 0 ? { notches: cnotches } : {}),
+                // v426filledtrimknots: filled-loop trim knots
+                // for the filled child contour (conditional).
+                ...filledTrimField(q.segs, q.poly, cnotches),
+              };
             })(),
             // v426filledtipaddback: the child's filled-outline
             // tangent arcs — the filled-child finish contour

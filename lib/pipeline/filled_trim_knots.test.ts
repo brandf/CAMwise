@@ -45,6 +45,7 @@ import {
   type PlanInputLayer,
 } from "./toolplan.ts";
 import type { ToolplanConfig } from "../model/index.ts";
+import { filledTrimEvents } from "../geometry/offset.ts";
 
 const CFG: ToolplanConfig = {
   feed_mm_s: null,
@@ -215,8 +216,8 @@ describe("filled trim knots: ledge-filled pocket", () => {
         perim_mm: 258.033,
         events: [
           [1.034, 191.735, 56.0],
-          [1.046, 192.295, 9.983],
-          [3.175, 174.635, -8.0],
+          [1.046, 192.295, -8.293],
+          [3.175, 174.635, -8.008],
           [6.35, 149.209, -8.0],
           [12.7, 98.402, -8.0],
         ],
@@ -228,9 +229,9 @@ describe("filled trim knots: ledge-filled pocket", () => {
       em635,
       st,
     );
-    expect(base).toBeCloseTo(50.315, 3);
-    // Ring lengths grow from Steiner-clamped toward the true
-    // filled contours; exact pin measured at M2.
+    expect(base).toBeCloseTo(29.191, 3); // composed A interval model (was 50.315 on base19)
+    // Hand knots: ring lengths follow the filled contour
+    // march (classifier knots price 150.512, emission below).
     expect(priced).toBeGreaterThan(base + 5);
   });
 
@@ -241,8 +242,8 @@ describe("filled trim knots: ledge-filled pocket", () => {
         perim_mm: 240,
         events: [
           [4.998, 200.015, -3500],
-          [5.008, 165.02, -8.0],
-          [6.35, 150.713, -8.0],
+          [5.008, 165.02, -10.662],
+          [6.35, 150.713, -8.195],
           [12.7, 98.679, -8.0],
         ],
       },
@@ -253,7 +254,7 @@ describe("filled trim knots: ledge-filled pocket", () => {
       em127,
       st,
     );
-    expect(base).toBeCloseTo(82.093, 3);
+    expect(base).toBeCloseTo(74.869, 3); // composed A interval model (was 82.093 on base19)
     expect(priced).toBeLessThan(base - 3);
   });
 
@@ -266,5 +267,86 @@ describe("filled trim knots: ledge-filled pocket", () => {
       st,
     );
     expect(b).toBe(a);
+  });
+});
+
+describe("filled trim knots: classifier emission (filledTrimEvents)", () => {
+  type Pt = { x: number; y: number };
+  const P = (x: number, y: number): Pt => ({ x, y });
+  function shape(feature: "spike" | "tab" | "none", slots = 1): Pt[] {
+    const pts: Pt[] = [P(0, 0)];
+    if (slots >= 1) pts.push(P(10, 0), P(10, 14), P(14, 14), P(14, 0));
+    if (slots >= 2) pts.push(P(44, 0), P(44, 10), P(52, 10), P(52, 0));
+    pts.push(P(60, 0), P(60, 40));
+    if (feature === "spike") pts.push(P(31, 40), P(30, 70), P(29, 40));
+    if (feature === "tab") pts.push(P(35, 40), P(35, 60), P(25, 60), P(25, 40));
+    pts.push(P(0, 40));
+    return pts;
+  }
+  const loop = (pts: Pt[]) => ({
+    layer: "",
+    closed: true,
+    segs: pts.map((pt, i) => ({
+      kind: "line" as const,
+      p1: pt,
+      p2: pts[(i + 1) % pts.length]!,
+    })),
+  });
+  const N4 = { width_mm: 4, mouth_mm: 4, orig_mm: 32 };
+  const N8 = { width_mm: 8, mouth_mm: 8, orig_mm: 28 };
+
+  test("spike+slot: knots on the filled loop reproduce the census contour", () => {
+    const recs = filledTrimEvents(loop(shape("spike")) as never, [N4], 64.131);
+    expect(recs).not.toBeNull();
+    expect(recs!.length).toBe(1);
+    expect(recs![0]!.min_dia_mm).toBeCloseTo(4.001, 3);
+    expect(recs![0]!.perim_mm).toBeCloseTo(258.033, 3);
+    // Consumer form at d=3.175 via the child site: true 174.635.
+    const incr = finishIncr(childSpike({ filled_trim_events: recs }));
+    expect(incr).toBeCloseTo(12.503, 2);
+    // And the filled pocket march prices 127.243 on the
+    // composed A interval model (base 29.191; 150.512/50.315
+    // on base19 — only the ringLen source moves).
+    const priced = estPocket(
+      pocket(286.033, 64.131, [0, 0, 60, 70], { filled_trim_events: recs }),
+      em635,
+      st,
+    );
+    expect(priced).toBeCloseTo(127.243, 3);
+  });
+
+  test("tab+slot: knots reproduce the trimmed contour; pocket drops", () => {
+    const recs = filledTrimEvents(loop(shape("tab")) as never, [N4], 8);
+    expect(recs).not.toBeNull();
+    expect(finishIncr(childTab({ filled_trim_events: recs }), em127))
+      .toBeCloseTo(10.909, 3);
+    const priced = estPocket(
+      pocket(268, 8, [0, 0, 60, 60], { filled_trim_events: recs }),
+      em127,
+      st,
+    );
+    expect(priced).toBeCloseTo(52.066, 3); // composed A interval model (57.600 on base19)
+  });
+
+  test("rect+slot: filled contour linear, no emission", () => {
+    expect(filledTrimEvents(loop(shape("none")) as never, [N4], 8)).toBeNull();
+    expect(filledTrimEvents(loop(shape("spike")) as never, [], 64.131)).toBeNull();
+  });
+
+  test("two slots: one record per filled set, consumer picks by dia", () => {
+    const recs = filledTrimEvents(loop(shape("tab", 2)) as never, [N4, N8], 8);
+    expect(recs).not.toBeNull();
+    expect(recs!.map((r) => r.min_dia_mm)).toEqual([4.001, 8.001]);
+    expect(recs!.map((r) => r.perim_mm)).toEqual([260, 240]);
+  });
+
+  test("hostile emission inputs emit nothing", () => {
+    const l = loop(shape("spike")) as never;
+    expect(filledTrimEvents(l, [{ width_mm: Number.NaN, mouth_mm: 4, orig_mm: 32 }], 64.131)).toBeNull();
+    expect(filledTrimEvents(l, [N4], Number.NaN)).toBeNull();
+    expect(filledTrimEvents(l, Array(9).fill(N4), 64.131)).toBeNull();
+    // Notch record that does not match the geometry: ledge
+    // count / perim cross-check refuses, never invents.
+    expect(filledTrimEvents(l, [{ width_mm: 4, mouth_mm: 4, orig_mm: 99 }], 64.131)).toBeNull();
   });
 });

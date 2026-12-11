@@ -100,7 +100,7 @@ import {
   offsetLoopAll, vcarveStripContours, vcarveFallbackContours, vcarveContourTraversal, loopPoints, segPoints, areaOf, pointInLoop, distToLoop, distToLoopExact, distToSeg, dist,
   TAU, norm, segStart, segEnd, segReverse, nestingDepth,
   stepOvercutOffsets, stepDeeperRegions,
-  capLeadIn, segKeepOutDist, segRectDist, segSegDist,
+  capLeadIn, segKeepOutDist, segRectDist, segSegDist, fillNarrowSlots,
 } from "../geometry/index.ts";
 import { finishRasterToolpaths } from "../geometry/index.ts";
 import type { Pt, Seg, Loop, FinishSurface, StepDeeperRegion, LeadInKeepOut } from "../geometry/index.ts";
@@ -889,69 +889,9 @@ export function pocketGeometry(loops: Loop[]): PocketGeom {
 // overlap. For an axis-aligned slot the bbox is exact; for a rotated
 // slot it over-covers, which is conservative (a safe run may be
 // dropped, never an unsafe one kept).
-function fillNarrowSlots(loop: Loop, minWidth: number): { loop: Loop; ledges: { x0: number; y0: number; x1: number; y1: number }[] } {
-  const ccw = areaOf(loopPoints(loop)) > 0;
-  const ledges: { x0: number; y0: number; x1: number; y1: number }[] = [];
-  let segs = [...loop.segs];
-  for (let pass = 0; pass < 8; pass++) {
-    let filled = false;
-    for (let i = 0; i < segs.length; i++) {
-      const s0 = segs[i], s1 = segs[(i + 1) % segs.length], s2 = segs[(i + 2) % segs.length];
-      if (s0.kind !== "line" || s1.kind !== "line" || s2.kind !== "line") continue;
-      const A = s0.p1, B = s0.p2, C = s1.p2, D = s2.p2;
-      const ab = { x: B.x - A.x, y: B.y - A.y };
-      const bc = { x: C.x - B.x, y: C.y - B.y };
-      const cd = { x: D.x - C.x, y: D.y - C.y };
-      const lab = Math.hypot(ab.x, ab.y), lbc = Math.hypot(bc.x, bc.y), lcd = Math.hypot(cd.x, cd.y);
-      if (lab < 1e-9 || lbc < 1e-9 || lcd < 1e-9) continue;
-      if (lbc >= minWidth) continue; // end wall is the slot width
-      if (lab <= lbc || lcd <= lbc) continue; // sides longer than the end wall
-      const dotAB_CD = (ab.x * cd.x + ab.y * cd.y) / (lab * lcd);
-      const dotAB_BC = (ab.x * bc.x + ab.y * bc.y) / (lab * lbc);
-      if (dotAB_CD > -0.99 || Math.abs(dotAB_BC) > 0.1) continue;
-      const crossB = ab.x * bc.y - ab.y * bc.x;
-      const crossC = bc.x * cd.y - bc.y * cd.x;
-      const concave = ccw ? crossB < 0 && crossC < 0 : crossB > 0 && crossC > 0;
-      if (!concave) continue;
-      const ad = { x: D.x - A.x, y: D.y - A.y };
-      if (Math.hypot(ad.x, ad.y) > minWidth) continue;
-      ledges.push({
-        x0: Math.min(A.x, B.x, C.x, D.x), y0: Math.min(A.y, B.y, C.y, D.y),
-        x1: Math.max(A.x, B.x, C.x, D.x), y1: Math.max(A.y, B.y, C.y, D.y),
-      });
-      segs.splice(i, 3, { kind: "line", p1: A, p2: D });
-      filled = true;
-      break;
-    }
-    if (!filled) break;
-  }
-  // Merge consecutive collinear line segments: filling a slot leaves
-  // the mouth collinear with the wall on both sides, and at large
-  // offsets the short mouth segment spikes out of the shrunken ring
-  // (its endpoints sit past the ring's corners) and the offset
-  // self-intersects. A single wall segment has no such spike.
-  const mergeCollinear = (ss: Seg[]): Seg[] => {
-    let out = [...ss];
-    for (let pass = 0; pass < 8; pass++) {
-      let merged = false;
-      for (let i = 0; i < out.length; i++) {
-        const a = out[i], b = out[(i + 1) % out.length];
-        if (a.kind !== "line" || b.kind !== "line") continue;
-        const v1 = { x: a.p2.x - a.p1.x, y: a.p2.y - a.p1.y };
-        const v2 = { x: b.p2.x - b.p1.x, y: b.p2.y - b.p1.y };
-        const cross = v1.x * v2.y - v1.y * v2.x;
-        const dot = v1.x * v2.x + v1.y * v2.y;
-        if (Math.abs(cross) > 1e-9 || dot <= 0) continue;
-        out.splice(i, 2, { kind: "line", p1: a.p1, p2: b.p2 });
-        merged = true;
-        break;
-      }
-      if (!merged) break;
-    }
-    return out;
-  };
-  return { loop: { layer: loop.layer, segs: mergeCollinear(segs), closed: loop.closed }, ledges };
-}
+// fillNarrowSlots lives in geometry/offset.ts (v426filledtrimknots:
+// the classifier measures filled-loop trim knots on the same filled
+// outline the generator offsets; one implementation, no drift).
 // Segment-to-segment distance (0 when the segments touch or cross).
 // Minimum distance from a centre path (a closed ring or an open run
 // of segments) to an island's boundary; 0 if any path vertex lies

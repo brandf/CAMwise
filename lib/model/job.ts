@@ -27,13 +27,15 @@
 
 import type { ClampContactType, ClampEntry, GrainDirection, Machine, ZZero } from "./config.ts";
 import type { FluteDirection } from "./tools.ts";
-import type { FinishSurface, PocketNotch } from "../geometry/index.ts";
+import type { FilledTrimRecord, FinishSurface, PocketNotch } from "../geometry/index.ts";
 
 /** The job format version. JOB_VERSION is the latest (3);
  * a plan-time job is v2 (no toolpaths yet) and is readable —
  * the v3 schema's rule is toolpaths present ⟺ job_version 3
  * (job_model_v3.md §10), so the plan publishes 2 and the
  * toolpaths command bumps it to 3. v1 jobs are not readable. */
+export type { FilledTrimRecord };
+
 export const JOB_VERSION = 3 as const;
 export type JobVersion = 2 | 3;
 
@@ -586,6 +588,14 @@ export interface ChildOuterRecord {
    * non-empty and the filled miter sum is the record's shrink;
    * absent/hostile prices as before, never invented. */
   filled_tip_arcs?: [number, number][];
+  /** Filled-loop trim knots (v426filledtrimknots): one record
+   * per filled set, knots measured on that set's filled
+   * outline — the filled child contour prices the record
+   * whose set the tool fills, never raw-outline knots (the
+   * raw contour still carries the slot). Emitted only when a
+   * filled set's contour deviates from linear; absent means
+   * linear filled / no notches / old record. */
+  filled_trim_events?: FilledTrimRecord[];
   hairpin_factor?: number;
   hairpin_dmin_mm?: number;
   signed_shrink?: number;
@@ -739,6 +749,11 @@ export interface LoopRingFit {
    * 70.347 vs 64.999). Emitted only when non-empty; absent
    * prices as before. */
   tip_arcs?: [number, number][];
+  /** Filled-loop trim knots (v426filledtrimknots), as on
+   * ChildOuterRecord: the ledge-filled pocket branch prices
+   * its rings from the record whose filled set the tool
+   * fills. Layout-invariant (dia/perim/knots, no coords). */
+  filled_trim_events?: FilledTrimRecord[];
 }
 
 /** One segment of a part's outer outline (v426outlinethread):
