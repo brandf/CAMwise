@@ -1213,6 +1213,31 @@ export interface LayerEstimate {
    * multi-contour, where placed-0 loops fly flat exact).
    * Layout translation does not move it (a length form). */
   first_seg_mm?: [number, number, number];
+  /** Reversed-traversal first-segment record
+   * (v426grainfirstseg, tabbedfirstseg §4.1): [a, b, dMax]
+   * — seg = a + b*d is the generator's first bottom segment
+   * when the loop flies REVERSED from the climb default
+   * (grain-aligned conventional, or a conventional layer
+   * default), for offset distance d in (0, dMax]. The climb
+   * record (first_seg_mm, v426tabbedfirstseg) measures the
+   * climb contour; a flipped loop flies the reversed first
+   * segment instead (through 40x8: climb seg 33.650 vs
+   * reversed 1.650 at d = 3.175 — pricing the climb seg
+   * under-prices the placed-0 diagonal by 0.0088 s at feed
+   * 30, thick 1). Absent / hostile / out-of-window, the
+   * bound tabThick/feed stands. Merge drops it (merged =
+   * multi-contour, placed-0 flat exact). */
+  first_seg_rev_mm?: [number, number, number];
+  /** The single loop's long axis (v426grainfirstseg):
+   * "x" | "y" from the design bbox with the generator's
+   * 0.05 mm square tolerance (decideLoopCutDirection);
+   * absent when (near-)square or unknown. With the sheet
+   * grain in the planner settings the estimator mirrors
+   * the generator's flip decision (grain-aligned =>
+   * conventional/reversed). Classify frame is the final
+   * rotated frame (pack rotation precedes classification),
+   * layout only translates. Merge drops it. */
+  loop_long_axis?: "x" | "y";
   /** Exact entry/exit points (V4.24 E3 entry/exit redesign):
    * the entry's first and last move, in sheet frame. Set
    * ONLY by a producer that knows the exact points (the

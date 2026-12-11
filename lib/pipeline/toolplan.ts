@@ -61,7 +61,7 @@ import {
   type PlanTool,
   type PlannerSkip,
 } from "../model/index.ts";
-import type { CutDirection, ToolplanConfig, ToolplanTabs, FluteDirection } from "../model/index.ts";
+import type { CutDirection, GrainDirection, ToolplanConfig, ToolplanTabs, FluteDirection } from "../model/index.ts";
 import { sanitizeDescriptors } from "./descriptors.ts";
 
 const INCH_TO_MM = 25.4;
@@ -109,6 +109,12 @@ export interface ToolplanSettings {
    * planTools emits NO cut_direction key and the layer defaults to
    * climb in the generator — conditional emission, like grain. */
   cut_direction?: CutDirection | null;
+  /** Sheet grain (v426grainfirstseg): ResolvedConfig.
+   * grain_direction, carried like cut_direction so
+   * estProfile can mirror the generator's grain flip
+   * (decideLoopCutDirection) for the placed-0 diagonal.
+   * Absent/null = no grain recorded, no flip. */
+  grain_direction?: GrainDirection | null;
   _part_z_top?: Record<string, number>;
   _layer_names?: Set<string>;
   _layer_op?: Record<string, string>;
@@ -161,9 +167,15 @@ export function toolplanSettings(
    * Carried onto the settings so planTools can emit it on every plan
    * layer; absent/null leaves the settings without the field. */
   cutDirection?: CutDirection | null,
+  /** Sheet grain (v426grainfirstseg): ResolvedConfig.
+   * grain_direction, carried like cutDirection so
+   * estProfile can mirror the generator's grain flip;
+   * absent/null leaves the settings without the field. */
+  grainDirection?: GrainDirection | null,
 ): ToolplanSettings {
   const st: ToolplanSettings = { ...TOOLPLAN_DEFAULTS, tabs: { ...TOOLPLAN_DEFAULTS.tabs } };
   if (cutDirection !== undefined && cutDirection !== null) st.cut_direction = cutDirection;
+  if (grainDirection !== undefined && grainDirection !== null) st.grain_direction = grainDirection;
   if (cfg.feed_mm_s !== undefined) st.feed_mm_s = cfg.feed_mm_s;
   if (cfg.finish_allowance_mm !== undefined) st.finish_allowance_mm = cfg.finish_allowance_mm;
   if (cfg.finish_corners !== undefined) st.finish_corners = cfg.finish_corners;
