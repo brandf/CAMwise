@@ -183,3 +183,12 @@ describe("hostile bounds (v426genringstopspike)", () => {
     expect(r.firstFailedD).toBeCloseTo(-3.675, 9);
   });
 });
+
+describe("hostile offsets never invent a ring (v426genringstopspike)", () => {
+  test("NaN / Infinity / huge wallOff fly nothing and return", () => {
+    const o = pocketGeometry([loopFromPts("P", [[0, 0], [60, 0], [60, 40], [0, 40]])]).outers[0]!;
+    for (const w of [NaN, Infinity, 1e6]) {
+      expect(pocketRings(o, w, 2.54, 3.175).rings).toEqual([]);
+    }
+  });
+});

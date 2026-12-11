@@ -1051,7 +1051,7 @@ export function toolEffectiveStepdownMm(tool: JobTool): number {
   return Math.max(tool.stepdown_mm, profile.cornerRadiusMm ?? 0);
 }
 
-type PocketRing = { k: number; segs: Seg[] | null; runs: Seg[][]; overcut?: boolean };
+type PocketRing = { k: number; segs: Seg[] | null; runs: Seg[][]; overcut?: boolean; lobed?: boolean };
 export function pocketRings(outer: PocketGeom["outers"][number], wallOff: number, stepover: number, toolR: number, floorR: number = toolR, deeper?: StepDeeperRegion[]): { rings: PocketRing[]; firstFailedD: number | null; filled: boolean; ledges: { x0: number; y0: number; x1: number; y1: number }[]; droppedRuns: string[]; stepOvercut?: { into: string[]; maxMm: number } } {
   const rings: PocketRing[] = [];
   const droppedRuns: string[] = [];
@@ -1117,11 +1117,44 @@ export function pocketRings(outer: PocketGeom["outers"][number], wallOff: number
     k0 = null;
     stepOvercut = undefined;
   }
+  // Ring-stop rescue (v426genringstopspike): the guarded single
+  // offset goes null where a spike/tab/neck pinches (its width
+  // drops below 2|d|) even though the body lobe still erodes
+  // for many more rings — stopping there left the whole pocket
+  // (spike EM6.35: zero rings) or its interior (tab EM6.35:
+  // stop at k=1) uncut, while the estimator prices the
+  // offsetLoopAll true-contour form. When the single offset is
+  // null, fly the offsetLoopAll lobes at that k (one PocketRing
+  // per lobe, same k) and stay in lobe form for every deeper
+  // ring: past a pinch the single offset can reappear as a
+  // spurious shadow ring (spike k=1 single 251.5 mm vs lobe
+  // 150.3), so returning to it would gouge the feature walls.
+  // offsetLoopAll's fast path returns a legit single offset
+  // unchanged, so a resumed march whose deeper rings are whole
+  // again flies exactly those rings. Lobes empty is the true
+  // collapse (erosion is monotone) — the march stops there,
+  // firstFailedD as before. Rings before the first null are
+  // untouched: the normal march is byte-identical.
+  let lobedMarch = false;
+  // Hostile bound: a non-finite offset hangs the offsetter and
+  // an inward offset past the bbox half-width is empty by
+  // construction (inradius <= min(bw,bh)/2) — neither may invent
+  // a ring or burn the split path. Production wallOff/pitch
+  // are finite and the march ends well inside the bound.
+  let bx0 = Infinity, bx1 = -Infinity, by0 = Infinity, by1 = -Infinity;
+  for (const p of outer.pts) {
+    if (p.x < bx0) bx0 = p.x;
+    if (p.x > bx1) bx1 = p.x;
+    if (p.y < by0) by0 = p.y;
+    if (p.y > by1) by1 = p.y;
+  }
+  const inwardBound = Math.min(bx1 - bx0, by1 - by0) / 2 + 1;
   for (let k = 0; ; k++) {
     const d = -(wallOff + k * pitch);
+    if (!Number.isFinite(d)) { firstFailedD = d; break; }
     let off = k === 0 && k0
       ? offsetLoop({ layer: loop.layer, segs: k0.segs, closed: true }, k0.ds)
-      : offsetLoop(loop, d);
+      : lobedMarch ? null : offsetLoop(loop, d);
     let overcutRing = k === 0 && k0 !== null && off !== null;
     // F13: if the overcut ring is invalid, fall back to the uniform
     // ring for k=0 — the pocket still cuts, it just does not
@@ -1140,9 +1173,27 @@ export function pocketRings(outer: PocketGeom["outers"][number], wallOff: number
         overcutRing = false;
       }
     }
-    if (!off) { firstFailedD = d; break; }
+    let offs: Seg[][] | null = off ? [off] : null;
+    let lobed = false;
+    if (!offs && pitch > 0 && (d >= 0 || -d <= inwardBound)) {
+      const lobes = offsetLoopAll(loop, d);
+      if (lobes.length) {
+        offs = lobes;
+        lobed = true;
+        lobedMarch = true;
+        if (k === 0 && k0) {
+          // The overcut and the uniform single both failed; the
+          // lobes are the cut, and no overcut fires.
+          k0 = null;
+          stepOvercut = undefined;
+          overcutRing = false;
+        }
+      }
+    }
+    if (!offs) { firstFailedD = d; break; }
+    for (const off of offs) {
     if (!outer.islands.length || ringIslandGap(off, outer.islands, wallOff) >= wallOff - 0.01) {
-      rings.push({ k, segs: off, runs: [], ...(overcutRing ? { overcut: true } : {}) });
+      rings.push({ k, segs: off, runs: [], ...(overcutRing ? { overcut: true } : {}), ...(lobed ? { lobed: true } : {}) });
     } else {
       // Clip to the island-clear runs. A 1 mm sample step catches
       // any island crossing >= 1 mm wide; each run is then verified
@@ -1160,7 +1211,8 @@ export function pocketRings(outer: PocketGeom["outers"][number], wallOff: number
           else droppedRuns.push(`ring k=${k} run near island dropped after 0.25 mm re-clip (gap below ${(wallOff - 0.01).toFixed(3)} mm)`);
         }
       }
-      if (verified.length) rings.push({ k, segs: null, runs: verified, ...(overcutRing ? { overcut: true } : {}) });
+      if (verified.length) rings.push({ k, segs: null, runs: verified, ...(overcutRing ? { overcut: true } : {}), ...(lobed ? { lobed: true } : {}) });
+    }
     }
     if (k > 200) { firstFailedD = d; break; }
   }
@@ -1609,6 +1661,14 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
         // flies) — gates the forward chord above.
         const contourVanished = rs.outer.islands.some(
           (isl) => !offsetLoop(isl.loop, toolR + allowance));
+        // A lobed ring (v426genringstopspike) may be one of
+        // several disjoint lobes at its k, and the next ring may
+        // sit in a different lobe than the one just traversed —
+        // a feed at depth between them would plow through the
+        // neck/wall between lobes. Lobed items, and the first
+        // item after a lobed one, re-enter from clearance like a
+        // clipped run. Normal (unlobed) marches are unchanged.
+        let prevLobed = false;
         const enterRingFromClearance = (start: Pt, ramp: boolean) => {
           if (cur) entry.moves.push(mvRapid(cur.x, cur.y, clearanceZ));
           entry.moves.push(mvRapid(start.x, start.y, clearanceZ));
@@ -1649,11 +1709,11 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
               if (isBottom) {
                 entry.moves.push(...contourMoves(item.segs, levelZ, levelZ));
               }
-            } else if (!lastWasRun && item.k === prevK + 1 && cur && dist(cur, start) > 0.001) {
+            } else if (!lastWasRun && !item.lobed && !prevLobed && item.k === prevK + 1 && cur && dist(cur, start) > 0.001) {
               entry.moves.push(mvFeed(start.x, start.y, levelZ)); // feed between rings at depth
               entry.moves.push(...contourMoves(item.segs, levelZ, levelZ));
               cur = start;
-            } else if (!lastWasRun && item.k === prevK + 1 && cur) {
+            } else if (!lastWasRun && !item.lobed && !prevLobed && item.k === prevK + 1 && cur) {
               entry.moves.push(...contourMoves(item.segs, levelZ, levelZ));
               cur = start;
             } else {
@@ -1666,7 +1726,7 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
               entry.moves.push(...contourMoves(item.segs, levelZ, levelZ));
               cur = start;
             }
-            prevK = item.k; lastWasRun = false; first = false;
+            prevK = item.k; lastWasRun = false; first = false; prevLobed = item.lobed === true;
           } else {
             for (const run of item.runs) {
               const start = segStart(run[0]);
@@ -1712,7 +1772,7 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
                 // The tool ends at the run's start.
                 cur = start;
               }
-              prevK = item.k; lastWasRun = true; first = false;
+              prevK = item.k; lastWasRun = true; first = false; prevLobed = item.lobed === true;
             }
           }
         }
@@ -1885,20 +1945,31 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
       // wall contour to finish — a deeper ring is not the wall, so
       // the finish is skipped for this loop (recorded, never
       // silent); the rough rings + island contours already cut it.
-      const first = fr[0];
-      if (!first || first.k !== 0 || !first.segs) {
+      // The k=0 ring may be several lobes (v426genringstopspike:
+      // the single offset pinched null and the lobes resumed) —
+      // every lobe is a wall contour and flies; a lobe clipped
+      // by an island is recorded, the clear lobes still finish.
+      // A normal single ring is the one-item case, unchanged.
+      const wallItems = fr.filter((item) => item.k === 0);
+      const contours = wallItems.filter((item) => item.segs);
+      if (!contours.length) {
         if (fr.length) entry.skipped.push({ loop: geom.outers.indexOf(rs.outer), reason: "finish_clipped_by_island", detail: `outermost finish ring clipped by an island (tool ${tool.id}); no closed wall contour` });
         continue;
       }
+      if (contours.length < wallItems.length) {
+        entry.skipped.push({ loop: geom.outers.indexOf(rs.outer), reason: "finish_clipped_by_island", detail: `a lobe of the outermost finish ring clipped by an island (tool ${tool.id}); clear lobes finished` });
+      }
       finishLoopIndices.push(oi);
-      const contour = first.segs; // outermost = the wall contour
-      const start = segStart(contour[0]);
-      const at = lastXY(entry.moves);
-      if (at) entry.moves.push(mvRapid(at.x, at.y, clearanceZ));
-      entry.moves.push(mvRapid(start.x, start.y, clearanceZ));
-      entry.moves.push(mvFeed(start.x, start.y, zTop));
-      entry.moves.push(...contourMoves(contour, zTop, zBot));
-      entry.moves.push(...contourMoves(contour, zBot, zBot));
+      for (const item of contours) {
+        const contour = item.segs!; // outermost = the wall contour
+        const start = segStart(contour[0]);
+        const at = lastXY(entry.moves);
+        if (at) entry.moves.push(mvRapid(at.x, at.y, clearanceZ));
+        entry.moves.push(mvRapid(start.x, start.y, clearanceZ));
+        entry.moves.push(mvFeed(start.x, start.y, zTop));
+        entry.moves.push(...contourMoves(contour, zTop, zBot));
+        entry.moves.push(...contourMoves(contour, zBot, zBot));
+      }
       for (const isl of rs.outer.islands) {
         const ic = offsetLoop(isl.loop, toolR);
         if (!ic) { entry.skipped.push({ loop: geom.outers.indexOf(rs.outer), reason: "island_too_small", detail: `finish island contour at offset ${toolR.toFixed(3)} mm vanished` }); continue; }
