@@ -15304,15 +15304,19 @@ export function estProfile(layer: PlanInputLayer, toolIn: PlanTool, st: Toolplan
       return 0;
     }
   }
-  // XY length on the proven split-no-vanish form is the
-  // lobe-perim sum (v426splitxyperim, coincidxyperim
-  // §4.2); contourPerim stays merged for the helical
-  // fallback and the coincident/full-coverage/placed-0
-  // guards, so count-coinciding / split+vanish /
-  // recorded no-vanish forms compose disjointly.
+  // XY length union (drain stack3 composition):
+  // split-no-vanish lobePerims (v426splitxyperim) and
+  // perims === contours recorded forms — no-vanish
+  // (v426novanishxyperim, survivingWires === contours)
+  // and count-coinciding split+vanish
+  // (v426coincidxyperim, survivingWires < contours) —
+  // fly the lobe-perim sum; every other form keeps
+  // effContourPerim (HEAD vanishing-share drop).
   const xyPerim =
     lobePerims !== null
       ? lobePerims.reduce((a, b) => a + b, 0)
+      : lobeRecord !== null && lobeRecord.perims.length === contours
+        ? lobeRecord.perims.reduce((a, b) => a + b, 0)
       : effContourPerim;
   // one contour traversal per level per loop (XY length; the
   // later-level helical correction follows)

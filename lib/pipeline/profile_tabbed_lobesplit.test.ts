@@ -126,10 +126,12 @@ describe("estProfile: lobe-split tab distribution priced from loop_outlines", ()
   test("CW record winding: same lobes, composed -1.385 s", () => {
     expect(delta(layer(196, { loop_outlines: [records([...BIG].reverse())] }))).toBeCloseTo(-1.385, 3);
   });
-  test("single surviving lobe keeps the start drop: delta 0 exact", () => {
+  test("single surviving lobe keeps the start drop; XY -8.722 s (novanishxyperim)", () => {
     // Flown 1 contour placed 3 vert 7 (2n+1); even-split
-    // also 7. The exact form must not lose the +1.
-    expect(delta(layer(140, { loop_outlines: [records(UNEQ)] }))).toBeCloseTo(0, 9);
+    // also 7. The exact form must not lose the +1 (tab
+    // delta 0); XY over exact 54.635 vs bare Steiner
+    // merged 120.052, 4 traversals at feed30.
+    expect(delta(layer(140, { loop_outlines: [records(UNEQ)] }))).toBeCloseTo(-8.722155, 6);
   });
   test("mixed wires: tab vert -0.720 + lobe entry + XY lobe sum, composed -1.734 s", () => {
     // Wire A small dumbbell (lobes 6.604 fit-cap 0), wire B

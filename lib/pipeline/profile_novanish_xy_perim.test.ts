@@ -204,13 +204,13 @@ describe("estProfile: recorded no-vanish XY over lobe perim sum", () => {
     expect(delta(WIDE_R12(), tool3175)).toBeCloseTo(-2.403043, 6);
     expect(delta(WIDE_R12(), tool3175, stNoTabs)).toBeCloseTo(-2.746335, 6);
   });
-  test("control: R12+R20 recorded exact==merged delta 0 exact", () => {
+  test("control: R12+R20 recorded exact==merged delta 0", () => {
     const L = layer(128, {
       loop_count: 2, shrink: 16,
       loop_rings: [ring(48, 8), ring(80, 8, 10)],
       loop_outlines: [records(R12), records(R20)],
     });
-    expect(delta(L)).toBe(0);
+    expect(delta(L)).toBeCloseTo(0, 9);
   });
   test("control: split-no-vanish SMALL+null (splitxyperim domain) +4.972 s unmoved", () => {
     const L = layer(126, {

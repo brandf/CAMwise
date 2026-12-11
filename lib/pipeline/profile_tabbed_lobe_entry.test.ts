@@ -162,8 +162,10 @@ describe("estProfile: per-lobe entry/reposition/helical from loop_outlines", () 
     });
     expect(delta(L)).toBeCloseTo(-1.585, 3);
   });
-  test("control: single surviving lobe unchanged, delta 0 exact", () => {
-    expect(delta(layer(140, { loop_outlines: [records(UNEQ)] }))).toBe(0);
+  test("control: single surviving lobe entry unchanged; XY -8.722 s (novanishxyperim)", () => {
+    // Entry/tab/helical delta 0; XY over exact 54.635 vs
+    // bare Steiner merged 120.052, 4 traversals at feed30.
+    expect(delta(layer(140, { loop_outlines: [records(UNEQ)] }))).toBeCloseTo(-8.722155, 6);
   });
   test("offset-failed wire: entry excluded, tab vert 0 (lobesplit), -0.500 s", () => {
     // Entry terms exclude the offset-failed wire; the
