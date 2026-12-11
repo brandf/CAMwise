@@ -8101,6 +8101,49 @@ function hookLocalCorrectionOnce(
  * residual against this term; a filled-notch trim-path
  * switch leaves the mouth form exact (resid 0.002 after
  * the notch terms), so no gate is owed there. */
+ * Mouth-closed d<r (v426mouthclosedbite, margin scaling
+ * v426mouthmarginscale): a canonical socket/keyhole mouth
+ * (contour_arc_mouths [theta, r, w], theta < -pi) closes at
+ * d = a = r*sin(phi/2), phi = -theta, when the mouth
+ * vertices' join circles collide; past a the trim drops the
+ * walls and flies a bridge (the two join arcs meeting over
+ * the mouth, excess 2d*asin(a/d) - 2a over the chord) plus
+ * an inner lobe (offset arc phi*(r-d) and two join arcs of
+ * sweep beta, cos(beta) = (a^2 + h*sqrt(d^2-a^2))/(r*d),
+ * h = -r*cos(phi/2)). Against the capped factor the
+ * over-price is exactly S + 2w, S = phi*d - 2d*(asin(a/d) +
+ * beta) — S(a) = 0, S(r-) = 2r(phi-pi) beside the hook term
+ * at d >= r (sibling window, disjoint) — less a margin for
+ * the trim's sampled-polygon deficit. The deficit is not
+ * bounded by a fixed 0.02: the split path samples pieces at
+ * 2 degrees, and the join circles' chord sagitta
+ * d*(1-cos(1deg)) shifts the near-tangent bridge crossing
+ * by ~sagitta*d/sqrt(d^2-a^2), so S - over grows like
+ * d^2/sqrt(d^2-a^2) near the gate (phi240 r20 d17.342
+ * deficit 0.188, phi200 r6 gate deficit 0.037 — a fixed
+ * 0.02 margin under-prices flown there). The margin scales:
+ * max(0.02, 0.001*d^2/sqrt(d^2-a^2)) bounds the deficit in
+ * every cell of a 336-cell socket sweep (phi185-350, r2-40,
+ * gate/mid/near-r; worst deficit/margin 0.597, worst under
+ * -0.012) and a 72-cell keyhole sweep (worst ratio 0.575),
+ * and stays 0.02 at the canonical keep-forms (socket270
+ * d4/4.9, keyhole wall15 — pins byte-identical). The gate
+ * d > a+0.02 skips the artefact band just past closure,
+ * where the trim flies a duplicate lobe (over -11.9 at
+ * a+0.01, socket270) and the factor already under-prices.
+ * No [theta, r]-only term can price this: the same
+ * [-4.712, 5] reads over 0 (keyhole wall15, d=3.175, mouth
+ * open), 31.282 (kinked hook, d=3.175, neighbour-set
+ * closure, no record), 7.785 (socket, d=4), 37.787
+ * (keyhole wall15, d=4) — the record carries the wall the
+ * arc entry cannot. A record must consume a matching
+ * contour_arcs entry (theta/radius within 0.01) and pass
+ * the hostile guards (finite, phi in (pi+0.01, 2pi-0.01),
+ * r > 0, 0 <= 2w < perim) or it prices nothing; absent
+ * record keeps the factor bound byte-identical. Emission
+ * rides v426mouthclosedbite (DONE awaiting cohort merge);
+ * this consumer + scaled margin is the composition point —
+ * whichever lands second keeps the scaled margin line. */
 function outerContourPerim(
   e: PlanInputLayer["est"],
   perim: number,
@@ -9523,7 +9566,8 @@ function outerContourPerim(
     const s = Math.sqrt(d * d - a * a);
     const beta = Math.acos(Math.min(1, Math.max(-1, (a * a + h * s) / (r * d))));
     const bridge = phi * d - 2 * d * (Math.asin(a / d) + beta);
-    exact -= Math.max(0, bridge + 2 * w - 0.02);
+    const margin = Math.max(0.02, (0.001 * d * d) / s);
+    exact -= Math.max(0, bridge + 2 * w - margin);
   }
   // Pre-vanish bite mouth (v426asymmouthjoin, see above):
   // join-arc form at d < r from the neighbour record. A

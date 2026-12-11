@@ -2456,9 +2456,12 @@ describe("estProfile/estFinish mouth gate margin scaling (v426mouthmarginscale)"
     // prices it (cohort D composition, fresh pin).
     expect(estProfile(socket270([[-4.712, 5, 0]]), makeEndmill(12.7, st), st)).toBeCloseTo(35.607, 3);
   test("large r gate phi240 r20 d17.342: scaled margin 0.348, not 0.02", () => {
-    // S = 3.454; fixed margin subtracts 3.434 (under flown by
-    // 0.168), scaled margin 0.001*d^2/sqrt(d^2-a^2) = 0.348
-    // subtracts 3.105. Three contour charges at feed 30.
+    // Exact-phi S = 3.454; fixed margin subtracts 3.434
+    // (under flown by 0.168), scaled margin
+    // 0.001*d^2/sqrt(d^2-a^2) = 0.348 subtracts 3.105. The
+    // record carries classifier-rounded theta -4.189, which
+    // shifts a/S slightly (subtract 3.197 measured fresh);
+    // three contour charges at feed 30.
     const big = (mouths?: unknown) =>
       layer({
         perimeter_mm: 600, depth_mm: 8, loop_count: 1,
@@ -2471,8 +2474,8 @@ describe("estProfile/estFinish mouth gate margin scaling (v426mouthmarginscale)"
     const factor = estProfile(big(), gate, st);
     const priced = estProfile(big([[-4.189, 20, 0]]), gate, st);
     expect(factor).toBeCloseTo(77.919, 3);
-    expect(factor - priced).toBeCloseTo(3.105 * 0.1, 2);
-    expect(priced).toBeCloseTo(77.608, 2);
+    expect(factor - priced).toBeCloseTo(3.197 * 0.1, 2);
+    expect(priced).toBeCloseTo(77.599, 3);
   });
 
   test("planner-reach gate phi200 r6 d5.93: scaled margin 0.070", () => {
