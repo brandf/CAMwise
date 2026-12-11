@@ -114,8 +114,17 @@ describe("estFinish: pocket island finish contours are priced", () => {
     // term prices each record (estPocketIsland's single-island
     // guard is its ring model, not this term). Second island
     // R5: contour 51.364 helical+flat + plunge + inter rapid.
+    // Its bbox is the R5 box (v426bogusislandfields: the
+    // shared island() helper's R10 bbox made perim 31.416
+    // inconsistent — below 2*max(span) — and the finish term
+    // now drops such records; price unchanged, bbox unread
+    // beyond the bound).
     const L = pocket({
-      ...CIRCLE, island_count: 2, islands: [island(62.832), island(31.416)],
+      ...CIRCLE, island_count: 2,
+      islands: [
+        island(62.832),
+        { ...island(31.416), bbox_mm: [45, 45, 55, 55] as [number, number, number, number] },
+      ],
     });
     expect(estFinish(L, tool, st)).toBeCloseTo(23.099, 3);
   });

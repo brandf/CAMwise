@@ -1300,6 +1300,86 @@ function segRectDistEst(
   return md;
 }
 
+/** Island-record consistency (v426bogusislandfields,
+ * boguswallgap §4.4): the refutable field inconsistencies a
+ * stored/hand-written record can carry, checked where a
+ * consumer trusts the field. The bbox must be finite with
+ * non-negative spans (a slit island has one zero span); the
+ * perim must be finite and at least 2*max(w, h) — a closed
+ * curve's x-projection varies by 2w and its y-projection by
+ * 2h, and the classifier's sampled-poly bbox only understates
+ * the true spans, so the bound holds for honest records
+ * (0.01 slack for 3 dp rounding). A perim ABOVE the bound is
+ * unrefutable (a serpentine island in the same bbox) and
+ * prices as today. `islandEntryConsistent` adds the entry
+ * fields the pocket branches read: start finite and within
+ * the bbox expanded by 11% of each span + 0.01 — the sampled
+ * bbox (wireSamplePoints i/12, edge ends excluded) can inset
+ * an honest start vertex by up to ~1/10 of the span, but a
+ * start farther out is hand-written nonsense whose entry
+ * rapid is phantom (measured +58.6 s filled / +40 s island
+ * branch for a start 1000 mm away; a NaN start poisoned the
+ * filled total to NaN, an Infinity perim to Infinity) — and
+ * outward finite unit (the guard both pocket branches
+ * already carried). estFinish reads perim only, so it checks
+ * the perim form alone; the planner clip reads wall_gap_mm
+ * only and is untouched. */
+function islandPerimConsistent(isl: IslandRec): boolean {
+  const b = isl.bbox_mm;
+  // No usable bbox: the perim is unrefuted, not refuted — it
+  // prices as today (the finish clip pins: hand-written
+  // nonsense must not zero a flown finish). The entry form
+  // below separately requires a usable bbox, since it reads
+  // the start against it.
+  if (
+    !Array.isArray(b) || b.length !== 4 ||
+    !b.every((v) => typeof v === "number" && Number.isFinite(v))
+  ) {
+    return (
+      typeof isl.perim_mm === "number" &&
+      Number.isFinite(isl.perim_mm) &&
+      isl.perim_mm > 0
+    );
+  }
+  // Span magnitudes: a reversed-corner bbox is hand-written,
+  // but its spans still bound the perim (the finish clip
+  // pins price such records as today; only the bound is
+  // checked here).
+  return (
+    typeof isl.perim_mm === "number" &&
+    Number.isFinite(isl.perim_mm) &&
+    isl.perim_mm > 0 &&
+    isl.perim_mm >=
+      2 * Math.max(Math.abs(b[2] - b[0]), Math.abs(b[3] - b[1])) - 0.01
+  );
+}
+function islandEntryConsistent(isl: IslandRec): boolean {
+  if (!islandPerimConsistent(isl)) return false;
+  const b = isl.bbox_mm;
+  if (
+    !Array.isArray(b) || b.length !== 4 ||
+    !b.every((v) => typeof v === "number" && Number.isFinite(v)) ||
+    (b[2] === b[0] && b[3] === b[1])
+  ) return false;
+  const s = isl.start_mm;
+  const o = isl.outward_mm;
+  if (
+    !Array.isArray(s) || s.length !== 2 ||
+    !s.every((v) => typeof v === "number" && Number.isFinite(v)) ||
+    !Array.isArray(o) || o.length !== 2 ||
+    !o.every((v) => typeof v === "number" && Number.isFinite(v)) ||
+    Math.abs(Math.hypot(o[0], o[1]) - 1) > 0.01
+  ) return false;
+  const slackX = 0.11 * Math.abs(b[2] - b[0]) + 0.01;
+  const slackY = 0.11 * Math.abs(b[3] - b[1]) + 0.01;
+  return (
+    s[0] >= Math.min(b[0], b[2]) - slackX &&
+    s[0] <= Math.max(b[0], b[2]) + slackX &&
+    s[1] >= Math.min(b[1], b[3]) - slackY &&
+    s[1] <= Math.max(b[1], b[3]) + slackY
+  );
+}
+
 /** Filled pocket, as generated (V3.14 leftovers, item 1):
  * the pocket outline carries narrow notches (a child
  * pocket's opening) that the generator fills as ledges,
@@ -1477,7 +1557,7 @@ function estPocketFilled(
     islandRecs !== null &&
     islandRecs.length > 0 &&
     islandRecs.length === (e.island_count ?? 0) &&
-    islandRecs.every((isl) => plausibleIslandRecord(isl))
+    islandRecs.every((isl) => plausibleIslandRecord(isl) && islandEntryConsistent(isl))
       ? islandRecs
       : [];
   const ledgeRects: [number, number, number, number][] = ledges.map((n) => [
@@ -2156,7 +2236,7 @@ function estPocketIsland(
   // Single island only (see the header note).
   if (islands.length !== 1) return null;
   const isl = islands[0]!;
-  if (!plausibleIslandRecord(isl)) return null;
+  if (!plausibleIslandRecord(isl) || !islandEntryConsistent(isl)) return null;
   const outerStart = e.start_mm ?? null;
   const windingCcw = e.winding_ccw ?? null;
   if (outerStart === null || windingCcw === null || windingCcw === undefined) return null;
@@ -5558,7 +5638,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
       islands.every((isl) =>
         Number.isInteger(isl.loop_index) &&
         isl.loop_index! >= 0 && isl.loop_index! < loops &&
-        plausibleRecordPerim(isl.perim_mm) &&
+        plausibleRecordPerim(isl.perim_mm) && islandPerimConsistent(isl) &&
         validBox(isl.bbox_mm))
     ) {
       const contours = rings.map((r) => r.perim_mm - shrinkFactor(r.shrink) * toolR);
@@ -5923,7 +6003,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
   if (layer.operation === "pocket") {
     for (const [ii, isl] of (e.islands ?? []).entries()) {
       if (clippedIslands.has(ii)) continue;
-      if (!plausibleRecordPerim(isl.perim_mm)) continue;
+      if (!plausibleRecordPerim(isl.perim_mm) || !islandPerimConsistent(isl)) continue;
       const islContour = islandContourLen(isl, toolR);
       if (islContour === null) continue; // vanished: no contour, no entry
       total += (islContour + Math.hypot(islContour, depth)) / feed;

@@ -177,7 +177,12 @@ export type LayerOperation = "pocket" | "profile" | "drill" | "bore" | "finish" 
  * (i)). `bbox_mm` locates the island for the ring-clip test;
  * `start_mm` + `outward_mm` locate the island contour's entry
  * (the generator offsets the contour from the start along the
- * outward normal by toolR + allowance). */
+ * outward normal by toolR + allowance). Consumers validate
+ * the refutable consistencies (v426bogusislandfields): perim
+ * at least 2*max(bbox span), start within the sampled bbox
+ * plus its sampling slack, outward unit — an inconsistent
+ * stored/hand-written record prices no island contour. A
+ * perim above the bound is unrefutable and trusted. */
 export interface IslandRecord {
   perim_mm: number;
   bbox_mm: [number, number, number, number];

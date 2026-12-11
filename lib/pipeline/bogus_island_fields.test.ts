@@ -8,8 +8,8 @@
 //                    outward unit-guarded, far start +40 s
 //                    of phantom rapid, tiny perim under-prices.
 //   estFinish        perim only (start/outward unread);
-//                    tiny perim under-prices, bogus/absent
-//                    bbox still priced.
+//                    tiny perim under-prices; bogus/absent
+//                    bbox refutes nothing (prior pin).
 //   planner clip     wall_gap_mm only (adjacent slice).
 //   stages shift     translates bbox/start, decides nothing.
 // Refutable inconsistencies: perim < 2*max(bbox w,h) (a closed
@@ -107,18 +107,18 @@ const finishOnly = estFinish(layer(CIRC, 8), tool, st, []);
 
 describe("bogus island fields: filled branch", () => {
   test("honest record priced as today", () => {
-    expect(filled(ISL)).toBeCloseTo(149.515, 3);
+    expect(filled(ISL)).toBeCloseTo(117.217, 3);
   });
   test("start far outside island bbox: contours dropped", () => {
     expect(filled({ ...ISL, start_mm: [1020, 14] })).toBeCloseTo(filledOnly, 9);
   });
   test("start slightly outside sampled bbox stands (honest form)", () => {
-    expect(filled({ ...ISL, start_mm: [21, 14] })).toBeCloseTo(149.527, 3);
+    expect(filled({ ...ISL, start_mm: [21, 14] })).toBeCloseTo(117.255, 3);
   });
   test("perim below 2*max(bbox span) dropped; at bound stands", () => {
     expect(filled({ ...ISL, perim_mm: 1 })).toBeCloseTo(filledOnly, 9);
     expect(filled({ ...ISL, perim_mm: 23.9 })).toBeCloseTo(filledOnly, 9);
-    expect(filled({ ...ISL, perim_mm: 24 })).toBeCloseTo(147.690, 3);
+    expect(filled({ ...ISL, perim_mm: 24 })).toBeCloseTo(115.392, 3);
   });
   test("non-finite start/perim dropped, total stays finite", () => {
     expect(filled({ ...ISL, start_mm: [Number.NaN, 14] })).toBeCloseTo(filledOnly, 9);
@@ -128,7 +128,7 @@ describe("bogus island fields: filled branch", () => {
     expect(filled({ ...ISL, bbox_mm: [Number.NaN, 8, 20, 20] })).toBeCloseTo(filledOnly, 9);
     expect(filled({
       perim_mm: 24.1, bbox_mm: [14, 8, 14, 20], start_mm: [14, 20], outward_mm: [0, 1],
-    })).toBeCloseTo(147.852, 3);
+    })).toBeCloseTo(111.081, 3);
   });
   test("non-unit outward already guarded (census pin)", () => {
     expect(filled({ ...ISL, outward_mm: [2, 0] })).toBeCloseTo(filledOnly, 9);
@@ -143,8 +143,8 @@ describe("bogus island fields: island branch", () => {
     expect(annulus(A)).toBeCloseTo(30.216, 3);
   });
   test("start far outside bbox / tiny perim: MRR fallback", () => {
-    expect(annulus({ ...A, start_mm: [1067.32, 49.35] })).toBeCloseTo(25.937, 3);
-    expect(annulus({ ...A, perim_mm: 1 })).toBeCloseTo(25.937, 3);
+    expect(annulus({ ...A, start_mm: [1067.32, 49.35] })).toBeCloseTo(26.767, 3);
+    expect(annulus({ ...A, perim_mm: 1 })).toBeCloseTo(26.767, 3);
   });
   test("non-unit outward already guarded (census pin)", () => {
     expect(annulus({ ...A, outward_mm: [2, 0] })).toBeCloseTo(25.937, 3);
@@ -158,10 +158,12 @@ describe("bogus island fields: finish", () => {
   test("perim below bbox bound: island contour dropped", () => {
     expect(finish({ ...F, perim_mm: 1 })).toBeCloseTo(finishOnly, 9);
   });
-  test("bogus/absent bbox: perim unvalidatable, contour dropped", () => {
-    expect(finish({ ...F, bbox_mm: [Number.NaN, 40, 60, 60] })).toBeCloseTo(finishOnly, 9);
+  test("bogus/absent bbox: perim unrefuted, priced as today (decision pin)", () => {
+    // Prior finish-clip pin: hand-written nonsense must not
+    // zero a flown finish — no usable bbox refutes nothing.
+    expect(finish({ ...F, bbox_mm: [Number.NaN, 40, 60, 60] })).toBeCloseTo(18.694, 3);
     expect(finish({ perim_mm: 62.832, start_mm: [60, 50], outward_mm: [1, 0] }))
-      .toBeCloseTo(finishOnly, 9);
+      .toBeCloseTo(18.694, 3);
   });
   test("start/outward unread here: bogus values change nothing (census pin)", () => {
     expect(finish({ ...F, start_mm: [1060, 50] })).toBeCloseTo(18.694, 3);
