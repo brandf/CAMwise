@@ -1360,7 +1360,17 @@ function offsetLoop(loop: Loop, d: number | number[], opts?: { join?: "round" | 
   const outSrc = detailed.sources;
   const dLabel = Array.isArray(d) ? `[${d.map((v) => fmtTrace(v)).join(",")}]` : fmtTrace(d);
   const pts = loopPoints(loop);
-  if (out.length > 1 && selfIntersects(out)) {
+  // Touch rejection is direction-dependent (v426segscrosstolerance):
+  // an INWARD raw loop that touches itself (T-touch / collinear
+  // overlap) is pinched at a neck narrower than the tool and must
+  // reject so the split path recovers the lobes; an OUTWARD raw
+  // loop's T-touch is the crossed-spike mouth miter lying on the
+  // far offset line by construction — the spike is the flown,
+  // priced contour, and rejecting it on float sign flew the
+  // bridge instead. Proper crossings reject in both directions.
+  // Mixed/zero per-segment offsets keep the strict rejection.
+  const allOutward = (Array.isArray(d) ? d : [d]).every((v) => v > 0);
+  if (out.length > 1 && selfIntersects(out, !allOutward)) {
     trace(`${dLabel} self-intersects`);
     if (TRACE) for (const o of out) console.error("    si", o.kind === "line" ? `L(${fmtTrace(o.p1.x)},${fmtTrace(o.p1.y)})->(${fmtTrace(o.p2.x)},${fmtTrace(o.p2.y)})` : `A c(${fmtTrace(o.c.x)},${fmtTrace(o.c.y)}) r${fmtTrace(o.r)} a0=${fmtTrace(o.a0)} a1=${fmtTrace(o.a1)} ccw=${o.ccw}`);
     return null;
@@ -1878,33 +1888,55 @@ function offsetLoopSplit(loop: Loop, d: number): Seg[][] {
 }
 
 function segsCross(a1: Pt, a2: Pt, b1: Pt, b2: Pt): boolean {
-  // A touch at a shared endpoint is not a crossing: the strict
-  // orientation test below reports it as one (a zero determinant
-  // counts as "not >0" on one side while the other side is
-  // strictly positive), so a round-join contour, which touches
-  // itself at its miter points (the detour returns to the miter
-  // it left), was rejected as self-intersecting. Only a shared
-  // ENDPOINT is excluded — a collinear overlap (the dogbone
-  // waist: two offset lines on one line, overlapping over a
-  // range, no shared endpoint) and a T-touch are still crossings
-  // for this test, and a genuine crossing meets at a point
-  // interior to both segments. The 1e-9 tolerance covers the
-  // arc sampling's float noise around a shared endpoint.
+  // A crossing must be PROPER: each segment's endpoints lie on
+  // opposite sides of the other segment's line, clearing it by
+  // more than CROSS_EPS. A touch is not a crossing — a shared
+  // endpoint (the round-join detour returns to the miter it
+  // left), a T-touch (an endpoint exactly on the other segment:
+  // the crossed-spike V-notch mouth miter lies on the far
+  // top-offset line by construction, v426segscrosstolerance),
+  // and a collinear overlap (the dogbone waist) all read as
+  // touches here; whether a touch rejects the raw loop is
+  // offsetLoop's direction-dependent call (segsTouch below).
+  // CROSS_EPS is a perpendicular distance in mm: the measured
+  // float noise on the exact T-touch is <=1.42e-14 mm, so 1e-9
+  // sits five orders above the noise and three below a 1e-6 mm
+  // penetration, which still crosses — the verdict no longer
+  // flips on the sign of float rounding or on translation.
+  const CROSS_EPS = 1e-9;
   if (
     dist(a1, b1) < 1e-9 || dist(a1, b2) < 1e-9 ||
     dist(a2, b1) < 1e-9 || dist(a2, b2) < 1e-9
   ) return false;
   const d = (p: Pt, q: Pt, r: Pt) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
-  const d1 = d(b1, b2, a1), d2 = d(b1, b2, a2), d3 = d(a1, a2, b1), d4 = d(a1, a2, b2);
-  return ((d1 > 0) !== (d2 > 0)) && ((d3 > 0) !== (d4 > 0));
+  const lenA = dist(a1, a2), lenB = dist(b1, b2);
+  // Signed perpendicular distances of each endpoint from the
+  // other segment's line (determinant / segment length).
+  const s1 = d(b1, b2, a1) / lenB, s2 = d(b1, b2, a2) / lenB;
+  const s3 = d(a1, a2, b1) / lenA, s4 = d(a1, a2, b2) / lenA;
+  const opp = (u: number, v: number) =>
+    (u > CROSS_EPS && v < -CROSS_EPS) || (u < -CROSS_EPS && v > CROSS_EPS);
+  return opp(s1, s2) && opp(s3, s4);
 }
-function selfIntersects(segs: Seg[]): boolean {
+// A touch between non-adjacent segments: an endpoint lying on
+// the other segment (T-touch, or the endpoint of a collinear
+// overlap) within the same 1e-9 mm tolerance segsCross uses,
+// excluding a shared endpoint (the round-join detour's miter).
+function segsTouch(a1: Pt, a2: Pt, b1: Pt, b2: Pt): boolean {
+  const shared = (p: Pt, q: Pt) => dist(p, q) < 1e-9;
+  const on = (p: Pt, q1: Pt, q2: Pt) =>
+    !shared(p, q1) && !shared(p, q2) && distToSeg(p, q1, q2) < 1e-9;
+  return on(a1, b1, b2) || on(a2, b1, b2) || on(b1, a1, a2) || on(b2, a1, a2);
+}
+function selfIntersects(segs: Seg[], rejectTouches = false): boolean {
   const fp = loopPoints({ segs });
   for (let i = 0; i < fp.length; i++) {
     const a1 = fp[i], a2 = fp[(i + 1) % fp.length];
     for (let j = i + 2; j < fp.length; j++) {
       if (i === 0 && j === fp.length - 1) continue;
-      if (segsCross(a1, a2, fp[j], fp[(j + 1) % fp.length])) return true;
+      const b1 = fp[j], b2 = fp[(j + 1) % fp.length];
+      if (segsCross(a1, a2, b1, b2)) return true;
+      if (rejectTouches && segsTouch(a1, a2, b1, b2)) return true;
     }
   }
   return false;
