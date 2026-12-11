@@ -8259,7 +8259,26 @@ function inferredIslandHost(
  * clean child's islands stand (31.516, base 25.213
  * under-priced); no outline-profile exemption without the
  * merged bbox, and the single-loop parent proof is
- * wall_gap_mm only. */
+ * wall_gap_mm only.
+ *
+
+ * Child-host completion (recordedgapinfer §4.4,
+ * v426childhostattrib): a child-hosted island with a
+ * recorded wall_gap_mm but no loop_index already resolves
+ * to its child host above, yet beside an attributed
+ * clipped loop the attributed gate still required
+ * loop_index on it, so the clipped parent priced whole
+ * (62.168 vs flown 15.272) and the planner refused the
+ * partial finish. Absent loop_index now completes via
+ * the child host proof alone — recorded gap finite and
+ * consistent with the host (<= child bbox side gap +
+ * 0.002; a reentrant parent island in a child notch
+ * records its gap to the parent wall, above that bound,
+ * and is never inferred child-hosted) and a unique
+ * smallest host (ambiguous equal hosts refuse as today;
+ * bogus loop_index present never completes). The island
+ * then rides the child-hosted paths below unchanged;
+ * attributed forms are byte-identical. */
 export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSettings, siblings?: PlanInputLayer[]): number {
   layer = guardedDescriptorLayer(layer);
   const e = layer.est;
@@ -9089,6 +9108,11 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
       };
     }
     const islandChild = new Map<number, number>();
+    // Islands whose absent loop_index the child host proof
+    // completes for the attributed gate (v426childhostattrib,
+    // see doc): recorded gap consistent with a unique
+    // smallest host. Everything else keeps today's gate.
+    const childCompleted = new Set<number>();
     const clippedChildren = new Set<number>();
     // Stabbing index past a small host count
     // (v426stabbingindex): the per-island linear scan below
@@ -9126,6 +9150,26 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
         }
       }
       if (host < 0 || hostBox === null) return;
+      // Unique-smallest-host tie count for the child-host
+      // completion proof (v426childhostattrib): the fast
+      // search above returns the smallest host (earliest on
+      // ties, identical boxes deduped), but completion
+      // requires the smallest containing host to be unique
+      // among ALL child hosts — identical boxes are
+      // ambiguous. Counted only for absent loop_index
+      // islands (the only completion candidates), bounded
+      // at 2.
+      let hostTies = 1;
+      if (isl.loop_index === undefined) {
+        hostTies = 0;
+        const hostArea = boxArea(hostBox);
+        for (const h of childHosts) {
+          if (boxArea(h.box) === hostArea && boxInside(ib, h.box)) {
+            hostTies += 1;
+            if (hostTies > 1) break;
+          }
+        }
+      }
       // Provenance guard (merged-present only): parent
       // island in a reentrant child notch / loop_index 0
       // single-loop forms host on the parent (see git
@@ -9151,6 +9195,17 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
         if (!attributed || !wgConsistent) return;
       }
       islandChild.set(ii, host);
+      if (isl.loop_index === undefined && hostTies === 1) {
+        const wg = isl.wall_gap_mm;
+        const childBboxGap = Math.min(
+          ib[0] - hostBox[0], hostBox[2] - ib[2],
+          ib[1] - hostBox[1], hostBox[3] - ib[3],
+        );
+        if (
+          typeof wg === "number" && Number.isFinite(wg) && wg >= 0 &&
+          wg <= childBboxGap + 0.002
+        ) childCompleted.add(ii);
+      }
       if (
         plausibleRecordPerim(isl.perim_mm) &&
         (!hostNoOutline || perimConsistent(isl.perim_mm, ib)) &&
@@ -9251,7 +9306,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
       plausibleLoopCount(loops) && rings.length === loops &&
       e.island_count === islands.length &&
       islands.every((isl, ii) =>
-        (resolvedHost[ii] !== null || islandChild.has(ii)) &&
+        (resolvedHost[ii] !== null || islandChild.has(ii) || childCompleted.has(ii)) &&
         plausibleRecordPerim(isl.perim_mm) && islandPerimConsistent(isl) &&
         validBox(isl.bbox_mm))
     ) {
@@ -11109,7 +11164,14 @@ export function pricedTravelSeconds(ordered: readonly E3Entry[]): {
  * every loop clipping refuses exactly as today. A child
  * outer alone does not admit (its own island clip is
  * unmodelled, loopislandattr §4.4): all loop_rings clipped
- * refuses even when a child would fly. The clipped loop
+ * refuses even when a child would fly. A child-hosted
+ * island with a recorded wall_gap_mm but no loop_index
+ * completes attribution via its child host proof
+ * (v426childhostattrib: absent loop_index only, gap
+ * consistent with a unique smallest valid child host;
+ * ambiguous hosts and bogus loop_index refuse as today),
+ * so beside an attributed clip it no longer blocks the
+ * partial admission. The clipped loop
  * keeps the rough allowance (and, for a bull-nose pair, the
  * floor fillet) — the finish note names it, never silent,
  * and the corner gate reads the rough corner for it.
@@ -11253,6 +11315,44 @@ function islandFinishClip(
     if (!validBox(ringBb) || !insideBox(isl.bbox_mm, ringBb)) return null;
     if (lb !== null && !insideBox(isl.bbox_mm, lb)) return null;
     return sideGap(isl.bbox_mm, ringBb);
+  };
+  // Child-host completion (v426childhostattrib, see doc):
+  // the estFinish childCompleted proof, planner form.
+  const childCompleted = (isl: (typeof islands)[number]): boolean => {
+    if (lb === null || isl.loop_index !== undefined || !validBox(isl.bbox_mm)) {
+      return false;
+    }
+    const wg = isl.wall_gap_mm;
+    if (typeof wg !== "number" || !Number.isFinite(wg) || wg < 0) return false;
+    const ib = isl.bbox_mm;
+    let hostBox: [number, number, number, number] | null = null;
+    let hostArea = Infinity;
+    let hostTies = 0;
+    for (const child of e.child_outers ?? []) {
+      const cb = child.bbox_mm;
+      if (
+        !validBox(cb) ||
+        cb[0] < lb[0] - 0.002 || cb[1] < lb[1] - 0.002 ||
+        cb[2] > lb[2] + 0.002 || cb[3] > lb[3] + 0.002 ||
+        (cb[2] - cb[0]) * (cb[3] - cb[1]) >= (lb[2] - lb[0]) * (lb[3] - lb[1]) ||
+        ib[0] < cb[0] - 0.002 || ib[1] < cb[1] - 0.002 ||
+        ib[2] > cb[2] + 0.002 || ib[3] > cb[3] + 0.002
+      ) continue;
+      const area = (cb[2] - cb[0]) * (cb[3] - cb[1]);
+      if (area < hostArea) {
+        hostBox = cb;
+        hostArea = area;
+        hostTies = 1;
+      } else if (area === hostArea) {
+        hostTies += 1;
+      }
+    }
+    if (hostBox === null || hostTies !== 1) return false;
+    const childBboxGap = Math.min(
+      ib[0] - hostBox[0], hostBox[2] - ib[2],
+      ib[1] - hostBox[1], hostBox[3] - ib[3],
+    );
+    return wg <= childBboxGap + 0.002;
   };
   for (const isl of islands) {
     if (childHosted(isl)) continue;
@@ -11520,7 +11620,7 @@ function islandFinishClip(
     !Number.isInteger(loops) || loops < 2 || rings.length !== loops ||
     e.island_count !== islands.length ||
     !islands.every((isl, ii) =>
-      resolvedHost[ii] !== null &&
+      (childCompleted(isl) || resolvedHost[ii] !== null) &&
       isl.perim_mm > 0 && Number.isFinite(isl.perim_mm) &&
       validBox(isl.bbox_mm) &&
       ((typeof isl.wall_gap_mm === "number" &&
@@ -11543,6 +11643,7 @@ function islandFinishClip(
     (e.shrink === undefined ||
       (Number.isFinite(e.shrink) && Math.abs(shrinkSum - e.shrink) <= tol)) &&
     islands.every((isl, ii) => {
+      if (childCompleted(isl)) return true;
       const lb = rings[resolvedHost[ii]!]!.bbox_mm;
       if (lb === undefined) return true;
       const ib = isl.bbox_mm;

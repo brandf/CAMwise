@@ -356,8 +356,10 @@ export interface IslandRecord {
    * (v426islandhostinfer, planner/estimator read that
    * host's bbox gap), or recorded > 0.01 and consistent
    * with that host (v426recordedgapinfer, both consumers
-   * resolve it as attributed). A bogus present loop_index
-   * never infers. */
+   * resolve it as attributed); or a child-hosted island
+   * whose recorded gap is consistent with a unique
+   * smallest child host (v426childhostattrib). A bogus
+   * present loop_index never infers. */
   loop_index?: number;
   /** Outward kink joins (v426kinkislandjoins, kinkfinish
    * §4.3): [delta, dMin, dMax] per convex kink junction on

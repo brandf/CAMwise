@@ -104,10 +104,11 @@ function form(childExtra: object, opts: {
   childBox?: Bbox;
   children?: typeof CHILD[];
   fillet?: number | null;
+  parentGap?: number;
   extraIslands?: ReturnType<typeof island>[];
 } = {}) {
   const islands = [
-    island(280, [45, 35, 115, 105], { loop_index: 0, wall_gap_mm: 5 }),
+    island(280, [45, 35, 115, 105], { loop_index: 0, wall_gap_mm: opts.parentGap ?? 5 }),
     island(60, opts.childBox ?? [85, 60, 95, 80], childExtra),
     ...(opts.extraIslands ?? []),
   ];
@@ -186,7 +187,11 @@ describe("estFinish: child host completes attribution beside attributed clip", (
       start_depth: 0, cut_depth: 12, floor_z: -4,
       est: { bbox_mm: [100, 50, 150, 90] as Bbox },
     };
-    expect(est(form({ wall_gap_mm: 5 }), [sibling])).toBeCloseTo(31.516, 3);
+    // Parent gap 2 is sub-toolR (unguarded); the sibling
+    // reaches the child island, so only the child clip is
+    // guarded and the child + its island stand.
+    expect(est(form({ wall_gap_mm: 5 }, { parentGap: 2 }), [sibling]))
+      .toBeCloseTo(31.516, 3);
   });
 });
 
