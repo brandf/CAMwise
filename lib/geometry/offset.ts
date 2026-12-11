@@ -4180,8 +4180,9 @@ function offsetPieces(loop: Loop, d: number): Pt[][] {
   // offset endpoint V -/+ |d| toward the centre, past the
   // centre once the radius vanishes). Neighbouring bridge arcs
   // cross over the void and the split + validity filter trims
-  // their tails, as it trims a notch bridge. A run of one is
-  // not touched here (the single-arc bridge is its own cell);
+  // their tails, as it trims a notch bridge. A run of one bridges
+  // CW-turn vertices only (v426singlebumpbridge: CCW spans are
+  // the socket bridge's exact piece, deduped below);
   // a whole loop of vanished arcs has no survivor to bridge to
   // and stays honestly empty. Sweep direction follows the
   // tangent turn at the vertex (CCW turn, CCW arc — the socket
@@ -4205,12 +4206,15 @@ function offsetPieces(loop: Loop, d: number): Pt[][] {
       if (!vanished[s] || vanished[(s + n - 1) % n]) continue;
       let len = 0;
       while (len < n && vanished[(s + len) % n]) len++;
-      if (len < 2 || len >= n) continue;
+      if (len < 1 || len >= n) continue;
+      const single = len === 1;
+      if (single && n < 3) continue;
       // Vertices s (entry) .. s+len (exit), by starting segment.
       for (let vi = s; vi <= s + len; vi++) {
         const i = vi % n;
         const prevSeg = segs[(i + n - 1) % n]!, curSeg = segs[i]!;
         const prevOff = offs[(i + n - 1) % n]!, curOff = offs[i]!;
+        if (single && !prevOff === !curOff) continue;
         const v = segEnd(prevSeg);
         const dirOf = (off: Seg | null, seg: Seg, end: boolean): number => {
           if (off) {
@@ -4235,20 +4239,15 @@ function offsetPieces(loop: Loop, d: number): Pt[][] {
           span = midValid(v, a0 + ccwSpan / 2) || !midValid(v, a0 - (TAU - ccwSpan) / 2)
             ? ccwSpan : -(TAU - ccwSpan);
         }
-        if (Math.abs(span) < 1e-9 || Math.abs(span) >= TAU - 1e-9) continue;
+        if (single ? (span >= -1e-9 || span <= -TAU + 1e-9) : (Math.abs(span) < 1e-9 || Math.abs(span) >= TAU - 1e-9)) continue;
         // Interior arcs sample one step finer than the 2-degree
-        // grid: at exact tangency (scallop d = 2r) neighbouring
-        // bridge arcs cross exactly at a shared 2-degree sample
-        // vertex, which the split pass does not cut (a vertex
-        // coincidence is neither a proper crossing nor a strict
-        // T-junction), so the whole arc failed validity on its
-        // tail and the contour dropped. Off-grid interior
-        // samples make that crossing a proper segment crossing
-        // the split pass trims. Entry/exit arcs keep the plain
-        // grid so a stacked single-arc bridge there dedupes
-        // exactly against them.
+        // grid (exact-tangency vertex coincidence, see run bridge
+        // note); single-bump entry/exit arcs likewise (+1, no
+        // dedupe cost — the CCW socket piece is never emitted
+        // for a single run). Run entry/exit arcs keep the plain
+        // grid so a stacked single-arc bridge dedupes exactly.
         const steps = Math.max(1, Math.ceil(Math.abs(span) / ((2 * Math.PI) / 180)))
-          + (!prevOff && !curOff ? 1 : 0);
+          + (single || (!prevOff && !curOff) ? 1 : 0);
         const arc: Pt[] = [];
         for (let k = 0; k <= steps; k++) {
           const a = a0 + (span * k) / steps;

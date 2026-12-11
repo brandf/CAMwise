@@ -1537,9 +1537,11 @@ describe("offsetLoopAll single convex bump inward (v426singlebumpbridge)", () =>
   });
 
   test("composed forms fly: bump+notch, bump+rounded corners, quarter bump, CW input", () => {
+    // Split-path arc form: plain-notch miter 4120 + two notch-top
+    // corner squares (25 - 25pi/4 each = 10.74) + bump cap 1.91.
     const a = stats(bumps(1, 3, true), -5);
     expect(a.n).toBe(1);
-    expect(Math.abs(a.area - 4121.91)).toBeLessThan(2);
+    expect(Math.abs(a.area - 4132.65)).toBeLessThan(2);
     const bumpRc: Loop = {
       layer: "", closed: true,
       segs: [line(4, 0, 116, 0), arc(116, 4, 4, -Math.PI / 2, 0, true), line(120, 4, 120, 46),
