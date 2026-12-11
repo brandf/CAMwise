@@ -6282,7 +6282,23 @@ function estPocketIsland(
             },
           }
         : {}),
-      setBbox: [ccx - cr, ccy - cr, ccx + cr, ccy + cr],
+      // Host bbox (v426nonrectchildbbox): a non-rect child's
+      // setBbox is its outline bbox — bbox_mm already is the
+      // outline min/max the classifier emitted, so no shape
+      // proof is needed for the bbox-containment rule or
+      // the smallest-host area. The r-square (cr = cw/2)
+      // phantom-hosted an island above a wide child and
+      // refused one inside a tall child's top. A proven-
+      // rect child keeps the r-square here
+      // (v426nonsquarerectchild owns that half; stacked,
+      // every child reads outline); a square child is
+      // identical either way. Ring classify stays the disc
+      // model — shape-true classify/containment for
+      // polygon/rounded outlines needs a proven outline
+      // model the record does not carry (filed).
+      setBbox: isRectChild
+        ? [ccx - cr, ccy - cr, ccx + cr, ccy + cr]
+        : [c.bbox_mm[0], c.bbox_mm[1], c.bbox_mm[2], c.bbox_mm[3]],
       ...(c.tip_arcs !== undefined ? { tipArcs: c.tip_arcs } : {}),
       trimmed:
         !childFilledPerim(c, toolR).filled &&
