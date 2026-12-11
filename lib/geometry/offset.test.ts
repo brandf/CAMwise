@@ -1772,3 +1772,153 @@ describe("offsetLoopAll bump valley surviving arcs (v426bumpvalley)", () => {
     expect(offsetLoopAll(chain([3, 3]), -Infinity)).toEqual([]);
   });
 });
+
+// v426cuspentrybump (bumpvalley §4.2 / singlebumpbridge §4.3
+// residual): cusp-entry bump — top line west to (67,50), arc
+// centre (67,53) r3 ccw -pi/2->pi/2 (east bulge, entry tangent
+// east antiparallel to the incoming line), step exit west then
+// south. Census on base fbc6db86: [] at every inward d (surviving
+// arc |d|<r and vanished |d|>=r alike, r=1.5/2/5/8, notch/CW
+// composed), while outward d flies. Mechanism: at the entry
+// vertex the prev line offset ends at (67,50-|d|) and the arc
+// offset starts at (67,50+|d|) — antiparallel about the vertex,
+// span exactly pi; offsetPieces' smaller-angle rule always picks
+// the CCW (east) sweep, whose midpoint sits outside / < |d| from
+// the arc, so pieceIsValid drops it whole and the kept pieces
+// stay an open chain. The west sweep is the true boundary.
+// Expected areas are the manual ideal boundary (inset rect +
+// west vertex arc radius |d| + surviving arc r-|d| + step corner
+// arc, shoelace 4000 steps/arc) — not stored pins. Sibling cells
+// (knob270, vanished arc, scallop chain) assert
+// base-gap-or-recovered so cohort merge order does not break them.
+describe("offsetLoopAll cusp-entry bump (v426cuspentrybump)", () => {
+  const line = (x1: number, y1: number, x2: number, y2: number): Seg =>
+    ({ kind: "line", p1: { x: x1, y: y1 }, p2: { x: x2, y: y2 } });
+  const arc = (cx: number, cy: number, r: number, a0: number, a1: number, ccw: boolean): Seg =>
+    ({ kind: "arc", c: { x: cx, y: cy }, r, a0, a1, ccw });
+  function cusp(r = 3, w = 7, notch = false): Loop {
+    const segs: Seg[] = notch
+      ? [line(0, 0, 28, 0), line(28, 0, 28, 20), line(28, 20, 32, 20), line(32, 20, 32, 0), line(32, 0, 120, 0)]
+      : [line(0, 0, 120, 0)];
+    segs.push(line(120, 0, 120, 50), line(120, 50, 67, 50),
+      arc(67, 50 + r, r, -Math.PI / 2, Math.PI / 2, true),
+      line(67, 50 + 2 * r, 67 - w, 50 + 2 * r), line(67 - w, 50 + 2 * r, 67 - w, 50),
+      line(67 - w, 50, 0, 50), line(0, 50, 0, 0));
+    return { layer: "", segs, closed: true };
+  }
+  function stats(loop: Loop, d: number): { n: number; area: number } {
+    const lobes = offsetLoopAll(loop, d);
+    return { n: lobes.length, area: lobeAreas(lobes)[0] ?? 0 };
+  }
+
+  test("cusp-entry r3 flies one lobe across surviving-arc d", () => {
+    for (const [d, area] of [[-0.5, 5879.48], [-1, 5704.93], [-1.5, 5532.48],
+      [-2, 5362.15], [-2.5, 5193.92], [-2.9, 5060.85]] as [number, number][]) {
+      const s = stats(cusp(), d);
+      expect(s.n).toBe(1);
+      expect(Math.abs(s.area - area)).toBeLessThan(2);
+    }
+  });
+
+  test("radius and step-width variants fly (w > 2|d|)", () => {
+    for (const [loop, d, area] of [
+      [cusp(1.5), -0.75, 5766.12], [cusp(2), -1, 5688.21],
+      [cusp(5), -2.5, 5221.34], [cusp(8, 20), -4, 4963.43],
+      [cusp(3, 5), -2, 5350.15], [cusp(3, 10), -2, 5380.15],
+      [cusp(3, 20), -2, 5440.15], [cusp(3, 3), -1, 5680.93],
+    ] as [Loop, number, number][]) {
+      const s = stats(loop, d);
+      expect(s.n).toBe(1);
+      expect(Math.abs(s.area - area)).toBeLessThan(2);
+    }
+  });
+
+  test("composed forms fly: notch pinch and CW input", () => {
+    // Plain cusp 5362.15 - notch loss (8x20 slit widening minus
+    // two corner squares 2*(4-pi) = 158.28) = 5203.87.
+    const a = stats(cusp(3, 7, true), -2);
+    expect(a.n).toBe(1);
+    expect(Math.abs(a.area - 5203.87)).toBeLessThan(2);
+    const cw: Loop = { ...cusp(), segs: [...cusp().segs].reverse().map(segReverse) };
+    const b = stats(cw, -2);
+    expect(b.n).toBe(1);
+    expect(Math.abs(b.area - 5362.15)).toBeLessThan(2);
+  });
+
+  test("bridge never gouges: lobe midpoints >= |d|-0.05 from boundary, inside", () => {
+    const loop = cusp();
+    const lobes = offsetLoopAll(loop, -2);
+    expect(lobes.length).toBe(1);
+    const orig = loopPoints(loop);
+    const p = loopPoints({ segs: lobes[0]! });
+    const distSeg = (m: Pt, a: Pt, b: Pt) => {
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const t = Math.max(0, Math.min(1, ((m.x - a.x) * dx + (m.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
+      return Math.hypot(m.x - (a.x + t * dx), m.y - (a.y + t * dy));
+    };
+    for (let i = 0; i < p.length; i++) {
+      const a = p[i]!, b = p[(i + 1) % p.length]!;
+      const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      let dd = Infinity;
+      for (let j = 0; j < orig.length; j++) dd = Math.min(dd, distSeg(mid, orig[j]!, orig[(j + 1) % orig.length]!));
+      expect(dd).toBeGreaterThanOrEqual(2 - 0.05);
+    }
+  });
+
+  test("sibling cells: base-gap-or-recovered, never a third state", () => {
+    // Knob270 d=-2 (bumpvalley §4.3) and vanished cusp arc
+    // |d|>=r (singlebumpbridge run-of-1) are not this mechanism.
+    const knob: Loop = {
+      layer: "", closed: true,
+      segs: [line(0, 0, 120, 0), line(120, 0, 120, 50), line(120, 50, 70, 50),
+        arc(67, 50, 3, 0, 3 * Math.PI / 2, true), line(67, 47, 60, 50),
+        line(60, 50, 0, 50), line(0, 50, 0, 0)],
+    };
+    expect(stats(knob, -2).n).toBeLessThanOrEqual(1);
+    for (const d of [-3, -5, -6.35]) {
+      const s = stats(cusp(), d);
+      expect(s.n === 0 || (s.n === 1 && s.area > 3800 && s.area < 5100)).toBe(true);
+    }
+    // Narrow step w <= 2|d|: west vertex arc crosses/tangents the
+    // step offset — residual, never invents area past analytic.
+    for (const w of [2, 3, 4]) {
+      const lobes = offsetLoopAll(cusp(3, w), -2);
+      const total = lobeAreas(lobes).reduce((x, y) => x + y, 0);
+      expect(total).toBeLessThan(5400);
+    }
+  });
+
+  test("controls unmoved: outward cusp, surviving single bump", () => {
+    const a = stats(cusp(), 2);
+    expect(a.n).toBe(1);
+    expect(Math.abs(a.area - 6770.3)).toBeLessThan(2);
+    const b = stats(cusp(), 1);
+    expect(b.n).toBe(1);
+    expect(Math.abs(b.area - 6411.12)).toBeLessThan(2);
+    const bump: Loop = {
+      layer: "", closed: true,
+      segs: [line(0, 0, 120, 0), line(120, 0, 120, 50), line(120, 50, 70, 50),
+        arc(67, 50, 3, 0, Math.PI, true), line(64, 50, 0, 50), line(0, 50, 0, 0)],
+    };
+    const c = stats(bump, -2);
+    expect(c.n).toBe(1);
+    expect(Math.abs(c.area - 5343.29)).toBeLessThan(2);
+  });
+
+  test("legit vanish stays [] and hostile d never invents geometry", () => {
+    const tiny = polyLoop([{ x: 0, y: 0 }, { x: 0.4, y: 0 }, { x: 0.4, y: 0.4 }, { x: 0, y: 0.4 }]);
+    expect(offsetLoopAll(tiny, -0.25)).toEqual([]);
+    expect(offsetLoopAll(cusp(), -100)).toEqual([]);
+    expect(offsetLoopAll(cusp(), NaN)).toEqual([]);
+    expect(offsetLoopAll(cusp(), Infinity)).toEqual([]);
+    expect(offsetLoopAll(cusp(), -Infinity)).toEqual([]);
+  });
+
+  test("cross-shift: repeated/interleaved calls are byte-identical (no carried state)", () => {
+    const first = JSON.stringify(offsetLoopAll(cusp(), -2));
+    offsetLoopAll(cusp(3, 7, true), -2);
+    offsetLoopAll(cusp(), 2);
+    expect(JSON.stringify(offsetLoopAll(cusp(), -2))).toBe(first);
+    expect(first).not.toBe("[]");
+  });
+});
