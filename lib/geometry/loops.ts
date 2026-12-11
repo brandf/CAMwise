@@ -334,9 +334,18 @@ export function assemble(segs: Seg[]): Loop[] {
     }
     loops.push({ layer: "", segs: chain, closed });
   }
+  // Crossed chains: >=2 proper crossings subdivide into
+  // odd-winding faces (v426multicrossassemble); exactly-one
+  // crossing splits into its two lobes (v426bowtieassemble).
   const split = new Set<Loop>();
   const expanded: Loop[] = [];
+  const faces: { pts: Pt[]; probe: Pt }[] = [];
   for (const loop of loops) {
+    const multi = loop.closed ? splitMultiCrossed(loop.segs) : null;
+    if (multi) {
+      for (const pts of multi) faces.push({ pts, probe: faceProbe(pts) });
+      continue;
+    }
     const lobes = loop.closed ? splitCrossedChain(loop.segs) : null;
     if (!lobes) {
       expanded.push(loop);
@@ -354,13 +363,221 @@ export function assemble(segs: Seg[]): Loop[] {
     const pts = loopPoints(lobe);
     const depth = kept.filter(
       (other) => other !== lobe && other.closed && lobeInsideLoop(pts, loopPoints(other)),
-    ).length;
+    ).length + faces.filter((fc) => lobeInsideLoop(pts, fc.pts)).length;
     const area = areaOf(pts);
     if ((depth % 2 === 0 && area < 0) || (depth % 2 === 1 && area > 0)) {
-      lobe.segs = [...lobe.segs].reverse().map((s) => segReverse(s));
+      lobe.segs = [...lobe.segs].reverse().map((sg) => segReverse(sg));
     }
   }
+  for (const fc of faces) {
+    let depth = 0;
+    for (const l of kept) if (pointInLoop(fc.probe, l)) depth++;
+    for (const g of faces) {
+      if (g !== fc && pointInPolygon(fc.probe, g.pts)) depth++;
+    }
+    const pts = depth % 2 ? [...fc.pts].reverse() : fc.pts;
+    kept.push({
+      layer: "",
+      closed: true,
+      segs: pts.map((p, j) => ({ kind: "line" as const, p1: p, p2: pts[(j + 1) % pts.length]! })),
+    });
+  }
   return kept;
+}
+
+/** Odd-winding faces (CCW point cycles) of a closed all-line
+ * chain with >= 2 proper crossings, or null to leave the
+ * chain exactly as chained. Edges split at the crossings,
+ * faces walk the half-edge graph keeping the face on the
+ * left, and winding numbers BFS outward from the outer face
+ * across each original-direction sub-edge (left face winds
+ * one more than right). Even-winding faces are holes in the
+ * even-odd reading and drop out. */
+function splitMultiCrossed(segs: Seg[]): Pt[][] | null {
+  const n = segs.length;
+  if (n < 5 || segs.some((s) => s.kind !== "line")) return null;
+  const v: Pt[] = segs.map((s) => (s as { p1: Pt }).p1);
+  if (v.some((p) => !Number.isFinite(p.x) || !Number.isFinite(p.y))) return null;
+  const edge = (i: number): [Pt, Pt] => [v[i]!, v[(i + 1) % n]!];
+  const nodes: Pt[] = [...v];
+  const splits: { t: number; node: number }[][] = v.map(() => []);
+  const crossings: Pt[] = [];
+  for (let i = 0; i < n; i++) {
+    const [a, b] = edge(i);
+    if (dist(a, b) < 1e-9) return null;
+    for (let j = i + 1; j < n; j++) {
+      if (j === i + 1 || (i === 0 && j === n - 1)) continue;
+      const [c, d] = edge(j);
+      if (
+        Math.max(a.x, b.x) < Math.min(c.x, d.x) ||
+        Math.max(c.x, d.x) < Math.min(a.x, b.x) ||
+        Math.max(a.y, b.y) < Math.min(c.y, d.y) ||
+        Math.max(c.y, d.y) < Math.min(a.y, b.y)
+      ) {
+        continue;
+      }
+      const r = { x: b.x - a.x, y: b.y - a.y };
+      const s = { x: d.x - c.x, y: d.y - c.y };
+      const den = r.x * s.y - r.y * s.x;
+      if (Math.abs(den) < 1e-12) {
+        // Parallel: collinear overlap/touch is degenerate.
+        const off = (c.x - a.x) * r.y - (c.y - a.y) * r.x;
+        if (Math.abs(off) >= 1e-9) continue;
+        const len2 = r.x * r.x + r.y * r.y;
+        const tc = ((c.x - a.x) * r.x + (c.y - a.y) * r.y) / len2;
+        const td = ((d.x - a.x) * r.x + (d.y - a.y) * r.y) / len2;
+        if (Math.max(tc, td) >= 0 && Math.min(tc, td) <= 1) return null;
+        continue;
+      }
+      const t = ((c.x - a.x) * s.y - (c.y - a.y) * s.x) / den;
+      const u = ((c.x - a.x) * r.y - (c.y - a.y) * r.x) / den;
+      if (t < 0 || t > 1 || u < 0 || u > 1) continue;
+      // Touching at an endpoint, or a crossing within the
+      // chaining tolerance of a vertex: not a proper crossing.
+      if (t * dist(a, b) < 0.01 || (1 - t) * dist(a, b) < 0.01) return null;
+      if (u * dist(c, d) < 0.01 || (1 - u) * dist(c, d) < 0.01) return null;
+      const p = { x: a.x + t * r.x, y: a.y + t * r.y };
+      if (crossings.some((q) => dist(p, q) < 0.01)) return null; // concurrent
+      crossings.push(p);
+      const node = nodes.length;
+      nodes.push(p);
+      splits[i]!.push({ t, node });
+      splits[j]!.push({ t: u, node });
+    }
+  }
+  if (crossings.length < 2) return null;
+  // No vertex may repeat or sit on/near a nonadjacent edge.
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < n; j++) {
+      if (j === i || j === (i + 1) % n || i === (j + 1) % n) continue;
+      const [c, d] = edge(j);
+      if (
+        v[i]!.x < Math.min(c.x, d.x) - 0.01 ||
+        v[i]!.x > Math.max(c.x, d.x) + 0.01 ||
+        v[i]!.y < Math.min(c.y, d.y) - 0.01 ||
+        v[i]!.y > Math.max(c.y, d.y) + 0.01
+      ) {
+        continue;
+      }
+      if (pointSegDist(v[i]!, c, d) < 0.01) return null;
+    }
+  }
+  // Sub-edges in original chain direction.
+  const sub: [number, number][] = [];
+  for (let i = 0; i < n; i++) {
+    const seq = [i, ...splits[i]!.sort((p, q) => p.t - q.t).map((s) => s.node), (i + 1) % n];
+    for (let k = 0; k + 1 < seq.length; k++) sub.push([seq[k]!, seq[k + 1]!]);
+  }
+  const out = new Map<number, number[]>();
+  for (const [a, b] of sub) {
+    out.set(a, [...(out.get(a) ?? []), b]);
+    out.set(b, [...(out.get(b) ?? []), a]);
+  }
+  for (const [a, bs] of out) {
+    bs.sort(
+      (p, q) =>
+        Math.atan2(nodes[p]!.y - nodes[a]!.y, nodes[p]!.x - nodes[a]!.x) -
+        Math.atan2(nodes[q]!.y - nodes[a]!.y, nodes[q]!.x - nodes[a]!.x),
+    );
+  }
+  // Face on the left: at each node take the outgoing edge
+  // preceding the reverse edge in CCW angular order.
+  const faces: number[][] = [];
+  const leftFace = new Map<string, number>();
+  const seen = new Set<string>();
+  for (const [a, b] of sub) {
+    for (const start of [
+      [a, b],
+      [b, a],
+    ] as [number, number][]) {
+      if (seen.has(`${start[0]}>${start[1]}`)) continue;
+      const cyc: number[] = [];
+      let cur = start;
+      while (!seen.has(`${cur[0]}>${cur[1]}`)) {
+        seen.add(`${cur[0]}>${cur[1]}`);
+        leftFace.set(`${cur[0]}>${cur[1]}`, faces.length);
+        cyc.push(cur[0]);
+        const bs = out.get(cur[1])!;
+        cur = [cur[1], bs[(bs.indexOf(cur[0]) - 1 + bs.length) % bs.length]!];
+        if (cyc.length > sub.length * 2) return null;
+      }
+      faces.push(cyc);
+    }
+  }
+  const areas = faces.map((cyc) => areaOf(cyc.map((i) => nodes[i]!)));
+  const outer = areas.indexOf(Math.min(...areas));
+  if (areas[outer]! >= 0) return null;
+  const wind: (number | null)[] = faces.map(() => null);
+  wind[outer] = 0;
+  const queue = [outer];
+  const adj: [number, number][][] = faces.map(() => []);
+  for (const [a, b] of sub) {
+    const lf = leftFace.get(`${a}>${b}`)!;
+    const rf = leftFace.get(`${b}>${a}`)!;
+    adj[lf]!.push([rf, -1]);
+    adj[rf]!.push([lf, 1]);
+  }
+  while (queue.length) {
+    const f = queue.pop()!;
+    for (const [g, d] of adj[f]!) {
+      if (wind[g] === null) {
+        wind[g] = wind[f]! + d;
+        queue.push(g);
+      }
+    }
+  }
+  if (wind.some((w) => w === null)) return null;
+  const odd: Pt[][] = [];
+  faces.forEach((cyc, fi) => {
+    if (Math.abs(wind[fi]!) % 2 !== 1 || areas[fi]! <= 1e-6) return;
+    // Start at an original vertex when the face has one:
+    // downstream nesting probes the first point, and a
+    // crossing lies on a sibling face's boundary.
+    const rot = cyc.findIndex((i) => i < n);
+    const seq = rot > 0 ? [...cyc.slice(rot), ...cyc.slice(0, rot)] : cyc;
+    odd.push(seq.map((i) => nodes[i]!));
+  });
+  return odd.length ? odd : null;
+}
+
+function pointSegDist(p: Pt, a: Pt, b: Pt): number {
+  const r = { x: b.x - a.x, y: b.y - a.y };
+  const len2 = r.x * r.x + r.y * r.y;
+  const t = len2 ? Math.max(0, Math.min(1, ((p.x - a.x) * r.x + (p.y - a.y) * r.y) / len2)) : 0;
+  return Math.hypot(p.x - (a.x + t * r.x), p.y - (a.y + t * r.y));
+}
+
+/** A point strictly inside a CCW face cycle (ear centroid). */
+function faceProbe(pts: Pt[]): Pt {
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i]!;
+    const b = pts[(i + 1) % pts.length]!;
+    const c = pts[(i + 2) % pts.length]!;
+    const cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
+    if (cross <= 0) continue;
+    const probe = { x: (a.x + b.x + c.x) / 3, y: (a.y + b.y + c.y) / 3 };
+    if (pointInPolygon(probe, pts)) return probe;
+  }
+  return pts[0]!;
+}
+
+function pointInPolygon(p: Pt, pts: Pt[]): boolean {
+  for (let i = 0; i < pts.length; i++) {
+    if (pointSegDist(p, pts[i]!, pts[(i + 1) % pts.length]!) < 1e-9) return false;
+  }
+  let inside = false;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i]!;
+    const b = pts[(i + 1) % pts.length]!;
+    if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+function pointInLoop(p: Pt, loop: Loop): boolean {
+  return pointInPolygon(p, loopPoints(loop));
 }
 
 // The loop helpers (signed area, winding, offsetting, the
