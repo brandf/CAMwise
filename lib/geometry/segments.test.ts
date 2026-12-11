@@ -1329,6 +1329,8 @@ describe("contourFactors degenerate source cap (v426sharpsourcecap)", () => {
     kinkJoinsOut: [],
     arcBites: [],
     islandShortSegments: [],  };
+    arcBiteChains: [],
+  };
 
   test("spike past the cap emits the Steiner tuple, not 200004/200010.283", () => {
     expect(contourFactors(poly([[0, 0], [100, 0.001], [0, 0.002]]))).toEqual(steiner);
@@ -1880,6 +1882,9 @@ describe("filletedTipArcs (v426hairpinfilletedtip / v426hairpintipouter)", () =>
       line(30, 30, 50, 30), line(50, 30, 50, 50),
       line(50, 50, 30, 50), line(30, 50, 30, 30),
     ])).toEqual([]);
+  });
+});
+
 // contourFactors arcBiteChains (v426twobiteshared,
 // arcbitemouth §4.3): a semicircular bite whose neighbour
 // is an arc, or two bites sharing a neighbour line, carry
@@ -1922,7 +1927,9 @@ describe("contourFactors arcBiteChains (v426twobiteshared)", () => {
   });
 
   test("CW listing records the identical chain", () => {
-    const cw = [...twoBites].reverse();
+    const cw: ClassSeg[] = [...twoBites].reverse().map((seg) =>
+      seg.kind === "line" ? { kind: "line" as const, p1: seg.p2, p2: seg.p1 } : seg,
+    );
     expect(r3(contourFactors(cw).arcBiteChains)).toEqual(
       r3(contourFactors(twoBites).arcBiteChains),
     );

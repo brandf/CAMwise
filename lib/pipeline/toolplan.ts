@@ -6377,7 +6377,36 @@ export function estPocket(
  * prices nothing — the factor/bound stands. Composition:
  * the bounded bite term (v426concavearcbite, awaiting
  * stack) is gated to bites WITHOUT an applying record (radius-multiset match), or the
- * recorded bite subtracts twice. */
+ * recorded bite subtracts twice.
+ *
+ * Bite chains (v426twobiteshared, arcbitemouth §4.3):
+ * contour_arc_bite_chains carries the shared-line
+ * decomposition for two bites sharing a neighbour line
+ * (factor over flown 7.401 at d6.35, r3+r5 shared32), a
+ * bite with a tangent arc neighbour (convex R8 over
+ * 7.180), and a tangent arc past the neighbour line
+ * (concave R8 over 4.392) — the forms a single-bite
+ * neighbour record cannot carry. The correction is the
+ * local factor contribution (element lengths, arc sweeps
+ * theta*d, internal junction 2tan(turn/2)d, plus the cap
+ * adjustment (min(F,2pi*loops)-F)d once) minus the flown
+ * local chain, replicated from offsetLoopRaw's joins
+ * between the kept offset elements in moves-length
+ * semantics; reflex far junctions shift the boundary by
+ * d*tan(far/2), added back as sNext-sPrev (the
+ * arcbitemouth convention). Exact on the sweep (14 shapes
+ * x d step 0.25, resid <=0.0001 at rMax <= d <= 2*rMax;
+ * a concave arc element only while d <= R, before its
+ * vanish term fires — past R the vanish term stands
+ * alone). Below rMax and past 2*rMax the factor/bound
+ * stands. A record with no matching contour_arcs entries,
+ * a kinked arc junction, an arc-both-sides bite, or
+ * hostile values prices nothing. Composition: the cap
+ * adjustment is counted once across bite mechanisms, and
+ * the bounded bite term (v426concavearcbite) gates to
+ * bites without a valid matched chain record (radius-
+ * multiset match, recorded below), or a recorded bite
+ * subtracts twice. */
 function outerContourPerim(
   e: PlanInputLayer["est"],
   perim: number,
@@ -6794,6 +6823,7 @@ function outerContourPerim(
       exact += bridge;
     }
   }
+  let capAdjustmentCounted = false;
   // Composition (v426arcbitemouth §5): the exact bite form
   // below supersedes concavearcbite's bounded term for a
   // recorded bite it actually prices (plausible record,
@@ -6827,11 +6857,363 @@ function outerContourPerim(
       exactBiteRadii.push(r);
     }
   }
+  // Bite chains (v426twobiteshared, see above): per
+  // recorded cluster at rMax <= d <= 2*rMax, subtract the
+  // local factor contribution minus the flown local chain,
+  // replicated from offsetLoopRaw's joins between the kept
+  // offset elements (bites drop at d >= r; a concave arc
+  // element prices only while d <= R, before its vanish
+  // term above fires). The cap adjustment is counted once,
+  // however many chains apply. Records must consume
+  // matching contour_arcs entries (bite radii, arc
+  // theta/radius, within rounding) — an unmatched or
+  // hostile record prices nothing.
+  const arcPool = (Array.isArray(e.contour_arcs) ? e.contour_arcs : [])
+    .filter((a) => Array.isArray(a))
+    .map(([theta, r]) => ({ theta, r, used: false, recorded: false }));
+  let chainCorrection = 0;
+  let chainApplied = 0;
+  for (const rec of Array.isArray(e.contour_arc_bite_chains)
+    ? e.contour_arc_bite_chains
+    : []) {
+    if (!Array.isArray(rec) || rec.length < 13 || (rec.length - 1) % 4 !== 0) continue;
+    const nEl = (rec.length - 1) / 4;
+    if (nEl > 15 || !rec.every((v) => typeof v === "number" && Number.isFinite(v))) continue;
+    const farPrev = rec[0]!;
+    if (Math.abs(farPrev) > Math.PI - 0.05) continue;
+    interface ChainEl { kind: number; size: number; theta: number; turn: number }
+    const els: ChainEl[] = [];
+    let valid = true;
+    for (let i = 0; i < nEl; i++) {
+      const kind = rec[1 + 4 * i]!;
+      const size = rec[2 + 4 * i]!;
+      const theta = rec[3 + 4 * i]!;
+      const turn = rec[4 + 4 * i]!;
+      if ((kind !== 0 && kind !== 1) || !(size > 0) || size > 10000 ||
+          Math.abs(turn) > Math.PI - 0.05) valid = false;
+      if (kind === 0 && Math.abs(theta) > 0.001) valid = false;
+      if (kind === 1 && (Math.abs(theta) <= 0.01 || theta < -Math.PI - 0.01 ||
+          theta > Math.PI + 0.01)) valid = false;
+      els.push({ kind, size, theta, turn });
+    }
+    if (!valid || els[0]!.kind !== 0 || els[nEl - 1]!.kind !== 0) continue;
+    const isBiteEl = (el: ChainEl): boolean =>
+      el.kind === 1 && el.theta <= -Math.PI + 0.01 && el.theta >= -Math.PI - 0.01;
+    const bites = els.filter(isBiteEl);
+    const arcEls = els.filter((el) => el.kind === 1 && !isBiteEl(el));
+    // A single line-neighbour bite is the single-bite
+    // record's form (v426arcbitemouth) — never price it
+    // here, or a composed tree subtracts it twice.
+    if (bites.length === 0 || bites.length > 6) continue;
+    if (bites.length === 1 && arcEls.length === 0) continue;
+    const rMax = Math.max(...bites.map((el) => el.size));
+    // Tangent arc junctions only (a kinked arc junction's
+    // kinkJoinsOut excess is already in the factor), and no
+    // bite with arc neighbours on both sides (arc-arc join
+    // candidate flips — residual, no record emitted).
+    for (let i = 0; i < nEl; i++) {
+      const el = els[i]!;
+      if (el.kind === 1 && !isBiteEl(el)) {
+        if (i === 0 || Math.abs(els[i - 1]!.turn) > 0.021 || Math.abs(el.turn) > 0.021) {
+          valid = false;
+        }
+      }
+      if (isBiteEl(el) && i > 0 && i + 1 < nEl &&
+          els[i - 1]!.kind === 1 && els[i + 1]!.kind === 1) valid = false;
+    }
+    if (!valid) continue;
+    // Match contour_arcs entries before pricing anything.
+    const matched: number[] = [];
+    for (const el of els) {
+      if (el.kind !== 1) continue;
+      const idx = arcPool.findIndex((a, ai) =>
+        !a.used && !matched.includes(ai) &&
+        Math.abs(a.r - el.size) <= 0.01 &&
+        (isBiteEl(el)
+          ? a.theta <= -Math.PI + 0.01 && a.theta >= -Math.PI - 0.01
+          : Math.abs(a.theta - el.theta) <= 0.01));
+      if (idx < 0) { valid = false; break; }
+      matched.push(idx);
+    }
+    if (!valid) continue;
+    // Valid matched record: its bites are recorded for the
+    // bounded-bite gate below even outside the pricing
+    // window (inert pins stand at the factor).
+    for (const idx of matched) arcPool[idx]!.recorded = true;
+    if (d < rMax || d > 2 * rMax) continue;
+    if (arcEls.some((el) => el.theta < 0 && d > el.size)) continue;
+    // Reconstruct the chain in a canonical frame (start at
+    // the origin, first element heading +x) and offset each
+    // element outward by d; dropped bites leave the kept
+    // neighbours to join across the mouth.
+    interface Pt { x: number; y: number }
+    interface Orig extends ChainEl { entry: Pt; exit: Pt; entryDir: number; centre: Pt | null }
+    const orig: Orig[] = [];
+    let pos: Pt = { x: 0, y: 0 };
+    let dir = 0;
+    for (const el of els) {
+      const entry = { ...pos };
+      const entryDir = dir;
+      let exit: Pt;
+      let centre: Pt | null = null;
+      if (el.kind === 0) {
+        exit = { x: pos.x + el.size * Math.cos(dir), y: pos.y + el.size * Math.sin(dir) };
+      } else {
+        const sgn = Math.sign(el.theta);
+        centre = {
+          x: pos.x + sgn * el.size * -Math.sin(dir),
+          y: pos.y + sgn * el.size * Math.cos(dir),
+        };
+        const rel = { x: pos.x - centre.x, y: pos.y - centre.y };
+        exit = {
+          x: centre.x + rel.x * Math.cos(el.theta) - rel.y * Math.sin(el.theta),
+          y: centre.y + rel.x * Math.sin(el.theta) + rel.y * Math.cos(el.theta),
+        };
+        dir += el.theta;
+      }
+      orig.push({ ...el, entry, exit, entryDir, centre });
+      pos = exit;
+      dir += el.turn;
+    }
+    interface Off {
+      idx: number; kind: number;
+      p1?: Pt; p2?: Pt; c?: Pt; r?: number; a0?: number; a1?: number; ccw?: boolean;
+    }
+    const kept: Off[] = [];
+    orig.forEach((o, idx) => {
+      if (o.kind === 0) {
+        const u = { x: Math.cos(o.entryDir), y: Math.sin(o.entryDir) };
+        const nrm = { x: u.y, y: -u.x };
+        kept.push({
+          idx, kind: 0,
+          p1: { x: o.entry.x + d * nrm.x, y: o.entry.y + d * nrm.y },
+          p2: { x: o.exit.x + d * nrm.x, y: o.exit.y + d * nrm.y },
+        });
+      } else {
+        const rOff = o.size + Math.sign(o.theta) * d;
+        if (rOff <= 1e-9) return; // dropped bite / vanished arc
+        const a0 = Math.atan2(o.entry.y - o.centre!.y, o.entry.x - o.centre!.x);
+        kept.push({ idx, kind: 1, c: o.centre!, r: rOff, a0, a1: a0 + o.theta, ccw: o.theta > 0 });
+      }
+    });
+    if (!kept.length) continue;
+    const farNext = els[nEl - 1]!.turn;
+    const sPrev = farPrev < 0 ? d * Math.tan(farPrev / 2) : 0;
+    const sNext = farNext < 0 ? d * Math.tan(farNext / 2) : 0;
+    const first = kept[0]!;
+    const lastK = kept[kept.length - 1]!;
+    if (first.kind === 0) {
+      const o = orig[first.idx]!;
+      first.p1 = {
+        x: first.p1!.x + sPrev * Math.cos(o.entryDir),
+        y: first.p1!.y + sPrev * Math.sin(o.entryDir),
+      };
+    }
+    if (lastK.kind === 0) {
+      const o = orig[lastK.idx]!;
+      lastK.p2 = {
+        x: lastK.p2!.x + sNext * Math.cos(o.entryDir),
+        y: lastK.p2!.y + sNext * Math.sin(o.entryDir),
+      };
+    }
+    const startOf = (o: Off): Pt => o.kind === 0
+      ? o.p1!
+      : { x: o.c!.x + o.r! * Math.cos(o.a0!), y: o.c!.y + o.r! * Math.sin(o.a0!) };
+    const endOf = (o: Off): Pt => o.kind === 0
+      ? o.p2!
+      : { x: o.c!.x + o.r! * Math.cos(o.a1!), y: o.c!.y + o.r! * Math.sin(o.a1!) };
+    const onSeg = (p: Pt, o: Off, tol: number): boolean => {
+      if (o.kind === 0) {
+        const vx = o.p2!.x - o.p1!.x;
+        const vy = o.p2!.y - o.p1!.y;
+        const len = Math.hypot(vx, vy);
+        if (!len) return Math.hypot(p.x - o.p1!.x, p.y - o.p1!.y) <= tol;
+        const t = ((p.x - o.p1!.x) * vx + (p.y - o.p1!.y) * vy) / len;
+        const perp = Math.abs((p.x - o.p1!.x) * vy - (p.y - o.p1!.y) * vx) / len;
+        return perp <= tol && t >= -tol && t <= len + tol;
+      }
+      const norm = (a: number): number => ((a % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+      const ang = Math.atan2(p.y - o.c!.y, p.x - o.c!.x);
+      const span = o.ccw ? norm(o.a1! - o.a0!) || 2 * Math.PI : norm(o.a0! - o.a1!) || 2 * Math.PI;
+      const rel = o.ccw ? norm(ang - o.a0!) : norm(o.a0! - ang);
+      const arcTol = tol / Math.max(1e-9, o.r!);
+      return rel <= span + arcTol || rel >= 2 * Math.PI - arcTol;
+    };
+    const candidates = (a: Off, b: Off): Pt[] => {
+      const out: Pt[] = [];
+      const lineCircle = (l: Off, c: Off): void => {
+        const vx = l.p2!.x - l.p1!.x;
+        const vy = l.p2!.y - l.p1!.y;
+        const l2 = vx * vx + vy * vy;
+        if (!l2) return;
+        const t = ((c.c!.x - l.p1!.x) * vx + (c.c!.y - l.p1!.y) * vy) / l2;
+        const px = l.p1!.x + t * vx;
+        const py = l.p1!.y + t * vy;
+        const h2 = c.r! * c.r! - ((c.c!.x - px) ** 2 + (c.c!.y - py) ** 2);
+        if (h2 < 0) return;
+        const h = Math.sqrt(h2) / Math.sqrt(l2);
+        out.push({ x: px + h * vx, y: py + h * vy }, { x: px - h * vx, y: py - h * vy });
+      };
+      if (a.kind === 0 && b.kind === 0) {
+        const u = { x: a.p2!.x - a.p1!.x, y: a.p2!.y - a.p1!.y };
+        const v = { x: b.p2!.x - b.p1!.x, y: b.p2!.y - b.p1!.y };
+        const den = u.x * v.y - u.y * v.x;
+        // Near-parallel neighbours are the flat/slanted form:
+        // rounded (3 dp) turns make exactly-parallel lines
+        // read den ~1e-3 of scale with a spurious intersection
+        // inside the join tolerance (arcbitemouth lesson).
+        if (Math.abs(den) > 0.002 * Math.hypot(u.x, u.y) * Math.hypot(v.x, v.y)) {
+          const sPar = ((b.p1!.x - a.p1!.x) * v.y - (b.p1!.y - a.p1!.y) * v.x) / den;
+          out.push({ x: a.p1!.x + sPar * u.x, y: a.p1!.y + sPar * u.y });
+        }
+      } else if (a.kind === 0) lineCircle(a, b);
+      else if (b.kind === 0) lineCircle(b, a);
+      else {
+        const dd = Math.hypot(b.c!.x - a.c!.x, b.c!.y - a.c!.y);
+        if (dd >= 1e-9 && dd <= a.r! + b.r! && dd >= Math.abs(a.r! - b.r!)) {
+          const t = (a.r! * a.r! - b.r! * b.r! + dd * dd) / (2 * dd);
+          const h = Math.sqrt(Math.max(0, a.r! * a.r! - t * t));
+          const mx = a.c!.x + ((b.c!.x - a.c!.x) * t) / dd;
+          const my = a.c!.y + ((b.c!.y - a.c!.y) * t) / dd;
+          const rx = (-(b.c!.y - a.c!.y) * h) / dd;
+          const ry = ((b.c!.x - a.c!.x) * h) / dd;
+          out.push({ x: mx + rx, y: my + ry }, { x: mx - rx, y: my - ry });
+        }
+      }
+      return out;
+    };
+    // Simulate offsetLoopRaw's joins between consecutive
+    // kept elements, in moves-length semantics (a line
+    // counts the diagonal from the previous end, an arc
+    // counts its sweep; the gap before an arc is not flown).
+    interface OutSeg { kind: number; p2?: Pt; c?: Pt; r?: number; a0?: number; a1?: number; ccw?: boolean }
+    const out: OutSeg[] = [];
+    const pushOff = (o: Off): void => {
+      out.push(o.kind === 0
+        ? { kind: 0, p2: { ...o.p2! } }
+        : { kind: 1, c: o.c, r: o.r, a0: o.a0, a1: o.a1, ccw: o.ccw });
+    };
+    pushOff(kept[0]!);
+    for (let i = 1; i < kept.length; i++) {
+      const prev = kept[i - 1]!;
+      const cur = kept[i]!;
+      const vertex = orig[prev.idx]!.exit;
+      const tol = 2 * d + 5;
+      const cands = candidates(prev, cur)
+        .filter((p) => onSeg(p, prev, tol) && onSeg(p, cur, tol))
+        .sort((x, y) =>
+          Math.hypot(x.x - vertex.x, x.y - vertex.y) -
+          Math.hypot(y.x - vertex.x, y.y - vertex.y));
+      let join: Pt | undefined = cands[0];
+      const miter = join;
+      // Adjacent convex junction: the generator flies a
+      // round join (plain arc / detour) when the miter
+      // stands off the vertex by more than d + 0.01. Tangent
+      // arc junctions and dropped-bite mouths never reach
+      // this branch on an emitted record.
+      if (join && cur.idx === prev.idx + 1 && orig[prev.idx]!.turn > 0 &&
+          Math.hypot(join.x - vertex.x, join.y - vertex.y) > d + 0.01) {
+        join = undefined;
+      }
+      const trimLast = (p: Pt): void => {
+        const l = out[out.length - 1]!;
+        if (l.kind === 0) l.p2 = { ...p };
+        else {
+          let a = Math.atan2(p.y - l.c!.y, p.x - l.c!.x);
+          while (a - l.a1! > Math.PI) a -= 2 * Math.PI;
+          while (a - l.a1! < -Math.PI) a += 2 * Math.PI;
+          l.a1 = a;
+        }
+      };
+      if (join) {
+        trimLast(join);
+        if (cur.kind === 0) out.push({ kind: 0, p2: { ...cur.p2! } });
+        else {
+          let a = Math.atan2(join.y - cur.c!.y, join.x - cur.c!.x);
+          while (a - cur.a0! > Math.PI) a -= 2 * Math.PI;
+          while (a - cur.a0! < -Math.PI) a += 2 * Math.PI;
+          out.push({ kind: 1, c: cur.c, r: cur.r, a0: a, a1: cur.a1, ccw: cur.ccw });
+        }
+      } else if (miter && onSeg(miter, prev, 0.01) && onSeg(miter, cur, 0.01)) {
+        const pe = endOf(prev);
+        const cs = startOf(cur);
+        trimLast(miter);
+        if (Math.hypot(pe.x - miter.x, pe.y - miter.y) > 1e-6) out.push({ kind: 0, p2: pe });
+        if (Math.hypot(cs.x - pe.x, cs.y - pe.y) > 1e-6) {
+          out.push({
+            kind: 1, c: vertex, r: d,
+            a0: Math.atan2(pe.y - vertex.y, pe.x - vertex.x),
+            a1: Math.atan2(cs.y - vertex.y, cs.x - vertex.x),
+            ccw: true,
+          });
+        }
+        if (Math.hypot(miter.x - cs.x, miter.y - cs.y) > 1e-6) out.push({ kind: 0, p2: miter });
+        pushOff(cur);
+      } else {
+        const pe = endOf(prev);
+        const cs = startOf(cur);
+        if (Math.hypot(cs.x - pe.x, cs.y - pe.y) > 1e-6) {
+          out.push({
+            kind: 1, c: vertex, r: d,
+            a0: Math.atan2(pe.y - vertex.y, pe.x - vertex.x),
+            a1: Math.atan2(cs.y - vertex.y, cs.x - vertex.x),
+            ccw: true,
+          });
+        }
+        pushOff(cur);
+      }
+    }
+    let flownLocal = 0;
+    let curPt = startOf(kept[0]!);
+    for (const o of out) {
+      if (o.kind === 0) {
+        flownLocal += Math.hypot(o.p2!.x - curPt.x, o.p2!.y - curPt.y);
+        curPt = o.p2!;
+      } else {
+        const norm = (a: number): number => ((a % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+        const span = o.ccw
+          ? norm(o.a1! - o.a0!) || 2 * Math.PI
+          : norm(o.a0! - o.a1!) || 2 * Math.PI;
+        flownLocal += o.r! * span;
+        curPt = { x: o.c!.x + o.r! * Math.cos(o.a1!), y: o.c!.y + o.r! * Math.sin(o.a1!) };
+      }
+    }
+    let localFactor = 0;
+    els.forEach((el, i) => {
+      localFactor += el.kind === 0 ? el.size : Math.abs(el.theta) * el.size;
+      if (el.kind === 1) localFactor += el.theta * d;
+      if (i < nEl - 1) localFactor += 2 * Math.tan(el.turn / 2) * d;
+    });
+    const correction = localFactor - flownLocal + sNext - sPrev;
+    // Hostile bound: a legit correction is bite-scale, not
+    // outline-scale — an invented record that would
+    // subtract more than the bites' own arc length plus
+    // join slack prices nothing.
+    const bound = bites.reduce((s, el) => s + Math.PI * el.size + 2 * d, 0) +
+      arcEls.length * 2 * d;
+    if (!Number.isFinite(correction) || Math.abs(correction) > bound) continue;
+    for (const idx of matched) arcPool[idx]!.used = true;
+    chainCorrection += correction;
+    chainApplied++;
+  }
+  if (chainApplied > 0) {
+    exact -= chainCorrection;
+    if (!capAdjustmentCounted) {
+      exact -= (factor - factorUncapped) * d;
+      capAdjustmentCounted = true;
+    }
+  }
   // Semicircular-bite vanish (v426concavearcbite, see above):
   // past d = r the bite arc drops and the moves fly the gap
-  // chord; subtract the bounded moves term per theta = -pi arc.
-  for (const [theta, r] of e.contour_arcs ?? []) {
-    if (theta <= -Math.PI && theta >= -Math.PI - 0.01 && r > 0 && d >= r) {
+  // chord; subtract the bounded moves term per theta = -pi arc
+  // WITHOUT a valid matched record (single-bite exact form
+  // or bite chain) — a recorded bite is priced by its exact
+  // decomposition (or stands at the factor outside its
+  // window), never both.
+  for (const a of arcPool) {
+    const theta = a.theta;
+    const r = a.r;
+    if (!a.recorded && theta <= -Math.PI && theta >= -Math.PI - 0.01 && r > 0 && d >= r) {
       const recorded = exactBiteRadii.findIndex(
         (br) => Math.abs(br - r) <= 0.01,
       );
@@ -6956,6 +7338,11 @@ function outerContourPerim(
   }
   if (biteApplied > 0) {
     exact -= biteCorrection + (factor - uncappedFactor) * d;
+    exact -= biteCorrection;
+    if (!capAdjustmentCounted) {
+      exact -= (factor - factorUncapped) * d;
+      capAdjustmentCounted = true;
+    }
   }
   return Number.isFinite(exact) && exact > 0 ? exact : steiner;
 }

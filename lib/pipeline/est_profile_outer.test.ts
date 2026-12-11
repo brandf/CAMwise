@@ -1269,6 +1269,8 @@ describe("hook concave arc bound (v426hookarcbite)", () => {
     });
     expect(estProfile(tiny, makeEndmill(12.7, st), st)).toBeCloseTo(9.348, 3);
   });
+});
+
 // Bite chains (v426twobiteshared, arcbitemouth §4.3):
 // arc-neighbour bites and two bites sharing a neighbour
 // line carry no single-bite record; the factor over-prices
@@ -1280,8 +1282,10 @@ describe("hook concave arc bound (v426hookarcbite)", () => {
 // rMax <= d <= 2*rMax (concave arc element only d < R,
 // where the concave-vanish term has not fired). Pins from
 // flown (offsetLoopAll moves, battery §0): profile charges
-// 3 contours, finish 2, feed 30. RED on the base: the
-// record is ignored and the factor price stands.
+// 3 contours, finish 2, feed 30; classifier-rounded
+// (3 dp) fields sit ~0.03 mm/contour under flown, as the
+// other contour pins. RED on the base: the record is
+// ignored and the factor price stands.
 describe("estProfile/estFinish bite chains (v426twobiteshared)", () => {
   const tool10 = makeEndmill(10, st);
   const tool127 = makeEndmill(12.7, st);
@@ -1300,12 +1304,12 @@ describe("estProfile/estFinish bite chains (v426twobiteshared)", () => {
     ...extra,
   });
 
-  test("twoBites EM10/EM12.70: exact 28.702/29.720, not factor 29.432/30.460", () => {
+  test("twoBites EM10/EM12.70: exact 28.699/29.716, not factor 29.432/30.460", () => {
     const L = twoEst({ contour_arc_bite_chains: twoChain });
-    expect(estProfile(L, tool10, st)).toBeCloseTo(28.702, 3);
-    expect(estProfile(L, tool127, st)).toBeCloseTo(29.720, 3);
-    expect(estFinish(L, tool10, st)).toBeCloseTo(16.515, 3);
-    expect(estFinish(L, tool127, st)).toBeCloseTo(17.073, 3);
+    expect(estProfile(L, tool10, st)).toBeCloseTo(28.699, 3);
+    expect(estProfile(L, tool127, st)).toBeCloseTo(29.716, 3);
+    expect(estFinish(L, tool10, st)).toBeCloseTo(16.513, 3);
+    expect(estFinish(L, tool127, st)).toBeCloseTo(17.071, 3);
   });
 
   test("twoBites inert below rMax and past 2*rMax: factor stands", () => {
@@ -1314,11 +1318,16 @@ describe("estProfile/estFinish bite chains (v426twobiteshared)", () => {
     expect(estProfile(L, tool254, st)).toBeCloseTo(35.297, 3); // d12.7 > 10
   });
 
-  test("twoBites without the record (stored): factor stands", () => {
-    expect(estProfile(twoEst(), tool127, st)).toBeCloseTo(30.460, 3);
+  test("twoBites without the record (stored): bounded bite term only", () => {
+    // Composed tree (cohort D): the concavearcbite bounded
+    // term prices unrecorded bites, so the no-record price
+    // is 29.694, not the factor 30.460; a valid matched
+    // chain record gates that term (exact pins above, inert
+    // factor pins above).
+    expect(estProfile(twoEst(), tool127, st)).toBeCloseTo(29.694, 3);
   });
 
-  test("arc-neighbour west EM10/EM12.70: exact 29.647/30.656", () => {
+  test("arc-neighbour west EM10/EM12.70: exact 29.645/30.653", () => {
     const L = layer({
       perimeter_mm: 218.274, depth_mm: 8, loop_count: 1,
       contour_sharp: 10, contour_round: 14.283,
@@ -1329,12 +1338,12 @@ describe("estProfile/estFinish bite chains (v426twobiteshared)", () => {
         1.571, 0, 25, 0, 1.571, 1, 5, -3.142, 0, 1, 8, 1.571, 0, 0, 37, 0, 1.571,
       ]],
     });
-    expect(estProfile(L, tool10, st)).toBeCloseTo(29.647, 3);
-    expect(estProfile(L, tool127, st)).toBeCloseTo(30.656, 3);
-    expect(estFinish(L, tool127, st)).toBeCloseTo(17.697, 3);
+    expect(estProfile(L, tool10, st)).toBeCloseTo(29.645, 3);
+    expect(estProfile(L, tool127, st)).toBeCloseTo(30.653, 3);
+    expect(estFinish(L, tool127, st)).toBeCloseTo(17.695, 3);
   });
 
-  test("far concave arc EM12.70: exact 33.335; past R the vanish term stands alone", () => {
+  test("far concave arc EM12.70: exact 33.331; past R the vanish term stands alone", () => {
     const est = {
       perimeter_mm: 242.274, depth_mm: 8, loop_count: 1,
       contour_sharp: 14, contour_round: 17.854,
@@ -1347,13 +1356,16 @@ describe("estProfile/estFinish bite chains (v426twobiteshared)", () => {
       0, 25, 0, 1.571, 1, 5, -3.142, 1.571, 0, 10, 0, 0,
       1, 8, -1.571, 0, 0, 12, 0, 1.571,
     ]];
-    expect(estProfile(layer({ ...est, contour_arc_bite_chains: chain }), tool127, st)).toBeCloseTo(33.335, 3);
-    // EM20 d10 = 2r but past concave R8: chain inert, price
-    // equals the no-record price (vanish term only, no
-    // double subtraction).
+    expect(estProfile(layer({ ...est, contour_arc_bite_chains: chain }), tool127, st)).toBeCloseTo(33.331, 3);
+    // EM20 d10 = 2r but past concave R8: chain inert and
+    // the recorded bite gates the bounded bite term, so the
+    // with-record price is the vanish-only 36.468; without
+    // the record the bounded term prices the bite (35.976).
+    // No double subtraction either way (cohort D composition).
     const tool20 = makeEndmill(20, st);
     expect(estProfile(layer({ ...est, contour_arc_bite_chains: chain }), tool20, st))
-      .toBeCloseTo(estProfile(layer(est), tool20, st), 9);
+      .toBeCloseTo(36.468, 3);
+    expect(estProfile(layer(est), tool20, st)).toBeCloseTo(35.976, 3);
   });
 
   test("hostile chain shapes price nothing, never throw, never under-price", () => {

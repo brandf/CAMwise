@@ -1095,6 +1095,26 @@ export interface LayerEstimate {
    * Absent means no early vanish or the record predates
    * the field: price as today, never invented. */
   contour_inward_max_mm?: number;
+  /** Bite-chain records (v426twobiteshared, arcbitemouth
+   * §4.3): one flat record per maximal semicircular-bite
+   * cluster a single-bite record cannot carry — two bites
+   * sharing a neighbour line, a bite with a tangent arc
+   * neighbour, or a tangent arc past the neighbour line.
+   * Record form [farPrev, (kind, size, theta, turnAfter)
+   * x elements] (mm / radians, CCW traversal): kind 0 line
+   * (size = length, theta 0), kind 1 arc (size = r, theta
+   * = signed sweep, a bite reads ~-pi); boundary elements
+   * are lines, farPrev/farNext (the last turnAfter) are
+   * the far junction turns. outerContourPerim replicates
+   * the generator's local joins from the record at
+   * rMax <= d <= 2*rMax (a concave arc element only while
+   * d < R, before its vanish term fires). Absent field (a
+   * layer predating it, or no recordable cluster) prices
+   * the factor / bounded bite term — the old residual.
+   * Emitted only when non-empty, like contour_arcs; the
+   * merge case concatenates per outline. */
+  contour_arc_bite_chains?: number[][];
+  return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, kinkJoins, outerNotches, outerVNotches, outerChannels, shortSegments, kinkJoinsOut, arcBites, arcBiteChains };
   /** Per-loop ring-fit records (V4.24 ringfit): one record per
    * pocket outline, in classifier order — the geometry the
    * estimator needs to price the bottom-level flat per loop

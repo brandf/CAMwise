@@ -2218,7 +2218,30 @@ function kinkJoinWindowsOut(
  * neighbour is an arc (two bites sharing a neighbour line
  * included) carries no record and keeps the bound; turns
  * near +-pi carry none either (tan explodes there).
- */
+ *
+ * `arcBiteChains` (v426twobiteshared, arcbitemouth §4.3)
+ * is the shared-line decomposition for the bite forms a
+ * single-bite neighbour record cannot carry: two bites
+ * sharing a neighbour line (factor over flown 7.401 at
+ * d6.35 for r3+r5 shared32), a bite with a tangent arc
+ * neighbour (convex R8 over 7.180), and a bite whose far
+ * neighbour is a tangent arc (concave R8 fillet over
+ * 4.392). One flat record per maximal bite cluster,
+ * [farPrev, (kind, size, theta, turnAfter) x elements] in
+ * CCW traversal — kind 0 line (size = length, theta 0),
+ * kind 1 arc (size = r, theta = signed sweep, a bite
+ * reads ~-pi) — boundary elements are lines and
+ * farPrev/farNext (the last turnAfter) are the far
+ * junction turns, the arcbitemouth boundary convention.
+ * A single bite with line neighbours/far neighbours
+ * carries NO chain (v426arcbitemouth owns that form; the
+ * emissions are disjoint), a bite with arc neighbours on
+ * both sides carries none either (the offset arc-arc join
+ * candidate flips at d=10 on the probed form — residual),
+ * and a kinked arc neighbour carries none (its
+ * kinkJoinsOut excess would double-count). outerContourPerim
+ * replicates the generator's local joins from the record
+ * at rMax <= d <= 2*rMax. */
 /** Degenerate contour-sharp cap (v426sharpsourcecap,
  * degenerateshrinkemit §4.2): the per-loop |sharp| bound the
  * consumers guard at (toolplan plausibleSharp, 1000/loop — a
@@ -2243,6 +2266,7 @@ export function contourFactors(segs: ClassSeg[]): {
   kinkJoinsOut: [number, number, number][];
   arcBites: [number, number, number, number, number, number, number][];
   islandShortSegments: number[];
+  arcBiteChains: number[][];
 } {
   // Expand polys into their chord lines (see the docstring) and
   // drop empty segs, keeping wire order.
@@ -2264,6 +2288,7 @@ export function contourFactors(segs: ClassSeg[]): {
   }
   const n = flat.length;
   if (n === 0) return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], islandShortSegments: [], outerLobes: [], outerTabs: [] };
+  if (n === 0) return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], arcBiteChains: [] };
   // A lone segment has no junction with itself, so it never
   // reaches the walk below: the wrap-around "next" seg would be
   // the seg itself, and the next-entry lookup picks the exit end
@@ -2292,6 +2317,10 @@ export function contourFactors(segs: ClassSeg[]): {
       return { sharp: 0, arcs: [[(sweep * Math.PI) / 180, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [], islandShortSegments: [], outerLobes: [], outerTabs: [] };
     }
     return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], islandShortSegments: [], outerLobes: [], outerTabs: [] };
+    if (s.kind === "circle") return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [], arcBiteChains: [] };
+      if (sweep >= 360 - 1e-9) return { sharp: 0, arcs: [[2 * Math.PI, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [], arcBiteChains: [] };
+      return { sharp: 0, arcs: [[(sweep * Math.PI) / 180, s.r]], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], kinkJoinsOut: [], shortSegments: [], arcBites: [], arcBiteChains: [] };
+    return { sharp: 0, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], arcBiteChains: [] };
   }
   // Winding from the chord-polygon signed area (arcs chorded by
   // their endpoints — the sign is what matters, and it is robust).
@@ -2474,6 +2503,7 @@ export function contourFactors(segs: ClassSeg[]): {
   // sharp (<= cap) is untouched.
   if (!Number.isFinite(result.sharp) || Math.abs(result.sharp) > DEGENERATE_CONTOUR_SHARP_CAP) {
     return { sharp: 2 * Math.PI, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], islandShortSegments: [], outerLobes: [], outerTabs: [] };
+    return { sharp: 2 * Math.PI, arcs: [], round: 0, roundJoins: [], kinkJoins: [], outerNotches: [], outerVNotches: [], outerChannels: [], shortSegments: [], kinkJoinsOut: [], arcBites: [], arcBiteChains: [] };
   }
   // Every vertex is covered (the last seg's exit joins the first
   // seg's entry by the wrap-around above). Normalise the winding.
@@ -3218,6 +3248,122 @@ function outerLobeRecords(
     out.push([c.w, c.len, c.fexc, clear, ...knots.flatMap(([d, p]) => [d, p])]);
   }
   return out;
+  // Bite-chain records (v426twobiteshared, see the
+  // docstring): maximal bite clusters read off the chosen
+  // walk, normalised to CCW traversal (a CW-listed loop
+  // reverses the element order and negates the turns, like
+  // the swing neighbours above).
+  const arcBiteChains: number[][] = [];
+  if (n >= 5) {
+    const thetaOf = new Map<number, number>();
+    result.arcs.forEach(([a], k) => {
+      const meta = result.arcMeta[k];
+      if (meta) thetaOf.set(meta.i, sign * a);
+    interface El { kind: number; size: number; theta: number; turn: number }
+    const els: El[] = [];
+    for (let j = 0; j < n; j++) {
+      // CCW element j is listed seg j (sign > 0) or listed
+      // seg n-1-j traversed backwards (sign < 0); its
+      // turnAfter is the listed turn at its exit junction,
+      // negated on a CW loop.
+      const i = sign > 0 ? j : n - 1 - j;
+      const seg = flat[i]!;
+      const turn = sign > 0 ? ws[i]!.turn : -ws[(i + n - 1) % n]!.turn;
+      if (seg.kind === "line") {
+        els.push({
+          kind: 0,
+          size: Math.hypot(ws[i]!.exit.x - ws[i]!.entry.x, ws[i]!.exit.y - ws[i]!.entry.y),
+          theta: 0,
+          turn,
+      } else if (seg.kind === "arc") {
+        els.push({ kind: 1, size: seg.r, theta: thetaOf.get(i) ?? 0, turn });
+      } else {
+        els.push({ kind: 2, size: 0, theta: 0, turn });
+    const at = (j: number): El => els[((j % n) + n) % n]!;
+    const isBite = (e: El): boolean =>
+      e.kind === 1 && e.theta <= -Math.PI + 1e-9 && e.theta >= -Math.PI - 0.01;
+    const isArc = (e: El): boolean =>
+      e.kind === 1 && !isBite(e) && Math.abs(e.theta) > 0.01 &&
+      e.theta > -Math.PI + 0.01 && e.theta <= Math.PI + 0.01;
+    const tangent = (turn: number): boolean => Math.abs(turn) <= 0.02;
+    const seen = new Set<string>();
+    for (let seed = 0; seed < n; seed++) {
+      if (!isBite(at(seed))) continue;
+      let lo = seed;
+      let hi = seed;
+      // Expand right until a boundary line is included.
+      for (;;) {
+        if (hi - lo + 1 > n - 2) { ok = false; break; }
+        const next = at(hi + 1);
+        if (isBite(next)) { ok = false; break; } // arc-arc mouth
+        if (isArc(next)) {
+          if (!tangent(at(hi).turn) || !tangent(next.turn)) { ok = false; break; }
+          const beyond = at(hi + 2);
+          if (isBite(beyond)) { hi += 2; continue; }
+          if (beyond.kind !== 0) { ok = false; break; }
+          hi += 2; break;
+        if (next.kind !== 0) { ok = false; break; }
+        const beyond = at(hi + 2);
+        if (isBite(beyond)) { hi += 2; continue; }
+        if (isArc(beyond)) {
+          if (!tangent(next.turn) || !tangent(beyond.turn)) { ok = false; break; }
+          const beyond2 = at(hi + 3);
+          if (isBite(beyond2)) { hi += 3; continue; }
+          if (beyond2.kind !== 0) { ok = false; break; }
+          hi += 3; break;
+        hi += 1; break;
+      // Expand left, mirroring the right walk.
+      for (;;) {
+        if (hi - lo + 1 > n - 2) { ok = false; break; }
+        const prev = at(lo - 1);
+        if (isBite(prev)) { ok = false; break; }
+        if (isArc(prev)) {
+          if (!tangent(at(lo - 2).turn) || !tangent(prev.turn)) { ok = false; break; }
+          const beyond = at(lo - 2);
+          if (isBite(beyond)) { lo -= 2; continue; }
+          if (beyond.kind !== 0) { ok = false; break; }
+          lo -= 2; break;
+        if (prev.kind !== 0) { ok = false; break; }
+        const beyond = at(lo - 2);
+        if (isBite(beyond)) { lo -= 2; continue; }
+        if (isArc(beyond)) {
+          if (!tangent(at(lo - 3).turn) || !tangent(beyond.turn)) { ok = false; break; }
+          const beyond2 = at(lo - 3);
+          if (isBite(beyond2)) { lo -= 3; continue; }
+          if (beyond2.kind !== 0) { ok = false; break; }
+          lo -= 3; break;
+        lo -= 1; break;
+      const count = hi - lo + 1;
+      const key = `${((lo % n) + n) % n}:${count}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (count < 3 || count > 15) continue;
+      if (at(lo).kind !== 0 || at(hi).kind !== 0) continue;
+      if (at(lo - 1).kind !== 0 || at(hi + 1).kind !== 0) continue;
+      let bites = 0;
+      let arcEls = 0;
+      let valid = true;
+      for (let j = lo; j <= hi; j++) {
+        const e = at(j);
+        if (!(e.size > 0) || Math.abs(e.turn) > Math.PI - 0.05) valid = false;
+        if (isBite(e)) {
+          bites++;
+          // Arc neighbours on both sides: no record (the
+          // offset arc-arc join candidate flips — residual).
+          if (isArc(at(j - 1)) && isArc(at(j + 1))) valid = false;
+        } else if (isArc(e)) arcEls++;
+        else if (e.kind !== 0) valid = false;
+      if (!valid || bites === 0 || bites > 6) continue;
+      // Single line-neighbour bite: arcbitemouth owns it.
+      if (bites === 1 && arcEls === 0) continue;
+      const farPrev = at(lo - 1).turn;
+      if (Math.abs(farPrev) > Math.PI - 0.05) continue;
+      const rec: number[] = [farPrev];
+      for (let j = lo; j <= hi; j++) {
+        const e = at(j);
+        rec.push(e.kind, e.size, e.theta, e.turn);
+      arcBiteChains.push(rec);
+  return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, kinkJoins, outerNotches, outerVNotches, outerChannels, shortSegments, kinkJoinsOut, arcBites, arcBiteChains };
 }
 
 /** Tangent of a segment at one of its ends, in traversal
