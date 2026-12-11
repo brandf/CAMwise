@@ -174,5 +174,17 @@ describe("mergeLayerEstimate outer-notch loop tags (v426trimmergedloopnotch)", (
     };
     mergeLayerEstimate(e1, { loop_count: 1, area_mm2: 10 });
     expect(e1.contour_outer_notches).toEqual([[20, 1, 0], [4, 20, 0]]);
+describe("mergeLayerEstimate contour_arc_bite_chains (v426twobiteshared)", () => {
+  test("chains concatenate per outline; hostile non-array side contributes nothing", () => {
+    const chain = [1.571, 0, 17, 0, 1.571, 1, 3, -3.142, 1.571, 0, 15, 0, 1.571];
+    const e0: LayerEstimate = { contour_arc_bite_chains: [chain] };
+    mergeLayerEstimate(e0, { contour_arc_bite_chains: [chain] });
+    expect(e0.contour_arc_bite_chains).toEqual([chain, chain]);
+    const e1: LayerEstimate = { contour_arc_bite_chains: [chain] };
+    mergeLayerEstimate(e1, { contour_arc_bite_chains: { a: 1 } as never });
+    expect(e1.contour_arc_bite_chains).toEqual([chain]);
+    const e2: LayerEstimate = { contour_arc_bite_chains: { a: 1 } as never };
+    mergeLayerEstimate(e2, { contour_arc_bite_chains: [chain] });
+    expect(e2.contour_arc_bite_chains).toEqual([chain]);
   });
 });

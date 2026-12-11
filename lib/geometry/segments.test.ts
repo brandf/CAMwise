@@ -1880,6 +1880,98 @@ describe("filletedTipArcs (v426hairpinfilletedtip / v426hairpintipouter)", () =>
       line(30, 30, 50, 30), line(50, 30, 50, 50),
       line(50, 50, 30, 50), line(30, 50, 30, 30),
     ])).toEqual([]);
+// contourFactors arcBiteChains (v426twobiteshared,
+// arcbitemouth §4.3): a semicircular bite whose neighbour
+// is an arc, or two bites sharing a neighbour line, carry
+// no single-bite record (v426arcbitemouth owns the single
+// line-neighbour bite; its emission requires line
+// neighbours AND line far neighbours, so these forms are
+// disjoint). The chain record is the shared-line
+// decomposition: one flat record per maximal bite cluster,
+// [farPrev, (kind, size, theta, turnAfter) x elements] in
+// CCW traversal — kind 0 line (size = length, theta 0),
+// kind 1 arc (size = r, theta = signed sweep; a bite reads
+// -pi) — boundary elements are lines, farPrev/farNext (the
+// last turnAfter) are the far junction turns.
+// outerContourPerim replicates the generator's local joins
+// from it at rMax <= d <= 2*rMax. Census (battery §0):
+// twoBites r3+r5 shared32 factor over flown 7.401 at
+// d6.35, arc-neighbour convex R8 over 7.180, far concave
+// R8 over 4.392; sweep resid <=0.0001 in window.
+// RED on the base: arcBiteChains is undefined.
+describe("contourFactors arcBiteChains (v426twobiteshared)", () => {
+  const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
+    kind: "line", p1: { x: x1, y: y1 }, p2: { x: x2, y: y2 },
+  });
+  const arc = (cx: number, cy: number, r: number, a0: number, a1: number): ClassSeg => ({
+    kind: "arc", c: { x: cx, y: cy }, r, a0, a1,
+  });
+  const r3 = (chains: number[][]) => chains.map((c) => c.map((v) => Math.round(v * 1000) / 1000));
+  const twoBites: ClassSeg[] = [
+    line(0, 0, 80, 0), line(80, 0, 80, 20), line(80, 20, 63, 20),
+    arc(60, 20, 3, 180, 0), line(57, 20, 25, 20), arc(20, 20, 5, 180, 0),
+    line(15, 20, 0, 20), line(0, 20, 0, 0),
+  ];
+
+  test("two bites sharing a neighbour line: one chain record", () => {
+    expect(r3(contourFactors(twoBites).arcBiteChains)).toEqual([[
+      1.571,
+      0, 17, 0, 1.571, 1, 3, -3.142, 1.571, 0, 32, 0, 1.571,
+      1, 5, -3.142, 1.571, 0, 15, 0, 1.571,
+    ]]);
+  });
+
+  test("CW listing records the identical chain", () => {
+    const cw = [...twoBites].reverse();
+    expect(r3(contourFactors(cw).arcBiteChains)).toEqual(
+      r3(contourFactors(twoBites).arcBiteChains),
+    );
+  });
+
+  test("arc neighbour (convex R8 tangent, west): chain record", () => {
+    const cs: ClassSeg[] = [
+      line(0, 0, 80, 0), line(80, 0, 80, 20), line(80, 20, 55, 20),
+      arc(50, 20, 5, 180, 0), arc(37, 20, 8, 0, 90),
+      line(37, 28, 0, 28), line(0, 28, 0, 0),
+    ];
+    expect(r3(contourFactors(cs).arcBiteChains)).toEqual([[
+      1.571, 0, 25, 0, 1.571, 1, 5, -3.142, 0, 1, 8, 1.571, 0, 0, 37, 0, 1.571,
+    ]]);
+  });
+
+  test("far concave arc (R8 fillet past the west line): chain record", () => {
+    const cs: ClassSeg[] = [
+      line(0, 0, 80, 0), line(80, 0, 80, 20), line(80, 20, 55, 20),
+      arc(50, 20, 5, 180, 0), line(45, 20, 35, 20), arc(35, 28, 8, 180, 270),
+      line(27, 28, 27, 40), line(27, 40, 0, 40), line(0, 40, 0, 0),
+    ];
+    expect(r3(contourFactors(cs).arcBiteChains)).toEqual([[
+      1.571,
+      0, 25, 0, 1.571, 1, 5, -3.142, 1.571, 0, 10, 0, 0,
+      1, 8, -1.571, 0, 0, 12, 0, 1.571,
+    ]]);
+  });
+
+  test("single line-neighbour bite: no chain (arcbitemouth owns it)", () => {
+    const cs: ClassSeg[] = [
+      line(0, 0, 80, 0), line(80, 0, 80, 20), line(80, 20, 55, 20),
+      arc(50, 20, 5, 180, 0), line(45, 20, 0, 20), line(0, 20, 0, 0),
+    ];
+    expect(contourFactors(cs).arcBiteChains).toEqual([]);
+  });
+
+  test("arc neighbours both sides: no chain (arc-arc join residual)", () => {
+    const cs: ClassSeg[] = [
+      line(0, 0, 80, 0), line(80, 0, 80, 28), line(80, 28, 58, 28),
+      arc(58, 20, 8, 90, 180), arc(45, 20, 5, 180, 0), arc(34, 20, 6, 0, 90),
+      line(34, 26, 0, 26), line(0, 26, 0, 0),
+    ];
+    expect(contourFactors(cs).arcBiteChains).toEqual([]);
+  });
+
+  test("rect: no chain", () => {
+    const cs: ClassSeg[] = [line(0, 0, 40, 0), line(40, 0, 40, 30), line(40, 30, 0, 30), line(0, 30, 0, 0)];
+    expect(contourFactors(cs).arcBiteChains).toEqual([]);
   });
 });
 
