@@ -1070,6 +1070,8 @@ describe("estFinish: attaining interval vs shortened step interval", () => {
 function flyNotchClip(
   islandBox: [number, number, number, number],
   clip: [number, number, number, number],
+  sibPoly: [number, number][] = [[0, 44], [44, 44], [44, 70], [0, 70]],
+  sibBox: [number, number, number, number] = [0, 44, 44, 70],
 ) {
   const dir = mkdtempSync(join(SCRATCH, "notchclip-"));
   DIRS.push(dir);
@@ -1081,10 +1083,10 @@ function flyNotchClip(
     poly("POCKET_D8.00", [[0, 0], [70, 0], [70, 70], [44, 70], [44, 44], [0, 44]]) +
     poly("POCKET_D8.00", [[islandBox[0], islandBox[1]], [islandBox[2], islandBox[1]],
       [islandBox[2], islandBox[3]], [islandBox[0], islandBox[3]]]) +
-    poly("POCKET_D12.00", [[0, 44], [44, 44], [44, 70], [0, 70]]);
+    poly("POCKET_D12.00", sibPoly);
   const layers: PlanInputLayer[] = [
     notchClip(clip, islandBox, perim),
-    sibling("POCKET_D12.00", "pocket", [0, 44, 44, 70],
+    sibling("POCKET_D12.00", "pocket", sibBox,
       { floor_z: 0, cut_depth: 12 }),
   ];
   writeFileSync(join(dir, "job.dxf"),
@@ -1139,6 +1141,162 @@ describe("generator hostile: interval model vs flown finish", () => {
     const { moves, estS } = flyNotchClip([14, 18, 39, 38], [5, 30, 0, 1]);
     expect(moves).toBe(46);
     expect(estS).toBeCloseTo(26.600, 3);
+  });
+});
+
+// Step-extent residuals (facesharingexact §4.1-4.2,
+// v426stepextentfield): (1) the 0.06 transition-corner
+// margin leaves a ~0.1 mm attaining band priced — island
+// right x39.35 flies 46, x39.4/x39.45 clip flown 0, base
+// est zeroes only x39.5+ (probe ~/workspace/tmp-scratch/
+// v426stepextentfield/probe.ts, EM6.35, notch sibling).
+// The corner's worst case is tighter than the margin: the
+// shared-interval bound is bisected to sampleSpacing/64
+// (<= 0.016) and cannot precede the face start, so the
+// transition corner sits at t >= max(toolR, sharedLo +
+// toolR - 0.016); x39.45 then proves, while x39.4 stays
+// priced — at the flown boundary the stored 3 dp gap /
+// interval rounding makes the clip unprovable (a record
+// with true gap 6.0009 flies). (2) A face-sharing sibling
+// whose deeper extent E is < dia - gap - 0.01 (0.34 here)
+// leaves the step ring itself clipping: strip sibling
+// [0,44,44,44+E] + short island flies 0 for E <= 0.33,
+// 42 for E >= 0.34, base est priced 26.467 at every E.
+// Extent is not a stored field, but the sibling bbox bounds
+// it: a bbox reaching only E past the face proves the
+// marched extent <= E + 0.02 (step_overcut boundary
+// tolerance), so E + 0.03 < dia - gap proves the clip at
+// any attaining point no deeper-bbox sibling covers. A
+// non-rectangular shallow sibling (L form, extent 0.2 over
+// the attaining span, bbox deep) still prices — that form
+// needs the shared-step record (v426sharedsteprecord).
+// Census: 13 job.json in tree, 0 island records — no
+// stored production delta; classifier-emitted / hand form.
+describe("estFinish: corner margin + shallow step extent", () => {
+  test("corner band x39.45 (t0 4.55) clips at transition: est 0", () => {
+    const L = notchClip([4.55, 30, 0, 1], [14, 18, 39.45, 38], 90.9);
+    expect(estFinish(L, tool, st, [deeperNotch()])).toBe(0);
+  });
+
+  test("corner band x39.45, unknown siblings: est 0", () => {
+    const L = notchClip([4.55, 30, 0, 1], [14, 18, 39.45, 38], 90.9);
+    expect(estFinish(L, tool, st)).toBe(0);
+  });
+
+  test("corner boundary x39.4 / x39.35 stay priced (rounding sliver / flies)", () => {
+    const a = notchClip([4.6, 30, 0, 1], [14, 18, 39.4, 38], 90.8);
+    expect(estFinish(a, tool, st, [deeperNotch()])).toBeCloseTo(26.654, 3);
+    const b = notchClip([4.65, 30, 0, 1], [14, 18, 39.35, 38], 90.7);
+    expect(estFinish(b, tool, st, [deeperNotch()])).toBeCloseTo(26.647, 3);
+  });
+
+  test("shallow strip sibling E=0.2 + short island: est 0 (step ring clips)", () => {
+    expect(estFinish(shortClip(), tool, st, [deeperBox([0, 44, 44, 44.2])]))
+      .toBe(0);
+  });
+
+  test("shallow strip E=0.3 proves; E=0.32 margin band / E=0.34 flies priced", () => {
+    expect(estFinish(shortClip(), tool, st, [deeperBox([0, 44, 44, 44.3])]))
+      .toBe(0);
+    expect(estFinish(shortClip(), tool, st, [deeperBox([0, 44, 44, 44.32])]))
+      .toBeCloseTo(26.467, 3);
+    expect(estFinish(shortClip(), tool, st, [deeperBox([0, 44, 44, 44.34])]))
+      .toBeCloseTo(26.467, 3);
+    expect(estFinish(shortClip(), tool, st, [deeperBox([0, 44, 44, 44.5])]))
+      .toBeCloseTo(26.467, 3);
+  });
+
+  test("shallow extent exactly covering the attaining span: est 0", () => {
+    // Strip x14..38 shares exactly the attaining t 6..30.
+    expect(estFinish(shortClip(), tool, st, [deeperBox([14, 44, 38, 44.2])]))
+      .toBe(0);
+  });
+
+  test("deep sibling covering part of attaining span, shallow rest: est 0", () => {
+    // Deep x14..26 covers attaining t 18..30; t 6..18 meets
+    // only the shallow strip, whose step ring still clips.
+    expect(estFinish(shortClip(), tool, st, [
+      deeperBox([0, 44, 44, 44.2]), deeperBox([14, 44, 26, 70]),
+    ])).toBe(0);
+  });
+
+  test("shallow + deep covering the whole attaining span: priced", () => {
+    expect(estFinish(shortClip(), tool, st, [
+      deeperBox([0, 44, 44, 44.2]), deeperNotch(),
+    ])).toBeCloseTo(26.467, 3);
+  });
+
+  test("shallow + unknown / no-bbox sibling: priced, extent unprovable", () => {
+    expect(estFinish(shortClip(), tool, st)).toBeCloseTo(26.467, 3);
+    const tc = sibling("THROUGH_CUT", "profile", null);
+    expect(estFinish(shortClip(), tool, st, [
+      deeperBox([0, 44, 44, 44.2]), tc,
+    ])).toBeCloseTo(26.467, 3);
+  });
+
+  test("non-rect shallow sibling (bbox deep): priced as today", () => {
+    // L form extent 0.2 over the attaining span flies 0
+    // (generator pin below) but its bbox reaches 26 past
+    // the face — no bbox extent proof; shared-step record
+    // form (v426sharedsteprecord).
+    expect(estFinish(shortClip(), tool, st, [deeperNotch()]))
+      .toBeCloseTo(26.467, 3);
+  });
+
+  test("bogus clip interval + shallow sibling: priced (fallback)", () => {
+    const L = notchClip([30, 6, 0, 1], [14, 18, 38, 38], 88);
+    expect(estFinish(L, tool, st, [deeperBox([0, 44, 44, 44.2])]))
+      .toBeCloseTo(26.467, 3);
+  });
+
+  test("gap margin band g=6.33 + shallow sibling: priced", () => {
+    // Interval proof band is g < dia - 0.02; at 6.33 the
+    // face guard prices as today.
+    const L = notchClip([6, 30, 0, 1], [14, 18, 38, 38], 88);
+    L.est.islands![0]!.wall_gap_mm = 6.33;
+    expect(estFinish(L, tool, st, [deeperBox([0, 44, 44, 44.2])]))
+      .toBeCloseTo(26.467, 3);
+  });
+
+  test("smaller gap g=5.5, shallow E=0.2: est 0 (threshold dia-g)", () => {
+    const L = notchClip([6, 30, 0, 1], [14, 18, 38, 38], 88);
+    L.est.islands![0]!.wall_gap_mm = 5.5;
+    expect(estFinish(L, tool, st, [deeperBox([0, 44, 44, 44.2])])).toBe(0);
+  });
+
+  test("generator: corner x39.45 flies 0 clipped, est 0", () => {
+    const { moves, skipped, estS } =
+      flyNotchClip([14, 18, 39.45, 38], [4.55, 30, 0, 1]);
+    expect(moves).toBe(0);
+    expect(skipped).toContain("finish_clipped_by_island");
+    expect(estS).toBe(0);
+  });
+
+  test("generator: shallow strip E=0.2 + short island flies 0, est 0", () => {
+    const { moves, skipped, estS } = flyNotchClip(
+      [14, 18, 38, 38], [6, 30, 0, 1],
+      [[0, 44], [44, 44], [44, 44.2], [0, 44.2]], [0, 44, 44, 44.2]);
+    expect(moves).toBe(0);
+    expect(skipped).toContain("finish_clipped_by_island");
+    expect(estS).toBe(0);
+  });
+
+  test("generator: shallow strip E=0.34 + short island flies 42, priced", () => {
+    const { moves, estS } = flyNotchClip(
+      [14, 18, 38, 38], [6, 30, 0, 1],
+      [[0, 44], [44, 44], [44, 44.34], [0, 44.34]], [0, 44, 44, 44.34]);
+    expect(moves).toBe(42);
+    expect(estS).toBeCloseTo(26.467, 3);
+  });
+
+  test("generator: non-rect L shallow flies 0, est priced (residual)", () => {
+    const { moves, skipped, estS } = flyNotchClip(
+      [14, 18, 38, 38], [6, 30, 0, 1],
+      [[0, 44], [44, 44], [44, 70], [40, 70], [40, 44.2], [0, 44.2]],
+      [0, 44, 44, 70]);
+    expect(moves).toBe(0);
+    expect(skipped).toContain("finish_clipped_by_island");
+    expect(estS).toBeCloseTo(26.467, 3);
   });
 });
 
