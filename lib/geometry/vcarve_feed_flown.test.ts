@@ -113,9 +113,11 @@ describe("vcarve feed sums price flown length (v426vcarvefeedsegsum)", () => {
     const nan: Seg[] = [line(10, 10, NaN, 10), line(50, 10, 50, 30)];
     expect(vcarveContourTraversal(rect, [nan], 1).feedMm).toBeNaN();
     // moves.ts radius is hypot(i,j) = |r|: centre shifts to
-    // (40,0), sweep 315° of r10; total 144.978, never the
+    // (40,0), sweep 315° of r10 = 54.978, and the following
+    // line is gapped too (arc ends (50,10), line starts
+    // (50,30): chord 44.721); total 149.699, never the
     // seg-sum's negative arc term (58.584).
     const neg: Seg[] = [line(10, 10, 40, 10), arc(50, 20, -10, -90 * D, 90 * D), line(50, 30, 10, 30), line(10, 30, 10, 10)];
-    expect(vcarveContourTraversal(rect, [neg], 1).feedMm).toBeCloseTo(144.978, 2);
+    expect(vcarveContourTraversal(rect, [neg], 1).feedMm).toBeCloseTo(149.699, 2);
   });
 });

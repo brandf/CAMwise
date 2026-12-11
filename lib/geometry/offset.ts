@@ -85,6 +85,45 @@ function segLength(s: Seg): number {
   return s.r * span;
 }
 
+/** Length contourMoves actually flies around one lobe
+ * (v426vcarvefeedsegsum): a gapped seg list — the guarded
+ * whole-loop offset of a convex arc with r < d keeps a join arc
+ * whose end does not meet the next seg — is flown as the chord
+ * to a gapped line's end / the shifted-centre arc to a gapped
+ * arc's end (centre = prev end + c - seg start, radius |r|,
+ * sweep in the seg's direction, full circle when the end is
+ * the current point — moves.ts semantics), so the seg-sum
+ * under-reads the pass (bump r5 at d=6: 173.517 seg-sum vs
+ * 178.549 flown; the healed erosion contour, 152, is offsetter
+ * territory and is not priced here). Continuous segs (gap
+ * <= 1e-9 mm) read segLength, so gapless lobes — every
+ * offsetLoopAll / split / strip lobe in the §0 census — are
+ * byte-identical. The closing gap is not flown (contourMoves
+ * stops at the last seg's end; the entry rapids back to the
+ * start) and is not counted. NaN gaps propagate as NaN, as
+ * the seg-sum did. */
+function flownLength(segs: Seg[]): number {
+  let total = 0;
+  let prev: Pt | undefined;
+  for (const s of segs) {
+    const start = segStart(s);
+    if (prev === undefined || dist(prev, start) <= 1e-9) {
+      total += segLength(s);
+    } else if (s.kind === "line") {
+      total += dist(prev, s.p2);
+    } else {
+      const end = segEnd(s);
+      const c = { x: prev.x + s.c.x - start.x, y: prev.y + s.c.y - start.y };
+      const a0 = Math.atan2(prev.y - c.y, prev.x - c.x);
+      const a1 = Math.atan2(end.y - c.y, end.x - c.x);
+      const sweep = dist(prev, end) < 1e-9 ? TAU : s.ccw ? norm(a1 - a0) : norm(a0 - a1);
+      total += Math.abs(s.r) * sweep;
+    }
+    prev = segEnd(s);
+  }
+  return total;
+}
+
 /** Contour-parallel strip passes for one V-carve loop (V4.25 F4):
  * the band {toolR <= clearance <= maxInsetMm} the flat endmill
  * cannot reach, cleared by tip paths parallel to the boundary at
@@ -217,7 +256,7 @@ export function vcarveContourTraversal(
   let firstPt: Pt | undefined;
   let lastPt: Pt | undefined;
   for (const lobe of contours) {
-    feedMm += lobe.reduce((a, seg) => a + segLength(seg), 0);
+    feedMm += flownLength(lobe);
     const start = segStart(lobe[0]!);
     if (!firstPt) firstPt = start;
     if (prev && connectSafe(prev, start)) {
@@ -623,7 +662,7 @@ export function vcarveFallbackContours(
  *   no-flat-tool fallback. The stats price the contour family
  *   buildVCarve emits (vcarveFallbackContours, the identical call)
  *   through vcarveContourTraversal (V4.26 pass-linking): feedMm is
- *   contour perimeters + link lengths plus the supplement raster's
+ *   flown contour lengths + link lengths plus the supplement raster's
  *   traversal feed, plunges the linked entries plus the
  *   supplement's entries, acrossMm the rejected links' rapids plus
  *   the jump into the supplement and its own across (first entry
@@ -674,7 +713,7 @@ export function vcarveFlatStats(
     return {
       feedMm, plunges: trav.plunges, acrossMm, lines: contours.length,
       firstPt, lastPt,
-      boundaryFeedMm: flatLobes.reduce((a, lobe) => a + lobe.reduce((s, seg) => s + segLength(seg), 0), 0),
+      boundaryFeedMm: flatLobes.reduce((a, lobe) => a + flownLength(lobe), 0),
       boundaryPlunges: flatLobes.length,
       boundarySections: flatLobes.map((lobe) => {
         const start = segStart(lobe[0]!);
@@ -699,7 +738,7 @@ export function vcarveFlatStats(
       acrossMm,
       lines: fam.contours.length + fam.supplement.lines.length,
       firstPt, lastPt,
-      boundaryFeedMm: fam.boundary.reduce((a, lobe) => a + lobe.reduce((t, seg) => t + segLength(seg), 0), 0),
+      boundaryFeedMm: fam.boundary.reduce((a, lobe) => a + flownLength(lobe), 0),
       boundaryPlunges: fam.boundary.length,
       boundarySections: fam.boundary.map((lobe) => {
         const start = segStart(lobe[0]!);
@@ -857,7 +896,7 @@ export function vcarveFlatStats(
   const flatLobes: Seg[][] = opts?.boundaryLobes
     ? offsetLoopAll(loop, -toolR)
     : (() => { const b = offsetLoop(loop, -toolR); return b ? [b] : []; })();
-  const boundaryFeedMm = flatLobes.reduce((a, lobe) => a + lobe.reduce((s, seg) => s + segLength(seg), 0), 0);
+  const boundaryFeedMm = flatLobes.reduce((a, lobe) => a + flownLength(lobe), 0);
   const boundaryPlunges = flatLobes.length;
   const boundarySections = flatLobes.map((lobe) => {
     const start = segStart(lobe[0]!);
