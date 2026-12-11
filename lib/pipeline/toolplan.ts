@@ -9862,6 +9862,11 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
       // the full-coverage corrections (its tabHeight exit
       // shortens no retract that never happens) when the
       // tab perim list aligns with the contours.
+      // Outer coincident starts (v426outercoincidentstart
+      // decision): outer (non-through-cut) contour-start
+      // coincidence has no sound stored proof (3dp anchors,
+      // tie-flip starts 31.459 apart); nominal stands, safe
+      // over-price. Pinned profile_outer_coincident_start.
       const coincidentSkipIdx = new Set<number>();
       if (hasStarts && effContourPerim > 0 && flown === effContours) {
         for (let pos = 0; pos < flyingIdx.length; pos++) {
