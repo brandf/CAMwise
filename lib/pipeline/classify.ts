@@ -6878,7 +6878,7 @@ async function classifySolid(
             // proof and collapse collapses at the neck either
             // way (P02 loop 1 0.443 lobes 0 at EM1.59, P03
             // 0.201 lobes 1); the lobe inradius separates them
-            // (0.639 vs 1.334). Conditional emission: only
+            // (0.651 vs 1.349). Conditional emission: only
             // when it can prove vanishing min-width cannot —
             // at/below the largest candidate wall offset
             // (EM12.70 radius 6.35 + 0.5 allowance) and below

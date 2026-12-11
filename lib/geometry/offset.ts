@@ -1634,11 +1634,11 @@ export function loopLobeCollapseMm(loop: Loop, pts: Pt[]): number {
  * loopCollapseMm (the non-trimming offsetLoop) collapses at
  * a pinch neck while lobes survive on both sides, this
  * separates a pinch wire that flies nothing (kookabus P02
- * loop 1: collapse 0.443, bound 0.639, lobes 0 at EM1.59
+ * loop 1: collapse 0.443, bound 0.651, lobes 0 at EM1.59
  * wallOff 0.794) from one whose lobes fly (P03: collapse
- * 0.201, bound 1.334, lobes 1) — no collapse threshold
+ * 0.201, bound 1.349, lobes 1) — no collapse threshold
  * separates them. Measured by a grid over the bbox (step
- * sized for ~20k cells, floor 0.02): the bound is the max
+ * sized for ~5k cells, floor 0.05): the bound is the max
  * exact distance-to-boundary over interior cell centres,
  * plus the cell half-diagonal (any interior point's
  * clearance is within a half-diagonal of its cell centre's
@@ -1649,8 +1649,12 @@ export function loopLobeCollapseMm(loop: Loop, pts: Pt[]): number {
  * inradius: rect 6x20 lobes vanish at 3.010 for a true 3).
  * Bisecting offsetLoopAll itself measured 83 s over the
  * five kookabus through-cut wires (386-seg loops); the
- * grid bound measures the same five in ~5 s and stays
- * within ~0.04 of the bisected values. A caller rounding
+ * grid bound measures the same five in <1 s and stays
+ * within ~0.06 of the bisected values. (A 20k-cell grid
+ * allocating a point per cell deterministically broke the
+ * OCCT kernel on the next solid — deleted-object error in
+ * finding6 — so the grid stays lean: ~5k cells, one reused
+ * point.) A caller rounding
  * UP (ceil 3 dp) and skipping at wallOff >= the result
  * never skips a flown lobe; the slack band stays priced.
  * Infinity when the bound exceeds cap (no proof to carry
@@ -1660,11 +1664,12 @@ export function loopLobeInradiusMm(loop: Loop, pts: Pt[], cap = Infinity): numbe
   const x0 = Math.min(...xs), x1 = Math.max(...xs);
   const y0 = Math.min(...ys), y1 = Math.max(...ys);
   if (!(x1 > x0) || !(y1 > y0)) return Infinity;
-  const step = Math.max(0.02, Math.sqrt(((x1 - x0) * (y1 - y0)) / 20000));
+  const step = Math.max(0.05, Math.sqrt(((x1 - x0) * (y1 - y0)) / 5000));
   let best = 0;
+  const p = { x: 0, y: 0 };
   for (let x = x0 + step / 2; x < x1; x += step) {
     for (let y = y0 + step / 2; y < y1; y += step) {
-      const p = { x, y };
+      p.x = x; p.y = y;
       if (!pointInLoop(p, pts)) continue;
       const d = distToLoopExact(p, loop);
       if (d > best) {

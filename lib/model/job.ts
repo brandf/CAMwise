@@ -859,7 +859,7 @@ export interface LoopRingFit {
    * min-width vanishing proof and its collapse_mm collapses
    * at the neck whether lobes fly or not (kookabus P02 loop
    * 1 collapse 0.443 lobes 0 at EM1.59 vs P03 collapse 0.201
-   * lobes 1); this record separates them (0.639 vs 1.334 at
+   * lobes 1); this record separates them (0.651 vs 1.349 at
    * wallOff 0.794). Emitted only on through-cut wires where
    * it can prove vanishing min-width cannot (inradius at or
    * below the largest candidate wall offset and below

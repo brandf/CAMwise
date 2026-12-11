@@ -190,12 +190,12 @@ describe("geometry census: lobe inradius separates pinch forms", () => {
     // Grid-bound record values (ceil 3 dp, upper bound).
     const ceil3 = (l: Loop) =>
       Math.ceil(loopLobeInradiusMm(l, loopPoints(l), 6.95) * 1000) / 1000;
-    expect(ceil3(pinchV)).toBe(0.635);
-    expect(ceil3(pinch)).toBe(2.033);
+    expect(ceil3(pinchV)).toBe(0.661);
+    expect(ceil3(pinch)).toBe(2.062);
     const rect = poly([
       { x: 0, y: 0 }, { x: 20, y: 0 }, { x: 20, y: 6 }, { x: 0, y: 6 },
     ]);
-    expect(ceil3(rect)).toBe(3.048);
+    expect(ceil3(rect)).toBe(3.1);
     const notched = poly([
       { x: 0, y: 0 }, { x: 40, y: 0 }, { x: 40, y: 20 },
       { x: 21, y: 20 }, { x: 21, y: 5 }, { x: 19, y: 5 },
