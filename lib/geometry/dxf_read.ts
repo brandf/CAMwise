@@ -132,12 +132,24 @@ export function parseDxf(text: string): RawDxfEntity[] {
   let inBlocks = false;
   let blockDepth = 0;
   let suppressName = false;
+  // Code 2 names a section only immediately after SECTION
+  // (v426sigcode2pad): section names are verbatim exact-match
+  // (ezdxf oracle — a padded/lowercase ENTITIES is an unknown
+  // section), and code 2 anywhere else is entity data (an
+  // INSERT's block name must not end the ENTITIES section).
+  let expectSectionName = false;
   let cur: RawDxfEntity | null = null;
   const flush = () => {
     if (cur) out.push(cur);
     cur = null;
   };
   for (const [code, val] of pairs(text)) {
+    if (code === 2 && expectSectionName) {
+      expectSectionName = false;
+      inEntities = val === "ENTITIES";
+      inBlocks = val === "BLOCKS";
+      continue;
+    }
     // INSERT/ATTRIB code 2 is a block name/tag, never a
     // section name (v426siginsertexpand, composed with the
     // BLOCKS guard above).
@@ -145,20 +157,18 @@ export function parseDxf(text: string): RawDxfEntity[] {
       cur.vals.set(code, val);
       continue;
     }
-    if (code === 2) {
-      if (blockDepth > 0 || suppressName) {
-        suppressName = false;
-        continue;
-      }
-      inEntities = val === "ENTITIES";
-      inBlocks = val === "BLOCKS";
+    if (code === 2 && (blockDepth > 0 || suppressName)) {
+      suppressName = false;
       continue;
     }
+    // Any other code 2 is entity data (v426sigcode2pad):
+    // fall through to the current entity's vals below.
     if (code === 0) {
       // Entity-type values are whitespace-trimmed (ezdxf
       // loads "LINE " as LINE; v426sigdupgroupcode). Layer
       // names (code 8 / table) are never trimmed here.
       const val0 = val.trim();
+      expectSectionName = val0 === "SECTION";
       suppressName = val0 === "BLOCK_RECORD";
       if (val0 === "SECTION") {
         flush();
@@ -212,23 +222,26 @@ export function parseLwpl(text: string): RawLwPolyline[] {
   let inBlocks = false;
   let blockDepth = 0;
   let suppressName = false;
+  let expectSectionName = false; // see parseDxf (v426sigcode2pad)
   let cur: RawLwPolyline | null = null;
   let curEnt: string | null = null;
   let px: number | null = null;
   let pendingBulge: number | null = null;
   for (const [code, val] of pairs(text)) {
-    if (code === 2 && (curEnt === "INSERT" || curEnt === "ATTRIB" || curEnt === "SEQEND")) continue;
-    if (code === 2) {
-      if (blockDepth > 0 || suppressName) {
-        suppressName = false;
-        continue;
-      }
+    if (code === 2 && expectSectionName) {
+      expectSectionName = false;
       inEntities = val === "ENTITIES";
       inBlocks = val === "BLOCKS";
       continue;
     }
+    if (code === 2 && (curEnt === "INSERT" || curEnt === "ATTRIB" || curEnt === "SEQEND")) continue;
+    if (code === 2 && (blockDepth > 0 || suppressName)) {
+      suppressName = false;
+      continue;
+    }
     if (code === 0) {
       const val0 = val.trim(); // entity type, trimmed as parseDxf
+      expectSectionName = val0 === "SECTION";
       suppressName = val0 === "BLOCK_RECORD";
       if (val0 === "SECTION" || val0 === "ENDSEC") {
         if (cur) out.push(cur);
@@ -295,8 +308,18 @@ export function dxfLayers(text: string): string[] {
   let section = "";
   let table = "";
   let inLayerRecord = false;
+  // Code 2 names a section/table only immediately after
+  // SECTION/TABLE (v426sigcode2pad); names are verbatim
+  // exact-match (ezdxf oracle), so a padded/lowercase TABLES
+  // or LAYER table contributes no layer records, and a
+  // missing ENDSEC cannot stale the state into the next
+  // section. A LAYER record's own code 2 is its name, verbatim.
+  let expectSectionName = false;
+  let expectTableName = false;
   for (const [code, val] of pairs(text)) {
     if (code === 0) {
+      expectSectionName = val === "SECTION";
+      expectTableName = val === "TABLE";
       if (val === "SECTION") {
         inLayerRecord = false;
         continue;
@@ -325,16 +348,14 @@ export function dxfLayers(text: string): string[] {
       continue;
     }
     if (code === 2) {
-      if (section === "" && val !== "") {
-        // (0, SECTION) was just seen; the next code 2 names it.
-        // The pairs walk has no explicit SECTION marker past the
-        // 0 code, so track it by position: a code 2 directly
-        // after a SECTION start names the section.
+      if (expectSectionName) {
         section = val;
+        expectSectionName = false;
         continue;
       }
-      if (section === "TABLES" && table === "" && val !== "") {
+      if (expectTableName) {
         table = val;
+        expectTableName = false;
         continue;
       }
       if (inLayerRecord) {

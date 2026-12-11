@@ -68,6 +68,12 @@ export function parseDxf(text: string): { entities: DxfEntity[]; layers: string[
   // its contents into table records.
   let blockDepth = 0;
   let suppressName = false;
+  // Code 2 names a section/table only immediately after
+  // SECTION/TABLE (v426sigcode2pad); names are verbatim
+  // exact-match (ezdxf oracle), and LAYER records count only
+  // in the exact LAYER table.
+  let expectSectionName = false;
+  let expectTableName = false;
 
   const flush = () => {
     // LAYER pseudo-entities carry no geometry — they only feed the
@@ -87,6 +93,8 @@ export function parseDxf(text: string): { entities: DxfEntity[]; layers: string[
       // Every 0-code ends the previous entity (or pseudo-entity).
       flush();
       suppressName = value === "BLOCK_RECORD";
+      expectSectionName = value === "SECTION";
+      expectTableName = value === "TABLE";
       if (value === "SECTION") {
         inEntities = false;
         blockDepth = 0;
@@ -96,9 +104,11 @@ export function parseDxf(text: string): { entities: DxfEntity[]; layers: string[
         inEntities = false;
         section = "";
         blockDepth = 0;
+        table = "";
         continue;
       }
       if (value === "TABLE") {
+        table = "";
         continue;
       }
       if (value === "ENDTAB") {
@@ -123,7 +133,7 @@ export function parseDxf(text: string): { entities: DxfEntity[]; layers: string[
         current = null;
         continue;
       }
-      if (section === "TABLES" && value === "LAYER") {
+      if (section === "TABLES" && table === "LAYER" && value === "LAYER") {
         // A layer-table entry: its code-2 value (the next pair) is
         // the layer name. Record it by starting a pseudo-entity
         // whose codes we read as the layer name below.
@@ -144,18 +154,15 @@ export function parseDxf(text: string): { entities: DxfEntity[]; layers: string[
       suppressName = false;
       continue;
     }
-    if (code === 2 && current === null) {
-      // Section / table name.
-      if (value === "ENTITIES") {
-        section = "ENTITIES";
-        inEntities = true;
-      } else if (value === "TABLES") {
-        section = "TABLES";
-      } else if (value === "BLOCKS") {
-        section = "BLOCKS";
-      } else if (section === "TABLES" && table === "") {
-        table = value;
-      }
+    if (code === 2 && expectSectionName) {
+      section = value;
+      inEntities = value === "ENTITIES";
+      expectSectionName = false;
+      continue;
+    }
+    if (code === 2 && expectTableName) {
+      table = value;
+      expectTableName = false;
       continue;
     }
     if (current === null) continue;
