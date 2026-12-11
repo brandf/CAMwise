@@ -197,7 +197,14 @@ describe("estProfile: tabbed placed/transitions/first-tab price per-loop contour
     ];
     const even = estProfile(layer({ ...est, loops: loops(38.9, 38.9) }), tool, stTabs);
     const perLoop = estProfile(layer({ ...est, loops: loops(32.4, 45.4) }), tool, stTabs);
-    expect(perLoop - even).toBeCloseTo(-0.52, 9) /* + tabbedretractrapid full-loop rapid correction, measured on stack */;
+    // v426loopsminwidthvanish re-pin (measured): both loops
+    // carry min_width_mm 5 <= 2*wallOff-0.021 = 6.329, so
+    // both wires are proven vanished at EM6.35 and the
+    // whole layer prices 0 either way — the -0.52 tabbed
+    // delta was pricing contours of loops that never fly.
+    expect(even).toBe(0);
+    expect(perLoop).toBe(0);
+    expect(perLoop - even).toBeCloseTo(0, 9);
   });
 
   test("stored record without shrink: rings price flown form over Steiner merged, -0.5 s", () => {

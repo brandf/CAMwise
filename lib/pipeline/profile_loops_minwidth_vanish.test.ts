@@ -200,10 +200,10 @@ describe("estProfile: loops[]-only all-vanished through-cut prices no phantom", 
     ).toBe(forming);
     // Complete outlines with surviving lobes veto.
     const rectOut = (x: number, w: number) => [
-      [0, x, 0, x + 14, 0],
-      [0, x + 14, 0, x + 14, w],
-      [0, x + 14, w, x, w],
-      [0, x, w, x, 0],
+      ["L", x, 0, x + 14, 0],
+      ["L", x + 14, 0, x + 14, w],
+      ["L", x + 14, w, x, w],
+      ["L", x, w, x, 0],
     ];
     const withOutlines = (mw: number) =>
       estProfile(

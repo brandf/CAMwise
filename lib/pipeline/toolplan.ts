@@ -14175,6 +14175,87 @@ export function estProfile(layer: PlanInputLayer, toolIn: PlanTool, st: Toolplan
       }
     }
   }
+  // Loops[]-only all-vanished through-cut
+  // (v426loopsminwidthvanish, tabbedphantomxy §4.3): a
+  // stored/hand layer carrying only loops[] (no
+  // loop_rings collapse proof) still charged the full
+  // phantom for wires the generator skips (two 14x1
+  // rects: 5.393 s tabbed / 8.467 tab-less at EM6.35
+  // depth 4, 13.966 at depth 10, zero flown).
+  // loops[].min_width_mm is the wire's min bbox side
+  // (classifier through-cut emission, not gap-folded),
+  // and inradius <= min_width/2 (every interior point is
+  // within min_width/2 of a bbox side; the ray there
+  // crosses the boundary), so min_width well under
+  // 2*wallOff proves the inward offset empty. The
+  // threshold excludes the generator's slit band:
+  // offsetLoopAll rect 14xw at -3.175 is empty for
+  // w <= 6.325 but flies a degenerate slit lobe for
+  // w in [6.33, 6.35) (0.01 clearance tolerance) and at
+  // 6.351, so the proof is min_width <= 2*wallOff -
+  // 0.021 (slit band + 3 dp rounding margin). Complete
+  // consistent record only (length == contours, perim
+  // sum matches merged within 3 dp tol, per-loop
+  // perim >= 2*min_width, finite starts); a rings
+  // collapse > wallOff or a complete outlines record
+  // with a surviving lobe vetoes (inconsistent records
+  // trust the survival proof), as does a non-empty
+  // notches record (filled-notch form unproven here).
+  // Partial vanishing (one wider loop) stands —
+  // profilepartialvanish composition. Stored five-job
+  // profile layers carry no loops[], so the re-plan
+  // cannot move; absent/bogus/outer byte-identical.
+  if (isThroughCut(layer) && contours >= 1 && wallOff > 0.0105 && Number.isFinite(wallOff)) {
+    const loopsRec = e.loops;
+    if (
+      Array.isArray(loopsRec) &&
+      loopsRec.length === contours &&
+      perim > 0 &&
+      Number.isFinite(perim) &&
+      !(Array.isArray(e.notches) && e.notches.length > 0)
+    ) {
+      const tol = 0.0015 * contours + 0.001;
+      let perimSum = 0;
+      let proven = true;
+      for (const l of loopsRec) {
+        if (
+          l === null ||
+          typeof l !== "object" ||
+          typeof l.min_width_mm !== "number" ||
+          !Number.isFinite(l.min_width_mm) ||
+          l.min_width_mm <= 0 ||
+          l.min_width_mm > 2 * wallOff - 0.021 ||
+          typeof l.perimeter_mm !== "number" ||
+          !Number.isFinite(l.perimeter_mm) ||
+          l.perimeter_mm <= 0 ||
+          l.perimeter_mm + 0.002 < 2 * l.min_width_mm ||
+          !Array.isArray(l.start_mm) ||
+          l.start_mm.length !== 2 ||
+          !l.start_mm.every((v) => typeof v === "number" && Number.isFinite(v))
+        ) {
+          proven = false;
+          break;
+        }
+        perimSum += l.perimeter_mm;
+      }
+      if (proven && Math.abs(perimSum - perim) <= tol) {
+        const rings = e.loop_rings;
+        const ringsVeto =
+          Array.isArray(rings) &&
+          rings.length === contours &&
+          rings.some(
+            (r) =>
+              r !== null &&
+              typeof r === "object" &&
+              typeof r.collapse_mm === "number" &&
+              Number.isFinite(r.collapse_mm) &&
+              r.collapse_mm > wallOff,
+          );
+        const lobe = ringsVeto ? null : lobeContourPerims(e, contours, wallOff);
+        if (!ringsVeto && (lobe === null || lobe.survivingWires === 0)) return 0;
+      }
+    }
+  }
   // Lobe-split contours (v426tabbedlobeentry): a pinched
   // through-cut wire flies its offset lobes as separate
   // contours, so the contour-count terms below (helical
