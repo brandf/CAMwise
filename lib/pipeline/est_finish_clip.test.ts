@@ -57,6 +57,7 @@ import {
   type PlanInputLayer,
 } from "./toolplan.ts";
 import type { ToolplanConfig } from "../model/index.ts";
+import { translateIslands } from "./nested_bbox.ts";
 
 const CFG: ToolplanConfig = {
   feed_mm_s: null,
@@ -1303,6 +1304,81 @@ describe("estFinish: corner margin + shallow step extent", () => {
     expect(moves).toBe(0);
     expect(skipped).toContain("finish_clipped_by_island");
     expect(estS).toBeCloseTo(26.467, 3);
+// Decision pin (v426facesharingshortisland, wallgapface §4.1
+// re-primed): premise REFUTED on base ce75833 — the exact
+// interval model (v426facesharingexact, ancestor of base)
+// already zeroes the face-sharing forms. Census first-hand
+// (probe ~/workspace/tmp-scratch/v426facesharingshortisland/
+// probe.ts, EM6.35, L-notch gap 6, face y=44 x 44..0, clip
+// [0,30,0,1]): notch quadrant / top strip / NE endpoint-touch
+// / shallow-extent [0,44,44,44.2] all fly 0 clipped, est
+// 0.000 (was 28.598 face-only); short island [14,18,38,38]
+// clip [6,30,0,1] flies 46, est 26.467. Stored census: five
+// bench jobs, 61 layers, 0 islands / 0 faces / 0 clips — no
+// stored production exposure. Remaining bounds, pinned
+// below: absent/bogus clip prices as today (old stored/hand
+// records), and the short island + shallow-extent sibling
+// flies 0 but prices 26.467 (sibling deeper extent is not a
+// stored field — facesharingexact §4.2, owned by
+// v426stepextentfield; re-pin on composition if it lands
+// first). Cross-shift: wall_gap_clip_mm is relative along
+// the face, so layout translation shifts bbox/face/start and
+// carries the clip byte-identical — the proof must survive
+// the shift, and a hostile clip must not invent a zero
+// after it either.
+describe("estFinish: face-sharing short-island decision pin", () => {
+  test("cross-shift: translated face+clip still proves, short still prices", () => {
+    const shifted = (L: PlanInputLayer): PlanInputLayer => ({
+      ...L,
+      est: {
+        ...L.est,
+        bbox_mm: [100, 50, 170, 120],
+        islands: translateIslands(L.est.islands!, 100, 50),
+      },
+    });
+    const long = shifted(notchClip());
+    expect(long.est.islands![0]!.wall_gap_face_mm).toEqual([144, 94, 100, 94]);
+    expect(long.est.islands![0]!.wall_gap_clip_mm).toEqual([0, 30, 0, 1]);
+    expect(estFinish(long, tool, st, [deeperBox([100, 94, 144, 120])])).toBe(0);
+    const short = shifted(shortClip());
+    expect(short.est.islands![0]!.wall_gap_clip_mm).toEqual([6, 30, 0, 1]);
+    expect(estFinish(short, tool, st, [deeperBox([100, 94, 144, 120])]))
+      .toBeCloseTo(26.467, 3);
+  });
+
+  test("hostile clip values never invent a zero", () => {
+    for (const clip of [
+      [0, 30, 1e9, 1], // trim swallows the usable ring
+      [0, 1e9, 0, 1], // interval past any face
+      [0, 30, 0, Number.POSITIVE_INFINITY],
+      [Number.NEGATIVE_INFINITY, 30, 0, 1],
+    ] as [number, number, number, number][]) {
+      expect(estFinish(notchClip(clip), tool, st, [deeperNotch()]))
+        .toBeCloseTo(28.598, 3);
+    }
+  });
+
+  test("bogus face crossing the island + valid clip: priced as today", () => {
+    const L = notchClip();
+    L.est.islands![0]!.wall_gap_face_mm = [44, 28, 0, 28];
+    expect(estFinish(L, tool, st, [deeperNotch()])).toBeCloseTo(28.598, 3);
+  });
+
+  test("shallow-extent sibling: long and short island est 0 (stepextentfield re-pin)", () => {
+    // Sibling [0,44,44,44.2]: generator flies 0 in both forms
+    // (§0 probe); interval proves long form; short form
+    // re-pinned 26.467 -> 0 on composition with
+    // v426stepextentfield (cohort A, §5): bbox extent proof
+    // now zeroes the short shallow form too. Short notch
+    // with a deep sibling still prices 26.467 (above).
+    const shallow = deeperBox([0, 44, 44, 44.2]);
+    expect(estFinish(notchClip(), tool, st, [shallow])).toBe(0);
+    expect(estFinish(shortClip(), tool, st, [shallow])).toBe(0);
+  });
+
+  test("absent clip, NE endpoint-touch sibling: priced as today", () => {
+    expect(estFinish(notchClip(null), tool, st, [deeperBox([44, 44, 70, 70])]))
+      .toBeCloseTo(28.598, 3);
   });
 });
 
