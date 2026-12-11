@@ -13253,6 +13253,33 @@ function inferredIslandHost(
  * a guarded finish that still clips over-prices (battery
  * §4.5), it never zeroes a flown one on the guarded forms.
  *
+ * Through-cut form (vanishislandcompose §4.2,
+ * v426throughcutclipvanish decision record): the clip proof
+ * above stays pocket-only — no through-cut clip return. A
+ * through-cut vanishing loop beside a clip-proven loop
+ * prices the clip loop + island whole on the fallthrough
+ * (G form 14.975389 = clean 2.772566 + clip-alone 12.202823,
+ * pocket clip-alone 0; the vanishing loop and its island
+ * already drop there). No producer can feed the proof:
+ * classify's THROUGH_CUT est carries no islands, no
+ * island_count, no bbox_mm, and loop_rings without bbox_mm,
+ * so widening the gate would be dead on classifier records
+ * (the classifier-shaped G prices the same 14.975389;
+ * stored census 5 THROUGH_CUT layers, 0 islands). No flown
+ * clip to mirror either: the clip skip is buildPocket
+ * finish behaviour — buildProfile has no island handling
+ * and no clip skip, a through annulus's wires each fly
+ * their offset contour, so zeroing would under-price a
+ * flown contour if a profile finish is ever priced here;
+ * and the planner calls estFinish only for pocket finishes
+ * today. The fallthrough price is the bound (over-price at
+ * most the clip loop + island contours and entries, never
+ * a false zero), pinned in
+ * est_finish_through_cut_clip_vanish.test.ts. Revisit only
+ * if classify emits islands on THROUGH_CUT and buildProfile
+ * gains an island clip skip — then this proof transfers
+ * whole.
+ *
  * Per-loop attribution (v426loopislandattr): the classifier
  * now emits islands[].loop_index (into loop_rings, which
  * carries bbox_mm on island loops) and the true
