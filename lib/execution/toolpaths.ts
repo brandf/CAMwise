@@ -97,7 +97,7 @@ import { join, basename } from "node:path";
 import {
   decodeDxfBytes, parseDxf, entitiesToSegs, parseLwpl, appendLwplSegs, assemble,
   offsetLoop,
-  offsetLoopAll, vcarveStripContours, vcarveFallbackContours, vcarveContourTraversal, loopPoints, segPoints, areaOf, pointInLoop, distToLoop, distToLoopExact, distToSeg, dist,
+  offsetLoopAll, vcarveStripContours, vcarveFallbackContours, vcarveContourTraversal, loopPoints, segPoints, areaOf, pointInLoop, pointInLoopExact, distToLoop, distToLoopExact, distToSeg, dist,
   TAU, norm, segStart, segEnd, segReverse, nestingDepth,
   stepOvercutOffsets, stepDeeperRegions,
   capLeadIn, segKeepOutDist, segRectDist, segSegDist, fillNarrowSlots, segOutlineSegDist,
@@ -3320,7 +3320,7 @@ function vcarveFlatRaster(
   // contours', vcarveStripContours — V4.25 F4).
   const keep = (x: number, y: number): boolean => {
     const p = { x, y };
-    if (!pointInLoop(p, pts)) return false;
+    if (!pointInLoopExact(p, loop)) return false;
     const c = distToLoopExact(p, loop);
     if (c < insetMm - 0.01) return false;
     return true;
@@ -3824,7 +3824,7 @@ export function buildVCarve(
         const n = Math.max(1, Math.ceil(d / 0.5));
         for (let i = 0; i <= n; i++) {
           const p = { x: from.x + (to.x - from.x) * (i / n), y: from.y + (to.y - from.y) * (i / n) };
-          if (!pointInLoop(p, pts)) return false;
+          if (!pointInLoopExact(p, loop)) return false;
           if (distToLoopExact(p, loop) < connectInset - 0.005) return false;
         }
         return true;

@@ -1648,14 +1648,24 @@ export function vcarveFlatStats(
   const keepInside = flatStatsKeepInsideIndex(pts, estKeeps);
   const keepNear = flatStatsKeepDistIndex(loop, estKeeps, inset - 0.01);
   const keep = (x: number, y: number): boolean => {
-    if (!keepInside(x, y)) return false;
+    if (!keepInside(x, y)) {
+      // Exact-side lens recovery (v426rastersideexact)
+      const p = { x, y };
+      if (!pointInLoopExact(p, loop)) return false;
+      const c = distToLoopExact(p, loop);
+      if (c < inset - 0.01) return false;
+      if (maxInset !== undefined && c > maxInset) return false;
+      return true;
+    }
     if (maxInset !== undefined) {
       const c = distToLoopExact({ x, y }, loop);
       if (c < inset - 0.01) return false;
       if (c > maxInset) return false;
       return true;
     }
-    return !keepNear(x, y);
+    if (keepNear(x, y)) return false;
+    // Exact side (v426rastersideexact): sampled keepInside flips in chord/arc lens
+    return pointInLoopExact({ x, y }, loop);
   };
   const sample = 0.5;
   const snapLeft = (x: number, y: number): number => {
@@ -1759,6 +1769,9 @@ export function vcarveFlatStats(
       const py = from.y + (to.y - from.y) * (i / m);
       if (!connectInside(px, py)) return false;
       if (connectNear(px, py)) return false;
+      const p = { x: from.x + (to.x - from.x) * (i / m), y: from.y + (to.y - from.y) * (i / m) };
+      if (!pointInLoopExact(p, loop)) return false;
+      if (distToLoopExact(p, loop) < inset - 0.005) return false;
     }
     return true;
   };
