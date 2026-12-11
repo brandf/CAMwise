@@ -1179,6 +1179,111 @@ function bogusWideRecordedHosts(
   return out;
 }
 
+/** A child record's proven outline (v426childoutlinecontain,
+ * nonrectchildbbox §4.1): outline_segs validated against the
+ * record itself — a closed chained loop whose exact bbox,
+ * perimeter, and start point match bbox_mm / perimeter_mm /
+ * start_mm at the classifier's 3 dp rounding (0.02 tolerance).
+ * Anything else (absent, malformed, open, mismatched — a
+ * stored/hand impostor) returns null and the caller prices
+ * the bbox/disc path byte-identical, never a guessed outline.
+ * Area is the sampled shoelace (arc chords at 5 degrees). */
+function validatedChildOutline(
+  c: ChildRec,
+): { segs: Seg[]; pts: Pt[]; area: number } | null {
+  const records = c.outline_segs;
+  if (!Array.isArray(records) || records.length === 0 || records.length > 10000) return null;
+  const rawSegs = outlineLoopSegs(records);
+  if (rawSegs === null || rawSegs.length > 20000) return null;
+  const tol = 0.02;
+  // Order the segs into loop traversal: arc records carry
+  // the CCW span set, not traversal direction (a CW-traversed
+  // arc's endpoints arrive swapped), so chain by coincident
+  // endpoints and orient each seg as chained. A seg that
+  // chains nowhere is an open/mismatched outline — null.
+  const segs: Seg[] = [rawSegs[0]!];
+  const used = new Set([0]);
+  while (segs.length < rawSegs.length) {
+    const end = segEnd(segs[segs.length - 1]!);
+    let found = -1;
+    let flip = false;
+    for (let i = 0; i < rawSegs.length; i++) {
+      if (used.has(i)) continue;
+      const s = rawSegs[i]!;
+      if (Math.hypot(segStart(s).x - end.x, segStart(s).y - end.y) <= tol) {
+        found = i;
+        flip = false;
+        break;
+      }
+      if (Math.hypot(segEnd(s).x - end.x, segEnd(s).y - end.y) <= tol) {
+        found = i;
+        flip = true;
+        break;
+      }
+    }
+    if (found < 0) return null;
+    used.add(found);
+    const s = rawSegs[found]!;
+    segs.push(
+      !flip
+        ? s
+        : s.kind === "line"
+          ? { kind: "line", p1: s.p2, p2: s.p1 }
+          : { kind: "arc", c: s.c, r: s.r, a0: s.a1, a1: s.a0, ccw: !s.ccw },
+    );
+  }
+  if (
+    segs.length > 1 &&
+    Math.hypot(
+      segEnd(segs[segs.length - 1]!).x - segStart(segs[0]!).x,
+      segEnd(segs[segs.length - 1]!).y - segStart(segs[0]!).y,
+    ) > tol
+  ) {
+    return null;
+  }
+  let perim = 0;
+  const bb = [Infinity, Infinity, -Infinity, -Infinity];
+  const eat = (x: number, y: number) => {
+    bb[0] = Math.min(bb[0]!, x);
+    bb[1] = Math.min(bb[1]!, y);
+    bb[2] = Math.max(bb[2]!, x);
+    bb[3] = Math.max(bb[3]!, y);
+  };
+  for (let i = 0; i < segs.length; i++) {
+    const s = segs[i]!;
+    const end = segEnd(s);
+    const a = segStart(s);
+    eat(a.x, a.y);
+    eat(end.x, end.y);
+    if (s.kind === "line") {
+      perim += Math.hypot(end.x - a.x, end.y - a.y);
+    } else {
+      const norm = (v: number) => ((v % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+      const span = norm(s.ccw ? s.a1 - s.a0 : s.a0 - s.a1) || 2 * Math.PI;
+      perim += s.r * span;
+      for (const ang of [0, Math.PI / 2, Math.PI, (3 * Math.PI) / 2]) {
+        const rel = norm(s.ccw ? ang - s.a0 : s.a0 - ang);
+        if (rel <= span) eat(s.c.x + s.r * Math.cos(ang), s.c.y + s.r * Math.sin(ang));
+      }
+    }
+  }
+  for (let i = 0; i < 4; i++) {
+    if (Math.abs(bb[i]! - c.bbox_mm[i]!) > tol) return null;
+  }
+  if (Math.abs(perim - c.perimeter_mm) > Math.max(tol, 0.002 * c.perimeter_mm)) return null;
+  if (distToLoopExact({ x: c.start_mm[0], y: c.start_mm[1] }, { layer: "", segs, closed: true }) > tol) return null;
+  const pts = loopPoints({ segs });
+  let twice = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i]!;
+    const q = pts[(i + 1) % pts.length]!;
+    twice += p.x * q.y - q.x * p.y;
+  }
+  const area = Math.abs(twice) / 2;
+  if (!(area > 0) || !Number.isFinite(area)) return null;
+  return { segs, pts, area };
+}
+
 /** The ledge test (width < 2*toolR and mouth <= 2*toolR, the
  * generator's fillNarrowSlots criterion) on a plausible notch
  * record: hostile width/mouth/orig/bbox is not a ledge, so it
@@ -6134,6 +6239,16 @@ function estPocketIsland(
      * bound entry at the offset-0 perimeter instead of the
      * capped zero. Absent keeps today's pricing. */
     rescueBound?: { len: number; start: { x: number; y: number } };
+    /** Child sets only (v426childoutlinecontain): the
+     * validated outline (validatedChildOutline) — host
+     * containment and the smallest-host area read it instead
+     * of the bbox; outlineCentreIn / outlineWholly carry the
+     * straddle-clip read (centre in but not wholly in clips,
+     * centre out does not — the generator's parent rule).
+     * Absent keeps bbox/disc containment byte-identical. */
+    outline?: { segs: Seg[]; pts: Pt[]; area: number };
+    outlineCentreIn?: boolean;
+    outlineWholly?: boolean;
   }
   const bboxArea = (b: [number, number, number, number]) => (b[2] - b[0]) * (b[3] - b[1]);
   const contains = (outer: [number, number, number, number], inner: [number, number, number, number]) =>
@@ -6354,6 +6469,10 @@ function estPocketIsland(
       islandChildRescuePossible(layer, siblings, c, bbox)
         ? { rescueBound: { len: c.perimeter_mm, start: { x: c.start_mm[0], y: c.start_mm[1] } } }
         : {}),
+      ...(() => {
+        const outline = validatedChildOutline(c);
+        return outline === null ? {} : { outline };
+      })(),
     });
   }
   // Assign the island to its smallest containing set. A
@@ -6404,16 +6523,93 @@ function estPocketIsland(
             Math.hypot(rec.bbox_mm[2] - cx, rec.bbox_mm[3] - cy),
           )
         : Math.hypot(islCx - cx, islCy - cy) + Math.max(islW, islH) / 2;
+  // Shape-true containment for a validated child outline
+  // (v426childoutlinecontain): the island hosts on the child
+  // iff its centre is inside the outline — the generator's
+  // point-in-loop parent rule. An island in the bbox corner
+  // outside the outline hosts outer (flown hex wide corner
+  // 102.931 + 19.274 vs base child-hosted est 116.306); a
+  // centre-inside island whose disc crosses the outline
+  // still hosts on the child (stepped child+island flown
+  // clipped, contour with the child — hosting it outer and
+  // clipping both sets priced 140.127 against ~125 stepped).
+  // Wholly-in (rect corners in, no seg crossing; disc inside
+  // by exact loop distance) is read only to suppress the
+  // non-host straddle clip for a genuine nested island. The
+  // smallest-host area is the outline's true area. The 0.01
+  // is the islandKeep tolerance, as the circular read.
+  const outlineReads = (s: RingSet): void => {
+    if (!s.outline) return;
+    const { segs, pts } = s.outline;
+    const loop = { layer: "", segs, closed: true };
+    const inOrOn = (x: number, y: number) =>
+      pointInLoop({ x, y }, pts) || distToLoopExact({ x, y }, loop) <= 0.01;
+    s.outlineCentreIn = inOrOn(islCx, islCy);
+    if (islRectProven) {
+      const [ix0, iy0, ix1, iy1] = rec.bbox_mm;
+      const cornersIn =
+        inOrOn(ix0, iy0) && inOrOn(ix0, iy1) && inOrOn(ix1, iy0) && inOrOn(ix1, iy1);
+      // A concave outline can still cut across the rect with
+      // every corner in: any outline point strictly inside
+      // the rect (sampled at 5 degrees on arcs, exact on
+      // lines via endpoints + the crossing test below) or a
+      // line seg crossing a rect edge refuses wholly-in.
+      let crosses = pts.some(
+        (p) => p.x > ix0 + 0.01 && p.x < ix1 - 0.01 && p.y > iy0 + 0.01 && p.y < iy1 - 0.01,
+      );
+      if (!crosses) {
+        const segRect = (a: Pt, b: Pt): boolean => {
+          // Liang-Barsky against the open rect.
+          let t0 = 0;
+          let t1 = 1;
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          for (const [p, q] of [
+            [-dx, a.x - (ix0 + 0.01)],
+            [dx, ix1 - 0.01 - a.x],
+            [-dy, a.y - (iy0 + 0.01)],
+            [dy, iy1 - 0.01 - a.y],
+          ] as [number, number][]) {
+            if (Math.abs(p) < 1e-12) {
+              if (q < 0) return false;
+            } else {
+              const t = q / p;
+              if (p < 0) t0 = Math.max(t0, t);
+              else t1 = Math.min(t1, t);
+              if (t0 > t1) return false;
+            }
+          }
+          return t1 > t0;
+        };
+        crosses = segs.some((sg) =>
+          sg.kind === "line"
+            ? segRect(sg.p1, sg.p2)
+            : segPoints(sg).some(
+                (p) => p.x > ix0 + 0.01 && p.x < ix1 - 0.01 && p.y > iy0 + 0.01 && p.y < iy1 - 0.01,
+              ),
+        );
+      }
+      s.outlineWholly = cornersIn && !crosses;
+    } else {
+      s.outlineWholly =
+        s.outlineCentreIn &&
+        distToLoopExact({ x: islCx, y: islCy }, loop) >= Math.max(islW, islH) / 2 - 0.01;
+    }
+  };
     let host: RingSet | null = null;
     let hostArea = Infinity;
     for (const s of sets) {
       const b = s.setBbox;
-      const contained = s.circular
-        ? islExtentFrom(s.cx, s.cy) <= s.r + 0.01
-        : contains(b, rec.bbox_mm);
-      if (contained && bboxArea(b) < hostArea) {
+      outlineReads(s);
+      const contained = s.outline
+        ? s.outlineCentreIn === true
+        : s.circular
+          ? islExtentFrom(s.cx, s.cy) <= s.r + 0.01
+          : contains(b, rec.bbox_mm);
+      const area = s.outline ? s.outline.area : bboxArea(b);
+      if (contained && area < hostArea) {
         host = s;
-        hostArea = bboxArea(b);
+        hostArea = area;
       }
     }
     if (host === null) return null;
@@ -6430,6 +6626,13 @@ function estPocketIsland(
     // off the bboxes; circular sets off the discs.
     for (const s of sets) {
       if (s === host) continue;
+      if (s.outline) {
+        if (s.outlineCentreIn && !s.outlineWholly) {
+          s.clip = true;
+          (s.clipIslands ??= []).push(rec);
+        }
+        continue;
+      }
       if (s.rect || s.rectCorner) {
         if (
           overlaps(s.setBbox, rec.bbox_mm) &&

@@ -381,6 +381,48 @@ export function translateIslands(
   return out;
 }
 
+/** Translate one child outline loop (v426childoutlinecontain):
+ * coordinates move, radii/angles do not — the outline_segs
+ * convention. Malformed records drop the field (the estimator
+ * then prices the bbox/disc path), never a guessed outline. */
+function translateChildOutline(
+  segs: OutlineSegRecord[],
+  dx: number,
+  dy: number,
+): OutlineSegRecord[] | null {
+  if (!Array.isArray(segs) || segs.length === 0) return null;
+  const r3 = (v: number) => v; // HEAD unrounded shift (outline3dpexact)
+  const fin = (...vs: number[]) =>
+    vs.every((v) => typeof v === "number" && Number.isFinite(v));
+  const out: OutlineSegRecord[] = [];
+  for (const s of segs) {
+    if (!Array.isArray(s)) return null;
+    switch (s[0]) {
+      case "L":
+        if (s.length !== 5 || !fin(s[1], s[2], s[3], s[4])) return null;
+        out.push(["L", r3(s[1] + dx), r3(s[2] + dy), r3(s[3] + dx), r3(s[4] + dy)]);
+        break;
+      case "A":
+        if (s.length !== 6 || !fin(s[1], s[2], s[3], s[4], s[5])) return null;
+        out.push(["A", r3(s[1] + dx), r3(s[2] + dy), s[3], s[4], s[5]]);
+        break;
+      case "C":
+        if (s.length !== 4 || !fin(s[1], s[2], s[3])) return null;
+        out.push(["C", r3(s[1] + dx), r3(s[2] + dy), s[3]]);
+        break;
+      case "P": {
+        const vs = s.slice(1) as number[];
+        if (vs.length < 4 || vs.length % 2 !== 0 || !fin(...vs)) return null;
+        out.push(["P", ...vs.map((v, i) => r3(v + (i % 2 === 0 ? dx : dy)))]);
+        break;
+      }
+      default:
+        return null;
+    }
+  }
+  return out;
+}
+
 export function translateChildOuters(
   childOuters: ChildOuterRecord[],
   dx: number,
@@ -397,6 +439,15 @@ export function translateChildOuters(
       // (v426fillednotchchild) — translate with the child.
       ...(c.notches !== undefined
         ? { notches: translateNotches(c.notches, dx, dy) }
+        : {}),
+      // Child outline segs are absolute XY too
+      // (v426childoutlinecontain) — translate with the
+      // child, or drop the field when malformed.
+      ...(c.outline_segs !== undefined
+        ? (() => {
+            const o = translateChildOutline(c.outline_segs, dx, dy);
+            return o === null ? { outline_segs: undefined } : { outline_segs: o };
+          })()
         : {}),
       // Unrounded anchor shift (V4.26
       // profilepocketislandanchor3dp).

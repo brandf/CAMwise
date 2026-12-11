@@ -8712,6 +8712,36 @@ async function classifySolid(
                     ),
                   };
             })(),
+            // v426childoutlinecontain: the child's own outline
+            // segs — the proven outline model shape-true host
+            // containment needs (an island in a non-rect
+            // child's bbox corner outside the outline
+            // child-hosted on bbox containment alone). Emitted
+            // only when the stored fields prove neither rect
+            // (start at a bbox corner, perim 2(w+h), shrink 8)
+            // nor circle (square bbox, perim pi*w) — those
+            // containments are already shape-true and their
+            // records stay byte-identical.
+            ...(() => {
+              const cw = Math.max(...cxs) - Math.min(...cxs);
+              const ch = Math.max(...cys) - Math.min(...cys);
+              const per = segsPerimeter(q.segs);
+              const atCorner =
+                (Math.abs(cstart[0] - Math.min(...cxs)) <= 0.01 ||
+                  Math.abs(cstart[0] - Math.max(...cxs)) <= 0.01) &&
+                (Math.abs(cstart[1] - Math.min(...cys)) <= 0.01 ||
+                  Math.abs(cstart[1] - Math.max(...cys)) <= 0.01);
+              const provenRect =
+                cw > 0 && ch > 0 && atCorner &&
+                Math.abs(per - 2 * (cw + ch)) <= 0.01 &&
+                Math.abs(loopShrink(q.poly) - 8) <= 0.01;
+              const provenCircle =
+                cw > 0 && Math.abs(cw - ch) <= 0.01 &&
+                Math.abs(per - Math.PI * cw) <= 0.05;
+              return provenRect || provenCircle
+                ? {}
+                : { outline_segs: outlineSegRecords(q.segs) };
+            })(),
           });
         }
       }

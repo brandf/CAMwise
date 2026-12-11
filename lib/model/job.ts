@@ -803,6 +803,19 @@ export interface ChildOuterRecord {
   filled_kink_base_delta?: number;
   filled_kink_arcs?: [number, number, number, number, number, number][];
   filled_kink_dmax_mm?: number;
+  /** The child outline's own segments (v426childoutlinecontain,
+   * nonrectchildbbox §4.1): the proven outline model bbox
+   * containment lacked — an island inside a non-rect child's
+   * bbox corner but outside its outline child-hosted, leaving
+   * the outer rings unclipped. Emitted only when the child is
+   * neither proven-rect nor proven-circular from the stored
+   * fields (those containments are already shape-true), so
+   * rect/circular records stay byte-identical. The estimator
+   * validates the outline against bbox_mm / perimeter_mm /
+   * start_mm before reading it; absent or mismatched prices
+   * the bbox/disc path byte-identical, never invented. Layout
+   * translates it into sheet frame like outline_segs. */
+  outline_segs?: OutlineSegRecord[];
 }
 
 /** One through-cut wire (V4.24 Finding-6 start_mm port): the
