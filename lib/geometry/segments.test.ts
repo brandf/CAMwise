@@ -2685,3 +2685,85 @@ describe("filledKinkContour (v426filledkinkedarc)", () => {
     expect(crec!.arcs[1]![0]).toBeCloseTo(-Math.PI / 2, 9);
   });
 });
+
+// v426hookneighbourwall (hookarcbite §4.1): per-arc
+// neighbour record for a hook/keyhole concave arc
+// (theta in [-2pi,-pi-0.01)) with line neighbours and
+// line far neighbours: arcHooks [phi, r, turnA, turnB,
+// L1, L2, farPrev, farNext] (mm / radians, CCW
+// traversal). Past d = r the arc drops outward and the
+// flown bridge depends on the neighbour wall length the
+// [theta, r] entry does not carry: keyhole wall25 keeps
+// +50.167 mm/contour residual after the socket term at
+// d = 6.25, wall0.1 keeps +0.367 — same arc entry.
+// RED on the base: contourFactors emits no arcHooks.
+describe("contourFactors hook neighbour record (v426hookneighbourwall)", () => {
+  const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
+    kind: "line", p1: { x: x1, y: y1 }, p2: { x: x2, y: y2 },
+  });
+  const arc = (cx: number, cy: number, r: number, a0: number, a1: number): ClassSeg => ({
+    kind: "arc", c: { x: cx, y: cy }, r, a0, a1,
+  });
+  const hooks = (segs: ClassSeg[]): number[][] =>
+    (contourFactors(segs) as { arcHooks?: number[][] }).arcHooks ?? [];
+  // Keyhole phi270 r5 wall15 in a 100x60 rect (mouth top
+  // y=60, walls x=53.536/46.464 down to y=45).
+  const keyhole: ClassSeg[] = [
+    line(0, 0, 100, 0), line(100, 0, 100, 60), line(100, 60, 53.536, 60),
+    line(53.536, 60, 53.536, 45), arc(50, 41.464, 5, 135, 45),
+    line(46.464, 45, 46.464, 60), line(46.464, 60, 0, 60), line(0, 60, 0, 0),
+  ];
+
+  test("keyhole270 wall15 emits [4.712, 5, 0.785, 0.785, 15, 15, 1.571, 1.571]", () => {
+    const recs = hooks(keyhole);
+    expect(recs.length).toBe(1);
+    const want = [4.712389, 5, 0.785398, 0.785398, 15, 15, 1.570796, 1.570796];
+    recs[0]!.forEach((v, i) => expect(v).toBeCloseTo(want[i]!, 3));
+  });
+
+  test("CW listing emits the identical record", () => {
+    const cw = [...keyhole].reverse().map((s) =>
+      s.kind === "line" ? line(s.p2.x, s.p2.y, s.p1.x, s.p1.y) : s,
+    );
+    const recs = hooks(cw);
+    expect(recs.length).toBe(1);
+    const want = [4.712389, 5, 0.785398, 0.785398, 15, 15, 1.570796, 1.570796];
+    recs[0]!.forEach((v, i) => expect(v).toBeCloseTo(want[i]!, 3));
+  });
+
+  test("socket270 (zero wall) emits neighbour lengths 46.464", () => {
+    const socket: ClassSeg[] = [
+      line(0, 0, 100, 0), line(100, 0, 100, 60), line(100, 60, 53.536, 60),
+      arc(50, 56.464, 5, 135, 45),
+      line(46.464, 60, 0, 60), line(0, 60, 0, 0),
+    ];
+    const recs = hooks(socket);
+    expect(recs.length).toBe(1);
+    expect(recs[0]![4]).toBeCloseTo(46.464, 3);
+    expect(recs[0]![5]).toBeCloseTo(46.464, 3);
+    expect(recs[0]![2]).toBeCloseTo(2.356194, 3);
+  });
+
+  test("two hooks sharing a neighbour line emit no record", () => {
+    // Sockets at cx=40 and cx=57.071 sharing the top line
+    // between them: each far neighbour is the other arc.
+    const two: ClassSeg[] = [
+      line(0, 0, 120, 0), line(120, 0, 120, 50), line(120, 50, 60.607, 50),
+      arc(57.071, 46.464, 5, 135, 45), line(53.536, 50, 43.536, 50),
+      arc(40, 46.464, 5, 135, 45), line(36.464, 50, 0, 50), line(0, 50, 0, 0),
+    ];
+    expect(hooks(two)).toEqual([]);
+  });
+
+  test("controls: rect and semicircular bite emit no hook record", () => {
+    const rect: ClassSeg[] = [
+      line(0, 0, 40, 0), line(40, 0, 40, 20), line(40, 20, 0, 20), line(0, 20, 0, 0),
+    ];
+    expect(hooks(rect)).toEqual([]);
+    const bite: ClassSeg[] = [
+      line(0, 0, 80, 0), line(80, 0, 80, 40), line(80, 40, 45, 40),
+      arc(40, 40, 5, 180, 0), line(35, 40, 0, 40), line(0, 40, 0, 0),
+    ];
+    expect(hooks(bite)).toEqual([]);
+  });
+});
