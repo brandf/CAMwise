@@ -704,5 +704,112 @@ describe("offsetLoopAll exact-offset vertex crossing (v426offsetnullgen)", () =>
     expect(offsetLoopAll(polyLoop(sq), NaN)).toEqual([]);
     expect(offsetLoopAll(polyLoop(sq), Infinity)).toEqual([]); // base: hangs in split path (RED)
     expect(offsetLoopAll(polyLoop(sq), -Infinity)).toEqual([]);
+
+// v426socketd4crossing (socketnotchnull §4.1): exactly d=4, the
+// 4x20 notch's two bridge arcs (centres (28,50)/(32,50), r4) cross
+// at (30,53.464) — a sampled interior vertex of BOTH arcs.
+// splitPiecesAtIntersections cuts neither there (proper crossing
+// needs every orientation determinant > eps; the T-junction test
+// excludes endpoints), so each bridge arc stays whole,
+// pieceIsValid rejects it for the part past the crossing, and the
+// main contour is lost: notch-only [] and socket+notch keeps only
+// the spurious socket island (3.46 mm2), while d=4+-0.001 flies
+// the full contour either notch edge. Census on base 19d97c2:
+// notch pieces 14 -> split 16 -> kept 9 at d4 vs split 20 ->
+// kept 11 at both neighbours; combined split 24 -> kept 15 vs
+// 28 -> 17. The estimator still records the notch
+// (outerNotches [[4,20]]) and prices a contour the generator
+// drops. Stack note: v426offsetnullgen (DONE, awaiting merge, not
+// in this tree) owns the coincident-vertex cut predicate and
+// already recovers exactly these contours on its tree (notch
+// 7409.56, combined main 7405.23 + island, every other census
+// cell byte-identical to base) — see battery log §0/§4. M1 pins
+// the recovered state strict (RED on this base); M2 records the
+// decision.
+describe("offsetLoopAll socket+notch exactly d=4 crossing (v426socketd4crossing)", () => {
+  const line = (x1: number, y1: number, x2: number, y2: number): Seg =>
+    ({ kind: "line", p1: { x: x1, y: y1 }, p2: { x: x2, y: y2 } });
+  const socket: Seg = { kind: "arc", c: { x: 80, y: 46.464 }, r: 5, a0: Math.PI / 4, a1: 3 * Math.PI / 4, ccw: false };
+  const mk = (segs: Seg[]): Loop => ({ layer: "", segs, closed: true });
+  const combinedTop = mk([
+    line(0, 0, 120, 0), line(120, 0, 120, 50), line(120, 50, 83.536, 50), socket,
+    line(76.464, 50, 32, 50), line(32, 50, 32, 30), line(32, 30, 28, 30),
+    line(28, 30, 28, 50), line(28, 50, 0, 50), line(0, 50, 0, 0),
+  ]);
+  const combinedBottom = mk([
+    line(0, 0, 28, 0), line(28, 0, 28, 20), line(28, 20, 32, 20), line(32, 20, 32, 0),
+    line(32, 0, 120, 0), line(120, 0, 120, 50), line(120, 50, 83.536, 50), socket,
+    line(76.464, 50, 0, 50), line(0, 50, 0, 0),
+  ]);
+  const socketOnly = mk([
+    line(0, 0, 120, 0), line(120, 0, 120, 50), line(120, 50, 83.536, 50), socket,
+    line(76.464, 50, 0, 50), line(0, 50, 0, 0),
+  ]);
+  const notchTop = mk([
+    line(0, 0, 120, 0), line(120, 0, 120, 50), line(120, 50, 32, 50),
+    line(32, 50, 32, 30), line(32, 30, 28, 30), line(28, 30, 28, 50),
+    line(28, 50, 0, 50), line(0, 50, 0, 0),
+  ]);
+  const notchBottom = mk([
+    line(0, 0, 28, 0), line(28, 0, 28, 20), line(28, 20, 32, 20), line(32, 20, 32, 0),
+    line(32, 0, 120, 0), line(120, 0, 120, 50), line(120, 50, 0, 50), line(0, 50, 0, 0),
+  ]);
+  const plain = mk([line(0, 0, 120, 0), line(120, 0, 120, 50), line(120, 50, 0, 50), line(0, 50, 0, 0)]);
+  const areas = (loop: Loop, d: number) =>
+    lobeAreas(offsetLoopAll(loop, d)).sort((a, b) => a - b);
+
+  test("neighbours d=3.999/4.001 fly full contour, either notch edge", () => {
+    for (const loop of [combinedTop, combinedBottom]) {
+      expect(areas(loop, 3.999)[1]).toBeCloseTo(7404.86, 1);
+      expect(areas(loop, 4.001)[1]).toBeCloseTo(7405.60, 1);
+    }
+    expect(areas(notchTop, 3.999)).toEqual([expect.closeTo(7409.19, 1)]);
+    expect(areas(notchTop, 4.001)).toEqual([expect.closeTo(7409.92, 1)]);
+  });
+
+  test("exactly d=4 notch-only flies the bridge contour, either edge", () => {
+    // Base 19d97c2: [] both edges (RED). Recovered area is the
+    // neighbours' midpoint: (7409.19 + 7409.92) / 2 = 7409.56.
+    expect(areas(notchTop, 4)).toEqual([expect.closeTo(7409.56, 1)]);
+    expect(areas(notchBottom, 4)).toEqual([expect.closeTo(7409.56, 1)]);
+  });
+
+  test("exactly d=4 socket+notch keeps main + socket island, either edge", () => {
+    // Base: only the 3.46 island survives, main lost (RED).
+    for (const loop of [combinedTop, combinedBottom]) {
+      const a = areas(loop, 4);
+      expect(a.length).toBe(2);
+      expect(a[0]).toBeCloseTo(3.46, 1);
+      expect(a[1]).toBeCloseTo(7405.23, 1);
+    }
+  });
+
+  test("controls at d=4: socket-only and plain unmoved", () => {
+    const s = areas(socketOnly, 4);
+    expect(s.length).toBe(2);
+    expect(s[0]).toBeCloseTo(3.46, 1);
+    expect(s[1]).toBeCloseTo(7405.92, 1);
+    expect(areas(plain, 4)).toEqual([expect.closeTo(7410.20, 1)]);
+  });
+
+  test("hostile: collinear vertex, tangent kiss, legit vanish, NaN", () => {
+    const collinear = polyLoop([
+      { x: 0, y: 0 }, { x: 120, y: 0 }, { x: 120, y: 50 },
+      { x: 60, y: 50 }, { x: 30, y: 50 }, { x: 0, y: 50 },
+    ]);
+    expect(areas(collinear, 4)).toEqual([expect.closeTo(7410.20, 1)]);
+    // Arc-line tangent kiss (step notch, mouth land g=0) at d=5.
+    const kiss = polyLoop([
+      { x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 50 }, { x: 46, y: 50 },
+      { x: 46, y: 40 }, { x: 40, y: 40 }, { x: 40, y: 50 }, { x: 40, y: 80 },
+      { x: 0, y: 80 },
+    ]);
+    expect(areas(kiss, 5)).toEqual([expect.closeTo(8073.12, 1)]);
+    const tiny = polyLoop([{ x: 0, y: 0 }, { x: 0.4, y: 0 }, { x: 0.4, y: 0.4 }, { x: 0, y: 0.4 }]);
+    expect(offsetLoopAll(tiny, -0.25)).toEqual([]);
+    const sq = polyLoop([{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }]);
+    expect(offsetLoopAll(sq, -5)).toEqual([]);
+    expect(offsetLoopAll(sq, -1e6)).toEqual([]);
+    expect(offsetLoopAll(sq, NaN)).toEqual([]);
   });
 });
