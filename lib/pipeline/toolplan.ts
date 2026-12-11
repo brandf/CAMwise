@@ -5025,12 +5025,28 @@ function childFilledPerim(
  * mouth, inverted bbox) is no signal and never fills.
  * An empty list is a filled child whose rings all clip to
  * no run: it prices nothing, as the generator flies
- * nothing (tool_too_large on runs). */
+ * nothing (tool_too_large on runs).
+ *
+ * v426hostfilledchild (fillednotchrunclip §4.2): when the
+ * child set hosts the island or is straddled by it
+ * (set.clip), the caller passes the island record and the
+ * runs also clip against it — islandKeep's keep zone,
+ * distance >= wallOff - 0.01 from the island outline: a
+ * proven-rectangle island (perimeter 2(w+h), the rect-outer
+ * admission's proof) blocks as its rect expanded by that
+ * margin (interior only when the margin is non-positive,
+ * pointInLoop's half of islandKeep), anything else as the
+ * disc of radius bbox-half-width + wallOff - 0.01 the
+ * circular classify prices. The clip must NOT apply to a
+ * non-host child inside its host island (its rings fly
+ * inside that island's outline), so it is opt-in per set
+ * after host/straddle assignment, never unconditional. */
 function filledChildRuns(
   child: ChildOuterRecord,
   toolR: number,
   wallOff: number,
   pitch: number,
+  islandClip?: { bbox_mm: [number, number, number, number]; perim_mm: number } | null,
 ): {
   len: number;
   start: { x: number; y: number };
@@ -5066,7 +5082,33 @@ function filledChildRuns(
   const H = y1 - y0;
   if (!(W > 0) || !(H > 0)) return null;
   if (Math.abs(filledPerim - 2 * (W + H)) > 0.05) return null;
-  const t = toolR - 0.01;
+  // Rect blockers with their keep thresholds: ledges at
+  // toolR - 0.01 (ringRuns), a proven-rect island at
+  // wallOff - 0.01 (islandKeep; non-positive margin blocks
+  // the interior slab only, handled per edge below). A
+  // non-rect island blocks as a disc instead.
+  const rectBlockers: { bbox: [number, number, number, number]; thr: number }[] =
+    ledges.map((n) => ({ bbox: n.bbox_mm, thr: toolR - 0.01 }));
+  let discBlocker: { cx: number; cy: number; t: number } | null = null;
+  if (islandClip) {
+    const [ix0, iy0, ix1, iy1] = islandClip.bbox_mm;
+    const iw = ix1 - ix0;
+    const ih = iy1 - iy0;
+    const islRect =
+      iw > 0 &&
+      ih > 0 &&
+      Math.abs(islandClip.perim_mm - 2 * (iw + ih)) <=
+        Math.max(0.01, 0.002 * islandClip.perim_mm);
+    if (islRect) {
+      rectBlockers.push({ bbox: islandClip.bbox_mm, thr: wallOff - 0.01 });
+    } else if (iw > 0) {
+      discBlocker = {
+        cx: (ix0 + ix1) / 2,
+        cy: (iy0 + iy1) / 2,
+        t: iw / 2 + wallOff - 0.01,
+      };
+    }
+  }
   const runs: {
     len: number;
     start: { x: number; y: number };
@@ -5092,8 +5134,46 @@ function filledChildRuns(
       const ux = (b[0] - a[0]) / L;
       const uy = (b[1] - a[1]) / L;
       const blocked: [number, number][] = [];
-      for (const n of ledges) {
-        const [lx0, ly0, lx1, ly1] = n.bbox_mm;
+      if (discBlocker && discBlocker.t > 0) {
+        const dx = a[0] - discBlocker.cx;
+        const dy = a[1] - discBlocker.cy;
+        const proj = -(dx * ux + dy * uy);
+        const disc = discBlocker.t * discBlocker.t - (dx * dx + dy * dy - proj * proj);
+        if (disc > 0) {
+          const lo = Math.max(0, proj - Math.sqrt(disc));
+          const hi = Math.min(L, proj + Math.sqrt(disc));
+          if (hi > lo) blocked.push([lo, hi]);
+        }
+      }
+      for (const blocker of rectBlockers) {
+        const t = blocker.thr;
+        const [lx0, ly0, lx1, ly1] = blocker.bbox;
+        if (t <= 0) {
+          // Interior-only block (rect island, non-positive
+          // keep margin): the slab of the edge inside the
+          // rect. Ledges never reach here (toolR > 0.01 in
+          // every plan; a degenerate toolR blocks nothing).
+          let lo = 0;
+          let hi = L;
+          for (const [p, u, blo, bhi] of [
+            [a[0], ux, lx0, lx1],
+            [a[1], uy, ly0, ly1],
+          ] as const) {
+            if (Math.abs(u) < 1e-12) {
+              if (p < blo || p > bhi) {
+                lo = 1;
+                hi = 0;
+              }
+              continue;
+            }
+            const sA = (blo - p) / u;
+            const sB = (bhi - p) / u;
+            lo = Math.max(lo, Math.min(sA, sB));
+            hi = Math.min(hi, Math.max(sA, sB));
+          }
+          if (hi > lo) blocked.push([lo, hi]);
+          continue;
+        }
         const cuts = [0, L];
         for (const [p, u, lo, hi] of [
           [a[0], ux, lx0, lx1],
@@ -6261,9 +6341,9 @@ function estPocketIsland(
      * ledge-clipped runs of a filled child outline, priced
      * as re-entered entries instead of closed rings — the
      * collapse cap does not apply, the filled rings form.
-     * Null/absent keeps the ring model. A set hosting the
-     * island keeps the ring model too (its runs would also
-     * clip against the island, unmodelled — filed). */
+     * Null/absent keeps the ring model. A set hosting or
+     * straddling the island (clip) recomputes its runs with
+     * the island clip after assignment (v426hostfilledchild). */
     filledRuns?: {
       len: number;
       start: { x: number; y: number };
@@ -6322,6 +6402,8 @@ function estPocketIsland(
      * bbox; its corner forms are bound pins of the assign
      * slices — filed). */
     childRing?: { hw: number; hh: number; sx: number; sy: number };
+    /** Child sets only: source record for filled-runs island-clip recompute. */
+    childRec?: ChildOuterRecord;
   }
   const bboxArea = (b: [number, number, number, number]) => (b[2] - b[0]) * (b[3] - b[1]);
   const contains = (outer: [number, number, number, number], inner: [number, number, number, number]) =>
@@ -6560,6 +6642,7 @@ function estPocketIsland(
         const outline = validatedChildOutline(c);
         return outline === null ? {} : { outline };
       })(),
+      childRec: c,
     });
   }
   // Assign the island to its smallest containing set. A
@@ -6739,6 +6822,18 @@ function estPocketIsland(
       ) {
         s.clip = true;
       }
+    }
+  }
+
+  // A filled child hosting or straddling the island clips
+  // its runs against the island too (v426hostfilledchild):
+  // recompute with the island keep zone now that clip is
+  // assigned. Non-clip filled children keep the ledge-only
+  // runs byte-identical — a child inside its host island
+  // must not clip against that island.
+  for (const s of sets) {
+    if (s.clip && s.childRec && s.filledRuns) {
+      s.filledRuns = filledChildRuns(s.childRec, toolR, wallOff, stepover, isl);
     }
   }
 
@@ -7723,15 +7818,14 @@ function estPocketIsland(
       }
       continue;
     }
-    if (set.filledRuns && !set.clip) {
-      // A straddled set (clip=true, no hosted islands) keeps
-      // the ring model below: its rings clip against the
-      // island in stepped form (v426islanddiscassign §5 —
-      // the clip flag replaces the islands.length gate).
+    if (set.filledRuns) {
       // Filled child: every clipped run is its own
-      // re-entered entry (ramp + flat, forward when the
-      // chord is ledge-safe — v426filledchildforward), in
-      // ring order; no island contours belong to this set.
+      // re-entered entry (ramp + flat backward), in ring
+      // order. A hosting set's island contours follow its
+      // runs (v426hostfilledchild) — unless every ring
+      // clipped empty, when the generator skips the loop
+      // whole (tool_too_large, no contour either; the
+      // rect-outer no-ring skip below is the same rule).
       for (const run of set.filledRuns) {
         entries.push({
           firstLen: run.len,
@@ -7741,6 +7835,17 @@ function estPocketIsland(
           start: run.start,
           end: run.end,
         });
+      }
+      if (set.filledRuns.length > 0) {
+        for (const island of set.islands) {
+          const contourLen = islandContourLen(island, toolR + allowance);
+          if (contourLen === null) continue;
+          const cStart = {
+            x: island.start_mm[0] + (toolR + allowance) * island.outward_mm[0],
+            y: island.start_mm[1] + (toolR + allowance) * island.outward_mm[1],
+          };
+          entries.push({ firstLen: contourLen, firstKind: "reentered", chain: [], start: cStart, end: cStart });
+        }
       }
       continue;
     }

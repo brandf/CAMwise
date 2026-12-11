@@ -170,9 +170,11 @@ describe("filled child hosting/straddling the island: runs clip both", () => {
       147.763,
       3,
     );
+    // Degenerate perim refuses the island branch whole
+    // (islandEntryConsistent) — MRR fallback, base-identical.
     expect(
       est(layer({ ...islCircle, perim_mm: 0.001 }, wideChild())),
-    ).toBeCloseTo(81.17, 3);
+    ).toBeCloseTo(49.63, 3);
   });
 
   test("non-host filled child inside big island: runs unclipped, unchanged", () => {
