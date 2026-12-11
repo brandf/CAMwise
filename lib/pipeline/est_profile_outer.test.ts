@@ -2335,6 +2335,35 @@ describe("estProfile/estFinish hook neighbour wall (v426hookneighbourwall)", () 
 // records all keep the factor price. RED on the base: the
 // record is ignored and the closed pins read the factor.
 describe("estProfile/estFinish mouth-closed d<r (v426mouthclosedbite)", () => {
+// v426mouthmarginscale (mouthclosedbite §5.2 residual): the
+// canonical mouth-closed consumer subtracts S + 2w - margin in
+// a+0.02 < d < r, S = phi*d - 2d*(asin(a/d) + beta),
+// a = r*sin(phi/2). The fixed 0.02 margin does not scale: the
+// trim's sampled-polygon (2-degree pieces) intersection deficit
+// S - over grows ~0.001*d^2/sqrt(d^2-a^2) near the gate
+// (sagitta of the join circles amplified by the near-tangent
+// crossing), so at large r/d the fixed margin under-prices
+// flown — measured first-hand on base 22204d8 (probe
+// ~/workspace/tmp-scratch/v426mouthmarginscale/): phi240 r20
+// d17.342 deficit 0.188 under 0.168, phi190 r20 gate under
+// 0.165, phi200 r6 gate (d5.93, inside planner reach) under
+// 0.017, phi210 r6.543 d6.35 under 0.008; 336-cell socket
+// sweep (phi185-350, r2-40, gate/mid/near-r) fixed-margin
+// under in 60 cells, worst 0.194. Scaled margin
+// max(0.02, 0.001*d^2/sqrt(d^2-a^2)) bounds the deficit in
+// every swept cell (worst deficit/margin 0.597, worst under
+// -0.012; 72-cell keyhole sweep worst ratio 0.575) and stays
+// 0.02 at the canonical keep-forms (socket270/keyhole pins
+// below byte-identical to mouthclosedbite's). This base tree
+// has no contour_arc_mouths consumer yet (mouthclosedbite
+// DONE awaiting cohort merge, not in 22204d8): the record is
+// ignored and every closed pin below reads the factor — RED.
+// Composition: emission/classify/merge/fixFacing ride
+// mouthclosedbite; this slice carries the consumer with the
+// scaled margin, so whichever lands second keeps the scaled
+// margin line (gate windows disjoint from hookarcbite d>=r
+// and arcbitemouth theta in [-pi-0.01,-pi]).
+describe("estProfile/estFinish mouth gate margin scaling (v426mouthmarginscale)", () => {
   const socket270 = (mouths?: unknown) =>
     layer({
       perimeter_mm: 276.491, depth_mm: 8, loop_count: 1,
@@ -2354,11 +2383,16 @@ describe("estProfile/estFinish mouth-closed d<r (v426mouthclosedbite)", () => {
 
   test("socket270 EM9.8 (d=4.9): estProfile 34.595, estFinish 20.451", () => {
     const L = socket270([[-4.712, 5, 0]]);
+  test("keep-form socket270 EM8/EM9.8: margin stays 0.02, pins unmoved", () => {
+    const L = socket270([[-4.712, 5, 0]]);
+    expect(estProfile(L, em8, st)).toBeCloseTo(34.63, 3);
+    expect(estFinish(L, em8, st)).toBeCloseTo(20.554, 3);
     expect(estProfile(L, em98, st)).toBeCloseTo(34.595, 3);
     expect(estFinish(L, em98, st)).toBeCloseTo(20.451, 3);
   });
 
   test("keyhole270 wall15 EM8: walls drop out, same flown as socket270", () => {
+  test("keep-form keyhole270 wall15 EM8: same flown as socket270", () => {
     const L = layer({
       perimeter_mm: 306.491, depth_mm: 8, loop_count: 1,
       contour_sharp: 13.657, contour_round: 21.425,
@@ -2421,6 +2455,50 @@ describe("estProfile/estFinish mouth-closed d<r (v426mouthclosedbite)", () => {
     // d=6.35 >= r: mouth term off; the hookarcbite socket bound
     // prices it (cohort D composition, fresh pin).
     expect(estProfile(socket270([[-4.712, 5, 0]]), makeEndmill(12.7, st), st)).toBeCloseTo(35.607, 3);
+  test("large r gate phi240 r20 d17.342: scaled margin 0.348, not 0.02", () => {
+    // S = 3.454; fixed margin subtracts 3.434 (under flown by
+    // 0.168), scaled margin 0.001*d^2/sqrt(d^2-a^2) = 0.348
+    // subtracts 3.105. Three contour charges at feed 30.
+    const big = (mouths?: unknown) =>
+      layer({
+        perimeter_mm: 600, depth_mm: 8, loop_count: 1,
+        contour_sharp: 17.657, contour_round: 14.283,
+        contour_round_joins: joins(4),
+        contour_arcs: [[-4.189, 20]],
+        ...(mouths !== undefined ? { contour_arc_mouths: mouths } : {}),
+      } as PlanInputLayer["est"]);
+    const gate = makeEndmill(34.684, st); // d = 17.342
+    const factor = estProfile(big(), gate, st);
+    const priced = estProfile(big([[-4.189, 20, 0]]), gate, st);
+    expect(factor).toBeCloseTo(77.919, 3);
+    expect(factor - priced).toBeCloseTo(3.105 * 0.1, 2);
+    expect(priced).toBeCloseTo(77.608, 2);
+  });
+
+  test("planner-reach gate phi200 r6 d5.93: scaled margin 0.070", () => {
+    // S = 2.004; deficit at the gate 0.037 > 0.02 fixed margin
+    // (under 0.017 at d <= 6.35). Scaled margin 0.070 subtracts
+    // 1.934, delta-decomposed vs the fixed-margin 1.984.
+    const s200 = (mouths?: unknown) =>
+      layer({
+        perimeter_mm: 276.491, depth_mm: 8, loop_count: 1,
+        contour_sharp: 17.657, contour_round: 14.283,
+        contour_round_joins: joins(4),
+        contour_arcs: [[-3.491, 6]],
+        ...(mouths !== undefined ? { contour_arc_mouths: mouths } : {}),
+      } as PlanInputLayer["est"]);
+    const gate = makeEndmill(11.86, st); // d = 5.93
+    const factor = estProfile(s200(), gate, st);
+    const priced = estProfile(s200([[-3.491, 6, 0]]), gate, st);
+    expect(factor - priced).toBeCloseTo(1.934 * 0.1, 2);
+  });
+
+  test("controls: absent/open/d>=r/artefact band keep factor; duplicate consumed once", () => {
+    expect(estProfile(socket270(), em8, st)).toBeCloseTo(35.406, 3);
+    // Open mouth d=3.175 < a=3.536: record prices nothing.
+    expect(estProfile(socket270([[-4.712, 5, 0]]), tool, st)).toBeCloseTo(34.778, 3);
+    // d=6.35 >= r: hook window (sibling), this term off.
+    expect(estProfile(socket270([[-4.712, 5, 0]]), makeEndmill(12.7, st), st)).toBeCloseTo(37.196, 3);
     // Artefact band d=a+0.01: gate a+0.02 keeps the factor.
     expect(estProfile(socket270([[-4.712, 5, 0]]), makeEndmill(7.091, st), st)).toBeCloseTo(35.06, 3);
     // Duplicate record for one arc: consumed once, same price.
@@ -2437,6 +2515,7 @@ describe("estProfile/estFinish mouth-closed d<r (v426mouthclosedbite)", () => {
       [[-4.712, -5, 0]], [[-4.712, 5, -1]], [[-4.712, 5, 1e9]],
       [[-7, 5, 0]], [[-3.142, 5, 0]], [[-4.712, 6, 0]], [[-4.0, 5, 0]],
       [[-4.712, 0, 0]],
+      [[-4.712, 0, 0]], [[-4.712, 1e9, 0]], [[-4.189, 20, 1e6]],
     ]) {
       expect(estProfile(socket270(mouths), em8, st)).toBeCloseTo(factor, 3);
     }
@@ -2692,5 +2771,15 @@ describe("pre-vanish bite mouth join term (v426asymmouthjoin)", () => {
     estFinish(L, em7, st);
     expect(estProfile(L, em7, st)).toBe(first);
     expect(JSON.stringify(L.est)).toBe(snapshot);
+
+  test("cross-shift: stored record survives JSON round-trip, prices at gate and mid tools", () => {
+    const stored = JSON.parse(
+      JSON.stringify(socket270([[-4.712, 5, 0]])),
+    ) as PlanInputLayer;
+    expect(estProfile(stored, em8, st)).toBeCloseTo(34.63, 3);
+    expect(estProfile(stored, em98, st)).toBeCloseTo(34.595, 3);
+    // Same stored layer re-priced next run at the open-mouth
+    // tool: record inert, factor stands.
+    expect(estProfile(stored, tool, st)).toBeCloseTo(34.778, 3);
   });
 });
