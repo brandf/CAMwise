@@ -145,3 +145,116 @@ describe("island guard-fail fallthrough prices contour entries (v426plungefallth
     expect(got).toBeCloseTo(46.142130, 6);
   });
 });
+
+// v426fallthroughentries (plungefallthroughentries §4
+// residuals, census battery §0): the contour-entry term
+// above landed, but its guard is weaker than the filled /
+// island branches' (plausibleIslandRecord +
+// islandEntryConsistent, v426bogusislandfields) and it
+// never consults contour_max_mm (islandContourLen's vanish
+// form): a contour the generator skips whole
+// (island_too_small at offset toolR + allowance), a record
+// whose start/perim/bbox contradict each other, an exact
+// duplicate record, and an island bbox outside the outer
+// bbox all price a phantom ENTRY. The clipped-run entries
+// stay unmodelled by decision: flown run counts per level
+// (probe, EM6.35 depth 7) are rect 4, multi-island circle
+// 15, rect+circle-island 6, offset-island rect 6,
+// 40x40+12x12 0 — a function of tool pitch and exact
+// geometry the records do not carry (same rect form flies
+// 10 run entries/level at EM3.175, 2 at EM12.7), so a
+// record-derived count would invent entries; the unpriced
+// bound is runs/level * ENTRY (rect 13.68 s, multi
+// 51.30 s at this depth/tool) and the full rect/multi
+// island models own closing it — when they take the layer
+// this generic term stands down, no double count. The
+// horizontal approach stays nominal APPROACH_MM (the
+// generic model's convention; true start-to-start needs
+// the unmodelled run sequence).
+describe("fallthrough contour-entry guard alignment (v426fallthroughentries)", () => {
+  const delta = (est: PlanInputLayer["est"], allowance = 0) =>
+    estPocket(layer(est), tool, st, null, allowance) -
+    estPocket(layer({ ...est, islands: undefined }), tool, st, null, allowance);
+  const isl = RECT.islands![0]!;
+
+  test("vanished contour prices no entry (contour_max_mm)", () => {
+    // Generator skips the contour whole at offset
+    // toolR + allowance >= contour_max_mm.
+    expect(delta({ ...RECT, islands: [{ ...isl, contour_max_mm: 2 }] })).toBeCloseTo(0, 6);
+    expect(delta({ ...RECT, islands: [{ ...isl, contour_max_mm: 3.175 }] })).toBeCloseTo(0, 6);
+    expect(delta({ ...RECT, islands: [{ ...isl, contour_max_mm: 9999 }] })).toBeCloseTo(ENTRY, 6);
+    // Allowance composition: max 3.5 flies at allowance 0
+    // (d 3.175), vanishes at allowance 0.66 (d 3.835).
+    const e = { ...RECT, islands: [{ ...isl, contour_max_mm: 3.5 }] };
+    expect(delta(e)).toBeCloseTo(ENTRY, 6);
+    expect(delta(e, 0.66)).toBeCloseTo(0, 6);
+    // Hostile contour_max values refute nothing (absent form).
+    expect(delta({ ...RECT, islands: [{ ...isl, contour_max_mm: NaN }] })).toBeCloseTo(ENTRY, 6);
+    expect(delta({ ...RECT, islands: [{ ...isl, contour_max_mm: -1 }] })).toBeCloseTo(ENTRY, 6);
+  });
+
+  test("mismatched records price nothing (filled/island guard form)", () => {
+    // Start far outside the island bbox.
+    expect(delta({ ...RECT, islands: [{ ...isl, start_mm: [500, 500] }] })).toBeCloseTo(0, 6);
+    // Perim below 2*max(bbox span) = 40: no closed curve fits.
+    expect(delta({ ...RECT, islands: [{ ...isl, perim_mm: 10 }] })).toBeCloseTo(0, 6);
+    // Degenerate (zero-width) bbox.
+    expect(
+      delta({ ...RECT, islands: [{ perim_mm: 64, bbox_mm: [30, 14, 30, 26], start_mm: [30, 20], outward_mm: [1, 0] }] }),
+    ).toBeCloseTo(0, 6);
+    // Hostile magnitudes: huge coords / perim invent nothing.
+    expect(
+      delta({ ...RECT, islands: [{ perim_mm: 64, bbox_mm: [2e6, 14, 2e6 + 20, 26], start_mm: [2e6 + 20, 20], outward_mm: [1, 0] }] }),
+    ).toBeCloseTo(0, 6);
+    expect(delta({ ...RECT, islands: [{ ...isl, perim_mm: 2e6 }] })).toBeCloseTo(0, 6);
+    expect(delta({ ...RECT, islands: [{ ...isl, perim_mm: NaN }] })).toBeCloseTo(0, 6);
+  });
+
+  test("exact duplicate records price one contour, distinct price each", () => {
+    expect(delta({ ...RECT, island_count: 2, islands: [isl, isl] })).toBeCloseTo(ENTRY, 6);
+    expect(
+      delta({
+        ...RECT, island_count: 2,
+        islands: [isl, { perim_mm: 40, bbox_mm: [5, 5, 15, 15], start_mm: [15, 10], outward_mm: [1, 0] }],
+      }),
+    ).toBeCloseTo(2 * ENTRY, 6);
+  });
+
+  test("island bbox outside/straddling outer bbox prices nothing", () => {
+    expect(
+      delta({ ...RECT, islands: [{ perim_mm: 64, bbox_mm: [200, 14, 220, 26], start_mm: [220, 20], outward_mm: [1, 0] }] }),
+    ).toBeCloseTo(0, 6);
+    expect(
+      delta({ ...RECT, islands: [{ perim_mm: 64, bbox_mm: [50, 14, 70, 26], start_mm: [70, 20], outward_mm: [1, 0] }] }),
+    ).toBeCloseTo(0, 6);
+    // Outer bbox absent: nothing refutes the record
+    // (decision pin, absent form prices as today).
+    const { bbox_mm: _drop, ...noOuter } = RECT;
+    expect(delta(noOuter)).toBeCloseTo(ENTRY, 6);
+  });
+
+  test("decision pins: clipped runs unpriced, all-or-nothing subset", () => {
+    // Rect flies 4 clipped-run entries/level beyond the
+    // priced first-ring + contour; multi flies 15. The
+    // term prices contours only (bound in header).
+    expect(delta(RECT)).toBeCloseTo(ENTRY, 6);
+    expect(delta(MULTI)).toBeCloseTo(2 * ENTRY, 6);
+    // One bogus record of two: no island term at all, the
+    // filled/island branches' all-or-nothing form.
+    expect(
+      delta({
+        ...RECT, island_count: 2,
+        islands: [isl, { perim_mm: 40, bbox_mm: [5, 5, 15, 15], start_mm: [15, 10], outward_mm: [2, 0] }],
+      }),
+    ).toBeCloseTo(0, 6);
+  });
+
+  test("cross-shift: hostile/absent calls leave legit price byte-identical", () => {
+    const legit = estPocket(layer(RECT), tool, st);
+    delta({ ...RECT, islands: [{ ...isl, contour_max_mm: 2 }] });
+    delta({ ...RECT, islands: undefined });
+    delta({ ...RECT, islands: [{ ...isl, start_mm: [500, 500] }] });
+    expect(estPocket(layer(RECT), tool, st)).toBe(legit);
+    expect(delta(RECT)).toBeCloseTo(ENTRY, 6);
+  });
+});
