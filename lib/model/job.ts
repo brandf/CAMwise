@@ -555,6 +555,19 @@ export interface ChildOuterRecord {
    * absent means no notches or a record predating the field,
    * priced as before, never invented. */
   notches?: PocketNotch[];
+  /** Filled-outline tangent arcs (v426filledtipaddback):
+   * [signed sweep rad, radius mm] per tangent arc of the
+   * outline with every candidate notch spliced to its mouth
+   * (the filled geometry, not the raw outline's arcs — an arc
+   * adjacent to a notch mouth is kinked there and no field is
+   * emitted). The filled consumers (child finish contour,
+   * island child rings) add (2*tan(theta/2) - theta) *
+   * min(d, r) per convex arc (theta > 0) and the same term at
+   * d uncapped per concave arc (theta < 0, the arc grows) to
+   * the linear filled-perimeter baseline. Emitted only when
+   * non-empty and the filled miter sum is the record's shrink;
+   * absent/hostile prices as before, never invented. */
+  filled_tip_arcs?: [number, number][];
   hairpin_factor?: number;
   hairpin_dmin_mm?: number;
   signed_shrink?: number;
@@ -752,6 +765,13 @@ export interface LayerEstimate {
    * back to the nominal 10 mm approach. */
   loops?: ThroughCutLoopRecord[];
   notches?: PocketNotch[];
+  /** Filled-outline tangent arcs (v426filledtipaddback): the
+   * ChildOuterRecord.filled_tip_arcs form on the pocket
+   * outline — estPocketFilled's ring lengths add the same
+   * per-arc term at each ring's offset. Emitted only when
+   * non-empty; the merge concatenates per outline, like
+   * notches. Absent/hostile prices as before. */
+  filled_tip_arcs?: [number, number][];
   shrink?: number;
   /** Merged convex tangent arcs, [sweep_rad, radius_mm]
    * (v426hairpintipouter): the union over the layer's loops
