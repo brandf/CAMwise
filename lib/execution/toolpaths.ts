@@ -190,8 +190,59 @@ function segLength(s: Seg): number {
   const span = norm(s.ccw ? s.a1 - s.a0 : s.a0 - s.a1) || TAU;
   return s.r * span;
 }
+// Flown length (v426contourlengthsegsum): an offset contour can
+// gap across a filled feature — at d >= r a semicircular bite's
+// arc drops and the join arc ends short of the next segment's
+// start (gap 6.180 mm at d = r = 5). contourMoves flies the gap
+// anyway: a line segment is flown as the chord from the previous
+// end to its p2, an arc segment as the arc moves.ts measures
+// (centre = current + i,j, radius |i,j|, sweep to the end point
+// around that shifted centre). The seg-sum therefore under-reads
+// every arc-length consumer — tab spans/perim, helical Z
+// interpolation, the slot-entry ramp, tabbed atom placement.
+// flownSegs walks the contour once and returns, per segment, the
+// effective segment actually flown (chord line / shifted-centre
+// arc when gapped, the segment itself when continuous within
+// 1e-9 mm, so continuous contours are byte-identical) and its
+// flown length. The closing gap (last end to first start) is not
+// flown by contourMoves and is not counted. XY emission in
+// contourMoves stays on the original segments; only the
+// arc-length accounting reads flown.
+function flownSegs(segs: Seg[]): { seg: Seg; orig: Seg; len: number; gapped: boolean }[] {
+  const out: { seg: Seg; orig: Seg; len: number; gapped: boolean }[] = [];
+  let prev: Pt | null = null;
+  for (const s of segs) {
+    const start = segStart(s);
+    if (prev === null || dist(prev, start) <= 1e-9) {
+      out.push({ seg: s, orig: s, len: segLength(s), gapped: false });
+    } else if (s.kind === "line") {
+      out.push({ seg: { kind: "line", p1: prev, p2: s.p2 }, orig: s, len: dist(prev, s.p2), gapped: true });
+    } else {
+      // Shifted centre, exactly as moves.ts reconstructs it from
+      // the emitted i,j: centre = current + (c - segStart).
+      const c = { x: prev.x + s.c.x - start.x, y: prev.y + s.c.y - start.y };
+      const end = segEnd(s);
+      const a0 = Math.atan2(prev.y - c.y, prev.x - c.x);
+      const a1 = Math.atan2(end.y - c.y, end.x - c.x);
+      const sweep = dist(prev, end) < 1e-9 ? TAU : norm(s.ccw ? a1 - a0 : a0 - a1);
+      if (sweep < 1e-12) {
+        // End on the start ray around the shifted centre: moves.ts
+        // reads zero arc length; keep the traversal reaching the
+        // end point with a chord atom of that (zero-accounted) gap.
+        out.push({ seg: { kind: "line", p1: prev, p2: end }, orig: s, len: 0, gapped: true });
+      } else {
+        out.push({
+          seg: { kind: "arc", c, r: Math.abs(s.r), a0, a1: s.ccw ? a0 + sweep : a0 - sweep, ccw: s.ccw },
+          orig: s, len: Math.abs(s.r) * sweep, gapped: true,
+        });
+      }
+    }
+    prev = segEnd(s);
+  }
+  return out;
+}
 function contourLength(segs: Seg[]): number {
-  return segs.reduce((a, s) => a + segLength(s), 0);
+  return flownSegs(segs).reduce((a, f) => a + f.len, 0);
 }
 function arcSpan(s: Extract<Seg, { kind: "arc" }>): number {
   return norm(s.ccw ? s.a1 - s.a0 : s.a0 - s.a1) || TAU;
@@ -203,11 +254,11 @@ function arcPoint(s: Extract<Seg, { kind: "arc" }>, a: number): Pt {
 // Z interpolates from z0 to z1 by arc length (z0 == z1: planar).
 // The caller must already be at the contour start (at z0).
 function contourMoves(segs: Seg[], z0: number, z1: number): Move[] {
-  const total = contourLength(segs);
+  const flown = flownSegs(segs);
+  const total = flown.reduce((a, f) => a + f.len, 0);
   const moves: Move[] = [];
   let done = 0;
-  for (const s of segs) {
-    const len = segLength(s);
+  for (const { orig: s, len } of flown) {
     const zEnd = total > 0 ? z0 + ((z1 - z0) * (done + len)) / total : z1;
     if (s.kind === "line") {
       moves.push(mvFeed(s.p2.x, s.p2.y, zEnd));
@@ -522,12 +573,18 @@ function extendTabSpans(spans: [number, number][], toolR: number, total: number)
 function tabbedContourMoves(segs: Seg[], zBot: number, thickness: number, spans: [number, number][], startZ: number): Move[] {
   if (!spans.length) return contourMoves(segs, zBot, zBot);
   const total = contourLength(segs);
-  // Build atoms: each segment split at the tab boundaries inside it.
-  type Atom = { seg: Seg; s0: number; s1: number; inTab: boolean };
+  // Build atoms: each segment split at the tab boundaries inside
+  // it, walking flown length over the effective segments — a tab
+  // boundary inside a gap lands on the chord / shifted arc the
+  // tool actually flies, not on the skipped segment geometry.
+  // `end` overrides the final atom's end point for a gapped arc:
+  // the effective arc's own end is the radial projection of the
+  // segment end onto the shifted circle, but the traversal must
+  // land on the segment end itself (as contourMoves does).
+  type Atom = { seg: Seg; s0: number; s1: number; inTab: boolean; end?: Pt };
   const atoms: Atom[] = [];
   let done = 0;
-  for (const s of segs) {
-    const len = segLength(s);
+  for (const { seg: s, orig, len, gapped } of flownSegs(segs)) {
     const cuts = new Set<number>([0, len]);
     for (const [a, b] of spans) {
       if (a > done && a < done + len) cuts.add(a - done);
@@ -549,7 +606,8 @@ function tabbedContourMoves(segs: Seg[], zBot: number, thickness: number, spans:
         const a1 = s.ccw ? s.a0 + span * f1 : s.a0 - span * f1;
         sub = { kind: "arc", c: s.c, r: s.r, a0, a1, ccw: s.ccw };
       }
-      atoms.push({ seg: sub, s0: done + sorted[k], s1: done + sorted[k + 1], inTab });
+      atoms.push({ seg: sub, s0: done + sorted[k], s1: done + sorted[k + 1], inTab,
+        ...(gapped && k + 2 === sorted.length ? { end: segEnd(orig) } : {}) });
     }
     done += len;
   }
@@ -565,12 +623,13 @@ function tabbedContourMoves(segs: Seg[], zBot: number, thickness: number, spans:
       curZ = z;
     }
     if (a.seg.kind === "line") {
-      moves.push(mvFeed(a.seg.p2.x, a.seg.p2.y, z));
+      const e = a.end ?? a.seg.p2;
+      moves.push(mvFeed(e.x, e.y, z));
     } else {
-      const e = segEnd(a.seg);
+      const e = a.end ?? segEnd(a.seg);
       moves.push(mvArc(e.x, e.y, z, a.seg.c.x - st.x, a.seg.c.y - st.y, !a.seg.ccw));
     }
-    cur = segEnd(a.seg);
+    cur = a.end ?? segEnd(a.seg);
   }
   void cur;
   return moves;
@@ -3451,7 +3510,10 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
         }
         return;
       }
-      for (const off of offs) contours.push({ segs: climb ? off : reverseContour(off), perim: contourLength(off), loopIndex: li });
+      // Perim on the actual traversal: flown length is
+      // direction-dependent across a gap (the chord/shifted arc
+      // flown reversed differs), where the seg-sum was not.
+      for (const off of offs) { const segs = climb ? off : reverseContour(off); contours.push({ segs, perim: contourLength(segs), loopIndex: li }); }
     } else {
       // Outer profile: the rough contour sits toolR + allowance
       // outside the wall, leaving the allowance for the finish
@@ -3464,7 +3526,7 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
       // is a stored/hand-written plan; allowance 0 is unchanged.
       const offs = offsetLoopAll(loop, toolR + allowance);
       if (!offs.length) { skipped.push({ loop: li, reason: "offset_failed", detail: `outward offset by ${(toolR + allowance).toFixed(3)} mm (tool radius + allowance) failed (see docs-v3/offset_spike.md known limits)` }); return; }
-      for (const off of offs) contours.push({ segs: climb ? reverseContour(off) : off, perim: contourLength(off), loopIndex: li });
+      for (const off of offs) { const segs = climb ? reverseContour(off) : off; contours.push({ segs, perim: contourLength(segs), loopIndex: li }); }
     }
   });
   // Outer profiles: rotate each contour to start at its farthest
@@ -3613,8 +3675,7 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
         // Descend from zTop+0.5 to the floor over the first `ramp` mm.
         const zAt = (s: number) => (s >= ramp ? bottomZ : zTop + 0.5 + ((bottomZ - (zTop + 0.5)) * s) / ramp);
         let done = 0;
-        for (const s of c.segs) {
-          const len = segLength(s);
+        for (const { orig: s, len } of flownSegs(c.segs)) {
           if (s.kind === "line") {
             entry.moves.push(mvFeed(s.p2.x, s.p2.y, zAt(done + len)));
           } else {
