@@ -12336,6 +12336,121 @@ export function estPocket(
         feedT = (gapSum * pitch * ringFeedFactor(layer) * nPasses) / feed;
         cutT = Math.min(mrrT, fullT);
       }
+    } else if (
+      contours > 1 &&
+      (e.island_count ?? 0) >= 1 &&
+      ledges.length === 0 &&
+      pocketLoopRings(layer, contours) === null
+    ) {
+      // Multi-loop island k201 cap (v426islandmultikcap,
+      // aggsteinerkcap §4.2): a multi-loop island layer
+      // without complete loop_rings prices pure MRR with no
+      // ring count — the island branch is single-contour and
+      // the aggregate Steiner cap stands down on island_count
+      // — so large fine-pitch island loops price rings past
+      // the generator's truncation (pocketRings pushes k201
+      // then breaks k>200: at most 202 rings/loop fly; 2x1000
+      // squares with s/2 rect islands on EM1 est 125269.840
+      // vs flown cut 49749.006). The complete-records form is
+      // puremrrkcap's cap / elsemultiloopmarch's march —
+      // disjoint by the pocketLoopRings null guard; the
+      // no-island form is aggsteinerkcap's — disjoint by the
+      // island_count guard. Clipped runs and island contours
+      // fly ramp+flat, so the cap is 2x the aggregate Steiner
+      // march: for all-line convex outers (corner angles all
+      // <= 180, at least 3 per loop, shrink the angles' own
+      // 2*sum cot(theta/2)) each loop's ring length is
+      // perim_i - shrink_i*d with shrink_i >= 2*pi, so the
+      // total ring length at offset d is at most
+      // max(perim - 2*pi*d, 0), and every item's traversal is
+      // at most twice its ring length plus the ramp hypot
+      // excess (bounded per item slot by the level drop; at
+      // most 202*(contours+islands)+islands items fly per
+      // level — one run set per ring per loop, each island
+      // splitting at most one loop's ring, plus the island
+      // contours). Island contours add 2x their Steiner
+      // lengths (perim + 2*pi*(toolR+allowance), the
+      // islandContourLen bound); island records must be
+      // complete and exact-shape (rect perim == 2(w+h) or
+      // circle perim == pi*w, the island branch's shape
+      // proof) so the contour provably flies and the
+      // generator's forward-chord exception — which fires
+      // only when the contour vanished — cannot add a chord
+      // past the 2x. Inter-ring feed at most contours*201
+      // gaps at the largest angle's feed factor. The
+      // isoperimetric guard (area <= perim^2/4*pi; the area
+      // is outer-minus-island, so the outer bound holds) and
+      // the bbox perimeter guard stand bogus aggregate
+      // records down. Fires only when cap + feed < mrrT, so
+      // non-binding cells (2x300, where the island is reached
+      // before truncation) stay pure MRR byte-identical;
+      // ledge filled forms stand down whole (filled-outline
+      // convexity is not provable from aggregate records).
+      // Entry plunge/rapid terms are unchanged — the cap
+      // bounds the cut + feed traversal, as the aggregate
+      // cap does.
+      const angles = e.corner_angles_deg;
+      const shrinkAgg = e.shrink;
+      const islandRecs = e.islands ?? null;
+      const islandCount = e.island_count ?? 0;
+      let contourSum = 0.0;
+      let islandsOk =
+        islandRecs !== null && islandRecs.length === islandCount && islandCount >= 1;
+      if (islandsOk) {
+        for (const isl of islandRecs!) {
+          if (!plausibleIslandRecord(isl) || !islandEntryConsistent(isl)) {
+            islandsOk = false;
+            break;
+          }
+          const iw = isl.bbox_mm[2] - isl.bbox_mm[0];
+          const ih = isl.bbox_mm[3] - isl.bbox_mm[1];
+          const shapeTol = Math.max(0.01, 0.002 * isl.perim_mm);
+          const islCircle =
+            Math.abs(iw - ih) <= Math.max(0.01, 0.002 * iw) &&
+            Math.abs(isl.perim_mm - Math.PI * iw) <= shapeTol;
+          const islRect = iw > 0 && ih > 0 && Math.abs(isl.perim_mm - 2 * (iw + ih)) <= shapeTol;
+          if (!islCircle && !islRect) {
+            islandsOk = false;
+            break;
+          }
+          contourSum += isl.perim_mm + 2 * Math.PI * Math.max(0, toolR + allowance);
+        }
+      }
+      if (
+        islandsOk &&
+        Array.isArray(angles) &&
+        angles.length >= 3 * contours &&
+        plausibleShrink(shrinkAgg, contours) &&
+        perim > 0 &&
+        area <= (perim * perim) / (4 * Math.PI) * (1 + 1e-6) + 0.01 &&
+        (bbox === null ||
+          perim <= contours * 2 * (bbox[2] - bbox[0] + (bbox[3] - bbox[1])) * (1 + 1e-6) + 0.01)
+      ) {
+        let derived = 0.0;
+        let facBound = 0.0;
+        let convex = true;
+        for (const th of angles) {
+          if (typeof th !== "number" || !Number.isFinite(th) || th <= 0 || th > 180) {
+            convex = false;
+            break;
+          }
+          derived += 2.0 * Math.tan(((180.0 - th) / 2.0) * (Math.PI / 180));
+          facBound = Math.max(facBound, 1.0 / Math.sin((th / 2.0) * (Math.PI / 180)));
+        }
+        if (convex && Math.abs(derived - shrinkAgg) <= Math.max(0.05, 0.001 * shrinkAgg)) {
+          let march = 0.0;
+          for (let k = 0; k <= 201; k++) {
+            march += Math.max(0.0, perim - 2 * Math.PI * (genWallOff + k * pitch));
+          }
+          const items = 202 * (contours + islandCount) + islandCount;
+          const capT = (nPasses * (2 * march + 2 * contourSum) + items * depth) / feed;
+          const feedCap = (contours * 201 * pitch * facBound * nPasses) / feed;
+          if (capT + feedCap < mrrT) {
+            cutT = capT;
+            feedT = feedCap;
+          }
+        }
+      }
     }
   }
   // entry plunges: one plunge feed per level per ACTUAL
