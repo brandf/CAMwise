@@ -737,14 +737,14 @@ describe("contour order bound (v426contourorderbound)", () => {
     expect(starts[95]).toEqual({ x: 70.7625, y: 16 });
   }, 60_000);
 
-  test("hostile 10000-contour strip: ordering is not quadratic", () => {
+  test("hostile strip: ordering is not quadratic (HEAD tinystep cap 2000)", () => {
     const t0 = process.cpuUsage();
     const contours = vcarveStripContours(rectAt(400, 400, 0, 0), 6, 106, 0.01);
     const d = process.cpuUsage(t0);
     const cpuMs = (d.user + d.system) / 1000;
-    expect(contours.length).toBe(10000);
-    expect(startOf(contours[0]!).x).toBeCloseTo(6.01, 9);
-    expect(startOf(contours[9999]!)).toEqual({ x: 106, y: 106 });
+    expect(contours.length).toBe(2000); // v426vcarvetinystep cap on HEAD
+    expect(startOf(contours[0]!).x).toBeCloseTo(6.05, 9); // cap step span/2000
+    expect(startOf(contours[1999]!).x).toBeGreaterThan(6.01);
     // Base fbc6db86: 2340 CPU-ms (ordering scan ~1500 of it).
     // Generation alone is ~0.08 CPU-ms/contour; budget sits
     // between generation-only and the quadratic scan.

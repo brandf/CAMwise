@@ -600,7 +600,21 @@ export function vcarveStripContours(
  * order): a multi-lobe family interleaved by inset ping-pongs
  * between lobes; grouped, consecutive passes nest and link at
  * depth (vcarveContourTraversal). Shared by the strip and the
- * fallback family. */
+ * fallback family.
+ *
+ * Cost bound (v426contourorderbound, offsetloopguard §4.4): the
+ * direct scan is O(C^2) dist() in contour count C (~15 ns/pair
+ * measured; a 10000-contour strip spent ~1.5 CPU-s ordering).
+ * Large finite families use an exact kd-tree nearest-unused-start
+ * search instead: branch-and-bound on node bboxes (a node is
+ * pruned only when its bbox lower-bound distance exceeds the best
+ * found beyond a rounding margin, or — the coincident-start case —
+ * the best distance is exactly 0 and every unused index in the
+ * node loses the family-order tie), candidates compared by the
+ * same dist() with ties to the lowest family index, so the order
+ * is byte-identical to the scan. Small families and non-finite or
+ * overflow-scale starts keep the direct scan, preserving its
+ * degenerate behaviour exactly. */
 function orderContoursGreedy(contours: Seg[][]): Seg[][] {
   if (contours.length <= 1) return contours;
   const starts = contours.map((lobe) => segStart(lobe[0]!));
@@ -608,14 +622,102 @@ function orderContoursGreedy(contours: Seg[][]): Seg[][] {
   const ordered: Seg[][] = [contours[0]!];
   used[0] = true;
   let cur = 0;
-  for (let n = 1; n < contours.length; n++) {
-    let best = -1, bestD = Infinity;
-    for (let i = 0; i < contours.length; i++) {
-      if (used[i]) continue;
-      const dd = dist(starts[cur]!, starts[i]!);
-      if (dd < bestD) { bestD = dd; best = i; }
+  const indexed = contours.length > 128 && starts.every(
+    (p) => Number.isFinite(p.x) && Number.isFinite(p.y) &&
+      Math.abs(p.x) <= 1e150 && Math.abs(p.y) <= 1e150,
+  );
+  if (!indexed) {
+    for (let n = 1; n < contours.length; n++) {
+      let best = -1, bestD = Infinity;
+      for (let i = 0; i < contours.length; i++) {
+        if (used[i]) continue;
+        const dd = dist(starts[cur]!, starts[i]!);
+        if (dd < bestD) { bestD = dd; best = i; }
+      }
+      used[best] = true;
+      ordered.push(contours[best]!);
+      cur = best;
     }
-    used[best] = true;
+    return ordered;
+  }
+  type Node = {
+    i: number;
+    minX: number; maxX: number; minY: number; maxY: number;
+    minUnused: number;
+    left: Node | null; right: Node | null; parent: Node | null;
+  };
+  const nodes = new Array<Node>(contours.length);
+  const build = (idx: number[], parent: Node | null): Node | null => {
+    if (!idx.length) return null;
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const i of idx) {
+      const p = starts[i]!;
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.y > maxY) maxY = p.y;
+    }
+    const axis = maxX - minX >= maxY - minY ? "x" : "y";
+    idx.sort((a, b) => starts[a]![axis] - starts[b]![axis] || a - b);
+    const mid = idx.length >> 1;
+    const node: Node = {
+      i: idx[mid]!, minX, maxX, minY, maxY,
+      minUnused: Infinity, left: null, right: null, parent,
+    };
+    nodes[node.i] = node;
+    node.left = build(idx.slice(0, mid), node);
+    node.right = build(idx.slice(mid + 1), node);
+    node.minUnused = Math.min(
+      used[node.i] ? Infinity : node.i,
+      node.left?.minUnused ?? Infinity,
+      node.right?.minUnused ?? Infinity,
+    );
+    return node;
+  };
+  const root = build(starts.map((_, i) => i), null)!;
+  const markUsed = (i: number) => {
+    used[i] = true;
+    for (let n: Node | null = nodes[i]!; n; n = n.parent) {
+      n.minUnused = Math.min(
+        used[n.i] ? Infinity : n.i,
+        n.left?.minUnused ?? Infinity,
+        n.right?.minUnused ?? Infinity,
+      );
+    }
+  };
+  const lowerBound = (node: Node, from: Pt): number => {
+    const dx = from.x < node.minX ? node.minX - from.x
+      : from.x > node.maxX ? from.x - node.maxX : 0;
+    const dy = from.y < node.minY ? node.minY - from.y
+      : from.y > node.maxY ? from.y - node.maxY : 0;
+    return Math.hypot(dx, dy);
+  };
+  const nearest = (from: Pt): number => {
+    let best = -1, bestD = Infinity;
+    const stack: { node: Node; lb: number }[] = [{ node: root, lb: 0 }];
+    while (stack.length) {
+      const { node, lb } = stack.pop()!;
+      if (best >= 0) {
+        if (lb > bestD * (1 + 1e-12) + 1e-12) continue;
+        if (bestD === 0 && lb === 0 && node.minUnused > best) continue;
+      }
+      if (!used[node.i]) {
+        const dd = dist(from, starts[node.i]!);
+        if (dd < bestD || (dd === bestD && node.i < best)) {
+          bestD = dd; best = node.i;
+        }
+      }
+      const kids: { node: Node; lb: number }[] = [];
+      if (node.left) kids.push({ node: node.left, lb: lowerBound(node.left, from) });
+      if (node.right) kids.push({ node: node.right, lb: lowerBound(node.right, from) });
+      kids.sort((a, b) => b.lb - a.lb);
+      stack.push(...kids);
+    }
+    return best;
+  };
+  for (let n = 1; n < contours.length; n++) {
+    const best = nearest(starts[cur]!);
+    markUsed(best);
     ordered.push(contours[best]!);
     cur = best;
   }
