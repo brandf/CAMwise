@@ -14,10 +14,10 @@
 //   (outer 184.97 + enclosed void 52.48, tabs 3+1), finish
 //   1 contour (250.90, dives through the mouth) declaring
 //   only the outer contour's 3 tabs, spans scaled x1.356,
-//   lifted@tabHeight 38.007 — the void tab is unmapped
+//   lifted@tabHeight 39.395 (arc-aware) — the void tab is unmapped
 //   and the arc-fraction spans drift past the mouth
 //   excursion, so the finish cuts rough tab material at
-//   zBot. allow2: same form, lifted 37.183.
+//   zBot. allow2: same form, lifted 38.536.
 // - Slit6.8 (60x40, slit depth 25) allow0.5: counts EQUAL
 //   (1=1) but the finish contour gains the slit excursion
 //   (267.22 vs rough 224.97 bridged): spans scaled x1.188,
@@ -26,7 +26,7 @@
 //   fallback (the inner-profile fix) does not cover this.
 // Controls (ordinal pairing correct, byte-identical):
 // rect40 lifted 45.056; dumbbell neck6.8 45.062 (neck is
-// irrelevant outward); C mouth8 44.879 (neither bridges);
+// irrelevant outward); C mouth8 45.218 (neither bridges);
 // C mouth5 cavity20 45.582 (both enclose the void, order
 // outer-then-void at both offsets); C mouth5 cavity7
 // 45.085 (finish-only void contour cuts flat, no rough
@@ -71,7 +71,7 @@ const RECT40: [number, number][] = [[0, 0], [40, 0], [40, 40], [0, 40]];
 type Op = {
   layer: string; pass: { kind: string; stepdown_index: number | null };
   tabs: { count: number; positions: { loop: number; s_mm: number }[] } | null;
-  moves: { t: string; x: number; y: number; z: number }[];
+  moves: { t: string; x: number; y: number; z: number; i?: number; j?: number; cw?: boolean }[];
 };
 
 function flown(pts: [number, number][], allowance: number, tabs: unknown) {
@@ -109,7 +109,16 @@ function flown(pts: [number, number][], allowance: number, tabs: unknown) {
     for (let k = 1; k < finish.moves.length; k++) {
       const a = finish.moves[k - 1]!, b = finish.moves[k]!;
       if (b.t === "rapid" || Math.abs(a.z - 1) > 1e-9 || Math.abs(b.z - 1) > 1e-9) continue;
-      lifted += Math.hypot(b.x - a.x, b.y - a.y);
+      if (b.t === "arc") {
+        // Arc-aware: chord sums undercount lifted arc atoms.
+        const cx = a.x + b.i!, cy = a.y + b.j!, r = Math.hypot(b.i!, b.j!);
+        let d = Math.atan2(b.y - cy, b.x - cx) - Math.atan2(a.y - cy, a.x - cx);
+        d = ((d % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+        if (b.cw) d = 2 * Math.PI - d;
+        lifted += r * d;
+      } else {
+        lifted += Math.hypot(b.x - a.x, b.y - a.y);
+      }
     }
   }
   return { ops, finish, lifted };
@@ -120,7 +129,7 @@ describe("outer-profile finish lobe mismatch vs rough tab spans", () => {
   test("C mouth6.8 allow0.5: rough encloses void, finish dives — all 4 tabs mapped", () => {
     const { finish, lifted } = flown(C(6.8, 20), 0.5, TABS);
     expect(finish).toBeDefined();
-    // RED on base: count 3 (outer contour only), lifted 38.007.
+    // RED on base: count 3 (outer contour only), lifted 39.395.
     expect(finish!.tabs?.count).toBe(4);
     expect(lifted).toBeCloseTo(45.4, 2);
   });
@@ -150,7 +159,7 @@ describe("outer-profile finish lobe mismatch vs rough tab spans", () => {
     expect(dumb.lifted).toBeCloseTo(45.062, 2);
     const open = flown(C(8, 20), 0.5, TABS);
     expect(open.finish!.tabs?.count).toBe(4);
-    expect(open.lifted).toBeCloseTo(44.879, 2);
+    expect(open.lifted).toBeCloseTo(45.218, 2);
     const bothVoid = flown(C(5, 20), 0.5, TABS);
     expect(bothVoid.finish!.tabs?.count).toBe(4);
     expect(bothVoid.lifted).toBeCloseTo(45.582, 2);

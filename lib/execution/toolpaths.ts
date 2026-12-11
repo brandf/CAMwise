@@ -563,6 +563,56 @@ function extendTabSpans(spans: [number, number][], toolR: number, total: number)
   return out;
 }
 
+// Point at arc length s on a contour (flown accounting, the
+// tabbed traversal's own coordinates); s wraps modulo the
+// contour length.
+function pointAtArc(segs: Seg[], s: number): Pt {
+  const flown = flownSegs(segs);
+  const total = flown.reduce((a, f) => a + f.len, 0);
+  let want = total > 0 ? ((s % total) + total) % total : 0;
+  for (const { seg, len } of flown) {
+    if (want <= len || seg === flown[flown.length - 1]!.seg) {
+      const f = len > 0 ? Math.min(1, want / len) : 0;
+      if (seg.kind === "line") {
+        return { x: seg.p1.x + (seg.p2.x - seg.p1.x) * f, y: seg.p1.y + (seg.p2.y - seg.p1.y) * f };
+      }
+      const span = arcSpan(seg);
+      return arcPoint(seg, seg.ccw ? seg.a0 + span * f : seg.a0 - span * f);
+    }
+    want -= len;
+  }
+  return segStart(segs[0]!);
+}
+// Arc length of the contour point nearest pt (flown
+// accounting) and that distance. Lines project clamped;
+// arcs project radially when the angle is inside the sweep,
+// else the nearer endpoint.
+function nearestArc(segs: Seg[], pt: Pt): { s: number; d: number } {
+  let best = { s: 0, d: Infinity };
+  let done = 0;
+  for (const { seg, len } of flownSegs(segs)) {
+    const consider = (s: number, p: Pt) => {
+      const d = dist(pt, p);
+      if (d < best.d) best = { s: done + s, d };
+    };
+    if (seg.kind === "line") {
+      const dx = seg.p2.x - seg.p1.x, dy = seg.p2.y - seg.p1.y;
+      const l2 = dx * dx + dy * dy;
+      const f = l2 > 0 ? Math.max(0, Math.min(1, ((pt.x - seg.p1.x) * dx + (pt.y - seg.p1.y) * dy) / l2)) : 0;
+      consider(f * len, { x: seg.p1.x + dx * f, y: seg.p1.y + dy * f });
+    } else {
+      const span = arcSpan(seg);
+      const ang = Math.atan2(pt.y - seg.c.y, pt.x - seg.c.x);
+      const delta = norm(seg.ccw ? ang - seg.a0 : seg.a0 - ang);
+      if (delta <= span) consider(seg.r * delta, arcPoint(seg, ang));
+      consider(0, segStart(seg));
+      consider(len, segEnd(seg));
+    }
+    done += len;
+  }
+  return best;
+}
+
 // Traverse a contour at zBot with tabs: inside a tab span the tool
 // rides at zBot + thickness, outside at zBot. Segments are split at
 // the (radius-extended) tab boundaries; a vertical feed move is
@@ -4016,10 +4066,10 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
     const finishLoopIndices: number[] = [];
     const finishTabPositions: { loop: number; s_mm: number }[] = [];
     // Rough contours by loop, in emission order, for span pairing.
-    const roughByLoop = new Map<number, { ci: number; perim: number }[]>();
+    const roughByLoop = new Map<number, { ci: number; perim: number; segs: Seg[] }[]>();
     contours.forEach((c, ci) => {
       const list = roughByLoop.get(c.loopIndex) ?? [];
-      list.push({ ci, perim: c.perim });
+      list.push({ ci, perim: c.perim, segs: c.segs });
       roughByLoop.set(c.loopIndex, list);
     });
     loops.forEach((loop, li) => {
@@ -4032,26 +4082,80 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
       }
       if (lobes.length) finishLoopIndices.push(li);
       const climb = loopDirs.get(li)!.direction === "climb";
-      lobes.forEach((off, lobeIdx) => {
+      const finishContours = lobes.map((off) => {
         let contour = isThroughCut ? (climb ? off : reverseContour(off)) : (climb ? reverseContour(off) : off);
         // Outer rough contours are rotated to start at their
         // farthest point; rotate the tabbed finish contour the
         // same way so the arc-fraction span mapping starts from
-        // the same point (the outer finish contour is the rough
-        // contour — allowance is ignored there — so the spans
-        // then map exactly).
+        // the same point.
         if (useTabs && !isThroughCut) {
           const { p } = farthestPoint(contour);
           contour = rotateLoopStart(contour, p);
         }
+        return contour;
+      });
+      const roughList = roughByLoop.get(li) ?? [];
+      // Outer-profile lobe mismatch (v426outerlobemismatch,
+      // finishlobepairing §4.2): outward offsets merge/split
+      // opposite to inward — a mouth/slit in
+      // [2*toolR, 2*(toolR + allowance)) is bridged by the
+      // rough (+toolR + allowance) but entered by the finish
+      // (+toolR). The rough then carries an enclosed-void
+      // contour the finish lacks (C mouth6.8 cavity20
+      // allow0.5: rough 2 contours / 4 tabs, finish 1
+      // declaring 3, lifted 38.007 vs the rough's 45.400),
+      // or, with equal counts, the finish contour gains the
+      // slit excursion (slit6.8: perimeter 267.22 vs the
+      // rough's bridged 224.97) and arc-fraction spans scale
+      // and drift past it (lifted 49.156). Either way the
+      // finish cuts rough tab material at zBot. When the
+      // rough outnumbers the finish, or the finish's outer
+      // contour is LONGER than the rough's despite the
+      // smaller offset (the excursion signature — a stable
+      // outer contour only shrinks), map every rough tab
+      // span geometrically: the span centre's nearest finish
+      // contour owns it, at the projected centre +/-
+      // length/2. Otherwise (stable topology, finish-only
+      // void contour with no rough tab in it, all inner
+      // profiles) the ordinal arc-fraction mapping is
+      // byte-identical. Lobe order itself is traversal
+      // order, stable between offsets (double-C unequal
+      // voids pin in outer_lobe_mismatch.test.ts).
+      const geoSpans: [number, number][][] | null =
+        useTabs && !isThroughCut && roughList.length > 0 && finishContours.length > 0 &&
+        (roughList.length > finishContours.length ||
+          contourLength(finishContours[0]!) > roughList[0]!.perim + 1e-9)
+          ? finishContours.map(() => [])
+          : null;
+      if (geoSpans !== null) {
+        for (const rough of roughList) {
+          for (const [s0, s1] of tabSpans(rough.perim, tabCounts[rough.ci], plan.tabs!.length_mm)) {
+            const centre = pointAtArc(rough.segs, (s0 + s1) / 2);
+            let owner = -1;
+            let ownerS = 0;
+            let ownerD = Infinity;
+            finishContours.forEach((contour, fi) => {
+              const near = nearestArc(contour, centre);
+              if (near.d < ownerD) { ownerD = near.d; owner = fi; ownerS = near.s; }
+            });
+            if (owner < 0) continue;
+            geoSpans[owner]!.push([ownerS - plan.tabs!.length_mm / 2, ownerS + plan.tabs!.length_mm / 2]);
+          }
+        }
+        for (const list of geoSpans) list.sort((x, y) => x[0] - y[0]);
+      }
+      finishContours.forEach((contour, lobeIdx) => {
         const perim = contourLength(contour);
-        const rough = roughByLoop.get(li)?.[lobeIdx];
-        const spans: [number, number][] = useTabs && rough
-          ? tabSpans(rough.perim, tabCounts[rough.ci], plan.tabs!.length_mm)
-              .map(([s0, s1]): [number, number] => [s0 * perim / rough.perim, s1 * perim / rough.perim])
-          : [];
+        const rough = roughList[lobeIdx];
+        const spans: [number, number][] = geoSpans !== null
+          ? geoSpans[lobeIdx]!
+          : useTabs && rough
+            ? tabSpans(rough.perim, tabCounts[rough.ci], plan.tabs!.length_mm)
+                .map(([s0, s1]): [number, number] => [s0 * perim / rough.perim, s1 * perim / rough.perim])
+            : [];
         for (const [s0, s1] of spans) {
-          finishTabPositions.push({ loop: li, s_mm: r3((s0 + s1) / 2) });
+          const mid = (s0 + s1) / 2;
+          finishTabPositions.push({ loop: li, s_mm: r3(perim > 0 ? ((mid % perim) + perim) % perim : mid) });
         }
         const start = segStart(contour[0]);
         const at = lastXY(entry.moves);
