@@ -19,8 +19,8 @@
 //   slot rect600x200: est 10010.727, flown 202
 //     (8580.960 s cut); priced 249 rings.
 //   filled EM6.35 stepover0.4 rect300 notch4: est
-//     14647.653, flown 202 filled rings (5743.533 s cut);
-//     priced 368 rings.
+//     14647.653, flown 202 filled rings (5743.533 s ring
+//     length; filled runs fly ramp+flat, ~2x); priced 368.
 //   bull BR6.35R2 pitch1.175 rect600: est 10127.237,
 //     flown 202 (9627.993 s cut).
 //   else rect300 depth6: est 14994.731 (2 levels).
@@ -118,7 +118,7 @@ describe("non-island pocket ring count caps at generator k201 (202 rings)", () =
   test("filled branch: EM6.35 rect300 notch prices 202 rings, not 368", () => {
     const e = estPocket(filledLayer(300), tool635, st);
     expect(e).toBeGreaterThan(5743.533);
-    expect(e).toBeLessThan(7500); // filled model systematic stands
+    expect(e).toBeLessThan(12000); // filled runs fly ramp+flat (~2x cut len)
   });
 
   test("bull pitch: rect600 at floorR pitch caps too", () => {

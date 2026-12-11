@@ -22583,7 +22583,7 @@ export function entryExit(e: E3Entry): { entry: [number, number]; exit: [number,
         if (floorR > 0 && floorR < pitch) pitch = floorR;
         const nRings = Number.isFinite(dMax) && Number.isFinite(pitch)
           ? Math.min(
-              201,
+              202,
               Math.max(1, Math.ceil((dMax - wallOff) / pitch - 1e-9)),
             )
           : 1;
