@@ -1946,9 +1946,43 @@ function offsetPieces(loop: Loop, d: number): Pt[][] {
  * (proper crossings with an epsilon, plus T-junctions / collinear
  * overlaps: a pinched offset's branches meet all three ways).
  * A piece that meets nothing comes back whole; a split at an
- * existing vertex leaves no zero-length run behind. */
+ * existing vertex leaves no zero-length run behind.
+ *
+ * Vertex crossings (v426offsetnullgen): a crossing that falls
+ * exactly on a sampled vertex of both pieces (the two mouth arcs
+ * of a filled notch at d = notch width cross at 120deg/60deg,
+ * exactly a 2deg sample vertex) is invisible to both tests below
+ * — the proper-crossing test needs every orientation determinant
+ * > eps, and onSegStrict excludes the other edge's endpoints —
+ * so neither piece was cut, pieceIsValid rejected each whole arc
+ * for the part past the crossing, the valid bridge sub-arcs were
+ * lost, and offsetLoopAll returned [] at exactly that d while
+ * d+-0.001 flew the full contour. An interior vertex that
+ * coincides with any other vertex (another piece's, or a
+ * non-adjacent one of its own) is therefore a cut point of its
+ * piece, as is an interior vertex lying strictly inside another
+ * piece's edge (the T-junction split the other piece; this piece
+ * must cut at its own vertex too). Endpoint-endpoint coincidence
+ * is the ordinary chain joint and cuts nothing. */
 function splitPiecesAtIntersections(pieces: Pt[][]): Pt[][] {
   const splits: { seg: number; t: number; p: Pt }[][] = pieces.map(() => []);
+  const vertexCuts: Set<string>[] = pieces.map(() => new Set());
+  const byKey = new Map<string, { pi: number; vi: number }[]>();
+  pieces.forEach((P, pi) => P.forEach((p, vi) => {
+    const k = vkey(p);
+    if (!byKey.has(k)) byKey.set(k, []);
+    byKey.get(k)!.push({ pi, vi });
+  }));
+  for (const [k, occ] of byKey) {
+    if (occ.length < 2) continue;
+    for (const o of occ) {
+      const P = pieces[o.pi]!;
+      if (o.vi === 0 || o.vi === P.length - 1) continue;
+      if (occ.some((q) => q.pi !== o.pi || Math.abs(q.vi - o.vi) > 1)) {
+        vertexCuts[o.pi]!.add(k);
+      }
+    }
+  }
   const orient = (p: Pt, q: Pt, r: Pt) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
   const addSplit = (pi: number, seg: number, t: number, p: Pt) => {
     const list = splits[pi]!;
@@ -2028,7 +2062,7 @@ function splitPiecesAtIntersections(pieces: Pt[][]): Pt[][] {
       while (si < ss.length && ss[si]!.seg === i) { pts.push(ss[si]!.p); si++; }
       pts.push(P[i + 1]!);
     }
-    const cutKeys = new Set(ss.map((s) => vkey(s.p)));
+    const cutKeys = new Set([...ss.map((s) => vkey(s.p)), ...vertexCuts[pi]!]);
     let cur: Pt[] = [pts[0]!];
     for (let k = 1; k < pts.length; k++) {
       cur.push(pts[k]!);
@@ -2202,6 +2236,10 @@ function offsetLoopAll(loop: Loop, d: number, opts?: { join?: "round" | "miter" 
  * miter outside every contour — a 1.68 mm ridge on a staircase
  * outline, measured battery_v426f4fallback §0). */
 function offsetLoopSplit(loop: Loop, d: number): Seg[][] {
+  // A non-finite offset invents nothing (offsetLoop already
+  // refuses it; the split path sampled arcs at infinite radius
+  // and hung — v426offsetnullgen hostile pin).
+  if (!Number.isFinite(d)) return [];
   // The split path does not use the raw walk (its joins scramble a
   // pinched offset — see offsetPieces) — it rebuilds the offset
   // from pieces and chains the valid ones into lobes.
