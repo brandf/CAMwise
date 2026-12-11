@@ -148,18 +148,18 @@ describe("proper-crossing outline assembly", () => {
     ]);
     expect(arcCross).toHaveLength(1);
     expect(areas(arcCross)).toEqual([-113.76]);
-    // crossing ~0.007 mm from a vertex: inside the 0.01
-    // chaining tolerance, not a proven proper crossing
+    // crossing ~0.007 mm from the origin vertex: inside the
+    // 0.01 chaining tolerance, not a proven proper crossing
     const nearVertex = assemble(
       poly([
         [0, 0],
         [20, 20],
-        [20, 19.99],
-        [0, 20],
+        [20, 0],
+        [0.01, 0.005],
       ]),
     );
     expect(nearVertex).toHaveLength(1);
-    expect(areas(nearVertex)).toEqual([199.9]);
+    expect(areas(nearVertex)).toEqual([-199.95]);
   });
 
   test("ordinary forms unchanged; NaN seg invents nothing", () => {

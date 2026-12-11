@@ -126,6 +126,111 @@ export function loopIsCcw(loop: Loop): boolean {
   return loopArea(loop) > 0;
 }
 
+// Split a closed chain at its one proper crossing: a bowtie
+// outline's crossing is interior to both segments, so endpoint
+// chaining never sees a junction and the chain stays a single
+// self-crossing loop whose signed area is the difference of
+// the lobes — a symmetric bowtie cancels to zero and the
+// sliver filter below would drop the whole outline. Each lobe
+// between the crossing's two passes is a loop in its own
+// right. Exactly one proper line-line crossing only: a
+// multi-crossing chain (pentagram) needs planar subdivision —
+// naive recursive splitting overlaps — and an arc-involved
+// crossing needs arc intersection; both return null and stay
+// unchanged. A crossing within the 0.01 chaining tolerance of
+// a vertex is not proven proper (point-touch territory).
+function splitCrossedChain(chain: Seg[]): Seg[][] | null {
+  const n = chain.length;
+  let found: { i: number; j: number; x: Pt } | null = null;
+  for (let i = 0; i < n; i++) {
+    const a = chain[i]!;
+    if (a.kind !== "line") continue;
+    for (let j = i + 2; j < n; j++) {
+      if (i === 0 && j === n - 1) continue;
+      const b = chain[j]!;
+      if (b.kind !== "line") continue;
+      // bbox reject before the intersection solve
+      if (
+        Math.max(a.p1.x, a.p2.x) < Math.min(b.p1.x, b.p2.x) ||
+        Math.max(b.p1.x, b.p2.x) < Math.min(a.p1.x, a.p2.x) ||
+        Math.max(a.p1.y, a.p2.y) < Math.min(b.p1.y, b.p2.y) ||
+        Math.max(b.p1.y, b.p2.y) < Math.min(a.p1.y, a.p2.y)
+      ) {
+        continue;
+      }
+      const rx = a.p2.x - a.p1.x;
+      const ry = a.p2.y - a.p1.y;
+      const sx = b.p2.x - b.p1.x;
+      const sy = b.p2.y - b.p1.y;
+      const den = rx * sy - ry * sx;
+      if (!Number.isFinite(den) || den === 0) continue;
+      const t = ((b.p1.x - a.p1.x) * sy - (b.p1.y - a.p1.y) * sx) / den;
+      const u = ((b.p1.x - a.p1.x) * ry - (b.p1.y - a.p1.y) * rx) / den;
+      if (!(t > 0 && t < 1 && u > 0 && u < 1)) continue;
+      const x = { x: a.p1.x + t * rx, y: a.p1.y + t * ry };
+      if (
+        dist(x, a.p1) < 0.01 ||
+        dist(x, a.p2) < 0.01 ||
+        dist(x, b.p1) < 0.01 ||
+        dist(x, b.p2) < 0.01
+      ) {
+        continue;
+      }
+      if (found) return null;
+      found = { i, j, x };
+    }
+  }
+  if (!found) return null;
+  const { i, j, x } = found;
+  const si = chain[i] as Extract<Seg, { kind: "line" }>;
+  const sj = chain[j] as Extract<Seg, { kind: "line" }>;
+  // Rotated to start at an original vertex, not the crossing:
+  // downstream nesting probes a loop's first point, and the
+  // crossing lies on the sibling lobe's boundary, where ray
+  // casting counts it inside and the lobe groups as an island
+  // of its sibling.
+  const lobeA: Seg[] = [
+    ...chain.slice(i + 1, j),
+    { kind: "line", p1: sj.p1, p2: x },
+    { kind: "line", p1: x, p2: si.p2 },
+  ];
+  const lobeB: Seg[] = [
+    ...chain.slice(j + 1),
+    ...chain.slice(0, i),
+    { kind: "line", p1: si.p1, p2: x },
+    { kind: "line", p1: x, p2: sj.p2 },
+  ];
+  return [lobeA, lobeB];
+}
+
+// Ray casting with a boundary-aware probe: the first sampled
+// point not on the other loop's boundary decides containment
+// (a split lobe's first point is the crossing, which lies on
+// its sibling lobe's boundary, where ray casting is
+// arbitrary). Local to the assembler — offset.ts owns the
+// shared nesting probe.
+function lobeInsideLoop(pts: Pt[], poly: Pt[]): boolean {
+  const onBoundary = (p: Pt): boolean =>
+    poly.some((a, k) => {
+      const b = poly[(k + 1) % poly.length]!;
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const l2 = dx * dx + dy * dy;
+      const t = l2 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2)) : 0;
+      return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy)) < 0.01;
+    });
+  const p = pts.find((q) => !onBoundary(q)) ?? pts[0]!;
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i]!;
+    const b = poly[j]!;
+    if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
 /** Chain a layer's segments into loops (the toolpath
  * generator's loop assembly). At a junction (degree > 2) the
  * straightest continuation wins — a slot's two walls meet at
@@ -133,8 +238,13 @@ export function loopIsCcw(loop: Loop): boolean {
  * other wall (sliver loop). A closed chain enclosing no area
  * is not a feature: a duplicated segment builds an out-and-back
  * sliver (eight_parts P07 pocket's y=30 midline appears twice
- * in the DXF) — dropped here. The returned loops carry
- * layer "" — the caller stamps the layer name on. */
+ * in the DXF) — dropped here. A closed chain with exactly one
+ * proper crossing is a bowtie: split at the crossing and
+ * orient each lobe by nesting parity (even depth CCW outer,
+ * odd depth CW island — the convention at the top of this
+ * file), since the chain traverses one lobe against the
+ * other's winding. The returned loops carry layer "" — the
+ * caller stamps the layer name on. */
 export function assemble(segs: Seg[]): Loop[] {
   const loops: Loop[] = [];
   // Candidate generation (v426assemblegrid): the historical
@@ -224,7 +334,33 @@ export function assemble(segs: Seg[]): Loop[] {
     }
     loops.push({ layer: "", segs: chain, closed });
   }
-  return loops.filter((l) => !l.closed || Math.abs(areaOf(loopPoints(l))) > 1e-6);
+  const split = new Set<Loop>();
+  const expanded: Loop[] = [];
+  for (const loop of loops) {
+    const lobes = loop.closed ? splitCrossedChain(loop.segs) : null;
+    if (!lobes) {
+      expanded.push(loop);
+      continue;
+    }
+    for (const segs of lobes) {
+      const lobe: Loop = { layer: "", segs, closed: true };
+      split.add(lobe);
+      expanded.push(lobe);
+    }
+  }
+  const kept = expanded.filter((l) => !l.closed || Math.abs(areaOf(loopPoints(l))) > 1e-6);
+  for (const lobe of kept) {
+    if (!split.has(lobe)) continue;
+    const pts = loopPoints(lobe);
+    const depth = kept.filter(
+      (other) => other !== lobe && other.closed && lobeInsideLoop(pts, loopPoints(other)),
+    ).length;
+    const area = areaOf(pts);
+    if ((depth % 2 === 0 && area < 0) || (depth % 2 === 1 && area > 0)) {
+      lobe.segs = [...lobe.segs].reverse().map((s) => segReverse(s));
+    }
+  }
+  return kept;
 }
 
 // The loop helpers (signed area, winding, offsetting, the
