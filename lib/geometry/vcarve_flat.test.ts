@@ -681,6 +681,92 @@ describe("vcarve tiny step pass cap (v426vcarvetinystep)", () => {
     expect(Number.isFinite(a.feedMm)).toBe(true);
     expect(a.feedMm).toBeGreaterThan(0);
   }, 120_000);
+// V4.26 connectalign (rastersideexact §4.2): the raster keep admits
+// clearance >= inset - 0.01 and snapped endpoints sit at that floor,
+// but every connectSafe form rejected clearance < inset/toolR -
+// 0.005 — so same-end zigzag links (clearance ~inset - 0.01 along
+// the whole vertical) never linked and plunges == lines on every
+// raster cell (base census: rect 80x40 inset 6 step 0.5: 57/57,
+// feed 3877.113, across 28.000; step 2: 15/15, 1020.293, 28.000;
+// inset 9 step 2: 13/13, 806.254, 22.000). Aligning the connect
+// floor to the keep floor adds no new gouge (runs already cut at
+// inset - 0.01) and links the zigzag: feed gains exactly the old
+// across, plunges drop to 1, across to 0. Links dipping below
+// inset - 0.01 (dumbbell neck, E-shape supplement jump) still
+// reject. M1 RED on base.
+describe("vcarveFlatStats connect threshold alignment (V4.26 connectalign)", () => {
+  const polyAt = (arr: [number, number][], ox = 0, oy = 0): Loop => {
+    const pts: Pt[] = arr.map(([x, y]) => ({ x: x + ox, y: y + oy }));
+    return {
+      layer: "", closed: true,
+      segs: pts.map((p, i) => ({ kind: "line" as const, p1: p, p2: pts[(i + 1) % pts.length]! })),
+    };
+  };
+  const rectAt = (w: number, h: number, ox = 0, oy = 0) =>
+    polyAt([[0, 0], [w, 0], [w, h], [0, h]], ox, oy);
+
+  test("rect 80x40 raster step 2: zigzag links into one entry", () => {
+    const s = vcarveFlatStats(rectAt(80, 40), 6, 2, { rasterInsetMm: 6 });
+    expect(s.lines).toBe(15);
+    expect(s.plunges).toBe(1);
+    expect(s.feedMm).toBeCloseTo(1020.293 + 28.0, 2);
+    expect(s.acrossMm).toBeCloseTo(0, 2);
+  });
+
+  test("rect 80x40 raster step 0.5: 57 lines, one plunge", () => {
+    const s = vcarveFlatStats(rectAt(80, 40), 6, 0.5, { rasterInsetMm: 6 });
+    expect(s.lines).toBe(57);
+    expect(s.plunges).toBe(1);
+    expect(s.feedMm).toBeCloseTo(3877.113 + 28.0, 2);
+    expect(s.acrossMm).toBeCloseTo(0, 2);
+  });
+
+  test("flat-endmill inset 9: links at the deeper inset too", () => {
+    const s = vcarveFlatStats(rectAt(80, 40), 6, 2, { rasterInsetMm: 9 });
+    expect(s.lines).toBe(13);
+    expect(s.plunges).toBe(1);
+    expect(s.feedMm).toBeCloseTo(806.254 + 22.0, 2);
+    expect(s.acrossMm).toBeCloseTo(0, 2);
+  });
+
+  test("cross-shift: translated rect links identically", () => {
+    const s = vcarveFlatStats(rectAt(80, 40, 1000, -500), 6, 2, { rasterInsetMm: 6 });
+    expect(s.lines).toBe(15);
+    expect(s.plunges).toBe(1);
+    expect(s.feedMm).toBeCloseTo(1020.293 + 28.0, 2);
+    expect(s.acrossMm).toBeCloseTo(0, 2);
+  });
+
+  test("hostile dumbbell neck 4: same-end links, neck jumps still reject", () => {
+    const dumb = polyAt([
+      [0, 0], [40, 0], [40, 18], [60, 18], [60, 0], [100, 0],
+      [100, 40], [60, 40], [60, 22], [40, 22], [40, 40], [0, 40],
+    ]);
+    const s = vcarveFlatStats(dumb, 6, 2, { rasterInsetMm: 6 });
+    // Base: 15 lines / 30 plunges / feed 841.273 / across 507.020.
+    expect(s.lines).toBe(15);
+    expect(s.plunges).toBeLessThan(30);
+    expect(s.plunges).toBeGreaterThan(1);
+    expect(s.acrossMm).toBeLessThan(507.02);
+    expect(s.acrossMm).toBeGreaterThan(0);
+    expect(Number.isFinite(s.feedMm)).toBe(true);
+  });
+
+  test("controls: E supplement jump and fallback traversal unchanged, empty stays empty", () => {
+    const eshape = polyAt([
+      [0, 0], [24, 0], [24, 4], [48, 4], [48, 16], [24, 16],
+      [24, 36], [48, 36], [48, 48], [24, 48], [24, 52], [0, 52],
+    ]);
+    const fam = vcarveFallbackContours(eshape, 6, 0.1);
+    expect(fam.supplement.plunges).toBe(2);
+    expect(fam.supplement.acrossMm).toBeCloseTo(32.0, 2);
+    const fb = vcarveFlatStats(rectAt(80, 40), 6, 0.5);
+    expect(fb.plunges).toBe(1);
+    expect(fb.acrossMm).toBeCloseTo(0, 2);
+    const empty = vcarveFlatStats(rectAt(80, 40), 6, 2, { rasterInsetMm: 500 });
+    expect(empty.lines).toBe(0);
+    expect(empty.plunges).toBe(0);
+  }, 60_000);
 });
 
 // v426rastersideexact — the flat raster's keep + connect probes
