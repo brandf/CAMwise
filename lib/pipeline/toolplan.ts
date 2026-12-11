@@ -5117,7 +5117,22 @@ function filledChildRuns(
   }[] = [];
   for (let k = 0; k <= 200; k++) {
     const dK = wallOff + k * pitch;
-    if (dK >= Math.min(W, H) / 2) break;
+    // Slit ring past bbox half (v426childfilledslit,
+    // filledcollapseextend §4.5): the filled outline is the
+    // bbox rectangle (proven above), whose collapse is
+    // min(W,H)/2 + offset tolerance — offsetLoop forms at
+    // min/2 + 0.025 and is null at +0.026, scale-free
+    // (60x40/600x400/40x40 census), the ceil-3dp collapse
+    // min/2 + 0.026. A ring at dK in (min/2, min/2 + 0.026)
+    // flies as a slit (60x40 EM9.53 dK4 = 20.013: generator
+    // ring x50.013..69.987, y59.987..60.013, perimeter 40.0)
+    // and priced 0 under the bbox-half break. The inset
+    // corners invert in the narrow dimension (both, square);
+    // the perimeter walk below is sign-generic, so the slit
+    // prices as one run of its true perimeter, ledge-clipped
+    // like every other ring. dK at/past the bound flies
+    // nothing and still breaks.
+    if (dK >= Math.min(W, H) / 2 + 0.026) break;
     const corners: [number, number][] = [
       [x0 + dK, y0 + dK],
       [x1 - dK, y0 + dK],
