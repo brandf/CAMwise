@@ -5503,11 +5503,17 @@ export function islandWallGapThirdMm(
  * ends with the minimum extent over each inset segment
  * (less 0.1 mm sampling slack, rounded down; sampled on
  * a <=0.25 mm grid plus just inside every region-vertex
- * projection onto the face — extent is piecewise-linear
+ * projection onto the face (extent is piecewise-linear
  * in face parameter between vertex projections, so a
  * sibling island notch narrower than the grid spacing
  * dipping between grid points is seen at its edges,
- * v426stepextentsample): a triangle
+ * v426stepextentsample) plus every cross-region
+ * extent-line crossing (the best-of-regions extent is a
+ * max of piecewise-linear region extents, so its segment
+ * minimum can sit at a crossing of two regions' far
+ * walls between grid points, overstated by slope x phase
+ * beyond the slack for steep walls,
+ * v426extentcrossdip): a triangle
  * sibling's extent grows away from the ends, a rect
  * sibling's span is the constraint, and the planner's
  * diameter is unknown here — no single pair serves every
@@ -5679,6 +5685,82 @@ export function islandSharedStepMm(
       critThinned.push(t);
     }
   }
+  // Critical face parameters: crossings of extent lines
+  // from different regions. Each region's extent is
+  // piecewise-linear in face parameter (its far-wall edge
+  // lines), so the best-of-regions extent — a max of
+  // linears between breakpoints — attains its minimum over
+  // an inset segment at a segment end, a breakpoint, or a
+  // cross-region line crossing. Two steep far walls
+  // crossing between grid points dip below every grid
+  // sample by slope x phase (slope 8: pair extent 4.9
+  // emitted vs true 3.9, census v426extentcrossdip), past
+  // the 0.1 slack. Sample extentAt at each crossing of an
+  // edge line from one region with an edge line from
+  // another (both edges spanning the crossing parameter,
+  // extent within the cap); extentAt is exact at a point,
+  // so extra samples only move the sampled min toward the
+  // true min. The grid stays as backstop. Non-finite
+  // vertices make non-finite lines and are filtered by
+  // the range checks.
+  const edgeLines: {
+    region: number; t1: number; s1: number;
+    slope: number; lo: number; hi: number;
+  }[] = [];
+  regions.forEach((region, regionIndex) => {
+    for (const poly of polysOf(region)) {
+      for (let i = 0; i < poly.length; i++) {
+        const a = poly[i]!;
+        const b = poly[(i + 1) % poly.length]!;
+        const t1 = (a.x - face[0]) * u.x + (a.y - face[1]) * u.y;
+        const s1 = (a.x - face[0]) * n.x + (a.y - face[1]) * n.y;
+        const t2 = (b.x - face[0]) * u.x + (b.y - face[1]) * u.y;
+        const s2 = (b.x - face[0]) * n.x + (b.y - face[1]) * n.y;
+        if (!Number.isFinite(t1 + s1 + t2 + s2)) continue;
+        if (Math.abs(t2 - t1) < 1e-9) continue;
+        const lo = Math.min(t1, t2);
+        const hi = Math.max(t1, t2);
+        if (hi < segA || lo > segB) continue;
+        if (Math.max(s1, s2) < 0 || Math.min(s1, s2) > CAP) continue;
+        edgeLines.push({
+          region: regionIndex, t1, s1,
+          slope: (s2 - s1) / (t2 - t1), lo, hi,
+        });
+      }
+    }
+  });
+  const crossT: number[] = [];
+  for (let i = 0; i < edgeLines.length; i++) {
+    const e1 = edgeLines[i]!;
+    for (let j = i + 1; j < edgeLines.length; j++) {
+      const e2 = edgeLines[j]!;
+      if (e1.region === e2.region) continue;
+      const dm = e1.slope - e2.slope;
+      if (Math.abs(dm) < 1e-12) continue;
+      const t = (e2.s1 - e2.slope * e2.t1 -
+        (e1.s1 - e1.slope * e1.t1)) / dm;
+      if (t < segA || t > segB) continue;
+      if (t < e1.lo || t > e1.hi || t < e2.lo || t > e2.hi) continue;
+      const s = e1.s1 + e1.slope * (t - e1.t1);
+      if (s < 0 || s > CAP) continue;
+      crossT.push(t);
+    }
+  }
+  crossT.sort((x, y) => x - y);
+  // Thin dense crossing runs (spline-approximated wires
+  // in several regions) to at most ~512 samples over the
+  // segment: each sample costs an extentAt over every
+  // region edge. Sparse forms (the crossing census) are
+  // unthinned; a crossing skipped in a dense run is
+  // within one thinning spacing of a kept sample.
+  const crossSpacing = (segB - segA) / 512;
+  const crossThinned: number[] = [];
+  for (const t of crossT) {
+    if (!crossThinned.length ||
+      t - crossThinned[crossThinned.length - 1]! > crossSpacing) {
+      crossThinned.push(t);
+    }
+  }
   const pairs: {
     a: number; b: number; extent: number;
     pair: [number, number, number, number, number, number];
@@ -5699,6 +5781,10 @@ export function islandSharedStepMm(
         extentAt(Math.max(a, t - 1e-5)),
         extentAt(Math.min(b, t + 1e-5)),
       );
+    }
+    for (const t of crossThinned) {
+      if (t <= a || t >= b) continue;
+      minExtent = Math.min(minExtent, extentAt(t));
     }
     // Exact extent/endpoints (V4.26 wallgapcompanions);
     // the -0.1 sampling slack stands, only the 3 dp floor

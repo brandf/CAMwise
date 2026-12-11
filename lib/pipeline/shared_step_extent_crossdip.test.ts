@@ -183,8 +183,13 @@ const siblingLayer: PlanInputLayer = {
     area_mm2: 3600, perimeter_mm: 240, min_width_mm: 60,
     corner_radius_mm: 0, shrink: 8,
     loop_rings: [{ perim_mm: 240, shrink: 8, collapse_mm: 30, notches: [] }],
-    island_count: 0,
-    islands: [],
+    // Island-bearing sibling: rect-fill rescue must not
+    // admit past the record proof.
+    island_count: 1,
+    islands: [{
+      perim_mm: 20.36, bbox_mm: [84, 50.06, 94, 50.24] as [number, number, number, number],
+      start_mm: [94, 50.15], outward_mm: [1, 0],
+    }],
   },
 };
 function finishTools(pairs: Pair[]) {
