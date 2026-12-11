@@ -1098,3 +1098,123 @@ describe("contour guard: inward round-join aggregate (v426roundjoinagg)", () => 
     }
   });
 });
+
+// Notch aggregate bound (v426notchaggregatebound,
+// notchplausiblecap §4.2): the per-entry diagonal cap
+// cannot see a bogus SUM — 3x[[4,20]] in a 60x40 bbox
+// prices 19.770 and each extra filled notch subtracts
+// another ~3.694 s until exact <= 0 crosses to Steiner
+// at 7x. But each record is three disjoint outline segs
+// (depth+width+depth; the +90/-90/-90/+90 turn pattern
+// cannot overlap the next triple), so sum(2h+w) over the
+// valid records cannot exceed the perimeter they were
+// read from (merged records concatenate and merged perim
+// sums, so the bound holds merged too). Census on base
+// 19d97c2 (probe, U-notch fixture perim 240, EM6.35):
+// 6x[[4,20]] sum 264 > 240 prices 5.988/3.358,
+// 20x shallow [[20,1]] sum 440 prices 36.305/21.745,
+// merged 12x at perim 480 prices 17.895/6.716; legit
+// combs from contourFactors sit at sum/perim 0.18-0.84
+// (3-notch 60x40 comb perim 320 sum 132; tight 10-notch
+// 4x39 comb perim 980 sum 820). No bench job.json carries
+// the field (0/5), so production delta is zero; surface
+// is hand/stored records. The bound needs no bbox, so
+// absent/null/implausible bbox guards too (decision
+// explicit, unlike the diagonal cap). Only charged forms
+// guard (filled d > w/2 or shallow h < d, the
+// notchplausiblecap definition): a gated-off aggregate
+// charges no correction and keeps the factor price.
+// Slack 0.01 + 0.002/record covers 3dp rounding of w, h
+// and perim. Plausible aggregates under the bound (3x,
+// 5x) stand — filed residual, like plausible-but-large.
+describe("contour guard: notch aggregate bound (v426notchaggregatebound)", () => {
+  const STEINER_P = 31.129;
+  const STEINER_F = 18.294;
+  const rep = (n: number, w: number, h: number): [number, number][] =>
+    Array.from({ length: n }, () => [w, h]);
+  function profile(
+    notches: [number, number][],
+    extra: PlanInputLayer["est"] = {},
+  ): PlanInputLayer {
+    return {
+      layer: "PROFILE_THRU",
+      operation: "profile",
+      part: "P06",
+      start_depth: 0,
+      cut_depth: 8,
+      est: {
+        perimeter_mm: 240,
+        depth_mm: 8,
+        loop_count: 1,
+        bbox_mm: [0, 0, 60, 40],
+        contour_sharp: 8,
+        contour_round: 21.425,
+        contour_round_joins: joins(6),
+        contour_outer_notches: notches,
+        ...extra,
+      },
+    };
+  }
+  const price = (L: PlanInputLayer, p: number, f: number) => {
+    expect(estProfile(L, tool, st)).toBeCloseTo(p, 3);
+    expect(estFinish(L, tool, st)).toBeCloseTo(f, 3);
+  };
+
+  test("controls: legit, plausible, gated-off and boundary prices unmoved", () => {
+    price(profile([[4, 20]]), 27.16, 15.649); // single legit
+    price(profile([[4, 70]]), 17.16, 8.986); // plausible-large under diag+bound
+    // Legit multi-notch combs at their true perimeters.
+    price(profile(rep(3, 4, 20), { perimeter_mm: 320 }), 27.77, 16.056);
+    price(profile(rep(5, 4, 20), { perimeter_mm: 400 }), 28.381, 16.463);
+    price(profile(rep(4, 20, 1), { perimeter_mm: 288 }), 36.745, 22.037);
+    // Plausible aggregate under the bound stands (residual).
+    price(profile(rep(3, 4, 20)), 19.77, 10.725);
+    price(profile(rep(5, 4, 20)), 12.381, 5.806);
+    // Gated-off aggregate (w >= 2d, h >= d) charges nothing.
+    price(profile(rep(6, 20, 20)), 30.854, 18.111);
+    // Boundary: sum 240.02 <= perim 240 + slack 0.022 stands.
+    price(profile([...rep(5, 4, 20), [4, 8.01]]), 11.085, 4.945);
+    // Degenerate records are filtered before the sum.
+    price(
+      profile([[4, 20], [0, 1e9], [4, -5], [NaN, 20], [Infinity, 20]]),
+      27.16, 15.649,
+    );
+    // Merged legit: 6 records against merged perim 480.
+    price(
+      profile(rep(6, 4, 20), {
+        loop_count: 2, perimeter_mm: 480,
+        contour_sharp: 16, contour_round: 42.85,
+        contour_round_joins: joins(12),
+      }),
+      40.061, 21.45,
+    );
+  });
+
+  test("aggregate past perimeter prices Steiner per loop", () => {
+    // Base: 6x[[4,20]] 5.988/3.358 in every bbox form,
+    // 20x shallow 36.305/21.745, boundary 240.04
+    // 11.083/4.944, merged 12x 17.895/6.716.
+    price(profile(rep(6, 4, 20)), STEINER_P, STEINER_F);
+    price(profile(rep(6, 4, 20), { bbox_mm: undefined }), STEINER_P, STEINER_F);
+    price(
+      profile(rep(6, 4, 20), { bbox_mm: null as unknown as [number, number, number, number] }),
+      STEINER_P, STEINER_F,
+    );
+    price(profile(rep(6, 4, 20), { bbox_mm: [0, 0, 1e9, 1e9] }), STEINER_P, STEINER_F);
+    price(profile(rep(6, 4, 20), { bbox_mm: [NaN, 0, 60, 40] }), STEINER_P, STEINER_F);
+    price(profile(rep(20, 20, 1)), STEINER_P, STEINER_F);
+    price(profile([...rep(5, 4, 20), [4, 8.02]]), STEINER_P, STEINER_F);
+    price(
+      profile([...rep(6, 4, 20), [0, 1e9], [4, -5], [NaN, 20]]),
+      STEINER_P, STEINER_F,
+    );
+    price(
+      profile(rep(12, 4, 20), {
+        loop_count: 2, perimeter_mm: 480,
+        contour_sharp: 16, contour_round: 42.85,
+        contour_round_joins: joins(12),
+      }),
+      62.777, 36.588,
+    );
+  });
+});
