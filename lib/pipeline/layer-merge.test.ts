@@ -357,3 +357,37 @@ describe("mergeLayerEstimate unequal V records (v426unequalvtrim)", () => {
     expect(e0.contour_outer_v_notches).toEqual([[4, 20, 1], [6, 20], [4, 10, 1]]);
   });
 });
+
+// v426twonotchchannel: channel-riser records
+// ([w, h, lp, ln, loop, Dp, Dn]) merge like tagged records —
+// loop tag offsets, risers preserved; tag-stripping keeps
+// the risers with a -1 loop (fill is loop-local).
+describe("mergeLayerEstimate channel-riser records (v426twonotchchannel)", () => {
+  test("incoming 7-tuple tag offsets, risers preserved", () => {
+    const e0: LayerEstimate = {
+      loop_count: 1,
+      contour_outer_notches: [[4, 10, 1, 1, 0, 30, 30]],
+    };
+    mergeLayerEstimate(e0, {
+      loop_count: 1,
+      contour_outer_notches: [[4, 10, 1, 1, 0, 30, 30]],
+    });
+    expect(e0.contour_outer_notches).toEqual([
+      [4, 10, 1, 1, 0, 30, 30], [4, 10, 1, 1, 1, 30, 30],
+    ]);
+  });
+
+  test("untagged side strips tags, risers kept with loop -1", () => {
+    const e0: LayerEstimate = {
+      loop_count: 1,
+      contour_outer_notches: [[4, 10, 1, 1, 0, 30, 30]],
+    };
+    mergeLayerEstimate(e0, {
+      loop_count: 1,
+      contour_outer_notches: [[4, 20]],
+    });
+    expect(e0.contour_outer_notches).toEqual([
+      [4, 10, 1, 1, -1, 30, 30], [4, 20],
+    ]);
+  });
+});

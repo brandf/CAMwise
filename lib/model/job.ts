@@ -1206,7 +1206,7 @@ export interface LayerEstimate {
    * perimeter_mm; past it a charged record prices Steiner
    * per loop, bbox or no bbox. Both guards keep-both,
    * neither reads the other's state. */
-  contour_outer_notches?: ([number, number] | [number, number, number] | [number, number, number, number] | [number, number, number, number, number])[];
+  contour_outer_notches?: ([number, number] | [number, number, number] | [number, number, number, number] | [number, number, number, number, number] | [number, number, number, number, number, number, number])[];
   /** Outer-channel trim records (v426nonrecttrimrecord,
    * trimrecord §4.1): one [mouth_mm, chain_mm, factorExc,
    * clearance_mm] tuple per non-rectangular excursion cut
@@ -1270,7 +1270,7 @@ export interface LayerEstimate {
    * Emitted only when non-empty, like
    * `contour_arcs`; the merge case concatenates per
    * outline. */
-  contour_outer_v_notches?: ([number, number] | [number, number, number] | [number, number, number, number])[];
+  contour_outer_v_notches?: ([number, number] | [number, number, number] | [number, number, number, number] | [number, number, number, number, number, number])[];
   /** Outer-channel trim records (v426nonrecttrimrecord,
    * trimrecord §4.1 / trimvnotch §4.4): one
    * [mouth_mm, length_mm, factor, clearance_mm] record per

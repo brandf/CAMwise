@@ -3197,5 +3197,74 @@ describe("gouge-refused far round join (v426farjoinland)", () => {
     ]) {
       expect(estProfile(withOut(recs), tool, st)).toBeCloseTo(32.128, 3);
     }
+// Narrow channel with notch in floor (v426twonotchchannel,
+// twonotchinteract §4.1): channel width Wc = w+lands < 2d
+// fills whole — the offset bridges the channel mouth and
+// flies 421.807 at d 3.175 (120x80 outline, channel depth
+// 30, lands 1+1) whether the floor notch is rect 4x10
+// (model 478.289, err +56.482) or V4x20 (model 477.551,
+// err +55.744; its outerChannels record gates off on the
+// sampled clearance 3.203 > d and double-counts past it).
+// Records carry riser depths (rect [w,h,lp,ln,loop,Dp,Dn],
+// V [w,h,lp,ln,Dp,Dn]); the fill correction replaces the
+// notch+land terms with the excursion form -(len-Wc) +
+// bridge(Wc) - deltaFactor*d, exact on the probe grid
+// (rect+V, worst 0.003, Dc >= 2; shallow Dc < 1.5 residual
+// <= 1.3). Wide channel, legacy records, bogus/unequal
+// risers price as before. RED on the base: risers ignored,
+// pins read the legacy guards 52.960 / 52.887.
+  });
+});
+
+describe("narrow channel notch fill (v426twonotchchannel)", () => {
+  const rectBase = {
+    perimeter_mm: 480, depth_mm: 8, loop_count: 1,
+    contour_sharp: 8, contour_round: 28.566,
+    contour_round_joins: joins(8),
+  };
+  const vBase = {
+    perimeter_mm: 496.2, depth_mm: 8, loop_count: 1,
+    contour_sharp: -8.38, contour_round: 27.987,
+    contour_round_joins: [...joins(6), [1.471, 10.025], [1.471, 10.025]] as [number, number][],
+  };
+
+  test("rect channel fills whole: estProfile ~47.312, not legacy 52.960", () => {
+    const L = layer({ ...rectBase, contour_outer_notches: [[4, 10, 1, 1, 0, 30, 30]] });
+    expect(estProfile(L, tool, st)).toBeCloseTo(47.312, 2);
+    const legacy = layer({ ...rectBase, contour_outer_notches: [[4, 10, 1, 1, 0]] });
+    expect(estProfile(legacy, tool, st)).toBeCloseTo(52.96, 3);
+    // Cross-shift: repeat plan byte-identical.
+    expect(estProfile(L, tool, st)).toBe(estProfile(L, tool, st));
+  });
+
+  test("V channel fills whole: estProfile ~47.312, not legacy 52.887", () => {
+    const L = layer({ ...vBase, contour_outer_v_notches: [[4, 20, 1, 1, 30, 30]] });
+    expect(estProfile(L, tool, st)).toBeCloseTo(47.312, 2);
+    const legacy = layer({ ...vBase, contour_outer_v_notches: [[4, 20]] });
+    expect(estProfile(legacy, tool, st)).toBeCloseTo(52.887, 3);
+  });
+
+  test("wide channel (Wc >= 2d) unmoved: lands price, risers inert", () => {
+    const L = layer({ ...rectBase, contour_outer_notches: [[8, 10, 2, 2, 0, 30, 30]] });
+    expect(estProfile(L, tool, st)).toBeCloseTo(54.854, 3);
+  });
+
+  test("hostile/unequal risers price as legacy, never invent fill", () => {
+    for (const rec of [
+      [4, 10, 1, 1, 0, Number.NaN, 30],
+      [4, 10, 1, 1, 0, -5, 30],
+      [4, 10, 1, 1, 0, Infinity, 30],
+      [4, 10, 1, 1, 0, 99999, 99999],
+      [4, 10, 1, 1, 0, 30, 10],
+      [4, 10, 1, 1, 0, "30", 30],
+    ] as never[]) {
+      const L = layer({ ...rectBase, contour_outer_notches: [rec] });
+      expect(estProfile(L, tool, st)).toBeCloseTo(52.96, 3);
+    }
+    const Lv = layer({
+      ...vBase,
+      contour_outer_v_notches: [[4, 20, 1, 1, Number.NaN, 30]] as never,
+    });
+    expect(estProfile(Lv, tool, st)).toBeCloseTo(52.887, 3);
   });
 });

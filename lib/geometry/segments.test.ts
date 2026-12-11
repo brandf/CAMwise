@@ -3275,3 +3275,44 @@ describe("roundJoinsOut far-join clearance records (v426farjoinland)", () => {
     expect(out(loop([[0, 0], [80, 0], [80, 40], [43, 40], [40, 20], [37, 40], [0, 40]]))).toEqual([]);
   });
 });
+
+describe("contourFactors channel risers (v426twonotchchannel)", () => {
+  const loop = (pts: [number, number][]): ClassSeg[] =>
+    pts.map(([x, y], i) => {
+      const [nx, ny] = pts[(i + 1) % pts.length]!;
+      return { kind: "line" as const, p1: { x, y }, p2: { x: nx, y: ny } };
+    });
+  const rectChan = loop([[0, 0], [120, 0], [120, 80], [63, 80], [63, 50],
+    [62, 50], [62, 40], [58, 40], [58, 50], [57, 50], [57, 80], [0, 80]]);
+  const vChan = loop([[0, 0], [120, 0], [120, 80], [63, 80], [63, 50],
+    [62, 50], [60, 30], [58, 50], [57, 50], [57, 80], [0, 80]]);
+
+  test("rect notch in channel floor reads lands + risers", () => {
+    expect(contourFactors(rectChan).outerNotches).toEqual([[4, 10, 1, 1, 30, 30]]);
+  });
+
+  test("V notch in channel floor reads lands + risers, no channel record", () => {
+    const f = contourFactors(vChan);
+    expect(f.outerVNotches).toEqual([[4, 20, 1, 1, 30, 30]]);
+    expect(f.outerChannels).toEqual([]);
+  });
+
+  test("one-sided step: riser only on the step side", () => {
+    const step = loop([[0, 0], [100, 0], [100, 50], [50, 50], [50, 40],
+      [42, 40], [42, 50], [40, 50], [40, 80], [0, 80]]);
+    expect(contourFactors(step).outerNotches).toEqual([[8, 10, -1, 2, -1, 30]]);
+  });
+
+  test("plain notch: no lands, no risers", () => {
+    const plain = loop([[0, 0], [100, 0], [100, 50], [52, 50], [52, 30],
+      [48, 30], [48, 50], [0, 50]]);
+    expect(contourFactors(plain).outerNotches).toEqual([[4, 20, -1, -1, -1, -1]]);
+  });
+
+  test("CW-wound channel swaps land/riser sides", () => {
+    const cw: ClassSeg[] = [...rectChan].reverse().map((s) =>
+      s.kind === "line" ? { kind: "line" as const, p1: s.p2, p2: s.p1 } : s,
+    );
+    expect(contourFactors(cw).outerNotches).toEqual([[4, 10, 1, 1, 30, 30]]);
+  });
+});
