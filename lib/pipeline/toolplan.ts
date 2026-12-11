@@ -20243,7 +20243,10 @@ function vcarveStatTerm(v: number | undefined, cap = 1e6): number {
  *   the flat area, roughly the outline area, swept on the
  *   ridge-bounded step (the same rule as vcarveFlatRidgeStepMm
  *   in lib/execution/toolpaths.ts — the estimator mirrors the
- *   generator here, as estPocket mirrors buildPocket). Contour
+ *   generator here, as estPocket mirrors buildPocket), floored
+ *   at span/2000 mirroring the generator's 2000-inset cap so a
+ *   tiny validated angle cannot price astronomically
+ *   (v426vcarvefallbackstep). Contour
  *   feed is flat area / step to first order, so the term now
  *   approximates the flown feed; the passes' plunges stay
  *   unpriced on an unmeasured layer.
@@ -20350,8 +20353,41 @@ export function estVCarve(L: PlanInputLayer, tool: PlanTool, st: ToolplanSetting
   }
   if (minWidthMm(L.est) >= tool.dia_mm && bPlunges === 0) {
     const angle = L.est.vbit_angle_deg!;
-    const step = 2 * 0.05 * Math.tan(((angle / 2) * Math.PI) / 180);
-    seconds += (L.est.area_mm2 ?? 0) / (step * feed);
+    // Tiny-angle step floor (v426vcarvefallbackstep, tinystep
+    // §4.1): step = 0.1*tan(angle/2) -> 0 as the validated
+    // angle -> 0, so area/(step*feed) priced astronomically
+    // (9.17e10 s at 1e-6 deg on a 60x40 layer) — and hostile
+    // flat stats the guard above drops to this fallback
+    // re-opened the same hole. The generator caps the flown
+    // fallback contours at 2000 insets by flooring the
+    // effective step at span/2000 (span = bound - toolR,
+    // v426vcarvetinystep); mirror that floor here, estimating
+    // the span from the descriptor (half the bbox min dim /
+    // min_width, minus toolR — exact for a rectangle, an
+    // over-estimate for a blob, so the price never exceeds
+    // the flown-cap mirror by more than the area/step
+    // identity's own error). Where no span is estimable
+    // (min_width == dia, no bbox) the fallback feed is capped
+    // at the stats guard's plausibility bound (1e6 mm summed
+    // feed): dropping implausible measured stats here must
+    // not price past the cap the measured form was held to.
+    // A non-finite / out-of-(0,180) angle (direct callers;
+    // the planner pre-check refuses it) prices no fallback
+    // term — the absent-field price, never Infinity/NaN/
+    // negative. Above the bind threshold (span < 200*tan
+    // (angle/2)) the step is untouched, byte-identical.
+    if (typeof angle === "number" && Number.isFinite(angle) && angle > 0 && angle < 180) {
+      const step = 2 * 0.05 * Math.tan(((angle / 2) * Math.PI) / 180);
+      const bbox = plausibleBbox(L.est.bbox_mm) ? L.est.bbox_mm : null;
+      const spanEst = Math.max(
+        bbox ? Math.min(bbox[2] - bbox[0], bbox[3] - bbox[1]) / 2 - tool.dia_mm / 2 : 0,
+        minWidthMm(L.est) / 2 - tool.dia_mm / 2,
+        0,
+      );
+      const effStep = Math.max(step, spanEst / 2000);
+      const fallbackFeedMm = Math.min((L.est.area_mm2 ?? 0) / effStep, 1e6);
+      seconds += fallbackFeedMm / feed;
+    }
   }
   return seconds;
 }
