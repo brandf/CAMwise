@@ -1684,8 +1684,12 @@ function kinkJoinWindowsOut(
  * A concave kink (delta < 0 next to an arc) carries no
  * record in either direction: no join emits there and the
  * miter-trim curvature residual it leaves (kinkNeg20 under
- * 0.008 mm at d 3.175) has zero bench production — the
- * bound and the exact residual form are recorded at
+ * 0.008 mm at d 3.175 outward, 0.050 inward facing) has
+ * zero production in the widened census (five-job inputs +
+ * test corpus, 48 arc-adjacent junctions all tangent;
+ * v426kinkconcavedescriptor) — the bound, the exact
+ * residual form, and the [alpha, r] descriptor owed if a
+ * production outline ever carries one are recorded at
  * outerContourPerim (v426kinkconcavejunction).
  *
  * This differs from loopShrink in the arc rule: loopShrink's

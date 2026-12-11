@@ -4090,15 +4090,32 @@ export function estPocket(
  * 0.001/junction at d 3.175, alpha <= 20deg at 0.008).
  * A concave-arc (fillet) kink misses the other way
  * (filletNeg20 r6: over 0.017 at d 3.175, both junctions,
- * before the d >= r vanish regime), an arc-arc kink under
+ * growing to 0.097 at d 5 as d approaches r, before the
+ * d >= r vanish regime), an arc-arc kink under
  * by 0.006 (one junction, alpha 20, r4/r6, d 3.175), and
  * the same junction on the INWARD facing contour under by
- * 0.050 (kinkNeg20, d 3.175, estFacing — the larger form).
+ * 0.050 (kinkNeg20, d 3.175, estFacing — the larger form;
+ * 0.236 at d 3.8, d approaching r 4, pinned in
+ * est_profile_outer.test.ts). The residual is third-order
+ * in alpha (alpha 2deg: under 0.0001 mm at d 3.175, both
+ * junctions) and nonlinear in d (resid/d at alpha 20 r4
+ * runs 0.0006 at d 0.5 to 0.0045 at d 10), so no linear
+ * 2*tan(delta/2)-style factor can price it — an exact
+ * descriptor must carry [alpha, r] and evaluate the trim
+ * form above.
  * No descriptor is carried for any of these: a fresh-
  * classify census of all 16 bench profile outlines found
  * zero kink junctions of either sign (circles, line
- * polygons, tangent rounded rects), so the residual's
- * production delta is zero and a field would be dead.
+ * polygons, tangent rounded rects), and a widened census
+ * (v426kinkconcavedescriptor: five-job inputs + the 17
+ * test-corpus STEPs, junction turns recomputed from seg
+ * tangents — a concave kink emits no record, so record
+ * emptiness alone cannot census it; detector validated on
+ * synthetic kinkNeg/kinkPos/fillet shapes) found 48
+ * arc-adjacent junctions, all tangent, zero concave and
+ * zero convex kinks; stored bench job.json records carry
+ * no kink fields at all. The residual's production delta
+ * is zero and a field would be dead.
  * If a production outline ever carries one, the exact
  * form is an [alpha, r] record per junction priced by the
  * residual above before the cap (and its inward twin in
