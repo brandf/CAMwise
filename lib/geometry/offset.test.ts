@@ -12,7 +12,7 @@
 // ground truth of the eroded region (see battery_trimoffset log).
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { offsetLoop, offsetLoopAll, segsCross } from "./offset.ts";
+import { distToLoop, offsetLoop, offsetLoopAll, pointInLoop, segsCross } from "./offset.ts";
 import { readDxfLoops } from "./dxf_read.ts";
 import { areaOf, loopPoints, segReverse, type Loop, type Pt, type Seg } from "./loops.ts";
 
@@ -843,5 +843,193 @@ describe("offsetLoopAll socket+notch exactly d=4 crossing (v426socketd4crossing)
     expect(offsetLoopAll(sq, -5)).toEqual([]);
     expect(offsetLoopAll(sq, -1e6)).toEqual([]);
     expect(offsetLoopAll(sq, NaN)).toEqual([]);
+  });
+});
+
+// v426vanishedarcbridge (socketnotchnull §4.2 residual): a run of
+// >= 2 consecutive arcs whose offset radius vanishes (concave
+// scallop bites at d >= r outward, convex bumps at |d| >= r
+// inward, a tangent arc chain, a socket split into two arcs)
+// has no surviving end at the shared vertices, so offsetPieces
+// emitted no vertex arc there and the split path's kept chain
+// stayed open — offsetLoopAll returned [] for a contour that
+// plainly flies (scallop n>=2 drops at large d even with no
+// pinch, once the raw join chord across the whole run fails the
+// midpoint guard; with a notch pinch it drops from d = r on).
+// The single-arc run is the socketnotchnull cell (bridged there,
+// byte-identical here via the single path); this slice bridges
+// runs of >= 2 at every run vertex — entry, interior, exit —
+// on radius-|d| arcs to the vanished arcs' centre directions.
+describe("offsetLoopAll consecutive vanished arcs (v426vanishedarcbridge)", () => {
+  const line = (x1: number, y1: number, x2: number, y2: number): Seg =>
+    ({ kind: "line", p1: { x: x1, y: y1 }, p2: { x: x2, y: y2 } });
+  const arc = (cx: number, cy: number, r: number, a0: number, a1: number, ccw: boolean): Seg =>
+    ({ kind: "arc", c: { x: cx, y: cy }, r, a0, a1, ccw });
+  // 120x50 rect, optional 4x20 bottom notch (the pinch that
+  // forces the split path at d > 2).
+  function rect(notch: boolean): Seg[] {
+    const segs: Seg[] = notch
+      ? [line(0, 0, 28, 0), line(28, 0, 28, 20), line(28, 20, 32, 20), line(32, 20, 32, 0), line(32, 0, 120, 0)]
+      : [line(0, 0, 120, 0)];
+    segs.push(line(120, 0, 120, 50));
+    return segs;
+  }
+  // n semicircular bites r=3 in the top edge, cusps at x=70,64,...
+  function scallop(n: number, notch: boolean): Loop {
+    const segs = rect(notch);
+    let x = 70;
+    segs.push(line(120, 50, x, 50));
+    for (let i = 0; i < n; i++) { segs.push(arc(x - 3, 50, 3, 0, Math.PI, false)); x -= 6; }
+    segs.push(line(x, 50, 0, 50), line(0, 50, 0, 0));
+    return { layer: "", segs, closed: true };
+  }
+  // n semicircular bumps r=3 on the top edge (inward mirror).
+  function bumps(n: number): Loop {
+    const segs = rect(false);
+    let x = 70;
+    segs.push(line(120, 50, x, 50));
+    for (let i = 0; i < n; i++) { segs.push(arc(x - 3, 50, 3, 0, Math.PI, true)); x -= 6; }
+    segs.push(line(x, 50, 0, 50), line(0, 50, 0, 0));
+    return { layer: "", segs, closed: true };
+  }
+  function stats(loop: Loop, d: number): { n: number; area: number; per: number } {
+    const lobes = offsetLoopAll(loop, d);
+    const areas = lobeAreas(lobes);
+    const per = lobes.map((s) => {
+      const p = loopPoints({ segs: s });
+      let L = 0;
+      for (let i = 0; i < p.length; i++) L += Math.hypot(p[(i + 1) % p.length]!.x - p[i]!.x, p[(i + 1) % p.length]!.y - p[i]!.y);
+      return L;
+    });
+    return { n: lobes.length, area: areas[0] ?? 0, per: per[0] ?? 0 };
+  }
+
+  test("scallop n=3 + notch flies one lobe at d=5 and d=6.35", () => {
+    const a = stats(scallop(3, true), 5);
+    expect(a.n).toBe(1);
+    expect(Math.abs(a.area - 7772.23)).toBeLessThan(2);
+    expect(Math.abs(a.per - 372.84)).toBeLessThan(1);
+    const b = stats(scallop(3, true), 6.35);
+    expect(b.n).toBe(1);
+    expect(Math.abs(b.area - 8280.8)).toBeLessThan(2);
+    expect(Math.abs(b.per - 380.71)).toBeLessThan(1);
+  });
+
+  test("scallop runs fly without a pinch once the raw chord fails (n=2 d=6.35, n=3 d=5, n=4 + notch d=5)", () => {
+    expect(stats(scallop(2, false), 6.35).n).toBe(1);
+    expect(Math.abs(stats(scallop(2, false), 6.35).area - 8282.71)).toBeLessThan(2);
+    expect(stats(scallop(3, false), 5).n).toBe(1);
+    expect(Math.abs(stats(scallop(3, false), 5).area - 7772.78)).toBeLessThan(2);
+    expect(stats(scallop(4, true), 5).n).toBe(1);
+    expect(Math.abs(stats(scallop(4, true), 5).area - 7770.31)).toBeLessThan(2);
+  });
+
+  test("continuity sweep scallop n=3 + notch d=3..6.35: one lobe, area monotonic (d=3 is exact tangency)", () => {
+    let prev = 0;
+    for (let d = 3; d <= 6.351; d += 0.25) {
+      const s = stats(scallop(3, true), d);
+      expect(s.n).toBe(1);
+      expect(s.area).toBeGreaterThan(prev);
+      prev = s.area;
+    }
+  });
+
+  test("convex bumps inward: n=3 d=-5 and n=2 d=-6.35 fly one lobe", () => {
+    const a = stats(bumps(3), -5);
+    expect(a.n).toBe(1);
+    expect(Math.abs(a.area - 4405.75)).toBeLessThan(2);
+    expect(Math.abs(a.per - 301.31)).toBeLessThan(1);
+    const b = stats(bumps(2), -6.35);
+    expect(b.n).toBe(1);
+    expect(Math.abs(b.area - 4005.24)).toBeLessThan(2);
+  });
+
+  test("tangent arc chain [3,3,3] + notch and split socket270 (2 arcs) + notch fly at d=5", () => {
+    // Tangent chain bite, mouth 76 -> 70, interior vertices tangent.
+    let P = { x: 76, y: 50 };
+    let tang = -Math.PI / 2;
+    const arcs: Seg[] = [];
+    for (const r of [3, 3, 3]) {
+      const C = { x: P.x + r * Math.cos(tang - Math.PI / 2), y: P.y + r * Math.sin(tang - Math.PI / 2) };
+      const a0 = Math.atan2(P.y - C.y, P.x - C.x), a1 = a0 - Math.PI / 3;
+      arcs.push(arc(C.x, C.y, r, a0, a1, false));
+      P = { x: C.x + r * Math.cos(a1), y: C.y + r * Math.sin(a1) };
+      tang -= Math.PI / 3;
+    }
+    const chain: Loop = { layer: "", closed: true, segs: [...rect(true), line(120, 50, 76, 50), ...arcs, line(P.x, P.y, 0, 50), line(0, 50, 0, 0)] };
+    const c = stats(chain, 5);
+    expect(c.n).toBe(1);
+    expect(Math.abs(c.area - 7776.06)).toBeLessThan(2);
+    // Socket270 split into two same-centre arcs: run of 2, the
+    // flown area matches the single-arc socket bridge identity.
+    const c80 = { x: 80, y: 46.464101615137754 };
+    const sock: Loop = {
+      layer: "", closed: true,
+      segs: [...rect(true), line(120, 50, 83.53553390593274, 50),
+        arc(c80.x, c80.y, 5, Math.PI / 4, Math.PI / 4 - 3 * Math.PI / 4, false),
+        arc(c80.x, c80.y, 5, Math.PI / 4 - 3 * Math.PI / 4, Math.PI / 4 - 3 * Math.PI / 2, false),
+        line(76.46446609406726, 50, 0, 50), line(0, 50, 0, 0)],
+    };
+    const s = stats(sock, 5);
+    expect(s.n).toBe(1);
+    expect(Math.abs(s.area - 7774.75)).toBeLessThan(2);
+    expect(stats(sock, 6.35).n).toBe(1);
+  });
+
+  test("CW input scallop n=3 + notch flies the same lobe", () => {
+    const ccw = scallop(3, true);
+    const cw: Loop = { ...ccw, segs: [...ccw.segs].reverse().map(segReverse) };
+    const s = stats(cw, 5);
+    expect(s.n).toBe(1);
+    expect(Math.abs(s.area - 7772.23)).toBeLessThan(2);
+  });
+
+  test("bridge never gouges: lobe midpoints stay >= |d|-0.05 from the boundary, right side", () => {
+    for (const [loop, d] of [[scallop(3, true), 5], [bumps(3), -5]] as [Loop, number][]) {
+      const lobes = offsetLoopAll(loop, d);
+      expect(lobes.length).toBe(1);
+      const orig = loopPoints(loop);
+      const p = loopPoints({ segs: lobes[0]! });
+      for (let i = 0; i < p.length; i++) {
+        const a = p[i]!, b = p[(i + 1) % p.length]!;
+        const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+        expect(distToLoop(mid, orig)).toBeGreaterThanOrEqual(Math.abs(d) - 0.05);
+        if (d > 0) expect(pointInLoop(mid, orig)).toBe(false);
+        else expect(pointInLoop(mid, orig)).toBe(true);
+      }
+    }
+  });
+
+  test("controls unmoved: single scallop / single socket (single path), surviving arcs, plain notch", () => {
+    const a = stats(scallop(1, false), 5);
+    expect(a.n).toBe(1);
+    expect(a.area).toBeCloseTo(7774.9, 0);
+    expect(a.per).toBeCloseTo(372.24, 1);
+    const b = stats(scallop(3, true), 2.9); // arcs survive (r2 = 0.1)
+    expect(b.n).toBe(1);
+    expect(b.area).toBeCloseTo(6998.8, 0);
+    const plain: Loop = { layer: "", closed: true, segs: [...rect(true), line(120, 50, 0, 50), line(0, 50, 0, 0)] };
+    const c = stats(plain, 5);
+    expect(c.n).toBe(1);
+    expect(c.area).toBeCloseTo(7778.0, 0);
+  });
+
+  test("legit vanish stays []: tiny square, full-circle r2 at d=-5, 12x12 bumps at d=-7", () => {
+    const tiny = polyLoop([{ x: 0, y: 0 }, { x: 0.4, y: 0 }, { x: 0.4, y: 0.4 }, { x: 0, y: 0.4 }]);
+    expect(offsetLoopAll(tiny, -0.25)).toEqual([]);
+    const circle: Loop = { layer: "", closed: true, segs: [arc(10, 10, 2, 0, 2 * Math.PI, true)] };
+    expect(offsetLoopAll(circle, -5)).toEqual([]);
+    const tinyBumps: Loop = {
+      layer: "", closed: true,
+      segs: [line(0, 0, 12, 0), line(12, 0, 12, 12), arc(9, 12, 3, 0, Math.PI, true), arc(3, 12, 3, 0, Math.PI, true), line(0, 12, 0, 0)],
+    };
+    expect(offsetLoopAll(tinyBumps, -7)).toEqual([]);
+    expect(stats(tinyBumps, -5).n).toBe(1);
+  });
+
+  test("non-finite d returns [] immediately, never invents geometry", () => {
+    expect(offsetLoopAll(scallop(3, true), NaN)).toEqual([]);
+    expect(offsetLoopAll(scallop(3, true), Infinity)).toEqual([]);
+    expect(offsetLoopAll(scallop(3, true), -Infinity)).toEqual([]);
   });
 });
