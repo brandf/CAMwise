@@ -1684,7 +1684,14 @@ function islandEntryConsistent(isl: IslandRec): boolean {
  * 111.081 (filled_band_chord / filled_island_contour).
  * Vanishing runs (v426filledvanishentry): ledge coverage
  * of bbox proves no run survives; island contours alone,
- * first flat-only per level; no valid island => 0. */
+ * first flat-only per level; no valid island => 0.
+ * Sampler-missed fragments (v426filledsamplerfrag): a
+ * surviving interval flies only when a clipRing sample
+ * (2 mm step from each ring segment start) lands inside
+ * it; a sub-step fragment between samples never flies
+ * and prices no run/entry/chord. Rect-ring lattice;
+ * island-clipped rings exempt (pocketRings re-segments
+ * at its 1 mm island clip, changing the phase). */
 function estPocketFilled(
   layer: PlanInputLayer,
   tool: PlanTool,
@@ -1842,14 +1849,14 @@ function estPocketFilled(
   // filled-only rings too, islands or not.
   const obstacles = [
     ...ledgeRects.map((rect) => ({
-      bbox: rect, r: 0, clear: toolR - 0.01,
+      bbox: rect, r: 0, clear: toolR - 0.01, island: false,
     })),
     ...islands.map((isl) => {
       const iw = isl.bbox_mm[2] - isl.bbox_mm[0];
       const ih = isl.bbox_mm[3] - isl.bbox_mm[1];
       const r = Math.max(0, Math.min(Math.min(iw, ih) / 2,
         (2 * (iw + ih) - isl.perim_mm) / (8 - 2 * Math.PI)));
-      return { bbox: isl.bbox_mm, r, clear: wallOff - 0.01 };
+      return { bbox: isl.bbox_mm, r, clear: wallOff - 0.01, island: true };
     }),
   ].map((ob) => {
     const [bx0, by0, bx1, by1] = ob.bbox;
@@ -1911,6 +1918,13 @@ function estPocketFilled(
       return [rx0, ry1 + (ry0 - ry1) * u];
     };
     const forbidden: [number, number][] = [];
+    // Whether an island clips this ring (v426filledsamplerfrag):
+    // pocketRings then re-segments the ring at its 1 mm island
+    // clip before the 2 mm ledge clip, so the ledge sampler's
+    // phase is no longer the rect ring's — fragments on such a
+    // ring keep pricing (they fly at phases the rect lattice
+    // misses; census in filled_sampler_frag.test.ts).
+    let islandClips = false;
     let s0 = 0;
     for (let ei = 0; ei < 4; ei++) {
       const ax = ei === 1 || ei === 2 ? rx1 : rx0;
@@ -1958,7 +1972,10 @@ function estPocketFilled(
               t0 = ay < by ? (lo - ay) / edLen : (ay - hi) / edLen;
               t1 = ay < by ? (hi - ay) / edLen : (ay - lo) / edLen;
             }
-            if (t1 > t0) forbidden.push([s0 + t0 * edLen, s0 + t1 * edLen]);
+            if (t1 > t0) {
+              forbidden.push([s0 + t0 * edLen, s0 + t1 * edLen]);
+              if (ob.island) islandClips = true;
+            }
             continue;
           }
           // f(t) = sdf - clear along the edge is convex
@@ -1984,7 +2001,10 @@ function estPocketFilled(
           };
           const t0 = f(0) <= 0 ? 0 : root(0, tMin);
           const t1 = f(1) <= 0 ? 1 : root(1, tMin);
-          if (t1 > t0) forbidden.push([s0 + t0 * edLen, s0 + t1 * edLen]);
+          if (t1 > t0) {
+            forbidden.push([s0 + t0 * edLen, s0 + t1 * edLen]);
+            if (ob.island) islandClips = true;
+          }
         }
       }
       s0 += edLen;
@@ -2010,6 +2030,40 @@ function estPocketFilled(
         if (nxtStart > end + 1e-9) surviving.push([end, nxtStart]);
       }
     }
+    // Sampler-missed fragments (v426filledsamplerfrag): the
+    // generator's ringRuns clips the whole ring with clipRing
+    // at a 2 mm step — per segment, n = ceil(len/2) samples
+    // from the segment start — and a surviving interval flies
+    // only when a sample lands inside it (the crossing
+    // bisection then extends the run to the true boundaries).
+    // A sub-step fragment between samples never flies, entry
+    // and all, so it prices nothing here. The lattice is the
+    // rect ring's (segment starts at the inset corners, CCW,
+    // as offsetLoop emits for a rect outline — the same rect
+    // approximation the interval lengths already carry).
+    // Intervals at/above the step always contain a sample, so
+    // only short fragments can drop. Island-clipped rings are
+    // exempt (islandClips above): their phase was re-segmented
+    // by pocketRings' island clip.
+    const kept = islandClips || merged.length === 0
+      ? surviving
+      : surviving.filter(([sv, ev]) => {
+          let e0 = 0;
+          for (const ed of edges) {
+            if (ed.len > 0) {
+              const n = Math.max(1, Math.ceil(ed.len / 2));
+              for (let i = 0; i < n; i++) {
+                const s = e0 + (i * ed.len) / n;
+                if ((s >= sv - 1e-9 && s <= ev + 1e-9) ||
+                    (s + rectPerim >= sv - 1e-9 && s + rectPerim <= ev + 1e-9)) {
+                  return true;
+                }
+              }
+            }
+            e0 += ed.len;
+          }
+          return false;
+        });
     const scale = ringLen / rectPerim;
     const runLens: number[] = [];
     let chord = 0.0;
@@ -2017,7 +2071,7 @@ function estPocketFilled(
     let prevEnd: [number, number] | null = null;
     let firstStart: [number, number] | null = null;
     let lastEnd: [number, number] | null = null;
-    for (const [sv, ev] of surviving) {
+    for (const [sv, ev] of kept) {
       const start = pointAt(sv);
       const end = pointAt(ev);
       if (prevEnd) {

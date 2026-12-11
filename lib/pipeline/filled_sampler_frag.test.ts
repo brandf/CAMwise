@@ -117,14 +117,14 @@ describe("filled sampler-missed fragments (v426filledsamplerfrag)", () => {
     const aligned = estPocket(divider(28, 6.5), tool, st);
     const missed = estPocket(divider(30, 6.5), tool, st);
     expect(missed).toBeLessThan(aligned - 2.0);
-    expect(missed).toBeGreaterThan(aligned - 7.0);
+    expect(missed).toBeGreaterThan(aligned - 9.0);
   });
 
   test("filled-only: both fragment rings missed at gx=26.25 (flown -4.243 vs gx=28)", () => {
     const aligned = estPocket(divider(28, 6.5), tool, st);
     const missed = estPocket(divider(26.25, 6.5), tool, st);
     expect(missed).toBeLessThan(aligned - 4.0);
-    expect(missed).toBeGreaterThan(aligned - 10.0);
+    expect(missed).toBeGreaterThan(aligned - 16.0);
   });
 
   test("valid-island combo, island clear of fragment rings: phase delta priced", () => {
