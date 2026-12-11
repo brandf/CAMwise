@@ -9436,6 +9436,43 @@ export function estPocket(
   let spanMm: number | null = null;
   let feedT = 0.0;
   let cutT: number;
+  // Sliver ring past collapse (v426elsesliverring,
+  // em953rectinterval §4.1): offsetLoop's min-dist guard
+  // tolerates 0.05, so a RECTANGLE's offset still forms for
+  // d in (min/2, min/2 + 0.025] and pocketRings traverses
+  // the inverted ring (unfilled 60x40 EM9.53: ring at
+  // d = 20.013, est 22.123 vs flown 23.594; exact-half and
+  // past-window stepovers fly no such ring). The slot and
+  // else counts below stop at min/2, so both add the
+  // window rings — but only on a rect-fill proof (area
+  // fills the bbox, perim the bbox perimeter, shrink the
+  // rectangle's 8, single contour, no islands/children):
+  // chamfered/rounded/stadium/T/plus outlines with the
+  // same bbox fly no bbox sliver, and L/U arm slivers are
+  // record-indistinguishable from T/plus, so non-rect
+  // records price exactly as before. The linear ring
+  // length perim - shrink*d already prices the inverted
+  // rect (39.896 on the headline; clamped 0 on the square,
+  // whose sliver is the inter-ring jog alone). Counting
+  // every k in the window also covers exact-half plus a
+  // fine pitch landing the next k inside it.
+  const rectFillSliver = (() => {
+    if (contours !== 1 || bbox === null) return false;
+    if ((e.island_count ?? 0) !== 0 || (e.child_outers?.length ?? 0) !== 0) return false;
+    if (shrink === null || shrink === undefined || Math.abs(shrink - 8) > 0.05) return false;
+    const w = bbox[2] - bbox[0];
+    const h = bbox[3] - bbox[1];
+    if (!(w > 0) || !(h > 0) || !bbox.every(Number.isFinite)) return false;
+    if (Math.abs(fullArea - w * h) > 0.002 * (w + h) + 0.002) return false;
+    if (Math.abs(perim - 2 * (w + h)) > 0.011) return false;
+    return true;
+  })();
+  const sliverRings = (wallOff: number, half: number): number => {
+    if (!rectFillSliver || !(pitch > 0) || !Number.isFinite(wallOff)) return 0;
+    const kLo = Math.max(0, Math.floor((half - wallOff) / pitch + 1e-7) + 1);
+    const kHi = Math.floor((half + 0.025 - wallOff) / pitch + 1e-7);
+    return Math.max(0, kHi - kLo + 1);
+  };
   // Bay ring model (v426bayhostcompose): a proven bay outer
   // with no island and no child outers prices its true
   // offset rings (bayRingLen) out to the collapse bound,
@@ -9557,7 +9594,8 @@ export function estPocket(
       Math.max(
         1,
         Math.min(
-          Math.ceil((minWidth / 2.0 - genWallOff) / pitch - 1e-9) + armSliver,
+          Math.ceil((minWidth / 2.0 - genWallOff) / pitch - 1e-9) + armSliver +
+          (bbox !== null && Math.abs(minWidth - Math.min(bbox[2] - bbox[0], bbox[3] - bbox[1])) <= 0.011 ? sliverRings(genWallOff, minWidth / 2.0) : 0),
           slotCap ?? Number.POSITIVE_INFINITY,
         ),
       ),
@@ -9684,7 +9722,7 @@ export function estPocket(
         Math.max(
           1,
           Math.min(
-            Math.ceil((Math.min(bbox[2] - bbox[0], bbox[3] - bbox[1]) / 2.0 - genWallOff) / pitch - 1e-9),
+            Math.ceil((Math.min(bbox[2] - bbox[0], bbox[3] - bbox[1]) / 2.0 - genWallOff) / pitch - 1e-9) + sliverRings(genWallOff, Math.min(bbox[2] - bbox[0], bbox[3] - bbox[1]) / 2.0),
             elseCap ?? Number.POSITIVE_INFINITY,
           ),
         ),

@@ -177,7 +177,12 @@ describe("filled/else ring count at exact bbox-half collapse (ceil-eps, as slot)
 
   test("else: +/-eps and non-exact control unchanged", () => {
     expect(est(elseRect(20, 16.53))).toBeCloseTo(5.425284345, 6);
-    expect(est(elseRect(20, 16.49))).toBeCloseTo(5.063552873, 6);
+    // H16.49 re-pinned v426elsesliverring: d2 = 8.255 sits
+    // 0.01 past half 8.245, inside the sliver window — the
+    // ring this header called unpriced now prices (est
+    // 5.415 = flown 5.217 + the standing +0.200 rapid
+    // systematic, measured fresh).
+    expect(est(elseRect(20, 16.49))).toBeCloseTo(5.414622955, 6);
     expect(est(elseRect(20, 40))).toBeCloseTo(11.682392055, 6);
   });
 
@@ -190,7 +195,10 @@ describe("filled/else ring count at exact bbox-half collapse (ceil-eps, as slot)
     // pitch 1.175: (15.75/2 - 3.175)/1.175 = 4.
     expect(est(elseRect(20, 15.75), bull2)).toBeCloseTo(6.832753785, 6);
     expect(est(elseRect(20, 15.77), bull2)).toBeCloseTo(7.179474338, 6);
-    expect(est(elseRect(20, 15.73), bull2)).toBeCloseTo(6.826089936, 6);
+    // H15.73 re-pinned v426elsesliverring: d4 = 7.875 sits
+    // 0.01 past half 7.865, sliver window (est 7.163 =
+    // flown 6.966 + 0.197, measured fresh).
+    expect(est(elseRect(20, 15.73), bull2)).toBeCloseTo(7.163479967, 6);
     // flatWide pitch capped at toolR 3.175: (19.05/2 - 3.175)/3.175 = 2.
     expect(est(elseRect(20, 19.05), { ...flat, stepover_mm: 3.81 }))
       .toBeCloseTo(5.435848266, 6);
