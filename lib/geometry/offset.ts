@@ -134,6 +134,37 @@ function flownLength(segs: Seg[]): number {
     prev = segEnd(s);
   }
   return total;
+/** Pass/line cap for the ridge-step families (v426vcarvetinystep,
+ * battery log §0/§2): the step is ridge-derived,
+ * 0.1*tan(angle/2), and a validated angle near 0 (or a direct
+ * hostile call) makes it arbitrarily small, so span/step insets,
+ * supplement lines and raster lines walk without bound (strip and
+ * raster had no cap; the fallback family's 100000-inset cap still
+ * leaves the supplement's h/step lines and the greedy ordering's
+ * O(n^2) unbounded in practice). The decision: each family floors
+ * its effective step at span/2000, capping insets/lines at 2000
+ * (lobes multiply contours, as before). This is a pricing
+ * decision, not just a guard — where the cap binds, adjacent
+ * paths sit wider than the ridge step and the ridge between them
+ * exceeds the 0.05 mm bound (ridge = effStep/(2*tan(angle/2)),
+ * continuous from 0.05 at the bind threshold span =
+ * 200*tan(angle/2)); the estimator prices the flown family
+ * exactly because generator and stats share these functions, so
+ * the wider spacing is priced honestly, never hidden. Where the
+ * cap does not bind the step is untouched and output is
+ * byte-identical: at 90° that is contour span <= 200 mm /
+ * supplement height <= 200 mm, at 15° span <= 26.3 mm (the rect
+ * census: 1064 contours, unmoved), and the strip band
+ * (<= flat endmill radius) binds only below step ~0.003.
+ * Non-finite or non-positive steps are unusable everywhere: they
+ * invent no geometry (fallback step Infinity previously hung in
+ * lobesAt(Inf); raster NaN/Infinity invented boundary lines). */
+const VCARVE_STEP_PASS_CAP = 2000;
+function usableVcarveStep(step: number): boolean {
+  return step > 0 && Number.isFinite(step);
+}
+function cappedVcarveStep(step: number, spanMm: number): number {
+  return spanMm > 0 ? Math.max(step, spanMm / VCARVE_STEP_PASS_CAP) : step;
 }
 
 /** Contour-parallel strip passes for one V-carve loop (V4.25 F4):
@@ -192,7 +223,7 @@ export function vcarveStripContours(
 ): Seg[][] {
   const contours: Seg[][] = [];
   if (!vcarvePlausibleMm(toolR) || !vcarvePlausibleMm(step) || !Number.isFinite(maxInsetMm)) return contours;
-  if (!(maxInsetMm > toolR)) return contours;
+  if (!usableVcarveStep(step) || !(maxInsetMm > toolR)) return contours;
   // Insets past the loop's inradius bound vanish; cap the walk
   // there so a hostile huge maxInsetMm cannot allocate an
   // unbounded inset list (1e9 at step 0.1 OOM-killed the probe).
@@ -206,8 +237,9 @@ export function vcarveStripContours(
   }
   const cap = Math.min(maxInsetMm, Math.min(x1 - x0, y1 - y0) / 2 + Math.max(step, 1));
   if (!(cap > toolR)) return contours;
+  const effStep = cappedVcarveStep(step, cap - toolR);
   const insets: number[] = [];
-  for (let d = toolR + step; d < cap - 1e-9; d += step) insets.push(d);
+  for (let d = toolR + effStep; d < cap - 1e-9; d += effStep) insets.push(d);
   insets.push(cap);
   for (const d of insets) {
     for (const lobe of offsetLoopAll(loop, -d)) contours.push(coalesceCollinear(lobe));
@@ -450,19 +482,20 @@ export function vcarveFallbackContours(
     const single = rescue(d);
     return single ? [single] : [];
   };
-  const boundary = step > 0 ? lobesAt(toolR) : [];
+  const boundary = usableVcarveStep(step) ? lobesAt(toolR) : [];
   const contours: Seg[][] = [];
-  if (step > 0) {
+  if (usableVcarveStep(step)) {
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     for (const p of pts) {
       x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x);
       y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y);
     }
     const bound = Math.min(x1 - x0, y1 - y0) / 2;
+    const effStep = cappedVcarveStep(step, bound - toolR);
     let emptyRun = 0;
     for (let k = 1; k < 100000; k++) {
-      const d = toolR + k * step;
-      if (d > bound + 3 * step) break;
+      const d = toolR + k * effStep;
+      if (d > bound + 3 * effStep) break;
       const lobes = lobesAt(d);
       if (!lobes.length) {
         if (++emptyRun >= 3) break;
@@ -485,8 +518,17 @@ export function vcarveFallbackContours(
     firstPt?: Pt; lastPt?: Pt;
   } => {
     const empty = { lines: [], feedMm: 0, plunges: 0, acrossMm: 0 };
-    if (!(step > 0)) return empty;
-    const cell = Math.max(0.125, step + 0.025);
+    if (!usableVcarveStep(step)) return empty;
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const p of pts) {
+      x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x);
+      y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y);
+    }
+    // Supplement span is the loop height; effStep >= the contour
+    // family's effStep (height >= 2*bound > bound - toolR), so the
+    // near-family tolerance never undercuts the contour spacing.
+    const effStep = cappedVcarveStep(step, y1 - y0);
+    const cell = Math.max(0.125, effStep + 0.025);
     const grid = new Map<string, Pt[]>();
     for (const lobe of [...boundary, ...contours]) {
       for (const s of lobe) {
@@ -509,17 +551,12 @@ export function vcarveFallbackContours(
       for (let i = cx - 1; i <= cx + 1; i++) {
         for (let j = cy - 1; j <= cy + 1; j++) {
           for (const q of grid.get(`${i},${j}`) ?? []) {
-            if (dist(p, q) <= step + 0.025) return true;
+            if (dist(p, q) <= effStep + 0.025) return true;
           }
         }
       }
       return false;
     };
-    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
-    for (const p of pts) {
-      x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x);
-      y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y);
-    }
     const keep = (x: number, y: number): boolean => {
       const p = { x, y };
       if (nearFamily(p)) return false;
@@ -554,9 +591,9 @@ export function vcarveFallbackContours(
       return runs;
     };
     const lines: { y: number; runs: [number, number][] }[] = [];
-    const n = Math.max(0, Math.ceil((y1 - y0) / step));
+    const n = Math.max(0, Math.ceil((y1 - y0) / effStep));
     for (let k = 0; k <= n; k++) {
-      const y = Math.min(y0 + k * step, y1);
+      const y = Math.min(y0 + k * effStep, y1);
       const runs = runsAt(y);
       if (runs.length) lines.push({ y, runs });
     }
@@ -843,21 +880,24 @@ export function vcarveFlatStats(
     return runs.map(([a, b]) => [snapLeft(a, y), snapRight(b, y)] as [number, number]);
   };
   const lines: { y: number; runs: [number, number][] }[] = [];
-  const n = Math.max(0, Math.ceil((y1 - y0) / step));
-  for (let k = 0; k <= n; k++) {
-    const y = Math.min(y0 + k * step, y1);
-    const runs = runsAt(y);
-    if (runs.length) lines.push({ y, runs });
-  }
-  const yBot = y0 + inset;
-  const yTop = y1 - inset;
-  if (lines.length === 0 || lines[0]!.y > yBot + 0.05) {
-    const runs = runsAt(yBot);
-    if (runs.length) lines.unshift({ y: yBot, runs });
-  }
-  if (lines.length === 0 || lines[lines.length - 1]!.y < yTop - 0.05) {
-    const runs = runsAt(yTop);
-    if (runs.length) lines.push({ y: yTop, runs });
+  if (usableVcarveStep(step)) {
+    const effStep = cappedVcarveStep(step, y1 - y0);
+    const n = Math.max(0, Math.ceil((y1 - y0) / effStep));
+    for (let k = 0; k <= n; k++) {
+      const y = Math.min(y0 + k * effStep, y1);
+      const runs = runsAt(y);
+      if (runs.length) lines.push({ y, runs });
+    }
+    const yBot = y0 + inset;
+    const yTop = y1 - inset;
+    if (lines.length === 0 || lines[0]!.y > yBot + 0.05) {
+      const runs = runsAt(yBot);
+      if (runs.length) lines.unshift({ y: yBot, runs });
+    }
+    if (lines.length === 0 || lines[lines.length - 1]!.y < yTop - 0.05) {
+      const runs = runsAt(yTop);
+      if (runs.length) lines.push({ y: yTop, runs });
+    }
   }
   // Interior horizontal edges (V4.16 F11 — mirrors vcarveFlatRaster):
   // the quantized grid + the two boundary lines cover the OUTER
@@ -875,7 +915,7 @@ export function vcarveFlatStats(
     if (Math.abs(s.p1.y - s.p2.y) < 1e-9) edgeYs.add(Math.round(s.p1.y * 1e6) / 1e6);
   }
   const hasLineNear = (y: number): boolean => lines.some((l) => Math.abs(l.y - y) <= 0.05);
-  for (const ey of edgeYs) {
+  for (const ey of usableVcarveStep(step) ? edgeYs : []) {
     for (const y of [ey + inset, ey - inset]) {
       if (y < y0 - 1e-9 || y > y1 + 1e-9) continue;
       if (hasLineNear(y)) continue;

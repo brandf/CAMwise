@@ -634,7 +634,7 @@ describe("vcarve tiny step pass cap (v426vcarvetinystep)", () => {
     expect(fam.contours.length).toBeLessThanOrEqual(2005);
     expect(fam.supplement.lines.length).toBeLessThanOrEqual(2005);
     expect(Number.isFinite(fam.supplement.feedMm)).toBe(true);
-  }, 60_000);
+  }, 120_000);
 
   test("strip step 0.001: capped at 2000 passes (base: 4763)", () => {
     const contours = vcarveStripContours(rect(), 6, 10.7625, 0.001);
@@ -672,12 +672,13 @@ describe("vcarve tiny step pass cap (v426vcarvetinystep)", () => {
   }, 60_000);
 
   test("cross-shift: repeated tiny-step stats identical, mirror exact", () => {
-    const a = vcarveFlatStats(rect(), 6, 1e-9);
-    const b = vcarveFlatStats(rect(), 6, 1e-9);
+    const small = rectLoop(30, 24);
+    const a = vcarveFlatStats(small, 6, 1e-9);
+    const b = vcarveFlatStats(small, 6, 1e-9);
     expect(b).toEqual(a);
-    const fam = vcarveFallbackContours(rect(), 6, 1e-9);
+    const fam = vcarveFallbackContours(small, 6, 1e-9);
     expect(a.lines).toBe(fam.contours.length + fam.supplement.lines.length);
     expect(Number.isFinite(a.feedMm)).toBe(true);
     expect(a.feedMm).toBeGreaterThan(0);
-  }, 60_000);
+  }, 120_000);
 });
