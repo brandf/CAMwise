@@ -13960,10 +13960,16 @@ function islandFinishClip(
   // exactly one ring bbox with its recorded gap consistent
   // with that host (<= bbox side gap + 0.002, > 0.01), and
   // every clipping island carrying a shared_step_mm pair
-  // proving the rescue at this dia: segment on the proving
-  // face (wall_gap_face_mm when recorded, else the host
-  // bbox side attaining the side gap), island projection
-  // inside the segment shortened by toolR + stepover
+  // proving the rescue at this dia: segment on a proving
+  // segment validated as attaining the recorded gap (a
+  // recorded wall_gap_face_mm under estFinish's validFace
+  // semantics vs host/island bboxes + gap — invalid face
+  // refuses, never falls back; no face: the attaining
+  // host bbox side only when sideGap - gap is within 3dp
+  // rounding, so a reentrant gap attaining at an unnamed
+  // face is never rescued by a bbox-side pair), island
+  // projection inside the segment shortened by toolR +
+  // stepover
   // (generator span boundary, probe-measured), extent >=
   // dia - 0.01 - gap and other_gap >= dia - 0.01, beside a
   // qualifying sibling (same part, profile or strictly
@@ -14011,6 +14017,69 @@ function islandFinishClip(
           other.floor_z != null && layer.floor_z != null &&
           other.floor_z < layer.floor_z)) &&
       validBox(other.est.bbox_mm));
+    // A recorded face attaining the gap, estFinish's
+    // validFace semantics: finite, non-degenerate,
+    // endpoints inside the host bbox (0.01 slack), not
+    // crossing the island bbox while the gap is positive,
+    // and no farther than gap + 0.01 from the island bbox
+    // (that distance never exceeds the true gap, so a
+    // farther face — wrong side, shifted off the host —
+    // cannot be attaining the recorded gap).
+    const validProvingFace = (
+      face: unknown,
+      ib: [number, number, number, number],
+      hb: [number, number, number, number],
+      gap: number,
+    ): face is [number, number, number, number] => {
+      if (
+        !Array.isArray(face) || face.length !== 4 ||
+        !face.every((v) => typeof v === "number" && Number.isFinite(v))
+      ) return false;
+      const f = face as [number, number, number, number];
+      const segLen = Math.hypot(f[2] - f[0], f[3] - f[1]);
+      if (segLen <= 0.001) return false;
+      for (const [x, y] of [[f[0], f[1]], [f[2], f[3]]] as const) {
+        if (
+          x < hb[0] - 0.01 || x > hb[2] + 0.01 ||
+          y < hb[1] - 0.01 || y > hb[3] + 0.01
+        ) return false;
+      }
+      // Segment length inside the island bbox (slab clip).
+      let t0 = 0;
+      let t1 = 1;
+      for (const [p, d, lo, hi] of [
+        [f[0], f[2] - f[0], ib[0], ib[2]],
+        [f[1], f[3] - f[1], ib[1], ib[3]],
+      ] as const) {
+        if (d === 0) {
+          if (p < lo || p > hi) { t1 = t0; break; }
+        } else {
+          const ta = (lo - p) / d;
+          const tb = (hi - p) / d;
+          t0 = Math.max(t0, Math.min(ta, tb));
+          t1 = Math.min(t1, Math.max(ta, tb));
+        }
+      }
+      if (gap > 0.01 && Math.max(0, t1 - t0) * segLen > 0.01) return false;
+      const ptSeg = (px: number, py: number): number => {
+        const dx = f[2] - f[0];
+        const dy = f[3] - f[1];
+        const t = Math.max(0, Math.min(1,
+          ((px - f[0]) * dx + (py - f[1]) * dy) / (dx * dx + dy * dy)));
+        return Math.hypot(px - (f[0] + t * dx), py - (f[1] + t * dy));
+      };
+      const ptBox = (px: number, py: number): number =>
+        Math.hypot(
+          Math.max(ib[0] - px, 0, px - ib[2]),
+          Math.max(ib[1] - py, 0, py - ib[3]),
+        );
+      const dist = Math.min(
+        ptSeg(ib[0], ib[1]), ptSeg(ib[2], ib[1]),
+        ptSeg(ib[0], ib[3]), ptSeg(ib[2], ib[3]),
+        ptBox(f[0], f[1]), ptBox(f[2], f[3]),
+      );
+      return dist <= gap + 0.01;
+    };
     let rescuer: string | null = null;
     for (const isl of islands) {
       const gap = isl.wall_gap_mm;
@@ -14031,19 +14100,30 @@ function islandFinishClip(
       const sideGap = Math.min(...sideGaps);
       if (gap > sideGap + 0.002) return null;
       if (diaMm <= gap + 0.01 + 1e-9) continue; // does not clip
-      // Proving segment: the recorded face, else the host
-      // bbox side attaining the side gap.
+      // Proving segment, validated as attaining the
+      // recorded gap before any pair proof: a recorded
+      // face must pass validProvingFace (an invalid face
+      // refuses the rescue rather than falling back to a
+      // bbox side the record never named); with no face,
+      // the attaining host bbox side proves the channel
+      // only when sideGap - gap is within 3dp rounding
+      // (classifier gap floored 3dp, bboxes rounded 3dp),
+      // so a reentrant gap far under the side gap — which
+      // attains at an unnamed face inside the bbox gap —
+      // is never rescued by a bbox-side pair.
       const face = isl.wall_gap_face_mm;
       const sideSeg: [number, number, number, number][] = [
         [hb[0], hb[1], hb[0], hb[3]], [hb[2], hb[1], hb[2], hb[3]],
         [hb[0], hb[1], hb[2], hb[1]], [hb[0], hb[3], hb[2], hb[3]],
       ];
-      const proving: [number, number, number, number] =
-        Array.isArray(face) && face.length === 4 &&
-        face.every((v) => typeof v === "number" && Number.isFinite(v)) &&
-        (face[2] !== face[0] || face[3] !== face[1])
-          ? face
-          : sideSeg[sideGaps.indexOf(sideGap)]!;
+      let proving: [number, number, number, number];
+      if (face !== undefined) {
+        if (!validProvingFace(face, ib, hb, gap)) return null;
+        proving = face;
+      } else {
+        if (sideGap - gap > 0.002 + 1e-9) return null;
+        proving = sideSeg[sideGaps.indexOf(sideGap)]!;
+      }
       const pairs = isl.shared_step_mm;
       if (!Array.isArray(pairs)) return null;
       let proven: string | null = null;

@@ -26,6 +26,18 @@
 // unattributed form already prices full, which is the
 // rescued flown price.
 //
+// Fix round (verifier §5.1, phantom rescue): the proving
+// segment was never validated as attaining the recorded
+// gap — a wrong-side face + west pair/sibling, a shifted
+// x=84 face/pair/sibling, and a reentrant gap 2 << side
+// gap 4.5 with an east pair all rescued @30.9 while the
+// real channel still clipped. The proving segment is now
+// validated before the pair proof (recorded face under
+// estFinish's validFace semantics, invalid face refuses
+// rather than falling back; no face requires sideGap -
+// gap within 3dp rounding); east-face, reentrant-face and
+// rounding controls still rescue.
+//
 // Generator span boundary (probe2.ts): a rect sibling
 // sharing the east wall rescues only when the shared
 // segment extends >= toolR + stepover (5.715 at EM6.35)
