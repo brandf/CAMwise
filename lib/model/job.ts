@@ -1015,6 +1015,33 @@ export interface LayerEstimate {
    * sheet frame; the outward unit does not move. Absent on
    * stored/old layers: full ramp, byte-identical. */
   profile_anchors?: [number, number, number, number][];
+  /** Placed-0 first-segment record (v426tabbedfirstseg,
+   * tabbedplaced0 §4.1): [a, b, dMax] — the generator's
+   * first bottom-traversal segment length on a SINGLE
+   * contour is seg = a + b*d for offset distance d in
+   * (0, dMax], where d is the through-cut wall offset
+   * (toolR + allowance - overcut - centreline nudge) or
+   * the outer offset (toolR + allowance). A single contour
+   * placing no tab flies that segment diagonal from
+   * tabHeight to zBot, extra hypot(seg, tabThick) - seg at
+   * feed; without the record estProfile prices the bound
+   * tabThick/feed, which over-prices by up to the whole
+   * bound on a large contour (count-0 100x8 slot: seg
+   * 93.650, true extra 0.000178 s vs bound 0.033333 s at
+   * feed 30). The form is linear in d within a regime
+   * (rect 8x8 through: 8 - 2d; outer rect: a join-arc
+   * remainder 0.873d; circle: 2*pi*(r -/+ d)) and breaks
+   * where the offset regime changes (an arc vanishing, the
+   * farthest point jumping corners), so the classifier
+   * measures it on the generator's own contour
+   * construction and caps dMax at the last verified
+   * sample; outside the window, absent, or implausible
+   * (stored/hand records) the bound stands, never
+   * invented. Emitted on PROFILE_THRU and THROUGH_CUT
+   * ests; a merge drops it (a merged layer is
+   * multi-contour, where placed-0 loops fly flat exact).
+   * Layout translation does not move it (a length form). */
+  first_seg_mm?: [number, number, number];
   /** Exact entry/exit points (V4.24 E3 entry/exit redesign):
    * the entry's first and last move, in sheet frame. Set
    * ONLY by a producer that knows the exact points (the
