@@ -1087,6 +1087,40 @@ export interface LayerEstimate {
    * per loop, bbox or no bbox. Both guards keep-both,
    * neither reads the other's state. */
   contour_outer_notches?: ([number, number] | [number, number, number] | [number, number, number, number] | [number, number, number, number, number])[];
+  /** Outer-channel trim records (v426nonrecttrimrecord,
+   * trimrecord §4.1): one [mouth_mm, chain_mm, factorExc,
+   * clearance_mm] tuple per non-rectangular excursion cut
+   * into a straight edge (arc-bottom, unequal sides,
+   * trapezoid/dovetail, hook/spiral channel, bulb chamber).
+   * Once d > mouth/2 and d >= clearance (the void's largest
+   * inscribed radius, ceil3) the outward contour bridges
+   * the mouth and outerContourPerim prices the bridged form
+   * instead of the factor. Declared here for the gap-band
+   * composition (v426lobegapband): the channel clearance
+   * (grid + step margin, ceil3) sits above the lobe
+   * record's clearance (grid + refine, floor3), and the
+   * band between them flies bridged-exact while both
+   * sibling gates price the factor — outerContourPerim
+   * prices the bridged form inside that band when a
+   * matching lobe record proves the excursion. Emitted
+   * only when non-empty; the merge case concatenates per
+   * outline. Absent field prices the factor. */
+  contour_outer_channels?: [number, number, number, number][];
+  /** Elbow/chamber lobe-band records (v426elbowlobeband,
+   * nonrecttrimrecord §4.1): one [mouth_mm, chain_mm,
+   * factorExc, clearance_mm, d0, lobe0, ...] record per
+   * line-chain excursion whose void clearance exceeds
+   * mouth/2, carrying lobe-perimeter knots sampled from
+   * the void-extended erosion. In the band d0 = mouth/2 +
+   * 0.02 <= d < clearance (floor3) the contour bridges the
+   * mouth and still flies the surviving lobe, priced
+   * bridged + lobe(d); at/above clearance the bridged
+   * regime is the channel record's gate, with the
+   * clearance gap band between the two gates priced by
+   * v426lobegapband (see contour_outer_channels). Emitted
+   * only when non-empty; the merge case concatenates per
+   * outline. Absent field prices the factor. */
+  contour_outer_lobes?: number[][];
   /** Outer V-notch trim records (v426trimvnotch, trimrecord
    * §4.1; unequal v426unequalvtrim): one
    * [width_mm, depth_mm] pair per symmetric V-notch in

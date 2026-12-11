@@ -1156,6 +1156,68 @@ describe("estProfile/estFinish outer-channel trim (v426nonrecttrimrecord)", () =
   });
 
   test("bulb chamber: clearance gates the correction off, factor 33.781 stands", () => {
+// Lobe/channel clearance gap band (v426lobegapband,
+// elbowlobeband §4.1+§4.3): the channel record
+// (v426nonrecttrimrecord) gates the bridged price at
+// d >= its clearance (grid + step margin, ceil3; hook6
+// 3.609, bulb 7.176) while the lobe record
+// (v426elbowlobeband) gates bridged+lobe at d < its
+// clearance (grid + refine, floor3; hook6 3.479, bulb
+// 7.142). Between the clearances the flown contour is
+// bridged-exact (census offsetLoopAll: hook6 d3.5 flown
+// vs bridged err <= 0.42 at the band's left edge, 0.001
+// mid-band; bulb/spiral/dove <= 0.002 across the band)
+// but both gates price the factor — over by 54.3 mm
+// contour (hook6 d3.5), 59.7 (bulb d7.159), 144.1
+// (spiral d2.4). A matching channel+lobe pair (same
+// mouth/chain/factorExc) prices the bridged form inside
+// the band only: the sibling gates stay byte-identical
+// on both sides (channel-only at/above its clearance,
+// lobe-only below its clearance), no double correction
+// at either seam. The pinch band w/2 < d < w/2 + 0.02
+// stays factor by decision: flown there is unbridged,
+// then a generator spike at w/2 + 0.01 (hook4 333.615,
+// spiral 502.712 vs factor 358.590), then bridged+lobe
+// by w/2 + 0.019 — no record form prices that honestly.
+// RED on the base: both records are ignored, factor
+// stands in the band.
+describe("estProfile/estFinish lobe/channel gap band (v426lobegapband)", () => {
+  const hookChan: [number, number, number, number] = [6, 66, -1.288, 3.609];
+  const hookLobe = [6, 66, -1.288, 3.479, 3.02, 8.75, 3.175, 4.734, 3.478, 0.423];
+  const hookBase = {
+    perimeter_mm: 260, depth_mm: 8, loop_count: 1,
+    contour_sharp: 8, contour_round: 24.996,
+    contour_round_joins: joins(7),
+  };
+  const hookLayer = (extra: object = {}) =>
+    layer({
+      ...hookBase,
+      contour_outer_channels: [hookChan],
+      contour_outer_lobes: [hookLobe],
+      ...extra,
+    });
+  const em7 = makeEndmill(7, st); // d 3.5, inside hook6 gap [3.479, 3.609)
+
+  test("hook6 in gap: estProfile 27.495, not factor 32.924", () => {
+    // Bridged contour 223.182 vs factor 277.466 (corr
+    // 54.284); 3 contour charges at feed 30.
+    expect(estProfile(hookLayer(), em7, st)).toBeCloseTo(27.495, 2);
+    const bare = estProfile(
+      hookLayer({ contour_outer_channels: undefined, contour_outer_lobes: undefined }),
+      em7, st,
+    );
+    expect(bare - estProfile(hookLayer(), em7, st)).toBeCloseTo((3 * 54.284) / 30, 2);
+  });
+
+  test("hook6 in gap: estFinish shares the correction", () => {
+    const bare = estFinish(
+      hookLayer({ contour_outer_channels: undefined, contour_outer_lobes: undefined }),
+      em7, st,
+    );
+    expect(bare - estFinish(hookLayer(), em7, st)).toBeCloseTo((2 * 54.284) / 30, 2);
+  });
+
+  test("bulb in gap: estProfile 30.164, not factor 36.129", () => {
     const L = layer({
       perimeter_mm: 272, depth_mm: 8, loop_count: 1,
       contour_sharp: 8, contour_round: 28.566,
@@ -1871,11 +1933,20 @@ describe("estProfile/estFinish lobe band (v426elbowlobeband)", () => {
 
   test("guard: d >= clearance prices nothing (bridged regime unmoved)", () => {
     // Spiral record at d 3.175: clearance 2.343 < d, factor stands.
+      contour_outer_lobes: [[4, 76, -1.717, 7.142, 2.02, 53.617, 3.175, 42.927, 7.141, 0.1]],
+    });
+    // d 7.159 in [7.142, 7.176); corr 59.654 contour.
+    expect(estProfile(L, makeEndmill(14.318, st), st)).toBeCloseTo(30.164, 2);
+  });
+
+  test("spiral in gap: correction 144.062 contour", () => {
     const L = layer({
       perimeter_mm: 352, depth_mm: 8, loop_count: 1,
       contour_sharp: 8, contour_round: 39.279,
       contour_round_joins: joins(11),
       contour_outer_lobes: [[4, 156, -3.004, 2.343, 2.02, 27.664, 2.342, 0]],
+      contour_outer_channels: [[4, 156, -3.004, 2.455]],
+      contour_outer_lobes: [[4, 156, -3.004, 2.342, 2.02, 27.664, 2.341, 0]],
     });
     const bare = layer({
       perimeter_mm: 352, depth_mm: 8, loop_count: 1,
@@ -2510,5 +2581,116 @@ describe("pre-vanish bite mouth join term (v426asymmouthjoin)", () => {
     };
     expect(estProfile(layer(est), tool, st)).toBeCloseTo(65.370, 3);
     expect(estFinish(layer(est), tool, st)).toBeCloseTo(38.316, 3);
+    // EM4.8: feed 24, stepdown 2.4 -> 4 contour charges.
+    const t = makeEndmill(4.8, st);
+    expect(estProfile(bare, t, st) - estProfile(L, t, st))
+      .toBeCloseTo((4 * 144.062) / 24, 2);
+  });
+
+  test("two gap pairs: correction twice through the cap", () => {
+    const L = layer({
+      perimeter_mm: 360, depth_mm: 8, loop_count: 1,
+      contour_sharp: 8, contour_round: 35.714,
+      contour_round_joins: joins(10),
+      contour_outer_channels: [hookChan, hookChan],
+      contour_outer_lobes: [hookLobe, hookLobe],
+    });
+    const bare = layer({
+      perimeter_mm: 360, depth_mm: 8, loop_count: 1,
+      contour_sharp: 8, contour_round: 35.714,
+      contour_round_joins: joins(10),
+    });
+    // Cap binds both sides: corr per pair (66-6) - E,
+    // E = 7*asin(6/7) - 6 = 1.208 -> 58.792, twice.
+    expect(estProfile(bare, em7, st) - estProfile(L, em7, st))
+      .toBeCloseTo((3 * 2 * 58.792) / 30, 2);
+  });
+
+  test("gap bridge + shallow notch: trim-path delta applies once", () => {
+    const withGap = hookLayer({
+      perimeter_mm: 262,
+      contour_outer_notches: [[20, 1]],
+    });
+    const bare = hookLayer({
+      perimeter_mm: 262,
+      contour_outer_notches: [[20, 1]],
+      contour_outer_channels: undefined,
+      contour_outer_lobes: undefined,
+    });
+    // Corr 54.284 + filled+shallow delta 1.472 contour.
+    expect(estProfile(bare, em7, st) - estProfile(withGap, em7, st))
+      .toBeCloseTo((3 * (54.284 + 1.472)) / 30, 2);
+  });
+
+  test("guard: channel-only / lobe-only in gap price the factor", () => {
+    const bare = estProfile(
+      hookLayer({ contour_outer_channels: undefined, contour_outer_lobes: undefined }),
+      em7, st,
+    );
+    expect(estProfile(hookLayer({ contour_outer_lobes: undefined }), em7, st))
+      .toBeCloseTo(bare, 6);
+    expect(estProfile(hookLayer({ contour_outer_channels: undefined }), em7, st))
+      .toBeCloseTo(bare, 6);
+  });
+
+  test("guard: sibling-gated cells byte-identical (no double correction)", () => {
+    // At/above channel clearance the pair prices exactly
+    // what the channel record alone prices (bridged once
+    // the channel slice is in the tree; factor here).
+    const above = makeEndmill(7.3, st); // d 3.65 >= 3.609
+    expect(estProfile(hookLayer(), above, st)).toBeCloseTo(
+      estProfile(hookLayer({ contour_outer_lobes: undefined }), above, st), 6,
+    );
+    // Below lobe clearance (lobe band) the pair prices
+    // exactly what the lobe record alone prices.
+    expect(estProfile(hookLayer(), tool, st)).toBeCloseTo(
+      estProfile(hookLayer({ contour_outer_channels: undefined }), tool, st), 6,
+    );
+    // Pinch band w/2 < d < w/2 + 0.02: factor stands
+    // (decision pin, census spike in the header).
+    const pinch = makeEndmill(6.02, st); // d 3.01
+    const barePinch = estProfile(
+      hookLayer({ contour_outer_channels: undefined, contour_outer_lobes: undefined }),
+      pinch, st,
+    );
+    expect(estProfile(hookLayer(), pinch, st)).toBeCloseTo(barePinch, 6);
+  });
+
+  test("guard: mismatched / hostile pairs price the factor", () => {
+    const bare = estProfile(
+      hookLayer({ contour_outer_channels: undefined, contour_outer_lobes: undefined }),
+      em7, st,
+    );
+    const hostile: object[] = [
+      // Mismatched mouth / chain / factorExc: not one excursion.
+      { contour_outer_channels: [[4, 66, -1.288, 3.609]] },
+      { contour_outer_channels: [[6, 60, -1.288, 3.609]] },
+      { contour_outer_channels: [[6, 66, -0.5, 3.609]] },
+      // Clearance order inverted / gap implausibly wide.
+      { contour_outer_channels: [[6, 66, -1.288, 3.4]] },
+      { contour_outer_channels: [[6, 66, -1.288, 40]] },
+      // Hostile values in either record.
+      { contour_outer_channels: [[6, 66, Number.NaN, 3.609]] },
+      { contour_outer_channels: [[-6, 66, -1.288, 3.609]] },
+      { contour_outer_channels: [[6, 1e9, -1.288, 3.609]] },
+      { contour_outer_channels: [[6, 66, -1.288, Infinity]] },
+      { contour_outer_lobes: [[6, 66, -1.288, 3.479, 3.02, -1, 3.478, 0]] },
+      { contour_outer_lobes: [[6, 66, -1.288, 3.479, 3.478, 0, 3.02, 8.75]] },
+      { contour_outer_lobes: ["junk"] },
+      { contour_outer_channels: "junk" },
+      { contour_outer_lobes: null },
+    ];
+    for (const h of hostile) {
+      expect(estProfile(hookLayer(h), em7, st)).toBeCloseTo(bare, 6);
+    }
+  });
+
+  test("cross-shift: stored pair reprices identically, records unmutated", () => {
+    const L = hookLayer();
+    const snapshot = JSON.stringify(L.est);
+    const first = estProfile(L, em7, st);
+    estFinish(L, em7, st);
+    expect(estProfile(L, em7, st)).toBe(first);
+    expect(JSON.stringify(L.est)).toBe(snapshot);
   });
 });
