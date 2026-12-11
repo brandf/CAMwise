@@ -20362,30 +20362,41 @@ export function estVCarve(L: PlanInputLayer, tool: PlanTool, st: ToolplanSetting
     // fallback contours at 2000 insets by flooring the
     // effective step at span/2000 (span = bound - toolR,
     // v426vcarvetinystep); mirror that floor here, estimating
-    // the span from the descriptor (half the bbox min dim /
-    // min_width, minus toolR — exact for a rectangle, an
-    // over-estimate for a blob, so the price never exceeds
-    // the flown-cap mirror by more than the area/step
-    // identity's own error). Where no span is estimable
-    // (min_width == dia, no bbox) the fallback feed is capped
-    // at the stats guard's plausibility bound (1e6 mm summed
-    // feed): dropping implausible measured stats here must
-    // not price past the cap the measured form was held to.
-    // A non-finite / out-of-(0,180) angle (direct callers;
-    // the planner pre-check refuses it) prices no fallback
-    // term — the absent-field price, never Infinity/NaN/
-    // negative. Above the bind threshold (span < 200*tan
-    // (angle/2)) the step is untouched, byte-identical.
+    // the span from the descriptor (half the bbox min dim
+    // when a plausible bbox is present, else half min_width,
+    // minus toolR — exact for a rectangle, an over-estimate
+    // for a blob, so the price never exceeds the flown-cap
+    // mirror by more than the area/step identity's own
+    // error). Never max() of the two spans: a legit min_width
+    // is <= the bbox min dim, so max only lets a hostile
+    // inconsistent min_width inflate the span and underprice.
+    // The feed cap max(1e6, 2000*perim) — the stats guard's
+    // plausibility bound, raised to the flown 2000-contour
+    // feed order — applies ONLY when the floor binds or no
+    // span is estimable (min_width == dia, no bbox): dropping
+    // implausible measured stats here must not price past the
+    // cap the measured form was held to, and a near-dia span
+    // (floor binding at a near-zero step) must not reopen
+    // astronomically. Above the bind threshold (span <
+    // 200*tan(angle/2)) the step and feed are untouched,
+    // byte-identical however large area/step is. A
+    // non-finite / out-of-(0,180) angle (direct callers; the
+    // planner pre-check refuses it) prices no fallback term
+    // — the absent-field price, never Infinity/NaN/negative.
     if (typeof angle === "number" && Number.isFinite(angle) && angle > 0 && angle < 180) {
       const step = 2 * 0.05 * Math.tan(((angle / 2) * Math.PI) / 180);
       const bbox = plausibleBbox(L.est.bbox_mm) ? L.est.bbox_mm : null;
       const spanEst = Math.max(
-        bbox ? Math.min(bbox[2] - bbox[0], bbox[3] - bbox[1]) / 2 - tool.dia_mm / 2 : 0,
-        minWidthMm(L.est) / 2 - tool.dia_mm / 2,
+        bbox
+          ? Math.min(bbox[2] - bbox[0], bbox[3] - bbox[1]) / 2 - tool.dia_mm / 2
+          : minWidthMm(L.est) / 2 - tool.dia_mm / 2,
         0,
       );
       const effStep = Math.max(step, spanEst / 2000);
-      const fallbackFeedMm = Math.min((L.est.area_mm2 ?? 0) / effStep, 1e6);
+      const fallbackFeedMm =
+        spanEst > 0 && effStep === step
+          ? (L.est.area_mm2 ?? 0) / step
+          : Math.min((L.est.area_mm2 ?? 0) / effStep, Math.max(1e6, 2000 * perim));
       seconds += fallbackFeedMm / feed;
     }
   }

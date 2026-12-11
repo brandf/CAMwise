@@ -15,17 +15,24 @@
 // generator caps fallback contours at 2000 insets by flooring
 // the effective step at span/2000 (span = bound - toolR), so
 // the estimator floors its step the same way, estimating the
-// span from the descriptor (bbox min dim / min_width, half
-// minus toolR — exact for a rectangle). Where no span can be
-// estimated (min_width == dia, no bbox) the fallback feed is
-// capped at the stats guard's own plausibility bound
-// (1e6 mm summed feed), so dropping implausible measured
-// stats to the fallback can never price past the cap the
-// measured form was held to. A non-finite / out-of-(0,180)
-// angle prices no fallback term (absent-field price).
-// Legit angles above the bind threshold are byte-identical:
-// 90 deg and 15 deg on this fixture do not move; 5 deg binds
-// exactly as the flown contours do (span 14, effStep 0.007).
+// span from the descriptor (bbox min dim when a plausible
+// bbox is present, else min_width; half minus toolR — exact
+// for a rectangle. Never max() of the two: a legit min_width
+// is <= the bbox min dim, so max only lets a hostile
+// inconsistent min_width inflate the span and underprice).
+// The feed cap max(1e6, 2000*perim) — the stats guard's
+// plausibility bound, raised to the flown 2000-contour feed
+// order — applies ONLY when the floor binds or no span is
+// estimable; above the bind threshold the price is
+// byte-identical however large area/step is (a legit
+// 10000x40 strip at 90 deg prices 134002.667, not the
+// 1e6-capped 34002.667). Near-dia width (spanEst ~0, floor
+// binds at a near-zero step) is bounded by the 2000*perim
+// cap instead of reopening astronomically. A non-finite /
+// out-of-(0,180) angle prices no fallback term (absent-field
+// price). 90 deg and 15 deg on this fixture do not move;
+// 5 deg binds exactly as the flown contours do (span 14,
+// effStep 0.007).
 //
 // Run: bun test lib/pipeline/vcarve_fallback_step.test.ts
 import { describe, test, expect } from "bun:test";
@@ -141,6 +148,45 @@ describe("vcarve fallback step floor (v426vcarvefallbackstep)", () => {
       perimeter_mm: 480,
     });
     expect(price(l90)).toBeCloseTo(480 / 30 + 14400 / (0.1 * 30), 6);
+  });
+
+  test("legit strip above bind threshold: no feed cap, byte-identical", () => {
+    // 10000x40 at 90 deg: spanEst 14 << 200 bind threshold,
+    // step 0.1 untouched, area/step = 4e6 mm legitimately
+    // past 1e6 — the cap must not underprice it 4x.
+    const l = layer(90, {
+      area_mm2: 400000,
+      bbox_mm: [0, 0, 10000, 40],
+      min_width_mm: 40,
+      perimeter_mm: 20080,
+    });
+    expect(price(l)).toBeCloseTo(134002.667, 3);
+    expect(price(l)).toBeCloseTo(20080 / 30 + 400000 / (0.1 * 30), 6);
+  });
+
+  test("near-dia tiny angle bounded at the 2000*perim flown cap", () => {
+    // 10000x12.001 at 1e-6 deg: spanEst 0.0005, floor binds
+    // at effStep 2.5e-7, area/effStep ~4.8e11 — capped at
+    // max(1e6, 2000*perim), the flown 2000-contour feed
+    // order, not the 1e6 underprice (34000.800) and not
+    // uncapped (~1.6e10).
+    const perim = 2 * (10000 + 12.001);
+    const l = layer(1e-6, {
+      area_mm2: 10000 * 12.001,
+      bbox_mm: [0, 0, 10000, 12.001],
+      min_width_mm: 12.001,
+      perimeter_mm: perim,
+    });
+    expect(price(l)).toBeCloseTo(perim / 30 + (2000 * perim) / 30, 6);
+    expect(price(l)).toBeCloseTo(1335600.933, 3);
+  });
+
+  test("hostile min_width vs bbox: bbox span wins, saturates", () => {
+    // min_width 10000 against a 60x40 bbox is inconsistent
+    // (legit min_width <= bbox min dim); max() would inflate
+    // spanEst to 4994 and underprice tiny-angle to 38.705.
+    const v = price(layer(1e-6, { min_width_mm: 10000 }));
+    expect(v).toBeCloseTo(11435.238, 3);
   });
 
   test("cross-shift: stored record round-trip prices identically", () => {
