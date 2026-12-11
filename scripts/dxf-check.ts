@@ -69,7 +69,10 @@ export function parseDxf(text: string): { entities: DxfEntity[]; layers: string[
   for (let i = 0; i + 1 < lines.length; i += 2) {
     const code = Number.parseInt(lines[i]!.trim(), 10);
     if (Number.isNaN(code)) continue;
-    const value = lines[i + 1]!;
+    // Entity-type (code 0) values are whitespace-trimmed,
+    // as ezdxf loads them ("LINE " is LINE); layer names
+    // and section names are never trimmed.
+    const value = code === 0 ? lines[i + 1]!.trim() : lines[i + 1]!;
     if (code === 0) {
       // Every 0-code ends the previous entity (or pseudo-entity).
       flush();
@@ -209,14 +212,13 @@ export function pyFloatStr(x: number): string {
   return sign + out;
 }
 
-/** Python repr() of a string element inside a tuple:
- * quote choice and escapes as CPython (tab padding in a
- * layer name escapes; a lone single quote switches to
- * double quotes). */
+/** Python repr() of a string element inside a tuple
+ * (v426sigdupgroupcode): quote choice and escapes as
+ * CPython — double quotes for a lone single quote,
+ * \n/\r/\t named, every other non-printable char
+ * (categories C* and Z* except ASCII space) \xNN /
+ * \uNNNN / \UNNNNNNNN; printable non-ASCII verbatim. */
 function pyStr(s: string): string {
-  // Python repr: double quotes when the string carries a
-  // single quote but no double quote; backslash, the quote
-  // char, and \n/\r/\t escaped; other control chars \xNN.
   const q = s.includes("'") && !s.includes('"') ? '"' : "'";
   let out = q;
   for (const ch of s) {
@@ -225,8 +227,13 @@ function pyStr(s: string): string {
     else if (ch === "\n") out += "\\n";
     else if (ch === "\r") out += "\\r";
     else if (ch === "\t") out += "\\t";
-    else if (cp < 0x20 || cp === 0x7f) out += "\\x" + cp.toString(16).padStart(2, "0");
-    else out += ch;
+    else if (ch !== " " && /[\p{C}\p{Z}]/u.test(ch)) {
+      out += cp <= 0xff
+        ? "\\x" + cp.toString(16).padStart(2, "0")
+        : cp <= 0xffff
+          ? "\\u" + cp.toString(16).padStart(4, "0")
+          : "\\U" + cp.toString(16).padStart(8, "0");
+    } else out += ch;
   }
   return out + q;
 }
@@ -242,17 +249,20 @@ function pyTuple(elements: Array<string | number | number[]>): string {
   return `(${parts.join(", ")})`;
 }
 
-function codeValue(e: DxfEntity, code: number, nth = 0): number | null {
-  let seen = -1;
+/** Last occurrence wins for a repeated group code
+ * (v426sigdupgroupcode): the oracle takes the last scalar
+ * value (duplicate CIRCLE 40 / ARC 50 measured), and the
+ * library's Map reader is last-wins for every code, point
+ * codes included (ezdxf refuses those files outright, so
+ * last-wins is the recorded decision there). */
+function codeValue(e: DxfEntity, code: number): number | null {
+  let out: number | null = null;
   for (const [c, v] of e.codes) {
     if (c !== code) continue;
-    seen += 1;
-    if (seen === nth) {
-      const n = Number.parseFloat(v);
-      return Number.isNaN(n) ? null : n;
-    }
+    const n = Number.parseFloat(v);
+    out = Number.isNaN(n) ? null : n;
   }
-  return null;
+  return out;
 }
 
 function entityTuple(e: DxfEntity): string {

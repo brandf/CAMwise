@@ -72,11 +72,15 @@ export function parseDxf(text: string): RawDxfEntity[] {
       continue;
     }
     if (code === 0) {
-      if (val === "SECTION") {
+      // Entity-type values are whitespace-trimmed (ezdxf
+      // loads "LINE " as LINE; v426sigdupgroupcode). Layer
+      // names (code 8 / table) are never trimmed here.
+      const val0 = val.trim();
+      if (val0 === "SECTION") {
         flush();
         continue;
       }
-      if (val === "ENDSEC") {
+      if (val0 === "ENDSEC") {
         flush();
         inEntities = false;
         continue;
@@ -85,7 +89,7 @@ export function parseDxf(text: string): RawDxfEntity[] {
         flush();
         // Layer defaults "0" when code 8 is absent (ezdxf);
         // a present code 8 is verbatim, never trimmed.
-        cur = { layer: "0", ent: val, vals: new Map() };
+        cur = { layer: "0", ent: val0, vals: new Map() };
         continue;
       }
     }
@@ -115,15 +119,16 @@ export function parseLwpl(text: string): RawLwPolyline[] {
       continue;
     }
     if (code === 0) {
-      if (val === "SECTION" || val === "ENDSEC") {
+      const val0 = val.trim(); // entity type, trimmed as parseDxf
+      if (val0 === "SECTION" || val0 === "ENDSEC") {
         if (cur) out.push(cur);
         cur = null;
-        if (val === "ENDSEC") inEntities = false;
+        if (val0 === "ENDSEC") inEntities = false;
         continue;
       }
       if (inEntities) {
         if (cur) out.push(cur);
-        cur = val === "LWPOLYLINE" ? { layer: "0", pts: [], closed: false, bulges: [] } : null;
+        cur = val0 === "LWPOLYLINE" ? { layer: "0", pts: [], closed: false, bulges: [] } : null;
         px = null;
         pendingBulge = null;
         continue;

@@ -165,12 +165,16 @@ export function pyFloatRepr(v: number): string {
   return sign + mantOut + "e" + expSign + expDigits;
 }
 
-/** Python repr() of a string (layer names, hostile ones
- * included — tab padding escapes, quotes switch). */
+/** Python repr() of a string (layer names / entity types,
+ * hostile ones included — v426sigdupgroupcode): double
+ * quotes when the string carries a single quote but no
+ * double quote; backslash, the quote char, and \n/\r/\t
+ * escaped; every other non-printable char (CPython
+ * str.isprintable() false: Unicode categories C* and Z*
+ * except the ASCII space) escaped \xNN / \uNNNN /
+ * \UNNNNNNNN. Printable non-ASCII (café, CJK) passes
+ * through verbatim, exactly as the oracle tuple prints it. */
 function pyStrRepr(s: string): string {
-  // Python repr: double quotes when the string carries a
-  // single quote but no double quote; backslash, the quote
-  // char, and \n/\r/\t escaped; other control chars \xNN.
   const q = s.includes("'") && !s.includes('"') ? '"' : "'";
   let out = q;
   for (const ch of s) {
@@ -179,8 +183,13 @@ function pyStrRepr(s: string): string {
     else if (ch === "\n") out += "\\n";
     else if (ch === "\r") out += "\\r";
     else if (ch === "\t") out += "\\t";
-    else if (cp < 0x20 || cp === 0x7f) out += "\\x" + cp.toString(16).padStart(2, "0");
-    else out += ch;
+    else if (ch !== " " && /[\p{C}\p{Z}]/u.test(ch)) {
+      out += cp <= 0xff
+        ? "\\x" + cp.toString(16).padStart(2, "0")
+        : cp <= 0xffff
+          ? "\\u" + cp.toString(16).padStart(4, "0")
+          : "\\U" + cp.toString(16).padStart(8, "0");
+    } else out += ch;
   }
   return out + q;
 }
@@ -243,14 +252,27 @@ function lwplTupleString(
 
 export function entityTupleString(e: DxfEntity): string {
   const layer = pyStrRepr(e.layer);
+  // NaN fields (missing/unparseable codes via extractEntities)
+  // sign with the canonical ezdxf defaults (v426sighostile
+  // rule, applied typed-side by v426sigdupgroupcode): a point
+  // whose x is NaN defaults whole to (0.0, 0.0), y NaN to 0.0,
+  // radius NaN to the int 1, ARC angles NaN to ints 0/360 —
+  // so the typed entry point signs the same canonical tuple
+  // as the text entry point. The reader still yields NaN
+  // geometry; only the signature normalizes.
+  const pt = (x: number, y: number): string =>
+    Number.isNaN(x) ? "0.0, 0.0" : `${r4(x)}, ${r4(Number.isNaN(y) ? 0 : y)}`;
+  const radius = (r: number): string => (Number.isNaN(r) ? "1" : r4(r));
   if (e.type === "CIRCLE") {
-    return `(${layer}, 'CIRCLE', ${r4(e.cx)}, ${r4(e.cy)}, ${r4(e.r)})`;
+    return `(${layer}, 'CIRCLE', ${pt(e.cx, e.cy)}, ${radius(e.r)})`;
   }
   if (e.type === "LINE") {
-    return `(${layer}, 'LINE', ${r4(e.x1)}, ${r4(e.y1)}, ${r4(e.x2)}, ${r4(e.y2)})`;
+    return `(${layer}, 'LINE', ${pt(e.x1, e.y1)}, ${pt(e.x2, e.y2)})`;
   }
   if (e.type === "ARC") {
-    return `(${layer}, 'ARC', ${r4(e.cx)}, ${r4(e.cy)}, ${r4(e.r)}, ${r4(e.a0)}, ${r4(e.a1)})`;
+    const a0 = Number.isNaN(e.a0) ? "0" : r4(e.a0);
+    const a1 = Number.isNaN(e.a1) ? "360" : r4(e.a1);
+    return `(${layer}, 'ARC', ${pt(e.cx, e.cy)}, ${radius(e.r)}, ${a0}, ${a1})`;
   }
   return lwplTupleString(layer, e.pts, e.bulges);
 }
@@ -328,7 +350,7 @@ export function dxfSignature(text: string): string {
       if (!p) throw new Error(`LWPOLYLINE without parseLwpl entry on layer ${e.layer}`);
       tuples.push(lwplTupleString(layer, p.pts, p.bulges));
     } else {
-      tuples.push(`(${layer}, '${e.ent}')`);
+      tuples.push(`(${layer}, ${pyStrRepr(e.ent)})`);
     }
   }
   if (pi !== pls.length) throw new Error(`parseLwpl entries left over: ${pls.length - pi}`);
