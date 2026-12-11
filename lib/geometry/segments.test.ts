@@ -1342,6 +1342,61 @@ describe("contourFactors kinkJoinsOut (v426kinkfinish)", () => {
   });
 });
 
+// Outward kink-join gouge guard on true segments
+// (v426roundjoingougeexact, trimdistexact §4.2): the estimator
+// mirror of the generator's outward guard measured the chorded
+// boundary (guardChords), so a bay wall r600 arc concave toward
+// the kink vertex, midpoint mid-chord (sagitta 0.397), refused
+// the priced join window early — dMax 4.928 at wall distance
+// D=10.2 from V along the join mid-sample direction, where the
+// exact guard refuses only at d>(D+0.05)/2=5.125. Same shape
+// as offset.test.ts's kinkBay (generator raw emits at d=5).
+describe("contourFactors kinkJoinsOut exact gouge (v426roundjoingougeexact)", () => {
+  const D2R = Math.PI / 180;
+  const kinkBay = (g: number): ClassSeg[] => {
+    const u = { x: Math.cos(-80 * D2R), y: Math.sin(-80 * D2R) };
+    const Q = { x: (10 + g) * u.x, y: (10 + g) * u.y };
+    const C = { x: Q.x - 600 * u.x, y: Q.y - 600 * u.y };
+    const A = { x: C.x + 600 * Math.cos(-73.75 * D2R), y: C.y + 600 * Math.sin(-73.75 * D2R) };
+    const B = { x: C.x + 600 * Math.cos(-86.25 * D2R), y: C.y + 600 * Math.sin(-86.25 * D2R) };
+    const kc = { x: 4 * Math.cos(110 * D2R), y: 4 * Math.sin(110 * D2R) };
+    const exit = { x: kc.x + 4 * Math.cos(20 * D2R), y: kc.y + 4 * Math.sin(20 * D2R) };
+    const top = { x: exit.x + 25 * Math.cos(110 * D2R), y: exit.y + 25 * Math.sin(110 * D2R) };
+    const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg =>
+      ({ kind: "line", p1: { x: x1, y: y1 }, p2: { x: x2, y: y2 } });
+    return [
+      line(-50, 0, 0, 0),
+      { kind: "arc", c: kc, r: 4, a0: -70, a1: 20 },
+      line(exit.x, exit.y, top.x, top.y),
+      line(top.x, top.y, -90, top.y),
+      line(-90, top.y, -90, -60),
+      line(-90, -60, 90, -60),
+      line(90, -60, 90, A.y),
+      line(90, A.y, A.x, A.y),
+      { kind: "arc", c: C, r: 600, a0: -86.25, a1: -73.75 },
+      line(B.x, B.y, -50, B.y),
+      line(-50, B.y, -50, 0),
+    ];
+  };
+  const kinkWindow = (g: number) =>
+    contourFactors(kinkBay(g)).kinkJoinsOut.find(([delta]) => Math.abs(delta - (20 * Math.PI) / 180) < 1e-9);
+
+  test("g=0.2: window dMax at exact guard threshold ~5.125, not chorded 4.928", () => {
+    const w = kinkWindow(0.2);
+    expect(w).toBeDefined();
+    expect(w![1]).toBeCloseTo(0.71, 2);
+    expect(w![2]).toBeCloseTo(5.125, 2);
+  });
+
+  test("hostile g=-0.2: dMax ~4.925 (exact refusal (9.8+0.05)/2)", () => {
+    expect(kinkWindow(-0.2)![2]).toBeCloseTo(4.925, 2);
+  });
+
+  test("control g=1.0: dMax ~5.525", () => {
+    expect(kinkWindow(1.0)![2]).toBeCloseTo(5.525, 2);
+  });
+});
+
 // Concave kink junctions (v426kinkconcavejunction,
 // kinkfinish §4.2): turn delta < 0 next to an arc. No join
 // arc emits there (cross < 0); the generator flies the

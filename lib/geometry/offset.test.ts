@@ -1430,6 +1430,88 @@ describe("outward T-touch census decision pins (v426outwardttouchcensus)", () =>
     expect(offsetLoop(sq, NaN)).toBeNull();
     expect(offsetLoop(sq, [1, NaN, 1, 1])).toBeNull();
     expect(offsetLoopAll(rectNotch(6, 1), 1e5)).toEqual([]);
+describe("offsetLoopRaw outward round-join gouge exact (v426roundjoingougeexact)", () => {
+  // Kink20 junction at V=(0,0): line east into an r4 arc (tangent
+  // turn +20deg), join arc at d=+5 sweeping outward normals
+  // -90..-70deg, mid sample p at -80deg. Across the bay an r600
+  // arc wall concave toward V, midpoint Q at distance 10+g from
+  // V along -80deg, span -73.75..-86.25deg so Q falls mid-chord
+  // of the sampled polygon (sagitta 0.397). Exact distance from
+  // p is 5.000 (incident segs; wall 5+g), sampled distance reads
+  // 4.803 at g=0.2 — under the guard threshold 4.95, so the base
+  // refuses the join and keeps the miter (18 raw segs, no join
+  // arc at V). On true segments the guard passes and the join
+  // arc emits (19 raw segs). Single offsetLoop stays null either
+  // way (other sampled guards — stack composition).
+  const D2R = Math.PI / 180;
+  function kinkBay(g: number): Loop {
+    const u = { x: Math.cos(-80 * D2R), y: Math.sin(-80 * D2R) };
+    const Q = { x: (10 + g) * u.x, y: (10 + g) * u.y };
+    const C = { x: Q.x - 600 * u.x, y: Q.y - 600 * u.y };
+    const A = { x: C.x + 600 * Math.cos(-73.75 * D2R), y: C.y + 600 * Math.sin(-73.75 * D2R) };
+    const B = { x: C.x + 600 * Math.cos(-86.25 * D2R), y: C.y + 600 * Math.sin(-86.25 * D2R) };
+    const kc = { x: 4 * Math.cos(110 * D2R), y: 4 * Math.sin(110 * D2R) };
+    const exit = { x: kc.x + 4 * Math.cos(20 * D2R), y: kc.y + 4 * Math.sin(20 * D2R) };
+    const top = { x: exit.x + 25 * Math.cos(110 * D2R), y: exit.y + 25 * Math.sin(110 * D2R) };
+    const line = (x1: number, y1: number, x2: number, y2: number): Seg =>
+      ({ kind: "line", p1: { x: x1, y: y1 }, p2: { x: x2, y: y2 } });
+    return {
+      layer: "", closed: true,
+      segs: [
+        line(-50, 0, 0, 0),
+        { kind: "arc", c: kc, r: 4, a0: -70 * D2R, a1: 20 * D2R, ccw: true },
+        line(exit.x, exit.y, top.x, top.y),
+        line(top.x, top.y, -90, top.y),
+        line(-90, top.y, -90, -60),
+        line(-90, -60, 90, -60),
+        line(90, -60, 90, A.y),
+        line(90, A.y, A.x, A.y),
+        { kind: "arc", c: C, r: 600, a0: -73.75 * D2R, a1: -86.25 * D2R, ccw: false },
+        line(B.x, B.y, -50, B.y),
+        line(-50, B.y, -50, 0),
+      ],
+    };
+  }
+  const kinds = (segs: Seg[] | null) => segs?.map((s) => s.kind[0]).join("");
+  const joinAtV = (segs: Seg[] | null) =>
+    segs?.some((s) => s.kind === "arc" && Math.abs(s.r - 5) < 1e-9 && Math.hypot(s.c.x, s.c.y) < 1e-9);
+
+  test("join arc clears exact wall but not sampled chords: emits", () => {
+    const loop = kinkBay(0.2);
+    const p = { x: 5 * Math.cos(-80 * D2R), y: 5 * Math.sin(-80 * D2R) };
+    expect(distToLoop(p, loopPoints(loop))).toBeCloseTo(4.803, 2);
+    expect(distToLoopExact(p, loop)).toBeCloseTo(5.0, 3);
+    const raw = offsetLoopRaw(loop, 5);
+    expect(joinAtV(raw)).toBe(true);
+    expect(kinds(raw)).toBe("laalalalalalalaaall");
+  });
+
+  test("hostile: wall truly too close (g=-0.2) still refuses join", () => {
+    const loop = kinkBay(-0.2);
+    const p = { x: 5 * Math.cos(-80 * D2R), y: 5 * Math.sin(-80 * D2R) };
+    expect(distToLoopExact(p, loop)).toBeCloseTo(4.8, 3);
+    const raw = offsetLoopRaw(loop, 5);
+    expect(joinAtV(raw)).toBe(false);
+    expect(kinds(raw)).toBe("lalalalalalalaaall");
+  });
+
+  test("control: wall far (g=1.0) emits join", () => {
+    const raw = offsetLoopRaw(kinkBay(1.0), 5);
+    expect(joinAtV(raw)).toBe(true);
+    expect(kinds(raw)).toBe("laalalalalalalaaall");
+  });
+
+  test("cross-shift: translated and CW copies emit the same", () => {
+    const loop = kinkBay(0.2);
+    const moved: Loop = {
+      layer: "", closed: true,
+      segs: loop.segs.map((s) => s.kind === "line"
+        ? { kind: "line" as const, p1: { x: s.p1.x + 1000, y: s.p1.y - 500 }, p2: { x: s.p2.x + 1000, y: s.p2.y - 500 } }
+        : { ...s, c: { x: s.c.x + 1000, y: s.c.y - 500 } }),
+    };
+    expect(kinds(offsetLoopRaw(moved, 5))).toBe("laalalalalalalaaall");
+    const cw: Loop = { ...loop, segs: [...loop.segs].reverse().map(segReverse) };
+    expect(kinds(offsetLoopRaw(cw, 5))).toBe("laalalalalalalaaall");
   });
 });
 
