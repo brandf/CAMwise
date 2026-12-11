@@ -13,9 +13,10 @@
 // from a raw bbox (inverted -> -46). A stored hostile record
 // (hand-edited job.json, a bogus upstream emit) therefore
 // survived every stage boundary. This module is the one
-// sanitize those seams share; caps and fallbacks mirror the
-// consumer guard so producer and consumer agree on what is
-// plausible:
+// sanitize those seams share; caps and fallbacks are the
+// single definition (v426descriptorcapsunify) the consumer
+// guard in toolplan.ts and nested_bbox.ts import, so
+// producer and consumer agree on what is plausible:
 //   bbox: ordered, sides <= 10000 (10 m), |coords| <= 1e6
 //   perim: 0..1e6 (1 km contour)
 //   area: 0..1e8 (100 m2), and <= bbox area when the bbox is
@@ -43,22 +44,61 @@ import type { LayerEstimate } from "../model/index.ts";
 
 export type BboxMm = [number, number, number, number];
 
+/** The descriptor caps, defined once (v426descriptorcapsunify):
+ * producer sanitize here, the toolplan consumer guards, and
+ * nested_bbox all read these — one edit moves every side. */
+export const DESCRIPTOR_PERIM_CAP_MM = 1e6;
+export const DESCRIPTOR_AREA_CAP_MM2 = 1e8;
+export const DESCRIPTOR_BBOX_SIDE_CAP_MM = 10000;
+export const DESCRIPTOR_COORD_CAP_MM = 1e6;
+
 export function plausibleBbox(b: unknown): b is BboxMm {
   if (!Array.isArray(b) || b.length !== 4) return false;
   const [x1, y1, x2, y2] = b as number[];
   if (![x1, y1, x2, y2].every((v) => typeof v === "number" && Number.isFinite(v))) return false;
   if (x2! < x1! || y2! < y1!) return false;
-  if (x2! - x1! > 10000 || y2! - y1! > 10000) return false;
-  return [x1, y1, x2, y2].every((v) => Math.abs(v!) <= 1e6);
+  if (x2! - x1! > DESCRIPTOR_BBOX_SIDE_CAP_MM || y2! - y1! > DESCRIPTOR_BBOX_SIDE_CAP_MM) return false;
+  return [x1, y1, x2, y2].every((v) => Math.abs(v!) <= DESCRIPTOR_COORD_CAP_MM);
 }
 
-function plausiblePerim(v: unknown): v is number {
-  return typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1e6;
+/** Descriptor perimeter: 0..cap (zero is a legit degenerate). */
+export function plausibleDescriptorPerim(v: unknown): v is number {
+  return typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= DESCRIPTOR_PERIM_CAP_MM;
+}
+
+/** Descriptor area: 0..cap, and at most maxAreaMm2 when given.
+ * The producer passes the exact bbox area (single outline) or
+ * undefined (loop-sum record); the consumer passes its
+ * rounding-tolerant limit bboxArea*(1+1e-6)+0.01 — the two
+ * cross-checks differ on purpose, the cap does not. */
+export function plausibleDescriptorArea(v: unknown, maxAreaMm2?: number): v is number {
+  if (typeof v !== "number" || !Number.isFinite(v) || v < 0 || v > DESCRIPTOR_AREA_CAP_MM2) return false;
+  return maxAreaMm2 === undefined || v <= maxAreaMm2;
+}
+
+/** Record forms (island/child/notch): same caps, strict —
+ * a record with zero perimeter or a degenerate bbox is bogus,
+ * where the descriptor forms admit both. */
+export function plausibleRecordBox(b: unknown): b is BboxMm {
+  return plausibleBbox(b) && b[2] > b[0] && b[3] > b[1];
+}
+
+export function plausibleRecordPoint(pt: unknown): pt is [number, number] {
+  return (
+    Array.isArray(pt) && pt.length === 2 &&
+    pt.every((v) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= DESCRIPTOR_COORD_CAP_MM)
+  );
+}
+
+export function plausibleRecordPerim(v: unknown): v is number {
+  return typeof v === "number" && Number.isFinite(v) && v > 0 && v <= DESCRIPTOR_PERIM_CAP_MM;
 }
 
 function plausibleArea(v: unknown, bbox: BboxMm | undefined): v is number {
-  if (typeof v !== "number" || !Number.isFinite(v) || v < 0 || v > 1e8) return false;
-  return bbox === undefined || v <= (bbox[2] - bbox[0]) * (bbox[3] - bbox[1]);
+  return plausibleDescriptorArea(
+    v,
+    bbox === undefined ? undefined : (bbox[2] - bbox[0]) * (bbox[3] - bbox[1]),
+  );
 }
 
 export interface SanitizedDescriptors {
@@ -87,7 +127,7 @@ export function sanitizeDescriptors(
   if (est.bbox_mm === null) out.bbox_mm = null;
   else if (bbox !== undefined) out.bbox_mm = bbox;
   if (est.perimeter_mm !== undefined) {
-    if (plausiblePerim(est.perimeter_mm)) out.perimeter_mm = est.perimeter_mm;
+    if (plausibleDescriptorPerim(est.perimeter_mm)) out.perimeter_mm = est.perimeter_mm;
     else if (bbox !== undefined) out.perimeter_mm = 2 * (bbox[2] - bbox[0] + (bbox[3] - bbox[1]));
   }
   if (est.area_mm2 !== undefined) {
@@ -121,7 +161,7 @@ export function sanitizeDescriptorsInPlace(
  * union area, or drop without a plausible union bbox. */
 export function sanitizeMergedSums(est: LayerEstimate): void {
   const bbox = plausibleBbox(est.bbox_mm) ? est.bbox_mm : undefined;
-  if (est.perimeter_mm !== undefined && !plausiblePerim(est.perimeter_mm)) {
+  if (est.perimeter_mm !== undefined && !plausibleDescriptorPerim(est.perimeter_mm)) {
     if (bbox !== undefined) est.perimeter_mm = 2 * (bbox[2] - bbox[0] + (bbox[3] - bbox[1]));
     else delete est.perimeter_mm;
   }

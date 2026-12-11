@@ -19,9 +19,9 @@
 // by construction) — hostile entry is stored/hand records
 // reaching layout/merge, so those are the seams sanitized.
 //
-// Caps mirror the descriptorsanitize producer guard exactly:
-// ordered (degenerate zero-side stands), sides <= 10000,
-// |coords| <= 1e6. Legit records are byte-identical (copied,
+// Caps are the shared descriptor definition
+// (v426descriptorcapsunify): ordered (degenerate zero-side
+// stands), sides <= 10000, |coords| <= 1e6. Legit records are byte-identical (copied,
 // never aliased). A hostile REQUIRED bbox drops its record —
 // island_count then mismatches the islands list and the
 // estimator guards fall back (never invented). A hostile
@@ -29,6 +29,11 @@
 // loop_count) or wall_gap_face_mm drops only the key.
 
 import { pyRound } from "../geometry/index.ts";
+import {
+  DESCRIPTOR_BBOX_SIDE_CAP_MM,
+  DESCRIPTOR_COORD_CAP_MM,
+  plausibleBbox,
+} from "./descriptors.ts";
 import type { PocketNotch } from "../geometry/index.ts";
 import type {
   ChildOuterRecord,
@@ -38,25 +43,8 @@ import type {
 
 export type BboxMm = [number, number, number, number];
 
-const MAX_SIDE_MM = 10000;
-const MAX_COORD_MM = 1e6;
-
-export function plausibleNestedBbox(b: unknown): b is BboxMm {
-  return (
-    Array.isArray(b) &&
-    b.length === 4 &&
-    b.every(
-      (v) =>
-        typeof v === "number" &&
-        Number.isFinite(v) &&
-        Math.abs(v) <= MAX_COORD_MM,
-    ) &&
-    b[2] >= b[0] &&
-    b[3] >= b[1] &&
-    b[2] - b[0] <= MAX_SIDE_MM &&
-    b[3] - b[1] <= MAX_SIDE_MM
-  );
-}
+/** The nested bbox guard is the descriptor bbox guard. */
+export const plausibleNestedBbox: (b: unknown) => b is BboxMm = plausibleBbox;
 
 /** Shift a nested bbox by the layout (dx, dy), re-rounded to
  * the classifier's 3 dp. Null when the bbox or the shift is
@@ -90,9 +78,9 @@ function plausibleFace(f: unknown): f is BboxMm {
       (v) =>
         typeof v === "number" &&
         Number.isFinite(v) &&
-        Math.abs(v) <= MAX_COORD_MM,
+        Math.abs(v) <= DESCRIPTOR_COORD_CAP_MM,
     ) &&
-    Math.hypot(f[2] - f[0], f[3] - f[1]) <= MAX_SIDE_MM
+    Math.hypot(f[2] - f[0], f[3] - f[1]) <= DESCRIPTOR_BBOX_SIDE_CAP_MM
   );
 }
 

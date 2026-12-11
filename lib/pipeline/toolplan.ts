@@ -63,7 +63,18 @@ import {
   type PlannerSkip,
 } from "../model/index.ts";
 import type { CutDirection, GrainDirection, ToolplanConfig, ToolplanTabs, FluteDirection } from "../model/index.ts";
-import { sanitizeDescriptors } from "./descriptors.ts";
+import {
+  DESCRIPTOR_BBOX_SIDE_CAP_MM,
+  DESCRIPTOR_COORD_CAP_MM,
+  DESCRIPTOR_PERIM_CAP_MM,
+  plausibleBbox,
+  plausibleDescriptorArea,
+  plausibleDescriptorPerim,
+  plausibleRecordBox,
+  plausibleRecordPerim,
+  plausibleRecordPoint,
+  sanitizeDescriptors,
+} from "./descriptors.ts";
 import { sanitizeVCarveStatsInPlace } from "./vcarve_stats_sanitize.ts";
 
 const INCH_TO_MM = 25.4;
@@ -755,7 +766,7 @@ function plausibleFloorFilletRc(layer: PlanInputLayer): number | null {
 }
 
 function plausibleMinWidth(v: unknown): v is number {
-  return typeof v === "number" && Number.isFinite(v) && v > 0 && v <= 10000;
+  return typeof v === "number" && Number.isFinite(v) && v > 0 && v <= DESCRIPTOR_BBOX_SIDE_CAP_MM;
 }
 
 /** The min width a consumer prices/selects on: the field when
@@ -775,25 +786,6 @@ function validBox(b: unknown): b is Bbox {
     b.every((v) => typeof v === "number" && Number.isFinite(v)) &&
     b[2] > b[0] && b[3] > b[1]
   );
-}
-
-function plausibleRecordBox(b: unknown): b is [number, number, number, number] {
-  return (
-    Array.isArray(b) && b.length === 4 &&
-    b.every((v) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= 1e6) &&
-    b[2] > b[0] && b[3] > b[1] && b[2] - b[0] <= 10000 && b[3] - b[1] <= 10000
-  );
-}
-
-function plausibleRecordPoint(pt: unknown): pt is [number, number] {
-  return (
-    Array.isArray(pt) && pt.length === 2 &&
-    pt.every((v) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= 1e6)
-  );
-}
-
-function plausibleRecordPerim(v: unknown): v is number {
-  return typeof v === "number" && Number.isFinite(v) && v > 0 && v <= 1e6;
 }
 
 /** Nested-record consumer guard (nestedbboxsanitize §4.1,
@@ -1188,7 +1180,7 @@ function isLedgeNotch(n: PocketNotch, toolR: number, perim?: number): boolean {
     typeof n.width_mm === "number" && Number.isFinite(n.width_mm) && n.width_mm >= 0 &&
     typeof n.mouth_mm === "number" && Number.isFinite(n.mouth_mm) && n.mouth_mm >= 0 &&
     typeof n.orig_mm === "number" && Number.isFinite(n.orig_mm) &&
-    n.orig_mm >= 0 && n.orig_mm <= 1e6 && n.orig_mm >= n.mouth_mm &&
+    n.orig_mm >= 0 && n.orig_mm <= DESCRIPTOR_PERIM_CAP_MM && n.orig_mm >= n.mouth_mm &&
     // Cross-field: orig is a portion of the host outline, so
     // it cannot reach the host perimeter (orig 1e5 on a
     // perim-100 pocket priced the filled model at 5.711
@@ -1800,24 +1792,6 @@ function aggregateTrimContour(
  * free; absent fields keep their absent semantics (the
  * classifier's own emission is always plausible, so no
  * legit price moves). */
-type EstBbox = [number, number, number, number];
-
-function plausibleBbox(
-  b: EstBbox | null | undefined,
-): b is EstBbox {
-  return (
-    Array.isArray(b) &&
-    b.length === 4 &&
-    b.every(
-      (v) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= 1e6,
-    ) &&
-    b[2] >= b[0] &&
-    b[3] >= b[1] &&
-    b[2] - b[0] <= 10000 &&
-    b[3] - b[1] <= 10000
-  );
-}
-
 /** The layer with implausible perimeter/area/bbox replaced
  * by their cross-field fallbacks (see above); the layer
  * itself when every present field is plausible. */
@@ -1828,24 +1802,12 @@ function guardedDescriptorLayer(layer: PlanInputLayer): PlanInputLayer {
   const rectPerim = bbox ? 2 * (bbox[2] - bbox[0] + (bbox[3] - bbox[1])) : 0;
   const bboxArea = bbox ? (bbox[2] - bbox[0]) * (bbox[3] - bbox[1]) : 0;
   const perim = e.perimeter_mm;
-  const perimBad =
-    perim !== undefined &&
-    !(
-      typeof perim === "number" &&
-      Number.isFinite(perim) &&
-      perim >= 0 &&
-      perim <= 1e6
-    );
+  const perimBad = perim !== undefined && !plausibleDescriptorPerim(perim);
   const area = e.area_mm2;
   const areaBad =
     area !== undefined &&
-    !(
-      typeof area === "number" &&
-      Number.isFinite(area) &&
-      area >= 0 &&
-      area <= 1e8 &&
-      (bbox === null || area <= bboxArea * (1 + 1e-6) + 0.01)
-    );
+    !plausibleDescriptorArea(area, bbox === null ? undefined : bboxArea * (1 + 1e-6) + 0.01);
+  if (!bboxBad && !perimBad && !areaBad) return layer;
   // Nested-record lists (v426nestedconsumerguard): a
   // non-array list or a null/non-object entry threw in the
   // consumers. Replace the list with poison entries ({})
@@ -8110,12 +8072,7 @@ export function estPocket(
   // the guarded full area (v426swingdmaxnan).
   if (
     area === null ||
-    !(
-      Number.isFinite(area) &&
-      area >= 0 &&
-      area <= 1e8 &&
-      (e.area_mm2 === undefined || area <= fullArea * (1 + 1e-6) + 0.01)
-    )
+    !plausibleDescriptorArea(area, e.area_mm2 === undefined ? undefined : fullArea * (1 + 1e-6) + 0.01)
   ) {
     area = fullArea;
   }
@@ -11822,7 +11779,7 @@ function lobeContourPerims(
       if (!Array.isArray(r)) return null;
       for (let k = 1; k < r.length; k++) {
         const v = r[k];
-        if (typeof v !== "number" || !Number.isFinite(v) || Math.abs(v) > 1e6) return null;
+        if (typeof v !== "number" || !Number.isFinite(v) || Math.abs(v) > DESCRIPTOR_COORD_CAP_MM) return null;
       }
     }
     const segs = outlineLoopSegs(rec);
@@ -11837,7 +11794,7 @@ function lobeContourPerims(
             ? Math.hypot(sg.p2.x - sg.p1.x, sg.p2.y - sg.p1.y)
             : sg.r * (Math.abs(sg.a1 - sg.a0) || 2 * Math.PI);
       }
-      if (!(per > 0) || !Number.isFinite(per) || per > 1e6) return null;
+      if (!plausibleRecordPerim(per)) return null;
       perims.push(per);
     }
   }
