@@ -2146,6 +2146,32 @@ function kinkJoinWindowsOut(
  * the flown outward contour exceeds the factor by
  * (4-pi)d, notch and tab alike); the parent-outer
  * consumer does not read it.
+ * `stairTreads` / `landRisers` (v426stairtreadcompose,
+ * shortsegmentrecord §4.1) are the composition records for
+ * ADJACENT short mixed segments, which compose
+ * sub-additively: a stair tread between two risers is
+ * itself mixed, so riser+tread+riser would price three
+ * plain excesses where the flown contour carries two
+ * (R1 g1 excess 2.725 at d 3.175 at every tread) — the
+ * convex-shared riser/tread pair flies one plain, and the
+ * concave-shared pair caps at plain + 2(d - riser) once
+ * per run (R3 g1 excess 1.713; a 3-riser R3 stair 3.075).
+ * One [convexFirst, ...lengths] per maximal run of >= 4
+ * mixed segs (a staircase; a single step reads <= 3 and
+ * prices as a single short segment, unmoved),
+ * recorded-notch segs excluded — the run is the unit
+ * because the long treads at its ends are mixed too, so
+ * a tread triple also matches every riser triple. A
+ * notch mouth land ending at a concave corner with a
+ * mixed riser beyond it flies, on the wide-deep plain
+ * path, min(plain(land) + plain(riser), plain +
+ * 2(d - max(land, riser))) (land 3 + riser 1 excess
+ * 1.713, land 1 + riser 1 exact at 2 plain) — one
+ * [land, riser, notch width, notch depth] per such land,
+ * either side of the notch. outerContourPerim prices
+ * each composed target net of the short-segment / land
+ * records already pricing its segments, so the pair is
+ * never double-charged at stack.
  * `kinkJoinsOut` (v426kinkfinish, kinkstub §4.3) is the
  * OUTWARD form of the same junction: on the outward offset
  * (outer profile rough/finish) the generator flies a plain
@@ -2264,6 +2290,7 @@ export function contourFactors(segs: ClassSeg[]): {
   outerLobes: number[][];
   outerTabs: [number, number][];
   stairTreads: [number, number, number, number][];
+  stairTreads: number[][];
   landRisers: [number, number, number, number][];
   kinkJoinsOut: [number, number, number][];
   arcBites: [number, number, number, number, number, number, number][];
@@ -2643,6 +2670,13 @@ export function contourFactors(segs: ClassSeg[]): {
   // sides carry it).
   const notchLandIdx = new Set<number>();
   const outerTabs: [number, number][] = [];
+  // ONE shared notch-owned set (v426stairtreadcompose
+  // composition): seg indices a recorded notch owns (mouth
+  // lands + sides + bottom) — the composition scans and
+  // the channel scan both exclude them; notchAt carries
+  // each notch's first side index for the land scan.
+  const notchOwned = new Set<number>();
+  const notchAt: { i: number; w: number; h: number }[] = [];
   if (n >= 5) {
     const ws = result.walkSegs;
     const near = (theta: number, target: number): boolean =>
@@ -2700,6 +2734,8 @@ export function contourFactors(segs: ClassSeg[]): {
       notchSegIdx.add((i + 1) % n);
       notchSegIdx.add((i + 2) % n);
       for (const k of [(i + n - 1) % n, i, (i + 2) % n, (i + 3) % n]) {
+      notchAt.push({ i, w: lbc, h: (lab + lcd) / 2 });
+      for (const k of [(i + n - 1) % n, i, (i + 1) % n, (i + 2) % n, (i + 3) % n]) {
         notchOwned.add(k);
       }
       notchLandIdx.add((i + n - 1) % n);
@@ -2712,6 +2748,13 @@ export function contourFactors(segs: ClassSeg[]): {
   // notch scan), line neighbours, notch-owned segs
   // excluded — read off the chosen walk like the notches.
   const shortSegments: number[] = [];
+  // Adjacent-short composition scans (v426stairtreadcompose,
+  // see the docstring): a mixed seg is a line seg between
+  // concave/convex right-angle corners (turns -90/+90 in
+  // either order, line neighbours, same ~1.1deg tolerance
+  // as the notch scan), read off the chosen walk.
+  const stairTreads: number[][] = [];
+  const landRisers: [number, number, number, number][] = [];
   if (n >= 4) {
     const ws = result.walkSegs;
     const near = (theta: number, target: number): boolean =>
@@ -2730,6 +2773,55 @@ export function contourFactors(segs: ClassSeg[]): {
       if (!mixed) continue;
       const len = Math.hypot(cur.exit.x - cur.entry.x, cur.exit.y - cur.entry.y);
       if (len > 1e-9) shortSegments.push(len);
+    const segLen = (i: number): number => {
+      const s = ws[((i % n) + n) % n]!;
+      return Math.hypot(s.exit.x - s.entry.x, s.exit.y - s.entry.y);
+    };
+    const mixed = (i: number): boolean => {
+      const prev = ws[(((i - 1) % n) + n) % n]!;
+      const cur = ws[((i % n) + n) % n]!;
+      const next = ws[(i + 1) % n]!;
+      if ([prev, cur, next].some((s) => s.kind !== "line")) return false;
+      const entry = sign * prev.turn;
+      const exit = sign * cur.turn;
+      return (
+        (near(entry, -Math.PI / 2) && near(exit, Math.PI / 2)) ||
+        (near(entry, Math.PI / 2) && near(exit, -Math.PI / 2))
+      );
+    };
+    // Mixed runs (staircases): maximal consecutive mixed
+    // segs, notch-owned segs excluded. A run of >= 4 is a
+    // stair (a single step reads <= 3, a tab side <= 2 —
+    // those price as single short segments, unmoved). The
+    // record is [convexFirst, ...lengths]: convexFirst 1
+    // when the first adjacency shares a convex corner
+    // (adjacencies alternate convex/concave along a run).
+    const inRun = (i: number): boolean =>
+      mixed(i) && !notchOwned.has(((i % n) + n) % n);
+    for (let i = 0; i < n; i++) {
+      if (!inRun(i) || inRun(i - 1)) continue;
+      const lens: number[] = [];
+      let j = i;
+      while (inRun(j) && lens.length < n) {
+        lens.push(segLen(j));
+        j++;
+      }
+      if (lens.length >= 4 && lens.every((l) => l > 1e-9)) {
+        const convexFirst = sign * ws[i % n]!.turn > 0 ? 1 : 0;
+        stairTreads.push([convexFirst, ...lens]);
+      }
+    }
+    for (const { i, w, h } of notchAt) {
+      // Land after the notch (mouth -> concave) + riser, and
+      // riser + land before it (concave -> mouth): both
+      // segs mixed, the riser not notch-owned.
+      for (const [land, riser] of [[i + 3, i + 4], [i - 1, i - 2]] as const) {
+        const riserIdx = ((riser % n) + n) % n;
+        if (!mixed(land) || !mixed(riser) || notchOwned.has(riserIdx)) continue;
+        if (segLen(land) > 1e-9 && segLen(riser) > 1e-9) {
+          landRisers.push([segLen(land), segLen(riser), w, h]);
+        }
+      }
     }
   }
   // Per-junction OUTWARD kink-join windows (v426kinkfinish):
@@ -2915,7 +3007,7 @@ export function contourFactors(segs: ClassSeg[]): {
         if (outside || maxDepth <= 0.05) continue;
         const fexc = factor + turnD;
         if (!Number.isFinite(fexc) || Math.abs(fexc) > 100) continue;
-        if (idx.some((k) => notchSegIdx.has(k))) continue;
+        if (idx.some((k) => notchOwned.has(k))) continue;
         cands.push({ i, idx: [...idx], w, len, factor: fexc, pts: [...pts] });
       }
     }
@@ -3373,6 +3465,7 @@ function outerLobeRecords(
       arcBiteChains.push(rec);
   return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, kinkJoins, outerNotches, outerVNotches, outerChannels, shortSegments, kinkJoinsOut, arcBites, arcBiteChains };
   return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, kinkJoins, outerNotches, outerVNotches, outerChannels, stairTreads: [], landRisers: [], kinkJoinsOut, arcBiteChains };
+  return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, kinkJoins, outerNotches, outerVNotches, outerChannels, stairTreads, landRisers, kinkJoinsOut, arcBiteChains };
 }
 
 /** Tangent of a segment at one of its ends, in traversal

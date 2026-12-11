@@ -1198,15 +1198,15 @@ export interface LayerEstimate {
   contour_arc_bite_chains?: number[][];
   return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, kinkJoins, outerNotches, outerVNotches, outerChannels, shortSegments, kinkJoinsOut, arcBites, arcBiteChains };
   /** Stair-tread composition records (v426stairtreadcompose,
-   * shortsegmentrecord §4.1): one [tread_mm, riser_convex_mm,
-   * riser_concave_mm, cap] per tread segment between two
-   * mixed concave/convex risers (cap 1 on a run's final tread).
-   * Adjacent short segments compose sub-additively — the
-   * convex-shared riser/tread pair flies one plain excess, not
-   * two — so outerContourPerim prices the triple's target and
-   * nets out any short-segment records already pricing its
-   * segments. Emitted only when non-empty; merge concatenates. */
-  contour_stair_treads?: [number, number, number, number][];
+   * shortsegmentrecord §4.1): one [convexFirst, ...lengths_mm]
+   * per maximal run of >= 4 mixed concave/convex segments (a
+   * staircase). Adjacent short segments compose
+   * sub-additively — a convex-shared riser/tread pair flies
+   * one plain excess, not two — so outerContourPerim prices
+   * the run's composed target and nets out any short-segment
+   * records already pricing its segments. Emitted only when
+   * non-empty; merge concatenates. */
+  contour_stair_treads?: number[][];
   /** Notch-land + riser composition records
    * (v426stairtreadcompose): one [land_mm, riser_mm, width_mm,
    * depth_mm] per recorded-notch mouth land ending at a

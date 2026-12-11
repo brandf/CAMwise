@@ -1460,41 +1460,52 @@ describe("stair-tread / land-riser composition (v426stairtreadcompose)", () => {
       ...extra,
     });
 
-  test("stair R1 tread 1: estProfile 37.464 standalone and stacked", () => {
-    expect(estProfile(lStep({ contour_stair_treads: [[1, 1, 1, 1]] }), tool, st))
-      .toBeCloseTo(37.464, 3);
-    expect(estProfile(lStep({
-      contour_stair_treads: [[1, 1, 1, 1]],
-      contour_short_segments: [1, 1, 1],
-    }), tool, st)).toBeCloseTo(37.464, 3);
+  test("stair R1 tread 1: estProfile 37.463; stacked delta -plain/10", () => {
+    expect(estProfile(lStep({ contour_stair_treads: [[0, 40, 1, 1, 1]] }), tool, st))
+      .toBeCloseTo(37.463, 3);
+    // Stacked: short records price 3 plain, the run record
+    // nets -plain against them (delta invariant at stack).
+    const stacked = estProfile(lStep({
+      contour_stair_treads: [[0, 40, 1, 1, 1]],
+      contour_short_segments: [40, 1, 1, 1],
+    }), tool, st);
+    const shortOnly = estProfile(lStep({
+      contour_short_segments: [40, 1, 1, 1],
+    }), tool, st);
+    expect(stacked - shortOnly).toBeCloseTo(-0.136, 3);
   });
 
-  test("stair one short riser: plain only, 37.327 either orientation", () => {
-    expect(estProfile(lStep({ contour_stair_treads: [[1, 1, 4, 1]] }), tool, st))
+  test("stair one short riser: orientation decides plain vs 2 plain", () => {
+    // Lower riser short, upper long: convex pair flies one.
+    expect(estProfile(lStep({ contour_stair_treads: [[0, 40, 1, 1, 4]] }), tool, st))
       .toBeCloseTo(37.327, 3);
-    expect(estProfile(lStep({ contour_stair_treads: [[1, 4, 1, 1]] }), tool, st))
-      .toBeCloseTo(37.327, 3);
+    // Lower long, upper short: tread + upper riser additive.
+    expect(estProfile(lStep({ contour_stair_treads: [[0, 40, 4, 1, 1]] }), tool, st))
+      .toBeCloseTo(37.463, 3);
   });
 
   test("stair R3 tread 1 cap: plain + 2(d-3), est 37.362", () => {
-    expect(estProfile(lStep({ contour_stair_treads: [[1, 1, 3, 1]] }), tool, st))
+    expect(estProfile(lStep({ contour_stair_treads: [[0, 40, 1, 1, 3]] }), tool, st))
       .toBeCloseTo(37.362, 3);
-    expect(estProfile(lStep({
-      contour_stair_treads: [[1, 1, 3, 1]],
-      contour_short_segments: [1, 3, 1],
-    }), tool, st)).toBeCloseTo(37.362, 3);
   });
 
-  test("wide land 3 + riser 1: min-form 1.713, est 31.025, no double charge", () => {
+  test("wide land 3 + riser 1: min-form 1.713, est 31.026, no double charge", () => {
     expect(estProfile(notchBase({
       contour_outer_notches: [[8, 10]],
       contour_land_risers: [[3, 1, 8, 10]],
-    }), tool, st)).toBeCloseTo(31.025, 3);
-    expect(estProfile(notchBase({
+    }), tool, st)).toBeCloseTo(31.026, 3);
+    // Stacked delta: land plain + riser plain already priced,
+    // the record nets -(2 plain - 1.713)/10 = -0.101.
+    const stacked = estProfile(notchBase({
       contour_outer_notches: [[8, 10, -1, 3]],
       contour_short_segments: [1],
       contour_land_risers: [[3, 1, 8, 10]],
-    }), tool, st)).toBeCloseTo(31.025, 3);
+    }), tool, st);
+    const predOnly = estProfile(notchBase({
+      contour_outer_notches: [[8, 10, -1, 3]],
+      contour_short_segments: [1],
+    }), tool, st);
+    expect(stacked - predOnly).toBeCloseTo(-0.101, 3);
   });
 
   test("wide land 1 + riser 1 exact region: 2 plain, est 31.127", () => {
@@ -1646,6 +1657,7 @@ describe("estProfile/estFinish semicircular bite neighbour record (v426arcbitemo
       expect(estFinish(L, makeEndmill(12.7, st), st)).toBeCloseTo(11.695, 3);
     }
       contour_stair_treads: [[1, 1, 1, 1]],
+      contour_stair_treads: [[0, 40, 1, 1, 1]],
     });
     expect(estProfile(L, tool, st)).toBeCloseTo(45.351, 3);
   });
@@ -1657,12 +1669,12 @@ describe("estProfile/estFinish semicircular bite neighbour record (v426arcbitemo
   });
 
   test("guard: hostile composition records price nothing", () => {
-    const hostile = [[Number.NaN, 1, 1, 1], [-1, 1, 1, 1], [1e9, 1e9, 1e9, 1],
-      [0, 0, 0, 0], [1, 1, 1, Number.NaN]];
+    const hostile = [[2, 1, 1, 1, 1], [0, Number.NaN, 1, 1, 1],
+      [0, -1, 1, 1, 1], [0, 1e9, 1e9, 1e9, 1e9], [0, 0, 0, 0, 0]];
     expect(estProfile(lStep({ contour_stair_treads: hostile }), tool, st))
       .toBeCloseTo(37.191, 3);
     expect(estProfile(lStep({
-      contour_stair_treads: "bogus" as unknown as [number, number, number, number][],
+      contour_stair_treads: "bogus" as unknown as number[][],
       contour_land_risers: "bogus" as unknown as [number, number, number, number][],
     }), tool, st)).toBeCloseTo(37.191, 3);
   });

@@ -2327,29 +2327,26 @@ describe("kinkedChildContour (v426kinkedjunctiondetour)", () => {
     loop([[0, 0], [100, 0], [100, 50], [40 + g + w, 50], [40 + g + w, 50 - h],
       [40 + g, 50 - h], [40 + g, 50], [40, 50], [40, 50 + r], [0, 50 + r]]);
 
-  test("stair R1 tread 1 reads [[1, 1, 1, 1]], no land record", () => {
+  test("stair R1 tread 1 reads the mixed run, no land record", () => {
     const f = contourFactors(stair([1, 1], [1]));
-    expect(f.stairTreads).toEqual([[1, 1, 1, 1]]);
+    expect(f.stairTreads).toEqual([[0, 40, 1, 1, 1]]);
     expect(f.landRisers).toEqual([]);
   });
 
-  test("unequal risers name convex/concave ends; long run caps once", () => {
-    expect(contourFactors(stair([1, 3], [1])).stairTreads).toEqual([[1, 1, 3, 1]]);
-    expect(contourFactors(stair([3, 1], [1])).stairTreads).toEqual([[1, 3, 1, 1]]);
-    expect(contourFactors(stair([1, 1, 1], [1, 1])).stairTreads).toEqual([
-      [1, 1, 1, 0],
-      [1, 1, 1, 1],
-    ]);
+  test("unequal risers and long run read as one run record", () => {
+    expect(contourFactors(stair([1, 3], [1])).stairTreads).toEqual([[0, 40, 1, 1, 3]]);
+    expect(contourFactors(stair([3, 1], [1])).stairTreads).toEqual([[0, 40, 3, 1, 1]]);
+expect(contourFactors(stair([1, 1, 1], [1, 1])).stairTreads).toEqual([[0, 40, 1, 1, 1, 1, 1]]);
   });
 
   test("mirror stair and CW stair read the same tread record", () => {
     const mirror = loop([[0, 0], [100, 0], [100, 52], [61, 52], [61, 51],
       [60, 51], [60, 50], [0, 50]]);
-    expect(contourFactors(mirror).stairTreads).toEqual([[1, 1, 1, 1]]);
+    expect(contourFactors(mirror).stairTreads).toEqual([[0, 1, 1, 1, 60]]);
     const cw: ClassSeg[] = [...stair([1, 1], [1])].reverse().map((s) =>
       s.kind === "line" ? { kind: "line" as const, p1: s.p2, p2: s.p1 } : s,
     );
-    expect(contourFactors(cw).stairTreads).toEqual([[1, 1, 1, 1]]);
+    expect(contourFactors(cw).stairTreads).toEqual([[0, 1, 1, 1, 40]]);
   });
 
   test("single step, tab and rect carry no composition record", () => {

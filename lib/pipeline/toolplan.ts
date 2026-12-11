@@ -6644,6 +6644,41 @@ export function estPocket(
  * trimming offsetter like a filled notch, so the
  * filled+shallow delta applies (bulb+shallow flown
  * 263.760 exact with delta; hook+shallow resid 0.100).
+ * Adjacent short segments compose sub-additively
+ * (contour_stair_treads / contour_land_risers,
+ * v426stairtreadcompose, shortsegmentrecord §4.1): a stair
+ * tread between two risers is itself a short mixed segment,
+ * so riser+tread+riser records sum to three plain excesses
+ * where the flown contour carries two (R1 g1 excess 2.725
+ * at d 3.175 at every tread 0.01..30, mirror/CW same; a
+ * 3-riser stair carries 3 plain). The convex-shared
+ * riser/tread pair flies one plain — max(form(riser),
+ * form(tread)) — and the concave-shared riser caps at
+ * 2(d - riser) once per run (R3 g1 excess plain + 0.35 =
+ * 1.713; 3-riser R3 excess 3.075, the cap once). On the
+ * trimming path the same target reads in E1 forms
+ * (filled-elsewhere stair R1 g1 excess over the filled
+ * bridge 1.430 vs target 2*E1(1) = 1.282, resid bounded
+ * 0.15 on the measured grid). A wide-deep notch land +
+ * short riser pair flies min(plain(land) + plain(riser),
+ * plain + 2(d - max(land, riser))) on the plain path
+ * (land 3 + riser 1 excess 1.713, land 1 + riser 1 exact
+ * at 2 plain, channel pairs additive per side); filled /
+ * shallow / trim-path land pairs keep the additive price
+ * (resid bounded 0.35 on the measured grid — the
+ * interaction form there is the trimming offsetter's, not
+ * a closed form in land/riser). Each record prices its
+ * composed target NET of predecessor records already
+ * pricing its segments (contour_short_segments lengths /
+ * notch land tuples are consumed from a pool), so the
+ * net is the same standalone and at stack and the land
+ * correction is never double-charged; absent/hostile
+ * records price nothing. Detour spikes where the plain
+ * offsetter flies a self-intersecting loop (land/riser
+ * both near d, excess up to plain + 2(d - max) above the
+ * target on the measured grid) stand as the bounded
+ * residual — the validity boundary is the generator's,
+ * not a function of land/riser alone.
  * Stored-bench decision (v426storedestfallback census, pinned
  * in stored_est_fallback.test.ts): all 16 stored PROFILE_THRU
  * ests lack the contour fields (loop_count 1 throughout), and
@@ -7189,6 +7224,116 @@ function outerContourPerim(
       exact += (2 - Math.PI / 2) * d;
     } else {
       exact += 2 * (d - r);
+  // Adjacent-short composition (v426stairtreadcompose, see
+  // the docstring): each record prices its composed target
+  // net of predecessor records already pricing its segments
+  // — short-segment lengths are consumed from a pool, notch
+  // land tuples matched once — so standalone and stacked
+  // nets agree and nothing is double-charged. Degenerate
+  // records (non-positive/non-finite/non-array, cap not
+  // 0/1) price nothing.
+  const plainForm = (x: number): number =>
+    x >= d ? 0 : x < d - 0.05 ? (2 - Math.PI / 2) * d : 2 * (d - x);
+  const e1Form = (x: number): number => {
+    if (x >= d) return 0;
+    const a = Math.acos(Math.min(1, Math.max(-1, (d - x) / d)));
+    return d * a - (Math.PI / 2) * d - x + 2 * d - d * Math.sin(a);
+  };
+  const shortPool: number[] = Array.isArray(
+    (e as { contour_short_segments?: unknown }).contour_short_segments,
+  )
+    ? ((e as { contour_short_segments: unknown[] }).contour_short_segments.filter(
+        (r): r is number =>
+          typeof r === "number" && r > 0 && Number.isFinite(r),
+      ) as number[])
+    : [];
+  const consumeShort = (len: number, form: (x: number) => number): number => {
+    const idx = shortPool.findIndex((r) => Math.abs(r - len) <= 0.011);
+    if (idx < 0) return 0;
+    const [hit] = shortPool.splice(idx, 1);
+    return form(hit!);
+  };
+  const validRec = (r: unknown): r is [number, number, number, number] =>
+    Array.isArray(r) &&
+    r.length >= 4 &&
+    r.slice(0, 4).every(
+      (v) => typeof v === "number" && Number.isFinite(v),
+    );
+  const stairRecs = Array.isArray(e.contour_stair_treads)
+    ? e.contour_stair_treads.filter(
+        (r) =>
+          Array.isArray(r) &&
+          r.length >= 5 &&
+          (r[0] === 0 || r[0] === 1) &&
+          r.slice(1).every(
+            (v) => typeof v === "number" && v > 0 && Number.isFinite(v),
+          ),
+      )
+    : [];
+  for (const [convexFirst, ...lens] of stairRecs) {
+    const form = trimPath ? e1Form : plainForm;
+    const forms = lens.map(form);
+    let target = forms.reduce((s, v) => s + v, 0);
+    // Convex-shared adjacencies fly one excess, not two;
+    // the concave-shared cap lands once per run.
+    let capDelta = 0;
+    for (let i = 0; i + 1 < lens.length; i++) {
+      const convexAdj = i % 2 === 0 === (convexFirst === 1);
+      if (convexAdj) {
+        target -= Math.min(forms[i]!, forms[i + 1]!);
+      } else if (!trimPath && lens[i]! < d && lens[i + 1]! < d) {
+        capDelta = Math.max(
+          capDelta,
+          forms[i + 1]! - 2 * (d - lens[i + 1]!),
+        );
+      }
+    }
+    target -= Math.max(0, capDelta);
+    let already = 0;
+    for (const len of lens) already += consumeShort(len, form);
+    exact += target - already;
+  }
+  if (contours === 1 && !trimPath) {
+    const landRecs = Array.isArray(e.contour_land_risers)
+      ? e.contour_land_risers.filter(
+          (r) => validRec(r) && r.every((v) => v > 0),
+        )
+      : [];
+    // Notch land tuples already pricing a land (pairinteract
+    // 4-tuples), each side consumed once.
+    const rawNotches = Array.isArray(e.contour_outer_notches)
+      ? (e.contour_outer_notches as unknown as number[][])
+      : [];
+    const usedLand = new Set<string>();
+    for (const [g, riser, w, h] of landRecs) {
+      if (!(w >= 2 * d && h > d)) continue;
+      const target =
+        g < d && riser < d
+          ? Math.min(
+              plainForm(g) + plainForm(riser),
+              (2 - Math.PI / 2) * d + 2 * (d - Math.max(g, riser)),
+            )
+          : plainForm(g) + plainForm(riser);
+      let already = consumeShort(riser, plainForm);
+      for (let ti = 0; ti < rawNotches.length; ti++) {
+        const tuple = rawNotches[ti]!;
+        if (!Array.isArray(tuple) || tuple.length < 4) continue;
+        if (Math.abs(tuple[0]! - w) > 0.011 || Math.abs(tuple[1]! - h) > 0.011) {
+          continue;
+        }
+        const side = [2, 3].find(
+          (s) =>
+            !usedLand.has(`${ti}:${s}`) &&
+            typeof tuple[s] === "number" &&
+            Math.abs(tuple[s]! - g) <= 0.011,
+        );
+        if (side !== undefined) {
+          usedLand.add(`${ti}:${side}`);
+          already += plainForm(g);
+          break;
+        }
+      }
+      exact += target - already;
     }
   }
   // Concave-arc vanish (see above): past d = r the arc drops
@@ -13741,6 +13886,8 @@ export function fixFacingLayers(
         ...(pest.contour_outer_notches ? { contour_outer_notches: [...pest.contour_outer_notches] } : {}),
         ...(pest.contour_outer_channels ? { contour_outer_channels: [...pest.contour_outer_channels] } : {}),
         ...(pest.contour_outer_lobes ? { contour_outer_lobes: pest.contour_outer_lobes.map((r) => [...r]) } : {}),
+        ...(pest.contour_stair_treads ? { contour_stair_treads: [...pest.contour_stair_treads] } : {}),
+        ...(pest.contour_land_risers ? { contour_land_risers: [...pest.contour_land_risers] } : {}),
         ...(pest.contour_kink_joins_out ? { contour_kink_joins_out: [...pest.contour_kink_joins_out] } : {}),
         ...(pest.contour_inward_max_mm !== undefined ? { contour_inward_max_mm: pest.contour_inward_max_mm } : {}),
         // V4.26 exitanchor: the profile est carries the
