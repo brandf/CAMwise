@@ -845,7 +845,6 @@ export interface LayerEstimate {
    * `contour_arcs`; the merge case concatenates per
    * outline. */
   contour_outer_v_notches?: [number, number][];
-<<<<<<< HEAD
   /** Outer-channel trim records (v426nonrecttrimrecord,
    * trimrecord §4.1 / trimvnotch §4.4): one
    * [mouth_mm, length_mm, factor, clearance_mm] record per
@@ -877,6 +876,7 @@ export interface LayerEstimate {
   contour_outer_channels?: [number, number, number, number][];
 =======
    * `contour_arcs`; the merge case concatenates per outline. */
+=======
   /** Short mixed-segment records (v426shortsegmentrecord,
    * trimnotchpairinteract §4.1): one length (mm) per line
    * segment between concave/convex right-angle corners,
@@ -887,7 +887,6 @@ export interface LayerEstimate {
    * the factor. Emitted only when non-empty; merge
    * concatenates per outline. */
   contour_short_segments?: number[];
->>>>>>> e7d0831c (v426shortsegmentrecord M1: RED pins — short mixed segment record (L/mirror/tab/stair/notch-exclusion scan, plain/E1/band/merged/hostile est); census L-step R0.01..3 err -1.363 at d3.175, R=d exact, filled-elsewhere E1(R), stored bench zero contour fields)
   /** Outward kink-join records (v426kinkfinish, kinkstub
    * §4.3): one [δ, dMin, dMax] triple per convex kink
    * junction next to an arc where the generator's OUTWARD

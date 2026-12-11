@@ -1954,6 +1954,23 @@ function kinkJoinWindowsOut(
  * factor price stands. Rectangular notches, two-seg
  * V chains, one-seg bites, and chains overlapping a
  * rectangular notch carry no channel record.
+ * `shortSegments` (v426shortsegmentrecord,
+ * trimnotchpairinteract §4.1) is the mixed-corner segment
+ * record for the same outward contour: one length (mm)
+ * per line segment between a concave and a convex
+ * right-angle corner (turns -90/+90 in either order,
+ * line neighbours), recorded-notch sides and mouth lands
+ * excluded — those belong to the notch record and its
+ * land correction, and a shallow notch's short sides
+ * would double-charge. At length R < d the plain offset
+ * path flies (2-pi/2)d over the factor (L-step R0.01..3
+ * err -1.363 at d 3.175, R = d exact, mirror/staircase/
+ * tab additive); outerContourPerim prices it, with the
+ * trimming-path form when a notch fills. A non-right-
+ * angle mixed segment carries no record — its excess
+ * leaves the plain form by sign and size (slant riser
+ * 15deg reads 0.717 / 2.457 at d 3.175) and stands as
+ * the non-rectangular trim residual.
  * `kinkJoinsOut` (v426kinkfinish, kinkstub §4.3) is the
  * OUTWARD form of the same junction: on the outward offset
  * (outer profile rough/finish) the generator flies a plain
@@ -2385,6 +2402,9 @@ export function contourFactors(segs: ClassSeg[]): {
   // derived for; anything else prices the factor.
   const outerNotches: [number, number, number, number][] = [];
   const notchSegIdx = new Set<number>();
+  // Seg indices a recorded notch owns (mouth lands + sides)
+  // — the shortSegments scan below excludes them.
+  const notchOwned = new Set<number>();
   if (n >= 5) {
     const ws = result.walkSegs;
     const near = (theta: number, target: number): boolean =>
@@ -2434,6 +2454,35 @@ export function contourFactors(segs: ClassSeg[]): {
       notchSegIdx.add(i);
       notchSegIdx.add((i + 1) % n);
       notchSegIdx.add((i + 2) % n);
+      for (const k of [(i + n - 1) % n, i, (i + 2) % n, (i + 3) % n]) {
+        notchOwned.add(k);
+      }
+    }
+  }
+  // Short mixed segments (v426shortsegmentrecord): line
+  // segs whose entry/exit turns read -90/+90 or +90/-90
+  // (winding-normalised, same ~1.1deg tolerance as the
+  // notch scan), line neighbours, notch-owned segs
+  // excluded — read off the chosen walk like the notches.
+  const shortSegments: number[] = [];
+  if (n >= 4) {
+    const ws = result.walkSegs;
+    const near = (theta: number, target: number): boolean =>
+      Math.abs(theta - target) < 0.02;
+    for (let i = 0; i < n; i++) {
+      if (notchOwned.has(i)) continue;
+      const prev = ws[(i + n - 1) % n]!;
+      const cur = ws[i]!;
+      const next = ws[(i + 1) % n]!;
+      if ([prev, cur, next].some((x) => x.kind !== "line")) continue;
+      const entry = sign * prev.turn;
+      const exit = sign * cur.turn;
+      const mixed =
+        (near(entry, -Math.PI / 2) && near(exit, Math.PI / 2)) ||
+        (near(entry, Math.PI / 2) && near(exit, -Math.PI / 2));
+      if (!mixed) continue;
+      const len = Math.hypot(cur.exit.x - cur.entry.x, cur.exit.y - cur.entry.y);
+      if (len > 1e-9) shortSegments.push(len);
     }
   }
   // Per-junction OUTWARD kink-join windows (v426kinkfinish):
@@ -2688,8 +2737,7 @@ export function contourFactors(segs: ClassSeg[]): {
       outerChannels.push([c.w, c.len, c.factor, best + step * 0.75]);
     }
   }
-  return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, kinkJoins, outerNotches, outerVNotches, outerChannels, kinkJoinsOut };
-  return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, kinkJoins, outerNotches, outerVNotches, shortSegments: [], kinkJoinsOut };
+  return { sharp: sign * result.sharp, arcs, round: result.round, roundJoins, kinkJoins, outerNotches, outerVNotches, outerChannels, shortSegments, kinkJoinsOut };
 }
 
 /** Tangent of a segment at one of its ends, in traversal

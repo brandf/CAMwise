@@ -2043,6 +2043,10 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
       // v426nonrecttrimrecord: outer-channel trim records
       // concatenate (per outline), like contour_outer_notches.
       e0.contour_outer_channels = [...(e0.contour_outer_channels ?? []), ...((v as [number, number, number, number][]) ?? [])];
+    } else if (k === "contour_short_segments") {
+      // v426shortsegmentrecord: short mixed-segment records
+      // concatenate (per outline), like contour_outer_notches.
+      e0.contour_short_segments = [...(e0.contour_short_segments ?? []), ...((v as number[]) ?? [])];
     } else if (k === "contour_kink_joins_out") {
       // v426kinkfinish: outward kink-join records concatenate
       // (per outline), like contour_kink_joins.
@@ -6040,6 +6044,12 @@ async function classifySolid(
       pyRound(fexc, 3),
       Math.ceil(clr * 1000) / 1000,
     ]);
+  // Short mixed-segment records (v426shortsegmentrecord):
+  // length per concave/convex segment, rounded like the
+  // other est fields.
+  const contourShortSegments: number[] = contour.shortSegments.map((r) =>
+    pyRound(r, 3),
+  );
   // Outward kink joins (v426kinkfinish): same inward
   // rounding, so the rounded descriptor never subtracts the
   // excess outside the measured window.
@@ -6084,6 +6094,7 @@ async function classifySolid(
   if (contourOuterNotches.length) profEst.contour_outer_notches = contourOuterNotches;
   if (contourOuterVNotches.length) profEst.contour_outer_v_notches = contourOuterVNotches;
   if (contourOuterChannels.length) profEst.contour_outer_channels = contourOuterChannels;
+  if (contourShortSegments.length) profEst.contour_short_segments = contourShortSegments;
   if (contourKinkJoinsOut.length) profEst.contour_kink_joins_out = contourKinkJoinsOut;
   // V4.24 E3 entry/exit redesign: the profile's entry anchor —
   // the design loop's farthest point + outward unit (the
@@ -6208,6 +6219,7 @@ async function classifySolid(
         ...(contourOuterNotches.length ? { contour_outer_notches: contourOuterNotches.map((r) => [...r] as [number, number, number, number, number]) } : {}),
         ...(contourOuterVNotches.length ? { contour_outer_v_notches: contourOuterVNotches } : {}),
         ...(contourOuterChannels.length ? { contour_outer_channels: contourOuterChannels } : {}),
+        ...(contourShortSegments.length ? { contour_short_segments: contourShortSegments } : {}),
         ...(contourKinkJoinsOut.length ? { contour_kink_joins_out: contourKinkJoinsOut } : {}),
         // V4.24 E3 entry/exit redesign + V4.26 exitanchor:
         // the facing's entry anchor — the design loop's

@@ -4934,6 +4934,32 @@ export function estPocket(
  * too. A non-record trim trigger (V-notch miter/spike
  * regimes, narrowing-bottom partial trim) likewise
  * leaves the shallow delta unsubtracted.
+ * A short mixed segment (contour_short_segments [length],
+ * v426shortsegmentrecord, trimnotchpairinteract §4.1) —
+ * a line segment R between concave/convex right-angle
+ * corners, recorded-notch sides/lands excluded at the
+ * source — flies over the factor when R < d: the plain
+ * path replaces the mouth arc + tread offset (R-d) with
+ * the wall extension + tread, excess (2-pi/2)d constant
+ * in R (L-step R0.01..3 err -1.363 at d 3.175, R = d
+ * exact, mirror/staircase/tab additive, d sweep exact);
+ * in the last 0.05 mm below d the generator keeps the
+ * near-vanishing offset segment and the excess reads
+ * 2(d-R) instead (R3.14 err -0.070). A filling notch on
+ * the same single loop switches to the trimming
+ * offsetter, whose bridge arc extends to the riser
+ * offset line: excess E1(R) = d*acos((d-R)/d) - (pi/2)d
+ * - R + 2d - d*sin(acos((d-R)/d)) (filled-elsewhere R1
+ * err -0.641, grid exact), the wide-deep land form.
+ * Merged layers keep the plain price like the shallow
+ * delta (records concatenate across loops; a filled
+ * notch sharing the loop over-prices by plain - E1(R)
+ * <= 0.429d, bounded). Adjacent short segments / a short
+ * notch land compose only approximately (resid within
+ * ~1.01 mm at d 3.175 on the measured grid — the land
+ * correction owns the land segment at stack). Degenerate
+ * records (non-positive/non-finite/non-array) price
+ * nothing; absent field prices the factor.
  * Stored-bench decision (v426storedestfallback census, pinned
  * in stored_est_fallback.test.ts): all 16 stored PROFILE_THRU
  * ests lack the contour fields (loop_count 1 throughout), and
@@ -5279,6 +5305,26 @@ function outerContourPerim(
         Math.min(factorAfter, cap) - Math.min(factorAfter - fexc, cap);
       exact += -(len - w) + bridge - deltaFactor * d;
       factorAfter -= fexc;
+    }
+  }
+  // Short mixed segments (v426shortsegmentrecord, see the
+  // docstring): plain excess (2-pi/2)d at R < d - 0.05,
+  // 2(d-R) in the band below d; the trimming path (a
+  // filling notch, single loop) reads E1(R) throughout.
+  const shortSegs = Array.isArray(e.contour_short_segments)
+    ? e.contour_short_segments.filter(
+        (r) => typeof r === "number" && r > 0 && Number.isFinite(r),
+      )
+    : [];
+  for (const r of shortSegs) {
+    if (r >= d) continue;
+    if (trimPath) {
+      const a = Math.acos(Math.min(1, Math.max(-1, (d - r) / d)));
+      exact += d * a - (Math.PI / 2) * d - r + 2 * d - d * Math.sin(a);
+    } else if (r < d - 0.05) {
+      exact += (2 - Math.PI / 2) * d;
+    } else {
+      exact += 2 * (d - r);
     }
   }
   // Concave-arc vanish (see above): past d = r the arc drops

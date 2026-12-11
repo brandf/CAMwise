@@ -1950,7 +1950,9 @@ describe("contourFactors shortSegments (v426shortsegmentrecord)", () => {
   test("unequal notch sides carry records (no notch record owns them)", () => {
     const uneq = poly([[0, 0], [100, 0], [100, 50], [54, 50], [54, 49], [46, 49], [46, 40], [0, 40]]);
     expect(contourFactors(uneq).outerNotches).toEqual([]);
-    expect(contourFactors(uneq).shortSegments).toEqual([1, 9]);
+    // Down side 1, bottom 8, up side 9, left land 46 — all
+    // mixed; only the R1 side charges at d 3.175.
+    expect(contourFactors(uneq).shortSegments).toEqual([1, 8, 9, 46]);
   });
 
   test("non-right-angle riser (15deg slant) carries no record", () => {
