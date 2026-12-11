@@ -14,6 +14,7 @@ import { describe, expect, test } from "bun:test";
 import {
   loopShrink,
   filletedTipArcs,
+  kinkedChildContour,
   hairpinArcFactor,
   concaveNotchShrink,
   filletedTipArcs,
@@ -2050,5 +2051,114 @@ describe("contourFactors arcBites (v426arcbitemouth)", () => {
   test("no bite, no record", () => {
     const rect: ClassSeg[] = [line(0, 0, 40, 0), line(40, 0, 40, 20), line(40, 20, 0, 20), line(0, 20, 0, 0)];
     expect(contourFactors(rect).arcBites).toEqual([]);
+  });
+});
+
+// kinkedChildContour (v426kinkedjunctiondetour): the classifier
+// record for a child outline with a kinked (non-tangent) arc
+// junction — base + per-arc [theta, r, dIn, dOut, lenIn,
+// lenOut], winding-normalised. Tangent forms emit nothing (the
+// signed_shrink / tip_arcs siblings own them); arc-arc
+// junctions and poly/circle outlines emit nothing.
+describe("kinkedChildContour (v426kinkedjunctiondetour)", () => {
+  const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg =>
+    ({ kind: "line", p1: { x: x1, y: y1 }, p2: { x: x2, y: y2 } });
+  // Kinked concave notch arc r2 centre (40,42), CCW span
+  // 160deg -> 20deg through the bottom in traversal (theta
+  // -3.840), mouth lines from (44,50) / to (36,50).
+  const kinkNotch: ClassSeg[] = (() => {
+    const r = 2;
+    const c = { x: 40, y: 42 };
+    const e0 = {
+      x: c.x + r * Math.cos((20 * Math.PI) / 180),
+      y: c.y + r * Math.sin((20 * Math.PI) / 180),
+    };
+    const e1 = {
+      x: c.x + r * Math.cos((160 * Math.PI) / 180),
+      y: c.y + r * Math.sin((160 * Math.PI) / 180),
+    };
+    return [
+      line(30, 30, 50, 30), line(50, 30, 50, 50), line(50, 50, 44, 50),
+      line(44, 50, e0.x, e0.y),
+      { kind: "arc", c, r, a0: 160, a1: 20 },
+      line(e1.x, e1.y, 36, 50), line(36, 50, 30, 50), line(30, 50, 30, 30),
+    ];
+  })();
+
+  test("kinked concave notch: base 7.819, arc tuple measured", () => {
+    const k = kinkedChildContour(kinkNotch)!;
+    expect(k.base).toBeCloseTo(7.819, 3);
+    expect(k.arcs.length).toBe(1);
+    const [theta, r, dIn, dOut, lenIn, lenOut] = k.arcs[0]!;
+    expect(theta).toBeCloseTo(-3.839724, 6);
+    expect(r).toBe(2);
+    expect(dIn).toBeCloseTo(0.631195, 6);
+    expect(dOut).toBeCloseTo(0.631195, 6);
+    expect(lenIn).toBeCloseTo(7.617, 3);
+    expect(lenOut).toBeCloseTo(7.617, 3);
+  });
+
+  test("CW-listed outline reads the same record", () => {
+    // Reverse the wire: lines swap ends, the arc keeps its CCW
+    // (a0, a1) span (reverseSegs convention).
+    const cw = [...kinkNotch].reverse().map((s) =>
+      s.kind === "line" ? line(s.p2.x, s.p2.y, s.p1.x, s.p1.y) : s);
+    const k = kinkedChildContour(cw)!;
+    expect(k.base).toBeCloseTo(7.819, 3);
+    expect(k.arcs[0]![0]).toBeCloseTo(-3.839724, 6);
+    expect(k.arcs[0]![2]).toBeCloseTo(0.631195, 6);
+    expect(k.arcs[0]![3]).toBeCloseTo(0.631195, 6);
+  });
+
+  test("scallop r5: mouth turns pi/2, base 6.858", () => {
+    const k = kinkedChildContour([
+      line(20, 30, 60, 30), line(60, 30, 60, 50), line(60, 50, 45, 50),
+      { kind: "arc", c: { x: 40, y: 50 }, r: 5, a0: 180, a1: 0 },
+      line(35, 50, 20, 50), line(20, 50, 20, 30),
+    ])!;
+    expect(k.base).toBeCloseTo(6.858, 3);
+    expect(k.arcs[0]![0]).toBeCloseTo(-Math.PI, 6);
+    expect(k.arcs[0]![2]).toBeCloseTo(Math.PI / 2, 6);
+    expect(k.arcs[0]![3]).toBeCloseTo(Math.PI / 2, 6);
+  });
+
+  test("tangent filleted tip emits nothing (tip_arcs sibling)", () => {
+    // Tri spike hw2 L20 rf0.5, tangent arc junctions.
+    const hw = 2;
+    const L = 20;
+    const rf = 0.5;
+    const alpha = Math.atan2(hw, L);
+    const t = rf / Math.tan(alpha);
+    const sl = Math.hypot(hw, L);
+    const ux = hw / sl;
+    const uy = -L / sl;
+    const tr = { x: 40 + t * ux, y: 50 + L + t * uy };
+    const tl = { x: 40 - t * ux, y: 50 + L + t * uy };
+    const c = { x: 40, y: 50 + L - rf / Math.sin(alpha) };
+    const deg = (p: { x: number; y: number }) =>
+      (Math.atan2(p.y - c.y, p.x - c.x) * 180) / Math.PI;
+    expect(kinkedChildContour([
+      line(30, 30, 50, 30), line(50, 30, 50, 50), line(50, 50, 42, 50),
+      line(42, 50, tr.x, tr.y),
+      { kind: "arc", c, r: rf, a0: deg(tr), a1: deg(tl) },
+      line(tl.x, tl.y, 38, 50), line(38, 50, 30, 50), line(30, 50, 30, 30),
+    ])).toBeNull();
+  });
+
+  test("sharp outline, circle, and arc-arc junction emit nothing", () => {
+    expect(kinkedChildContour([
+      line(30, 30, 50, 30), line(50, 30, 50, 50),
+      line(50, 50, 30, 50), line(30, 50, 30, 30),
+    ])).toBeNull();
+    expect(kinkedChildContour([
+      { kind: "circle", c: { x: 40, y: 40 }, r: 10 },
+    ])).toBeNull();
+    // Two arcs meeting at a kink (no line neighbour).
+    expect(kinkedChildContour([
+      line(30, 30, 50, 30), line(50, 30, 50, 50), line(50, 50, 45, 50),
+      { kind: "arc", c: { x: 40, y: 50 }, r: 5, a0: 0, a1: 90 },
+      { kind: "arc", c: { x: 35, y: 55 }, r: 5, a0: -90, a1: 180 },
+      line(30, 55, 30, 30),
+    ])).toBeNull();
   });
 });

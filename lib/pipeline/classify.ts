@@ -69,7 +69,7 @@ import {
   filletedTipArcs,
   hairpinArcFactor,
   concaveNotchShrink,
-  filletedTipArcs,
+  kinkedChildContour,
   contourFactors,
   pocketNotches,
   sharesEdge,
@@ -5866,6 +5866,33 @@ async function classifySolid(
                 : {
                     tip_arcs: tips.map(
                       ([theta, r]) => [pyRound(theta, 6), pyRound(r, 6)] as [number, number],
+                    ),
+                  };
+            })(),
+            // v426kinkedjunctiondetour: a kinked arc junction
+            // (scallop mouth / kinked notch arc / kinked tip)
+            // flies neither the linear shrink contour nor the
+            // tangent-arc forms — emit kink_base + kink_arcs
+            // (kinkedChildContour) only when a kinked junction
+            // is present, so tangent/sharp child records stay
+            // byte-identical and the siblings' forms are
+            // untouched. Angles 6 dp, radius/lengths 3 dp.
+            ...(() => {
+              const k = kinkedChildContour(q.segs);
+              return k === null
+                ? {}
+                : {
+                    kink_base: pyRound(k.base, 3),
+                    kink_arcs: k.arcs.map(
+                      ([theta, r, dIn, dOut, lenIn, lenOut]) =>
+                        [
+                          pyRound(theta, 6),
+                          pyRound(r, 3),
+                          pyRound(dIn, 6),
+                          pyRound(dOut, 6),
+                          pyRound(lenIn, 3),
+                          pyRound(lenOut, 3),
+                        ] as [number, number, number, number, number, number],
                     ),
                   };
             })(),

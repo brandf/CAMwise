@@ -824,6 +824,154 @@ export function filletedTipArcs(segs: ClassSeg[]): [number, number][] {
   return out;
 }
 
+/** The kinked-junction contour record of a child outline
+ * (v426kinkedjunctiondetour, concavefilletednotch §4.2 +
+ * hairpinfilletedtip §4.2): when a neighbour line meets an arc
+ * non-tangentially (a scallop mouth, a kinked concave notch
+ * arc, a kinked filleted tip) the tangent-arc forms
+ * (signed_shrink / tip_arcs) exclude the outline and the
+ * linear shrink contour mis-prices it both ways — kinked
+ * notch contour 81.879 vs flown 68.091 at d3.175, kinked tip
+ * under-read by a 7.396 constant past r. The flown contour is
+ * perimeter - base*d plus a per-arc regime correction the
+ * estimator derives from [theta, r, dIn, dOut, lenIn, lenOut]
+ * per arc: base = sharp + sum(theta - tan(dIn/2) - tan(dOut/2)),
+ * sharp the junction miter sum 2*tan(turn/2) over the outline
+ * (an arc junction's baseline trim is one line's tan term, not
+ * the line-line pair's 2*tan — the arc span shift carries the
+ * rest, in the correction). Theta is the signed arc sweep and
+ * dIn/dOut the signed junction turns into/out of the arc, all
+ * winding-normalised (CCW-positive: convex arc theta > 0,
+ * concave theta < 0; a CW-listed outline swaps the arc's
+ * in/out junctions and negates its turns). lenIn/lenOut are
+ * the neighbour line lengths (the trim predicate's segment
+ * bounds). Returns null — no field, today's pricing stands —
+ * when no arc junction is kinked (tangent forms are the
+ * siblings'), when any arc is not line-neighboured, on
+ * poly/circle/degenerate/non-closing outlines, on a sharp
+ * hairpin junction (turn past 2.214 — hairpinArcFactor owns
+ * that form), or when base/run leave the plausible range. */
+export function kinkedChildContour(
+  segs: ClassSeg[],
+): { base: number; arcs: [number, number, number, number, number, number][] } | null {
+  const n = segs.length;
+  if (n < 3) return null;
+  for (const s of segs) {
+    if (s.kind === "line") {
+      if (Math.hypot(s.p2.x - s.p1.x, s.p2.y - s.p1.y) <= 1e-9) return null;
+    } else if (s.kind === "arc") {
+      if (!(s.r > 1e-12) || !Number.isFinite(s.r)) return null;
+    } else {
+      return null;
+    }
+  }
+  if (!segs.some((s) => s.kind === "arc")) return null;
+  // Winding from the chord-polygon signed area (contourFactors).
+  let area2 = 0;
+  for (const s of segs) {
+    const [a, b] = segEnds(s);
+    area2 += a.x * b.y - b.x * a.y;
+  }
+  if (Math.abs(area2) <= 1e-9) return null;
+  const sign = area2 < 0 ? -1 : 1;
+  // Walk the segs in wire order (contourFactors chaining: the
+  // first seg's entry is tried both ways, the closing walk is
+  // kept; every junction must actually meet).
+  const run = (firstEntryIsE0: boolean) => {
+    const turns: number[] = [];
+    const sweeps: number[] = [];
+    let cur: Pt | null = null;
+    let firstEntry: Pt | null = null;
+    let lastExit: Pt | null = null;
+    let meets = true;
+    for (let i = 0; i < n; i++) {
+      const s = segs[i]!;
+      const [e0, e1] = segEnds(s);
+      let entryIsE0 = i === 0 ? firstEntryIsE0 : true;
+      if (cur !== null) {
+        const d0 = Math.hypot(e0.x - cur.x, e0.y - cur.y);
+        const d1 = Math.hypot(e1.x - cur.x, e1.y - cur.y);
+        entryIsE0 = d0 <= d1 + 1e-9;
+        if (Math.min(d0, d1) > 1e-6) meets = false;
+      }
+      const entry = entryIsE0 ? e0 : e1;
+      const exit = entryIsE0 ? e1 : e0;
+      if (i === 0) firstEntry = entry;
+      const exitTan = segTangent(s, exit, entryIsE0);
+      const next = segs[(i + 1) % n]!;
+      const [n0, n1] = segEnds(next);
+      const nd0 = Math.hypot(n0.x - exit.x, n0.y - exit.y);
+      const nd1 = Math.hypot(n1.x - exit.x, n1.y - exit.y);
+      const nextEntryIsE0 = nd0 <= nd1 + 1e-9;
+      const nextEntryTan = segTangent(next, nextEntryIsE0 ? n0 : n1, nextEntryIsE0);
+      turns.push(Math.atan2(
+        exitTan.x * nextEntryTan.y - exitTan.y * nextEntryTan.x,
+        exitTan.x * nextEntryTan.x + exitTan.y * nextEntryTan.y,
+      ));
+      if (s.kind === "arc") {
+        let sweep = pyMod(s.a1 - s.a0, 360);
+        if (sweep === 0) sweep = 360;
+        const rad = (sweep * Math.PI) / 180;
+        sweeps.push(entryIsE0 ? rad : -rad);
+      } else {
+        sweeps.push(0);
+      }
+      cur = exit;
+      lastExit = exit;
+    }
+    const closes =
+      meets &&
+      firstEntry !== null &&
+      lastExit !== null &&
+      Math.hypot(lastExit.x - firstEntry.x, lastExit.y - firstEntry.y) <= 1e-6;
+    return { turns, sweeps, closes };
+  };
+  const first = run(true);
+  const result = first.closes ? first : run(false);
+  if (!result.closes) return null;
+  let sharp = 0;
+  for (const t of result.turns) {
+    if (Math.abs(t) > 2.214) return null;
+    sharp += 2 * Math.tan((sign * t) / 2);
+  }
+  const lineLen = (s: ClassSeg): number =>
+    s.kind === "line" ? Math.hypot(s.p2.x - s.p1.x, s.p2.y - s.p1.y) : 0;
+  const arcs: [number, number, number, number, number, number][] = [];
+  let kinked = false;
+  let base = sharp;
+  for (let i = 0; i < n; i++) {
+    const s = segs[i]!;
+    if (s.kind !== "arc") continue;
+    const prev = segs[(i + n - 1) % n]!;
+    const next = segs[(i + 1) % n]!;
+    if (prev.kind !== "line" || next.kind !== "line") return null;
+    const theta = sign * result.sweeps[i]!;
+    if (!(Math.abs(theta) > 1e-9 && Math.abs(theta) < 2 * Math.PI)) return null;
+    // Junction turns into/out of the arc in CCW traversal: on a
+    // CW-listed outline the listed in/out junctions swap roles
+    // and their turns negate (reversing traversal negates the
+    // turn at a vertex), and the neighbour lengths swap with
+    // them.
+    const turnIn = result.turns[(i + n - 1) % n]!;
+    const turnOut = result.turns[i]!;
+    const dIn = sign > 0 ? turnIn : -turnOut;
+    const dOut = sign > 0 ? turnOut : -turnIn;
+    const lenIn = sign > 0 ? lineLen(prev) : lineLen(next);
+    const lenOut = sign > 0 ? lineLen(next) : lineLen(prev);
+    if (Math.abs(dIn) > 1e-4 || Math.abs(dOut) > 1e-4) kinked = true;
+    const arcRun = theta + dIn + dOut;
+    if (theta > 0 && Math.abs(2 * Math.tan(arcRun / 2)) > DEGENERATE_SHRINK_CAP) {
+      return null;
+    }
+    base += theta - Math.tan(dIn / 2) - Math.tan(dOut / 2);
+    arcs.push([theta, s.r, dIn, dOut, lenIn, lenOut]);
+  }
+  if (!kinked || !Number.isFinite(base) || Math.abs(base) > DEGENERATE_SHRINK_CAP) {
+    return null;
+  }
+  return { base, arcs };
+}
+
 /** Distance from a point to one classifier segment's TRUE shape
  * (lines and arcs honoured — the radial foot when the projection
  * falls inside the span, else the nearer endpoint; a circle reads

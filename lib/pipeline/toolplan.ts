@@ -1554,6 +1554,189 @@ function guardedDescriptorLayer(layer: PlanInputLayer): PlanInputLayer {
  * prices the filled contour (slot + tri notch: filled
  * 146.170 - 8.794*3.175 = 118.250 flown). A non-positive
  * contour prices nothing (the caller skips it). */
+/** One kinked arc junction's correction to the kink_base
+ * contour (v426kinkedjunctiondetour): the offset neighbour
+ * line meets the offset arc at a shifted angle, so the line
+ * trim and the arc span shift differ from the baseline's
+ * tan(delta/2) line term. Local frame: arc entry/exit at
+ * angle 0, s = sign(theta) (+1 convex, -1 concave), rho the
+ * offset radius. The intersection extension a solves
+ * a^2 - 2*s*r*sin(delta)*a - 2*s*r*d*(1-cos(delta)) = 0 (root
+ * near 0); a negative discriminant is the detour regime (the
+ * offset line misses the offset arc — the generator joins
+ * around the vertex, sweep delta or 2pi+delta), as is a
+ * candidate outside the offsetter's join tolerance
+ * (2d + 5 beyond the segment ends). */
+function kinkJunctionCorrection(
+  s: number, r: number, delta: number, d: number, side: "in" | "out",
+  len: number,
+): { corr: number; ext: number } | null {
+  if (Math.abs(delta) < 1e-12) return { corr: 0, ext: 0 };
+  const rho = r - s * d;
+  const disc = r * r * Math.sin(delta) ** 2 - 2 * s * r * d * (1 - Math.cos(delta));
+  if (disc < 0) return null;
+  const aIn =
+    -s * r * Math.sin(delta) +
+    s * Math.sign(Math.sin(delta)) * Math.sqrt(disc);
+  let corr: number;
+  let ext: number;
+  let shift: number;
+  if (side === "in") {
+    const ux = s > 0 ? Math.sin(delta) : -Math.sin(delta);
+    const uy = s > 0 ? Math.cos(delta) : -Math.cos(delta);
+    const nx = s > 0 ? -Math.cos(delta) : Math.cos(delta);
+    const ny = s > 0 ? Math.sin(delta) : -Math.sin(delta);
+    shift = Math.atan2(d * ny + aIn * uy, r + d * nx + aIn * ux);
+    corr = aIn + d * Math.tan(delta / 2) - s * rho * shift;
+    ext = aIn;
+  } else {
+    const b = -aIn;
+    const ux = s > 0 ? -Math.sin(delta) : Math.sin(delta);
+    const uy = s > 0 ? Math.cos(delta) : -Math.cos(delta);
+    const nx = s > 0 ? -Math.cos(delta) : Math.cos(delta);
+    const ny = s > 0 ? -Math.sin(delta) : Math.sin(delta);
+    shift = Math.atan2(d * ny + b * uy, r + d * nx + b * ux);
+    corr = -b + d * Math.tan(delta / 2) + s * rho * shift;
+    ext = b;
+  }
+  const joinTol = 2 * d + 5;
+  if (ext > joinTol || ext < -len - joinTol || Math.abs(shift) * rho > joinTol) {
+    return null;
+  }
+  return { corr, ext };
+}
+
+/** The kinked-junction child contour (v426kinkedjunctiondetour,
+ * concavefilletednotch §4.2 + hairpinfilletedtip §4.2):
+ * perimeter - kink_base*toolR plus each arc's regime
+ * correction — intersect (offset line meets offset arc),
+ * detour (join arc around the vertex when it misses), trim
+ * (the neighbour offset lines cross on their segments and
+ * drop the arc before it vanishes, the generator's trim-arcs
+ * predicate mirrored locally), and vanish (toolR >= r: the
+ * neighbour lines miter at their virtual corner, contour
+ * slope 2*tan(run/2) with the constant extension
+ * extIn + extOut - r*theta past r). Exact (err 0.0000) on
+ * every kinked form flown in the census; tangent arcs in the
+ * same outline ride the same formula (their corrections are
+ * the vanish term), so a mixed outline needs no sibling
+ * composition — this branch prices the whole contour when a
+ * kinked junction is present, under hairpin precedence. A
+ * hostile/absent record (non-finite, out-of-range, all-tangent,
+ * a vanish miter outside the join tolerance) is no signal and
+ * returns null: today's linear/Steiner pricing stands. */
+function kinkedChildContourLength(
+  child: ChildOuterRecord, toolR: number,
+): number | null {
+  const base = child.kink_base;
+  const arcs = child.kink_arcs;
+  if (
+    typeof base !== "number" || !Number.isFinite(base) || Math.abs(base) > 1000 ||
+    !Array.isArray(arcs) || arcs.length === 0 || arcs.length > 64
+  ) {
+    return null;
+  }
+  let kinked = false;
+  let corr = 0;
+  for (const arc of arcs) {
+    if (!Array.isArray(arc) || arc.length !== 6) return null;
+    const [theta, r, dIn, dOut, lenIn, lenOut] = arc;
+    if (
+      ![theta, r, dIn, dOut, lenIn, lenOut].every(
+        (v) => typeof v === "number" && Number.isFinite(v),
+      ) ||
+      !(Math.abs(theta!) > 1e-9 && Math.abs(theta!) < 2 * Math.PI) ||
+      !(r! > 0 && r! <= 1000) ||
+      Math.abs(dIn!) > 2.214 || Math.abs(dOut!) > 2.214 ||
+      !(lenIn! > 0 && lenIn! <= 1e6) || !(lenOut! > 0 && lenOut! <= 1e6)
+    ) {
+      return null;
+    }
+    if (Math.abs(dIn!) > 1e-4 || Math.abs(dOut!) > 1e-4) kinked = true;
+    const s = Math.sign(theta!);
+    const d = toolR;
+    // Neighbour-line virtual corner (vanish/trim geometry, arc
+    // entry at angle 0, exit at theta, centre at the origin).
+    const ein = { x: r!, y: 0 };
+    const eout = { x: r! * Math.cos(theta!), y: r! * Math.sin(theta!) };
+    const ain = Math.PI / 2 - dIn!;
+    const aout = theta! + Math.PI / 2 + dOut!;
+    const uin = { x: Math.cos(ain), y: Math.sin(ain) };
+    const uout = { x: Math.cos(aout), y: Math.sin(aout) };
+    const det = uin.x * -uout.y - uin.y * -uout.x;
+    if (Math.abs(det) < 1e-12) return null;
+    const dx0 = eout.x - ein.x;
+    const dy0 = eout.y - ein.y;
+    const extIn = (dx0 * -uout.y - dy0 * -uout.x) / det;
+    const extOut = -((uin.x * dy0 - uin.y * dx0) / det);
+    const arcRun = theta! + dIn! + dOut!;
+    const vanishCorr =
+      -(-Math.tan(dIn! / 2) - Math.tan(dOut! / 2) +
+        2 * Math.tan(arcRun / 2) - theta!) * d +
+      (extIn + extOut - r! * theta!);
+    if (s > 0) {
+      if (Math.abs(2 * Math.tan(arcRun / 2)) > 1000) return null;
+      // Trim/vanish miter point of the neighbour offset lines.
+      const nin = { x: -uin.y, y: uin.x };
+      const nout = { x: -uout.y, y: uout.x };
+      const ax = ein.x + d * nin.x;
+      const ay = ein.y + d * nin.y;
+      const bx = eout.x + d * nout.x;
+      const by = eout.y + d * nout.y;
+      const t = ((bx - ax) * -uout.y - (by - ay) * -uout.x) / det;
+      const u = (uin.x * (by - ay) - uin.y * (bx - ax)) / det;
+      if (d >= r!) {
+        // Vanish: the miter must sit within the join tolerance
+        // of both neighbour segments, else the generator detours
+        // around the entry vertex (unmodelled — price as today).
+        const joinTol = 2 * d + 5;
+        if (t > joinTol || t < -lenIn! - joinTol ||
+            u < -joinTol || u > lenOut! + joinTol) {
+          return null;
+        }
+        corr += vanishCorr;
+        continue;
+      }
+      const ji = kinkJunctionCorrection(s, r!, dIn!, d, "in", lenIn!);
+      const jo = kinkJunctionCorrection(s, r!, dOut!, d, "out", lenOut!);
+      if (ji !== null && jo !== null) {
+        const px = ax + t * uin.x;
+        const py = ay + t * uin.y;
+        const rel = ((Math.atan2(py, px) % (2 * Math.PI)) + 2 * Math.PI) %
+          (2 * Math.PI);
+        const distArc = rel <= theta!
+          ? Math.abs(Math.hypot(px, py) - r!)
+          : Math.min(
+              Math.hypot(px - ein.x, py - ein.y),
+              Math.hypot(px - eout.x, py - eout.y),
+            );
+        if (
+          t <= ji.ext + 0.01 && t >= -lenIn! - 0.01 &&
+          u >= jo.ext - 0.01 && u <= lenOut! + 0.01 &&
+          distArc >= d - 0.05
+        ) {
+          corr += vanishCorr;
+          continue;
+        }
+        corr += ji.corr + jo.corr;
+        continue;
+      }
+      const detour = (delta: number): number =>
+        d * Math.tan(delta / 2) + d * (delta > 0 ? delta : 2 * Math.PI + delta);
+      corr += (ji?.corr ?? detour(dIn!)) + (jo?.corr ?? detour(dOut!));
+      continue;
+    }
+    const ji = kinkJunctionCorrection(s, r!, dIn!, d, "in", lenIn!);
+    const jo = kinkJunctionCorrection(s, r!, dOut!, d, "out", lenOut!);
+    const detour = (delta: number): number =>
+      d * Math.tan(delta / 2) + d * (delta > 0 ? delta : 2 * Math.PI + delta);
+    corr += (ji?.corr ?? detour(dIn!)) + (jo?.corr ?? detour(dOut!));
+  }
+  if (!kinked || !Number.isFinite(corr)) return null;
+  const contour = child.perimeter_mm - base * toolR + corr;
+  return Number.isFinite(contour) ? contour : null;
+}
+
 function childContourLength(
   child: ChildOuterRecord,
   toolR: number,
@@ -1567,8 +1750,17 @@ function childContourLength(
   if (hairpinValid && toolR >= dMin) {
     return perim - factor * toolR;
   }
-  // Trim knots are measured P(d): tip vanish already in
-  // them, so they price before signed/tip add-backs.
+  // Kinked-junction regime (v426kinkedjunctiondetour)
+  // after hairpin precedence, before trim/signed/tip
+  // baselines: a kinked arc's detour is its own form and
+  // must not also collect trim-knot or tip add-backs.
+  const kinked = kinkedChildContourLength(child, toolR);
+  if (kinked !== null) return kinked;
+  // Trim-event piecewise contour (v426trimregimepiecewise)
+  // when the child carries measured knots and no hairpin
+  // excursion prices above: the trimmed contour the
+  // generator flies, both signs. The Steiner crossing
+  // fallback below stands only without plausible events.
   if (plausibleTrimEvents(child.trim_events, child.perimeter_mm)) {
     return trimContourLen(child.perimeter_mm, child.shrink, toolR, child.trim_events);
   }

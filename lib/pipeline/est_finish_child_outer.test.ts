@@ -778,8 +778,10 @@ describe("estFinish: filleted hairpin tip arc-vanish add-back", () => {
   });
 
   test("scallop r5: EM6.35 flown 98.694, not linear 100.308", () => {
+    // Record rounding (base 6.858 vs exact 6.858407) moves the
+    // contour by 0.0013: measured incr 7.551.
     expect(incr(child(125.708, 8, 7.5, undefined, scallop)))
-      .toBeCloseTo(7.55, 3);
+      .toBeCloseTo(7.551, 3);
   });
 
   test("scallop r5: EM3.175 flown 112.002 (+1.006 contour err removed)", () => {
