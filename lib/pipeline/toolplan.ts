@@ -5847,7 +5847,10 @@ function outerContourPerim(
     .map(([, r]) => r);
   let biteCorrection = 0;
   let biteApplied = 0;
-  for (const rec of e.contour_arc_bites ?? []) {
+  // Hostile stored/hand shape (verifier §5): a non-array list
+  // or record prices nothing, like hostile values below.
+  for (const rec of Array.isArray(e.contour_arc_bites) ? e.contour_arc_bites : []) {
+    if (!Array.isArray(rec)) continue;
     const [r, turnA, turnB, L1, L2, farPrev, farNext] = rec;
     if (
       ![r, turnA, turnB, L1, L2, farPrev, farNext].every(Number.isFinite) ||

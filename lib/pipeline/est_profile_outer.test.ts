@@ -1448,4 +1448,12 @@ describe("estProfile/estFinish semicircular bite neighbour record (v426arcbitemo
       expect(estFinish(L, makeEndmill(12.7, st), st)).toBeCloseTo(12.007, 3);
     }
   });
+
+  test("hostile record shape prices nothing, never throws: cap 21.518/12.007 (verifier §5)", () => {
+    for (const bites of [[null], { a: 1 }, "x", [42]]) {
+      const L = sym({ contour_arc_bites: bites });
+      expect(estProfile(L, makeEndmill(12.7, st), st)).toBeCloseTo(21.518, 3);
+      expect(estFinish(L, makeEndmill(12.7, st), st)).toBeCloseTo(12.007, 3);
+    }
+  });
 });

@@ -61,6 +61,20 @@ describe("mergeLayerEstimate (addLayer est fold)", () => {
     expect("corner_angles_deg" in fresh).toBe(false);
   });
 
+  test("hostile contour_arc_bites merge: array-only concat, never throws (v426arcbitemouth verifier §5)", () => {
+    const rec: [number, number, number, number, number, number, number] =
+      [5, 1.571, 1.571, 15, 15, 1.571, 1.571];
+    const e0: LayerEstimate = { contour_arc_bites: [rec] };
+    mergeLayerEstimate(e0, { contour_arc_bites: { a: 1 } } as never);
+    expect(e0.contour_arc_bites).toEqual([rec]);
+    const hostile: LayerEstimate = { contour_arc_bites: { a: 1 } } as never;
+    mergeLayerEstimate(hostile, { contour_arc_bites: [rec] });
+    expect(hostile.contour_arc_bites).toEqual([rec]);
+    const both: LayerEstimate = { contour_arc_bites: [rec] };
+    mergeLayerEstimate(both, { contour_arc_bites: [rec] });
+    expect(both.contour_arc_bites).toEqual([rec, rec]);
+  });
+
   test("bbox unions and shrink adds", () => {
     const e0: LayerEstimate = { bbox_mm: [0, 0, 10, 10], shrink: 4 };
     mergeLayerEstimate(e0, { bbox_mm: [5, -2, 20, 8], shrink: 6 });

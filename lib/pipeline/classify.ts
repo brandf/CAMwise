@@ -2063,7 +2063,12 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
     } else if (k === "contour_arc_bites") {
       // v426arcbitemouth: bite neighbour records concatenate
       // (per outline), like contour_kink_joins_out.
-      e0.contour_arc_bites = [...(e0.contour_arc_bites ?? []), ...((v as [number, number, number, number, number, number, number][]) ?? [])];
+      // Array-only concat (verifier §5): a hostile non-array
+      // side contributes nothing instead of throwing on spread.
+      e0.contour_arc_bites = [
+        ...(Array.isArray(e0.contour_arc_bites) ? e0.contour_arc_bites : []),
+        ...(Array.isArray(v) ? (v as [number, number, number, number, number, number, number][]) : []),
+      ];
     } else if (k === "island_count") {
       // V4.24 slice 3: island counts add (per pocket), like V3
       // (step_to_vcarve.py est merge) — a merged layer with any
