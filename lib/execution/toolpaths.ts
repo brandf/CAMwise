@@ -577,7 +577,7 @@ function tabbedContourMoves(segs: Seg[], zBot: number, thickness: number, spans:
 }
 
 // ---------------------------------------------------------------- job model
-type JobTool = { id: string; kind: string; dia_mm: number; feed_mm_s: number; plunge_mm_s: number; spindle_rpm: number; stepdown_mm: number; stepover_mm: number; corner_radius_mm?: number | null; angle_deg?: number | null };
+type JobTool = { id: string; kind: string; dia_mm: number; feed_mm_s: number; plunge_mm_s: number; spindle_rpm: number; stepdown_mm: number; stepover_mm: number; corner_radius_mm?: number | null; angle_deg?: number | null; neck_dia_mm?: number | null; head_dia_mm?: number | null; head_height_mm?: number | null; head_bottom_mm?: number | null };
 type PlanLayer = { operation: string; kind: string; layer: string; tool_id: string; allowance_mm: number; allowance_by_loop_mm?: unknown; overcut_mm_per_side?: number; floor_stock_mm?: number; cut_direction?: CutDirection; tabs: { count: number; length_mm: number; thickness_mm: number } | null };
 type JobLayer = { layer: string; operation: string; part: string; start_depth: number; cut_depth: number; floor_z?: number | null; centres?: [number, number][]; diameter?: number; est?: Record<string, number>; depends_on?: string | null; surface?: FinishSurface };
 // z_top is the part's own height (from job.json); top_z is the
@@ -626,6 +626,11 @@ function zLevels(zTop: number, zBot: number, stepdown: number): number[] {
 const BORE_RAPID_APPROACH_MM = 1.0;
 
 function buildDrill(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart, clearanceZ: number, rapidDown = false): ToolpathEntry {
+  // Malformed kinds refuse (v426malformedkindgen): bore and
+  // peck drill never read the profile, so a v-bit with no
+  // angle, a t-slot with no dims, an unknown kind, or a
+  // bull-nose with no corner radius flew as a flat disc.
+  validatePlanTool(tool);
   const zTop = part.top_z;
   const zBot = zTop - layer.start_depth - layer.cut_depth;
   const centres = (layer.centres ?? []).map(([x, y]) => ({ x, y })).sort((a, b) => a.x - b.x || a.y - b.y);
@@ -649,12 +654,6 @@ function buildDrill(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPa
     // envelope above zBot + rc and the bottom fillet below it
     // are pitch-independent — clamping the pitch up to rc only
     // coarsens the helix. estBore mirrors this raw pitch.
-    // A bull-nose still needs its corner radius recorded
-    // (v426bullfacingclampgen): the bottom fillet is rc
-    // geometry, and pocket/profile refuse a bull-nose with a
-    // missing/invalid rc via toolProfile — validate here too
-    // so the generator never emits a bore for a guessed tool.
-    if (tool.kind === "bull-nose") toolProfile(tool);
     const pitch = tool.stepdown_mm;
     const depth = zTop - zBot;
     // Rapid-down: helix only the cut depth, starting on the pocket
@@ -972,6 +971,37 @@ function chordBoundaryGap(a: Pt, b: Pt, loop: Loop): number {
 // Floor radius: the radius the tool cuts at the tip plane.
 // Flat R; bull-nose R - rc (the flat middle disc); ball-nose /
 // V-bit 0 (no flat at the tip).
+/** Validation only: refuse a plan tool whose kind profile
+ * cannot be constructed (v-bit missing/invalid angle_deg,
+ * t-slot missing/invalid dims, bull-nose missing/invalid
+ * corner_radius_mm, unknown/empty/case-variant kind, unusable
+ * dia_mm) — the same profileForPlanTool throw pocket/profile
+ * surface via toolEffectiveStepdownMm, so refusal is uniform
+ * across builders (plain throw -> internal_error; a named
+ * tool_invalid code is a separate deliberate slice).
+ * Facing/bore/drill call this because they never read the
+ * profile themselves (v426malformedkindgen; subsumes the
+ * bull-nose-only facing/bore guard). T-slot dims are
+ * forwarded HERE so a t-slot with valid recorded dims is
+ * recognised as well-formed; toolProfile deliberately does
+ * not forward them, so pocket/profile keep refusing every
+ * t-slot — widening their acceptance to a re-entrant tool
+ * is a separate decision. Result discarded: valid kinds fly
+ * byte-identical, estimators keep pricing raw. */
+function validatePlanTool(tool: JobTool): void {
+  profileForPlanTool({
+    id: tool.id,
+    kind: tool.kind,
+    dia_mm: tool.dia_mm,
+    corner_radius_mm: tool.corner_radius_mm ?? null,
+    angle_deg: tool.angle_deg ?? null,
+    neck_dia_mm: tool.neck_dia_mm ?? null,
+    head_dia_mm: tool.head_dia_mm ?? null,
+    head_height_mm: tool.head_height_mm ?? null,
+    head_bottom_mm: tool.head_bottom_mm ?? null,
+  });
+}
+
 export function toolProfile(tool: JobTool): ToolProfile {
   return profileForPlanTool({
     id: tool.id,
@@ -3120,6 +3150,11 @@ export function facingRaster(
 }
 
 function buildFacing(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobPart, clearanceZ: number, stockTop: number, loops: Loop[]): ToolpathEntry[] {
+  // Malformed kinds refuse (v426malformedkindgen), as in
+  // buildDrill: facing never reads the profile, so malformed
+  // kinds flew as a flat disc. Valid kinds are unchanged —
+  // the raw-stepdown decision below stands.
+  validatePlanTool(tool);
   const zTop = stockTop;
   const zBot = part.top_z;
   const toolR = tool.dia_mm / 2;
@@ -3141,12 +3176,6 @@ function buildFacing(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
   // stepdown — a bull-nose torus rim at the outline (heightAt(R)
   // = rc) is final-level geometry a clamp cannot change, only
   // the level count. estFacing mirrors this raw stepdown.
-  // A bull-nose still needs its corner radius recorded
-  // (v426bullfacingclampgen): that rim is rc geometry, and
-  // pocket/profile refuse a bull-nose with a missing/invalid
-  // rc via toolProfile — validate here too so the generator
-  // never emits facing for a guessed tool.
-  if (tool.kind === "bull-nose") toolProfile(tool);
   const levels = zLevels(zTop, zBot, tool.stepdown_mm);
   if (!levels.length) {
     skipped.push({ loop: -1, reason: "zero_depth", detail: `facing ${layer.layer} has no depth (top ${zTop} bottom ${zBot})` });
