@@ -7523,6 +7523,31 @@ async function classifySolid(
               const kj = islandKinkJoinsOut(innerSegs);
               return kj.length ? { kink_joins_out: kj } : {};
             })(),
+            // v426discclipislandshape: the island outline for
+            // the estimator's ring clip, emitted only when the
+            // record proves neither circle nor rectangle (the
+            // disc model is exact / shape-true there) and the
+            // stream is small — a 40x16 slit island in a
+            // circular outer priced -43.520 s under the disc
+            // model (islandchordprice §4.1).
+            ...(() => {
+              const iw = Math.max(...ixs) - Math.min(...ixs);
+              const ih = Math.max(...iys) - Math.min(...iys);
+              const per = segsPerimeter(innerSegs);
+              const tol = Math.max(0.01, 0.002 * per);
+              const provenCircle =
+                Math.abs(iw - ih) <= Math.max(0.01, 0.002 * iw) &&
+                Math.abs(per - Math.PI * iw) <= tol;
+              const provenRect =
+                iw > 0 && ih > 0 && Math.abs(per - 2 * (iw + ih)) <= tol;
+              if (provenCircle || provenRect || innerSegs.length > 32) return {};
+              const polyPts = innerSegs.reduce(
+                (n, sg) => n + (sg.kind === "poly" ? sg.pts.length : 0),
+                0,
+              );
+              if (polyPts > 128) return {};
+              return { clip_outline: outlineSegRecords(innerSegs) };
+            })(),
           });
         }
         addLayer(name, "pocket", p.start, p.cut, innerSegs);

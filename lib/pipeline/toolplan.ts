@@ -4493,6 +4493,13 @@ interface IslandEntry {
    * planar traversal (1x) plus the inter-ring feed at depth
    * (pitch x ringFeedFactor), in mm. */
   chain: number[];
+  /** Forward-chord flat excess (v426discclipislandshape):
+   * a vanished-contour island run whose end->second-vertex
+   * chord keeps clip clearance flattens FORWARD (generator
+   * kookgougeislandchord exception): flat = chord + len -
+   * firstSeg instead of len, ending at the run end. The
+   * excess chord - firstSeg rides here; absent = backward. */
+  flatExtra?: number;
   /** Entry start = the first item's start; entry end = the
    * last item's start (every item is a closed loop or a run
    * whose backward flat ends at its start). */
@@ -6052,8 +6059,290 @@ function estPocketIsland(
   type RingClass =
     | { kind: "closed" }
     | { kind: "empty" }
-    | { kind: "runs"; runs: { len: number; start: { x: number; y: number } }[] };
+    | { kind: "runs"; runs: { len: number; start: { x: number; y: number }; end?: { x: number; y: number }; flatExtra?: number }[] };
+  // Island outline keep zone (v426discclipislandshape): the
+  // classifier-emitted clip_outline as a polygon (arcs
+  // sampled to <= 0.005 mm sagitta), or null — absent /
+  // malformed / perim-or-bbox-disagreeing outlines keep the
+  // disc model byte-identically, never invented geometry.
+  const clipPoly: { x: number; y: number }[] | null = (() => {
+    const recs = isl.clip_outline;
+    if (!Array.isArray(recs) || recs.length === 0 || recs.length > 64) return null;
+    const fin = (...vs: number[]) =>
+      vs.every((v) => typeof v === "number" && Number.isFinite(v));
+    const pts: { x: number; y: number }[] = [];
+    const push = (x: number, y: number) => {
+      const last = pts[pts.length - 1];
+      if (!last || Math.hypot(x - last.x, y - last.y) > 1e-9) pts.push({ x, y });
+    };
+    for (const r of recs) {
+      if (!Array.isArray(r)) return null;
+      if (r[0] === "L") {
+        if (r.length !== 5 || !fin(r[1], r[2], r[3], r[4])) return null;
+        push(r[1], r[2]);
+        push(r[3], r[4]);
+      } else if (r[0] === "A") {
+        if (r.length !== 6 || !fin(r[1], r[2], r[3], r[4], r[5]) || r[3] <= 0) return null;
+        const a0 = (r[4] * Math.PI) / 180;
+        let span = ((r[5] - r[4]) * Math.PI) / 180;
+        span = ((span % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI) || 2 * Math.PI;
+        const step = 2 * Math.acos(Math.max(-1, 1 - 0.005 / r[3]));
+        const n = Math.min(256, Math.max(2, Math.ceil(span / Math.max(step, 1e-6))));
+        for (let i = 0; i <= n; i++) {
+          const a = a0 + (span * i) / n;
+          push(r[1] + r[3] * Math.cos(a), r[2] + r[3] * Math.sin(a));
+        }
+      } else if (r[0] === "P") {
+        const vs = r.slice(1) as number[];
+        if (vs.length < 6 || vs.length % 2 !== 0 || !fin(...vs)) return null;
+        for (let i = 0; i + 1 < vs.length; i += 2) push(vs[i]!, vs[i + 1]!);
+      } else {
+        return null;
+      }
+      if (pts.length > 512) return null;
+    }
+    if (pts.length > 1) {
+      const f = pts[0]!;
+      const l = pts[pts.length - 1]!;
+      if (Math.hypot(f.x - l.x, f.y - l.y) <= 0.02) pts.pop();
+    }
+    if (pts.length < 3) return null;
+    let per = 0;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i]!;
+      const b = pts[(i + 1) % pts.length]!;
+      per += Math.hypot(b.x - a.x, b.y - a.y);
+      x0 = Math.min(x0, a.x); y0 = Math.min(y0, a.y);
+      x1 = Math.max(x1, a.x); y1 = Math.max(y1, a.y);
+    }
+    const bb = isl.bbox_mm;
+    if (
+      Math.abs(x0 - bb[0]) > 0.02 || Math.abs(y0 - bb[1]) > 0.02 ||
+      Math.abs(x1 - bb[2]) > 0.02 || Math.abs(y1 - bb[3]) > 0.02 ||
+      Math.abs(per - isl.perim_mm) > Math.max(0.1, 0.01 * isl.perim_mm)
+    ) {
+      return null;
+    }
+    return pts;
+  })();
+  // Kept arcs of a circular ring against the outline keep
+  // zone: candidate angles where the ring crosses the zone
+  // boundary (edge offset lines, vertex circles of radius
+  // |g|; edge crossings when g <= 0), midpoint islandKeep
+  // test (outside polygon and >= g from every edge).
+  const classifyOutline = (
+    set: RingSet,
+    rK: number,
+  ):
+    | { kind: "closed" }
+    | { kind: "empty" }
+    | {
+        kind: "runs";
+        runs: {
+          len: number;
+          start: { x: number; y: number };
+          end: { x: number; y: number };
+          flatExtra: number;
+        }[];
+      } => {
+    const poly = clipPoly!;
+    const g = wallOff - 0.01;
+    const cand: number[] = [0];
+    const addAngle = (a: number) =>
+      cand.push(((a % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI));
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i]!;
+      const b = poly[(i + 1) % poly.length]!;
+      const ex = b.x - a.x;
+      const ey = b.y - a.y;
+      const el = Math.hypot(ex, ey);
+      if (el <= 1e-12) continue;
+      const nx = -ey / el;
+      const ny = ex / el;
+      for (const d of g > 0 ? [g, -g] : [0]) {
+        const rhs = d + (a.x - set.cx) * nx + (a.y - set.cy) * ny;
+        if (Math.abs(rhs) > rK) continue;
+        const base = Math.atan2(ny, nx);
+        const off = Math.acos(Math.max(-1, Math.min(1, rhs / rK)));
+        for (const th of [base + off, base - off]) {
+          const px = set.cx + rK * Math.cos(th);
+          const py = set.cy + rK * Math.sin(th);
+          const s = ((px - a.x) * ex + (py - a.y) * ey) / el;
+          if (s >= -1e-9 && s <= el + 1e-9) addAngle(th);
+        }
+      }
+      if (g > 0) {
+        const dx = a.x - set.cx;
+        const dy = a.y - set.cy;
+        const dc = Math.hypot(dx, dy);
+        if (dc > 1e-12 && Math.abs(rK - g) <= dc && dc <= rK + g) {
+          const cosA = Math.max(
+            -1,
+            Math.min(1, (rK * rK + dc * dc - g * g) / (2 * rK * dc)),
+          );
+          const phi = Math.atan2(dy, dx);
+          const alpha = Math.acos(cosA);
+          addAngle(phi + alpha);
+          addAngle(phi - alpha);
+        }
+      }
+    }
+    cand.sort((m, n) => m - n);
+    const keptAt = (th: number): boolean => {
+      const px = set.cx + rK * Math.cos(th);
+      const py = set.cy + rK * Math.sin(th);
+      let inside = false;
+      for (let i = 0; i < poly.length; i++) {
+        const a = poly[i]!;
+        const b = poly[(i + 1) % poly.length]!;
+        if (
+          a.y > py !== b.y > py &&
+          px < ((b.x - a.x) * (py - a.y)) / (b.y - a.y) + a.x
+        ) {
+          inside = !inside;
+        }
+        if (g > 0) {
+          const ex = b.x - a.x;
+          const ey = b.y - a.y;
+          const el2 = ex * ex + ey * ey;
+          const s =
+            el2 > 0
+              ? Math.max(0, Math.min(1, ((px - a.x) * ex + (py - a.y) * ey) / el2))
+              : 0;
+          if (Math.hypot(px - (a.x + s * ex), py - (a.y + s * ey)) < g - 1e-9) {
+            return false;
+          }
+        }
+      }
+      return !inside;
+    };
+    const intervals: [number, number][] = [];
+    for (let i = 0; i < cand.length; i++) {
+      const s0 = cand[i]!;
+      const s1 = i + 1 < cand.length ? cand[i + 1]! : cand[0]! + 2 * Math.PI;
+      if (s1 - s0 <= 1e-12) continue;
+      if (keptAt((s0 + s1) / 2)) intervals.push([s0, s1]);
+    }
+    if (!intervals.length) return { kind: "empty" };
+    const merged: [number, number][] = [];
+    for (const iv of intervals) {
+      const last = merged[merged.length - 1];
+      if (last && iv[0] - last[1] <= 1e-12) last[1] = iv[1];
+      else merged.push([iv[0], iv[1]]);
+    }
+    if (
+      merged.length > 1 &&
+      merged[0]![0] <= 1e-12 &&
+      merged[merged.length - 1]![1] >= 2 * Math.PI - 1e-12
+    ) {
+      const first = merged.shift()!;
+      merged[merged.length - 1]![1] = first[1] + 2 * Math.PI;
+    }
+    if (merged.length === 1 && merged[0]![1] - merged[0]![0] >= 2 * Math.PI - 1e-12) {
+      return { kind: "closed" };
+    }
+    // Generator order: traversal from the ring start; the run
+    // containing the start wraps and comes last (clipRing).
+    const startAng = Math.atan2(set.startDir.y, set.startDir.x);
+    const travel = (th: number) => {
+      let d = windingCcw ? th - startAng : startAng - th;
+      d = ((d % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+      return d;
+    };
+    // Forward chord (kookgougeislandchord exception, now
+    // priceable with the outline in the record —
+    // islandchordprice reopen condition): when the island
+    // contour vanishes at toolR + allowance and the chord
+    // from the run end to its second vertex keeps clip
+    // clearance from the outline, the generator flattens
+    // forward: flat = chord + len - firstSeg, ending at the
+    // run end. The outer-wall half of the gate is automatic
+    // on a circular set (chord inside the ring circle). The
+    // 0.02 gate slack absorbs 3 dp record rounding and the
+    // dense-sample second vertex: boundary chords sit at
+    // exactly need by construction (run endpoints are keep-
+    // boundary crossings) and the generator forwards them.
+    const contourVanished = islandContourLen(isl, toolR + allowance) === null;
+    const segSegDist = (
+      a: { x: number; y: number }, b: { x: number; y: number },
+      c: { x: number; y: number }, d: { x: number; y: number },
+    ): number => {
+      const ptSeg = (p: { x: number; y: number }, u: { x: number; y: number }, v: { x: number; y: number }) => {
+        const ex = v.x - u.x;
+        const ey = v.y - u.y;
+        const el2 = ex * ex + ey * ey;
+        const t = el2 > 0 ? Math.max(0, Math.min(1, ((p.x - u.x) * ex + (p.y - u.y) * ey) / el2)) : 0;
+        return Math.hypot(p.x - (u.x + t * ex), p.y - (u.y + t * ey));
+      };
+      const orient = (p: { x: number; y: number }, u: { x: number; y: number }, v: { x: number; y: number }) =>
+        (u.x - p.x) * (v.y - p.y) - (u.y - p.y) * (v.x - p.x);
+      if (orient(a, b, c) * orient(a, b, d) < 0 && orient(c, d, a) * orient(c, d, b) < 0) return 0;
+      return Math.min(ptSeg(a, c, d), ptSeg(b, c, d), ptSeg(c, a, b), ptSeg(d, a, b));
+    };
+    const runs = merged.map(([s0, s1]) => {
+      const entry = windingCcw ? s0 : s1;
+      const exit = windingCcw ? s1 : s0;
+      const start = {
+        x: set.cx + rK * Math.cos(entry),
+        y: set.cy + rK * Math.sin(entry),
+      };
+      const end = {
+        x: set.cx + rK * Math.cos(exit),
+        y: set.cy + rK * Math.sin(exit),
+      };
+      const len = rK * (s1 - s0);
+      let flatExtra = 0;
+      let runEnd = start;
+      if (contourVanished && len > 0) {
+        const firstSeg = Math.min(len, Math.max(rK * (Math.PI / 90), 0.25));
+        const th2 = entry + (windingCcw ? 1 : -1) * (firstSeg / rK);
+        const second = {
+          x: set.cx + rK * Math.cos(th2),
+          y: set.cy + rK * Math.sin(th2),
+        };
+        const need = toolR + allowance - 0.01;
+        let clear = true;
+        for (let i = 0; i < poly.length && clear; i++) {
+          if (segSegDist(end, second, poly[i]!, poly[(i + 1) % poly.length]!) < need - 0.02) {
+            clear = false;
+          }
+        }
+        if (clear) {
+          const mx = (end.x + second.x) / 2;
+          const my = (end.y + second.y) / 2;
+          let inside = false;
+          for (let i = 0; i < poly.length; i++) {
+            const a = poly[i]!;
+            const b = poly[(i + 1) % poly.length]!;
+            if (a.y > my !== b.y > my && mx < ((b.x - a.x) * (my - a.y)) / (b.y - a.y) + a.x) {
+              inside = !inside;
+            }
+          }
+          clear = !inside;
+        }
+        if (clear) {
+          flatExtra = Math.max(0, Math.hypot(end.x - second.x, end.y - second.y) - firstSeg);
+          runEnd = end;
+        }
+      }
+      return {
+        len,
+        start,
+        end: runEnd,
+        flatExtra,
+        order: travel(entry),
+        wraps: travel(s0) + (s1 - s0) > 2 * Math.PI - 1e-12 && s1 - s0 < 2 * Math.PI,
+      };
+    });
+    runs.sort((m, n) => Number(m.wraps) - Number(n.wraps) || m.order - n.order);
+    return {
+      kind: "runs",
+      runs: runs.map(({ len, start, end, flatExtra }) => ({ len, start, end, flatExtra })),
+    };
+  };
   const classify = (set: RingSet, rK: number): RingClass => {
+    if (clipPoly !== null) return classifyOutline(set, rK);
     if (rectIslProven) return classifyRectIslandRing(set, rK);
     const dCI = Math.hypot(islandCx - set.cx, islandCy - set.cy);
     const minD = Math.abs(rK - dCI);
@@ -6898,8 +7187,18 @@ function estPocketIsland(
         // intervals; the disc model keeps one arc).
         const runs = cls.runs;
         for (const run of runs) {
-          entry = { firstLen: run.len, firstKind: "reentered", chain: [], start: run.start, end: run.start };
-          entries.push(entry);
+          const runEntry: IslandEntry = {
+            firstLen: run.len,
+            firstKind: "reentered",
+            chain: [],
+            start: run.start,
+            end: (run as { end?: { x: number; y: number } }).end ?? run.start,
+            ...((run as { flatExtra?: number }).flatExtra
+              ? { flatExtra: (run as { flatExtra?: number }).flatExtra }
+              : {}),
+          };
+          entry = runEntry;
+          entries.push(runEntry);
         }
         prevK = k;
         lastWasRun = true;
@@ -6960,6 +7259,7 @@ function estPocketIsland(
         en.firstKind === "first-ring"
           ? Math.hypot(en.firstLen, firstDrop) + (isBottom ? en.firstLen : 0)
           : Math.hypot(en.firstLen, reDrop) + en.firstLen;
+      feedLen += en.flatExtra ?? 0;
       for (const c of en.chain) feedLen += c;
       total += feedLen / feed;
       // Entry plunge at its flown depth (v426plungeentry): the
