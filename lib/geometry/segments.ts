@@ -3363,7 +3363,99 @@ export function contourFactors(segs: ClassSeg[]): {
       // join excess on top (chanstep +4.071 at d3.175).
       notchMouthJunctions.add((c.i + n - 1) % n);
       for (const k of c.idx) notchMouthJunctions.add(k);
-      outerChannels.push([c.w, c.len, c.factor, best + step * 0.75]);
+      // Shallow-slant lobe (v426shallowslantlobe,
+      // kinkedarcchannel §4.1): the inradius does not bound
+      // a wide shallow excursion — its offset walls meet in
+      // a spike past the mouth line that survives until the
+      // spike apex enters the mouth-corner arcs (penta/trap
+      // w12: lobe to d 8.485 vs inradius ~1.5-2.2, bridged
+      // err +1.470/+1.774 at d 6.35 while the factor price
+      // is exact/near; tangent slant arc w9.657: lobe to
+      // 6.828, bridged -1.827 at 6.35, factor exact). The
+      // lobe-death d of a chain point p with void-side
+      // normal n is where its offset point p + d*n enters a
+      // mouth-corner circle: |p-C|^2 + 2d*n.(p-C) = 0 per
+      // corner C, the earlier entry governing. Sampled at
+      // chain vertices/chord midpoints (the mouth endpoints
+      // trace the spike apex and dominate the grid); a
+      // candidate counts only if its offset point just
+      // below death stands past the mouth line at distance
+      // >= d from the whole chain — a genuine offset
+      // boundary point, which rejects deep/chamber points
+      // (hook/bulb/unequal/arc-bottom clearances stand).
+      let lobe = 0;
+      {
+        const A = pts[0]!;
+        const D = pts[pts.length - 1]!;
+        const ux = (D.x - A.x) / c.w;
+        const uy = (D.y - A.y) / c.w;
+        let area2 = 0;
+        let far = 0;
+        let farSign = 1;
+        for (let k = 0; k < pts.length; k++) {
+          const p = pts[k]!;
+          const q = pts[(k + 1) % pts.length]!;
+          area2 += p.x * q.y - q.x * p.y;
+          const dep = ux * (p.y - A.y) - uy * (p.x - A.x);
+          if (Math.abs(dep) > far) {
+            far = Math.abs(dep);
+            farSign = Math.sign(dep) || 1;
+          }
+        }
+        const sgn = area2 >= 0 ? 1 : -1;
+        const deaths: { death: number; qx: number; qy: number }[] = [];
+        for (let k = 0; k + 1 < pts.length; k++) {
+          const p = pts[k]!;
+          const q = pts[k + 1]!;
+          const dx = q.x - p.x;
+          const dy = q.y - p.y;
+          const len = Math.hypot(dx, dy);
+          if (len <= 1e-9) continue;
+          const nx = (sgn * -dy) / len;
+          const ny = (sgn * dx) / len;
+          for (const t of [0, 0.5, 1]) {
+            const px = p.x + dx * t;
+            const py = p.y + dy * t;
+            let death = Infinity;
+            for (const C of [A, D]) {
+              const den = -2 * (nx * (px - C.x) + ny * (py - C.y));
+              const dc =
+                den > 1e-9
+                  ? ((px - C.x) ** 2 + (py - C.y) ** 2) / den
+                  : Infinity;
+              if (dc < death) death = dc;
+            }
+            if (death > c.w / 2 && death < 100) {
+              deaths.push({
+                death,
+                qx: px + nx * death * 0.999,
+                qy: py + ny * death * 0.999,
+              });
+            }
+          }
+        }
+        deaths.sort((a, b) => b.death - a.death);
+        for (const cand of deaths.slice(0, 64)) {
+          const dep =
+            farSign * (ux * (cand.qy - A.y) - uy * (cand.qx - A.x));
+          if (dep > 0.01) continue;
+          let md = Infinity;
+          for (let k = 0; k + 1 < pts.length; k++) {
+            md = Math.min(md, distSeg({ x: cand.qx, y: cand.qy }, pts[k]!, pts[k + 1]!));
+            if (md < cand.death * 0.999 - 0.02) break;
+          }
+          if (md >= cand.death * 0.999 - 0.02) {
+            lobe = cand.death;
+            break;
+          }
+        }
+      }
+      outerChannels.push([
+        c.w,
+        c.len,
+        c.factor,
+        Math.max(best + step * 0.75, lobe),
+      ]);
     }
   }
   // Semicircular-bite neighbour records (v426arcbitemouth,
