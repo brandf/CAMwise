@@ -5102,7 +5102,7 @@ export function pocketFilledCollapseSteps(
  * The notch list is byte-identical to pocketNotches' at
  * diaMm null; collinear merging (subset form only) keeps
  * the all-filled spliced outline byte-identical. */
-function spliceCandidateNotches(
+export function spliceCandidateNotches(
   segs: ClassSeg[],
   poly: Pt[],
   diaMm: number | null = null,

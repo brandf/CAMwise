@@ -72,6 +72,7 @@ import {
   kinkedChildContour,
   contourFactors,
   pocketNotches,
+  spliceCandidateNotches,
   filledTipArcs,
   filledTrimEvents,
   filledKinkContour,
@@ -8925,7 +8926,28 @@ async function classifySolid(
             // notch-less records stay byte-identical.
             ...(() => {
               const f = concaveNotchShrink(q.segs);
-              return f === null ? {} : { signed_shrink: f };
+              if (f === null) return {};
+              // v426signedfilledruns: with candidate notches,
+              // also emit the all-candidate filled outline's
+              // collapse (filled_collapse_mm, ceil 3dp) —
+              // filledChildRuns bounds its signed run model
+              // by it. Omitted when no notches / spliced
+              // outline does not convert / never collapses.
+              // HEAD signed_shrink stays unrounded.
+              const spliced = spliceCandidateNotches(q.segs, q.poly);
+              if (spliced.notches.length === 0) return { signed_shrink: f };
+              const geom = classSegsToGeomSegs(spliced.spliced, q.poly);
+              if (!geom) return { signed_shrink: f };
+              const c = loopCollapseMm(
+                { layer: "", segs: geom, closed: true },
+                q.poly,
+              );
+              return Number.isFinite(c)
+                ? {
+                    signed_shrink: f,
+                    filled_collapse_mm: Math.ceil(c * 1000) / 1000,
+                  }
+                : { signed_shrink: f };
             })(),
             // v426hairpinfilletedtip: a filleted hairpin tip's
             // signed tangent arcs (concave inner-corner fillets

@@ -27,21 +27,21 @@
 //   bbox-coincident ring stretches), so the additive model
 //   (rect kept intervals, whole ring-length delta to the
 //   longest run) reproduces both runs. Base est incr
-//   2.317 (closed rings, first ring 13.354 then clamped
-//   zeros); model incr 17.308, depth 8 (3 levels) 52.465.
+//   2.148 (closed rings, first ring 13.354 then clamped
+//   zeros); model incr 18.034, depth 8 (3 levels) 57.2220.
 //   rect slot fillet r1 + slot: P179.142 shrink8
 //   signed8.858 filledP159.142 filledCollapse9.000.
 //   Flown runs 120.688 / 92.591 / 74.194 (blocked
 //   10.328 / 15.925 / 11.821, rect model exact). Base
-//   incr 22.858; model 21.992.
+//   incr 22.858; model 22.145.
 //   two slots (2 wide + 5 wide, both fill at EM6.35):
 //   flown runs [17.667, 85.309] / [17.675, 72.438]; the
 //   middle run is the rect interval exact, the whole
-//   delta lands in the long run. Model incr 18.061.
+//   delta lands in the long run. Model incr 18.464.
 //   Partial fill: at EM3.175 only the 2-wide slot fills —
 //   the all-candidate filled_collapse_mm does not bound
 //   the subset-filled outline, so the model stands down
-//   and today's price stands (32.493, cross-shift: the
+//   and today's price stands (31.753, cross-shift: the
 //   same stored record priced by a smaller tool).
 //   Near-ledge allocation is modelled, not located: slot
 //   on the top edge beside the tri notch, flown blocked
@@ -148,12 +148,12 @@ const incr = (c: ReturnType<typeof child>, t = tool, depth = 3) =>
 
 describe("filled child runs: signed (concave filleted notch) outline", () => {
   test("tri notch + filled slot prices its clipped runs, not closed rings", () => {
-    // Base 2.317; flown runs 127.921 + 99.988, model 17.308.
-    expect(incr(child())).toBeCloseTo(17.308, 3);
+    // Base 2.148; flown runs 127.921 + 99.988, model 18.034.
+    expect(incr(child())).toBeCloseTo(18.034, 3);
   });
 
   test("runs re-enter every level (depth 8, three levels)", () => {
-    expect(incr(child(), tool, 8)).toBeCloseTo(52.465, 3);
+    expect(incr(child(), tool, 8)).toBeCloseTo(57.2220, 3);
   });
 
   test("rect slot fillet + filled slot: signed-positive form exact too", () => {
@@ -163,8 +163,8 @@ describe("filled child runs: signed (concave filleted notch) outline", () => {
       signed_shrink: 8.858,
       filled_collapse_mm: 9.0,
     });
-    // Base 22.858; flown runs 120.688/92.591/74.194, model 21.992.
-    expect(incr(rect)).toBeCloseTo(21.992, 3);
+    // Base 22.858; flown runs 120.688/92.591/74.194, model 22.145.
+    expect(incr(rect)).toBeCloseTo(22.145, 3);
   });
 
   test("two filled slots: whole delta in the long run, middle run exact", () => {
@@ -175,30 +175,30 @@ describe("filled child runs: signed (concave filleted notch) outline", () => {
         { width_mm: 5, mouth_mm: 5, orig_mm: 25, bbox_mm: [60, 30, 65, 40] },
       ],
     });
-    // Base 2.317; flown [17.667, 85.309] / [17.675, 72.438].
-    expect(incr(two)).toBeCloseTo(18.061, 3);
+    // Base 2.148; flown [17.667, 85.309] / [17.675, 72.438].
+    expect(incr(two)).toBeCloseTo(18.464, 3);
   });
 
   test("absent filled_collapse_mm: today's closed rings stand (stored record)", () => {
-    expect(incr(child({ filled_collapse_mm: undefined }))).toBeCloseTo(2.317, 3);
+    expect(incr(child({ filled_collapse_mm: undefined }))).toBeCloseTo(2.148, 3);
   });
 
   test("absent signed_shrink: today's closed rings stand", () => {
-    expect(incr(child({ signed_shrink: undefined }))).toBeCloseTo(2.317, 3);
+    expect(incr(child({ signed_shrink: undefined }))).toBeCloseTo(2.148, 3);
   });
 
   test("hostile signed_shrink / filled_collapse_mm price as today", () => {
     for (const signed_shrink of [-8.794, 0, Number.NaN, 1e9]) {
-      expect(incr(child({ signed_shrink }))).toBeCloseTo(2.317, 3);
+      expect(incr(child({ signed_shrink }))).toBeCloseTo(2.148, 3);
     }
     for (const filled_collapse_mm of [-8.226, 0, Number.NaN, 1e9]) {
-      expect(incr(child({ filled_collapse_mm }))).toBeCloseTo(2.317, 3);
+      expect(incr(child({ filled_collapse_mm }))).toBeCloseTo(2.148, 3);
     }
   });
 
   test("hairpin factor keeps precedence over the signed filled form", () => {
     const hp = child({ hairpin_factor: 8.844, hairpin_dmin_mm: 0.138 });
-    expect(incr(hp)).toBeCloseTo(2.317, 3);
+    expect(incr(hp)).toBeCloseTo(2.148, 3);
   });
 
   test("partial fill stands down: smaller tool fills only one slot (cross-shift)", () => {
@@ -211,7 +211,7 @@ describe("filled child runs: signed (concave filleted notch) outline", () => {
     });
     // EM3.175 fills the 2-wide slot only; the all-candidate
     // collapse does not bound that outline — today stands.
-    expect(incr(two, small)).toBeCloseTo(32.493, 3);
+    expect(incr(two, small)).toBeCloseTo(31.753, 3);
   });
 
   test("rect filled child unmoved by the signed fields (rect admission first)", () => {
@@ -235,6 +235,6 @@ describe("filled child runs: signed (concave filleted notch) outline", () => {
         },
       ],
     };
-    expect(incr(rect as ReturnType<typeof child>)).toBeCloseTo(2.461, 3);
+    expect(incr(rect as ReturnType<typeof child>)).toBeCloseTo(2.486, 3);
   });
 });

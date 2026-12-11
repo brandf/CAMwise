@@ -5068,6 +5068,9 @@ function filledChildRuns(
   if (!(wallOff > 0) || !(pitch > 0)) return null;
   const ledges: PocketNotch[] = [];
   let filledPerim = child.perimeter_mm;
+  // Signed form (v426signedfilledruns): every candidate
+  // notch fills for this tool (malformed/unfilled breaks it).
+  let allFill = Array.isArray(child.notches) && child.notches.length > 0;
   for (const n of Array.isArray(child.notches) ? child.notches : []) {
     if (
       !isRecord(n) ||
@@ -5081,11 +5084,14 @@ function filledChildRuns(
       n.mouth_mm < 0 ||
       n.orig_mm < n.mouth_mm
     ) {
+      allFill = false;
       continue;
     }
     if (n.width_mm < 2 * toolR && n.mouth_mm <= 2 * toolR) {
       ledges.push(n);
       filledPerim -= n.orig_mm - n.mouth_mm;
+    } else {
+      allFill = false;
     }
   }
   if (ledges.length === 0) return null;
@@ -5093,7 +5099,27 @@ function filledChildRuns(
   const W = x1 - x0;
   const H = y1 - y0;
   if (!(W > 0) || !(H > 0)) return null;
-  if (Math.abs(filledPerim - 2 * (W + H)) > 0.05) return null;
+  // Rect admission byte-identical; signed admission
+  // (v426signedfilledruns): valid signed_shrink, hairpin
+  // precedence, all-fill, plausible filled_collapse_mm.
+  const rectForm = Math.abs(filledPerim - 2 * (W + H)) <= 0.05;
+  const signed = child.signed_shrink;
+  const factor = child.hairpin_factor;
+  const dMin = child.hairpin_dmin_mm;
+  const hairpinValid =
+    typeof factor === "number" && Number.isFinite(factor) && Math.abs(factor) <= 100 &&
+    typeof dMin === "number" && Number.isFinite(dMin) && dMin >= 0 && dMin <= 25;
+  const filledCollapse = child.filled_collapse_mm;
+  const signedForm =
+    !rectForm &&
+    allFill &&
+    !hairpinValid &&
+    typeof signed === "number" && Number.isFinite(signed) &&
+    signed > 0 && signed <= DEGENERATE_SHRINK_CAP &&
+    typeof filledCollapse === "number" && Number.isFinite(filledCollapse) &&
+    filledCollapse > 0 && filledCollapse <= Math.min(W, H) / 2 + 0.11 &&
+    Number.isFinite(filledPerim) && filledPerim > 0;
+  if (!rectForm && !signedForm) return null;
   // Rect blockers with their keep thresholds: ledges at
   // toolR - 0.01 (ringRuns), a proven-rect island at
   // wallOff - 0.01 (islandKeep; non-positive margin blocks
@@ -5145,6 +5171,8 @@ function filledChildRuns(
     // like every other ring. dK at/past the bound flies
     // nothing and still breaks.
     if (dK >= Math.min(W, H) / 2 + 0.026) break;
+    // Signed form: rings only inside filled collapse.
+    if (signedForm && dK >= filledCollapse! - 1e-9) break;
     const corners: [number, number][] = [
       [x0 + dK, y0 + dK],
       [x1 - dK, y0 + dK],
@@ -5270,6 +5298,19 @@ function filledChildRuns(
       const first = merged.shift()!;
       const last = merged.pop()!;
       merged.push([last[0], last[1] + (first[1] - first[0])]);
+    }
+    if (signedForm && merged.length > 0) {
+      // Correct ring length to signed contour: whole delta
+      // vs rect ring perimeter lands in longest kept run;
+      // a delta erasing it stands the model down (return
+      // null via empty runs is wrong mid-loop, so flag).
+      const delta = filledPerim - signed! * dK - sBase;
+      let longest = 0;
+      for (let i = 1; i < merged.length; i++) {
+        if (merged[i]![1] - merged[i]![0] > merged[longest]![1] - merged[longest]![0]) longest = i;
+      }
+      if (merged[longest]![1] - merged[longest]![0] + delta <= 1e-9) return null;
+      merged[longest]![1] += delta;
     }
     const pointAt = (s: number): { x: number; y: number } => {
       let rem = sBase > 0 ? ((s % sBase) + sBase) % sBase : 0;
