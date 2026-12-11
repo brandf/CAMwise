@@ -224,8 +224,11 @@ describe("estPocketIsland: vanishing child beside a deeper sibling", () => {
 
   test("depth 8: bound entry at every level", () => {
     // 3 levels, first-ring drops 3/3/2, bottom flat last,
-    // plunge prevDepth 0/3/6, retract 3/6/8: 7.083.
-    expect(incr([circ(3, 3.001)], [annulus], 0, 8)).toBeCloseTo(7.083, 3);
+    // plunge prevDepth 0/3/6, retract 3/6/8: bound entries
+    // 7.083, plus each level boundary's outer-entry horiz
+    // now starts from the child start (53,50) instead of
+    // the island contour (78.175,50): +25.175/50 x2 = 8.090.
+    expect(incr([circ(3, 3.001)], [annulus], 0, 8)).toBeCloseTo(8.090, 3);
   });
 
   test("two vanishing children each bound", () => {

@@ -4526,6 +4526,78 @@ function filledChildContour(
     child.filled_trim_events, 2 * toolR, toolR, filledPerim,
     shrinkFactor(child.shrink),
   ) ?? filledTipChildContour(child, toolR, filledPerim);
+/** Can a deeper sibling rescue a vanishing island child
+ * (v426islandchildvanish, pocketvanishsibling §4.4)? The
+ * child outline flies in the parent layer with
+ * deeperFor(parent) step-overcut regions, so a deeper
+ * region sharing the child's boundary pulls the k=0 ring
+ * to offset min(wallOff, toolR - extent) — a circle r3
+ * beside a deeper annulus flies its full 18.850 perimeter
+ * ring at wallOff 3.175 where the collapse cap prices 0;
+ * line-shared (rect) forms fly 0, so the caller's perim
+ * bound is exact for the full-extent arc form and a phantom
+ * cap otherwise (records cannot see arc share). Priced only
+ * on positive evidence: siblings undefined / non-array
+ * (hand/stored calls) never guard, byte-identical — the
+ * pocketvanishsibling derivation (its vanishStepRescue-
+ * Possible is READY, not in this tree; stack owner unifies
+ * the duplicate helpers, disjoint sites, no double-count).
+ * Qualifying mirrors deeperFor: same part, other layer, a
+ * profile or a pocket with a strictly lower floor (both
+ * known). A qualifying sibling with no plausible bbox
+ * guards (cannot prove far); one touching/overlapping the
+ * child bbox guards — except the child's own deeper layer
+ * (bbox equal + loop_count 1 + perim/shrink match: its
+ * region is the child itself, the outward march exits at
+ * once, generator flies 0) and an outline profile strictly
+ * containing the merged layer bbox (the part outline, not
+ * a step edge at the child). */
+function islandChildRescuePossible(
+  layer: PlanInputLayer,
+  siblings: PlanInputLayer[] | undefined,
+  child: ChildRec,
+  mergedBb: [number, number, number, number],
+): boolean {
+  if (!Array.isArray(siblings)) return false;
+  const TOL = 0.01; // bbox 3 dp rounding + shared-wall slack
+  const cb = child.bbox_mm;
+  return siblings.some((other) => {
+    if (!other || typeof other !== "object") return false;
+    if (other.layer === layer.layer) return false;
+    if ((other.part ?? null) !== (layer.part ?? null)) return false;
+    const qualifying =
+      other.operation === "profile" ||
+      (other.operation === "pocket" &&
+        typeof other.floor_z === "number" && Number.isFinite(other.floor_z) &&
+        typeof layer.floor_z === "number" && Number.isFinite(layer.floor_z) &&
+        other.floor_z < layer.floor_z);
+    if (!qualifying) return false;
+    const sb = other.est?.bbox_mm;
+    if (!plausibleRecordBox(sb)) return true;
+    // Own deeper layer exemption (identity match).
+    const oe = other.est;
+    const match = (a: number, b: number | undefined): boolean =>
+      typeof b === "number" && Number.isFinite(b) && Math.abs(a - b) <= 0.002;
+    if (
+      other.operation === "pocket" &&
+      oe.loop_count === 1 &&
+      sb.every((v, i) => Math.abs(v - cb[i]!) <= TOL) &&
+      match(child.perimeter_mm, oe.perimeter_mm) &&
+      match(child.shrink, oe.shrink)
+    ) {
+      return false;
+    }
+    // Outline profile exemption.
+    if (
+      other.operation === "profile" &&
+      sb[0] < mergedBb[0] - TOL && sb[1] < mergedBb[1] - TOL &&
+      sb[2] > mergedBb[2] + TOL && sb[3] > mergedBb[3] + TOL
+    ) {
+      return false;
+    }
+    return sb[0] <= cb[2] + TOL && cb[0] <= sb[2] + TOL &&
+      sb[1] <= cb[3] + TOL && cb[1] <= sb[3] + TOL;
+  });
 }
 
 /** Island branch (V4.24 slice 8, V3 (B) re-derived from V4's
@@ -4608,6 +4680,7 @@ function estPocketIsland(
   st: ToolplanSettings,
   overcutMm: number,
   allowance: number,
+  siblings?: PlanInputLayer[],
 ): { t: number; concaveClipBound: boolean } | null {
   const e = layer.est;
   const perim = e.perimeter_mm ?? 0;
@@ -5140,6 +5213,12 @@ function estPocketIsland(
      * whole-contour delta; clipped runs keep the circle
      * model (allocation modelled, not located). */
     filledKink?: ChildOuterRecord;
+    /** Child sets only (v426islandchildvanish): the child
+     * vanishes at wallOff (collapse cap or bbox radius) but
+     * a deeper sibling may rescue its k=0 ring — price one
+     * bound entry at the offset-0 perimeter instead of the
+     * capped zero. Absent keeps today's pricing. */
+    rescueBound?: { len: number; start: { x: number; y: number } };
   }
   const bboxArea = (b: [number, number, number, number]) => (b[2] - b[0]) * (b[3] - b[1]);
   const contains = (outer: [number, number, number, number], inner: [number, number, number, number]) =>
@@ -5329,6 +5408,19 @@ function estPocketIsland(
           c.shrink,
       ) <= 0.001
         ? { filledKink: c }
+      // Vanishing child beside a deeper sibling
+      // (v426islandchildvanish): no ring forms at wallOff
+      // (collapse cap at/below it, or the bbox radius bound
+      // — a stored circle without collapse_mm) and no filled
+      // runs form either, but the step overcut may rescue
+      // the k=0 ring (islandChildRescuePossible). Bound
+      // entry at the raw perimeter, the child's own start.
+      ...(!filledChildRuns(c, toolR, wallOff, stepover) &&
+      ((c.collapse_mm !== undefined && Number.isFinite(c.collapse_mm) &&
+        !childFilledPerim(c, toolR).filled && c.collapse_mm <= wallOff + 1e-9) ||
+        cr <= wallOff) &&
+      islandChildRescuePossible(layer, siblings, c, bbox)
+        ? { rescueBound: { len: c.perimeter_mm, start: { x: c.start_mm[0], y: c.start_mm[1] } } }
         : {}),
     });
   }
@@ -6092,6 +6184,29 @@ function estPocketIsland(
   // ring re-enters (ramp + flat every level).
   const entries: IslandEntry[] = [];
   for (const set of sets) {
+    if (set.rescueBound) {
+      // Rescued-vanish bound (v426islandchildvanish): one
+      // first-ring entry at the offset-0 perimeter per
+      // level; the set's island contours (a child hosting
+      // the island) still price below, as today.
+      entries.push({
+        firstLen: set.rescueBound.len,
+        firstKind: "first-ring",
+        chain: [],
+        start: set.rescueBound.start,
+        end: set.rescueBound.start,
+      });
+      for (const island of set.islands) {
+        const contourLen = islandContourLen(island, toolR + allowance);
+        if (contourLen === null) continue;
+        const cStart = {
+          x: island.start_mm[0] + (toolR + allowance) * island.outward_mm[0],
+          y: island.start_mm[1] + (toolR + allowance) * island.outward_mm[1],
+        };
+        entries.push({ firstLen: contourLen, firstKind: "reentered", chain: [], start: cStart, end: cStart });
+      }
+      continue;
+    }
     if (set.filledRuns && !set.clip) {
       // A straddled set (clip=true, no hosted islands) keeps
       // the ring model below: its rings clip against the
@@ -7479,6 +7594,11 @@ export function estPocket(
   // (v426pocketvanishsibling): threaded by production call
   // sites; undefined = not threaded, vanish guards price as
   // today (see vanishStepRescuePossible).
+  // Sibling layers for the island-child vanish guard
+  // (v426islandchildvanish): production sites thread the
+  // layer set; undefined (hand/stored calls) prices as
+  // today. Facing never guards (buildFacing has no deeper
+  // regions) and its call site does not thread.
   siblings?: PlanInputLayer[],
 ): number {
   // Facing (V4.24 E1): a facing layer is a raster + contour pass,
@@ -7758,7 +7878,7 @@ export function estPocket(
   // by its entries, never by the slot/MRR area sweep — the
   // MRR charges the uncut island disc and prices every ring
   // once. Guards fail safe to the slot/MRR path below.
-  const island = estPocketIsland(layer, tool, st, overcutMm, allowance);
+  const island = estPocketIsland(layer, tool, st, overcutMm, allowance, siblings);
   if (island !== null && !island.concaveClipBound) return island.t;
   // Proven-concave rect clip (v426ringclipconcaveveto): fall
   // through to the fallback below and price the max of the
