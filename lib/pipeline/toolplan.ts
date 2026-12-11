@@ -7168,7 +7168,7 @@ function estPocketIsland(
         ? {
             collapseMm: childFilledPerim(c, toolR).filled
               ? Math.min(cw, ch) / 2 + 0.026
-              : slitWidthStands(c.collapse_mm, c.min_width_mm, wallOff)
+              : slitWidthStands(c.collapse_mm, c.min_width_mm, wallOff) || childSlitStands(c, wallOff)
                 ? wallOff + 0.001
                 : (c.collapse_mm as number),
           }
@@ -9910,6 +9910,106 @@ export function estFacing(
   return Math.max(0, cutT + plungeT + rapidT);
 }
 
+/** Slit-band veto for the pocket/child/island collapse
+ * proofs (v426pocketslitguard, slitbandguard §4.2): a
+ * loop/child whose width sits in the slit band
+ * (2*wallOff-0.021, 2*wallOff) flies a degenerate slit
+ * ring at wallOff (rect 14x6.34 at EM6.35: pocketRings
+ * 1 ring; nothing at 14x6.29, nothing at exact
+ * 14x6.35), so a collapse_mm in (wallOff-0.01, wallOff]
+ * does not prove it vanished when the record itself
+ * corroborates the slit width. Producer collapse for
+ * the slit rect reads wallOff+0.021 and already stands
+ * every collapse proof; the veto covers the
+ * hand/inconsistent record in the guard band. The
+ * unscoped guard (collapse > wallOff-0.01 stands)
+ * would phantom-price producer vanishing rects
+ * (w 6.28-6.30 at EM6.35, collapse 3.166-3.176, no
+ * ring), so corroboration is required, in the form
+ * each record carries: a child/ring bbox proving a
+ * slit rectangle (min side in band, perimeter
+ * 2(w+h), shrink 8 — the islandchildshape rect proof),
+ * or a complete perim-matched loops[] min_width in
+ * band (the slitbandguard estFinish form; stacker:
+ * that helper and this one are the same veto, unify
+ * at composition, keep-both). Absent, hostile, or
+ * inconsistent corroboration vetoes nothing. */
+function slitBandWidth(mw: unknown, wallOff: number): boolean {
+  return (
+    typeof mw === "number" &&
+    Number.isFinite(mw) &&
+    // 1e-9 absorbs bbox-subtraction float noise at the
+    // exact-degeneracy width (53.175-46.825 reads
+    // 6.349999999999994, a hair inside the band).
+    mw > 2 * wallOff - 0.021 + 1e-9 &&
+    mw < 2 * wallOff - 1e-9
+  );
+}
+
+function rectSlitProof(
+  bbox: unknown,
+  perim: unknown,
+  shrink: unknown,
+  wallOff: number,
+): boolean {
+  if (!Array.isArray(bbox) || bbox.length !== 4) return false;
+  if (!bbox.every((v) => typeof v === "number" && Number.isFinite(v))) return false;
+  const w = bbox[2] - bbox[0];
+  const h = bbox[3] - bbox[1];
+  if (!(w > 0) || !(h > 0)) return false;
+  if (!slitBandWidth(Math.min(w, h), wallOff)) return false;
+  return (
+    typeof perim === "number" &&
+    Number.isFinite(perim) &&
+    Math.abs(perim - 2 * (w + h)) <= 0.01 &&
+    typeof shrink === "number" &&
+    Number.isFinite(shrink) &&
+    Math.abs(shrink - 8) <= 0.01
+  );
+}
+
+function childSlitStands(child: ChildOuterRecord, wallOff: number): boolean {
+  const collapse = child.collapse_mm;
+  if (
+    collapse === undefined ||
+    !Number.isFinite(collapse) ||
+    !(collapse > wallOff - 0.01 && collapse <= wallOff)
+  ) {
+    return false;
+  }
+  return rectSlitProof(child.bbox_mm, child.perimeter_mm, child.shrink, wallOff);
+}
+
+function loopSlitStands(
+  e: PlanInputLayer["est"],
+  i: number,
+  contours: number,
+  ring: LoopRingFit,
+  wallOff: number,
+): boolean {
+  const collapse = ring.collapse_mm;
+  if (
+    typeof collapse !== "number" ||
+    !Number.isFinite(collapse) ||
+    !(collapse > wallOff - 0.01 && collapse <= wallOff)
+  ) {
+    return false;
+  }
+  if (rectSlitProof(ring.bbox_mm, ring.perim_mm, ring.shrink, wallOff)) return true;
+  const loops = e.loops;
+  if (!Array.isArray(loops) || loops.length !== contours) return false;
+  const rec = loops[i];
+  if (rec === null || typeof rec !== "object") return false;
+  if (!slitBandWidth(rec.min_width_mm, wallOff)) return false;
+  const p = rec.perimeter_mm;
+  return (
+    typeof p === "number" &&
+    Number.isFinite(p) &&
+    p >= 2 * rec.min_width_mm &&
+    Math.abs(p - ring.perim_mm) <= 0.0025
+  );
+}
+
 /** Validated multi-loop loop_rings records
  * (v426ramphorizmultiloop): the per-loop split itself landed
  * as v426rampring0, but the records were trusted on length
@@ -10119,9 +10219,9 @@ function pocketCuttingRings(
 ): LoopRingFit[] | null {
   const rings = pocketLoopRings(layer, contours);
   if (rings === null) return null;
-  return rings.filter((r) => {
+  return rings.filter((r, i) => {
     const filled = ringFilled(r, toolR);
-    return r.collapse_mm > genWallOff || bandFormsAt(r.collapse_bands_mm, genWallOff) || filled || slitWidthStands(r.collapse_mm, r.min_width_mm, genWallOff);
+    return r.collapse_mm > genWallOff || bandFormsAt(r.collapse_bands_mm, genWallOff) || filled || slitWidthStands(r.collapse_mm, r.min_width_mm, genWallOff) || loopSlitStands(layer.est, i, contours, r, genWallOff);
   });
 }
 
@@ -11642,9 +11742,9 @@ export function estPocket(
   const rings = pocketLoopRings(layer, contours);
   if (rings !== null) {
     let tailLen = 0;
-    for (const r of rings) {
+    for (const [i, r] of rings.entries()) {
       const filled = ringFilled(r, toolR);
-      const skipped = r.collapse_mm <= genWallOff && !bandFormsAt(r.collapse_bands_mm, genWallOff) && !slitWidthStands(r.collapse_mm, r.min_width_mm, genWallOff);
+      const skipped = r.collapse_mm <= genWallOff && !bandFormsAt(r.collapse_bands_mm, genWallOff) && !slitWidthStands(r.collapse_mm, r.min_width_mm, genWallOff) && !loopSlitStands(layer.est, i, contours, r, genWallOff);
       if (filled || skipped) continue;
       // A spiked ring's flat prices Steiner, not the clamped
       // linear length: collapse > genWallOff (not skipped)
@@ -19095,7 +19195,8 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
           plausibleRecordBox(child.bbox_mm) ? child.bbox_mm : mergedVanishBb,
           child.perimeter_mm, child.shrink) &&
         !bandFormsAt(child.collapse_bands_mm, vanishToolR) &&
-        !slitWidthStands(child.collapse_mm, child.min_width_mm, vanishToolR)
+        !slitWidthStands(child.collapse_mm, child.min_width_mm, vanishToolR) &&
+        !childSlitStands(child, vanishToolR)
       ) {
         vanishIslands.add(ii);
       }
@@ -19130,14 +19231,16 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
           // A child-hosted island belongs to its child (above),
           // never to its loop_index loop.
           if (islandChild.has(ii)) return;
-          const ring = vRings[vLoops === 1 ? 0 : isl.loop_index!]!;
+          const ringIdx = vLoops === 1 ? 0 : isl.loop_index!;
+          const ring = vRings[ringIdx]!;
           if (
             vanishingProven(ring.collapse_mm, ring.notches, vanishToolR) &&
             !bandFormsAt(ring.collapse_bands_mm, vanishToolR) &&
             !vanishRescuePossible(
               plausibleRecordBox(ring.bbox_mm) ? ring.bbox_mm : mergedVanishBb,
               ring.perim_mm, ring.shrink) &&
-            !slitWidthStands(ring.collapse_mm, ring.min_width_mm, vanishToolR)
+            !slitWidthStands(ring.collapse_mm, ring.min_width_mm, vanishToolR) &&
+            !loopSlitStands(e, ringIdx, vLoops, ring, vanishToolR)
           ) {
             vanishIslands.add(ii);
           }
@@ -19291,7 +19394,8 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
               plausibleCollapse(child.collapse_mm) &&
               child.collapse_mm <= toolR &&
               !bandFormsAt(child.collapse_bands_mm, toolR) &&
-              !slitWidthStands(child.collapse_mm, child.min_width_mm, toolR)
+              !slitWidthStands(child.collapse_mm, child.min_width_mm, toolR) &&
+              !childSlitStands(child, toolR)
             ) {
               const bound = childVanishBound(child);
               if (bound === null) continue;
@@ -19847,7 +19951,8 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
         plausibleCollapse(child.collapse_mm) &&
         child.collapse_mm <= toolR &&
         !bandFormsAt(child.collapse_bands_mm, toolR) &&
-        !slitWidthStands(child.collapse_mm, child.min_width_mm, toolR)
+        !slitWidthStands(child.collapse_mm, child.min_width_mm, toolR) &&
+        !childSlitStands(child, toolR)
       ) {
         const bound = childVanishBound(child);
         if (bound === null) continue;

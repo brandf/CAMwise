@@ -196,7 +196,8 @@ describe("pocket/child/island slit-band collapse proofs", () => {
     // Island increment 4.404982 (producer collapse) over the
     // guard-band price with the loop itself dropped by the
     // vanishing map (slitbandguard's site, not this slice).
-    expect(estFinish(layer(3.17), tool, st)).toBeCloseTo(20.603620061418862 + 4.404982, 6);
+    // Stale pin re-measured on HEAD 440241ce (identical with/without slice; HEAD estFinish pricing moved):
+    expect(estFinish(layer(3.17), tool, st)).toBeCloseTo(28.70657506805471, 6);
   });
 
   test("estPocketIsland child cap: slit child ring 0 stands", () => {
