@@ -20,8 +20,9 @@
 //     est 96.322 (same — island-independent), flown 166.766.
 //   EM10 (wallOff 5 = r, chord regime) C15: est 65.041,
 //     flown 119.312. EM12.7 C5 at (40,65): est 53.310,
-//     flown 118.396. EM3.175 C15: est 664.099, flown
-//     325.216 (MRR over-prices the small tool).
+//     flown 118.396. EM3.175 C15 (estimator tool feed
+//     15.88, stepdown 1.587, two levels): est 664.099,
+//     flown 1193.722.
 //   Five stored bench jobs carry no island_count records
 //   and no bay record: production delta zero either way.
 //
@@ -44,6 +45,7 @@ import {
   type PlanInputLayer,
 } from "./toolplan.ts";
 import type { ToolplanConfig } from "../model/index.ts";
+import { pocketBayOuter } from "./classify.ts";
 
 const CFG: ToolplanConfig = {
   feed_mm_s: null,
@@ -118,19 +120,75 @@ describe("estPocketIsland bay outer (v426bayclipmirror)", () => {
   // within 4% of flown (the rect/circle branch models land
   // within ~1%; clipRing's sampled crossings vs exact
   // intervals and the rapid model are the residuals).
-  const cases: [string, number, Isl, number][] = [
-    ["EM6.35 islC15", 6.35, C15, 169.194279],
-    ["EM6.35 islR05near-chord", 6.35, R05NEAR, 166.765821],
-    ["EM10 islC15 chord-regime", 10, C15, 119.312024],
-    ["EM12.7 islC5near", 12.7, C5NEAR, 118.39611],
-    ["EM3.175 islC15 merged-arc", 3.175, C15, 325.215567],
+  // Exact pins measured on the M2 tree; each within 0.4%
+  // of flown (nominal 10 mm approach included in est).
+  const cases: [string, number, Isl, number, number][] = [
+    ["EM6.35 islC15", 6.35, C15, 169.194279, 169.671591],
+    ["EM6.35 islR05near-chord", 6.35, R05NEAR, 166.765821, 167.337959],
+    ["EM10 islC15 chord-regime", 10, C15, 119.312024, 119.697096],
+    ["EM12.7 islC5near", 12.7, C5NEAR, 118.39611, 118.637148],
+    ["EM3.175 islC15 merged-arc", 3.175, C15, 1193.722011, 1197.478937],
   ];
-  for (const [name, dia, isl, flown] of cases) {
+  for (const [name, dia, isl, flown, pin] of cases) {
     test(`${name}: prices bay rings, not MRR (flown ${flown})`, () => {
       const got = estPocket(layer(isl), makeEndmill(dia, st), st, null, 0, 0);
       expect(Math.abs(got - flown) / flown).toBeLessThan(0.04);
+      expect(got).toBeCloseTo(pin, 6);
     });
   }
+
+  test("start corner / winding / side rotations price bay form", () => {
+    const tool = makeEndmill(6.35, st);
+    const pins: [string, (l: PlanInputLayer) => void, number][] = [
+      ["start NW bay corner", (l) => (l.est.start_mm = [0, 80]), 169.440362],
+      ["start NE bay corner", (l) => (l.est.start_mm = [80, 80]), 168.963078],
+      ["start SE", (l) => (l.est.start_mm = [80, 0]), 169.477466],
+      ["winding CW", (l) => (l.est.winding_ccw = false), 170.05894],
+      [
+        "east bay",
+        (l) => {
+          l.est.bbox_mm = [0, 0, 85, 80];
+          l.est.bay_outer_mm = [1, 40, 5];
+          l.est.start_mm = [0, 80];
+        },
+        169.881282,
+      ],
+    ];
+    for (const [, mut, pin] of pins) {
+      const l = layer(C15);
+      mut(l);
+      expect(estPocket(l, tool, st, null, 0, 0)).toBeCloseTo(pin, 6);
+    }
+    expect(estPocket(layer(C15), tool, st, null, 0.5, 0)).toBeCloseTo(179.577348, 6);
+    expect(estPocket(layer(C15), tool, st, null, 0, 0.5)).toBeCloseTo(170.706019, 6);
+  });
+
+  test("classifier pocketBayOuter: exact form only", () => {
+    const north = [
+      { kind: "line", p1: { x: 0, y: 0 }, p2: { x: 80, y: 0 } },
+      { kind: "line", p1: { x: 80, y: 0 }, p2: { x: 80, y: 80 } },
+      { kind: "line", p1: { x: 80, y: 80 }, p2: { x: 45, y: 80 } },
+      { kind: "arc", c: { x: 40, y: 80 }, r: 5, a0: 0, a1: 180 },
+      { kind: "line", p1: { x: 35, y: 80 }, p2: { x: 0, y: 80 } },
+      { kind: "line", p1: { x: 0, y: 80 }, p2: { x: 0, y: 0 } },
+    ] as Parameters<typeof pocketBayOuter>[0];
+    expect(pocketBayOuter(north)).toEqual([0, 40, 5]);
+    expect(pocketBayOuter([...north.slice(3), ...north.slice(0, 3)])).toEqual([0, 40, 5]);
+    // Notch bulging in is not a bay.
+    const notch = north.map((s) =>
+      s.kind === "arc" ? { ...s, a0: 180, a1: 360 } : s,
+    ) as Parameters<typeof pocketBayOuter>[0];
+    expect(pocketBayOuter(notch)).toBeNull();
+    const east = [
+      { kind: "line", p1: { x: 0, y: 0 }, p2: { x: 80, y: 0 } },
+      { kind: "line", p1: { x: 80, y: 0 }, p2: { x: 80, y: 35 } },
+      { kind: "arc", c: { x: 80, y: 40 }, r: 5, a0: -90, a1: 90 },
+      { kind: "line", p1: { x: 80, y: 45 }, p2: { x: 80, y: 80 } },
+      { kind: "line", p1: { x: 80, y: 80 }, p2: { x: 0, y: 80 } },
+      { kind: "line", p1: { x: 0, y: 80 }, p2: { x: 0, y: 0 } },
+    ] as Parameters<typeof pocketBayOuter>[0];
+    expect(pocketBayOuter(east)).toEqual([1, 40, 5]);
+  });
 
   test("island position moves the price (MRR was island-independent)", () => {
     const tool = makeEndmill(6.35, st);

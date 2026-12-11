@@ -4310,6 +4310,11 @@ function filledChildContour(
  * outer also requires the island to read exact-circle or
  * exact-rectangle by perim/bbox (its clip construction);
  * anything else fails safe to the MRR, never invented.
+ * BAY outer (v426bayclipmirror): rect + semicircular bay
+ * proven by bay_outer_mm + five right angles + bay
+ * perimeter + rect-corner start, no child outers; rings are
+ * the generator's offset primitives per d_k/r regime
+ * (classifyBay), chord keep-tested at d_k >= r.
  *
  * Rings: ring k of a circular set sits at radius R - d_k
  * (d_k = wallOff + k*pitch, pitch the generator's ring pitch below), length perim - sFactor*d_k
@@ -4367,7 +4372,93 @@ function estPocketIsland(
   const outerW = bbox[2] - bbox[0];
   const outerH = bbox[3] - bbox[1];
   let rectOuter: { hw: number; hh: number; sx: number; sy: number; islRect: boolean } | null = null;
-  if (angles.length !== 0) {
+  // Bay outer (v426bayclipmirror, clipringgapchord §4.3):
+  // rect + one semicircular bay, proven by the classifier's
+  // bay_outer_mm record [side, centreOffset, radius] plus
+  // five right angles, the bay perimeter, and a rect-corner
+  // start. W/H are the RECT dims (edge length / depth; the
+  // bbox depth dim carries the bay radius), c the bay centre
+  // in canonical frame (bay on the north edge, u along it).
+  // A present-but-invalid record refuses to the MRR — never
+  // reinterpreted as rect/circle. Child outers refuse too:
+  // the bay set's host/clip composition with child sets is
+  // unmodelled (filed §4).
+  interface BayOuter {
+    side: number;
+    c: number;
+    r: number;
+    W: number;
+    H: number;
+    islRect: boolean;
+    startCorner: number;
+  }
+  let bayOuter: BayOuter | null = null;
+  if (e.bay_outer_mm !== undefined) {
+    const rec = e.bay_outer_mm;
+    if (
+      !Array.isArray(rec) ||
+      rec.length !== 3 ||
+      !rec.every((v) => Number.isFinite(v)) ||
+      !Number.isInteger(rec[0]) ||
+      rec[0]! < 0 ||
+      rec[0]! > 3 ||
+      !(rec[2]! > 0) ||
+      angles.length !== 5 ||
+      !angles.every((a) => Math.abs(a - 90) <= 0.5) ||
+      (e.child_outers?.length ?? 0) > 0
+    ) {
+      return null;
+    }
+    const side = rec[0]!;
+    const offset = rec[1]!;
+    const r = rec[2]!;
+    const horiz = side === 0 || side === 2;
+    const W = horiz ? outerW : outerH;
+    const H = (horiz ? outerH : outerW) - r;
+    const tol = Math.max(0.01, 0.001 * perim);
+    if (
+      !(W > 0) ||
+      !(H > 0) ||
+      offset - r <= 0.01 ||
+      W - (offset + r) <= 0.01 ||
+      Math.abs(perim - (2 * (W + H) - 2 * r + Math.PI * r)) > tol
+    ) {
+      return null;
+    }
+    // Canonical centre + start corner (see classifyBay's
+    // frame): u along the bay edge, v from the opposite
+    // edge to the bay edge.
+    const c = side === 0 || side === 3 ? offset : W - offset;
+    const [su, sv] =
+      side === 0
+        ? [outerStart[0] - bbox[0], outerStart[1] - bbox[1]]
+        : side === 1
+          ? [bbox[3] - outerStart[1], outerStart[0] - bbox[0]]
+          : side === 2
+            ? [bbox[2] - outerStart[0], bbox[3] - outerStart[1]]
+            : [outerStart[1] - bbox[1], bbox[2] - outerStart[0]];
+    const uHi = Math.abs(su - W) <= 0.01;
+    const vHi = Math.abs(sv - H) <= 0.01;
+    if ((!uHi && Math.abs(su) > 0.01) || (!vHi && Math.abs(sv) > 0.01)) {
+      return null;
+    }
+    const iw = isl.bbox_mm[2] - isl.bbox_mm[0];
+    const ih = isl.bbox_mm[3] - isl.bbox_mm[1];
+    const shapeTol = Math.max(0.01, 0.002 * isl.perim_mm);
+    const islCircle =
+      Math.abs(iw - ih) <= Math.max(0.01, 0.002 * iw) && Math.abs(isl.perim_mm - Math.PI * iw) <= shapeTol;
+    const islRect = iw > 0 && ih > 0 && Math.abs(isl.perim_mm - 2 * (iw + ih)) <= shapeTol;
+    if (!islCircle && !islRect) return null;
+    bayOuter = {
+      side,
+      c,
+      r,
+      W,
+      H,
+      islRect: islRect && !islCircle,
+      startCorner: vHi ? (uHi ? 2 : 3) : uHi ? 1 : 0,
+    };
+  } else if (angles.length !== 0) {
     const tol = Math.max(0.01, 0.001 * perim);
     const cornerX = Math.min(Math.abs(outerStart[0] - bbox[0]), Math.abs(outerStart[0] - bbox[2])) <= 0.01;
     const cornerY = Math.min(Math.abs(outerStart[1] - bbox[1]), Math.abs(outerStart[1] - bbox[3])) <= 0.01;
@@ -4450,6 +4541,10 @@ function estPocketIsland(
   // deliberate overcut moves the rings into the walls, plus a
   // 0.01 mm centreline nudge when overcut > 0.
   const wallOff = toolR + allowance - overcutMm - (overcutMm > 0 ? 0.01 : 0);
+  // Bay rings are inward offsets; a non-positive wall
+  // offset (overcut past the tool radius) has no bay form
+  // measured — refuse to the MRR, never invent one.
+  if (bayOuter && !(wallOff > 0)) return null;
   // A large-plausible outer shrink whose linear ring-0 length
   // is non-positive prices Steiner (trimmedShrinkFactor): the
   // set is a circle of radius bbox-width/2 (or a rectangle of
@@ -4524,6 +4619,10 @@ function estPocketIsland(
      * the form. Closed ring lengths add the add-back at dK;
      * clipped runs keep the circle model (filed bound). */
     filledTipArcs?: [number, number][];
+    /** Bay outer set only (v426bayclipmirror): the bay
+     * record in canonical frame; rings are the generator's
+     * offset primitives (classifyBay), not inset rects. */
+    bay?: BayOuter;
     /** The set's bbox (host containment): a rectangle's is
      * its outline bbox, not the r-square. */
     setBbox: [number, number, number, number];
@@ -4588,6 +4687,7 @@ function estPocketIsland(
     startDir: { x: (outerStart[0] - outerCx) / outerDirLen, y: (outerStart[1] - outerCy) / outerDirLen },
     islands: [],
     ...(rectOuter ? { rect: rectOuter } : {}),
+    ...(bayOuter ? { bay: bayOuter } : {}),
     setBbox: bbox,
     ...(e.tip_arcs !== undefined ? { tipArcs: e.tip_arcs } : {}),
     tipRaw: plausibleShrink(shrink) && sFactorOuter === shrink,
@@ -5131,6 +5231,356 @@ function estPocketIsland(
     return { kind: "runs", runs: out };
   };
 
+  // Classify one bay ring at offset dK against the island
+  // (v426bayclipmirror): the ring is the generator's offset
+  // primitive list in canonical frame (bay north, CCW from
+  // the SW corner), mapped to actual coords, reversed for a
+  // CW wire, rotated to the start corner — then blocked
+  // perimeter intervals where the centre path violates
+  // islandKeep, kept intervals are the runs (clipRing order,
+  // wrap run last). Regimes by dK vs bay radius r, measured
+  // first-hand on pocketRings (battery §0):
+  //   dK <= r/2: north lines meet the offset bay arc
+  //     (radius r-dK, sweep pi + 2 asin(dK/(r-dK)));
+  //   r/2 < dK < r: two 270-degree mouth join arcs (radius
+  //     dK about the mouth vertices) + bay arc r-dK;
+  //   dK >= r: bay arc gone — one join arc (sweep
+  //     2pi - atan(2r/dK)) then the GAP CHORD to the west
+  //     north line, keep-tested like clipRing samples it
+  //     (v426clipringgapchord).
+  // A ring forms iff dK < min(W,H)/2 and dK <= the shorter
+  // mouth land (the north segments vanish past it).
+  const classifyBay = (
+    set: RingSet,
+    dK: number,
+  ):
+    | { kind: "closed"; ringLen: number; ringStart: { x: number; y: number } }
+    | { kind: "empty"; ringLen: number; ringStart: { x: number; y: number } }
+    | {
+        kind: "runs";
+        runs: { len: number; start: { x: number; y: number } }[];
+        ringLen: number;
+        ringStart: { x: number; y: number };
+      } => {
+    const bay = set.bay!;
+    const { W, H, c, r } = bay;
+    const d = dK;
+    type Prim =
+      | { kind: "line"; ax: number; ay: number; bx: number; by: number; sc?: number; ec?: number }
+      | { kind: "arc"; cx: number; cy: number; R: number; a0: number; sweep: number; sc?: number; ec?: number };
+    // Canonical primitives (u,v), CCW from SW corner (0).
+    const prims: Prim[] = [
+      { kind: "line", ax: d, ay: d, bx: W - d, by: d, sc: 0, ec: 1 },
+      { kind: "line", ax: W - d, ay: d, bx: W - d, by: H - d, sc: 1, ec: 2 },
+    ];
+    if (d <= r / 2) {
+      const sq = Math.sqrt(Math.max((r - d) * (r - d) - d * d, 0));
+      const beta = Math.asin(Math.min(d / (r - d), 1));
+      prims.push(
+        { kind: "line", ax: W - d, ay: H - d, bx: c + sq, by: H - d, sc: 2 },
+        { kind: "arc", cx: c, cy: H, R: r - d, a0: -beta, sweep: Math.PI + 2 * beta },
+        { kind: "line", ax: c - sq, ay: H - d, bx: d, by: H - d, ec: 3 },
+      );
+    } else if (d < r) {
+      prims.push(
+        { kind: "line", ax: W - d, ay: H - d, bx: c + r, by: H - d, sc: 2 },
+        { kind: "arc", cx: c + r, cy: H, R: d, a0: -Math.PI / 2, sweep: (3 * Math.PI) / 2 },
+        { kind: "arc", cx: c, cy: H, R: r - d, a0: 0, sweep: Math.PI },
+        { kind: "arc", cx: c - r, cy: H, R: d, a0: 0, sweep: (3 * Math.PI) / 2 },
+        { kind: "line", ax: c - r, ay: H - d, bx: d, by: H - d, ec: 3 },
+      );
+    } else {
+      const alpha = Math.atan2(2 * r, d);
+      const ex = c + r - d * Math.sin(alpha);
+      const ey = H - d * Math.cos(alpha);
+      prims.push(
+        { kind: "line", ax: W - d, ay: H - d, bx: c + r, by: H - d, sc: 2 },
+        { kind: "arc", cx: c + r, cy: H, R: d, a0: -Math.PI / 2, sweep: 2 * Math.PI - alpha },
+        // The gap chord: join-arc end to the west north
+        // line's start, flown as a straight feed.
+        { kind: "line", ax: ex, ay: ey, bx: c - r, by: H - d },
+        { kind: "line", ax: c - r, ay: H - d, bx: d, by: H - d, ec: 3 },
+      );
+    }
+    prims.push({ kind: "line", ax: d, ay: H - d, bx: d, by: d, sc: 3, ec: 0 });
+    // Map canonical -> actual (rotation by side).
+    const [x0, y0, x1, y1] = bbox;
+    const mapPt = (u: number, v: number): [number, number] =>
+      bay.side === 0
+        ? [x0 + u, y0 + v]
+        : bay.side === 1
+          ? [x0 + v, y1 - u]
+          : bay.side === 2
+            ? [x1 - u, y1 - v]
+            : [x1 - v, y0 + u];
+    const rot = [0, -Math.PI / 2, Math.PI, Math.PI / 2][bay.side]!;
+    let actual: Prim[] = prims.map((p) => {
+      if (p.kind === "line") {
+        const [ax, ay] = mapPt(p.ax, p.ay);
+        const [bx, by] = mapPt(p.bx, p.by);
+        return { ...p, ax, ay, bx, by };
+      }
+      const [cx, cy] = mapPt(p.cx, p.cy);
+      return { ...p, cx, cy, a0: p.a0 + rot };
+    });
+    if (!windingCcw) {
+      actual = actual.reverse().map((p) =>
+        p.kind === "line"
+          ? { ...p, ax: p.bx, ay: p.by, bx: p.ax, by: p.ay, sc: p.ec, ec: p.sc }
+          : { ...p, a0: p.a0 + p.sweep, sweep: -p.sweep, sc: p.ec, ec: p.sc },
+      );
+    }
+    const rotIdx = actual.findIndex((p) => p.sc === bay.startCorner);
+    if (rotIdx > 0) actual = [...actual.slice(rotIdx), ...actual.slice(0, rotIdx)];
+    const primLen = (p: Prim) =>
+      p.kind === "line" ? Math.hypot(p.bx - p.ax, p.by - p.ay) : p.R * Math.abs(p.sweep);
+    const primStart = (p: Prim) =>
+      p.kind === "line"
+        ? { x: p.ax, y: p.ay }
+        : { x: p.cx + p.R * Math.cos(p.a0), y: p.cy + p.R * Math.sin(p.a0) };
+    const ringLen = actual.reduce((s, p) => s + primLen(p), 0);
+    const ringStart = primStart(actual[0]!);
+    // Blocked intervals in ring perimeter parameter s.
+    const g = wallOff - 0.01;
+    const [ix0, iy0, ix1, iy1] = isl.bbox_mm;
+    const blocked: [number, number][] = [];
+    // theta in [lo,hi] with A cos + B sin < K.
+    const trigLess = (A: number, B: number, K: number, lo: number, hi: number): [number, number][] => {
+      const M = Math.hypot(A, B);
+      if (M < 1e-12) return K > 0 ? [[lo, hi]] : [];
+      if (K >= M) return [[lo, hi]];
+      if (K <= -M) return [];
+      const phi = Math.atan2(B, A);
+      const alpha = Math.acos(Math.max(-1, Math.min(1, K / M)));
+      const out: [number, number][] = [];
+      for (const k of [-1, 0, 1]) {
+        const a = Math.max(lo, phi + alpha + 2 * Math.PI * k);
+        const b = Math.min(hi, phi + 2 * Math.PI - alpha + 2 * Math.PI * k);
+        if (b > a) out.push([a, b]);
+      }
+      return out;
+    };
+    // theta in [lo,hi] with cos theta in (cLo, cHi).
+    const cosBand = (cLo: number, cHi: number, lo: number, hi: number): [number, number][] => {
+      const aLo = Math.acos(Math.max(-1, Math.min(1, cHi)));
+      const aHi = Math.acos(Math.max(-1, Math.min(1, cLo)));
+      const out: [number, number][] = [];
+      for (const k of [-1, 0, 1]) {
+        for (const [a0, b0] of [
+          [aLo, aHi],
+          [-aHi, -aLo],
+        ] as const) {
+          const a = Math.max(lo, a0 + 2 * Math.PI * k);
+          const b = Math.min(hi, b0 + 2 * Math.PI * k);
+          if (b > a) out.push([a, b]);
+        }
+      }
+      return out;
+    };
+    let sBase = 0;
+    for (const p of actual) {
+      const L = primLen(p);
+      if (L > 1e-12) {
+        if (p.kind === "line") {
+          const ux = (p.bx - p.ax) / L;
+          const uy = (p.by - p.ay) / L;
+          if (!bay.islRect) {
+            const dx = p.ax - islandCx;
+            const dy = p.ay - islandCy;
+            const proj = -(dx * ux + dy * uy);
+            const disc = t * t - (dx * dx + dy * dy - proj * proj);
+            if (disc > 0) {
+              const lo = Math.max(0, proj - Math.sqrt(disc));
+              const hi = Math.min(L, proj + Math.sqrt(disc));
+              if (hi > lo) blocked.push([sBase + lo, sBase + hi]);
+            }
+          } else if (g > 0) {
+            // Distance to the island rect, piecewise
+            // quadratic between rect-bound crossings
+            // (filledChildRuns' form, chord included).
+            const cuts = [0, L];
+            for (const [pp, uu, blo, bhi] of [
+              [p.ax, ux, ix0, ix1],
+              [p.ay, uy, iy0, iy1],
+            ] as const) {
+              if (Math.abs(uu) < 1e-12) continue;
+              for (const bound of [blo, bhi]) {
+                const s = (bound - pp) / uu;
+                if (s > 0 && s < L) cuts.push(s);
+              }
+            }
+            cuts.sort((a, b) => a - b);
+            for (let ci = 0; ci + 1 < cuts.length; ci++) {
+              const s0 = cuts[ci]!;
+              const s1 = cuts[ci + 1]!;
+              if (s1 - s0 < 1e-12) continue;
+              const mid = (s0 + s1) / 2;
+              const mx = p.ax + ux * mid;
+              const my = p.ay + uy * mid;
+              const [px, qx] = mx < ix0 ? [-ux, ix0 - p.ax] : mx > ix1 ? [ux, p.ax - ix1] : [0, 0];
+              const [py, qy] = my < iy0 ? [-uy, iy0 - p.ay] : my > iy1 ? [uy, p.ay - iy1] : [0, 0];
+              const A = px * px + py * py;
+              const B = 2 * (px * qx + py * qy);
+              const C = qx * qx + qy * qy - g * g;
+              if (A < 1e-12) {
+                if (C < 0) blocked.push([sBase + s0, sBase + s1]);
+                continue;
+              }
+              const disc = B * B - 4 * A * C;
+              if (disc <= 0) {
+                if (A * mid * mid + B * mid + C < 0) blocked.push([sBase + s0, sBase + s1]);
+                continue;
+              }
+              const lo = Math.max(s0, (-B - Math.sqrt(disc)) / (2 * A));
+              const hi = Math.min(s1, (-B + Math.sqrt(disc)) / (2 * A));
+              if (hi > lo) blocked.push([sBase + lo, sBase + hi]);
+            }
+          } else {
+            // g <= 0: blocked only inside the island rect
+            // (Liang-Barsky clip of the segment).
+            let lo = 0;
+            let hi = L;
+            for (const [pp, uu, blo, bhi] of [
+              [p.ax, ux, ix0, ix1],
+              [p.ay, uy, iy0, iy1],
+            ] as const) {
+              if (Math.abs(uu) < 1e-12) {
+                if (pp <= blo || pp >= bhi) { lo = 1; hi = 0; }
+                continue;
+              }
+              let a = (blo - pp) / uu;
+              let b = (bhi - pp) / uu;
+              if (a > b) [a, b] = [b, a];
+              lo = Math.max(lo, a);
+              hi = Math.min(hi, b);
+            }
+            if (hi > lo) blocked.push([sBase + lo, sBase + hi]);
+          }
+        } else {
+          // Arc: blocked theta intervals, mapped to s.
+          const lo = Math.min(p.a0, p.a0 + p.sweep);
+          const hi = Math.max(p.a0, p.a0 + p.sweep);
+          const toS = (ivs: [number, number][]) => {
+            for (const [a, b] of ivs) {
+              const sa = sBase + p.R * Math.abs(a - p.a0);
+              const sb = sBase + p.R * Math.abs(b - p.a0);
+              blocked.push([Math.min(sa, sb), Math.max(sa, sb)]);
+            }
+          };
+          if (!bay.islRect) {
+            const A = 2 * p.R * (p.cx - islandCx);
+            const B = 2 * p.R * (p.cy - islandCy);
+            const K =
+              t * t - p.R * p.R - ((p.cx - islandCx) ** 2 + (p.cy - islandCy) ** 2);
+            toS(trigLess(A, B, K, lo, hi));
+          } else {
+            // Rect island: split at rect-bound crossings;
+            // per piece the region (which side of each bound)
+            // is fixed and dist^2 is a trig form.
+            const cuts = [lo, hi];
+            for (const bound of [ix0, ix1]) {
+              const cv = (bound - p.cx) / p.R;
+              if (Math.abs(cv) < 1) {
+                const a = Math.acos(cv);
+                for (const th of [a, -a]) {
+                  for (const k of [-1, 0, 1]) {
+                    const v = th + 2 * Math.PI * k;
+                    if (v > lo && v < hi) cuts.push(v);
+                  }
+                }
+              }
+            }
+            for (const bound of [iy0, iy1]) {
+              const sv = (bound - p.cy) / p.R;
+              if (Math.abs(sv) < 1) {
+                const a = Math.asin(sv);
+                for (const th of [a, Math.PI - a]) {
+                  for (const k of [-1, 0, 1]) {
+                    const v = th + 2 * Math.PI * k;
+                    if (v > lo && v < hi) cuts.push(v);
+                  }
+                }
+              }
+            }
+            cuts.sort((a, b) => a - b);
+            for (let ci = 0; ci + 1 < cuts.length; ci++) {
+              const t0 = cuts[ci]!;
+              const t1 = cuts[ci + 1]!;
+              if (t1 - t0 < 1e-12) continue;
+              const tm = (t0 + t1) / 2;
+              const mx = p.cx + p.R * Math.cos(tm);
+              const my = p.cy + p.R * Math.sin(tm);
+              const sx = mx < ix0 ? -1 : mx > ix1 ? 1 : 0;
+              const sy = my < iy0 ? -1 : my > iy1 ? 1 : 0;
+              if (g <= 0) {
+                if (sx === 0 && sy === 0) toS([[t0, t1]]);
+                continue;
+              }
+              if (sx === 0 && sy === 0) {
+                toS([[t0, t1]]);
+              } else if (sx !== 0 && sy !== 0) {
+                const bx = sx < 0 ? ix0 : ix1;
+                const by = sy < 0 ? iy0 : iy1;
+                const A = 2 * p.R * (p.cx - bx);
+                const B = 2 * p.R * (p.cy - by);
+                const K = g * g - p.R * p.R - ((p.cx - bx) ** 2 + (p.cy - by) ** 2);
+                toS(trigLess(A, B, K, t0, t1));
+              } else if (sx !== 0) {
+                const bx = sx < 0 ? ix0 : ix1;
+                const a = p.cx - bx;
+                toS(cosBand((-g - a) / p.R, (g - a) / p.R, t0, t1));
+              } else {
+                const by = sy < 0 ? iy0 : iy1;
+                const b = p.cy - by;
+                // |R sin + b| < g via cos(theta - pi/2).
+                toS(
+                  cosBand((-g - b) / p.R, (g - b) / p.R, t0 - Math.PI / 2, t1 - Math.PI / 2).map(
+                    ([a, bb]) => [a + Math.PI / 2, bb + Math.PI / 2] as [number, number],
+                  ),
+                );
+              }
+            }
+          }
+        }
+      }
+      sBase += L;
+    }
+    if (!blocked.length) return { kind: "closed", ringLen, ringStart };
+    blocked.sort((m, n) => m[0] - n[0]);
+    const kept: [number, number][] = [];
+    let cur = 0;
+    for (const [blo, bhi] of blocked) {
+      if (blo > cur) kept.push([cur, Math.min(blo, ringLen)]);
+      cur = Math.max(cur, bhi);
+    }
+    if (cur < ringLen) kept.push([cur, ringLen]);
+    const runsIv = kept.filter(([klo, khi]) => khi - klo > 1e-9);
+    if (!runsIv.length) return { kind: "empty", ringLen, ringStart };
+    const pointAt = (s: number) => {
+      let rem = s;
+      for (const p of actual) {
+        const L = primLen(p);
+        if (rem <= L || p === actual[actual.length - 1]) {
+          if (p.kind === "line") {
+            const f = L > 0 ? Math.min(rem / L, 1) : 0;
+            return { x: p.ax + (p.bx - p.ax) * f, y: p.ay + (p.by - p.ay) * f };
+          }
+          const th = p.a0 + Math.sign(p.sweep) * Math.min(rem / p.R, Math.abs(p.sweep));
+          return { x: p.cx + p.R * Math.cos(th), y: p.cy + p.R * Math.sin(th) };
+        }
+        rem -= L;
+      }
+      return ringStart;
+    };
+    const out = runsIv.map(([klo, khi]) => ({ len: khi - klo, start: pointAt(klo) }));
+    if (out.length > 1 && runsIv[0]![0] <= 1e-9 && runsIv[runsIv.length - 1]![1] >= ringLen - 1e-9) {
+      const first = out.shift()!;
+      const last = out.pop()!;
+      out.push({ len: first.len + last.len, start: last.start });
+    }
+    return { kind: "runs", runs: out, ringLen, ringStart };
+  };
+
   // Build the entries, in generator order: each set's rings
   // in k order (grouped into chains), then that set's island
   // contours. A run is its own entry; a non-consecutive closed
@@ -5169,7 +5619,13 @@ function estPocketIsland(
       // would price vanished rings of a wide-but-thin outer.
       const rectA = set.rect ? set.rect.hw - dK : 0;
       const rectB = set.rect ? set.rect.hh - dK : 0;
-      if (set.rect ? rectA <= 0 || rectB <= 0 : rK <= 0) break;
+      // Bay outer: ring forms iff dK < min(W,H)/2 and dK
+      // <= the shorter mouth land (classifyBay header).
+      const bayForms =
+        !set.bay ||
+        (dK < Math.min(set.bay.W, set.bay.H) / 2 &&
+          dK <= Math.min(set.bay.c - set.bay.r, set.bay.W - set.bay.c - set.bay.r) + 1e-9);
+      if (set.bay ? !bayForms : set.rect ? rectA <= 0 || rectB <= 0 : rK <= 0) break;
       // Child collapse cap (v426islandcollapse, steinerchild
       // §4.4): the bbox half-width bounds a circular child's
       // rings exactly, but a wide-but-thin child's rings
@@ -5191,6 +5647,7 @@ function estPocketIsland(
       // whose recorded collapse exceeds dK by a real
       // increment (>= 0.001) is eaten.
       if (set.collapseMm !== undefined && dK >= set.collapseMm - 1e-9) break;
+      const bayCls = set.bay ? classifyBay(set, dK) : null;
       // Raw vs filled tip add-back, disjoint by construction:
       // tipRaw requires an unfilled set on its raw shrink
       // baseline; filledTipArcs rides only a filled child on
@@ -5207,7 +5664,7 @@ function estPocketIsland(
                   set.filledTrim.shrink,
                 )
               : null) ?? set.ringLenAt(dK);
-      const ringLen = Math.max(
+      const ringLenHead = Math.max(
         0.0,
         ringBase > 0 && set.tipRaw && !set.trimmed && !set.filledTrim && kinkDelta === null
           ? ringBase + tipArcDelta(set.tipArcs, dK, set.perim)
@@ -5215,24 +5672,27 @@ function estPocketIsland(
             ? ringBase + filledTipDelta(set.filledTipArcs, dK, set.perim)
             : ringBase,
       );
+      const ringLen = bayCls ? bayCls.ringLen : ringLenHead;
       // Rect child rings start at the offset corner
       // (v426islandchildshape), rect outer rings at the inset
       // corner (v426islandouterrect); every other set on its
       // bbox circle. The entry end follows the last ring's
       // start, so the next entry's / level's rapid moves.
-      const ringStart = set.rectCorner
-        ? {
-            x: set.rectCorner.x + set.rectCorner.sx * dK,
-            y: set.rectCorner.y + set.rectCorner.sy * dK,
-          }
-        : set.rect
-          ? { x: set.cx + set.rect.sx * rectA, y: set.cy + set.rect.sy * rectB }
-          : { x: set.cx + rK * set.startDir.x, y: set.cy + rK * set.startDir.y };
+      const ringStart = bayCls
+        ? bayCls.ringStart
+        : set.rectCorner
+          ? {
+              x: set.rectCorner.x + set.rectCorner.sx * dK,
+              y: set.rectCorner.y + set.rectCorner.sy * dK,
+            }
+          : set.rect
+            ? { x: set.cx + set.rect.sx * rectA, y: set.cy + set.rect.sy * rectB }
+            : { x: set.cx + rK * set.startDir.x, y: set.cy + rK * set.startDir.y };
       // Chained-ring connector: corner-to-corner diagonal
-      // for a rect set, the ring feed factor otherwise
+      // for a rect/bay set, the ring feed factor otherwise
       // (fac is 1 in this branch — corner_angles_deg is
       // empty by guard — so non-rect sets are unchanged).
-      const connector = pitch * (set.rectCorner || set.rect ? Math.SQRT2 : fac);
+      const connector = pitch * (set.rectCorner || set.rect || set.bay ? Math.SQRT2 : fac);
       if (!set.clip) {
         // No island clips this set: every ring is closed.
         if (firstItem) {
@@ -5250,7 +5710,7 @@ function estPocketIsland(
         firstItem = false;
         continue;
       }
-      const cls = set.rect ? classifyRect(set, rectA, rectB) : classify(set, rK);
+      const cls = bayCls ?? (set.rect ? classifyRect(set, rectA, rectB) : classify(set, rK));
       if (cls.kind === "empty") {
         // An empty ring produces NO item in the generator's
         // ring list (pocketRings does not push it), so it
@@ -5293,7 +5753,7 @@ function estPocketIsland(
     // no island contour either — buildPocket skips the loop
     // whole when pocketRings returns no rings (rect 80x6 /
     // island R2: flown 0, contour alone priced 3.032).
-    if (set.rect && firstItem) continue;
+    if ((set.rect || set.bay) && firstItem) continue;
     // This set's island contours (outward offset toolR +
     // allowance, CW): always re-entered from clearance, ramp
     // + flat (2x) at every level. The contour length is
@@ -5314,7 +5774,7 @@ function estPocketIsland(
   // Rectangular outer with no traversed ring and no child
   // entries: the generator flies nothing (above), exact 0 —
   // the MRR fallback would price 10.634 on rect 80x6.
-  if (!entries.length) return rectOuter ? 0 : null;
+  if (!entries.length) return rectOuter || bayOuter ? 0 : null;
 
   // Price the entries per level: feed + one plunge feed +
   // one retract + one horizontal rapid per entry per level.

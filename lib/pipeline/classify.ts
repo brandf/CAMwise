@@ -1329,6 +1329,102 @@ function pocketCornerRadius(segs: ClassSeg[]): number | null {
   return null;
 }
 
+/** Bay outer record (v426bayclipmirror, clipringgapchord
+ * §4.3): [side, centreOffset_mm, radius_mm] when the pocket
+ * outline is exactly a rectangle with one semicircular bay
+ * bulging OUT of one edge — five axis-aligned lines covering
+ * the rect perimeter less the bay mouth, one 180-degree arc
+ * whose diameter is the mouth, mouth lands > 0 on both
+ * sides. side 0=N, 1=E, 2=S, 3=W; centreOffset from the
+ * bbox min along the bay edge's axis (translation-invariant,
+ * layout does not move it). Anything else — a notch arc
+ * bulging in, a second arc, a split edge that double-covers
+ * — returns null and no record is emitted: the estimator's
+ * bay ring construction is exact only for this form. */
+export function pocketBayOuter(
+  segs: ClassSeg[],
+): [number, number, number] | null {
+  if (segs.length !== 6) return null;
+  const arcs = segs.filter((s) => s.kind === "arc");
+  const lines = segs.filter((s) => s.kind === "line");
+  if (arcs.length !== 1 || lines.length !== 5) return null;
+  const arc = arcs[0]!;
+  if (arc.kind !== "arc") return null;
+  const r = arc.r;
+  if (!Number.isFinite(r) || r <= 0) return null;
+  const sweep = pyMod(arc.a1 - arc.a0, 360);
+  if (Math.abs(sweep - 180) > 0.5) return null;
+  const tol = 0.01;
+  // Rect from the line endpoints; every line axis-aligned on
+  // the rect boundary.
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const s of lines) {
+    if (s.kind !== "line") return null;
+    for (const p of [s.p1, s.p2]) {
+      if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return null;
+      x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y);
+      x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y);
+    }
+  }
+  if (!(x1 > x0) || !(y1 > y0)) return null;
+  // Per-edge coverage intervals from the lines: each rect
+  // edge fully covered except the bay mouth on its edge.
+  const cover: [number, number][][] = [[], [], [], []]; // N E S W, along-axis
+  for (const s of lines) {
+    if (s.kind !== "line") return null;
+    const { p1, p2 } = s;
+    if (Math.abs(p1.y - p2.y) <= tol && Math.abs(p1.x - p2.x) > tol) {
+      const iv: [number, number] = [Math.min(p1.x, p2.x), Math.max(p1.x, p2.x)];
+      if (Math.abs(p1.y - y1) <= tol) cover[0]!.push(iv);
+      else if (Math.abs(p1.y - y0) <= tol) cover[2]!.push(iv);
+      else return null;
+    } else if (Math.abs(p1.x - p2.x) <= tol && Math.abs(p1.y - p2.y) > tol) {
+      const iv: [number, number] = [Math.min(p1.y, p2.y), Math.max(p1.y, p2.y)];
+      if (Math.abs(p1.x - x1) <= tol) cover[1]!.push(iv);
+      else if (Math.abs(p1.x - x0) <= tol) cover[3]!.push(iv);
+      else return null;
+    } else return null;
+  }
+  const covered = (ivs: [number, number][], lo: number, hi: number): boolean => {
+    const sorted = [...ivs].sort((a, b) => a[0] - b[0]);
+    let cur = lo;
+    for (const [a, b] of sorted) {
+      if (a >= hi - tol) break;
+      if (a > cur + tol) return false;
+      cur = Math.max(cur, Math.min(b, hi));
+    }
+    return cur >= hi - tol;
+  };
+  // Bay side from the arc centre on a rect edge + bulge out.
+  const midAng = ((arc.a0 + 90) * Math.PI) / 180;
+  const mid = { x: arc.c.x + r * Math.cos(midAng), y: arc.c.y + r * Math.sin(midAng) };
+  let side = -1;
+  if (Math.abs(arc.c.y - y1) <= tol && mid.y > y1 + r / 2) side = 0;
+  else if (Math.abs(arc.c.x - x1) <= tol && mid.x > x1 + r / 2) side = 1;
+  else if (Math.abs(arc.c.y - y0) <= tol && mid.y < y0 - r / 2) side = 2;
+  else if (Math.abs(arc.c.x - x0) <= tol && mid.x < x0 - r / 2) side = 3;
+  if (side < 0) return null;
+  const horiz = side === 0 || side === 2;
+  const edgeLo = horiz ? x0 : y0;
+  const edgeHi = horiz ? x1 : y1;
+  const centre = horiz ? arc.c.x : arc.c.y;
+  // Mouth lands > 0 on both sides.
+  if (centre - r <= edgeLo + tol || centre + r >= edgeHi - tol) return null;
+  for (let e = 0; e < 4; e++) {
+    const lo = e === 0 || e === 2 ? x0 : y0;
+    const hi = e === 0 || e === 2 ? x1 : y1;
+    if (e !== side) {
+      if (!covered(cover[e]!, lo, hi)) return null;
+    } else if (
+      !covered(cover[e]!, lo, centre - r) ||
+      !covered(cover[e]!, centre + r, hi)
+    ) {
+      return null;
+    }
+  }
+  return [side, pyRound(centre - edgeLo, 3), pyRound(r, 3)];
+}
+
 /** Interior angle (degrees) of each counted corner of a pocket
  * outline — one entry per corner counted by the corner count
  * (arcs + sharp line-line vertices), in wire order.
@@ -1983,6 +2079,10 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
     delete e0.filled_kink_arcs;
     delete e0.filled_kink_dmax_mm;
   }
+  // v426bayclipmirror: the bay record describes ONE loop;
+  // a merged layer is multi-loop and the estimator's bay
+  // admission is single-loop only — drop it at the fold.
+  delete e0.bay_outer_mm;
   for (const [k, v] of Object.entries(incoming) as [keyof LayerEstimate, unknown][]) {
     if (k === "first_seg_mm" || k === "first_seg_rev_mm" || k === "loop_long_axis") {
       continue;
@@ -6206,6 +6306,14 @@ async function classifySolid(
         // the field, so this is a re-baseline the parent
         // verifies — see battery_v424 §1.
         corner_angles_deg: pocketCornerAngles(segs),
+        // v426bayclipmirror: exact bay-outer record, only
+        // when the outline is the rect + semicircular bay
+        // form (absent otherwise — parity manifests and
+        // non-bay layers byte-identical).
+        ...(() => {
+          const bay = pocketBayOuter(segs);
+          return bay ? { bay_outer_mm: bay } : {};
+        })(),
         notches,
         // Filled-outline tangent arcs (v426filledtipaddback):
         // estPocketFilled's ring lengths add the per-arc
