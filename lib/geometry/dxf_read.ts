@@ -138,6 +138,13 @@ export function parseDxf(text: string): RawDxfEntity[] {
     cur = null;
   };
   for (const [code, val] of pairs(text)) {
+    // INSERT/ATTRIB code 2 is a block name/tag, never a
+    // section name (v426siginsertexpand, composed with the
+    // BLOCKS guard above).
+    if (code === 2 && cur && (cur.ent === "INSERT" || cur.ent === "ATTRIB")) {
+      cur.vals.set(code, val);
+      continue;
+    }
     if (code === 2) {
       if (blockDepth > 0 || suppressName) {
         suppressName = false;
@@ -206,9 +213,11 @@ export function parseLwpl(text: string): RawLwPolyline[] {
   let blockDepth = 0;
   let suppressName = false;
   let cur: RawLwPolyline | null = null;
+  let curEnt: string | null = null;
   let px: number | null = null;
   let pendingBulge: number | null = null;
   for (const [code, val] of pairs(text)) {
+    if (code === 2 && (curEnt === "INSERT" || curEnt === "ATTRIB")) continue;
     if (code === 2) {
       if (blockDepth > 0 || suppressName) {
         suppressName = false;
@@ -224,6 +233,7 @@ export function parseLwpl(text: string): RawLwPolyline[] {
       if (val0 === "SECTION" || val0 === "ENDSEC") {
         if (cur) out.push(cur);
         cur = null;
+        curEnt = null;
         if (val0 === "ENDSEC") {
           inEntities = false;
           inBlocks = false;
@@ -248,6 +258,7 @@ export function parseLwpl(text: string): RawLwPolyline[] {
       }
       if (inEntities) {
         if (cur) out.push(cur);
+        curEnt = val0;
         cur = val0 === "LWPOLYLINE" ? { layer: "0", pts: [], closed: false, bulges: [] } : null;
         px = null;
         pendingBulge = null;
