@@ -56,12 +56,17 @@ function prefsCfg(job: any): any {
 // v426filledbandchord re-pin: filled-only interval ring
 // model, kookabus 5363.0 -> 5364.5 (D18.80 EM9.53 +1.44;
 // other four jobs identical, measured fresh branch vs base).
+// v426filledfirstsegphase re-pin: forward-flat first-segment
+// phase excess removed, kookabus 5364.5 -> 5358.1 (only
+// D18.80 EM9.53 moved, 1979.1 -> 1972.8; other four jobs
+// and every other kookabus layer identical, measured fresh
+// branch vs base archive).
 const PINS: Record<string, { stored: [number, number]; replan: [number, number] }> = {
   container: { stored: [243.5, 120], replan: [240.6, 120] },
   real_container_auto: { stored: [215.6, 240], replan: [167.2, 240] },
   machined: { stored: [228.7, 120], replan: [210.3, 120] },
   eight_parts: { stored: [674.0, 120], replan: [680.7, 120] },
-  kookabus: { stored: [15296.3, 480], replan: [5364.5, 360] },
+  kookabus: { stored: [15296.3, 480], replan: [5358.1, 360] },
 };
 
 describe("replanJob — canonical stored-job re-plan (v424storedplan)", () => {

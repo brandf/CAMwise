@@ -2552,6 +2552,12 @@ interface FilledRing {
   // lengths and the within-ring horizontal rapids between runs.
   run_lens?: number[];
   horiz_within?: number;
+  // First-segment phase excess (v426filledfirstsegphase):
+  // sum over forward-flat runs of firstSeg*scale + chord -
+  // |end-v2|, the amount flat+chord over-prices the flown
+  // chord-to-second-vertex flat. Subtracted from the ring's
+  // cutting length; 0 for backward/closed runs.
+  phase_excess?: number;
 }
 
 /** Band proof (v426polyislandbands; same helper/name as
@@ -2976,15 +2982,27 @@ function islandEntryConsistent(isl: IslandRec): boolean {
  * it; a sub-step fragment between samples never flies
  * and prices no run/entry/chord. Rect-ring lattice;
  * island-clipped rings exempt (pocketRings re-segments
- * at its 1 mm island clip, changing the phase).
- * Vanishing runs (v426filledvanishentry): ledge coverage
- * of bbox proves no run survives; island contours alone,
- * first flat-only per level; no valid island => 0.
- * Re-prime census (v426filledislandcontours, ramphoriz
- * §4.5): premise refuted on ce75833 — contours priced
- * above, rings island-clipped, dispatch-fail forms price
- * contour entries on the fallthrough; census decision
- * pin filled_island_contours_census.test.ts. */
+  * at its 1 mm island clip, changing the phase).
+  * Combo pins 116.691/136.952/112.823, filled-only control
+  * 110.957 (filled_band_chord / filled_island_contour;
+  * first-segment phase re-pin, v426filledfirstsegphase).
+  * Vanishing runs (v426filledvanishentry): ledge coverage
+  * of bbox proves no run survives; island contours alone,
+  * first flat-only per level; no valid island => 0.
+  * First-segment phase (v426filledfirstsegphase): the
+  * forward flat flies end -> second vertex, so flat+chord
+  * over-prices by firstSeg + chord - |end-v2| per forward
+  * run (in [0, 2*firstSeg]; ~firstSeg corner-wrapping,
+  * 2*firstSeg straight). v2 is the next point of clipRing's
+  * 2 mm sample lattice (per-edge spacing len/ceil(len/2),
+  * corner-anchored) after the run start on the rect ring —
+  * exact on rect outlines, spacing-bounded elsewhere.
+  * Backward/closed runs carry no excess.
+  * Re-prime census (v426filledislandcontours, ramphoriz
+  * §4.5): premise refuted on ce75833 — contours priced
+  * above, rings island-clipped, dispatch-fail forms price
+  * contour entries on the fallthrough; census decision
+  * pin filled_island_contours_census.test.ts. */
 function estPocketFilled(
   layer: PlanInputLayer,
   tool: PlanTool,
@@ -3351,7 +3369,7 @@ function estPocketFilled(
       chord: 0.0, type: "closed",
       a_lo: rx0, a_hi: rx1, cross_lo: ry0, cross_hi: ry1,
       first_start: [rx0, ry0], last_end: [rx0, ry0],
-      run_lens: [], horiz_within: 0.0,
+      run_lens: [], horiz_within: 0.0, phase_excess: 0.0,
     };
     if (rx1 < rx0 || ry1 < ry0) return base;
     if (rectPerim <= 0) return base;
@@ -3621,8 +3639,46 @@ function estPocketFilled(
         }
       }
     }
+    // Sample lattice (v426filledfirstsegphase): clipRing
+    // samples each ring segment at spacing len/ceil(len/2)
+    // anchored at the segment start; on the rect ring the
+    // segments are the rect edges. A forward run's second
+    // vertex v2 is the next lattice point after its start
+    // (the crossing), and the flown flat is |end-v2| +
+    // (len - firstSeg), not len + |end-start|.
+    const lattice: number[] = [];
+    {
+      let sAcc = 0;
+      for (const ed of edges) {
+        if (ed.len > 0) {
+          const n = Math.max(1, Math.ceil(ed.len / 2));
+          const spacing = ed.len / n;
+          for (let m = 0; m < n; m++) lattice.push(sAcc + m * spacing);
+        }
+        sAcc += ed.len;
+      }
+      lattice.sort((a, b) => a - b);
+    }
+    const firstSegOf = (sv: number, ev: number): number => {
+      // Distance to the next lattice point strictly after
+      // sv (periodic); a start on the lattice is a crossing
+      // at the sample, firstSeg 0. Capped at the interval
+      // length (tiny run: v2 is its end).
+      const t = ((sv % rectPerim) + rectPerim) % rectPerim;
+      let best = rectPerim;
+      for (const p of lattice) {
+        const d = p - t;
+        if (d > 1e-9 && d < best) best = d;
+        else if (Math.abs(d) <= 1e-9) return 0;
+      }
+      if (best === rectPerim && lattice.length > 0) {
+        best = lattice[0]! + rectPerim - t;
+      }
+      return Math.min(best, Math.max(0, ev - sv));
+    };
     const runLens: number[] = [];
     let chord = 0.0;
+    let phaseExcess = 0.0;
     let horizWithin = 0.0;
     let prevEnd: [number, number] | null = null;
     let firstStart: [number, number] | null = null;
@@ -3655,7 +3711,20 @@ function estPocketFilled(
         bb[3] < segMinY || bb[1] > segMaxY ||
         segRectDistEst(end, start, bb) >= safeThr);
       if (!whole && ledgeSafe) {
-        chord += Math.hypot(end[0] - start[0], end[1] - start[1]);
+        const chordRun = Math.hypot(end[0] - start[0], end[1] - start[1]);
+        chord += chordRun;
+        const firstSeg = firstSegOf(sv, ev);
+        if (firstSeg > 0) {
+          const v2 = pointAt(sv + firstSeg);
+          const excess =
+            firstSeg * scale + chordRun -
+            Math.hypot(end[0] - v2[0], end[1] - v2[1]);
+          // Triangle bound: excess in [0, firstSeg*(scale+1)];
+          // clamp hostile scale/geometry, never invent.
+          phaseExcess += Math.max(
+            0, Math.min(excess, firstSeg * (Math.abs(scale) + 1)),
+          );
+        }
         prevEnd = end;
       } else {
         prevEnd = whole ? end : start;
@@ -3674,6 +3743,7 @@ function estPocketFilled(
       last_end: lastEnd ?? [rx0, ry0],
       run_lens: runLens,
       horiz_within: horizWithin,
+      phase_excess: phaseExcess,
     };
   };
   // Ring inset is the generator's wall offset: overcut
@@ -3739,7 +3809,7 @@ function estPocketFilled(
       runLens = Array.from({ length: rec.runs }, () => surviving / rec.runs);
     }
     for (const len of runLens) cutLenPerLevel += Math.hypot(len, rampDrop) + len;
-    cutLenPerLevel += rec.chord;
+    cutLenPerLevel += rec.chord - (rec.phase_excess ?? 0);
     totalRuns += rec.runs;
   }
   // Island contours (see the header note): one extra

@@ -85,7 +85,12 @@ describe("filled branch prices island contours (v426filledisland)", () => {
     // ledge (band decomposition was 139.955; the finite rect
     // splits only the rings that reach it, chords ledge-safe
     // only). Flown-anchored forms: filled_band_chord.test.ts.
-    expect(estPocket(layer(FILLED), tool, st)).toBeCloseTo(111.08089319928449, 6);
+    // Re-pinned Dec 11, 2026 (v426filledfirstsegphase):
+    // 111.081 -> 110.957, first-segment phase excess -0.124;
+    // combo pins likewise 117.217 -> 116.691 (-0.527),
+    // 138.196 -> 136.952 (-1.244), 113.066 -> 112.823
+    // (-0.243), each measured fresh branch vs base.
+    expect(estPocket(layer(FILLED), tool, st)).toBeCloseTo(110.95680485810557, 6);
   });
 
   test("filled + 1 island: contour priced, rings island-clipped (interval total)", () => {
@@ -95,14 +100,14 @@ describe("filled branch prices island contours (v426filledisland)", () => {
     // Interval total measured Dec 10, 2026 (v426filledislandclip):
     // filled-only band total 139.955 + contour term + horizontals
     // - ledge/island ring-clip saving = 117.217.
-    expect(got).toBeCloseTo(117.21724595542003, 6);
+    expect(got).toBeCloseTo(116.69061644808895, 6);
   });
 
   test("filled + 2 islands: both contours, rings clipped (interval total)", () => {
     const got = estPocket(
       layer({ ...FILLED, island_count: 2, islands: [ISL1, ISL2] }), tool, st,
     );
-    expect(got).toBeCloseTo(138.19621489781073, 6);
+    expect(got).toBeCloseTo(136.9522445393337, 6);
   });
 
   test("allowance widens contour and island clip (interval total)", () => {
@@ -111,7 +116,7 @@ describe("filled branch prices island contours (v426filledisland)", () => {
     const got = estPocket(
       layer({ ...FILLED, island_count: 1, islands: [ISL1] }), tool, st, null, 0.5,
     );
-    expect(got).toBeCloseTo(113.0658040863987, 6);
+    expect(got).toBeCloseTo(112.82294019878111, 6);
   });
 
   test("control: island_count without matching records prices as today", () => {

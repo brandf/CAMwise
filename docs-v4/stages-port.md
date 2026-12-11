@@ -540,7 +540,7 @@ What it proves, and what it does not:
   longer emits. Canonical re-plan vs stored (cutting/change):
   container 240.6/120 vs 243.5/120, real_container_auto
   167.2/240 vs 215.6/240, machined 210.3/120 vs 228.7/120,
-  eight_parts 680.7/120 vs 674.0/120, kookabus 5364.5/360 vs
+  eight_parts 680.7/120 vs 674.0/120, kookabus 5358.1/360 vs
   15296.3/480. Pinned in `lib/pipeline/replan_job.test.ts`
   (this list pinned to it by
   `lib/pipeline/stages_doc_replan_pin.test.ts`); a move there
@@ -564,7 +564,11 @@ What it proves, and what it does not:
   stacked combined measured fresh on the 21-slice tree),
   then 5363.0 → 5364.5 by v426filledbandchord (filled-only
   interval ring model; D18.80 EM9.53 +1.44, other four jobs
-  identical, measured fresh branch vs base).
+  identical, measured fresh branch vs base), then
+  5364.5 → 5358.1 by v426filledfirstsegphase (forward-flat
+  first-segment phase excess removed; only D18.80 EM9.53
+  moved, 1979.1 → 1972.8, other four jobs identical,
+  measured fresh branch vs base).
 - **The slice proof is branch-vs-base under this helper**
   (same stored job files both sides), plus fresh-CLI totals
   branch == base when the estimator/classifier is touched.

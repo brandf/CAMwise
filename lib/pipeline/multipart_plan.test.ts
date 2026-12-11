@@ -72,7 +72,10 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
     // caps must win verbatim. Totals re-pinned 5133.9 -> 5363.0
     // stacked (v426kookgougefix + v426tabbedbottom), then
     // 5363.0 -> 5364.5 (v426filledbandchord interval rings:
-    // D18.80 EM9.53 +1.44, measured fresh).
+    // D18.80 EM9.53 +1.44, measured fresh), then 5364.5 ->
+    // 5358.1 (v426filledfirstsegphase: D18.80 EM9.53 -6.3
+    // first-segment phase excess; EM12.70 variant 5334.0 ->
+    // 5331.9, -2.1; measured fresh branch vs base).
     const r = planJobLayers(
       structuredClone(job.layers),
       job.parts,
@@ -84,7 +87,7 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
     );
     expect(r.error).toBeNull();
     expect(r.profileCaps).toEqual(packedCaps);
-    expect(totals(r)).toEqual([5364.5, 360]);
+    expect(totals(r)).toEqual([5358.1, 360]);
   }, 30_000);
 
   test("kookabus: empty profileCaps {} means scene no-caps, never derive", () => {
@@ -105,7 +108,7 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
     );
     expect(r.error).toBeNull();
     expect(r.profileCaps).toEqual({});
-    expect(totals(r)).toEqual([5334.0, 360]);
+    expect(totals(r)).toEqual([5331.9, 360]);
   }, 30_000);
 
   test("container: partMinDims override is used verbatim", () => {
@@ -143,7 +146,7 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
       P02_P02: 9.525,
       P03_P03: 9.525,
     });
-    expect(totals(r)).toEqual([5364.5, 360]);
+    expect(totals(r)).toEqual([5358.1, 360]);
   }, 30_000);
 
   // v426kookpin adjudication (battery log §0): f6fe3db
@@ -184,14 +187,15 @@ describe("planJobLayers caller-measured overrides (v426multipartplan)", () => {
       "",
       { profileCaps: {} },
     );
-    // Scene no-caps: EM12.70 variant wins A at 5334.0,
-    // EM9.53 variant is B at 5364.5/360 (v426filledbandchord
+    // Scene no-caps: EM12.70 variant wins A at 5331.9,
+    // EM9.53 variant is B at 5358.1/360 (v426filledbandchord
     // interval rings: D18.80 -10.97 on EM12.70, +1.44 on
-    // EM9.53; was 5345.0 / 5363.0). Measured fresh.
+    // EM9.53; was 5345.0 / 5363.0; then v426filledfirstsegphase
+    // phase excess -2.1 / -6.4). Measured fresh.
     expect(nocaps.plans[0]!.tools[0]!.id).toBe("EM12.70");
     expect(nocaps.plans[1]!.tools[0]!.id).toBe("EM9.53");
     expect([nocaps.plans[1]!.cutting_seconds, nocaps.plans[1]!.change_seconds]).toEqual([
-      5364.5, 360,
+      5358.1, 360,
     ]);
   }, 30_000);
 });

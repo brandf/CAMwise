@@ -150,7 +150,13 @@ const est = (tool: PlanTool, depth = 3, allowance = 0) =>
 describe("filled band ring pitch = generator pitch (floorR cap)", () => {
   test("bull-nose bands step at floorR (15 rings, not 7)", () => {
     expect(est(bull2)).toBeCloseTo(113.48032827728557, 6);
-    expect(estPocket(synthLayer(6), bull2, st)).toBeCloseTo(226.62856528987686, 6);
+    // Re-pinned Dec 11, 2026 (v426filledfirstsegphase):
+    // 226.629 -> 226.481 (-0.148), 232.829 -> 231.605
+    // (-1.224), 117.217 -> 116.691 (-0.527), 111.081 ->
+    // 110.957 (-0.124): first-segment phase excess removed,
+    // measured fresh branch vs base. Depth-3 topslot-form
+    // pins above unmoved (backward/closed runs only).
+    expect(estPocket(synthLayer(6), bull2, st)).toBeCloseTo(226.48095536107058, 6);
   });
 
   test("multi-level: pitch applies on every level (depth 6 / 8)", () => {
@@ -163,8 +169,8 @@ describe("filled band ring pitch = generator pitch (floorR cap)", () => {
   });
 
   test("filled + island: rings pitched, contour term unchanged in kind", () => {
-    expect(estPocket(synthLayer(6, true), bull2, st)).toBeCloseTo(232.82850032663848, 6);
-    expect(estPocket(synthLayer(6, true), flat, st)).toBeCloseTo(117.21724595542003, 6);
+    expect(estPocket(synthLayer(6, true), bull2, st)).toBeCloseTo(231.60475651988847, 6);
+    expect(estPocket(synthLayer(6, true), flat, st)).toBeCloseTo(116.69061644808895, 6);
   });
 
   test("flat tool with stepover > toolR caps pitch at toolR (generator floorR = R)", () => {
@@ -185,7 +191,7 @@ describe("filled band ring pitch = generator pitch (floorR cap)", () => {
     expect(est(flat)).toBeCloseTo(55.61127765011255, 6);
     expect(est(makeBullNosePlanTool(6.35, 0.5, st))).toBeCloseTo(55.61127765011255, 6);
     expect(est(makeBullNosePlanTool(6.35, 0.635, st))).toBeCloseTo(55.61127765011255, 6);
-    expect(estPocket(synthLayer(6), flat, st)).toBeCloseTo(111.08089319928449, 6);
+    expect(estPocket(synthLayer(6), flat, st)).toBeCloseTo(110.95680485810557, 6);
   });
 
   test("ball-nose / V-bit / T-slot floorR is 0 — never capped, even at wide stepover", () => {
