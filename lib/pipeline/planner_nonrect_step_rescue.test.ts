@@ -205,6 +205,37 @@ describe("planner: non-rect step rescue without a shared-step record refuses", (
   test("L-notch host, rect sibling on the notch face: refused", () => {
     refuse([lhost(), sibling([0, 44, 44, 70])], 6.01);
   });
+  // Hostile / composition forms (brief): each flies or
+  // would phantom under a weaker proof, and each refuses
+  // without the record — the same refusals the record
+  // slices pin, so they stand after the stack union.
+  test("sibling with islands (extent 2 at the wall): refused", () => {
+    refuse([host(), sibling([80, 20, 140, 80], { islands: true })]);
+  });
+  test("multi-loop all-clip, one triangle-rescued: refused whole", () => {
+    refuse([multihost(), triangle()]);
+  });
+  test("absent wall_gap on a second island blocks even the rect rescue", () => {
+    refuse([host({ secondIslandAbsentGap: true }), sibling([80, 20, 140, 80])]);
+  });
+  test("hostile sibling records (NaN / negative / huge area) invent no admission", () => {
+    refuse([host(), sibling([80, 20, 140, 80], { area: NaN })]);
+    refuse([host(), sibling([80, 20, 140, 80], { area: -3600 })]);
+    refuse([host(), sibling([80, 20, 140, 80], { area: 1e12, perim: 1e12 })]);
+  });
+  // Cross-shift: the stored form is the reachable one, so
+  // a JSON round-trip of the layers (stored job re-planned
+  // in a later run) must plan identically — refusal and
+  // rect admission alike, notes included.
+  test("stored round-trip: re-planned layers identical", () => {
+    for (const layers of [
+      [host(), triangle()],
+      [host(), sibling([80, 20, 140, 80])],
+    ]) {
+      const stored = JSON.parse(JSON.stringify(layers)) as PlanInputLayer[];
+      expect(hostFinishes(stored)).toEqual(hostFinishes(layers));
+    }
+  });
 });
 
 // Generator pins: the refused forms fly (triangle / L-notch)
@@ -259,6 +290,19 @@ describe("generator: census forms fly / clip as measured", () => {
       [host(), pentagon()]);
     expect(pent.moves).toBe(0);
     expect(pent.skipped).toContain("finish_clipped_by_island");
+  });
+  test("sibling island at x82 flies 34; multi-loop rescued loop flies 34 + clip skip", () => {
+    const isl = fly("sibisl",
+      hostEnts + rect("POCKET_D8.00", 80, 20, 140, 80) + rect("POCKET_D8.00", 82, 40, 102, 60),
+      [host(), sibling([80, 20, 140, 80], { islands: true })]);
+    expect(isl.moves).toBe(34);
+    const multi = fly("multi",
+      hostEnts + rect("POCKET_D4.00", 20, 100, 80, 160) +
+      rect("POCKET_D4.00", 55, 120, 75, 140) +
+      poly("POCKET_D8.00", [[80, 20], [140, 50], [80, 80], [80, 20]]),
+      [multihost(), triangle()]);
+    expect(multi.moves).toBe(34);
+    expect(multi.skipped).toContain("finish_clipped_by_island");
   });
   test("L-notch short island + rect sibling on notch face flies 46", () => {
     const l = fly("lnotch",
