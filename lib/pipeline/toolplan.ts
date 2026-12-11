@@ -7692,8 +7692,15 @@ function bottomNotchCorrection(
     return true;
   };
   let kept = 0;
-  let entryX = A.x;
-  let exitX = D.x;
+  // Entry/exit move only when a mouth arc's earliest/latest
+  // kept piece misses the arc start/end: an arc split at a
+  // crossing but kept on both sides still meets the mouth
+  // neighbour at A.x / D.x, and pricing the inner split
+  // point as the entry/exit double-counts ~mouth width
+  // (verifier CC §5: trap [4,0.5,0.5,0.5,0.5] d 6.35 corr
+  // +3.960 vs flown -0.026).
+  let arcAEarliest = Number.POSITIVE_INFINITY;
+  let arcDLatest = Number.NEGATIVE_INFINITY;
   for (let i = 0; i < cand.length; i++) {
     const ts = [...new Set(splits[i]!.map((t) => Math.round(t * 1e12) / 1e12))].sort(
       (a, b) => a - b,
@@ -7706,14 +7713,18 @@ function bottomNotchCorrection(
       if (distChain(m) < d - 0.02) continue;
       if (m.y < -0.01 && !inQuad(m)) continue;
       kept += pieceLen(cand[i]!) * (t1 - t0);
-      if (i === 0 && t0 > 1e-9 && entryX === A.x) {
-        entryX = piecePoint(cand[i]!, t0).x;
-      }
-      if (i === cand.length - 1 && t1 < 1 - 1e-9) {
-        exitX = piecePoint(cand[i]!, t1).x;
-      }
+      if (i === 0) arcAEarliest = Math.min(arcAEarliest, t0);
+      if (i === cand.length - 1) arcDLatest = Math.max(arcDLatest, t1);
     }
   }
+  const entryX =
+    arcAEarliest > 1e-9 && Number.isFinite(arcAEarliest)
+      ? piecePoint(arcA, arcAEarliest).x
+      : A.x;
+  const exitX =
+    arcDLatest < 1 - 1e-9 && Number.isFinite(arcDLatest)
+      ? piecePoint(arcD, arcDLatest).x
+      : D.x;
   const envelope = kept + (A.x - entryX) + (exitX - D.x) - L - fExc * d;
   if (trim) return { corr: envelope, envelope, trim };
   // Raw form: signed offset piece lengths (an inverted
