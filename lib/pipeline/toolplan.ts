@@ -1829,9 +1829,12 @@ function islandEntryConsistent(isl: IslandRec): boolean {
  * replaces over-priced filled-only slots by +18..33 s.
  * Combo pins 117.217/138.196/113.066, filled-only control
  * 111.081 (filled_band_chord / filled_island_contour).
- * Vanishing runs (v426filledvanishentry): ledge coverage
- * of bbox proves no run survives; island contours alone,
- * first flat-only per level; no valid island => 0.
+ * Vanishing runs (v426filledlocusvanish, subsuming
+ * v426filledvanishentry's square-form bbox proof):
+ * true-distance locus/joint coverage of the genWallOff-
+ * inset rect by ledges + exact-shape islands proves no
+ * run survives; island contours alone, first flat-only
+ * per level; no valid island => 0.
  * Sampler-missed fragments (v426filledsamplerfrag): a
  * surviving interval flies only when a clipRing sample
  * (2 mm step from each ring segment start) lands inside
@@ -1847,6 +1850,7 @@ function estPocketFilled(
   bbox: [number, number, number, number],
   shrink: number,
   allowance: number,
+  overcutMm = 0.0,
 ): number {
   const e = layer.est;
   const perim = e.perimeter_mm ?? 0;
@@ -1870,69 +1874,125 @@ function estPocketFilled(
   const [x0, y0, x1, y1] = bbox;
   const W = x1 - x0;
   const H = y1 - y0;
-  // Vanishing runs (see the header note): ledge coverage of
-  // the bbox proves no run survives; price the island
+  // Vanishing runs (see the header note): locus/joint
+  // coverage proves no run survives; price the island
   // contours alone, first flat-only per level.
   if (
-    ledges.length >= 1 &&
-    ledges.length <= 8 &&
+    ledges.length >= 1 && ledges.length <= 8 &&
     Number.isFinite(depth) && depth > 0 &&
     Number.isFinite(allowance) && allowance >= 0 &&
-    Number.isFinite(toolR) && toolR > 0.012 &&
-    [x0, y0, x1, y1].every(Number.isFinite) && W > 0 && H > 0 &&
+    Number.isFinite(overcutMm) && overcutMm >= 0 &&
+    Number.isFinite(toolR) && toolR > 0.03 &&
+    [x0, y0, x1, y1].every(Number.isFinite) &&
+    W > 0 && H > 0 && W <= 10000 && H <= 10000 &&
     (e.child_outers?.length ?? 0) === 0 &&
     ledges.every((n) =>
       n.bbox_mm.every(Number.isFinite) &&
       n.bbox_mm[2] >= n.bbox_mm[0] && n.bbox_mm[3] >= n.bbox_mm[1])
   ) {
-    const r = toolR - 0.012;
-    const rects = ledges.map((n) => [
-      n.bbox_mm[0] - r, n.bbox_mm[1] - r,
-      n.bbox_mm[2] + r, n.bbox_mm[3] + r,
-    ] as const);
-    const xs = [...new Set([x0, x1, ...rects.flatMap((rc) => [
-      Math.max(x0, Math.min(x1, rc[0])), Math.max(x0, Math.min(x1, rc[2])),
-    ])])].sort((a, b) => a - b);
-    const ys = [...new Set([y0, y1, ...rects.flatMap((rc) => [
-      Math.max(y0, Math.min(y1, rc[1])), Math.max(y0, Math.min(y1, rc[3])),
-    ])])].sort((a, b) => a - b);
-    let covered = true;
-    for (let i = 0; i + 1 < xs.length && covered; i++) {
-      for (let j = 0; j + 1 < ys.length; j++) {
-        if (xs[i + 1]! - xs[i]! <= 0 || ys[j + 1]! - ys[j]! <= 0) continue;
-        const cx = (xs[i]! + xs[i + 1]!) / 2;
-        const cy = (ys[j]! + ys[j + 1]!) / 2;
-        if (!rects.some((rc) => cx >= rc[0] && cx <= rc[2] && cy >= rc[1] && cy <= rc[3])) {
+    const genWallOff = wallOff - (overcutMm > 0 ? overcutMm + 0.01 : 0);
+    const lx0 = x0 + genWallOff, ly0 = y0 + genWallOff;
+    const lx1 = x1 - genWallOff, ly1 = y1 - genWallOff;
+    const islandRecs0 = e.islands ?? null;
+    const validIslands =
+      islandRecs0 !== null &&
+      islandRecs0.length > 0 && islandRecs0.length <= 32 &&
+      islandRecs0.length === (e.island_count ?? 0) &&
+      islandRecs0.every((isl) => plausibleIslandRecord(isl))
+        ? islandRecs0
+        : [];
+    // Forbidden zones at true distance, 0.02 inside the
+    // keep thresholds (toolR - 0.01 ledge, wallOff - 0.01
+    // island) for record rounding + strictness.
+    const rectDist = (
+      px: number, py: number,
+      r: [number, number, number, number],
+    ) => Math.hypot(
+      Math.max(r[0] - px, 0, px - r[2]),
+      Math.max(r[1] - py, 0, py - r[3]),
+    );
+    const obstacles: { dist: (px: number, py: number) => number; thr: number }[] =
+      ledges.map((n) => ({
+        dist: (px: number, py: number) => rectDist(px, py, n.bbox_mm),
+        thr: toolR - 0.03,
+      }));
+    for (const isl of validIslands) {
+      const iw = isl.bbox_mm[2] - isl.bbox_mm[0];
+      const ih = isl.bbox_mm[3] - isl.bbox_mm[1];
+      if (Math.abs(isl.perim_mm - 2 * (iw + ih)) <= 0.01) {
+        // Exact rectangle: clip zone is the rect's distance.
+        obstacles.push({
+          dist: (px, py) => rectDist(px, py, isl.bbox_mm),
+          thr: wallOff - 0.03,
+        });
+      } else if (
+        Math.abs(iw - ih) <= 0.01 &&
+        Math.abs(isl.perim_mm - Math.PI * iw) <= 0.01
+      ) {
+        // Exact circle: clip zone is the disc's distance.
+        const cx = (isl.bbox_mm[0] + isl.bbox_mm[2]) / 2;
+        const cy = (isl.bbox_mm[1] + isl.bbox_mm[3]) / 2;
+        const r = iw / 2;
+        obstacles.push({
+          dist: (px, py) => Math.max(0, Math.hypot(px - cx, py - cy) - r),
+          thr: wallOff - 0.03,
+        });
+      }
+      // Non-exact shape: no joint term from this island —
+      // its clip zone is unprovable, never invented.
+    }
+    let covered = lx1 > lx0 && ly1 > ly0;
+    if (covered) {
+      // Subdivision: a sample point no obstacle covers
+      // refutes coverage at once; a cell one obstacle
+      // covers at its corners is covered whole (convex
+      // distance); anything else splits. Node cap and
+      // minimum cell fail conservative (price as before).
+      const stack: [number, number, number, number][] = [[lx0, ly0, lx1, ly1]];
+      let nodes = 0;
+      while (stack.length > 0 && covered) {
+        if (++nodes > 40000) { covered = false; break; }
+        const [cx0, cy0, cx1, cy1] = stack.pop()!;
+        const samples: [number, number][] = [
+          [cx0, cy0], [cx1, cy0], [cx0, cy1], [cx1, cy1],
+          [(cx0 + cx1) / 2, (cy0 + cy1) / 2],
+        ];
+        if (samples.some(([px, py]) =>
+          !obstacles.some((ob) => ob.dist(px, py) <= ob.thr))) {
           covered = false;
           break;
+        }
+        const cellCovered = obstacles.some((ob) =>
+          samples.slice(0, 4).every(([px, py]) => ob.dist(px, py) <= ob.thr));
+        if (cellCovered) continue;
+        if (cx1 - cx0 <= 0.005 && cy1 - cy0 <= 0.005) {
+          covered = false;
+          break;
+        }
+        if (cx1 - cx0 >= cy1 - cy0) {
+          const mx = (cx0 + cx1) / 2;
+          stack.push([cx0, cy0, mx, cy1], [mx, cy0, cx1, cy1]);
+        } else {
+          const my = (cy0 + cy1) / 2;
+          stack.push([cx0, cy0, cx1, my], [cx0, my, cx1, cy1]);
         }
       }
     }
     if (covered) {
-      const islandRecs = e.islands ?? null;
-      const islands =
-        islandRecs !== null &&
-        islandRecs.length > 0 &&
-        islandRecs.length === (e.island_count ?? 0) &&
-        islandRecs.every((isl) =>
-          Number.isFinite(isl.perim_mm) && isl.perim_mm > 0 &&
-          isl.bbox_mm?.every(Number.isFinite) &&
-          isl.start_mm?.every(Number.isFinite) &&
-          isl.outward_mm?.every(Number.isFinite) &&
-          Math.abs(Math.hypot(isl.outward_mm[0], isl.outward_mm[1]) - 1) <= 0.01)
-          ? islandRecs
-          : [];
-      if (islands.length === 0) return 0;
+      const contours = validIslands.flatMap((isl) => {
+        const contourLen = islandContourLen(isl, wallOff);
+        return contourLen === null ? [] : [{ isl, contourLen }];
+      });
+      if (contours.length === 0) return 0;
       const rampDrop = Math.max(0.0, Math.min(stepdown, depth));
       let cutPerLevel = 0.0;
       let horizPerLevel = 0.0;
       let prevStart: [number, number] | null = null;
-      for (const isl of islands) {
-        const contourLen = isl.perim_mm + 2 * Math.PI * (toolR + allowance);
+      for (const { isl, contourLen } of contours) {
         cutPerLevel += contourLen;
         const start: [number, number] = [
-          isl.start_mm[0] + (toolR + allowance) * isl.outward_mm[0],
-          isl.start_mm[1] + (toolR + allowance) * isl.outward_mm[1],
+          isl.start_mm[0] + wallOff * isl.outward_mm[0],
+          isl.start_mm[1] + wallOff * isl.outward_mm[1],
         ];
         if (prevStart !== null) {
           // Later contours re-enter full: ramp excess,
@@ -1953,8 +2013,8 @@ function estPocketFilled(
       }
       return (
         (nPasses * cutPerLevel) / feed +
-        (islands.length - 1) * plungeS +
-        islands.length * rapidS +
+        (contours.length - 1) * plungeS +
+        contours.length * rapidS +
         (nPasses * horizPerLevel) / RAPID_MM_S
       );
     }
@@ -4560,7 +4620,7 @@ export function estPocket(
   // branches' presence guards are unchanged).
   const shrink = shrink0 === null ? null : sFactor;
   if (ledges.length > 0 && bbox !== null && shrink !== null && shrink !== undefined && contours === 1) {
-    return estPocketFilled(layer, tool, st, ledges, bbox, shrink, allowance);
+    return estPocketFilled(layer, tool, st, ledges, bbox, shrink, allowance, overcutMm);
   }
   // Trim-event piecewise ring lengths (v426trimregime-
   // piecewise): complete loop_rings with measured knots
