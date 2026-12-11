@@ -784,7 +784,10 @@ describe("VALIDATION.md §4 regressions", () => {
       // (-153.2 P01 zero-depth facing phantom, -1.8 priced
       // travel; measured fresh CLI --mode full).
       // Stacked re-pin (v426stack57): 9527.0 -> 9527.1 measured fresh in stacked harness.
-      expect(planA.total_seconds).toBe(9527.1);
+      // Cohort D stacked re-pin: 9527.1 -> 9535.5 (+8.4
+      // composed estimator slices; measured fresh in the
+      // cohort D stacked harness validation leg).
+      expect(planA.total_seconds).toBe(9535.5);
       expect(j.spacing.profile_tools_from).toBe("plan A");
       expect(j.flags.some((f: string) => f.includes("TOOL PLAN"))).toBe(false);
       expect(partByLabel(j, "P01").layers.length).toBe(9);
