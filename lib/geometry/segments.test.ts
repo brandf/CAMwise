@@ -2880,4 +2880,57 @@ describe("contourFactors arcMouths (v426mouthclosedbite)", () => {
     ];
     expect(contourFactors(stepped).arcMouths).toEqual([]);
   });
+
+  // Fix round (verifier AS §5.1): diverging keyhole walls
+  // inside the ~1.1deg direction tolerance were recorded, and
+  // the consumer's S+2w-0.02 under-priced the flown loop —
+  // walls +1.1deg both (top wider by w*tan(tilt) per side)
+  // under 13.677 at d=3.6, +0.2deg under 0.766, +0.05deg
+  // under 0.134 (1.180 at the gate d=a+0.021): the closure
+  // shifts by the top widening, unbounded in w, and the
+  // bridge excess derivative at the gate is ~17/mm per mm
+  // of widening, so even 0.01mm/side under-prices by 0.206
+  // at the gate. Emission must reject net top widening
+  // beyond a displacement bound (sum of both walls'
+  // widening <= 0.0001mm — tilt allowance scales as
+  // bound/w); converging walls (top narrower, over >=
+  // subtract) and slanted walls (net widening zero) keep
+  // the record. RED on 672d190: every diverging case below
+  // reads [[-4.712, 5, ~15]].
+  test("diverging walls carry no record; converging/slanted/tiny keep it", () => {
+    const keyTilt = (degE: number, degW: number, w = 15): ClassSeg[] => {
+      const H = Math.max(50, w + 20);
+      const y = H - w;
+      const dxE = w * Math.tan((degE * Math.PI) / 180);
+      const dxW = w * Math.tan((degW * Math.PI) / 180);
+      return [
+        line(0, 0, 80, 0), line(80, 0, 80, H), line(80, H, 40 + a270 + dxE, H),
+        line(40 + a270 + dxE, H, 40 + a270, y), arc(40, y - a270, 5, 135, 45),
+        line(40 - a270, y, 40 - a270 - dxW, H), line(40 - a270 - dxW, H, 0, H),
+        line(0, H, 0, 0),
+      ];
+    };
+    for (const deg of [0.05, 0.2, 1.1]) {
+      expect(contourFactors(keyTilt(deg, deg)).arcMouths).toEqual([]);
+      expect(contourFactors(keyTilt(deg, 0)).arcMouths).toEqual([]);
+      expect(contourFactors(keyTilt(0, deg)).arcMouths).toEqual([]);
+    }
+    // Long wall, same small angle: widening scales with w.
+    expect(contourFactors(keyTilt(0.05, 0.05, 60)).arcMouths).toEqual([]);
+    // CW-wound diverging reads the same rejection.
+    const cw = (cs: ClassSeg[]): ClassSeg[] =>
+      [...cs].reverse().map((s) =>
+        s.kind === "line" ? { kind: "line" as const, p1: s.p2, p2: s.p1 } : s,
+      );
+    expect(contourFactors(cw(keyTilt(0.2, 0.2))).arcMouths).toEqual([]);
+    // Converging (-1.1deg both) and slanted (both east,
+    // net widening zero) are safe forms — record stands.
+    expect(contourFactors(keyTilt(-1.1, -1.1)).arcMouths.length).toBe(1);
+    expect(contourFactors(keyTilt(1.1, -1.1)).arcMouths.length).toBe(1);
+    // Displacement bound: net widening 0.00008mm (0.00004
+    // per wall at w=15) keeps the record; 0.00012mm drops it.
+    const degForDx = (dx: number) => (Math.atan(dx / 15) * 180) / Math.PI;
+    expect(contourFactors(keyTilt(degForDx(0.00004), degForDx(0.00004))).arcMouths.length).toBe(1);
+    expect(contourFactors(keyTilt(degForDx(0.00006), degForDx(0.00006))).arcMouths).toEqual([]);
+  });
 });

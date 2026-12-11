@@ -227,6 +227,30 @@ describe("fixFacingLayers (merged-stock fix-up)", () => {
     expect(f.est.contour_arcs).not.toBe(pest.contour_arcs);
   });
 
+  test("an appended facing carries the profile est's contour_arc_mouths (v426mouthclosedbite fix round)", () => {
+    // Verifier AS §5.1 defect 2: the appended-facing copy
+    // carried contour_arcs/notches/kink_joins_out but not
+    // contour_arc_mouths, so an appended facing over-priced
+    // a canonical mouth the profile est prices exactly.
+    // Copied, not aliased, like the contour factors above.
+    const pest = {
+      area_mm2: 1587,
+      min_width_mm: 46,
+      depth_mm: 8.0,
+      perimeter_mm: 144.513,
+      bbox_mm: [0, 0, 46, 46] as [number, number, number, number],
+      loop_count: 1,
+      contour_arcs: [[-4.712, 5]] as [number, number][],
+      contour_arc_mouths: [[-4.712, 5, 15]] as [number, number, number][],
+    };
+    const layers = [layer("P01_P01__PROFILE_THRU", "profile", "P01_P01", 8.0, pest)];
+    const out = fixFacingLayers(layers, [{ name: "P01_P01", z_top: 8.0 }], 10);
+    expect(out.added).toEqual(["P01_P01__FACING"]);
+    const f = layers.find((L) => L.layer === "P01_P01__FACING")!;
+    expect(f.est.contour_arc_mouths).toEqual([[-4.712, 5, 15]]);
+    expect(f.est.contour_arc_mouths).not.toBe(pest.contour_arc_mouths);
+  });
+
   test("an appended facing without contour factors prices the 2pi fallback", () => {
     // A profile predating the fields carries neither — the
     // appended facing must not gain them, so estFacing falls
