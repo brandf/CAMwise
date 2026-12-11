@@ -1067,7 +1067,11 @@ export interface LayerEstimate {
    * |contour_sharp| + round (+ 3 dp slack) prices the
    * absent-field fallback in both consumers — a legit
    * many-reflex comb's large net sweep arrives with the large
-   * sharp/round sums that pay for it. */
+   * sharp/round sums that pay for it. A mixed-sign aggregate (net
+   * sweep ~0, sum |sweep| large, tiny radii) is a legit
+   * descriptor form — a tiny-fillet comb reads exactly that —
+   * and prices its aggregated vanish corrections as flown
+   * (v426mixedsignarcagg decision pin in contour_guard). */
   contour_sharp?: number;
   contour_arcs?: ([number, number] | [number, number, number] | [number, number, number, number])[];
   contour_round?: number;

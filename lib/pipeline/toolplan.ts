@@ -1440,7 +1440,22 @@ function plausibleJoinTerm(theta: number): boolean {
 /** A contour_arcs entry: sweep within one revolution (a lone
  * circle reads 2*pi, a pinch arc up to 2*pi) and a usable
  * radius. The swing dMax is not guarded — NaN there simply
- * never charges the swing. */
+ * never charges the swing. The mixed-sign aggregate stands
+ * (v426mixedsignarcagg decision, arcaggconsistency §4.1):
+ * net sweep ~0 with sum |theta| large prices the aggregated
+ * vanish corrections (50/50 quarter arcs r0.001 on L40 fields
+ * at perim 10000: estProfile 1000.176 vs no-arcs 1006.991,
+ * facing 16.058 vs 18.329) because a legit outline carries
+ * exactly that descriptor — a 25-tooth comb with r0.001
+ * fillets at every tooth corner reads sharp 8 / round 14.283
+ * / joins 4 / 50+50 quarter arcs and its flown outer contour
+ * is the priced formula contour to 0.001 mm (9911.792). No
+ * descriptor-only check (vanish-aggregate cap, sum |theta|
+ * cap, stub-demand vs perimeter) separates an invented
+ * aggregate from that comb or the tangent wave, so this is
+ * plausible-but-large, like sharp -500; pinned in
+ * contour_guard.test.ts. Single-sign aggregates are the
+ * net-sweep consistency guard's surface, not this one's. */
 function plausibleArc(theta: number, r: number): boolean {
   return (
     Number.isFinite(theta) &&
