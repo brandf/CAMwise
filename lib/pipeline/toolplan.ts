@@ -2846,7 +2846,7 @@ function edgeObstacleInterval(
 }
 
 /** Distance from a segment to a rect (0 on touch/cross). */
-function segRectDistEst(
+export function segRectDistEst(
   a: [number, number], b: [number, number],
   r: [number, number, number, number],
   // Caller only compares against this bound (v426filledperf):
