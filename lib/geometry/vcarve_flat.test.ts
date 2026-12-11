@@ -682,3 +682,100 @@ describe("vcarve tiny step pass cap (v426vcarvetinystep)", () => {
     expect(a.feedMm).toBeGreaterThan(0);
   }, 120_000);
 });
+
+// v426contourorderbound (offsetloopguard §4.4): orderContoursGreedy
+// scans every unused contour start per pass — O(C^2) dist(). Census
+// on base fbc6db86: replica scan ~15 ns/pair (C=2000 59 CPU-ms,
+// C=16000 4171); strip rect400 step 0.01 = 10000 contours, 2340
+// CPU-ms total, ordering ~60% of it. Exact index must keep the
+// greedy order byte-identical (ties by family order).
+describe("contour order bound (v426contourorderbound)", () => {
+  const startOf = (c: ReturnType<typeof vcarveStripContours>[number]) => {
+    const seg = c[0]!;
+    return seg.kind === "line" ? seg.p1
+      : { x: seg.c.x + seg.r * Math.cos(seg.a0), y: seg.c.y + seg.r * Math.sin(seg.a0) };
+  };
+  const rectAt = (w: number, h: number, ox: number, oy: number): Loop => {
+    const pts: Pt[] = [
+      { x: ox, y: oy }, { x: ox + w, y: oy },
+      { x: ox + w, y: oy + h }, { x: ox, y: oy + h },
+    ];
+    return {
+      layer: "", closed: true,
+      segs: pts.map((p, i) => ({ kind: "line" as const, p1: p, p2: pts[(i + 1) % 4]! })),
+    };
+  };
+
+  test("legit many-inset strip: exact greedy order pins", () => {
+    const contours = vcarveStripContours(rectAt(400, 400, 0, 0), 6, 106, 0.1);
+    expect(contours.length).toBe(1000);
+    const starts = contours.map(startOf);
+    expect(starts[0]!.x).toBeCloseTo(6.1, 9);
+    expect(starts[0]!.y).toBeCloseTo(6.1, 9);
+    expect(starts[999]).toEqual({ x: 106, y: 106 });
+    // Diagonal chain: greedy order is inset order, +0.1 per pass.
+    for (let i = 1; i < starts.length; i++) {
+      expect(starts[i]!.x - starts[i - 1]!.x).toBeCloseTo(0.1, 6);
+    }
+  }, 60_000);
+
+  test("legit two-chamber strip: lobe-grouped exact pins", () => {
+    const pts: Pt[] = [
+      { x: 0, y: 0 }, { x: 40, y: 0 }, { x: 40, y: 16 }, { x: 60, y: 16 },
+      { x: 60, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 40 }, { x: 60, y: 40 },
+      { x: 60, y: 24 }, { x: 40, y: 24 }, { x: 40, y: 40 }, { x: 0, y: 40 },
+    ];
+    const loop: Loop = {
+      layer: "", closed: true,
+      segs: pts.map((p, i) => ({ kind: "line" as const, p1: p, p2: pts[(i + 1) % pts.length]! })),
+    };
+    const contours = vcarveStripContours(loop, 6, 10.7625, 0.1);
+    expect(contours.length).toBe(96);
+    const starts = contours.map(startOf);
+    expect(starts[0]).toEqual({ x: 6.1, y: 6.1 });
+    expect(starts[1]!.x).toBeCloseTo(6.2, 9);
+    expect(starts[95]).toEqual({ x: 70.7625, y: 16 });
+  }, 60_000);
+
+  test("hostile 10000-contour strip: ordering is not quadratic", () => {
+    const t0 = process.cpuUsage();
+    const contours = vcarveStripContours(rectAt(400, 400, 0, 0), 6, 106, 0.01);
+    const d = process.cpuUsage(t0);
+    const cpuMs = (d.user + d.system) / 1000;
+    expect(contours.length).toBe(10000);
+    expect(startOf(contours[0]!).x).toBeCloseTo(6.01, 9);
+    expect(startOf(contours[9999]!)).toEqual({ x: 106, y: 106 });
+    // Base fbc6db86: 2340 CPU-ms (ordering scan ~1500 of it).
+    // Generation alone is ~0.08 CPU-ms/contour; budget sits
+    // between generation-only and the quadratic scan.
+    expect(cpuMs).toBeLessThan(1500);
+  }, 120_000);
+
+  test("cross-shift: translated + repeated strip, input unmutated", () => {
+    const base = rectAt(40, 60, 0, 0);
+    const before = JSON.stringify(base);
+    const a = vcarveStripContours(base, 6, 10.7625, 0.1);
+    const b = vcarveStripContours(base, 6, 10.7625, 0.1);
+    const shifted = vcarveStripContours(rectAt(40, 60, 1000, -500), 6, 10.7625, 0.1);
+    expect(JSON.stringify(base)).toBe(before);
+    expect(JSON.stringify(a)).toBe(JSON.stringify(b));
+    expect(shifted.length).toBe(a.length);
+    for (let i = 0; i < a.length; i++) {
+      expect(startOf(shifted[i]!).x - startOf(a[i]!).x).toBeCloseTo(1000, 6);
+      expect(startOf(shifted[i]!).y - startOf(a[i]!).y).toBeCloseTo(-500, 6);
+    }
+  }, 60_000);
+
+  test("degenerate step/toolR: no contours invented", () => {
+    expect(vcarveStripContours(rectAt(40, 60, 0, 0), 6, 10, NaN)).toEqual([]);
+    expect(vcarveStripContours(rectAt(40, 60, 0, 0), 6, 10, 0)).toEqual([]);
+    expect(vcarveStripContours(rectAt(40, 60, 0, 0), 6, 10, -0.1)).toEqual([]);
+    expect(vcarveStripContours(rectAt(40, 60, 0, 0), 6, 6, 0.1)).toEqual([]);
+    expect(vcarveStripContours(rectAt(40, 60, 0, 0), NaN, 10, 0.1)).toEqual([]);
+    const fb = vcarveFallbackContours(rectAt(40, 60, 0, 0), 6, NaN);
+    expect(fb.boundary).toEqual([]);
+    expect(fb.contours).toEqual([]);
+    expect(fb.supplement.lines).toEqual([]);
+    expect(fb.supplement.feedMm).toBe(0);
+  }, 60_000);
+});
