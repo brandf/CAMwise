@@ -1432,3 +1432,214 @@ describe("outward T-touch census decision pins (v426outwardttouchcensus)", () =>
     expect(offsetLoopAll(rectNotch(6, 1), 1e5)).toEqual([]);
   });
 });
+
+// v426singlebumpbridge (vanishedarcbridge §4.1 residual): a single
+// convex bump arc (run of 1) whose offset radius vanishes inward
+// (|d| >= r) drops the whole contour in offsetLoopAll — the split
+// path skips both bump vertices, so the kept pieces stay an open
+// chain. The single-arc socket bridge (v426socketnotchnull, not in
+// this base) sweeps CCW at both vertices, which is the wrong
+// direction at a bump entry/exit (tangent turn is CW there; the
+// long CCW arc is validity-dropped whole), and the run bridge
+// (v426vanishedarcbridge) covers runs of >= 2 only. Census on base
+// ce75833: bump n=1 [] for every |d| >= r (r = 1.5/2/3/5/8, exact
+// tangency |d| = r included), with/without a notch pinch, CW input
+// too; two separated single bumps and the bump chain [2,5,2] at
+// d=-3.175/-4 (two runs of 1 around a surviving arc) [] likewise.
+// Expected areas are manual bridge pieces (inset rect + cap between
+// the two radius-|d| vertex arcs, numeric integration) cross-checked
+// against a 0.02 mm grid erosion for the chain/quarter forms — not
+// stored pins. Sibling-owned cells (runs >= 2, scallop/socket CCW
+// single) assert base-gap-or-recovered exact states so the pins
+// survive the cohort merge in either order.
+describe("offsetLoopAll single convex bump inward (v426singlebumpbridge)", () => {
+  const line = (x1: number, y1: number, x2: number, y2: number): Seg =>
+    ({ kind: "line", p1: { x: x1, y: y1 }, p2: { x: x2, y: y2 } });
+  const arc = (cx: number, cy: number, r: number, a0: number, a1: number, ccw: boolean): Seg =>
+    ({ kind: "arc", c: { x: cx, y: cy }, r, a0, a1, ccw });
+  function rect(notch: boolean): Seg[] {
+    const segs: Seg[] = notch
+      ? [line(0, 0, 28, 0), line(28, 0, 28, 20), line(28, 20, 32, 20), line(32, 20, 32, 0), line(32, 0, 120, 0)]
+      : [line(0, 0, 120, 0)];
+    segs.push(line(120, 0, 120, 50));
+    return segs;
+  }
+  // n semicircular bumps r on the top edge (ccw arcs, cusps shared).
+  function bumps(n: number, r = 3, notch = false): Loop {
+    const segs = rect(notch);
+    let x = 70;
+    segs.push(line(120, 50, x, 50));
+    for (let i = 0; i < n; i++) { segs.push(arc(x - r, 50, r, 0, Math.PI, true)); x -= 2 * r; }
+    segs.push(line(x, 50, 0, 50), line(0, 50, 0, 0));
+    return { layer: "", segs, closed: true };
+  }
+  function scallop(n: number, notch: boolean): Loop {
+    const segs = rect(notch);
+    let x = 70;
+    segs.push(line(120, 50, x, 50));
+    for (let i = 0; i < n; i++) { segs.push(arc(x - 3, 50, 3, 0, Math.PI, false)); x -= 6; }
+    segs.push(line(x, 50, 0, 50), line(0, 50, 0, 0));
+    return { layer: "", segs, closed: true };
+  }
+  function chain(radii: number[], ccw: boolean, notch = false): Loop {
+    const segs = rect(notch);
+    let x = 80;
+    segs.push(line(120, 50, x, 50));
+    for (const r of radii) { segs.push(arc(x - r, 50, r, 0, Math.PI, ccw)); x -= 2 * r; }
+    segs.push(line(x, 50, 0, 50), line(0, 50, 0, 0));
+    return { layer: "", segs, closed: true };
+  }
+  function stats(loop: Loop, d: number): { n: number; area: number; per: number } {
+    const lobes = offsetLoopAll(loop, d);
+    const areas = lobeAreas(lobes);
+    const per = lobes.map((s) => {
+      const p = loopPoints({ segs: s });
+      let L = 0;
+      for (let i = 0; i < p.length; i++) L += Math.hypot(p[(i + 1) % p.length]!.x - p[i]!.x, p[(i + 1) % p.length]!.y - p[i]!.y);
+      return L;
+    });
+    return { n: lobes.length, area: areas[0] ?? 0, per: per[0] ?? 0 };
+  }
+
+  test("single bump r3 flies one lobe across |d| >= r (tangency included)", () => {
+    for (const [d, area] of [[-3, 5019.86], [-3.5, 4861.98], [-5, 4401.91], [-6.35, 4003.76], [-10, 3000.91]] as [number, number][]) {
+      const s = stats(bumps(1), d);
+      expect(s.n).toBe(1);
+      expect(Math.abs(s.area - area)).toBeLessThan(2);
+    }
+    expect(Math.abs(stats(bumps(1), -5).per - 300.44)).toBeLessThan(1);
+  });
+
+  test("single bump radius variants fly (r5 d=-6, r2 d=-4)", () => {
+    const a = stats(bumps(1, 5), -6);
+    expect(a.n).toBe(1);
+    expect(Math.abs(a.area - 4111.95)).toBeLessThan(2);
+    const b = stats(bumps(1, 2), -4);
+    expect(b.n).toBe(1);
+    expect(Math.abs(b.area - 4704.69)).toBeLessThan(2);
+  });
+
+  test("two separated single bumps and bump chain [2,5,2] (two runs of 1) fly", () => {
+    const two: Loop = {
+      layer: "", closed: true,
+      segs: [...rect(false), line(120, 50, 90, 50), arc(87, 50, 3, 0, Math.PI, true),
+        line(84, 50, 70, 50), arc(67, 50, 3, 0, Math.PI, true), line(64, 50, 0, 50), line(0, 50, 0, 0)],
+    };
+    const a = stats(two, -5);
+    expect(a.n).toBe(1);
+    expect(Math.abs(a.area - 4403.82)).toBeLessThan(2);
+    // Grid-erosion areas (0.02 mm): the r5 arc survives at these d.
+    for (const [d, area] of [[-3.175, 4983.75], [-4, 4721.81]] as [number, number][]) {
+      const s = stats(chain([2, 5, 2], true), d);
+      expect(s.n).toBe(1);
+      expect(Math.abs(s.area - area)).toBeLessThan(3);
+    }
+  });
+
+  test("composed forms fly: bump+notch, bump+rounded corners, quarter bump, CW input", () => {
+    const a = stats(bumps(1, 3, true), -5);
+    expect(a.n).toBe(1);
+    expect(Math.abs(a.area - 4121.91)).toBeLessThan(2);
+    const bumpRc: Loop = {
+      layer: "", closed: true,
+      segs: [line(4, 0, 116, 0), arc(116, 4, 4, -Math.PI / 2, 0, true), line(120, 4, 120, 46),
+        arc(116, 46, 4, 0, Math.PI / 2, true), line(116, 50, 70, 50), arc(67, 50, 3, 0, Math.PI, true),
+        line(64, 50, 4, 50), arc(4, 46, 4, Math.PI / 2, Math.PI, true), line(0, 46, 0, 4),
+        arc(4, 4, 4, Math.PI, 3 * Math.PI / 2, true)],
+    };
+    const b = stats(bumpRc, -5);
+    expect(b.n).toBe(1);
+    expect(Math.abs(b.area - 4401.91)).toBeLessThan(2);
+    const quarter: Loop = {
+      layer: "", closed: true,
+      segs: [...rect(false), line(120, 50, 70, 50), arc(67, 50, 3, 0, Math.PI / 2, true),
+        line(67, 53, 60, 53), line(60, 53, 60, 50), line(60, 50, 0, 50), line(0, 50, 0, 0)],
+    };
+    const c = stats(quarter, -5);
+    expect(c.n).toBe(1);
+    expect(Math.abs(c.area - 4410.18)).toBeLessThan(3);
+    const cw: Loop = { ...bumps(1), segs: [...bumps(1).segs].reverse().map(segReverse) };
+    const e = stats(cw, -5);
+    expect(e.n).toBe(1);
+    expect(Math.abs(e.area - 4401.91)).toBeLessThan(2);
+  });
+
+  test("bridge never gouges: lobe midpoints >= |d|-0.05 from boundary, inside", () => {
+    for (const [loop, d] of [[bumps(1), -5], [chain([2, 5, 2], true), -4]] as [Loop, number][]) {
+      const lobes = offsetLoopAll(loop, d);
+      expect(lobes.length).toBe(1);
+      const orig = loopPoints(loop);
+      const p = loopPoints({ segs: lobes[0]! });
+      for (let i = 0; i < p.length; i++) {
+        const a = p[i]!, b = p[(i + 1) % p.length]!;
+        const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+        expect(distToLoop(mid, orig)).toBeGreaterThanOrEqual(Math.abs(d) - 0.05);
+        expect(pointInLoop(mid, orig)).toBe(true);
+      }
+    }
+  });
+
+  test("sibling cells: base-gap-or-recovered, never a third state", () => {
+    // Runs >= 2 (vanishedarcbridge) and CCW single (socketnotchnull)
+    // are not this slice's mechanism; on this base they are [], after
+    // the cohort merge they fly at the siblings' pinned areas.
+    const b3 = stats(bumps(3), -5);
+    expect(b3.n === 0 || (b3.n === 1 && Math.abs(b3.area - 4405.75) < 2)).toBe(true);
+    const b2 = stats(bumps(2), -6.35);
+    expect(b2.n === 0 || (b2.n === 1 && Math.abs(b2.area - 4005.24) < 2)).toBe(true);
+    const valley = stats(bumps(2), -2); // surviving-arc valley cell
+    expect(valley.n).toBeLessThanOrEqual(1);
+    const s1 = stats(scallop(1, true), 5);
+    expect(s1.n === 0 || (s1.n === 1 && s1.area > 7700 && s1.area < 7850)).toBe(true);
+    const ch = stats(chain([2, 5, 2], false, true), 4);
+    expect(ch.n).toBeLessThanOrEqual(1);
+    const chBump = stats(chain([2, 5, 2], true), -5); // run of 3 here
+    expect(chBump.n).toBeLessThanOrEqual(1);
+  });
+
+  test("controls unmoved: surviving bump, single scallop, rounded rect, knob270", () => {
+    const a = stats(bumps(1), -2.9);
+    expect(a.n).toBe(1);
+    expect(Math.abs(a.area - 5051.85)).toBeLessThan(2);
+    const b = stats(scallop(1, false), 5);
+    expect(b.n).toBe(1);
+    expect(Math.abs(b.area - 7774.94)).toBeLessThan(2);
+    const rc4: Loop = {
+      layer: "", closed: true,
+      segs: [line(4, 0, 116, 0), arc(116, 4, 4, -Math.PI / 2, 0, true), line(120, 4, 120, 46),
+        arc(116, 46, 4, 0, Math.PI / 2, true), line(116, 50, 4, 50), arc(4, 46, 4, Math.PI / 2, Math.PI, true),
+        line(0, 46, 0, 4), arc(4, 4, 4, Math.PI, 3 * Math.PI / 2, true)],
+    };
+    const c = stats(rc4, -4.7625);
+    expect(c.n).toBe(1);
+    expect(Math.abs(c.area - 4471.48)).toBeLessThan(2);
+    const knob: Loop = {
+      layer: "", closed: true,
+      segs: [...rect(false), line(120, 50, 70, 50), arc(67, 50, 3, 0, 3 * Math.PI / 2, true),
+        line(67, 47, 60, 50), line(60, 50, 0, 50), line(0, 50, 0, 0)],
+    };
+    const e = stats(knob, -5);
+    expect(e.n).toBe(1);
+    expect(Math.abs(e.area - 4400)).toBeLessThan(2);
+  });
+
+  test("legit vanish stays [] and hostile d never invents geometry", () => {
+    const tiny = polyLoop([{ x: 0, y: 0 }, { x: 0.4, y: 0 }, { x: 0.4, y: 0.4 }, { x: 0, y: 0.4 }]);
+    expect(offsetLoopAll(tiny, -0.25)).toEqual([]);
+    const circle: Loop = { layer: "", closed: true, segs: [arc(10, 10, 2, 0, 2 * Math.PI, true)] };
+    expect(offsetLoopAll(circle, -5)).toEqual([]);
+    expect(offsetLoopAll(bumps(1), -100)).toEqual([]);
+    expect(stats(bumps(1), 100).n).toBe(1);
+    expect(offsetLoopAll(bumps(1), NaN)).toEqual([]);
+    expect(offsetLoopAll(bumps(1), Infinity)).toEqual([]);
+    expect(offsetLoopAll(bumps(1), -Infinity)).toEqual([]);
+  });
+
+  test("cross-shift: repeated/interleaved calls are byte-identical (no carried state)", () => {
+    const first = JSON.stringify(offsetLoopAll(bumps(1), -5));
+    offsetLoopAll(scallop(1, true), 5);
+    offsetLoopAll(bumps(3), -5);
+    expect(JSON.stringify(offsetLoopAll(bumps(1), -5))).toBe(first);
+    expect(first).not.toBe("[]");
+  });
+});
