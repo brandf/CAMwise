@@ -21,8 +21,8 @@
 import { describe, test, expect } from "bun:test";
 import { pocketNarrowestGap } from "./classify.ts";
 import { offsetLoopAll } from "../geometry/offset.ts";
-import type { ClassSeg, Pt } from "../geometry/segments.ts";
-import type { Seg } from "../geometry/loops.ts";
+import type { ClassSeg } from "../geometry/segments.ts";
+import type { Pt, Seg } from "../geometry/loops.ts";
 
 const D = Math.PI / 180;
 type Shape = { cls: ClassSeg[]; geom: Seg[]; poly: Pt[] };

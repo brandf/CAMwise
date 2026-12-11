@@ -2159,8 +2159,20 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
  * two parallel line segments whose projections overlap and
  * whose overlap midpoint lies inside the outline (the facing
  * test — two edges on the same side have their midpoint
- * outside). Arcs are not lines, so circular pockets are
- * untouched (their bbox width already is the diameter).
+ * outside). Arc-bounded necks count too (v426arcneckpinch):
+ * arc-arc / arc-line closest pairs with both feet interior to
+ * their segs (hourglass notch walls, a notch to the opposite
+ * wall, concentric ring walls), and reflex-vertex chords
+ * (overlapping discs meet at reflex corners; the neck is the
+ * chord between them, or from a reflex corner to the facing
+ * arc). Every arc candidate's chord must lie inside the
+ * outline, and a reflex chord must leave the vertex inside
+ * its interior wedge — a notch-mouth chord does neither. A
+ * lone circle still reports null (its bbox width already is
+ * the diameter), and a neck at/above the bbox min dimension
+ * needs no record: a two-lobe split at wallOff d needs
+ * neck < 2d with a surviving lobe disc 2d <= bbox min, so a
+ * splitting neck is always below the bbox min.
  * Parallel means within 1 deg — a genuine tab is exactly
  * parallel, and a faceted curve's neighbouring chords differ
  * by more. A gap narrower than the smallest standard tool can
@@ -2218,6 +2230,221 @@ export function pocketNarrowestGap(segs: ClassSeg[], poly: Pt[]): number | null 
       const my = a.y + uy * tm + ny * (gap / 2);
       if (!pointInPolygon(mx, my, poly)) continue;
       if (best === null || gap < best) best = gap;
+    }
+  }
+  // Arc-bounded necks (v426arcneckpinch). Same cuttable
+  // thresholds as the line form; hostile arc values (NaN /
+  // negative / infinite radius) are skipped, never priced.
+  type ArcSeg = { c: Pt; r: number; a0: number; sweep: number; idx: number };
+  const arcs: ArcSeg[] = [];
+  segs.forEach((s, idx) => {
+    if (s.kind !== "arc") return;
+    if (!Number.isFinite(s.c.x) || !Number.isFinite(s.c.y) || !Number.isFinite(s.r) || s.r <= 1e-9) return;
+    if (!Number.isFinite(s.a0) || !Number.isFinite(s.a1)) return;
+    const sweep = pyMod(s.a1 - s.a0, 360) || 360;
+    if (sweep >= 360 - 1e-9) return; // full circle: bbox width is the diameter
+    arcs.push({ c: s.c, r: s.r, a0: s.a0, sweep, idx });
+  });
+  const inSweep = (arc: ArcSeg, angDeg: number): boolean => {
+    const rel = pyMod(angDeg - arc.a0, 360);
+    return rel > 1e-7 && rel < arc.sweep - 1e-7; // feet interior, not endpoints
+  };
+  const consider = (p: Pt, q: Pt): void => {
+    const gap = Math.hypot(q.x - p.x, q.y - p.y);
+    if (!Number.isFinite(gap) || gap <= 0.1 || gap < 0.5 / 1.5) return;
+    if (best !== null && gap >= best) return;
+    for (let k = 1; k < 8; k++) {
+      const t = k / 8;
+      const x = p.x + (q.x - p.x) * t;
+      const y = p.y + (q.y - p.y) * t;
+      if (!pointInPolygon(x, y, poly) || distToPolyBoundary(x, y, poly) <= 1e-7) return;
+    }
+    best = gap;
+  };
+  // Arc-arc closest pairs (feet on the centre line, or radial
+  // feet at a shared angle for concentric walls).
+  for (let i = 0; i < arcs.length; i++) {
+    for (let j = i + 1; j < arcs.length; j++) {
+      const A = arcs[i]!;
+      const B = arcs[j]!;
+      const dcx = B.c.x - A.c.x;
+      const dcy = B.c.y - A.c.y;
+      const dc = Math.hypot(dcx, dcy);
+      if (dc <= 1e-9) {
+        if (Math.abs(A.r - B.r) <= 0.1) continue;
+        const crit = [A.a0, A.a0 + A.sweep, B.a0, B.a0 + B.sweep]
+          .map((a) => pyMod(a, 360))
+          .sort((x, y) => x - y);
+        for (let k = 0; k < crit.length; k++) {
+          const lo = crit[k]!;
+          const hi = crit[(k + 1) % crit.length]! + (k + 1 === crit.length ? 360 : 0);
+          if (hi - lo <= 1e-9) continue;
+          const ang = (lo + hi) / 2;
+          if (!inSweep(A, ang) || !inSweep(B, ang)) continue;
+          const rad = (ang * Math.PI) / 180;
+          consider(
+            { x: A.c.x + A.r * Math.cos(rad), y: A.c.y + A.r * Math.sin(rad) },
+            { x: B.c.x + B.r * Math.cos(rad), y: B.c.y + B.r * Math.sin(rad) },
+          );
+        }
+        continue;
+      }
+      const ux = dcx / dc;
+      const uy = dcy / dc;
+      for (const sa of [1, -1]) {
+        for (const sb of [1, -1]) {
+          const angA = (Math.atan2(sa * uy, sa * ux) * 180) / Math.PI;
+          const angB = (Math.atan2(sb * uy, sb * ux) * 180) / Math.PI;
+          if (!inSweep(A, angA) || !inSweep(B, angB)) continue;
+          consider(
+            { x: A.c.x + sa * A.r * ux, y: A.c.y + sa * A.r * uy },
+            { x: B.c.x + sb * B.r * ux, y: B.c.y + sb * B.r * uy },
+          );
+        }
+      }
+    }
+  }
+  // Arc-line closest pairs (foot of the centre on the line,
+  // arc foot toward / away from the line).
+  const lineSegs: { a: Pt; b: Pt; idx: number }[] = [];
+  segs.forEach((s, idx) => {
+    if (s.kind !== "line") return;
+    if (!Number.isFinite(s.p1.x) || !Number.isFinite(s.p1.y) || !Number.isFinite(s.p2.x) || !Number.isFinite(s.p2.y)) return;
+    if (Math.hypot(s.p2.x - s.p1.x, s.p2.y - s.p1.y) <= 1e-9) return;
+    lineSegs.push({ a: s.p1, b: s.p2, idx });
+  });
+  for (const arc of arcs) {
+    for (const ln of lineSegs) {
+      const vx = ln.b.x - ln.a.x;
+      const vy = ln.b.y - ln.a.y;
+      const lu = Math.hypot(vx, vy);
+      const ux = vx / lu;
+      const uy = vy / lu;
+      const nx = -uy;
+      const ny = ux;
+      const h = (arc.c.x - ln.a.x) * nx + (arc.c.y - ln.a.y) * ny;
+      const fx = arc.c.x - h * nx;
+      const fy = arc.c.y - h * ny;
+      const t = (fx - ln.a.x) * ux + (fy - ln.a.y) * uy;
+      if (t <= 1e-7 || t >= lu - 1e-7) continue; // foot interior to the line
+      for (const sgn of [1, -1]) {
+        const ang = (Math.atan2(sgn * ny, sgn * nx) * 180) / Math.PI;
+        if (!inSweep(arc, ang)) continue;
+        consider({ x: arc.c.x + sgn * arc.r * nx, y: arc.c.y + sgn * arc.r * ny }, { x: fx, y: fy });
+      }
+    }
+  }
+  // Reflex vertices: junctions between consecutive segs (array
+  // order is traversal order) whose interior angle exceeds
+  // 180 deg. The chord must leave inside the interior wedge.
+  const ccw = polySignedArea(poly) > 0;
+  type Vertex = { p: Pt; prev: number; next: number; arcIncident: boolean; wedge: (q: Pt) => boolean };
+  const vertices: Vertex[] = [];
+  const rayInto = (s: ClassSeg, v: Pt): Pt | null => {
+    if (s.kind === "line") {
+      const other = Math.hypot(s.p1.x - v.x, s.p1.y - v.y) <= Math.hypot(s.p2.x - v.x, s.p2.y - v.y) ? s.p2 : s.p1;
+      const dx = other.x - v.x;
+      const dy = other.y - v.y;
+      const m = Math.hypot(dx, dy);
+      return m > 1e-9 && Number.isFinite(m) ? { x: dx / m, y: dy / m } : null;
+    }
+    if (s.kind === "arc") {
+      if (!Number.isFinite(s.c.x) || !Number.isFinite(s.c.y) || !Number.isFinite(s.r) || s.r <= 1e-9) return null;
+      const e0 = { x: s.c.x + s.r * Math.cos((s.a0 * Math.PI) / 180), y: s.c.y + s.r * Math.sin((s.a0 * Math.PI) / 180) };
+      const atStart = Math.hypot(e0.x - v.x, e0.y - v.y) <= 1e-6 * Math.max(1, s.r);
+      const alpha = ((atStart ? s.a0 : s.a1) * Math.PI) / 180;
+      // Into the arc: CCW tangent at a0, CW tangent at a1.
+      return atStart
+        ? { x: -Math.sin(alpha), y: Math.cos(alpha) }
+        : { x: Math.sin(alpha), y: -Math.cos(alpha) };
+    }
+    if (s.kind === "poly" && s.pts.length >= 2) {
+      const first = s.pts[0]!;
+      const atFirst = Math.hypot(first.x - v.x, first.y - v.y) <= Math.hypot(s.pts[s.pts.length - 1]!.x - v.x, s.pts[s.pts.length - 1]!.y - v.y);
+      const other = atFirst ? s.pts[1]! : s.pts[s.pts.length - 2]!;
+      const dx = other.x - v.x;
+      const dy = other.y - v.y;
+      const m = Math.hypot(dx, dy);
+      return m > 1e-9 && Number.isFinite(m) ? { x: dx / m, y: dy / m } : null;
+    }
+    return null;
+  };
+  for (let i = 0; i < segs.length; i++) {
+    const prev = segs[i]!;
+    const next = segs[(i + 1) % segs.length]!;
+    if (prev.kind === "circle" || next.kind === "circle") continue;
+    const prevEnds = segEnds(prev);
+    const nextEnds = segEnds(next);
+    // A two-seg wire shares BOTH endpoints at each junction
+    // (overlapping discs): try every matching endpoint and
+    // let the reflex test keep the true vertex of each
+    // junction (the wrong pairing reads convex).
+    const vs: Pt[] = [];
+    for (const pe of prevEnds) {
+      for (const ne of nextEnds) {
+        if (Number.isFinite(pe.x) && Number.isFinite(pe.y) && Math.hypot(pe.x - ne.x, pe.y - ne.y) <= 1e-6) vs.push(pe);
+      }
+    }
+    for (const v of vs) {
+    const rayA = rayInto(prev, v); // back along the incoming seg
+    const rayB = rayInto(next, v); // out along the next seg
+    if (rayA === null || rayB === null) continue;
+    const phi = Math.atan2(-rayA.x * rayB.y + rayA.y * rayB.x, -rayA.x * rayB.x - rayA.y * rayB.y);
+    let interior = ccw ? Math.PI - phi : Math.PI + phi;
+    interior = pyMod(interior, 2 * Math.PI);
+    if (interior <= Math.PI + (5 * Math.PI) / 180) continue; // convex / tangent
+    const angB = Math.atan2(rayB.y, rayB.x);
+    const vertex: Vertex = {
+      p: v,
+      prev: i,
+      next: (i + 1) % segs.length,
+      arcIncident: prev.kind === "arc" || next.kind === "arc",
+      wedge: (q: Pt): boolean => {
+        const ang = Math.atan2(q.y - v!.y, q.x - v!.x);
+        const rel = ccw ? pyMod(ang - angB, 2 * Math.PI) : pyMod(angB - ang, 2 * Math.PI);
+        const margin = Math.PI / 180;
+        return rel > margin && rel < interior - margin;
+      },
+    };
+    vertices.push(vertex);
+    }
+  }
+  // Reflex-reflex chords (both arc-incident: the discs form).
+  for (let i = 0; i < vertices.length; i++) {
+    for (let j = i + 1; j < vertices.length; j++) {
+      const A = vertices[i]!;
+      const B = vertices[j]!;
+      if (!A.arcIncident || !B.arcIncident) continue;
+      if (!A.wedge(B.p) || !B.wedge(A.p)) continue;
+      consider(A.p, B.p);
+    }
+  }
+  // Reflex vertex to facing arc / line (arc-involved only, so
+  // pure-line outlines keep the parallel-pair form exactly).
+  for (const vertex of vertices) {
+    for (const arc of arcs) {
+      if (arc.idx === vertex.prev || arc.idx === vertex.next) continue;
+      const dx = vertex.p.x - arc.c.x;
+      const dy = vertex.p.y - arc.c.y;
+      const m = Math.hypot(dx, dy);
+      if (m <= 1e-9) continue;
+      const ang = (Math.atan2(dy, dx) * 180) / Math.PI;
+      if (!inSweep(arc, ang)) continue;
+      const q = { x: arc.c.x + (arc.r * dx) / m, y: arc.c.y + (arc.r * dy) / m };
+      if (!vertex.wedge(q)) continue;
+      consider(vertex.p, q);
+    }
+    if (!vertex.arcIncident) continue;
+    for (const ln of lineSegs) {
+      if (ln.idx === vertex.prev || ln.idx === vertex.next) continue;
+      const vx = ln.b.x - ln.a.x;
+      const vy = ln.b.y - ln.a.y;
+      const lu2 = vx * vx + vy * vy;
+      const t = ((vertex.p.x - ln.a.x) * vx + (vertex.p.y - ln.a.y) * vy) / lu2;
+      if (t <= 1e-7 || t >= 1 - 1e-7) continue;
+      const q = { x: ln.a.x + t * vx, y: ln.a.y + t * vy };
+      if (!vertex.wedge(q)) continue;
+      consider(vertex.p, q);
     }
   }
   return best;
