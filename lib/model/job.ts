@@ -808,6 +808,24 @@ export interface LayerEstimate {
    * form byte-identical. Layout translates the records
    * into sheet frame like outline_segs. */
   loop_outlines?: (OutlineSegRecord[] | null)[];
+  /** Per-contour lead-in anchors (v426outlinemultiloopcap):
+   * one [x, y, ux, uy] record per outer outline loop, in
+   * outline_segs order — the design loop's farthest point +
+   * outward unit (profileFarthestMm), the same anchor
+   * start_mm/outward_mm carry for the first loop. Emitted by
+   * the classifier on the outer PROFILE_THRU est only (the
+   * facing est does not carry it). A merged multi-loop
+   * profile's per-contour lead-in caps are not derivable
+   * from the one start_mm anchor; the planner caps each
+   * contour from its own anchor against the neighbour
+   * outlines and prices the sum (estProfile) with the first
+   * contour's cap at the entry (entryExit). Merge
+   * concatenates, and a merge side without the field drops
+   * it (an incomplete anchor set prices the full ramp, like
+   * outline_segs). The layout translation shifts x/y into
+   * sheet frame; the outward unit does not move. Absent on
+   * stored/old layers: full ramp, byte-identical. */
+  profile_anchors?: [number, number, number, number][];
   /** Exact entry/exit points (V4.24 E3 entry/exit redesign):
    * the entry's first and last move, in sheet frame. Set
    * ONLY by a producer that knows the exact points (the

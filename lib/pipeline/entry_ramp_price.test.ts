@@ -6,7 +6,9 @@
 // a placed plan — the flown approach point — and the full
 // rampLen = max(2*dia, 10) without a threaded length
 // (stored layers carry no anchor/outline, pre-layout
-// pre-plans are gated, unknown neighbour, multi-loop).
+// pre-plans are gated, unknown neighbour, incomplete
+// multi-loop records — complete per-contour anchors thread
+// the first contour's cap, outline_multiloop_cap.test.ts).
 // Census on base 98bb04d (entryrampprice battery §0): 16
 // outer lead-ins, 4 capped first contours — container
 // EM12.70 cap 17.700/25.400 err -0.1540 s unthreaded,

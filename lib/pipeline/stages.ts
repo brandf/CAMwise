@@ -708,6 +708,24 @@ export async function orient(ctx: StageContext, job: Job, opts: PipelineOptions 
   return job;
 }
 
+/** Translate per-contour profile anchors by a layout
+ * placement (v426outlinemultiloopcap): the anchor points
+ * move into sheet frame at the classifier's 3 dp; the
+ * outward units do not move (directions — the pack rotation
+ * was applied before classification). */
+export function translateProfileAnchors(
+  anchors: [number, number, number, number][],
+  dx: number,
+  dy: number,
+): [number, number, number, number][] {
+  return anchors.map(([x, y, ux, uy]) => [
+    pyRound(x + dx, 3),
+    pyRound(y + dy, 3),
+    ux,
+    uy,
+  ]);
+}
+
 /** Translate est outline records by a layout placement
  * (v426outlinethread): coordinates move into sheet frame at
  * the 3 dp the classifier wrote them; radii and arc angles
@@ -1130,6 +1148,21 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
             ...L.est,
             loop_outlines: L.est.loop_outlines.map((o) =>
               o === null ? null : translateOutlineSegs([o], dx, dy)[0]!,
+            ),
+          };
+        }
+        // The per-contour profile anchors are absolute XY too
+        // (v426outlinemultiloopcap): the planner caps each
+        // contour's lead-in from its anchor in sheet frame —
+        // untranslated anchors would cap against local-frame
+        // phantom positions. Outward units do not move.
+        if (L.est.profile_anchors !== undefined) {
+          L.est = {
+            ...L.est,
+            profile_anchors: translateProfileAnchors(
+              L.est.profile_anchors,
+              dx,
+              dy,
             ),
           };
         }

@@ -192,7 +192,11 @@ describe("outline threading: capped lead-in reaches estProfile + entryExit", () 
     expect(p01Seconds(placed)).toBe(39.3);
   });
 
-  test("multi-loop own profile: per-contour caps not derivable, full ramp", () => {
+  test("multi-loop own profile without per-contour anchors: full ramp", () => {
+    // loop_count 2 but one outline loop and no
+    // profile_anchors — incomplete records price full
+    // (complete records price per-contour caps:
+    // outline_multiloop_cap.test.ts).
     const multi = profileLayer("P01_P01", [0, 0, 50, 40], [50, 20], rect(0, 0, 50, 40), 2);
     const placed = plan([drill(), multi, p02Rect(60)], true);
     const unplaced = plan([drill(), structuredClone(multi), p02Rect(60)], false);

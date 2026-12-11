@@ -2006,6 +2006,23 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
       } else {
         delete e0.outline_segs;
       }
+    } else if (k === "profile_anchors") {
+      // v426outlinemultiloopcap: per-contour anchors
+      // concatenate (per profile outline), like outline_segs
+      // — ONLY when both sides carry the field. A one-sided
+      // list cannot price every contour's cap, so a missing
+      // side drops the field and the planner prices the full
+      // ramp (the incoming-missing side is handled after the
+      // loop, below).
+      const cur = e0.profile_anchors;
+      if (Array.isArray(cur) && Array.isArray(v)) {
+        e0.profile_anchors = [
+          ...cur,
+          ...(v as [number, number, number, number][]),
+        ];
+      } else {
+        delete e0.profile_anchors;
+      }
     }
   }
   if (incoming.outline_segs === undefined) delete e0.outline_segs;
@@ -2019,6 +2036,7 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
       ...Array.from({ length: n }, () => null),
     ];
   }
+  if (incoming.profile_anchors === undefined) delete e0.profile_anchors;
   // v426descriptorsanitize: two plausible sides can sum past
   // the descriptor caps — bound the merged sums too.
   sanitizeMergedSums(e0);
@@ -5170,6 +5188,20 @@ async function classifySolid(
   if (profAnchor !== null) {
     profEst.start_mm = profAnchor.start_mm;
     profEst.outward_mm = profAnchor.outward_mm;
+    // v426outlinemultiloopcap: the per-contour anchor list —
+    // one record per outline loop so a merged multi-loop
+    // profile prices each contour's lead-in cap from its own
+    // anchor (merge concatenates; a side without it drops
+    // the field and the full ramp stands). The facing est
+    // below does not carry it.
+    profEst.profile_anchors = [
+      [
+        profAnchor.start_mm[0],
+        profAnchor.start_mm[1],
+        profAnchor.outward_mm[0],
+        profAnchor.outward_mm[1],
+      ],
+    ];
   }
   // V4.26 exitanchor: the facing entry anchor on the profile
   // est (the B16 edge_ys pattern) — a facing appended later

@@ -36,6 +36,7 @@ import {
   type PlanInputLayer,
 } from "./toolplan.ts";
 import { mergeLayerEstimate } from "./classify.ts";
+import { translateProfileAnchors } from "./stages.ts";
 import type { LayerEstimate } from "../model/index.ts";
 
 const st = toolplanSettings({
@@ -197,8 +198,21 @@ describe("multi-loop outer profile: per-contour lead-in caps", () => {
     ).toBeUndefined();
   });
 
-  // Layout translation of the anchors is pinned with the
-  // helper in M2 (stages translateProfileAnchors).
+  test("layout translate: anchor points move, outward units stand", () => {
+    expect(
+      translateProfileAnchors(
+        [
+          [45, 20, 1, 0],
+          [45.00049, 80, 0.707, 0.707],
+        ],
+        100.25,
+        -5.5,
+      ),
+    ).toEqual([
+      [145.25, 14.5, 1, 0],
+      [145.25, 74.5, 0.707, 0.707],
+    ]);
+  });
 
   // Hostile guards: every incomplete/bogus record set prices
   // the full ramp exactly as base (placed == unplaced).

@@ -20,7 +20,10 @@
 // PROFILE_THRU ests, measured fresh. Re-baselined 2026-12-10
 // (v426helicalunequal): loop_rings [{perim 68, shrink 8,
 // collapse 4.026}] on the machined THROUGH_CUT est, measured
-// fresh — the only diffs.) The reference DXF
+// fresh — the only diffs. Re-baselined 2026-12-10
+// (v426outlinemultiloopcap): profile_anchors [[start, outward]]
+// on the three fixtures' PROFILE_THRU ests, measured fresh —
+// the only diffs.) The reference DXF
 // signatures below are mldxf_dxf.dxf_signature() of those
 // reference DXFs. The full five-fixture diff lives in
 // docs-v4/parity/run-classify-parity.ts (16/16 parts clean);
