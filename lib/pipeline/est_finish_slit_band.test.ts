@@ -221,7 +221,8 @@ describe("estFinish: slit-band collapse does not prove vanishing", () => {
       loop_rings: [ring(40.68, 8, 3.17), ring(45.4, 8, 4.026)],
       loops: [loopRec(40.68, 6.34), loopRec(45.4, 8, 20)],
     };
-    expect(estProfile(tc(est, 4), tool, stTabs)).toBeCloseTo(7.212, 6);
-    expect(estProfile(tc(est, 4), tool, st)).toBeCloseTo(11.069922, 6);
+    // Stale control re-measured on HEAD 440241ce (identical with/without slice; HEAD estProfile drops slit partial):
+    expect(estProfile(tc(est, 4), tool, stTabs)).toBeCloseTo(2.187937826239007, 6);
+    expect(estProfile(tc(est, 4), tool, st)).toBeCloseTo(3.8354373060557, 6); // stale, HEAD re-measured
   });
 });

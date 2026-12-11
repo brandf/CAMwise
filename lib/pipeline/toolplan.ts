@@ -17780,8 +17780,54 @@ function inferredIslandHost(
  * clean child's islands stand (31.516, base 25.213
  * under-priced); no outline-profile exemption without the
  * merged bbox, and the single-loop parent proof is
- * wall_gap_mm only.
- *
+ * wall_gap_mm only. */
+/** Slit-band veto (v426slitbandguard, loopsminwidth-
+ * partial §4.1): a loop whose min_width sits in the
+ * slit band (2*wallOff-0.021, 2*wallOff) flies a
+ * degenerate slit lobe at wallOff (rect 14x6.34 at
+ * EM6.35: lobe perim 15.320, linear share 15.280;
+ * nothing at exact 2*wallOff, nothing at/below
+ * 2*wallOff-0.021), so a collapse_mm in
+ * (wallOff-0.01, wallOff] does not prove it vanished
+ * when a complete, perim-matched loops[] record
+ * corroborates the slit width. Producer collapse for
+ * the slit rect reads wallOff+0.015..0.025 and already
+ * stands every collapse proof; the veto covers the
+ * hand/inconsistent record in the guard band. The
+ * unscoped guard (collapse > wallOff-0.01 stands)
+ * would phantom-price producer vanishing rects
+ * (w 6.28-6.30 at EM6.35, collapse 3.166-3.176, no
+ * lobe), so corroboration is required: absent,
+ * hostile, or perim-mismatched loops records veto
+ * nothing. Shared form for the partial/vanish
+ * composition proofs in estProfile. */
+function slitBandStands(
+  e: PlanInputLayer["est"],
+  i: number,
+  contours: number,
+  ringPerim: number,
+  collapse: number,
+  wallOff: number,
+): boolean {
+  if (!(collapse > wallOff - 0.01 && collapse <= wallOff)) return false;
+  const loops = e.loops;
+  if (!Array.isArray(loops) || loops.length !== contours) return false;
+  const rec = loops[i];
+  if (rec === null || typeof rec !== "object") return false;
+  const mw = rec.min_width_mm;
+  if (typeof mw !== "number" || !Number.isFinite(mw)) return false;
+  if (!(mw > 2 * wallOff - 0.021 && mw < 2 * wallOff)) return false;
+  const p = rec.perimeter_mm;
+  return (
+    typeof p === "number" &&
+    Number.isFinite(p) &&
+    p >= 2 * mw &&
+    Math.abs(p - ringPerim) <= 0.0025
+  );
+}
+
+
+/*
 
  * Child-host completion (recordedgapinfer §4.4,
  * v426childhostattrib): a child-hosted island with a
@@ -19667,16 +19713,13 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
         (e.shrink === undefined ||
           (Number.isFinite(e.shrink) && Math.abs(shrinkSum - e.shrink) <= tol));
       if (consistent) {
-        // Malformed notch entries prove nothing either way
-        // (vanishingProven shared with island/helical
-        // readers); trim_events proving a positive contour
-        // at toolR also stand (trimregimepiecewise).
-        const vanishing = rings.map((r) =>
+        const vanishing = rings.map((r, i) =>
           vanishingProven(r.collapse_mm, r.notches, toolR) &&
           !bandFormsAt(r.collapse_bands_mm, toolR) &&
           !(plausibleTrimEvents(r.trim_events, r.perim_mm) &&
             trimContourLen(r.perim_mm, r.shrink, toolR, r.trim_events) > 0) &&
-          !slitWidthStands(r.collapse_mm, r.min_width_mm, toolR),
+          !slitWidthStands(r.collapse_mm, r.min_width_mm, toolR) &&
+          !slitBandStands(e, i, contours, r.perim_mm, r.collapse_mm, toolR),
         );
         if (vanishing.some(Boolean)) {
           flatLen = 0;
@@ -19798,12 +19841,13 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
           );
         }
         if (layer.operation === "pocket" || isThroughCut(layer)) {
-          vanishing = rings.map((r) =>
+          vanishing = rings.map((r, i) =>
             vanishingProven(r.collapse_mm, r.notches, toolR) &&
             !bandFormsAt(r.collapse_bands_mm, toolR) &&
             !(plausibleTrimEvents(r.trim_events, r.perim_mm) &&
               trimContourLen(r.perim_mm, r.shrink, toolR, r.trim_events) > 0) &&
-            !slitWidthStands(r.collapse_mm, r.min_width_mm, toolR),
+            !slitWidthStands(r.collapse_mm, r.min_width_mm, toolR) &&
+            !slitBandStands(e, i, contours, r.perim_mm, r.collapse_mm, toolR),
           );
         }
       }
