@@ -5942,15 +5942,30 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
   // equal offset share, and with neither the even split stands.
   // A contour_i <= 0 loop is one the generator skips: it
   // contributes no helical length (the flat/entry bundle is
-  // unchanged, the estProfile precedent). contourPerim > 0
-  // guards the whole term, so a degenerate layer and a clipped
-  // parent (contourPerim zeroed above) price no helical length.
+  // unchanged, the estProfile precedent). So is a collapse-
+  // proven vanishing loop (v426helicalvanishpartial,
+  // helicalvanishfinish §4.1): contour_i <= 0 is not the skip
+  // proof — a 6x20 loop reads contour 26.6 > 0 yet its inward
+  // offset at toolR forms no ring (collapse_mm 3.0 <= toolR,
+  // the estPocket ringfit test, filled-notch exception), so
+  // buildPocket flies no helical descent for it either. On
+  // consistent pocket/through-cut records such a loop prices
+  // no hypot, single-loop form included; absent/NaN/negative/
+  // huge collapse, a filled notch, malformed notches, and
+  // outer profiles (outward contour never vanishes) price as
+  // today. The flat/entry half is v426helicalvanishfinish —
+  // its enteredMain=0 all-vanishing form zeroes the whole
+  // feed term, composing with (never resurrecting) this skip.
+  // contourPerim > 0 guards the whole term, so a degenerate
+  // layer and a clipped parent (contourPerim zeroed above)
+  // price no helical length.
   let helicalLen = 0;
   if (contourPerim > 0) {
     const tol = 0.0015 * contours + 0.001; // 3 dp rounding per record + merged
     let loopContours: number[] | null = null;
+    let vanishing: boolean[] | null = null;
     const rings = e.loop_rings;
-    if (contours > 1 && rings !== undefined && rings.length === contours) {
+    if (contours >= 1 && rings !== undefined && rings.length === contours) {
       const perimSum = rings.reduce((s, r) => s + r.perim_mm, 0);
       const shrinkSum = rings.reduce((s, r) => s + r.shrink, 0);
       const consistent =
@@ -5962,11 +5977,36 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
         (e.shrink === undefined ||
           (Number.isFinite(e.shrink) && Math.abs(shrinkSum - e.shrink) <= tol));
       if (consistent) {
-        loopContours = rings.map((r) =>
-          layer.operation === "pocket" || isThroughCut(layer)
-            ? r.perim_mm - shrinkFactor(r.shrink) * toolR
-            : r.perim_mm + (contourPerim - perim) / contours,
-        );
+        if (contours > 1) {
+          loopContours = rings.map((r) =>
+            layer.operation === "pocket" || isThroughCut(layer)
+              ? r.perim_mm - shrinkFactor(r.shrink) * toolR
+              : r.perim_mm + (contourPerim - perim) / contours,
+          );
+        }
+        if (layer.operation === "pocket" || isThroughCut(layer)) {
+          vanishing = rings.map((r) => {
+            const notches = r.notches;
+            if (
+              !Array.isArray(notches) ||
+              !notches.every(
+                (n) =>
+                  n !== null && typeof n === "object" &&
+                  Number.isFinite(n.width_mm) && Number.isFinite(n.mouth_mm),
+              )
+            ) return false;
+            const filled = notches.some(
+              (n) => n.width_mm < 2 * toolR && n.mouth_mm <= 2 * toolR,
+            );
+            return (
+              !filled &&
+              typeof r.collapse_mm === "number" &&
+              Number.isFinite(r.collapse_mm) &&
+              r.collapse_mm >= 0 &&
+              r.collapse_mm <= toolR
+            );
+          });
+        }
       }
     }
     if (loopContours === null && contours > 1 && e.loops !== undefined && e.loops.length === contours) {
@@ -5979,10 +6019,12 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
       }
     }
     if (loopContours !== null) {
-      for (const c of loopContours) {
-        if (c > 0) helicalLen += Math.hypot(c, depth);
-      }
-    } else {
+      loopContours.forEach((c, i) => {
+        if (c > 0 && !(vanishing?.[i] ?? false)) {
+          helicalLen += Math.hypot(c, depth);
+        }
+      });
+    } else if (!(contours === 1 && (vanishing?.[0] ?? false))) {
       helicalLen = contours * Math.hypot(contourPerim / contours, depth);
     }
   }
