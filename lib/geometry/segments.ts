@@ -2076,7 +2076,8 @@ function kinkJoinWindowsOut(
  * `outerNotches` (v426trimrecord, outersteiner §4.1) is the
  * rectangular-notch record for the OUTWARD contour's offset
  * trim, which no factor field can see: one [width, depth,
- * landPrev, landNext] tuple (mm) per notch of three line segs
+ * landPrev, landNext, riserPrev, riserNext] tuple (mm) per
+ * notch of three line segs
  * whose turns read
  * +90/-90/-90/+90 (convex mouth, concave bottom), sides
  * equal, mouth == width, line mouth neighbours — the exact
@@ -2095,7 +2096,8 @@ function kinkJoinWindowsOut(
  * shape (V, arc bottom, unequal sides) carries no record
  * and prices the factor — the trim residual stands there.
  * `outerVNotches` (v426trimvnotch, trimrecord §4.1) is
- * the symmetric V-notch form: one [width, depth] pair per
+ * the symmetric V-notch form: one [width, depth, landPrev,
+ * landNext, riserPrev, riserNext] tuple per
  * notch of two equal line slopes whose turns read
  * +phi/-2phi/+phi (phi = atan2(depth, width/2), convex
  * mouths, concave apex) with line mouth neighbours. The
@@ -2390,8 +2392,8 @@ export function contourFactors(segs: ClassSeg[]): {
   roundJoins: [number, number][];
   roundJoinsOut: [number, number][];
   kinkJoins: [number, number, number][];
-  outerNotches: [number, number, number, number][];
-  outerVNotches: ([number, number] | [number, number, number] | [number, number, number, number])[];
+  outerNotches: [number, number, number, number, number, number][];
+  outerVNotches: ([number, number, number] | [number, number, number, number, number, number])[];
   outerChannels: [number, number, number, number][];
   shortSegments: number[];
   outerLobes: number[][];
@@ -2757,7 +2759,7 @@ export function contourFactors(segs: ClassSeg[]): {
   // tolerance (~1.1deg) and length tolerances keep the
   // record to the rectangle the estimator's correction is
   // derived for; anything else prices the factor.
-  const outerNotches: [number, number, number, number][] = [];
+  const outerNotches: [number, number, number, number, number, number][] = [];
   const notchSegIdx = new Set<number>();
   // Mouth-land indices of recorded notches — the island
   // short-segment scan below excludes them (a land1 beside
@@ -2828,7 +2830,24 @@ export function contourFactors(segs: ClassSeg[]): {
       const landNext = near(sign * next.turn, -Math.PI / 2)
         ? Math.hypot(next.exit.x - next.entry.x, next.exit.y - next.entry.y)
         : -1;
-      outerNotches.push([lbc, (lab + lcd) / 2, landPrev, landNext]);
+      // Channel risers (v426twonotchchannel): the riser seg
+      // beyond a land, when it ends at a convex right-angle
+      // mouth corner — its length is the channel depth on
+      // that side. Both sides recorded, the notch sits in a
+      // channel floor of width w+lands; narrower than 2d the
+      // whole channel fills (outerContourPerim). -1 where
+      // the land/riser/mouth form is absent.
+      const ppp = ws[(i + n - 3) % n]!;
+      const riserPrev =
+        landPrev >= 0 && ppp.kind === "line" && near(sign * ppp.turn, Math.PI / 2)
+          ? Math.hypot(pp.exit.x - pp.entry.x, pp.exit.y - pp.entry.y)
+          : -1;
+      const nn = ws[(i + 4) % n]!;
+      const riserNext =
+        landNext >= 0 && nn.kind === "line" && near(sign * nn.turn, Math.PI / 2)
+          ? Math.hypot(nn.exit.x - nn.entry.x, nn.exit.y - nn.entry.y)
+          : -1;
+      outerNotches.push([lbc, (lab + lcd) / 2, landPrev, landNext, riserPrev, riserNext]);
       notchSegIdx.add(i);
       notchSegIdx.add((i + 1) % n);
       notchSegIdx.add((i + 2) % n);
@@ -2951,7 +2970,8 @@ export function contourFactors(segs: ClassSeg[]): {
   // tolerance (~1.1deg) keeps the record to the V the
   // estimator's regime corrections are derived for;
   // anything else prices the factor.
-  const outerVNotches: ([number, number] | [number, number, number] | [number, number, number, number])[] = [];
+  const outerVNotches: ([number, number, number] | [number, number, number, number, number, number])[] = [];
+  const vNotchSegIdx = new Set<number>();
   if (n >= 4) {
     const ws = result.walkSegs;
     const near = (theta: number, target: number): boolean =>
@@ -2994,6 +3014,10 @@ export function contourFactors(segs: ClassSeg[]): {
       // (outerContourPerim); a land ending convex, at
       // another notch mouth, or straight is additive-exact
       // at every spacing (battery §0) and carries -1.
+      // Mouth lands + channel risers (v426twonotchchannel),
+      // mirroring the rect record: land where the neighbour
+      // ends at a concave right-angle corner, riser depth
+      // where that riser ends at a convex right-angle mouth.
       const pp = ws[(i + n - 2) % n]!;
       const landPrev =
         pp.kind === "line" && near(sign * pp.turn, -Math.PI / 2)
@@ -3002,13 +3026,25 @@ export function contourFactors(segs: ClassSeg[]): {
       const landNext = near(sign * next.turn, -Math.PI / 2)
         ? Math.hypot(next.exit.x - next.entry.x, next.exit.y - next.entry.y)
         : -1;
+      const ppp = ws[(i + n - 3) % n]!;
+      const riserPrev =
+        landPrev >= 0 && ppp.kind === "line" && near(sign * ppp.turn, Math.PI / 2)
+          ? Math.hypot(pp.exit.x - pp.entry.x, pp.exit.y - pp.entry.y)
+          : -1;
+      const nn = ws[(i + 3) % n]!;
+      const riserNext =
+        landNext >= 0 && nn.kind === "line" && near(sign * nn.turn, Math.PI / 2)
+          ? Math.hypot(nn.exit.x - nn.entry.x, nn.exit.y - nn.entry.y)
+          : -1;
       if (Math.abs(aFirst - aSecond) <= 0.01 + 0.001 * mouth) {
-        outerVNotches.push([mouth, depth, landPrev, landNext]);
+        outerVNotches.push([mouth, depth, landPrev, landNext, riserPrev, riserNext]);
       } else {
         // Unequal V (v426unequalvtrim): min-arm record;
         // mouth lands unmodelled for the unequal form.
         outerVNotches.push([mouth, depth, Math.min(aFirst, aSecond)]);
       }
+      vNotchSegIdx.add(i);
+      vNotchSegIdx.add((i + 1) % n);
       notchMouthJunctions.add((i + n - 1) % n);
       notchMouthJunctions.add((i + 1) % n);
     }
@@ -3223,7 +3259,7 @@ export function contourFactors(segs: ClassSeg[]): {
         if (outside || maxDepth <= 0.05) continue;
         const fexc = factor + turnD;
         if (!Number.isFinite(fexc) || Math.abs(fexc) > 100) continue;
-        if (idx.some((k) => notchOwned.has(k) || bottomUsed.has(k))) continue; // channel scan excludes bottom-notch chains (shallowbottomtrim composition)
+        if (idx.some((k) => notchOwned.has(k) || bottomUsed.has(k) || vNotchSegIdx.has(k))) continue; // channel scan excludes bottom-notch + V-notch chains
         cands.push({ i, idx: [...idx], w, len, factor: fexc, pts: [...pts] });
       }
     }

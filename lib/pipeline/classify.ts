@@ -2384,7 +2384,7 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
       // estimator keeps the additive price. Degenerate
       // records (non-positive/non-finite w/h) price nothing
       // in the estimator and do not poison the tag set.
-      type Notch = [number, number] | [number, number, number] | [number, number, number, number] | [number, number, number, number, number];
+      type Notch = [number, number] | [number, number, number] | [number, number, number, number] | [number, number, number, number, number] | [number, number, number, number, number, number, number];
       const incomingNotches = tupleRecords<Notch>(v);
       const e0Loops =
         Number.isInteger(e0.loop_count) && (e0.loop_count ?? 0) > 0
@@ -2400,7 +2400,7 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
           (r) =>
             !(r[0] > 0 && r[1] > 0 && Number.isFinite(r[0]) && Number.isFinite(r[1])) ||
             ((r.length === 3 && Number.isInteger(r[2]) && r[2]! >= 0 && r[2]! < loops) ||
-              (r.length === 5 && Number.isInteger(r[4]) && r[4]! >= 0 && r[4]! < loops)),
+              ((r.length === 5 || r.length === 7) && Number.isInteger(r[4]) && r[4]! >= 0 && r[4]! < loops)),
         );
       const curNotches = tupleRecords<Notch>(e0.contour_outer_notches);
       if (
@@ -2412,12 +2412,17 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
           ...curNotches.map((r) => [...r] as Notch),
           ...incomingNotches.map(
             (r) =>
-              (r.length === 5 ? [r[0], r[1], r[2], r[3], r[4]! + e0Loops] : r.length === 3 ? [r[0], r[1], r[2]! + e0Loops] : r.length === 4 ? [r[0], r[1], r[2], r[3]] : [r[0], r[1]]) as Notch,
+              (r.length === 7 ? [r[0], r[1], r[2], r[3], r[4]! + e0Loops, r[5], r[6]] : r.length === 5 ? [r[0], r[1], r[2], r[3], r[4]! + e0Loops] : r.length === 3 ? [r[0], r[1], r[2]! + e0Loops] : r.length === 4 ? [r[0], r[1], r[2], r[3]] : [r[0], r[1]]) as Notch,
           ),
         ];
       } else {
         e0.contour_outer_notches = [...curNotches, ...incomingNotches].map(
-          (r) => (r.length >= 4 ? [r[0], r[1], r[2], r[3]] : [r[0], r[1]]) as Notch,
+          (r) =>
+            (r.length === 7
+              ? [r[0], r[1], r[2], r[3], -1, r[5], r[6]]
+              : r.length >= 4
+                ? [r[0], r[1], r[2], r[3]]
+                : [r[0], r[1]]) as Notch,
         );
       }
     } else if (k === "contour_outer_v_notches") {
@@ -8032,13 +8037,15 @@ async function classifySolid(
   );
   // Outer-notch trim records (v426trimrecord): [width, depth]
   // per rectangular notch, rounded like the other est fields.
-  const contourOuterNotches: [number, number, number, number, number][] =
-    contour.outerNotches.map(([w, h, landPrev, landNext]) => [
+  const contourOuterNotches: [number, number, number, number, number, number, number][] =
+    contour.outerNotches.map(([w, h, landPrev, landNext, riserPrev, riserNext]) => [
       pyRound(w, 3),
       pyRound(h, 3),
       landPrev < 0 ? -1 : pyRound(landPrev, 3),
       landNext < 0 ? -1 : pyRound(landNext, 3),
       0,
+      riserPrev < 0 ? -1 : pyRound(riserPrev, 3),
+      riserNext < 0 ? -1 : pyRound(riserNext, 3),
     ]);
   // Outer V-notch trim records (v426trimvnotch symmetric
   // with lands v426twonotchinteract, v426unequalvtrim
@@ -8046,18 +8053,27 @@ async function classifySolid(
   // symmetric V-notch, [width, depth, minArm] per unequal
   // one, [width, depth] legacy, rounded like the other
   // est fields.
-  const contourOuterVNotches: ([number, number] | [number, number, number] | [number, number, number, number])[] =
+  const contourOuterVNotches: ([number, number] | [number, number, number] | [number, number, number, number] | [number, number, number, number, number, number])[] =
     contour.outerVNotches.map((r) =>
-      r.length === 4
+      r.length === 6
         ? [
             pyRound(r[0], 3),
             pyRound(r[1], 3),
             r[2] < 0 ? -1 : pyRound(r[2], 3),
             r[3] < 0 ? -1 : pyRound(r[3], 3),
+            r[4] < 0 ? -1 : pyRound(r[4], 3),
+            r[5] < 0 ? -1 : pyRound(r[5], 3),
           ]
-        : r.length === 3
-          ? [pyRound(r[0], 3), pyRound(r[1], 3), pyRound(r[2], 3)]
-          : [pyRound(r[0], 3), pyRound(r[1], 3)],
+        : r.length === 4
+          ? [
+              pyRound(r[0], 3),
+              pyRound(r[1], 3),
+              r[2] < 0 ? -1 : pyRound(r[2], 3),
+              r[3] < 0 ? -1 : pyRound(r[3], 3),
+            ]
+          : r.length === 3
+            ? [pyRound(r[0], 3), pyRound(r[1], 3), pyRound(r[2], 3)]
+            : [pyRound(r[0], 3), pyRound(r[1], 3)],
     );
   // Outer-channel trim records (v426nonrecttrimrecord):
   // [mouth, length, factor, clearance] per non-rectangular
@@ -8372,7 +8388,7 @@ async function classifySolid(
         ...(contourRoundJoins.length ? { contour_round_joins: contourRoundJoins } : {}),
         ...(contourRoundJoinsOut.length ? { contour_round_joins_out: contourRoundJoinsOut } : {}),
         ...(contourKinkJoins.length ? { contour_kink_joins: contourKinkJoins } : {}),
-        ...(contourOuterNotches.length ? { contour_outer_notches: contourOuterNotches.map((r) => [...r] as [number, number, number, number, number]) } : {}),
+        ...(contourOuterNotches.length ? { contour_outer_notches: contourOuterNotches.map((r) => [...r] as [number, number, number, number, number, number, number]) } : {}),
         ...(contourOuterVNotches.length ? { contour_outer_v_notches: contourOuterVNotches } : {}),
         ...(contourOuterChannels.length ? { contour_outer_channels: contourOuterChannels } : {}),
         ...(contourShortSegments.length ? { contour_short_segments: contourShortSegments } : {}),

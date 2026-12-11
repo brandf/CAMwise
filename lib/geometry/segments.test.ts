@@ -951,15 +951,15 @@ describe("contourFactors outerNotches (v426trimrecord)", () => {
   };
 
   test("U-notch4x20 reads [[4, 20]], shallow 20x1 reads [[20, 1]]", () => {
-    expect(contourFactors(uNotch(4, 20)).outerNotches).toEqual([[4, 20, -1, -1]]);
-    expect(contourFactors(uNotch(20, 1)).outerNotches).toEqual([[20, 1, -1, -1]]);
+    expect(contourFactors(uNotch(4, 20)).outerNotches).toEqual([[4, 20, -1, -1, -1, -1]]);
+    expect(contourFactors(uNotch(20, 1)).outerNotches).toEqual([[20, 1, -1, -1, -1, -1]]);
   });
 
   test("CW-wound U-notch reads the same record", () => {
     const cw: ClassSeg[] = [...uNotch(4, 20)].reverse().map((s) =>
       s.kind === "line" ? { kind: "line" as const, p1: s.p2, p2: s.p1 } : s,
     );
-    expect(contourFactors(cw).outerNotches).toEqual([[4, 20, -1, -1]]);
+    expect(contourFactors(cw).outerNotches).toEqual([[4, 20, -1, -1, -1, -1]]);
   });
 
   test("rect, L, and tab carry no record", () => {
@@ -1014,15 +1014,15 @@ describe("contourFactors outerVNotches (v426trimvnotch)", () => {
   };
 
   test("V4x20 reads [[4, 20]], shallow V20x1 reads [[20, 1]]", () => {
-    expect(contourFactors(vNotch(4, 20)).outerVNotches).toEqual([[4, 20, -1, -1]]);
-    expect(contourFactors(vNotch(20, 1)).outerVNotches).toEqual([[20, 1, -1, -1]]);
+    expect(contourFactors(vNotch(4, 20)).outerVNotches).toEqual([[4, 20, -1, -1, -1, -1]]);
+    expect(contourFactors(vNotch(20, 1)).outerVNotches).toEqual([[20, 1, -1, -1, -1, -1]]);
   });
 
   test("CW-wound V-notch reads the same record", () => {
     const cw: ClassSeg[] = [...vNotch(4, 20)].reverse().map((s) =>
       s.kind === "line" ? { kind: "line" as const, p1: s.p2, p2: s.p1 } : s,
     );
-    expect(contourFactors(cw).outerVNotches).toEqual([[4, 20, -1, -1]]);
+    expect(contourFactors(cw).outerVNotches).toEqual([[4, 20, -1, -1, -1, -1]]);
   });
 
   test("rect, rectangular notch, and triangular tab carry no record", () => {
@@ -1634,29 +1634,29 @@ describe("contourFactors outerNotches lands (v426trimnotchpairinteract)", () => 
       [40 + g, 50 - h], [40 + g, 50], [40, 50], [40, 80], [0, 80]]);
 
   test("wide-deep notch 2 mm from riser reads [8, 10, -1, 2]", () => {
-    expect(contourFactors(step(8, 10, 2)).outerNotches).toEqual([[8, 10, -1, 2]]);
+    expect(contourFactors(step(8, 10, 2)).outerNotches).toEqual([[8, 10, -1, 2, -1, 30]]);
   });
 
   test("channel notch, land 2 both sides, reads [8, 10, 2, 2]", () => {
     const ch = loop([[0, 0], [92, 0], [92, 80], [52, 80], [52, 50], [50, 50],
       [50, 40], [42, 40], [42, 50], [40, 50], [40, 80], [0, 80]]);
-    expect(contourFactors(ch).outerNotches).toEqual([[8, 10, 2, 2]]);
+    expect(contourFactors(ch).outerNotches).toEqual([[8, 10, 2, 2, 30, 30]]);
   });
 
   test("pair gap and convex-corner land carry -1 (additive-exact)", () => {
     const pair = loop([[0, 0], [100, 0], [100, 50], [54, 50], [54, 30], [50, 30],
       [50, 50], [48, 50], [48, 30], [44, 30], [44, 50], [0, 50]]);
-    expect(contourFactors(pair).outerNotches).toEqual([[4, 20, -1, -1], [4, 20, -1, -1]]);
+    expect(contourFactors(pair).outerNotches).toEqual([[4, 20, -1, -1, -1, -1], [4, 20, -1, -1, -1, -1]]);
     const corner = loop([[0, 0], [100, 0], [100, 50], [98, 50], [98, 40], [90, 40],
       [90, 50], [0, 50]]);
-    expect(contourFactors(corner).outerNotches).toEqual([[8, 10, -1, -1]]);
+    expect(contourFactors(corner).outerNotches).toEqual([[8, 10, -1, -1, -1, -1]]);
   });
 
   test("CW-wound step notch swaps the land sides", () => {
     const cw: ClassSeg[] = [...step(8, 10, 2)].reverse().map((s) =>
       s.kind === "line" ? { kind: "line" as const, p1: s.p2, p2: s.p1 } : s,
     );
-    expect(contourFactors(cw).outerNotches).toEqual([[8, 10, 2, -1]]);
+    expect(contourFactors(cw).outerNotches).toEqual([[8, 10, 2, -1, 30, -1]]);
   });
 });
 
@@ -1884,7 +1884,7 @@ describe("contourFactors outerChannels (v426nonrecttrimrecord)", () => {
   test("rect notch, V-notch, bite, tab, rect carry no channel record", () => {
     const rectNotch = poly([[0,0],[50,0],[50,50],[27,50],[27,30],[23,30],[23,50],[0,50]]);
     expect(contourFactors(rectNotch).outerChannels).toEqual([]);
-    expect(contourFactors(rectNotch).outerNotches).toEqual([[4, 20, -1, -1]]);
+    expect(contourFactors(rectNotch).outerNotches).toEqual([[4, 20, -1, -1, -1, -1]]);
     const v = poly([[0,0],[50,0],[50,50],[27,50],[25,30],[23,50],[0,50]]);
     expect(contourFactors(v).outerChannels).toEqual([]);
     const bite: ClassSeg[] = [
@@ -1901,7 +1901,7 @@ describe("contourFactors outerChannels (v426nonrecttrimrecord)", () => {
 
   test("wide mouth with inner rect neck: rect record stands, no channel", () => {
     const wide = poly([[0,0],[50,0],[50,50],[35,50],[35,44],[27,44],[27,30],[23,30],[23,44],[15,44],[15,50],[0,50]]);
-    expect(contourFactors(wide).outerNotches).toEqual([[4, 14, 8, 8]]);
+    expect(contourFactors(wide).outerNotches).toEqual([[4, 14, 8, 8, 6, 6]]);
     expect(contourFactors(wide).outerChannels).toEqual([]);
   });
 
@@ -2277,7 +2277,7 @@ describe("contourFactors stairTreads/landRisers (v426stairtreadcompose)", () => 
 
   test("wide notch land g2 + short riser R1: land excluded, riser reads [1]", () => {
     const step = poly([[0, 0], [100, 0], [100, 50], [50, 50], [50, 40], [42, 40], [42, 50], [40, 50], [40, 51], [0, 51]]);
-    expect(contourFactors(step).outerNotches).toEqual([[8, 10, -1, 2]]);
+    expect(contourFactors(step).outerNotches).toEqual([[8, 10, -1, 2, -1, 1]]);
     expect(contourFactors(step).shortSegments).toEqual([1]);
   });
 

@@ -131,25 +131,26 @@ type Fields = ReturnType<typeof islandContourFields> & {
 };
 
 describe("poly island contour bands: emission", () => {
-  test("premise: w2 straight-spline-bottom max 1.400, contour forms at 1.5", () => {
+  // Composed with polybandtail trim recovery: the island
+  // contour now forms continuously to its true vanish
+  // (w2 max 17.103, was 1.400 with a band past it; w14
+  // max 36.001, was 15.018), so no bands emit on these
+  // forms — band charging pins below use stored records.
+  test("premise composed: w2 straight-spline-bottom max 17.103", () => {
     const s = vLineSplineBottom(30, 30, 2, 15, 0);
-    expect(islandContourMaxMm(s.segs, s.poly)).toBeCloseTo(1.4, 3);
+    expect(islandContourMaxMm(s.segs, s.poly)).toBeCloseTo(17.103, 3);
   });
-  test("w2: contour_bands_mm emitted covering standard offset 1.5", () => {
+  test("w2 composed: max 17.103 covers 1.5, no bands needed", () => {
     const s = vLineSplineBottom(30, 30, 2, 15, 0);
     const f = islandContourFields(s.segs, s.poly) as Fields;
-    expect(f.contour_max_mm).toBeCloseTo(1.4, 3);
-    expect(f.contour_bands_mm).toBeDefined();
-    expect(f.contour_bands_mm!.some(([lo, hi]) => lo <= 1.5 && 1.5 <= hi)).toBe(true);
-    expect(f.contour_bands_mm!.length).toBeLessThanOrEqual(32);
+    expect(f.contour_max_mm).toBeCloseTo(17.103, 3);
+    expect(f.contour_bands_mm).toBeUndefined();
   }, 60000);
-  test("w14 bow0.5: bands emitted reaching past 20 (census last form 20.968)", () => {
+  test("w14 bow0.5 composed: max 36.001, no bands", () => {
     const s = vLineSplineBottom(40, 30, 14, 24, 0.5);
     const f = islandContourFields(s.segs, s.poly) as Fields;
-    expect(f.contour_max_mm).toBeCloseTo(15.018, 3);
-    expect(f.contour_bands_mm).toBeDefined();
-    const hi = Math.max(...f.contour_bands_mm!.map(([, h]) => h));
-    expect(hi).toBeGreaterThan(20);
+    expect(f.contour_max_mm).toBeCloseTo(36.001, 3);
+    expect(f.contour_bands_mm).toBeUndefined();
   }, 60000);
   test("control: monotone production poly (U notch8 25-pt) emits no bands", () => {
     const s = uMixed(8);

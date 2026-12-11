@@ -10105,7 +10105,75 @@ function outerContourPerim(
     .filter((m) => m !== null);
   const anyBottomTrim = bottomModels.some((m) => m.trim);
   const tagOf = (r: readonly number[]): number | undefined =>
-    r.length === 5 ? r[4] : r.length === 3 ? r[2] : undefined;
+    r.length === 5 || r.length === 7 ? r[4] : r.length === 3 ? r[2] : undefined;
+  // Narrow-channel fill (v426twonotchchannel,
+  // twonotchinteract §4.1): a notch in a channel floor
+  // (lands both sides, risers to convex mouths, record
+  // riser depths) with channel width Wc = w+lands < 2d
+  // fills whole — the offset bridges the channel mouth,
+  // replacing the excursion (risers + lands + notch chain)
+  // with the mouth segment plus mouth-corner arcs: the
+  // general channel form -(len-Wc) + bridge(Wc) -
+  // deltaFactor*d, factor read through the cap, in place
+  // of the notch+land terms (rect fexc 2pi-8; V fexc
+  // pi-4+2phi-2tan(phi)). Exact on the probe grid (rect+V
+  // Dc >= 2, worst 0.003; shallow risers residual <= 1.3).
+  // Unequal risers (mouth not level) and bogus/absent
+  // riser depths price as before — no fill invented.
+  type ChanFill = { wc: number; len: number; fexc: number };
+  const chanFill = (
+    w: number,
+    chain: number,
+    fexc: number,
+    lp: unknown,
+    ln: unknown,
+    dp: unknown,
+    dn: unknown,
+  ): ChanFill | null => {
+    if (
+      typeof lp !== "number" || typeof ln !== "number" ||
+      typeof dp !== "number" || typeof dn !== "number" ||
+      !Number.isFinite(lp) || !Number.isFinite(ln) ||
+      !Number.isFinite(dp) || !Number.isFinite(dn) ||
+      lp < 0 || ln < 0 || dp <= 0 || dn <= 0 ||
+      Math.abs(dp - dn) > 0.01 + 0.001 * dp
+    ) {
+      return null;
+    }
+    const wc = w + lp + ln;
+    const len = dp + dn + lp + ln + chain;
+    if (!(wc < 2 * d) || !(len > wc) || len > perim) return null;
+    return { wc, len, fexc };
+  };
+  const rectFill = (r: readonly number[]): ChanFill | null =>
+    r.length === 7
+      ? chanFill(r[0]!, r[0]! + 2 * r[1]!, 2 * Math.PI - 8, r[2], r[3], r[5], r[6])
+      : null;
+  const vField = e.contour_outer_v_notches;
+  const vRecords = (Array.isArray(vField) ? vField : []).filter(
+    (entry) =>
+      Array.isArray(entry) &&
+      typeof entry[0] === "number" &&
+      typeof entry[1] === "number" &&
+      Number.isFinite(entry[0]) &&
+      Number.isFinite(entry[1]) &&
+      entry[0]! > 0 &&
+      entry[1]! > 0,
+  );
+  const vFill = (r: readonly number[]): ChanFill | null => {
+    if (r.length !== 6) return null;
+    const a = r[0]! / 2;
+    const phi = Math.atan2(r[1]!, a);
+    return chanFill(
+      r[0]!,
+      2 * Math.hypot(a, r[1]!),
+      Math.PI - 4 + 2 * phi - 2 * Math.tan(phi),
+      r[2], r[3], r[4], r[5],
+    );
+  };
+  const anyFilled =
+    notchRecords.some((r) => d > r[0]! / 2 || rectFill(r) !== null) ||
+    vRecords.some((r) => vFill(r) !== null);
   const tagged =
     contours > 1 &&
     notchRecords.length > 0 &&
@@ -10114,8 +10182,23 @@ function outerContourPerim(
       return tag !== undefined && Number.isInteger(tag) && tag >= 0 && tag < contours;
     });
   const filledLoops = new Set(
-    tagged ? notchRecords.filter(([w]) => d > w / 2).map((r) => tagOf(r)!) : [],
+    tagged
+      ? notchRecords
+          .filter((r) => d > r[0]! / 2 || rectFill(r) !== null)
+          .map((r) => tagOf(r)!)
+      : [],
   );
+  // Excursion replacements share the factor-through-cap
+  // accounting (rect/V channel fills + bridging channels).
+  let factorAfter = uncappedFactor;
+  const applyExcursion = ({ wc, len, fexc }: ChanFill): void => {
+    const cap = 2 * Math.PI * contours;
+    const bridge = 2 * d * Math.asin(Math.min(1, wc / (2 * d))) - wc;
+    const deltaFactor =
+      Math.min(factorAfter, cap) - Math.min(factorAfter - fexc, cap);
+    exact += -(len - wc) + bridge - deltaFactor * d;
+    factorAfter -= fexc;
+  };
   const landE1 = (g: number): number => {
     const a = Math.acos(Math.min(1, Math.max(-1, (d - g) / d)));
     return d * a - (Math.PI / 2) * d - g + 2 * d - d * Math.sin(a);
@@ -10166,6 +10249,11 @@ function outerContourPerim(
     const landPrev = rec.length >= 4 ? rec[2] : undefined;
     const landNext = rec.length >= 4 ? rec[3] : undefined;
     const loop = tagOf(rec);
+    const fill = rectFill(rec);
+    if (fill !== null) {
+      applyExcursion(fill);
+      continue;
+    }
     const s = h < d ? Math.sqrt(Math.max(0, 2 * d * h - h * h)) : Infinity;
     if (d > w / 2) {
       const bridge =
@@ -10202,16 +10290,8 @@ function outerContourPerim(
       }
     }
   }
-  {
-    let factorAfter = uncappedFactor;
-    const cap = 2 * Math.PI * contours;
-    for (const [w, len, fexc] of bridging) {
-      const bridge = 2 * d * Math.asin(Math.min(1, w / (2 * d))) - w;
-      const deltaFactor =
-        Math.min(factorAfter, cap) - Math.min(factorAfter - fexc, cap);
-      exact += -(len - w) + bridge - deltaFactor * d;
-      factorAfter -= fexc;
-    }
+  for (const [w, len, fexc] of bridging) {
+    applyExcursion({ wc: w, len, fexc });
   }
   // Short mixed segments (v426shortsegmentrecord, see the
   // docstring): plain excess (2-pi/2)d at R < d - 0.05,
@@ -10385,22 +10465,19 @@ function outerContourPerim(
   // inconsistent and prices Steiner per loop, mirroring
   // kinkjoinbogus's aggregate charged-term cap. Only
   // charged regimes count; guard-passing records price
-  // no correction and stand.
-  const vField = e.contour_outer_v_notches;
-  const vRecords = (Array.isArray(vField) ? vField : []).filter(
-    (entry): entry is number[] =>
-      Array.isArray(entry) &&
-      typeof entry[0] === "number" &&
-      typeof entry[1] === "number" &&
-      Number.isFinite(entry[0]) &&
-      Number.isFinite(entry[1]) &&
-      entry[0] > 0 &&
-      entry[1] > 0,
-  );
+  // no correction and stand. A narrow-channel V fill
+  // (v426twonotchchannel) prices as the excursion
+  // replacement instead, never both.
   let vCorrection = 0;
   let vChargedAbs = 0;
   for (const rec of vRecords) {
-    const [w, h] = rec as [number, number];
+    const w = rec[0]!;
+    const h = rec[1]!;
+    const fill = vFill(rec);
+    if (fill !== null) {
+      applyExcursion(fill);
+      continue;
+    }
     if (rec.length === 3) {
       // Unequal V (v426unequalvtrim, nonrecttrimrecord
       // §4.3): [w, h, minArm], apex foot splitting the

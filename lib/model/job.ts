@@ -1245,11 +1245,16 @@ export interface LayerEstimate {
    * §4.1; unequal v426unequalvtrim): one
    * [width_mm, depth_mm] pair per symmetric V-notch in
    * the outer outline (two equal line slopes, turns
-   * +phi/-2phi/+phi, straight mouth neighbours), and one
-   * [width_mm, depth_mm, min_arm_mm] triple per unequal
-   * V-notch (apex foot splitting the mouth unevenly;
-   * min_arm is the smaller mouth split, pricing is
-   * symmetric in the arms).
+   * +phi/-2phi/+phi, straight mouth neighbours), extended
+   * to [width, depth, landPrev, landNext, riserPrev,
+   * riserNext] when the classifier records the mouth
+   * lands / channel risers (v426twonotchchannel: narrow
+   * channel w+lands < 2d fills whole, priced as an
+   * excursion replacement; legacy pairs price as before),
+   * and one [width_mm, depth_mm, min_arm_mm] triple per
+   * unequal V-notch (apex foot splitting the mouth
+   * unevenly; min_arm is the smaller mouth split, pricing
+   * is symmetric in the arms).
    * The exact outward factor cannot see the offset trim:
    * the mouth join arcs gouge the opposite slope once d
    * nears width/2, so the generator keeps the mouth miters
