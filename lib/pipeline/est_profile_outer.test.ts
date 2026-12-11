@@ -1109,3 +1109,159 @@ describe("estProfile/estFinish outer-channel trim (v426nonrecttrimrecord)", () =
     expect(estProfile(L, tool, st)).toBeCloseTo(27.16, 3);
   });
 });
+
+// v426hookarcbite (concavearcbite §4.1): hook / past-window
+// concave arcs (theta < -pi-0.01) keep the factor bound.
+// Measured §0 (battery_v426hookarcbite, probe
+// ~/workspace/tmp-scratch/v426hookarcbite/): the factor is
+// exact until the mouth closes, then over by a perim-scale
+// amount that depends on the neighbour wall length the
+// [theta, r] record does not carry (hook270 pred over
+// 45.710 at d=5, keyhole270 wall15 over 45.709, wall25
+// over 65.7, zero-wall socket270 over 15.740). The bounded
+// term is the zero-wall socket form, exact in the
+// long-neighbour limit: per arc with phi=-theta in
+// (pi, 2pi], chord=2r*sin(phi/2), at d>=r subtract
+//   phi*r - chord - d*atan2(chord,d)
+//     + chord*d/hypot(chord,d)
+// (arc length removed, bridge join arc + gap chord flown
+// instead; at phi=pi it is the concavearcbite term
+// (pi-2)r - d*atan2(2r,d) + 2rd/hypot(2r,d) exactly, so
+// the windows join continuously). Sweep 51 shapes x
+// d=0.5..6.35 (socket phi/r/mouth-position, keyhole walls,
+// wall angles, radial, kinked hook, two sockets, reflex,
+// arc neighbour): 334 cases with term>0, improves 334,
+// worsens 0, worst under -0.538 (two sockets gap2),
+// worst residual over +50.167 (keyhole wall25 — the wall
+// length stands as residual). d<r keeps the factor (mouth
+// closure is neighbour-dependent; tangent/diverging
+// mouths are exact there). Fixtures carry
+// classifier-rounded fields of the probe outlines. RED on
+// the base: hook pins read the factor price.
+describe("hook concave arc bound (v426hookarcbite)", () => {
+  const socket = (arcs: [number, number][]) =>
+    layer({
+      perimeter_mm: 276.491, depth_mm: 8, loop_count: 1,
+      contour_sharp: 17.657, contour_round: 14.283,
+      contour_round_joins: joins(4),
+      contour_arcs: arcs,
+    });
+
+  test("socket270 r5 EM12.70: estProfile 35.607, estFinish 20.997 (not factor 37.196/22.056)", () => {
+    // Contour 276.491 + 2*pi*6.35 - T(15.884) = 300.505;
+    // flown moves 300.559.
+    const big = makeEndmill(12.7, st);
+    expect(estProfile(socket([[-4.712, 5]]), big, st)).toBeCloseTo(35.607, 3);
+    expect(estFinish(socket([[-4.712, 5]]), big, st)).toBeCloseTo(20.997, 3);
+  });
+
+  test("socket270 r5 EM10 (d=r): estProfile 34.588, estFinish 20.438", () => {
+    const t10 = makeEndmill(10, st);
+    expect(estProfile(socket([[-4.712, 5]]), t10, st)).toBeCloseTo(34.588, 3);
+    expect(estFinish(socket([[-4.712, 5]]), t10, st)).toBeCloseTo(20.438, 3);
+  });
+
+  test("kinked hook270 (pred): estProfile 28.315 EM12.70 — partial, walls stand", () => {
+    const hook = layer({
+      perimeter_mm: 203.562, depth_mm: 8, loop_count: 1,
+      contour_sharp: 14, contour_round: 21.425,
+      contour_round_joins: joins(6),
+      contour_arcs: [[-4.712, 5]],
+      contour_kink_joins_out: [[1.571, 0.024, 2.5]],
+    });
+    const big = makeEndmill(12.7, st);
+    expect(estProfile(hook, big, st)).toBeCloseTo(28.315, 3);
+    expect(estFinish(hook, big, st)).toBeCloseTo(16.136, 3);
+  });
+
+  test("keyhole270 wall15: estProfile 38.607 EM12.70 — wall residual stands", () => {
+    const kh = layer({
+      perimeter_mm: 306.491, depth_mm: 8, loop_count: 1,
+      contour_sharp: 13.657, contour_round: 21.425,
+      contour_round_joins: joins(6),
+      contour_arcs: [[-4.712, 5]],
+    });
+    expect(estProfile(kh, makeEndmill(12.7, st), st)).toBeCloseTo(38.607, 3);
+  });
+
+  test("socket190: estProfile 35.648 EM12.70 (near the bite window)", () => {
+    const s190 = layer({
+      perimeter_mm: 266.619, depth_mm: 8, loop_count: 1,
+      contour_sharp: 12.365, contour_round: 14.283,
+      contour_round_joins: joins(4),
+      contour_arcs: [[-3.316, 5]],
+    });
+    expect(estProfile(s190, makeEndmill(12.7, st), st)).toBeCloseTo(35.648, 3);
+  });
+
+  test("merged two loops, two hooks: term per arc, estProfile 71.735", () => {
+    const merged = layer({
+      perimeter_mm: 552.982, depth_mm: 8, loop_count: 2,
+      contour_sharp: 35.314, contour_round: 28.566,
+      contour_round_joins: joins(8),
+      contour_arcs: [[-4.712, 5], [-4.712, 5]],
+    });
+    const big = makeEndmill(12.7, st);
+    expect(estProfile(merged, big, st)).toBeCloseTo(71.735, 3);
+    expect(estFinish(merged, big, st)).toBeCloseTo(41.994, 3);
+  });
+
+  test("factor below cap (reflex elsewhere): term after cap, estProfile 33.610", () => {
+    const reflex = layer({
+      perimeter_mm: 276.491, depth_mm: 8, loop_count: 1,
+      contour_sharp: 10, contour_round: 17.854,
+      contour_round_joins: joins(5),
+      contour_arcs: [[-4.712, 5]],
+    });
+    expect(estProfile(reflex, makeEndmill(12.7, st), st)).toBeCloseTo(33.610, 3);
+  });
+
+  test("boundary theta=-3.152 (past bite window): estProfile 36.722", () => {
+    expect(
+      estProfile(socket([[-3.152, 5]]), makeEndmill(12.7, st), st),
+    ).toBeCloseTo(36.722, 3);
+  });
+
+  test("full-circle theta=-6.283: estProfile 34.054", () => {
+    expect(
+      estProfile(socket([[-6.283, 5]]), makeEndmill(12.7, st), st),
+    ).toBeCloseTo(34.054, 3);
+  });
+
+  test("control d<r (EM6.35): factor price stands, estProfile 34.778", () => {
+    expect(estProfile(socket([[-4.712, 5]]), tool, st)).toBeCloseTo(34.778, 3);
+    expect(estFinish(socket([[-4.712, 5]]), tool, st)).toBeCloseTo(20.726, 3);
+  });
+
+  test("control bite theta=-3.142: sibling window, no hook term", () => {
+    const bite = layer({
+      perimeter_mm: 125.708, depth_mm: 8, loop_count: 1,
+      contour_sharp: 12, contour_round: 14.283,
+      contour_round_joins: joins(4),
+      contour_arcs: [[-3.142, 5]],
+    });
+    expect(estProfile(bite, makeEndmill(12.7, st), st)).toBeCloseTo(21.518, 3);
+  });
+
+  test("controls bogus arcs keep factor price: theta -7 / r -5 / NaN / r 0", () => {
+    const big = makeEndmill(12.7, st);
+    for (const arcs of [
+      [[-7, 5]],
+      [[-4.712, -5]],
+      [[-4.712, Number.NaN]],
+      [[Number.NaN, 5]],
+      [[-4.712, 0]],
+    ] as [number, number][][]) {
+      expect(estProfile(socket(arcs), big, st)).toBeCloseTo(37.196, 3);
+    }
+  });
+
+  test("control tiny perim: exact-T non-positive keeps Steiner fallback", () => {
+    const tiny = layer({
+      perimeter_mm: 10, depth_mm: 8, loop_count: 1,
+      contour_sharp: 0, contour_round: 0,
+      contour_arcs: [[-4.712, 5]],
+    });
+    expect(estProfile(tiny, makeEndmill(12.7, st), st)).toBeCloseTo(9.348, 3);
+  });
+});
