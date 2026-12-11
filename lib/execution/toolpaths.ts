@@ -3087,9 +3087,73 @@ export function buildVCarve(
 // facing entry before every other entry of that part
 // (order_entries), so a pocket/drill/profile never feeds
 // through uncleared stock.
+//
+// Hostile-input guard (v426facingrasterguard, facingngridceil
+// §4 residual): stepover 0/tiny made the grid loop unbounded
+// (n = ceil(h/0) = Infinity), dia<=0 resolved stepover<=0
+// the same way, toolR<=0/NaN flew runs reaching the wall
+// (disc crosses it), and runsAt sampled 0.5 mm over an
+// unbounded outline width — all hangs or invented geometry
+// from a stored/hand-edited plan. Refusal, never a guessed
+// tool (bad_stepdown precedent): facingRaster returns []
+// (estimator facingLineYs guard lockstep) and buildFacing
+// fails named before any contour flies. Caps are generous
+// vs production (five-job facing: dia 6.35-12.7, stepover
+// 2.54-5.08, outline <=139x105.5 mm): outline width/height
+// <= 10000 mm (plausibleBbox precedent), grid ratio
+// h/stepover <= 100000 (facingngridceil estimator cap), and
+// sampled points (grid+boundary+edge lines) x (width/0.5+1)
+// x (1+islands) <= 4,000,000 — the runsAt work bound, so a
+// legit tiny stepover (0.01 mm on 80x40) still flies while
+// the unbounded forms refuse. An empty outline is not a
+// refusal (unchanged []); a legit tool-too-large outline
+// still records its tool_too_large skip.
+function facingRasterRefusal(
+  outer: PocketGeom["outers"][number], toolR: number, stepover: number,
+): string | null {
+  if (typeof toolR !== "number" || !Number.isFinite(toolR) || toolR <= 0) {
+    return `tool radius ${toolR} mm is not a positive finite number`;
+  }
+  if (typeof stepover !== "number" || !Number.isFinite(stepover) || stepover <= 0) {
+    return `stepover ${stepover} mm is not a positive finite number`;
+  }
+  if (!outer.pts.length) return null;
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const p of outer.pts) {
+    x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x);
+    y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y);
+  }
+  const w = x1 - x0;
+  const h = y1 - y0;
+  if (!Number.isFinite(w) || !Number.isFinite(h)) {
+    return `outline bbox ${w}x${h} mm is not finite`;
+  }
+  if (w > 10000 || h > 10000) {
+    return `outline ${w}x${h} mm exceeds the 10000 mm facing bound`;
+  }
+  if (h / stepover > 100000) {
+    return `facing grid ${h} mm / stepover ${stepover} mm exceeds 100000 lines`;
+  }
+  const edgeYs = new Set<number>();
+  const collectEdges = (loop: { segs: { kind: string; p1?: { x: number; y: number }; p2?: { x: number; y: number } }[] }) => {
+    for (const s of loop.segs) {
+      if (s.kind !== "line" || !s.p1 || !s.p2) continue;
+      if (Math.abs(s.p1.y - s.p2.y) < 1e-9) edgeYs.add(Math.round(s.p1.y * 1e6) / 1e6);
+    }
+  };
+  collectEdges(outer.loop);
+  for (const isl of outer.islands) collectEdges(isl.loop);
+  const linesEst = Math.ceil(h / stepover) + 1 + 2 + 2 * edgeYs.size;
+  const sampled = linesEst * (Math.floor(w / 0.5) + 1) * (1 + outer.islands.length);
+  if (sampled > 4000000) {
+    return `facing raster sampling ${sampled} points exceeds the 4000000 bound (outline ${w}x${h} mm, stepover ${stepover} mm)`;
+  }
+  return null;
+}
 export function facingRaster(
   outer: PocketGeom["outers"][number], toolR: number, stepover: number,
 ): { y: number; runs: [number, number][] }[] {
+  if (facingRasterRefusal(outer, toolR, stepover)) return [];
   const pts = outer.pts;
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
   for (const p of pts) {
@@ -3216,9 +3280,25 @@ function buildFacing(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: JobP
   validatePlanTool(tool);
   const zTop = stockTop;
   const zBot = part.top_z;
+  // Hostile tool refusal (v426facingrasterguard): a stored/
+  // hand-edited plan naming dia<=0/non-finite hung the raster
+  // (stepover fallback dia*0.4 <= 0) or flew an expanded
+  // contour outside the outline (offsetLoop by -toolR > 0).
+  // Refuse named before any geometry; stepover<=0/NaN with a
+  // legit dia keeps the dia*0.4 fallback below.
+  if (typeof tool.dia_mm !== "number" || !Number.isFinite(tool.dia_mm) || tool.dia_mm <= 0) {
+    fail("facing_raster_refused", `facing ${layer.layer}: tool ${tool.id} dia_mm ${tool.dia_mm} is not a positive finite number`);
+  }
   const toolR = tool.dia_mm / 2;
   const stepover = tool.stepover_mm > 0 ? tool.stepover_mm : tool.dia_mm * 0.4;
+  if (typeof stepover !== "number" || !Number.isFinite(stepover) || stepover <= 0) {
+    fail("facing_raster_refused", `facing ${layer.layer}: tool ${tool.id} stepover ${stepover} mm is not a positive finite number`);
+  }
   const geom = pocketGeometry(loops);
+  for (const o of geom.outers) {
+    const refusal = facingRasterRefusal(o, toolR, stepover);
+    if (refusal) fail("facing_raster_refused", `facing ${layer.layer}: ${refusal} (tool ${tool.id})`);
+  }
   const entries: ToolpathEntry[] = [];
   const skipped = [...geom.skipped];
   // Raster sets are Z-independent: compute once per outer loop.

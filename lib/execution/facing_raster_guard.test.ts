@@ -147,3 +147,38 @@ describe("buildFacing guard: envelope (controls pass, hostile RED)", () => {
     expect(out.error).toBe("facing_raster_refused");
   });
 });
+
+// M2 pins: forms that hang on base (probe timeouts, §0).
+describe("facingRaster guard: hanging forms refuse [] (M2)", () => {
+  test("stepover zero / tiny refuse, legit tiny flies", () => {
+    expect(facingRaster(rect(), 3.175, 0)).toEqual([]);
+    expect(facingRaster(rect(), 3.175, 1e-6)).toEqual([]);
+    // Budget form: ratio 40000 passes, sampled 6.4M refuses.
+    expect(facingRaster(rect(), 3.175, 0.001)).toEqual([]);
+    // Ratio form: narrow outline, h/stepover 400000.
+    expect(facingRaster(outer(0, 0, 7, 40), 3.175, 0.0001)).toEqual([]);
+    // Legit tiny: 0.01 mm stepover, 3367 lines, still flies.
+    expect(facingRaster(rect(), 3.175, 0.01).length).toBe(3367);
+  });
+
+  test("hostile outline width/height/Inf coord refuse", () => {
+    expect(facingRaster(outer(0, 0, 1e7, 40), 3.175, 2.54)).toEqual([]);
+    expect(facingRaster(outer(0, 0, 80, 1e7), 3.175, 2.54)).toEqual([]);
+    expect(facingRaster(outer(0, 0, Infinity, 40), 3.175, 2.54)).toEqual([]);
+    // Plausible dims, unbounded work: 10000x10000 at so 5.08.
+    expect(facingRaster(outer(0, 0, 10000, 10000), 3.175, 5.08)).toEqual([]);
+    // Width exactly at the bound still flies.
+    expect(facingRaster(outer(0, 0, 10000, 40), 3.175, 2.54).length).toBe(15);
+  });
+
+  test("envelope: dia 0 + stepover 0, tiny stepover, huge width refuse named", () => {
+    for (const t of [tool({ dia_mm: 0, stepover_mm: 0 }), tool({ stepover_mm: 1e-6 })]) {
+      const out = envelope(t);
+      expect(out.ok).toBe(false);
+      expect(out.error).toBe("facing_raster_refused");
+    }
+    const wide = envelope(tool(), [[0, 0], [1e7, 0], [1e7, 40], [0, 40]]);
+    expect(wide.ok).toBe(false);
+    expect(wide.error).toBe("facing_raster_refused");
+  });
+});
