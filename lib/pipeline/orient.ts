@@ -589,7 +589,7 @@ export function scoreManifest(
   man: PartManifest,
   config: ResolvedConfig,
 ): { score: number; breakdown: ScoreBreakdown } {
-  const settings = toolplanSettings(config.toolplan, config.cut_direction);
+  const settings = toolplanSettings(config.toolplan, config.cut_direction, config.grain_direction);
   const penalties = config.orientation_penalties;
   const breakdown: ScoreBreakdown = {
     cut_minutes: 0.0,

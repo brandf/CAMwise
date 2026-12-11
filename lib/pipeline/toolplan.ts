@@ -6621,29 +6621,38 @@ function lobeContourPerims(
   }
   return { perims, survivingWires };
 }
-/** The placed-0 diagonal extra (v426tabbedfirstseg,
- * tabbedplaced0 §4.1): a single contour placing no tab
- * flies its first bottom segment diagonal from tabHeight
- * to zBot, extra hypot(seg, tabThick) - seg at feed. With
- * a plausible first_seg_mm record [a, b, dMax] and the
- * offset distance d inside its verified window, seg =
- * a + b*d prices exact; absent / hostile / out-of-window
- * (stored ests, a regime the classifier did not verify)
- * the bound tabThick/feed stands — extra < tabThick for
- * every seg > 0, so the bound never under-prices. The
- * guards mirror the classifier's emission (a >= 0,
- * |b| <= 7 — a circle's 2*pi is the legit extreme,
- * dMax <= 25) plus seg <= contourPerim: a first segment
- * longer than the whole contour is invented geometry,
- * not a discount. */
+/** The placed-0 diagonal extra, one decision
+ * (v426tabbedfirstseg + v426grainfirstseg, tabbedplaced0
+ * §4.1): a single contour placing no tab flies its first
+ * bottom segment diagonal from tabHeight to zBot, extra
+ * hypot(seg, tabThick) - seg at feed. Flipped from the
+ * climb default (conventional layer default, or
+ * grain-aligned long axis == sheet grain,
+ * decideLoopCutDirection) the reversed record
+ * (first_seg_rev_mm) prices exact; not flipped, the climb
+ * record (first_seg_mm) does. The other record is never
+ * priced for the wrong direction (climb seg under-prices
+ * a flipped loop, through 40x8 by 0.0088 s). With a
+ * plausible record [a, b, dMax] and offset distance d in
+ * its verified window, seg = a + b*d; absent / hostile /
+ * out-of-window the bound tabThick/feed stands — extra <
+ * tabThick for every seg > 0, so the bound never
+ * under-prices. Guards mirror classifier emission
+ * (a >= 0, |b| <= 7 — a circle's 2*pi is the legit
+ * extreme, dMax <= 25) plus seg <= contourPerim: invented
+ * geometry is not a discount. */
 function placed0DiagonalS(
   e: LayerEstimate,
+  st: ToolplanSettings,
   d: number,
   contourPerim: number,
   tabThick: number,
   feed: number,
 ): number {
-  const rec = e.first_seg_mm;
+  const flipped =
+    st.cut_direction === "conventional" ||
+    (st.grain_direction != null && e.loop_long_axis === st.grain_direction);
+  const rec = flipped ? e.first_seg_rev_mm : e.first_seg_mm;
   if (
     Array.isArray(rec) && rec.length === 3 &&
     rec.every((v) => typeof v === "number" && Number.isFinite(v))
@@ -6750,6 +6759,7 @@ function lobeContourStarts(
   }
   return starts.length > contours ? starts : null;
 }
+
 
 /** Profile, as generated: one contour traversal per level per
  * closed loop (later levels helical, priced at their true 3D
@@ -7379,12 +7389,14 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
       loops![firstFlying]!.offset_mm![1] === loops![lastFlying]!.offset_mm![1];
     if (useTabs && (lobePerims !== null || effContourPerim > 0) && tabThick > 0 &&
         tabs!.length_mm <= 0.01 && (flown === 1 || coincidentReturn)) {
-      // Single contour: exact first-seg record when present
-      // (v426tabbedfirstseg); coincident return pair: bound
-      // only — first_seg_mm is not loop 0's segment there.
+      // Single flown contour: exact first-seg record for
+      // its direction when present; coincident return pair:
+      // bound only — the records are not loop 0's segment
+      // there.
       total += flown === 1
         ? placed0DiagonalS(
             e,
+            st,
             isThroughCut(layer) ? wallOff : toolR + allowance,
             effContourPerim,
             tabThick,
@@ -7484,6 +7496,7 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
         total += perims.length === 1
           ? placed0DiagonalS(
               e,
+              st,
               isThroughCut(layer) ? wallOff : toolR + allowance,
               effContourPerim,
               tabThick,

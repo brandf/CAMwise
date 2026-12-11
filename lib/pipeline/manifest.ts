@@ -237,7 +237,7 @@ export async function convertJobToManifest(
   const alignZ = partsCfg?.align_z ?? "bottom";
   const layoutMode = partsCfg?.layout ?? "side_by_side";
   const margin = job.clamp_margin_mm;
-  const settings = toolplanSettings(config.toolplan, config.cut_direction);
+  const settings = toolplanSettings(config.toolplan, config.cut_direction, config.grain_direction);
 
   const mergedEnts: DxfEntity[] = [];
   const mergedLayerNames: string[] = [];

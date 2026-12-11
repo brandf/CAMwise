@@ -37,7 +37,12 @@
 // layer bbox on these single-loop layers), measured fresh —
 // the only diffs. Re-baselined 2026-12-10
 // (v426offsetfailedwire): lobe_collapse_mm 4.011 on that
-// record, measured fresh — the only diff.) The reference DXF
+// record, measured fresh — the only diff. Re-baselined
+// 2026-12-10 (v426grainfirstseg): first_seg_rev_mm +
+// loop_long_axis on the machined PROFILE_THRU
+// ([8.378, 1.047, 2.381], x) and THROUGH_CUT
+// ([8, -2, 3.175], x) ests, measured fresh — the only
+// diffs.) The reference DXF
 // signatures below are mldxf_dxf.dxf_signature() of those
 // reference DXFs. The full five-fixture diff lives in
 // docs-v4/parity/run-classify-parity.ts (16/16 parts clean);

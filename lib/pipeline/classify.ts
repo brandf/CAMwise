@@ -82,6 +82,7 @@ import {
   loopOutwardMaxMm,
   loopTrimEvents,
   profileFirstSegRecord,
+  profileFirstSegRevRecord,
   loopPoints,
   dist,
   areaOf,
@@ -1890,16 +1891,19 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
   ) {
     delete e0.facing_outlines_mm;
   }
-  // v426tabbedfirstseg: the first-segment record describes
-  // a SINGLE contour's placed-0 diagonal; a merged layer
-  // is multi-contour (placed-0 loops reposition/plunge to
-  // zBot and fly flat exact), so the record drops on any
-  // merge rather than pricing one wire's segment for the
-  // union. The incoming key is likewise not copied (no
-  // case below handles it).
+  // v426tabbedfirstseg + v426grainfirstseg: the climb and
+  // reversed first-segment records + long axis describe a
+  // SINGLE contour's placed-0 diagonal; a merged layer is
+  // multi-contour (placed-0 loops fly flat exact), so all
+  // three drop on any merge. The incoming keys are likewise
+  // not copied (the skip in the loop below).
   delete e0.first_seg_mm;
+  delete e0.first_seg_rev_mm;
+  delete e0.loop_long_axis;
   for (const [k, v] of Object.entries(incoming) as [keyof LayerEstimate, unknown][]) {
-    if (k === "perimeter_mm" || k === "area_mm2") {
+    if (k === "first_seg_mm" || k === "first_seg_rev_mm" || k === "loop_long_axis") {
+      continue;
+    } else if (k === "perimeter_mm" || k === "area_mm2") {
       (e0 as Record<string, number>)[k] = pyRound(((e0[k] as number) ?? 0) + (v as number), 3);
     } else if (k === "min_width_mm") {
       (e0 as Record<string, number>)[k] = pyRound(Math.min((e0[k] as number) ?? (v as number), v as number), 3);
@@ -6184,17 +6188,27 @@ async function classifySolid(
     if (tcGap !== null && tcGap < Math.min(tbb[2] - tbb[0], tbb[3] - tbb[1])) {
       tcEst.loop_outlines = [outlineSegRecords(tc.segs)];
     }
-    // First-segment record (v426tabbedfirstseg): this
-    // wire's placed-0 diagonal segment form, measured on
-    // the generator contour (profileFirstSegRecord). A
-    // merge of wires drops it (mergeLayerEstimate) — a
-    // multi-contour layer's placed-0 loops fly flat.
+    // First-segment records (v426tabbedfirstseg climb +
+    // v426grainfirstseg reversed + long axis): this wire's
+    // placed-0 diagonal segment forms, measured on the
+    // generator contour (firstSegGeomSegs feeds both, so
+    // circle/poly forms carry both records). A merge of
+    // wires drops all three (mergeLayerEstimate) — a
+    // multi-contour layer's placed-0 loops fly flat. Long
+    // axis mirrors decideLoopCutDirection (bbox extents,
+    // 0.05 mm square tolerance).
     {
       const geom = firstSegGeomSegs(tc.segs, tc.poly);
       const rec = geom
         ? profileFirstSegRecord({ layer: "", segs: geom, closed: true }, false)
         : null;
       if (rec !== null) tcEst.first_seg_mm = rec;
+      const rev = geom
+        ? profileFirstSegRevRecord({ layer: "", segs: geom, closed: true }, false)
+        : null;
+      if (rev !== null) tcEst.first_seg_rev_mm = rev;
+      const dx = tbb[2] - tbb[0], dy = tbb[3] - tbb[1];
+      if (Math.abs(dx - dy) >= 0.05) tcEst.loop_long_axis = dx >= dy ? "x" : "y";
     }
     addLayer(name, "profile", 0.0, thickness, tc.segs, {
       est: tcEst,
@@ -6421,18 +6435,29 @@ async function classifySolid(
   // capLeadIn flies (estProfile + entryExit together). The
   // facing est below does not carry it.
   if (profileSegs.length) profEst.outline_segs = [outlineSegRecords(profileSegs)];
-  // First-segment record (v426tabbedfirstseg): the outer
-  // contour's placed-0 diagonal segment form (reversed +
-  // farthest-point rotation, profileFirstSegRecord). The
-  // facing est does not carry it (fixFacingLayers copies
-  // fields explicitly; a facing layer prices no tabbed
-  // bottom diagonal).
+  // First-segment records (v426tabbedfirstseg climb +
+  // v426grainfirstseg reversed + long axis): the outer
+  // contour's placed-0 diagonal segment forms
+  // (firstSegGeomSegs feeds both). The facing est does not
+  // carry them (fixFacingLayers copies fields explicitly;
+  // a facing layer prices no tabbed bottom diagonal).
   {
     const geom = firstSegGeomSegs(profileSegs, profilePoly);
     const rec = geom
       ? profileFirstSegRecord({ layer: "", segs: geom, closed: true }, true)
       : null;
     if (rec !== null) profEst.first_seg_mm = rec;
+    const rev = geom
+      ? profileFirstSegRevRecord({ layer: "", segs: geom, closed: true }, true)
+      : null;
+    if (rev !== null) profEst.first_seg_rev_mm = rev;
+    if (profilePoly.length) {
+      const pxs = profilePoly.map((q) => q.x);
+      const pys = profilePoly.map((q) => q.y);
+      const dx = Math.max(...pxs) - Math.min(...pxs);
+      const dy = Math.max(...pys) - Math.min(...pys);
+      if (Math.abs(dx - dy) >= 0.05) profEst.loop_long_axis = dx >= dy ? "x" : "y";
+    }
   }
   addLayer("PROFILE_THRU", "profile", 0.0, thickness, profileSegs, { est: profEst });
 

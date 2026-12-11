@@ -575,7 +575,7 @@ export async function runMultiPart(
     });
   }
 
-  const settings: ToolplanSettings = toolplanSettings(config.toolplan, config.cut_direction);
+  const settings: ToolplanSettings = toolplanSettings(config.toolplan, config.cut_direction, config.grain_direction);
   const partMinDims: Record<string, number> = Object.fromEntries(
     prepared.map((p) => [p.prefix, Math.min(...p.footprint)]),
   );

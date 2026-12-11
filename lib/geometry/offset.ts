@@ -2496,6 +2496,117 @@ function nestingDepth(loops: Loop[], pts: Pt[][]): number[] {
   });
 }
 
+/** The generator's REVERSED first bottom-traversal segment
+ * length at offset distance d (v426grainfirstseg,
+ * tabbedfirstseg §4.1): the contour buildProfile flies
+ * when the loop is flipped from the climb default —
+ * grain-aligned conventional or a conventional layer
+ * default (decideLoopCutDirection). Through-cut: the
+ * inward offset reversed, so the first segment is the
+ * climb contour's LAST segment. Outer: the outward offset
+ * UNreversed (climb reverses it), then rotated to its
+ * farthest point like every outer contour — the
+ * farthest/rotate steps mirror execution/toolpaths.ts
+ * (farthestPoint's epsilon tie-break, rotateLoopStart's
+ * split); geometry cannot import execution, the flown pin
+ * in grain_firstseg.test.ts holds the mirror. Null when
+ * the offset does not form exactly one lobe. */
+function profileFirstSegRevAt(loop: Loop, d: number, outer: boolean): number | null {
+  const offs = offsetLoopAll(loop, outer ? d : -d);
+  if (offs.length !== 1 || !offs[0]!.length) return null;
+  let segs = outer ? offs[0]! : [...offs[0]!].reverse().map(segReverse);
+  if (outer) {
+    const pts = loopPoints({ segs });
+    if (!pts.length) return null;
+    const c = {
+      x: pts.reduce((a, p) => a + p.x, 0) / pts.length,
+      y: pts.reduce((a, p) => a + p.y, 0) / pts.length,
+    };
+    const ds = pts.map((p) => dist(p, c));
+    const R = Math.max(...ds);
+    const eps = 1e-6 * Math.max(R, 1);
+    let p = pts[0]!;
+    for (let i = 0; i < pts.length; i++) {
+      if (ds[i]! >= R - eps) { p = pts[i]!; break; }
+    }
+    let hit = -1, hitT = 0, hitD = Infinity;
+    segs.forEach((sg, i) => {
+      if (sg.kind === "line") {
+        const dx = sg.p2.x - sg.p1.x, dy = sg.p2.y - sg.p1.y;
+        const L2 = dx * dx + dy * dy;
+        if (L2 < 1e-12) return;
+        const t = ((p.x - sg.p1.x) * dx + (p.y - sg.p1.y) * dy) / L2;
+        if (t < -0.001 || t > 1.001) return;
+        const dd = dist(p, { x: sg.p1.x + t * dx, y: sg.p1.y + t * dy });
+        if (dd < hitD) { hit = i; hitT = Math.min(1, Math.max(0, t)); hitD = dd; }
+      } else {
+        if (Math.abs(dist(p, sg.c) - sg.r) > 0.05) return;
+        const a = Math.atan2(p.y - sg.c.y, p.x - sg.c.x);
+        const span = norm(sg.ccw ? sg.a1 - sg.a0 : sg.a0 - sg.a1) || TAU;
+        const rel = sg.ccw ? norm(a - sg.a0) : norm(sg.a0 - a);
+        if (rel > span + 0.01) return;
+        if (Math.abs(dist(p, sg.c) - sg.r) < hitD) {
+          hit = i; hitT = rel / span; hitD = Math.abs(dist(p, sg.c) - sg.r);
+        }
+      }
+    });
+    if (hit >= 0 && hitD <= 0.05) {
+      const sg = segs[hit]!;
+      const before = segs.slice(0, hit), after = segs.slice(hit + 1);
+      if (hitT < 0.01) segs = [...segs.slice(hit), ...before];
+      else if (hitT > 0.99) segs = [...after, ...segs.slice(0, hit + 1)];
+      else if (sg.kind === "line") {
+        segs = [
+          { kind: "line", p1: p, p2: sg.p2 },
+          ...after, ...before,
+          { kind: "line", p1: sg.p1, p2: p },
+        ];
+      } else {
+        const span = norm(sg.ccw ? sg.a1 - sg.a0 : sg.a0 - sg.a1) || TAU;
+        const aMid = sg.ccw ? sg.a0 + span * hitT : sg.a0 - span * hitT;
+        segs = [
+          { kind: "arc", c: sg.c, r: sg.r, a0: aMid, a1: sg.a1, ccw: sg.ccw },
+          ...after, ...before,
+          { kind: "arc", c: sg.c, r: sg.r, a0: sg.a0, a1: aMid, ccw: sg.ccw },
+        ];
+      }
+    }
+  }
+  const len = segLength(segs[0]!);
+  return Number.isFinite(len) && len > 0 ? len : null;
+}
+
+/** The reversed first-segment record [a, b, dMax]
+ * (v426grainfirstseg): seg(d) = a + b*d for the flipped
+ * traversal, fit at d = 0.25/0.5 and verified at ascending
+ * samples until the linear regime breaks (same window
+ * discipline as the climb record, v426tabbedfirstseg);
+ * the estimator prices the exact diagonal inside the
+ * window when flipped, the tabThick/feed bound outside
+ * it or absent. Null when no window verifies. */
+export function profileFirstSegRevRecord(
+  loop: Loop,
+  outer: boolean,
+): [number, number, number] | null {
+  const SAMPLES = [0.25, 0.5, 0.794, 1, 1.588, 2, 2.381, 3.175, 4, 4.763, 6.35, 8, 9.525, 12];
+  const s0 = profileFirstSegRevAt(loop, SAMPLES[0]!, outer);
+  const s1 = profileFirstSegRevAt(loop, SAMPLES[1]!, outer);
+  if (s0 === null || s1 === null) return null;
+  const b = (s1 - s0) / (SAMPLES[1]! - SAMPLES[0]!);
+  const a = s0 - b * SAMPLES[0]!;
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
+  if (Math.abs(b) > 7 || a < -0.02 || a > 10000) return null;
+  let dMax = SAMPLES[1]!;
+  for (let i = 2; i < SAMPLES.length; i++) {
+    const d = SAMPLES[i]!;
+    const sg = profileFirstSegRevAt(loop, d, outer);
+    if (sg === null || Math.abs(sg - (a + b * d)) > 0.02) break;
+    dMax = d;
+  }
+  const r3 = (v: number) => Math.round(v * 1000) / 1000;
+  return [r3(Math.max(0, a)), r3(b), Math.floor(dMax * 1000) / 1000];
+}
+
 export {
   branchAngle,
   distToLoop,

@@ -809,7 +809,7 @@ export function layout(ctx: StageContext, job: Job, opts: PipelineOptions = {}):
   const pinDia =
     cfgFile?.pin_diameter_mm ?? partsCfg?.pin_diameter_mm ?? DEFAULT_PIN_DIAMETER_MM;
 
-  const settings = toolplanSettings(config.toolplan, config.cut_direction);
+  const settings = toolplanSettings(config.toolplan, config.cut_direction, config.grain_direction);
   const partMinDims: Record<string, number> = Object.fromEntries(
     job.parts.map((p) => [p.name, Math.min(p.footprint_mm[0], p.footprint_mm[1])]),
   );
@@ -1319,7 +1319,7 @@ export function plan(ctx: StageContext, job: Job, opts: PipelineOptions = {}): J
   // not duplicated; this is the producer half.
   for (const L of job.layers) sanitizeVCarveStatsInPlace(L.est);
   const planId = opts.plan ?? "";
-  const settings = toolplanSettings(config.toolplan, config.cut_direction);
+  const settings = toolplanSettings(config.toolplan, config.cut_direction, config.grain_direction);
   // The argument derivation (part min-dims/z-tops, B24 profile
   // caps from the packed layout or the pre-plan, B16 facing
   // fix-up against the B7 stockTop, then planTools) lives in
