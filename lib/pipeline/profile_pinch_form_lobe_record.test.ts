@@ -283,3 +283,122 @@ describe("decision pin: pinch price is control or flown-only, never invented", (
     ).toBe(control);
   });
 });
+
+describe("decision pin: hostile, sliver, diagonal, tab, cross-shift", () => {
+  test("sliver band (wallOff, wallOff+0.03] and flying/hostile records price as absent", () => {
+    const control = estProfile(twoWire(pinchRing(ABSENT)), tool, stOff);
+    for (const lobe of [3.176, 3.205, 9.511, Number.NaN, -1, 1e308, "2", null]) {
+      expect(estProfile(twoWire(pinchRing(lobe)), tool, stOff)).toBe(control);
+    }
+    // Inconsistent collapse and geometrically impossible lobe.
+    expect(estProfile(twoWire(pinchRing(2.0, 9999)), tool, stOff)).toBe(control);
+    expect(estProfile(twoWire(pinchRing(2.0, Number.NaN)), tool, stOff)).toBe(control);
+    const controlMw3 = estProfile(twoWire(pinchRing(ABSENT), 6, 3), tool, stOff);
+    expect(estProfile(twoWire(pinchRing(2.0), 6, 3), tool, stOff)).toBe(controlMw3);
+  });
+
+  test("rings-only, inconsistent sums, outer profile price as absent twin", () => {
+    const ringsOnly = (ring: Ring) =>
+      layer(
+        {
+          perimeter_mm: 261.949,
+          loop_count: 2,
+          shrink: 14.283,
+          loop_rings: [ring, flownRing()] as never,
+        },
+        6,
+      );
+    expect(estProfile(ringsOnly(pinchRing()), tool, stOff)).toBe(
+      estProfile(ringsOnly(pinchRing(ABSENT)), tool, stOff),
+    );
+    const inconsistent = twoWire(pinchRing());
+    inconsistent.est.perimeter_mm = 999;
+    const inconsistentControl = twoWire(pinchRing(ABSENT));
+    inconsistentControl.est.perimeter_mm = 999;
+    expect(estProfile(inconsistent, tool, stOff)).toBe(
+      estProfile(inconsistentControl, tool, stOff),
+    );
+    const outer = twoWire(pinchRing());
+    outer.layer = "PROFILE_THRU";
+    const outerControl = twoWire(pinchRing(ABSENT));
+    outerControl.layer = "PROFILE_THRU";
+    expect(estProfile(outer, tool, stOff)).toBe(
+      estProfile(outerControl, tool, stOff),
+    );
+  });
+
+  test("diagonal-strip record and tabbed redistribution are control-or-flown", () => {
+    // Diagonal strip width 1: minDim 20.707, lobe bound
+    // 0.718 <= EM1.59 wallOff 0.794 (but > overcut 0.709,
+    // the grid-slack band — priced there on the stacked
+    // tree, over-price only).
+    const control159 = estProfile(twoWire(pinchRing(ABSENT)), tool159, stOff);
+    const flown159 = estProfile(flownOnly(), tool159, stOff);
+    expectControlOrFlown(
+      estProfile(twoWire(pinchRing(0.718, 0.525), 6, 20.707), tool159, stOff),
+      control159,
+      flown159,
+    );
+    // Tabbed depth 10: tabs redistribute over flying loops
+    // only on the stacked tree; control on this base.
+    const tabControl = estProfile(twoWire(pinchRing(ABSENT), 10), tool, stTabs);
+    const tabFlown = estProfile(flownOnly(10), tool, stTabs);
+    expect(tabControl).toBeGreaterThan(tabFlown);
+    expectControlOrFlown(
+      estProfile(twoWire(pinchRing(), 10), tool, stTabs),
+      tabControl,
+      tabFlown,
+    );
+  });
+
+  test("allowance/overcut move the proof boundary with wallOff", () => {
+    // Allowance 0.5: wallOff 3.675, lobe/collapse 3.5 —
+    // control-or-flown at the allowance price.
+    const allowControl = estProfile(twoWire(pinchRing(ABSENT)), tool, stOff, 0, 0.5);
+    const allowFlown = estProfile(flownOnly(), tool, stOff, 0, 0.5);
+    expectControlOrFlown(
+      estProfile(twoWire(pinchRing(3.5, 3.5)), tool, stOff, 0, 0.5),
+      allowControl,
+      allowFlown,
+    );
+    // Overcut 0.5: wallOff 2.665 < lobe 2.8 — priced as
+    // absent on every tree.
+    expect(estProfile(twoWire(pinchRing(2.8)), tool, stOff, 0.5)).toBe(
+      estProfile(twoWire(pinchRing(ABSENT)), tool, stOff, 0.5),
+    );
+  });
+
+  test("all-vanishing and cross-shift: stored round-trip prices identically", () => {
+    const single = layer(
+      {
+        perimeter_mm: 52,
+        loop_count: 1,
+        shrink: 8,
+        loop_rings: [pinchRing()] as never,
+        loops: [pinchLoop()],
+      },
+      6,
+    );
+    const singleControl = layer(
+      {
+        perimeter_mm: 52,
+        loop_count: 1,
+        shrink: 8,
+        loop_rings: [pinchRing(ABSENT)] as never,
+        loops: [pinchLoop()],
+      },
+      6,
+    );
+    const singlePrice = estProfile(single, tool, stOff);
+    expect(
+      singlePrice === estProfile(singleControl, tool, stOff) ||
+        singlePrice < 0.01,
+    ).toBe(true);
+    // Cross-shift: a stored record read back in a later run
+    // (JSON round-trip) and repeat reads price identically.
+    const direct = twoWire(pinchRing());
+    const stored = JSON.parse(JSON.stringify(direct)) as PlanInputLayer;
+    expect(estProfile(stored, tool, stOff)).toBe(estProfile(direct, tool, stOff));
+    expect(estProfile(direct, tool, stOff)).toBe(estProfile(direct, tool, stOff));
+  });
+});
