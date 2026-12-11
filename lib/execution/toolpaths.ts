@@ -1441,11 +1441,30 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
   // as the scalar on every loop — never a partial bogus read.
   // Finish entries ignore it (their rings sit at toolR today).
   const byLoop = plan.allowance_by_loop_mm;
+  const byLoopValid = Array.isArray(byLoop) && byLoop.length === geom.outers.length &&
+    byLoop.every((v) => typeof v === "number" && Number.isFinite(v) && v >= 0);
   const loopAllowances: number[] =
-    !isFinish && Array.isArray(byLoop) && byLoop.length === geom.outers.length &&
-    byLoop.every((v) => typeof v === "number" && Number.isFinite(v) && v >= 0)
+    !isFinish && byLoopValid
       ? (byLoop as number[])
       : geom.outers.map(() => allowance);
+  // Bogus surfacing (v426allowancebyloopbogus): a present-but-
+  // invalid field falls back to the scalar (safe today-form),
+  // but silently — the stranded allowance was indistinguishable
+  // in-plan from the deliberate scalar form. The entry that
+  // ignores the field now notes why; geometry is unchanged in
+  // every form. A huge finite entry stays a valid form: its
+  // rings vanish inward (tool_too_large recorded, stock left,
+  // never a gouge), same class as a huge scalar allowance.
+  const byLoopBogusNote: string | null =
+    byLoop === undefined ? null
+    : isFinish
+      ? "allowance_by_loop_mm ignored on finish entry: finish rings sit at the wall"
+    : byLoopValid ? null
+    : !Array.isArray(byLoop)
+      ? `allowance_by_loop_mm ignored (not an array): scalar allowance ${allowance} mm on every loop`
+    : byLoop.length !== geom.outers.length
+      ? `allowance_by_loop_mm ignored (length ${byLoop.length} != ${geom.outers.length} pocket outer loops): scalar allowance ${allowance} mm on every loop`
+      : `allowance_by_loop_mm ignored (entry ${byLoop.findIndex((v) => !(typeof v === "number" && Number.isFinite(v) && v >= 0))} is not a finite non-negative number): scalar allowance ${allowance} mm on every loop`;
   const entries: ToolpathEntry[] = [];
   const skipped = [...geom.skipped];
   // Per-loop cut direction (V4.21c), decided per pocket outer loop
@@ -1635,7 +1654,7 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
       operation: "pocket", layer: layer.layer, tool_id: tool.id,
       feed_mm_s: tool.feed_mm_s, plunge_mm_s: tool.plunge_mm_s, spindle_rpm: tool.spindle_rpm,
       pass: { kind: "rough", stepdown_index: li }, z_mm: r3(levelZ), z_top_mm: r3(zTop), z_bottom_mm: r3(bottomZ),
-      tabs: null, moves: [], skipped: [], notes: li === 0 && stepOvercutNote ? [stepOvercutNote] : [],
+      tabs: null, moves: [], skipped: [], notes: li === 0 ? [stepOvercutNote, byLoopBogusNote].filter((n): n is string => n !== null) : [],
       ...(roughDirs ? { cut_directions: roughDirs } : {}),
     };
     // Layer-level skips (no ring fits, open loops) are recorded on
@@ -1943,7 +1962,7 @@ export function buildPocket(layer: JobLayer, plan: PlanLayer, tool: JobTool, par
       operation: "pocket", layer: layer.layer, tool_id: tool.id,
       feed_mm_s: tool.feed_mm_s, plunge_mm_s: tool.plunge_mm_s, spindle_rpm: tool.spindle_rpm,
       pass: { kind: "finish", stepdown_index: null }, z_mm: null, z_top_mm: r3(zTop), z_bottom_mm: r3(zBot),
-      tabs: null, moves: [], skipped: [...skipped], notes: stepOvercutNote ? ["finish pass", stepOvercutNote] : ["finish pass"],
+      tabs: null, moves: [], skipped: [...skipped], notes: ["finish pass", stepOvercutNote, byLoopBogusNote].filter((n): n is string => n !== null),
     };
     // A finish entry ends at the bottom of its last contour, and
     // the next operation starts at clearance — without a retract
@@ -3758,7 +3777,13 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
       operation: "profile", layer: layer.layer, tool_id: tool.id,
       feed_mm_s: tool.feed_mm_s, plunge_mm_s: tool.plunge_mm_s, spindle_rpm: tool.spindle_rpm,
       pass: { kind: "rough", stepdown_index: li }, z_mm: r3(levelZ), z_top_mm: r3(zTop), z_bottom_mm: r3(zBot),
-      tabs: isBottom ? tabsField : null, moves: [], skipped: li === 0 ? [...skipped] : [], notes: [],
+      tabs: isBottom ? tabsField : null, moves: [], skipped: li === 0 ? [...skipped] : [],
+      // allowance_by_loop_mm is a pocket-outer-loop form; on a
+      // profile entry it is ignored — noted, never silent
+      // (v426allowancebyloopbogus). Geometry unchanged.
+      notes: li === 0 && plan.allowance_by_loop_mm !== undefined
+        ? [`allowance_by_loop_mm ignored on profile entry: scalar allowance ${allowance} mm`]
+        : [],
       ...(roughDirs ? { cut_directions: roughDirs } : {}),
       ...(roughRisks ? { tear_out_risks: roughRisks } : {}),
     };
