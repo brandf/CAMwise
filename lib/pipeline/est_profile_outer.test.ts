@@ -2286,3 +2286,143 @@ describe("estProfile/estFinish mouth-closed d<r (v426mouthclosedbite)", () => {
   });
 });
 });
+// Pre-vanish asymmetric bite mouth (v426asymmouthjoin,
+// arcbitemouth §4.4+§4.5): at d < r the bite arc survives
+// (offset radius r-d) and each mouth junction flies a join
+// arc of sweep = its turn (turn 0 = tangent, no arc), so
+// flown = factor - d*sum(2tan(turn/2)-turn) - capAdj with
+// capAdj = (F-FuncRaw)d counted once (FuncRaw before the
+// kinkJoinsOut excess, whose window already prices the same
+// excess at d <= r/2 for a pi/2 mouth — no double count).
+// Census (battery §0): stair turnB=0 factor over flown
+// 1.363 mm at d 3.175 r5 (Func 5.854 < cap, reflex corners
+// elsewhere); reflexL symmetric mouth same 1.363 (cap only
+// partly absorbs); symmetric bite in a rect exact (cap
+// absorbs, price byte-identical); east270 turnA=0 exact;
+// turn grid [0,135deg]^2 resid 0.0000 at d<r; negative
+// mouth turns fly the miter-trim form instead (west60
+// turnB=-30deg resid +0.085 at d 3.175) and price nothing
+// here — bound stands. Far-end variants (§4.5): a
+// gouge-refused far round join (step land < d) flies the
+// miter, longer than the factor by (2tan(far/2)-far)d per
+// far junction — no clearance field, bounded residual; a
+// filled-notch trim-path switch leaves the mouth form
+// exact (resid 0.002 after the notch terms). Record:
+// contour_arc_bites [r,turnA,turnB,L1,L2,farPrev,farNext],
+// same shape as v426arcbitemouth (stack composition: its
+// consumer prices r<=d<=2r, this one d<r; the concavearcbite
+// bounded term at d>=r must gate to unrecorded bites once
+// that exact form lands — here it is disjoint by d).
+// Pins from flown (probe_pins, 3 profile / 2 finish contour
+// charges at feed 30): stair EM6.35 32.425/19.158 (base
+// 32.561/19.249), reflexL 27.561/16.917 (base
+// 27.699/16.009). RED on base: record ignored.
+describe("pre-vanish bite mouth join term (v426asymmouthjoin)", () => {
+  const stairEst = {
+    perimeter_mm: 255.708, depth_mm: 8, loop_count: 1,
+    contour_sharp: 12, contour_round: 24.996,
+    contour_round_joins: joins(7),
+    contour_arcs: [[-3.142, 5]] as [number, number][],
+    contour_kink_joins_out: [[1.571, 0.024, 2.5]] as [number, number, number][],
+    contour_arc_bites: [[5, 1.571, 0, 15, 10, 1.571, -1.571]] as
+      [number, number, number, number, number, number, number][],
+  };
+  const reflexEst = {
+    perimeter_mm: 205.708, depth_mm: 8, loop_count: 1,
+    contour_sharp: 12, contour_round: 17.854,
+    contour_round_joins: joins(5),
+    contour_arcs: [[-3.142, 5]] as [number, number][],
+    contour_kink_joins_out: [[1.571, 0.024, 2.5], [1.571, 0.024, 2.5]] as
+      [number, number, number][],
+    contour_arc_bites: [[5, 1.571, 1.571, 15, 15, 1.571, -1.571]] as
+      [number, number, number, number, number, number, number][],
+  };
+  const symEst = {
+    perimeter_mm: 245.708, depth_mm: 8, loop_count: 1,
+    contour_sharp: 12, contour_round: 14.283,
+    contour_round_joins: joins(4),
+    contour_arcs: [[-3.142, 5]] as [number, number][],
+    contour_arc_bites: [[5, 1.571, 1.571, 35, 35, 1.571, 1.571]] as
+      [number, number, number, number, number, number, number][],
+  };
+
+  test("stair bite EM6.35 (d<r): 32.425/19.158, not factor 32.561/19.249", () => {
+    expect(estProfile(layer(stairEst), tool, st)).toBeCloseTo(32.425, 3);
+    expect(estFinish(layer(stairEst), tool, st)).toBeCloseTo(19.158, 3);
+  });
+
+  test("reflexL symmetric mouth, cap partly absorbs: 27.561/16.917", () => {
+    expect(estProfile(layer(reflexEst), tool, st)).toBeCloseTo(27.561, 3);
+    expect(estFinish(layer(reflexEst), tool, st)).toBeCloseTo(16.917, 3);
+  });
+
+  test("symmetric bite cap-absorbed: byte-identical 31.699/18.674", () => {
+    expect(estProfile(layer(symEst), tool, st)).toBeCloseTo(31.699, 3);
+    expect(estFinish(layer(symEst), tool, st)).toBeCloseTo(18.674, 3);
+  });
+
+  test("kink window already prices it at EM3.175: unchanged 95.932", () => {
+    // d 1.5875 <= r/2: contour_kink_joins_out subtracts the
+    // mouth excess pre-cap; the bite term must net to ~0
+    // there, never double-subtract.
+    expect(estProfile(layer(stairEst), makeEndmill(3.175, st), st)).toBeCloseTo(95.932, 3);
+  });
+
+  test("d>=r inert here: bounded term stands EM10/EM12.70 33.407/34.373", () => {
+    // Recorded bite at d>=r prices the concavearcbite
+    // bounded term on this tree (arcbitemouth's exact form
+    // owns r<=d<=2r at stack time, gating the bounded term
+    // to unrecorded bites there); d>2r bound stands.
+    expect(estProfile(layer(stairEst), makeEndmill(10, st), st)).toBeCloseTo(33.407, 3);
+    expect(estProfile(layer(stairEst), makeEndmill(12.7, st), st)).toBeCloseTo(34.373, 3);
+    expect(estProfile(layer(symEst), makeEndmill(25.4, st), st)).toBeCloseTo(38.445, 3);
+  });
+
+  test("hostile records price the factor, never throw/invent", () => {
+    const base = 32.561;
+    const hostile: unknown[] = [
+      [null], { a: 1 }, "x", [42],
+      [[5, NaN, 0, 15, 10, 1.571, -1.571]],
+      [[5, -0.524, 0, 15, 10, 1.571, -1.571]], // negative turn: miter form, bound
+      [[5, 3.1, 0, 15, 10, 1.571, -1.571]], // turn near pi
+      [[5, 1.571, 0, -15, 10, 1.571, -1.571]],
+      [[-5, 1.571, 0, 15, 10, 1.571, -1.571]],
+      [[7, 1.571, 0, 15, 10, 1.571, -1.571]], // unmatched radius
+      [[5, 1.571, 0, 15, 10, NaN, -1.571]],
+      [[5, 1.571, 0, 15, 10, 1.571, 99]],
+    ];
+    for (const h of hostile) {
+      const est = {
+        ...stairEst,
+        contour_arc_bites: h as typeof stairEst.contour_arc_bites,
+      };
+      expect(estProfile(layer(est), tool, st)).toBeCloseTo(base, 3);
+    }
+    // No record (stored/hand layer): factor stands.
+    const { contour_arc_bites: _drop, ...noRec } = stairEst;
+    expect(estProfile(layer(noRec), tool, st)).toBeCloseTo(base, 3);
+  });
+
+  test("duplicate record consumes one arc entry: single correction 32.425", () => {
+    const est = {
+      ...stairEst,
+      contour_arc_bites: [...stairEst.contour_arc_bites, ...stairEst.contour_arc_bites],
+    };
+    expect(estProfile(layer(est), tool, st)).toBeCloseTo(32.425, 3);
+  });
+
+  test("cross-shift: merged two stair loops, capAdj once 65.370/38.316", () => {
+    const est = {
+      perimeter_mm: 511.416, depth_mm: 8, loop_count: 2,
+      contour_sharp: 24, contour_round: 49.992,
+      contour_round_joins: joins(14),
+      contour_arcs: [[-3.142, 5], [-3.142, 5]] as [number, number][],
+      contour_arc_bites: [
+        [5, 1.571, 0, 15, 10, 1.571, -1.571],
+        [5, 1.571, 0, 15, 10, 1.571, -1.571],
+      ] as [number, number, number, number, number, number, number][],
+    };
+    expect(estProfile(layer(est), tool, st)).toBeCloseTo(65.370, 3);
+    expect(estFinish(layer(est), tool, st)).toBeCloseTo(38.316, 3);
+  });
+});

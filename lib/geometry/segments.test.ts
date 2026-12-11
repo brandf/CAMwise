@@ -1913,6 +1913,18 @@ describe("filletedTipArcs (v426hairpinfilletedtip / v426hairpintipouter)", () =>
 // R8 over 4.392; sweep resid <=0.0001 in window.
 // RED on the base: arcBiteChains is undefined.
 describe("contourFactors arcBiteChains (v426twobiteshared)", () => {
+// contourFactors arcBites (v426asymmouthjoin, arcbitemouth
+// §4.4+§4.5): the semicircular-bite neighbour record
+// [r, turnA, turnB, L1, L2, farPrev, farNext] (CCW) — same
+// shape as v426arcbitemouth's record (DONE awaiting cohort,
+// not in this tree) so the stack composes one emission; this
+// slice's consumer prices the PRE-VANISH join-arc form at
+// d < r (stair turnB=0 factor over flown 1.363 mm at
+// d 3.175, r 5). Line neighbours + line far neighbours
+// only: two bites sharing a neighbour line and arc
+// neighbours carry no record (bound stands). RED on base:
+// arcBites is undefined.
+describe("contourFactors arcBites (v426asymmouthjoin)", () => {
   const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
     kind: "line", p1: { x: x1, y: y1 }, p2: { x: x2, y: y2 },
   });
@@ -2955,4 +2967,58 @@ describe("contourFactors arcMouths (v426mouthclosedbite)", () => {
     expect(contourFactors(keyTilt(degForDx(0.00006), degForDx(0.00006))).arcMouths).toEqual([]);
   });
 });
+});
+  const stair: ClassSeg[] = [
+    line(0, 0, 80, 0), line(80, 0, 80, 15), line(80, 15, 65, 15),
+    line(65, 15, 65, 25), line(65, 25, 50, 25), arc(45, 25, 5, 180, 0),
+    line(40, 25, 40, 35), line(40, 35, 25, 35), line(25, 35, 25, 45),
+    line(25, 45, 0, 45), line(0, 45, 0, 0),
+  ];
+  const sym: ClassSeg[] = [
+    line(0, 0, 80, 0), line(80, 0, 80, 40), line(80, 40, 45, 40),
+    arc(40, 40, 5, 180, 0), line(35, 40, 0, 40), line(0, 40, 0, 0),
+  ];
+  const closeRec = (rec: number[], want: number[]) => {
+    expect(rec.length).toBe(want.length);
+    rec.forEach((v, i) => expect(v).toBeCloseTo(want[i]!, 9));
+  };
+
+  test("stair bite: turnB=0 record [5, pi/2, 0, 15, 10, pi/2, -pi/2]", () => {
+    const f = contourFactors(stair);
+    expect(f.arcBites.length).toBe(1);
+    closeRec(f.arcBites[0]!, [5, Math.PI / 2, 0, 15, 10, Math.PI / 2, -Math.PI / 2]);
+  });
+
+  test("symmetric bite + CW listing: identical record", () => {
+    const f = contourFactors(sym);
+    expect(f.arcBites.length).toBe(1);
+    closeRec(f.arcBites[0]!, [5, Math.PI / 2, Math.PI / 2, 35, 35, Math.PI / 2, Math.PI / 2]);
+    const cw: ClassSeg[] = [...stair].reverse().map((s) =>
+      s.kind === "line" ? { kind: "line" as const, p1: s.p2, p2: s.p1 } : s,
+    );
+    const fcw = contourFactors(cw);
+    expect(fcw.arcBites.length).toBe(1);
+    closeRec(fcw.arcBites[0]!, [5, Math.PI / 2, 0, 15, 10, Math.PI / 2, -Math.PI / 2]);
+  });
+
+  test("two bites sharing a neighbour line / arc neighbour / rect: no record", () => {
+    const two: ClassSeg[] = [
+      line(0, 0, 100, 0), line(100, 0, 100, 40), line(100, 40, 73, 40),
+      arc(70, 40, 3, 180, 0), line(67, 40, 35, 40), arc(30, 40, 5, 180, 0),
+      line(25, 40, 0, 40), line(0, 40, 0, 0),
+    ];
+    expect(contourFactors(two).arcBites).toEqual([]);
+    const arcNb: ClassSeg[] = [
+      line(0, 0, 80, 0), line(80, 0, 80, 32), arc(72, 32, 8, 0, 90),
+      line(72, 40, 45, 40), arc(40, 40, 5, 180, 0), line(35, 40, 0, 40),
+      line(0, 40, 0, 0),
+    ];
+    // Far neighbour is an arc: no record (arcneighbourbite
+    // owns arc-neighbour forms; bound stands here).
+    expect(contourFactors(arcNb).arcBites).toEqual([]);
+    const rect: ClassSeg[] = [
+      line(0, 0, 40, 0), line(40, 0, 40, 20), line(40, 20, 0, 20), line(0, 20, 0, 0),
+    ];
+    expect(contourFactors(rect).arcBites).toEqual([]);
+  });
 });

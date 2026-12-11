@@ -282,5 +282,24 @@ describe("mergeLayerEstimate contour_arc_mouths (v426mouthclosedbite)", () => {
     expect(
       (fresh as unknown as { contour_arc_mouths: unknown }).contour_arc_mouths,
     ).toEqual([[-4.712, 5, 15]]);
+describe("mergeLayerEstimate contour_arc_bites (v426asymmouthjoin)", () => {
+  test("records concatenate; hostile non-array side contributes nothing", () => {
+    const rec: [number, number, number, number, number, number, number] =
+      [5, 1.571, 0, 15, 10, 1.571, -1.571];
+    const e0: LayerEstimate = { loop_count: 1, contour_arc_bites: [rec] };
+    mergeLayerEstimate(e0, { loop_count: 1, contour_arc_bites: [rec] });
+    expect(e0.contour_arc_bites).toEqual([rec, rec]);
+    const e1: LayerEstimate = { loop_count: 1, contour_arc_bites: [rec] };
+    mergeLayerEstimate(e1, {
+      loop_count: 1,
+      contour_arc_bites: { a: 1 } as unknown as LayerEstimate["contour_arc_bites"],
+    });
+    expect(e1.contour_arc_bites).toEqual([rec]);
+    const e2: LayerEstimate = {
+      loop_count: 1,
+      contour_arc_bites: "x" as unknown as LayerEstimate["contour_arc_bites"],
+    };
+    mergeLayerEstimate(e2, { loop_count: 1, contour_arc_bites: [rec] });
+    expect(e2.contour_arc_bites).toEqual([rec]);
   });
 });
