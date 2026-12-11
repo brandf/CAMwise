@@ -2815,6 +2815,15 @@ function islandEntryConsistent(isl: IslandRec): boolean {
  * replaces over-priced filled-only slots by +18..33 s.
  * Combo pins 117.217/138.196/113.066, filled-only control
  * 111.081 (filled_band_chord / filled_island_contour).
+ * Gapless/narrow-gap ledges (v426singleledgeclip decision
+ * record, filledmultibandclip §4.2): the band model's
+ * participating-edge gate — a gapless edge's near ring
+ * pricing unclipped — has no counterpart here; every ledge
+ * rect forbids its interval whether or not a fragment
+ * survives in the gap (divider gap 0..4 est invariant at
+ * flown +0.059; filled_single_ledge_clip). Do not
+ * reintroduce a participation condition on the obstacle
+ * set.
  * Vanishing runs (v426filledlocusvanish, subsuming
  * v426filledvanishentry's square-form bbox proof):
  * true-distance locus/joint coverage of the genWallOff-
