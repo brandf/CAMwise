@@ -100,9 +100,11 @@ describe("classifier facingContourInwardMaxMm emission", () => {
   test("tab / hook-tab vanish at mouth/2, bulb-tab at its neck", () => {
     expect(facingContourInwardMaxMm(loop(TAB4), poly(TAB4))).toBeCloseTo(2.001, 3);
     expect(facingContourInwardMaxMm(loop(HOOK_TAB), poly(HOOK_TAB))).toBeCloseTo(2.001, 3);
-    // Bulb chamber forms past mouth/2 (factor-exact to
-    // d 3.175); the proven-null threshold is ~6.001.
-    expect(facingContourInwardMaxMm(loop(BULB_TAB), poly(BULB_TAB))).toBeCloseTo(6.001, 2);
+    // Bulb chamber: on the stacked tree offsetLoop(loop,
+    // -d, round) is null from d ~2 (probe 2026-12-11:
+    // forms at 2, null at 2.5/3.175/6) — the cohort A/C
+    // offsetter changes moved the vanish to mouth/2.
+    expect(facingContourInwardMaxMm(loop(BULB_TAB), poly(BULB_TAB))).toBeCloseTo(2.001, 2);
   });
 
   test("rect: no record; hook-notch records its waist vanish", () => {
@@ -194,19 +196,20 @@ describe("island shallow excursion record", () => {
   test("classifier emission: shallow notch and tab both record", () => {
     expect(islandContourFields(loop(SHALLOW_NOTCH), poly(SHALLOW_NOTCH)))
       .toEqual({
-        contour_factor: 5.425, contour_max_mm: 10.001,
+        contour_factor: 5.425, contour_max_mm: 14.794, // stacked offsetLoop forms to ~14.79 (notch fills, body contour)
         contour_shallow_excursions: [[20, 1]],
       });
     expect(islandContourFields(loop(SHALLOW_TAB), poly(SHALLOW_TAB)))
       .toEqual({
         contour_factor: 5.425, contour_max_mm: 9999,
         contour_shallow_excursions: [[20, 1]],
+        short_segments: [20, 20], // tab lands (islandshortseg)
       });
   });
 
   test("deep hook channel: no shallow record (contour_max governs)", () => {
     expect(islandContourFields(loop(HOOK_NOTCH), poly(HOOK_NOTCH)))
-      .toEqual({ contour_factor: 4.996, contour_max_mm: 2.001 });
+      .toEqual({ contour_factor: 4.996, contour_max_mm: 2.001, short_segments: [18, 14] }); // + islandshortseg sides (uncharged: R > contour_max)
   });
 
   const pocket = (est: PlanInputLayer["est"]): PlanInputLayer => ({

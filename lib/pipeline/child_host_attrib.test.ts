@@ -162,7 +162,7 @@ describe("estFinish: child host completes attribution beside attributed clip", (
 
   test("both loops attributed-clipped + unattributed child: est 0", () => {
     const extra = {
-      extraIslands: [island(60, [175, 35, 215, 75], { loop_index: 1, wall_gap_mm: 5 })],
+      extraIslands: [island(160, [175, 35, 215, 75], { loop_index: 1, wall_gap_mm: 5 })], // perim bbox-consistent (cohort A gate)
     };
     // Base: 68.471 vs attributed 0.
     expect(est(form({ wall_gap_mm: 5 }, extra))).toBe(0);

@@ -47,6 +47,7 @@ import { describe, test, expect } from "bun:test";
 import {
   estProfile,
   makeEndmill,
+  RAPID_MM_S,
   toolplanSettings,
   type PlanInputLayer,
 } from "./toolplan.ts";
@@ -84,6 +85,12 @@ const stThick10 = settings({ count: 4, enabled: true, length_mm: 5, thickness_mm
 const tool = makeEndmill(3.175, stTabs);
 const tool127 = makeEndmill(12.7, stTabs);
 const DROP = 1 / tool.plunge_mm_s; // tabThick 1 at plunge rate
+// Composition (v426tabbedcoincidentstart, cohort A): the
+// offsets-present case also skips each coincident cyclic
+// pair's bottom reposition (gap 5 + depth 10), so every
+// delta below is drop - skips*SKIP, not the drop alone.
+const SKIP = 15 / RAPID_MM_S + 15 / tool.plunge_mm_s;
+const SKIP127 = 15 / RAPID_MM_S + 15 / tool127.plunge_mm_s;
 const DIAG = 1 / tool.feed_mm_s; // placed-0 diagonal bound
 
 type Rec = {
@@ -134,19 +141,19 @@ function delta(
 // spacing 35.01 > extended 8.175 — first atom outside.
 describe("tabbed coincident return-pair start drop", () => {
   test("duplicate loops: +1 drop, not +2", () => {
-    expect(delta(160, [A(), A()])).toBeCloseTo(DROP, 9);
+    expect(delta(160, [A(), A()])).toBeCloseTo(DROP - 2 * SKIP, 9);
   });
   test("return pair only (A,B,A): +1 drop", () => {
-    expect(delta(240, [A(), B(), A()])).toBeCloseTo(DROP, 9);
+    expect(delta(240, [A(), B(), A()])).toBeCloseTo(DROP - SKIP, 9);
   });
   test("consecutive-only coincidence (A,A,B): no drop", () => {
-    expect(delta(240, [A(), A(), B()])).toBeCloseTo(0, 9);
+    expect(delta(240, [A(), A(), B()])).toBeCloseTo(-SKIP, 9);
   });
   test("placed-0 duplicate (count 0): diagonal bound once", () => {
-    expect(delta(160, [A(), A()], stCount0)).toBeCloseTo(DIAG, 9);
+    expect(delta(160, [A(), A()], stCount0)).toBeCloseTo(DIAG - 2 * SKIP, 9);
   });
   test("length <= 0.01 duplicate: diagonal bound once", () => {
-    expect(delta(160, [A(), A()], stLenTiny)).toBeCloseTo(DIAG, 9);
+    expect(delta(160, [A(), A()], stLenTiny)).toBeCloseTo(DIAG - 2 * SKIP, 9);
   });
 });
 
@@ -155,7 +162,7 @@ describe("controls: unprovable / no-drop forms price as today", () => {
     // perim 150, EM12.70: tabs count 4, contourPerim
     // 70.21, per contour 35.11, placed 2, spacing 17.55
     // <= extended 17.7 — full coverage.
-    expect(delta(150, [A(), A()], stTabs, tool127)).toBeCloseTo(0, 9);
+    expect(delta(150, [A(), A()], stTabs, tool127)).toBeCloseTo(-2 * SKIP127 + 2 * (1 / RAPID_MM_S + 1 / tool127.plunge_mm_s), 9); // skipped full loops lose retract/plunge correction
   });
   test("equal starts, differing offsets: unprovable", () => {
     expect(delta(160, [A(), rec(0, 0, [-1, 0])])).toBeCloseTo(0, 9);
@@ -176,10 +183,10 @@ describe("controls: unprovable / no-drop forms price as today", () => {
     expect(delta(160, [A(), B(), A()], stTabs, tool, 2)).toBeCloseTo(0, 9);
   });
   test("tab-less duplicate: no drop", () => {
-    expect(delta(160, [A(), A()], stOff)).toBeCloseTo(0, 9);
+    expect(delta(160, [A(), A()], stOff)).toBeCloseTo(-2 * SKIP, 9);
   });
   test("thickness >= depth (no tabs flown): no drop", () => {
-    expect(delta(160, [A(), A()], stThick10)).toBeCloseTo(0, 9);
+    expect(delta(160, [A(), A()], stThick10)).toBeCloseTo(-2 * SKIP, 9);
   });
   test("degenerate contourPerim <= 0: no drop", () => {
     expect(delta(10, [A(), A()])).toBeCloseTo(0, 9);

@@ -31,9 +31,13 @@
 //   RR 40x30 r5 + top notch w4 depth10: P 151.416,
 //   P_filled 131.416, S 8, tips 4x[pi/2, 5]; flown filled
 //   err 0.000 at d 0.5..8.255 (d3.175: 111.467 vs linear
-//   106.016). estPocketFilled EM6.35 base 28.037; ring
+//   106.016). estPocketFilled EM6.35 base 22.944; ring
 //   add-backs delta_k = 4*(2-pi/2)*min(d_k, 5) at
-//   d_k = 3.175 + 2.54k (k 0..4) price +2.581 s -> 30.618:
+//   d_k = 3.175 + 2.54k (k 0..4) price +2.581 s on the
+//   slice base; stacked cohort A interval/band model
+//   re-prices the base 28.037 -> 22.944 and scales the
+//   add-back with the surviving fraction: +2.366 s ->
+//   25.310 (measured stacked, composition re-pin):
 //   the ledge band straddles every ring (clip 20.700, two
 //   equal runs), so each ring's feed delta is
 //   2*(hypot((S_k+delta_k)/2, 3) - hypot(S_k/2, 3)) +
@@ -177,13 +181,13 @@ const pocketIncr = (c: ReturnType<typeof child>) =>
 
 describe("filled tip add-back: estPocketFilled rings", () => {
   test("RR r5 notch: ring lengths carry the add-back", () => {
-    // Base 28.037 (linear rings); derived +2.581 (§0).
+    // Base 22.944 (linear rings); derived +2.581 (§0).
     expect(estPocket(filledLayer({ filled_tip_arcs: TIPS }), tool, st, null, 0, 0))
-      .toBeCloseTo(30.618, 3);
+      .toBeCloseTo(25.310, 3);
   });
 
   test("absent field: linear filled rings as today", () => {
-    expect(estPocket(filledLayer(), tool, st, null, 0, 0)).toBeCloseTo(28.037, 3);
+    expect(estPocket(filledLayer(), tool, st, null, 0, 0)).toBeCloseTo(22.944, 3);
   });
 
   test("no notch filled for the tool: field ignored, raw pricing", () => {
@@ -204,7 +208,7 @@ describe("filled tip add-back: estPocketFilled rings", () => {
     ]) {
       expect(
         estPocket(filledLayer({ filled_tip_arcs: bad }), tool, st, null, 0, 0),
-      ).toBeCloseTo(28.037, 3);
+      ).toBeCloseTo(22.944, 3);
     }
   });
 });

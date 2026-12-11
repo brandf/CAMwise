@@ -102,6 +102,11 @@ const horiz = (levels: number, dPath: number, dRet: number) =>
 // depth 10, no part z-top: gap = 5 (clearanceGapMm default).
 const GAP_DEPTH = 15;
 const SKIP = GAP_DEPTH / RAPID_MM_S + GAP_DEPTH / tool.plunge_mm_s;
+// Composition (v426tabstartdrop, cohort C): a tabbed
+// coincident return pair also flies the +1 tabThick drop
+// at plunge rate (first atom outside a span in these
+// fixtures), so tabbed deltas are horiz - skips*SKIP + DROP.
+const DROP = 1 / tool.plunge_mm_s;
 
 function rec(
   perim: number,
@@ -140,7 +145,7 @@ const duplicate = layer(80, 2, [rec(40, [0, 0], [1, 1]), rec(40, [0, 0], [1, 1])
 describe("coincident contour starts skip the bottom reposition", () => {
   test("duplicate loops, tabbed: both cyclic pairs skip", () => {
     const delta = estProfile(duplicate, tool, stTabs) - estProfile(distinct, tool, stTabs);
-    expect(delta).toBeCloseTo(horiz(LEVELS_TABBED, -30, -30) - 2 * SKIP, 9);
+    expect(delta).toBeCloseTo(horiz(LEVELS_TABBED, -30, -30) - 2 * SKIP + DROP, 9);
   });
 
   test("duplicate loops, tab-less: both cyclic pairs skip", () => {
@@ -152,7 +157,7 @@ describe("coincident contour starts skip the bottom reposition", () => {
     const tangent = layer(94.248, 2, [rec(62.832, [10, 0], [1, 0]), rec(31.416, [10, 0], [1, 0])]);
     const control = layer(94.248, 2, [rec(62.832, [10, 0], [1, 0]), rec(31.416, [40, 0], [1, 0])]);
     const delta = estProfile(tangent, tool, stTabs) - estProfile(control, tool, stTabs);
-    expect(delta).toBeCloseTo(horiz(LEVELS_TABBED, -30, -30) - 2 * SKIP, 9);
+    expect(delta).toBeCloseTo(horiz(LEVELS_TABBED, -30, -30) - 2 * SKIP + DROP, 9);
   });
 
   test("return pair only (starts A,B,A): one skip", () => {
@@ -160,14 +165,14 @@ describe("coincident contour starts skip the bottom reposition", () => {
     // Control A,B,D: path 60, ret 60. Case: path 60, ret 0.
     const abd = layer(120, 3, [rec(40, [0, 0], [1, 1]), rec(40, [30, 0], [1, 1]), rec(40, [60, 0], [1, 1])]);
     const delta = estProfile(aba, tool, stTabs) - estProfile(abd, tool, stTabs);
-    expect(delta).toBeCloseTo(horiz(LEVELS_TABBED, 0, -60) - SKIP, 9);
+    expect(delta).toBeCloseTo(horiz(LEVELS_TABBED, 0, -60) - SKIP + DROP, 9);
   });
 
   test("all three coincident: every reposition skips", () => {
     const aaa = layer(120, 3, [rec(40, [0, 0], [1, 1]), rec(40, [0, 0], [1, 1]), rec(40, [0, 0], [1, 1])]);
     const abd = layer(120, 3, [rec(40, [0, 0], [1, 1]), rec(40, [30, 0], [1, 1]), rec(40, [60, 0], [1, 1])]);
     const delta = estProfile(aaa, tool, stTabs) - estProfile(abd, tool, stTabs);
-    expect(delta).toBeCloseTo(horiz(LEVELS_TABBED, -60, -60) - 3 * SKIP, 9);
+    expect(delta).toBeCloseTo(horiz(LEVELS_TABBED, -60, -60) - 3 * SKIP + DROP, 9);
   });
 });
 
