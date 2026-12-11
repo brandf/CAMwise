@@ -23,13 +23,13 @@
 // in all 18 plans is length 5, spacing >= 21.46.
 //
 // Hostile exception, stored/hand plans only: a fractional
-// count (0.5) centres its one span on the loop end, the
-// clamp halves it, and length in (0.01, 0.02] filters to
-// empty — diagonal flies. The estimator already prices
-// that form above the diagonal bound (2 verticals; pin in
-// lib/pipeline/tabbed_tinyspan_est.test.ts), so no term
-// is owed. Planner counts are integers (tabsForLayer caps
-// at 2/3/4; a fractional config count is the only route).
+// count (0.5) used to centre its one span on the loop end,
+// the clamp halved it, and length in (0.01, 0.02] filtered
+// to empty — diagonal flew. v426fractionaltabcount rounds
+// the count to the nearest integer in tabsForLayer and at
+// buildProfile entry, so that form no longer exists (pins
+// in fractional_tab_count.test.ts both sides); the pin
+// below records the rounded behaviour.
 //
 // Run: bun test lib/execution/tabbed_tinyspan.test.ts
 import { describe, test, expect, afterAll } from "bun:test";
@@ -100,7 +100,7 @@ function bottom(w: number, h: number, tabs: { count: number; length_mm: number; 
   return { declared: op.tabs, verticals, diagonals };
 }
 
-describe("tabbed tiny-span: empty spans need length <= 0.01 or fractional count", () => {
+describe("tabbed tiny-span: empty spans need length <= 0.01 (fractional counts round)", () => {
   test("length 0.011 count 4 on contour perim 28: 4 spans survive, 9 verticals, no diagonal", () => {
     const r = bottom(8, 8, { count: 4, length_mm: 0.011, thickness_mm: 1 });
     expect(r.declared!.count).toBe(4);
@@ -129,11 +129,12 @@ describe("tabbed tiny-span: empty spans need length <= 0.01 or fractional count"
     expect(r.diagonals).toBe(1);
   });
 
-  test("hostile fractional count 0.5 length 0.015: clamped half-span filtered, diagonal flies", () => {
+  test("hostile fractional count 0.5 length 0.015: rounds to 1 centred tab, no diagonal", () => {
+    // v426fractionaltabcount: was declared 0 + diagonal.
     const r = bottom(8, 8, { count: 0.5, length_mm: 0.015, thickness_mm: 1 });
-    expect(r.declared!.count).toBe(0);
-    expect(r.verticals).toBe(0);
-    expect(r.diagonals).toBe(1);
+    expect(r.declared!.count).toBe(1);
+    expect(r.verticals).toBe(3);
+    expect(r.diagonals).toBe(0);
   });
 
   test("huge count 10000 length 5: fit cap places 3, spans survive", () => {

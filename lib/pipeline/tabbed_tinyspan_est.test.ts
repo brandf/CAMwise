@@ -10,14 +10,13 @@
 // configured 0.011 reaches the plan as 0.01 (the placed-0
 // length form, v426tabbedplaced0).
 //
-// Hostile fractional config count 0.5 at length 0.02: the
-// generator's one span clamps to width 0.01 at the loop
-// end and filters empty, flying the tabHeight diagonal
-// (extra < thickness/feed). estProfile places 0.5 and
-// prices 2 verticals (2n + single-contour start drop),
-// 2*thickness/plunge — above the diagonal bound at any
-// feed/plunge with plunge < 2*feed. No term owed; the
-// over-price is the safe direction.
+// Hostile fractional config count 0.5 at length 0.02 used
+// to clamp its one span to width 0.01 at the loop end and
+// filter empty, flying the tabHeight diagonal while
+// estProfile priced 2 verticals (safe over-price).
+// v426fractionaltabcount rounds the count in tabsForLayer
+// (0.5 -> 1), so the span flies centred and estProfile
+// prices its 3 verticals exactly; pin below updated.
 //
 // Run: bun test lib/pipeline/tabbed_tinyspan_est.test.ts
 import { describe, test, expect } from "bun:test";
@@ -51,15 +50,12 @@ describe("estProfile tiny-span decision pins", () => {
     expect(tabsForLayer(L, st)).toEqual({ count: 2, length_mm: 0.01, thickness_mm: 1 });
   });
 
-  test("fractional count 0.5 length 0.02 prices 2 verticals over the length-0.01 guard-off form", () => {
+  test("fractional count 0.5 length 0.02 rounds to 1 and prices 3 verticals over the guard-off form", () => {
     const frac = settings({ count: 0.5, enabled: true, length_mm: 0.02, thickness_mm: 1 });
     const guardOff = settings({ count: 0.5, enabled: true, length_mm: 0.01, thickness_mm: 1 });
-    expect(tabsForLayer(L, frac)).toEqual({ count: 0.5, length_mm: 0.02, thickness_mm: 1 });
+    expect(tabsForLayer(L, frac)).toEqual({ count: 1, length_mm: 0.02, thickness_mm: 1 });
     const delta = estProfile(L, tool, frac) - estProfile(L, tool, guardOff);
-    expect(delta).toBeCloseTo(2 / 2.67 - 1 / 8, 9); // guard-off diagonal bound (placed0, stacked)
-    // Diagonal bound thickness/feed = 1/8 = 0.125 s: priced
-    // verticals cover it with margin.
-    expect(delta).toBeGreaterThan(1 / 8);
+    expect(delta).toBeCloseTo(3 / 2.67 - 1 / 8, 9); // guard-off diagonal bound (placed0, stacked)
   });
 
   test("integer tiny length 0.02 count 4: verticals priced, no diagonal term needed", () => {

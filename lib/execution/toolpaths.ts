@@ -521,9 +521,11 @@ function rotateLoopStart(segs: Seg[], p: Pt): Seg[] {
 // 1.5*length, so span width is exactly length and the > 0.01
 // filter below empties spans only when length <= 0.01 (the
 // placed-0 length form) — there is no tiny-contour form with
-// placed > 0 and empty spans (v426tabbedtinyspan; a fractional
-// stored count centres a span on the loop end and can clamp
-// to half width, pins in tabbed_tinyspan.test.ts).
+// placed > 0 and empty spans (v426tabbedtinyspan). Counts
+// reaching here are integers: tabsForLayer rounds the
+// configured count and buildProfile rounds a stored plan's
+// (v426fractionaltabcount), so no span centres on the loop
+// end any more.
 function tabSpans(total: number, count: number, length: number): [number, number][] {
   if (count <= 0 || total <= 0) return [];
   const spans: [number, number][] = [];
@@ -3556,6 +3558,17 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
   // a guard, not a behaviour change for real plans.)
   const useTabs = !!plan.tabs && zBot + plan.tabs.thickness_mm < zTop;
   const tabThick = useTabs ? plan.tabs!.thickness_mm : 0;
+  // A stored/hand plan's tab count is read unvalidated, so
+  // apply tabsForLayer's rule here too
+  // (v426fractionaltabcount): round to the nearest integer
+  // (0.5 -> 1), hostile negative/non-finite -> 0. A
+  // fractional per-loop count centred the last span on the
+  // loop end, where the clamp halved/filtered it and the
+  // bottom pass flew the diagonal. Integer counts are
+  // unchanged; the stored record is never rewritten.
+  const tabCount = useTabs && Number.isFinite(plan.tabs!.count)
+    ? Math.max(0, Math.round(plan.tabs!.count))
+    : 0;
   const isThroughCut = /THROUGH_CUT/.test(layer.layer);
   const entries: ToolpathEntry[] = [];
   const skipped: ToolpathEntry["skipped"] = [];
@@ -3684,13 +3697,13 @@ function buildProfile(layer: JobLayer, plan: PlanLayer, tool: JobTool, part: Job
       operation: "profile", layer: layer.layer, tool_id: tool.id,
       feed_mm_s: tool.feed_mm_s, plunge_mm_s: tool.plunge_mm_s, spindle_rpm: tool.spindle_rpm,
       pass: { kind: "rough", stepdown_index: null }, z_mm: null, z_top_mm: r3(zTop), z_bottom_mm: r3(zBot),
-      tabs: useTabs ? { count: plan.tabs!.count, length_mm: plan.tabs!.length_mm, thickness_mm: plan.tabs!.thickness_mm, positions: [] } : null,
+      tabs: useTabs ? { count: tabCount, length_mm: plan.tabs!.length_mm, thickness_mm: plan.tabs!.thickness_mm, positions: [] } : null,
       moves: [], skipped, notes: ["no contour produced for any loop"],
     });
     return entries;
   }
   // Tabs (bottom pass only) are distributed across the loops.
-  const tabCounts = useTabs ? distributeTabs(contours.map((c) => c.perim), plan.tabs!.count, plan.tabs!.length_mm) : contours.map(() => 0);
+  const tabCounts = useTabs ? distributeTabs(contours.map((c) => c.perim), tabCount, plan.tabs!.length_mm) : contours.map(() => 0);
   const tabPositions: { loop: number; s_mm: number }[] = [];
   // Guarded: tabSpans reads plan.tabs.length_mm as an argument, so
   // the loop must not run when the plan carries no tabs at all —

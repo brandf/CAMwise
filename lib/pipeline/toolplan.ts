@@ -16679,6 +16679,20 @@ export function tabsForLayer(layer: PlanInputLayer, st: ToolplanSettings): PlanL
   if (perim > 0) {
     count = Math.min(count, perim < 80 ? 2 : perim < 150 ? 3 : 4);
   }
+  // A tab count is a whole number of tabs
+  // (v426fractionaltabcount): the config routes reject a
+  // fractional count (integer >= 1), but direct settings /
+  // a hand-edited snapshot bypass that validation, and a
+  // fractional count centred the generator's last span on
+  // the loop end — clamped half-width, filtered empty at
+  // length <= 0.02, diagonal flown while the estimator
+  // priced fractional transitions. Round the tier-capped
+  // count to the nearest integer (0.5 -> 1 keeps its tab);
+  // hostile negative/non-finite counts place no tab (the
+  // placed-0 diagonal bound prices it). Integer counts
+  // are unchanged. The generator applies the same rule to
+  // a stored plan's count (buildProfile).
+  count = Number.isFinite(count) ? Math.max(0, Math.round(count)) : 0;
   // Peak (B23): tab height 3 mm by default —
   // the 1.0 mm flat tabs lost the part on the first cut. The peak
   // is capped below the part thickness: a tab at or above the part
