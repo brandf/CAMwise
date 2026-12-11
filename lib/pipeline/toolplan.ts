@@ -2399,6 +2399,27 @@ function estPocketFilled(
   const wallOff = toolR + allowance;
   const nPasses = passes(depth, stepdown);
   const pFilled = perim - ledges.reduce((s, n) => s + (n.orig_mm - n.mouth_mm), 0);
+  // Filled ring length (v426filledtipaddback): the linear
+  // filled-perimeter form plus the filled outline's
+  // tangent-arc add-back at the ring's offset, only while
+  // the baseline is the miter shrink itself (a degenerate or
+  // trimmed-spike shrink reaches here as Steiner — `shrink`
+  // is the caller's guarded factor — and is not corrected)
+  // and the linear ring is positive (a vanished ring stays
+  // vanished). The band model allocates the whole add-back
+  // to the surviving runs and the interval model scales it
+  // with the surviving fraction; which run an arc sits in is
+  // not carried (filed bound, battery §4).
+  const filledTips =
+    plausibleShrink(e.shrink) && shrink === shrinkFactor(e.shrink)
+      ? e.filled_tip_arcs
+      : undefined;
+  const filledRingLen = (d: number): number => {
+    const linear = pFilled - shrink * d;
+    return linear > 0
+      ? Math.max(0.0, linear + filledTipDelta(filledTips, d, pFilled))
+      : 0.0;
+  };
   const [x0, y0, x1, y1] = bbox;
   const W = x1 - x0;
   const H = y1 - y0;
@@ -2633,7 +2654,7 @@ function estPocketFilled(
     // object allocation. Arithmetic order is unchanged.
     const ew = Math.abs(rx1 - rx0), eh = Math.abs(ry1 - ry0);
     const rectPerim = ew + eh + ew + eh;
-    const ringLen = Math.max(0.0, pFilled - shrink * d);
+    const ringLen = filledRingLen(d);
     const base: FilledRing = {
       runs: 0, clipped: ringLen, along_len: Math.max(0, rx1 - rx0),
       chord: 0.0, type: "closed",
@@ -2971,7 +2992,7 @@ function estPocketFilled(
   for (let k = 0; k < ringData.length; k++) {
     const rec = ringData[k]!;
     const d = genWallOff + k * pitch;
-    const ringLen = Math.max(0.0, pFilled - shrink * d);
+    const ringLen = filledRingLen(d);
     const surviving = Math.max(0.0, ringLen - rec.clipped);
     let runLens: number[];
     if (rec.run_lens) {
@@ -3424,6 +3445,100 @@ function filledChildRuns(
     }
   }
   return runs;
+
+/** The filled outline's tangent-arc add-back at offset d
+ * (v426filledtipaddback): sum (2*tan(theta/2) - theta) *
+ * min(d, r) per convex arc (theta > 0) and the same term at
+ * d uncapped per concave arc (theta < 0 — the arc grows
+ * under inward offset, never vanishes; the signed form the
+ * hairpinfilletedtip verifier defect proved owed). The
+ * classifier computes the set on the spliced filled outline
+ * (segments filledTipArcs), so a mouth-adjacent arc — tangent
+ * raw, kinked filled — is never in it. Absent/hostile field
+ * (not an array, count > 64, sweep outside (-pi, pi) \ {0},
+ * radius outside (0, 1000], |delta| past the perimeter)
+ * prices 0, i.e. today, never invented. Callers add it only
+ * on a positive plausible-shrink linear baseline: a Steiner
+ * baseline (degenerate/trimmed shrink, linear length <= 0)
+ * is not the miter form the term corrects and stands
+ * uncorrected (hairpintipouter §4.3). */
+function filledTipDelta(
+  tips: [number, number][] | undefined,
+  d: number,
+  perim: number,
+  convexOnly = false,
+): number {
+  if (!Array.isArray(tips) || tips.length === 0 || tips.length > 64) return 0;
+  if (!(d >= 0) || !Number.isFinite(d) || !(perim > 0) || !Number.isFinite(perim)) return 0;
+  let delta = 0;
+  let arcLen = 0;
+  for (const entry of tips) {
+    if (!Array.isArray(entry) || entry.length !== 2) return 0;
+    const [theta, r] = entry;
+    if (
+      typeof theta !== "number" || !Number.isFinite(theta) ||
+      theta === 0 || Math.abs(theta) >= Math.PI ||
+      typeof r !== "number" || !Number.isFinite(r) || r <= 0 || r > 1000
+    ) {
+      return 0;
+    }
+    // A signed_shrink baseline already prices concave arcs
+    // at their sweep (v426concavefilletednotch): convex-only
+    // there, never the concave delta twice.
+    if (convexOnly && theta < 0) continue;
+    delta += (2 * Math.tan(theta / 2) - theta) * (theta > 0 ? Math.min(d, r) : d);
+    arcLen += Math.abs(theta) * r;
+  }
+  // The arcs are part of the filled outline: their total
+  // length cannot exceed its perimeter (a theta ~ pi, r ~ 1000
+  // hand record is not geometry, whatever its delta reads).
+  return Number.isFinite(delta) && Math.abs(delta) <= perim && arcLen <= perim
+    ? delta
+    : 0;
+}
+
+/**
+ * A filled child's wall contour (v426filledtipaddback,
+ * composed with hairpinfilletedtip/concavefilletednotch):
+ * both tip fields may ride one record — tip_arcs (raw
+ * outline) and filled_tip_arcs (spliced filled outline) —
+ * and an arc away from the filled notch sits in both, so
+ * the filled set SUPERSEDES the raw set here, never adds
+ * to it (double-count guard). Absent filled set, the raw
+ * consumer (childContourLength) prices as before. A valid
+ * hairpin factor owns its disjoint form; a valid
+ * signed_shrink baseline prices concave arcs at sweep, so
+ * only the convex filled delta adds there. Steiner /
+ * degenerate baselines stand uncorrected.
+ */
+function filledChildContour(
+  child: ChildOuterRecord,
+  toolR: number,
+  filledPerim: number,
+): number {
+  if (child.filled_tip_arcs === undefined) {
+    return childContourLength(child, toolR, filledPerim);
+  }
+  const factor = child.hairpin_factor;
+  const dMin = child.hairpin_dmin_mm;
+  const hairpinValid =
+    typeof factor === "number" && Number.isFinite(factor) && Math.abs(factor) <= 100 &&
+    typeof dMin === "number" && Number.isFinite(dMin) && dMin >= 0 && dMin <= 25;
+  if (hairpinValid && toolR >= dMin) {
+    return filledPerim - factor * toolR;
+  }
+  const signed = child.signed_shrink;
+  const signedValid =
+    !hairpinValid &&
+    typeof signed === "number" && Number.isFinite(signed) &&
+    signed > 0 && signed <= DEGENERATE_SHRINK_CAP;
+  const shrink = signedValid ? signed : shrinkFactor(child.shrink);
+  const c = filledPerim - shrink * toolR;
+  if (!(c > 0) || !Number.isFinite(c)) {
+    return filledPerim - 2 * Math.PI * toolR;
+  }
+  if (!signedValid && !plausibleShrink(child.shrink)) return c;
+  return c + filledTipDelta(child.filled_tip_arcs, toolR, filledPerim, signedValid);
 }
 
 /** Island branch (V4.24 slice 8, V3 (B) re-derived from V4's
@@ -3652,6 +3767,13 @@ function estPocketIsland(
      * half extents + start-corner signs. Rings are inset
      * rectangles forming iff dK < min(hw, hh). */
     rect?: { hw: number; hh: number; sx: number; sy: number };
+    /** Filled child sets only (v426filledtipaddback): the
+     * filled outline's tangent arcs, carried only while the
+     * set's factor is the record's plausible shrink (not the
+     * trimmed Steiner fallback) and no hairpin factor owns
+     * the form. Closed ring lengths add the add-back at dK;
+     * clipped runs keep the circle model (filed bound). */
+    filledTipArcs?: [number, number][];
     /** The set's bbox (host containment): a rectangle's is
      * its outline bbox, not the r-square. */
     setBbox: [number, number, number, number];
@@ -3775,6 +3897,26 @@ function estPocketIsland(
             ? trimContourLen(c.perimeter_mm, c.shrink, d, events)
             : filledPerim.perim - sF * d;
       })(),
+      // Filled tangent arcs (v426filledtipaddback): only a
+      // filled child on its plausible shrink baseline (the
+      // trimmed Steiner factor is not corrected), and never
+      // beside a valid hairpin factor (disjoint forms).
+      ...(childFilledPerim(c, toolR).filled &&
+      plausibleShrink(c.shrink) &&
+      trimmedShrinkFactor(c.shrink, childFilledPerim(c, toolR).perim, wallOff, cr > wallOff) ===
+        shrinkFactor(c.shrink) &&
+      !(
+        typeof c.hairpin_factor === "number" &&
+        Number.isFinite(c.hairpin_factor) &&
+        Math.abs(c.hairpin_factor) <= 100 &&
+        typeof c.hairpin_dmin_mm === "number" &&
+        Number.isFinite(c.hairpin_dmin_mm) &&
+        c.hairpin_dmin_mm >= 0 &&
+        c.hairpin_dmin_mm <= 25
+      ) &&
+      c.filled_tip_arcs !== undefined
+        ? { filledTipArcs: c.filled_tip_arcs }
+        : {}),
       startDir: { x: (c.start_mm[0] - ccx) / dirLen, y: (c.start_mm[1] - ccy) / dirLen },
       islands: [],
       circular:
@@ -4253,11 +4395,17 @@ function estPocketIsland(
       // increment (>= 0.001) is eaten.
       if (set.collapseMm !== undefined && dK >= set.collapseMm - 1e-9) break;
       const ringBase = set.ringLenAt(dK);
+      // Raw vs filled tip add-back, disjoint by construction:
+      // tipRaw requires an unfilled set on its raw shrink
+      // baseline; filledTipArcs rides only a filled child on
+      // its plausible shrink baseline. Never both.
       const ringLen = Math.max(
         0.0,
         ringBase > 0 && set.tipRaw && !set.trimmed
           ? ringBase + tipArcDelta(set.tipArcs, dK, set.perim)
-          : ringBase,
+          : ringBase > 0 && set.filledTipArcs !== undefined
+            ? ringBase + filledTipDelta(set.filledTipArcs, dK, set.perim)
+            : ringBase,
       );
       // Rect child rings start at the offset corner
       // (v426islandchildshape), rect outer rings at the inset
@@ -9058,7 +9206,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
               continue;
             }
             const childContour = filledChild.filled
-              ? childContourLength(child, toolR, filledChild.perim)
+             ? filledChildContour(child, toolR, filledChild.perim)
               : childContourLength(child, toolR);
             if (!(childContour > 0)) continue;
             total += (childContour + Math.hypot(childContour, depth)) / feed;
@@ -9475,7 +9623,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
         continue;
       }
       const childContour = filledChild.filled
-        ? childContourLength(child, toolR, filledChild.perim)
+       ? filledChildContour(child, toolR, filledChild.perim)
         : childContourLength(child, toolR);
       if (!(childContour > 0)) continue;
       total += (childContour + Math.hypot(childContour, depth)) / feed;

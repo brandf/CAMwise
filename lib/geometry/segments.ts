@@ -3055,7 +3055,10 @@ export interface PocketNotch {
  * mouth <= 2*toolR, and the filled outline's shrink equals the
  * original's (a notch's four corners cancel), so the shrink
  * comes from the original poly, not a spliced segment list. */
-export function pocketNotches(segs: ClassSeg[], poly: Pt[]): PocketNotch[] {
+function spliceCandidateNotches(
+  segs: ClassSeg[],
+  poly: Pt[],
+): { segs: ClassSeg[]; notches: PocketNotch[] } {
   // signed area of the densified poly (polyArea returns abs)
   let area2 = 0;
   for (let i = 0; i < poly.length; i++) {
@@ -3124,7 +3127,140 @@ export function pocketNotches(segs: ClassSeg[], poly: Pt[]): PocketNotch[] {
     }
     if (!filled) break;
   }
-  return notches;
+  return { segs: out, notches };
+}
+
+export function pocketNotches(segs: ClassSeg[], poly: Pt[]): PocketNotch[] {
+  return spliceCandidateNotches(segs, poly).notches;
+}
+
+/** The filled outline's tangent arcs (v426filledtipaddback):
+ * [signed sweep, radius] per arc of the outline with every
+ * candidate notch spliced to its mouth — the geometry the
+ * generator offsets once a tool fills a notch, whose ring /
+ * contour length is P_filled - S*d + (2*tan(theta/2) - theta)
+ * * min(d, r) per convex tangent arc (theta > 0; the arc
+ * shrinks by its sweep while it survives, then miters at the
+ * virtual corner) and the same term at d uncapped per concave
+ * tangent arc (theta < 0; the arc grows, never vanishes) —
+ * exact on every tangent form flown (RR r5 notch, mixed-L
+ * signed, two-notch partial fill: err 0.000). Computed on the
+ * spliced outline, NOT the raw one: an arc adjacent to a
+ * notch mouth is tangent to the slot side raw but kinked
+ * against the mouth segment filled, and reusing its raw
+ * add-back under-prices the flown excursion (mouth-adjacent
+ * form: flown exceeds the raw-arc form by 8.612 mm at
+ * d = 3.175) — so a kinked arc in the spliced outline voids
+ * the whole set ([]), as do a semicircle-or-more arc, a
+ * sharp-hairpin junction (|turn| > 2.214, the
+ * concavefilletednotch threshold), a poly/circle seg, a
+ * non-closing walk, and any baseline mismatch: the filled
+ * miter sum must be positive, within (0, 1000], and equal to
+ * the raw outline's miter sum and to loopShrink(poly) (the
+ * shrink the consumers price) within 0.01 — a signed-negative
+ * or Steiner-capped shrink is not the add-back's baseline.
+ * No candidate notch, no field: the raw outline's arcs are
+ * the hairpinfilletedtip / hairpintipouter consumers' form.
+ * Partial filling stays exact for a certified set: an arc
+ * adjacent to any candidate notch kinks in one of the two
+ * outlines, so a non-empty set has no notch-adjacent arc and
+ * the same arcs fly whichever subset a tool fills. */
+export function filledTipArcs(segs: ClassSeg[], poly: Pt[]): [number, number][] {
+  const { segs: filled, notches } = spliceCandidateNotches(segs, poly);
+  if (notches.length === 0) return [];
+  // Signed area of the densified poly gives the winding; the
+  // walk's turns/sweeps are normalised to CCW-positive
+  // (convex positive), like contourFactors.
+  let area2 = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i]!;
+    const b = poly[(i + 1) % poly.length]!;
+    area2 += a.x * b.y - b.x * a.y;
+  }
+  if (Math.abs(area2) <= 1e-9) return [];
+  const sign = area2 > 0 ? 1 : -1;
+  // One walk over a seg list (contourFactors chaining: entry
+  // is the end nearer the previous exit, first seg tried both
+  // ways, the closing walk kept): the miter sum (junction
+  // turns + arc sweeps, each at 2*tan(x/2)) and the arc list.
+  // `tangentOnly` voids the walk on a kinked arc junction.
+  const walk = (
+    list: ClassSeg[],
+    tangentOnly: boolean,
+  ): { miter: number; arcs: [number, number][] } | null => {
+    if (list.length < 3) return null;
+    if (list.some((s) => s.kind === "poly" || s.kind === "circle")) return null;
+    const run = (firstEntryIsE0: boolean) => {
+      let miter = 0;
+      const arcs: [number, number][] = [];
+      let cur: Pt | null = null;
+      let firstEntry: Pt | null = null;
+      let lastExit: Pt | null = null;
+      for (let i = 0; i < list.length; i++) {
+        const s = list[i]!;
+        const [e0, e1] = segEnds(s);
+        let entryIsE0 = i === 0 ? firstEntryIsE0 : true;
+        if (cur !== null) {
+          const d0 = Math.hypot(e0.x - cur.x, e0.y - cur.y);
+          const d1 = Math.hypot(e1.x - cur.x, e1.y - cur.y);
+          entryIsE0 = d0 <= d1 + 1e-9;
+        }
+        const entry = entryIsE0 ? e0 : e1;
+        const exit = entryIsE0 ? e1 : e0;
+        if (i === 0) firstEntry = entry;
+        const exitTan = segTangent(s, exit, entryIsE0);
+        const next = list[(i + 1) % list.length]!;
+        const [n0, n1] = segEnds(next);
+        const nd0 = Math.hypot(n0.x - exit.x, n0.y - exit.y);
+        const nd1 = Math.hypot(n1.x - exit.x, n1.y - exit.y);
+        const nextEntryIsE0 = nd0 <= nd1 + 1e-9;
+        const nextEntryTan = segTangent(next, nextEntryIsE0 ? n0 : n1, nextEntryIsE0);
+        const turn =
+          sign *
+          Math.atan2(
+            exitTan.x * nextEntryTan.y - exitTan.y * nextEntryTan.x,
+            exitTan.x * nextEntryTan.x + exitTan.y * nextEntryTan.y,
+          );
+        if (Math.abs(turn) > 2.214) return null; // sharp hairpin junction
+        if (
+          tangentOnly &&
+          (s.kind === "arc" || next.kind === "arc") &&
+          Math.abs(turn) > 1e-4
+        ) {
+          return null; // kinked arc junction in the filled outline
+        }
+        miter += 2 * Math.tan(turn / 2);
+        if (s.kind === "arc") {
+          let sweep = pyMod(s.a1 - s.a0, 360);
+          if (sweep === 0) sweep = 360;
+          const theta = sign * (entryIsE0 ? 1 : -1) * ((sweep * Math.PI) / 180);
+          if (!(Math.abs(theta) < Math.PI - 1e-9)) return null;
+          if (!(s.r > 0) || !Number.isFinite(s.r)) return null;
+          miter += 2 * Math.tan(theta / 2);
+          arcs.push([theta, s.r]);
+        }
+        cur = exit;
+        lastExit = exit;
+      }
+      const closes =
+        firstEntry !== null &&
+        lastExit !== null &&
+        Math.hypot(lastExit.x - firstEntry.x, lastExit.y - firstEntry.y) <= 1e-6;
+      return closes ? { miter, arcs } : null;
+    };
+    return run(true) ?? run(false);
+  };
+  const filledWalk = walk(filled, true);
+  if (filledWalk === null || filledWalk.arcs.length === 0 || filledWalk.arcs.length > 64) {
+    return [];
+  }
+  const rawWalk = walk(segs, false);
+  if (rawWalk === null) return [];
+  const miter = filledWalk.miter;
+  if (!(miter > 0) || miter > DEGENERATE_SHRINK_CAP) return [];
+  if (Math.abs(miter - rawWalk.miter) > 0.01) return [];
+  if (Math.abs(miter - loopShrink(poly)) > 0.01) return [];
+  return filledWalk.arcs;
 }
 
 /** True when a new feature's outline shares an EDGE with an

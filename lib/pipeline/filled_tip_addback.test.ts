@@ -33,8 +33,13 @@
 //   err 0.000 at d 0.5..8.255 (d3.175: 111.467 vs linear
 //   106.016). estPocketFilled EM6.35 base 28.037; ring
 //   add-backs delta_k = 4*(2-pi/2)*min(d_k, 5) at
-//   d_k = 3.175 + 2.54k (k 0..4) price +2.650 s of
-//   hypot(L,3)+L feed at 30 mm/s -> 30.687.
+//   d_k = 3.175 + 2.54k (k 0..4) price +2.581 s -> 30.618:
+//   the ledge band straddles every ring (clip 20.700, two
+//   equal runs), so each ring's feed delta is
+//   2*(hypot((S_k+delta_k)/2, 3) - hypot(S_k/2, 3)) +
+//   delta_k over 30 mm/s, S_k = L_k - 20.700. (M1 derived
+//   +2.650 on a single-run assumption; corrected by this
+//   derivation in M2, not re-pinned to the received value.)
 //   RR 30x30 r5 child + notch: finish contour flown 91.467
 //   vs linear 86.016, incr 6.596 -> 6.959; island child
 //   rings (d_k as above, L_k = 111.416 - 8*d_k) incr
@@ -172,9 +177,9 @@ const pocketIncr = (c: ReturnType<typeof child>) =>
 
 describe("filled tip add-back: estPocketFilled rings", () => {
   test("RR r5 notch: ring lengths carry the add-back", () => {
-    // Base 28.037 (linear rings); derived +2.650 (§0).
+    // Base 28.037 (linear rings); derived +2.581 (§0).
     expect(estPocket(filledLayer({ filled_tip_arcs: TIPS }), tool, st, null, 0, 0))
-      .toBeCloseTo(30.687, 3);
+      .toBeCloseTo(30.618, 3);
   });
 
   test("absent field: linear filled rings as today", () => {

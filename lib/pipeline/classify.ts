@@ -72,6 +72,7 @@ import {
   kinkedChildContour,
   contourFactors,
   pocketNotches,
+  filledTipArcs,
   sharesEdge,
   unionBoundingBoxes,
   surfaceTopHeightfieldMinZ,
@@ -1937,6 +1938,16 @@ export function mergeLayerEstimate(e0: LayerEstimate, incomingIn: LayerEstimate)
       }
     } else if (k === "notches") {
       e0.notches = [...(e0.notches ?? []), ...sanitizeNotches((v as PocketNotch[]) ?? [])];
+     e0.notches = [...(e0.notches ?? []), ...((v as PocketNotch[]) ?? [])];
+    } else if (k === "filled_tip_arcs") {
+      // Filled-outline tangent arcs concatenate per outline,
+      // like notches (v426filledtipaddback) — estPocketFilled
+      // is single-loop only, so a merged list is read only
+      // where the merged layer still reads one loop.
+      e0.filled_tip_arcs = [
+        ...(e0.filled_tip_arcs ?? []),
+        ...(Array.isArray(v) ? (v as [number, number][]) : []),
+      ];
     } else if (k === "loop_rings") {
       // V4.24 ringfit: per-loop records concatenate in
       // classifier order, like notches — the estimator reads
@@ -5501,6 +5512,22 @@ async function classifySolid(
         // verifies — see battery_v424 §1.
         corner_angles_deg: pocketCornerAngles(segs),
         notches,
+        // Filled-outline tangent arcs (v426filledtipaddback):
+        // estPocketFilled's ring lengths add the per-arc
+        // add-back on the filled perimeter. Conditional
+        // emission (only when non-empty — a notch-bearing
+        // outline whose spliced form certifies tangent arcs)
+        // keeps notch-less / arc-less records byte-identical.
+        ...(() => {
+          const tips = filledTipArcs(segs, poly);
+          return tips.length > 0
+            ? {
+                filled_tip_arcs: tips.map(
+                  ([theta, r]) => [pyRound(theta, 6), pyRound(r, 6)] as [number, number],
+                ),
+              }
+            : {};
+        })(),
         // V4.24 ringfit: this outline's own ring-fit record —
         // the per-loop geometry the estimator needs to price
         // the bottom-level flat. The merged layer concatenates
@@ -5952,6 +5979,20 @@ async function classifySolid(
             ...(() => {
               const cnotches = pocketNotches(q.segs, q.poly);
               return cnotches.length > 0 ? { notches: cnotches } : {};
+            })(),
+            // v426filledtipaddback: the child's filled-outline
+            // tangent arcs — the filled-child finish contour
+            // and island ring set add the per-arc add-back.
+            // Conditional emission, like notches above.
+            ...(() => {
+              const tips = filledTipArcs(q.segs, q.poly);
+              return tips.length > 0
+                ? {
+                    filled_tip_arcs: tips.map(
+                      ([theta, r]) => [pyRound(theta, 6), pyRound(r, 6)] as [number, number],
+                    ),
+                  }
+                : {};
             })(),
             // v426hairpinsteiner: a forming hairpin child's
             // arc-regime contour factor + flip radius, emitted
