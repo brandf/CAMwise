@@ -2145,6 +2145,27 @@ describe("kinkedChildContour (v426kinkedjunctiondetour)", () => {
     ])).toBeNull();
   });
 
+  test("thin stadium-end + scallop: winding from traversal, emits nothing", () => {
+    // Rect x20..50 y30..40, tangent semicircle r5 c(50,35),
+    // scallop r5 c(35,40) (verifier §5). Stored-ends chord area
+    // flips the winding sign (the CW-traversed scallop's chord
+    // reverses), emitting base -6 with flipped arc signs and
+    // pricing est contour 105.027 vs flown 79.073 at EM3.175.
+    // With the traversal sign the semicircle's arcRun = pi hits
+    // the degenerate cap: null, linear pricing stands (79.081).
+    const stadium: ClassSeg[] = [
+      line(20, 30, 50, 30),
+      { kind: "arc", c: { x: 50, y: 35 }, r: 5, a0: -90, a1: 90 },
+      line(50, 40, 40, 40),
+      { kind: "arc", c: { x: 35, y: 40 }, r: 5, a0: 180, a1: 0 },
+      line(30, 40, 20, 40), line(20, 40, 20, 30),
+    ];
+    expect(kinkedChildContour(stadium)).toBeNull();
+    const cw = [...stadium].reverse().map((s) =>
+      s.kind === "line" ? line(s.p2.x, s.p2.y, s.p1.x, s.p1.y) : s);
+    expect(kinkedChildContour(cw)).toBeNull();
+  });
+
   test("sharp outline, circle, and arc-arc junction emit nothing", () => {
     expect(kinkedChildContour([
       line(30, 30, 50, 30), line(50, 30, 50, 50),

@@ -866,14 +866,6 @@ export function kinkedChildContour(
     }
   }
   if (!segs.some((s) => s.kind === "arc")) return null;
-  // Winding from the chord-polygon signed area (contourFactors).
-  let area2 = 0;
-  for (const s of segs) {
-    const [a, b] = segEnds(s);
-    area2 += a.x * b.y - b.x * a.y;
-  }
-  if (Math.abs(area2) <= 1e-9) return null;
-  const sign = area2 < 0 ? -1 : 1;
   // Walk the segs in wire order (contourFactors chaining: the
   // first seg's entry is tried both ways, the closing walk is
   // kept; every junction must actually meet).
@@ -884,6 +876,13 @@ export function kinkedChildContour(
     let firstEntry: Pt | null = null;
     let lastExit: Pt | null = null;
     let meets = true;
+    // Densified traversal poly for the winding sign: stored seg
+    // ends must NOT be used — an arc's (a0, a1) always names its
+    // CCW span (reverseSegs), so a concave arc traversed CW
+    // contributes its chord reversed and flips the sign on a
+    // thin outline (stadium-end + scallop: stored-ends area
+    // priced est contour 105.027 vs flown 79.073 at EM3.175).
+    const poly: Pt[] = [];
     for (let i = 0; i < n; i++) {
       const s = segs[i]!;
       const [e0, e1] = segEnds(s);
@@ -897,6 +896,18 @@ export function kinkedChildContour(
       const entry = entryIsE0 ? e0 : e1;
       const exit = entryIsE0 ? e1 : e0;
       if (i === 0) firstEntry = entry;
+      if (s.kind === "arc") {
+        const sweepDeg = pyMod(s.a1 - s.a0, 360) || 360;
+        const steps = Math.max(1, Math.ceil(sweepDeg / 15));
+        const startAng = entryIsE0 ? s.a0 : s.a1;
+        const dir = entryIsE0 ? 1 : -1;
+        for (let k = 0; k < steps; k++) {
+          const a = ((startAng + (dir * sweepDeg * k) / steps) * Math.PI) / 180;
+          poly.push({ x: s.c.x + s.r * Math.cos(a), y: s.c.y + s.r * Math.sin(a) });
+        }
+      } else {
+        poly.push(entry);
+      }
       const exitTan = segTangent(s, exit, entryIsE0);
       const next = segs[(i + 1) % n]!;
       const [n0, n1] = segEnds(next);
@@ -924,11 +935,18 @@ export function kinkedChildContour(
       firstEntry !== null &&
       lastExit !== null &&
       Math.hypot(lastExit.x - firstEntry.x, lastExit.y - firstEntry.y) <= 1e-6;
-    return { turns, sweeps, closes };
+    let area2 = 0;
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i]!;
+      const b = poly[(i + 1) % poly.length]!;
+      area2 += a.x * b.y - b.x * a.y;
+    }
+    return { turns, sweeps, closes, area2 };
   };
   const first = run(true);
   const result = first.closes ? first : run(false);
-  if (!result.closes) return null;
+  if (!result.closes || Math.abs(result.area2) <= 1e-9) return null;
+  const sign = result.area2 < 0 ? -1 : 1;
   let sharp = 0;
   for (const t of result.turns) {
     if (Math.abs(t) > 2.214) return null;
