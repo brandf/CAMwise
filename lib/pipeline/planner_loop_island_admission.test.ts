@@ -232,14 +232,15 @@ describe("planner: every loop clips / attribution absent or bogus refuses as tod
     expect(finishes(layer({
       islands: [island([155, 40, 175, 60], { loop_index: 0, wall_gap_mm: 4.5 })],
     })).filter((f) => f.tool_id === "EM4.76")).toEqual([]);
-    // wall_gap absent on the attributed island: the clip
-    // set is unknown, never invented.
+    // wall_gap absent on the attributed island, bbox wide
+    // against its loop: partial admission reads the bbox
+    // proof (v426partialbboxadmit, below) — admitted.
     expect(finishes(layer({
       islands: [
         island([55, 40, 75, 60], { loop_index: 0, wall_gap_mm: 4.5 }),
         island([160, 40, 180, 60], { loop_index: 1 }),
       ],
-    })).filter((f) => f.tool_id === "EM4.76")).toEqual([]);
+    })).filter((f) => f.tool_id === "EM4.76").length).toBeGreaterThan(0);
   });
 
   test("clean loop degenerate / collapsed: refusal stands", () => {
@@ -358,5 +359,255 @@ describe("planner: absent wall_gap_mm bbox clip refuses, never partial", () => {
       ],
     }));
     expect(fin.some((f) => f.tool_id === "EM6.35")).toBe(true);
+// Partial admission on bbox proof (v426partialbboxadmit,
+// absentwallgapplanner §4.1): partial admission required a
+// recorded wall_gap_mm on EVERY island, so a bbox-proven
+// clip on one loop (absent/invalid wall_gap_mm, island bbox
+// side gap against its attributed loop bbox in
+// (0.01, dia - 0.01) — the bound estFinish subtracts on)
+// lost the clean loops' finish at that dia, and a recorded
+// clip beside an absent wide-bbox island refused whole
+// though the absent-only form admitted silently. Measured
+// §0 (battery_v426partialbboxadmit_2026-12-10.log): absent
+// bbox gap 4.5 loop 0 — EM4.76 admitted silent at the
+// clean-loop 15.7 (no partial note, corner gate reads the
+// finish radius); recorded 4.5 loop 0 + absent wide loop 1
+// — EM4.76 refused though estFinish prices 23.326; both
+// loops absent bbox 4.5 — EM6.35/EM4.76 admitted priced
+// 0.0. The fix widens partial to the bbox proof: absent/
+// invalid islands read clip-or-clean off their loop bbox
+// (hairline <= 0.01 clean, as today), the note names the
+// bbox source, every-loop bbox clips refuse. Recorded
+// forms byte-identical; unattributed host inference and
+// the single-loop absent refusal stay with their slices.
+describe("planner: partial admission on bbox proof (absent/invalid wall_gap)", () => {
+  test("absent bbox gap 4.5 loop 0: EM4.76 partial, clean-loop price, bbox note", () => {
+    const fin = finishes(layer({
+      islands: [island([55.5, 40, 75.5, 60], { loop_index: 0 })],
+    }));
+    const em476 = fin.filter((f) => f.tool_id === "EM4.76");
+    expect(em476.length).toBeGreaterThan(0);
+    expect(em476[0]!.seconds).toBeCloseTo(15.7, 1);
+    expect(em476[0]!.note).toContain(
+      "island bbox gap 4.50 mm (no usable wall_gap_mm) clips loop 1 of 2");
+    // EM6.35 clips loop 0 on the same proof: partial too.
+    const em635 = fin.filter((f) => f.tool_id === "EM6.35");
+    expect(em635.length).toBeGreaterThan(0);
+    expect(em635[0]!.note).toContain("clips loop 1 of 2");
+    // EM3.17 flies both loops (3.17 < 4.5 + 0.01): no note.
+    const em317 = fin.filter((f) => f.tool_id === "EM3.17");
+    expect(em317.length).toBeGreaterThan(0);
+    expect(em317[0]!.note).not.toContain("clips loop");
+  });
+
+  test("invalid wall_gap (NaN / negative) reads as absent: partial admitted", () => {
+    for (const wall_gap_mm of [Number.NaN, -3]) {
+      const fin = finishes(layer({
+        islands: [island([55.5, 40, 75.5, 60], { loop_index: 0, wall_gap_mm })],
+      }));
+      const em476 = fin.filter((f) => f.tool_id === "EM4.76");
+      expect(em476.length).toBeGreaterThan(0);
+      expect(em476[0]!.seconds).toBeCloseTo(15.7, 1);
+      expect(em476[0]!.note).toContain("island bbox gap 4.50 mm");
+    }
+  });
+
+  test("recorded clip loop 0 + absent wide loop 1: partial admitted, wall note", () => {
+    const fin = finishes(layer({
+      islands: [
+        island([55, 40, 75, 60], { loop_index: 0, wall_gap_mm: 4.5 }),
+        island([160, 40, 180, 60], { loop_index: 1 }),
+      ],
+    }));
+    const em476 = fin.filter((f) => f.tool_id === "EM4.76");
+    // Base: refused whole (partial required recorded on
+    // every island) though estFinish prices 23.326.
+    expect(em476.length).toBeGreaterThan(0);
+    expect(em476[0]!.seconds).toBeCloseTo(23.3, 1);
+    expect(em476[0]!.note).toContain(
+      "island wall gap 4.50 mm clips loop 1 of 2");
+  });
+
+  test("absent bbox clip loop 0 + recorded wide loop 1: partial admitted", () => {
+    const fin = finishes(layer({
+      islands: [
+        island([55.5, 40, 75.5, 60], { loop_index: 0 }),
+        island([160, 40, 180, 60], { loop_index: 1, wall_gap_mm: 20 }),
+      ],
+    }));
+    const em476 = fin.filter((f) => f.tool_id === "EM4.76");
+    expect(em476.length).toBeGreaterThan(0);
+    expect(em476[0]!.seconds).toBeCloseTo(23.3, 1);
+    expect(em476[0]!.note).toContain("island bbox gap 4.50 mm");
+  });
+
+  test("absent bbox clip loop 0 + absent wide loop 1: partial admitted", () => {
+    const fin = finishes(layer({
+      islands: [
+        island([55.5, 40, 75.5, 60], { loop_index: 0 }),
+        island([160, 40, 180, 60], { loop_index: 1 }),
+      ],
+    }));
+    const em476 = fin.filter((f) => f.tool_id === "EM4.76");
+    expect(em476.length).toBeGreaterThan(0);
+    expect(em476[0]!.seconds).toBeCloseTo(23.3, 1);
+    expect(em476[0]!.note).toContain("clips loop 1 of 2");
+  });
+
+  test("three loops, absent bbox clip loop 0: partial names loop 1 of 3", () => {
+    const fin = finishes(layer({
+      islands: [island([55.5, 40, 75.5, 60], { loop_index: 0 })],
+      est: {
+        perimeter_mm: 565.488, shrink: 18.849, loop_count: 3,
+        bbox_mm: [20, 20, 320, 80] as Bbox,
+        loop_rings: [
+          ring(188.496, 6.283, [20, 20, 80, 80]),
+          ring(188.496, 6.283, [140, 20, 200, 80]),
+          ring(188.496, 6.283, [260, 20, 320, 80]),
+        ],
+      },
+    }));
+    const em476 = fin.filter((f) => f.tool_id === "EM4.76");
+    expect(em476.length).toBeGreaterThan(0);
+    expect(em476[0]!.seconds).toBeCloseTo(31.4, 1);
+    expect(em476[0]!.note).toContain("clips loop 1 of 3");
+  });
+
+  test("bull-nose absent bbox gap 5 loop 0: BR6.35 partial at clean-loop price", () => {
+    const fin = finishes(layer({
+      fillet: 2,
+      islands: [island([55, 40, 75, 60], { loop_index: 0 })],
+    }));
+    const br = fin.filter((f) => f.tool_id === "BR6.35R2.00");
+    expect(br.length).toBeGreaterThan(0);
+    expect(br[0]!.seconds).toBeCloseTo(12.2, 1);
+    expect(br[0]!.note).toContain(
+      "island bbox gap 5.00 mm (no usable wall_gap_mm) clips loop 1 of 2");
+    expect(fin.some((f) => f.tool_id === "BR4.76R2.00")).toBe(true);
+  });
+
+  test("partial bbox finish does not satisfy the corner gate for the clipped loop", () => {
+    // EM3.17 finish (rough EM4.76) bbox-clips loop 0 at gap
+    // 3.0; its R1.59 would pass max_corner 2.0, but the
+    // clipped loop keeps rough R2.38 + allowance corners.
+    const gated = toolplanSettings({ ...CFG, max_corner_radius_mm: 2.0 });
+    const fin = finishes(layer({
+      islands: [island([57, 40, 77, 60], { loop_index: 0 })],
+    }), gated);
+    expect(fin.filter((f) => f.tool_id === "EM3.17")).toEqual([]);
+    expect(fin.some((f) => f.tool_id === "EM1.59")).toBe(true);
+  });
+
+  test("every loop bbox-clips (absent both): clipped dias refused, EM3.17 stands", () => {
+    const fin = finishes(layer({
+      islands: [
+        island([55.5, 40, 75.5, 60], { loop_index: 0 }),
+        island([175.5, 40, 195.5, 60], { loop_index: 1 }),
+      ],
+    }));
+    // Base: EM6.35/EM4.76 admitted priced 0.0.
+    expect(fin.filter((f) => f.dia > 4.51)).toEqual([]);
+    expect(fin.some((f) => f.tool_id === "EM3.17")).toBe(true);
+  });
+
+  test("bull-nose every loop bbox-clips: no BR dia the gap clips, note names bbox gap", () => {
+    const L = layer({
+      fillet: 2,
+      islands: [
+        island([55, 40, 75, 60], { loop_index: 0 }),
+        island([175, 40, 195, 60], { loop_index: 1 }),
+      ],
+    });
+    const { plans, error } = planTools([L], st, 70, { P01: 10 });
+    expect(error).toBeNull();
+    const fin = finishes(L);
+    expect(fin.filter((f) => f.dia > 5.01)).toEqual([]);
+    expect(fin.some((f) => f.tool_id === "BR4.76R2.00")).toBe(true);
+    const notes = plans.flatMap((p) => p.layers.map((l) => l.note));
+    expect(notes.some((n) =>
+      n.includes("island bbox gap 5.00 mm (no usable wall_gap_mm) clips a 6.35 mm finish"),
+    )).toBe(true);
+  });
+
+  test("recorded clip + absent bbox clip on the other loop: refusal stands", () => {
+    const fin = finishes(layer({
+      islands: [
+        island([55, 40, 75, 60], { loop_index: 0, wall_gap_mm: 4.5 }),
+        island([175.5, 40, 195.5, 60], { loop_index: 1 }),
+      ],
+    }));
+    expect(fin.filter((f) => f.tool_id === "EM4.76")).toEqual([]);
+    expect(fin.some((f) => f.tool_id === "EM3.17")).toBe(true);
+  });
+
+  test("recorded wall_gap 0 + absent bbox clip other loop: every finish refused", () => {
+    const fin = finishes(layer({
+      minWidth: 60,
+      islands: [
+        island([55, 40, 75, 60], { loop_index: 0, wall_gap_mm: 0 }),
+        island([175.5, 40, 195.5, 60], { loop_index: 1 }),
+      ],
+    }));
+    expect(fin.filter((f) => f.tool_id === "EM4.76")).toEqual([]);
+  });
+
+  test("hairline absent bbox gap <= 0.01 selects as today, no partial note", () => {
+    const fin = finishes(layer({
+      islands: [island([59.996, 40, 79.996, 60], { loop_index: 0 })],
+    }));
+    const em476 = fin.filter((f) => f.tool_id === "EM4.76");
+    expect(em476.length).toBeGreaterThan(0);
+    expect(em476[0]!.seconds).toBeCloseTo(39.0, 1);
+    expect(em476[0]!.note).not.toContain("clips loop");
+  });
+
+  test("hairline absent loop 0 + recorded clip loop 1: partial clips loop 2 only", () => {
+    const fin = finishes(layer({
+      islands: [
+        island([59.996, 40, 79.996, 60], { loop_index: 0 }),
+        island([175, 40, 195, 60], { loop_index: 1, wall_gap_mm: 4.5 }),
+      ],
+    }));
+    const em476 = fin.filter((f) => f.tool_id === "EM4.76");
+    expect(em476.length).toBeGreaterThan(0);
+    expect(em476[0]!.seconds).toBeCloseTo(23.3, 1);
+    expect(em476[0]!.note).toContain("clips loop 2 of 2");
+  });
+
+  test("bogus absent bbox never proves: outside-loop / degenerate select as today", () => {
+    for (const bbox of [[155, 40, 175, 60], [75, 40, 75, 60]] as Bbox[]) {
+      const fin = finishes(layer({
+        islands: [island(bbox, { loop_index: 0 })],
+      }));
+      const em476 = fin.filter((f) => f.tool_id === "EM4.76");
+      expect(em476.length).toBeGreaterThan(0);
+      expect(em476[0]!.note).not.toContain("clips loop");
+    }
+  });
+
+  test("recorded clip + bogus absent island (outside its loop): refusal stands", () => {
+    const fin = finishes(layer({
+      islands: [
+        island([55, 40, 75, 60], { loop_index: 0, wall_gap_mm: 4.5 }),
+        island([75, 40, 95, 60], { loop_index: 1 }),
+      ],
+    }));
+    expect(fin.filter((f) => f.tool_id === "EM4.76")).toEqual([]);
+  });
+
+  test("recorded clip + absent island with no loop bbox host: refusal stands", () => {
+    const fin = finishes(layer({
+      islands: [
+        island([55, 40, 75, 60], { loop_index: 0, wall_gap_mm: 4.5 }),
+        island([160, 40, 180, 60], { loop_index: 1 }),
+      ],
+      est: {
+        loop_rings: [
+          ring(188.496, 6.283, [20, 20, 80, 80]),
+          ring(188.496, 6.283),
+        ],
+      },
+    }));
+    expect(fin.filter((f) => f.tool_id === "EM4.76")).toEqual([]);
   });
 });
