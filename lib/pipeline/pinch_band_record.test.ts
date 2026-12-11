@@ -40,7 +40,7 @@ import {
   type PlanInputLayer,
 } from "./toolplan.ts";
 import { islandContourFields } from "./classify.ts";
-import { offsetLoop, loopCollapseMm, loopOutwardMaxMm } from "../geometry/offset.ts";
+import { offsetLoop, loopCollapseMm, loopOutwardMaxMm, loopFormBandsMm } from "../geometry/offset.ts";
 import type { ClassSeg, Pt } from "../geometry/index.ts";
 import type { ToolplanConfig } from "../model/index.ts";
 
@@ -111,6 +111,25 @@ describe("premise: form-after-null bands above the single value", () => {
   });
 });
 
+describe("emission: collapse bands reach the hairline tail", () => {
+  test("spike w3: bands past the guard return 15.847 to ~17.3", () => {
+    // Census: 35 hairline bands in (15.847, 17.32]; the dense
+    // tail scan must record intervals up there, not stop at
+    // the coarse scan's last hit.
+    const pts = spike(3);
+    const bands = loopFormBandsMm(loopOf(pts), polyOf(pts), -1);
+    expect(bands.length).toBeGreaterThan(0);
+    expect(bands.length).toBeLessThanOrEqual(32);
+    expect(Math.max(...bands.map((b) => b[1]))).toBeGreaterThan(17);
+    expect(bands.some(([lo, hi]) => lo <= 16.4 && 16.4 <= hi)).toBe(true);
+  }, 60000);
+
+  test("rect inward: monotone, no bands", () => {
+    const rect: P[] = [[0, 0], [60, 0], [60, 40], [0, 40]];
+    expect(loopFormBandsMm(loopOf(rect), polyOf(rect), -1)).toEqual([]);
+  }, 60000);
+});
+
 describe("emission: contour_bands_mm on pinched islands only", () => {
   test("V-notch island emits bands covering the forming offsets", () => {
     const pts = vNotch(30, 20, 4, 10);
@@ -130,7 +149,7 @@ describe("emission: contour_bands_mm on pinched islands only", () => {
       expect(lo).toBeGreaterThan(0);
       expect(hi).toBeGreaterThanOrEqual(lo);
     }
-  });
+  }, 60000);
 
   test("controls: rect (9999) and U-notch (monotone) emit no bands", () => {
     const rect: P[] = [[0, 0], [60, 0], [60, 40], [0, 40]];
@@ -141,7 +160,7 @@ describe("emission: contour_bands_mm on pinched islands only", () => {
     const uf = islandContourFields(segsOf(u), polyOf(u)) as Record<string, unknown>;
     expect(uf.contour_max_mm).toBeCloseTo(2.001, 3);
     expect(uf.contour_bands_mm).toBeUndefined();
-  });
+  }, 60000);
 });
 
 function pocket(est: PlanInputLayer["est"]): PlanInputLayer {

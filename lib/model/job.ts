@@ -514,6 +514,19 @@ export interface IslandRecord {
    * Absent means no shallow excursion or the record
    * predates the field: price the factor as today. */
   contour_shallow_excursions?: [number, number][];
+  /** Forming intervals above the first proven null
+   * (v426pinchbandrecord): offsetLoop null-ness is
+   * non-monotone for pinched outlines — hairline form bands
+   * hide above the single value (and above the last band a
+   * step scan detects), so a plan offset inside a band forms
+   * whatever the single value says. Emitted only when
+   * form-after-null is detected (loopFormBandsMm, <=32
+   * intervals, edges rounded outward); absent means monotone
+   * or a record predating the field: price as today, never
+   * invented. Bands only ever charge: null gaps between
+   * bands are sampled null, not proven null, so no skip is
+   * taken on band evidence. */
+  contour_bands_mm?: [number, number][];
 }
 
 /** One child pocket outline nested inside an island (V4.24
@@ -610,6 +623,19 @@ export interface ChildOuterRecord {
   shrink: number;
   start_mm: [number, number];
   collapse_mm?: number;
+  /** Forming intervals above the first proven null
+   * (v426pinchbandrecord): offsetLoop null-ness is
+   * non-monotone for pinched outlines — hairline form bands
+   * hide above the single value (and above the last band a
+   * step scan detects), so a plan offset inside a band forms
+   * whatever the single value says. Emitted only when
+   * form-after-null is detected (loopFormBandsMm, <=32
+   * intervals, edges rounded outward); absent means monotone
+   * or a record predating the field: price as today, never
+   * invented. Bands only ever charge: null gaps between
+   * bands are sampled null, not proven null, so no skip is
+   * taken on band evidence. */
+  collapse_bands_mm?: [number, number][];
   /** The child outline's own narrow-slot notches
    * (pocketNotches, the loop_rings shape): the generator
    * fills a notch narrower than the tool before offsetting,
@@ -771,6 +797,19 @@ export interface LoopRingFit {
    * filled form, never invented. Raw-outline knots must
    * never price a filled site (slot double-count). */
   filled_trim_events?: FilledTrimRecord[];
+  /** Forming intervals above the first proven null
+   * (v426pinchbandrecord): offsetLoop null-ness is
+   * non-monotone for pinched outlines — hairline form bands
+   * hide above the single value (and above the last band a
+   * step scan detects), so a plan offset inside a band forms
+   * whatever the single value says. Emitted only when
+   * form-after-null is detected (loopFormBandsMm, <=32
+   * intervals, edges rounded outward); absent means monotone
+   * or a record predating the field: price as today, never
+   * invented. Bands only ever charge: null gaps between
+   * bands are sampled null, not proven null, so no skip is
+   * taken on band evidence. */
+  collapse_bands_mm?: [number, number][];
   /** Entry anchor (V4.24 E3 entry/exit redesign): the outline's
    * start point (loopStartMm) and the unit OUTWARD normal there
    * (loopStartOutwardMm), in the classifier's local frame — the

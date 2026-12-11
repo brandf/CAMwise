@@ -2539,6 +2539,7 @@ function islandContourLen(
     perim_mm: number;
     contour_factor?: number;
     contour_max_mm?: number;
+    contour_bands_mm?: [number, number][];
     kink_joins_out?: [number, number, number][];
     short_segments?: number[];
     contour_shallow_excursions?: [number, number][];
@@ -2546,7 +2547,10 @@ function islandContourLen(
   d: number,
 ): number | null {
   const max = isl.contour_max_mm;
-  if (typeof max === "number" && Number.isFinite(max) && max > 0 && d >= max) {
+  if (
+    typeof max === "number" && Number.isFinite(max) && max > 0 && d >= max &&
+    !bandFormsAt(isl.contour_bands_mm, d)
+  ) {
     return null;
   }
   const steiner = isl.perim_mm + 2 * Math.PI * d;
@@ -6665,7 +6669,7 @@ function pocketCuttingRings(
   if (rings === null) return null;
   return rings.filter((r) => {
     const filled = ringFilled(r, toolR);
-    return r.collapse_mm > genWallOff || filled;
+    return r.collapse_mm > genWallOff || bandFormsAt(r.collapse_bands_mm, genWallOff) || filled;
   });
 }
 
@@ -6898,7 +6902,7 @@ export function estPocket(
   // fail every arm.
   const ringProven =
     (Array.isArray(e.loop_rings) &&
-      e.loop_rings.some((r) => plausibleCollapse(r?.collapse_mm) && r.collapse_mm > genWallOff)) ||
+      e.loop_rings.some((r) => plausibleCollapse(r?.collapse_mm) && (r.collapse_mm > genWallOff || bandFormsAt(r.collapse_bands_mm, genWallOff)))) ||
     (contours === 1 && e.inradius_mm !== undefined && e.inradius_mm > genWallOff) ||
     minWidth > 2 * (toolR + allowance) ||
     (islandCountOf(e) >= 1 && minWidth > 2 * genWallOff);
@@ -7389,7 +7393,7 @@ export function estPocket(
     let tailLen = 0;
     for (const r of rings) {
       const filled = ringFilled(r, toolR);
-      const skipped = r.collapse_mm <= genWallOff;
+      const skipped = r.collapse_mm <= genWallOff && !bandFormsAt(r.collapse_bands_mm, genWallOff);
       if (filled || skipped) continue;
       // A spiked ring's flat prices Steiner, not the clamped
       // linear length: collapse > genWallOff (not skipped)
@@ -7418,6 +7422,31 @@ export function estPocket(
     total += ring0Len / feed;
   }
   return total;
+}
+
+/** Band proof (v426pinchbandrecord): true iff plan offset d
+ * lies inside a classifier-emitted forming interval
+ * (collapse_bands_mm / contour_bands_mm — form-after-null
+ * bands above the single collapse/max value, loopFormBandsMm).
+ * A skip predicate must not skip at such a d whatever the
+ * single value says; bands never create a skip (null gaps
+ * between bands are sampled null, not proven null).
+ * Hostile/stored records: non-array, non-pair, non-finite,
+ * negative, inverted, or >9999 intervals are ignored (price
+ * as absent, never invented); at most 64 intervals read, so
+ * a hostile record's over-charge is bounded by the one
+ * contour/ring it can resurrect. */
+function bandFormsAt(bands: unknown, d: number): boolean {
+  if (!Array.isArray(bands) || !Number.isFinite(d) || d < 0) return false;
+  for (const b of bands.slice(0, 64)) {
+    if (!Array.isArray(b) || b.length !== 2) continue;
+    const [lo, hi] = b as [unknown, unknown];
+    if (typeof lo !== "number" || typeof hi !== "number") continue;
+    if (!Number.isFinite(lo) || !Number.isFinite(hi)) continue;
+    if (lo < 0 || hi < lo || hi > 9999) continue;
+    if (d >= lo && d <= hi) return true;
+  }
+  return false;
 }
 
 /** The outward-offset contour length, as generated:
@@ -12741,6 +12770,7 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
               !filledChild.filled &&
               plausibleCollapse(child.collapse_mm) &&
               child.collapse_mm <= toolR
+              !bandFormsAt(child.collapse_bands_mm, toolR)
             ) {
               continue;
             }
@@ -12991,7 +13021,8 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
             typeof r.collapse_mm === "number" &&
             Number.isFinite(r.collapse_mm) &&
             r.collapse_mm >= 0 &&
-            r.collapse_mm <= toolR
+            r.collapse_mm <= toolR &&
+            !bandFormsAt(r.collapse_bands_mm, toolR)
           );
         });
         if (vanishing.some(Boolean)) {
@@ -13243,6 +13274,7 @@ export function estFinish(layer: PlanInputLayer, toolIn: PlanTool, st: ToolplanS
         !filledChild.filled &&
         plausibleCollapse(child.collapse_mm) &&
         child.collapse_mm <= toolR
+        !bandFormsAt(child.collapse_bands_mm, toolR)
       ) {
         continue;
       }
@@ -15541,7 +15573,7 @@ function islandFinishClip(
     }
   });
   const cleanForms = rings.some((r, i) =>
-    !clipped.has(i) && plausibleCollapse(r.collapse_mm) && r.collapse_mm > toolR);
+    !clipped.has(i) && plausibleCollapse(r.collapse_mm) && (r.collapse_mm > toolR || bandFormsAt(r.collapse_bands_mm, toolR)));
   if (clipped.size === 0 || clipped.size >= loops || !cleanForms) {
     return refuse;
   }

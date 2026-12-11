@@ -89,6 +89,7 @@ import {
   profileFirstSegRevRecord,
   loopInwardMaxMm,
   profileFirstSegPwRecord,
+  loopFormBandsMm,
   loopPoints,
   dist,
   areaOf,
@@ -4852,6 +4853,7 @@ export function islandContourFields(
   contour_max_mm: number;
   short_segments?: number[];
   contour_shallow_excursions?: [number, number][];
+  contour_bands_mm?: [number, number][];
 } {
   const f = contourFactors(segs);
   const b = f.roundJoins.reduce((a, [t]) => a + 2 * Math.tan(t / 2), 0);
@@ -4884,7 +4886,34 @@ export function islandContourFields(
     contour_max_mm: Number.isFinite(max) ? Math.ceil(max * 1000) / 1000 : 9999,
     ...(shortSegs.length ? { short_segments: shortSegs } : {}),
     ...(shallow.length ? { contour_shallow_excursions: shallow } : {}),
+  // v426pinchbandrecord: forming intervals above the first
+  // proven null (pinched V-notch islands band outward).
+  // Emitted only when detected — monotone/never-vanish
+  // islands stay byte-identical. The poly chord-loop path
+  // (polyMax) emits no bands yet: its densification-driven
+  // bands are unmeasured (battery §4 residual).
+  const bands = polyMax === null && geom && Number.isFinite(max)
+    ? loopFormBandsMm({ layer: "", segs: geom, closed: true }, poly, 1)
+    : [];
+  return {
+    contour_factor: pyRound(factor, 3),
+    contour_max_mm: Number.isFinite(max) ? Math.ceil(max * 1000) / 1000 : 9999,
+    ...(bands.length ? { contour_bands_mm: bands } : {}),
   };
+}
+
+/** Collapse band field (v426pinchbandrecord): forming
+ * intervals above the loop's first proven null, emitted
+ * only when form-after-null is detected so monotone records
+ * stay byte-identical. */
+function collapseBandsField(
+  segs: ClassSeg[],
+  poly: Pt[],
+): { collapse_bands_mm?: [number, number][] } {
+  const geom = classSegsToGeomSegs(segs, poly);
+  if (!geom) return {};
+  const bands = loopFormBandsMm({ layer: "", segs: geom, closed: true }, poly, -1);
+  return bands.length ? { collapse_bands_mm: bands } : {};
 }
 
 /** Analytic inradius (mm) of a triangular pocket outline — r = A/s
@@ -6548,6 +6577,7 @@ async function classifySolid(
               return Number.isFinite(c) ? Math.ceil(c * 1000) / 1000 : 9999;
             })(),
             ...trimEventsField(segs, poly),
+            ...collapseBandsField(segs, poly),
             ...(loopStartMm(segs) !== null ? { start_mm: loopStartMm(segs)! } : {}),
             // v426ringbboxemit: this loop's own bbox on EVERY
             // pocket ring (was island loops only,
@@ -6969,6 +6999,7 @@ async function classifySolid(
               const c = loopCollapseMm({ layer: "", segs: geom, closed: true }, q.poly);
               return Number.isFinite(c) ? Math.ceil(c * 1000) / 1000 : 9999;
             })(),
+            ...collapseBandsField(q.segs, q.poly),
             // v426fillednotchchild: the child's own notches —
             // the generator fills a slot narrower than the tool
             // before offsetting, so a ring can form on the
