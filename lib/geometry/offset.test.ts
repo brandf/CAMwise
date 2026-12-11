@@ -1037,3 +1037,128 @@ describe("offsetLoopAll consecutive vanished arcs (v426vanishedarcbridge)", () =
     expect(offsetLoopAll(scallop(3, true), -Infinity)).toEqual([]);
   });
 });
+
+// v426consecutivevanishedarcs (socketnotchnull §4.2 residual,
+// decision pin — NOT a second mechanism): consecutive vanished
+// arcs with no surviving end. Census on base ce75833 (114-cell
+// probe, scratch v426consecutivevanishedarcs/{base,vanished,
+// socket}.out): scallop bites r3 n>=2 + 4x20 notch [] from
+// d=3 on (unpinched n>=3 [] d>=5, n=2 [] d>=6.35), convex
+// bumps n>=2 [] at every d<=-3, socket270 split into 2-3 arcs
+// + notch [] d>=5, tangent chain [3,3,3] + notch [] d>=3.175;
+// single scallop/socket unpinched fly (single path), arcs
+// surviving (d=2.9) fly. The gap is already closed by DONE
+// slices awaiting cohort merge, neither in this base:
+// v426vanishedarcbridge 10005c2 recovers 42/114 cells (every
+// diff base-[] -> 1 lobe, zero changed non-empty cells) and
+// v426socketnotchnull c6e8319 recovers 21 (split-socket and
+// tangent chains via its entry/exit bridge, identical areas).
+// This slice pins the composition so the stack cannot regress
+// or half-land silently; it adds no production mechanism.
+describe("offsetLoopAll consecutive vanished arcs composition (v426consecutivevanishedarcs)", () => {
+  const line = (x1: number, y1: number, x2: number, y2: number): Seg =>
+    ({ kind: "line", p1: { x: x1, y: y1 }, p2: { x: x2, y: y2 } });
+  const arc = (cx: number, cy: number, r: number, a0: number, a1: number, ccw: boolean): Seg =>
+    ({ kind: "arc", c: { x: cx, y: cy }, r, a0, a1, ccw });
+  function rect(notch: boolean): Seg[] {
+    const segs: Seg[] = notch
+      ? [line(0, 0, 28, 0), line(28, 0, 28, 20), line(28, 20, 32, 20), line(32, 20, 32, 0), line(32, 0, 120, 0)]
+      : [line(0, 0, 120, 0)];
+    segs.push(line(120, 0, 120, 50));
+    return segs;
+  }
+  function scallop(n: number, notch: boolean): Loop {
+    const segs = rect(notch);
+    let x = 70;
+    segs.push(line(120, 50, x, 50));
+    for (let i = 0; i < n; i++) { segs.push(arc(x - 3, 50, 3, 0, Math.PI, false)); x -= 6; }
+    segs.push(line(x, 50, 0, 50), line(0, 50, 0, 0));
+    return { layer: "", segs, closed: true };
+  }
+  function bumps(n: number): Loop {
+    const segs = rect(false);
+    let x = 70;
+    segs.push(line(120, 50, x, 50));
+    for (let i = 0; i < n; i++) { segs.push(arc(x - 3, 50, 3, 0, Math.PI, true)); x -= 6; }
+    segs.push(line(x, 50, 0, 50), line(0, 50, 0, 0));
+    return { layer: "", segs, closed: true };
+  }
+  function socket(notch: boolean, split: number): Loop {
+    const c = { x: 80, y: 46.464101615137754 };
+    const segs: Seg[] = [...rect(notch), line(120, 50, 83.53553390593274, 50)];
+    const a0 = Math.PI / 4, total = -3 * Math.PI / 2;
+    for (let i = 0; i < split; i++)
+      segs.push(arc(c.x, c.y, 5, a0 + (total * i) / split, a0 + (total * (i + 1)) / split, false));
+    segs.push(line(76.46446609406726, 50, 0, 50), line(0, 50, 0, 0));
+    return { layer: "", segs, closed: true };
+  }
+  function chain333(): Loop {
+    let P = { x: 76, y: 50 };
+    let tang = -Math.PI / 2;
+    const arcs: Seg[] = [];
+    for (const r of [3, 3, 3]) {
+      const C = { x: P.x + r * Math.cos(tang - Math.PI / 2), y: P.y + r * Math.sin(tang - Math.PI / 2) };
+      const a0 = Math.atan2(P.y - C.y, P.x - C.x), a1 = a0 - Math.PI / 3;
+      arcs.push(arc(C.x, C.y, r, a0, a1, false));
+      P = { x: C.x + r * Math.cos(a1), y: C.y + r * Math.sin(a1) };
+      tang -= Math.PI / 3;
+    }
+    return { layer: "", closed: true, segs: [...rect(true), line(120, 50, 76, 50), ...arcs, line(P.x, P.y, 0, 50), line(0, 50, 0, 0)] };
+  }
+  // Sorted lobe areas (the island sorts first when present).
+  const areas = (loop: Loop, d: number): number[] =>
+    lobeAreas(offsetLoopAll(loop, d)).sort((a, b) => a - b);
+  const near = (got: number[], want: number[]) => {
+    expect(got.length).toBe(want.length);
+    got.forEach((a, i) => expect(Math.abs(a - want[i]!)).toBeLessThan(0.05));
+  };
+
+  test("consecutive-only cells recover exact (vanishedarcbridge owns): scallop3+notch, scallop2 unpinched, bumps3 inward", () => {
+    near(areas(scallop(3, true), 5), [7772.23]);
+    near(areas(scallop(3, true), 6.35), [8280.80]);
+    near(areas(scallop(2, false), 6.35), [8282.71]);
+    near(areas(bumps(3), -5), [4405.75]);
+    near(areas(bumps(2), -6.35), [4005.24]);
+  });
+
+  test("split-socket / tangent-chain cells recover exact (either bridge owns, identical areas)", () => {
+    near(areas(socket(true, 2), 5), [7774.75]);
+    near(areas(socket(true, 3), 6.35), [8282.77]);
+    near(areas(chain333(), 5), [7776.06]);
+  });
+
+  test("hostile composition: exactly d=4 stays the coincident-crossing cell; d(3.75,5) socket island exact", () => {
+    // d=4: notch bridge arcs cross at a shared sampled vertex —
+    // neither bridge recovers it (socketd4crossing/offsetnullgen
+    // owns); pinning [] here keeps this slice from claiming it.
+    expect(areas(scallop(3, true), 4)).toEqual([]);
+    near(areas(socket(true, 1), 4), [3.46]); // island only, main lost
+    near(areas(socket(true, 1), 3.75), [5.50, 7313.63]);
+    near(areas(socket(true, 1), 4.5), [0.85, 7589.31]);
+    near(areas(socket(false, 2), 3.75), [5.50, 7314.38]);
+  });
+
+  test("single vs split bridge differ, controls unmoved, legit vanish stays []", () => {
+    // Single socket unpinched flies the single path; the split
+    // bridge form is +1.27 mm2 at d=5 (+1.97 at d=6.35) — the
+    // socketnotchnull §4.4 form difference, pinned not unified.
+    near(areas(socket(false, 1), 5), [7773.48]);
+    near(areas(socket(false, 1), 6.35), [8280.80]);
+    near(areas(scallop(1, false), 5), [7774.94]);
+    near(areas(scallop(3, true), 2.9), [6998.79]); // arcs survive
+    near(areas(bumps(1), -2), [5343.29]);
+    const tiny = polyLoop([{ x: 0, y: 0 }, { x: 0.4, y: 0 }, { x: 0.4, y: 0.4 }, { x: 0, y: 0.4 }]);
+    expect(offsetLoopAll(tiny, -0.25)).toEqual([]);
+    expect(offsetLoopAll(scallop(3, true), -100)).toEqual([]);
+  });
+
+  test("cross-shift: repeated calls deterministic, input loop unmutated", () => {
+    const loop = scallop(3, true);
+    const before = JSON.stringify(loop);
+    const first = areas(loop, 5);
+    const second = areas(loop, 5);
+    expect(second).toEqual(first);
+    expect(JSON.stringify(loop)).toBe(before);
+    near(first, [7772.23]);
+  });
+});
