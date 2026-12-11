@@ -9133,8 +9133,11 @@ export function pricedTravelSeconds(ordered: readonly E3Entry[]): {
  * Recorded wall_gap_mm and bogus loop_index values never
  * infer; no-loop / overlapping / straddling / child-hosted
  * islands and missing ring bboxes select as today. The
- * refusal is whole-layer: partial admission below still
- * requires a recorded wall_gap_mm on every island.
+ * The inferred-host refusal is whole-layer (partial
+ * admission below reads attributed islands only).
+ * directly. An absent or invalid wall_gap_mm on an
+ * attributed multi-loop island reads off the bbox proof
+ * instead (v426partialbboxadmit, below).
  *
  * Per-loop admission (loopislandattr §4.1,
  * v426loopislandplanner): on a merged multi-loop layer the
@@ -9146,13 +9149,23 @@ export function pricedTravelSeconds(ordered: readonly E3Entry[]): {
  * subtraction guards — loop_rings per loop, perim/shrink
  * sums matching the merged est, island_count matching the
  * records, every island attributed in range with a valid
- * bbox inside its loop bbox and a recorded wall_gap_mm,
- * every loop contour forming at this dia), a clipped set
- * short of every loop (wall_gap proof, or the bbox side
+ * bbox inside its loop bbox, every loop contour forming
+ * at this dia), a clipped set short of every loop, and at
+ * least one clean loop whose finish ring forms (collapse
+ * above toolR when recorded). An island with a recorded
+ * wall_gap_mm reads clip-or-clean off it (or the bbox side
  * gap against the loop bbox — inconsistent records read
- * safe), and at least one clean loop whose finish ring
- * forms (collapse above toolR when recorded). Absent or
- * bogus attribution, a degenerate/collapsed clean loop, or
+ * safe); an absent/invalid wall_gap_mm reads off the bbox
+ * proof alone (v426partialbboxadmit): the true gap never
+ * exceeds the bbox side gap against its loop bbox — the
+ * bound estFinish subtracts on — so a side gap in
+ * (0.01, dia - 0.01) proves that loop clipped, and a wide
+ * or hairline (<= 0.01, the estimator bound) side gap
+ * reads clean exactly as an absent wall_gap_mm selects
+ * elsewhere. No usable loop bbox host, a bogus island
+ * bbox, or a child-hosted absent record proves nothing
+ * and refuses partial as today. Absent or bogus
+ * attribution, a degenerate/collapsed clean loop, or
  * every loop clipping refuses exactly as today. A child
  * outer alone does not admit (its own island clip is
  * unmodelled, loopislandattr §4.4): all loop_rings clipped
@@ -9262,6 +9275,29 @@ function islandFinishClip(
   ) => ib[0] >= host[0] - 0.002 && ib[1] >= host[1] - 0.002 &&
     ib[2] <= host[2] + 0.002 && ib[3] <= host[3] + 0.002;
   const clipping: { isl: (typeof islands)[number]; gap: number }[] = [];
+  // Bbox proof host for an absent/invalid wall_gap_mm
+  // (v426partialbboxadmit): the island's attributed loop
+  // bbox on a multi-loop layer, island inside it (and
+  // inside the merged bbox when recorded) — the bound
+  // estFinish subtracts on. Null when no host proves
+  // anything: unattributed, single-loop, bogus bbox, or
+  // child-hosted (its clip is the child's, not the loop's).
+  const absentProofGap = (isl: (typeof islands)[number]): number | null => {
+    const rings0 = e.loop_rings;
+    const loops0 = e.loop_count;
+    if (
+      rings0 === undefined || loops0 === undefined ||
+      !Number.isInteger(loops0) || loops0 < 2 ||
+      rings0.length !== loops0 ||
+      !Number.isInteger(isl.loop_index) ||
+      isl.loop_index! < 0 || isl.loop_index! >= loops0 ||
+      !validBox(isl.bbox_mm) || childHosted(isl)
+    ) return null;
+    const ringBb = rings0[isl.loop_index!]!.bbox_mm;
+    if (!validBox(ringBb) || !insideBox(isl.bbox_mm, ringBb)) return null;
+    if (lb !== null && !insideBox(isl.bbox_mm, lb)) return null;
+    return sideGap(isl.bbox_mm, ringBb);
+  };
   for (const isl of islands) {
     if (childHosted(isl)) continue;
     const reach = islandWallReach(isl, lb);
@@ -9281,12 +9317,20 @@ function islandFinishClip(
       }
       continue;
     }
-    // No usable wall_gap_mm: the bbox proof. Hosts are the
-    // layer bbox and, when attributed, the island's loop
-    // bbox (the bound estFinish subtracts on); each host
-    // proves on its own gap, hairline floor included. An
-    // island outside the layer bbox is a refused record,
-    // as in the recorded arm.
+    // No usable wall_gap_mm: attributed islands read the
+    // bbox proof (partial admission below, hairline floor
+    // included); unattributed islands read host inference
+    // (exactly one ring bbox, every ring bbox present) and
+    // refuse whole — the partial gate requires attribution.
+    const proof = absentProofGap(isl);
+    if (proof !== null) {
+      if (proof > 0.01 && diaMm > proof + 0.01 + 1e-9) {
+        if (clipping.length === 0) { gapMm = proof; gapSource = "bbox"; }
+        clipping.push({ isl, gap: proof });
+      }
+      continue;
+    }
+    if (isl.loop_index !== undefined) continue;
     if (lb !== null && !insideBox(ib, lb)) continue;
     const hosts: [number, number, number, number][] = [];
     if (lb !== null) hosts.push(lb);
@@ -9512,8 +9556,9 @@ function islandFinishClip(
       isl.loop_index! >= 0 && isl.loop_index! < loops &&
       isl.perim_mm > 0 && Number.isFinite(isl.perim_mm) &&
       validBox(isl.bbox_mm) &&
-      typeof isl.wall_gap_mm === "number" &&
-      Number.isFinite(isl.wall_gap_mm) && isl.wall_gap_mm >= 0)
+      ((typeof isl.wall_gap_mm === "number" &&
+        Number.isFinite(isl.wall_gap_mm) && isl.wall_gap_mm >= 0) ||
+        absentProofGap(isl) !== null))
   ) return refuse;
   const toolR = diaMm / 2.0;
   const tol = 0.0015 * loops + 0.001; // 3 dp rounding per record + merged
@@ -9544,11 +9589,20 @@ function islandFinishClip(
     const lb = rings[isl.loop_index!]!.bbox_mm;
     const reach = islandWallReach(isl, lb ?? null);
     if (reach !== null && reach < 0.01) continue;
-    const bboxClips = lb !== undefined && Math.min(
-      isl.bbox_mm[0] - lb[0], lb[2] - isl.bbox_mm[2],
-      isl.bbox_mm[1] - lb[1], lb[3] - isl.bbox_mm[3],
-    ) < diaMm - 0.01 - 1e-9;
-    if (diaMm > isl.wall_gap_mm! + 0.01 + 1e-9 || bboxClips) {
+    const wg = isl.wall_gap_mm;
+    if (typeof wg === "number" && Number.isFinite(wg) && wg >= 0) {
+      const lb = rings[isl.loop_index!]!.bbox_mm;
+      const bboxClips = lb !== undefined &&
+        sideGap(isl.bbox_mm, lb) < diaMm - 0.01 - 1e-9;
+      if (diaMm > wg + 0.01 + 1e-9 || bboxClips) {
+        clipped.add(isl.loop_index!);
+      }
+      continue;
+    }
+    // Absent/invalid: bbox proof only, hairline floor
+    // included (the gate proved a host exists).
+    const proof = absentProofGap(isl);
+    if (proof !== null && proof > 0.01 && diaMm > proof + 0.01 + 1e-9) {
       clipped.add(isl.loop_index!);
     }
   }
@@ -9571,7 +9625,10 @@ function islandFinishClip(
  * finish ring does not fly, and what stays uncut there. */
 function partialClipNote(clip: IslandFinishClip, uncut: string): string {
   const loops = clip.clippedLoops.map((i) => i + 1).join(", ");
-  return `; island wall gap ${pyFormatFixed(clip.gapMm, 2)} mm clips loop ${loops} of ${clip.loopCount} — ${uncut} uncut there`;
+  const label = clip.gapSource === "bbox"
+    ? `island bbox gap ${pyFormatFixed(clip.gapMm, 2)} mm (no usable wall_gap_mm)`
+    : `island wall gap ${pyFormatFixed(clip.gapMm, 2)} mm`;
+  return `; ${label} clips loop ${loops} of ${clip.loopCount} — ${uncut} uncut there`;
 }
 
 /** Per-loop rough allowance for a partial clip
@@ -11183,6 +11240,9 @@ export function planTools(
               clip.rescuedBy === undefined
             ? clip.gapMm
             : null;
+          const clipGapLabel = clip !== null && !clip.partial && clip.gapSource === "bbox"
+            ? `island bbox gap ${pyFormatFixed(clip.gapMm, 2)} mm (no usable wall_gap_mm)`
+            : `island wall gap ${pyFormatFixed(clipGap ?? 0, 2)} mm`;
           const clipGapLabel = clip !== null && !clip.partial && clip.gapSource === "bbox"
             ? `island bbox gap ${pyFormatFixed(clip.gapMm, 2)} mm (no usable wall_gap_mm)`
             : `island wall gap ${pyFormatFixed(clipGap ?? 0, 2)} mm`;
