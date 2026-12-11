@@ -1214,6 +1214,33 @@ export function pocketRings(outer: PocketGeom["outers"][number], wallOff: number
   }
   const islandKeep = (p: Pt): boolean =>
     outer.islands.every((isl) => !pointInLoop(p, isl.pts) && distToLoopExact(p, isl.loop) >= wallOff - 0.01);
+  // Run verification (v426walloffboundaryclip): ringIslandGap
+  // chords island arcs at 2 deg, so its gap undershoots the
+  // exact distance by up to the chord sagitta (0.00228 mm at
+  // island r15). A run clipped to exact thr = wallOff - 0.01
+  // therefore fails chorded verification whenever thr is
+  // below the sagitta (wallOff ~= 0.01), and the 0.25 mm
+  // re-clip fails identically — exact-clean runs were
+  // dropped whole. Rescue: a run that fails the chorded
+  // check is re-verified by dense exact sampling (<= 0.25 mm,
+  // the re-clip resolution) against islandKeep's exact rule;
+  // only a run that fails both is re-clipped/dropped. Runs
+  // the chorded check already passes are untouched.
+  const runVerified = (run: Seg[]): boolean => {
+    if (ringIslandGap(run, outer.islands, wallOff) >= wallOff - 0.01) return true;
+    for (const s of run) {
+      const pts: Pt[] = [];
+      if (s.kind === "line") {
+        const n = Math.max(1, Math.ceil(segLength(s) / 0.25));
+        for (let i = 0; i <= n; i++)
+          pts.push({ x: s.p1.x + ((s.p2.x - s.p1.x) * i) / n, y: s.p1.y + ((s.p2.y - s.p1.y) * i) / n });
+      } else {
+        pts.push(...segPoints(s, Math.max(0.01, Math.min(2, (0.25 / s.r) * (180 / Math.PI)))));
+      }
+      for (const p of pts) if (!islandKeep(p)) return false;
+    }
+    return true;
+  };
   // Bull-nose floor coverage (V4.17): the rings are traversed at the
   // tip plane, where the tool cuts a disc of radius floorR (R - rc),
   // not the envelope R. Consecutive rings' floor discs overlap iff
@@ -1329,10 +1356,10 @@ export function pocketRings(outer: PocketGeom["outers"][number], wallOff: number
       let runs = clipRing(off, islandKeep, 1);
       const verified: Seg[][] = [];
       for (const run of runs) {
-        if (ringIslandGap(run, outer.islands, wallOff) >= wallOff - 0.01) { verified.push(run); continue; }
+        if (runVerified(run)) { verified.push(run); continue; }
         const finer = clipRing(run, islandKeep, 0.25);
         for (const r2 of finer) {
-          if (ringIslandGap(r2, outer.islands, wallOff) >= wallOff - 0.01) verified.push(r2);
+          if (runVerified(r2)) verified.push(r2);
           else droppedRuns.push(`ring k=${k} run near island dropped after 0.25 mm re-clip (gap below ${(wallOff - 0.01).toFixed(3)} mm)`);
         }
       }
