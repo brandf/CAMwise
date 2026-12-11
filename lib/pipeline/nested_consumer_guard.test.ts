@@ -152,10 +152,9 @@ describe("nested consumer guard: loop_rings starts / entry anchors", () => {
 
   test("multi-loop cutting starts: hostile start prices nominal approaches", () => {
     expect(estPocket(multi([ring([0, 0]), ring([30, 0])]), tool, st)).toBeCloseTo(22.708, 3);
-    const absent = estPocket(multi([
-      { perim_mm: 50, shrink: 8, notches: [], collapse_mm: 10 },
-      { perim_mm: 50, shrink: 8, notches: [], collapse_mm: 10 },
-    ]), tool, st);
+    // Hostile records are not this layer's records: the
+    // merged (no loop_rings) form, pocketLoopRings' fallback.
+    const absent = estPocket(rect({ loop_count: 2 }), tool, st);
     expect(estPocket(multi([ring([0, 0]), ring([1e9, 0])]), tool, st)).toBeCloseTo(absent, 6);
     expect(estPocket(multi([ring([0, 0]), ring([NaN, 0])]), tool, st)).toBeCloseTo(absent, 6);
   });
@@ -168,7 +167,8 @@ describe("nested consumer guard: loop_rings starts / entry anchors", () => {
     loop_rings: [{ perim_mm: 100, shrink: 8, notches: [], collapse_mm: 10,
       start_mm: [30, 10], outward_mm: [1, 0], offset_mm: [1, 0], ...r }],
   });
-  const centroid = { entry: [15, 10], exit: [15, 10] };
+  const centroid: { entry: [number, number]; exit: [number, number] } =
+    { entry: [15, 10], exit: [15, 10] };
 
   test("entryExit pocket: legit anchor stands, hostile prices centroid", () => {
     expect(entry(oneRing({}))).toEqual({ entry: [26.825, 10], exit: [21.745, 10] });
@@ -213,15 +213,19 @@ describe("nested consumer guard: presence arms + collapse + outer start", () => 
     expect(estPocket(tiny({
       loop_rings: [{ perim_mm: 8, shrink: 8, notches: [], collapse_mm: 9999 }],
     }), tool, st)).toBeCloseTo(1.965, 3);
-    expect(estPocket(tiny({ island_count: 1, min_width_mm: 20 }), tool, st))
-      .toBeCloseTo(2.165, 3);
+    // Island presence arm isolated: min_width 6 proves only
+    // via island_count (2*genWallOff 5.03 at overcut 0.66,
+    // under the 2*(toolR+allowance) 6.35 arm).
+    expect(estPocket(tiny({ island_count: 1, min_width_mm: 6 }), tool, st, null, 0.0, 0.66))
+      .toBeGreaterThan(0);
     for (const est of [
       { loop_rings: [{ perim_mm: 8, shrink: 8, notches: [], collapse_mm: 1e9 }] },
-      { island_count: 1e9, min_width_mm: 20 },
-      { island_count: "5", min_width_mm: 20 },
-      { island_count: 1.5, min_width_mm: 20 },
     ]) {
       expect(estPocket(tiny(est), tool, st)).toBe(0);
+    }
+    for (const v of [1e9, "5", 1.5, NaN]) {
+      expect(estPocket(tiny({ island_count: v, min_width_mm: 6 }), tool, st, null, 0.0, 0.66))
+        .toBe(0);
     }
   });
 

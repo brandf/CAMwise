@@ -662,11 +662,58 @@ function plausibleRecordPerim(v: unknown): v is number {
   return typeof v === "number" && Number.isFinite(v) && v > 0 && v <= 1e6;
 }
 
+/** Nested-record consumer guard (nestedbboxsanitize §4.1,
+ * v426nestedconsumerguard): stored-job replan without
+ * layout/merge reaches the consumers below raw — the
+ * descriptorfields2 record guards cover the filled/island
+ * branches, but child-notch filling, loop_rings starts,
+ * entry anchors, presence arms, and collapse fields read
+ * hostile values directly (child notch orig 1e9 under-priced
+ * the annulus 31.476 -> 21.343; loop_rings start 1e9 priced
+ * 6.0e7 s; null/non-array nested lists threw). Caps mirror
+ * descriptorfields2/descriptorsanitize (record box sides
+ * <= 10000, |coords| <= 1e6, perim/orig <= 1e6), collapse
+ * 0..10000 mirrors the classifier's 9999 never-collapses,
+ * island_count integer 0..1000 mirrors loop_count, offset
+ * |v| <= 4 mirrors loopOffsetDirMm's producer cap.
+ * Implausible prices the absent-field fallback;
+ * plausible-but-wrong stands; legit prices do not move. */
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === "object" && !Array.isArray(v);
+}
+
+function plausibleCollapse(v: unknown): v is number {
+  return typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 10000;
+}
+
+function plausibleIslandCount(v: unknown): v is number {
+  return typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 1000;
+}
+
+/** The island count a presence consumer reads: the field
+ * when plausible, else the records present (a hostile
+ * count beside real records still proves an island pocket;
+ * a hostile count alone proves nothing). Attribution and
+ * branch-admission consumers keep the raw equality — a
+ * hostile count mismatches the records and prices no
+ * island model / attribution, fail-safe to the MRR. */
+function islandCountOf(e: LayerEstimate): number {
+  if (plausibleIslandCount(e.island_count)) return e.island_count;
+  return Array.isArray(e.islands) ? e.islands.length : 0;
+}
+
+/** An entry-anchor direction: outward is unit, offset is
+ * fac*bisector capped at |v| = 4 by loopOffsetDirMm. */
+function plausibleOffsetDir(v: unknown): v is [number, number] {
+  return plausibleRecordPoint(v) && Math.hypot(v[0], v[1]) <= 4.01;
+}
+
 type IslandRec = NonNullable<LayerEstimate["islands"]>[number];
 type ChildRec = NonNullable<LayerEstimate["child_outers"]>[number];
 
 function plausibleIslandRecord(isl: IslandRec): boolean {
   return (
+    isRecord(isl) &&
     plausibleRecordPerim(isl.perim_mm) &&
     plausibleRecordBox(isl.bbox_mm) &&
     plausibleRecordPoint(isl.start_mm) &&
@@ -715,6 +762,7 @@ function islandWallReach(
 
 function plausibleChildRecord(c: ChildRec): boolean {
   return (
+    isRecord(c) &&
     plausibleRecordPerim(c.perimeter_mm) &&
     plausibleRecordBox(c.bbox_mm) &&
     plausibleRecordPoint(c.start_mm) &&
@@ -756,12 +804,19 @@ function plausibleCornerAngles(v: unknown): v is number[] {
  * generator's fillNarrowSlots criterion) on a plausible notch
  * record: hostile width/mouth/orig/bbox is not a ledge, so it
  * cannot poison or under-price the filled model. */
-function isLedgeNotch(n: PocketNotch, toolR: number): boolean {
+function isLedgeNotch(n: PocketNotch, toolR: number, perim?: number): boolean {
   return (
+    isRecord(n) &&
     typeof n.width_mm === "number" && Number.isFinite(n.width_mm) && n.width_mm >= 0 &&
     typeof n.mouth_mm === "number" && Number.isFinite(n.mouth_mm) && n.mouth_mm >= 0 &&
     typeof n.orig_mm === "number" && Number.isFinite(n.orig_mm) &&
-    n.orig_mm >= 0 && n.orig_mm <= 1e6 &&
+    n.orig_mm >= 0 && n.orig_mm <= 1e6 && n.orig_mm >= n.mouth_mm &&
+    // Cross-field: orig is a portion of the host outline, so
+    // it cannot reach the host perimeter (orig 1e5 on a
+    // perim-100 pocket priced the filled model at 5.711
+    // against 15.646 unfilled).
+    (perim === undefined ||
+      (typeof perim === "number" && Number.isFinite(perim) && n.orig_mm < perim)) &&
     plausibleRecordBox(n.bbox_mm) &&
     n.width_mm < 2 * toolR && n.mouth_mm <= 2 * toolR
   );
@@ -1262,7 +1317,24 @@ function guardedDescriptorLayer(layer: PlanInputLayer): PlanInputLayer {
       area <= 1e8 &&
       (bbox === null || area <= bboxArea * (1 + 1e-6) + 0.01)
     );
-  if (!bboxBad && !perimBad && !areaBad) return layer;
+  // Nested-record lists (v426nestedconsumerguard): a
+  // non-array list or a null/non-object entry threw in the
+  // consumers. Replace the list with poison entries ({})
+  // preserving length and indices — every record guard
+  // rejects {}, so counts/attribution mismatch fail-safe
+  // exactly as a hostile record does, never absent (an
+  // absent child_outers would price the island model
+  // without its child instead of failing safe to the MRR).
+  const nested: Record<string, unknown> = {};
+  for (const key of ["notches", "islands", "child_outers", "loop_rings", "loops"] as const) {
+    const v = e[key];
+    if (v === undefined) continue;
+    if (!Array.isArray(v)) nested[key] = [{}];
+    else if (v.some((r) => !isRecord(r))) {
+      nested[key] = v.map((r) => (isRecord(r) ? r : {}));
+    }
+  }
+  if (!bboxBad && !perimBad && !areaBad && Object.keys(nested).length === 0) return layer;
   return {
     ...layer,
     est: {
@@ -1270,6 +1342,7 @@ function guardedDescriptorLayer(layer: PlanInputLayer): PlanInputLayer {
       ...(bboxBad ? { bbox_mm: null } : {}),
       ...(perimBad ? { perimeter_mm: rectPerim } : {}),
       ...(areaBad ? { area_mm2: bboxArea } : {}),
+      ...nested,
     },
   };
 }
@@ -1636,7 +1709,9 @@ function islandContourLen(
   let factor = f;
   if (Math.abs(f - 2 * Math.PI) > 0.0005) {
     let excess = 0;
-    for (const [delta, dMin, dMax] of isl.kink_joins_out ?? []) {
+    for (const entry of Array.isArray(isl.kink_joins_out) ? isl.kink_joins_out : []) {
+      if (!Array.isArray(entry)) continue;
+      const [delta, dMin, dMax] = entry;
       if (
         Number.isFinite(delta) && delta > 0 && delta < Math.PI &&
         Number.isFinite(dMin) && Number.isFinite(dMax) &&
@@ -2589,13 +2664,22 @@ function childFilledPerim(
 ): { perim: number; filled: boolean } {
   let perim = child.perimeter_mm;
   let filled = false;
-  for (const n of child.notches ?? []) {
+  // Consumer guard (v426nestedconsumerguard): the same
+  // plausibility isLedgeNotch applies to est/ring notches —
+  // width/mouth finite >= 0, orig finite within caps and
+  // below the child perimeter, bbox plausible when present
+  // (absent bbox is the old stored form and stands). A
+  // hostile notch never fills: orig 1e9 erased the finish
+  // child contour, width -100 / bbox NaN filled.
+  const notches = Array.isArray(child.notches) ? child.notches : [];
+  for (const n of notches) {
     if (
-      !Number.isFinite(n.width_mm) ||
-      !Number.isFinite(n.mouth_mm) ||
-      !Number.isFinite(n.orig_mm) ||
-      n.mouth_mm < 0 ||
-      n.orig_mm < n.mouth_mm
+      !isRecord(n) ||
+      !Number.isFinite(n.width_mm) || n.width_mm < 0 ||
+      !Number.isFinite(n.mouth_mm) || n.mouth_mm < 0 ||
+      !Number.isFinite(n.orig_mm) || n.orig_mm < 0 || n.orig_mm > 1e6 ||
+      n.orig_mm < n.mouth_mm || n.orig_mm >= child.perimeter_mm ||
+      (n.bbox_mm !== undefined && !plausibleRecordBox(n.bbox_mm))
     ) {
       continue;
     }
@@ -2604,6 +2688,10 @@ function childFilledPerim(
       filled = true;
     }
   }
+  // A filled outline has positive perimeter; a notch set
+  // consuming it whole is hostile, not geometry — price
+  // the raw perimeter, unfilled.
+  if (filled && !(perim > 0)) return { perim: child.perimeter_mm, filled: false };
   return { perim, filled };
 }
 
@@ -2852,8 +2940,8 @@ function estPocketIsland(
   const shrink = e.shrink ?? null;
   if (bbox === null || shrink === null || shrink === undefined) return null;
   const islandCount = e.island_count ?? 0;
-  if (islandCount < 1) return null;
-  const islands = e.islands ?? null;
+  if (!(islandCount >= 1)) return null;
+  const islands = Array.isArray(e.islands) ? e.islands : null;
   if (islands === null || islands.length !== islandCount) return null;
   // Single island only (see the header note).
   if (islands.length !== 1) return null;
@@ -2861,7 +2949,7 @@ function estPocketIsland(
   if (!plausibleIslandRecord(isl) || !islandEntryConsistent(isl)) return null;
   const outerStart = e.start_mm ?? null;
   const windingCcw = e.winding_ccw ?? null;
-  if (outerStart === null || windingCcw === null || windingCcw === undefined) return null;
+  if (!plausibleRecordPoint(outerStart) || typeof windingCcw !== "boolean") return null;
   // Circular or exact-rectangular outer (see header). The
   // rectangular admission proves the shape from the record
   // alone: four right angles, perim the bbox perimeter,
@@ -2907,7 +2995,10 @@ function estPocketIsland(
     if (!islCircle && !islRect) return null;
     rectOuter.islRect = islRect && !islCircle;
   }
-  const childOuters = e.child_outers ?? [];
+  const childOuters =
+    e.child_outers === undefined ? []
+    : Array.isArray(e.child_outers) ? e.child_outers
+    : [{} as ChildRec];
   // Whole-entry guard, deliberately NOT per-child
   // (v426invalidchildperchild): this exact ring model
   // prices every set the generator flies, so excluding an
@@ -3143,8 +3234,9 @@ function estPocketIsland(
         Math.abs(cw - ch) <= 0.01 &&
         Math.abs(c.perimeter_mm - Math.PI * cw) <= 0.05,
       // Raw collapse bound (v426islandcollapse), except a
-      // filled notch (v426fillednotchchild).
-      ...(c.collapse_mm !== undefined && Number.isFinite(c.collapse_mm) &&
+      // filled notch (v426fillednotchchild): the filled
+      // outline forms where the raw collapse vanishes.
+      ...(plausibleCollapse(c.collapse_mm) &&
       !childFilledPerim(c, toolR).filled
         ? { collapseMm: c.collapse_mm }
         : {}),
@@ -4272,16 +4364,17 @@ function pocketLoopRings(layer: PlanInputLayer, contours: number): LoopRingFit[]
   for (const r of rings) {
     if (r === null || typeof r !== "object") return null;
     if (typeof r.perim_mm !== "number" || !Number.isFinite(r.perim_mm) || r.perim_mm < 0) return null;
-    if (typeof r.collapse_mm !== "number" || !Number.isFinite(r.collapse_mm) || r.collapse_mm < 0) return null;
+    if (!plausibleCollapse(r.collapse_mm)) return null;
     if (!Array.isArray(r.notches)) return null;
     for (const n of r.notches) {
-      if (n === null || typeof n !== "object") return null;
-      if (!Number.isFinite(n.width_mm) || !Number.isFinite(n.mouth_mm)) return null;
+      if (!isRecord(n)) return null;
+      if (!Number.isFinite(n.width_mm) || n.width_mm < 0) return null;
+      if (!Number.isFinite(n.mouth_mm) || n.mouth_mm < 0) return null;
     }
-    if (r.start_mm !== undefined) {
-      if (!Array.isArray(r.start_mm) || r.start_mm.length !== 2) return null;
-      if (!Number.isFinite(r.start_mm[0]) || !Number.isFinite(r.start_mm[1])) return null;
-    }
+    // Start inside the sheet caps (v426nestedconsumerguard):
+    // a finite-but-hostile start priced 6.0e7 s of inter-loop
+    // rapids; implausible records price the merged form.
+    if (r.start_mm !== undefined && !plausibleRecordPoint(r.start_mm)) return null;
     perimSum += r.perim_mm;
   }
   if (Math.abs(perimSum - perim) > 0.001 * contours + 0.001) return null;
@@ -4351,7 +4444,7 @@ function pocketCuttingRings(
   const rings = pocketLoopRings(layer, contours);
   if (rings === null) return null;
   return rings.filter((r) => {
-    const filled = r.notches.some((n) => isLedgeNotch(n, toolR));
+    const filled = r.notches.some((n) => isLedgeNotch(n, toolR, r.perim_mm));
     return r.collapse_mm > genWallOff || filled;
   });
 }
@@ -4584,10 +4677,10 @@ export function estPocket(
   // fail every arm.
   const ringProven =
     (Array.isArray(e.loop_rings) &&
-      e.loop_rings.some((r) => Number.isFinite(r?.collapse_mm) && r.collapse_mm > genWallOff)) ||
+      e.loop_rings.some((r) => plausibleCollapse(r?.collapse_mm) && r.collapse_mm > genWallOff)) ||
     (contours === 1 && e.inradius_mm !== undefined && e.inradius_mm > genWallOff) ||
     minWidth > 2 * (toolR + allowance) ||
-    ((e.island_count ?? 0) >= 1 && minWidth > 2 * genWallOff);
+    (islandCountOf(e) >= 1 && minWidth > 2 * genWallOff);
   // A present-but-degenerate shrink (hairpin ~7e15) prices
   // as Steiner per loop (shrinkFactor); an absent shrink
   // keeps the historical 2*pi total (stored ests predating
@@ -4610,8 +4703,12 @@ export function estPocket(
   // per tool (width and mouth < 2*toolR). Single-pocket layers
   // only — a merged layer's bbox/shrink span several pockets,
   // and the filled branch's single-outline model does not apply.
-  const notches = e.notches ?? [];
-  const ledges = notches.filter((n) => isLedgeNotch(n, toolR));
+  const notches = Array.isArray(e.notches) ? e.notches : [];
+  const ledgeSet = notches.filter((n) => isLedgeNotch(n, toolR, perim));
+  // The filled outline's perimeter stays positive: a ledge
+  // set consuming it whole is hostile, not geometry.
+  const ledges =
+    ledgeSet.reduce((s, n) => s + (n.orig_mm - n.mouth_mm), 0) < perim ? ledgeSet : [];
   const bbox = e.bbox_mm ?? null;
   // The filled/else branches read the guarded factor, not
   // the raw est value: a degenerate or trimmed-spike shrink
@@ -4816,7 +4913,8 @@ export function estPocket(
     // feeds between the rings whichever cut formula wins.
     if (
       contours === 1 &&
-      (e.island_count ?? 0) === 0 &&
+      islandCountOf(e) === 0 &&
+      !(Array.isArray(e.islands) && e.islands.length > 0) &&
       bbox !== null &&
       shrink !== null &&
       shrink !== undefined
@@ -5039,7 +5137,7 @@ export function estPocket(
   if (rings !== null) {
     let tailLen = 0;
     for (const r of rings) {
-      const filled = r.notches.some((n) => isLedgeNotch(n, toolR));
+      const filled = r.notches.some((n) => isLedgeNotch(n, toolR, r.perim_mm));
       const skipped = r.collapse_mm <= genWallOff;
       if (filled || skipped) continue;
       // A spiked ring's flat prices Steiner, not the clamped
@@ -6259,13 +6357,7 @@ export function estProfile(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSe
       : e.loops;
   const hasStarts =
     Array.isArray(loops) && loops.length === contours && contours > 0 &&
-    loops.every(
-      (l) =>
-        Array.isArray(l.start_mm) && l.start_mm.length === 2 &&
-        l.start_mm.every(
-          (x) => typeof x === "number" && Number.isFinite(x) && Math.abs(x) <= 1e6,
-        ),
-    );
+    loops.every((l) => isRecord(l) && plausibleRecordPoint(l.start_mm));
   let path = 0;
   let ret = 0;
   if (hasStarts) {
@@ -7792,8 +7884,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
             const filledChild = childFilledPerim(child, toolR);
             if (
               !filledChild.filled &&
-              child.collapse_mm !== undefined &&
-              Number.isFinite(child.collapse_mm) &&
+              plausibleCollapse(child.collapse_mm) &&
               child.collapse_mm <= toolR
             ) {
               continue;
@@ -8202,8 +8293,7 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
       const filledChild = childFilledPerim(child, toolR);
       if (
         !filledChild.filled &&
-        child.collapse_mm !== undefined &&
-        Number.isFinite(child.collapse_mm) &&
+        plausibleCollapse(child.collapse_mm) &&
         child.collapse_mm <= toolR
       ) {
         continue;
@@ -9216,7 +9306,12 @@ export function facingContourStart(
  * (entryPos — entry = exit = centroid). null when the entry
  * is unpositioned (no bbox, no centres, no anchors). */
 export function entryExit(e: E3Entry): { entry: [number, number]; exit: [number, number] } | null {
-  const est = e._L.est;
+  // Nested-record consumer guard: poison entries for
+  // hostile list shapes, anchor validation below — a raw
+  // start/offset 1e9 priced travel from -1e9, missing/null
+  // notches threw (v426nestedconsumerguard).
+  const L = guardedDescriptorLayer(e._L);
+  const est = L.est;
   if (est.entry_mm !== undefined && est.exit_mm !== undefined) {
     return { entry: est.entry_mm, exit: est.exit_mm };
   }
@@ -9225,7 +9320,7 @@ export function entryExit(e: E3Entry): { entry: [number, number]; exit: [number,
   // Drill/bore: first and last hole in the generator's centre
   // order (sorted by x, then y) — exact (0.00 mm on the corpus).
   if (op === "drill" || op === "bore") {
-    const cs = sortedCentres(e._L);
+    const cs = sortedCentres(L);
     if (cs.length > 0) return { entry: cs[0]!, exit: cs[cs.length - 1]! };
   }
   // Through-cut: the first and last wires' contour starts —
@@ -9236,7 +9331,12 @@ export function entryExit(e: E3Entry): { entry: [number, number]; exit: [number,
   // toolR + allowance - overcut, less the 0.01 centreline
   // nudge when an overcut applies). Old estimates without
   // offset_mm price the raw design start, as before.
-  if (op === "profile" && est.loops !== undefined && est.loops.length > 0) {
+  if (
+    op === "profile" && Array.isArray(est.loops) && est.loops.length > 0 &&
+    [est.loops[0]!, est.loops[est.loops.length - 1]!].every((r) =>
+      isRecord(r) && plausibleRecordPoint(r.start_mm) &&
+      (r.offset_mm === undefined || plausibleOffsetDir(r.offset_mm)))
+  ) {
     const wallOff =
       toolR + e.allowance_mm - e.overcut_mm_per_side - (e.overcut_mm_per_side > 0 ? 0.01 : 0);
     const at = (r: (typeof est.loops)[number]): [number, number] => {
@@ -9263,7 +9363,7 @@ export function entryExit(e: E3Entry): { entry: [number, number]; exit: [number,
   // prices estProfile's lead-in term, so the entry point
   // and the ramp feed agree. A threaded length outside
   // [0, rampLen] is clamped.
-  if (op === "profile" && est.start_mm !== undefined && est.outward_mm !== undefined) {
+  if (op === "profile" && plausibleRecordPoint(est.start_mm) && plausibleOffsetDir(est.outward_mm)) {
     const [fx, fy] = est.start_mm;
     const [ux, uy] = est.outward_mm;
     const exit: [number, number] = [fx + toolR * ux, fy + toolR * uy];
@@ -9301,7 +9401,7 @@ export function entryExit(e: E3Entry): { entry: [number, number]; exit: [number,
   if (op === "pocket" && est.loop_rings !== undefined && est.loop_rings.length > 0) {
     const wallOff =
       toolR + e.allowance_mm - e.overcut_mm_per_side - (e.overcut_mm_per_side > 0 ? 0.01 : 0);
-    const cutting = pocketCuttingRings(e._L, toolR, wallOff, loopCount(e._L));
+    const cutting = pocketCuttingRings(L, toolR, wallOff, loopCount(L));
     const rings = cutting !== null && cutting.length > 0 ? cutting : est.loop_rings;
     const first = rings[0]!;
     const last = rings[rings.length - 1]!;
@@ -9310,14 +9410,20 @@ export function entryExit(e: E3Entry): { entry: [number, number]; exit: [number,
     const vFirst = vOf(first);
     const vLast = vOf(last);
     if (
-      first.start_mm !== undefined &&
-      vFirst !== undefined &&
-      last.start_mm !== undefined &&
-      vLast !== undefined
+      plausibleRecordPoint(first.start_mm) &&
+      plausibleOffsetDir(vFirst) &&
+      plausibleRecordPoint(last.start_mm) &&
+      plausibleOffsetDir(vLast) &&
+      Array.isArray(last.notches) && last.notches.every((n) => isRecord(n))
     ) {
       let march = 0;
-      const filled = last.notches.some((n) => isLedgeNotch(n, toolR));
-      if ((est.island_count ?? 0) === 0 && !filled) {
+      const filled = last.notches.some((n) => isLedgeNotch(n, toolR, last.perim_mm));
+      if (
+        islandCountOf(est) === 0 && !filled &&
+        plausibleCollapse(last.collapse_mm) &&
+        plausibleRecordPerim(last.perim_mm) &&
+        typeof last.shrink === "number" && Number.isFinite(last.shrink)
+      ) {
         const dMax = Math.min(
           last.collapse_mm,
           last.shrink > 0 ? last.perim_mm / last.shrink : Infinity,
@@ -9365,7 +9471,7 @@ export function entryExit(e: E3Entry): { entry: [number, number]; exit: [number,
   // (synthetic centroid error 43.7-81.4 mm). Outlines but no
   // contour and no raster: nothing flies, fall through to
   // the centroid phantom below, unchanged.
-  if (op === "facing" && (est.start_mm === undefined || est.outward_mm === undefined)) {
+  if (op === "facing" && (!plausibleRecordPoint(est.start_mm) || !plausibleOffsetDir(est.outward_mm))) {
     const contour = facingContourStart(est, toolR);
     if (contour !== undefined) {
       const ends = facingRasterEnds(est, toolR, Math.max(e.tool.stepover_mm, 0.1));
@@ -9373,7 +9479,7 @@ export function entryExit(e: E3Entry): { entry: [number, number]; exit: [number,
       if (entry !== null) return { entry, exit: ends?.last ?? entry };
     }
   }
-  if (op === "facing" && est.start_mm !== undefined && est.outward_mm !== undefined) {
+  if (op === "facing" && plausibleRecordPoint(est.start_mm) && plausibleOffsetDir(est.outward_mm)) {
     const [sx, sy] = est.start_mm;
     const [ux, uy] = finitePair(est.offset_mm) ? est.offset_mm : est.outward_mm;
     const perim = est.perimeter_mm ?? 0;
@@ -9411,7 +9517,7 @@ export function entryExit(e: E3Entry): { entry: [number, number]; exit: [number,
     return { entry, exit: [xEnd, yLast] };
   }
   // Centroid fallback (entryPos, unchanged).
-  const pos = entryPos(e);
+  const pos = entryPos({ ...e, _L: L });
   if (pos === null) return null;
   return { entry: pos, exit: pos };
 }
@@ -9596,8 +9702,9 @@ function islandFinishClip(
   stepoverMm?: number,
 ): IslandFinishClip | null {
   if (layer.operation !== "pocket") return null;
+  layer = guardedDescriptorLayer(layer);
   const e = layer.est;
-  const islands = e.islands ?? [];
+  const islands = Array.isArray(e.islands) ? e.islands : [];
   let gapMm: number | null = null;
   let gapSource: "wall" | "bbox" = "wall";
   const validBox = (b: unknown): b is [number, number, number, number] =>
@@ -9625,7 +9732,7 @@ function islandFinishClip(
     if (lb === null || !validBox(isl.bbox_mm)) return false;
     const ib = isl.bbox_mm;
     const wg = isl.wall_gap_mm;
-    return (e.child_outers ?? []).some((child) => {
+    return (Array.isArray(e.child_outers) ? e.child_outers : []).some((child) => {
       const cb = child.bbox_mm;
       return validBox(cb) &&
         !(typeof wg === "number" && Number.isFinite(wg) && wg >= 0 &&
@@ -9741,7 +9848,7 @@ function islandFinishClip(
   if (clipping.length === 0) return null;
   gapMm = gapMm ?? clipping[0]!.gap;
   const refuse: IslandFinishClip = {
-    gapMm, gapSource, clippedLoops: [], loopCount: e.loop_count ?? 1, partial: false,
+    gapMm, clippedLoops: [], loopCount: loopCount(layer), partial: false,
   };
   // Shared-step rescue (loopislandstepedge §4.1,
   // v426sharedsteprecord): a clipping island whose record
@@ -9979,7 +10086,7 @@ function islandFinishClip(
     }
   }
   const cleanForms = rings.some((r, i) =>
-    !clipped.has(i) && r.collapse_mm > toolR);
+    !clipped.has(i) && plausibleCollapse(r.collapse_mm) && r.collapse_mm > toolR);
   if (clipped.size === 0 || clipped.size >= loops || !cleanForms) {
     return refuse;
   }
