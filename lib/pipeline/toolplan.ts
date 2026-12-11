@@ -5372,6 +5372,106 @@ function pocketLoopRings(layer: PlanInputLayer, contours: number): LoopRingFit[]
   return rings;
 }
 
+/** Per-loop filled trim deviations for the aggregate slot
+ * march (v426filledmultiloopmarch, filledtrimknots §4.2):
+ * the filled branch is single-contour, so a merged layer's
+ * ledge-filled loops march in the slot aggregate at the
+ * linear filled length even when the filled outline trims
+ * (spike+slot P(3.175) 174.635 vs linear 54.417; tab+slot
+ * P(6.35) 150.713 vs 189.200). The aggregate march is a
+ * calibrated bundle on the raw merged perimeter
+ * (ring0LoopLens: phantom lengths compensate unpriced
+ * filled-run flats), so this returns only the deviation the
+ * bundle never priced, per loop: P_i(d) - max(0, pFilled_i
+ * - shrink_i*d), from the loop's filled_trim_events record
+ * for the set this tool fills (greatest min_dia_mm <= dia,
+ * perim_mm matching the consumer's pFilled_i within 0.05 —
+ * the set-identity check; knots measured on the filled
+ * loop, never raw-outline knots). Complete loop_rings only
+ * (pocketLoopRings); a filled loop without the field is
+ * measured-linear / pre-field (deviation 0, conditional
+ * emission), an unfilled loop never reads it. Any hostile
+ * record on a filled loop (bounded count, finite fields,
+ * knot d strictly increasing in (0, 25], contour within
+ * [0, perim + 2.5], |slope| <= 10000, segment landing
+ * consistency — the filledtrimknots consumer bounds) keeps
+ * the WHOLE aggregate linear: null, byte-identical. Null
+ * also when no filled loop carries knots. Before the first
+ * knot the linear form stands (deviation 0); past the last,
+ * its slope extrapolates, clamped to [0, pFilled + 2.5]. */
+function filledMultiLoopDeltas(
+  layer: PlanInputLayer,
+  contours: number,
+  toolR: number,
+  d: number,
+): number[] | null {
+  const rings = pocketLoopRings(layer, contours);
+  if (rings === null || !Number.isFinite(d) || d < 0) return null;
+  const dia = 2 * toolR;
+  const deltas = rings.map(() => 0);
+  let any = false;
+  for (let i = 0; i < rings.length; i++) {
+    const r = rings[i]!;
+    const ledges = r.notches.filter((n) => isLedgeNotch(n, toolR));
+    if (ledges.length === 0) continue;
+    const records: FilledTrimRecord[] | undefined = r.filled_trim_events;
+    if (records === undefined) continue;
+    if (!Array.isArray(records) || records.length === 0 || records.length > 16) {
+      return null;
+    }
+    const pFilled =
+      r.perim_mm - ledges.reduce((s, n) => s + (n.orig_mm - n.mouth_mm), 0);
+    if (!Number.isFinite(pFilled) || pFilled <= 0) return null;
+    let picked: FilledTrimRecord | null = null;
+    for (const rec of records) {
+      if (
+        !rec || typeof rec !== "object" ||
+        !Number.isFinite(rec.min_dia_mm) || rec.min_dia_mm <= 0 ||
+        rec.min_dia_mm > 1000 ||
+        !plausibleRecordPerim(rec.perim_mm) ||
+        !Array.isArray(rec.events) || rec.events.length > 64
+      ) return null;
+      let prevD = 0;
+      for (let j = 0; j < rec.events.length; j++) {
+        const ev = rec.events[j]!;
+        if (!Array.isArray(ev) || ev.length !== 3) return null;
+        const [kd, kc, ks] = ev;
+        if (
+          !Number.isFinite(kd) || !Number.isFinite(kc) || !Number.isFinite(ks) ||
+          kd <= prevD || kd > 25 || kc < 0 || kc > rec.perim_mm + 2.5 ||
+          Math.abs(ks) > 10000
+        ) return null;
+        const nxt = rec.events[j + 1];
+        if (nxt && Math.abs(kc + ks * (nxt[0] - kd) - nxt[1]) > 0.1 + Math.abs(ks) * 0.001) {
+          return null;
+        }
+        prevD = kd;
+      }
+      if (rec.min_dia_mm <= dia + 1e-9 && (!picked || rec.min_dia_mm > picked.min_dia_mm)) {
+        picked = rec;
+      }
+    }
+    if (!picked || picked.events.length === 0) continue;
+    if (Math.abs(picked.perim_mm - pFilled) > 0.05) return null;
+    const shrink = shrinkFactor(r.shrink);
+    const linear = pFilled - shrink * d;
+    const evs = picked.events;
+    let contour: number;
+    if (d <= evs[0]![0]) {
+      contour = d === evs[0]![0] ? evs[0]![1] : linear;
+    } else {
+      let j = evs.length - 1;
+      while (j > 0 && evs[j]![0] > d) j--;
+      contour = evs[j]![1] + evs[j]![2] * (d - evs[j]![0]);
+    }
+    if (!Number.isFinite(contour)) return null;
+    contour = Math.max(0, Math.min(pFilled + 2.5, contour));
+    deltas[i] = contour - Math.max(0, linear);
+    any = true;
+  }
+  return any ? deltas : null;
+}
+
 /** Clearance entries per level for a multi-loop pocket (V4.24
  * entry-count fix, kookabus D0.60): the generator enters once
  * per CUTTING loop per level — one entry per loop whose filled
@@ -5867,6 +5967,17 @@ export function estPocket(
           ? linearK + tipArcDelta(e.tip_arcs, dK, perim)
           : linearK,
       );
+      let lenK = Math.max(0.0, perim - sFactor * dK);
+      // Merged filled loops march their trim deviation on
+      // top of the aggregate bundle (v426filledmultiloop-
+      // march); ring 0's deviation rides the per-loop ramp
+      // lens below, rings k>=1 the merged length here.
+      if (k > 0) {
+        const deltas = filledMultiLoopDeltas(layer, contours, toolR, dK);
+        if (deltas !== null) {
+          lenK = Math.max(0.0, lenK + deltas.reduce((a, b) => a + b, 0));
+        }
+      }
       if (k === 0) ring0Len = lenK;
       else ringLen += lenK;
     }
@@ -5875,8 +5986,16 @@ export function estPocket(
     // length per level (v426ramphoriz; the else branch's form),
     // per loop where loop_rings was emitted (v426rampring0:
     // hypot(merged, drop) understated the per-loop hypot sum;
-    // merged fallback without records).
-    const ring0Lens = ring0LoopLens(layer, contours, toolR, ring0Len);
+    // merged fallback without records). Each filled loop's
+    // trim deviation at toolR rides its own lens
+    // (v426filledmultiloopmarch; deltas non-null only with
+    // complete records, where the lens split is per-loop).
+    const ring0BaseLens = ring0LoopLens(layer, contours, toolR, ring0Len);
+    const ring0Deltas = filledMultiLoopDeltas(layer, contours, toolR, toolR);
+    const ring0Lens =
+      ring0Deltas !== null && ring0Deltas.length === ring0BaseLens.length
+        ? ring0BaseLens.map((len, i) => Math.max(0.0, len + ring0Deltas[i]!))
+        : ring0BaseLens;
     let ring0Ramp = 0.0;
     for (let li = 0; li < nPasses; li++) {
       const drop = Math.min((li + 1) * stepdown, depth) - Math.min(li * stepdown, depth);

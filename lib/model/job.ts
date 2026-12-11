@@ -693,6 +693,14 @@ export type FacingSegTuple =
  * perimeter / depth. Every field is optional because no one
  * operation carries them all — a drill est has no area, a
  * pocket est has no hole_count. */
+/** One filled set's trim-knot record (see LoopRingFit's
+ * filled_trim_events). */
+export interface FilledTrimRecord {
+  min_dia_mm: number;
+  perim_mm: number;
+  events: [number, number, number][];
+}
+
 /** One pocket loop's ring-fit record (V4.24 ringfit): the per-loop
  * geometry the estimator needs to price the bottom-level flat.
  * `perim_mm` / `shrink` are the loop's own perimeter and shrink
@@ -725,6 +733,18 @@ export interface LoopRingFit {
    * the record predates the field (or a pocket loop): the
    * estimator prices the wire as today, never invented. */
   lobe_collapse_mm?: number;
+  /** Filled-loop trim knots (v426filledtrimknots emission,
+   * v426filledmultiloopmarch aggregate consumer): one record
+   * per filled set of this loop's notches — `min_dia_mm` the
+   * tool-dia threshold the set fills at, `perim_mm` that
+   * set's filled perimeter, `events` the filled contour's
+   * piecewise-linear knots [d, contour, slope] measured on
+   * the filled loop (events [] = measured linear). Absent
+   * means no filled set deviates from linear, or the record
+   * predates the field: the estimator prices the linear
+   * filled form, never invented. Raw-outline knots must
+   * never price a filled site (slot double-count). */
+  filled_trim_events?: FilledTrimRecord[];
   /** Entry anchor (V4.24 E3 entry/exit redesign): the outline's
    * start point (loopStartMm) and the unit OUTWARD normal there
    * (loopStartOutwardMm), in the classifier's local frame — the
