@@ -34,7 +34,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import type { BoundingBox, Kernel, ShapeHandle } from "../kernel/index.ts";
-import { pyFormatFixed, pyRound, solidBoundingBox } from "../geometry/index.ts";
+import { decodeDxfBytes, pyFormatFixed, pyRound, solidBoundingBox } from "../geometry/index.ts";
 import {
   CamwiseError,
   compareRelPaths,
@@ -1514,7 +1514,7 @@ export function guides(ctx: Pick<StageContext, "machine" | "clamps" | "dir">, jo
   }
   const dxfName = findJobDxf(ctx.dir, job);
   const dxfPath = join(ctx.dir.root, dxfName);
-  const dxfText = readFileSync(dxfPath, "utf-8");
+  const dxfText = decodeDxfBytes(readFileSync(dxfPath));
   const workholding = computeGuides(job, dxfText, ctx.machine, ctx.clamps);
   job.workholding = workholding;
   writeFileSync(dxfPath, addGuideLayer(dxfText, workholding.clamps), "utf-8");

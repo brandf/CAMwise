@@ -95,7 +95,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join, basename } from "node:path";
 import {
-  parseDxf, entitiesToSegs, parseLwpl, appendLwplSegs, assemble,
+  decodeDxfBytes, parseDxf, entitiesToSegs, parseLwpl, appendLwplSegs, assemble,
   offsetLoop,
   offsetLoopAll, vcarveStripContours, vcarveFallbackContours, vcarveContourTraversal, loopPoints, segPoints, areaOf, pointInLoop, distToLoop, distToLoopExact, distToSeg, dist,
   TAU, norm, segStart, segEnd, segReverse, nestingDepth,
@@ -4409,7 +4409,7 @@ export function toolpathsEnvelope(jobDir: string, signal?: AbortSignal | null): 
       if (!rootFiles.length) fail("dxf_not_found", `no .dxf file in ${jobDir}`);
       fail("dxf_ambiguous", `multiple .dxf files in ${jobDir}: ${rootFiles.join(", ")}`);
     }
-    const dxfText = readFileSync(join(jobDir, dxfName), "utf-8");
+    const dxfText = decodeDxfBytes(readFileSync(join(jobDir, dxfName)));
     const ents = parseDxf(dxfText);
     const byLayer = entitiesToSegs(ents);
     // LWPOLYLINE chains via the shared reader rule: a closing

@@ -37,6 +37,72 @@ export interface RawLwPolyline {
   bulges: number[];
 }
 
+/** ezdxf's $DWGCODEPAGE suffix map (tools/codepage.py
+ * codepage_to_encoding) as TextDecoder labels; anything else
+ * (missing, unknown, DOSxxx) falls back to cp1252, exactly
+ * as ezdxf's toencoding does. */
+const CODEPAGE_LABELS: [string, string][] = [
+  ["874", "windows-874"],
+  ["932", "shift_jis"],
+  ["936", "gbk"],
+  ["949", "euc-kr"],
+  ["950", "big5"],
+  ["1250", "windows-1250"],
+  ["1251", "windows-1251"],
+  ["1252", "windows-1252"],
+  ["1253", "windows-1253"],
+  ["1254", "windows-1254"],
+  ["1255", "windows-1255"],
+  ["1256", "windows-1256"],
+  ["1257", "windows-1257"],
+  ["1258", "windows-1258"],
+];
+
+/** DXF file bytes to text, the way ezdxf reads them
+ * (v426dwgcodepage). A blanket UTF-8 read lossily collapses
+ * legacy-encoded layer names (ANSI_1252 café and cafè both
+ * become caf� and merge in per-layer assembly). Rules,
+ * oracle-measured on ezdxf 1.4.5: AC1021+ (R2007) is UTF-8
+ * whatever $DWGCODEPAGE says — the corpus form is AC1024 +
+ * ANSI_1252, so corpus bytes decode byte-identically;
+ * pre-AC1021 and headerless files decode in the declared
+ * $DWGCODEPAGE (cp1252 fallback); a UTF-8 BOM is stripped
+ * and read as UTF-8 (ezdxf refuses such files; accepting
+ * them is the deliberate JS-side choice); an unparseable
+ * $ACADVER reads UTF-8. The header scan is ASCII-only over
+ * the first MiB (header variables live at the top of a DXF);
+ * hostile/truncated headers never throw. */
+export function decodeDxfBytes(bytes: Uint8Array): string {
+  if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+    return new TextDecoder("utf-8").decode(bytes);
+  }
+  let acadver: string | null = null;
+  let codepage: string | null = null;
+  const head = bytes.subarray(0, 1 << 20);
+  let ascii = "";
+  for (let i = 0; i < head.length; i += 8192) {
+    ascii += String.fromCharCode(...head.subarray(i, i + 8192));
+  }
+  const lines = ascii.split(/\r?\n/);
+  for (let i = 0; i + 3 < lines.length; i += 2) {
+    const code = parseInt(lines[i]!.trim(), 10);
+    const val = lines[i + 1]!.trim();
+    if (code === 2 && ["TABLES", "BLOCKS", "ENTITIES", "OBJECTS", "CLASSES"].includes(val)) break;
+    if (code !== 9) continue;
+    const next = lines[i + 3]!.trim();
+    if (val === "$ACADVER") acadver = next;
+    else if (val === "$DWGCODEPAGE") codepage = next;
+    if (acadver !== null && codepage !== null) break;
+  }
+  const m = acadver === null ? null : /^AC(\d+)$/i.exec(acadver);
+  const legacy = acadver === null || (m !== null && Number(m[1]) < 1021);
+  if (!legacy) return new TextDecoder("utf-8").decode(bytes);
+  const label =
+    CODEPAGE_LABELS.find(([suffix]) => codepage?.endsWith(suffix))?.[1] ??
+    "windows-1252";
+  return new TextDecoder(label).decode(bytes);
+}
+
 /** Split DXF text into (code, value) pairs. Lines pair up
  * code/value; a line that is not an integer code breaks the
  * pairing and is skipped, exactly as the ts/ parser does. */

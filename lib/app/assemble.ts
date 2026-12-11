@@ -59,7 +59,7 @@ import {
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
-import { extractEntities, pyFormatFixed } from "../geometry/index.ts";
+import { decodeDxfBytes, extractEntities, pyFormatFixed } from "../geometry/index.ts";
 import {
   CAMWISE_VERSION,
   addGeneratorSkipsToManifest,
@@ -914,7 +914,7 @@ export function assembleSinglePart(
       // of the single part's prefix, rather than dropping them.
       const flatDxfPath = join(tmpdir, `${stem}.dxf`);
       const flatEnts = existsSync(flatDxfPath)
-        ? extractEntities(readFileSync(flatDxfPath, "utf-8"))
+        ? extractEntities(decodeDxfBytes(readFileSync(flatDxfPath)))
         : null;
       const carriedOvercut = (file: string): string[] => {
         const path = join(tmpdir, file);

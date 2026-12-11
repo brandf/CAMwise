@@ -344,9 +344,57 @@ function entityTuple(e: DxfEntity): string {
 
 /** The canonical sha256 of a DXF's modelspace geometry + layer names.
  *  Agrees with the retired Python checker on the same file. */
+/** DXF file bytes to text, ezdxf's rule (v426dwgcodepage),
+ * implemented separately from lib/geometry/dxf_read.ts:
+ * AC1021+ is UTF-8 whatever $DWGCODEPAGE says; pre-AC1021
+ * and headerless files decode in the declared codepage
+ * (ezdxf's ANSI suffix map, cp1252 fallback for missing /
+ * unknown / DOS values); UTF-8 BOM stripped; unparseable
+ * $ACADVER reads UTF-8; hostile headers never throw. */
+export function decodeDxfBytes(bytes: Uint8Array): string {
+  if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+    return new TextDecoder("utf-8").decode(bytes);
+  }
+  const labels: [string, string][] = [
+    ["874", "windows-874"], ["932", "shift_jis"], ["936", "gbk"],
+    ["949", "euc-kr"], ["950", "big5"], ["1250", "windows-1250"],
+    ["1251", "windows-1251"], ["1252", "windows-1252"],
+    ["1253", "windows-1253"], ["1254", "windows-1254"],
+    ["1255", "windows-1255"], ["1256", "windows-1256"],
+    ["1257", "windows-1257"], ["1258", "windows-1258"],
+  ];
+  let acadver: string | null = null;
+  let codepage: string | null = null;
+  const head = bytes.subarray(0, 1 << 20);
+  let ascii = "";
+  for (let i = 0; i < head.length; i += 8192) {
+    ascii += String.fromCharCode(...head.subarray(i, i + 8192));
+  }
+  const lines = ascii.split(/\r?\n/);
+  for (let i = 0; i + 3 < lines.length; i += 2) {
+    const code = Number.parseInt(lines[i]!.trim(), 10);
+    const val = lines[i + 1]!.trim();
+    if (code === 2 && ["TABLES", "BLOCKS", "ENTITIES", "OBJECTS", "CLASSES"].includes(val)) break;
+    if (code !== 9) continue;
+    const next = lines[i + 3]!.trim();
+    if (val === "$ACADVER") acadver = next;
+    else if (val === "$DWGCODEPAGE") codepage = next;
+    if (acadver !== null && codepage !== null) break;
+  }
+  const m = acadver === null ? null : /^AC(\d+)$/i.exec(acadver);
+  const legacy = acadver === null || (m !== null && Number(m[1]) < 1021);
+  if (!legacy) return new TextDecoder("utf-8").decode(bytes);
+  const label =
+    labels.find(([suffix]) => codepage?.endsWith(suffix))?.[1] ?? "windows-1252";
+  return new TextDecoder(label).decode(bytes);
+}
+
+export function dxfSignatureBytes(bytes: Uint8Array): string {
+  return dxfSignatureText(decodeDxfBytes(bytes));
+}
+
 export function dxfSignature(path: string): string {
-  const text = readFileSync(path, "utf-8");
-  return dxfSignatureText(text);
+  return dxfSignatureBytes(readFileSync(path));
 }
 
 export function dxfSignatureText(text: string): string {

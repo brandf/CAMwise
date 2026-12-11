@@ -46,7 +46,7 @@
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join, basename } from "node:path";
 import {
-  parseDxf, entitiesToSegs, parseLwpl, appendLwplSegs, assemble,
+  decodeDxfBytes, parseDxf, entitiesToSegs, parseLwpl, appendLwplSegs, assemble,
   loopPoints, areaOf,
 } from "../geometry/index.ts";
 import type { Loop, FinishSurface } from "../geometry/index.ts";
@@ -187,7 +187,7 @@ export function loadJobGeometry(jobDir: string): LoadedJobGeometry {
     if (!rootFiles.length) fail("dxf_not_found", `no .dxf file in ${jobDir}`);
     fail("dxf_ambiguous", `multiple .dxf files in ${jobDir}: ${rootFiles.join(", ")}`);
   }
-  const dxfText = readFileSync(join(jobDir, dxfName), "utf-8");
+  const dxfText = decodeDxfBytes(readFileSync(join(jobDir, dxfName)));
   const ents = parseDxf(dxfText);
   const byLayer = entitiesToSegs(ents);
   // LWPOLYLINE chains via the generator's shared reader rule
