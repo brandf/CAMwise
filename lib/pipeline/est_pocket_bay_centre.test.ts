@@ -67,6 +67,7 @@
 // Run: bun test lib/pipeline/est_pocket_bay_centre.test.ts
 import { describe, test, expect } from "bun:test";
 import {
+  bayGapRingMm,
   estPocket,
   makeEndmill,
   toolplanSettings,
@@ -130,22 +131,64 @@ function bay(W: number, H: number, r: number, collapse: number): PlanInputLayer 
 }
 
 describe("bay centre offset (v426baycentreoffset)", () => {
-  // Flown bands: centre-correct pricing lands within 2% of
-  // flown. RED on base — no bay form / no centre record.
-  const forms: [string, PlanInputLayer, number][] = [
-    ["80x80 r5 cx40 centred", bay(80, 80, 5, 35.051), 131.157],
-    ["80x80 r5 cx25 trailing-short", bay(80, 80, 5, 20.051), 79.607],
-    ["80x80 r5 cx55 leading-short", bay(80, 80, 5, 20.051), 115.798],
-    ["80x80 r5 cx65 leading-short", bay(80, 80, 5, 10.051), 80.765],
-    ["80x60 r8 cx55 leading-short", bay(80, 60, 8, 17.001), 98.665],
-    ["40x40 r5 cx25 leading-short", bay(40, 40, 5, 10.051), 38.169],
+  // Decision pins (M2): no bay form / centre record in this
+  // base, so estPocket prices every bay form at the scalar
+  // MRR/shrink price — exact pins, flown deltas in the header.
+  // Centre-correct pricing lands at stack composition via
+  // bayGapRingMm below + bay_outer_mm; re-measure there.
+  const forms: [string, PlanInputLayer, number, number][] = [
+    ["80x80 r5 cx40 centred", bay(80, 80, 5, 35.051), 131.157, 96.647662],
+    ["80x80 r5 cx25 trailing-short", bay(80, 80, 5, 20.051), 79.607, 96.647662],
+    ["80x80 r5 cx55 leading-short", bay(80, 80, 5, 20.051), 115.798, 96.647662],
+    ["80x80 r5 cx65 leading-short", bay(80, 80, 5, 10.051), 80.765, 96.647662],
+    ["80x60 r8 cx55 leading-short", bay(80, 60, 8, 17.001), 98.665, 75.065737],
+    ["40x40 r5 cx25 leading-short", bay(40, 40, 5, 10.051), 38.169, 26.723241],
   ];
-  for (const [name, l, flown] of forms) {
-    test(`${name}: est within 2% of flown ${flown}`, () => {
-      const got = estPocket(l, tool, st, null, 0, 0);
-      expect(Math.abs(got - flown) / flown).toBeLessThan(0.02);
+  for (const [name, l, flown, pin] of forms) {
+    test(`${name}: decision pin (flown ${flown}, no centre record in base)`, () => {
+      expect(estPocket(l, tool, st, null, 0, 0)).toBeCloseTo(pin, 6);
     });
   }
+
+  // bayGapRingMm: exact flown ring lengths (pocketRings segs
+  // with west line replaced by the flown diagonal, probe3
+  // 960-case grid). Centre moves the length; leading-short
+  // rings form past the shorter land.
+  const rings: [string, [number, number, number, number, number], number][] = [
+    ["80x80 r5 cx40 d8.255", [80, 80, 5, 40, 8.255], 292.339149],
+    ["80x80 r5 cx25 d8.255", [80, 80, 5, 25, 8.255], 292.481234],
+    ["80x80 r5 cx55 d8.255", [80, 80, 5, 55, 8.255], 292.290444],
+    ["80x80 r5 cx55 d23.495 past shorter land", [80, 80, 5, 55, 23.495], 268.062276],
+    ["80x80 r5 cx65 d18.415 past shorter land", [80, 80, 5, 65, 18.415], 287.324047],
+    ["80x60 r8 cx40 d8.255", [80, 60, 8, 40, 8.255], 249.763437],
+    ["80x60 r8 cx55 d28.575", [80, 60, 8, 55, 28.575], 225.867447],
+    ["40x40 r5 cx25 d13.335 past shorter land", [40, 40, 5, 25, 13.335], 127.596656],
+    ["80x80 r5 cx40 d33.655", [80, 80, 5, 40, 33.655], 243.399788],
+  ];
+  for (const [name, args, pin] of rings) {
+    test(`bayGapRingMm ${name} = flown ring ${pin}`, () => {
+      expect(bayGapRingMm(...args)).toBeCloseTo(pin, 6);
+    });
+  }
+  test("bayGapRingMm bound: trailing land / leading+2r / min(W,H)/2", () => {
+    expect(bayGapRingMm(80, 80, 5, 25, 20)).not.toBeNull(); // d == trailing land forms
+    expect(bayGapRingMm(80, 80, 5, 25, 20.955)).toBeNull(); // past trailing land: no ring
+    expect(bayGapRingMm(80, 80, 5, 55, 30)).not.toBeNull(); // d == leading land + 2r forms
+    expect(bayGapRingMm(80, 80, 5, 55, 30.01)).toBeNull();
+    expect(bayGapRingMm(80, 80, 5, 65, 20)).not.toBeNull();
+    expect(bayGapRingMm(80, 80, 5, 65, 20.955)).toBeNull();
+    expect(bayGapRingMm(80, 60, 8, 40, 30)).toBeNull(); // d == min(W,H)/2: no ring
+  });
+  test("bayGapRingMm hostile: never invents a length", () => {
+    expect(bayGapRingMm(80, 80, 5, 40, 4.9)).toBeNull(); // d < r regime, not this form
+    expect(bayGapRingMm(80, 80, 5, NaN, 8.255)).toBeNull();
+    expect(bayGapRingMm(80, 80, -5, 40, 8.255)).toBeNull();
+    expect(bayGapRingMm(80, 80, 5, 5, 8.255)).toBeNull(); // trailing land zero
+    expect(bayGapRingMm(80, 80, 5, 75, 8.255)).toBeNull(); // leading land zero
+    expect(bayGapRingMm(80, 80, 5, 40, 1e9)).toBeNull();
+    expect(bayGapRingMm(-80, 80, 5, 40, 8.255)).toBeNull();
+    expect(bayGapRingMm(80, 80, 5, 40, Infinity)).toBeNull();
+  });
 
   // Scalar indistinguishability: cx25 and cx55 records are
   // identical in every stored scalar; est cannot separate

@@ -4024,6 +4024,60 @@ export function traversedRingGaps(nRings: number, _stepover: number, _toolR: num
   return Array.from({ length: n - 1 }, () => 1);
 }
 
+/** Bay gap-diagonal ring (v426baycentreoffset, bayhostcompose
+ * §4.2): true flown length of one bay offset ring in the
+ * d >= r regime, canonical frame — rect W x H, semicircular
+ * bay radius r on the north edge, centre c from the trailing
+ * (west) edge, CCW wire. The generator flies bottom + sides
+ * + leading (east) north line + one join arc (sweep
+ * 2pi - atan(2r/d) about the leading mouth vertex) + ONE
+ * straight diagonal from the arc end to the trailing inset
+ * corner (d, H-d). Pricing the diagonal as gap chord to the
+ * trailing mouth line plus the trailing north line (the
+ * centred chord form) over-prices every ring by a
+ * centre-dependent saving — summed over an EM6.35 ring set
+ * 0.396 s centred 80x80 r5, 0.153 s at cx25, 0.376 s 80x60
+ * r8, 0.076 s 40x40 (census in
+ * est_pocket_bay_centre.test.ts). The leading north line is
+ * |c + r - (W - d)|: past the leading land it reverses and
+ * is still flown, so rings form out to
+ * d <= min(trailing land c - r, leading land + 2r) with
+ * d < min(W, H)/2 — NOT the shorter land (leading-short
+ * cx55 flies rings to d 28.575, bound 30, where a
+ * shorter-land bound stops at 18.415). Measured on
+ * pocketRings + envelope moves across a 960-case d >= r
+ * grid (W/H/r/cx/d): formula exact, bound exact at the
+ * leading+2r and min/2 edges, trailing edge forms at
+ * d == land (generator tolerance ~+0.01..0.1 past it is
+ * unmodelled). Returns null outside the regime / bound or
+ * on hostile geometry — never an invented length.
+ *
+ * Stack wiring (not in base fbc6db86): bayhostcompose's
+ * bayRingLen d >= r branch and bayclipmirror's classifyBay
+ * chord primitive + shorter-land bound take this form once
+ * bay_outer_mm [side, centreOffset, radius] supplies c in
+ * canonical frame; the scalar record alone cannot (cx25 and
+ * cx55 are scalar-identical, flown 79.607 vs 115.798). */
+export function bayGapRingMm(
+  W: number,
+  H: number,
+  r: number,
+  c: number,
+  d: number,
+): number | null {
+  if (![W, H, r, c, d].every((v) => Number.isFinite(v))) return null;
+  if (!(W > 0) || !(H > 0) || !(r > 0) || !(d >= r)) return null;
+  if (!(c - r > 0) || !(W - c - r > 0)) return null;
+  if (d > c - r || d > W - c + r || !(d < Math.min(W, H) / 2)) return null;
+  const hyp = Math.hypot(d, 2 * r);
+  const ex = c + r - (2 * r * d) / hyp;
+  const ey = H - (d * d) / hyp;
+  const diagonal = Math.hypot(ex - d, ey - (H - d));
+  const lines = W - 2 * d + 2 * (H - 2 * d) + Math.abs(c + r - (W - d));
+  const arc = d * (2 * Math.PI - Math.atan((2 * r) / d));
+  return lines + arc + diagonal;
+}
+
 /** Pocket, as generated: the cutting time is the ring length,
  * not just the MRR volume — and for a narrow slot-like pocket
  * the rings are the whole story — plus one entry plunge from
