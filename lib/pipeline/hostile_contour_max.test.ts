@@ -33,9 +33,11 @@
 //   Rect/circle honest emission is factor 6.283 capped +
 //     max 9999; a capped factor is kink-ambiguous in general
 //     (islandContourLen note), so the guard needs BOTH
-//     witnesses: perim/bbox rect-or-circle proof (the
-//     islandouterrect admission tolerances) AND no concave
-//     factor (absent — stored pre-field record — or capped).
+//     witnesses: perim/bbox rect proof (the islandouterrect
+//     admission tolerance) AND no concave factor (absent —
+//     stored pre-field record — or capped). Circle-proof
+//     excluded: max-only circle-proof is the poly-era legit
+//     vanish form (annulus pins), trusted as today.
 //     The remaining legit counterexample needs a triple
 //     coincidence (perim proof + kink excess offsetting a
 //     bay deficit up to the cap + finite max); bounded by
@@ -108,10 +110,15 @@ describe("hostile contour_max on a proven rect/circle island", () => {
     expect(price(rectLayer({ contour_factor: 6.283, contour_max_mm: 2.001 })))
       .toBeCloseTo(66.541395, 6);
   });
-  test("circle island R20: hostile max prices as absent", () => {
+  test("circle island R20: max-only stays trusted (poly-era form, residual)", () => {
+    // Circle-proof excluded from the guard: a max-only
+    // circle-proof record is the poly-era legit vanish form
+    // pinned by islandconcavepolyvanish (annulus); a hostile
+    // graft there is field-indistinguishable, bounded by one
+    // contour term, filed §4.
     const isl = { perim_mm: 125.664, bbox_mm: [30, 10, 70, 50], start_mm: [70, 30] };
     expect(price(rectLayer({}, isl))).toBeCloseTo(85.958893, 6);
-    expect(price(rectLayer({ contour_max_mm: 2.001 }, isl))).toBeCloseTo(85.958893, 6);
+    expect(price(rectLayer({ contour_max_mm: 2.001 }, isl))).toBeCloseTo(73.941829, 6);
   });
   test("allowance moves d: max at d = toolR + allowance still restored", () => {
     expect(estPocket(rectLayer(), em953, st, null, 0.5, 0)).toBeCloseTo(65.305982, 6);

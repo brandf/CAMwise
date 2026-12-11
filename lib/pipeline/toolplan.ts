@@ -2684,10 +2684,30 @@ function bandFormsAt(bands: unknown, d: number): boolean {
  * whole (island_too_small): null, no contour, no entry.
  * Absent/degenerate fields (stored/hand records) price
  * Steiner; bogus kink entries (non-finite, delta outside
- * (0, pi), empty window) subtract nothing. */
+ * (0, pi), empty window) subtract nothing.
+ * A finite contour_max_mm is refuted — priced as absent —
+ * when the record itself proves the contour never vanishes
+ * (v426hostilecontourmax, islandchordprice §4.3): perim/bbox
+ * prove an exact rectangle (the islandouterrect admission
+ * tolerance) AND no concave factor witness stands (factor
+ * absent on a stored record, degenerate, or capped at
+ * 2*pi — the honest rect emission). A hostile max grafted
+ * on such a record dropped the whole contour + entry the
+ * generator flies (rect island -11.122 s EM9.53, circular
+ * outer -10.152, finish -9.765). Honest vanish always
+ * carries the concave witness (U 5.425, poly U 5.925/6.073,
+ * chamfer+slit rect-proof coincidence 5.425/2.001), so a
+ * factor below the cap keeps its vanish byte-identical —
+ * including an L record (5.854, never vanishes) whose
+ * hostile max is field-indistinguishable from the honest
+ * bay form, the bounded residual. Circle-proof islands are
+ * deliberately excluded: a max-only circle-proof record is
+ * the poly-era legit vanish form (annulus pins,
+ * islandconcavepolyvanish), trusted as today. */
 function islandContourLen(
   isl: {
     perim_mm: number;
+    bbox_mm?: [number, number, number, number];
     contour_factor?: number;
     contour_max_mm?: number;
     contour_bands_mm?: [number, number][];
@@ -2698,11 +2718,27 @@ function islandContourLen(
   d: number,
 ): number | null {
   const max = isl.contour_max_mm;
-  if (
-    typeof max === "number" && Number.isFinite(max) && max > 0 && d >= max &&
-    !bandFormsAt(isl.contour_bands_mm, d)
-  ) {
-    return null;
+  if (typeof max === "number" && Number.isFinite(max) && max > 0 && d >= max) {
+    const f = isl.contour_factor;
+    const concaveWitness =
+      typeof f === "number" && Number.isFinite(f) && f > 0 &&
+      f < 2 * Math.PI - 0.0005;
+    const b = isl.bbox_mm;
+    let provenConvex = false;
+    if (
+      !concaveWitness && Array.isArray(b) && b.length === 4 &&
+      b.every((v) => typeof v === "number" && Number.isFinite(v)) &&
+      typeof isl.perim_mm === "number" && Number.isFinite(isl.perim_mm) &&
+      isl.perim_mm > 0
+    ) {
+      const iw = Math.abs(b[2] - b[0]);
+      const ih = Math.abs(b[3] - b[1]);
+      const tol = Math.max(0.01, 0.002 * isl.perim_mm);
+      provenConvex =
+        iw > 0 && ih > 0 &&
+        Math.abs(isl.perim_mm - 2 * (iw + ih)) <= tol;
+    }
+    if (!provenConvex && !bandFormsAt(isl.contour_bands_mm, d)) return null;
   }
   const steiner = isl.perim_mm + 2 * Math.PI * d;
   const f = isl.contour_factor;
