@@ -7216,6 +7216,17 @@ export function estPocket(
  * Other non-rectangular trim (arc bottom, unequal sides,
  * spiral/hook) carries the general channel record
  * (contour_outer_channels, v426nonrecttrimrecord).
+ * Unequal V-notches ([width, depth, minArm],
+ * v426unequalvtrim) price the same regimes from the
+ * arm split: per-mouth guard against the opposite
+ * slope, local raw-path reconstruction (mouth arc or
+ * miter + offset slopes to the apex miter), bridge
+ * past the apex join tolerance — uneqV w4 h20 a1=1
+ * flown 221.583 vs factor 209.190 at d 2.5 (spike
+ * band), bridged 220.276 vs 201.884 at d 3.175.
+ * Other non-rectangular trim (arc bottom, spiral/hook)
+ * carries no record and prices the factor — that
+ * residual stands.
  * Land interaction (v426trimnotchpairinteract): mouth
  * land to concave step corner shorter than d flies over
  * additive price (forms at correction site).
@@ -8111,8 +8122,107 @@ function outerContourPerim(
   // incident edges sit exactly d from every arc point),
   // then the apex miter's join tolerance and inversion.
   // Degenerate records price nothing.
-  for (const [w, h] of e.contour_outer_v_notches ?? []) {
+  for (const rec of e.contour_outer_v_notches ?? []) {
+    const [w, h] = rec;
     if (!(w > 0) || !(h > 0) || !Number.isFinite(w) || !Number.isFinite(h)) continue;
+    if (rec.length === 3) {
+      // Unequal V (v426unequalvtrim, nonrecttrimrecord
+      // §4.3): [w, h, minArm], apex foot splitting the
+      // mouth a1/a2. Reconstruct the local raw offset in
+      // mouth coordinates A(0,0) B(a1,-h) C(w,0): each
+      // mouth arc is guard-sampled against the opposite
+      // slope (refused -> mouth miter), the apex miter P
+      // joins the offset slopes, and the correction is
+      // the local flown path minus the factor's local
+      // share. Past the apex join tolerance (signed arm
+      // length -s > 2d+5, the generator's onSeg window)
+      // the split path bridges the mouth; a shallow
+      // one-sided refusal with crossed mouth miters
+      // bridges too. Measured on a 1260-cell
+      // w x h x split x d grid: 1258 cells within
+      // 0.05 mm, worst 0.21 (arc-regime arm inversion at
+      // the transition). Hostile arm values (outside the
+      // mouth, non-finite, implausibly large) price
+      // nothing.
+      const a1 = rec[2];
+      if (!(a1 > 0) || !(a1 < w) || !Number.isFinite(a1) || w > 10000 || h > 10000) continue;
+      const a2 = w - a1;
+      const L1 = Math.hypot(a1, h);
+      const L2 = Math.hypot(a2, h);
+      const phi1 = Math.atan2(h, a1);
+      const phi2 = Math.atan2(h, a2);
+      const S = phi1 + phi2;
+      const t1 = Math.tan(phi1 / 2);
+      const t2 = Math.tan(phi2 / 2);
+      const distSeg = (
+        px: number, py: number,
+        ax: number, ay: number, bx: number, by: number,
+      ): number => {
+        const vx = bx - ax;
+        const vy = by - ay;
+        let t = ((px - ax) * vx + (py - ay) * vy) / (vx * vx + vy * vy);
+        t = Math.max(0, Math.min(1, t));
+        return Math.hypot(px - ax - t * vx, py - ay - t * vy);
+      };
+      const guard = (
+        cx: number, ang0: number, ang1: number,
+        ax: number, ay: number, bx: number, by: number,
+      ): boolean => {
+        const steps = Math.max(1, Math.ceil(Math.abs(ang1 - ang0) / (Math.PI / 36)));
+        for (let k = 0; k <= steps; k++) {
+          const ang = ang0 + ((ang1 - ang0) * k) / steps;
+          if (distSeg(cx + d * Math.cos(ang), d * Math.sin(ang), ax, ay, bx, by) < d - 0.05) {
+            return true;
+          }
+        }
+        return false;
+      };
+      const refuseA = guard(0, Math.PI / 2 - phi1, Math.PI / 2, a1, -h, w, 0);
+      const refuseC = guard(w, Math.PI / 2, Math.PI / 2 + phi2, 0, 0, a1, -h);
+      // Apex miter: intersection of the offset slopes
+      // h*x + a1*y = d*L1 and h*x - a2*y = h*w - d*L2.
+      const yP = (d * (L1 + L2) - h * w) / w;
+      const xP = (d * L1 - a1 * yP) / h;
+      const n1x = h / L1;
+      const n1y = a1 / L1;
+      const n2x = -h / L2;
+      const n2y = a2 / L2;
+      // Signed arm lengths mouth-tangent -> P (arm 1) and
+      // P -> mouth-tangent (arm 2); negative past inversion.
+      const s1 = (xP - d * n1x) * (a1 / L1) + (yP - d * n1y) * (-h / L1);
+      const s2 = (w + d * n2x - xP) * (a2 / L2) + (d * n2y - yP) * (h / L2);
+      const bridge =
+        -(L1 + L2) +
+        d * (2 * Math.asin(Math.min(1, w / (2 * d))) - S + 2 * Math.tan(S / 2)) +
+        Math.max(0, w - 2 * d);
+      if (
+        Math.max(-s1, -s2) > 2 * d + 5 ||
+        (refuseA !== refuseC && yP > d && d * (t1 + t2) > w)
+      ) {
+        exact += bridge;
+        continue;
+      }
+      let local = 0;
+      let xStart: number;
+      let xEnd: number;
+      if (refuseC) {
+        xStart = w - d * t2;
+        local += Math.hypot(xP - xStart, yP - d);
+      } else {
+        xStart = w;
+        local += phi2 * d + Math.hypot(xP - (w + d * n2x), yP - d * n2y);
+      }
+      if (refuseA) {
+        xEnd = d * t1;
+        local += Math.hypot(xP - xEnd, yP - d);
+      } else {
+        xEnd = 0;
+        local += Math.hypot(xP - d * n1x, yP - d * n1y) + phi1 * d;
+      }
+      exact +=
+        -(xStart - xEnd) + local + w - (L1 + L2) - (S - 2 * Math.tan(S / 2)) * d;
+      continue;
+    }
     const a = w / 2;
     const L = Math.hypot(a, h);
     const phi = Math.atan2(h, a);

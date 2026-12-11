@@ -1088,9 +1088,14 @@ export interface LayerEstimate {
    * neither reads the other's state. */
   contour_outer_notches?: ([number, number] | [number, number, number] | [number, number, number, number] | [number, number, number, number, number])[];
   /** Outer V-notch trim records (v426trimvnotch, trimrecord
-   * §4.1): one [width_mm, depth_mm] pair per symmetric
-   * V-notch in the outer outline (two equal line slopes,
-   * turns +phi/-2phi/+phi, straight mouth neighbours).
+   * §4.1; unequal v426unequalvtrim): one
+   * [width_mm, depth_mm] pair per symmetric V-notch in
+   * the outer outline (two equal line slopes, turns
+   * +phi/-2phi/+phi, straight mouth neighbours), and one
+   * [width_mm, depth_mm, min_arm_mm] triple per unequal
+   * V-notch (apex foot splitting the mouth unevenly;
+   * min_arm is the smaller mouth split, pricing is
+   * symmetric in the arms).
    * The exact outward factor cannot see the offset trim:
    * the mouth join arcs gouge the opposite slope once d
    * nears width/2, so the generator keeps the mouth miters

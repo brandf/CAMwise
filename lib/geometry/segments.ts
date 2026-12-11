@@ -2888,15 +2888,23 @@ export function contourFactors(segs: ClassSeg[]): {
   const kinkJoinsOut: [number, number, number][] = result.kinkJunctions.flatMap((j) =>
     kinkJoinWindowsOut(j, flat, sign, bboxMinSide, chords),
   );
-  // Symmetric V-notches (v426trimvnotch): two consecutive
-  // line segs A->B->C (B the apex) with winding-normalised
-  // turns +phi (mouth A), -2phi (apex), +phi (mouth C),
-  // phi = atan2(depth, width/2) from the mouth chord AC
-  // and B's distance to it, equal slopes (B over the chord
-  // midpoint), and line mouth neighbours — read off the
-  // chosen walk, so a CW-wound outline records the same
-  // notch. The turn tolerance (~1.1deg) and length
-  // tolerances keep the record to the symmetric V the
+  // V-notches (v426trimvnotch symmetric,
+  // v426unequalvtrim unequal): two consecutive line segs
+  // A->B->C (B the apex) whose apex foot splits the mouth
+  // chord AC into aFirst/aSecond at depth off the chord,
+  // with winding-normalised turns +phiFirst (mouth A),
+  // -(phiFirst+phiSecond) (apex), +phiSecond (mouth C),
+  // phi = atan2(depth, arm split), and line mouth
+  // neighbours (the turn checks pin the neighbours to the
+  // chord line) — read off the chosen walk, so a CW-wound
+  // outline records the same notch. Symmetric (splits
+  // equal within tolerance) keeps the legacy
+  // [width, depth] record; unequal carries
+  // [width, depth, min(aFirst, aSecond)] (pricing is
+  // symmetric in the arms). An apex foot outside the
+  // mouth, or a V inside a longer chain (neighbours not
+  // the chord line), carries no record. The turn
+  // tolerance (~1.1deg) keeps the record to the V the
   // estimator's regime corrections are derived for;
   // anything else prices the factor.
   const outerVNotches: ([number, number] | [number, number, number])[] = [];
@@ -2917,22 +2925,28 @@ export function contourFactors(segs: ClassSeg[]): {
       const lbc = Math.hypot(C.x - B.x, C.y - B.y);
       const mouth = Math.hypot(C.x - A.x, C.y - A.y);
       if (lab <= 1e-9 || lbc <= 1e-9 || mouth <= 1e-9) continue;
-      if (Math.abs(lab - lbc) > 0.01 + 0.001 * lab) continue;
-      // Apex over the mouth midpoint, depth off the chord.
-      const mx = (A.x + C.x) / 2;
-      const my = (A.y + C.y) / 2;
-      const depth = Math.hypot(B.x - mx, B.y - my);
+      // Apex foot on the mouth chord: arm splits + depth.
+      const ux = (C.x - A.x) / mouth;
+      const uy = (C.y - A.y) / mouth;
+      const aFirst = (B.x - A.x) * ux + (B.y - A.y) * uy;
+      const aSecond = mouth - aFirst;
+      if (aFirst <= 1e-9 || aSecond <= 1e-9) continue;
+      const depth = Math.abs((B.x - A.x) * uy - (B.y - A.y) * ux);
       if (depth <= 1e-9) continue;
-      if (Math.abs(Math.hypot(B.x - A.x, B.y - A.y) ** 2 - (mouth / 2) ** 2 - depth ** 2) > 0.01 + 0.001 * lab * lab) continue;
-      const phi = Math.atan2(depth, mouth / 2);
+      const phiFirst = Math.atan2(depth, aFirst);
+      const phiSecond = Math.atan2(depth, aSecond);
       if (
-        !near(sign * prev.turn, phi) ||
-        !near(sign * s0.turn, -2 * phi) ||
-        !near(sign * s1.turn, phi)
+        !near(sign * prev.turn, phiFirst) ||
+        !near(sign * s0.turn, -(phiFirst + phiSecond)) ||
+        !near(sign * s1.turn, phiSecond)
       ) {
         continue;
       }
-      outerVNotches.push([mouth, depth]);
+      if (Math.abs(aFirst - aSecond) <= 0.01 + 0.001 * mouth) {
+        outerVNotches.push([mouth, depth]);
+      } else {
+        outerVNotches.push([mouth, depth, Math.min(aFirst, aSecond)]);
+      }
     }
   }
   // Outer-channel trim records (v426nonrecttrimrecord,
