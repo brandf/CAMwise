@@ -606,3 +606,78 @@ describe("contour pass-linking (V4.26 f4stripmoves §4)", () => {
     expect(jumps).toBe(1);
   }, 60_000);
 });
+
+// v426vcarvetinystep: a tiny positive ridge step walks span/step
+// contour insets / supplement lines / raster lines, bounded only
+// by the fallback family's 100000-inset cap (strip and raster have
+// no cap at all). Reachable from a validated angle near 0
+// (step = 0.1*tan(angle/2), angle in (0,180) open) or a direct
+// hostile API call. Census (battery_v426vcarvetinystep §0, base
+// 5f4baaf): rect 60x40 fallback contours 139 @ step 0.1, 1400 @
+// 0.01, no return in 15 s @ 0.001 or 1e-9; strip 4763 @ 0.001, no
+// return @ 1e-6; raster stats 28021 lines @ 0.001, no return @
+// 1e-9 or step 0; fallback step Infinity never returns (d = Inf
+// is not > bound + 3*Inf, lobesAt(Inf) hangs in the offsetter);
+// step 0/negative/NaN already empty in fallback/strip, but raster
+// NaN/Infinity invent 2 boundary lines. The fix caps each family
+// at 2000 passes/lines by flooring the effective step at
+// span/2000 (decision record in offset.ts): legit steps below the
+// cap are byte-identical (15° bit, step 0.013165: 1064 fallback
+// contours / 362 strip contours on the rect, measured on base).
+describe("vcarve tiny step pass cap (v426vcarvetinystep)", () => {
+  const rect = () => rectLoop(60, 40);
+
+  test("fallback step 1e-9: bounded family, finite supplement", () => {
+    const fam = vcarveFallbackContours(rect(), 6, 1e-9);
+    expect(fam.boundary.length).toBe(1);
+    expect(fam.contours.length).toBeGreaterThan(1900);
+    expect(fam.contours.length).toBeLessThanOrEqual(2005);
+    expect(fam.supplement.lines.length).toBeLessThanOrEqual(2005);
+    expect(Number.isFinite(fam.supplement.feedMm)).toBe(true);
+  }, 60_000);
+
+  test("strip step 0.001: capped at 2000 passes (base: 4763)", () => {
+    const contours = vcarveStripContours(rect(), 6, 10.7625, 0.001);
+    expect(contours.length).toBeGreaterThan(1900);
+    expect(contours.length).toBeLessThanOrEqual(2001);
+  }, 60_000);
+
+  test("raster stats step 0.001: capped lines (base: 28021)", () => {
+    const s = vcarveFlatStats(rect(), 6, 0.001, { rasterInsetMm: 6 });
+    expect(s.lines).toBeGreaterThan(1000);
+    expect(s.lines).toBeLessThanOrEqual(2005);
+    expect(Number.isFinite(s.feedMm)).toBe(true);
+  }, 60_000);
+
+  test("degenerate steps invent nothing in any mode", () => {
+    for (const step of [0, -1, NaN, Infinity]) {
+      const fam = vcarveFallbackContours(rect(), 6, step);
+      expect(fam.boundary).toEqual([]);
+      expect(fam.contours).toEqual([]);
+      expect(fam.supplement.lines).toEqual([]);
+      expect(vcarveStripContours(rect(), 6, 10.7625, step)).toEqual([]);
+      const s = vcarveFlatStats(rect(), 6, step, { rasterInsetMm: 6 });
+      expect(s.lines).toBe(0);
+      expect(s.feedMm).toBe(0);
+      expect(s.plunges).toBe(0);
+    }
+  }, 60_000);
+
+  test("smallest legit angle step unmoved: 15° bit on the rect", () => {
+    const step15 = 0.1 * Math.tan((15 / 2) * Math.PI / 180);
+    const fam = vcarveFallbackContours(rect(), 6, step15);
+    expect(fam.contours.length).toBe(1064);
+    expect(fam.supplement.lines).toEqual([]);
+    expect(vcarveStripContours(rect(), 6, 10.7625, step15).length).toBe(362);
+  }, 60_000);
+
+  test("cross-shift: repeated tiny-step stats identical, mirror exact", () => {
+    const a = vcarveFlatStats(rect(), 6, 1e-9);
+    const b = vcarveFlatStats(rect(), 6, 1e-9);
+    expect(b).toEqual(a);
+    const fam = vcarveFallbackContours(rect(), 6, 1e-9);
+    expect(a.lines).toBe(fam.contours.length + fam.supplement.lines.length);
+    expect(Number.isFinite(a.feedMm)).toBe(true);
+    expect(a.feedMm).toBeGreaterThan(0);
+  }, 60_000);
+});
