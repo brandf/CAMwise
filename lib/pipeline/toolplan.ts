@@ -8105,6 +8105,26 @@ function bottomNotchCorrection(
  * d, before the cap (kinkL30: flown 154.892 at d = 3.175 vs
  * the miter factor's 154.966). Absent the field the miter
  * baseline stands — the old over-price, bounded by the cap.
+ * Cap composition across excursion corrections
+ * (v426gapcapcompose, lobegapband §4.2 — decision, no
+ * mechanism): the gap-band, lobe-band (capAdj) and
+ * channel (factorAfter) corrections each read this cap
+ * from the raw factor independently, which composes
+ * exactly on legit records — factorExc is always
+ * negative (chain turn sum 0, concave terms read
+ * 2*tan(theta/2) < theta) and the remainder
+ * factorRaw - sum(factorExc) is the rest outline's
+ * factor, at most the cap once kink excess is
+ * subtracted above, so independent cap reads sum to
+ * the single cumulative read (census: two/three-
+ * excursion outlines, composed vs flown within the
+ * lobe-knot residual, cap component 0). A stored est
+ * whose kink excess was never subtracted (remainder
+ * over cap by E) over-prices by at most E*d in
+ * composition, never under — bounded conservative, so
+ * no single cumulative cap read is threaded through
+ * the corrections; pinned in
+ * gap_cap_compose_census.test.ts.
  * A CONCAVE kink junction (turn -alpha < 0 next to an arc,
  * v426kinkconcavejunction, kinkfinish §4.2) emits no join
  * arc (cross < 0); the generator flies the miter trim of
