@@ -8,9 +8,12 @@
 // census counted 2789.07 was never validator counted —
 // it is the hole-slug subset (census rule). Census-era
 // validator counted (extra_kerf_void) was 4750.24,
-// current 6853.23, delta +2102.99 = excuseasym +42.39
+// current 3943.66, delta -806.58 = excuseasym +42.39
 // + kookgouge +2535.04 - kerfextra 474.44 (merged-tree
-// value; branch-measured -848.98 was pre-kookgouge).
+// value; branch-measured -848.98 was pre-kookgouge)
+// - kookgougefix 2909.573 (landed stack21 d6c3b45;
+// Dec 10, 2026 re-qualification, kerfrecord §5.1;
+// pre-fix current was 6853.23, delta +2102.99).
 // No other merged slice moved counted (machined
 // toolpaths identical census-base -> HEAD, kookabus
 // identical kerfextra-merge -> HEAD, eight old-blanket
@@ -35,7 +38,9 @@
 //   the D0.60 ledge — clearing loss unmeasured at
 //   merge, defect candidate named in the holeAt
 //   record) -> 3551.696 after kerfextra (D13.80 strip
-//   gone, fix stands). All of it POCKET_D18.80 void,
+//   gone, fix stands) -> 642.123 after kookgougefix
+//   (ledge-safe chord restored, stack21; re-measured
+//   fresh Dec 10, 2026). All of it POCKET_D18.80 void,
 //   full-depth divider strips + EM9.53 corner wedges;
 //   pocket class, not hole slug.
 //
@@ -64,7 +69,7 @@ const ROWS: { part: string; slug: number; censusVal: number; current: number; ex
   { part: "eight P05/P07", slug: 0, censusVal: 0, current: 0, excuse: 0 },
   { part: "eight P06", slug: 36.72, censusVal: 36.72, current: 41.69, excuse: 4.97 },
   { part: "eight P08", slug: 0, censusVal: 21.2, current: 21.2, excuse: 0 },
-  { part: "kookabus P01", slug: 0, censusVal: 1491.099, current: 3551.696, excuse: 0 },
+  { part: "kookabus P01", slug: 0, censusVal: 1491.099, current: 642.123, excuse: 0 },
   { part: "kookabus P02", slug: 28.441, censusVal: 28.441, current: 33.346, excuse: 4.905 },
   { part: "kookabus P03", slug: 318.69, censusVal: 318.69, current: 327.81, excuse: 9.12 },
 ];
@@ -75,12 +80,12 @@ describe("census divergence characterization (nearedgemm residual 4)", () => {
       ROWS.reduce((a, r) => a + r[k], 0);
     expect(sum("slug")).toBeCloseTo(2789.07, 2);
     expect(sum("censusVal")).toBeCloseTo(4750.24, 2);
-    expect(sum("current")).toBeCloseTo(6853.23, 2);
+    expect(sum("current")).toBeCloseTo(3943.66, 2);
     expect(sum("excuse")).toBeCloseTo(42.39, 2);
     // Delta decomposes exactly: excuseasym + kookgouge
-    // - kerfextra (merged-tree values, §0 chain).
-    expect(sum("current") - sum("censusVal")).toBeCloseTo(2102.99, 2);
-    expect(42.394 + 2535.041 - 474.444).toBeCloseTo(2102.991, 2);
+    // - kerfextra - kookgougefix (merged-tree values).
+    expect(sum("current") - sum("censusVal")).toBeCloseTo(-806.58, 2);
+    expect(42.394 + 2535.041 - 474.444 - 2909.573).toBeCloseTo(-806.582, 2);
   });
 
   test("machined did not move: slug + pocket wedges, census claim corrected", () => {
@@ -91,11 +96,13 @@ describe("census divergence characterization (nearedgemm residual 4)", () => {
     expect(m.slug + 389.07).toBeCloseTo(m.current, 2);
   });
 
-  test("kookabus P01 chain: census -> kookgouge -> kerfextra -> current", () => {
+  test("kookabus P01 chain: census -> kookgouge -> kerfextra -> kookgougefix current", () => {
     expect(1491.099 + 2535.041).toBeCloseTo(4026.14, 2); // kookgouge
     expect(4026.14 - 474.444).toBeCloseTo(3551.696, 2); // kerfextra merged-tree
-    // Current D18.80 decomposition: 4 divider strips +
-    // corner wedges/small remainder, all full-depth.
+    expect(3551.696 - 2909.573).toBeCloseTo(642.123, 2); // kookgougefix, current
+    // Pre-fix D18.80 decomposition: 4 divider strips +
+    // corner wedges/small remainder, all full-depth;
+    // the fix clears the strips, leaving 642.123.
     const strips = 774.56 + 774.37 + 730.57 + 730.00;
     expect(strips).toBeCloseTo(3009.50, 2);
     expect(3551.696 - strips).toBeCloseTo(542.20, 1);

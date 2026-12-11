@@ -297,6 +297,26 @@ export interface StockOverlay {
    * The D18.80 residue either way (642.123 post-fix:
    * corner wedges + strip remainder) stays the HELD
    * p04 smaller-tool class above. Pinned in
+   * kerf_record.test.ts.
+   *
+   * Re-qualification (v426kerfrecord fix round,
+   * Dec 10, 2026; prior records above verbatim):
+   * the condition above has fired — v426kookgougefix
+   * landed in the stack21 cohort (d6c3b45, stack tip
+   * 919b377 on v4), so 642.123 is current again and
+   * 3551.696 is the superseded pre-fix merged-tree
+   * figure. Re-measured fresh on the rebased tree
+   * (toolpaths regenerated with current code on the
+   * census-recipe kookabus job, Plan A EM9.53+EM0.50+
+   * EM1.00, pitch 0.1): P01 extra_kerf_void 642.123,
+   * P02 33.346, P03 327.81, oopsie 0 (battery
+   * v426kerfrecord §5.1). Chain: 3551.696 - 2909.573
+   * (kookgougefix restoration) = 642.123. The
+   * nearedgemm prep above (3551.70) is likewise a
+   * pre-fix reading; its ring decision is unchanged
+   * and still open. The D18.80 residue at 642.123
+   * (corner wedges + strip remainder) stays the
+   * HELD p04 smaller-tool class. Pinned in
    * kerf_record.test.ts. */
   kerfAt: Uint8Array;
   kerfCoreAt: Uint8Array;
@@ -459,7 +479,26 @@ export interface StockOverlay {
    * 5-point re-price trigger; slug areas unchanged),
    * at 19.78 s vs clear-all 719.54 s integrated
    * (2.75%). No full re-price owed; decision still
-   * Brandon's. Pinned in census_divergence.test.ts. */
+   * Brandon's. Pinned in census_divergence.test.ts.
+   *
+   * Re-qualification (v426kerfrecord fix round,
+   * Dec 10, 2026; prior records above verbatim):
+   * v426kookgougefix landed in stack21 (d6c3b45,
+   * stack tip 919b377), restoring the ledge-safe
+   * chord, so kookabus P01 counted is 642.123
+   * current again (re-measured fresh, battery
+   * v426kerfrecord §5.1; P02 33.346 / P03 327.81 /
+   * oopsie 0 unchanged) and 3551.696 is superseded.
+   * Current validator extra_kerf_void is therefore
+   * 3943.66, not 6853.23: delta vs census-era
+   * 4750.24 is -806.58 = excuseasym +42.39 +
+   * kookgouge +2535.04 - kerfextra 474.44 -
+   * kookgougefix 2909.573. Hole-slug counted
+   * 2829.05 and the §4.1 hybrid shape (87.2%,
+   * 19.78 s vs 719.54 s) are unchanged — P01's
+   * 642.123 is pocket class, not hole slug; no
+   * re-price owed, decision still Brandon's.
+   * Pinned in census_divergence.test.ts. */
   holeAt: Uint8Array;
   holePartAt: Uint8Array;
   holeSkippedAt: Uint8Array;
