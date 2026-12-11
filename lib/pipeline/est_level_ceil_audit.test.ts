@@ -38,6 +38,22 @@
 //     +1.2e-11 s; stepdown 0.5/3/100 identical. Fallback layer
 //     depth 9 vs hair: identical 341.33333333333337.
 //
+// Re-audit on base 19d97c2 (v426finishvcarvelevels, stack57
+// merge — passeseps + levelceilaudit both landed there): the
+// conclusion stands first-hand. estFinish (toolplan.ts:4472)
+// and estVCarve (:7268) bodies contain zero stepdown reads and
+// zero ceil; passes() (:507) is ceilEps; remaining bare ceils
+// are facingLineYs nGrid (:2685, facingngridceil's line) and
+// facingRasterReplication (:5961, XY raster lines), rings
+// (:3471/:6267) already ceil(x - 1e-9). estFinishSurface
+// (:5332) likewise never reads stepdown — its raster passes
+// come from the shared finishRasterToolpaths primitive the
+// generator flies. The hostile grid below (bull effective
+// stepdown, zero/hostile depth, hostile tool stepdown,
+// stepdown x k boundary grid, flat-endmill vcarve path) was
+// not covered by the first pin; measured §0 in
+// battery_v426finishvcarvelevels_2026-12-10.log.
+//
 // Pins below lock the decision: if a future change gives either
 // estimator a depth/stepdown level count, the hair-over and
 // stepdown-invariance pins fail and that change must route
@@ -48,6 +64,7 @@ import { describe, test, expect } from "bun:test";
 import {
   estFinish,
   estVCarve,
+  makeBullNosePlanTool,
   makeEndmill,
   makeVBitPlanTool,
   toolplanSettings,
@@ -201,5 +218,94 @@ describe("estVCarve: no depth/stepdown level count (passeseps §4.2)", () => {
       expect(estVCarve(vcarveStats(9.0000000001), { ...vbit, stepdown_mm: sd }, st))
         .toBe(base);
     }
+  });
+});
+
+describe("hostile grid: bull / zero / hostile depth+stepdown (finishvcarvelevels)", () => {
+  const bull = makeBullNosePlanTool(12.7, 2, st);
+
+  test("bull effective stepdown: finish invariant below/above rc", () => {
+    // estStepdownMm clamps a bull rough step to >= rc (2 here);
+    // the finish has no step at all, so neither the raw
+    // stepdown nor rc moves the price — bit-identical, and
+    // equal to a flat endmill of the same diameter.
+    const base = estFinish(pocket(9.0000000001), bull, st, []);
+    expect(base).toBeCloseTo(14.326861378331552, 12);
+    for (const sd of [0.5, 1, 2, 3, 7, 100]) {
+      expect(estFinish(pocket(9.0000000001), { ...bull, stepdown_mm: sd }, st, []))
+        .toBe(base);
+    }
+    for (const rc of [0.5, 4, 6]) {
+      expect(estFinish(pocket(9), { ...bull, corner_radius_mm: rc }, st, []))
+        .toBe(estFinish(pocket(9), bull, st, []));
+    }
+    expect(estFinish(pocket(9), bull, st, []))
+      .toBe(estFinish(pocket(9), makeEndmill(12.7, st), st, []));
+  });
+
+  test("zero depth: finish prices the flat contour, vcarve its stats", () => {
+    // No phantom level at depth 0 and no negative: depth enters
+    // continuously, so zero is the flat-contour price, not 0
+    // and not a level step above it.
+    expect(estFinish(pocket(0), tool, st, []))
+      .toBeCloseTo(15.470059109980319, 12);
+    expect(estVCarve(vcarveStats(0), vbit, st)).toBeCloseTo(266.76486, 9);
+    expect(estFinish(pocket(0.001), tool, st, [])
+      - estFinish(pocket(0), tool, st, [])).toBeLessThan(1e-3);
+  });
+
+  test("hostile depth: finish falls back to the zero-depth price", () => {
+    // depthMm/plausibleDepth: negative/NaN/huge/Inf depth_mm
+    // and cut_depth price as depth 0 — never NaN/Inf seconds,
+    // never an invented level count.
+    const zero = estFinish(pocket(0), tool, st, []);
+    for (const d of [-9, NaN, 1e9, Infinity]) {
+      expect(estFinish(pocket(d), tool, st, [])).toBe(zero);
+    }
+  });
+
+  test("hostile tool stepdown: both estimators invariant", () => {
+    const f = estFinish(pocket(9), tool, st, []);
+    const v = estVCarve(vcarveStats(9), vbit, st);
+    for (const sd of [0, -1, NaN, Infinity, 1e9]) {
+      expect(estFinish(pocket(9), { ...tool, stepdown_mm: sd }, st, [])).toBe(f);
+      expect(estVCarve(vcarveStats(9), { ...vbit, stepdown_mm: sd }, st)).toBe(v);
+    }
+  });
+
+  test("boundary grid: exact / hair / real over, stepdown x k", () => {
+    // zLevels flies k levels at k*sd and k*sd+hair, k+1 at
+    // k*sd+0.001 (rough/facing/profile-rough only). Finish and
+    // vcarve price no level in any cell: hair delta is the
+    // continuous term only (<1e-9 s), real-over delta <1e-3 s,
+    // at every stepdown — a bare-ceil phantom would add a
+    // whole contour/plunge set in the hair cells.
+    for (const sd of [0.5, 2, 3, 7]) {
+      for (const k of [1, 2, 3]) {
+        const d = k * sd;
+        const f = estFinish(pocket(d), { ...tool, stepdown_mm: sd }, st, []);
+        expect(estFinish(pocket(d + 1e-10), { ...tool, stepdown_mm: sd }, st, []) - f)
+          .toBeLessThan(1e-9);
+        expect(estFinish(pocket(d + 0.001), { ...tool, stepdown_mm: sd }, st, []) - f)
+          .toBeLessThan(1e-3);
+        const v = estVCarve(vcarveStats(d), { ...vbit, stepdown_mm: sd }, st);
+        expect(estVCarve(vcarveStats(d + 1e-10), { ...vbit, stepdown_mm: sd }, st) - v)
+          .toBeLessThan(1e-9);
+        expect(estVCarve(vcarveStats(d + 0.001), { ...vbit, stepdown_mm: sd }, st) - v)
+          .toBeLessThan(1e-3);
+      }
+    }
+  });
+
+  test("vcarve flat-endmill path: hair over k*stepdown, no phantom", () => {
+    const flatEm = (d: number): PlanInputLayer => {
+      const L = vcarveStats(d);
+      L.est.flat_endmill_dia_mm = 6.35;
+      return L;
+    };
+    const exact = estVCarve(flatEm(9), vbit, st);
+    expect(exact).toBeCloseTo(267.84486, 9);
+    expect(estVCarve(flatEm(9.0000000001), vbit, st) - exact).toBeLessThan(1e-9);
+    expect(estVCarve(flatEm(9.001), vbit, st) - exact).toBeLessThan(1e-3);
   });
 });
