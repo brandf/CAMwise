@@ -202,13 +202,13 @@ describe("estFinish: vanishing-island controls price as today", () => {
     expect(estFinish(pocket({ ...B }), tool, st, [])).toBe(0);
   });
 
-  test("filled-notch vanishing loop forms: island stands", () => {
+  test("filled-notch vanishing loop still vanishes: island drops (composed)", () => {
     const notch: Notch = { width_mm: 4, mouth_mm: 4, orig_mm: 1, bbox_mm: [8, 0, 12, 6] };
     const est = {
       ...A,
       loop_rings: [ring(52, 8, 3.0, [0, 0, 20, 6], [notch]), A.loop_rings[1]!],
     };
-    expect(estFinish(pocket(est), tool, st)).toBeCloseTo(19.154090, 6) /* vanishfinish flat/entry composition, measured on stack */;
+    expect(estFinish(pocket(est), tool, st)).toBeCloseTo(12.202823, 6) /* filled outline 6 mm wide vanishes at toolR; B+C stack measured fresh */;
   });
 
   test("hostile collapse values never drop", () => {

@@ -318,9 +318,9 @@ describe("estFinish: child clip proof guards price as today", () => {
       }), small, st, []), 9);
   });
 
-  test("absent merged bbox: child host unprovable, today (25.213)", () => {
+  test("absent merged bbox: bound-proven child host subtracts (15.272, composed)", () => {
     const { bbox_mm: _b, ...est } = PARENT_CHILD_CLIP;
-    expect(estFinish(pocket(est), tool, st, [])).toBeCloseTo(25.213, 3);
+    expect(estFinish(pocket(est), tool, st, [])).toBeCloseTo(15.272, 3) /* loopabsentbbox bound hosts, B+C stack measured fresh */;
   });
 
   test("layer-sized child is not a host: today (25.213)", () => {

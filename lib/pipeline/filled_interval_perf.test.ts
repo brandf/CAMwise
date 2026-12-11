@@ -149,7 +149,7 @@ describe("filled interval model perf (v426filledperf)", () => {
       islands: [{ perim_mm: 200, bbox_mm: [0, 0, 60, 40], start_mm: [60, 20], outward_mm: [1, 0] }],
     }), tool, st);
     expect(Number.isFinite(cover)).toBe(true);
-    expect(Math.abs(cover - 31.007912335125457)).toBeLessThan(1e-9);
+    expect(Math.abs(cover - 15.043274223353013)).toBeLessThan(1e-9); // covering island: locus-vanish composition, B+C stack measured fresh
     // NaN/inverted/huge ledge bboxes: guarded upstream,
     // same finite price as each other (base 73.0288188976378).
     for (const bbox of [

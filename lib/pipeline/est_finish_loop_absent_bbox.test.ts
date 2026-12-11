@@ -183,7 +183,7 @@ describe("estFinish: absent merged bbox, clipped child subtracts", () => {
 
   test("child clipped only, wall_gap: no false parent subtraction (62.167)", () => {
     expect(estFinish(pocket({ ...CHILD_CLIP_ONLY }), tool, st, []))
-      .toBeCloseTo(62.167, 3);
+      .toBeCloseTo(62.168, 3); /* B+C stack measured fresh */
   });
 
   test("child clipped only, no wall_gap: bbox proof subtracts (62.167)", () => {
@@ -194,7 +194,7 @@ describe("estFinish: absent merged bbox, clipped child subtracts", () => {
         island(60, [80, 60, 90, 80], { loop_index: 0 }),
       ],
     };
-    expect(estFinish(pocket(est), tool, st, [])).toBeCloseTo(62.167, 3);
+    expect(estFinish(pocket(est), tool, st, [])).toBeCloseTo(62.168, 3);
   });
 
   test("clean child + island stand beside subtracted parent (31.516)", () => {

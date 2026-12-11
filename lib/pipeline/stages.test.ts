@@ -264,7 +264,7 @@ describe("stages: container (auto)", () => {
 });
 
 describe("stages: real container (auto) — the V4.6 acceptance", () => {
-  test("layout (21.35,21.35)/(85.05,21.35), suggested 160×90×10, Plan A 808.9 s", async () => {
+  test("layout (21.35,21.35)/(85.05,21.35), suggested 160×90×10, Plan A 809.3 s", async () => {
     const job = await runStages("real_container_auto", "test/real_container.step", { auto: true });
     // Orient scores, measured (v426stagespins: pinned here for
     // the first time; == validation-4 T12 pins, ref was
@@ -305,7 +305,7 @@ describe("stages: real container (auto) — the V4.6 acceptance", () => {
     // Cohort-A stack re-pin measured: cutting 209.7 -> 209.3.
     expectClose(a.cutting_seconds, 209.3, 1e-6);
     expectClose(a.change_seconds, 600, 1e-9);
-    expectClose(a.cutting_seconds + a.change_seconds, 808.9, 1e-6);
+    expectClose(a.cutting_seconds + a.change_seconds, 809.3, 1e-6); // 209.3 + 600
     // 809.3 s = 13.5 min, which displays as 13.5 min.
     expect(Math.round(((a.cutting_seconds + a.change_seconds) / 60) * 10) / 10).toBe(13.5);
   }, 120_000);

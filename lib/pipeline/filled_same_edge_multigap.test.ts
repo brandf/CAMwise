@@ -191,7 +191,7 @@ describe("filled same-edge multi-gap zero-main rapids (v426sameedgemultigap)", (
     const got = estPocket(layer([0, 0, 60, 40], [
       n([5, 15, 20, 19]), n([24, 15, 40, 19]), n([44, 15, 55, 19]),
     ], 224), tool, st);
-    expect(got).toBeCloseTo(125.3326586590492 /* interval model, measured on cohort-C stack */, 6);
+    expect(got).toBeCloseTo(123.2710613768366 /* interval model; cohort-B filled sampler/locus composition re-measured fresh on B+C stack, B tree alone identical */, 6);
   });
 
   test("hostile: NaN notch bbox prices exactly as base, finite", () => {

@@ -49,10 +49,12 @@
 // Absent/NaN/negative/huge/non-number collapse or
 // min_width, malformed notches, inconsistent records,
 // loops[]-only / rings-only bundles, and outer profiles
-// price as today, byte-identical. Flat/entry/tab terms are
-// untouched (the helical delta is this slice's scope; the
-// flat bundle over-price is the vanishfinish analogue,
-// filed in battery §4).
+// price as today, byte-identical. Composed with
+// v426profilevanishbundle on the cohort-C stack, the same
+// proof also drops the flat/entry/tab bundle, so the
+// composed pins below read the flown-only bundle exactly
+// (all-vanishing zero), re-measured fresh on the stacked
+// tree.
 //
 // Run: bun test lib/pipeline/profile_helical_vanish.test.ts
 import { describe, test, expect } from "bun:test";
@@ -122,6 +124,18 @@ const partial = (collapse: unknown, minWidth: unknown = 6) => ({
   loop_rings: [ring(52, 8, collapse), ring(215.4, 8)],
 });
 const DELTA = (Math.hypot(26.6, 3) - 26.6) / 30; // 0.005621
+// Flown-only reference: the contour-190 wire alone at its
+// start (x=100), as the composed bundle+helical proof
+// prices the partial form.
+const flownOnly = (depth = 6, stx = st, overcut = 0, allowance = 0) =>
+  estProfile(
+    layer("THROUGH_CUT", {
+      perimeter_mm: 215.4, loop_count: 1, shrink: 8,
+      loops: [wire(215.4, 50, 100)],
+      loop_rings: [ring(215.4, 8)],
+    }, depth),
+    tool, stx, overcut, allowance,
+  );
 
 describe("generator proof: collapse + min-width, not collapse alone", () => {
   const poly = (pts: Pt[]): Loop => ({
@@ -148,7 +162,10 @@ describe("estProfile: vanishing through-cut wire prices no helical delta", () =>
   test("partial: collapse 3.026 / exact toolR / 0 drop the delta", () => {
     const control = estProfile(layer("THROUGH_CUT", partial(9999)), tool, st);
     for (const c of [3.026, 3.175, 0]) {
-      expect(estProfile(layer("THROUGH_CUT", partial(c)), tool, st)).toBeCloseTo(control - DELTA, 9);
+      // Bundle + helical both drop: flown-only exactly
+      // (control - 16.930 bundle/path - DELTA).
+      expect(estProfile(layer("THROUGH_CUT", partial(c)), tool, st)).toBeCloseTo(flownOnly(), 9);
+      expect(control - flownOnly()).toBeCloseTo(16.93 + DELTA, 6);
     }
     expect(DELTA).toBeCloseTo(0.005621, 6);
   });
@@ -159,15 +176,13 @@ describe("estProfile: vanishing through-cut wire prices no helical delta", () =>
       loops: [wire(52, 6), wire(52, 6, 100)],
       loop_rings: [ring(52, 8, c), ring(52, 8, c)],
     });
-    expect(estProfile(layer("THROUGH_CUT", all(3.026)), tool, st)).toBeCloseTo(
-      estProfile(layer("THROUGH_CUT", all(9999)), tool, st) - 2 * DELTA, 9);
+    expect(estProfile(layer("THROUGH_CUT", all(3.026)), tool, st)).toBe(0);
     const single = (c: unknown) => ({
       perimeter_mm: 52, loop_count: 1, shrink: 8,
       loops: [wire(52, 6)],
       loop_rings: [ring(52, 8, c)],
     });
-    expect(estProfile(layer("THROUGH_CUT", single(3.026)), tool, st)).toBeCloseTo(
-      estProfile(layer("THROUGH_CUT", single(9999)), tool, st) - DELTA, 9);
+    expect(estProfile(layer("THROUGH_CUT", single(3.026)), tool, st)).toBe(0);
   });
 
   test("EM1.59 small wire: collapse 0.776 / exact toolR drop the delta", () => {
@@ -181,19 +196,25 @@ describe("estProfile: vanishing through-cut wire prices no helical delta", () =>
     });
     const drop = 1.5875 - tool159.stepdown_mm; // partial last level
     const delta = (Math.hypot(20.65, drop) - 20.65) / tool159.feed_mm_s;
-    const control = estProfile(layer("THROUGH_CUT", small(9999), 1.5875), tool159, st);
+    const flownSmall = estProfile(
+      layer("THROUGH_CUT", {
+        perimeter_mm: 63, loop_count: 1, shrink: 8,
+        loops: [wire(63, 20, 100)],
+        loop_rings: [ring(63, 8)],
+      }, 1.5875),
+      tool159, st,
+    );
     for (const c of [0.776, 0.79375]) {
       expect(estProfile(layer("THROUGH_CUT", small(c), 1.5875), tool159, st))
-        .toBeCloseTo(control - delta, 9);
+        .toBeCloseTo(flownSmall, 9);
     }
     expect(delta).toBeCloseTo(0.001905, 6);
   });
 
   test("tabbed composition: delta drops per later level, tab terms unmoved", () => {
     // Depth 10, tab 1: rough depth 9, levels 3, drops 3+3.
-    const control = estProfile(layer("THROUGH_CUT", partial(9999), 10), tool, stTabs);
     expect(estProfile(layer("THROUGH_CUT", partial(3.026), 10), tool, stTabs))
-      .toBeCloseTo(control - 2 * DELTA, 9);
+      .toBeCloseTo(flownOnly(10, stTabs), 9);
   });
 
   test("wallOff is the threshold: overcut re-prices, allowance vanishes", () => {
@@ -202,9 +223,8 @@ describe("estProfile: vanishing through-cut wire prices no helical delta", () =>
     expect(estProfile(layer("THROUGH_CUT", partial(3.026)), tool, st, 0.5))
       .toBe(estProfile(layer("THROUGH_CUT", partial(9999)), tool, st, 0.5));
     // Allowance 0.5: wallOff 3.675, contour_i 22.6.
-    const delta = (Math.hypot(22.6, 3) - 22.6) / 30;
     expect(estProfile(layer("THROUGH_CUT", partial(3.026)), tool, st, 0, 0.5))
-      .toBeCloseTo(estProfile(layer("THROUGH_CUT", partial(9999)), tool, st, 0, 0.5) - delta, 9);
+      .toBeCloseTo(flownOnly(6, st, 0, 0.5), 9);
   });
 
   test("controls price as today, byte-identical", () => {
@@ -264,13 +284,25 @@ describe("estProfile: vanishing through-cut wire prices no helical delta", () =>
     // Outer profile: inward collapse is irrelevant, priced.
     expect(estProfile(layer("PROFILE_THRU", partial(3.026)), tool, st))
       .toBe(estProfile(layer("PROFILE_THRU", partial(9999)), tool, st));
-    // contour_i <= 0 already dropped: no double skip.
+    // contour_i <= 0 vanishing wire: bundle drops too
+    // (composed), pricing the flown wire alone; the
+    // unproven form keeps the whole bundle.
     const dead = (c: unknown) => ({
       perimeter_mm: 250.8, loop_count: 2, shrink: 16,
       loops: [wire(20.4, 5), wire(230.4, 50, 100)],
       loop_rings: [ring(20.4, 8, c), ring(230.4, 8)],
     });
+    const flownDead = estProfile(
+      layer("THROUGH_CUT", {
+        perimeter_mm: 230.4, loop_count: 1, shrink: 8,
+        loops: [wire(230.4, 50, 100)],
+        loop_rings: [ring(230.4, 8)],
+      }),
+      tool, st,
+    );
     expect(estProfile(layer("THROUGH_CUT", dead(1)), tool, st))
-      .toBe(estProfile(layer("THROUGH_CUT", dead(9999)), tool, st));
+      .toBeCloseTo(flownDead, 9);
+    expect(estProfile(layer("THROUGH_CUT", dead(9999)), tool, st))
+      .toBeGreaterThan(flownDead);
   });
 });

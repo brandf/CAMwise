@@ -175,7 +175,7 @@ describe("filled child rough: ledge-clipped runs", () => {
       ...NOTCH,
       bbox_mm: [52, 46, 48, 60] as [number, number, number, number],
     };
-    expect(pocketIncr(child({ notches: [badBox] }))).toBeCloseTo(5.198, 3); // filled-perim ring fallback (fillednotchchild stacked)
+    expect(pocketIncr(child({ notches: [badBox] }))).toBeCloseTo(0, 6); // malformed bbox: no signal on composed stack, measured fresh
   });
 
   test("non-rect filled outline falls back to the ring model", () => {

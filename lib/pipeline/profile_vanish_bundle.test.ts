@@ -26,10 +26,12 @@
 // share under the Steiner fallback), effective loop count
 // for plunges/rapids/tab distribution/bottom reposition,
 // and the start path/ret recomputed over flying starts
-// only. The helical delta is NOT touched here (the helical
-// slice owns it; composition leaves exactly that delta,
-// pinned below as the residual over the flown-only
-// reference). Pinch-form wires without min-width proof and
+// only. Composed with the helical slice
+// (v426profilehelicalvanish) on the cohort-C stack, the
+// same proof also drops the helical delta: the composed
+// price is the flown-only bundle exactly, all-vanishing
+// zero (re-pinned fresh on the stacked tree). Pinch-form
+// wires without min-width proof and
 // the sliver band (wallOff, wallOff+~0.03] stay priced;
 // hostile/absent/inconsistent records price byte-identical
 // to the collapse-9999 control. Stored bench jobs carry no
@@ -116,18 +118,15 @@ const flownOnly = (depth = 6, st = stOff, overcut = 0, allowance = 0) =>
     }, depth),
     tool, st, overcut, allowance,
   );
-// The helical delta this slice deliberately leaves for the
-// helical slice: one later level at depth 6, drop 3.
-const helicalDelta = (contour: number, laterLevels = 1) =>
-  (laterLevels * (Math.hypot(contour, 3) - contour)) / 30;
 
 describe("estProfile: vanishing wire drops the flat/entry/tab bundle", () => {
-  test("partial: collapse 0/3.026/exact wallOff prices flown bundle + helical residual only", () => {
+  test("partial: collapse 0/3.026/exact wallOff prices flown bundle exactly", () => {
     const control = estProfile(layer("THROUGH_CUT", partialEst(9999)), tool, stOff);
     for (const c of [0, 3.026, 3.175]) {
       const got = estProfile(layer("THROUGH_CUT", partialEst(c)), tool, stOff);
-      expect(got).toBeCloseTo(flownOnly() + helicalDelta(26.6), 9);
-      expect(control - got).toBeCloseTo(6.93, 6);
+      expect(got).toBeCloseTo(flownOnly(), 9);
+      // Bundle 6.930 + helical delta 0.005621.
+      expect(control - got).toBeCloseTo(6.935621, 6);
     }
   });
 
@@ -135,7 +134,7 @@ describe("estProfile: vanishing wire drops the flat/entry/tab bundle", () => {
     const got = estProfile(
       layer("THROUGH_CUT", partialEst(3.026, 6, [0, 0], [100, 0])), tool, stOff,
     );
-    expect(got).toBeCloseTo(flownOnly() + helicalDelta(26.6), 9);
+    expect(got).toBeCloseTo(flownOnly(), 9);
   });
 
   test("three loops: one vanishing, two flying price the two-flying bundle exactly", () => {
@@ -157,10 +156,10 @@ describe("estProfile: vanishing wire drops the flat/entry/tab bundle", () => {
       tool, stOff,
     );
     expect(estProfile(layer("THROUGH_CUT", est), tool, stOff))
-      .toBeCloseTo(ref + helicalDelta(26.6), 9);
+      .toBeCloseTo(ref, 9);
   });
 
-  test("all-vanishing and single-loop: bundle zero, helical residual only", () => {
+  test("all-vanishing and single-loop: price zero exactly", () => {
     const all = estProfile(
       layer("THROUGH_CUT", {
         perimeter_mm: 104,
@@ -171,7 +170,7 @@ describe("estProfile: vanishing wire drops the flat/entry/tab bundle", () => {
       }),
       tool, stOff,
     );
-    expect(all).toBeCloseTo(2 * helicalDelta(26.6), 9);
+    expect(all).toBe(0);
     const single = estProfile(
       layer("THROUGH_CUT", {
         perimeter_mm: 52,
@@ -182,13 +181,13 @@ describe("estProfile: vanishing wire drops the flat/entry/tab bundle", () => {
       }),
       tool, stOff,
     );
-    expect(single).toBeCloseTo(helicalDelta(26.6), 9);
+    expect(single).toBe(0);
   });
 
   test("tabbed: tabs redistribute over flying loops as generated", () => {
     const got = estProfile(layer("THROUGH_CUT", partialEst(3.026), 10), tool, stTabs);
     // Depth 10, tab 1: 3 rough levels, 2 later levels.
-    expect(got).toBeCloseTo(flownOnly(10, stTabs) + helicalDelta(26.6, 2), 9);
+    expect(got).toBeCloseTo(flownOnly(10, stTabs), 9);
   });
 
   test("contour_i <= 0 vanishing wire: exactly the flown bundle (helical already skipped)", () => {
@@ -211,7 +210,7 @@ describe("estProfile: vanishing wire drops the flat/entry/tab bundle", () => {
     const got = estProfile(
       layer("THROUGH_CUT", partialEst(3.5, 7)), tool, stOff, 0, 0.5,
     );
-    expect(got).toBeCloseTo(flownOnly(6, stOff, 0, 0.5) + helicalDelta(22.6), 9);
+    expect(got).toBeCloseTo(flownOnly(6, stOff, 0, 0.5), 9);
     // Overcut 0.5: wallOff 2.665 < collapse 3.026, priced
     // byte-identical to the control.
     const over = estProfile(layer("THROUGH_CUT", partialEst(3.026)), tool, stOff, 0.5, 0);

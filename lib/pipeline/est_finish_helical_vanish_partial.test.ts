@@ -203,8 +203,10 @@ describe("estFinish helical: collapse-proven vanishing loop prices no hypot", ()
     for (const c of [undefined, NaN, -1, 1e308, "3", null]) {
       expect(partialWith(c)).toBe(flown);
     }
-    // Filled notch: the filled outline forms the contour.
-    expect(partialWith(3.0, [{ width_mm: 2, mouth_mm: 2 }])).toBe(flown);
+    // Filled notch: the filled outline still vanishes at
+    // toolR on the composed stack (measured fresh).
+    expect(partialWith(3.0, [{ width_mm: 2, mouth_mm: 2 }]))
+      .toBeCloseTo(13.632278215742566, 9);
     // Malformed notches: no proof either way, price as today.
     expect(partialWith(3.0, null)).toBe(flown);
     expect(partialWith(3.0, [null])).toBe(flown);

@@ -283,12 +283,17 @@ describe("host inference stands down: no unique host, no proof", () => {
     stands(layer({ islands: [island([40, 40, 60, 60])] }));
   });
 
-  test("recorded wall_gap stands as today (planner refuses, est full)", () => {
+  test("recorded wall_gap: recordedgapinfer arm admits partial (composed)", () => {
+    // Cohort-C v426recordedgapinfer supersedes the
+    // recorded-stands pin: recorded 4.5 consistent with the
+    // unique host resolves as attributed — est subtracts
+    // (12.203) and EM6.35/EM4.76 partial-admit, measured
+    // fresh on the B+C stack.
     const L = layer({
       islands: [island([55.5, 40, 75.5, 60], { wall_gap_mm: 4.5 })],
     });
-    expect(estFinish(L, em635, st, [])).toBeCloseTo(full, 3);
-    expect(finishes(L).fin.filter((f) => f.tool_id === "EM4.76")).toEqual([]);
+    expect(estFinish(L, em635, st, [])).toBeCloseTo(12.203, 3);
+    expect(finishes(L).fin.some((f) => f.tool_id === "EM4.76")).toBe(true);
     // Recorded hairline: planner refusal stands, est full.
     const hair = layer({
       islands: [island([55.5, 40, 75.5, 60], { wall_gap_mm: 0.004 })],

@@ -655,6 +655,19 @@ function minWidthMm(est: LayerEstimate): number {
   return plausibleMinWidth(est.min_width_mm) ? est.min_width_mm : 0;
 }
 
+type Bbox = [number, number, number, number];
+
+/** Finite, non-degenerate bbox (the estFinish/planner local
+ * validBox form, hoisted for the shared host-inference
+ * proof). */
+function validBox(b: unknown): b is Bbox {
+  return (
+    Array.isArray(b) && b.length === 4 &&
+    b.every((v) => typeof v === "number" && Number.isFinite(v)) &&
+    b[2] > b[0] && b[3] > b[1]
+  );
+}
+
 function plausibleRecordBox(b: unknown): b is [number, number, number, number] {
   return (
     Array.isArray(b) && b.length === 4 &&
@@ -6861,7 +6874,7 @@ function outerContourPerim(
     biteApplied++;
   }
   if (biteApplied > 0) {
-    exact -= biteCorrection + (factor - factorUncapped) * d;
+    exact -= biteCorrection + (factor - uncappedFactor) * d;
   }
   return Number.isFinite(exact) && exact > 0 ? exact : steiner;
 }
@@ -7959,9 +7972,11 @@ function inferredIslandHost(
   let host = -1;
   for (let i = 0; i < rings.length; i++) {
     const rb = rings[i]!.bbox_mm;
-    if (recorded
-      ? !plausibleRecordBox(rb) || !inside(rb, lb as Bbox)
-      : !validBox(rb) || (mergedBb !== null && !inside(rb, mergedBb))) return null;
+    if (recorded) {
+      if (!plausibleRecordBox(rb) || !inside(rb, lb as Bbox)) return null;
+    } else if (!validBox(rb) || (mergedBb !== null && !inside(rb, mergedBb))) {
+      return null;
+    }
     if (inside(ib, rb)) {
       if (host >= 0) return null; // ambiguous: two candidate hosts
       host = i;
@@ -9359,7 +9374,11 @@ export function estFinish(layer: PlanInputLayer, tool: PlanTool, st: ToolplanSet
       plausibleLoopCount(loops) && rings.length === loops &&
       e.island_count === islands.length &&
       islands.every((isl, ii) =>
-        (resolvedHost[ii] !== null || islandChild.has(ii) || childCompleted.has(ii)) &&
+        // Child-hosted exemption is bounded by the
+        // completion proof (v426childhostattrib): bbox
+        // containment alone also matches reentrant parent
+        // islands and ambiguous equal hosts, which refuse.
+        (resolvedHost[ii] !== null || childCompleted.has(ii)) &&
         plausibleRecordPerim(isl.perim_mm) && islandPerimConsistent(isl) &&
         validBox(isl.bbox_mm))
     ) {

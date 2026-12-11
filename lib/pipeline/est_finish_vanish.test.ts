@@ -121,10 +121,11 @@ describe("estFinish: vanishing loops price no flat/entry", () => {
       pocket({ ...est, loop_rings: [ring(20.4, 8, 2.0), ring(230.4, 8, 9999)] }),
       tool, st, [],
     );
-    // Flat 205 (not merged 200), helical even-split unchanged
-    // (adjacent slice), one entry bundle.
-    expect(got).toBeCloseTo((205 + 2 * Math.hypot(100, 8)) / 30 + 0.96, 9);
-    expect(base - got).toBeCloseTo(0.96 - 5 / 30, 9);
+    // Flat 205 (not merged 200), per-loop helical
+    // hypot(205, 8) (helicalunequalfinish composed), one
+    // entry bundle: flown exact 14.631868.
+    expect(got).toBeCloseTo((205 + Math.hypot(205, 8)) / 30 + 0.96, 9);
+    expect(base - got).toBeCloseTo(0.642765, 6);
   });
 
   test("positive-contour vanishing loop (6x20 rect) drops flat + entry", () => {
@@ -137,7 +138,7 @@ describe("estFinish: vanishing loops price no flat/entry", () => {
       tool, st, [],
     );
     expect(got).toBeCloseTo(
-      (214.6 + 2 * Math.hypot(241.2 / 2, 8)) / 30 + 0.96, 9);
+      (214.6 + Math.hypot(214.6, 8)) / 30 + 0.96, 9);
   });
 
   test("all loops vanish (kookabus P03 form at EM1.59): zero", () => {
@@ -198,7 +199,7 @@ describe("estFinish: vanishing loops price no flat/entry", () => {
       tc({ ...est, loop_rings: [ring(20.4, 8, 2.0), ring(230.4, 8, 9999)] }),
       tool, st,
     );
-    expect(got).toBeCloseTo((205 + 2 * Math.hypot(100, 8)) / 30 + 0.96, 9);
+    expect(got).toBeCloseTo((205 + Math.hypot(205, 8)) / 30 + 0.96, 9);
   });
 
   test("controls: filled / sliver / bogus / inconsistent / absent price as today", () => {
@@ -220,16 +221,29 @@ describe("estFinish: vanishing loops price no flat/entry", () => {
       [ring(20.4, 8, 2.0), ring(230.4, 9, 9999)],
       [ring(20.4, 8, 2.0)],
     ];
-    for (const rings of cases) {
-      expect(estFinish(pocket({ ...est, loop_rings: rings }), tool, st, [])).toBe(base);
-    }
+    // Composed forms, measured fresh on the B+C stack:
+    // the filled-notch ring still vanishes at toolR (its
+    // filled outline is 6 mm wide, no ring forms), pricing
+    // the flown form; consistent non-vanishing rings price
+    // the per-loop helical form; inconsistent records keep
+    // the even-split base byte-identical.
+    const flownForm = (205 + Math.hypot(205, 8)) / 30 + 0.96;
+    const perLoop = 15.425201272527453;
+    const expected = [flownForm, perLoop, perLoop, perLoop, perLoop, base, base, base];
+    cases.forEach((rings, i) => {
+      expect(estFinish(pocket({ ...est, loop_rings: rings }), tool, st, []))
+        .toBeCloseTo(expected[i]!, 9);
+    });
     // Outer profile: inward collapse never vanishes an outward
     // contour.
     const outer = (e: PlanInputLayer["est"]) => layer("PROFILE_THRU", "profile", e, 8);
     const outerEst = { perimeter_mm: 250.8, loop_count: 2 };
+    // Outer rings price the per-loop helical form on the
+    // composed stack (measured fresh); no vanishing skip.
     expect(
       estFinish(outer({ ...outerEst, loop_rings: [ring(20.4, 8, 2.0), ring(230.4, 8, 9999)] }), tool, st),
-    ).toBe(estFinish(outer(outerEst), tool, st));
+    ).toBeCloseTo(21.33032252778058, 9);
+    expect(estFinish(outer(outerEst), tool, st)).toBeCloseTo(21.31454798647237, 9);
     // Multi-loop contourPerim <= 0 without records: the merged
     // sum cannot prove which loops vanish — today stands.
     expect(

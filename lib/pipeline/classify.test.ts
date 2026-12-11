@@ -42,7 +42,12 @@
 // loop_long_axis on the machined PROFILE_THRU
 // ([8.378, 1.047, 2.381], x) and THROUGH_CUT
 // ([8, -2, 3.175], x) ests, measured fresh — the only
-// diffs.) The reference DXF
+// diffs. Re-baselined 2026-12-11 (cohort-C composition):
+// first_seg_rev_mm [314.159, 6.283, 12] on the container
+// PROFILE_THRU ests — the rev record now reads the same
+// firstSegGeomSegs superset as the climb record, so the
+// r50 circle emits both (identical), measured fresh —
+// the only diffs.) The reference DXF
 // signatures below are mldxf_dxf.dxf_signature() of those
 // reference DXFs. The full five-fixture diff lives in
 // docs-v4/parity/run-classify-parity.ts (16/16 parts clean);

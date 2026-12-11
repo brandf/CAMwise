@@ -340,15 +340,20 @@ describe("standing: inference never fires outside its bounds", () => {
     expect(estFinish(L, em635, st, [])).toBeCloseTo(30.897, 3);
   });
 
-  test("absent / invalid wall_gap: islandhostinfer arm, unchanged here", () => {
+  test("absent / invalid wall_gap: islandhostinfer arm (composed)", () => {
+    // Cohort-B v426islandhostinfer arm, measured fresh on
+    // the B+C stack: absent/invalid gap infers the host
+    // from its bbox gap — est subtracts the inferred loop
+    // (12.203) and the planner refuses EM6.35/EM4.76 whole
+    // (partial admission stays recorded-only), EM3.17 max.
     for (const extra of [{}, { wall_gap_mm: Number.NaN },
       { wall_gap_mm: -3 }, { wall_gap_mm: Infinity }]) {
       const L = layer({ islands: [isl([55.5, 40, 75.5, 60], extra)] });
       const fin = finishes(L);
-      const em6 = fin.find((f) => f.tool_id === "EM6.35");
-      expect(em6!.seconds).toBeCloseTo(30.9, 1);
-      expect(em6!.note).not.toContain("clips loop");
-      expect(estFinish(L, em635, st, [])).toBeCloseTo(30.897, 3);
+      expect(fin.find((f) => f.tool_id === "EM6.35")).toBeUndefined();
+      expect(fin.find((f) => f.tool_id === "EM4.76")).toBeUndefined();
+      expect(fin.find((f) => f.tool_id === "EM3.17")).toBeDefined();
+      expect(estFinish(L, em635, st, [])).toBeCloseTo(12.203, 3);
     }
   });
 
