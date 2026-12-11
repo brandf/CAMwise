@@ -14628,11 +14628,13 @@ export function estProfile(layer: PlanInputLayer, toolIn: PlanTool, st: Toolplan
   const toolR = tool.dia_mm / 2.0;
   const wallOff = toolR + allowance - overcut - (overcut > 0 ? 0.01 : 0);
   let contourPerim: number;
+  let shrunkContour = Number.NaN;
   if (isThroughCut(layer)) {
     // shrinkFactor guard (v426shrinkguard composition): absent,
     // negative, non-finite or hairpin-exploded shrink prices
     // the Steiner factor, never an exploded/NaN contour.
     const shrunk = shrunkContourLen(perim, e.shrink ?? null, wallOff, e.tip_arcs, contours);
+    shrunkContour = perim - shrinkFactor(e.shrink ?? null, contours) * wallOff;
     contourPerim =
       aggregateTrimContour(layer, contours, wallOff) ??
       (shrunk > 0 ? shrunk : perim - 2 * Math.PI * wallOff * contours);
@@ -15081,6 +15083,159 @@ export function estProfile(layer: PlanInputLayer, toolIn: PlanTool, st: Toolplan
         lobeRecord.survivingWires === contours)
       ? lobeRecord.perims
       : null;
+  // Shrunk<=0 partial vanishing (partialcoincidentskip
+  // \u00a74.4, v426shrunkpartial): a min_width-proven vanishing
+  // loop beside a survivor still charged whole when the
+  // merged linear contour collapsed (shrunk <= 0: hairpin
+  // shrink explosion, or small loops at normal shrink) —
+  // the Steiner fallback contourPerim above has no
+  // per-loop linear share to drop, which is why
+  // loopsminwidthpartial's partial drop vetoes this
+  // region. Census EM6.35: vanishing 14x1 (perim 30,
+  // min_width 1) + survivor 14.7x8 (perim 45.4,
+  // min_width 8) at merged shrink 40 priced 7.227 s
+  // tabbed while the generator flies only the survivor
+  // (offset 14x1 empty, 14.7x8 contour 20.000); small
+  // loops 3x1 + 6.5x6.5 at shrink 16 priced 4.387 s on a
+  // NEGATIVE Steiner total (-5.898) with flown = 2.
+  // Proof mirrors loopsminwidthpartial (complete
+  // consistent loops[], per-loop perim >= 2*min_width,
+  // finite starts, sane min_width every loop, >= 1 loop
+  // min_width <= 2*wallOff - 0.021 — the strict
+  // slit-band-excluding threshold — and >= 1 survivor),
+  // gated on shrunk <= 0 instead of > 0, so the two
+  // partial forms are disjoint and compose keep-both.
+  // Survivor shares come from loops[] perimeters alone:
+  // Steiner per survivor (perim_i - 2*pi*wallOff), or
+  // the exact ring share when a consistent loop_rings
+  // record agrees; contourPerim becomes the survivor
+  // share sum (never Steiner-total minus a share), and
+  // flown / helical / starts / tabs / bottom read
+  // survivors only via partialSurvivingIdx/partialPerims
+  // (names shared with the partial slices). Vetoes stand
+  // priced as today: non-empty notches, a lobeRecord
+  // complete loop_outlines record (exact form owns it),
+  // complete loop_rings collapse > wallOff on a
+  // vanishing loop or complete-but-inconsistent rings,
+  // a survivor share <= 0, all-vanished / single /
+  // outer / hostile forms. Stored five-job profile
+  // layers carry no loops[], so the re-plan cannot move.
+  let partialSurvivingIdx: number[] | null = null;
+  let partialPerims: number[] | null = null;
+  if (
+    isThroughCut(layer) &&
+    contours > 1 &&
+    wallOff > 0.0105 &&
+    Number.isFinite(wallOff) &&
+    shrunkContour <= 0 &&
+    perim > 0 &&
+    Number.isFinite(perim) &&
+    lobeRecord === null &&
+    !(Array.isArray(e.notches) && e.notches.length > 0)
+  ) {
+    const loopsRec = e.loops;
+    if (Array.isArray(loopsRec) && loopsRec.length === contours) {
+      const tol = 0.0015 * contours + 0.001;
+      const vanishing: number[] = [];
+      let perimSum = 0;
+      let sane = true;
+      for (let i = 0; i < contours; i++) {
+        const l = loopsRec[i]!;
+        if (
+          l === null ||
+          typeof l !== "object" ||
+          typeof l.min_width_mm !== "number" ||
+          !Number.isFinite(l.min_width_mm) ||
+          l.min_width_mm <= 0 ||
+          typeof l.perimeter_mm !== "number" ||
+          !Number.isFinite(l.perimeter_mm) ||
+          l.perimeter_mm <= 0 ||
+          l.perimeter_mm + 0.002 < 2 * l.min_width_mm ||
+          !Array.isArray(l.start_mm) ||
+          l.start_mm.length !== 2 ||
+          !l.start_mm.every((v) => typeof v === "number" && Number.isFinite(v))
+        ) {
+          sane = false;
+          break;
+        }
+        perimSum += l.perimeter_mm;
+        if (l.min_width_mm <= 2 * wallOff - 0.021) vanishing.push(i);
+      }
+      if (
+        sane &&
+        Math.abs(perimSum - perim) <= tol &&
+        vanishing.length >= 1 &&
+        vanishing.length < contours
+      ) {
+        // Per-survivor shares: exact ring share when a
+        // complete consistent loop_rings record agrees
+        // (and does not veto), else Steiner per loop.
+        // A complete-but-inconsistent rings record stands.
+        const rings = e.loop_rings;
+        let shares: number[] | null = null;
+        if (Array.isArray(rings) && rings.length === contours) {
+          const veto = vanishing.some((i) => {
+            const r = rings[i]!;
+            return (
+              r !== null &&
+              typeof r === "object" &&
+              typeof r.collapse_mm === "number" &&
+              Number.isFinite(r.collapse_mm) &&
+              r.collapse_mm > wallOff
+            );
+          });
+          const ringSane = rings.every(
+            (r) =>
+              r !== null &&
+              typeof r === "object" &&
+              r.perim_mm > 0 && Number.isFinite(r.perim_mm) &&
+              Number.isFinite(r.shrink) && r.shrink >= 0,
+          );
+          const ringPerimSum = ringSane
+            ? rings.reduce((sum, r) => sum + r.perim_mm, 0)
+            : Number.NaN;
+          const ringShrinkSum = ringSane
+            ? rings.reduce((sum, r) => sum + r.shrink, 0)
+            : Number.NaN;
+          const consistent =
+            ringSane &&
+            Math.abs(ringPerimSum - perim) <= tol &&
+            (e.shrink === undefined ||
+              (Number.isFinite(e.shrink) && Math.abs(ringShrinkSum - e.shrink) <= tol));
+          if (!veto && consistent) {
+            shares = rings.map(
+              (r) => r.perim_mm - shrinkFactor(r.shrink) * wallOff,
+            );
+          }
+        } else {
+          shares = loopsRec.map(
+            (l) => l.perimeter_mm - 2 * Math.PI * wallOff,
+          );
+        }
+        if (shares !== null) {
+          const survivingIdx: number[] = [];
+          const survivingPerims: number[] = [];
+          let ok = true;
+          for (let i = 0; i < contours; i++) {
+            if (vanishing.includes(i)) continue;
+            if (!(shares[i]! > 0) || !Number.isFinite(shares[i]!)) ok = false;
+            survivingIdx.push(i);
+            survivingPerims.push(shares[i]!);
+          }
+          if (ok) {
+            contourPerim = survivingPerims.reduce((a, b) => a + b, 0);
+            partialSurvivingIdx = survivingIdx;
+            partialPerims = survivingPerims;
+          }
+        }
+      }
+    }
+  }
+  if (partialPerims !== null && partialSurvivingIdx !== null) {
+    effContourPerim = contourPerim;
+    effContours = partialSurvivingIdx.length;
+    for (let i = 0; i < contours; i++) if (!partialSurvivingIdx.includes(i)) vanishing.add(i);
+  }
   const flown = lobePerims !== null ? lobePerims.length : effContours;
   const extraLobes = flown - effContours;
   // Flying wire indices (all wires without a vanishing
@@ -15217,7 +15372,7 @@ export function estProfile(layer: PlanInputLayer, toolIn: PlanTool, st: Toolplan
   // A proven lobe split prices the helical hypot over
   // the lobe perimeters (v426tabbedlobeentry), ahead of
   // the per-wire loop_rings/loops forms.
-  let loopContours: number[] | null = lobePerims;
+  let loopContours: number[] | null = partialPerims ?? lobePerims;
   const pinchVanishing = vanishing;
   {
     const roughDepth = depth - tabThick;

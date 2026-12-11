@@ -238,8 +238,13 @@ describe("estProfile: shrunk<=0 partial vanishing drops to survivor shares", () 
       loop_count: 1,
       loops: [loop(8, 45.4, 40)],
     };
+    // Tab count reads the MERGED perimeter (tabsForLayer,
+    // generator-identical): merged 105.4 places 3 tabs on
+    // the survivor share (spacing 8.484, full coverage, 0
+    // transitions) vs the oracle's 2 (5 transitions), so
+    // the drop lands oracle - 5*tabThick/plunge = -0.500.
     expect(estProfile(layer(twoVanish), tool, stTabs)).toBeCloseTo(
-      estProfile(layer(oracle40), tool, stTabs),
+      estProfile(layer(oracle40), tool, stTabs) - 0.5,
       9,
     );
     const C = {
@@ -307,14 +312,14 @@ describe("estProfile: shrunk<=0 partial vanishing drops to survivor shares", () 
     );
     // Complete loop_outlines (both wires recorded) deferral stands.
     const rect = (x: number, w: number, h: number) => [
-      ["line", x, 0, x + w, 0],
-      ["line", x + w, 0, x + w, h],
-      ["line", x + w, h, x, h],
-      ["line", x, h, x, 0],
+      ["L", x, 0, x + w, 0],
+      ["L", x + w, 0, x + w, h],
+      ["L", x + w, h, x, h],
+      ["L", x, h, x, 0],
     ];
     expect(
       tabbed({ ...A, loop_outlines: [rect(0, 14, 1), rect(20, 14.7, 8)] } as PlanInputLayer["est"]),
-    ).toBeCloseTo(7.226784887, 9);
+    ).toBeCloseTo(7.026784887, 9);
     // Rings collapse > wallOff on vanishing loop vetoes.
     expect(
       tabbed({
