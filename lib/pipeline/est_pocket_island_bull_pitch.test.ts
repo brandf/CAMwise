@@ -78,7 +78,13 @@ function layer(opts: { child?: boolean; eccentric?: boolean; depth?: number } = 
     start_depth: 0,
     cut_depth: depth,
     est: {
-      area_mm2: 3063.053,
+      // Hand outer-minus-island area, per island variant
+      // (v426areawitnessproof: the eccentric R15 island kept
+      // the concentric R25 net area 3063.053, an internally
+      // inconsistent record the area witness refuses; the
+      // consistent net is pi*(1600-225). Pin unchanged —
+      // the island model does not price from area.)
+      area_mm2: opts.eccentric ? 4319.69 : 3063.053,
       perimeter_mm: 251.327,
       min_width_mm: 15,
       depth_mm: depth,

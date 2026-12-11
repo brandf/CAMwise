@@ -4827,6 +4827,60 @@ function estPocketIsland(
   for (const c of childOuters) {
     if (!plausibleChildRecord(c)) return null;
   }
+  // Area-witness shape proof (v426areawitnessproof,
+  // angleshapeproof §4.1): a record falsified consistently
+  // in angles/perim/shrink/start admits the wrong ring
+  // model — [90x4] + rect fields on a square bbox with a
+  // circle's area, [] + circle fields with a rectangle's
+  // area. area_mm2 is the only witness that disagrees.
+  // Legit conventions span an interval, never a point:
+  // classifier area is the outer densified poly area with
+  // the island NOT subtracted (rect W*H; lone circle a
+  // 12-gon, 0.75*W*H, up to true pi/4*W*H hand area),
+  // hand/stored area subtracts the island's true area, and
+  // merged child pockets sum their outer area in (bounded
+  // by their bbox areas). Absent area and area 0 (the
+  // classifier's empty-poly value) carry no witness and
+  // stay admitted; implausible area already reads as the
+  // bbox area via guardedDescriptorLayer. The island area
+  // is shape-proven from its perim/bbox like the rect
+  // branch's clip proof; an unproven island widens the
+  // interval by its bbox area. 1% tolerance covers hand
+  // rounding against the rect/circle gap; a bbox-filling
+  // island makes the conventions overlap and the witness
+  // is silent (never a false refusal of a legit record).
+  const areaWitness = e.area_mm2;
+  if (areaWitness !== undefined && areaWitness !== 0) {
+    if (!(outerW > 0) || !(outerH > 0)) return null;
+    const iw = isl.bbox_mm[2] - isl.bbox_mm[0];
+    const ih = isl.bbox_mm[3] - isl.bbox_mm[1];
+    const islTol = Math.max(0.01, 0.002 * isl.perim_mm);
+    const islArea =
+      Math.abs(iw - ih) <= Math.max(0.01, 0.002 * iw) &&
+      Math.abs(isl.perim_mm - Math.PI * iw) <= islTol
+        ? Math.PI * (iw / 2) ** 2
+        : iw > 0 && ih > 0 && Math.abs(isl.perim_mm - 2 * (iw + ih)) <= islTol
+          ? iw * ih
+          : Math.max(iw, 0) * Math.max(ih, 0);
+    let childArea = 0;
+    for (const c of childOuters) {
+      childArea +=
+        Math.max(c.bbox_mm[2] - c.bbox_mm[0], 0) *
+        Math.max(c.bbox_mm[3] - c.bbox_mm[1], 0);
+    }
+    const bboxArea = outerW * outerH;
+    const outerLo = rectOuter ? bboxArea : 0.75 * bboxArea;
+    const outerHi = rectOuter ? bboxArea : (Math.PI / 4) * bboxArea;
+    const lo = outerLo - islArea;
+    const hi = outerHi + childArea;
+    if (
+      !Number.isFinite(areaWitness) ||
+      areaWitness < lo - Math.max(0.01 * Math.abs(lo), 0.5) ||
+      areaWitness > hi + Math.max(0.01 * hi, 0.5)
+    ) {
+      return null;
+    }
+  }
 
   const feed = Math.max(tool.feed_mm_s, 0.1);
   const plunge = Math.max(tool.plunge_mm_s, 0.1);
