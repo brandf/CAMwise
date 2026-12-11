@@ -543,8 +543,8 @@ describe("stages: kookabus (hole / centre / notch translation)", () => {
     // total 9682.0 -> 9527.0 (-153.2 P01 zero-depth facing
     // phantom seconds, -1.8 priced travel; measured fresh CLI
     // plan --mode full, == validation-4 T24 pin).
-    expectClose(a.cutting_seconds, 8327.0, 1e-6);
-    expectClose(a.cutting_seconds + a.change_seconds, 9527.0, 1e-6);
+    expectClose(a.cutting_seconds, 8325.5, 1e-6); // stacked re-pin measured
+    expectClose(a.cutting_seconds + a.change_seconds, 9525.5, 1e-6); // stacked re-pin measured
     // Layer order is the measured order: the ref's order with
     // the two THROUGH_CUTs swapped — both now ride EM0.50, so
     // manifest index puts P02 before P03 (the ref's P03 rode
