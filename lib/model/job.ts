@@ -573,6 +573,28 @@ export interface IslandRecord {
    * charge: null gaps between bands are sampled null, not
    * proven null, so no skip is taken on band evidence. */
   contour_bands_mm?: [number, number][];
+  /** Island outline for the ring clip (v426discclipisland-
+   * shape, islandchordprice §4.1): the island's own segment
+   * stream in OutlineSegRecord tuple form, emitted only
+   * when the record proves neither circle nor rectangle
+   * (those shapes the estimator already clips shape-true
+   * or disc-exact) and the stream is small (<= 32 segs,
+   * poly <= 128 pts). Without it estPocketIsland's circular
+   * ring clip models every island as a disc of radius
+   * bbox-width/2: a 40x16 slit island in a circular R50
+   * outer priced 85.561 against 129.081 flown (EM6.35,
+   * -43.520) because the disc blocks rings the slit never
+   * touches, and slit/bay-disc records with one bbox price
+   * identically — no stored field separates them. With the
+   * outline the clip prices kept arcs against the island
+   * keep zone (distance to outline >= wallOff - 0.01, the
+   * generator's islandKeep). Absent means the layer
+   * predates the field or the shape is proven: the disc
+   * model prices as today, never invented. Consumers
+   * validate finiteness, bbox agreement and perimeter
+   * agreement; a malformed outline falls back to the disc
+   * byte-identically. */
+  clip_outline?: OutlineSegRecord[];
 }
 
 /** One child pocket outline nested inside an island (V4.24
