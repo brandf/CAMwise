@@ -7451,15 +7451,24 @@ async function classifySolid(
       landNext < 0 ? -1 : pyRound(landNext, 3),
       0,
     ]);
-  // Outer V-notch trim records (v426trimvnotch symmetric,
-  // v426unequalvtrim unequal): [width, depth] per
-  // symmetric V-notch, [width, depth, minArm] per
-  // unequal one, rounded like the other est fields.
-  const contourOuterVNotches: ([number, number] | [number, number, number])[] =
+  // Outer V-notch trim records (v426trimvnotch symmetric
+  // with lands v426twonotchinteract, v426unequalvtrim
+  // unequal): [width, depth, landPrev, landNext] per
+  // symmetric V-notch, [width, depth, minArm] per unequal
+  // one, [width, depth] legacy, rounded like the other
+  // est fields.
+  const contourOuterVNotches: ([number, number] | [number, number, number] | [number, number, number, number])[] =
     contour.outerVNotches.map((r) =>
-      r.length === 3
-        ? [pyRound(r[0], 3), pyRound(r[1], 3), pyRound(r[2], 3)]
-        : [pyRound(r[0], 3), pyRound(r[1], 3)],
+      r.length === 4
+        ? [
+            pyRound(r[0], 3),
+            pyRound(r[1], 3),
+            r[2] < 0 ? -1 : pyRound(r[2], 3),
+            r[3] < 0 ? -1 : pyRound(r[3], 3),
+          ]
+        : r.length === 3
+          ? [pyRound(r[0], 3), pyRound(r[1], 3), pyRound(r[2], 3)]
+          : [pyRound(r[0], 3), pyRound(r[1], 3)],
     );
   // Outer-channel trim records (v426nonrecttrimrecord):
   // [mouth, length, factor, clearance] per non-rectangular

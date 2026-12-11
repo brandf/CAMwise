@@ -2369,7 +2369,7 @@ export function contourFactors(segs: ClassSeg[]): {
   roundJoins: [number, number][];
   kinkJoins: [number, number, number][];
   outerNotches: [number, number, number, number][];
-  outerVNotches: ([number, number] | [number, number, number])[];
+  outerVNotches: ([number, number] | [number, number, number] | [number, number, number, number])[];
   outerChannels: [number, number, number, number][];
   shortSegments: number[];
   outerLobes: number[][];
@@ -2923,7 +2923,7 @@ export function contourFactors(segs: ClassSeg[]): {
   // tolerance (~1.1deg) keeps the record to the V the
   // estimator's regime corrections are derived for;
   // anything else prices the factor.
-  const outerVNotches: ([number, number] | [number, number, number])[] = [];
+  const outerVNotches: ([number, number] | [number, number, number] | [number, number, number, number])[] = [];
   if (n >= 4) {
     const ws = result.walkSegs;
     const near = (theta: number, target: number): boolean =>
@@ -2958,9 +2958,27 @@ export function contourFactors(segs: ClassSeg[]): {
       ) {
         continue;
       }
+      // Mouth-neighbour lands (v426twonotchinteract): the
+      // neighbour segment's length when its far end is a
+      // concave right-angle corner (a step riser), else -1,
+      // mirroring the rectangular record. A land shorter
+      // than the offset d interacts with the trim
+      // (outerContourPerim); a land ending convex, at
+      // another notch mouth, or straight is additive-exact
+      // at every spacing (battery §0) and carries -1.
+      const pp = ws[(i + n - 2) % n]!;
+      const landPrev =
+        pp.kind === "line" && near(sign * pp.turn, -Math.PI / 2)
+          ? Math.hypot(prev.exit.x - prev.entry.x, prev.exit.y - prev.entry.y)
+          : -1;
+      const landNext = near(sign * next.turn, -Math.PI / 2)
+        ? Math.hypot(next.exit.x - next.entry.x, next.exit.y - next.entry.y)
+        : -1;
       if (Math.abs(aFirst - aSecond) <= 0.01 + 0.001 * mouth) {
-        outerVNotches.push([mouth, depth]);
+        outerVNotches.push([mouth, depth, landPrev, landNext]);
       } else {
+        // Unequal V (v426unequalvtrim): min-arm record;
+        // mouth lands unmodelled for the unequal form.
         outerVNotches.push([mouth, depth, Math.min(aFirst, aSecond)]);
       }
     }

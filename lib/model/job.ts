@@ -1204,7 +1204,13 @@ export interface LayerEstimate {
    * mouth (V4x20 flown 220.275 vs factor 201.990 at
    * d 3.175). outerContourPerim applies the regime
    * corrections from this record; absent field prices the
-   * factor. Emitted only when non-empty, like
+   * factor. The lands (v426twonotchinteract) are the
+   * mouth-neighbour lengths to a concave right-angle
+   * corner (-1 otherwise, legacy 2-tuples carry none): a
+   * land shorter than d flies off the additive price
+   * (mouth miter / slope-or-arc trim / bridge switch by
+   * regime — outerContourPerim). Emitted only when
+   * non-empty, like
    * `contour_arcs`; the merge case concatenates per
    * outline. */
   contour_outer_v_notches?: ([number, number] | [number, number, number] | [number, number, number, number])[];

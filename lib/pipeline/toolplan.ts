@@ -9473,13 +9473,83 @@ function outerContourPerim(
         break;
       }
     }
+    // Regime correction (above) + land interaction
+    // (v426twonotchinteract): a mouth land g < d to a
+    // concave step corner. Pair gaps and convex lands are
+    // additive-exact (land -1). Per land, by regime:
+    // bridged (C/Cvanish): the bridge arc trims at the
+    // riser offset — landE1(g) once the arc meeting point
+    // clears the riser line (g >= d-a), the far-arc form
+    // inside it, and ~0 when the whole mouth sits within
+    // d of the riser (g+w < d, flown == model measured).
+    // Miter/spike (B1/B2): plain while every raw endpoint
+    // clears the riser by d-0.05 (the min-distance guard),
+    // excess only the tread reversal
+    // 2*max(0, d-g-d*tan(phi/2)); past it the raw loop is
+    // rejected and the bridge flies instead
+    // (bridge - regime + bridge-land). Guard-passing (A):
+    // g >= d-0.05 the arc clears the riser, exact; below
+    // it the arc gouges and the plain path flies the
+    // mouth miter +(2*tan(phi/2)-phi)*d plus tread
+    // reversal, until the min-distance guard rejects the
+    // raw loop and the split path trims the mouth arc at
+    // the riser offset (landE1) or, when the arc never
+    // reaches it (g < d*(1-sin(phi))), the slope offset
+    // line at the riser offset (slope form below). Both
+    // lands price additively (channel measured) except a
+    // channel narrower than 2d (w+lands < 2d), which fills
+    // whole and keeps the additive price (residual).
+    // Legacy 2-tuples / bogus lands price as before.
+    let regime: "A" | "B1" | "B2" | "C" = "A";
+    let corr = 0;
     if (refuses) {
-      if (d * tan - L > 2 * d + 5) exact += bridge;
+      if (d * tan - L > 2 * d + 5) { regime = "C"; corr = bridge; }
       else if (d <= L / (tan - Math.tan(phi / 2))) {
-        exact += 2 * (2 * Math.tan(phi / 2) - phi) * d;
-      } else exact += -4 * L + (4 * tan - 2 * phi) * d;
+        regime = "B1";
+        corr = 2 * (2 * Math.tan(phi / 2) - phi) * d;
+      } else { regime = "B2"; corr = -4 * L + (4 * tan - 2 * phi) * d; }
     } else if (d >= (L * a) / h) {
-      exact += bridge;
+      regime = "C";
+      corr = bridge;
+    }
+    exact += corr;
+    const lands = rec.length >= 4 ? [rec[2], rec[3]] : [];
+    const validLands = lands.filter(
+      (g): g is number => g !== undefined && g >= 0 && Number.isFinite(g),
+    );
+    const narrowChannel =
+      validLands.length === 2 && w + validLands[0]! + validLands[1]! < 2 * d;
+    if (!narrowChannel) {
+      const dt = d * Math.tan(phi / 2);
+      const bridgeLand = (g: number): number => {
+        if (g + w < d) return 0;
+        if (g >= d - a) return landE1(g);
+        const th = Math.acos(Math.min(1, Math.max(-1, (d - g - w) / d)));
+        return d * (th - Math.PI / 2 + 2 - Math.sin(th) - 2 * Math.asin(Math.min(1, a / d))) - g;
+      };
+      for (const g of validLands) {
+        if (g >= d) continue;
+        if (regime === "C") {
+          exact += bridgeLand(g);
+        } else if (regime === "B1" || regime === "B2") {
+          const split =
+            Math.min(g + w - dt, g + dt, regime === "B2" ? g + a : Infinity) < d - 0.05;
+          exact += split
+            ? (g + w < d ? 0 : bridge - corr) + bridgeLand(g)
+            : 2 * Math.max(0, d - g - dt);
+        } else if (g < d - 0.05) {
+          const split = Math.min(g + dt, g + w - d * Math.sin(phi)) < d - 0.05;
+          if (!split) {
+            exact += (2 * Math.tan(phi / 2) - phi) * d + 2 * Math.max(0, d - g - dt);
+          } else if (g >= d * (1 - Math.sin(phi))) {
+            exact += landE1(g);
+          } else {
+            exact +=
+              (g - d + d * Math.sin(phi)) / Math.cos(phi) -
+              phi * d - g + 2 * d + (d - g) * tan - d / Math.cos(phi);
+          }
+        }
+      }
     }
   }
   let capAdjustmentCounted = false;

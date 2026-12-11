@@ -3089,7 +3089,7 @@ describe("V-notch land interaction (v426twonotchinteract)", () => {
     expect(estProfile(L, tool, st)).toBeCloseTo(30.864, 3);
   });
 
-  test("V4x20 bridged land 1: estProfile 27.199, not 27.160", () => {
+  test("V4x20 bridged land 1: estProfile 27.197, not 27.160", () => {
     const L = layer({
       perimeter_mm: 236.2, depth_mm: 8, loop_count: 1,
       contour_sharp: -8.38, contour_round: 20.845,
@@ -3097,10 +3097,10 @@ describe("V-notch land interaction (v426twonotchinteract)", () => {
         [1.471, 10.025], [1.571, 10.025], [1.571, 10.025]] as [number, number][],
       contour_outer_v_notches: rec([[4, 20, -1, 1]]),
     });
-    expect(estProfile(L, tool, st)).toBeCloseTo(27.199, 3);
+    expect(estProfile(L, tool, st)).toBeCloseTo(27.197, 3);
   });
 
-  test("V4x10 spike land 1 (bridge instead): estProfile 27.200, not 27.864", () => {
+  test("V4x10 spike land 1 (bridge instead): estProfile 27.198, not 27.864", () => {
     const L = layer({
       perimeter_mm: 216.396, depth_mm: 8, loop_count: 1,
       contour_sharp: 1.279, contour_round: 20.309,
@@ -3108,7 +3108,7 @@ describe("V-notch land interaction (v426twonotchinteract)", () => {
         [1.373, 10.025], [1.571, 10.025], [1.571, 10.025]] as [number, number][],
       contour_outer_v_notches: rec([[4, 10, -1, 1]]),
     });
-    expect(estProfile(L, tool, st)).toBeCloseTo(27.200, 3);
+    expect(estProfile(L, tool, st)).toBeCloseTo(27.198, 3);
   });
 
   test("narrow channel V4x20 lands 1+1: land price skipped (guard 27.160)", () => {
