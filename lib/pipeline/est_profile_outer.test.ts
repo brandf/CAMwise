@@ -802,5 +802,77 @@ describe("merged filled+shallow notch interaction (v426trimmergedloopnotch)", ()
       contour_outer_notches: [[20, 1, 0], [4, 20, 0]],
     });
     expect(estProfile(L, tool, st)).toBeCloseTo(33.215, 3); // stacked measured: 33.359 additive - delta/feed 0.144
+// Notch-land interaction (v426trimnotchpairinteract,
+// trimrecord §4.3): a rectangular notch whose mouth land to a
+// concave step corner is shorter than d flies over the
+// additive model (battery §0, offsetLoopAll flown vs factor +
+// additive corrections, d 3.175): wide-deep plain path
+// +(2-pi/2)d = 1.363 per land (flown 397.224 vs model
+// 395.861, land 2); with a filled notch elsewhere the trim
+// path flies only E1(land) = 0.197 at land 2; a filled notch
+// near the riser flies Efilled(land) (0.369 at land 1, -0.139
+// at land 0.2); a shallow notch plain path is exact, trim
+// path flies the capped E1 (0.641 at land 1, h 1). Records
+// carry [width, depth, landPrev, landNext], -1 = no concave
+// land; legacy 2-tuples price as before. RED on the base:
+// lands are ignored, every pin reads its guard value.
+describe("notch-land interaction (v426trimnotchpairinteract)", () => {
+  const base = {
+    perimeter_mm: 240, depth_mm: 8, loop_count: 1,
+    contour_sharp: 8, contour_round: 21.425,
+    contour_round_joins: joins(6),
+  };
+  const rec = (r: number[][]) => r as unknown as [number, number][];
+
+  test("wide-deep land 2: estProfile 30.990, not 30.854", () => {
+    const L = layer({ ...base, contour_outer_notches: rec([[8, 10, -1, 2]]) });
+    expect(estProfile(L, tool, st)).toBeCloseTo(30.990, 3);
+    expect(estFinish(L, tool, st)).toBeCloseTo(18.202, 3);
+  });
+
+  test("channel wide-deep lands 2+2: estProfile 31.127", () => {
+    const L = layer({ ...base, contour_outer_notches: rec([[8, 10, 2, 2]]) });
+    expect(estProfile(L, tool, st)).toBeCloseTo(31.127, 3);
+  });
+
+  test("wide-deep land 2 + filled elsewhere (trim path): 27.180", () => {
+    const L = layer({ ...base, contour_outer_notches: rec([[8, 10, -1, 2], [4, 20]]) });
+    expect(estProfile(L, tool, st)).toBeCloseTo(27.180, 3);
+  });
+
+  test("filled land 1: 27.197; filled land 0.2: 27.146", () => {
+    expect(estProfile(layer({ ...base, contour_outer_notches: rec([[4, 20, -1, 1]]) }), tool, st))
+      .toBeCloseTo(27.197, 3);
+    expect(estProfile(layer({ ...base, contour_outer_notches: rec([[4, 20, -1, 0.2]]) }), tool, st))
+      .toBeCloseTo(27.146, 3);
+  });
+
+  test("shallow land 1 plain path: guard 27.327 (exact)", () => {
+    const L = layer({ ...base, perimeter_mm: 202, contour_outer_notches: rec([[20, 1, -1, 1]]) });
+    expect(estProfile(L, tool, st)).toBeCloseTo(27.327, 3);
+  });
+
+  test("shallow land 1 + filled (trim path): 23.696 on this base", () => {
+    // Composition: v426trimnotchinteract subtracts the
+    // filled+shallow delta (1.444 contour) on top of this
+    // land correction at stack time — re-pin measured there.
+    const L = layer({ ...base, perimeter_mm: 202, contour_outer_notches: rec([[20, 1, -1, 1], [4, 20]]) });
+    expect(estProfile(L, tool, st)).toBeCloseTo(23.696, 3);
+  });
+
+  test("merged loops wide land 2 + filled: E1 only, 34.555", () => {
+    const L = layer({
+      ...base, loop_count: 2, contour_sharp: 16, contour_round: 42.85,
+      contour_round_joins: joins(12),
+      contour_outer_notches: rec([[8, 10, -1, 2], [4, 20]]),
+    });
+    expect(estProfile(L, tool, st)).toBeCloseTo(34.555, 3);
+  });
+
+  test("bogus lands price as no land: guard 30.854", () => {
+    const L = layer({ ...base, contour_outer_notches: rec([[8, 10, NaN, -5]]) });
+    expect(estProfile(L, tool, st)).toBeCloseTo(30.854, 3);
+    const L2 = layer({ ...base, contour_outer_notches: rec([[8, 10, Infinity, 999]]) });
+    expect(estProfile(L2, tool, st)).toBeCloseTo(30.854, 3);
   });
 });

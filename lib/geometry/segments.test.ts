@@ -1351,3 +1351,56 @@ describe("polySignedArea (v426loopccw)", () => {
     expect(polySignedArea([])).toBe(0);
   });
 });
+
+// contourFactors outerNotches lands (v426trimnotchpairinteract,
+// trimrecord §4.3): the record gains the mouth-neighbour land
+// on each side when that neighbour ends at a concave
+// right-angle corner (a step riser) — [width, depth, landPrev,
+// landNext], -1 when the neighbour ends convex / at another
+// notch mouth / straight. A land shorter than d interacts
+// with the offset (battery §0: wide-deep notch 2 mm from a
+// riser flies (2-pi/2)d over the additive model at d 3.175;
+// pair gaps and convex-corner lands are additive-exact, so
+// they carry -1). RED on the base: records are [width, depth].
+describe("contourFactors outerNotches lands (v426trimnotchpairinteract)", () => {
+  const line = (x1: number, y1: number, x2: number, y2: number): ClassSeg => ({
+    kind: "line",
+    p1: { x: x1, y: y1 },
+    p2: { x: x2, y: y2 },
+  });
+  const loop = (pts: [number, number][]): ClassSeg[] =>
+    pts.map(([x, y], i) => {
+      const [nx, ny] = pts[(i + 1) % pts.length]!;
+      return line(x, y, nx, ny);
+    });
+  // Step tread y=50, riser at x=40, notch w x h land g from it.
+  const step = (w: number, h: number, g: number): ClassSeg[] =>
+    loop([[0, 0], [100, 0], [100, 50], [40 + g + w, 50], [40 + g + w, 50 - h],
+      [40 + g, 50 - h], [40 + g, 50], [40, 50], [40, 80], [0, 80]]);
+
+  test("wide-deep notch 2 mm from riser reads [8, 10, -1, 2]", () => {
+    expect(contourFactors(step(8, 10, 2)).outerNotches).toEqual([[8, 10, -1, 2]]);
+  });
+
+  test("channel notch, land 2 both sides, reads [8, 10, 2, 2]", () => {
+    const ch = loop([[0, 0], [92, 0], [92, 80], [52, 80], [52, 50], [50, 50],
+      [50, 40], [42, 40], [42, 50], [40, 50], [40, 80], [0, 80]]);
+    expect(contourFactors(ch).outerNotches).toEqual([[8, 10, 2, 2]]);
+  });
+
+  test("pair gap and convex-corner land carry -1 (additive-exact)", () => {
+    const pair = loop([[0, 0], [100, 0], [100, 50], [54, 50], [54, 30], [50, 30],
+      [50, 50], [48, 50], [48, 30], [44, 30], [44, 50], [0, 50]]);
+    expect(contourFactors(pair).outerNotches).toEqual([[4, 20, -1, -1], [4, 20, -1, -1]]);
+    const corner = loop([[0, 0], [100, 0], [100, 50], [98, 50], [98, 40], [90, 40],
+      [90, 50], [0, 50]]);
+    expect(contourFactors(corner).outerNotches).toEqual([[8, 10, -1, -1]]);
+  });
+
+  test("CW-wound step notch swaps the land sides", () => {
+    const cw: ClassSeg[] = [...step(8, 10, 2)].reverse().map((s) =>
+      s.kind === "line" ? { kind: "line" as const, p1: s.p2, p2: s.p1 } : s,
+    );
+    expect(contourFactors(cw).outerNotches).toEqual([[8, 10, 2, -1]]);
+  });
+});
